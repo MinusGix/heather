@@ -524,15 +524,29 @@ fn term_int_value(elab: &Elaborator, tm: &Term) -> Option<Z> {
 }
 
 /// Syntactic equality for atom interning that ignores `@` vs annotated projection/application variants.
+/// Syntactic equality for atom interning that ignores `@` vs annotated
+/// projection/application/pair/injection variants and proof-irrelevant tags.
 pub(crate) fn terms_same_atom(a: &Term, b: &Term) -> bool {
     if a == b {
         return true;
+    }
+    if matches!((a, b), (Term::SRefl { .. }, Term::SRefl { .. }) | (Term::Triv { .. }, Term::Triv { .. })) {
+        return true;
+    }
+    if let (Term::Succ(pa), Term::Succ(pb)) = (a, b) {
+        return terms_same_atom(pa, pb);
     }
     if let (Some((fa, pa)), Some((fb, pb))) = (crate::spelling::proj_of(a), crate::spelling::proj_of(b)) {
         return fa == fb && terms_same_atom(pa, pb);
     }
     if let (Some((fa, aa)), Some((fb, ab))) = (crate::spelling::app_of(a), crate::spelling::app_of(b)) {
         return terms_same_atom(fa, fb) && terms_same_atom(aa, ab);
+    }
+    if let (Some((la, va)), Some((lb, vb))) = (crate::spelling::inj_of(a), crate::spelling::inj_of(b)) {
+        return la == lb && terms_same_atom(va, vb);
+    }
+    if let (Some((a1, a2)), Some((b1, b2))) = (crate::spelling::pair_of(a), crate::spelling::pair_of(b)) {
+        return terms_same_atom(a1, b1) && terms_same_atom(a2, b2);
     }
     false
 }
@@ -698,12 +712,13 @@ pub(crate) fn negated_domain(elab: &Elaborator, cx: &Cx, ty: &Type) -> Option<Ty
             tm: Rc::clone(domain),
         });
     }
-    let Type::Pi { dom, .. } = ty else {
+    let Type::Pi { dom, cod, .. } = ty else {
         return None;
     };
-    elab.display_type(cx, ty)
-        .ends_with(" -> False")
-        .then(|| (**dom).clone())
+    let cod_is_false = matches!(&**cod, Type::Empty { .. } | Type::SEmpty { .. })
+        || matches!(&**cod, Type::El { tm, .. } if named_args(elab, tm, "logic::False").is_some())
+        || elab.display_type(cx, ty).ends_with(" -> False");
+    cod_is_false.then(|| (**dom).clone())
 }
 
 /// Whether `ty` is a relation this frontend reflects as stated: `<=`, `<`
@@ -1216,14 +1231,30 @@ fn push_conjuncts(
     out: &mut Vec<LocalFact>,
 ) {
     let ty = crate::spelling::beta_head_ty(&ty).unwrap_or(ty);
-    if let Some(ind) = elab.display_tag_of(&ty)
+    // Unfold a transparent defined predicate whose head is `logic::And`
+    // (e.g. `RingValid(cap, head, count) := … ∧ count <= cap`) so its
+    // conjuncts are visible to `omega` without a manual `let _ = rv.right.right;`.
+    let conj_ty = if elab.display_tag_of(&ty).is_none()
+        && matches!(ty, Type::El { .. })
+        && name.matches('.').count() < 8
+    {
+        elab.goal_oracle()
+            .bounded(64)
+            .whnf_type(&cx.gamma, &ty)
+            .ok()
+            .filter(|w| elab.display_tag_of(w).is_some_and(|ind| crate::goal_combinators::conjunction(&ind)))
+    } else {
+        None
+    };
+    let check_ty = conj_ty.as_ref().unwrap_or(&ty);
+    if let Some(ind) = elab.display_tag_of(check_ty)
         && crate::goal_combinators::conjunction(&ind)
     {
         let sides: Option<Vec<_>> = ["left", "right"]
             .into_iter()
             .enumerate()
             .map(|(idx, field)| {
-                elab.project_field(cx, &ind, &ty, Rc::clone(&term), idx, heather_syntax::Span { start: 0, end: 0 })
+                elab.project_field(cx, &ind, check_ty, Rc::clone(&term), idx, heather_syntax::Span { start: 0, end: 0 })
                     .ok()
                     .map(|(side, side_ty, side_level)| (format!("{name}.{field}"), Rc::new(side), side_ty, side_level))
             })
@@ -1672,7 +1703,7 @@ pub(crate) fn nat_term_source(elab: &Elaborator, cx: &Cx, tm: &Rc<Term>) -> Resu
         }
         _ => {}
     }
-    for name in ["nat::Nat::add", "nat::Nat::mul", "nat::Nat::div", "nat::Nat::mod"] {
+    for name in ["nat::Nat::add", "nat::Nat::sub", "nat::Nat::mul", "nat::Nat::div", "nat::Nat::mod"] {
         if let Some(args) = named_args(elab, tm, name)
             && let [left, right] = args.as_slice()
         {
@@ -1705,16 +1736,25 @@ pub(crate) fn nat_term_source(elab: &Elaborator, cx: &Cx, tm: &Rc<Term>) -> Resu
 }
 
 /// `case inl(v) { l => a, r => b }` contracted to `a[v]` (and `inr` to `b`),
-/// as often as the result is another such `case`: what a `match`'s motive
-/// leaves at an arm once its scrutinee is the arm's constructor.
+/// and `elimN(base, step, 0)` contracted to `base`, as often as the result is
+/// another such redex: what a `match`'s motive or a `whnf` projection leaves.
 fn case_on_constructor(cx: &Cx, tm: &Rc<Term>) -> Option<Rc<Term>> {
     let mut tm = Rc::clone(tm);
     let mut contracted = false;
-    while let Term::Case { case_l, case_r, scrut, .. } = &*tm {
-        let Some((left, val)) = crate::spelling::inj_of(scrut) else { break };
-        let body = if left { case_l } else { case_r };
-        tm = Rc::new(body.apply_local(&LocalSubst::id(&cx.gamma).extended(Rc::clone(val))));
-        contracted = true;
+    loop {
+        match &*tm {
+            Term::Case { case_l, case_r, scrut, .. } => {
+                let Some((left, val)) = crate::spelling::inj_of(scrut) else { break };
+                let body = if left { case_l } else { case_r };
+                tm = Rc::new(body.apply_local(&LocalSubst::id(&cx.gamma).extended(Rc::clone(val))));
+                contracted = true;
+            }
+            Term::ElimNat { base, scrut, .. } if matches!(&**scrut, Term::Zero) => {
+                tm = Rc::clone(base);
+                contracted = true;
+            }
+            _ => break,
+        }
     }
     contracted.then_some(tm)
 }
@@ -2130,6 +2170,9 @@ fn nat_affine_syntax_within(
         return nat_affine_syntax_within(elab, cx, &successor, atoms, depth - 1);
     }
     if let Some(index) = convertible_atom(elab, cx, tm, atoms, Carrier::Nat) {
+        if nat_term_source(elab, cx, &atoms.get(index).term).is_err() && nat_term_source(elab, cx, tm).is_ok() {
+            atoms.get_mut(index).term = Rc::clone(tm);
+        }
         return Ok(AffineSyntax::Atom { index });
     }
     let index = atoms.intern_by(
@@ -2195,11 +2238,13 @@ fn convertible_atom(
     atoms: &AtomTable<ReflectedAtom>,
     carrier: Carrier,
 ) -> Option<AtomId> {
-    let (path, receiver) = projection_path(tm);
+    let same_head = |a: &Term, b: &Term| match (a, b) {
+        (Term::GlobalTm { var: va, .. }, Term::GlobalTm { var: vb, .. }) => va == vb,
+        _ => a == b,
+    };
+    let (path, receiver) = full_projection_path(elab, tm);
     let (head, args) = app_spine(receiver);
-    if args.is_empty() {
-        return None;
-    }
+    let tm_is_plain_var = path.is_empty() && args.is_empty() && matches!(head, Term::Var(_));
     // In the gate's world: another module's `interface fn` stays folded at
     // open arguments, so two atoms meet here only if the gate converts them.
     let oracle = crate::interfaces::InterfaceDefs(elab).gate_oracle().bounded(ATOM_COMPUTATION_STEPS);
@@ -2208,19 +2253,45 @@ fn convertible_atom(
         if atom.is_nat != (carrier == Carrier::Nat) || atom.division.is_some() {
             return false;
         }
-        let (other_path, other_receiver) = projection_path(&atom.term);
-        if other_path != path {
-            return false;
-        }
+        let (other_path, other_receiver) = full_projection_path(elab, &atom.term);
+        let same_field_path = !path.is_empty() && path == other_path;
+        let same_field_read = same_field_path
+            && (terms_same_atom(receiver, other_receiver)
+                || !matches!((&**receiver, &**other_receiver), (Term::Var(_), Term::Var(_))));
         let (other_head, other_args) = app_spine(other_receiver);
-        if *other_head != *head || other_args.len() != args.len() {
+        let other_is_plain_var = other_path.is_empty() && other_args.is_empty() && matches!(other_head, Term::Var(_));
+        // Two distinct local variables are never definitionally equal.
+        if tm_is_plain_var && other_is_plain_var {
             return false;
         }
-        let may_meet = args.iter().zip(&other_args).any(|(a, b)| {
-            a != b && !matches!((&***a, &***b), (Term::Var(_), Term::Var(_)))
-        });
-        if !may_meet {
-            return false;
+        // Only spend conversion steps when:
+        // - both sides read the same flattened projection path off the same receiver
+        //   (mixing named `RecProj` with inline `Fst`/`Snd`, including match payloads), or
+        // - both sides are non-empty calls with the same projection path and head, or
+        // - at least one side's receiver is a literal constructor/pair/match
+        //   (e.g. `Span(k, 1).base` vs `k`, or annotated constructor payloads).
+        let is_reducible_non_call = |r: &Term, a: &[&Rc<Term>]| {
+            a.is_empty()
+                && (crate::spelling::inj_of(r).is_some()
+                    || crate::spelling::pair_of(r).is_some()
+                    || matches!(r, Term::Case { .. } | Term::ElimNat { .. }))
+        };
+        if !same_field_read
+            && !is_reducible_non_call(receiver, &args)
+            && !is_reducible_non_call(other_receiver, &other_args)
+        {
+            if args.is_empty() || other_args.is_empty() {
+                return false;
+            }
+            if other_path != path || !same_head(other_head, head) || other_args.len() != args.len() {
+                return false;
+            }
+            let may_meet = args.iter().zip(&other_args).any(|(a, b)| {
+                a != b && !matches!((&***a, &***b), (Term::Var(_), Term::Var(_)))
+            }) || *other_head != *head;
+            if !may_meet {
+                return false;
+            }
         }
         let Some((ty, level)) = carrier_ty
             .get_or_insert_with(|| match carrier {
@@ -2233,6 +2304,26 @@ fn convertible_atom(
         };
         oracle.convert_term(&cx.gamma, Layer::Prog, tm, &atom.term, ty, level).is_ok()
     })
+}
+
+/// The full projection path `tm` reads, outermost first (`true` for `fst`),
+/// flattening both inline `Fst`/`Snd` projections and named `RecProj` reads,
+/// together with the underlying non-projection receiver.
+fn full_projection_path<'t>(elab: &Elaborator, tm: &'t Rc<Term>) -> (Vec<bool>, &'t Rc<Term>) {
+    let mut path = Vec::new();
+    let mut cur = tm;
+    loop {
+        if let Some((first, pair)) = crate::spelling::proj_of(cur) {
+            path.push(first);
+            cur = pair;
+        } else if let Some((named_path, receiver)) = GeneratedDefs(elab).named_field_read(cur) {
+            path.extend(named_path);
+            cur = receiver;
+        } else {
+            break;
+        }
+    }
+    (path, cur)
 }
 
 /// Is `tm` a field read: an inline projection, or a named one

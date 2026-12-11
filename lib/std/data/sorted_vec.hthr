@@ -21,6 +21,7 @@ import list;
 import world;
 import solver_laws;
 import solver_push_inv for tactics;
+import solver_induct for tactics;
 import collection_api;
 
 // ---------------------------------------------------------------------------
@@ -41,10 +42,7 @@ fn StrictlySorted(xs: List<Nat>) → Type {
 }
 
 theorem all_gt_weaken(x, y: Nat, xs: List<Nat>, le: x <= y, h: AllGt(y, xs)): AllGt(x, xs) {
-    match xs {
-        Nil => trivial,
-        Cons(hd, rest) => And({ let _ = hd; let _ = h.left; omega }, all_gt_weaken(x, y, rest, le, h.right)),
-    }
+    by auto_induct()
 }
 
 theorem all_gt_mem(x, y: Nat, xs: List<Nat>, h: AllGt(x, xs), m: list::Mem(y, xs)): x < y {
@@ -67,7 +65,7 @@ theorem all_gt_not_mem(x: Nat, xs: List<Nat>, h: AllGt(x, xs)): ¬list::Mem(x, x
 theorem all_gt_at(x: Nat, xs: List<Nat>, h: AllGt(x, xs), i: Nat, hi: ∥i < xs.len()∥):
     x < List::at_squashed(xs, i, hi) {
     match xs {
-        Nil => false_elim(unsquash_empty(hi)),
+        Nil => known,
         Cons(_, rest) => match i {
             Zero => h.left,
             Succ(k) => all_gt_at(x, rest, h.right, k, hi),
@@ -79,7 +77,7 @@ theorem sorted_mono_lt(xs: List<Nat>, hs: StrictlySorted(xs), i, j_idx: Nat,
     hij: i < j_idx, hi: ∥i < xs.len()∥, hj: ∥j_idx < xs.len()∥):
     List::at_squashed(xs, i, hi) < List::at_squashed(xs, j_idx, hj) {
     match xs {
-        Nil => false_elim(unsquash_empty(hi)),
+        Nil => known,
         Cons(hd, rest) => match i {
             Zero => match j_idx {
                 Zero => { let ff: False = omega; false_elim(ff) },
@@ -97,12 +95,7 @@ theorem sorted_mono_le(xs: List<Nat>, hs: StrictlySorted(xs), i, j_idx: Nat,
     hij: i <= j_idx, hi: ∥i < xs.len()∥, hj: ∥j_idx < xs.len()∥):
     List::at_squashed(xs, i, hi) <= List::at_squashed(xs, j_idx, hj) {
     match Nat::eq_dec(i, j_idx) {
-        Inl(eq) => {
-            let at_eq: (List::at_squashed(xs, i, hi) = List::at_squashed(xs, j_idx, hj)) =
-                (j(eq, λ k _ => (hk: ∥k < xs.len()∥) → List::at_squashed(xs, i, hi) = List::at_squashed(xs, k, hk),
-                    λ _ => refl))(hj);
-            omega
-        },
+        Inl(eq) => rewrite(eq, { omega }),
         Inr(ne) => {
             let lt = sorted_mono_lt(xs, hs, i, j_idx, { let _ = ne; omega }, hi, hj);
             omega
@@ -113,7 +106,7 @@ theorem sorted_mono_le(xs: List<Nat>, hs: StrictlySorted(xs), i, j_idx: Nat,
 theorem list_nth_of_at_sq(xs: List<Nat>, i: Nat, h: ∥i < xs.len()∥):
     xs.nth(i) = Some(List::at_squashed(xs, i, h)) {
     match xs {
-        Nil => false_elim(unsquash_empty(h)),
+        Nil => known,
         Cons(_, rest) => match i {
             Zero => refl,
             Succ(k) => list_nth_of_at_sq(rest, k, h),
@@ -124,7 +117,7 @@ theorem list_nth_of_at_sq(xs: List<Nat>, i: Nat, h: ∥i < xs.len()∥):
 theorem mem_of_at_sq(xs: List<Nat>, i: Nat, h: ∥i < xs.len()∥):
     list::Mem(List::at_squashed(xs, i, h), xs) {
     match xs {
-        Nil => false_elim(unsquash_empty(h)),
+        Nil => known,
         Cons(_, rest) => match i {
             Zero => Inl(refl),
             Succ(k) => Inr(mem_of_at_sq(rest, k, h)),
@@ -265,16 +258,7 @@ fn sorted_insert(xs: List<Nat>, x: Nat) → List<Nat> {
 
 theorem all_gt_sorted_insert(a, x: Nat, xs: List<Nat>, hax: a < x, ha: AllGt(a, xs)):
     AllGt(a, sorted_insert(xs, x)) {
-    match xs {
-        Nil => And(hax, trivial),
-        Cons(y, rest) => match (x + 1).le_dec(y) {
-            Inl(_) => And(hax, ha),
-            Inr(_) => match Nat::eq_dec(x, y) {
-                Inl(_) => ha,
-                Inr(_) => And(ha.left, all_gt_sorted_insert(a, x, rest, hax, ha.right)),
-            },
-        },
-    }
+    by auto_induct()
 }
 
 theorem sorted_insert_sorted(xs: List<Nat>, x: Nat, hs: StrictlySorted(xs)):
@@ -307,28 +291,7 @@ theorem mem_sorted_insert_same(xs: List<Nat>, x: Nat): list::Mem(x, sorted_inser
 
 theorem mem_sorted_insert_other(xs: List<Nat>, x, z: Nat, ne: z ≠ x):
     list::Mem(z, sorted_insert(xs, x)) ↔ list::Mem(z, xs) {
-    match xs {
-        Nil => Iff(
-            λ m => match m { Inl(eq) => false_elim(ne(eq)), Inr(f) => f },
-            λ f => false_elim(f),
-        ),
-        Cons(y, rest) => match (x + 1).le_dec(y) {
-            Inl(_) => Iff(
-                λ m => match m { Inl(eq) => false_elim(ne(eq)), Inr(mr) => mr },
-                λ m => Inr(m),
-            ),
-            Inr(_) => match Nat::eq_dec(x, y) {
-                Inl(_) => Iff(λ m => m, λ m => m),
-                Inr(_) => {
-                    let ih = mem_sorted_insert_other(rest, x, z, ne);
-                    Iff(
-                        λ m => match m { Inl(eq) => Inl(eq), Inr(mr) => Inr(ih.mp(mr)) },
-                        λ m => match m { Inl(eq) => Inl(eq), Inr(mr) => Inr(ih.mpr(mr)) },
-                    )
-                },
-            },
-        },
-    }
+    by auto_induct()
 }
 
 fn sorted_remove(xs: List<Nat>, x: Nat) → List<Nat> {
@@ -343,13 +306,7 @@ fn sorted_remove(xs: List<Nat>, x: Nat) → List<Nat> {
 
 theorem all_gt_sorted_remove(a, x: Nat, xs: List<Nat>, ha: AllGt(a, xs)):
     AllGt(a, sorted_remove(xs, x)) {
-    match xs {
-        Nil => trivial,
-        Cons(y, rest) => match Nat::eq_dec(x, y) {
-            Inl(_) => ha.right,
-            Inr(_) => And(ha.left, all_gt_sorted_remove(a, x, rest, ha.right)),
-        },
-    }
+    by auto_induct()
 }
 
 theorem sorted_remove_sorted(xs: List<Nat>, x: Nat, hs: StrictlySorted(xs)):
@@ -379,22 +336,7 @@ theorem not_mem_sorted_remove_same(xs: List<Nat>, x: Nat, hs: StrictlySorted(xs)
 
 theorem mem_sorted_remove_other(xs: List<Nat>, x, z: Nat, ne: z ≠ x):
     list::Mem(z, sorted_remove(xs, x)) ↔ list::Mem(z, xs) {
-    match xs {
-        Nil => Iff(λ f => f, λ f => f),
-        Cons(y, rest) => match Nat::eq_dec(x, y) {
-            Inl(eq) => Iff(
-                λ mr => Inr(mr),
-                λ m => match m { Inl(ez) => false_elim(ne(trans(ez, sym(eq)))), Inr(mr) => mr },
-            ),
-            Inr(_) => {
-                let ih = mem_sorted_remove_other(rest, x, z, ne);
-                Iff(
-                    λ m => match m { Inl(ez) => Inl(ez), Inr(mr) => Inr(ih.mp(mr)) },
-                    λ m => match m { Inl(ez) => Inl(ez), Inr(mr) => Inr(ih.mpr(mr)) },
-                )
-            },
-        },
-    }
+    by auto_induct()
 }
 
 // ---------------------------------------------------------------------------
@@ -461,10 +403,7 @@ theorem sorted_vec_lb_spec(s: SortedVec, x: Nat, hs: StrictlySorted(s.elems)):
     LowerBoundSpec(s.elems, x, s.lower_bound(x)) {
     bsearch_fuel_spec(s.elems, hs, x, s.elems.len(), 0, s.elems.len(), { omega }, { omega }, { omega },
         λ k ltk _ => { let ff: False = omega; false_elim(ff) },
-        λ k gek hk => {
-            let ff: ∥False∥ = within Squash { let ltk <- hk; omega };
-            false_elim(unsquash_empty(ff))
-        })
+        λ k gek hk => omega)
 }
 
 theorem SortedVec::lower_bound_le(s: SortedVec, x: Nat): s.lower_bound(x) <= s.len() {
@@ -585,7 +524,10 @@ theorem SortedVec::mem_insert_other(s: SortedVec, x, z: Nat, ne: z ≠ x):
 }
 
 theorem SortedVec::not_mem_remove_same(s: SortedVec, x: Nat): ¬s.remove(x).Mem(x) {
-    λ m => unsquash_empty(squash_map(s.sorted, λ hs => not_mem_sorted_remove_same(s.elems, x, hs, m)))
+    within Squash {
+        let hs <- s.sorted;
+        λ m => not_mem_sorted_remove_same(s.elems, x, hs, m)
+    }
 }
 
 theorem SortedVec::mem_remove_other(s: SortedVec, x, z: Nat, ne: z ≠ x):

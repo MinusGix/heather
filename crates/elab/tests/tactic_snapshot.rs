@@ -153,7 +153,7 @@ fn nodes_are_view_layers() {
     assert!(name.contains("add") || name == "+", "{name}");
     let [x, one] = snap.nodes[sum].args[..] else { panic!("`+` has two written arguments: {snap:#?}") };
     assert_eq!(snap.nodes[x].head, SnapHead::Local(local_id(&snap, "x")));
-    assert_eq!(snap.nodes[one].head, SnapHead::Lit(1));
+    assert_eq!(snap.nodes[one].head, SnapHead::Lit(heather_kernel::term::Numeral::from_u64(1)));
     // The two sides are one term, so one node.
     assert_eq!(l, r, "{snap:#?}");
 }
@@ -250,8 +250,8 @@ fn one_request_reads_the_goal() {
     let snap = seen.snap.unwrap();
     assert_children_first(&snap);
     // Deep enough to reach the numerals under both sides.
-    assert!(snap.nodes.iter().any(|n| n.head == SnapHead::Lit(2)), "{snap:#?}");
-    assert!(snap.nodes.iter().any(|n| n.head == SnapHead::Lit(0)), "{snap:#?}");
+    assert!(snap.nodes.iter().any(|n| n.head == SnapHead::Lit(heather_kernel::term::Numeral::from_u64(2))), "{snap:#?}");
+    assert!(snap.nodes.iter().any(|n| n.head == SnapHead::Lit(heather_kernel::term::Numeral::from_u64(0))), "{snap:#?}");
 }
 
 /// A Heather tactic asks the same request through `Tac` and gets the same

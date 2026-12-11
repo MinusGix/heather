@@ -1,0 +1,578 @@
+// Certified Native x86-64 Proof-Producing Congruence Closure (`cc_solve`),
+// written as idiomatic `owned fn` over `buf: &mut List<u64>` and compiled via
+// `heather compile-owned` (`crates/linked/generated/OWNED.tsv`).
+//
+// Implements binary-curried Nieuwenhuis–Oliveras proof-producing congruence
+// closure over a caller-owned flat `&mut [u64]` word buffer (identical layout
+// to `crates/linked/src/cc.rs`, zero byte-packing overhead):
+//   - Union-find with union-by-size and final path compression (`O(alpha(n))`).
+//   - Open-addressed power-of-2 multiplicative signature hash table (`O(1)`).
+//   - Separate intrusive `left`/`right` use-lists per e-class.
+//   - Constructor injectivity (`CtorInj`) and disjointness (`CtorDisjoint`)
+//     over curried constructor spines of arbitrary arity.
+//   - Uncompressed Nieuwenhuis–Oliveras proof forest (`pf_parent`) with
+//     smaller-tree re-rooting and LCA-based `explain(u, v)` proof extraction.
+//
+// Buffer word layout (`u64` words, `NODE_STRIDE = 12`, `AUX_STRIDE = 6`):
+//   Header `buf[0..24]`:
+//     0: status        (0 = sat, 1 = target proved, 2 = conflict, 3 = overflow)
+//     1: n_nodes       (node `i` at `24 + i * 12`)
+//     2: n_eqs         (eq `k` at `eqs_base + k * 2`: `[lhs, rhs]`)
+//     3: n_neqs        (neq `k` at `eqs_base + 2*n_eqs + k*2`)
+//     4: target_lhs    (`0xFFFFFFFFFFFFFFFF` = none)
+//     5: target_rhs
+//     6: conflict_kind (1 = NeqClash(neq_idx), 2 = CtorDisjoint(c1, c2))
+//     7: conflict_a
+//     8: conflict_b
+//     9: proof_len     (number of 6-word proof edges at `proof_base`)
+//    10: sig_mask      (`sig_cap - 1`, power-of-2 minus 1)
+//    11: aux_base      (`n_nodes * 6` aux array)
+//    12: sig_base      (`(sig_mask + 1) * 3` signature table)
+//    13: work_base     (`max_work * 5` worklist / explain queue)
+//    14: proof_base    (`max_proof * 6` proof edge output)
+//    15: eqs_base      (input eqs + neqs)
+//    16: max_work
+//    17: max_proof
+//    18: work_head
+//    19: work_tail
+//    20: ex_head
+//    21: ex_tail
+//    22: ex_status     (0 = ok, 3 = overflow)
+//    23: reserved
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_omega;
+import loop;
+import owned;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+import list_words;
+
+// ---------------------------------------------------------------------------
+// 1. Word accessors and pure helpers
+
+owned fn cc_rd(buf: List<u64>, idx: u64) → u64 {
+    buf.nth(idx.toNat()).unwrap_or(0)
+}
+
+owned fn cc_wr(buf: &mut List<u64>, idx, v: u64) {
+    buf[idx.toNat()] := v;
+}
+
+owned fn cc_sig_hash(rl, rr, mask: u64) → u64 {
+    let h1 = (rl + 1) * 0x9E3779B97F4A7C15;
+    let h2 = (rr + 1) * 0xBF58476D1CE4E5B9;
+    let h = h1.bxor(h2 >> 17).bxor(h2 << 13);
+    h.bxor(h >> 31) & mask
+}
+
+// ---------------------------------------------------------------------------
+// 2. Union-find (read-only find with bounded loop, plus final compression)
+
+owned fn cc_find(buf: List<u64>, start: u64) → u64 {
+    let mut cur: u64 = start;
+    let mut fuel: u64 = 32;
+    while 0 < fuel decreases fuel.toNat() {
+        let p = cc_rd(buf, 24 + cur * 12 + 5);
+        if p = cur { break; }
+        cur := p;
+        fuel := fuel - 1;
+    }
+    cur
+}
+
+owned fn cc_compress_all(buf: &mut List<u64>, n_nodes: u64) {
+    for i in 0..n_nodes {
+        let r = cc_find(buf, i);
+        cc_wr(&mut buf, 24 + i * 12 + 5, r);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Signature hash table & worklist queue
+
+// Probe for `(rl, rr)` in `sig_table`.
+// Returns `(1 << 63) | slot` if found, `slot` if empty, or `0xFFFFFFFFFFFFFFFF` if full.
+owned fn cc_sig_probe(buf: List<u64>, rl, rr: u64) → u64 {
+    let mask = cc_rd(buf, 10);
+    let sig_base = cc_rd(buf, 12);
+    let mut slot: u64 = cc_sig_hash(rl, rr, mask);
+    let max_probes: u64 = if mask < 64 { mask + 1 } else { 64 };
+    let mut fuel: u64 = max_probes;
+    let mut res: u64 = 0xFFFFFFFFFFFFFFFF;
+    while 0 < fuel decreases fuel.toNat() {
+        let sb = sig_base + slot * 3;
+        let kl = cc_rd(buf, sb);
+        if kl = 0 {
+            res := slot;
+            break;
+        }
+        if kl = rl + 1 {
+            if cc_rd(buf, sb + 1) = rr {
+                res := 0x8000000000000000 | slot;
+                break;
+            }
+        }
+        slot := (slot + 1) & mask;
+        fuel := fuel - 1;
+    }
+    res
+}
+
+owned fn cc_enqueue(buf: &mut List<u64>, a, b, kind, arg_a, arg_b: u64) {
+    let tail = cc_rd(buf, 19);
+    let max_work = cc_rd(buf, 16);
+    if tail < max_work {
+        let pos = cc_rd(buf, 13) + tail * 5;
+        cc_wr(&mut buf, pos, a);
+        cc_wr(&mut buf, pos + 1, b);
+        cc_wr(&mut buf, pos + 2, kind);
+        cc_wr(&mut buf, pos + 3, arg_a);
+        cc_wr(&mut buf, pos + 4, arg_b);
+        cc_wr(&mut buf, 19, tail + 1);
+    } else {
+        cc_wr(&mut buf, 0, 3);
+    }
+}
+
+owned fn cc_register_sig(buf: &mut List<u64>, p: u64) {
+    let nb = 24 + p * 12;
+    let rl = cc_find(buf, cc_rd(buf, nb + 1));
+    let rr = cc_find(buf, cc_rd(buf, nb + 2));
+    let pr = cc_sig_probe(buf, rl, rr);
+    if pr = 0xFFFFFFFFFFFFFFFF {
+        cc_wr(&mut buf, 0, 3);
+    } else {
+        let sig_base = cc_rd(buf, 12);
+        if pr < 0x8000000000000000 {
+            let sb = sig_base + pr * 3;
+            cc_wr(&mut buf, sb, rl + 1);
+            cc_wr(&mut buf, sb + 1, rr);
+            cc_wr(&mut buf, sb + 2, p);
+        } else {
+            let slot = pr & 0x7FFFFFFFFFFFFFFF;
+            let q = cc_rd(buf, sig_base + slot * 3 + 2);
+            if cc_find(buf, p) ≠ cc_find(buf, q) {
+                cc_enqueue(&mut buf, p, q, 2, p, q);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Initialization: use-lists, signature table, class_ctor, input equations
+
+owned fn cc_link_use_l(buf: &mut List<u64>, p, l_rep: u64) {
+    let aux = cc_rd(buf, 11);
+    let al = aux + l_rep * 6;
+    let ap = aux + p * 6;
+    cc_wr(&mut buf, ap + 1, cc_rd(buf, al));
+    cc_wr(&mut buf, al, p);
+}
+
+owned fn cc_link_use_r(buf: &mut List<u64>, p, r_rep: u64) {
+    let aux = cc_rd(buf, 11);
+    let ar = aux + r_rep * 6;
+    let ap = aux + p * 6;
+    cc_wr(&mut buf, ap + 3, cc_rd(buf, ar + 2));
+    cc_wr(&mut buf, ar + 2, p);
+}
+
+owned fn cc_init(buf: &mut List<u64>, n_nodes, n_eqs: u64) {
+    let aux = cc_rd(buf, 11);
+    for i in 0..n_nodes {
+        let nb = 24 + i * 12;
+        if cc_rd(buf, nb + 3) ≠ 0 {
+            cc_wr(&mut buf, aux + i * 6 + 4, i);
+        }
+        if cc_rd(buf, nb) = 1 {
+            let l = cc_rd(buf, nb + 1);
+            let r = cc_rd(buf, nb + 2);
+            cc_link_use_l(&mut buf, i, l);
+            cc_link_use_r(&mut buf, i, r);
+            cc_register_sig(&mut buf, i);
+        }
+    }
+    let eqs_base = cc_rd(buf, 15);
+    for k in 0..n_eqs {
+        let eb = eqs_base + k * 2;
+        let l = cc_rd(buf, eb);
+        let r = cc_rd(buf, eb + 1);
+        cc_enqueue(&mut buf, l, r, 1, k, 0);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Proof-forest re-rooting & edge attachment
+
+owned fn cc_pf_reroot(buf: &mut List<u64>, start: u64) {
+    let mut cur: u64 = start;
+    let mut prev: u64 = 0xFFFFFFFFFFFFFFFF;
+    let mut pkd: u64 = 0;
+    let mut pa: u64 = 0;
+    let mut pb: u64 = 0;
+    let mut fuel: u64 = cc_rd(buf, 1);
+    while 0 < fuel decreases fuel.toNat() {
+        if cur = 0xFFFFFFFFFFFFFFFF { break; }
+        let nb = 24 + cur * 12;
+        let nxt = cc_rd(buf, nb + 7);
+        let nkd = (cc_rd(buf, nb + 8) << 1) | cc_rd(buf, nb + 11).bxor(1);
+        let npa = cc_rd(buf, nb + 9);
+        let npb = cc_rd(buf, nb + 10);
+        cc_wr(&mut buf, nb + 7, prev);
+        cc_wr(&mut buf, nb + 8, pkd >> 1);
+        cc_wr(&mut buf, nb + 9, pa);
+        cc_wr(&mut buf, nb + 10, pb);
+        cc_wr(&mut buf, nb + 11, pkd & 1);
+        prev := cur;
+        cur := nxt;
+        pkd := nkd;
+        pa := npa;
+        pb := npb;
+        fuel := fuel - 1;
+    }
+}
+
+owned fn cc_pf_link(buf: &mut List<u64>, a, b, kd, arg_a, arg_b: u64) {
+    cc_pf_reroot(&mut buf, a);
+    let nb = 24 + a * 12;
+    cc_wr(&mut buf, nb + 7, b);
+    cc_wr(&mut buf, nb + 8, kd >> 1);
+    cc_wr(&mut buf, nb + 9, arg_a);
+    cc_wr(&mut buf, nb + 10, arg_b);
+    cc_wr(&mut buf, nb + 11, kd & 1);
+}
+
+// ---------------------------------------------------------------------------
+// 6. Constructor injectivity/disjointness & use-list propagation on merge
+
+owned fn cc_merge_ctors(buf: &mut List<u64>, r_big, r_small: u64) {
+    let aux = cc_rd(buf, 11);
+    let ab = aux + r_big * 6;
+    let as0 = aux + r_small * 6;
+    let c1 = cc_rd(buf, ab + 4);
+    let c2 = cc_rd(buf, as0 + 4);
+    if c2 ≠ 0xFFFFFFFFFFFFFFFF {
+        if c1 = 0xFFFFFFFFFFFFFFFF {
+            cc_wr(&mut buf, ab + 4, c2);
+        } else {
+            let t1 = cc_rd(buf, 24 + c1 * 12 + 3);
+            let t2 = cc_rd(buf, 24 + c2 * 12 + 3);
+            if (t1 ≠ 0) && (t1 = t2) {
+                if cc_rd(buf, 24 + c1 * 12 + 4) ≠ cc_rd(buf, 24 + c2 * 12 + 4) {
+                    cc_wr(&mut buf, 0, 2);
+                    cc_wr(&mut buf, 6, 2);
+                    cc_wr(&mut buf, 7, c1);
+                    cc_wr(&mut buf, 8, c2);
+                } else {
+                    let mut n1: u64 = c1;
+                    let mut n2: u64 = c2;
+                    let mut rem: u64 = cc_rd(buf, aux + c1 * 6 + 5);
+                    while 0 < rem decreases rem.toNat() {
+                        let fidx = rem - 1;
+                        let b1 = 24 + n1 * 12;
+                        let b2 = 24 + n2 * 12;
+                        let r1 = cc_rd(buf, b1 + 2);
+                        let r2 = cc_rd(buf, b2 + 2);
+                        cc_enqueue(&mut buf, r1, r2, 3, c1, (c2 << 16) | fidx);
+                        n1 := cc_rd(buf, b1 + 1);
+                        n2 := cc_rd(buf, b2 + 1);
+                        rem := fidx;
+                    }
+                }
+            }
+        }
+    }
+}
+
+owned fn cc_move_uses(buf: &mut List<u64>, r_big, r_small: u64) {
+    let aux = cc_rd(buf, 11);
+    let as0 = aux + r_small * 6;
+    let mut cur_l: u64 = cc_rd(buf, as0);
+    let mut cur_r: u64 = cc_rd(buf, as0 + 2);
+    cc_wr(&mut buf, as0, 0xFFFFFFFFFFFFFFFF);
+    cc_wr(&mut buf, as0 + 2, 0xFFFFFFFFFFFFFFFF);
+    let mut fuel_l: u64 = cc_rd(buf, 1);
+    while 0 < fuel_l decreases fuel_l.toNat() {
+        if cur_l = 0xFFFFFFFFFFFFFFFF { break; }
+        let nxt = cc_rd(buf, aux + cur_l * 6 + 1);
+        cc_link_use_l(&mut buf, cur_l, r_big);
+        cc_register_sig(&mut buf, cur_l);
+        cur_l := nxt;
+        fuel_l := fuel_l - 1;
+    }
+    let mut fuel_r: u64 = cc_rd(buf, 1);
+    while 0 < fuel_r decreases fuel_r.toNat() {
+        if cur_r = 0xFFFFFFFFFFFFFFFF { break; }
+        let nxt = cc_rd(buf, aux + cur_r * 6 + 3);
+        cc_link_use_r(&mut buf, cur_r, r_big);
+        cc_register_sig(&mut buf, cur_r);
+        cur_r := nxt;
+        fuel_r := fuel_r - 1;
+    }
+}
+
+owned fn cc_do_union(buf: &mut List<u64>, r_big, r_small: u64) {
+    let bb = 24 + r_big * 12;
+    let bs = 24 + r_small * 12;
+    cc_wr(&mut buf, bs + 5, r_big);
+    cc_wr(&mut buf, bb + 6, cc_rd(buf, bb + 6) + cc_rd(buf, bs + 6));
+    cc_move_uses(&mut buf, r_big, r_small);
+    cc_merge_ctors(&mut buf, r_big, r_small);
+}
+
+owned fn cc_saturate(buf: &mut List<u64>) {
+    let mut fuel: u64 = cc_rd(buf, 16);
+    while 0 < fuel decreases fuel.toNat() {
+        if cc_rd(buf, 0) ≠ 0 { break; }
+        let head = cc_rd(buf, 18);
+        let tail = cc_rd(buf, 19);
+        if !(head < tail) { break; }
+        cc_wr(&mut buf, 18, head + 1);
+        let pos = cc_rd(buf, 13) + head * 5;
+        let a = cc_rd(buf, pos);
+        let b = cc_rd(buf, pos + 1);
+        let ra = cc_find(buf, a);
+        let rb = cc_find(buf, b);
+        if ra ≠ rb {
+            let sa = cc_rd(buf, 24 + ra * 12 + 6);
+            let sb = cc_rd(buf, 24 + rb * 12 + 6);
+            let kind = cc_rd(buf, pos + 2);
+            let arg_a = cc_rd(buf, pos + 3);
+            let arg_b = cc_rd(buf, pos + 4);
+            if sa < sb {
+                cc_pf_link(&mut buf, a, b, kind << 1, arg_a, arg_b);
+                cc_do_union(&mut buf, rb, ra);
+            } else {
+                cc_pf_link(&mut buf, b, a, (kind << 1) | 1, arg_a, arg_b);
+                cc_do_union(&mut buf, ra, rb);
+            }
+        }
+        fuel := fuel - 1;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 7. Nieuwenhuis–Oliveras `explain(u, v)` via LCA in `pf_parent`
+
+owned fn cc_pf_depth(buf: List<u64>, start: u64) → u64 {
+    let mut cur: u64 = start;
+    let mut d: u64 = 0;
+    let mut fuel: u64 = cc_rd(buf, 1);
+    while 0 < fuel decreases fuel.toNat() {
+        if cur = 0xFFFFFFFFFFFFFFFF { break; }
+        let p = cc_rd(buf, 24 + cur * 12 + 7);
+        if p = 0xFFFFFFFFFFFFFFFF { break; }
+        cur := p;
+        d := d + 1;
+        fuel := fuel - 1;
+    }
+    d
+}
+
+owned fn cc_pf_up(buf: List<u64>, start, steps: u64) → u64 {
+    let mut cur: u64 = start;
+    let mut rem: u64 = steps;
+    while 0 < rem decreases rem.toNat() {
+        if cur = 0xFFFFFFFFFFFFFFFF { break; }
+        cur := cc_rd(buf, 24 + cur * 12 + 7);
+        rem := rem - 1;
+    }
+    cur
+}
+
+owned fn cc_pf_lca(buf: List<u64>, u0, v0: u64) → u64 {
+    let du = cc_pf_depth(buf, u0);
+    let dv = cc_pf_depth(buf, v0);
+    let mut u: u64 = if dv < du { cc_pf_up(buf, u0, du - dv) } else { u0 };
+    let mut v: u64 = if du < dv { cc_pf_up(buf, v0, dv - du) } else { v0 };
+    let mut fuel: u64 = cc_rd(buf, 1);
+    while 0 < fuel decreases fuel.toNat() {
+        if (u = v) || (u = 0xFFFFFFFFFFFFFFFF) || (v = 0xFFFFFFFFFFFFFFFF) { break; }
+        u := cc_rd(buf, 24 + u * 12 + 7);
+        v := cc_rd(buf, 24 + v * 12 + 7);
+        fuel := fuel - 1;
+    }
+    u
+}
+
+owned fn cc_proof_has_edge(buf: List<u64>, u, v: u64) → u64 {
+    let pbase = cc_rd(buf, 14);
+    let plen = cc_rd(buf, 9);
+    let mut hit: u64 = 0;
+    for i in 0..plen {
+        let eb = pbase + i * 6;
+        let eu = cc_rd(buf, eb);
+        let ev = cc_rd(buf, eb + 1);
+        if ((eu = u) && (ev = v)) || ((eu = v) && (ev = u)) {
+            hit := 1;
+            break;
+        }
+    }
+    hit
+}
+
+owned fn cc_ex_push(buf: &mut List<u64>, u, v: u64) {
+    if u ≠ v {
+        let tail = cc_rd(buf, 21);
+        if tail < cc_rd(buf, 16) {
+            let pos = cc_rd(buf, 13) + tail * 5;
+            cc_wr(&mut buf, pos, u);
+            cc_wr(&mut buf, pos + 1, v);
+            cc_wr(&mut buf, 21, tail + 1);
+        } else {
+            cc_wr(&mut buf, 22, 3);
+        }
+    }
+}
+
+owned fn cc_emit_pf_edge(buf: &mut List<u64>, node: u64) {
+    let nb = 24 + node * 12;
+    let par = cc_rd(buf, nb + 7);
+    if cc_proof_has_edge(buf, node, par) = 0 {
+        let plen = cc_rd(buf, 9);
+        if !(plen < cc_rd(buf, 17)) {
+            cc_wr(&mut buf, 22, 3);
+        } else {
+            let pos = cc_rd(buf, 14) + plen * 6;
+            let kind = cc_rd(buf, nb + 8);
+            let pa = cc_rd(buf, nb + 9);
+            let pb = cc_rd(buf, nb + 10);
+            let dir = cc_rd(buf, nb + 11);
+            cc_wr(&mut buf, pos, node);
+            cc_wr(&mut buf, pos + 1, par);
+            cc_wr(&mut buf, pos + 2, kind);
+            cc_wr(&mut buf, pos + 3, pa);
+            cc_wr(&mut buf, pos + 4, pb);
+            cc_wr(&mut buf, pos + 5, dir);
+            cc_wr(&mut buf, 9, plen + 1);
+            if kind = 2 {
+                let b1 = 24 + pa * 12;
+                let b2 = 24 + pb * 12;
+                cc_ex_push(&mut buf, cc_rd(buf, b1 + 1), cc_rd(buf, b2 + 1));
+                cc_ex_push(&mut buf, cc_rd(buf, b1 + 2), cc_rd(buf, b2 + 2));
+            } else {
+                if kind = 3 {
+                    cc_ex_push(&mut buf, pa, pb >> 16);
+                }
+            }
+        }
+    }
+}
+
+owned fn cc_walk_to_lca(buf: &mut List<u64>, start, lca: u64) {
+    let mut cur: u64 = start;
+    let mut fuel: u64 = cc_rd(buf, 1);
+    while 0 < fuel decreases fuel.toNat() {
+        if (cur = lca) || (cur = 0xFFFFFFFFFFFFFFFF) { break; }
+        cc_emit_pf_edge(&mut buf, cur);
+        cur := cc_rd(buf, 24 + cur * 12 + 7);
+        fuel := fuel - 1;
+    }
+}
+
+owned fn cc_run_explain(buf: &mut List<u64>, src, dst: u64) → u64 {
+    cc_wr(&mut buf, 9, 0);
+    cc_wr(&mut buf, 20, 0);
+    cc_wr(&mut buf, 21, 0);
+    cc_wr(&mut buf, 22, 0);
+    cc_ex_push(&mut buf, src, dst);
+    let mut fuel: u64 = cc_rd(buf, 17);
+    while 0 < fuel decreases fuel.toNat() {
+        if cc_rd(buf, 22) ≠ 0 { break; }
+        let eh = cc_rd(buf, 20);
+        if !(eh < cc_rd(buf, 21)) { break; }
+        cc_wr(&mut buf, 20, eh + 1);
+        let pos = cc_rd(buf, 13) + eh * 5;
+        let u = cc_rd(buf, pos);
+        let v = cc_rd(buf, pos + 1);
+        if u ≠ v {
+            let lca = cc_pf_lca(buf, u, v);
+            cc_walk_to_lca(&mut buf, u, lca);
+            cc_walk_to_lca(&mut buf, v, lca);
+        }
+        fuel := fuel - 1;
+    }
+    if cc_rd(buf, 22) = 3 {
+        cc_wr(&mut buf, 0, 3);
+        3
+    } else {
+        cc_rd(buf, 0)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 8. Top-level entry point: `cc_solve`
+
+owned fn cc_solve(buf: &mut List<u64>, mode: u64) → u64 {
+    if mode ≠ 0 {
+        let tl = cc_rd(buf, 4);
+        let tr = cc_rd(buf, 5);
+        cc_run_explain(&mut buf, tl, tr)
+    } else {
+        let n_nodes = cc_rd(buf, 1);
+        let n_eqs = cc_rd(buf, 2);
+        let n_neqs = cc_rd(buf, 3);
+        cc_init(&mut buf, n_nodes, n_eqs);
+        cc_saturate(&mut buf);
+        cc_compress_all(&mut buf, n_nodes);
+        let st = cc_rd(buf, 0);
+        if st = 3 {
+            3
+        } else {
+            if st = 2 {
+                let c1 = cc_rd(buf, 7);
+                let c2 = cc_rd(buf, 8);
+                cc_run_explain(&mut buf, c1, c2)
+            } else {
+                let neqs_base = cc_rd(buf, 15) + n_eqs * 2;
+                let mut hit: u64 = n_neqs;
+                for k in 0..n_neqs {
+                    let nb = neqs_base + k * 2;
+                    let l = cc_rd(buf, nb);
+                    let r = cc_rd(buf, nb + 1);
+                    if cc_find(buf, l) = cc_find(buf, r) {
+                        hit := k;
+                        break;
+                    }
+                }
+                if hit < n_neqs {
+                    cc_wr(&mut buf, 0, 2);
+                    cc_wr(&mut buf, 6, 1);
+                    cc_wr(&mut buf, 7, hit);
+                    cc_wr(&mut buf, 8, 0);
+                    let nb = neqs_base + hit * 2;
+                    let l = cc_rd(buf, nb);
+                    let r = cc_rd(buf, nb + 1);
+                    cc_run_explain(&mut buf, l, r)
+                } else {
+                    let tl = cc_rd(buf, 4);
+                    let tr = cc_rd(buf, 5);
+                    if (tl ≠ 0xFFFFFFFFFFFFFFFF) && (cc_find(buf, tl) = cc_find(buf, tr)) {
+                        cc_wr(&mut buf, 0, 1);
+                        cc_run_explain(&mut buf, tl, tr)
+                    } else {
+                        0
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 11. Closed-form totality / precondition certificate (`SpecTotal`)
+//
+// Proves via `spec_auto::prove_spec_total` (staged literal ranks + adaptive
+// chunking) that `cc_solve`'s lowered level-2 precondition (`spec_pres`) holds
+// on every well-typed input whose sequence lengths fit in a 64-bit word. With
+// `cc_solve_pres_total` present, `compile-owned` emits `# precondition: closed`
+// and `crates/linked` generates a safe `&mut [u64]` Rust wrapper.
+
+generate prove_spec_total("cc_solve", cc_solve::program);

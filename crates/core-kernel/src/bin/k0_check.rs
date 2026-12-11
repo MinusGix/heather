@@ -1,7 +1,7 @@
 //! Minimal standalone `.k0` checker CLI (zero dependencies outside `std`).
 //!
 //! Usage:
-//!   k0-check [--fuel N] [--allow-axioms] [--strict] [--print-verified] <file.k0>
+//!   k0-check [--fuel N] [--max-level N] [--allow-axioms] [--strict] [--print-verified] <file.k0>
 
 #![forbid(unsafe_code)]
 
@@ -15,9 +15,11 @@ use heather_core_kernel::wire::{decode, encode_bin};
 fn main() {
     let mut args = env::args().skip(1);
     let mut fuel: u64 = 5_000_000;
+    let mut max_level: Option<u64> = None;
     let mut allow_axioms = false;
     let mut strict = false;
     let mut print_verified = false;
+    let mut print_slow: Option<usize> = None;
     let mut emit_bin: Option<String> = None;
     let mut path: Option<String> = None;
 
@@ -27,16 +29,26 @@ fn main() {
                 let v = args.next().unwrap_or_else(|| die("expected value after --fuel"));
                 fuel = v.parse().unwrap_or_else(|_| die("invalid integer for --fuel"));
             }
+            "--max-level" => {
+                let v = args.next().unwrap_or_else(|| die("expected value after --max-level"));
+                let n: u64 = v.parse().unwrap_or_else(|_| die("invalid integer for --max-level"));
+                max_level = Some(n);
+            }
             "--allow-axioms" => allow_axioms = true,
             "--strict" => strict = true,
             "--print-verified" => print_verified = true,
+            "--print-slow" => {
+                let v = args.next().unwrap_or_else(|| die("expected count after --print-slow"));
+                let n: usize = v.parse().unwrap_or_else(|_| die("invalid integer for --print-slow"));
+                print_slow = Some(n);
+            }
             "--emit-bin" => {
                 let p = args.next().unwrap_or_else(|| die("expected path after --emit-bin"));
                 emit_bin = Some(p);
             }
             "-h" | "--help" => {
                 eprintln!(
-                    "usage: k0-check [--fuel N] [--allow-axioms] [--strict] [--print-verified] [--emit-bin <file.k0b>] <file.k0>"
+                    "usage: k0-check [--fuel N] [--max-level N] [--allow-axioms] [--strict] [--print-verified] [--print-slow N] [--emit-bin <file.k0b>] <file.k0>"
                 );
                 return;
             }
@@ -66,6 +78,7 @@ fn main() {
         CheckConfig {
             fuel_per_decl: fuel,
             allow_axioms,
+            max_level,
         },
     );
 
@@ -83,8 +96,28 @@ fn main() {
         }
     }
     for (i, st) in report.statuses.iter().enumerate() {
-        if let DeclStatus::Rejected(err) = st {
-            eprintln!("rejected\t{i}\t{}\t{err}", decls[i].name);
+        match st {
+            DeclStatus::Rejected(err) => {
+                eprintln!("rejected\t{i}\t{}\t{err}", decls[i].name);
+            }
+            DeclStatus::SkippedFuel => {
+                eprintln!("skipped-fuel\t{i}\t{}\t(fuel>{fuel})", decls[i].name);
+            }
+            _ => {}
+        }
+    }
+    if let Some(top_n) = print_slow {
+        let mut ranked: Vec<(u64, usize)> = report
+            .fuel_used
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, f)| *f > 0)
+            .map(|(i, f)| (f, i))
+            .collect();
+        ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        for (used, i) in ranked.into_iter().take(top_n) {
+            eprintln!("fuel\t{used}\t{i}\t{}", decls[i].name);
         }
     }
 

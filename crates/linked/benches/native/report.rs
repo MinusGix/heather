@@ -255,7 +255,7 @@ fn print_data_structures(m: &Measures) {
         let reference = &structure.impls[0];
         println!();
         println!("{} (ds/{}), per {}", structure.title, structure.key, structure.unit);
-        println!("  {:<26}{:>10}{:>10}{:>12}{:>10}{:>9}{:>9}", "workload / implementation", "ns O3", "ns O0", "instr", "kernel", "× time", "× instr");
+        println!("  {:<26}{:>12}{:>12}{:>12}{:>10}{:>9}{:>9}", "workload / implementation", "ns O3", "ns O0", "instr", "kernel", "× time", "× instr");
         for w in workloads {
             let lines: Vec<_> = structure.impls.iter().filter(|i| m.contains_key(&format!("time/release/{}", measured(w, i)))).collect();
             if lines.is_empty() {
@@ -276,7 +276,7 @@ fn print_data_structures(m: &Measures) {
                     _ => String::new(),
                 };
                 println!(
-                    "    {:<24}{:>10}{:>10}{:>12}{:>10}{:>9}{:>9}",
+                    "    {:<24}{:>12}{:>12}{:>12}{:>10}{:>9}{:>9}",
                     i.name,
                     num(time, 2),
                     num(get(m, &format!("time/debug/{id}")), 2),

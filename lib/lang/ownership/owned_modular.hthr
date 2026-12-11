@@ -1,0 +1,2810 @@
+// Compositional O(1)-per-callee transport theorems for `owned fn` checking
+// (`checker.hthr`) and placement (`placement.hthr`).
+//
+// Both `Func::refusal` and `Func::place` are modular: checking or placing a
+// function `f` depends only on `f`'s own body, the type schema `strs`, and
+// the signatures (plus local loop bodies, for placement) of the routines `f`
+// actually calls — never on the bodies of non-loop callees.
+//
+// When a caller splices a previously published `owned fn` `g` (and `g`'s own
+// local loops) into a larger program under a sparse call-index remapping
+// `(srcs, dsts)`, these zero-axiom theorems transport `g`'s already-checked
+// and already-placed proofs into the caller's program in O(|srcs|) kernel work
+// instead of re-evaluating `Func::refusal` and `Func::place` over `g`'s body.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import shape;
+import steps;
+import body::{Var, Place, Mode, Prim, SysOp, Stmt, Test, Body, PMode, Origin, Result, Sig, Func};
+import verdict;
+import checker;
+import bytes_level;
+import placement;
+
+// ---------------------------------------------------------------------------
+// Congruence and CPS eliminators (linear proof-term size: bound variables
+// instead of `let`-substituted existential witnesses)
+
+theorem cong2<A, B, C>(f: A → B → C, a1, a2: A, b1, b2: B, ha: a1 = a2, hb: b1 = b2): f(a1, b1) = f(a2, b2) {
+    j(sym(ha), λ x _ => f(x, b1) = f(a2, b2), cong_fn(λ (y: B) => f(a2, y), hb))
+}
+
+theorem cong3<A, B, C, D>(f: A → B → C → D, a1, a2: A, b1, b2: B, c1, c2: C,
+    ha: a1 = a2, hb: b1 = b2, hc: c1 = c2): f(a1, b1, c1) = f(a2, b2, c2)
+{
+    j(sym(ha), λ x _ => f(x, b1, c1) = f(a2, b2, c2),
+        j(sym(hb), λ y _ => f(a2, y, c1) = f(a2, b2, c2),
+            cong_fn(λ (z: C) => f(a2, b2, z), hc)))
+}
+
+theorem ex_elim<A, P>(Q: A → Type, ex: Exists<A>(Q), k: (a: A) → Q(a) → P): P {
+    k(ex.witness, ex.proof)
+}
+
+theorem and_elim<A, B, P>(h: A ∧ B, k: A → B → P): P {
+    k(h.left, h.right)
+}
+
+theorem bool_then_elim<A, P>(b: Bool, o: Option<A>, a: A, h: b.then(o) = Some(a), k: b = True → o = Some(a) → P): P {
+    match b as λ bx => bx.then(o) = Some(a) → (bx = True → o = Some(a) → P) → P {
+        False => λ no _ => absurd(no),
+        True => λ ho c => c(refl, ho),
+    }(h, k)
+}
+
+theorem opt_and_then_elim<A, B, P>(o: Option<A>, f: A → Option<B>, b: B, h: o.and_then(f) = Some(b),
+    k: (a: A) → o = Some(a) → f(a) = Some(b) → P): P
+{
+    match o as λ ox => ox.and_then(f) = Some(b) → ((a: A) → ox = Some(a) → f(a) = Some(b) → P) → P {
+        None => λ no _ => absurd(no),
+        Some(a) => λ hf c => c(a, refl, hf),
+    }(h, k)
+}
+
+theorem opt_map_elim<A, B, P>(o: Option<A>, f: A → B, b: B, h: o.map(f) = Some(b),
+    k: (a: A) → o = Some(a) → f(a) = b → P): P
+{
+    match o as λ ox => ox.map(f) = Some(b) → ((a: A) → ox = Some(a) → f(a) = b → P) → P {
+        None => λ no _ => absurd(no),
+        Some(a) => λ hs c => c(a, refl, Option::some_inj(f(a), b, hs)),
+    }(h, k)
+}
+
+theorem opt_match_elim<A, B, P>(o: Option<A>, f: A → Option<B>, b: B,
+    h: (match o { None => None, Some(a) => f(a) }) = Some(b),
+    k: (a: A) → o = Some(a) → f(a) = Some(b) → P): P
+{
+    match o as λ ox => (match ox { None => None, Some(a) => f(a) }) = Some(b) → ((a: A) → ox = Some(a) → f(a) = Some(b) → P) → P {
+        None => λ no _ => absurd(no),
+        Some(a) => λ hf c => c(a, refl, hf),
+    }(h, k)
+}
+
+theorem bool_match_elim<A, P>(b: Bool, t: Option<A>, a: A,
+    h: (match b { False => None, True => t }) = Some(a),
+    k: b = True → t = Some(a) → P): P
+{
+    match b as λ bx => (match bx { False => None, True => t }) = Some(a) → (bx = True → t = Some(a) → P) → P {
+        False => λ no _ => absurd(no),
+        True => λ ht c => c(refl, ht),
+    }(h, k)
+}
+
+theorem bool_match_false_elim<A, P>(b: Bool, f: Option<A>, a: A,
+    h: (match b { True => None, False => f }) = Some(a),
+    k: b = False → f = Some(a) → P): P
+{
+    match b as λ bx => (match bx { True => None, False => f }) = Some(a) → (bx = False → f = Some(a) → P) → P {
+        True => λ no _ => absurd(no),
+        False => λ hf c => c(refl, hf),
+    }(h, k)
+}
+
+theorem cons_match_elim<A, B, P>(xs: List<A>, f: A → List<A> → Option<B>, b: B,
+    h: (match xs { Nil => None, Cons(x, rest) => f(x, rest) }) = Some(b),
+    k: (x: A) → (rest: List<A>) → xs = Cons(x, rest) → f(x, rest) = Some(b) → P): P
+{
+    match xs as λ ys => (match ys { Nil => None, Cons(x, rest) => f(x, rest) }) = Some(b) →
+        ((x: A) → (rest: List<A>) → ys = Cons(x, rest) → f(x, rest) = Some(b) → P) → P {
+        Nil => λ no _ => absurd(no),
+        Cons(x, rest) => λ hf c => c(x, rest, refl, hf),
+    }(h, k)
+}
+
+theorem bool_then_intro<A>(b: Bool, {o: Option<A>}, {a: A}, hb: b = True, ho: o = Some(a)): b.then(o) = Some(a) {
+    j(sym(hb), λ bx _ => bx.then(o) = Some(a), ho)
+}
+
+theorem opt_and_then_intro<A, B>(o: Option<A>, {f: A → Option<B>}, a: A, {b: B}, ho: o = Some(a), hf: f(a) = Some(b)): o.and_then(f) = Some(b) {
+    j(sym(ho), λ ox _ => ox.and_then(f) = Some(b), hf)
+}
+
+theorem opt_map_intro<A, B>(o: Option<A>, {f: A → B}, a: A, {b: B}, ho: o = Some(a), hf: f(a) = b): o.map(f) = Some(b) {
+    j(sym(ho), λ ox _ => ox.map(f) = Some(b), cong_fn(λ (y: B) => Some(y), hf))
+}
+
+theorem opt_match_intro<A, B>(o: Option<A>, k: A → Option<B>, a: A, {b: B}, ho: o = Some(a), hk: k(a) = Some(b)):
+    (match o { None => None, Some(x) => k(x) }) = Some(b)
+{
+    j(sym(ho), λ ox _ => (match ox { None => None, Some(x) => k(x) }) = Some(b), hk)
+}
+
+theorem bool_match_intro<A>(b: Bool, {t: Option<A>}, {a: A}, hb: b = True, ht: t = Some(a)):
+    (match b { False => None, True => t }) = Some(a)
+{
+    j(sym(hb), λ bx _ => (match bx { False => None, True => t }) = Some(a), ht)
+}
+
+theorem bool_match_false_intro<A>(b: Bool, {f: Option<A>}, {a: A}, hb: b = False, hf: f = Some(a)):
+    (match b { True => None, False => f }) = Some(a)
+{
+    j(sym(hb), λ bx _ => (match bx { True => None, False => f }) = Some(a), hf)
+}
+
+theorem cons_match_intro<A, B>(xs: List<A>, k: A → List<A> → Option<B>, x: A, rest: List<A>, {b: B},
+    hxs: xs = Cons(x, rest), hk: k(x, rest) = Some(b)):
+    (match xs { Nil => None, Cons(a, t) => k(a, t) }) = Some(b)
+{
+    j(sym(hxs), λ ys _ => (match ys { Nil => None, Cons(a, t) => k(a, t) }) = Some(b), hk)
+}
+
+// ---------------------------------------------------------------------------
+// Sparse call-index renumbering and call-set membership
+
+fn nat_in_list(xs: List<Nat>, x: Nat) → Bool {
+    match xs {
+        Nil => False,
+        Cons(y, rest) => match y.same(x) { True => True, False => nat_in_list(rest, x) },
+    }
+}
+
+fn stmt_calls_in(keys: List<Nat>, st: Stmt) → Bool {
+    match st {
+        Call(g, _, _) => nat_in_list(keys, g),
+        _ => True,
+    }
+}
+
+fn body_calls_in(keys: List<Nat>, b: Body) → Bool {
+    match b {
+        Ret(_) => True,
+        Yield(_) => True,
+        Jump(_) => True,
+        Do(st, rest) => stmt_calls_in(keys, st) && body_calls_in(keys, rest),
+        Join(_, y, n, rest) => body_calls_in(keys, y) && body_calls_in(keys, n) && body_calls_in(keys, rest),
+    }
+}
+
+fn renumber_stmt(m: Nat → Nat, st: Stmt) → Stmt {
+    match st {
+        Call(g, xs, n) => Stmt::Call(m(g), xs, n),
+        _ => st,
+    }
+}
+
+fn renumber_body(m: Nat → Nat, b: Body) → Body {
+    match b {
+        Ret(_) => b,
+        Yield(_) => b,
+        Jump(_) => b,
+        Do(st, rest) => Do(renumber_stmt(m, st), renumber_body(m, rest)),
+        Join(t, y, n, rest) => Join(t, renumber_body(m, y), renumber_body(m, n), renumber_body(m, rest)),
+    }
+}
+
+fn renumber_func(m: Nat → Nat, f: Func) → Func {
+    Func(f.sig, renumber_body(m, f.body))
+}
+
+fn map_sparse(srcs, dsts: List<Nat>, g: Nat) → Nat {
+    match srcs {
+        Nil => g,
+        Cons(k, srest) => match dsts {
+            Nil => g,
+            Cons(v, drest) => match k.same(g) {
+                True => v,
+                False => map_sparse(srest, drest, g),
+            },
+        },
+    }
+}
+
+fn renumber_func_sparse(srcs, dsts: List<Nat>, f: Func) → Func {
+    Func(f.sig, renumber_body(λ g => map_sparse(srcs, dsts, g), f.body))
+}
+
+fn all_calls_in(keys: List<Nat>, fs: List<Func>, idxs: List<Nat>) → Bool {
+    match idxs {
+        Nil => True,
+        Cons(i, rest) => body_calls_in(keys, (func_at(fs, i)).body) && all_calls_in(keys, fs, rest),
+    }
+}
+
+fn jumps_at_list(fs: List<Func>, idxs: List<Nat>) → List<Bool> {
+    match idxs {
+        Nil => Nil,
+        Cons(i, rest) => Cons(body_jumps((func_at(fs, i)).body), jumps_at_list(fs, rest)),
+    }
+}
+
+theorem all_calls_in_lookup(keys: List<Nat>, fs: List<Func>, idxs: List<Nat>):
+    all_calls_in(keys, fs, idxs) = True →
+    (pos, k: Nat) → idxs.nth(pos) = Some(k) →
+    body_calls_in(keys, (func_at(fs, k)).body) = True
+{
+    match idxs {
+        Nil => λ _ pos _ hat => absurd(hat),
+        Cons(i, rest) => λ hall pos k hat =>
+            and_elim((body_calls_in(keys, (func_at(fs, i)).body)).and_true_parts(all_calls_in(keys, fs, rest), hall),
+                λ hhead htail => match pos as λ p => (Cons(i, rest)).nth(p) = Some(k) → body_calls_in(keys, (func_at(fs, k)).body) = True {
+                    Zero => λ h0 => j(Option::some_inj(i, k, h0), λ x _ => body_calls_in(keys, (func_at(fs, x)).body) = True, hhead),
+                    Succ(p) => λ hp => all_calls_in_lookup(keys, fs, rest, htail, p, k, hp),
+                }(hat)),
+    }
+}
+
+theorem jumps_at_list_lookup(fs: List<Func>, idxs: List<Nat>):
+    (bs: List<Bool>) → jumps_at_list(fs, idxs) = bs →
+    (pos, k: Nat) → (b: Bool) →
+    idxs.nth(pos) = Some(k) → bs.nth(pos) = Some(b) →
+    body_jumps((func_at(fs, k)).body) = b
+{
+    match idxs {
+        Nil => λ _ _ pos _ _ hat _ => absurd(hat),
+        Cons(i, rest) => λ bs heq pos k b hat hbt => {
+            have hbt2: ((Cons(body_jumps((func_at(fs, i)).body), jumps_at_list(fs, rest))).nth(pos) = Some(b)) =
+                j(sym(heq), λ xs _ => xs.nth(pos) = Some(b), hbt);
+            match pos as λ p => (Cons(i, rest)).nth(p) = Some(k) →
+                (Cons(body_jumps((func_at(fs, i)).body), jumps_at_list(fs, rest))).nth(p) = Some(b) →
+                body_jumps((func_at(fs, k)).body) = b {
+                Zero => λ h0 hb0 =>
+                    j(Option::some_inj(i, k, h0), λ x _ => body_jumps((func_at(fs, x)).body) = b,
+                        Option::some_inj(body_jumps((func_at(fs, i)).body), b, hb0)),
+                Succ(p) => λ hp hbp => jumps_at_list_lookup(fs, rest, jumps_at_list(fs, rest), refl, p, k, b, hp, hbp),
+            }(hat, hbt2)
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Structural body properties preserved by call renumbering
+
+theorem body_size_renumber(m: Nat → Nat, b: Body): body_size(renumber_body(m, b)) = body_size(b) {
+    match b {
+        Ret(_) => refl,
+        Yield(_) => refl,
+        Jump(_) => refl,
+        Do(_, rest) => cong_fn(λ (n: Nat) => n + 1, body_size_renumber(m, rest)),
+        Join(_, y, n, rest) => cong3(λ (a: Nat) (c: Nat) (d: Nat) => a + c + d + 1,
+            body_size(renumber_body(m, y)), body_size(y),
+            body_size(renumber_body(m, n)), body_size(n),
+            body_size(renumber_body(m, rest)), body_size(rest),
+            body_size_renumber(m, y), body_size_renumber(m, n), body_size_renumber(m, rest)),
+    }
+}
+
+theorem body_jumps_renumber(m: Nat → Nat, b: Body): body_jumps(renumber_body(m, b)) = body_jumps(b) {
+    match b {
+        Ret(_) => refl,
+        Yield(_) => refl,
+        Jump(_) => refl,
+        Do(_, rest) => body_jumps_renumber(m, rest),
+        Join(_, y, n, rest) => cong3(λ (a: Bool) (c: Bool) (d: Bool) => a || c || d,
+            body_jumps(renumber_body(m, y)), body_jumps(y),
+            body_jumps(renumber_body(m, n)), body_jumps(n),
+            body_jumps(renumber_body(m, rest)), body_jumps(rest),
+            body_jumps_renumber(m, y), body_jumps_renumber(m, n), body_jumps_renumber(m, rest)),
+    }
+}
+
+theorem body_jumps_renumber_sparse_false(srcs, dsts: List<Nat>, f: Func, h: body_jumps(f.body) = False):
+    body_jumps((renumber_func_sparse(srcs, dsts, f)).body) = False
+{
+    trans(body_jumps_renumber(λ g => map_sparse(srcs, dsts, g), f.body), h)
+}
+
+theorem body_jumps_renumber_sparse_true(srcs, dsts: List<Nat>, f: Func, h: body_jumps(f.body) = True):
+    body_jumps((renumber_func_sparse(srcs, dsts, f)).body) = True
+{
+    trans(body_jumps_renumber(λ g => map_sparse(srcs, dsts, g), f.body), h)
+}
+
+theorem body_exits_renumber(m: Nat → Nat, b: Body): body_exits(renumber_body(m, b)) = body_exits(b) {
+    match b {
+        Ret(_) => refl,
+        Yield(_) => refl,
+        Jump(_) => refl,
+        Do(_, rest) => body_exits_renumber(m, rest),
+        Join(_, y, n, rest) => cong3(λ (a: Bool) (c: Bool) (d: Bool) => a || c || d,
+            body_exits(renumber_body(m, y)), body_exits(y),
+            body_exits(renumber_body(m, n)), body_exits(n),
+            body_exits(renumber_body(m, rest)), body_exits(rest),
+            body_exits_renumber(m, y), body_exits_renumber(m, n), body_exits_renumber(m, rest)),
+    }
+}
+
+theorem rets_args_renumber(m: Nat → Nat, b: Body, nres: Nat): rets_args(renumber_body(m, b), nres) = rets_args(b, nres) {
+    match b {
+        Ret(_) => refl,
+        Yield(_) => refl,
+        Jump(_) => refl,
+        Do(_, rest) => rets_args_renumber(m, rest, nres),
+        Join(_, y, n, rest) => cong3(λ (a: Option<Option<List<Nat>>>) (c: Option<Option<List<Nat>>>) (d: Option<Option<List<Nat>>>) => agree_rets(agree_rets(a, c), d),
+            rets_args(renumber_body(m, y), nres), rets_args(y, nres),
+            rets_args(renumber_body(m, n), nres), rets_args(n, nres),
+            rets_args(renumber_body(m, rest), nres), rets_args(rest, nres),
+            rets_args_renumber(m, y, nres), rets_args_renumber(m, n, nres), rets_args_renumber(m, rest, nres)),
+    }
+}
+
+theorem renumber_stmt_no_calls(m: Nat → Nat, st: Stmt, h: stmt_calls_in(Nil, st) = True):
+    renumber_stmt(m, st) = st
+{
+    match st as λ x => stmt_calls_in(Nil, x) = True → renumber_stmt(m, x) = x {
+        Call(_, _, _) => λ no => absurd(no),
+        Op(_, _, _) => λ _ => refl,
+        Lit(_, _) => λ _ => refl,
+        Read(_) => λ _ => refl,
+        Write(_, _) => λ _ => refl,
+        Back(_, _) => λ _ => refl,
+        Len(_, _) => λ _ => refl,
+        Cast(_, _) => λ _ => refl,
+        View(_, _) => λ _ => refl,
+        Take(_) => λ _ => refl,
+        Fresh(_, _, _) => λ _ => refl,
+        Death(_) => λ _ => refl,
+        Sys(_) => λ _ => refl,
+    }(h)
+}
+
+theorem renumber_body_no_calls(m: Nat → Nat, b: Body):
+    body_calls_in(Nil, b) = True → renumber_body(m, b) = b
+{
+    match b {
+        Ret(_) => λ _ => refl,
+        Yield(_) => λ _ => refl,
+        Jump(_) => λ _ => refl,
+        Do(st, rest) => λ h =>
+            and_elim((stmt_calls_in(Nil, st)).and_true_parts(body_calls_in(Nil, rest), h), λ hs hr =>
+                cong2(λ (s1: Stmt) (r1: Body) => Do(s1, r1),
+                    renumber_stmt(m, st), st, renumber_body(m, rest), rest,
+                    renumber_stmt_no_calls(m, st, hs), renumber_body_no_calls(m, rest, hr))),
+        Join(t, y, n, rest) => λ h =>
+            and_elim((body_calls_in(Nil, y) && body_calls_in(Nil, n)).and_true_parts(body_calls_in(Nil, rest), h), λ hyn hr =>
+                and_elim((body_calls_in(Nil, y)).and_true_parts(body_calls_in(Nil, n), hyn), λ hy hn =>
+                    cong3(λ (y1: Body) (n1: Body) (r1: Body) => Join(t, y1, n1, r1),
+                        renumber_body(m, y), y, renumber_body(m, n), n, renumber_body(m, rest), rest,
+                        renumber_body_no_calls(m, y, hy), renumber_body_no_calls(m, n, hn), renumber_body_no_calls(m, rest, hr)))),
+    }
+}
+
+theorem renumber_func_no_calls(m: Nat → Nat, f: Func, h: body_calls_in(Nil, f.body) = True):
+    renumber_func(m, f) = f
+{
+    match f as λ x => body_calls_in(Nil, x.body) = True → renumber_func(m, x) = x {
+        Func(sig, body) => λ hb => cong_fn(λ (b2: Body) => Func(sig, b2), renumber_body_no_calls(m, body, hb)),
+    }(h)
+}
+
+// ---------------------------------------------------------------------------
+// Checker transport (`Func::refusal`)
+
+fn no_prim() → Nat → Bool { λ _ => False }
+
+theorem call_same_st(
+    tys: Nat → Type, strs: Strs(tys),
+    sigs1, sigs2: Nat → Sig,
+    g1, g2: Nat, xs: List<Var>, s: CSt, nx1: checker::Next,
+    hsig: sigs2(g2) = sigs1(g1),
+    hc: s.call(tys, strs, sigs1, no_prim(), False, g1, xs) = Some(nx1),
+):
+    Exists<checker::Next>(λ nx2 => s.call(tys, strs, sigs2, no_prim(), False, g2, xs) = Some(nx2) ∧ nx2.st = nx1.st)
+{
+    let sig = sigs1(g1);
+    bool_then_elim(((True || Sig::reads_only(tys, strs, sig)) && Sig::ok(tys, strs, sig)),
+        s.lend_all(tys, strs, sig.params, xs).and_then(λ nl =>
+            s.apart_args(s.lent(sig.params, xs)).and_then(λ ra =>
+                nl.st.results(tys, strs, s, sig, xs, sig.results).and_then(λ s2 =>
+                    s2.slots(s, sig, xs, sig.written()).map(λ s3 => checker::Next(s3, nl.rs ++ ra ++ [RPre(g1, xs)]))))),
+        nx1, hc, λ hok h_l =>
+    opt_and_then_elim(s.lend_all(tys, strs, sig.params, xs),
+        λ nl => s.apart_args(s.lent(sig.params, xs)).and_then(λ ra =>
+            nl.st.results(tys, strs, s, sig, xs, sig.results).and_then(λ s2 =>
+                s2.slots(s, sig, xs, sig.written()).map(λ s3 => checker::Next(s3, nl.rs ++ ra ++ [RPre(g1, xs)])))),
+        nx1, h_l, λ nl hnl h_a =>
+    opt_and_then_elim(s.apart_args(s.lent(sig.params, xs)),
+        λ ra => nl.st.results(tys, strs, s, sig, xs, sig.results).and_then(λ s2 =>
+            s2.slots(s, sig, xs, sig.written()).map(λ s3 => checker::Next(s3, nl.rs ++ ra ++ [RPre(g1, xs)]))),
+        nx1, h_a, λ ra hra h_r =>
+    opt_and_then_elim(nl.st.results(tys, strs, s, sig, xs, sig.results),
+        λ s2 => s2.slots(s, sig, xs, sig.written()).map(λ s3 => checker::Next(s3, nl.rs ++ ra ++ [RPre(g1, xs)])),
+        nx1, h_r, λ s2 hs2 h_s =>
+    opt_map_elim(s2.slots(s, sig, xs, sig.written()),
+        λ s3 => checker::Next(s3, nl.rs ++ ra ++ [RPre(g1, xs)]),
+        nx1, h_s, λ s3 hs3 hnx => {
+            let nx2 = checker::Next(s3, nl.rs ++ ra ++ [RPre(g2, xs)]);
+            have hcall: ((((True || Sig::reads_only(tys, strs, sig)) && Sig::ok(tys, strs, sig)).then(
+                s.lend_all(tys, strs, sig.params, xs).and_then(λ nl0 =>
+                    s.apart_args(s.lent(sig.params, xs)).and_then(λ ra0 =>
+                        nl0.st.results(tys, strs, s, sig, xs, sig.results).and_then(λ s20 =>
+                            s20.slots(s, sig, xs, sig.written()).map(λ s30 => checker::Next(s30, nl0.rs ++ ra0 ++ [RPre(g2, xs)]))))))) = Some(nx2)) =
+                bool_then_intro(((True || Sig::reads_only(tys, strs, sig)) && Sig::ok(tys, strs, sig)), hok,
+                    opt_and_then_intro(s.lend_all(tys, strs, sig.params, xs), nl, hnl,
+                        opt_and_then_intro(s.apart_args(s.lent(sig.params, xs)), ra, hra,
+                            opt_and_then_intro(nl.st.results(tys, strs, s, sig, xs, sig.results), s2, hs2,
+                                opt_map_intro(s2.slots(s, sig, xs, sig.written()), s3, hs3, refl)))));
+            Exists(nx2, And(
+                j(sym(hsig), λ sg _ =>
+                    (((True || Sig::reads_only(tys, strs, sg)) && Sig::ok(tys, strs, sg)).then(
+                        s.lend_all(tys, strs, sg.params, xs).and_then(λ nl0 =>
+                            s.apart_args(s.lent(sg.params, xs)).and_then(λ ra0 =>
+                                nl0.st.results(tys, strs, s, sg, xs, sg.results).and_then(λ s20 =>
+                                    s20.slots(s, sg, xs, sg.written()).map(λ s30 => checker::Next(s30, nl0.rs ++ ra0 ++ [RPre(g2, xs)]))))))) = Some(nx2),
+                    hcall),
+                cong_fn(λ (x: checker::Next) => x.st, hnx)))
+        })))))
+}
+
+theorem jump_same_some(
+    tys: Nat → Type, strs: Strs(tys),
+    sig: Sig, me1, me2: Nat, xs: List<Var>, s: CSt, rs1: List<Residual>,
+    hj: s.jump(tys, strs, sig, False, me1, xs) = Some(rs1),
+):
+    Exists<List<Residual>>(λ rs2 => s.jump(tys, strs, sig, False, me2, xs) = Some(rs2))
+{
+    let kept = (sig.written() ++ sig.results.foldr(λ (r: Result) (acc: List<Nat>) => r.param() ++ acc, Nil)).all_bit(λ i => s.keeps_place(xs, i))
+        && (sig.results.foldr(λ (r: Result) (acc: List<Nat>) => r.atoms() ++ acc, Nil)).all_bit(λ a => s.keeps_atom(xs, a));
+    bool_then_elim(kept,
+        s.lend_all(tys, strs, sig.params, xs).and_then(λ nl =>
+            s.apart_args(s.lent(sig.params, xs)).map(λ ra => nl.rs ++ ra ++ [RPre(me1, xs)])),
+        rs1, hj, λ hk h_l =>
+    opt_and_then_elim(s.lend_all(tys, strs, sig.params, xs),
+        λ nl => s.apart_args(s.lent(sig.params, xs)).map(λ ra => nl.rs ++ ra ++ [RPre(me1, xs)]),
+        rs1, h_l, λ nl hnl h_a =>
+    opt_map_elim(s.apart_args(s.lent(sig.params, xs)),
+        λ ra => nl.rs ++ ra ++ [RPre(me1, xs)],
+        rs1, h_a, λ ra hra _ =>
+        Exists(nl.rs ++ ra ++ [RPre(me2, xs)],
+            bool_then_intro(kept, hk,
+                opt_and_then_intro(s.lend_all(tys, strs, sig.params, xs), nl, hnl,
+                    opt_map_intro(s.apart_args(s.lent(sig.params, xs)), ra, hra, refl)))))))
+}
+
+theorem stmt_code_ok_renumber(
+    tys: Nat → Type, strs: Strs(tys),
+    sigs1, sigs2: Nat → Sig, m: Nat → Nat, keys: List<Nat>,
+    h_calls: (g: Nat) → nat_in_list(keys, g) = True → sigs2(m(g)) = sigs1(g),
+    st: Stmt, s: CSt,
+    hb: stmt_calls_in(keys, st) = True,
+):
+    (renumber_stmt(m, st)).code_ok(tys, strs, sigs2, s) = st.code_ok(tys, strs, sigs1, s)
+{
+    match st as λ x => stmt_calls_in(keys, x) = True → (renumber_stmt(m, x)).code_ok(tys, strs, sigs2, s) = x.code_ok(tys, strs, sigs1, s) {
+        Call(g, xs, n) => λ hin => cong_fn(λ (sg: Sig) => Shape::same_list(s.codes(xs), sg.param_codes()) && n.same((body::Sig::ret_codes(sg)).len()), h_calls(g, hin)),
+        Op(_, _, _) => λ _ => refl,
+        Lit(_, _) => λ _ => refl,
+        Read(_) => λ _ => refl,
+        Write(_, _) => λ _ => refl,
+        Back(_, _) => λ _ => refl,
+        Len(_, _) => λ _ => refl,
+        Cast(_, _) => λ _ => refl,
+        View(_, _) => λ _ => refl,
+        Take(_) => λ _ => refl,
+        Fresh(_, _, _) => λ _ => refl,
+        Death(_) => λ _ => refl,
+        Sys(_) => λ _ => refl,
+    }(hb)
+}
+
+theorem stmt_writes_back_renumber(m: Nat → Nat, st: Stmt, s: CSt):
+    s.writes_back(renumber_stmt(m, st)) = s.writes_back(st)
+{
+    match st {
+        Call(_, _, _) => refl,
+        Op(_, _, _) => refl,
+        Lit(_, _) => refl,
+        Read(_) => refl,
+        Write(_, _) => refl,
+        Back(_, _) => refl,
+        Len(_, _) => refl,
+        Cast(_, _) => refl,
+        View(_, _) => refl,
+        Take(_) => refl,
+        Fresh(_, _, _) => refl,
+        Death(_) => refl,
+        Sys(_) => refl,
+    }
+}
+
+theorem stmt_unmeasured_no_meas(st: Stmt, me: Nat):
+    st.unmeasured(no_prim(), no_prim(), me) = False
+{
+    match st {
+        Call(_, _, _) => refl,
+        Sys(_) => refl,
+        Op(_, _, _) => refl,
+        Lit(_, _) => refl,
+        Read(_) => refl,
+        Write(_, _) => refl,
+        Back(_, _) => refl,
+        Len(_, _) => refl,
+        Cast(_, _) => refl,
+        View(_, _) => refl,
+        Take(_) => refl,
+        Fresh(_, _, _) => refl,
+        Death(_) => refl,
+    }
+}
+
+theorem stmt_verdict_renumber(
+    tys: Nat → Type, strs: Strs(tys),
+    sigs1, sigs2: Nat → Sig, m: Nat → Nat, keys: List<Nat>,
+    h_calls: (g: Nat) → nat_in_list(keys, g) = True → sigs2(m(g)) = sigs1(g),
+    st: Stmt, s: CSt, nx1: checker::Next,
+    hb: stmt_calls_in(keys, st) = True,
+    hv: st.verdict(tys, strs, sigs1, no_prim(), False, s) = Some(nx1),
+):
+    Exists<checker::Next>(λ nx2 => (renumber_stmt(m, st)).verdict(tys, strs, sigs2, no_prim(), False, s) = Some(nx2) ∧ nx2.st = nx1.st)
+{
+    match st as λ x => stmt_calls_in(keys, x) = True → x.verdict(tys, strs, sigs1, no_prim(), False, s) = Some(nx1) →
+        Exists<checker::Next>(λ nx2 => (renumber_stmt(m, x)).verdict(tys, strs, sigs2, no_prim(), False, s) = Some(nx2) ∧ nx2.st = nx1.st) {
+        Call(g, xs, _) => λ hin hc => call_same_st(tys, strs, sigs1, sigs2, g, m(g), xs, s, nx1, h_calls(g, hin), hc),
+        Op(_, _, _) => λ _ h => Exists(nx1, And(h, refl)),
+        Lit(_, _) => λ _ h => Exists(nx1, And(h, refl)),
+        Read(_) => λ _ h => Exists(nx1, And(h, refl)),
+        Write(_, _) => λ _ h => Exists(nx1, And(h, refl)),
+        Back(_, _) => λ _ h => Exists(nx1, And(h, refl)),
+        Len(_, _) => λ _ h => Exists(nx1, And(h, refl)),
+        Cast(_, _) => λ _ h => Exists(nx1, And(h, refl)),
+        View(_, _) => λ _ h => Exists(nx1, And(h, refl)),
+        Take(_) => λ _ h => Exists(nx1, And(h, refl)),
+        Fresh(_, _, _) => λ _ h => Exists(nx1, And(h, refl)),
+        Death(_) => λ _ h => Exists(nx1, And(h, refl)),
+        Sys(_) => λ _ h => Exists(nx1, And(h, refl)),
+    }(hb, hv)
+}
+
+theorem vd_vok_inj(r1, r2: CRes, h: VOk(r1) = VOk(r2)): r1 = r2 {
+    j(h, λ v _ => match v { VOk(x) => r1 = x, VNo(_) => True }, refl)
+}
+
+theorem vd_then_elim<P>(v: Vd, f: CRes → Vd, r: CRes, h: v.then(f) = VOk(r),
+    k: (r0: CRes) → v = VOk(r0) → f(r0) = VOk(r) → P): P
+{
+    match v as λ vx => vx.then(f) = VOk(r) → ((r0: CRes) → vx = VOk(r0) → f(r0) = VOk(r) → P) → P {
+        VOk(r0) => λ hf c => c(r0, refl, hf),
+        VNo(_) => λ no _ => absurd(no),
+    }(h, k)
+}
+
+theorem vd_own_vok(o: Option<CRes>, r: CRes, h: Vd::own(o) = VOk(r)): o = Some(r) {
+    match o as λ ox => Vd::own(ox) = VOk(r) → ox = Some(r) {
+        None => λ no => absurd(no),
+        Some(x) => λ hs => cong_fn(λ (y: CRes) => Some(y), vd_vok_inj(x, r, hs)),
+    }(h)
+}
+
+theorem vd_bool_elim<P>(b: Bool, w: Why, t: Vd, r: CRes, h: (match b { False => VNo(w), True => t }) = VOk(r),
+    k: b = True → t = VOk(r) → P): P
+{
+    match b as λ bx => (match bx { False => VNo(w), True => t }) = VOk(r) → (bx = True → t = VOk(r) → P) → P {
+        False => λ no _ => absurd(no),
+        True => λ ht c => c(refl, ht),
+    }(h, k)
+}
+
+theorem vd_opt_elim<A, P>(o: Option<A>, w: Why, f: A → Vd, r: CRes, h: (match o { None => VNo(w), Some(a) => f(a) }) = VOk(r),
+    k: (a: A) → o = Some(a) → f(a) = VOk(r) → P): P
+{
+    match o as λ ox => (match ox { None => VNo(w), Some(a) => f(a) }) = VOk(r) → ((a: A) → ox = Some(a) → f(a) = VOk(r) → P) → P {
+        None => λ no _ => absurd(no),
+        Some(a) => λ hf c => c(a, refl, hf),
+    }(h, k)
+}
+
+theorem vd_nil_elim<A, P>(xs: List<A>, w: Why, t: Vd, r: CRes, h: (match xs { Nil => t, Cons(_, _) => VNo(w) }) = VOk(r),
+    k: xs = Nil → t = VOk(r) → P): P
+{
+    match xs as λ ys => (match ys { Nil => t, Cons(_, _) => VNo(w) }) = VOk(r) → (ys = Nil → t = VOk(r) → P) → P {
+        Nil => λ ht c => c(refl, ht),
+        Cons(_, _) => λ no _ => absurd(no),
+    }(h, k)
+}
+
+theorem vd_bool_intro(b: Bool, w: Why, {t: Vd}, {r: CRes}, hb: b = True, ht: t = VOk(r)):
+    (match b { False => VNo(w), True => t }) = VOk(r)
+{
+    j(sym(hb), λ bx _ => (match bx { False => VNo(w), True => t }) = VOk(r), ht)
+}
+
+theorem vd_bool_false_intro(b: Bool, w: Why, {f: Vd}, {r: CRes}, hb: b = False, hf: f = VOk(r)):
+    (match b { True => VNo(w), False => f }) = VOk(r)
+{
+    j(sym(hb), λ bx _ => (match bx { True => VNo(w), False => f }) = VOk(r), hf)
+}
+
+theorem vd_opt_intro<A>(o: Option<A>, w: Why, k: A → Vd, a: A, {r: CRes}, ho: o = Some(a), hk: k(a) = VOk(r)):
+    (match o { None => VNo(w), Some(x) => k(x) }) = VOk(r)
+{
+    j(sym(ho), λ ox _ => (match ox { None => VNo(w), Some(x) => k(x) }) = VOk(r), hk)
+}
+
+theorem vd_then_intro(v: Vd, {k: CRes → Vd}, r0: CRes, {r: CRes}, hv: v = VOk(r0), hk: k(r0) = VOk(r)):
+    v.then(k) = VOk(r)
+{
+    j(sym(hv), λ vx _ => vx.then(k) = VOk(r), hk)
+}
+
+theorem vd_own_intro(o: Option<CRes>, r: CRes, ho: o = Some(r)): Vd::own(o) = VOk(r) {
+    j(sym(ho), λ ox _ => Vd::own(ox) = VOk(r), refl)
+}
+
+// Helper for `Join` arm of `Body::verdict` so the proof stays linear-sized.
+fn vd_join_after(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, me: Nat, s: CSt, rest: Body, cy, cn: CRes) → Vd {
+    match Yd::alike(cy.yld, cn.yld) {
+        False => VNo(WCodes),
+        True => match CSt::joined(s, cy.yld, cn.yld) {
+            None => VNo(WOwn),
+            Some(s1) => rest.verdict(tys, strs, sigs, no_prim(), no_prim(), me, s1).then(λ cr => VOk(CRes(OJoin(cy.owes, cn.owes, cr.owes), cr.yld))),
+        },
+    }
+}
+
+theorem body_verdict_renumber(
+    tys: Nat → Type, strs: Strs(tys),
+    sigs1, sigs2: Nat → Sig, m: Nat → Nat, keys: List<Nat>,
+    me1, me2: Nat,
+    h_me: sigs2(me2) = sigs1(me1),
+    h_calls: (g: Nat) → nat_in_list(keys, g) = True → sigs2(m(g)) = sigs1(g),
+    b: Body,
+):
+    (s: CSt) → (r1: CRes) →
+    body_calls_in(keys, b) = True →
+    b.verdict(tys, strs, sigs1, no_prim(), no_prim(), me1, s) = VOk(r1) →
+    Exists<CRes>(λ r2 => (renumber_body(m, b)).verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, s) = VOk(r2) ∧ r2.yld = r1.yld)
+{
+    match b {
+        Ret(xs) => λ s r1 _ hv => Exists(r1, And(
+            j(sym(h_me), λ sg _ => (match Shape::same_list(s.codes(xs), body::Sig::ret_codes(sg)) {
+                False => VNo(WCodes),
+                True => Vd::own(s.ret(tys, strs, sg, xs).then(Some(CRes(OEnd, None)))),
+            }) = VOk(r1), hv), refl)),
+        Yield(_) => λ _ r1 _ hv => Exists(r1, And(hv, refl)),
+        Jump(xs) => λ s r1 _ hv =>
+            vd_bool_elim(Shape::same_list(s.codes(xs), sigs1(me1).param_codes()), WCodes,
+                Vd::own((!s.pending()).then(s.jump(tys, strs, sigs1(me1), False, me1, xs).map(λ rs => CRes(OJump(rs), None)))), r1, hv,
+                λ hc h1 =>
+            bool_then_elim(!s.pending(), s.jump(tys, strs, sigs1(me1), False, me1, xs).map(λ rs => CRes(OJump(rs), None)), r1,
+                vd_own_vok((!s.pending()).then(s.jump(tys, strs, sigs1(me1), False, me1, xs).map(λ rs => CRes(OJump(rs), None))), r1, h1),
+                λ hp h2 =>
+            opt_map_elim(s.jump(tys, strs, sigs1(me1), False, me1, xs), λ rs => CRes(OJump(rs), None), r1, h2,
+                λ rs1 hrs1 hr1 =>
+            ex_elim(λ rs2 => s.jump(tys, strs, sigs1(me1), False, me2, xs) = Some(rs2),
+                jump_same_some(tys, strs, sigs1(me1), me1, me2, xs, s, rs1, hrs1),
+                λ rs2 hrs2 => {
+                    let r2 = CRes(OJump(rs2), None);
+                    have hv2_1: ((match Shape::same_list(s.codes(xs), sigs1(me1).param_codes()) {
+                        False => VNo(WCodes),
+                        True => Vd::own((!s.pending()).then(s.jump(tys, strs, sigs1(me1), False, me2, xs).map(λ rs => CRes(OJump(rs), None)))),
+                    }) = VOk(r2)) = vd_bool_intro(Shape::same_list(s.codes(xs), sigs1(me1).param_codes()), WCodes, hc,
+                        vd_own_intro((!s.pending()).then(s.jump(tys, strs, sigs1(me1), False, me2, xs).map(λ rs => CRes(OJump(rs), None))), r2,
+                            bool_then_intro(!s.pending(), hp, opt_map_intro(s.jump(tys, strs, sigs1(me1), False, me2, xs), rs2, hrs2, refl))));
+                    Exists(r2, And(j(sym(h_me), λ sg _ => (match Shape::same_list(s.codes(xs), sg.param_codes()) {
+                        False => VNo(WCodes),
+                        True => Vd::own((!s.pending()).then(s.jump(tys, strs, sg, False, me2, xs).map(λ rs => CRes(OJump(rs), None)))),
+                    }) = VOk(r2), hv2_1), cong_fn(λ (x: CRes) => x.yld, hr1)))
+                })))),
+        Do(st, rest) => λ s r1 hb hv =>
+            and_elim((stmt_calls_in(keys, st)).and_true_parts(body_calls_in(keys, rest), hb), λ hbst hbrest => {
+                let st2 = renumber_stmt(m, st);
+                vd_bool_elim(st.code_ok(tys, strs, sigs1, s), WCodes,
+                    match st.unmeasured(no_prim(), no_prim(), me1) {
+                        True => VNo(WMeasure),
+                        False => match (!s.pending() || s.writes_back(st)).then(st.verdict(tys, strs, sigs1, no_prim(), False, s)) {
+                            None => VNo(WOwn),
+                            Some(nx) => rest.verdict(tys, strs, sigs1, no_prim(), no_prim(), me1, nx.st).then(λ cr => VOk(CRes(ODo(nx.rs, cr.owes), cr.yld))),
+                        },
+                    }, r1, hv, λ hco h1 => {
+                    have hv_body: ((match (!s.pending() || s.writes_back(st)).then(st.verdict(tys, strs, sigs1, no_prim(), False, s)) {
+                        None => VNo(WOwn),
+                        Some(nx) => rest.verdict(tys, strs, sigs1, no_prim(), no_prim(), me1, nx.st).then(λ cr => VOk(CRes(ODo(nx.rs, cr.owes), cr.yld))),
+                    }) = VOk(r1)) = j(stmt_unmeasured_no_meas(st, me1), λ u _ => (match u {
+                        True => VNo(WMeasure),
+                        False => match (!s.pending() || s.writes_back(st)).then(st.verdict(tys, strs, sigs1, no_prim(), False, s)) {
+                            None => VNo(WOwn),
+                            Some(nx) => rest.verdict(tys, strs, sigs1, no_prim(), no_prim(), me1, nx.st).then(λ cr => VOk(CRes(ODo(nx.rs, cr.owes), cr.yld))),
+                        },
+                    }) = VOk(r1), h1);
+                    vd_opt_elim((!s.pending() || s.writes_back(st)).then(st.verdict(tys, strs, sigs1, no_prim(), False, s)), WOwn,
+                        λ nx => rest.verdict(tys, strs, sigs1, no_prim(), no_prim(), me1, nx.st).then(λ cr => VOk(CRes(ODo(nx.rs, cr.owes), cr.yld))),
+                        r1, hv_body, λ nx1 hnx1 hrest1 =>
+                    bool_then_elim(!s.pending() || s.writes_back(st), st.verdict(tys, strs, sigs1, no_prim(), False, s), nx1, hnx1, λ hwb hstv =>
+                    ex_elim(λ nx2 => st2.verdict(tys, strs, sigs2, no_prim(), False, s) = Some(nx2) ∧ nx2.st = nx1.st,
+                        stmt_verdict_renumber(tys, strs, sigs1, sigs2, m, keys, h_calls, st, s, nx1, hbst, hstv),
+                        λ nx2 hnx2 =>
+                    and_elim(hnx2, λ hstv2 hst_eq =>
+                    vd_then_elim(rest.verdict(tys, strs, sigs1, no_prim(), no_prim(), me1, nx1.st),
+                        λ cr => VOk(CRes(ODo(nx1.rs, cr.owes), cr.yld)), r1, hrest1, λ cr1 hcr1 hreq =>
+                    ex_elim(λ cr2 => (renumber_body(m, rest)).verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, nx1.st) = VOk(cr2) ∧ cr2.yld = cr1.yld,
+                        body_verdict_renumber(tys, strs, sigs1, sigs2, m, keys, me1, me2, h_me, h_calls, rest, nx1.st, cr1, hbrest, hcr1),
+                        λ cr2 hcr2 =>
+                    and_elim(hcr2, λ hrv2_0 hy2 => {
+                        let r2 = CRes(ODo(nx2.rs, cr2.owes), cr2.yld);
+                        have hco2: (st2.code_ok(tys, strs, sigs2, s) = True) = trans(stmt_code_ok_renumber(tys, strs, sigs1, sigs2, m, keys, h_calls, st, s, hbst), hco);
+                        have hwb2: ((!s.pending() || s.writes_back(st2)) = True) = trans(cong_fn(λ (wb: Bool) => !s.pending() || wb, stmt_writes_back_renumber(m, st, s)), hwb);
+                        have hrv2: ((renumber_body(m, rest)).verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, nx2.st) = VOk(cr2)) =
+                            j(sym(hst_eq), λ sx _ => (renumber_body(m, rest)).verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, sx) = VOk(cr2), hrv2_0);
+                        have hdo2: ((match st2.code_ok(tys, strs, sigs2, s) {
+                            False => VNo(WCodes),
+                            True => match st2.unmeasured(no_prim(), no_prim(), me2) {
+                                True => VNo(WMeasure),
+                                False => match (!s.pending() || s.writes_back(st2)).then(st2.verdict(tys, strs, sigs2, no_prim(), False, s)) {
+                                    None => VNo(WOwn),
+                                    Some(nx) => (renumber_body(m, rest)).verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, nx.st).then(λ cr => VOk(CRes(ODo(nx.rs, cr.owes), cr.yld))),
+                                },
+                            },
+                        }) = VOk(r2)) =
+                            vd_bool_intro(st2.code_ok(tys, strs, sigs2, s), WCodes, hco2,
+                                vd_bool_false_intro(st2.unmeasured(no_prim(), no_prim(), me2), WMeasure, stmt_unmeasured_no_meas(st2, me2),
+                                    vd_opt_intro((!s.pending() || s.writes_back(st2)).then(st2.verdict(tys, strs, sigs2, no_prim(), False, s)), WOwn,
+                                        λ nx => (renumber_body(m, rest)).verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, nx.st).then(λ cr => VOk(CRes(ODo(nx.rs, cr.owes), cr.yld))),
+                                        nx2, bool_then_intro(!s.pending() || s.writes_back(st2), hwb2, hstv2),
+                                        vd_then_intro((renumber_body(m, rest)).verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, nx2.st), cr2, hrv2, refl))));
+                        Exists(r2, And(hdo2, trans(hy2, cong_fn(λ (x: CRes) => x.yld, vd_vok_inj(CRes(ODo(nx1.rs, cr1.owes), cr1.yld), r1, hreq)))))
+                    })))))))
+                })
+            }),
+        Join(t, yes, no, rest) => λ s r1 hb hv =>
+            and_elim((body_calls_in(keys, yes) && body_calls_in(keys, no)).and_true_parts(body_calls_in(keys, rest), hb), λ hyn hbrest =>
+            and_elim((body_calls_in(keys, yes)).and_true_parts(body_calls_in(keys, no), hyn), λ hby hbn => {
+                let tv: List<Var> = [t.lhs(), t.rhs()];
+                let k_yes1 = yes.verdict(tys, strs, sigs1, no_prim(), no_prim(), me1, s.arm()).then(λ cy =>
+                    no.verdict(tys, strs, sigs1, no_prim(), no_prim(), me1, s.arm()).then(λ cn => vd_join_after(tys, strs, sigs1, me1, s, rest, cy, cn)));
+                vd_bool_elim(t.code_ok(s), WCodes,
+                    match s.read_vars(tys, strs, tv) { Some(trs) => match trs { Nil => k_yes1, Cons(_, _) => VNo(WOwn) }, None => VNo(WOwn) }, r1, hv, λ htc h1 =>
+                vd_opt_elim(s.read_vars(tys, strs, tv), WOwn, λ trs => match trs { Nil => k_yes1, Cons(_, _) => VNo(WOwn) }, r1, h1, λ trs htrs h2 =>
+                vd_nil_elim(trs, WOwn, k_yes1, r1, h2, λ hnil h3 =>
+                vd_then_elim(yes.verdict(tys, strs, sigs1, no_prim(), no_prim(), me1, s.arm()),
+                    λ cy => no.verdict(tys, strs, sigs1, no_prim(), no_prim(), me1, s.arm()).then(λ cn => vd_join_after(tys, strs, sigs1, me1, s, rest, cy, cn)),
+                    r1, h3, λ cy1 hcy1 h4 =>
+                vd_then_elim(no.verdict(tys, strs, sigs1, no_prim(), no_prim(), me1, s.arm()),
+                    λ cn => vd_join_after(tys, strs, sigs1, me1, s, rest, cy1, cn),
+                    r1, h4, λ cn1 hcn1 h5 =>
+                vd_bool_elim(Yd::alike(cy1.yld, cn1.yld), WCodes,
+                    match CSt::joined(s, cy1.yld, cn1.yld) {
+                        None => VNo(WOwn),
+                        Some(s1) => rest.verdict(tys, strs, sigs1, no_prim(), no_prim(), me1, s1).then(λ cr => VOk(CRes(OJoin(cy1.owes, cn1.owes, cr.owes), cr.yld))),
+                    }, r1, h5, λ hal h6 =>
+                vd_opt_elim(CSt::joined(s, cy1.yld, cn1.yld), WOwn,
+                    λ s1 => rest.verdict(tys, strs, sigs1, no_prim(), no_prim(), me1, s1).then(λ cr => VOk(CRes(OJoin(cy1.owes, cn1.owes, cr.owes), cr.yld))),
+                    r1, h6, λ s1 hs1 h7 =>
+                vd_then_elim(rest.verdict(tys, strs, sigs1, no_prim(), no_prim(), me1, s1),
+                    λ cr => VOk(CRes(OJoin(cy1.owes, cn1.owes, cr.owes), cr.yld)), r1, h7, λ cr1 hcr1 hreq =>
+                ex_elim(λ cy2 => (renumber_body(m, yes)).verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, s.arm()) = VOk(cy2) ∧ cy2.yld = cy1.yld,
+                    body_verdict_renumber(tys, strs, sigs1, sigs2, m, keys, me1, me2, h_me, h_calls, yes, s.arm(), cy1, hby, hcy1), λ cy2 pcy2 =>
+                and_elim(pcy2, λ hcy2 hy_eq =>
+                ex_elim(λ cn2 => (renumber_body(m, no)).verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, s.arm()) = VOk(cn2) ∧ cn2.yld = cn1.yld,
+                    body_verdict_renumber(tys, strs, sigs1, sigs2, m, keys, me1, me2, h_me, h_calls, no, s.arm(), cn1, hbn, hcn1), λ cn2 pcn2 =>
+                and_elim(pcn2, λ hcn2 hn_eq =>
+                ex_elim(λ cr2 => (renumber_body(m, rest)).verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, s1) = VOk(cr2) ∧ cr2.yld = cr1.yld,
+                    body_verdict_renumber(tys, strs, sigs1, sigs2, m, keys, me1, me2, h_me, h_calls, rest, s1, cr1, hbrest, hcr1), λ cr2 pcr2 =>
+                and_elim(pcr2, λ hcr2 hr_eq => {
+                    let r2 = CRes(OJoin(cy2.owes, cn2.owes, cr2.owes), cr2.yld);
+                    let rest2 = renumber_body(m, rest);
+                    have hal2: (Yd::alike(cy2.yld, cn2.yld) = True) =
+                        trans(cong2(λ (oy: Option<Yd>) (on: Option<Yd>) => Yd::alike(oy, on), cy2.yld, cy1.yld, cn2.yld, cn1.yld, hy_eq, hn_eq), hal);
+                    have hjn2: (CSt::joined(s, cy2.yld, cn2.yld) = Some(s1)) =
+                        trans(cong2(λ (oy: Option<Yd>) (on: Option<Yd>) => CSt::joined(s, oy, on), cy2.yld, cy1.yld, cn2.yld, cn1.yld, hy_eq, hn_eq), hs1);
+                    have hrv: (s.read_vars(tys, strs, tv) = Some(Nil)) = trans(htrs, cong_fn(λ (xs: List<Residual>) => Some(xs), hnil));
+                    have h_after: ((match Yd::alike(cy2.yld, cn2.yld) {
+                        False => VNo(WCodes),
+                        True => match CSt::joined(s, cy2.yld, cn2.yld) {
+                            None => VNo(WOwn),
+                            Some(s1x) => rest2.verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, s1x).then(λ cr => VOk(CRes(OJoin(cy2.owes, cn2.owes, cr.owes), cr.yld))),
+                        },
+                    }) = VOk(r2)) =
+                        vd_bool_intro(Yd::alike(cy2.yld, cn2.yld), WCodes, hal2,
+                            vd_opt_intro(CSt::joined(s, cy2.yld, cn2.yld), WOwn,
+                                λ s1x => rest2.verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, s1x).then(λ cr => VOk(CRes(OJoin(cy2.owes, cn2.owes, cr.owes), cr.yld))),
+                                s1, hjn2,
+                                vd_then_intro(rest2.verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, s1), cr2, hcr2, refl)));
+                    have hjn_v2: ((match t.code_ok(s) {
+                        False => VNo(WCodes),
+                        True => match s.read_vars(tys, strs, tv) {
+                            Some(trs0) => match trs0 {
+                                Nil => (renumber_body(m, yes)).verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, s.arm()).then(λ cy =>
+                                    (renumber_body(m, no)).verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, s.arm()).then(λ cn =>
+                                        vd_join_after(tys, strs, sigs2, me2, s, rest2, cy, cn))),
+                                Cons(_, _) => VNo(WOwn),
+                            },
+                            None => VNo(WOwn),
+                        },
+                    }) = VOk(r2)) =
+                        vd_bool_intro(t.code_ok(s), WCodes, htc,
+                            vd_opt_intro(s.read_vars(tys, strs, tv), WOwn,
+                                λ trs0 => match trs0 {
+                                    Nil => (renumber_body(m, yes)).verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, s.arm()).then(λ cy =>
+                                        (renumber_body(m, no)).verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, s.arm()).then(λ cn =>
+                                            vd_join_after(tys, strs, sigs2, me2, s, rest2, cy, cn))),
+                                    Cons(_, _) => VNo(WOwn),
+                                }, Nil, hrv,
+                                vd_then_intro((renumber_body(m, yes)).verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, s.arm()), cy2, hcy2,
+                                    vd_then_intro((renumber_body(m, no)).verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, s.arm()), cn2, hcn2, h_after))));
+                    Exists(r2, And(hjn_v2, trans(hr_eq, cong_fn(λ (x: CRes) => x.yld, vd_vok_inj(CRes(OJoin(cy1.owes, cn1.owes, cr1.owes), cr1.yld), r1, hreq)))))
+                }))))))))))))))
+            })),
+    }
+}
+
+theorem func_refusal_renumber(
+    tys: Nat → Type, strs: Strs(tys),
+    sigs1, sigs2: Nat → Sig, m: Nat → Nat, keys: List<Nat>,
+    me1, me2: Nat, f: Func,
+    h_me: sigs2(me2) = sigs1(me1),
+    h_calls: (g: Nat) → nat_in_list(keys, g) = True → sigs2(m(g)) = sigs1(g),
+    h_bound: body_calls_in(keys, f.body) = True,
+    h_ok: f.refusal(tys, strs, sigs1, no_prim(), no_prim(), me1) = None,
+):
+    (renumber_func(m, f)).refusal(tys, strs, sigs2, no_prim(), no_prim(), me2) = None
+{
+    match f.verdict(tys, strs, sigs1, no_prim(), no_prim(), me1) as λ v =>
+        f.verdict(tys, strs, sigs1, no_prim(), no_prim(), me1) = v →
+        (match v { VOk(_) => None, VNo(w) => Some(w) }) = None →
+        (renumber_func(m, f)).refusal(tys, strs, sigs2, no_prim(), no_prim(), me2) = None {
+        VNo(_) => λ _ no => absurd(no),
+        VOk(r1) => λ hv1 _ =>
+            vd_bool_elim(Sig::ok(tys, strs, f.sig), WOwn,
+                f.body.verdict(tys, strs, sigs1, no_prim(), no_prim(), me1, CSt::start(tys, strs, f.sig)).then(λ cr => match cr.yld { None => VOk(cr), Some(_) => VNo(WOwn) }),
+                r1, hv1, λ hsig h1 =>
+            vd_then_elim(f.body.verdict(tys, strs, sigs1, no_prim(), no_prim(), me1, CSt::start(tys, strs, f.sig)),
+                λ cr => match cr.yld { None => VOk(cr), Some(_) => VNo(WOwn) }, r1, h1, λ cr1 hcr1 hy1_v =>
+            ex_elim(λ cr2 => (renumber_body(m, f.body)).verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, CSt::start(tys, strs, f.sig)) = VOk(cr2) ∧ cr2.yld = cr1.yld,
+                body_verdict_renumber(tys, strs, sigs1, sigs2, m, keys, me1, me2, h_me, h_calls, f.body, CSt::start(tys, strs, f.sig), cr1, h_bound, hcr1),
+                λ cr2 pcr2 =>
+            and_elim(pcr2, λ hcr2 hy_eq => {
+                have hy1: (cr1.yld = None) =
+                    match cr1.yld as λ oy => (match oy { None => VOk(cr1), Some(_) => VNo(WOwn) }) = VOk(r1) → oy = None {
+                        None => λ _ => refl,
+                        Some(_) => λ no => absurd(no),
+                    }(hy1_v);
+                have hy2: (cr2.yld = None) = trans(hy_eq, hy1);
+                have hfv2: ((match Sig::ok(tys, strs, f.sig) {
+                    True => (renumber_body(m, f.body)).verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, CSt::start(tys, strs, f.sig)).then(λ cr => match cr.yld { None => VOk(cr), Some(_) => VNo(WOwn) }),
+                    False => VNo(WOwn),
+                }) = VOk(cr2)) =
+                    vd_bool_intro(Sig::ok(tys, strs, f.sig), WOwn, hsig,
+                        vd_then_intro((renumber_body(m, f.body)).verdict(tys, strs, sigs2, no_prim(), no_prim(), me2, CSt::start(tys, strs, f.sig)), cr2, hcr2,
+                            j(sym(hy2), λ oy _ => (match oy { None => VOk(cr2), Some(_) => VNo(WOwn) }) = VOk(cr2), refl)));
+                j(sym(hfv2), λ v _ => (match v { VOk(_) => None, VNo(w) => Some(w) }) = None, refl)
+            })))),
+    }(refl, h_ok)
+}
+
+fn SigsEmbedSparse(sigs1, sigs2: Nat → Sig, srcs, dsts: List<Nat>) → Type {
+    match srcs {
+        Nil => True,
+        Cons(k, srest) => match dsts {
+            Nil => logic::False,
+            Cons(v, drest) => (sigs2(v) = sigs1(k)) ∧ SigsEmbedSparse(sigs1, sigs2, srest, drest),
+        },
+    }
+}
+
+theorem sigs_embed_sparse_lookup(sigs1, sigs2: Nat → Sig, srcs: List<Nat>):
+    (dsts: List<Nat>) → SigsEmbedSparse(sigs1, sigs2, srcs, dsts) →
+    (g: Nat) → nat_in_list(srcs, g) = True → sigs2(map_sparse(srcs, dsts, g)) = sigs1(g)
+{
+    match srcs {
+        Nil => λ _ _ _ no => absurd(no),
+        Cons(k, srest) => λ dsts he g hin =>
+            match dsts as λ ds => SigsEmbedSparse(sigs1, sigs2, Cons(k, srest), ds) →
+                sigs2(map_sparse(Cons(k, srest), ds, g)) = sigs1(g) {
+                Nil => λ no => false_elim(no),
+                Cons(v, drest) => λ hpair =>
+                    match k.same(g) as λ b =>
+                        k.same(g) = b →
+                        (match b { True => True, False => nat_in_list(srest, g) }) = True →
+                        sigs2(match b { True => v, False => map_sparse(srest, drest, g) }) = sigs1(g) {
+                        True => λ hkg _ => j(k.same_sound(g, hkg), λ x _ => sigs2(v) = sigs1(x), hpair.left),
+                        False => λ _ hrest => sigs_embed_sparse_lookup(sigs1, sigs2, srest, drest, hpair.right, g, hrest),
+                    }(refl, hin),
+            }(he),
+    }
+}
+
+theorem func_refusal_transport_sparse(
+    tys: Nat → Type, strs: Strs(tys),
+    sigs1, sigs2: Nat → Sig, srcs, dsts: List<Nat>,
+    me1, me2: Nat, f: Func,
+    h_me: sigs2(me2) = sigs1(me1),
+    h_sigs: SigsEmbedSparse(sigs1, sigs2, srcs, dsts),
+    h_bound: body_calls_in(srcs, f.body) = True,
+    h_ok: f.refusal(tys, strs, sigs1, no_prim(), no_prim(), me1) = None,
+):
+    (renumber_func_sparse(srcs, dsts, f)).refusal(tys, strs, sigs2, no_prim(), no_prim(), me2) = None
+{
+    func_refusal_renumber(tys, strs, sigs1, sigs2, λ g => map_sparse(srcs, dsts, g), srcs, me1, me2, f,
+        h_me, sigs_embed_sparse_lookup(sigs1, sigs2, srcs, dsts, h_sigs), h_bound, h_ok)
+}
+
+theorem func_refusal_transport_direct(
+    tys: Nat → Type, strs: Strs(tys),
+    sigs1, sigs2: Nat → Sig,
+    me1, me2: Nat, f: Func,
+    h_me: sigs2(me2) = sigs1(me1),
+    h_bound: body_calls_in(Nil, f.body) = True,
+    h_ok: f.refusal(tys, strs, sigs1, no_prim(), no_prim(), me1) = None,
+):
+    f.refusal(tys, strs, sigs2, no_prim(), no_prim(), me2) = None
+{
+    have hr: ((renumber_func(λ g => g, f)).refusal(tys, strs, sigs2, no_prim(), no_prim(), me2) = None) =
+        func_refusal_renumber(tys, strs, sigs1, sigs2, λ g => g, Nil, me1, me2, f, h_me, λ _ no => absurd(no), h_bound, h_ok);
+    j(renumber_func_no_calls(λ g => g, f, h_bound), λ fx _ => fx.refusal(tys, strs, sigs2, no_prim(), no_prim(), me2) = None, hr)
+}
+
+// ---------------------------------------------------------------------------
+// Placement transport (`Func::place` / `place_all`)
+
+fn BLAlike(b1, b2: bytes_level::Body) → Type {
+    (t: Nat) → body_past(t, b2) = body_past(t, b1)
+}
+
+theorem bl_alike_refl(b: bytes_level::Body): BLAlike(b, b) { λ _ => refl }
+
+theorem bl_alike_seq(a1, a2, b1, b2: bytes_level::Body, ha: BLAlike(a1, a2), hb: BLAlike(b1, b2)):
+    BLAlike(bytes_level::Seq(a1, b1), bytes_level::Seq(a2, b2))
+{
+    λ t => trans(hb(body_past(t, a2)), cong_fn(λ (x: Nat) => body_past(x, b1), ha(t)))
+}
+
+theorem bl_alike_branch(cond: Nat, y1, y2, n1, n2: bytes_level::Body, hy: BLAlike(y1, y2), hn: BLAlike(n1, n2)):
+    BLAlike(Branch(cond, y1, n1), Branch(cond, y2, n2))
+{
+    λ t => trans(hn(body_past(t, y2)), cong_fn(λ (x: Nat) => body_past(x, n1), hy(t)))
+}
+
+theorem bl_alike_loop(ins, ps, outs: List<Typed>, inner1, inner2: bytes_level::Body, hi: BLAlike(inner1, inner2)):
+    BLAlike(bytes_level::Loop(ins, ps, inner1, outs), bytes_level::Loop(ins, ps, inner2, outs))
+{
+    λ t => cong_fn(λ (x: Nat) => past_ids(x, outs), hi(past_ids(t, ps)))
+}
+
+fn BodyLoopAlike(b1, b2: bytes_level::Body) → Type {
+    match b1 {
+        bytes_level::Seq(first, second) => match first {
+            Leaf(zs) => match second {
+                bytes_level::Loop(ins, lps, inner1, outs) =>
+                    Exists<bytes_level::Body>(λ inner2 =>
+                        b2 = bytes_level::Seq(Leaf(zs), bytes_level::Loop(ins, lps, inner2, outs)) ∧
+                        BLAlike(inner1, inner2)),
+                _ => True,
+            },
+            _ => True,
+        },
+        _ => True,
+    }
+}
+
+record RoutineAlike(r1, r2: Routine) {
+    h_params: r2.parameters = r1.parameters,
+    h_res: r2.results = r1.results,
+    h_body: BodyLoopAlike(r1.body, r2.body),
+}
+
+fn RoutineAlikeWhen(is_loop: Bool, r1, r2: Routine) → Type {
+    match is_loop { True => RoutineAlike(r1, r2), False => True }
+}
+
+fn inline_loop_step(params: List<Typed>, ins, lps: List<Typed>, inner: bytes_level::Body, outs, res, passed, rets: List<Typed>, next: Nat, zn: List<Nat>) → Option<Pair<bytes_level::Body, Nat>> {
+    match inlines(params, zn, ins, outs, passed, rets, next) {
+        False => None,
+        True => {
+            let base = body_past(past_ids(next, lps), inner);
+            let zw = words_from(base, zn.len());
+            let o = outs_into(outs, res, rets, base + zn.len());
+            match outs_ok(outs, res, rets, o.fst, next) {
+                False => None,
+                True => zeros(zw).map(λ (is: List<Instr>) => Pair(bytes_level::Seq(leaf(is), bytes_level::Loop(passed ++ zw, lps, inner, o.fst)), o.snd)),
+            }
+        },
+    }
+}
+
+theorem inline_body_alike(
+    params: List<Typed>, b1, b2: bytes_level::Body,
+    res, passed, rets: List<Typed>, next: Nat,
+    p1: Pair<bytes_level::Body, Nat>,
+    ha: BodyLoopAlike(b1, b2),
+    hi: inline_body(params, b1, res, passed, rets, next) = Some(p1),
+):
+    Exists<bytes_level::Body>(λ c2 => inline_body(params, b2, res, passed, rets, next) = Some(Pair(c2, p1.snd)) ∧ BLAlike(p1.fst, c2))
+{
+    match b1 as λ bx => BodyLoopAlike(bx, b2) → inline_body(params, bx, res, passed, rets, next) = Some(p1) →
+        Exists<bytes_level::Body>(λ c2 => inline_body(params, b2, res, passed, rets, next) = Some(Pair(c2, p1.snd)) ∧ BLAlike(p1.fst, c2)) {
+        bytes_level::Seq(first, second) => match first as λ fx => BodyLoopAlike(bytes_level::Seq(fx, second), b2) →
+            inline_body(params, bytes_level::Seq(fx, second), res, passed, rets, next) = Some(p1) →
+            Exists<bytes_level::Body>(λ c2 => inline_body(params, b2, res, passed, rets, next) = Some(Pair(c2, p1.snd)) ∧ BLAlike(p1.fst, c2)) {
+            Leaf(zs) => match second as λ sx => BodyLoopAlike(bytes_level::Seq(Leaf(zs), sx), b2) →
+                inline_body(params, bytes_level::Seq(Leaf(zs), sx), res, passed, rets, next) = Some(p1) →
+                Exists<bytes_level::Body>(λ c2 => inline_body(params, b2, res, passed, rets, next) = Some(Pair(c2, p1.snd)) ∧ BLAlike(p1.fst, c2)) {
+                bytes_level::Loop(ins, lps, inner1, outs) => λ ex h =>
+                    ex_elim(λ inner2 => b2 = bytes_level::Seq(Leaf(zs), bytes_level::Loop(ins, lps, inner2, outs)) ∧ BLAlike(inner1, inner2), ex, λ inner2 pex =>
+                    and_elim(pex, λ hb2 hinner =>
+                    opt_match_elim(zero_ids(zs), λ zn => inline_loop_step(params, ins, lps, inner1, outs, res, passed, rets, next, zn), p1, h, λ zn hzn h1 => {
+                        let base1 = body_past(past_ids(next, lps), inner1);
+                        let zw = words_from(base1, zn.len());
+                        let o = outs_into(outs, res, rets, base1 + zn.len());
+                        bool_match_elim(inlines(params, zn, ins, outs, passed, rets, next),
+                            match outs_ok(outs, res, rets, o.fst, next) {
+                                False => None,
+                                True => zeros(zw).map(λ (is: List<Instr>) => Pair(bytes_level::Seq(leaf(is), bytes_level::Loop(passed ++ zw, lps, inner1, o.fst)), o.snd)),
+                            }, p1, h1, λ hin h2 =>
+                        bool_match_elim(outs_ok(outs, res, rets, o.fst, next),
+                            zeros(zw).map(λ (is: List<Instr>) => Pair(bytes_level::Seq(leaf(is), bytes_level::Loop(passed ++ zw, lps, inner1, o.fst)), o.snd)),
+                            p1, h2, λ hok h3 =>
+                        opt_map_elim(zeros(zw),
+                            λ (is: List<Instr>) => Pair(bytes_level::Seq(leaf(is), bytes_level::Loop(passed ++ zw, lps, inner1, o.fst)), o.snd),
+                            p1, h3, λ is his hp1 => {
+                                let c2 = bytes_level::Seq(leaf(is), bytes_level::Loop(passed ++ zw, lps, inner2, o.fst));
+                                have hbase: (body_past(past_ids(next, lps), inner2) = base1) = hinner(past_ids(next, lps));
+                                have ha2: BLAlike(bytes_level::Seq(leaf(is), bytes_level::Loop(passed ++ zw, lps, inner1, o.fst)), c2) =
+                                    bl_alike_seq(leaf(is), leaf(is), bytes_level::Loop(passed ++ zw, lps, inner1, o.fst), bytes_level::Loop(passed ++ zw, lps, inner2, o.fst),
+                                        bl_alike_refl(leaf(is)), bl_alike_loop(passed ++ zw, lps, o.fst, inner1, inner2, hinner));
+                                have hstep_b1: ((match outs_ok(outs, res, rets, o.fst, next) {
+                                    False => None,
+                                    True => zeros(zw).map(λ (is0: List<Instr>) => Pair(bytes_level::Seq(leaf(is0), bytes_level::Loop(passed ++ zw, lps, inner2, o.fst)), o.snd)),
+                                }) = Some(Pair(c2, p1.snd))) =
+                                    bool_match_intro(outs_ok(outs, res, rets, o.fst, next), hok,
+                                        opt_map_intro(zeros(zw), is, his, cong_fn(λ (n: Nat) => Pair(c2, n), cong_fn(λ (x: Pair<bytes_level::Body, Nat>) => x.snd, hp1))));
+                                have hstep_b2: ((match zero_ids(zs) {
+                                    None => None,
+                                    Some(zn0) => inline_loop_step(params, ins, lps, inner2, outs, res, passed, rets, next, zn0),
+                                }) = Some(Pair(c2, p1.snd))) =
+                                    opt_match_intro(zero_ids(zs), λ zn0 => inline_loop_step(params, ins, lps, inner2, outs, res, passed, rets, next, zn0), zn, hzn,
+                                        bool_match_intro(inlines(params, zn, ins, outs, passed, rets, next), hin,
+                                            j(sym(hbase), λ bs _ => (match outs_ok(outs, res, rets, (outs_into(outs, res, rets, bs + zn.len())).fst, next) {
+                                                False => None,
+                                                True => zeros(words_from(bs, zn.len())).map(λ (is0: List<Instr>) => Pair(bytes_level::Seq(leaf(is0), bytes_level::Loop(passed ++ words_from(bs, zn.len()), lps, inner2, (outs_into(outs, res, rets, bs + zn.len())).fst)), (outs_into(outs, res, rets, bs + zn.len())).snd)),
+                                            }) = Some(Pair(c2, p1.snd)), hstep_b1)));
+                                Exists(c2, And(
+                                    j(sym(hb2), λ bx _ => inline_body(params, bx, res, passed, rets, next) = Some(Pair(c2, p1.snd)), hstep_b2),
+                                    j(hp1, λ x _ => BLAlike(x.fst, c2), ha2)))
+                            })))
+                    }))),
+                Leaf(_) => λ _ no => absurd(no),
+                bytes_level::Seq(_, _) => λ _ no => absurd(no),
+                Branch(_, _, _) => λ _ no => absurd(no),
+                bytes_level::Call(_, _, _) => λ _ no => absurd(no),
+                bytes_level::Sys(_) => λ _ no => absurd(no),
+                bytes_level::Exit(_) => λ _ no => absurd(no),
+                bytes_level::Again(_) => λ _ no => absurd(no),
+                bytes_level::Leave(_) => λ _ no => absurd(no),
+            },
+            bytes_level::Seq(_, _) => λ _ no => absurd(no),
+            Branch(_, _, _) => λ _ no => absurd(no),
+            bytes_level::Call(_, _, _) => λ _ no => absurd(no),
+            bytes_level::Loop(_, _, _, _) => λ _ no => absurd(no),
+            bytes_level::Sys(_) => λ _ no => absurd(no),
+            bytes_level::Exit(_) => λ _ no => absurd(no),
+            bytes_level::Again(_) => λ _ no => absurd(no),
+            bytes_level::Leave(_) => λ _ no => absurd(no),
+        },
+        Leaf(_) => λ _ no => absurd(no),
+        Branch(_, _, _) => λ _ no => absurd(no),
+        bytes_level::Call(_, _, _) => λ _ no => absurd(no),
+        bytes_level::Loop(_, _, _, _) => λ _ no => absurd(no),
+        bytes_level::Sys(_) => λ _ no => absurd(no),
+        bytes_level::Exit(_) => λ _ no => absurd(no),
+        bytes_level::Again(_) => λ _ no => absurd(no),
+        bytes_level::Leave(_) => λ _ no => absurd(no),
+    }(ha, hi)
+}
+
+fn CalleeRel(c1, c2: Callee) → Type {
+    match c1 {
+        Plain => c2 = Plain,
+        Inline(at1) => Exists<Nat → Option<Routine>>(λ at2 =>
+            c2 = Inline(at2) ∧
+            ((base: Nat) → (r1: Routine) → at1(base) = Some(r1) → Exists<Routine>(λ r2 => at2(base) = Some(r2) ∧ RoutineAlike(r1, r2)))),
+        Refused => True,
+    }
+}
+
+record CxRel(tys: Nat → Type, strs: Strs(tys), m: Nat → Nat, keys: List<Nat>,
+    sigs1, sigs2: Nat → Sig, prim1, prim2: Nat → Bool, how1, how2: Nat → Callee) {
+    h_prim: (g: Nat) → nat_in_list(keys, g) = True → prim2(m(g)) = prim1(g),
+    h_sigs: (g: Nat) → nat_in_list(keys, g) = True → sigs2(m(g)) = sigs1(g),
+    h_how: (g: Nat) → nat_in_list(keys, g) = True → CalleeRel(how1(g), how2(m(g))),
+}
+
+fn jframe_renumber(m: Nat → Nat, fr: JFrame) → JFrame {
+    match fr {
+        JCopy(rest, env) => JCopy(renumber_body(m, rest), env),
+        JShare(env, outs) => JShare(env, outs),
+    }
+}
+
+fn jframes_renumber(m: Nat → Nat, fs: List<JFrame>) → List<JFrame> {
+    fs.map(λ fr => jframe_renumber(m, fr))
+}
+
+fn jframes_calls_in(keys: List<Nat>, fs: List<JFrame>) → Bool {
+    match fs {
+        Nil => True,
+        Cons(fr, rest) => (match fr { JCopy(b, _) => body_calls_in(keys, b), JShare(_, _) => True }) && jframes_calls_in(keys, rest),
+    }
+}
+
+theorem call_tail_rel(
+    how1, how2: Callee, g1, g2: Nat,
+    passed, rets: List<Typed>, env: PEnv, next: Nat, o1: SOut,
+    hrel: CalleeRel(how1, how2),
+    ht: call_tail(how1, g1, passed, rets, env, next) = Some(o1),
+):
+    Exists<bytes_level::Body>(λ c2 => call_tail(how2, g2, passed, rets, env, next) = Some(SOut(c2, o1.env, o1.next)) ∧ BLAlike(o1.code, c2))
+{
+    match how1 as λ hw => CalleeRel(hw, how2) → call_tail(hw, g1, passed, rets, env, next) = Some(o1) →
+        Exists<bytes_level::Body>(λ c2 => call_tail(how2, g2, passed, rets, env, next) = Some(SOut(c2, o1.env, o1.next)) ∧ BLAlike(o1.code, c2)) {
+        Plain => λ heq h => {
+            have ho: (SOut(bytes_level::Call(g1, passed, rets), env, next) = o1) =
+                Option::some_inj(SOut(bytes_level::Call(g1, passed, rets), env, next), o1, h);
+            let c2 = bytes_level::Call(g2, passed, rets);
+            Exists(c2, And(
+                j(sym(heq), λ hw2 _ => call_tail(hw2, g2, passed, rets, env, next) = Some(SOut(c2, o1.env, o1.next)),
+                    j(ho, λ x _ => Some(SOut(c2, env, next)) = Some(SOut(c2, x.env, x.next)), refl)),
+                j(ho, λ x _ => BLAlike(x.code, c2), λ _ => refl)))
+        },
+        Inline(at1) => λ ex h =>
+            ex_elim(λ at2 => how2 = Inline(at2) ∧ ((base: Nat) → (r1: Routine) → at1(base) = Some(r1) → Exists<Routine>(λ r2 => at2(base) = Some(r2) ∧ RoutineAlike(r1, r2))), ex, λ at2 pex =>
+            and_elim(pex, λ hhw2 hat =>
+            opt_map_elim(inline_at(at1, passed, rets, next), λ (o: Pair<bytes_level::Body, Nat>) => SOut(o.fst, env, o.snd), o1, h, λ p1 hp1 ho1 =>
+            opt_match_elim(at1(next), λ r => r.inline(passed, rets, next), p1, hp1, λ r1 hr1 hi1 =>
+            ex_elim(λ r2 => at2(next) = Some(r2) ∧ RoutineAlike(r1, r2), hat(next, r1, hr1), λ r2 pr2 =>
+            and_elim(pr2, λ hr2 halike =>
+            ex_elim(λ c2 => inline_body(r1.parameters, r2.body, r1.results, passed, rets, next) = Some(Pair(c2, p1.snd)) ∧ BLAlike(p1.fst, c2),
+                inline_body_alike(r1.parameters, r1.body, r2.body, r1.results, passed, rets, next, p1, halike.h_body, hi1),
+                λ c2 pc2 =>
+            and_elim(pc2, λ hi2_0 hbl => {
+                have hi2: (r2.inline(passed, rets, next) = Some(Pair(c2, p1.snd))) =
+                    j(sym(halike.h_params), λ ps _ => inline_body(ps, r2.body, r2.results, passed, rets, next) = Some(Pair(c2, p1.snd)),
+                        j(sym(halike.h_res), λ rs _ => inline_body(r1.parameters, r2.body, rs, passed, rets, next) = Some(Pair(c2, p1.snd)), hi2_0));
+                Exists(c2, And(
+                    j(sym(hhw2), λ hw2 _ => call_tail(hw2, g2, passed, rets, env, next) = Some(SOut(c2, o1.env, o1.next)),
+                        opt_map_intro(inline_at(at2, passed, rets, next), Pair(c2, p1.snd),
+                            opt_match_intro(at2(next), λ r => r.inline(passed, rets, next), r2, hr2, hi2),
+                            j(ho1, λ x _ => SOut(c2, env, p1.snd) = SOut(c2, x.env, x.next), refl))),
+                    j(ho1, λ x _ => BLAlike(x.code, c2), hbl)))
+            })))))))),
+        Refused => λ _ no => absurd(no),
+    }(hrel, ht)
+}
+
+fn place_call_body(tys: Nat → Type, strs: Strs(tys), sg: Sig, how: Callee, g: Nat, args: List<Var>, n: Nat, e: PEnv, next: Nat) → Option<SOut> {
+    match e.call_args(sg.params, args) {
+        None => None,
+        Some(passed) => match Result::slots(tys, strs, sg.results, next) {
+            None => None,
+            Some(rs) => match e.written_slots(sg.params, args, sg.written(), rs.snd) {
+                None => None,
+                Some(ws) => match n.same(rs.fst.len() + ws.fst.len()) {
+                    False => None,
+                    True => call_tail(how, g, passed, PSlot::returned(rs.fst, ws.fst), e.push_all(rs.fst ++ ws.fst), ws.snd),
+                },
+            },
+        },
+    }
+}
+
+theorem stmt_place_renumber(
+    tys: Nat → Type, strs: Strs(tys), m: Nat → Nat, keys: List<Nat>,
+    sigs1, sigs2: Nat → Sig, prim1, prim2: Nat → Bool, how1, how2: Nat → Callee,
+    rel: CxRel(tys, strs, m, keys, sigs1, sigs2, prim1, prim2, how1, how2),
+    st: Stmt, e: PEnv, next: Nat, o1: SOut,
+    hb: stmt_calls_in(keys, st) = True,
+    hp: st.place(tys, PCx(strs, sigs1, prim1, how1), e, next) = Some(o1),
+):
+    Exists<bytes_level::Body>(λ c2 =>
+        (renumber_stmt(m, st)).place(tys, PCx(strs, sigs2, prim2, how2), e, next) = Some(SOut(c2, o1.env, o1.next)) ∧
+        BLAlike(o1.code, c2))
+{
+    let cx1 = PCx(strs, sigs1, prim1, how1);
+    let cx2 = PCx(strs, sigs2, prim2, how2);
+    match st as λ x => stmt_calls_in(keys, x) = True → x.place(tys, cx1, e, next) = Some(o1) →
+        Exists<bytes_level::Body>(λ c2 => (renumber_stmt(m, x)).place(tys, cx2, e, next) = Some(SOut(c2, o1.env, o1.next)) ∧ BLAlike(o1.code, c2)) {
+        Call(g, args, n) => λ hin hc => {
+            let sg = sigs1(g);
+            bool_match_false_elim(prim1(g), place_call_body(tys, strs, sg, how1(g), g, args, n, e, next), o1, hc, λ hpr h1 =>
+            opt_match_elim(e.call_args(sg.params, args),
+                λ passed => match Result::slots(tys, strs, sg.results, next) {
+                    None => None,
+                    Some(rs) => match e.written_slots(sg.params, args, sg.written(), rs.snd) {
+                        None => None,
+                        Some(ws) => match n.same(rs.fst.len() + ws.fst.len()) {
+                            False => None,
+                            True => call_tail(how1(g), g, passed, PSlot::returned(rs.fst, ws.fst), e.push_all(rs.fst ++ ws.fst), ws.snd),
+                        },
+                    },
+                }, o1, h1, λ passed hpa h2 =>
+            opt_match_elim(Result::slots(tys, strs, sg.results, next),
+                λ rs => match e.written_slots(sg.params, args, sg.written(), rs.snd) {
+                    None => None,
+                    Some(ws) => match n.same(rs.fst.len() + ws.fst.len()) {
+                        False => None,
+                        True => call_tail(how1(g), g, passed, PSlot::returned(rs.fst, ws.fst), e.push_all(rs.fst ++ ws.fst), ws.snd),
+                    },
+                }, o1, h2, λ rs hrs h3 =>
+            opt_match_elim(e.written_slots(sg.params, args, sg.written(), rs.snd),
+                λ ws => match n.same(rs.fst.len() + ws.fst.len()) {
+                    False => None,
+                    True => call_tail(how1(g), g, passed, PSlot::returned(rs.fst, ws.fst), e.push_all(rs.fst ++ ws.fst), ws.snd),
+                }, o1, h3, λ ws hws h4 =>
+            bool_match_elim(n.same(rs.fst.len() + ws.fst.len()),
+                call_tail(how1(g), g, passed, PSlot::returned(rs.fst, ws.fst), e.push_all(rs.fst ++ ws.fst), ws.snd),
+                o1, h4, λ hn h5 =>
+            ex_elim(λ c2 => call_tail(how2(m(g)), m(g), passed, PSlot::returned(rs.fst, ws.fst), e.push_all(rs.fst ++ ws.fst), ws.snd) = Some(SOut(c2, o1.env, o1.next)) ∧ BLAlike(o1.code, c2),
+                call_tail_rel(how1(g), how2(m(g)), g, m(g), passed, PSlot::returned(rs.fst, ws.fst), e.push_all(rs.fst ++ ws.fst), ws.snd, o1, rel.h_how(g, hin), h5),
+                λ c2 pc2 =>
+            and_elim(pc2, λ hct2 hbl => {
+                have hstep2: (place_call_body(tys, strs, sg, how2(m(g)), m(g), args, n, e, next) = Some(SOut(c2, o1.env, o1.next))) =
+                    opt_match_intro(e.call_args(sg.params, args),
+                        λ p0 => match Result::slots(tys, strs, sg.results, next) {
+                            None => None,
+                            Some(r0) => match e.written_slots(sg.params, args, sg.written(), r0.snd) {
+                                None => None,
+                                Some(w0) => match n.same(r0.fst.len() + w0.fst.len()) {
+                                    False => None,
+                                    True => call_tail(how2(m(g)), m(g), p0, PSlot::returned(r0.fst, w0.fst), e.push_all(r0.fst ++ w0.fst), w0.snd),
+                                },
+                            },
+                        }, passed, hpa,
+                        opt_match_intro(Result::slots(tys, strs, sg.results, next),
+                            λ r0 => match e.written_slots(sg.params, args, sg.written(), r0.snd) {
+                                None => None,
+                                Some(w0) => match n.same(r0.fst.len() + w0.fst.len()) {
+                                    False => None,
+                                    True => call_tail(how2(m(g)), m(g), passed, PSlot::returned(r0.fst, w0.fst), e.push_all(r0.fst ++ w0.fst), w0.snd),
+                                },
+                            }, rs, hrs,
+                            opt_match_intro(e.written_slots(sg.params, args, sg.written(), rs.snd),
+                                λ w0 => match n.same(rs.fst.len() + w0.fst.len()) {
+                                    False => None,
+                                    True => call_tail(how2(m(g)), m(g), passed, PSlot::returned(rs.fst, w0.fst), e.push_all(rs.fst ++ w0.fst), w0.snd),
+                                }, ws, hws,
+                                bool_match_intro(n.same(rs.fst.len() + ws.fst.len()), hn, hct2))));
+                Exists(c2, And(
+                    bool_match_false_intro(prim2(m(g)), trans(rel.h_prim(g, hin), hpr),
+                        j(sym(rel.h_sigs(g, hin)), λ sg2 _ => place_call_body(tys, strs, sg2, how2(m(g)), m(g), args, n, e, next) = Some(SOut(c2, o1.env, o1.next)), hstep2)),
+                    hbl))
+            })))))))
+        },
+        Op(_, _, _) => λ _ h => Exists(o1.code, And(h, bl_alike_refl(o1.code))),
+        Lit(_, _) => λ _ h => Exists(o1.code, And(h, bl_alike_refl(o1.code))),
+        Read(_) => λ _ h => Exists(o1.code, And(h, bl_alike_refl(o1.code))),
+        Write(_, _) => λ _ h => Exists(o1.code, And(h, bl_alike_refl(o1.code))),
+        Back(_, _) => λ _ h => Exists(o1.code, And(h, bl_alike_refl(o1.code))),
+        Len(_, _) => λ _ h => Exists(o1.code, And(h, bl_alike_refl(o1.code))),
+        Cast(_, _) => λ _ h => Exists(o1.code, And(h, bl_alike_refl(o1.code))),
+        View(_, _) => λ _ h => Exists(o1.code, And(h, bl_alike_refl(o1.code))),
+        Take(_) => λ _ h => Exists(o1.code, And(h, bl_alike_refl(o1.code))),
+        Fresh(_, _, _) => λ _ h => Exists(o1.code, And(h, bl_alike_refl(o1.code))),
+        Death(_) => λ _ h => Exists(o1.code, And(h, bl_alike_refl(o1.code))),
+        Sys(_) => λ _ h => Exists(o1.code, And(h, bl_alike_refl(o1.code))),
+    }(hb, hp)
+}
+
+theorem jshare_match_elim<B, P>(fr: JFrame, f: PEnv → Option<List<PSlot>> → Option<B>, b: B,
+    h: (match fr { JCopy(_, _) => None, JShare(ev, os) => f(ev, os) }) = Some(b),
+    k: (ev: PEnv) → (os: Option<List<PSlot>>) → fr = JShare(ev, os) → f(ev, os) = Some(b) → P): P
+{
+    match fr as λ fx => (match fx { JCopy(_, _) => None, JShare(ev, os) => f(ev, os) }) = Some(b) →
+        ((ev: PEnv) → (os: Option<List<PSlot>>) → fx = JShare(ev, os) → f(ev, os) = Some(b) → P) → P {
+        JCopy(_, _) => λ no _ => absurd(no),
+        JShare(ev, os) => λ hf c => c(ev, os, refl, hf),
+    }(h, k)
+}
+
+// Named sub-steps of `place_go`'s `Join` arm so each proof term is O(1) in size.
+fn mk_branch(tested: Pair<List<Instr>, Bool>, next: Nat, y, n: bytes_level::Body) → bytes_level::Body {
+    bytes_level::Seq(leaf(tested.fst), match tested.snd { False => Branch(next, y, n), True => Branch(next, n, y) })
+}
+
+theorem mk_branch_alike(tested: Pair<List<Instr>, Bool>, next: Nat, y1, y2, n1, n2: bytes_level::Body,
+    hy: BLAlike(y1, y2), hn: BLAlike(n1, n2)):
+    BLAlike(mk_branch(tested, next, y1, n1), mk_branch(tested, next, y2, n2))
+{
+    bl_alike_seq(leaf(tested.fst), leaf(tested.fst),
+        match tested.snd { False => Branch(next, y1, n1), True => Branch(next, n1, y1) },
+        match tested.snd { False => Branch(next, y2, n2), True => Branch(next, n2, y2) },
+        bl_alike_refl(leaf(tested.fst)),
+        match tested.snd as λ sw => BLAlike(match sw { False => Branch(next, y1, n1), True => Branch(next, n1, y1) }, match sw { False => Branch(next, y2, n2), True => Branch(next, n2, y2) }) {
+            False => bl_alike_branch(next, y1, y2, n1, n2, hy, hn),
+            True => bl_alike_branch(next, n1, n2, y1, y2, hn, hy),
+        })
+}
+
+fn place_join_copy(f: Nat, yes, no, rest: Body, tys: Nat → Type, cx: PCx(tys), sig: Sig, tail: Leave,
+    frames: List<JFrame>, e: PEnv, next: Nat, tested: Pair<List<Instr>, Bool>) → Option<BOut>
+{
+    match place_go(f, yes, tys, cx, sig, tail, Cons(JCopy(rest, e), frames), e, next + 1) {
+        None => None,
+        Some(y) => match y.frames {
+            Nil => None,
+            Cons(_, fy) => place_go(f, no, tys, cx, sig, tail, Cons(JCopy(rest, e), fy), e, y.next).and_then(λ n => match n.frames {
+                Nil => None,
+                Cons(_, fn2) => Some(BOut(mk_branch(tested, next, y.code, n.code), n.next, fn2)),
+            }),
+        },
+    }
+}
+
+fn place_join_share(f: Nat, yes, no, rest: Body, tys: Nat → Type, cx: PCx(tys), sig: Sig, tail: Leave,
+    frames: List<JFrame>, e: PEnv, next: Nat, tested: Pair<List<Instr>, Bool>) → Option<BOut>
+{
+    match place_go(f, yes, tys, cx, sig, tail, Cons(JShare(e, None), frames), e, next + 1) {
+        None => None,
+        Some(y) => match y.frames {
+            Nil => None,
+            Cons(fry, fy) => match fry {
+                JCopy(_, _) => None,
+                JShare(_, oy) => match place_go(f, no, tys, cx, sig, tail, Cons(JShare(e, oy), fy), e, y.next) {
+                    None => None,
+                    Some(n) => match n.frames {
+                        Nil => None,
+                        Cons(frn, fn2) => match frn {
+                            JCopy(_, _) => None,
+                            JShare(_, on) => match on {
+                                None => None,
+                                Some(outs) => place_go(f, rest, tys, cx, sig, tail, fn2, e.push_all(outs), n.next).map(λ r =>
+                                    BOut(bytes_level::Seq(mk_branch(tested, next, y.code, n.code), r.code), r.next, r.frames)),
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn place_join_arms(f: Nat, yes, no, rest: Body, tys: Nat → Type, cx: PCx(tys), sig: Sig, tail: Leave,
+    frames: List<JFrame>, e: PEnv, next: Nat, tested: Pair<List<Instr>, Bool>) → Option<BOut>
+{
+    match body_exits(yes) || body_exits(no) {
+        True => place_join_copy(f, yes, no, rest, tys, cx, sig, tail, frames, e, next, tested),
+        False => place_join_share(f, yes, no, rest, tys, cx, sig, tail, frames, e, next, tested),
+    }
+}
+
+theorem place_go_renumber(
+    tys: Nat → Type, strs: Strs(tys), m: Nat → Nat, keys: List<Nat>,
+    sigs1, sigs2: Nat → Sig, prim1, prim2: Nat → Bool, how1, how2: Nat → Callee,
+    rel: CxRel(tys, strs, m, keys, sigs1, sigs2, prim1, prim2, how1, how2),
+    sig: Sig, tail: Leave,
+    fuel: Nat,
+):
+    (b: Body) → (frames: List<JFrame>) → (e: PEnv) → (next: Nat) → (o1: BOut) →
+    body_calls_in(keys, b) = True →
+    jframes_calls_in(keys, frames) = True →
+    place_go(fuel, b, tys, PCx(strs, sigs1, prim1, how1), sig, tail, frames, e, next) = Some(o1) →
+    Exists<bytes_level::Body>(λ c2 =>
+        place_go(fuel, renumber_body(m, b), tys, PCx(strs, sigs2, prim2, how2), sig, tail, jframes_renumber(m, frames), e, next) =
+            Some(BOut(c2, o1.next, jframes_renumber(m, o1.frames))) ∧
+        BLAlike(o1.code, c2) ∧
+        jframes_calls_in(keys, o1.frames) = True)
+{
+    let cx1 = PCx(strs, sigs1, prim1, how1);
+    let cx2 = PCx(strs, sigs2, prim2, how2);
+    match fuel {
+        Zero => λ _ _ _ _ _ _ _ no => absurd(no),
+        Succ(f) => λ b frames e next o1 hb hf hp =>
+            match b as λ bx =>
+                body_calls_in(keys, bx) = True →
+                place_go(Succ(f), bx, tys, cx1, sig, tail, frames, e, next) = Some(o1) →
+                Exists<bytes_level::Body>(λ c2 =>
+                    place_go(Succ(f), renumber_body(m, bx), tys, cx2, sig, tail, jframes_renumber(m, frames), e, next) =
+                        Some(BOut(c2, o1.next, jframes_renumber(m, o1.frames))) ∧
+                    BLAlike(o1.code, c2) ∧
+                    jframes_calls_in(keys, o1.frames) = True) {
+                Ret(rs) => λ _ h =>
+                    opt_match_elim(e.gets(rs),
+                        λ ss => match shapes_same(PSlot::codes(ss), placement::Sig::ret_codes(sig)) {
+                            False => None,
+                            True => tail.ret(ret_values(ss, sig.results.len()), PSlot::ids_of(e.vars.take(e.na)), next).map(λ c => BOut(c, next + 1, frames)),
+                        }, o1, h, λ ss hss h1 =>
+                    bool_match_elim(shapes_same(PSlot::codes(ss), placement::Sig::ret_codes(sig)),
+                        tail.ret(ret_values(ss, sig.results.len()), PSlot::ids_of(e.vars.take(e.na)), next).map(λ c => BOut(c, next + 1, frames)),
+                        o1, h1, λ hsh h2 =>
+                    opt_map_elim(tail.ret(ret_values(ss, sig.results.len()), PSlot::ids_of(e.vars.take(e.na)), next),
+                        λ c => BOut(c, next + 1, frames), o1, h2, λ c hc ho => {
+                            have hret2: ((match e.gets(rs) {
+                                None => None,
+                                Some(ss0) => match shapes_same(PSlot::codes(ss0), placement::Sig::ret_codes(sig)) {
+                                    False => None,
+                                    True => tail.ret(ret_values(ss0, sig.results.len()), PSlot::ids_of(e.vars.take(e.na)), next).map(λ c0 => BOut(c0, next + 1, jframes_renumber(m, frames))),
+                                },
+                            }) = Some(BOut(c, o1.next, jframes_renumber(m, o1.frames)))) =
+                                opt_match_intro(e.gets(rs),
+                                    λ ss0 => match shapes_same(PSlot::codes(ss0), placement::Sig::ret_codes(sig)) {
+                                        False => None,
+                                        True => tail.ret(ret_values(ss0, sig.results.len()), PSlot::ids_of(e.vars.take(e.na)), next).map(λ c0 => BOut(c0, next + 1, jframes_renumber(m, frames))),
+                                    }, ss, hss,
+                                    bool_match_intro(shapes_same(PSlot::codes(ss), placement::Sig::ret_codes(sig)), hsh,
+                                        opt_map_intro(tail.ret(ret_values(ss, sig.results.len()), PSlot::ids_of(e.vars.take(e.na)), next), c, hc,
+                                            j(ho, λ x _ => BOut(c, next + 1, jframes_renumber(m, frames)) = BOut(c, x.next, jframes_renumber(m, x.frames)), refl))));
+                            Exists(c, And(hret2, And(j(ho, λ x _ => BLAlike(x.code, c), bl_alike_refl(c)), j(ho, λ x _ => jframes_calls_in(keys, x.frames) = True, hf))))
+                        }))),
+                Jump(xs) => λ _ h =>
+                    opt_match_elim(e.gets(xs),
+                        λ ss => match shapes_same(PSlot::codes(ss), sig.params.map(λ p => p.code)) {
+                            False => None,
+                            True => tail.jump(PSlot::ids_of(ss), next).map(λ c => BOut(c, next + 1, frames)),
+                        }, o1, h, λ ss hss h1 =>
+                    bool_match_elim(shapes_same(PSlot::codes(ss), sig.params.map(λ p => p.code)),
+                        tail.jump(PSlot::ids_of(ss), next).map(λ c => BOut(c, next + 1, frames)),
+                        o1, h1, λ hsh h2 =>
+                    opt_map_elim(tail.jump(PSlot::ids_of(ss), next),
+                        λ c => BOut(c, next + 1, frames), o1, h2, λ c hc ho => {
+                            have hjmp2: ((match e.gets(xs) {
+                                None => None,
+                                Some(ss0) => match shapes_same(PSlot::codes(ss0), sig.params.map(λ p => p.code)) {
+                                    False => None,
+                                    True => tail.jump(PSlot::ids_of(ss0), next).map(λ c0 => BOut(c0, next + 1, jframes_renumber(m, frames))),
+                                },
+                            }) = Some(BOut(c, o1.next, jframes_renumber(m, o1.frames)))) =
+                                opt_match_intro(e.gets(xs),
+                                    λ ss0 => match shapes_same(PSlot::codes(ss0), sig.params.map(λ p => p.code)) {
+                                        False => None,
+                                        True => tail.jump(PSlot::ids_of(ss0), next).map(λ c0 => BOut(c0, next + 1, jframes_renumber(m, frames))),
+                                    }, ss, hss,
+                                    bool_match_intro(shapes_same(PSlot::codes(ss), sig.params.map(λ p => p.code)), hsh,
+                                        opt_map_intro(tail.jump(PSlot::ids_of(ss), next), c, hc,
+                                            j(ho, λ x _ => BOut(c, next + 1, jframes_renumber(m, frames)) = BOut(c, x.next, jframes_renumber(m, x.frames)), refl))));
+                            Exists(c, And(hjmp2, And(j(ho, λ x _ => BLAlike(x.code, c), bl_alike_refl(c)), j(ho, λ x _ => jframes_calls_in(keys, x.frames) = True, hf))))
+                        }))),
+                Yield(os) => λ _ h =>
+                    cons_match_elim(frames,
+                        λ fr outer => match e.gets(os) {
+                            None => None,
+                            Some(ss) => match fr {
+                                JCopy(rest, env) => place_go(f, rest, tys, cx1, sig, tail, outer, env.push_all(ss), next).map(λ r => BOut(r.code, r.next, Cons(fr, r.frames))),
+                                JShare(env, outs) => share(tys, strs, outs, ss, next).map(λ sh => BOut(sh.fst, sh.snd.snd, Cons(JShare(env, Some(sh.snd.fst)), outer))),
+                            },
+                        }, o1, h, λ fr outer hfrs h1 =>
+                    and_elim((match fr { JCopy(rb, _) => body_calls_in(keys, rb), JShare(_, _) => True }).and_true_parts(jframes_calls_in(keys, outer), j(hfrs, λ z _ => jframes_calls_in(keys, z) = True, hf)),
+                        λ hfr_in houter_in =>
+                    opt_match_elim(e.gets(os),
+                        λ ss => match fr {
+                            JCopy(rest, env) => place_go(f, rest, tys, cx1, sig, tail, outer, env.push_all(ss), next).map(λ r => BOut(r.code, r.next, Cons(fr, r.frames))),
+                            JShare(env, outs) => share(tys, strs, outs, ss, next).map(λ sh => BOut(sh.fst, sh.snd.snd, Cons(JShare(env, Some(sh.snd.fst)), outer))),
+                        }, o1, h1, λ ss hss h2 => {
+                            have hstep: (Exists<bytes_level::Body>(λ c2 =>
+                                (match jframe_renumber(m, fr) {
+                                    JCopy(rest, env) => place_go(f, rest, tys, cx2, sig, tail, jframes_renumber(m, outer), env.push_all(ss), next).map(λ r => BOut(r.code, r.next, Cons(jframe_renumber(m, fr), r.frames))),
+                                    JShare(env, outs) => share(tys, strs, outs, ss, next).map(λ sh => BOut(sh.fst, sh.snd.snd, Cons(JShare(env, Some(sh.snd.fst)), jframes_renumber(m, outer)))),
+                                }) = Some(BOut(c2, o1.next, jframes_renumber(m, o1.frames))) ∧
+                                BLAlike(o1.code, c2) ∧ jframes_calls_in(keys, o1.frames) = True)) =
+                                match fr as λ fx =>
+                                    (match fx { JCopy(rb, _) => body_calls_in(keys, rb), JShare(_, _) => True }) = True →
+                                    (match fx {
+                                        JCopy(rest, env) => place_go(f, rest, tys, cx1, sig, tail, outer, env.push_all(ss), next).map(λ r => BOut(r.code, r.next, Cons(fx, r.frames))),
+                                        JShare(env, outs) => share(tys, strs, outs, ss, next).map(λ sh => BOut(sh.fst, sh.snd.snd, Cons(JShare(env, Some(sh.snd.fst)), outer))),
+                                    }) = Some(o1) →
+                                    Exists<bytes_level::Body>(λ c2 => (match jframe_renumber(m, fx) {
+                                        JCopy(rest, env) => place_go(f, rest, tys, cx2, sig, tail, jframes_renumber(m, outer), env.push_all(ss), next).map(λ r => BOut(r.code, r.next, Cons(jframe_renumber(m, fx), r.frames))),
+                                        JShare(env, outs) => share(tys, strs, outs, ss, next).map(λ sh => BOut(sh.fst, sh.snd.snd, Cons(JShare(env, Some(sh.snd.fst)), jframes_renumber(m, outer)))),
+                                    }) = Some(BOut(c2, o1.next, jframes_renumber(m, o1.frames))) ∧ BLAlike(o1.code, c2) ∧ jframes_calls_in(keys, o1.frames) = True) {
+                                    JCopy(rest, env) => λ hrb h3 =>
+                                        opt_map_elim(place_go(f, rest, tys, cx1, sig, tail, outer, env.push_all(ss), next),
+                                            λ r => BOut(r.code, r.next, Cons(JCopy(rest, env), r.frames)), o1, h3, λ r hr ho =>
+                                        ex_elim(λ c2 => place_go(f, renumber_body(m, rest), tys, cx2, sig, tail, jframes_renumber(m, outer), env.push_all(ss), next) = Some(BOut(c2, r.next, jframes_renumber(m, r.frames))) ∧ BLAlike(r.code, c2) ∧ jframes_calls_in(keys, r.frames) = True,
+                                            place_go_renumber(tys, strs, m, keys, sigs1, sigs2, prim1, prim2, how1, how2, rel, sig, tail, f, rest, outer, env.push_all(ss), next, r, hrb, houter_in, hr),
+                                            λ c2 pc2 =>
+                                        and_elim(pc2, λ hr2 p2 =>
+                                        and_elim(p2, λ hbl hrf =>
+                                            Exists(c2, And(
+                                                opt_map_intro(place_go(f, renumber_body(m, rest), tys, cx2, sig, tail, jframes_renumber(m, outer), env.push_all(ss), next),
+                                                    BOut(c2, r.next, jframes_renumber(m, r.frames)), hr2,
+                                                    j(ho, λ x _ => BOut(c2, r.next, Cons(JCopy(renumber_body(m, rest), env), jframes_renumber(m, r.frames))) = BOut(c2, x.next, jframes_renumber(m, x.frames)), refl)),
+                                                And(j(ho, λ x _ => BLAlike(x.code, c2), hbl),
+                                                    j(ho, λ x _ => jframes_calls_in(keys, x.frames) = True,
+                                                        (body_calls_in(keys, rest)).and_true_of(jframes_calls_in(keys, r.frames), hrb, hrf))))))))),
+                                    JShare(env, outs) => λ _ h3 =>
+                                        opt_map_elim(share(tys, strs, outs, ss, next),
+                                            λ sh => BOut(sh.fst, sh.snd.snd, Cons(JShare(env, Some(sh.snd.fst)), outer)), o1, h3, λ sh hsh ho =>
+                                            Exists(sh.fst, And(
+                                                opt_map_intro(share(tys, strs, outs, ss, next), sh, hsh,
+                                                    j(ho, λ x _ => BOut(sh.fst, sh.snd.snd, Cons(JShare(env, Some(sh.snd.fst)), jframes_renumber(m, outer))) = BOut(sh.fst, x.next, jframes_renumber(m, x.frames)), refl)),
+                                                And(j(ho, λ x _ => BLAlike(x.code, sh.fst), bl_alike_refl(sh.fst)),
+                                                    j(ho, λ x _ => jframes_calls_in(keys, x.frames) = True, houter_in))))),
+                                }(hfr_in, h2);
+                            ex_elim(λ c2 => (match jframe_renumber(m, fr) {
+                                JCopy(rest, env) => place_go(f, rest, tys, cx2, sig, tail, jframes_renumber(m, outer), env.push_all(ss), next).map(λ r => BOut(r.code, r.next, Cons(jframe_renumber(m, fr), r.frames))),
+                                JShare(env, outs) => share(tys, strs, outs, ss, next).map(λ sh => BOut(sh.fst, sh.snd.snd, Cons(JShare(env, Some(sh.snd.fst)), jframes_renumber(m, outer)))),
+                            }) = Some(BOut(c2, o1.next, jframes_renumber(m, o1.frames))) ∧ BLAlike(o1.code, c2) ∧ jframes_calls_in(keys, o1.frames) = True,
+                                hstep, λ c2 pc2 =>
+                            and_elim(pc2, λ hst2 hrest => {
+                                have hyld2: ((match jframes_renumber(m, frames) {
+                                    Nil => None,
+                                    Cons(fr0, outer0) => match e.gets(os) {
+                                        None => None,
+                                        Some(ss0) => match fr0 {
+                                            JCopy(rest, env) => place_go(f, rest, tys, cx2, sig, tail, outer0, env.push_all(ss0), next).map(λ r => BOut(r.code, r.next, Cons(fr0, r.frames))),
+                                            JShare(env, outs) => share(tys, strs, outs, ss0, next).map(λ sh => BOut(sh.fst, sh.snd.snd, Cons(JShare(env, Some(sh.snd.fst)), outer0))),
+                                        },
+                                    },
+                                }) = Some(BOut(c2, o1.next, jframes_renumber(m, o1.frames)))) =
+                                    cons_match_intro(jframes_renumber(m, frames),
+                                        λ fr0 outer0 => match e.gets(os) {
+                                            None => None,
+                                            Some(ss0) => match fr0 {
+                                                JCopy(rest, env) => place_go(f, rest, tys, cx2, sig, tail, outer0, env.push_all(ss0), next).map(λ r => BOut(r.code, r.next, Cons(fr0, r.frames))),
+                                                JShare(env, outs) => share(tys, strs, outs, ss0, next).map(λ sh => BOut(sh.fst, sh.snd.snd, Cons(JShare(env, Some(sh.snd.fst)), outer0))),
+                                            },
+                                        }, jframe_renumber(m, fr), jframes_renumber(m, outer),
+                                        cong_fn(λ (z: List<JFrame>) => jframes_renumber(m, z), hfrs),
+                                        opt_match_intro(e.gets(os),
+                                            λ ss0 => match jframe_renumber(m, fr) {
+                                                JCopy(rest, env) => place_go(f, rest, tys, cx2, sig, tail, jframes_renumber(m, outer), env.push_all(ss0), next).map(λ r => BOut(r.code, r.next, Cons(jframe_renumber(m, fr), r.frames))),
+                                                JShare(env, outs) => share(tys, strs, outs, ss0, next).map(λ sh => BOut(sh.fst, sh.snd.snd, Cons(JShare(env, Some(sh.snd.fst)), jframes_renumber(m, outer)))),
+                                            }, ss, hss, hst2));
+                                Exists(c2, And(hyld2, hrest))
+                            }))
+                        }))),
+                Do(st, rest) => λ hb2 h =>
+                    and_elim((stmt_calls_in(keys, st)).and_true_parts(body_calls_in(keys, rest), hb2), λ hbst hbrest =>
+                    opt_match_elim(st.place(tys, cx1, e, next),
+                        λ o => place_go(f, rest, tys, cx1, sig, tail, frames, o.env, o.next).map(λ r => BOut(bytes_level::Seq(o.code, r.code), r.next, r.frames)),
+                        o1, h, λ o ho1 h1 =>
+                    opt_map_elim(place_go(f, rest, tys, cx1, sig, tail, frames, o.env, o.next),
+                        λ r => BOut(bytes_level::Seq(o.code, r.code), r.next, r.frames), o1, h1, λ r hr1 ho =>
+                    ex_elim(λ cs2 => (renumber_stmt(m, st)).place(tys, cx2, e, next) = Some(SOut(cs2, o.env, o.next)) ∧ BLAlike(o.code, cs2),
+                        stmt_place_renumber(tys, strs, m, keys, sigs1, sigs2, prim1, prim2, how1, how2, rel, st, e, next, o, hbst, ho1), λ cs2 pcs2 =>
+                    and_elim(pcs2, λ hst2 hbls =>
+                    ex_elim(λ cr2 => place_go(f, renumber_body(m, rest), tys, cx2, sig, tail, jframes_renumber(m, frames), o.env, o.next) = Some(BOut(cr2, r.next, jframes_renumber(m, r.frames))) ∧ BLAlike(r.code, cr2) ∧ jframes_calls_in(keys, r.frames) = True,
+                        place_go_renumber(tys, strs, m, keys, sigs1, sigs2, prim1, prim2, how1, how2, rel, sig, tail, f, rest, frames, o.env, o.next, r, hbrest, hf, hr1), λ cr2 pcr2 =>
+                    and_elim(pcr2, λ hr2 p2 =>
+                    and_elim(p2, λ hblr hrf => {
+                        let c2 = bytes_level::Seq(cs2, cr2);
+                        have hdo2: ((match (renumber_stmt(m, st)).place(tys, cx2, e, next) {
+                            None => None,
+                            Some(o2) => place_go(f, renumber_body(m, rest), tys, cx2, sig, tail, jframes_renumber(m, frames), o2.env, o2.next).map(λ r2 => BOut(bytes_level::Seq(o2.code, r2.code), r2.next, r2.frames)),
+                        }) = Some(BOut(c2, o1.next, jframes_renumber(m, o1.frames)))) =
+                            opt_match_intro((renumber_stmt(m, st)).place(tys, cx2, e, next),
+                                λ o2 => place_go(f, renumber_body(m, rest), tys, cx2, sig, tail, jframes_renumber(m, frames), o2.env, o2.next).map(λ r2 => BOut(bytes_level::Seq(o2.code, r2.code), r2.next, r2.frames)),
+                                SOut(cs2, o.env, o.next), hst2,
+                                opt_map_intro(place_go(f, renumber_body(m, rest), tys, cx2, sig, tail, jframes_renumber(m, frames), o.env, o.next),
+                                    BOut(cr2, r.next, jframes_renumber(m, r.frames)), hr2,
+                                    j(ho, λ x _ => BOut(c2, r.next, jframes_renumber(m, r.frames)) = BOut(c2, x.next, jframes_renumber(m, x.frames)), refl)));
+                        Exists(c2, And(hdo2,
+                            And(j(ho, λ x _ => BLAlike(x.code, c2), bl_alike_seq(o.code, cs2, r.code, cr2, hbls, hblr)),
+                                j(ho, λ x _ => jframes_calls_in(keys, x.frames) = True, hrf))))
+                    })))))))),
+                Join(t, yes, no, rest) => λ hb2 h =>
+                    and_elim((body_calls_in(keys, yes) && body_calls_in(keys, no)).and_true_parts(body_calls_in(keys, rest), hb2), λ hyn hbrest =>
+                    and_elim((body_calls_in(keys, yes)).and_true_parts(body_calls_in(keys, no), hyn), λ hby hbn => {
+                        let yes2 = renumber_body(m, yes);
+                        let no2 = renumber_body(m, no);
+                        let rest2 = renumber_body(m, rest);
+                        have hex: ((body_exits(yes2) || body_exits(no2)) = (body_exits(yes) || body_exits(no))) =
+                            cong2(λ (a: Bool) (c: Bool) => a || c, body_exits(yes2), body_exits(yes), body_exits(no2), body_exits(no),
+                                body_exits_renumber(m, yes), body_exits_renumber(m, no));
+                        opt_match_elim(t.place(e, next),
+                            λ tested => place_join_arms(f, yes, no, rest, tys, cx1, sig, tail, frames, e, next, tested),
+                            o1, h, λ tested htested h1 => {
+                            have hcore: (Exists<bytes_level::Body>(λ c2 =>
+                                (match body_exits(yes) || body_exits(no) {
+                                    True => place_join_copy(f, yes2, no2, rest2, tys, cx2, sig, tail, jframes_renumber(m, frames), e, next, tested),
+                                    False => place_join_share(f, yes2, no2, rest2, tys, cx2, sig, tail, jframes_renumber(m, frames), e, next, tested),
+                                }) = Some(BOut(c2, o1.next, jframes_renumber(m, o1.frames))) ∧
+                                BLAlike(o1.code, c2) ∧ jframes_calls_in(keys, o1.frames) = True)) =
+                                match body_exits(yes) || body_exits(no) as λ exb =>
+                                    (match exb {
+                                        True => place_join_copy(f, yes, no, rest, tys, cx1, sig, tail, frames, e, next, tested),
+                                        False => place_join_share(f, yes, no, rest, tys, cx1, sig, tail, frames, e, next, tested),
+                                    }) = Some(o1) →
+                                    Exists<bytes_level::Body>(λ c2 => (match exb {
+                                        True => place_join_copy(f, yes2, no2, rest2, tys, cx2, sig, tail, jframes_renumber(m, frames), e, next, tested),
+                                        False => place_join_share(f, yes2, no2, rest2, tys, cx2, sig, tail, jframes_renumber(m, frames), e, next, tested),
+                                    }) = Some(BOut(c2, o1.next, jframes_renumber(m, o1.frames))) ∧ BLAlike(o1.code, c2) ∧ jframes_calls_in(keys, o1.frames) = True) {
+                                    True => λ ht =>
+                                        opt_match_elim(place_go(f, yes, tys, cx1, sig, tail, Cons(JCopy(rest, e), frames), e, next + 1),
+                                            λ y => match y.frames {
+                                                Nil => None,
+                                                Cons(_, fy) => place_go(f, no, tys, cx1, sig, tail, Cons(JCopy(rest, e), fy), e, y.next).and_then(λ n => match n.frames {
+                                                    Nil => None,
+                                                    Cons(_, fn2) => Some(BOut(mk_branch(tested, next, y.code, n.code), n.next, fn2)),
+                                                }),
+                                            }, o1, ht, λ y hy1 h2 =>
+                                        ex_elim(λ cy2 => place_go(f, yes2, tys, cx2, sig, tail, Cons(JCopy(rest2, e), jframes_renumber(m, frames)), e, next + 1) = Some(BOut(cy2, y.next, jframes_renumber(m, y.frames))) ∧ BLAlike(y.code, cy2) ∧ jframes_calls_in(keys, y.frames) = True,
+                                            place_go_renumber(tys, strs, m, keys, sigs1, sigs2, prim1, prim2, how1, how2, rel, sig, tail, f, yes, Cons(JCopy(rest, e), frames), e, next + 1, y, hby,
+                                                (body_calls_in(keys, rest)).and_true_of(jframes_calls_in(keys, frames), hbrest, hf), hy1),
+                                            λ cy2 pcy2 =>
+                                        and_elim(pcy2, λ hy2_0 py2 =>
+                                        and_elim(py2, λ hbly hyf_in =>
+                                        cons_match_elim(y.frames,
+                                            λ _ fy => place_go(f, no, tys, cx1, sig, tail, Cons(JCopy(rest, e), fy), e, y.next).and_then(λ n => match n.frames {
+                                                Nil => None,
+                                                Cons(_, fn2) => Some(BOut(mk_branch(tested, next, y.code, n.code), n.next, fn2)),
+                                            }), o1, h2, λ fry fy hyfs h3 =>
+                                        and_elim((match fry { JCopy(rb, _) => body_calls_in(keys, rb), JShare(_, _) => True }).and_true_parts(jframes_calls_in(keys, fy), j(hyfs, λ z _ => jframes_calls_in(keys, z) = True, hyf_in)),
+                                            λ _ hfy_in =>
+                                        opt_and_then_elim(place_go(f, no, tys, cx1, sig, tail, Cons(JCopy(rest, e), fy), e, y.next),
+                                            λ n => match n.frames { Nil => None, Cons(_, fn2) => Some(BOut(mk_branch(tested, next, y.code, n.code), n.next, fn2)) },
+                                            o1, h3, λ n hn1 h4 =>
+                                        ex_elim(λ cn2 => place_go(f, no2, tys, cx2, sig, tail, Cons(JCopy(rest2, e), jframes_renumber(m, fy)), e, y.next) = Some(BOut(cn2, n.next, jframes_renumber(m, n.frames))) ∧ BLAlike(n.code, cn2) ∧ jframes_calls_in(keys, n.frames) = True,
+                                            place_go_renumber(tys, strs, m, keys, sigs1, sigs2, prim1, prim2, how1, how2, rel, sig, tail, f, no, Cons(JCopy(rest, e), fy), e, y.next, n, hbn,
+                                                (body_calls_in(keys, rest)).and_true_of(jframes_calls_in(keys, fy), hbrest, hfy_in), hn1),
+                                            λ cn2 pcn2 =>
+                                        and_elim(pcn2, λ hn2_0 pn2 =>
+                                        and_elim(pn2, λ hbln hnf_in =>
+                                        cons_match_elim(n.frames,
+                                            λ _ fn2 => Some(BOut(mk_branch(tested, next, y.code, n.code), n.next, fn2)), o1, h4, λ frn fn2 hnfs h5 =>
+                                        and_elim((match frn { JCopy(rb, _) => body_calls_in(keys, rb), JShare(_, _) => True }).and_true_parts(jframes_calls_in(keys, fn2), j(hnfs, λ z _ => jframes_calls_in(keys, z) = True, hnf_in)),
+                                            λ _ hfn2_in => {
+                                                have ho: (BOut(mk_branch(tested, next, y.code, n.code), n.next, fn2) = o1) =
+                                                    Option::some_inj(BOut(mk_branch(tested, next, y.code, n.code), n.next, fn2), o1, h5);
+                                                let c2 = mk_branch(tested, next, cy2, cn2);
+                                                have hy2: (place_go(f, yes2, tys, cx2, sig, tail, Cons(JCopy(rest2, e), jframes_renumber(m, frames)), e, next + 1) =
+                                                    Some(BOut(cy2, y.next, Cons(jframe_renumber(m, fry), jframes_renumber(m, fy))))) =
+                                                    j(hyfs, λ z _ => place_go(f, yes2, tys, cx2, sig, tail, Cons(JCopy(rest2, e), jframes_renumber(m, frames)), e, next + 1) = Some(BOut(cy2, y.next, jframes_renumber(m, z))), hy2_0);
+                                                have hn2: (place_go(f, no2, tys, cx2, sig, tail, Cons(JCopy(rest2, e), jframes_renumber(m, fy)), e, y.next) =
+                                                    Some(BOut(cn2, n.next, Cons(jframe_renumber(m, frn), jframes_renumber(m, fn2))))) =
+                                                    j(hnfs, λ z _ => place_go(f, no2, tys, cx2, sig, tail, Cons(JCopy(rest2, e), jframes_renumber(m, fy)), e, y.next) = Some(BOut(cn2, n.next, jframes_renumber(m, z))), hn2_0);
+                                                Exists(c2, And(
+                                                    opt_match_intro(place_go(f, yes2, tys, cx2, sig, tail, Cons(JCopy(rest2, e), jframes_renumber(m, frames)), e, next + 1),
+                                                        λ y0 => match y0.frames {
+                                                            Nil => None,
+                                                            Cons(_, fy0) => place_go(f, no2, tys, cx2, sig, tail, Cons(JCopy(rest2, e), fy0), e, y0.next).and_then(λ n0 => match n0.frames {
+                                                                Nil => None,
+                                                                Cons(_, fn3) => Some(BOut(mk_branch(tested, next, y0.code, n0.code), n0.next, fn3)),
+                                                            }),
+                                                        }, BOut(cy2, y.next, Cons(jframe_renumber(m, fry), jframes_renumber(m, fy))), hy2,
+                                                        opt_and_then_intro(place_go(f, no2, tys, cx2, sig, tail, Cons(JCopy(rest2, e), jframes_renumber(m, fy)), e, y.next),
+                                                            BOut(cn2, n.next, Cons(jframe_renumber(m, frn), jframes_renumber(m, fn2))), hn2,
+                                                            j(ho, λ x _ => Some(BOut(c2, n.next, jframes_renumber(m, fn2))) = Some(BOut(c2, x.next, jframes_renumber(m, x.frames))), refl))),
+                                                    And(j(ho, λ x _ => BLAlike(x.code, c2), mk_branch_alike(tested, next, y.code, cy2, n.code, cn2, hbly, hbln)),
+                                                        j(ho, λ x _ => jframes_calls_in(keys, x.frames) = True, hfn2_in))))
+                                            })))))))))))),
+                                    False => λ hf1 =>
+                                        opt_match_elim(place_go(f, yes, tys, cx1, sig, tail, Cons(JShare(e, None), frames), e, next + 1),
+                                            λ y => match y.frames {
+                                                Nil => None,
+                                                Cons(fry, fy) => match fry {
+                                                    JCopy(_, _) => None,
+                                                    JShare(_, oy) => match place_go(f, no, tys, cx1, sig, tail, Cons(JShare(e, oy), fy), e, y.next) {
+                                                        None => None,
+                                                        Some(n) => match n.frames {
+                                                            Nil => None,
+                                                            Cons(frn, fn2) => match frn {
+                                                                JCopy(_, _) => None,
+                                                                JShare(_, on) => match on {
+                                                                    None => None,
+                                                                    Some(outs) => place_go(f, rest, tys, cx1, sig, tail, fn2, e.push_all(outs), n.next).map(λ r =>
+                                                                        BOut(bytes_level::Seq(mk_branch(tested, next, y.code, n.code), r.code), r.next, r.frames)),
+                                                                },
+                                                            },
+                                                        },
+                                                    },
+                                                },
+                                            }, o1, hf1, λ y hy1 h2 =>
+                                        ex_elim(λ cy2 => place_go(f, yes2, tys, cx2, sig, tail, Cons(JShare(e, None), jframes_renumber(m, frames)), e, next + 1) = Some(BOut(cy2, y.next, jframes_renumber(m, y.frames))) ∧ BLAlike(y.code, cy2) ∧ jframes_calls_in(keys, y.frames) = True,
+                                            place_go_renumber(tys, strs, m, keys, sigs1, sigs2, prim1, prim2, how1, how2, rel, sig, tail, f, yes, Cons(JShare(e, None), frames), e, next + 1, y, hby, hf, hy1),
+                                            λ cy2 pcy2 =>
+                                        and_elim(pcy2, λ hy2_0 py2 =>
+                                        and_elim(py2, λ hbly hyf_in =>
+                                        cons_match_elim(y.frames,
+                                            λ fry fy => match fry {
+                                                JCopy(_, _) => None,
+                                                JShare(_, oy) => match place_go(f, no, tys, cx1, sig, tail, Cons(JShare(e, oy), fy), e, y.next) {
+                                                    None => None,
+                                                    Some(n) => match n.frames {
+                                                        Nil => None,
+                                                        Cons(frn, fn2) => match frn {
+                                                            JCopy(_, _) => None,
+                                                            JShare(_, on) => match on {
+                                                                None => None,
+                                                                Some(outs) => place_go(f, rest, tys, cx1, sig, tail, fn2, e.push_all(outs), n.next).map(λ r =>
+                                                                    BOut(bytes_level::Seq(mk_branch(tested, next, y.code, n.code), r.code), r.next, r.frames)),
+                                                            },
+                                                        },
+                                                    },
+                                                },
+                                            }, o1, h2, λ fry fy hyfs h3 =>
+                                        jshare_match_elim(fry,
+                                            λ _ oy => match place_go(f, no, tys, cx1, sig, tail, Cons(JShare(e, oy), fy), e, y.next) {
+                                                None => None,
+                                                Some(n) => match n.frames {
+                                                    Nil => None,
+                                                    Cons(frn, fn2) => match frn {
+                                                        JCopy(_, _) => None,
+                                                        JShare(_, on) => match on {
+                                                            None => None,
+                                                            Some(outs) => place_go(f, rest, tys, cx1, sig, tail, fn2, e.push_all(outs), n.next).map(λ r =>
+                                                                BOut(bytes_level::Seq(mk_branch(tested, next, y.code, n.code), r.code), r.next, r.frames)),
+                                                        },
+                                                    },
+                                                },
+                                            }, o1, h3, λ ey oy hfry h4 => {
+                                            have hyfs2: (y.frames = Cons(JShare(ey, oy), fy)) = trans(hyfs, cong_fn(λ (z: JFrame) => Cons(z, fy), hfry));
+                                            have hfy_in: (jframes_calls_in(keys, fy) = True) = j(hyfs2, λ z _ => jframes_calls_in(keys, z) = True, hyf_in);
+                                            opt_match_elim(place_go(f, no, tys, cx1, sig, tail, Cons(JShare(e, oy), fy), e, y.next),
+                                                λ n => match n.frames {
+                                                    Nil => None,
+                                                    Cons(frn, fn2) => match frn {
+                                                        JCopy(_, _) => None,
+                                                        JShare(_, on) => match on {
+                                                            None => None,
+                                                            Some(outs) => place_go(f, rest, tys, cx1, sig, tail, fn2, e.push_all(outs), n.next).map(λ r =>
+                                                                BOut(bytes_level::Seq(mk_branch(tested, next, y.code, n.code), r.code), r.next, r.frames)),
+                                                        },
+                                                    },
+                                                }, o1, h4, λ n hn1 h5 =>
+                                            ex_elim(λ cn2 => place_go(f, no2, tys, cx2, sig, tail, Cons(JShare(e, oy), jframes_renumber(m, fy)), e, y.next) = Some(BOut(cn2, n.next, jframes_renumber(m, n.frames))) ∧ BLAlike(n.code, cn2) ∧ jframes_calls_in(keys, n.frames) = True,
+                                                place_go_renumber(tys, strs, m, keys, sigs1, sigs2, prim1, prim2, how1, how2, rel, sig, tail, f, no, Cons(JShare(e, oy), fy), e, y.next, n, hbn, hfy_in, hn1),
+                                                λ cn2 pcn2 =>
+                                            and_elim(pcn2, λ hn2_0 pn2 =>
+                                            and_elim(pn2, λ hbln hnf_in =>
+                                            cons_match_elim(n.frames,
+                                                λ frn fn2 => match frn {
+                                                    JCopy(_, _) => None,
+                                                    JShare(_, on) => match on {
+                                                        None => None,
+                                                        Some(outs) => place_go(f, rest, tys, cx1, sig, tail, fn2, e.push_all(outs), n.next).map(λ r =>
+                                                            BOut(bytes_level::Seq(mk_branch(tested, next, y.code, n.code), r.code), r.next, r.frames)),
+                                                    },
+                                                }, o1, h5, λ frn fn2 hnfs h6 =>
+                                            jshare_match_elim(frn,
+                                                λ _ on => match on {
+                                                    None => None,
+                                                    Some(outs) => place_go(f, rest, tys, cx1, sig, tail, fn2, e.push_all(outs), n.next).map(λ r =>
+                                                        BOut(bytes_level::Seq(mk_branch(tested, next, y.code, n.code), r.code), r.next, r.frames)),
+                                                }, o1, h6, λ en on hfrn h7 =>
+                                            opt_match_elim(on,
+                                                λ outs => place_go(f, rest, tys, cx1, sig, tail, fn2, e.push_all(outs), n.next).map(λ r =>
+                                                    BOut(bytes_level::Seq(mk_branch(tested, next, y.code, n.code), r.code), r.next, r.frames)),
+                                                o1, h7, λ outs houts h8 => {
+                                                have hnfs2: (n.frames = Cons(JShare(en, Some(outs)), fn2)) =
+                                                    trans(hnfs, cong_fn(λ (z: JFrame) => Cons(z, fn2), trans(hfrn, cong_fn(λ (z: Option<List<PSlot>>) => JShare(en, z), houts))));
+                                                have hfn2_in: (jframes_calls_in(keys, fn2) = True) = j(hnfs2, λ z _ => jframes_calls_in(keys, z) = True, hnf_in);
+                                                opt_map_elim(place_go(f, rest, tys, cx1, sig, tail, fn2, e.push_all(outs), n.next),
+                                                    λ r => BOut(bytes_level::Seq(mk_branch(tested, next, y.code, n.code), r.code), r.next, r.frames), o1, h8, λ r hr1 ho =>
+                                                ex_elim(λ cr2 => place_go(f, rest2, tys, cx2, sig, tail, jframes_renumber(m, fn2), e.push_all(outs), n.next) = Some(BOut(cr2, r.next, jframes_renumber(m, r.frames))) ∧ BLAlike(r.code, cr2) ∧ jframes_calls_in(keys, r.frames) = True,
+                                                    place_go_renumber(tys, strs, m, keys, sigs1, sigs2, prim1, prim2, how1, how2, rel, sig, tail, f, rest, fn2, e.push_all(outs), n.next, r, hbrest, hfn2_in, hr1),
+                                                    λ cr2 pcr2 =>
+                                                and_elim(pcr2, λ hr2 pr2 =>
+                                                and_elim(pr2, λ hblr hrf => {
+                                                    let c2 = bytes_level::Seq(mk_branch(tested, next, cy2, cn2), cr2);
+                                                    have hy2: (place_go(f, yes2, tys, cx2, sig, tail, Cons(JShare(e, None), jframes_renumber(m, frames)), e, next + 1) =
+                                                        Some(BOut(cy2, y.next, Cons(JShare(ey, oy), jframes_renumber(m, fy))))) =
+                                                        j(hyfs2, λ z _ => place_go(f, yes2, tys, cx2, sig, tail, Cons(JShare(e, None), jframes_renumber(m, frames)), e, next + 1) = Some(BOut(cy2, y.next, jframes_renumber(m, z))), hy2_0);
+                                                    have hn2: (place_go(f, no2, tys, cx2, sig, tail, Cons(JShare(e, oy), jframes_renumber(m, fy)), e, y.next) =
+                                                        Some(BOut(cn2, n.next, Cons(JShare(en, Some(outs)), jframes_renumber(m, fn2))))) =
+                                                        j(hnfs2, λ z _ => place_go(f, no2, tys, cx2, sig, tail, Cons(JShare(e, oy), jframes_renumber(m, fy)), e, y.next) = Some(BOut(cn2, n.next, jframes_renumber(m, z))), hn2_0);
+                                                    Exists(c2, And(
+                                                        opt_match_intro(place_go(f, yes2, tys, cx2, sig, tail, Cons(JShare(e, None), jframes_renumber(m, frames)), e, next + 1),
+                                                            λ y0 => match y0.frames {
+                                                                Nil => None,
+                                                                Cons(fry0, fy0) => match fry0 {
+                                                                    JCopy(_, _) => None,
+                                                                    JShare(_, oy0) => match place_go(f, no2, tys, cx2, sig, tail, Cons(JShare(e, oy0), fy0), e, y0.next) {
+                                                                        None => None,
+                                                                        Some(n0) => match n0.frames {
+                                                                            Nil => None,
+                                                                            Cons(frn0, fn3) => match frn0 {
+                                                                                JCopy(_, _) => None,
+                                                                                JShare(_, on0) => match on0 {
+                                                                                    None => None,
+                                                                                    Some(outs0) => place_go(f, rest2, tys, cx2, sig, tail, fn3, e.push_all(outs0), n0.next).map(λ r0 =>
+                                                                                        BOut(bytes_level::Seq(mk_branch(tested, next, y0.code, n0.code), r0.code), r0.next, r0.frames)),
+                                                                                },
+                                                                            },
+                                                                        },
+                                                                    },
+                                                                },
+                                                            }, BOut(cy2, y.next, Cons(JShare(ey, oy), jframes_renumber(m, fy))), hy2,
+                                                            opt_match_intro(place_go(f, no2, tys, cx2, sig, tail, Cons(JShare(e, oy), jframes_renumber(m, fy)), e, y.next),
+                                                                λ n0 => match n0.frames {
+                                                                    Nil => None,
+                                                                    Cons(frn0, fn3) => match frn0 {
+                                                                        JCopy(_, _) => None,
+                                                                        JShare(_, on0) => match on0 {
+                                                                            None => None,
+                                                                            Some(outs0) => place_go(f, rest2, tys, cx2, sig, tail, fn3, e.push_all(outs0), n0.next).map(λ r0 =>
+                                                                                BOut(bytes_level::Seq(mk_branch(tested, next, cy2, n0.code), r0.code), r0.next, r0.frames)),
+                                                                        },
+                                                                    },
+                                                                }, BOut(cn2, n.next, Cons(JShare(en, Some(outs)), jframes_renumber(m, fn2))), hn2,
+                                                                opt_map_intro(place_go(f, rest2, tys, cx2, sig, tail, jframes_renumber(m, fn2), e.push_all(outs), n.next),
+                                                                    BOut(cr2, r.next, jframes_renumber(m, r.frames)), hr2,
+                                                                    j(ho, λ x _ => BOut(c2, r.next, jframes_renumber(m, r.frames)) = BOut(c2, x.next, jframes_renumber(m, x.frames)), refl)))),
+                                                        And(j(ho, λ x _ => BLAlike(x.code, c2),
+                                                            bl_alike_seq(mk_branch(tested, next, y.code, n.code), mk_branch(tested, next, cy2, cn2), r.code, cr2,
+                                                                mk_branch_alike(tested, next, y.code, cy2, n.code, cn2, hbly, hbln), hblr)),
+                                                            j(ho, λ x _ => jframes_calls_in(keys, x.frames) = True, hrf))))
+                                                }))))
+                                            })))))))
+                                        })))))),
+                                }(h1);
+                            ex_elim(λ c2 =>
+                                (match body_exits(yes) || body_exits(no) {
+                                    True => place_join_copy(f, yes2, no2, rest2, tys, cx2, sig, tail, jframes_renumber(m, frames), e, next, tested),
+                                    False => place_join_share(f, yes2, no2, rest2, tys, cx2, sig, tail, jframes_renumber(m, frames), e, next, tested),
+                                }) = Some(BOut(c2, o1.next, jframes_renumber(m, o1.frames))) ∧ BLAlike(o1.code, c2) ∧ jframes_calls_in(keys, o1.frames) = True,
+                                hcore, λ c2 pc2 =>
+                            and_elim(pc2, λ harms hrest => {
+                                have hjn2: ((match t.place(e, next) {
+                                    None => None,
+                                    Some(tested0) => place_join_arms(f, yes2, no2, rest2, tys, cx2, sig, tail, jframes_renumber(m, frames), e, next, tested0),
+                                }) = Some(BOut(c2, o1.next, jframes_renumber(m, o1.frames)))) =
+                                    opt_match_intro(t.place(e, next),
+                                        λ tested0 => place_join_arms(f, yes2, no2, rest2, tys, cx2, sig, tail, jframes_renumber(m, frames), e, next, tested0),
+                                        tested, htested,
+                                        j(sym(hex), λ exb _ => (match exb {
+                                            True => place_join_copy(f, yes2, no2, rest2, tys, cx2, sig, tail, jframes_renumber(m, frames), e, next, tested),
+                                            False => place_join_share(f, yes2, no2, rest2, tys, cx2, sig, tail, jframes_renumber(m, frames), e, next, tested),
+                                        }) = Some(BOut(c2, o1.next, jframes_renumber(m, o1.frames))), harms));
+                                Exists(c2, And(hjn2, hrest))
+                            }))
+                        })
+                    })),
+            }(hb, hp),
+    }
+}
+
+// Named sub-step of `Func::place_at` for loop functions (`body_jumps = True`).
+fn place_at_loop(fuel: Nat, b: Body, tys: Nat → Type, cx: PCx(tys), sig: Sig,
+    pids: List<Typed>, ps_snd: Nat, ra: Option<Option<List<Nat>>>) → Option<Routine>
+{
+    let strs = cx.strs;
+    let kept: Option<List<Nat>> = match ra {
+        Some(o) => match sig.placed_codes().len().same(sig.results.len()) { True => o, False => None },
+        None => None,
+    };
+    let rcodes = match kept { Some(_) => Nil, None => sig.placed_codes() };
+    match PSlot::many(tys, strs, sig.params, ps_snd) {
+        None => None,
+        Some(qs) => match PSlot::many(tys, strs, sig.params, qs.snd) {
+            None => None,
+            Some(op) => match PSlot::fresh_all(tys, strs, rcodes, op.snd) {
+                None => None,
+                Some(orr) => {
+                    let outs = match kept { Some(_) => PSlot::ids_of(op.fst), None => orr.ids };
+                    let answer = match kept { Some(ks) => PSlot::at(op.fst, ks), None => Some(orr.ids) };
+                    let tail = TLoop(kept.is_some());
+                    match answer {
+                        None => None,
+                        Some(res) => place_go(fuel, b, tys, cx, sig, tail, Nil, PEnv(sig.params.len(), qs.fst), orr.next).map(λ o =>
+                            Routine(pids, bytes_level::Seq(leaf(Nil), bytes_level::Loop(pids, PSlot::ids_of(qs.fst), o.code, outs)), res)),
+                    }
+                },
+            },
+        },
+    }
+}
+
+fn place_at_dispatch(fuel: Nat, b: Body, tys: Nat → Type, cx: PCx(tys), sig: Sig,
+    ps: Pair<List<PSlot>, Nat>, rs: Ids, bj: Bool, ra: Option<Option<List<Nat>>>) → Option<Routine>
+{
+    match bj {
+        False => place_go(fuel, b, tys, cx, sig, TRet(rs.ids), Nil, PEnv(sig.params.len(), ps.fst), rs.next)
+            .map(λ o => Routine(PSlot::ids_of(ps.fst), o.code, rs.ids)),
+        True => place_at_loop(fuel, b, tys, cx, sig, PSlot::ids_of(ps.fst), ps.snd, ra),
+    }
+}
+
+theorem func_place_at_renumber(
+    tys: Nat → Type, strs: Strs(tys), m: Nat → Nat, keys: List<Nat>,
+    sigs1, sigs2: Nat → Sig, prim1, prim2: Nat → Bool, how1, how2: Nat → Callee,
+    rel: CxRel(tys, strs, m, keys, sigs1, sigs2, prim1, prim2, how1, how2),
+    f: Func, base: Nat, r1: Routine,
+    h_bound: body_calls_in(keys, f.body) = True,
+    h_pl: f.place_at(tys, PCx(strs, sigs1, prim1, how1), base) = Some(r1),
+):
+    Exists<Routine>(λ r2 => (renumber_func(m, f)).place_at(tys, PCx(strs, sigs2, prim2, how2), base) = Some(r2) ∧ RoutineAlikeWhen(body_jumps(f.body), r1, r2))
+{
+    let cx1 = PCx(strs, sigs1, prim1, how1);
+    let cx2 = PCx(strs, sigs2, prim2, how2);
+    let b2 = renumber_body(m, f.body);
+    let fuel1 = body_size(f.body) * body_size(f.body) + 1;
+    let fuel2 = body_size(b2) * body_size(b2) + 1;
+    have hfuel: (fuel2 = fuel1) = cong_fn(λ (n: Nat) => n * n + 1, body_size_renumber(m, f.body));
+    have hbj: (body_jumps(b2) = body_jumps(f.body)) = body_jumps_renumber(m, f.body);
+    have hra: (rets_args(b2, f.sig.results.len()) = rets_args(f.body, f.sig.results.len())) = rets_args_renumber(m, f.body, f.sig.results.len());
+    bool_match_elim(f.sig.params.all_bit(λ p => p.placed()),
+        match PSlot::many(tys, strs, f.sig.params, base) as λ _ => Option<Routine> {
+            None => None,
+            Some(ps) => match PSlot::fresh_all(tys, strs, f.sig.placed_codes(), ps.snd) {
+                None => None,
+                Some(rs) => place_at_dispatch(fuel1, f.body, tys, cx1, f.sig, ps, rs, body_jumps(f.body), rets_args(f.body, f.sig.results.len())),
+            },
+        }, r1, h_pl, λ hap h1 =>
+    opt_match_elim(PSlot::many(tys, strs, f.sig.params, base),
+        λ ps => match PSlot::fresh_all(tys, strs, f.sig.placed_codes(), ps.snd) {
+            None => None,
+            Some(rs) => place_at_dispatch(fuel1, f.body, tys, cx1, f.sig, ps, rs, body_jumps(f.body), rets_args(f.body, f.sig.results.len())),
+        }, r1, h1, λ ps hps h2 =>
+    opt_match_elim(PSlot::fresh_all(tys, strs, f.sig.placed_codes(), ps.snd),
+        λ rs => place_at_dispatch(fuel1, f.body, tys, cx1, f.sig, ps, rs, body_jumps(f.body), rets_args(f.body, f.sig.results.len())),
+        r1, h2, λ rs hrs h3 => {
+        let pids = PSlot::ids_of(ps.fst);
+        have hstep: (Exists<Routine>(λ r2 =>
+            place_at_dispatch(fuel1, b2, tys, cx2, f.sig, ps, rs, body_jumps(f.body), rets_args(f.body, f.sig.results.len())) = Some(r2) ∧
+            RoutineAlikeWhen(body_jumps(f.body), r1, r2))) =
+            match body_jumps(f.body) as λ bj =>
+                place_at_dispatch(fuel1, f.body, tys, cx1, f.sig, ps, rs, bj, rets_args(f.body, f.sig.results.len())) = Some(r1) →
+                Exists<Routine>(λ r2 => place_at_dispatch(fuel1, b2, tys, cx2, f.sig, ps, rs, bj, rets_args(f.body, f.sig.results.len())) = Some(r2) ∧ RoutineAlikeWhen(bj, r1, r2)) {
+                False => λ h4 =>
+                    opt_map_elim(place_go(fuel1, f.body, tys, cx1, f.sig, TRet(rs.ids), Nil, PEnv(f.sig.params.len(), ps.fst), rs.next),
+                        λ o => Routine(pids, o.code, rs.ids), r1, h4, λ o ho _ =>
+                    ex_elim(λ c2 => place_go(fuel1, b2, tys, cx2, f.sig, TRet(rs.ids), Nil, PEnv(f.sig.params.len(), ps.fst), rs.next) = Some(BOut(c2, o.next, jframes_renumber(m, o.frames))) ∧ BLAlike(o.code, c2) ∧ jframes_calls_in(keys, o.frames) = True,
+                        place_go_renumber(tys, strs, m, keys, sigs1, sigs2, prim1, prim2, how1, how2, rel, f.sig, TRet(rs.ids), fuel1, f.body, Nil, PEnv(f.sig.params.len(), ps.fst), rs.next, o, h_bound, refl, ho),
+                        λ c2 pc2 =>
+                        Exists(Routine(pids, c2, rs.ids), And(
+                            opt_map_intro(place_go(fuel1, b2, tys, cx2, f.sig, TRet(rs.ids), Nil, PEnv(f.sig.params.len(), ps.fst), rs.next),
+                                BOut(c2, o.next, jframes_renumber(m, o.frames)), pc2.left, refl),
+                            trivial)))),
+                True => λ h4 => {
+                    let kept: Option<List<Nat>> = match rets_args(f.body, f.sig.results.len()) {
+                        Some(o) => match f.sig.placed_codes().len().same(f.sig.results.len()) { True => o, False => None },
+                        None => None,
+                    };
+                    let rcodes = match kept { Some(_) => Nil, None => f.sig.placed_codes() };
+                    opt_match_elim(PSlot::many(tys, strs, f.sig.params, ps.snd),
+                        λ qs => match PSlot::many(tys, strs, f.sig.params, qs.snd) {
+                            None => None,
+                            Some(op) => match PSlot::fresh_all(tys, strs, rcodes, op.snd) {
+                                None => None,
+                                Some(orr) => {
+                                    let outs = match kept { Some(_) => PSlot::ids_of(op.fst), None => orr.ids };
+                                    let answer = match kept { Some(ks) => PSlot::at(op.fst, ks), None => Some(orr.ids) };
+                                    match answer {
+                                        None => None,
+                                        Some(res) => place_go(fuel1, f.body, tys, cx1, f.sig, TLoop(kept.is_some()), Nil, PEnv(f.sig.params.len(), qs.fst), orr.next).map(λ o =>
+                                            Routine(pids, bytes_level::Seq(leaf(Nil), bytes_level::Loop(pids, PSlot::ids_of(qs.fst), o.code, outs)), res)),
+                                    }
+                                },
+                            },
+                        }, r1, h4, λ qs hqs h5 =>
+                    opt_match_elim(PSlot::many(tys, strs, f.sig.params, qs.snd),
+                        λ op => match PSlot::fresh_all(tys, strs, rcodes, op.snd) {
+                            None => None,
+                            Some(orr) => {
+                                let outs = match kept { Some(_) => PSlot::ids_of(op.fst), None => orr.ids };
+                                let answer = match kept { Some(ks) => PSlot::at(op.fst, ks), None => Some(orr.ids) };
+                                match answer {
+                                    None => None,
+                                    Some(res) => place_go(fuel1, f.body, tys, cx1, f.sig, TLoop(kept.is_some()), Nil, PEnv(f.sig.params.len(), qs.fst), orr.next).map(λ o =>
+                                        Routine(pids, bytes_level::Seq(leaf(Nil), bytes_level::Loop(pids, PSlot::ids_of(qs.fst), o.code, outs)), res)),
+                                }
+                            },
+                        }, r1, h5, λ op hop h6 =>
+                    opt_match_elim(PSlot::fresh_all(tys, strs, rcodes, op.snd),
+                        λ orr => {
+                            let outs = match kept { Some(_) => PSlot::ids_of(op.fst), None => orr.ids };
+                            let answer = match kept { Some(ks) => PSlot::at(op.fst, ks), None => Some(orr.ids) };
+                            match answer {
+                                None => None,
+                                Some(res) => place_go(fuel1, f.body, tys, cx1, f.sig, TLoop(kept.is_some()), Nil, PEnv(f.sig.params.len(), qs.fst), orr.next).map(λ o =>
+                                    Routine(pids, bytes_level::Seq(leaf(Nil), bytes_level::Loop(pids, PSlot::ids_of(qs.fst), o.code, outs)), res)),
+                            }
+                        }, r1, h6, λ orr horr h7 => {
+                        let outs = match kept { Some(_) => PSlot::ids_of(op.fst), None => orr.ids };
+                        let answer = match kept { Some(ks) => PSlot::at(op.fst, ks), None => Some(orr.ids) };
+                        let tail = TLoop(kept.is_some());
+                        opt_match_elim(answer,
+                            λ res => place_go(fuel1, f.body, tys, cx1, f.sig, tail, Nil, PEnv(f.sig.params.len(), qs.fst), orr.next).map(λ o =>
+                                Routine(pids, bytes_level::Seq(leaf(Nil), bytes_level::Loop(pids, PSlot::ids_of(qs.fst), o.code, outs)), res)),
+                            r1, h7, λ res hans h8 =>
+                        opt_map_elim(place_go(fuel1, f.body, tys, cx1, f.sig, tail, Nil, PEnv(f.sig.params.len(), qs.fst), orr.next),
+                            λ o => Routine(pids, bytes_level::Seq(leaf(Nil), bytes_level::Loop(pids, PSlot::ids_of(qs.fst), o.code, outs)), res),
+                            r1, h8, λ o ho hr1_eq =>
+                        ex_elim(λ c2 => place_go(fuel1, b2, tys, cx2, f.sig, tail, Nil, PEnv(f.sig.params.len(), qs.fst), orr.next) = Some(BOut(c2, o.next, jframes_renumber(m, o.frames))) ∧ BLAlike(o.code, c2) ∧ jframes_calls_in(keys, o.frames) = True,
+                            place_go_renumber(tys, strs, m, keys, sigs1, sigs2, prim1, prim2, how1, how2, rel, f.sig, tail, fuel1, f.body, Nil, PEnv(f.sig.params.len(), qs.fst), orr.next, o, h_bound, refl, ho),
+                            λ c2 pc2 =>
+                        and_elim(pc2, λ hgo2 p2 => {
+                            let r2 = Routine(pids, bytes_level::Seq(leaf(Nil), bytes_level::Loop(pids, PSlot::ids_of(qs.fst), c2, outs)), res);
+                            Exists(r2, And(
+                                opt_match_intro(PSlot::many(tys, strs, f.sig.params, ps.snd),
+                                    λ qs0 => match PSlot::many(tys, strs, f.sig.params, qs0.snd) {
+                                        None => None,
+                                        Some(op0) => match PSlot::fresh_all(tys, strs, rcodes, op0.snd) {
+                                            None => None,
+                                            Some(orr0) => {
+                                                let outs0 = match kept { Some(_) => PSlot::ids_of(op0.fst), None => orr0.ids };
+                                                let answer0 = match kept { Some(ks) => PSlot::at(op0.fst, ks), None => Some(orr0.ids) };
+                                                match answer0 {
+                                                    None => None,
+                                                    Some(res0) => place_go(fuel1, b2, tys, cx2, f.sig, tail, Nil, PEnv(f.sig.params.len(), qs0.fst), orr0.next).map(λ o0 =>
+                                                        Routine(pids, bytes_level::Seq(leaf(Nil), bytes_level::Loop(pids, PSlot::ids_of(qs0.fst), o0.code, outs0)), res0)),
+                                                }
+                                            },
+                                        },
+                                    }, qs, hqs,
+                                    opt_match_intro(PSlot::many(tys, strs, f.sig.params, qs.snd),
+                                        λ op0 => match PSlot::fresh_all(tys, strs, rcodes, op0.snd) {
+                                            None => None,
+                                            Some(orr0) => {
+                                                let outs0 = match kept { Some(_) => PSlot::ids_of(op0.fst), None => orr0.ids };
+                                                let answer0 = match kept { Some(ks) => PSlot::at(op0.fst, ks), None => Some(orr0.ids) };
+                                                match answer0 {
+                                                    None => None,
+                                                    Some(res0) => place_go(fuel1, b2, tys, cx2, f.sig, tail, Nil, PEnv(f.sig.params.len(), qs.fst), orr0.next).map(λ o0 =>
+                                                        Routine(pids, bytes_level::Seq(leaf(Nil), bytes_level::Loop(pids, PSlot::ids_of(qs.fst), o0.code, outs0)), res0)),
+                                                }
+                                            },
+                                        }, op, hop,
+                                        opt_match_intro(PSlot::fresh_all(tys, strs, rcodes, op.snd),
+                                            λ orr0 => {
+                                                let outs0 = match kept { Some(_) => PSlot::ids_of(op.fst), None => orr0.ids };
+                                                let answer0 = match kept { Some(ks) => PSlot::at(op.fst, ks), None => Some(orr0.ids) };
+                                                match answer0 {
+                                                    None => None,
+                                                    Some(res0) => place_go(fuel1, b2, tys, cx2, f.sig, tail, Nil, PEnv(f.sig.params.len(), qs.fst), orr0.next).map(λ o0 =>
+                                                        Routine(pids, bytes_level::Seq(leaf(Nil), bytes_level::Loop(pids, PSlot::ids_of(qs.fst), o0.code, outs0)), res0)),
+                                                }
+                                            }, orr, horr,
+                                            opt_match_intro(answer,
+                                                λ res0 => place_go(fuel1, b2, tys, cx2, f.sig, tail, Nil, PEnv(f.sig.params.len(), qs.fst), orr.next).map(λ o0 =>
+                                                    Routine(pids, bytes_level::Seq(leaf(Nil), bytes_level::Loop(pids, PSlot::ids_of(qs.fst), o0.code, outs)), res0)),
+                                                res, hans,
+                                                opt_map_intro(place_go(fuel1, b2, tys, cx2, f.sig, tail, Nil, PEnv(f.sig.params.len(), qs.fst), orr.next),
+                                                    BOut(c2, o.next, jframes_renumber(m, o.frames)), hgo2, refl))))),
+                                j(hr1_eq, λ rx _ => RoutineAlike(rx, r2), RoutineAlike(refl, refl, Exists(c2, And(refl, p2.left))))))
+                        }))))
+                    })))
+                },
+            }(h3);
+        ex_elim(λ r2 => place_at_dispatch(fuel1, b2, tys, cx2, f.sig, ps, rs, body_jumps(f.body), rets_args(f.body, f.sig.results.len())) = Some(r2) ∧ RoutineAlikeWhen(body_jumps(f.body), r1, r2),
+            hstep, λ r2 pr2 =>
+        and_elim(pr2, λ hd2 halike => {
+            have hd2_b2: (place_at_dispatch(fuel2, b2, tys, cx2, f.sig, ps, rs, body_jumps(b2), rets_args(b2, f.sig.results.len())) = Some(r2)) =
+                j(sym(hfuel), λ fl _ => place_at_dispatch(fl, b2, tys, cx2, f.sig, ps, rs, body_jumps(b2), rets_args(b2, f.sig.results.len())) = Some(r2),
+                    j(sym(hbj), λ bj _ => place_at_dispatch(fuel1, b2, tys, cx2, f.sig, ps, rs, bj, rets_args(b2, f.sig.results.len())) = Some(r2),
+                        j(sym(hra), λ ra _ => place_at_dispatch(fuel1, b2, tys, cx2, f.sig, ps, rs, body_jumps(f.body), ra) = Some(r2), hd2)));
+            have hfin_pl: ((match f.sig.params.all_bit(λ p => p.placed()) {
+                False => None,
+                True => match PSlot::many(tys, strs, f.sig.params, base) {
+                    None => None,
+                    Some(ps0) => match PSlot::fresh_all(tys, strs, f.sig.placed_codes(), ps0.snd) {
+                        None => None,
+                        Some(rs0) => place_at_dispatch(fuel2, b2, tys, cx2, f.sig, ps0, rs0, body_jumps(b2), rets_args(b2, f.sig.results.len())),
+                    },
+                },
+            }) = Some(r2)) =
+                bool_match_intro(f.sig.params.all_bit(λ p => p.placed()), hap,
+                    opt_match_intro(PSlot::many(tys, strs, f.sig.params, base),
+                        λ ps0 => match PSlot::fresh_all(tys, strs, f.sig.placed_codes(), ps0.snd) {
+                            None => None,
+                            Some(rs0) => place_at_dispatch(fuel2, b2, tys, cx2, f.sig, ps0, rs0, body_jumps(b2), rets_args(b2, f.sig.results.len())),
+                        }, ps, hps,
+                        opt_match_intro(PSlot::fresh_all(tys, strs, f.sig.placed_codes(), ps.snd),
+                            λ rs0 => place_at_dispatch(fuel2, b2, tys, cx2, f.sig, ps, rs0, body_jumps(b2), rets_args(b2, f.sig.results.len())),
+                            rs, hrs, hd2_b2)));
+            Exists(r2, And(hfin_pl, halike))
+        }))
+    })))
+}
+
+// ---------------------------------------------------------------------------
+// Sparse slot embedding for `place_how`
+
+theorem prim_or_past_false(count, k: Nat, h: (k + 1).leb(count) = True):
+    prim_or_past(no_prim(), count, k) = False
+{
+    trans(count.leb_flip(k), cong_fn(λ (b: Bool) => !b, h))
+}
+
+inductive SlotMatchSparse(fs1, fs2: List<Func>, srcs, dsts: List<Nat>, k, v: Nat) {
+    SMPlain(
+        h_sig: (func_at(fs2, v)).sig = (func_at(fs1, k)).sig,
+        h_nj1: body_jumps((func_at(fs1, k)).body) = False,
+        h_nj2: body_jumps((func_at(fs2, v)).body) = False,
+        h_in1: (k + 1).leb(fs1.len()) = True,
+        h_in2: (v + 1).leb(fs2.len()) = True,
+    ),
+    SMLoop(
+        h_eq: func_at(fs2, v) = renumber_func_sparse(srcs, dsts, func_at(fs1, k)),
+        h_bound: body_calls_in(srcs, (func_at(fs1, k)).body) = True,
+        h_in1: (k + 1).leb(fs1.len()) = True,
+        h_in2: (v + 1).leb(fs2.len()) = True,
+    ),
+}
+
+fn SlotsEmbedSparse(fs1, fs2: List<Func>, srcs, dsts, cur_s, cur_d: List<Nat>) → Type {
+    match cur_s {
+        Nil => True,
+        Cons(k, srest) => match cur_d {
+            Nil => logic::False,
+            Cons(v, drest) => SlotMatchSparse(fs1, fs2, srcs, dsts, k, v) ∧ SlotsEmbedSparse(fs1, fs2, srcs, dsts, srest, drest),
+        },
+    }
+}
+
+theorem slots_embed_lookup(fs1, fs2: List<Func>, srcs, dsts, cur_s: List<Nat>):
+    (cur_d: List<Nat>) → SlotsEmbedSparse(fs1, fs2, srcs, dsts, cur_s, cur_d) →
+    (g: Nat) → nat_in_list(cur_s, g) = True →
+    SlotMatchSparse(fs1, fs2, srcs, dsts, g, map_sparse(cur_s, cur_d, g))
+{
+    match cur_s {
+        Nil => λ _ _ _ no => absurd(no),
+        Cons(k, srest) => λ cur_d he g hin =>
+            match cur_d as λ ds => SlotsEmbedSparse(fs1, fs2, srcs, dsts, Cons(k, srest), ds) →
+                SlotMatchSparse(fs1, fs2, srcs, dsts, g, map_sparse(Cons(k, srest), ds, g)) {
+                Nil => λ no => false_elim(no),
+                Cons(v, drest) => λ hpair =>
+                    match k.same(g) as λ b =>
+                        k.same(g) = b →
+                        (match b { True => True, False => nat_in_list(srest, g) }) = True →
+                        SlotMatchSparse(fs1, fs2, srcs, dsts, g, match b { True => v, False => map_sparse(srest, drest, g) }) {
+                        True => λ hkg _ => j(k.same_sound(g, hkg), λ x _ => SlotMatchSparse(fs1, fs2, srcs, dsts, x, v), hpair.left),
+                        False => λ _ hrest => slots_embed_lookup(fs1, fs2, srcs, dsts, srest, drest, hpair.right, g, hrest),
+                    }(refl, hin),
+            }(he),
+    }
+}
+
+theorem place_how_plain(tys: Nat → Type, strs: Strs(tys), prim: Nat → Bool, fs: List<Func>, d, g: Nat,
+    hnj: body_jumps((func_at(fs, g)).body) = False):
+    place_how(tys, strs, prim, fs, d, g) = Plain
+{
+    match d {
+        Zero => j(sym(hnj), λ b _ => (match b as λ _ => Callee { False => Plain, True => Refused }) = Plain, refl),
+        Succ(dp) => j(sym(hnj), λ b _ => (match b as λ _ => Callee { False => Plain, True => Inline(λ base => (func_at(fs, g)).place_at(tys, PCx(strs, sigs_at(fs), prim, place_how(tys, strs, prim, fs, dp)), base)) }) = Plain, refl),
+    }
+}
+
+theorem place_how_rel(
+    tys: Nat → Type, strs: Strs(tys),
+    fs1, fs2: List<Func>, srcs, dsts: List<Nat>,
+    he: SlotsEmbedSparse(fs1, fs2, srcs, dsts, srcs, dsts),
+    d1: Nat,
+):
+    (d2: Nat) → d1.leb(d2) = True →
+    CxRel(tys, strs, λ g => map_sparse(srcs, dsts, g), srcs,
+        sigs_at(fs1), sigs_at(fs2),
+        prim_or_past(no_prim(), fs1.len()), prim_or_past(no_prim(), fs2.len()),
+        place_how(tys, strs, prim_or_past(no_prim(), fs1.len()), fs1, d1),
+        place_how(tys, strs, prim_or_past(no_prim(), fs2.len()), fs2, d2))
+{
+    let m: Nat → Nat = λ g => map_sparse(srcs, dsts, g);
+    let pr1 = prim_or_past(no_prim(), fs1.len());
+    let pr2 = prim_or_past(no_prim(), fs2.len());
+    have h_prim: ((g: Nat) → nat_in_list(srcs, g) = True → pr2(m(g)) = pr1(g)) =
+        λ g hin => match slots_embed_lookup(fs1, fs2, srcs, dsts, srcs, dsts, he, g, hin) {
+            SMPlain(_, _, _, h1, h2) => trans(prim_or_past_false(fs2.len(), m(g), h2), sym(prim_or_past_false(fs1.len(), g, h1))),
+            SMLoop(_, _, h1, h2) => trans(prim_or_past_false(fs2.len(), m(g), h2), sym(prim_or_past_false(fs1.len(), g, h1))),
+        };
+    have h_sigs: ((g: Nat) → nat_in_list(srcs, g) = True → sigs_at(fs2, m(g)) = sigs_at(fs1, g)) =
+        λ g hin => match slots_embed_lookup(fs1, fs2, srcs, dsts, srcs, dsts, he, g, hin) {
+            SMPlain(hs, _, _, _, _) => hs,
+            SMLoop(heq, _, _, _) => cong_fn(λ (fx: Func) => fx.sig, heq),
+        };
+    match d1 {
+        Zero => λ d2 _ => CxRel(h_prim, h_sigs, λ g hin =>
+            match slots_embed_lookup(fs1, fs2, srcs, dsts, srcs, dsts, he, g, hin) {
+                SMPlain(_, hnj1, hnj2, _, _) =>
+                    j(sym(hnj1), λ b1 _ => CalleeRel(match b1 as λ _ => Callee { False => Plain, True => Refused }, place_how(tys, strs, pr2, fs2, d2, m(g))),
+                        place_how_plain(tys, strs, pr2, fs2, d2, m(g), hnj2)),
+                SMLoop(heq, _, _, _) => {
+                    have hbj: (body_jumps((func_at(fs2, m(g))).body) = body_jumps((func_at(fs1, g)).body)) =
+                        trans(cong_fn(λ (fx: Func) => body_jumps(fx.body), heq), body_jumps_renumber(m, (func_at(fs1, g)).body));
+                    match body_jumps((func_at(fs1, g)).body) as λ bj =>
+                        body_jumps((func_at(fs2, m(g))).body) = bj →
+                        CalleeRel(match bj as λ _ => Callee { False => Plain, True => Refused }, place_how(tys, strs, pr2, fs2, d2, m(g))) {
+                        True => λ _ => trivial,
+                        False => λ hb2 => place_how_plain(tys, strs, pr2, fs2, d2, m(g), hb2),
+                    }(hbj)
+                },
+            }),
+        Succ(d1p) => λ d2 =>
+            match d2 as λ x => (Succ(d1p)).leb(x) = True →
+                CxRel(tys, strs, m, srcs, sigs_at(fs1), sigs_at(fs2), pr1, pr2,
+                    place_how(tys, strs, pr1, fs1, Succ(d1p)), place_how(tys, strs, pr2, fs2, x)) {
+                Zero => λ no => absurd(no),
+                Succ(d2p) => λ hdp => {
+                    let sub_rel = place_how_rel(tys, strs, fs1, fs2, srcs, dsts, he, d1p, d2p, hdp);
+                    CxRel(h_prim, h_sigs, λ g hin =>
+                        match slots_embed_lookup(fs1, fs2, srcs, dsts, srcs, dsts, he, g, hin) {
+                            SMPlain(_, hnj1, hnj2, _, _) =>
+                                j(sym(hnj1), λ b1 _ => CalleeRel(match b1 as λ _ => Callee { False => Plain, True => Inline(λ b => (func_at(fs1, g)).place_at(tys, PCx(strs, sigs_at(fs1), pr1, place_how(tys, strs, pr1, fs1, d1p)), b)) },
+                                    place_how(tys, strs, pr2, fs2, Succ(d2p), m(g))),
+                                    place_how_plain(tys, strs, pr2, fs2, Succ(d2p), m(g), hnj2)),
+                            SMLoop(heq, hbd, _, _) => {
+                                have hbj: (body_jumps((func_at(fs2, m(g))).body) = body_jumps((func_at(fs1, g)).body)) =
+                                    trans(cong_fn(λ (fx: Func) => body_jumps(fx.body), heq), body_jumps_renumber(m, (func_at(fs1, g)).body));
+                                match body_jumps((func_at(fs1, g)).body) as λ bj =>
+                                    body_jumps((func_at(fs1, g)).body) = bj →
+                                    body_jumps((func_at(fs2, m(g))).body) = bj →
+                                    CalleeRel(match bj as λ _ => Callee { False => Plain, True => Inline(λ b => (func_at(fs1, g)).place_at(tys, PCx(strs, sigs_at(fs1), pr1, place_how(tys, strs, pr1, fs1, d1p)), b)) },
+                                        place_how(tys, strs, pr2, fs2, Succ(d2p), m(g))) {
+                                    False => λ _ hb2 => place_how_plain(tys, strs, pr2, fs2, Succ(d2p), m(g), hb2),
+                                    True => λ hb1 hb2 => {
+                                        let at2 = λ (b: Nat) => (func_at(fs2, m(g))).place_at(tys, PCx(strs, sigs_at(fs2), pr2, place_how(tys, strs, pr2, fs2, d2p)), b);
+                                        Exists(at2, And(
+                                            j(sym(hb2), λ b2 _ => (match b2 as λ _ => Callee { False => Plain, True => Inline(at2) }) = Inline(at2), refl),
+                                            λ base r1 hp1 =>
+                                                ex_elim(λ r2 => (renumber_func(m, func_at(fs1, g))).place_at(tys, PCx(strs, sigs_at(fs2), pr2, place_how(tys, strs, pr2, fs2, d2p)), base) = Some(r2) ∧ RoutineAlikeWhen(body_jumps((func_at(fs1, g)).body), r1, r2),
+                                                    func_place_at_renumber(tys, strs, m, srcs, sigs_at(fs1), sigs_at(fs2), pr1, pr2,
+                                                        place_how(tys, strs, pr1, fs1, d1p), place_how(tys, strs, pr2, fs2, d2p), sub_rel,
+                                                        func_at(fs1, g), base, r1, hbd, hp1),
+                                                    λ r2 hr2_pair =>
+                                                    Exists(r2, And(
+                                                        j(sym(heq), λ fx _ => fx.place_at(tys, PCx(strs, sigs_at(fs2), pr2, place_how(tys, strs, pr2, fs2, d2p)), base) = Some(r2), hr2_pair.left),
+                                                        j(hb1, λ b1 _ => RoutineAlikeWhen(b1, r1, r2), hr2_pair.right))))))
+                                    },
+                                }(refl, hbj)
+                            },
+                        })
+                },
+            },
+    }
+}
+
+theorem place_one_transport_sparse(
+    tys: Nat → Type, strs: Strs(tys),
+    fs1, fs2: List<Func>, srcs, dsts: List<Nat>,
+    f: Func,
+    h_nj: body_jumps(f.body) = False,
+    h_bound: body_calls_in(srcs, f.body) = True,
+    h_d: fs1.len().leb(fs2.len()) = True,
+    h_embed: SlotsEmbedSparse(fs1, fs2, srcs, dsts, srcs, dsts),
+    h_pl: (f.place(tys, place_cx(tys, strs, no_prim(), fs1))).is_some() = True,
+):
+    (match body_jumps((renumber_func_sparse(srcs, dsts, f)).body) {
+        True => Some(loop_stub()),
+        False => (renumber_func_sparse(srcs, dsts, f)).place(tys, place_cx(tys, strs, no_prim(), fs2)),
+    }).is_some() = True
+{
+    let m: Nat → Nat = λ g => map_sparse(srcs, dsts, g);
+    let cx1 = place_cx(tys, strs, no_prim(), fs1);
+    let cx2 = place_cx(tys, strs, no_prim(), fs2);
+    let rel = place_how_rel(tys, strs, fs1, fs2, srcs, dsts, h_embed, fs1.len(), fs2.len(), h_d);
+    have hnj2: (body_jumps((renumber_func_sparse(srcs, dsts, f)).body) = False) = body_jumps_renumber_sparse_false(srcs, dsts, f, h_nj);
+    have hsome: (((renumber_func_sparse(srcs, dsts, f)).place(tys, cx2)).is_some() = True) =
+        match f.place(tys, cx1) as λ op =>
+            f.place(tys, cx1) = op → op.is_some() = True → ((renumber_func_sparse(srcs, dsts, f)).place(tys, cx2)).is_some() = True {
+            None => λ _ no => absurd(no),
+            Some(r1) => λ hr1 _ =>
+                ex_elim(λ r2 => (renumber_func(m, f)).place_at(tys, cx2, 0) = Some(r2) ∧ RoutineAlikeWhen(body_jumps(f.body), r1, r2),
+                    func_place_at_renumber(tys, strs, m, srcs, sigs_at(fs1), sigs_at(fs2),
+                        prim_or_past(no_prim(), fs1.len()), prim_or_past(no_prim(), fs2.len()),
+                        place_how(tys, strs, prim_or_past(no_prim(), fs1.len()), fs1, fs1.len()),
+                        place_how(tys, strs, prim_or_past(no_prim(), fs2.len()), fs2, fs2.len()),
+                        rel, f, 0, r1, h_bound, hr1),
+                    λ _ pr2 => j(sym(pr2.left), λ ox _ => ox.is_some() = True, refl)),
+        }(refl, h_pl);
+    j(sym(hnj2), λ b _ => (match b { True => Some(loop_stub()), False => (renumber_func_sparse(srcs, dsts, f)).place(tys, cx2) }).is_some() = True, hsome)
+}
+
+theorem place_one_transport_direct(
+    tys: Nat → Type, strs: Strs(tys),
+    cx1_sigs, cx2_sigs: Nat → Sig, cx1_prim, cx2_prim: Nat → Bool, cx1_how, cx2_how: Nat → Callee,
+    f: Func,
+    h_nj: body_jumps(f.body) = False,
+    h_bound: body_calls_in(Nil, f.body) = True,
+    h_pl: (f.place(tys, PCx(strs, cx1_sigs, cx1_prim, cx1_how))).is_some() = True,
+):
+    (match body_jumps(f.body) {
+        True => Some(loop_stub()),
+        False => f.place(tys, PCx(strs, cx2_sigs, cx2_prim, cx2_how)),
+    }).is_some() = True
+{
+    let cx1 = PCx(strs, cx1_sigs, cx1_prim, cx1_how);
+    let cx2 = PCx(strs, cx2_sigs, cx2_prim, cx2_how);
+    let rel: CxRel(tys, strs, λ g => g, Nil, cx1_sigs, cx2_sigs, cx1_prim, cx2_prim, cx1_how, cx2_how) =
+        CxRel(λ _ no => absurd(no), λ _ no => absurd(no), λ _ no => absurd(no));
+    have hsome: ((f.place(tys, cx2)).is_some() = True) =
+        match f.place(tys, cx1) as λ op => f.place(tys, cx1) = op → op.is_some() = True → (f.place(tys, cx2)).is_some() = True {
+            None => λ _ no => absurd(no),
+            Some(r1) => λ hr1 _ =>
+                ex_elim(λ r2 => (renumber_func(λ g => g, f)).place_at(tys, cx2, 0) = Some(r2) ∧ RoutineAlikeWhen(body_jumps(f.body), r1, r2),
+                    func_place_at_renumber(tys, strs, λ g => g, Nil, cx1_sigs, cx2_sigs, cx1_prim, cx2_prim, cx1_how, cx2_how, rel, f, 0, r1, h_bound, hr1),
+                    λ r2 pr2 => {
+                        have hpl2: (f.place_at(tys, cx2, 0) = Some(r2)) =
+                            j(renumber_func_no_calls(λ g => g, f, h_bound), λ fx _ => fx.place_at(tys, cx2, 0) = Some(r2), pr2.left);
+                        j(sym(hpl2), λ ox _ => ox.is_some() = True, refl)
+                    }),
+        }(refl, h_pl);
+    j(sym(h_nj), λ b _ => (match b { True => Some(loop_stub()), False => f.place(tys, cx2) }).is_some() = True, hsome)
+}
+
+theorem place_one_loop_renumber_sparse(tys: Nat → Type, cx: PCx(tys), srcs, dsts: List<Nat>, f: Func,
+    hj: body_jumps(f.body) = True):
+    (match body_jumps((renumber_func_sparse(srcs, dsts, f)).body) {
+        True => Some(loop_stub()),
+        False => (renumber_func_sparse(srcs, dsts, f)).place(tys, cx),
+    }).is_some() = True
+{
+    j(sym(body_jumps_renumber_sparse_true(srcs, dsts, f, hj)), λ b _ => (match b { True => Some(loop_stub()), False => (renumber_func_sparse(srcs, dsts, f)).place(tys, cx) }).is_some() = True, refl)
+}
+
+theorem place_one_loop_direct(tys: Nat → Type, cx: PCx(tys), f: Func, hj: body_jumps(f.body) = True):
+    (match body_jumps(f.body) { True => Some(loop_stub()), False => f.place(tys, cx) }).is_some() = True
+{
+    j(sym(hj), λ b _ => (match b { True => Some(loop_stub()), False => f.place(tys, cx) }).is_some() = True, refl)
+}
+
+// ---------------------------------------------------------------------------
+// 5. Compact Bool-decided embedding certificates (`sigs_embed_of_bool`,
+//    `jumps_all`, `slots_embed_of_check`) — O(1) AST nodes per callee routine.
+
+theorem shape_same_sound(a, b: Shape, h: a.same(b) = True): a = b {
+    match Shape::dec(a, b) as λ o => (match o { Inl(_) => True, Inr(_) => False }) = True → a = b {
+        Inl(e) => λ _ => e,
+        Inr(_) => λ no => absurd(no),
+    }(h)
+}
+
+fn pmode_eq(a, b: PMode) → Bool {
+    match a {
+        ByTake => match b { ByTake => True, _ => False },
+        ByRead => match b { ByRead => True, _ => False },
+        ByWrite => match b { ByWrite => True, _ => False },
+    }
+}
+
+theorem pmode_eq_sound(a, b: PMode, h: pmode_eq(a, b) = True): a = b {
+    match a as λ x => pmode_eq(x, b) = True → x = b {
+        ByTake => match b as λ y => pmode_eq(ByTake, y) = True → ByTake = y {
+            ByTake => λ _ => refl,
+            ByRead => λ no => absurd(no),
+            ByWrite => λ no => absurd(no),
+        },
+        ByRead => match b as λ y => pmode_eq(ByRead, y) = True → ByRead = y {
+            ByTake => λ no => absurd(no),
+            ByRead => λ _ => refl,
+            ByWrite => λ no => absurd(no),
+        },
+        ByWrite => match b as λ y => pmode_eq(ByWrite, y) = True → ByWrite = y {
+            ByTake => λ no => absurd(no),
+            ByRead => λ no => absurd(no),
+            ByWrite => λ _ => refl,
+        },
+    }(h)
+}
+
+fn steps_eq(xs, ys: List<Step>) → Bool {
+    match xs {
+        Nil => match ys { Nil => True, Cons(_, _) => False },
+        Cons(a, ar) => match ys { Nil => False, Cons(b, br) => a.same(b) && steps_eq(ar, br) },
+    }
+}
+
+theorem steps_eq_sound(xs: List<Step>): (ys: List<Step>) → steps_eq(xs, ys) = True → xs = ys {
+    match xs {
+        Nil => λ ys => {
+            let emp: List<Step> = Nil;
+            match ys as λ z => steps_eq(emp, z) = True → emp = z {
+                Nil => λ _ => refl,
+                Cons(_, _) => λ no => absurd(no),
+            }
+        },
+        Cons(a, ar) => λ ys => match ys as λ z => steps_eq(Cons(a, ar), z) = True → Cons(a, ar) = z {
+            Nil => λ no => absurd(no),
+            Cons(b, br) => λ h => {
+                let p = (a.same(b)).and_true_parts(steps_eq(ar, br), h);
+                j(a.same_sound(b, p.left), λ x _ => Cons(a, ar) = Cons(x, br),
+                    cong_fn(λ (t: List<Step>) => Cons(a, t), steps_eq_sound(ar, br, p.right)))
+            },
+        },
+    }
+}
+
+fn origin_eq(a, b: Origin) → Bool {
+    match a {
+        OFresh => match b { OFresh => True, _ => False },
+        OParam(i) => match b { OParam(k) => i.same(k), _ => False },
+        OView(i, ss) => match b { OView(k, tt) => i.same(k) && steps_eq(ss, tt), _ => False },
+    }
+}
+
+theorem origin_eq_sound(a, b: Origin, h: origin_eq(a, b) = True): a = b {
+    match a as λ x => origin_eq(x, b) = True → x = b {
+        OFresh => match b as λ y => origin_eq(OFresh, y) = True → OFresh = y {
+            OFresh => λ _ => refl,
+            OParam(_) => λ no => absurd(no),
+            OView(_, _) => λ no => absurd(no),
+        },
+        OParam(i) => match b as λ y => origin_eq(OParam(i), y) = True → OParam(i) = y {
+            OFresh => λ no => absurd(no),
+            OParam(k) => λ e => cong_fn(λ (n: Nat) => OParam(n), i.same_sound(k, e)),
+            OView(_, _) => λ no => absurd(no),
+        },
+        OView(i, ss) => match b as λ y => origin_eq(OView(i, ss), y) = True → OView(i, ss) = y {
+            OFresh => λ no => absurd(no),
+            OParam(_) => λ no => absurd(no),
+            OView(k, tt) => λ e => {
+                let p = (i.same(k)).and_true_parts(steps_eq(ss, tt), e);
+                j(i.same_sound(k, p.left), λ n _ => OView(i, ss) = OView(n, tt),
+                    cong_fn(λ (t: List<Step>) => OView(i, t), steps_eq_sound(ss, tt, p.right)))
+            },
+        },
+    }(h)
+}
+
+fn param_eq(a, b: body::Param) → Bool { a.code.same(b.code) && pmode_eq(a.mode, b.mode) }
+
+theorem param_eq_sound(a, b: body::Param, h: param_eq(a, b) = True): a = b {
+    match a as λ x => param_eq(x, b) = True → x = b {
+        Param(c1, m1) => match b as λ y => param_eq(Param(c1, m1), y) = True → Param(c1, m1) = y {
+            Param(c2, m2) => λ e => {
+                let p = (c1.same(c2)).and_true_parts(pmode_eq(m1, m2), e);
+                j(shape_same_sound(c1, c2, p.left), λ c _ => Param(c1, m1) = Param(c, m2),
+                    cong_fn(λ (m: PMode) => Param(c1, m), pmode_eq_sound(m1, m2, p.right)))
+            },
+        },
+    }(h)
+}
+
+fn params_eq(xs, ys: List<body::Param>) → Bool {
+    match xs {
+        Nil => match ys { Nil => True, Cons(_, _) => False },
+        Cons(a, ar) => match ys { Nil => False, Cons(b, br) => param_eq(a, b) && params_eq(ar, br) },
+    }
+}
+
+theorem params_eq_sound(xs: List<body::Param>): (ys: List<body::Param>) → params_eq(xs, ys) = True → xs = ys {
+    match xs {
+        Nil => λ ys => {
+            let emp: List<body::Param> = Nil;
+            match ys as λ z => params_eq(emp, z) = True → emp = z {
+                Nil => λ _ => refl,
+                Cons(_, _) => λ no => absurd(no),
+            }
+        },
+        Cons(a, ar) => λ ys => match ys as λ z => params_eq(Cons(a, ar), z) = True → Cons(a, ar) = z {
+            Nil => λ no => absurd(no),
+            Cons(b, br) => λ h => {
+                let p = (param_eq(a, b)).and_true_parts(params_eq(ar, br), h);
+                j(param_eq_sound(a, b, p.left), λ x _ => Cons(a, ar) = Cons(x, br),
+                    cong_fn(λ (t: List<body::Param>) => Cons(a, t), params_eq_sound(ar, br, p.right)))
+            },
+        },
+    }
+}
+
+fn result_eq(a, b: body::Result) → Bool { a.code.same(b.code) && origin_eq(a.origin, b.origin) }
+
+theorem result_eq_sound(a, b: body::Result, h: result_eq(a, b) = True): a = b {
+    match a as λ x => result_eq(x, b) = True → x = b {
+        Result(c1, o1) => match b as λ y => result_eq(Result(c1, o1), y) = True → Result(c1, o1) = y {
+            Result(c2, o2) => λ e => {
+                let p = (c1.same(c2)).and_true_parts(origin_eq(o1, o2), e);
+                j(shape_same_sound(c1, c2, p.left), λ c _ => Result(c1, o1) = Result(c, o2),
+                    cong_fn(λ (o: Origin) => Result(c1, o), origin_eq_sound(o1, o2, p.right)))
+            },
+        },
+    }(h)
+}
+
+fn results_eq(xs, ys: List<body::Result>) → Bool {
+    match xs {
+        Nil => match ys { Nil => True, Cons(_, _) => False },
+        Cons(a, ar) => match ys { Nil => False, Cons(b, br) => result_eq(a, b) && results_eq(ar, br) },
+    }
+}
+
+theorem results_eq_sound(xs: List<body::Result>): (ys: List<body::Result>) → results_eq(xs, ys) = True → xs = ys {
+    match xs {
+        Nil => λ ys => {
+            let emp: List<body::Result> = Nil;
+            match ys as λ z => results_eq(emp, z) = True → emp = z {
+                Nil => λ _ => refl,
+                Cons(_, _) => λ no => absurd(no),
+            }
+        },
+        Cons(a, ar) => λ ys => match ys as λ z => results_eq(Cons(a, ar), z) = True → Cons(a, ar) = z {
+            Nil => λ no => absurd(no),
+            Cons(b, br) => λ h => {
+                let p = (result_eq(a, b)).and_true_parts(results_eq(ar, br), h);
+                j(result_eq_sound(a, b, p.left), λ x _ => Cons(a, ar) = Cons(x, br),
+                    cong_fn(λ (t: List<body::Result>) => Cons(a, t), results_eq_sound(ar, br, p.right)))
+            },
+        },
+    }
+}
+
+fn sig_eq(a, b: Sig) → Bool { params_eq(a.params, b.params) && results_eq(a.results, b.results) }
+
+theorem sig_eq_sound(a, b: Sig, h: sig_eq(a, b) = True): a = b {
+    match a as λ x => sig_eq(x, b) = True → x = b {
+        Sig(p1, r1) => match b as λ y => sig_eq(Sig(p1, r1), y) = True → Sig(p1, r1) = y {
+            Sig(p2, r2) => λ e => {
+                let p = (params_eq(p1, p2)).and_true_parts(results_eq(r1, r2), e);
+                j(params_eq_sound(p1, p2, p.left), λ ps _ => Sig(p1, r1) = Sig(ps, r2),
+                    cong_fn(λ (rs: List<body::Result>) => Sig(p1, rs), results_eq_sound(r1, r2, p.right)))
+            },
+        },
+    }(h)
+}
+
+fn sigs_embed_bool(sigs1, sigs2: Nat → Sig, srcs, dsts: List<Nat>) → Bool {
+    match srcs {
+        Nil => True,
+        Cons(k, srest) => match dsts {
+            Nil => False,
+            Cons(v, drest) => sig_eq(sigs2(v), sigs1(k)) && sigs_embed_bool(sigs1, sigs2, srest, drest),
+        },
+    }
+}
+
+theorem sigs_embed_of_bool(sigs1, sigs2: Nat → Sig, srcs: List<Nat>):
+    (dsts: List<Nat>) → sigs_embed_bool(sigs1, sigs2, srcs, dsts) = True →
+    SigsEmbedSparse(sigs1, sigs2, srcs, dsts)
+{
+    match srcs {
+        Nil => λ _ _ => trivial,
+        Cons(k, srest) => λ dsts => match dsts as λ ds =>
+            sigs_embed_bool(sigs1, sigs2, Cons(k, srest), ds) = True →
+            SigsEmbedSparse(sigs1, sigs2, Cons(k, srest), ds) {
+            Nil => λ no => absurd(no),
+            Cons(v, drest) => λ h => {
+                let p = (sig_eq(sigs2(v), sigs1(k))).and_true_parts(sigs_embed_bool(sigs1, sigs2, srest, drest), h);
+                And(sig_eq_sound(sigs2(v), sigs1(k), p.left), sigs_embed_of_bool(sigs1, sigs2, srest, drest, p.right))
+            },
+        },
+    }
+}
+
+fn jumps_all(fs: List<Func>) → List<Bool> {
+    match fs {
+        Nil => Nil,
+        Cons(f, rest) => Cons(body_jumps(f.body), jumps_all(rest)),
+    }
+}
+
+theorem jumps_all_cons(f: Func, fs: List<Func>, b: Bool, bs: List<Bool>,
+    h1: body_jumps(f.body) = b, h2: jumps_all(fs) = bs):
+    jumps_all(Cons(f, fs)) = Cons(b, bs)
+{
+    j(h1, λ b1 _ => Cons(body_jumps(f.body), jumps_all(fs)) = Cons(b1, bs),
+        cong_fn(λ (t: List<Bool>) => Cons(body_jumps(f.body), t), h2))
+}
+
+theorem jumps_all_nth(fs: List<Func>):
+    (k: Nat) → (b: Bool) → (jumps_all(fs)).nth(k) = Some(b) → body_jumps((func_at(fs, k)).body) = b
+{
+    match fs {
+        Nil => λ k b => match k as λ n => (Nil<Bool>).nth(n) = Some(b) → body_jumps((func_at(Nil, n)).body) = b {
+            Zero => λ no => absurd(no),
+            Succ(_) => λ no => absurd(no),
+        },
+        Cons(f, rest) => λ k b => match k as λ n =>
+            (jumps_all(Cons(f, rest))).nth(n) = Some(b) → body_jumps((func_at(Cons(f, rest), n)).body) = b {
+            Zero => λ h => Option::some_inj(body_jumps(f.body), b, h),
+            Succ(kp) => λ h => jumps_all_nth(rest, kp, b, h),
+        },
+    }
+}
+
+theorem jumps_all_lookup(fs: List<Func>, bs: List<Bool>, h_all: jumps_all(fs) = bs,
+    k: Nat, b: Bool, h_nth: bs.nth(k) = Some(b)):
+    body_jumps((func_at(fs, k)).body) = b
+{
+    jumps_all_nth(fs, k, b, trans(cong_fn(λ (xs: List<Bool>) => xs.nth(k), h_all), h_nth))
+}
+
+fn jumps_list_matches_all(idxs: List<Nat>, j_all, want: List<Bool>) → Bool {
+    match idxs {
+        Nil => match want { Nil => True, Cons(_, _) => False },
+        Cons(k, irest) => match want {
+            Nil => False,
+            Cons(b, wrest) => match j_all.nth(k) {
+                None => False,
+                Some(b2) => b2.same(b) && jumps_list_matches_all(irest, j_all, wrest),
+            },
+        },
+    }
+}
+
+theorem bool_same_sound(a, b: Bool, h: a.same(b) = True): a = b {
+    match a as λ x => x.same(b) = True → x = b {
+        True => match b as λ y => True.same(y) = True → True = y {
+            True => λ _ => refl,
+            False => λ no => absurd(no),
+        },
+        False => match b as λ y => False.same(y) = True → False = y {
+            True => λ no => absurd(no),
+            False => λ _ => refl,
+        },
+    }(h)
+}
+
+theorem jumps_at_list_of_all(fs: List<Func>, j_all: List<Bool>, h_all: jumps_all(fs) = j_all, idxs: List<Nat>):
+    (want: List<Bool>) → jumps_list_matches_all(idxs, j_all, want) = True →
+    jumps_at_list(fs, idxs) = want
+{
+    match idxs {
+        Nil => λ want => {
+            let emp: List<Bool> = Nil;
+            match want as λ w => jumps_list_matches_all(Nil, j_all, w) = True → emp = w {
+                Nil => λ _ => refl,
+                Cons(_, _) => λ no => absurd(no),
+            }
+        },
+        Cons(k, irest) => λ want => match want as λ w =>
+            jumps_list_matches_all(Cons(k, irest), j_all, w) = True →
+            Cons(body_jumps((func_at(fs, k)).body), jumps_at_list(fs, irest)) = w {
+            Nil => λ no => absurd(no),
+            Cons(b, wrest) => λ h =>
+                match j_all.nth(k) as λ ob =>
+                    j_all.nth(k) = ob →
+                    (match ob { None => False, Some(b2) => b2.same(b) && jumps_list_matches_all(irest, j_all, wrest) }) = True →
+                    Cons(body_jumps((func_at(fs, k)).body), jumps_at_list(fs, irest)) = Cons(b, wrest) {
+                    None => λ _ no => absurd(no),
+                    Some(b2) => λ hnth hm => {
+                        let p = (b2.same(b)).and_true_parts(jumps_list_matches_all(irest, j_all, wrest), hm);
+                        have h1: (body_jumps((func_at(fs, k)).body) = b) =
+                            trans(jumps_all_lookup(fs, j_all, h_all, k, b2, hnth), bool_same_sound(b2, b, p.left));
+                        have h2: (jumps_at_list(fs, irest) = wrest) = jumps_at_list_of_all(fs, j_all, h_all, irest, wrest, p.right);
+                        j(h1, λ x _ => Cons(body_jumps((func_at(fs, k)).body), jumps_at_list(fs, irest)) = Cons(x, wrest),
+                            cong_fn(λ (t: List<Bool>) => Cons(body_jumps((func_at(fs, k)).body), t), h2))
+                    },
+                }(refl, h),
+        },
+    }
+}
+
+theorem all_calls_in_mem(keys: List<Nat>, fs: List<Func>, idxs: List<Nat>):
+    all_calls_in(keys, fs, idxs) = True →
+    (k: Nat) → nat_in_list(idxs, k) = True →
+    body_calls_in(keys, (func_at(fs, k)).body) = True
+{
+    match idxs {
+        Nil => λ _ _ no => absurd(no),
+        Cons(hd, rest) => λ h k hin => {
+            let p = (body_calls_in(keys, (func_at(fs, hd)).body)).and_true_parts(all_calls_in(keys, fs, rest), h);
+            match hd.same(k) as λ b =>
+                hd.same(k) = b →
+                (match b { True => True, False => nat_in_list(rest, k) }) = True →
+                body_calls_in(keys, (func_at(fs, k)).body) = True {
+                True => λ heq _ => j(hd.same_sound(k, heq), λ x _ => body_calls_in(keys, (func_at(fs, x)).body) = True, p.left),
+                False => λ _ hrest => all_calls_in_mem(keys, fs, rest, p.right, k, hrest),
+            }(refl, hin)
+        },
+    }
+}
+
+fn slots_check_bool(fs1, fs2: List<Func>, cur_s, cur_d: List<Nat>, cur_j: List<Bool>, own1: List<Nat>, j2_all: List<Bool>) → Bool {
+    match cur_s {
+        Nil => True,
+        Cons(k, srest) => match cur_d {
+            Nil => False,
+            Cons(v, drest) => match cur_j {
+                Nil => False,
+                Cons(is_j, jrest) =>
+                    ((k + 1).leb(fs1.len()) && (v + 1).leb(fs2.len())) &&
+                    (match is_j {
+                        False => sig_eq((func_at(fs2, v)).sig, (func_at(fs1, k)).sig) &&
+                            match j2_all.nth(v) { Some(False) => True, _ => False },
+                        True => nat_in_list(own1, k),
+                    }) &&
+                    slots_check_bool(fs1, fs2, srest, drest, jrest, own1, j2_all),
+            },
+        },
+    }
+}
+
+fn LoopSlotsEq(fs1, fs2: List<Func>, srcs, dsts, cur_s, cur_d: List<Nat>, cur_j: List<Bool>) → Type {
+    match cur_s {
+        Nil => True,
+        Cons(k, srest) => match cur_d {
+            Nil => True,
+            Cons(v, drest) => match cur_j {
+                Nil => True,
+                Cons(is_j, jrest) => match is_j {
+                    False => LoopSlotsEq(fs1, fs2, srcs, dsts, srest, drest, jrest),
+                    True => (func_at(fs2, v) = renumber_func_sparse(srcs, dsts, func_at(fs1, k))) ∧
+                        LoopSlotsEq(fs1, fs2, srcs, dsts, srest, drest, jrest),
+                },
+            },
+        },
+    }
+}
+
+theorem slots_embed_of_check_go(
+    fs1, fs2: List<Func>, srcs, dsts, own1: List<Nat>, j2_all: List<Bool>,
+    h_j2: jumps_all(fs2) = j2_all,
+    h_bd1: all_calls_in(srcs, fs1, own1) = True,
+    cur_s: List<Nat>,
+):
+    (cur_d: List<Nat>) → (cur_j: List<Bool>) →
+    jumps_at_list(fs1, cur_s) = cur_j →
+    slots_check_bool(fs1, fs2, cur_s, cur_d, cur_j, own1, j2_all) = True →
+    LoopSlotsEq(fs1, fs2, srcs, dsts, cur_s, cur_d, cur_j) →
+    SlotsEmbedSparse(fs1, fs2, srcs, dsts, cur_s, cur_d)
+{
+    match cur_s {
+        Nil => λ _ _ _ _ _ => trivial,
+        Cons(k, srest) => λ cur_d cur_j =>
+            match cur_d as λ cd =>
+                jumps_at_list(fs1, Cons(k, srest)) = cur_j →
+                slots_check_bool(fs1, fs2, Cons(k, srest), cd, cur_j, own1, j2_all) = True →
+                LoopSlotsEq(fs1, fs2, srcs, dsts, Cons(k, srest), cd, cur_j) →
+                SlotsEmbedSparse(fs1, fs2, srcs, dsts, Cons(k, srest), cd) {
+                Nil => λ _ hchk _ => absurd(hchk),
+                Cons(v, drest) => match cur_j as λ cj =>
+                    jumps_at_list(fs1, Cons(k, srest)) = cj →
+                    slots_check_bool(fs1, fs2, Cons(k, srest), Cons(v, drest), cj, own1, j2_all) = True →
+                    LoopSlotsEq(fs1, fs2, srcs, dsts, Cons(k, srest), Cons(v, drest), cj) →
+                    SlotsEmbedSparse(fs1, fs2, srcs, dsts, Cons(k, srest), Cons(v, drest)) {
+                    Nil => λ _ hchk _ => absurd(hchk),
+                    Cons(is_j, jrest) => λ hj1 hchk hloops => {
+                        have hj1_hd: (body_jumps((func_at(fs1, k)).body) = is_j) =
+                            cong_fn(λ (xs: List<Bool>) => match xs { Nil => False, Cons(x, _) => x }, hj1);
+                        have hj1_tl: (jumps_at_list(fs1, srest) = jrest) =
+                            cong_fn(λ (xs: List<Bool>) => match xs { Nil => Nil, Cons(_, t) => t }, hj1);
+                        let p_outer = (
+                            ((k + 1).leb(fs1.len()) && (v + 1).leb(fs2.len())) &&
+                            (match is_j {
+                                False => sig_eq((func_at(fs2, v)).sig, (func_at(fs1, k)).sig) &&
+                                    match j2_all.nth(v) { Some(False) => True, _ => False },
+                                True => nat_in_list(own1, k),
+                            })
+                        ).and_true_parts(
+                            slots_check_bool(fs1, fs2, srest, drest, jrest, own1, j2_all),
+                            hchk);
+                        let p_head = ((k + 1).leb(fs1.len()) && (v + 1).leb(fs2.len())).and_true_parts(
+                            match is_j {
+                                False => sig_eq((func_at(fs2, v)).sig, (func_at(fs1, k)).sig) &&
+                                    match j2_all.nth(v) { Some(False) => True, _ => False },
+                                True => nat_in_list(own1, k),
+                            },
+                            p_outer.left);
+                        let p_in = ((k + 1).leb(fs1.len())).and_true_parts((v + 1).leb(fs2.len()), p_head.left);
+                        match is_j as λ b =>
+                            body_jumps((func_at(fs1, k)).body) = b →
+                            (match b {
+                                False => sig_eq((func_at(fs2, v)).sig, (func_at(fs1, k)).sig) &&
+                                    match j2_all.nth(v) { Some(False) => True, _ => False },
+                                True => nat_in_list(own1, k),
+                            }) = True →
+                            LoopSlotsEq(fs1, fs2, srcs, dsts, Cons(k, srest), Cons(v, drest), Cons(b, jrest)) →
+                            SlotsEmbedSparse(fs1, fs2, srcs, dsts, Cons(k, srest), Cons(v, drest)) {
+                            False => λ hnj1 hplain hl_rest => {
+                                let pp = (sig_eq((func_at(fs2, v)).sig, (func_at(fs1, k)).sig)).and_true_parts(
+                                    match j2_all.nth(v) { Some(False) => True, _ => False },
+                                    hplain);
+                                have hnj2: (body_jumps((func_at(fs2, v)).body) = False) =
+                                    match j2_all.nth(v) as λ ob =>
+                                        j2_all.nth(v) = ob →
+                                        (match ob { Some(False) => True, _ => False }) = True →
+                                        body_jumps((func_at(fs2, v)).body) = False {
+                                        None => λ _ no => absurd(no),
+                                        Some(b2) => match b2 as λ bx =>
+                                            j2_all.nth(v) = Some(bx) →
+                                            (match bx { False => True, True => False }) = True →
+                                            body_jumps((func_at(fs2, v)).body) = False {
+                                            False => λ hnth _ => jumps_all_lookup(fs2, j2_all, h_j2, v, False, hnth),
+                                            True => λ _ no => absurd(no),
+                                        },
+                                    }(refl, pp.right);
+                                And(
+                                    SMPlain(sig_eq_sound((func_at(fs2, v)).sig, (func_at(fs1, k)).sig, pp.left), hnj1, hnj2, p_in.left, p_in.right),
+                                    slots_embed_of_check_go(fs1, fs2, srcs, dsts, own1, j2_all, h_j2, h_bd1, srest, drest, jrest, hj1_tl, p_outer.right, hl_rest),
+                                )
+                            },
+                            True => λ _ hmem hl_pair =>
+                                And(
+                                    SMLoop(hl_pair.left, all_calls_in_mem(srcs, fs1, own1, h_bd1, k, hmem), p_in.left, p_in.right),
+                                    slots_embed_of_check_go(fs1, fs2, srcs, dsts, own1, j2_all, h_j2, h_bd1, srest, drest, jrest, hj1_tl, p_outer.right, hl_pair.right),
+                                ),
+                        }(hj1_hd, p_head.right, hloops)
+                    },
+                },
+            },
+    }
+}
+
+theorem slots_embed_of_check(
+    fs1, fs2: List<Func>, srcs, dsts, own1: List<Nat>, jumps1, j2_all: List<Bool>,
+    h_j1: jumps_at_list(fs1, srcs) = jumps1,
+    h_j2: jumps_all(fs2) = j2_all,
+    h_bd1: all_calls_in(srcs, fs1, own1) = True,
+    h_chk: slots_check_bool(fs1, fs2, srcs, dsts, jumps1, own1, j2_all) = True,
+    h_loops: LoopSlotsEq(fs1, fs2, srcs, dsts, srcs, dsts, jumps1),
+): SlotsEmbedSparse(fs1, fs2, srcs, dsts, srcs, dsts) {
+    slots_embed_of_check_go(fs1, fs2, srcs, dsts, own1, j2_all, h_j2, h_bd1, srcs, dsts, jumps1, h_j1, h_chk, h_loops)
+}

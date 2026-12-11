@@ -1,0 +1,56 @@
+// Regression test for `while` loop mutating a `&mut List<u64>` buffer followed
+// by a value-returning `if` that also mutates the buffer (matching the shape of
+// `cc_run_explain` and `cc_solve` in `lib/native/solver/cc_native.hthr`).
+//
+// Also verifies that dead trailing `LoopState` `DRecord` entries are trimmed
+// from `::schema` so `while_mut_if::schema = [DList(u64)]`.
+//
+// Note: Prior to the `crates/elab/src/declarations.rs` fix (guarding
+// `elab_branch_equations` on loop-lowered functions), elaborating
+// `while_mut_if` (even as a plain `fn`) triggered 4× `conv_out_of_fuel` and
+// ~1.3 GiB arena in `elab_branch_equations`; with that fix, this file checks
+// in < 1s with 0 `conv_out_of_fuel`.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_omega;
+import loop;
+import list_words;
+import shape;
+import owned;
+
+owned fn wm_rd(buf: List<u64>, i: u64) → u64 {
+    if h: i < buf.len_u64() { buf[i] } else { 0 }
+}
+
+owned fn wm_wr(buf: &mut List<u64>, i, v: u64) {
+    if h: i < buf.len_u64() { buf[i] := v; }
+}
+
+owned fn while_mut_if(buf: &mut List<u64>, n: u64) → u64 {
+    let mut fuel: u64 = n;
+    while 0 < fuel decreases fuel.toNat() {
+        wm_wr(&mut buf, 0, fuel);
+        fuel := fuel - 1;
+    }
+    if wm_rd(buf, 0) = 3 {
+        wm_wr(&mut buf, 0, 7);
+        7
+    } else {
+        wm_rd(buf, 0)
+    }
+}
+
+theorem while_mut_if_schema(): while_mut_if::schema = [owned::DList(shape::SWord(shape::WBits(64)))] { refl }
+
+theorem while_mut_if_checked_placed():
+    owned::check_prog_ok(while_mut_if::schema, while_mut_if::program, [True, True]) = True ∧
+    owned::place_prog_ok(while_mut_if::schema, while_mut_if::program) = True
+{
+    And(while_mut_if::checked, while_mut_if::placed)
+}
+
+theorem while_mut_if_val(): while_mut_if([0, 0], 4).value = 1 { refl }

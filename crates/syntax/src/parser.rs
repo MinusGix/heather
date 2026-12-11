@@ -1563,6 +1563,7 @@ impl Parser {
             kind: DeclKind::Theorem,
             is_meta: false,
             is_evidence: true,
+            is_csimp: false,
             is_interface: false, is_spec: false, partial: None,
             value: false,
             elaborates: None,
@@ -2002,7 +2003,7 @@ impl Parser {
         // nothing that used to parse. The modifier keywords are matched first.
         // `laid record T { … }`: a `record` takes a prefix too (§3.5).
         if let TokKind::Ident(w) = self.peek()
-            && !matches!(w.as_str(), "fn" | "theorem" | "axiom" | "def" | "meta" | "evidence" | "interface" | "spec")
+            && !matches!(w.as_str(), "fn" | "theorem" | "axiom" | "def" | "meta" | "evidence" | "csimp" | "interface" | "spec")
             && (matches!(self.nth(1), TokKind::LParen)
                 || matches!(self.nth(1), TokKind::Ident(k) if DECL_WORDS.contains(&k.as_str()) || PREFIXED_TYPE_WORDS.contains(&k.as_str()))
                 // `a b fn f`: two prefixes, read as one so it is refused as such.
@@ -2078,7 +2079,7 @@ impl Parser {
             ));
         }
         if let TokKind::Ident(w) = self.peek()
-            && !matches!(w.as_str(), "fn" | "theorem" | "axiom" | "def" | "meta" | "evidence" | "interface" | "spec")
+            && !matches!(w.as_str(), "fn" | "theorem" | "axiom" | "def" | "meta" | "evidence" | "csimp" | "interface" | "spec")
         {
             let w = w.clone();
             return self.err(&format!(
@@ -2087,11 +2088,13 @@ impl Parser {
             ));
         }
         let decl = self.decl()?;
-        if decl.is_meta || decl.is_evidence || decl.kind == DeclKind::Axiom {
+        if decl.is_meta || decl.is_evidence || decl.is_csimp || decl.kind == DeclKind::Axiom {
             let what = if decl.is_meta {
                 "a `meta fn`"
             } else if decl.is_evidence {
                 "an `evidence theorem`"
+            } else if decl.is_csimp {
+                "a `csimp theorem`"
             } else {
                 "an `axiom`"
             };
@@ -3131,6 +3134,7 @@ impl Parser {
                 kind: DeclKind::Theorem,
                 is_meta: false,
                 is_evidence: true,
+                is_csimp: false,
                 is_interface: false, is_spec: false, partial: None,
             value: false,
                 elaborates: None,
@@ -3799,13 +3803,13 @@ impl Parser {
                     d.span = start.join(d.span);
                     return Ok(d);
                 }
-                TokKind::Ident(k) if matches!(k.as_str(), "theorem" | "axiom" | "evidence" | "meta" | "partial" | "spec") => {
+                TokKind::Ident(k) if matches!(k.as_str(), "theorem" | "axiom" | "evidence" | "csimp" | "meta" | "partial" | "spec") => {
                     let k = k.clone();
                     return self.err(&format!(
                         "`spec` marks a `fn` or a `def`, not `{k}`: {} \
                          (docs/language/spec-functions-design.md §1)",
                         match k.as_str() {
-                            "theorem" | "axiom" | "evidence" => "a proof is erased from every program already, so there is nothing to keep out of one",
+                            "theorem" | "axiom" | "evidence" | "csimp" => "a proof is erased from every program already, so there is nothing to keep out of one",
                             "meta" => "a `meta fn` runs in the elaborator and never reaches a program",
                             "partial" => "a `partial fn` is a computation by construction; write the specification as a total `spec fn`",
                             _ => "`spec` is written once",
@@ -3828,11 +3832,30 @@ impl Parser {
         if is_evidence {
             self.bump();
         } else if self.at_kw("evidence")
-            && matches!(self.nth(1), TokKind::Ident(s) if s == "fn" || s == "axiom" || s == "meta" || s == "def")
+            && matches!(self.nth(1), TokKind::Ident(s) if matches!(s.as_str(), "fn" | "axiom" | "meta" | "def" | "csimp"))
         {
             return self.err(
                 "`evidence` marks a `theorem`: a rule is a proof `:= infer` applies \
                  (docs/library/positivity-evidence-design.md §6 A)",
+            );
+        }
+        // `csimp theorem` — contextual, like `evidence theorem`: only the
+        // word directly before `theorem` is the modifier, so an identifier
+        // named `csimp` elsewhere is untouched.
+        let is_csimp = !is_meta
+            && !is_evidence
+            && self.at_kw("csimp")
+            && matches!(self.nth(1), TokKind::Ident(s) if s == "theorem");
+        if is_csimp {
+            self.bump();
+        } else if !is_meta
+            && !is_evidence
+            && self.at_kw("csimp")
+            && matches!(self.nth(1), TokKind::Ident(s) if matches!(s.as_str(), "fn" | "axiom" | "meta" | "def" | "evidence" | "interface" | "spec"))
+        {
+            return self.err(
+                "`csimp` marks a `theorem`: a computational replacement is a proved equality \
+                 `f(…) = f_fast(…)` for the evaluator",
             );
         }
         // `interface fn` — an interface definition
@@ -3840,14 +3863,16 @@ impl Parser {
         // directly before a declaration keyword is the modifier.
         let is_interface = !is_meta
             && !is_evidence
+            && !is_csimp
             && self.at_kw("interface")
             && matches!(self.nth(1), TokKind::Ident(s) if s == "fn");
         if is_interface {
             self.bump();
         } else if !is_meta
             && !is_evidence
+            && !is_csimp
             && self.at_kw("interface")
-            && matches!(self.nth(1), TokKind::Ident(s) if s == "theorem" || s == "def" || s == "axiom" || s == "meta")
+            && matches!(self.nth(1), TokKind::Ident(s) if matches!(s.as_str(), "theorem" | "def" | "axiom" | "meta" | "csimp"))
         {
             return self.err(
                 "`interface` marks a `fn`: a theorem is already opaque to its clients, and a \
@@ -4118,7 +4143,7 @@ impl Parser {
         crate::imperative::reject_residue(&body)?;
         let (tyvars, params) = self.splice_sections(&name, name_span, tyvars, params, leading, &result)?;
         let span = start.join(body.span);
-        Ok(Decl { kind, is_meta, is_evidence, is_interface, is_spec: false, partial: None, value: false, elaborates, name, tyvars, params, result, return_view, decreases, depth, unfolding, body, span })
+        Ok(Decl { kind, is_meta, is_evidence, is_csimp, is_interface, is_spec: false, partial: None, value: false, elaborates, name, tyvars, params, result, return_view, decreases, depth, unfolding, body, span })
     }
 
     /// `&{p1, p2}` or `&` before a `fn`'s result type, or a return tuple's
@@ -4301,6 +4326,7 @@ impl Parser {
             kind: DeclKind::Fn,
             is_meta: false,
             is_evidence: false,
+            is_csimp: false,
             is_interface: false, is_spec: false, partial: None,
             value: true,
             elaborates: None,
@@ -12011,11 +12037,46 @@ mod tests {
         let e = parse_file("theorem t(h: Nat): Nat { rewrite h refl }").unwrap_err();
         assert!(e.msg.contains("after `rewrite h₁, …, hₙ`"), "{}", e.msg);
     }
+
+    #[test]
+    fn csimp_marks_theorem_and_stays_contextual() {
+        let items = parse_file(
+            "csimp theorem rev_eq<A>(xs: List<A>): xs.rev() = xs.rev_fast() { refl }\n\
+             fn csimp(csimp: Nat) -> Nat { csimp }\n\
+             theorem plain(x: Nat): x = x { refl }",
+        )
+        .unwrap()
+        .items;
+        let flags: Vec<_> = items.into_iter().map(|i| {
+            let d = i.into_decl();
+            (d.name, d.kind, d.is_csimp)
+        }).collect();
+        assert_eq!(flags, vec![
+            ("rev_eq".into(), DeclKind::Theorem, true),
+            ("csimp".into(), DeclKind::Fn, false),
+            ("plain".into(), DeclKind::Theorem, false),
+        ]);
+        for bad in [
+            "csimp fn f(x: Nat) -> Nat { x }",
+            "csimp def x: Nat = 0;",
+            "csimp axiom a(x: Nat): x = x",
+            "csimp meta fn m() -> Nat { 0 }",
+            "csimp evidence theorem t(): 0 = 0 { refl }",
+        ] {
+            let e = parse_file(bad).unwrap_err();
+            assert!(e.msg.contains("`csimp` marks a `theorem`"), "{bad}: {}", e.msg);
+        }
+        // Formatting `csimp theorem` is clean and idempotent.
+        let src = "csimp theorem List::rev_eq_rev_fast<A>(self xs: List<A>): xs.rev() = xs.rev_fast() {\n    refl\n}\n";
+        let formatted = crate::fmt::format_source(src);
+        assert_eq!(formatted, src);
+        assert_eq!(crate::fmt::format_source(&formatted), formatted);
+    }
 }
 
 /// The words a declaration (or its modifier) starts with: what may follow a
 /// prefix generator's name ([`Parser::prefixed`]).
-const DECL_WORDS: &[&str] = &["fn", "theorem", "def", "meta", "evidence", "axiom", "interface", "spec"];
+const DECL_WORDS: &[&str] = &["fn", "theorem", "def", "meta", "evidence", "csimp", "axiom", "interface", "spec"];
 /// The type declarations a name may stand before: `record` takes a prefix
 /// generator, and the others are named so that one before them is refused
 /// as a prefix and not as "expected `fn`".

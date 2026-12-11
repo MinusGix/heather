@@ -1,0 +1,41 @@
+// `by hgrind()`: Unified native-accelerated EUF + LIA + E-matching + Case-Split
+// solver.
+//
+// This module is intentionally a thin public facade exporting ONLY `hgrind` and
+// `hgrind_with` so `import hgrind;` (or `export import hgrind;` in `tactics.hthr`)
+// never shadows user or `collection_api` declarations. Internal implementation
+// lives in `hgrind_core`, `hgrind_arith`, `hgrind_ematch`, and `hgrind_split`.
+
+import nat;
+import list;
+import tactic;
+import solver_laws;
+import hgrind_split;
+
+fn hgrind_with(
+    extra_lemmas: List<Expr>,
+    extra_facts: List<Expr> := [],
+    max_gen: Nat := 3,
+    split_depth: Nat := 2,
+    frames: List<FrameRule> := registered(FrameRule),
+    rules: List<GrindRule> := registered(GrindRule),
+    lenses: List<LensRule> := registered(LensRule),
+) → Tac<Expr> {
+    hgrind_with_impl(
+        extra_lemmas,
+        extra_facts := extra_facts,
+        max_gen := max_gen,
+        split_depth := split_depth,
+        frames := frames,
+        rules := rules,
+        lenses := lenses,
+    )
+}
+
+fn hgrind(
+    frames: List<FrameRule> := registered(FrameRule),
+    rules: List<GrindRule> := registered(GrindRule),
+    lenses: List<LensRule> := registered(LensRule),
+) → Tac<Expr> {
+    hgrind_with([], frames := frames, rules := rules, lenses := lenses)
+}

@@ -362,11 +362,12 @@ theorem other_bytes_refused(): replay(table(), reload([Store(4, 32, 0, 9)]), rel
 // Facts across branch edges
 
 // `x < 5` tested, and in its true arm tested again: read from the same
-// word (`same` 2) the second test is the first's (`Reuse`), so its bit is
+// word (`same` 2) or another word (`6`) holding the same constant `5`,
+// the second test is the first's (`Reuse` modulo constants), so its bit is
 // known there and the inner branch is replaced by its true arm (`Prune`).
 fn retest(same: Nat) → Program {
     Program([Routine([word_id(0)],
-        Seq(Leaf([Compute(Const(64, 2, 5)), Compute(Const(64, 6, 5)), Compute(UnsignedLessThan(64, 3, 0, 2))]),
+        Seq(Leaf([Compute(Const(64, 2, 5)), Compute(Const(64, 6, 5)), Compute(Const(64, 7, 6)), Compute(UnsignedLessThan(64, 3, 0, 2))]),
             Branch(3,
                 Seq(Leaf([Compute(UnsignedLessThan(64, 5, 0, same))]), Branch(5, Leaf([Compute(Const(64, 4, 1))]), Leaf([Compute(Const(64, 4, 2))]))),
                 Leaf([Compute(Const(64, 4, 3))]))),
@@ -375,20 +376,55 @@ fn retest(same: Nat) → Program {
 
 theorem retest_pruned(): branches(body_of(optimized([], retest(2)))) = 1 { refl }
 
+theorem retest_const_pruned(): branches(body_of(optimized([], retest(6)))) = 1 { refl }
+
 theorem retest_runs(): (answer_word(go_v(optimized([], retest(2)), 1), 0) = Some(1)) ∧ (answer_word(go_v(optimized([], retest(2)), 7), 0) = Some(3)) {
     ⟨refl, refl⟩
 }
 
-// Controls: read from another word (`6`, also 5) the second test is not
-// matched (the facts compare ids, not values), and both branches stay; a
-// plan that prunes it anyway is refused.
-theorem retest_other_kept(): branches(body_of(optimized([], retest(6)))) = 2 { refl }
+theorem retest_const_runs(): (answer_word(go_v(optimized([], retest(6)), 1), 0) = Some(1)) ∧ (answer_word(go_v(optimized([], retest(6)), 7), 0) = Some(3)) {
+    ⟨refl, refl⟩
+}
 
-fn prune_plan() → List<RoutinePlan> { [RoutinePlan(All, [[Edit::Keep, Edit::Keep, Edit::Keep], [Edit::Keep], [Edit::Prune]])] }
+// Controls: read from a word holding a different constant (`7`, which is 6)
+// the second test is not matched, and both branches stay; a plan that
+// prunes it anyway is refused.
+theorem retest_other_kept(): branches(body_of(optimized([], retest(7)))) = 2 { refl }
+
+fn prune_plan() → List<RoutinePlan> { [RoutinePlan(All, [[Edit::Keep, Edit::Keep, Edit::Keep, Edit::Keep], [Edit::Keep], [Edit::Prune]])] }
 
 theorem retest_prune_accepted(): replay(table(), retest(2), prune_plan()).is_some() = True { refl }
 
-theorem retest_prune_refused(): replay(table(), retest(6), prune_plan()) = None { refl }
+theorem retest_const_prune_accepted(): replay(table(), retest(6), prune_plan()).is_some() = True { refl }
+
+theorem retest_prune_refused(): replay(table(), retest(7), prune_plan()) = None { refl }
+
+// ---------------------------------------------------------------------------
+// Chained CSE modulo known constants and copies
+
+// `24 + x * 12` computed twice with fresh constant ids (`c2 = 12`, `d2 = 24`):
+// the second multiply reuses the first modulo constants, `learn_all` records
+// the copy, so the second add reuses the first modulo copies & constants,
+// and the duplicate constants go dead.
+fn cse_chain(c2, d2: Nat) → Program {
+    Program([Routine([word_id(0)],
+        Leaf([Compute(Const(64, 1, 12)), Compute(Apply(Mul, 64, 2, 0, 1)), Compute(Const(64, 3, 24)), Compute(Add(64, 4, 3, 2)),
+              Compute(Const(64, 5, c2)), Compute(Apply(Mul, 64, 6, 0, 5)), Compute(Const(64, 7, d2)), Compute(Add(64, 8, 7, 6)),
+              Compute(Add(64, 9, 4, 8))]),
+        [word_id(9)])])
+}
+
+theorem cse_chain_reused(): leaf_of(optimized([], cse_chain(12, 24))) =
+    Some([Compute(Const(64, 1, 12)), Compute(Apply(Mul, 64, 2, 0, 1)), Compute(Const(64, 3, 24)), Compute(Add(64, 4, 3, 2)),
+          Compute(Move(64, 8, 4)), Compute(Add(64, 9, 4, 8))]) { refl }
+
+theorem cse_chain_runs(): answer_word(go_v(optimized([], cse_chain(12, 24)), 5), 0) = Some(168) { refl }
+
+// Control: with a different second constant (`13` vs `12`), the second
+// multiply and add stay, and replaying the reuse plan is refused.
+theorem cse_chain_diff_kept(): leaf_of(optimized([], cse_chain(13, 24))) = leaf_of(cse_chain(13, 24)) { refl }
+
+theorem cse_chain_diff_refused(): replay(table(), cse_chain(13, 24), plan_of(cse_chain(12, 24))) = None { refl }
 
 // A sum (also a result, so read) is known after a branch both arms of
 // which keep it: the same sum after the branch reads the first (`Reuse`).

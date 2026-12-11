@@ -1452,11 +1452,17 @@ it name it as they name `T::f`. Under a prefix generator
 `T::f` (`HostMut::elab_prefixed`), so the loop compiles exactly as a
 hand-written counted method does, and `T::f` calls it.
 
-**A range of numerals** (`0..48`) lists `Nat`s as before, and counts
-`u64` words where the declaration is refused at `Nat`
+**A range of numerals** (`0..48`) lists `Nat`s as before in plain code, and
+counts `u64` words where the declaration is refused at `Nat`
 (`DeclarationsMut::elab_loop_decl`): a body that indexes an array at the
-counter, or adds it to a word, needs it to be one. A refusal at both
-reports the `Nat` reading with the word reading's reason beside it.
+counter, or adds it to a word, needs it to be one. Under a compiled prefix
+generator (`owned fn`, `runtime fn`), the order is reversed: a numeral range
+counts `u64` words first and falls back to `Nat` lists only where the word
+reading is refused, so a loop whose counter is unused (`for _ in 0..64`,
+`for fuel in 0..64`) still lowers as a counted word loop rather than a
+`List<Nat>` fold. A discarded counter `_` is given a fresh internal name for
+the lifted loop's bound, step, and measure. A refusal at both reports the
+primary reading with the fallback reading's reason beside it.
 
 ### 21.2 An element at a word
 

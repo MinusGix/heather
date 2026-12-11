@@ -20,7 +20,7 @@ FILES=()
 
 usage() {
   cat <<'EOF' >&2
-usage: scripts/k0-crosscheck [--fuel N] [--rust-fuel N] [--lean-fuel N] [--allow-axioms] <file.k0> [more.k0 ...]
+usage: scripts/k0-crosscheck [--fuel N] [--rust-fuel N] [--lean-fuel N] [--max-level N] [--allow-axioms] <file.k0> [more.k0 ...]
 
 Cross-checks each `.k0` certificate with both Rust `k0_check` and Lean 4 `k0_lean`
 and verifies exact declaration-by-declaration parity (`diff = 0`).
@@ -40,6 +40,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --lean-fuel)
       LEAN_FUEL="$2"
+      shift 2
+      ;;
+    --max-level)
+      EXTRA_FLAGS+=(--max-level "$2")
       shift 2
       ;;
     --allow-axioms)

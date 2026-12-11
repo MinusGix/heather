@@ -164,6 +164,7 @@ specific situation gives a clear reason not to:
   extend existing docs rather than multiplying them, delete or archive
   (`docs/archive/`) docs in the same change when their code is removed, and
   keep `docs/research-tree-map.md` updated as waves or milestones land.
+- **Prefer `owned fn` (`compile-owned` / `OWNED.tsv`) over `runtime fn` (`compile-x86` / `EXPORTS.tsv`) for new native/compiled Heather code.** `owned fn` is the target surface for real compiled Heather implementations (typed `&mut List<u64>` slices, `while ... decreases ...` with `let mut`/`break`, verified optimizer + spilling, and zero-copy `&mut [u64]` wrappers in `crates/linked/generated/owned.rs`); dogfooding it surfaces real `compile-owned` scaling/ergonomics issues so future Heather-in-Heather reimplementations get easier. Only use `runtime fn` when maintaining legacy `EXPORTS.tsv` rows or explicitly testing `compile-x86`.
 - **Commits**: keep verified changes in narrowly scoped, descriptive commits
   so work is easy to review and resume.
 

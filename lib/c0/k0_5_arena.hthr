@@ -1,7 +1,8 @@
 // K0.5 Rung 2: Flat 64-byte (8 × u64) `.k0` DAG Node Arena Validator,
-// Depth Limiter (`MAX_WIRE_DEPTH`), and O(1) `loose_bvars` Table Computer.
+// Depth Limiter (`MAX_WIRE_DEPTH`), and O(1) `loose_bvars` Table Computer,
+// written in `c0_high`.
 //
-// Compiled directly from structured `FCmd` IR via `c0_func::compile_sysv_fn`
+// Compiled directly from structured `HCmd` IR via `c0_high::compile_hsysv_fn`
 // into a standalone System V AMD64 ABI native function:
 //
 //   uint64_t k0_5_arena_validate(uint64_t *arena, uint64_t n, uint64_t max_depth)
@@ -18,7 +19,7 @@
 //   word 7: loose_bvars (OUT: exact `node_loose_bvars` upper bound)
 //
 // Canonical tag grouping (exact 1-to-1 match with `crates/core-kernel/src/subst.rs`):
-//   0      : Var                      (0 children; loose = aux + 1)
+//   0      : Var                      (0 children; loose = aux + 1, rejects aux == u64::MAX)
 //   1..9   : Const, Sort, Unit, Triv, Empty, Nat, Zero, NatLit, SEmpty (0 ch)
 //   10..14 : Fst, Snd, Succ, Squash, UnsquashEmpty   (1 ch: b0=0)
 //   15..19 : App, Sum, Refl, SRefl, MkSquash         (2 ch: 0, 0)
@@ -34,16 +35,17 @@
 //
 // Return codes (in `Rax`):
 //   0 : valid acyclic `.k0` DAG (`depth` and `loose_bvars` populated for all `n` nodes)
-//   1 : invalid node tag (`tag >= 40`)
+//   1 : invalid node tag (`tag >= 40`) or `Var` index overflow (`aux == u64::MAX`)
 //   2 : cycle or out-of-range child (`c_j >= i`)
-//   3 : DAG depth exceeds `max_depth`
+//   3 : DAG depth exceeds `max_depth` (`child.depth >= max_depth`)
 //
 // 100% layer-free Heather, strictly `K0`-verified (Rust `k0_check` + Lean 4
-// `k0_lean`, zero axioms).
+// `k0_lean --max-level 3`, zero axioms).
 
 import c0;
 import c0_ir;
 import c0_func;
+import c0_high;
 import x86_64;
 import x86_64_fetch;
 import x86_64_data_read;
@@ -57,48 +59,11 @@ import logic;
 import nat;
 
 // ---------------------------------------------------------------------------
-// 1. Local stack-frame slot constants (`locals = 9`, frame = 8*(9+4) = 104 B)
-//   L0 = arena ptr      L3 = i (node idx)     L6 = acc_depth
-//   L1 = n (node count) L4 = err (0/1/2/3)    L7 = acc_loose
-//   L2 = max_depth      L5 = cur_base (i<<3)  L8 = tag
+// 0. Legacy low-level `Stmt` helpers retained for downstream `FCmd` modules
+//    (`k0_5_whnf`, and `k0_5_core` prior to its `c0_high` port).
 
 fn imm64(v: Nat) → Atom { Imm(BitVec::ofNat(v)) }
 
-// Check child at word offset `field_off` (`2..5`), with binder count already in `S6`.
-// Verifies `child_id < i` (setting `L4 := 2` on failure) and updates `L6` (`acc_depth`)
-// and `L7` (`acc_loose`) from `arena[(child_id << 3) + 6..7]`.
-fn check_child_dyn(field_off: Nat) → FCmd {
-    FSeq(FReload(S0, 0),
-    FSeq(FReload(S1, 5),
-    FSeq(FReload(S2, 3),
-    FSeq(FBase(CStmt(Bin(S1, Add, Var(S1), imm64(field_off)))),
-    FSeq(FBase(CIndexedLoad(S3, S0, S1)),
-    FSeq(FBase(CStmt(SelectLt(S4, Var(S3), Var(S2), imm64(1), imm64(0)))),
-    FIfNz(S4,
-        // Strictly acyclic (`child_id < i`): load `child.depth` and `child.loose_bvars`
-        FSeq(FBase(CShiftImm(S4, OpShl, Var(S3), BitVec::ofNat(3))),
-        FSeq(FBase(CStmt(Bin(S5, Add, Var(S4), imm64(6)))),
-        FSeq(FBase(CIndexedLoad(S1, S0, S5)),
-        FSeq(FBase(CStmt(Bin(S1, Add, Var(S1), imm64(1)))),
-        FSeq(FReload(S2, 6),
-        FSeq(FBase(CStmt(SelectLt(S2, Var(S2), Var(S1), Var(S1), Var(S2)))),
-        FSeq(FSpill(S2, 6),
-        FSeq(FBase(CStmt(Bin(S5, Add, Var(S4), imm64(7)))),
-        FSeq(FBase(CIndexedLoad(S1, S0, S5)),
-        FSeq(FBase(CStmt(Seq(Bin(S5, Sub, Var(S1), Var(S6)),
-                             SelectLt(S1, Var(S1), Var(S6), imm64(0), Var(S5))))),
-        FSeq(FReload(S2, 7),
-        FSeq(FBase(CStmt(SelectLt(S2, Var(S2), Var(S1), Var(S1), Var(S2)))),
-             FSpill(S2, 7))))))))))))),
-        // Cycle or out-of-range child (`child_id >= i`)
-        FSeq(FBase(CStmt(Assign(S1, imm64(2)))),
-             FSpill(S1, 4)))))))))
-}
-
-// Compute `b0` (binders under child 0) from `tag` in `S3`, placing result in `S6`:
-//   b0 = 2 for tag == 31 (J)
-//   b0 = 1 for tag ∈ {25, 26, 32, 33, 34, 38, 39}
-//   b0 = 0 otherwise
 fn compute_b0() → Stmt {
     Seq(SelectEq(S6, Var(S3), imm64(25), imm64(1), imm64(0)),
     Seq(SelectEq(S4, Var(S3), imm64(26), imm64(1), imm64(0)),
@@ -112,10 +77,6 @@ fn compute_b0() → Stmt {
         SelectEq(S6, Var(S3), imm64(31), imm64(2), Var(S6)))))))))))
 }
 
-// Compute `b1` (binders under child 1) from `tag` in `S3`, placing result in `S6`:
-//   b1 = 3 for tag ∈ {33, 34} (ElimW, ElimWf)
-//   b1 = 1 for tag ∈ {20..24, 32, 35..38}
-//   b1 = 0 otherwise
 fn compute_b1() → Stmt {
     Seq(SelectLt(S4, imm64(19), Var(S3), imm64(1), imm64(0)),
     Seq(SelectLt(S5, Var(S3), imm64(25), imm64(1), imm64(0)),
@@ -130,132 +91,152 @@ fn compute_b1() → Stmt {
         SelectEq(S6, Var(S3), imm64(34), imm64(3), Var(S6))))))))))))
 }
 
-// Compute `b2` (binders under child 2) from `tag` in `S3`, placing result in `S6`:
-//   b2 = 1 for tag == 38 (Case)
-//   b2 = 2 for tag == 39 (ElimNat)
-//   b2 = 0 otherwise
 fn compute_b2() → Stmt {
     Seq(SelectEq(S6, Var(S3), imm64(38), imm64(1), imm64(0)),
         SelectEq(S6, Var(S3), imm64(39), imm64(2), Var(S6)))
 }
 
-// Store `val_local` (`L6` or `L7`) into `arena[(cur_base + field_off) << 3]`.
-fn store_node_field(field_off, val_local: Nat) → FCmd {
-    FSeq(FReload(S0, 0),
-    FSeq(FReload(S1, 5),
-    FSeq(FBase(CStmt(Bin(S1, Add, Var(S1), imm64(field_off)))),
-    FSeq(FBase(CShiftImm(S1, OpShl, Var(S1), BitVec::ofNat(3))),
-    FSeq(FBase(CStmt(Bin(S0, Add, Var(S0), Var(S1)))),
-    FSeq(FReload(S2, val_local),
-         FBase(CStore(S0, S2))))))))
+// ---------------------------------------------------------------------------
+// 1. `c0_high` Local Variable Layout (`locals = 12`, `n_args = 3`, ret = `HVar(4)`)
+//
+//   0 = arena ptr    3 = i (node idx)     6 = acc_depth   9 = b_cnt
+//   1 = n (count)    4 = err (0/1/2/3)    7 = acc_loose  10 = cid / node_ptr / aux
+//   2 = max_depth    5 = cur_base (i<<3)  8 = tag        11 = tmp
+
+fn arena_eq(a, b: HExpr) → HExpr { HSelectEq(a, b, h_imm(1), h_imm(0)) }
+fn arena_lt(a, b: HExpr) → HExpr { HSelectLt(a, b, h_imm(1), h_imm(0)) }
+
+// Check child at word offset `field_off` (`2..5`), with binder count in local `9`.
+// Verifies `child_id < i` (else `err := 2`) and `child.depth < max_depth` (else `err := 3`),
+// preventing `u64` wrap on `child.depth + 1` even when `max_depth == u64::MAX`,
+// then updates `acc_depth` (`L6`) and `acc_loose` (`L7`).
+fn check_child_h(field_off: Nat) → HCmd {
+    HSeq(HSet(10, HIndexLoad(HVar(0), HBin(Add, HVar(5), h_imm(field_off)))),
+    HIfNz(arena_lt(HVar(10), HVar(3)),
+        // Strictly acyclic (`cid < i`): load `child.depth` and `child.loose_bvars`
+        HSeq(HSet(10, HShiftImm(OpShl, HVar(10), BitVec::ofNat(3, n := 8))),
+        HSeq(HSet(11, HIndexLoad(HVar(0), HBin(Add, HVar(10), h_imm(6)))),
+        HIfNz(arena_lt(HVar(11), HVar(2)),
+            HSeq(HSet(11, HBin(Add, HVar(11), h_imm(1))),
+            HSeq(HSet(6, HSelectLt(HVar(6), HVar(11), HVar(11), HVar(6))),
+            HSeq(HSet(11, HIndexLoad(HVar(0), HBin(Add, HVar(10), h_imm(7)))),
+            HSeq(HSet(11, HSelectLt(HVar(11), HVar(9), h_imm(0), HBin(Sub, HVar(11), HVar(9)))),
+                 HSet(7, HSelectLt(HVar(7), HVar(11), HVar(11), HVar(7))))))),
+            HSet(4, h_imm(3))))),
+        HSet(4, h_imm(2))))
+}
+
+// Compute `b0` (binders under child 0) from `tag` (`L8`) into `b_cnt` (`L9`):
+//   b0 = 2 for tag == 31 (J)
+//   b0 = 1 for tag ∈ {25, 26, 32, 33, 34, 38, 39}
+//   b0 = 0 otherwise
+fn set_b0_h() → HCmd {
+    HSeq(HSet(9, HSelectEq(HVar(8), h_imm(25), h_imm(1), h_imm(0))),
+    HSeq(HSet(9, HSelectEq(HVar(8), h_imm(26), h_imm(1), HVar(9))),
+    HSeq(HSet(9, HSelectLt(h_imm(31), HVar(8), HSelectLt(HVar(8), h_imm(35), h_imm(1), HVar(9)), HVar(9))),
+    HSeq(HSet(9, HSelectLt(h_imm(37), HVar(8), h_imm(1), HVar(9))),
+         HSet(9, HSelectEq(HVar(8), h_imm(31), h_imm(2), HVar(9)))))))
+}
+
+// Compute `b1` (binders under child 1) from `tag` (`L8`) into `b_cnt` (`L9`):
+//   b1 = 3 for tag ∈ {33, 34} (ElimW, ElimWf)
+//   b1 = 1 for tag ∈ {20..24, 32, 35..38}
+//   b1 = 0 otherwise
+fn set_b1_h() → HCmd {
+    HSeq(HSet(9, HSelectLt(h_imm(19), HVar(8), HSelectLt(HVar(8), h_imm(25), h_imm(1), h_imm(0)), h_imm(0))),
+    HSeq(HSet(9, HSelectEq(HVar(8), h_imm(32), h_imm(1), HVar(9))),
+    HSeq(HSet(9, HSelectLt(h_imm(34), HVar(8), HSelectLt(HVar(8), h_imm(39), h_imm(1), HVar(9)), HVar(9))),
+    HSeq(HSet(9, HSelectEq(HVar(8), h_imm(33), h_imm(3), HVar(9))),
+         HSet(9, HSelectEq(HVar(8), h_imm(34), h_imm(3), HVar(9)))))))
+}
+
+// Compute `b2` (binders under child 2) from `tag` (`L8`) into `b_cnt` (`L9`):
+//   b2 = 1 for tag == 38 (Case)
+//   b2 = 2 for tag == 39 (ElimNat)
+//   b2 = 0 otherwise
+fn set_b2_h() → HCmd {
+    HSeq(HSet(9, HSelectEq(HVar(8), h_imm(38), h_imm(1), h_imm(0))),
+         HSet(9, HSelectEq(HVar(8), h_imm(39), h_imm(2), HVar(9))))
+}
+
+// Guarded child check: runs `body` only if `err == 0` AND `min_tag_minus_1 < tag`.
+fn guard_child_h(min_tag_m1: Nat, body: HCmd) → HCmd {
+    HIfNz(HSelectEq(HVar(4), h_imm(0), arena_lt(h_imm(min_tag_m1), HVar(8)), h_imm(0)),
+        body, HNop)
 }
 
 // Process children of a non-leaf node (`10 <= tag < 40`):
-fn process_internal_node() → FCmd {
+fn process_internal_node_h() → HCmd {
     // Child 0 (present for all `10 <= tag < 40`)
-    FSeq(FReload(S3, 8),
-    FSeq(FBase(CStmt(compute_b0())),
-    FSeq(check_child_dyn(2),
+    HSeq(set_b0_h(),
+    HSeq(check_child_h(2),
     // Child 1 (present if `15 <= tag`, i.e., `14 < tag`)
-    FSeq(FReload(S3, 8),
-    FSeq(FBase(CStmt(SelectLt(S4, imm64(14), Var(S3), imm64(1), imm64(0)))),
-    FSeq(FIfNz(S4,
-        FSeq(FBase(CStmt(compute_b1())), check_child_dyn(3)),
-        FBase(CNop)),
+    HSeq(guard_child_h(14, HSeq(set_b1_h(), check_child_h(3))),
     // Child 2 (present if `27 <= tag`, i.e., `26 < tag`)
-    FSeq(FReload(S3, 8),
-    FSeq(FBase(CStmt(SelectLt(S4, imm64(26), Var(S3), imm64(1), imm64(0)))),
-    FSeq(FIfNz(S4,
-        FSeq(FBase(CStmt(compute_b2())), check_child_dyn(4)),
-        FBase(CNop)),
+    HSeq(guard_child_h(26, HSeq(set_b2_h(), check_child_h(4))),
     // Child 3 (present if `35 <= tag`, i.e., `34 < tag`; always `b3 = 0`)
-    FSeq(FReload(S3, 8),
-    FSeq(FBase(CStmt(SelectLt(S4, imm64(34), Var(S3), imm64(1), imm64(0)))),
-         FIfNz(S4,
-             FSeq(FBase(CStmt(Assign(S6, imm64(0)))), check_child_dyn(5)),
-             FBase(CNop)))))))))))))
+         guard_child_h(34, HSeq(HSet(9, h_imm(0)), check_child_h(5)))))))
 }
 
-// Recompute loop condition `S7 := (i < n) & (err == 0)`.
-fn recompute_loop_cond() → FCmd {
-    FSeq(FReload(S1, 1),
-    FSeq(FReload(S3, 3),
-    FSeq(FReload(S4, 4),
-    FBase(CStmt(Seq(SelectLt(S5, Var(S3), Var(S1), imm64(1), imm64(0)),
-                Seq(SelectEq(S6, Var(S4), imm64(0), imm64(1), imm64(0)),
-                    Bin(S7, And, Var(S5), Var(S6)))))))))
+// Leaf node (`tag < 10`): if `tag == 0` (`Var`), validate `aux + 1 != 0` (no `u64` wrap)
+// and set `acc_loose := aux + 1`.
+fn process_leaf_node_h() → HCmd {
+    HIfNz(arena_eq(HVar(8), h_imm(0)),
+        HSeq(HSet(10, HIndexLoad(HVar(0), HBin(Add, HVar(5), h_imm(1)))),
+        HSeq(HSet(11, HBin(Add, HVar(10), h_imm(1))),
+             HIfNz(HVar(11), HSet(7, HVar(11)), HSet(4, h_imm(1))))),
+        HNop)
+}
+
+// Store `(acc_depth, acc_loose)` into words 6 and 7 (`+48`, `+56`) of node `i`.
+fn store_node_meta_h() → HCmd {
+    HSeq(HSet(10, HBin(Add, HVar(0), HShiftImm(OpShl, HVar(5), BitVec::ofNat(3, n := 8)))),
+    HSeq(HStore(HBin(Add, HVar(10), h_imm(48)), HVar(6)),
+         HStore(HBin(Add, HVar(10), h_imm(56)), HVar(7))))
 }
 
 // Body of one iteration (validates node `i` and writes `depth` & `loose_bvars`):
-fn validate_one_node() → FCmd {
-    // cur_base := i << 3; acc_depth := 0; acc_loose := 0; tag := arena[cur_base]
-    FSeq(FReload(S3, 3),
-    FSeq(FBase(CShiftImm(S1, OpShl, Var(S3), BitVec::ofNat(3))),
-    FSeq(FSpill(S1, 5),
-    FSeq(FBase(CStmt(Assign(S2, imm64(0)))),
-    FSeq(FSpill(S2, 6),
-    FSeq(FSpill(S2, 7),
-    FSeq(FReload(S0, 0),
-    FSeq(FBase(CIndexedLoad(S3, S0, S1)),
-    FSeq(FSpill(S3, 8),
-    // Validate `tag < 40`
-    FSeq(FBase(CStmt(SelectLt(S4, Var(S3), imm64(40), imm64(1), imm64(0)))),
-    FSeq(FIfNz(S4,
-        // Valid tag `< 40`: distinguish leaf (`tag < 10`) vs internal (`10 <= tag < 40`)
-        FSeq(FBase(CStmt(SelectLt(S4, Var(S3), imm64(10), imm64(1), imm64(0)))),
-        FIfNz(S4,
-            // Leaf node (`tag < 10`): if `tag == 0` (`Var`), `acc_loose := aux + 1`
-            FSeq(FBase(CStmt(SelectEq(S4, Var(S3), imm64(0), imm64(1), imm64(0)))),
-            FIfNz(S4,
-                FSeq(FReload(S0, 0),
-                FSeq(FReload(S1, 5),
-                FSeq(FBase(CStmt(Bin(S1, Add, Var(S1), imm64(1)))),
-                FSeq(FBase(CIndexedLoad(S2, S0, S1)),
-                FSeq(FBase(CStmt(Bin(S2, Add, Var(S2), imm64(1)))),
-                     FSpill(S2, 7)))))),
-                FBase(CNop))),
-            // Internal node (`10 <= tag < 40`)
-            process_internal_node())),
-        // Invalid tag (`tag >= 40`)
-        FSeq(FBase(CStmt(Assign(S1, imm64(1)))),
-             FSpill(S1, 4))),
-    // If `err == 0`, enforce `acc_depth <= max_depth` (setting `err := 3` if exceeded)
-    // and write `depth` (`word 6`) and `loose_bvars` (`word 7`) into node `i`!
-    FSeq(FReload(S4, 4),
-    FSeq(FBase(CStmt(SelectEq(S4, Var(S4), imm64(0), imm64(1), imm64(0)))),
-    FSeq(FIfNz(S4,
-        FSeq(FReload(S2, 2),
-        FSeq(FReload(S6, 6),
-        FSeq(FBase(CStmt(SelectLt(S4, Var(S2), Var(S6), imm64(1), imm64(0)))),
-        FIfNz(S4,
-            FSeq(FBase(CStmt(Assign(S1, imm64(3)))), FSpill(S1, 4)),
-            FSeq(store_node_field(6, 6), store_node_field(7, 7)))))),
-        FBase(CNop)),
-    // Advance `i := i + 1` and recompute loop condition `S7`
-    FSeq(FReload(S3, 3),
-    FSeq(FBase(CStmt(Bin(S3, Add, Var(S3), imm64(1)))),
-    FSeq(FSpill(S3, 3),
-         recompute_loop_cond())))))))))))))))))
+fn validate_one_node_h() → HCmd {
+    HSeq(HSet(5, HShiftImm(OpShl, HVar(3), BitVec::ofNat(3, n := 8))),
+    HSeq(HSet(6, h_imm(0)),
+    HSeq(HSet(7, h_imm(0)),
+    HSeq(HSet(8, HIndexLoad(HVar(0), HVar(5))),
+    HSeq(HIfNz(arena_lt(HVar(8), h_imm(40)),
+             HIfNz(arena_lt(HVar(8), h_imm(10)),
+                 process_leaf_node_h(),
+                 process_internal_node_h()),
+             HSet(4, h_imm(1))),
+    HSeq(HIfNz(arena_eq(HVar(4), h_imm(0)),
+             store_node_meta_h(),
+             HNop),
+         HSet(3, HBin(Add, HVar(3), h_imm(1)))))))))
 }
 
-// Complete `FCmd` body for `k0_5_arena_validate(arena, n, max_depth)`:
-fn k0_5_arena_body() → FCmd {
-    FSeq(FSpill(S0, 0),
-    FSeq(FSpill(S1, 1),
-    FSeq(FSpill(S2, 2),
-    FSeq(FBase(CStmt(Assign(S3, imm64(0)))),
-    FSeq(FSpill(S3, 3),
-    FSeq(FSpill(S3, 4),
-    FSeq(recompute_loop_cond(),
-    FSeq(FWhileNz(S7, validate_one_node()),
-         FReload(S0, 4)))))))))
+// Loop condition: `(err == 0) && (i < n)`.
+fn arena_loop_cond() → HExpr {
+    HSelectEq(HVar(4), h_imm(0), arena_lt(HVar(3), HVar(1)), h_imm(0))
+}
+
+// Complete `c0_high` body for `k0_5_arena_validate(arena, n, max_depth)`:
+fn k0_5_arena_hbody() → HCmd {
+    HSeq(HSet(3, h_imm(0)),
+    HSeq(HSet(4, h_imm(0)),
+         HWhileNz(arena_loop_cond(), validate_one_node_h())))
+}
+
+fn k0_5_arena_fcmd() → FCmd {
+    compile_hfn_body(3, k0_5_arena_hbody(), HVar(4))
 }
 
 // ---------------------------------------------------------------------------
 // 2. Compiled SysV AMD64 ABI Program & Strict K0 Soundness Certificate
 
+fn compile_k0_5_arena_elf(start: Prog, fn_lbl, lo: Nat) → Compiled {
+    compile_hsysv_fn(start, fn_lbl, lo, 12, 3, k0_5_arena_hbody(), HVar(4))
+}
+
 fn k0_5_arena_prog() → Prog {
-    compile_sysv_fn(Start, 0, 1, 9, k0_5_arena_body(), S0).prog
+    compile_hsysv_fn(Start, 0, 1, 12, 3, k0_5_arena_hbody(), HVar(4)).prog
 }
 
 fn k0_5_arena_bytes() → List<BitVec(8)> {
@@ -266,29 +247,61 @@ fn k0_5_arena_fast_bytes() → List<BitVec(8)> {
     c0_fast_bytes(k0_5_arena_prog())
 }
 
-theorem len_k0_5_arena_body(): fcmd_len(k0_5_arena_body()) = 2764 { refl }
+// Symbolic `FillsFit` and `prog_len` helpers (O(1) in K0 — zero byte-level unfolding!)
+theorem compile_k0_5_arena_elf_fits(start: Prog, fn_lbl, lo: Nat, h_start: FillsFit(start, no_fills())):
+    FillsFit(compile_k0_5_arena_elf(start, fn_lbl, lo).prog, no_fills()) {
+    compile_sysv_fn_fits(start, fn_lbl, lo, 12, k0_5_arena_fcmd(), S0, h_start)
+}
+
+theorem prog_len_compile_k0_5_arena_elf(start: Prog, fn_lbl, lo, n0: Nat, h0: prog_len(start) = n0):
+    prog_len(compile_k0_5_arena_elf(start, fn_lbl, lo).prog) =
+    n0 + (sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd())) {
+    trans(prog_len_compile_sysv_fn_at_imm(start, fn_lbl, lo, 12, BitVec::ofNat(128), k0_5_arena_fcmd(), S0),
+        cong_fn<Nat, Nat>(λ x => x + (sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd())), h0))
+}
+
+theorem len_k0_5_arena_fcmd_le(): fcmd_len(k0_5_arena_fcmd()) <= 6000 { trivial }
+
+theorem k0_5_arena_fits(): FillsFit(k0_5_arena_prog(), no_fills()) {
+    compile_sysv_fn_fits(Start, 0, 1, 12, k0_5_arena_fcmd(), S0, trivial)
+}
+
+theorem prog_len_k0_5_arena():
+    prog_len(k0_5_arena_prog()) = sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd()) {
+    trans(prog_len_compile_sysv_fn_at_imm(Start, 0, 1, 12, BitVec::ofNat(128), k0_5_arena_fcmd(), S0),
+        Nat::add_left_zero(sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd())))
+}
 
 theorem k0_5_arena_prog_bound(): prog_len(k0_5_arena_prog()) < Nat::pow(2, 31) {
-    have small: (82 + fcmd_len(k0_5_arena_body()) < Nat::pow(2, 13)) =
-        j(sym(len_k0_5_arena_body()), λ n _ => 82 + n < Nat::pow(2, 13), trivial);
-    compile_sysv_bound_of_len(9, k0_5_arena_body(), S0, 13, trivial, small)
+    let total = sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd());
+    have h_le: total <= sysv_fn_overhead(12) + 6000 =
+        Nat::add_le_mono_l(sysv_fn_overhead(12), fcmd_len(k0_5_arena_fcmd()), 6000, len_k0_5_arena_fcmd_le());
+    have h_small: total < Nat::pow(2, 13) =
+        Nat::le_trans(total + 1, (sysv_fn_overhead(12) + 6000) + 1, Nat::pow(2, 13),
+            Nat::add_le_mono_r(1, total, sysv_fn_overhead(12) + 6000, h_le), trivial);
+    have h_lt31: total < Nat::pow(2, 31) =
+        Nat::le_trans(total + 1, Nat::pow(2, 13), Nat::pow(2, 31),
+            h_small, Nat::pow_le_pow_add(2, 13, trivial, 18));
+    j(sym(prog_len_k0_5_arena()), λ x _ => x < Nat::pow(2, 31), h_lt31)
 }
 
 // Strictly K0-verified System V AMD64 ABI soundness theorem for `k0_5_arena_prog()`:
 // Preserves all 6 SysV callee-saved registers (`Rbx`, `Rbp`, `R12..R15`), restores
-// `Rsp`, returns the exact `FCmdStep` error code in `Rax`, and returns cleanly to caller!
+// `Rsp`, returns the exact `HStep` error code (`HVar(4)`) in `Rax`, and returns cleanly to caller!
 theorem k0_5_arena_returns<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
     stack: Stack<M>(fetch, data), origin: BitVec(64),
-    fuel: Nat, post: Env() → M → Type):
+    fuel: Nat, post: BitVec(64) → M → Type):
     Site<M>(fetch, data, k0_5_arena_prog(), Nil, origin).Returns(
         stack, 0,
-        SysVPre(Site<M>(fetch, data, k0_5_arena_prog(), Nil, origin),
-            stack, 9, k0_5_arena_body(), λ _ _ _ _ _ => logic::False, fuel, post),
-        SysVPost(S0, post)) {
-    compile_sysv_entry_returns(fetch, data, stack, origin, 9,
-        k0_5_arena_body(), S0,
-        k0_5_arena_prog_bound(), trivial,
+        HSysVPre(Site<M>(fetch, data, k0_5_arena_prog(), Nil, origin),
+            stack, 12, 3, k0_5_arena_hbody(), HVar(4),
+            λ _ _ _ _ _ => logic::False, fuel, post),
+        HSysVPost(post)) {
+    compile_hsysv_returns(fetch, data, stack, origin,
+        Start, 0, 1, 12, 3, k0_5_arena_hbody(), HVar(4),
+        trivial, trivial, k0_5_arena_prog_bound(), trivial, far_slots_of_le32(16, trivial),
         λ _ _ _ _ _ => logic::False,
+        λ _ _ _ _ _ _ _ a => false_elim(a),
         no_callees(Site<M>(fetch, data, k0_5_arena_prog(), Nil, origin), stack, k0_5_arena_prog_bound()),
         fuel, post)
 }

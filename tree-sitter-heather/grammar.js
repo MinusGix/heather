@@ -151,7 +151,7 @@ module.exports = grammar({
     returned_view: $ => prec(PREC.PREFIX, seq('&', optional(seq('{', commaSep($._expression), '}')))),
 
     theorem_declaration: $ => seq(
-      optional('evidence'), 'theorem', field('name', $._qualified_name),
+      optional(choice('evidence', 'csimp')), 'theorem', field('name', $._qualified_name),
       optional($.type_parameters), optional($.requires_clause),
       field('parameters', $.parameter_list),
       ':', field('return_type', $._declaration_type),

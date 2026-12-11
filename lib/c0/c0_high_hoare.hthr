@@ -1,0 +1,1726 @@
+// Reusable Strictly-K0 Hoare Logic & Flat-Heap Reasoning Library for `c0_high`
+// (`c0_high_hoare`).
+//
+// Provides compositional `HStep` proof rules (weakening, fuel monotonicity,
+// sequencing, conditionals, measure-indexed `HWhileNz` loop invariants, and
+// `HCall0..HCall4`), complete `HExprEval` constructors, `BitVec(64)` / `Nat`
+// non-overflow bridges, and a parametric flat-heap memory contract `FlatHeap<M>`
+// separating stack frames from disjoint heap buffers.
+//
+// Zero `IWf`, zero `M`, zero axioms — strictly K0-verified under Rust `k0_check`,
+// Lean 4 `k0_lean --max-level 3`, and bare-metal `./k0_5`.
+
+import c0;
+import c0_ir;
+import c0_func;
+import c0_high;
+import x86_64;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_asm;
+import x86_64_asm_runs;
+import bitvec;
+import bitvec_nat;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+// ---------------------------------------------------------------------------
+// 1. Small-Nat Helpers
+
+theorem nat_eqb_sym(a: Nat): (b: Nat) → nat_eqb(a, b) = nat_eqb(b, a) {
+    match a {
+        Zero => λ b => match b { Zero => refl, Succ(_) => refl },
+        Succ(a1) => λ b => match b { Zero => refl, Succ(b1) => nat_eqb_sym(a1, b1) },
+    }
+}
+
+theorem nat_eqb_false_of_gt(a, b: Nat, h: b < a): nat_eqb(a, b) = False {
+    trans(nat_eqb_sym(a, b), nat_eqb_false_of_lt(b, a, h))
+}
+
+// ---------------------------------------------------------------------------
+// 2. `BitVec(64)` / `Nat` Arithmetic & Comparison Bridges (Zero-Overflow)
+
+theorem bv64_toNat_ofNat(x: Nat, hx: x < Nat::pow(2, 64)):
+    BitVec::ofNat(x, n := 64).toNat() = x {
+    trans(BitVec::toNat_ofNat_mod(64, x), x.mod_of_lt(Nat::pow(2, 64), hx))
+}
+
+theorem bv64_lt_pow64_of_lt_pow47(x: Nat, hx: x < Nat::pow(2, 47)): x < Nat::pow(2, 64) {
+    Nat::le_trans(x + 1, Nat::pow(2, 47), Nat::pow(2, 64), hx, Nat::pow_le_pow_add(2, 47, trivial, 17))
+}
+
+theorem bv64_le_pow47_lt_pow64(x: Nat, hx: x <= Nat::pow(2, 47)): x < Nat::pow(2, 64) {
+    have h47: Nat::pow(2, 47) + 1 <= Nat::pow(2, 48) = {
+        have h1: 1 <= Nat::pow(2, 47) = Nat::one_le_pow(2, 47, trivial);
+        j(sym(Nat::pow_two_succ_add(47)), λ y _ => Nat::pow(2, 47) + 1 <= y,
+            Nat::add_le_mono_l(Nat::pow(2, 47), 1, Nat::pow(2, 47), h1))
+    };
+    Nat::le_trans(x + 1, Nat::pow(2, 47) + 1, Nat::pow(2, 64),
+        Nat::add_le_mono_r(1, x, Nat::pow(2, 47), hx),
+        Nat::le_trans(Nat::pow(2, 47) + 1, Nat::pow(2, 48), Nat::pow(2, 64),
+            h47, Nat::pow_le_pow_add(2, 48, trivial, 16)))
+}
+
+theorem bv64_is_zero_0(): is_zero_bits(64, BitVec::ofNat(0, n := 64)) = True { refl }
+theorem bv64_is_zero_1(): is_zero_bits(64, BitVec::ofNat(1, n := 64)) = False { refl }
+
+theorem bv64_eq_of_eq_bit_true(a, b: BitVec(64), h: a.eq_bit(b) = True): a = b {
+    have hnat: (a.toNat().same(b.toNat()) = True) = trans(sym(BitVec::eq_bit_nat(64, a, b)), h);
+    BitVec::toNat_inj(64, Nat::same_sound(a.toNat(), b.toNat(), hnat))
+}
+
+theorem bv64_eq_bit_refl(a: BitVec(64)): a.eq_bit(a) = True {
+    trans(BitVec::eq_bit_nat(64, a, a), Nat::same_self(a.toNat()))
+}
+
+theorem bv64_eq_bit_false_of_ne(a, b: BitVec(64), hne: a ≠ b): a.eq_bit(b) = False {
+    match a.eq_bit(b) as λ bb => (a.eq_bit(b) = bb) → bb = False {
+        True => λ ht => false_elim(hne(bv64_eq_of_eq_bit_true(a, b, ht))),
+        False => λ _ => refl,
+    }(refl)
+}
+
+theorem bv64_is_zero_true_eq0(v: BitVec(64), h: is_zero_bits(64, v) = True):
+    v = BitVec::ofNat(0, n := 64) {
+    zero_of_zero_bits(64, v, h)
+}
+
+theorem bv64_is_zero_false_ne0(v: BitVec(64), h: is_zero_bits(64, v) = False):
+    v ≠ BitVec::ofNat(0, n := 64) {
+    λ heq => {
+        have ht: (is_zero_bits(64, v) = True) = j(sym(heq), λ x _ => is_zero_bits(64, x) = True, bv64_is_zero_0());
+        j(trans(sym(ht), h), λ b _ => match b as λ _ => Type { True => 0 = 0, False => logic::False }, refl)
+    }
+}
+
+theorem bv64_is_zero_false_of_ne0(v: BitVec(64), hne: v ≠ BitVec::ofNat(0, n := 64)):
+    is_zero_bits(64, v) = False {
+    match is_zero_bits(64, v) as λ bb => (is_zero_bits(64, v) = bb) → bb = False {
+        True => λ ht => false_elim(hne(bv64_is_zero_true_eq0(v, ht))),
+        False => λ _ => refl,
+    }(refl)
+}
+
+theorem bv64_is_zero_false_of_toNat_pos(v: BitVec(64), hpos: 0 < v.toNat()):
+    is_zero_bits(64, v) = False {
+    have hne: v ≠ BitVec::ofNat(0, n := 64) = λ heq => {
+        have h0: (v.toNat() = 0) = j(sym(heq), λ x _ => x.toNat() = 0, refl);
+        j(sym(h0), λ n _ => 0 < n → logic::False, λ hp => hp)(hpos)
+    };
+    bv64_is_zero_false_of_ne0(v, hne)
+}
+
+theorem bv64_lt_iff_borrow(a, b: BitVec(64)):
+    (a.borrow_sub_bit(b) = True → a.toNat() < b.toNat()) ∧
+    (a.borrow_sub_bit(b) = False → b.toNat() <= a.toNat()) {
+    have h: (a.borrow_sub_bit(b) = (a.toNat() + 1).leb(b.toNat())) = unsigned_lt_nat(64, a, b);
+    ⟨λ ht => Nat::le_of_leb(a.toNat() + 1, b.toNat(), trans(sym(h), ht)),
+     λ hf => {
+         have hleb: ((a.toNat() + 1).leb(b.toNat()) = False) = trans(sym(h), hf);
+         have hrev: (b.toNat().leb(a.toNat()) = True) = {
+             have hsc: ((a.toNat() + 1).leb(b.toNat()) = b.toNat().leb(a.toNat()).not()) =
+                 strict_complement(a.toNat(), b.toNat());
+             match b.toNat().leb(a.toNat()) as λ bb => (b.toNat().leb(a.toNat()) = bb) → bb = True {
+                 True => λ _ => refl,
+                 False => λ hb => {
+                     have hbad: (True = False) = trans(sym(trans(hsc, cong_fn<Bool, Bool>(λ x => x.not(), hb))), hleb);
+                     false_elim(j(hbad, λ c _ => match c as λ _ => Type { True => 0 = 0, False => logic::False }, refl))
+                 },
+             }(refl)
+         };
+         Nat::le_of_leb(b.toNat(), a.toNat(), hrev)
+     }⟩
+}
+
+theorem bv64_borrow_true_of_lt(a, b: BitVec(64), hlt: a.toNat() < b.toNat()):
+    a.borrow_sub_bit(b) = True {
+    trans(unsigned_lt_nat(64, a, b), Nat::leb_true(a.toNat() + 1, b.toNat(), hlt))
+}
+
+theorem bv64_borrow_false_of_ge(a, b: BitVec(64), hge: b.toNat() <= a.toNat()):
+    a.borrow_sub_bit(b) = False {
+    trans(unsigned_lt_nat(64, a, b),
+        trans(strict_complement(a.toNat(), b.toNat()),
+            cong_fn<Bool, Bool>(λ x => x.not(), Nat::leb_true(b.toNat(), a.toNat(), hge))))
+}
+
+theorem bv8_zero_extend_toNat(b: BitVec(8)): b.zero_extend(56).toNat() = b.toNat() {
+    BitVec::toNat_zero_extend(8, 56, b)
+}
+
+theorem bv8_toNat_lt_256(b: BitVec(8)): b.toNat() < 256 {
+    BitVec::toNat_lt_pow(8, b)
+}
+
+theorem bv8_zero_extend_eq_ofNat(b: BitVec(8)):
+    b.zero_extend(56) = BitVec::ofNat(b.toNat(), n := 64) {
+    have hlt: b.toNat() < Nat::pow(2, 64) =
+        Nat::le_trans(b.toNat() + 1, 256, Nat::pow(2, 64), bv8_toNat_lt_256(b),
+            Nat::pow_le_pow_add(2, 8, trivial, 56));
+    BitVec::toNat_inj(64, trans(bv8_zero_extend_toNat(b), sym(bv64_toNat_ofNat(b.toNat(), hlt))))
+}
+
+theorem nat_two_mul(n: Nat): 2 * n = n + n {
+    trans(Nat::mul_comm(2, n), Nat::mul_two(n))
+}
+
+theorem bv_toNat_init_msb(n: Nat): (x: BitVec(n + 1)) →
+    Exists<Bool>(λ b => x.toNat() = x.init().toNat() + Nat::pow(2, n) * Nat::of_bit(b)) {
+    match n {
+        Zero => λ x => Exists(x.head_bit(),
+            trans(sym(Nat::mul_left_one(Nat::of_bit(x.head_bit()))),
+                sym(Nat::add_left_zero(1 * Nat::of_bit(x.head_bit()))))),
+        Succ(k) => λ x => {
+            let ih = bv_toNat_init_msb(k, x.tail_bits());
+            let b = ih.witness;
+            let bit = Nat::of_bit(x.head_bit());
+            let lo = x.tail_bits().init().toNat();
+            let p = Nat::pow(2, k);
+            let bv = Nat::of_bit(b);
+            have htw: (x.tail_bits().toNat().twice() = lo.twice() + (p * 2) * bv) =
+                trans(cong_fn<Nat, Nat>(λ v => v.twice(), ih.proof),
+                    trans(Nat::twice_add(lo, p * bv),
+                        cong_fn<Nat, Nat>(λ v => lo.twice() + v,
+                            trans(Nat::twice_add_self(p * bv),
+                                trans(sym(Nat::mul_two(p * bv)),
+                                    trans(Nat::mul_assoc(p, bv, 2),
+                                        trans(cong_fn<Nat, Nat>(λ y => p * y, Nat::mul_comm(bv, 2)),
+                                            sym(Nat::mul_assoc(p, 2, bv)))))))));
+            Exists(b, trans(cong_fn<Nat, Nat>(λ v => bit + v, htw),
+                sym(Nat::add_assoc(bit, lo.twice(), (p * 2) * bv))))
+        },
+    }
+}
+
+theorem bv_toNat_cons_sym(n: Nat, b: Bool, y: BitVec(n)):
+    y.cons_bit(b).toNat() = Nat::of_bit(b) + y.toNat().twice() {
+    refl
+}
+
+theorem bv64_shift_left_one_eq_ofNat(x: BitVec(64)):
+    x.shift_left_one() = BitVec::ofNat(2 * x.toNat(), n := 64) {
+    let lo = x.init().toNat();
+    have hlo_lt: lo < Nat::pow(2, 63) = BitVec::toNat_lt_pow(63, x.init());
+    have h2lo_lt: 2 * lo < Nat::pow(2, 64) = {
+        have h1: lo + lo < Nat::pow(2, 63) + Nat::pow(2, 63) =
+            Nat::le_trans((lo + lo) + 1, (lo + 1) + (lo + 1), Nat::pow(2, 63) + Nat::pow(2, 63),
+                j(sym(Nat::add_assoc(lo, lo, 1)), λ y _ => y <= (lo + 1) + (lo + 1),
+                    Nat::add_le_mono(lo, lo + 1, lo + 1, lo + 1, Nat::le_add_l(lo, 1), Nat::le_refl(lo + 1))),
+                Nat::add_le_mono(lo + 1, Nat::pow(2, 63), lo + 1, Nat::pow(2, 63), hlo_lt, hlo_lt));
+        j(sym(nat_two_mul(lo)), λ y _ => y < Nat::pow(2, 64),
+            j(sym(Nat::pow_two_succ_add(63)), λ p _ => lo + lo < p, h1))
+    };
+    have h_shl_nat: (x.shift_left_one().toNat() = 2 * lo) =
+        trans(bv_toNat_cons_sym(63, False, x.init()),
+            trans(Nat::add_left_zero(lo.twice()), trans(Nat::twice_add_self(lo), sym(nat_two_mul(lo)))));
+    have h_shl_bv: (x.shift_left_one() = BitVec::ofNat(2 * lo, n := 64)) =
+        BitVec::toNat_inj(64, trans(h_shl_nat, sym(bv64_toNat_ofNat(2 * lo, h2lo_lt))));
+    let ex = bv_toNat_init_msb(63, x);
+    have h_rhs: (BitVec::ofNat(2 * lo, n := 64) = BitVec::ofNat(2 * x.toNat(), n := 64)) =
+        match ex.witness as λ b => (x.toNat() = lo + Nat::pow(2, 63) * Nat::of_bit(b)) →
+            BitVec::ofNat(2 * lo, n := 64) = BitVec::ofNat(2 * x.toNat(), n := 64) {
+            False => λ htd => cong_fn<Nat, BitVec(64)>(λ y => BitVec::ofNat(2 * y, n := 64), sym(htd)),
+            True => λ htd => {
+                have htd1: (x.toNat() = lo + Nat::pow(2, 63)) =
+                    trans(htd, cong_fn<Nat, Nat>(λ y => lo + y, Nat::add_left_zero(Nat::pow(2, 63))));
+                have hp64: (2 * Nat::pow(2, 63) = Nat::pow(2, 64)) =
+                    trans(nat_two_mul(Nat::pow(2, 63)), sym(Nat::pow_two_succ_add(63)));
+                have h2x: (2 * x.toNat() = 2 * lo + Nat::pow(2, 64)) =
+                    trans(cong_fn<Nat, Nat>(λ y => 2 * y, htd1),
+                        trans(Nat::mul_add_distr(2, lo, Nat::pow(2, 63)),
+                            cong_fn<Nat, Nat>(λ y => 2 * lo + y, hp64)));
+                have hdrop: (BitVec::ofNat(2 * lo + Nat::pow(2, 64), n := 64) = BitVec::ofNat(2 * lo, n := 64)) =
+                    trans(sym(BitVec::ofNat_add(64, 2 * lo, Nat::pow(2, 64))),
+                        trans(cong_fn<BitVec(64), BitVec(64)>(λ v => BitVec::ofNat(2 * lo, n := 64).add(v), BitVec::ofNat_pow_two(64)),
+                            BitVec::ofNat_add(64, 2 * lo, 0)));
+                trans(sym(hdrop), cong_fn<Nat, BitVec(64)>(λ y => BitVec::ofNat(y, n := 64), sym(h2x)))
+            },
+        }(ex.proof);
+    trans(h_shl_bv, h_rhs)
+}
+
+theorem bv_is_zero_bor(n: Nat): (a, b: BitVec(n)) →
+    is_zero_bits(n, a.bor(b)) = True →
+    (is_zero_bits(n, a) = True) ∧ (is_zero_bits(n, b) = True) {
+    match n as λ k => (a, b: BitVec(k)) → is_zero_bits(k, a.bor(b)) = True →
+        (is_zero_bits(k, a) = True) ∧ (is_zero_bits(k, b) = True) {
+        Zero => λ _ _ _ => ⟨refl, refl⟩,
+        Succ(k) => λ a b h => {
+            have hh: (a.bor(b).head_bit() = a.head_bit() || b.head_bit()) = refl;
+            have ht: (a.bor(b).tail_bits() = a.tail_bits().bor(b.tail_bits())) = refl;
+            have h1: ((a.head_bit() || b.head_bit()).not() && is_zero_bits(k, a.tail_bits().bor(b.tail_bits())) = True) =
+                j(ht, λ v _ => (a.head_bit() || b.head_bit()).not() && is_zero_bits(k, v) = True,
+                    j(hh, λ bb _ => bb.not() && is_zero_bits(k, a.bor(b).tail_bits()) = True, h));
+            match a.head_bit() as λ ba => (a.head_bit() = ba) → ((ba || b.head_bit()).not() && is_zero_bits(k, a.tail_bits().bor(b.tail_bits())) = True) →
+                (ba.not() && is_zero_bits(k, a.tail_bits()) = True) ∧ (b.head_bit().not() && is_zero_bits(k, b.tail_bits()) = True) {
+                True => λ _ hbad => false_elim(j(hbad, λ c _ => match c as λ _ => Type { True => logic::False, False => 0 = 0 }, refl)),
+                False => λ _ h2 => match b.head_bit() as λ bb => (b.head_bit() = bb) → (bb.not() && is_zero_bits(k, a.tail_bits().bor(b.tail_bits())) = True) →
+                    (is_zero_bits(k, a.tail_bits()) = True) ∧ (bb.not() && is_zero_bits(k, b.tail_bits()) = True) {
+                    True => λ _ hbad => false_elim(j(hbad, λ c _ => match c as λ _ => Type { True => logic::False, False => 0 = 0 }, refl)),
+                    False => λ _ h3 => bv_is_zero_bor(k, a.tail_bits(), b.tail_bits(), h3),
+                }(refl, h2),
+            }(refl, h1)
+        },
+    }
+}
+
+theorem bv64_bor_eq_zero_l(a, b: BitVec(64), h: a.bor(b) = BitVec::ofNat(0, n := 64)):
+    a = BitVec::ofNat(0, n := 64) {
+    have h0: (is_zero_bits(64, a.bor(b)) = True) = j(sym(h), λ w _ => is_zero_bits(64, w) = True, refl);
+    zero_of_zero_bits(64, a, (bv_is_zero_bor(64, a, b, h0)).left)
+}
+
+theorem bv64_bor_eq_zero_r(a, b: BitVec(64), h: a.bor(b) = BitVec::ofNat(0, n := 64)):
+    b = BitVec::ofNat(0, n := 64) {
+    have h0: (is_zero_bits(64, a.bor(b)) = True) = j(sym(h), λ w _ => is_zero_bits(64, w) = True, refl);
+    zero_of_zero_bits(64, b, (bv_is_zero_bor(64, a, b, h0)).right)
+}
+
+theorem bv64_shift_left_eq_ofNat(k: Nat): (x: BitVec(64)) →
+    x.shift_left(k) = BitVec::ofNat(Nat::pow(2, k) * x.toNat(), n := 64) {
+    match k {
+        Zero => λ x => trans(sym(BitVec::ofNat_toNat(64, x)),
+            cong_fn<Nat, BitVec(64)>(λ y => BitVec::ofNat(y, n := 64), sym(Nat::mul_left_one(x.toNat())))),
+        Succ(k1) => λ x => {
+            have ih = bv64_shift_left_eq_ofNat(k1, x);
+            have step1: (x.shift_left(k1).shift_left_one() = BitVec::ofNat(2 * x.shift_left(k1).toNat(), n := 64)) =
+                bv64_shift_left_one_eq_ofNat(x.shift_left(k1));
+            have step2: (BitVec::ofNat(2 * x.shift_left(k1).toNat(), n := 64) =
+                         BitVec::ofNat(2 * (Nat::pow(2, k1) * x.toNat()), n := 64)) =
+                trans(cong_fn<Nat, BitVec(64)>(λ y => BitVec::ofNat(2 * y, n := 64),
+                        trans(cong_fn<BitVec(64), Nat>(λ v => v.toNat(), ih),
+                            BitVec::toNat_ofNat_mod(64, Nat::pow(2, k1) * x.toNat()))),
+                    trans(sym(BitVec::ofNat_mul(64, 2, (Nat::pow(2, k1) * x.toNat()).mod(Nat::pow(2, 64)))),
+                        trans(cong_fn<BitVec(64), BitVec(64)>(λ v => BitVec::ofNat(2, n := 64).mul(v),
+                                BitVec::ofNat_mod(64, Nat::pow(2, k1) * x.toNat())),
+                            BitVec::ofNat_mul(64, 2, Nat::pow(2, k1) * x.toNat()))));
+            have hp: (2 * (Nat::pow(2, k1) * x.toNat()) = Nat::pow(2, Succ(k1)) * x.toNat()) =
+                trans(sym(Nat::mul_assoc(2, Nat::pow(2, k1), x.toNat())),
+                    cong_fn<Nat, Nat>(λ y => y * x.toNat(),
+                        trans(Nat::mul_comm(2, Nat::pow(2, k1)), refl)));
+            trans(step1, trans(step2, cong_fn<Nat, BitVec(64)>(λ y => BitVec::ofNat(y, n := 64), hp)))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Complete `HExprEval` Constructors (O(1) in K0)
+
+theorem hexpr_eval_shift<M>(data: ByteReadAccess<M>, locals: Nat, henv: HEnv(), m: M,
+    op: ShiftOp, a: HExpr, amt: BitVec(8), dst: Nat, dst_b: dst < 8, va: BitVec(64),
+    ha: HExprEval(data, locals, henv, m, a, dst, va)):
+    HExprEval(data, locals, henv, m, HShiftImm(op, a, amt), dst, op.by(va, shift_count(amt))) {
+    ⟨dst_b, Exists(va, ⟨ha, refl⟩)⟩
+}
+
+theorem hexpr_eval_select_eq<M>(data: ByteReadAccess<M>, locals: Nat, henv: HEnv(), m: M,
+    a, b, t, f: HExpr, dst: Nat, dst_b: dst + 3 < 8, va, vb, vt, vf: BitVec(64),
+    ha: HExprEval(data, locals, henv, m, a, dst, va),
+    hb: HExprEval(data, locals, henv, m, b, dst + 1, vb),
+    ht: HExprEval(data, locals, henv, m, t, dst + 2, vt),
+    hf: HExprEval(data, locals, henv, m, f, dst + 3, vf)):
+    HExprEval(data, locals, henv, m, HSelectEq(a, b, t, f), dst,
+        match va.eq_bit(vb) { True => vt, False => vf }) {
+    ⟨dst_b, Exists(va, Exists(vb, Exists(vt, Exists(vf, ⟨ha, ⟨hb, ⟨ht, ⟨hf, refl⟩⟩⟩⟩))))⟩
+}
+
+theorem hexpr_eval_select_lt<M>(data: ByteReadAccess<M>, locals: Nat, henv: HEnv(), m: M,
+    a, b, t, f: HExpr, dst: Nat, dst_b: dst + 3 < 8, va, vb, vt, vf: BitVec(64),
+    ha: HExprEval(data, locals, henv, m, a, dst, va),
+    hb: HExprEval(data, locals, henv, m, b, dst + 1, vb),
+    ht: HExprEval(data, locals, henv, m, t, dst + 2, vt),
+    hf: HExprEval(data, locals, henv, m, f, dst + 3, vf)):
+    HExprEval(data, locals, henv, m, HSelectLt(a, b, t, f), dst,
+        match va.borrow_sub_bit(vb) { True => vt, False => vf }) {
+    ⟨dst_b, Exists(va, Exists(vb, Exists(vt, Exists(vf, ⟨ha, ⟨hb, ⟨ht, ⟨hf, refl⟩⟩⟩⟩))))⟩
+}
+
+theorem hexpr_eval_load<M>(data: ByteReadAccess<M>, locals: Nat, henv: HEnv(), m: M,
+    a: HExpr, dst: Nat, dst_b: dst < 8, addr, val: BitVec(64),
+    ha: HExprEval(data, locals, henv, m, a, dst, addr),
+    in_b: addr.toNat() + 8 <= Nat::pow(2, 47),
+    rd: read_word(data, m, addr) = Some(val)):
+    HExprEval(data, locals, henv, m, HLoad(a), dst, val) {
+    ⟨dst_b, Exists(addr, ⟨ha, ⟨in_b, rd⟩⟩)⟩
+}
+
+theorem hexpr_eval_index_load<M>(data: ByteReadAccess<M>, locals: Nat, henv: HEnv(), m: M,
+    b, i: HExpr, dst: Nat, dst_b: dst < 5, vb, vi, val: BitVec(64),
+    hb: HExprEval(data, locals, henv, m, b, dst, vb),
+    hi: HExprEval(data, locals, henv, m, i, dst + 1, vi),
+    in_b: vb.add(vi.shift_left(3)).toNat() + 8 <= Nat::pow(2, 47),
+    rd: read_word(data, m, vb.add(vi.shift_left(3))) = Some(val)):
+    HExprEval(data, locals, henv, m, HIndexLoad(b, i), dst, val) {
+    ⟨dst_b, Exists(vb, Exists(vi, ⟨hb, ⟨hi, ⟨in_b, rd⟩⟩⟩))⟩
+}
+
+// ---------------------------------------------------------------------------
+// 4. Compositional `HStep` Hoare Logic Rules
+
+theorem hstep_weaken_store<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat, b, v: HExpr, henv: HEnv(), m: M, p1, p2: HEnv() → M → Type,
+    imp: (h: HEnv()) → (mm: M) → p1(h, mm) → p2(h, mm),
+    addr, val: BitVec(64),
+    hb: HExprEval(site.data, locals, henv, m, b, 0, addr),
+    hv: HExprEval(site.data, locals, henv, m, v, 1, val),
+    hw: stack.writes.writable(m, addr, 8),
+    hres: site.Resident(m) → site.Resident(stack.writes.store(m, addr, word_bytes(val))),
+    hab: StackAboveEq(stack, d, m, stack.writes.store(m, addr, word_bytes(val))),
+    hp: p1(henv, stack.writes.store(m, addr, word_bytes(val)))):
+    Exists<BitVec(64)>(λ a => Exists<BitVec(64)>(λ w =>
+        HExprEval(site.data, locals, henv, m, b, 0, a) ∧
+        (HExprEval(site.data, locals, henv, m, v, 1, w) ∧
+         (stack.writes.writable(m, a, 8) ∧
+          ((site.Resident(m) → site.Resident(stack.writes.store(m, a, word_bytes(w)))) ∧
+           (StackAboveEq(stack, d, m, stack.writes.store(m, a, word_bytes(w))) ∧
+            p2(henv, stack.writes.store(m, a, word_bytes(w))))))))) {
+    Exists(addr, Exists(val, ⟨hb, ⟨hv, ⟨hw, ⟨hres, ⟨hab, imp(henv, stack.writes.store(m, addr, word_bytes(val)), hp)⟩⟩⟩⟩⟩))
+}
+
+theorem hstep_weaken_store8<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat, b, v: HExpr, henv: HEnv(), m: M, p1, p2: HEnv() → M → Type,
+    imp: (h: HEnv()) → (mm: M) → p1(h, mm) → p2(h, mm),
+    addr, val: BitVec(64),
+    hb: HExprEval(site.data, locals, henv, m, b, 0, addr),
+    hv: HExprEval(site.data, locals, henv, m, v, 1, val),
+    hw: stack.writes.writable(m, addr, 1),
+    hres: site.Resident(m) → site.Resident(stack.writes.store(m, addr, [imm_byte0(val)])),
+    hab: StackAboveEq(stack, d, m, stack.writes.store(m, addr, [imm_byte0(val)])),
+    hp: p1(henv, stack.writes.store(m, addr, [imm_byte0(val)]))):
+    Exists<BitVec(64)>(λ a => Exists<BitVec(64)>(λ w =>
+        HExprEval(site.data, locals, henv, m, b, 0, a) ∧
+        (HExprEval(site.data, locals, henv, m, v, 1, w) ∧
+         (stack.writes.writable(m, a, 1) ∧
+          ((site.Resident(m) → site.Resident(stack.writes.store(m, a, [imm_byte0(w)]))) ∧
+           (StackAboveEq(stack, d, m, stack.writes.store(m, a, [imm_byte0(w)])) ∧
+            p2(henv, stack.writes.store(m, a, [imm_byte0(w)])))))))) {
+    Exists(addr, Exists(val, ⟨hb, ⟨hv, ⟨hw, ⟨hres, ⟨hab, imp(henv, stack.writes.store(m, addr, [imm_byte0(val)]), hp)⟩⟩⟩⟩⟩))
+}
+
+theorem hstep_weaken_if<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals, f: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    cond: HExpr, t, e: HCmd, henv: HEnv(), m: M, p1, p2: HEnv() → M → Type,
+    vc: BitVec(64),
+    hc: HExprEval(site.data, locals, henv, m, cond, 0, vc),
+    hbr: match is_zero_bits(64, vc) {
+        False => HStep(site, stack, d, locals, callee_spec, f, t, henv, m, p1),
+        True => HStep(site, stack, d, locals, callee_spec, f, e, henv, m, p1),
+    },
+    wt: HStep(site, stack, d, locals, callee_spec, f, t, henv, m, p1) → HStep(site, stack, d, locals, callee_spec, f, t, henv, m, p2),
+    we: HStep(site, stack, d, locals, callee_spec, f, e, henv, m, p1) → HStep(site, stack, d, locals, callee_spec, f, e, henv, m, p2)):
+    Exists<BitVec(64)>(λ v =>
+        HExprEval(site.data, locals, henv, m, cond, 0, v) ∧
+        match is_zero_bits(64, v) {
+            False => HStep(site, stack, d, locals, callee_spec, f, t, henv, m, p2),
+            True => HStep(site, stack, d, locals, callee_spec, f, e, henv, m, p2),
+        }) {
+    Exists(vc, ⟨hc,
+        match is_zero_bits(64, vc) as λ b =>
+            (match b {
+                False => HStep(site, stack, d, locals, callee_spec, f, t, henv, m, p1),
+                True => HStep(site, stack, d, locals, callee_spec, f, e, henv, m, p1),
+            }) →
+            (match b {
+                False => HStep(site, stack, d, locals, callee_spec, f, t, henv, m, p2),
+                True => HStep(site, stack, d, locals, callee_spec, f, e, henv, m, p2),
+            }) {
+            False => wt,
+            True => we,
+        }(hbr)⟩)
+}
+
+theorem hstep_weaken_while<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals, f: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    cond: HExpr, body: HCmd, henv: HEnv(), m: M, p1, p2: HEnv() → M → Type,
+    imp: (h: HEnv()) → (mm: M) → p1(h, mm) → p2(h, mm),
+    vc: BitVec(64),
+    hc: HExprEval(site.data, locals, henv, m, cond, 0, vc),
+    hbr: match is_zero_bits(64, vc) {
+        True => p1(henv, m),
+        False => HStep(site, stack, d, locals, callee_spec, f, body, henv, m,
+            λ h1 m1 => HStep(site, stack, d, locals, callee_spec, f, HWhileNz(cond, body), h1, m1, p1)),
+    },
+    ih: (c: HCmd) → (h: HEnv()) → (mm: M) → (q1, q2: HEnv() → M → Type) →
+        ((h2: HEnv()) → (m2: M) → q1(h2, m2) → q2(h2, m2)) →
+        HStep(site, stack, d, locals, callee_spec, f, c, h, mm, q1) →
+        HStep(site, stack, d, locals, callee_spec, f, c, h, mm, q2)):
+    Exists<BitVec(64)>(λ v =>
+        HExprEval(site.data, locals, henv, m, cond, 0, v) ∧
+        match is_zero_bits(64, v) {
+            True => p2(henv, m),
+            False => HStep(site, stack, d, locals, callee_spec, f, body, henv, m,
+                λ h1 m1 => HStep(site, stack, d, locals, callee_spec, f, HWhileNz(cond, body), h1, m1, p2)),
+        }) {
+    Exists(vc, ⟨hc,
+        match is_zero_bits(64, vc) as λ b =>
+            (match b {
+                True => p1(henv, m),
+                False => HStep(site, stack, d, locals, callee_spec, f, body, henv, m,
+                    λ h1 m1 => HStep(site, stack, d, locals, callee_spec, f, HWhileNz(cond, body), h1, m1, p1)),
+            }) →
+            (match b {
+                True => p2(henv, m),
+                False => HStep(site, stack, d, locals, callee_spec, f, body, henv, m,
+                    λ h1 m1 => HStep(site, stack, d, locals, callee_spec, f, HWhileNz(cond, body), h1, m1, p2)),
+            }) {
+            True => λ hp => imp(henv, m, hp),
+            False => λ hb => ih(body, henv, m,
+                λ h1 m1 => HStep(site, stack, d, locals, callee_spec, f, HWhileNz(cond, body), h1, m1, p1),
+                λ h1 m1 => HStep(site, stack, d, locals, callee_spec, f, HWhileNz(cond, body), h1, m1, p2),
+                λ h1 m1 hw => ih(HWhileNz(cond, body), h1, m1, p1, p2, imp, hw), hb),
+        }(hbr)⟩)
+}
+
+theorem hstep_weaken_call0<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    dst, tgt: Nat, henv: HEnv(), m: M, p1, p2: HEnv() → M → Type,
+    imp: (h: HEnv()) → (mm: M) → p1(h, mm) → p2(h, mm),
+    hl: dst < locals, hd: 8 <= d,
+    hc: (env_c: Env()) → (ret_addr: BitVec(64)) →
+        callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ er mr => StackAboveEq(stack, d, m, mr) ∧ p1(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0)))))):
+    (dst < locals) ∧ ((8 <= d) ∧
+    ((env_c: Env()) → (ret_addr: BitVec(64)) →
+        callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ er mr => StackAboveEq(stack, d, m, mr) ∧ p2(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0))))))) {
+    ⟨hl, ⟨hd, λ env_c ret_addr =>
+        spec_weaken(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ er mr => StackAboveEq(stack, d, m, mr) ∧ p1(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0)))),
+            λ er mr => StackAboveEq(stack, d, m, mr) ∧ p2(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0)))),
+            λ er mr hr => ⟨hr.left, imp(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0))), hr.right)⟩,
+            hc(env_c, ret_addr))⟩⟩
+}
+
+theorem hstep_weaken_call1<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    dst, tgt: Nat, a0: HExpr, henv: HEnv(), m: M, p1, p2: HEnv() → M → Type,
+    imp: (h: HEnv()) → (mm: M) → p1(h, mm) → p2(h, mm),
+    hl: dst < locals, hd: 8 <= d, v0: BitVec(64),
+    h0: HExprEval(site.data, locals, henv, m, a0, 0, v0),
+    hc: (env_c: Env()) → (env_c(S0) = v0) → (ret_addr: BitVec(64)) →
+        callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ er mr => StackAboveEq(stack, d, m, mr) ∧ p1(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0)))))):
+    (dst < locals) ∧ ((8 <= d) ∧
+    Exists<BitVec(64)>(λ w0 => HExprEval(site.data, locals, henv, m, a0, 0, w0) ∧
+        ((env_c: Env()) → (env_c(S0) = w0) → (ret_addr: BitVec(64)) →
+            callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+                λ er mr => StackAboveEq(stack, d, m, mr) ∧ p2(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0)))))))) {
+    ⟨hl, ⟨hd, Exists(v0, ⟨h0, λ env_c e0 ret_addr =>
+        spec_weaken(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ er mr => StackAboveEq(stack, d, m, mr) ∧ p1(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0)))),
+            λ er mr => StackAboveEq(stack, d, m, mr) ∧ p2(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0)))),
+            λ er mr hr => ⟨hr.left, imp(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0))), hr.right)⟩,
+            hc(env_c, e0, ret_addr))⟩)⟩⟩
+}
+
+theorem hstep_weaken_call2<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    dst, tgt: Nat, a0, a1: HExpr, henv: HEnv(), m: M, p1, p2: HEnv() → M → Type,
+    imp: (h: HEnv()) → (mm: M) → p1(h, mm) → p2(h, mm),
+    hl: dst < locals, hd: 8 <= d, v0, v1: BitVec(64),
+    h0: HExprEval(site.data, locals, henv, m, a0, 0, v0),
+    h1: HExprEval(site.data, locals, henv, m, a1, 1, v1),
+    hc: (env_c: Env()) → (env_c(S0) = v0) → (env_c(S1) = v1) → (ret_addr: BitVec(64)) →
+        callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ er mr => StackAboveEq(stack, d, m, mr) ∧ p1(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0)))))):
+    (dst < locals) ∧ ((8 <= d) ∧
+    Exists<BitVec(64)>(λ w0 => Exists<BitVec(64)>(λ w1 =>
+        HExprEval(site.data, locals, henv, m, a0, 0, w0) ∧
+        (HExprEval(site.data, locals, henv, m, a1, 1, w1) ∧
+         ((env_c: Env()) → (env_c(S0) = w0) → (env_c(S1) = w1) → (ret_addr: BitVec(64)) →
+             callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+                 λ er mr => StackAboveEq(stack, d, m, mr) ∧ p2(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0)))))))))) {
+    ⟨hl, ⟨hd, Exists(v0, Exists(v1, ⟨h0, ⟨h1, λ env_c e0 e1 ret_addr =>
+        spec_weaken(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ er mr => StackAboveEq(stack, d, m, mr) ∧ p1(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0)))),
+            λ er mr => StackAboveEq(stack, d, m, mr) ∧ p2(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0)))),
+            λ er mr hr => ⟨hr.left, imp(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0))), hr.right)⟩,
+            hc(env_c, e0, e1, ret_addr))⟩⟩))⟩⟩
+}
+
+theorem hstep_weaken_call3<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    dst, tgt: Nat, a0, a1, a2: HExpr, henv: HEnv(), m: M, p1, p2: HEnv() → M → Type,
+    imp: (h: HEnv()) → (mm: M) → p1(h, mm) → p2(h, mm),
+    hl: dst < locals, hd: 8 <= d, v0, v1, v2: BitVec(64),
+    h0: HExprEval(site.data, locals, henv, m, a0, 0, v0),
+    h1: HExprEval(site.data, locals, henv, m, a1, 1, v1),
+    h2: HExprEval(site.data, locals, henv, m, a2, 2, v2),
+    hc: (env_c: Env()) → (env_c(S0) = v0) → (env_c(S1) = v1) → (env_c(S2) = v2) → (ret_addr: BitVec(64)) →
+        callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ er mr => StackAboveEq(stack, d, m, mr) ∧ p1(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0)))))):
+    (dst < locals) ∧ ((8 <= d) ∧
+    Exists<BitVec(64)>(λ w0 => Exists<BitVec(64)>(λ w1 => Exists<BitVec(64)>(λ w2 =>
+        HExprEval(site.data, locals, henv, m, a0, 0, w0) ∧
+        (HExprEval(site.data, locals, henv, m, a1, 1, w1) ∧
+         (HExprEval(site.data, locals, henv, m, a2, 2, w2) ∧
+          ((env_c: Env()) → (env_c(S0) = w0) → (env_c(S1) = w1) → (env_c(S2) = w2) → (ret_addr: BitVec(64)) →
+              callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+                  λ er mr => StackAboveEq(stack, d, m, mr) ∧ p2(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0)))))))))))) {
+    ⟨hl, ⟨hd, Exists(v0, Exists(v1, Exists(v2, ⟨h0, ⟨h1, ⟨h2, λ env_c e0 e1 e2 ret_addr =>
+        spec_weaken(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ er mr => StackAboveEq(stack, d, m, mr) ∧ p1(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0)))),
+            λ er mr => StackAboveEq(stack, d, m, mr) ∧ p2(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0)))),
+            λ er mr hr => ⟨hr.left, imp(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0))), hr.right)⟩,
+            hc(env_c, e0, e1, e2, ret_addr))⟩⟩⟩)))⟩⟩
+}
+
+theorem hstep_weaken_call4<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    dst, tgt: Nat, a0, a1, a2, a3: HExpr, henv: HEnv(), m: M, p1, p2: HEnv() → M → Type,
+    imp: (h: HEnv()) → (mm: M) → p1(h, mm) → p2(h, mm),
+    hl: dst < locals, hd: 8 <= d, v0, v1, v2, v3: BitVec(64),
+    h0: HExprEval(site.data, locals, henv, m, a0, 0, v0),
+    h1: HExprEval(site.data, locals, henv, m, a1, 1, v1),
+    h2: HExprEval(site.data, locals, henv, m, a2, 2, v2),
+    h3: HExprEval(site.data, locals, henv, m, a3, 3, v3),
+    hc: (env_c: Env()) → (env_c(S0) = v0) → (env_c(S1) = v1) → (env_c(S2) = v2) → (env_c(S3) = v3) → (ret_addr: BitVec(64)) →
+        callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ er mr => StackAboveEq(stack, d, m, mr) ∧ p1(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0)))))):
+    (dst < locals) ∧ ((8 <= d) ∧
+    Exists<BitVec(64)>(λ w0 => Exists<BitVec(64)>(λ w1 => Exists<BitVec(64)>(λ w2 => Exists<BitVec(64)>(λ w3 =>
+        HExprEval(site.data, locals, henv, m, a0, 0, w0) ∧
+        (HExprEval(site.data, locals, henv, m, a1, 1, w1) ∧
+         (HExprEval(site.data, locals, henv, m, a2, 2, w2) ∧
+          (HExprEval(site.data, locals, henv, m, a3, 3, w3) ∧
+           ((env_c: Env()) → (env_c(S0) = w0) → (env_c(S1) = w1) → (env_c(S2) = w2) → (env_c(S3) = w3) → (ret_addr: BitVec(64)) →
+               callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+                   λ er mr => StackAboveEq(stack, d, m, mr) ∧ p2(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0)))))))))))))) {
+    ⟨hl, ⟨hd, Exists(v0, Exists(v1, Exists(v2, Exists(v3, ⟨h0, ⟨h1, ⟨h2, ⟨h3, λ env_c e0 e1 e2 e3 ret_addr =>
+        spec_weaken(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ er mr => StackAboveEq(stack, d, m, mr) ∧ p1(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0)))),
+            λ er mr => StackAboveEq(stack, d, m, mr) ∧ p2(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0)))),
+            λ er mr hr => ⟨hr.left, imp(henv_set(henv, dst, er(S0)), stack.writes.store(mr, stack.at(d + 8 * dst), word_bytes(er(S0))), hr.right)⟩,
+            hc(env_c, e0, e1, e2, e3, ret_addr))⟩⟩⟩⟩))))⟩⟩
+}
+
+theorem hstep_weaken<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    fuel: Nat):
+    (cmd: HCmd) → (henv: HEnv()) → (m: M) → (p1, p2: HEnv() → M → Type) →
+    ((h: HEnv()) → (mm: M) → p1(h, mm) → p2(h, mm)) →
+    HStep(site, stack, d, locals, callee_spec, fuel, cmd, henv, m, p1) →
+    HStep(site, stack, d, locals, callee_spec, fuel, cmd, henv, m, p2) {
+    match fuel {
+        Zero => λ _ _ _ _ _ _ hf => false_elim(hf),
+        Succ(f) => λ cmd henv m p1 p2 imp h => match cmd {
+            HNop => imp(henv, m, h),
+            HSet(k, _) => {
+                let r = h.right; let p = r.proof;
+                ⟨h.left, Exists(r.witness,
+                    ⟨p.left, imp(henv_set(henv, k, r.witness),
+                        stack.writes.store(m, stack.at(d + 8 * k), word_bytes(r.witness)), p.right)⟩)⟩
+            },
+            HStore(b, v) => {
+                let p0 = h.proof; let q0 = p0.proof; let q1 = q0.right; let q2 = q1.right; let q3 = q2.right; let q4 = q3.right;
+                hstep_weaken_store(site, stack, d, locals, b, v, henv, m, p1, p2, imp,
+                    h.witness, p0.witness, q0.left, q1.left, q2.left, q3.left, q4.left, q4.right)
+            },
+            HStore8(b, v) => {
+                let p0 = h.proof; let q0 = p0.proof; let q1 = q0.right; let q2 = q1.right; let q3 = q2.right; let q4 = q3.right;
+                hstep_weaken_store8(site, stack, d, locals, b, v, henv, m, p1, p2, imp,
+                    h.witness, p0.witness, q0.left, q1.left, q2.left, q3.left, q4.left, q4.right)
+            },
+            HSeq(c1, c2) => hstep_weaken(site, stack, d, locals, callee_spec, spec_weaken, f, c1, henv, m,
+                λ h1 m1 => HStep(site, stack, d, locals, callee_spec, f, c2, h1, m1, p1),
+                λ h1 m1 => HStep(site, stack, d, locals, callee_spec, f, c2, h1, m1, p2),
+                λ h1 m1 h2 => hstep_weaken(site, stack, d, locals, callee_spec, spec_weaken, f, c2, h1, m1, p1, p2, imp, h2), h),
+            HIfNz(cond, t, e) => hstep_weaken_if(site, stack, d, locals, f, callee_spec, cond, t, e, henv, m, p1, p2,
+                h.witness, h.proof.left, h.proof.right,
+                λ ht => hstep_weaken(site, stack, d, locals, callee_spec, spec_weaken, f, t, henv, m, p1, p2, imp, ht),
+                λ he => hstep_weaken(site, stack, d, locals, callee_spec, spec_weaken, f, e, henv, m, p1, p2, imp, he)),
+            HWhileNz(cond, body) => hstep_weaken_while(site, stack, d, locals, f, callee_spec, cond, body, henv, m, p1, p2, imp,
+                h.witness, h.proof.left, h.proof.right,
+                λ c hh mm q1 q2 qi hst => hstep_weaken(site, stack, d, locals, callee_spec, spec_weaken, f, c, hh, mm, q1, q2, qi, hst)),
+            HCall0(dst, tgt) => hstep_weaken_call0(site, stack, d, locals, callee_spec, spec_weaken, dst, tgt, henv, m, p1, p2, imp,
+                h.left, h.right.left, h.right.right),
+            HCall1(dst, tgt, a0) => {
+                let r0 = h.right; let x0 = r0.right;
+                hstep_weaken_call1(site, stack, d, locals, callee_spec, spec_weaken, dst, tgt, a0, henv, m, p1, p2, imp,
+                    h.left, r0.left, x0.witness, x0.proof.left, x0.proof.right)
+            },
+            HCall2(dst, tgt, a0, a1) => {
+                let r0 = h.right; let x0 = r0.right; let x1 = x0.proof; let b0 = x1.proof;
+                hstep_weaken_call2(site, stack, d, locals, callee_spec, spec_weaken, dst, tgt, a0, a1, henv, m, p1, p2, imp,
+                    h.left, r0.left, x0.witness, x1.witness, b0.left, b0.right.left, b0.right.right)
+            },
+            HCall3(dst, tgt, a0, a1, a2) => {
+                let r0 = h.right; let x0 = r0.right; let x1 = x0.proof; let x2 = x1.proof; let b0 = x2.proof; let b1 = b0.right;
+                hstep_weaken_call3(site, stack, d, locals, callee_spec, spec_weaken, dst, tgt, a0, a1, a2, henv, m, p1, p2, imp,
+                    h.left, r0.left, x0.witness, x1.witness, x2.witness, b0.left, b1.left, b1.right.left, b1.right.right)
+            },
+            HCall4(dst, tgt, a0, a1, a2, a3) => {
+                let r0 = h.right; let x0 = r0.right; let x1 = x0.proof; let x2 = x1.proof; let x3 = x2.proof;
+                let b0 = x3.proof; let b1 = b0.right; let b2 = b1.right;
+                hstep_weaken_call4(site, stack, d, locals, callee_spec, spec_weaken, dst, tgt, a0, a1, a2, a3, henv, m, p1, p2, imp,
+                    h.left, r0.left, x0.witness, x1.witness, x2.witness, x3.witness, b0.left, b1.left, b2.left, b2.right.left, b2.right.right)
+            },
+        },
+    }
+}
+
+theorem hstep_mono_if<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals, k1, k2: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    cond: HExpr, t, e: HCmd, henv: HEnv(), m: M, post: HEnv() → M → Type,
+    vc: BitVec(64),
+    hc: HExprEval(site.data, locals, henv, m, cond, 0, vc),
+    hbr: match is_zero_bits(64, vc) {
+        False => HStep(site, stack, d, locals, callee_spec, k1, t, henv, m, post),
+        True => HStep(site, stack, d, locals, callee_spec, k1, e, henv, m, post),
+    },
+    mt: HStep(site, stack, d, locals, callee_spec, k1, t, henv, m, post) → HStep(site, stack, d, locals, callee_spec, k2, t, henv, m, post),
+    me: HStep(site, stack, d, locals, callee_spec, k1, e, henv, m, post) → HStep(site, stack, d, locals, callee_spec, k2, e, henv, m, post)):
+    Exists<BitVec(64)>(λ v =>
+        HExprEval(site.data, locals, henv, m, cond, 0, v) ∧
+        match is_zero_bits(64, v) {
+            False => HStep(site, stack, d, locals, callee_spec, k2, t, henv, m, post),
+            True => HStep(site, stack, d, locals, callee_spec, k2, e, henv, m, post),
+        }) {
+    Exists(vc, ⟨hc,
+        match is_zero_bits(64, vc) as λ b =>
+            (match b {
+                False => HStep(site, stack, d, locals, callee_spec, k1, t, henv, m, post),
+                True => HStep(site, stack, d, locals, callee_spec, k1, e, henv, m, post),
+            }) →
+            (match b {
+                False => HStep(site, stack, d, locals, callee_spec, k2, t, henv, m, post),
+                True => HStep(site, stack, d, locals, callee_spec, k2, e, henv, m, post),
+            }) {
+            False => mt,
+            True => me,
+        }(hbr)⟩)
+}
+
+theorem hstep_mono_while<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals, k1, k2: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    cond: HExpr, body: HCmd, henv: HEnv(), m: M, post: HEnv() → M → Type,
+    vc: BitVec(64),
+    hc: HExprEval(site.data, locals, henv, m, cond, 0, vc),
+    hbr: match is_zero_bits(64, vc) {
+        True => post(henv, m),
+        False => HStep(site, stack, d, locals, callee_spec, k1, body, henv, m,
+            λ h1 m1 => HStep(site, stack, d, locals, callee_spec, k1, HWhileNz(cond, body), h1, m1, post)),
+    },
+    ih: (c: HCmd) → (h: HEnv()) → (mm: M) → (p: HEnv() → M → Type) →
+        HStep(site, stack, d, locals, callee_spec, k1, c, h, mm, p) →
+        HStep(site, stack, d, locals, callee_spec, k2, c, h, mm, p)):
+    Exists<BitVec(64)>(λ v =>
+        HExprEval(site.data, locals, henv, m, cond, 0, v) ∧
+        match is_zero_bits(64, v) {
+            True => post(henv, m),
+            False => HStep(site, stack, d, locals, callee_spec, k2, body, henv, m,
+                λ h1 m1 => HStep(site, stack, d, locals, callee_spec, k2, HWhileNz(cond, body), h1, m1, post)),
+        }) {
+    Exists(vc, ⟨hc,
+        match is_zero_bits(64, vc) as λ b =>
+            (match b {
+                True => post(henv, m),
+                False => HStep(site, stack, d, locals, callee_spec, k1, body, henv, m,
+                    λ h1 m1 => HStep(site, stack, d, locals, callee_spec, k1, HWhileNz(cond, body), h1, m1, post)),
+            }) →
+            (match b {
+                True => post(henv, m),
+                False => HStep(site, stack, d, locals, callee_spec, k2, body, henv, m,
+                    λ h1 m1 => HStep(site, stack, d, locals, callee_spec, k2, HWhileNz(cond, body), h1, m1, post)),
+            }) {
+            True => λ hp => hp,
+            False => λ hb =>
+                ih(body, henv, m,
+                    λ h1 m1 => HStep(site, stack, d, locals, callee_spec, k2, HWhileNz(cond, body), h1, m1, post),
+                    hstep_weaken(site, stack, d, locals, callee_spec, spec_weaken, k1, body, henv, m,
+                        λ h1 m1 => HStep(site, stack, d, locals, callee_spec, k1, HWhileNz(cond, body), h1, m1, post),
+                        λ h1 m1 => HStep(site, stack, d, locals, callee_spec, k2, HWhileNz(cond, body), h1, m1, post),
+                        λ h1 m1 hw => ih(HWhileNz(cond, body), h1, m1, post, hw), hb)),
+        }(hbr)⟩)
+}
+
+theorem hstep_mono<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    f1: Nat):
+    (f2: Nat) → f1 <= f2 → (cmd: HCmd) → (henv: HEnv()) → (m: M) → (post: HEnv() → M → Type) →
+    HStep(site, stack, d, locals, callee_spec, f1, cmd, henv, m, post) →
+    HStep(site, stack, d, locals, callee_spec, f2, cmd, henv, m, post) {
+    match f1 {
+        Zero => λ _ _ _ _ _ _ hf => false_elim(hf),
+        Succ(k1) => λ f2 le => match f2 as λ x => Succ(k1) <= x → (cmd: HCmd) → (henv: HEnv()) → (m: M) → (post: HEnv() → M → Type) →
+            HStep(site, stack, d, locals, callee_spec, Succ(k1), cmd, henv, m, post) →
+            HStep(site, stack, d, locals, callee_spec, x, cmd, henv, m, post) {
+            Zero => λ h0 _ _ _ _ _ => false_elim(h0),
+            Succ(k2) => λ le1 cmd henv m post h => match cmd {
+                HNop => h,
+                HSet(_, _) => h,
+                HStore(_, _) => h,
+                HStore8(_, _) => h,
+                HSeq(c1, c2) =>
+                    hstep_mono(site, stack, d, locals, callee_spec, spec_weaken, k1, k2, le1, c1, henv, m,
+                        λ h1 m1 => HStep(site, stack, d, locals, callee_spec, k2, c2, h1, m1, post),
+                        hstep_weaken(site, stack, d, locals, callee_spec, spec_weaken, k1, c1, henv, m,
+                            λ h1 m1 => HStep(site, stack, d, locals, callee_spec, k1, c2, h1, m1, post),
+                            λ h1 m1 => HStep(site, stack, d, locals, callee_spec, k2, c2, h1, m1, post),
+                            λ h1 m1 h2 => hstep_mono(site, stack, d, locals, callee_spec, spec_weaken, k1, k2, le1, c2, h1, m1, post, h2), h)),
+                HIfNz(cond, t, e) => hstep_mono_if(site, stack, d, locals, k1, k2, callee_spec, cond, t, e, henv, m, post,
+                    h.witness, h.proof.left, h.proof.right,
+                    λ ht => hstep_mono(site, stack, d, locals, callee_spec, spec_weaken, k1, k2, le1, t, henv, m, post, ht),
+                    λ he => hstep_mono(site, stack, d, locals, callee_spec, spec_weaken, k1, k2, le1, e, henv, m, post, he)),
+                HWhileNz(cond, body) => hstep_mono_while(site, stack, d, locals, k1, k2, callee_spec, spec_weaken, cond, body, henv, m, post,
+                    h.witness, h.proof.left, h.proof.right,
+                    λ c hh mm pp hst => hstep_mono(site, stack, d, locals, callee_spec, spec_weaken, k1, k2, le1, c, hh, mm, pp, hst)),
+                HCall0(_, _) => h,
+                HCall1(_, _, _) => h,
+                HCall2(_, _, _, _) => h,
+                HCall3(_, _, _, _, _) => h,
+                HCall4(_, _, _, _, _, _) => h,
+            },
+        }(le),
+    }
+}
+
+theorem hstep_nop<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    henv: HEnv(), m: M, post: HEnv() → M → Type, hp: post(henv, m)):
+    HStep(site, stack, d, locals, callee_spec, 1, HNop, henv, m, post) {
+    hp
+}
+
+theorem hstep_set<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    k: Nat, e: HExpr, henv: HEnv(), m: M, v: BitVec(64), post: HEnv() → M → Type,
+    k_lt: k < locals,
+    heval: HExprEval(site.data, locals, henv, m, e, 0, v),
+    hp: post(henv_set(henv, k, v), stack.writes.store(m, stack.at(d + 8 * k), word_bytes(v)))):
+    HStep(site, stack, d, locals, callee_spec, 1, HSet(k, e), henv, m, post) {
+    ⟨k_lt, Exists(v, ⟨heval, hp⟩)⟩
+}
+
+theorem hstep_store<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    b, v: HExpr, henv: HEnv(), m: M, addr, val: BitVec(64), post: HEnv() → M → Type,
+    hb: HExprEval(site.data, locals, henv, m, b, 0, addr),
+    hv: HExprEval(site.data, locals, henv, m, v, 1, val),
+    hw: stack.writes.writable(m, addr, 8),
+    hres: site.Resident(m) → site.Resident(stack.writes.store(m, addr, word_bytes(val))),
+    hstk: StackAboveEq(stack, d, m, stack.writes.store(m, addr, word_bytes(val))),
+    hp: post(henv, stack.writes.store(m, addr, word_bytes(val)))):
+    HStep(site, stack, d, locals, callee_spec, 1, HStore(b, v), henv, m, post) {
+    Exists(addr, Exists(val, ⟨hb, ⟨hv, ⟨hw, ⟨hres, ⟨hstk, hp⟩⟩⟩⟩⟩))
+}
+
+theorem hstep_call3<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    dst, tgt: Nat, a0, a1, a2: HExpr, henv: HEnv(), m: M, v0, v1, v2: BitVec(64),
+    post: HEnv() → M → Type,
+    dst_lt: dst < locals, d_ge8: 8 <= d,
+    h0: HExprEval(site.data, locals, henv, m, a0, 0, v0),
+    h1: HExprEval(site.data, locals, henv, m, a1, 1, v1),
+    h2: HExprEval(site.data, locals, henv, m, a2, 2, v2),
+    hcall: (env_c: Env()) → (env_c(S0) = v0) → (env_c(S1) = v1) → (env_c(S2) = v2) → (ret_addr: BitVec(64)) →
+        callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ env_r m_r => StackAboveEq(stack, d, m, m_r) ∧
+                post(henv_set(henv, dst, env_r(S0)), stack.writes.store(m_r, stack.at(d + 8 * dst), word_bytes(env_r(S0)))))):
+    HStep(site, stack, d, locals, callee_spec, 1, HCall3(dst, tgt, a0, a1, a2), henv, m, post) {
+    ⟨dst_lt, ⟨d_ge8, Exists(v0, Exists(v1, Exists(v2, ⟨h0, ⟨h1, ⟨h2, hcall⟩⟩⟩)))⟩⟩
+}
+
+theorem hstep_call4<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    dst, tgt: Nat, a0, a1, a2, a3: HExpr, henv: HEnv(), m: M, v0, v1, v2, v3: BitVec(64),
+    post: HEnv() → M → Type,
+    dst_lt: dst < locals, d_ge8: 8 <= d,
+    h0: HExprEval(site.data, locals, henv, m, a0, 0, v0),
+    h1: HExprEval(site.data, locals, henv, m, a1, 1, v1),
+    h2: HExprEval(site.data, locals, henv, m, a2, 2, v2),
+    h3: HExprEval(site.data, locals, henv, m, a3, 3, v3),
+    hcall: (env_c: Env()) → (env_c(S0) = v0) → (env_c(S1) = v1) → (env_c(S2) = v2) → (env_c(S3) = v3) → (ret_addr: BitVec(64)) →
+        callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ env_r m_r => StackAboveEq(stack, d, m, m_r) ∧
+                post(henv_set(henv, dst, env_r(S0)), stack.writes.store(m_r, stack.at(d + 8 * dst), word_bytes(env_r(S0)))))):
+    HStep(site, stack, d, locals, callee_spec, 1, HCall4(dst, tgt, a0, a1, a2, a3), henv, m, post) {
+    ⟨dst_lt, ⟨d_ge8, Exists(v0, Exists(v1, Exists(v2, Exists(v3, ⟨h0, ⟨h1, ⟨h2, ⟨h3, hcall⟩⟩⟩⟩))))⟩⟩
+}
+
+theorem hstep_set_seq<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    k: Nat, e: HExpr, {c2: HCmd}, f2: Nat, henv: HEnv(), m: M, v: BitVec(64), post: HEnv() → M → Type,
+    k_lt: k < locals,
+    heval: HExprEval(site.data, locals, henv, m, e, 0, v),
+    hrest: HStep(site, stack, d, locals, callee_spec, Succ(f2), c2,
+        henv_set(henv, k, v), stack.writes.store(m, stack.at(d + 8 * k), word_bytes(v)), post)):
+    HStep(site, stack, d, locals, callee_spec, Succ(Succ(f2)), HSeq(HSet(k, e), c2), henv, m, post) {
+    ⟨k_lt, Exists(v, ⟨heval, hrest⟩)⟩
+}
+
+theorem hstep_store_seq<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    b, v: HExpr, {c2: HCmd}, f2: Nat, henv: HEnv(), m: M, addr, val: BitVec(64), post: HEnv() → M → Type,
+    hb: HExprEval(site.data, locals, henv, m, b, 0, addr),
+    hv: HExprEval(site.data, locals, henv, m, v, 1, val),
+    hw: stack.writes.writable(m, addr, 8),
+    hres: site.Resident(m) → site.Resident(stack.writes.store(m, addr, word_bytes(val))),
+    hstk: StackAboveEq(stack, d, m, stack.writes.store(m, addr, word_bytes(val))),
+    hrest: HStep(site, stack, d, locals, callee_spec, Succ(f2), c2, henv, stack.writes.store(m, addr, word_bytes(val)), post)):
+    HStep(site, stack, d, locals, callee_spec, Succ(Succ(f2)), HSeq(HStore(b, v), c2), henv, m, post) {
+    Exists(addr, Exists(val, ⟨hb, ⟨hv, ⟨hw, ⟨hres, ⟨hstk, hrest⟩⟩⟩⟩⟩))
+}
+
+theorem hstep_call3_seq<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    dst, tgt: Nat, a0, a1, a2: HExpr, {c2: HCmd}, f2: Nat, henv: HEnv(), m: M, v0, v1, v2: BitVec(64),
+    post: HEnv() → M → Type,
+    dst_lt: dst < locals, d_ge8: 8 <= d,
+    h0: HExprEval(site.data, locals, henv, m, a0, 0, v0),
+    h1: HExprEval(site.data, locals, henv, m, a1, 1, v1),
+    h2: HExprEval(site.data, locals, henv, m, a2, 2, v2),
+    hcall: (env_c: Env()) → (env_c(S0) = v0) → (env_c(S1) = v1) → (env_c(S2) = v2) → (ret_addr: BitVec(64)) →
+        callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ env_r m_r => StackAboveEq(stack, d, m, m_r) ∧
+                HStep(site, stack, d, locals, callee_spec, Succ(f2), c2,
+                    henv_set(henv, dst, env_r(S0)), stack.writes.store(m_r, stack.at(d + 8 * dst), word_bytes(env_r(S0))), post))):
+    HStep(site, stack, d, locals, callee_spec, Succ(Succ(f2)), HSeq(HCall3(dst, tgt, a0, a1, a2), c2), henv, m, post) {
+    ⟨dst_lt, ⟨d_ge8, Exists(v0, Exists(v1, Exists(v2, ⟨h0, ⟨h1, ⟨h2, hcall⟩⟩⟩)))⟩⟩
+}
+
+theorem hstep_call4_seq<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    dst, tgt: Nat, a0, a1, a2, a3: HExpr, {c2: HCmd}, f2: Nat, henv: HEnv(), m: M, v0, v1, v2, v3: BitVec(64),
+    post: HEnv() → M → Type,
+    dst_lt: dst < locals, d_ge8: 8 <= d,
+    h0: HExprEval(site.data, locals, henv, m, a0, 0, v0),
+    h1: HExprEval(site.data, locals, henv, m, a1, 1, v1),
+    h2: HExprEval(site.data, locals, henv, m, a2, 2, v2),
+    h3: HExprEval(site.data, locals, henv, m, a3, 3, v3),
+    hcall: (env_c: Env()) → (env_c(S0) = v0) → (env_c(S1) = v1) → (env_c(S2) = v2) → (env_c(S3) = v3) → (ret_addr: BitVec(64)) →
+        callee_spec(tgt, d, env_c, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ env_r m_r => StackAboveEq(stack, d, m, m_r) ∧
+                HStep(site, stack, d, locals, callee_spec, Succ(f2), c2,
+                    henv_set(henv, dst, env_r(S0)), stack.writes.store(m_r, stack.at(d + 8 * dst), word_bytes(env_r(S0))), post))):
+    HStep(site, stack, d, locals, callee_spec, Succ(Succ(f2)), HSeq(HCall4(dst, tgt, a0, a1, a2, a3), c2), henv, m, post) {
+    ⟨dst_lt, ⟨d_ge8, Exists(v0, Exists(v1, Exists(v2, Exists(v3, ⟨h0, ⟨h1, ⟨h2, ⟨h3, hcall⟩⟩⟩⟩))))⟩⟩
+}
+
+theorem hstep_seq<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    f1, f2: Nat, c1, c2: HCmd, henv: HEnv(), m: M, mid, post: HEnv() → M → Type,
+    h1: HStep(site, stack, d, locals, callee_spec, f1, c1, henv, m, mid),
+    h2: (h1_env: HEnv()) → (m1: M) → mid(h1_env, m1) → HStep(site, stack, d, locals, callee_spec, f2, c2, h1_env, m1, post)):
+    HStep(site, stack, d, locals, callee_spec, (f1 + f2) + 1, HSeq(c1, c2), henv, m, post) {
+    hstep_mono(site, stack, d, locals, callee_spec, spec_weaken, f1, f1 + f2, Nat::le_add_l(f1, f2), c1, henv, m,
+        λ h1_env m1 => HStep(site, stack, d, locals, callee_spec, f1 + f2, c2, h1_env, m1, post),
+        hstep_weaken(site, stack, d, locals, callee_spec, spec_weaken, f1, c1, henv, m, mid,
+            λ h1_env m1 => HStep(site, stack, d, locals, callee_spec, f1 + f2, c2, h1_env, m1, post),
+            λ h1_env m1 hm => hstep_mono(site, stack, d, locals, callee_spec, spec_weaken, f2, f1 + f2, le_add_r(f1, f2), c2, h1_env, m1, post, h2(h1_env, m1, hm)),
+            h1))
+}
+
+theorem hstep_if_nz<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    ft, fe: Nat, cond: HExpr, t, e: HCmd, henv: HEnv(), m: M, vc: BitVec(64), post: HEnv() → M → Type,
+    heval: HExprEval(site.data, locals, henv, m, cond, 0, vc),
+    ht: is_zero_bits(64, vc) = False → HStep(site, stack, d, locals, callee_spec, ft, t, henv, m, post),
+    he: is_zero_bits(64, vc) = True → HStep(site, stack, d, locals, callee_spec, fe, e, henv, m, post)):
+    HStep(site, stack, d, locals, callee_spec, (ft + fe) + 1, HIfNz(cond, t, e), henv, m, post) {
+    Exists(vc, ⟨heval,
+        match is_zero_bits(64, vc) as λ b => (is_zero_bits(64, vc) = b) →
+            match b {
+                False => HStep(site, stack, d, locals, callee_spec, ft + fe, t, henv, m, post),
+                True => HStep(site, stack, d, locals, callee_spec, ft + fe, e, henv, m, post),
+            } {
+            False => λ hf => hstep_mono(site, stack, d, locals, callee_spec, spec_weaken, ft, ft + fe, Nat::le_add_l(ft, fe), t, henv, m, post, ht(hf)),
+            True => λ htr => hstep_mono(site, stack, d, locals, callee_spec, spec_weaken, fe, ft + fe, le_add_r(ft, fe), e, henv, m, post, he(htr)),
+        }(refl)⟩)
+}
+
+// Explicit fuel schedule for measure-bounded `HWhileNz` (no multiplication needed in K0!).
+fn hwhile_fuel(fb, k: Nat) → Nat {
+    match k {
+        Zero => 1,
+        Succ(k1) => (fb + hwhile_fuel(fb, k1)) + 1,
+    }
+}
+
+theorem hwhile_fuel_mono(fb, k1: Nat): (k2: Nat) → k1 <= k2 → hwhile_fuel(fb, k1) <= hwhile_fuel(fb, k2) {
+    match k1 {
+        Zero => λ k2 _ => match k2 as λ kk => 1 <= hwhile_fuel(fb, kk) {
+            Zero => Nat::le_refl(1),
+            Succ(j) => le_add_r(fb + hwhile_fuel(fb, j), 1),
+        },
+        Succ(j1) => λ k2 hle => match k2 as λ kk => Succ(j1) <= kk → hwhile_fuel(fb, Succ(j1)) <= hwhile_fuel(fb, kk) {
+            Zero => λ h0 => false_elim(h0),
+            Succ(j2) => λ h12 =>
+                Nat::add_le_mono_r(1, fb + hwhile_fuel(fb, j1), fb + hwhile_fuel(fb, j2),
+                    Nat::add_le_mono_l(fb, hwhile_fuel(fb, j1), hwhile_fuel(fb, j2),
+                        hwhile_fuel_mono(fb, j1, j2, h12))),
+        }(hle),
+    }
+}
+
+theorem hstep_while_step<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals, f: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    cond: HExpr, body: HCmd, henv: HEnv(), m: M, vc: BitVec(64), post: HEnv() → M → Type,
+    heval: HExprEval(site.data, locals, henv, m, cond, 0, vc),
+    ht: is_zero_bits(64, vc) = True → post(henv, m),
+    hf: is_zero_bits(64, vc) = False →
+        HStep(site, stack, d, locals, callee_spec, f, body, henv, m,
+            λ h1 m1 => HStep(site, stack, d, locals, callee_spec, f, HWhileNz(cond, body), h1, m1, post))):
+    HStep(site, stack, d, locals, callee_spec, Succ(f), HWhileNz(cond, body), henv, m, post) {
+    Exists(vc, ⟨heval,
+        match is_zero_bits(64, vc) as λ b => (is_zero_bits(64, vc) = b) →
+            match b {
+                True => post(henv, m),
+                False => HStep(site, stack, d, locals, callee_spec, f, body, henv, m,
+                    λ h1 m1 => HStep(site, stack, d, locals, callee_spec, f, HWhileNz(cond, body), h1, m1, post)),
+            } {
+            True => ht,
+            False => hf,
+        }(refl)⟩)
+}
+
+// Generic strong-induction `HWhileNz` Hoare invariant rule!
+// `Inv(k, henv, m)` holds with strictly decreasing measure `k: Nat`, proved by
+// pure structural `ElimNat` on `bound >= k` (zero `IWf`!).
+theorem hstep_while_inv_le<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    fb: Nat, cond: HExpr, body: HCmd,
+    Inv: Nat → HEnv() → M → Type, post: HEnv() → M → Type,
+    h_cond: (k: Nat) → (h: HEnv()) → (mm: M) → Inv(k, h, mm) →
+        Exists<BitVec(64)>(λ vc =>
+            HExprEval(site.data, locals, h, mm, cond, 0, vc) ∧
+            ((is_zero_bits(64, vc) = True → post(h, mm)) ∧
+             (is_zero_bits(64, vc) = False →
+                 match k {
+                     Zero => logic::False,
+                     Succ(k1) => HStep(site, stack, d, locals, callee_spec, fb, body, h, mm,
+                         λ h1 m1 => Exists<Nat>(λ k_next => (k_next <= k1) ∧ Inv(k_next, h1, m1))),
+                 }))),
+    bound: Nat):
+    (k: Nat) → k <= bound → (henv: HEnv()) → (m: M) → Inv(k, henv, m) →
+    HStep(site, stack, d, locals, callee_spec, hwhile_fuel(fb, bound), HWhileNz(cond, body), henv, m, post) {
+    match bound as λ b => (k: Nat) → k <= b → (henv: HEnv()) → (m: M) → Inv(k, henv, m) →
+        HStep(site, stack, d, locals, callee_spec, hwhile_fuel(fb, b), HWhileNz(cond, body), henv, m, post) {
+        Zero => λ k hle henv m hinv => {
+            match k as λ kk => kk <= 0 → Inv(kk, henv, m) →
+                HStep(site, stack, d, locals, callee_spec, 1, HWhileNz(cond, body), henv, m, post) {
+                Zero => λ _ hi0 => {
+                    let ex = h_cond(0, henv, m, hi0);
+                    hstep_while_step(site, stack, d, locals, 0, callee_spec, cond, body, henv, m, ex.witness, post,
+                        ex.proof.left, ex.proof.right.left, λ hf => false_elim(ex.proof.right.right(hf)))
+                },
+                Succ(_) => λ hbad _ => false_elim(hbad),
+            }(hle, hinv)
+        },
+        Succ(b1) => λ k hle henv m hinv => {
+            let fb1 = hwhile_fuel(fb, b1);
+            match k as λ kk => kk <= Succ(b1) → Inv(kk, henv, m) →
+                HStep(site, stack, d, locals, callee_spec, (fb + fb1) + 1, HWhileNz(cond, body), henv, m, post) {
+                Zero => λ _ hi0 => {
+                    let ex = h_cond(0, henv, m, hi0);
+                    hstep_while_step(site, stack, d, locals, fb + fb1, callee_spec, cond, body, henv, m, ex.witness, post,
+                        ex.proof.left, ex.proof.right.left, λ hf => false_elim(ex.proof.right.right(hf)))
+                },
+                Succ(k1) => λ hle1 hi1 => {
+                    let ex = h_cond(Succ(k1), henv, m, hi1);
+                    hstep_while_step(site, stack, d, locals, fb + fb1, callee_spec, cond, body, henv, m, ex.witness, post,
+                        ex.proof.left, ex.proof.right.left,
+                        λ hf =>
+                            hstep_mono(site, stack, d, locals, callee_spec, spec_weaken, fb, fb + fb1, Nat::le_add_l(fb, fb1),
+                                body, henv, m,
+                                λ h1 m1 => HStep(site, stack, d, locals, callee_spec, fb + fb1, HWhileNz(cond, body), h1, m1, post),
+                                hstep_weaken(site, stack, d, locals, callee_spec, spec_weaken, fb, body, henv, m,
+                                    λ h1 m1 => Exists<Nat>(λ k_next => (k_next <= k1) ∧ Inv(k_next, h1, m1)),
+                                    λ h1 m1 => HStep(site, stack, d, locals, callee_spec, fb + fb1, HWhileNz(cond, body), h1, m1, post),
+                                    λ h1 m1 hex =>
+                                        hstep_mono(site, stack, d, locals, callee_spec, spec_weaken,
+                                            fb1, fb + fb1, le_add_r(fb, fb1),
+                                            HWhileNz(cond, body), h1, m1, post,
+                                            hstep_while_inv_le(site, stack, d, locals, callee_spec, spec_weaken,
+                                                fb, cond, body, Inv, post, h_cond, b1,
+                                                hex.witness, Nat::le_trans(hex.witness, k1, b1, hex.proof.left, hle1),
+                                                h1, m1, hex.proof.right)),
+                                    ex.proof.right.right(hf))))
+                },
+            }(hle, hinv)
+        },
+    }
+}
+
+theorem hstep_while_inv<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    fb: Nat, cond: HExpr, body: HCmd,
+    Inv: Nat → HEnv() → M → Type, post: HEnv() → M → Type,
+    h_cond: (k: Nat) → (h: HEnv()) → (mm: M) → Inv(k, h, mm) →
+        Exists<BitVec(64)>(λ vc =>
+            HExprEval(site.data, locals, h, mm, cond, 0, vc) ∧
+            ((is_zero_bits(64, vc) = True → post(h, mm)) ∧
+             (is_zero_bits(64, vc) = False →
+                 match k {
+                     Zero => logic::False,
+                     Succ(k1) => HStep(site, stack, d, locals, callee_spec, fb, body, h, mm,
+                         λ h1 m1 => Exists<Nat>(λ k_next => (k_next <= k1) ∧ Inv(k_next, h1, m1))),
+                 }))),
+    k: Nat, henv: HEnv(), m: M, hinv: Inv(k, henv, m)):
+    HStep(site, stack, d, locals, callee_spec, hwhile_fuel(fb, k), HWhileNz(cond, body), henv, m, post) {
+    hstep_while_inv_le(site, stack, d, locals, callee_spec, spec_weaken, fb, cond, body, Inv, post, h_cond,
+        k, k, Nat::le_refl(k), henv, m, hinv)
+}
+
+// Ergonomic implicit-AST wrappers (infer `cmd`, `p1`, `post` directly from goal & premise!).
+theorem hweak<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    {fuel: Nat}, {cmd: HCmd}, {henv: HEnv()}, {m: M}, {p1, p2: HEnv() → M → Type},
+    h: HStep(site, stack, d, locals, callee_spec, fuel, cmd, henv, m, p1),
+    imp: (h0: HEnv()) → (mm: M) → p1(h0, mm) → p2(h0, mm)):
+    HStep(site, stack, d, locals, callee_spec, fuel, cmd, henv, m, p2) {
+    hstep_weaken(site, stack, d, locals, callee_spec, spec_weaken, fuel, cmd, henv, m, p1, p2, imp, h)
+}
+
+theorem hmono<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    {f1, f2: Nat}, le: f1 <= f2, {cmd: HCmd}, {henv: HEnv()}, {m: M}, {post: HEnv() → M → Type},
+    h: HStep(site, stack, d, locals, callee_spec, f1, cmd, henv, m, post)):
+    HStep(site, stack, d, locals, callee_spec, f2, cmd, henv, m, post) {
+    hstep_mono(site, stack, d, locals, callee_spec, spec_weaken, f1, f2, le, cmd, henv, m, post, h)
+}
+
+theorem hseq_s<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    {f1, f2: Nat}, {c1, c2: HCmd}, {henv: HEnv()}, {m: M}, {mid, post: HEnv() → M → Type},
+    h1: HStep(site, stack, d, locals, callee_spec, f1, c1, henv, m, mid),
+    h2: (h1_env: HEnv()) → (m1: M) → mid(h1_env, m1) → HStep(site, stack, d, locals, callee_spec, f2, c2, h1_env, m1, post)):
+    HStep(site, stack, d, locals, callee_spec, (f1 + f2) + 1, HSeq(c1, c2), henv, m, post) {
+    hstep_seq(site, stack, d, locals, callee_spec, spec_weaken, f1, f2, c1, c2, henv, m, mid, post, h1, h2)
+}
+
+theorem hif_s<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    {ft, fe: Nat}, {cond: HExpr}, {t, e: HCmd}, {henv: HEnv()}, {m: M}, {vc: BitVec(64)}, {post: HEnv() → M → Type},
+    heval: HExprEval(site.data, locals, henv, m, cond, 0, vc),
+    ht: is_zero_bits(64, vc) = False → HStep(site, stack, d, locals, callee_spec, ft, t, henv, m, post),
+    he: is_zero_bits(64, vc) = True → HStep(site, stack, d, locals, callee_spec, fe, e, henv, m, post)):
+    HStep(site, stack, d, locals, callee_spec, (ft + fe) + 1, HIfNz(cond, t, e), henv, m, post) {
+    hstep_if_nz(site, stack, d, locals, callee_spec, spec_weaken, ft, fe, cond, t, e, henv, m, vc, post, heval, ht, he)
+}
+
+// Reversed-sum variants `(f2 + f1) + 1` / `(fe + ft) + 1`: put concrete fuel on the LEFT
+// so `Nat::add` stays stuck on the symbolic RHS instead of exposing a deep stack of `Succ`s!
+theorem hseq_r<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    {f1, f2: Nat}, {c1, c2: HCmd}, {henv: HEnv()}, {m: M}, {mid, post: HEnv() → M → Type},
+    h1: HStep(site, stack, d, locals, callee_spec, f1, c1, henv, m, mid),
+    h2: (h1_env: HEnv()) → (m1: M) → mid(h1_env, m1) → HStep(site, stack, d, locals, callee_spec, f2, c2, h1_env, m1, post)):
+    HStep(site, stack, d, locals, callee_spec, (f2 + f1) + 1, HSeq(c1, c2), henv, m, post) {
+    hstep_mono(site, stack, d, locals, callee_spec, spec_weaken, f1, f2 + f1, le_add_r(f2, f1), c1, henv, m,
+        λ h1_e m1 => HStep(site, stack, d, locals, callee_spec, f2 + f1, c2, h1_e, m1, post),
+        hstep_weaken(site, stack, d, locals, callee_spec, spec_weaken, f1, c1, henv, m, mid,
+            λ h1_e m1 => HStep(site, stack, d, locals, callee_spec, f2 + f1, c2, h1_e, m1, post),
+            λ h1_e m1 hm => hstep_mono(site, stack, d, locals, callee_spec, spec_weaken, f2, f2 + f1, Nat::le_add_l(f2, f1), c2, h1_e, m1, post, h2(h1_e, m1, hm)),
+            h1))
+}
+
+theorem hif_r<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    {ft, fe: Nat}, {cond: HExpr}, {t, e: HCmd}, {henv: HEnv()}, {m: M}, {vc: BitVec(64)}, {post: HEnv() → M → Type},
+    heval: HExprEval(site.data, locals, henv, m, cond, 0, vc),
+    ht: is_zero_bits(64, vc) = False → HStep(site, stack, d, locals, callee_spec, ft, t, henv, m, post),
+    he: is_zero_bits(64, vc) = True → HStep(site, stack, d, locals, callee_spec, fe, e, henv, m, post)):
+    HStep(site, stack, d, locals, callee_spec, (fe + ft) + 1, HIfNz(cond, t, e), henv, m, post) {
+    Exists(vc, ⟨heval,
+        match is_zero_bits(64, vc) as λ b => (is_zero_bits(64, vc) = b) →
+            match b {
+                True => HStep(site, stack, d, locals, callee_spec, fe + ft, e, henv, m, post),
+                False => HStep(site, stack, d, locals, callee_spec, fe + ft, t, henv, m, post),
+            } {
+            True => λ h_eq => hstep_mono(site, stack, d, locals, callee_spec, spec_weaken, fe, fe + ft, Nat::le_add_l(fe, ft), e, henv, m, post, he(h_eq)),
+            False => λ h_eq => hstep_mono(site, stack, d, locals, callee_spec, spec_weaken, ft, fe + ft, le_add_r(fe, ft), t, henv, m, post, ht(h_eq)),
+        }(refl)⟩)
+}
+
+theorem hnop_s<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    {henv: HEnv()}, {m: M}, {post: HEnv() → M → Type}, hp: post(henv, m)):
+    HStep(site, stack, d, locals, callee_spec, 1, HNop, henv, m, post) {
+    hp
+}
+
+theorem hset_seq_s<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    {k: Nat}, {e: HExpr}, {c2: HCmd}, {f2: Nat}, {henv: HEnv()}, {m: M}, {v: BitVec(64)}, {post: HEnv() → M → Type},
+    k_lt: k < locals,
+    heval: HExprEval(site.data, locals, henv, m, e, 0, v),
+    hrest: HStep(site, stack, d, locals, callee_spec, Succ(f2), c2,
+        henv_set(henv, k, v), stack.writes.store(m, stack.at(d + 8 * k), word_bytes(v)), post)):
+    HStep(site, stack, d, locals, callee_spec, Succ(Succ(f2)), HSeq(HSet(k, e), c2), henv, m, post) {
+    ⟨k_lt, Exists(v, ⟨heval, hrest⟩)⟩
+}
+
+// Left-padded `HSet` sequencing: fuel `(1 + f2) + 1` keeps `1 + f2` stuck on symbolic `f2`,
+// preventing `HStep` from unfolding multiple levels during conversion!
+theorem hset_seq_l<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    {k: Nat}, {e: HExpr}, {c2: HCmd}, {f2: Nat}, {henv: HEnv()}, {m: M}, {v: BitVec(64)}, {post: HEnv() → M → Type},
+    k_lt: k < locals,
+    heval: HExprEval(site.data, locals, henv, m, e, 0, v),
+    hrest: HStep(site, stack, d, locals, callee_spec, f2, c2,
+        henv_set(henv, k, v), stack.writes.store(m, stack.at(d + 8 * k), word_bytes(v)), post)):
+    HStep(site, stack, d, locals, callee_spec, (1 + f2) + 1, HSeq(HSet(k, e), c2), henv, m, post) {
+    hstep_mono(site, stack, d, locals, callee_spec, spec_weaken, 1, 1 + f2, Nat::le_add_l(1, f2), HSet(k, e), henv, m,
+        λ h1 m1 => HStep(site, stack, d, locals, callee_spec, 1 + f2, c2, h1, m1, post),
+        ⟨k_lt, Exists(v, ⟨heval,
+            hstep_mono(site, stack, d, locals, callee_spec, spec_weaken, f2, 1 + f2, le_add_r(1, f2), c2,
+                henv_set(henv, k, v), stack.writes.store(m, stack.at(d + 8 * k), word_bytes(v)), post, hrest)⟩)⟩)
+}
+
+theorem hstep_store_succ<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals, f2: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    {b, v: HExpr}, {henv: HEnv()}, {m: M}, {addr, val: BitVec(64)}, {post: HEnv() → M → Type},
+    hb: HExprEval(site.data, locals, henv, m, b, 0, addr),
+    hv: HExprEval(site.data, locals, henv, m, v, 1, val),
+    hw: stack.writes.writable(m, addr, 8),
+    hres: site.Resident(m) → site.Resident(stack.writes.store(m, addr, word_bytes(val))),
+    hstk: StackAboveEq(stack, d, m, stack.writes.store(m, addr, word_bytes(val))),
+    hp: post(henv, stack.writes.store(m, addr, word_bytes(val)))):
+    HStep(site, stack, d, locals, callee_spec, Succ(f2), HStore(b, v), henv, m, post) {
+    Exists(addr, Exists(val, ⟨hb, ⟨hv, ⟨hw, ⟨hres, ⟨hstk, hp⟩⟩⟩⟩⟩))
+}
+
+theorem hstore_seq_s<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    {b, v: HExpr}, {c2: HCmd}, {f2: Nat}, {henv: HEnv()}, {m: M}, {addr, val: BitVec(64)}, {post: HEnv() → M → Type},
+    hb: HExprEval(site.data, locals, henv, m, b, 0, addr),
+    hv: HExprEval(site.data, locals, henv, m, v, 1, val),
+    hw: stack.writes.writable(m, addr, 8),
+    hres: site.Resident(m) → site.Resident(stack.writes.store(m, addr, word_bytes(val))),
+    hstk: StackAboveEq(stack, d, m, stack.writes.store(m, addr, word_bytes(val))),
+    hrest: HStep(site, stack, d, locals, callee_spec, Succ(f2), c2, henv, stack.writes.store(m, addr, word_bytes(val)), post)):
+    HStep(site, stack, d, locals, callee_spec, Succ(Succ(f2)), HSeq(HStore(b, v), c2), henv, m, post) {
+    hstep_store_succ(hb, hv, hw, hres, hstk, hrest, f2 := f2,
+        post := λ h1 m1 => HStep(site, stack, d, locals, callee_spec, Succ(f2), c2, h1, m1, post))
+}
+
+// ---------------------------------------------------------------------------
+// 5. Parametric Flat-Heap Separation Model (`FlatHeap<M>`)
+//
+// Captures the standard disjoint-span read/write laws of flat x86-64 user
+// memory (`X86Memory` in `x86_64_byte_memory.hthr`), keeping all downstream
+// `K0.5` proofs 100% K0-strict (zero `omega`/`IWf` dependencies).
+
+fn SpanDisjoint(a, na, b, nb: Nat) → Type {
+    (a + na <= b) ∨ (b + nb <= a)
+}
+
+theorem span_disjoint_sym(a, na, b, nb: Nat, h: SpanDisjoint(a, na, b, nb)):
+    SpanDisjoint(b, nb, a, na) {
+    match h { Inl(p) => Inr(p), Inr(q) => Inl(q) }
+}
+
+theorem span_disjoint_sub_r(a, na, b, nb, c, nc: Nat,
+    h: SpanDisjoint(a, na, b, nb),
+    h_lo: b <= c, h_hi: c + nc <= b + nb):
+    SpanDisjoint(a, na, c, nc) {
+    match h {
+        Inl(p) => Inl(Nat::le_trans(a + na, b, c, p, h_lo)),
+        Inr(q) => Inr(Nat::le_trans(c + nc, b + nb, a, h_hi, q)),
+    }
+}
+
+theorem span_disjoint_sub_l(a, na, b, nb, c, nc: Nat,
+    h: SpanDisjoint(a, na, b, nb),
+    h_lo: a <= c, h_hi: c + nc <= a + na):
+    SpanDisjoint(c, nc, b, nb) {
+    span_disjoint_sym(b, nb, c, nc, span_disjoint_sub_r(b, nb, a, na, c, nc, span_disjoint_sym(a, na, b, nb, h), h_lo, h_hi))
+}
+
+record FlatHeap<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data)) {
+    // Stack occupies `[stack.low.toNat(), stack.low.toNat() + stack.size)` below `2^47`.
+    stack_in_user: stack.low.toNat() + stack.size <= Nat::pow(2, 47),
+    stack_at_nat: (off: Nat) → off <= stack.size → stack.at(off).toNat() = stack.low.toNat() + off,
+    // Disjoint 8-byte stores preserve byte reads, word reads, writability, and code residency.
+    read_byte_store_disjoint: (m: M) → (a, b: BitVec(64)) → (v: BitVec(64)) →
+        SpanDisjoint(a.toNat(), 8, b.toNat(), 1) →
+        site.data.read(stack.writes.store(m, a, word_bytes(v)), b) = site.data.read(m, b),
+    read_word_store_same: (m: M) → (a, v: BitVec(64)) →
+        stack.writes.writable(m, a, 8) → a.toNat() + 8 <= Nat::pow(2, 47) →
+        read_word(site.data, stack.writes.store(m, a, word_bytes(v)), a) = Some(v),
+    read_word_store_disjoint: (m: M) → (a, b, v: BitVec(64)) →
+        SpanDisjoint(a.toNat(), 8, b.toNat(), 8) →
+        read_word(site.data, stack.writes.store(m, a, word_bytes(v)), b) = read_word(site.data, m, b),
+    writable_store_pres: (m: M) → (a, b, v: BitVec(64)) → (k: Nat) →
+        stack.writes.writable(m, b, k) →
+        stack.writes.writable(stack.writes.store(m, a, word_bytes(v)), b, k),
+    // Any store inside a region disjoint from `[stack.low, stack.low + stack.size)` preserves `StackAboveEq`.
+    stack_above_of_disjoint: (m: M) → (d: Nat) → (a, v: BitVec(64)) →
+        SpanDisjoint(a.toNat(), 8, stack.low.toNat(), stack.size) →
+        StackAboveEq(stack, d, m, stack.writes.store(m, a, word_bytes(v))),
+    // Any store disjoint from `[site.origin, site.origin + prog_len(site.program))` preserves `site.Resident`.
+    resident_store_disjoint: (m: M) → (a, v: BitVec(64)) →
+        SpanDisjoint(a.toNat(), 8, site.origin.toNat(), prog_len(site.program)) →
+        site.Resident(m) → site.Resident(stack.writes.store(m, a, word_bytes(v))),
+}
+
+// Helper: a stack-frame slot write `stack.at(off)` (with `off + 8 <= stack.size`) is
+// disjoint from any span `[b, b + nb)` that is disjoint from the whole stack!
+theorem flat_stack_slot_disjoint<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fh: FlatHeap<M>(site, stack), off, b, nb: Nat,
+    h_room: off + 8 <= stack.size,
+    h_disj: SpanDisjoint(stack.low.toNat(), stack.size, b, nb)):
+    SpanDisjoint(stack.at(off).toNat(), 8, b, nb) {
+    have off_le: off <= stack.size = Nat::le_trans(off, off + 8, stack.size, Nat::le_add_l(off, 8), h_room);
+    have eq_at: (stack.at(off).toNat() = stack.low.toNat() + off) = fh.stack_at_nat(off, off_le);
+    have h_lo: stack.low.toNat() <= stack.at(off).toNat() =
+        j(sym(eq_at), λ x _ => stack.low.toNat() <= x, Nat::le_add_l(stack.low.toNat(), off));
+    have h_hi: stack.at(off).toNat() + 8 <= stack.low.toNat() + stack.size =
+        j(sym(eq_at), λ x _ => x + 8 <= stack.low.toNat() + stack.size,
+            j(sym(Nat::add_assoc(stack.low.toNat(), off, 8)), λ x _ => x <= stack.low.toNat() + stack.size,
+                Nat::add_le_mono_l(stack.low.toNat(), off + 8, stack.size, h_room)));
+    span_disjoint_sub_l(stack.low.toNat(), stack.size, b, nb, stack.at(off).toNat(), 8, h_disj, h_lo, h_hi)
+}
+
+// ---------------------------------------------------------------------------
+// 6. Parametric Frame-Preservation Algebra (`HeapPres`)
+//
+// `HeapPres(site, stack, disj_from, m0, m)` states that all byte/word reads satisfying
+// `disj_from(addr, width)` are unchanged from `m0` to `m`, AND all `writable` facts
+// in `m0` remain valid in `m`.
+
+fn HeapPres<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    disj_from: Nat → Nat → Type, m0, m: M) → Type {
+    ((b: BitVec(64)) → disj_from(b.toNat(), 1) → site.data.read(m, b) = site.data.read(m0, b)) ∧
+    (((b: BitVec(64)) → disj_from(b.toNat(), 8) → read_word(site.data, m, b) = read_word(site.data, m0, b)) ∧
+     (((b: BitVec(64)) → (k: Nat) → stack.writes.writable(m0, b, k) → stack.writes.writable(m, b, k)) ∧
+      (site.Resident(m0) → site.Resident(m))))
+}
+
+theorem heap_pres_refl<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    disj_from: Nat → Nat → Type, m: M):
+    HeapPres(site, stack, disj_from, m, m) {
+    ⟨λ _ _ => refl, ⟨λ _ _ => refl, ⟨λ _ _ hw => hw, λ hr => hr⟩⟩⟩
+}
+
+theorem heap_pres_trans<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    disj_from: Nat → Nat → Type, m0, m1, m2: M,
+    h01: HeapPres(site, stack, disj_from, m0, m1),
+    h12: HeapPres(site, stack, disj_from, m1, m2)):
+    HeapPres(site, stack, disj_from, m0, m2) {
+    ⟨λ b hd => trans(h12.left(b, hd), h01.left(b, hd)),
+     ⟨λ b hd => trans(h12.right.left(b, hd), h01.right.left(b, hd)),
+      ⟨λ b k hw => h12.right.right.left(b, k, h01.right.right.left(b, k, hw)),
+       λ hr => h12.right.right.right(h01.right.right.right(hr))⟩⟩⟩
+}
+
+theorem heap_pres_weaken<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d1, d2: Nat → Nat → Type, m0, m: M,
+    imp: (addr, w: Nat) → d2(addr, w) → d1(addr, w),
+    h: HeapPres(site, stack, d1, m0, m)):
+    HeapPres(site, stack, d2, m0, m) {
+    ⟨λ b hd => h.left(b, imp(b.toNat(), 1, hd)),
+     ⟨λ b hd => h.right.left(b, imp(b.toNat(), 8, hd)),
+      h.right.right⟩⟩
+}
+
+theorem heap_pres_store<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fh: FlatHeap<M>(site, stack), disj_from: Nat → Nat → Type,
+    m: M, a, v: BitVec(64),
+    ha_disj: (b, w: Nat) → disj_from(b, w) → SpanDisjoint(a.toNat(), 8, b, w),
+    ha_code: SpanDisjoint(a.toNat(), 8, site.origin.toNat(), prog_len(site.program))):
+    HeapPres(site, stack, disj_from, m, stack.writes.store(m, a, word_bytes(v))) {
+    ⟨λ b hd => fh.read_byte_store_disjoint(m, a, b, v, ha_disj(b.toNat(), 1, hd)),
+     ⟨λ b hd => fh.read_word_store_disjoint(m, a, b, v, ha_disj(b.toNat(), 8, hd)),
+      ⟨λ b k hw => fh.writable_store_pres(m, a, b, v, k, hw),
+       λ hr => fh.resident_store_disjoint(m, a, v, ha_code, hr)⟩⟩⟩
+}
+
+fn StackDisj<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
+    stack: Stack<M>(fetch, data), addr, w: Nat) → Type {
+    SpanDisjoint(stack.low.toNat(), stack.size, addr, w)
+}
+
+theorem heap_pres_stack_slot<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fh: FlatHeap<M>(site, stack), off: Nat, hroom: off + 8 <= stack.size, m: M, v: BitVec(64)):
+    HeapPres(site, stack, StackDisj(stack), m, stack.writes.store(m, stack.at(off), word_bytes(v))) {
+    ⟨λ b hd => fh.read_byte_store_disjoint(m, stack.at(off), b, v,
+        flat_stack_slot_disjoint(site, stack, fh, off, b.toNat(), 1, hroom, hd)),
+     ⟨λ b hd => fh.read_word_store_disjoint(m, stack.at(off), b, v,
+        flat_stack_slot_disjoint(site, stack, fh, off, b.toNat(), 8, hroom, hd)),
+      ⟨λ b k hw => fh.writable_store_pres(m, stack.at(off), b, v, k, hw),
+       λ hr => stack.keeps_code(m, off, hroom, v, assemble(no_fills(), site.program, site.last), next_rip(site.origin, 0), hr)⟩⟩⟩
+}
+
+theorem heap_pres_h_init_mem3<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fh: FlatHeap<M>(site, stack), d: Nat, hroom: d + 24 <= stack.size, env: Env(), m: M):
+    HeapPres(site, stack, StackDisj(stack), m, h_init_mem(stack, d, 3, env, m)) {
+    have r0: d + 8 <= stack.size = Nat::le_trans(d + 8, d + 24, stack.size, Nat::add_le_mono_l(d, 8, 24, trivial), hroom);
+    have r1: (d + 8) + 8 <= stack.size = Nat::le_trans((d + 8) + 8, d + 24, stack.size,
+        j(sym(Nat::add_assoc(d, 8, 8)), λ x _ => x <= d + 24, Nat::add_le_mono_l(d, 16, 24, trivial)), hroom);
+    have r2: (d + 16) + 8 <= stack.size = j(Nat::add_assoc(d, 16, 8), λ x _ => x <= stack.size, hroom);
+    let m1 = stack.writes.store(m, stack.at(d), word_bytes(env(S0)));
+    let m2 = stack.writes.store(m1, stack.at(d + 8), word_bytes(env(S1)));
+    let m3 = stack.writes.store(m2, stack.at(d + 16), word_bytes(env(S2)));
+    heap_pres_trans(site, stack, StackDisj(stack), m, m2, m3,
+        heap_pres_trans(site, stack, StackDisj(stack), m, m1, m2,
+            heap_pres_stack_slot(site, stack, fh, d, r0, m, env(S0)),
+            heap_pres_stack_slot(site, stack, fh, d + 8, r1, m1, env(S1))),
+        heap_pres_stack_slot(site, stack, fh, d + 16, r2, m2, env(S2)))
+}
+
+theorem heap_pres_h_init_mem4<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fh: FlatHeap<M>(site, stack), d: Nat, hroom: d + 32 <= stack.size, env: Env(), m: M):
+    HeapPres(site, stack, StackDisj(stack), m, h_init_mem(stack, d, 4, env, m)) {
+    have r24: d + 24 <= stack.size = Nat::le_trans(d + 24, d + 32, stack.size, Nat::add_le_mono_l(d, 24, 32, trivial), hroom);
+    have r3: (d + 24) + 8 <= stack.size = j(Nat::add_assoc(d, 24, 8), λ x _ => x <= stack.size, hroom);
+    let m3 = h_init_mem(stack, d, 3, env, m);
+    heap_pres_trans(site, stack, StackDisj(stack), m, m3, stack.writes.store(m3, stack.at(d + 24), word_bytes(env(S3))),
+        heap_pres_h_init_mem3(site, stack, fh, d, r24, env, m),
+        heap_pres_stack_slot(site, stack, fh, d + 24, r3, m3, env(S3)))
+}
+
+theorem heap_pres_sysv_spilled<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    fh: FlatHeap<M>(site, stack), d, locals: Nat, hroom: d + 8 * (locals + 4) <= stack.size,
+    g0: Gprs, m: M):
+    HeapPres(site, stack, StackDisj(stack), m, sysv_spilled_mem(stack, d, locals, g0, m)) {
+    have r_slot: (k: Nat) → k < 4 → (d + 8 * (locals + k)) + 8 <= stack.size = λ k hk => {
+        have h1: locals + (k + 1) <= locals + 4 = Nat::add_le_mono_l(locals, k + 1, 4, hk);
+        have h2: 8 * ((locals + k) + 1) <= 8 * (locals + 4) =
+            Nat::mul_le_mono_l(8, (locals + k) + 1, locals + 4,
+                j(Nat::add_assoc(locals, k, 1), λ x _ => x <= locals + 4, h1));
+        have h3: 8 * (locals + k) + 8 <= 8 * (locals + 4) =
+            j(Nat::mul_add_distr(8, locals + k, 1), λ x _ => x <= 8 * (locals + 4), h2);
+        Nat::le_trans((d + 8 * (locals + k)) + 8, d + 8 * (locals + 4), stack.size,
+            j(sym(Nat::add_assoc(d, 8 * (locals + k), 8)), λ x _ => x <= d + 8 * (locals + 4),
+                Nat::add_le_mono_l(d, 8 * (locals + k) + 8, 8 * (locals + 4), h3)), hroom)
+    };
+    have r0: (d + 8 * locals) + 8 <= stack.size = r_slot(0, trivial);
+    have r1: (d + 8 * (locals + 1)) + 8 <= stack.size = r_slot(1, trivial);
+    have r2: (d + 8 * (locals + 2)) + 8 <= stack.size = r_slot(2, trivial);
+    have r3: (d + 8 * (locals + 3)) + 8 <= stack.size = r_slot(3, trivial);
+    let m1 = stack.writes.store(m, stack.at(d + 8 * locals), word_bytes(read_gpr(R12, g0)));
+    let m2 = stack.writes.store(m1, stack.at(d + 8 * (locals + 1)), word_bytes(read_gpr(R13, g0)));
+    let m3 = stack.writes.store(m2, stack.at(d + 8 * (locals + 2)), word_bytes(read_gpr(R14, g0)));
+    let m4 = stack.writes.store(m3, stack.at(d + 8 * (locals + 3)), word_bytes(read_gpr(R15, g0)));
+    heap_pres_trans(site, stack, StackDisj(stack), m, m2, m4,
+        heap_pres_trans(site, stack, StackDisj(stack), m, m1, m2,
+            heap_pres_stack_slot(site, stack, fh, d + 8 * locals, r0, m, read_gpr(R12, g0)),
+            heap_pres_stack_slot(site, stack, fh, d + 8 * (locals + 1), r1, m1, read_gpr(R13, g0))),
+        heap_pres_trans(site, stack, StackDisj(stack), m2, m3, m4,
+            heap_pres_stack_slot(site, stack, fh, d + 8 * (locals + 2), r2, m2, read_gpr(R14, g0)),
+            heap_pres_stack_slot(site, stack, fh, d + 8 * (locals + 3), r3, m3, read_gpr(R15, g0))))
+}
+
+// ---------------------------------------------------------------------------
+// 7. Inert Hoare-Triple Wrapper (`HStepWrap`)
+//
+// `HStep` is a recursive function on `fuel`: comparing `HStep(f1, c1)` against
+// `HStep(f2, c2)` when `f1`/`f2` or `c1`/`c2` are syntactically distinct causes
+// the kernel to WHNF-unfold `HStep` across all outer `Succ`s (exponential in
+// AST depth!). Wrapping `HStep` in the inert record `HStepWrap` makes every
+// conversion check compare `f1 == f2` and `c1 == c2` directly in O(1) without
+// ever unfolding `HStep`!
+
+record HStepWrap<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    fuel: Nat, cmd: HCmd, henv: HEnv(), m: M, post: HEnv() → M → Type) {
+    run: HStep(site, stack, d, locals, callee_spec, fuel, cmd, henv, m, post),
+}
+
+theorem hw_of<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    {fuel: Nat}, {cmd: HCmd}, {henv: HEnv()}, {m: M}, {post: HEnv() → M → Type},
+    h: HStep(site, stack, d, locals, callee_spec, fuel, cmd, henv, m, post)):
+    HStepWrap(site, stack, d, locals, callee_spec, fuel, cmd, henv, m, post) {
+    HStepWrap(run := h)
+}
+
+theorem hw_weak<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    {fuel: Nat}, {cmd: HCmd}, {henv: HEnv()}, {m: M}, {p1, p2: HEnv() → M → Type},
+    h: HStepWrap(site, stack, d, locals, callee_spec, fuel, cmd, henv, m, p1),
+    imp: (h0: HEnv()) → (mm: M) → p1(h0, mm) → p2(h0, mm)):
+    HStepWrap(site, stack, d, locals, callee_spec, fuel, cmd, henv, m, p2) {
+    HStepWrap(run := hstep_weaken(site, stack, d, locals, callee_spec, spec_weaken, fuel, cmd, henv, m, p1, p2, imp, h.run))
+}
+
+theorem hw_mono<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    {f1, f2: Nat}, le: f1 <= f2, {cmd: HCmd}, {henv: HEnv()}, {m: M}, {post: HEnv() → M → Type},
+    h: HStepWrap(site, stack, d, locals, callee_spec, f1, cmd, henv, m, post)):
+    HStepWrap(site, stack, d, locals, callee_spec, f2, cmd, henv, m, post) {
+    HStepWrap(run := hstep_mono(site, stack, d, locals, callee_spec, spec_weaken, f1, f2, le, cmd, henv, m, post, h.run))
+}
+
+theorem hw_nop<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    {henv: HEnv()}, {m: M}, {post: HEnv() → M → Type}, hp: post(henv, m)):
+    HStepWrap(site, stack, d, locals, callee_spec, 1, HNop, henv, m, post) {
+    HStepWrap(run := hp)
+}
+
+theorem hw_set<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    {k: Nat}, {e: HExpr}, {henv: HEnv()}, {m: M}, {v: BitVec(64)}, {post: HEnv() → M → Type},
+    k_lt: k < locals,
+    heval: HExprEval(site.data, locals, henv, m, e, 0, v),
+    hpost: post(henv_set(henv, k, v), stack.writes.store(m, stack.at(d + 8 * k), word_bytes(v)))):
+    HStepWrap(site, stack, d, locals, callee_spec, 1, HSet(k, e), henv, m, post) {
+    HStepWrap(run := ⟨k_lt, Exists(v, ⟨heval, hpost⟩)⟩)
+}
+
+theorem hw_store<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    {b, v: HExpr}, {henv: HEnv()}, {m: M}, {addr, val: BitVec(64)}, {post: HEnv() → M → Type},
+    hb: HExprEval(site.data, locals, henv, m, b, 0, addr),
+    hv: HExprEval(site.data, locals, henv, m, v, 1, val),
+    hw: stack.writes.writable(m, addr, 8),
+    hres: site.Resident(m) → site.Resident(stack.writes.store(m, addr, word_bytes(val))),
+    hstk: StackAboveEq(stack, d, m, stack.writes.store(m, addr, word_bytes(val))),
+    hpost: post(henv, stack.writes.store(m, addr, word_bytes(val)))):
+    HStepWrap(site, stack, d, locals, callee_spec, 1, HStore(b, v), henv, m, post) {
+    HStepWrap(run := Exists(addr, Exists(val, ⟨hb, ⟨hv, ⟨hw, ⟨hres, ⟨hstk, hpost⟩⟩⟩⟩⟩)))
+}
+
+theorem hw_set_seq<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    {k: Nat}, {e: HExpr}, {c2: HCmd}, {f2: Nat}, {henv: HEnv()}, {m: M}, {v: BitVec(64)}, {post: HEnv() → M → Type},
+    k_lt: k < locals,
+    heval: HExprEval(site.data, locals, henv, m, e, 0, v),
+    hrest: HStepWrap(site, stack, d, locals, callee_spec, Succ(f2), c2,
+        henv_set(henv, k, v), stack.writes.store(m, stack.at(d + 8 * k), word_bytes(v)), post)):
+    HStepWrap(site, stack, d, locals, callee_spec, Succ(Succ(f2)), HSeq(HSet(k, e), c2), henv, m, post) {
+    HStepWrap(run := ⟨k_lt, Exists(v, ⟨heval, hrest.run⟩)⟩)
+}
+
+theorem hw_store_seq<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    {b, v: HExpr}, {c2: HCmd}, {f2: Nat}, {henv: HEnv()}, {m: M}, {addr, val: BitVec(64)}, {post: HEnv() → M → Type},
+    hb: HExprEval(site.data, locals, henv, m, b, 0, addr),
+    hv: HExprEval(site.data, locals, henv, m, v, 1, val),
+    hw: stack.writes.writable(m, addr, 8),
+    hres: site.Resident(m) → site.Resident(stack.writes.store(m, addr, word_bytes(val))),
+    hstk: StackAboveEq(stack, d, m, stack.writes.store(m, addr, word_bytes(val))),
+    hrest: HStepWrap(site, stack, d, locals, callee_spec, Succ(f2), c2, henv, stack.writes.store(m, addr, word_bytes(val)), post)):
+    HStepWrap(site, stack, d, locals, callee_spec, Succ(Succ(f2)), HSeq(HStore(b, v), c2), henv, m, post) {
+    HStepWrap(run := hstore_seq_s(hb, hv, hw, hres, hstk, hrest.run))
+}
+
+theorem hw_seq<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    {f1, f2: Nat}, {c1, c2: HCmd}, {henv: HEnv()}, {m: M}, {mid, post: HEnv() → M → Type},
+    h1: HStepWrap(site, stack, d, locals, callee_spec, f1, c1, henv, m, mid),
+    h2: (h1_env: HEnv()) → (m1: M) → mid(h1_env, m1) → HStepWrap(site, stack, d, locals, callee_spec, f2, c2, h1_env, m1, post)):
+    HStepWrap(site, stack, d, locals, callee_spec, (f1 + f2) + 1, HSeq(c1, c2), henv, m, post) {
+    HStepWrap(run := hstep_seq(site, stack, d, locals, callee_spec, spec_weaken, f1, f2, c1, c2, henv, m, mid, post, h1.run, λ h1_e m1 hm => (h2(h1_e, m1, hm)).run))
+}
+
+theorem hw_if<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    {ft, fe: Nat}, {cond: HExpr}, {t, e: HCmd}, {henv: HEnv()}, {m: M}, {vc: BitVec(64)}, {post: HEnv() → M → Type},
+    heval: HExprEval(site.data, locals, henv, m, cond, 0, vc),
+    ht: is_zero_bits(64, vc) = False → HStepWrap(site, stack, d, locals, callee_spec, ft, t, henv, m, post),
+    he: is_zero_bits(64, vc) = True → HStepWrap(site, stack, d, locals, callee_spec, fe, e, henv, m, post)):
+    HStepWrap(site, stack, d, locals, callee_spec, (ft + fe) + 1, HIfNz(cond, t, e), henv, m, post) {
+    HStepWrap(run := hstep_if_nz(site, stack, d, locals, callee_spec, spec_weaken, ft, fe, cond, t, e, henv, m, vc, post, heval, λ h => (ht(h)).run, λ h => (he(h)).run))
+}
+
+theorem hw_while_inv<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    d, locals: Nat,
+    callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type,
+    spec_weaken: (tgt, d_c: Nat) → (env: Env()) → (m: M) → (p1, p2: Env() → M → Type) →
+        ((e: Env()) → (mm: M) → p1(e, mm) → p2(e, mm)) →
+        callee_spec(tgt, d_c, env, m, p1) → callee_spec(tgt, d_c, env, m, p2),
+    fb: Nat, cond: HExpr, body: HCmd,
+    Inv: Nat → HEnv() → M → Type, post: HEnv() → M → Type,
+    h_cond: (k: Nat) → (h: HEnv()) → (mm: M) → Inv(k, h, mm) →
+        Exists<BitVec(64)>(λ vc =>
+            HExprEval(site.data, locals, h, mm, cond, 0, vc) ∧
+            ((is_zero_bits(64, vc) = True → post(h, mm)) ∧
+             (is_zero_bits(64, vc) = False →
+                 match k as λ _ => Type {
+                     Zero => logic::False,
+                     Succ(k1) => HStepWrap(site, stack, d, locals, callee_spec, fb, body, h, mm,
+                         λ h1 m1 => Exists<Nat>(λ k_next => (k_next <= k1) ∧ Inv(k_next, h1, m1))),
+                 }))),
+    k: Nat, henv: HEnv(), m: M, hinv: Inv(k, henv, m)):
+    HStepWrap(site, stack, d, locals, callee_spec, hwhile_fuel(fb, k), HWhileNz(cond, body), henv, m, post) {
+    HStepWrap(run := hstep_while_inv(site, stack, d, locals, callee_spec, spec_weaken, fb, cond, body, Inv, post,
+        λ kk hh mm hi => {
+            let ex = h_cond(kk, hh, mm, hi);
+            Exists(ex.witness, ⟨ex.proof.left, ⟨ex.proof.right.left, λ hf =>
+                match kk as λ k_ => (match k_ as λ _ => Type {
+                    Zero => logic::False,
+                    Succ(k1) => HStepWrap(site, stack, d, locals, callee_spec, fb, body, hh, mm,
+                        λ h1 m1 => Exists<Nat>(λ k_next => (k_next <= k1) ∧ Inv(k_next, h1, m1))),
+                }) → match k_ as λ _ => Type {
+                    Zero => logic::False,
+                    Succ(k1) => HStep(site, stack, d, locals, callee_spec, fb, body, hh, mm,
+                        λ h1 m1 => Exists<Nat>(λ k_next => (k_next <= k1) ∧ Inv(k_next, h1, m1))),
+                } {
+                    Zero => λ f => f,
+                    Succ(_) => λ hw_ => hw_.run,
+                }(ex.proof.right.right(hf))⟩⟩)
+        }, k, henv, m, hinv))
+}
+
+theorem hw_call3<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    {dst, tgt: Nat}, {a0, a1, a2: HExpr}, {henv: HEnv()}, {m: M}, {v0, v1, v2: BitVec(64)},
+    {post: HEnv() → M → Type},
+    dst_lt: dst < locals,
+    d_ge8: 8 <= d,
+    he0: HExprEval(site.data, locals, henv, m, a0, 0, v0),
+    he1: HExprEval(site.data, locals, henv, m, a1, 1, v1),
+    he2: HExprEval(site.data, locals, henv, m, a2, 2, v2),
+    hcall: (env0: Env()) → (env0(S0) = v0) → (env0(S1) = v1) → (env0(S2) = v2) →
+        (ret_addr: BitVec(64)) →
+        HeapPres(site, stack, StackDisj(stack), m, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr))) →
+        callee_spec(tgt, d, env0, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ env1 m1 => StackAboveEq(stack, d, m, m1) ∧ post(henv_set(henv, dst, env1(S0)), stack.writes.store(m1, stack.at(d + 8 * dst), word_bytes(env1(S0))))),
+    fh: FlatHeap<M>(site, stack), d_le: d <= stack.size):
+    HStepWrap(site, stack, d, locals, callee_spec, 1, HCall3(dst, tgt, a0, a1, a2), henv, m, post) {
+    have r_ret: (d - 8) + 8 <= stack.size = j(sym(Nat::sub_add_cancel(8, d, d_ge8)), λ x _ => x <= stack.size, d_le);
+    HStepWrap(run := ⟨dst_lt, ⟨d_ge8, Exists(v0, Exists(v1, Exists(v2, ⟨he0, ⟨he1, ⟨he2, λ env0 e0 e1 e2 ret_addr =>
+        hcall(env0, e0, e1, e2, ret_addr, heap_pres_stack_slot(site, stack, fh, d - 8, r_ret, m, ret_addr))
+    ⟩⟩⟩)))⟩⟩)
+}
+
+theorem hw_call4<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    {d, locals: Nat},
+    {callee_spec: Nat → Nat → Env() → M → (Env() → M → Type) → Type},
+    {dst, tgt: Nat}, {a0, a1, a2, a3: HExpr}, {henv: HEnv()}, {m: M}, {v0, v1, v2, v3: BitVec(64)},
+    {post: HEnv() → M → Type},
+    dst_lt: dst < locals,
+    d_ge8: 8 <= d,
+    he0: HExprEval(site.data, locals, henv, m, a0, 0, v0),
+    he1: HExprEval(site.data, locals, henv, m, a1, 1, v1),
+    he2: HExprEval(site.data, locals, henv, m, a2, 2, v2),
+    he3: HExprEval(site.data, locals, henv, m, a3, 3, v3),
+    hcall: (env0: Env()) → (env0(S0) = v0) → (env0(S1) = v1) → (env0(S2) = v2) → (env0(S3) = v3) →
+        (ret_addr: BitVec(64)) →
+        HeapPres(site, stack, StackDisj(stack), m, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr))) →
+        callee_spec(tgt, d, env0, stack.writes.store(m, stack.at(d - 8), word_bytes(ret_addr)),
+            λ env1 m1 => StackAboveEq(stack, d, m, m1) ∧ post(henv_set(henv, dst, env1(S0)), stack.writes.store(m1, stack.at(d + 8 * dst), word_bytes(env1(S0))))),
+    fh: FlatHeap<M>(site, stack), d_le: d <= stack.size):
+    HStepWrap(site, stack, d, locals, callee_spec, 1, HCall4(dst, tgt, a0, a1, a2, a3), henv, m, post) {
+    have r_ret: (d - 8) + 8 <= stack.size = j(sym(Nat::sub_add_cancel(8, d, d_ge8)), λ x _ => x <= stack.size, d_le);
+    HStepWrap(run := ⟨dst_lt, ⟨d_ge8, Exists(v0, Exists(v1, Exists(v2, Exists(v3, ⟨he0, ⟨he1, ⟨he2, ⟨he3, λ env0 e0 e1 e2 e3 ret_addr =>
+        hcall(env0, e0, e1, e2, e3, ret_addr, heap_pres_stack_slot(site, stack, fh, d - 8, r_ret, m, ret_addr))
+    ⟩⟩⟩⟩))))⟩⟩)
+}

@@ -1,0 +1,504 @@
+// Internal CutSat diagnostic module: concrete source-mapped counterexample
+// formatting and differential ℤ vs `BitVec(w)` overflow vs missing-bound
+// diagnosis (`issues/tactics-differential-counterexample-diagnostics.md` §1).
+//
+// Runs ONLY when CutSat fails with a SAT model (zero overhead on passing proofs).
+
+import logic;
+import bool;
+import nat;
+import int;
+import option;
+import pair;
+import list;
+import char;
+import string;
+import tactic;
+import reflect_kit;
+import cutsat_cert;
+import cutsat_solver;
+import cutsat_refs;
+import cutsat_reify;
+
+// ---------------------------------------------------------------------------
+// 1. Decimal & source-term pretty-printing from `SnapInfo`
+
+fn cs_nat_dec_go(fuel, n: Nat, acc: String) → String {
+    match fuel {
+        Zero => acc,
+        Succ(f) => {
+            let d = n.mod(10);
+            let q = n.div(10);
+            let acc2 = str_cons(48 + d, acc);
+            match q { Zero => acc2, Succ(_) => cs_nat_dec_go(f, q, acc2) }
+        },
+    }
+}
+
+fn cs_nat_dec_str(n: Nat) → String { cs_nat_dec_go(32, n, "") }
+
+fn cs_int_dec_str(x: Int) → String {
+    match x {
+        OfNat(n) => cs_nat_dec_str(n),
+        NegSucc(n) => "-" ++ cs_nat_dec_str(Succ(n)),
+    }
+}
+
+fn cs_lookup_local_name(ls: List<SnapLocal>, id: Nat) → Option<String> {
+    match ls {
+        Nil => None,
+        Cons(l, rest) => match l.local.ref.id.same(id) {
+            True => Some(l.local.name),
+            False => cs_lookup_local_name(rest, id),
+        },
+    }
+}
+
+fn cs_short_name_go(cs: List<Char>, cur: List<Char>) → List<Char> {
+    match cs {
+        Nil => cur.rev_fast(),
+        Cons(c, rest) => match c.code.same(58) {
+            True => cs_short_name_go(rest, []),
+            False => cs_short_name_go(rest, Cons(c, cur)),
+        },
+    }
+}
+
+fn cs_short_name(name: String) → String {
+    String(cs_short_name_go(name.chars, []))
+}
+
+fn cs_join_str(sep: String, xs: List<String>) → String {
+    match xs {
+        Nil => "",
+        Cons(x, rest) => match rest {
+            Nil => x,
+            Cons(_, _) => x ++ sep ++ cs_join_str(sep, rest),
+        },
+    }
+}
+
+fn cs_is_compound_node(k: CutRefs, s: SnapInfo, node: Nat) → Bool {
+    let hd = s.head_of(node);
+    match hd {
+        SGlobal(_, _) => match s.args_of(node) {
+            Cons(_, Cons(_, Nil)) =>
+                hd.is(k.bv.bv_add) || hd.is(k.bv.bv_ripple_add) ||
+                hd.is(k.bv.bv_sub) || hd.is(k.bv.bv_ripple_sub) ||
+                hd.is(k.bv.bv_mul) || hd.is(k.bv.bv_shl) || hd.is(k.bv.bv_shr) ||
+                hd.is(k.bv.bv_band) || hd.is(k.bv.bv_bor) ||
+                hd.is(k.nat_add) || hd.is(k.bv.nat_sub) || hd.is(k.nat_mul) ||
+                hd.is(k.nat_div) || hd.is(k.nat_mod) ||
+                hd.is(k.int_add) || hd.is(k.int_sub) || hd.is(k.int_mul),
+            _ => False,
+        },
+        _ => False,
+    }
+}
+
+fn cs_pp_node(k: CutRefs, s: SnapInfo, fuel: Nat, node: Nat) → String {
+    match fuel {
+        Zero => "_",
+        Succ(f) => {
+            let pp: Nat → String = λ n => cs_pp_node(k, s, f, n);
+            let pp_arg: Nat → String = λ n => match cs_is_compound_node(k, s, n) {
+                True => "(" ++ pp(n) ++ ")",
+                False => pp(n),
+            };
+            let hd = s.head_of(node);
+            let args = s.args_of(node);
+            match hd {
+                SLocal(x) => match cs_lookup_local_name(s.locals, x.id) {
+                    Some(nm) => nm,
+                    None => "v" ++ cs_nat_dec_str(x.id),
+                },
+                SLit(n) => cs_nat_dec_str(n),
+                SField(fname) => match args {
+                    Cons(r, Nil) => pp_arg(r) ++ "." ++ fname,
+                    Cons(r, rest) => pp_arg(r) ++ "." ++ fname ++ "(" ++ cs_join_str(", ", rest.map(pp)) ++ ")",
+                    Nil => fname,
+                },
+                SCtor(_, _, cname) => match args {
+                    Nil => cname,
+                    Cons(_, _) => cname ++ "(" ++ cs_join_str(", ", args.map(pp)) ++ ")",
+                },
+                SGlobal(_, gname) => match hd.is(k.bv.bv_zero) || hd.is(k.bv.bv_min_value) {
+                    True => "0",
+                    False => match hd.is(k.bv.bv_one) {
+                        True => "1",
+                        False => match hd.is(k.bv.bv_of_nat) {
+                            True => match one_arg(args) {
+                                Some(n) => match s.head_of(n) {
+                                    SLit(c) => cs_nat_dec_str(c),
+                                    _ => "ofNat(" ++ pp(n) ++ ")",
+                                },
+                                None => "ofNat",
+                            },
+                            False => match hd.is(k.mk_ofnat) {
+                                True => match one_arg(args) {
+                                    Some(n) => pp(n),
+                                    None => "OfNat",
+                                },
+                                False => match hd.is(k.bv_to_nat) {
+                                    True => match one_arg(args) {
+                                        Some(a) => pp_arg(a) ++ ".toNat()",
+                                        None => "toNat",
+                                    },
+                                    False => match hd.is(k.bv.bv_to_int) {
+                                        True => match one_arg(args) {
+                                            Some(a) => pp_arg(a) ++ ".toInt()",
+                                            None => "toInt",
+                                        },
+                                        False => match hd.is(k.bv.bv_neg) || hd.is(k.bv.bv_ripple_neg) || hd.is(k.int_neg) {
+                                            True => match one_arg(args) {
+                                                Some(a) => "-" ++ pp_arg(a),
+                                                None => "-",
+                                            },
+                                            False => {
+                                                let bin_op: Option<String> =
+                                                    match hd.is(k.bv.bv_add) || hd.is(k.bv.bv_ripple_add) || hd.is(k.nat_add) || hd.is(k.int_add) {
+                                                        True => Some(" + "),
+                                                        False => match hd.is(k.bv.bv_sub) || hd.is(k.bv.bv_ripple_sub) || hd.is(k.bv.nat_sub) || hd.is(k.int_sub) {
+                                                            True => Some(" - "),
+                                                            False => match hd.is(k.bv.bv_mul) || hd.is(k.nat_mul) || hd.is(k.int_mul) {
+                                                                True => Some(" * "),
+                                                                False => match hd.is(k.bv.bv_shl) {
+                                                                    True => Some(" << "),
+                                                                    False => match hd.is(k.bv.bv_shr) {
+                                                                        True => Some(" >> "),
+                                                                        False => match hd.is(k.bv.bv_band) {
+                                                                            True => Some(" & "),
+                                                                            False => match hd.is(k.bv.bv_bor) {
+                                                                                True => Some(" | "),
+                                                                                False => match hd.is(k.nat_div) {
+                                                                                    True => Some(" / "),
+                                                                                    False => match hd.is(k.nat_mod) {
+                                                                                        True => Some(" % "),
+                                                                                        False => None,
+                                                                                    },
+                                                                                },
+                                                                            },
+                                                                        },
+                                                                    },
+                                                                },
+                                                            },
+                                                        },
+                                                    };
+                                                match bin_op {
+                                                    Some(op) => match two_args(args) {
+                                                        Some(Pair(a, b)) => pp_arg(a) ++ op ++ pp_arg(b),
+                                                        None => cs_short_name(gname),
+                                                    },
+                                                    None => {
+                                                        let short = cs_short_name(gname);
+                                                        match args {
+                                                            Nil => short,
+                                                            Cons(_, _) => short ++ "(" ++ cs_join_str(", ", args.map(pp)) ++ ")",
+                                                        }
+                                                    },
+                                                }
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+                _ => "_",
+            }
+        },
+    }
+}
+
+fn cs_is_const_atom(k: CutRefs, s: SnapInfo, a: AtomEntry) → Bool {
+    match a.bv_node {
+        Some(bv_n) => {
+            let hd = s.head_of(bv_n);
+            match hd.is(k.bv.bv_zero) || hd.is(k.bv.bv_min_value) || hd.is(k.bv.bv_one) ||
+                hd.is(k.bv.bv_all_ones) || hd.is(k.bv.bv_max_value) {
+                True => True,
+                False => match hd.is(k.bv.bv_of_nat) {
+                    True => match one_arg(s.args_of(bv_n)) {
+                        Some(n) => match s.head_of(n) { SLit(_) => True, _ => False },
+                        None => False,
+                    },
+                    False => False,
+                },
+            }
+        },
+        None => match a.has_node {
+            False => False,
+            True => match s.head_of(a.node) { SLit(_) => True, _ => False },
+        },
+    }
+}
+
+fn cs_is_input_var_atom(s: SnapInfo, a: AtomEntry) → Bool {
+    match a.bv_node {
+        Some(bv_n) => match s.head_of(bv_n) { SLocal(_) => True, _ => False },
+        None => match a.has_node {
+            False => False,
+            True => match s.head_of(a.node) { SLocal(_) => True, _ => False },
+        },
+    }
+}
+
+fn cs_pp_atom(k: CutRefs, s: SnapInfo, a: AtomEntry, idx: Nat) → String {
+    match a.bv_node {
+        Some(bv_n) => cs_pp_node(k, s, 8, bv_n),
+        None => match a.has_node {
+            True => cs_pp_node(k, s, 8, a.node),
+            False => "atom#" ++ cs_nat_dec_str(idx),
+        },
+    }
+}
+
+fn cs_collect_model_entries(
+    k: CutRefs, s: SnapInfo, xs: List<AtomEntry>, i: Nat, m: List<Pair<Nat, Int>>,
+    vars_rev, exprs_rev, consts_rev: List<String>,
+) → List<String> {
+    match xs {
+        Nil => {
+            let non_const = vars_rev.rev_fast() ++ exprs_rev.rev_fast();
+            match non_const {
+                Nil => consts_rev.rev_fast(),
+                Cons(_, _) => non_const,
+            }
+        },
+        Cons(a, rest) => {
+            let entry = cs_pp_atom(k, s, a, i) ++ " = " ++ cs_int_dec_str(eval_model_lookup(m, i));
+            match cs_is_const_atom(k, s, a) {
+                True => cs_collect_model_entries(k, s, rest, i + 1, m, vars_rev, exprs_rev, Cons(entry, consts_rev)),
+                False => match cs_is_input_var_atom(s, a) {
+                    True => cs_collect_model_entries(k, s, rest, i + 1, m, Cons(entry, vars_rev), exprs_rev, consts_rev),
+                    False => cs_collect_model_entries(k, s, rest, i + 1, m, vars_rev, Cons(entry, exprs_rev), consts_rev),
+                },
+            }
+        },
+    }
+}
+
+fn cs_format_model(k: CutRefs, s: SnapInfo, xs: List<AtomEntry>, m: List<Pair<Nat, Int>>) → String {
+    let entries = cs_collect_model_entries(k, s, xs, 0, m, [], [], []);
+    match entries {
+        Nil => "(empty model)",
+        Cons(_, _) => cs_join_str(", ", entries),
+    }
+}
+
+fn cs_model_notes(k: CutRefs, s: SnapInfo, xs: List<AtomEntry>, i: Nat, m: List<Pair<Nat, Int>>) → List<Note> {
+    match xs {
+        Nil => [],
+        Cons(a, rest) => {
+            let s_val = cs_int_dec_str(eval_model_lookup(m, i));
+            let lbl = cs_pp_atom(k, s, a, i);
+            Cons(At(Hd(a.handle), Tried("cutsat model", lbl ++ " = " ++ s_val)), cs_model_notes(k, s, rest, i + 1, m))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Differential ℤ vs `BitVec(w)` overflow vs missing-bound diagnosis
+
+// Bridge ref IDs emitted by `add_bv_op_hyps_a` for wrapping BitVec operations:
+//   162 = bv_add / bv_ripple_add
+//   154 = bv_sub / bv_ripple_sub
+//   155 = bv_neg / bv_ripple_neg
+//   148, 149 = bv_mul (const * x, x * const)
+//   161 = bv_of_nat (non-literal)
+//   163 = bv_shl
+fn cs_is_bv_wrap_ref(id: Nat) → Bool {
+    id.same(162) || id.same(154) || id.same(155) || id.same(148) || id.same(149) || id.same(161) || id.same(163)
+}
+
+fn cs_refs_have_bv_wrap(refs: List<Nat>) → Bool {
+    match refs {
+        Nil => False,
+        Cons(r, rest) => match cs_is_bv_wrap_ref(r) {
+            True => True,
+            False => cs_refs_have_bv_wrap(rest),
+        },
+    }
+}
+
+fn cs_hyp_is_bv_wrap_dvd(h: HypEntry) → Bool {
+    match h.atom {
+        CDvd(_, _) => cs_refs_have_bv_wrap(h.need_refs),
+        _ => False,
+    }
+}
+
+fn cs_hyps_have_bv_wrap(hs: List<HypEntry>) → Bool {
+    match hs {
+        Nil => False,
+        Cons(h, rest) => match cs_hyp_is_bv_wrap_dvd(h) {
+            True => True,
+            False => cs_hyps_have_bv_wrap(rest),
+        },
+    }
+}
+
+record CsWrapInfo {
+    unsigned_ids: List<Nat>,
+    signed_ids: List<Nat>,
+    widths: List<Nat>,
+}
+
+fn cs_classify_wrap_atoms(
+    k: CutRefs, s: SnapInfo, xs: List<AtomEntry>, idx: Nat,
+    u_acc, s_acc, w_acc: List<Nat>,
+) → CsWrapInfo {
+    match xs {
+        Nil => CsWrapInfo(u_acc, s_acc, w_acc.rev_fast()),
+        Cons(a, rest) => match a.bv_node {
+            None => cs_classify_wrap_atoms(k, s, rest, idx + 1, u_acc, s_acc, w_acc),
+            Some(bv_n) => {
+                let hd = s.head_of(bv_n);
+                let is_signed = hd.is(k.bv.bv_sub) || hd.is(k.bv.bv_ripple_sub) ||
+                    hd.is(k.bv.bv_neg) || hd.is(k.bv.bv_ripple_neg);
+                match is_signed {
+                    True => cs_classify_wrap_atoms(k, s, rest, idx + 1, u_acc, Cons(idx, s_acc), nat_add_uniq(a.bv_width, w_acc)),
+                    False => {
+                        let is_unsigned = hd.is(k.bv.bv_add) || hd.is(k.bv.bv_ripple_add) ||
+                            hd.is(k.bv.bv_mul) || hd.is(k.bv.bv_shl) ||
+                            (hd.is(k.bv.bv_of_nat) && !cs_is_const_atom(k, s, a));
+                        match is_unsigned {
+                            True => cs_classify_wrap_atoms(k, s, rest, idx + 1, Cons(idx, u_acc), s_acc, nat_add_uniq(a.bv_width, w_acc)),
+                            False => cs_classify_wrap_atoms(k, s, rest, idx + 1, u_acc, s_acc, w_acc),
+                        }
+                    },
+                }
+            },
+        },
+    }
+}
+
+fn cs_single_var_in(vars: List<Nat>, ids: List<Nat>) → Bool {
+    match vars {
+        Cons(v, Nil) => nat_in(ids, v),
+        _ => False,
+    }
+}
+
+// Build the unbounded integer (ℤ) relaxation of `hyps_fwd`:
+//   - Replace modular `CDvd(2^w, p)` from BitVec wrapping ops with exact `CEq(p)`
+//     (e.g. `r = a + b`, `r = a - b`, `r = -a`, `r = c * b`, `r = x`).
+//   - Drop `r < 2^w` (and `0 <= r` for `sub`/`neg`) on compound wrapping result
+//     atoms `r`, while KEEPING `0 <= x < 2^w` on every input `BitVec(w)` variable!
+//   - Drop the redundant weak modular inequalities (`r <= a + b`, `a <= r + b`)
+//     associated with relaxed wrapping ops.
+fn cs_relax_bv_hyps_go(
+    hs: List<HypEntry>,
+    all_wrap_ids, signed_wrap_ids: List<Nat>,
+    next_id: Nat,
+    acc_rev: List<Row>,
+) → List<Row> {
+    match hs {
+        Nil => acc_rev.rev_fast(),
+        Cons(h, rest) => match cs_hyp_is_bv_wrap_dvd(h) {
+            True => match h.atom {
+                CDvd(_, p) => cs_relax_bv_hyps_go(rest, all_wrap_ids, signed_wrap_ids, next_id + 1, Cons(Row(next_id, CEq(p)), acc_rev)),
+                _ => cs_relax_bv_hyps_go(rest, all_wrap_ids, signed_wrap_ids, next_id + 1, Cons(Row(next_id, h.atom), acc_rev)),
+            },
+            False => {
+                // Drop `r < 2^w` (`ref 81`) on compound wrapping result atoms.
+                let drop_hi = nat_in(h.need_refs, 81) && cs_single_var_in(h.atom_vars, all_wrap_ids);
+                // Drop `0 <= r` (`ref 64`) on compound `sub`/`neg` result atoms so ℤ can go negative.
+                let drop_lo = nat_in(h.need_refs, 64) && cs_single_var_in(h.atom_vars, signed_wrap_ids);
+                // Drop weak modular inequalities (`ref 144` or `ref 153`) paired with relaxed wrap ops.
+                let drop_weak = (nat_in(h.need_refs, 144) && cs_refs_have_bv_wrap(h.need_refs)) || nat_in(h.need_refs, 153);
+                match drop_hi || drop_lo || drop_weak {
+                    True => cs_relax_bv_hyps_go(rest, all_wrap_ids, signed_wrap_ids, next_id, acc_rev),
+                    False => cs_relax_bv_hyps_go(rest, all_wrap_ids, signed_wrap_ids, next_id + 1, Cons(Row(next_id, h.atom), acc_rev)),
+                }
+            },
+        },
+    }
+}
+
+fn cs_format_widths(ws: List<Nat>) → String {
+    match ws {
+        Nil => "w",
+        Cons(w, Nil) => cs_nat_dec_str(w),
+        Cons(_, _) => cs_join_str("/", ws.map(cs_nat_dec_str)),
+    }
+}
+
+inductive CsRelaxRes {
+    CsRelaxUnsat,
+    CsRelaxSat(m_z: List<Pair<Nat, Int>>),
+    CsRelaxUnknown,
+}
+
+fn cs_model_fits_bv(xs: List<AtomEntry>, i: Nat, m: List<Pair<Nat, Int>>) → Bool {
+    match xs {
+        Nil => True,
+        Cons(a, rest) => match a.bv_node {
+            None => cs_model_fits_bv(rest, i + 1, m),
+            Some(_) => {
+                let v = eval_model_lookup(m, i);
+                match v {
+                    NegSucc(_) => False,
+                    OfNat(n) => match Succ(n).leb(Nat::pow(2, a.bv_width)) {
+                        True => cs_model_fits_bv(rest, i + 1, m),
+                        False => False,
+                    },
+                }
+            },
+        },
+    }
+}
+
+fn cs_check_int_relaxation(n_vars: Nat, relaxed_rows: List<Row>) → Tac<CsRelaxRes> {
+    cs_try_native_diag(n_vars, relaxed_rows, relaxed_rows.len()).bind(λ r => match r {
+        NTUnsat(_) => pure(CsRelaxUnsat),
+        NTFallback(_) => match cutsat_solve(32, 4, relaxed_rows, relaxed_rows.len()) {
+            Unsat(_) => pure(CsRelaxUnsat),
+            Sat(m_z) => pure(CsRelaxSat(m_z)),
+            Unknown(_) => pure(CsRelaxUnknown),
+        },
+    })
+}
+
+fn cs_diagnose_sat(
+    k: CutRefs,
+    s: SnapInfo,
+    atoms_fwd: List<AtomEntry>,
+    hyps_fwd: List<HypEntry>,
+    m: List<Pair<Nat, Int>>,
+) → Tac<Pair<String, List<Note>>> {
+    let witness = cs_format_model(k, s, atoms_fwd, m);
+    let mnotes = cs_model_notes(k, s, atoms_fwd, 0, m);
+    match cs_hyps_have_bv_wrap(hyps_fwd) {
+        False => {
+            let msg = "cutsat: satisfiable (counterexample: " ++ witness ++ ")";
+            pure(Pair(msg, Cons(Tried("cutsat counterexample", witness), mnotes)))
+        },
+        True => {
+            let winfo = cs_classify_wrap_atoms(k, s, atoms_fwd, 0, [], [], []);
+            let all_wrap_ids = winfo.unsigned_ids ++ winfo.signed_ids;
+            let relaxed = cs_relax_bv_hyps_go(hyps_fwd, all_wrap_ids, winfo.signed_ids, 0, []);
+            let w_str = cs_format_widths(winfo.widths);
+            cs_check_int_relaxation(atoms_fwd.len(), relaxed).bind(λ rres => match rres {
+                CsRelaxUnsat => {
+                    let msg = "cutsat: satisfiable — goal holds over integers (ℤ) but fails in BitVec(" ++ w_str ++ ") due to modular overflow/wraparound (witness: " ++ witness ++ ")";
+                    let dnote = Tried("cutsat differential (ℤ vs BitVec(" ++ w_str ++ "))", "holds over ℤ, fails in BitVec(" ++ w_str ++ ") due to modular overflow/wraparound; witness: " ++ witness);
+                    pure(Pair(msg, Cons(dnote, mnotes)))
+                },
+                CsRelaxSat(m_z) => {
+                    let use_m = match cs_model_fits_bv(atoms_fwd, 0, m_z) { True => m_z, False => m };
+                    let w2 = cs_format_model(k, s, atoms_fwd, use_m);
+                    let mn2 = cs_model_notes(k, s, atoms_fwd, 0, use_m);
+                    let msg = "cutsat: satisfiable — fails in both integers (ℤ) and BitVec(" ++ w_str ++ "), likely missing bound (counterexample: " ++ w2 ++ ")";
+                    let dnote = Tried("cutsat differential (ℤ vs BitVec(" ++ w_str ++ "))", "falsifiable in both ℤ and BitVec(" ++ w_str ++ "); counterexample: " ++ w2);
+                    pure(Pair(msg, Cons(dnote, mn2)))
+                },
+                CsRelaxUnknown => {
+                    let msg = "cutsat: satisfiable — fails in BitVec(" ++ w_str ++ ") (counterexample: " ++ witness ++ ")";
+                    pure(Pair(msg, Cons(Tried("cutsat counterexample", witness), mnotes)))
+                },
+            })
+        },
+    }
+}

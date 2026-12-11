@@ -131,7 +131,7 @@ pub(crate) struct ModulePass {
     /// only reads it (`issues/export-keeps-proofs.md`). Each entry carries
     /// its statement, so an entry left behind by a rolled-back declaration
     /// never answers for the binding that later reuses its index.
-    pub(crate) export_proofs: Option<std::collections::BTreeMap<usize, (Rc<Type>, Rc<Term>)>>,
+    pub(crate) export_proofs: Option<std::collections::BTreeMap<usize, (Rc<Type>, Rc<heather_kernel::term::SealedProof>)>>,
 }
 
 impl ModulePass {
@@ -340,6 +340,18 @@ pub(crate) struct DynamicScope {
     /// (`statements::binds_as_redex`; docs/language/let-and-blocks-design.md
     /// §12). `false` everywhere else.
     pub(crate) let_redexes: bool,
+    /// While a declaration under a compiled prefix generator (`owned fn`,
+    /// `runtime fn`) is elaborated: a range of numerals (`0..64`) is read as
+    /// counting `u64` words first, falling back to `Nat` lists only where the
+    /// word reading is refused (docs/language/sequencing-surface-design.md
+    /// §21). `false` everywhere else.
+    pub(crate) prefer_word_ranges: bool,
+    /// While elaborating the lowered outer declaration of a loop-containing
+    /// `fn` (`DeclarationsMut::elab_loop_family`): skip `elab_branch_equations`,
+    /// honoring the `!loops::has_loop(decl)` guard in `elab_decl_as` after
+    /// `loops::lower` has replaced the `while`/`for` with `Loop::run`/`f#run`.
+    /// Helper parts (`f#step`, etc.) keep `false` so `f::step::True` still works.
+    pub(crate) skip_branch_equations: bool,
     /// The declaration being elaborated, if its recursion plan is
     /// [`recursion::RecursionPlan::Misplaced`]: its recursion name, the
     /// parameter, and the refusal a self-call lowered on it raises
@@ -503,6 +515,8 @@ impl DynamicScope {
             member_owner: _,
             loop_methods: _,
             let_redexes: _,
+            prefer_word_ranges: _,
+            skip_branch_equations: _,
             misplaced_recursion,
             recursion_at_top: _,
             recursion_at_top_surface: _,

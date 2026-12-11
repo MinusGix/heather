@@ -323,6 +323,7 @@ fn sound_fuel_skipping_poisons_dependents_only() {
         CheckConfig {
             fuel_per_decl: 300,
             allow_axioms: false,
+            max_level: None,
         },
     );
     assert_eq!(report.statuses[0], DeclStatus::Verified);
@@ -501,4 +502,72 @@ fn encode_bin_header_arena_and_decls_match_k0_5_layout() {
     // mode == 0 when allow_axioms is false
     let strict_bin = encode_bin(&decls, 42, false);
     assert_eq!(u64::from_le_bytes(strict_bin[32..40].try_into().unwrap()), 0);
+}
+
+#[test]
+fn max_level_3_accepts_le2_and_rejects_above() {
+    let cfg = CheckConfig {
+        max_level: Some(3),
+        ..CheckConfig::default()
+    };
+
+    // Accepted under `--max-level 3`:
+    //   - `sort 1 : sort 2` (levels `< 3` on `sort`),
+    //   - `triv 3 : unit 3` (levels `≤ 3` on `unit`/`triv`),
+    //   - `wf 2 (unit 2) 0 : sort 2` (level `< 3` on `wf`),
+    //   - `sort 2 : sort 3` would put `sort 3` in `d.ty`, which is NOT allowed by
+    //     `declLevelsWithin 3` (since `d.ty` must itself be typed in `sort 3`, i.e., `l < 3`).
+    let ok_decls = vec![
+        Decl {
+            name: "s1".into(),
+            ty: rc(Node::Sort(2)),
+            body: Some(rc(Node::Sort(1))),
+        },
+        Decl {
+            name: "u3".into(),
+            ty: rc(Node::Unit(3)),
+            body: Some(rc(Node::Triv(3))),
+        },
+        Decl {
+            name: "wf2".into(),
+            ty: rc(Node::Sort(2)),
+            body: Some(rc(Node::Wf(2, rc(Node::Unit(2)), zero()))),
+        },
+    ];
+    let ok_report = check_env(&ok_decls, cfg);
+    assert_eq!(
+        ok_report.statuses,
+        vec![DeclStatus::Verified, DeclStatus::Verified, DeclStatus::Verified]
+    );
+
+    // Rejected with `Error::LevelOverflow` under `--max-level 3`:
+    //   - `sort 3` in `d.ty` (`sort 2 : sort 3`),
+    //   - `unit 4` (`triv 4 : unit 4`),
+    //   - `wf 3 (unit 3) 0 : sort 3`.
+    let bad_decls = vec![
+        Decl {
+            name: "bad_sort3".into(),
+            ty: rc(Node::Sort(3)),
+            body: Some(rc(Node::Sort(2))),
+        },
+        Decl {
+            name: "bad_unit4".into(),
+            ty: rc(Node::Unit(4)),
+            body: Some(rc(Node::Triv(4))),
+        },
+        Decl {
+            name: "bad_wf3".into(),
+            ty: rc(Node::Sort(3)),
+            body: Some(rc(Node::Wf(3, rc(Node::Unit(3)), zero()))),
+        },
+    ];
+    let bad_report = check_env(&bad_decls, cfg);
+    assert_eq!(
+        bad_report.statuses,
+        vec![
+            DeclStatus::Rejected(Error::LevelOverflow),
+            DeclStatus::Rejected(Error::LevelOverflow),
+            DeclStatus::Rejected(Error::LevelOverflow),
+        ]
+    );
 }

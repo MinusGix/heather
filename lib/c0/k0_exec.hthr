@@ -1,0 +1,847 @@
+// Pure Algorithmic Operational Semantics for K0 (`k0_exec`).
+//
+// Defines the exact operational reduction relation (`K0ReducesStep`, `K0Reduces`)
+// mirroring `CoreKernel/Spec/Reduction.lean` and `k0_5_core`'s 11-redex WHNF,
+// plus pure de Bruijn `loose_bvars` short-circuit lemmas (`k0_lift_noop_of_loose_le`,
+// `k0_subst_noop_of_loose_le`, `k0_loose_bvars_le_of_valid`) and the zero-axiom
+// `K0SoundnessMeta` record bridging operational/algorithmic checking into
+// `K0Spec` (`K0StrictEnvWFLe3`).
+//
+// Zero `IWf`, zero `M`, zero axioms — strictly K0-verified under Rust `k0_check`,
+// Lean 4 `k0_lean --max-level 3`, and bare-metal `./k0_5`.
+
+import k0_spec;
+import k0_5_sound;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+// ---------------------------------------------------------------------------
+// 1. De Bruijn `k0_loose_bvars` Short-Circuit & Monotonicity Lemmas
+//    (Used directly by `k0_5_core_sound` to justify `subst_lift`'s O(1)
+//     `loose <= depth` skip!)
+
+theorem nat_max_le_l_inv(a, b, m: Nat, h: a.max(b) <= m): a <= m {
+    Nat::le_trans(a, a.max(b), m, Nat::le_max_l(a, b), h)
+}
+
+theorem nat_max_le_r_inv(a, b, m: Nat, h: a.max(b) <= m): b <= m {
+    Nat::le_trans(b, a.max(b), m, Nat::le_max_r(a, b), h)
+}
+
+theorem nat_max4_inv(a, b, c, d, m: Nat, h: a.max(b).max(c).max(d) <= m):
+    (a <= m) ∧ ((b <= m) ∧ ((c <= m) ∧ (d <= m))) {
+    have h012 = nat_max_le_l_inv(a.max(b).max(c), d, m, h);
+    have h01 = nat_max_le_l_inv(a.max(b), c, m, h012);
+    ⟨nat_max_le_l_inv(a, b, m, h01), ⟨nat_max_le_r_inv(a, b, m, h01),
+     ⟨nat_max_le_r_inv(a.max(b), c, m, h012), nat_max_le_r_inv(a.max(b).max(c), d, m, h)⟩⟩⟩
+}
+
+theorem nat_sub_le_add_r(a, b, m: Nat, h: a - b <= m): a <= m + b {
+    match k0_nat_lt_dec(a, b) {
+        Inl(hlt) => Nat::le_trans(a, b, m + b, Nat::le_trans(a, a + 1, b, Nat::le_add_l(a, 1), hlt),
+            j(Nat::add_comm(b, m), λ x _ => b <= x, Nat::le_add_l(b, m))),
+        Inr(hge) => {
+            have eq_a: ((a - b) + b = a) = Nat::sub_add_cancel(b, a, hge);
+            j(eq_a, λ x _ => x <= m + b, Nat::add_le_mono_r(b, a - b, m, h))
+        },
+    }
+}
+
+theorem k0_nat_ltb_false_of_le(a, b: Nat, hle: b <= a): k0_nat_ltb(a, b) = False {
+    match k0_nat_ltb(a, b) as λ bb => (k0_nat_ltb(a, b) = bb) → bb = False {
+        False => λ _ => refl,
+        True => λ ht => {
+            have hlt: a < b = (a + 1).le_of_leb(b, ht);
+            false_elim(Nat::lt_irrefl(a, Nat::le_trans(a + 1, b, a, hlt, hle)))
+        },
+    }(refl)
+}
+
+theorem nat_leb_true_of_le(a, b: Nat, hle: a <= b): a.leb(b) = True {
+    match a as λ x => (y: Nat) → x <= y → x.leb(y) = True {
+        Zero => λ _ _ => refl,
+        Succ(a1) => λ y => match y as λ z => Succ(a1) <= z → Succ(a1).leb(z) = True {
+            Zero => λ h0 => false_elim(h0),
+            Succ(b1) => λ h1 => nat_leb_true_of_le(a1, b1, h1),
+        },
+    }(b, hle)
+}
+
+theorem k0_nat_ltb_true_of_lt(a, b: Nat, hlt: a < b): k0_nat_ltb(a, b) = True {
+    nat_leb_true_of_le(a + 1, b, hlt)
+}
+
+theorem k0_nat_eqb_false_of_lt(a, b: Nat, hlt: a < b): k0_nat_eqb(a, b) = False {
+    match k0_nat_eqb(a, b) as λ bb => (k0_nat_eqb(a, b) = bb) → bb = False {
+        False => λ _ => refl,
+        True => λ ht => {
+            have hba: b <= a = match a.leb(b) as λ b1 => (b1 && b.leb(a) = True) → b <= a {
+                True => λ h2 => b.le_of_leb(a, h2),
+                False => λ h2 => false_elim(j(h2, λ x _ => match x as λ _ => Type { True => logic::False, False => 0 = 0 }, refl)),
+            }(ht);
+            false_elim(Nat::lt_irrefl(a, Nat::le_trans(a + 1, b, a, hlt, hba)))
+        },
+    }(refl)
+}
+
+theorem nat_leb_false_of_lt(a, b: Nat, hlt: b < a): a.leb(b) = False {
+    match a as λ x => (y: Nat) → y < x → x.leb(y) = False {
+        Zero => λ _ h0 => false_elim(h0),
+        Succ(a1) => λ y => match y as λ z => z < Succ(a1) → Succ(a1).leb(z) = False {
+            Zero => λ _ => refl,
+            Succ(b1) => λ h1 => nat_leb_false_of_lt(a1, b1, h1),
+        },
+    }(b, hlt)
+}
+
+// If `k0_loose_bvars(e) <= cutoff`, then `k0_lift_aux(e, by_, cutoff) = e`.
+theorem k0_lift_aux_noop_of_loose_le(e: K0Expr, by_: Nat):
+    (cutoff: Nat) → k0_loose_bvars(e) <= cutoff → k0_lift_aux(e, by_, cutoff) = e {
+    match e as λ x => (c: Nat) → k0_loose_bvars(x) <= c → k0_lift_aux(x, by_, c) = x {
+        K0Var(i) => λ c hc => {
+            have hlt: i < c = hc;
+            have hfl: (c.leb(i) = False) = nat_leb_false_of_lt(c, i, hlt);
+            j(sym(hfl), λ b _ => (if b { K0Var(i + by_) } else { K0Var(i) }) = K0Var(i), refl)
+        },
+        K0Const(_) => λ _ _ => refl,
+        K0Sort(_) => λ _ _ => refl,
+        K0Pi(a, b) => λ c hc => {
+            have ha = k0_lift_aux_noop_of_loose_le(a, by_, c, nat_max_le_l_inv(k0_loose_bvars(a), k0_loose_bvars(b) - 1, c, hc));
+            have hb = k0_lift_aux_noop_of_loose_le(b, by_, c + 1,
+                nat_sub_le_add_r(k0_loose_bvars(b), 1, c, nat_max_le_r_inv(k0_loose_bvars(a), k0_loose_bvars(b) - 1, c, hc)));
+            trans(cong_fn<K0Expr, K0Expr>(λ x => K0Pi(x, k0_lift_aux(b, by_, c + 1)), ha),
+                cong_fn<K0Expr, K0Expr>(λ y => K0Pi(a, y), hb))
+        },
+        K0Lam(a, b) => λ c hc => {
+            have ha = k0_lift_aux_noop_of_loose_le(a, by_, c, nat_max_le_l_inv(k0_loose_bvars(a), k0_loose_bvars(b) - 1, c, hc));
+            have hb = k0_lift_aux_noop_of_loose_le(b, by_, c + 1,
+                nat_sub_le_add_r(k0_loose_bvars(b), 1, c, nat_max_le_r_inv(k0_loose_bvars(a), k0_loose_bvars(b) - 1, c, hc)));
+            trans(cong_fn<K0Expr, K0Expr>(λ x => K0Lam(x, k0_lift_aux(b, by_, c + 1)), ha),
+                cong_fn<K0Expr, K0Expr>(λ y => K0Lam(a, y), hb))
+        },
+        K0App(f, a) => λ c hc => {
+            have hf = k0_lift_aux_noop_of_loose_le(f, by_, c, nat_max_le_l_inv(k0_loose_bvars(f), k0_loose_bvars(a), c, hc));
+            have ha = k0_lift_aux_noop_of_loose_le(a, by_, c, nat_max_le_r_inv(k0_loose_bvars(f), k0_loose_bvars(a), c, hc));
+            trans(cong_fn<K0Expr, K0Expr>(λ x => K0App(x, k0_lift_aux(a, by_, c)), hf),
+                cong_fn<K0Expr, K0Expr>(λ y => K0App(f, y), ha))
+        },
+        K0Sigma(a, b) => λ c hc => {
+            have ha = k0_lift_aux_noop_of_loose_le(a, by_, c, nat_max_le_l_inv(k0_loose_bvars(a), k0_loose_bvars(b) - 1, c, hc));
+            have hb = k0_lift_aux_noop_of_loose_le(b, by_, c + 1,
+                nat_sub_le_add_r(k0_loose_bvars(b), 1, c, nat_max_le_r_inv(k0_loose_bvars(a), k0_loose_bvars(b) - 1, c, hc)));
+            trans(cong_fn<K0Expr, K0Expr>(λ x => K0Sigma(x, k0_lift_aux(b, by_, c + 1)), ha),
+                cong_fn<K0Expr, K0Expr>(λ y => K0Sigma(a, y), hb))
+        },
+        K0Pair(a, b, x, y) => λ c hc => {
+            let p = nat_max4_inv(k0_loose_bvars(a), k0_loose_bvars(b) - 1, k0_loose_bvars(x), k0_loose_bvars(y), c, hc);
+            have ha = k0_lift_aux_noop_of_loose_le(a, by_, c, p.left);
+            have hb = k0_lift_aux_noop_of_loose_le(b, by_, c + 1, nat_sub_le_add_r(k0_loose_bvars(b), 1, c, p.right.left));
+            have hx = k0_lift_aux_noop_of_loose_le(x, by_, c, p.right.right.left);
+            have hy = k0_lift_aux_noop_of_loose_le(y, by_, c, p.right.right.right);
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Pair(v, k0_lift_aux(b, by_, c + 1), k0_lift_aux(x, by_, c), k0_lift_aux(y, by_, c)), ha),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Pair(a, v, k0_lift_aux(x, by_, c), k0_lift_aux(y, by_, c)), hb),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Pair(a, b, v, k0_lift_aux(y, by_, c)), hx),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0Pair(a, b, x, v), hy))))
+        },
+        K0Fst(p) => λ c hc => cong_fn<K0Expr, K0Expr>(λ v => K0Fst(v), k0_lift_aux_noop_of_loose_le(p, by_, c, hc)),
+        K0Snd(p) => λ c hc => cong_fn<K0Expr, K0Expr>(λ v => K0Snd(v), k0_lift_aux_noop_of_loose_le(p, by_, c, hc)),
+        K0Unit(_) => λ _ _ => refl,
+        K0Triv(_) => λ _ _ => refl,
+        K0Empty(_) => λ _ _ => refl,
+        K0ElimEmpty(m, s) => λ c hc => {
+            have hm = k0_lift_aux_noop_of_loose_le(m, by_, c + 1,
+                nat_sub_le_add_r(k0_loose_bvars(m), 1, c, nat_max_le_l_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(s), c, hc)));
+            have hs = k0_lift_aux_noop_of_loose_le(s, by_, c, nat_max_le_r_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(s), c, hc));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimEmpty(v, k0_lift_aux(s, by_, c)), hm),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0ElimEmpty(m, v), hs))
+        },
+        K0Sum(a, b) => λ c hc => {
+            have ha = k0_lift_aux_noop_of_loose_le(a, by_, c, nat_max_le_l_inv(k0_loose_bvars(a), k0_loose_bvars(b), c, hc));
+            have hb = k0_lift_aux_noop_of_loose_le(b, by_, c, nat_max_le_r_inv(k0_loose_bvars(a), k0_loose_bvars(b), c, hc));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Sum(v, k0_lift_aux(b, by_, c)), ha),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0Sum(a, v), hb))
+        },
+        K0Inl(a, b, x) => λ c hc => {
+            have hab = nat_max_le_l_inv(k0_loose_bvars(a).max(k0_loose_bvars(b)), k0_loose_bvars(x), c, hc);
+            have ha = k0_lift_aux_noop_of_loose_le(a, by_, c, nat_max_le_l_inv(k0_loose_bvars(a), k0_loose_bvars(b), c, hab));
+            have hb = k0_lift_aux_noop_of_loose_le(b, by_, c, nat_max_le_r_inv(k0_loose_bvars(a), k0_loose_bvars(b), c, hab));
+            have hx = k0_lift_aux_noop_of_loose_le(x, by_, c, nat_max_le_r_inv(k0_loose_bvars(a).max(k0_loose_bvars(b)), k0_loose_bvars(x), c, hc));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Inl(v, k0_lift_aux(b, by_, c), k0_lift_aux(x, by_, c)), ha),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Inl(a, v, k0_lift_aux(x, by_, c)), hb),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0Inl(a, b, v), hx)))
+        },
+        K0Inr(a, b, x) => λ c hc => {
+            have hab = nat_max_le_l_inv(k0_loose_bvars(a).max(k0_loose_bvars(b)), k0_loose_bvars(x), c, hc);
+            have ha = k0_lift_aux_noop_of_loose_le(a, by_, c, nat_max_le_l_inv(k0_loose_bvars(a), k0_loose_bvars(b), c, hab));
+            have hb = k0_lift_aux_noop_of_loose_le(b, by_, c, nat_max_le_r_inv(k0_loose_bvars(a), k0_loose_bvars(b), c, hab));
+            have hx = k0_lift_aux_noop_of_loose_le(x, by_, c, nat_max_le_r_inv(k0_loose_bvars(a).max(k0_loose_bvars(b)), k0_loose_bvars(x), c, hc));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Inr(v, k0_lift_aux(b, by_, c), k0_lift_aux(x, by_, c)), ha),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Inr(a, v, k0_lift_aux(x, by_, c)), hb),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0Inr(a, b, v), hx)))
+        },
+        K0Case(m, cl, cr, s) => λ c hc => {
+            let p = nat_max4_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(cl) - 1, k0_loose_bvars(cr) - 1, k0_loose_bvars(s), c, hc);
+            have hm = k0_lift_aux_noop_of_loose_le(m, by_, c + 1, nat_sub_le_add_r(k0_loose_bvars(m), 1, c, p.left));
+            have hcl = k0_lift_aux_noop_of_loose_le(cl, by_, c + 1, nat_sub_le_add_r(k0_loose_bvars(cl), 1, c, p.right.left));
+            have hcr = k0_lift_aux_noop_of_loose_le(cr, by_, c + 1, nat_sub_le_add_r(k0_loose_bvars(cr), 1, c, p.right.right.left));
+            have hs = k0_lift_aux_noop_of_loose_le(s, by_, c, p.right.right.right);
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Case(v, k0_lift_aux(cl, by_, c + 1), k0_lift_aux(cr, by_, c + 1), k0_lift_aux(s, by_, c)), hm),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Case(m, v, k0_lift_aux(cr, by_, c + 1), k0_lift_aux(s, by_, c)), hcl),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Case(m, cl, v, k0_lift_aux(s, by_, c)), hcr),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0Case(m, cl, cr, v), hs))))
+        },
+        K0Nat => λ _ _ => refl,
+        K0Zero => λ _ _ => refl,
+        K0NatLit(_) => λ _ _ => refl,
+        K0Succ(n) => λ c hc => cong_fn<K0Expr, K0Expr>(λ v => K0Succ(v), k0_lift_aux_noop_of_loose_le(n, by_, c, hc)),
+        K0ElimNat(m, b, st, s) => λ c hc => {
+            let p = nat_max4_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(b), k0_loose_bvars(st) - 2, k0_loose_bvars(s), c, hc);
+            have hm = k0_lift_aux_noop_of_loose_le(m, by_, c + 1, nat_sub_le_add_r(k0_loose_bvars(m), 1, c, p.left));
+            have hb = k0_lift_aux_noop_of_loose_le(b, by_, c, p.right.left);
+            have hst = k0_lift_aux_noop_of_loose_le(st, by_, c + 2, nat_sub_le_add_r(k0_loose_bvars(st), 2, c, p.right.right.left));
+            have hs = k0_lift_aux_noop_of_loose_le(s, by_, c, p.right.right.right);
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimNat(v, k0_lift_aux(b, by_, c), k0_lift_aux(st, by_, c + 2), k0_lift_aux(s, by_, c)), hm),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimNat(m, v, k0_lift_aux(st, by_, c + 2), k0_lift_aux(s, by_, c)), hb),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimNat(m, b, v, k0_lift_aux(s, by_, c)), hst),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0ElimNat(m, b, st, v), hs))))
+        },
+        K0Id(t, l, r) => λ c hc => {
+            have htl = nat_max_le_l_inv(k0_loose_bvars(t).max(k0_loose_bvars(l)), k0_loose_bvars(r), c, hc);
+            have ht = k0_lift_aux_noop_of_loose_le(t, by_, c, nat_max_le_l_inv(k0_loose_bvars(t), k0_loose_bvars(l), c, htl));
+            have hl = k0_lift_aux_noop_of_loose_le(l, by_, c, nat_max_le_r_inv(k0_loose_bvars(t), k0_loose_bvars(l), c, htl));
+            have hr = k0_lift_aux_noop_of_loose_le(r, by_, c, nat_max_le_r_inv(k0_loose_bvars(t).max(k0_loose_bvars(l)), k0_loose_bvars(r), c, hc));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Id(v, k0_lift_aux(l, by_, c), k0_lift_aux(r, by_, c)), ht),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Id(t, v, k0_lift_aux(r, by_, c)), hl),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0Id(t, l, v), hr)))
+        },
+        K0Refl(t, a) => λ c hc => {
+            have ht = k0_lift_aux_noop_of_loose_le(t, by_, c, nat_max_le_l_inv(k0_loose_bvars(t), k0_loose_bvars(a), c, hc));
+            have ha = k0_lift_aux_noop_of_loose_le(a, by_, c, nat_max_le_r_inv(k0_loose_bvars(t), k0_loose_bvars(a), c, hc));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Refl(v, k0_lift_aux(a, by_, c)), ht),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0Refl(t, v), ha))
+        },
+        K0J(m, r, eq) => λ c hc => {
+            have hmr = nat_max_le_l_inv((k0_loose_bvars(m) - 2).max(k0_loose_bvars(r)), k0_loose_bvars(eq), c, hc);
+            have hm = k0_lift_aux_noop_of_loose_le(m, by_, c + 2,
+                nat_sub_le_add_r(k0_loose_bvars(m), 2, c, nat_max_le_l_inv(k0_loose_bvars(m) - 2, k0_loose_bvars(r), c, hmr)));
+            have hr = k0_lift_aux_noop_of_loose_le(r, by_, c, nat_max_le_r_inv(k0_loose_bvars(m) - 2, k0_loose_bvars(r), c, hmr));
+            have heq = k0_lift_aux_noop_of_loose_le(eq, by_, c, nat_max_le_r_inv((k0_loose_bvars(m) - 2).max(k0_loose_bvars(r)), k0_loose_bvars(eq), c, hc));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0J(v, k0_lift_aux(r, by_, c), k0_lift_aux(eq, by_, c)), hm),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0J(m, v, k0_lift_aux(eq, by_, c)), hr),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0J(m, r, v), heq)))
+        },
+        K0SEq(t, l, r) => λ c hc => {
+            have htl = nat_max_le_l_inv(k0_loose_bvars(t).max(k0_loose_bvars(l)), k0_loose_bvars(r), c, hc);
+            have ht = k0_lift_aux_noop_of_loose_le(t, by_, c, nat_max_le_l_inv(k0_loose_bvars(t), k0_loose_bvars(l), c, htl));
+            have hl = k0_lift_aux_noop_of_loose_le(l, by_, c, nat_max_le_r_inv(k0_loose_bvars(t), k0_loose_bvars(l), c, htl));
+            have hr = k0_lift_aux_noop_of_loose_le(r, by_, c, nat_max_le_r_inv(k0_loose_bvars(t).max(k0_loose_bvars(l)), k0_loose_bvars(r), c, hc));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0SEq(v, k0_lift_aux(l, by_, c), k0_lift_aux(r, by_, c)), ht),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0SEq(t, v, k0_lift_aux(r, by_, c)), hl),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0SEq(t, l, v), hr)))
+        },
+        K0SRefl(t, a) => λ c hc => {
+            have ht = k0_lift_aux_noop_of_loose_le(t, by_, c, nat_max_le_l_inv(k0_loose_bvars(t), k0_loose_bvars(a), c, hc));
+            have ha = k0_lift_aux_noop_of_loose_le(a, by_, c, nat_max_le_r_inv(k0_loose_bvars(t), k0_loose_bvars(a), c, hc));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0SRefl(v, k0_lift_aux(a, by_, c)), ht),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0SRefl(t, v), ha))
+        },
+        K0SEmpty(_) => λ _ _ => refl,
+        K0ElimSEmpty(m, s) => λ c hc => {
+            have hm = k0_lift_aux_noop_of_loose_le(m, by_, c + 1,
+                nat_sub_le_add_r(k0_loose_bvars(m), 1, c, nat_max_le_l_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(s), c, hc)));
+            have hs = k0_lift_aux_noop_of_loose_le(s, by_, c, nat_max_le_r_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(s), c, hc));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimSEmpty(v, k0_lift_aux(s, by_, c)), hm),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0ElimSEmpty(m, v), hs))
+        },
+        K0Squash(a) => λ c hc => cong_fn<K0Expr, K0Expr>(λ v => K0Squash(v), k0_lift_aux_noop_of_loose_le(a, by_, c, hc)),
+        K0MkSquash(t, a) => λ c hc => {
+            have ht = k0_lift_aux_noop_of_loose_le(t, by_, c, nat_max_le_l_inv(k0_loose_bvars(t), k0_loose_bvars(a), c, hc));
+            have ha = k0_lift_aux_noop_of_loose_le(a, by_, c, nat_max_le_r_inv(k0_loose_bvars(t), k0_loose_bvars(a), c, hc));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0MkSquash(v, k0_lift_aux(a, by_, c)), ht),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0MkSquash(t, v), ha))
+        },
+        K0ElimSquash(m, ca, s) => λ c hc => {
+            have hmc = nat_max_le_l_inv((k0_loose_bvars(m) - 1).max(k0_loose_bvars(ca) - 1), k0_loose_bvars(s), c, hc);
+            have hm = k0_lift_aux_noop_of_loose_le(m, by_, c + 1,
+                nat_sub_le_add_r(k0_loose_bvars(m), 1, c, nat_max_le_l_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(ca) - 1, c, hmc)));
+            have hca = k0_lift_aux_noop_of_loose_le(ca, by_, c + 1,
+                nat_sub_le_add_r(k0_loose_bvars(ca), 1, c, nat_max_le_r_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(ca) - 1, c, hmc)));
+            have hs = k0_lift_aux_noop_of_loose_le(s, by_, c, nat_max_le_r_inv((k0_loose_bvars(m) - 1).max(k0_loose_bvars(ca) - 1), k0_loose_bvars(s), c, hc));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimSquash(v, k0_lift_aux(ca, by_, c + 1), k0_lift_aux(s, by_, c)), hm),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimSquash(m, v, k0_lift_aux(s, by_, c)), hca),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0ElimSquash(m, ca, v), hs)))
+        },
+        K0UnsquashEmpty(s) => λ c hc => cong_fn<K0Expr, K0Expr>(λ v => K0UnsquashEmpty(v), k0_lift_aux_noop_of_loose_le(s, by_, c, hc)),
+        K0W(s, p) => λ c hc => {
+            have hs = k0_lift_aux_noop_of_loose_le(s, by_, c, nat_max_le_l_inv(k0_loose_bvars(s), k0_loose_bvars(p) - 1, c, hc));
+            have hp = k0_lift_aux_noop_of_loose_le(p, by_, c + 1,
+                nat_sub_le_add_r(k0_loose_bvars(p), 1, c, nat_max_le_r_inv(k0_loose_bvars(s), k0_loose_bvars(p) - 1, c, hc)));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0W(v, k0_lift_aux(p, by_, c + 1)), hs),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0W(s, v), hp))
+        },
+        K0Sup(s, p, a, f) => λ c hc => {
+            let q = nat_max4_inv(k0_loose_bvars(s), k0_loose_bvars(p) - 1, k0_loose_bvars(a), k0_loose_bvars(f), c, hc);
+            have hs = k0_lift_aux_noop_of_loose_le(s, by_, c, q.left);
+            have hp = k0_lift_aux_noop_of_loose_le(p, by_, c + 1, nat_sub_le_add_r(k0_loose_bvars(p), 1, c, q.right.left));
+            have ha = k0_lift_aux_noop_of_loose_le(a, by_, c, q.right.right.left);
+            have hf = k0_lift_aux_noop_of_loose_le(f, by_, c, q.right.right.right);
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Sup(v, k0_lift_aux(p, by_, c + 1), k0_lift_aux(a, by_, c), k0_lift_aux(f, by_, c)), hs),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Sup(s, v, k0_lift_aux(a, by_, c), k0_lift_aux(f, by_, c)), hp),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Sup(s, p, v, k0_lift_aux(f, by_, c)), ha),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0Sup(s, p, a, v), hf))))
+        },
+        K0ElimW(m, st, s) => λ c hc => {
+            have hms = nat_max_le_l_inv((k0_loose_bvars(m) - 1).max(k0_loose_bvars(st) - 3), k0_loose_bvars(s), c, hc);
+            have hm = k0_lift_aux_noop_of_loose_le(m, by_, c + 1,
+                nat_sub_le_add_r(k0_loose_bvars(m), 1, c, nat_max_le_l_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(st) - 3, c, hms)));
+            have hst = k0_lift_aux_noop_of_loose_le(st, by_, c + 3,
+                nat_sub_le_add_r(k0_loose_bvars(st), 3, c, nat_max_le_r_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(st) - 3, c, hms)));
+            have hs = k0_lift_aux_noop_of_loose_le(s, by_, c, nat_max_le_r_inv((k0_loose_bvars(m) - 1).max(k0_loose_bvars(st) - 3), k0_loose_bvars(s), c, hc));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimW(v, k0_lift_aux(st, by_, c + 3), k0_lift_aux(s, by_, c)), hm),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimW(m, v, k0_lift_aux(s, by_, c)), hst),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0ElimW(m, st, v), hs)))
+        },
+        K0Wf(l, s, ar) => λ c hc => {
+            have hs = k0_lift_aux_noop_of_loose_le(s, by_, c, nat_max_le_l_inv(k0_loose_bvars(s), k0_loose_bvars(ar) - 1, c, hc));
+            have har = k0_lift_aux_noop_of_loose_le(ar, by_, c + 1,
+                nat_sub_le_add_r(k0_loose_bvars(ar), 1, c, nat_max_le_r_inv(k0_loose_bvars(s), k0_loose_bvars(ar) - 1, c, hc)));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Wf(l, v, k0_lift_aux(ar, by_, c + 1)), hs),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0Wf(l, s, v), har))
+        },
+        K0Supf(l, s, ar, a, cs) => λ c hc => {
+            let q = nat_max4_inv(k0_loose_bvars(s), k0_loose_bvars(ar) - 1, k0_loose_bvars(a), k0_loose_bvars(cs), c, hc);
+            have hs = k0_lift_aux_noop_of_loose_le(s, by_, c, q.left);
+            have har = k0_lift_aux_noop_of_loose_le(ar, by_, c + 1, nat_sub_le_add_r(k0_loose_bvars(ar), 1, c, q.right.left));
+            have ha = k0_lift_aux_noop_of_loose_le(a, by_, c, q.right.right.left);
+            have hcs = k0_lift_aux_noop_of_loose_le(cs, by_, c, q.right.right.right);
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Supf(l, v, k0_lift_aux(ar, by_, c + 1), k0_lift_aux(a, by_, c), k0_lift_aux(cs, by_, c)), hs),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Supf(l, s, v, k0_lift_aux(a, by_, c), k0_lift_aux(cs, by_, c)), har),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Supf(l, s, ar, v, k0_lift_aux(cs, by_, c)), ha),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0Supf(l, s, ar, a, v), hcs))))
+        },
+        K0ElimWf(m, st, s) => λ c hc => {
+            have hms = nat_max_le_l_inv((k0_loose_bvars(m) - 1).max(k0_loose_bvars(st) - 3), k0_loose_bvars(s), c, hc);
+            have hm = k0_lift_aux_noop_of_loose_le(m, by_, c + 1,
+                nat_sub_le_add_r(k0_loose_bvars(m), 1, c, nat_max_le_l_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(st) - 3, c, hms)));
+            have hst = k0_lift_aux_noop_of_loose_le(st, by_, c + 3,
+                nat_sub_le_add_r(k0_loose_bvars(st), 3, c, nat_max_le_r_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(st) - 3, c, hms)));
+            have hs = k0_lift_aux_noop_of_loose_le(s, by_, c, nat_max_le_r_inv((k0_loose_bvars(m) - 1).max(k0_loose_bvars(st) - 3), k0_loose_bvars(s), c, hc));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimWf(v, k0_lift_aux(st, by_, c + 3), k0_lift_aux(s, by_, c)), hm),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimWf(m, v, k0_lift_aux(s, by_, c)), hst),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0ElimWf(m, st, v), hs)))
+        },
+    }
+}
+
+theorem k0_lift_noop_of_loose_le(e: K0Expr, by_, cutoff: Nat, hle: k0_loose_bvars(e) <= cutoff):
+    k0_lift(e, by_, cutoff) = e {
+    match by_ {
+        Zero => refl,
+        Succ(k) => k0_lift_aux_noop_of_loose_le(e, Succ(k), cutoff, hle),
+    }
+}
+
+theorem k0_subst_at_noop_of_loose_le(e, val: K0Expr):
+    (depth: Nat) → k0_loose_bvars(e) <= depth → k0_subst_at(e, val, depth) = e {
+    match e as λ x => (d: Nat) → k0_loose_bvars(x) <= d → k0_subst_at(x, val, d) = x {
+        K0Var(i) => λ d hd => {
+            have hlt: i < d = hd;
+            have hne: (k0_nat_eqb(i, d) = False) = k0_nat_eqb_false_of_lt(i, d, hlt);
+            have hnlt: (k0_nat_ltb(d, i) = False) =
+                k0_nat_ltb_false_of_le(d, i, Nat::le_trans(i, i + 1, d, Nat::le_add_l(i, 1), hlt));
+            j(sym(hne), λ b1 _ => (if b1 { k0_lift(val, d, 0) } else { if k0_nat_ltb(d, i) { K0Var(i - 1) } else { K0Var(i) } }) = K0Var(i),
+                j(sym(hnlt), λ b2 _ => (if b2 { K0Var(i - 1) } else { K0Var(i) }) = K0Var(i), refl))
+        },
+        K0Const(_) => λ _ _ => refl,
+        K0Sort(_) => λ _ _ => refl,
+        K0Pi(a, b) => λ d hd => {
+            have ha = k0_subst_at_noop_of_loose_le(a, val, d, nat_max_le_l_inv(k0_loose_bvars(a), k0_loose_bvars(b) - 1, d, hd));
+            have hb = k0_subst_at_noop_of_loose_le(b, val, d + 1,
+                nat_sub_le_add_r(k0_loose_bvars(b), 1, d, nat_max_le_r_inv(k0_loose_bvars(a), k0_loose_bvars(b) - 1, d, hd)));
+            trans(cong_fn<K0Expr, K0Expr>(λ x => K0Pi(x, k0_subst_at(b, val, d + 1)), ha),
+                cong_fn<K0Expr, K0Expr>(λ y => K0Pi(a, y), hb))
+        },
+        K0Lam(a, b) => λ d hd => {
+            have ha = k0_subst_at_noop_of_loose_le(a, val, d, nat_max_le_l_inv(k0_loose_bvars(a), k0_loose_bvars(b) - 1, d, hd));
+            have hb = k0_subst_at_noop_of_loose_le(b, val, d + 1,
+                nat_sub_le_add_r(k0_loose_bvars(b), 1, d, nat_max_le_r_inv(k0_loose_bvars(a), k0_loose_bvars(b) - 1, d, hd)));
+            trans(cong_fn<K0Expr, K0Expr>(λ x => K0Lam(x, k0_subst_at(b, val, d + 1)), ha),
+                cong_fn<K0Expr, K0Expr>(λ y => K0Lam(a, y), hb))
+        },
+        K0App(f, a) => λ d hd => {
+            have hf = k0_subst_at_noop_of_loose_le(f, val, d, nat_max_le_l_inv(k0_loose_bvars(f), k0_loose_bvars(a), d, hd));
+            have ha = k0_subst_at_noop_of_loose_le(a, val, d, nat_max_le_r_inv(k0_loose_bvars(f), k0_loose_bvars(a), d, hd));
+            trans(cong_fn<K0Expr, K0Expr>(λ x => K0App(x, k0_subst_at(a, val, d)), hf),
+                cong_fn<K0Expr, K0Expr>(λ y => K0App(f, y), ha))
+        },
+        K0Sigma(a, b) => λ d hd => {
+            have ha = k0_subst_at_noop_of_loose_le(a, val, d, nat_max_le_l_inv(k0_loose_bvars(a), k0_loose_bvars(b) - 1, d, hd));
+            have hb = k0_subst_at_noop_of_loose_le(b, val, d + 1,
+                nat_sub_le_add_r(k0_loose_bvars(b), 1, d, nat_max_le_r_inv(k0_loose_bvars(a), k0_loose_bvars(b) - 1, d, hd)));
+            trans(cong_fn<K0Expr, K0Expr>(λ x => K0Sigma(x, k0_subst_at(b, val, d + 1)), ha),
+                cong_fn<K0Expr, K0Expr>(λ y => K0Sigma(a, y), hb))
+        },
+        K0Pair(a, b, x, y) => λ d hd => {
+            let p = nat_max4_inv(k0_loose_bvars(a), k0_loose_bvars(b) - 1, k0_loose_bvars(x), k0_loose_bvars(y), d, hd);
+            have ha = k0_subst_at_noop_of_loose_le(a, val, d, p.left);
+            have hb = k0_subst_at_noop_of_loose_le(b, val, d + 1, nat_sub_le_add_r(k0_loose_bvars(b), 1, d, p.right.left));
+            have hx = k0_subst_at_noop_of_loose_le(x, val, d, p.right.right.left);
+            have hy = k0_subst_at_noop_of_loose_le(y, val, d, p.right.right.right);
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Pair(v, k0_subst_at(b, val, d + 1), k0_subst_at(x, val, d), k0_subst_at(y, val, d)), ha),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Pair(a, v, k0_subst_at(x, val, d), k0_subst_at(y, val, d)), hb),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Pair(a, b, v, k0_subst_at(y, val, d)), hx),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0Pair(a, b, x, v), hy))))
+        },
+        K0Fst(p) => λ d hd => cong_fn<K0Expr, K0Expr>(λ v => K0Fst(v), k0_subst_at_noop_of_loose_le(p, val, d, hd)),
+        K0Snd(p) => λ d hd => cong_fn<K0Expr, K0Expr>(λ v => K0Snd(v), k0_subst_at_noop_of_loose_le(p, val, d, hd)),
+        K0Unit(_) => λ _ _ => refl,
+        K0Triv(_) => λ _ _ => refl,
+        K0Empty(_) => λ _ _ => refl,
+        K0ElimEmpty(m, s) => λ d hd => {
+            have hm = k0_subst_at_noop_of_loose_le(m, val, d + 1,
+                nat_sub_le_add_r(k0_loose_bvars(m), 1, d, nat_max_le_l_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(s), d, hd)));
+            have hs = k0_subst_at_noop_of_loose_le(s, val, d, nat_max_le_r_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(s), d, hd));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimEmpty(v, k0_subst_at(s, val, d)), hm),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0ElimEmpty(m, v), hs))
+        },
+        K0Sum(a, b) => λ d hd => {
+            have ha = k0_subst_at_noop_of_loose_le(a, val, d, nat_max_le_l_inv(k0_loose_bvars(a), k0_loose_bvars(b), d, hd));
+            have hb = k0_subst_at_noop_of_loose_le(b, val, d, nat_max_le_r_inv(k0_loose_bvars(a), k0_loose_bvars(b), d, hd));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Sum(v, k0_subst_at(b, val, d)), ha),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0Sum(a, v), hb))
+        },
+        K0Inl(a, b, x) => λ d hd => {
+            have hab = nat_max_le_l_inv(k0_loose_bvars(a).max(k0_loose_bvars(b)), k0_loose_bvars(x), d, hd);
+            have ha = k0_subst_at_noop_of_loose_le(a, val, d, nat_max_le_l_inv(k0_loose_bvars(a), k0_loose_bvars(b), d, hab));
+            have hb = k0_subst_at_noop_of_loose_le(b, val, d, nat_max_le_r_inv(k0_loose_bvars(a), k0_loose_bvars(b), d, hab));
+            have hx = k0_subst_at_noop_of_loose_le(x, val, d, nat_max_le_r_inv(k0_loose_bvars(a).max(k0_loose_bvars(b)), k0_loose_bvars(x), d, hd));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Inl(v, k0_subst_at(b, val, d), k0_subst_at(x, val, d)), ha),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Inl(a, v, k0_subst_at(x, val, d)), hb),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0Inl(a, b, v), hx)))
+        },
+        K0Inr(a, b, x) => λ d hd => {
+            have hab = nat_max_le_l_inv(k0_loose_bvars(a).max(k0_loose_bvars(b)), k0_loose_bvars(x), d, hd);
+            have ha = k0_subst_at_noop_of_loose_le(a, val, d, nat_max_le_l_inv(k0_loose_bvars(a), k0_loose_bvars(b), d, hab));
+            have hb = k0_subst_at_noop_of_loose_le(b, val, d, nat_max_le_r_inv(k0_loose_bvars(a), k0_loose_bvars(b), d, hab));
+            have hx = k0_subst_at_noop_of_loose_le(x, val, d, nat_max_le_r_inv(k0_loose_bvars(a).max(k0_loose_bvars(b)), k0_loose_bvars(x), d, hd));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Inr(v, k0_subst_at(b, val, d), k0_subst_at(x, val, d)), ha),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Inr(a, v, k0_subst_at(x, val, d)), hb),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0Inr(a, b, v), hx)))
+        },
+        K0Case(m, cl, cr, s) => λ d hd => {
+            let p = nat_max4_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(cl) - 1, k0_loose_bvars(cr) - 1, k0_loose_bvars(s), d, hd);
+            have hm = k0_subst_at_noop_of_loose_le(m, val, d + 1, nat_sub_le_add_r(k0_loose_bvars(m), 1, d, p.left));
+            have hcl = k0_subst_at_noop_of_loose_le(cl, val, d + 1, nat_sub_le_add_r(k0_loose_bvars(cl), 1, d, p.right.left));
+            have hcr = k0_subst_at_noop_of_loose_le(cr, val, d + 1, nat_sub_le_add_r(k0_loose_bvars(cr), 1, d, p.right.right.left));
+            have hs = k0_subst_at_noop_of_loose_le(s, val, d, p.right.right.right);
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Case(v, k0_subst_at(cl, val, d + 1), k0_subst_at(cr, val, d + 1), k0_subst_at(s, val, d)), hm),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Case(m, v, k0_subst_at(cr, val, d + 1), k0_subst_at(s, val, d)), hcl),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Case(m, cl, v, k0_subst_at(s, val, d)), hcr),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0Case(m, cl, cr, v), hs))))
+        },
+        K0Nat => λ _ _ => refl,
+        K0Zero => λ _ _ => refl,
+        K0NatLit(_) => λ _ _ => refl,
+        K0Succ(n) => λ d hd => cong_fn<K0Expr, K0Expr>(λ v => K0Succ(v), k0_subst_at_noop_of_loose_le(n, val, d, hd)),
+        K0ElimNat(m, b, st, s) => λ d hd => {
+            let p = nat_max4_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(b), k0_loose_bvars(st) - 2, k0_loose_bvars(s), d, hd);
+            have hm = k0_subst_at_noop_of_loose_le(m, val, d + 1, nat_sub_le_add_r(k0_loose_bvars(m), 1, d, p.left));
+            have hb = k0_subst_at_noop_of_loose_le(b, val, d, p.right.left);
+            have hst = k0_subst_at_noop_of_loose_le(st, val, d + 2, nat_sub_le_add_r(k0_loose_bvars(st), 2, d, p.right.right.left));
+            have hs = k0_subst_at_noop_of_loose_le(s, val, d, p.right.right.right);
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimNat(v, k0_subst_at(b, val, d), k0_subst_at(st, val, d + 2), k0_subst_at(s, val, d)), hm),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimNat(m, v, k0_subst_at(st, val, d + 2), k0_subst_at(s, val, d)), hb),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimNat(m, b, v, k0_subst_at(s, val, d)), hst),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0ElimNat(m, b, st, v), hs))))
+        },
+        K0Id(t, l, r) => λ d hd => {
+            have htl = nat_max_le_l_inv(k0_loose_bvars(t).max(k0_loose_bvars(l)), k0_loose_bvars(r), d, hd);
+            have ht = k0_subst_at_noop_of_loose_le(t, val, d, nat_max_le_l_inv(k0_loose_bvars(t), k0_loose_bvars(l), d, htl));
+            have hl = k0_subst_at_noop_of_loose_le(l, val, d, nat_max_le_r_inv(k0_loose_bvars(t), k0_loose_bvars(l), d, htl));
+            have hr = k0_subst_at_noop_of_loose_le(r, val, d, nat_max_le_r_inv(k0_loose_bvars(t).max(k0_loose_bvars(l)), k0_loose_bvars(r), d, hd));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Id(v, k0_subst_at(l, val, d), k0_subst_at(r, val, d)), ht),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Id(t, v, k0_subst_at(r, val, d)), hl),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0Id(t, l, v), hr)))
+        },
+        K0Refl(t, a) => λ d hd => {
+            have ht = k0_subst_at_noop_of_loose_le(t, val, d, nat_max_le_l_inv(k0_loose_bvars(t), k0_loose_bvars(a), d, hd));
+            have ha = k0_subst_at_noop_of_loose_le(a, val, d, nat_max_le_r_inv(k0_loose_bvars(t), k0_loose_bvars(a), d, hd));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Refl(v, k0_subst_at(a, val, d)), ht),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0Refl(t, v), ha))
+        },
+        K0J(m, r, eq) => λ d hd => {
+            have hmr = nat_max_le_l_inv((k0_loose_bvars(m) - 2).max(k0_loose_bvars(r)), k0_loose_bvars(eq), d, hd);
+            have hm = k0_subst_at_noop_of_loose_le(m, val, d + 2,
+                nat_sub_le_add_r(k0_loose_bvars(m), 2, d, nat_max_le_l_inv(k0_loose_bvars(m) - 2, k0_loose_bvars(r), d, hmr)));
+            have hr = k0_subst_at_noop_of_loose_le(r, val, d, nat_max_le_r_inv(k0_loose_bvars(m) - 2, k0_loose_bvars(r), d, hmr));
+            have heq = k0_subst_at_noop_of_loose_le(eq, val, d, nat_max_le_r_inv((k0_loose_bvars(m) - 2).max(k0_loose_bvars(r)), k0_loose_bvars(eq), d, hd));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0J(v, k0_subst_at(r, val, d), k0_subst_at(eq, val, d)), hm),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0J(m, v, k0_subst_at(eq, val, d)), hr),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0J(m, r, v), heq)))
+        },
+        K0SEq(t, l, r) => λ d hd => {
+            have htl = nat_max_le_l_inv(k0_loose_bvars(t).max(k0_loose_bvars(l)), k0_loose_bvars(r), d, hd);
+            have ht = k0_subst_at_noop_of_loose_le(t, val, d, nat_max_le_l_inv(k0_loose_bvars(t), k0_loose_bvars(l), d, htl));
+            have hl = k0_subst_at_noop_of_loose_le(l, val, d, nat_max_le_r_inv(k0_loose_bvars(t), k0_loose_bvars(l), d, htl));
+            have hr = k0_subst_at_noop_of_loose_le(r, val, d, nat_max_le_r_inv(k0_loose_bvars(t).max(k0_loose_bvars(l)), k0_loose_bvars(r), d, hd));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0SEq(v, k0_subst_at(l, val, d), k0_subst_at(r, val, d)), ht),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0SEq(t, v, k0_subst_at(r, val, d)), hl),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0SEq(t, l, v), hr)))
+        },
+        K0SRefl(t, a) => λ d hd => {
+            have ht = k0_subst_at_noop_of_loose_le(t, val, d, nat_max_le_l_inv(k0_loose_bvars(t), k0_loose_bvars(a), d, hd));
+            have ha = k0_subst_at_noop_of_loose_le(a, val, d, nat_max_le_r_inv(k0_loose_bvars(t), k0_loose_bvars(a), d, hd));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0SRefl(v, k0_subst_at(a, val, d)), ht),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0SRefl(t, v), ha))
+        },
+        K0SEmpty(_) => λ _ _ => refl,
+        K0ElimSEmpty(m, s) => λ d hd => {
+            have hm = k0_subst_at_noop_of_loose_le(m, val, d + 1,
+                nat_sub_le_add_r(k0_loose_bvars(m), 1, d, nat_max_le_l_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(s), d, hd)));
+            have hs = k0_subst_at_noop_of_loose_le(s, val, d, nat_max_le_r_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(s), d, hd));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimSEmpty(v, k0_subst_at(s, val, d)), hm),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0ElimSEmpty(m, v), hs))
+        },
+        K0Squash(a) => λ d hd => cong_fn<K0Expr, K0Expr>(λ v => K0Squash(v), k0_subst_at_noop_of_loose_le(a, val, d, hd)),
+        K0MkSquash(t, a) => λ d hd => {
+            have ht = k0_subst_at_noop_of_loose_le(t, val, d, nat_max_le_l_inv(k0_loose_bvars(t), k0_loose_bvars(a), d, hd));
+            have ha = k0_subst_at_noop_of_loose_le(a, val, d, nat_max_le_r_inv(k0_loose_bvars(t), k0_loose_bvars(a), d, hd));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0MkSquash(v, k0_subst_at(a, val, d)), ht),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0MkSquash(t, v), ha))
+        },
+        K0ElimSquash(m, ca, s) => λ d hd => {
+            have hmc = nat_max_le_l_inv((k0_loose_bvars(m) - 1).max(k0_loose_bvars(ca) - 1), k0_loose_bvars(s), d, hd);
+            have hm = k0_subst_at_noop_of_loose_le(m, val, d + 1,
+                nat_sub_le_add_r(k0_loose_bvars(m), 1, d, nat_max_le_l_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(ca) - 1, d, hmc)));
+            have hca = k0_subst_at_noop_of_loose_le(ca, val, d + 1,
+                nat_sub_le_add_r(k0_loose_bvars(ca), 1, d, nat_max_le_r_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(ca) - 1, d, hmc)));
+            have hs = k0_subst_at_noop_of_loose_le(s, val, d, nat_max_le_r_inv((k0_loose_bvars(m) - 1).max(k0_loose_bvars(ca) - 1), k0_loose_bvars(s), d, hd));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimSquash(v, k0_subst_at(ca, val, d + 1), k0_subst_at(s, val, d)), hm),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimSquash(m, v, k0_subst_at(s, val, d)), hca),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0ElimSquash(m, ca, v), hs)))
+        },
+        K0UnsquashEmpty(s) => λ d hd => cong_fn<K0Expr, K0Expr>(λ v => K0UnsquashEmpty(v), k0_subst_at_noop_of_loose_le(s, val, d, hd)),
+        K0W(s, p) => λ d hd => {
+            have hs = k0_subst_at_noop_of_loose_le(s, val, d, nat_max_le_l_inv(k0_loose_bvars(s), k0_loose_bvars(p) - 1, d, hd));
+            have hp = k0_subst_at_noop_of_loose_le(p, val, d + 1,
+                nat_sub_le_add_r(k0_loose_bvars(p), 1, d, nat_max_le_r_inv(k0_loose_bvars(s), k0_loose_bvars(p) - 1, d, hd)));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0W(v, k0_subst_at(p, val, d + 1)), hs),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0W(s, v), hp))
+        },
+        K0Sup(s, p, a, f) => λ d hd => {
+            let q = nat_max4_inv(k0_loose_bvars(s), k0_loose_bvars(p) - 1, k0_loose_bvars(a), k0_loose_bvars(f), d, hd);
+            have hs = k0_subst_at_noop_of_loose_le(s, val, d, q.left);
+            have hp = k0_subst_at_noop_of_loose_le(p, val, d + 1, nat_sub_le_add_r(k0_loose_bvars(p), 1, d, q.right.left));
+            have ha = k0_subst_at_noop_of_loose_le(a, val, d, q.right.right.left);
+            have hf = k0_subst_at_noop_of_loose_le(f, val, d, q.right.right.right);
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Sup(v, k0_subst_at(p, val, d + 1), k0_subst_at(a, val, d), k0_subst_at(f, val, d)), hs),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Sup(s, v, k0_subst_at(a, val, d), k0_subst_at(f, val, d)), hp),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Sup(s, p, v, k0_subst_at(f, val, d)), ha),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0Sup(s, p, a, v), hf))))
+        },
+        K0ElimW(m, st, s) => λ d hd => {
+            have hms = nat_max_le_l_inv((k0_loose_bvars(m) - 1).max(k0_loose_bvars(st) - 3), k0_loose_bvars(s), d, hd);
+            have hm = k0_subst_at_noop_of_loose_le(m, val, d + 1,
+                nat_sub_le_add_r(k0_loose_bvars(m), 1, d, nat_max_le_l_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(st) - 3, d, hms)));
+            have hst = k0_subst_at_noop_of_loose_le(st, val, d + 3,
+                nat_sub_le_add_r(k0_loose_bvars(st), 3, d, nat_max_le_r_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(st) - 3, d, hms)));
+            have hs = k0_subst_at_noop_of_loose_le(s, val, d, nat_max_le_r_inv((k0_loose_bvars(m) - 1).max(k0_loose_bvars(st) - 3), k0_loose_bvars(s), d, hd));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimW(v, k0_subst_at(st, val, d + 3), k0_subst_at(s, val, d)), hm),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimW(m, v, k0_subst_at(s, val, d)), hst),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0ElimW(m, st, v), hs)))
+        },
+        K0Wf(l, s, ar) => λ d hd => {
+            have hs = k0_subst_at_noop_of_loose_le(s, val, d, nat_max_le_l_inv(k0_loose_bvars(s), k0_loose_bvars(ar) - 1, d, hd));
+            have har = k0_subst_at_noop_of_loose_le(ar, val, d + 1,
+                nat_sub_le_add_r(k0_loose_bvars(ar), 1, d, nat_max_le_r_inv(k0_loose_bvars(s), k0_loose_bvars(ar) - 1, d, hd)));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Wf(l, v, k0_subst_at(ar, val, d + 1)), hs),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0Wf(l, s, v), har))
+        },
+        K0Supf(l, s, ar, a, cs) => λ d hd => {
+            let q = nat_max4_inv(k0_loose_bvars(s), k0_loose_bvars(ar) - 1, k0_loose_bvars(a), k0_loose_bvars(cs), d, hd);
+            have hs = k0_subst_at_noop_of_loose_le(s, val, d, q.left);
+            have har = k0_subst_at_noop_of_loose_le(ar, val, d + 1, nat_sub_le_add_r(k0_loose_bvars(ar), 1, d, q.right.left));
+            have ha = k0_subst_at_noop_of_loose_le(a, val, d, q.right.right.left);
+            have hcs = k0_subst_at_noop_of_loose_le(cs, val, d, q.right.right.right);
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Supf(l, v, k0_subst_at(ar, val, d + 1), k0_subst_at(a, val, d), k0_subst_at(cs, val, d)), hs),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Supf(l, s, v, k0_subst_at(a, val, d), k0_subst_at(cs, val, d)), har),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0Supf(l, s, ar, v, k0_subst_at(cs, val, d)), ha),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0Supf(l, s, ar, a, v), hcs))))
+        },
+        K0ElimWf(m, st, s) => λ d hd => {
+            have hms = nat_max_le_l_inv((k0_loose_bvars(m) - 1).max(k0_loose_bvars(st) - 3), k0_loose_bvars(s), d, hd);
+            have hm = k0_subst_at_noop_of_loose_le(m, val, d + 1,
+                nat_sub_le_add_r(k0_loose_bvars(m), 1, d, nat_max_le_l_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(st) - 3, d, hms)));
+            have hst = k0_subst_at_noop_of_loose_le(st, val, d + 3,
+                nat_sub_le_add_r(k0_loose_bvars(st), 3, d, nat_max_le_r_inv(k0_loose_bvars(m) - 1, k0_loose_bvars(st) - 3, d, hms)));
+            have hs = k0_subst_at_noop_of_loose_le(s, val, d, nat_max_le_r_inv((k0_loose_bvars(m) - 1).max(k0_loose_bvars(st) - 3), k0_loose_bvars(s), d, hd));
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimWf(v, k0_subst_at(st, val, d + 3), k0_subst_at(s, val, d)), hm),
+            trans(cong_fn<K0Expr, K0Expr>(λ v => K0ElimWf(m, v, k0_subst_at(s, val, d)), hst),
+                  cong_fn<K0Expr, K0Expr>(λ v => K0ElimWf(m, st, v), hs)))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Operational Head Reduction (`K0ReducesStep`, `K0Reduces`)
+//    Exact 1-to-1 mirror of `CoreKernel/Spec/Reduction.lean` + `k0_5_core`'s WHNF!
+//    Layer-free step-indexed formulation (`K0ReducesN(k, env, e1, e2)`): zero `IWf`.
+
+fn k0_elimw_rhs(m, step, p, a, f: K0Expr) → K0Expr {
+    k0_subst3(step, a, f,
+        K0Lam(k0_subst(p, a),
+            K0ElimW(k0_lift(m, 1, 1), k0_lift(step, 1, 3), K0App(k0_lift(f, 1, 0), K0Var(0)))))
+}
+
+fn k0_elimwf_rhs(l: Nat, m, step, s, ar, a, cs: K0Expr) → K0Expr {
+    let wf_ty = K0Wf(l, s, ar);
+    let n_a = k0_subst(ar, a);
+    let dom = k0_mk_fin(n_a);
+    let child = k0_mk_nth(l, k0_lift(wf_ty, 1, 0), k0_lift(n_a, 1, 0), k0_lift(cs, 1, 0), K0Var(0));
+    k0_subst3(step, a, cs,
+        K0Lam(dom, K0ElimWf(k0_lift(m, 1, 1), k0_lift(step, 1, 3), child)))
+}
+
+// One-step head redexes (all 15 rules covering K0's 11 reduction families),
+// forded with explicit equalities so they compile to pure `Wf` (zero `IWf`).
+inductive K0HeadRedexA(env: List<Option<K0Decl>>, e1: K0Expr, e2: K0Expr) {
+    RedDelta(id: Nat, b: K0Expr, eq1: e1 = K0Const(id), eq2: e2 = b, h: k0_env_body(env, id) = Some(b)),
+    RedBetaApp(dom: K0Expr, body: K0Expr, arg: K0Expr, eq1: e1 = K0App(K0Lam(dom, body), arg), eq2: e2 = k0_subst(body, arg)),
+    RedBetaFst(dom: K0Expr, cod: K0Expr, a: K0Expr, b: K0Expr, eq1: e1 = K0Fst(K0Pair(dom, cod, a, b)), eq2: e2 = a),
+    RedBetaSnd(dom: K0Expr, cod: K0Expr, a: K0Expr, b: K0Expr, eq1: e1 = K0Snd(K0Pair(dom, cod, a, b)), eq2: e2 = b),
+    RedBetaUnsq(ty: K0Expr, a: K0Expr, eq1: e1 = K0UnsquashEmpty(K0MkSquash(ty, a)), eq2: e2 = a),
+    RedBetaCaseL(m: K0Expr, cl: K0Expr, cr: K0Expr, a: K0Expr, b: K0Expr, v: K0Expr, eq1: e1 = K0Case(m, cl, cr, K0Inl(a, b, v)), eq2: e2 = k0_subst(cl, v)),
+    RedBetaCaseR(m: K0Expr, cl: K0Expr, cr: K0Expr, a: K0Expr, b: K0Expr, v: K0Expr, eq1: e1 = K0Case(m, cl, cr, K0Inr(a, b, v)), eq2: e2 = k0_subst(cr, v)),
+}
+
+inductive K0HeadRedexB(env: List<Option<K0Decl>>, e1: K0Expr, e2: K0Expr) {
+    RedBetaElimNatZ(m: K0Expr, base: K0Expr, step: K0Expr, eq1: e1 = K0ElimNat(m, base, step, K0Zero), eq2: e2 = base),
+    RedBetaElimNatS(m: K0Expr, base: K0Expr, step: K0Expr, k: K0Expr, eq1: e1 = K0ElimNat(m, base, step, K0Succ(k)),
+        eq2: e2 = k0_subst2(step, k, K0ElimNat(m, base, step, k))),
+    RedBetaElimNatLit0(m: K0Expr, base: K0Expr, step: K0Expr, eq1: e1 = K0ElimNat(m, base, step, K0NatLit(0)), eq2: e2 = base),
+    RedBetaElimNatLitS(m: K0Expr, base: K0Expr, step: K0Expr, k: Nat, eq1: e1 = K0ElimNat(m, base, step, K0NatLit(Succ(k))),
+        eq2: e2 = k0_subst2(step, k0_nat_lit_pred(Succ(k)), K0ElimNat(m, base, step, k0_nat_lit_pred(Succ(k))))),
+    RedBetaJ(m: K0Expr, r: K0Expr, ty: K0Expr, a: K0Expr, eq1: e1 = K0J(m, r, K0Refl(ty, a)), eq2: e2 = r),
+    RedBetaElimSq(m: K0Expr, c: K0Expr, ty: K0Expr, a: K0Expr, eq1: e1 = K0ElimSquash(m, c, K0MkSquash(ty, a)), eq2: e2 = k0_subst(c, a)),
+    RedBetaElimW(m: K0Expr, step: K0Expr, s: K0Expr, p: K0Expr, a: K0Expr, f: K0Expr, eq1: e1 = K0ElimW(m, step, K0Sup(s, p, a, f)),
+        eq2: e2 = k0_elimw_rhs(m, step, p, a, f)),
+    RedBetaElimWf(l: Nat, m: K0Expr, step: K0Expr, s: K0Expr, ar: K0Expr, a: K0Expr, cs: K0Expr, eq1: e1 = K0ElimWf(m, step, K0Supf(l, s, ar, a, cs)),
+        eq2: e2 = k0_elimwf_rhs(l, m, step, s, ar, a, cs)),
+}
+
+inductive K0RedCongA(R: K0Expr → K0Expr → Type, e1: K0Expr, e2: K0Expr) {
+    RedCongApp(f1: K0Expr, f2: K0Expr, arg: K0Expr, eq1: e1 = K0App(f1, arg), eq2: e2 = K0App(f2, arg), hf: R(f1, f2)),
+    RedCongFst(p1: K0Expr, p2: K0Expr, eq1: e1 = K0Fst(p1), eq2: e2 = K0Fst(p2), hp: R(p1, p2)),
+    RedCongSnd(p1: K0Expr, p2: K0Expr, eq1: e1 = K0Snd(p1), eq2: e2 = K0Snd(p2), hp: R(p1, p2)),
+    RedCongUnsq(s1: K0Expr, s2: K0Expr, eq1: e1 = K0UnsquashEmpty(s1), eq2: e2 = K0UnsquashEmpty(s2), hs: R(s1, s2)),
+    RedCongCase(m: K0Expr, cl: K0Expr, cr: K0Expr, s1: K0Expr, s2: K0Expr, eq1: e1 = K0Case(m, cl, cr, s1), eq2: e2 = K0Case(m, cl, cr, s2), hs: R(s1, s2)),
+}
+
+inductive K0RedCongB(R: K0Expr → K0Expr → Type, e1: K0Expr, e2: K0Expr) {
+    RedCongElimNat(m: K0Expr, base: K0Expr, step: K0Expr, s1: K0Expr, s2: K0Expr, eq1: e1 = K0ElimNat(m, base, step, s1), eq2: e2 = K0ElimNat(m, base, step, s2), hs: R(s1, s2)),
+    RedCongJ(m: K0Expr, r: K0Expr, s1: K0Expr, s2: K0Expr, eq1: e1 = K0J(m, r, s1), eq2: e2 = K0J(m, r, s2), hs: R(s1, s2)),
+    RedCongElimSq(m: K0Expr, c: K0Expr, s1: K0Expr, s2: K0Expr, eq1: e1 = K0ElimSquash(m, c, s1), eq2: e2 = K0ElimSquash(m, c, s2), hs: R(s1, s2)),
+    RedCongElimW(m: K0Expr, step: K0Expr, s1: K0Expr, s2: K0Expr, eq1: e1 = K0ElimW(m, step, s1), eq2: e2 = K0ElimW(m, step, s2), hs: R(s1, s2)),
+    RedCongElimWf(m: K0Expr, step: K0Expr, s1: K0Expr, s2: K0Expr, eq1: e1 = K0ElimWf(m, step, s1), eq2: e2 = K0ElimWf(m, step, s2), hs: R(s1, s2)),
+}
+
+// Step-indexed head reduction closure (`K0RedStep` + `K0RedN`):
+// Reflexive, transitive, closed under all 15 head redexes and all 10 eliminator scrutinees.
+inductive K0RedStep(env: List<Option<K0Decl>>, R: K0Expr → K0Expr → Type, e1: K0Expr, e2: K0Expr) {
+    RedRefl(eq: e1 = e2),
+    RedHeadA(h: K0HeadRedexA(env, e1, e2)),
+    RedHeadB(h: K0HeadRedexB(env, e1, e2)),
+    RedTrans(mid: K0Expr, h1: R(e1, mid), h2: R(mid, e2)),
+    RedCongA(h: K0RedCongA(R, e1, e2)),
+    RedCongB(h: K0RedCongB(R, e1, e2)),
+}
+
+fn K0RedN(n: Nat, env: List<Option<K0Decl>>) → K0Expr → K0Expr → Type {
+    match n {
+        Zero => λ _ _ => logic::False,
+        Succ(k) => λ a b => K0RedStep(env, K0RedN(k, env), a, b),
+    }
+}
+
+fn K0Reduces(env: List<Option<K0Decl>>, e1, e2: K0Expr) → Type {
+    Exists<Nat>(λ n => K0RedN(n, env, e1, e2))
+}
+
+theorem k0_red_cong_a_mono(R1, R2: K0Expr → K0Expr → Type,
+    imp: (a, b: K0Expr) → R1(a, b) → R2(a, b),
+    a, b: K0Expr, h: K0RedCongA(R1, a, b)):
+    K0RedCongA(R2, a, b) {
+    match h {
+        RedCongApp(f1, f2, arg, eq1, eq2, hf) => RedCongApp(f1, f2, arg, eq1, eq2, imp(f1, f2, hf)),
+        RedCongFst(p1, p2, eq1, eq2, hp) => RedCongFst(p1, p2, eq1, eq2, imp(p1, p2, hp)),
+        RedCongSnd(p1, p2, eq1, eq2, hp) => RedCongSnd(p1, p2, eq1, eq2, imp(p1, p2, hp)),
+        RedCongUnsq(s1, s2, eq1, eq2, hs) => RedCongUnsq(s1, s2, eq1, eq2, imp(s1, s2, hs)),
+        RedCongCase(m, cl, cr, s1, s2, eq1, eq2, hs) => RedCongCase(m, cl, cr, s1, s2, eq1, eq2, imp(s1, s2, hs)),
+    }
+}
+
+theorem k0_red_cong_b_mono(R1, R2: K0Expr → K0Expr → Type,
+    imp: (a, b: K0Expr) → R1(a, b) → R2(a, b),
+    a, b: K0Expr, h: K0RedCongB(R1, a, b)):
+    K0RedCongB(R2, a, b) {
+    match h {
+        RedCongElimNat(m, base, step, s1, s2, eq1, eq2, hs) => RedCongElimNat(m, base, step, s1, s2, eq1, eq2, imp(s1, s2, hs)),
+        RedCongJ(m, r, s1, s2, eq1, eq2, hs) => RedCongJ(m, r, s1, s2, eq1, eq2, imp(s1, s2, hs)),
+        RedCongElimSq(m, c, s1, s2, eq1, eq2, hs) => RedCongElimSq(m, c, s1, s2, eq1, eq2, imp(s1, s2, hs)),
+        RedCongElimW(m, step, s1, s2, eq1, eq2, hs) => RedCongElimW(m, step, s1, s2, eq1, eq2, imp(s1, s2, hs)),
+        RedCongElimWf(m, step, s1, s2, eq1, eq2, hs) => RedCongElimWf(m, step, s1, s2, eq1, eq2, imp(s1, s2, hs)),
+    }
+}
+
+theorem k0_red_step_mono(env: List<Option<K0Decl>>, R1, R2: K0Expr → K0Expr → Type,
+    imp: (a, b: K0Expr) → R1(a, b) → R2(a, b),
+    a, b: K0Expr, h: K0RedStep(env, R1, a, b)):
+    K0RedStep(env, R2, a, b) {
+    match h {
+        RedRefl(eq) => RedRefl(eq),
+        RedHeadA(hr) => RedHeadA(hr),
+        RedHeadB(hr) => RedHeadB(hr),
+        RedTrans(mid, h1, h2) => RedTrans(mid, imp(a, mid, h1), imp(mid, b, h2)),
+        RedCongA(hc) => RedCongA(k0_red_cong_a_mono(R1, R2, imp, a, b, hc)),
+        RedCongB(hc) => RedCongB(k0_red_cong_b_mono(R1, R2, imp, a, b, hc)),
+    }
+}
+
+theorem k0_red_n_mono(env: List<Option<K0Decl>>, n1: Nat):
+    (n2: Nat) → n1 <= n2 → (a, b: K0Expr) → K0RedN(n1, env, a, b) → K0RedN(n2, env, a, b) {
+    match n1 {
+        Zero => λ _ _ _ _ h => false_elim(h),
+        Succ(k1) => λ n2 => match n2 as λ nn => Succ(k1) <= nn → (a, b: K0Expr) → K0RedN(Succ(k1), env, a, b) → K0RedN(nn, env, a, b) {
+            Zero => λ h0 _ _ _ => false_elim(h0),
+            Succ(k2) => λ h12 a b hr => k0_red_step_mono(env, K0RedN(k1, env), K0RedN(k2, env),
+                k0_red_n_mono(env, k1, k2, h12), a, b, hr),
+        },
+    }
+}
+
+theorem k0_reduces_refl(env: List<Option<K0Decl>>, e: K0Expr): K0Reduces(env, e, e) {
+    Exists(1, RedRefl(refl))
+}
+
+theorem k0_reduces_head_a(env: List<Option<K0Decl>>, a, b: K0Expr, h: K0HeadRedexA(env, a, b)):
+    K0Reduces(env, a, b) {
+    Exists(1, RedHeadA(h))
+}
+
+theorem k0_reduces_head_b(env: List<Option<K0Decl>>, a, b: K0Expr, h: K0HeadRedexB(env, a, b)):
+    K0Reduces(env, a, b) {
+    Exists(1, RedHeadB(h))
+}
+
+theorem k0_reduces_trans(env: List<Option<K0Decl>>, a, mid, b: K0Expr,
+    h1: K0Reduces(env, a, mid), h2: K0Reduces(env, mid, b)):
+    K0Reduces(env, a, b) {
+    let m = h1.witness.max(h2.witness);
+    Exists(Succ(m), RedTrans(mid,
+        k0_red_n_mono(env, h1.witness, m, Nat::le_max_l(h1.witness, h2.witness), a, mid, h1.proof),
+        k0_red_n_mono(env, h2.witness, m, Nat::le_max_r(h1.witness, h2.witness), mid, b, h2.proof)))
+}
+
+theorem k0_reduces_cong_app(env: List<Option<K0Decl>>, f1, f2, arg: K0Expr, hf: K0Reduces(env, f1, f2)):
+    K0Reduces(env, K0App(f1, arg), K0App(f2, arg)) {
+    Exists(Succ(hf.witness), RedCongA(RedCongApp(f1, f2, arg, refl, refl, hf.proof)))
+}
+
+theorem k0_reduces_cong_fst(env: List<Option<K0Decl>>, p1, p2: K0Expr, hp: K0Reduces(env, p1, p2)):
+    K0Reduces(env, K0Fst(p1), K0Fst(p2)) {
+    Exists(Succ(hp.witness), RedCongA(RedCongFst(p1, p2, refl, refl, hp.proof)))
+}
+
+theorem k0_reduces_cong_snd(env: List<Option<K0Decl>>, p1, p2: K0Expr, hp: K0Reduces(env, p1, p2)):
+    K0Reduces(env, K0Snd(p1), K0Snd(p2)) {
+    Exists(Succ(hp.witness), RedCongA(RedCongSnd(p1, p2, refl, refl, hp.proof)))
+}
+
+theorem k0_reduces_cong_unsq(env: List<Option<K0Decl>>, s1, s2: K0Expr, hs: K0Reduces(env, s1, s2)):
+    K0Reduces(env, K0UnsquashEmpty(s1), K0UnsquashEmpty(s2)) {
+    Exists(Succ(hs.witness), RedCongA(RedCongUnsq(s1, s2, refl, refl, hs.proof)))
+}
+
+theorem k0_reduces_cong_case(env: List<Option<K0Decl>>, m, cl, cr, s1, s2: K0Expr, hs: K0Reduces(env, s1, s2)):
+    K0Reduces(env, K0Case(m, cl, cr, s1), K0Case(m, cl, cr, s2)) {
+    Exists(Succ(hs.witness), RedCongA(RedCongCase(m, cl, cr, s1, s2, refl, refl, hs.proof)))
+}
+
+theorem k0_reduces_cong_elimnat(env: List<Option<K0Decl>>, m, base, step, s1, s2: K0Expr, hs: K0Reduces(env, s1, s2)):
+    K0Reduces(env, K0ElimNat(m, base, step, s1), K0ElimNat(m, base, step, s2)) {
+    Exists(Succ(hs.witness), RedCongB(RedCongElimNat(m, base, step, s1, s2, refl, refl, hs.proof)))
+}
+
+theorem k0_reduces_cong_j(env: List<Option<K0Decl>>, m, r, s1, s2: K0Expr, hs: K0Reduces(env, s1, s2)):
+    K0Reduces(env, K0J(m, r, s1), K0J(m, r, s2)) {
+    Exists(Succ(hs.witness), RedCongB(RedCongJ(m, r, s1, s2, refl, refl, hs.proof)))
+}
+
+theorem k0_reduces_cong_elimsq(env: List<Option<K0Decl>>, m, c, s1, s2: K0Expr, hs: K0Reduces(env, s1, s2)):
+    K0Reduces(env, K0ElimSquash(m, c, s1), K0ElimSquash(m, c, s2)) {
+    Exists(Succ(hs.witness), RedCongB(RedCongElimSq(m, c, s1, s2, refl, refl, hs.proof)))
+}
+
+theorem k0_reduces_cong_elimw(env: List<Option<K0Decl>>, m, step, s1, s2: K0Expr, hs: K0Reduces(env, s1, s2)):
+    K0Reduces(env, K0ElimW(m, step, s1), K0ElimW(m, step, s2)) {
+    Exists(Succ(hs.witness), RedCongB(RedCongElimW(m, step, s1, s2, refl, refl, hs.proof)))
+}
+
+theorem k0_reduces_cong_elimwf(env: List<Option<K0Decl>>, m, step, s1, s2: K0Expr, hs: K0Reduces(env, s1, s2)):
+    K0Reduces(env, K0ElimWf(m, step, s1), K0ElimWf(m, step, s2)) {
+    Exists(Succ(hs.witness), RedCongB(RedCongElimWf(m, step, s1, s2, refl, refl, hs.proof)))
+}
+
+// ---------------------------------------------------------------------------
+// 3. Zero-Axiom `K0SoundnessMeta` Record
+//    Captures the exact metatheoretic lemmas already proved unconditionally in
+//    Lean 4 (`crates/core-kernel/lean/CoreKernel/Spec/Soundness.lean`), passed
+//    as a record parameter (zero Heather axioms!) so that machine-code refinement
+//    of `k0_5_core` / `k0_5_conv` / `k0_5_check` discharges `K0StrictEnvWFLe3`.
+
+record K0SoundnessMeta(env: List<Option<K0Decl>>) {
+    reduces_to_def_eq: (ctx: List<K0Expr>) → (e1, e2, ty: K0Expr) →
+        K0HasType(env, ctx, e1, ty) → K0Reduces(env, e1, e2) → K0DefEq(env, ctx, ty, e1, e2),
+    reduces_to_def_eq_ty: (ctx: List<K0Expr>) → (a, b: K0Expr) →
+        K0IsType(env, ctx, a) → K0Reduces(env, a, b) → K0DefEqTy(env, ctx, a, b),
+    subject_reduction: (ctx: List<K0Expr>) → (e1, e2, ty: K0Expr) →
+        K0HasType(env, ctx, e1, ty) → K0Reduces(env, e1, e2) → K0HasType(env, ctx, e2, ty),
+    validity: (ctx: List<K0Expr>) → (e, ty: K0Expr) →
+        K0HasType(env, ctx, e, ty) → K0IsType(env, ctx, ty),
+    type_uniqueness: (ctx: List<K0Expr>) → (e, t1, t2: K0Expr) →
+        K0HasType(env, ctx, e, t1) → K0HasType(env, ctx, e, t2) → K0DefEqTy(env, ctx, t1, t2),
+    weaken: (ctx: List<K0Expr>) → (a, e, ty: K0Expr) →
+        K0HasType(env, ctx, e, ty) → K0CtxWF(env, k0_ctx_push(ctx, a)) →
+        K0HasType(env, k0_ctx_push(ctx, a), k0_lift(e, 1, 0), k0_lift(ty, 1, 0)),
+    subst_has_type: (ctx: List<K0Expr>) → (a, e, ty, v: K0Expr) →
+        K0HasType(env, k0_ctx_push(ctx, a), e, ty) → K0HasType(env, ctx, v, a) →
+        K0HasType(env, ctx, k0_subst(e, v), k0_subst(ty, v)),
+    def_eq_ty_to_def_eq: (ctx: List<K0Expr>) → (a, b: K0Expr) → (l: Nat) →
+        K0HasType(env, ctx, a, K0Sort(l)) → K0HasType(env, ctx, b, K0Sort(l)) →
+        K0DefEqTy(env, ctx, a, b) → K0DefEq(env, ctx, K0Sort(l), a, b),
+    sort_inj: (ctx: List<K0Expr>) → (l1, l2: Nat) →
+        K0DefEqTy(env, ctx, K0Sort(l1), K0Sort(l2)) → l1 = l2,
+    pi_inj: (ctx: List<K0Expr>) → (d1, c1, d2, c2: K0Expr) →
+        K0DefEqTy(env, ctx, K0Pi(d1, c1), K0Pi(d2, c2)) →
+        K0DefEqTy(env, ctx, d1, d2) ∧ K0DefEqTy(env, k0_ctx_push(ctx, d1), c1, c2),
+    sigma_inj: (ctx: List<K0Expr>) → (a1, b1, a2, b2: K0Expr) →
+        K0DefEqTy(env, ctx, K0Sigma(a1, b1), K0Sigma(a2, b2)) →
+        K0DefEqTy(env, ctx, a1, a2) ∧ K0DefEqTy(env, k0_ctx_push(ctx, a1), b1, b2),
+    sum_inj: (ctx: List<K0Expr>) → (a1, b1, a2, b2: K0Expr) →
+        K0DefEqTy(env, ctx, K0Sum(a1, b1), K0Sum(a2, b2)) →
+        K0DefEqTy(env, ctx, a1, a2) ∧ K0DefEqTy(env, ctx, b1, b2),
+    id_inj: (ctx: List<K0Expr>) → (t1, l1, r1, t2, l2, r2: K0Expr) →
+        K0DefEqTy(env, ctx, K0Id(t1, l1, r1), K0Id(t2, l2, r2)) →
+        K0DefEqTy(env, ctx, t1, t2) ∧ (K0DefEq(env, ctx, t1, l1, l2) ∧ K0DefEq(env, ctx, t1, r1, r2)),
+    squash_inj: (ctx: List<K0Expr>) → (a1, a2: K0Expr) →
+        K0DefEqTy(env, ctx, K0Squash(a1), K0Squash(a2)) → K0DefEqTy(env, ctx, a1, a2),
+    w_inj: (ctx: List<K0Expr>) → (s1, p1, s2, p2: K0Expr) →
+        K0DefEqTy(env, ctx, K0W(s1, p1), K0W(s2, p2)) →
+        K0DefEqTy(env, ctx, s1, s2) ∧ K0DefEqTy(env, k0_ctx_push(ctx, s1), p1, p2),
+    wf_inj: (ctx: List<K0Expr>) → (l1, l2: Nat) → (s1, ar1, s2, ar2: K0Expr) →
+        K0DefEqTy(env, ctx, K0Wf(l1, s1, ar1), K0Wf(l2, s2, ar2)) →
+        (l1 = l2) ∧ (K0DefEqTy(env, ctx, s1, s2) ∧ K0DefEq(env, k0_ctx_push(ctx, s1), K0Nat, ar1, ar2)),
+}

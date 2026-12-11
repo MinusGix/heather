@@ -102,6 +102,7 @@ fn export_to_file_and_stdout_and_prune_root() {
         CheckConfig {
             fuel_per_decl: 5_000_000,
             allow_axioms: false,
+            max_level: None,
         },
     );
     assert_eq!(report.verified_count(), pruned_decls.len());

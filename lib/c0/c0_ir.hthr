@@ -468,14 +468,24 @@ fn c0_indexed_load(dst, base, idx: Slot) → IndexedWordLoad {
     IndexedWordLoad(destination := slot_gpr(dst), base := slot_sib_base(base), index := slot_sib_index(idx))
 }
 
+fn c0_byte_load(dst, base: Slot) → ByteLoad {
+    ByteLoad(destination := slot_gpr(dst), base := slot_gpr(base))
+}
+
+fn c0_byte_store(base, src: Slot) → ByteStore {
+    ByteStore(base := slot_gpr(base), source := slot_gpr(src))
+}
+
 inductive Cmd {
     CNop,
     CStmt(stmt: Stmt),
     CShiftImm(dst: Slot, op: ShiftOp, src: Atom, imm: BitVec(8)),
     CShift(dst: Slot, op: ShiftOp, lhs: Atom, rhs: Atom),
     CLoad(dst: Slot, base: Slot),
+    CLoadByte(dst: Slot, base: Slot),
     CIndexedLoad(dst: Slot, base: Slot, idx: Slot),
     CStore(base: Slot, src: Slot),
+    CStoreByte(base: Slot, src: Slot),
     CSeq(first: Cmd, second: Cmd),
     CIfNz(cond: Slot, then_cmd: Cmd, else_cmd: Cmd),
     CWhileNz(cond: Slot, body: Cmd),
@@ -499,6 +509,11 @@ fn CmdStep<M>(data: ByteReadAccess<M>, writes: ByteWrites<M>, resident: M → Ty
                 Exists<BitVec(64)>(λ word =>
                     (read_word(data, m, env(base)) = Some(word)) ∧
                     post(env_set(env, dst, word), m)),
+            CLoadByte(dst, base) =>
+                (env(base).toNat() < Nat::pow(2, 47)) ∧
+                Exists<BitVec(8)>(λ byte =>
+                    (data.read(m, env(base)) = Some(byte)) ∧
+                    post(env_set(env, dst, byte.zero_extend(56)), m)),
             CIndexedLoad(dst, base, idx) =>
                 (slot_sib_base_ok(base) = True) ∧
                 ((env(base).add(env(idx).shift_left(3)).toNat() + 8 <= Nat::pow(2, 47)) ∧
@@ -510,6 +525,11 @@ fn CmdStep<M>(data: ByteReadAccess<M>, writes: ByteWrites<M>, resident: M → Ty
                 (writes.writable(m, env(base), 8) ∧
                  ((resident(m) → resident(writes.store(m, env(base), word_bytes(env(src))))) ∧
                   post(env, writes.store(m, env(base), word_bytes(env(src)))))),
+            CStoreByte(base, src) =>
+                (store_base_plain(slot_gpr(base)) = True) ∧
+                (writes.writable(m, env(base), 1) ∧
+                 ((resident(m) → resident(writes.store(m, env(base), [imm_byte0(env(src))]))) ∧
+                  post(env, writes.store(m, env(base), [imm_byte0(env(src))])))),
             CSeq(c1, c2) =>
                 CmdStep(data, writes, resident, f, c1, env, m, λ env1 m1 =>
                     CmdStep(data, writes, resident, f, c2, env1, m1, post)),
@@ -553,10 +573,14 @@ fn compile_cmd(start: Prog, next_lbl: Nat, cmd: Cmd) → Compiled {
             Compiled(prog := then(start, Block(compile_shift_cl(dst, op, lhs, rhs))), next_lbl := next_lbl),
         CLoad(dst, base) =>
             Compiled(prog := then(start, Load(c0_word_load(dst, base))), next_lbl := next_lbl),
+        CLoadByte(dst, base) =>
+            Compiled(prog := then(start, LoadByte(c0_byte_load(dst, base))), next_lbl := next_lbl),
         CIndexedLoad(dst, base, idx) =>
             Compiled(prog := then(start, asm_indexed_load(c0_indexed_load(dst, base, idx))), next_lbl := next_lbl),
         CStore(base, src) =>
             Compiled(prog := then(start, asm_word_store(c0_word_store(base, src))), next_lbl := next_lbl),
+        CStoreByte(base, src) =>
+            Compiled(prog := then(start, StoreByte(c0_byte_store(base, src))), next_lbl := next_lbl),
         CSeq(c1, c2) => {
             let r1 = compile_cmd(start, next_lbl, c1);
             compile_cmd(r1.prog, r1.next_lbl, c2)
@@ -687,8 +711,10 @@ theorem compile_cmd_extends(cmd: Cmd): (start: Prog) → (lo: Nat) →
         CShiftImm(_, _, _, _) => λ start lo => CmdExtends(steps := 1, back_eq := refl, inside := ⟨Inl(refl), trivial⟩, mono := Nat::le_refl(lo)),
         CShift(_, _, _, _) => λ start lo => CmdExtends(steps := 1, back_eq := refl, inside := ⟨Inl(refl), trivial⟩, mono := Nat::le_refl(lo)),
         CLoad(_, _) => λ start lo => CmdExtends(steps := 1, back_eq := refl, inside := ⟨Inl(refl), trivial⟩, mono := Nat::le_refl(lo)),
+        CLoadByte(_, _) => λ start lo => CmdExtends(steps := 1, back_eq := refl, inside := ⟨Inl(refl), trivial⟩, mono := Nat::le_refl(lo)),
         CIndexedLoad(_, _, _) => λ start lo => CmdExtends(steps := 1, back_eq := refl, inside := ⟨Inl(refl), trivial⟩, mono := Nat::le_refl(lo)),
         CStore(_, _) => λ start lo => CmdExtends(steps := 1, back_eq := refl, inside := ⟨Inl(refl), trivial⟩, mono := Nat::le_refl(lo)),
+        CStoreByte(_, _) => λ start lo => CmdExtends(steps := 1, back_eq := refl, inside := ⟨Inl(refl), trivial⟩, mono := Nat::le_refl(lo)),
         CSeq(c1, c2) => λ start lo => {
             let r1 = compile_cmd(start, lo, c1);
             let r2 = compile_cmd(r1.prog, r1.next_lbl, c2);
@@ -1435,6 +1461,30 @@ theorem compile_cmd_sound<M>(site: Site<M>, writes: ByteWrites<M>,
                     λ t h => Exists(env_set(env, dst, w), ⟨h.left, j(sym(h.right), λ mem _ => post(env_set(env, dst, w), mem), wp.right.proof.right)⟩))
             },
 
+            CLoadByte(dst, base) => λ start lo _ tail_k tail_at _ env m post wp => {
+                let b = wp.right.witness;
+                let w = b.zero_extend(56);
+                let ld = c0_byte_load(dst, base);
+                site.moves_load_byte(writes, fits, tail_k, start, 0, ld, tail_at,
+                    λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+                    λ t => Exists<Env()>(λ env2 => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory)),
+                    λ s holds => {
+                        have base_eq: (read_gpr(slot_gpr(base), s.gprs) = env(base)) = holds.left.left(base);
+                        have canon_st: (read_gpr(slot_gpr(base), s.gprs).toNat() < Nat::pow(2, 47)) =
+                            j(sym(base_eq), λ a _ => a.toNat() < Nat::pow(2, 47), wp.left);
+                        have read_st: (site.data.read(s.memory, read_gpr(slot_gpr(base), s.gprs)) = Some(b)) =
+                            trans(cong_fn<BitVec(64), Option<BitVec(8)>>(λ a => site.data.read(s.memory, a), base_eq),
+                                j(sym(holds.right), λ mm _ => site.data.read(mm, env(base)) = Some(b), wp.right.proof.left));
+                        let rel_after = state_rel_write_slot(dst, w, env, s.gprs, holds.left.left);
+                        let pres_after = preserved_trans(g0, s.gprs, write_gpr(slot_gpr(dst), w, s.gprs),
+                            holds.left.right, preserved_write_slot(dst, w, s.gprs));
+                        Exists(b, ⟨canon_st, ⟨read_st,
+                            Exists(env_set(env, dst, w),
+                                ⟨⟨rel_after, pres_after⟩,
+                                 j(sym(holds.right), λ mm _ => post(env_set(env, dst, w), mm), wp.right.proof.right)⟩)⟩⟩)
+                    })
+            },
+
             CIndexedLoad(dst, base, idx) => λ start lo _ tail_k tail_at _ env m post wp => {
                 let ld = c0_indexed_load(dst, base, idx);
                 let w = wp.right.right.witness;
@@ -1492,6 +1542,30 @@ theorem compile_cmd_sound<M>(site: Site<M>, writes: ByteWrites<M>,
                     step,
                     λ _ h => h,
                     λ t h => Exists(env, ⟨h.left, j(sym(h.right), λ mem _ => post(env, mem), wp.right.right.right)⟩))
+            },
+
+            CStoreByte(base, src) => λ start lo _ tail_k tail_at _ env m post wp => {
+                let st_b = c0_byte_store(base, src);
+                let m1 = writes.store(m, env(base), [imm_byte0(env(src))]);
+                site.moves_store_byte(writes, fits, tail_k, start, 0, st_b, tail_at,
+                    λ s => (StateRel(env, s.gprs) ∧ Preserved(g0, s.gprs)) ∧ (s.memory = m),
+                    λ t => Exists<Env()>(λ env2 => (StateRel(env2, t.gprs) ∧ Preserved(g0, t.gprs)) ∧ post(env2, t.memory)),
+                    λ s holds res => {
+                        have base_eq: (read_gpr(slot_gpr(base), s.gprs) = env(base)) = holds.left.left(base);
+                        have src_eq: (read_gpr(slot_gpr(src), s.gprs) = env(src)) = holds.left.left(src);
+                        have res0: site.Resident(m) = j(holds.right, λ mm _ => site.Resident(mm), res);
+                        have wr_st: writes.writable(s.memory, read_gpr(slot_gpr(base), s.gprs), 1) =
+                            j(sym(base_eq), λ a _ => writes.writable(s.memory, a, 1),
+                                j(sym(holds.right), λ mm _ => writes.writable(mm, env(base), 1), wp.right.left));
+                        have mem_eq: (byte_store_after(writes, st_b, s).memory = m1) =
+                            trans(cong_fn<M, M>(λ mm => writes.store(mm, read_gpr(slot_gpr(base), s.gprs), [imm_byte0(read_gpr(slot_gpr(src), s.gprs))]), holds.right),
+                                trans(cong_fn<BitVec(64), M>(λ a => writes.store(m, a, [imm_byte0(read_gpr(slot_gpr(src), s.gprs))]), base_eq),
+                                    cong_fn<BitVec(64), M>(λ v => writes.store(m, env(base), [imm_byte0(v)]), src_eq)));
+                        have res_st: site.Resident(byte_store_after(writes, st_b, s).memory) =
+                            j(sym(mem_eq), λ mm _ => site.Resident(mm), wp.right.right.left(res0));
+                        ⟨wp.left, ⟨wr_st, ⟨res_st,
+                            Exists(env, ⟨holds.left, j(sym(mem_eq), λ mm _ => post(env, mm), wp.right.right.right)⟩)⟩⟩⟩
+                    })
             },
 
             CSeq(c1, c2) => λ start lo lo_pos tail_k tail_at tail_out env m post wp => {

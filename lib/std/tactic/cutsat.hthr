@@ -1,0 +1,1564 @@
+// `by cutsat()`: unified reflected CutSat tactic over `Snapshot` + `AtomTable`
+// (HGrind Phase 1 — Milestone 1.1).
+//
+// Architecture (split across internal submodules):
+//   - `cutsat_solver`: Stage-0 model-guided CutSat searcher (`cutsat_solve`)
+//     and native x86-64 flat-buffer serializer / decoder (`Req::CutSatSolve`).
+//   - `cutsat_refs`: lazy `CutRefs` lookup cache, single-pass `SnapScan`, and
+//     AST-to-`Expr` proof-term serializers.
+//   - `cutsat_reify`: `Int` / `Nat` / `BitVec(w)` / `Nat::sub` reification,
+//     theory worklist expansion, backward liveness proof pruning
+//     (`emit_pruned_refute`), and `∥P∥` squash / predicate / atom unfolding.
+//   - `cutsat_diag`: concrete source-mapped counterexample extraction and
+//     differential ℤ vs `BitVec(w)` overflow vs missing-bound diagnostics.
+//   - `cutsat` (this facade): public tactic entry points (`cutsat`,
+//     `cutsat_with`, `cutsat_stage0`, `cutsat_native_only`) plus selective
+//     re-exports consumed by `hgrind`.
+
+import logic;
+import bool;
+import nat;
+import int;
+import option;
+import pair;
+import list;
+import nat_map;
+import char;
+import string;
+import tactic;
+import reflect_kit;
+import cutsat_cert;
+import cutsat_solver;
+import cutsat_refs;
+import cutsat_reify;
+import cutsat_diag;
+
+// Selective re-exports for `hgrind` (kept narrow so `export import cutsat;` in
+// `tactics.hthr` does not leak internal helper names).
+export cutsat_solver::{
+    Row, SearchRes, eval_poly_model, nat_in, find_any_ne, find_any_or,
+    remove_row_id, cutsat_solve, cs_push_row, filter_no_or, cs_decode_proof,
+    CutSatMode
+};
+export cutsat_refs::{
+    CutRefs, rref, ref_cache_expr, lookup_ref_cache, cut_refs_from_cache,
+    cut_refs_for_snap_ext, rfl_expr
+};
+export cutsat_reify::{
+    AtomEntry, ReifyState, ReifyState::empty, bv_tonat_expr, intern_bv_atom,
+    read_nat_lit, reify_nat, reify_int, add_hyp_2, ArithKind,
+    classify_arith_handle, read_bool_lit, bv_width_from_hidden, bv_width_of,
+    ingest_neg_hyp, ingest_hyp, ingest_locals, add_nat_nonneg_hyps_a,
+    expand_theory_worklist_a, number_rows, emit_pruned_refute,
+    is_known_non_pred_name
+};
+
+// ---------------------------------------------------------------------------
+// Internal goal dispatch & differential SAT failure reporting
+
+inductive CsSatInfo {
+    CsSatModel(k: CutRefs, s: SnapInfo, atoms_fwd: List<AtomEntry>, hyps_fwd: List<HypEntry>, m: List<Pair<Nat, Int>>),
+    CsSatMsg(msg: String, notes: List<Note>),
+}
+
+inductive CsOut {
+    CsProved(pf: Expr),
+    CsRetry(atoms_fwd: List<AtomEntry>, sat: CsSatInfo),
+    CsFail(msg: String, notes: List<Note>),
+}
+
+fn cs_fail_sat(sat: CsSatInfo) → Tac<Expr> {
+    match sat {
+        CsSatMsg(msg, notes) => fail(msg, notes),
+        CsSatModel(k, s, atoms_fwd, hyps_fwd, m) =>
+            cs_diagnose_sat(k, s, atoms_fwd, hyps_fwd, m).bind(λ dn => fail(dn.fst, dn.snd)),
+    }
+}
+
+fn cs_assume_squashes(s: SnapInfo, sqs: List<Pair<LocalRef, Nat>>, under: Option<LocalRef>, acc_rev: List<SqBound>) → Tac<List<SqBound>> {
+    match sqs {
+        Nil => pure(acc_rev.rev_fast()),
+        Cons(p, rest) => assume(Hd(s.handle_of(p.snd)), "_cs_sq", under).bind(λ c => match c {
+            Refused(_) => cs_assume_squashes(s, rest, under, acc_rev),
+            Accepted(loc) => cs_assume_squashes(s, rest, Some(loc.ref), Cons(SqBound(p.fst, loc.ref, p.snd), acc_rev)),
+        }),
+    }
+}
+
+fn cs_ingest_sq_bounds(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat, bs: List<SqBound>, st: ReifyState) → Tac<ReifyState> {
+    match bs {
+        Nil => pure(st),
+        Cons(b, rest) => ingest_hyp_go_a(k, s, aliases, fuel, 6, b.inner_node, Local(b.inner_ref), st).bind(λ st1 =>
+            cs_ingest_sq_bounds(k, s, aliases, fuel, rest, st1)),
+    }
+}
+
+fn cs_wrap_squashes(sq_elim_e: Expr, bs: List<SqBound>, body: Expr) → Expr {
+    match bs {
+        Nil => body,
+        Cons(b, rest) => App(App(App(sq_elim_e, Blank), Local(b.orig_ref)), Lam(b.inner_ref, cs_wrap_squashes(sq_elim_e, rest, body))),
+    }
+}
+
+fn cs_with_neg_hyp_out(under: Option<LocalRef>, neg_ty: Expr, go: LocalInfo → Tac<CsOut>) → Tac<CsOut> {
+    assume(neg_ty, "h_neg", under).bind(λ c => match c {
+        Refused(why) => pure(CsFail("cutsat: " ++ why, [])),
+        Accepted(loc) => go(loc),
+    })
+}
+
+fn cs_run_refute_pruned_out(
+    pre: List<Pair<Nat, Option<GlobalRef>>>,
+    k: CutRefs,
+    s: SnapInfo,
+    aliases: List<Pair<Nat, Nat>>,
+    fuel: Nat,
+    sq_roots: List<Pair<LocalRef, Nat>>,
+    under_opt: Option<LocalRef>,
+    st0: ReifyState,
+    mode: CutSatMode,
+    goal_refs: List<Nat>,
+    goal_wrap: (Nat → Expr) → Expr → Expr,
+) → Tac<CsOut> {
+    cs_assume_squashes(s, sq_roots, under_opt, []).bind(λ sq_binds =>
+    cs_ingest_sq_bounds(k, s, aliases, fuel, sq_binds, st0).bind(λ st_sq =>
+    shared(expand_theory_worklist_a(k, s, aliases, fuel, 48, 0, [], st_sq), λ st1 =>
+    shared(st1.atoms.rev_fast(), λ atoms_fwd =>
+    shared(add_nat_nonneg_hyps_a(atoms_fwd, 0, st1), λ st2 =>
+    shared(st2.hyps.rev_fast(), λ hyps_fwd =>
+        match hyps_fwd {
+            Nil => pure(CsRetry(atoms_fwd, CsSatMsg("cutsat: satisfiable (no arithmetic constraints)", []))),
+            Cons(_, _) => shared(number_rows(hyps_fwd, 0), λ rows => {
+                let extra_refs: List<Nat> = match sq_binds {
+                    Nil => goal_refs,
+                    Cons(_, _) => nat_add_uniq(182, goal_refs),
+                };
+                let full_wrap: (Nat → Expr) → Expr → Expr = λ get pf_false => {
+                    let pf_sq: Expr = match sq_binds {
+                        Nil => pf_false,
+                        Cons(_, _) => cs_wrap_squashes(get(182), sq_binds, pf_false),
+                    };
+                    goal_wrap(get, pf_sq)
+                };
+                let emit_proof: CProof → Tac<CsOut> = λ prf =>
+                    emit_pruned_refute(pre, atoms_fwd, hyps_fwd, prf, extra_refs, full_wrap).bind(λ e => pure(CsProved(e)));
+                let run_stage0: True → Tac<CsOut> = λ _ => match cutsat_solve(120, 6, rows, rows.len()) {
+                    Unsat(prf) => emit_proof(prf),
+                    Sat(m) => pure(CsRetry(atoms_fwd, CsSatModel(k, s, atoms_fwd, hyps_fwd, m))),
+                    Unknown(why) => pure(CsRetry(atoms_fwd, CsSatMsg(why, []))),
+                };
+                match mode {
+                    CSModeStage0 => run_stage0(trivial),
+                    CSModeNativeOnly => cs_try_native_diag(atoms_fwd.len(), rows, rows.len()).bind(λ r => match r {
+                        NTUnsat(prf) => emit_proof(prf),
+                        NTFallback(why) => pure(CsFail("cutsat_native_only: " ++ why, [])),
+                    }),
+                    CSModeAuto => cs_try_native_diag(atoms_fwd.len(), rows, rows.len()).bind(λ r => match r {
+                        NTUnsat(prf) => emit_proof(prf),
+                        NTFallback(_) => run_stage0(trivial),
+                    }),
+                }
+            }),
+        }))))))
+}
+
+fn cs_prove_nat_lt_goal_out(
+    under: Option<LocalRef>,
+    pre: List<Pair<Nat, Option<GlobalRef>>>, k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat,
+    sq_roots: List<Pair<LocalRef, Nat>>, a_e, b_e: Expr, ea, eb: IExpr, st: ReifyState, mode: CutSatMode,
+    outer_refs: List<Nat>, outer_wrap: (Nat → Expr) → Expr → Expr,
+) → Tac<CsOut> {
+    let neg_ty = App(App(rref(k.int_le), App(rref(k.mk_ofnat), b_e)), App(rref(k.mk_ofnat), a_e));
+    cs_with_neg_hyp_out(under, neg_ty, λ loc => {
+        let atom = CLe(ISub(eb, ea).to_poly());
+        let st_g = add_hyp_2(st, atom, eb, ea, [58],
+            λ _ get eb_e ea_e ae => App(App(App(App(get(58), ae), eb_e), ea_e), Local(loc.ref)));
+        cs_run_refute_pruned_out(pre, k, s, aliases, fuel, sq_roots, Some(loc.ref), st_g, mode,
+            nat_add_uniq(73, outer_refs),
+            λ get pf => outer_wrap(get, App(App(App(get(73), a_e), b_e), Lam(loc.ref, pf))))
+    })
+}
+
+fn cs_prove_nat_le_goal_out(
+    under: Option<LocalRef>,
+    pre: List<Pair<Nat, Option<GlobalRef>>>, k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat,
+    sq_roots: List<Pair<LocalRef, Nat>>, a_e, b_e: Expr, ea, eb: IExpr, st: ReifyState, mode: CutSatMode,
+    outer_refs: List<Nat>, outer_wrap: (Nat → Expr) → Expr → Expr,
+) → Tac<CsOut> {
+    let neg_ty = App(App(rref(k.int_lt), App(rref(k.mk_ofnat), b_e)), App(rref(k.mk_ofnat), a_e));
+    cs_with_neg_hyp_out(under, neg_ty, λ loc => {
+        let atom = CLe(ISub(IAdd(eb, IConst(OfNat(1))), ea).to_poly());
+        let st_g = add_hyp_2(st, atom, eb, ea, [59],
+            λ _ get eb_e ea_e ae => App(App(App(App(get(59), ae), eb_e), ea_e), Local(loc.ref)));
+        cs_run_refute_pruned_out(pre, k, s, aliases, fuel, sq_roots, Some(loc.ref), st_g, mode,
+            nat_add_uniq(72, outer_refs),
+            λ get pf => outer_wrap(get, App(App(App(get(72), a_e), b_e), Lam(loc.ref, pf))))
+    })
+}
+
+fn cs_prove_bv_eq_goal_out(
+    under: Option<LocalRef>,
+    pre: List<Pair<Nat, Option<GlobalRef>>>, k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat,
+    sq_roots: List<Pair<LocalRef, Nat>>, w, a, b: Nat, st: ReifyState, mode: CutSatMode,
+    outer_refs: List<Nat>, outer_wrap: (Nat → Expr) → Expr → Expr,
+) → Tac<CsOut> {
+    let ra = intern_bv_atom_a(k, s, aliases, st, w, a, None);
+    let rb = intern_bv_atom_a(k, s, aliases, ra.snd, w, b, None);
+    let ea = IAtom(ra.fst);
+    let eb = IAtom(rb.fst);
+    let neg_ty = App(App(App(rref(k.cneq_fn), Blank), Hd(s.handle_of(a))), Hd(s.handle_of(b)));
+    cs_with_neg_hyp_out(under, neg_ty, λ loc => {
+        let atom = CNe(ISub(ea, eb).to_poly());
+        let st_g = add_hyp_2(rb.snd, atom, ea, eb, [157],
+            λ kit get ea_e eb_e ae => {
+                let rfl = rfl_expr(kit);
+                App(App(App(App(App(App(App(App(App(get(157), ae), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), ea_e), eb_e), rfl), rfl), Local(loc.ref))
+            });
+        cs_run_refute_pruned_out(pre, k, s, aliases, fuel, sq_roots, Some(loc.ref), st_g, mode,
+            nat_add_uniq(140, outer_refs),
+            λ get pf => outer_wrap(get, App(App(App(App(get(140), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), Lam(loc.ref, pf))))
+    })
+}
+
+fn cs_prove_int_le_goal_out(
+    under: Option<LocalRef>,
+    pre: List<Pair<Nat, Option<GlobalRef>>>, k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat,
+    sq_roots: List<Pair<LocalRef, Nat>>, a_e, b_e: Expr, ea, eb: IExpr, st: ReifyState, mode: CutSatMode,
+    outer_refs: List<Nat>, outer_wrap: (Nat → Expr) → Expr → Expr,
+) → Tac<CsOut> {
+    let neg_ty = App(App(rref(k.int_lt), b_e), a_e);
+    cs_with_neg_hyp_out(under, neg_ty, λ loc => {
+        let atom = CLe(ISub(IAdd(eb, IConst(OfNat(1))), ea).to_poly());
+        let st_g = add_hyp_2(st, atom, eb, ea, [59],
+            λ _ get eb_e ea_e ae => App(App(App(App(get(59), ae), eb_e), ea_e), Local(loc.ref)));
+        cs_run_refute_pruned_out(pre, k, s, aliases, fuel, sq_roots, Some(loc.ref), st_g, mode,
+            nat_add_uniq(69, outer_refs),
+            λ get pf => outer_wrap(get, App(App(App(get(69), a_e), b_e), Lam(loc.ref, pf))))
+    })
+}
+
+fn cs_prove_int_lt_goal_out(
+    under: Option<LocalRef>,
+    pre: List<Pair<Nat, Option<GlobalRef>>>, k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat,
+    sq_roots: List<Pair<LocalRef, Nat>>, a_e, b_e: Expr, ea, eb: IExpr, st: ReifyState, mode: CutSatMode,
+    outer_refs: List<Nat>, outer_wrap: (Nat → Expr) → Expr → Expr,
+) → Tac<CsOut> {
+    let neg_ty = App(App(rref(k.int_le), b_e), a_e);
+    cs_with_neg_hyp_out(under, neg_ty, λ loc => {
+        let atom = CLe(ISub(eb, ea).to_poly());
+        let st_g = add_hyp_2(st, atom, eb, ea, [58],
+            λ _ get eb_e ea_e ae => App(App(App(App(get(58), ae), eb_e), ea_e), Local(loc.ref)));
+        cs_run_refute_pruned_out(pre, k, s, aliases, fuel, sq_roots, Some(loc.ref), st_g, mode,
+            nat_add_uniq(70, outer_refs),
+            λ get pf => outer_wrap(get, App(App(App(get(70), a_e), b_e), Lam(loc.ref, pf))))
+    })
+}
+
+fn cs_prove_int_eq_goal_out(
+    under: Option<LocalRef>,
+    pre: List<Pair<Nat, Option<GlobalRef>>>, k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat,
+    sq_roots: List<Pair<LocalRef, Nat>>, a_e, b_e: Expr, ea, eb: IExpr, st: ReifyState, mode: CutSatMode,
+    outer_refs: List<Nat>, outer_wrap: (Nat → Expr) → Expr → Expr,
+) → Tac<CsOut> {
+    let neg_ty = App(App(App(rref(k.cneq_fn), Blank), a_e), b_e);
+    cs_with_neg_hyp_out(under, neg_ty, λ loc => {
+        let atom = CNe(ISub(ea, eb).to_poly());
+        let st_g = add_hyp_2(st, atom, ea, eb, [61],
+            λ _ get ea_e eb_e ae => App(App(App(App(get(61), ae), ea_e), eb_e), Local(loc.ref)));
+        cs_run_refute_pruned_out(pre, k, s, aliases, fuel, sq_roots, Some(loc.ref), st_g, mode,
+            nat_add_uniq(71, outer_refs),
+            λ get pf => outer_wrap(get, App(App(App(get(71), a_e), b_e), Lam(loc.ref, pf))))
+    })
+}
+
+fn cs_prove_nat_eq_goal_out(
+    under: Option<LocalRef>,
+    pre: List<Pair<Nat, Option<GlobalRef>>>, k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat,
+    sq_roots: List<Pair<LocalRef, Nat>>, a_e, b_e: Expr, ea, eb: IExpr, st: ReifyState, mode: CutSatMode,
+    outer_refs: List<Nat>, outer_wrap: (Nat → Expr) → Expr → Expr,
+) → Tac<CsOut> {
+    let neg_ty = App(App(App(rref(k.cneq_fn), Blank), a_e), b_e);
+    cs_with_neg_hyp_out(under, neg_ty, λ loc => {
+        let atom = CNe(ISub(ea, eb).to_poly());
+        let st_g = add_hyp_2(st, atom, ea, eb, [66],
+            λ kit get ea_e eb_e ae => {
+                let rfl = rfl_expr(kit);
+                App(App(App(App(App(App(App(App(get(66), ae), a_e), b_e), ea_e), eb_e), rfl), rfl), Local(loc.ref))
+            });
+        cs_run_refute_pruned_out(pre, k, s, aliases, fuel, sq_roots, Some(loc.ref), st_g, mode,
+            nat_add_uniq(74, outer_refs),
+            λ get pf => outer_wrap(get, App(App(App(get(74), a_e), b_e), Lam(loc.ref, pf))))
+    })
+}
+
+fn cs_prove_bv_bool_goal_out(
+    under: Option<LocalRef>,
+    pre: List<Pair<Nat, Option<GlobalRef>>>, k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat,
+    sq_roots: List<Pair<LocalRef, Nat>>, lhs_n0: Nat, bval: Bool, st: ReifyState, mode: CutSatMode,
+    outer_refs: List<Nat>, outer_wrap: (Nat → Expr) → Expr → Expr,
+) → Option<Tac<CsOut>> {
+    match fuel {
+        Zero => None,
+        Succ(f) => {
+    let lhs_n = follow_alias(aliases, lhs_n0);
+    let h = s.head_of(lhs_n);
+    let args = s.args_of(lhs_n);
+    match h.is(k.s1.bool_not) {
+        True => match one_arg(args) {
+            None => None,
+            Some(x) => match bval {
+                True => cs_prove_bv_bool_goal_out(under, pre, k, s, aliases, f, sq_roots, x, False, st, mode,
+                    nat_add_uniq(259, outer_refs),
+                    λ get pf => outer_wrap(get, App(App(get(259), Hd(s.handle_of(x))), pf))),
+                False => cs_prove_bv_bool_goal_out(under, pre, k, s, aliases, f, sq_roots, x, True, st, mode,
+                    nat_add_uniq(260, outer_refs),
+                    λ get pf => outer_wrap(get, App(App(get(260), Hd(s.handle_of(x))), pf))),
+            },
+        },
+        False => match two_args(args) {
+            None => None,
+            Some(Pair(a, b)) => match h.is(k.s1.nat_leb) {
+                True => {
+                    let ra = reify_nat_a(k, s, aliases, fuel, a, st);
+                    let rb = reify_nat_a(k, s, aliases, fuel, b, ra.st);
+                    match bval {
+                        True => Some(cs_prove_nat_le_goal_out(under, pre, k, s, aliases, fuel, sq_roots, Hd(s.handle_of(a)), Hd(s.handle_of(b)), ra.e, rb.e, rb.st, mode,
+                            nat_add_uniq(230, outer_refs),
+                            λ get pf => outer_wrap(get, App(App(App(get(230), Hd(s.handle_of(a))), Hd(s.handle_of(b))), pf)))),
+                        False => Some(cs_prove_nat_lt_goal_out(under, pre, k, s, aliases, fuel, sq_roots, Hd(s.handle_of(b)), Hd(s.handle_of(a)), rb.e, ra.e, rb.st, mode,
+                            nat_add_uniq(231, outer_refs),
+                            λ get pf => outer_wrap(get, App(App(App(get(231), Hd(s.handle_of(a))), Hd(s.handle_of(b))), pf)))),
+                    }
+                },
+                False => match h.is(k.s1.nat_same) {
+                    True => {
+                        let ra = reify_nat_a(k, s, aliases, fuel, a, st);
+                        let rb = reify_nat_a(k, s, aliases, fuel, b, ra.st);
+                        match bval {
+                            True => Some(cs_prove_nat_eq_goal_out(under, pre, k, s, aliases, fuel, sq_roots, Hd(s.handle_of(a)), Hd(s.handle_of(b)), ra.e, rb.e, rb.st, mode,
+                                nat_add_uniq(234, outer_refs),
+                                λ get pf => outer_wrap(get, App(App(App(get(234), Hd(s.handle_of(a))), Hd(s.handle_of(b))), pf)))),
+                            False => {
+                                let eq_ty = Equation(Hd(s.handle_of(a)), Hd(s.handle_of(b)));
+                                Some(cs_with_neg_hyp_out(under, eq_ty, λ loc => {
+                                    let atom = CEq(ISub(ra.e, rb.e).to_poly());
+                                    let st_g = add_hyp_2(rb.st, atom, ra.e, rb.e, [65],
+                                        λ kit get ea_e eb_e ae => {
+                                            let rfl = rfl_expr(kit);
+                                            App(App(App(App(App(App(App(App(get(65), ae), Hd(s.handle_of(a))), Hd(s.handle_of(b))), ea_e), eb_e), rfl), rfl), Local(loc.ref))
+                                        });
+                                    cs_run_refute_pruned_out(pre, k, s, aliases, fuel, sq_roots, Some(loc.ref), st_g, mode,
+                                        nat_add_uniq(235, outer_refs),
+                                        λ get pf => outer_wrap(get, App(App(App(get(235), Hd(s.handle_of(a))), Hd(s.handle_of(b))), Lam(loc.ref, pf))))
+                                }))
+                            },
+                        }
+                    },
+                    False => match h.is(k.s1.int_leb) {
+                        True => {
+                            let ra = reify_int_a(k, s, aliases, fuel, a, st);
+                            let rb = reify_int_a(k, s, aliases, fuel, b, ra.st);
+                            match bval {
+                                True => Some(cs_prove_int_le_goal_out(under, pre, k, s, aliases, fuel, sq_roots, Hd(s.handle_of(a)), Hd(s.handle_of(b)), ra.e, rb.e, rb.st, mode,
+                                    nat_add_uniq(238, outer_refs),
+                                    λ get pf => outer_wrap(get, App(App(App(get(238), Hd(s.handle_of(a))), Hd(s.handle_of(b))), pf)))),
+                                False => Some(cs_prove_int_lt_goal_out(under, pre, k, s, aliases, fuel, sq_roots, Hd(s.handle_of(b)), Hd(s.handle_of(a)), rb.e, ra.e, rb.st, mode,
+                                    nat_add_uniq(239, outer_refs),
+                                    λ get pf => outer_wrap(get, App(App(App(get(239), Hd(s.handle_of(a))), Hd(s.handle_of(b))), pf)))),
+                            }
+                        },
+                        False => match h.is(k.s1.int_same) || h.is(k.s1.int_eq_bit) {
+                            True => {
+                                let ra = reify_int_a(k, s, aliases, fuel, a, st);
+                                let rb = reify_int_a(k, s, aliases, fuel, b, ra.st);
+                                let is_same = h.is(k.s1.int_same);
+                                match bval {
+                                    True => {
+                                        let rid: Nat = match is_same { True => 242, False => 246 };
+                                        Some(cs_prove_int_eq_goal_out(under, pre, k, s, aliases, fuel, sq_roots, Hd(s.handle_of(a)), Hd(s.handle_of(b)), ra.e, rb.e, rb.st, mode,
+                                            nat_add_uniq(rid, outer_refs),
+                                            λ get pf => outer_wrap(get, App(App(App(get(rid), Hd(s.handle_of(a))), Hd(s.handle_of(b))), pf))))
+                                    },
+                                    False => {
+                                        let rid: Nat = match is_same { True => 243, False => 247 };
+                                        let eq_ty = Equation(Hd(s.handle_of(a)), Hd(s.handle_of(b)));
+                                        Some(cs_with_neg_hyp_out(under, eq_ty, λ loc => {
+                                            let atom = CEq(ISub(ra.e, rb.e).to_poly());
+                                            let st_g = add_hyp_2(rb.st, atom, ra.e, rb.e, [60],
+                                                λ _ get ea_e eb_e ae => App(App(App(App(get(60), ae), ea_e), eb_e), Local(loc.ref)));
+                                            cs_run_refute_pruned_out(pre, k, s, aliases, fuel, sq_roots, Some(loc.ref), st_g, mode,
+                                                nat_add_uniq(rid, outer_refs),
+                                                λ get pf => outer_wrap(get, App(App(App(get(rid), Hd(s.handle_of(a))), Hd(s.handle_of(b))), Lam(loc.ref, pf))))
+                                        }))
+                                    },
+                                }
+                            },
+                            False => match bv_width_from_hidden(k, s, fuel, lhs_n) {
+                                None => None,
+                                Some(w) => match h.is(k.bv.bv_unsigned_lt_bit) {
+                                    True => {
+                                        let ra = intern_bv_atom_a(k, s, aliases, st, w, a, None);
+                                        let rb = intern_bv_atom_a(k, s, aliases, ra.snd, w, b, None);
+                                        let a_nat = bv_tonat_expr(k, s, w, a);
+                                        let b_nat = bv_tonat_expr(k, s, w, b);
+                                        match bval {
+                                            True => Some(cs_prove_nat_lt_goal_out(under, pre, k, s, aliases, fuel, sq_roots, a_nat, b_nat, IAtom(ra.fst), IAtom(rb.fst), rb.snd, mode,
+                                                nat_add_uniq(178, outer_refs),
+                                                λ get pf => outer_wrap(get, App(App(App(App(get(178), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), pf)))),
+                                            False => Some(cs_prove_nat_le_goal_out(under, pre, k, s, aliases, fuel, sq_roots, b_nat, a_nat, IAtom(rb.fst), IAtom(ra.fst), rb.snd, mode,
+                                                nat_add_uniq(179, outer_refs),
+                                                λ get pf => outer_wrap(get, App(App(App(App(get(179), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), pf)))),
+                                        }
+                                    },
+                                    False => match h.is(k.bv.bv_unsigned_le_bit) {
+                                        True => {
+                                            let ra = intern_bv_atom_a(k, s, aliases, st, w, a, None);
+                                            let rb = intern_bv_atom_a(k, s, aliases, ra.snd, w, b, None);
+                                            let a_nat = bv_tonat_expr(k, s, w, a);
+                                            let b_nat = bv_tonat_expr(k, s, w, b);
+                                            match bval {
+                                                True => Some(cs_prove_nat_le_goal_out(under, pre, k, s, aliases, fuel, sq_roots, a_nat, b_nat, IAtom(ra.fst), IAtom(rb.fst), rb.snd, mode,
+                                                    nat_add_uniq(158, outer_refs),
+                                                    λ get pf => outer_wrap(get, App(App(App(App(get(158), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), pf)))),
+                                                False => Some(cs_prove_nat_lt_goal_out(under, pre, k, s, aliases, fuel, sq_roots, b_nat, a_nat, IAtom(rb.fst), IAtom(ra.fst), rb.snd, mode,
+                                                    nat_add_uniq(159, outer_refs),
+                                                    λ get pf => outer_wrap(get, App(App(App(App(get(159), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), pf)))),
+                                            }
+                                        },
+                                        False => match h.is(k.bv.bv_eq_bit) {
+                                            True => match bval {
+                                                True => Some(cs_prove_bv_eq_goal_out(under, pre, k, s, aliases, fuel, sq_roots, w, a, b, st, mode,
+                                                    nat_add_uniq(180, outer_refs),
+                                                    λ get pf => outer_wrap(get, App(App(App(App(get(180), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), pf)))),
+                                                False => {
+                                                    let eq_ty = Equation(Hd(s.handle_of(a)), Hd(s.handle_of(b)));
+                                                    Some(cs_with_neg_hyp_out(under, eq_ty, λ loc => {
+                                                        let ra = intern_bv_atom_a(k, s, aliases, st, w, a, None);
+                                                        let rb = intern_bv_atom_a(k, s, aliases, ra.snd, w, b, None);
+                                                        let ea = IAtom(ra.fst);
+                                                        let eb = IAtom(rb.fst);
+                                                        let atom = CEq(ISub(ea, eb).to_poly());
+                                                        let st_g = add_hyp_2(rb.snd, atom, ea, eb, [156],
+                                                            λ kit get ea_e eb_e ae => {
+                                                                let rfl = rfl_expr(kit);
+                                                                App(App(App(App(App(App(App(App(App(get(156), ae), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), ea_e), eb_e), rfl), rfl), Local(loc.ref))
+                                                            });
+                                                        cs_run_refute_pruned_out(pre, k, s, aliases, fuel, sq_roots, Some(loc.ref), st_g, mode,
+                                                            nat_add_uniq(181, outer_refs),
+                                                            λ get pf => outer_wrap(get, App(App(App(App(get(181), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), Lam(loc.ref, pf))))
+                                                    }))
+                                                },
+                                            },
+                                            False => None,
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+        },
+    }
+}
+
+fn cs_solve_on_snap(
+    under: Option<LocalRef>,
+    pre: List<Pair<Nat, Option<GlobalRef>>>,
+    k: CutRefs,
+    s: SnapInfo,
+    target_node0: Nat,
+    goal_is_squash: Bool,
+    sq_roots: List<Pair<LocalRef, Nat>>,
+    aliases: List<Pair<Nat, Nat>>,
+    mode: CutSatMode,
+) → Tac<CsOut> {
+    let fuel = s.nodes.len() + 1;
+    let outer_refs: List<Nat> = match goal_is_squash {
+        False => [],
+        True => [183],
+    };
+    let outer_wrap: (Nat → Expr) → Expr → Expr = match goal_is_squash {
+        False => λ _ pf => pf,
+        True => λ get pf => App(App(get(183), Blank), pf),
+    };
+    ingest_locals_a(k, s, aliases, fuel, s.locals, ReifyState::empty()).bind(λ st_base => {
+        let target_node = follow_alias(aliases, target_node0);
+        let th = s.head_of(target_node);
+        let targs = s.args_of(target_node);
+        let fallback_contra: True → Tac<CsOut> = λ _ =>
+            cs_run_refute_pruned_out(pre, k, s, aliases, fuel, sq_roots, under, st_base, mode,
+                nat_add_uniq(76, outer_refs),
+                λ get pf => outer_wrap(get, App(App(get(76), Hd(s.handle_of(target_node))), pf)));
+        match th.is(k.false_ty) {
+            True => cs_run_refute_pruned_out(pre, k, s, aliases, fuel, sq_roots, under, st_base, mode, outer_refs, outer_wrap),
+            False => match th.is(k.int_le) {
+                True => match two_args(targs) {
+                    None => pure(CsFail("cutsat: malformed Int::Le goal", [])),
+                    Some(Pair(a, b)) => {
+                        let ra = reify_int_a(k, s, aliases, fuel, a, st_base);
+                        let rb = reify_int_a(k, s, aliases, fuel, b, ra.st);
+                        let neg_ty = App(App(rref(k.int_lt), Hd(s.handle_of(b))), Hd(s.handle_of(a)));
+                        cs_with_neg_hyp_out(under, neg_ty, λ loc => {
+                            let atom = CLe(ISub(IAdd(rb.e, IConst(OfNat(1))), ra.e).to_poly());
+                            let st_g = add_hyp_2(rb.st, atom, rb.e, ra.e, [59],
+                                λ _ get eb_e ea_e ae => App(App(App(App(get(59), ae), eb_e), ea_e), Local(loc.ref)));
+                            cs_run_refute_pruned_out(pre, k, s, aliases, fuel, sq_roots, Some(loc.ref), st_g, mode,
+                                nat_add_uniq(69, outer_refs),
+                                λ get pf => outer_wrap(get, App(App(App(get(69), Hd(s.handle_of(a))), Hd(s.handle_of(b))), Lam(loc.ref, pf))))
+                        })
+                    },
+                },
+                False => match th.is(k.int_lt) {
+                    True => match two_args(targs) {
+                        None => pure(CsFail("cutsat: malformed Int::Lt goal", [])),
+                        Some(Pair(a, b)) => {
+                            let ra = reify_int_a(k, s, aliases, fuel, a, st_base);
+                            let rb = reify_int_a(k, s, aliases, fuel, b, ra.st);
+                            let neg_ty = App(App(rref(k.int_le), Hd(s.handle_of(b))), Hd(s.handle_of(a)));
+                            cs_with_neg_hyp_out(under, neg_ty, λ loc => {
+                                let atom = CLe(ISub(rb.e, ra.e).to_poly());
+                                let st_g = add_hyp_2(rb.st, atom, rb.e, ra.e, [58],
+                                    λ _ get eb_e ea_e ae => App(App(App(App(get(58), ae), eb_e), ea_e), Local(loc.ref)));
+                                cs_run_refute_pruned_out(pre, k, s, aliases, fuel, sq_roots, Some(loc.ref), st_g, mode,
+                                    nat_add_uniq(70, outer_refs),
+                                    λ get pf => outer_wrap(get, App(App(App(get(70), Hd(s.handle_of(a))), Hd(s.handle_of(b))), Lam(loc.ref, pf))))
+                            })
+                        },
+                    },
+                    False => match th.is(k.nat_le) {
+                        True => match two_args(targs) {
+                            None => pure(CsFail("cutsat: malformed Nat::Le goal", [])),
+                            Some(Pair(a, b)) => {
+                                let ra = reify_nat_a(k, s, aliases, fuel, a, st_base);
+                                let rb = reify_nat_a(k, s, aliases, fuel, b, ra.st);
+                                cs_prove_nat_le_goal_out(under, pre, k, s, aliases, fuel, sq_roots, Hd(s.handle_of(a)), Hd(s.handle_of(b)), ra.e, rb.e, rb.st, mode, outer_refs, outer_wrap)
+                            },
+                        },
+                        False => match th.is(k.nat_lt) {
+                            True => match two_args(targs) {
+                                None => pure(CsFail("cutsat: malformed Nat::Lt goal", [])),
+                                Some(Pair(a, b)) => {
+                                    let ra = reify_nat_a(k, s, aliases, fuel, a, st_base);
+                                    let rb = reify_nat_a(k, s, aliases, fuel, b, ra.st);
+                                    cs_prove_nat_lt_goal_out(under, pre, k, s, aliases, fuel, sq_roots, Hd(s.handle_of(a)), Hd(s.handle_of(b)), ra.e, rb.e, rb.st, mode, outer_refs, outer_wrap)
+                                },
+                            },
+                            False => match th.is(k.bv.bv_unsigned_le) {
+                                True => match two_args(targs) {
+                                    None => pure(CsFail("cutsat: malformed BitVec::unsigned_le goal", [])),
+                                    Some(Pair(a, b)) => bv_width_of(k, s, fuel, target_node, a).bind(λ ow => match ow {
+                                        None => fallback_contra(trivial),
+                                        Some(w) => {
+                                            let ra = intern_bv_atom_a(k, s, aliases, st_base, w, a, None);
+                                            let rb = intern_bv_atom_a(k, s, aliases, ra.snd, w, b, None);
+                                            cs_prove_nat_le_goal_out(under, pre, k, s, aliases, fuel, sq_roots, bv_tonat_expr(k, s, w, a), bv_tonat_expr(k, s, w, b), IAtom(ra.fst), IAtom(rb.fst), rb.snd, mode, outer_refs, outer_wrap)
+                                        },
+                                    }),
+                                },
+                                False => match th.is(k.bv.bv_unsigned_lt) {
+                                    True => match two_args(targs) {
+                                        None => pure(CsFail("cutsat: malformed BitVec::unsigned_lt goal", [])),
+                                        Some(Pair(a, b)) => bv_width_of(k, s, fuel, target_node, a).bind(λ ow => match ow {
+                                            None => fallback_contra(trivial),
+                                            Some(w) => {
+                                                let ra = intern_bv_atom_a(k, s, aliases, st_base, w, a, None);
+                                                let rb = intern_bv_atom_a(k, s, aliases, ra.snd, w, b, None);
+                                                cs_prove_nat_lt_goal_out(under, pre, k, s, aliases, fuel, sq_roots, bv_tonat_expr(k, s, w, a), bv_tonat_expr(k, s, w, b), IAtom(ra.fst), IAtom(rb.fst), rb.snd, mode, outer_refs, outer_wrap)
+                                            },
+                                        }),
+                                    },
+                                    False => match th.is(k.bv.nat_fits) {
+                                        True => match two_args(targs) {
+                                            Some(Pair(n_n, w_n)) => match read_nat_lit(k, s, fuel, follow_alias(aliases, w_n)) {
+                                                Some(w) => match w.leb(64) {
+                                                    True => {
+                                                        let rn = reify_nat_a(k, s, aliases, fuel, n_n, st_base);
+                                                        let m = Nat::pow(2, w);
+                                                        cs_prove_nat_lt_goal_out(under, pre, k, s, aliases, fuel, sq_roots, Hd(s.handle_of(n_n)), NatLit(m), rn.e, IConst(OfNat(m)), rn.st, mode, outer_refs, outer_wrap)
+                                                    },
+                                                    False => fallback_contra(trivial),
+                                                },
+                                                None => fallback_contra(trivial),
+                                            },
+                                            None => fallback_contra(trivial),
+                                        },
+                                        False => match th.is(k.bv.bv_fits) {
+                                            True => match two_args(targs) {
+                                                Some(Pair(x_n, w_n)) => bv_width_of(k, s, fuel, target_node, x_n).bind(λ oxw => match oxw {
+                                                    Some(xw) => match read_nat_lit(k, s, fuel, follow_alias(aliases, w_n)) {
+                                                        Some(w) => match w.leb(64) {
+                                                            True => {
+                                                                let rx = intern_bv_atom_a(k, s, aliases, st_base, xw, x_n, None);
+                                                                let m = Nat::pow(2, w);
+                                                                cs_prove_nat_lt_goal_out(under, pre, k, s, aliases, fuel, sq_roots, bv_tonat_expr(k, s, xw, x_n), NatLit(m), IAtom(rx.fst), IConst(OfNat(m)), rx.snd, mode, outer_refs, outer_wrap)
+                                                            },
+                                                            False => fallback_contra(trivial),
+                                                        },
+                                                        None => fallback_contra(trivial),
+                                                    },
+                                                    None => fallback_contra(trivial),
+                                                }),
+                                                None => fallback_contra(trivial),
+                                            },
+                                            False => match th.is(k.not_fn) {
+                                                True => match one_arg(targs) {
+                                                    Some(dom) => cs_with_neg_hyp_out(under, Hd(s.handle_of(dom)), λ loc =>
+                                                        ingest_hyp_go_a(k, s, aliases, fuel, 6, dom, Local(loc.ref), st_base).bind(λ st_g =>
+                                                            cs_run_refute_pruned_out(pre, k, s, aliases, fuel, sq_roots, Some(loc.ref), st_g, mode, outer_refs,
+                                                                λ get pf => outer_wrap(get, Lam(loc.ref, pf))))),
+                                                    None => fallback_contra(trivial),
+                                                },
+                                                False => match th {
+                                                    SPi => match one_arg(targs) {
+                                                        Some(dom) => pi_is_negation(k, s.handle_of(target_node)).bind(λ is_neg => match is_neg {
+                                                            False => fallback_contra(trivial),
+                                                            True => cs_with_neg_hyp_out(under, Hd(s.handle_of(dom)), λ loc =>
+                                                                ingest_hyp_go_a(k, s, aliases, fuel, 6, dom, Local(loc.ref), st_base).bind(λ st_g =>
+                                                                    cs_run_refute_pruned_out(pre, k, s, aliases, fuel, sq_roots, Some(loc.ref), st_g, mode, outer_refs,
+                                                                        λ get pf => outer_wrap(get, Lam(loc.ref, pf))))),
+                                                        }),
+                                                        None => fallback_contra(trivial),
+                                                    },
+                                                    SEq => match two_args(targs) {
+                                                        None => pure(CsFail("cutsat: malformed equation goal", [])),
+                                                        Some(Pair(a, b)) => match read_bool_lit(k, s, b) {
+                                                            Some(bv) => match cs_prove_bv_bool_goal_out(under, pre, k, s, aliases, fuel, sq_roots, a, bv, st_base, mode, outer_refs, outer_wrap) {
+                                                                Some(act) => act,
+                                                                None => fallback_contra(trivial),
+                                                            },
+                                                            None => match read_bool_lit(k, s, a) {
+                                                                Some(bv) => match cs_prove_bv_bool_goal_out(under, pre, k, s, aliases, fuel, sq_roots, b, bv, st_base, mode,
+                                                                    nat_add_uniq(271, outer_refs),
+                                                                    λ get pf => outer_wrap(get, App(App(App(App(get(271), Blank), Blank), Blank), pf))) {
+                                                                    Some(act) => act,
+                                                                    None => fallback_contra(trivial),
+                                                                },
+                                                                None => classify_arith_handle(k, s.handle_of(a)).bind(λ o => match o {
+                                                                    None => fallback_contra(trivial),
+                                                                    Some(AKInt) => {
+                                                                        let ra = reify_int_a(k, s, aliases, fuel, a, st_base);
+                                                                        let rb = reify_int_a(k, s, aliases, fuel, b, ra.st);
+                                                                        cs_prove_int_eq_goal_out(under, pre, k, s, aliases, fuel, sq_roots, Hd(s.handle_of(a)), Hd(s.handle_of(b)), ra.e, rb.e, rb.st, mode, outer_refs, outer_wrap)
+                                                                    },
+                                                                    Some(AKNat) => {
+                                                                        let ra = reify_nat_a(k, s, aliases, fuel, a, st_base);
+                                                                        let rb = reify_nat_a(k, s, aliases, fuel, b, ra.st);
+                                                                        cs_prove_nat_eq_goal_out(under, pre, k, s, aliases, fuel, sq_roots, Hd(s.handle_of(a)), Hd(s.handle_of(b)), ra.e, rb.e, rb.st, mode, outer_refs, outer_wrap)
+                                                                    },
+                                                                    Some(AKBv(w)) => cs_prove_bv_eq_goal_out(under, pre, k, s, aliases, fuel, sq_roots, w, a, b, st_base, mode, outer_refs, outer_wrap),
+                                                                }),
+                                                            },
+                                                        },
+                                                    },
+                                                    _ => match th.is(k.s1.bool_is_true) {
+                                                        True => match one_arg(targs) {
+                                                            Some(b_n) => match cs_prove_bv_bool_goal_out(under, pre, k, s, aliases, fuel, sq_roots, b_n, True, st_base, mode,
+                                                                nat_add_uniq(250, outer_refs),
+                                                                λ get pf => outer_wrap(get, App(App(get(250), Hd(s.handle_of(b_n))), pf))) {
+                                                                Some(act) => act,
+                                                                None => fallback_contra(trivial),
+                                                            },
+                                                            None => fallback_contra(trivial),
+                                                        },
+                                                        False => match th.is(k.s1.nat_divides) {
+                                                            True => match two_args(targs) {
+                                                                Some(Pair(d_n, x_n)) => match read_nat_lit(k, s, fuel, follow_alias(aliases, d_n)) {
+                                                                    Some(Succ(dm)) => {
+                                                                        let neg_ty = App(rref(k.not_fn), Hd(s.handle_of(target_node)));
+                                                                        cs_with_neg_hyp_out(under, neg_ty, λ loc =>
+                                                                            ingest_neg_hyp_a(k, s, aliases, fuel, target_node, Local(loc.ref), st_base).bind(λ st_g =>
+                                                                                cs_run_refute_pruned_out(pre, k, s, aliases, fuel, sq_roots, Some(loc.ref), st_g, mode,
+                                                                                    nat_add_uniq(211, outer_refs),
+                                                                                    λ get pf => outer_wrap(get, App(App(App(get(211), NatLit(dm)), Hd(s.handle_of(x_n))), Lam(loc.ref, pf))))))
+                                                                    },
+                                                                    _ => fallback_contra(trivial),
+                                                                },
+                                                                None => fallback_contra(trivial),
+                                                            },
+                                                            False => match th.is(k.s1.int_divides) {
+                                                                True => match two_args(targs) {
+                                                                    Some(Pair(d_n, x_n)) => match read_int_lit(k, s, fuel, follow_alias(aliases, d_n)) {
+                                                                        Some(OfNat(Succ(dm))) => {
+                                                                            let neg_ty = App(rref(k.not_fn), Hd(s.handle_of(target_node)));
+                                                                            cs_with_neg_hyp_out(under, neg_ty, λ loc =>
+                                                                                ingest_neg_hyp_a(k, s, aliases, fuel, target_node, Local(loc.ref), st_base).bind(λ st_g =>
+                                                                                    cs_run_refute_pruned_out(pre, k, s, aliases, fuel, sq_roots, Some(loc.ref), st_g, mode,
+                                                                                        nat_add_uniq(212, outer_refs),
+                                                                                        λ get pf => outer_wrap(get, App(App(App(get(212), NatLit(dm)), Hd(s.handle_of(x_n))), Lam(loc.ref, pf))))))
+                                                                        },
+                                                                        _ => fallback_contra(trivial),
+                                                                    },
+                                                                    None => fallback_contra(trivial),
+                                                                },
+                                                                False => match th.is(k.s1.nat_modeq) {
+                                                                    True => match targs {
+                                                                        Cons(m_n, Cons(a_n, Cons(b_n, Nil))) => match read_nat_lit(k, s, fuel, follow_alias(aliases, m_n)) {
+                                                                            Some(Succ(dm)) => {
+                                                                                let neg_ty = App(rref(k.not_fn), Hd(s.handle_of(target_node)));
+                                                                                cs_with_neg_hyp_out(under, neg_ty, λ loc =>
+                                                                                    ingest_neg_hyp_a(k, s, aliases, fuel, target_node, Local(loc.ref), st_base).bind(λ st_g =>
+                                                                                        cs_run_refute_pruned_out(pre, k, s, aliases, fuel, sq_roots, Some(loc.ref), st_g, mode,
+                                                                                            nat_add_uniq(213, outer_refs),
+                                                                                            λ get pf => outer_wrap(get, App(App(App(App(get(213), NatLit(dm)), Hd(s.handle_of(a_n))), Hd(s.handle_of(b_n))), Lam(loc.ref, pf))))))
+                                                                            },
+                                                                            _ => fallback_contra(trivial),
+                                                                        },
+                                                                        _ => fallback_contra(trivial),
+                                                                    },
+                                                                    False => match th.is(k.int_modeq) {
+                                                                        True => match targs {
+                                                                            Cons(m_n, Cons(a_n, Cons(b_n, Nil))) => match read_nat_lit(k, s, fuel, follow_alias(aliases, m_n)) {
+                                                                                Some(Succ(dm)) => {
+                                                                                    let d = Succ(dm);
+                                                                                    let d_int_e = App(rref(k.mk_ofnat), NatLit(d));
+                                                                                    let sub_e = App(App(rref(k.int_sub), Hd(s.handle_of(a_n))), Hd(s.handle_of(b_n)));
+                                                                                    let dvd_ty = App(App(rref(k.s1.int_divides), d_int_e), sub_e);
+                                                                                    let neg_ty = App(rref(k.not_fn), dvd_ty);
+                                                                                    cs_with_neg_hyp_out(under, neg_ty, λ loc => {
+                                                                                        let ra = reify_int_a(k, s, aliases, fuel, a_n, st_base);
+                                                                                        let rb = reify_int_a(k, s, aliases, fuel, b_n, ra.st);
+                                                                                        let r_int_e = App(App(rref(k.s1.int_mod), sub_e), d_int_e);
+                                                                                        let rr = intern_synth_int_atom(rb.st, r_int_e, s.handle_of(a_n));
+                                                                                        let er = IAtom(rr.fst);
+                                                                                        let esub = ISub(ra.e, rb.e);
+                                                                                        let st1 = add_hyp_2(rr.snd, CDvd(d, ISub(esub, er).to_poly()), esub, er, [206],
+                                                                                            λ kit get ex_e er_e ae => {
+                                                                                                let rfl = rfl_expr(kit);
+                                                                                                App(App(App(App(App(App(App(App(App(get(206), ae), NatLit(dm)), sub_e), r_int_e), ex_e), er_e), rfl), rfl), rfl)
+                                                                                            });
+                                                                                        let st2 = add_hyp_2(st1, CLe(ISub(IConst(OfNat(1)), er).to_poly()), IConst(OfNat(1)), er, [58, 210],
+                                                                                            λ _ get e1_e er_e ae => {
+                                                                                                let pos_pf = App(App(App(get(210), NatLit(dm)), sub_e), Local(loc.ref));
+                                                                                                App(App(App(App(get(58), ae), e1_e), er_e), pos_pf)
+                                                                                            });
+                                                                                        let st3 = add_hyp_1(st2, CLe(ISub(IAdd(er, IConst(OfNat(1))), IConst(OfNat(d))).to_poly()), er, [208],
+                                                                                            λ kit get er_e ae =>
+                                                                                                App(App(App(App(App(get(208), ae), NatLit(dm)), sub_e), er_e), rfl_expr(kit)));
+                                                                                        cs_run_refute_pruned_out(pre, k, s, aliases, fuel, sq_roots, Some(loc.ref), st3, mode,
+                                                                                            nat_add_uniq(212, nat_add_uniq(214, outer_refs)),
+                                                                                            λ get pf => outer_wrap(get,
+                                                                                                App(App(App(App(get(214), NatLit(dm)), Hd(s.handle_of(a_n))), Hd(s.handle_of(b_n))),
+                                                                                                    App(App(App(get(212), NatLit(dm)), sub_e), Lam(loc.ref, pf)))))
+                                                                                    })
+                                                                                },
+                                                                                _ => fallback_contra(trivial),
+                                                                            },
+                                                                            _ => fallback_contra(trivial),
+                                                                        },
+                                                                        False => fallback_contra(trivial),
+                                                                    },
+                                                                },
+                                                            },
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        }
+    })
+}
+
+fn cs_zip_snap_locals(ls: List<LocalInfo>, ns: List<Nat>) → List<SnapLocal> {
+    match ls {
+        Nil => [],
+        Cons(l, lr) => match ns {
+            Nil => [],
+            Cons(n, nr) => Cons(SnapLocal(l, n), cs_zip_snap_locals(lr, nr)),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Public entry points & Stage 1 logical / Bool-guard decomposition
+
+fn cs_core_on_snap(under: Option<LocalRef>, s0: SnapInfo, mode: CutSatMode) → Tac<CsOut> {
+    prepare_snap(s0).bind(λ prep =>
+    cut_refs_for_snap_ext(prep.pre_tbl, prep.snap).bind(λ okr => match okr {
+        None => pure(CsFail("cutsat: no arithmetic constraints in goal or context", [])),
+        Some(kr) => {
+        let pre1 = kr.fst;
+        let k1 = kr.snd;
+        cs_solve_on_snap(under, pre1, k1, prep.snap, prep.target_node, prep.goal_is_squash, prep.sq_roots, prep.aliases, mode).bind(λ out1 => match out1 {
+            CsProved(pf) => pure(CsProved(pf)),
+            CsFail(msg, notes) => pure(CsFail(msg, notes)),
+            CsRetry(atoms_fwd, sat1) =>
+                collect_atom_unfold_pairs(prep.snap, 64, atoms_fwd, []).bind(λ atom_pairs => match atom_pairs {
+                    Nil => pure(CsRetry(atoms_fwd, sat1)),
+                    Cons(_, _) => {
+                        let sq_hs: List<Handle> = prep.sq_roots.map(λ p => prep.snap.handle_of(p.snd));
+                        let pred_hs: List<Handle> = pairs_to_handles(prep.aliases.map(λ p => Pair(prep.snap.handle_of(p.fst), prep.snap.handle_of(p.snd))));
+                        let loc_hs: List<Handle> = prep.snap.locals.map(λ l => prep.snap.handle_of(l.ty));
+                        let t_h = prep.snap.handle_of(prep.target_node);
+                        let n_loc = loc_hs.len();
+                        let n_sq = sq_hs.len();
+                        let n_pred = pred_hs.len();
+                        let all_roots = Cons(t_h, loc_hs ++ sq_hs ++ pred_hs ++ pairs_to_handles(atom_pairs));
+                        snapshot(all_roots, 64, 4096).bind(λ sc => match sc {
+                            Refused(_) => pure(CsRetry(atoms_fwd, sat1)),
+                            Accepted(s_w0) => match s_w0.roots {
+                                Nil => pure(CsRetry(atoms_fwd, sat1)),
+                                Cons(t_w, rest_loc) => {
+                                    let loc_ids_w = list_take(n_loc, rest_loc);
+                                    let rest0 = list_drop(n_loc, rest_loc);
+                                    let s_w = SnapInfo(t_w, cs_zip_snap_locals(prep.snap.locals.map(λ l => l.local), loc_ids_w), s_w0.roots, s_w0.nodes);
+                                    let sq_ids_w = list_take(n_sq, rest0);
+                                    let rest1 = list_drop(n_sq, rest0);
+                                    let pred_ids_w = list_take(n_pred, rest1);
+                                    let atom_ids_w = list_drop(n_pred, rest1);
+                                    let new_atom_aliases = root_pairs_to_aliases(s_w, atom_ids_w, True, []);
+                                    match new_atom_aliases {
+                                        Nil => pure(CsRetry(atoms_fwd, sat1)),
+                                        Cons(_, _) => {
+                                            let pred_aliases_w = root_pairs_to_aliases(s_w, pred_ids_w, False, []);
+                                            let all_aliases = new_atom_aliases ++ pred_aliases_w;
+                                            let sq_roots_w: List<Pair<LocalRef, Nat>> = zip_sq_nodes(
+                                                prep.sq_roots.map(λ p => SqRoot(p.fst, prep.snap.handle_of(p.snd))),
+                                                sq_ids_w,
+                                            );
+                                            cut_refs_for_snap_ext(pre1, s_w).bind(λ okr2 => match okr2 {
+                                                None => pure(CsRetry(atoms_fwd, sat1)),
+                                                Some(kr2) =>
+                                                    cs_solve_on_snap(under, kr2.fst, kr2.snd, s_w, t_w, prep.goal_is_squash, sq_roots_w, all_aliases, mode),
+                                            })
+                                        },
+                                    }
+                                },
+                            },
+                        })
+                    },
+                }),
+        })
+        },
+    }))
+}
+
+fn cs_is_bool_lit_name(s: SnapInfo, n: Nat) → Option<Bool> {
+    match s.head_of(n) {
+        SCtor(_, _, name) => match string_eq_bit(name, "True") {
+            True => Some(True),
+            False => match string_eq_bit(name, "False") { True => Some(False), False => None },
+        },
+        SGlobal(_, name) => match string_eq_bit(name, "True") {
+            True => Some(True),
+            False => match string_eq_bit(name, "False") { True => Some(False), False => None },
+        },
+        _ => None,
+    }
+}
+
+fn cs_is_known_bool_cmp_name(name: String) → Bool {
+    string_eq_bit(name, "leb") || string_eq_bit(name, "same") || string_eq_bit(name, "eq_bit")
+        || string_eq_bit(name, "unsigned_lt_bit") || string_eq_bit(name, "unsigned_le_bit")
+        || string_eq_bit(name, "and") || string_eq_bit(name, "or") || string_eq_bit(name, "not")
+}
+
+fn cs_bool_lit_expr(bval: Bool) → Tac<Option<Expr>> {
+    lookup("bool::Bool").bind(λ c => match c {
+        Refused(_) => pure(None),
+        Accepted(bg) => as_type(Global(bg)).bind(λ ac => match ac {
+            Refused(_) => pure(None),
+            Accepted(bty) => ctors(bty).bind(λ cc => match cc {
+                Accepted(Cons(c_false, Cons(c_true, _))) => {
+                    let chosen = match bval { True => c_true.ctor, False => c_false.ctor };
+                    match chosen {
+                        Some(h) => pure(Some(Hd(h))),
+                        None => pure(None),
+                    }
+                },
+                _ => pure(None),
+            }),
+        }),
+    })
+}
+
+fn cs_lookup_global(nm: String) → Tac<Option<Expr>> {
+    lookup(nm).bind(λ c => match c {
+        Accepted(g) => pure(Some(Global(g))),
+        Refused(_) => pure(None),
+    })
+}
+
+fn cs_mk_bool_eq_ty(lhs_h: Handle, bval: Bool) → Tac<Option<Handle>> {
+    cs_bool_lit_expr(bval).bind(λ ob => match ob {
+        None => pure(None),
+        Some(be) => as_type(Equation(Hd(lhs_h), be)).bind(λ c => match c {
+            Accepted(th) => pure(Some(th)),
+            Refused(_) => pure(None),
+        }),
+    })
+}
+
+inductive CsSplitCand {
+    CSSplitOrHyp(h_ref: LocalRef, l_ty: Handle, r_ty: Handle),
+    CSSplitBoolAndFalse(h_ref: LocalRef, x_h: Handle, y_h: Handle),
+    CSSplitBoolOrTrue(h_ref: LocalRef, x_h: Handle, y_h: Handle),
+    CSSplitBoolIsTrueOr(h_ref: LocalRef, x_h: Handle, y_h: Handle),
+    CSSplitNotBoolIsTrueAnd(h_ref: LocalRef, b_h: Handle, x_h: Handle, y_h: Handle),
+}
+
+fn cs_match_not_and_is_true(s: SnapInfo, href: LocalRef, dom: Nat) → Option<CsSplitCand> {
+    match s.head_of(dom) {
+        SGlobal(_, dname) => match string_eq_bit(dname, "IsTrue") {
+            True => match one_arg(s.args_of(dom)) {
+                Some(bn) => match s.head_of(bn) {
+                    SGlobal(_, bname) => match string_eq_bit(bname, "and") {
+                        True => match two_args(s.args_of(bn)) {
+                            Some(Pair(x, y)) => Some(CSSplitNotBoolIsTrueAnd(href, s.handle_of(bn), s.handle_of(x), s.handle_of(y))),
+                            None => None,
+                        },
+                        False => None,
+                    },
+                    _ => None,
+                },
+                None => None,
+            },
+            False => None,
+        },
+        _ => None,
+    }
+}
+
+fn cs_find_split_hyp(s: SnapInfo, ls: List<SnapLocal>, used: List<Nat>) → Option<CsSplitCand> {
+    match ls {
+        Nil => None,
+        Cons(l, rest) => match nat_in(used, l.local.ref.id) {
+            True => cs_find_split_hyp(s, rest, used),
+            False => {
+                let th = s.head_of(l.ty);
+                let targs = s.args_of(l.ty);
+                let hit: Option<CsSplitCand> = match th {
+                    SGlobal(_, name) => match string_eq_bit(name, "Or") {
+                        True => match two_args(targs) {
+                            Some(Pair(p, q)) => Some(CSSplitOrHyp(l.local.ref, s.handle_of(p), s.handle_of(q))),
+                            None => None,
+                        },
+                        False => match string_eq_bit(name, "IsTrue") {
+                            True => match one_arg(targs) {
+                                Some(bn) => match s.head_of(bn) {
+                                    SGlobal(_, bname) => match string_eq_bit(bname, "or") {
+                                        True => match two_args(s.args_of(bn)) {
+                                            Some(Pair(x, y)) => Some(CSSplitBoolIsTrueOr(l.local.ref, s.handle_of(x), s.handle_of(y))),
+                                            None => None,
+                                        },
+                                        False => None,
+                                    },
+                                    _ => None,
+                                },
+                                None => None,
+                            },
+                            False => match string_eq_bit(name, "Not") {
+                                True => match one_arg(targs) {
+                                    Some(dom) => cs_match_not_and_is_true(s, l.local.ref, dom),
+                                    None => None,
+                                },
+                                False => None,
+                            },
+                        },
+                    },
+                    SEq => match two_args(targs) {
+                        Some(Pair(a, b)) => match cs_is_bool_lit_name(s, b) {
+                            Some(bv) => match s.head_of(a) {
+                                SGlobal(_, aname) => match string_eq_bit(aname, "and") && (!bv) {
+                                    True => match two_args(s.args_of(a)) {
+                                        Some(Pair(x, y)) => Some(CSSplitBoolAndFalse(l.local.ref, s.handle_of(x), s.handle_of(y))),
+                                        None => None,
+                                    },
+                                    False => match string_eq_bit(aname, "or") && bv {
+                                        True => match two_args(s.args_of(a)) {
+                                            Some(Pair(x, y)) => Some(CSSplitBoolOrTrue(l.local.ref, s.handle_of(x), s.handle_of(y))),
+                                            None => None,
+                                        },
+                                        False => None,
+                                    },
+                                },
+                                _ => None,
+                            },
+                            None => None,
+                        },
+                        None => None,
+                    },
+                    SPi => match one_arg(targs) {
+                        Some(dom) => cs_match_not_and_is_true(s, l.local.ref, dom),
+                        None => None,
+                    },
+                    _ => None,
+                };
+                match hit {
+                    Some(c) => Some(c),
+                    None => cs_find_split_hyp(s, rest, used),
+                }
+            },
+        },
+    }
+}
+
+fn cs_is_bool_handle(h: Handle) → Tac<Bool> {
+    infer(Hd(h)).bind(λ c => match c {
+        Refused(_) => pure(False),
+        Accepted(ty) => view(ty).bind(λ v => match v {
+            HGlobal(_, name, _) => pure(string_eq_bit(name, "Bool")),
+            _ => pure(False),
+        }),
+    })
+}
+
+fn cs_find_bool_match_scrut(s: SnapInfo, nodes: List<SNode>, used: List<Nat>) → Tac<Option<Handle>> {
+    match nodes {
+        Nil => pure(None),
+        Cons(sn, rest) => match sn.head {
+            SMatch => match one_arg(sn.args) {
+                Some(sc_n) => {
+                    let sc_h = s.handle_of(sc_n);
+                    match nat_in(used, sc_h.id) {
+                        True => cs_find_bool_match_scrut(s, rest, used),
+                        False => cs_is_bool_handle(sc_h).bind(λ is_b => match is_b {
+                            True => pure(Some(sc_h)),
+                            False => cs_find_bool_match_scrut(s, rest, used),
+                        }),
+                    }
+                },
+                None => cs_find_bool_match_scrut(s, rest, used),
+            },
+            _ => cs_find_bool_match_scrut(s, rest, used),
+        },
+    }
+}
+
+fn cs_try(t: Tac<Expr>) → Tac<Option<Expr>> {
+    attempt(t).bind(λ o => match o {
+        Done(pf) => pure(Some(pf)),
+        Failed(_, _) => pure(None),
+    })
+}
+
+fn cs_first_ref(ls: List<LocalInfo>, fallback: Option<LocalRef>) → Option<LocalRef> {
+    match ls { Nil => fallback, Cons(l, _) => Some(l.ref) }
+}
+
+fn cs_prove_cases_branches(
+    under: Option<LocalRef>,
+    bs: List<Branch>,
+    locals: List<LocalInfo>,
+    solve_branch: Option<LocalRef> → Tac<Expr>,
+) → Tac<List<Expr>> {
+    match bs {
+        Nil => pure([]),
+        Cons(b, rest) =>
+            focus(GoalInfo(b.goal, b.locals ++ locals), solve_branch(cs_first_ref(b.locals, under))).bind(λ p =>
+                cs_prove_cases_branches(under, rest, locals, solve_branch).bind(λ ps => pure(Cons(p, ps)))),
+    }
+}
+
+fn cs_split_on_retry(
+    under: Option<LocalRef>,
+    s0: SnapInfo,
+    sat: CsSatInfo,
+    split_used: List<Nat>,
+    scrut_used: List<Nat>,
+    rec: Option<LocalRef> → List<Nat> → List<Nat> → Tac<Expr>,
+) → Tac<Expr> {
+    match cs_find_split_hyp(s0, s0.locals, split_used) {
+        Some(cand) => goal().bind(λ g => match cand {
+            CSSplitOrHyp(href, l_ty, r_ty) =>
+                cs_lookup_global("cutsat_cert::or_elim_goal").bind(λ oelim => match oelim {
+                    None => cs_fail_sat(sat),
+                    Some(elim_e) => assume(Hd(l_ty), "_cs_orl", under).bind(λ cl => match cl {
+                        Refused(_) => cs_fail_sat(sat),
+                        Accepted(ll) => focus(GoalInfo(g.target, Cons(ll, g.locals)),
+                            cs_try(rec(Some(ll.ref), Cons(href.id, split_used), scrut_used))).bind(λ op1 => match op1 {
+                            None => cs_fail_sat(sat),
+                            Some(pf1) => assume(Hd(r_ty), "_cs_orr", under).bind(λ cr => match cr {
+                                Refused(_) => cs_fail_sat(sat),
+                                Accepted(lr) => focus(GoalInfo(g.target, Cons(lr, g.locals)),
+                                    cs_try(rec(Some(lr.ref), Cons(href.id, split_used), scrut_used))).bind(λ op2 => match op2 {
+                                    None => cs_fail_sat(sat),
+                                    Some(pf2) => pure(App(App(App(App(App(App(elim_e, Hd(l_ty)), Hd(r_ty)), Hd(g.target)), Local(href)), Lam(ll.ref, pf1)), Lam(lr.ref, pf2))),
+                                }),
+                            }),
+                        }),
+                    }),
+                }),
+            CSSplitBoolAndFalse(href, x_h, y_h) =>
+                cs_lookup_global("cutsat_cert::or_elim_goal").bind(λ oelim =>
+                cs_lookup_global("bool::Bool::and_false_split").bind(λ ospl =>
+                cs_mk_bool_eq_ty(x_h, False).bind(λ otx =>
+                cs_mk_bool_eq_ty(y_h, False).bind(λ oty => match oelim {
+                    None => cs_fail_sat(sat),
+                    Some(elim_e) => match ospl {
+                        None => cs_fail_sat(sat),
+                        Some(spl_e) => match otx {
+                            None => cs_fail_sat(sat),
+                            Some(tx) => match oty {
+                                None => cs_fail_sat(sat),
+                                Some(ty) => assume(Hd(tx), "_cs_af1", under).bind(λ cl => match cl {
+                                    Refused(_) => cs_fail_sat(sat),
+                                    Accepted(ll) => focus(GoalInfo(g.target, Cons(ll, g.locals)),
+                                        cs_try(rec(Some(ll.ref), Cons(href.id, split_used), scrut_used))).bind(λ op1 => match op1 {
+                                        None => cs_fail_sat(sat),
+                                        Some(pf1) => assume(Hd(ty), "_cs_af2", under).bind(λ cr => match cr {
+                                            Refused(_) => cs_fail_sat(sat),
+                                            Accepted(lr) => focus(GoalInfo(g.target, Cons(lr, g.locals)),
+                                                cs_try(rec(Some(lr.ref), Cons(href.id, split_used), scrut_used))).bind(λ op2 => match op2 {
+                                                None => cs_fail_sat(sat),
+                                                Some(pf2) => {
+                                                    let or_pf = App(App(App(spl_e, Hd(x_h)), Hd(y_h)), Local(href));
+                                                    pure(App(App(App(App(App(App(elim_e, Hd(tx)), Hd(ty)), Hd(g.target)), or_pf), Lam(ll.ref, pf1)), Lam(lr.ref, pf2)))
+                                                },
+                                            }),
+                                        }),
+                                    }),
+                                }),
+                            },
+                        },
+                    },
+                })))),
+            CSSplitBoolOrTrue(href, x_h, y_h) =>
+                cs_lookup_global("cutsat_cert::or_elim_goal").bind(λ oelim =>
+                cs_lookup_global("bool::Bool::or_true_split").bind(λ ospl =>
+                cs_mk_bool_eq_ty(x_h, True).bind(λ otx =>
+                cs_mk_bool_eq_ty(y_h, True).bind(λ oty => match oelim {
+                    None => cs_fail_sat(sat),
+                    Some(elim_e) => match ospl {
+                        None => cs_fail_sat(sat),
+                        Some(spl_e) => match otx {
+                            None => cs_fail_sat(sat),
+                            Some(tx) => match oty {
+                                None => cs_fail_sat(sat),
+                                Some(ty) => assume(Hd(tx), "_cs_ot1", under).bind(λ cl => match cl {
+                                    Refused(_) => cs_fail_sat(sat),
+                                    Accepted(ll) => focus(GoalInfo(g.target, Cons(ll, g.locals)),
+                                        cs_try(rec(Some(ll.ref), Cons(href.id, split_used), scrut_used))).bind(λ op1 => match op1 {
+                                        None => cs_fail_sat(sat),
+                                        Some(pf1) => assume(Hd(ty), "_cs_ot2", under).bind(λ cr => match cr {
+                                            Refused(_) => cs_fail_sat(sat),
+                                            Accepted(lr) => focus(GoalInfo(g.target, Cons(lr, g.locals)),
+                                                cs_try(rec(Some(lr.ref), Cons(href.id, split_used), scrut_used))).bind(λ op2 => match op2 {
+                                                None => cs_fail_sat(sat),
+                                                Some(pf2) => {
+                                                    let or_pf = App(App(App(spl_e, Hd(x_h)), Hd(y_h)), Local(href));
+                                                    pure(App(App(App(App(App(App(elim_e, Hd(tx)), Hd(ty)), Hd(g.target)), or_pf), Lam(ll.ref, pf1)), Lam(lr.ref, pf2)))
+                                                },
+                                            }),
+                                        }),
+                                    }),
+                                }),
+                            },
+                        },
+                    },
+                })))),
+            CSSplitBoolIsTrueOr(href, x_h, y_h) =>
+                cs_lookup_global("cutsat_cert::or_elim_goal").bind(λ oelim =>
+                cs_lookup_global("bool::Bool::is_true_or").bind(λ ospl =>
+                cs_lookup_global("bool::Bool::IsTrue").bind(λ oit => match oelim {
+                    None => cs_fail_sat(sat),
+                    Some(elim_e) => match ospl {
+                        None => cs_fail_sat(sat),
+                        Some(spl_e) => match oit {
+                            None => cs_fail_sat(sat),
+                            Some(it_e) => assume(App(it_e, Hd(x_h)), "_cs_ito1", under).bind(λ cl => match cl {
+                                Refused(_) => cs_fail_sat(sat),
+                                Accepted(ll) => focus(GoalInfo(g.target, Cons(ll, g.locals)),
+                                    cs_try(rec(Some(ll.ref), Cons(href.id, split_used), scrut_used))).bind(λ op1 => match op1 {
+                                    None => cs_fail_sat(sat),
+                                    Some(pf1) => assume(App(it_e, Hd(y_h)), "_cs_ito2", under).bind(λ cr => match cr {
+                                        Refused(_) => cs_fail_sat(sat),
+                                        Accepted(lr) => focus(GoalInfo(g.target, Cons(lr, g.locals)),
+                                            cs_try(rec(Some(lr.ref), Cons(href.id, split_used), scrut_used))).bind(λ op2 => match op2 {
+                                            None => cs_fail_sat(sat),
+                                            Some(pf2) => {
+                                                let or_pf = App(App(App(spl_e, Hd(x_h)), Hd(y_h)), Local(href));
+                                                pure(App(App(App(App(App(App(elim_e, App(it_e, Hd(x_h))), App(it_e, Hd(y_h))), Hd(g.target)), or_pf), Lam(ll.ref, pf1)), Lam(lr.ref, pf2)))
+                                            },
+                                        }),
+                                    }),
+                                }),
+                            }),
+                        },
+                    },
+                }))),
+            CSSplitNotBoolIsTrueAnd(href, b_h, x_h, y_h) =>
+                cs_lookup_global("cutsat_cert::or_elim_goal").bind(λ oelim =>
+                cs_lookup_global("bool::Bool::and_false_split").bind(λ ospl =>
+                cs_lookup_global("bool::eq_false_of_not_is_true").bind(λ oeqf =>
+                cs_mk_bool_eq_ty(x_h, False).bind(λ otx =>
+                cs_mk_bool_eq_ty(y_h, False).bind(λ oty => match oelim {
+                    None => cs_fail_sat(sat),
+                    Some(elim_e) => match ospl {
+                        None => cs_fail_sat(sat),
+                        Some(spl_e) => match oeqf {
+                            None => cs_fail_sat(sat),
+                            Some(eqf_e) => match otx {
+                                None => cs_fail_sat(sat),
+                                Some(tx) => match oty {
+                                    None => cs_fail_sat(sat),
+                                    Some(ty) => assume(Hd(tx), "_cs_naf1", under).bind(λ cl => match cl {
+                                        Refused(_) => cs_fail_sat(sat),
+                                        Accepted(ll) => focus(GoalInfo(g.target, Cons(ll, g.locals)),
+                                            cs_try(rec(Some(ll.ref), Cons(href.id, split_used), scrut_used))).bind(λ op1 => match op1 {
+                                            None => cs_fail_sat(sat),
+                                            Some(pf1) => assume(Hd(ty), "_cs_naf2", under).bind(λ cr => match cr {
+                                                Refused(_) => cs_fail_sat(sat),
+                                                Accepted(lr) => focus(GoalInfo(g.target, Cons(lr, g.locals)),
+                                                    cs_try(rec(Some(lr.ref), Cons(href.id, split_used), scrut_used))).bind(λ op2 => match op2 {
+                                                    None => cs_fail_sat(sat),
+                                                    Some(pf2) => {
+                                                        let bf_pf = App(App(eqf_e, Hd(b_h)), Local(href));
+                                                        let or_pf = App(App(App(spl_e, Hd(x_h)), Hd(y_h)), bf_pf);
+                                                        pure(App(App(App(App(App(App(elim_e, Hd(tx)), Hd(ty)), Hd(g.target)), or_pf), Lam(ll.ref, pf1)), Lam(lr.ref, pf2)))
+                                                    },
+                                                }),
+                                            }),
+                                        }),
+                                    }),
+                                },
+                            },
+                        },
+                    },
+                }))))),
+        }),
+        None => cs_find_bool_match_scrut(s0, s0.nodes, scrut_used).bind(λ osc => match osc {
+            Some(sc_h) => goal().bind(λ g => cases(Hd(sc_h), g.target).bind(λ cc => match cc {
+                Refused(_) => cs_fail_sat(sat),
+                Accepted(sp) => cs_try(
+                    cs_prove_cases_branches(under, sp.branches, g.locals,
+                        λ u_b => rec(u_b, split_used, Cons(sc_h.id, scrut_used))).bind(λ ps =>
+                        close(sp.id, ps).or_fail("cutsat: cases close: ").bind(λ h => pure(Hd(h))))
+                ).bind(λ opf => match opf {
+                    None => cs_fail_sat(sat),
+                    Some(pf) => pure(pf),
+                }),
+            })),
+            None => cs_fail_sat(sat),
+        }),
+    }
+}
+
+fn cs_decomp_bool_eq_target(
+    s0: SnapInfo,
+    a: Nat,
+    bv: Bool,
+    fallback: True → Tac<Expr>,
+    rec_same: Tac<Expr>,
+) → Tac<Expr> {
+    match s0.head_of(a) {
+        SGlobal(_, aname) => match string_eq_bit(aname, "and") {
+            True => match two_args(s0.args_of(a)) {
+                Some(Pair(x, y)) => goal().bind(λ g => match bv {
+                    True => cs_lookup_global("bool::Bool::and_true_of").bind(λ oao =>
+                        cs_mk_bool_eq_ty(s0.handle_of(x), True).bind(λ otx =>
+                        cs_mk_bool_eq_ty(s0.handle_of(y), True).bind(λ oty => match oao {
+                            None => fallback(trivial),
+                            Some(ao_e) => match otx {
+                                None => fallback(trivial),
+                                Some(tx) => match oty {
+                                    None => fallback(trivial),
+                                    Some(ty) => focus(GoalInfo(tx, g.locals), cs_try(rec_same)).bind(λ op1 => match op1 {
+                                        None => fallback(trivial),
+                                        Some(pf1) => focus(GoalInfo(ty, g.locals), cs_try(rec_same)).bind(λ op2 => match op2 {
+                                            None => fallback(trivial),
+                                            Some(pf2) => pure(App(App(App(App(ao_e, Hd(s0.handle_of(x))), Hd(s0.handle_of(y))), pf1), pf2)),
+                                        }),
+                                    }),
+                                },
+                            },
+                        }))),
+                    False => cs_lookup_global("cutsat_cert::bool_and_false_of_l").bind(λ ol =>
+                        cs_lookup_global("cutsat_cert::bool_and_false_of_r").bind(λ or_ =>
+                        cs_mk_bool_eq_ty(s0.handle_of(x), False).bind(λ otx =>
+                        cs_mk_bool_eq_ty(s0.handle_of(y), False).bind(λ oty => match ol {
+                            None => fallback(trivial),
+                            Some(l_e) => match or_ {
+                                None => fallback(trivial),
+                                Some(r_e) => match otx {
+                                    None => fallback(trivial),
+                                    Some(tx) => match oty {
+                                        None => fallback(trivial),
+                                        Some(ty) => focus(GoalInfo(tx, g.locals), cs_try(rec_same)).bind(λ op1 => match op1 {
+                                            Some(pf1) => pure(App(App(App(l_e, Hd(s0.handle_of(x))), Hd(s0.handle_of(y))), pf1)),
+                                            None => focus(GoalInfo(ty, g.locals), cs_try(rec_same)).bind(λ op2 => match op2 {
+                                                Some(pf2) => pure(App(App(App(r_e, Hd(s0.handle_of(x))), Hd(s0.handle_of(y))), pf2)),
+                                                None => fallback(trivial),
+                                            }),
+                                        }),
+                                    },
+                                },
+                            },
+                        })))),
+                }),
+                None => fallback(trivial),
+            },
+            False => match string_eq_bit(aname, "or") {
+                True => match two_args(s0.args_of(a)) {
+                    Some(Pair(x, y)) => goal().bind(λ g => match bv {
+                        False => cs_lookup_global("bool::Bool::or_false_of").bind(λ ooo =>
+                            cs_mk_bool_eq_ty(s0.handle_of(x), False).bind(λ otx =>
+                            cs_mk_bool_eq_ty(s0.handle_of(y), False).bind(λ oty => match ooo {
+                                None => fallback(trivial),
+                                Some(oo_e) => match otx {
+                                    None => fallback(trivial),
+                                    Some(tx) => match oty {
+                                        None => fallback(trivial),
+                                        Some(ty) => focus(GoalInfo(tx, g.locals), cs_try(rec_same)).bind(λ op1 => match op1 {
+                                            None => fallback(trivial),
+                                            Some(pf1) => focus(GoalInfo(ty, g.locals), cs_try(rec_same)).bind(λ op2 => match op2 {
+                                                None => fallback(trivial),
+                                                Some(pf2) => pure(App(App(App(App(oo_e, Hd(s0.handle_of(x))), Hd(s0.handle_of(y))), pf1), pf2)),
+                                            }),
+                                        }),
+                                    },
+                                },
+                            }))),
+                        True => cs_lookup_global("cutsat_cert::bool_or_true_of_l").bind(λ ol =>
+                            cs_lookup_global("cutsat_cert::bool_or_true_of_r").bind(λ or_ =>
+                            cs_mk_bool_eq_ty(s0.handle_of(x), True).bind(λ otx =>
+                            cs_mk_bool_eq_ty(s0.handle_of(y), True).bind(λ oty => match ol {
+                                None => fallback(trivial),
+                                Some(l_e) => match or_ {
+                                    None => fallback(trivial),
+                                    Some(r_e) => match otx {
+                                        None => fallback(trivial),
+                                        Some(tx) => match oty {
+                                            None => fallback(trivial),
+                                            Some(ty) => focus(GoalInfo(tx, g.locals), cs_try(rec_same)).bind(λ op1 => match op1 {
+                                                Some(pf1) => pure(App(App(App(l_e, Hd(s0.handle_of(x))), Hd(s0.handle_of(y))), pf1)),
+                                                None => focus(GoalInfo(ty, g.locals), cs_try(rec_same)).bind(λ op2 => match op2 {
+                                                    Some(pf2) => pure(App(App(App(r_e, Hd(s0.handle_of(x))), Hd(s0.handle_of(y))), pf2)),
+                                                    None => fallback(trivial),
+                                                }),
+                                            }),
+                                        },
+                                    },
+                                },
+                            })))),
+                    }),
+                    None => fallback(trivial),
+                },
+                False => match string_eq_bit(aname, "not") {
+                    True => match one_arg(s0.args_of(a)) {
+                        Some(x) => goal().bind(λ g => {
+                            let nm: String = match bv { True => "cutsat_cert::bool_not_true_of_false", False => "cutsat_cert::bool_not_false_of_true" };
+                            cs_lookup_global(nm).bind(λ onot =>
+                            cs_mk_bool_eq_ty(s0.handle_of(x), !bv).bind(λ otx => match onot {
+                                None => fallback(trivial),
+                                Some(not_e) => match otx {
+                                    None => fallback(trivial),
+                                    Some(tx) => focus(GoalInfo(tx, g.locals), cs_try(rec_same)).bind(λ op => match op {
+                                        Some(pf) => pure(App(App(not_e, Hd(s0.handle_of(x))), pf)),
+                                        None => fallback(trivial),
+                                    }),
+                                },
+                            }))
+                        }),
+                        None => fallback(trivial),
+                    },
+                    False => match cs_is_known_bool_cmp_name(aname) {
+                        True => fallback(trivial),
+                        False => unfold(s0.handle_of(a)).bind(λ uc => match uc {
+                            Refused(_) => fallback(trivial),
+                            Accepted(uh) => match uh.id.same(s0.handle_of(a).id) {
+                                True => fallback(trivial),
+                                False => view(uh).bind(λ uv => match uv {
+                                    HMatch(_) => fallback(trivial),
+                                    _ => goal().bind(λ g =>
+                                        cs_mk_bool_eq_ty(uh, bv).bind(λ oty => match oty {
+                                            None => fallback(trivial),
+                                            Some(eq_ty) => focus(GoalInfo(eq_ty, g.locals),
+                                                cs_try(rec_same)).bind(λ op => match op {
+                                                Some(pf) => pure(pf),
+                                                None => fallback(trivial),
+                                            }),
+                                        })),
+                                }),
+                            },
+                        }),
+                    },
+                },
+            },
+        },
+        _ => fallback(trivial),
+    }
+}
+
+fn cs_decomp_step(
+    under: Option<LocalRef>,
+    s0: SnapInfo,
+    split_used: List<Nat>,
+    scrut_used: List<Nat>,
+    mode: CutSatMode,
+    rec: Option<LocalRef> → List<Nat> → List<Nat> → Tac<Expr>,
+) → Tac<Expr> {
+    let tgt_n = s0.target;
+    let th = s0.head_of(tgt_n);
+    let targs = s0.args_of(tgt_n);
+    let rec_same = rec(under, split_used, scrut_used);
+    let run_core: True → Tac<Expr> = λ _ =>
+        cs_core_on_snap(under, s0, mode).bind(λ out => match out {
+            CsProved(pf) => pure(pf),
+            CsFail(msg, notes) => fail(msg, notes),
+            CsRetry(_, sat) => cs_split_on_retry(under, s0, sat, split_used, scrut_used, rec),
+        });
+    match th {
+        SGlobal(_, name) => match string_eq_bit(name, "And") {
+            True => match two_args(targs) {
+                Some(Pair(p, q)) => goal().bind(λ g =>
+                    cs_lookup_global("cutsat_cert::and_intro_goal").bind(λ oand => match oand {
+                        None => run_core(trivial),
+                        Some(and_e) =>
+                            focus(GoalInfo(s0.handle_of(p), g.locals), cs_try(rec_same)).bind(λ op1 => match op1 {
+                                None => run_core(trivial),
+                                Some(pf1) => focus(GoalInfo(s0.handle_of(q), g.locals), cs_try(rec_same)).bind(λ op2 => match op2 {
+                                    None => run_core(trivial),
+                                    Some(pf2) => pure(App(App(App(App(and_e, Hd(s0.handle_of(p))), Hd(s0.handle_of(q))), pf1), pf2)),
+                                }),
+                            }),
+                    })),
+                None => run_core(trivial),
+            },
+            False => match string_eq_bit(name, "Or") {
+                True => match two_args(targs) {
+                    Some(Pair(p, q)) => goal().bind(λ g =>
+                        cs_lookup_global("cutsat_cert::or_inl_goal").bind(λ oinl =>
+                        cs_lookup_global("cutsat_cert::or_inr_goal").bind(λ oinr => match oinl {
+                            None => run_core(trivial),
+                            Some(inl_e) => match oinr {
+                                None => run_core(trivial),
+                                Some(inr_e) =>
+                                    focus(GoalInfo(s0.handle_of(p), g.locals), cs_try(rec_same)).bind(λ op1 => match op1 {
+                                        Some(pf1) => pure(App(App(App(inl_e, Hd(s0.handle_of(p))), Hd(s0.handle_of(q))), pf1)),
+                                        None => focus(GoalInfo(s0.handle_of(q), g.locals), cs_try(rec_same)).bind(λ op2 => match op2 {
+                                            Some(pf2) => pure(App(App(App(inr_e, Hd(s0.handle_of(p))), Hd(s0.handle_of(q))), pf2)),
+                                            None => cs_split_on_retry(under, s0, CsSatMsg("cutsat: could not prove either branch of disjunction", []), split_used, scrut_used, rec),
+                                        }),
+                                    }),
+                            },
+                        }))),
+                    None => run_core(trivial),
+                },
+                False => match string_eq_bit(name, "IsTrue") {
+                    True => match one_arg(targs) {
+                        Some(bn) => {
+                            let needs_bool_decomp: Bool = match s0.head_of(bn) {
+                                SGlobal(_, bname) =>
+                                    string_eq_bit(bname, "and") || string_eq_bit(bname, "or")
+                                        || string_eq_bit(bname, "not") || (!cs_is_known_bool_cmp_name(bname)),
+                                _ => False,
+                            };
+                            match needs_bool_decomp {
+                                False => run_core(trivial),
+                                True => goal().bind(λ g =>
+                                    cs_lookup_global("bool::Bool::is_true_of_eq").bind(λ oit =>
+                                    cs_mk_bool_eq_ty(s0.handle_of(bn), True).bind(λ oty => match oit {
+                                        None => run_core(trivial),
+                                        Some(it_e) => match oty {
+                                            None => run_core(trivial),
+                                            Some(eq_ty) => focus(GoalInfo(eq_ty, g.locals),
+                                                cs_try(rec_same)).bind(λ op => match op {
+                                                Some(pf) => pure(App(App(it_e, Hd(s0.handle_of(bn))), pf)),
+                                                None => run_core(trivial),
+                                            }),
+                                        },
+                                    }))),
+                            }
+                        },
+                        None => run_core(trivial),
+                    },
+                    False => run_core(trivial),
+                },
+            },
+        },
+        SPi => open(s0.handle_of(tgt_n), "_cs_arg").bind(λ oc => match oc {
+            Refused(_) => run_core(trivial),
+            Accepted(op) => view(op.body).bind(λ bv => {
+                let check_is_false: Tac<Bool> = match bv {
+                    HGlobal(_, bname, _) => pure(string_eq_bit(bname, "False")),
+                    HOther => whnf(op.body).bind(λ cw => match cw {
+                        Accepted(bw) => view(bw).bind(λ bvw => match bvw {
+                            HGlobal(_, bname, _) => pure(string_eq_bit(bname, "False")),
+                            _ => pure(False),
+                        }),
+                        Refused(_) => pure(False),
+                    }),
+                    _ => pure(False),
+                };
+                check_is_false.bind(λ is_false => match is_false {
+                    True => run_core(trivial),
+                    False => goal().bind(λ g =>
+                        focus(GoalInfo(op.body, Cons(op.local, g.locals)),
+                            cs_try(rec(Some(op.local.ref), split_used, scrut_used))).bind(λ opf => match opf {
+                            Some(pf) => pure(Lam(op.local.ref, pf)),
+                            None => run_core(trivial),
+                        })),
+                })
+            }),
+        }),
+        SEq => match two_args(targs) {
+            Some(Pair(a, b)) => match cs_is_bool_lit_name(s0, b) {
+                Some(bv) => cs_decomp_bool_eq_target(s0, a, bv, run_core, rec_same),
+                None => run_core(trivial),
+            },
+            None => run_core(trivial),
+        },
+        _ => run_core(trivial),
+    }
+}
+
+fn cs_snap_for_mode(is_focused: Bool) → Tac<Checked<SnapInfo>> {
+    match is_focused {
+        False => goal_snapshot(),
+        True => goal().bind(λ g => {
+            let loc_tys: List<Handle> = g.locals.map(λ l => l.ty);
+            snapshot(Cons(g.target, loc_tys), 64, 4096).bind(λ sc => match sc {
+                Refused(w) => pure(Refused(w)),
+                Accepted(s) => match s.roots {
+                    Nil => pure(Accepted(s)),
+                    Cons(tgt_n, loc_ns) => pure(Accepted(SnapInfo(tgt_n, cs_zip_snap_locals(g.locals, loc_ns), [], s.nodes))),
+                },
+            })
+        }),
+    }
+}
+
+fn cs_decomp_solve(
+    fuel: Nat,
+    is_focused: Bool,
+    under: Option<LocalRef>,
+    split_used: List<Nat>,
+    scrut_used: List<Nat>,
+    mode: CutSatMode,
+) → Tac<Expr> {
+    match fuel {
+        Zero => cs_snap_for_mode(is_focused).or_fail("cutsat: ").bind(λ s0 =>
+            cs_core_on_snap(under, s0, mode).bind(λ out => match out {
+                CsProved(pf) => pure(pf),
+                CsFail(msg, notes) => fail(msg, notes),
+                CsRetry(_, sat) => cs_fail_sat(sat),
+            })),
+        Succ(f) => cs_snap_for_mode(is_focused).or_fail("cutsat: ").bind(λ s0 =>
+            cs_decomp_step(under, s0, split_used, scrut_used, mode,
+                λ u su scu => cs_decomp_solve(f, True, u, su, scu, mode))),
+    }
+}
+
+fn cutsat_with_mode(mode: CutSatMode) → Tac<Expr> {
+    cs_decomp_solve(6, False, None, [], [], mode)
+}
+
+fn cutsat_with(use_native: Bool) → Tac<Expr> {
+    cutsat_with_mode(match use_native { True => CSModeAuto, False => CSModeStage0 })
+}
+
+fn cutsat() → Tac<Expr> { cutsat_with_mode(CSModeAuto) }
+
+fn cutsat_stage0() → Tac<Expr> { cutsat_with_mode(CSModeStage0) }
+
+fn cutsat_native_only() → Tac<Expr> { cutsat_with_mode(CSModeNativeOnly) }

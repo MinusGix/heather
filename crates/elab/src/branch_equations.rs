@@ -78,6 +78,10 @@ struct Step {
     arm: String,
     params: Vec<(String, Ty)>,
     chosen: Expr,
+    /// For `PathTest::Ctor`: `(taken_body, ctor_value)` so multiple leading
+    /// constructor matches in a `Recursion::Structural` function can be proved
+    /// together by one nested `j` chain before `refl`.
+    ctor_info: Option<(Expr, Expr)>,
     test: PathTest,
 }
 
@@ -141,7 +145,7 @@ pub(crate) type ScrutTypes<'a> = &'a dyn Fn(&Expr, &[(String, Ty)]) -> Option<Ty
 /// What a test's arms are, as the walk builds them: each arm's name, the
 /// parameters taking it, the proof that the test is that arm, the arm with
 /// the test's evidence given, and the test.
-type Arms = Vec<(String, Vec<(String, Ty)>, Expr, Expr, PathTest)>;
+type Arms = Vec<(String, Vec<(String, Ty)>, Expr, Expr, Option<Expr>, PathTest)>;
 
 /// A `Bool` test at the head of an expression.
 struct Test<'a> {
@@ -487,9 +491,10 @@ impl Walk<'_> {
         let Some(arms) = arms else {
             return leaf(self, path, lets);
         };
-        for (arm, params, chosen, taken, test) in arms {
+        for (arm, params, chosen, taken, ctor_val, test) in arms {
             let mut next = path.clone();
-            next.push(Step { lets: lets.clone(), arm, params, chosen, test });
+            let ctor_info = ctor_val.map(|v| (taken.clone(), v));
+            next.push(Step { lets: lets.clone(), arm, params, chosen, ctor_info, test });
             self.walk(&taken, lets.clone(), next);
         }
     }
@@ -519,7 +524,7 @@ impl Walk<'_> {
                 Some(eq) => subst(arm, &[(eq.as_str(), &bit_eq)], &mut Vec::new()),
                 None => arm.clone(),
             };
-            out.push((if truth { "True" } else { "False" }.to_string(), vec![(hyp_name, hyp_ty)], chosen, taken, test));
+            out.push((if truth { "True" } else { "False" }.to_string(), vec![(hyp_name, hyp_ty)], chosen, taken, None, test));
         }
         Some(out)
     }
@@ -554,7 +559,7 @@ impl Walk<'_> {
         for arm in arms.iter().filter(|a| !a.default) {
             let (mut params, renames, value) = self.arm_fields(arm, &scrut_ty, lets, path, span)?;
             let h = self.fresh("h");
-            params.push((h.clone(), eq_ty((**scrut).clone(), value, span)));
+            params.push((h.clone(), eq_ty((**scrut).clone(), value.clone(), span)));
             let map: Vec<(&str, &Expr)> = renames.iter().map(|(a, b)| (a.as_str(), b)).collect();
             let taken = subst(&arm.body, &map, &mut Vec::new());
             // A structural recursion's first test is proved at `f` itself:
@@ -571,7 +576,7 @@ impl Walk<'_> {
             let back = app(var("sym", span), vec![var(&h, span)], span);
             let chosen = Expr { kind: ExprKind::J { proof: Box::new(back), motive: Box::new(motive), case: Box::new(Expr { kind: ExprKind::Refl, span }) }, span };
             let test = PathTest::Ctor { param: x.clone(), ctor: arm.ctor.clone() };
-            out.push((arm.ctor.rsplit("::").next().unwrap_or(&arm.ctor).to_string(), params, chosen, taken, test));
+            out.push((arm.ctor.rsplit("::").next().unwrap_or(&arm.ctor).to_string(), params, chosen, taken, Some(value), test));
         }
         if out.is_empty() { None } else { Some(out) }
     }
@@ -591,7 +596,7 @@ impl Walk<'_> {
         for (binder, (field, ty)) in arm.binders.iter().zip(&fields) {
             let Pat::Var { name, .. } = binder else { return None };
             let mut all = path.to_vec();
-            all.push(Step { lets: Vec::new(), arm: String::new(), params: params.clone(), chosen: var("_", span), test: PathTest::Ctor { param: String::new(), ctor: String::new() } });
+            all.push(Step { lets: Vec::new(), arm: String::new(), params: params.clone(), chosen: var("_", span), ctor_info: None, test: PathTest::Ctor { param: String::new(), ctor: String::new() } });
             let fresh = self.binder_name(name, lets, &all);
             let mut ty = ty.clone();
             for (f, v) in &field_names {
@@ -762,7 +767,7 @@ impl Walk<'_> {
             // scope at the equation, so a case reads `h` and not a name
             // numbered past every test of the body.
             let mut all = path.to_vec();
-            all.push(Step { lets: Vec::new(), arm: String::new(), params: params.clone(), chosen: var("_", span), test: PathTest::Ctor { param: String::new(), ctor: String::new() } });
+            all.push(Step { lets: Vec::new(), arm: String::new(), params: params.clone(), chosen: var("_", span), ctor_info: None, test: PathTest::Ctor { param: String::new(), ctor: String::new() } });
             let h = self.binder_name(eqbind.map(String::as_str).unwrap_or("h"), lets, &all);
             if let Some(written) = eqbind
                 && *written != h
@@ -775,7 +780,7 @@ impl Walk<'_> {
             let chosen = Expr { kind: ExprKind::J { proof: Box::new(var(&h, span)), motive: Box::new(motive.clone()), case: Box::new(Expr { kind: ExprKind::Refl, span }) }, span };
             let written = eqbind.cloned().filter(|n| *n != h);
             let test = PathTest::Result { scrut: stated.clone(), ctor: arm.ctor.clone(), written };
-            out.push((arm.ctor.rsplit("::").next().unwrap_or(&arm.ctor).to_string(), params, chosen, taken, test));
+            out.push((arm.ctor.rsplit("::").next().unwrap_or(&arm.ctor).to_string(), params, chosen, taken, None, test));
         }
         self.read_results = true;
         Some(out)
@@ -799,7 +804,7 @@ pub(crate) fn recursive(decl: &Decl, self_name: &str) -> bool {
 /// Whether `decl` is one whose branches get equations at all: a `fn` with
 /// value parameters whose body is a test, not a recursion and not a tactic.
 pub(crate) fn candidate(decl: &Decl) -> bool {
-    if decl.kind != DeclKind::Fn || decl.is_meta || decl.value || decl.is_evidence || decl.is_interface {
+    if decl.kind != DeclKind::Fn || decl.is_meta || decl.value || decl.is_evidence || decl.is_csimp || decl.is_interface {
         return false;
     }
     let mut e = &*decl.body.result;
@@ -976,11 +981,52 @@ pub(crate) fn branch_equations(decl: &Decl, self_name: &str, reading: Reading, f
         // declaration's result type.
         let rhs = with_lets(&lets, w.at_result(leaf.clone()));
         let mut proof: Option<Expr> = None;
-        for s in path.iter().rev() {
+        let ctor_prefix = if recursion == Recursion::Structural {
+            path.iter().take_while(|s| s.lets.is_empty() && matches!(s.test, PathTest::Ctor { .. }) && s.ctor_info.is_some()).count()
+        } else {
+            0
+        };
+        let tail_start = if ctor_prefix >= 2 { ctor_prefix } else { 0 };
+        for s in path[tail_start..].iter().rev() {
             let step = with_lets(&s.lets, s.chosen.clone());
             proof = Some(match proof {
                 None => step,
                 Some(rest) => app(var("trans", span), vec![step, rest], span),
+            });
+        }
+        if ctor_prefix >= 2 {
+            let target_after = if ctor_prefix == path.len() {
+                rhs.clone()
+            } else {
+                w.at_result(path[ctor_prefix - 1].ctor_info.as_ref().expect("ctor_info checked").0.clone())
+            };
+            let mut inner = Expr { kind: ExprKind::Refl, span };
+            for i in (0..ctor_prefix).rev() {
+                let PathTest::Ctor { param: x, .. } = &path[i].test else { unreachable!() };
+                let (h, _) = path[i].params.last().expect("ctor test has hypothesis");
+                let c = w.fresh("c");
+                let c_var = var(&c, span);
+                let mut map: Vec<(&str, &Expr)> = Vec::with_capacity(i + 1);
+                for prev in &path[..i] {
+                    let PathTest::Ctor { param: px, .. } = &prev.test else { unreachable!() };
+                    let (_, pv) = prev.ctor_info.as_ref().expect("ctor_info checked");
+                    map.push((px.as_str(), pv));
+                }
+                map.push((x.as_str(), &c_var));
+                let eq = Expr {
+                    kind: ExprKind::Eq(
+                        Box::new(subst(&lhs, &map, &mut Vec::new())),
+                        Box::new(subst(&target_after, &map, &mut Vec::new())),
+                    ),
+                    span,
+                };
+                let motive = lam(&[c.as_str(), "_"], eq, span);
+                let back = app(var("sym", span), vec![var(h, span)], span);
+                inner = Expr { kind: ExprKind::J { proof: Box::new(back), motive: Box::new(motive), case: Box::new(inner) }, span };
+            }
+            proof = Some(match proof {
+                None => inner,
+                Some(rest) => app(var("trans", span), vec![inner, rest], span),
             });
         }
         let proof = proof.expect("a leaf is under at least one test");
@@ -1010,6 +1056,7 @@ pub(crate) fn branch_equations(decl: &Decl, self_name: &str, reading: Reading, f
                 kind: DeclKind::Theorem,
                 is_meta: false,
                 is_evidence: false,
+                is_csimp: false,
                 is_interface: false, is_spec: false,
                 partial: None,
                 value: false,

@@ -79,6 +79,7 @@ impl Timed {
             "MB/s" => "MB/s",
             "ns/op" => "ns/op",
             "ns/elem" => "ns/elem",
+            "ns/solve" => "ns/solve",
             _ => return None,
         };
         Some(Timed { case, min, median, unit })
@@ -260,7 +261,11 @@ fn time_data_structures(quick: bool, filter: Option<&str>, rows: &mut Vec<Timed>
         let (min, median) = ns_per_unit(w.units as f64, quick, || {
             black_box(data_structures::ds_measured(case.imp.run, black_box(&mut buffer), &w.buffer, black_box(&w.ops)));
         });
-        let unit = if case.structure.unit == "elem" { "ns/elem" } else { "ns/op" };
+        let unit = match case.structure.unit {
+            "elem" => "ns/elem",
+            "solve" => "ns/solve",
+            _ => "ns/op",
+        };
         rows.push(Timed { case: case.id(), min, median, unit });
     }
 }

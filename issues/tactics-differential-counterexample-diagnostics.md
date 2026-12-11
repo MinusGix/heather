@@ -49,6 +49,14 @@ and where **differential runs** distinguish classes of failure:
 - [[grind-port]] (stuck E-graph as the failure interface)
 - `docs/tactics/blackboard-solvers-design.md` (pluggable blackboard solvers)
 
+## Progress (2026-12-10)
+
+- **§1 (CutSat ℤ vs `BitVec(w)` differential overflow vs missing-bound diagnostics) — LANDED (`e76ad5474`):**
+  `lib/std/tactic/cutsat_diag.hthr` extracts source-mapped concrete models via `SnapInfo` and re-runs the unbounded integer (ℤ) relaxation when `BitVec(w)` wraparound `CDvd(2^w, ...)` constraints are present, distinguishing modular overflow/underflow (`x = 18446744073709551615, x + 1 = 0`) from genuine missing bounds (`a = 6, b = 0, a + b = 6`), pinned by 8 `// expect-error:` refusal tests in `lib/_tests/std/tactic/cutsat_tests.hthr`.
+- **§3–4 (HGrind surviving branch path & minimal missing bridge) — LANDED (`38679c714`):**
+  `lib/std/tactic/hgrind_split.hthr` and `lib/std/tactic/hgrind_arith.hthr` surface minimal unmerged argument bridges (`hgrind: need a = b to merge f(a, k) and f(b, k)` / constructor clash), surviving split branch counts (`closed K of N branches; this branch remained open`), and bounded CutSat counterexample + BitVec overflow notes on failure, pinned by 12 `// expect-error:` refusal tests in `lib/_tests/std/tactic/hgrind_tests.hthr`.
+- **Remaining:** §2 span/memory overlap concrete witness in `solver_mem` and porting differential overflow diagnostics into standalone `omega`/`bv_omega` if still needed.
+
 ## Done when
 
 - `bv_omega` / `omega` surface concrete variable assignments on failure and

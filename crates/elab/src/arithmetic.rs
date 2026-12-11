@@ -290,6 +290,10 @@ impl<T> AtomTable<T> {
         self.entries.iter().position(equivalent).map(AtomId)
     }
 
+    pub(crate) fn get_mut(&mut self, id: AtomId) -> &mut T {
+        &mut self.entries[id.0]
+    }
+
     /// Roll back atoms interned while reflecting a fact that was declined.
     pub(crate) fn truncate(&mut self, len: usize) {
         self.entries.truncate(len);

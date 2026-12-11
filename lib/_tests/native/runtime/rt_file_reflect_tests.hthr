@@ -276,3 +276,29 @@ fn List::poke_twice(mut self span: List<BitVec(8)>, length, i, v: BitVec(64)) �
 
 // expect-error: writes the span and is not a computation of the program
 theorem poke_twice_refused(): True { by reflects_file_as(["List::poke_twice"], [], []) }
+
+// A pure expression shared across both arms of a span-writing branch is
+// hoisted once before the branch condition, never crossing a store.
+fn List::hoist_before_put(mut self span: List<BitVec(8)>, length, i, c: BitVec(64)) → BitVec(64) {
+    let old = span.byte_within(length, i).zero_extend(56);
+    if c.eq_bit(BitVec::ofNat(0)) {
+        span.put_within(length, i, BitVec::ofNat(1));
+        old
+    } else {
+        span.put_within(length, i, BitVec::ofNat(2));
+        old.add(BitVec::ofNat(1))
+    }
+}
+
+fn hoist_before_put_rt() → FFun {
+    FFun([Word(64), Word(64), Word(64), Word(64)], Word(64),
+        Let(Byte(0, 1, 2), Let(Lit(Word(64), 0), Let(Prim(Eq(64), [2, 0]),
+            If(0,
+                Let(Lit(Word(8), 1), Put(5, 6, 0, Pure(Prim(Zext(8, 56), [3])))),
+                Let(Lit(Word(8), 2), Put(5, 6, 0, Let(Prim(Zext(8, 56), [3]), Let(Lit(Word(64), 1), Pure(Prim(Add(64), [1, 0])))))))))))
+}
+
+theorem hoist_before_put_reflected(): True { by reflects_file_as(["List::hoist_before_put"], [], [hoist_before_put_rt()]) }
+
+theorem hoist_before_put_pinned(span: List<BitVec(8)>, rest: List<List<BitVec(8)>>, place, length, i, c: BitVec(64)):
+    hoist_before_put_rt().meaning(alone(rest), span, place, length, i, c) = List::hoist_before_put(span, length, i, c) { refl }

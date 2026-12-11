@@ -65,7 +65,7 @@
 use heather_kernel::rc::Rc;
 
 use heather_kernel::level::Level;
-use heather_kernel::term::{GlobalBinding, GlobalCtx, GlobalVar, LocalCtx, LocalSubst, LocalVar, Term, Type};
+use heather_kernel::term::{GlobalBinding, GlobalCtx, GlobalVar, LocalCtx, LocalSubst, LocalVar, Numeral, Term, Type};
 use std::cell::{Cell, RefCell};
 use heather_kernel::layer::Layer;
 use heather_kernel::subst::{GlobalEntry, GlobalSubst};
@@ -89,8 +89,6 @@ use crate::inference::Inference;
 use crate::traits::ClassesMut;
 
 mod sat;
-#[path = "blackboard.rs"]
-mod blackboard;
 
 /// Fuel for **one force** of the tree's value graph — the kernel's own
 /// default, deliberately not a bespoke larger one. Each force runs on the
@@ -229,6 +227,56 @@ impl<'a, 'v> Reader<'a, 'v> {
             v = self.force(next)?;
         }
     }
+
+    /// A natural-number value of arbitrary width (`Numeral`).
+    pub(crate) fn nat_numeral(&self, c: &'v TmClo<'v>) -> Result<Numeral, String> {
+        let mut v = self.force(c)?;
+        let mut n = Numeral::ZERO;
+        let mut steps = 0u64;
+        loop {
+            let next = match &*v {
+                Val::Zero => return Ok(n),
+                Val::Succ(p) => {
+                    n = n.succ();
+                    steps += 1;
+                    if steps > 1_000_000 {
+                        return Err("an implausible numeral".into());
+                    }
+                    *p
+                }
+                Val::NatRun { program, tail } => {
+                    n = add_numerals(&n, &program.len());
+                    *tail
+                }
+                other => return Err(format!("a Nat that is not a numeral: {other:?}")),
+            };
+            v = self.force(next)?;
+        }
+    }
+}
+
+fn add_numerals(a: &Numeral, b: &Numeral) -> Numeral {
+    if a.is_zero() {
+        return b.clone();
+    }
+    if b.is_zero() {
+        return a.clone();
+    }
+    let (la, lb) = (a.limbs(), b.limbs());
+    let len = la.len().max(lb.len());
+    let mut out = Vec::with_capacity(len + 1);
+    let mut carry = 0u128;
+    for i in 0..len {
+        let sum = u128::from(la.get(i).copied().unwrap_or(0))
+            + u128::from(lb.get(i).copied().unwrap_or(0))
+            + carry;
+        out.push(sum as u64);
+        carry = sum >> 64;
+    }
+    if carry != 0 {
+        out.push(carry as u64);
+    }
+    Numeral::from_limbs(out)
 }
 
 /// `HEATHER_TACTIC_PROFILE=1`: where a tactic run's time goes, printed to
@@ -400,7 +448,7 @@ pub enum RExpr {
     /// outermost, one of its `let`s, or one the tactic introduced ([`Run`]).
     Local(u64),
     App(Box<RExpr>, Box<RExpr>),
-    NatLit(u64),
+    NatLit(Numeral),
     /// `Lam(x, body)`: abstract the opened local `x` out of `body`.
     Lam(u64, Box<RExpr>),
     /// A global the run issued a reference to.
@@ -629,17 +677,19 @@ pub enum Request {
     ReturnTuple(u64),
     /// A β-redex by its handle, left uncontracted ([`Host::redex_request`]).
     Redex(u64),
-    /// A goal's handle, to be proved by the native blackboard core over
-    /// the goal's locals, the hypotheses and the lemmas among the facts
-    /// (`blackboard.rs`, [`Host::congruence_request`]).
-    Congruence(u64, Vec<RExpr>),
     /// The goal, its locals' types and the root handles read as one
     /// hash-consed DAG, to a depth and a node budget
     /// ([`Host::snapshot_request`]).
     Snapshot(Vec<u64>, u64, u64),
     /// A goal's handle, to be proved by `bv_omega` with the facts beside
-    /// the locals (`solver_bv`'s `bv_mod`; issues/u64-nat-bridge.md).
+    /// the locals (issues/u64-nat-bridge.md).
     BvArith(u64, Vec<RExpr>),
+    /// Certified native x86-64 CutSat solver (`heather_linked::cutsat`) on a
+    /// serialized flat buffer of `u64` words.
+    CutSatSolve(u64, Vec<u64>),
+    /// Certified native x86-64 Congruence Closure solver (`heather_linked::cc`)
+    /// on a serialized flat buffer of `u64` words.
+    CCSolve(Vec<u64>),
 }
 
 /// One atom in a returned-view place (`tactic::ViewAtom`).
@@ -713,7 +763,7 @@ pub enum HeadView {
     /// A field read a record's declaration left inline: the record, the
     /// field's name, and the arguments the field is applied to.
     Field(u64, String, Vec<u64>),
-    Lit(u64),
+    Lit(Numeral),
     /// A `match` stuck on the scrutinee.
     Match(u64),
     /// A hole nothing has solved.
@@ -756,7 +806,7 @@ pub enum SnapHead {
     Local(u64),
     Field(String),
     Ctor(u64, u64, String),
-    Lit(u64),
+    Lit(Numeral),
     Eq,
     Pi,
     Lam,
@@ -787,6 +837,24 @@ pub struct SnapView {
     pub locals: Vec<(LocalView, usize)>,
     pub roots: Vec<usize>,
     pub nodes: Vec<SnapNode>,
+}
+
+/// Unsatisfiability certificate returned by `CutSatSolve` (`tactic::CutSatVerdict`).
+#[derive(Clone, Debug)]
+pub struct CutSatView {
+    pub leaf_kind: u64,
+    pub leaf_a: u64,
+    pub leaf_b: u64,
+    pub steps: Vec<u64>,
+}
+
+/// Verdict returned by `CCSolve` (`tactic::CCVerdict`).
+#[derive(Clone, Debug)]
+pub enum CCView {
+    Proved { edges: Vec<u64> },
+    Conflict { kind: u64, a: u64, b: u64, edges: Vec<u64> },
+    Sat { reps: Vec<u64> },
+    Fallback,
 }
 
 /// An answer, at the request's own kind. `Err` carries the reason a request
@@ -830,6 +898,10 @@ pub enum Answer {
     Redex(Result<(u64, u64), String>),
     /// A snapshot of the goal and the roots (`Snapshot`).
     Snapshot(Result<SnapView, String>),
+    /// Native CutSat verdict (`CutSatSolve`): `Some(view)` on UNSAT, `None` on fallback.
+    CutSat(Result<Option<CutSatView>, String>),
+    /// Native Congruence Closure verdict (`CCSolve`).
+    CC(Result<CCView, String>),
 }
 
 /// Where a tactic is after its last answer.
@@ -872,7 +944,9 @@ trait Values {
     type V: Copy;
     fn call(&self, name: &'static str, args: Vec<Self::V>) -> Result<Self::V, String>;
     fn lit(&self, n: u64) -> Self::V;
+    fn lit_numeral(&self, n: &Numeral) -> Result<Self::V, String>;
     fn nat(&self, v: Self::V) -> Result<u64, String>;
+    fn nat_numeral(&self, v: Self::V) -> Result<Numeral, String>;
     /// The tree after a resumption, as the evaluator wants to keep it.
     fn pin(&self, tree: Self::V) -> Result<Self::V, String> {
         Ok(tree)
@@ -958,8 +1032,23 @@ impl<'v> Values for KernelValues<'_, '_, 'v> {
         self.reader.root(crate::inductive::nat_lit(n as usize))
     }
 
+    fn lit_numeral(&self, n: &Numeral) -> Result<&'v TmClo<'v>, String> {
+        let tm = if n.is_zero() { Term::Zero } else { Term::NatLit(n.clone()) };
+        Ok(self.reader.root(tm))
+    }
+
     fn nat(&self, v: &'v TmClo<'v>) -> Result<u64, String> {
         self.reader.nat(v).map_err(|e| {
+            if e.contains("fuel") {
+                "evaluating the tactic ran out of fuel or nesting depth".to_string()
+            } else {
+                e
+            }
+        })
+    }
+
+    fn nat_numeral(&self, v: &'v TmClo<'v>) -> Result<Numeral, String> {
+        self.reader.nat_numeral(v).map_err(|e| {
             if e.contains("fuel") {
                 "evaluating the tactic ran out of fuel or nesting depth".to_string()
             } else {
@@ -1007,8 +1096,16 @@ impl<B: Values> Interpreted<B> {
         self.values.lit(n)
     }
 
+    fn lit_numeral(&self, n: &Numeral) -> Result<B::V, String> {
+        self.values.lit_numeral(n)
+    }
+
     fn nat_of(&self, name: &'static str, args: Vec<B::V>) -> Result<u64, String> {
         self.values.nat(self.call(name, args)?)
+    }
+
+    fn nat_numeral_of(&self, name: &'static str, args: Vec<B::V>) -> Result<Numeral, String> {
+        self.values.nat_numeral(self.call(name, args)?)
     }
 
     fn expr(&self, e: B::V, budget: &mut usize) -> Result<RExpr, String> {
@@ -1024,7 +1121,7 @@ impl<B: Values> Interpreted<B> {
                 let a = self.expr(self.call("expr_arg", vec![e])?, budget)?;
                 Ok(RExpr::App(Box::new(f), Box::new(a)))
             }
-            3 => Ok(RExpr::NatLit(self.nat_of("expr_nat", vec![e])?)),
+            3 => Ok(RExpr::NatLit(self.nat_numeral_of("expr_nat", vec![e])?)),
             4 => {
                 let x = self.nat_of("expr_nat", vec![e])?;
                 let body = self.expr(self.call("expr_arg", vec![e])?, budget)?;
@@ -1214,7 +1311,10 @@ impl<B: Values> Interpreted<B> {
                 let (mut out, args) = match v {
                     HeadView::Pi(dom) => return self.call("host_head_pi", vec![self.lit(*dom)]),
                     HeadView::Eq(l, r) => return self.call("host_head_eq", vec![self.lit(*l), self.lit(*r)]),
-                    HeadView::Lit(n) => return self.call("host_head_lit", vec![self.lit(*n)]),
+                    HeadView::Lit(n) => {
+                        let v = self.lit_numeral(n)?;
+                        return self.call("host_head_lit", vec![v]);
+                    }
                     HeadView::Match(s) => return self.call("host_head_match", vec![self.lit(*s)]),
                     HeadView::Hole => return self.call("host_head_hole", vec![]),
                     HeadView::Lam(dom) => return self.call("host_head_lam", vec![self.lit(*dom)]),
@@ -1371,6 +1471,44 @@ impl<B: Values> Interpreted<B> {
             Answer::Redex(Err(why)) => self.call("host_no_redex", vec![self.string_value(why)?]),
             Answer::Snapshot(Ok(snap)) => self.snapshot_answer(snap),
             Answer::Snapshot(Err(why)) => self.call("host_no_snap", vec![self.string_value(why)?]),
+            Answer::CutSat(Ok(None)) => self.call("host_cutsat_fallback", vec![]),
+            Answer::CutSat(Ok(Some(cs))) => {
+                let mut out = self.call(
+                    "host_cutsat_unsat",
+                    vec![self.lit(cs.leaf_kind), self.lit(cs.leaf_a), self.lit(cs.leaf_b)],
+                )?;
+                for &w in cs.steps.iter().rev() {
+                    out = self.call("host_cutsat_step_cons", vec![out, self.lit(w)])?;
+                }
+                Ok(out)
+            }
+            Answer::CutSat(Err(why)) => self.call("host_cutsat_refused", vec![self.string_value(why)?]),
+            Answer::CC(Ok(CCView::Fallback)) => self.call("host_cc_fallback", vec![]),
+            Answer::CC(Ok(CCView::Proved { edges })) => {
+                let mut out = self.call("host_cc_proved", vec![])?;
+                for &w in edges.iter().rev() {
+                    out = self.call("host_cc_word_cons", vec![out, self.lit(w)])?;
+                }
+                Ok(out)
+            }
+            Answer::CC(Ok(CCView::Conflict { kind, a, b, edges })) => {
+                let mut out = self.call(
+                    "host_cc_conflict",
+                    vec![self.lit(*kind), self.lit(*a), self.lit(*b)],
+                )?;
+                for &w in edges.iter().rev() {
+                    out = self.call("host_cc_word_cons", vec![out, self.lit(w)])?;
+                }
+                Ok(out)
+            }
+            Answer::CC(Ok(CCView::Sat { reps })) => {
+                let mut out = self.call("host_cc_sat", vec![])?;
+                for &w in reps.iter().rev() {
+                    out = self.call("host_cc_word_cons", vec![out, self.lit(w)])?;
+                }
+                Ok(out)
+            }
+            Answer::CC(Err(why)) => self.call("host_cc_refused", vec![self.string_value(why)?]),
         }
     }
 
@@ -1392,7 +1530,10 @@ impl<B: Values> Interpreted<B> {
                 SnapHead::Local(x) => self.call("host_sh_local", vec![self.lit(*x)])?,
                 SnapHead::Field(name) => self.call("host_sh_field", vec![self.string_value(name)?])?,
                 SnapHead::Ctor(ty, i, name) => self.call("host_sh_ctor", vec![self.lit(*ty), self.lit(*i), self.string_value(name)?])?,
-                SnapHead::Lit(n) => self.call("host_sh_lit", vec![self.lit(*n)])?,
+                SnapHead::Lit(n) => match self.lit_numeral(n) {
+                    Ok(v) => self.call("host_sh_lit", vec![v])?,
+                    Err(_) => self.call("host_sh_opaque", vec![])?,
+                },
                 SnapHead::Eq => self.call("host_sh_eq", vec![])?,
                 SnapHead::Pi => self.call("host_sh_pi", vec![])?,
                 SnapHead::Lam => self.call("host_sh_lam", vec![])?,
@@ -1549,7 +1690,7 @@ impl<B: Values> Interpreted<B> {
                 let mut budget = READ_BUDGET;
                 Ok(Step::Ask(Request::Spell(self.expr(self.call("host_lhs", vec![tree])?, &mut budget)?)))
             }
-            kind @ (41 | 44 | 48 | 50) => {
+            kind @ (41 | 44 | 50) => {
                 let count = self.nat_of("host_proof_count", vec![tree])?;
                 let mut budget = READ_BUDGET;
                 let mut facts = Vec::new();
@@ -1560,8 +1701,7 @@ impl<B: Values> Interpreted<B> {
                 Ok(Step::Ask(match kind {
                     41 => Request::Arith(goal, facts),
                     44 => Request::RingEq(goal, facts),
-                    50 => Request::BvArith(goal, facts),
-                    _ => Request::Congruence(goal, facts),
+                    _ => Request::BvArith(goal, facts),
                 }))
             }
             40 => {
@@ -1627,6 +1767,31 @@ impl<B: Values> Interpreted<B> {
                 let depth = self.nat_of("host_snap_depth", vec![tree])?;
                 let budget = self.nat_of("host_snap_budget", vec![tree])?;
                 Ok(Step::Ask(Request::Snapshot(roots, depth, budget)))
+            }
+            51 => {
+                let n_vars = self.nat_of("host_cutsat_nvars", vec![tree])?;
+                let mut cur = self.call("host_cutsat_words", vec![tree])?;
+                let mut words = Vec::new();
+                while self.nat_of("host_nat_list_nil", vec![cur.clone()])? == 0 {
+                    if words.len() >= READ_BUDGET {
+                        return Err("a CutSat buffer past the read budget".into());
+                    }
+                    words.push(self.nat_of("host_nat_list_head", vec![cur.clone()])?);
+                    cur = self.call("host_nat_list_tail", vec![cur])?;
+                }
+                Ok(Step::Ask(Request::CutSatSolve(n_vars, words)))
+            }
+            52 => {
+                let mut cur = self.call("host_cc_words", vec![tree])?;
+                let mut words = Vec::new();
+                while self.nat_of("host_nat_list_nil", vec![cur.clone()])? == 0 {
+                    if words.len() >= READ_BUDGET {
+                        return Err("a CC buffer past the read budget".into());
+                    }
+                    words.push(self.nat_of("host_nat_list_head", vec![cur.clone()])?);
+                    cur = self.call("host_nat_list_tail", vec![cur])?;
+                }
+                Ok(Step::Ask(Request::CCSolve(words)))
             }
             other => Err(format!("a request tree with tag {other}")),
         }
@@ -1710,8 +1875,22 @@ impl Values for MachineValues<'_> {
         self.hold(self.machine.number(n))
     }
 
+    fn lit_numeral(&self, n: &Numeral) -> Result<usize, String> {
+        let Some(v) = n.as_u128() else {
+            return Err("a numeral past 128 bits".into());
+        };
+        Ok(self.hold(self.machine.number_u128(v)))
+    }
+
     fn nat(&self, v: usize) -> Result<u64, String> {
         self.machine.nat(&self.held(v)).map_err(|heather_run::Stuck(why)| why)
+    }
+
+    fn nat_numeral(&self, v: usize) -> Result<Numeral, String> {
+        self.machine
+            .nat_u128(&self.held(v))
+            .map(Numeral::from_u128)
+            .map_err(|heather_run::Stuck(why)| why)
     }
 }
 
@@ -1769,13 +1948,14 @@ impl Host<'_> {
             return with(&mut kernel);
         }
         let prims = crate::function_ir_source::run_prims(self);
+        let csimp = crate::function_ir_source::run_csimp(self);
         let (to_machine, from_host) = std::sync::mpsc::channel();
         let (to_host, from_machine) = std::sync::mpsc::channel();
         std::thread::scope(|scope| {
             scope.spawn(move || {
                 let failed = to_host.clone();
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    heather_run::with_machine(world, &prims, MACHINE_STEP_FUEL, move |m| machine_run(m, tree, to_host, from_host))
+                    heather_run::with_machine(world, &prims, &csimp, MACHINE_STEP_FUEL, move |m| machine_run(m, tree, to_host, from_host))
                 }));
                 let why = match ran {
                     Ok(Ok(())) => return,
@@ -1973,7 +2153,30 @@ impl SnapBuild {
         for &id in bucket.iter() {
             let same = match (&self.nodes[id].held, &held) {
                 (Held::Type(a, _), Held::Type(b, _)) => a == b,
-                (Held::Term(a, ..), Held::Term(b, ..)) => a == b,
+                (Held::Term(a, ty_a, _), Held::Term(b, ty_b, _)) => {
+                    // Checking-only terms (`PairAt`/`InlAt`/`InrAt` with
+                    // `ty: None`, lambdas wrapping them, `box`, and unit
+                    // wrappers) share syntax across distinct types (e.g.
+                    // `None<Piece>` vs `None<Heap>`), so compare their types.
+                    // Synthesizing terms (vars, globals, apps, numerals, ...)
+                    // have a unique type up to definitional equality; requiring
+                    // syntactic `ty_a == ty_b` would split e.g. `u64` vs
+                    // `BitVec(64)` occurrences of the same local into two nodes.
+                    a == b
+                        && (!matches!(
+                            a,
+                            Term::PairAt { ty: None, .. }
+                                | Term::InlAt { ty: None, .. }
+                                | Term::InrAt { ty: None, .. }
+                                | Term::Lam { .. }
+                                | Term::ULam { .. }
+                                | Term::CtxLam { .. }
+                                | Term::TyLam { .. }
+                                | Term::BoxTy(_)
+                                | Term::BoxTm(_)
+                                | Term::Triv { .. }
+                        ) || ty_a == ty_b)
+                }
                 _ => false,
             };
             if same {
@@ -3262,8 +3465,8 @@ impl Host<'_> {
                     self.compiled_artifact_gate(run, &name)?;
                     Answer::Global(self.lookup_request(run, &name))
                 }
-                Request::Cases(e, goal) => Answer::Split(refusable(self.cases_request(run, &e, goal, false))?),
-                Request::Branches(e, goal) => Answer::Split(refusable(self.cases_request(run, &e, goal, true))?),
+                Request::Cases(e, goal) => Answer::Split(refusable(self.cases_request(run, &e, goal, false, false))?),
+                Request::Branches(e, goal) => Answer::Split(refusable(self.cases_request(run, &e, goal, true, true))?),
                 Request::Constructor(goal) => Answer::Split(refusable(self.constructor_request(run, goal))?),
                 Request::Close(split, proofs) => Answer::Handle(refusable(self.close_request(run, split, &proofs))?),
                 Request::Assume(ty, name, under) => Answer::Local(refusable(self.assume_request(run, &ty, name, under))?),
@@ -3281,13 +3484,18 @@ impl Host<'_> {
                 Request::Arith(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::Omega, span))?),
                 Request::RingEq(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::Ring, span))?),
                 Request::BvArith(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::BvOmega, span))?),
-                Request::Congruence(h, facts) => Answer::Handle(refusable(self.congruence_request(run, h, &facts, span))?),
                 Request::Spine(h) => Answer::Spine(refusable(self.spine_request(run, h))?),
                 Request::Snapshot(..) if run.generator => {
                     Answer::Snapshot(Err("a generator has no goal to snapshot".into()))
                 }
                 Request::Snapshot(roots, depth, budget) => {
                     Answer::Snapshot(refusable(self.snapshot_request(run, &roots, depth, budget))?)
+                }
+                Request::CutSatSolve(n_vars, words) => {
+                    Answer::CutSat(Ok(self.cutsat_solve_request(n_vars, &words)))
+                }
+                Request::CCSolve(words) => {
+                    Answer::CC(Ok(self.cc_solve_request(&words)))
                 }
                 Request::Fields(e) => Answer::Fields(refusable(self.fields_request(run, &e))?),
                 Request::Inj(e, k) => Answer::Handle(refusable(self.inj_request(run, &e, k, span))?),
@@ -3466,12 +3674,19 @@ impl Host<'_> {
     /// Are two types of the current world the same at scope `at`? Committed
     /// ones are converted as before. One mentioning unsolved holes is
     /// unified against the other, which must not ([`Self::solve`]).
+    fn gate_conv_types(&self, cx: &Cx, a: &Type, b: &Type, lvl: &Level) -> bool {
+        InterfaceDefs(self)
+            .gate_oracle()
+            .convert_type(&cx.gamma, Layer::Prog, a, b, lvl)
+            .is_ok()
+    }
+
     fn same_ty(&self, run: &mut Run, at: usize, a: &Type, b: &Type, lvl: &Level) -> Result<bool, Fault> {
         if run.world() == 0 {
             if a == b {
                 return Ok(true);
             }
-            return Ok(run.cx(at).is_ok_and(|cx| self.conv_types(&cx, a, b, lvl)));
+            return Ok(run.cx(at).is_ok_and(|cx| self.gate_conv_types(&cx, a, b, lvl)));
         }
         let (pa, pb) = (run.partial_ty(a), run.partial_ty(b));
         if pa == pb {
@@ -3482,7 +3697,7 @@ impl Host<'_> {
         }
         match (run.committed_ty(&pa), run.committed_ty(&pb)) {
             // A context with an unsolved hole cannot be converted in.
-            (Some(x), Some(y)) => Ok(run.cx(at).is_ok_and(|cx| self.conv_types(&cx, &x, &y, lvl))),
+            (Some(x), Some(y)) => Ok(run.cx(at).is_ok_and(|cx| self.gate_conv_types(&cx, &x, &y, lvl))),
             (None, Some(y)) => self.solve(run, at, &pa, &y, lvl),
             (Some(x), None) => self.solve(run, at, &pb, &x, lvl),
             // Two open types are the same when they are the same syntax: a
@@ -3499,7 +3714,7 @@ impl Host<'_> {
         let (Some(x), Some(y)) = (run.committed_ty(&pa), run.committed_ty(&pb)) else { return false };
         let Ok(cx) = run.cx(at) else { return false };
         matches!(
-            self.goal_oracle().convert_type(&cx.gamma, Layer::Prog, &x, &y, lvl),
+            InterfaceDefs(self).gate_oracle().convert_type(&cx.gamma, Layer::Prog, &x, &y, lvl),
             Err(heather_kernel::conv::ConvError::OutOfFuel)
         )
     }
@@ -3512,7 +3727,7 @@ impl Host<'_> {
         }
         if let (Some(a), Some(b), Some(ty)) = (run.committed_tm(&x.term), run.committed_tm(&y.term), run.committed_ty(&x.ty)) {
             let cx = run.cx(at)?;
-            return Ok(self.goal_oracle().convert_term(&cx.gamma, Layer::Prog, &a, &b, &ty, &x.level).is_ok());
+            return Ok(InterfaceDefs(self).gate_oracle().convert_term(&cx.gamma, Layer::Prog, &a, &b, &ty, &x.level).is_ok());
         }
         let refl = |r: &Reified| Type::Id {
             level: r.level.clone(),
@@ -3537,7 +3752,7 @@ impl Host<'_> {
         };
         let (committed, side) = committed;
         let cx = run.cx(at)?;
-        let oracle = self.goal_oracle();
+        let oracle = InterfaceDefs(self).gate_oracle();
         // A reduct is a committed term; the holes are the world's first globals.
         let m = run.world() as u32;
         for reduct in oracle.unfold(&cx.gamma, &committed, Unfold::HoleComparison) {
@@ -3601,7 +3816,7 @@ impl Host<'_> {
                 run.trail.push(j);
             }
         }
-        let same = run.cx(at).is_ok_and(|cx| self.conv_types(&cx, &solved, subj, lvl));
+        let same = run.cx(at).is_ok_and(|cx| self.gate_conv_types(&cx, &solved, subj, lvl));
         if !same {
             run.restore(mark);
         }
@@ -3942,6 +4157,7 @@ impl Host<'_> {
             // arm it selects is read as written.
             let gamma = run.cx(at)?.gamma;
             let w = self.goal_oracle().whnf_term_opaque(&gamma, &t).map_err(|_| Fault::Ill("ran out of fuel reducing it".into()))?;
+            let w = (*crate::spelling::contract_projections(&Rc::new(w))).clone();
             if w != t {
                 return Ok(run.issue(at, Held::Term(w, ty, level)));
             }
@@ -3950,6 +4166,14 @@ impl Host<'_> {
         let abs = self.global_abs_of(*var).ok_or_else(|| Fault::Ill("its head is not a global this run can read".into()))?;
         self.spec_gate(run, abs)?;
         let name = self.global_name_at(abs).unwrap_or_else(|| "this global".into());
+        if let Some(withheld) = InterfaceDefs(self).withheld_policy()
+            && withheld.arity(abs).is_some()
+        {
+            let gamma = run.cx(at)?.gamma;
+            if InterfaceDefs(self).gate_oracle().bounded(1).unfold(&gamma, &t, Unfold::OneStep).next().is_none() {
+                return Err(Fault::Ill(format!("`{name}` is an interface definition withheld at these arguments")));
+            }
+        }
         let world = self.goal_psi();
         let len = world.bindings.len();
         let Some(GlobalBinding::Tm { ctx, ty: gty, body, .. }) = world.bindings.get(abs) else {
@@ -4115,7 +4339,7 @@ impl Host<'_> {
         // `bv_decide` reads a word chosen by a test through. The body is
         // abstracted inside a type wrapper, the one form the abstraction
         // walks; the wrapper is not a type the result is ever read as.
-        if !matches!(x, RExpr::Local(_)) && self.root_local_position(run, x).is_err() {
+        if !matches!(x, RExpr::Local(_)) && self.local_position(run, x).is_err() {
             // `x` may live under more binders than `h` (an atom found inside
             // the goal, `h` a hypothesis's statement): both are read in the
             // deeper scope.
@@ -4172,10 +4396,18 @@ impl Host<'_> {
             let cod = ty.abstract_local(&pat).unwrap_or_else(|| ty.shift_local(1));
             let lam = Term::Lam { dom_level: r.level.clone(), cod_level: level.clone(), dom: Rc::clone(&dom), body: Rc::new(body) };
             let pi = Type::Pi { dom_level: r.level.clone(), cod_level: level.clone(), dom, cod: Rc::new(cod) };
-            return Ok(run.issue(at, Held::Term(lam, pi, Level::max(r.level, level))));
+            let lam_lvl = Level::max(r.level, level);
+            let gamma = run.cx(at)?.gamma;
+            if heather_kernel::typing::check_term(&self.goal_psi(), 0, Layer::Prog, &gamma, &lam, &pi, &lam_lvl, self.policy.fuel.min(16384)).is_err() {
+                return Err(Fault::Ill("the abstracted motive is not well typed (another subterm depends on the abstracted term)".into()));
+            }
+            return Ok(run.issue(at, Held::Term(lam, pi, lam_lvl)));
         }
-        let p = self.root_local_position(run, x)?;
-        let gamma = run.cx(at)?.gamma;
+        let (s, p) = self.local_position(run, x)?;
+        let to = run.join(s, at)?;
+        let term = run.lift(at, to, |k| term.shift_local(k))?;
+        let ty = run.lift(at, to, |k| ty.shift_local(k))?;
+        let gamma = run.cx(to)?.gamma;
         let n = gamma.len();
         let entry = gamma.entries.get(p).expect("a local of the goal's context");
         let dom_level = entry.level.clone();
@@ -4185,7 +4417,11 @@ impl Host<'_> {
         let cod = ty.apply_local(&sigma);
         let lam = Term::Lam { dom_level: dom_level.clone(), cod_level: level.clone(), dom: Rc::clone(&dom), body: Rc::new(body) };
         let pi = Type::Pi { dom_level: dom_level.clone(), cod_level: level.clone(), dom, cod: Rc::new(cod) };
-        Ok(run.issue(at, Held::Term(lam, pi, Level::max(dom_level, level))))
+        let lam_lvl = Level::max(dom_level, level);
+        if heather_kernel::typing::check_term(&self.goal_psi(), 0, Layer::Prog, &gamma, &lam, &pi, &lam_lvl, self.policy.fuel.min(16384)).is_err() {
+            return Err(Fault::Ill("the abstracted motive is not well typed (another local depends on the abstracted local)".into()));
+        }
+        Ok(run.issue(to, Held::Term(lam, pi, lam_lvl)))
     }
 
     /// `Revert(h, x)`: the type `(y: X) → h[y/x]` for `x` a local of the
@@ -4222,15 +4458,7 @@ impl Host<'_> {
             let pi = Type::Pi { dom_level: r.level.clone(), cod_level: level.clone(), dom, cod: Rc::new(cod) };
             return Ok(run.issue(at, Held::Type(pi, Level::max(r.level, level))));
         }
-        let not_local = || Fault::Ill("only a local of the goal's context (not a `let`) can be abstracted".into());
-        let (s, p) = match x {
-            RExpr::Local(id) if run.let_local(*id).is_none() => run.local(*id)?,
-            RExpr::Hd(hd) => match run.held(*hd)? {
-                (s, Held::Term(Term::Var(LocalVar(k)), ..)) => (s, run.len(s) - 1 - k as usize),
-                _ => return Err(not_local()),
-            },
-            _ => return Err(not_local()),
-        };
+        let (s, p) = self.local_position(run, x)?;
         let to = run.join(s, at)?;
         let ty = run.lift(at, to, |k| ty.shift_local(k))?;
         let gamma = run.cx(to)?.gamma;
@@ -4243,20 +4471,14 @@ impl Host<'_> {
         Ok(run.issue(to, Held::Type(pi, Level::max(dom_level, level))))
     }
 
-    /// The position in the goal's context of the local `x` names: a
-    /// `Local` of the goal, or a handle to one (a quoted `m`).
-    fn root_local_position(&self, run: &Run, x: &RExpr) -> Result<usize, Fault> {
+    /// The scope and context position of the local `x` names: any non-`let`
+    /// local (of the goal's context or an opened binder), or a handle to one.
+    fn local_position(&self, run: &Run, x: &RExpr) -> Result<(usize, usize), Fault> {
         let not_local = || Fault::Ill("only a local of the goal's context (not a `let`) can be abstracted".into());
         match x {
-            RExpr::Local(id) if run.let_local(*id).is_none() => match run.local(*id)? {
-                (0, i) => Ok(i),
-                _ => Err(not_local()),
-            },
-            RExpr::Hd(h) => match run.held(*h)? {
-                (s, Held::Term(Term::Var(LocalVar(k)), ..)) => {
-                    let i = run.len(s) - 1 - k as usize;
-                    if i < run.len(0) { Ok(i) } else { Err(not_local()) }
-                }
+            RExpr::Local(id) if run.let_local(*id).is_none() => run.local(*id),
+            RExpr::Hd(hd) => match run.held(*hd)? {
+                (s, Held::Term(Term::Var(LocalVar(k)), ..)) => Ok((s, run.len(s) - 1 - k as usize)),
                 _ => Err(not_local()),
             },
             _ => Err(not_local()),
@@ -4450,6 +4672,71 @@ impl Host<'_> {
     /// the sharing the redex writes (issues/owned-reflector-let-sharing.md).
     /// Only the application of a λ itself: `(λ x. λ y. b)(v)(w)` is a
     /// redex's value applied, and is refused like any other term.
+    /// `CutSatSolve(n_vars, words)`: invoke the Heather-compiled certified
+    /// x86-64 CutSat solver (`heather_linked::cutsat::solve_buffer`) on the
+    /// serialized flat problem buffer. On non-`x86_64/linux` targets (or if
+    /// the solver reports SAT/overflow), returns `None` so the tactic falls
+    /// back cleanly to the Stage-0 Heather solver.
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    fn cutsat_solve_request(&self, n_vars: u64, words: &[u64]) -> Option<CutSatView> {
+        let out = heather_linked::cutsat::solve_buffer(n_vars, words)?;
+        Some(CutSatView {
+            leaf_kind: out.leaf_kind,
+            leaf_a: out.leaf_a,
+            leaf_b: out.leaf_b,
+            steps: out.steps,
+        })
+    }
+
+    #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
+    fn cutsat_solve_request(&self, _n_vars: u64, _words: &[u64]) -> Option<CutSatView> {
+        None
+    }
+
+    /// `CCSolve(words)`: invoke the Heather-compiled certified x86-64 Congruence
+    /// Closure solver (`heather_linked::cc::solve_flat`) on the flat buffer.
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    fn cc_solve_request(&self, words: &[u64]) -> CCView {
+        let Some(verdict) = heather_linked::cc::solve_flat(words) else {
+            return CCView::Fallback;
+        };
+        let flatten_edges = |edges: Vec<heather_linked::cc::CCProofEdge>| -> Vec<u64> {
+            let mut out = Vec::with_capacity(edges.len() * 6);
+            for e in edges {
+                out.push(e.edge_u);
+                out.push(e.edge_v);
+                out.push(e.kind);
+                out.push(e.arg_a);
+                out.push(e.arg_b);
+                out.push(e.dir);
+            }
+            out
+        };
+        match verdict {
+            heather_linked::cc::CCVerdict::Proved { edges } => {
+                CCView::Proved { edges: flatten_edges(edges) }
+            }
+            heather_linked::cc::CCVerdict::Conflict {
+                conflict_kind,
+                conflict_a,
+                conflict_b,
+                edges,
+            } => CCView::Conflict {
+                kind: conflict_kind,
+                a: conflict_a,
+                b: conflict_b,
+                edges: flatten_edges(edges),
+            },
+            heather_linked::cc::CCVerdict::Sat { reps } => CCView::Sat { reps },
+            heather_linked::cc::CCVerdict::Overflow => CCView::Fallback,
+        }
+    }
+
+    #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
+    fn cc_solve_request(&self, _words: &[u64]) -> CCView {
+        CCView::Fallback
+    }
+
     fn redex_request(&self, run: &mut Run, h: u64) -> Result<(u64, u64), Fault> {
         let (at, held) = run.held(h)?;
         let Held::Term(t, ..) = held else { return Err(Fault::Ill(format!("handle {h} stands for a type, not a term"))) };
@@ -4576,6 +4863,21 @@ impl Host<'_> {
                         hidden.push(a);
                     }
                 }
+            } else if is_term
+                && args.is_empty()
+                && matches!(head, SnapHead::Ctor(..))
+                && let Ok((at, Held::Term(_, ty, _))) = run.held(handle)
+            {
+                let ty = self.unspell_here(&ty).unwrap_or(ty);
+                if matches!(ty, Type::Wf { .. } | Type::Sum { .. } | Type::Sigma { .. })
+                    && let Some(ind) = self.display_tag_of(&ty)
+                    && let Some(targs) = Inductives(self).display_targs(&run.scopes[at].cx, &ty, &ind)
+                {
+                    for (targ, tlevel) in targs {
+                        let th = run.issue(at, Held::Type(targ, tlevel));
+                        hidden.push(st.intern(run, th)?);
+                    }
+                }
             }
             for &k in args.iter().chain(&hidden) {
                 queue.push_back((k, d + 1));
@@ -4679,52 +4981,6 @@ impl Host<'_> {
             || crate::omega_cert::named_args(self, tm, "int::Int::Le").is_some()
             || crate::omega_cert::named_args(self, tm, "bitvec_bounds::Nat::fits").is_some()
             || crate::omega_cert::named_args(self, tm, "bitvec_bounds::BitVec::fits").is_some()
-    }
-
-    fn is_order_prop_handle(&self, run: &Run, h: u64) -> bool {
-        match run.held(h) {
-            Ok((_, Held::Type(t, _))) => run.committed_ty(&t).is_some_and(|t| self.is_order_prop_type(&t)),
-            _ => false,
-        }
-    }
-
-    fn is_fits_handle(&self, run: &Run, h: u64) -> bool {
-        let Ok((_, Held::Type(t, _))) = run.held(h) else { return false };
-        let Some(Type::El { tm, .. }) = run.committed_ty(&t) else { return false };
-        crate::omega_cert::named_args(self, &tm, "bitvec_bounds::Nat::fits").is_some()
-            || crate::omega_cert::named_args(self, &tm, "bitvec_bounds::BitVec::fits").is_some()
-    }
-
-    /// True if `h` is a call to a `BitVec` primitive, `Nat::pow`, any
-    /// `bitvec_bounds::*` constant/predicate (`U64_MOD`, `fits`, `modulus`),
-    /// or an order predicate that `spell_round` must never unfold into
-    /// bit-by-bit `cons_bit`/`tail_bits` trees or unary `2^64`.
-    fn is_unspellable_handle(&self, run: &Run, h: u64) -> bool {
-        let tm = match run.held(h) {
-            Ok((_, Held::Term(t, _, _))) => run.committed_tm(&t),
-            Ok((_, Held::Type(t, _))) => match run.committed_ty(&t) {
-                Some(Type::El { tm, .. }) => Some((*tm).clone()),
-                _ => None,
-            },
-            Err(_) => None,
-        };
-        let Some(tm) = tm else { return false };
-        let mut head = &tm;
-        while let Some((fun, _)) = crate::spelling::app_of(head) {
-            head = fun;
-        }
-        let Term::GlobalTm { var, .. } = head else { return false };
-        self.global_abs_of(*var)
-            .and_then(|abs| crate::NameLookup(self).global_qualified_name_at(abs))
-            .is_some_and(|name| {
-                name.starts_with("bitvec::BitVec::")
-                    || name.starts_with("bitvec_bounds::")
-                    || name == "nat::Nat::pow"
-                    || name == "nat::Nat::Lt"
-                    || name == "nat::Nat::Le"
-                    || name == "int::Int::Lt"
-                    || name == "int::Int::Le"
-            })
     }
 
     fn fields_request(&self, run: &mut Run, e: &RExpr) -> Result<(u64, Vec<(String, u64)>), Fault> {
@@ -5443,8 +5699,8 @@ impl Host<'_> {
             }
             _ => {}
         }
-        if let Some(n) = crate::inductive::nat_value(t) {
-            return HeadView::Lit(n as u64);
+        if let Some(n) = crate::inductive::nat_numeral(t) {
+            return HeadView::Lit(n);
         }
         // `Succ(…)` is what a numeral's weak head normal form is.
         if let Term::Succ(p) = t {
@@ -5551,7 +5807,7 @@ impl Host<'_> {
                 // lowers to), so a `View` of it still names it (wall 1 of
                 // docs/tactics/blackboard-solvers-design.md §3.3).
                 Some(t) => {
-                    let w = self.goal_oracle().whnf_type(&gamma, &t).map_err(out_of_fuel)?;
+                    let w = InterfaceDefs(self).gate_oracle().whnf_type(&gamma, &t).map_err(out_of_fuel)?;
                     let w = run.cx(at).ok().and_then(|cx| GeneratedDefs(self).respell_ty(&cx, &w)).unwrap_or(w);
                     Held::Type(crate::spelling::contract_projections_ty(&w), l)
                 }
@@ -5570,7 +5826,7 @@ impl Host<'_> {
                 // Projections of a reduct's pairs are read off, as `inj` and
                 // `absurd` read a computed side: a constructor value built
                 // through the checked spelling is a `View`'s `HCtor` only then.
-                let w = self.goal_oracle().whnf_term(&gamma, &t).map_err(out_of_fuel)?;
+                let w = InterfaceDefs(self).gate_oracle().whnf_term(&gamma, &t).map_err(out_of_fuel)?;
                 Held::Term((*crate::spelling::contract_projections(&Rc::new(w))).clone(), ty, l)
             }
         };
@@ -5799,7 +6055,11 @@ impl Host<'_> {
                 let (ty, level) = run.local_ty(at, i);
                 Ok(Reified { term: Term::Var(LocalVar((n - 1 - i) as u32)), ty, level })
             }
-            RExpr::NatLit(k) => Ok(Reified { term: crate::inductive::nat_lit(*k as usize), ty: Type::Nat, level: Level::Zero }),
+            RExpr::NatLit(k) => Ok(Reified {
+                term: if k.is_zero() { Term::Zero } else { Term::NatLit(k.clone()) },
+                ty: Type::Nat,
+                level: Level::Zero,
+            }),
             RExpr::Global(g) => {
                 let key = run.globals.get(*g as usize).cloned().ok_or_else(|| Fault::Protocol(format!("global {g} was not issued by this run")))?;
                 let found = match key {
@@ -6259,7 +6519,7 @@ impl Host<'_> {
     ///
     /// `Branches(e, goal)` (`plain`) is the same split by a plain `match`:
     /// no equation, and refused where the goal mentions `e`.
-    fn cases_request(&self, run: &mut Run, e: &RExpr, goal: u64, plain: bool) -> Result<SplitView, Fault> {
+    fn cases_request(&self, run: &mut Run, e: &RExpr, goal: u64, plain: bool, allow_nat: bool) -> Result<SplitView, Fault> {
         let at = run.join(run.scope_of(e)?, run.held(goal)?.0)?;
         let (_, goal_ty, lvl) = self.committed_goal(run, goal, Some(at), if plain { "Branches" } else { "Cases" })?;
         let mark = run.trail.len();
@@ -6268,14 +6528,17 @@ impl Host<'_> {
         let scrut = run.committed_tm(&r.term).ok_or_else(unsolved)?;
         let ty = run.committed_ty(&r.ty).ok_or_else(unsolved)?;
         let cx = run.cx(at)?;
-        let Some(ind) = self.inductive_of(&cx, &ty) else {
+        let ind = self.inductive_of(&cx, &ty);
+        let is_nat = allow_nat && ind.is_none() && matches!(self.goal_oracle().whnf_type(&cx.gamma, &ty), Ok(Type::Nat));
+        if let Some(ind) = &ind {
+            if ind.codata || ind.infinitary() || ind.index.is_some() {
+                return Err(Fault::Ill(format!(
+                    "`{}` is codata, has a function-typed recursive field, or has an index, and `Cases` splits only types without any",
+                    ind.name
+                )));
+            }
+        } else if !is_nat {
             return Err(Fault::Ill(format!("its type `{}` is not an inductive type", self.display_type(&cx, &ty))));
-        };
-        if ind.codata || ind.infinitary() || ind.index.is_some() {
-            return Err(Fault::Ill(format!(
-                "`{}` is codata, has a function-typed recursive field, or has an index, and `Cases` splits only types without any",
-                ind.name
-            )));
         }
         let goal_ty = crate::inductive::decoded(&goal_ty).into_owned();
         // A plain `match` on a local abstracts it out of the goal exactly:
@@ -6328,32 +6591,50 @@ impl Host<'_> {
         let motive = goal_ty.abstract_local_with_all(&pairs).unwrap_or_else(|| goal_ty.shift_local(1));
         let span = run.span;
         let equation = crate::goal_combinators::fresh(self, &cx, "case".to_string());
-        let arms = ind
-            .ctors
-            .iter()
-            .enumerate()
-            .map(|(k, ctor)| heather_syntax::Arm {
-                ctor: ctor.name.clone(),
-                default: false,
-                binders: ctor
-                    .fields
+        let (arms, n_arms, scrut_ty, scrut_lvl) = match ind {
+            Some(ind) => {
+                let arms = ind
+                    .ctors
                     .iter()
                     .enumerate()
-                    .map(|(f, (name, _))| heather_syntax::Pat::Var {
-                        name: crate::goal_combinators::fresh(self, &cx, name.clone().unwrap_or_else(|| format!("x{f}"))),
+                    .map(|(k, ctor)| heather_syntax::Arm {
+                        ctor: ctor.name.clone(),
+                        default: false,
+                        binders: ctor
+                            .fields
+                            .iter()
+                            .enumerate()
+                            .map(|(f, (name, _))| heather_syntax::Pat::Var {
+                                name: crate::goal_combinators::fresh(self, &cx, name.clone().unwrap_or_else(|| format!("x{f}"))),
+                                span,
+                            })
+                            .collect(),
+                        body: leaf_expr(k, span),
                         span,
                     })
-                    .collect(),
-                body: leaf_expr(k, span),
-                span,
-            })
-            .collect();
-        let skeleton = if plain {
-            Skeleton::Branches { scrut, ty, level: r.level, motive, arms }
-        } else {
-            Skeleton::Cases { scrut, ty, level: r.level, motive, equation, arms }
+                    .collect();
+                (arms, ind.ctors.len(), ty, r.level)
+            }
+            None => {
+                let k_name = crate::goal_combinators::fresh(self, &cx, "k".to_string());
+                let mut succ_binders = vec![heather_syntax::Pat::Var { name: k_name, span }];
+                if plain {
+                    let ih_name = crate::goal_combinators::fresh(self, &cx, "ih".to_string());
+                    succ_binders.push(heather_syntax::Pat::Var { name: ih_name, span });
+                }
+                let arms = vec![
+                    heather_syntax::Arm { ctor: "Zero".into(), default: false, binders: Vec::new(), body: leaf_expr(0, span), span },
+                    heather_syntax::Arm { ctor: "Succ".into(), default: false, binders: succ_binders, body: leaf_expr(1, span), span },
+                ];
+                (arms, 2, Type::Nat, Level::Zero)
+            }
         };
-        self.split(run, at, goal_ty, lvl, skeleton, ind.ctors.len())
+        let skeleton = if plain {
+            Skeleton::Branches { scrut, ty: scrut_ty, level: scrut_lvl, motive, arms }
+        } else {
+            Skeleton::Cases { scrut, ty: scrut_ty, level: scrut_lvl, motive, equation, arms }
+        };
+        self.split(run, at, goal_ty, lvl, skeleton, n_arms)
     }
 
     /// `Constructor(goal)`: split a goal whose type has one constructor into
@@ -6758,7 +7039,8 @@ impl HostMut<'_> {
                 // field read before a call), so its declarations keep every
                 // `let` an alias (issues/runtime-reflector-let-binders.md).
                 let outer = me.scope.loop_methods.replace(Vec::new());
-                let elaborated = match prefix == "owned" {
+                let word_ranges = matches!(prefix.as_str(), "owned" | "runtime");
+                let elaborated = me.scoped(|s| &mut s.prefer_word_ranges, word_ranges, |me| match prefix == "owned" {
                     false => me.elab_decl(d),
                     true => match me.scoped(|s| &mut s.let_redexes, true, |me| me.session_transaction(|me| me.elab_decl(d))) {
                         Ok(()) => Ok(()),
@@ -6770,7 +7052,7 @@ impl HostMut<'_> {
                             me.elab_decl(d)
                         }
                     },
-                };
+                });
                 let methods = std::mem::replace(&mut me.scope.loop_methods, outer).unwrap_or_default();
                 elaborated?;
                 for m in methods {
@@ -7072,6 +7354,7 @@ impl HostMut<'_> {
             kind: if m.theorem { DeclKind::Theorem } else { DeclKind::Fn },
             is_meta: false,
             is_evidence: false,
+            is_csimp: false,
             is_interface: false, is_spec: false, partial: None,
             value: m.value,
             elaborates: None,

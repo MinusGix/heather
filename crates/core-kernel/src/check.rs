@@ -580,6 +580,11 @@ pub struct CheckConfig {
     /// Whether bodyless declarations (`body: None`) may be admitted as axioms.
     /// Defaults to `false` (sound closed environment).
     pub allow_axioms: bool,
+    /// Optional enclosing top universe sort bound (e.g. `Some(3)` restricts
+    /// terms to levels `0..2` inside enclosing top sort `3`, matching
+    /// `k0_lean`'s `ZFSet.{4}` consistency model). `None` allows all `u64`
+    /// levels up to `u64::MAX - 1`.
+    pub max_level: Option<Level>,
 }
 
 impl Default for CheckConfig {
@@ -587,8 +592,57 @@ impl Default for CheckConfig {
         Self {
             fuel_per_decl: 1_000_000,
             allow_axioms: false,
+            max_level: None,
         }
     }
+}
+
+/// True when every universe level syntactically occurring in `e` fits within
+/// enclosing top sort `max_level`: `Sort`/`Wf`/`Supf` levels are `< max_level`
+/// and `Unit`/`Triv`/`Empty`/`SEmpty` levels are `<= max_level` (DAG-aware).
+pub fn expr_levels_within(e: &Expr, max_level: Level, seen: &mut HashSet<usize>) -> bool {
+    if !seen.insert(e.ptr_id()) {
+        return true;
+    }
+    match &**e {
+        Node::Sort(l) => *l < max_level,
+        Node::Unit(l) | Node::Triv(l) | Node::Empty(l) | Node::SEmpty(l) => *l <= max_level,
+        Node::Wf(l, a, b) => {
+            *l < max_level
+                && expr_levels_within(a, max_level, seen)
+                && expr_levels_within(b, max_level, seen)
+        }
+        Node::Supf(l, a, b, c, d) => {
+            *l < max_level
+                && expr_levels_within(a, max_level, seen)
+                && expr_levels_within(b, max_level, seen)
+                && expr_levels_within(c, max_level, seen)
+                && expr_levels_within(d, max_level, seen)
+        }
+        _ => {
+            let mut ok = true;
+            for_each_child(e, |c, _| {
+                if ok && !expr_levels_within(c, max_level, seen) {
+                    ok = false;
+                }
+            });
+            ok
+        }
+    }
+}
+
+/// True when both `decl.ty` and optional `decl.body` fit within `max_level`.
+pub fn decl_levels_within(decl: &Decl, max_level: Level) -> bool {
+    let mut seen = HashSet::new();
+    if !expr_levels_within(&decl.ty, max_level, &mut seen) {
+        return false;
+    }
+    if let Some(body) = &decl.body {
+        if !expr_levels_within(body, max_level, &mut seen) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Outcome for one declaration in `check_env`.
@@ -612,6 +666,8 @@ pub enum DeclStatus {
 pub struct CheckReport {
     pub env: Env,
     pub statuses: Vec<DeclStatus>,
+    /// Fuel consumed per declaration (`0` when skipped before checking).
+    pub fuel_used: Vec<u64>,
 }
 
 impl CheckReport {
@@ -652,6 +708,7 @@ fn collect_consts(e: &Expr, seen: &mut HashSet<usize>, out: &mut Vec<u32>) {
 pub fn check_env(decls: &[Decl], config: CheckConfig) -> CheckReport {
     let mut env = Env::new();
     let mut statuses = Vec::with_capacity(decls.len());
+    let mut fuel_used = Vec::with_capacity(decls.len());
 
     for (idx, decl) in decls.iter().enumerate() {
         let mut refs = Vec::new();
@@ -676,6 +733,7 @@ pub fn check_env(decls: &[Decl], config: CheckConfig) -> CheckReport {
         if let Some(r) = out_of_scope {
             env.slots.push(None);
             statuses.push(DeclStatus::Rejected(Error::UnknownConst(r)));
+            fuel_used.push(0);
             continue;
         }
         if !bad_deps.is_empty() {
@@ -683,13 +741,24 @@ pub fn check_env(decls: &[Decl], config: CheckConfig) -> CheckReport {
             bad_deps.dedup();
             env.slots.push(None);
             statuses.push(DeclStatus::SkippedDependsOn(bad_deps));
+            fuel_used.push(0);
             continue;
         }
 
         if decl.body.is_none() && !config.allow_axioms {
             env.slots.push(None);
             statuses.push(DeclStatus::Rejected(Error::AxiomDisallowed(decl.name.clone())));
+            fuel_used.push(0);
             continue;
+        }
+
+        if let Some(max_level) = config.max_level {
+            if !decl_levels_within(decl, max_level) {
+                env.slots.push(None);
+                statuses.push(DeclStatus::Rejected(Error::LevelOverflow));
+                fuel_used.push(0);
+                continue;
+            }
         }
 
         let mut budget = Budget::new(config.fuel_per_decl);
@@ -701,6 +770,7 @@ pub fn check_env(decls: &[Decl], config: CheckConfig) -> CheckReport {
                 Ok(())
             }
         });
+        fuel_used.push(config.fuel_per_decl.saturating_sub(budget.fuel));
 
         match verdict {
             Ok(()) => {
@@ -722,5 +792,5 @@ pub fn check_env(decls: &[Decl], config: CheckConfig) -> CheckReport {
         }
     }
 
-    CheckReport { env, statuses }
+    CheckReport { env, statuses, fuel_used }
 }

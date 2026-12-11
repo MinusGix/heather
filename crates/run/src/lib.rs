@@ -118,6 +118,8 @@ pub enum Prim {
     Less,
     /// Two-valued, of one number: whether it is odd.
     Odd,
+    /// `Int::subNatNat(a, b)`: `OfNat(a - b)` if `a >= b`, else `NegSucc(b - a - 1)`.
+    SubNatNat,
 }
 
 impl Prim {
@@ -144,7 +146,7 @@ impl Prim {
             Prim::Mod => Some(a.checked_rem(b).unwrap_or(a)),
             Prim::Min => Some(a.min(b)),
             Prim::Max => Some(a.max(b)),
-            Prim::Equal | Prim::LessOrEqual | Prim::Less | Prim::Odd => None,
+            Prim::Equal | Prim::LessOrEqual | Prim::Less | Prim::Odd | Prim::SubNatNat => None,
         }
     }
 
@@ -161,6 +163,10 @@ impl Prim {
 
 /// The definitions run directly, by position in Ψ.
 pub type Prims = HashMap<usize, Prim>;
+
+/// Whole-function computational replacements (`csimp theorem`), mapping a
+/// global's position in Ψ to its proved-equal replacement's position in Ψ.
+pub type Csimp = HashMap<usize, usize>;
 
 /// Arena index into [`Machine::code_arena`].
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -341,6 +347,7 @@ const APPLY_CODE_ID: CodeId = CodeId(2);
 pub struct Machine {
     psi: GlobalCtx,
     prims: Prims,
+    csimp: FastMap<usize, usize>,
     code_arena: RefCell<Vec<Code>>,
     code_args: RefCell<Vec<CodeId>>,
     code_big_nats: RefCell<Vec<u128>>,
@@ -407,20 +414,23 @@ pub struct Session {
 
 impl Session {
     /// A session whose runs take at most `fuel` steps each.
-    pub fn new(prims: Prims, fuel: u64) -> Result<Session, Stuck> {
+    pub fn new(prims: Prims, csimp: Csimp, fuel: u64) -> Result<Session, Stuck> {
         let mut stack = STACK;
         loop {
             let (jobs, queue) = std::sync::mpsc::channel::<Job>();
             let prims = prims.clone();
+            let csimp = csimp.clone();
             let spawned = std::thread::Builder::new().stack_size(stack).spawn(move || {
                 let mut code_arena = Vec::with_capacity(256);
                 code_arena.push(Code::Var(1));
                 code_arena.push(Code::Var(0));
                 code_arena.push(Code::App(CodeId(0), CodeId(1)));
                 debug_assert_eq!(code_arena.len() - 1, APPLY_CODE_ID.0 as usize);
+                let csimp: FastMap<usize, usize> = csimp.into_iter().collect();
                 let mut machine = Machine {
                     psi: GlobalCtx::new(Vec::new()),
                     prims,
+                    csimp,
                     code_arena: RefCell::new(code_arena),
                     code_args: RefCell::default(),
                     code_big_nats: RefCell::default(),
@@ -506,8 +516,8 @@ impl Drop for Session {
 }
 
 /// `run` on a machine of its own over `psi`.
-pub fn with_machine<R: Send + 'static>(psi: &GlobalCtx, prims: &Prims, fuel: u64, run: impl FnOnce(&Machine) -> R + Send + 'static) -> Result<R, Stuck> {
-    Session::new(prims.clone(), fuel)?.run(psi.clone(), run)
+pub fn with_machine<R: Send + 'static>(psi: &GlobalCtx, prims: &Prims, csimp: &Csimp, fuel: u64, run: impl FnOnce(&Machine) -> R + Send + 'static) -> Result<R, Stuck> {
+    Session::new(prims.clone(), csimp.clone(), fuel)?.run(psi.clone(), run)
 }
 
 impl Machine {
@@ -904,7 +914,26 @@ impl Machine {
         }
     }
 
+    /// Follow any verified whole-function computational replacements (`csimp`)
+    /// registered for position `at`.
+    #[inline]
+    fn resolve_csimp(&self, mut at: usize) -> usize {
+        if self.csimp.is_empty() {
+            return at;
+        }
+        let mut hops = 0usize;
+        while let Some(&next) = self.csimp.get(&at) {
+            if next == at || hops >= self.csimp.len() {
+                break;
+            }
+            at = next;
+            hops += 1;
+        }
+        at
+    }
+
     fn body(&self, at: usize) -> Res<CodeId> {
+        let at = self.resolve_csimp(at);
         if let Some(&code) = self.codes.borrow().get(&at) {
             return Ok(code);
         }
@@ -1017,6 +1046,7 @@ impl Machine {
             Term::UApp { fun, .. } | Term::CtxApp { fun, .. } | Term::TyApp { fun, .. } => return self.erase_new(fun, prefix),
             Term::GlobalTm { var, subst } => {
                 let Some(at) = self.position(*var, prefix) else { return Code::Stuck("a global out of scope") };
+                let at = self.resolve_csimp(at);
                 let args: Vec<CodeId> = subst.terms.iter().map(e).collect();
                 match self.prims.get(&at) {
                     Some(&prim) if args.len() == prim.arity() => {
@@ -1698,6 +1728,19 @@ impl Machine {
         res
     }
 
+    fn encode_int_val(&self, mode: u64, nonneg: bool, n: u128) -> Val {
+        let n_node = self.done_nat(n);
+        let payload = match mode {
+            0 => n_node,
+            1 => self.alloc_thunk(State::Done(Val::Pair(n_node, UNIT_NODE))),
+            _ => {
+                let inner = self.alloc_thunk(State::Done(Val::Pair(n_node, UNIT_NODE)));
+                self.alloc_thunk(State::Done(Val::Pair(UNIT_NODE, inner)))
+            }
+        };
+        if nonneg { Val::Inl(payload) } else { Val::Inr(payload) }
+    }
+
     fn trusted_inner(&self, prim: Prim, at: usize) -> Res<bool> {
         // While it is being compared, the definition runs as written.
         self.checked.borrow_mut().insert(at, None);
@@ -1721,6 +1764,27 @@ impl Machine {
                 }
                 _ => None,
             }
+        } else if matches!(prim, Prim::SubNatNat) {
+            let mut matched = None;
+            for mode in 0u64..3 {
+                let mut agrees = true;
+                for &(a, b) in &SAMPLES {
+                    let want = if a >= b {
+                        self.encode_int_val(mode, true, a - b)
+                    } else {
+                        self.encode_int_val(mode, false, b - a - 1)
+                    };
+                    if !matches!(run(a, b), Ok(got) if self.alike(got, want, &mut 64)?) {
+                        agrees = false;
+                        break;
+                    }
+                }
+                if agrees {
+                    matched = Some((Val::Nat(mode), Val::Unit));
+                    break;
+                }
+            }
+            matched
         } else {
             let agrees = SAMPLES.iter().all(|&(a, b)| {
                 matches!(run(a, b), Ok(v) if self.val_nat(v).is_some_and(|got| prim.number(a, b) == Some(got)))
@@ -1738,6 +1802,20 @@ impl Machine {
             let Some(Some((yes, no))) = checked.get(&at) else { return stuck("a named definition that was not compared") };
             return Ok(if prim.holds(a, b) { *yes } else { *no });
         }
+        if matches!(prim, Prim::SubNatNat) {
+            let mode = {
+                let checked = self.checked.borrow();
+                let Some(Some((Val::Nat(mode), _))) = checked.get(&at) else {
+                    return stuck("a named definition that was not compared");
+                };
+                *mode
+            };
+            return Ok(if a >= b {
+                self.encode_int_val(mode, true, a - b)
+            } else {
+                self.encode_int_val(mode, false, b - a - 1)
+            });
+        }
         match prim.number(a, b) {
             Some(n) => Ok(self.nat_val(n)),
             None => stuck("a number past 128 bits"),
@@ -1750,12 +1828,12 @@ impl Machine {
     /// was read out and that nothing later reads, so that it is not held
     /// for the session.
     pub fn forget(&self, at: usize) {
-        self.closed.borrow_mut().remove(&at);
+        self.closed.borrow_mut().remove(&self.resolve_csimp(at));
     }
 
     /// The definition at position `at` of Ψ, taking no arguments.
     pub fn global(&self, at: usize) -> Thunk {
-        self.wrap_handle(self.closed(at))
+        self.wrap_handle(self.closed(self.resolve_csimp(at)))
     }
 
     /// A closed term of Ψ (one built at Ψ's full length, as an elaborator
@@ -1780,11 +1858,25 @@ impl Machine {
         self.wrap_handle(self.done_nat_u64(n))
     }
 
+    /// A number up to 128 bits as a value.
+    pub fn number_u128(&self, n: u128) -> Thunk {
+        self.wrap_handle(self.done_nat(n))
+    }
+
     /// A number, where it fits a word.
     pub fn nat(&self, thunk: &Thunk) -> Res<u64> {
         let v = self.force_node(self.unwrap_handle(*thunk))?;
         match self.val_nat(v) {
             Some(n) => u64::try_from(n).or_else(|_| stuck("a numeral past 64 bits")),
+            None => stuck("a Nat that is not a numeral"),
+        }
+    }
+
+    /// A number, where it fits in 128 bits.
+    pub fn nat_u128(&self, thunk: &Thunk) -> Res<u128> {
+        let v = self.force_node(self.unwrap_handle(*thunk))?;
+        match self.val_nat(v) {
+            Some(n) => Ok(n),
             None => stuck("a Nat that is not a numeral"),
         }
     }
@@ -1920,7 +2012,7 @@ mod tests {
             },
         ]);
 
-        with_machine(&psi, &Prims::new(), 1_000_000, |m| {
+        with_machine(&psi, &Prims::new(), &Csimp::new(), 1_000_000, |m| {
             // Live roots: a closed global, a closure application over an env chain,
             // a shared pair referencing the same lazy thunk twice, and a >64-bit BigNat.
             let g0 = m.global(0);
@@ -1987,7 +2079,7 @@ mod tests {
         // while allocating hundreds of thousands of intermediate thunks/envs
         // inside a single `eval_drive` call.
         let psi = GlobalCtx::new(vec![]);
-        with_machine(&psi, &Prims::new(), 5_000_000, |m| {
+        with_machine(&psi, &Prims::new(), &Csimp::new(), 5_000_000, |m| {
             let n = 40_000u64;
             let base = lam(Term::Var(LocalVar(0)));
             let step = lam(Term::ElimNat {
@@ -2057,7 +2149,7 @@ mod tests {
         let mut prims = Prims::new();
         prims.insert(0, Prim::Add);
 
-        with_machine(&psi, &prims, 10_000, |m| {
+        with_machine(&psi, &prims, &Csimp::new(), 10_000, |m| {
             let add_g = Term::GlobalTm {
                 var: GlobalVar::constant(0),
                 subst: LocalSubst { tail: SubstTail::Empty, terms: vec![] },
@@ -2067,6 +2159,72 @@ mod tests {
             let call = m.term(app(app(add_g, nat_lit(1_000_000)), nat_lit(2_000_000)));
             assert_eq!(m.nat(&call), Ok(3_000_000));
             assert!(m.work.borrow().is_empty(), "work stack leaked frames after trusted()");
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn csimp_redirects_globals_transitively_and_hits_prims() {
+        // Global 0: slow unary `f = λx. elim_Nat(x, 0, λ_ ih. Succ ih)` (identity, O(n))
+        // Global 1: fast unary `g = λx. x` (O(1))
+        // Global 2: even-faster alias `h = λx. x` (O(1))
+        // Global 3: `add_slow = λa. λb. elim_Nat(a, b, λ_ ih. Succ ih)`
+        // Global 4: `add_prim = λa. λb. elim_Nat(a, b, λ_ ih. Succ ih)` (registered as Prim::Add)
+        let empty_ctx = || LocalCtx { base: CtxBase::Nil, entries: Vec::new().into() };
+        let nat_fn = rty(Type::Pi {
+            dom_level: z(),
+            cod_level: z(),
+            dom: rty(Type::Nat),
+            cod: rty(Type::Nat),
+        });
+        let slow_id = lam(Term::ElimNat {
+            level: z(),
+            motive: rty(Type::Nat),
+            base: rt(Term::Zero),
+            step: rt(Term::Succ(rt(Term::Var(LocalVar(0))))),
+            scrut: rt(Term::Var(LocalVar(0))),
+        });
+        let fast_id = lam(Term::Var(LocalVar(0)));
+        let add_body = lam(lam(Term::ElimNat {
+            level: z(),
+            motive: rty(Type::Nat),
+            base: rt(Term::Var(LocalVar(0))),
+            step: rt(Term::Succ(rt(Term::Var(LocalVar(0))))),
+            scrut: rt(Term::Var(LocalVar(1))),
+        }));
+        let psi = GlobalCtx::new(vec![
+            GlobalBinding::Tm { ctx: empty_ctx(), layer: Layer::Code, ty: Rc::clone(&nat_fn), level: z(), body: Some(rt(slow_id)) },
+            GlobalBinding::Tm { ctx: empty_ctx(), layer: Layer::Code, ty: Rc::clone(&nat_fn), level: z(), body: Some(rt(fast_id.clone())) },
+            GlobalBinding::Tm { ctx: empty_ctx(), layer: Layer::Code, ty: Rc::clone(&nat_fn), level: z(), body: Some(rt(fast_id)) },
+            GlobalBinding::Tm { ctx: empty_ctx(), layer: Layer::Code, ty: rty(Type::Nat), level: z(), body: Some(rt(add_body.clone())) },
+            GlobalBinding::Tm { ctx: empty_ctx(), layer: Layer::Code, ty: rty(Type::Nat), level: z(), body: Some(rt(add_body)) },
+        ]);
+        let mut prims = Prims::new();
+        prims.insert(4, Prim::Add);
+        let mut csimp = Csimp::new();
+        // Transitive chain 0 -> 1 -> 2, and 3 -> 4 (which is a Prim).
+        csimp.insert(0, 1);
+        csimp.insert(1, 2);
+        csimp.insert(3, 4);
+
+        with_machine(&psi, &prims, &csimp, 5_000, |m| {
+            let g0 = Term::GlobalTm {
+                var: GlobalVar::constant(0),
+                subst: LocalSubst { tail: SubstTail::Empty, terms: vec![] },
+            };
+            let g3 = Term::GlobalTm {
+                var: GlobalVar::constant(3),
+                subst: LocalSubst { tail: SubstTail::Empty, terms: vec![] },
+            };
+            // Calling `0` at 1_000_000 would exceed 5_000 fuel without csimp.
+            let id_call = m.term(app(g0, nat_lit(1_000_000)));
+            assert_eq!(m.nat(&id_call), Ok(1_000_000));
+            // Calling `m.global(0)` directly also redirects to `2`.
+            let direct = m.apply(&m.global(0), &m.number(1_000_000));
+            assert_eq!(m.nat(&direct), Ok(1_000_000));
+            // Calling `3` redirects to `4` which runs as `Prim::Add`.
+            let add_call = m.term(app(app(g3, nat_lit(1_000_000)), nat_lit(2_000_000)));
+            assert_eq!(m.nat(&add_call), Ok(3_000_000));
         })
         .unwrap();
     }

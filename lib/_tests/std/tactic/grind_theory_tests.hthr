@@ -39,15 +39,15 @@ theorem int_cong(f: Int → Int, a, b: Int, h: a + 1 = b + 1): f(a) = f(b) { by 
 theorem premise_by_omega(f, g: Nat → Nat, a, b, c: Nat, k: (n: Nat) → n < 10 → g(n) = 0, ac: a = c, fc: f(c) = b, small: b < 5): g(f(a)) = 0 { by grind() }
 
 // The control: with `b` unbounded the premise is not proved.
-// expect-error: premise 1: not proved
+// expect-error: hgrind: goal not proved
 theorem premise_unbounded(f, g: Nat → Nat, a, b, c: Nat, k: (n: Nat) → n < 10 → g(n) = 0, ac: a = c, fc: f(c) = b): g(f(a)) = 0 { by grind() }
 
 // Negative controls: the arguments' equation is not linear arithmetic's,
 // so no edge, and the goal stays apart.
-// expect-error: omega: proved neither the goal nor an equation
+// expect-error: hgrind: need a = b
 theorem order_cong_one_way(f: Nat → Nat, a, b: Nat, ab: a <= b): f(a) = f(b) { by grind() }
 
-// expect-error: the two sides are not in one class
+// expect-error: hgrind: need p = q
 theorem not_arith(f: Bool → Nat, p, q: Bool): f(p) = f(q) { by grind() }
 
 // The report names `omega` among what the proof uses.
@@ -62,5 +62,5 @@ theorem split_then_omega(f: Nat → Nat, b: Bool, x: Nat): f(bump(b, x) + bump(b
 // Without `ring` loaded (this module does not import it), the exchange has
 // `omega` alone: the distributive pair is refused (a product of two
 // variables), and the two sides stay apart (grind_ring_tests closes it).
-// expect-error: omega: proved neither the goal nor an equation
+// expect-error: hgrind: need mul(add(a, b), c) = add(mul(a, c), mul(b, c))
 theorem distrib_without_ring(f: Nat → Nat, a, b, c: Nat): f((a + b) * c) = f(a * c + b * c) { by grind() }

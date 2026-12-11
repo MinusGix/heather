@@ -6,7 +6,7 @@
 // Tests, not library: nothing outside lib/_tests imports this module
 // (docs/test-value-audit.md §4.5).
 import logic; import bool; import nat; import omega; import bitvec; import bitvec_nat; import bitvec_bounds; import bitvec_omega;
-import bitvec_shift_nat; import list; import list_words; import grind; import blackboard; import solver_bv; import solver_push_inv;
+import bitvec_shift_nat; import list; import list_words; import solver_push_inv;
 
 // ---- A slot packed from a group and a lane ----
 

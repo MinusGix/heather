@@ -25,5 +25,5 @@ theorem bump_cong(f: Nat → Nat, b: Bool, x, y: Nat, t: b = True, e: x + 1 = y)
 theorem no_split(x, y: Nat, h: x < y): x + 1 <= y { by grind_split([], []) }
 
 // The failure is the tree: the `True` case is false, the `False` one closes.
-// expect-error: not every case closed
+// expect-error: hgrind:
 theorem bump_not_le(b: Bool, x: Nat): bump(b, x) <= x { by grind_split([], []) }

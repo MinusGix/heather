@@ -61,6 +61,7 @@ fn check_c0_roots(e: &Elaborator, label: &str, roots: &[&str]) {
         CheckConfig {
             fuel_per_decl: DEFAULT_K0_FUEL,
             allow_axioms: false,
+            max_level: None,
         },
     );
     eprintln!(

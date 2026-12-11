@@ -56,6 +56,7 @@ fn candidate(d: &Decl) -> bool {
     d.decreases.is_none()
         && !d.is_meta
         && !d.is_evidence
+        && !d.is_csimp
         && d.elaborates.is_none()
         && d.kind != DeclKind::Axiom
 }
@@ -830,6 +831,7 @@ impl MutualRec<'_> {
             kind: first.kind,
             is_meta: false,
             is_evidence: false,
+            is_csimp: false,
             is_interface: false, is_spec: false, partial: None,
             value: false,
             elaborates: None,
@@ -1065,6 +1067,7 @@ fn mot_decl(g: &Group, level: u64) -> Decl {
         kind: DeclKind::Fn,
         is_meta: false,
         is_evidence: false,
+        is_csimp: false,
         is_interface: false, is_spec: false, partial: None,
             value: false,
         elaborates: None,

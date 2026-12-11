@@ -512,6 +512,13 @@ pub struct Decl {
     /// carry it, and the elaborator refuses one with a parameter search could
     /// not fill.
     pub is_evidence: bool,
+    /// `csimp theorem` — a **computational replacement**: a proved equality
+    /// `f(…) = f_fast(…)` (or `f = f_fast`) that redirects calls to `f` to
+    /// `f_fast` in the untrusted evaluator (`crates/run`), leaving kernel
+    /// proofs and definitional unfolding untouched
+    /// (issues/csimp-verified-computational-replacement.md). Only a theorem
+    /// may carry it.
+    pub is_csimp: bool,
     /// `interface fn` — an **interface definition**
     /// (docs/language/interface-definitions-design.md): outside its module, a proof
     /// reaches its body only through its generated equations, its lemmas or

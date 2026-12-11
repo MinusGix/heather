@@ -91,6 +91,18 @@ theorem fib_10(): fib(10) = 55 { refl }
 
 theorem fib_loop_is_run(n: u64, s: fib::State): True { let _e = fib::loop::runs(n, s); trivial }
 
+// A numeral range with a discarded counter in a `runtime fn` counts `u64`
+// words rather than listing `Nat`s (sequencing-surface-design §21).
+runtime fn fib8(a0: u64) → u64 {
+    let mut a: u64 = a0;
+    let mut b: u64 = 1;
+    for _ in 0..8 { let t = a + b; a := b; b := t; }
+    a
+}
+
+theorem fib8_val(): fib8(0) = 21 { refl }
+theorem fib8_loop_is_run(s: fib8::State): True { let _e = fib8::loop::runs(s); trivial }
+
 // Two loops in a row, the second starting where the first stopped, each
 // read after it.
 runtime fn there_and_back(n: u64) → u64 {

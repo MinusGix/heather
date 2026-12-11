@@ -20,6 +20,7 @@ repository root.
   wrapper in `src/`, and tests against an independent reference. Run `scripts/linked` before writing the wrapper: the compiler
   links this crate, so a wrapper of a symbol not yet generated stops the build
   that would generate it.
+- **Target `owned fn` (`generated/OWNED.tsv`) for new linked native code**, not `runtime fn` (`generated/EXPORTS.tsv`): `compile-owned` is the target pipeline for real Heather-in-Heather implementations (typed `&mut List<u64>`, `while`/`break`, verified optimizer + spilling).
 - **An `owned fn` export** is one line of `generated/OWNED.tsv`
   (`<module>\t<function>`): `scripts/linked` compiles it with
   `heather compile-owned --asm` (its zero-axiom `EndToEnd` certificate
@@ -28,8 +29,10 @@ repository root.
   parameter list is written by hand. The wrapper is safe only where the
   source proves `<function>_pres_total` (`SpecTotal`: the precondition at
   every argument a caller can pass, restated by the certificate;
-  `lib/_tests/lang/ownership/owned_union_find_pres_tests.hthr` is the worked
-  case), and `unsafe` otherwise. Records, `move`d sequences, view
+  `lib/lang/ownership/spec_auto.hthr` provides reflected `auto_spec_total`
+  automation used by `cc_solve` and `cutsat_solve`, while
+  `lib/_tests/lang/ownership/owned_union_find_pres_tests.hthr` is the manual
+  worked case), and `unsafe` otherwise. Records, `move`d sequences, view
   answers and guarded programs are refused by name
   (`docs/native/owned-native-cli.md` §7). `src/union_find.rs` is the first
   client.

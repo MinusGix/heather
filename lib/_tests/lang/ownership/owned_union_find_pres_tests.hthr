@@ -29,7 +29,7 @@ import placement_seam;
 import spec_world;
 import spec_closed;
 
-fn ds() → List<owned::TypeDesc> { [DList(SWord(WBits(64))), DRecord(Object, [SNamed(0), SWord(WBits(64)), SWord(WBits(64))])] }
+fn ds() → List<owned::TypeDesc> { [DList(SWord(WBits(64)))] }
 fn T() → Nat → Type { spec_tys(ds()) }
 fn S() → Strs(T()) { spec_strs(ds()) }
 
@@ -165,7 +165,7 @@ fn union_link(i, k, v: Nat) → Body {
 fn union_body() → Body {
     Do(Call(1, [Arg(0), Arg(1), Arg(2)], 2), Do(Back(Place(Arg(0), Nil), Loc(0)), Do(Death(Place(Loc(0), Nil)),
     Do(Call(1, [Arg(0), Arg(1), Arg(3)], 2), Do(Back(Place(Arg(0), Nil), Loc(0)), Do(Death(Place(Loc(0), Nil)),
-    Join(TLt(Loc(3), Loc(1)), union_link(3, 8, 1), Join(TLt(Loc(1), Loc(3)), union_link(1, 6, 3), Ret([Loc(3), Arg(0)]), Ret([Loc(3), Arg(0)])), union_link(3, 8, 1))))))))
+    Join(TLt(Loc(3), Loc(1)), union_link(3, 8, 1), Join(TLt(Loc(1), Loc(3)), union_link(1, 6, 3), Ret([Loc(3), Arg(0)]), Ret([Loc(3), Arg(0)])), Ret([Loc(3), Arg(0)]))))))))
 }
 
 fn union_args(P: El(T(), SNamed(0)), n, a, b: El(T(), SWord(WBits(64)))) → List<Dyn(T())> {
@@ -177,7 +177,7 @@ fn union_link_owes(k: Nat) → Owes { ODo([RLen(Place(Arg(0), Nil), WBits(64))],
 fn union_owes() → Owes {
     ODo([RPre(1, [Arg(0), Arg(1), Arg(2)]), RMeasure(1, [Arg(0), Arg(1), Arg(2)])], ODo(Nil, ODo(Nil,
     ODo([RPre(1, [Arg(0), Arg(1), Arg(3)]), RMeasure(1, [Arg(0), Arg(1), Arg(3)])], ODo(Nil, ODo(Nil,
-    OJoin(union_link_owes(8), OJoin(union_link_owes(6), OEnd, OEnd), union_link_owes(8))))))))
+    OJoin(union_link_owes(8), OJoin(union_link_owes(6), OEnd, OEnd), OEnd)))))))
 }
 
 theorem union_walk(w: Callees(T()), z: Sm(T(), S(), w), me: Nat, ok: Nat → List<Dyn(T())> → Bool, P: El(T(), SNamed(0)), n, a, b: El(T(), SWord(WBits(64))),

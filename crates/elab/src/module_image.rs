@@ -32,10 +32,10 @@ use crate::module_delta::{DeltaEvent, ModuleDelta, ModuleDependencyIdentity};
 use crate::names::{GlobalRegistration, ImportSpec, NameKind, Scope};
 use crate::resolve::DerivedInst;
 use crate::slots::Slot;
-use crate::traits::{ClassInfo, DesignationInfo, EvidenceRule, InstanceInfo};
+use crate::traits::{ClassInfo, CsimpRule, DesignationInfo, EvidenceRule, InstanceInfo};
 
-const MAGIC: &[u8; 8] = b"HTHMOD\0\x2d";
-const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x26";
+const MAGIC: &[u8; 8] = b"HTHMOD\0\x2f";
+const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x27";
 
 /// The two encodings' versions, image then interface: what a module cache
 /// key covers, so a bump of either is a clean miss for every reader rather
@@ -1925,6 +1925,7 @@ fn put_decl(w: &mut Writer, decl: &Decl) {
     });
     w.bool(decl.is_meta);
     w.bool(decl.is_evidence);
+    w.bool(decl.is_csimp);
     w.bool(decl.is_interface);
     w.bool(decl.is_spec);
     w.option(decl.elaborates.as_ref(), |w, slot| {
@@ -1955,6 +1956,7 @@ fn get_decl(r: &mut Reader<'_>) -> Result<Decl, ModuleImageDecodeError> {
     };
     let is_meta = r.bool()?;
     let is_evidence = r.bool()?;
+    let is_csimp = r.bool()?;
     let is_interface = r.bool()?;
     let is_spec = r.bool()?;
     let elaborates = r.option(|r| Ok(SlotPath {
@@ -1983,7 +1985,7 @@ fn get_decl(r: &mut Reader<'_>) -> Result<Decl, ModuleImageDecodeError> {
     };
     let span = get_span(r)?;
     Ok(Decl {
-        kind, value, is_meta, is_evidence, is_interface, is_spec, partial: None, elaborates, name, tyvars,
+        kind, value, is_meta, is_evidence, is_csimp, is_interface, is_spec, partial: None, elaborates, name, tyvars,
         params, result, return_view, decreases, depth, unfolding, body, span,
     })
 }
@@ -2446,6 +2448,7 @@ impl<'a, 'b> DeclWalker<'a, 'b> {
         };
         self.r.bool()?;
         self.r.bool()?;
+        self.r.bool()?; // `csimp`
         self.r.bool()?;
         self.r.bool()?; // `spec`
         self.opt(|w| {
@@ -2946,6 +2949,7 @@ fn put_event(w: &mut Writer, event: &DeltaEvent) {
             w.vec(&rule.heads, |w, head| w.option(head.as_ref(), |w, head| w.string(head)));
         }
         DeltaEvent::Registered { ty, global } => { w.byte(20); w.string(ty); w.string(global); }
+        DeltaEvent::Csimp(rule) => { w.byte(21); w.string(&rule.src); w.string(&rule.dst); w.string(&rule.theorem); }
         DeltaEvent::Interface { key, info } => {
             w.byte(19); w.string(key); w.string(&info.module); w.u32(info.arity); w.string(&info.name);
             w.vec(&info.equations, |w, eq| w.string(eq));
@@ -3005,6 +3009,7 @@ fn get_event(r: &mut Reader<'_>) -> Result<DeltaEvent, ModuleImageDecodeError> {
             global: r.string()?, relation: r.string()?, heads: r.vec(|r| r.option(Reader::string))?,
         }),
         20 => DeltaEvent::Registered { ty: r.string()?, global: r.string()? },
+        21 => DeltaEvent::Csimp(CsimpRule { src: r.string()?, dst: r.string()?, theorem: r.string()? }),
         19 => DeltaEvent::Interface { key: r.string()?, info: crate::interfaces::InterfaceInfo {
             module: r.string()?, arity: r.u32()?, name: r.string()?, equations: r.vec(Reader::string)?,
         } },
@@ -3110,6 +3115,7 @@ fn validate_delta(delta: &ModuleDelta) -> Result<(), ModuleImageDecodeError> {
     let mut internal_access = HashSet::new();
     let mut metas = HashSet::new();
     let mut meta_slots = HashSet::new();
+    let mut csimp: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for event in &delta.events {
         match event {
             DeltaEvent::Global { abs, .. } if !valid_abs(*abs) => {
@@ -3225,6 +3231,24 @@ fn validate_delta(delta: &ModuleDelta) -> Result<(), ModuleImageDecodeError> {
                     return Err(ModuleImageDecodeError::InvalidStructure("duplicate meta-program registration"));
                 }
             }
+            DeltaEvent::Csimp(rule) => {
+                if rule.src == rule.dst {
+                    return Err(ModuleImageDecodeError::InvalidStructure("cyclic csimp registration"));
+                }
+                if csimp.contains_key(&rule.src) {
+                    return Err(ModuleImageDecodeError::InvalidStructure("duplicate csimp registration"));
+                }
+                let mut cur = rule.dst.as_str();
+                let mut steps = 0usize;
+                while let Some(next) = csimp.get(cur) {
+                    if next == &rule.src || steps > csimp.len() {
+                        return Err(ModuleImageDecodeError::InvalidStructure("cyclic csimp registration"));
+                    }
+                    cur = next.as_str();
+                    steps += 1;
+                }
+                csimp.insert(rule.src.clone(), rule.dst.clone());
+            }
             _ => {}
         }
     }
@@ -3308,6 +3332,7 @@ fn encode_delta_into(w: &mut Writer, delta: &ModuleDelta, magic: &[u8; 8]) {
         // every dependent.
         w.vec(&delta.sealed, put_sealed);
         w.vec(&delta.opened_dependencies, put_sealed);
+        w.vec(&delta.export_proofs, put_sealed);
     }
 }
 
@@ -3887,12 +3912,16 @@ fn decode_delta_here(
     let scope_at_entry = r.option(get_scope)?;
     let sealed = r.vec(get_sealed)?;
     let opened_dependencies = r.vec(get_sealed)?;
+    let export_proofs = r.vec(get_sealed)?;
     r.finish()?;
     // A sealed proof sits beside a theorem of the extension, in order; an
     // opened dependency proof inside the prefix it was opened from.
     let theorem = |k: usize| matches!(extension.get(k), Some(GlobalBinding::Tm { body: None, .. }));
     if sealed.windows(2).any(|w| w[0].0 >= w[1].0) || sealed.iter().any(|(k, _)| !theorem(*k)) {
         return Err(ModuleImageDecodeError::InvalidStructure("a sealed proof is not beside a theorem"));
+    }
+    if export_proofs.windows(2).any(|w| w[0].0 >= w[1].0) || export_proofs.iter().any(|(k, _)| !theorem(*k)) {
+        return Err(ModuleImageDecodeError::InvalidStructure("an export proof is not beside a theorem"));
     }
     if opened_dependencies.windows(2).any(|w| w[0].0 >= w[1].0)
         || opened_dependencies.iter().any(|(i, _)| *i >= actual)
@@ -3917,7 +3946,7 @@ fn decode_delta_here(
     }
     let delta = ModuleDelta {
         module, dependencies: ModuleDependencyIdentity::new(hashes), dependency_psi,
-        extension, sealed, opened_dependencies, scope, events,
+        extension, sealed, export_proofs, opened_dependencies, scope, events,
         items,
         warnings: Vec::new(),
         scope_at_entry,
@@ -4249,6 +4278,7 @@ mod tests {
             warnings: Vec::new(),
             scope_at_entry: None,
             sealed: Vec::new(),
+            export_proofs: Vec::new(),
             opened_dependencies: Vec::new(),
         };
         assert_eq!(
@@ -4280,6 +4310,7 @@ mod tests {
             warnings: Vec::new(),
             scope_at_entry: None,
             sealed: Vec::new(),
+            export_proofs: Vec::new(),
             opened_dependencies: Vec::new(),
         };
         assert_eq!(

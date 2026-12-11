@@ -158,6 +158,9 @@ impl Elaborator {
     pub fn fork_over(&self, image: &SemanticImage) -> Elaborator {
         let mut elab = self.fork();
         image.committed.clone().restore(&mut elab);
+        if let Some(kept) = &mut elab.pass.export_proofs {
+            kept.clear();
+        }
         elab.take_warnings();
         elab.take_omega_reports();
         elab

@@ -119,6 +119,10 @@ pub mod sha256;
 pub mod sha512;
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 pub mod union_find;
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+pub mod cutsat;
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+pub mod cc;
 
 // The one module the crate's `unsafe_code = "deny"` is lifted for: linking
 // the compiler's bytes and naming the functions in them. It is generated in

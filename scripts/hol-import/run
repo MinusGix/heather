@@ -1,0 +1,128 @@
+#!/bin/bash
+# Generate the Heather x86-64 and A64 models in vendor/sequent-isa/ from
+# Sequent's HOL4 ISA theories. See README.md here, vendor/sequent-isa/README.md
+# and issues/hol-generated-isa-models.md.
+#
+# Three tiers, by what each needs:
+#
+#   run dump <workdir> [x86] [arm64]    HOL4. Builds the toolchain and the
+#       theories under <workdir> (outside the repository) and writes the typed
+#       dumps vendor/sequent-isa/dump/*.sexp.xz. Only for an upstream bump:
+#       edit the pins below first.
+#   run translate [--check] [x86] [arm64]    Python. Turns the checked-in
+#       dumps into vendor/sequent-isa/*.hthr. --check writes nothing and fails
+#       if the checked-in modules are not what the dumps translate to.
+#   run check [x86] [arm64]             Heather. Kernel-checks the modules.
+#   run replay <workdir>                Heather and git. Fetches x86-hol at the
+#       commit the dump names and evaluates its hardware observations on the
+#       checked-in x86-64 module. CORPUS picks the kinds (exec,fp,avx_fp,avx;
+#       default all), RANGE="first end" the cases from first up to but not
+#       including end, CHUNK the cases per file, JOBS the parallelism, LIMITS
+#       the rails of each evaluation (default dev,cpu=900). A file that
+#       already has an output is not run again: delete its .out to rerun it.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+V=$repo/vendor/sequent-isa
+
+X86_REV=4f90811e3f499e3300e3a76cf18cd26dcb3194c7      # SequentAI/x86-hol
+ARM_REV=cf4f74c7ef1a347f32ad2121a8e584cde14bb511      # SequentAI/arm64-hol
+POLY_TAG=v5.9.2                                        # polyml/polyml
+HOLBUILD_TAG=v0.15.58                                  # HOL-Theorem-Prover/holbuild
+JOBS=${JOBS:-3}
+HEATHER=${HEATHER:-$repo/target/release/heather}
+
+X86_THYS=x86Isa,x86Aes,x86Fp,binary16,binary16Convert,binary16Flags,binary32,binary32Arith,binary32Flags,binary64,binary64Arith,binary64Flags,binaryFloatGrid
+X86_LIBS=binary_ieee,machine_ieee,binary64RoundProof,tables,RoundOp,Mult
+ARM_THYS=arm64Isa,arm64Simd,arm64Crypto
+ARM_LIBS=RoundOp,Mult,tables
+SPDX='SPDX-License-Identifier: BSD-3-Clause'
+HOL_NOTICE='Copyright 1985--2023 by the HOL4 CONTRIBUTORS (definitions taken from HOL4 library theories).'
+LICENSE_NOTICE='Licence text: vendor/sequent-isa/LICENSE. This file is a translation, not the original.'
+
+py() { python3 -I -B "$@"; }
+targets() { if [ $# -eq 0 ]; then echo x86 arm64; else echo "$@"; fi; }
+workdir() {       # <path>: make it, and refuse one inside the repository
+  local w; w=$(mkdir -p "$1" && cd "$1" && pwd)
+  case "$w/" in "$repo"/*) echo "workdir must be outside the repository" >&2; exit 2;; esac
+  echo "$w"
+}
+dump_source() {   # <dump> <repository>: the commit of <repository> the dump was taken from
+  xz -dc "$1" | sed -n "s|^(source \"$2@\\(.*\\)\")\$|\\1|p"
+}
+translate() {     # <target> <out>
+  case $1 in
+    x86)   py "$here/hol2hthr.py" "$V/dump/x86.sexp.xz" $X86_THYS "$2" --lib $X86_LIBS --hints "$here/hints.json" \
+             --notice "$SPDX" --notice 'Copyright (c) 2026, Sequent Inc.' --notice "$HOL_NOTICE" --notice "$LICENSE_NOTICE" ;;
+    arm64) py "$here/hol2hthr.py" "$V/dump/arm64.sexp.xz" $ARM_THYS "$2" --lib $ARM_LIBS --hints "$here/hints.json" \
+             --notice "$SPDX" --notice 'Copyright (c) 2026, Sequent' --notice "$HOL_NOTICE" --notice "$LICENSE_NOTICE" ;;
+    *) echo "unknown target $1" >&2; exit 2 ;;
+  esac
+}
+module() { case $1 in x86) echo x86isa;; arm64) echo arm64isa;; *) echo "unknown target $1" >&2; exit 2;; esac; }
+
+tier=${1:-}; [ $# -gt 0 ] && shift
+case $tier in
+  dump)
+    W=$(workdir "$1"); shift
+    export PATH="$W/polyml-install/bin:$W/holbuild/bin:$PATH" LD_LIBRARY_PATH="$W/polyml-install/lib"
+    [ -x "$W/polyml-install/bin/poly" ] || {
+      [ -d "$W/polyml-src" ] || git clone -b $POLY_TAG --depth 1 https://github.com/polyml/polyml.git "$W/polyml-src"
+      (cd "$W/polyml-src" && ./configure --prefix="$W/polyml-install" && make -j4 && make install)
+    }
+    [ -d "$W/holbuild/.git" ] || git clone https://github.com/HOL-Theorem-Prover/holbuild.git "$W/holbuild"
+    (cd "$W/holbuild" && git checkout --detach $HOLBUILD_TAG && make)
+    mkdir -p "$W/export" "$V/dump"
+    for t in $(targets "$@"); do
+      case $t in
+        x86)   name=x86-hol rev=$X86_REV root=x86IsaTheory thys=$X86_THYS,$X86_LIBS ;;
+        arm64) name=arm64-hol rev=$ARM_REV root=arm64IsaTheory thys=$ARM_THYS,$ARM_LIBS ;;
+        *) echo "unknown target $t" >&2; exit 2 ;;
+      esac
+      echo "=== dump $t $(date +%T)"
+      [ -d "$W/$name" ] || git clone "https://github.com/SequentAI/$name.git" "$W/$name"
+      (cd "$W/$name" && git checkout --detach $rev)
+      hol_rev=$(sed -n '/^\[dependencies\.hol\]/,/^\[/s/^rev *= *"\(.*\)"/\1/p' "$W/$name/holproject.toml")
+      (cd "$W/$name" && holbuild buildhol && holbuild -j"$JOBS" --max-heap 4096 build $root &&
+        EXPORT_THY=$thys EXPORT_OUT="$W/export/$t.sexp" \
+        EXPORT_SOURCE="SequentAI/$name@$rev;HOL-Theorem-Prover/HOL@$hol_rev" holbuild run --from $root "$here/export.sml")
+      xz -9 -T1 -c "$W/export/$t.sexp" > "$V/dump/$t.sexp.xz"
+    done
+    echo "dumps written; next: scripts/hol-import/run translate && scripts/hol-import/run check"
+    ;;
+  translate)
+    mode=write; [ "${1:-}" = --check ] && { mode=check; shift; }
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    rc=0
+    for t in $(targets "$@"); do
+      m=$(module "$t")
+      if [ $mode = write ]; then translate "$t" "$V/$m.hthr"
+      else
+        translate "$t" "$tmp/$m.hthr"
+        cmp -s "$tmp/$m.hthr" "$V/$m.hthr" && echo "$m.hthr: matches its dump" ||
+          { echo "$m.hthr: differs from what its dump translates to (run scripts/hol-import/run translate)" >&2; rc=1; }
+      fi
+    done
+    exit $rc
+    ;;
+  check)
+    for t in $(targets "$@"); do
+      (cd "$repo" && "$HEATHER" check "$V/$(module "$t").hthr" --limits dev,cpu=900 -L lib -L "$here/heather" -L "$V" --cache)
+    done
+    ;;
+  replay)
+    W=$(workdir "$1"); shift
+    rev=$(dump_source "$V/dump/x86.sexp.xz" SequentAI/x86-hol)
+    [ -n "$rev" ] || { echo "the x86 dump does not name its x86-hol commit" >&2; exit 2; }
+    [ -d "$W/x86-hol" ] || git clone https://github.com/SequentAI/x86-hol.git "$W/x86-hol"
+    (cd "$W/x86-hol" && git checkout --detach "$rev")
+    mkdir -p "$W/x86/replay"
+    py "$here/parse_cases.py" "$W/x86-hol/tests" "$W/x86/cases.json"
+    py "$here/gen_replay.py" "$W/x86/cases.json" "$W/x86/replay" ${CHUNK:-2} ${CORPUS:-all} ${RANGE:-}
+    # Untrusted evaluation; the evaluator's step budget is per file, hence the small files.
+    (cd "$repo" && ls "$W"/x86/replay/replay_*.hthr | while read -r f; do [ -s "${f%.hthr}.out" ] || echo "$f"; done |
+      xargs -P "$JOBS" -I{} sh -c 'f={}; "$0" eval "$f" out --limits "$3" -L lib -L "$1" -L "$2" --cache --accept-stale-images > "${f%.hthr}.out" 2>&1 || true' "$HEATHER" "$here/heather" "$V" "${LIMITS:-dev,cpu=900}")
+    py "$here/compare_replay.py" "$W/x86/cases.json" "$W/x86/replay"
+    ;;
+  *) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+esac

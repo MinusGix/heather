@@ -1349,11 +1349,26 @@ fn {prefix}_cut_first_{k}() → List<Function> {{ Cons({prefix}_cut_fn{k}(), {ea
 theorem {prefix}_opt_keeps(f: Nat): ProgramRewrites({prefix}_program(), {prefix}_opt_program(), f) {{
     optimize_stage().run_rewrites({prefix}_program(), {prefix}_opt_plans_{last}(), {prefix}_opt_program(), {prefix}_opt_ran_{last}(), f)
 }}
-
-theorem {prefix}_cut_made(): prune({prefix}_opt_program(), λ (n: Nat) => n.among({prefix}_opt_live())) = {prefix}_cut_program() {{ refl }}
+"));
+    for k in 0..m {
+        let earlier_opt = if k == 0 { "Nil".to_string() } else { format!("{prefix}_opt_first_{}()", k - 1) };
+        let earlier_cut = if k == 0 { "Nil".to_string() } else { format!("{prefix}_cut_first_{}()", k - 1) };
+        let prev_made = if k == 0 { "refl".to_string() } else { format!("{prefix}_cut_made_{}()", k - 1) };
+        let prev_closed = if k == 0 { "refl".to_string() } else { format!("{prefix}_cut_closed_{}()", k - 1) };
+        statements.push_str(&format!("
+theorem {prefix}_cut_made_{k}(): prune({prefix}_opt_first_{k}(), λ (n: Nat) => n.among({prefix}_opt_live())) = {prefix}_cut_first_{k}() {{
+    prune_cons({prefix}_opt_fn{k}(), {prefix}_cut_fn{k}(), {earlier_opt}, {earlier_cut}, λ (n: Nat) => n.among({prefix}_opt_live()), refl, {prev_made})
+}}
+theorem {prefix}_cut_closed_{k}(): program_closed({prefix}_opt_first_{k}(), λ (n: Nat) => n.among({prefix}_opt_live())) = True {{
+    program_closed_cons({prefix}_opt_fn{k}(), {earlier_opt}, λ (n: Nat) => n.among({prefix}_opt_live()), refl, {prev_closed})
+}}
+"));
+    }
+    statements.push_str(&format!("
+theorem {prefix}_cut_made(): prune({prefix}_opt_program(), λ (n: Nat) => n.among({prefix}_opt_live())) = {prefix}_cut_program() {{ {prefix}_cut_made_{last}() }}
 
 // Every function reached calls only functions reached.
-theorem {prefix}_cut_closed(): program_closed({prefix}_opt_program(), λ (n: Nat) => n.among({prefix}_opt_live())) = True {{ refl }}
+theorem {prefix}_cut_closed(): program_closed({prefix}_opt_program(), λ (n: Nat) => n.among({prefix}_opt_live())) = True {{ {prefix}_cut_closed_{last}() }}
 
 // So the program the code is lowered from does at a function reached
 // whatever the program does.

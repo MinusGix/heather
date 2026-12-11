@@ -1,0 +1,560 @@
+// Tests for `by cutsat()` (HGrind Phase 1 — reflected CutSat over `Snapshot` + `AtomTable`).
+import logic;
+import bool;
+import nat;
+import int;
+import bitvec;
+import bitvec_nat;
+import bitvec_bounds;
+import bitvec_shift_nat;
+import tactic;
+import cutsat_cert;
+import cutsat for tactics;
+
+// 1. Basic `Int` inequalities and transitivity
+theorem cutsat_int_trans(x, y, z: Int, h1: x <= y, h2: y + OfNat(1) <= z): x < z {
+    by cutsat()
+}
+
+// 2. `Int` linear system + equality elimination
+theorem cutsat_int_linear_eq(x, y: Int, h1: x + y = OfNat(10), h2: x - y = OfNat(2)):
+    x = OfNat(6) {
+    by cutsat()
+}
+
+// 3. `Int` antisymmetry
+theorem cutsat_int_antisym(x, y: Int, h1: x <= y, h2: y <= x): x = y {
+    by cutsat()
+}
+
+// 4. Parity / GCD contradiction on `CEq` (`2*x + 2*y = 1` -> `False`)
+theorem cutsat_parity_eq(x, y: Int, h: OfNat(2) * x + OfNat(2) * y = OfNat(1)): False {
+    by cutsat()
+}
+
+// 5. Integer GCD tightening (`2*x <= 3` and `3 <= 2*x` -> `False`)
+theorem cutsat_gcd_tighten(x: Int, h1: OfNat(2) * x <= OfNat(3), h2: OfNat(3) <= OfNat(2) * x): False {
+    by cutsat()
+}
+
+// 6. Small-modulus `SDvdCut` (`a ≡ b (mod 8)` with `0 <= a, b < 8` => `a = b`)
+theorem cutsat_modeq_8(a, b: Int,
+    ha0: OfNat(0) <= a, ha8: a < OfNat(8),
+    hb0: OfNat(0) <= b, hb8: b < OfNat(8),
+    hm: Int::ModEq(8, a, b)): a = b {
+    by cutsat()
+}
+
+// 7. 64-bit `U64_MOD = 2^64` wraparound via 1-step `SDvdCut` (ZERO splits on 2^64!)
+theorem cutsat_modeq_u64(a, b, c: Int,
+    ha0: OfNat(0) <= a, hb0: OfNat(0) <= b,
+    hab: a + b < OfNat(18446744073709551616),
+    hc0: OfNat(0) <= c, hc: c < OfNat(18446744073709551616),
+    hm: Int::ModEq(18446744073709551616, a + b, c)): a + b = c {
+    by cutsat()
+}
+
+// 8. `Nat` nonnegativity + linear inequality
+theorem cutsat_nat_nonneg(x, y, z: Nat, h: x + y <= z): x <= z {
+    by cutsat()
+}
+
+// 9. `swiss_table`'s `slot_idx_inj` (`8*g1 + l1 = 8*g2 + l2`, `l1, l2 < 8` => `g1 = g2`)
+theorem cutsat_slot_idx_inj_g(g1, l1, g2, l2: Nat,
+    ll1: l1 < 8, ll2: l2 < 8, eq: 8 * g1 + l1 = 8 * g2 + l2): g1 = g2 {
+    by cutsat()
+}
+
+theorem cutsat_slot_idx_inj_l(g1, l1, g2, l2: Nat,
+    ll1: l1 < 8, ll2: l2 < 8, eq: 8 * g1 + l1 = 8 * g2 + l2): l1 = l2 {
+    by cutsat()
+}
+
+// 10. `Nat::div` and `Nat::mod` automatic Euclidean relation (`q * d + r = x`, `r < d`)
+theorem cutsat_nat_mod_bound(x: Nat): x.mod(8) <= 7 {
+    by cutsat()
+}
+
+theorem cutsat_nat_divmod_reconstruct(x: Nat): x.div(8) * 8 + x.mod(8) = x {
+    by cutsat()
+}
+
+theorem cutsat_nat_div_mono(x, y: Nat, h: x + 8 <= y): x.div(8) + 1 <= y.div(8) {
+    by cutsat()
+}
+
+// 11. Pure integer gray-shadow (`PSplitLe`): satisfiable over ℝ (x=0, y=0.3), UNSAT over ℤ!
+theorem cutsat_gray_shadow(x, y: Int,
+    hx0: OfNat(0) <= x, hx1: x <= OfNat(1),
+    hlo: OfNat(2) * x + OfNat(1) <= OfNat(5) * y,
+    hhi: OfNat(5) * y <= OfNat(2) * x + OfNat(2)): False {
+    by cutsat()
+}
+
+// 12. `BitVec` automatic `toNat < 2^w` bound + `Nat::pow(2, 64)` constant folding
+theorem cutsat_u64_lt_pow(x: BitVec(64)): x.toNat() < Nat::pow(2, 64) {
+    by cutsat()
+}
+
+theorem cutsat_bv_toInt_nonneg_eq(x: BitVec(64),
+    h0: OfNat(0) <= x.toInt(),
+    hhi: x.toInt() < OfNat(Nat::pow(2, 64))): x.toInt() = OfNat(x.toNat()) {
+    let hm = BitVec::toInt_modeq(64, x);
+    by cutsat()
+}
+
+// 13. Larger chains exercising the certified native x86-64 fast-path + Stage-0 control
+theorem cutsat_chain12_native(x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11: Int,
+    h0: x0 <= x1, h1: x1 <= x2, h2: x2 <= x3, h3: x3 <= x4,
+    h4: x4 <= x5, h5: x5 <= x6, h6: x6 <= x7, h7: x7 <= x8,
+    h8: x8 <= x9, h9: x9 <= x10, h10: x10 <= x11):
+    x0 <= x11 {
+    by cutsat()
+}
+
+theorem cutsat_nat10_native(n0, n1, n2, n3, n4, n5, n6, n7, n8, n9: Nat,
+    h0: n0 + 1 <= n1, h1: n1 + 1 <= n2, h2: n2 + 1 <= n3, h3: n3 + 1 <= n4,
+    h4: n4 + 1 <= n5, h5: n5 + 1 <= n6, h6: n6 + 1 <= n7, h7: n7 + 1 <= n8,
+    h8: n8 + 1 <= n9):
+    n0 + 9 <= n9 {
+    by cutsat()
+}
+
+theorem cutsat_stage0_control(a, b, c: Int, h1: a <= b, h2: b <= c): a <= c {
+    by cutsat_stage0()
+}
+
+// 14. `BitVec(w)` arithmetic (`u8`, `u32`, `u64`): `+`, `-`, `neg`, `* const`, `ofNat`, `<`, `<=`, `=`, `≠`, `fits`
+theorem cutsat_u64_add_nowrap(a, b: u64, h: a.toNat() + b.toNat() < U64_MOD):
+    (a + b).toNat() = a.toNat() + b.toNat() {
+    by cutsat()
+}
+
+theorem cutsat_u64_add_wrap(a, b: u64, h: U64_MOD <= a.toNat() + b.toNat()):
+    (a + b).toNat() + U64_MOD = a.toNat() + b.toNat() {
+    by cutsat()
+}
+
+theorem cutsat_u64_sub_noborrow(a, b: u64, h: b <= a):
+    (a - b).toNat() + b.toNat() = a.toNat() {
+    by cutsat()
+}
+
+theorem cutsat_u64_sub_borrow(a, b: u64, h: a < b):
+    (a - b).toNat() + b.toNat() = a.toNat() + U64_MOD {
+    by cutsat()
+}
+
+theorem cutsat_u64_add_sub_cancel_wrap(a, b: u64): (a + b) - b = a {
+    by cutsat()
+}
+
+theorem cutsat_u64_sub_add_cancel_wrap(a, b: u64): (a - b) + b = a {
+    by cutsat()
+}
+
+theorem cutsat_u64_succ_ne(a: u64): a + 1 ≠ a {
+    by cutsat()
+}
+
+theorem cutsat_u8_neg_nonzero(a: u8, h: a ≠ 0): a.toNat() + (-a).toNat() = U8_MOD {
+    by cutsat()
+}
+
+theorem cutsat_u64_mul_const(a: u64, h: 3 * a.toNat() < U64_MOD):
+    (BitVec::ofNat(3, n := 64) * a).toNat() = 3 * a.toNat() {
+    by cutsat()
+}
+
+theorem cutsat_u32_mul_const_r(a: u32, h: a.toNat() * 4 < U32_MOD):
+    (a * BitVec::ofNat(4, n := 32)).toNat() = a.toNat() * 4 {
+    by cutsat()
+}
+
+theorem cutsat_u64_ofNat_fits(i: Nat, h: i.fits(64)):
+    BitVec::ofNat(i, n := 64).toNat() = i {
+    by cutsat()
+}
+
+theorem cutsat_u64_ofNat_inj(i, j: Nat, hi: i.fits(64), hj: j.fits(64),
+    eq: BitVec::ofNat(i, n := 64) = BitVec::ofNat(j, n := 64)): i = j {
+    by cutsat()
+}
+
+theorem cutsat_u64_fits_goal(a, b: u64, h: a.toNat() + b.toNat() < 100):
+    (a.toNat() + b.toNat()).fits(64) {
+    by cutsat()
+}
+
+theorem cutsat_u64_order_and_ne(a, b, c: u64, h1: a < b, h2: b <= c): a ≠ c {
+    by cutsat()
+}
+
+theorem cutsat_u64_bool_preds(a, b: u64, h: a.unsigned_lt_bit(b) = True):
+    a.unsigned_le_bit(b) = True {
+    by cutsat()
+}
+
+theorem cutsat_u64_eq_bit_ne(a, b: u64, h: a.eq_bit(b) = False): a ≠ b {
+    by cutsat()
+}
+
+// 15. Real-world `swiss_table.hthr` shift & mask goals!
+theorem cutsat_group_slot_toNat(g, lane: u64, h_g: 8 * g.toNat() + 8 < U64_MOD, h_l: lane.toNat() < 8):
+    ((g << 3) + lane).toNat() = 8 * g.toNat() + lane.toNat() {
+    by cutsat()
+}
+
+theorem cutsat_slot_div8(slot: u64, g, lane: Nat, h_eq: slot.toNat() = 8 * g + lane, h_l: lane < 8):
+    (slot >> 3).toNat() = g {
+    by cutsat()
+}
+
+theorem cutsat_slot_mod8(slot: u64, g, lane: Nat, h_eq: slot.toNat() = 8 * g + lane, h_l: lane < 8):
+    (slot & 7) = BitVec::ofNat(lane) {
+    by cutsat()
+}
+
+theorem cutsat_band_mask_bound(x: u64): (x & 15).toNat() < 16 {
+    by cutsat()
+}
+
+theorem cutsat_bor_bound(a, b: u64): (a | b).toNat() <= a.toNat() + b.toNat() {
+    by cutsat()
+}
+
+theorem cutsat_widen_u8_u64(x: u8): BitVec::widen_8_64(x).toNat() = x.toNat() {
+    by cutsat()
+}
+
+theorem cutsat_truncate_u64_u8(x: u64, h: x.toNat() < 256):
+    x.truncate(8, 56).toNat() = x.toNat() {
+    by cutsat()
+}
+
+theorem cutsat_bv_toInt_auto(x: u64, h0: OfNat(0) <= x.toInt(), hhi: x.toInt() < OfNat(U64_MOD)):
+    x.toInt() = OfNat(x.toNat()) {
+    by cutsat()
+}
+
+theorem cutsat_and_hyp(a, b, c: Nat, h: a <= b ∧ b <= c): a <= c {
+    by cutsat()
+}
+
+// 16. `Nat::sub` (`a - b : Nat`): guarded, underflowing, loop measures, and nested!
+theorem cutsat_nat_sub_cancel(a, b: Nat, h: b <= a): (a - b) + b = a {
+    by cutsat()
+}
+
+theorem cutsat_nat_sub_underflow(a, b: Nat, h: a <= b): a - b = 0 {
+    by cutsat()
+}
+
+theorem cutsat_nat_sub_pos_implies_lt(a, b: Nat, h: 0 < a - b): b < a {
+    by cutsat()
+}
+
+theorem cutsat_nat_sub_zero_implies_le(a, b: Nat, h: a - b = 0): a <= b {
+    by cutsat()
+}
+
+theorem cutsat_nat_sub_loop_measure(n, i: Nat, h: i < n): n - (i + 1) < n - i {
+    by cutsat()
+}
+
+theorem cutsat_nat_sub_nested(a, b, c: Nat, h: b + c <= a): (a - b) - c + b + c = a {
+    by cutsat()
+}
+
+// 17. Pruned `cutsat_cert`: two dependent-`let` `cutsat` calls in one theorem with many unused context hyps
+theorem cutsat_pruned_dependent_lets(
+    a, b, c, d, e, f, g, h_v, i, j, k, l: Nat,
+    u1: a <= b, u2: b <= c, u3: c <= d, u4: d <= e,
+    u5: e <= f, u6: f <= g, u7: g <= h_v, u8: h_v <= i,
+    u9: i <= j, u10: j <= k, u11: k <= l,
+    p1: a + 1 <= c, p2: c + 1 <= e): a + 2 <= e {
+    let mid: a + 1 <= e = by cutsat();
+    let mid2: a + 2 <= e = by cutsat();
+    mid2
+}
+
+// 18. `∥P∥` Squash hypothesis and goal unfolding (zero axioms)
+theorem cutsat_squash_single(a, b, c: Nat, h1: ∥a <= b∥, h2: b < c): a < c {
+    by cutsat()
+}
+
+theorem cutsat_squash_and(a, b, c: Nat, h: ∥a <= b ∧ b < c∥): a < c {
+    by cutsat()
+}
+
+theorem cutsat_squash_eq_ne(a, b, c: Nat, h1: ∥a = b∥, h2: ∥b ≠ c∥, h3: a <= c): a < c {
+    by cutsat()
+}
+
+theorem cutsat_squash_nested_and(a, b, c, d: Nat, h: ∥a <= b ∧ (b <= c ∧ c < d)∥): a < d {
+    by cutsat()
+}
+
+theorem cutsat_squash_goal(a, b: Nat, h: ∥a + 1 <= b∥): ∥a < b∥ {
+    by cutsat()
+}
+
+// 19. Defined predicate and alias unfolding (`SlotFull` / `RingValid` / `let` aliases)
+spec fn DemoSlotFull(b: u8) → Type {
+    b < 0x80
+}
+
+spec fn DemoRingValid(len, cap: Nat) → Type {
+    len <= cap ∧ 0 < cap
+}
+
+fn demo_double(x: Nat) → Nat {
+    x + x
+}
+
+theorem cutsat_unfold_slot_full(b: u8, h: DemoSlotFull(b)): b.toNat() < 128 {
+    by cutsat()
+}
+
+theorem cutsat_unfold_squashed_ring_valid(len, cap: Nat, h: ∥DemoRingValid(len, cap)∥):
+    len < cap + 1 {
+    by cutsat()
+}
+
+theorem cutsat_unfold_let_and_fn_alias(x: Nat, h: x = 5): demo_double(x) = 10 {
+    let y = x + 1;
+    let _: (y = 6) = by cutsat();
+    by cutsat()
+}
+
+// 20. `fits(64)` / `< U64_MOD` (`±2^64` constant boundary)
+theorem cutsat_fits_64_add(a, b: Nat, ha: a.fits(64), hb: b < 10, hsum: a + b < U64_MOD):
+    (a + b).fits(64) {
+    by cutsat()
+}
+
+theorem cutsat_u64_mod_succ(x: u64, h: x.toNat() + 1 < U64_MOD):
+    (x + 1).toNat() = x.toNat() + 1 {
+    by cutsat()
+}
+
+// 21. Refusal controls: satisfiable goals report concrete counterexample models
+// mapped to source variable/atom names, distinguish modular BitVec(w)
+// overflow/wraparound (holds over ℤ, fails in BitVec(w)) from missing bounds
+// (fails in both ℤ and BitVec(w)), and non-arithmetic goals fail fast in 1 RPC.
+// expect-error: cutsat: no arithmetic constraints
+theorem cutsat_refuses_non_arith(A, B: Type, h: A): B {
+    by cutsat()
+}
+
+// expect-error: cutsat: satisfiable (counterexample: x = -1, y = 0)
+theorem cutsat_refuses_sat(x, y: Int, h: x <= y): y <= x {
+    by cutsat()
+}
+
+// expect-error: cutsat: satisfiable (counterexample: a = 0, b = 0)
+theorem cutsat_refuses_nat_strict(a, b: Nat, h: a <= b): a < b {
+    by cutsat()
+}
+
+// expect-error: cutsat: satisfiable — goal holds over integers (ℤ) but fails in BitVec(64) due to modular overflow/wraparound
+// expect-error: a = 18446744073709551615, b = 1, a + b = 0
+theorem cutsat_refuses_u64_add_no_guard(a, b: u64): (a + b).toNat() = a.toNat() + b.toNat() {
+    by cutsat()
+}
+
+// expect-error: cutsat: satisfiable — goal holds over integers (ℤ) but fails in BitVec(64) due to modular overflow/wraparound
+// expect-error: x = 18446744073709551615, x + 1 = 0
+theorem cutsat_refuses_u64_inc_overflow(x: u64): x.toNat() < (x + 1).toNat() {
+    by cutsat()
+}
+
+// expect-error: cutsat: satisfiable — goal holds over integers (ℤ) but fails in BitVec(64) due to modular overflow/wraparound
+// expect-error: a - b = 18446744073709551615
+theorem cutsat_refuses_u64_sub_underflow(a, b: u64): (a - b).toNat() <= a.toNat() {
+    by cutsat()
+}
+
+// expect-error: cutsat: satisfiable — fails in both integers (ℤ) and BitVec(64), likely missing bound
+// expect-error: counterexample: a = 6, b = 0, a + b = 6
+theorem cutsat_refuses_u64_add_missing_bound(a, b: u64, h: (a + b).toNat() <= 10): a.toNat() <= 5 {
+    by cutsat()
+}
+
+// expect-error: cutsat: satisfiable (counterexample: b = 1, a = 0, a - b = 0)
+theorem cutsat_refuses_nat_sub_unguarded(a, b: Nat): (a - b) + b = a {
+    by cutsat()
+}
+
+// ---------------------------------------------------------------------------
+// 22. Stage 1: First-class divisibility (`Nat::Divides`, `Int::Divides`, `Nat::ModEq`, `Int::ModEq`)
+
+theorem cutsat_nat_divides_add(a, b: Nat, ha: Nat::Divides(6, a), hb: Nat::Divides(6, b)):
+    Nat::Divides(6, a + b) {
+    by cutsat()
+}
+
+theorem cutsat_nat_divides_huge_modulus(a, b: Nat,
+    ha: Nat::Divides(1000000007, a), hb: Nat::Divides(1000000007, b)):
+    Nat::Divides(1000000007, a + b) {
+    by cutsat()
+}
+
+theorem cutsat_nat_odd_plus_odd(n, m: Nat, hn: ¬Nat::Divides(2, n), hm: ¬Nat::Divides(2, m)):
+    Nat::Divides(2, n + m) {
+    by cutsat()
+}
+
+theorem cutsat_nat_divides_contradiction(x, y: Nat, h1: Nat::Divides(2, x), h2: x = 2 * y + 1):
+    False {
+    by cutsat()
+}
+
+theorem cutsat_nat_modeq_trans(a, b, c: Nat, h1: Nat::ModEq(5, a, b), h2: Nat::ModEq(5, b, c)):
+    Nat::ModEq(5, a, c) {
+    by cutsat()
+}
+
+theorem cutsat_int_divides_sub(x, y: Int, hx: Int::Divides(OfNat(7), x), hy: Int::Divides(OfNat(7), y)):
+    Int::Divides(OfNat(7), x - y) {
+    by cutsat()
+}
+
+theorem cutsat_int_odd_plus_odd(x, y: Int, hx: ¬Int::Divides(OfNat(2), x), hy: ¬Int::Divides(OfNat(2), y)):
+    Int::Divides(OfNat(2), x + y) {
+    by cutsat()
+}
+
+theorem cutsat_int_modeq_goal(x, y: Int, h1: Int::ModEq(12, x, y)):
+    Int::ModEq(4, x, y) {
+    by cutsat()
+}
+
+// expect-error: cutsat: satisfiable
+theorem cutsat_refuses_nat_divides_false(x: Nat, h: Nat::Divides(2, x)):
+    Nat::Divides(4, x) {
+    by cutsat()
+}
+
+// ---------------------------------------------------------------------------
+// 23. Stage 1: `Nat`/`Int` `max` / `min` and `Int::div` / `Int::mod`
+
+theorem cutsat_nat_max_le_bare(a, b, c: Nat, h1: a <= c, h2: b <= c): a.max(b) <= c {
+    by cutsat()
+}
+
+theorem cutsat_nat_le_min_bare(a, b, c: Nat, h1: c <= a, h2: c <= b): c <= a.min(b) {
+    by cutsat()
+}
+
+theorem cutsat_nat_min_add_max(a, b: Nat): a.min(b) + a.max(b) = a + b {
+    by cutsat()
+}
+
+theorem cutsat_int_max_ge(a, b: Int): a + OfNat(0) <= a.max(b) {
+    by cutsat()
+}
+
+theorem cutsat_int_min_add_max(a, b: Int): a.min(b) + a.max(b) = a + b {
+    by cutsat()
+}
+
+theorem cutsat_int_div_mod_identity(x: Int): x.div(OfNat(4)) * OfNat(4) + x.mod(OfNat(4)) = x {
+    by cutsat()
+}
+
+theorem cutsat_int_mod_bounds(x: Int): OfNat(0) <= x.mod(OfNat(5)) ∧ x.mod(OfNat(5)) < OfNat(5) {
+    by cutsat()
+}
+
+// expect-error: cutsat: satisfiable
+theorem cutsat_refuses_nat_max_le_left(a, b: Nat): a.max(b) <= a {
+    by cutsat()
+}
+
+// ---------------------------------------------------------------------------
+// 24. Stage 1: `Bool` guards, logical connectives (`∧`, `∨`, `→`), and `match` on `Bool`
+
+fn demo_in_window(x, lo, hi: u64) → Bool {
+    lo.unsigned_le_bit(x) && x.unsigned_lt_bit(hi)
+}
+
+theorem cutsat_bool_is_true_and_hyp(a, b, c: Nat, h: (a.leb(b) && b.leb(c)).IsTrue()):
+    a.leb(c).IsTrue() {
+    by cutsat()
+}
+
+theorem cutsat_bool_is_true_and_goal(a, b, c: Nat, h1: a < b, h2: b < c):
+    (a.leb(c) && !(c.leb(a))).IsTrue() {
+    by cutsat()
+}
+
+theorem cutsat_bool_not_is_true_and_hyp(a, b, c: Nat, h1: a <= b, h2: ¬(a.leb(b) && b.leb(c)).IsTrue()):
+    c < b {
+    by cutsat()
+}
+
+theorem cutsat_bool_or_eq_true_hyp(a, b, c: Nat, h1: (a.leb(b) || b.leb(c)) = True, h2: b < a):
+    b <= c {
+    by cutsat()
+}
+
+theorem cutsat_nat_same_and_int_leb(a, b: Nat, x, y: Int, h1: a.same(b) = True, h2: x.leb(y) = False):
+    a = b ∧ y < x {
+    by cutsat()
+}
+
+theorem cutsat_user_bool_guard_unfold(x, lo, hi: u64, h: demo_in_window(x, lo, hi) = True):
+    lo.toNat() < hi.toNat() {
+    by cutsat()
+}
+
+theorem cutsat_or_hyp_and_goal(x: Int, h: (x < OfNat(0)) ∨ (OfNat(10) < x)):
+    (x <= NegSucc(0)) ∨ (OfNat(11) <= x) {
+    by cutsat()
+}
+
+theorem cutsat_pi_goal_and_conj(x, y: Nat): (x < y) → (x + 1 <= y ∧ y ≠ 0) {
+    by cutsat()
+}
+
+// ---------------------------------------------------------------------------
+// 25. Stage 1: Deep user word-definition unfolding (`bv_decimal_line.hthr` suite)
+
+fn dec_double(x: BitVec(64)) → BitVec(64) { x.add(x) }
+fn dec_times256(x: BitVec(64)) → BitVec(64) {
+    dec_double(dec_double(dec_double(dec_double(dec_double(dec_double(dec_double(dec_double(x))))))))
+}
+fn dec_raise(n: BitVec(64)) → BitVec(64) {
+    dec_times256(dec_times256(dec_times256(dec_times256(dec_times256(n)))))
+}
+fn dec_line_state_start(n: Nat) → BitVec(64) {
+    dec_raise(bitvec_nat::word_of_nat(64, n)).add(BitVec::ofNat(43758137392))
+}
+fn dec_place(state, threshold, weight: BitVec(64)) → BitVec(64) {
+    match state.unsigned_lt_bit(threshold) {
+        True => state,
+        False => state.sub(threshold).add(weight),
+    }
+}
+
+theorem cutsat_dec_times256_value(y: BitVec(64), v: Nat, value: y.toNat() = v * 1, bound: v * 256 < 1152921504606846976):
+    dec_times256(y).toNat() = v * 256 {
+    by cutsat()
+}
+
+theorem cutsat_dec_raise_value(n: Nat, small: n < 16384):
+    dec_raise(bitvec_nat::word_of_nat(64, n)).toNat() = n * 1099511627776 {
+    by cutsat()
+}
+
+theorem cutsat_dec_line_state_start_value(n: Nat, small: n < 10000):
+    dec_line_state_start(n).toNat() = 1099511627776 * n + 43758137392 {
+    by cutsat()
+}
+
+theorem cutsat_dec_place_branch_split(s, big, weight: BitVec(64),
+    hs: s.toNat() < 1000, hbig: big.toNat() <= 1000, hw: weight.toNat() < 1000):
+    (match s.unsigned_lt_bit(big) { True => s, False => s.sub(big).add(weight) }).toNat() < 2000 {
+    by cutsat()
+}

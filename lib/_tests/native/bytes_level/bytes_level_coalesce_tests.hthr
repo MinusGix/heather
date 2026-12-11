@@ -100,3 +100,20 @@ theorem direct_runs(): agrees(Program([count_loop(False)]), 0, [2, 9]) = True { 
 
 // The copy into the next id costs nothing: the sum is written in place.
 theorem counted_in_place(): code_len(count_loop(True)) = code_len(count_loop(False)) { refl }
+
+// ---------------------------------------------------------------------------
+// Comparing against a 64-bit constant outside signed imm32 (`1 << 63`, as in
+// `cs_abs` and `cc_register_sig`): the constant stays in a register while the
+// comparison itself still folds into `cmp; jae`, keeping the routine on the
+// folding rung instead of falling back to `setcc`.
+
+fn sign_bit_branch() → Routine {
+    one_word(
+        Seq(Leaf([Compute(Const(64, 1, 9223372036854775808)), Compute(UnsignedLessThan(64, 2, 0, 1))]),
+            Branch(2, Leaf([Compute(Move(64, 3, 0))]), Leaf([Compute(Const(64, 4, 0)), Compute(Sub(64, 3, 4, 0))]))),
+        3)
+}
+
+theorem sign_bit_folds(): folds(Program([sign_bit_branch()])) = Some(2) { refl }
+theorem sign_bit_pos(): agrees(Program([sign_bit_branch()]), 0, [5]) = True { refl }
+theorem sign_bit_neg(): agrees(Program([sign_bit_branch()]), 0, [9223372036854775809]) = True { refl }

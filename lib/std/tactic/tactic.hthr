@@ -562,15 +562,6 @@ inductive Req {
     // asks so that a value bound once is read once. Refused for a term that
     // is no λ applied.
     Redex(h: Handle),
-    // A proof of `goal` by the host's blackboard core
-    // (docs/tactics/blackboard-solvers-design.md §6): congruence closure over
-    // the goal's locals and `facts` with the constructors' laws (injectivity,
-    // disjointness, disequalities), definitional steps, the goal's stuck
-    // `match` scrutinees rewritten by their classes or split, and the lemmas
-    // among `facts` (each a `∀` ending in an equation) instantiated, their
-    // premises proved by refutation or `omega`. Every step is an `Expr` the
-    // host checks. Refused with the last route's reason.
-    Congruence(goal: Handle, facts: List<Expr>),
     // The goal, its locals' types and `roots` read as one hash-consed DAG
     // (`SnapInfo`): every node at most `depth` layers below a root is read,
     // at most `budget` of them, and the rest are `SCut`. One request for
@@ -582,6 +573,29 @@ inductive Req {
     // locals, as `Arith` hands them to `omega`. Refused with `bv_omega`'s
     // own message.
     BvArith(goal: Handle, facts: List<Expr>),
+    // Run the certified native x86-64 CutSat solver (`lib/native/solver/cutsat_native.hthr`,
+    // linked via `heather-linked::cutsat`) on a flat serialized problem buffer.
+    // Returns `CSUnsat(leaf_kind, leaf_a, leaf_b, steps)` or `CSFallback`; the
+    // caller independently verifies every step in the kernel via `cutsat_cert`.
+    CutSatSolve(n_vars: Nat, words: List<Nat>),
+    // Run the certified native x86-64 proof-producing Congruence Closure solver
+    // (`lib/native/solver/cc_native.hthr`, linked via `heather-linked::cc`) on a
+    // flat serialized DAG + equations + disequations buffer.
+    CCSolve(words: List<Nat>),
+}
+
+// What the native CutSat solver found (`CutSatSolve`).
+inductive CutSatVerdict {
+    CSUnsat(leaf_kind: Nat, leaf_a: Nat, leaf_b: Nat, steps: List<Nat>),
+    CSFallback,
+}
+
+// What the native Congruence Closure solver found (`CCSolve`).
+inductive CCVerdict {
+    CCProved(edges: List<Nat>),
+    CCConflict(kind: Nat, a: Nat, b: Nat, edges: List<Nat>),
+    CCSat(reps: List<Nat>),
+    CCFallback,
 }
 
 // What the solver found (`Sat`).
@@ -643,9 +657,10 @@ fn Resp(r: Req) → Type {
         ParamNames(_) => Checked<List<String>>,
         ReturnTuple(_) => Checked<List<TupleComponent>>,
         Redex(_) => Checked<RedexInfo>,
-        Congruence(_, _) => Checked<Handle>,
         Snapshot(_, _, _) => Checked<SnapInfo>,
         BvArith(_, _) => Checked<Handle>,
+        CutSatSolve(_, _) => Checked<CutSatVerdict>,
+        CCSolve(_) => Checked<CCVerdict>,
     }
 }
 
@@ -685,13 +700,14 @@ fn arith_at(goal: Handle, facts: List<Expr>) → Tac<Checked<Handle>> { ask(Arit
 fn bv_arith_at(goal: Handle, facts: List<Expr>) → Tac<Checked<Handle>> { ask(BvArith(goal, facts)) }
 // A proof of the equation `goal` by `ring` (`RingEq`), combining `facts`.
 fn ring_at(goal: Handle, facts: List<Expr>) → Tac<Checked<Handle>> { ask(RingEq(goal, facts)) }
-// A proof of `goal` by the host's blackboard core (`Congruence`), with
-// `facts` (hypotheses and lemmas) beside the goal's locals.
-fn congruence_at(goal: Handle, facts: List<Expr>) → Tac<Checked<Handle>> { ask(Congruence(goal, facts)) }
 // The goal, its locals and `roots` as one DAG (`Snapshot`).
 fn snapshot(roots: List<Handle>, depth: Nat, budget: Nat) → Tac<Checked<SnapInfo>> { ask(Snapshot(roots, depth, budget)) }
 // The goal and its locals as one DAG, at a default budget.
 fn goal_snapshot() → Tac<Checked<SnapInfo>> { ask(Snapshot([], 64, 4096)) }
+// Run the Heather-compiled native x86-64 CutSat solver on a serialized flat buffer.
+fn cutsat_solve_native(n_vars: Nat, words: List<Nat>) → Tac<Checked<CutSatVerdict>> { ask(CutSatSolve(n_vars, words)) }
+// Run the Heather-compiled native x86-64 Congruence Closure solver on a serialized flat buffer.
+fn cc_solve_native(words: List<Nat>) → Tac<Checked<CCVerdict>> { ask(CCSolve(words)) }
 
 fn fail<A>(msg: String, notes: List<Note>) → Tac<A> {
     Ask(Fail(msg, notes), λ never => match never {})
@@ -819,6 +835,8 @@ inductive Answer {
     AReturnTuple(c: Checked<List<TupleComponent>>),
     ARedex(c: Checked<RedexInfo>),
     ASnapshot(c: Checked<SnapInfo>),
+    ACutSat(c: Checked<CutSatVerdict>),
+    ACC(c: Checked<CCVerdict>),
 }
 
 inductive Fit<R> { Mismatch, Fits(a: R) }
@@ -872,9 +890,10 @@ fn fit(r: Req, a: Answer) → Fit<Resp(r)> {
         ParamNames(_) => match a { AParamNames(c) => Fits(c), _ => Mismatch },
         ReturnTuple(_) => match a { AReturnTuple(c) => Fits(c), _ => Mismatch },
         Redex(_) => match a { ARedex(c) => Fits(c), _ => Mismatch },
-        Congruence(_, _) => match a { AHandle(c) => Fits(c), _ => Mismatch },
         Snapshot(_, _, _) => match a { ASnapshot(c) => Fits(c), _ => Mismatch },
         BvArith(_, _) => match a { AHandle(c) => Fits(c), _ => Mismatch },
+        CutSatSolve(_, _) => match a { ACutSat(c) => Fits(c), _ => Mismatch },
+        CCSolve(_) => match a { ACC(c) => Fits(c), _ => Mismatch },
     }
 }
 
@@ -1263,7 +1282,7 @@ fn split_all(leaf: Tac<Expr>) → Tac<Expr> {
 // 32: `Spell`. 33: `Abstract`. 34: `Revert`. 35: `Simp`. 36: `SimpCheck`.
 // 37: `Numeral`. 38: `Sat`. 39: `Branches`. 40: `Closed`. 41: `Arith`.
 // 42: `Modes`. 43: `ReturnView`. 44: `RingEq`. 45: `ParamNames`.
-// 46: `ReturnTuple`. 47: `Redex`. 48: `Congruence`. 49: `Snapshot`.
+// 46: `ReturnTuple`. 47: `Redex`. 48: (retired). 49: `Snapshot`.
 fn host_tag(t: Tac<Expr>) → Nat {
     match t {
         Pure(_) => 0,
@@ -1315,9 +1334,10 @@ fn host_tag(t: Tac<Expr>) → Nat {
             ParamNames(_) => 45,
             ReturnTuple(_) => 46,
             Redex(_) => 47,
-            Congruence(_, _) => 48,
             Snapshot(_, _, _) => 49,
             BvArith(_, _) => 50,
+            CutSatSolve(_, _) => 51,
+            CCSolve(_) => 52,
         },
     }
 }
@@ -1383,7 +1403,6 @@ fn host_handle(t: Tac<Expr>) → Nat {
             Synth(goal) => goal.id,
             Arith(goal, _) => goal.id,
             RingEq(goal, _) => goal.id,
-            Congruence(goal, _) => goal.id,
             BvArith(goal, _) => goal.id,
             Spine(h) => h.id,
             Absurd(_, goal) => goal.id,
@@ -1416,7 +1435,7 @@ fn host_split_id(t: Tac<Expr>) → Nat {
 // `Close`'s proofs, `Simp`'s laws, and `Arith`'s and `RingEq`'s facts, read
 // one at a time.
 fn host_proofs(t: Tac<Expr>) → List<Expr> {
-    match t { Pure(_) => [], Ask(r, _) => match r { Close(_, proofs) => proofs, Simp(laws, _) => laws, SimpCheck(laws) => laws, Arith(_, facts) => facts, RingEq(_, facts) => facts, Congruence(_, facts) => facts, BvArith(_, facts) => facts, _ => [] } }
+    match t { Pure(_) => [], Ask(r, _) => match r { Close(_, proofs) => proofs, Simp(laws, _) => laws, SimpCheck(laws) => laws, Arith(_, facts) => facts, RingEq(_, facts) => facts, BvArith(_, facts) => facts, _ => [] } }
 }
 
 fn exprs_len(es: List<Expr>) → Nat { match es { Nil => 0, Cons(_, rest) => exprs_len(rest) + 1 } }
@@ -1997,6 +2016,81 @@ fn host_snap_local(a: Answer, ref: Nat, name: String, ty, node: Nat) → Answer 
 }
 
 fn host_no_snap(why: String) → Answer { ASnapshot(Refused(why)) }
+
+// `CutSatSolve`'s inputs, walked in O(N) via `host_nat_list_*`, and its
+// answer built back to front so each step word is a `Cons`.
+fn host_cutsat_nvars(t: Tac<Expr>) → Nat {
+    match t { Pure(_) => 0, Ask(r, _) => match r { CutSatSolve(n, _) => n, _ => 0 } }
+}
+
+fn host_cutsat_words(t: Tac<Expr>) → List<Nat> {
+    match t { Pure(_) => [], Ask(r, _) => match r { CutSatSolve(_, ws) => ws, _ => [] } }
+}
+
+fn host_nat_list_nil(ws: List<Nat>) → Nat {
+    match ws { Nil => 1, Cons(_, _) => 0 }
+}
+
+fn host_nat_list_head(ws: List<Nat>) → Nat {
+    match ws { Nil => 0, Cons(w, _) => w }
+}
+
+fn host_nat_list_tail(ws: List<Nat>) → List<Nat> {
+    match ws { Nil => [], Cons(_, rest) => rest }
+}
+
+fn host_cutsat_fallback() → Answer { ACutSat(Accepted(CSFallback)) }
+
+fn host_cutsat_unsat(leaf_kind, leaf_a, leaf_b: Nat) → Answer {
+    ACutSat(Accepted(CSUnsat(leaf_kind, leaf_a, leaf_b, [])))
+}
+
+fn host_cutsat_step_cons(a: Answer, w: Nat) → Answer {
+    match a {
+        ACutSat(c) => match c {
+            Accepted(v) => match v {
+                CSUnsat(lk, la, lb, ws) => ACutSat(Accepted(CSUnsat(lk, la, lb, Cons(w, ws)))),
+                CSFallback => a,
+            },
+            Refused(_) => a,
+        },
+        _ => a,
+    }
+}
+
+fn host_cutsat_refused(why: String) → Answer { ACutSat(Refused(why)) }
+
+// `CCSolve`'s input buffer and answer constructors.
+fn host_cc_words(t: Tac<Expr>) → List<Nat> {
+    match t { Pure(_) => [], Ask(r, _) => match r { CCSolve(ws) => ws, _ => [] } }
+}
+
+fn host_cc_proved() → Answer { ACC(Accepted(CCProved([]))) }
+
+fn host_cc_conflict(kind, a, b: Nat) → Answer {
+    ACC(Accepted(CCConflict(kind, a, b, [])))
+}
+
+fn host_cc_sat() → Answer { ACC(Accepted(CCSat([]))) }
+
+fn host_cc_fallback() → Answer { ACC(Accepted(CCFallback)) }
+
+fn host_cc_word_cons(a: Answer, w: Nat) → Answer {
+    match a {
+        ACC(c) => match c {
+            Accepted(v) => match v {
+                CCProved(ws) => ACC(Accepted(CCProved(Cons(w, ws)))),
+                CCConflict(k, ca, cb, ws) => ACC(Accepted(CCConflict(k, ca, cb, Cons(w, ws)))),
+                CCSat(ws) => ACC(Accepted(CCSat(Cons(w, ws)))),
+                CCFallback => a,
+            },
+            Refused(_) => a,
+        },
+        _ => a,
+    }
+}
+
+fn host_cc_refused(why: String) → Answer { ACC(Refused(why)) }
 
 fn host_unit() → Answer { AUnit }
 

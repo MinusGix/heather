@@ -12,3 +12,5 @@
 # wrappers to their generator. A symbol is one row's, here or in EXPORTS.tsv.
 lib/_tests/lang/ownership/owned_union_find_tests.hthr	uf_find
 lib/_tests/lang/ownership/owned_union_find_tests.hthr	uf_union
+lib/native/solver/cc_native.hthr	cc_solve
+lib/native/solver/cutsat_native.hthr	cutsat_solve

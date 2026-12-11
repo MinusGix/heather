@@ -988,6 +988,7 @@ impl<'a> Lift<'a> {
             kind: DeclKind::Fn,
             is_meta: false,
             is_evidence: false,
+            is_csimp: false,
             is_interface: false, is_spec: false, partial: None,
             value: false,
             elaborates: None,
@@ -1246,6 +1247,7 @@ impl Lift<'_> {
             is_interface: false, is_spec: false, partial: None,
             unfolding: Vec::new(),
             is_evidence: false,
+            is_csimp: false,
             value: false,
             elaborates: None,
             name: run.clone(),
@@ -1519,6 +1521,7 @@ impl Lift<'_> {
             partial: None,
             unfolding: Vec::new(),
             is_evidence: false,
+            is_csimp: false,
             value: false,
             elaborates: None,
             name: step.clone(),
@@ -1722,6 +1725,7 @@ impl Lift<'_> {
             partial: None,
             unfolding: Vec::new(),
             is_evidence: false,
+            is_csimp: false,
             value: false,
             elaborates: None,
             name: name.to_string(),
@@ -2158,6 +2162,7 @@ impl Lift<'_> {
             partial: None,
             unfolding: Vec::new(),
             is_evidence: false,
+            is_csimp: false,
             value: false,
             elaborates: None,
             name: run.clone(),
@@ -2248,6 +2253,7 @@ impl Lift<'_> {
                     partial: None,
                     unfolding: Vec::new(),
                     is_evidence: false,
+            is_csimp: false,
                     value: false,
                     elaborates: None,
                     name: name.clone(),
@@ -2292,6 +2298,7 @@ impl Lift<'_> {
                     partial: None,
                     unfolding: Vec::new(),
                     is_evidence: false,
+            is_csimp: false,
                     value: false,
                     elaborates: None,
                     name: name.clone(),
@@ -2654,6 +2661,19 @@ impl Lift<'_> {
         }
         let exits = has_leaf(&body.result, &[heather_syntax::NEXT, heather_syntax::BRK]);
         let typed = self.typed(scope);
+        // A discarded counter (`for _ in 0..n`): give the lifted counter a
+        // fresh name, because `_` is a hole in expressions and cannot be
+        // referenced in `i < hi`, `hi - i`, `i + 1`, or as a state field.
+        let counter = if x.name == "_" {
+            let mut k = self.next_if + 1;
+            while typed.iter().any(|b| b.name == format!("__for_i{k}")) {
+                k += 1;
+            }
+            self.next_if = k;
+            format!("__for_i{k}")
+        } else {
+            x.name.clone()
+        };
         let ty_of = |n: &str| typed.iter().rev().find(|b| b.name == n);
         let mut state_tys = Vec::new();
         for v in &vars {
@@ -2676,6 +2696,7 @@ impl Lift<'_> {
         for (i, b) in typed.iter().enumerate() {
             if typed[i + 1..].iter().any(|c| c.name == b.name)
                 || b.name == x.name
+                || b.name == counter
                 || vars.contains(&b.name.as_str())
                 || b.name.starts_with('#')
                 || !(measure::mentions_context(&whole, &b.name)
@@ -2714,10 +2735,10 @@ impl Lift<'_> {
             && self.solver_params().is_empty()
         {
             let mut names: Vec<String> = words.iter().map(|&k| vars[k].to_string()).collect();
-            names.push(x.name.clone());
+            names.push(counter.clone());
             let mut tys: Vec<Ty> = words.iter().map(|&k| state_tys[k].clone()).collect();
             tys.push(word.clone());
-            let i = var(&x.name, span);
+            let i = var(&counter, span);
             let test = op("<", vec![i.clone(), hi.clone()], span);
             let bit = call(
                 Expr { kind: ExprKind::TyApp { head: Box::new(var("decide_bit", span)), args: vec![Ty { kind: TyKind::OfExpr(Box::new(test)), span }] }, span },
@@ -2726,17 +2747,17 @@ impl Lift<'_> {
             );
             let end = body.result.span;
             let mut next: Vec<Expr> = words.iter().map(|&k| var(vars[k], end)).collect();
-            next.push(op("+", vec![var(&x.name, end), num(1, end)], end));
+            next.push(op("+", vec![var(&counter, end), num(1, end)], end));
             let mut init: Vec<Expr> = words.iter().map(|&k| var(vars[k], span)).collect();
             init.push(lo.clone());
             let gap = op("-", vec![hi.clone(), i.clone()], span);
             let counted = Expr { kind: ExprKind::Dot { recv: Box::new(gap.clone()), name: "toNat".into(), tyargs: vec![], args: Some(vec![]), named: vec![] }, span };
             if let Some(r) = span_receiver {
-                let body = self.nested(body, scope, &[(x.name.clone(), word.clone())])?;
+                let body = self.nested(body, scope, &[(counter.clone(), word.clone())])?;
                 return self.lift_steps_over(span, &body, &captures, &names, &tys, &bit, next, init, &counted, &gap, Some((r.name.clone(), r.ty.clone())));
             }
             // A loop inside is written first, as for the span's loop above.
-            let body = self.nested(body, scope, &[(x.name.clone(), word.clone())])?;
+            let body = self.nested(body, scope, &[(counter.clone(), word.clone())])?;
             let lowered = self.lift_steps(span, &body, &captures, &names, &tys, &bit, next, init, &counted, &gap)?;
             // The state's fields are read back by name; with no local but
             // the count, nothing reads it.
@@ -2766,7 +2787,7 @@ impl Lift<'_> {
             self.push_state(&state, &vars, &state_tys, span);
             self.designations.push((state_designed, state.clone()));
         }
-        let i = var(&x.name, span);
+        let i = var(&counter, span);
         let mut params: Vec<Param> = self.solver_params();
         let mut again = body.clone();
         let end = again.result.span;
@@ -2782,7 +2803,7 @@ impl Lift<'_> {
                 if let Some((o, t)) = &other {
                     params.push(param(o, t.clone(), span));
                 }
-                params.push(param(&x.name, word.clone(), span));
+                params.push(param(&counter, word.clone(), span));
                 // `x.f#run(c̄, o, i + 1)`, as a `mut self` method's own call
                 // that ends its body (§19.3).
                 let method = run.rsplit("::").next().unwrap_or(&run).to_string();
@@ -2818,7 +2839,7 @@ impl Lift<'_> {
             None => {
                 params.extend(captures.iter().map(|(n, t)| param(n, t.clone(), span)));
                 params.extend(vars.iter().zip(&state_tys).map(|(v, t)| param(v, t.clone(), span)));
-                params.push(param(&x.name, word.clone(), span));
+                params.push(param(&counter, word.clone(), span));
                 let state_of = |at: Span| {
                     let args: Vec<Expr> = vars.iter().map(|v| var(v, at)).collect();
                     if single { args.into_iter().next().expect("one local") } else { call(var(&state, at), args, at) }
@@ -2916,6 +2937,7 @@ impl Lift<'_> {
             partial: None,
             unfolding: Vec::new(),
             is_evidence: false,
+            is_csimp: false,
             value: false,
             elaborates: None,
             name: run.clone(),
@@ -3254,6 +3276,7 @@ pub(crate) fn lower(decl: &Decl, tys: &dyn BinderTys, ranges: Ranges, free: bool
         kind: DeclKind::Theorem,
         is_meta: false,
         is_evidence: false,
+            is_csimp: false,
         is_interface: false, is_spec: false, partial: None,
         value: false,
         elaborates: None,

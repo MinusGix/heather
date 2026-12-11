@@ -1,0 +1,699 @@
+// End-to-end zero-axiom test suite for `by hgrind()` (HGrind Phase 2):
+// certified native x86-64 proof-producing Congruence Closure (`cc_solve.s`)
+// coupled with certified native x86-64 CutSat (`cutsat_solve.s`) over one
+// shared `goal_snapshot()` DAG.
+
+import logic;
+import bool;
+import nat;
+import int;
+import bitvec;
+import bitvec_nat;
+import option;
+import pair;
+import list;
+import solver_laws;
+import hgrind;
+
+// ---------------------------------------------------------------------------
+// 1. Pure EUF: transitivity, symmetry, higher-order & curried congruence
+
+theorem hg_trans_chain(a, b, c, d: Nat, h1: a = b, h2: c = b, h3: c = d): a = d {
+    by hgrind()
+}
+
+theorem hg_higher_order_cong(f, g: Nat → Nat, a, b: Nat, hf: f = g, ha: a = b): f(a) = g(b) {
+    by hgrind()
+}
+
+theorem hg_curried_multi_arg(
+    f, g: Nat → Nat → Nat,
+    a, b, c, d, x: Nat,
+    hf: f = g,
+    h1: a = x,
+    h2: x = c,
+    h3: b = d
+): f(a, b) = g(c, d) {
+    by hgrind()
+}
+
+theorem hg_nested_cong(f: Nat → Nat, a, b: Nat, h: a = b): f(f(f(a))) = f(f(f(b))) {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 2. Constructor injectivity, disjointness, and polymorphic/field congruence
+
+theorem hg_pair_inj_cong(f: Nat → Nat, a, b, c, d: Nat, h: Pair(a, b) = Pair(c, d)): f(b) = f(d) {
+    by hgrind()
+}
+
+theorem hg_some_inj(a, b: Nat, h: Some(a) = Some(b)): a = b {
+    by hgrind()
+}
+
+theorem hg_some_cong(a, b: Nat, h: a = b): Some(a) = Some(b) {
+    by hgrind()
+}
+
+theorem hg_pair_cong(a, b, c, d: Nat, h1: a = c, h2: b = d): Pair(a, b) = Pair(c, d) {
+    by hgrind()
+}
+
+theorem hg_ctor_disjoint_false(x: Nat, y: Option<Nat>, h1: y = None, h2: y = Some(x)): False {
+    by hgrind()
+}
+
+theorem hg_ctor_disjoint_not(x: Nat): ¬(None<Nat> = Some(x)) {
+    by hgrind()
+}
+
+theorem hg_neq_clash_not(f: Nat → Nat, a, b, c, d: Nat, h1: a = b, h2: ¬(f(a) = f(b))): c = d {
+    by hgrind()
+}
+
+theorem hg_neq_clash_arrow(f: Nat → Nat, a, b: Nat, h1: a = b, h2: f(a) = f(b) → False): False {
+    by hgrind()
+}
+
+theorem hg_field_cong(p, q: Pair<Nat, Nat>, h: p = q): p.fst = q.fst {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 3. Congruence modulo Squash `∥P∥`
+
+theorem hg_squash_nondep(P: Type, f: Nat → ∥P∥ → Nat, a, b: Nat, h: a = b, q1, q2: ∥P∥):
+    f(a, q1) = f(b, q2) {
+    by hgrind()
+}
+
+theorem hg_squash_dep(
+    f: (n: Nat) → ∥n < 10∥ → Nat,
+    a, b: Nat,
+    h: a = b,
+    q1: ∥a < 10∥,
+    q2: ∥b < 10∥
+): f(a, q1) = f(b, q2) {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 4. Pure LIA + divisibility via native CutSat
+
+theorem hg_lia_parity(x, y: Int, h: 2 * x = 2 * y + 1): False {
+    by hgrind()
+}
+
+theorem hg_lia_nat_le(a, b, c: Nat, h1: a <= b, h2: b + 1 <= c): a + 1 <= c {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 5. Combined CC → CutSat (EUF proves equality, CutSat closes arithmetic)
+
+theorem hg_cc_to_cutsat_int(
+    f: Int → Int,
+    a, b, x, y, z: Int,
+    h1: a = b,
+    h2: f(a) = x,
+    h3: f(b) = y,
+    h4: y + 1 <= z
+): x + 1 <= z {
+    by hgrind()
+}
+
+theorem hg_cc_to_cutsat_nat(
+    f: Nat → Nat,
+    a, b, x, y, z: Nat,
+    h1: a = b,
+    h2: f(a) = x,
+    h3: f(b) = y,
+    h4: y < z
+): x < z {
+    by hgrind()
+}
+
+theorem hg_ctor_inj_to_cutsat(a, b, x, y, z: Int, h1: Pair(a, x) = Pair(b, y), h2: y < z): x < z {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 6. Combined CutSat → CC (CutSat proves equality, CC closes congruence)
+
+theorem hg_cutsat_to_cc_antisym_int(f: Int → Int, x, y: Int, h1: x <= y, h2: y <= x): f(x) = f(y) {
+    by hgrind()
+}
+
+theorem hg_cutsat_to_cc_antisym_nat(f: Nat → Nat, x, y: Nat, h1: x <= y, h2: y <= x): f(x) = f(y) {
+    by hgrind()
+}
+
+theorem hg_cutsat_to_ho_cc(
+    f, g: Int → Int,
+    a, b: Int,
+    hf: f = g,
+    h1: a + 1 <= b,
+    h2: b <= a + 1
+): f(a + 1) = g(b) {
+    by hgrind()
+}
+
+theorem hg_cutsat_gcd_to_cc(f: Int → Int, x, y: Int, h: 2 * x = 2 * y): f(x) = f(y) {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 7. Multi-round Nelson–Oppen ping-pong (CutSat → CC → CutSat)
+
+theorem hg_ping_pong_int(
+    f: Int → Int,
+    x, y, a, b, z: Int,
+    h1: x <= y,
+    h2: y <= x,
+    h3: f(x) = a,
+    h4: f(y) = b,
+    h5: b + 1 <= z
+): a + 1 <= z {
+    by hgrind()
+}
+
+theorem hg_ping_pong_nat(
+    f: Nat → Nat,
+    a, b, c, d, e: Nat,
+    h1: a + 1 <= b,
+    h2: b <= a + 1,
+    h3: f(a + 1) = c,
+    h4: f(b) = d,
+    h5: d < e
+): c < e {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 8. Phase 3: Top-level goal decomposition (`→`, `∧`, `↔`, `True`, `∥P∥`)
+
+theorem hg_decomp_imp_and(f: Nat → Nat, a, b, c, d: Nat):
+    (a = b ∧ c = d) → (f(a) = f(b) ∧ f(c) = f(d)) {
+    by hgrind()
+}
+
+theorem hg_decomp_iff(a, b: Nat): a = b ↔ b = a {
+    by hgrind()
+}
+
+theorem hg_decomp_true(): True {
+    by hgrind()
+}
+
+theorem hg_decomp_squash_goal(a, b: Nat, q: ∥a < b∥): ∥a < b + 1∥ {
+    by hgrind()
+}
+
+theorem hg_decomp_squash_false(x, y: Int, q: ∥2 * x = 2 * y + 1∥): False {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 9. Phase 3: Generation-bounded E-matching over `registered(GrindRule)` & `LensRule`
+
+fn hg_map_get(m: Nat → Nat, k: Nat) → Nat { m(k) }
+
+fn hg_map_put(m: Nat → Nat, k, v: Nat) → Nat → Nat {
+    λ j => match k.same(j) { True => v, False => m(j) }
+}
+
+theorem hg_map_get_put_same(m: Nat → Nat, k, v: Nat):
+    hg_map_get(hg_map_put(m, k, v), k) = v {
+    rewrite(k.same_self(), refl)
+}
+
+theorem hg_map_get_put_other(m: Nat → Nat, k, j, v: Nat, ne: j ≠ k):
+    hg_map_get(hg_map_put(m, k, v), j) = hg_map_get(m, j) {
+    let ne2: k ≠ j = λ eq => ne(sym(eq));
+    match found: k.same(j) {
+        False => refl,
+        True => false_elim(ne2(k.same_sound(j, found))),
+    }
+}
+
+register def hg_map_put_rules: GrindRule = grind_rule(name_of(hg_map_put), Rewrite, [
+    name_of(hg_map_get_put_same),
+    name_of(hg_map_get_put_other),
+]);
+
+// Modulo CC: `a = b` allows matching `hg_map_get(hg_map_put(m, a, v), b)`!
+theorem hg_ematch_grind_rule_mod_cc(m: Nat → Nat, a, b, v: Nat, h: a = b):
+    hg_map_get(hg_map_put(m, a, v), b) = v {
+    by hgrind()
+}
+
+// Combined CutSat → CC → E-matching modulo CC!
+theorem hg_ematch_cutsat_cc_rule(m: Nat → Nat, a, b, v: Nat, h1: a + 1 <= b, h2: b <= a + 1):
+    hg_map_get(hg_map_put(m, a + 1, v), b) = v {
+    by hgrind()
+}
+
+// Guarded registered rule whose side-condition `j ≠ i` is discharged by CutSat!
+theorem hg_ematch_guarded_by_cutsat(m: Nat → Nat, i, j, v: Nat, h: i < j):
+    hg_map_get(hg_map_put(m, i, v), j) = hg_map_get(m, j) {
+    by hgrind()
+}
+
+// Registered `LensRule` with symmetry discharging `HGApart(q, p)` from `HGApart(p, q)`!
+fn HGApart(p, q: Nat) → Type { p ≠ q }
+
+theorem HGApart::symm(p, q: Nat, h: HGApart(p, q)): HGApart(q, p) {
+    λ eq => h(sym(eq))
+}
+
+fn hg_lens_read(st: Nat → Nat, p: Nat) → Nat { st(p) }
+
+fn hg_lens_write(st: Nat → Nat, p, v: Nat) → Nat → Nat {
+    λ q => match p.same(q) { True => v, False => st(q) }
+}
+
+theorem hg_lens_frame_law(st: Nat → Nat, p, q, v: Nat, ap: HGApart(p, q)):
+    hg_lens_read(hg_lens_write(st, p, v), q) = hg_lens_read(st, q) {
+    match found: p.same(q) {
+        False => refl,
+        True => false_elim(ap(p.same_sound(q, found))),
+    }
+}
+
+register def hg_test_lens_rule: LensRule = lens_rule(
+    name_of(HGApart),
+    [name_of(HGApart::symm)],
+    [],
+    [name_of(hg_lens_frame_law)],
+);
+
+theorem hg_ematch_lens_rule_symm(st: Nat → Nat, p, q, v: Nat, ap: HGApart(p, q)):
+    hg_lens_read(hg_lens_write(st, q, v), p) = hg_lens_read(st, p) {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 10. Phase 3: Local `∀` equality & guarded-equality instantiation
+
+theorem hg_local_forall_eq(f: Nat → Nat, a, b: Nat, h: (x: Nat) → f(x) = x + 1, hab: a = b):
+    f(a) = b + 1 {
+    by hgrind()
+}
+
+theorem hg_local_forall_guarded(f: Nat → Nat, a: Nat, h: (x: Nat) → x < 10 → f(x) = x, ha: a < 5):
+    f(a) < 5 {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 11. Phase 3: CutSat-decided branch rewrites (ZERO case-splitting: `split_depth := 0`!)
+
+theorem hg_decided_leb_true(a, b, x, y: Nat, h: a <= b):
+    (match a.leb(b) { True => x, False => y }) = x {
+    by hgrind_with([], split_depth := 0)
+}
+
+theorem hg_decided_same_false(a, b, x, y: Nat, h: a < b):
+    (match a.same(b) { True => x, False => y }) = y {
+    by hgrind_with([], split_depth := 0)
+}
+
+theorem hg_decided_bv_lt_true(a, b: u64, x, y: Nat, h: a.toNat() < b.toNat()):
+    (match a.unsigned_lt_bit(b) { True => x, False => y }) = x {
+    by hgrind_with([], split_depth := 0)
+}
+
+fn hg_wrap_add(head, offset, cap: Nat) → Nat {
+    match (head + offset + 1).le_dec(cap) {
+        Inl(_) => head + offset,
+        Inr(_) => (head + offset) - cap,
+    }
+}
+
+theorem hg_decided_le_dec_inl(head, offset, cap: Nat, lt: head + offset < cap):
+    hg_wrap_add(head, offset, cap) = head + offset {
+    by hgrind_with([], split_depth := 0)
+}
+
+theorem hg_decided_le_dec_inr(head, offset, cap: Nat, ge: cap <= head + offset):
+    hg_wrap_add(head, offset, cap) = (head + offset) - cap {
+    by hgrind_with([], split_depth := 0)
+}
+
+// ---------------------------------------------------------------------------
+// 12. Phase 3: Bounded model-guided case splits
+
+theorem hg_split_wrap_add_lt(head, offset, cap: Nat, hh: head < cap, ho: offset < cap):
+    hg_wrap_add(head, offset, cap) < cap {
+    by hgrind()
+}
+
+theorem hg_split_wrap_add_inj(
+    head, i, j, cap: Nat,
+    hh: head < cap,
+    hi: i < cap,
+    hj: j < cap,
+    eq: hg_wrap_add(head, i, cap) = hg_wrap_add(head, j, cap)
+): i = j {
+    by hgrind()
+}
+
+// Rule-blocker case split (`i.same(j)` guided by `hg_map_get_put_other`'s undecided guard `j ≠ i`)!
+theorem hg_split_rule_blocker_same_or_other(m: Nat → Nat, i, j, v: Nat, hm: hg_map_get(m, j) = v):
+    hg_map_get(hg_map_put(m, i, v), j) = v {
+    by hgrind()
+}
+
+theorem hg_split_bool_match(c: Bool, a, b, k: Nat, ha: a = k, hb: b = k):
+    (match c { True => a, False => b }) = k {
+    by hgrind()
+}
+
+theorem hg_split_or_hyp(f: Nat → Nat, a, b, c, d: Nat, hor: a = b ∨ a = c, h1: f(b) = d, h2: f(c) = d):
+    f(a) = d {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 13. Phase 3: Combined `BitVec(64)` + `Nat::sub` + CC + E-matching
+
+theorem hg_bv_cutsat_to_cc(f: u64 → Nat, x, y: u64, h: x.toNat() = y.toNat()):
+    f(x) = f(y) {
+    by hgrind()
+}
+
+theorem hg_nat_sub_cutsat_to_cc(f: Nat → Nat, a, b: Nat, h: b <= a):
+    f((a - b) + b) = f(a) {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 14. Phase 3: Negative refusal controls (must fail fast without spinning!)
+
+// expect-error: hgrind:
+theorem hg_neg_unprovable(a, b: Nat): a = b {
+    by hgrind()
+}
+
+// expect-error: hgrind: need a = b to merge f(a) and f(b)
+// expect-error: tried minimal missing bridge:
+theorem hg_neg_matching_loop_capped(f, g: Nat → Nat, a, b: Nat, loop_hyp: (x: Nat) → f(x) = f(g(x))):
+    f(a) = f(b) {
+    by hgrind()
+}
+
+// expect-error: hgrind:
+// expect-error: at `c = False`
+// expect-error: closed 1 of 2 branches; this branch remained open
+theorem hg_neg_undecidable_branch(c: Bool, a, b: Nat):
+    (match c { True => a, False => b }) = a {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 15. Phase 3b: Multi-step Bool/record/predicate unfolding, `List::len_update`,
+//     nested `u64` `if`-congruence/reduction, `Exists` unpacking, & fast refusal
+
+// Nested `u64` `if` reduction & CC congruence on inner scrutinees (`sparse_has_*` pattern).
+fn hg_nested_u64_check(xs: List<u64>, n, x: u64) → u64 {
+    if x.unsigned_lt_bit(n) {
+        let v = xs.nth(x.toNat()).unwrap_or(0);
+        if v.unsigned_lt_bit(n) {
+            if v.eq_bit(x) { (1: u64) } else { 0 }
+        } else { 0 }
+    } else { 0 }
+}
+
+theorem hg_p3b_nested_if_false_mid(
+    xs: List<u64>, n, x, v: u64,
+    b1: x.unsigned_lt_bit(n) = True,
+    ev: xs.nth(x.toNat()).unwrap_or(0) = v,
+    b2: v.unsigned_lt_bit(n) = False,
+): hg_nested_u64_check(xs, n, x) = 0 {
+    by hgrind()
+}
+
+theorem hg_p3b_nested_if_hit_mod_cc(
+    xs: List<u64>, n, x, v: u64,
+    b1: x.unsigned_lt_bit(n) = True,
+    ev: xs.nth(x.toNat()).unwrap_or(0) = v,
+    b2: v.unsigned_lt_bit(n) = True,
+    b3: v.eq_bit(x) = True,
+): hg_nested_u64_check(xs, n, x) = 1 {
+    by hgrind()
+}
+
+// Record field projection beta-reduction + `List::len_update` / `List::len_replicate`.
+record HGBuf<V> {
+    buf: List<V>,
+    head: Nat,
+}
+
+fn HGBuf::cap<V>(self b: HGBuf<V>) → Nat { b.buf.len() }
+
+fn HGBuf::put_head<V>(self b: HGBuf<V>, v: V) → HGBuf<V> {
+    HGBuf<V>(buf := b.buf.update(b.head, λ _ => v), head := b.head)
+}
+
+theorem hg_p3b_record_proj_len_update<V>(b: HGBuf<V>, v: V):
+    b.put_head(v).cap() = b.cap() {
+    by hgrind()
+}
+
+fn HGBuf::new<V>(fill: V, cap: Nat) → HGBuf<V> {
+    HGBuf<V>(buf := List::replicate(fill, cap), head := 0)
+}
+
+theorem hg_p3b_record_proj_len_replicate<V>(fill: V, cap: Nat):
+    HGBuf::new(fill, cap).cap() = cap {
+    by hgrind()
+}
+
+// Polymorphic `List::update` + `Option::unwrap_or_of_some` (`ctrl_at_put_*` pattern).
+fn hg_at_u64(xs: List<u64>, i: Nat) → u64 { xs.nth(i).unwrap_or(0) }
+
+theorem hg_p3b_list_update_other(xs: List<u64>, i, j: Nat, v: u64, ne: j ≠ i):
+    hg_at_u64(xs.update(i, λ _ => v), j) = hg_at_u64(xs, j) {
+    by hgrind()
+}
+
+// Transparent predicate unfolding on goal & hyp (`slot_full_of_eq` pattern).
+fn HGP3bSmall(v: u64) → Type { v < 0x80 }
+
+theorem hg_p3b_pred_transport(a, b: u64, eq: a = b, ha: HGP3bSmall(a)): HGP3bSmall(b) {
+    by hgrind()
+}
+
+// `Exists` record predicate + `Nil.nth` clash (`SlotMap::not_has_empty` pattern).
+record HGShelf<V> { entries: List<V> }
+fn HGShelf::empty<V>() → HGShelf<V> { HGShelf<V>(entries := Nil) }
+fn HGShelf::Has<V>(self s: HGShelf<V>, idx: Nat) → Type {
+    Exists<V>(λ v => s.entries.nth(idx) = Some(v))
+}
+
+theorem hg_p3b_not_has_empty<V>(idx: Nat): ¬HGShelf::empty<V>().Has(idx) {
+    by hgrind()
+}
+
+// Compound negated conjunction local `h : (P ∧ Q) → False` on `≠` goal (`slot_idx_ne` pattern).
+theorem hg_p3b_slot_idx_ne(g1, l1, g2, l2: Nat, ll1: l1 < 8, ll2: l2 < 8, ne: (g1 = g2 ∧ l1 = l2) → False):
+    8 * g1 + l1 ≠ 8 * g2 + l2 {
+    by hgrind()
+}
+
+// `BitVec(64)` `<<` + `2^64` (`group_slot_toNat` pattern).
+theorem hg_p3b_bv_shift_add_toNat(g, lane: u64, h_g: 8 * g.toNat() + 8 < 18446744073709551616, h_l: lane.toNat() < 8):
+    ((g << 3) + lane).toNat() = 8 * g.toNat() + lane.toNat() {
+    by hgrind()
+}
+
+// Fast-fail refusal control on unprovable nested `u64` `if` goal.
+// expect-error: hgrind:
+theorem hg_p3b_neg_nested_u64_unprovable(xs: List<u64>, n, x: u64):
+    hg_nested_u64_check(xs, n, x) = 1 {
+    by hgrind()
+}
+
+// ---------------------------------------------------------------------------
+// 16. Wave 1B: Focused failure diagnostics (minimal missing bridge,
+//     surviving branch path, and CutSat counterexample / overflow hint)
+
+// Minimal missing bridge on multi-arg function congruence.
+// expect-error: hgrind: need a = b to merge f(a, k) and f(b, k)
+// expect-error: tried minimal missing bridge: need `a = b` to merge `f(a, k)` and `f(b, k)`
+// expect-error: tried lhs cc class:
+theorem hg_diag_minimal_bridge_fn(f: Nat → Nat → Nat, a, b, k: Nat):
+    f(a, k) = f(b, k) {
+    by hgrind()
+}
+
+// Minimal missing bridge modulo CC classes and nested congruence.
+// expect-error: hgrind: need a = b to merge f(g(a), k) and f(g(b), k)
+// expect-error: tried minimal missing bridge:
+theorem hg_diag_minimal_bridge_mod_cc(
+    f: Nat → Nat → Nat, g: Nat → Nat,
+    x, y, a, b, k: Nat,
+    hx: x = f(g(a), k),
+    hy: y = f(g(b), k),
+): x = y {
+    by hgrind()
+}
+
+// Minimal missing bridge on constructor congruence.
+// expect-error: hgrind: need a = b to merge Pair(a, k) and Pair(b, k)
+theorem hg_diag_minimal_bridge_ctor(a, b, k: Nat):
+    Pair(a, k) = Pair(b, k) {
+    by hgrind()
+}
+
+// Distinct constructor mismatch diagnostic.
+// expect-error: hgrind: cannot merge distinct constructors None and Some(a)
+theorem hg_diag_ctor_mismatch(a: Nat):
+    (None<Nat>) = Some(a) {
+    by hgrind()
+}
+
+// Surviving branch path on `List` case split (`xs = []` open, `Cons` closed).
+// expect-error: hgrind:
+// expect-error: at `xs = []`
+// expect-error: closed 1 of 2 branches; this branch remained open
+theorem hg_diag_surviving_branch_list_nil(xs: List<Nat>):
+    (match xs { Nil => 0, Cons(_, _) => 1 }) = 1 {
+    by hgrind()
+}
+
+// Surviving branch path on rule-blocker `j = i ∨ j ≠ i` split (same-key branch
+// closes; distinct-key branch remains open without `hg_map_get(m, j) = v`).
+// expect-error: hgrind:
+// expect-error: at `j = i -> False`
+// expect-error: closed 1 of 2 branches; this branch remained open
+// expect-error: tried lhs cc class: {hg_map_get(hg_map_put(m, i, v), j), hg_map_get(m, j)}
+theorem hg_diag_surviving_branch_rule_blocker(m: Nat → Nat, i, j, v: Nat):
+    hg_map_get(hg_map_put(m, i, v), j) = v {
+    by hgrind()
+}
+
+// CutSat counterexample model note when arithmetic atoms are active.
+// expect-error: hgrind:
+// expect-error: tried cutsat model:
+theorem hg_diag_cutsat_model(a, b: Nat, h: a <= b): a < b {
+    by hgrind()
+}
+
+// BitVec overflow hint when modular `u64` arithmetic fails without a fits guard.
+// expect-error: hgrind:
+// expect-error: tried overflow hint:
+theorem hg_diag_bv_overflow_hint(a, b: u64):
+    (a + b).toNat() = a.toNat() + b.toNat() {
+    by hgrind()
+}
+
+// ===========================================================================
+// 11. Conjunctive (`∧`) registered and explicit E-matching rule conclusions
+
+record HGBag { left: Nat, right: Nat }
+
+fn hg_bag_tag(b: HGBag, k: Nat) → HGBag {
+    match k {
+        Zero => b,
+        Succ(k1) => hg_bag_tag(b, k1),
+    }
+}
+
+theorem hg_bag_tag_lens(b: HGBag, k: Nat):
+    ((hg_bag_tag(b, k)).left = b.left) ∧ ((hg_bag_tag(b, k)).right = b.right) {
+    match k as λ n => ((hg_bag_tag(b, n)).left = b.left) ∧ ((hg_bag_tag(b, n)).right = b.right) {
+        Zero => ⟨refl, refl⟩,
+        Succ(_, ih) => ih,
+    }
+}
+
+register def hg_bag_tag_lens_rule: GrindRule =
+    GrindRule(name_of(hg_bag_tag), EMatch, [name_of(hg_bag_tag_lens)]);
+
+// Triggered from the left conjunct via registered `GrindRule` (cannot close by unfolding alone).
+theorem hg_conj_rule_left(b: HGBag, k: Nat):
+    (hg_bag_tag(b, k)).left = b.left {
+    by hgrind()
+}
+
+// Triggered from the right conjunct via registered `GrindRule`.
+theorem hg_conj_rule_right(b: HGBag, k: Nat):
+    (hg_bag_tag(b, k)).right = b.right {
+    by hgrind()
+}
+
+// Both conjuncts from one conjunctive rule feed into arithmetic simultaneously.
+theorem hg_conj_rule_both_arith(b: HGBag, k, n: Nat, h: b.left + b.right = n):
+    (hg_bag_tag(b, k)).left + (hg_bag_tag(b, k)).right = n {
+    by hgrind()
+}
+
+// Explicit conjunctive lemma passed via `hgrind_with` (without registration).
+fn hg_pair_step(p: Pair<Nat, Nat>, k: Nat) → Pair<Nat, Nat> {
+    match k {
+        Zero => Pair(p.fst + 1, p.snd + 2),
+        Succ(k1) => hg_pair_step(p, k1),
+    }
+}
+
+theorem hg_pair_step_parts(p: Pair<Nat, Nat>, k: Nat):
+    ((hg_pair_step(p, k)).fst = p.fst + 1) ∧ ((hg_pair_step(p, k)).snd = p.snd + 2) {
+    match k as λ n => ((hg_pair_step(p, n)).fst = p.fst + 1) ∧ ((hg_pair_step(p, n)).snd = p.snd + 2) {
+        Zero => ⟨refl, refl⟩,
+        Succ(_, ih) => ih,
+    }
+}
+
+theorem hg_conj_explicit_lemma(p: Pair<Nat, Nat>, k: Nat):
+    (hg_pair_step(p, k)).fst + (hg_pair_step(p, k)).snd = p.fst + p.snd + 3 {
+    by hgrind_with([hg_pair_step_parts])
+}
+
+// ===========================================================================
+// 12. Contrapositive injectivity & inversion-premise triggers
+
+fn hg_enc(b, k: Nat) → Nat {
+    match b {
+        Zero => k,
+        Succ(b1) => Succ(hg_enc(b1, k)),
+    }
+}
+
+theorem hg_enc_inj(b, k1, k2: Nat, h1: k1 < b, h2: k2 < b, eq: hg_enc(b, k1) = hg_enc(b, k2)): k1 = k2 {
+    match b as λ n => hg_enc(n, k1) = hg_enc(n, k2) → k1 = k2 {
+        Zero => λ e => e,
+        Succ(b1, ih) => λ e => ih(logic::eq_succ_inj(hg_enc(b1, k1), hg_enc(b1, k2), e)),
+    }(eq)
+}
+
+theorem hg_contra_inj_frame(m: Nat → Nat, b, l, k, v: Nat,
+    hl: l < b, hk: k < b, ne: ¬(k = l)):
+    hg_map_get(hg_map_put(m, hg_enc(b, l), v), hg_enc(b, k)) = hg_map_get(m, hg_enc(b, k)) {
+    by hgrind_with([hg_enc_inj])
+}
+
+// ===========================================================================
+// 13. Disjunctive (`Or`) and conjunctive (`And`) premise discharge
+
+theorem hg_or_prem_left(f, g: Nat → Nat, a, b, y: Nat,
+    lem: (z: Nat) → (f(z) = f(a) ∨ f(z) = f(b)) → g(z) = g(a),
+    hy: f(y) = f(a)):
+    g(y) = g(a) {
+    by hgrind_with([], split_depth := 0)
+}
+
+theorem hg_or_prem_right(f, g: Nat → Nat, a, b, y: Nat,
+    lem: (z: Nat) → (f(z) = f(a) ∨ f(z) = f(b)) → g(z) = g(a),
+    hy: f(y) = f(b)):
+    g(y) = g(a) {
+    by hgrind_with([], split_depth := 0)
+}
+
+theorem hg_and_prem(f, g: Nat → Nat, a, b, y: Nat,
+    lem: (z: Nat) → (f(z) = a ∧ g(z) = b) → f(z) + g(z) = a + b,
+    hf: f(y) = a, hg: g(y) = b):
+    f(y) + g(y) = a + b {
+    by hgrind_with([], split_depth := 0)
+}

@@ -99,9 +99,74 @@ inductive FSeg {
     FLoop(init: Nat, test: Tm, body: FTm),
 }
 
+fn fview_uses_var(v: FView, d: Nat) → Bool {
+    match v.home.same(d) {
+        True => True,
+        False => match v.end.same(d) {
+            True => True,
+            False => match v.start { Some(s) => s.same(d), None => False },
+        },
+    }
+}
+
+fn ftm_uses_var(t: FTm) → Nat → Bool {
+    match t {
+        FTm::Pure(e) => λ d => tm_uses_var(e, d),
+        FTm::Let(e, body) => λ d => match tm_uses_var(e, d) { True => True, False => ftm_uses_var(body, d + 1) },
+        FTm::If(c, yes, no) => λ d => match c.same(d) { True => True, False => match ftm_uses_var(yes, d) { True => True, False => ftm_uses_var(no, d) } },
+        FTm::IfEq(c, yes, no) => λ d => match c.same(d) { True => True, False => match ftm_uses_var(yes, d) { True => True, False => ftm_uses_var(no, d) } },
+        FTm::Put(i, length, v, body) => λ d =>
+            match i.same(d) { True => True, False => match length.same(d) { True => True, False => match v.same(d) { True => True, False => ftm_uses_var(body, d) } } },
+        FTm::Call(_, args, body) => λ d => match args.any_bit(λ v => v.same(d)) { True => True, False => ftm_uses_var(body, d + 1) },
+        FTm::Again(args) => λ d => args.any_bit(λ v => v.same(d)),
+        FTm::Lend(_, views, args, body) => λ d =>
+            match views.any_bit(λ v => fview_uses_var(v, d)) { True => True, False => match args.any_bit(λ v => v.same(d)) { True => True, False => ftm_uses_var(body, d + 1) } },
+        FTm::Loop(init, test, body, rest) => λ d =>
+            match init.same(d) { True => True, False => match tm_uses_var(test, d + 1) { True => True, False => match ftm_uses_var(body, d + 1) { True => True, False => ftm_uses_var(rest, d + 1) } } },
+    }
+}
+
+fn fview_map_vars(f: Nat → Nat → Nat, d: Nat, v: FView) → FView {
+    FView(v.span, f(d, v.home), v.start.map(λ s => f(d, s)), f(d, v.end))
+}
+
+fn ftm_map_vars(f: Nat → Nat → Nat, t: FTm) → Nat → FTm {
+    match t {
+        FTm::Pure(e) => λ d => FTm::Pure(tm_map_vars(f, e, d)),
+        FTm::Let(e, body) => λ d => FTm::Let(tm_map_vars(f, e, d), ftm_map_vars(f, body, d + 1)),
+        FTm::If(c, yes, no) => λ d => FTm::If(f(d, c), ftm_map_vars(f, yes, d), ftm_map_vars(f, no, d)),
+        FTm::IfEq(c, yes, no) => λ d => FTm::IfEq(f(d, c), ftm_map_vars(f, yes, d), ftm_map_vars(f, no, d)),
+        FTm::Put(i, length, v, body) => λ d => FTm::Put(f(d, i), f(d, length), f(d, v), ftm_map_vars(f, body, d)),
+        FTm::Call(g, args, body) => λ d => FTm::Call(g, args.map(λ v => f(d, v)), ftm_map_vars(f, body, d + 1)),
+        FTm::Again(args) => λ d => FTm::Again(args.map(λ v => f(d, v))),
+        FTm::Lend(g, views, args, body) => λ d =>
+            FTm::Lend(g, views.map(λ v => fview_map_vars(f, d, v)), args.map(λ v => f(d, v)), ftm_map_vars(f, body, d + 1)),
+        FTm::Loop(init, test, body, rest) => λ d =>
+            FTm::Loop(f(d, init), tm_map_vars(f, test, d + 1), ftm_map_vars(f, body, d + 1), ftm_map_vars(f, rest, d + 1)),
+    }
+}
+
+fn ftm_shift_up_at(t: FTm, cutoff, n: Nat) → FTm {
+    ftm_map_vars(λ d v => match (d + cutoff).leb(v) { True => v + n, False => v }, t, 0)
+}
+
+fn ftm_shift_down(t: FTm, k: Nat) → FTm {
+    ftm_map_vars(λ d v => match d.leb(v) { True => v - k, False => v }, t, 0)
+}
+
+fn ftm_replace_zero(t: FTm, target: Nat) → FTm {
+    ftm_map_vars(λ d v => match !d.leb(v) { True => v, False => match v.same(d) { True => target + d, False => v - 1 } }, t, 0)
+}
+
 fn FSeg::close(segs: List<FSeg>, last: FTm) → FTm {
     segs.foldl(λ acc s => match s {
-        FLet(e) => FTm::Let(e, acc),
+        FLet(e) => match tm_is_lit(e) {
+            True => match ftm_uses_var(acc, 0) {
+                True => FTm::Let(e, acc),
+                False => ftm_shift_down(acc, 1),
+            },
+            False => FTm::Let(e, acc),
+        },
         FPut(i, length, v) => FTm::Put(i, length, v, acc),
         FCall(f, args) => FTm::Call(f, args, acc),
         FLend(f, views, args) => FTm::Lend(f, views, args, acc),
@@ -120,7 +185,7 @@ fn Known::at_file(self k: Known, fk: FileKnown) → Known {
 // The values numbered so far that still stand after the span is written:
 // a read of the span and a call (whose callee may read it) are made again.
 fn RSt::written(self st: RSt, depth: Nat) → RSt {
-    RSt(depth, [], st.memo.filter(λ p => match p.fst { Byte(_, _, _) => False, Call(_, _) => False, Fold(_, _, _) => False, _ => True }),
+    RSt(depth, [], st.memo.filter(λ p => match p.fst { Byte(_, _, _) => False, Call(_, _) => False, Fold(_, _, _) => False, Prim(_, _) => False, _ => True }),
         st.handles, st.locals, st.funs)
 }
 
@@ -1116,6 +1181,178 @@ fn rt_file_arm(ih: Option<Nat>, v: Head) → Bool {
     }
 }
 
+// Hoist identical pure `FTm::Let` (or `FTm::Pure`) expressions shared across
+// both arms of an `FTm::If` / `FTm::IfEq` to before the branch condition. Only
+// scans leading `FTm::Let` bindings before any store, call, lend, loop, or
+// branch, so no hoisted expression ever crosses a mutation of the written span.
+
+fn ftm_chain_uses_flat(fuel: Nat, t: FTm, d: Nat) → Bool {
+    match fuel {
+        Zero => False,
+        Succ(f) => match t {
+            FTm::Let(e, body) => match tm_worth_hoisting(e).and(tm_uses_var(e, d)) {
+                True => True,
+                False => ftm_chain_uses_flat(f, body, d + 1),
+            },
+            FTm::Pure(e) => tm_worth_hoisting(e).and(tm_uses_var(e, d)),
+            _ => False,
+        },
+    }
+}
+
+fn ftm_find_in_arm(fuel: Nat, arm: FTm, target: Tm, skip, idx: Nat) → Option<HoistPos> {
+    match fuel {
+        Zero => None,
+        Succ(f) => match arm {
+            FTm::Let(e, body) => match tm_is_flat(e).and(tm_vars_at_least(e, 0, idx + skip)).and(tm_shift_down(e, idx + skip).same(target)) {
+                True => Some(HoistPos(True, idx)),
+                False => ftm_find_in_arm(f, body, target, skip, idx + 1),
+            },
+            FTm::Pure(e) => match tm_is_flat(e).and(tm_vars_at_least(e, 0, idx + skip)).and(tm_shift_down(e, idx + skip).same(target)) {
+                True => Some(HoistPos(False, idx)),
+                False => None,
+            },
+            _ => None,
+        },
+    }
+}
+
+fn ftm_find_hoist(fuel: Nat, yes, no: FTm, skip, min_idx: Nat, lits: Bool, idx: Nat) → Option<HoistHit> {
+    let ok = λ (e: Tm) => match lits { True => tm_is_lit(e), False => tm_worth_hoisting(e) };
+    match fuel {
+        Zero => None,
+        Succ(f) => match yes {
+            FTm::Let(e, body) => match min_idx.leb(idx).and(ok(e)).and(match lits { True => ftm_chain_uses_flat(64, body, 0), False => True }).and(tm_vars_at_least(e, 0, idx + skip)) {
+                True => {
+                    let outer = tm_shift_down(e, idx + skip);
+                    match ftm_find_in_arm(64, no, outer, skip, 0) {
+                        Some(npos) => Some(HoistHit(outer, HoistPos(True, idx), npos)),
+                        None => ftm_find_hoist(f, body, no, skip, min_idx, lits, idx + 1),
+                    }
+                },
+                False => ftm_find_hoist(f, body, no, skip, min_idx, lits, idx + 1),
+            },
+            FTm::Pure(e) => match lits {
+                True => None,
+                False => match min_idx.leb(idx).and(tm_worth_hoisting(e)).and(tm_vars_at_least(e, 0, idx + skip)) {
+                    True => {
+                        let outer = tm_shift_down(e, idx + skip);
+                        match ftm_find_in_arm(64, no, outer, skip, 0) {
+                            Some(npos) => Some(HoistHit(outer, HoistPos(False, idx), npos)),
+                            None => None,
+                        }
+                    },
+                    False => None,
+                },
+            },
+            _ => None,
+        },
+    }
+}
+
+fn ftm_remove_let(k: Nat, arm: FTm, target: Nat) → FTm {
+    match k {
+        Zero => match arm { FTm::Let(_, body) => ftm_replace_zero(body, target), _ => arm },
+        Succ(k1) => match arm { FTm::Let(e, body) => FTm::Let(e, ftm_remove_let(k1, body, target)), _ => arm },
+    }
+}
+
+fn ftm_replace_tail(fuel: Nat, arm: FTm, depth: Nat) → FTm {
+    match fuel {
+        Zero => arm,
+        Succ(f) => match arm {
+            FTm::Let(e, body) => FTm::Let(e, ftm_replace_tail(f, body, depth + 1)),
+            FTm::Pure(_) => FTm::Pure(Var(depth)),
+            _ => arm,
+        },
+    }
+}
+
+fn ftm_apply_hoist(arm: FTm, pos: HoistPos, skip: Nat) → FTm {
+    let shifted = ftm_shift_up_at(arm, skip, 1);
+    match pos.is_let {
+        True => ftm_remove_let(pos.pos, shifted, pos.pos + skip),
+        False => ftm_replace_tail(256, shifted, skip),
+    }
+}
+
+record FHoistOut { st: RSt, yes: FTm, no: FTm, real: Bool }
+
+fn ftm_chain_has_call(fuel: Nat, t: FTm) → Bool {
+    match fuel {
+        Zero => False,
+        Succ(f) => match t {
+            FTm::Let(e, body) => match tm_is_call(e) { True => True, False => ftm_chain_has_call(f, body) },
+            FTm::Pure(e) => tm_is_call(e),
+            _ => False,
+        },
+    }
+}
+
+fn ftm_hoist_go(fuel: Nat, st: RSt, yes, no: FTm, skip: Nat, calls_only: Bool, lit_start: Nat) → FHoistOut {
+    match fuel {
+        Zero => FHoistOut(st, yes, no, False),
+        Succ(f) => match calls_only {
+            True => match ftm_chain_has_call(64, yes) {
+                False => FHoistOut(st, yes, no, False),
+                True => match ftm_find_hoist(64, yes, no, skip, 0, False, 0) {
+                    Some(hit) => {
+                        let r = ftm_hoist_go(f, st.bind_hoisted(hit.expr), ftm_apply_hoist(yes, hit.y, skip), ftm_apply_hoist(no, hit.n, skip), skip, True, 0);
+                        match tm_is_call(hit.expr) {
+                            True => FHoistOut(r.st, r.yes, r.no, True),
+                            False => match r.real {
+                                False => FHoistOut(st, yes, no, False),
+                                True => match rt_lets_use_level(r.st.lets, r.st.depth, st.depth) {
+                                    True => r,
+                                    False => FHoistOut(st, yes, no, False),
+                                },
+                            },
+                        }
+                    },
+                    None => match ftm_find_hoist(64, yes, no, skip, lit_start, True, 0) {
+                        None => FHoistOut(st, yes, no, False),
+                        Some(hit) => {
+                            let r = ftm_hoist_go(f, st.bind_hoisted(hit.expr), ftm_apply_hoist(yes, hit.y, skip), ftm_apply_hoist(no, hit.n, skip), skip, True, 0);
+                            match r.real {
+                                False => FHoistOut(st, yes, no, False),
+                                True => match rt_lets_use_level(r.st.lets, r.st.depth, st.depth) {
+                                    True => r,
+                                    False => match hit.y.is_let {
+                                        True => ftm_hoist_go(f, st, yes, no, skip, True, hit.y.pos + 1),
+                                        False => FHoistOut(st, yes, no, False),
+                                    },
+                                },
+                            }
+                        },
+                    },
+                },
+            },
+            False => match ftm_find_hoist(64, yes, no, skip, 0, False, 0) {
+                Some(hit) => {
+                    let r = ftm_hoist_go(f, st.bind_hoisted(hit.expr), ftm_apply_hoist(yes, hit.y, skip), ftm_apply_hoist(no, hit.n, skip), skip, False, 0);
+                    FHoistOut(r.st, r.yes, r.no, True)
+                },
+                None => match ftm_find_hoist(64, yes, no, skip, lit_start, True, 0) {
+                    None => FHoistOut(st, yes, no, False),
+                    Some(hit) => {
+                        let r = ftm_hoist_go(f, st.bind_hoisted(hit.expr), ftm_apply_hoist(yes, hit.y, skip), ftm_apply_hoist(no, hit.n, skip), skip, False, 0);
+                        match r.real {
+                            False => FHoistOut(st, yes, no, False),
+                            True => match rt_lets_use_level(r.st.lets, r.st.depth, st.depth) {
+                                True => r,
+                                False => match hit.y.is_let {
+                                    True => ftm_hoist_go(f, st, yes, no, skip, False, hit.y.pos + 1),
+                                    False => FHoistOut(st, yes, no, False),
+                                },
+                            },
+                        }
+                    },
+                },
+            },
+        },
+    }
+}
+
 // A body in tail position. `ih` is the local a measured step calls itself
 // through and `arity` the words that call passes, the span and its length
 // word first. `reads`: the function only reads its `Bytes(n)`, and an arm
@@ -1148,9 +1385,18 @@ fn rt_file_tail(fuel: Nat, k: Known, names: FileNames, ih: Option<Nat>, arity: N
                         let base = RSt(rc.fst.depth, [], rc.fst.memo, rc.fst.handles, rc.fst.locals, rc.fst.funs);
                         let ry <- rt_file_tail(f, k, names, ih, arity, reads, FWalk(base, [], w.fk, w.done, w.cfuns), yes_h);
                         let rn <- rt_file_tail(f, k, names, ih, arity, reads, FWalk(base.with_funs(ry.funs), [], w.fk, w.done, ry.cfuns), no_h);
-                        let c = rc.fst.index(RSt::level(rc.snd));
-                        let node: FTm = match m.args { Nil => FTm::If(c, ry.term, rn.term), Cons(_, _) => FTm::IfEq(c, ry.term, rn.term) };
-                        pure(FileEnd(FSeg::close(FSeg::lets(rc.fst.lets) ++ w.segs, node), rn.funs, rn.cfuns))
+                        let m_scrut = rc.fst.depth - w.st.depth;
+                        let scrut_lets_raw = rc.fst.lets.take(m_scrut);
+                        let scrut_calls = scrut_lets_raw.any_bit(tm_has_call);
+                        let hoisted = ftm_hoist_go(24, w.st.with_funs(rn.funs), ry.term, rn.term, m_scrut, scrut_calls, 0);
+                        let k_hoisted = hoisted.st.depth - w.st.depth;
+                        let scrut_lets = rt_shift_scrut_lets(scrut_lets_raw, m_scrut, k_hoisted);
+                        let c_lv0 = RSt::level(rc.snd);
+                        let c_lv = match w.st.depth.leb(c_lv0) { True => c_lv0 + k_hoisted, False => c_lv0 };
+                        let total_depth = hoisted.st.depth + m_scrut;
+                        let c = total_depth - (c_lv + 1);
+                        let node: FTm = match m.args { Nil => FTm::If(c, hoisted.yes, hoisted.no), Cons(_, _) => FTm::IfEq(c, hoisted.yes, hoisted.no) };
+                        pure(FileEnd(FSeg::close(FSeg::lets(scrut_lets ++ hoisted.st.lets) ++ w.segs, node), rn.funs, rn.cfuns))
                     },
                     _ => rt_refuse("a `match` on something other than a `Bool` (enums are not reflected yet)"),
                 }

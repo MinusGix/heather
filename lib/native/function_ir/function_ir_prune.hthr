@@ -224,3 +224,22 @@ theorem prune_rewrites(live: Nat → Bool, functions: List<Function>, closed: pr
     ProgramRewrites(functions, prune(functions, live), f) {
     λ before arguments result extra after ran => prune_sound(live, functions, closed, before, f, alive, arguments, result, extra, after, ran)
 }
+
+// One function of `prune`, staged so a certificate checks one function at a time.
+theorem prune_cons(last, cut_last: Function, earlier, pruned: List<Function>, live: Nat → Bool,
+    head: (match live(earlier.len()) { True => last, False => last.emptied() }) = cut_last,
+    rest: prune(earlier, live) = pruned):
+    prune(Cons(last, earlier), live) = Cons(cut_last, pruned) {
+    let pick = match live(earlier.len()) { True => last, False => last.emptied() };
+    j(rest, λ p _ => Cons(pick, prune(earlier, live)) = Cons(cut_last, p),
+        j(head, λ c _ => Cons(pick, prune(earlier, live)) = Cons(c, prune(earlier, live)), refl))
+}
+
+// One function of `program_closed`, staged so a certificate checks one function at a time.
+theorem program_closed_cons(last: Function, earlier: List<Function>, live: Nat → Bool,
+    here: (!live(earlier.len()) || last.body.calls_only(live)) = True,
+    rest: program_closed(earlier, live) = True):
+    program_closed(Cons(last, earlier), live) = True {
+    j(sym(here), λ a _ => (a && program_closed(earlier, live)) = True,
+        j(sym(rest), λ b _ => (True && b) = True, refl))
+}

@@ -107,6 +107,17 @@ theorem slot_undecided_some(slots: List<Slot>, i, k: Nat, s: Slot, lt: i < slots
     by cs_grind()
 }
 
+// Field projection of a padded read after a write (issues/padded-read-projection-grind-budget.md).
+theorem slot_proj_decided(slots: List<Slot>, i, k, key: Nat, s: Slot, ne: k ≠ i, was: slot_at(slots, k).key = key):
+    slot_at(slots.put(i, s), k).key = key {
+    by cs_grind()
+}
+
+theorem slot_proj_undecided(slots: List<Slot>, i, k, key: Nat, s: Slot, lt: i < slots.len(), sk: s.key = key, was: slot_at(slots, k).key = key):
+    slot_at(slots.put(i, s), k).key = key {
+    by cs_grind()
+}
+
 // ===========================================================================
 // 4. Aggregate counts across a write: `List::sum_map`'s delta.
 

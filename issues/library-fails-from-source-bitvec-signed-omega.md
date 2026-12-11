@@ -3,7 +3,7 @@ title: The library does not check from source at master: omega is stuck in BitVe
 status: open
 labels: [library,elab,regression]
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-11
 area: tactics
 ---
 
@@ -71,3 +71,7 @@ NotConvertible` lines (`sparse_mem_of_has#aux3` in
 recur in the library run above, so they were most likely modules checked
 past a failed import; a plain `scripts/test` on master is the check that
 will say.
+
+## Log
+
+- 2026-12-11: Still true at `origin/master` bdb1511, with a different set of modules. Checked from source with a fresh cache directory at untouched master: `lib/std/data/bitset.hthr` has 10 errors (three `by auto_induct_with(…)`: "a handle is used outside the binder it lives under", the rest knock-on) and `examples/owned-native/dropin.hthr` has 6 (`by grind_using(…)`: "the tactic's result is not a term", the rest knock-on). A `scripts/test --pr` on a branch that edits `lib/std/num/nat.hthr`, which makes every module elaborate afresh, fails `library.rs` on `sound_vd`, `sparse_set`, `swiss_table`, `bitset`, `slot_map`, `rt_tests`, `indexing_tests` and `seq_frame_put_tests` (`cs_grind` and `auto_induct` over their request budget, `simp_only` not meeting, and what follows from those), fails `native_dropin`, `native_sort`, `native_lift_obj` and `native_owned` on the same errors in the example files, and runs into the lane's 30-minute ceiling with four native test binaries unfinished. `bitvec_signed.hthr` and `rat.hthr` from the original report check now. Three smaller failures of the gate were fixed on `claude/clever-curie-07xhns`: a stuck `omega` in `p3109_codes.hthr`, `lib/_tests/squash_ergonomics_tests.hthr` outside any folder, and `spec_auto.hthr` unformatted.

@@ -78,7 +78,7 @@ impl DeclarationsMut<'_> {
             // A definition's own equations, one per branch of the test its
             // body is (`branch_equations`): beside every `fn` that has one,
             // so a proof cites `f::True` and never restates `f`.
-            if decl.decreases.is_none() && decl.partial.is_none() && branch_equations::candidate(decl) && !loops::has_loop(decl) {
+            if !me.scope.skip_branch_equations && decl.decreases.is_none() && decl.partial.is_none() && branch_equations::candidate(decl) && !loops::has_loop(decl) {
                 let self_name = base_name(&decl.name).to_string();
                 // A recursion's equations and principle are built on demand
                 // (`demand_principles`): most recursive functions are never
@@ -260,6 +260,7 @@ impl DeclarationsMut<'_> {
         // The heads an `induct` or an `f::induct` names, whose refusal is
         // reported; an equation's path asks only of a recorded recursion.
         let mut asked: Vec<String> = Vec::new();
+        let mut uses_auto_induct = false;
         let mut note = |e: &Expr| {
             let head = match &e.kind {
                 ExprKind::App { head, args, .. } => match &head.kind {
@@ -274,6 +275,19 @@ impl DeclarationsMut<'_> {
                             }
                             h.to_string()
                         })
+                    }
+                    ExprKind::Var(n) if n == heather_syntax::BY_TACTIC => {
+                        if let Some(tac) = args.first() {
+                            crate::surface::walk_expr(tac, &mut |sub: &Expr| {
+                                if let ExprKind::Var(v) = &sub.kind {
+                                    let base = v.rsplit("::").next().unwrap_or(v);
+                                    if matches!(base, "induct_grind" | "induct_grind_with" | "auto_induct" | "auto_induct_with") {
+                                        uses_auto_induct = true;
+                                    }
+                                }
+                            });
+                        }
+                        None
                     }
                     _ => None,
                 },
@@ -312,6 +326,107 @@ impl DeclarationsMut<'_> {
         }
         crate::surface::walk_expr(&decl.body.result, &mut note);
         decl.body.ons.iter().for_each(|o| crate::surface::walk_expr(&o.expr, &mut note));
+        // When the declaration uses `by induct_grind()` / `by auto_induct()`,
+        // demand functional induction principles for any structural recursive
+        // functions appearing in its statement (goal or hypotheses), including
+        // dot-method calls like `xs.assoc_remove(k)` or `xs.update(i, f)`.
+        if uses_auto_induct {
+            let mut stmt_vars: Vec<String> = Vec::new();
+            let mut dot_methods: Vec<String> = Vec::new();
+            let mut owners: Vec<String> = vec!["List".into(), "Nat".into(), "BitVec".into(), "Option".into(), "Result".into(), "Bool".into()];
+            let push_uniq = |v: &mut Vec<String>, s: String| {
+                if !v.contains(&s) {
+                    v.push(s);
+                }
+            };
+            fn walk_stmt_expr(e: &Expr, stmt_vars: &mut Vec<String>, dot_methods: &mut Vec<String>) {
+                crate::surface::walk_expr(e, &mut |sub: &Expr| match &sub.kind {
+                    ExprKind::Var(n) => {
+                        if !stmt_vars.contains(n) {
+                            stmt_vars.push(n.clone());
+                        }
+                    }
+                    ExprKind::Dot { name, .. } => {
+                        if !dot_methods.contains(name) {
+                            dot_methods.push(name.clone());
+                        }
+                    }
+                    ExprKind::OpSymbol { symbol, .. } if symbol == "++" => {
+                        let s = "List::append".to_string();
+                        if !stmt_vars.contains(&s) {
+                            stmt_vars.push(s);
+                        }
+                    }
+                    _ => {}
+                });
+            }
+            fn walk_stmt_ty(
+                t: &heather_syntax::ast::Ty,
+                stmt_vars: &mut Vec<String>,
+                dot_methods: &mut Vec<String>,
+                owners: &mut Vec<String>,
+            ) {
+                match &t.kind {
+                    heather_syntax::ast::TyKind::OfExpr(e)
+                    | heather_syntax::ast::TyKind::TypeOf(e)
+                    | heather_syntax::ast::TyKind::Fin(e) => walk_stmt_expr(e, stmt_vars, dot_methods),
+                    heather_syntax::ast::TyKind::Eq(a, b) => {
+                        walk_stmt_expr(a, stmt_vars, dot_methods);
+                        walk_stmt_expr(b, stmt_vars, dot_methods);
+                    }
+                    heather_syntax::ast::TyKind::Named { name, args } => {
+                        if !stmt_vars.contains(name) {
+                            stmt_vars.push(name.clone());
+                        }
+                        let owner = name.rsplit("::").next().unwrap_or(name).to_string();
+                        if !owners.contains(&owner) {
+                            owners.push(owner);
+                        }
+                        for a in args {
+                            walk_stmt_ty(a, stmt_vars, dot_methods, owners);
+                        }
+                    }
+                    heather_syntax::ast::TyKind::Fn { dom, cod, .. } => {
+                        walk_stmt_ty(dom, stmt_vars, dot_methods, owners);
+                        walk_stmt_ty(cod, stmt_vars, dot_methods, owners);
+                    }
+                    heather_syntax::ast::TyKind::Vec { elem, len } => {
+                        walk_stmt_ty(elem, stmt_vars, dot_methods, owners);
+                        walk_stmt_expr(len, stmt_vars, dot_methods);
+                    }
+                    heather_syntax::ast::TyKind::Squash(inner) => walk_stmt_ty(inner, stmt_vars, dot_methods, owners),
+                    heather_syntax::ast::TyKind::Tuple { fields, .. } => {
+                        for f in fields {
+                            walk_stmt_ty(&f.ty, stmt_vars, dot_methods, owners);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for p in &decl.params {
+                walk_stmt_ty(&p.ty, &mut stmt_vars, &mut dot_methods, &mut owners);
+            }
+            walk_stmt_ty(&decl.result, &mut stmt_vars, &mut dot_methods, &mut owners);
+            for v in stmt_vars {
+                push_uniq(&mut heads, v);
+            }
+            if !dot_methods.is_empty() {
+                let own_recs: Vec<String> = self.pass.recursions.borrow().keys().cloned().collect();
+                for m in &dot_methods {
+                    for rec in &own_recs {
+                        if rec.rsplit("::").next() == Some(m.as_str()) {
+                            push_uniq(&mut heads, rec.clone());
+                        }
+                    }
+                    for owner in &owners {
+                        let cand = format!("{owner}::{m}");
+                        if NameLookup(self).key_of_kinds(&cand, crate::names::ANY_KIND).is_some() {
+                            push_uniq(&mut heads, cand);
+                        }
+                    }
+                }
+            }
+        }
         for head in heads {
             let designed = format!("{head}::induct");
             let lookup = NameLookup(self);
@@ -327,8 +442,15 @@ impl DeclarationsMut<'_> {
             // importer builds the principle from it, as the function's own
             // module would have.
             let recorded = if module == self.names.module() {
-                self.pass.recursions.borrow().get(&base).cloned()
-                    .or_else(|| asked.contains(&head).then(|| self.cases_only(&module, &base)).flatten())
+                self.pass.recursions.borrow().get(&base).cloned().or_else(|| {
+                    uses_auto_induct.then(|| {
+                        self.names.surface_decl_in(&module, &base).filter(|f| {
+                            f.kind == DeclKind::Fn && f.decreases.is_none() && f.partial.is_none() && branch_equations::candidate(f)
+                                && !loops::has_loop(f) && branch_equations::recursive(f, base_name(&f.name))
+                        }).map(|f| (Rc::new(f.clone()), branch_equations::Recursion::Structural))
+                    }).flatten()
+                })
+                .or_else(|| asked.contains(&head).then(|| self.cases_only(&module, &base)).flatten())
             } else {
                 self.names.surface_decl_in(&module, &base).filter(|f| {
                     f.kind == DeclKind::Fn && f.decreases.is_none() && f.partial.is_none() && branch_equations::candidate(f)
@@ -436,6 +558,234 @@ impl DeclarationsMut<'_> {
         }
     }
 
+    /// Validate and register a checked `csimp theorem`
+    /// (`issues/csimp-verified-computational-replacement.md`):
+    ///
+    /// Under zero or more leading `Π`-binders, the theorem's kernel statement
+    /// must be an equality `lhs = rhs` (`Id` or `sEq`) where `lhs` and `rhs`
+    /// are defined `Layer::Code` global constants applied to the exact same
+    /// sequence of distinct bound variables covering every leading binder, and
+    /// adding `src → dst` introduces neither a duplicate replacement nor a
+    /// cycle.
+    fn register_csimp(&mut self, decl: &Decl) -> R<()> {
+        let refuse = |msg: String| Err(ElabError::Elab { msg, span: decl.span });
+        let Some(thm_key) = self.key_of(&decl.name) else {
+            return refuse(format!("`{}` is not a declared global", decl.name));
+        };
+        let Some(info) = self.names.global(&thm_key) else {
+            return refuse(format!("`{}` is not a declared global", decl.name));
+        };
+        let abs = info.abs as usize;
+        let Some(GlobalBinding::Tm { ctx, ty, .. }) = self.psi.bindings.get(abs) else {
+            return refuse(format!("`{}` is not a term declaration", decl.name));
+        };
+        if !ctx.entries.is_empty() {
+            return refuse(format!(
+                "`{}` has an open local context and cannot be registered as `csimp`",
+                decl.name
+            ));
+        }
+        let ty = Rc::clone(ty);
+
+        let mut num_binders = 0u32;
+        let mut cur: &Type = &ty;
+        while let Type::Pi { cod, .. } = cur {
+            num_binders += 1;
+            cur = cod;
+        }
+
+        let (lhs, rhs) = match cur {
+            Type::Id { lhs, rhs, .. } | Type::SEq { lhs, rhs, .. } => (lhs, rhs),
+            Type::El { tm, .. } => match &**tm {
+                Term::TmId { lhs, rhs, .. } | Term::TmSEq { lhs, rhs, .. } => (lhs, rhs),
+                _ => {
+                    return refuse(format!(
+                        "`csimp theorem {}` must conclude with an equality `f(…) = f_fast(…)`",
+                        decl.name
+                    ));
+                }
+            },
+            _ => {
+                return refuse(format!(
+                    "`csimp theorem {}` must conclude with an equality `f(…) = f_fast(…)`",
+                    decl.name
+                ));
+            }
+        };
+
+        fn decompose_side(
+            side: &Term,
+            scope_abs: usize,
+            label: &str,
+            decl_name: &str,
+            span: Span,
+        ) -> R<(usize, Vec<u32>, Vec<u32>)> {
+            let mut app_args: Vec<u32> = Vec::new();
+            let mut cur = side;
+            loop {
+                match cur {
+                    Term::App { fun, arg, .. } | Term::AppAt { fun, arg } => {
+                        let Term::Var(v) = &**arg else {
+                            return Err(ElabError::Elab {
+                                msg: format!(
+                                    "the {label} of `csimp theorem {decl_name}` must apply a single global \
+                                     constant directly to bound variables"
+                                ),
+                                span,
+                            });
+                        };
+                        app_args.push(v.0);
+                        cur = fun;
+                    }
+                    Term::GlobalTm { var, subst } => {
+                        if !matches!(subst.tail, heather_kernel::term::SubstTail::Empty) {
+                            return Err(ElabError::Elab {
+                                msg: format!(
+                                    "the {label} of `csimp theorem {decl_name}` has an open substitution tail"
+                                ),
+                                span,
+                            });
+                        }
+                        let mut subst_args = Vec::with_capacity(subst.terms.len());
+                        for t in &subst.terms {
+                            let Term::Var(v) = &**t else {
+                                return Err(ElabError::Elab {
+                                    msg: format!(
+                                        "the {label} of `csimp theorem {decl_name}` must apply a single global \
+                                         constant directly to bound variables"
+                                    ),
+                                    span,
+                                });
+                            };
+                            subst_args.push(v.0);
+                        }
+                        let Some(target_abs) = var.position(scope_abs) else {
+                            return Err(ElabError::Elab {
+                                msg: format!(
+                                    "the {label} of `csimp theorem {decl_name}` references an out-of-scope global"
+                                ),
+                                span,
+                            });
+                        };
+                        app_args.reverse();
+                        return Ok((target_abs, subst_args, app_args));
+                    }
+                    _ => {
+                        return Err(ElabError::Elab {
+                            msg: format!(
+                                "the {label} of `csimp theorem {decl_name}` must be a single defined global \
+                                 constant applied to bound variables"
+                            ),
+                            span,
+                        });
+                    }
+                }
+            }
+        }
+
+        let (src_abs, src_subst, src_apps) =
+            decompose_side(lhs, abs, "left-hand side", &decl.name, decl.span)?;
+        let (dst_abs, dst_subst, dst_apps) =
+            decompose_side(rhs, abs, "right-hand side", &decl.name, decl.span)?;
+
+        let mut seen = std::collections::HashSet::with_capacity(src_subst.len() + src_apps.len());
+        for &v in src_subst.iter().chain(src_apps.iter()) {
+            if v >= num_binders {
+                return refuse(format!(
+                    "the left-hand side of `csimp theorem {}` references a variable outside its leading parameters",
+                    decl.name
+                ));
+            }
+            if !seen.insert(v) {
+                return refuse(format!(
+                    "the left-hand side of `csimp theorem {}` must apply the function to distinct bound variables",
+                    decl.name
+                ));
+            }
+        }
+        if seen.len() != num_binders as usize {
+            return refuse(format!(
+                "every parameter of `csimp theorem {}` must be passed directly to both functions \
+                 (conditional equalities or extra hypotheses cannot be registered as `csimp`)",
+                decl.name
+            ));
+        }
+
+        if src_subst != dst_subst || src_apps != dst_apps {
+            return refuse(format!(
+                "the right-hand side of `csimp theorem {}` must pass the exact same arguments \
+                 in the exact same order as the left-hand side",
+                decl.name
+            ));
+        }
+
+        let (src_ctx_len, src_has_body, src_layer) = match self.psi.bindings.get(src_abs) {
+            Some(GlobalBinding::Tm { ctx, body, layer, .. }) => (ctx.entries.len(), body.is_some(), *layer),
+            _ => return refuse(format!("the left-hand side of `csimp theorem {}` is not a term definition", decl.name)),
+        };
+        let (dst_ctx_len, dst_has_body, dst_layer) = match self.psi.bindings.get(dst_abs) {
+            Some(GlobalBinding::Tm { ctx, body, layer, .. }) => (ctx.entries.len(), body.is_some(), *layer),
+            _ => return refuse(format!("the right-hand side of `csimp theorem {}` is not a term definition", decl.name)),
+        };
+        if !src_has_body {
+            return refuse(format!(
+                "the left-hand side of `csimp theorem {}` is opaque (a theorem or axiom) and has no body to replace",
+                decl.name
+            ));
+        }
+        if !dst_has_body {
+            return refuse(format!(
+                "the right-hand side of `csimp theorem {}` has no computational body (it is a theorem or axiom)",
+                decl.name
+            ));
+        }
+        if src_layer != Layer::Code || dst_layer != Layer::Code {
+            return refuse(format!(
+                "`csimp theorem {}` may only replace layer-c functions",
+                decl.name
+            ));
+        }
+        if src_ctx_len != dst_ctx_len {
+            return refuse(format!(
+                "the two functions in `csimp theorem {}` have incompatible calling conventions",
+                decl.name
+            ));
+        }
+
+        let Some(src_key) = self.names.global_name_at(src_abs as u32).map(str::to_string) else {
+            return refuse(format!("the left-hand side of `csimp theorem {}` is not a named global", decl.name));
+        };
+        let Some(dst_key) = self.names.global_name_at(dst_abs as u32).map(str::to_string) else {
+            return refuse(format!("the right-hand side of `csimp theorem {}` is not a named global", decl.name));
+        };
+
+        if src_key == dst_key {
+            return refuse(format!(
+                "`csimp theorem {}` cannot replace `{src_key}` with itself",
+                decl.name
+            ));
+        }
+        if let Some(prev) = self.traits.csimp_rule(&src_key) {
+            return refuse(format!(
+                "`{src_key}` already has a `csimp` replacement (`{}` via `{}`)",
+                prev.dst, prev.theorem
+            ));
+        }
+        if let Some(chain) = self.traits.csimp_cycle(&src_key, &dst_key) {
+            return refuse(format!(
+                "registering `csimp` replacement `{src_key}` → `{dst_key}` would create a cycle: {}",
+                chain.join(" → ")
+            ));
+        }
+
+        crate::module_delta::DeltasMut(self).semantic_commit_csimp(crate::traits::CsimpRule {
+            src: src_key,
+            dst: dst_key,
+            theorem: thm_key,
+        });
+        Ok(())
+    }
+
     fn elab_decl_owned(&mut self, decl: &Decl) -> R<()> {
         // `unfolding f, g`: the declaration sees through these interface
         // definitions, its gate included (docs/language/interface-definitions-design.md §4).
@@ -464,6 +814,25 @@ impl DeclarationsMut<'_> {
             Resolution(self).evidence_shape(decl)?;
             self.elab_decl_one(decl, None)?;
             return ResolutionMut(self).register_evidence(decl);
+        }
+        // A `csimp theorem` is an ordinary theorem proving `f(…) = f_fast(…)`,
+        // validated and registered for the untrusted evaluator (`crates/run`)
+        // once it has passed the kernel gate
+        // (issues/csimp-verified-computational-replacement.md).
+        if decl.is_csimp {
+            if decl.kind != DeclKind::Theorem {
+                return err(
+                    "`csimp` marks a `theorem`: a computational replacement is a proved equality \
+                     `f(…) = f_fast(…)` for the evaluator",
+                    decl.span,
+                );
+            }
+            let mut plain = decl.clone();
+            plain.is_csimp = false;
+            return self.session_transaction(|me| {
+                DeclarationsMut(me).elab_decl_owned(&plain)?;
+                DeclarationsMut(me).register_csimp(decl)
+            });
         }
         // An `interface fn` is elaborated as the `fn` it is, then registered,
         // with its unfolding equations beside it
@@ -973,18 +1342,44 @@ impl DeclarationsMut<'_> {
     fn elab_loop_decl(&mut self, decl: &Decl) -> R<()> {
         // A range of numerals lists `Nat`s, and counts words where the body
         // needs its index to be one (docs/language/sequencing-surface-design.md §21):
-        // read at `Nat` first, which every range read before, and at `u64`
-        // where that is refused.
+        // in plain code, read at `Nat` first, which every range read before,
+        // and at `u64` where that is refused. Under a compiled prefix
+        // generator (`owned fn`, `runtime fn`), a numeral range whose index is
+        // unused (`for _ in 0..64`) would otherwise elaborate as `List<Nat>`
+        // and miss native lowering, so try `u64` words first and fall back to
+        // `Nat` lists only where the word reading is refused.
         // A range bounded by a `Nat` (`0..xs.len()`) is read last as a
         // count under its test (`Ranges::Counted`), where the body needs the
         // bound as a fact (`xs.at(i)`).
-        let lists = self.session_transaction(|me| DeclarationsMut(me).elab_loop_family(decl, loops::Ranges::Lists));
-        let lists = match lists {
+        let run = |me: &mut Self, ranges: loops::Ranges| {
+            let saved_methods = me.scope.loop_methods.as_ref().map(Vec::len);
+            let res = me.session_transaction(|me| DeclarationsMut(me).elab_loop_family(decl, ranges));
+            if res.is_err()
+                && let (Some(methods), Some(len)) = (me.scope.loop_methods.as_mut(), saved_methods)
+            {
+                methods.truncate(len);
+            }
+            res
+        };
+        let numeral = loops::has_numeral_range(decl);
+        let first = if self.scope.prefer_word_ranges && numeral {
+            loops::Ranges::Words
+        } else {
+            loops::Ranges::Lists
+        };
+        let tried = run(self, first);
+        let tried = match tried {
             Ok(()) => Ok(()),
-            Err(e) if loops::has_numeral_range(decl) => {
-                self.session_transaction(|me| DeclarationsMut(me).elab_loop_family(decl, loops::Ranges::Words)).map_err(|w| match (e, w) {
-                    (ElabError::Elab { msg, span }, ElabError::Elab { msg: wmsg, .. }) => ElabError::Elab {
-                        msg: format!("{msg}\n(read with the range counting `u64` words instead: {wmsg})"),
+            Err(e) if numeral && !(first == loops::Ranges::Words && e.message().contains("this module needs `import loop;`")) => {
+                let second = if first == loops::Ranges::Words { loops::Ranges::Lists } else { loops::Ranges::Words };
+                let label = if second == loops::Ranges::Words {
+                    "read with the range counting `u64` words instead"
+                } else {
+                    "read with the range listing `Nat`s instead"
+                };
+                run(self, second).map_err(|alt| match (e, alt) {
+                    (ElabError::Elab { msg, span }, ElabError::Elab { msg: alt_msg, .. }) => ElabError::Elab {
+                        msg: format!("{msg}\n({label}: {alt_msg})"),
                         span,
                     },
                     (e, _) => e,
@@ -992,9 +1387,9 @@ impl DeclarationsMut<'_> {
             }
             Err(e) => Err(e),
         };
-        match lists {
+        match tried {
             Err(e) if loops::has_bounded_range(decl) => {
-                self.session_transaction(|me| DeclarationsMut(me).elab_loop_family(decl, loops::Ranges::Counted)).map_err(|_| e)
+                run(self, loops::Ranges::Counted).map_err(|_| e)
             }
             other => other,
         }
@@ -1019,7 +1414,9 @@ impl DeclarationsMut<'_> {
         for part in &family.parts {
             match part {
                 loops::Part::State(d) => self.elab_inductive(d)?,
-                loops::Part::Decl(d) => self.elab_decl(d).map_err(|e| match e {
+                loops::Part::Decl(d) => {
+                    let is_outer = d.name == decl.name;
+                    self.scoped(|s| &mut s.skip_branch_equations, is_outer, |me| me.elab_decl(d)).map_err(|e| match e {
                     // A pass that goes round owes the measure's decrease
                     // (docs/language/loop-combinator-design.md §5).
                     ElabError::Elab { msg, span } if family.decreases.iter().any(|(s, _)| *s == span)
@@ -1033,7 +1430,8 @@ impl DeclarationsMut<'_> {
                         }
                     }
                     e => e,
-                })?,
+                })?
+                },
             }
         }
         // §7.1: always attempted, and never a reason to refuse `f` — the
@@ -1651,13 +2049,13 @@ impl DeclarationsMut<'_> {
             if let (Some(kept), Some(proof), GlobalBinding::Tm { ty, .. }) =
                 (&mut self.pass.export_proofs, aux_proof, &lemma)
             {
-                kept.insert(aux_abs, (Rc::clone(ty), proof));
+                kept.insert(aux_abs, (Rc::clone(ty), Rc::new(heather_kernel::term::SealedProof::new(proof))));
             }
             self.psi.commit(lemma);
         }
         let abs = self.psi.bindings.len() as u32;
         if let (Some(kept), Some(proof), GlobalBinding::Tm { ty, .. }) = (&mut self.pass.export_proofs, export_proof, &binding) {
-            kept.insert(abs as usize, (Rc::clone(ty), proof));
+            kept.insert(abs as usize, (Rc::clone(ty), Rc::new(heather_kernel::term::SealedProof::new(proof))));
         }
         match sealed {
             Some(proof) => self.psi.commit_sealed(binding, proof),

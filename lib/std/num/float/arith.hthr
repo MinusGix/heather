@@ -1,12 +1,18 @@
 // Arithmetic on floats (docs/library/floating-point-design.md §7.1, §14; roadmap
 // submilestone `float-arith`).
 //
-// Every operation computes its exact result and rounds it once. Addition,
-// subtraction, multiplication and fused multiply-add have an exact `Dyadic`
-// result and round it with `Format::round_exact`; division's exact result is
-// the rational `a / b`, whose magnitude meets the half-unit grid through the
-// binary long division `round_rat` uses. Each operation then has three kinds
-// of theorem:
+// Every operation computes its exact result and rounds it once. A product
+// and a conversion have an exact `Dyadic` result and round it with
+// `Format::round_exact`; a sum and a fused multiply-add round with
+// `Format::round_sum`, which forms the exact sum unless one term lies wholly
+// below the other's last place and is then a sticky bit. Both go through
+// `Format::round_at` (round_at.hthr), whose cost follows the mantissa's width
+// and not the format's exponent range, so these operations evaluate at
+// binary64. Division's exact result is the rational `a / b`, which
+// `Format::round_quot` divides out to a few bits past the precision and hands
+// to `round_at` with the remainder as the sticky bit; the square root does the
+// same with an integer root.
+// Each operation then has three kinds of theorem:
 //
 // - a value theorem: the result is a correct rounding of the exact value, in
 //   every mode, with no side condition (`Finite::add_correct` …), and the
@@ -44,6 +50,7 @@ import rat;
 import dyadic;
 import float;
 import round;
+import round_at;
 import error;
 
 // ---------------------------------------------------------------------------
@@ -66,7 +73,7 @@ fn Mode::sum_zero_neg(self m: Mode, a, b: Bool) → Bool {
 // Finite operands.
 
 fn Finite::add({F: Format}, self a, b: Finite(F), mode: Mode := Mode::NearestEven) → Float(F) {
-    F.round_exact(mode, a.dyadic() + b.dyadic(), mode.sum_zero_neg(a.neg, b.neg))
+    F.round_sum(mode, a.dyadic(), b.dyadic(), mode.sum_zero_neg(a.neg, b.neg))
 }
 
 // `a - b` is `a + (-b)`, as IEEE defines it, so `x - x` is `+0`.
@@ -79,25 +86,63 @@ fn Finite::mul({F: Format}, self a, b: Finite(F), mode: Mode := Mode::NearestEve
 // `a · b + c` with one rounding. An exact zero takes the sum's rule with the
 // product signed as a product.
 fn Finite::fma({F: Format}, self a, b, c: Finite(F), mode: Mode := Mode::NearestEven) → Float(F) {
-    F.round_exact(mode, a.dyadic() * b.dyadic() + c.dyadic(), mode.sum_zero_neg(a.neg.xor(b.neg), c.neg))
+    F.round_sum(mode, a.dyadic() * b.dyadic(), c.dyadic(), mode.sum_zero_neg(a.neg.xor(b.neg), c.neg))
 }
 
 // The exact quotient. `Rat::recip` is total, so at a zero divisor this is
 // zero; `Float::div` never asks for it there.
 fn Finite::quot({F: Format}, self a, b: Finite(F)) → Rat { a.val() * b.val().recip() }
 
-// The quotient's magnitude in half-units with its sticky bit, and the
-// exclusive or of the signs.
+// The magnitudes' quotient at the difference of the exponents, with the
+// exclusive or of the signs. A zero divisor gives the zero `Finite::quot`
+// names.
 fn Finite::div({F: Format}, self a, b: Finite(F), mode: Mode := Mode::NearestEven) → Float(F) {
-    F.round_signed(mode, a.neg.xor(b.neg), F.rat_h(a.quot(b)), F.rat_st(a.quot(b)))
+    match b.mag {
+        Zero => Fin(Finite::zero(F, a.neg.xor(b.neg))),
+        Succ(_) => F.round_quot(mode, a.neg.xor(b.neg), a.mag, b.mag, a.q() - b.q()),
+    }
+}
+
+theorem Finite::val_of_mag_zero({F: Format}, a: Finite(F), em: a.mag = 0): a.val() ≈ 0 {
+    let z: (Dyadic(0, a.q()).rat() ≈ 0) = Rat::same_trans(x := Dyadic(0, a.q()).rat(), y := Dyadic::rat(0), z := 0, hxy := Dyadic::zero_mant(a.q()), hyz := Dyadic::rat_zero());
+    let pm: (Dyadic(a.mag.int(), a.q()).rat() ≈ 0) = j(sym(em), λ k _ => Dyadic(k.int(), a.q()).rat() ≈ 0, z);
+    let nm: (Dyadic(-a.mag.int(), a.q()).rat() ≈ 0) = j(sym(em), λ k _ => Dyadic(-k.int(), a.q()).rat() ≈ 0, z);
+    match a.neg { False => pm, True => nm }
+}
+
+theorem Finite::val_neg_lt({F: Format}, a: Finite(F), ea: a.neg = True, k: Nat, em: a.mag = k + 1): a.val() < 0 {
+    let z: (Dyadic(0, a.q()).rat() ≈ 0) = Rat::same_trans(x := Dyadic(0, a.q()).rat(), y := Dyadic::rat(0), z := 0, hxy := Dyadic::zero_mant(a.q()), hyz := Dyadic::rat_zero());
+    let l: (Dyadic(-(k + 1).int(), a.q()).rat() < Dyadic(0, a.q()).rat()) = Dyadic::lt_of_mant_lt(-(k + 1).int(), 0, a.q(), omega);
+    let base: (Dyadic(-(k + 1).int(), a.q()).rat() < 0) = Rat::lt_respects(Dyadic(-(k + 1).int(), a.q()).rat().same_refl(), z, l);
+    let at_mag: (Dyadic(-a.mag.int(), a.q()).rat() < 0) = j(sym(em), λ m _ => Dyadic(-m.int(), a.q()).rat() < 0, base);
+    j(sym(ea), λ b _ => Dyadic(match b { False => a.mag.int(), True => -a.mag.int() }, a.q()).rat() < 0, at_mag)
+}
+
+theorem Finite::val_pos_lt({F: Format}, a: Finite(F), ea: a.neg = False, k: Nat, em: a.mag = k + 1): 0 < a.val() {
+    let z: (Dyadic(0, a.q()).rat() ≈ 0) = Rat::same_trans(x := Dyadic(0, a.q()).rat(), y := Dyadic::rat(0), z := 0, hxy := Dyadic::zero_mant(a.q()), hyz := Dyadic::rat_zero());
+    let l: (Dyadic(0, a.q()).rat() < Dyadic((k + 1).int(), a.q()).rat()) = Dyadic::lt_of_mant_lt(0, (k + 1).int(), a.q(), omega);
+    let base: (0 < Dyadic((k + 1).int(), a.q()).rat()) = Rat::lt_respects(z, Dyadic((k + 1).int(), a.q()).rat().same_refl(), l);
+    let at_mag: (0 < Dyadic(a.mag.int(), a.q()).rat()) = j(sym(em), λ m _ => 0 < Dyadic(m.int(), a.q()).rat(), base);
+    j(sym(ea), λ b _ => 0 < Dyadic(match b { False => a.mag.int(), True => -a.mag.int() }, a.q()).rat(), at_mag)
+}
+
+// The sign of a finite float, decided: a zero of either sign, positive, or
+// negative.
+fn Finite::sign_dec({F: Format}, self a: Finite(F)) → a.mag = 0 ∨ (0 < a.val() ∨ a.val() < 0) {
+    match a.mag as λ m => a.mag = m → a.mag = 0 ∨ (0 < a.val() ∨ a.val() < 0) {
+        Zero => λ em => Inl(em),
+        Succ(k) => λ em => Inr(match a.neg as λ s => a.neg = s → 0 < a.val() ∨ a.val() < 0 {
+            False => λ ea => Inl(Finite::val_pos_lt(a, ea, k, em)),
+            True => λ ea => Inr(Finite::val_neg_lt(a, ea, k, em)),
+        }(refl)),
+    }(refl)
 }
 
 // ---------------------------------------------------------------------------
 // Value theorems: each result is a correct rounding of the exact value.
 
 theorem Finite::add_correct({F: Format}, a, b: Finite(F), mode: Mode): RoundsTo(F, mode, a.val() + b.val(), a.add(b, mode := mode)) {
-    F.rounds_respects(mode, a.val() + b.val(), (a.dyadic() + b.dyadic()).rat(), ring, a.add(b, mode := mode),
-        F.round_exact_correct(mode, a.dyadic() + b.dyadic(), mode.sum_zero_neg(a.neg, b.neg)))
+    F.round_sum_correct(mode, a.dyadic(), b.dyadic(), mode.sum_zero_neg(a.neg, b.neg))
 }
 
 theorem Finite::sub_correct({F: Format}, a, b: Finite(F), mode: Mode): RoundsTo(F, mode, a.val() - b.val(), a.sub(b, mode := mode)) {
@@ -111,35 +156,83 @@ theorem Finite::mul_correct({F: Format}, a, b: Finite(F), mode: Mode): RoundsTo(
 }
 
 theorem Finite::fma_correct({F: Format}, a, b, c: Finite(F), mode: Mode): RoundsTo(F, mode, a.val() * b.val() + c.val(), a.fma(b, c, mode := mode)) {
-    let d = a.dyadic() * b.dyadic() + c.dyadic();
-    let e: (d.rat() ≈ a.val() * b.val() + c.val()) = ring;
-    F.rounds_respects(mode, a.val() * b.val() + c.val(), d.rat(), Rat::same_sym(e), a.fma(b, c, mode := mode),
-        F.round_exact_correct(mode, d, mode.sum_zero_neg(a.neg.xor(b.neg), c.neg)))
+    let e: (a.val() * b.val() + c.val() ≈ (a.dyadic() * b.dyadic()).rat() + c.dyadic().rat()) = ring;
+    F.rounds_respects(mode, a.val() * b.val() + c.val(), (a.dyadic() * b.dyadic()).rat() + c.dyadic().rat(), e, a.fma(b, c, mode := mode),
+        F.round_sum_correct(mode, a.dyadic() * b.dyadic(), c.dyadic(), mode.sum_zero_neg(a.neg.xor(b.neg), c.neg)))
 }
 
-// The quotient's sign is the exclusive or of the operands' signs, so its
-// magnitude is the quotient or its negation.
-theorem Finite::quot_signed({F: Format}, a, b: Finite(F)): F.SignedApprox(a.quot(b), a.neg.xor(b.neg), F.rat_h(a.quot(b)), F.rat_st(a.quot(b))) {
+// A float's value is its magnitude's, or the negation.
+theorem Finite::val_of_pos({F: Format}, a: Finite(F), ea: a.neg = False): a.val() ≈ Dyadic(a.mag.int(), a.q()).rat() {
+    j(sym(ea), λ s _ => Dyadic(match s { False => a.mag.int(), True => -a.mag.int() }, a.q()).rat() ≈ Dyadic(a.mag.int(), a.q()).rat(),
+        Dyadic(a.mag.int(), a.q()).rat().same_refl())
+}
+
+theorem Finite::val_of_neg({F: Format}, a: Finite(F), ea: a.neg = True): a.val() ≈ -Dyadic(a.mag.int(), a.q()).rat() {
+    j(sym(ea), λ s _ => Dyadic(match s { False => a.mag.int(), True => -a.mag.int() }, a.q()).rat() ≈ -Dyadic(a.mag.int(), a.q()).rat(),
+        Dyadic(a.mag.int(), a.q()).rat_neg())
+}
+
+// At a zero divisor the quotient is zero.
+theorem Finite::quot_zero({F: Format}, a, b: Finite(F), em: b.mag = 0): a.quot(b) ≈ 0 {
+    let r0: (b.val().recip() ≈ 0) = Rat::recip_respects(Finite::val_of_mag_zero(b, em));
+    Rat::same_trans(Rat::mul_respects(a.val().same_refl(), r0), a.val().mul_zero())
+}
+
+// The quotient's sign is the exclusive or of the operands' signs, and its
+// magnitude is the magnitudes' quotient at the difference of the exponents.
+theorem Finite::quot_signed({F: Format}, a, b: Finite(F), k: Nat, em: b.mag = k + 1):
+    Dyadic::SignedQuot(a.quot(b), a.neg.xor(b.neg), a.mag, b.mag, a.q() - b.q(), b.q())
+{
     let x = a.quot(b);
-    let h = F.rat_h(x);
-    let st = F.rat_st(x);
-    let ap = F.rat_approx(x);
-    let pos = λ (nn: 0 <= x) => F.approx_respects(x.abs(), x, h, st, x.abs_of_nonneg(nn), ap);
-    let neg = λ (np: x <= 0) => F.approx_respects(x.abs(), -x, h, st, x.abs_of_nonpos(np), ap);
-    match a.neg as λ s => a.neg = s → F.SignedApprox(x, s.xor(b.neg), h, st) {
-        False => λ ea => match b.neg as λ t => b.neg = t → F.SignedApprox(x, t, h, st) {
-            False => λ eb => pos(Rat::mul_nonneg(Finite::val_nonneg_of_pos(a, ea), Rat::recip_nonneg(Finite::val_nonneg_of_pos(b, eb)))),
-            True => λ eb => neg(Rat::mul_nonpos_r(Finite::val_nonneg_of_pos(a, ea), Rat::recip_nonpos(Finite::val_nonpos_of_neg(b, eb)))),
+    let A = Dyadic(a.mag.int(), a.q()).rat();
+    let B = Dyadic(b.mag.int(), b.q()).rat();
+    let nz: ¬(b.val() ≈ 0) = match b.sign_dec() {
+        Inl(z) => false_elim(omega(z, em)),
+        Inr(s) => match s {
+            Inl(pos) => λ (e: b.val() ≈ 0) => Rat::lt_irrefl(0, Rat::lt_respects(Rat::same_refl(0), e, pos)),
+            Inr(neg) => λ (e: b.val() ≈ 0) => Rat::lt_irrefl(0, Rat::lt_respects(e, Rat::same_refl(0), neg)),
+        },
+    };
+    let xb: (x * b.val() ≈ a.val()) = Rat::same_trans(Rat::mul_assoc(a.val(), b.val().recip(), b.val()),
+        Rat::same_trans(Rat::mul_respects(a.val().same_refl(), Rat::same_trans(Rat::mul_comm(b.val().recip(), b.val()), b.val().mul_recip(nz))), a.val().mul_one()));
+    let ex: ((a.q() - b.q()) + b.q() = a.q()) = omega;
+    let at: (A ≈ Dyadic(a.mag.int(), (a.q() - b.q()) + b.q()).rat()) = j(sym(ex), λ v _ => A ≈ Dyadic(a.mag.int(), v).rat(), A.same_refl());
+    let pos = λ (h: x * B ≈ A) => {
+        let r: Dyadic::IsQuot(x, a.mag, b.mag, a.q() - b.q(), b.q()) = Rat::same_trans(h, at);
+        r
+    };
+    let neg = λ (h: -x * B ≈ A) => {
+        let r: Dyadic::IsQuot(-x, a.mag, b.mag, a.q() - b.q(), b.q()) = Rat::same_trans(h, at);
+        r
+    };
+    let to = λ (bv: Rat) (av: Rat) (vb: b.val() ≈ bv) (va: a.val() ≈ av) => {
+        let r: (x * bv ≈ av) = Rat::same_trans(Rat::mul_respects(x.same_refl(), Rat::same_sym(vb)), Rat::same_trans(xb, va));
+        r
+    };
+    match a.neg as λ s => a.neg = s → Dyadic::SignedQuot(x, s.xor(b.neg), a.mag, b.mag, a.q() - b.q(), b.q()) {
+        False => λ ea => match b.neg as λ t => b.neg = t → Dyadic::SignedQuot(x, t, a.mag, b.mag, a.q() - b.q(), b.q()) {
+            False => λ eb => pos(to(B, A, Finite::val_of_pos(b, eb), Finite::val_of_pos(a, ea))),
+            True => λ eb => neg(linarith(to(-B, A, Finite::val_of_neg(b, eb), Finite::val_of_pos(a, ea)))),
         }(refl),
-        True => λ ea => match b.neg as λ t => b.neg = t → F.SignedApprox(x, !t, h, st) {
-            False => λ eb => neg(Rat::mul_nonpos_l(Finite::val_nonpos_of_neg(a, ea), Rat::recip_nonneg(Finite::val_nonneg_of_pos(b, eb)))),
-            True => λ eb => pos(Rat::mul_nonneg_of_nonpos(Finite::val_nonpos_of_neg(a, ea), Rat::recip_nonpos(Finite::val_nonpos_of_neg(b, eb)))),
+        True => λ ea => match b.neg as λ t => b.neg = t → Dyadic::SignedQuot(x, !t, a.mag, b.mag, a.q() - b.q(), b.q()) {
+            False => λ eb => neg(linarith(to(B, -A, Finite::val_of_pos(b, eb), Finite::val_of_neg(a, ea)))),
+            True => λ eb => pos(linarith(to(-B, -A, Finite::val_of_neg(b, eb), Finite::val_of_neg(a, ea)))),
         }(refl),
     }(refl)
 }
 
 theorem Finite::div_correct({F: Format}, a, b: Finite(F), mode: Mode): RoundsTo(F, mode, a.quot(b), a.div(b, mode := mode)) {
-    F.round_signed_correct(mode, a.quot(b), a.neg.xor(b.neg), F.rat_h(a.quot(b)), F.rat_st(a.quot(b)), Finite::quot_signed(a, b))
+    match b.mag as λ m => b.mag = m → RoundsTo(F, mode, a.quot(b), match m {
+        Zero => Fin(Finite::zero(F, a.neg.xor(b.neg))),
+        Succ(_) => F.round_quot(mode, a.neg.xor(b.neg), a.mag, b.mag, a.q() - b.q()),
+    }) {
+        Zero => λ em => {
+            let z = Finite::zero(F, a.neg.xor(b.neg));
+            let zv: (z.val() ≈ 0) = Finite::val_of_mag_zero(z, refl);
+            F.rounds_respects(mode, a.quot(b), z.val(), Rat::same_trans(Finite::quot_zero(a, b, em), Rat::same_sym(zv)), Fin(z), F.rounds_exact(mode, z))
+        },
+        Succ(k) => λ em => F.round_quot_correct(mode, a.quot(b), a.neg.xor(b.neg), a.mag, b.mag, a.q() - b.q(), b.q(), omega(em), Finite::quot_signed(a, b, k, em)),
+    }(refl)
 }
 
 // ---------------------------------------------------------------------------
@@ -148,16 +241,13 @@ theorem Finite::div_correct({F: Format}, a, b: Finite(F), mode: Mode): RoundsTo(
 // A sum's result carries the exact sum's sign, and an exact zero sum is the
 // zero `sum_zero_neg` names.
 theorem Finite::add_sign({F: Format}, a, b: Finite(F), mode: Mode): (a.add(b, mode := mode)).SignIs((a.dyadic() + b.dyadic()).sign_or(mode.sum_zero_neg(a.neg, b.neg))) {
-    F.round_exact_sign(mode, a.dyadic() + b.dyadic(), mode.sum_zero_neg(a.neg, b.neg))
+    F.round_sum_sign(mode, a.dyadic(), b.dyadic(), mode.sum_zero_neg(a.neg, b.neg))
 }
-
-theorem Dyadic::zero_of_rat({d: Dyadic}, h: d.rat() ≈ 0): d ≈ 0 { Rat::same_trans(x := d.rat(), y := 0, z := Dyadic::rat(0), hxy := h, hyz := Rat::same_sym(Dyadic::rat_zero())) }
 
 theorem Finite::add_zero({F: Format}, a, b: Finite(F), mode: Mode, zero: a.val() + b.val() ≈ 0):
     a.add(b, mode := mode) = Fin(Finite::zero(F, mode.sum_zero_neg(a.neg, b.neg)))
 {
-    F.round_exact_zero(mode, a.dyadic() + b.dyadic(), mode.sum_zero_neg(a.neg, b.neg),
-        Dyadic::zero_of_rat(ring(zero)))
+    F.round_sum_zero(mode, a.dyadic(), b.dyadic(), mode.sum_zero_neg(a.neg, b.neg), zero)
 }
 
 // `x - x` is `+0`, except `-0` toward `-∞`, whatever the sign of `x`.
@@ -196,7 +286,7 @@ theorem Finite::sign_or_mul_parts(s, t: Bool, m, n: Nat, e: Int):
                 False => right_zero(match s { False => OfNat(Succ(i)), True => -OfNat(Succ(i)) }, s.xor(False)),
                 True => right_zero(match s { False => OfNat(Succ(i)), True => -OfNat(Succ(i)) }, s.xor(True)),
             },
-            Succ(l) => match s {
+            Succ(_) => match s {
                 False => match t { False => refl, True => refl },
                 True => match t { False => refl, True => refl },
             },
@@ -212,19 +302,24 @@ theorem Finite::mul_sign({F: Format}, a, b: Finite(F), mode: Mode): (a.mul(b, mo
 theorem Finite::fma_sign({F: Format}, a, b, c: Finite(F), mode: Mode):
     (a.fma(b, c, mode := mode)).SignIs((a.dyadic() * b.dyadic() + c.dyadic()).sign_or(mode.sum_zero_neg(a.neg.xor(b.neg), c.neg)))
 {
-    F.round_exact_sign(mode, a.dyadic() * b.dyadic() + c.dyadic(), mode.sum_zero_neg(a.neg.xor(b.neg), c.neg))
+    F.round_sum_sign(mode, a.dyadic() * b.dyadic(), c.dyadic(), mode.sum_zero_neg(a.neg.xor(b.neg), c.neg))
 }
 
 theorem Finite::fma_zero({F: Format}, a, b, c: Finite(F), mode: Mode, zero: a.val() * b.val() + c.val() ≈ 0):
     a.fma(b, c, mode := mode) = Fin(Finite::zero(F, mode.sum_zero_neg(a.neg.xor(b.neg), c.neg)))
 {
-    let d = a.dyadic() * b.dyadic() + c.dyadic();
-    let e: (d.rat() ≈ a.val() * b.val() + c.val()) = ring;
-    F.round_exact_zero(mode, d, mode.sum_zero_neg(a.neg.xor(b.neg), c.neg), Dyadic::zero_of_rat(Rat::same_trans(e, zero)))
+    let e: ((a.dyadic() * b.dyadic()).rat() + c.dyadic().rat() ≈ a.val() * b.val() + c.val()) = ring;
+    F.round_sum_zero(mode, a.dyadic() * b.dyadic(), c.dyadic(), mode.sum_zero_neg(a.neg.xor(b.neg), c.neg), Rat::same_trans(e, zero))
 }
 
 theorem Finite::div_sign({F: Format}, a, b: Finite(F), mode: Mode): (a.div(b, mode := mode)).SignIs(a.neg.xor(b.neg)) {
-    F.round_signed_sign(mode, a.neg.xor(b.neg), F.rat_h(a.quot(b)), F.rat_st(a.quot(b)))
+    match b.mag as λ m => (match m as λ _ => Float(F) {
+        Zero => Fin(Finite::zero(F, a.neg.xor(b.neg))),
+        Succ(_) => F.round_quot(mode, a.neg.xor(b.neg), a.mag, b.mag, a.q() - b.q()),
+    }).SignIs(a.neg.xor(b.neg)) {
+        Zero => refl,
+        Succ(_) => F.round_quot_sign(mode, a.neg.xor(b.neg), a.mag, b.mag, a.q() - b.q()),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -309,10 +404,10 @@ theorem Finite::mul_comm({F: Format}, a, b: Finite(F), mode: Mode): Float::Same(
 // the reals (`float-reals`), `√x` itself lies in its cell and the theorem
 // carries over.
 //
-// The computation: `√x` in half-units is the root of `x / 2^(2(qmin - 1))`,
-// which is `mag · 2^(bexp + 2 - qmin)`. Written `N / 2^dn` with `N` and `dn`
-// natural, its root rounded down is `isqrt(⌊N / 2^dn⌋)`, and the root is
-// exact when `h² · 2^dn = N`.
+// The computation takes an integer root at an exponent that leaves a little
+// more than the precision and hands it to `round_at` with "not exact" as the
+// sticky bit (`Finite::sqrt_at` below); the cell is told on the half-unit
+// grid, where the same root function at `qmin - 1` gives `√x` in half-units.
 
 fn Format::grid_sq(self F: Format, m: Int) → Rat { F.grid(m) * F.grid(m) }
 
@@ -496,129 +591,234 @@ theorem Format::witness_approx(self F: Format, h: Nat, st: Bool): F.Approx(F.sqr
     }
 }
 
-// The root's magnitude in half-units, and whether it is inexact.
-fn Finite::sqrt_exp({F: Format}, self a: Finite(F)) → Int { a.bexp.int() + 2 - F.qmin() }
+// The root at any exponent `c`. `√(mag · 2^q)` over `2^c` is the root of
+// `mag · 2^(q - 2c)`; written `N / 2^dn` with `N` and `dn` natural, its root
+// rounded down is `isqrt(⌊N / 2^dn⌋)`, and the root is exact when
+// `m² · 2^dn = N`. At `c = qmin - 1` this is the root in half-units, which
+// the cell and the real-number statement are told in; the rounding takes it
+// at a coarser `c` that leaves a little more than the precision.
+fn Finite::root_exp({F: Format}, self a: Finite(F), c: Int) → Int { a.q() - c - c }
 
-fn Finite::sqrt_up({F: Format}, self a: Finite(F)) → Nat { a.sqrt_exp().pos_part() }
+fn Finite::root_n({F: Format}, self a: Finite(F), c: Int) → Nat { a.mag * Nat::pow_sq(2, a.root_exp(c).pos_part()) }
 
-fn Finite::sqrt_dn({F: Format}, self a: Finite(F)) → Nat { a.sqrt_exp().neg_part() }
+fn Finite::root_m({F: Format}, self a: Finite(F), c: Int) → Nat { (a.root_n(c).shr(a.root_exp(c).neg_part())).isqrt() }
 
-fn Finite::sqrt_n({F: Format}, self a: Finite(F)) → Nat { a.mag * Nat::pow(2, a.sqrt_up()) }
-
-fn Finite::sqrt_h({F: Format}, self a: Finite(F)) → Nat { (a.sqrt_n().shr(a.sqrt_dn())).isqrt() }
-
-fn Finite::sqrt_st({F: Format}, self a: Finite(F)) → Bool {
-    match Succ((a.sqrt_h() * a.sqrt_h()) * Nat::pow(2, a.sqrt_dn())).le_dec(a.sqrt_n()) { Inl(_) => True, Inr(_) => False }
+// Whether `m`, the root at `c`, left something below it.
+fn Finite::root_lost({F: Format}, self a: Finite(F), c: Int, m: Nat) → Bool {
+    match a.root_n(c).leb((m * m) * Nat::pow_sq(2, a.root_exp(c).neg_part())).is_true_dec() { Inl(_) => False, Inr(_) => True }
 }
 
+// The root's magnitude in half-units, and whether it is inexact.
+fn Finite::sqrt_h({F: Format}, self a: Finite(F)) → Nat { a.root_m(F.qmin() - 1) }
+
+fn Finite::sqrt_st({F: Format}, self a: Finite(F)) → Bool { a.root_lost(F.qmin() - 1, a.sqrt_h()) }
+
+// The root on the half-unit grid: right for every float, and as long as the
+// float is far above the grid.
+fn Finite::sqrt_grid({F: Format}, self a: Finite(F), mode: Mode) → Float(F) { F.round_at(mode, False, a.sqrt_h(), F.qmin() - 1, a.sqrt_st()) }
+
+// The exponent that leaves the root `prec + 1` bits: `mag · 2^(q - 2c)` then
+// has `2·prec + 1` bits or one more. Not trusted: `sqrt_at` checks what the
+// rounding needs of it.
+fn Finite::sqrt_fine({F: Format}, self a: Finite(F)) → Int { (a.q() - (F.prec() + F.prec() + 1 - a.mag.width()).int()).shr(1) }
+
+// Exact, or at least `prec + 1` bits of root.
+fn Format::root_wide(self F: Format, m: Nat, st: Bool) → Bool { match st { False => True, True => Nat::pow_sq(2, F.prec()).leb(m) } }
+
+// The root `m` at `c` with sticky bit `st`, rounded if `c` is on the grid
+// and the root is wide enough; the root on the grid otherwise.
+fn Finite::sqrt_at({F: Format}, self a: Finite(F), mode: Mode, c: Int, m: Nat, st: Bool) → Float(F) {
+    match (F.qmin() - 1).leb(c).is_true_dec() {
+        Inl(_) => match F.root_wide(m, st).is_true_dec() { Inl(_) => F.round_at(mode, False, m, c, st), Inr(_) => a.sqrt_grid(mode) },
+        Inr(_) => a.sqrt_grid(mode),
+    }
+}
+
+fn Finite::sqrt_with({F: Format}, self a: Finite(F), mode: Mode, c: Int, m: Nat) → Float(F) { a.sqrt_at(mode, c, m, a.root_lost(c, m)) }
+
+fn Finite::sqrt_from({F: Format}, self a: Finite(F), mode: Mode, c: Int) → Float(F) { a.sqrt_with(mode, c, a.root_m(c)) }
+
 // The rounded root of the magnitude, in every format.
-fn Finite::sqrt_abs({F: Format}, self a: Finite(F), mode: Mode := Mode::NearestEven) → Float(F) { F.round_h(mode, a.sqrt_h(), a.sqrt_st()) }
+fn Finite::sqrt_abs({F: Format}, self a: Finite(F), mode: Mode := Mode::NearestEven) → Float(F) { a.sqrt_from(mode, a.sqrt_fine()) }
 
 // IEEE 754 §9.2: `√-0 = -0`, and the root of a negative nonzero is NaN.
 fn Finite::sqrt({F: Format}, self a: Finite(F), mode: Mode := Mode::NearestEven, nan: F.specials.has_nan().IsTrue() := trivial) → Float(F) {
     match a.neg { False => a.sqrt_abs(mode := mode), True => match a.mag { Zero => Float::Fin(a), Succ(_) => NaN(nan) } }
 }
 
-theorem Finite::sqrt_approx_mag({F: Format}, a: Finite(F)): F.SqrtApprox(Dyadic(a.mag.int(), a.q()).rat(), a.sqrt_h(), a.sqrt_st()) {
-    let g = F.qmin() - 1;
-    let g2 = g + g;
-    let up = a.sqrt_up();
-    let dn = a.sqrt_dn();
-    let N = a.sqrt_n();
+// `√x` against the points `k · 2^c`: `m` of them exactly, or strictly
+// between `m` and `m + 1` (`Dyadic::Brackets` with every bound squared; at
+// `c = qmin - 1` it is `Format::SqrtApprox`).
+fn Dyadic::sq_at(k, c: Int) → Rat { Dyadic(k, c).rat() * Dyadic(k, c).rat() }
+
+fn Dyadic::RootBrackets(x: Rat, m: Nat, c: Int, sticky: Bool) → Type {
+    match sticky { False => x ≈ Dyadic::sq_at(m.int(), c), True => Dyadic::sq_at(m.int(), c) < x ∧ x < Dyadic::sq_at(m.int() + 1, c) }
+}
+
+theorem Dyadic::sq_at_dyadic(k, c: Int): Dyadic::sq_at(k, c) ≈ Dyadic(k * k, c + c).rat() { Rat::same_sym(Dyadic(k, c).rat_mul(Dyadic(k, c))) }
+
+theorem Finite::root_brackets_mag({F: Format}, a: Finite(F), c: Int): Dyadic::RootBrackets(Dyadic(a.mag.int(), a.q()).rat(), a.root_m(c), c, a.root_lost(c, a.root_m(c))) {
+    let x = Dyadic(a.mag.int(), a.q()).rat();
+    let g2 = c + c;
+    let up = a.root_exp(c).pos_part();
+    let dn = a.root_exp(c).neg_part();
+    let N = a.root_n(c);
     let D = Nat::pow(2, dn);
     let M = N.shr(dn);
-    let h = a.sqrt_h();
-    let c = g2 - dn.int();
-    let parts = a.sqrt_exp().pos_sub_neg();
-    let ud: (up = a.sqrt_exp().pos_part()) = refl;
-    let dd: (dn = a.sqrt_exp().neg_part()) = refl;
-    let ed: (a.sqrt_exp() = a.bexp.int() + 2 - F.qmin()) = refl;
-    let qd: (a.q() = F.qmin() + a.bexp.int()) = refl;
-    let ce: (c + up.int() = a.q()) = omega;
-    let cg: (c + dn.int() = g2) = omega;
-    let xs: (Dyadic(a.mag.int(), a.q()).rat() ≈ Dyadic(N.int(), c).rat()) =
-        Dyadic::same_sym(j(ce, λ v _ => Dyadic(a.mag.int() * Nat::pow(2, up).int(), c) ≈ Dyadic(a.mag.int(), v), Dyadic::align(a.mag.int(), c, up)));
+    let m = a.root_m(c);
+    let cc = g2 - dn.int();
+    let parts: (a.root_exp(c) = up.int() - dn.int()) = a.root_exp(c).pos_sub_neg();
+    let ed: (a.root_exp(c) = a.q() - c - c) = refl;
+    let ce: (cc + up.int() = a.q()) = omega;
+    let cg: (cc + dn.int() = g2) = omega;
+    let en: (N = a.mag * Nat::pow(2, up)) = Nat::cong(λ (v: Nat) => a.mag * v, Nat::pow_sq_eq(2, up));
+    let ep: (Nat::pow_sq(2, dn) = D) = Nat::pow_sq_eq(2, dn);
+    let xs0: (x ≈ Dyadic((a.mag * Nat::pow(2, up)).int(), cc).rat()) = Dyadic::same_sym(Dyadic::rescale_to(a.mag, a.q(), cc, up, ce));
+    let xs: (x ≈ Dyadic(N.int(), cc).rat()) = j(sym(en), λ v _ => x ≈ Dyadic(v.int(), cc).rat(), xs0);
     let gs = λ (mm: Nat) => {
-        let r: (Dyadic(mm.int(), g2).rat() ≈ Dyadic((mm * D).int(), c).rat()) =
-            Dyadic::same_sym(j(cg, λ v _ => Dyadic(mm.int() * D.int(), c) ≈ Dyadic(mm.int(), v), Dyadic::align(mm.int(), c, dn)));
+        let r: (Dyadic(mm.int(), g2).rat() ≈ Dyadic((mm * D).int(), cc).rat()) = Dyadic::same_sym(Dyadic::rescale_to(mm, g2, cc, dn, cg));
         r
     };
-    let root: Nat::IsRoot(M, h) = M.isqrt_spec();
+    let root: Nat::IsRoot(M, m) = M.isqrt_spec();
     let lo: (M * D <= N) = Nat::shr_mul_le(dn, N);
     let hi: (N < Succ(M) * D) = Nat::lt_succ_shr_mul(dn, N);
-    let below: ((h * h) * D <= N) = ((h * h) * D).le_trans(M * D, N, Nat::mul_le_mono_r(D, h * h, M, root.left), lo);
-    let above: (N < (Succ(h) * Succ(h)) * D) =
-        N.lt_of_lt_of_le(Succ(M) * D, (Succ(h) * Succ(h)) * D, hi, Nat::mul_le_mono_r(D, Succ(M), Succ(h) * Succ(h), root.right));
-    let sq0: (F.grid_sq(h.int()) ≈ Dyadic(((h * h) * D).int(), c).rat()) = Rat::same_trans(F.grid_sq_dyadic(h.int()), gs(h * h));
-    let e1: (Succ(h).int() = h.int() + 1) = omega;
-    let sq1: (F.grid_sq(h.int() + 1) ≈ Dyadic(((Succ(h) * Succ(h)) * D).int(), c).rat()) =
-        j(e1, λ v _ => F.grid_sq(v) ≈ Dyadic(((Succ(h) * Succ(h)) * D).int(), c).rat(), Rat::same_trans(F.grid_sq_dyadic(Succ(h).int()), gs(Succ(h) * Succ(h))));
-    match Succ((h * h) * D).le_dec(N) {
-        Inr(nlt) => {
-            let eq: ((h * h) * D = N) = omega(nlt, below);
-            let at: (F.grid_sq(h.int()) ≈ Dyadic(N.int(), c).rat()) = j(eq, λ v _ => F.grid_sq(h.int()) ≈ Dyadic(v.int(), c).rat(), sq0);
+    let below: ((m * m) * D <= N) = ((m * m) * D).le_trans(M * D, N, Nat::mul_le_mono_r(D, m * m, M, root.left), lo);
+    let above: (N < (Succ(m) * Succ(m)) * D) =
+        N.lt_of_lt_of_le(Succ(M) * D, (Succ(m) * Succ(m)) * D, hi, Nat::mul_le_mono_r(D, Succ(M), Succ(m) * Succ(m), root.right));
+    let sq0: (Dyadic::sq_at(m.int(), c) ≈ Dyadic(((m * m) * D).int(), cc).rat()) = Rat::same_trans(Dyadic::sq_at_dyadic(m.int(), c), gs(m * m));
+    let e1: (Succ(m).int() = m.int() + 1) = omega;
+    let sq1: (Dyadic::sq_at(m.int() + 1, c) ≈ Dyadic(((Succ(m) * Succ(m)) * D).int(), cc).rat()) =
+        j(e1, λ v _ => Dyadic::sq_at(v, c) ≈ Dyadic(((Succ(m) * Succ(m)) * D).int(), cc).rat(), Rat::same_trans(Dyadic::sq_at_dyadic(Succ(m).int(), c), gs(Succ(m) * Succ(m))));
+    match N.leb((m * m) * Nat::pow_sq(2, dn)).is_true_dec() as λ d => Dyadic::RootBrackets(x, m, c, match d { Inl(_) => False, Inr(_) => True }) {
+        Inl(le) => {
+            let le2: (N <= (m * m) * D) = j(ep, λ v _ => N <= (m * m) * v, N.leb_sound((m * m) * Nat::pow_sq(2, dn), le));
+            let eq: ((m * m) * D = N) = omega(le2, below);
+            let at: (Dyadic::sq_at(m.int(), c) ≈ Dyadic(N.int(), cc).rat()) = j(eq, λ v _ => Dyadic::sq_at(m.int(), c) ≈ Dyadic(v.int(), cc).rat(), sq0);
             Rat::same_trans(xs, Rat::same_sym(at))
         },
-        Inl(lt) => {
-            let l0: (Dyadic(((h * h) * D).int(), c).rat() < Dyadic(N.int(), c).rat()) = Dyadic::lt_of_mant_lt(((h * h) * D).int(), N.int(), c, omega(lt));
-            let l1: (Dyadic(N.int(), c).rat() < Dyadic(((Succ(h) * Succ(h)) * D).int(), c).rat()) =
-                Dyadic::lt_of_mant_lt(N.int(), ((Succ(h) * Succ(h)) * D).int(), c, omega(above));
+        Inr(no) => {
+            let nle: ¬(N <= (m * m) * D) = λ l => no(N.leb_complete((m * m) * Nat::pow_sq(2, dn), j(sym(ep), λ v _ => N <= (m * m) * v, l)));
+            let l0: (Dyadic(((m * m) * D).int(), cc).rat() < Dyadic(N.int(), cc).rat()) = Dyadic::lt_of_mant_lt(((m * m) * D).int(), N.int(), cc, omega(nle));
+            let l1: (Dyadic(N.int(), cc).rat() < Dyadic(((Succ(m) * Succ(m)) * D).int(), cc).rat()) =
+                Dyadic::lt_of_mant_lt(N.int(), ((Succ(m) * Succ(m)) * D).int(), cc, omega(above));
             And(Rat::lt_respects(Rat::same_sym(sq0), Rat::same_sym(xs), l0), Rat::lt_respects(Rat::same_sym(xs), Rat::same_sym(sq1), l1))
         },
     }
 }
 
-theorem Finite::val_of_mag_zero({F: Format}, a: Finite(F), em: a.mag = 0): a.val() ≈ 0 {
-    let z: (Dyadic(0, a.q()).rat() ≈ 0) = Rat::same_trans(x := Dyadic(0, a.q()).rat(), y := Dyadic::rat(0), z := 0, hxy := Dyadic::zero_mant(a.q()), hyz := Dyadic::rat_zero());
-    let pm: (Dyadic(a.mag.int(), a.q()).rat() ≈ 0) = j(sym(em), λ k _ => Dyadic(k.int(), a.q()).rat() ≈ 0, z);
-    let nm: (Dyadic(-a.mag.int(), a.q()).rat() ≈ 0) = j(sym(em), λ k _ => Dyadic(-k.int(), a.q()).rat() ≈ 0, z);
-    match a.neg { False => pm, True => nm }
-}
-
-theorem Finite::val_neg_lt({F: Format}, a: Finite(F), ea: a.neg = True, k: Nat, em: a.mag = k + 1): a.val() < 0 {
-    let z: (Dyadic(0, a.q()).rat() ≈ 0) = Rat::same_trans(x := Dyadic(0, a.q()).rat(), y := Dyadic::rat(0), z := 0, hxy := Dyadic::zero_mant(a.q()), hyz := Dyadic::rat_zero());
-    let l: (Dyadic(-(k + 1).int(), a.q()).rat() < Dyadic(0, a.q()).rat()) = Dyadic::lt_of_mant_lt(-(k + 1).int(), 0, a.q(), omega);
-    let base: (Dyadic(-(k + 1).int(), a.q()).rat() < 0) = Rat::lt_respects(Dyadic(-(k + 1).int(), a.q()).rat().same_refl(), z, l);
-    let at_mag: (Dyadic(-a.mag.int(), a.q()).rat() < 0) = j(sym(em), λ m _ => Dyadic(-m.int(), a.q()).rat() < 0, base);
-    j(sym(ea), λ b _ => Dyadic(match b { False => a.mag.int(), True => -a.mag.int() }, a.q()).rat() < 0, at_mag)
-}
-
-theorem Finite::val_pos_lt({F: Format}, a: Finite(F), ea: a.neg = False, k: Nat, em: a.mag = k + 1): 0 < a.val() {
-    let z: (Dyadic(0, a.q()).rat() ≈ 0) = Rat::same_trans(x := Dyadic(0, a.q()).rat(), y := Dyadic::rat(0), z := 0, hxy := Dyadic::zero_mant(a.q()), hyz := Dyadic::rat_zero());
-    let l: (Dyadic(0, a.q()).rat() < Dyadic((k + 1).int(), a.q()).rat()) = Dyadic::lt_of_mant_lt(0, (k + 1).int(), a.q(), omega);
-    let base: (0 < Dyadic((k + 1).int(), a.q()).rat()) = Rat::lt_respects(z, Dyadic((k + 1).int(), a.q()).rat().same_refl(), l);
-    let at_mag: (0 < Dyadic(a.mag.int(), a.q()).rat()) = j(sym(em), λ m _ => 0 < Dyadic(m.int(), a.q()).rat(), base);
-    j(sym(ea), λ b _ => 0 < Dyadic(match b { False => a.mag.int(), True => -a.mag.int() }, a.q()).rat(), at_mag)
-}
-
-// The sign of a finite float, decided: a zero of either sign, positive, or
-// negative.
-fn Finite::sign_dec({F: Format}, self a: Finite(F)) → a.mag = 0 ∨ (0 < a.val() ∨ a.val() < 0) {
-    match a.mag as λ m => a.mag = m → a.mag = 0 ∨ (0 < a.val() ∨ a.val() < 0) {
-        Zero => λ em => Inl(em),
-        Succ(k) => λ em => Inr(match a.neg as λ s => a.neg = s → 0 < a.val() ∨ a.val() < 0 {
-            False => λ ea => Inl(Finite::val_pos_lt(a, ea, k, em)),
-            True => λ ea => Inr(Finite::val_neg_lt(a, ea, k, em)),
-        }(refl)),
-    }(refl)
-}
-
-// A nonnegative float's root, as the rounding sees it.
-theorem Finite::sqrt_approx({F: Format}, a: Finite(F), nn: 0 <= a.val()): F.SqrtApprox(a.val(), a.sqrt_h(), a.sqrt_st()) {
-    let h = a.sqrt_h();
-    let st = a.sqrt_st();
-    let base = a.sqrt_approx_mag();
-    match a.neg as λ s => a.neg = s → F.SqrtApprox(a.val(), h, st) {
-        False => λ ea => j(sym(ea), λ b _ => F.SqrtApprox(Dyadic(match b { False => a.mag.int(), True => -a.mag.int() }, a.q()).rat(), h, st), base),
-        True => λ ea => match a.mag as λ k => a.mag = k → F.SqrtApprox(a.val(), h, st) {
+// A nonnegative float's root at exponent `c`.
+theorem Finite::root_brackets({F: Format}, a: Finite(F), nn: 0 <= a.val(), c: Int): Dyadic::RootBrackets(a.val(), a.root_m(c), c, a.root_lost(c, a.root_m(c))) {
+    let m = a.root_m(c);
+    let st = a.root_lost(c, m);
+    let base = Finite::root_brackets_mag(a, c);
+    match a.neg as λ s => a.neg = s → Dyadic::RootBrackets(a.val(), m, c, st) {
+        False => λ ea => j(sym(ea), λ b _ => Dyadic::RootBrackets(Dyadic(match b { False => a.mag.int(), True => -a.mag.int() }, a.q()).rat(), m, c, st), base),
+        True => λ ea => match a.mag as λ k => a.mag = k → Dyadic::RootBrackets(a.val(), m, c, st) {
             Zero => λ em => {
-                let at0: F.SqrtApprox(Dyadic(Nat::int(0), a.q()).rat(), h, st) = j(em, λ k _ => F.SqrtApprox(Dyadic(k.int(), a.q()).rat(), h, st), base);
-                let neg: F.SqrtApprox(Dyadic(-a.mag.int(), a.q()).rat(), h, st) = j(sym(em), λ k _ => F.SqrtApprox(Dyadic(-k.int(), a.q()).rat(), h, st), at0);
-                j(sym(ea), λ b _ => F.SqrtApprox(Dyadic(match b { False => a.mag.int(), True => -a.mag.int() }, a.q()).rat(), h, st), neg)
+                let at0: Dyadic::RootBrackets(Dyadic(Nat::int(0), a.q()).rat(), m, c, st) = j(em, λ k _ => Dyadic::RootBrackets(Dyadic(k.int(), a.q()).rat(), m, c, st), base);
+                let neg: Dyadic::RootBrackets(Dyadic(-a.mag.int(), a.q()).rat(), m, c, st) =
+                    j(sym(em), λ k _ => Dyadic::RootBrackets(Dyadic(-k.int(), a.q()).rat(), m, c, st), at0);
+                j(sym(ea), λ b _ => Dyadic::RootBrackets(Dyadic(match b { False => a.mag.int(), True => -a.mag.int() }, a.q()).rat(), m, c, st), neg)
             },
             Succ(k) => λ em => false_elim(Rat::not_le_of_lt(Finite::val_neg_lt(a, ea, k, em), nn)),
         }(refl),
     }(refl)
+}
+
+theorem Finite::sqrt_approx_mag({F: Format}, a: Finite(F)): F.SqrtApprox(Dyadic(a.mag.int(), a.q()).rat(), a.sqrt_h(), a.sqrt_st()) {
+    Finite::root_brackets_mag(a, F.qmin() - 1)
+}
+
+// A nonnegative float's root, as the cell sees it.
+theorem Finite::sqrt_approx({F: Format}, a: Finite(F), nn: 0 <= a.val()): F.SqrtApprox(a.val(), a.sqrt_h(), a.sqrt_st()) {
+    Finite::root_brackets(a, nn, F.qmin() - 1)
+}
+
+// A rational in `√x`'s cell lies where the root at `c` says `√x` does, for
+// `c` on the grid: the points `m · 2^c` and `(m + 1) · 2^c` are grid points,
+// so the cell puts it on `√x`'s side of both.
+theorem Format::brackets_of_cell(self F: Format, x, y: Rat, m: Nat, c: Int, st: Bool, ge: F.qmin() - 1 <= c, rb: Dyadic::RootBrackets(x, m, c, st), cell: F.SqrtCell(x, y)):
+    Dyadic::Brackets(y, m, c, st)
+{
+    let g = F.qmin() - 1;
+    let jn = (c - g).pos_part();
+    let at: (g + jn.int() = c) = match (c - g).pos_part_spec() { Inl(p) => omega(p.left), Inr(z) => omega(z.left, z.right, ge) };
+    let P = Nat::pow(2, jn);
+    let pt = λ (k: Nat) => {
+        let r: (F.grid((k * P).int()) ≈ Dyadic(k.int(), c).rat()) = Dyadic::rescale_to(k, c, g, jn, at);
+        r
+    };
+    let sq = λ (k: Nat) => {
+        let r: (F.grid_sq((k * P).int()) ≈ Dyadic::sq_at(k.int(), c)) = Rat::mul_respects(pt(k), pt(k));
+        r
+    };
+    match st as λ s => Dyadic::RootBrackets(x, m, c, s) → Dyadic::Brackets(y, m, c, s) {
+        False => λ (e: x ≈ Dyadic::sq_at(m.int(), c)) => {
+            let ap: (y ≈ F.grid((m * P).int())) = F.approx_of_cell(x, y, m * P, False, Rat::same_trans(e, Rat::same_sym(sq(m))), cell);
+            Rat::same_trans(ap, pt(m))
+        },
+        True => λ (b: Dyadic::sq_at(m.int(), c) < x ∧ x < Dyadic::sq_at(m.int() + 1, c)) => {
+            let K = (m * P).int();
+            let K1 = ((m + 1) * P).int();
+            let lo: (F.grid(K) < y) = cell(K).right.mpr(Inr(Rat::lt_respects(Rat::same_sym(sq(m)), x.same_refl(), b.left)));
+            let e1: ((m + 1).int() = m.int() + 1) = omega;
+            let s1: (F.grid_sq(K1) ≈ Dyadic::sq_at(m.int() + 1, c)) = j(e1, λ v _ => F.grid_sq(K1) ≈ Dyadic::sq_at(v, c), sq(m + 1));
+            let up: (x < F.grid_sq(K1)) = Rat::lt_respects(x.same_refl(), Rat::same_sym(s1), b.right);
+            let pp: (0 < P) = Nat::pow_pos(a := 2, n := jn);
+            let kpos: (0 < (m + 1) * P) = Nat::mul_pos(a := m + 1, b := P, pa := omega, pb := pp);
+            let not_le: ¬(F.grid(K1) <= y) = λ le => match cell(K1).left.mp(le) {
+                Inl(np) => false_elim(omega(np, kpos)),
+                Inr(sqle) => Rat::not_le_of_lt(up, sqle),
+            };
+            And(Rat::lt_respects(pt(m), y.same_refl(), lo), Rat::lt_respects(y.same_refl(), pt(m + 1), Rat::lt_of_not_le(not_le)))
+        },
+    }(rb)
+}
+
+theorem Format::root_wide_ok(self F: Format, m: Nat, st: Bool, c: Int, w: F.root_wide(m, st).IsTrue()): st = True → F.prec() + 1 <= m.width() ∨ c + 1 <= F.qmin() {
+    match st as λ s => F.root_wide(m, s).IsTrue() → s = True → F.prec() + 1 <= m.width() ∨ c + 1 <= F.qmin() {
+        False => λ _ bad => absurd(bad),
+        True => λ big _ => Inl(m.width_of_pow_le(F.prec(), j(Nat::pow_sq_eq(2, F.prec()), λ v _ => v <= m, Nat::pow_sq(2, F.prec()).leb_sound(m, big)))),
+    }(w)
+}
+
+theorem Finite::sqrt_at_correct({F: Format}, a: Finite(F), mode: Mode, y: Rat, c: Int, m: Nat, st: Bool, grid: RoundsTo(F, mode, y, a.sqrt_grid(mode)),
+    fine: F.qmin() - 1 <= c → F.root_wide(m, st).IsTrue() → RoundsTo(F, mode, y, F.round_at(mode, False, m, c, st))): RoundsTo(F, mode, y, a.sqrt_at(mode, c, m, st))
+{
+    match (F.qmin() - 1).leb(c).is_true_dec() {
+        Inl(ge) => match F.root_wide(m, st).is_true_dec() {
+            Inl(w) => fine(Int::le_of_leb(F.qmin() - 1, c, eq_true_of_is_true((F.qmin() - 1).leb(c), ge)), w),
+            Inr(_) => grid,
+        },
+        Inr(_) => grid,
+    }
+}
+
+// The rounded root of a nonnegative float rounds every rational in `√x`'s
+// cell.
+theorem Finite::sqrt_abs_correct({F: Format}, a: Finite(F), mode: Mode, nn: 0 <= a.val(), y: Rat, cell: F.SqrtCell(a.val(), y)): RoundsTo(F, mode, y, a.sqrt_abs(mode := mode)) {
+    let g = F.qmin() - 1;
+    let c = a.sqrt_fine();
+    let m = a.root_m(c);
+    let st = a.root_lost(c, m);
+    let grid: RoundsTo(F, mode, y, a.sqrt_grid(mode)) = F.round_at_correct(mode, y, False, a.sqrt_h(), g, a.sqrt_st(),
+        F.brackets_of_cell(a.val(), y, a.sqrt_h(), g, a.sqrt_st(), Int::le_refl(g), Finite::root_brackets(a, nn, g), cell), λ _ => Inr(omega));
+    Finite::sqrt_at_correct(a, mode, y, c, m, st, grid,
+        λ ge w => F.round_at_correct(mode, y, False, m, c, st, F.brackets_of_cell(a.val(), y, m, c, st, ge, Finite::root_brackets(a, nn, c), cell), F.root_wide_ok(m, st, c, w)))
+}
+
+theorem Finite::sqrt_at_sign({F: Format}, a: Finite(F), mode: Mode, c: Int, m: Nat, st: Bool): (a.sqrt_at(mode, c, m, st)).SignIs(False) {
+    match (F.qmin() - 1).leb(c).is_true_dec() {
+        Inl(_) => match F.root_wide(m, st).is_true_dec() {
+            Inl(_) => F.round_at_sign(mode, False, m, c, st),
+            Inr(_) => F.round_at_sign(mode, False, a.sqrt_h(), F.qmin() - 1, a.sqrt_st()),
+        },
+        Inr(_) => F.round_at_sign(mode, False, a.sqrt_h(), F.qmin() - 1, a.sqrt_st()),
+    }
+}
+
+theorem Finite::sqrt_abs_sign({F: Format}, a: Finite(F), mode: Mode): (a.sqrt_abs(mode := mode)).SignIs(False) {
+    Finite::sqrt_at_sign(a, mode, a.sqrt_fine(), a.root_m(a.sqrt_fine()), a.root_lost(a.sqrt_fine(), a.root_m(a.sqrt_fine())))
 }
 
 // The cell is never empty.
@@ -631,8 +831,7 @@ theorem Finite::sqrt_witness_cell({F: Format}, a: Finite(F), nn: 0 <= a.val()): 
 theorem Finite::sqrt_correct({F: Format}, a: Finite(F), mode: Mode, nan: F.specials.has_nan().IsTrue(), nn: 0 <= a.val(), y: Rat, cell: F.SqrtCell(a.val(), y)):
     RoundsTo(F, mode, y, a.sqrt(mode := mode, nan := nan))
 {
-    let ay = F.approx_of_cell(a.val(), y, a.sqrt_h(), a.sqrt_st(), a.sqrt_approx(nn), cell);
-    let main: RoundsTo(F, mode, y, a.sqrt_abs(mode := mode)) = F.round_h_correct(mode, y, a.sqrt_h(), a.sqrt_st(), ay);
+    let main: RoundsTo(F, mode, y, a.sqrt_abs(mode := mode)) = Finite::sqrt_abs_correct(a, mode, nn, y, cell);
     match a.neg as λ s => a.neg = s → RoundsTo(F, mode, y, match s { False => a.sqrt_abs(mode := mode), True => match a.mag { Zero => Float::Fin(a), Succ(_) => NaN(nan) } }) {
         False => λ _ => main,
         True => λ ea => match a.mag as λ k => a.mag = k → RoundsTo(F, mode, y, match k { Zero => Float::Fin(a), Succ(_) => NaN(nan) }) {
@@ -650,7 +849,7 @@ theorem Finite::sqrt_correct({F: Format}, a: Finite(F), mode: Mode, nan: F.speci
 // is NaN.
 theorem Finite::sqrt_sign({F: Format}, a: Finite(F), mode: Mode, nan: F.specials.has_nan().IsTrue(), pos: a.neg = False): (a.sqrt(mode := mode, nan := nan)).SignIs(False) {
     j(sym(pos), λ b _ => (match b as λ _ => Float(F) { False => a.sqrt_abs(mode := mode), True => match a.mag { Zero => Float::Fin(a), Succ(_) => NaN(nan) } }).SignIs(False),
-        F.round_h_sign(mode, a.sqrt_h(), a.sqrt_st()))
+        Finite::sqrt_abs_sign(a, mode))
 }
 
 theorem Finite::sqrt_neg_zero({F: Format}, a: Finite(F), mode: Mode, nan: F.specials.has_nan().IsTrue(), neg: a.neg = True, z: a.mag = 0): a.sqrt(mode := mode, nan := nan) = Float::Fin(a) {

@@ -766,6 +766,13 @@ impl Names {
         self.tables.find(GLOBALS, key, |layer| layer.globals.get(key))
     }
 
+    /// Look up a global by qualified key without recording a name-lookup
+    /// observation (for untrusted evaluator acceleration tables such as
+    /// `csimp` that do not affect elaboration semantics).
+    pub(crate) fn global_unnoted(&self, key: &str) -> Option<&GlobalInfo> {
+        self.tables.find(GLOBALS, key, |layer| layer.globals.get(key))
+    }
+
     pub(crate) fn global_name_at(&self, abs: u32) -> Option<&str> {
         self.tables.find(BY_ABS, &abs, |layer| layer.by_abs.get(&abs).map(String::as_str))
     }

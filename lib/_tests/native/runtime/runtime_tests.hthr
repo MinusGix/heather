@@ -349,3 +349,52 @@ runtime fn sum_bytes(start: BitVec(64), xs: List<BitVec(8)>) → BitVec(64) { st
 // A rotation's count is a literal, as a shift's is.
 // expect-error: expected a numeral
 runtime fn spin_by(x, c: u64) → u64 { x.rotr(c.toNat()) }
+
+// ---------------------------------------------------------------------------
+// `let`-sharing across tail positions, sibling branches, and literal operands.
+
+fn count_calls(t: Tm) → Nat {
+    match t {
+        Call(_, _) => 1,
+        Let(e, body) => count_calls(e) + count_calls(body),
+        If(_, yes, no) => count_calls(yes) + count_calls(no),
+        IfEq(_, yes, no) => count_calls(yes) + count_calls(no),
+        Case(_, zero, succ) => count_calls(zero) + count_calls(succ),
+        Pick(_, _, arms, _) => count_calls(arms),
+        Iterate(_, test, body, _, _) => count_calls(test) + count_calls(body),
+        Loop(_, body) => count_calls(body),
+        _ => 0,
+    }
+}
+
+runtime fn let_tail_reuse(a: u64) → u64 {
+    let rel = eighth_0(a);
+    if rel = 0 { 1 } else { rel }
+}
+
+theorem let_tail_reuse_once(): count_calls(let_tail_reuse::rt.body) = 1 { refl }
+
+runtime fn let_sibling_hoist(a, c: u64) → u64 {
+    let rel = eighth_0(a + 3);
+    if c = 1 { rel + 10 } else if c = 2 { rel + 20 } else if c = 3 { rel + 30 } else { rel + 40 }
+}
+
+theorem let_sibling_hoist_once(): count_calls(let_sibling_hoist::rt.body) = 1 { refl }
+
+theorem let_sibling_hoist_runs(a, c: u64): program_eval(let_sibling_hoist::program, 1, [a, c]) = let_sibling_hoist(a, c) {
+    let_sibling_hoist::agrees(a, c)
+}
+
+runtime fn let_lit_arg_hoist(a, c: u64) → u64 {
+    let rel = byte_class_pair(a, 0);
+    if c = 1 { rel + 1 } else { rel + 2 }
+}
+
+theorem let_lit_arg_hoist_once(): count_calls(let_lit_arg_hoist::rt.body) = 1 { refl }
+
+runtime fn let_literal_cse(a, c: u64) → u64 {
+    let b = 8 + a * (c + 5);
+    if eighth_0(b) = 0 { eighth_0(b) } else { b + 1 }
+}
+
+theorem let_literal_cse_once(): count_calls(let_literal_cse::rt.body) = 1 { refl }

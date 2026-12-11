@@ -1,18 +1,19 @@
 // Every tactic by one import: `import tactics;` and `omega`, `grind`,
 // `ring`, `bv_decide`, `simp`, … are bare, with the lemmas each reads
 // (docs/language/modules-design.md §3.9). A glob: names two of these modules
-// both declare (`node_of`, `PTerm`, …) are left out here and reached as
-// `grind::node_of`. New tactic modules join the list.
+// both declare (`apps`, `BVExpr`, …) are left out here and reached qualified.
+// New tactic modules join the list.
 export import bitblast;
 export import bitvec_omega;
-export import blackboard;
 export import bool_taut;
 export import bv_decide;
 export import bv_normalize;
 export import cast;
+export import cutsat;
 export import derive;
 export import fact_request;
 export import grind;
+export import hgrind;
 export import interval_tactic;
 export import linarith;
 export import lrat;
@@ -29,17 +30,9 @@ export import reflect_kit;
 export import set_tactic;
 export import simp;
 export import simp_laws;
-export import solver_adt;
-export import solver_bool;
-export import solver_bv;
-export import solver_coll;
 export import solver_induct;
-export import solver_inj;
 export import solver_laws;
-export import solver_lens;
 export import solver_mem;
 export import solver_push_inv;
-export import solver_rules;
-export import solver_seq;
 export import tactic;
 export import wlog;

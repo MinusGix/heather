@@ -676,6 +676,93 @@ impl Resolution<'_> {
             *up = Some(src);
             return Some(t);
         }
+        // 1c. Squashed hypotheses in scope:
+        //   - At `∥P∥`, wrap a local of type `P` in `Term::Squash`.
+        //   - At a non-class `P`, recover `h : ∥P∥` via `Squash::recover` when
+        //     `Decide<P>` resolves (issues/infer-through-squash-hypothesis.md).
+        if let Type::Squash { level: sq_lvl, ty: inner } = goal {
+            for pos in (0..cx.names.len()).rev() {
+                let entry = &cx.gamma.entries[pos];
+                if entry.level != *sq_lvl {
+                    continue;
+                }
+                let (t, ty, l) = self.local(cx, pos);
+                if self.conv_here(cx, &ty, inner, &l) {
+                    tr.push(line(depth, "local (squashed)", cx.names[pos].to_string()));
+                    return Some(Term::Squash {
+                        level: sq_lvl.clone(),
+                        ty: Rc::clone(inner),
+                        tm: Rc::new(t),
+                    });
+                }
+            }
+        } else if self.tag_of(goal).is_none_or(|ind| !self.traits.has_class(&crate::names::qkey(&ind.scope.module, &ind.name)))
+            && self.key_of("bool::Squash::recover").is_some()
+        {
+            let recover_from = |t: Term, ty: Type, l: Level, who: String| -> Option<Term> {
+                let Type::Squash { level: sq_lvl, ty: inner } = ty else {
+                    return None;
+                };
+                if sq_lvl != *lvl || !self.conv_here(cx, &inner, goal, lvl) {
+                    return None;
+                }
+                let mut bound = cx.clone();
+                bound.aliases.push(Rc::new(crate::context::Alias {
+                    name: "__infer_sq".to_string(),
+                    depth: cx.names.len(),
+                    term: Rc::new(t),
+                    ty: Type::Squash { level: sq_lvl, ty: inner },
+                    level: l,
+                    skel: None,
+                    spliced: None,
+                    shifted: Default::default(),
+                }));
+                let call = heather_syntax::Expr {
+                    kind: heather_syntax::ExprKind::App {
+                        head: Box::new(heather_syntax::Expr {
+                            kind: heather_syntax::ExprKind::Var("bool::Squash::recover".to_string()),
+                            span,
+                        }),
+                        args: vec![heather_syntax::Expr {
+                            kind: heather_syntax::ExprKind::Var("__infer_sq".to_string()),
+                            span,
+                        }],
+                        named: vec![],
+                        explicit: false,
+                        goal_oriented: false,
+                    },
+                    span,
+                };
+                let _ = who;
+                self.probe_unless(|| match self.elab_check(&bound, &call, goal, lvl) {
+                    Ok(tm) => (Some(tm), true),
+                    Err(_) => (None, false),
+                })
+            };
+            for pos in (0..cx.names.len()).rev() {
+                let entry = &cx.gamma.entries[pos];
+                if entry.level != *lvl || !matches!(*entry.ty, Type::Squash { .. }) {
+                    continue;
+                }
+                let (t, ty, l) = self.local(cx, pos);
+                if let Some(recovered) = recover_from(t, ty, l, cx.names[pos].to_string()) {
+                    tr.push(line(depth, "local (recovered)", cx.names[pos].to_string()));
+                    return Some(recovered);
+                }
+            }
+            for a in cx.aliases.iter_inner() {
+                if a.level != *lvl || !matches!(a.ty, Type::Squash { .. }) {
+                    continue;
+                }
+                let by = (cx.names.len() - a.depth) as u32;
+                let ty = a.ty.shift_local(by);
+                let tm = (*a.term).shift_local(by);
+                if let Some(recovered) = recover_from(tm, ty, a.level.clone(), a.name.clone()) {
+                    tr.push(line(depth, "local (recovered)", format!("{} (a `let`)", a.name)));
+                    return Some(recovered);
+                }
+            }
+        }
         tr.push(line(
             depth,
             "scope",

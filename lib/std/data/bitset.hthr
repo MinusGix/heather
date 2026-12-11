@@ -22,6 +22,7 @@ import bitvec;
 import dec_set;
 import solver_laws;
 import solver_push_inv for tactics;
+import solver_induct for tactics;
 import collection_api;
 
 // ---------------------------------------------------------------------------
@@ -134,28 +135,7 @@ fn words_or_at(ws: List<u64>, idx: Nat, mask: u64) → List<u64> {
 
 theorem word_at_or_at_other(ws: List<u64>, idx, k: Nat, mask: u64, ne: k ≠ idx):
     word_at(words_or_at(ws, idx, mask), k) = word_at(ws, k) {
-    match ws {
-        Nil => match idx {
-            Zero => match k {
-                Zero => false_elim(ne(refl)),
-                Succ(_) => refl,
-            },
-            Succ(j_i) => match k {
-                Zero => refl,
-                Succ(l) => word_at_or_at_other(Nil<u64>, j_i, l, mask, λ eq => ne(cong(eq))),
-            },
-        },
-        Cons(_, rest) => match idx {
-            Zero => match k {
-                Zero => false_elim(ne(refl)),
-                Succ(_) => refl,
-            },
-            Succ(j_i) => match k {
-                Zero => refl,
-                Succ(l) => word_at_or_at_other(rest, j_i, l, mask, λ eq => ne(cong(eq))),
-            },
-        },
-    }
+    by auto_induct()
 }
 
 fn words_clear_at(ws: List<u64>, idx: Nat, mask: u64) → List<u64> {
@@ -182,19 +162,7 @@ theorem word_at_clear_at_same_bit(ws: List<u64>, idx: Nat, mask: u64, b: Nat, hb
 
 theorem word_at_clear_at_other(ws: List<u64>, idx, k: Nat, mask: u64, ne: k ≠ idx):
     word_at(words_clear_at(ws, idx, mask), k) = word_at(ws, k) {
-    match ws {
-        Nil => refl,
-        Cons(_, rest) => match idx {
-            Zero => match k {
-                Zero => false_elim(ne(refl)),
-                Succ(_) => refl,
-            },
-            Succ(j_i) => match k {
-                Zero => refl,
-                Succ(l) => word_at_clear_at_other(rest, j_i, l, mask, λ eq => ne(cong(eq))),
-            },
-        },
-    }
+    by auto_induct()
 }
 
 fn words_union(a, b: List<u64>) → List<u64> {
@@ -229,49 +197,17 @@ fn words_minus(a, b: List<u64>) → List<u64> {
 
 theorem word_at_union_bit(a, b: List<u64>, idx, bit: Nat):
     word_at(words_union(a, b), idx).bit_at(bit) = (word_at(a, idx).bit_at(bit) || word_at(b, idx).bit_at(bit)) {
-    match a {
-        Nil => sym(cong_fn(λ c => c || word_at(b, idx).bit_at(bit), u64_zero_bit_at(bit))),
-        Cons(wa, ra) => match b {
-            Nil => sym(trans(cong_fn(λ c => word_at(Cons(wa, ra), idx).bit_at(bit) || c, u64_zero_bit_at(bit)),
-                Bool::or_false_r(word_at(Cons(wa, ra), idx).bit_at(bit)))),
-            Cons(wb, rb) => match idx {
-                Zero => bit_at_bor(64, wa, wb, bit),
-                Succ(k) => word_at_union_bit(ra, rb, k, bit),
-            },
-        },
-    }
+    by auto_induct_with(["u64_zero_bit_at", "Bool::or_false_r", "bit_at_bor"], [])
 }
 
 theorem word_at_inter_bit(a, b: List<u64>, idx, bit: Nat):
     word_at(words_inter(a, b), idx).bit_at(bit) = (word_at(a, idx).bit_at(bit) && word_at(b, idx).bit_at(bit)) {
-    match a {
-        Nil => trans(u64_zero_bit_at(bit), sym(cong_fn(λ c => c && word_at(b, idx).bit_at(bit), u64_zero_bit_at(bit)))),
-        Cons(wa, ra) => match b {
-            Nil => trans(u64_zero_bit_at(bit),
-                sym(trans(cong_fn(λ c => word_at(Cons(wa, ra), idx).bit_at(bit) && c, u64_zero_bit_at(bit)),
-                    Bool::and_false_r(word_at(Cons(wa, ra), idx).bit_at(bit))))),
-            Cons(wb, rb) => match idx {
-                Zero => bit_at_band(64, wa, wb, bit),
-                Succ(k) => word_at_inter_bit(ra, rb, k, bit),
-            },
-        },
-    }
+    by auto_induct_with(["u64_zero_bit_at", "Bool::and_false_r", "bit_at_band"], [])
 }
 
 theorem word_at_minus_bit(a, b: List<u64>, idx, bit: Nat, hb: bit < 64):
     word_at(words_minus(a, b), idx).bit_at(bit) = (word_at(a, idx).bit_at(bit) && !word_at(b, idx).bit_at(bit)) {
-    match a {
-        Nil => trans(u64_zero_bit_at(bit), sym(cong_fn(λ c => c && !word_at(b, idx).bit_at(bit), u64_zero_bit_at(bit)))),
-        Cons(wa, ra) => match b {
-            Nil => sym(trans(cong_fn(λ c => word_at(Cons(wa, ra), idx).bit_at(bit) && !c, u64_zero_bit_at(bit)),
-                Bool::and_true_r(word_at(Cons(wa, ra), idx).bit_at(bit)))),
-            Cons(wb, rb) => match idx {
-                Zero => trans(bit_at_band(64, wa, wb.complement(), bit),
-                    cong_fn(λ c => wa.bit_at(bit) && c, bit_at_complement(64, wb, bit, hb))),
-                Succ(k) => word_at_minus_bit(ra, rb, k, bit, hb),
-            },
-        },
-    }
+    by auto_induct_with(["u64_zero_bit_at", "Bool::and_true_r", "bit_at_band", "bit_at_complement"], [])
 }
 
 // ---------------------------------------------------------------------------

@@ -5,7 +5,7 @@ labels: [native,x86,ir,proofs]
 area: heather-in-heather
 milestone: [hih-passes]
 created: 2026-10-21
-updated: 2026-11-10
+updated: 2026-12-10
 ---
 
 The verified lowering ([[function-ir-verified-lowering]]) selects only
@@ -54,3 +54,4 @@ request.
   arithmetic: `MUL`/`MULX`, `ADC`/`SBB`, `ADCX`/`ADOX`
   ([[x86-wide-multiply-and-carry]]). `CMOV` belongs with constant time
   ([[native-constant-time]]). SIMD and SHA-NI are explicitly not scheduled.
+- 2026-12-10: 2026-12-10: vector instructions, recorded here as not scheduled, now have a home in [[native-vector-instructions]], since their semantics comes from the generated ISA model.

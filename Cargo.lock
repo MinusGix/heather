@@ -139,6 +139,7 @@ name = "heather-elab-lib"
 version = "0.0.1"
 dependencies = [
  "heather-kernel-lib",
+ "heather-linked",
  "heather-numeral",
  "heather-run",
  "heather-sat",
@@ -151,6 +152,7 @@ name = "heather-elab-unit"
 version = "0.0.1"
 dependencies = [
  "heather-kernel-lib",
+ "heather-linked",
  "heather-numeral",
  "heather-run",
  "heather-sat",

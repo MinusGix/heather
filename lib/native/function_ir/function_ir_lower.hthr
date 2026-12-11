@@ -4229,16 +4229,34 @@ fn Node::crowded(self node: Node, file: File, live, later, crossed: Nat → Bool
 // function, which its frame already has room for
 // (issues/function-ir-values-in-kept-registers.md).
 fn Node::fresh(self node: Node, file: File, live, later, crossed, keeps: Nat → Bool, pool, kept: List<Gpr>) → Gpr {
-    let unsaved_first = match file.first_spare(live, pool_unsaved(pool), kept) {
-        Some(register) => register,
-        None => match node.crowded_in(file, live, later, crossed, pool) {
+    let unsaved_first: Gpr = match kept {
+        Nil => match file.first_free(live, pool_unsaved(pool)) {
             Some(register) => register,
-            None => match file.first_spare(live, pool_saved(pool), kept) { None => Rax, Some(register) => register },
+            None => match node.crowded_in(file, live, later, crossed, pool) {
+                Some(register) => register,
+                None => match file.first_free(live, pool_saved(pool)) { None => Rax, Some(register) => register },
+            },
+        },
+        Cons(_, _) => match file.first_unkept(live, pool_unsaved(pool), kept) {
+            Some(register) => register,
+            None => match slot_free(file.at(Rax), live) && !crossed(node.output_id()) && !Rax.listed(kept) {
+                True => Rax,
+                False => match file.first_unkept(live, pool_saved(pool), kept) {
+                    Some(register) => register,
+                    None => match file.first_free(live, pool_unsaved(pool)) {
+                        Some(register) => register,
+                        None => match node.crowded_in(file, live, later, crossed, pool) {
+                            Some(register) => register,
+                            None => match file.first_free(live, pool_saved(pool)) { None => Rax, Some(register) => register },
+                        },
+                    },
+                },
+            },
         },
     };
     match keeps(node.output_id()) {
         False => unsaved_first,
-        True => match file.first_spare(live, pool_saved(pool), kept) { None => unsaved_first, Some(register) => register },
+        True => match file.first_unkept(live, pool_saved(pool), kept) { None => unsaved_first, Some(register) => register },
     }
 }
 
@@ -4250,6 +4268,17 @@ fn Node::fresh(self node: Node, file: File, live, later, crossed, keeps: Nat →
 // `live` is what is read by the node or after it, `later` what is read
 // after it, and `crossed` what is read after a later call.
 // The values that prefer a callee-saved register are `keeps` (`Node::fresh`).
+// Whether `target` can receive `node`'s output without clobbering a value
+// needed after `node`: either nothing live is there, or it holds an operand
+// that dies at `node` and that `node` can overwrite in place (e.g. a `Move`
+// whose source is already in `target`).
+fn Node::target_free(self node: Node, file: File, live, later: Nat → Bool, target: Gpr) → Bool {
+    match file.at(target) {
+        None => True,
+        Some(held) => !live(held.id) || (!later(held.id) && mentions(node.overwritable(), held.id)),
+    }
+}
+
 fn Node::choose_keeping(self node: Node, file: File, live, later: Nat → Bool, entries: List<Port>,
     registers, pool: List<Gpr>, crossed, keeps: Nat → Bool, kept: List<Gpr>) → Gpr
 {
@@ -4260,7 +4289,7 @@ fn Node::choose_keeping(self node: Node, file: File, live, later: Nat → Bool, 
         False => fresh,
         True => match node.in_place(file, later) {
             None => fresh,
-            Some(r) => match r.listed(pool) || (r.same(Rax) && !crossed(node.output_id())) {
+            Some(r) => match (!r.listed(kept) || fresh.listed(kept)) && (r.listed(pool) || (r.same(Rax) && !crossed(node.output_id()))) {
                 True => r,
                 False => fresh,
             },
@@ -4268,7 +4297,7 @@ fn Node::choose_keeping(self node: Node, file: File, live, later: Nat → Bool, 
     };
     match target_of(node.output_id(), entries, registers) {
         None => reuse,
-        Some(target) => match slot_free(file.at(target), live) { True => target, False => reuse },
+        Some(target) => match node.target_free(file, live, later, target) { True => target, False => reuse },
     }
 }
 

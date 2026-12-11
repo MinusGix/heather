@@ -26,7 +26,7 @@
 //     0x1FA00000 .. 0x204AD000: 1,400,000-qword `work` stack buffer
 //
 //   stdin/stdout/exit protocol:
-//     1. Reads binary stream from fd 0 (`sys_read`) into `0x500000` (up to 40 MiB):
+//     1. Reads binary stream from fd 0 (`sys_read`) into `0x500000` (up to 64 MiB):
 //        `hdr[40 B]` ++ `arena[n_nodes * 64 B]` ++ (for mode 0/3: `decls[n_decls * 24 B]`).
 //     2. Calls `k0_5_arena_validate(0x500028, n_nodes, max_wire_depth)`; exits 1/2/3 on error.
 //     3. Dispatches on `hdr[4]` (`mode`):
@@ -34,7 +34,7 @@
 //        - `mode == 2`: WHNF-only (`root = hdr[2]`, `fuel = hdr[3]`); calls `LBL_WHNF(ctx, root, 1)`,
 //          exits `10 + err` if `ctx[7] != 0`, else writes 64-byte WHNF node to stdout, exits 0.
 //        - `mode == 0` (strict `allow_axioms = 0`) or `mode == 3` (`allow_axioms = 1`):
-//          copies `n_decls * 24 B` from `0x500028 + (n_nodes << 6)` to `0x3620000`,
+//          copies `n_decls * 24 B` from `0x500028 + (n_nodes << 6)` to `0x1F120000`,
 //          calls `LBL_CHECK_ENV(ctx, fuel, allow_axioms)`, writes 40-byte summary
 //          `[verified, axiom, skipped_fuel, skipped_dep, rejected]` to stdout, and exits:
 //          `20` if `rejected != 0`, `21` if `skipped_fuel + skipped_dep != 0`, else `0`!
@@ -49,6 +49,7 @@ import k0_5_arena;
 import k0_5_core;
 import k0_5_conv;
 import k0_5_check;
+import k0_5_parse;
 import elf64;
 import linux_x86_64_entry;
 import x86_64;
@@ -62,7 +63,7 @@ import logic;
 import nat;
 
 // ---------------------------------------------------------------------------
-// 1. Verified 232-byte 3-PHDR Static ELF64 Header (up to 1 MiB RX + 64 MiB BSS)
+// 1. Verified 232-byte 3-PHDR Static ELF64 Header (up to 1 MiB RX + 512 MiB BSS)
 
 fn k0_5_bss_phdr() → List<BitVec(8)> {
     [
@@ -147,7 +148,7 @@ fn k0_5_init_ctx(p: Prog) → Prog {
     // Initializes 20-word `ctx` at 0x1F000000 from 40-byte header at 0x500000.
     let c0  = store_imm64_at(p,  0x1F000000, 0x500028);   // ctx[0]  = arena
     let c1  = copy_qword_at(c0,  0x500000,   0x1F000008); // ctx[1]  = arena_len = n_nodes
-    let c2  = store_imm64_at(c1, 0x1F000010, 7500000);    // ctx[2]  = arena_cap (7.5M nodes = 480 MiB)
+    let c2  = store_imm64_at(c1, 0x1F000010, 6900000);    // ctx[2]  = arena_cap (6.9M nodes = 421 MiB)
     let c3  = store_imm64_at(c2, 0x1F000018, 0x1F020000); // ctx[3]  = decl_bodies
     let c4  = store_imm64_at(c3, 0x1F000020, 0);          // ctx[4]  = decl_count
     let c5  = store_imm64_at(c4, 0x1F000028, 0x1FA00000); // ctx[5]  = work
@@ -175,10 +176,10 @@ fn k0_5_init_ctx(p: Prog) → Prog {
 }
 
 fn k0_5_start_prog() → Prog {
-    // 1. Read stdin into 0x500000 (up to 40 MiB = 0x2800000 bytes)
+    // 1. Read stdin into 0x1B000000 (64 MiB = 0x4000000 bytes, disjoint from 0x500000 arena!)
     let p0 = then(Start, Block([
-        MovRI(R12, BitVec::ofNat(0x500000)),
-        MovRI(R13, BitVec::ofNat(0x2800000)),
+        MovRI(R12, BitVec::ofNat(0x1B000000)),
+        MovRI(R13, BitVec::ofNat(0x4000000)),
     ]));
     // Label 1: read_loop
     let p1 = At(p0, 1, Block([TestRR(R13, R13)]));
@@ -201,8 +202,75 @@ fn k0_5_start_prog() → Prog {
     let p9 = then(p8, Block([AddRR(R12, Rax), SubRR(R13, Rax)]));
     let p10 = then(p9, Jmp(1));
 
-    // 2. Label 2 (read_done): call `k0_5_arena_validate(0x500028, hdr[0], hdr[1])`
-    let p11 = At(p10, 2, Block([MovRI(R14, BitVec::ofNat(0x500000))]));
+    // 2. Label 2 (read_done): compute `bytes_read = 0x4000000 - R13` in R12 and
+    //    auto-detect `.k0` text (`"k0 1"` = 0x3120306b) vs `.k0b` binary!
+    let t0 = At(p10, 2, Block([
+        MovRI(R12, BitVec::ofNat(0x4000000)),
+        SubRR(R12, R13),                      // R12 = bytes_read
+        MovRI(R14, BitVec::ofNat(0x1B000000)),
+    ]));
+    let t1 = then(t0, Load(WordLoad(destination := Rax, base := R14)));
+    let t2 = then(t1, Block([
+        MovRI(Rcx, pack8(255, 255, 255, 255, 0, 0, 0, 0)), // 0xFFFFFFFF
+        AndRR(Rax, Rcx),
+        MovRI(Rcx, pack8(107, 48, 32, 49, 0, 0, 0, 0)),    // "k0 1"
+        SubRR(Rax, Rcx),
+        TestRR(Rax, Rax),
+    ]));
+    let t3 = then(t2, Jcc(E, 90)); // `.k0` text path!
+
+    // 2a. Binary `.k0b` path: copy `(bytes_read + 7) >> 3` qwords from 0x1B000000 -> 0x500000
+    let b0 = then(t3, Block([
+        MovRR(Rcx, R12),
+        MovRI(Rdx, BitVec::ofNat(7)),
+        AddRR(Rcx, Rdx),
+        ShiftImm(OpShr, Rcx, BitVec::ofNat(3)),
+        MovRI(Rsi, BitVec::ofNat(0x1B000000)),
+        MovRI(Rdi, BitVec::ofNat(0x500000)),
+    ]));
+    let b1 = At(b0, 92, Block([TestRR(Rcx, Rcx)]));
+    let b2 = then(b1, Jcc(E, 91));
+    let b3 = then(b2, Load(WordLoad(destination := R9, base := Rsi)));
+    let b4 = then(b3, Store(WordStore(base := Rdi, source := R9)));
+    let b5 = then(b4, Block([
+        MovRI(Rdx, BitVec::ofNat(8)),
+        AddRR(Rsi, Rdx),
+        AddRR(Rdi, Rdx),
+        MovRI(Rdx, BitVec::ofNat(1)),
+        SubRR(Rcx, Rdx),
+    ]));
+    let b6 = then(b5, Jmp(92));
+
+    // 2b. Label 90 (`.k0` text path): call K0-verified `k0_5_parse_text` (Label 101)!
+    //     Writes 64B nodes directly to 0x500028 and 24B decls directly to 0x1F120000.
+    let k0 = At(b6, 90, Block([]));
+    let k1 = store_imm64_at(k0, 0x1F000180, 6900000);    // meta[0] = max_nodes
+    let k2 = store_imm64_at(k1, 0x1F000188, 0x1F120000); // meta[1] = decls_out_ptr
+    let k3 = store_imm64_at(k2, 0x1F000190, 65536);      // meta[2] = max_decls
+    let k4 = store_imm64_at(k3, 0x1F000198, 0);          // meta[3] = OUT n_nodes
+    let k5 = store_imm64_at(k4, 0x1F0001A0, 0);          // meta[4] = OUT n_decls
+    let k6 = store_imm64_at(k5, 0x1F0001A8, 0);          // meta[5] = scratch
+    let k7 = then(k6, Block([
+        MovRI(Rdi, BitVec::ofNat(0x1B000000)),           // buf
+        MovRR(Rsi, R12),                                 // len = bytes_read
+        MovRI(Rdx, BitVec::ofNat(0x500028)),             // arena
+        MovRI(Rcx, BitVec::ofNat(0x1F000180)),           // meta
+    ]));
+    let k8 = then(k7, CallTo(LBL_PARSE_TEXT()));
+    let k9 = then(k8, Block([TestRR(Rax, Rax)]));
+    let k10 = then(k9, Jcc(E, 93));
+    let k11 = then(k10, Block([MovRI(Rcx, BitVec::ofNat(30)), AddRR(Rax, Rcx)]));
+    let k12 = then(k11, Jmp(3)); // parse error -> exit(30 + err)
+    // Label 93: populate 40-byte header at 0x500000 for strict zero-axiom `.k0` mode (`mode = 4`)
+    let k13 = At(k12, 93, Block([]));
+    let k14 = copy_qword_at(k13, 0x1F000198, 0x500000);  // hdr[0] = n_nodes
+    let k15 = store_imm64_at(k14, 0x500008, 4096);       // hdr[1] = max_wire_depth
+    let k16 = copy_qword_at(k15, 0x1F0001A0, 0x500010);  // hdr[2] = n_decls
+    let k17 = store_imm64_at(k16, 0x500018, 20000000);   // hdr[3] = fuel (20M)
+    let k18 = store_imm64_at(k17, 0x500020, 4);          // hdr[4] = mode 4 (strict, decls already at 0x1F120000)
+
+    // 3. Label 91 (arena_validate): call `k0_5_arena_validate(0x500028, hdr[0], hdr[1])`
+    let p11 = At(k18, 91, Block([MovRI(R14, BitVec::ofNat(0x500000))]));
     let p12 = then(p11, Load(WordLoad(destination := Rsi, base := R14)));
     let p13 = then(p12, Block([MovRI(R15, BitVec::ofNat(0x500008))]));
     let p14 = then(p13, Load(WordLoad(destination := Rdx, base := R15)));
@@ -211,19 +279,22 @@ fn k0_5_start_prog() → Prog {
     let p17 = then(p16, Block([TestRR(Rax, Rax)]));
     let p18 = then(p17, Jcc(NE, 3)); // non-zero error -> exit(rax)
 
-    // 3. Dispatch on `hdr[4]` (`mode` at 0x500020):
+    // 4. Dispatch on `hdr[4]` (`mode` at 0x500020):
     //    mode == 1 -> label 4 (validate-only)
     //    mode == 2 -> label 6 (WHNF-only)
-    //    mode == 0 or 3 -> check_env (`allow_axioms = mode & 1`)
+    //    mode == 4 -> label 9 (strict `.k0` check_env; decls already in 0x1F120000)
+    //    mode == 0 or 3 -> copy_decls_loop -> label 9 (`allow_axioms = mode & 1`)
     let m0 = then(p18, Block([MovRI(R14, BitVec::ofNat(0x500020))]));
     let m1 = then(m0, Load(WordLoad(destination := Rax, base := R14)));
     let m2 = then(m1, Block([MovRI(Rcx, BitVec::ofNat(1)), SubRR(Rcx, Rax), TestRR(Rcx, Rcx)]));
     let m3 = then(m2, Jcc(E, 4)); // mode == 1 -> validate-only
     let m4 = then(m3, Block([MovRI(Rcx, BitVec::ofNat(2)), SubRR(Rcx, Rax), TestRR(Rcx, Rcx)]));
-    let m5 = then(m4, Jcc(E, 6)); // mode == 2 -> WHNF-only
+    let m5a = then(m4, Jcc(E, 6)); // mode == 2 -> WHNF-only
+    let m5b = then(m5a, Block([MovRI(Rcx, BitVec::ofNat(4)), SubRR(Rcx, Rax), TestRR(Rcx, Rcx)]));
+    let m5 = then(m5b, Jcc(E, 9)); // mode == 4 -> `.k0` text strict check_env!
 
     // 4. Mode 0 / Mode 3 (`check_env`):
-    //    Copy `n_decls * 3` qwords from `0x500028 + (n_nodes << 6)` to `0x3620000` (`decls_in`)
+    //    Copy `n_decls * 3` qwords from `0x500028 + (n_nodes << 6)` to `0x1F120000` (`decls_in`)
     //    so dynamically allocated arena nodes at `arena[n_nodes..]` never overwrite `decls_in`!
     let d0 = then(m5, Block([MovRI(R14, BitVec::ofNat(0x500000))]));
     let d1 = then(d0, Load(WordLoad(destination := Rsi, base := R14))); // n_nodes
@@ -344,45 +415,218 @@ fn k0_5_start_prog() → Prog {
 }
 
 // Complete unified K0.5 native program:
-// `_start` ++ `k0_5_arena_validate` (100) ++ `k0_5_core` (10..20) ++ `k0_5_conv` (21..29) ++ `k0_5_check` (30..35)
+// `_start` ++ `k0_5_arena_validate` (100) ++ `k0_5_core` (10..20) ++ `k0_5_conv` (21..29) ++ `k0_5_check` (30..35) ++ `k0_5_parse` (101..103)
 fn k0_5_elf_prog() → Prog {
-    let r_arena = compile_sysv_fn(k0_5_start_prog(), 100, 200, 9, k0_5_arena_body(), S0);
+    let r_arena = compile_k0_5_arena_elf(k0_5_start_prog(), 100, 200);
     let r_core  = compile_k0_5_core(r_arena.prog, r_arena.next_lbl);
     let r_conv  = compile_k0_5_conv(r_core.prog, r_core.next_lbl);
-    compile_k0_5_check(r_conv.prog, r_conv.next_lbl).prog
+    let r_chk   = compile_k0_5_check(r_conv.prog, r_conv.next_lbl);
+    compile_k0_5_parse_elf(r_chk.prog, r_chk.next_lbl).prog
 }
 
 // ---------------------------------------------------------------------------
 // 3. Strictly K0-Verified Structural, Length, Fit, and OS-Exit Soundness Proofs
 
 theorem k0_5_elf_fits(): FillsFit(k0_5_elf_prog(), no_fills()) {
-    let r_arena = compile_sysv_fn(k0_5_start_prog(), 100, 200, 9, k0_5_arena_body(), S0);
+    let r_arena = compile_k0_5_arena_elf(k0_5_start_prog(), 100, 200);
     let r_core  = compile_k0_5_core(r_arena.prog, r_arena.next_lbl);
     let r_conv  = compile_k0_5_conv(r_core.prog, r_core.next_lbl);
+    let r_chk   = compile_k0_5_check(r_conv.prog, r_conv.next_lbl);
+    compile_k0_5_parse_elf_fits(r_chk.prog, r_chk.next_lbl,
     compile_k0_5_check_fits(r_conv.prog, r_conv.next_lbl,
     compile_k0_5_conv_fits(r_core.prog, r_core.next_lbl,
     compile_k0_5_core_fits(r_arena.prog, r_arena.next_lbl,
-    compile_sysv_fn_fits(k0_5_start_prog(), 100, 200, 9, k0_5_arena_body(), S0, trivial))))
+    compile_k0_5_arena_elf_fits(k0_5_start_prog(), 100, 200, trivial)))))
 }
 
 theorem k0_5_elf_prog_len_eq():
-    prog_len(k0_5_elf_prog()) = (((prog_len(k0_5_start_prog()) + 2846) + 21923) + 37284) + 28094 {
+    prog_len(k0_5_elf_prog()) =
+    ((((((prog_len(k0_5_start_prog()) + (sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd()))) + k0_5_core_size()) + k0_5_conv_size()) + k0_5_check_size()) +
+      (27 + fcmd_len(parse_u64_fcmd()))) + (27 + fcmd_len(match_tag_fcmd()))) +
+    (sysv_fn_overhead(26) + fcmd_len(k0_5_parse_fcmd())) {
     let p_start = k0_5_start_prog();
-    let r_arena = compile_sysv_fn(p_start, 100, 200, 9, k0_5_arena_body(), S0);
+    let r_arena = compile_k0_5_arena_elf(p_start, 100, 200);
     let r_core  = compile_k0_5_core(r_arena.prog, r_arena.next_lbl);
     let r_conv  = compile_k0_5_conv(r_core.prog, r_core.next_lbl);
-    have h_a1 = prog_len_compile_sysv_fn_at_imm(p_start, 100, 200, 9, BitVec::ofNat(8 * (9 + 4)), k0_5_arena_body(), S0);
-    have h_a: (prog_len(r_arena.prog) = prog_len(p_start) + 2846) =
-        trans(h_a1, cong_fn<Nat, Nat>(λ n => prog_len(p_start) + (82 + n), len_k0_5_arena_body()));
-    have h_core = prog_len_compile_k0_5_core(r_arena.prog, r_arena.next_lbl, prog_len(p_start) + 2846, h_a);
-    have h_conv = prog_len_compile_k0_5_conv(r_core.prog, r_core.next_lbl, (prog_len(p_start) + 2846) + 21923, h_core);
-    prog_len_compile_k0_5_check(r_conv.prog, r_conv.next_lbl, ((prog_len(p_start) + 2846) + 21923) + 37284, h_conv)
+    let r_chk   = compile_k0_5_check(r_conv.prog, r_conv.next_lbl);
+    have h_a = prog_len_compile_k0_5_arena_elf(p_start, 100, 200, prog_len(p_start), refl);
+    have h_core = prog_len_compile_k0_5_core(r_arena.prog, r_arena.next_lbl, prog_len(p_start) + (sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd())), h_a);
+    have h_conv = prog_len_compile_k0_5_conv(r_core.prog, r_core.next_lbl, (prog_len(p_start) + (sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd()))) + k0_5_core_size(), h_core);
+    have h_chk  = prog_len_compile_k0_5_check(r_conv.prog, r_conv.next_lbl, ((prog_len(p_start) + (sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd()))) + k0_5_core_size()) + k0_5_conv_size(), h_conv);
+    prog_len_compile_k0_5_parse_elf(r_chk.prog, r_chk.next_lbl, (((prog_len(p_start) + (sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd()))) + k0_5_core_size()) + k0_5_conv_size()) + k0_5_check_size(), h_chk)
 }
 
-// Total static ELF64 file size fits strictly inside the 1 MiB RX segment (< 0x100000 = 1048576)!
-theorem k0_5_elf_file_fits_1m(): 232 + prog_len(k0_5_elf_prog()) < 1048576 {
-    have h1: (232 + ((((prog_len(k0_5_start_prog()) + 2846) + 21923) + 37284) + 28094) < 1048576) = trivial;
-    j(sym(k0_5_elf_prog_len_eq()), λ n _ => 232 + n < 1048576, h1)
+// Factored component bounds (each verifies well under 2M K0 fuel, including bare-metal `./k0_5`!).
+theorem k0_5_start_prog_len_le(): prog_len(k0_5_start_prog()) <= 4096 { trivial }
+theorem k0_5_arena_len_le(): sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd()) <= 6144 {
+    Nat::le_trans(sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd()), sysv_fn_overhead(12) + 6000, 6144,
+        Nat::add_le_mono_l(sysv_fn_overhead(12), fcmd_len(k0_5_arena_fcmd()), 6000, len_k0_5_arena_fcmd_le()),
+        trivial)
+}
+theorem k0_5_parse_text_len_le(): sysv_fn_overhead(26) + fcmd_len(k0_5_parse_fcmd()) <= 16384 {
+    Nat::le_trans(sysv_fn_overhead(26) + fcmd_len(k0_5_parse_fcmd()), sysv_fn_overhead(26) + 14500, 16384,
+        Nat::add_le_mono_l(sysv_fn_overhead(26), fcmd_len(k0_5_parse_fcmd()), 14500, len_k0_5_parse_fcmd_le()),
+        trivial)
+}
+
+theorem k0_5_pow2_14_eq(): Nat::pow(2, 14) = 16384 {
+    have p13: (Nat::pow(2, 13) = 8192) = refl;
+    trans(Nat::pow_two_succ_add(13),
+        trans(cong_fn<Nat, Nat>(λ x => x + Nat::pow(2, 13), p13),
+            cong_fn<Nat, Nat>(λ x => 8192 + x, p13)))
+}
+
+theorem k0_5_nat_le_pow2_14(n: Nat, h: n <= 16384): n <= Nat::pow(2, 14) {
+    j(sym(k0_5_pow2_14_eq()), λ x _ => n <= x, h)
+}
+
+theorem k0_5_pow2_add_le(a, b, k: Nat, ha: a <= Nat::pow(2, k), hb: b <= Nat::pow(2, k)):
+    a + b <= Nat::pow(2, k + 1) {
+    j(sym(Nat::pow_two_succ_add(k)), λ x _ => a + b <= x,
+        Nat::add_le_mono(a, Nat::pow(2, k), b, Nat::pow(2, k), ha, hb))
+}
+
+theorem k0_5_nat_le_pow2_17_81920(): 81920 <= Nat::pow(2, 17) {
+    have h14: 16384 <= Nat::pow(2, 14) = k0_5_nat_le_pow2_14(16384, Nat::le_refl(16384));
+    have h15: 32768 <= Nat::pow(2, 15) = k0_5_pow2_add_le(16384, 16384, 14, h14, h14);
+    have h16: 65536 <= Nat::pow(2, 16) = k0_5_pow2_add_le(32768, 32768, 15, h15, h15);
+    have h16b: 16384 <= Nat::pow(2, 16) = Nat::le_trans(16384, Nat::pow(2, 14), Nat::pow(2, 16), h14, Nat::pow_le_pow_add(2, 14, trivial, 2));
+    k0_5_pow2_add_le(65536, 16384, 16, h16, h16b)
+}
+
+theorem k0_5_elf_const_fits_19():
+    232 + (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384) < Nat::pow(2, 19) {
+    have h14: 16384 <= Nat::pow(2, 14) = k0_5_nat_le_pow2_14(16384, Nat::le_refl(16384));
+    have h15: 32768 <= Nat::pow(2, 15) = k0_5_pow2_add_le(16384, 16384, 14, h14, h14);
+    have h16: 65536 <= Nat::pow(2, 16) = k0_5_pow2_add_le(32768, 32768, 15, h15, h15);
+    have h17: 131072 <= Nat::pow(2, 17) = k0_5_pow2_add_le(65536, 65536, 16, h16, h16);
+    have h_sa: 4096 + 6144 <= Nat::pow(2, 14) = k0_5_nat_le_pow2_14(4096 + 6144, trivial);
+    have h_c1: (4096 + 6144) + 81920 <= Nat::pow(2, 17) = {
+        have h_a: (4096 + 6144) + 16384 <= Nat::pow(2, 15) = k0_5_pow2_add_le(4096 + 6144, 16384, 14, h_sa, h14);
+        have h_a16: (4096 + 6144) + 16384 <= Nat::pow(2, 16) = Nat::le_trans((4096 + 6144) + 16384, Nat::pow(2, 15), Nat::pow(2, 16), h_a, Nat::pow_le_pow_add(2, 15, trivial, 1));
+        have h_sum = k0_5_pow2_add_le((4096 + 6144) + 16384, 65536, 16, h_a16, h16);
+        j(sym(Nat::add_assoc(4096 + 6144, 16384, 65536)), λ x _ => x <= Nat::pow(2, 17), h_sum)
+    };
+    have h_c2: ((4096 + 6144) + 81920) + 131072 <= Nat::pow(2, 18) =
+        k0_5_pow2_add_le((4096 + 6144) + 81920, 131072, 17, h_c1, h17);
+    have h_4k: 4096 <= Nat::pow(2, 14) = k0_5_nat_le_pow2_14(4096, trivial);
+    have h_c3: (((4096 + 6144) + 81920) + 131072) + 131072 <= Nat::pow(2, 18) + Nat::pow(2, 17) =
+        Nat::add_le_mono(((4096 + 6144) + 81920) + 131072, Nat::pow(2, 18), 131072, Nat::pow(2, 17), h_c2, h17);
+    have h_c4: ((((4096 + 6144) + 81920) + 131072) + 131072) + 4096 <= (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14) =
+        Nat::add_le_mono((((4096 + 6144) + 81920) + 131072) + 131072, Nat::pow(2, 18) + Nat::pow(2, 17), 4096, Nat::pow(2, 14), h_c3, h_4k);
+    have h_c5: (((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096 <= ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14) =
+        Nat::add_le_mono(((((4096 + 6144) + 81920) + 131072) + 131072) + 4096, (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14), 4096, Nat::pow(2, 14), h_c4, h_4k);
+    have h_c6: ((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384 <= (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14) =
+        Nat::add_le_mono((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096, ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14), 16384, Nat::pow(2, 14), h_c5, h14);
+    have h_233: 232 + 1 <= Nat::pow(2, 14) = k0_5_nat_le_pow2_14(233, trivial);
+    have h_c7: (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384) + (232 + 1) <=
+               ((((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14) =
+        Nat::add_le_mono(((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384,
+            (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14),
+            232 + 1, Nat::pow(2, 14), h_c6, h_233);
+    have h_rhs: ((((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14) <= Nat::pow(2, 19) = {
+        have p15: Nat::pow(2, 14) + Nat::pow(2, 14) <= Nat::pow(2, 15) = k0_5_pow2_add_le(Nat::pow(2, 14), Nat::pow(2, 14), 14, Nat::le_refl(Nat::pow(2, 14)), Nat::le_refl(Nat::pow(2, 14)));
+        have p16: Nat::pow(2, 15) + Nat::pow(2, 15) <= Nat::pow(2, 16) = k0_5_pow2_add_le(Nat::pow(2, 15), Nat::pow(2, 15), 15, Nat::le_refl(Nat::pow(2, 15)), Nat::le_refl(Nat::pow(2, 15)));
+        have p17: Nat::pow(2, 16) <= Nat::pow(2, 17) = Nat::pow_le_pow_add(2, 16, trivial, 1);
+        have p18: Nat::pow(2, 17) + Nat::pow(2, 17) <= Nat::pow(2, 18) = k0_5_pow2_add_le(Nat::pow(2, 17), Nat::pow(2, 17), 17, Nat::le_refl(Nat::pow(2, 17)), Nat::le_refl(Nat::pow(2, 17)));
+        have a1: ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14) <= (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15) =
+            j(sym(Nat::add_assoc(Nat::pow(2, 18) + Nat::pow(2, 17), Nat::pow(2, 14), Nat::pow(2, 14))), λ x _ => x <= (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15),
+                Nat::add_le_mono_l(Nat::pow(2, 18) + Nat::pow(2, 17), Nat::pow(2, 14) + Nat::pow(2, 14), Nat::pow(2, 15), p15));
+        have a2: (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14) <= ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 14) =
+            Nat::add_le_mono_r(Nat::pow(2, 14), ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14), (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15), a1);
+        have a3: ((((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14) <=
+                 (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 14)) + Nat::pow(2, 14) =
+            Nat::add_le_mono_r(Nat::pow(2, 14), (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14), ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 14), a2);
+        have a4: (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 14)) + Nat::pow(2, 14) <=
+                 ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 15) =
+            j(sym(Nat::add_assoc((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15), Nat::pow(2, 14), Nat::pow(2, 14))), λ x _ => x <= ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 15),
+                Nat::add_le_mono_l((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15), Nat::pow(2, 14) + Nat::pow(2, 14), Nat::pow(2, 15), p15));
+        have a5: ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 15) <= (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 16) =
+            j(sym(Nat::add_assoc(Nat::pow(2, 18) + Nat::pow(2, 17), Nat::pow(2, 15), Nat::pow(2, 15))), λ x _ => x <= (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 16),
+                Nat::add_le_mono_l(Nat::pow(2, 18) + Nat::pow(2, 17), Nat::pow(2, 15) + Nat::pow(2, 15), Nat::pow(2, 16), p16));
+        have a5b: (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 16) <= (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 17) =
+            Nat::add_le_mono_l(Nat::pow(2, 18) + Nat::pow(2, 17), Nat::pow(2, 16), Nat::pow(2, 17), p17);
+        have a6: (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 17) <= Nat::pow(2, 18) + Nat::pow(2, 18) =
+            j(sym(Nat::add_assoc(Nat::pow(2, 18), Nat::pow(2, 17), Nat::pow(2, 17))), λ x _ => x <= Nat::pow(2, 18) + Nat::pow(2, 18),
+                Nat::add_le_mono_l(Nat::pow(2, 18), Nat::pow(2, 17) + Nat::pow(2, 17), Nat::pow(2, 18), p18));
+        have a7: Nat::pow(2, 18) + Nat::pow(2, 18) <= Nat::pow(2, 19) =
+            k0_5_pow2_add_le(Nat::pow(2, 18), Nat::pow(2, 18), 18, Nat::le_refl(Nat::pow(2, 18)), Nat::le_refl(Nat::pow(2, 18)));
+        Nat::le_trans(((((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14),
+            (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 14)) + Nat::pow(2, 14), Nat::pow(2, 19), a3,
+            Nat::le_trans((((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 14)) + Nat::pow(2, 14),
+                ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 15), Nat::pow(2, 19), a4,
+                Nat::le_trans(((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 15),
+                    (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 16), Nat::pow(2, 19), a5,
+                    Nat::le_trans((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 16),
+                        (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 17), Nat::pow(2, 19), a5b,
+                        Nat::le_trans((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 17),
+                            Nat::pow(2, 18) + Nat::pow(2, 18), Nat::pow(2, 19), a6, a7)))))
+    };
+    have h_comm: ((232 + (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384)) + 1 =
+                 (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384) + (232 + 1)) =
+        trans(cong_fn<Nat, Nat>(λ x => x + 1,
+                Nat::add_comm(232, ((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384)),
+            Nat::add_assoc(((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384, 232, 1));
+    j(sym(h_comm), λ x _ => x <= Nat::pow(2, 19),
+        Nat::le_trans(
+            (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384) + (232 + 1),
+            ((((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14),
+            Nat::pow(2, 19), h_c7, h_rhs))
+}
+
+// Total static ELF64 file size fits strictly inside the 1 MiB RX segment (< 0x100000 = 2^20)!
+theorem k0_5_elf_file_fits_1m(): 232 + prog_len(k0_5_elf_prog()) < Nat::pow(2, 20) {
+    let l_start = prog_len(k0_5_start_prog());
+    let l_arena = sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd());
+    let l_core  = k0_5_core_size();
+    let l_conv  = k0_5_conv_size();
+    let l_chk   = k0_5_check_size();
+    let l_u64   = 27 + fcmd_len(parse_u64_fcmd());
+    let l_mt    = 27 + fcmd_len(match_tag_fcmd());
+    let l_pt    = sysv_fn_overhead(26) + fcmd_len(k0_5_parse_fcmd());
+    have h_s1: (((l_start + l_arena) + l_core) + l_conv) + l_chk <= (((4096 + 6144) + 81920) + 131072) + 131072 =
+        Nat::add_le_mono(((l_start + l_arena) + l_core) + l_conv, ((4096 + 6144) + 81920) + 131072, l_chk, 131072,
+            Nat::add_le_mono((l_start + l_arena) + l_core, (4096 + 6144) + 81920, l_conv, 131072,
+                Nat::add_le_mono(l_start + l_arena, 4096 + 6144, l_core, 81920,
+                    Nat::add_le_mono(l_start, 4096, l_arena, 6144, k0_5_start_prog_len_le(), k0_5_arena_len_le()),
+                    k0_5_core_size_le()),
+                k0_5_conv_size_le()),
+            k0_5_check_size_le());
+    have h_s2: ((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt <=
+               ((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384 =
+        Nat::add_le_mono(
+            (((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt,
+            (((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096,
+            l_pt, 16384,
+            Nat::add_le_mono(
+                ((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64,
+                ((((4096 + 6144) + 81920) + 131072) + 131072) + 4096,
+                l_mt, 4096,
+                Nat::add_le_mono(
+                    (((l_start + l_arena) + l_core) + l_conv) + l_chk,
+                    (((4096 + 6144) + 81920) + 131072) + 131072,
+                    l_u64, 4096, h_s1, len_parse_u64_fcmd_le()),
+                len_match_tag_fcmd_le()),
+            k0_5_parse_text_len_le());
+    have h_s3: 232 + (((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt) <=
+               232 + (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384) =
+        Nat::add_le_mono_l(232,
+            ((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt,
+            ((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384, h_s2);
+    have h_small: 232 + (((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt) < Nat::pow(2, 19) =
+        Nat::le_trans(
+            (232 + (((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt)) + 1,
+            (232 + (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384)) + 1,
+            Nat::pow(2, 19),
+            Nat::add_le_mono_r(1,
+                232 + (((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt),
+                232 + (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384), h_s3),
+            k0_5_elf_const_fits_19());
+    have h1: 232 + (((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt) < Nat::pow(2, 20) =
+        Nat::le_trans(
+            (232 + (((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt)) + 1,
+            Nat::pow(2, 19), Nat::pow(2, 20), h_small, Nat::pow_le_pow_add(2, 19, trivial, 1));
+    j(sym(k0_5_elf_prog_len_eq()), λ n _ => 232 + n < Nat::pow(2, 20), h1)
 }
 
 // Terminal OS boundary contract: `linux_exit_instructions()` at Label 3 delivers

@@ -184,3 +184,44 @@ fn a_field_of_an_unfolding_definition_is_what_it_holds() {
     let msg = elab_err(&format!("{counting}theorem leaps(x: Nat): counting(λ n => Succ(Succ(n)))(x).next <= Succ(x) {{ split_all; all_goals {{ omega }} }}"));
     assert!(msg.contains("got stuck"), "{msg}");
 }
+
+/// Regression for `placement_body.hthr:787`: a telescoped record (`Pair<List<Nat>, Nat>`)
+/// bound as a `match` payload (`Some(rs)`) elaborates `rs.snd` as a named `RecProj`
+/// in the body while a lemma's return type `(p: Pair<…>) → … (next <= p.snd)`
+/// instantiates `p.snd` as inline `Fst(Snd(Snd(rs)))` where `rs` itself is a payload
+/// projection. `convertible_atom` must flatten both projections to the same path
+/// and receiver so `rs.snd` and `ws.snd` intern as single atoms.
+#[test]
+fn match_payload_telescoped_record_field_merges_named_and_inline_projections() {
+    let mut e = base();
+    e.elab_module_source(
+        "m",
+        "import logic;\nimport nat;\nimport list;\nimport option;\nimport pair;\nimport omega;\n\
+        record SOut { next: Nat }\n\
+        theorem l1(next: Nat, p: Pair<List<Nat>, Nat>, h: next <= p.snd): (next <= p.snd) ∧ (next <= p.snd) { ⟨h, h⟩ }\n\
+        theorem l2(n: Nat, p: Pair<List<Nat>, Nat>, h: n <= p.snd): (n <= p.snd) ∧ (n <= p.snd) { ⟨h, h⟩ }\n\
+        theorem l3(next: Nat, o: SOut, h: next <= o.next): (next <= o.next) ∧ (next <= o.next) { ⟨h, h⟩ }\n\
+        theorem chain(next: Nat, o: SOut, ors, ows: Option<Pair<List<Nat>, Nat>>):\n\
+            (f1: (p: Pair<List<Nat>, Nat>) → ors = Some(p) → next <= p.snd) →\n\
+            (f2: (p, q: Pair<List<Nat>, Nat>) → ows = Some(q) → p.snd <= q.snd) →\n\
+            (f3: (q: Pair<List<Nat>, Nat>) → q.snd <= o.next) →\n\
+            ors = None ∨ ows = None ∨ next <= o.next {\n\
+            match hr: ors {\n\
+                None => λ _ _ _ => Inl(refl),\n\
+                Some(rs) => match hw: ows {\n\
+                    None => λ _ _ _ => Inr(Inl(refl)),\n\
+                    Some(ws) => λ f1 f2 f3 => {\n\
+                        let ro = l1(next, rs, f1(rs, hr));\n\
+                        let wo = l2(rs.snd, ws, f2(rs, ws, hw));\n\
+                        let r1 = ro.left;\n\
+                        let w1 = wo.left;\n\
+                        let ct = l3(ws.snd, o, f3(ws));\n\
+                        let w2 = ct.right;\n\
+                        Inr(Inr(omega(r1, w1, w2)))\n\
+                    },\n\
+                },\n\
+            }\n\
+        }",
+    )
+    .unwrap_or_else(|err| panic!("expected this to check, got: {err}"));
+}

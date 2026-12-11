@@ -532,9 +532,79 @@ fn rt_assoc(xs: List<Pair<Nat, Nat>>, k: Nat) → Option<Nat> {
     match xs { Nil => None, Cons(p, rest) => match p.fst.same(k) { True => Some(p.snd), False => rt_assoc(rest, k) } }
 }
 
-fn rt_memo(xs: List<Pair<Tm, Nat>>, t: Tm) → Option<Nat> {
-    match xs { Nil => None, Cons(p, rest) => match p.fst.same(t) { True => Some(p.snd), False => rt_memo(rest, t) } }
+fn rt_lit_at(xs: List<Pair<Tm, Nat>>, l: Nat) → Option<Pair<Ty, Nat>> {
+    match xs {
+        Nil => None,
+        Cons(p, rest) => match p.snd.same(l) {
+            True => match p.fst { Lit(c, n) => Some(Pair(c, n)), _ => None },
+            False => rt_lit_at(rest, l),
+        },
+    }
 }
+
+fn rt_level_same(memo: List<Pair<Tm, Nat>>, a, b: Nat) → Bool {
+    match a.same(b) {
+        True => True,
+        False => match rt_lit_at(memo, a) {
+            None => False,
+            Some(la) => match rt_lit_at(memo, b) {
+                None => False,
+                Some(lb) => match la.fst.same(lb.fst) { True => la.snd.same(lb.snd), False => False },
+            },
+        },
+    }
+}
+
+fn rt_levels_same(memo: List<Pair<Tm, Nat>>, xs, ys: List<Nat>) → Bool {
+    match xs {
+        Nil => match ys { Nil => True, Cons(_, _) => False },
+        Cons(x, xr) => match ys {
+            Nil => False,
+            Cons(y, yr) => match rt_level_same(memo, x, y) {
+                True => rt_levels_same(memo, xr, yr),
+                False => False,
+            },
+        },
+    }
+}
+
+fn rt_node_same(memo: List<Pair<Tm, Nat>>, a, b: Tm) → Bool {
+    match a {
+        Prim(op, args) => match b { Prim(op2, args2) => match op.same(op2) { True => rt_levels_same(memo, args, args2), False => False }, _ => False },
+        Make(i, args) => match b { Make(i2, args2) => match i.same(i2) { True => rt_levels_same(memo, args, args2), False => False }, _ => False },
+        Field(i, k, of) => match b { Field(i2, k2, of2) => match i.same(i2).and(k.same(k2)) { True => rt_level_same(memo, of, of2), False => False }, _ => False },
+        Call(f, args) => match b { Call(f2, args2) => match f.same(f2) { True => rt_levels_same(memo, args, args2), False => False }, _ => False },
+        Fold(over, init, step) => match b {
+            Fold(over2, init2, step2) => match step.same(step2) {
+                True => match rt_level_same(memo, over, over2) { True => rt_level_same(memo, init, init2), False => False },
+                False => False,
+            },
+            _ => False,
+        },
+        Byte(k, i, length) => match b {
+            Byte(k2, i2, length2) => match k.same(k2) {
+                True => match rt_level_same(memo, i, i2) { True => rt_level_same(memo, length, length2), False => False },
+                False => False,
+            },
+            _ => False,
+        },
+        Inject(i, k, args) => match b {
+            Inject(i2, k2, args2) => match i.same(i2).and(k.same(k2)) { True => rt_levels_same(memo, args, args2), False => False },
+            _ => False,
+        },
+        Slot(i, j, of) => match b { Slot(i2, j2, of2) => match i.same(i2).and(j.same(j2)) { True => rt_level_same(memo, of, of2), False => False }, _ => False },
+        _ => a.same(b),
+    }
+}
+
+fn rt_memo_in(memo, xs: List<Pair<Tm, Nat>>, t: Tm) → Option<Nat> {
+    match xs {
+        Nil => None,
+        Cons(p, rest) => match rt_node_same(memo, p.fst, t) { True => Some(p.snd), False => rt_memo_in(memo, rest, t) },
+    }
+}
+
+fn rt_memo(xs: List<Pair<Tm, Nat>>, t: Tm) → Option<Nat> { rt_memo_in(xs, xs, t) }
 
 // A numeral, or a number computed from numerals as `zero_extend`'s
 // `extra + n` leaves an operand's width: its head normal forms are
@@ -838,22 +908,436 @@ fn RSt::bind(self st: RSt, t: Tm) → RSt {
 
 fn RSt::level(t: Tm) → Nat { match t { Var(l) => l, _ => 0 } }
 
-// The lets of a block around its result, the earliest outermost.
-fn RSt::wrap(lets: List<Tm>, t: Tm) → Tm { lets.foldl(λ acc e => Let(e, acc), t) }
+fn rt_level_is_lit(xs: List<Pair<Tm, Nat>>, l: Nat) → Bool {
+    match xs {
+        Nil => False,
+        Cons(p, rest) => match p.snd.same(l) {
+            True => match p.fst { Lit(_, _) => True, _ => False },
+            False => rt_level_is_lit(rest, l),
+        },
+    }
+}
+
+fn rt_cacheable(node: Tm) → Bool {
+    match node {
+        Var(_) => False,
+        Lit(_, _) => False,
+        If(_, _, _) => False,
+        IfEq(_, _, _) => False,
+        Pick(_, _, _, _) => False,
+        Iterate(_, _, _, _, _) => False,
+        _ => True,
+    }
+}
 
 // A node built from levels, as the reflection of `h`: as an operand, a
 // variable (bound by a `Let` unless the node is one already, or numbered
-// before); otherwise the node at the current depth.
+// before); otherwise the node at the current depth (or its variable if a
+// cacheable node with the same operands is already bound).
 fn RSt::finish(self st: RSt, h: Handle, operand: Bool, node: Tm) → Pair<RSt, Tm> {
     match operand {
-        False => Pair(st, st.at_depth(node)),
+        False => match (match rt_cacheable(node) { True => rt_memo(st.memo, node), False => None }) {
+            Some(l) => Pair(st, Var(st.index(l))),
+            None => Pair(st, st.at_depth(node)),
+        },
         True => match node {
             Var(l) => Pair(st, Var(l)),
-            _ => match (match node { Lit(_, _) => None, If(_, _, _) => None, IfEq(_, _, _) => None, Pick(_, _, _, _) => None, Iterate(_, _, _, _, _) => None,
-                _ => rt_memo(st.memo, node) }) {
+            _ => match (match rt_cacheable(node) { True => rt_memo(st.memo, node), False => None }) {
                 Some(l) => Pair(RSt(st.depth, st.lets, st.memo, Cons(Pair(h.id, l), st.handles), st.locals, st.funs), Var(l)),
                 None => Pair(RSt(st.depth + 1, Cons(st.at_depth(node), st.lets), Cons(Pair(node, st.depth), st.memo),
                     Cons(Pair(h.id, st.depth), st.handles), st.locals, st.funs), Var(st.depth)),
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Hoisting identical expressions shared across both arms of a branch to their
+// lowest common dominator. A `let` whose value is used only inside sibling
+// arms (never in the branch condition) would otherwise be reflected separately
+// in each arm, duplicating calls and inflating live-value pressure.
+
+fn rt_var_ok(v, d, k: Nat) → Bool { (!d.leb(v)).or((d + k).leb(v)) }
+
+fn rt_vars_ok(vs: List<Nat>, d, k: Nat) → Bool {
+    match vs { Nil => True, Cons(v, rest) => rt_var_ok(v, d, k).and(rt_vars_ok(rest, d, k)) }
+}
+
+fn tm_vars_at_least(t: Tm) → Nat → Nat → Bool {
+    match t {
+        Var(i) => λ d k => rt_var_ok(i, d, k),
+        Lit(_, _) => λ _ _ => True,
+        Prim(_, args) => λ d k => rt_vars_ok(args, d, k),
+        Let(e, body) => λ d k => tm_vars_at_least(e, d, k).and(tm_vars_at_least(body, d + 1, k)),
+        If(c, yes, no) => λ d k => rt_var_ok(c, d, k).and(tm_vars_at_least(yes, d, k)).and(tm_vars_at_least(no, d, k)),
+        IfEq(c, yes, no) => λ d k => rt_var_ok(c, d, k).and(tm_vars_at_least(yes, d, k)).and(tm_vars_at_least(no, d, k)),
+        Make(_, args) => λ d k => rt_vars_ok(args, d, k),
+        Field(_, _, of) => λ d k => rt_var_ok(of, d, k),
+        Call(_, args) => λ d k => rt_vars_ok(args, d, k),
+        Fold(over, init, _) => λ d k => rt_var_ok(over, d, k).and(rt_var_ok(init, d, k)),
+        Case(c, zero, succ) => λ d k => rt_var_ok(c, d, k).and(tm_vars_at_least(zero, d, k)).and(tm_vars_at_least(succ, d + 1, k)),
+        Byte(_, i, length) => λ d k => rt_var_ok(i, d, k).and(rt_var_ok(length, d, k)),
+        Pick(_, c, arms, _) => λ d k => rt_var_ok(c, d, k).and(tm_vars_at_least(arms, d + 1, k)),
+        Inject(_, _, args) => λ d k => rt_vars_ok(args, d, k),
+        Slot(_, _, of) => λ d k => rt_var_ok(of, d, k),
+        Iterate(init, test, body, caps, _) => λ d k =>
+            rt_var_ok(init, d, k).and(rt_vars_ok(caps, d, k)).and(tm_vars_at_least(test, d + 1, k)).and(tm_vars_at_least(body, d + 1, k)),
+        Again(_, args) => λ d k => rt_vars_ok(args, d, k),
+        Loop(inits, _) => λ d k => rt_vars_ok(inits, d, k),
+    }
+}
+
+fn tm_uses_var(t: Tm) → Nat → Bool {
+    match t {
+        Var(i) => λ d => i.same(d),
+        Lit(_, _) => λ _ => False,
+        Prim(_, args) => λ d => args.any_bit(λ v => v.same(d)),
+        Let(e, body) => λ d => match tm_uses_var(e, d) { True => True, False => tm_uses_var(body, d + 1) },
+        If(c, yes, no) => λ d => match c.same(d) { True => True, False => match tm_uses_var(yes, d) { True => True, False => tm_uses_var(no, d) } },
+        IfEq(c, yes, no) => λ d => match c.same(d) { True => True, False => match tm_uses_var(yes, d) { True => True, False => tm_uses_var(no, d) } },
+        Make(_, args) => λ d => args.any_bit(λ v => v.same(d)),
+        Field(_, _, of) => λ d => of.same(d),
+        Call(_, args) => λ d => args.any_bit(λ v => v.same(d)),
+        Fold(over, init, _) => λ d => match over.same(d) { True => True, False => init.same(d) },
+        Case(c, zero, succ) => λ d => match c.same(d) { True => True, False => match tm_uses_var(zero, d) { True => True, False => tm_uses_var(succ, d + 1) } },
+        Byte(_, i, length) => λ d => match i.same(d) { True => True, False => length.same(d) },
+        Pick(_, c, arms, _) => λ d => match c.same(d) { True => True, False => tm_uses_var(arms, d + 1) },
+        Inject(_, _, args) => λ d => args.any_bit(λ v => v.same(d)),
+        Slot(_, _, of) => λ d => of.same(d),
+        Iterate(init, test, body, caps, _) => λ d =>
+            match init.same(d) { True => True, False => match caps.any_bit(λ v => v.same(d)) { True => True, False => match tm_uses_var(test, d + 1) { True => True, False => tm_uses_var(body, d + 1) } } },
+        Again(_, args) => λ d => args.any_bit(λ v => v.same(d)),
+        Loop(inits, _) => λ d => inits.any_bit(λ v => v.same(d)),
+    }
+}
+
+fn tm_map_vars(f: Nat → Nat → Nat, t: Tm) → Nat → Tm {
+    match t {
+        Var(i) => λ d => Var(f(d, i)),
+        Lit(c, n) => λ _ => Lit(c, n),
+        Prim(op, args) => λ d => Prim(op, args.map(λ v => f(d, v))),
+        Let(e, body) => λ d => Let(tm_map_vars(f, e, d), tm_map_vars(f, body, d + 1)),
+        If(c, yes, no) => λ d => If(f(d, c), tm_map_vars(f, yes, d), tm_map_vars(f, no, d)),
+        IfEq(c, yes, no) => λ d => IfEq(f(d, c), tm_map_vars(f, yes, d), tm_map_vars(f, no, d)),
+        Make(i, args) => λ d => Make(i, args.map(λ v => f(d, v))),
+        Field(i, k, of) => λ d => Field(i, k, f(d, of)),
+        Call(g, args) => λ d => Call(g, args.map(λ v => f(d, v))),
+        Fold(over, init, step) => λ d => Fold(f(d, over), f(d, init), step),
+        Case(c, zero, succ) => λ d => Case(f(d, c), tm_map_vars(f, zero, d), tm_map_vars(f, succ, d + 1)),
+        Byte(k, i, length) => λ d => Byte(k, f(d, i), f(d, length)),
+        Pick(i, c, arms, eq) => λ d => Pick(i, f(d, c), tm_map_vars(f, arms, d + 1), eq),
+        Inject(i, k, args) => λ d => Inject(i, k, args.map(λ v => f(d, v))),
+        Slot(i, j, of) => λ d => Slot(i, j, f(d, of)),
+        Iterate(init, test, body, caps, loopn) => λ d =>
+            Iterate(f(d, init), tm_map_vars(f, test, d + 1), tm_map_vars(f, body, d + 1), caps.map(λ v => f(d, v)), loopn),
+        Again(res, args) => λ d => Again(res, args.map(λ v => f(d, v))),
+        Loop(inits, body) => λ d => Loop(inits.map(λ v => f(d, v)), body),
+    }
+}
+
+fn tm_shift_up_at(t: Tm, cutoff, n: Nat) → Tm {
+    tm_map_vars(λ d v => match (d + cutoff).leb(v) { True => v + n, False => v }, t, 0)
+}
+
+fn tm_shift_up(t: Tm, n: Nat) → Tm { tm_shift_up_at(t, 0, n) }
+
+fn tm_shift_down(t: Tm, k: Nat) → Tm {
+    tm_map_vars(λ d v => match d.leb(v) { True => v - k, False => v }, t, 0)
+}
+
+fn tm_replace_zero(t: Tm, target: Nat) → Tm {
+    tm_map_vars(λ d v => match !d.leb(v) { True => v, False => match v.same(d) { True => target + d, False => v - 1 } }, t, 0)
+}
+
+fn tm_shift_levels(t: Tm, from, delta: Nat) → Tm {
+    let bump = λ (l: Nat) => match from.leb(l) { True => l + delta, False => l };
+    match t {
+        Var(l) => Var(bump(l)),
+        Prim(op, args) => Prim(op, args.map(bump)),
+        Make(i, args) => Make(i, args.map(bump)),
+        Field(i, k, of) => Field(i, k, bump(of)),
+        Call(f, args) => Call(f, args.map(bump)),
+        Fold(over, init, step) => Fold(bump(over), bump(init), step),
+        Byte(k, i, length) => Byte(k, bump(i), bump(length)),
+        Inject(i, k, args) => Inject(i, k, args.map(bump)),
+        Slot(i, j, of) => Slot(i, j, bump(of)),
+        _ => t,
+    }
+}
+
+fn rt_shift_scrut_lets(lets: List<Tm>, m, delta: Nat) → List<Tm> {
+    match delta.same(0) {
+        True => lets,
+        False => match lets {
+            Nil => Nil,
+            Cons(e, rest) => match m {
+                Zero => Cons(e, rest),
+                Succ(m1) => Cons(tm_shift_up_at(e, m1, delta), rt_shift_scrut_lets(rest, m1, delta)),
+            },
+        },
+    }
+}
+
+fn rt_shift_memo_from(xs: List<Pair<Tm, Nat>>, from, delta: Nat) → List<Pair<Tm, Nat>> {
+    match xs {
+        Nil => Nil,
+        Cons(p, rest) => match from.leb(p.snd) {
+            True => Cons(Pair(tm_shift_levels(p.fst, from, delta), p.snd + delta), rt_shift_memo_from(rest, from, delta)),
+            False => Nil,
+        },
+    }
+}
+
+fn rt_shift_assoc_from(xs: List<Pair<Nat, Nat>>, from, delta: Nat) → List<Pair<Nat, Nat>> {
+    xs.map(λ p => Pair(p.fst, match from.leb(p.snd) { True => p.snd + delta, False => p.snd }))
+}
+
+fn tm_to_levels(t: Tm, depth: Nat) → Option<Tm> {
+    let lv = λ (v: Nat) => depth - (v + 1);
+    match t {
+        Lit(c, n) => Some(Lit(c, n)),
+        Prim(op, args) => Some(Prim(op, args.map(lv))),
+        Make(i, args) => Some(Make(i, args.map(lv))),
+        Field(i, k, of) => Some(Field(i, k, lv(of))),
+        Call(f, args) => Some(Call(f, args.map(lv))),
+        Fold(over, init, step) => Some(Fold(lv(over), lv(init), step)),
+        Byte(k, i, length) => Some(Byte(k, lv(i), lv(length))),
+        Inject(i, k, args) => Some(Inject(i, k, args.map(lv))),
+        Slot(i, j, of) => Some(Slot(i, j, lv(of))),
+        _ => None,
+    }
+}
+
+fn RSt::bind_hoisted(self st: RSt, e: Tm) → RSt {
+    let memo = match tm_to_levels(e, st.depth) {
+        Some(node) => Cons(Pair(node, st.depth), st.memo),
+        None => st.memo,
+    };
+    RSt(st.depth + 1, Cons(e, st.lets), memo, st.handles, st.locals, st.funs)
+}
+
+fn rt_lets_use_level(lets: List<Tm>, depth, level: Nat) → Bool {
+    match lets {
+        Nil => False,
+        Cons(e, rest) => match depth.leb(level + 1) {
+            True => False,
+            False => tm_uses_var(e, depth - (level + 2)).or(rt_lets_use_level(rest, depth - 1, level)),
+        },
+    }
+}
+
+fn tm_is_lit(t: Tm) → Bool { match t { Lit(_, _) => True, _ => False } }
+
+// The lets of a block around its result, the earliest outermost. Dead `Lit`
+// bindings (left behind when value numbering reuses an earlier node) are dropped.
+fn RSt::wrap(lets: List<Tm>, t: Tm) → Tm {
+    lets.foldl(λ acc e => match tm_is_lit(e) {
+        True => match tm_uses_var(acc, 0) {
+            True => Let(e, acc),
+            False => tm_shift_down(acc, 1),
+        },
+        False => Let(e, acc),
+    }, t)
+}
+
+// Only flat, single-node expressions (never control flow like `If`/`Pick`/
+// `Case`/`Iterate`/`Loop`) are worth hoisting on their own.
+fn tm_worth_hoisting(t: Tm) → Bool {
+    match t {
+        Prim(_, _) => True,
+        Make(_, _) => True,
+        Field(_, _, _) => True,
+        Call(_, _) => True,
+        Fold(_, _, _) => True,
+        Byte(_, _, _) => True,
+        Inject(_, _, _) => True,
+        Slot(_, _, _) => True,
+        _ => False,
+    }
+}
+
+fn tm_is_flat(t: Tm) → Bool { tm_is_lit(t).or(tm_worth_hoisting(t)) }
+
+// Whether any flat hoistable expression in `t`'s leading `Let` chain (or flat
+// tail) references variable `d`. Stops at control flow (`If`, `Pick`, etc.)
+// so checking a tentative `Lit` never walks into nested branches.
+fn tm_chain_uses_flat(fuel: Nat, t: Tm, d: Nat) → Bool {
+    match fuel {
+        Zero => False,
+        Succ(f) => match t {
+            Let(e, body) => match tm_worth_hoisting(e).and(tm_uses_var(e, d)) {
+                True => True,
+                False => tm_chain_uses_flat(f, body, d + 1),
+            },
+            _ => tm_worth_hoisting(t).and(tm_uses_var(t, d)),
+        },
+    }
+}
+
+record HoistPos { is_let: Bool, pos: Nat }
+
+record HoistHit { expr: Tm, y: HoistPos, n: HoistPos }
+
+record HoistOut { st: RSt, yes: Tm, no: Tm, real: Bool }
+
+fn tm_find_in_arm(fuel: Nat, arm, target: Tm, skip, idx: Nat) → Option<HoistPos> {
+    match fuel {
+        Zero => None,
+        Succ(f) => match arm {
+            Let(e, body) => match tm_is_flat(e).and(tm_vars_at_least(e, 0, idx + skip)).and(tm_shift_down(e, idx + skip).same(target)) {
+                True => Some(HoistPos(True, idx)),
+                False => tm_find_in_arm(f, body, target, skip, idx + 1),
+            },
+            _ => match tm_is_flat(arm).and(tm_vars_at_least(arm, 0, idx + skip)).and(tm_shift_down(arm, idx + skip).same(target)) {
+                True => Some(HoistPos(False, idx)),
+                False => None,
+            },
+        },
+    }
+}
+
+fn tm_find_hoist(fuel: Nat, yes, no: Tm, skip, min_idx: Nat, lits: Bool, idx: Nat) → Option<HoistHit> {
+    let ok = λ (e: Tm) => match lits { True => tm_is_lit(e), False => tm_worth_hoisting(e) };
+    match fuel {
+        Zero => None,
+        Succ(f) => match yes {
+            Let(e, body) => match min_idx.leb(idx).and(ok(e)).and(match lits { True => tm_chain_uses_flat(64, body, 0), False => True }).and(tm_vars_at_least(e, 0, idx + skip)) {
+                True => {
+                    let outer = tm_shift_down(e, idx + skip);
+                    match tm_find_in_arm(64, no, outer, skip, 0) {
+                        Some(npos) => Some(HoistHit(outer, HoistPos(True, idx), npos)),
+                        None => tm_find_hoist(f, body, no, skip, min_idx, lits, idx + 1),
+                    }
+                },
+                False => tm_find_hoist(f, body, no, skip, min_idx, lits, idx + 1),
+            },
+            _ => match lits {
+                True => None,
+                False => match min_idx.leb(idx).and(tm_worth_hoisting(yes)).and(tm_vars_at_least(yes, 0, idx + skip)) {
+                    True => {
+                        let outer = tm_shift_down(yes, idx + skip);
+                        match tm_find_in_arm(64, no, outer, skip, 0) {
+                            Some(npos) => Some(HoistHit(outer, HoistPos(False, idx), npos)),
+                            None => None,
+                        }
+                    },
+                    False => None,
+                },
+            },
+        },
+    }
+}
+
+fn tm_remove_let(k: Nat, arm: Tm, target: Nat) → Tm {
+    match k {
+        Zero => match arm { Let(_, body) => tm_replace_zero(body, target), _ => arm },
+        Succ(k1) => match arm { Let(e, body) => Let(e, tm_remove_let(k1, body, target)), _ => arm },
+    }
+}
+
+fn tm_replace_tail(arm: Tm) → Nat → Tm {
+    match arm {
+        Let(e, body) => λ depth => Let(e, tm_replace_tail(body, depth + 1)),
+        _ => λ depth => Var(depth),
+    }
+}
+
+fn tm_apply_hoist(arm: Tm, pos: HoistPos, skip: Nat) → Tm {
+    let shifted = tm_shift_up_at(arm, skip, 1);
+    match pos.is_let {
+        True => tm_remove_let(pos.pos, shifted, pos.pos + skip),
+        False => tm_replace_tail(shifted, skip),
+    }
+}
+
+fn tm_is_call(t: Tm) → Bool {
+    match t { Call(_, _) => True, Fold(_, _, _) => True, _ => False }
+}
+
+fn tm_has_call(t: Tm) → Bool {
+    match t {
+        Call(_, _) => True,
+        Fold(_, _, _) => True,
+        Iterate(_, _, _, _, _) => True,
+        Loop(_, _) => True,
+        Let(e, body) => match tm_has_call(e) { True => True, False => tm_has_call(body) },
+        If(_, yes, no) => match tm_has_call(yes) { True => True, False => tm_has_call(no) },
+        IfEq(_, yes, no) => match tm_has_call(yes) { True => True, False => tm_has_call(no) },
+        Case(_, zero, succ) => match tm_has_call(zero) { True => True, False => tm_has_call(succ) },
+        Pick(_, _, arms, _) => tm_has_call(arms),
+        _ => False,
+    }
+}
+
+fn tm_chain_has_call(fuel: Nat, t: Tm) → Bool {
+    match fuel {
+        Zero => False,
+        Succ(f) => match t {
+            Let(e, body) => match tm_is_call(e) { True => True, False => tm_chain_has_call(f, body) },
+            _ => tm_is_call(t),
+        },
+    }
+}
+
+fn rt_hoist_go(fuel: Nat, st: RSt, yes, no: Tm, skip: Nat, calls_only: Bool, lit_start: Nat) → HoistOut {
+    match fuel {
+        Zero => HoistOut(st, yes, no, False),
+        Succ(f) => match calls_only {
+            True => match tm_chain_has_call(64, yes) {
+                False => HoistOut(st, yes, no, False),
+                True => match tm_find_hoist(64, yes, no, skip, 0, False, 0) {
+                    Some(hit) => {
+                        let r = rt_hoist_go(f, st.bind_hoisted(hit.expr), tm_apply_hoist(yes, hit.y, skip), tm_apply_hoist(no, hit.n, skip), skip, True, 0);
+                        match tm_is_call(hit.expr) {
+                            True => HoistOut(r.st, r.yes, r.no, True),
+                            False => match r.real {
+                                False => HoistOut(st, yes, no, False),
+                                True => match rt_lets_use_level(r.st.lets, r.st.depth, st.depth) {
+                                    True => r,
+                                    False => HoistOut(st, yes, no, False),
+                                },
+                            },
+                        }
+                    },
+                    None => match tm_find_hoist(64, yes, no, skip, lit_start, True, 0) {
+                        None => HoistOut(st, yes, no, False),
+                        Some(hit) => {
+                            let r = rt_hoist_go(f, st.bind_hoisted(hit.expr), tm_apply_hoist(yes, hit.y, skip), tm_apply_hoist(no, hit.n, skip), skip, True, 0);
+                            match r.real {
+                                False => HoistOut(st, yes, no, False),
+                                True => match rt_lets_use_level(r.st.lets, r.st.depth, st.depth) {
+                                    True => r,
+                                    False => match hit.y.is_let {
+                                        True => rt_hoist_go(f, st, yes, no, skip, True, hit.y.pos + 1),
+                                        False => HoistOut(st, yes, no, False),
+                                    },
+                                },
+                            }
+                        },
+                    },
+                },
+            },
+            False => match tm_find_hoist(64, yes, no, skip, 0, False, 0) {
+                Some(hit) => {
+                    let r = rt_hoist_go(f, st.bind_hoisted(hit.expr), tm_apply_hoist(yes, hit.y, skip), tm_apply_hoist(no, hit.n, skip), skip, False, 0);
+                    HoistOut(r.st, r.yes, r.no, True)
+                },
+                None => match tm_find_hoist(64, yes, no, skip, lit_start, True, 0) {
+                    None => HoistOut(st, yes, no, False),
+                    Some(hit) => {
+                        let r = rt_hoist_go(f, st.bind_hoisted(hit.expr), tm_apply_hoist(yes, hit.y, skip), tm_apply_hoist(no, hit.n, skip), skip, False, 0);
+                        match r.real {
+                            False => HoistOut(st, yes, no, False),
+                            True => match rt_lets_use_level(r.st.lets, r.st.depth, st.depth) {
+                                True => r,
+                                False => match hit.y.is_let {
+                                    True => rt_hoist_go(f, st, yes, no, skip, False, hit.y.pos + 1),
+                                    False => HoistOut(st, yes, no, False),
+                                },
+                            },
+                        }
+                    },
+                },
             },
         },
     }
@@ -2049,8 +2533,12 @@ fn rt_pick_arms(go: Known → RSt → Handle → Bool → Tac<Pair<RSt, Tm>>, k:
         Succ(more) => {
             let under = RSt(st.depth + 1, [], st.memo, st.handles, st.locals, st.funs);
             rt_pick_arm(go, k, under, m, i, at, arities, j).bind(λ ry =>
-            rt_pick_arms(go, k, RSt(st.depth + 1, [], st.memo, st.handles, st.locals, ry.fst.funs), m, i, at, arities, j + 1, more).bind(λ rn =>
-            pure(Pair(rn.fst, Let(Prim(TagIs(i, j), [st.index(at)]), If(0, RSt::wrap(ry.fst.lets, ry.snd), rn.snd))))))
+            rt_pick_arms(go, k, RSt(st.depth + 1, [], st.memo, st.handles, st.locals, ry.fst.funs), m, i, at, arities, j + 1, more).bind(λ rn => {
+                let hoisted = rt_hoist_go(24, RSt(st.depth, [], st.memo, st.handles, st.locals, rn.fst.funs),
+                    RSt::wrap(ry.fst.lets, ry.snd), rn.snd, 1, False, 0);
+                pure(Pair(hoisted.st, RSt::wrap(hoisted.st.lets,
+                    Let(Prim(TagIs(i, j), [hoisted.st.index(at)]), If(0, hoisted.yes, hoisted.no)))))
+            }))
         },
     }
 }
@@ -2535,11 +3023,21 @@ fn rt_steps(k: Known, st: RSt, h: Handle, operand: Bool, args: List<Handle>,
     }
 }
 
+fn rt_cached_handle(st: RSt, h: Handle, operand: Bool) → Option<Tm> {
+    match rt_assoc(st.handles, h.id) {
+        Some(l) => match operand {
+            True => Some(Var(l)),
+            False => match rt_level_is_lit(st.memo, l) { True => None, False => Some(Var(st.index(l))) },
+        },
+        None => None,
+    }
+}
+
 fn rt_go(fuel: Nat, k: Known, st: RSt, h: Handle, operand: Bool) → Tac<Pair<RSt, Tm>> {
     match fuel {
         Zero => rt_refuse("the body is deeper than the reflector's fuel"),
-        Succ(f) => match (match operand { True => rt_assoc(st.handles, h.id), False => None }) {
-            Some(l) => pure(Pair(st, Var(l))),
+        Succ(f) => match rt_cached_handle(st, h, operand) {
+            Some(t) => pure(Pair(st, t)),
             None => Tac::bind<Head, Pair<RSt, Tm>>(view(h), λ v => match v {
                 HLocal(x, args) => match k.recursion {
                     Some(sc) => match x.id.same(sc.ih) {
@@ -2825,11 +3323,32 @@ fn rt_go(fuel: Nat, k: Known, st: RSt, h: Handle, operand: Bool) → Tac<Pair<RS
                         Bit => rt_go(f, k, st, m.scrut, True).bind(λ rc =>
                             rt_arm(m, 1).bind(λ yes_h => rt_arm(m, 0).bind(λ no_h =>
                             rt_go(f, k, RSt(rc.fst.depth, [], rc.fst.memo, rc.fst.handles, rc.fst.locals, rc.fst.funs), yes_h, False).bind(λ ry =>
-                            rt_go(f, k, RSt(rc.fst.depth, [], rc.fst.memo, rc.fst.handles, rc.fst.locals, ry.fst.funs), no_h, False).bind(λ rn =>
-                            pure(rc.fst.with_funs(rn.fst.funs).finish(h, operand, match m.args {
-                                Nil => If(RSt::level(rc.snd), RSt::wrap(ry.fst.lets, ry.snd), RSt::wrap(rn.fst.lets, rn.snd)),
-                                Cons(_, _) => IfEq(RSt::level(rc.snd), RSt::wrap(ry.fst.lets, ry.snd), RSt::wrap(rn.fst.lets, rn.snd)),
-                            }))))))),
+                            rt_go(f, k, RSt(rc.fst.depth, [], rc.fst.memo, rc.fst.handles, rc.fst.locals, ry.fst.funs), no_h, False).bind(λ rn => {
+                                let yes_w = RSt::wrap(ry.fst.lets, ry.snd);
+                                let no_w = RSt::wrap(rn.fst.lets, rn.snd);
+                                let m_scrut = rc.fst.depth - st.depth;
+                                let scrut_lets_raw = rc.fst.lets.take(m_scrut);
+                                let scrut_calls = scrut_lets_raw.any_bit(tm_has_call);
+                                let hoisted = rt_hoist_go(24, st.with_funs(rn.fst.funs), yes_w, no_w, m_scrut, scrut_calls, 0);
+                                let k_hoisted = hoisted.st.depth - st.depth;
+                                let out_st = match k_hoisted.same(0) {
+                                    True => rc.fst.with_funs(rn.fst.funs),
+                                    False => RSt(
+                                        hoisted.st.depth + m_scrut,
+                                        rt_shift_scrut_lets(scrut_lets_raw, m_scrut, k_hoisted) ++ hoisted.st.lets,
+                                        rt_shift_memo_from(rc.fst.memo, st.depth, k_hoisted) ++ hoisted.st.memo,
+                                        rt_shift_assoc_from(rc.fst.handles, st.depth, k_hoisted),
+                                        rt_shift_assoc_from(rc.fst.locals, st.depth, k_hoisted),
+                                        rn.fst.funs,
+                                    ),
+                                };
+                                let c_lv0 = RSt::level(rc.snd);
+                                let c_lv = match st.depth.leb(c_lv0) { True => c_lv0 + k_hoisted, False => c_lv0 };
+                                pure(out_st.finish(h, operand, match m.args {
+                                    Nil => If(c_lv, hoisted.yes, hoisted.no),
+                                    Cons(_, _) => IfEq(c_lv, hoisted.yes, hoisted.no),
+                                }))
+                            }))))),
                         Count => rt_fuel_match(f, k, st, h, operand, m, λ k2 s a o => rt_go(f, k2, s, a, o)),
                         Enum(i) => rt_pick(k, st, h, operand, m, i, λ k2 s a o => rt_go(f, k2, s, a, o)),
                         _ => rt_refuse("a `match` on something other than a `Bool` or an enum"),

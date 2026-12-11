@@ -2480,12 +2480,17 @@ impl Elaborator {
         self.pass.export_proofs.get_or_insert_with(Default::default);
     }
 
+    /// Whether [`Self::keep_proofs_for_export`] is currently active.
+    pub fn keeping_proofs_for_export(&self) -> bool {
+        self.pass.export_proofs.is_some()
+    }
+
     /// The proof of the theorem at absolute Ψ index `abs`, if
     /// [`Self::keep_proofs_for_export`] was on when it committed.
     pub fn export_proof(&self, abs: usize) -> Option<&Rc<Term>> {
         let (stmt, proof) = self.pass.export_proofs.as_ref()?.get(&abs)?;
         match self.psi.bindings.get(abs)? {
-            GlobalBinding::Tm { ty, body: None, .. } if ty == stmt => Some(proof),
+            GlobalBinding::Tm { ty, body: None, .. } if ty == stmt => Some(proof.term()),
             _ => None,
         }
     }
@@ -3423,6 +3428,24 @@ impl Elaborator {
             && self
                 .lookup_global("sym")
                 .is_some_and(|info| self.names.global_name_at(info.abs) == Some("prelude::sym"))
+    }
+
+    /// Whether `name` resolves to `prelude::cong` (not shadowed by a local,
+    /// alias, self-reference, constructor, or user-defined global).
+    pub(crate) fn is_prelude_cong(&self, cx: &Cx, name: &str) -> bool {
+        if name == "prelude::cong" {
+            return true;
+        }
+        if name != "cong" {
+            return false;
+        }
+        !cx.names.iter_inner().any(|n| n == "cong")
+            && !cx.aliases.iter_inner().any(|a| a.name == "cong")
+            && !cx.selfref.as_ref().is_some_and(|s| s.written_name == "cong")
+            && Constructors(self).ctor_here(cx, "cong").is_none()
+            && self
+                .lookup_global("cong")
+                .is_some_and(|info| self.names.global_name_at(info.abs) == Some("prelude::cong"))
     }
 
     // -- names --------------------------------------------------------------

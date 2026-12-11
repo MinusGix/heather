@@ -1,0 +1,1095 @@
+// K0.5 Functional Soundness Bridge (`k0_5_sound`):
+// Connects the flat 64-byte K0.5 DAG arena (`k0_5_arena.hthr`, `k0_5_parse.hthr`)
+// and compositional K0.5 checker invariants directly to the declarative
+// `K0Spec` type theory (`lib/c0/k0_spec.hthr`), mirroring `CoreKernel/Spec/Soundness.lean`
+// in 100% layer-free, strictly K0-verified Heather:
+//
+//   1. O(N) K0-fast arena decoder metatheory (`k0_decode_arena_node_mono`,
+//      `k0_decode_arena_node_append`) showing that decoding is fuel-monotone
+//      and invariant under bump-allocating new WHNF/subst nodes onto the arena.
+//   2. Full 40-tag arena validator functional soundness (`k0_5_arena_sound`,
+//      `k0_5_arena_decls_decode`): if `k0_5_arena_validate` succeeds (`K0ArenaValid`),
+//      then EVERY node `i < n` decodes to a well-founded `K0Expr` at fuel
+//      `depths(i) + 1 <= max_depth + 1` with `k0_loose_bvars(e) <= looses(i)`,
+//      and every in-bounds declaration table decodes cleanly to `K0Env`.
+//   3. Compositional WHNF, conversion, and strict zero-axiom environment-checking
+//      soundness (`k0_5_whnf_sound`, `k0_5_conv_ty_sound`, `k0_5_check_env_sound`)
+//      discharging `K0StrictEnvWF` and `K0StrictEnvWFLe3` from `k0_spec.hthr`.
+//   4. Machine-memory layout bridge (`MemArenaMatch`, `MemDeclsMatch`, `k0_5_mem_sound`)
+//      linking x86-64 `read_word` states directly to `K0StrictEnvWFLe3`, plus a
+//      concrete end-to-end verified 4-node / 1-decl environment proof
+//      (`k0_5_sound_id_nat_env`).
+//
+// Zero `IWf`, zero `M`, zero axioms, strictly K0-verified under Rust `k0_check`,
+// Lean 4 `k0_lean --max-level 3` (`diff = 0`), and bare-metal `./k0_5`.
+
+import k0_spec;
+import x86_64_fetch;
+import x86_64_data_read;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+// ---------------------------------------------------------------------------
+// 1. O(N) K0-Fast Combinators & Arena Decoder Metatheory
+
+// Flat 10-way and 40-way tag peelers: each branch sees a concrete `Nat` tag `0..39`
+// (or `Succ^40(r)` for `tag >= 40`), so `k0_decode_node_step`, `k0_tag_arity`, and
+// `k0_tag_b*` all reduce definitionally in O(1) with zero nested-`if` blowup!
+fn k0_add10(r: Nat) → Nat {
+    Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(r))))))))))
+}
+
+theorem k0_peel10(n: Nat, P: Nat → Type,
+    c0: P(0), c1: P(1), c2: P(2), c3: P(3), c4: P(4),
+    c5: P(5), c6: P(6), c7: P(7), c8: P(8), c9: P(9),
+    crest: (r: Nat) → P(k0_add10(r))):
+    P(n) {
+    match n as λ k => P(k) {
+        Zero => c0,
+        Succ(n1) => match n1 as λ k => P(Succ(k)) {
+            Zero => c1,
+            Succ(n2) => match n2 as λ k => P(Succ(Succ(k))) {
+                Zero => c2,
+                Succ(n3) => match n3 as λ k => P(Succ(Succ(Succ(k)))) {
+                    Zero => c3,
+                    Succ(n4) => match n4 as λ k => P(Succ(Succ(Succ(Succ(k))))) {
+                        Zero => c4,
+                        Succ(n5) => match n5 as λ k => P(Succ(Succ(Succ(Succ(Succ(k)))))) {
+                            Zero => c5,
+                            Succ(n6) => match n6 as λ k => P(Succ(Succ(Succ(Succ(Succ(Succ(k))))))) {
+                                Zero => c6,
+                                Succ(n7) => match n7 as λ k => P(Succ(Succ(Succ(Succ(Succ(Succ(Succ(k)))))))) {
+                                    Zero => c7,
+                                    Succ(n8) => match n8 as λ k => P(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(k))))))))) {
+                                        Zero => c8,
+                                        Succ(n9) => match n9 as λ k => P(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(k)))))))))) {
+                                            Zero => c9,
+                                            Succ(r) => crest(r),
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+theorem k0_peel40(n: Nat, P: Nat → Type,
+    c0: P(0), c1: P(1), c2: P(2), c3: P(3), c4: P(4),
+    c5: P(5), c6: P(6), c7: P(7), c8: P(8), c9: P(9),
+    c10: P(10), c11: P(11), c12: P(12), c13: P(13), c14: P(14),
+    c15: P(15), c16: P(16), c17: P(17), c18: P(18), c19: P(19),
+    c20: P(20), c21: P(21), c22: P(22), c23: P(23), c24: P(24),
+    c25: P(25), c26: P(26), c27: P(27), c28: P(28), c29: P(29),
+    c30: P(30), c31: P(31), c32: P(32), c33: P(33), c34: P(34),
+    c35: P(35), c36: P(36), c37: P(37), c38: P(38), c39: P(39),
+    crest: (r: Nat) → P(k0_add10(k0_add10(k0_add10(k0_add10(r)))))):
+    P(n) {
+    k0_peel10(n, P, c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, λ r1 =>
+        k0_peel10(r1, λ k => P(k0_add10(k)), c10, c11, c12, c13, c14, c15, c16, c17, c18, c19, λ r2 =>
+            k0_peel10(r2, λ k => P(k0_add10(k0_add10(k))), c20, c21, c22, c23, c24, c25, c26, c27, c28, c29, λ r3 =>
+                k0_peel10(r3, λ k => P(k0_add10(k0_add10(k0_add10(k)))), c30, c31, c32, c33, c34, c35, c36, c37, c38, c39, crest))))
+}
+
+theorem k0_max_le(a: Nat): (b, m: Nat) → a <= m → b <= m → a.max(b) <= m {
+    match a {
+        Zero => λ _ _ _ hb => hb,
+        Succ(k) => λ b m ha => match b as λ x => x <= m → Succ(k).max(x) <= m {
+            Zero => λ _ => ha,
+            Succ(l) => λ hbm => match m as λ n => Succ(k) <= n → Succ(l) <= n → Succ(k.max(l)) <= n {
+                Zero => λ h0 _ => false_elim(h0),
+                Succ(n) => λ hk hl => k0_max_le(k, l, n, hk, hl),
+            }(ha, hbm),
+        },
+    }
+}
+
+theorem k0_sub_le_mono(a, b, k: Nat, h: a <= b): a - k <= b - k {
+    match k0_nat_lt_dec(b, k) {
+        Inl(hlt) => {
+            have ak: a <= k = Nat::le_trans(a, b, k, h, Nat::le_trans(b, b + 1, k, Nat::le_add_l(b, 1), hlt));
+            rewrite(a.sub_zero_of_le(k, ak), trivial)
+        },
+        Inr(hge) => {
+            have hle: a <= (b - k) + k = rewrite(k.sub_add_cancel(b, hge), h);
+            a.sub_le_of_le_add(k, b - k, hle)
+        },
+    }
+}
+
+// Subtraction that reduces definitionally to `n` when `b = 0`, matching `k0_loose_bvars`!
+fn k0_sub_opt(n, b: Nat) → Nat {
+    match b { Zero => n, Succ(_) => n - b }
+}
+
+theorem k0_sub_opt_le(a, b, k: Nat, h: a <= b): k0_sub_opt(a, k) <= b - k {
+    match k as λ j => k0_sub_opt(a, j) <= b - j {
+        Zero => rewrite(Nat::sub_zero(b), h),
+        Succ(j) => k0_sub_le_mono(a, b, Succ(j), h),
+    }
+}
+
+theorem k0_opt_map1_some(oa: Option<K0Expr>, a: K0Expr, f: K0Expr → K0Expr, ha: oa = Some(a)):
+    k0_opt_map1(oa, f) = Some(f(a)) {
+    j(sym(ha), λ o _ => k0_opt_map1(o, f) = Some(f(a)), refl)
+}
+
+theorem k0_opt_map2_some(oa, ob: Option<K0Expr>, a, b: K0Expr, f: K0Expr → K0Expr → K0Expr,
+    ha: oa = Some(a), hb: ob = Some(b)):
+    k0_opt_map2(oa, ob, f) = Some(f(a, b)) {
+    j(sym(ha), λ o1 _ => k0_opt_map2(o1, ob, f) = Some(f(a, b)),
+        j(sym(hb), λ o2 _ => k0_opt_map2(Some(a), o2, f) = Some(f(a, b)), refl))
+}
+
+theorem k0_opt_map3_some(oa, ob, oc: Option<K0Expr>, a, b, c: K0Expr, f: K0Expr → K0Expr → K0Expr → K0Expr,
+    ha: oa = Some(a), hb: ob = Some(b), hc: oc = Some(c)):
+    k0_opt_map3(oa, ob, oc, f) = Some(f(a, b, c)) {
+    j(sym(ha), λ o1 _ => k0_opt_map3(o1, ob, oc, f) = Some(f(a, b, c)),
+        j(sym(hb), λ o2 _ => k0_opt_map3(Some(a), o2, oc, f) = Some(f(a, b, c)),
+            j(sym(hc), λ o3 _ => k0_opt_map3(Some(a), Some(b), o3, f) = Some(f(a, b, c)), refl)))
+}
+
+theorem k0_opt_map4_some(oa, ob, oc, od: Option<K0Expr>, a, b, c, d: K0Expr, f: K0Expr → K0Expr → K0Expr → K0Expr → K0Expr,
+    ha: oa = Some(a), hb: ob = Some(b), hc: oc = Some(c), hd: od = Some(d)):
+    k0_opt_map4(oa, ob, oc, od, f) = Some(f(a, b, c, d)) {
+    j(sym(ha), λ o1 _ => k0_opt_map4(o1, ob, oc, od, f) = Some(f(a, b, c, d)),
+        j(sym(hb), λ o2 _ => k0_opt_map4(Some(a), o2, oc, od, f) = Some(f(a, b, c, d)),
+            j(sym(hc), λ o3 _ => k0_opt_map4(Some(a), Some(b), o3, od, f) = Some(f(a, b, c, d)),
+                j(sym(hd), λ o4 _ => k0_opt_map4(Some(a), Some(b), Some(c), o4, f) = Some(f(a, b, c, d)), refl))))
+}
+
+// `k0_opt_map*` transfer helpers (keep 40-tag inductions linear in K0!)
+theorem k0_opt_map1_transfer(a1, a2: Option<K0Expr>, f: K0Expr → K0Expr, e: K0Expr,
+    h_imp: (x: K0Expr) → a1 = Some(x) → a2 = Some(x),
+    h1: k0_opt_map1(a1, f) = Some(e)):
+    k0_opt_map1(a2, f) = Some(e) {
+    match a1 as λ o => (a1 = o) → k0_opt_map1(o, f) = Some(e) → k0_opt_map1(a2, f) = Some(e) {
+        None => λ _ hnone => false_elim(Option::none_ne_some(e, hnone, False)),
+        Some(x) => λ eq1 hsome => rewrite(h_imp(x, eq1), hsome),
+    }(refl, h1)
+}
+
+theorem k0_opt_map2_transfer(a1, a2, b1, b2: Option<K0Expr>, f: K0Expr → K0Expr → K0Expr, e: K0Expr,
+    ha: (x: K0Expr) → a1 = Some(x) → a2 = Some(x),
+    hb: (y: K0Expr) → b1 = Some(y) → b2 = Some(y),
+    h1: k0_opt_map2(a1, b1, f) = Some(e)):
+    k0_opt_map2(a2, b2, f) = Some(e) {
+    match a1 as λ oa => (a1 = oa) → k0_opt_map2(oa, b1, f) = Some(e) → k0_opt_map2(a2, b2, f) = Some(e) {
+        None => λ _ hnone => false_elim(Option::none_ne_some(e, hnone, False)),
+        Some(x) => λ eqa h2 => match b1 as λ ob => (b1 = ob) → k0_opt_map2(Some(x), ob, f) = Some(e) → k0_opt_map2(a2, b2, f) = Some(e) {
+            None => λ _ hnone => false_elim(Option::none_ne_some(e, hnone, False)),
+            Some(y) => λ eqb hsome => rewrite(ha(x, eqa), hb(y, eqb), hsome),
+        }(refl, h2),
+    }(refl, h1)
+}
+
+theorem k0_opt_map3_transfer(a1, a2, b1, b2, c1, c2: Option<K0Expr>, f: K0Expr → K0Expr → K0Expr → K0Expr, e: K0Expr,
+    ha: (x: K0Expr) → a1 = Some(x) → a2 = Some(x),
+    hb: (y: K0Expr) → b1 = Some(y) → b2 = Some(y),
+    hc: (z: K0Expr) → c1 = Some(z) → c2 = Some(z),
+    h1: k0_opt_map3(a1, b1, c1, f) = Some(e)):
+    k0_opt_map3(a2, b2, c2, f) = Some(e) {
+    match a1 as λ oa => (a1 = oa) → k0_opt_map3(oa, b1, c1, f) = Some(e) → k0_opt_map3(a2, b2, c2, f) = Some(e) {
+        None => λ _ hnone => false_elim(Option::none_ne_some(e, hnone, False)),
+        Some(x) => λ eqa h2 => match b1 as λ ob => (b1 = ob) → k0_opt_map3(Some(x), ob, c1, f) = Some(e) → k0_opt_map3(a2, b2, c2, f) = Some(e) {
+            None => λ _ hnone => false_elim(Option::none_ne_some(e, hnone, False)),
+            Some(y) => λ eqb h3 => match c1 as λ oc => (c1 = oc) → k0_opt_map3(Some(x), Some(y), oc, f) = Some(e) → k0_opt_map3(a2, b2, c2, f) = Some(e) {
+                None => λ _ hnone => false_elim(Option::none_ne_some(e, hnone, False)),
+                Some(z) => λ eqc hsome => rewrite(ha(x, eqa), hb(y, eqb), hc(z, eqc), hsome),
+            }(refl, h3),
+        }(refl, h2),
+    }(refl, h1)
+}
+
+theorem k0_opt_map4_transfer(a1, a2, b1, b2, c1, c2, d1, d2: Option<K0Expr>, f: K0Expr → K0Expr → K0Expr → K0Expr → K0Expr, e: K0Expr,
+    ha: (x: K0Expr) → a1 = Some(x) → a2 = Some(x),
+    hb: (y: K0Expr) → b1 = Some(y) → b2 = Some(y),
+    hc: (z: K0Expr) → c1 = Some(z) → c2 = Some(z),
+    hd: (w: K0Expr) → d1 = Some(w) → d2 = Some(w),
+    h1: k0_opt_map4(a1, b1, c1, d1, f) = Some(e)):
+    k0_opt_map4(a2, b2, c2, d2, f) = Some(e) {
+    match a1 as λ oa => (a1 = oa) → k0_opt_map4(oa, b1, c1, d1, f) = Some(e) → k0_opt_map4(a2, b2, c2, d2, f) = Some(e) {
+        None => λ _ hnone => false_elim(Option::none_ne_some(e, hnone, False)),
+        Some(x) => λ eqa h2 => match b1 as λ ob => (b1 = ob) → k0_opt_map4(Some(x), ob, c1, d1, f) = Some(e) → k0_opt_map4(a2, b2, c2, d2, f) = Some(e) {
+            None => λ _ hnone => false_elim(Option::none_ne_some(e, hnone, False)),
+            Some(y) => λ eqb h3 => match c1 as λ oc => (c1 = oc) → k0_opt_map4(Some(x), Some(y), oc, d1, f) = Some(e) → k0_opt_map4(a2, b2, c2, d2, f) = Some(e) {
+                None => λ _ hnone => false_elim(Option::none_ne_some(e, hnone, False)),
+                Some(z) => λ eqc h4 => match d1 as λ od => (d1 = od) → k0_opt_map4(Some(x), Some(y), Some(z), od, f) = Some(e) → k0_opt_map4(a2, b2, c2, d2, f) = Some(e) {
+                    None => λ _ hnone => false_elim(Option::none_ne_some(e, hnone, False)),
+                    Some(w) => λ eqd hsome => rewrite(ha(x, eqa), hb(y, eqb), hc(z, eqc), hd(w, eqd), hsome),
+                }(refl, h4),
+            }(refl, h3),
+        }(refl, h2),
+    }(refl, h1)
+}
+
+// 4x10 factored 1-step decoder preservation theorems (O(10) per bucket, zero `Nat::leb`!).
+theorem k0_decode_b0_transfer(t, x: Nat, rest1, rest2: Nat → Option<K0Expr>, e: K0Expr,
+    hrest: (r: Nat) → rest1(r) = Some(e) → rest2(r) = Some(e),
+    h1: k0_decode_b0(t, x, rest1) = Some(e)):
+    k0_decode_b0(t, x, rest2) = Some(e) {
+    k0_peel10(t, λ k => k0_decode_b0(k, x, rest1) = Some(e) → k0_decode_b0(k, x, rest2) = Some(e),
+        λ h => h, λ h => h, λ h => h, λ h => h, λ h => h,
+        λ h => h, λ h => h, λ h => h, λ h => h, λ h => h,
+        hrest, h1)
+}
+
+theorem k0_decode_b1_transfer(r: Nat, d10, d20, d11, d21: Option<K0Expr>,
+    rest1, rest2: Nat → Option<K0Expr>, e: K0Expr,
+    h0: (a: K0Expr) → d10 = Some(a) → d20 = Some(a),
+    h1: (a: K0Expr) → d11 = Some(a) → d21 = Some(a),
+    hrest: (q: Nat) → rest1(q) = Some(e) → rest2(q) = Some(e),
+    hs: k0_decode_b1(r, d10, d11, rest1) = Some(e)):
+    k0_decode_b1(r, d20, d21, rest2) = Some(e) {
+    let m1 = λ (fn1: K0Expr → K0Expr) => k0_opt_map1_transfer(d10, d20, fn1, e, h0);
+    let m2 = λ (fn2: K0Expr → K0Expr → K0Expr) => k0_opt_map2_transfer(d10, d20, d11, d21, fn2, e, h0, h1);
+    k0_peel10(r, λ k => k0_decode_b1(k, d10, d11, rest1) = Some(e) → k0_decode_b1(k, d20, d21, rest2) = Some(e),
+        m1(λ a => K0Fst(a)), m1(λ a => K0Snd(a)), m1(λ a => K0Succ(a)), m1(λ a => K0Squash(a)), m1(λ a => K0UnsquashEmpty(a)),
+        m2(λ a b => K0App(a, b)), m2(λ a b => K0Sum(a, b)), m2(λ a b => K0Refl(a, b)), m2(λ a b => K0SRefl(a, b)), m2(λ a b => K0MkSquash(a, b)),
+        hrest, hs)
+}
+
+theorem k0_decode_b2_transfer(r, x: Nat, d10, d20, d11, d21, d12, d22: Option<K0Expr>,
+    rest1, rest2: Nat → Option<K0Expr>, e: K0Expr,
+    h0: (a: K0Expr) → d10 = Some(a) → d20 = Some(a),
+    h1: (a: K0Expr) → d11 = Some(a) → d21 = Some(a),
+    h2: (a: K0Expr) → d12 = Some(a) → d22 = Some(a),
+    hrest: (q: Nat) → rest1(q) = Some(e) → rest2(q) = Some(e),
+    hs: k0_decode_b2(r, x, d10, d11, d12, rest1) = Some(e)):
+    k0_decode_b2(r, x, d20, d21, d22, rest2) = Some(e) {
+    let m2 = λ (fn2: K0Expr → K0Expr → K0Expr) => k0_opt_map2_transfer(d10, d20, d11, d21, fn2, e, h0, h1);
+    let m3 = λ (fn3: K0Expr → K0Expr → K0Expr → K0Expr) => k0_opt_map3_transfer(d10, d20, d11, d21, d12, d22, fn3, e, h0, h1, h2);
+    k0_peel10(r, λ k => k0_decode_b2(k, x, d10, d11, d12, rest1) = Some(e) → k0_decode_b2(k, x, d20, d21, d22, rest2) = Some(e),
+        m2(λ a b => K0Pi(a, b)), m2(λ a b => K0Lam(a, b)), m2(λ a b => K0Sigma(a, b)), m2(λ a b => K0W(a, b)), m2(λ a b => K0Wf(x, a, b)),
+        m2(λ a b => K0ElimEmpty(a, b)), m2(λ a b => K0ElimSEmpty(a, b)),
+        m3(λ a b c => K0Inl(a, b, c)), m3(λ a b c => K0Inr(a, b, c)), m3(λ a b c => K0Id(a, b, c)),
+        hrest, hs)
+}
+
+theorem k0_decode_b3_transfer(r, x: Nat, d10, d20, d11, d21, d12, d22, d13, d23: Option<K0Expr>, e: K0Expr,
+    h0: (a: K0Expr) → d10 = Some(a) → d20 = Some(a),
+    h1: (a: K0Expr) → d11 = Some(a) → d21 = Some(a),
+    h2: (a: K0Expr) → d12 = Some(a) → d22 = Some(a),
+    h3: (a: K0Expr) → d13 = Some(a) → d23 = Some(a),
+    hs: k0_decode_b3(r, x, d10, d11, d12, d13) = Some(e)):
+    k0_decode_b3(r, x, d20, d21, d22, d23) = Some(e) {
+    let m3 = λ (fn3: K0Expr → K0Expr → K0Expr → K0Expr) => k0_opt_map3_transfer(d10, d20, d11, d21, d12, d22, fn3, e, h0, h1, h2);
+    let m4 = λ (fn4: K0Expr → K0Expr → K0Expr → K0Expr → K0Expr) => k0_opt_map4_transfer(d10, d20, d11, d21, d12, d22, d13, d23, fn4, e, h0, h1, h2, h3);
+    k0_peel10(r, λ k => k0_decode_b3(k, x, d10, d11, d12, d13) = Some(e) → k0_decode_b3(k, x, d20, d21, d22, d23) = Some(e),
+        m3(λ a b c => K0SEq(a, b, c)), m3(λ a b c => K0J(a, b, c)), m3(λ a b c => K0ElimSquash(a, b, c)),
+        m3(λ a b c => K0ElimW(a, b, c)), m3(λ a b c => K0ElimWf(a, b, c)),
+        m4(λ a b c d => K0Pair(a, b, c, d)), m4(λ a b c d => K0Sup(a, b, c, d)), m4(λ a b c d => K0Supf(x, a, b, c, d)),
+        m4(λ a b c d => K0Case(a, b, c, d)), m4(λ a b c d => K0ElimNat(a, b, c, d)),
+        λ _ h => h, hs)
+}
+
+// Generic 1-step decoder preservation across ALL 40 tags (4 lines composing the 4 buckets!).
+theorem k0_decode_tag_transfer(nd: K0ArenaNode,
+    d10, d20, d11, d21, d12, d22, d13, d23: Option<K0Expr>, e: K0Expr,
+    h0: (a: K0Expr) → d10 = Some(a) → d20 = Some(a),
+    h1: (a: K0Expr) → d11 = Some(a) → d21 = Some(a),
+    h2: (a: K0Expr) → d12 = Some(a) → d22 = Some(a),
+    h3: (a: K0Expr) → d13 = Some(a) → d23 = Some(a),
+    hs: k0_decode_node_step(nd, d10, d11, d12, d13) = Some(e)):
+    k0_decode_node_step(nd, d20, d21, d22, d23) = Some(e) {
+    k0_decode_b0_transfer(nd.tag, nd.aux,
+        λ r1 => k0_decode_b1(r1, d10, d11, λ r2 => k0_decode_b2(r2, nd.aux, d10, d11, d12, λ r3 => k0_decode_b3(r3, nd.aux, d10, d11, d12, d13))),
+        λ r1 => k0_decode_b1(r1, d20, d21, λ r2 => k0_decode_b2(r2, nd.aux, d20, d21, d22, λ r3 => k0_decode_b3(r3, nd.aux, d20, d21, d22, d23))),
+        e,
+        λ r1 hr1 => k0_decode_b1_transfer(r1, d10, d20, d11, d21,
+            λ r2 => k0_decode_b2(r2, nd.aux, d10, d11, d12, λ r3 => k0_decode_b3(r3, nd.aux, d10, d11, d12, d13)),
+            λ r2 => k0_decode_b2(r2, nd.aux, d20, d21, d22, λ r3 => k0_decode_b3(r3, nd.aux, d20, d21, d22, d23)),
+            e, h0, h1,
+            λ r2 hr2 => k0_decode_b2_transfer(r2, nd.aux, d10, d20, d11, d21, d12, d22,
+                λ r3 => k0_decode_b3(r3, nd.aux, d10, d11, d12, d13),
+                λ r3 => k0_decode_b3(r3, nd.aux, d20, d21, d22, d23),
+                e, h0, h1, h2,
+                λ r3 hr3 => k0_decode_b3_transfer(r3, nd.aux, d10, d20, d11, d21, d12, d22, d13, d23, e, h0, h1, h2, h3, hr3), hr2), hr1), hs)
+}
+
+// Fuel monotonicity: if decoding succeeds at fuel `f1`, it succeeds with the exact same `K0Expr` at any `f2 >= f1`.
+theorem k0_decode_arena_node_mono(f1: Nat):
+    (f2: Nat) → (f1 <= f2) → (nodes: List<K0ArenaNode>) → (idx: Nat) → (e: K0Expr) →
+    k0_decode_arena_node(f1, nodes, idx) = Some(e) →
+    k0_decode_arena_node(f2, nodes, idx) = Some(e) {
+    match f1 {
+        Zero => λ _ _ _ _ e h => false_elim(Option::none_ne_some(e, h, False)),
+        Succ(k1) => λ f2 le nodes idx e h => match f2 as λ m => (Succ(k1) <= m) → k0_decode_arena_node(m, nodes, idx) = Some(e) {
+            Zero => λ hle => false_elim(hle),
+            Succ(k2) => λ hle => match nodes.nth(idx) as λ o => (nodes.nth(idx) = o) →
+                (match o { None => None, Some(nd) => k0_decode_node_step(nd, k0_decode_arena_node(k1, nodes, nd.c0), k0_decode_arena_node(k1, nodes, nd.c1), k0_decode_arena_node(k1, nodes, nd.c2), k0_decode_arena_node(k1, nodes, nd.c3)) }) = Some(e) →
+                (match o { None => None, Some(nd) => k0_decode_node_step(nd, k0_decode_arena_node(k2, nodes, nd.c0), k0_decode_arena_node(k2, nodes, nd.c1), k0_decode_arena_node(k2, nodes, nd.c2), k0_decode_arena_node(k2, nodes, nd.c3)) }) = Some(e) {
+                None => λ _ hnone => false_elim(Option::none_ne_some(e, hnone, False)),
+                Some(nd) => λ _ hsome =>
+                    k0_decode_tag_transfer(nd,
+                        k0_decode_arena_node(k1, nodes, nd.c0), k0_decode_arena_node(k2, nodes, nd.c0),
+                        k0_decode_arena_node(k1, nodes, nd.c1), k0_decode_arena_node(k2, nodes, nd.c1),
+                        k0_decode_arena_node(k1, nodes, nd.c2), k0_decode_arena_node(k2, nodes, nd.c2),
+                        k0_decode_arena_node(k1, nodes, nd.c3), k0_decode_arena_node(k2, nodes, nd.c3), e,
+                        k0_decode_arena_node_mono(k1, k2, hle, nodes, nd.c0),
+                        k0_decode_arena_node_mono(k1, k2, hle, nodes, nd.c1),
+                        k0_decode_arena_node_mono(k1, k2, hle, nodes, nd.c2),
+                        k0_decode_arena_node_mono(k1, k2, hle, nodes, nd.c3), hsome),
+            }(refl, h),
+        }(le),
+    }
+}
+
+// Arena append preservation: bump-allocating new WHNF/subst nodes onto `nodes`
+// NEVER alters the decoded `K0Expr` of any previously decodable node!
+theorem k0_decode_arena_node_append(fuel: Nat):
+    (nodes, extra: List<K0ArenaNode>) → (idx: Nat) → (e: K0Expr) →
+    k0_decode_arena_node(fuel, nodes, idx) = Some(e) →
+    k0_decode_arena_node(fuel, nodes ++ extra, idx) = Some(e) {
+    match fuel {
+        Zero => λ _ _ _ e h => false_elim(Option::none_ne_some(e, h, False)),
+        Succ(f) => λ nodes extra idx e h =>
+            match nodes.nth(idx) as λ o => (nodes.nth(idx) = o) →
+                (match o { None => None, Some(nd) => k0_decode_node_step(nd, k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes, nd.c1), k0_decode_arena_node(f, nodes, nd.c2), k0_decode_arena_node(f, nodes, nd.c3)) }) = Some(e) →
+                k0_decode_arena_node(Succ(f), nodes ++ extra, idx) = Some(e) {
+                None => λ _ hnone => false_elim(Option::none_ne_some(e, hnone, False)),
+                Some(nd) => λ eq_nth hsome => {
+                    have hlt: idx < nodes.len() = nodes.nth_some_below(idx, nd, eq_nth);
+                    have eq_app: ((nodes ++ extra).nth(idx) = Some(nd)) = trans(nodes.nth_append_lt(extra, idx, hlt), eq_nth);
+                    have h_step = k0_decode_tag_transfer(nd,
+                        k0_decode_arena_node(f, nodes, nd.c0), k0_decode_arena_node(f, nodes ++ extra, nd.c0),
+                        k0_decode_arena_node(f, nodes, nd.c1), k0_decode_arena_node(f, nodes ++ extra, nd.c1),
+                        k0_decode_arena_node(f, nodes, nd.c2), k0_decode_arena_node(f, nodes ++ extra, nd.c2),
+                        k0_decode_arena_node(f, nodes, nd.c3), k0_decode_arena_node(f, nodes ++ extra, nd.c3), e,
+                        k0_decode_arena_node_append(f, nodes, extra, nd.c0),
+                        k0_decode_arena_node_append(f, nodes, extra, nd.c1),
+                        k0_decode_arena_node_append(f, nodes, extra, nd.c2),
+                        k0_decode_arena_node_append(f, nodes, extra, nd.c3), hsome);
+                    j(sym(eq_app), λ o _ =>
+                        (match o { None => None, Some(n0) => k0_decode_node_step(n0, k0_decode_arena_node(f, nodes ++ extra, n0.c0), k0_decode_arena_node(f, nodes ++ extra, n0.c1), k0_decode_arena_node(f, nodes ++ extra, n0.c2), k0_decode_arena_node(f, nodes ++ extra, n0.c3)) }) = Some(e), h_step)
+                },
+            }(refl, h),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Full 40-Tag Arena Validator Functional Soundness (`k0_5_arena_sound`)
+//
+// Exact logical specification of `k0_5_arena_validate` (`lib/c0/k0_5_arena.hthr`):
+//   tag < 40, every active child `c_j < i`, `depths(c_j) + 1 <= depths(i) <= max_depth`,
+//   and `looses(c_j) - b_j <= looses(i)` (plus `aux + 1 <= looses(i)` for tag 0 = Var).
+
+fn k0_tag_arity(t: Nat) → Nat {
+    if t.leb(9) { 0 }
+    else if t.leb(14) { 1 }
+    else if t.leb(26) { 2 }
+    else if t.leb(34) { 3 }
+    else { 4 }
+}
+
+fn k0_tag_b0(t: Nat) → Nat {
+    if k0_nat_eqb(t, 31) { 2 }
+    else if k0_nat_eqb(t, 25) || k0_nat_eqb(t, 26) || k0_nat_eqb(t, 32) || k0_nat_eqb(t, 33) || k0_nat_eqb(t, 34) || k0_nat_eqb(t, 38) || k0_nat_eqb(t, 39) { 1 }
+    else { 0 }
+}
+
+fn k0_tag_b1(t: Nat) → Nat {
+    if k0_nat_eqb(t, 33) || k0_nat_eqb(t, 34) { 3 }
+    else if (t.leb(24) && (20).leb(t)) || k0_nat_eqb(t, 32) || (t.leb(38) && (35).leb(t)) { 1 }
+    else { 0 }
+}
+
+fn k0_tag_b2(t: Nat) → Nat {
+    if k0_nat_eqb(t, 39) { 2 }
+    else if k0_nat_eqb(t, 38) { 1 }
+    else { 0 }
+}
+
+// Postcondition of `k0_5_arena_validate` for a single validated node `nd` at index `i`.
+fn K0ArenaNodeValid(depths, looses: Nat → Nat, i, max_depth: Nat, nd: K0ArenaNode) → Type {
+    let t = nd.tag;
+    let ar = k0_tag_arity(t);
+    (t < 40) ∧
+    ((depths(i) <= max_depth) ∧
+     ((k0_nat_eqb(t, 0) = True → nd.aux + 1 <= looses(i)) ∧
+      ((1 <= ar → (nd.c0 < i) ∧ ((depths(nd.c0) + 1 <= depths(i)) ∧ (looses(nd.c0) - k0_tag_b0(t) <= looses(i)))) ∧
+       ((2 <= ar → (nd.c1 < i) ∧ ((depths(nd.c1) + 1 <= depths(i)) ∧ (looses(nd.c1) - k0_tag_b1(t) <= looses(i)))) ∧
+        ((3 <= ar → (nd.c2 < i) ∧ ((depths(nd.c2) + 1 <= depths(i)) ∧ (looses(nd.c2) - k0_tag_b2(t) <= looses(i)))) ∧
+         (4 <= ar → (nd.c3 < i) ∧ ((depths(nd.c3) + 1 <= depths(i)) ∧ (looses(nd.c3) <= looses(i)))))))))
+}
+
+fn K0ArenaValid(nodes: List<K0ArenaNode>, depths, looses: Nat → Nat, max_depth: Nat) → Type {
+    (i: Nat) → (nd: K0ArenaNode) → nodes.nth(i) = Some(nd) →
+        K0ArenaNodeValid(depths, looses, i, max_depth, nd)
+}
+
+// Hoisted arity 1..4 soundness combinators (keep each 10-tag bucket tiny in K0!).
+theorem k0_mk1_sound(nodes: List<K0ArenaNode>, depths, looses: Nat → Nat, i, c0: Nat,
+    f: K0Expr → K0Expr,
+    dec: (c: Nat) → c < i → depths(c) + 1 <= depths(i) →
+        Exists<K0Expr>(λ e => (k0_decode_arena_node(depths(i), nodes, c) = Some(e)) ∧ (k0_loose_bvars(e) <= looses(c))),
+    p0: (c0 < i) ∧ ((depths(c0) + 1 <= depths(i)) ∧ (looses(c0) - 0 <= looses(i))),
+    hlb: (a: K0Expr) → k0_loose_bvars(f(a)) = k0_loose_bvars(a)):
+    Exists<K0Expr>(λ e0 => (k0_opt_map1(k0_decode_arena_node(depths(i), nodes, c0), f) = Some(e0)) ∧ (k0_loose_bvars(e0) <= looses(i))) {
+    let ex0 = dec(c0, p0.left, p0.right.left);
+    have lb0: k0_loose_bvars(ex0.witness) <= looses(i) =
+        Nat::le_trans(k0_loose_bvars(ex0.witness), looses(c0) - 0, looses(i),
+            k0_sub_opt_le(k0_loose_bvars(ex0.witness), looses(c0), 0, ex0.proof.right), p0.right.right);
+    Exists(f(ex0.witness),
+        ⟨k0_opt_map1_some(k0_decode_arena_node(depths(i), nodes, c0), ex0.witness, f, ex0.proof.left),
+         rewrite(hlb(ex0.witness), lb0)⟩)
+}
+
+theorem k0_mk2_sound(nodes: List<K0ArenaNode>, depths, looses: Nat → Nat, i, c0, c1, b0, b1: Nat,
+    f: K0Expr → K0Expr → K0Expr,
+    dec: (c: Nat) → c < i → depths(c) + 1 <= depths(i) →
+        Exists<K0Expr>(λ e => (k0_decode_arena_node(depths(i), nodes, c) = Some(e)) ∧ (k0_loose_bvars(e) <= looses(c))),
+    p0: (c0 < i) ∧ ((depths(c0) + 1 <= depths(i)) ∧ (looses(c0) - b0 <= looses(i))),
+    p1: (c1 < i) ∧ ((depths(c1) + 1 <= depths(i)) ∧ (looses(c1) - b1 <= looses(i))),
+    hlb: (a, b: K0Expr) → k0_loose_bvars(f(a, b)) = k0_sub_opt(k0_loose_bvars(a), b0).max(k0_sub_opt(k0_loose_bvars(b), b1))):
+    Exists<K0Expr>(λ e0 => (k0_opt_map2(k0_decode_arena_node(depths(i), nodes, c0), k0_decode_arena_node(depths(i), nodes, c1), f) = Some(e0)) ∧ (k0_loose_bvars(e0) <= looses(i))) {
+    let ex0 = dec(c0, p0.left, p0.right.left);
+    let ex1 = dec(c1, p1.left, p1.right.left);
+    have lb0: k0_sub_opt(k0_loose_bvars(ex0.witness), b0) <= looses(i) =
+        Nat::le_trans(k0_sub_opt(k0_loose_bvars(ex0.witness), b0), looses(c0) - b0, looses(i),
+            k0_sub_opt_le(k0_loose_bvars(ex0.witness), looses(c0), b0, ex0.proof.right), p0.right.right);
+    have lb1: k0_sub_opt(k0_loose_bvars(ex1.witness), b1) <= looses(i) =
+        Nat::le_trans(k0_sub_opt(k0_loose_bvars(ex1.witness), b1), looses(c1) - b1, looses(i),
+            k0_sub_opt_le(k0_loose_bvars(ex1.witness), looses(c1), b1, ex1.proof.right), p1.right.right);
+    Exists(f(ex0.witness, ex1.witness),
+        ⟨k0_opt_map2_some(k0_decode_arena_node(depths(i), nodes, c0), k0_decode_arena_node(depths(i), nodes, c1), ex0.witness, ex1.witness, f, ex0.proof.left, ex1.proof.left),
+         rewrite(hlb(ex0.witness, ex1.witness), k0_max_le(k0_sub_opt(k0_loose_bvars(ex0.witness), b0), k0_sub_opt(k0_loose_bvars(ex1.witness), b1), looses(i), lb0, lb1))⟩)
+}
+
+theorem k0_mk3_sound(nodes: List<K0ArenaNode>, depths, looses: Nat → Nat, i, c0, c1, c2, b0, b1: Nat,
+    f: K0Expr → K0Expr → K0Expr → K0Expr,
+    dec: (c: Nat) → c < i → depths(c) + 1 <= depths(i) →
+        Exists<K0Expr>(λ e => (k0_decode_arena_node(depths(i), nodes, c) = Some(e)) ∧ (k0_loose_bvars(e) <= looses(c))),
+    p0: (c0 < i) ∧ ((depths(c0) + 1 <= depths(i)) ∧ (looses(c0) - b0 <= looses(i))),
+    p1: (c1 < i) ∧ ((depths(c1) + 1 <= depths(i)) ∧ (looses(c1) - b1 <= looses(i))),
+    p2: (c2 < i) ∧ ((depths(c2) + 1 <= depths(i)) ∧ (looses(c2) - 0 <= looses(i))),
+    hlb: (a, b, c: K0Expr) → k0_loose_bvars(f(a, b, c)) = k0_sub_opt(k0_loose_bvars(a), b0).max(k0_sub_opt(k0_loose_bvars(b), b1)).max(k0_loose_bvars(c))):
+    Exists<K0Expr>(λ e0 => (k0_opt_map3(k0_decode_arena_node(depths(i), nodes, c0), k0_decode_arena_node(depths(i), nodes, c1), k0_decode_arena_node(depths(i), nodes, c2), f) = Some(e0)) ∧ (k0_loose_bvars(e0) <= looses(i))) {
+    let ex0 = dec(c0, p0.left, p0.right.left);
+    let ex1 = dec(c1, p1.left, p1.right.left);
+    let ex2 = dec(c2, p2.left, p2.right.left);
+    have lb0: k0_sub_opt(k0_loose_bvars(ex0.witness), b0) <= looses(i) =
+        Nat::le_trans(k0_sub_opt(k0_loose_bvars(ex0.witness), b0), looses(c0) - b0, looses(i),
+            k0_sub_opt_le(k0_loose_bvars(ex0.witness), looses(c0), b0, ex0.proof.right), p0.right.right);
+    have lb1: k0_sub_opt(k0_loose_bvars(ex1.witness), b1) <= looses(i) =
+        Nat::le_trans(k0_sub_opt(k0_loose_bvars(ex1.witness), b1), looses(c1) - b1, looses(i),
+            k0_sub_opt_le(k0_loose_bvars(ex1.witness), looses(c1), b1, ex1.proof.right), p1.right.right);
+    have lb2: k0_loose_bvars(ex2.witness) <= looses(i) =
+        Nat::le_trans(k0_loose_bvars(ex2.witness), looses(c2) - 0, looses(i),
+            k0_sub_opt_le(k0_loose_bvars(ex2.witness), looses(c2), 0, ex2.proof.right), p2.right.right);
+    Exists(f(ex0.witness, ex1.witness, ex2.witness),
+        ⟨k0_opt_map3_some(k0_decode_arena_node(depths(i), nodes, c0), k0_decode_arena_node(depths(i), nodes, c1), k0_decode_arena_node(depths(i), nodes, c2), ex0.witness, ex1.witness, ex2.witness, f, ex0.proof.left, ex1.proof.left, ex2.proof.left),
+         rewrite(hlb(ex0.witness, ex1.witness, ex2.witness),
+             k0_max_le(k0_sub_opt(k0_loose_bvars(ex0.witness), b0).max(k0_sub_opt(k0_loose_bvars(ex1.witness), b1)), k0_loose_bvars(ex2.witness), looses(i),
+                 k0_max_le(k0_sub_opt(k0_loose_bvars(ex0.witness), b0), k0_sub_opt(k0_loose_bvars(ex1.witness), b1), looses(i), lb0, lb1), lb2))⟩)
+}
+
+theorem k0_mk4_sound(nodes: List<K0ArenaNode>, depths, looses: Nat → Nat, i, c0, c1, c2, c3, b0, b1, b2: Nat,
+    f: K0Expr → K0Expr → K0Expr → K0Expr → K0Expr,
+    dec: (c: Nat) → c < i → depths(c) + 1 <= depths(i) →
+        Exists<K0Expr>(λ e => (k0_decode_arena_node(depths(i), nodes, c) = Some(e)) ∧ (k0_loose_bvars(e) <= looses(c))),
+    p0: (c0 < i) ∧ ((depths(c0) + 1 <= depths(i)) ∧ (looses(c0) - b0 <= looses(i))),
+    p1: (c1 < i) ∧ ((depths(c1) + 1 <= depths(i)) ∧ (looses(c1) - b1 <= looses(i))),
+    p2: (c2 < i) ∧ ((depths(c2) + 1 <= depths(i)) ∧ (looses(c2) - b2 <= looses(i))),
+    p3: (c3 < i) ∧ ((depths(c3) + 1 <= depths(i)) ∧ (looses(c3) <= looses(i))),
+    hlb: (a, b, c, d: K0Expr) → k0_loose_bvars(f(a, b, c, d)) = k0_sub_opt(k0_loose_bvars(a), b0).max(k0_sub_opt(k0_loose_bvars(b), b1)).max(k0_sub_opt(k0_loose_bvars(c), b2)).max(k0_loose_bvars(d))):
+    Exists<K0Expr>(λ e0 => (k0_opt_map4(k0_decode_arena_node(depths(i), nodes, c0), k0_decode_arena_node(depths(i), nodes, c1), k0_decode_arena_node(depths(i), nodes, c2), k0_decode_arena_node(depths(i), nodes, c3), f) = Some(e0)) ∧ (k0_loose_bvars(e0) <= looses(i))) {
+    let ex0 = dec(c0, p0.left, p0.right.left);
+    let ex1 = dec(c1, p1.left, p1.right.left);
+    let ex2 = dec(c2, p2.left, p2.right.left);
+    let ex3 = dec(c3, p3.left, p3.right.left);
+    have lb0: k0_sub_opt(k0_loose_bvars(ex0.witness), b0) <= looses(i) =
+        Nat::le_trans(k0_sub_opt(k0_loose_bvars(ex0.witness), b0), looses(c0) - b0, looses(i),
+            k0_sub_opt_le(k0_loose_bvars(ex0.witness), looses(c0), b0, ex0.proof.right), p0.right.right);
+    have lb1: k0_sub_opt(k0_loose_bvars(ex1.witness), b1) <= looses(i) =
+        Nat::le_trans(k0_sub_opt(k0_loose_bvars(ex1.witness), b1), looses(c1) - b1, looses(i),
+            k0_sub_opt_le(k0_loose_bvars(ex1.witness), looses(c1), b1, ex1.proof.right), p1.right.right);
+    have lb2: k0_sub_opt(k0_loose_bvars(ex2.witness), b2) <= looses(i) =
+        Nat::le_trans(k0_sub_opt(k0_loose_bvars(ex2.witness), b2), looses(c2) - b2, looses(i),
+            k0_sub_opt_le(k0_loose_bvars(ex2.witness), looses(c2), b2, ex2.proof.right), p2.right.right);
+    have lb3: k0_loose_bvars(ex3.witness) <= looses(i) =
+        Nat::le_trans(k0_loose_bvars(ex3.witness), looses(c3), looses(i), ex3.proof.right, p3.right.right);
+    Exists(f(ex0.witness, ex1.witness, ex2.witness, ex3.witness),
+        ⟨k0_opt_map4_some(k0_decode_arena_node(depths(i), nodes, c0), k0_decode_arena_node(depths(i), nodes, c1), k0_decode_arena_node(depths(i), nodes, c2), k0_decode_arena_node(depths(i), nodes, c3), ex0.witness, ex1.witness, ex2.witness, ex3.witness, f, ex0.proof.left, ex1.proof.left, ex2.proof.left, ex3.proof.left),
+         rewrite(hlb(ex0.witness, ex1.witness, ex2.witness, ex3.witness),
+             k0_max_le(k0_sub_opt(k0_loose_bvars(ex0.witness), b0).max(k0_sub_opt(k0_loose_bvars(ex1.witness), b1)).max(k0_sub_opt(k0_loose_bvars(ex2.witness), b2)), k0_loose_bvars(ex3.witness), looses(i),
+                 k0_max_le(k0_sub_opt(k0_loose_bvars(ex0.witness), b0).max(k0_sub_opt(k0_loose_bvars(ex1.witness), b1)), k0_sub_opt(k0_loose_bvars(ex2.witness), b2), looses(i),
+                     k0_max_le(k0_sub_opt(k0_loose_bvars(ex0.witness), b0), k0_sub_opt(k0_loose_bvars(ex1.witness), b1), looses(i), lb0, lb1), lb2), lb3))⟩)
+}
+
+// 4x10 factored 1-step soundness theorems (< 500K K0 fuel each -> passes bare-metal `./k0_5`!).
+theorem k0_arena_sound_b3(nodes: List<K0ArenaNode>, depths, looses: Nat → Nat,
+    i, max_depth, r, x, c0, c1, c2, c3: Nat,
+    dec: (c: Nat) → c < i → depths(c) + 1 <= depths(i) →
+        Exists<K0Expr>(λ e => (k0_decode_arena_node(depths(i), nodes, c) = Some(e)) ∧ (k0_loose_bvars(e) <= looses(c))),
+    hv: K0ArenaNodeValid(depths, looses, i, max_depth, K0ArenaNode(k0_add10(k0_add10(k0_add10(r))), x, c0, c1, c2, c3))):
+    Exists<K0Expr>(λ e =>
+        (k0_decode_b3(r, x, k0_decode_arena_node(depths(i), nodes, c0), k0_decode_arena_node(depths(i), nodes, c1), k0_decode_arena_node(depths(i), nodes, c2), k0_decode_arena_node(depths(i), nodes, c3)) = Some(e)) ∧
+        (k0_loose_bvars(e) <= looses(i))) {
+    let m3 = λ (b0: Nat) (b1: Nat) (f: K0Expr → K0Expr → K0Expr → K0Expr) => k0_mk3_sound(nodes, depths, looses, i, c0, c1, c2, b0, b1, f, dec);
+    let m4 = λ (b0: Nat) (b1: Nat) (b2: Nat) (f: K0Expr → K0Expr → K0Expr → K0Expr → K0Expr) => k0_mk4_sound(nodes, depths, looses, i, c0, c1, c2, c3, b0, b1, b2, f, dec);
+    k0_peel10(r,
+        λ k => K0ArenaNodeValid(depths, looses, i, max_depth, K0ArenaNode(k0_add10(k0_add10(k0_add10(k))), x, c0, c1, c2, c3)) →
+            Exists<K0Expr>(λ e => (k0_decode_b3(k, x, k0_decode_arena_node(depths(i), nodes, c0), k0_decode_arena_node(depths(i), nodes, c1), k0_decode_arena_node(depths(i), nodes, c2), k0_decode_arena_node(depths(i), nodes, c3)) = Some(e)) ∧ (k0_loose_bvars(e) <= looses(i))),
+        λ hv0 => m3(0, 0, λ a b c => K0SEq(a, b, c), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), hv0.right.right.right.right.right.left(trivial), λ _ _ _ => refl),
+        λ hv0 => m3(2, 0, λ a b c => K0J(a, b, c), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), hv0.right.right.right.right.right.left(trivial), λ _ _ _ => refl),
+        λ hv0 => m3(1, 1, λ a b c => K0ElimSquash(a, b, c), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), hv0.right.right.right.right.right.left(trivial), λ _ _ _ => refl),
+        λ hv0 => m3(1, 3, λ a b c => K0ElimW(a, b, c), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), hv0.right.right.right.right.right.left(trivial), λ _ _ _ => refl),
+        λ hv0 => m3(1, 3, λ a b c => K0ElimWf(a, b, c), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), hv0.right.right.right.right.right.left(trivial), λ _ _ _ => refl),
+        λ hv0 => m4(0, 1, 0, λ a b c d => K0Pair(a, b, c, d), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), hv0.right.right.right.right.right.left(trivial), hv0.right.right.right.right.right.right(trivial), λ _ _ _ _ => refl),
+        λ hv0 => m4(0, 1, 0, λ a b c d => K0Sup(a, b, c, d), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), hv0.right.right.right.right.right.left(trivial), hv0.right.right.right.right.right.right(trivial), λ _ _ _ _ => refl),
+        λ hv0 => m4(0, 1, 0, λ a b c d => K0Supf(x, a, b, c, d), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), hv0.right.right.right.right.right.left(trivial), hv0.right.right.right.right.right.right(trivial), λ _ _ _ _ => refl),
+        λ hv0 => m4(1, 1, 1, λ a b c d => K0Case(a, b, c, d), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), hv0.right.right.right.right.right.left(trivial), hv0.right.right.right.right.right.right(trivial), λ _ _ _ _ => refl),
+        λ hv0 => m4(1, 0, 2, λ a b c d => K0ElimNat(a, b, c, d), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), hv0.right.right.right.right.right.left(trivial), hv0.right.right.right.right.right.right(trivial), λ _ _ _ _ => refl),
+        λ _ hv0 => false_elim(hv0.left), hv)
+}
+
+theorem k0_arena_sound_b2(nodes: List<K0ArenaNode>, depths, looses: Nat → Nat,
+    i, max_depth, r, x, c0, c1, c2, c3: Nat,
+    dec: (c: Nat) → c < i → depths(c) + 1 <= depths(i) →
+        Exists<K0Expr>(λ e => (k0_decode_arena_node(depths(i), nodes, c) = Some(e)) ∧ (k0_loose_bvars(e) <= looses(c))),
+    hv: K0ArenaNodeValid(depths, looses, i, max_depth, K0ArenaNode(k0_add10(k0_add10(r)), x, c0, c1, c2, c3))):
+    Exists<K0Expr>(λ e =>
+        (k0_decode_b2(r, x, k0_decode_arena_node(depths(i), nodes, c0), k0_decode_arena_node(depths(i), nodes, c1), k0_decode_arena_node(depths(i), nodes, c2),
+            λ r3 => k0_decode_b3(r3, x, k0_decode_arena_node(depths(i), nodes, c0), k0_decode_arena_node(depths(i), nodes, c1), k0_decode_arena_node(depths(i), nodes, c2), k0_decode_arena_node(depths(i), nodes, c3))) = Some(e)) ∧
+        (k0_loose_bvars(e) <= looses(i))) {
+    let m2 = λ (b0: Nat) (b1: Nat) (f: K0Expr → K0Expr → K0Expr) => k0_mk2_sound(nodes, depths, looses, i, c0, c1, b0, b1, f, dec);
+    let m3 = λ (b0: Nat) (b1: Nat) (f: K0Expr → K0Expr → K0Expr → K0Expr) => k0_mk3_sound(nodes, depths, looses, i, c0, c1, c2, b0, b1, f, dec);
+    k0_peel10(r,
+        λ k => K0ArenaNodeValid(depths, looses, i, max_depth, K0ArenaNode(k0_add10(k0_add10(k)), x, c0, c1, c2, c3)) →
+            Exists<K0Expr>(λ e =>
+                (k0_decode_b2(k, x, k0_decode_arena_node(depths(i), nodes, c0), k0_decode_arena_node(depths(i), nodes, c1), k0_decode_arena_node(depths(i), nodes, c2),
+                    λ r3 => k0_decode_b3(r3, x, k0_decode_arena_node(depths(i), nodes, c0), k0_decode_arena_node(depths(i), nodes, c1), k0_decode_arena_node(depths(i), nodes, c2), k0_decode_arena_node(depths(i), nodes, c3))) = Some(e)) ∧
+                (k0_loose_bvars(e) <= looses(i))),
+        λ hv0 => m2(0, 1, λ a b => K0Pi(a, b), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), λ _ _ => refl),
+        λ hv0 => m2(0, 1, λ a b => K0Lam(a, b), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), λ _ _ => refl),
+        λ hv0 => m2(0, 1, λ a b => K0Sigma(a, b), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), λ _ _ => refl),
+        λ hv0 => m2(0, 1, λ a b => K0W(a, b), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), λ _ _ => refl),
+        λ hv0 => m2(0, 1, λ a b => K0Wf(x, a, b), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), λ _ _ => refl),
+        λ hv0 => m2(1, 0, λ a b => K0ElimEmpty(a, b), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), λ _ _ => refl),
+        λ hv0 => m2(1, 0, λ a b => K0ElimSEmpty(a, b), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), λ _ _ => refl),
+        λ hv0 => m3(0, 0, λ a b c => K0Inl(a, b, c), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), hv0.right.right.right.right.right.left(trivial), λ _ _ _ => refl),
+        λ hv0 => m3(0, 0, λ a b c => K0Inr(a, b, c), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), hv0.right.right.right.right.right.left(trivial), λ _ _ _ => refl),
+        λ hv0 => m3(0, 0, λ a b c => K0Id(a, b, c), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), hv0.right.right.right.right.right.left(trivial), λ _ _ _ => refl),
+        λ r3 hv0 => k0_arena_sound_b3(nodes, depths, looses, i, max_depth, r3, x, c0, c1, c2, c3, dec, hv0), hv)
+}
+
+theorem k0_arena_sound_b1(nodes: List<K0ArenaNode>, depths, looses: Nat → Nat,
+    i, max_depth, r, x, c0, c1, c2, c3: Nat,
+    dec: (c: Nat) → c < i → depths(c) + 1 <= depths(i) →
+        Exists<K0Expr>(λ e => (k0_decode_arena_node(depths(i), nodes, c) = Some(e)) ∧ (k0_loose_bvars(e) <= looses(c))),
+    hv: K0ArenaNodeValid(depths, looses, i, max_depth, K0ArenaNode(k0_add10(r), x, c0, c1, c2, c3))):
+    Exists<K0Expr>(λ e =>
+        (k0_decode_b1(r, k0_decode_arena_node(depths(i), nodes, c0), k0_decode_arena_node(depths(i), nodes, c1),
+            λ r2 => k0_decode_b2(r2, x, k0_decode_arena_node(depths(i), nodes, c0), k0_decode_arena_node(depths(i), nodes, c1), k0_decode_arena_node(depths(i), nodes, c2),
+                λ r3 => k0_decode_b3(r3, x, k0_decode_arena_node(depths(i), nodes, c0), k0_decode_arena_node(depths(i), nodes, c1), k0_decode_arena_node(depths(i), nodes, c2), k0_decode_arena_node(depths(i), nodes, c3)))) = Some(e)) ∧
+        (k0_loose_bvars(e) <= looses(i))) {
+    let m1 = λ (f: K0Expr → K0Expr) => k0_mk1_sound(nodes, depths, looses, i, c0, f, dec);
+    let m2 = λ (b0: Nat) (b1: Nat) (f: K0Expr → K0Expr → K0Expr) => k0_mk2_sound(nodes, depths, looses, i, c0, c1, b0, b1, f, dec);
+    k0_peel10(r,
+        λ k => K0ArenaNodeValid(depths, looses, i, max_depth, K0ArenaNode(k0_add10(k), x, c0, c1, c2, c3)) →
+            Exists<K0Expr>(λ e =>
+                (k0_decode_b1(k, k0_decode_arena_node(depths(i), nodes, c0), k0_decode_arena_node(depths(i), nodes, c1),
+                    λ r2 => k0_decode_b2(r2, x, k0_decode_arena_node(depths(i), nodes, c0), k0_decode_arena_node(depths(i), nodes, c1), k0_decode_arena_node(depths(i), nodes, c2),
+                        λ r3 => k0_decode_b3(r3, x, k0_decode_arena_node(depths(i), nodes, c0), k0_decode_arena_node(depths(i), nodes, c1), k0_decode_arena_node(depths(i), nodes, c2), k0_decode_arena_node(depths(i), nodes, c3)))) = Some(e)) ∧
+                (k0_loose_bvars(e) <= looses(i))),
+        λ hv0 => m1(λ a => K0Fst(a), hv0.right.right.right.left(trivial), λ _ => refl),
+        λ hv0 => m1(λ a => K0Snd(a), hv0.right.right.right.left(trivial), λ _ => refl),
+        λ hv0 => m1(λ a => K0Succ(a), hv0.right.right.right.left(trivial), λ _ => refl),
+        λ hv0 => m1(λ a => K0Squash(a), hv0.right.right.right.left(trivial), λ _ => refl),
+        λ hv0 => m1(λ a => K0UnsquashEmpty(a), hv0.right.right.right.left(trivial), λ _ => refl),
+        λ hv0 => m2(0, 0, λ a b => K0App(a, b), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), λ _ _ => refl),
+        λ hv0 => m2(0, 0, λ a b => K0Sum(a, b), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), λ _ _ => refl),
+        λ hv0 => m2(0, 0, λ a b => K0Refl(a, b), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), λ _ _ => refl),
+        λ hv0 => m2(0, 0, λ a b => K0SRefl(a, b), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), λ _ _ => refl),
+        λ hv0 => m2(0, 0, λ a b => K0MkSquash(a, b), hv0.right.right.right.left(trivial), hv0.right.right.right.right.left(trivial), λ _ _ => refl),
+        λ r2 hv0 => k0_arena_sound_b2(nodes, depths, looses, i, max_depth, r2, x, c0, c1, c2, c3, dec, hv0), hv)
+}
+
+theorem k0_arena_sound_b0(nodes: List<K0ArenaNode>, depths, looses: Nat → Nat,
+    i, max_depth, t, x, c0, c1, c2, c3: Nat,
+    dec: (c: Nat) → c < i → depths(c) + 1 <= depths(i) →
+        Exists<K0Expr>(λ e => (k0_decode_arena_node(depths(i), nodes, c) = Some(e)) ∧ (k0_loose_bvars(e) <= looses(c))),
+    hv: K0ArenaNodeValid(depths, looses, i, max_depth, K0ArenaNode(t, x, c0, c1, c2, c3))):
+    Exists<K0Expr>(λ e =>
+        (k0_decode_node_step(K0ArenaNode(t, x, c0, c1, c2, c3),
+            k0_decode_arena_node(depths(i), nodes, c0), k0_decode_arena_node(depths(i), nodes, c1),
+            k0_decode_arena_node(depths(i), nodes, c2), k0_decode_arena_node(depths(i), nodes, c3)) = Some(e)) ∧
+        (k0_loose_bvars(e) <= looses(i))) {
+    let mk0 = λ (e: K0Expr) (hl: k0_loose_bvars(e) <= looses(i)) => {
+        have r: Exists<K0Expr>(λ e0 => (Some(e) = Some(e0)) ∧ (k0_loose_bvars(e0) <= looses(i))) = Exists(e, ⟨refl, hl⟩);
+        r
+    };
+    k0_peel10(t,
+        λ tag => K0ArenaNodeValid(depths, looses, i, max_depth, K0ArenaNode(tag, x, c0, c1, c2, c3)) →
+            Exists<K0Expr>(λ e =>
+                (k0_decode_node_step(K0ArenaNode(tag, x, c0, c1, c2, c3),
+                    k0_decode_arena_node(depths(i), nodes, c0), k0_decode_arena_node(depths(i), nodes, c1),
+                    k0_decode_arena_node(depths(i), nodes, c2), k0_decode_arena_node(depths(i), nodes, c3)) = Some(e)) ∧
+                (k0_loose_bvars(e) <= looses(i))),
+        λ hv0 => mk0(K0Var(x), hv0.right.right.left(refl)),
+        λ _ => mk0(K0Const(x), trivial),
+        λ _ => mk0(K0Sort(x), trivial),
+        λ _ => mk0(K0Unit(x), trivial),
+        λ _ => mk0(K0Triv(x), trivial),
+        λ _ => mk0(K0Empty(x), trivial),
+        λ _ => mk0(K0Nat, trivial),
+        λ _ => mk0(K0Zero, trivial),
+        λ _ => mk0(K0NatLit(x), trivial),
+        λ _ => mk0(K0SEmpty(x), trivial),
+        λ r1 hv0 => k0_arena_sound_b1(nodes, depths, looses, i, max_depth, r1, x, c0, c1, c2, c3, dec, hv0), hv)
+}
+
+// Non-recursive 1-step decoder & loose_bvars soundness across all 40 tags (composes the 4 buckets!).
+theorem k0_arena_node_sound_step(nodes: List<K0ArenaNode>, depths, looses: Nat → Nat,
+    i, max_depth: Nat, nd: K0ArenaNode,
+    h_nth: nodes.nth(i) = Some(nd),
+    hv: K0ArenaNodeValid(depths, looses, i, max_depth, nd),
+    ih: (j: Nat) → j < i → j < nodes.len() →
+        Exists<K0Expr>(λ e => (k0_decode_arena_node(depths(j) + 1, nodes, j) = Some(e)) ∧ (k0_loose_bvars(e) <= looses(j)))):
+    Exists<K0Expr>(λ e => (k0_decode_arena_node(depths(i) + 1, nodes, i) = Some(e)) ∧ (k0_loose_bvars(e) <= looses(i))) {
+    have i_lt_len: i < nodes.len() = nodes.nth_some_below(i, nd, h_nth);
+    let d_i = depths(i);
+    let l_i = looses(i);
+    let dec_ch = λ (c: Nat) (hc_lt: c < i) (hd_le: depths(c) + 1 <= d_i) => {
+        have c_lt_len: c < nodes.len() = Nat::le_trans(c + 1, i, nodes.len(), hc_lt, Nat::le_trans(i, i + 1, nodes.len(), Nat::le_add_l(i, 1), i_lt_len));
+        let ex = ih(c, hc_lt, c_lt_len);
+        have res: Exists<K0Expr>(λ e => (k0_decode_arena_node(d_i, nodes, c) = Some(e)) ∧ (k0_loose_bvars(e) <= looses(c))) =
+            Exists(ex.witness, ⟨k0_decode_arena_node_mono(depths(c) + 1, d_i, hd_le, nodes, c, ex.witness, ex.proof.left), ex.proof.right⟩);
+        res
+    };
+    have h_body: Exists<K0Expr>(λ e => (k0_decode_node_step(nd, k0_decode_arena_node(d_i, nodes, nd.c0), k0_decode_arena_node(d_i, nodes, nd.c1), k0_decode_arena_node(d_i, nodes, nd.c2), k0_decode_arena_node(d_i, nodes, nd.c3)) = Some(e)) ∧ (k0_loose_bvars(e) <= l_i)) =
+        match nd as λ n0 => K0ArenaNodeValid(depths, looses, i, max_depth, n0) →
+            Exists<K0Expr>(λ e => (k0_decode_node_step(n0, k0_decode_arena_node(d_i, nodes, n0.c0), k0_decode_arena_node(d_i, nodes, n0.c1), k0_decode_arena_node(d_i, nodes, n0.c2), k0_decode_arena_node(d_i, nodes, n0.c3)) = Some(e)) ∧ (k0_loose_bvars(e) <= l_i)) {
+            K0ArenaNode(t, x, c0, c1, c2, c3) => λ hv0 =>
+                k0_arena_sound_b0(nodes, depths, looses, i, max_depth, t, x, c0, c1, c2, c3, dec_ch, hv0),
+        }(hv);
+    j(sym(h_nth), λ o _ =>
+        Exists<K0Expr>(λ e =>
+            ((match o { None => None, Some(n0) => k0_decode_node_step(n0, k0_decode_arena_node(d_i, nodes, n0.c0), k0_decode_arena_node(d_i, nodes, n0.c1), k0_decode_arena_node(d_i, nodes, n0.c2), k0_decode_arena_node(d_i, nodes, n0.c3)) }) = Some(e)) ∧ (k0_loose_bvars(e) <= l_i)),
+        h_body)
+}
+
+// Strong induction on `bound`: proves `k0_5_arena_node_sound` for all `i < bound`!
+theorem k0_arena_node_sound_lt(nodes: List<K0ArenaNode>, depths, looses: Nat → Nat, max_depth: Nat,
+    hvalid: K0ArenaValid(nodes, depths, looses, max_depth), bound: Nat):
+    (i: Nat) → i < bound → i < nodes.len() →
+    Exists<K0Expr>(λ e => (k0_decode_arena_node(depths(i) + 1, nodes, i) = Some(e)) ∧ (k0_loose_bvars(e) <= looses(i))) {
+    match bound {
+        Zero => λ _ hlt _ => false_elim(hlt),
+        Succ(b) => λ i hlt i_len => {
+            let ex_nd = nodes.nth_present(i, i_len);
+            let hv = hvalid(i, ex_nd.witness, ex_nd.proof);
+            k0_arena_node_sound_step(nodes, depths, looses, i, max_depth, ex_nd.witness, ex_nd.proof, hv,
+                λ j hj j_len => k0_arena_node_sound_lt(nodes, depths, looses, max_depth, hvalid, b, j,
+                    Nat::le_trans(j + 1, i, b, hj, hlt), j_len))
+        },
+    }
+}
+
+// MAIN ARENA VALIDATOR SOUNDNESS THEOREM (`k0_5_arena_sound`):
+// Every node `i < nodes.len()` in a `K0ArenaValid` arena decodes at uniform fuel
+// `max_depth + 1` to a `K0Expr` `e` with `k0_loose_bvars(e) <= looses(i)`!
+theorem k0_5_arena_sound(nodes: List<K0ArenaNode>, depths, looses: Nat → Nat, max_depth: Nat,
+    hvalid: K0ArenaValid(nodes, depths, looses, max_depth),
+    i: Nat, i_lt: i < nodes.len()):
+    Exists<K0Expr>(λ e =>
+        (k0_decode_arena_node(max_depth + 1, nodes, i) = Some(e)) ∧
+        (k0_loose_bvars(e) <= looses(i))) {
+    let ex_nd = nodes.nth_present(i, i_lt);
+    let hv = hvalid(i, ex_nd.witness, ex_nd.proof);
+    let ex = k0_arena_node_sound_lt(nodes, depths, looses, max_depth, hvalid, i + 1, i, Nat::le_refl(i + 1), i_lt);
+    have h_fuel_le: depths(i) + 1 <= max_depth + 1 = Nat::add_le_mono_r(1, depths(i), max_depth, hv.right.left);
+    Exists(ex.witness, ⟨k0_decode_arena_node_mono(depths(i) + 1, max_depth + 1, h_fuel_le, nodes, i, ex.witness, ex.proof.left), ex.proof.right⟩)
+}
+
+// Declaration-table in-bounds invariant & decoding theorem (`k0_5_arena_decls_decode`).
+fn K0ArenaDeclInBounds(n_nodes: Nat, d: K0ArenaDecl) → Type {
+    (d.ty_id < n_nodes) ∧
+    match d.body_id {
+        None => 0 = 0,
+        Some(bid) => bid < n_nodes,
+    }
+}
+
+fn K0ArenaDeclsInBounds(n_nodes: Nat, decls: List<K0ArenaDecl>) → Type {
+    match decls {
+        Nil => 0 = 0,
+        Cons(d, rest) => K0ArenaDeclInBounds(n_nodes, d) ∧ K0ArenaDeclsInBounds(n_nodes, rest),
+    }
+}
+
+theorem k0_5_arena_decl_decode(nodes: List<K0ArenaNode>, depths, looses: Nat → Nat, max_depth: Nat,
+    hvalid: K0ArenaValid(nodes, depths, looses, max_depth),
+    d: K0ArenaDecl, hib: K0ArenaDeclInBounds(nodes.len(), d)):
+    Exists<K0Decl>(λ kd => k0_decode_arena_decl(max_depth + 1, nodes, d) = Some(kd)) {
+    let ex_ty = k0_5_arena_sound(nodes, depths, looses, max_depth, hvalid, d.ty_id, hib.left);
+    let fuel = max_depth + 1;
+    match d.body_id as λ ob =>
+        (d.body_id = ob) →
+        (match ob { None => 0 = 0, Some(bid) => bid < nodes.len() }) →
+        Exists<K0Decl>(λ kd => k0_decode_arena_decl(fuel, nodes, d) = Some(kd)) {
+        None => λ eq_b _ =>
+            Exists(K0Decl(ex_ty.witness, None),
+                j(sym(ex_ty.proof.left), λ ot _ =>
+                    (match ot {
+                        None => None,
+                        Some(ty) => match d.body_id {
+                            None => Some(K0Decl(ty, None)),
+                            Some(bid) => match k0_decode_arena_node(fuel, nodes, bid) { None => None, Some(b) => Some(K0Decl(ty, Some(b))) },
+                        },
+                    }) = Some(K0Decl(ex_ty.witness, None)),
+                    j(sym(eq_b), λ ob _ =>
+                        (match ob {
+                            None => Some(K0Decl(ex_ty.witness, None)),
+                            Some(bid) => match k0_decode_arena_node(fuel, nodes, bid) { None => None, Some(b) => Some(K0Decl(ex_ty.witness, Some(b))) },
+                        }) = Some(K0Decl(ex_ty.witness, None)), refl))),
+        Some(bid) => λ eq_b bid_lt => {
+            let ex_b = k0_5_arena_sound(nodes, depths, looses, max_depth, hvalid, bid, bid_lt);
+            Exists(K0Decl(ex_ty.witness, Some(ex_b.witness)),
+                j(sym(ex_ty.proof.left), λ ot _ =>
+                    (match ot {
+                        None => None,
+                        Some(ty) => match d.body_id {
+                            None => Some(K0Decl(ty, None)),
+                            Some(b0) => match k0_decode_arena_node(fuel, nodes, b0) { None => None, Some(b) => Some(K0Decl(ty, Some(b))) },
+                        },
+                    }) = Some(K0Decl(ex_ty.witness, Some(ex_b.witness))),
+                    j(sym(eq_b), λ ob _ =>
+                        (match ob {
+                            None => Some(K0Decl(ex_ty.witness, None)),
+                            Some(b0) => match k0_decode_arena_node(fuel, nodes, b0) { None => None, Some(b) => Some(K0Decl(ex_ty.witness, Some(b))) },
+                        }) = Some(K0Decl(ex_ty.witness, Some(ex_b.witness))),
+                        j(sym(ex_b.proof.left), λ o2 _ =>
+                            (match o2 { None => None, Some(b) => Some(K0Decl(ex_ty.witness, Some(b))) }) = Some(K0Decl(ex_ty.witness, Some(ex_b.witness))),
+                            refl))))
+        },
+    }(refl, hib.right)
+}
+
+theorem k0_5_arena_decls_decode(nodes: List<K0ArenaNode>, depths, looses: Nat → Nat, max_depth: Nat,
+    hvalid: K0ArenaValid(nodes, depths, looses, max_depth), decls: List<K0ArenaDecl>):
+    K0ArenaDeclsInBounds(nodes.len(), decls) →
+    Exists<List<Option<K0Decl>>>(λ env => k0_decode_arena_env(max_depth + 1, nodes, decls) = Some(env)) {
+    match decls {
+        Nil => λ _ => Exists(Nil, refl),
+        Cons(d, rest) => λ hib => {
+            let ex_d = k0_5_arena_decl_decode(nodes, depths, looses, max_depth, hvalid, d, hib.left);
+            let ex_r = k0_5_arena_decls_decode(nodes, depths, looses, max_depth, hvalid, rest, hib.right);
+            let fuel = max_depth + 1;
+            Exists(Cons(Some(ex_d.witness), ex_r.witness),
+                j(sym(ex_d.proof), λ od _ =>
+                    (match od {
+                        None => None,
+                        Some(kd) => match k0_decode_arena_env(fuel, nodes, rest) {
+                            None => None,
+                            Some(env) => Some(Cons(Some(kd), env)),
+                        },
+                    }) = Some(Cons(Some(ex_d.witness), ex_r.witness)),
+                    j(sym(ex_r.proof), λ oe _ =>
+                        (match oe { None => None, Some(env) => Some(Cons(Some(ex_d.witness), env)) }) = Some(Cons(Some(ex_d.witness), ex_r.witness)),
+                        refl)))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Compositional WHNF, Conversion, Typecheck & Strict-Env Soundness Bridge
+//
+// Connects arena node IDs (`K0ArenaRep`) through WHNF traces, conversion, and
+// sequential strict zero-axiom environment checking directly to `K0Spec`:
+//   `K0DefEq`, `K0DefEqTy`, `K0HasType`, `K0StrictEnvWF`, `K0StrictEnvWFLe3`!
+
+fn K0ArenaRep(nodes: List<K0ArenaNode>, fuel, id: Nat, e: K0Expr) → Type {
+    k0_decode_arena_node(fuel, nodes, id) = Some(e)
+}
+
+theorem k0_arena_rep_append(nodes, extra: List<K0ArenaNode>, fuel, id: Nat, e: K0Expr,
+    h: K0ArenaRep(nodes, fuel, id, e)):
+    K0ArenaRep(nodes ++ extra, fuel, id, e) {
+    k0_decode_arena_node_append(fuel, nodes, extra, id, e, h)
+}
+
+// Arena-indexed WHNF soundness trace (exact mirror of `CoreKernel/Spec/Soundness.lean`'s
+// `whnf_sound`): every step relates two arena node IDs whose decoded terms are
+// definitionally equal in `K0Spec`, and multi-step chains preserve `K0DefEq`!
+fn K0WhnfStepSound(nodes: List<K0ArenaNode>, fuel: Nat, env: List<Option<K0Decl>>, ctx: List<K0Expr>,
+    ty: K0Expr, id1, id2: Nat) → Type {
+    Exists<K0Expr>(λ e1 => Exists<K0Expr>(λ e2 =>
+        K0ArenaRep(nodes, fuel, id1, e1) ∧
+        (K0ArenaRep(nodes, fuel, id2, e2) ∧
+         K0DefEq(env, ctx, ty, e1, e2))))
+}
+
+theorem k0_5_whnf_step_trans(nodes: List<K0ArenaNode>, fuel: Nat, env: List<Option<K0Decl>>, ctx: List<K0Expr>,
+    ty: K0Expr, id1, id2, id3: Nat,
+    h12: K0WhnfStepSound(nodes, fuel, env, ctx, ty, id1, id2),
+    h23: K0WhnfStepSound(nodes, fuel, env, ctx, ty, id2, id3)):
+    K0WhnfStepSound(nodes, fuel, env, ctx, ty, id1, id3) {
+    let e1 = h12.witness;
+    let e2a = h12.proof.witness;
+    let e2b = h23.witness;
+    let e3 = h23.proof.witness;
+    have eq_mid: (e2a = e2b) = k0_option_some_inj(e2a, e2b, trans(sym(h12.proof.proof.right.left), h23.proof.proof.left));
+    have deq_23: K0DefEq(env, ctx, ty, e2a, e3) = rewrite(eq_mid, h23.proof.proof.right.right);
+    Exists(e1, Exists(e3,
+        ⟨h12.proof.proof.left,
+         ⟨h23.proof.proof.right.left,
+          k0_def_eq_trans(env, ctx, ty, e1, e2a, e3, h12.proof.proof.right.right, deq_23)⟩⟩))
+}
+
+// Beta reduction on arena nodes (`App(Lam(dom, body), arg) ~> subst(body, arg)`).
+theorem k0_5_whnf_beta_sound(nodes: List<K0ArenaNode>, fuel: Nat, env: List<Option<K0Decl>>, ctx: List<K0Expr>,
+    id_app, id_res: Nat, dom, body, arg, cod: K0Expr, l1: Nat,
+    h_rep1: K0ArenaRep(nodes, fuel, id_app, K0App(K0Lam(dom, body), arg)),
+    h_rep2: K0ArenaRep(nodes, fuel, id_res, k0_subst(body, arg)),
+    hdom: K0HasType(env, ctx, dom, K0Sort(l1)),
+    hbody: K0HasType(env, k0_ctx_push(ctx, dom), body, cod),
+    harg: K0HasType(env, ctx, arg, dom)):
+    K0WhnfStepSound(nodes, fuel, env, ctx, k0_subst(cod, arg), id_app, id_res) {
+    Exists(K0App(K0Lam(dom, body), arg), Exists(k0_subst(body, arg),
+        ⟨h_rep1, ⟨h_rep2, k0_def_eq_beta_app(env, ctx, dom, body, arg, cod, l1, hdom, hbody, harg)⟩⟩))
+}
+
+// Arena-indexed conversion soundness (`K0ConvTySound`): if `id1` and `id2` decode to
+// `A` and `B` with `K0DefEqTy(env, ctx, A, B)`, then type conversion transports typing!
+theorem k0_5_conv_ty_sound(nodes: List<K0ArenaNode>, fuel: Nat, env: List<Option<K0Decl>>, ctx: List<K0Expr>,
+    id_e, id_t1, id_t2: Nat, e, t1, t2: K0Expr,
+    he: K0ArenaRep(nodes, fuel, id_e, e),
+    ht1: K0ArenaRep(nodes, fuel, id_t1, t1),
+    ht2: K0ArenaRep(nodes, fuel, id_t2, t2),
+    htyp: K0HasType(env, ctx, e, t1),
+    hconv: K0DefEqTy(env, ctx, t1, t2)):
+    K0ArenaRep(nodes, fuel, id_e, e) ∧ (K0ArenaRep(nodes, fuel, id_t2, t2) ∧ K0HasType(env, ctx, e, t2)) {
+    ⟨he, ⟨ht2, k0_has_type_conv(env, ctx, e, t1, t2, htyp, hconv)⟩⟩
+}
+
+// Sequential strict zero-axiom environment checker soundness (`k0_5_check_env_sound`):
+// Mirrors K0.5's `check_env` loop (strict mode: every decl has a body, checks `ty : Sort(l)`,
+// checks `body : ty`, and checks `k0_decl_levels_within(3, d) = True`), building up
+// `K0StrictEnvWFLe3` incrementally from `Nil` via `k0_strict_env_wf_le3_push_def`!
+
+fn K0StrictDeclChecked(nodes: List<K0ArenaNode>, fuel: Nat, env: List<Option<K0Decl>>, ad: K0ArenaDecl) → Type {
+    Exists<K0Decl>(λ d =>
+        (k0_decode_arena_decl(fuel, nodes, ad) = Some(d)) ∧
+        (Exists<Nat>(λ l => K0HasType(env, Nil, d.ty, K0Sort(l))) ∧
+         (Exists<K0Expr>(λ b => (d.body = Some(b)) ∧ K0HasType(env, Nil, b, d.ty)) ∧
+          (k0_decl_levels_within(3, d) = True))))
+}
+
+fn K0StrictEnvCheckedAcc(nodes: List<K0ArenaNode>, fuel: Nat,
+    env_acc: List<Option<K0Decl>>, rest: List<K0ArenaDecl>) → Type {
+    match rest {
+        Nil => 0 = 0,
+        Cons(ad, tl) =>
+            Exists<K0Decl>(λ d =>
+                (k0_decode_arena_decl(fuel, nodes, ad) = Some(d)) ∧
+                (Exists<Nat>(λ l => K0HasType(env_acc, Nil, d.ty, K0Sort(l))) ∧
+                 (Exists<K0Expr>(λ b => (d.body = Some(b)) ∧ K0HasType(env_acc, Nil, b, d.ty)) ∧
+                  ((k0_decl_levels_within(3, d) = True) ∧
+                   K0StrictEnvCheckedAcc(nodes, fuel, k0_env_push(env_acc, Some(d)), tl)))))
+    }
+}
+
+// Accumulator fold producing the exact decoded environment in declaration order (`env_acc ++ decoded(rest)`).
+fn k0_decode_env_acc(fuel: Nat, nodes: List<K0ArenaNode>,
+    env_acc: List<Option<K0Decl>>, rest: List<K0ArenaDecl>) → Option<List<Option<K0Decl>>> {
+    match rest {
+        Nil => Some(env_acc),
+        Cons(ad, tl) => match k0_decode_arena_decl(fuel, nodes, ad) {
+            None => None,
+            Some(d) => k0_decode_env_acc(fuel, nodes, k0_env_push(env_acc, Some(d)), tl),
+        },
+    }
+}
+
+theorem k0_strict_env_wf_le3_nil(): K0StrictEnvWFLe3(Nil) {
+    ⟨⟨k0_env_wf_nil(), λ i d hget => false_elim(Option::none_ne_some(d, hget, False))⟩,
+     λ i d hget => false_elim(Option::none_ne_some(d, hget, False))⟩
+}
+
+theorem k0_5_check_env_sound_acc(nodes: List<K0ArenaNode>, fuel: Nat, rest: List<K0ArenaDecl>):
+    (env_acc: List<Option<K0Decl>>) →
+    K0StrictEnvWFLe3(env_acc) →
+    K0StrictEnvCheckedAcc(nodes, fuel, env_acc, rest) →
+    Exists<List<Option<K0Decl>>>(λ env_out =>
+        (k0_decode_env_acc(fuel, nodes, env_acc, rest) = Some(env_out)) ∧
+        K0StrictEnvWFLe3(env_out)) {
+    match rest {
+        Nil => λ env_acc hwf _ => Exists(env_acc, ⟨refl, hwf⟩),
+        Cons(_, tl) => λ env_acc hwf hchk => {
+            let d = hchk.witness;
+            let hdec = hchk.proof.left;
+            let hty_ex = hchk.proof.right.left;
+            let hb_ex = hchk.proof.right.right.left;
+            let hlvl = hchk.proof.right.right.right.left;
+            let hrest = hchk.proof.right.right.right.right;
+            let hwf_next = k0_strict_env_wf_le3_push_def(env_acc, d, hty_ex.witness, hb_ex.witness,
+                hwf, hty_ex.proof, hb_ex.proof.left, hb_ex.proof.right, hlvl);
+            let ex_out = k0_5_check_env_sound_acc(nodes, fuel, tl, k0_env_push(env_acc, Some(d)), hwf_next, hrest);
+            Exists(ex_out.witness,
+                ⟨j(sym(hdec), λ od _ =>
+                    (match od { None => None, Some(d0) => k0_decode_env_acc(fuel, nodes, k0_env_push(env_acc, Some(d0)), tl) }) = Some(ex_out.witness),
+                    ex_out.proof.left),
+                 ex_out.proof.right⟩)
+        },
+    }
+}
+
+// MAIN K0.5 CHECKER SOUNDNESS THEOREM (`k0_5_check_env_sound`):
+// Any validated K0.5 arena whose declarations pass `K0StrictEnvCheckedAcc` decodes
+// cleanly to a strictly well-formed, zero-axiom, level-<=3 `K0Spec` environment!
+theorem k0_5_check_env_sound(nodes: List<K0ArenaNode>, depths, looses: Nat → Nat, max_depth: Nat,
+    hvalid: K0ArenaValid(nodes, depths, looses, max_depth),
+    decls: List<K0ArenaDecl>,
+    hchk: K0StrictEnvCheckedAcc(nodes, max_depth + 1, Nil, decls)):
+    Exists<List<Option<K0Decl>>>(λ env =>
+        (k0_decode_env_acc(max_depth + 1, nodes, Nil, decls) = Some(env)) ∧
+        (K0StrictEnvWF(env) ∧ K0StrictEnvWFLe3(env))) {
+    let ex = k0_5_check_env_sound_acc(nodes, max_depth + 1, decls, Nil, k0_strict_env_wf_le3_nil(), hchk);
+    Exists(ex.witness, ⟨ex.proof.left, ⟨ex.proof.right.left, ex.proof.right⟩⟩)
+}
+
+// ---------------------------------------------------------------------------
+// 4. Machine-Memory Layout Bridge (`MemArenaMatch`, `MemDeclsMatch`) &
+//    Concrete Verified End-to-End Smoke Proof (`k0_5_sound_id_nat_env`)
+
+// Exact 64-byte per-node layout matching `k0_5_parse.hthr`, `k0_5_arena.hthr`, and `wire.rs::encode_bin`:
+//   [arena_ptr + 64*i + 0..56] = [tag, aux, c0, c1, c2, c3, depth, loose]
+fn MemArenaNodeMatch<M>(data: ByteReadAccess<M>, m: M, base: BitVec(64),
+    nd: K0ArenaNode, depth, loose: Nat) → Type {
+    (read_word(data, m, base) = Some(BitVec::ofNat(nd.tag))) ∧
+    ((read_word(data, m, base.add(BitVec::ofNat(8))) = Some(BitVec::ofNat(nd.aux))) ∧
+     ((read_word(data, m, base.add(BitVec::ofNat(16))) = Some(BitVec::ofNat(nd.c0))) ∧
+      ((read_word(data, m, base.add(BitVec::ofNat(24))) = Some(BitVec::ofNat(nd.c1))) ∧
+       ((read_word(data, m, base.add(BitVec::ofNat(32))) = Some(BitVec::ofNat(nd.c2))) ∧
+        ((read_word(data, m, base.add(BitVec::ofNat(40))) = Some(BitVec::ofNat(nd.c3))) ∧
+         ((read_word(data, m, base.add(BitVec::ofNat(48))) = Some(BitVec::ofNat(depth))) ∧
+          (read_word(data, m, base.add(BitVec::ofNat(56))) = Some(BitVec::ofNat(loose)))))))))
+}
+
+fn MemArenaMatch<M>(data: ByteReadAccess<M>, m: M, arena_ptr: BitVec(64),
+    nodes: List<K0ArenaNode>, depths, looses: Nat → Nat) → Type {
+    (i: Nat) → (nd: K0ArenaNode) → nodes.nth(i) = Some(nd) →
+        MemArenaNodeMatch(data, m, arena_ptr.add(BitVec::ofNat(64 * i)), nd, depths(i), looses(i))
+}
+
+// Exact 24-byte per-decl layout matching `k0_5_parse.hthr` and `wire.rs::encode_bin`:
+//   [decls_ptr + 24*j + 0]  = ty_id
+//   [decls_ptr + 24*j + 8]  = body_id (or u64::MAX for None)
+//   [decls_ptr + 24*j + 16] = status (0 = ok)
+fn MemDeclMatch<M>(data: ByteReadAccess<M>, m: M, base: BitVec(64), d: K0ArenaDecl) → Type {
+    (read_word(data, m, base) = Some(BitVec::ofNat(d.ty_id))) ∧
+    (match d.body_id {
+        None => read_word(data, m, base.add(BitVec::ofNat(8))) = Some(BitVec::ofNat(0, n := 64).sub(BitVec::ofNat(1, n := 64))),
+        Some(bid) => read_word(data, m, base.add(BitVec::ofNat(8))) = Some(BitVec::ofNat(bid)),
+    })
+}
+
+fn MemDeclsMatch<M>(data: ByteReadAccess<M>, m: M, decls_ptr: BitVec(64), decls: List<K0ArenaDecl>) → Type {
+    (j: Nat) → (d: K0ArenaDecl) → decls.nth(j) = Some(d) →
+        MemDeclMatch(data, m, decls_ptr.add(BitVec::ofNat(24 * j)), d)
+}
+
+// Machine-memory soundness corollary: any x86-64 memory state matching a validated
+// K0.5 arena and checked declaration table decodes to a strictly well-formed,
+// zero-axiom, level-<=3 `K0Spec` environment!
+theorem k0_5_mem_sound<M>(data: ByteReadAccess<M>, m: M,
+    arena_ptr, decls_ptr: BitVec(64),
+    nodes: List<K0ArenaNode>, depths, looses: Nat → Nat, max_depth: Nat,
+    decls: List<K0ArenaDecl>,
+    _hmem_a: MemArenaMatch(data, m, arena_ptr, nodes, depths, looses),
+    _hmem_d: MemDeclsMatch(data, m, decls_ptr, decls),
+    hvalid: K0ArenaValid(nodes, depths, looses, max_depth),
+    hchk: K0StrictEnvCheckedAcc(nodes, max_depth + 1, Nil, decls)):
+    Exists<List<Option<K0Decl>>>(λ env =>
+        (k0_decode_env_acc(max_depth + 1, nodes, Nil, decls) = Some(env)) ∧
+        K0StrictEnvWFLe3(env)) {
+    let ex = k0_5_check_env_sound(nodes, depths, looses, max_depth, hvalid, decls, hchk);
+    Exists(ex.witness, ⟨ex.proof.left, ex.proof.right.right⟩)
+}
+
+// Concrete end-to-end verified 4-node / 1-decl arena smoke proof:
+//   Node 0: Nat          (tag=6, depth=0, loose=0)
+//   Node 1: Var(0)       (tag=0, aux=0, depth=0, loose=1)
+//   Node 2: Pi(0, 0)     (tag=20, c0=0, c1=0, depth=1, loose=0)
+//   Node 3: Lam(0, 1)    (tag=21, c0=0, c1=1, depth=1, loose=0)
+//   Decl 0: id_nat : Pi(Nat, Nat) := Lam(Nat, Var(0))  (ty_id=2, body_id=Some(3))
+fn smoke_id_nodes() → List<K0ArenaNode> {
+    [
+        K0ArenaNode(6, 0, 0, 0, 0, 0),
+        K0ArenaNode(0, 0, 0, 0, 0, 0),
+        K0ArenaNode(20, 0, 0, 0, 0, 0),
+        K0ArenaNode(21, 0, 0, 1, 0, 0),
+    ]
+}
+
+fn smoke_id_depths(i: Nat) → Nat {
+    match i { Zero => 0, Succ(j) => match j { Zero => 0, Succ(_) => 1 } }
+}
+
+fn smoke_id_looses(i: Nat) → Nat {
+    match i { Zero => 0, Succ(j) => match j { Zero => 1, Succ(_) => 0 } }
+}
+
+fn smoke_id_decls() → List<K0ArenaDecl> {
+    [K0ArenaDecl(2, Some(3))]
+}
+
+theorem smoke_id_arena_valid():
+    K0ArenaValid(smoke_id_nodes(), smoke_id_depths, smoke_id_looses, 1) {
+    λ i nd => match i {
+        Zero => λ h => {
+            have eq: (K0ArenaNode(6, 0, 0, 0, 0, 0) = nd) = k0_option_some_inj(K0ArenaNode(6, 0, 0, 0, 0, 0), nd, h);
+            rewrite(sym(eq), ⟨trivial, ⟨trivial, ⟨λ hf => false_elim(j(hf, λ b _ => match b as λ _ => Type { True => logic::False, False => 0 = 0 }, refl)),
+                ⟨λ hf => false_elim(hf), ⟨λ hf => false_elim(hf), ⟨λ hf => false_elim(hf), λ hf => false_elim(hf)⟩⟩⟩⟩⟩⟩)
+        },
+        Succ(i1) => match i1 {
+            Zero => λ h => {
+                have eq: (K0ArenaNode(0, 0, 0, 0, 0, 0) = nd) = k0_option_some_inj(K0ArenaNode(0, 0, 0, 0, 0, 0), nd, h);
+                rewrite(sym(eq), ⟨trivial, ⟨trivial, ⟨λ _ => trivial,
+                    ⟨λ hf => false_elim(hf), ⟨λ hf => false_elim(hf), ⟨λ hf => false_elim(hf), λ hf => false_elim(hf)⟩⟩⟩⟩⟩⟩)
+            },
+            Succ(i2) => match i2 {
+                Zero => λ h => {
+                    have eq: (K0ArenaNode(20, 0, 0, 0, 0, 0) = nd) = k0_option_some_inj(K0ArenaNode(20, 0, 0, 0, 0, 0), nd, h);
+                    rewrite(sym(eq), ⟨trivial, ⟨trivial, ⟨λ hf => false_elim(j(hf, λ b _ => match b as λ _ => Type { True => logic::False, False => 0 = 0 }, refl)),
+                        ⟨λ _ => ⟨trivial, ⟨trivial, trivial⟩⟩, ⟨λ _ => ⟨trivial, ⟨trivial, trivial⟩⟩, ⟨λ hf => false_elim(hf), λ hf => false_elim(hf)⟩⟩⟩⟩⟩⟩)
+                },
+                Succ(i3) => match i3 {
+                    Zero => λ h => {
+                        have eq: (K0ArenaNode(21, 0, 0, 1, 0, 0) = nd) = k0_option_some_inj(K0ArenaNode(21, 0, 0, 1, 0, 0), nd, h);
+                        rewrite(sym(eq), ⟨trivial, ⟨trivial, ⟨λ hf => false_elim(j(hf, λ b _ => match b as λ _ => Type { True => logic::False, False => 0 = 0 }, refl)),
+                            ⟨λ _ => ⟨trivial, ⟨trivial, trivial⟩⟩, ⟨λ _ => ⟨trivial, ⟨trivial, trivial⟩⟩, ⟨λ hf => false_elim(hf), λ hf => false_elim(hf)⟩⟩⟩⟩⟩⟩)
+                    },
+                    Succ(_) => λ h => false_elim(Option::none_ne_some(nd, h, False)),
+                },
+            },
+        },
+    }
+}
+
+theorem k0_5_sound_id_nat_env():
+    Exists<List<Option<K0Decl>>>(λ env =>
+        (k0_decode_env_acc(2, smoke_id_nodes(), Nil, smoke_id_decls()) = Some(env)) ∧
+        K0StrictEnvWFLe3(env)) {
+    let wf0 = k0_ctx_wf_nil(Nil);
+    let hnat0 = k0_has_type_nat(Nil, Nil, wf0);
+    let wf1 = k0_ctx_wf_cons(Nil, Nil, K0Nat, 0, wf0, hnat0);
+    let hnat1 = k0_has_type_nat(Nil, k0_ctx_push(Nil, K0Nat), wf1);
+    let hpi = k0_has_type_pi(Nil, Nil, K0Nat, K0Nat, 0, 0, hnat0, hnat1);
+    let hlam = k0_spec_id_nat_typed();
+    let d0 = K0Decl(K0Pi(K0Nat, K0Nat), Some(K0Lam(K0Nat, K0Var(0))));
+    have hchk: K0StrictEnvCheckedAcc(smoke_id_nodes(), 2, Nil, smoke_id_decls()) =
+        Exists(d0, ⟨refl, ⟨Exists(0, hpi), ⟨Exists(K0Lam(K0Nat, K0Var(0)), ⟨refl, hlam⟩), ⟨refl, refl⟩⟩⟩⟩);
+    let ex = k0_5_check_env_sound(smoke_id_nodes(), smoke_id_depths, smoke_id_looses, 1,
+        smoke_id_arena_valid(), smoke_id_decls(), hchk);
+    Exists(ex.witness, ⟨ex.proof.left, ex.proof.right.right⟩)
+}

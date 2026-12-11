@@ -1,5 +1,5 @@
-// Tests for the blackboard's native core, the host's `Congruence` request
-// (`congruence_with`, docs/tactics/blackboard-solvers-design.md §6):
+// Tests for congruence closure, constructor laws, split/rewrite, and modulo-CC
+// E-matching via `hgrind` / `cs_grind_with`:
 // congruence closure with the constructors' laws, the goal's blockers split
 // or rewritten, and lemma instances matched modulo the classes.
 import logic;
@@ -8,7 +8,7 @@ import nat;
 import list;
 import option;
 import tactic;
-import blackboard;
+import hgrind;
 import solver_push_inv;
 
 inductive Slot { Here(i: Nat), There(j: Nat) }
@@ -27,28 +27,28 @@ fn slot_write(xs: List<Nat>, s: Slot, f: Nat → Nat) → List<Nat> {
 theorem core_write_other(xs, ys: List<Nat>, s, t: Slot, f: Nat → Nat, ne: ¬(s = t)):
     slot_read(slot_write(xs, s, f), ys, t) = slot_read(xs, ys, t)
 {
-    by congruence_with(["List::nth_update_other"], [])
+    by cs_grind_with(["List::nth_update_other"], [])
 }
 
 // Constructor congruence meeting a disequality.
 theorem core_ctor_cong(a, b: Nat, h: a = b, ne: ¬(Some(a) = Some(b))): False {
-    by congruence_with([], [])
+    by cs_grind_with([], [])
 }
 
 // Disjoint constructors in one class.
 theorem core_ctor_clash(x: Option<Nat>, a: Nat, h1: x = None, h2: x = Some(a)): a = a + 1 {
-    by congruence_with([], [])
+    by cs_grind_with([], [])
 }
 
 // A stuck scrutinee rewritten by its class's constructor.
 theorem core_rewrite(o: Option<Nat>, a: Nat, h: o = Some(a)): o.unwrap_or(0) = a {
-    by congruence_with([], [])
+    by cs_grind_with([], [])
 }
 
 // Refusal control: nothing relates the two reads.
-// expect-error: congruence:
+// expect-error: hgrind:
 theorem core_refuses(xs: List<Nat>, i, k: Nat): xs.nth(i) = xs.nth(k) {
-    by congruence_with([], [])
+    by cs_grind_with([], [])
 }
 
 // A deep `&&` predicate hypothesis used whole in an equation goal
@@ -86,29 +86,29 @@ fn all_five_b(a, b, c, d, e: Bool) → Bool {
 theorem core_rewrite_before_split(a, b, c, d, e: Bool, ha: a = True, hb: b = True, hc: c = True, hd: d = True, he: e = True):
     all_five_b(a, b, c, d, e) = True
 {
-    by congruence_with([], [])
+    by cs_grind_with([], [])
 }
 
 // Boolean reflection inside the core (formerly `bool_reflect`'s job).
 theorem core_reflect_and(a, b: Bool, h: (a && b) = True): b = True {
-    by congruence_with([], [])
+    by cs_grind_with([], [])
 }
 
 theorem core_reflect_not(b: Bool, h: !b = True): b = False {
-    by congruence_with([], [])
+    by cs_grind_with([], [])
 }
 
 theorem core_reflect_same(x, y: Nat, h: x.same(y) = True): x = y {
-    by congruence_with([], [])
+    by cs_grind_with([], [])
 }
 
 theorem core_reflect_leb(x, y, z: Nat, h1: x.leb(y) = True, h2: y.leb(z) = True): x <= z {
-    by congruence_with([], [])
+    by cs_grind_with([], [])
 }
 
 // An undecided `Nat::same` in the goal is split on, each branch reflected.
 theorem core_decision_split(x, y: Nat, ne: ¬(x = y)): x.same(y) = False {
-    by congruence_with([], [])
+    by cs_grind_with([], [])
 }
 
 // Left-inverse cancellation: a local law `back(there(b)) = b` makes
@@ -116,7 +116,7 @@ theorem core_decision_split(x, y: Nat, ne: ¬(x = y)): x.same(y) = False {
 record Inv { there: Nat → Nat, back: Nat → Nat, back_there: (b: Nat) → back(there(b)) = b }
 
 theorem core_cancel(r: Inv, a, b: Nat, h: r.there(a) = r.there(b)): a = b {
-    by congruence_with([], [])
+    by cs_grind_with([], [])
 }
 
 // Shared scrutinee: both sides match on `f(x)`, so splitting it reduces the
@@ -130,7 +130,7 @@ fn plain(o: Option<Nat>) → Nat {
 }
 
 theorem core_shared_scrutinee(f: Nat → Option<Nat>, x: Nat): zero_left(f(x)) = plain(f(x)) {
-    by congruence_with([], [])
+    by cs_grind_with([], [])
 }
 
 // Negated conjunctions `(A ∧ B) → False` are discharged by congruence closure
@@ -138,17 +138,17 @@ theorem core_shared_scrutinee(f: Nat → Option<Nat>, x: Nat): zero_left(f(x)) =
 // and when refuting a lemma's negated premise.
 theorem core_neg_and_clash<A, B>(a, a0: A, b, b0: B,
     h1: a = a0, h2: b = b0, ne: (a = a0 ∧ b = b0) → False): False {
-    by congruence_with([], [])
+    by cs_grind_with([], [])
 }
 
 theorem core_neg_and_premise<A>(xs: List<A>, f: A → A, a, a0: A, i, k: Nat,
     h1: a = a0, ne: (a = a0 ∧ k = i) → False):
     xs.update(i, f).nth(k) = xs.nth(k) {
-    by congruence_with(["List::nth_update_other"], [])
+    by cs_grind_with(["List::nth_update_other"], [])
 }
 
 theorem core_neg_and_nested<A>(f: A → A, a, a0, b, b0, c, c0: A,
     ha: a = a0, hb: b = b0, hc: c = c0,
     ne: ((f(a) = f(a0) ∧ b = b0) ∧ c = c0) → False): False {
-    by congruence_with([], [])
+    by cs_grind_with([], [])
 }

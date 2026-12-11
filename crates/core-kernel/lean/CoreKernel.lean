@@ -17,3 +17,4 @@ import CoreKernel.Spec.Fundamental
 import CoreKernel.Spec.Soundness
 import CoreKernel.Spec.SEqConservativity
 import CoreKernel.Spec.Consistency
+import CoreKernel.Spec.CheckConsistency

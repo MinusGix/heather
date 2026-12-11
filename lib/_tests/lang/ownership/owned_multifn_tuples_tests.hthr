@@ -86,13 +86,14 @@ owned fn sum_sq(xs: List<u64>, n: u64) → u64 {
     acc
 }
 
-// Two levels down: the closure is this function, `sum_sq`, its loop, then
-// `sq` (each callee's own program after it, in the order called).
+// Two levels down: `sq` is a small leaf inlined into `sum_sq`'s loop, so the
+// closure is this function, `sum_sq`, and its loop (each callee's own program
+// after it, in the order called).
 owned fn sum_sq_plus(xs: List<u64>, n, c: u64) → u64 { sum_sq(xs, n) + c }
 
 theorem sum_sq_plus_val(): sum_sq_plus([1, 2, 3], 3, 4) = 18 { refl }
-theorem sum_sq_plus_closure(): sum_sq_plus::program.len() = 4 { refl }
-theorem sum_sq_plus_checked(): owned::check_prog_ok(sum_sq_plus::schema, sum_sq_plus::program, [True, True, True, True]) = True { sum_sq_plus::checked }
+theorem sum_sq_plus_closure(): sum_sq_plus::program.len() = 3 { refl }
+theorem sum_sq_plus_checked(): owned::check_prog_ok(sum_sq_plus::schema, sum_sq_plus::program, [True, True, True]) = True { sum_sq_plus::checked }
 theorem sum_sq_plus_placed(): owned::place_prog_ok(sum_sq_plus::schema, sum_sq_plus::program) = True { sum_sq_plus::placed }
 theorem sum_sq_plus_runs(): answers(sum_sq_plus::schema, sum_sq_plus::program, [block(0), word(3), word(3), word(4)],
     [le64(1) ++ le64(2) ++ le64(3)]) = Some([word(18)]) { refl }
@@ -101,8 +102,8 @@ theorem sum_sq_plus_lowers(): lowers(sum_sq_plus::schema, sum_sq_plus::program) 
 // A helper called twice is one function of the program, called twice.
 owned fn twice_sum_sq(xs: List<u64>, n: u64) → u64 { sum_sq(xs, n) + sum_sq(xs, n) }
 
-theorem twice_sum_sq_closure(): twice_sum_sq::program.len() = 4 { refl }
-theorem twice_sum_sq_checked(): owned::check_prog_ok(twice_sum_sq::schema, twice_sum_sq::program, [True, True, True, True]) = True { twice_sum_sq::checked }
+theorem twice_sum_sq_closure(): twice_sum_sq::program.len() = 3 { refl }
+theorem twice_sum_sq_checked(): owned::check_prog_ok(twice_sum_sq::schema, twice_sum_sq::program, [True, True, True]) = True { twice_sum_sq::checked }
 theorem twice_sum_sq_placed(): owned::place_prog_ok(twice_sum_sq::schema, twice_sum_sq::program) = True { twice_sum_sq::placed }
 theorem twice_sum_sq_runs(): answers(twice_sum_sq::schema, twice_sum_sq::program, [block(0), word(2), word(2)],
     [le64(1) ++ le64(2)]) = Some([word(10)]) { refl }
