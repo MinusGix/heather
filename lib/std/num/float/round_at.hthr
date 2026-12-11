@@ -16,6 +16,11 @@
 // count `h` of the value lies in one cell, `b` is the binade `round.hthr`
 // would have searched for (`Format::binade_unique`), and each case of the
 // decision is one of that file's lemmas about `h`.
+//
+// Two front ends for the operations follow it: `Format::round_exact` rounds
+// an exact dyadic with a sign for zero (products, conversions), and
+// `Format::round_sum` rounds the sum of two dyadics without forming a
+// mantissa as wide as the terms are far apart (sums, fused multiply-add).
 
 import logic;
 import bool;
