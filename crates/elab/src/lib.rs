@@ -181,6 +181,7 @@ mod context;
 mod spine;
 mod defaults;
 mod datarepr;
+pub mod codes;
 mod diagnostics;
 mod dispatch;
 mod display;
@@ -413,7 +414,8 @@ impl ElabError {
         }
     }
 
-    /// The error as a full CLI diagnostic: message, `file:line:col`
+    /// The error as a full CLI diagnostic, headed `error[<code>]:`
+    /// ([`codes`]): message, `file:line:col`
     /// location, and a caret line under the offending span. [`Self::render`]
     /// is the compact one-line form for harnesses; this is what
     /// `heather check` prints. The goal listing keeps its listing shape —
@@ -423,7 +425,8 @@ impl ElabError {
             let (line, col) = line_col(src, span.start);
             format!("{file}:{line}:{col}")
         };
-        let headed = |msg: &str, span: Span| headed("error", msg, span, src, file);
+        let severity = format!("error[{}]", self.code());
+        let headed = |msg: &str, span: Span| headed(&severity, msg, span, src, file);
         match self {
             ElabError::Parse(e) => headed(&format!("parse error: {}", e.msg), e.span),
             ElabError::Elab { msg, span } => headed(msg, *span),
@@ -434,7 +437,7 @@ impl ElabError {
             ElabError::Resolution { span, .. } => headed(&self.to_string(), *span),
             ElabError::Kernel { span, .. } => headed(&self.to_string(), *span),
             ElabError::UnsolvedGoals { decl, goals } => {
-                let mut s = format!("error: unsolved goals in `{decl}`:\n");
+                let mut s = format!("{severity}: unsolved goals in `{decl}`:\n");
                 for g in goals {
                     s.push('\n');
                     s.push_str(&g.render(Some(&loc(g.span))));
@@ -547,13 +550,7 @@ impl std::fmt::Display for ElabError {
 
 /// 1-based line and column of a byte offset.
 fn line_col(src: &str, offset: usize) -> (usize, usize) {
-    let upto = &src[..offset.min(src.len())];
-    let line = upto.matches('\n').count() + 1;
-    let col = upto
-        .rfind('\n')
-        .map_or(upto.len(), |nl| upto.len() - nl - 1)
-        + 1;
-    (line, col)
+    diagnostics::line_col(src, offset)
 }
 
 type R<T> = Result<T, ElabError>;

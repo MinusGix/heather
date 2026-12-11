@@ -106,7 +106,8 @@ fn bad(t: Tok) -> Nat {{ nope }}
 }
 
 /// §5: the rendering is the error renderer with one word changed, so a reader
-/// meets one shape. The span is the arm's, not the whole `match`'s.
+/// meets one shape, headed with the lint's code. The span is the arm's, not
+/// the whole `match`'s.
 #[test]
 fn a_warning_renders_like_an_error_with_its_severity() {
     let mut e = Elaborator::with_prelude().expect("prelude");
@@ -114,7 +115,7 @@ fn a_warning_renders_like_an_error_with_its_severity() {
     e.check_source(&src);
     let w = e.take_warnings().pop().expect("a warning");
     let snip = w.render_snippet(&src, "f.hthr");
-    assert!(snip.starts_with("warning: "), "{snip}");
+    assert!(snip.starts_with("warning[lint/unreachable-match-arm]: "), "{snip}");
     assert!(snip.contains("f.hthr:4:"), "the location line: {snip}");
     assert!(snip.contains("^^^^^^"), "the caret line: {snip}");
     assert!(w.render(&src).contains("4:"), "the compact form carries a position");

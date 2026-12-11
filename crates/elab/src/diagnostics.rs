@@ -147,7 +147,7 @@ impl Warning {
     }
 
     pub fn render_snippet(&self, src: &str, file: &str) -> String {
-        headed("warning", &self.msg, self.span, src, file)
+        headed(&format!("warning[{}]", self.code()), &self.msg, self.span, src, file)
     }
 }
 
@@ -180,12 +180,17 @@ fn snippet(src: &str, span: Span) -> String {
     )
 }
 
-fn line_col(src: &str, offset: usize) -> (usize, usize) {
-    let upto = &src[..offset.min(src.len())];
+/// One-based line and column of a byte offset. Columns count characters,
+/// as the caret line under a snippet does (and as rustc's do), so a line
+/// with `→` before the span is not reported a column too far; an offset
+/// inside a character is that character's.
+pub(crate) fn line_col(src: &str, offset: usize) -> (usize, usize) {
+    let mut at = offset.min(src.len());
+    while !src.is_char_boundary(at) {
+        at -= 1;
+    }
+    let upto = &src[..at];
     let line = upto.matches('\n').count() + 1;
-    let col = upto
-        .rfind('\n')
-        .map_or(upto.len(), |nl| upto.len() - nl - 1)
-        + 1;
-    (line, col)
+    let start = upto.rfind('\n').map_or(0, |nl| nl + 1);
+    (line, upto[start..].chars().count() + 1)
 }
