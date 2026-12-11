@@ -1,0 +1,65 @@
+#!/bin/bash
+# Check lib/std/num/float against what processors compute. See README.md here
+# and issues/float-conformance-vectors.md.
+#
+#   run host <workdir>
+#       Compiles host_vectors.c and writes <workdir>/host.tsv: the edge grid
+#       of every operation, computed by this machine's SSE, FMA and F16C
+#       instructions under the four rounding modes. Needs an x86-64 with
+#       those extensions and a C compiler.
+#   run corpus <cases.json> <workdir>
+#       Writes <workdir>/corpus.tsv from x86-hol's hardware observations
+#       (cases.json is what `scripts/hol-import/run replay` leaves in its
+#       work directory under x86/).
+#   run sweep <vectors.tsv> <outdir> [stride]
+#       Evaluates the library on every stride-th vector (default 1) and
+#       reports agreement. Untrusted evaluation: it finds disagreements, it
+#       proves nothing. PER sets the vectors per file (default 8: the
+#       evaluator keeps what a file's vectors allocate until the file ends),
+#       JOBS the parallelism. A file that already has an answer is not run
+#       again.
+#   run probes <workdir>
+#       Rewrites lib/_tests/std/num/float/hardware_tests.hthr, the
+#       kernel-checked sample, from <workdir>/host.tsv.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+JOBS=${JOBS:-3}
+HEATHER=${HEATHER:-$repo/target/release/heather}
+py() { python3 -I -B "$@"; }
+
+# The kernel-checked sample: this many host vectors of each operation, format and kind of outcome, and at
+# binary64 only exact sums this many bits wide at most, which keeps a theorem under a tenth of a second.
+PROBE_SAMPLE=${PROBE_SAMPLE:-4}
+PROBE_WIDTH=${PROBE_WIDTH:-256}
+
+tier=${1:-}; [ $# -gt 0 ] && shift
+case $tier in
+  host)
+    W=$1; mkdir -p "$W"
+    ${CC:-cc} -O1 -msse4.1 -mfma -mf16c -o "$W/host_vectors" "$here/host_vectors.c"
+    "$W/host_vectors" > "$W/host.tsv"
+    echo "$(wc -l < "$W/host.tsv") vectors in $W/host.tsv"
+    ;;
+  corpus)
+    mkdir -p "$2"
+    py "$here/corpus_vectors.py" "$1" "$2/corpus.tsv"
+    ;;
+  sweep)
+    vectors=$1 out=$2 stride=${3:-1}
+    mkdir -p "$out"
+    awk -v n="$stride" 'NR % n == 1 || n == 1' "$vectors" > "$out/vectors.tsv"
+    py "$here/gen_probes.py" eval "$out/vectors.tsv" "$out" "${PER:-8}"
+    (cd "$repo" && ls "$out"/sweep_*.hthr | while read -r f; do grep -q '^\[' "${f%.hthr}.out" 2>/dev/null || echo "$f"; done |
+      xargs -P "$JOBS" -I{} sh -c 'f={}; "$0" eval "$f" out --limits "$1" -L lib --cache --accept-stale-images > "${f%.hthr}.out" 2>&1 || true' "$HEATHER" "${LIMITS:-dev,cpu=120,memory=3G}")
+    py "$here/gen_probes.py" report "$out/vectors.tsv" "$out"
+    ;;
+  probes)
+    W=$1
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    WIDTH_LIMIT=$PROBE_WIDTH py "$here/gen_probes.py" sample "$W/host.tsv" "$PROBE_SAMPLE" > "$tmp/sample.tsv"
+    WIDTH_LIMIT=$PROBE_WIDTH py "$here/gen_probes.py" theorems "$tmp/sample.tsv" "$repo/lib/_tests/std/num/float/hardware_tests.hthr" "$here/probes_header.txt"
+    echo "$(wc -l < "$tmp/sample.tsv") theorems; next: heather check --review and scripts/fmt on the file"
+    ;;
+  *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+esac

@@ -56,6 +56,15 @@ that they match hardware. This issue owns using them.
    that decoding the emitted bytes gives the instruction back. New
    instruction families (SSE/AVX on x86-64, all of A64) start from the
    generated model directly, since Heather has no rules there to keep.
+6. **Where the operating system takes over.** The generated decoder
+   rejects `SYSCALL` (and `SYSENTER`, `INT n`, `HLT`), and Heather's Linux
+   layer already treats a terminal `SYSCALL` as the boundary to a separate
+   model (`lib/std/os/linux/`). State the combined machine: the generated
+   step everywhere, the Linux model's transition at the bytes `0F 05`. The
+   two assumptions stay separately named, and they cannot overlap because
+   the generated model has no step there.
+   [[generated-isa-model-coverage-gaps]] tracks what else the model
+   rejects.
 
 ## Open
 
