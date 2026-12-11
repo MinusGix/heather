@@ -385,3 +385,176 @@ theorem cutsat_refuses_u64_add_missing_bound(a, b: u64, h: (a + b).toNat() <= 10
 theorem cutsat_refuses_nat_sub_unguarded(a, b: Nat): (a - b) + b = a {
     by cutsat()
 }
+
+// ---------------------------------------------------------------------------
+// 22. Stage 1: First-class divisibility (`Nat::Divides`, `Int::Divides`, `Nat::ModEq`, `Int::ModEq`)
+
+theorem cutsat_nat_divides_add(a, b: Nat, ha: Nat::Divides(6, a), hb: Nat::Divides(6, b)):
+    Nat::Divides(6, a + b) {
+    by cutsat()
+}
+
+theorem cutsat_nat_divides_huge_modulus(a, b: Nat,
+    ha: Nat::Divides(1000000007, a), hb: Nat::Divides(1000000007, b)):
+    Nat::Divides(1000000007, a + b) {
+    by cutsat()
+}
+
+theorem cutsat_nat_odd_plus_odd(n, m: Nat, hn: ¬Nat::Divides(2, n), hm: ¬Nat::Divides(2, m)):
+    Nat::Divides(2, n + m) {
+    by cutsat()
+}
+
+theorem cutsat_nat_divides_contradiction(x, y: Nat, h1: Nat::Divides(2, x), h2: x = 2 * y + 1):
+    False {
+    by cutsat()
+}
+
+theorem cutsat_nat_modeq_trans(a, b, c: Nat, h1: Nat::ModEq(5, a, b), h2: Nat::ModEq(5, b, c)):
+    Nat::ModEq(5, a, c) {
+    by cutsat()
+}
+
+theorem cutsat_int_divides_sub(x, y: Int, hx: Int::Divides(OfNat(7), x), hy: Int::Divides(OfNat(7), y)):
+    Int::Divides(OfNat(7), x - y) {
+    by cutsat()
+}
+
+theorem cutsat_int_odd_plus_odd(x, y: Int, hx: ¬Int::Divides(OfNat(2), x), hy: ¬Int::Divides(OfNat(2), y)):
+    Int::Divides(OfNat(2), x + y) {
+    by cutsat()
+}
+
+theorem cutsat_int_modeq_goal(x, y: Int, h1: Int::ModEq(12, x, y)):
+    Int::ModEq(4, x, y) {
+    by cutsat()
+}
+
+// expect-error: cutsat: satisfiable
+theorem cutsat_refuses_nat_divides_false(x: Nat, h: Nat::Divides(2, x)):
+    Nat::Divides(4, x) {
+    by cutsat()
+}
+
+// ---------------------------------------------------------------------------
+// 23. Stage 1: `Nat`/`Int` `max` / `min` and `Int::div` / `Int::mod`
+
+theorem cutsat_nat_max_le_bare(a, b, c: Nat, h1: a <= c, h2: b <= c): a.max(b) <= c {
+    by cutsat()
+}
+
+theorem cutsat_nat_le_min_bare(a, b, c: Nat, h1: c <= a, h2: c <= b): c <= a.min(b) {
+    by cutsat()
+}
+
+theorem cutsat_nat_min_add_max(a, b: Nat): a.min(b) + a.max(b) = a + b {
+    by cutsat()
+}
+
+theorem cutsat_int_max_ge(a, b: Int): a + OfNat(0) <= a.max(b) {
+    by cutsat()
+}
+
+theorem cutsat_int_min_add_max(a, b: Int): a.min(b) + a.max(b) = a + b {
+    by cutsat()
+}
+
+theorem cutsat_int_div_mod_identity(x: Int): x.div(OfNat(4)) * OfNat(4) + x.mod(OfNat(4)) = x {
+    by cutsat()
+}
+
+theorem cutsat_int_mod_bounds(x: Int): OfNat(0) <= x.mod(OfNat(5)) ∧ x.mod(OfNat(5)) < OfNat(5) {
+    by cutsat()
+}
+
+// expect-error: cutsat: satisfiable
+theorem cutsat_refuses_nat_max_le_left(a, b: Nat): a.max(b) <= a {
+    by cutsat()
+}
+
+// ---------------------------------------------------------------------------
+// 24. Stage 1: `Bool` guards, logical connectives (`∧`, `∨`, `→`), and `match` on `Bool`
+
+fn demo_in_window(x, lo, hi: u64) → Bool {
+    lo.unsigned_le_bit(x) && x.unsigned_lt_bit(hi)
+}
+
+theorem cutsat_bool_is_true_and_hyp(a, b, c: Nat, h: (a.leb(b) && b.leb(c)).IsTrue()):
+    a.leb(c).IsTrue() {
+    by cutsat()
+}
+
+theorem cutsat_bool_is_true_and_goal(a, b, c: Nat, h1: a < b, h2: b < c):
+    (a.leb(c) && !(c.leb(a))).IsTrue() {
+    by cutsat()
+}
+
+theorem cutsat_bool_not_is_true_and_hyp(a, b, c: Nat, h1: a <= b, h2: ¬(a.leb(b) && b.leb(c)).IsTrue()):
+    c < b {
+    by cutsat()
+}
+
+theorem cutsat_bool_or_eq_true_hyp(a, b, c: Nat, h1: (a.leb(b) || b.leb(c)) = True, h2: b < a):
+    b <= c {
+    by cutsat()
+}
+
+theorem cutsat_nat_same_and_int_leb(a, b: Nat, x, y: Int, h1: a.same(b) = True, h2: x.leb(y) = False):
+    a = b ∧ y < x {
+    by cutsat()
+}
+
+theorem cutsat_user_bool_guard_unfold(x, lo, hi: u64, h: demo_in_window(x, lo, hi) = True):
+    lo.toNat() < hi.toNat() {
+    by cutsat()
+}
+
+theorem cutsat_or_hyp_and_goal(x: Int, h: (x < OfNat(0)) ∨ (OfNat(10) < x)):
+    (x <= NegSucc(0)) ∨ (OfNat(11) <= x) {
+    by cutsat()
+}
+
+theorem cutsat_pi_goal_and_conj(x, y: Nat): (x < y) → (x + 1 <= y ∧ y ≠ 0) {
+    by cutsat()
+}
+
+// ---------------------------------------------------------------------------
+// 25. Stage 1: Deep user word-definition unfolding (`bv_decimal_line.hthr` suite)
+
+fn dec_double(x: BitVec(64)) → BitVec(64) { x.add(x) }
+fn dec_times256(x: BitVec(64)) → BitVec(64) {
+    dec_double(dec_double(dec_double(dec_double(dec_double(dec_double(dec_double(dec_double(x))))))))
+}
+fn dec_raise(n: BitVec(64)) → BitVec(64) {
+    dec_times256(dec_times256(dec_times256(dec_times256(dec_times256(n)))))
+}
+fn dec_line_state_start(n: Nat) → BitVec(64) {
+    dec_raise(bitvec_nat::word_of_nat(64, n)).add(BitVec::ofNat(43758137392))
+}
+fn dec_place(state, threshold, weight: BitVec(64)) → BitVec(64) {
+    match state.unsigned_lt_bit(threshold) {
+        True => state,
+        False => state.sub(threshold).add(weight),
+    }
+}
+
+theorem cutsat_dec_times256_value(y: BitVec(64), v: Nat, value: y.toNat() = v * 1, bound: v * 256 < 1152921504606846976):
+    dec_times256(y).toNat() = v * 256 {
+    by cutsat()
+}
+
+theorem cutsat_dec_raise_value(n: Nat, small: n < 16384):
+    dec_raise(bitvec_nat::word_of_nat(64, n)).toNat() = n * 1099511627776 {
+    by cutsat()
+}
+
+theorem cutsat_dec_line_state_start_value(n: Nat, small: n < 10000):
+    dec_line_state_start(n).toNat() = 1099511627776 * n + 43758137392 {
+    by cutsat()
+}
+
+theorem cutsat_dec_place_branch_split(s, big, weight: BitVec(64),
+    hs: s.toNat() < 1000, hbig: big.toNat() <= 1000, hw: weight.toNat() < 1000):
+    (match s.unsigned_lt_bit(big) { True => s, False => s.sub(big).add(weight) }).toNat() < 2000 {
+    by cutsat()
+}

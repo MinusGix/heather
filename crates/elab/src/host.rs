@@ -2143,7 +2143,30 @@ impl SnapBuild {
         for &id in bucket.iter() {
             let same = match (&self.nodes[id].held, &held) {
                 (Held::Type(a, _), Held::Type(b, _)) => a == b,
-                (Held::Term(a, ty_a, _), Held::Term(b, ty_b, _)) => a == b && ty_a == ty_b,
+                (Held::Term(a, ty_a, _), Held::Term(b, ty_b, _)) => {
+                    // Checking-only terms (`PairAt`/`InlAt`/`InrAt` with
+                    // `ty: None`, lambdas wrapping them, `box`, and unit
+                    // wrappers) share syntax across distinct types (e.g.
+                    // `None<Piece>` vs `None<Heap>`), so compare their types.
+                    // Synthesizing terms (vars, globals, apps, numerals, ...)
+                    // have a unique type up to definitional equality; requiring
+                    // syntactic `ty_a == ty_b` would split e.g. `u64` vs
+                    // `BitVec(64)` occurrences of the same local into two nodes.
+                    a == b
+                        && (!matches!(
+                            a,
+                            Term::PairAt { ty: None, .. }
+                                | Term::InlAt { ty: None, .. }
+                                | Term::InrAt { ty: None, .. }
+                                | Term::Lam { .. }
+                                | Term::ULam { .. }
+                                | Term::CtxLam { .. }
+                                | Term::TyLam { .. }
+                                | Term::BoxTy(_)
+                                | Term::BoxTm(_)
+                                | Term::Triv { .. }
+                        ) || ty_a == ty_b)
+                }
                 _ => false,
             };
             if same {

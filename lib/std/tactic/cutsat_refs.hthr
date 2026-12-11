@@ -126,6 +126,35 @@ record BvCertRefs {
     bv_eq_bit_of_ne: Option<GlobalRef>,
 }
 
+record Stage1Refs {
+    nat_divides: Option<GlobalRef>,
+    int_divides: Option<GlobalRef>,
+    nat_modeq: Option<GlobalRef>,
+    nat_max: Option<GlobalRef>,
+    nat_min: Option<GlobalRef>,
+    int_max: Option<GlobalRef>,
+    int_min: Option<GlobalRef>,
+    int_div: Option<GlobalRef>,
+    int_mod: Option<GlobalRef>,
+    bool_is_true: Option<GlobalRef>,
+    bool_and: Option<GlobalRef>,
+    bool_or: Option<GlobalRef>,
+    bool_not: Option<GlobalRef>,
+    nat_leb: Option<GlobalRef>,
+    nat_same: Option<GlobalRef>,
+    int_leb: Option<GlobalRef>,
+    int_same: Option<GlobalRef>,
+    int_eq_bit: Option<GlobalRef>,
+    or_ty: Option<GlobalRef>,
+}
+
+fn stage1_refs_empty() → Stage1Refs {
+    Stage1Refs(
+        None, None, None, None, None, None, None, None, None, None,
+        None, None, None, None, None, None, None, None, None,
+    )
+}
+
 record CutRefs {
     int_ty: Option<GlobalRef>,
     nat_ty: Option<GlobalRef>,
@@ -212,6 +241,7 @@ record CutRefs {
     bv_to_nat_lt_pow: Option<GlobalRef>,
     bv: BvRefs,
     bc: BvCertRefs,
+    s1: Stage1Refs,
 }
 
 fn cut_refs() → Tac<CutRefs> {
@@ -277,7 +307,7 @@ fn cut_refs() → Tac<CutRefs> {
         "bitvec_shift_nat::BitVec::toNat_shift_left_mod", "bitvec_shift_nat::BitVec::toNat_shift_right_le", "bitvec_shift_nat::BitVec::toNat_shift_right_lt",
         // 166..175
         "bitvec_nat::BitVec::toNat_band_le_left", "bitvec_nat::BitVec::toNat_band_le_right", "bitvec_shift_nat::BitVec::toNat_band_low_mask",
-        "bitvec_nat::BitVec::toNat_bor_le_add", "bitvec::BitVec::toNat_zero_extend", "bitvec_nat::word_of_nat_eq_ofNat",
+        "bitvec_nat::BitVec::toNat_bor_le_add", "bitvec::BitVec::toNat_zero_extend", "cutsat_cert::bv_word_of_nat_mod",
         "bitvec::BitVec::lt_of_unsigned_lt_bit", "bitvec::BitVec::ge_of_unsigned_lt_bit_false",
         "bitvec::BitVec::le_of_unsigned_le_bit", "bitvec::BitVec::gt_of_unsigned_le_bit_false",
         // 176..181
@@ -338,7 +368,7 @@ fn cut_refs() → Tac<CutRefs> {
             ref_at(rs, 75),
             ref_at(rs, 76), ref_at(rs, 77), ref_at(rs, 78),
             ref_at(rs, 79), ref_at(rs, 80), ref_at(rs, 81),
-            bv, bc,
+            bv, bc, stage1_refs_empty(),
         ))
     })
 }
@@ -372,8 +402,116 @@ fn add_if_id(cond: Bool, id: Nat, acc: List<Nat>) → List<Nat> {
     match cond { True => nat_add_uniq(id, acc), False => acc }
 }
 
+fn ref_name_s1(id: Nat) → String {
+    match id.leb(227) {
+        True => match id.leb(205) {
+            True => match id.leb(194) {
+                True => match id.leb(189) {
+                    True => match id.leb(186) {
+                        True => match id.leb(185) { True => match id.leb(184) { True => "nat::Nat::Divides", False => "int::Int::Divides" }, False => "nat::Nat::ModEq" },
+                        False => match id.leb(188) { True => match id.leb(187) { True => "nat::Nat::max", False => "nat::Nat::min" }, False => "int::Int::max" },
+                    },
+                    False => match id.leb(192) {
+                        True => match id.leb(191) { True => match id.leb(190) { True => "int::Int::min", False => "int::Int::div" }, False => "int::Int::mod" },
+                        False => match id.leb(193) { True => "bool::Bool::IsTrue", False => "bool::Bool::and" },
+                    },
+                },
+                False => match id.leb(200) {
+                    True => match id.leb(197) {
+                        True => match id.leb(196) { True => match id.leb(195) { True => "bool::Bool::or", False => "bool::Bool::not" }, False => "nat::Nat::leb" },
+                        False => match id.leb(199) { True => match id.leb(198) { True => "nat::Nat::same", False => "int::Int::leb" }, False => "int::Int::same" },
+                    },
+                    False => match id.leb(203) {
+                        True => match id.leb(202) { True => match id.leb(201) { True => "int::Int::eq_bit", False => "logic::Or" }, False => "cutsat_cert::catom_nat_dvd" },
+                        False => match id.leb(204) { True => "cutsat_cert::catom_nat_modeq", False => "cutsat_cert::catom_int_dvd" },
+                    },
+                },
+            },
+            False => match id.leb(216) {
+                True => match id.leb(211) {
+                    True => match id.leb(208) {
+                        True => match id.leb(207) { True => match id.leb(206) { True => "cutsat_cert::catom_int_mod_dvd", False => "cutsat_cert::catom_int_mod_nonneg" }, False => "cutsat_cert::catom_int_mod_lt" },
+                        False => match id.leb(210) { True => match id.leb(209) { True => "cutsat_cert::nat_mod_pos_of_not_dvd", False => "cutsat_cert::int_mod_pos_of_not_dvd" }, False => "cutsat_cert::cutsat_by_contra_nat_dvd" },
+                    },
+                    False => match id.leb(214) {
+                        True => match id.leb(213) { True => match id.leb(212) { True => "cutsat_cert::cutsat_by_contra_int_dvd", False => "cutsat_cert::cutsat_by_contra_nat_modeq" }, False => "cutsat_cert::int_modeq_of_dvd_sub" },
+                        False => match id.leb(215) { True => "cutsat_cert::nat_le_max_l", False => "cutsat_cert::nat_le_max_r" },
+                    },
+                },
+                False => match id.leb(222) {
+                    True => match id.leb(219) {
+                        True => match id.leb(218) { True => match id.leb(217) { True => "nat::Nat::min_le_l", False => "nat::Nat::min_le_r" }, False => "int::Int::le_max_l" },
+                        False => match id.leb(221) { True => match id.leb(220) { True => "int::Int::le_max_r", False => "int::Int::min_le_l" }, False => "int::Int::min_le_r" },
+                    },
+                    False => match id.leb(225) {
+                        True => match id.leb(224) { True => match id.leb(223) { True => "cutsat_cert::catom_nat_max_or", False => "cutsat_cert::catom_nat_min_or" }, False => "cutsat_cert::catom_int_max_or" },
+                        False => match id.leb(226) { True => "cutsat_cert::catom_int_min_or", False => "int::Int::div_mul_add_mod" },
+                    },
+                },
+            },
+        },
+        False => match id.leb(249) {
+            True => match id.leb(238) {
+                True => match id.leb(233) {
+                    True => match id.leb(230) {
+                        True => match id.leb(229) { True => match id.leb(228) { True => "cutsat_cert::nat_le_of_leb_true", False => "cutsat_cert::nat_lt_of_leb_false" }, False => "nat::Nat::leb_true" },
+                        False => match id.leb(232) { True => match id.leb(231) { True => "nat::Nat::leb_false", False => "cutsat_cert::nat_eq_of_same_true" }, False => "cutsat_cert::nat_ne_of_same_false" },
+                    },
+                    False => match id.leb(236) {
+                        True => match id.leb(235) { True => match id.leb(234) { True => "cutsat_cert::nat_same_true_of_eq", False => "cutsat_cert::nat_same_false_of_ne" }, False => "cutsat_cert::int_le_of_leb_true" },
+                        False => match id.leb(237) { True => "cutsat_cert::int_lt_of_leb_false", False => "cutsat_cert::int_leb_true_of_le" },
+                    },
+                },
+                False => match id.leb(244) {
+                    True => match id.leb(241) {
+                        True => match id.leb(240) { True => match id.leb(239) { True => "cutsat_cert::int_leb_false_of_lt", False => "cutsat_cert::int_eq_of_same_true" }, False => "cutsat_cert::int_ne_of_same_false" },
+                        False => match id.leb(243) { True => match id.leb(242) { True => "cutsat_cert::int_same_true_of_eq", False => "cutsat_cert::int_same_false_of_ne" }, False => "cutsat_cert::int_eq_of_eq_bit_true" },
+                    },
+                    False => match id.leb(247) {
+                        True => match id.leb(246) { True => match id.leb(245) { True => "cutsat_cert::int_ne_of_eq_bit_false", False => "cutsat_cert::int_eq_bit_true_of_eq" }, False => "cutsat_cert::int_eq_bit_false_of_ne" },
+                        False => match id.leb(248) { True => "bool::eq_true_of_is_true", False => "bool::eq_false_of_not_is_true" },
+                    },
+                },
+            },
+            False => match id.leb(260) {
+                True => match id.leb(255) {
+                    True => match id.leb(252) {
+                        True => match id.leb(251) { True => match id.leb(250) { True => "bool::Bool::is_true_of_eq", False => "bool::Bool::not_true_split" }, False => "bool::Bool::not_false_split" },
+                        False => match id.leb(254) { True => match id.leb(253) { True => "bool::Bool::and_true_parts", False => "bool::Bool::or_false_parts" }, False => "bool::Bool::and_true_of" },
+                    },
+                    False => match id.leb(258) {
+                        True => match id.leb(257) { True => match id.leb(256) { True => "bool::Bool::or_false_of", False => "bool::Bool::and_false_split" }, False => "bool::Bool::or_true_split" },
+                        False => match id.leb(259) { True => "cutsat_cert::bool_not_true_of_false", False => "cutsat_cert::bool_not_false_of_true" },
+                    },
+                },
+                False => match id.leb(266) {
+                    True => match id.leb(263) {
+                        True => match id.leb(262) { True => match id.leb(261) { True => "cutsat_cert::bool_and_false_of_l", False => "cutsat_cert::bool_and_false_of_r" }, False => "cutsat_cert::bool_or_true_of_l" },
+                        False => match id.leb(265) { True => match id.leb(264) { True => "cutsat_cert::bool_or_true_of_r", False => "cutsat_cert::bool_not_is_true_of_false" }, False => "cutsat_cert::bool_split_goal" },
+                    },
+                    False => match id.leb(269) {
+                        True => match id.leb(268) { True => match id.leb(267) { True => "cutsat_cert::or_elim_goal", False => "cutsat_cert::and_intro_goal" }, False => "cutsat_cert::or_inl_goal" },
+                        False => match id.leb(276) {
+                            True => match id.leb(272) {
+                                True => match id.leb(270) { True => "cutsat_cert::or_inr_goal", False => match id.leb(271) { True => "logic::sym", False => "cutsat_cert::mk_dvd_cut_w" } },
+                                False => match id.leb(274) { True => match id.leb(273) { True => "cutsat_cert::bv_toNat_ofNat_small", False => "cutsat_cert::bv_word_of_nat_small" }, False => match id.leb(275) { True => "cutsat_cert::mk_dvd_eq0", False => "cutsat_cert::mk_subst_dvd" } },
+                            },
+                            False => match id.leb(278) {
+                                True => match id.leb(277) { True => "cutsat_cert::mk_ht_empty", False => "cutsat_cert::mk_ht_leaf" },
+                                False => match id.leb(279) { True => "cutsat_cert::mk_ht_node", False => "cutsat_cert::refute_tree" },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
 fn ref_name(id: Nat) → String {
-    match id.leb(91) {
+    match id.leb(183) {
+        False => ref_name_s1(id),
+        True => match id.leb(91) {
         True => match id.leb(45) {
             True => match id.leb(22) {
                 True => match id.leb(11) {
@@ -546,7 +684,7 @@ fn ref_name(id: Nat) → String {
                         },
                         False => match id.leb(169) {
                             True => match id.leb(168) { True => match id.leb(167) { True => "bitvec_nat::BitVec::toNat_band_le_right", False => "bitvec_shift_nat::BitVec::toNat_band_low_mask" }, False => "bitvec_nat::BitVec::toNat_bor_le_add" },
-                            False => match id.leb(171) { True => match id.leb(170) { True => "bitvec::BitVec::toNat_zero_extend", False => "bitvec_nat::word_of_nat_eq_ofNat" }, False => "bitvec::BitVec::lt_of_unsigned_lt_bit" },
+                            False => match id.leb(171) { True => match id.leb(170) { True => "bitvec::BitVec::toNat_zero_extend", False => "cutsat_cert::bv_word_of_nat_mod" }, False => "bitvec::BitVec::lt_of_unsigned_lt_bit" },
                         },
                     },
                     False => match id.leb(178) {
@@ -562,6 +700,7 @@ fn ref_name(id: Nat) → String {
                 },
             },
         },
+    },
     }
 }
 
@@ -631,6 +770,10 @@ fn cut_refs_from_cache(cache: List<Pair<Nat, Option<GlobalRef>>>, has_bv: Bool) 
         ),
     };
     let bc = bv_cert_refs_empty(g(138), g(139));
+    let s1 = Stage1Refs(
+        g(184), g(185), g(186), g(187), g(188), g(189), g(190), g(191), g(192),
+        g(193), g(194), g(195), g(196), g(197), g(198), g(199), g(200), g(201), g(202),
+    );
     CutRefs(
         g(0), g(1),
         g(2), g(3), g(4), g(5), g(6), g(7), g(8),
@@ -659,7 +802,7 @@ fn cut_refs_from_cache(cache: List<Pair<Nat, Option<GlobalRef>>>, has_bv: Bool) 
         g(75),
         None, None, None,
         g(79), g(80), None,
-        bv, bc,
+        bv, bc, s1,
     )
 }
 
@@ -706,7 +849,12 @@ fn scan_name_into(name: String, st: SnapScan) → SnapScan {
                             False => st,
                         },
                     },
-                    False => match c.same(70) {
+                    False => match c.same(68) {
+                        True => match string_eq_bit(name, "Divides") {
+                            True => SnapScan(nat_add_uniq(15, nat_add_uniq(14, nat_add_uniq(192, nat_add_uniq(184, nat_add_uniq(185, st.ids))))), True, st.has_bv, st.has_eq, st.has_rel, True, True, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                            False => st,
+                        },
+                        False => match c.same(70) {
                         True => match string_eq_bit(name, "False") {
                             True => SnapScan(st.ids, True, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, True, st.has_add, st.has_sub, st.has_neg, st.has_mul),
                             False => st,
@@ -714,15 +862,18 @@ fn scan_name_into(name: String, st: SnapScan) → SnapScan {
                         False => match c.same(73) {
                             True => match string_eq_bit(name, "Int") {
                                 True => SnapScan(st.ids, True, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
-                                False => match string_eq_bit(name, "I8_HALF") {
-                                    True => SnapScan(nat_add_uniq(131, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
-                                    False => match string_eq_bit(name, "I16_HALF") {
-                                        True => SnapScan(nat_add_uniq(132, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
-                                        False => match string_eq_bit(name, "I32_HALF") {
-                                            True => SnapScan(nat_add_uniq(133, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
-                                            False => match string_eq_bit(name, "I64_HALF") {
-                                                True => SnapScan(nat_add_uniq(134, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
-                                                False => st,
+                                False => match string_eq_bit(name, "IsTrue") {
+                                    True => SnapScan(nat_add_uniq(193, st.ids), True, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, True, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                    False => match string_eq_bit(name, "I8_HALF") {
+                                        True => SnapScan(nat_add_uniq(131, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                        False => match string_eq_bit(name, "I16_HALF") {
+                                            True => SnapScan(nat_add_uniq(132, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                            False => match string_eq_bit(name, "I32_HALF") {
+                                                True => SnapScan(nat_add_uniq(133, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                False => match string_eq_bit(name, "I64_HALF") {
+                                                    True => SnapScan(nat_add_uniq(134, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                    False => st,
+                                                },
                                             },
                                         },
                                     },
@@ -738,13 +889,14 @@ fn scan_name_into(name: String, st: SnapScan) → SnapScan {
                                 },
                                 False => match c.same(77) {
                                     True => match string_eq_bit(name, "ModEq") {
-                                        True => SnapScan(nat_add_uniq(8, st.ids), True, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                        True => SnapScan(nat_add_uniq(3, nat_add_uniq(15, nat_add_uniq(14, nat_add_uniq(192, nat_add_uniq(8, nat_add_uniq(185, nat_add_uniq(186, st.ids))))))), True, st.has_bv, st.has_eq, st.has_rel, True, True, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
                                         False => st,
                                     },
                                     False => st,
                                 },
                             },
                         },
+                    },
                     },
                 },
             },
@@ -756,7 +908,12 @@ fn scan_name_into(name: String, st: SnapScan) → SnapScan {
                         False => st,
                     },
                 },
-                False => match c.same(83) {
+                False => match c.same(79) {
+                    True => match string_eq_bit(name, "Or") {
+                        True => SnapScan(nat_add_uniq(202, st.ids), st.has_arith, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                        False => st,
+                    },
+                    False => match c.same(83) {
                     True => match string_eq_bit(name, "Succ") {
                         True => SnapScan(st.ids, True, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, True, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
                         False => st,
@@ -796,15 +953,19 @@ fn scan_name_into(name: String, st: SnapScan) → SnapScan {
                         },
                     },
                 },
+                },
             },
         },
         False => match c.leb(112) {
             True => match c.same(97) {
                 True => match string_eq_bit(name, "add") {
                     True => SnapScan(nat_add_uniq(2, nat_add_uniq(9, st.ids)), True, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, True, st.has_bool_hint, True, st.has_sub, st.has_neg, st.has_mul),
-                    False => match string_eq_bit(name, "all_ones") {
-                        True => SnapScan(nat_add_uniq(89, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
-                        False => st,
+                    False => match string_eq_bit(name, "and") {
+                        True => SnapScan(nat_add_uniq(194, st.ids), st.has_arith, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, True, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                        False => match string_eq_bit(name, "all_ones") {
+                            True => SnapScan(nat_add_uniq(89, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                            False => st,
+                        },
                     },
                 },
                 False => match c.same(98) {
@@ -817,12 +978,12 @@ fn scan_name_into(name: String, st: SnapScan) → SnapScan {
                     },
                     False => match c.same(100) {
                         True => match string_eq_bit(name, "div") {
-                            True => SnapScan(st.ids, True, st.has_bv, st.has_eq, st.has_rel, True, True, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                            True => SnapScan(nat_add_uniq(191, nat_add_uniq(192, st.ids)), True, st.has_bv, st.has_eq, st.has_rel, True, True, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
                             False => st,
                         },
                         False => match c.same(101) {
                             True => match string_eq_bit(name, "eq_bit") {
-                                True => SnapScan(nat_add_uniq(117, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, True, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                True => SnapScan(nat_add_uniq(117, nat_add_uniq(201, st.ids)), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, True, st.has_add, st.has_sub, st.has_neg, st.has_mul),
                                 False => st,
                             },
                             False => match c.same(102) {
@@ -831,22 +992,31 @@ fn scan_name_into(name: String, st: SnapScan) → SnapScan {
                                     False => st,
                                 },
                                 False => match c.same(108) {
-                                    True => match string_eq_bit(name, "low_mask") {
-                                        True => SnapScan(nat_add_uniq(103, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
-                                        False => st,
+                                    True => match string_eq_bit(name, "leb") {
+                                        True => SnapScan(nat_add_uniq(197, nat_add_uniq(199, st.ids)), True, st.has_bv, st.has_eq, True, st.has_divmod, True, True, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                        False => match string_eq_bit(name, "low_mask") {
+                                            True => SnapScan(nat_add_uniq(103, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                            False => st,
+                                        },
                                     },
                                     False => match c.same(109) {
                                         True => match string_eq_bit(name, "mul") {
                                             True => SnapScan(nat_add_uniq(5, nat_add_uniq(10, st.ids)), True, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, True, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, True),
                                             False => match string_eq_bit(name, "mod") {
-                                                True => SnapScan(st.ids, True, st.has_bv, st.has_eq, st.has_rel, True, True, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
-                                                False => match string_eq_bit(name, "modulus") {
-                                                    True => SnapScan(nat_add_uniq(122, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
-                                                    False => match string_eq_bit(name, "min_value") {
-                                                        True => SnapScan(nat_add_uniq(90, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
-                                                        False => match string_eq_bit(name, "max_value") {
-                                                            True => SnapScan(nat_add_uniq(91, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
-                                                            False => st,
+                                                True => SnapScan(nat_add_uniq(191, nat_add_uniq(192, st.ids)), True, st.has_bv, st.has_eq, st.has_rel, True, True, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                False => match string_eq_bit(name, "max") {
+                                                    True => SnapScan(nat_add_uniq(187, nat_add_uniq(189, st.ids)), True, st.has_bv, st.has_eq, True, st.has_divmod, True, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                    False => match string_eq_bit(name, "min") {
+                                                        True => SnapScan(nat_add_uniq(188, nat_add_uniq(190, st.ids)), True, st.has_bv, st.has_eq, True, st.has_divmod, True, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                        False => match string_eq_bit(name, "modulus") {
+                                                            True => SnapScan(nat_add_uniq(122, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                            False => match string_eq_bit(name, "min_value") {
+                                                                True => SnapScan(nat_add_uniq(90, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                                False => match string_eq_bit(name, "max_value") {
+                                                                    True => SnapScan(nat_add_uniq(91, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                                    False => st,
+                                                                },
+                                                            },
                                                         },
                                                     },
                                                 },
@@ -855,14 +1025,20 @@ fn scan_name_into(name: String, st: SnapScan) → SnapScan {
                                         False => match c.same(110) {
                                             True => match string_eq_bit(name, "neg") {
                                                 True => SnapScan(nat_add_uniq(4, st.ids), True, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, True, st.has_mul),
-                                                False => st,
+                                                False => match string_eq_bit(name, "not") {
+                                                    True => SnapScan(nat_add_uniq(196, st.ids), st.has_arith, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, True, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                    False => st,
+                                                },
                                             },
                                             False => match c.same(111) {
                                                 True => match string_eq_bit(name, "ofNat") {
                                                     True => SnapScan(nat_add_uniq(86, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
                                                     False => match string_eq_bit(name, "one") {
                                                         True => SnapScan(nat_add_uniq(88, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
-                                                        False => st,
+                                                        False => match string_eq_bit(name, "or") {
+                                                            True => SnapScan(nat_add_uniq(195, st.ids), st.has_arith, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, True, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                            False => st,
+                                                        },
                                                     },
                                                 },
                                                 False => match c.same(112) {
@@ -895,11 +1071,14 @@ fn scan_name_into(name: String, st: SnapScan) → SnapScan {
                 False => match c.same(115) {
                     True => match string_eq_bit(name, "sub") {
                         True => SnapScan(nat_add_uniq(3, nat_add_uniq(82, st.ids)), True, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, True, st.has_bool_hint, st.has_add, True, st.has_neg, st.has_mul),
-                        False => match string_eq_bit(name, "shift_left") {
-                            True => SnapScan(nat_add_uniq(99, nat_add_uniq(10, st.ids)), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
-                            False => match string_eq_bit(name, "shift_right") {
-                                True => SnapScan(nat_add_uniq(100, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
-                                False => st,
+                        False => match string_eq_bit(name, "same") {
+                            True => SnapScan(nat_add_uniq(198, nat_add_uniq(200, st.ids)), True, st.has_bv, True, st.has_rel, st.has_divmod, True, True, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                            False => match string_eq_bit(name, "shift_left") {
+                                True => SnapScan(nat_add_uniq(99, nat_add_uniq(10, st.ids)), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                False => match string_eq_bit(name, "shift_right") {
+                                    True => SnapScan(nat_add_uniq(100, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                    False => st,
+                                },
                             },
                         },
                     },
@@ -1002,16 +1181,16 @@ fn cut_refs_for_snap_ext(cache0: List<Pair<Nat, Option<GlobalRef>>>, s: SnapInfo
                          add_if_id(sc.has_divmod, 13,
                          add_if_id(sc.has_divmod, 14, q0)))))));
                 let q2 = add_if_id(sc.has_nat_hint || sc.has_rel || sc.has_bv || sc.has_eq, 18,
+                         add_if_id(sc.has_bool_hint, 135,
                          add_if_id(sc.has_bv || sc.has_eq, 84,
                          add_if_id(sc.has_bv || sc.has_eq, 85,
-                         add_if_id(sc.has_bv || sc.has_eq, 80, q1))));
+                         add_if_id(sc.has_bv || sc.has_eq, 80, q1)))));
                 let q3 = match sc.has_bv {
                     False => q2,
                     True => add_if_id(sc.has_add, 92,
                             add_if_id(sc.has_sub, 94,
                             add_if_id(sc.has_neg, 96,
-                            add_if_id(sc.has_mul, 98,
-                            add_if_id(sc.has_bool_hint, 135, q2))))),
+                            add_if_id(sc.has_mul, 98, q2)))),
                 };
                 lookup_ref_cache(cache0, q3).bind(λ cache1 => pure(Some(Pair(cache1, cut_refs_from_cache(cache1, sc.has_bv || sc.has_eq)))))
             },
@@ -1321,6 +1500,9 @@ fn cstep_to_expr_r(kit: KitRefs, get: Nat → Expr, s: CStep) → Expr {
         SDvdScale(out, m, id) => App(App(App(get(43), NatLit(out)), NatLit(m)), NatLit(id)),
         SDvdShrink(out, dn, id) => App(App(App(get(44), NatLit(out)), NatLit(dn)), NatLit(id)),
         SDvdCut(out, id, il) => App(App(App(get(45), NatLit(out)), NatLit(id)), NatLit(il)),
+        SDvdCutW(out, id, il, k) => App(App(App(App(get(272), NatLit(out)), NatLit(id)), NatLit(il)), int_to_expr_r(get, k)),
+        SDvdEq0(out, id, il1, il2) => App(App(App(App(get(275), NatLit(out)), NatLit(id)), NatLit(il1)), NatLit(il2)),
+        SSubstDvd(out, id, k, ie) => App(App(App(App(get(276), NatLit(out)), NatLit(id)), int_to_expr_r(get, k)), NatLit(ie)),
     }
 }
 
@@ -1339,6 +1521,9 @@ fn cstep_to_expr(kit: KitRefs, k: CutRefs, s: CStep) → Expr {
         SDvdScale(out, m, id) => App(App(App(rref(k.mk_dvd_scale), NatLit(out)), NatLit(m)), NatLit(id)),
         SDvdShrink(out, dn, id) => App(App(App(rref(k.mk_dvd_shrink), NatLit(out)), NatLit(dn)), NatLit(id)),
         SDvdCut(out, id, il) => App(App(App(rref(k.mk_dvd_cut), NatLit(out)), NatLit(id)), NatLit(il)),
+        SDvdCutW(out, id, il, _) => App(App(App(rref(k.mk_dvd_cut), NatLit(out)), NatLit(id)), NatLit(il)),
+        SDvdEq0(out, id, il1, _) => App(App(App(rref(k.mk_dvd_cut), NatLit(out)), NatLit(id)), NatLit(il1)),
+        SSubstDvd(out, id, _, ie) => App(App(App(rref(k.mk_dvd_cut), NatLit(out)), NatLit(id)), NatLit(ie)),
     }
 }
 
@@ -1431,6 +1616,9 @@ fn collect_cstep_refs(s: CStep, acc: List<Nat>) → List<Nat> {
         SDvdScale(_, _, _) => nat_add_uniq(43, acc),
         SDvdShrink(_, _, _) => nat_add_uniq(44, acc),
         SDvdCut(_, _, _) => nat_add_uniq(45, acc),
+        SDvdCutW(_, _, _, k) => collect_int_refs(k, nat_add_uniq(272, acc)),
+        SDvdEq0(_, _, _, _) => nat_add_uniq(275, acc),
+        SSubstDvd(_, _, k, _) => collect_int_refs(k, nat_add_uniq(276, acc)),
     }
 }
 

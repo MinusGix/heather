@@ -421,6 +421,42 @@ theorem gcd_cut_sound(dm: Nat, Q, c: Int, h: OfNat(Succ(dm)) * Q + c <= OfNat(0)
     }
 }
 
+theorem gcd_cut_witness_sound(dm: Nat, Q, c, k: Int,
+    h: OfNat(Succ(dm)) * Q + c <= OfNat(0),
+    hw: OfNat(Succ(dm)) * (k + NegSucc(0)) + OfNat(1) <= c):
+    Q + k <= OfNat(0) {
+    let d = OfNat(Succ(dm));
+    let d_pos: (OfNat(0) < d) = int_pos_of_succ(dm);
+    let q = k + NegSucc(0);
+    let step1: (d * Q + (d * q + OfNat(1)) <= d * Q + c) =
+        Int::add_le_mono_l(d * q + OfNat(1), c, d * Q, hw);
+    let step2: (d * Q + (d * q + OfNat(1)) <= OfNat(0)) =
+        Int::le_trans(d * Q + (d * q + OfNat(1)), d * Q + c, OfNat(0), step1, h);
+    let eq_sum: (d * (Q + q) + OfNat(1) = d * Q + (d * q + OfNat(1))) =
+        trans(Int::cong(λ x => x + OfNat(1), d.mul_add_distr(Q, q)),
+            (d * Q).add_assoc(d * q, OfNat(1)));
+    let sum_le: (d * (Q + q) + OfNat(1) <= OfNat(0)) = rewrite(eq_sum, step2);
+    let qq_lt: (Q + q < OfNat(0)) = Int::lt_of_not_le(Q + q, OfNat(0), λ ge => {
+        let prod_nn0: (d * OfNat(0) <= d * (Q + q)) =
+            Int::mul_le_mono_l(OfNat(0), Q + q, d, ge, Int::le_of_lt(OfNat(0), d, d_pos));
+        let prod_nn: (OfNat(0) <= d * (Q + q)) = rewrite(sym(d.mul_zero()), prod_nn0);
+        let one_pos: (OfNat(0) < OfNat(1)) = int_pos_of_succ(0);
+        let s_lt0: (d * (Q + q) + OfNat(0) < d * (Q + q) + OfNat(1)) =
+            int_add_lt_mono_l(OfNat(0), OfNat(1), d * (Q + q), one_pos);
+        let s_lt: (d * (Q + q) < d * (Q + q) + OfNat(1)) =
+            Int::le_respects(Int::cong(Int::isucc, (d * (Q + q)).add_zero()), refl, s_lt0);
+        let s_pos: (OfNat(0) < d * (Q + q) + OfNat(1)) =
+            Int::lt_of_le_of_lt(OfNat(0), d * (Q + q), d * (Q + q) + OfNat(1), prod_nn, s_lt);
+        (d * (Q + q) + OfNat(1)).not_lt_of_ge(OfNat(0), sum_le)(s_pos)
+    });
+    let step: ((Q + q) + OfNat(1) <= OfNat(0)) = rewrite(Int::add_one(Q + q), qq_lt);
+    let q_plus_1: (q + OfNat(1) = k) =
+        trans(k.add_assoc(NegSucc(0), OfNat(1)), k.add_zero());
+    let lhs_eq: ((Q + q) + OfNat(1) = Q + k) =
+        trans(Q.add_assoc(q, OfNat(1)), Int::cong(λ x => Q + x, q_plus_1));
+    Int::le_respects(lhs_eq, refl, step)
+}
+
 // `d * k` has remainder `0` mod `d` for `d = Succ(dm) > 0`.
 theorem int_mod_mul_zero(dm: Nat, k: Int): (OfNat(Succ(dm)) * k).mod(OfNat(Succ(dm))) = OfNat(0) {
     let d = OfNat(Succ(dm));
@@ -515,6 +551,9 @@ inductive CStep {
     SDvdScale(out: Nat, m: Nat, i_dvd: Nat),
     SDvdShrink(out: Nat, d_new: Nat, i_dvd: Nat),
     SDvdCut(out: Nat, i_dvd: Nat, i_le: Nat),
+    SDvdCutW(out: Nat, i_dvd: Nat, i_le: Nat, k: Int),
+    SDvdEq0(out: Nat, i_dvd: Nat, i_le1: Nat, i_le2: Nat),
+    SSubstDvd(out: Nat, i_dvd: Nat, k: Int, i_eq: Nat),
 }
 
 inductive CProof {
@@ -651,14 +690,134 @@ fn eval_step(db: NatMap<CAtom>, s: CStep) → Option<Pair<Nat, CAtom>> {
             },
             _ => None,
         },
+        SDvdCutW(out, i_dvd, i_le, k) => match nat_map_get(db, i_dvd) {
+            Some(CDvd(d, p)) => match d {
+                Zero => None,
+                Succ(dm) => match nat_map_get(db, i_le) {
+                    Some(CLe(q)) => {
+                        let diff = q.add(p.neg());
+                        match diff.terms {
+                            Nil => match (OfNat(Succ(dm)) * (k + NegSucc(0)) + OfNat(1)).leb(diff.const) {
+                                True => Some(Pair(out, CLe(CPoly(p.terms, p.const + OfNat(Succ(dm)) * k)))),
+                                False => None,
+                            },
+                            Cons(_, _) => None,
+                        }
+                    },
+                    _ => None,
+                },
+            },
+            _ => None,
+        },
+        SDvdEq0(out, i_dvd, i_le1, i_le2) => match nat_map_get(db, i_dvd) {
+            Some(CDvd(d, p)) => match d {
+                Zero => None,
+                Succ(dm) => match nat_map_get(db, i_le1) {
+                    Some(CLe(q1)) => match nat_map_get(db, i_le2) {
+                        Some(CLe(q2)) => {
+                            let d1 = q1.add(p.neg());
+                            match d1.terms {
+                                Nil => {
+                                    let lb = NegSucc(dm) + OfNat(1);
+                                    match lb.leb(d1.const) {
+                                        False => None,
+                                        True => {
+                                            let d2 = q2.add(p);
+                                            match d2.terms {
+                                                Nil => match lb.leb(d2.const) {
+                                                    True => Some(Pair(out, CEq(p))),
+                                                    False => None,
+                                                },
+                                                Cons(_, _) => None,
+                                            }
+                                        },
+                                    }
+                                },
+                                Cons(_, _) => None,
+                            }
+                        },
+                        _ => None,
+                    },
+                    _ => None,
+                },
+            },
+            _ => None,
+        },
+        SSubstDvd(out, i_dvd, k, i_eq) => match nat_map_get(db, i_dvd) {
+            Some(CDvd(d, p)) => match nat_map_get(db, i_eq) {
+                Some(CEq(q)) => Some(Pair(out, CDvd(d, p.add(q.scale(k))))),
+                _ => None,
+            },
+            _ => None,
+        },
     }
+}
+
+// Strict-root `NatMap` update: matches `m` once before rebuilding `MNode` so
+// chains of updates never duplicate unevaluated `m.here_of()`/`m.even_of()`/`m.odd_of()` thunks.
+fn db_rebuild(b: Nat, m: NatMap<CAtom>, even, odd: NatMap<CAtom>) → NatMap<CAtom> {
+    match m {
+        MEmpty => match b { Zero => MNode(None, even, MEmpty), Succ(_) => MNode(None, MEmpty, odd) },
+        MNode(h, e, o) => match b { Zero => MNode(h, even, o), Succ(_) => MNode(h, e, odd) },
+    }
+}
+
+theorem db_rebuild_eq(b: Nat, m: NatMap<CAtom>, even, odd: NatMap<CAtom>):
+    db_rebuild(b, m, even, odd) = NatMap::rebuild(b, m, even, odd) {
+    match m {
+        MEmpty => match b { Zero => refl, Succ(_) => refl },
+        MNode(_, _, _) => match b { Zero => refl, Succ(_) => refl },
+    }
+}
+
+fn db_set(m: NatMap<CAtom>, k: Nat, x: CAtom) → NatMap<CAtom> decreases k {
+    match k {
+        Zero => match m {
+            MEmpty => MNode(Some(x), MEmpty, MEmpty),
+            MNode(_, e, o) => MNode(Some(x), e, o),
+        },
+        Succ(j) => match m {
+            MEmpty => db_rebuild(j.low_bit(), MEmpty, db_set(MEmpty, j.half(), x), db_set(MEmpty, j.half(), x)),
+            MNode(h, e, o) => db_rebuild(j.low_bit(), MNode(h, e, o), db_set(e, j.half(), x), db_set(o, j.half(), x)),
+        },
+    }
+    on ?dec1 := j.half_le();
+    on ?dec2 := j.half_le();
+    on ?dec3 := j.half_le();
+    on ?dec4 := j.half_le();
+}
+
+theorem db_set_eq_nat_map_set(k: Nat, m: NatMap<CAtom>, x: CAtom):
+    db_set(m, k, x) = nat_map_set(m, k, x) decreases k {
+    match k {
+        Zero => match m {
+            MEmpty => trans(db_set::unfold(MEmpty, 0, x), sym(nat_map_set::unfold(MEmpty, 0, x))),
+            MNode(h, e, o) => trans(db_set::unfold(MNode(h, e, o), 0, x), sym(nat_map_set::unfold(MNode(h, e, o), 0, x))),
+        },
+        Succ(j) => match m {
+            MEmpty => trans(db_set::unfold(MEmpty, Succ(j), x),
+                trans(db_rebuild_eq(j.low_bit(), MEmpty, db_set(MEmpty, j.half(), x), db_set(MEmpty, j.half(), x)),
+                    trans(cong_args(λ a b => NatMap::rebuild(j.low_bit(), MEmpty, a, b),
+                            db_set_eq_nat_map_set(j.half(), MEmpty, x), db_set_eq_nat_map_set(j.half(), MEmpty, x)),
+                        sym(nat_map_set::unfold(MEmpty, Succ(j), x))))),
+            MNode(h, e, o) => trans(db_set::unfold(MNode(h, e, o), Succ(j), x),
+                trans(db_rebuild_eq(j.low_bit(), MNode(h, e, o), db_set(e, j.half(), x), db_set(o, j.half(), x)),
+                    trans(cong_args(λ a b => NatMap::rebuild(j.low_bit(), MNode(h, e, o), a, b),
+                            db_set_eq_nat_map_set(j.half(), e, x), db_set_eq_nat_map_set(j.half(), o, x)),
+                        sym(nat_map_set::unfold(MNode(h, e, o), Succ(j), x))))),
+        },
+    }
+    on ?dec1 := j.half_le();
+    on ?dec2 := j.half_le();
+    on ?dec3 := j.half_le();
+    on ?dec4 := j.half_le();
 }
 
 fn check_proof(db: NatMap<CAtom>, prf: CProof) → Bool {
     match prf {
         PStep(s, rest) => match eval_step(db, s) {
             None => False,
-            Some(Pair(out, a)) => check_proof(nat_map_set(db, out, a), rest),
+            Some(Pair(out, a)) => check_proof(db_set(db, out, a), rest),
         },
         PFalseLe(i) => match nat_map_get(db, i) {
             Some(CLe(p)) => match p.terms {
@@ -693,22 +852,22 @@ fn check_proof(db: NatMap<CAtom>, prf: CProof) → Bool {
         },
         PSplitLe(p, out_le, br_le, out_gt, br_gt) => {
             let p_gt = CPoly(p.neg().terms, p.neg().const + OfNat(1));
-            check_proof(nat_map_set(db, out_le, CLe(p)), br_le)
-                && check_proof(nat_map_set(db, out_gt, CLe(p_gt)), br_gt)
+            check_proof(db_set(db, out_le, CLe(p)), br_le)
+                && check_proof(db_set(db, out_gt, CLe(p_gt)), br_gt)
         },
         PSplitNe(i_ne, out_lt, br_lt, out_gt, br_gt) => match nat_map_get(db, i_ne) {
             Some(CNe(p)) => {
                 let p_lt = CPoly(p.terms, p.const + OfNat(1));
                 let p_gt = CPoly(p.neg().terms, p.neg().const + OfNat(1));
-                check_proof(nat_map_set(db, out_lt, CLe(p_lt)), br_lt)
-                    && check_proof(nat_map_set(db, out_gt, CLe(p_gt)), br_gt)
+                check_proof(db_set(db, out_lt, CLe(p_lt)), br_lt)
+                    && check_proof(db_set(db, out_gt, CLe(p_gt)), br_gt)
             },
             _ => False,
         },
         PSplitOr(i_or, out1, br1, out2, br2) => match nat_map_get(db, i_or) {
             Some(COrLe(p1, p2)) =>
-                check_proof(nat_map_set(db, out1, CLe(p1)), br1)
-                    && check_proof(nat_map_set(db, out2, CLe(p2)), br2),
+                check_proof(db_set(db, out1, CLe(p1)), br1)
+                    && check_proof(db_set(db, out2, CLe(p2)), br2),
             _ => False,
         },
     }
@@ -722,16 +881,17 @@ fn DBHolds(db: NatMap<CAtom>, env: Nat → Int) → Type {
 }
 
 theorem db_holds_set(db: NatMap<CAtom>, env: Nat → Int, hdb: DBHolds(db, env),
-    id: Nat, a: CAtom, ha: a.denote(env)): DBHolds(nat_map_set(db, id, a), env) {
-    λ i b got => match Nat::eq_dec(id, i) {
-        Inl(same) => {
-            let at_id: (nat_map_get(nat_map_set(db, id, a), id) = Some(b)) =
-                rewrite(sym(same), in := got);
-            let ab: (a = b) = Option::some_inj(a, b, trans(sym(nat_map_get_set_same(db, id, a)), at_id));
-            rewrite(sym(ab), ha)
-        },
-        Inr(other) => hdb(i, b, trans(sym(nat_map_get_set_other(db, id, a, i, other)), got)),
-    }
+    id: Nat, a: CAtom, ha: a.denote(env)): DBHolds(db_set(db, id, a), env) {
+    rewrite(db_set_eq_nat_map_set(id, db, a),
+        λ i b got => match Nat::eq_dec(id, i) {
+            Inl(same) => {
+                let at_id: (nat_map_get(nat_map_set(db, id, a), id) = Some(b)) =
+                    rewrite(sym(same), in := got);
+                let ab: (a = b) = Option::some_inj(a, b, trans(sym(nat_map_get_set_same(db, id, a)), at_id));
+                rewrite(sym(ab), ha)
+            },
+            Inr(other) => hdb(i, b, trans(sym(nat_map_get_set_other(db, id, a, i, other)), got)),
+        })
 }
 
 theorem int_le_zero_comb(c1, c2: Nat, x1, x2: Int, h1: x1 <= OfNat(0), h2: x2 <= OfNat(0)):
@@ -1067,6 +1227,170 @@ theorem eval_step_sound(db: NatMap<CAtom>, env: Nat → Int, hdb: DBHolds(db, en
             },
             _ => absurd(hs),
         },
+        SDvdCutW(o, i_dvd, i_le, k) => match g1: nat_map_get(db, i_dvd) {
+            Some(CDvd(Zero, _)) => absurd(hs),
+            Some(CDvd(Succ(dm), p)) => match g2: nat_map_get(db, i_le) {
+                Some(CLe(q)) => {
+                    let diff = q.add(p.neg());
+                    match hdt: diff.terms {
+                        Cons(_, _) => absurd(hs),
+                        Nil => match hwb: (OfNat(Succ(dm)) * (k + NegSucc(0)) + OfNat(1)).leb(diff.const) {
+                            False => absurd(hs),
+                            True => {
+                                let h1 = hdb(i_dvd, CDvd(Succ(dm), p), g1);
+                                let h2: (q.eval(env) <= OfNat(0)) = hdb(i_le, CLe(q), g2);
+                                let hw: (OfNat(Succ(dm)) * (k + NegSucc(0)) + OfNat(1) <= diff.const) =
+                                    Int::le_of_leb(OfNat(Succ(dm)) * (k + NegSucc(0)) + OfNat(1), diff.const, hwb);
+                                let peq = Option::some_inj(Pair(o, CLe(CPoly(p.terms, p.const + OfNat(Succ(dm)) * k))),
+                                    Pair(out, a), hs);
+                                let aeq: (CLe(CPoly(p.terms, p.const + OfNat(Succ(dm)) * k)) = a) =
+                                    cong_fn(λ (x: Pair<Nat, CAtom>) => x.snd, peq);
+                                rewrite sym(aeq);
+                                let diff_c: (diff.eval(env) = diff.const) =
+                                    trans(cong_fn(λ ts => terms_eval(ts, env) + diff.const, hdt), diff.const.zero_add());
+                                let diff_qp: (diff.eval(env) = q.eval(env) + -p.eval(env)) =
+                                    trans(CPoly::eval_add(q, p.neg(), env),
+                                        Int::cong(λ x => q.eval(env) + x,
+                                            trans(CPoly::eval_scale(NegSucc(0), p, env), int_neg_one_mul(p.eval(env)))));
+                                let q_eq: (q.eval(env) = p.eval(env) + diff.const) =
+                                    trans(sym(q.eval(env).add_zero()),
+                                        trans(Int::cong(λ x => q.eval(env) + x, sym(Int::neg_add_self(p.eval(env)))),
+                                            trans(sym(q.eval(env).add_assoc(-p.eval(env), p.eval(env))),
+                                                trans(Int::cong(λ x => x + p.eval(env), trans(sym(diff_qp), diff_c)),
+                                                    diff.const.add_comm(p.eval(env))))));
+                                let w = h1.right.witness;
+                                let hle: (OfNat(Succ(dm)) * w + diff.const <= OfNat(0)) =
+                                    Int::le_respects(trans(q_eq, Int::cong(λ x => x + diff.const, h1.right.proof)), refl, h2);
+                                let cut: (w + k <= OfNat(0)) = gcd_cut_witness_sound(dm, w, diff.const, k, hle, hw);
+                                let scaled: (OfNat(Succ(dm)) * (w + k) <= OfNat(0)) =
+                                    Int::le_respects(refl, OfNat(Succ(dm)).mul_zero(),
+                                        Int::mul_le_mono_l(w + k, OfNat(0),
+                                            OfNat(Succ(dm)), cut, int_nonneg_of_nat(Succ(dm))));
+                                let goal_eq: (terms_eval(p.terms, env) + (p.const + OfNat(Succ(dm)) * k) =
+                                    OfNat(Succ(dm)) * (w + k)) =
+                                    trans(sym(terms_eval(p.terms, env).add_assoc(p.const, OfNat(Succ(dm)) * k)),
+                                        trans(Int::cong(λ x => x + OfNat(Succ(dm)) * k, h1.right.proof),
+                                            sym(OfNat(Succ(dm)).mul_add_distr(w, k))));
+                                Int::le_respects(sym(goal_eq), refl, scaled)
+                            },
+                        },
+                    }
+                },
+                _ => absurd(hs),
+            },
+            _ => absurd(hs),
+        },
+        SDvdEq0(o, i_dvd, i_le1, i_le2) => match g1: nat_map_get(db, i_dvd) {
+            Some(CDvd(Zero, _)) => absurd(hs),
+            Some(CDvd(Succ(dm), p)) => match g2: nat_map_get(db, i_le1) {
+                Some(CLe(q1)) => match g3: nat_map_get(db, i_le2) {
+                    Some(CLe(q2)) => {
+                        let d1 = q1.add(p.neg());
+                        match hd1: d1.terms {
+                            Cons(_, _) => absurd(hs),
+                            Nil => {
+                                let lb = NegSucc(dm) + OfNat(1);
+                                match hb1: lb.leb(d1.const) {
+                                    False => absurd(hs),
+                                    True => {
+                                        let d2 = q2.add(p);
+                                        match hd2: d2.terms {
+                                            Cons(_, _) => absurd(hs),
+                                            Nil => match hb2: lb.leb(d2.const) {
+                                                False => absurd(hs),
+                                                True => {
+                                                    let h1 = hdb(i_dvd, CDvd(Succ(dm), p), g1);
+                                                    let h2: (q1.eval(env) <= OfNat(0)) = hdb(i_le1, CLe(q1), g2);
+                                                    let h3: (q2.eval(env) <= OfNat(0)) = hdb(i_le2, CLe(q2), g3);
+                                                    let peq = Option::some_inj(Pair(o, CEq(p)), Pair(out, a), hs);
+                                                    let aeq: (CEq(p) = a) = cong_fn(λ (x: Pair<Nat, CAtom>) => x.snd, peq);
+                                                    rewrite sym(aeq);
+                                                    let lb_eq: (OfNat(Succ(dm)) * (OfNat(0) + NegSucc(0)) + OfNat(1) = lb) =
+                                                        Int::cong(λ x => x + OfNat(1),
+                                                            trans(OfNat(Succ(dm)).mul_comm(NegSucc(0)), int_neg_one_mul(OfNat(Succ(dm)))));
+                                                    let hw1: (OfNat(Succ(dm)) * (OfNat(0) + NegSucc(0)) + OfNat(1) <= d1.const) =
+                                                        Int::le_respects(sym(lb_eq), refl, Int::le_of_leb(lb, d1.const, hb1));
+                                                    let hw2: (OfNat(Succ(dm)) * (OfNat(0) + NegSucc(0)) + OfNat(1) <= d2.const) =
+                                                        Int::le_respects(sym(lb_eq), refl, Int::le_of_leb(lb, d2.const, hb2));
+                                                    let d1_c: (d1.eval(env) = d1.const) =
+                                                        trans(cong_fn(λ ts => terms_eval(ts, env) + d1.const, hd1), d1.const.zero_add());
+                                                    let d1_qp: (d1.eval(env) = q1.eval(env) + -p.eval(env)) =
+                                                        trans(CPoly::eval_add(q1, p.neg(), env),
+                                                            Int::cong(λ x => q1.eval(env) + x,
+                                                                trans(CPoly::eval_scale(NegSucc(0), p, env), int_neg_one_mul(p.eval(env)))));
+                                                    let q1_eq: (q1.eval(env) = p.eval(env) + d1.const) =
+                                                        trans(sym(q1.eval(env).add_zero()),
+                                                            trans(Int::cong(λ x => q1.eval(env) + x, sym(Int::neg_add_self(p.eval(env)))),
+                                                                trans(sym(q1.eval(env).add_assoc(-p.eval(env), p.eval(env))),
+                                                                    trans(Int::cong(λ x => x + p.eval(env), trans(sym(d1_qp), d1_c)),
+                                                                        d1.const.add_comm(p.eval(env))))));
+                                                    let w = h1.right.witness;
+                                                    let hle1: (OfNat(Succ(dm)) * w + d1.const <= OfNat(0)) =
+                                                        Int::le_respects(trans(q1_eq, Int::cong(λ x => x + d1.const, h1.right.proof)), refl, h2);
+                                                    let w_le0: (w <= OfNat(0)) =
+                                                        Int::le_respects(w.add_zero(), refl, gcd_cut_witness_sound(dm, w, d1.const, OfNat(0), hle1, hw1));
+                                                    let p_le0: (p.eval(env) <= OfNat(0)) =
+                                                        Int::le_respects(sym(h1.right.proof), OfNat(Succ(dm)).mul_zero(),
+                                                            Int::mul_le_mono_l(w, OfNat(0), OfNat(Succ(dm)), w_le0, int_nonneg_of_nat(Succ(dm))));
+                                                    let d2_c: (d2.eval(env) = d2.const) =
+                                                        trans(cong_fn(λ ts => terms_eval(ts, env) + d2.const, hd2), d2.const.zero_add());
+                                                    let d2_qp: (d2.eval(env) = q2.eval(env) + p.eval(env)) = CPoly::eval_add(q2, p, env);
+                                                    let q2_eq: (q2.eval(env) = -p.eval(env) + d2.const) =
+                                                        trans(sym(q2.eval(env).add_zero()),
+                                                            trans(Int::cong(λ x => q2.eval(env) + x, sym(trans(p.eval(env).add_comm(-p.eval(env)), Int::neg_add_self(p.eval(env))))),
+                                                                trans(sym(q2.eval(env).add_assoc(p.eval(env), -p.eval(env))),
+                                                                    trans(Int::cong(λ x => x + -p.eval(env), trans(sym(d2_qp), d2_c)),
+                                                                        d2.const.add_comm(-p.eval(env))))));
+                                                    let neg_p_eq: (-p.eval(env) = OfNat(Succ(dm)) * -w) =
+                                                        trans(Int::cong(Int::neg, h1.right.proof),
+                                                            trans(sym(int_neg_one_mul(OfNat(Succ(dm)) * w)),
+                                                                trans(sym(NegSucc(0).mul_assoc(OfNat(Succ(dm)), w)),
+                                                                    trans(Int::cong(λ x => x * w, NegSucc(0).mul_comm(OfNat(Succ(dm)))),
+                                                                        trans(OfNat(Succ(dm)).mul_assoc(NegSucc(0), w),
+                                                                            Int::cong(λ x => OfNat(Succ(dm)) * x, int_neg_one_mul(w)))))));
+                                                    let hle2: (OfNat(Succ(dm)) * -w + d2.const <= OfNat(0)) =
+                                                        Int::le_respects(trans(q2_eq, Int::cong(λ x => x + d2.const, neg_p_eq)), refl, h3);
+                                                    let nw_le0: (-w <= OfNat(0)) =
+                                                        Int::le_respects((-w).add_zero(), refl, gcd_cut_witness_sound(dm, -w, d2.const, OfNat(0), hle2, hw2));
+                                                    let np_le0: (-p.eval(env) <= OfNat(0)) =
+                                                        Int::le_respects(sym(neg_p_eq), OfNat(Succ(dm)).mul_zero(),
+                                                            Int::mul_le_mono_l(-w, OfNat(0), OfNat(Succ(dm)), nw_le0, int_nonneg_of_nat(Succ(dm))));
+                                                    let zero_le_p: (OfNat(0) <= p.eval(env)) =
+                                                        rewrite(sym(p.eval(env).neg_neg()), Int::le_neg(-p.eval(env), OfNat(0), np_le0));
+                                                    Int::le_antisym(p.eval(env), OfNat(0), p_le0, zero_le_p)
+                                                },
+                                            },
+                                        }
+                                    },
+                                }
+                            },
+                        }
+                    },
+                    _ => absurd(hs),
+                },
+                _ => absurd(hs),
+            },
+            _ => absurd(hs),
+        },
+        SSubstDvd(o, i_dvd, k, i_eq) => match g1: nat_map_get(db, i_dvd) {
+            Some(CDvd(d, p)) => match g2: nat_map_get(db, i_eq) {
+                Some(CEq(q)) => {
+                    let h1 = hdb(i_dvd, CDvd(d, p), g1);
+                    let h2: (q.eval(env) = OfNat(0)) = hdb(i_eq, CEq(q), g2);
+                    let peq = Option::some_inj(Pair(o, CDvd(d, p.add(q.scale(k)))), Pair(out, a), hs);
+                    let aeq: (CDvd(d, p.add(q.scale(k))) = a) = cong_fn(λ (x: Pair<Nat, CAtom>) => x.snd, peq);
+                    rewrite sym(aeq);
+                    let same_val: (p.add(q.scale(k)).eval(env) = p.eval(env)) =
+                        trans(CPoly::eval_add(p, q.scale(k), env),
+                            trans(Int::cong(λ x => p.eval(env) + x,
+                                    trans(CPoly::eval_scale(k, q, env), trans(Int::cong(λ y => k * y, h2), k.mul_zero()))),
+                                p.eval(env).add_zero()));
+                    And(h1.left, Exists(h1.right.witness, trans(same_val, h1.right.proof)))
+                },
+                _ => absurd(hs),
+            },
+            _ => absurd(hs),
+        },
     }
 }
 
@@ -1077,7 +1401,7 @@ theorem check_proof_sound(db: NatMap<CAtom>, env: Nat → Int, hdb: DBHolds(db, 
             None => absurd(hok),
             Some(Pair(out, a)) => {
                 let ha = eval_step_sound(db, env, hdb, s, out, a, he);
-                check_proof_sound(nat_map_set(db, out, a), env, db_holds_set(db, env, hdb, out, a, ha), rest, hok)
+                check_proof_sound(db_set(db, out, a), env, db_holds_set(db, env, hdb, out, a, ha), rest, hok)
             },
         },
         PFalseLe(i) => match g1: nat_map_get(db, i) {
@@ -1151,10 +1475,10 @@ theorem check_proof_sound(db: NatMap<CAtom>, env: Nat → Int, hdb: DBHolds(db, 
         },
         PSplitLe(p, out_le, br_le, out_gt, br_gt) => {
             let p_gt = CPoly(p.neg().terms, p.neg().const + OfNat(1));
-            let parts = check_proof(nat_map_set(db, out_le, CLe(p)), br_le)
-                .and_true_parts(check_proof(nat_map_set(db, out_gt, CLe(p_gt)), br_gt), hok);
+            let parts = check_proof(db_set(db, out_le, CLe(p)), br_le)
+                .and_true_parts(check_proof(db_set(db, out_gt, CLe(p_gt)), br_gt), hok);
             match Int::le_total(p.eval(env), OfNat(0)) {
-                Inl(hle) => check_proof_sound(nat_map_set(db, out_le, CLe(p)), env,
+                Inl(hle) => check_proof_sound(db_set(db, out_le, CLe(p)), env,
                     db_holds_set(db, env, hdb, out_le, CLe(p), hle), br_le, parts.left),
                 Inr(_) => match Int::le_total(OfNat(1), p.eval(env)) {
                     Inl(h1) => {
@@ -1166,7 +1490,7 @@ theorem check_proof_sound(db: NatMap<CAtom>, env: Nat → Int, hdb: DBHolds(db, 
                         let ev_gt: (p_gt.eval(env) = -p.eval(env) + OfNat(1)) =
                             trans(sym(terms_eval(p.neg().terms, env).add_assoc(p.neg().const, OfNat(1))),
                                 cong(trans(CPoly::eval_scale(NegSucc(0), p, env), int_neg_one_mul(p.eval(env)))));
-                        check_proof_sound(nat_map_set(db, out_gt, CLe(p_gt)), env,
+                        check_proof_sound(db_set(db, out_gt, CLe(p_gt)), env,
                             db_holds_set(db, env, hdb, out_gt, CLe(p_gt), rewrite(ev_gt, neg_le)), br_gt, parts.right)
                     },
                     Inr(h_le_1) => match p.eval(env).eq_dec(OfNat(1)) {
@@ -1176,14 +1500,14 @@ theorem check_proof_sound(db: NatMap<CAtom>, env: Nat → Int, hdb: DBHolds(db, 
                             let ev_gt: (p_gt.eval(env) = -p.eval(env) + OfNat(1)) =
                                 trans(sym(terms_eval(p.neg().terms, env).add_assoc(p.neg().const, OfNat(1))),
                                     cong(trans(CPoly::eval_scale(NegSucc(0), p, env), int_neg_one_mul(p.eval(env)))));
-                            check_proof_sound(nat_map_set(db, out_gt, CLe(p_gt)), env,
+                            check_proof_sound(db_set(db, out_gt, CLe(p_gt)), env,
                                 db_holds_set(db, env, hdb, out_gt, CLe(p_gt), rewrite(ev_gt, neg_le)), br_gt, parts.right)
                         },
                         Inr(ne1) => {
                             let lt1: (p.eval(env) < OfNat(1)) = Int::lt_of_le_of_ne(p.eval(env), OfNat(1), h_le_1, ne1);
                             let le0: (p.eval(env) <= OfNat(0)) =
                                 Int::le_respects(p.eval(env).ipred_isucc(), refl, Int::le_ipred(p.eval(env).isucc(), OfNat(1), lt1));
-                            check_proof_sound(nat_map_set(db, out_le, CLe(p)), env,
+                            check_proof_sound(db_set(db, out_le, CLe(p)), env,
                                 db_holds_set(db, env, hdb, out_le, CLe(p), le0), br_le, parts.left)
                         },
                     },
@@ -1194,8 +1518,8 @@ theorem check_proof_sound(db: NatMap<CAtom>, env: Nat → Int, hdb: DBHolds(db, 
             Some(CNe(p)) => {
                 let p_lt = CPoly(p.terms, p.const + OfNat(1));
                 let p_gt = CPoly(p.neg().terms, p.neg().const + OfNat(1));
-                let parts = check_proof(nat_map_set(db, out_lt, CLe(p_lt)), br_lt)
-                    .and_true_parts(check_proof(nat_map_set(db, out_gt, CLe(p_gt)), br_gt), hok);
+                let parts = check_proof(db_set(db, out_lt, CLe(p_lt)), br_lt)
+                    .and_true_parts(check_proof(db_set(db, out_gt, CLe(p_gt)), br_gt), hok);
                 let hne: (p.eval(env) ≠ OfNat(0)) = hdb(i_ne, CNe(p), g1);
                 match p.eval(env).lt_trichotomy(OfNat(0)) {
                     Inl(hlt) => {
@@ -1203,7 +1527,7 @@ theorem check_proof_sound(db: NatMap<CAtom>, env: Nat → Int, hdb: DBHolds(db, 
                             rewrite(Int::add_one(p.eval(env)), hlt);
                         let ev_lt: (p_lt.eval(env) = p.eval(env) + OfNat(1)) =
                             sym(terms_eval(p.terms, env).add_assoc(p.const, OfNat(1)));
-                        check_proof_sound(nat_map_set(db, out_lt, CLe(p_lt)), env,
+                        check_proof_sound(db_set(db, out_lt, CLe(p_lt)), env,
                             db_holds_set(db, env, hdb, out_lt, CLe(p_lt), rewrite(ev_lt, le_lt)), br_lt, parts.left)
                     },
                     Inr(rest) => match rest {
@@ -1218,7 +1542,7 @@ theorem check_proof_sound(db: NatMap<CAtom>, env: Nat → Int, hdb: DBHolds(db, 
                             let ev_gt: (p_gt.eval(env) = -p.eval(env) + OfNat(1)) =
                                 trans(sym(terms_eval(p.neg().terms, env).add_assoc(p.neg().const, OfNat(1))),
                                     cong(trans(CPoly::eval_scale(NegSucc(0), p, env), int_neg_one_mul(p.eval(env)))));
-                            check_proof_sound(nat_map_set(db, out_gt, CLe(p_gt)), env,
+                            check_proof_sound(db_set(db, out_gt, CLe(p_gt)), env,
                                 db_holds_set(db, env, hdb, out_gt, CLe(p_gt), rewrite(ev_gt, neg_le)), br_gt, parts.right)
                         },
                     },
@@ -1228,12 +1552,12 @@ theorem check_proof_sound(db: NatMap<CAtom>, env: Nat → Int, hdb: DBHolds(db, 
         },
         PSplitOr(i_or, out1, br1, out2, br2) => match g1: nat_map_get(db, i_or) {
             Some(COrLe(p1, p2)) => {
-                let parts = check_proof(nat_map_set(db, out1, CLe(p1)), br1)
-                    .and_true_parts(check_proof(nat_map_set(db, out2, CLe(p2)), br2), hok);
+                let parts = check_proof(db_set(db, out1, CLe(p1)), br1)
+                    .and_true_parts(check_proof(db_set(db, out2, CLe(p2)), br2), hok);
                 match hdb(i_or, COrLe(p1, p2), g1) {
-                    Inl(h1) => check_proof_sound(nat_map_set(db, out1, CLe(p1)), env,
+                    Inl(h1) => check_proof_sound(db_set(db, out1, CLe(p1)), env,
                         db_holds_set(db, env, hdb, out1, CLe(p1), h1), br1, parts.left),
-                    Inr(h2) => check_proof_sound(nat_map_set(db, out2, CLe(p2)), env,
+                    Inr(h2) => check_proof_sound(db_set(db, out2, CLe(p2)), env,
                         db_holds_set(db, env, hdb, out2, CLe(p2), h2), br2, parts.right),
                 }
             },
@@ -1248,7 +1572,7 @@ theorem check_proof_sound(db: NatMap<CAtom>, env: Nat → Int, hdb: DBHolds(db, 
 fn db_of_list(xs: List<CAtom>, k: Nat, db: NatMap<CAtom>) → NatMap<CAtom> {
     match xs {
         Nil => db,
-        Cons(a, rest) => db_of_list(rest, k + 1, nat_map_set(db, k, a)),
+        Cons(a, rest) => db_of_list(rest, k + 1, db_set(db, k, a)),
     }
 }
 
@@ -1267,9 +1591,51 @@ theorem db_holds_of_list(xs: List<CAtom>, env: Nat → Int, k: Nat, db: NatMap<C
     hdb: DBHolds(db, env), hxs: AtomsHold(xs, env)): DBHolds(db_of_list(xs, k, db), env) {
     match xs {
         Nil => hdb,
-        Cons(a, rest) => db_holds_of_list(rest, env, k + 1, nat_map_set(db, k, a),
+        Cons(a, rest) => db_holds_of_list(rest, env, k + 1, db_set(db, k, a),
             db_holds_set(db, env, hdb, k, a, hxs.left), hxs.right),
     }
+}
+
+// Balanced binary tree of numbered hypotheses: turns O(M^2) right-nested `And`
+// proof/type elaboration into O(M log M) on large proofs (e.g. 40-step BV chains).
+inductive HypTree {
+    HTEmpty,
+    HTLeaf(id: Nat, atom: CAtom),
+    HTNode(left: HypTree, right: HypTree),
+}
+
+fn db_of_tree(t: HypTree, db: NatMap<CAtom>) → NatMap<CAtom> {
+    match t {
+        HTEmpty => db,
+        HTLeaf(id, a) => db_set(db, id, a),
+        HTNode(l, r) => db_of_tree(r, db_of_tree(l, db)),
+    }
+}
+
+fn TreeHolds(t: HypTree, env: Nat → Int) → Type {
+    match t {
+        HTEmpty => True,
+        HTLeaf(_, a) => a.denote(env),
+        HTNode(l, r) => TreeHolds(l, env) ∧ TreeHolds(r, env),
+    }
+}
+
+theorem db_holds_of_tree(t: HypTree, env: Nat → Int, db: NatMap<CAtom>,
+    hdb: DBHolds(db, env), ht: TreeHolds(t, env)): DBHolds(db_of_tree(t, db), env) {
+    match t {
+        HTEmpty => hdb,
+        HTLeaf(id, a) => db_holds_set(db, env, hdb, id, a, ht),
+        HTNode(l, r) => db_holds_of_tree(r, env, db_of_tree(l, db),
+            db_holds_of_tree(l, env, db, hdb, ht.left), ht.right),
+    }
+}
+
+theorem refute_tree(atoms: List<Int>, t: HypTree, prf: CProof,
+    ht: TreeHolds(t, λ i => env_at(atoms, OfNat(0), i)),
+    hok: check_proof(db_of_tree(t, NatMap::empty()), prf) = True): False {
+    let env = λ (i: Nat) => env_at(atoms, OfNat(0), i);
+    check_proof_sound(db_of_tree(t, NatMap::empty()), env,
+        db_holds_of_tree(t, env, NatMap::empty(), db_holds_empty(env), ht), prf, hok)
 }
 
 // Main reflected refutation theorem:
@@ -1772,6 +2138,381 @@ theorem bv_unsigned_le_bit_false(w: Nat, a, b: BitVec(w), h: b.toNat() < a.toNat
     rewrite(BitVec::unsigned_lt_bit_true(b, a, h), refl)
 }
 
+// ---------------------------------------------------------------------------
+// 9. Stage 1 bridges: Divides, Int div/mod, min/max, and Bool guards (zero axioms)
+
+theorem catom_nat_dvd(atoms: List<Int>, dm, n: Nat, en: IExpr,
+    hn: en.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(n),
+    h: Nat::Divides(Succ(dm), n)):
+    CDvd(Succ(dm), en.to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    let env = λ (i: Nat) => env_at(atoms, OfNat(0), i);
+    let q = n.div(Succ(dm));
+    let recon: (n = Succ(dm) * q) =
+        trans(sym(Nat::div_mul_add_mod(n, Succ(dm))),
+            trans(Nat::cong(λ r => q * Succ(dm) + r, h),
+                q.mul_comm(Succ(dm))));
+    let eq_i: (en.eval(env) = OfNat(Succ(dm)) * OfNat(q)) =
+        trans(hn, trans(Int::cong_ofnat(recon), Int::ofNat_mul(Succ(dm), q)));
+    And(trivial, Exists(OfNat(q), trans(IExpr::eval_to_poly(en, env), eq_i)))
+}
+
+theorem catom_nat_modeq(atoms: List<Int>, dm, a, b: Nat, ea, eb: IExpr,
+    ha: ea.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(a),
+    hb: eb.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(b),
+    h: Nat::ModEq(Succ(dm), a, b)):
+    CDvd(Succ(dm), ISub(ea, eb).to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    let env = λ (i: Nat) => env_at(atoms, OfNat(0), i);
+    let d = Succ(dm);
+    let qa = a.div(d);
+    let qb = b.div(d);
+    let ra = a.mod(d);
+    let eq_a: (OfNat(a) = OfNat(qa) * OfNat(d) + OfNat(ra)) =
+        trans(sym(Int::cong_ofnat(a.div_mul_add_mod(d))),
+            Int::cong(λ t => t + OfNat(ra), Int::ofNat_mul(qa, d)));
+    let eq_b: (OfNat(b) = OfNat(qb) * OfNat(d) + OfNat(ra)) =
+        trans(sym(Int::cong_ofnat(b.div_mul_add_mod(d))),
+            trans(Int::cong(λ t => t + OfNat(b.mod(d)), Int::ofNat_mul(qb, d)),
+                cong_fn(λ (t: Nat) => OfNat(qb) * OfNat(d) + OfNat(t), sym(h))));
+    let eq_sub: (OfNat(a) - OfNat(b) = OfNat(d) * (OfNat(qa) - OfNat(qb))) =
+        trans(Int::cong(λ x => x + -OfNat(b), eq_a),
+            trans(Int::cong(λ y => (OfNat(qa) * OfNat(d) + OfNat(ra)) + -y, eq_b),
+                trans(Int::cong(λ y => (OfNat(qa) * OfNat(d) + OfNat(ra)) + y, Int::neg_add(OfNat(qb) * OfNat(d), OfNat(ra))),
+                    trans((OfNat(qa) * OfNat(d)).add_assoc(OfNat(ra), -(OfNat(qb) * OfNat(d)) + -OfNat(ra)),
+                        trans(Int::cong(λ t => OfNat(qa) * OfNat(d) + t,
+                            trans(OfNat(ra).add_comm(-(OfNat(qb) * OfNat(d)) + -OfNat(ra)),
+                                trans((-(OfNat(qb) * OfNat(d))).add_assoc(-OfNat(ra), OfNat(ra)),
+                                    trans(Int::cong(λ t => -(OfNat(qb) * OfNat(d)) + t,
+                                        trans((-OfNat(ra)).add_comm(OfNat(ra)), OfNat(ra).add_neg())),
+                                        (-(OfNat(qb) * OfNat(d))).add_zero())))),
+                            trans(Int::cong(λ t => OfNat(qa) * OfNat(d) + t, sym(Int::mul_neg_l(OfNat(qb), OfNat(d)))),
+                                trans(sym(Int::add_mul_distr(OfNat(qa), -OfNat(qb), OfNat(d))),
+                                    (OfNat(qa) - OfNat(qb)).mul_comm(OfNat(d)))))))));
+    let eq_ev: (ea.eval(env) - eb.eval(env) = OfNat(d) * (OfNat(qa) - OfNat(qb))) =
+        trans(Int::cong(λ x => x + -eb.eval(env), ha),
+            trans(Int::cong(λ y => OfNat(a) + -y, hb), eq_sub));
+    And(trivial, Exists(OfNat(qa) - OfNat(qb), trans(IExpr::eval_to_poly(ISub(ea, eb), env), eq_ev)))
+}
+
+theorem int_ofnat_succ_ne_zero(dm: Nat): OfNat(Succ(dm)) ≠ OfNat(0) {
+    λ eq => absurd(int_ofNat_inj(Succ(dm), 0, eq))
+}
+
+theorem catom_int_dvd(atoms: List<Int>, dm: Nat, ex: IExpr,
+    h: Int::Divides(OfNat(Succ(dm)), ex.eval(λ i => env_at(atoms, OfNat(0), i)))):
+    CDvd(Succ(dm), ex.to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    let env = λ (i: Nat) => env_at(atoms, OfNat(0), i);
+    let x = ex.eval(env);
+    let d = OfNat(Succ(dm));
+    let q = x.div(d);
+    let recon: (x = d * q) =
+        trans(sym(Int::div_mul_add_mod(x, d)),
+            trans(Int::cong(λ r => q * d + r, h),
+                trans((q * d).add_zero(), q.mul_comm(d))));
+    And(trivial, Exists(q, trans(IExpr::eval_to_poly(ex, env), recon)))
+}
+
+theorem catom_int_mod_dvd(atoms: List<Int>, dm: Nat, x, r: Int, ex, er: IExpr,
+    hx: ex.eval(λ i => env_at(atoms, OfNat(0), i)) = x,
+    hr: er.eval(λ i => env_at(atoms, OfNat(0), i)) = r,
+    hm: r = x.mod(OfNat(Succ(dm)))):
+    CDvd(Succ(dm), ISub(ex, er).to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    let env = λ (i: Nat) => env_at(atoms, OfNat(0), i);
+    let d = OfNat(Succ(dm));
+    let q = x.div(d);
+    let eq_x: (x = r + q * d) =
+        trans(sym(Int::div_mul_add_mod(x, d)),
+            trans((q * d).add_comm(x.mod(d)),
+                Int::cong(λ t => t + q * d, sym(hm))));
+    let meq: Int::ModEq(Succ(dm), x, r) = Exists(q, eq_x);
+    let meq2: Int::ModEq(Succ(dm), ex.eval(env), er.eval(env)) =
+        j(sym(hx), λ u _ => Int::ModEq(Succ(dm), u, er.eval(env)),
+            j(sym(hr), λ v _ => Int::ModEq(Succ(dm), x, v), meq));
+    catom_modeq(atoms, dm, ex, er, meq2)
+}
+
+theorem catom_int_mod_nonneg(atoms: List<Int>, dm: Nat, x: Int, er: IExpr,
+    hr: er.eval(λ i => env_at(atoms, OfNat(0), i)) = x.mod(OfNat(Succ(dm)))):
+    CLe(ISub(IConst(OfNat(0)), er).to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    let h0: (OfNat(0) <= x.mod(OfNat(Succ(dm)))) = Int::mod_nonneg(x, OfNat(Succ(dm)), int_ofnat_succ_ne_zero(dm));
+    catom_le(atoms, IConst(OfNat(0)), er, Int::le_respects(refl, sym(hr), h0))
+}
+
+theorem catom_int_mod_lt(atoms: List<Int>, dm: Nat, x: Int, er: IExpr,
+    hr: er.eval(λ i => env_at(atoms, OfNat(0), i)) = x.mod(OfNat(Succ(dm)))):
+    CLe(ISub(IAdd(er, IConst(OfNat(1))), IConst(OfNat(Succ(dm)))).to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    let hlt: (x.mod(OfNat(Succ(dm))) < OfNat(Succ(dm))) = Int::mod_lt_abs(x, OfNat(Succ(dm)), int_ofnat_succ_ne_zero(dm));
+    catom_lt(atoms, er, IConst(OfNat(Succ(dm))), Int::le_respects(Int::cong(Int::isucc, sym(hr)), refl, hlt))
+}
+
+theorem nat_mod_pos_of_not_dvd(dm, n: Nat, h: ¬Nat::Divides(Succ(dm), n)):
+    1 <= n.mod(Succ(dm)) {
+    match hm: n.mod(Succ(dm)) {
+        Zero => false_elim(h(hm)),
+        Succ(_) => trivial,
+    }
+}
+
+theorem int_mod_pos_of_not_dvd(dm: Nat, x: Int, h: ¬Int::Divides(OfNat(Succ(dm)), x)):
+    OfNat(1) <= x.mod(OfNat(Succ(dm))) {
+    let h0: (OfNat(0) <= x.mod(OfNat(Succ(dm)))) = Int::mod_nonneg(x, OfNat(Succ(dm)), int_ofnat_succ_ne_zero(dm));
+    match hm: x.mod(OfNat(Succ(dm))) {
+        OfNat(Zero) => false_elim(h(hm)),
+        OfNat(Succ(_)) => trivial,
+        NegSucc(k) => {
+            let bad: (OfNat(0) <= NegSucc(k)) = Int::le_respects(refl, hm, h0);
+            false_elim(bad)
+        },
+    }
+}
+
+theorem cutsat_by_contra_nat_dvd(dm, n: Nat, f: ¬Nat::Divides(Succ(dm), n) → False):
+    Nat::Divides(Succ(dm), n) {
+    match Nat::eq_dec(n.mod(Succ(dm)), 0) {
+        Inl(e) => e,
+        Inr(ne) => false_elim(f(ne)),
+    }
+}
+
+theorem cutsat_by_contra_int_dvd(dm: Nat, x: Int, f: ¬Int::Divides(OfNat(Succ(dm)), x) → False):
+    Int::Divides(OfNat(Succ(dm)), x) {
+    match x.mod(OfNat(Succ(dm))).eq_dec(OfNat(0)) {
+        Inl(e) => e,
+        Inr(ne) => false_elim(f(ne)),
+    }
+}
+
+theorem cutsat_by_contra_nat_modeq(dm, a, b: Nat, f: ¬Nat::ModEq(Succ(dm), a, b) → False):
+    Nat::ModEq(Succ(dm), a, b) {
+    match Nat::eq_dec(a.mod(Succ(dm)), b.mod(Succ(dm))) {
+        Inl(e) => e,
+        Inr(ne) => false_elim(f(ne)),
+    }
+}
+
+theorem int_modeq_of_dvd_sub(dm: Nat, a, b: Int, h: Int::Divides(OfNat(Succ(dm)), a - b)):
+    Int::ModEq(Succ(dm), a, b) {
+    let d = OfNat(Succ(dm));
+    let q = (a - b).div(d);
+    let sub_eq: (a - b = q * d) =
+        trans(sym(Int::div_mul_add_mod(a - b, d)),
+            trans(Int::cong(λ r => q * d + r, h), (q * d).add_zero()));
+    let eq_a: (a = b + q * d) =
+        trans(sym(a.add_zero()),
+            trans(Int::cong(λ t => a + t, sym(trans((-b).add_comm(b), b.add_neg()))),
+                trans(sym(a.add_assoc(-b, b)),
+                    trans((a - b).add_comm(b), Int::cong(λ t => b + t, sub_eq)))));
+    Exists(q, eq_a)
+}
+
+// `Nat::max` / `Nat::min` / `Int::max` / `Int::min` bounds and exact disjunctions
+theorem nat_le_max_l(a, b: Nat): a <= a.max(b) {
+    match Nat::le_total(a, b) {
+        Inl(h) => j(sym(a.max_eq_r(b, h)), λ t _ => a <= t, h),
+        Inr(h) => j(sym(a.max_eq_l(b, h)), λ t _ => a <= t, a.le_refl()),
+    }
+}
+
+theorem nat_le_max_r(a, b: Nat): b <= a.max(b) {
+    match Nat::le_total(a, b) {
+        Inl(h) => j(sym(a.max_eq_r(b, h)), λ t _ => b <= t, b.le_refl()),
+        Inr(h) => j(sym(a.max_eq_l(b, h)), λ t _ => b <= t, h),
+    }
+}
+
+theorem catom_nat_max_or(atoms: List<Int>, a, b: Nat, em, ea, eb: IExpr,
+    hm: em.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(a.max(b)),
+    ha: ea.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(a),
+    hb: eb.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(b)):
+    COrLe(ISub(em, ea).to_poly(), ISub(em, eb).to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    match Nat::le_total(a, b) {
+        Inl(hle) => {
+            let eq: (em.eval(λ i => env_at(atoms, OfNat(0), i)) = eb.eval(λ i => env_at(atoms, OfNat(0), i))) =
+                trans(hm, trans(Int::cong_ofnat(a.max_eq_r(b, hle)), sym(hb)));
+            Inr(catom_le(atoms, em, eb, Int::le_respects(sym(eq), refl, eb.eval(λ i => env_at(atoms, OfNat(0), i)).le_refl())))
+        },
+        Inr(hge) => {
+            let eq: (em.eval(λ i => env_at(atoms, OfNat(0), i)) = ea.eval(λ i => env_at(atoms, OfNat(0), i))) =
+                trans(hm, trans(Int::cong_ofnat(a.max_eq_l(b, hge)), sym(ha)));
+            Inl(catom_le(atoms, em, ea, Int::le_respects(sym(eq), refl, ea.eval(λ i => env_at(atoms, OfNat(0), i)).le_refl())))
+        },
+    }
+}
+
+theorem catom_nat_min_or(atoms: List<Int>, a, b: Nat, em, ea, eb: IExpr,
+    hm: em.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(a.min(b)),
+    ha: ea.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(a),
+    hb: eb.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(b)):
+    COrLe(ISub(ea, em).to_poly(), ISub(eb, em).to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    match Nat::le_total(a, b) {
+        Inl(hle) => {
+            let eq: (ea.eval(λ i => env_at(atoms, OfNat(0), i)) = em.eval(λ i => env_at(atoms, OfNat(0), i))) =
+                trans(ha, trans(Int::cong_ofnat(sym(Nat::min_eq_l(a, b, hle))), sym(hm)));
+            Inl(catom_le(atoms, ea, em, Int::le_respects(sym(eq), refl, em.eval(λ i => env_at(atoms, OfNat(0), i)).le_refl())))
+        },
+        Inr(hge) => {
+            let eq: (eb.eval(λ i => env_at(atoms, OfNat(0), i)) = em.eval(λ i => env_at(atoms, OfNat(0), i))) =
+                trans(hb, trans(Int::cong_ofnat(sym(Nat::min_eq_r(a, b, hge))), sym(hm)));
+            Inr(catom_le(atoms, eb, em, Int::le_respects(sym(eq), refl, em.eval(λ i => env_at(atoms, OfNat(0), i)).le_refl())))
+        },
+    }
+}
+
+theorem catom_int_max_or(atoms: List<Int>, a, b: Int, em, ea, eb: IExpr,
+    hm: em.eval(λ i => env_at(atoms, OfNat(0), i)) = a.max(b),
+    ha: ea.eval(λ i => env_at(atoms, OfNat(0), i)) = a,
+    hb: eb.eval(λ i => env_at(atoms, OfNat(0), i)) = b):
+    COrLe(ISub(em, ea).to_poly(), ISub(em, eb).to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    match a.le_total(b) {
+        Inl(hle) => {
+            let eq: (em.eval(λ i => env_at(atoms, OfNat(0), i)) = eb.eval(λ i => env_at(atoms, OfNat(0), i))) =
+                trans(hm, trans(a.max_eq_r(b, hle), sym(hb)));
+            Inr(catom_le(atoms, em, eb, Int::le_respects(sym(eq), refl, eb.eval(λ i => env_at(atoms, OfNat(0), i)).le_refl())))
+        },
+        Inr(hge) => {
+            let eq: (em.eval(λ i => env_at(atoms, OfNat(0), i)) = ea.eval(λ i => env_at(atoms, OfNat(0), i))) =
+                trans(hm, trans(a.max_eq_l(b, hge), sym(ha)));
+            Inl(catom_le(atoms, em, ea, Int::le_respects(sym(eq), refl, ea.eval(λ i => env_at(atoms, OfNat(0), i)).le_refl())))
+        },
+    }
+}
+
+theorem catom_int_min_or(atoms: List<Int>, a, b: Int, em, ea, eb: IExpr,
+    hm: em.eval(λ i => env_at(atoms, OfNat(0), i)) = a.min(b),
+    ha: ea.eval(λ i => env_at(atoms, OfNat(0), i)) = a,
+    hb: eb.eval(λ i => env_at(atoms, OfNat(0), i)) = b):
+    COrLe(ISub(ea, em).to_poly(), ISub(eb, em).to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    match a.le_total(b) {
+        Inl(hle) => {
+            let eq: (ea.eval(λ i => env_at(atoms, OfNat(0), i)) = em.eval(λ i => env_at(atoms, OfNat(0), i))) =
+                trans(ha, trans(sym(Int::min_eq_l(a, b, hle)), sym(hm)));
+            Inl(catom_le(atoms, ea, em, Int::le_respects(sym(eq), refl, em.eval(λ i => env_at(atoms, OfNat(0), i)).le_refl())))
+        },
+        Inr(hge) => {
+            let eq: (eb.eval(λ i => env_at(atoms, OfNat(0), i)) = em.eval(λ i => env_at(atoms, OfNat(0), i))) =
+                trans(hb, trans(sym(Int::min_eq_r(a, b, hge)), sym(hm)));
+            Inr(catom_le(atoms, eb, em, Int::le_respects(sym(eq), refl, em.eval(λ i => env_at(atoms, OfNat(0), i)).le_refl())))
+        },
+    }
+}
+
+// `Nat`/`Int` boolean comparison & `Bool`-guard bridges
+theorem nat_le_of_leb_true(a, b: Nat, h: a.leb(b) = True): a <= b {
+    Nat::leb_reflects(a, b).left(h)
+}
+theorem nat_lt_of_leb_false(a, b: Nat, h: a.leb(b) = False): b < a {
+    Nat::lt_of_not_le(b, a, Nat::leb_reflects(a, b).right(h))
+}
+theorem nat_eq_of_same_true(a, b: Nat, h: a.same(b) = True): a = b {
+    Nat::same_reflects(a, b).left(h)
+}
+theorem nat_ne_of_same_false(a, b: Nat, h: a.same(b) = False): a ≠ b {
+    Nat::same_reflects(a, b).right(h)
+}
+theorem nat_same_true_of_eq(a, b: Nat, h: a = b): a.same(b) = True {
+    j(h, λ y _ => a.same(y) = True, a.same_self())
+}
+theorem nat_same_false_of_ne(a, b: Nat, h: a ≠ b): a.same(b) = False {
+    match hb: a.same(b) {
+        False => refl,
+        True => false_elim(h(Nat::same_reflects(a, b).left(hb))),
+    }
+}
+
+theorem int_le_of_leb_true(a, b: Int, h: a.leb(b) = True): a <= b {
+    Int::leb_reflects(a, b).left(h)
+}
+theorem int_lt_of_leb_false(a, b: Int, h: a.leb(b) = False): b < a {
+    Int::lt_of_not_le(b, a, Int::leb_reflects(a, b).right(h))
+}
+theorem int_leb_true_of_le(a, b: Int, h: a <= b): a.leb(b) = True {
+    match hb: a.leb(b) {
+        True => refl,
+        False => false_elim(Int::leb_reflects(a, b).right(hb)(h)),
+    }
+}
+theorem int_leb_false_of_lt(a, b: Int, h: b < a): a.leb(b) = False {
+    match hb: a.leb(b) {
+        False => refl,
+        True => false_elim(a.not_lt_of_ge(b, Int::leb_reflects(a, b).left(hb))(h)),
+    }
+}
+theorem int_eq_of_same_true(a, b: Int, h: a.same(b) = True): a = b {
+    Int::same_reflects(a, b).left(h)
+}
+theorem int_ne_of_same_false(a, b: Int, h: a.same(b) = False): a ≠ b {
+    Int::same_reflects(a, b).right(h)
+}
+theorem int_same_true_of_eq(a, b: Int, h: a = b): a.same(b) = True {
+    j(h, λ y _ => a.same(y) = True, a.same_self())
+}
+theorem int_same_false_of_ne(a, b: Int, h: a ≠ b): a.same(b) = False {
+    match hb: a.same(b) {
+        False => refl,
+        True => false_elim(h(Int::same_reflects(a, b).left(hb))),
+    }
+}
+theorem int_eq_of_eq_bit_true(a, b: Int, h: a.eq_bit(b) = True): a = b {
+    Int::eq_reflects(a, b).left(h)
+}
+theorem int_ne_of_eq_bit_false(a, b: Int, h: a.eq_bit(b) = False): a ≠ b {
+    Int::eq_reflects(a, b).right(h)
+}
+theorem int_eq_bit_true_of_eq(a, b: Int, h: a = b): a.eq_bit(b) = True {
+    match hb: a.eq_bit(b) {
+        True => refl,
+        False => false_elim(Int::eq_reflects(a, b).right(hb)(h)),
+    }
+}
+theorem int_eq_bit_false_of_ne(a, b: Int, h: a ≠ b): a.eq_bit(b) = False {
+    match hb: a.eq_bit(b) {
+        False => refl,
+        True => false_elim(h(Int::eq_reflects(a, b).left(hb))),
+    }
+}
+
+theorem bool_not_true_of_false(b: Bool, h: b = False): !b = True {
+    j(sym(h), λ x _ => !x = True, refl)
+}
+theorem bool_not_false_of_true(b: Bool, h: b = True): !b = False {
+    j(sym(h), λ x _ => !x = False, refl)
+}
+theorem bool_and_false_of_l(a, b: Bool, h: a = False): (a && b) = False {
+    j(sym(h), λ x _ => (x && b) = False, refl)
+}
+theorem bool_and_false_of_r(a, b: Bool, h: b = False): (a && b) = False {
+    j(sym(h), λ y _ => (a && y) = False, a.and_false_r())
+}
+theorem bool_or_true_of_l(a, b: Bool, h: a = True): (a || b) = True {
+    j(sym(h), λ x _ => (x || b) = True, refl)
+}
+theorem bool_or_true_of_r(a, b: Bool, h: b = True): (a || b) = True {
+    match a { False => h, True => refl }
+}
+theorem bool_not_is_true_of_false(b: Bool, h: b = False): ¬b.IsTrue() {
+    λ ht => absurd(trans(sym(h), eq_true_of_is_true(b, ht)))
+}
+theorem bool_split_goal<G>(b: Bool, yes: (b = True) → G, no: (b = False) → G): G {
+    match hb: b { True => yes(hb), False => no(hb) }
+}
+theorem or_elim_goal<P, Q, G>(h: P ∨ Q, l: P → G, r: Q → G): G {
+    match h { Inl(p) => l(p), Inr(q) => r(q) }
+}
+theorem and_intro_goal<P, Q>(p: P, q: Q): P ∧ Q { And(p, q) }
+theorem or_inl_goal<P, Q>(p: P): P ∨ Q { Inl(p) }
+theorem or_inr_goal<P, Q>(q: Q): P ∨ Q { Inr(q) }
+theorem bv_word_of_nat_mod(n, x: Nat):
+    bitvec_nat::word_of_nat(n, x).toNat() = x.mod(Nat::pow(2, n)) {
+    rewrite(bitvec_nat::word_of_nat_eq_ofNat(n, x), BitVec::toNat_ofNat_mod(n, x))
+}
+theorem bv_toNat_ofNat_small(w, c: Nat, h: (c + 1).leb(Nat::pow(2, w)) = True):
+    BitVec::ofNat(c, n := w).toNat() = c {
+    BitVec::toNat_ofNat(w, c, (c + 1).le_of_leb(Nat::pow(2, w), h))
+}
+theorem bv_word_of_nat_small(w, c: Nat, h: (c + 1).leb(Nat::pow(2, w)) = True):
+    bitvec_nat::word_of_nat(w, c).toNat() = c {
+    rewrite(bitvec_nat::word_of_nat_eq_ofNat(w, c), BitVec::toNat_ofNat(w, c, (c + 1).le_of_leb(Nat::pow(2, w), h)))
+}
+
 // Syntax builders (so tactic code never needs constructor-as-term syntax).
 fn mk_ofnat(n: Nat) → Int { OfNat(n) }
 fn mk_negsucc(n: Nat) → Int { NegSucc(n) }
@@ -1802,6 +2543,9 @@ fn mk_dvd_triv(out, d: Nat, p: CPoly) → CStep { SDvdTriv(out, d, p) }
 fn mk_dvd_scale(out, m, i_dvd: Nat) → CStep { SDvdScale(out, m, i_dvd) }
 fn mk_dvd_shrink(out, d_new, i_dvd: Nat) → CStep { SDvdShrink(out, d_new, i_dvd) }
 fn mk_dvd_cut(out, i_dvd, i_le: Nat) → CStep { SDvdCut(out, i_dvd, i_le) }
+fn mk_dvd_cut_w(out, i_dvd, i_le: Nat, k: Int) → CStep { SDvdCutW(out, i_dvd, i_le, k) }
+fn mk_dvd_eq0(out, i_dvd, i_le1, i_le2: Nat) → CStep { SDvdEq0(out, i_dvd, i_le1, i_le2) }
+fn mk_subst_dvd(out, i_dvd: Nat, k: Int, i_eq: Nat) → CStep { SSubstDvd(out, i_dvd, k, i_eq) }
 fn mk_pstep(s: CStep, rest: CProof) → CProof { PStep(s, rest) }
 fn mk_pfalse_le(i: Nat) → CProof { PFalseLe(i) }
 fn mk_pfalse_eq(i: Nat) → CProof { PFalseEq(i) }
@@ -1812,4 +2556,7 @@ fn mk_psplit_ne(i_ne, ol: Nat, bl: CProof, og: Nat, bg: CProof) → CProof { PSp
 fn mk_psplit_or(i_or, o1: Nat, b1: CProof, o2: Nat, b2: CProof) → CProof { PSplitOr(i_or, o1, b1, o2, b2) }
 fn mk_atoms_nil() → True { trivial }
 fn mk_atoms_cons<P, Q>(p: P, q: Q) → P ∧ Q { And(p, q) }
+fn mk_ht_empty() → HypTree { HTEmpty }
+fn mk_ht_leaf(id: Nat, a: CAtom) → HypTree { HTLeaf(id, a) }
+fn mk_ht_node(l, r: HypTree) → HypTree { HTNode(l, r) }
 fn mk_bool(b: Nat) → Bool { match b { Zero => False, Succ(_) => True } }

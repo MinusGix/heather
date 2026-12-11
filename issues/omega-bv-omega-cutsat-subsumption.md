@@ -21,12 +21,12 @@ Rather than rewriting `omega` or `bv_omega` in Rust, the target architecture is 
 
 ## 3-Stage Subsumption Roadmap
 
-### Stage 1: Close Heather `cutsat` feature gaps & deduplicate Rust CutSat
-All three additions benefit `hgrind` and `cs_grind` immediately as well:
-1. **User word-definition unfolding (`Unfold`)**: let `cutsat_reify.hthr` unfold user `fn`s returning `BitVec(w)` (the `times256` / `raise` / `place` pattern in `decimal_line.hthr`) into `toNat` normal forms.
-2. **First-class divisibility reflection (`d ∣ e`)**: reflect `d ∣ e` and `¬(d ∣ e)` directly into CutSat divisibility constraints ([[cutsat-first-class-relations]]).
-3. **`Bool`-guard / `max` / `min` / `∨` splitting**: support local `Bool` guard unfolding and arithmetic case splits (`GuardRound`) cleanly inside `cutsat` (sharing the split discipline with `hgrind_split.hthr`).
-4. **Delete duplicate Rust `crates/elab/src/cutsat.rs`**: route Rust `omega`'s CutSat fallback through `crates/linked`'s verified native `cutsat_solve` (retiring ~1,500 LOC of duplicate Rust solver).
+### Stage 1: Close Heather `cutsat` feature gaps & evaluate Rust CutSat boundary (DONE 2026-12-11)
+All three Heather additions benefit `hgrind` and `cs_grind` immediately as well:
+1. **User word-definition unfolding (`Unfold`)** (DONE): snapshot-deduplicated wave BFS (`unfold_waves`), `SMatch` beta/iota unfolding via `unfold`, `bitvec_nat::word_of_nat` + small-literal `bv_toNat_ofNat_small` reflection, witness-checked `SDvdCutW` / fused `SDvdEq0` / `SSubstDvd` steps, strict-root `db_set`, and balanced `HypTree` (`refute_tree`) for $O(M \log M)$ large-proof checking. Proves 40-doubling `dec_raise` (`7.5s`) and `dec_line_state_start` (`10.4s`) plus `dec_times256` and `dec_place` branch splits with zero axioms.
+2. **First-class divisibility reflection (`d ∣ e`)** (DONE — closed [[cutsat-first-class-relations]]): reflects `Nat::Divides`, `Int::Divides`, `Nat::ModEq`, `Int::ModEq` (hypotheses, negations, and goals) directly into CutSat `CDvd` rows with `SDvdShrink`, `has_dvd_poly_mod`, and `find_dvd_clash`.
+3. **`Bool`-guard / `max` / `min` / `Int::div`/`mod` / `∨` / `∧` / `→` / `SMatch(Bool)` splitting** (DONE): full decomposition and case splitting in `cutsat.hthr` with `focus`-aware snapshotting, `under` scope threading, cross-scope `same_snap_node` atom unification, and `SnapBuild::intern` typing fix in `crates/elab/src/host.rs`.
+4. **Rust `crates/elab/src/cutsat.rs` deduplication boundary (DEFERRED to Stage 3)**: audit showed `crates/elab/src/cutsat.rs` has only two callers — `omega_cert.rs:6137` (requires `Contradiction` including Cooper splits + `Model`) and `counterexample.rs:979` (requires `Outcome::Model`). Since `heather_linked::cutsat::solve_buffer` currently returns only `Option<CutSatOut>` (no SAT model or Cooper splits), retiring Rust `cutsat.rs` is cleanest in Stage 3 alongside the Rust `omega` shrink (or once `cutsat_native` exports a SAT model).
 
 ### Stage 2: Subsume `bv_omega` (~6,500 LOC Rust retired)
 Almost every `bv_omega` caller sits above `bitvec` and `tactic`.
