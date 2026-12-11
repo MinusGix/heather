@@ -562,15 +562,6 @@ inductive Req {
     // asks so that a value bound once is read once. Refused for a term that
     // is no λ applied.
     Redex(h: Handle),
-    // A proof of `goal` by the host's blackboard core
-    // (docs/tactics/blackboard-solvers-design.md §6): congruence closure over
-    // the goal's locals and `facts` with the constructors' laws (injectivity,
-    // disjointness, disequalities), definitional steps, the goal's stuck
-    // `match` scrutinees rewritten by their classes or split, and the lemmas
-    // among `facts` (each a `∀` ending in an equation) instantiated, their
-    // premises proved by refutation or `omega`. Every step is an `Expr` the
-    // host checks. Refused with the last route's reason.
-    Congruence(goal: Handle, facts: List<Expr>),
     // The goal, its locals' types and `roots` read as one hash-consed DAG
     // (`SnapInfo`): every node at most `depth` layers below a root is read,
     // at most `budget` of them, and the rest are `SCut`. One request for
@@ -666,7 +657,6 @@ fn Resp(r: Req) → Type {
         ParamNames(_) => Checked<List<String>>,
         ReturnTuple(_) => Checked<List<TupleComponent>>,
         Redex(_) => Checked<RedexInfo>,
-        Congruence(_, _) => Checked<Handle>,
         Snapshot(_, _, _) => Checked<SnapInfo>,
         BvArith(_, _) => Checked<Handle>,
         CutSatSolve(_, _) => Checked<CutSatVerdict>,
@@ -710,9 +700,6 @@ fn arith_at(goal: Handle, facts: List<Expr>) → Tac<Checked<Handle>> { ask(Arit
 fn bv_arith_at(goal: Handle, facts: List<Expr>) → Tac<Checked<Handle>> { ask(BvArith(goal, facts)) }
 // A proof of the equation `goal` by `ring` (`RingEq`), combining `facts`.
 fn ring_at(goal: Handle, facts: List<Expr>) → Tac<Checked<Handle>> { ask(RingEq(goal, facts)) }
-// A proof of `goal` by the host's blackboard core (`Congruence`), with
-// `facts` (hypotheses and lemmas) beside the goal's locals.
-fn congruence_at(goal: Handle, facts: List<Expr>) → Tac<Checked<Handle>> { ask(Congruence(goal, facts)) }
 // The goal, its locals and `roots` as one DAG (`Snapshot`).
 fn snapshot(roots: List<Handle>, depth: Nat, budget: Nat) → Tac<Checked<SnapInfo>> { ask(Snapshot(roots, depth, budget)) }
 // The goal and its locals as one DAG, at a default budget.
@@ -903,7 +890,6 @@ fn fit(r: Req, a: Answer) → Fit<Resp(r)> {
         ParamNames(_) => match a { AParamNames(c) => Fits(c), _ => Mismatch },
         ReturnTuple(_) => match a { AReturnTuple(c) => Fits(c), _ => Mismatch },
         Redex(_) => match a { ARedex(c) => Fits(c), _ => Mismatch },
-        Congruence(_, _) => match a { AHandle(c) => Fits(c), _ => Mismatch },
         Snapshot(_, _, _) => match a { ASnapshot(c) => Fits(c), _ => Mismatch },
         BvArith(_, _) => match a { AHandle(c) => Fits(c), _ => Mismatch },
         CutSatSolve(_, _) => match a { ACutSat(c) => Fits(c), _ => Mismatch },
@@ -1296,7 +1282,7 @@ fn split_all(leaf: Tac<Expr>) → Tac<Expr> {
 // 32: `Spell`. 33: `Abstract`. 34: `Revert`. 35: `Simp`. 36: `SimpCheck`.
 // 37: `Numeral`. 38: `Sat`. 39: `Branches`. 40: `Closed`. 41: `Arith`.
 // 42: `Modes`. 43: `ReturnView`. 44: `RingEq`. 45: `ParamNames`.
-// 46: `ReturnTuple`. 47: `Redex`. 48: `Congruence`. 49: `Snapshot`.
+// 46: `ReturnTuple`. 47: `Redex`. 48: (retired). 49: `Snapshot`.
 fn host_tag(t: Tac<Expr>) → Nat {
     match t {
         Pure(_) => 0,
@@ -1348,7 +1334,6 @@ fn host_tag(t: Tac<Expr>) → Nat {
             ParamNames(_) => 45,
             ReturnTuple(_) => 46,
             Redex(_) => 47,
-            Congruence(_, _) => 48,
             Snapshot(_, _, _) => 49,
             BvArith(_, _) => 50,
             CutSatSolve(_, _) => 51,
@@ -1418,7 +1403,6 @@ fn host_handle(t: Tac<Expr>) → Nat {
             Synth(goal) => goal.id,
             Arith(goal, _) => goal.id,
             RingEq(goal, _) => goal.id,
-            Congruence(goal, _) => goal.id,
             BvArith(goal, _) => goal.id,
             Spine(h) => h.id,
             Absurd(_, goal) => goal.id,
@@ -1451,7 +1435,7 @@ fn host_split_id(t: Tac<Expr>) → Nat {
 // `Close`'s proofs, `Simp`'s laws, and `Arith`'s and `RingEq`'s facts, read
 // one at a time.
 fn host_proofs(t: Tac<Expr>) → List<Expr> {
-    match t { Pure(_) => [], Ask(r, _) => match r { Close(_, proofs) => proofs, Simp(laws, _) => laws, SimpCheck(laws) => laws, Arith(_, facts) => facts, RingEq(_, facts) => facts, Congruence(_, facts) => facts, BvArith(_, facts) => facts, _ => [] } }
+    match t { Pure(_) => [], Ask(r, _) => match r { Close(_, proofs) => proofs, Simp(laws, _) => laws, SimpCheck(laws) => laws, Arith(_, facts) => facts, RingEq(_, facts) => facts, BvArith(_, facts) => facts, _ => [] } }
 }
 
 fn exprs_len(es: List<Expr>) → Nat { match es { Nil => 0, Cons(_, rest) => exprs_len(rest) + 1 } }

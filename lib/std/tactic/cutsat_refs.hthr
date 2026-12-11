@@ -1,0 +1,1460 @@
+// Internal CutSat reference & syntax module: lazy `CutRefs` lookup cache,
+// single-pass `SnapScan`, and AST-to-`Expr` proof-term serializers.
+// Imported by `cutsat_reify`, `cutsat_diag`, and `cutsat`.
+
+import logic;
+import bool;
+import nat;
+import int;
+import option;
+import pair;
+import list;
+import nat_map;
+import char;
+import string;
+import tactic;
+import reflect_kit;
+import cutsat_cert;
+import cutsat_solver;
+
+// ---------------------------------------------------------------------------
+// 3. Reification of `Int` / `Nat` / `ModEq` / `div` / `mod` from one `Snapshot`
+
+record BvRefs {
+    nat_sub: Option<GlobalRef>,
+    nat_sub_le: Option<GlobalRef>,
+    bv_ty: Option<GlobalRef>,
+    u_ty: Option<GlobalRef>,
+    bv_of_nat: Option<GlobalRef>,
+    bv_zero: Option<GlobalRef>,
+    bv_one: Option<GlobalRef>,
+    bv_all_ones: Option<GlobalRef>,
+    bv_min_value: Option<GlobalRef>,
+    bv_max_value: Option<GlobalRef>,
+    bv_add: Option<GlobalRef>,
+    bv_ripple_add: Option<GlobalRef>,
+    bv_sub: Option<GlobalRef>,
+    bv_ripple_sub: Option<GlobalRef>,
+    bv_neg: Option<GlobalRef>,
+    bv_ripple_neg: Option<GlobalRef>,
+    bv_mul: Option<GlobalRef>,
+    bv_shl: Option<GlobalRef>,
+    bv_shr: Option<GlobalRef>,
+    bv_band: Option<GlobalRef>,
+    bv_bor: Option<GlobalRef>,
+    bv_low_mask: Option<GlobalRef>,
+    bv_zero_extend: Option<GlobalRef>,
+    bv_truncate: Option<GlobalRef>,
+    bv_widen_8_16: Option<GlobalRef>,
+    bv_widen_8_32: Option<GlobalRef>,
+    bv_widen_8_64: Option<GlobalRef>,
+    bv_widen_16_32: Option<GlobalRef>,
+    bv_widen_16_64: Option<GlobalRef>,
+    bv_widen_32_64: Option<GlobalRef>,
+    bv_word_of_nat: Option<GlobalRef>,
+    bv_unsigned_lt: Option<GlobalRef>,
+    bv_unsigned_le: Option<GlobalRef>,
+    bv_unsigned_lt_bit: Option<GlobalRef>,
+    bv_unsigned_le_bit: Option<GlobalRef>,
+    bv_eq_bit: Option<GlobalRef>,
+    bv_to_int: Option<GlobalRef>,
+    bv_to_int_modeq: Option<GlobalRef>,
+    nat_fits: Option<GlobalRef>,
+    bv_fits: Option<GlobalRef>,
+    bv_modulus: Option<GlobalRef>,
+    u8_mod: Option<GlobalRef>,
+    u16_mod: Option<GlobalRef>,
+    u32_mod: Option<GlobalRef>,
+    u64_mod: Option<GlobalRef>,
+    u8_max: Option<GlobalRef>,
+    u16_max: Option<GlobalRef>,
+    u32_max: Option<GlobalRef>,
+    u64_max: Option<GlobalRef>,
+    i8_half: Option<GlobalRef>,
+    i16_half: Option<GlobalRef>,
+    i32_half: Option<GlobalRef>,
+    i64_half: Option<GlobalRef>,
+    bool_ty: Option<GlobalRef>,
+}
+
+record BvCertRefs {
+    mk_cor_le: Option<GlobalRef>,
+    mk_psplit_or: Option<GlobalRef>,
+    proj_l: Option<GlobalRef>,
+    proj_r: Option<GlobalRef>,
+    by_contra_bv_eq: Option<GlobalRef>,
+    nat_le_sub_add: Option<GlobalRef>,
+    catom_nat_sub_or: Option<GlobalRef>,
+    catom_dvd_of_nat_mod: Option<GlobalRef>,
+    catom_le_of_nat_mod: Option<GlobalRef>,
+    catom_lt_of_nat_mod: Option<GlobalRef>,
+    bv_one_toNat: Option<GlobalRef>,
+    bv_all_ones_toNat: Option<GlobalRef>,
+    bv_toNat_mul_const_l: Option<GlobalRef>,
+    bv_toNat_mul_const_r: Option<GlobalRef>,
+    bv_toNat_shl_ge: Option<GlobalRef>,
+    bv_toNat_band_mask_ofNat: Option<GlobalRef>,
+    bv_toNat_truncate_mod: Option<GlobalRef>,
+    bv_sub_le_add: Option<GlobalRef>,
+    catom_bv_sub_dvd: Option<GlobalRef>,
+    catom_bv_neg_dvd: Option<GlobalRef>,
+    catom_bv_eq: Option<GlobalRef>,
+    catom_bv_ne: Option<GlobalRef>,
+    bv_unsigned_le_bit_true: Option<GlobalRef>,
+    bv_unsigned_le_bit_false: Option<GlobalRef>,
+    bv_zero_toNat: Option<GlobalRef>,
+    bv_toNat_ofNat_mod: Option<GlobalRef>,
+    bv_toNat_add_mod: Option<GlobalRef>,
+    bv_toNat_shl_mod: Option<GlobalRef>,
+    bv_toNat_shr_le: Option<GlobalRef>,
+    bv_toNat_shr_lt: Option<GlobalRef>,
+    bv_toNat_band_le_l: Option<GlobalRef>,
+    bv_toNat_band_le_r: Option<GlobalRef>,
+    bv_toNat_band_low_mask: Option<GlobalRef>,
+    bv_toNat_bor_le_add: Option<GlobalRef>,
+    bv_toNat_zero_extend: Option<GlobalRef>,
+    bv_word_of_nat_eq: Option<GlobalRef>,
+    bv_lt_of_lt_bit: Option<GlobalRef>,
+    bv_ge_of_lt_bit_f: Option<GlobalRef>,
+    bv_le_of_le_bit: Option<GlobalRef>,
+    bv_gt_of_le_bit_f: Option<GlobalRef>,
+    bv_eq_of_eq_bit: Option<GlobalRef>,
+    bv_ne_of_eq_bit: Option<GlobalRef>,
+    bv_lt_bit_true: Option<GlobalRef>,
+    bv_lt_bit_false: Option<GlobalRef>,
+    bv_eq_bit_of_eq: Option<GlobalRef>,
+    bv_eq_bit_of_ne: Option<GlobalRef>,
+}
+
+record CutRefs {
+    int_ty: Option<GlobalRef>,
+    nat_ty: Option<GlobalRef>,
+    int_add: Option<GlobalRef>,
+    int_sub: Option<GlobalRef>,
+    int_neg: Option<GlobalRef>,
+    int_mul: Option<GlobalRef>,
+    int_le: Option<GlobalRef>,
+    int_lt: Option<GlobalRef>,
+    int_modeq: Option<GlobalRef>,
+    nat_add: Option<GlobalRef>,
+    nat_mul: Option<GlobalRef>,
+    nat_le: Option<GlobalRef>,
+    nat_lt: Option<GlobalRef>,
+    nat_div: Option<GlobalRef>,
+    nat_mod: Option<GlobalRef>,
+    not_fn: Option<GlobalRef>,
+    and_ty: Option<GlobalRef>,
+    false_ty: Option<GlobalRef>,
+    // Builders & bridge theorems in `cutsat_cert`
+    mk_ofnat: Option<GlobalRef>,
+    mk_negsucc: Option<GlobalRef>,
+    mk_cterm: Option<GlobalRef>,
+    mk_cpoly: Option<GlobalRef>,
+    mk_cle: Option<GlobalRef>,
+    mk_ceq: Option<GlobalRef>,
+    mk_cdvd: Option<GlobalRef>,
+    mk_cne: Option<GlobalRef>,
+    mk_iatom: Option<GlobalRef>,
+    mk_iconst: Option<GlobalRef>,
+    mk_iadd: Option<GlobalRef>,
+    mk_isub: Option<GlobalRef>,
+    mk_ineg: Option<GlobalRef>,
+    mk_imull: Option<GlobalRef>,
+    mk_imulr: Option<GlobalRef>,
+    mk_comb_le: Option<GlobalRef>,
+    mk_subst_le: Option<GlobalRef>,
+    mk_comb_eq: Option<GlobalRef>,
+    mk_tighten_le: Option<GlobalRef>,
+    mk_div_eq: Option<GlobalRef>,
+    mk_antisym: Option<GlobalRef>,
+    mk_eq_to_le: Option<GlobalRef>,
+    mk_comb_dvd: Option<GlobalRef>,
+    mk_dvd_from_eq: Option<GlobalRef>,
+    mk_dvd_triv: Option<GlobalRef>,
+    mk_dvd_scale: Option<GlobalRef>,
+    mk_dvd_shrink: Option<GlobalRef>,
+    mk_dvd_cut: Option<GlobalRef>,
+    mk_pstep: Option<GlobalRef>,
+    mk_pfalse_le: Option<GlobalRef>,
+    mk_pfalse_eq: Option<GlobalRef>,
+    mk_pfalse_dvd: Option<GlobalRef>,
+    mk_pfalse_ne: Option<GlobalRef>,
+    mk_psplit_le: Option<GlobalRef>,
+    mk_psplit_ne: Option<GlobalRef>,
+    mk_atoms_nil: Option<GlobalRef>,
+    mk_atoms_cons: Option<GlobalRef>,
+    mk_bool: Option<GlobalRef>,
+    catom_ty: Option<GlobalRef>,
+    cterm_ty: Option<GlobalRef>,
+    catom_le: Option<GlobalRef>,
+    catom_lt: Option<GlobalRef>,
+    catom_eq: Option<GlobalRef>,
+    catom_ne: Option<GlobalRef>,
+    catom_not_le: Option<GlobalRef>,
+    catom_not_lt: Option<GlobalRef>,
+    catom_nat_nonneg: Option<GlobalRef>,
+    catom_nat_eq: Option<GlobalRef>,
+    catom_nat_ne: Option<GlobalRef>,
+    catom_modeq: Option<GlobalRef>,
+    cutsat_refute: Option<GlobalRef>,
+    by_contra_le: Option<GlobalRef>,
+    by_contra_lt: Option<GlobalRef>,
+    by_contra_eq: Option<GlobalRef>,
+    by_contra_nat_le: Option<GlobalRef>,
+    by_contra_nat_lt: Option<GlobalRef>,
+    by_contra_nat_eq: Option<GlobalRef>,
+    cneq_fn: Option<GlobalRef>,
+    false_elim_fn: Option<GlobalRef>,
+    nat_div_mul_add_mod: Option<GlobalRef>,
+    nat_mod_lt: Option<GlobalRef>,
+    nat_pow: Option<GlobalRef>,
+    bv_to_nat: Option<GlobalRef>,
+    bv_to_nat_lt_pow: Option<GlobalRef>,
+    bv: BvRefs,
+    bc: BvCertRefs,
+}
+
+fn cut_refs() → Tac<CutRefs> {
+    lookup_refs([
+        "int::Int", "Nat",
+        "int::Int::add", "int::Int::sub", "int::Int::neg", "int::Int::mul", "int::Int::Le", "int::Int::Lt", "int::Int::ModEq",
+        "nat::Nat::add", "nat::Nat::mul", "nat::Nat::Le", "nat::Nat::Lt", "nat::Nat::div", "nat::Nat::mod",
+        "logic::Not", "logic::And", "False",
+        "cutsat_cert::mk_ofnat", "cutsat_cert::mk_negsucc", "cutsat_cert::mk_cterm", "cutsat_cert::mk_cpoly",
+        "cutsat_cert::mk_cle", "cutsat_cert::mk_ceq", "cutsat_cert::mk_cdvd", "cutsat_cert::mk_cne",
+        "cutsat_cert::mk_iatom", "cutsat_cert::mk_iconst", "cutsat_cert::mk_iadd", "cutsat_cert::mk_isub",
+        "cutsat_cert::mk_ineg", "cutsat_cert::mk_imull", "cutsat_cert::mk_imulr",
+        "cutsat_cert::mk_comb_le", "cutsat_cert::mk_subst_le", "cutsat_cert::mk_comb_eq",
+        "cutsat_cert::mk_tighten_le", "cutsat_cert::mk_div_eq", "cutsat_cert::mk_antisym",
+        "cutsat_cert::mk_eq_to_le", "cutsat_cert::mk_comb_dvd", "cutsat_cert::mk_dvd_from_eq",
+        "cutsat_cert::mk_dvd_triv", "cutsat_cert::mk_dvd_scale", "cutsat_cert::mk_dvd_shrink",
+        "cutsat_cert::mk_dvd_cut",
+        "cutsat_cert::mk_pstep", "cutsat_cert::mk_pfalse_le", "cutsat_cert::mk_pfalse_eq",
+        "cutsat_cert::mk_pfalse_dvd", "cutsat_cert::mk_pfalse_ne", "cutsat_cert::mk_psplit_le",
+        "cutsat_cert::mk_psplit_ne",
+        "cutsat_cert::mk_atoms_nil", "cutsat_cert::mk_atoms_cons", "cutsat_cert::mk_bool",
+        "cutsat_cert::CAtom", "cutsat_cert::CTerm",
+        "cutsat_cert::catom_le", "cutsat_cert::catom_lt", "cutsat_cert::catom_eq", "cutsat_cert::catom_ne",
+        "cutsat_cert::catom_not_le", "cutsat_cert::catom_not_lt",
+        "cutsat_cert::catom_nat_nonneg", "cutsat_cert::catom_nat_eq", "cutsat_cert::catom_nat_ne",
+        "cutsat_cert::catom_modeq", "cutsat_cert::cutsat_refute",
+        "cutsat_cert::cutsat_by_contra_le", "cutsat_cert::cutsat_by_contra_lt", "cutsat_cert::cutsat_by_contra_eq",
+        "cutsat_cert::cutsat_by_contra_nat_le", "cutsat_cert::cutsat_by_contra_nat_lt", "cutsat_cert::cutsat_by_contra_nat_eq",
+        "cutsat_cert::CNeq",
+        "logic::false_elim", "nat::Nat::div_mul_add_mod", "nat::Nat::mod_lt",
+        "nat::Nat::pow", "bitvec::BitVec::toNat", "bitvec::BitVec::toNat_lt_pow",
+        // 82..91
+        "nat::Nat::sub", "nat::Nat::sub_le", "bitvec::BitVec", "bitvec::u", "bitvec::BitVec::ofNat",
+        "bitvec::BitVec::zero", "bitvec::BitVec::one", "bitvec::BitVec::all_ones", "bitvec_bounds::BitVec::min_value", "bitvec_bounds::BitVec::max_value",
+        // 92..101
+        "bitvec::BitVec::add", "bitvec::BitVec::ripple_add", "bitvec::BitVec::sub", "bitvec::BitVec::ripple_sub", "bitvec::BitVec::neg",
+        "bitvec::BitVec::ripple_neg", "bitvec::BitVec::mul", "bitvec::BitVec::shift_left", "bitvec::BitVec::shift_right", "bitvec::BitVec::band",
+        // 102..111
+        "bitvec::BitVec::bor", "bitvec_shift_nat::BitVec::low_mask", "bitvec::BitVec::zero_extend", "bitvec::BitVec::truncate", "bitvec::BitVec::widen_8_16",
+        "bitvec::BitVec::widen_8_32", "bitvec::BitVec::widen_8_64", "bitvec::BitVec::widen_16_32", "bitvec::BitVec::widen_16_64", "bitvec::BitVec::widen_32_64",
+        // 112..121
+        "bitvec_nat::word_of_nat", "bitvec::BitVec::unsigned_lt", "bitvec::BitVec::unsigned_le", "bitvec::BitVec::unsigned_lt_bit", "bitvec::BitVec::unsigned_le_bit",
+        "bitvec::BitVec::eq_bit", "bitvec::BitVec::toInt", "bitvec_nat::BitVec::toInt_modeq", "bitvec_bounds::Nat::fits", "bitvec_bounds::BitVec::fits",
+        // 122..131
+        "bitvec_bounds::BitVec::modulus", "bitvec_bounds::U8_MOD", "bitvec_bounds::U16_MOD", "bitvec_bounds::U32_MOD", "bitvec_bounds::U64_MOD",
+        "bitvec_bounds::U8_MAX", "bitvec_bounds::U16_MAX", "bitvec_bounds::U32_MAX", "bitvec_bounds::U64_MAX", "bitvec_bounds::I8_HALF",
+        // 132..135
+        "bitvec_bounds::I16_HALF", "bitvec_bounds::I32_HALF", "bitvec_bounds::I64_HALF", "bool::Bool",
+        // 136..145
+        "cutsat_cert::mk_cor_le", "cutsat_cert::mk_psplit_or", "cutsat_cert::proj_l", "cutsat_cert::proj_r",
+        "cutsat_cert::cutsat_by_contra_bv_eq", "cutsat_cert::nat_le_sub_add", "cutsat_cert::catom_nat_sub_or",
+        "cutsat_cert::catom_dvd_of_nat_mod", "cutsat_cert::catom_le_of_nat_mod", "cutsat_cert::catom_lt_of_nat_mod",
+        // 146..155
+        "cutsat_cert::bv_one_toNat", "cutsat_cert::bv_all_ones_toNat",
+        "cutsat_cert::bv_toNat_mul_const_l", "cutsat_cert::bv_toNat_mul_const_r",
+        "cutsat_cert::bv_toNat_shl_ge", "cutsat_cert::bv_toNat_band_mask_ofNat",
+        "cutsat_cert::bv_toNat_truncate_mod", "cutsat_cert::bv_sub_le_add",
+        "cutsat_cert::catom_bv_sub_dvd", "cutsat_cert::catom_bv_neg_dvd",
+        // 156..165
+        "cutsat_cert::catom_bv_eq", "cutsat_cert::catom_bv_ne",
+        "cutsat_cert::bv_unsigned_le_bit_true", "cutsat_cert::bv_unsigned_le_bit_false",
+        "bitvec::BitVec::zero_toNat", "bitvec_nat::BitVec::toNat_ofNat_mod", "bitvec_nat::BitVec::toNat_add_mod",
+        "bitvec_shift_nat::BitVec::toNat_shift_left_mod", "bitvec_shift_nat::BitVec::toNat_shift_right_le", "bitvec_shift_nat::BitVec::toNat_shift_right_lt",
+        // 166..175
+        "bitvec_nat::BitVec::toNat_band_le_left", "bitvec_nat::BitVec::toNat_band_le_right", "bitvec_shift_nat::BitVec::toNat_band_low_mask",
+        "bitvec_nat::BitVec::toNat_bor_le_add", "bitvec::BitVec::toNat_zero_extend", "bitvec_nat::word_of_nat_eq_ofNat",
+        "bitvec::BitVec::lt_of_unsigned_lt_bit", "bitvec::BitVec::ge_of_unsigned_lt_bit_false",
+        "bitvec::BitVec::le_of_unsigned_le_bit", "bitvec::BitVec::gt_of_unsigned_le_bit_false",
+        // 176..181
+        "bitvec::BitVec::eq_of_eq_bit", "bitvec::BitVec::ne_of_eq_bit",
+        "bitvec::BitVec::unsigned_lt_bit_true", "bitvec::BitVec::unsigned_lt_bit_false",
+        "bitvec::BitVec::eq_bit_of_eq", "bitvec::BitVec::eq_bit_of_ne",
+    ]).bind(λ rs => {
+        let bv = BvRefs(
+            ref_at(rs, 82), ref_at(rs, 83), ref_at(rs, 84), ref_at(rs, 85), ref_at(rs, 86),
+            ref_at(rs, 87), ref_at(rs, 88), ref_at(rs, 89), ref_at(rs, 90), ref_at(rs, 91),
+            ref_at(rs, 92), ref_at(rs, 93), ref_at(rs, 94), ref_at(rs, 95), ref_at(rs, 96),
+            ref_at(rs, 97), ref_at(rs, 98), ref_at(rs, 99), ref_at(rs, 100), ref_at(rs, 101),
+            ref_at(rs, 102), ref_at(rs, 103), ref_at(rs, 104), ref_at(rs, 105), ref_at(rs, 106),
+            ref_at(rs, 107), ref_at(rs, 108), ref_at(rs, 109), ref_at(rs, 110), ref_at(rs, 111),
+            ref_at(rs, 112), ref_at(rs, 113), ref_at(rs, 114), ref_at(rs, 115), ref_at(rs, 116),
+            ref_at(rs, 117), ref_at(rs, 118), ref_at(rs, 119), ref_at(rs, 120), ref_at(rs, 121),
+            ref_at(rs, 122), ref_at(rs, 123), ref_at(rs, 124), ref_at(rs, 125), ref_at(rs, 126),
+            ref_at(rs, 127), ref_at(rs, 128), ref_at(rs, 129), ref_at(rs, 130), ref_at(rs, 131),
+            ref_at(rs, 132), ref_at(rs, 133), ref_at(rs, 134), ref_at(rs, 135),
+        );
+        let bc = BvCertRefs(
+            ref_at(rs, 136), ref_at(rs, 137), ref_at(rs, 138), ref_at(rs, 139), ref_at(rs, 140),
+            ref_at(rs, 141), ref_at(rs, 142), ref_at(rs, 143), ref_at(rs, 144), ref_at(rs, 145),
+            ref_at(rs, 146), ref_at(rs, 147), ref_at(rs, 148), ref_at(rs, 149), ref_at(rs, 150),
+            ref_at(rs, 151), ref_at(rs, 152), ref_at(rs, 153), ref_at(rs, 154), ref_at(rs, 155),
+            ref_at(rs, 156), ref_at(rs, 157), ref_at(rs, 158), ref_at(rs, 159), ref_at(rs, 160),
+            ref_at(rs, 161), ref_at(rs, 162), ref_at(rs, 163), ref_at(rs, 164), ref_at(rs, 165),
+            ref_at(rs, 166), ref_at(rs, 167), ref_at(rs, 168), ref_at(rs, 169), ref_at(rs, 170),
+            ref_at(rs, 171), ref_at(rs, 172), ref_at(rs, 173), ref_at(rs, 174), ref_at(rs, 175),
+            ref_at(rs, 176), ref_at(rs, 177), ref_at(rs, 178), ref_at(rs, 179), ref_at(rs, 180),
+            ref_at(rs, 181),
+        );
+        pure(CutRefs(
+            ref_at(rs, 0), ref_at(rs, 1),
+            ref_at(rs, 2), ref_at(rs, 3), ref_at(rs, 4), ref_at(rs, 5), ref_at(rs, 6), ref_at(rs, 7), ref_at(rs, 8),
+            ref_at(rs, 9), ref_at(rs, 10), ref_at(rs, 11), ref_at(rs, 12), ref_at(rs, 13), ref_at(rs, 14),
+            ref_at(rs, 15), ref_at(rs, 16), ref_at(rs, 17),
+            ref_at(rs, 18), ref_at(rs, 19), ref_at(rs, 20), ref_at(rs, 21),
+            ref_at(rs, 22), ref_at(rs, 23), ref_at(rs, 24), ref_at(rs, 25),
+            ref_at(rs, 26), ref_at(rs, 27), ref_at(rs, 28), ref_at(rs, 29),
+            ref_at(rs, 30), ref_at(rs, 31), ref_at(rs, 32),
+            ref_at(rs, 33), ref_at(rs, 34), ref_at(rs, 35),
+            ref_at(rs, 36), ref_at(rs, 37), ref_at(rs, 38),
+            ref_at(rs, 39), ref_at(rs, 40), ref_at(rs, 41),
+            ref_at(rs, 42), ref_at(rs, 43), ref_at(rs, 44),
+            ref_at(rs, 45),
+            ref_at(rs, 46), ref_at(rs, 47), ref_at(rs, 48),
+            ref_at(rs, 49), ref_at(rs, 50), ref_at(rs, 51),
+            ref_at(rs, 52),
+            ref_at(rs, 53), ref_at(rs, 54), ref_at(rs, 55),
+            ref_at(rs, 56), ref_at(rs, 57),
+            ref_at(rs, 58), ref_at(rs, 59), ref_at(rs, 60), ref_at(rs, 61),
+            ref_at(rs, 62), ref_at(rs, 63),
+            ref_at(rs, 64), ref_at(rs, 65), ref_at(rs, 66),
+            ref_at(rs, 67), ref_at(rs, 68),
+            ref_at(rs, 69), ref_at(rs, 70), ref_at(rs, 71),
+            ref_at(rs, 72), ref_at(rs, 73), ref_at(rs, 74),
+            ref_at(rs, 75),
+            ref_at(rs, 76), ref_at(rs, 77), ref_at(rs, 78),
+            ref_at(rs, 79), ref_at(rs, 80), ref_at(rs, 81),
+            bv, bc,
+        ))
+    })
+}
+
+fn rref(o: Option<GlobalRef>) → Expr {
+    match o { Some(g) => Global(g), None => Blank }
+}
+
+// ---------------------------------------------------------------------------
+// 3b. Demand-driven `Nat`-ID ref cache (`NatMap<Option<GlobalRef>>`, zero `string_eq_bit` in hot paths)
+
+fn nat_add_uniq(x: Nat, xs: List<Nat>) → List<Nat> {
+    match nat_in(xs, x) { True => xs, False => Cons(x, xs) }
+}
+
+fn nat_add_all(a, b: List<Nat>) → List<Nat> {
+    match a {
+        Nil => b,
+        Cons(x, rest) => nat_add_all(rest, nat_add_uniq(x, b)),
+    }
+}
+
+fn nat_remove(x: Nat, xs: List<Nat>) → List<Nat> {
+    match xs {
+        Nil => [],
+        Cons(y, rest) => match y.same(x) { True => nat_remove(x, rest), False => Cons(y, nat_remove(x, rest)) },
+    }
+}
+
+fn add_if_id(cond: Bool, id: Nat, acc: List<Nat>) → List<Nat> {
+    match cond { True => nat_add_uniq(id, acc), False => acc }
+}
+
+fn ref_name(id: Nat) → String {
+    match id.leb(91) {
+        True => match id.leb(45) {
+            True => match id.leb(22) {
+                True => match id.leb(11) {
+                    True => match id.leb(5) {
+                        True => match id.leb(2) {
+                            True => match id.leb(1) { True => match id.leb(0) { True => "int::Int", False => "Nat" }, False => "int::Int::add" },
+                            False => match id.leb(4) { True => match id.leb(3) { True => "int::Int::sub", False => "int::Int::neg" }, False => "int::Int::mul" },
+                        },
+                        False => match id.leb(8) {
+                            True => match id.leb(7) { True => match id.leb(6) { True => "int::Int::Le", False => "int::Int::Lt" }, False => "int::Int::ModEq" },
+                            False => match id.leb(10) { True => match id.leb(9) { True => "nat::Nat::add", False => "nat::Nat::mul" }, False => "nat::Nat::Le" },
+                        },
+                    },
+                    False => match id.leb(17) {
+                        True => match id.leb(14) {
+                            True => match id.leb(13) { True => match id.leb(12) { True => "nat::Nat::Lt", False => "nat::Nat::div" }, False => "nat::Nat::mod" },
+                            False => match id.leb(16) { True => match id.leb(15) { True => "logic::Not", False => "logic::And" }, False => "False" },
+                        },
+                        False => match id.leb(20) {
+                            True => match id.leb(19) { True => match id.leb(18) { True => "cutsat_cert::mk_ofnat", False => "cutsat_cert::mk_negsucc" }, False => "cutsat_cert::mk_cterm" },
+                            False => match id.leb(21) { True => "cutsat_cert::mk_cpoly", False => "cutsat_cert::mk_cle" },
+                        },
+                    },
+                },
+                False => match id.leb(34) {
+                    True => match id.leb(28) {
+                        True => match id.leb(25) {
+                            True => match id.leb(24) { True => match id.leb(23) { True => "cutsat_cert::mk_ceq", False => "cutsat_cert::mk_cdvd" }, False => "cutsat_cert::mk_cne" },
+                            False => match id.leb(27) { True => match id.leb(26) { True => "cutsat_cert::mk_iatom", False => "cutsat_cert::mk_iconst" }, False => "cutsat_cert::mk_iadd" },
+                        },
+                        False => match id.leb(31) {
+                            True => match id.leb(30) { True => match id.leb(29) { True => "cutsat_cert::mk_isub", False => "cutsat_cert::mk_ineg" }, False => "cutsat_cert::mk_imull" },
+                            False => match id.leb(33) { True => match id.leb(32) { True => "cutsat_cert::mk_imulr", False => "cutsat_cert::mk_comb_le" }, False => "cutsat_cert::mk_subst_le" },
+                        },
+                    },
+                    False => match id.leb(40) {
+                        True => match id.leb(37) {
+                            True => match id.leb(36) { True => match id.leb(35) { True => "cutsat_cert::mk_comb_eq", False => "cutsat_cert::mk_tighten_le" }, False => "cutsat_cert::mk_div_eq" },
+                            False => match id.leb(39) { True => match id.leb(38) { True => "cutsat_cert::mk_antisym", False => "cutsat_cert::mk_eq_to_le" }, False => "cutsat_cert::mk_comb_dvd" },
+                        },
+                        False => match id.leb(43) {
+                            True => match id.leb(42) { True => match id.leb(41) { True => "cutsat_cert::mk_dvd_from_eq", False => "cutsat_cert::mk_dvd_triv" }, False => "cutsat_cert::mk_dvd_scale" },
+                            False => match id.leb(44) { True => "cutsat_cert::mk_dvd_shrink", False => "cutsat_cert::mk_dvd_cut" },
+                        },
+                    },
+                },
+            },
+            False => match id.leb(68) {
+                True => match id.leb(57) {
+                    True => match id.leb(51) {
+                        True => match id.leb(48) {
+                            True => match id.leb(47) { True => match id.leb(46) { True => "cutsat_cert::mk_pstep", False => "cutsat_cert::mk_pfalse_le" }, False => "cutsat_cert::mk_pfalse_eq" },
+                            False => match id.leb(50) { True => match id.leb(49) { True => "cutsat_cert::mk_pfalse_dvd", False => "cutsat_cert::mk_pfalse_ne" }, False => "cutsat_cert::mk_psplit_le" },
+                        },
+                        False => match id.leb(54) {
+                            True => match id.leb(53) { True => match id.leb(52) { True => "cutsat_cert::mk_psplit_ne", False => "cutsat_cert::mk_atoms_nil" }, False => "cutsat_cert::mk_atoms_cons" },
+                            False => match id.leb(56) { True => match id.leb(55) { True => "cutsat_cert::mk_bool", False => "cutsat_cert::CAtom" }, False => "cutsat_cert::CTerm" },
+                        },
+                    },
+                    False => match id.leb(63) {
+                        True => match id.leb(60) {
+                            True => match id.leb(59) { True => match id.leb(58) { True => "cutsat_cert::catom_le", False => "cutsat_cert::catom_lt" }, False => "cutsat_cert::catom_eq" },
+                            False => match id.leb(62) { True => match id.leb(61) { True => "cutsat_cert::catom_ne", False => "cutsat_cert::catom_not_le" }, False => "cutsat_cert::catom_not_lt" },
+                        },
+                        False => match id.leb(66) {
+                            True => match id.leb(65) { True => match id.leb(64) { True => "cutsat_cert::catom_nat_nonneg", False => "cutsat_cert::catom_nat_eq" }, False => "cutsat_cert::catom_nat_ne" },
+                            False => match id.leb(67) { True => "cutsat_cert::catom_modeq", False => "cutsat_cert::cutsat_refute" },
+                        },
+                    },
+                },
+                False => match id.leb(80) {
+                    True => match id.leb(74) {
+                        True => match id.leb(71) {
+                            True => match id.leb(70) { True => match id.leb(69) { True => "cutsat_cert::cutsat_by_contra_le", False => "cutsat_cert::cutsat_by_contra_lt" }, False => "cutsat_cert::cutsat_by_contra_eq" },
+                            False => match id.leb(73) { True => match id.leb(72) { True => "cutsat_cert::cutsat_by_contra_nat_le", False => "cutsat_cert::cutsat_by_contra_nat_lt" }, False => "cutsat_cert::cutsat_by_contra_nat_eq" },
+                        },
+                        False => match id.leb(77) {
+                            True => match id.leb(76) { True => match id.leb(75) { True => "cutsat_cert::CNeq", False => "logic::false_elim" }, False => "nat::Nat::div_mul_add_mod" },
+                            False => match id.leb(79) { True => match id.leb(78) { True => "nat::Nat::mod_lt", False => "nat::Nat::pow" }, False => "bitvec::BitVec::toNat" },
+                        },
+                    },
+                    False => match id.leb(86) {
+                        True => match id.leb(83) {
+                            True => match id.leb(82) { True => match id.leb(81) { True => "bitvec::BitVec::toNat_lt_pow", False => "nat::Nat::sub" }, False => "nat::Nat::sub_le" },
+                            False => match id.leb(85) { True => match id.leb(84) { True => "bitvec::BitVec", False => "bitvec::u" }, False => "bitvec::BitVec::ofNat" },
+                        },
+                        False => match id.leb(89) {
+                            True => match id.leb(88) { True => match id.leb(87) { True => "bitvec::BitVec::zero", False => "bitvec::BitVec::one" }, False => "bitvec::BitVec::all_ones" },
+                            False => match id.leb(90) { True => "bitvec_bounds::BitVec::min_value", False => "bitvec_bounds::BitVec::max_value" },
+                        },
+                    },
+                },
+            },
+        },
+        False => match id.leb(137) {
+            True => match id.leb(114) {
+                True => match id.leb(103) {
+                    True => match id.leb(97) {
+                        True => match id.leb(94) {
+                            True => match id.leb(93) { True => match id.leb(92) { True => "bitvec::BitVec::add", False => "bitvec::BitVec::ripple_add" }, False => "bitvec::BitVec::sub" },
+                            False => match id.leb(96) { True => match id.leb(95) { True => "bitvec::BitVec::ripple_sub", False => "bitvec::BitVec::neg" }, False => "bitvec::BitVec::ripple_neg" },
+                        },
+                        False => match id.leb(100) {
+                            True => match id.leb(99) { True => match id.leb(98) { True => "bitvec::BitVec::mul", False => "bitvec::BitVec::shift_left" }, False => "bitvec::BitVec::shift_right" },
+                            False => match id.leb(102) { True => match id.leb(101) { True => "bitvec::BitVec::band", False => "bitvec::BitVec::bor" }, False => "bitvec_shift_nat::BitVec::low_mask" },
+                        },
+                    },
+                    False => match id.leb(109) {
+                        True => match id.leb(106) {
+                            True => match id.leb(105) { True => match id.leb(104) { True => "bitvec::BitVec::zero_extend", False => "bitvec::BitVec::truncate" }, False => "bitvec::BitVec::widen_8_16" },
+                            False => match id.leb(108) { True => match id.leb(107) { True => "bitvec::BitVec::widen_8_32", False => "bitvec::BitVec::widen_8_64" }, False => "bitvec::BitVec::widen_16_32" },
+                        },
+                        False => match id.leb(112) {
+                            True => match id.leb(111) { True => match id.leb(110) { True => "bitvec::BitVec::widen_16_64", False => "bitvec::BitVec::widen_32_64" }, False => "bitvec_nat::word_of_nat" },
+                            False => match id.leb(113) { True => "bitvec::BitVec::unsigned_lt", False => "bitvec::BitVec::unsigned_le" },
+                        },
+                    },
+                },
+                False => match id.leb(126) {
+                    True => match id.leb(120) {
+                        True => match id.leb(117) {
+                            True => match id.leb(116) { True => match id.leb(115) { True => "bitvec::BitVec::unsigned_lt_bit", False => "bitvec::BitVec::unsigned_le_bit" }, False => "bitvec::BitVec::eq_bit" },
+                            False => match id.leb(119) { True => match id.leb(118) { True => "bitvec::BitVec::toInt", False => "bitvec_nat::BitVec::toInt_modeq" }, False => "bitvec_bounds::Nat::fits" },
+                        },
+                        False => match id.leb(123) {
+                            True => match id.leb(122) { True => match id.leb(121) { True => "bitvec_bounds::BitVec::fits", False => "bitvec_bounds::BitVec::modulus" }, False => "bitvec_bounds::U8_MOD" },
+                            False => match id.leb(125) { True => match id.leb(124) { True => "bitvec_bounds::U16_MOD", False => "bitvec_bounds::U32_MOD" }, False => "bitvec_bounds::U64_MOD" },
+                        },
+                    },
+                    False => match id.leb(132) {
+                        True => match id.leb(129) {
+                            True => match id.leb(128) { True => match id.leb(127) { True => "bitvec_bounds::U8_MAX", False => "bitvec_bounds::U16_MAX" }, False => "bitvec_bounds::U32_MAX" },
+                            False => match id.leb(131) { True => match id.leb(130) { True => "bitvec_bounds::U64_MAX", False => "bitvec_bounds::I8_HALF" }, False => "bitvec_bounds::I16_HALF" },
+                        },
+                        False => match id.leb(135) {
+                            True => match id.leb(134) { True => match id.leb(133) { True => "bitvec_bounds::I32_HALF", False => "bitvec_bounds::I64_HALF" }, False => "bool::Bool" },
+                            False => match id.leb(136) { True => "cutsat_cert::mk_cor_le", False => "cutsat_cert::mk_psplit_or" },
+                        },
+                    },
+                },
+            },
+            False => match id.leb(160) {
+                True => match id.leb(149) {
+                    True => match id.leb(143) {
+                        True => match id.leb(140) {
+                            True => match id.leb(139) { True => match id.leb(138) { True => "cutsat_cert::proj_l", False => "cutsat_cert::proj_r" }, False => "cutsat_cert::cutsat_by_contra_bv_eq" },
+                            False => match id.leb(142) { True => match id.leb(141) { True => "cutsat_cert::nat_le_sub_add", False => "cutsat_cert::catom_nat_sub_or" }, False => "cutsat_cert::catom_dvd_of_nat_mod" },
+                        },
+                        False => match id.leb(146) {
+                            True => match id.leb(145) { True => match id.leb(144) { True => "cutsat_cert::catom_le_of_nat_mod", False => "cutsat_cert::catom_lt_of_nat_mod" }, False => "cutsat_cert::bv_one_toNat" },
+                            False => match id.leb(148) { True => match id.leb(147) { True => "cutsat_cert::bv_all_ones_toNat", False => "cutsat_cert::bv_toNat_mul_const_l" }, False => "cutsat_cert::bv_toNat_mul_const_r" },
+                        },
+                    },
+                    False => match id.leb(155) {
+                        True => match id.leb(152) {
+                            True => match id.leb(151) { True => match id.leb(150) { True => "cutsat_cert::bv_toNat_shl_ge", False => "cutsat_cert::bv_toNat_band_mask_ofNat" }, False => "cutsat_cert::bv_toNat_truncate_mod" },
+                            False => match id.leb(154) { True => match id.leb(153) { True => "cutsat_cert::bv_sub_le_add", False => "cutsat_cert::catom_bv_sub_dvd" }, False => "cutsat_cert::catom_bv_neg_dvd" },
+                        },
+                        False => match id.leb(158) {
+                            True => match id.leb(157) { True => match id.leb(156) { True => "cutsat_cert::catom_bv_eq", False => "cutsat_cert::catom_bv_ne" }, False => "cutsat_cert::bv_unsigned_le_bit_true" },
+                            False => match id.leb(159) { True => "cutsat_cert::bv_unsigned_le_bit_false", False => "bitvec::BitVec::zero_toNat" },
+                        },
+                    },
+                },
+                False => match id.leb(172) {
+                    True => match id.leb(166) {
+                        True => match id.leb(163) {
+                            True => match id.leb(162) { True => match id.leb(161) { True => "bitvec_nat::BitVec::toNat_ofNat_mod", False => "bitvec_nat::BitVec::toNat_add_mod" }, False => "bitvec_shift_nat::BitVec::toNat_shift_left_mod" },
+                            False => match id.leb(165) { True => match id.leb(164) { True => "bitvec_shift_nat::BitVec::toNat_shift_right_le", False => "bitvec_shift_nat::BitVec::toNat_shift_right_lt" }, False => "bitvec_nat::BitVec::toNat_band_le_left" },
+                        },
+                        False => match id.leb(169) {
+                            True => match id.leb(168) { True => match id.leb(167) { True => "bitvec_nat::BitVec::toNat_band_le_right", False => "bitvec_shift_nat::BitVec::toNat_band_low_mask" }, False => "bitvec_nat::BitVec::toNat_bor_le_add" },
+                            False => match id.leb(171) { True => match id.leb(170) { True => "bitvec::BitVec::toNat_zero_extend", False => "bitvec_nat::word_of_nat_eq_ofNat" }, False => "bitvec::BitVec::lt_of_unsigned_lt_bit" },
+                        },
+                    },
+                    False => match id.leb(178) {
+                        True => match id.leb(175) {
+                            True => match id.leb(174) { True => match id.leb(173) { True => "bitvec::BitVec::ge_of_unsigned_lt_bit_false", False => "bitvec::BitVec::le_of_unsigned_le_bit" }, False => "bitvec::BitVec::gt_of_unsigned_le_bit_false" },
+                            False => match id.leb(177) { True => match id.leb(176) { True => "bitvec::BitVec::eq_of_eq_bit", False => "bitvec::BitVec::ne_of_eq_bit" }, False => "bitvec::BitVec::unsigned_lt_bit_true" },
+                        },
+                        False => match id.leb(181) {
+                            True => match id.leb(180) { True => match id.leb(179) { True => "bitvec::BitVec::unsigned_lt_bit_false", False => "bitvec::BitVec::eq_bit_of_eq" }, False => "bitvec::BitVec::eq_bit_of_ne" },
+                            False => match id.leb(182) { True => "cutsat_cert::cutsat_squash_elim", False => "cutsat_cert::cutsat_squash_intro" },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn ref_cache_has(cache: List<Pair<Nat, Option<GlobalRef>>>, id: Nat) → Bool {
+    match cache {
+        Nil => False,
+        Cons(entry, rest) => match entry.fst.same(id) { True => True, False => ref_cache_has(rest, id) },
+    }
+}
+
+fn ref_cache_opt(cache: List<Pair<Nat, Option<GlobalRef>>>, id: Nat) → Option<GlobalRef> {
+    match cache {
+        Nil => None,
+        Cons(entry, rest) => match entry.fst.same(id) { True => entry.snd, False => ref_cache_opt(rest, id) },
+    }
+}
+
+fn ref_cache_expr(cache: List<Pair<Nat, Option<GlobalRef>>>, id: Nat) → Expr {
+    rref(ref_cache_opt(cache, id))
+}
+
+fn lookup_ref_cache(cache: List<Pair<Nat, Option<GlobalRef>>>, ids: List<Nat>) → Tac<List<Pair<Nat, Option<GlobalRef>>>> {
+    match ids {
+        Nil => pure(cache),
+        Cons(id, rest) => match ref_cache_has(cache, id) {
+            True => lookup_ref_cache(cache, rest),
+            False => lookup(ref_name(id)).bind(λ c => {
+                let v: Option<GlobalRef> = match c { Accepted(g) => Some(g), Refused(_) => None };
+                lookup_ref_cache(Cons(Pair(id, v), cache), rest)
+            }),
+        },
+    }
+}
+
+fn bv_refs_empty(nat_sub_o, bool_ty_o: Option<GlobalRef>) → BvRefs {
+    BvRefs(
+        nat_sub_o, None, None, None, None, None, None, None, None, None,
+        None, None, None, None, None, None, None, None, None, None,
+        None, None, None, None, None, None, None, None, None, None,
+        None, None, None, None, None, None, None, None, None, None,
+        None, None, None, None, None, None, None, None, None, None,
+        None, None, None, bool_ty_o,
+    )
+}
+
+fn bv_cert_refs_empty(proj_l_o, proj_r_o: Option<GlobalRef>) → BvCertRefs {
+    BvCertRefs(
+        None, None, proj_l_o, proj_r_o, None, None, None, None, None, None,
+        None, None, None, None, None, None, None, None, None, None,
+        None, None, None, None, None, None, None, None, None, None,
+        None, None, None, None, None, None, None, None, None, None,
+        None, None, None, None, None, None,
+    )
+}
+
+fn cut_refs_from_cache(cache: List<Pair<Nat, Option<GlobalRef>>>, has_bv: Bool) → CutRefs {
+    let g: Nat → Option<GlobalRef> = λ id => ref_cache_opt(cache, id);
+    let bv: BvRefs = match has_bv {
+        False => bv_refs_empty(g(82), g(135)),
+        True => BvRefs(
+            g(82), g(83), g(84), g(85), g(86), g(87), g(88), g(89), g(90), g(91),
+            g(92), g(93), g(94), g(95), g(96), g(97), g(98), g(99), g(100), g(101),
+            g(102), g(103), g(104), g(105), g(106), g(107), g(108), g(109), g(110), g(111),
+            g(112), g(113), g(114), g(115), g(116), g(117), g(118), g(119), g(120), g(121),
+            g(122), g(123), g(124), g(125), g(126), g(127), g(128), g(129), g(130), g(131),
+            g(132), g(133), g(134), g(135),
+        ),
+    };
+    let bc = bv_cert_refs_empty(g(138), g(139));
+    CutRefs(
+        g(0), g(1),
+        g(2), g(3), g(4), g(5), g(6), g(7), g(8),
+        g(9), g(10), g(11), g(12), g(13), g(14),
+        g(15), g(16), g(17),
+        g(18), None, None, None,
+        None, None, None, None,
+        None, None, None, None,
+        None, None, None,
+        None, None, None,
+        None, None, None,
+        None, None, None,
+        None, None, None,
+        None,
+        None, None, None,
+        None, None, None,
+        None,
+        None, None, None,
+        None, None,
+        None, None, None, None,
+        None, None,
+        None, None, None,
+        None, None,
+        None, None, None,
+        None, None, None,
+        g(75),
+        None, None, None,
+        g(79), g(80), None,
+        bv, bc,
+    )
+}
+
+fn first_char_code(s: String) → Nat {
+    match s.chars {
+        Nil => 0,
+        Cons(c, _) => c.code,
+    }
+}
+
+record SnapScan {
+    ids: List<Nat>,
+    has_arith: Bool,
+    has_bv: Bool,
+    has_eq: Bool,
+    has_rel: Bool,
+    has_divmod: Bool,
+    has_nat_hint: Bool,
+    has_bool_hint: Bool,
+    has_add: Bool,
+    has_sub: Bool,
+    has_neg: Bool,
+    has_mul: Bool,
+}
+
+fn SnapScan::empty() → SnapScan {
+    SnapScan([], False, False, False, False, False, False, False, False, False, False, False)
+}
+
+fn scan_name_into(name: String, st: SnapScan) → SnapScan {
+    let c = first_char_code(name);
+    match c.leb(90) {
+        True => match c.leb(77) {
+            True => match c.same(65) {
+                True => match string_eq_bit(name, "And") {
+                    True => SnapScan(nat_add_uniq(16, nat_add_uniq(138, nat_add_uniq(139, st.ids))), st.has_arith, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                    False => st,
+                },
+                False => match c.same(66) {
+                    True => match string_eq_bit(name, "BitVec") {
+                        True => SnapScan(st.ids, True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                        False => match string_eq_bit(name, "Bool") {
+                            True => SnapScan(st.ids, st.has_arith, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, True, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                            False => st,
+                        },
+                    },
+                    False => match c.same(70) {
+                        True => match string_eq_bit(name, "False") {
+                            True => SnapScan(st.ids, True, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, True, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                            False => st,
+                        },
+                        False => match c.same(73) {
+                            True => match string_eq_bit(name, "Int") {
+                                True => SnapScan(st.ids, True, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                False => match string_eq_bit(name, "I8_HALF") {
+                                    True => SnapScan(nat_add_uniq(131, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                    False => match string_eq_bit(name, "I16_HALF") {
+                                        True => SnapScan(nat_add_uniq(132, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                        False => match string_eq_bit(name, "I32_HALF") {
+                                            True => SnapScan(nat_add_uniq(133, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                            False => match string_eq_bit(name, "I64_HALF") {
+                                                True => SnapScan(nat_add_uniq(134, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                False => st,
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                            False => match c.same(76) {
+                                True => match string_eq_bit(name, "Le") {
+                                    True => SnapScan(nat_add_uniq(11, st.ids), True, st.has_bv, st.has_eq, True, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                    False => match string_eq_bit(name, "Lt") {
+                                        True => SnapScan(nat_add_uniq(12, st.ids), True, st.has_bv, st.has_eq, True, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                        False => st,
+                                    },
+                                },
+                                False => match c.same(77) {
+                                    True => match string_eq_bit(name, "ModEq") {
+                                        True => SnapScan(nat_add_uniq(8, st.ids), True, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                        False => st,
+                                    },
+                                    False => st,
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+            False => match c.same(78) {
+                True => match string_eq_bit(name, "Nat") {
+                    True => SnapScan(st.ids, True, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, True, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                    False => match string_eq_bit(name, "Not") {
+                        True => SnapScan(nat_add_uniq(15, st.ids), st.has_arith, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                        False => st,
+                    },
+                },
+                False => match c.same(83) {
+                    True => match string_eq_bit(name, "Succ") {
+                        True => SnapScan(st.ids, True, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, True, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                        False => st,
+                    },
+                    False => match c.same(84) {
+                        True => match string_eq_bit(name, "True") {
+                            True => SnapScan(st.ids, st.has_arith, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, True, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                            False => st,
+                        },
+                        False => match c.same(85) {
+                            True => match string_eq_bit(name, "U8_MOD") {
+                                True => SnapScan(nat_add_uniq(123, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                False => match string_eq_bit(name, "U16_MOD") {
+                                    True => SnapScan(nat_add_uniq(124, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                    False => match string_eq_bit(name, "U32_MOD") {
+                                        True => SnapScan(nat_add_uniq(125, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                        False => match string_eq_bit(name, "U64_MOD") {
+                                            True => SnapScan(nat_add_uniq(126, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                            False => match string_eq_bit(name, "U8_MAX") {
+                                                True => SnapScan(nat_add_uniq(127, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                False => match string_eq_bit(name, "U16_MAX") {
+                                                    True => SnapScan(nat_add_uniq(128, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                    False => match string_eq_bit(name, "U32_MAX") {
+                                                        True => SnapScan(nat_add_uniq(129, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                        False => match string_eq_bit(name, "U64_MAX") {
+                                                            True => SnapScan(nat_add_uniq(130, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                            False => st,
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                            False => st,
+                        },
+                    },
+                },
+            },
+        },
+        False => match c.leb(112) {
+            True => match c.same(97) {
+                True => match string_eq_bit(name, "add") {
+                    True => SnapScan(nat_add_uniq(2, nat_add_uniq(9, st.ids)), True, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, True, st.has_bool_hint, True, st.has_sub, st.has_neg, st.has_mul),
+                    False => match string_eq_bit(name, "all_ones") {
+                        True => SnapScan(nat_add_uniq(89, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                        False => st,
+                    },
+                },
+                False => match c.same(98) {
+                    True => match string_eq_bit(name, "band") {
+                        True => SnapScan(nat_add_uniq(101, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                        False => match string_eq_bit(name, "bor") {
+                            True => SnapScan(nat_add_uniq(102, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                            False => st,
+                        },
+                    },
+                    False => match c.same(100) {
+                        True => match string_eq_bit(name, "div") {
+                            True => SnapScan(st.ids, True, st.has_bv, st.has_eq, st.has_rel, True, True, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                            False => st,
+                        },
+                        False => match c.same(101) {
+                            True => match string_eq_bit(name, "eq_bit") {
+                                True => SnapScan(nat_add_uniq(117, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, True, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                False => st,
+                            },
+                            False => match c.same(102) {
+                                True => match string_eq_bit(name, "fits") {
+                                    True => SnapScan(nat_add_uniq(120, nat_add_uniq(121, st.ids)), True, True, st.has_eq, True, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                    False => st,
+                                },
+                                False => match c.same(108) {
+                                    True => match string_eq_bit(name, "low_mask") {
+                                        True => SnapScan(nat_add_uniq(103, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                        False => st,
+                                    },
+                                    False => match c.same(109) {
+                                        True => match string_eq_bit(name, "mul") {
+                                            True => SnapScan(nat_add_uniq(5, nat_add_uniq(10, st.ids)), True, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, True, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, True),
+                                            False => match string_eq_bit(name, "mod") {
+                                                True => SnapScan(st.ids, True, st.has_bv, st.has_eq, st.has_rel, True, True, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                False => match string_eq_bit(name, "modulus") {
+                                                    True => SnapScan(nat_add_uniq(122, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                    False => match string_eq_bit(name, "min_value") {
+                                                        True => SnapScan(nat_add_uniq(90, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                        False => match string_eq_bit(name, "max_value") {
+                                                            True => SnapScan(nat_add_uniq(91, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                            False => st,
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                        },
+                                        False => match c.same(110) {
+                                            True => match string_eq_bit(name, "neg") {
+                                                True => SnapScan(nat_add_uniq(4, st.ids), True, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, True, st.has_mul),
+                                                False => st,
+                                            },
+                                            False => match c.same(111) {
+                                                True => match string_eq_bit(name, "ofNat") {
+                                                    True => SnapScan(nat_add_uniq(86, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                    False => match string_eq_bit(name, "one") {
+                                                        True => SnapScan(nat_add_uniq(88, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                        False => st,
+                                                    },
+                                                },
+                                                False => match c.same(112) {
+                                                    True => match string_eq_bit(name, "pow") {
+                                                        True => SnapScan(nat_add_uniq(79, st.ids), True, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                        False => st,
+                                                    },
+                                                    False => st,
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+            False => match c.same(114) {
+                True => match string_eq_bit(name, "ripple_add") {
+                    True => SnapScan(nat_add_uniq(93, nat_add_uniq(9, st.ids)), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                    False => match string_eq_bit(name, "ripple_sub") {
+                        True => SnapScan(nat_add_uniq(95, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                        False => match string_eq_bit(name, "ripple_neg") {
+                            True => SnapScan(nat_add_uniq(97, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                            False => st,
+                        },
+                    },
+                },
+                False => match c.same(115) {
+                    True => match string_eq_bit(name, "sub") {
+                        True => SnapScan(nat_add_uniq(3, nat_add_uniq(82, st.ids)), True, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, True, st.has_bool_hint, st.has_add, True, st.has_neg, st.has_mul),
+                        False => match string_eq_bit(name, "shift_left") {
+                            True => SnapScan(nat_add_uniq(99, nat_add_uniq(10, st.ids)), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                            False => match string_eq_bit(name, "shift_right") {
+                                True => SnapScan(nat_add_uniq(100, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                False => st,
+                            },
+                        },
+                    },
+                    False => match c.same(116) {
+                        True => match string_eq_bit(name, "toNat") {
+                            True => SnapScan(st.ids, True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                            False => match string_eq_bit(name, "toInt") {
+                                True => SnapScan(nat_add_uniq(118, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                False => match string_eq_bit(name, "truncate") {
+                                    True => SnapScan(nat_add_uniq(105, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                    False => st,
+                                },
+                            },
+                        },
+                        False => match c.same(117) {
+                            True => match string_eq_bit(name, "u") || string_eq_bit(name, "u8") || string_eq_bit(name, "u16") || string_eq_bit(name, "u32") || string_eq_bit(name, "u64") {
+                                True => SnapScan(st.ids, True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                False => match string_eq_bit(name, "unsigned_lt") {
+                                    True => SnapScan(nat_add_uniq(113, st.ids), True, True, st.has_eq, True, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                    False => match string_eq_bit(name, "unsigned_le") {
+                                        True => SnapScan(nat_add_uniq(114, st.ids), True, True, st.has_eq, True, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                        False => match string_eq_bit(name, "unsigned_lt_bit") {
+                                            True => SnapScan(nat_add_uniq(115, st.ids), True, True, st.has_eq, True, st.has_divmod, st.has_nat_hint, True, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                            False => match string_eq_bit(name, "unsigned_le_bit") {
+                                                True => SnapScan(nat_add_uniq(116, st.ids), True, True, st.has_eq, True, st.has_divmod, st.has_nat_hint, True, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                False => st,
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                            False => match c.same(119) {
+                                True => match string_eq_bit(name, "word_of_nat") {
+                                    True => SnapScan(nat_add_uniq(112, nat_add_uniq(86, st.ids)), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                    False => match string_eq_bit(name, "widen_8_16") {
+                                        True => SnapScan(nat_add_uniq(106, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                        False => match string_eq_bit(name, "widen_8_32") {
+                                            True => SnapScan(nat_add_uniq(107, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                            False => match string_eq_bit(name, "widen_8_64") {
+                                                True => SnapScan(nat_add_uniq(108, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                False => match string_eq_bit(name, "widen_16_32") {
+                                                    True => SnapScan(nat_add_uniq(109, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                    False => match string_eq_bit(name, "widen_16_64") {
+                                                        True => SnapScan(nat_add_uniq(110, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                        False => match string_eq_bit(name, "widen_32_64") {
+                                                            True => SnapScan(nat_add_uniq(111, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                                            False => st,
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                                False => match c.same(122) {
+                                    True => match string_eq_bit(name, "zero") {
+                                        True => SnapScan(nat_add_uniq(87, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                        False => match string_eq_bit(name, "zero_extend") {
+                                            True => SnapScan(nat_add_uniq(104, st.ids), True, True, st.has_eq, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul),
+                                            False => st,
+                                        },
+                                    },
+                                    False => st,
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn scan_snap_nodes(nodes: List<SNode>, st: SnapScan) → SnapScan {
+    match nodes {
+        Nil => st,
+        Cons(n, rest) => match n.head {
+            SEq => scan_snap_nodes(rest, SnapScan(st.ids, True, st.has_bv, True, st.has_rel, st.has_divmod, st.has_nat_hint, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul)),
+            SLit(_) => scan_snap_nodes(rest, SnapScan(st.ids, True, st.has_bv, st.has_eq, st.has_rel, st.has_divmod, True, st.has_bool_hint, st.has_add, st.has_sub, st.has_neg, st.has_mul)),
+            SGlobal(_, name) => scan_snap_nodes(rest, scan_name_into(name, st)),
+            SCtor(_, _, name) => scan_snap_nodes(rest, scan_name_into(name, st)),
+            _ => scan_snap_nodes(rest, st),
+        },
+    }
+}
+
+// Look up ONLY the recognition heads that actually appear in `s.nodes` (plus 3 core type heads).
+// Returns `None` when `s.nodes` has no arithmetic atoms/relations at all (fail-fast in 1 RPC!).
+fn cut_refs_for_snap_ext(cache0: List<Pair<Nat, Option<GlobalRef>>>, s: SnapInfo) → Tac<Option<Pair<List<Pair<Nat, Option<GlobalRef>>>, CutRefs>>> {
+    shared(scan_snap_nodes(s.nodes, SnapScan::empty()), λ sc =>
+        match sc.has_arith {
+            False => pure(None),
+            True => {
+                let q0 = nat_add_uniq(0, nat_add_uniq(1, nat_add_uniq(17, sc.ids)));
+                let q1 = add_if_id(sc.has_eq, 75,
+                         add_if_id(sc.has_rel, 6,
+                         add_if_id(sc.has_rel, 7,
+                         add_if_id(sc.has_divmod, 9,
+                         add_if_id(sc.has_divmod, 10,
+                         add_if_id(sc.has_divmod, 13,
+                         add_if_id(sc.has_divmod, 14, q0)))))));
+                let q2 = add_if_id(sc.has_nat_hint || sc.has_rel || sc.has_bv || sc.has_eq, 18,
+                         add_if_id(sc.has_bv || sc.has_eq, 84,
+                         add_if_id(sc.has_bv || sc.has_eq, 85,
+                         add_if_id(sc.has_bv || sc.has_eq, 80, q1))));
+                let q3 = match sc.has_bv {
+                    False => q2,
+                    True => add_if_id(sc.has_add, 92,
+                            add_if_id(sc.has_sub, 94,
+                            add_if_id(sc.has_neg, 96,
+                            add_if_id(sc.has_mul, 98,
+                            add_if_id(sc.has_bool_hint, 135, q2))))),
+                };
+                lookup_ref_cache(cache0, q3).bind(λ cache1 => pure(Some(Pair(cache1, cut_refs_from_cache(cache1, sc.has_bv || sc.has_eq)))))
+            },
+        })
+}
+
+// Adapter from eager `CutRefs` to `Nat → Expr` (preserves `build_hxs` for `hgrind.hthr`).
+fn cut_refs_get(k: CutRefs, id: Nat) → Expr {
+    match id.leb(90) {
+        True => match id.leb(45) {
+            True => match id.leb(22) {
+                True => match id.leb(11) {
+                    True => match id.leb(5) {
+                        True => match id.leb(2) {
+                            True => match id.leb(1) { True => match id.leb(0) { True => rref(k.int_ty), False => rref(k.nat_ty) }, False => rref(k.int_add) },
+                            False => match id.leb(4) { True => match id.leb(3) { True => rref(k.int_sub), False => rref(k.int_neg) }, False => rref(k.int_mul) },
+                        },
+                        False => match id.leb(8) {
+                            True => match id.leb(7) { True => match id.leb(6) { True => rref(k.int_le), False => rref(k.int_lt) }, False => rref(k.int_modeq) },
+                            False => match id.leb(10) { True => match id.leb(9) { True => rref(k.nat_add), False => rref(k.nat_mul) }, False => rref(k.nat_le) },
+                        },
+                    },
+                    False => match id.leb(17) {
+                        True => match id.leb(14) {
+                            True => match id.leb(13) { True => match id.leb(12) { True => rref(k.nat_lt), False => rref(k.nat_div) }, False => rref(k.nat_mod) },
+                            False => match id.leb(16) { True => match id.leb(15) { True => rref(k.not_fn), False => rref(k.and_ty) }, False => rref(k.false_ty) },
+                        },
+                        False => match id.leb(20) {
+                            True => match id.leb(19) { True => match id.leb(18) { True => rref(k.mk_ofnat), False => rref(k.mk_negsucc) }, False => rref(k.mk_cterm) },
+                            False => match id.leb(21) { True => rref(k.mk_cpoly), False => rref(k.mk_cle) },
+                        },
+                    },
+                },
+                False => match id.leb(34) {
+                    True => match id.leb(28) {
+                        True => match id.leb(25) {
+                            True => match id.leb(24) { True => match id.leb(23) { True => rref(k.mk_ceq), False => rref(k.mk_cdvd) }, False => rref(k.mk_cne) },
+                            False => match id.leb(27) { True => match id.leb(26) { True => rref(k.mk_iatom), False => rref(k.mk_iconst) }, False => rref(k.mk_iadd) },
+                        },
+                        False => match id.leb(31) {
+                            True => match id.leb(30) { True => match id.leb(29) { True => rref(k.mk_isub), False => rref(k.mk_ineg) }, False => rref(k.mk_imull) },
+                            False => match id.leb(33) { True => match id.leb(32) { True => rref(k.mk_imulr), False => rref(k.mk_comb_le) }, False => rref(k.mk_subst_le) },
+                        },
+                    },
+                    False => match id.leb(40) {
+                        True => match id.leb(37) {
+                            True => match id.leb(36) { True => match id.leb(35) { True => rref(k.mk_comb_eq), False => rref(k.mk_tighten_le) }, False => rref(k.mk_div_eq) },
+                            False => match id.leb(39) { True => match id.leb(38) { True => rref(k.mk_antisym), False => rref(k.mk_eq_to_le) }, False => rref(k.mk_comb_dvd) },
+                        },
+                        False => match id.leb(43) {
+                            True => match id.leb(42) { True => match id.leb(41) { True => rref(k.mk_dvd_from_eq), False => rref(k.mk_dvd_triv) }, False => rref(k.mk_dvd_scale) },
+                            False => match id.leb(44) { True => rref(k.mk_dvd_shrink), False => rref(k.mk_dvd_cut) },
+                        },
+                    },
+                },
+            },
+            False => match id.leb(68) {
+                True => match id.leb(57) {
+                    True => match id.leb(51) {
+                        True => match id.leb(48) {
+                            True => match id.leb(47) { True => match id.leb(46) { True => rref(k.mk_pstep), False => rref(k.mk_pfalse_le) }, False => rref(k.mk_pfalse_eq) },
+                            False => match id.leb(50) { True => match id.leb(49) { True => rref(k.mk_pfalse_dvd), False => rref(k.mk_pfalse_ne) }, False => rref(k.mk_psplit_le) },
+                        },
+                        False => match id.leb(54) {
+                            True => match id.leb(53) { True => match id.leb(52) { True => rref(k.mk_psplit_ne), False => rref(k.mk_atoms_nil) }, False => rref(k.mk_atoms_cons) },
+                            False => match id.leb(56) { True => match id.leb(55) { True => rref(k.mk_bool), False => rref(k.catom_ty) }, False => rref(k.cterm_ty) },
+                        },
+                    },
+                    False => match id.leb(63) {
+                        True => match id.leb(60) {
+                            True => match id.leb(59) { True => match id.leb(58) { True => rref(k.catom_le), False => rref(k.catom_lt) }, False => rref(k.catom_eq) },
+                            False => match id.leb(62) { True => match id.leb(61) { True => rref(k.catom_ne), False => rref(k.catom_not_le) }, False => rref(k.catom_not_lt) },
+                        },
+                        False => match id.leb(66) {
+                            True => match id.leb(65) { True => match id.leb(64) { True => rref(k.catom_nat_nonneg), False => rref(k.catom_nat_eq) }, False => rref(k.catom_nat_ne) },
+                            False => match id.leb(67) { True => rref(k.catom_modeq), False => rref(k.cutsat_refute) },
+                        },
+                    },
+                },
+                False => match id.leb(79) {
+                    True => match id.leb(74) {
+                        True => match id.leb(71) {
+                            True => match id.leb(70) { True => match id.leb(69) { True => rref(k.by_contra_le), False => rref(k.by_contra_lt) }, False => rref(k.by_contra_eq) },
+                            False => match id.leb(73) { True => match id.leb(72) { True => rref(k.by_contra_nat_le), False => rref(k.by_contra_nat_lt) }, False => rref(k.by_contra_nat_eq) },
+                        },
+                        False => match id.leb(77) {
+                            True => match id.leb(76) { True => match id.leb(75) { True => rref(k.cneq_fn), False => rref(k.false_elim_fn) }, False => rref(k.nat_div_mul_add_mod) },
+                            False => match id.leb(78) { True => rref(k.nat_mod_lt), False => rref(k.nat_pow) },
+                        },
+                    },
+                    False => match id.leb(85) {
+                        True => match id.leb(82) {
+                            True => match id.leb(81) { True => match id.leb(80) { True => rref(k.bv_to_nat), False => rref(k.bv_to_nat_lt_pow) }, False => rref(k.bv.nat_sub) },
+                            False => match id.leb(84) { True => match id.leb(83) { True => rref(k.bv.nat_sub_le), False => rref(k.bv.bv_ty) }, False => rref(k.bv.u_ty) },
+                        },
+                        False => match id.leb(88) {
+                            True => match id.leb(87) { True => match id.leb(86) { True => rref(k.bv.bv_of_nat), False => rref(k.bv.bv_zero) }, False => rref(k.bv.bv_one) },
+                            False => match id.leb(89) { True => rref(k.bv.bv_all_ones), False => rref(k.bv.bv_min_value) },
+                        },
+                    },
+                },
+            },
+        },
+        False => match id.leb(136) {
+            True => match id.leb(113) {
+                True => match id.leb(102) {
+                    True => match id.leb(96) {
+                        True => match id.leb(93) {
+                            True => match id.leb(92) { True => match id.leb(91) { True => rref(k.bv.bv_max_value), False => rref(k.bv.bv_add) }, False => rref(k.bv.bv_ripple_add) },
+                            False => match id.leb(95) { True => match id.leb(94) { True => rref(k.bv.bv_sub), False => rref(k.bv.bv_ripple_sub) }, False => rref(k.bv.bv_neg) },
+                        },
+                        False => match id.leb(99) {
+                            True => match id.leb(98) { True => match id.leb(97) { True => rref(k.bv.bv_ripple_neg), False => rref(k.bv.bv_mul) }, False => rref(k.bv.bv_shl) },
+                            False => match id.leb(101) { True => match id.leb(100) { True => rref(k.bv.bv_shr), False => rref(k.bv.bv_band) }, False => rref(k.bv.bv_bor) },
+                        },
+                    },
+                    False => match id.leb(108) {
+                        True => match id.leb(105) {
+                            True => match id.leb(104) { True => match id.leb(103) { True => rref(k.bv.bv_low_mask), False => rref(k.bv.bv_zero_extend) }, False => rref(k.bv.bv_truncate) },
+                            False => match id.leb(107) { True => match id.leb(106) { True => rref(k.bv.bv_widen_8_16), False => rref(k.bv.bv_widen_8_32) }, False => rref(k.bv.bv_widen_8_64) },
+                        },
+                        False => match id.leb(111) {
+                            True => match id.leb(110) { True => match id.leb(109) { True => rref(k.bv.bv_widen_16_32), False => rref(k.bv.bv_widen_16_64) }, False => rref(k.bv.bv_widen_32_64) },
+                            False => match id.leb(112) { True => rref(k.bv.bv_word_of_nat), False => rref(k.bv.bv_unsigned_lt) },
+                        },
+                    },
+                },
+                False => match id.leb(125) {
+                    True => match id.leb(119) {
+                        True => match id.leb(116) {
+                            True => match id.leb(115) { True => match id.leb(114) { True => rref(k.bv.bv_unsigned_le), False => rref(k.bv.bv_unsigned_lt_bit) }, False => rref(k.bv.bv_unsigned_le_bit) },
+                            False => match id.leb(118) { True => match id.leb(117) { True => rref(k.bv.bv_eq_bit), False => rref(k.bv.bv_to_int) }, False => rref(k.bv.bv_to_int_modeq) },
+                        },
+                        False => match id.leb(122) {
+                            True => match id.leb(121) { True => match id.leb(120) { True => rref(k.bv.nat_fits), False => rref(k.bv.bv_fits) }, False => rref(k.bv.bv_modulus) },
+                            False => match id.leb(124) { True => match id.leb(123) { True => rref(k.bv.u8_mod), False => rref(k.bv.u16_mod) }, False => rref(k.bv.u32_mod) },
+                        },
+                    },
+                    False => match id.leb(131) {
+                        True => match id.leb(128) {
+                            True => match id.leb(127) { True => match id.leb(126) { True => rref(k.bv.u64_mod), False => rref(k.bv.u8_max) }, False => rref(k.bv.u16_max) },
+                            False => match id.leb(130) { True => match id.leb(129) { True => rref(k.bv.u32_max), False => rref(k.bv.u64_max) }, False => rref(k.bv.i8_half) },
+                        },
+                        False => match id.leb(134) {
+                            True => match id.leb(133) { True => match id.leb(132) { True => rref(k.bv.i16_half), False => rref(k.bv.i32_half) }, False => rref(k.bv.i64_half) },
+                            False => match id.leb(135) { True => rref(k.bv.bool_ty), False => rref(k.bc.mk_cor_le) },
+                        },
+                    },
+                },
+            },
+            False => match id.leb(159) {
+                True => match id.leb(148) {
+                    True => match id.leb(142) {
+                        True => match id.leb(139) {
+                            True => match id.leb(138) { True => match id.leb(137) { True => rref(k.bc.mk_psplit_or), False => rref(k.bc.proj_l) }, False => rref(k.bc.proj_r) },
+                            False => match id.leb(141) { True => match id.leb(140) { True => rref(k.bc.by_contra_bv_eq), False => rref(k.bc.nat_le_sub_add) }, False => rref(k.bc.catom_nat_sub_or) },
+                        },
+                        False => match id.leb(145) {
+                            True => match id.leb(144) { True => match id.leb(143) { True => rref(k.bc.catom_dvd_of_nat_mod), False => rref(k.bc.catom_le_of_nat_mod) }, False => rref(k.bc.catom_lt_of_nat_mod) },
+                            False => match id.leb(147) { True => match id.leb(146) { True => rref(k.bc.bv_one_toNat), False => rref(k.bc.bv_all_ones_toNat) }, False => rref(k.bc.bv_toNat_mul_const_l) },
+                        },
+                    },
+                    False => match id.leb(154) {
+                        True => match id.leb(151) {
+                            True => match id.leb(150) { True => match id.leb(149) { True => rref(k.bc.bv_toNat_mul_const_r), False => rref(k.bc.bv_toNat_shl_ge) }, False => rref(k.bc.bv_toNat_band_mask_ofNat) },
+                            False => match id.leb(153) { True => match id.leb(152) { True => rref(k.bc.bv_toNat_truncate_mod), False => rref(k.bc.bv_sub_le_add) }, False => rref(k.bc.catom_bv_sub_dvd) },
+                        },
+                        False => match id.leb(157) {
+                            True => match id.leb(156) { True => match id.leb(155) { True => rref(k.bc.catom_bv_neg_dvd), False => rref(k.bc.catom_bv_eq) }, False => rref(k.bc.catom_bv_ne) },
+                            False => match id.leb(158) { True => rref(k.bc.bv_unsigned_le_bit_true), False => rref(k.bc.bv_unsigned_le_bit_false) },
+                        },
+                    },
+                },
+                False => match id.leb(170) {
+                    True => match id.leb(165) {
+                        True => match id.leb(162) {
+                            True => match id.leb(161) { True => match id.leb(160) { True => rref(k.bc.bv_zero_toNat), False => rref(k.bc.bv_toNat_ofNat_mod) }, False => rref(k.bc.bv_toNat_add_mod) },
+                            False => match id.leb(164) { True => match id.leb(163) { True => rref(k.bc.bv_toNat_shl_mod), False => rref(k.bc.bv_toNat_shr_le) }, False => rref(k.bc.bv_toNat_shr_lt) },
+                        },
+                        False => match id.leb(168) {
+                            True => match id.leb(167) { True => match id.leb(166) { True => rref(k.bc.bv_toNat_band_le_l), False => rref(k.bc.bv_toNat_band_le_r) }, False => rref(k.bc.bv_toNat_band_low_mask) },
+                            False => match id.leb(169) { True => rref(k.bc.bv_toNat_bor_le_add), False => rref(k.bc.bv_toNat_zero_extend) },
+                        },
+                    },
+                    False => match id.leb(176) {
+                        True => match id.leb(173) {
+                            True => match id.leb(172) { True => match id.leb(171) { True => rref(k.bc.bv_word_of_nat_eq), False => rref(k.bc.bv_lt_of_lt_bit) }, False => rref(k.bc.bv_ge_of_lt_bit_f) },
+                            False => match id.leb(175) { True => match id.leb(174) { True => rref(k.bc.bv_le_of_le_bit), False => rref(k.bc.bv_gt_of_le_bit_f) }, False => rref(k.bc.bv_eq_of_eq_bit) },
+                        },
+                        False => match id.leb(179) {
+                            True => match id.leb(178) { True => match id.leb(177) { True => rref(k.bc.bv_ne_of_eq_bit), False => rref(k.bc.bv_lt_bit_true) }, False => rref(k.bc.bv_lt_bit_false) },
+                            False => match id.leb(180) { True => rref(k.bc.bv_eq_bit_of_eq), False => rref(k.bc.bv_eq_bit_of_ne) },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Syntax serialization (`Int`, `CPoly`, `CAtom`, `CStep`, `CProof` -> `Expr`)
+
+fn int_to_expr_r(get: Nat → Expr, x: Int) → Expr {
+    match x {
+        OfNat(n) => App(get(18), NatLit(n)),
+        NegSucc(n) => App(get(19), NatLit(n)),
+    }
+}
+
+fn int_to_expr(k: CutRefs, x: Int) → Expr {
+    match x {
+        OfNat(n) => App(rref(k.mk_ofnat), NatLit(n)),
+        NegSucc(n) => App(rref(k.mk_negsucc), NatLit(n)),
+    }
+}
+
+fn bool_to_expr_r(get: Nat → Expr, b: Bool) → Expr {
+    App(get(55), match b { False => NatLit(0), True => NatLit(1) })
+}
+
+fn bool_to_expr(k: CutRefs, b: Bool) → Expr {
+    App(rref(k.mk_bool), match b { False => NatLit(0), True => NatLit(1) })
+}
+
+fn rfl_expr(kit: KitRefs) → Expr { App(App(Global(kit.rfl), Blank), Blank) }
+
+fn list_to_expr<A>(kit: KitRefs, ty: Expr, f: A → Expr, xs: List<A>) → Expr {
+    match xs {
+        Nil => App(App(Global(kit.nil), ty), Hd(kit.triv)),
+        Cons(x, rest) => App(App(App(Global(kit.cons), ty), f(x)), list_to_expr(kit, ty, f, rest)),
+    }
+}
+
+fn cterm_to_expr_r(get: Nat → Expr, t: CTerm) → Expr {
+    App(App(get(20), int_to_expr_r(get, t.coeff)), NatLit(t.var))
+}
+
+fn cterm_to_expr(k: CutRefs, t: CTerm) → Expr {
+    App(App(rref(k.mk_cterm), int_to_expr(k, t.coeff)), NatLit(t.var))
+}
+
+fn cpoly_to_expr_r(kit: KitRefs, get: Nat → Expr, p: CPoly) → Expr {
+    App(App(get(21), list_to_expr(kit, get(57), λ t => cterm_to_expr_r(get, t), p.terms)), int_to_expr_r(get, p.const))
+}
+
+fn cpoly_to_expr(kit: KitRefs, k: CutRefs, p: CPoly) → Expr {
+    App(App(rref(k.mk_cpoly), list_to_expr(kit, rref(k.cterm_ty), λ t => cterm_to_expr(k, t), p.terms)), int_to_expr(k, p.const))
+}
+
+fn catom_to_expr_r(kit: KitRefs, get: Nat → Expr, a: CAtom) → Expr {
+    match a {
+        CLe(p) => App(get(22), cpoly_to_expr_r(kit, get, p)),
+        CEq(p) => App(get(23), cpoly_to_expr_r(kit, get, p)),
+        CDvd(d, p) => App(App(get(24), NatLit(d)), cpoly_to_expr_r(kit, get, p)),
+        CNe(p) => App(get(25), cpoly_to_expr_r(kit, get, p)),
+        COrLe(p1, p2) => App(App(get(136), cpoly_to_expr_r(kit, get, p1)), cpoly_to_expr_r(kit, get, p2)),
+    }
+}
+
+fn catom_to_expr(kit: KitRefs, k: CutRefs, a: CAtom) → Expr {
+    match a {
+        CLe(p) => App(rref(k.mk_cle), cpoly_to_expr(kit, k, p)),
+        CEq(p) => App(rref(k.mk_ceq), cpoly_to_expr(kit, k, p)),
+        CDvd(d, p) => App(App(rref(k.mk_cdvd), NatLit(d)), cpoly_to_expr(kit, k, p)),
+        CNe(p) => App(rref(k.mk_cne), cpoly_to_expr(kit, k, p)),
+        COrLe(p1, p2) => App(App(rref(k.bc.mk_cor_le), cpoly_to_expr(kit, k, p1)), cpoly_to_expr(kit, k, p2)),
+    }
+}
+
+fn iexpr_to_expr_r(get: Nat → Expr, remap: Nat → Nat, e: IExpr) → Expr {
+    match e {
+        IAtom(i) => App(get(26), NatLit(remap(i))),
+        IConst(c) => App(get(27), int_to_expr_r(get, c)),
+        IAdd(a, b) => App(App(get(28), iexpr_to_expr_r(get, remap, a)), iexpr_to_expr_r(get, remap, b)),
+        ISub(a, b) => App(App(get(29), iexpr_to_expr_r(get, remap, a)), iexpr_to_expr_r(get, remap, b)),
+        INeg(a) => App(get(30), iexpr_to_expr_r(get, remap, a)),
+        IMulL(c, a) => App(App(get(31), int_to_expr_r(get, c)), iexpr_to_expr_r(get, remap, a)),
+        IMulR(a, c) => App(App(get(32), iexpr_to_expr_r(get, remap, a)), int_to_expr_r(get, c)),
+    }
+}
+
+fn iexpr_to_expr(k: CutRefs, e: IExpr) → Expr {
+    match e {
+        IAtom(i) => App(rref(k.mk_iatom), NatLit(i)),
+        IConst(c) => App(rref(k.mk_iconst), int_to_expr(k, c)),
+        IAdd(a, b) => App(App(rref(k.mk_iadd), iexpr_to_expr(k, a)), iexpr_to_expr(k, b)),
+        ISub(a, b) => App(App(rref(k.mk_isub), iexpr_to_expr(k, a)), iexpr_to_expr(k, b)),
+        INeg(a) => App(rref(k.mk_ineg), iexpr_to_expr(k, a)),
+        IMulL(c, a) => App(App(rref(k.mk_imull), int_to_expr(k, c)), iexpr_to_expr(k, a)),
+        IMulR(a, c) => App(App(rref(k.mk_imulr), iexpr_to_expr(k, a)), int_to_expr(k, c)),
+    }
+}
+
+fn cstep_to_expr_r(kit: KitRefs, get: Nat → Expr, s: CStep) → Expr {
+    match s {
+        SCombLe(out, c1, i1, c2, i2) => App(App(App(App(App(get(33), NatLit(out)), NatLit(c1)), NatLit(i1)), NatLit(c2)), NatLit(i2)),
+        SSubstLe(out, il, c, ie) => App(App(App(App(get(34), NatLit(out)), NatLit(il)), int_to_expr_r(get, c)), NatLit(ie)),
+        SCombEq(out, c1, i1, c2, i2) => App(App(App(App(App(get(35), NatLit(out)), int_to_expr_r(get, c1)), NatLit(i1)), int_to_expr_r(get, c2)), NatLit(i2)),
+        STightenLe(out, d, i) => App(App(App(get(36), NatLit(out)), NatLit(d)), NatLit(i)),
+        SDivEq(out, d, i) => App(App(App(get(37), NatLit(out)), NatLit(d)), NatLit(i)),
+        SAntiSym(out, i1, i2) => App(App(App(get(38), NatLit(out)), NatLit(i1)), NatLit(i2)),
+        SEqToLe(out, ie, neg) => App(App(App(get(39), NatLit(out)), NatLit(ie)), bool_to_expr_r(get, neg)),
+        SCombDvd(out, d, c1, i1, c2, i2) => App(App(App(App(App(App(get(40), NatLit(out)), NatLit(d)), int_to_expr_r(get, c1)), NatLit(i1)), int_to_expr_r(get, c2)), NatLit(i2)),
+        SDvdFromEq(out, d, ie) => App(App(App(get(41), NatLit(out)), NatLit(d)), NatLit(ie)),
+        SDvdTriv(out, d, p) => App(App(App(get(42), NatLit(out)), NatLit(d)), cpoly_to_expr_r(kit, get, p)),
+        SDvdScale(out, m, id) => App(App(App(get(43), NatLit(out)), NatLit(m)), NatLit(id)),
+        SDvdShrink(out, dn, id) => App(App(App(get(44), NatLit(out)), NatLit(dn)), NatLit(id)),
+        SDvdCut(out, id, il) => App(App(App(get(45), NatLit(out)), NatLit(id)), NatLit(il)),
+    }
+}
+
+fn cstep_to_expr(kit: KitRefs, k: CutRefs, s: CStep) → Expr {
+    match s {
+        SCombLe(out, c1, i1, c2, i2) => App(App(App(App(App(rref(k.mk_comb_le), NatLit(out)), NatLit(c1)), NatLit(i1)), NatLit(c2)), NatLit(i2)),
+        SSubstLe(out, il, c, ie) => App(App(App(App(rref(k.mk_subst_le), NatLit(out)), NatLit(il)), int_to_expr(k, c)), NatLit(ie)),
+        SCombEq(out, c1, i1, c2, i2) => App(App(App(App(App(rref(k.mk_comb_eq), NatLit(out)), int_to_expr(k, c1)), NatLit(i1)), int_to_expr(k, c2)), NatLit(i2)),
+        STightenLe(out, d, i) => App(App(App(rref(k.mk_tighten_le), NatLit(out)), NatLit(d)), NatLit(i)),
+        SDivEq(out, d, i) => App(App(App(rref(k.mk_div_eq), NatLit(out)), NatLit(d)), NatLit(i)),
+        SAntiSym(out, i1, i2) => App(App(App(rref(k.mk_antisym), NatLit(out)), NatLit(i1)), NatLit(i2)),
+        SEqToLe(out, ie, neg) => App(App(App(rref(k.mk_eq_to_le), NatLit(out)), NatLit(ie)), bool_to_expr(k, neg)),
+        SCombDvd(out, d, c1, i1, c2, i2) => App(App(App(App(App(App(rref(k.mk_comb_dvd), NatLit(out)), NatLit(d)), int_to_expr(k, c1)), NatLit(i1)), int_to_expr(k, c2)), NatLit(i2)),
+        SDvdFromEq(out, d, ie) => App(App(App(rref(k.mk_dvd_from_eq), NatLit(out)), NatLit(d)), NatLit(ie)),
+        SDvdTriv(out, d, p) => App(App(App(rref(k.mk_dvd_triv), NatLit(out)), NatLit(d)), cpoly_to_expr(kit, k, p)),
+        SDvdScale(out, m, id) => App(App(App(rref(k.mk_dvd_scale), NatLit(out)), NatLit(m)), NatLit(id)),
+        SDvdShrink(out, dn, id) => App(App(App(rref(k.mk_dvd_shrink), NatLit(out)), NatLit(dn)), NatLit(id)),
+        SDvdCut(out, id, il) => App(App(App(rref(k.mk_dvd_cut), NatLit(out)), NatLit(id)), NatLit(il)),
+    }
+}
+
+fn cproof_to_expr_r(kit: KitRefs, get: Nat → Expr, prf: CProof) → Expr {
+    match prf {
+        PStep(s, rest) => App(App(get(46), cstep_to_expr_r(kit, get, s)), cproof_to_expr_r(kit, get, rest)),
+        PFalseLe(i) => App(get(47), NatLit(i)),
+        PFalseEq(i) => App(get(48), NatLit(i)),
+        PFalseDvd(i) => App(get(49), NatLit(i)),
+        PFalseNe(in1, ie) => App(App(get(50), NatLit(in1)), NatLit(ie)),
+        PSplitLe(p, ol, bl, og, bg) =>
+            App(App(App(App(App(get(51), cpoly_to_expr_r(kit, get, p)), NatLit(ol)), cproof_to_expr_r(kit, get, bl)), NatLit(og)), cproof_to_expr_r(kit, get, bg)),
+        PSplitNe(in1, ol, bl, og, bg) =>
+            App(App(App(App(App(get(52), NatLit(in1)), NatLit(ol)), cproof_to_expr_r(kit, get, bl)), NatLit(og)), cproof_to_expr_r(kit, get, bg)),
+        PSplitOr(io, o1, b1, o2, b2) =>
+            App(App(App(App(App(get(137), NatLit(io)), NatLit(o1)), cproof_to_expr_r(kit, get, b1)), NatLit(o2)), cproof_to_expr_r(kit, get, b2)),
+    }
+}
+
+fn cproof_to_expr(kit: KitRefs, k: CutRefs, prf: CProof) → Expr {
+    match prf {
+        PStep(s, rest) => App(App(rref(k.mk_pstep), cstep_to_expr(kit, k, s)), cproof_to_expr(kit, k, rest)),
+        PFalseLe(i) => App(rref(k.mk_pfalse_le), NatLit(i)),
+        PFalseEq(i) => App(rref(k.mk_pfalse_eq), NatLit(i)),
+        PFalseDvd(i) => App(rref(k.mk_pfalse_dvd), NatLit(i)),
+        PFalseNe(in1, ie) => App(App(rref(k.mk_pfalse_ne), NatLit(in1)), NatLit(ie)),
+        PSplitLe(p, ol, bl, og, bg) =>
+            App(App(App(App(App(rref(k.mk_psplit_le), cpoly_to_expr(kit, k, p)), NatLit(ol)), cproof_to_expr(kit, k, bl)), NatLit(og)), cproof_to_expr(kit, k, bg)),
+        PSplitNe(in1, ol, bl, og, bg) =>
+            App(App(App(App(App(rref(k.mk_psplit_ne), NatLit(in1)), NatLit(ol)), cproof_to_expr(kit, k, bl)), NatLit(og)), cproof_to_expr(kit, k, bg)),
+        PSplitOr(io, o1, b1, o2, b2) =>
+            App(App(App(App(App(rref(k.bc.mk_psplit_or), NatLit(io)), NatLit(o1)), cproof_to_expr(kit, k, b1)), NatLit(o2)), cproof_to_expr(kit, k, b2)),
+    }
+}
+
+// Demand-driven emit ref collection (collects ONLY constructors/bridges used in pruned proof!)
+fn collect_int_refs(x: Int, acc: List<Nat>) → List<Nat> {
+    match x {
+        OfNat(_) => nat_add_uniq(18, acc),
+        NegSucc(_) => nat_add_uniq(19, acc),
+    }
+}
+
+fn collect_terms_refs(ts: List<CTerm>, acc: List<Nat>) → List<Nat> {
+    match ts {
+        Nil => acc,
+        Cons(t, rest) => collect_terms_refs(rest, nat_add_uniq(20, collect_int_refs(t.coeff, acc))),
+    }
+}
+
+fn collect_cpoly_refs(p: CPoly, acc: List<Nat>) → List<Nat> {
+    let a1 = nat_add_uniq(21, nat_add_uniq(57, collect_int_refs(p.const, acc)));
+    collect_terms_refs(p.terms, a1)
+}
+
+fn collect_catom_refs(a: CAtom, acc: List<Nat>) → List<Nat> {
+    match a {
+        CLe(p) => collect_cpoly_refs(p, nat_add_uniq(22, acc)),
+        CEq(p) => collect_cpoly_refs(p, nat_add_uniq(23, acc)),
+        CDvd(_, p) => collect_cpoly_refs(p, nat_add_uniq(24, acc)),
+        CNe(p) => collect_cpoly_refs(p, nat_add_uniq(25, acc)),
+        COrLe(p1, p2) => collect_cpoly_refs(p2, collect_cpoly_refs(p1, nat_add_uniq(136, acc))),
+    }
+}
+
+fn collect_iexpr_refs(e: IExpr, acc: List<Nat>) → List<Nat> {
+    match e {
+        IAtom(_) => nat_add_uniq(26, acc),
+        IConst(c) => collect_int_refs(c, nat_add_uniq(27, acc)),
+        IAdd(a, b) => collect_iexpr_refs(b, collect_iexpr_refs(a, nat_add_uniq(28, acc))),
+        ISub(a, b) => collect_iexpr_refs(b, collect_iexpr_refs(a, nat_add_uniq(29, acc))),
+        INeg(a) => collect_iexpr_refs(a, nat_add_uniq(30, acc)),
+        IMulL(c, a) => collect_iexpr_refs(a, collect_int_refs(c, nat_add_uniq(31, acc))),
+        IMulR(a, c) => collect_iexpr_refs(a, collect_int_refs(c, nat_add_uniq(32, acc))),
+    }
+}
+
+fn collect_cstep_refs(s: CStep, acc: List<Nat>) → List<Nat> {
+    match s {
+        SCombLe(_, _, _, _, _) => nat_add_uniq(33, acc),
+        SSubstLe(_, _, c, _) => collect_int_refs(c, nat_add_uniq(34, acc)),
+        SCombEq(_, c1, _, c2, _) => collect_int_refs(c2, collect_int_refs(c1, nat_add_uniq(35, acc))),
+        STightenLe(_, _, _) => nat_add_uniq(36, acc),
+        SDivEq(_, _, _) => nat_add_uniq(37, acc),
+        SAntiSym(_, _, _) => nat_add_uniq(38, acc),
+        SEqToLe(_, _, _) => nat_add_uniq(55, nat_add_uniq(39, acc)),
+        SCombDvd(_, _, c1, _, c2, _) => collect_int_refs(c2, collect_int_refs(c1, nat_add_uniq(40, acc))),
+        SDvdFromEq(_, _, _) => nat_add_uniq(41, acc),
+        SDvdTriv(_, _, p) => collect_cpoly_refs(p, nat_add_uniq(42, acc)),
+        SDvdScale(_, _, _) => nat_add_uniq(43, acc),
+        SDvdShrink(_, _, _) => nat_add_uniq(44, acc),
+        SDvdCut(_, _, _) => nat_add_uniq(45, acc),
+    }
+}
+
+fn collect_cproof_refs(prf: CProof, acc: List<Nat>) → List<Nat> {
+    match prf {
+        PStep(s, rest) => collect_cproof_refs(rest, collect_cstep_refs(s, nat_add_uniq(46, acc))),
+        PFalseLe(_) => nat_add_uniq(47, acc),
+        PFalseEq(_) => nat_add_uniq(48, acc),
+        PFalseDvd(_) => nat_add_uniq(49, acc),
+        PFalseNe(_, _) => nat_add_uniq(50, acc),
+        PSplitLe(p, _, bl, _, bg) => collect_cproof_refs(bg, collect_cproof_refs(bl, collect_cpoly_refs(p, nat_add_uniq(51, acc)))),
+        PSplitNe(_, _, bl, _, bg) => collect_cproof_refs(bg, collect_cproof_refs(bl, nat_add_uniq(52, acc))),
+        PSplitOr(_, _, b1, _, b2) => collect_cproof_refs(b2, collect_cproof_refs(b1, nat_add_uniq(137, acc))),
+    }
+}
+
+fn iexpr_vars(e: IExpr, acc: List<Nat>) → List<Nat> {
+    match e {
+        IAtom(i) => match nat_in(acc, i) { True => acc, False => Cons(i, acc) },
+        IConst(_) => acc,
+        IAdd(a, b) => iexpr_vars(b, iexpr_vars(a, acc)),
+        ISub(a, b) => iexpr_vars(b, iexpr_vars(a, acc)),
+        INeg(a) => iexpr_vars(a, acc),
+        IMulL(_, a) => iexpr_vars(a, acc),
+        IMulR(a, _) => iexpr_vars(a, acc),
+    }
+}

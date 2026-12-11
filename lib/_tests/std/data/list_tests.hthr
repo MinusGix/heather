@@ -15,6 +15,8 @@ theorem c_len(): three().len() = 3 { refl }
 theorem c_take(): three().take(2) = [1, 2] { refl }
 theorem c_drop(): three().drop(2) = [3] { refl }
 theorem c_rev(): three().rev() = [3, 2, 1] { refl }
+theorem c_rev_fast(): three().rev_fast() = [3, 2, 1] { refl }
+theorem c_rev_acc(): three().rev_acc(four()) = [3, 2, 1, 4] { refl }
 theorem c_foldr(): three().foldr(λ (a: Nat) (b: Nat) => a.add(b), 0) = 6 { refl }
 theorem c_foldl(): three().foldl(λ (a: Nat) (b: Nat) => a.add(b), 0) = 6 { refl }
 theorem c_list_fold():

@@ -338,24 +338,50 @@ theorem cutsat_u64_mod_succ(x: u64, h: x.toNat() + 1 < U64_MOD):
     by cutsat()
 }
 
-// 21. Refusal controls: satisfiable goals report concrete counterexample models,
-// and non-arithmetic goals fail fast in 1 RPC without looking up bridge refs.
+// 21. Refusal controls: satisfiable goals report concrete counterexample models
+// mapped to source variable/atom names, distinguish modular BitVec(w)
+// overflow/wraparound (holds over ℤ, fails in BitVec(w)) from missing bounds
+// (fails in both ℤ and BitVec(w)), and non-arithmetic goals fail fast in 1 RPC.
 // expect-error: cutsat: no arithmetic constraints
 theorem cutsat_refuses_non_arith(A, B: Type, h: A): B {
     by cutsat()
 }
 
-// expect-error: cutsat: satisfiable
+// expect-error: cutsat: satisfiable (counterexample: x = -1, y = 0)
 theorem cutsat_refuses_sat(x, y: Int, h: x <= y): y <= x {
     by cutsat()
 }
 
-// expect-error: cutsat: satisfiable
+// expect-error: cutsat: satisfiable (counterexample: a = 0, b = 0)
+theorem cutsat_refuses_nat_strict(a, b: Nat, h: a <= b): a < b {
+    by cutsat()
+}
+
+// expect-error: cutsat: satisfiable — goal holds over integers (ℤ) but fails in BitVec(64) due to modular overflow/wraparound
+// expect-error: a = 18446744073709551615, b = 1, a + b = 0
 theorem cutsat_refuses_u64_add_no_guard(a, b: u64): (a + b).toNat() = a.toNat() + b.toNat() {
     by cutsat()
 }
 
-// expect-error: cutsat: satisfiable
+// expect-error: cutsat: satisfiable — goal holds over integers (ℤ) but fails in BitVec(64) due to modular overflow/wraparound
+// expect-error: x = 18446744073709551615, x + 1 = 0
+theorem cutsat_refuses_u64_inc_overflow(x: u64): x.toNat() < (x + 1).toNat() {
+    by cutsat()
+}
+
+// expect-error: cutsat: satisfiable — goal holds over integers (ℤ) but fails in BitVec(64) due to modular overflow/wraparound
+// expect-error: a - b = 18446744073709551615
+theorem cutsat_refuses_u64_sub_underflow(a, b: u64): (a - b).toNat() <= a.toNat() {
+    by cutsat()
+}
+
+// expect-error: cutsat: satisfiable — fails in both integers (ℤ) and BitVec(64), likely missing bound
+// expect-error: counterexample: a = 6, b = 0, a + b = 6
+theorem cutsat_refuses_u64_add_missing_bound(a, b: u64, h: (a + b).toNat() <= 10): a.toNat() <= 5 {
+    by cutsat()
+}
+
+// expect-error: cutsat: satisfiable (counterexample: b = 1, a = 0, a - b = 0)
 theorem cutsat_refuses_nat_sub_unguarded(a, b: Nat): (a - b) + b = a {
     by cutsat()
 }

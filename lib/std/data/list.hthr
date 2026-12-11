@@ -161,6 +161,33 @@ fn List::rev<A>(self xs: List<A>) → List<A> {
     }
 }
 
+// O(N) tail-recursive list reversal via an accumulator (`List::rev` keeps its
+// structural `t.rev() ++ [h]` unfolding for definitional proofs).
+fn List::rev_acc<A>(self xs: List<A>, acc: List<A>) → List<A> {
+    match xs {
+        Nil => acc,
+        Cons(h, t) => t.rev_acc(Cons(h, acc)),
+    }
+}
+
+fn List::rev_fast<A>(self xs: List<A>) → List<A> {
+    xs.rev_acc(Nil)
+}
+
+theorem List::rev_acc_eq<A>(self xs: List<A>):
+    (acc: List<A>) → xs.rev_acc(acc) = xs.rev() ++ acc
+{
+    match xs {
+        Nil => λ _ => refl,
+        Cons(h, t) => λ acc =>
+            trans(t.rev_acc_eq(Cons(h, acc)), sym(t.rev().append_assoc(Cons(h, Nil), acc))),
+    }
+}
+
+theorem List::rev_fast_eq_rev<A>(self xs: List<A>): xs.rev_fast() = xs.rev() {
+    trans(xs.rev_acc_eq(Nil), xs.rev().append_nil())
+}
+
 theorem List::rev_append<A>(self xs: List<A>, ys: List<A>):
     (xs ++ ys).rev() = ys.rev() ++ xs.rev()
 {
