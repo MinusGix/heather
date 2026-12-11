@@ -1,7 +1,7 @@
 # The `heather` command line: one grammar, one event stream, a visible verdict
 
-Status: **proposal, 2026-12-11; a draft for Minus's review.** Nothing below is
-built. Tracker: [cli-frontend-redesign](../../issues/cli-frontend-redesign.md).
+Status: **proposal, 2026-12-11; direction accepted and its open questions
+decided by Minus the same day (§13).** Nothing below is built yet. Tracker: [cli-frontend-redesign](../../issues/cli-frontend-redesign.md).
 
 The `heather` binary grew one subcommand at a time, each with its own
 hand-written parser, and the repository grew a second front door beside it
@@ -291,7 +291,7 @@ line, principle 2 holds. The assurance record names the selection (§6.3).
 Resolution failures are diagnostics like any other:
 
 ```text
-error[cli/unknown-target]: no declaration `list::List::len_apend`
+error[cli-unknown-target]: no declaration `list::List::len_apend`
   help: did you mean `list::List::len_append` (lib/std/data/list.hthr:99)?
 ```
 
@@ -339,7 +339,7 @@ verdict can only be selected with `-P`, never by default.
 - **Usage errors are diagnostics**, not usage dumps:
 
   ```text
-  error[cli/unknown-flag]: `heather check` has no option `--acept-stale-images`
+  error[cli-unknown-flag]: `heather check` has no option `--acept-stale-images`
     help: did you mean `--accept-stale-images`?
     note: `heather check --help` lists its options
   ```
@@ -351,15 +351,19 @@ verdict can only be selected with `-P`, never by default.
 
 ## 5. Configuration
 
-### 5.1 A workspace manifest
+### 5.1 Workspace configuration: `.heather/config.toml`
 
-The proposal adds a `heather.toml` at the workspace root. `heather` finds it
-by walking up from the current directory, as Cargo does. This removes the
+The proposal adds a `.heather/config.toml` at the workspace root, matching
+Cargo's `.cargo/config.toml`. `heather` finds it by walking up from the
+current directory to the nearest `.heather/` directory, as Cargo does. A
+`.heather/` directory also leaves the name `heather.toml` free for a future
+package manifest, and gives the workspace a natural home for other local
+state later. This removes the
 dependence on the working directory (§1.1), and gives the repository a place
 for settings that today live in `CLAUDE.md`'s rules:
 
 ```toml
-# heather.toml — a workspace marker, not a package manifest.
+# .heather/config.toml — workspace configuration, not a package manifest.
 [paths]
 search = ["lib/std", "lib"]           # replaces the cwd-relative default
 
@@ -383,7 +387,9 @@ dependencies are not in it.** That design belongs to the modules horizon
 (`docs/language/modules-design.md` §8), and the format leaves room for it.
 Outside any workspace, `heather` behaves as it does today, with no rails and
 the current default search path, so users get none of the development
-machinery.
+machinery. As with Cargo, a user-level `~/.heather/config.toml` may also
+exist; it may set presentation only (colour, format), and it never makes a
+directory a workspace.
 
 `--limits` stays a flag, as [limits-flag](../../issues/limits-flag.md)
 decided ("it shouldn't be in the command line" of users). The only change is
@@ -412,9 +418,9 @@ must remember.
 
 ```text
 $ heather env
-workspace       /home/user/heather                     heather.toml
-search-path     lib/std, lib                           heather.toml [paths]
-limits          memory=8G,cpu=120,core=0               heather.toml [defaults]
+workspace       /home/user/heather                     .heather/config.toml
+search-path     lib/std, lib                           .heather/config.toml [paths]
+limits          memory=8G,cpu=120,core=0               .heather/config.toml [defaults]
 kernel-workers  8                                      default
 cache-dir       /home/user/.cache/heather              HEATHER_CACHE_DIR
 support-dir     /home/user/heather/lib                 <cwd>/lib (discovery rule 4)
@@ -477,7 +483,7 @@ for exactly this ("the two share the serialization").
 ### 6.2 Diagnostics
 
 ```json
-{"v":1,"event":"diagnostic","id":"d3","severity":"error","code":"conv/mismatch",
+{"v":1,"event":"diagnostic","id":"d3","severity":"error","code":"conv-mismatch",
  "message":"the two sides do not convert",
  "decl":"list::List::len_append","module":"list",
  "primary":{"file":"lib/std/data/list.hthr","line":103,"col":16,"end_line":103,"end_col":20,"byte":[3921,3925],
@@ -487,21 +493,26 @@ for exactly this ("the two share the serialization").
            "data":{"stuck":"0 + ys.len()","on":"ys.len()"}}],
  "suggestions":[{"applicability":"maybe","message":"close it with `add_left_zero`",
                  "edits":[{"file":"lib/std/data/list.hthr","byte":[3921,3925],"replace":"sym(ys.len().add_left_zero())"}]}],
- "next":[{"cmd":"heather explain conv/mismatch","why":"what this code means"}],
+ "next":[{"cmd":"heather explain conv-mismatch","why":"what this code means"}],
  "elided":null}
 ```
 
-**Codes are stable slugs, not numbers.** Examples are `conv/mismatch`,
-`resolve/unbound`, `resolve/ambiguous`, `tactic/omega-stuck`,
-`kernel/refused`, `parse/unexpected`, `lint/<lint-name>`,
-`native/placement-refused`, `rail/cpu`, `cli/unknown-flag`. rustc's `E0308`
-has to be looked up. `conv/mismatch` tells a reader, human or model, roughly
-what happened, and is just as easy to search for. Codes are hierarchical, so
-`--deny lint/*` and `--allow lint/unused-hypothesis` mean what they look
-like.
+**Codes are readable dashed names, not numbers.** Examples are `conv-mismatch`,
+`resolve-unbound`, `resolve-ambiguous`, `tactic-omega-stuck`,
+`kernel-refused`, `parse-unexpected`, `lint-<lint-name>`,
+`native-placement-refused`, `rail-cpu`, `cli-unknown-flag`. rustc's `E0308`
+has to be looked up. `conv-mismatch` tells a reader, human or model, roughly
+what happened, and is just as easy to search for. A code is lowercase words
+joined by dashes, and its first word is its family (`conv`, `resolve`,
+`tactic`, `kernel`, `parse`, `lint`, `native`, `rail`, `cli`, `elab`).
+There is no `/` or other punctuation, so a code is also a valid file name
+(`docs/diagnostics/conv-mismatch.md`), a URL fragment and a shell word that
+needs no quoting. Families make prefix patterns work, so
+`--deny 'lint-*'` and `--allow lint-unused-hypothesis` mean what they look
+like. A renamed code keeps its old name as a permanent alias.
 
 **Getting there incrementally.** `ElabError::Elab` gains a `code` field.
-Messages that are not yet classified get `elab/unclassified`, and
+Messages that are not yet classified get `elab-unclassified`, and
 `heather x census codes` counts them, so the migration can go by frequency.
 Classification never changes a message's text, so the elaborator's tests do
 not churn.
@@ -509,7 +520,7 @@ not churn.
 **Suggestions have applicability**, as rustc's do: `machine` (safe to apply
 unattended), `maybe` (apply, then re-check), or `hint` (prose only).
 `heather fix` applies `machine` suggestions by default, `--maybe` adds the
-second kind, and `--code <slug>` restricts which codes it applies. Today's
+second kind, and `--code <name>` restricts which codes it applies. Today's
 `LintFix` path becomes the `machine` case.
 
 **`heather explain <code>`** prints a short page: what the code means, the
@@ -561,10 +572,18 @@ from the environment.
 `--format human|short|json`. The default is `human`, and `HEATHER_FORMAT`
 may set the default because a format never changes a verdict.
 
+**Whether stdout is a terminal never changes the format or the content.** An
+agent's run and a person's reproduction of it print the same lines. A
+terminal changes only styling: the human renderer adds colour (as it does
+today) and may use nicer glyphs, such as Unicode gutters, `·` separators
+and bold headings. Redirected, `NO_COLOR` or `TERM=dumb` output stays the
+plain ASCII rendering of the same text, byte for byte. `--color
+always|never|auto` overrides the choice.
+
 **human.** Today's rustc layout, with codes, labels and the assurance footer:
 
 ```text
-error[conv/mismatch]: the two sides do not convert
+error[conv-mismatch]: the two sides do not convert
    --> lib/std/data/list.hthr:103:16
     |
 103 |         Nil => refl,
@@ -572,7 +591,7 @@ error[conv/mismatch]: the two sides do not convert
     |
     = note: the right side does not reduce: `0 + ys.len()` is stuck on `ys.len()`
     = help: close it with `sym(ys.len().add_left_zero())`
-    = help: `heather explain conv/mismatch`
+    = help: `heather explain conv-mismatch`
    in list::List::len_append
 
 FAILED (cache, stale images)  list: 1 error · 40 kernel-checked · 171 from cache · 11 modules replayed
@@ -583,7 +602,7 @@ FAILED (cache, stale images)  list: 1 error · 40 kernel-checked · 171 from cac
 and the cheapest rendering for an agent's context window:
 
 ```text
-lib/std/data/list.hthr:103:16: error[conv/mismatch] list::List::len_append: the two sides do not convert (d3; 1 note, 1 suggestion)
+lib/std/data/list.hthr:103:16: error[conv-mismatch] list::List::len_append: the two sides do not convert (d3; 1 note, 1 suggestion)
 FAILED (cache, stale images) 1 error, 0 warnings; 40 kernel-checked, 171 from cache, 11 modules replayed; run r-7f3a
 ```
 
@@ -686,7 +705,7 @@ would make progress, each with a reason. Examples:
 - `heather show run:last#d3 --full`, when something was elided;
 - `--limits dev,cpu=600`, after a CPU rail stop on a declaration whose last
   recorded time was close to the rail;
-- `heather explain tactic/omega-stuck`.
+- `heather explain tactic-omega-stuck`.
 
 The human renderer prints these as `help:` lines. JSON carries them as data.
 Suggestions are advisory and come from the elaborator, which is untrusted,
@@ -746,7 +765,7 @@ The existing codes keep their meanings. Three are added:
 | 0 | ok (headline may still qualify it; read the assurance record) |
 | 1 | diagnostics: something was refused |
 | 2 | usage or I/O error, or the run could not start |
-| 3 | stopped at a resource rail (`rail/cpu`, `rail/memory`) |
+| 3 | stopped at a resource rail (`rail-cpu`, `rail-memory`) |
 | 4 | internal compiler error (a panic), with a request to file it |
 | 130 | interrupted (SIGINT), with partial events already emitted |
 
@@ -767,7 +786,7 @@ It:
    record, §6.5) and reports what was running:
 
 ```text
-error[rail/cpu]: stopped at the CPU rail (120 CPU-s, from heather.toml [defaults])
+error[rail-cpu]: stopped at the CPU rail (120 CPU-s, from .heather/config.toml [defaults])
    --> while kernel-checking supremum::IsSup::unique (lib/std/analysis/supremum.hthr:81)
     = note: 211 declarations finished; their events are in run r-91c2
     = help: if this declaration is expected to be slow: --limits dev,cpu=600
@@ -859,8 +878,8 @@ and is ordered by value per unit of risk.
 | phase | content | user-visible change |
 |---|---|---|
 | **P0 — spec engine** | `args/` engine. Port all 19 commands onto it with **identical flags** (pure refactor: today's `crates/cli/tests` must pass unchanged). The daemon fast path reads the spec. `--help` everywhere, did-you-mean, usage errors as one-diagnostic output. `help --json`. `x lint-docs`. | help works; typo errors are short |
-| **P1 — events and codes** | Event model; `--format json\|short\|human` for `check`, `goals`, `obligations`, `axioms`; `code` on `ElabError` with `elab/unclassified` fallback; `explain` with the first ~20 pages; the assurance record (content identical to today's ok line); LSP publishes codes. | **`check --json`** (ai-facing-tooling's loop primitive); codes in output |
-| **P2 — configuration** | `heather.toml` (paths, defaults, profiles, `[x]`); `heather env`; `-Z` and `--trace` with the old variables as aliases; the daemon receives `Effective` | rails by default in the repo; `-P inner`; `heather env` |
+| **P1 — events and codes** | Event model; `--format json\|short\|human` for `check`, `goals`, `obligations`, `axioms`; `code` on `ElabError` with `elab-unclassified` fallback; `explain` with the first ~20 pages; the assurance record (content identical to today's ok line); LSP publishes codes. | **`check --json`** (ai-facing-tooling's loop primitive); codes in output |
+| **P2 — configuration** | `.heather/config.toml` (paths, defaults, profiles, `[x]`); `heather env`; `-Z` and `--trace` with the old variables as aliases; the daemon receives `Effective` | rails by default in the repo; `-P inner`; `heather env` |
 | **P3 — records and rails** | run records; `show run:`; `--max-output`; `@failed`; the supervisor and rail diagnostics; exit codes 3, 4 and 130 | bounded output; nothing lost; rail stops explained |
 | **P4 — the tree** | noun-verb names with old names as aliases; `build`/`run`/`fix` verbs; target selectors; `-e`/stdin; `--plan`; `goals`; `help agents` | new names; old ones warn |
 | **P5 — understanding** | `search`, `ctx` (owned by their issues; this proposal provides the slot and the schema) | |
@@ -898,7 +917,7 @@ for.
 
 ## 12. Non-goals
 
-- **A package manager.** `heather.toml` is a workspace marker with settings.
+- **A package manager.** `.heather/config.toml` holds workspace settings.
   Packages belong to the modules design.
 - **Interactive modes.** No TUI and no prompts. `watch` is the only
   long-running foreground command, and it streams events.
@@ -908,25 +927,19 @@ for.
 - **Network or telemetry of any kind.**
 - **Renaming `scripts/*`.** `heather x` dispatches to them as they are.
 
-## 13. Open questions for Minus
+## 13. Decisions (Minus, 2026-12-11)
 
-1. **Slug codes or numeric codes?** The proposal prefers slugs
-   (`conv/mismatch`) for legibility to both readers. Numbers survive renames
-   better. One middle path is slugs with permanent aliases when a code is
-   renamed.
-2. **`heather.toml` now, before the packages design?** The alternative is
-   `.heather/config.toml`, which is less likely to collide with a future
-   package manifest.
-3. **Should `build` and `run` go to `owned fn` now**, while `compile-x86`
-   still carries `EXPORTS.tsv` and the linked lexer? The proposal says yes,
-   because `CLAUDE.md` already names `owned fn` as the target.
-4. **Should the default format change when stdout is not a terminal?** The
-   proposal says no: a format is chosen by `--format` or `HEATHER_FORMAT`,
-   and the agent harness sets the variable (for example in
-   `.claude/settings.json`). Choosing by TTY would make an agent's view and a
-   human's reproduction differ.
-5. **Is the supervisor process's cost acceptable** on the daemon-less path?
-   It is one `fork`/`exec`, which the double-`exec` already pays today.
+1. **Codes are readable dashed names** (`conv-mismatch`), chosen for
+   intuition and grepping (§6.2). Old names stay as permanent aliases when a
+   code is renamed.
+2. **Configuration lives in `.heather/config.toml`**, matching Cargo's
+   `.cargo/config.toml` and leaving `heather.toml` free for packages (§5.1).
+3. **`build` and `run` go to `owned fn`** (§3). `runtime fn` stays under
+   `native x86`.
+4. **A terminal does not change the format.** The content is the same
+   everywhere; a terminal adds only colour and prettier glyphs to the human
+   rendering (§6.4).
+5. **The supervisor process is accepted** (§8.2).
 
 ## Related
 

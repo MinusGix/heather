@@ -13,14 +13,14 @@ beside ~40 `scripts/*` and ~60 `HEATHER_*` variables, some of which change
 what a run means without showing up in its output. Agents learn it from
 `CLAUDE.md` rather than from the tool.
 
-Design proposal (draft for review): `docs/infrastructure/cli-design.md`.
+Design proposal (direction accepted 2026-12-11): `docs/infrastructure/cli-design.md`.
 The five moves are: one declared grammar that the parser, help,
 `help --json`, the daemon's decision and a docs lint all read; one typed
 event stream rendered as human, short or JSONL, with stable slug codes and
 `heather explain`; the ok line's content as a typed assurance record, with
 anything that weakens a verdict required on the command line; a run record
 per run (`heather show run:last`) so output is bounded and nothing is lost;
-and an explicit environment (`heather.toml` workspace defaults, `-Z`,
+and an explicit environment (`.heather/config.toml` workspace defaults, `-Z`,
 `--trace`, `heather env`), plus `heather x` as one front door for the
 scripts.
 
@@ -39,3 +39,7 @@ unchanged) and P1 (events, codes and `check --json`) come first.
   only: its slot in the command tree and its output schema.
 - **[[agent-skills-pack]]** describes the CLI. Assumed here only: skills are
   checked against `help --json` once that exists (§7.4).
+
+## Log
+
+- 2026-12-11: Decided by Minus: (1) diagnostic codes are readable dashed names (conv-mismatch), for intuition and grepping; (2) workspace configuration is .heather/config.toml, matching Cargo's .cargo/config.toml; (3) build/run go to owned fn; (4) a terminal never changes the format or content, only adds colour and prettier glyphs to the human rendering; (5) the supervisor process is accepted. Recorded in docs/infrastructure/cli-design.md §13.
