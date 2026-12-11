@@ -580,9 +580,29 @@ same statement through Sequent's translated harness does not check: it
 builds three 4 KiB pages in a `NatMap` per case and the kernel runs out of
 fuel.
 
-Not replayed: the floating-point, AVX, FMA, F16C and gather corpora (1,137
-cases; the harness needs MXCSR and the upper YMM halves), x86-hol's decode
-and encoding corpora, and all of arm64-hol's 13,168 observations.
+The floating-point, AVX, FMA, F16C and gather corpora (1,137 cases) were
+replayed the next day, once the harness carried MXCSR, the upper YMM halves
+and the FS and GS bases, each kind under the agreement x86-hol defines for
+it:
+
+| Corpus | Cases | Ran | Agree | Disagree |
+|---|---|---|---|---|
+| AVX integer and gathers (`avx`) | 180 | 180 | 180 | 0 |
+| SSE floating point (`fp`) | 516 | 387 | 387 | 0 |
+| AVX, FMA, F16C floating point (`avx_fp`) | 441 | 196 | 196 | 0 |
+
+The cases that did not run gave no answer: the evaluation ran out of memory
+or budget. They are the instructions that round a binary64 result (the
+model bisects over 1074-bit units) and some that round several binary32
+lanes in one instruction (`issues/nat-wide-evaluation.md`). Every
+comparison, minimum and maximum, NaN rule and MXCSR path ran, as did about seven in ten of
+the cases whose instruction rounds at binary32 or binary16. Those
+needed one change to the translation: division and remainder by a power of
+two are written as shifts, proved equal to `Nat::div` and `Nat::mod` in the
+prelude, because neither evaluator runs `Nat::div` on numbers that wide.
+
+Not replayed: x86-hol's decode and encoding corpora, and all of arm64-hol's
+13,168 observations.
 
 ### 10.4 What this does and does not establish
 
@@ -594,8 +614,9 @@ and encoding corpora, and all of arm64-hol's 13,168 observations.
   the model together.
 - **Not established.** That the Heather functions mean what the HOL
   functions mean: the replay is evidence for that, not a proof, and it is
-  thinnest exactly where the corpus is (it has no floating-point cases
-  yet, so the three hand-written float predicates are untested). Sequent's
+  thinnest exactly where the corpus is (binary64 arithmetic is not
+  replayed; the three hand-written float predicates are exercised by the
+  comparison and NaN cases that are). Sequent's
   theorems about the model (the IEEE kernels against `binary_ieee`,
   `step_cv_refines`, A64's `encode_of_decode` and the ASL simulation) stay
   theorems about the HOL definitions and do not come along.

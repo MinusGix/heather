@@ -100,6 +100,12 @@ scripts/hol-import/run replay /path/outside/the/repo
 
 See the issue. In short: the output is one unformatted module with
 `Sq`-prefixed names, the replay is by untrusted evaluation (two cases were
-also kernel-checked by `refl` in about a second each), the floating-point,
-AVX and A64 corpora are not replayed, and nothing yet relates the generated
-model to `lib/std/arch/x86_64/`.
+also kernel-checked by `refl` in about a second each), and nothing yet
+relates the generated model to `lib/std/arch/x86_64/`.
+
+The replay does not reach everything. Of the floating-point observations,
+those whose instruction rounds a binary64 result, and some that round
+several binary32 lanes at once, run out of memory or evaluator budget
+before they give an answer (`issues/nat-wide-evaluation.md`); the four
+`idiv` observations of the scalar corpus do too. x86-hol's decode and
+encoding corpora and all of arm64-hol's observations have no harness yet.
