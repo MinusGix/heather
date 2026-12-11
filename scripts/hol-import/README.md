@@ -91,9 +91,10 @@ scripts/hol-import/run replay /path/outside/the/repo
 - `replay` fetches x86-hol at the commit the dump names, for its hardware
   observations, and evaluates every one on the checked-in model. It takes
   tens of minutes; `CORPUS` picks the kinds (`exec,fp,avx_fp,avx`),
-  `RANGE="first last"` replays a slice, `CHUNK` sets the cases per file (the
-  evaluator's step budget is per file; a floating-point case wants a file to
-  itself), `JOBS` the parallelism and `LIMITS` the rails of each evaluation.
+  `RANGE="first end"` replays the cases from `first` up to but not including
+  `end`, `CHUNK` sets the cases per file (the evaluator's step budget is per
+  file; a floating-point case wants a file to itself), `JOBS` the
+  parallelism and `LIMITS` the rails of each evaluation.
   A file that has an output is not run again.
 
 ## What it is not yet

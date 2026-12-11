@@ -16,10 +16,10 @@
 #   run replay <workdir>                Heather and git. Fetches x86-hol at the
 #       commit the dump names and evaluates its hardware observations on the
 #       checked-in x86-64 module. CORPUS picks the kinds (exec,fp,avx_fp,avx;
-#       default all), RANGE="first last" a slice of them, CHUNK the cases per
-#       file, JOBS the parallelism, LIMITS the rails of each evaluation
-#       (default dev,cpu=900). A file that already has an output is not run
-#       again: delete its .out to rerun it.
+#       default all), RANGE="first end" the cases from first up to but not
+#       including end, CHUNK the cases per file, JOBS the parallelism, LIMITS
+#       the rails of each evaluation (default dev,cpu=900). A file that
+#       already has an output is not run again: delete its .out to rerun it.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -124,5 +124,5 @@ case $tier in
       xargs -P "$JOBS" -I{} sh -c 'f={}; "$0" eval "$f" out --limits "$3" -L lib -L "$1" -L "$2" --cache --accept-stale-images > "${f%.hthr}.out" 2>&1 || true' "$HEATHER" "$here/heather" "$V" "${LIMITS:-dev,cpu=900}")
     py "$here/compare_replay.py" "$W/x86/cases.json" "$W/x86/replay"
     ;;
-  *) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+  *) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac

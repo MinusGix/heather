@@ -5,7 +5,7 @@ labels: [native,x86,arm64,generator]
 area: heather-in-heather
 milestone: [hih-program-logic]
 created: 2026-12-10
-updated: 2026-12-10
+updated: 2026-12-11
 ---
 
 Minus wants Heather's machine modelling to grow by a large step with less
@@ -135,3 +135,4 @@ their replay would be needed anyway.
 ## Log
 
 - 2026-12-10: 2026-12-10: checked in. `vendor/sequent-isa/` holds the typed dumps (xz) and both generated modules under BSD 3-Clause, with `THIRD-PARTY-NOTICES.md` at the root. The driver is three tiers: `dump` (HOL4), `translate [--check]` (Python), `check`/`replay` (Heather). Verified: the export reproduces the earlier dumps byte for byte; `translate --check` passes on repeated runs; both checked-in modules kernel-check from scratch (15 s and 7 s); a forty-case replay slice through the new driver agrees. The body gained the trust plan and Minus's two decisions.
+- 2026-12-11: Scope item 1, in part. The replay harness carries MXCSR, the upper YMM halves and the FS and GS bases, and `run replay` takes all four kinds of x86-hol observation under the agreement x86-hol defines for each (`CORPUS`, `LIMITS`). Against the checked-in model: `exec` 5,139 of 5,143 agree (the same four `idivq` cases exhaust the evaluator), `avx` 180 of 180, `fp` 387 of 516 and `avx_fp` 196 of 441, with no disagreement anywhere. The 374 floating-point cases without an answer ran out of memory or budget: the instructions that round a binary64 result and some that round several binary32 lanes ([[nat-wide-evaluation]]). The three float overrides are exercised by every comparison, minimum, maximum and NaN case, all of which ran. One translation change made binary32 arithmetic replayable at all: `DIV` and `MOD` by a syntactic power of two are written as the shifts `h_div_pow2` and `h_mod_pow2`, proved equal to `Nat::div` and `Nat::mod` in the prelude; both models were regenerated from the unchanged dumps. Still open under item 1: binary64 arithmetic, the decode corpus, the A64 harness, and stating cases as kernel theorems. What the model does not cover at all is in [[generated-isa-model-coverage-gaps]].
