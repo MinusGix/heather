@@ -36,7 +36,6 @@ mod squash;
 mod statement;
 pub(crate) use relation::Relations;
 pub(crate) use simp::Simps;
-pub(crate) use squash::SpineArgKind;
 
 use relation::Polarity;
 use squash::RewriteMotive;

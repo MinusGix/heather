@@ -3,28 +3,40 @@
 Status: design agreed by Minus 2026-11-14 ("Good design"); built parts are
 named in §9.
 
-> **Current State & Consolidation onto `bytes_level` (decided 2026-12-05):**
-> The plan-replayer optimizer described below (`function_ir_replay.hthr`,
-> `function_ir_optimize.hthr`, `registered(RuleEntry)`) is **built and running
-> on `FunctionIR` today** (powering `crates/linked`'s `sha256_*`/`sha512_*` and
-> `scan_token*`), while `owned fn` currently compiles through `bytes_level`
-> without optimization. Because `bytes_level` already translates and lowers all
-> 17 `crates/linked` rows (`issues/bytes-level-translation.md`) and is strictly
-> cleaner as the whole-program IR (first-class references, `Alloc`, plain loops,
-> recursion, `Sys`, and one uniform `Refines` semantics), **the settled
-> direction is to consolidate onto `bytes_level` as the single canonical
-> backend and optimizer IR**:
+> **Current State & Consolidation onto `bytes_level` (updated 2026-12-10):**
+> The proved plan-replayer optimizer (`Refines(p, replay(p, plan))`), baseline
+> searcher (`search_accepted`), and registered **`rule theorem`** rewrite rules
+> (`registered(RuleEntry)`, lifted from `function_ir_replay::Rule` into
+> `bytes_level_replay.hthr` + `bytes_level_search.hthr`) are **built and wired
+> into `compile-owned` on by default** (constant folding + imm32 fold guard,
+> narrow 1/2/4/8-byte forwarding, dead reloads, merged leaves, branch facts,
+> dead-branch pruning, CSE modulo known constants & copies, spilling coalescing,
+> plus `Body`-IR small-leaf inlining in `owned.hthr` giving ~2× native solver
+> speedups).
+>
+> **Two complementary user-extensible rewrite layers:**
+> - **`rule theorem` (`registered(RuleEntry)` — live on `FunctionIR` and `bytes_level`):**
+>   Proved expression/peephole identities over IR word operators (`x + 0 = x`,
+>   `(a + b) - b = a`, shifts/masks, `within` range facts; e.g.,
+>   `lib/native/function_ir/function_ir_identities.hthr`,
+>   `lib/native/function_ir/function_ir_rules.hthr`). Checked by `replay_with_sound`
+>   at zero TCB cost; future work extends `rule theorem` to richer multi-op
+>   word idioms (`rotl`/`bswap`/bounds) and `Body`-level fusion before placement.
+> - **`csimp theorem` (planned — `issues/csimp-verified-computational-replacement.md`):**
+>   Whole-function computational replacement (`f(x̄) = f_fast(x̄)`, e.g.
+>   `List::rev_fast_eq_rev`) applied in $O(1)$ by `GlobalRef` in the bytecode
+>   tactic VM / `#eval` and front of native lowering, so standard mathematical
+>   definitions (`List::rev`, `Nat::pow`, `List::map`) keep clean definitional
+>   proofs in the kernel while executing fast everywhere without dragging
+>   pattern-matching or confluence hazards into the VM.
+>
+> **Remaining consolidation work on `bytes_level`:**
 > 1. Finish `translated_runs_as_old` and retire `FunctionIR`'s separate
 >    buffer/lowering half (keeping only its pure word-expression nodes inside
 >    `bytes_level::Compute` and reusing `function_ir_rule` algebraic theorems).
-> 2. Move the proved plan-replayer (`Refines(p, replay(p, plan))`),
->    `registered(RuleEntry)`, and memory moves onto `bytes_level`
->    (`issues/bytes-level-passes.md`), serving both `owned fn` and `runtime fn`.
-> 3. Keep searchers untrusted for soundness, while **also proving useful
->    properties of baseline Heather searchers** (e.g. termination, always
->    emitting plans accepted by `replay`, cost monotonicity) so they cannot
->    silently fail.
-> 4. After cutover, clean up `bytes_level`'s inherited multi-width `Valuation()`
+> 2. Widen `bytes_level` optimizer moves (LICM / facts into loop bodies, shared
+>    exit arms / jump threading).
+> 3. After cutover, clean up `bytes_level`'s inherited multi-width `Valuation()`
 >    wart (`issues/bytes-level-single-width-locals.md`).
 
 It extends `docs/compilation-vision.md` (principle 3, §2.3,

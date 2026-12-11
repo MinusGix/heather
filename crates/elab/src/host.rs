@@ -89,8 +89,6 @@ use crate::inference::Inference;
 use crate::traits::ClassesMut;
 
 mod sat;
-#[path = "blackboard.rs"]
-mod blackboard;
 
 /// Fuel for **one force** of the tree's value graph — the kernel's own
 /// default, deliberately not a bespoke larger one. Each force runs on the
@@ -679,16 +677,12 @@ pub enum Request {
     ReturnTuple(u64),
     /// A β-redex by its handle, left uncontracted ([`Host::redex_request`]).
     Redex(u64),
-    /// A goal's handle, to be proved by the native blackboard core over
-    /// the goal's locals, the hypotheses and the lemmas among the facts
-    /// (`blackboard.rs`, [`Host::congruence_request`]).
-    Congruence(u64, Vec<RExpr>),
     /// The goal, its locals' types and the root handles read as one
     /// hash-consed DAG, to a depth and a node budget
     /// ([`Host::snapshot_request`]).
     Snapshot(Vec<u64>, u64, u64),
     /// A goal's handle, to be proved by `bv_omega` with the facts beside
-    /// the locals (`solver_bv`'s `bv_mod`; issues/u64-nat-bridge.md).
+    /// the locals (issues/u64-nat-bridge.md).
     BvArith(u64, Vec<RExpr>),
     /// Certified native x86-64 CutSat solver (`heather_linked::cutsat`) on a
     /// serialized flat buffer of `u64` words.
@@ -1696,7 +1690,7 @@ impl<B: Values> Interpreted<B> {
                 let mut budget = READ_BUDGET;
                 Ok(Step::Ask(Request::Spell(self.expr(self.call("host_lhs", vec![tree])?, &mut budget)?)))
             }
-            kind @ (41 | 44 | 48 | 50) => {
+            kind @ (41 | 44 | 50) => {
                 let count = self.nat_of("host_proof_count", vec![tree])?;
                 let mut budget = READ_BUDGET;
                 let mut facts = Vec::new();
@@ -1707,8 +1701,7 @@ impl<B: Values> Interpreted<B> {
                 Ok(Step::Ask(match kind {
                     41 => Request::Arith(goal, facts),
                     44 => Request::RingEq(goal, facts),
-                    50 => Request::BvArith(goal, facts),
-                    _ => Request::Congruence(goal, facts),
+                    _ => Request::BvArith(goal, facts),
                 }))
             }
             40 => {
@@ -3454,7 +3447,6 @@ impl Host<'_> {
                 Request::Arith(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::Omega, span))?),
                 Request::RingEq(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::Ring, span))?),
                 Request::BvArith(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::BvOmega, span))?),
-                Request::Congruence(h, facts) => Answer::Handle(refusable(self.congruence_request(run, h, &facts, span))?),
                 Request::Spine(h) => Answer::Spine(refusable(self.spine_request(run, h))?),
                 Request::Snapshot(..) if run.generator => {
                     Answer::Snapshot(Err("a generator has no goal to snapshot".into()))
@@ -4900,51 +4892,6 @@ impl Host<'_> {
         Ok(SpineView { head, args })
     }
 
-    /// Classify the arguments of `h`'s application spine for congruence closure
-    /// modulo `Type::Squash` (`blackboard.rs`). Returns `Some` only when at
-    /// least one dependent argument is solely depended on by later `Squash`
-    /// arguments.
-    fn squash_spine_kinds(&self, run: &Run, h: u64, sp: &SpineView) -> Option<Vec<crate::rewrite::SpineArgKind>> {
-        let (at, Held::Term(t, ..)) = run.held(h).ok()? else { return None };
-        let t = run.committed_tm(&t)?;
-        let cx = run.cx(at).ok()?;
-        let mut arg_deps = Vec::with_capacity(sp.args.len());
-        for &(ah, dep) in &sp.args {
-            let (_, Held::Term(at_tm, at_ty, _)) = run.held(ah).ok()? else { return None };
-            let at_tm = run.committed_tm(&at_tm)?;
-            let at_ty = run.committed_ty(&at_ty)?;
-            arg_deps.push((Rc::new(at_tm), at_ty, dep));
-        }
-        crate::rewrite::Rewrites(self.0).classify_squash_spine(&cx, &t, &arg_deps)
-    }
-
-    /// Build a kernel-checked equality proof `a = b` modulo `Type::Squash`
-    /// arguments, returning a handle in scope `at`.
-    fn squash_cong_proof(
-        &self,
-        run: &mut Run,
-        at: usize,
-        a_h: u64,
-        b_h: u64,
-        steps: &[(usize, Term, Type)],
-    ) -> Option<u64> {
-        let (_, Held::Term(ta, ty_a, lvl_a)) = run.held(a_h).ok()? else { return None };
-        let (_, Held::Term(tb, ..)) = run.held(b_h).ok()? else { return None };
-        let ta = run.committed_tm(&ta)?;
-        let tb = run.committed_tm(&tb)?;
-        let ty_a = run.committed_ty(&ty_a)?;
-        let cx = run.cx(at).ok()?;
-        let pf = crate::rewrite::Rewrites(self.0)
-            .build_squash_cong_proof(&cx, &ta, &tb, &ty_a, &lvl_a, steps)?;
-        let eq_ty = Type::Id {
-            level: lvl_a.clone(),
-            ty: Rc::new(ty_a),
-            lhs: Rc::new(ta),
-            rhs: Rc::new(tb),
-        };
-        Some(run.issue(at, Held::Term(pf, eq_ty, lvl_a)))
-    }
-
     /// `Fields(e)`: the term `e`, of a non-indexed inductive type
     /// with one constructor (a record, `∧`), as the type (a reference, as
     /// `Lookup` answers its name) and its fields: each one's name
@@ -4966,52 +4913,6 @@ impl Host<'_> {
             || crate::omega_cert::named_args(self, tm, "int::Int::Le").is_some()
             || crate::omega_cert::named_args(self, tm, "bitvec_bounds::Nat::fits").is_some()
             || crate::omega_cert::named_args(self, tm, "bitvec_bounds::BitVec::fits").is_some()
-    }
-
-    fn is_order_prop_handle(&self, run: &Run, h: u64) -> bool {
-        match run.held(h) {
-            Ok((_, Held::Type(t, _))) => run.committed_ty(&t).is_some_and(|t| self.is_order_prop_type(&t)),
-            _ => false,
-        }
-    }
-
-    fn is_fits_handle(&self, run: &Run, h: u64) -> bool {
-        let Ok((_, Held::Type(t, _))) = run.held(h) else { return false };
-        let Some(Type::El { tm, .. }) = run.committed_ty(&t) else { return false };
-        crate::omega_cert::named_args(self, &tm, "bitvec_bounds::Nat::fits").is_some()
-            || crate::omega_cert::named_args(self, &tm, "bitvec_bounds::BitVec::fits").is_some()
-    }
-
-    /// True if `h` is a call to a `BitVec` primitive, `Nat::pow`, any
-    /// `bitvec_bounds::*` constant/predicate (`U64_MOD`, `fits`, `modulus`),
-    /// or an order predicate that `spell_round` must never unfold into
-    /// bit-by-bit `cons_bit`/`tail_bits` trees or unary `2^64`.
-    fn is_unspellable_handle(&self, run: &Run, h: u64) -> bool {
-        let tm = match run.held(h) {
-            Ok((_, Held::Term(t, _, _))) => run.committed_tm(&t),
-            Ok((_, Held::Type(t, _))) => match run.committed_ty(&t) {
-                Some(Type::El { tm, .. }) => Some((*tm).clone()),
-                _ => None,
-            },
-            Err(_) => None,
-        };
-        let Some(tm) = tm else { return false };
-        let mut head = &tm;
-        while let Some((fun, _)) = crate::spelling::app_of(head) {
-            head = fun;
-        }
-        let Term::GlobalTm { var, .. } = head else { return false };
-        self.global_abs_of(*var)
-            .and_then(|abs| crate::NameLookup(self).global_qualified_name_at(abs))
-            .is_some_and(|name| {
-                name.starts_with("bitvec::BitVec::")
-                    || name.starts_with("bitvec_bounds::")
-                    || name == "nat::Nat::pow"
-                    || name == "nat::Nat::Lt"
-                    || name == "nat::Nat::Le"
-                    || name == "int::Int::Lt"
-                    || name == "int::Int::Le"
-            })
     }
 
     fn fields_request(&self, run: &mut Run, e: &RExpr) -> Result<(u64, Vec<(String, u64)>), Fault> {
