@@ -792,7 +792,8 @@ function renderNav() {
 
 // The map: a world's column is how deep it sits in the graph (one past the
 // deepest world it builds on), its row its place in worlds/order.txt among
-// its column. An arrow runs from each world to each world built on it.
+// its column. An arrow runs from a world to each world built on it, unless
+// another arrow already leads there (`mapEdges`).
 const NODE = { width: 240, height: 92, gapX: 96, gapY: 28 };
 
 function renderMap() {
@@ -808,15 +809,13 @@ function renderMap() {
   }
   const width = Math.max(...[...place.values()].map((p) => p.x)) + NODE.width;
   const height = Math.max(...[...place.values()].map((p) => p.y)) + NODE.height;
-  const edges = app.worlds.flatMap((w) =>
-    w.requires.filter((r) => place.has(r)).map((r) => {
+  const edges = rules.mapEdges(app.worlds).map(([r, id]) => {
       const from = place.get(r);
-      const to = place.get(w.id);
+      const to = place.get(id);
       const [x1, y1, x2, y2] = [from.x + NODE.width, from.y + NODE.height / 2, to.x, to.y + NODE.height / 2];
       const bend = (x2 - x1) / 2;
       return `<path marker-end="url(#arrow)" class="${worldDone(worldById(r)) ? 'done' : ''}" d="M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}"/>`;
-    }),
-  );
+    });
   const nodes = app.worlds.map((w) => {
     const { x, y } = place.get(w.id);
     const { solved, total } = worldProgress(w);

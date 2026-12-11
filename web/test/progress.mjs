@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { firstUnsolved, levelOpens, levelToShow, worldOpens, worldState } from '../src/progress.js';
+import { firstUnsolved, levelOpens, levelToShow, mapEdges, worldOpens, worldState } from '../src/progress.js';
 
 const level = (name) => ({ name });
 const worlds = [
@@ -51,4 +51,20 @@ test('a level opens under strict rules once every level before it is solved', ()
   assert.equal(levelOpens(nat, 1, new Set(['c']), 'strict'), false);
   // All solved: everything opens, and a player resumes at the start.
   assert.equal(firstUnsolved(nat, new Set(['a', 'b', 'c'])), 0);
+});
+
+test('the map draws an arrow only where no other prerequisite already leads', () => {
+  const graph = [
+    { id: 'nat', requires: [] },
+    { id: 'lists', requires: ['nat'] },
+    { id: 'programs', requires: ['nat', 'lists'] },
+    { id: 'logic', requires: [] },
+    { id: 'both', requires: ['logic', 'programs', 'nat'] },
+  ];
+  assert.deepEqual(mapEdges(graph), [
+    ['nat', 'lists'],
+    ['lists', 'programs'],
+    ['logic', 'both'],
+    ['programs', 'both'],
+  ]);
 });

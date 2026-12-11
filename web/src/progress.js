@@ -62,3 +62,23 @@ export function levelOpens(world, index, solved, gating) {
 export function levelToShow(world, index, solved, gating) {
   return levelOpens(world, index, solved, gating) ? index : firstUnsolved(world, solved);
 }
+
+// The arrows the map draws: each world's prerequisites, but not one that
+// another of its prerequisites already builds on, however far back (the
+// graph's transitive reduction). Programs builds on lists and on the
+// natural numbers, and lists on the natural numbers: the map draws
+// natural numbers → lists → programs, and the card says both.
+export function mapEdges(worlds) {
+  const byId = new Map(worlds.map((w) => [w.id, w]));
+  const reaches = (from, to, seen = new Set()) => {
+    if (from === to) return true;
+    if (seen.has(from)) return false;
+    seen.add(from);
+    return (byId.get(from)?.requires ?? []).some((r) => reaches(r, to, seen));
+  };
+  return worlds.flatMap((w) =>
+    w.requires
+      .filter((r) => byId.has(r) && !w.requires.some((other) => other !== r && reaches(other, r)))
+      .map((r) => [r, w.id]),
+  );
+}

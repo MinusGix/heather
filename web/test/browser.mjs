@@ -18,6 +18,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { mapEdges } from '../src/progress.js';
 import { playwright, serve } from './serve.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -161,14 +162,14 @@ try {
   await shot('level-solved');
 
   // The map, the front page: a node a world, an arrow for each import of a
-  // world by another. Multiplication builds on the natural numbers, not
+  // world by another that no other arrow already implies. Multiplication builds on the natural numbers, not
   // finished, so it is marked and says so but opens, and its levels rewrite
   // with the addition lemmas, which the session holds as that world's module.
   await page.goto(base);
   await until(() => document.querySelectorAll('#map .world').length > 0);
   const { worlds } = JSON.parse(readFileSync(join(dist, 'worlds/index.json'), 'utf8'));
   assert.equal(await page.locator('#map .world').count(), worlds.length);
-  assert.equal(await page.locator('#map svg > path').count(), worlds.reduce((n, w) => n + w.requires.length, 0));
+  assert.equal(await page.locator('#map svg > path').count(), mapEdges(worlds).length);
   assert.match(await text('#map .world[data-world="natural_numbers"]'), /2 of 9 levels/);
   assert.equal(await page.locator('#map a.world.waiting[data-world="multiplication"]').count(), 1);
   await shot('map');
