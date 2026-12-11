@@ -247,6 +247,8 @@ impl WorldRecord {
 
     fn decode(bytes: &[u8], limits: ModuleImageLimits) -> Result<Self, ModuleCacheError> {
         let corrupt = ModuleCacheError::Corrupt("module world record is malformed");
+        // A count past `usize` (a 32-bit target, `crates/web`) reads as
+        // `usize::MAX`, which every limit below refuses.
         let mut at = 0;
         let mut take = |n: usize| -> Result<&[u8], ModuleCacheError> {
             let end = at + n;
@@ -258,13 +260,13 @@ impl WorldRecord {
             Ok(out)
         };
         let base = u64::from_le_bytes(take(8)?.try_into().unwrap());
-        let count = u64::from_le_bytes(take(8)?.try_into().unwrap()) as usize;
+        let count = usize::try_from(u64::from_le_bytes(take(8)?.try_into().unwrap())).unwrap_or(usize::MAX);
         if count > limits.max_sequence {
             return Err(corrupt);
         }
         let mut modules = Vec::with_capacity(count);
         for _ in 0..count {
-            let len = u64::from_le_bytes(take(8)?.try_into().unwrap()) as usize;
+            let len = usize::try_from(u64::from_le_bytes(take(8)?.try_into().unwrap())).unwrap_or(usize::MAX);
             if len > limits.max_string_bytes {
                 return Err(ModuleCacheError::Corrupt("module world record is malformed"));
             }
@@ -272,7 +274,7 @@ impl WorldRecord {
                 .map_err(|_| ModuleCacheError::Corrupt("module world record is malformed"))?;
             modules.push(name.to_string());
         }
-        let count = u64::from_le_bytes(take(8)?.try_into().unwrap()) as usize;
+        let count = usize::try_from(u64::from_le_bytes(take(8)?.try_into().unwrap())).unwrap_or(usize::MAX);
         if count > limits.max_sequence {
             return Err(ModuleCacheError::Corrupt("module world record is malformed"));
         }
@@ -288,13 +290,13 @@ impl WorldRecord {
             }
             references.push(WorldReference { abs, module, hash, rank, count });
         }
-        let count = u64::from_le_bytes(take(8)?.try_into().unwrap()) as usize;
+        let count = usize::try_from(u64::from_le_bytes(take(8)?.try_into().unwrap())).unwrap_or(usize::MAX);
         if count > limits.max_sequence {
             return Err(ModuleCacheError::Corrupt("module world record is malformed"));
         }
         let mut lookups = Vec::with_capacity(count);
         for _ in 0..count {
-            let len = u64::from_le_bytes(take(8)?.try_into().unwrap()) as usize;
+            let len = usize::try_from(u64::from_le_bytes(take(8)?.try_into().unwrap())).unwrap_or(usize::MAX);
             if len > limits.max_string_bytes {
                 return Err(ModuleCacheError::Corrupt("module world record is malformed"));
             }
@@ -647,6 +649,49 @@ impl ModuleImageCache {
         self.load(ModuleCacheKey(key), stand_in, source_len, freshness)
     }
 
+    /// The image the store's source pointer names for `source`
+    /// ([`Self::load_candidate`]'s pointer): the newest image of that exact
+    /// source over whatever world it was elaborated over, if the store still
+    /// holds it. What `heather web-bundle` ships.
+    pub fn image_for_source(&self, source: SourceKey) -> Result<Option<PathBuf>, ModuleCacheError> {
+        let pointer = match std::fs::read(self.source_path(source)) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let Ok(key) = <[u8; 32]>::try_from(pointer.as_slice()) else {
+            return Err(ModuleCacheError::Corrupt("module source pointer has the wrong length"));
+        };
+        let path = self.path(ModuleCacheKey(key));
+        Ok(path.exists().then_some(path))
+    }
+
+    /// The cache key an artifact's header carries, for [`Self::decode`] of
+    /// bytes whose key the caller does not compute (`crates/web`: an image
+    /// fetched by module name, held to its source and dependencies by the
+    /// replay's own checks instead). `None` when the header is not one.
+    pub fn key_of(bytes: &[u8]) -> Option<ModuleCacheKey> {
+        if bytes.len() < HEADER + CHECKSUM || &bytes[..8] != MAGIC {
+            return None;
+        }
+        Some(ModuleCacheKey(bytes[8..40].try_into().ok()?))
+    }
+
+    /// The world record's base from an artifact's bytes: the length of the
+    /// stand-in prefix to [`Self::decode`] it over before it is moved.
+    /// `None` when it carries no world record.
+    pub fn world_base_of(bytes: &[u8]) -> Option<u64> {
+        Self::key_of(bytes)?;
+        let semantic_len = usize::try_from(u64::from_le_bytes(bytes[104..112].try_into().ok()?)).ok()?;
+        let world_len = u64::from_le_bytes(bytes[120..128].try_into().ok()?);
+        if world_len < 9 {
+            return None;
+        }
+        let at = HEADER.checked_add(semantic_len)?;
+        let record = bytes.get(at..at.checked_add(9)?)?;
+        (record[0] == 1).then(|| u64::from_le_bytes(record[1..9].try_into().unwrap()))
+    }
+
     /// The world record's base, read without decoding the image: what the
     /// stand-in prefix of [`Self::load_candidate`] must be as long as.
     fn peek_world_base(&self, key: ModuleCacheKey) -> Result<Option<u64>, ModuleCacheError> {
@@ -794,6 +839,21 @@ impl ModuleImageCache {
         let mut bytes = Vec::with_capacity(init_cap);
         file.take(max_file.saturating_add(1) as u64)
             .read_to_end(&mut bytes)?;
+        Self::decode(bytes, key, dependency_psi, source_len, freshness, self.limits)
+    }
+
+    /// [`Self::load`] of an artifact's bytes, however they were read: a
+    /// store without a file system (the WebAssembly session, `crates/web`)
+    /// fetches them. Every check `load` makes of a file is made here.
+    pub fn decode(
+        bytes: Vec<u8>,
+        key: ModuleCacheKey,
+        dependency_psi: GlobalCtx,
+        source_len: usize,
+        freshness: ImageFreshness,
+        limits: ModuleImageLimits,
+    ) -> Result<Option<LoadedModule>, ModuleCacheError> {
+        let max_file = limits.max_bytes.saturating_add(HEADER + CHECKSUM);
         if bytes.len() > max_file {
             return Err(ModuleCacheError::Corrupt(
                 "module cache artifact exceeds the byte limit",
@@ -825,7 +885,7 @@ impl ModuleImageCache {
         let warning_count = u64::from_le_bytes(bytes[112..120].try_into().unwrap());
         let warning_count = usize::try_from(warning_count)
             .map_err(|_| ModuleCacheError::Corrupt("module warning count overflows"))?;
-        if warning_count > self.limits.max_sequence {
+        if warning_count > limits.max_sequence {
             return Err(ModuleCacheError::Corrupt("module warning count exceeds the limit"));
         }
         let world_len = u64::from_le_bytes(bytes[120..128].try_into().unwrap());
@@ -863,7 +923,7 @@ impl ModuleImageCache {
             bytes,
             HEADER..semantic_end,
             dependency_psi,
-            self.limits,
+            limits,
         );
         let delta = delta_res.map_err(ModuleCacheError::Decode)?;
         // When `stale.is_none()` the current build wrote both `interface_hash`
@@ -876,7 +936,7 @@ impl ModuleImageCache {
         }
         let world = match bytes.get(semantic_end) {
             Some(1) if world_len > 0 => {
-                Some(WorldRecord::decode(&bytes[semantic_end + 1..world_end], self.limits)?)
+                Some(WorldRecord::decode(&bytes[semantic_end + 1..world_end], limits)?)
             }
             _ => None,
         };
@@ -884,7 +944,7 @@ impl ModuleImageCache {
             &bytes[world_end..checksum_at],
             warning_count,
             source_len,
-            self.limits,
+            limits,
         )?;
         Ok(Some(LoadedModule {
             delta,

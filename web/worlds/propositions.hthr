@@ -1,0 +1,157 @@
+//! # Propositions
+//! A proposition is a type, and a proof of it is a value of that type. To
+//! prove `P` is to write down something whose type is `P`.
+//!
+//! This world builds the logical connectives from nothing, as ordinary
+//! types, and proves things with them:
+//!
+//! - **implication** `P → Q` is a function: given a proof of `P`, it
+//!   returns a proof of `Q`;
+//! - **and** is `Both<P, Q>`, a record holding a proof of each;
+//! - **or** is `Either<P, Q>`, which is `This(p)` or `That(q)`;
+//! - **false** is `False`, a type with no values at all;
+//! - **not** is `Neg(P)`, which is `P → False`: a way to turn any proof of
+//!   `P` into the impossible.
+//!
+//! The letters `P`, `Q` and `R` stand for any propositions whatsoever.
+
+record Both<P, Q> { left: P, right: Q }
+
+inductive Either<P, Q> { This(P), That(Q) }
+
+inductive False {}
+
+fn Neg(P: Type) → Type { P → False }
+
+// @level A proof is a value
+// You have `p`, a proof of `P`. The goal is `P`.
+//
+// Replace `?goal` with `p`.
+// @hint The body of a proof is an expression of the goal's type: `p`.
+theorem exact<P>(p: P): P {
+    p
+}
+
+// @level Using an implication
+// `f: P → Q` turns a proof of `P` into a proof of `Q`. Apply it as you
+// would call a function.
+// @hint `f(p)`.
+theorem apply<P, Q>(p: P, f: P → Q): Q {
+    f(p)
+}
+
+// @level Proving an implication
+// To prove `P → R`, write a function: `λ p => …` takes a proof `p` of `P`,
+// and after the arrow you must give a proof of `R`. A `?hole` there shows
+// what is left, with `p` in scope.
+// @starter λ p => ?goal
+// @hint Inside the `λ`, `f(p)` proves `Q`, and `g` turns that into `R`.
+// @hint `λ p => g(f(p))`.
+// @introduces λ
+theorem chain<P, Q, R>(f: P → Q, g: Q → R): P → R {
+    λ p => g(f(p))
+}
+
+// @level An argument you do not need
+// A function may ignore its argument. Write `_` for a name you will not
+// use.
+// @hint `λ _ => p`.
+theorem keep<P, Q>(p: P): Q → P {
+    λ _ => p
+}
+
+// @level Both
+// A proof of `Both<P, Q>` is a record of two proofs:
+// `Both(left := …, right := …)`.
+// @hint `Both(left := p, right := q)`.
+// @introduces Both
+theorem both<P, Q>(p: P, q: Q): Both<P, Q> {
+    Both(left := p, right := q)
+}
+
+// @level Both, the other way round
+// From `h: Both<P, Q>`, `h.left` is a proof of `P` and `h.right` one of
+// `Q`.
+// @hint Build a new `Both` from `h`'s two halves, swapped.
+theorem both_swap<P, Q>(h: Both<P, Q>): Both<Q, P> {
+    Both(left := h.right, right := h.left)
+}
+
+// @level Either
+// To prove `Either<P, Q>`, prove one side: `This(p)` with a proof of `P`,
+// or `That(q)` with a proof of `Q`.
+// @hint You have a proof of `P`.
+// @introduces This, That
+theorem this_one<P, Q>(p: P): Either<P, Q> {
+    This(p)
+}
+
+// @level Using an either
+// You do not know which side `h` proves, so handle both: `match h` gives a
+// case for each.
+//
+// ```
+// match h {
+//     This(p) => ?left_case,
+//     That(q) => ?right_case,
+// }
+// ```
+// @hint In the `This(p)` case you have `p: P`, and the goal wants
+// `Either<Q, P>`, so `That(p)`.
+// @introduces match
+theorem either_swap<P, Q>(h: Either<P, Q>): Either<Q, P> {
+    match h {
+        This(p) => That(p),
+        That(q) => This(q),
+    }
+}
+
+// @level From nothing, anything
+// `False` has no values, so a `match` on one has no cases at all, and
+// proves any goal. Such a proof can never actually be reached.
+// @hint `match h {}`.
+theorem from_false<P>(h: False): P {
+    match h {}
+}
+
+// @level Not not
+// `Neg(P)` is `P → False`, so a proof of `Neg(Neg(P))` is a function
+// taking a `k: Neg(P)` and producing `False`.
+// @starter λ k => ?goal
+// @hint `k` turns a proof of `P` into `False`, and you have a proof of `P`.
+// @hint `λ k => k(p)`.
+theorem not_not<P>(p: P): Neg(Neg(P)) {
+    λ k => k(p)
+}
+
+// @level Contrapositive
+// If `P` implies `Q` and `Q` is false, then `P` is false.
+// @hint The goal `Neg(P)` is a function from proofs of `P`.
+// @hint `λ p => nq(f(p))`.
+theorem contrapositive<P, Q>(f: P → Q, nq: Neg(Q)): Neg(P) {
+    λ p => nq(f(p))
+}
+
+// @level Ruling a side out
+// One side of `h` is false, so it must be the other. `from_false` from
+// earlier is yours to use.
+// @hint Split on `h`. In the `This(p)` case, `np(p)` is a proof of `False`.
+// @hint `This(p) => from_false(np(p))`.
+theorem other_side<P, Q>(h: Either<P, Q>, np: Neg(P)): Q {
+    match h {
+        This(p) => from_false(np(p)),
+        That(q) => q,
+    }
+}
+
+// @level Distributivity
+// Everything together: `P` and (`Q` or `R`) gives (`P` and `Q`) or (`P`
+// and `R`).
+// @hint `match h.right` splits the either inside `h`.
+// @hint In the `This(q)` case: `This(Both(left := h.left, right := q))`.
+theorem distribute<P, Q, R>(h: Both<P, Either<Q, R>>): Either<Both<P, Q>, Both<P, R>> {
+    match h.right {
+        This(q) => This(Both(left := h.left, right := q)),
+        That(r) => That(Both(left := h.left, right := r)),
+    }
+}

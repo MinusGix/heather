@@ -1,0 +1,87 @@
+# The page Heather runs in the browser (web/, crates/web): build it with the
+# library the site ships (web/library-roots.txt), test it as Node and
+# headless Chromium drive it, and keep the result as an artifact named by
+# its commit, which the site's repository (formaliz.ing) takes as it is
+# rather than building Heather itself (docs/infrastructure/web-build-design.md §6).
+#
+# Only master and manual runs: a release module and the library's images
+# are several CPU-minutes, and a branch's `scripts/test` lanes already gate
+# the Rust side (crates/web's native tests, the world levels).
+name: web
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'crates/**'
+      - 'lib/**'
+      - 'web/**'
+      - 'scripts/web-build'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'tree-sitter-heather/syntax-inventory.json'
+      - '.github/workflows/web.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  page:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      # .cargo/config.toml links with mold.
+      - name: Toolchain
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq mold
+          rustup toolchain install stable --profile minimal --target wasm32-wasip1
+          rustup default stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: true
+
+      # The images `heather check --cache` stores for the library: keyed by
+      # content, so a store from an older commit only saves work.
+      - uses: actions/cache@v4
+        with:
+          path: target/web-library-images
+          key: web-library-images-${{ hashFiles('lib/**', 'crates/**', 'Cargo.lock') }}
+          restore-keys: web-library-images-
+
+      - name: Build the page and its library
+        run: scripts/web-build --site
+
+      - name: The gating rules
+        run: node web/test/progress.mjs
+
+      - name: The module, as the page drives it
+        run: node web/test/smoke.mjs
+
+      - name: The page, in headless Chromium
+        run: |
+          npm install -g playwright@1.63.0
+          npx playwright install --with-deps chromium
+          node web/test/browser.mjs
+
+      - name: First checks in Chromium
+        run: |
+          echo '### First checks in headless Chromium (local server)' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          node web/test/measure.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: heather-web-${{ github.sha }}
+          path: web/dist
+          retention-days: 30

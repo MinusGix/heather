@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Heather</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <span class="brand">Heather</span>
+    <nav>
+      <a href="#map" id="nav-map">Worlds</a>
+      <a href="#playground" id="nav-playground">Playground</a>
+      <span id="nav-worlds"></span>
+    </nav>
+    <span id="status" role="status">loading…</span>
+    <button id="share" title="Copy a link to this playground">Share</button>
+  </header>
+  <main>
+    <section id="map"></section>
+    <aside id="sidebar">
+      <h2 id="world-title"></h2>
+      <ol id="levels"></ol>
+      <div id="inventory"></div>
+    </aside>
+    <section id="center">
+      <div id="notice" class="prose"></div>
+      <div id="intro" class="prose"></div>
+      <div id="words"></div>
+      <pre id="statement"></pre>
+      <div id="editor"></div>
+      <pre id="statement-end">}</pre>
+      <div id="controls">
+        <button id="hint">Hint</button>
+        <button id="reset">Reset</button>
+        <button id="solution">Show a solution</button>
+        <button id="next" class="primary">Next level →</button>
+      </div>
+      <ol id="hints" class="prose"></ol>
+    </section>
+    <section id="infoview">
+      <div id="banner"></div>
+      <h2>Goals</h2>
+      <div id="goals"></div>
+      <h2>Messages</h2>
+      <div id="messages"></div>
+    </section>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

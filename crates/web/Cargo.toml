@@ -1,0 +1,31 @@
+[package]
+name = "heather-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Heather in the browser (issues/wasm-build.md, docs/infrastructure/web-build-design.md):
+# a checking session over modules held in memory, the tutorial-world format,
+# and on WebAssembly the exports `web/src/heather.js` calls. No filesystem,
+# no threads, no C: what the in-memory driver needs is the elaborator itself.
+#
+# The library is an rlib so that its native tests run as any crate's do; the
+# WebAssembly module is built from it as a `cdylib` by `scripts/web-build`
+# (`cargo rustc --crate-type cdylib`), so a native workspace build links no
+# shared object it has no use for.
+[lib]
+name = "heather_web"
+
+[dependencies]
+heather-cache = { path = "../cache" }
+heather-elab-lib = { path = "../elab-lib" }
+heather-kernel-lib = { path = "../kernel-lib" }
+heather-syntax = { path = "../syntax" }
+
+# `deny` where the workspace says `forbid`, for one reason: a WebAssembly
+# export is `#[unsafe(no_mangle)]`, and `forbid` admits no `allow` beneath it.
+# `src/exports.rs` (built for WebAssembly only) is the one module that
+# carries the `allow`; it holds no other `unsafe`, as in `crates/cache` and
+# `crates/cli`.
+[lints.rust]
+unsafe_code = "deny"

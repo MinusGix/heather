@@ -640,6 +640,16 @@ pub(crate) struct Policy {
     pub(crate) probe_max_requests: Option<usize>,
     /// Optional counter of tactic host requests answered during a speculative probe.
     pub(crate) probe_requests_made: Option<Arc<std::sync::atomic::AtomicUsize>>,
+    /// The info tree's sink (`info.rs`, [`Elaborator::set_info_tree`]): every
+    /// finished declaration's spelled records. `None` — the default — records
+    /// nothing. Shared by clones, like the collectors above, so a declaration
+    /// a clone elaborates for real reports where its driver reads.
+    pub(crate) info: Option<Rc<RefCell<Vec<crate::info::InfoItem>>>>,
+    /// The driver's interrupt ([`Elaborator::set_interrupt`]): asked at
+    /// every check, between module items, and wherever `probe_deadline` is,
+    /// and once it answers `true` each of them refuses. `None` — the default
+    /// — asks nothing. Shared by clones, so speculative work stops too.
+    pub(crate) interrupt: Option<crate::Interrupt>,
 }
 
 impl Policy {
@@ -659,7 +669,22 @@ impl Policy {
             probe_deadline: None,
             probe_max_requests: None,
             probe_requests_made: None,
+            info: None,
+            interrupt: None,
         }
+    }
+
+    /// The driver asked this check to stop ([`Elaborator::set_interrupt`]).
+    pub(crate) fn interrupted(&self) -> bool {
+        self.interrupt.as_ref().is_some_and(|asked| asked())
+    }
+
+    /// Speculative work should stop: the probe deadline passed
+    /// (`heather probe`), or the driver interrupted the check. Polled by
+    /// the loops that already honour the deadline; their refusals name the
+    /// deadline, which is all an interrupted check's caller never reads.
+    pub(crate) fn halted(&self) -> bool {
+        self.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d) || self.interrupted()
     }
 }
 

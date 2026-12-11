@@ -135,6 +135,10 @@ use heather_syntax::{
 /// implements no judgment, and a kernel linked alone (its own tests and
 /// benches) keeps the system allocator. No `unsafe` is written for it; the
 /// attribute and the crate's safe unit type are the whole integration.
+///
+/// A WebAssembly build keeps Rust's own allocator: mimalloc is C, and the build
+/// has no C library for that target (issues/wasm-build.md).
+#[cfg(not(target_family = "wasm"))]
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
@@ -211,6 +215,7 @@ mod goal_combinators;
 mod hypothesis_cases;
 mod hypothesis_invert;
 mod goals;
+mod info;
 pub mod host;
 mod indexed;
 mod interfaces;
@@ -308,6 +313,10 @@ pub const PRELUDE: &str = include_str!("prelude.hthr");
 pub const PRELUDE_MODULE: &str = names::PRELUDE_MODULE;
 pub const COMMON_MODULE: &str = names::COMMON_MODULE;
 
+pub use info::{GoalAt, InfoItem, InfoKind, TypeAt, goal_at, type_at};
+
+/// A driver's answer to "should this check stop?" ([`Elaborator::set_interrupt`]).
+pub type Interrupt = std::rc::Rc<dyn Fn() -> bool>;
 pub use diagnostics::{ElabError, GoalReport, GoalSource, IndexedRoute, KernelSite, LintFix, Warning};
 pub use heather_syntax::Span;
 use crate::codata::Codata;
@@ -1102,6 +1111,10 @@ impl expr::LambdaInferenceElab for Elaborator {
 }
 
 impl statements::StatementElab for Elaborator {
+    fn note_scope(&self, from: usize, to: usize, cx: &Cx) {
+        info::InfoTree(self).scope(from, to, cx);
+    }
+
     fn lower_let_annotation(&self, cx: &Cx, annotation: &Ty) -> R<(Type, Level)> {
         self.elab_ty(cx, annotation)
             .map_err(|error| AppUnify(self).let_ty_hint(cx, annotation, error))
@@ -2197,6 +2210,42 @@ impl Elaborator {
         self.pass.kernel_pool.set_workers(workers);
     }
 
+    /// Record the info tree (`info.rs`): from now on every declaration's
+    /// expected types, inferred types and block scopes are spelled and kept
+    /// for [`Self::take_info`]. Off by default, and turning it off drops
+    /// what was kept. An editor's driver turns it on; a batch check pays one
+    /// branch per record site for its existence.
+    pub fn set_info_tree(&mut self, on: bool) {
+        self.policy.info = on.then(|| Rc::new(RefCell::new(Vec::new())));
+    }
+
+    /// The info tree's items since the last call, in the order their
+    /// declarations finished. Spans are the byte offsets of the module each
+    /// declaration came from, so a driver takes them after each module.
+    pub fn take_info(&mut self) -> Vec<InfoItem> {
+        self.policy.info.as_ref().map(|sink| std::mem::take(&mut *sink.borrow_mut())).unwrap_or_default()
+    }
+
+    /// Ask `interrupted` whether to stop, from now on (`None` stops asking).
+    /// An editor's driver hands in a flag another thread or the page sets
+    /// when a newer edit supersedes the check
+    /// (`issues/wasm-check-cancellation.md`). Once it answers `true` every
+    /// check refuses, module items stop starting, and tactic loops quit at
+    /// their next request, so `check_module_source` returns soon with errors
+    /// no one should show; [`Self::interrupted`] tells a driver to drop them,
+    /// and anything built meanwhile, such as an import prefix it would
+    /// otherwise keep.
+    ///
+    /// Elaboration only: a kernel check already started runs to its end.
+    pub fn set_interrupt(&mut self, interrupted: Option<Interrupt>) {
+        self.policy.interrupt = interrupted;
+    }
+
+    /// The interrupt is set and answers `true`.
+    pub fn interrupted(&self) -> bool {
+        self.policy.interrupted()
+    }
+
     /// The configured worker count.
     pub fn kernel_workers(&self) -> usize {
         self.pass.kernel_pool.workers()
@@ -3110,6 +3159,7 @@ impl Elaborator {
             self.attempt.clear_goals();
             reserved = reserved.max(requested);
         };
+        info::InfoTree(self).harvest();
         self.attempt.finish();
         self.refresh_delta_psi();
         match r {

@@ -262,7 +262,10 @@ impl Host<'_> {
             .map(|c| c.iter().map(|&l| to_dimacs(l)).collect::<Result<Vec<_>, _>>())
             .collect::<Result<Vec<_>, _>>()
             .map_err(Fault::Ill)?;
-        let answer = heather_sat::solve(num_vars, &dimacs).map_err(|e| Fault::Ill(format!("the solver failed: {e:?}")))?;
+        let answer = heather_sat::solve(num_vars, &dimacs).map_err(|e| match e {
+            heather_sat::SatError::Unavailable => Fault::Ill("this build of Heather has no SAT solver (a WebAssembly build; issues/wasm-build.md)".into()),
+            e => Fault::Ill(format!("the solver failed: {e:?}")),
+        })?;
         let steps = match answer {
             heather_sat::Answer::Satisfiable(model) => {
                 return Ok(SatView::Model((0..vars as usize).map(|v| model.get(v).copied().unwrap_or(false)).collect()));

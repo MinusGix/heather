@@ -31,7 +31,7 @@ CLAUDE.md says when each one applies.
 | --- | --- |
 | `kernel/` | Formers (sprop, `Wf`, `IWf`, `M`, coinduction), conversion and NbE, metatheory passes, the gate, kernel cost records |
 | `inductives/` | How an inductive or codata declaration becomes kernel terms: the tier 0/1/2 and indexed lowerings, codata, mutual families, type codes |
-| `elaborator/` | Elaborator internals: unifier, intros and applications typed by their head, instance identity, the attribution records behind its costs |
+| `elaborator/` | Elaborator internals: unifier, intros and applications typed by their head, instance identity, the attribution records behind its costs, the info tree editors read (`info-tree-design.md`) |
 | `language/` | Surface features: records, function types, universes, `let` and blocks, named arguments, sections, effects, sequencing, loops (`loop-combinator-design.md`), numerals, `When`, `spec fn` (`spec-functions-design.md`) |
 | `language/classes/` | Traits and instances, operator designations, dispatch, `Decide` |
 | `language/matching/` | The dependent match compiler, nested patterns, equation binding, `if let` |
@@ -42,7 +42,7 @@ CLAUDE.md says when each one applies.
 | `itrees/` | Interaction trees and coinductive itrees |
 | `library/` | Library design: algebra, the separation algebra (`separation-algebra-design.md`), orders, division, reals (`creal.md`), float, strings, the parser, lib layout and style |
 | `showcase/` | Checked example programs (`showcases.tsv` lists them) and the prose around them: subtypes, setoids, relational contexts, the calculator |
-| `infrastructure/` | Testing architecture, caches and module images, module DAG builds, `--only`, instrumentation, benchmarking |
+| `infrastructure/` | Testing architecture, caches and module images, module DAG builds, `--only`, instrumentation, benchmarking, the WebAssembly build and web editor (`web-build-design.md`) |
 | `surveys/` | Paper and outside-system surveys, and whole-library assessments |
 | `delam/` | The type theory (`delam/README.md` says which chapters matter) |
 | `papers/` | The papers the docs and issues read, with an index |

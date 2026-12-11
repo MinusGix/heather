@@ -84,6 +84,17 @@ scripts/lib-closures
 # A *check*, not tests: the feature changes instrumentation, not judgments.
 cargo check --quiet -p heather-kernel-lib --features value-metrics
 
+# The browser build (crates/web, issues/wasm-build.md) is the elaborator for
+# `wasm32-wasip1`, which no test target compiles, so it would rot the same
+# way: a 64-bit-only layout assertion or a new C dependency breaks it
+# silently. A check, when the target is installed (`scripts/web-build`
+# installs it); it says so when it is not.
+if rustup target list --installed 2>/dev/null | grep -qx wasm32-wasip1; then
+  cargo check --quiet -p heather-web --target wasm32-wasip1
+else
+  echo "scripts/test: wasm32-wasip1 not installed; skipping the browser build check (rustup target add wasm32-wasip1)" >&2
+fi
+
 SKIP=()
 PR_BASE=
 TEST_ARGS=()

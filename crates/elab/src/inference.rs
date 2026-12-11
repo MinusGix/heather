@@ -310,6 +310,15 @@ impl Inference<'_> {
     }
 
     pub(crate) fn elab_infer_at(&self, cx: &Cx, e: &Expr, expected: Option<&Type>) -> R<(Term, Type, Level)> {
+        let inferred = self.elab_infer_at_restated(cx, e, expected);
+        if let Ok((_, ty, _)) = &inferred {
+            crate::info::InfoTree(self.0).inferred(e.span, cx, ty);
+        }
+        inferred
+    }
+
+    /// [`Self::elab_infer_at`], before the info tree hears of the result.
+    fn elab_infer_at_restated(&self, cx: &Cx, e: &Expr, expected: Option<&Type>) -> R<(Term, Type, Level)> {
         if let Some((input, discards)) = binding::generated(e) {
             return self
                 .elab_infer_at_written(cx, e, expected)

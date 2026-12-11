@@ -1,0 +1,171 @@
+//! # Proofs about programs
+//! Everything so far has been about mathematics. This world is about a
+//! program: a tiny compiler. Its source language is arithmetic
+//! expressions, numbers and sums, and an expression means the number
+//! `eval` computes. Its target is a stack machine: a program is a list of
+//! instructions, `Push(n)` puts `n` on the stack, and `Add` replaces the
+//! two numbers on top with their sum. `compile` turns an expression into a
+//! program.
+//!
+//! By the end of the world you will have proved the compiler correct:
+//! running the compiled code of any expression, on any stack, pushes
+//! exactly the expression's value. The proof uses the natural numbers
+//! world for the arithmetic and the lists world for the programs and
+//! stacks. It imports both.
+
+import natural_numbers;
+import lists;
+
+inductive Expr { Num(MyNat), Plus(Expr, Expr) }
+
+fn eval(e: Expr) → MyNat {
+    match e {
+        Num(n) => n,
+        Plus(a, b) => add(eval(a), eval(b)),
+    }
+}
+
+inductive Instr { Push(MyNat), Add }
+
+// One instruction, on a stack whose top is the list's head. `Add` on a
+// stack with fewer than two numbers leaves it alone.
+fn exec(i: Instr, s: MyList<MyNat>) → MyList<MyNat> {
+    match i {
+        Push(n) => Cons(n, s),
+        Add => match s {
+            Cons(y, Cons(x, rest)) => Cons(add(x, y), rest),
+            _ => s,
+        },
+    }
+}
+
+fn run(p: MyList<Instr>, s: MyList<MyNat>) → MyList<MyNat> {
+    match p {
+        Nil => s,
+        Cons(i, rest) => run(rest, exec(i, s)),
+    }
+}
+
+// The code for `a`, then the code for `b`, then `Add`.
+fn compile(e: Expr) → MyList<Instr> {
+    match e {
+        Num(n) => Cons(Push(n), Nil),
+        Plus(a, b) => append(compile(a), append(compile(b), Cons(Add, Nil))),
+    }
+}
+
+// @level Two and two, as a program
+// `eval` computes like any other function: this expression's value is
+// `add(two(), two())`, which computes to `four()`.
+// @hint `refl`.
+theorem two_plus_two(): eval(Plus(Num(two()), Num(two()))) = four() {
+    refl
+}
+
+// A program transformation: swap the two sides of every sum.
+fn mirror(e: Expr) → Expr {
+    match e {
+        Num(n) => Num(n),
+        Plus(a, b) => Plus(mirror(b), mirror(a)),
+    }
+}
+
+// @level Mirroring a sum
+// `mirror` (new in your definitions) swaps the two sides of every sum in
+// an expression: `mirror(Plus(Num(one()), Num(two())))` is
+// `Plus(Num(two()), Num(one()))`.
+//
+// What a mirrored sum evaluates to: `mirror` takes one step, then `eval`
+// takes one. Both compute. A lemma like this one is what lets `rewrite`
+// see inside a computation, as `add_succ` did for `add`.
+// @hint `refl`.
+theorem eval_mirror_plus(a: Expr, b: Expr): eval(mirror(Plus(a, b))) = add(eval(mirror(b)), eval(mirror(a))) {
+    refl
+}
+
+// @level Mirror
+// A program transformation is correct when it keeps the meaning. Prove
+// that `mirror` does. Induction works on expressions as on numbers and
+// lists: split on `e`, and in the `Plus(a, b)` case call `eval_mirror`
+// on `a` and on `b`.
+// @hint Split on `e`. The `Num(_)` case computes.
+// @hint In the `Plus(a, b)` case, rewrite with `eval_mirror_plus(a, b)`
+// first: the goal becomes `add(eval(mirror(b)), eval(mirror(a))) = eval(Plus(a, b))`.
+// @hint Then `eval_mirror(a)`, `eval_mirror(b)`, and
+// `add_comm(eval(b), eval(a))`. What is left computes.
+theorem eval_mirror(e: Expr): eval(mirror(e)) = eval(e) {
+    match e {
+        Num(_) => refl,
+        Plus(a, b) => {
+            rewrite eval_mirror_plus(a, b), eval_mirror(a), eval_mirror(b), add_comm(eval(b), eval(a));
+        },
+    }
+}
+
+// @level One instruction, then the rest
+// `run` executes the first instruction, then runs the rest of the program
+// on the stack that leaves.
+// @hint `refl`.
+theorem run_cons(i: Instr, p: MyList<Instr>, s: MyList<MyNat>): run(Cons(i, p), s) = run(p, exec(i, s)) {
+    refl
+}
+
+// @level Running a join
+// Running two programs joined is running the first, then the second on
+// the stack the first leaves.
+//
+// Split on `p`. In the `Cons(i, rest)` case, the stack `rest` starts from
+// is not `s` but `exec(i, s)`, and that is no obstacle: the induction
+// hypothesis is `run_append` itself, so call it at whatever stack you
+// need. A proof by recursion generalizes over every argument it passes on.
+// @hint The `Nil` case computes.
+// @hint In the step, `rewrite cons_append(i, rest, q), run_cons(i, append(rest, q), s), run_append(rest, q, exec(i, s));`.
+theorem run_append(p: MyList<Instr>, q: MyList<Instr>, s: MyList<MyNat>): run(append(p, q), s) = run(q, run(p, s)) {
+    match p {
+        Nil => refl,
+        Cons(i, rest) => {
+            rewrite cons_append(i, rest, q), run_cons(i, append(rest, q), s), run_append(rest, q, exec(i, s));
+        },
+    }
+}
+
+// @level Compiling a number
+// The code for a number pushes it.
+// @hint `refl`.
+theorem compile_num(n: MyNat, s: MyList<MyNat>): run(compile(Num(n)), s) = Cons(n, s) {
+    refl
+}
+
+// @level The compiler is correct
+// The theorem this world is about: the code for `e`, run on any stack `s`,
+// leaves `eval(e)` on top of `s`.
+//
+// Split on `e`. In the `Plus(a, b)` case the code is
+// `append(compile(a), append(compile(b), Cons(Add, Nil)))`. Take the run
+// apart with `run_append` twice, and use `compile_correct` on `a` and on
+// `b`, each at the stack it starts from. What is left is one `Add` on a
+// stack with `eval(b)` over `eval(a)`, and that computes.
+// @hint The `Num(_)` case is `compile_num`, or `refl`.
+// @hint First `run_append(compile(a), append(compile(b), Cons(Add, Nil)), s)`,
+// then `compile_correct(a, s)`.
+// @hint Then `run_append(compile(b), Cons(Add, Nil), Cons(eval(a), s))` and
+// `compile_correct(b, Cons(eval(a), s))`.
+theorem compile_correct(e: Expr, s: MyList<MyNat>): run(compile(e), s) = Cons(eval(e), s) {
+    match e {
+        Num(_) => refl,
+        Plus(a, b) => {
+            rewrite run_append(compile(a), append(compile(b), Cons(Add, Nil)), s), compile_correct(a, s), run_append(compile(b), Cons(Add, Nil), Cons(eval(a), s)), compile_correct(b, Cons(eval(a), s));
+        },
+    }
+}
+
+// @level Mirrored code
+// The last level: the code for a mirrored expression computes the same
+// value as the code for the expression, on any stack. The two programs
+// are different, so this is no matter of computing: it is the two
+// theorems you have, together.
+// @hint `compile_correct` on each side, then `eval_mirror`.
+// @forbid match
+theorem compile_mirror(e: Expr, s: MyList<MyNat>): run(compile(mirror(e)), s) = run(compile(e), s) {
+    rewrite compile_correct(mirror(e), s), compile_correct(e, s), eval_mirror(e);
+}

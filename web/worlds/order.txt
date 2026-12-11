@@ -1,0 +1,7 @@
+# The order the page lists the worlds in, one world (its file's stem) a
+# line; a world not listed comes after these, alphabetically.
+propositions
+natural_numbers
+multiplication
+lists
+programs

@@ -93,6 +93,10 @@ pub(crate) trait StatementElab {
     /// Whether `ty` (in `cx`) is a type of data, which a local may hold
     /// opaquely: not a universe, a proposition or a function, whose `let`s a
     /// type or a proof may need to see through, and which stay aliases.
+    /// The info tree's hook (`info.rs`): from byte `from` to `to` the
+    /// block's context is `cx`. Nothing by default.
+    fn note_scope(&self, _from: usize, _to: usize, _cx: &Cx) {}
+
     fn is_data_type(&self, _cx: &Cx, _ty: &Type, _span: Span) -> bool {
         false
     }
@@ -161,14 +165,27 @@ pub(crate) struct BoundLet<'s> {
 /// the values those aliases were bound to, and where it stopped. The caller
 /// owns the values: once the result is built, it discards the ones no use
 /// spliced around it ([`LetValue::discard_around`]).
+///
+/// Where `scope_end` is given (the end of the block's result), the info tree
+/// hears the context after each statement up to it
+/// ([`StatementElab::note_scope`]).
 pub(crate) fn elaborate<'s>(
     elab: &impl StatementElab,
     cx: &Cx,
     statements: &'s [Stmt],
+    scope_end: Option<usize>,
 ) -> R<(Cx, Vec<LetValue>, Stop<'s>)> {
     let mut cx = cx.clone();
     let mut values = Vec::new();
+    let note = |cx: &Cx, after: &Stmt| {
+        if let Some(end) = scope_end {
+            elab.note_scope(statement_span(after).end, end, cx);
+        }
+    };
     for (index, statement) in statements.iter().enumerate() {
+        if let Some(previous) = index.checked_sub(1).map(|i| &statements[i]) {
+            note(&cx, previous);
+        }
         match statement {
             Stmt::Let { opaque: true, .. } => return Ok((cx, values, Stop::Have(&statements[index..]))),
             Stmt::Let { name, ty: None, expr, span, .. } if let Some((call, claimed)) = method_on_mutable(expr) => {
@@ -231,7 +248,17 @@ pub(crate) fn elaborate<'s>(
             }
         }
     }
+    if let Some(last) = statements.last() {
+        note(&cx, last);
+    }
     Ok((cx, values, Stop::End))
+}
+
+/// The byte range a statement covers.
+fn statement_span(statement: &Stmt) -> Span {
+    match statement {
+        Stmt::Let { span, .. } | Stmt::LetRecord { span, .. } | Stmt::LetCode { span, .. } => *span,
+    }
 }
 
 /// Whether a `let x = e;` binds a kernel local where lets do
@@ -724,7 +751,7 @@ fn check_statements(
     skeleton: Option<&Skel>,
     capture_slots: bool,
 ) -> R<Term> {
-    let (cx, values, stop) = elaborate(elab, cx, statements)?;
+    let (cx, values, stop) = elaborate(elab, cx, statements, Some(result.span.end))?;
     let body = match stop {
         Stop::End => elab.check_block_result(
             &cx,
@@ -737,6 +764,7 @@ fn check_statements(
         )?,
         Stop::Have(_) | Stop::Bound(..) => {
             let (inner, value, rest) = binder_of(elab, &cx, stop)?;
+            note_binder_scope(elab, statements, rest, result, &inner);
             let body_type = expected.shift_local(value.binders());
             let body = check_statements(
                 elab,
@@ -772,17 +800,26 @@ fn infer_statements(
     statements: &[Stmt],
     result: &Expr,
 ) -> R<(Term, Type, Level)> {
-    let (cx, values, stop) = elaborate(elab, cx, statements)?;
+    let (cx, values, stop) = elaborate(elab, cx, statements, Some(result.span.end))?;
     let (body, ty, level) = match stop {
         Stop::End => elab.infer_statement_expression(&cx, result)?,
         Stop::Have(_) | Stop::Bound(..) => {
             let (inner, value, rest) = binder_of(elab, &cx, stop)?;
+            note_binder_scope(elab, statements, rest, result, &inner);
             let (body, body_type, body_level) = infer_statements(elab, &inner, rest, result)?;
             let ty = value.instantiate(&body_type);
             (value.redex(body, body_type, body_level.clone()), ty, body_level)
         }
     };
     Ok((LetValue::discard_around(elab, &cx, values, body, &ty, &level), ty, level))
+}
+
+/// The info tree's scope after a `have` or bound `let`: the statement before
+/// `rest`, whose binder `inner` has.
+fn note_binder_scope(elab: &impl StatementElab, statements: &[Stmt], rest: &[Stmt], result: &Expr, inner: &Cx) {
+    if let Some(binding) = statements.len().checked_sub(rest.len() + 1).map(|i| &statements[i]) {
+        elab.note_scope(statement_span(binding).end, result.span.end, inner);
+    }
 }
 
 /// A `have`'s elaborated value, ready to be applied to the rest of its block.
@@ -1417,7 +1454,7 @@ mod tests {
             },
         ];
 
-        let (cx, _, stop) = elaborate(&fake, &Cx::empty(), &statements).unwrap();
+        let (cx, _, stop) = elaborate(&fake, &Cx::empty(), &statements, None).unwrap();
         assert!(matches!(stop, Stop::End));
         assert_eq!(
             cx.aliases
@@ -1449,7 +1486,7 @@ mod tests {
             opaque,
         };
         let statements = vec![number("a", false), number("h", true), number("b", false)];
-        let (cx, _, stop) = elaborate(&Fake::default(), &Cx::empty(), &statements).unwrap();
+        let (cx, _, stop) = elaborate(&Fake::default(), &Cx::empty(), &statements, None).unwrap();
         assert_eq!(cx.aliases.len(), 1);
         let Stop::Have(rest) = stop else { panic!("stops at the `have`") };
         assert_eq!(rest.len(), 2);
@@ -1466,6 +1503,6 @@ mod tests {
             },
             span: SPAN,
         };
-        assert!(elaborate(&Fake::default(), &Cx::empty(), &[statement]).is_err());
+        assert!(elaborate(&Fake::default(), &Cx::empty(), &[statement], None).is_err());
     }
 }

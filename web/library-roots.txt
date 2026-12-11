@@ -1,0 +1,15 @@
+# The library the published page ships (`scripts/web-build --site`): each
+# line a root, whose import closure is bundled with its semantic images. The
+# page fetches a module only when a check imports it
+# (issues/wasm-library-lazy-fetch.md), so a root here costs a visit nothing
+# until a buffer imports it; the build checks every root natively, so each
+# must check from source (issues/wasm-library-site-bundle.md).
+#
+# Not here while they fail from source at master: `num/rat`, and `tactics`
+# (through `bitvec_signed`; issues/library-fails-from-source-bitvec-signed-omega.md).
+lib/std/tactic/omega.hthr
+lib/std/tactic/ring.hthr
+lib/std/tactic/linarith.hthr
+lib/std/tactic/simp.hthr
+lib/std/tactic/grind.hthr
+lib/std/data/sorting.hthr

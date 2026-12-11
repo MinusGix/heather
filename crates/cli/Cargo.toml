@@ -14,6 +14,11 @@ path = "src/lib.rs"
 name = "heather"
 path = "src/main.rs"
 
+# `tests/web_bundle.rs` loads what `heather web-bundle` writes into the
+# page's session, natively.
+[dev-dependencies]
+heather-web = { path = "../web" }
+
 [dependencies]
 heather-kernel-lib = { path = "../kernel-lib" }
 heather-numeral = { path = "../numeral" }

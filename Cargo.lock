@@ -107,6 +107,7 @@ dependencies = [
  "heather-numeral",
  "heather-sat",
  "heather-syntax",
+ "heather-web",
  "libc",
 ]
 
@@ -225,6 +226,16 @@ name = "heather-syntax"
 version = "0.0.1"
 dependencies = [
  "heather-numeral",
+]
+
+[[package]]
+name = "heather-web"
+version = "0.0.1"
+dependencies = [
+ "heather-cache",
+ "heather-elab-lib",
+ "heather-kernel-lib",
+ "heather-syntax",
 ]
 
 [[package]]

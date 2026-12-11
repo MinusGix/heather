@@ -2545,6 +2545,7 @@ impl DeclarationsMut<'_> {
                 bcx.selfref = None;
                 bcx.corec = Some(Rc::clone(site));
                 let (step_ty, step_lvl) = Codata::corec_body_ty(site);
+                crate::info::InfoTree(&*self.0).expected(decl.body.span, &bcx, &step_ty);
                 let step = statements::check_block(
                     self.0,
                     &bcx,
@@ -2557,6 +2558,7 @@ impl DeclarationsMut<'_> {
                 )?;
                 Codata(self).corec_close(&cx, decl.tyvars.len(), site, step, decl.span)?
             } else {
+                crate::info::InfoTree(&*self.0).expected(decl.body.span, &cx, &res_ty);
                 statements::check_block(
                     self.0,
                     &cx,

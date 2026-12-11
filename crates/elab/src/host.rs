@@ -1986,6 +1986,7 @@ impl Host<'_> {
 /// they differ.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Evaluation {
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     Machine,
     Kernel,
     Check,
@@ -1996,9 +1997,18 @@ impl Evaluation {
         match std::env::var("HEATHER_READS").as_deref() {
             Ok("kernel") => Evaluation::Kernel,
             Ok("check") => Evaluation::Check,
-            _ => Evaluation::Machine,
+            _ => Evaluation::DEFAULT,
         }
     }
+
+    /// The machine runs on a thread of its own ([`Host::speak`]), and a
+    /// WebAssembly build has no threads: there the kernel's evaluator runs
+    /// the tree, which the machine's failures fall back to anyway, so only
+    /// the speed differs (issues/wasm-build.md).
+    #[cfg(not(target_family = "wasm"))]
+    const DEFAULT: Evaluation = Evaluation::Machine;
+    #[cfg(target_family = "wasm")]
+    const DEFAULT: Evaluation = Evaluation::Kernel;
 }
 
 /// A tree run on the untrusted machine, with the kernel's evaluator behind
@@ -3403,6 +3413,9 @@ impl Host<'_> {
         let mut profile = TacticProfile::from_env(span);
         let mut step = profile.time_eval(|| speaker.start());
         for answered in 0..budget {
+            if self.policy.interrupted() {
+                return Err(format!("the {what} was interrupted after {answered} requests"));
+            }
             if let Some(deadline) = self.policy.probe_deadline
                 && std::time::Instant::now() >= deadline
             {
@@ -5314,7 +5327,7 @@ impl Host<'_> {
     /// facts kept are the equations at the goal's carrier, passed as
     /// `ring(h, …)`'s arguments, since `ring` reads no local of its own.
     fn arith_request(&self, run: &mut Run, h: u64, facts: &[RExpr], decider: Decider, span: Span) -> Result<u64, Fault> {
-        if self.0.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+        if self.0.policy.halted() {
             return Err(Fault::Ill(format!("`{}` exceeded the probe time limit", decider.request())));
         }
         let unsolved = || Fault::Ill(format!("`{}` needs a goal that mentions no unsolved hole", decider.request()));
@@ -5341,7 +5354,7 @@ impl Host<'_> {
         let mut values = Vec::new();
         let mut names = Vec::new();
         for (i, fact) in facts.iter().enumerate() {
-            if self.0.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            if self.0.policy.halted() {
                 return Err(Fault::Ill(format!("`{}` exceeded the probe time limit", decider.request())));
             }
             let Ok(s) = run.scope_of(fact) else { continue };

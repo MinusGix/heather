@@ -3469,7 +3469,7 @@ pub(crate) fn solve_direct_attempt(
             .map_err(|msg| ElabError::Elab { msg, span })?;
         let mut failed_obligations = Vec::new();
         for i in 0..e.obligations.len() {
-            if elab.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            if elab.policy.halted() {
                 return Err(ElabError::Elab {
                     msg: "`bv_omega` exceeded the probe time limit".into(),
                     span,
@@ -3765,7 +3765,7 @@ pub(crate) fn solve_direct_attempt(
     for (given, range) in &stages {
         if given.is_empty() {
             for i in range.clone() {
-                if elab.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                if elab.policy.halted() {
                     return Err(ElabError::Elab {
                         msg: "`bv_omega` exceeded the probe time limit".into(),
                         span,
@@ -3814,7 +3814,7 @@ pub(crate) fn solve_direct_attempt(
             }
 
             for i in range.clone() {
-                if elab.policy.probe_deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                if elab.policy.halted() {
                     return Err(ElabError::Elab {
                         msg: "`bv_omega` exceeded the probe time limit".into(),
                         span,

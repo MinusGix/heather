@@ -459,7 +459,7 @@ impl Counterexamples<'_> {
     /// is taken down, so the recorded context is still the world's.
     pub(crate) fn enrich(&self, decl: &heather_syntax::Decl, error: crate::ElabError) -> crate::ElabError {
         let Some(capsule) = CAPSULE.with(|c| c.borrow_mut().take()) else { return error };
-        if self.0.policy.probe_deadline.is_some_and(|d| Instant::now() >= d) {
+        if self.0.policy.halted() {
             return error;
         }
         if !is_item(decl) {
