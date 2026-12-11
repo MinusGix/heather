@@ -489,6 +489,7 @@ pub fn front_door(args: &[String]) -> Result<Outcome, CliError> {
         if let Some(near) = nearest(first, spec::COMMANDS.iter().map(|c| c.name)) {
             err.helps.push(format!("did you mean `heather {near}`?"));
         }
+        err.usage = Some(help::TOP_USAGE.into());
         err.notes.push("`heather help` lists every command".into());
         return Err(err);
     };

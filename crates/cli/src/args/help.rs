@@ -8,6 +8,9 @@
 use super::{json, spec, Arity, Command, Flag, Group, Section};
 
 /// `heather help <topic>`.
+/// The usage line of `heather` itself, before a command is known.
+pub const TOP_USAGE: &str = "usage: heather <command> [options] [arguments]";
+
 pub const TOPICS: &[&str] = &["env", "limits"];
 
 /// The codes of the refusals the front door gives, for `help --json`.
@@ -185,9 +188,7 @@ pub fn command(path: &[&Command], long: bool) -> String {
 
 /// `heather`, `heather help`, `heather --help`.
 pub fn overview() -> String {
-    let mut out = String::from(
-        "heather: the Heather proof checker and compiler\n\nusage: heather <command> [options] [arguments]\n",
-    );
+    let mut out = format!("heather: the Heather proof checker and compiler\n\n{TOP_USAGE}\n");
     let column = 20;
     for section in [Section::Check, Section::Native, Section::Object, Section::Export, Section::Service] {
         out.push_str(&format!("\n{}:\n", section.title()));
