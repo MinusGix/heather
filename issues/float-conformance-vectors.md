@@ -5,7 +5,7 @@ labels: [mathematics,floating-point,testing]
 area: mathematics
 milestone: [math-float]
 created: 2026-10-25
-updated: 2026-10-25
+updated: 2026-12-10
 ---
 
 The library's internal proofs check the executable rounding against
@@ -51,3 +51,7 @@ The native lane's SSE step forms, which must agree with the same vectors
 
 The probe file covers every operation in `arith.hthr` at the edges above,
 and the generator is documented beside it.
+
+## Log
+
+- 2026-12-10: 2026-12-10: x86-hol's floating-point corpus is hardware-recorded vectors of the kind this issue wants, MXCSR flags included; [[float-ops-agree-with-sse-model]] describes using it once the replay harness reads MXCSR.

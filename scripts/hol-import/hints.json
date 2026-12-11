@@ -1,0 +1,13 @@
+{
+ "decreases": {
+  "x86Isa$minpos_aux": "(8: Nat).sub(i)"
+ },
+ "override": {
+  "binary_ieee$float_is_nan": "// HAND-WRITTEN in place of the HOL definition, which goes through real numbers (float_value).\nfn sq_float_is_nan(wt: Nat, ww: Nat, x: SqFloat(wt, ww)) → Bool { x.exponent.eq_bit((BitVec::all_ones(): BitVec(ww))) && !x.significand.eq_bit((BitVec::ofNat(0): BitVec(wt))) }",
+  "binary_ieee$float_is_zero": "// HAND-WRITTEN in place of the HOL definition, which goes through real numbers (float_value).\nfn sq_float_is_zero(wt: Nat, ww: Nat, x: SqFloat(wt, ww)) → Bool { x.exponent.eq_bit((BitVec::ofNat(0): BitVec(ww))) && x.significand.eq_bit((BitVec::ofNat(0): BitVec(wt))) }",
+  "binary_ieee$float_compare": "// HAND-WRITTEN in place of the HOL definition, which compares real values: sign and magnitude order.\nfn sq_float_magnitude(wt: Nat, ww: Nat, x: SqFloat(wt, ww)) → Nat { x.exponent.toNat() * (2: Nat).pow(wt) + x.significand.toNat() }\nfn sq_float_compare(wt: Nat, ww: Nat, x: SqFloat(wt, ww), y: SqFloat(wt, ww)) → SqFloatCompare {\n    let mx = sq_float_magnitude(wt, ww, x);\n    let my = sq_float_magnitude(wt, ww, y);\n    let sx = x.sign.bit_at(0);\n    let sy = y.sign.bit_at(0);\n    (if sq_float_is_nan(wt, ww, x) || sq_float_is_nan(wt, ww, y) { SqUN }\n     else { (if mx.same(0) && my.same(0) { SqEQ }\n     else { (if !sx.same(sy) { (if sx { SqLT } else { SqGT }: SqFloatCompare) }\n     else { (if mx.same(my) { SqEQ }\n     else { (if h_lt(mx, my).same(!sx) { SqLT } else { SqGT }: SqFloatCompare) }: SqFloatCompare) }: SqFloatCompare) }: SqFloatCompare) }: SqFloatCompare)\n}"
+ },
+ "fuel": {
+  "Mult$**": "(9: Nat)"
+ }
+}

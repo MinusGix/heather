@@ -1,0 +1,80 @@
+// Hand-written replay harness over the generated model's functional state (mirrors tests/x86TestHarnessScript.sml).
+import logic;
+import bool;
+import nat;
+import bitvec;
+import pair;
+import list;
+import option;
+import hol_prelude;
+import x86isa;
+
+def de_facto: SqX86Cpu = SqX86Cpu(
+    λ (rev: Bool) => λ (sz: SqSize) => λ (d: BitVec(64)) => Some(d),
+    sq_default_cpu.shld16_over,
+    λ (v: BitVec(16)) => Some((0: BitVec(16))),
+    sq_default_cpu.rcp32,
+    sq_default_cpu.rsqrt32);
+
+fn within(lo: Nat, len: Nat, n: Nat) → Bool { lo.leb(n) && h_lt(n, lo + len) }
+
+fn mem_of(code: List<Nat>, data: List<Nat>, ret: Nat) → BitVec(64) → BitVec(8) {
+    λ (a: BitVec(64)) => {
+        let n = a.toNat();
+        (if within(0x100100, code.len(), n) { (BitVec::ofNat(h_el<Nat>(0, n.sub(0x100100), code)): BitVec(8)) }
+         else { (if within(0x100000, 4096, n) { (0xCC: BitVec(8)) }
+         else { (if within(0x200000, data.len(), n) { (BitVec::ofNat(h_el<Nat>(0, n.sub(0x200000), data)): BitVec(8)) }
+         else { (if within(0x300FF8, 8, n) { (BitVec::ofNat(ret.div((256: Nat).pow(n.sub(0x300FF8)))): BitVec(8)) }
+         else { (0: BitVec(8)) }: BitVec(8)) }: BitVec(8)) }: BitVec(8)) }: BitVec(8))
+    }
+}
+fn perms_of(dp: SqPerm, sp: SqPerm) → BitVec(64) → SqPerm {
+    λ (a: BitVec(64)) => {
+        let n = a.toNat();
+        (if within(0x100000, 4096, n) { SqPerm(True, False, True) }
+         else { (if within(0x200000, 4096, n) { dp }
+         else { (if within(0x300000, 4096, n) { sp } else { SqPerm(False, False, False) }: SqPerm) }: SqPerm) }: SqPerm)
+    }
+}
+fn start(code: List<Nat>, entry: Nat, regs: List<Nat>, xmm: List<Nat>, flags: Nat, data: List<Nat>, ret: Nat,
+         dp: SqPerm, sp: SqPerm)
+    → SqX86Machine<(BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))> {
+    SqX86Machine(
+        λ (r: BitVec(4)) => (BitVec::ofNat(h_el<Nat>(0, r.toNat(), regs)): BitVec(64)),
+        λ (r: BitVec(4)) => (BitVec::ofNat(h_el<Nat>(0, r.toNat(), xmm)): BitVec(128)),
+        λ (r: BitVec(4)) => (0: BitVec(128)),
+        0, 0, BitVec::ofNat(entry), sq_word_flags(BitVec::ofNat(flags)), False, 0x1F80,
+        mem_of(code, data, ret), perms_of(dp, sp))
+}
+fn fault_code(k: SqFaultKind) → Nat {
+    (match k { SqUnsupported => 1, SqFetch => 2, SqLoad => 3, SqStore => 4, SqDivide => 5, SqAlignment => 6 }: Nat)
+}
+// The fault that stopped the run (0 for none) and the last state reached.
+fn run_to(fuel: Nat, stop: BitVec(64), u: SqEflags,
+          s: SqX86Machine<(BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>)
+    → Pair<Nat, SqX86Machine<(BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>> {
+    (if s.rip.eq_bit(stop) { Pair(0, s) } else {
+        (match fuel {
+            Zero => Pair(1, s),
+            Succ(k) => (match sq_step_(de_facto, u, s) {
+                SqNext(t) => run_to(k, stop, u, t),
+                SqFault(kind) => Pair(fault_code(kind), s)
+            }: Pair<Nat, SqX86Machine<(BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>>)
+        }: Pair<Nat, SqX86Machine<(BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>>)
+    }: Pair<Nat, SqX86Machine<(BitVec(4) → BitVec(64)), (BitVec(64) → BitVec(8)), (BitVec(64) → SqPerm), (BitVec(4) → BitVec(128))>>)
+}
+fn read_bytes(m: BitVec(64) → BitVec(8), a: Nat, n: Nat) → List<Nat> {
+    List::range(n).map(λ (i: Nat) => m((BitVec::ofNat(a + i): BitVec(64))).toNat())
+}
+// [fault, rip, flags & mask, 16 registers, 16 xmm low halves, 16 xmm high halves, data window, stack window]
+fn observe(fuel: Nat, code: List<Nat>, entry: Nat, regs: List<Nat>, xmm: List<Nat>, flags: Nat, data: List<Nat>, ret: Nat,
+           dp: SqPerm, sp: SqPerm, stop: Nat, uflags: Nat, mask: Nat, ndata: Nat, nstack: Nat) → List<Nat> {
+    let r = run_to(fuel, BitVec::ofNat(stop), sq_word_flags(BitVec::ofNat(uflags)), start(code, entry, regs, xmm, flags, data, ret, dp, sp));
+    let t = r.snd;
+    Cons(r.fst, Cons(t.rip.toNat(), Cons(sq_flags_word(t.flags, t.df).band(BitVec::ofNat(mask)).toNat(),
+        List::range(16).map(λ (i: Nat) => (t.regs)((BitVec::ofNat(i): BitVec(4))).toNat())
+            .append(List::range(16).map(λ (i: Nat) => h_extract(64, 128, 63, 0, (t.xmm)((BitVec::ofNat(i): BitVec(4)))).toNat()))
+            .append(List::range(16).map(λ (i: Nat) => h_extract(64, 128, 127, 64, (t.xmm)((BitVec::ofNat(i): BitVec(4)))).toNat()))
+            .append(read_bytes(t.mem, 0x200000, ndata))
+            .append(read_bytes(t.mem, (0x301000: Nat).sub(nstack), nstack)))))
+}

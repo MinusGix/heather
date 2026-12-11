@@ -1,0 +1,88 @@
+// Hand-written meanings of the HOL4 library constants the generated modules use.
+import logic;
+import bool;
+import nat;
+import bitvec;
+import pair;
+import list;
+import option;
+import int;
+import bitvec_count;
+
+fn h_lt(a: Nat, b: Nat) → Bool { !b.leb(a) }
+fn h_even(n: Nat) → Bool { n.mod(2).same(0) }
+fn h_min(a: Nat, b: Nat) → Nat { (if a.leb(b) { a } else { b }: Nat) }
+fn h_max(a: Nat, b: Nat) → Nat { (if a.leb(b) { b } else { a }: Nat) }
+
+// (hi -- lo) w: bits lo..hi of w moved down to bit 0, at w's own width.
+fn h_bits({n: Nat}, hi: Nat, lo: Nat, w: BitVec(n)) → BitVec(n) {
+    (if n.leb(hi + 1) { w.shift_right(lo) } else { w.shift_left(n.sub(hi + 1)).shift_right(n.sub(hi + 1) + lo) }: BitVec(n))
+}
+// (hi >< lo) w at the result width m.
+fn h_extract(m: Nat, n: Nat, hi: Nat, lo: Nat, w: BitVec(n)) → BitVec(m) {
+    BitVec::widen_bits(m, n, h_bits(hi, lo, w), False)
+}
+// a @@ b at the result width m: a above b.
+fn h_concat(m: Nat, na: Nat, nb: Nat, a: BitVec(na), b: BitVec(nb)) → BitVec(m) {
+    BitVec::widen_bits(m, na, a, False).shift_left(nb).bor(BitVec::widen_bits(m, nb, b, False))
+}
+
+fn h_eq_option<A>(eq: A → A → Bool, a: Option<A>, b: Option<A>) → Bool {
+    (match a {
+        None => (match b { None => True, Some(_) => False }: Bool),
+        Some(x) => (match b { None => False, Some(y) => eq(x)(y) }: Bool)
+    }: Bool)
+}
+fn h_eq_prod<A, B>(eqa: A → A → Bool, eqb: B → B → Bool, a: Pair<A, B>, b: Pair<A, B>) → Bool {
+    eqa(a.fst)(b.fst) && eqb(a.snd)(b.snd)
+}
+fn h_eq_list<A>(eq: A → A → Bool, a: List<A>, b: List<A>) → Bool {
+    (match a {
+        Nil => (match b { Nil => True, Cons(_, _) => False }: Bool),
+        Cons(x, xs) => (match b { Nil => False, Cons(y, ys) => eq(x)(y) && h_eq_list<A>(eq, xs, ys) }: Bool)
+    }: Bool)
+}
+
+
+fn h_abs_diff(a: Nat, b: Nat) → Nat { (if a.leb(b) { b.sub(a) } else { a.sub(b) }: Nat) }
+// INT_MINw: only the top bit set.
+fn h_int_min(n: Nat) → BitVec(n) { (BitVec::one(): BitVec(n)).shift_left(n.pred()) }
+fn h_alookup<K, V>(eq: K → K → Bool, xs: List<Pair<K, V>>, k: K) → Option<V> {
+    (match xs { Nil => (None: Option<V>), Cons(kv, rest) => (if eq(kv.fst)(k) { Some(kv.snd) } else { h_alookup<K, V>(eq, rest, k) }: Option<V>) }: Option<V>)
+}
+fn h_el<A>(default: A, n: Nat, xs: List<A>) → A { (match xs.nth(n) { None => default, Some(x) => x }: A) }
+// LOG2 n: the position of the top set bit (0 at 0, where HOL leaves it unspecified).
+fn h_log2_fuel(fuel: Nat, n: Nat) → Nat {
+    (match fuel { Zero => 0, Succ(k) => (if n.leb(1) { 0 } else { 1 + h_log2_fuel(k, n.div(2)) }: Nat) }: Nat)
+}
+fn h_log2(n: Nat) → Nat { h_log2_fuel(n, n) }
+inductive HSum<A, B> { HInl(a: A), HInr(b: B) }
+// words$add_with_carry (x, y, carry_in) = (result, carry_out, overflow).
+fn h_add_with_carry(n: Nat, a: Pair<BitVec(n), Pair<BitVec(n), Bool>>) → Pair<BitVec(n), Pair<Bool, Bool>> {
+    let x = a.fst;
+    let y = a.snd.fst;
+    let sum = x.toNat() + y.toNat() + (if a.snd.snd { 1 } else { 0 }: Nat);
+    let r = (BitVec::ofNat(sum): BitVec(n));
+    Pair(r, Pair(!r.toNat().same(sum), x.sign_bit().same(y.sign_bit()) && !x.sign_bit().same(r.sign_bit())))
+}
+// bit$BIT_REVERSE n x: the low n bits of x in reverse order.
+fn h_bit_reverse_acc(n: Nat, x: Nat, acc: Nat) → Nat {
+    (match n { Zero => acc, Succ(k) => h_bit_reverse_acc(k, x.div(2), acc * 2 + x.mod(2)) }: Nat)
+}
+fn h_bit_reverse(n: Nat, x: Nat) → Nat { h_bit_reverse_acc(n, x, 0) }
+// integer$int_div at a positive divisor: the floor.
+fn h_int_div(a: Int, b: Int) → Int {
+    (match a {
+        OfNat(n) => OfNat(n.div(b.toNat())),
+        NegSucc(n) => NegSucc(n.div(b.toNat()))
+    }: Int)
+}
+
+// The meanings above on small values (kernel-checked).
+theorem h_extract_example(): h_extract(8, 64, 15, 8, (0x1234ABCD: BitVec(64))).toNat() = 171 { refl }
+theorem h_concat_example(): h_concat(16, 8, 8, (0xAB: BitVec(8)), (0xCD: BitVec(8))).toNat() = 43981 { refl }
+theorem h_bits_example(): h_bits(63, 60, (0xF000000000000001: BitVec(64))).toNat() = 15 { refl }
+theorem h_bit_reverse_example(): h_bit_reverse(8, 0x12) = 72 { refl }
+theorem h_int_div_floors(): h_int_div(NegSucc(6), OfNat(2)) = NegSucc(3) { refl }
+theorem h_add_with_carry_carries(): h_add_with_carry(8, Pair((0xFF: BitVec(8)), Pair((1: BitVec(8)), False))) = Pair((0: BitVec(8)), Pair(True, False)) { refl }
+theorem h_add_with_carry_overflows(): h_add_with_carry(8, Pair((0x7F: BitVec(8)), Pair((1: BitVec(8)), False))) = Pair((0x80: BitVec(8)), Pair(False, True)) { refl }
