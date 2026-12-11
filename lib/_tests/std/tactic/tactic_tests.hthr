@@ -170,6 +170,37 @@ theorem true_arm_is(b: Bool, n: Nat): true_arm(b, n) = n { refl }
 // expect-error: it mentions that binder's local
 def outside_its_binder: Bool → Nat = by true_arm_of("pick_or_zero", False);
 
+// `assume(Hd(t), _, None)` assumes under the binders `t` was issued under,
+// not at the root: a type a branch's local mentions moves nowhere above the
+// branch, and placing it at the root was a fault that ended the run (what
+// `hgrind`'s irrelevance test met at a snapshot's branch-scoped argument,
+// issues/library-fails-from-source-bitvec-signed-omega.md).
+fn assume_at_first_local() → Tac<Expr> {
+    let g <- goal();
+    match g.locals {
+        Cons(l, _) => {
+            let ty <- as_type(Equation(Local(l.ref), Local(l.ref))).or_fail("as_type: ");
+            let e <- assume(Hd(ty), "e", None).or_fail("assume: ");
+            let same <- defeq(Local(e.ref), Local(e.ref));
+            match same {
+                True => resolve("trivial").or_fail("").bind(λ t => exact(Hd(t))),
+                False => fail("the assumed local is not itself", []),
+            }
+        },
+        Nil => fail("the branch has no local", []),
+    }
+}
+
+fn assume_in_each_branch() → Tac<Expr> {
+    let g <- goal();
+    match g.locals {
+        Cons(xs, _) => cases(Local(xs.ref), g.target).or_fail("cases: ").bind(λ s => close_by(s, g.locals, assume_at_first_local())),
+        Nil => fail("no local to split", []),
+    }
+}
+
+theorem assume_in_branch(xs: List<Nat>): True { by assume_in_each_branch() }
+
 // A theorem whose statement carries data keeps its proof sealed
 // (docs/kernel/theorem-witness-unfolding-design.md §6): `whnf` of an
 // elimination stuck on its call opens it, so the witness computes to a number,

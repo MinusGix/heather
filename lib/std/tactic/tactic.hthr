@@ -377,7 +377,9 @@ inductive Req {
     // The proof of a split's goal, from one proof per branch, in order.
     Close(id: Nat, proofs: List<Expr>),
     // A new local of the type `ty`, under the local `under` (the last
-    // parameter of a telescope being built) or, with `None`, under the root.
+    // parameter of a telescope being built) or, with `None`, under the root;
+    // with `None` and `ty` a bare handle (`Hd(t)`), under the binders `t` was
+    // issued under, for an inhabitant of a type from any scope of the run.
     // `Pi` and `Lam` abstract it, and a `Decl` lists it as a parameter.
     Assume(ty: Expr, name: String, under: Option<LocalRef>),
     // The constructors of the inductive type `ty`.

@@ -6304,10 +6304,19 @@ impl Host<'_> {
 
     /// `Assume(ty, name, under)`: a new local of `ty`, in a scope of its own
     /// under `under`'s scope (the root's for `None`), so that `Pi`, `Lam` and
-    /// a declaration's parameter list can abstract it.
+    /// a declaration's parameter list can abstract it. With `None`, a bare
+    /// handle to a type is assumed in the handle's own scope instead: a
+    /// handle issued under a binder cannot move to the root, so this only
+    /// answers what was a fault, and it is how a tactic assumes an
+    /// inhabitant of a type it was handed without knowing where it lives
+    /// (`hgrind`'s irrelevance test, whose arguments come from any scope
+    /// the run opened).
     fn assume_request(&self, run: &mut Run, ty: &RExpr, name: String, under: Option<u64>) -> Result<LocalView, Fault> {
         let parent = match under {
-            None => 0,
+            None => match ty {
+                RExpr::Hd(h) => run.held(*h)?.0,
+                _ => 0,
+            },
             Some(x) if run.let_local(x).is_some() => {
                 return Err(Fault::Protocol(format!("local {x} is a `let`, which opens no binder to assume under")));
             }

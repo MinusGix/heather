@@ -2173,7 +2173,10 @@ fn hg_is_irrel_arg(r: HGRefs, h: Handle) → Tac<Bool> {
     infer(Hd(h)).bind(λ ic => match ic {
         Refused(_) => pure(False),
         Accepted(ty) => view(ty).bind(λ v => match v {
-            HOther => hg_assume(r, Hd(ty), "_hg_sq1").bind(λ c1 => match c1 {
+            // `ty` is `h`'s type in `h`'s own scope, which need not be
+            // under `r.under`: a snapshot's nodes come from every scope the
+            // run opened. `None` assumes a bare handle where it lives.
+            HOther => assume(Hd(ty), "_hg_sq1", None).bind(λ c1 => match c1 {
                 Refused(_) => pure(False),
                 Accepted(l1) => assume(Hd(ty), "_hg_sq2", Some(l1.ref)).bind(λ c2 => match c2 {
                     Refused(_) => pure(False),
