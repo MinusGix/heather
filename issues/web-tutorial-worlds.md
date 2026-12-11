@@ -24,7 +24,8 @@ What a Natural-Number-Game-sized course needs beyond that:
   forbidden lemma by itself.
 - **A world graph.** Done: worlds import worlds, the page shows a map,
   gates softly, and levels unlock lemmas into an inventory (log
-  2026-12-11, third and fourth entries). Still open: a hard-gating option.
+  2026-12-11, third and fourth entries), with strict or relaxed gating
+  (fifth entry).
 - **The player's own proofs.** Levels are checked after the *reference*
   solutions of earlier levels. Using the player's own instead is possible
   but makes a later level depend on an earlier proof's elaboration cost;
@@ -141,3 +142,17 @@ What a Natural-Number-Game-sized course needs beyond that:
   the stated reason, with a later lemma as negative control. No world
   needed new marks: propositions' `Both`/`This`/`That` and the natural
   numbers' `match` already exercise locked definitions and moves.
+
+- 2026-12-11: Hard gating as an option (design doc §4 "Gating").
+  `web/worlds/game.json` sets the rules a player starts with, `strict` or
+  `relaxed` (this game: relaxed), and a player can switch them on the map.
+  Under strict rules a world opens once the worlds it builds on are
+  finished, and a level once the levels before it are solved. A closed
+  world's or level's address redirects with a notice, "Next level" waits
+  for a solve, and "Show a solution" is hidden. Solved levels and started
+  worlds reopen whatever the rules.
+
+  The rules are pure functions in `web/src/progress.js`, with node tests
+  (`web/test/progress.mjs`, now a CI step). The browser e2e covers both
+  rules. `worlds/index.json` is now `{ gating, worlds }`. The gate is
+  client-side: it guides, it cannot enforce.

@@ -25,6 +25,7 @@ Build and serve:
 ```bash
 scripts/web-build                       # release module + page into web/dist
 python3 -m http.server -d web/dist 8000
+node web/test/progress.mjs              # the gating rules (no module needed)
 node web/test/smoke.mjs                 # the module, driven as the page drives it
 node web/test/browser.mjs               # the page in headless Chromium (Playwright)
 ```
@@ -222,12 +223,31 @@ reads the index before any world is opened, for these things:
   node per world, in a column one past the deepest world it builds on,
   with an arrow from each world it imports. Each node shows the player's
   progress (levels solved, kept in `localStorage`).
-- **Gating, soft.** A world whose prerequisites are not all finished is
-  marked (a lock on the map, muted in the navigation). It still opens, with
-  a notice naming what it builds on and how far the player got there. The
-  lemmas it uses are the reference solutions', so playing out of order
-  loses nothing but the teaching order. A hard gate would also lock out a
-  returning player on a new browser.
+- **Gating**, by the rules in force (`web/src/progress.js`, pure functions
+  tested by `web/test/progress.mjs`):
+  - **Relaxed:** everything opens. A world whose prerequisites are
+    unfinished is marked (muted on the map and in the navigation) and opens
+    with a notice naming what it builds on and how far the player got
+    there. The lemmas it uses are the reference solutions', so playing out
+    of order loses nothing but the teaching order.
+  - **Strict:** a world opens once every world it builds on is finished,
+    and a level once every level before it in its world is solved, as in
+    the Natural Number Game's regular rules. A closed world is a locked
+    card, not a link. Its address shows the map with a notice. A closed
+    level's address shows the first unsolved level, saying why, and
+    neither adds a history entry. "Next level" waits for the level to be
+    solved, and there is no "Show a solution" to skip with. What the
+    player already solved reopens under either rules (a solved level, a
+    world with a level solved), so switching to strict never locks a
+    player out of their own work.
+
+  The game picks the rules a player starts with in `web/worlds/game.json`
+  (`"gating": "strict"` or `"relaxed"`; this repository's game is
+  relaxed), carried to the page in `worlds/index.json`, which is now
+  `{ gating, worlds }`. A player can change them under the map, and the
+  choice is kept in `localStorage`. The page runs in the player's browser,
+  so the gate guides the player; it cannot enforce. A course that must
+  know who solved what needs a server to check the proofs again.
 - **The inventory** (Unlocks, below) lists what the level unlocks. It ticks
   the lemmas the player proved, in this world or the one they come from.
 
