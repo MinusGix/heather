@@ -5,7 +5,7 @@ labels: [native,x86,arm64,semantics,design]
 area: heather-in-heather
 milestone: [hih-program-logic]
 created: 2026-12-10
-updated: 2026-12-10
+updated: 2026-12-11
 ---
 
 Minus's direction (2026-12-10): the models generated from Sequent's HOL4
@@ -101,3 +101,7 @@ Filed separately (2026-12-10), each owning its own plan:
 
 The operating system and loader side of the platform (system calls, ELF
 loading) is not in Sequent's models.
+
+## Log
+
+- 2026-12-11: Item 3 starts in [[x86-execute-rule-against-generated-step]] (`ADD r64, r64`), which states the simulation: a relation between the two states that compares flags only where Heather's mask says defined, and for every oracle and processor record the generated step is one `Execute` allows. Float code adds one more named assumption, MXCSR's control bits at entry ([[x86-mxcsr-entry-assumption]]). What "only what hardware guarantees" has to exclude is being collected by comparing environments directly in [[execution-environment-differences]]; its first run (QEMU against an Intel Xeon, scalar float) found the NaN choice, the denormal-operand flag, and DAZ/FTZ behaviour differing and nothing else.

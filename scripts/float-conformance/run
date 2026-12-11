@@ -21,6 +21,13 @@
 #   run probes <workdir>
 #       Rewrites lib/_tests/std/num/float/hardware_tests.hthr, the
 #       kernel-checked sample, from <workdir>/host.tsv.
+#   run env <workdir> [emulator command...]
+#       Compiles env_vectors.c (static) and writes <workdir>/here.tsv and
+#       here_daz.tsv: results and MXCSR status flags of each operation as
+#       this machine computes them. With an emulator command (for example
+#       `qemu-x86_64 -cpu max`) it runs the same binary under it too and
+#       reports where the two differ. No Heather involved: this compares
+#       environments with each other.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -54,6 +61,17 @@ case $tier in
       xargs -P "$JOBS" -I{} sh -c 'f={}; "$0" eval "$f" out --limits "$1" -L lib --cache --accept-stale-images > "${f%.hthr}.out" 2>&1 || true' "$HEATHER" "${LIMITS:-dev,cpu=120,memory=3G}")
     py "$here/gen_probes.py" report "$out/vectors.tsv" "$out"
     ;;
+  env)
+    W=$1; shift; mkdir -p "$W"
+    ${CC:-cc} -O1 -msse4.1 -static -o "$W/env_vectors" "$here/env_vectors.c"
+    "$W/env_vectors" > "$W/here.tsv"; "$W/env_vectors" daz > "$W/here_daz.tsv"
+    echo "$(wc -l < "$W/here.tsv") rows in $W/here.tsv, and as many with DAZ and FTZ set in $W/here_daz.tsv"
+    if [ $# -gt 0 ]; then
+      "$@" "$W/env_vectors" > "$W/other.tsv"; "$@" "$W/env_vectors" daz > "$W/other_daz.tsv"
+      echo "== DAZ and FTZ clear"; py "$here/env_diff.py" "$W/here.tsv" "$W/other.tsv" here other
+      echo "== DAZ and FTZ set"; py "$here/env_diff.py" "$W/here_daz.tsv" "$W/other_daz.tsv" here other
+    fi
+    ;;
   probes)
     W=$1
     tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -61,5 +79,5 @@ case $tier in
     WIDTH_LIMIT=$PROBE_WIDTH py "$here/gen_probes.py" theorems "$tmp/sample.tsv" "$repo/lib/_tests/std/num/float/hardware_tests.hthr" "$here/probes_header.txt"
     echo "$(wc -l < "$tmp/sample.tsv") theorems; next: heather check --review and scripts/fmt on the file"
     ;;
-  *) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+  *) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac

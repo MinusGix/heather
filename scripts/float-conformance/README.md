@@ -60,6 +60,41 @@ scripts/float-conformance/run probes /path/outside/the/repo
 - `corpus <cases.json> <workdir>` writes `corpus.tsv` from the `cases.json`
   that `scripts/hol-import/run replay` leaves under its work directory.
 
+## Comparing environments with each other
+
+A compiled program is run on whatever the user has: a processor of either
+vendor, QEMU's user-mode emulation, Rosetta in a Linux container on a Mac.
+`env_vectors.c` prints what the environment it runs in computes, result and
+MXCSR status flags, for the same grid and for the operations emulators are
+known to get wrong (MIN and MAX, conversion to integers out of range,
+compares, two different NaN operands, a signalling NaN), once with DAZ and
+FTZ clear and once with them set. `env_diff.py` compares two such files. No
+model is involved, Heather's or anyone's: where two environments differ, a
+theorem about compiled code must either not depend on the answer or say
+which environment it is about.
+
+```bash
+scripts/float-conformance/run env /path/outside/the/repo qemu-x86_64 -cpu max
+```
+
+The binary is static, so for an environment this machine cannot run (a Mac),
+copy `env_vectors` there, run it twice (`env_vectors > other.tsv`,
+`env_vectors daz > other_daz.tsv`) and compare with `env_diff.py`.
+
+What it found on first use, an Intel Xeon against `qemu-x86_64` 8.2.2
+(238,256 rows a side):
+
+- With DAZ and FTZ clear, every result agrees except when both operands are
+  NaNs with different payloads (480 rows): the processor returns the first
+  operand's, QEMU the one with the larger significand. Every status flag
+  agrees except the denormal-operand flag, which QEMU never sets (39,064
+  rows). Rounding, overflow, underflow, MIN and MAX, the integer
+  conversions and the compares agree everywhere.
+- With DAZ and FTZ set, QEMU also differs in MIN and MAX of a denormal
+  (the processor returns the chosen operand as a zero of its sign, QEMU
+  returns its bits) and in the binary16 conversions (the processor ignores
+  both modes there, QEMU applies them): 5,715 more rows.
+
 ## What is and is not checked
 
 - Results at binary16 and binary32 go through the operations themselves
