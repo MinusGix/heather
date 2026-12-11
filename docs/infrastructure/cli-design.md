@@ -887,6 +887,41 @@ P0 and P1 should come first. P0 is a refactor that the rest depends on.
 P1 is the piece agents gain most from and the one the tracker already asks
 for.
 
+### 11.1.1 Status of P0 (2026-12-11)
+
+Landed (`crates/cli/src/args/`):
+
+- **The spec.** All 19 commands, every flag each one accepted, and the
+  environment variables the binary reads are declared in `args/spec.rs`.
+  Each flag carries its arity, group, effect and daemon policy. The flag
+  sets were read off the parsers, so no command line that worked was refused.
+  Where commands share `check`'s parser, they keep accepting its flags.
+- **The front door** (`args::front_door`, the first thing `main` does). It
+  refuses unknown commands and options, missing values and argument counts
+  with `cli/*`-coded diagnostics and a did-you-mean, in place of the usage
+  dump. It answers `help`, `--help`, `-h`, `help --json`, `help env`,
+  `help limits` and `--version`. It hands the rest on in one spelling:
+  aliases resolved (`--item-timings` becomes `--timings`, `-o` becomes
+  `--asm` for `compile-owned`), `--x=v` becomes `--x v`, `-L<dir>` becomes
+  `-L <dir>`, and leading global flags are moved after the command.
+- **The daemon's questions.** Which flags force a local run, which take a
+  value, and which variables are process-scoped are read from the spec.
+  The native fast path's hand list had already drifted: it lacked
+  `--arena` and `--through`.
+- **`check`'s parser** (shared by `obligations`, `axioms`, `watch`,
+  `web-bundle` and the daemon) reads words through `args::read`. Only the
+  meaning of each flag stays in `main.rs`.
+- **The docs lint** (`crates/cli/tests/cli_spec.rs`). Every `heather …` line
+  in the docs and agent notes is parsed by the real front door. It found two
+  flags that were never real (`--check-meaning`, which landed as
+  `--meaning-check`, and a proposed `--materialize-all`).
+
+Left for P0's completion: the other commands' parsers still read the
+canonical words themselves. Each should move onto `args::read` as `check`'s
+did, deleting its own token loop and its hand-kept `USAGE` string. Today the
+front door makes any undeclared flag unreachable, so the spec is already the
+surface; what is left is to delete the duplicated syntax.
+
 ### 11.2 Testing
 
 - The spec engine has unit tests, plus a **round-trip property**: for every
