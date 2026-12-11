@@ -3,61 +3,14 @@
 //! `mul(a, S(b)) = add(mul(a, b), a)`. Like `add`, it recurses on its
 //! second argument.
 //!
-//! The numbers and the addition lemmas from the natural numbers world are
-//! given below, proved, so each level here may use them. By the end you
-//! will have proved that multiplication is commutative, distributes over
-//! addition and is associative, every step by `rewrite` and induction.
+//! This world builds on the natural numbers: it imports that world, so
+//! its numbers, `add`, and every lemma proved there (`add_succ`,
+//! `zero_add`, `succ_add`, `add_comm`, `add_assoc`, `add_right_comm`) are
+//! yours to use here. By the end you will have proved that multiplication
+//! is commutative, distributes over addition and is associative, every
+//! step by `rewrite` and induction.
 
-inductive MyNat { Z, S(MyNat) }
-
-fn add(a: MyNat, b: MyNat) → MyNat {
-    match b {
-        Z => a,
-        S(c) => S(add(a, c)),
-    }
-}
-
-theorem add_succ(a: MyNat, b: MyNat): add(a, S(b)) = S(add(a, b)) { refl }
-
-theorem zero_add(n: MyNat): add(Z, n) = n {
-    match n {
-        Z => refl,
-        S(k) => {
-            rewrite add_succ(Z, k), zero_add(k);
-        },
-    }
-}
-
-theorem succ_add(a: MyNat, b: MyNat): add(S(a), b) = S(add(a, b)) {
-    match b {
-        Z => refl,
-        S(k) => {
-            rewrite add_succ(S(a), k), succ_add(a, k);
-        },
-    }
-}
-
-theorem add_comm(a: MyNat, b: MyNat): add(a, b) = add(b, a) {
-    match b {
-        Z => sym(zero_add(a)),
-        S(k) => {
-            rewrite add_succ(a, k), succ_add(k, a), add_comm(a, k);
-        },
-    }
-}
-
-theorem add_assoc(a: MyNat, b: MyNat, c: MyNat): add(add(a, b), c) = add(a, add(b, c)) {
-    match c {
-        Z => refl,
-        S(k) => {
-            rewrite add_succ(add(a, b), k), add_succ(b, k), add_succ(a, add(b, k)), add_assoc(a, b, k);
-        },
-    }
-}
-
-theorem add_right_comm(a: MyNat, b: MyNat, c: MyNat): add(add(a, b), c) = add(add(a, c), b) {
-    rewrite add_assoc(a, b, c), add_comm(b, c), add_assoc(a, c, b);
-}
+import natural_numbers;
 
 fn mul(a: MyNat, b: MyNat) → MyNat {
     match b {

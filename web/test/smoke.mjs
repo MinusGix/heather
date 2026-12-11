@@ -46,8 +46,12 @@ assert.deepEqual(imported.modules, ['two', 'main']);
 // The SAT solver is absent from this build and says so.
 assert.equal(host.version().sat, false);
 
+// Every world is a module of the session, as the page gives a world the
+// worlds it imports.
 const worldsDir = join(here, '../worlds');
-for (const file of (await readdir(worldsDir)).filter((f) => f.endsWith('.hthr')).sort()) {
+const worldFiles = (await readdir(worldsDir)).filter((f) => f.endsWith('.hthr')).sort();
+for (const file of worldFiles) host.setFile(file.replace(/\.hthr$/, ''), await readFile(join(worldsDir, file), 'utf8'));
+for (const file of worldFiles) {
   const src = await readFile(join(worldsDir, file), 'utf8');
   t = performance.now();
   const whole = await host.checkText('world', src);

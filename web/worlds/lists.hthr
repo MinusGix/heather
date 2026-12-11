@@ -7,8 +7,12 @@
 //! This world proves the classic facts about joining lists (`append`),
 //! counting them (`len`) and turning them around (`reverse`), ending with
 //! reversing twice. The functions recurse on their *first* list, so that is
-//! the one to split on. Lengths are `Nat`s: `Zero`, `Succ(n)`, and `plus`
-//! adds them.
+//! the one to split on.
+//!
+//! Lengths are the natural numbers world's `MyNat`s: this world imports
+//! it, so `add` and its lemmas are here too.
+
+import natural_numbers;
 
 inductive MyList<A> { Nil, Cons(A, MyList<A>) }
 
@@ -19,17 +23,10 @@ fn append<A>(xs: MyList<A>, ys: MyList<A>) → MyList<A> {
     }
 }
 
-fn plus(m: Nat, n: Nat) → Nat {
-    match m {
-        Zero => n,
-        Succ(k) => Succ(plus(k, n)),
-    }
-}
-
-fn len<A>(xs: MyList<A>) → Nat {
+fn len<A>(xs: MyList<A>) → MyNat {
     match xs {
-        Nil => Zero,
-        Cons(_, rest) => Succ(len(rest)),
+        Nil => Z,
+        Cons(_, rest) => S(len(rest)),
     }
 }
 
@@ -65,7 +62,6 @@ theorem cons_append<A>(x: A, xs: MyList<A>, ys: MyList<A>): append(Cons(x, xs), 
 // ```
 // @hint The `Nil` case computes.
 // @hint In the `Cons(x, rest)` case: `rewrite cons_append(x, rest, Nil), append_nil(rest);`.
-// @introduces match
 theorem append_nil<A>(xs: MyList<A>): append(xs, Nil) = xs {
     match xs {
         Nil => refl,
@@ -94,21 +90,26 @@ theorem append_assoc<A>(xs: MyList<A>, ys: MyList<A>, zs: MyList<A>): append(app
 // @level Length of a cons
 // `len` counts: a `Cons` is one more than its rest.
 // @hint `refl`.
-theorem len_cons<A>(x: A, xs: MyList<A>): len(Cons(x, xs)) = Succ(len(xs)) {
+theorem len_cons<A>(x: A, xs: MyList<A>): len(Cons(x, xs)) = S(len(xs)) {
     refl
 }
 
 // @level Length of a join
-// The length of two lists joined is the sum of their lengths. `plus`
-// recurses on its first number, so `plus(Succ(m), n)` computes to
-// `Succ(plus(m, n))`.
-// @hint Split on `xs`. The `Nil` case computes.
-// @hint The step: `rewrite cons_append(x, rest, ys), len_cons(x, append(rest, ys)), len_append(rest, ys), len_cons(x, rest);`.
-theorem len_append<A>(xs: MyList<A>, ys: MyList<A>): len(append(xs, ys)) = plus(len(xs), len(ys)) {
+// The length of two lists joined is the sum of their lengths. Here the
+// natural numbers world pays off: `add` recurses on its *second* number,
+// so neither side computes far, and its lemmas do the work.
+// @hint Split on `xs`. In the `Nil` case the goal computes to
+// `len(ys) = add(Z, len(ys))`: that is `zero_add` turned around,
+// `sym(zero_add(len(ys)))`.
+// @hint In the step, take the left side apart with `cons_append`, then
+// `len_cons` and the induction hypothesis. The right side is
+// `add(S(len(rest)), len(ys))` once `len_cons(x, rest)` rewrites it:
+// `succ_add` moves the `S` out.
+theorem len_append<A>(xs: MyList<A>, ys: MyList<A>): len(append(xs, ys)) = add(len(xs), len(ys)) {
     match xs {
-        Nil => refl,
+        Nil => sym(zero_add(len(ys))),
         Cons(x, rest) => {
-            rewrite cons_append(x, rest, ys), len_cons(x, append(rest, ys)), len_append(rest, ys), len_cons(x, rest);
+            rewrite cons_append(x, rest, ys), len_cons(x, append(rest, ys)), len_append(rest, ys), len_cons(x, rest), succ_add(len(rest), len(ys));
         },
     }
 }
