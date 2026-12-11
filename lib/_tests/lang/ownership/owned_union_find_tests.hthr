@@ -330,17 +330,11 @@ record Merged(q, after: List<u64>, n, a, b: u64) {
 }
 
 theorem ends_into(ra, rb, lo, hi, r: u64, ends: (ra = lo ∧ rb = hi) ∨ (ra = hi ∧ rb = lo), m: r = ra ∨ r = rb): r = lo ∨ r = hi {
-    match ends {
-        Inl(⟨ea, eb⟩) => match m { Inl(x1) => Inl(trans(x1, ea)), Inr(x2) => Inr(trans(x2, eb)) },
-        Inr(⟨ea, eb⟩) => match m { Inl(x1) => Inr(trans(x1, ea)), Inr(x2) => Inl(trans(x2, eb)) },
-    }
+    by cs_grind()
 }
 
 theorem ends_not_lo(ra, rb, lo, hi, r: u64, ends: (ra = lo ∧ rb = hi) ∨ (ra = hi ∧ rb = lo), na: r ≠ ra, nb: r ≠ rb): r ≠ lo {
-    match ends {
-        Inl(⟨ea, _⟩) => λ c => na(trans(c, sym(ea))),
-        Inr(⟨_, eb⟩) => λ c => nb(trans(c, sym(eb))),
-    }
+    by cs_grind()
 }
 
 theorem link_case(q: List<u64>, n, a, b, lo, hi: u64, vq: UfValid(q, n), lohi: lo < hi, hn: hi < n, lr: par(q, lo) = lo, hr: par(q, hi) = hi,
@@ -417,13 +411,7 @@ theorem uf_find_root(p: List<u64>, n, s: u64, v: UfValid(p, n), sn: s < n):
 }
 
 theorem uf_link_len(q: List<u64>, ra, rb: u64): uf_link(q, ra, rb).after.len() = q.len() {
-    match h1: ra.unsigned_lt_bit(rb) {
-        True => q.len_put(ra.toNat(), rb),
-        False => match h2: rb.unsigned_lt_bit(ra) {
-            True => q.len_put(rb.toNat(), ra),
-            False => refl,
-        },
-    }
+    by cs_grind()
 }
 
 // `uf_union` keeps the length, with no premise.

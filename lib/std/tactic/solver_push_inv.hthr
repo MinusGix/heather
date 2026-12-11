@@ -1053,6 +1053,16 @@ fn spi_rebuild_ast(fuel: Nat, z: SpiZonk) → Tac<Option<Expr>> {
     }
 }
 
+fn spi_find_matching_expr(w: Handle, es: List<Expr>) → Tac<Option<Expr>> {
+    match es {
+        Nil => pure(None),
+        Cons(e, rest) => defeq_clean(Hd(w), e).bind(λ ok => match ok {
+            True => pure(Some(e)),
+            False => spi_find_matching_expr(w, rest),
+        }),
+    }
+}
+
 fn synth_exists(ty_h, pred_h: Handle, mk_ex: Expr → Expr → Expr, locals: List<LocalInfo>, hints: List<Expr>, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
     mark().bind(λ m => hole(ty_h).bind(λ hc => match hc {
         Refused(_) => fallback,
@@ -1061,22 +1071,33 @@ fn synth_exists(ty_h, pred_h: Handle, mk_ex: Expr → Expr → Expr, locals: Lis
             Accepted(pty) => equation_cands(locals_exprs(locals) ++ hints, []).bind(λ cands =>
                 solve_exists_hole(pred_h, pty, w, cands).bind(λ _ => hole_free(Hd(w)).bind(λ found => match found {
                     False => restore(m).bind(λ _ => fallback),
-                    True => spi_zonk_ast(8, w).bind(λ oz => match oz {
-                        Some(za) => restore(m).bind(λ _ => spi_rebuild_ast(8, za).bind(λ owe => match owe {
-                            None => fallback,
-                            Some(we) => as_type(App(Hd(pred_h), we)).bind(λ tc2 => match tc2 {
+                    True => {
+                        let run_we: Expr → Tac<Expr> = λ we =>
+                            as_type(App(Hd(pred_h), we)).bind(λ tc2 => match tc2 {
                                 Refused(_) => fallback,
                                 Accepted(pty2) => attempt(focus(GoalInfo(pty2, locals), sub)).bind(λ o => match o {
                                     Done(pf) => pure(mk_ex(we, pf)),
                                     Failed(_, _) => fallback,
                                 }),
+                            });
+                        let try_hint_or_open: Tac<Expr> = spi_find_matching_expr(w, hints).bind(λ oh => match oh {
+                            Some(we) => restore(m).bind(λ _ => run_we(we)),
+                            None => attempt(focus(GoalInfo(pty, locals), sub)).bind(λ o => match o {
+                                Done(pf) => pure(mk_ex(Hd(w), pf)),
+                                Failed(_, _) => restore(m).bind(λ _ => fallback),
                             }),
-                        })),
-                        None => attempt(focus(GoalInfo(pty, locals), sub)).bind(λ o => match o {
-                            Done(pf) => pure(mk_ex(Hd(w), pf)),
-                            Failed(_, _) => restore(m).bind(λ _ => fallback),
-                        }),
-                    }),
+                        });
+                        spi_zonk_ast(8, w).bind(λ oz => match oz {
+                            Some(za) => spi_find_matching_expr(w, hints).bind(λ oh => match oh {
+                                Some(we) => restore(m).bind(λ _ => run_we(we)),
+                                None => restore(m).bind(λ _ => spi_rebuild_ast(8, za).bind(λ owe => match owe {
+                                    None => fallback,
+                                    Some(we) => run_we(we),
+                                })),
+                            }),
+                            None => try_hint_or_open,
+                        })
+                    },
                 }))),
         }),
     }))
@@ -1950,17 +1971,17 @@ fn spi_is_opaque_eq_side(h: Handle) → Tac<Bool> {
     })
 }
 
-fn spi_hyp_match_scrut(fuel: Nat, h: Handle) → Tac<Option<Handle>> {
+fn spi_hyp_match_scrut(fuel: Nat, h: Handle) → Tac<Option<Pair<Handle, Handle>>> {
     match fuel {
         Zero => pure(None),
         Succ(f) => view(h).bind(λ v => match v {
             HMatch(scrut) => spi_peek_scrut(6, scrut).bind(λ sc => view(sc).bind(λ sv => {
-                let reduce_match: Tac<Option<Handle>> = unfold(h).bind(λ uc => {
-                    let try_whnf: Tac<Option<Handle>> = whnf_or_non_order(h).bind(λ wh => match wh.id.same(h.id) {
+                let reduce_match: Tac<Option<Pair<Handle, Handle>>> = unfold(h).bind(λ uc => {
+                    let try_whnf: Tac<Option<Pair<Handle, Handle>>> = whnf_or_non_order(h).bind(λ wh => match wh.id.same(h.id) {
                         True => pure(None),
                         False => spi_hyp_match_scrut(f, wh),
                     });
-                    let try_spell: Tac<Option<Handle>> = next_spelling(Hd(h)).bind(λ nsc => match nsc {
+                    let try_spell: Tac<Option<Pair<Handle, Handle>>> = next_spelling(Hd(h)).bind(λ nsc => match nsc {
                         Accepted(u2) => match u2.id.same(h.id) {
                             True => try_whnf,
                             False => spi_hyp_match_scrut(f, u2),
@@ -1978,7 +1999,7 @@ fn spi_hyp_match_scrut(fuel: Nat, h: Handle) → Tac<Option<Handle>> {
                 match sv {
                     HCtor(_, _, _, _) => reduce_match,
                     HLit(_) => reduce_match,
-                    _ => pure(Some(sc)),
+                    _ => pure(Some(Pair(sc, h))),
                 }
             })),
             HGlobal(_, gname, _) => match spi_opaque_hyp_global(gname) {
@@ -2038,8 +2059,18 @@ inductive PreStep {
     PSHints(new_hints: List<Expr>, mark_inj: Nat),
     PSUnpackOr(hyp: LocalInfo),
     PSUnpackDep(hyp: LocalInfo),
-    PSSplitStep(scrut: Expr, hyp: LocalRef),
+    PSSplitStep(scrut: Expr, hyp: LocalRef, unfolded_ty: Option<Handle>),
     PSNone,
+}
+
+fn spi_mk_unfolded_eq_ty(orig_side, match_side, lhs, rhs: Handle) → Tac<Option<Handle>> {
+    match match_side.id.same(orig_side.id) {
+        True => pure(None),
+        False => as_type(Equation(Hd(lhs), Hd(rhs))).bind(λ tc => match tc {
+            Accepted(th) => pure(Some(th)),
+            Refused(_) => pure(None),
+        }),
+    }
 }
 
 fn find_pre_step(ls: List<LocalInfo>, target: Handle, unpacked, injected: List<Nat>, tried_splits: List<Expr>) → Tac<PreStep> {
@@ -2080,9 +2111,10 @@ fn find_pre_step(ls: List<LocalInfo>, target: Handle, unpacked, injected: List<N
                                             True => find_pre_step(rest, target, unpacked, injected, tried_splits),
                                             False => spi_hyp_match_scrut(8, r).bind(λ os => match os {
                                                 None => find_pre_step(rest, target, unpacked, injected, tried_splits),
-                                                Some(sc) => expr_in(tried_splits, Hd(sc)).bind(λ seen => match seen {
+                                                Some(Pair(sc, mr)) => expr_in(tried_splits, Hd(sc)).bind(λ seen => match seen {
                                                     True => find_pre_step(rest, target, unpacked, injected, tried_splits),
-                                                    False => pure(PSSplitStep(Hd(sc), h.ref)),
+                                                    False => spi_mk_unfolded_eq_ty(r, mr, l, mr).bind(λ uty =>
+                                                        pure(PSSplitStep(Hd(sc), h.ref, uty))),
                                                 }),
                                             }),
                                         }),
@@ -2095,9 +2127,10 @@ fn find_pre_step(ls: List<LocalInfo>, target: Handle, unpacked, injected: List<N
                                             True => find_pre_step(rest, target, unpacked, injected, tried_splits),
                                             False => spi_hyp_match_scrut(8, l).bind(λ os => match os {
                                                 None => find_pre_step(rest, target, unpacked, injected, tried_splits),
-                                                Some(sc) => expr_in(tried_splits, Hd(sc)).bind(λ seen => match seen {
+                                                Some(Pair(sc, ml)) => expr_in(tried_splits, Hd(sc)).bind(λ seen => match seen {
                                                     True => find_pre_step(rest, target, unpacked, injected, tried_splits),
-                                                    False => pure(PSSplitStep(Hd(sc), h.ref)),
+                                                    False => spi_mk_unfolded_eq_ty(l, ml, ml, r).bind(λ uty =>
+                                                        pure(PSSplitStep(Hd(sc), h.ref, uty))),
                                                 }),
                                             }),
                                         }),
@@ -2129,7 +2162,7 @@ fn find_pre_step(ls: List<LocalInfo>, target: Handle, unpacked, injected: List<N
                 HMatch(scrut) => spi_peek_scrut(6, scrut).bind(λ sc =>
                     expr_in(tried_splits, Hd(sc)).bind(λ seen => match seen {
                         True => find_pre_step(rest, target, unpacked, injected, tried_splits),
-                        False => pure(PSSplitStep(Hd(sc), h.ref)),
+                        False => pure(PSSplitStep(Hd(sc), h.ref, None)),
                     })),
                 _ => find_pre_step(rest, target, unpacked, injected, tried_splits),
             }),
@@ -2237,22 +2270,41 @@ fn pre_invert_and_push(
                         },
                     })
                 },
-                PSSplitStep(scrut, hyp_ref) => {
-                    let do_split: Tac<Expr> = revert_hyps_go(g.target, [hyp_ref], []).bind(λ rv => cases(scrut, rv.target).bind(λ c => match c {
-                        Refused(_) => cont(cfg, hints, unpacked),
-                        Accepted(sp) => {
-                            let nrev = rv.refs.len();
-                            let kept = spi_drop_refs(g.locals, rv.refs);
-                            prove_spi_branches(sp.branches, kept, nrev, cfg.under, λ u2 flds =>
-                                pre_invert_and_push(f, cfg.with_under(u2), flds ++ hints, unpacked, injected, Cons(scrut, tried_splits), cont), 0).bind(λ bo => match bo.all {
-                                True => close(sp.id, bo.proofs).bind(λ cl => match cl {
-                                    Refused(w) => fail("push_inv: close after step split: " ++ w, bo.notes),
-                                    Accepted(h) => pure(app_locals(Hd(h), rev_refs(rv.refs, []))),
-                                }),
-                                False => fail("push_inv: step split did not close every branch", Cons(At(scrut, Tried("push_inv", "invert step match")), bo.notes)),
-                            })
-                        },
-                    }));
+                PSSplitStep(scrut, hyp_ref, unfolded_ty) => {
+                    let run_cases_on: Handle → List<LocalRef> → List<LocalInfo> → Option<LocalRef> → Tac<Expr> = λ rv_tgt rv_refs base_locals base_under =>
+                        cases(scrut, rv_tgt).bind(λ c => match c {
+                            Refused(_) => cont(cfg.with_under(base_under), hints, unpacked),
+                            Accepted(sp) => {
+                                let nrev = rv_refs.len();
+                                let kept = spi_drop_refs(base_locals, rv_refs);
+                                prove_spi_branches(sp.branches, kept, nrev, base_under, λ u2 flds =>
+                                    pre_invert_and_push(f, cfg.with_under(u2), flds ++ hints, unpacked, injected, Cons(scrut, tried_splits), cont), 0).bind(λ bo => match bo.all {
+                                    True => close(sp.id, bo.proofs).bind(λ cl => match cl {
+                                        Refused(w) => fail("push_inv: close after step split: " ++ w, bo.notes),
+                                        Accepted(h) => pure(app_locals(Hd(h), rev_refs(rv_refs, []))),
+                                    }),
+                                    False => fail("push_inv: step split did not close every branch", Cons(At(scrut, Tried("push_inv", "invert step match")), bo.notes)),
+                                })
+                            },
+                        });
+                    let do_split_plain: Tac<Expr> = revert_hyps_go(g.target, [hyp_ref], []).bind(λ rv =>
+                        run_cases_on(rv.target, rv.refs, g.locals, cfg.under));
+                    let do_split: Tac<Expr> = match unfolded_ty {
+                        None => do_split_plain,
+                        Some(uty) => lookup_opt("solver_push_inv::SpiImp").bind(λ lo => match lo {
+                            None => do_split_plain,
+                            Some(imp) => as_type(App(App(Global(imp), Hd(uty)), Hd(g.target))).bind(λ pc => match pc {
+                                Refused(_) => do_split_plain,
+                                Accepted(pi) => whnf_or(pi).bind(λ wpi => open(wpi, "_spi_h").bind(λ oc => match oc {
+                                    Refused(_) => do_split_plain,
+                                    Accepted(op) => as_type(Pi(op.local.ref, Hd(g.target))).bind(λ rc => match rc {
+                                        Refused(_) => do_split_plain,
+                                        Accepted(t2) => run_cases_on(t2, [hyp_ref], g.locals, cfg.under),
+                                    }),
+                                })),
+                            }),
+                        }),
+                    };
                     // Before splitting a step hypothesis on an equation goal, check
                     // if `hgrind` (with 0 splits!) already closes the goal intact
                     // (e.g. `laid_out() = True` used whole).
@@ -2699,6 +2751,9 @@ fn push_inv_go(depth: Nat, cfg: SpiCfg, hints: List<Expr>, unpacked: List<Nat>, 
                     let unp2 = mark_all_ids(unp_inv, g.locals);
                     let sub = λ (hs3: List<Expr>) (unp3: List<Nat>) => push_inv_go(d, cfg_inv, hs3, unp3, False);
                     let sub_fast = λ (hs3: List<Expr>) (unp3: List<Nat>) => push_inv_go(d, cfg_inv.with_split_depth(0), hs3, unp3, False);
+                    attempt(first_of<Expr>([complete(assumption()), complete(try_hints(hs2))])).bind(λ hit0 => match hit0 {
+                        Done(p) => pure(p),
+                        Failed(_, _) =>
                     try_exists_goal(g.target, g.locals, hs2, sub_fast(hs2, unp2), sub(hs2, unp2),
                         whnf_or_non_order(g.target).bind(λ w => try_exists_goal(w, g.locals, hs2, sub_fast(hs2, unp2), sub(hs2, unp2),
                             splittable_record_goal(w).bind(λ can_split => match can_split {
@@ -2733,9 +2788,8 @@ fn push_inv_go(depth: Nat, cfg: SpiCfg, hints: List<Expr>, unpacked: List<Nat>, 
                                                 }))),
                                     });
                                     let try_match_first: Tac<Expr> = view(w).bind(λ vw => match vw {
-                                        HMatch(scrut) => attempt(or_close_fast(hs2)).bind(λ f0 => match f0 {
-                                            Done(p) => pure(p),
-                                            Failed(_, _) => spi_peek_scrut(6, scrut).bind(λ sc =>
+                                        HMatch(scrut) => {
+                                            let do_match_split: Tac<Expr> = spi_peek_scrut(6, scrut).bind(λ sc =>
                                                 view(sc).bind(λ vsc => match vsc {
                                                     HLocal(lref, Nil) => {
                                                         let rev_rs = spi_refs_before(g.locals, lref.id);
@@ -2755,8 +2809,18 @@ fn push_inv_go(depth: Nat, cfg: SpiCfg, hints: List<Expr>, unpacked: List<Nat>, 
                                                         }))
                                                     },
                                                     _ => run_leaf,
-                                                })),
-                                        }),
+                                                }));
+                                            attempt(or_close_fast(hs2)).bind(λ f0 => match f0 {
+                                                Done(p) => pure(p),
+                                                Failed(_, _) => view(scrut).bind(λ sv0 => match sv0 {
+                                                    HLocal(_, Nil) => do_match_split,
+                                                    _ => attempt(run_leaf).bind(λ rl => match rl {
+                                                        Done(p) => pure(p),
+                                                        Failed(_, _) => do_match_split,
+                                                    }),
+                                                }),
+                                            })
+                                        },
                                         _ => run_leaf,
                                     });
                                     is_or_handle(w).bind(λ is_or => match is_or {
@@ -2783,6 +2847,7 @@ fn push_inv_go(depth: Nat, cfg: SpiCfg, hints: List<Expr>, unpacked: List<Nat>, 
                                         })),
                                 })),
                             }))))
+                    })
                 })));
             let invert = intro_all_u(32, cfg.under, λ u => pre_invert_and_push(16, cfg.with_under(u), hints, unpacked, [], [], after));
             match fresh {
