@@ -36,8 +36,8 @@ What a Natural-Number-Game-sized course needs beyond that:
   `cargo test -p heather-web --test worlds` checks it as a game. A `heather
   world` subcommand or a page mode that plays a local file would shorten
   the loop for authors.
-- **More worlds**: logic (propositions as types, `And`/`Or`/`Exists`),
-  lists, and a "proofs about programs" world that shows what Heather is for.
+- **More worlds**: propositions, lists and proofs about programs are done
+  (log 2026-12-11, first and sixth entries). `Exists` has no world yet.
 
 ## Log
 
@@ -156,3 +156,26 @@ What a Natural-Number-Game-sized course needs beyond that:
   (`web/test/progress.mjs`, now a CI step). The browser e2e covers both
   rules. `worlds/index.json` is now `{ gating, worlds }`. The gate is
   client-side: it guides, it cannot enforce.
+
+- 2026-12-11: A "proofs about programs" world (`web/worlds/programs.hthr`,
+  8 levels), building on natural numbers and lists. It gives an expression
+  language (`Expr`: numbers and `Plus`) with `eval`, a stack machine
+  (`Instr`, `exec`, `run`) and a compiler, `compile`. The levels prove
+  `eval` of a mirrored expression unchanged (`eval_mirror`, using
+  `add_comm`), `run_append` (the induction hypothesis used at a different
+  stack), then the compiler correct: `run(compile(e), s) = Cons(eval(e),
+  s)`. The last level, with `match` forbidden, shows that the compiler
+  agrees on `e` and `mirror(e)` by rewriting with the earlier theorems
+  alone. `mirror` is given code between the first two levels, so the
+  inventory lists it as new at level 2.
+
+  `rewrite` finds a subterm as written or one unfolding away, so
+  `eval(mirror(a))` inside `eval(mirror(Plus(a, b)))` (two unfoldings) is
+  out of its reach; level 2 proves that step by `refl` so that level 3 can
+  rewrite with it. That is a teaching step rather than a workaround: the
+  player learns to name a computation step as a lemma.
+
+  The map now draws the transitive reduction of the world graph
+  (`mapEdges` in `web/src/progress.js`, unit-tested), since programs'
+  direct import of natural numbers drew an arrow behind the lists node.
+  The worlds test covers 49 levels.

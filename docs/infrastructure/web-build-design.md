@@ -196,8 +196,8 @@ theorem add_zero(a: MyNat): add(a, Z) = a { ← the statement: through the first
 ```
 
 `web/worlds/order.txt` lists the worlds in the order the page shows them.
-Today that is propositions, natural numbers (addition), multiplication and
-lists, 41 levels in all. Each world builds what it uses from nothing or
+Today that is propositions, natural numbers (addition), multiplication,
+lists and proofs about programs, 49 levels in all. Each world builds what it uses from nothing or
 imports it from another world, and imports no library module, so a level
 checks over the prelude alone (§3.4).
 
@@ -221,8 +221,11 @@ reads the index before any world is opened, for these things:
 
 - **The map**, the front page (`#map`, and a URL with no fragment): one
   node per world, in a column one past the deepest world it builds on,
-  with an arrow from each world it imports. Each node shows the player's
-  progress (levels solved, kept in `localStorage`).
+  with an arrow from each world it imports, unless another import already
+  leads there (`mapEdges`: programs imports natural numbers and lists, and
+  lists imports natural numbers, so the map draws natural numbers → lists
+  → programs and no arrow behind the lists node). Each node shows the
+  player's progress (levels solved, kept in `localStorage`).
 - **Gating**, by the rules in force (`web/src/progress.js`, pure functions
   tested by `web/test/progress.mjs`):
   - **Relaxed:** everything opens. A world whose prerequisites are
