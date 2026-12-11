@@ -61,5 +61,5 @@ case $tier in
     WIDTH_LIMIT=$PROBE_WIDTH py "$here/gen_probes.py" theorems "$tmp/sample.tsv" "$repo/lib/_tests/std/num/float/hardware_tests.hthr" "$here/probes_header.txt"
     echo "$(wc -l < "$tmp/sample.tsv") theorems; next: heather check --review and scripts/fmt on the file"
     ;;
-  *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+  *) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac
