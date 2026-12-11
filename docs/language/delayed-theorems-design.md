@@ -125,8 +125,8 @@ gives. Within one module the first materialization is the only one.
 Nothing a proof says changes: `f::Succ(…)` is cited as today. What changes
 is when a broken recipe is noticed. Today an equation the checker refuses
 is recorded quietly when `f` is elaborated. With delayed theorems it is
-noticed when a proof first cites it. A `heather check --materialize-all`
-(or a test lane that cites every pending name) would keep the generators
+noticed when a proof first cites it. A proposed `--materialize-all` mode of
+`heather check` (or a test lane that cites every pending name) would keep the generators
 honest, the way the library gate does now by building them all.
 
 ## 7. Beyond generated equations

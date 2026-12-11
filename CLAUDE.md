@@ -91,6 +91,11 @@ Useful mechanics:
   line. `INCOMPLETE` means a test binary died (usually the ulimit), not a
   smaller green suite. Run full suites in the background rather than
   sleep-polling.
+- **The CLI describes itself**: `heather <command> --help` (or `-h`),
+  `heather help env` for every `HEATHER_*` variable and what it can change,
+  and `heather help --json` for the whole interface as data
+  (`crates/cli/src/args/spec.rs` declares it; `crates/cli/tests/cli_spec.rs`
+  holds every `heather …` line in the docs to it).
 - **Probing one declaration**: `--cache --only <mod::item> --timings f.tsv`
   elaborates and gates just that item over a replayed prefix
   (`docs/infrastructure/check-only-design.md`). Even if a run hits a limit rail,
