@@ -4,7 +4,7 @@ status: open
 labels: [tooling, cli]
 area: infrastructure
 created: 2026-11-15
-updated: 2026-11-15
+updated: 2026-12-11
 ---
 
 The rails that keep a development run from taking the whole machine
@@ -49,3 +49,7 @@ Moved to it: CLAUDE.md's rail, `scripts/fmt`, `scripts/linked`'s
 - A rail kill still reads as `signal 9` (CPU) or an abort (memory) with no
   message. Saying which rail was met needs a `SIGXCPU` handler (a soft CPU
   limit under the hard one) or a check in the allocator.
+
+## Log
+
+- 2026-12-11: [[cli-frontend-redesign]] proposes the rails as a workspace default (heather.toml [defaults]) and a supervisor process that closes the two 'Left' items: limits set before the allocator's first arena, and a rail stop that names the rail and the declaration (docs/infrastructure/cli-design.md §5.1, §8.2).

@@ -5,7 +5,7 @@ labels: [tooling,design,meta,diagnostics]
 area: tactics
 milestone: [tac-general]
 created: 2026-08-05
-updated: 2026-11-02
+updated: 2026-12-11
 ---
 
 Direction issue, not scheduled — filed from the 2026-08-05 riff (while the
@@ -134,3 +134,4 @@ structured-output conventions.
 - 2026-10-23: Arend's answer to the same premise is a skills pack for agents (formalize, prove, quirks, error diagnosis); Heather's is [[agent-skills-pack]] (docs/surveys/arend-survey.md §6).
 - 2026-10-27: Related, filed 2026-10-27: [[lemma-search]] (heather search, exact?, apply?) returns its candidates as data in this form.
 - 2026-11-02: grind's failure report is the first instance (docs/tactics/grind-design.md §4): each side's class, every class with its members, the facts read and not, and the equation that would close it, as Note data; see [[grind-port]].
+- 2026-12-11: Design proposal for the whole CLI surface, filed as [[cli-frontend-redesign]] (docs/infrastructure/cli-design.md): its phase P1 is this issue's `heather check --json` loop primitive, as a versioned JSONL event stream shared with the LSP.

@@ -1,0 +1,41 @@
+---
+title: One declared CLI grammar, typed output events, and a visible verdict
+status: open
+labels: [tooling,cli,ai,design,diagnostics]
+area: infrastructure
+created: 2026-12-11
+updated: 2026-12-11
+---
+
+The `heather` CLI grew one subcommand at a time: nineteen subcommands,
+parsed by hand in separate loops and again by the daemon's fast path,
+beside ~40 `scripts/*` and ~60 `HEATHER_*` variables, some of which change
+what a run means without showing up in its output. Agents learn it from
+`CLAUDE.md` rather than from the tool.
+
+Design proposal (draft for review): `docs/infrastructure/cli-design.md`.
+The five moves are: one declared grammar that the parser, help,
+`help --json`, the daemon's decision and a docs lint all read; one typed
+event stream rendered as human, short or JSONL, with stable slug codes and
+`heather explain`; the ok line's content as a typed assurance record, with
+anything that weakens a verdict required on the command line; a run record
+per run (`heather show run:last`) so output is bounded and nothing is lost;
+and an explicit environment (`heather.toml` workspace defaults, `-Z`,
+`--trace`, `heather env`), plus `heather x` as one front door for the
+scripts.
+
+Phases P0 to P5 are in the doc's §11. P0 (the spec engine, with flags
+unchanged) and P1 (events, codes and `check --json`) come first.
+
+## What it assumes from elsewhere
+
+- **[[ai-facing-tooling]]** owns "every failure returns its search state as
+  data". Assumed here only: the CLI's event schema is the serialization
+  that issue's features emit into, shared with the LSP.
+- **[[limits-flag]]** owns the rails as a flag. Assumed here only: a
+  workspace default may set them; the supervisor in §8.2 closes its "Left"
+  items.
+- **[[lemma-selection-and-search]]** owns `heather search`. Assumed here
+  only: its slot in the command tree and its output schema.
+- **[[agent-skills-pack]]** describes the CLI. Assumed here only: skills are
+  checked against `help --json` once that exists (§7.4).
