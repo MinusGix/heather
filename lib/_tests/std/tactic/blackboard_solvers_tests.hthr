@@ -67,6 +67,15 @@ theorem adt_invert_or_and(a, b: Nat, h: (a = 2 ∧ b = 5) ∨ (a = 3 ∧ b = 4))
     by cs_grind()
 }
 
+// Each disjunct carries a conjunction as a case field. Both orders must
+// expose their equalities to congruence closure under the branch binder.
+theorem adt_invert_word_pair(x, y, lo, hi, r: u64,
+    order: (x = lo ∧ y = hi) ∨ (x = hi ∧ y = lo), pick: r = x ∨ r = y):
+    r = lo ∨ r = hi
+{
+    by cs_grind()
+}
+
 // ===========================================================================
 // 2. `seq_frame`: List select-after-store, length/append/map, custom FrameRule
 

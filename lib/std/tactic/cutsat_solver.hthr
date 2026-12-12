@@ -730,18 +730,28 @@ fn derive_subsum_le_go(fuel: Nat, rem: List<CTerm>, rows: List<Row>,
     }
 }
 
-fn filter_proper_subsum_rows(rows: List<Row>, target_p: CPoly) → List<Row> {
+// A whole-row bound can hide a tighter combination of proper subsums.
+// For exact division, keep the target itself: e.g. 0 <= x+y-r from a
+// word addition pairs with x+y < 2^w and 0 <= r to prove x+y-r = 0.
+// A one-sided cut cannot improve an already exact bound.
+fn filter_subsum_rows(rows: List<Row>, target_p: CPoly, keep_exact: Bool) → List<Row> {
     match rows {
         Nil => [],
-        Cons(r, rest) => match r.atom {
-            CLe(q) => match terms_same_shape(target_p.terms, q.terms) {
-                False => Cons(r, filter_proper_subsum_rows(rest, target_p)),
-                True => match q.add(target_p.neg()).terms {
-                    Nil => filter_proper_subsum_rows(rest, target_p),
-                    Cons(_, _) => Cons(r, filter_proper_subsum_rows(rest, target_p)),
+        Cons(r, rest) => {
+            let tail = filter_subsum_rows(rest, target_p, keep_exact);
+            match r.atom {
+                CLe(q) => match terms_same_shape(target_p.terms, q.terms) {
+                    False => Cons(r, tail),
+                    True => match q.add(target_p.neg()).terms {
+                        Nil => match keep_exact && q.const.same(target_p.const) {
+                            True => Cons(r, tail),
+                            False => tail,
+                        },
+                        Cons(_, _) => Cons(r, tail),
+                    },
                 },
-            },
-            _ => filter_proper_subsum_rows(rest, target_p),
+                _ => tail,
+            }
         },
     }
 }
@@ -749,7 +759,7 @@ fn filter_proper_subsum_rows(rows: List<Row>, target_p: CPoly) → List<Row> {
 fn try_derived_dvd_cut_dir(dvd_id: Nat, dm: Nat, p: CPoly, negate: Bool,
     rows: List<Row>, steps_rev: List<CStep>, nid: Nat) → DvdCutOut {
     let target_p = match negate { False => p, True => p.neg() };
-    let proper_rows = filter_proper_subsum_rows(rows, target_p);
+    let proper_rows = filter_subsum_rows(rows, target_p, False);
     match derive_subsum_le_go(8, target_p.terms, proper_rows, None, steps_rev, nid) {
         None => DvdCutOut(rows, steps_rev, nid, False),
         Some(der) => {
@@ -872,12 +882,12 @@ fn try_exact_dvd_eq(dvd_id: Nat, dm: Nat, p: CPoly,
         _ => False,
     };
     match is_multi {
-        False => try_exact_dvd_eq_with(dvd_id, dm, p, filter_proper_subsum_rows(le_rows, p), filter_proper_subsum_rows(le_rows, p.neg()), rows, steps_rev, nid),
+        False => try_exact_dvd_eq_with(dvd_id, dm, p, filter_subsum_rows(le_rows, p, True), filter_subsum_rows(le_rows, p.neg(), True), rows, steps_rev, nid),
         True => {
             let r1 = try_exact_dvd_eq_with(dvd_id, dm, p, unit_les, unit_les, rows, steps_rev, nid);
             match r1.changed {
                 True => r1,
-                False => try_exact_dvd_eq_with(dvd_id, dm, p, filter_proper_subsum_rows(le_rows, p), filter_proper_subsum_rows(le_rows, p.neg()), rows, steps_rev, nid),
+                False => try_exact_dvd_eq_with(dvd_id, dm, p, filter_subsum_rows(le_rows, p, True), filter_subsum_rows(le_rows, p.neg(), True), rows, steps_rev, nid),
             }
         },
     }
