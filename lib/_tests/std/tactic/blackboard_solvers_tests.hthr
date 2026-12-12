@@ -576,12 +576,17 @@ fn append_split() → Tac<Expr> {
     }
 }
 
-theorem split_at<A>(a: A, xs, ys: List<A>, h: Mem(a, xs ++ ys)): Mem(a, xs) ∨ Mem(a, ys) { by within_requests(9, append_split()) }
+theorem split_at<A>(a: A, xs, ys: List<A>, h: Mem(a, xs ++ ys)): Mem(a, xs) ∨ Mem(a, ys) { by within_requests(8, append_split()) }
 
 // The newer local captures a different element before its list fails
 // the append test. Only the successful candidate should supply captures.
 theorem skip_partial<A>(a, b: A, xs, ys: List<A>, h: Mem(a, xs ++ ys), other: Mem(b, ys)):
     Mem(a, xs) ∨ Mem(a, ys) { by append_split() }
+
+// A longer scan costs one snapshot, independent of the unrelated locals.
+theorem append_in_context<A>(a: A, xs, ys: List<A>, h: Mem(a, xs ++ ys),
+    b, c, d, e, f, g, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z: Nat):
+    Mem(a, xs) ∨ Mem(a, ys) { by within_requests(8, append_split()) }
 
 fn step_len() → Tac<Expr> {
     let g <- goal();

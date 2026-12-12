@@ -211,6 +211,13 @@ Prefer these over hand-written `j` motives:
   builds an expression from the captures. Use `exact` to check it against
   the goal. Use `_` for an ignored position and repeat `$x` to require
   the same scoped term. [More examples and snapshot matching](tactics/compositional-automation.md#scoped-tactic-quotation).
+- **Plan before emitting a proof** with `import snapshot_query;`. Prepare
+  a pattern `p` once. Use `let s <- snapshot_for(g, 2, 128).or_fail("read: ");`
+  with the current goal `g`, then `p.query().first_local(s)`. A hit gives
+  a local reference and captures. `Accepted(None)` means a miss and
+  `Refused(why)` reports an incomplete read. For a live retry in the same
+  priority order use `p.scan_locals(g.locals, 2, 128)`.
+  [Query operations and examples](tactics/compositional-automation.md#planning-from-one-snapshot).
 - **Reuse a proof after an update** with `import solver_frame for tactics;`
   or the usual `import tactics;`. Use `by frame_from(old, [len_eq, key_same])`
   when the new statement follows from the old one by the supplied equations.

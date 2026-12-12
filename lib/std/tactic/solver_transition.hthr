@@ -10,37 +10,86 @@ import string;
 import tactic;
 import derive;
 import proof_context;
-import reflect_kit;
+import pair;
+import snapshot_query;
 import solver_frame;
 import solver_laws;
 
-record Change { index: Nat, before: Handle, after: Handle }
-record Transition { source: Expr, changes: List<Change> }
+// Plans contain scoped references and coordinates only. The executor
+// opens dependent statements and builds proof expressions after selection.
+inductive EvidenceStep { OpenRule, ProjectFields, HitFact, Exclude(also_hit: Bool) }
+record LocalStep { fact: LocalInfo, step: EvidenceStep }
+record WriteStep { change: ArgChange, trigger: GlobalRef }
+record TransitionPlan { source: LocalRef, changes: List<ArgChange>, evidence: List<LocalStep>, writes: List<WriteStep> }
 
-fn changed_args(s: SnapInfo, xs, ys: List<Nat>) → List<Change> {
-    match xs {
-        Nil => [],
-        Cons(a, rest) => match ys {
-            Nil => [],
-            Cons(b, tail) => {
-                let more = changed_args(s, rest, tail);
-                match a.same(b) {
-                    True => more,
-                    False => Cons(Change(b, s.handle_of(a), s.handle_of(b)), more),
-                }
+fn mentions_after(s: SnapInfo, depth, root: Nat, changes: List<ArgChange>) → Checked<Bool> {
+    s.any_below(root, depth, λ i n => changes.any_bit(λ c => match c.new_node.same(i) {
+        True => True,
+        False => match n.head {
+            SLocal(x) => match s.entry(c.new_node) {
+                Accepted(node) => match node.head {
+                    SLocal(y) => x.id.same(y.id),
+                    _ => False,
+                },
+                Refused(_) => False,
             },
+            _ => False,
         },
+    }))
+}
+
+fn plan_ground(s: SnapInfo, l: SnapLocal, changes: List<ArgChange>, fields, exclusion: Bool) → Checked<Option<LocalStep>> {
+    let depth = match fields { True => 4, False => 3 };
+    let hit <- mentions_after(s, depth, l.ty, changes);
+    match exclusion {
+        True => Accepted(Some(LocalStep(l.local, Exclude(hit)))),
+        False => Accepted(match hit {
+            False => None,
+            True => Some(LocalStep(l.local, match fields { True => ProjectFields, False => HitFact })),
+        }),
     }
 }
 
-fn transition_of(s: SnapInfo) → Tac<Transition> {
-    match s.head_of(s.target) {
-        SGlobal(r, _) => match s.locals.filter(λ l => s.head_of(l.ty).is(Some(r))) {
-            Nil => fail("frame_auto: no prior invariant of this type", []),
-            Cons(l, Nil) => pure(Transition(Local(l.local.ref), changed_args(s, s.args_of(l.ty), s.args_of(s.target)))),
-            _ => fail("frame_auto: ambiguous prior invariant, use frame_rebuild with an explicit source", []),
+fn plan_local(s: SnapInfo, l: SnapLocal, changes: List<ArgChange>) → Checked<Option<LocalStep>> {
+    let n <- s.inspect(l.ty);
+    match n.head {
+        SPi => Accepted(Some(LocalStep(l.local, OpenRule))),
+        SGlobal(_, name) => {
+            let fields = match string_eq_dec(name, "And") { Inl(_) => True, Inr(_) => False };
+            let exclusion = match string_eq_dec(name, "Not") { Inl(_) => True, Inr(_) => False };
+            plan_ground(s, l, changes, fields, exclusion)
         },
-        _ => fail("frame_auto: expected a named invariant", []),
+        SEq => plan_ground(s, l, changes, False, False),
+        _ => Accepted(None),
+    }
+}
+
+// The write's receiver must be the old argument in this very snapshot.
+fn plan_write(s: SnapInfo, c: ArgChange) → Checked<Option<WriteStep>> {
+    let n <- s.inspect(c.new_node);
+    match n.head {
+        SGlobal(r, _) => match n.args {
+            Cons(i, _) => Accepted(match i.same(c.old_node) { True => Some(WriteStep(c, r)), False => None }),
+            _ => Accepted(None),
+        },
+        _ => Accepted(None),
+    }
+}
+
+fn plan_transition(s: SnapInfo) → Checked<TransitionPlan> {
+    let target <- s.inspect(s.target);
+    match target.head {
+        SGlobal(r, _) => match <- global_call(r).all_locals(s) {
+            Nil => Refused("no prior invariant of this type"),
+            Cons(Pair(ref, prior), Nil) => {
+                let cs <- s.arg_changes(prior.args, target.args);
+                let fs <- query_all(s.locals, λ l => plan_local(s, l, cs));
+                let ws <- query_all(cs, λ c => plan_write(s, c));
+                Accepted(TransitionPlan(ref, cs, fs, ws))
+            },
+            _ => Refused("ambiguous prior invariant, use frame_rebuild with an explicit source"),
+        },
+        _ => Refused("expected a named invariant"),
     }
 }
 
@@ -68,7 +117,7 @@ fn observes(fuel: Nat, t, state: Handle) → Tac<Bool> {
     }
 }
 
-fn observes_change(c: Change, a, b: Handle) → Tac<Bool> {
+fn observes_change(c: ArgChange, a, b: Handle) → Tac<Bool> {
     match <- observes(3, a, c.after) {
         True => observes(3, b, c.before),
         False => match <- observes(3, b, c.after) {
@@ -78,7 +127,7 @@ fn observes_change(c: Change, a, b: Handle) → Tac<Bool> {
     }
 }
 
-fn bridges(changes: List<Change>, a, b: Handle) → Tac<Bool> {
+fn bridges(changes: List<ArgChange>, a, b: Handle) → Tac<Bool> {
     any_matches(changes, λ c => observes_change(c, a, b))
 }
 
@@ -96,7 +145,7 @@ fn called(h: Head, name: String) → Bool {
 
 // A one-way rule either rules out a hit or links two observations of
 // the changed state. Other conclusions are available for the hit itself.
-fn classify_implication(changes: List<Change>, stmt: StatementView) → Tac<FactRole> {
+fn classify_implication(changes: List<ArgChange>, stmt: StatementView) → Tac<FactRole> {
     match called(stmt.head, "False") {
         True => pure(Guard),
         False => match stmt.binders.rev() {
@@ -112,7 +161,7 @@ fn classify_implication(changes: List<Change>, stmt: StatementView) → Tac<Fact
     }
 }
 
-fn classify_rule(changes: List<Change>, stmt: StatementView) → Tac<FactRole> {
+fn classify_rule(changes: List<ArgChange>, stmt: StatementView) → Tac<FactRole> {
     match stmt.head {
         HEq(a, b) => match <- bridges(changes, a, b) {
             True => pure(ReadLaw(stmt)),
@@ -126,69 +175,25 @@ fn classify_rule(changes: List<Change>, stmt: StatementView) → Tac<FactRole> {
     }
 }
 
-// For ground facts, inspect only the visible arguments near the root.
-// This excludes unrelated facts of the right connective from matching.
-fn mentions_arg(s: SnapInfo, i: Nat, c: Change) → Bool {
-    match c.index.same(i) {
-        True => True,
-        False => match s.head_of(i) {
-            SLocal(x) => match s.head_of(c.index) {
-                SLocal(y) => x.id.same(y.id),
-                _ => False,
-            },
-            _ => False,
-        },
-    }
-}
-
-fn mentions_after(s: SnapInfo, fuel: Nat, i: Nat, changes: List<Change>) → Bool {
-    match changes.any_bit(λ c => mentions_arg(s, i, c)) {
-        True => True,
-        False => match fuel {
-            Zero => False,
-            Succ(n) => s.args_of(i).any_bit(λ j => mentions_after(s, n, j, changes)),
-        },
-    }
-}
-
-fn ground_fact(s: SnapInfo, i: Nat, p: TypedProof, changes: List<Change>) → Tac<List<TransitionFact>> {
-    match mentions_after(s, 3, i, changes) {
-        True => pure([TransitionFact(p, AtWrite)]),
-        False => pure([]),
-    }
-}
-
-fn local_facts(s: SnapInfo, l: SnapLocal, changes: List<Change>) → Tac<List<TransitionFact>> {
-    let p = TypedProof(Local(l.local.ref), l.local.ty);
-    match s.head_of(l.ty) {
-        SPi => match <- attempt(statement_view(12, p.ty)) {
+fn run_local(step: LocalStep, changes: List<ArgChange>) → Tac<List<TransitionFact>> {
+    let p = TypedProof(Local(step.fact.ref), step.fact.ty);
+    match step.step {
+        OpenRule => match <- attempt(statement_view(12, p.ty)) {
             Failed(_, _) => pure([]),
             Done(stmt) => {
                 let role <- classify_rule(changes, stmt);
                 pure([TransitionFact(p, role)])
             },
         },
-        SGlobal(_, name) => match string_eq_dec(name, "And") {
-            Inl(_) => match mentions_after(s, 4, l.ty, changes) {
-                False => pure([]),
-                True => match <- fields(p.proof) {
-                    Refused(_) => pure([]),
-                    Accepted(fs) => {
-                        let ps <- prepare_proofs(fs.fields.map(λ f => Hd(f.term)));
-                        pure(ps.map(λ q => TransitionFact(q, WholeField)))
-                    },
-                },
-            },
-            Inr(_) => match string_eq_dec(name, "Not") {
-                Inl(_) => {
-                    let hit <- ground_fact(s, l.ty, p, changes);
-                    pure(Cons(TransitionFact(p, Exclusion), hit))
-                },
-                Inr(_) => ground_fact(s, l.ty, p, changes),
+        ProjectFields => match <- fields(p.proof) {
+            Refused(_) => pure([]),
+            Accepted(fs) => {
+                let ps <- prepare_proofs(fs.fields.map(λ f => Hd(f.term)));
+                pure(ps.map(λ q => TransitionFact(q, WholeField)))
             },
         },
-        SEq => ground_fact(s, l.ty, p, changes),
-        _ => pure([]),
+        HitFact => pure([TransitionFact(p, AtWrite)]),
+        Exclude(hit) => pure(Cons(TransitionFact(p, Exclusion), match hit { True => [TransitionFact(p, AtWrite)], False => [] })),
     }
 }
 
@@ -198,7 +203,7 @@ fn facts_for(fs: List<TransitionFact>, keep: FactRole → Bool) → List<TypedPr
 
 // Specialize registered laws at the write's actual arguments, including
 // implicit type parameters. Keep only complete observation equations.
-fn write_equation(name: String, args: List<Expr>, change: Change) → Tac<List<TypedProof>> {
+fn write_equation(name: String, args: List<Expr>, change: ArgChange) → Tac<List<TypedProof>> {
     match <- lookup(name) {
         Refused(_) => pure([]),
         Accepted(r) => {
@@ -232,18 +237,15 @@ fn write_names(rules: List<FrameRule>, trigger: GlobalRef, names: List<String>) 
     }
 }
 
-fn registered_reads(c: Change, rules: List<FrameRule>) → Tac<List<TypedProof>> {
-    match <- view(c.after) {
-        HGlobal(r, _, Cons(a, _)) => match <- frame_same(a, c.before) {
-            False => pure([]),
-            True => {
-                let names <- write_names(rules, r, []);
-                let sp <- spine(c.after).or_fail("frame_auto: ");
-                let args = sp.args.map(λ x => Hd(x.arg));
-                collect_facts(names, λ name => write_equation(name, args, c))
-            },
+fn registered_reads(w: WriteStep, rules: List<FrameRule>) → Tac<List<TypedProof>> {
+    let names <- write_names(rules, w.trigger, []);
+    match names {
+        Nil => pure([]),
+        _ => {
+            let sp <- spine(w.change.after).or_fail("frame_auto: ");
+            let args = sp.args.map(λ x => Hd(x.arg));
+            collect_facts(names, λ name => write_equation(name, args, w.change))
         },
-        _ => pure([]),
     }
 }
 
@@ -273,11 +275,9 @@ fn write_for(f: TransitionFact, reads: List<TransitionFact>, hits, exclusions: L
     }
 }
 
-fn frame_auto(rules: List<FrameRule> := registered(FrameRule)) → Tac<Expr> {
-    let s <- snapshot([], 6, 512).or_fail("frame_auto: ");
-    let tr <- transition_of(s);
-    let fs <- collect_facts(s.locals, λ l => local_facts(s, l, tr.changes));
-    let eqs <- collect_facts(tr.changes, λ c => registered_reads(c, rules));
+fn execute_transition(tr: TransitionPlan, rules: List<FrameRule>) → Tac<Expr> {
+    let fs <- collect_facts(tr.evidence, λ step => run_local(step, tr.changes));
+    let eqs <- collect_facts(tr.writes, λ w => registered_reads(w, rules));
     let guards = facts_for(fs, λ r => match r { Guard => True, _ => False });
     let hits = facts_for(fs, λ r => match r { AtWrite => True, _ => False });
     let fields = facts_for(fs, λ r => match r { WholeField => True, _ => False });
@@ -286,8 +286,17 @@ fn frame_auto(rules: List<FrameRule> := registered(FrameRule)) → Tac<Expr> {
     let writes <- collect_facts(fs, λ f => write_for(f, reads, hits, exclusions));
     let hints = FrameHints(reads.map(λ f => f.rule) ++ eqs, guards, []);
     match writes {
-        Nil => rebuild_fields(tr.source, fields ++ hits, hints, None, True),
-        Cons(w, Nil) => rebuild_fields(tr.source, fields ++ hits, hints, Some(w), True),
+        Nil => rebuild_fields(Local(tr.source), fields ++ hits, hints, None, True),
+        Cons(w, Nil) => rebuild_fields(Local(tr.source), fields ++ hits, hints, Some(w), True),
         _ => fail("frame_auto: ambiguous index decision, use frame_rebuild", []),
+    }
+}
+
+fn frame_auto(rules: List<FrameRule> := registered(FrameRule)) → Tac<Expr> {
+    let g <- goal();
+    let s <- snapshot_for(g, 6, 512).or_fail("frame_auto: ");
+    match plan_transition(s) {
+        Refused(why) => fail("frame_auto: " ++ why, []),
+        Accepted(plan) => execute_transition(plan, rules),
     }
 }

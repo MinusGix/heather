@@ -32,6 +32,7 @@ export import reflect_kit;
 export import set_tactic;
 export import simp;
 export import simp_laws;
+export import snapshot_query;
 export import solver_frame;
 export import solver_induct;
 export import solver_laws;

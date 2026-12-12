@@ -136,8 +136,8 @@ The kernel remains the authority on each proof.
 
 ## Roadmap
 
-T1 through T4 are implemented. T5 has scoped quotation and pure snapshot
-matching. Native planning and proof defaults remain open.
+T1 through T5 are implemented. T6 will use the planning layer to supply
+routine proof arguments at selected declarations.
 
 | Wave | Useful increment | Acceptance test |
 |---|---|---|
@@ -167,7 +167,7 @@ a fact about membership in an appended list.
 ```heather
 fn find_mem_append_local(ls: List<LocalInfo>) → Tac<Option<Pair<LocalRef, Expr>>> {
     let pat <- quote_pat(Mem($a, List::append($xs, $ys)));
-    match <- pat.first_local(ls) {
+    match <- pat.scan_locals(ls, 1, 256) {
         None => pure(None),
         Some(Pair(h, m)) => {
             let p <- quote_term(m, List::mem_append($xs, $ys, $a, ${Local(h)}));
@@ -225,9 +225,81 @@ preparation, snapshot acquisition and emission.
 
 The [elaborator](../../crates/elab/src/registered/tactic_quote.rs)
 lowers quotations to Heather combinators. Both paths run the same
-matcher. No new kernel rule or host request is involved. A future
-native planner can select steps over snapshots and leave checked proof
-emission to the tactic.
+matcher. The snapshot's children-first traversal now runs
+[compiled Heather](tactic-reflection-and-snapshot-design.md#native-snapshot-ordering)
+on Linux x86-64. Query composition and rule selection run in the tactic
+interpreter.
+
+## Planning from one snapshot
+
+[Snapshot queries](../../lib/std/tactic/snapshot_query.hthr) give a tactic
+author a pure function from a graph and a node to `Checked<Option<A>>`.
+The following tactic can only select a local whose type is an equality
+between two occurrences of the same term. The kernel still checks the
+selected proof against the goal.
+
+```heather
+fn first_self_equality() → Tac<Expr> {
+    let g <- goal();
+    let s <- snapshot_for(g, 2, 128).or_fail("read: ");
+    let p <- quote_pat($x = $x);
+    match p.query().first_local(s) {
+        Accepted(Some(Pair(h, _))) => pure(Local(h)),
+        Accepted(None) => fail("no reflexive equality in scope", []),
+        Refused(why) => fail(why, []),
+    }
+}
+```
+
+Use `import snapshot_query;` alongside `tactic` and `quotation`, or
+`import tactics;`. Keep node numbers within the graph that allocated
+them. A query can return a handle for the executor. It cannot service a
+host request.
+
+| Operation | Meaning |
+|---|---|
+| `p.query()`, `global_call(g)`, `field_receiver(name)` | Match a prepared pattern, a resolved global or a normalized field projection |
+| `q.select(f)`, `q.otherwise(r)` | Map a hit or try another rule on a definite miss |
+| `q.at_node(s, i)`, `q.at_goal(s)` | Read a node or the target |
+| `q.first_local(s)`, `q.all_locals(s)` | Return local references paired with results, newest first |
+| `s.entry(i)`, `s.inspect(i)` | Obtain a node including its handle, or require that the head was read |
+| `s.arg_changes(xs, ys)` | Compare equally long spines and keep each changed position, both node numbers and both handles |
+| `s.any_below(i, depth, test)` | Search the root and visible children breadth first, optionally following `hidden := True` |
+
+`Checked` supports `let result <- …` in pure plans. The first refusal
+retains its reason. A cut cannot establish absence or uniqueness. In an
+ordered scan, skipping a cut could let a lower priority candidate win.
+`pat.scan_locals(ls, depth, budget)` retries the supplied locals live in
+their original order on an incomplete read. A depth bound on
+`any_below` defines the search region. Encountering a cut inside that
+region refuses the query. Breadth first traversal expands a shared node
+once at its shortest distance. Node lookup and the visited set use
+lists, so the intended use is bounded local inspection.
+
+### Choosing a proof before constructing it
+
+`plan_transition(s)` is pure. It requires a unique prior instance by
+global identity, compares its visible arguments with the goal and
+classifies evidence. It schedules a registered write only when the new
+argument is a call whose first visible argument is the old node. A
+decision requiring a binder body is deferred. The snapshot exposes the
+domain alone. `execute_transition` opens those binders, checks which
+decisions cover a read premise, specializes matching laws and asks
+`solver_frame` to check the fields. The ordinary driver retains its
+request budget and rollback.
+
+Use `snapshot_for(g, depth, budget)` with the current `GoalInfo` under
+`focus` or `intro_as`. The underlying `SnapshotAt` request weakens outer
+roots into the target's scope before interning them. This lets a tactic
+open a quantified law in that scope. Roots from sibling scopes are
+refused. The original `snapshot` still reads the outer goal and locals
+and preserves the individual scopes of extra roots.
+
+The [tests](../../lib/_tests/std/tactic/snapshot_query_tests.hthr)
+exercise selection, ambiguity from incomplete information, hidden
+arguments, field receivers, shared paths and scope boundaries. A
+one-request preview picks a write and returns the old invariant to
+demonstrate that a correct plan alone cannot prove the new statement.
 
 ## Measuring progress
 
@@ -265,7 +337,7 @@ from the T3 measurements, so the times cannot establish a speedup.
 The single-index list and occupancy tests use 446 and 463 requests,
 with regression limits of 500 and 520.
 
-T5 removes 34 lines across the two solver modules. The
+The initial T5 quotation migration removed 34 lines across the two solver modules. The
 [focused checks](../../lib/_tests/std/tactic/blackboard_solvers_tests.hthr)
 call the rules directly so that another solver cannot mask a miss.
 The table compares the same two proofs against the library at
@@ -281,8 +353,28 @@ Times are medians of host plus tactic evaluation time in the profiler.
 The two extra lookups resolve `Mem` and `List::append` once per scan.
 Reuse a prepared pattern across candidates. These small proofs show the
 cost of preparation and interpretation. They do not measure the cost
-of a large snapshot scan. The regression tests cap the two rules at
+of a large snapshot scan. The original regression tests capped the two rules at
 9 and 10 requests respectively.
+
+The completed planning layer changes the append scan to one snapshot.
+Three alternating warm selective checks on the release builds before
+(`2a2480512`) and after this change, with one kernel worker, gave the
+following medians for host plus tactic evaluation.
+
+| Proof | Requests before | Requests after | Median before | Median after |
+|---|---:|---:|---:|---:|
+| Append, matching local first | 9 | 8 | 2.5 ms | 3.5 ms |
+| Append, 24 unrelated locals first | 33 | 8 | 2.4 ms | 3.1 ms |
+| Three SwissTable validity proofs | 8,910 | 8,894 | 2.97 s | 2.69 s |
+
+The snapshot trades additional local work for fewer host requests.
+The small examples took longer. SwissTable times ranged from 2.89 to
+3.05 seconds before and 2.68 to 3.11 seconds after. Those ranges overlap
+and the builds include other changes, so these timings cannot isolate a
+speedup from native traversal. The two append tests now cap requests at
+eight. [Induction tests](../../lib/_tests/std/tactic/induct_quotation_tests.hthr)
+also cap definition hints and case transport at eight and ten after
+quotation removed one type query from each.
 
 Use the [research map](../research-tree-map.md) for measured baselines.
 Prefer request budgets on small tests and profile the real proofs too.

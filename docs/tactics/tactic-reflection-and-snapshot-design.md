@@ -172,6 +172,34 @@ falsifying valuation as one note per atom. At most `bool_taut_atoms` (12)
 atoms. Tests: `lib/_tests/std/tactic/bool_taut_tests.hthr`,
 `bool_taut_import_tests.hthr` (through `import tactics;`).
 
+### Native snapshot ordering
+
+[The traversal](../../lib/native/solver/snapshot_native.hthr) is an
+`owned fn` compiled and linked on x86-64 Linux. The host still interns
+terms by scoped structural equality. It passes a flat graph of child
+offsets to Heather with a virtual root for the target, locals and extra
+roots. Each step consumes an edge or finishes a node. A parent link in
+each visited header doubles as the traversal stack. The program emits a
+postorder, visiting visible children before hidden ones, and uses fuel
+equal to the number of nodes plus edges including the virtual root.
+
+The [wrapper](../../crates/linked/src/snapshot.rs) checks the result
+is a permutation. The portable traversal remains available on other
+targets or if the native result is incomplete. `scripts/linked
+--owned=snapshot_order --check` recompiles that export when its inputs
+change and checks the generated wrappers. The compiler certificate
+covers the emitted program and `SpecTotal` covers the preconditions.
+[Independent tests](../../crates/linked/tests/snapshot_order.rs) compare
+order with a recursive reference on every directed graph on three nodes,
+including back edges, plus an iterative 65,536-node chain test.
+The traversal is outside the trusted kernel.
+
+[Pure snapshot queries](compositional-automation.md#planning-from-one-snapshot)
+operate on the resulting graph. `SnapshotAt(target, roots, depth, budget)`
+reads exactly those roots in the target scope. It returns the target and
+root indices without attaching the outer goal's locals. The library
+reconstructs the caller's local references with their weakened types.
+
 ### 3.4 Not yet
 - `blackboard.hthr` and `grind` still read goals with per-node `View`;
   moving their initial read onto `Snapshot` + `AtomTable` is the next step,

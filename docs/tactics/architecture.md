@@ -29,6 +29,7 @@ that the kernel checks against the goal.
 | Tactic / Family | Heather (`lib/std/tactic/`) | Rust Fast-Path (`crates/elab/src/`) | Key Design Doc |
 |---|---|---|---|
 | **Scoped tactic quotation** | `quotation` matches scoped handles and snapshots | `registered/tactic_quote.rs` lowers `quote_pat` and `quote_term` | [Syntax and examples](compositional-automation.md#scoped-tactic-quotation) |
+| **Pure snapshot planning** | `snapshot_query`, `solver_transition` | `host.rs` supplies scoped snapshots and calls the linked `snapshot_order` traversal | [Planning from one snapshot](compositional-automation.md#planning-from-one-snapshot) |
 | **Local invariant preservation** | `proof_context`, `solver_transition`, `solver_frame`, `solver_push_inv` | Existing tactic request protocol | [Compositional automation](compositional-automation.md) |
 | **Blackboard & `cs_grind` / `induct_grind`** | `blackboard.hthr` + 10 micro-solvers (`solver_adt`, `solver_bool`, `solver_bv`, `solver_coll`, `solver_induct`, `solver_inj`, `solver_laws`, `solver_lens`, `solver_mem`, `solver_push_inv`, `solver_rules`, `solver_seq`) | `blackboard.rs` (`Congruence` native E-graph + rewrite/split fast path), `function_induction.rs` | `blackboard-solvers-design.md`, `functional-induction-design.md` |
 | **Congruence & E-matching (`grind`)** | `grind.hthr` (~3.3k LOC; `EGraph::add_den`/`ematch_at` zero-axiom proved) | `blackboard.rs` | `grind-design.md` |

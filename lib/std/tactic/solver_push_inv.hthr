@@ -28,6 +28,7 @@ import solver_laws;
 import solver_frame;
 import proof_context;
 import quotation;
+import snapshot_query;
 import solver_transition;
 import solver_mem;
 import hgrind_core;
@@ -2405,7 +2406,7 @@ fn try_close_coll_mem_goal(hints: List<Expr>, target: Handle) → Tac<Option<Exp
 
 fn find_mem_append_local(ls: List<LocalInfo>) → Tac<Option<Pair<LocalRef, Expr>>> {
     let pat <- quote_pat(Mem($a, List::append($xs, $ys)));
-    match <- pat.first_local(ls) {
+    match <- pat.scan_locals(ls, 1, 256) {
         None => pure(None),
         Some(Pair(h, m)) => {
             let p <- quote_term(m, List::mem_append($xs, $ys, $a, ${Local(h)}));
