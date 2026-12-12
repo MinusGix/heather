@@ -138,12 +138,16 @@ denotes; `matchers.hthr` declares `[0-9a-f]+` and `[a-z_][a-z0-9_]*` by
 table written out as a literal and its check proved one row per theorem
 (its size by evaluation).
 `crates/cli/tests/native_owned.rs` links the `.s` from C with the layouts
-`heather eval` prints and checks it against C matchers written by hand:
+`heather eval --check` prints and checks it against C matchers written by
+hand. With `--check` the kernel decides by `refl`, before anything is
+printed, that the term's value is the list read, so a file written from
+the output is the checked table's layout (only the printing of numbers is
+outside the proof):
 
 ```sh
 heather compile-owned lib/std/text/regex/regex_native.hthr regex_run --asm regex_run.s
 # C: uint64_t regex_run(const uint64_t *classes, uint64_t classes_len, const uint64_t *words, uint64_t words_len, const uint8_t *s, uint64_t s_len);
-heather eval examples/owned-native/matchers.hthr 'hex::table().flat()'
+heather eval examples/owned-native/matchers.hthr 'hex::table().flat()' --check
 # [0, 6, 12, 6, 12, 6, 0, 6, 6, 6, 6, 6, 1, 6, 12, 6, 12, 6, 0, 18, 18, 18, 18, 18]
 ```
 

@@ -621,7 +621,8 @@ int main(void) {
 
 // One routine for every regular expression (lib/std/text/regex/regex_native.hthr):
 // `regex_run` compiled to a `.s` file with its precondition closed, linked
-// from C with the layouts of two checked tables that `heather eval` prints
+// from C with the layouts of two checked tables that `heather eval --check`
+// prints, the kernel having decided each printed list is the layout
 // (examples/owned-native/matchers.hthr), and checked against C matchers
 // written by hand on random strings over an alphabet that crosses every
 // class, the empty string and a byte above 127 included.
@@ -636,10 +637,12 @@ fn owned_regex_run_matches_checked_tables_from_c() {
     assert!(text.contains("# precondition: closed (`regex_native_regex_run_pres_total`"), "{text}");
     let layout = |term: &str| -> String {
         let out = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())
-            .args(["eval", MATCHERS, term]).args(heather_cli::showcase::native_image_args())
+            .args(["eval", MATCHERS, term, "--check"]).args(heather_cli::showcase::native_image_args())
             .output().unwrap();
         let printed = String::from_utf8_lossy(&out.stdout).into_owned();
-        assert!(out.status.success(), "{term}: {printed}\n{}", String::from_utf8_lossy(&out.stderr));
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{term}: {printed}\n{said}");
+        assert!(said.contains(&format!("checked `{term}`")), "{term}: {said}");
         let numbers: Vec<u64> = printed.trim().trim_start_matches('[').trim_end_matches(']').split(',')
             .map(|n| n.trim().parse().expect("a number")).collect();
         numbers.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")
