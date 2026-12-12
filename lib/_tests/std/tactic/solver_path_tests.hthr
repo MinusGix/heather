@@ -1,0 +1,53 @@
+// A single known path through a comparison tree, independent of SwissTable.
+import logic;
+import bool;
+import nat;
+import list;
+import bitvec;
+import solver_path;
+
+fn clip(x, lo, hi: u64) → u64 {
+    if x.unsigned_lt_bit(lo) { lo } else if hi.unsigned_lt_bit(x) { hi } else { x }
+}
+
+// The second test is irrelevant, even for reversed bounds.
+theorem below(x, lo, hi: u64, h: x < lo): clip(x, lo, hi) = lo {
+    let eq = by follow_path(clip(x, lo, hi), [h], budget := 32);
+    eq
+}
+
+theorem above(x, lo, hi: u64, a: lo <= x, b: hi < x): clip(x, lo, hi) = hi {
+    by follow_path(clip(x, lo, hi), [a, b], budget := 64)
+}
+
+theorem within_bounds(x, lo, hi: u64, a: lo <= x, b: x <= hi): clip(x, lo, hi) = x {
+    rewrite by follow_path(clip(x, lo, hi), [a, b]);
+    refl
+}
+
+fn select(b: Bool, x, y: Nat) → Nat { if b { x } else { y } }
+
+theorem select_index(b: Bool, x, y, i: Nat, h: b = True, pos: x = i): select(b, x, y) = i {
+    by follow_path(select(b, x, y), [h, pos])
+}
+
+// expect-error: path: bound does not decide guard
+theorem wrong_operand(x, lo, hi: u64, h: x < hi): clip(x, lo, hi) = lo {
+    by follow_path(clip(x, lo, hi), [h])
+}
+
+// expect-error: path: unresolved guard
+theorem missing_bound(x, lo, hi: u64, a: lo <= x): clip(x, lo, hi) = hi {
+    by follow_path(clip(x, lo, hi), [a])
+}
+
+// An equation about the discarded arm cannot change the result.
+// expect-error: path: unused equation
+theorem wrong_arm(b: Bool, x, y, i: Nat, h: b = True, pos: y = i): select(b, x, y) = i {
+    by follow_path(select(b, x, y), [h, pos])
+}
+
+// expect-error: tactic request budget exceeded
+theorem exhausted(x, lo, hi: u64, h: x < lo): clip(x, lo, hi) = lo {
+    by follow_path(clip(x, lo, hi), [h], budget := 1)
+}

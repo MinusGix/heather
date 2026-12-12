@@ -110,7 +110,9 @@ fn eval_in(
     let mut kernel_workers = None;
     let mut at_type = None;
     let mut check = false;
-    let mut search = vec![resolve_in(cwd, Path::new("lib/std")), resolve_in(cwd, Path::new("lib"))];
+    // A workspace's `[paths] search` where there is one (`.heather/config.toml`).
+    let mut search = heather_cli::config::workspace_search(cwd)
+        .unwrap_or_else(|| vec![resolve_in(cwd, Path::new("lib/std")), resolve_in(cwd, Path::new("lib"))]);
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {

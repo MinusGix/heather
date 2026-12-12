@@ -40,6 +40,11 @@ These exist because violating them breaks the machine or the repo:
   (`--limits dev,cpu=600`, `memory=16G`) when needed — never uncapped.
   `HEATHER_LIMITS=dev` does the same; keep `--limits` out of user-facing docs.
   Keep `core=0` so a killed process doesn't dump an 8+ GiB core file.
+  Inside this checkout `.heather/config.toml` makes `dev` the default for an
+  unflagged run too (`heather env` shows the limits a run would take and from
+  where); still pass `--limits`, which also covers runs from outside the
+  checkout. A script that sets its own rails around `heather` exports
+  `HEATHER_LIMITS=off` for it (as `scripts/test` does).
   Non-`heather` binaries (like `cargo`) still need shell `ulimit` if run directly.
 - **Build before entering `ulimit -v`**: `.cargo/config.toml` links with `mold`,
   which reserves ~8 GiB virtual address space per link. Build (`cargo … --no-run`)
@@ -91,6 +96,47 @@ Useful mechanics:
   line. `INCOMPLETE` means a test binary died (usually the ulimit), not a
   smaller green suite. Run full suites in the background rather than
   sleep-polling.
+- **The CLI describes itself**: `heather <command> --help` (or `-h`),
+  `heather help env` for every `HEATHER_*` variable and what it can change,
+  and `heather help --json` for the whole interface as data
+  (`heather help --json check` for one command;
+  `crates/cli/src/args/spec.rs` declares it; `crates/cli/tests/cli_spec.rs`
+  holds every `heather …` line in the docs to it). Every diagnostic has a
+  `family/name` code (`error[conv/mismatch]`); `heather explain <code>`
+  prints its page (`docs/diagnostics/`). `check --format short` prints one
+  line per diagnostic, and `--format json` (or `--json`) prints a stream of
+  events with codes, positions, goals and a typed verdict
+  (`docs/infrastructure/check-events.schema.json`). Only the targets'
+  warnings are printed; `--all-warnings` adds the imports'. `-P inner` is
+  `--cache --accept-stale-images` and `-P agent` is `--format short
+  --max-output 16KiB`
+  (`heather help profiles`); `-Z lexer=linked`, `-Z reads=check`, … replace
+  the semantics-selecting variables and are named beside the verdict
+  (`heather help -Z`); `--trace read,optimize` replaces the `*_TRACE`
+  variables (`heather help --trace`); `heather env` lists every setting in
+  effect with its source.
+- **Run records**: every `check` in this checkout keeps its whole event
+  stream under `target/heather/runs/` (the last 20), so fetch rather than
+  re-run: `heather show run:last` (or `#d3`, `#goals`, `#timings`,
+  `#cache`, any `--format`), `heather show runs`, and `heather check @failed` checks
+  again what the last check refused. `--max-output 16KiB` bounds what a
+  run prints; the record keeps the rest. A run stopped at its rail exits 3
+  with `error[rail/cpu]`/`error[rail/memory]` naming the declaration that
+  was running; a panic exits 4 (`error[internal/panic]`), Ctrl-C 130.
+- **Targets and scratch checks**: `check` (and `goals`, which prints each
+  open goal with its context) takes a module name (`list`), a declaration
+  (`list::List::len_append` or `list.hthr:101`, with `-P inner`), `@failed`
+  or `@changed` besides files; `heather check -e '<source>' --import list`
+  (or `-` for stdin) checks a statement without a file. `heather help
+  agents` is the one-screen summary of the loop.
+- **Fixes, plans, builds and tasks**: `heather fix --dry-run --diff <target>`
+  shows what `check --fix` would write; `check --plan <target>` says what
+  would replay, what would elaborate and what the last such check cost,
+  before a long run; `heather build file.hthr::f` / `heather run
+  file.hthr::f -- 3 4` compile an `owned fn`; `heather x` lists the
+  repository's scripts as tasks (`heather x test --fast` is `scripts/test
+  --fast`). Plumbing sits under `native`, `obj`, `export` and `dev`
+  (`heather native x86` is `compile-x86`); the old names still work.
 - **Probing one declaration**: `--cache --only <mod::item> --timings f.tsv`
   elaborates and gates just that item over a replayed prefix
   (`docs/infrastructure/check-only-design.md`). Even if a run hits a limit rail,

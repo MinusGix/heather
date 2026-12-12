@@ -48,7 +48,7 @@ theorem leaf_reflects(a, b: BitVec(64)): leaf_rt().meaning(calls_world())(a, b) 
 theorem caller_reflects(a, b: BitVec(64)): caller_rt().meaning(calls_world())(a, b) = caller(a, b) { refl }
 
 // The negative control: another function's reflection does not pin.
-// expect-error(kernel): the kernel rejected `leaf_misreflects`: NotConvertible
+// expect-error(kernel): the kernel rejected `leaf_misreflects` (NotConvertible)
 theorem leaf_misreflects(a, b: BitVec(64)): caller_rt().meaning(calls_world())(b, a) = leaf(a, b) { refl }
 
 // ---------------------------------------------------------------------------
@@ -227,7 +227,7 @@ theorem safe_pred_reflected(): True { by reflects_as(["safe_pred"], [], [safe_pr
 
 theorem safe_pred_reflects(n: BitVec(64)): safe_pred_rt().meaning(safe_pred_world())(n) = safe_pred(n) { refl }
 
-// expect-error(kernel): the kernel rejected `safe_pred_plain_if`: NotConvertible
+// expect-error(kernel): the kernel rejected `safe_pred_plain_if` (NotConvertible)
 theorem safe_pred_plain_if(n: BitVec(64)):
     Fun([Word(64)], Word(64),
         Let(Lit(Word(64), 0), Let(Prim(Eq(64), [1, 0]), If(0, Var(2), Let(Lit(Word(64), 1), Prim(Sub(64), [3, 0])))))).meaning(safe_pred_world())(n)
@@ -332,7 +332,7 @@ theorem reversed_reflects(xs: List<List<BitVec(8)>>): reversed_rt().meaning(line
 
 // The negative control: the operands the wrong way round are a byte string
 // where a list is expected, which means the default, not the function.
-// expect-error(kernel): the kernel rejected `push_line_misreflects`: NotConvertible
+// expect-error(kernel): the kernel rejected `push_line_misreflects` (NotConvertible)
 theorem push_line_misreflects(xs: List<List<BitVec(8)>>, x: List<BitVec(8)>):
     Fun([Lines, ByteList(0)], Lines, Prim(ConsLine(0), [1, 0])).meaning(lines_world())(xs, x) = push_line(xs, x) { refl }
 

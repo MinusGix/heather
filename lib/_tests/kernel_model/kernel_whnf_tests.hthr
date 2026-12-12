@@ -30,9 +30,9 @@ theorem omega_runs_on(): ¬Obs::Settled(Events::none(), CoTree::after(Events::no
 }
 
 // The negative controls: a wrong normal form, and a count too small to reach it.
-// expect-error(kernel): the kernel rejected `beta_wrong`: NotConvertible
+// expect-error(kernel): the kernel rejected `beta_wrong` (NotConvertible)
 theorem beta_wrong(): CoTree::after(Events::none(), 10, Tm::whnf_co(App(Lam(Bv(0)), Fv(7)))) = ORet(Fv(8)) { refl }
-// expect-error(kernel): the kernel rejected `add_short`: NotConvertible
+// expect-error(kernel): the kernel rejected `add_short` (NotConvertible)
 theorem add_short(): CoTree::after(Events::none(), 2, Tm::whnf_co(App(App(add_step(), three()), three()))) = ORet(NSucc(three())) { refl }
 
 // A call used where its result is expected is refused naming the function,

@@ -89,6 +89,30 @@ pub enum Lint {
 }
 
 impl Lint {
+    /// Every lint, in declaration order: the codes `heather explain` and
+    /// `heather help --json` list (`lint/<name>`).
+    pub const ALL: &'static [Lint] = &[
+        Self::UnreachableMatchArm,
+        Self::MatchFunctionApplication,
+        Self::StdlibUnicodeSpelling,
+        Self::NestedCall,
+        Self::UnusedPatternBinder,
+        Self::OperatorFallback,
+        Self::RedundantMatchMotive,
+        Self::ManualListConstruction,
+        Self::RecursionByMeasure,
+        Self::RecursionMeaning,
+        Self::InexactLiteral,
+        Self::TacticReport,
+        Self::NumeralDefaultCarrier,
+        Self::RedundantFalseElim,
+        Self::NestedRewrite,
+        Self::JRewrite,
+        Self::RedundantCongFn,
+        Self::RedundantEqCombinator,
+        Self::RedundantMatchConvoy,
+    ];
+
     /// Stable kebab-case name for diagnostics, tests, and future allow/deny
     /// configuration. Adding configuration does not have to parse messages.
     pub fn name(self) -> &'static str {

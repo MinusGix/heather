@@ -109,6 +109,7 @@ dependencies = [
  "heather-syntax",
  "heather-web",
  "libc",
+ "serde_json",
 ]
 
 [[package]]

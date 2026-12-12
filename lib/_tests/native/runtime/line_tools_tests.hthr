@@ -92,11 +92,11 @@ theorem tac_three(): Returns(Events::none(), Outcome::co(Io::tac(three_chunks(),
 theorem tac_nothing(): Returns(Events::none(), Outcome::co(Io::tac(piped([]), zeros(4), 4)), Outcome(0, [])) { Returns(10, refl) }
 // The negative controls: a count too small to reach the end, and a wrong
 // output.
-// expect-error(kernel): the kernel rejected `tac_three_short`: NotConvertible
+// expect-error(kernel): the kernel rejected `tac_three_short` (NotConvertible)
 theorem tac_three_short(): Returns(Events::none(), Outcome::co(Io::tac(three_chunks(), zeros(4), 4)), Outcome(0, [100, 98, 99, 10, 97, 10])) {
     Returns(3, refl)
 }
-// expect-error(kernel): the kernel rejected `tac_three_wrong`: NotConvertible
+// expect-error(kernel): the kernel rejected `tac_three_wrong` (NotConvertible)
 theorem tac_three_wrong(): Returns(Events::none(), Outcome::co(Io::tac(three_chunks(), zeros(4), 4)), Outcome(0, [97, 10, 100, 98, 99, 10])) {
     Returns(40, refl)
 }

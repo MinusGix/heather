@@ -155,7 +155,7 @@ theorem four_past_end_refused(r: DataRegion, top: Nat, i: Nat, m: X86Memory(r.pr
     r.stack().wrote_in_store(i, pair_spans(r, top), m, 0, 13, refl, trivial, [a, b, c, d], omega)
 }
 
-// expect-error(kernel): the kernel rejected `put_refused`: NotConvertible
+// expect-error(kernel): the kernel rejected `put_refused` (NotConvertible)
 theorem put_refused(r: DataRegion, top: Nat, i: Nat, m: X86Memory(r.profile), k: Nat, inside: k < 16, byte: BitVec(8)):
     r.stack().WroteIn(i, pair_spans(r, top), m, r.profile.store(m, next_rip(next_rip(r.low, top + 16), k), [byte])) {
     r.stack().wrote_in_put(i, pair_spans(r, top), m, 1, k, refl, inside, byte)

@@ -110,7 +110,7 @@ fn daemon_lifecycle_warm_hits_edits_and_dependency_invalidation() {
     assert_eq!(out_err.status.code(), Some(1));
     assert!(out_err.stdout.is_empty(), "stdout: {}", String::from_utf8_lossy(&out_err.stdout));
     let err_txt = String::from_utf8_lossy(&out_err.stderr);
-    assert!(err_txt.contains("error:"), "{err_txt}");
+    assert!(err_txt.contains("error["), "{err_txt}");
 
     // 6. Fix the error and add a new lemma: should recover and slice-replay unchanged declarations.
     std::fs::write(

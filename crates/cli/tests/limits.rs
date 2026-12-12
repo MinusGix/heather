@@ -95,15 +95,17 @@ fn limits_while_checking(name: &str, args: &[&str], env: Option<&str>) -> Vec<(S
     limits
 }
 
-/// The limits asked for are the process's, soft and hard alike; the flag
-/// wins over the environment, and `--limits off` leaves the limits the
-/// process was started with. The values are below the suite's own rails,
-/// which a limit can only lower.
+/// The limits asked for are the process's, soft and hard alike but for the
+/// CPU limit, whose soft one is two seconds under so that a run at the rail
+/// is warned and reports it (`rails.rs`); the flag wins over the
+/// environment, and `--limits off` leaves the limits the process was
+/// started with. The values are below the suite's own rails, which a limit
+/// can only lower.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_limits_asked_for_are_the_process_s() {
     let pair = |n: &str| (n.to_string(), n.to_string());
-    let asked = vec![pair("3221225472"), pair("77"), pair("0")];
+    let asked = vec![pair("3221225472"), ("75".to_string(), "77".to_string()), pair("0")];
     assert_eq!(limits_while_checking("flag", &["--limits", "memory=3G,cpu=77,core=0"], None), asked);
     assert_eq!(limits_while_checking("env", &[], Some("memory=3G,cpu=77s,core=0")), asked);
     assert_eq!(limits_while_checking("wins", &["--limits", "dev,memory=3G,cpu=77"], Some("memory=64M")), asked);

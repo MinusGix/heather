@@ -4,6 +4,7 @@
 scripts/bench-proofs                    # source only, no compiler needed
 scripts/bench-proofs --measure          # also check and profile each proof
 scripts/bench-proofs --measure --loops  # only profile the probe loops and helpers
+scripts/bench-proofs --measure --paths  # commit, its helpers and transfer to remove
 """
 import argparse
 import csv
@@ -27,8 +28,11 @@ CASES = [
     (SWISS, "swiss_remove_present_valid", 15),
     (SORTED, "bsearch_fuel_spec", 10),
 ]
-HELPERS = [(SWISS, "ProbeScan"), (SWISS, "probe_scan_spec"), (SWISS, "scan_contract"),
-           (LOOP, "extend_prefix")]
+LOOP_HELPERS = [(SWISS, "ProbeScan"), (SWISS, "probe_scan_spec"), (SWISS, "scan_contract"),
+                (LOOP, "extend_prefix")]
+PATH_HELPERS = [(SWISS, "FreshCommit"), (SWISS, "FreshCommit::remaining"), (SWISS, "fresh_commit"),
+                ("lib/std/tactic/solver_path.hthr", "path_step")]
+TRANSFER = (SWISS, "swiss_remove_spec")
 
 
 def code(src):
@@ -85,6 +89,13 @@ def score():
         print(f"{name:30} {len(base):4} {len(body):4} {target:4} {len(compact(body)):7} "
               f"{counts[0]:5} {counts[1]:6} {counts[2]:7}")
     print(f"{'total':30} {before:4} {after:4} {goal:4}")
+    # The transfer case stays outside the original six-proof total.
+    path, name = TRANSFER
+    prior, base = proof(old[path], name)
+    signature, body = proof(new[path], name)
+    if prior != signature:
+        sys.exit(f"{name}: transfer statement changed")
+    print(f"Transfer: {name} {len(base)} -> {len(body)} lines")
     # Include all new declarations, signatures and registrations, even if
     # someone forgets to add a helper to the profiling list.
     delta = {path: len(code(new[path])) - len(code(old[path])) for path in old}
@@ -144,11 +155,19 @@ def measure(cases):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--measure", action="store_true", help="check with the release CLI at kernel width one")
-    parser.add_argument("--loops", action="store_true", help="restrict measurement to the two loops and their helpers")
+    subset = parser.add_mutually_exclusive_group()
+    subset.add_argument("--loops", action="store_true", help="restrict measurement to the two loops and their helpers")
+    subset.add_argument("--paths", action="store_true", help="restrict measurement to commit, its helpers and removal")
     args = parser.parse_args()
-    if args.loops and not args.measure:
-        parser.error("--loops requires --measure")
+    if (args.loops or args.paths) and not args.measure:
+        parser.error("--loops and --paths require --measure")
     os.chdir(ROOT)
     score()
     if args.measure:
-        measure([(p, n) for p, n, _ in (CASES[:2] if args.loops else CASES)] + HELPERS)
+        cases = [(p, n) for p, n, _ in CASES]
+        if args.loops:
+            measure(cases[:2] + LOOP_HELPERS)
+        elif args.paths:
+            measure([(SWISS, "swiss_commit_insert_spec")] + PATH_HELPERS + [TRANSFER])
+        else:
+            measure(cases + LOOP_HELPERS + PATH_HELPERS + [TRANSFER])

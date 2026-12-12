@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://heather.invalid/schemas/check-events/1",
+  "title": "heather check events, version 1",
+  "description": "One line of `heather check --format json` (and `goals`, `fix`, `watch`, and the events.jsonl of a run record, `heather show run:last --format json`): one event per line, each a JSON object. docs/infrastructure/cli-design.md §6 describes the stream; crates/cli/tests/events.rs holds real runs to this schema. A field is added to an event without changing `v`; a field removed or changed in meaning bumps it.",
+  "oneOf": [
+    { "$ref": "#/$defs/diagnostic" },
+    { "$ref": "#/$defs/verdict" },
+    { "$ref": "#/$defs/notice" },
+    { "$ref": "#/$defs/elided" },
+    { "$ref": "#/$defs/end" }
+  ],
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "run": {
+      "description": "The run record's id (`r-7f3a1c`), or null where nothing was recorded.",
+      "type": ["string", "null"]
+    },
+    "served_by": {
+      "description": "Who checked: this process, or a `heather daemon`.",
+      "enum": ["process", "daemon"]
+    },
+    "diagnostic": {
+      "description": "An error or a warning. Printed in the order of the run, errors before warnings when `--max-output` holds them; every one is in the record.",
+      "type": "object",
+      "properties": {
+        "v": { "const": 1 },
+        "event": { "const": "diagnostic" },
+        "id": { "description": "`d3`: `heather show run:last#d3` prints it again; `stop` for the error a rail ended the run with.", "type": "string" },
+        "severity": { "enum": ["error", "warning"] },
+        "code": { "description": "`family/name`, as `heather explain <code>` takes it.", "type": "string" },
+        "message": { "description": "The whole message, possibly several lines.", "type": "string" },
+        "summary": { "description": "The message's first sentence, on one line of at most about 200 characters: what `--format short` prints.", "type": "string" },
+        "file": { "description": "The file, as the command line or the import named it; `<-e>` or `<stdin>` for scratch source.", "type": "string" },
+        "line": { "description": "One-based.", "type": "integer", "minimum": 1 },
+        "col": { "description": "One-based, in characters.", "type": "integer", "minimum": 1 },
+        "end_line": { "type": "integer", "minimum": 1 },
+        "end_col": { "type": "integer", "minimum": 1 },
+        "byte": {
+          "description": "The span's start and end, byte offsets into the file.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/count" },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "module": { "description": "With `decl`: the module of the declaration the error is inside, as `@failed` reads it.", "type": "string" },
+        "decl": { "description": "The declaration the error is inside.", "type": "string" },
+        "import": { "description": "The module is not a target, only loaded for one. Such a warning is not printed without `--all-warnings`, and its verdict counts it in `hidden_warnings`.", "const": true },
+        "repeats": { "description": "How many declarations reported this same error at this span.", "type": "integer", "minimum": 1 },
+        "goals": {
+          "description": "For unsolved goals: each open goal with its context.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/goal" }
+        },
+        "rendered": { "description": "The diagnostic as the human format prints it, source snippet included, without color.", "type": "string" }
+      },
+      "required": ["v", "event", "id", "severity", "code", "message", "summary", "repeats", "rendered"],
+      "additionalProperties": false
+    },
+    "goal": {
+      "type": "object",
+      "properties": {
+        "decl": { "type": "string" },
+        "name": { "type": "string" },
+        "statement": { "description": "The goal's type, as printed.", "type": "string" },
+        "context": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": { "name": { "type": "string" }, "type": { "type": "string" } },
+            "required": ["name", "type"],
+            "additionalProperties": false
+          }
+        },
+        "origin": { "description": "What left the goal open (`a hole`, a tactic), where known.", "type": ["string", "null"] },
+        "line": { "type": "integer", "minimum": 1 },
+        "col": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["decl", "name", "statement", "context", "origin", "line", "col"],
+      "additionalProperties": false
+    },
+    "verdict": {
+      "description": "One target's verdict. Never held back by `--max-output`.",
+      "type": "object",
+      "properties": {
+        "v": { "const": 1 },
+        "event": { "const": "verdict" },
+        "path": { "type": "string" },
+        "status": { "enum": ["ok", "failed"] },
+        "headline": { "description": "The verdict as a person reads its first words.", "enum": ["ok", "ok (cache)", "ok (only)", "FAILED"] },
+        "line": { "description": "The verdict line as the short format prints it.", "type": "string" },
+        "only": { "description": "Only the named declarations were elaborated (`--only`, a declaration target): nothing is said of the module.", "type": "boolean" },
+        "forced_items": { "$ref": "#/$defs/count" },
+        "replayed_items": { "$ref": "#/$defs/count" },
+        "expected_refusals": { "$ref": "#/$defs/count" },
+        "cache": {
+          "description": "What the semantic cache did, under `--cache`; null without it.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "properties": {
+                "kernel_checked": { "$ref": "#/$defs/count" },
+                "from_cache": { "$ref": "#/$defs/count" },
+                "modules_replayed": { "$ref": "#/$defs/count" },
+                "relocated": { "$ref": "#/$defs/count" },
+                "vouched_whole": { "$ref": "#/$defs/count" },
+                "resident": { "$ref": "#/$defs/count" }
+              },
+              "required": ["kernel_checked", "from_cache", "modules_replayed", "relocated", "vouched_whole", "resident"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "images": { "description": "Whether stale images could be replayed (`--accept-stale-images`).", "enum": ["exact", "accept-stale"] },
+        "env": {
+          "description": "The variables in effect that weaken or select the checker's semantics.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": { "name": { "type": "string" }, "value": { "type": "string" } },
+            "required": ["name", "value"],
+            "additionalProperties": false
+          }
+        },
+        "z": {
+          "description": "The `-Z` switches in effect, and where each came from.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": { "name": { "type": "string" }, "value": { "type": "string" }, "from": { "type": "string" } },
+            "required": ["name", "value", "from"],
+            "additionalProperties": false
+          }
+        },
+        "errors": { "$ref": "#/$defs/count" },
+        "warnings": { "description": "The target's warnings that were printed (or would be, under the budget).", "$ref": "#/$defs/count" },
+        "hidden_warnings": { "description": "Warnings of imported modules not printed (`--all-warnings` prints them).", "$ref": "#/$defs/count" },
+        "decls": {
+          "description": "Under `--only` or a declaration target: each named declaration (`module::name`) and how it fared on its own. A module's verdict covers every declaration its pass elaborated; a target that checked inside a failed module reads `ok` here. `not-checked`: its module was not reached, or an error pointed at no declaration; `not-found`: its module declares no such name. Empty otherwise.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "status": { "enum": ["ok", "failed", "not-checked", "not-found"] }
+            },
+            "required": ["name", "status"],
+            "additionalProperties": false
+          }
+        },
+        "served_by": { "$ref": "#/$defs/served_by" }
+      },
+      "required": [
+        "v", "event", "path", "status", "headline", "line", "only", "forced_items", "replayed_items",
+        "expected_refusals", "cache", "images", "env", "z", "errors", "warnings", "hidden_warnings", "decls", "served_by"
+      ],
+      "additionalProperties": false
+    },
+    "notice": {
+      "description": "A line the run says about itself (a cache file thrown away, an image replayed), never a diagnostic.",
+      "type": "object",
+      "properties": {
+        "v": { "const": 1 },
+        "event": { "const": "notice" },
+        "text": { "type": "string" },
+        "cache": {
+          "description": "A module replayed from a stale image: recorded, counted in one printed notice at the end, listed by `heather show run:last#cache`.",
+          "const": "stale"
+        }
+      },
+      "required": ["v", "event", "text"],
+      "additionalProperties": false
+    },
+    "elided": {
+      "description": "Diagnostics `--max-output` held back; the record keeps them.",
+      "type": "object",
+      "properties": {
+        "v": { "const": 1 },
+        "event": { "const": "elided" },
+        "diagnostics": { "$ref": "#/$defs/count" },
+        "bytes": { "$ref": "#/$defs/count" },
+        "run": { "$ref": "#/$defs/run" }
+      },
+      "required": ["v", "event", "diagnostics", "bytes", "run"],
+      "additionalProperties": false
+    },
+    "end": {
+      "description": "The run's last event. `ok` and `failed` carry the run's counts; `stopped` (a rail, exit 3, or a panic, exit 4) and `interrupted` (exit 130) carry the code that ended it.",
+      "type": "object",
+      "properties": {
+        "v": { "const": 1 },
+        "event": { "const": "end" },
+        "status": { "enum": ["ok", "failed", "stopped", "interrupted"] },
+        "exit": { "$ref": "#/$defs/count" },
+        "errors": { "$ref": "#/$defs/count" },
+        "warnings": { "$ref": "#/$defs/count" },
+        "hidden_warnings": { "$ref": "#/$defs/count" },
+        "served_by": { "$ref": "#/$defs/served_by" },
+        "code": { "description": "With `stopped` or `interrupted`: `rail/cpu`, `rail/memory`, `internal/panic`, or `interrupted`.", "type": "string" },
+        "run": { "$ref": "#/$defs/run" }
+      },
+      "required": ["v", "event", "status", "exit", "run"],
+      "additionalProperties": false
+    }
+  }
+}

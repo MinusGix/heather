@@ -141,9 +141,10 @@ The kernel remains the authority on each proof.
 ## Roadmap
 
 T1 through T10 are implemented. The [proof defaults](#proof-defaults) use
-the planning layer at selected declarations. The next experiments
-[measure complete algorithm proofs](algorithm-proofs.md) across six
-theorems, beginning with the SwissTable probe loops.
+the planning layer at selected declarations. The [algorithm benchmarks](algorithm-proofs.md)
+measure six complete proofs. The SwissTable loops discover scan contracts
+from guards. In the reverse direction, [`follow_path`](algorithm-proofs.md#following-a-known-path)
+uses a contract's bounds and equations to select the arms of a later call.
 
 | Wave | Useful increment | Acceptance test |
 |---|---|---|
