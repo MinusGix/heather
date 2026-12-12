@@ -96,20 +96,43 @@ raw batches. The assembly, certificates and binary stay beside them.
 Use `objdump -d -M intel target/bench-native/kernels/bench` to inspect
 both implementations.
 
-The [cloud run](../../perf/bench/kernels/cloud.tsv) is a reference point.
-This mode has no automatic regression threshold and does not change
-the linked benchmark snapshot. Three observations suggest useful
-optimizer experiments.
+The [original run](../../perf/bench/kernels/cloud.tsv) and the
+[bulk fill run](../../perf/bench/kernels/cloud-stos.tsv) used the same
+EPYC core, GCC and flags. Both Heather columns use optimization. The C
+column comes from the second run and uses Myers or table-based CRC32
+with setup included. All times are medians in ns/call.
 
-* The short-pair gap to C Myers is already visible with an empty
-  pattern and text. GCC emits `rep stosq` to clear the mask table.
-  Try a verified bulk fill and measure the empty case again.
-* Prepared long scans have overlapping Heather and C timings.
-  Compare C scan with C fixed before estimating the payoff from
-  removing the lookup guard.
-* Table reuse closes much of the short CRC gap to zlib. For long
-  inputs both table walkers trail zlib. Investigate processing several
-  bytes per step and combining independent CRCs over the same polynomial.
+| Input | Heather before | Heather with bulk fill | C |
+|---|---:|---:|---:|
+| Distance 0×0 | 120.2 | 29.6 | 22.6 |
+| Distance 8×8 | 145.0 | 58.5 | 47.9 |
+| Distance 64×64 | 415.3 | 318.3 | 272.1 |
+| Distance 64×512 | 1980.2 | 1821.5 | 1777.6 |
+| CRC32 0 B | 1741.6 | 1754.9 | 1661.4 |
+| CRC32 64 B | 1839.9 | 1747.6 | 1570.9 |
+
+[Verified bulk fill](optimizer-design.md#124-lowering-a-counted-fill)
+saves about 90 ns on an empty pair, which isolates setup. The certified
+`distance` body shrank from 627 to 603 bytes and `crc32` from 810 to 785.
+Comparing all 13 Heather symbols in the two binaries found changes only
+in optimized `distance`, `row_distance` and `crc32`. Every unoptimized
+symbol and the prepared scan and CRC update were byte-identical.
+
+As a cross-check, running the saved binaries in old, new, new, old
+order gave 8×8 medians of 144, 61, 62 and 152 ns. The 64 B CRC medians
+were 1800, 1704, 1736 and 1771 ns. The CRC difference is small relative
+to variation in the C control, and even the empty CRC timings overlap
+across runs. This mode has no regression threshold and leaves the linked
+benchmark snapshot alone.
+
+Two experiments still look useful.
+
+* Compare C scan with C fixed before changing the lookup guard. At
+  64×512, prepared Heather and C scans were within 5 ns of each other.
+* For 64 B, reusing the CRC table brought Heather down to 150 ns,
+  versus 111 ns for zlib. At 64 KiB even the prepared table walk takes
+  about ten times as long as zlib. Investigate processing several bytes
+  per step and combining independent CRCs over the same polynomial.
 
 ## What the table says
 
