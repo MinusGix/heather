@@ -232,7 +232,7 @@ Prefer these over hand-written `j` motives:
   membership in the old list. For a packed index, the tactic supplies
   both coordinates and proves the required bounds and occupancy from
   the field's premises and the read laws. See `replace_fresh` in
-  [transition tests](../lib/_tests/std/tactic/transition_tests.hthr) and
+  [transition tests](../lib/_tests/std/tactic/solver_transition_tests.hthr) and
   [the four cases](tactics/compositional-automation.md#deriving-uniqueness-from-freshness).
 - **Write a local tactic rule** with `import tactic; import quotation;`.
   Match a handle with `match_pat(h, quote_pat(Cons($x, $tail)))`.
@@ -373,6 +373,17 @@ Prefer these over hand-written `j` motives:
   `f::True`, `f::False`, `f::False::True`, `f::Ctor(x̄, ȳ, h)`, `f::step`, `f::done`, `f::induct`.
 - **Loops:** `BitVec::loop_up` + `BitVec::run_up_invariant` for bounded word
   loops; `List::foldl_invariant` / `List::foldl_induct` for `for` loops.
+- **Call contracts.** With `import solver_contract;`, register a theorem
+  with `register def rule: ContractRule = ContractRule(name_of(f), name_of(f_spec));`.
+  A local test on `f(…)` lets `let s = by contract();` infer the whole
+  result of `f_spec`. Use `by outcome()` for the field that consumes the
+  test, or `by contract_at(h)` to select a particular guard. See the
+  [worked example](tactics/algorithm-proofs.md#discovering-a-contract-from-a-guard).
+- **Visited prefixes.** With `import loop;`, use `extend_prefix(inc, prev, here)`
+  for `(i: Nat) → i < next → P(i)` given `inc: next = n + 1`,
+  `prev: (i: Nat) → i < n → P(i)` and `here: P(n)`. The
+  [SwissTable loops](tactics/algorithm-proofs.md#lookup-as-a-worked-example)
+  use one exact word increment for several predicates.
 
 ---
 

@@ -1,0 +1,43 @@
+// Exercise the registered rule as a client, including the implicit probe
+// index that cannot be read from the scanner arguments alone.
+import logic;
+import nat;
+import list;
+import bitvec;
+import owned;
+import swiss_swar;
+import swiss_table;
+import triangular_probe;
+import solver_contract for tactics;
+
+theorem scan_hit(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, len, emp, key, g, step: u64,
+    v: SwissValid(m, ctrl, slots, len, emp),
+    pos: g.toNat() = probe_group(m, swiss_h1(key), step.toNat()),
+    test: swiss_scan_group(slots, g, ctrl_at(ctrl, g.toNat()), swiss_h2(key) * 0x0101010101010101, key, ctrl.len_u64() << 3) < (ctrl.len_u64() << 3)):
+    FindSlotSpec(ctrl, slots, key, ctrl.len_u64() << 3,
+        swiss_scan_group(slots, g, ctrl_at(ctrl, g.toNat()), swiss_h2(key) * 0x0101010101010101, key, ctrl.len_u64() << 3))
+{
+    by outcome()
+}
+
+// expect-error: contract: missing premise
+theorem wrong_probe_key(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, len, emp, key, other, g, step: u64,
+    v: SwissValid(m, ctrl, slots, len, emp),
+    pos: g.toNat() = probe_group(m, swiss_h1(other), step.toNat()),
+    test: swiss_scan_group(slots, g, ctrl_at(ctrl, g.toNat()), swiss_h2(key) * 0x0101010101010101, key, ctrl.len_u64() << 3) < (ctrl.len_u64() << 3)):
+    FindSlotSpec(ctrl, slots, key, ctrl.len_u64() << 3,
+        swiss_scan_group(slots, g, ctrl_at(ctrl, g.toNat()), swiss_h2(key) * 0x0101010101010101, key, ctrl.len_u64() << 3))
+{
+    by outcome()
+}
+
+// expect-error: contract: call mismatch
+theorem wrong_scan_tag(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, len, emp, key, other, g, step: u64,
+    v: SwissValid(m, ctrl, slots, len, emp),
+    pos: g.toNat() = probe_group(m, swiss_h1(key), step.toNat()),
+    test: swiss_scan_group(slots, g, ctrl_at(ctrl, g.toNat()), swiss_h2(other) * 0x0101010101010101, key, ctrl.len_u64() << 3) < (ctrl.len_u64() << 3)):
+    FindSlotSpec(ctrl, slots, key, ctrl.len_u64() << 3,
+        swiss_scan_group(slots, g, ctrl_at(ctrl, g.toNat()), swiss_h2(other) * 0x0101010101010101, key, ctrl.len_u64() << 3))
+{
+    by outcome()
+}

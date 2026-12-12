@@ -106,3 +106,13 @@ theorem wrong_result_value(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, g, 
 {
     InsertResultSpec(valid := valid, maps_other := keep)
 }
+
+// A DELETED lane can be reused even though probing must continue.
+// All eight bytes are tombstones. The availability test cannot justify a stop.
+theorem tombstones_do_not_stop():
+    ¬(swar_match_avail(0xfefefefefefefefe) ≠ 0 → swar_match_empty(0xfefefefefefefefe) ≠ 0)
+{
+    let avail: (swar_match_avail(0xfefefefefefefefe) ≠ 0) = λ eq =>
+        absurd(BitVec::eq_bit_of_eq(64, swar_match_avail(0xfefefefefefefefe), 0, eq));
+    λ stop => stop(avail, refl)
+}

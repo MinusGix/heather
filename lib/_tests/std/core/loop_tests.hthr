@@ -210,3 +210,20 @@ theorem search_three_deep(s: List<u8>, n, key: u64, r: Range): r.lo = r.lo {
         False => refl,
     }
 }
+
+// Prefix extension works for an arbitrary predicate and an exact increment,
+// even with another prefix in scope.
+theorem visit_one_more(P, Q: Nat → Type, n, next: Nat, inc: next = n + 1,
+    prev: (i: Nat) → i < n → P(i), other: (i: Nat) → i < n → Q(i), here: P(n)):
+    (i: Nat) → i < next → P(i)
+{
+    extend_prefix(inc, prev, here)
+}
+
+// An observation at the next index leaves the current one uncovered.
+// expect-error: P(n)
+theorem skipped_index(P: Nat → Type, n, next: Nat, inc: next = n + 1,
+    prev: (i: Nat) → i < n → P(i), later: P(next)): (i: Nat) → i < next → P(i)
+{
+    extend_prefix(inc, prev, later)
+}

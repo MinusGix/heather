@@ -50,7 +50,7 @@ types, heads, arguments and premises. It contains no test for a SwissTable
 field name. The manual proof still supplies the reason insertion is fresh,
 the new count, the control byte's validity and the probe argument. See
 [the proofs](../../lib/std/data/swiss_table.hthr) and the independent
-[small tests](../../lib/_tests/std/tactic/transition_tests.hthr).
+[small tests](../../lib/_tests/std/tactic/solver_transition_tests.hthr).
 
 ### Deriving uniqueness from freshness
 
@@ -141,7 +141,9 @@ The kernel remains the authority on each proof.
 ## Roadmap
 
 T1 through T10 are implemented. The [proof defaults](#proof-defaults) use
-the planning layer at selected declarations.
+the planning layer at selected declarations. The next experiments
+[measure complete algorithm proofs](algorithm-proofs.md) across six
+theorems, beginning with the SwissTable probe loops.
 
 | Wave | Useful increment | Acceptance test |
 |---|---|---|
@@ -759,7 +761,7 @@ Discovery adds 428 requests (3.6%). An earlier version always tried
 the inferred split first and took 12,719. Preferring ordinary transport
 when a read is unconditional or a guard excludes a hit reduced the
 work on update and removal. Fresh insertion spends 3,201 of its 4,096
-requests on validity. In the [transition tests](../../lib/_tests/std/tactic/transition_tests.hthr),
+requests on validity. In the [transition tests](../../lib/_tests/std/tactic/solver_transition_tests.hthr),
 `cache_replace` and `replace_fresh` now infer their decisions within
 the existing budgets of 280 and 500 requests respectively.
 
