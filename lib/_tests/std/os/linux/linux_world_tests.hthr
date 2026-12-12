@@ -187,7 +187,7 @@ theorem cat_agrees_failing():
     ERet(30, 20, cat_deaf_end(), refl, refl)
 }
 // The negative control: a different end, the status of a failure.
-// expect-error(kernel): the kernel rejected `cat_agrees_wrong`: NotConvertible
+// expect-error(kernel): the kernel rejected `cat_agrees_wrong` (NotConvertible)
 theorem cat_agrees_wrong():
     Eutt<Mutated<Io, BitVec(64)>>(Events::none(), Io::against_co(cat(256).tree_co([], Charges::free(), 0), piped()), Io::cat(piped(), 256))
 {
@@ -254,13 +254,13 @@ theorem cat_co_write_fails():
 
 // The negative controls: a count too small to reach the end, and a wrong
 // status.
-// expect-error(kernel): the kernel rejected `cat_co_short`: NotConvertible
+// expect-error(kernel): the kernel rejected `cat_co_short` (NotConvertible)
 theorem cat_co_short():
     Returns<BitVec(64)>(Events::none(), CoTree::map(Events::none(), Io::against_co(cat_co(256), piped()), λ m => m.value), BitVec::ofNat(0))
 {
     Returns(6, refl)
 }
-// expect-error(kernel): the kernel rejected `cat_co_wrong`: NotConvertible
+// expect-error(kernel): the kernel rejected `cat_co_wrong` (NotConvertible)
 theorem cat_co_wrong():
     Returns<BitVec(64)>(Events::none(), CoTree::map(Events::none(), Io::against_co(cat_co(256), piped()), λ m => m.value), BitVec::ofNat(1))
 {

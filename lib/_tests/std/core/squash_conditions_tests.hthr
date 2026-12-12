@@ -23,7 +23,7 @@ theorem opaque_head_ignores_squashed({n: Nat}, f: (i: u64) → ∥i.toNat() < n�
 { refl }
 
 // Negative control: the same with the condition relevant.
-// expect-error(kernel): the kernel rejected `opaque_head_compares_relevant`: NotConvertible
+// expect-error(kernel): the kernel rejected `opaque_head_compares_relevant` (NotConvertible)
 theorem opaque_head_compares_relevant({n: Nat}, f: (i: u64) → i.toNat() < n → u32, i: u64, p, q: i.toNat() < n):
     f(i, p) = f(i, q)
 { refl }

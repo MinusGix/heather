@@ -419,7 +419,7 @@ fn a_forced_item_is_elaborated_and_the_rest_replays() {
         let force = ["double_zero".to_string()].into_iter().collect();
         let (delta, report, met) = e
             .check_module_delta_only("m", &src, ModuleDependencyIdentity::default(), &previous, force)
-            .unwrap_or_else(|errs| panic!("{}", errs[0].render(&src)));
+            .unwrap_or_else(|refused| panic!("{}", refused.errors[0].render(&src)));
         assert_eq!(report, SliceReport { replayed: 4, elaborated: 1, forced: 1 }, "width {workers}");
         assert_eq!(met, ["double_zero".to_string()].into_iter().collect(), "width {workers}");
         assert_eq!(delta.to_image_bytes(), fresh_delta.to_image_bytes(), "width {workers}: the delta");
@@ -431,9 +431,27 @@ fn a_forced_item_is_elaborated_and_the_rest_replays() {
     let force = ["nope".to_string()].into_iter().collect();
     let (_, report, met) = e
         .check_module_delta_only("m", &src, ModuleDependencyIdentity::default(), &previous, force)
-        .unwrap_or_else(|errs| panic!("{}", errs[0].render(&src)));
+        .unwrap_or_else(|refused| panic!("{}", refused.errors[0].render(&src)));
     assert_eq!(report, SliceReport { replayed: 5, elaborated: 0, forced: 0 });
     assert!(met.is_empty());
+}
+
+/// A pass that refuses another item still elaborated the forced one, and
+/// its refusal says so: `heather check list::decl` reports the target's own
+/// verdict beside the module's (docs/infrastructure/cli-design.md §11.1.8).
+#[test]
+fn a_refusal_names_the_forced_items_it_met() {
+    let (_, previous) = fresh(1, &base());
+    let broken = module(&[ADD, DOUBLE, ADD_ZERO_A, DOUBLE_ZERO, TRIPLE, "theorem wrong(): double(1) = 3 { refl }"]);
+    let mut e = elaborator(1);
+    let force = ["double_zero".to_string()].into_iter().collect();
+    let refused = e
+        .check_module_delta_only("m", &broken, ModuleDependencyIdentity::default(), &previous, force)
+        .err()
+        .expect("`wrong` is refused");
+    assert_eq!(refused.met, ["double_zero".to_string()].into_iter().collect());
+    assert_eq!(refused.errors.len(), 1, "{}", refused.errors[0].render(&broken));
+    assert!(refused.errors[0].to_string().contains("`wrong`"), "{}", refused.errors[0].render(&broken));
 }
 
 /// A gate that vouches for nothing: every binding is kernel-checked, and a

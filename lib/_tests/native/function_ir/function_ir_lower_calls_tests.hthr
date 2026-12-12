@@ -183,7 +183,7 @@ theorem plain_loop_on_fuel<M>(site: Site<M>, writes: ByteWrites<M>, head_at, don
 
 // Control: the law is proved, not assumed. A clause over spans the loan
 // does not lend is not discharged by it.
-// expect-error(kernel): the kernel rejected `heap_in_other_stable`: NotConvertible
+// expect-error(kernel): the kernel rejected `heap_in_other_stable` (NotConvertible)
 theorem heap_in_other_stable<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, stack: Stack<M>(fetch, data), top: Nat, spans, other: Spans,
     loan: Loan<M>(fetch, data, stack, top, spans)): stack.ClauseStable(top, HeapIn<M>(data, other)) {
     λ heap => loan.stable_injected(top, top.le_refl(), heap)

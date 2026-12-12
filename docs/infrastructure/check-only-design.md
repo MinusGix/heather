@@ -65,6 +65,10 @@ heather check --cache --only <item>[,<item>…] [--timings f.tsv] [--kernel-work
   whole-run number without noticing" the issue asks for.
 - A named item that no module in the closure contains is an error after the
   pass (the pass must run to know: the name may be in a replayed module).
+- The pass elaborates every item that does not replay, the named ones among
+  them, so an error elsewhere in the module fails it. The verdict then says
+  how each named item fared on its own (`decls` in the JSON verdict,
+  `` `m::f` itself checked`` on the short line; cli-design.md §11.1.8).
 
 ## 4. Comparability
 

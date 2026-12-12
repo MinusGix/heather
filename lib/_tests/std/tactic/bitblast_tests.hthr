@@ -207,7 +207,7 @@ theorem add_left8_never_refuted(): ¬((v: Nat → Bool) → all_true(BVPred::cla
 }
 
 // Another predicate's refutation is not this one's.
-// expect-error(kernel): the kernel rejected `add_left8_cnf_is`: NotConvertible
+// expect-error(kernel): the kernel rejected `add_left8_cnf_is` (NotConvertible)
 theorem add_left8_cnf_is(): BVPred::clauses(add_left8(), 16) = addcomm8_cnf() { refl }
 
 // ---------------------------------------------------------------------------

@@ -293,7 +293,7 @@ Cost: one conversion per constructor per recursive definition, about the size
 of the body unfolded once on each side. Risk: false refusals where the
 compilation is right but conversion cannot see it (convoys, course-of-values
 windows, dependent ihs). Mitigation: land it first as a mode that *reports*
-over the whole library (`heather check --check-meaning` or a gate flag), read
+over the whole library (it landed as `heather check --meaning-check`), read
 the false-refusal list, and turn it into a refusal once that list is empty
 or each entry is an issue. It also gives every structural `fn` an
 `f_unfold`-style equation clients could cite, which `fn-recursion-means-the-

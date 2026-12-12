@@ -12,7 +12,7 @@ theorem pade_ints_half(): PadeInts::at(1, 2, 1).p1 = 61 ∧ PadeInts::at(1, 2, 1
 // The Casoratian -2u(-u²)^n at u = 1, n = 3 is 2, never 0.
 theorem pade_cas_three(): PadeInts::at(1, 2, 3).cas() = 2 { refl }
 
-// expect-error(kernel): the kernel rejected `pade_ints_wrong`: NotConvertible
+// expect-error(kernel): the kernel rejected `pade_ints_wrong` (NotConvertible)
 theorem pade_ints_wrong(): PadeInts::at(1, 2, 1).p1 = 60 { refl }
 
 // exp(1/2) is off binary32's grid, so the search over it ends.

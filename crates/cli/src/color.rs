@@ -40,8 +40,13 @@ pub(crate) fn diagnostic(text: &str, severity: Severity, enabled: bool) -> Strin
     let mut out = String::with_capacity(text.len() + 96);
     for (i, line) in text.split_inclusive('\n').enumerate() {
         if i == 0 && line.starts_with(label) {
-            out.push_str(&paint(label, severity_code));
-            out.push_str(&line[label.len()..]);
+            // The heading is `error[<code>]: …`: the code is part of it.
+            let end = match line[label.len()..].strip_prefix('[') {
+                Some(rest) => rest.find(']').map_or(label.len(), |close| label.len() + close + 2),
+                None => label.len(),
+            };
+            out.push_str(&paint(&line[..end], severity_code));
+            out.push_str(&line[end..]);
             continue;
         }
         if let Some(at) = line.find("-->") {
@@ -69,6 +74,31 @@ pub(crate) fn diagnostic(text: &str, severity: Severity, enabled: bool) -> Strin
             continue;
         }
         out.push_str(line);
+    }
+    out
+}
+
+/// A refusal of the front door (`heather_cli::args::CliError::render`):
+/// the coded `error[…]` heading in the error colour, each `= label:` bold.
+pub(crate) fn cli_error(text: &str, enabled: bool) -> String {
+    if !enabled {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len() + 64);
+    for line in text.split_inclusive('\n') {
+        if let Some(end) = line.starts_with("error[").then(|| line.find(']')).flatten() {
+            out.push_str(&paint(&line[..=end], "1;31"));
+            out.push_str(&line[end + 1..]);
+        } else if let Some(rest) = line.strip_prefix("  = ")
+            && let Some(colon) = rest.find(':')
+            && !rest[..colon].contains(' ')
+        {
+            out.push_str("  ");
+            out.push_str(&paint(&format!("= {}", &rest[..colon + 1]), "1;34"));
+            out.push_str(&rest[colon + 1..]);
+        } else {
+            out.push_str(line);
+        }
     }
     out
 }

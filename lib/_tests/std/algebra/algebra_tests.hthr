@@ -58,7 +58,7 @@ theorem or_unit(): Bool::Monoid(Bool::or).unit = False { refl }
 // The negative control for the pair above: `any_of` is not `all_of`. A
 // positive alone cannot tell one Bool monoid from the other, since both are
 // registered and both type-check.
-// expect-error(kernel): the kernel rejected `any_is_not_all`: NotConvertible
+// expect-error(kernel): the kernel rejected `any_is_not_all` (NotConvertible)
 theorem any_is_not_all(): any_of([True, False]) = False { refl }
 // expect-error(kernel): `(Monoid#bool#Bool#or).unit` and `True` are not
 theorem or_unit_is_not_True(): Bool::Monoid(Bool::or).unit = True { refl }
