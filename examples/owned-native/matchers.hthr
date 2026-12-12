@@ -15,8 +15,9 @@
 // the byte strings the expression denotes. `heather eval` prints the lists
 // a C program embeds (`hex::table().flat()`, `hex::table().classes()`);
 // `crates/cli/tests/native_owned.rs` does that, links the routine and
-// checks it against C matchers written by hand, and links `hex_run` and
-// `ident_run` the same way with no tables passed.
+// checks it against C matchers written by hand, and links `hex_run`,
+// `ident_run`, `hex_scan` and `ident_scan` the same way with no tables
+// passed.
 import logic;
 import bool;
 import nat;
@@ -24,19 +25,25 @@ import omega;
 import list;
 import option;
 import bitvec;
+import bitvec_bounds;
 import owned;
 import regex;
 import regex_language;
 import regex_dfa;
 import regex_table;
 import regex_native;
+import regex_longest;
+import regex_matcher;
 
 // `native_matcher def` declares what `native_regex def` does (each
 // expression's table, its check, its size and the theorem about the native
 // code at it, `hex::native`, each by evaluation) and a self-contained
 // matcher: `hex_run(s)`, an `owned fn` whose two tables are constants laid
 // out in its compiled code, so a C caller passes only the bytes
-// (`uint64_t hex_run(const uint8_t *s, uint64_t s_len);`).
+// (`uint64_t hex_run(const uint8_t *s, uint64_t s_len);`), and a scanner
+// `hex_scan(s)` reading the same constants: the longest prefix of `s` the
+// expression denotes, 0 for none and its length plus one otherwise
+// (lib/std/text/regex/regex_matcher.hthr).
 native_matcher def hex = "[0-9a-f]+";
 native_matcher def ident = "[a-z_][a-z0-9_]*";
 
@@ -52,3 +59,16 @@ theorem ident_matches(s: List<u8>): regex_run(ident::table().class_words(), iden
 // The self-contained matcher, restated: it answers 1 exactly on the byte
 // strings `[a-z_][a-z0-9_]*` denotes.
 theorem ident_run_native(s: List<u8>): ident_run(s) = 1 ↔ ident::term.Denotes(Regex::codes(s)) { ident::run_native(s) }
+
+// The scanner, restated: for an input shorter than `2^64 - 2` bytes, an
+// answer `k + 1` names an identifier `ident` denotes, and no longer prefix
+// is one.
+theorem ident_scan_names(s: List<u8>, short: s.len() + 2 < U64_MOD, k: Nat, e: ident_scan(s).toNat() = k + 1): ident::term.Denotes(Regex::codes(s).take(k)) {
+    ident::scan_accepts(s, short, k, e)
+}
+
+theorem ident_scan_longest(s: List<u8>, short: s.len() + 2 < U64_MOD, k: Nat, klen: k <= s.len(), den: ident::term.Denotes(Regex::codes(s).take(k))):
+    k + 1 <= ident_scan(s).toNat()
+{
+    ident::scan_maximal(s, short, k, klen, den)
+}

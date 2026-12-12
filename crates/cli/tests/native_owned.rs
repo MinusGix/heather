@@ -708,11 +708,13 @@ int main(void) {{
 // `hex_run` and `ident_run` carry their tables in their code, so C passes
 // only the bytes; each agrees with a C matcher written by hand on random
 // strings over an alphabet crossing every class, and on every single byte.
+// `hex_scan` and `ident_scan` answer the longest matching prefix (0 for
+// none, its length plus one otherwise) and agree with C scanners the same way.
 #[test]
 fn owned_native_matchers_carry_their_tables() {
     let dir = scratch("matchers");
     let mut objects = Vec::new();
-    for name in ["hex_run", "ident_run"] {
+    for name in ["hex_run", "ident_run", "hex_scan", "ident_scan"] {
         let assembly = dir.join(format!("{name}.s"));
         let stdout = compiled_in(MATCHERS, name, &["--asm", assembly.to_str().unwrap()]);
         let declaration = format!("uint64_t {name}(const uint8_t *p1, uint64_t p1_len);");
@@ -726,6 +728,8 @@ fn owned_native_matchers_carry_their_tables() {
 #include <stddef.h>
 uint64_t hex_run(const uint8_t *s, uint64_t s_len);
 uint64_t ident_run(const uint8_t *s, uint64_t s_len);
+uint64_t hex_scan(const uint8_t *s, uint64_t s_len);
+uint64_t ident_scan(const uint8_t *s, uint64_t s_len);
 
 static int is_hex(uint8_t b) { return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f'); }
 static int is_lower(uint8_t b) { return b >= 'a' && b <= 'z'; }
@@ -739,6 +743,17 @@ static uint64_t ident_ref(const uint8_t *s, size_t n) {
     for (size_t i = 1; i < n; ++i) if (!(is_lower(s[i]) || (s[i] >= '0' && s[i] <= '9') || s[i] == '_')) return 0;
     return 1;
 }
+static uint64_t hex_scan_ref(const uint8_t *s, size_t n) {
+    size_t m = 0;
+    while (m < n && is_hex(s[m])) ++m;
+    return m == 0 ? 0 : m + 1;
+}
+static uint64_t ident_scan_ref(const uint8_t *s, size_t n) {
+    if (n == 0 || !(is_lower(s[0]) || s[0] == '_')) return 0;
+    size_t m = 1;
+    while (m < n && (is_lower(s[m]) || (s[m] >= '0' && s[m] <= '9') || s[m] == '_')) ++m;
+    return m + 1;
+}
 
 static uint64_t state = 1;
 static uint64_t next(void) { state = state * UINT64_C(6364136223846793005) + 1; return state >> 33; }
@@ -746,22 +761,30 @@ static uint64_t next(void) { state = state * UINT64_C(6364136223846793005) + 1; 
 int main(void) {
     static const uint8_t alphabet[] = "/09:`afgz{_A \xff";
     uint8_t buf[16];
-    unsigned hex_hits = 0, ident_hits = 0;
+    unsigned hex_hits = 0, ident_hits = 0, partial = 0;
     for (unsigned t = 0; t < 100000; ++t) {
         size_t n = next() % 12;
         for (size_t i = 0; i < n; ++i) buf[i] = alphabet[next() % (sizeof alphabet - 1)];
         uint64_t h = hex_run(buf, n), d = ident_run(buf, n);
         if (h != hex_ref(buf, n)) { printf("hex: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)h); return 3; }
         if (d != ident_ref(buf, n)) { printf("ident: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)d); return 4; }
+        uint64_t hs = hex_scan(buf, n), ds = ident_scan(buf, n);
+        if (hs != hex_scan_ref(buf, n)) { printf("hex_scan: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)hs); return 7; }
+        if (ds != ident_scan_ref(buf, n)) { printf("ident_scan: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)ds); return 8; }
+        partial += (hs > 1 && hs < n + 1) + (ds > 1 && ds < n + 1);
         hex_hits += (unsigned)h;
         ident_hits += (unsigned)d;
     }
     for (unsigned b = 0; b < 256; ++b) {
         uint8_t c = (uint8_t)b;
         if (hex_run(&c, 1) != hex_ref(&c, 1) || ident_run(&c, 1) != ident_ref(&c, 1)) { printf("byte %u\n", b); return 6; }
+        if (hex_scan(&c, 1) != hex_scan_ref(&c, 1) || ident_scan(&c, 1) != ident_scan_ref(&c, 1)) { printf("scan byte %u\n", b); return 9; }
     }
-    if (hex_hits < 1000 || hex_hits > 99000 || ident_hits < 1000 || ident_hits > 99000) { printf("hits %u %u\n", hex_hits, ident_hits); return 5; }
-    printf("matchers agree with C: %u and %u matches\n", hex_hits, ident_hits);
+    if (hex_hits < 1000 || hex_hits > 99000 || ident_hits < 1000 || ident_hits > 99000 || partial < 1000) {
+        printf("hits %u %u, partial prefixes %u\n", hex_hits, ident_hits, partial);
+        return 5;
+    }
+    printf("matchers agree with C: %u and %u matches, %u partial prefixes\n", hex_hits, ident_hits, partial);
     return 0;
 }
 "#).unwrap();

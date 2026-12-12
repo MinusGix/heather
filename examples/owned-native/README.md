@@ -159,6 +159,18 @@ heather compile-owned examples/owned-native/matchers.hthr hex_run --asm hex_run.
 # C: uint64_t hex_run(const uint8_t *s, uint64_t s_len);
 ```
 
+`native_matcher def` also declares `owned fn hex_scan(s)`, a scanner over
+the same constants (`lib/std/text/regex/regex_matcher.hthr`): it answers
+the longest prefix of `s` the expression denotes, 0 for none and its
+length plus one otherwise, the step a tokenizer takes per token.
+`hex::scan_accepts` says the prefix it names is denoted and
+`hex::scan_maximal` that no longer prefix is:
+
+```sh
+heather compile-owned examples/owned-native/matchers.hthr hex_scan --asm hex_scan.s
+# C: uint64_t hex_scan(const uint8_t *s, uint64_t s_len);
+```
+
 `mode1.hthr` and `mode1_loop.hthr` are Mode 1 of the same design (stages D3
 and D3-loops): a specification, an `owned fn` meeting it, and the lemma a
 foreign object's proof meets it through. `crates/cli/tests/native_lift_obj.rs`

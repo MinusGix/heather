@@ -1,0 +1,319 @@
+// Longest-match scanning on the machine, and the matcher frontend
+// (issues/regex-dfa-compiler.md).
+//
+// `regex_native.hthr` lays a checked table out as two word lists and walks
+// them (`regex_run`: does the whole input match). A scanner asks a
+// different question per token: how long is the longest prefix the
+// expression matches. `regex_longest.hthr` specifies that answer on the
+// table's DFA (`Dfa::longest`: 0 for none, `k + 1` for a prefix of length
+// `k`). This module walks the same layout for it.
+//
+// - **The code.** `regex_scan(classes, words, s)` is `regex_run`'s walk that
+//   also counts the bytes read and, each time the row it reaches accepts,
+//   remembers that count plus one. It reads the whole input: the dead row
+//   is a row like the others, so a scanner that stops early is left for
+//   later.
+// - **The theorem.** `Table::scan_words`: for a table whose layout fits and
+//   an input shorter than `2^64 - 2` bytes, the scan answers
+//   `Dfa::longest` on the bytes' codes. With the table's check,
+//   `Regex::scan_denotes` and `Regex::scan_bounds` say it names the
+//   longest prefix the expression denotes.
+// - **The frontend.** `native_matcher def name = "…";` declares what
+//   `native_regex def` does, the layout as constants, and two `owned fn`s
+//   reading them: `name_run(s)` (the whole input matches) and `name_scan(s)`
+//   (the longest matching prefix). Compiled, each carries its tables in its
+//   code, so a caller passes only the bytes.
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import list_words;
+import bitvec;
+import bitvec_bounds;
+import bitvec_resize;
+import bitvec_omega;
+import tactics;
+import string;
+import char;
+import owned;
+import owned_laws;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+import regex;
+import regex_language;
+import regex_dfa;
+import regex_table::{Row, Table};
+import regex_native;
+import regex_longest;
+
+// ---------------------------------------------------------------------------
+// The code.
+
+// `regex_run`'s walk, counting the bytes read in `n`; `best` is the answer
+// so far: the accepting column of the start row (1 when the empty prefix
+// matches), then `n + 1` each time the row reached accepts.
+owned fn regex_scan(classes: List<u64>, words: List<u64>, s: List<u8>) → u64 {
+    let mut o: u64 = 0;
+    let mut n: u64 = 0;
+    let mut best: u64 = words.nth(0).unwrap_or(0);
+    for b in s {
+        let c: u64 = classes.nth(b.as_u64().toNat()).unwrap_or(0);
+        o := words.nth((o + c).toNat()).unwrap_or(0);
+        n := n + 1;
+        if words.nth(o.toNat()).unwrap_or(0) == 1 { best := n + 1; }
+    }
+    best
+}
+
+// Its precondition in closed form, as for `regex_run`.
+theorem regex_scan_pres_total():
+    SpecTotal(spec_tys(regex_scan::schema), spec_strs(regex_scan::schema), owned::program_fns(regex_scan::program), spec_dflt(regex_scan::schema))
+{
+    let fs = owned::program_fns(regex_scan::program);
+    auto_spec_total(regex_scan::schema, fs, auto_infer_ranks(fs), refl, refl, refl)
+}
+
+// ---------------------------------------------------------------------------
+// One step of the scan.
+
+// The answer after the step, by the accepting word `w` of the row reached.
+fn regex_scan::pick(w, n, best: u64) → u64 { if w == 1 { n + 1 + 1 } else { best } }
+
+theorem regex_scan::pick_acc(n, best: u64): regex_scan::pick(1, n, best) = n + 1 + 1 { refl }
+
+theorem regex_scan::pick_rej(n, best: u64): regex_scan::pick(0, n, best) = best { refl }
+
+// The offset steps as in `regex_run` (by `refl`, used through conversion in
+// `Table::scan_walk`), the count by one, and the answer by `pick`.
+theorem regex_scan::step_best(cw, ws: List<u64>, x: regex_scan::State, b: u8):
+    regex_scan::step(cw, ws, x, b).best = regex_scan::pick(ws.nth(regex_run::step(cw, ws, x.o, b).toNat()).unwrap_or(0), x.n, x.best)
+{
+    refl
+}
+
+// ---------------------------------------------------------------------------
+// The theorems.
+
+// The scan from any state, by the bytes: at the row of state `q`, `k` bytes
+// read and the answer `acc` so far, it ends on `longest_from`'s answer.
+theorem Table::scan_walk(self T: Table, fits: T.Fits(), s: List<u8>): (q: Nat) → (x: regex_scan::State) → (k, acc: Nat) →
+    T.At(q, x.o) → x.n.toNat() = k → x.best.toNat() = acc → k + s.len() + 2 < U64_MOD →
+    s.foldl(λ y b => regex_scan::step(T.class_words(), T.words(), y, b), x).best.toNat() = T.dfa().longest_from(q, Regex::codes(s), k, acc)
+{
+    match s {
+        Nil => λ q x k acc at hn hb fit => hb,
+        Cons(b, t) => λ q x k acc at hn hb fit => {
+            let cw = T.class_words();
+            let ws = T.words();
+            let x2 = regex_scan::step(cw, ws, x, b);
+            let q2 = T.next(q, b.toNat());
+            let at2: T.At(q2, x2.o) = T.step_words(fits, q, x.o, at, b);
+            let lt: (t.len() + 1 = Cons(b, t).len()) = refl;
+            let n1: ((x.n + 1).toNat() = k + 1) = Table::add_fits(x.n, 1, k, 1, hn, refl, omega(fit, lt));
+            let hn2: (x2.n.toNat() = k + 1) = n1;
+            let acc2 = T.dfa().next_best(q, b.toNat(), k, acc);
+            let word = T.accept_words(fits, q2, x2.o, at2);
+            let hb2: (x2.best.toNat() = acc2) = match ha: T.accepting(q2) {
+                True => {
+                    let w1: (ws.nth(regex_run::step(cw, ws, x.o, b).toNat()).unwrap_or(0) = 1) = rewrite(ha, in := word);
+                    let two: ((x.n + 1 + 1).toNat() = k + 1 + 1) = Table::add_fits(x.n + 1, 1, k + 1, 1, n1, refl, omega(fit, lt));
+                    let e: (x2.best = x.n + 1 + 1) = trans(regex_scan::step_best(cw, ws, x, b), rewrite(w1, regex_scan::pick_acc(x.n, x.best)));
+                    rewrite(e, two)
+                },
+                False => {
+                    let w0: (ws.nth(regex_run::step(cw, ws, x.o, b).toNat()).unwrap_or(0) = 0) = rewrite(ha, in := word);
+                    let e: (x2.best = x.best) = trans(regex_scan::step_best(cw, ws, x, b), rewrite(w0, regex_scan::pick_rej(x.n, x.best)));
+                    rewrite(e, hb)
+                },
+            };
+            T.scan_walk(fits, t, q2, x2, k + 1, acc2, at2, hn2, hb2, omega(fit, lt))
+        },
+    }
+}
+
+// The scan answers the table's longest accepted prefix: 0 for none, `k + 1`
+// for one of length `k`.
+theorem Table::scan_words(self T: Table, fits: T.Fits(), s: List<u8>, short: s.len() + 2 < U64_MOD):
+    regex_scan(T.class_words(), T.words(), s).toNat() = T.dfa().longest(Regex::codes(s))
+{
+    let ws = T.words();
+    let start: T.At(0, 0) = {
+        let z: (T.clamp(0) = 0) = Nat::min_eq_l(0, T.rows.len(), omega);
+        let e: (T.clamp(0) * T.width() = 0) = rewrite(z, Nat::mul_left_zero(T.width()));
+        let t: ((0: u64).toNat() = 0) = refl;
+        trans(t, sym(e))
+    };
+    let word: (ws.nth(0).unwrap_or(0) = (BitVec::ofNat(bit(T.accepting(0))): u64)) = T.accept_words(fits, 0, 0, start);
+    let init: (ws.nth(0).unwrap_or(0).toNat() = T.dfa().longest_init()) = match ha: T.accepting(0) {
+        True => rewrite(word, ha, refl),
+        False => rewrite(word, ha, refl),
+    };
+    let x = regex_scan::State(0, 0, ws.nth(0).unwrap_or(0));
+    T.scan_walk(fits, s, 0, x, 0, T.dfa().longest_init(), start, refl, init, omega(short))
+}
+
+// A prefix of the bytes is one of their codes.
+theorem Regex::scan_len(s: List<u8>, k: Nat, klen: k <= s.len()): k <= Regex::codes(s).len() {
+    let l: (Regex::codes(s).len() = s.len()) = s.len_map(λ b => b.toNat());
+    omega(klen, l)
+}
+
+// With the table's check: the prefix the scan names is in the language ...
+theorem Regex::scan_denotes(self r: Regex, T: Table, ok: T.check(r) = True, fits: T.Fits(), s: List<u8>, short: s.len() + 2 < U64_MOD,
+    k: Nat, e: regex_scan(T.class_words(), T.words(), s).toNat() = k + 1): r.Denotes(Regex::codes(s).take(k))
+{
+    T.longest_denotes(r, ok, Regex::codes(s), k, trans(sym(T.scan_words(fits, s, short)), e))
+}
+
+// ... and every prefix in the language is at most that long.
+theorem Regex::scan_bounds(self r: Regex, T: Table, ok: T.check(r) = True, fits: T.Fits(), s: List<u8>, short: s.len() + 2 < U64_MOD,
+    k: Nat, klen: k <= s.len(), den: r.Denotes(Regex::codes(s).take(k))): k + 1 <= regex_scan(T.class_words(), T.words(), s).toNat()
+{
+    rewrite(T.scan_words(fits, s, short), T.longest_bounds(r, ok, Regex::codes(s), k, Regex::scan_len(s, k, klen), den))
+}
+
+// `regex_scan` at equal lists.
+theorem Regex::scan_at({cs1, cs2, ws1, ws2: List<u64>}, ec: cs1 = cs2, ew: ws1 = ws2, s: List<u8>): regex_scan(cs1, ws1, s) = regex_scan(cs2, ws2, s) {
+    rewrite(ec, ew, refl)
+}
+
+// `regex_run` at equal lists.
+theorem Regex::run_at({cs1, cs2, ws1, ws2: List<u64>}, ec: cs1 = cs2, ew: ws1 = ws2, s: List<u8>): regex_run(cs1, ws1, s) = regex_run(cs2, ws2, s) {
+    rewrite(ec, ew, refl)
+}
+
+// ---------------------------------------------------------------------------
+// The frontend: `native_matcher def name = "…";` declares everything
+// `native_regex def` does, the table's two lists as constants
+// (`name::classes()`, `name::words()`, literal `u64`s), and two `owned fn`s
+// reading them. Compiled, their tables are laid out in their code
+// (constant table reads, issues/rt-fixed-arrays-and-tables.md), so a caller
+// passes only the bytes.
+//
+//     owned fn name_run(s)   `regex_run` on the constants
+//     theorem name::run_native(s): name_run(s) = 1 ↔ the expression denotes s
+//     owned fn name_scan(s)  `regex_scan` on the constants
+//     theorem name::scan_longest(s, short): name_scan(s) is Dfa::longest on s
+//     theorem name::scan_accepts(s, short, k, e): name_scan(s) = k + 1 → the
+//         expression denotes s's first k bytes
+//     theorem name::scan_maximal(s, short, k, klen, den): a prefix of length
+//         k it denotes is at most what name_scan(s) names
+//
+// `name_run(s) = regex_run(name::classes(), name::words(), s)` is `refl`;
+// `name_scan`'s loop state is a record of its own, so `name::scan_code`
+// carries the walk over through `name::lift` instead. The text's names
+// resolve where the `native_matcher def` is, so its module imports `owned`
+// (whose `owned fn` the text uses), `bitvec_bounds` (`U64_MOD`),
+// `regex_longest` and `regex_matcher`.
+
+// The lists and `name_run`.
+fn native_matcher_run_text(name: String, T: Table) → String {
+    let t = name ++ "::table()";
+    let run = name ++ "_run";
+    let cs = name ++ "::classes()";
+    let ws = name ++ "::words()";
+    let cls = "Table::class_words(" ++ t ++ ")";
+    let wds = "Table::words(" ++ t ++ ")";
+    let lid = name ++ "::classes_laid(), " ++ name ++ "::words_laid()";
+    "fn " ++ cs ++ " → List<u64> { [" ++ Regex::commas(T.classes(), nat_key) ++ "] }\n"
+        ++ "fn " ++ ws ++ " → List<u64> { [" ++ Regex::commas(T.flat(), nat_key) ++ "] }\n"
+        ++ "theorem " ++ name ++ "::classes_laid(): " ++ cs ++ " = " ++ cls ++ " { refl }\n"
+        ++ "theorem " ++ name ++ "::words_laid(): " ++ ws ++ " = " ++ wds ++ " { refl }\n"
+        ++ "owned fn " ++ run ++ "(s: List<u8>) → u64 {\n"
+        ++ "    let mut o: u64 = 0;\n"
+        ++ "    for b in s {\n"
+        ++ "        let c: u64 = " ++ cs ++ ".nth(b.as_u64().toNat()).unwrap_or(0);\n"
+        ++ "        o := " ++ ws ++ ".nth((o + c).toNat()).unwrap_or(0);\n"
+        ++ "    }\n"
+        ++ "    " ++ ws ++ ".nth(o.toNat()).unwrap_or(0)\n"
+        ++ "}\n"
+        ++ "theorem " ++ name ++ "::code(s: List<u8>): " ++ run ++ "(s) = regex_run(" ++ cs ++ ", " ++ ws ++ ", s) { refl }\n"
+        ++ "theorem " ++ name ++ "::run_native(s: List<u8>): " ++ run ++ "(s) = 1 ↔ Regex::Denotes(" ++ name ++ "::term, Regex::codes(s)) {\n"
+        ++ "    j(sym(trans(" ++ name ++ "::code(s), Regex::run_at(" ++ lid ++ ", s))), λ x _ => x = 1 ↔ Regex::Denotes("
+        ++ name ++ "::term, Regex::codes(s)), " ++ name ++ "::native(s))\n"
+        ++ "}\n"
+}
+
+// `name_scan`.
+fn native_matcher_scan_text(name: String) → String {
+    let scan = name ++ "_scan";
+    let cs = name ++ "::classes()";
+    let ws = name ++ "::words()";
+    "owned fn " ++ scan ++ "(s: List<u8>) → u64 {\n"
+        ++ "    let mut o: u64 = 0;\n"
+        ++ "    let mut n: u64 = 0;\n"
+        ++ "    let mut best: u64 = " ++ ws ++ ".nth(0).unwrap_or(0);\n"
+        ++ "    for b in s {\n"
+        ++ "        let c: u64 = " ++ cs ++ ".nth(b.as_u64().toNat()).unwrap_or(0);\n"
+        ++ "        o := " ++ ws ++ ".nth((o + c).toNat()).unwrap_or(0);\n"
+        ++ "        n := n + 1;\n"
+        ++ "        if " ++ ws ++ ".nth(o.toNat()).unwrap_or(0) == 1 { best := n + 1; }\n"
+        ++ "    }\n"
+        ++ "    best\n"
+        ++ "}\n"
+}
+
+// `name_scan`'s loop state is its own record: `name::lift` maps it to
+// `regex_scan`'s, and the two walks commute with it.
+fn native_matcher_lift_text(name: String) → String {
+    let scan = name ++ "_scan";
+    let cs = name ++ "::classes()";
+    let ws = name ++ "::words()";
+    let step = "λ z c => regex_scan::step(" ++ cs ++ ", " ++ ws ++ ", z, c)";
+    "fn " ++ name ++ "::lift(x: " ++ scan ++ "::State) → regex_scan::State { regex_scan::State(x.o, x.n, x.best) }\n"
+        ++ "theorem " ++ name ++ "::lift_step(x: " ++ scan ++ "::State, b: u8): regex_scan::step(" ++ cs ++ ", " ++ ws ++ ", " ++ name ++ "::lift(x), b) = "
+        ++ name ++ "::lift(" ++ scan ++ "::step(x, b)) { refl }\n"
+        ++ "theorem " ++ name ++ "::lift_walk(s: List<u8>): (x: " ++ scan ++ "::State) → s.foldl(" ++ step ++ ", " ++ name ++ "::lift(x)) = "
+        ++ name ++ "::lift(s.foldl(λ z c => " ++ scan ++ "::step(z, c), x)) {\n"
+        ++ "    match s {\n"
+        ++ "        Nil => λ x => refl,\n"
+        ++ "        Cons(b, t) => λ x => trans(cong_fn(λ (y: regex_scan::State) => t.foldl(" ++ step ++ ", y), " ++ name ++ "::lift_step(x, b)), "
+        ++ name ++ "::lift_walk(t, " ++ scan ++ "::step(x, b))),\n"
+        ++ "    }\n"
+        ++ "}\n"
+        ++ "theorem " ++ name ++ "::scan_code(s: List<u8>): " ++ scan ++ "(s) = regex_scan(" ++ cs ++ ", " ++ ws ++ ", s) {\n"
+        ++ "    sym(cong_fn(λ (y: regex_scan::State) => y.best, " ++ name ++ "::lift_walk(s, " ++ scan ++ "::State(0, 0, " ++ ws ++ ".nth(0).unwrap_or(0)))))\n"
+        ++ "}\n"
+}
+
+// What `name_scan` answers.
+fn native_matcher_scan_thms(name: String) → String {
+    let t = name ++ "::table()";
+    let scan = name ++ "_scan";
+    let lid = name ++ "::classes_laid(), " ++ name ++ "::words_laid()";
+    let longest = "Dfa::longest(Table::dfa(" ++ t ++ "), Regex::codes(s))";
+    "theorem " ++ name ++ "::scan_longest(s: List<u8>, short: s.len() + 2 < U64_MOD): " ++ scan ++ "(s).toNat() = " ++ longest ++ " {\n"
+        ++ "    trans(cong_fn(λ (x: u64) => x.toNat(), trans(" ++ name ++ "::scan_code(s), Regex::scan_at(" ++ lid ++ ", s))), Table::scan_words("
+        ++ t ++ ", " ++ name ++ "::fits(), s, short))\n"
+        ++ "}\n"
+        ++ "theorem " ++ name ++ "::scan_accepts(s: List<u8>, short: s.len() + 2 < U64_MOD, k: Nat, e: " ++ scan ++ "(s).toNat() = k + 1): Regex::Denotes("
+        ++ name ++ "::term, Regex::codes(s).take(k)) {\n"
+        ++ "    Table::longest_denotes(" ++ t ++ ", " ++ name ++ "::term, " ++ name ++ "::checked(), Regex::codes(s), k, trans(sym("
+        ++ name ++ "::scan_longest(s, short)), e))\n"
+        ++ "}\n"
+        ++ "theorem " ++ name ++ "::scan_maximal(s: List<u8>, short: s.len() + 2 < U64_MOD, k: Nat, klen: k <= s.len(), den: Regex::Denotes("
+        ++ name ++ "::term, Regex::codes(s).take(k))): k + 1 <= " ++ scan ++ "(s).toNat() {\n"
+        ++ "    rewrite(" ++ name ++ "::scan_longest(s, short), Table::longest_bounds(" ++ t ++ ", " ++ name ++ "::term, " ++ name
+        ++ "::checked(), Regex::codes(s), k, Regex::scan_len(s, k, klen), den))\n"
+        ++ "}\n"
+}
+
+fn native_matcher_text(name: String, T: Table) → String {
+    native_matcher_run_text(name, T) ++ native_matcher_scan_text(name) ++ native_matcher_lift_text(name)
+        ++ native_matcher_scan_thms(name)
+}
+
+fn native_matcher_found(name: String, source: String, r: Regex, T: Table) → Tac<List<Decl>> {
+    let ds <- native_regex_found(name, source, r, T);
+    pure(ds ++ [Decl(AsSource(native_matcher_text(name, T)), name ++ "::native_matcher", [], NatLit(0), NatLit(0))])
+}
+
+fn native_matcher(name: String, source: String) → Tac<List<Decl>> {
+    match Regex::parse(source) {
+        None => fail("native_matcher: `" ++ source ++ "` is not a regular expression (an unclosed `(` or `[`, a stray `)` or postfix operator, or a trailing backslash)", []),
+        Some(r) => native_matcher_found(name, source, r, r.table(1000)),
+    }
+}
