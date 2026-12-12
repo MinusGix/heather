@@ -848,7 +848,9 @@ impl ResidentState {
                 &mut err,
                 (stdout_color, stderr_color),
                 "daemon",
-            );
+            )
+            .with_record(crate::start_record(&opts, cwd))
+            .with_max_output(opts.max_output);
             let code = self.check_files(cwd, &opts, &files, &mut report, &mut watched);
             report.end(code);
             code

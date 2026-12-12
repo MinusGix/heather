@@ -72,7 +72,12 @@ fn rows(cwd: &Path) -> Result<Vec<Row>, String> {
     let shown: Vec<String> = search.0.iter().map(|p| p.display().to_string()).collect();
     out.push(row("search-path", if shown.is_empty() { "(empty)".into() } else { shown.join(", ") }, search.1));
 
-    let (lim, source) = limits::resolve(None, "check", cwd)?;
+    // What this process chose as it started (`heather env --limits …`
+    // shows the flag's), which a `check` here would choose alike.
+    let (lim, source) = match limits::chosen() {
+        Some(chosen) => chosen.clone(),
+        None => limits::resolve(None, "check", cwd)?,
+    };
     let source = match source {
         limits::Source::Flag => "--limits".to_string(),
         limits::Source::Env => "HEATHER_LIMITS".to_string(),
@@ -97,6 +102,9 @@ fn rows(cwd: &Path) -> Result<Vec<Row>, String> {
         (None, None) => row("format", "human", "default"),
     };
     out.push(format);
+    if let Some(m) = ws.as_ref().and_then(|w| w.defaults.max_output.clone()) {
+        out.push(row("max-output", m, ws_file("defaults")));
+    }
 
     let cache = heather_cache::default_dir();
     out.push(row(
@@ -163,14 +171,24 @@ fn print_table(rows: &[Row]) {
     }
 }
 
-fn print_json(rows: &[Row]) {
-    let items = rows.iter().map(|r| {
+/// The rows as a JSON array, for a run record's `cmd.json`: what else the
+/// recorded run was under. Empty where the configuration cannot be read
+/// (the run itself then refuses it).
+pub(crate) fn settings_json(cwd: &Path) -> String {
+    rows(cwd).map_or_else(|_| json::array(std::iter::empty::<String>()), |rows| rows_json(&rows))
+}
+
+fn rows_json(rows: &[Row]) -> String {
+    json::array(rows.iter().map(|r| {
         json::object(&[
             ("name", json::string(&r.name)),
             ("value", json::string(&r.value)),
             ("source", json::string(&r.source)),
             ("effect", r.effect.map_or_else(json::null, |e| json::string(e.as_str()))),
         ])
-    });
-    println!("{}", json::object(&[("schema", json::number(1)), ("settings", json::array(items))]));
+    }))
+}
+
+fn print_json(rows: &[Row]) {
+    println!("{}", json::object(&[("schema", json::number(1)), ("settings", rows_json(rows))]));
 }

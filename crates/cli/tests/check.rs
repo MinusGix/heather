@@ -1072,8 +1072,14 @@ fn a_json_run_is_a_stream_of_events_ending_in_its_exit_code() {
     assert!(verdict.contains("\"errors\":3"), "{verdict}");
     assert_eq!(
         events.last().unwrap(),
-        "{\"v\":1,\"event\":\"end\",\"status\":\"failed\",\"exit\":1,\"errors\":3,\"warnings\":0,\"served_by\":\"process\"}"
+        "{\"v\":1,\"event\":\"end\",\"status\":\"failed\",\"exit\":1,\"errors\":3,\"warnings\":0,\"served_by\":\"process\",\"run\":null}",
+        "the fixtures' workspace keeps no record (`[runs] keep = 0`), so the end names no run"
     );
+    // Each diagnostic is numbered, says itself on one line, and names the
+    // declaration it is inside: what `@failed` and `show run:…#d2` read.
+    assert!(diagnostics[1].contains("\"id\":\"d2\""), "{}", diagnostics[1]);
+    assert!(diagnostics[1].contains("\"summary\":\"the kernel rejected `unchecked`: NotConvertible\""), "{}", diagnostics[1]);
+    assert!(diagnostics[1].contains("\"module\":\"bad\",\"decl\":\"unchecked\""), "{}", diagnostics[1]);
 }
 
 #[test]
@@ -1101,9 +1107,12 @@ fn a_short_run_is_one_line_per_diagnostic_and_target() {
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines.len(), 4, "{stdout}");
     assert!(lines[0].starts_with("bad.hthr:6:5: error[conv/mismatch]: the kernel rejected `broken`"), "{stdout}");
+    // Each error line ends with its number, which `heather show run:last#d3`
+    // prints in full.
+    assert!(lines[0].ends_with(" (d1)"), "{stdout}");
     assert_eq!(
         lines[2],
-        "bad.hthr:21:5: error[elab/unsolved-goals]: unsolved goals in `open_goal`: ?later : id_nat(n) = id_nat(n)"
+        "bad.hthr:21:5: error[elab/unsolved-goals]: unsolved goals in `open_goal`: ?later : id_nat(n) = id_nat(n) (d3)"
     );
     assert_eq!(lines[3], "bad.hthr: FAILED — 3 errors");
     let warned = heather(&["check", "--format", "short", "warning.hthr"]);

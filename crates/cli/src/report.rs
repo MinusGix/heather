@@ -240,6 +240,11 @@ fn line_col(src: &str, byte: usize) -> (usize, usize) {
 }
 
 /// Receives a run's events and prints them in its format.
+///
+/// Every event is also written, as JSON, to the run's record when there is
+/// one (`heather_cli::runs`), whatever the format and whatever
+/// `--max-output` let through: the record is the unbounded copy that
+/// `heather show` reads.
 pub(crate) struct Reporter<'a> {
     format: Format,
     out: &'a mut dyn Write,
@@ -251,6 +256,14 @@ pub(crate) struct Reporter<'a> {
     /// Diagnostics since the last verdict, and in the whole run.
     target: (usize, usize),
     total: (usize, usize),
+    /// The run's record (`heather_cli::runs`).
+    record: Option<heather_cli::runs::Record>,
+    /// Diagnostics numbered in the order reported, from 1 (`d3`).
+    seq: usize,
+    /// `--max-output`: bytes of diagnostics left to print, and what was
+    /// held back once they ran out (diagnostics, bytes).
+    budget: Option<usize>,
+    elided: (usize, usize),
 }
 
 impl<'a> Reporter<'a> {
@@ -272,26 +285,71 @@ impl<'a> Reporter<'a> {
             served_by,
             target: (0, 0),
             total: (0, 0),
+            record: None,
+            seq: 0,
+            budget: None,
+            elided: (0, 0),
+        }
+    }
+
+    /// Also writes every event to the run's record, which [`Self::end`]
+    /// finishes.
+    pub(crate) fn with_record(mut self, record: Option<heather_cli::runs::Record>) -> Self {
+        self.record = record;
+        self
+    }
+
+    /// `--max-output <bytes>`: how much of the diagnostics to print.
+    pub(crate) fn with_max_output(mut self, bytes: Option<usize>) -> Self {
+        self.budget = bytes;
+        self
+    }
+
+    /// Whether events are wanted as JSON: for stdout or for the record.
+    fn json_wanted(&self) -> bool {
+        self.format == Format::Json || self.record.is_some()
+    }
+
+    /// One event: to the record, and to stdout in the JSON format when
+    /// `print` (a diagnostic past `--max-output` is recorded only).
+    fn emit(&mut self, fields: &[(&str, String)], print: bool) {
+        let mut all = vec![("v", json::number(EVENTS_VERSION))];
+        all.extend(fields.iter().cloned());
+        let line = json::object(&all);
+        if let Some(record) = self.record.as_mut() {
+            let _ = writeln!(record.events(), "{line}");
+        }
+        if print && self.format == Format::Json {
+            let _ = writeln!(self.out, "{line}");
         }
     }
 
     fn event(&mut self, fields: &[(&str, String)]) {
-        let mut all = vec![("v", json::number(EVENTS_VERSION))];
-        all.extend(fields.iter().cloned());
-        let _ = writeln!(self.out, "{}", json::object(&all));
+        self.emit(fields, true);
+    }
+
+    /// Whether a diagnostic of `len` printed bytes fits what `--max-output`
+    /// has left; one that does not is counted as held back.
+    fn fits(&mut self, len: usize) -> bool {
+        let Some(left) = self.budget.as_mut() else { return true };
+        if self.elided.0 == 0 && len <= *left {
+            *left -= len;
+            return true;
+        }
+        self.elided.0 += 1;
+        self.elided.1 += len;
+        false
     }
 
     /// A line the run says about itself: a cache file thrown away, a stale
     /// image replayed. Never a diagnostic.
     pub(crate) fn notice(&mut self, text: impl std::fmt::Display) {
-        match self.format {
-            Format::Json => {
-                let text = text.to_string();
-                self.event(&[("event", json::string("notice")), ("text", json::string(&text))]);
-            }
-            _ => {
-                let _ = writeln!(self.err, "{text}");
-            }
+        let text = text.to_string();
+        if self.json_wanted() {
+            self.event(&[("event", json::string("notice")), ("text", json::string(&text))]);
+        }
+        if self.format != Format::Json {
+            let _ = writeln!(self.err, "{text}");
         }
     }
 
@@ -310,23 +368,31 @@ impl<'a> Reporter<'a> {
         for w in warns {
             self.target.1 += 1;
             self.total.1 += 1;
+            self.seq += 1;
+            let id = format!("d{}", self.seq);
             let rendered = w.render_snippet(src, shown);
-            match self.format {
-                Format::Human => {
-                    let _ = write!(
-                        self.err,
-                        "{}",
-                        color::diagnostic(&rendered, color::Severity::Warning, self.err_color)
-                    );
-                    let _ = writeln!(self.err);
-                }
+            let printed = match self.format {
+                Format::Human => format!("{}\n", color::diagnostic(&rendered, color::Severity::Warning, self.err_color)),
                 Format::Short => {
                     let (line, col) = line_col(src, w.span.start);
-                    let _ = writeln!(self.out, "{shown}:{line}:{col}: warning[{}]: {}", w.code(), first_line(&w.msg));
+                    format!("{shown}:{line}:{col}: warning[{}]: {}\n", w.code(), first_line(&w.msg))
                 }
-                Format::Json => {
-                    let fields = location(shown, src, w.span.start, w.span.end);
-                    self.diagnostic("warning", &w.code(), &w.msg, &rendered, fields, 1, None);
+                Format::Json => String::new(),
+            };
+            let shows = self.fits(if self.format == Format::Json { rendered.len() } else { printed.len() });
+            if self.json_wanted() {
+                let fields = location(shown, src, w.span.start, w.span.end);
+                self.diagnostic(&id, "warning", &w.code(), &w.msg, first_line(&w.msg), &rendered, fields, 1, None, shows);
+            }
+            if shows {
+                match self.format {
+                    Format::Human => {
+                        let _ = write!(self.err, "{printed}");
+                    }
+                    Format::Short => {
+                        let _ = write!(self.out, "{printed}");
+                    }
+                    Format::Json => {}
                 }
             }
         }
@@ -352,19 +418,27 @@ impl<'a> Reporter<'a> {
         }
         self.target.0 += distinct.len();
         self.total.0 += distinct.len();
-        for (i, (text, e, k)) in distinct.iter().enumerate() {
-            match self.format {
+        // The declarations the errors are inside, for `@failed`: a module's
+        // top-level items, by span.
+        let items = if self.json_wanted() { declarations(src) } else { Vec::new() };
+        let module = module_name(shown);
+        let mut first_shown = true;
+        for (text, e, k) in &distinct {
+            self.seq += 1;
+            let id = format!("d{}", self.seq);
+            let printed = match self.format {
                 Format::Human => {
-                    if i > 0 {
-                        let _ = writeln!(self.err);
+                    let mut p = String::new();
+                    if !first_shown {
+                        p.push('\n');
                     }
-                    let _ = write!(self.err, "{}", color::diagnostic(text, color::Severity::Error, self.err_color));
+                    p.push_str(&color::diagnostic(text, color::Severity::Error, self.err_color));
                     if *k > 1 {
-                        let _ = writeln!(
-                            self.err,
-                            "  = this error was reported {k} times at this span, once per declaration elaborating it"
-                        );
+                        p.push_str(&format!(
+                            "  = this error was reported {k} times at this span, once per declaration elaborating it\n"
+                        ));
                     }
+                    p
                 }
                 Format::Short => {
                     let at = match e.span() {
@@ -375,15 +449,35 @@ impl<'a> Reporter<'a> {
                         None => shown.to_string(),
                     };
                     let times = if *k > 1 { format!(" (reported {k} times)") } else { String::new() };
-                    let _ = writeln!(self.out, "{at}: error[{}]: {}{times}", e.code(), short_message(e));
+                    format!("{at}: error[{}]: {}{times} ({id})\n", e.code(), short_message(e))
                 }
-                Format::Json => {
-                    let fields = match e.span() {
-                        Some(span) => location(shown, src, span.start, span.end),
-                        None => vec![("file", json::string(shown))],
-                    };
-                    let goals = goals_json(e, src);
-                    self.diagnostic("error", &e.code(), e.to_string().trim_end(), text, fields, *k, goals);
+                Format::Json => String::new(),
+            };
+            let shows = self.fits(if self.format == Format::Json { text.len() } else { printed.len() });
+            if self.json_wanted() {
+                let mut fields = match e.span() {
+                    Some(span) => location(shown, src, span.start, span.end),
+                    None => vec![("file", json::string(shown))],
+                };
+                let decl = e.span().and_then(|s| items.iter().find(|(span, _)| span.start <= s.start && s.start < span.end));
+                if let Some((_, name)) = decl {
+                    fields.push(("module", json::string(&module)));
+                    fields.push(("decl", json::string(name)));
+                }
+                let goals = goals_json(e, src);
+                let summary = short_message(e);
+                self.diagnostic(&id, "error", &e.code(), e.to_string().trim_end(), &summary, text, fields, *k, goals, shows);
+            }
+            if shows {
+                first_shown = false;
+                match self.format {
+                    Format::Human => {
+                        let _ = write!(self.err, "{printed}");
+                    }
+                    Format::Short => {
+                        let _ = write!(self.out, "{printed}");
+                    }
+                    Format::Json => {}
                 }
             }
         }
@@ -417,19 +511,25 @@ impl<'a> Reporter<'a> {
     #[allow(clippy::too_many_arguments)]
     fn diagnostic(
         &mut self,
+        id: &str,
         severity: &str,
         code: &str,
         message: &str,
+        summary: &str,
         rendered: &str,
         location: Vec<(&str, String)>,
         repeats: usize,
         goals: Option<String>,
+        print: bool,
     ) {
         let mut fields = vec![
             ("event", json::string("diagnostic")),
+            ("id", json::string(id)),
             ("severity", json::string(severity)),
             ("code", json::string(code)),
             ("message", json::string(message)),
+            // The message on one line, as the short format prints it.
+            ("summary", json::string(summary)),
         ];
         fields.extend(location);
         fields.push(("repeats", json::number(repeats)));
@@ -437,7 +537,7 @@ impl<'a> Reporter<'a> {
             fields.push(("goals", goals));
         }
         fields.push(("rendered", json::string(rendered)));
-        self.event(&fields);
+        self.emit(&fields, print);
     }
 
     /// An error of the run rather than of a file's contents: an unreadable
@@ -445,7 +545,12 @@ impl<'a> Reporter<'a> {
     pub(crate) fn error(&mut self, code: &str, message: &str) {
         self.target.0 += 1;
         self.total.0 += 1;
+        self.seq += 1;
+        let id = format!("d{}", self.seq);
         let line = format!("error[{code}]: {message}");
+        if self.json_wanted() {
+            self.diagnostic(&id, "error", code, message, first_line(message), &format!("{line}\n"), Vec::new(), 1, None, true);
+        }
         match self.format {
             Format::Human => {
                 let _ = writeln!(self.err, "{}", color::cli_error(&line, self.err_color));
@@ -453,15 +558,19 @@ impl<'a> Reporter<'a> {
             Format::Short => {
                 let _ = writeln!(self.out, "{line}");
             }
-            Format::Json => self.diagnostic("error", code, message, &format!("{line}\n"), Vec::new(), 1, None),
+            Format::Json => {}
         }
     }
 
     /// A target's verdict. The human format prints only a passing one, as
-    /// `heather check` always has: a failed target's diagnostics and counts
-    /// are its report.
+    /// it always has (a failing target's diagnostics and count are above
+    /// it); the others print every one. Never held back by `--max-output`.
     pub(crate) fn verdict(&mut self, v: &Verdict) {
         let (errors, warnings) = std::mem::take(&mut self.target);
+        let line = v.json(errors, warnings, self.served_by);
+        if let Some(record) = self.record.as_mut() {
+            let _ = writeln!(record.events(), "{line}");
+        }
         match self.format {
             Format::Human => {
                 if v.ok {
@@ -481,7 +590,6 @@ impl<'a> Reporter<'a> {
                 };
             }
             Format::Json => {
-                let line = v.json(errors, warnings, self.served_by);
                 let _ = writeln!(self.out, "{line}");
             }
         }
@@ -497,20 +605,80 @@ impl<'a> Reporter<'a> {
         {
             let _ = writeln!(self.err, "note: this run was under {z}");
         }
-        if self.format == Format::Json {
-            let (errors, warnings) = self.total;
-            self.event(&[
-                ("event", json::string("end")),
-                ("status", json::string(if exit == 0 { "ok" } else { "failed" })),
-                ("exit", json::number(exit as usize)),
-                ("errors", json::number(errors)),
-                ("warnings", json::number(warnings)),
-                ("served_by", json::string(self.served_by)),
-            ]);
+        let run = self.record.as_ref().map(|r| r.id.clone());
+        // What `--max-output` held back, and where it is.
+        if self.elided.0 > 0 {
+            let (n, bytes) = self.elided;
+            let fetch = match &run {
+                Some(id) => format!("`heather show run:{id}` prints them"),
+                None => "a run without `--max-output` prints them".to_string(),
+            };
+            let text = format!(
+                "note: {} ({}) not shown under --max-output; {fetch}",
+                plural(n, "more diagnostic", "more diagnostics"),
+                size(bytes)
+            );
+            match self.format {
+                Format::Human => {
+                    let _ = writeln!(self.err, "{text}");
+                }
+                Format::Short => {
+                    let _ = writeln!(self.out, "{text}");
+                }
+                Format::Json => {
+                    let _ = writeln!(
+                        self.out,
+                        "{}",
+                        json::object(&[
+                            ("v", json::number(EVENTS_VERSION)),
+                            ("event", json::string("elided")),
+                            ("diagnostics", json::number(n)),
+                            ("bytes", json::number(bytes)),
+                            ("run", run.as_deref().map_or_else(json::null, json::string)),
+                        ])
+                    );
+                }
+            }
         }
+        let (errors, warnings) = self.total;
+        self.event(&[
+            ("event", json::string("end")),
+            ("status", json::string(if exit == 0 { "ok" } else { "failed" })),
+            ("exit", json::number(exit as usize)),
+            ("errors", json::number(errors)),
+            ("warnings", json::number(warnings)),
+            ("served_by", json::string(self.served_by)),
+            ("run", run.as_deref().map_or_else(json::null, json::string)),
+        ]);
         let _ = self.out.flush();
         let _ = self.err.flush();
+        if let Some(record) = self.record.as_mut() {
+            record.finish(exit);
+        }
     }
+}
+
+/// `12.3 KiB`, `512 B`.
+fn size(bytes: usize) -> String {
+    if bytes < 1024 { format!("{bytes} B") } else { format!("{:.1} KiB", bytes as f64 / 1024.0) }
+}
+
+/// A module's name as `--only` spells it: the file's stem.
+fn module_name(shown: &str) -> String {
+    std::path::Path::new(shown).file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned())
+}
+
+/// The top-level declarations of `src` that `--only` can name, with their
+/// spans. Nothing where the source does not parse.
+fn declarations(src: &str) -> Vec<(heather_syntax::Span, String)> {
+    let Ok(file) = heather_syntax::parse_file(src) else { return Vec::new() };
+    file.items
+        .iter()
+        .filter_map(|item| match item {
+            heather_syntax::ast::Item::Decl(d) => Some((item.span(), d.name.clone())),
+            _ => None,
+        })
+        .collect()
 }
 
 /// An error in one line: its message's first, except that an unsolved-goal

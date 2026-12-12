@@ -4,3 +4,7 @@
 # before workspaces existed, with no search path unless the test passes -L.
 [paths]
 search = []
+
+# Runs here are tests' own: they record nothing into the source tree.
+[runs]
+keep = 0

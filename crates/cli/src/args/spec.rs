@@ -380,10 +380,24 @@ pub static BUILD_WORKER: Flag = Flag {
 pub static CHECK_FLAGS: &[&Flag] = &[
     &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE_CHECK, &ONLY,
     &DENY_AXIOMS, &REVIEW, &EXPECTATIONS, &FIX, &MEANING_CHECK,
-    &TIMINGS, &FORMAT, &CHECK_JSON, &KERNEL_WORKERS,
+    &TIMINGS, &FORMAT, &CHECK_JSON, &MAX_OUTPUT, &KERNEL_WORKERS,
     &BUILD_JOBS, &BUILD_ONLY, &BUILD_FIRST, &BUILD_TIMES, &UNBUILT, &BUILD_WORKER,
     &USE_DAEMON, &NO_DAEMON, &SOCKET, &WORLD_IGNORED,
 ];
+
+/// `--max-output`: how much of `check`'s diagnostics to print.
+pub static MAX_OUTPUT: Flag = Flag {
+    name: "--max-output",
+    aliases: &[],
+    arity: Arity::Value(Kind::Bytes, "<size>"),
+    repeat: false,
+    group: Group::Output,
+    effect: Effect::Presentation,
+    daemon: Daemon::Forward,
+    help: "print at most this much of the diagnostics (`16KiB`, `4096`), in whole diagnostics and in \
+           the order reported; a note says how many were held back. Verdicts and the end are always \
+           printed, and the run's record (`heather show run:last`) keeps every diagnostic",
+};
 
 /// `--format`: how `check` prints its run (`crates/cli/src/report.rs`).
 pub static FORMAT: Flag = Flag {
@@ -1485,8 +1499,75 @@ pub static ENV_COMMAND: Command = Command {
     ],
 };
 
+pub static SHOW_FORMAT: Flag = Flag {
+    name: "--format",
+    aliases: &[],
+    arity: Arity::Value(Kind::Text, "<human|short|json>"),
+    repeat: false,
+    group: Group::Output,
+    effect: Effect::Presentation,
+    daemon: Daemon::None,
+    help: "how to print the record: `human` (the default: each diagnostic in full), `short` (a line \
+           each) or `json` (the recorded events, as `check --format json` printed them)",
+};
+
+pub static SHOW_JSON: Flag = Flag {
+    name: "--json",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Output,
+    effect: Effect::Presentation,
+    daemon: Daemon::None,
+    help: "the same as `--format json`",
+};
+
+pub static SHOW_TOP: Flag = Flag {
+    name: "--top",
+    aliases: &[],
+    arity: Arity::Value(Kind::Count, "<n>"),
+    repeat: false,
+    group: Group::Output,
+    effect: Effect::Presentation,
+    daemon: Daemon::None,
+    help: "with `#timings`: how many declarations (20 by default)",
+};
+
+pub static SHOW: Command = Command {
+    name: "show",
+    section: Section::Check,
+    about: "print a recorded run again, in full: its diagnostics, its goals, its timings",
+    positionals: &[Positional {
+        name: "[<run:ref>|runs]",
+        help: "`run:last`, `run:-2`, `run:r-7f3a` (an id or its prefix), with `#d3` for one diagnostic, \
+               `#goals` for every open goal, or `#timings` for the slowest declarations of the `--timings` \
+               table the run wrote (and those still running if it was stopped); `runs` lists the records. \
+               None is `run:last`",
+    }],
+    min: 0,
+    max: Some(1),
+    min_unless: &[],
+    flags: &[&SHOW_FORMAT, &SHOW_JSON, &SHOW_TOP],
+    subcommands: &[],
+    double_dash: false,
+    examples: &[
+        "heather show run:last",
+        "heather show run:last#d3",
+        "heather show run:last#goals",
+        "heather show run:-2 --format json",
+        "heather show run:last#timings --top 10",
+        "heather show runs",
+    ],
+    notes: &[
+        "Every `check` run inside a workspace keeps its whole event stream under \
+         `target/heather/runs/<id>/`, whatever its `--format` and `--max-output` printed; the newest 20 are \
+         kept (`[runs] keep` in `.heather/config.toml`, `HEATHER_RUNS=off`). Nothing is checked again.",
+        "`heather check @failed` checks again what the last `check` refused.",
+    ],
+};
+
 pub static COMMANDS: &[&Command] = &[
-    &CHECK, &WATCH, &EVAL, &FMT, &OBLIGATIONS, &AXIOMS, &EXPLAIN, &ENV_COMMAND,
+    &CHECK, &WATCH, &EVAL, &FMT, &OBLIGATIONS, &AXIOMS, &EXPLAIN, &SHOW, &ENV_COMMAND,
     &COMPILE_OWNED, &COMPILE_X86, &WRITE_ELF, &REFLECT, &WARM_NATIVE, &LINKED_EXPORTS,
     &LIFT_OBJ, &AUDIT_OBJ,
     &EXPORT_K0, &WEB_BUNDLE,
@@ -1524,6 +1605,7 @@ pub static ENV: &[EnvVar] = &[
     var!("HEATHER_TRACE", Presentation, Local, "as `--trace`: a comma-separated list of traces"),
     var!("HEATHER_LIMITS", Resources, Local, "as `--limits`, which wins over it; it wins over the workspace's `[defaults] limits` (`off`: none)"),
     var!("HEATHER_LIMITS_INHERITED", Internal, None, "set by `heather` for the processes it starts once it has set its limits: they inherit them, and take no workspace default"),
+    var!("HEATHER_RUNS", Presentation, None, "`off`: keep no run record (`heather show`); read by the process that runs the check, a daemon's own for a check it serves"),
     var!("HEATHER_KERNEL_WORKERS", Resources, Forward, "as `--kernel-workers`"),
     var!("HEATHER_MODULE_WORKERS", Resources, Local, "how many modules are checked, and images decoded, in parallel"),
     var!("HEATHER_TIMINGS", Presentation, Local, "as `--timings`"),

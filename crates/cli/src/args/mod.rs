@@ -521,7 +521,67 @@ pub fn front_door(args: &[String]) -> Result<Outcome, CliError> {
     // read the command first.
     let at = matches.path.len();
     canonical.splice(at..at, leading);
-    expand_profiles(&matches.path, canonical).map(Outcome::Run)
+    let canonical = expand_profiles(&matches.path, canonical)?;
+    expand_failed(&matches.path, canonical).map(Outcome::Run)
+}
+
+/// Lines the front door has to say on stderr once the command runs (what
+/// `@failed` stood for); `main` prints them with [`take_notes`], after the
+/// process has executed itself again, so they are said once.
+static NOTES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+pub fn take_notes() -> Vec<String> {
+    NOTES.lock().map(|mut n| std::mem::take(&mut *n)).unwrap_or_default()
+}
+
+/// Replaces a `check` line's `@failed` with the targets the last recorded
+/// `check` refused (`crate::runs::failed`). The line that runs is said on
+/// stderr, with the declarations the refusals were in: what was checked is
+/// never left to a record the reader cannot see.
+///
+/// It is targets, not `--only` declarations: `--only` replays the prefix
+/// from the module's previous image, and a module that failed stored none,
+/// so the note names the `--only` line for a module that passed before.
+fn expand_failed(path: &[&'static Command], canonical: Vec<String>) -> Result<Vec<String>, CliError> {
+    if path.len() != 1 || path[0].name != "check" {
+        return Ok(canonical);
+    }
+    let at = path.len();
+    let mut matches = read(path.to_vec(), &canonical[at..])?;
+    if !matches.items.iter().any(|i| matches!(i, Item::Positional(p) if p == "@failed")) {
+        return Ok(canonical);
+    }
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let failed = crate::runs::failed(&cwd).map_err(|why| {
+        let mut err = CliError::new("cli/nothing-failed", why);
+        err.notes.push("`heather show runs` lists the recorded runs".into());
+        err
+    })?;
+    let mut items = Vec::new();
+    for item in std::mem::take(&mut matches.items) {
+        match item {
+            Item::Positional(p) if p == "@failed" => {
+                items.extend(failed.targets.iter().cloned().map(Item::Positional));
+            }
+            other => items.push(other),
+        }
+    }
+    matches.items = items;
+    let line = matches.canonical();
+    let mut note = format!("@failed ({}): heather {}", failed.id, line.join(" "));
+    if let Some(decls) = &failed.decls {
+        note.push_str(&format!("\n  refused: {}", decls.join(", ")));
+        if failed.targets.len() == 1 {
+            note.push_str(&format!(
+                "; over an image from an earlier passing `--cache` check, `--cache --only {}` checks just those",
+                decls.join(",")
+            ));
+        }
+    }
+    if let Ok(mut notes) = NOTES.lock() {
+        notes.push(note);
+    }
+    Ok(line)
 }
 
 /// Replaces each `-P <name>` of a canonical line with the flags its profile

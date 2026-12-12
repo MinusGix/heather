@@ -59,6 +59,9 @@ pub struct Workspace {
     pub defaults: Settings,
     pub profiles: Vec<Profile>,
     pub tasks: Vec<Task>,
+    /// `[runs] keep`: how many run records to keep (`crate::runs`); 0
+    /// records nothing.
+    pub runs_keep: Option<usize>,
 }
 
 /// The settings a `[defaults]` table or a profile may give.
@@ -69,6 +72,8 @@ pub struct Settings {
     pub kernel_workers: Option<usize>,
     /// `human`, `short` or `json`.
     pub format: Option<String>,
+    /// `--max-output`: a size, as written (`16KiB`).
+    pub max_output: Option<String>,
 }
 
 /// `[profile.<name>]`.
@@ -210,10 +215,33 @@ pub fn profile_flags(
     {
         out.extend(["--kernel-workers".to_string(), n.to_string()]);
     }
+    if let Some(m) = &s.max_output
+        && takes("--max-output")
+    {
+        out.extend(["--max-output".to_string(), m.clone()]);
+    }
     if let Some(l) = &s.limits {
         out.extend(["--limits".to_string(), l.clone()]);
     }
     Ok(out)
+}
+
+/// A whole number of bytes, or of KiB, MiB, GiB or TiB with `K`, `M`, `G`
+/// or `T` (or `KiB`, `MiB`, …) after it: `--limits memory=8G`,
+/// `--max-output 16KiB`.
+pub fn parse_size(text: &str) -> Result<u64, String> {
+    let bare = text.strip_suffix("iB").or_else(|| text.strip_suffix("ib")).unwrap_or(text);
+    let (digits, shift) = match bare.as_bytes().last() {
+        Some(b'K' | b'k') => (&bare[..bare.len() - 1], 10),
+        Some(b'M' | b'm') => (&bare[..bare.len() - 1], 20),
+        Some(b'G' | b'g') => (&bare[..bare.len() - 1], 30),
+        Some(b'T' | b't') => (&bare[..bare.len() - 1], 40),
+        _ if bare.len() == text.len() => (text, 0),
+        _ => ("", 0),
+    };
+    let bad = || format!("`{text}` is not a size; a size is a number of bytes, or one with `K`, `M`, `G` or `T` after it");
+    let n: u64 = digits.parse().map_err(|_| bad())?;
+    n.checked_mul(1u64 << shift).ok_or_else(bad)
 }
 
 fn bad(file: &Path, line: usize, message: String) -> CliError {
@@ -231,7 +259,7 @@ fn read_workspace(root: &Path, file: &Path, text: &str) -> Result<Workspace, Cli
         match table.as_str() {
             "" => {
                 if let Some((key, (line, _))) = entries.iter().next() {
-                    return Err(bad(file, *line, format!("`{key}` is outside any table; the tables are `[paths]`, `[defaults]`, `[profile.<name>]` and `[x]`")));
+                    return Err(bad(file, *line, format!("`{key}` is outside any table; the tables are `[paths]`, `[defaults]`, `[profile.<name>]`, `[runs]` and `[x]`")));
                 }
             }
             "paths" => {
@@ -256,6 +284,15 @@ fn read_workspace(root: &Path, file: &Path, text: &str) -> Result<Workspace, Cli
                 }
             }
             "defaults" => ws.defaults = settings(file, "defaults", entries, false)?.0,
+            "runs" => {
+                for (key, (line, value)) in entries {
+                    match (key.as_str(), value) {
+                        ("keep", Value::Int(n)) if *n >= 0 => ws.runs_keep = Some(*n as usize),
+                        ("keep", _) => return Err(bad(file, *line, "`keep` is how many run records to keep: 0 or more".into())),
+                        _ => return Err(unknown_key(file, *line, "runs", key, &["keep"])),
+                    }
+                }
+            }
             "x" => {
                 for (name, (line, value)) in entries {
                     let task = match value {
@@ -289,7 +326,7 @@ fn read_workspace(root: &Path, file: &Path, text: &str) -> Result<Workspace, Cli
                     ws.profiles.push(Profile { name: name.to_string(), settings, about });
                 }
                 _ => {
-                    return Err(bad(file, first_line, format!("no table `[{t}]`; the tables are `[paths]`, `[defaults]`, `[profile.<name>]` and `[x]`")));
+                    return Err(bad(file, first_line, format!("no table `[{t}]`; the tables are `[paths]`, `[defaults]`, `[profile.<name>]`, `[runs]` and `[x]`")));
                 }
             },
         }
@@ -335,9 +372,11 @@ fn settings(
                 Value::Str(text) => about = Some(text.clone()),
                 _ => return Err(bad(file, *line, "`about` is a string".into())),
             },
-            "max-output" => {
-                return Err(bad(file, *line, "`max-output` is not read yet (it arrives with run records, phase P3)".into()));
-            }
+            "max-output" => match value {
+                Value::Str(size) if parse_size(size).is_ok() => s.max_output = Some(size.clone()),
+                Value::Int(n) if *n >= 0 => s.max_output = Some(n.to_string()),
+                _ => return Err(bad(file, *line, "`max-output` is a size: `max-output = \"16KiB\"`".into())),
+            },
             _ => {
                 if let Some((_, flag)) = COMMAND_LINE_ONLY.iter().find(|(k, _)| k == key) {
                     let what = if profile { "a workspace profile" } else { "`[defaults]`" };
@@ -345,7 +384,11 @@ fn settings(
                         "`{key}` changes what a verdict means, so it is given on the command line ({flag}), never by {what}"
                     )));
                 }
-                let known: &[&str] = if profile { &["format", "kernel-workers", "limits", "about"] } else { &["format", "kernel-workers", "limits"] };
+                let known: &[&str] = if profile {
+                    &["format", "kernel-workers", "limits", "max-output", "about"]
+                } else {
+                    &["format", "kernel-workers", "limits", "max-output"]
+                };
                 return Err(unknown_key(file, *line, table, key, known));
             }
         }
@@ -683,7 +726,7 @@ mod tests {
                     [profile.agent]\nformat = \"short\"\nabout = \"for agents\"\n[x]\nissue = \"scripts/issue\"\n")
         .unwrap();
         assert_eq!(w.search, Some(vec![PathBuf::from("/w/lib/std"), PathBuf::from("/abs")]));
-        assert_eq!(w.defaults, Settings { limits: Some("dev".into()), kernel_workers: Some(4), format: None });
+        assert_eq!(w.defaults, Settings { limits: Some("dev".into()), kernel_workers: Some(4), format: None, max_output: None });
         assert_eq!(w.profiles[0].name, "agent");
         assert_eq!(w.profiles[0].settings.format.as_deref(), Some("short"));
         assert_eq!(w.tasks, vec![Task { name: "issue".into(), run: "scripts/issue".into(), about: None }]);

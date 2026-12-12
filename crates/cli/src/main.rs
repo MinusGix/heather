@@ -63,6 +63,7 @@ mod owned;
 mod probe;
 mod report;
 mod sat;
+mod show;
 mod web_bundle;
 
 /// Where the standard library lives when nobody says otherwise
@@ -196,6 +197,7 @@ fn main() -> ExitCode {
             if matches!(source, limits::Source::Flag) || (matches!(source, limits::Source::Workspace(_)) && !limits.is_empty()) {
                 limits::mark_inherited();
             }
+            limits::set_chosen(limits, source);
         }
         Err(msg) => {
             eprintln!("{}: {msg}", color::error_label(color::stderr_enabled()));
@@ -203,6 +205,9 @@ fn main() -> ExitCode {
         }
     }
     one_malloc_arena();
+    for note in heather_cli::args::take_notes() {
+        eprintln!("{note}");
+    }
     if let Err(msg) = choose_kernel_self_checks() {
         eprintln!("{}: {msg}", color::error_label(color::stderr_enabled()));
         return ExitCode::from(2);
@@ -254,6 +259,7 @@ fn run(args: Vec<String>) -> ExitCode {
         Some((cmd, rest)) if cmd == "sat" => sat::run(rest),
         Some((cmd, rest)) if cmd == "explain" => explain(rest),
         Some((cmd, rest)) if cmd == "env" => env_cmd::run(rest),
+        Some((cmd, rest)) if cmd == "show" => show::run(rest),
         Some((cmd, rest)) if cmd == "compile-x86" => native::run(rest),
         Some((cmd, rest)) if cmd == "reflect" => native::reflect(rest),
         Some((cmd, rest)) if cmd == "warm-native" => native::warm(rest),
@@ -368,6 +374,11 @@ pub(crate) struct Opts {
     /// on standard input, one after another in one session
     /// ([`build_worker`]). Not for a command line: the scheduler starts it.
     pub(crate) build_worker: bool,
+    /// `--max-output <size>`: print at most this many bytes of diagnostics;
+    /// the run's record keeps them all (`report.rs`, `heather_cli::runs`).
+    pub(crate) max_output: Option<usize>,
+    /// The command line after `heather` (`check …`), for the run's record.
+    pub(crate) argv: Vec<String>,
 }
 
 /// `-L <dir>` (repeatable) and the cache flags may appear before, after or
@@ -375,6 +386,12 @@ pub(crate) struct Opts {
 /// immediate `.hthr` files form one check.
 fn parse_check_args(args: &[String]) -> Result<(Opts, Vec<String>), String> {
     parse_check_args_in(args, Path::new("."))
+}
+
+/// A `--max-output` size, in bytes.
+fn output_size(text: &str) -> Result<usize, String> {
+    let n = heather_cli::config::parse_size(text).map_err(|e| format!("`--max-output`: {e}"))?;
+    Ok(usize::try_from(n).unwrap_or(usize::MAX))
 }
 
 pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, Vec<String>), String> {
@@ -400,6 +417,8 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
         build_first: Vec::new(),
         unbuilt: false,
         build_worker: false,
+        max_output: None,
+        argv: std::iter::once("check".to_string()).chain(args.iter().cloned()).collect(),
     };
     // The words are read by the spec (`heather_cli::args`): `check`'s
     // declaration says which flags exist and which take a value, in every
@@ -438,6 +457,7 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
                 opts.format = report::Format::parse(value)?;
                 format_given = true;
             }
+            "--max-output" => opts.max_output = Some(output_size(value)?),
             "--accept-stale-images" => {
                 opts.cache = true;
                 opts.images = ImageFreshness::AcceptStale;
@@ -514,6 +534,11 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
         if let Some(f) = configured {
             opts.format = report::Format::parse(&f)?;
         }
+    }
+    if opts.max_output.is_none()
+        && let Some(m) = workspace.as_ref().and_then(|w| w.defaults.max_output.as_deref())
+    {
+        opts.max_output = Some(output_size(m)?);
     }
     if opts.fix && opts.format != report::Format::Human {
         return Err("`--fix` reports in the human format: drop `--format`".into());
@@ -653,6 +678,27 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The run's record (`heather_cli::runs`), for a check a person or an agent
+/// asked for: not for `--build-jobs`' workers, nor for `--unbuilt`'s
+/// question, which the test runner asks many times a run.
+pub(crate) fn start_record(opts: &Opts, cwd: &Path) -> Option<heather_cli::runs::Record> {
+    if opts.build_worker || opts.unbuilt {
+        return None;
+    }
+    let timings = match &opts.timings {
+        Some(stats::Dest::File(path)) => Some(path.as_path()),
+        _ => None,
+    };
+    let here;
+    let cwd = if cwd == Path::new(".") {
+        here = std::env::current_dir().ok()?;
+        here.as_path()
+    } else {
+        cwd
+    };
+    heather_cli::runs::Record::start(cwd, &opts.argv, env_cmd::settings_json(cwd), timings)
+}
+
 fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
     let stderr_color = color::stderr_enabled();
     let stdout_color = color::stdout_enabled();
@@ -676,7 +722,9 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
     // one thing a cache must never do is quietly do nothing.
     let (mut stdout, mut stderr) = (std::io::stdout(), std::io::stderr());
     let mut report =
-        report::Reporter::new(opts.format, &mut stdout, &mut stderr, (stdout_color, stderr_color), "process");
+        report::Reporter::new(opts.format, &mut stdout, &mut stderr, (stdout_color, stderr_color), "process")
+            .with_record(start_record(opts, Path::new(".")))
+            .with_max_output(opts.max_output);
     let cache = opts.cache.then(|| {
         let (c, rejected) = Cache::open(opts.cache_dir.clone());
         if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {

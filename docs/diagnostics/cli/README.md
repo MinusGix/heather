@@ -25,5 +25,13 @@ code is 2. The refusal says what to write instead.
   `heather help config` shows what the file may say; every command is
   refused until it reads, as Cargo refuses a bad `.cargo/config.toml`.
 
+- `cli/unknown-run`: `heather show` names no recorded run (`run:-9` past
+  the oldest kept, an id no record has, two runs an id prefix both
+  match), or nothing in one (`#d9` past its last diagnostic, `#timings`
+  of a run that wrote no table). `heather show runs` lists the records.
+- `cli/nothing-failed`: `heather check @failed` found no recorded `check`,
+  or the last one refused nothing. Runs are recorded inside a workspace
+  only, and not under `HEATHER_RUNS=off` or `[runs] keep = 0`.
+
 `heather <command> --help` lists a command's options; `heather help --json`
 gives the whole interface as data.

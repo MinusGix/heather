@@ -29,6 +29,8 @@ pub mod export_k0;
 pub mod linked;
 pub mod loader;
 pub mod owned_image;
+// Run records: `target/heather/runs/` (docs/infrastructure/cli-design.md §6.5).
+pub mod runs;
 pub mod semantic;
 // The showcase manifest is here for the same reason the loader is: four
 // consumers each carried their own copy of "which showcase, over which `-L`

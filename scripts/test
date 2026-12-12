@@ -104,6 +104,10 @@ PR_BASE=
 # gates need, so the children take none of it unless the caller asked for
 # limits of their own.
 export HEATHER_LIMITS="${HEATHER_LIMITS:-off}"
+# The suite's thousands of `check`s are not runs anyone will `heather show`:
+# they keep no record under target/heather/runs (the tests of records clear
+# it for their own runs).
+export HEATHER_RUNS="${HEATHER_RUNS:-off}"
 TEST_ARGS=()
 CARGO_FLAGS=()
 TEST_LANE=full

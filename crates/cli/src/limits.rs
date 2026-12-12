@@ -93,9 +93,9 @@ impl Limits {
             match item.split_once('=') {
                 None if item == "dev" => limits = DEV,
                 None if item == "off" => limits = Limits::default(),
-                Some(("memory", size)) => limits.memory = Some(parse_size(size)?),
+                Some(("memory", size)) => limits.memory = Some(heather_cli::config::parse_size(size)?),
                 Some(("cpu", secs)) => limits.cpu = Some(parse_seconds(secs)?),
-                Some(("core", size)) => limits.core = Some(parse_size(size)?),
+                Some(("core", size)) => limits.core = Some(heather_cli::config::parse_size(size)?),
                 _ => return Err(format!("`{item}` is not a limit; a limit is `dev`, `off`, `memory=<size>`, `cpu=<seconds>` or `core=<size>`")),
             }
         }
@@ -112,21 +112,6 @@ impl Limits {
         }
         apply(self)
     }
-}
-
-/// A whole number of bytes, or of KiB, MiB, GiB or TiB with `K`, `M`, `G`
-/// or `T` after it.
-fn parse_size(text: &str) -> Result<u64, String> {
-    let (digits, shift) = match text.as_bytes().last() {
-        Some(b'K' | b'k') => (&text[..text.len() - 1], 10),
-        Some(b'M' | b'm') => (&text[..text.len() - 1], 20),
-        Some(b'G' | b'g') => (&text[..text.len() - 1], 30),
-        Some(b'T' | b't') => (&text[..text.len() - 1], 40),
-        _ => (text, 0),
-    };
-    let bad = || format!("`{text}` is not a size; a size is a number of bytes, or one with `K`, `M`, `G` or `T` after it");
-    let n: u64 = digits.parse().map_err(|_| bad())?;
-    n.checked_mul(1u64 << shift).ok_or_else(bad)
 }
 
 /// A whole number of seconds, with or without an `s` after it.
@@ -238,6 +223,18 @@ fn inherited_at_start() -> bool {
     *AT_START.get_or_init(|| {
         std::env::var(INHERITED).is_ok_and(|setter| setter != std::process::id().to_string())
     })
+}
+
+/// The limits this process chose as it started, and where from; a run's
+/// record says them (`heather env` reads the same rows).
+static CHOSEN: std::sync::OnceLock<(Limits, Source)> = std::sync::OnceLock::new();
+
+pub fn set_chosen(limits: Limits, source: Source) {
+    let _ = CHOSEN.set((limits, source));
+}
+
+pub fn chosen() -> Option<&'static (Limits, Source)> {
+    CHOSEN.get()
 }
 
 /// Says to the processes this one starts that its limits are theirs

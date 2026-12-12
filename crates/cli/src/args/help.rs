@@ -25,6 +25,8 @@ pub const CODES: &[(&str, &str)] = &[
     ("cli/unknown-profile", "`-P` names no profile, or one whose flags the command does not take"),
     ("cli/unknown-switch", "`-Z` or `--trace` names no switch or trace, or gives it a value it does not take"),
     ("cli/bad-config", "the workspace's `.heather/config.toml` (or `~/.heather/config.toml`) does not read"),
+    ("cli/unknown-run", "`heather show` names no recorded run, or nothing in one"),
+    ("cli/nothing-failed", "`@failed` found no recorded `check` that refused something"),
 ];
 
 const WIDTH: usize = 100;
