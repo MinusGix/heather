@@ -1496,6 +1496,11 @@ impl ResidentState {
                 expected_refusals: refusals_matched,
                 cache: cache_counts,
                 stale_images: opts.images == ImageFreshness::AcceptStale,
+                decls: semantic
+                    .only_statuses()
+                    .into_iter()
+                    .map(|(module, name, status)| (format!("{module}::{name}"), status.as_str()))
+                    .collect(),
             });
         }
 

@@ -38,6 +38,47 @@ fn check_image_identity_enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var_os("HEATHER_KERNEL_SELF_CHECKS").is_some())
 }
 
+/// How one declaration `--only` (or a declaration target) named fared, on
+/// its own: the module's verdict covers every declaration the pass
+/// elaborated, this one only the named one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnlyStatus {
+    /// Elaborated, and no error of the module is inside it.
+    Ok,
+    /// Elaborated, and refused: an error of the module is inside it.
+    Failed,
+    /// Not established: its module was never checked (an import failed
+    /// first), or an error of the module points at no declaration.
+    NotChecked,
+    /// Its module was checked and declares no such name.
+    NotFound,
+}
+
+impl OnlyStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OnlyStatus::Ok => "ok",
+            OnlyStatus::Failed => "failed",
+            OnlyStatus::NotChecked => "not-checked",
+            OnlyStatus::NotFound => "not-found",
+        }
+    }
+}
+
+/// The declaration an error is inside, by its span among `src`'s top-level
+/// items, else by the name a kernel refusal or an unsolved-goal listing
+/// carries.
+fn error_decl(error: &ElabError, items: &[(heather_syntax::Span, String)]) -> Option<String> {
+    let by_span = error
+        .span()
+        .and_then(|s| items.iter().find(|(span, _)| span.start <= s.start && s.start < span.end))
+        .map(|(_, name)| name.clone());
+    by_span.or_else(|| match error {
+        ElabError::Kernel { decl, .. } | ElabError::UnsolvedGoals { decl, .. } => Some(decl.clone()),
+        _ => None,
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CacheNoticeKind {
     LoadRejected,
@@ -913,6 +954,8 @@ pub struct SemanticSession {
     only: BTreeMap<String, BTreeSet<String>>,
     /// The `--only` names the passes met, `module::name`.
     only_met: BTreeSet<String>,
+    /// How each `--only` name of a checked module fared (`module::name`).
+    only_status: BTreeMap<String, OnlyStatus>,
     /// `--only` over a module with no previous image checks it whole
     /// instead of refusing ([`CacheNoticeKind::CheckedWhole`]).
     only_fallback: bool,
@@ -1027,6 +1070,7 @@ impl SemanticSession {
             audit: std::env::var_os("HEATHER_RELOCATION_AUDIT").map(PathBuf::from),
             only: BTreeMap::new(),
             only_met: BTreeSet::new(),
+            only_status: BTreeMap::new(),
             only_fallback: false,
             force_fresh: BTreeSet::new(),
             expectations: false,
@@ -1562,6 +1606,55 @@ impl SemanticSession {
             .collect()
     }
 
+    /// How each `--only` name fared on its own, in the order `--only` gave
+    /// the modules: `NotChecked` for a module no pass reached.
+    pub fn only_statuses(&self) -> Vec<(String, String, OnlyStatus)> {
+        self.only
+            .iter()
+            .flat_map(|(module, names)| names.iter().map(move |n| (module, n)))
+            .map(|(module, n)| {
+                let status = self.only_status.get(&format!("{module}::{n}")).copied().unwrap_or(OnlyStatus::NotChecked);
+                (module.clone(), n.clone(), status)
+            })
+            .collect()
+    }
+
+    /// Judges the `--only` names of `module` from its pass's errors: a name
+    /// the pass met is refused when an error is inside it, and stands when
+    /// every error is inside another declaration.
+    fn judge_only(&mut self, module: &Module, errors: &[ElabError]) {
+        let Some(names) = self.only.get(&module.name) else { return };
+        let items: Vec<(heather_syntax::Span, String)> = match heather_syntax::parse_file(&module.src) {
+            Ok(file) => file
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    heather_syntax::ast::Item::Decl(d) => Some((item.span(), d.name.clone())),
+                    _ => None,
+                })
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        let refused: Vec<Option<String>> = errors.iter().map(|e| error_decl(e, &items)).collect();
+        // A pass that stopped early (a parse error) or never ran (an import
+        // failed first) met nothing, and says nothing of what the module
+        // declares.
+        let ran = errors.is_empty() && !self.done.values().any(|m| m.failed);
+        for n in names {
+            let full = format!("{}::{n}", module.name);
+            let status = if !self.only_met.contains(&full) {
+                if ran { OnlyStatus::NotFound } else { OnlyStatus::NotChecked }
+            } else if refused.iter().any(|d| d.as_deref() == Some(n.as_str())) {
+                OnlyStatus::Failed
+            } else if refused.iter().any(Option::is_none) {
+                OnlyStatus::NotChecked
+            } else {
+                OnlyStatus::Ok
+            };
+            self.only_status.insert(full, status);
+        }
+    }
+
     /// Append the exact lane's relocation audit to `path` instead of where
     /// `HEATHER_RELOCATION_AUDIT` points (`None`: no audit).
     pub fn with_audit(mut self, path: Option<PathBuf>) -> Self {
@@ -1662,6 +1755,7 @@ impl SemanticSession {
         known_imports: Option<&[String]>,
     ) -> ModuleOutcome {
         let outcome = self.check_held(elab, module, lint_profile, known_imports, None, None);
+        self.judge_only(module, &outcome.errors);
         self.finished_with(&module.name);
         outcome
     }
@@ -1679,6 +1773,7 @@ impl SemanticSession {
         hot: Option<&mut HotCache>,
     ) -> ModuleOutcome {
         let outcome = self.check_held(elab, module, lint_profile, known_imports, src_hash, hot);
+        self.judge_only(module, &outcome.errors);
         self.finished_with(&module.name);
         outcome
     }
@@ -4205,18 +4300,21 @@ impl SemanticSession {
                     Some(delta),
                 )
             }
-            Err(errors) => (
-                ModuleOutcome {
-                    errors,
-                    warnings: elab.take_warnings(),
-                    replayed: false,
-                    replayed_items: 0,
-                    forced_items: 0,
-                    expected_refusals: 0,
-                    notices,
-                },
-                None,
-            ),
+            Err(refused) => {
+                self.only_met.extend(refused.met.into_iter().map(|n| format!("{}::{n}", module.name)));
+                (
+                    ModuleOutcome {
+                        errors: refused.errors,
+                        warnings: elab.take_warnings(),
+                        replayed: false,
+                        replayed_items: 0,
+                        forced_items: 0,
+                        expected_refusals: 0,
+                        notices,
+                    },
+                    None,
+                )
+            }
         })
     }
 }

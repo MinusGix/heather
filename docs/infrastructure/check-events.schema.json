@@ -136,11 +136,24 @@
         "errors": { "$ref": "#/$defs/count" },
         "warnings": { "description": "The target's warnings that were printed (or would be, under the budget).", "$ref": "#/$defs/count" },
         "hidden_warnings": { "description": "Warnings of imported modules not printed (`--all-warnings` prints them).", "$ref": "#/$defs/count" },
+        "decls": {
+          "description": "Under `--only` or a declaration target: each named declaration (`module::name`) and how it fared on its own. A module's verdict covers every declaration its pass elaborated; a target that checked inside a failed module reads `ok` here. `not-checked`: its module was not reached, or an error pointed at no declaration; `not-found`: its module declares no such name. Empty otherwise.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "status": { "enum": ["ok", "failed", "not-checked", "not-found"] }
+            },
+            "required": ["name", "status"],
+            "additionalProperties": false
+          }
+        },
         "served_by": { "$ref": "#/$defs/served_by" }
       },
       "required": [
         "v", "event", "path", "status", "headline", "line", "only", "forced_items", "replayed_items",
-        "expected_refusals", "cache", "images", "env", "z", "errors", "warnings", "hidden_warnings", "served_by"
+        "expected_refusals", "cache", "images", "env", "z", "errors", "warnings", "hidden_warnings", "decls", "served_by"
       ],
       "additionalProperties": false
     },

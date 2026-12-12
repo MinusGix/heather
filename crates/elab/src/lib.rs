@@ -260,7 +260,7 @@ mod registered;
 mod representations;
 pub mod resolve;
 mod session;
-pub use module_delta::{ItemSlice, ModuleDelta, ModuleDependencyIdentity, ModuleReplayError, SliceReport};
+pub use module_delta::{ItemSlice, ModuleDelta, ModuleDependencyIdentity, ModuleReplayError, OnlyRefused, SliceReport};
 pub use module_image::{ModuleImageDecodeError, ModuleImageLimits, image_format};
 #[doc(hidden)]
 pub use module_image::stack_checks as module_image_stack_checks;

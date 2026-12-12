@@ -1472,8 +1472,13 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
             replayed_items: semantic.replayed_items(),
             expected_refusals: refusals_matched,
             cache: cache_counts,
-            stale_images: opts.images == ImageFreshness::AcceptStale,
-        });
+                stale_images: opts.images == ImageFreshness::AcceptStale,
+                decls: semantic
+                    .only_statuses()
+                    .into_iter()
+                    .map(|(module, name, status)| (format!("{module}::{name}"), status.as_str()))
+                    .collect(),
+            });
     }
     // Dumped before the cache is saved, and unconditionally: a run that ends
     // in diagnostics is exactly when attribution is consulted.

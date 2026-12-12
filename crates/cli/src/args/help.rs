@@ -339,7 +339,7 @@ pub fn agents() -> String {
     section(&mut out, "Targets (`check`, `goals`, `fix`, `watch`)", &[
         ("<file.hthr>, <dir>", "a file with its imports; a directory's files as one closure"),
         ("<module>", "a module by name, as `import` finds it (`list`)"),
-        ("<module>::<decl>", "one declaration over its module's replayed prefix; needs the cache (`-P inner`)"),
+        ("<module>::<decl>", "one declaration over its module's replayed prefix; needs the cache (`-P inner`); a failed verdict says whether the declaration itself checked"),
         ("<file.hthr>:<line>", "the declaration around that line, the same way"),
         ("@failed, @changed", "what the last check refused; the `.hthr` files git sees changed"),
         ("-e '<source>' [--import m]", "check text as a module of its own, shown as `<-e>`"),

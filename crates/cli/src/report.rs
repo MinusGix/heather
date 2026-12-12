@@ -68,6 +68,11 @@ pub(crate) struct Verdict<'a> {
     pub cache: Option<CacheCounts>,
     /// `--accept-stale-images`: images of another build may be replayed.
     pub stale_images: bool,
+    /// `--only` and declaration targets: each named declaration
+    /// (`module::name`) and how it fared on its own (`ok`, `failed`,
+    /// `not-checked`, `not-found`), which a failed module's verdict does not
+    /// say by itself.
+    pub decls: Vec<(String, &'static str)>,
 }
 
 /// The cache's share of a verdict.
@@ -179,8 +184,44 @@ impl Verdict<'_> {
             ("warnings", json::number(warnings)),
             // Imported modules' warnings, recorded but not printed (`--all-warnings`).
             ("hidden_warnings", json::number(hidden)),
+            (
+                "decls",
+                json::array(self.decls.iter().map(|(n, st)| {
+                    json::object(&[("name", json::string(n)), ("status", json::string(st))])
+                })),
+            ),
             ("served_by", json::string(served_by)),
         ])
+    }
+
+    /// A failed verdict's word on the declarations it was asked about:
+    /// `` `list::List::len_twice` itself checked; the module's errors are in
+    /// other declarations``, or each with how it fared. `None` where no
+    /// declaration was named, or the target passed.
+    pub(crate) fn decls_note(&self) -> Option<String> {
+        if self.ok || self.decls.is_empty() {
+            return None;
+        }
+        let name = |full: &str| format!("`{full}`");
+        if self.decls.iter().all(|(_, s)| *s == "ok") {
+            let names: Vec<String> = self.decls.iter().map(|(n, _)| name(n)).collect();
+            let itself = if names.len() == 1 { "itself" } else { "themselves" };
+            return Some(format!("{} {itself} checked; the module's errors are in other declarations", names.join(", ")));
+        }
+        let each: Vec<String> = self
+            .decls
+            .iter()
+            .map(|(n, s)| {
+                let how = match *s {
+                    "ok" => "checked",
+                    "failed" => "refused",
+                    "not-found" => "not declared",
+                    _ => "not checked",
+                };
+                format!("{} {how}", name(n))
+            })
+            .collect();
+        Some(each.join(", "))
     }
 
     /// The human line: `path: ok (cache) — …`, or for a failed target the
@@ -687,6 +728,8 @@ impl<'a> Reporter<'a> {
             Format::Human if !self.goals => {
                 if v.ok {
                     let _ = writeln!(self.out, "{}", v.human_line(self.out_color));
+                } else if let Some(note) = v.decls_note() {
+                    let _ = writeln!(self.err, "{}: {note}", v.path);
                 }
             }
             Format::Human | Format::Short => {
@@ -698,7 +741,8 @@ impl<'a> Reporter<'a> {
                         0 => String::new(),
                         n => format!(", {}", plural(n, "warning", "warnings")),
                     };
-                    writeln!(self.out, "{line} — {}{warned}", plural(errors, "error", "errors"))
+                    let decls = v.decls_note().map_or_else(String::new, |note| format!("; {note}"));
+                    writeln!(self.out, "{line} — {}{warned}{decls}", plural(errors, "error", "errors"))
                 };
             }
             Format::Json => {
@@ -962,7 +1006,36 @@ mod tests {
             expected_refusals: 0,
             cache,
             stale_images: false,
+            decls: Vec::new(),
         }
+    }
+
+    /// A failed module's verdict says how the declarations it was asked
+    /// about fared on their own, and a passing one adds nothing.
+    #[test]
+    fn a_failed_verdict_names_its_declarations() {
+        let mut v = verdict(None);
+        v.only = true;
+        v.decls = vec![("lists::List::len_twice".into(), "ok")];
+        assert_eq!(v.decls_note(), None, "a passing verdict already says it");
+        v.ok = false;
+        assert_eq!(
+            v.decls_note().as_deref(),
+            Some("`lists::List::len_twice` itself checked; the module's errors are in other declarations")
+        );
+        v.decls.push(("lists::List::len_nil_append".into(), "failed"));
+        v.decls.push(("lists::gone".into(), "not-found"));
+        v.decls.push(("lists::later".into(), "not-checked"));
+        assert_eq!(
+            v.decls_note().as_deref(),
+            Some(
+                "`lists::List::len_twice` checked, `lists::List::len_nil_append` refused, `lists::gone` not declared, \
+                 `lists::later` not checked"
+            )
+        );
+        assert!(v.json(1, 0, 0, "process").contains(
+            r#""decls":[{"name":"lists::List::len_twice","status":"ok"},{"name":"lists::List::len_nil_append","status":"failed"}"#
+        ));
     }
 
     /// The `ok` lines are the record rendered, and read as they always have.

@@ -1314,6 +1314,42 @@ Seen and left: a declaration target in a module with a broken declaration
 elsewhere can report that error too (the probe elaborated it rather than
 replaying it), and the verdict reads `FAILED`. That is honest about the
 file, but the verdict does not yet say that the target itself passed.
+§11.1.8 closes it.
+
+### 11.1.8 A declaration target's own verdict (2026-12-12)
+
+A probe elaborates every declaration that does not replay, not only the
+named ones: an edit after the target, or a declaration the stored image
+holds nothing for, is elaborated beside it, and its errors fail the module.
+So `heather check list::f` could read `FAILED` with `f` sound. The verdict
+now says how each named declaration fared on its own:
+
+```
+lists.hthr: FAILED — 1 error, 1 warning; `lists::List::len_twice` itself checked; the module's errors are in other declarations
+lists.hthr: FAILED — 1 error; `lists::List::len_nil_append` refused, `lists::List::len_twice` checked
+```
+
+- **Where it comes from.** `check_module_delta_only` returns the forced
+  names it met on a refusal too (`OnlyRefused`), where it used to drop
+  them; the session (`SemanticSession::judge_only`) gives each named
+  declaration of a checked module a status. A declaration is `failed` when
+  an error of its module is inside it (by span among the module's
+  top-level items, else by the name a kernel refusal or an unsolved-goal
+  listing carries) and `ok` when every error is inside another one.
+  `not-checked` is a module no pass reached (an import failed first) or an
+  error that points at no declaration; `not-found` a checked module that
+  declares no such name. The whole-module fallback (§11.1.7) is judged the
+  same way.
+- **What prints.** The short format appends the note to a failed verdict
+  line; the human format prints it on stderr under the error count; a
+  passing verdict adds nothing (its `ok (only)` already says it). The JSON
+  verdict carries `decls`, `[{"name", "status"}]`, on every verdict (empty
+  without `--only`), in the schema.
+- **What does not change.** The module's verdict and the exit code stay the
+  module's: the errors were found and printed, and a run that printed an
+  error and exited 0 would be read as clean by every script that reads
+  only the code. An agent that asked about one declaration reads `decls`
+  (or the note), not the exit code.
 
 ### 11.2 Testing
 

@@ -139,6 +139,40 @@ fn changed_names_the_files_git_sees_changed() {
     assert!(!all.contains("good.hthr"), "{all}");
 }
 
+/// A declaration target in a module that fails elsewhere says how the
+/// target itself fared: checked, or refused (docs/infrastructure/cli-design.md
+/// §11.1.8). The module's verdict and the exit code stay the module's.
+#[test]
+fn a_declaration_target_is_judged_apart_from_its_module() {
+    let dir = workspace("decl-verdict");
+    // A module that never checked: the target is checked with the rest.
+    let out = heather_in(&dir, &["check", "--format", "short", "--cache-dir", "store", "bad::id_nat"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.contains("bad.hthr: FAILED — 3 errors; `bad::id_nat` itself checked; the module's errors are in other declarations"),
+        "{stdout}"
+    );
+    let out = heather_in(&dir, &["check", "--format", "short", "--cache-dir", "store", "bad::broken", "bad::id_nat"]);
+    assert!(text(&out.stdout).contains("; `bad::broken` refused, `bad::id_nat` checked"), "{}", text(&out.stdout));
+
+    // A module whose image is stored, broken after it: the probe replays
+    // the prefix, elaborates the target and the edit, and tells them apart.
+    let warm = heather_in(&dir, &["check", "--cache-dir", "store", "good.hthr"]);
+    assert_eq!(warm.status.code(), Some(0), "{}", text(&warm.stderr));
+    let mut src = std::fs::read_to_string(dir.join("good.hthr")).unwrap();
+    src.push_str("\ntheorem wrong(): double(1) = 3 { refl }\n");
+    std::fs::write(dir.join("good.hthr"), src).unwrap();
+    let out = heather_in(&dir, &["check", "--json", "--cache-dir", "store", "good::double"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    let verdict = stdout.lines().find(|l| l.contains("\"event\":\"verdict\"")).unwrap_or_else(|| panic!("{stdout}"));
+    assert!(verdict.contains("\"status\":\"failed\""), "{verdict}");
+    assert!(verdict.contains("\"decls\":[{\"name\":\"good::double\",\"status\":\"ok\"}]"), "{verdict}");
+    let out = heather_in(&dir, &["check", "--format", "short", "--cache-dir", "store", "good::wrong"]);
+    assert!(text(&out.stdout).contains("good.hthr: FAILED — 1 error; `good::wrong` refused"), "{}", text(&out.stdout));
+}
+
 #[test]
 fn goals_prints_each_open_goal_with_its_context() {
     let dir = workspace("goals");
