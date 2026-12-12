@@ -173,6 +173,9 @@ All three are certified, the looping filters included.
 
 ## Levenshtein distance
 
+The [Levenshtein tracker](../../docs/library/levenshtein-design.md) covers
+library candidates, proof friction and optimizer experiments.
+
 [Myers' bit-vector algorithm](levenshtein.hthr) computes global, unit-cost
 edit distance on **bytes**. A pattern of 0 through 64 bytes fits in one
 word. The text can be longer. Heather checks the pattern bound at the
