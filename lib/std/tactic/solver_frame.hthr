@@ -7,7 +7,96 @@ import option;
 import string;
 import tactic;
 import derive;
-import solver_push_inv;
+
+record Diff { lhs: Handle, rhs: Handle, proof: Expr }
+
+// A cheap structural comparison can defer conversion until the last
+// step. The general solver compares by conversion at every node, so it
+// already knows that the source cannot close an unmatched goal.
+record TransportRule {
+    same: Handle → Handle → Tac<Bool>,
+    prove_eq: Handle → Handle → Tac<Option<Expr>>,
+    finish: Tac<Expr>,
+}
+
+fn diff_args(ps, qs: List<Handle>, how: TransportRule, go: Handle → Handle → Tac<Option<Diff>>) → Tac<Option<Diff>> {
+    match ps {
+        Nil => pure(None),
+        Cons(p, prest) => match qs {
+            Nil => pure(None),
+            Cons(q, qrest) => (how.same)(p, q).bind(λ same => match same {
+                True => diff_args(prest, qrest, how, go),
+                False => (how.prove_eq)(p, q).bind(λ pf => match pf {
+                    Some(e) => pure(Some(Diff(p, q, e))),
+                    None => go(p, q).bind(λ inner => match inner {
+                        Some(d) => pure(Some(d)),
+                        None => diff_args(prest, qrest, how, go),
+                    }),
+                }),
+            }),
+        },
+    }
+}
+
+fn diff_at(fuel: Nat, p, q: Handle, how: TransportRule) → Tac<Option<Diff>> {
+    match fuel {
+        Zero => pure(None),
+        Succ(f) => {
+            let go = λ (a: Handle) (b: Handle) => diff_at(f, a, b, how);
+            view(p).bind(λ vp => view(q).bind(λ vq => match vp {
+                HGlobal(r, _, ps) => match vq {
+                    HGlobal(r2, _, qs) => match r.id.same(r2.id) && ps.len().same(qs.len()) {
+                        True => diff_args(ps, qs, how, go),
+                        False => pure(None),
+                    },
+                    _ => pure(None),
+                },
+                HField(o, nm, ps) => match vq {
+                    HField(o2, nm2, qs) => match (match string_eq_dec(nm, nm2) { Inl(_) => True, Inr(_) => False }) && ps.len().same(qs.len()) {
+                        True => diff_args(Cons(o, ps), Cons(o2, qs), how, go),
+                        False => pure(None),
+                    },
+                    _ => pure(None),
+                },
+                HLocal(x, ps) => match vq {
+                    HLocal(x2, qs) => match x.id.same(x2.id) && ps.len().same(qs.len()) {
+                        True => diff_args(ps, qs, how, go),
+                        False => pure(None),
+                    },
+                    _ => pure(None),
+                },
+                HEq(a, b) => match vq {
+                    HEq(c, d) => diff_args([a, b], [c, d], how, go),
+                    _ => pure(None),
+                },
+                _ => pure(None),
+            }))
+        },
+    }
+}
+
+fn transport_by(fuel: Nat, e: Expr, src: Handle, how: TransportRule) → Tac<Expr> {
+    goal().bind(λ g => (how.same)(src, g.target).bind(λ same => match same {
+        True => pure(e),
+        False => match fuel {
+            Zero => fail("transport: the statements still differ", []),
+            Succ(f) => diff_at(8, g.target, src, how).bind(λ dc => match dc {
+                None => how.finish,
+                Some(d) => abstract_over(g.target, Hd(d.lhs)).bind(λ mc => match mc {
+                    Refused(why) => fail("transport: " ++ why, []),
+                    Accepted(motive) => as_type(App(Hd(motive), Hd(d.rhs))).bind(λ tc => match tc {
+                        Refused(why) => fail("transport: " ++ why, []),
+                        Accepted(t2) => lookup("logic::eq_subst_l").bind(λ lo => match lo {
+                            Refused(_) => fail("transport: `logic::eq_subst_l` is not in scope", []),
+                            Accepted(lem) => focus(GoalInfo(t2, g.locals), transport_by(f, e, src, how)).bind(λ p2 =>
+                                pure(App(App(App(App(App(App(Global(lem), Blank), Blank), Blank), Hd(motive)), d.proof), p2))),
+                        }),
+                    }),
+                }),
+            }),
+        },
+    }))
+}
 
 // A law may depend on the field just copied (for example a key before
 // its value). Consult the old and new projections only when a law has a
@@ -69,7 +158,7 @@ fn frame_fields(fs: List<FieldProj>, ctor: Expr, prev: List<Expr>, sub: Expr →
 
 fn frame_record(old: Projected, sub: Expr → List<Expr> → Tac<Expr>) → Tac<Expr> {
     let g <- goal();
-    let w <- whnf_or_non_order(g.target);
+    let w <- whnf(g.target).or_fail("frame_from: ");
     match <- view(w) {
         HGlobal(r, _, _) => match r.id.same(old.ty.id) {
             False => fail("frame_from: different records", []),
