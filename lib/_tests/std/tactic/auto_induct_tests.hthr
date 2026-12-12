@@ -133,9 +133,17 @@ fn count_cells(xs: List<Cell>) → Nat {
     }
 }
 
+// Keep the head contribution symbolic while inducting on the update.
+fn cell_weight(c: Cell) → Nat { match c { Vac => 0, Occ => 1 } }
+
+theorem count_cells_cons(c: Cell, t: List<Cell>):
+    count_cells(Cons(c, t)) = count_cells(t) + cell_weight(c) {
+    match c { Vac => refl, Occ => refl }
+}
+
 theorem count_cells_update_vac_to_occ(xs: List<Cell>, i: Nat, h: xs.nth(i) = Some(Vac)):
     count_cells(xs.update(i, λ _ => Occ)) = count_cells(xs) + 1 {
-    by auto_induct()
+    by auto_induct_with(["count_cells_cons"], [])
 }
 
 // ===========================================================================
@@ -144,19 +152,19 @@ theorem count_cells_update_vac_to_occ(xs: List<Cell>, i: Nat, h: xs.nth(i) = Som
 theorem test_word_at_union_bit(a, b: List<u64>, idx, bit: Nat):
     word_at(words_union(a, b), idx).bit_at(bit) =
     (word_at(a, idx).bit_at(bit) || word_at(b, idx).bit_at(bit)) {
-    by auto_induct_with(["u64_zero_bit_at", "Bool::or_false_r", "bit_at_bor"], [])
+    by auto_induct_with(["u64_zero_bit_at", "Bool::or_false_r", "bit_at_bor"], [], fixed := [bit])
 }
 
 theorem test_word_at_inter_bit(a, b: List<u64>, idx, bit: Nat):
     word_at(words_inter(a, b), idx).bit_at(bit) =
     (word_at(a, idx).bit_at(bit) && word_at(b, idx).bit_at(bit)) {
-    by auto_induct_with(["u64_zero_bit_at", "Bool::and_false_r", "bit_at_band"], [])
+    by auto_induct_with(["u64_zero_bit_at", "Bool::and_false_r", "bit_at_band"], [], fixed := [bit])
 }
 
 theorem test_word_at_minus_bit(a, b: List<u64>, idx, bit: Nat, hb: bit < 64):
     word_at(words_minus(a, b), idx).bit_at(bit) =
     (word_at(a, idx).bit_at(bit) && !word_at(b, idx).bit_at(bit)) {
-    by auto_induct_with(["u64_zero_bit_at", "Bool::and_true_r", "bit_at_band", "bit_at_complement"], [])
+    by auto_induct_with(["u64_zero_bit_at", "Bool::and_true_r", "bit_at_and_not"], [], fixed := [bit])
 }
 
 // ===========================================================================
@@ -185,19 +193,41 @@ fn vec_to_list({n: Nat}, xs: [Nat; n]) → List<Nat> {
     }
 }
 
+theorem vec_to_list_step(k: Nat, xs: [Nat; Succ(k)]):
+    vec_to_list(xs).len() = vec_to_list(tail(xs)).len() + 1 { refl }
+
 theorem test_vec_to_list_len({n: Nat}, xs: [Nat; n]): vec_to_list(xs).len() = n {
-    by auto_induct()
+    by auto_induct_with(["vec_to_list_step"], [])
 }
 
 // ===========================================================================
 // 9. Negative controls: false statements fail cleanly without spinning
 
 // expect-error: no functional induction closed the goal
-theorem neg_false_sum_acc(acc: Nat, xs: List<Nat>): sum_acc(acc, xs) = acc {
+theorem neg_false_sum(xs: List<Nat>): sum_list(xs) = 1 {
     by auto_induct()
+}
+
+// The accumulator changes on recursive calls. Fixing it excludes that
+// principle and the structural fallback must still reject the false claim.
+// expect-error: no induction variable closed the goal
+theorem neg_false_sum_acc(acc: Nat, xs: List<Nat>): sum_acc(acc, xs) = acc {
+    by auto_induct(fixed := [acc])
 }
 
 // expect-error: no induction variable closed the goal
 theorem neg_false_len(xs: List<Nat>): xs.len() = 0 {
     by auto_induct()
+}
+
+// A compound expression cannot stand for one of the local parameters.
+// expect-error: expected a local in `fixed`
+theorem fixed_input_must_be_local(xs: List<Nat>): xs.len() = xs.len() {
+    by auto_induct(fixed := [xs.len()])
+}
+
+// A recursive call in the target must respect the same exclusion.
+// expect-error: no induction variable closed the goal
+theorem fixed_input_excluded(xs: List<Nat>): sum_list(xs) = sum_list(xs) {
+    by auto_induct(fixed := [xs])
 }

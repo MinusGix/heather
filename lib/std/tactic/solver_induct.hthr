@@ -2431,6 +2431,27 @@ fn try_fi_cands(cands: List<FiCand>, frames: List<FrameRule>, rules: List<GrindR
     }
 }
 
+// Fixed inputs remain in the goal and in the types of other hypotheses,
+// but are excluded from induction candidates and automatic generalization.
+// For example, a word index can vary while the bit within each word stays
+// fixed. Tactic arguments from a surface call arrive as handles.
+fn fi_fixed_locals(xs: List<Expr>) → Tac<List<LocalRef>> {
+    match xs {
+        Nil => pure([]),
+        Cons(x, rest) => {
+            let rs <- fi_fixed_locals(rest);
+            match x {
+                Local(r) => pure(Cons(r, rs)),
+                Hd(h) => match <- view(h) {
+                    HLocal(r, Nil) => pure(Cons(r, rs)),
+                    _ => fail("auto_induct: expected a local in `fixed`", []),
+                },
+                _ => fail("auto_induct: expected a local in `fixed`", []),
+            }
+        },
+    }
+}
+
 // `induct_grind_with(names, hints)`: automatic functional induction +
 // generalization with structural induction fallback and blackboard closing.
 //   1. Introduce leading `∀`/`→`/`¬` binders.
@@ -2445,7 +2466,9 @@ fn try_fi_cands(cands: List<FiCand>, frames: List<FrameRule>, rules: List<GrindR
 //      or any recursive non-indexed inductive (including implicit length params
 //      like `n` in `[A; n]` / `BitVec(n)`).
 fn induct_grind_with(names: List<String>, hints: List<Expr>, frames: List<FrameRule> := registered(FrameRule),
-                     rules: List<GrindRule> := registered(GrindRule), lenses: List<LensRule> := registered(LensRule)) → Tac<Expr> {
+                     rules: List<GrindRule> := registered(GrindRule), lenses: List<LensRule> := registered(LensRule),
+                     fixed: List<Expr> := []) → Tac<Expr> {
+    let rs <- fi_fixed_locals(fixed);
     goal().bind(λ g_init => {
         let init_bound = fi_next_id_go(g_init.locals, 0);
         named_globals(names).bind(λ lemmas => {
@@ -2453,12 +2476,17 @@ fn induct_grind_with(names: List<String>, hints: List<Expr>, frames: List<FrameR
                 let u = fi_under_above(init_bound, gl.locals);
                 cs_grind_with_depth_under(names, step_hints ++ hints, 1, u, frames, rules, lenses)
             });
-            intro_all(32, goal().bind(λ g =>
+            let search = intro_all(32, goal().bind(λ g =>
             fi_collect(16, g.target, True, []).bind(λ fc0 =>
                 whnf_or_non_order(g.target).bind(λ wt =>
                     fi_collect(16, wt, True, fc0).bind(λ fc1 =>
                         fi_collect_locals(g.locals, fc1).bind(λ fc2 => {
-                            let fcands = fi_rank_cands(fc2);
+                            // A recursive call in the target can still mention a
+                            // fixed local even though it is absent from g.locals.
+                            let fcands = fi_rank_cands(match rs {
+                                Nil => fc2,
+                                Cons(_, _) => fc2.filter(λ c => !c.plan.vars.any_bit(λ v => ref_in(rs, v))),
+                            });
                             // Compute structural candidates lazily only when functional
                             // induction finds no candidates or fails.
                             let structural: Tac<Expr> = target_blocker_ids(g.target).bind(λ blockers =>
@@ -2468,7 +2496,11 @@ fn induct_grind_with(names: List<String>, hints: List<Expr>, frames: List<FrameR
                                 Nil => structural,
                                 Cons(_, _) => first_of(try_fi_cands(fcands, frames, rules, lemmas, hints, leaf, []), structural),
                             }
-                        }))))))
+                        }))))));
+            match rs {
+                Nil => search,
+                Cons(_, _) => focus(GoalInfo(g_init.target, fi_kept_locals(g_init.locals, rs)), search),
+            }
         })
     })
 }
@@ -2483,11 +2515,12 @@ fn induct_grind(frames: List<FrameRule> := registered(FrameRule), rules: List<Gr
 // `auto_induct_with` / `auto_induct`: ergonomic aliases for automatic
 // functional induction + generalization.
 fn auto_induct_with(names: List<String>, hints: List<Expr>, frames: List<FrameRule> := registered(FrameRule),
-                    rules: List<GrindRule> := registered(GrindRule), lenses: List<LensRule> := registered(LensRule)) → Tac<Expr> {
-    induct_grind_with(names, hints, frames := frames, rules := rules, lenses := lenses)
+                    rules: List<GrindRule> := registered(GrindRule), lenses: List<LensRule> := registered(LensRule),
+                    fixed: List<Expr> := []) → Tac<Expr> {
+    induct_grind_with(names, hints, frames := frames, rules := rules, lenses := lenses, fixed := fixed)
 }
 
 fn auto_induct(frames: List<FrameRule> := registered(FrameRule), rules: List<GrindRule> := registered(GrindRule),
-               lenses: List<LensRule> := registered(LensRule)) → Tac<Expr> {
-    induct_grind_with([], [], frames := frames, rules := rules, lenses := lenses)
+               lenses: List<LensRule> := registered(LensRule), fixed: List<Expr> := []) → Tac<Expr> {
+    induct_grind_with([], [], frames := frames, rules := rules, lenses := lenses, fixed := fixed)
 }

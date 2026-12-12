@@ -181,15 +181,28 @@ Prefer these over hand-written `j` motives:
   grind-design §17). Where `ring` is loaded too, an argument pair with a
   product that `omega` does not prove is asked of `ring`
   (`f((a + b) * c) = f(a * c + b * c)`; grind-design §17.1).
+- **Reuse a proof after an update** with `import solver_frame for tactics;`
+  or the usual `import tactics;`. Use `by frame_from(old, [len_eq, key_same])`
+  when the new statement follows from the old one by the supplied equations.
+  A law can be pointwise, such as `key_same: (i: Nat) → new_key(i) = old_key(i)`.
+  The tactic instantiates it at the reads that changed, in either direction.
+  It carries witnesses across existential goals and transports function
+  arguments backwards before transporting results forwards.
+  For an equivalence, `by frame_iff([key_same, keep])` does this both ways.
+  Conditional laws can use local assumptions, earlier fields of the old and
+  rebuilt records, and one level of their projections. Put the key evidence
+  before the value evidence when a value law needs it. A missing equation
+  reports the field path. See `swiss_update_valid` in
+  [swiss_table.hthr](../lib/std/data/swiss_table.hthr) and
+  [frame_from_tests.hthr](../lib/_tests/std/tactic/frame_from_tests.hthr).
 - **`by cs_grind()` first-order** (blackboard-solvers-design §3.4–3.5):
   unfolds transparent predicate aliases (`fn Has(…) → Type { ∃ g, … }`),
   rebuilds nested `∃` goals from the witnesses a hypothesis carries (across
   a local `∀`-equation such as `key_same: (i) → f(ys, i).key = f(xs, i).key`),
   splits `↔`, and uses an invariant record's `∀`-implications backwards
   (`v.no_dup`), so `v with { moved_field = …, .. := by cs_grind() }` closes
-  the fields that only move along such an equation. The core is costlier
-  per goal than a hand-written `j`/`trans`; keep a field whose proof is a
-  short transport by hand where check time matters.
+  fields that follow by first-order reasoning. When the needed equalities
+  are already in scope, prefer `frame_from` to bound the search.
 - **Reading a failure:** a refused `omega` / `bv_omega` / `by` tactic that
   fails its declaration ends with `counterexample: x = …` when small values
   or an integer model falsify the goal: each hypothesis instance that holds,
@@ -230,6 +243,12 @@ Prefer these over hand-written `j` motives:
   - Automatic: `by induct_grind()` tries `induct f(x̄)` at such calls in the goal
     (a lifted loop's `f::run(…)` included), closing each arm with `cs_grind`
     and discharging the reverted invariants' premises on its `ih`.
+  - When an input stays constant across recursive calls, use
+    `by auto_induct(fixed := [bit])` or
+    `by auto_induct_with(names, hints, fixed := [bit])`. Each entry must be
+    a local. Induction skips it as a candidate and leaves it out of automatic
+    generalization. For example, [BitSet](../lib/std/data/bitset.hthr) varies
+    the word index while keeping the position within each word fixed.
 - **Auto-generated function equations** (usable directly or in `simp_only`):
   `f::True`, `f::False`, `f::False::True`, `f::Ctor(x̄, ȳ, h)`, `f::step`, `f::done`, `f::induct`.
 - **Loops:** `BitVec::loop_up` + `BitVec::run_up_invariant` for bounded word
