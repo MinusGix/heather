@@ -27,6 +27,7 @@ import derive;
 import solver_laws;
 import solver_frame;
 import proof_context;
+import quotation;
 import solver_transition;
 import solver_mem;
 import hgrind_core;
@@ -2387,56 +2388,29 @@ fn extract_coll_facts(ls: List<LocalInfo>, acc: List<Expr>) → Tac<List<Expr>> 
 }
 
 fn try_close_coll_mem_goal(hints: List<Expr>, target: Handle) → Tac<Option<Expr>> {
-    view(target).bind(λ v => match v {
-        HGlobal(_, name, args) => match spi_name_is(name, "Mem", "List::Mem", "list::Mem") {
-            False => pure(None),
-            True => match args {
-                Cons(_, Cons(xs_h, Nil)) => view(xs_h).bind(λ xv => match xv {
-                    HGlobal(_, xname, _) => match spi_name_is(xname, "append", "List::append", "list::List::append") {
-                        False => pure(None),
-                        True => {
-                            let sub_mem = first_of<Expr>([complete(assumption()), complete(try_hints(hints))]);
-                            lookup_opt("List::mem_append_l").bind(λ ol => lookup_opt("List::mem_append_r").bind(λ or_ =>
-                                attempt(first_of<Expr>([
-                                    match ol { Some(gl) => complete(apply(Global(gl), sub_mem)), None => fail("no", []) },
-                                    match or_ { Some(gr) => complete(apply(Global(gr), sub_mem)), None => fail("no", []) },
-                                ])).bind(λ res => match res {
-                                    Done(p) => pure(Some(p)),
-                                    Failed(_, _) => pure(None),
-                                })))
-                        },
-                    },
-                    _ => pure(None),
-                }),
-                _ => pure(None),
-            },
+    match <- match_pat(target, quote_pat(Mem(_, List::append(_, _)))) {
+        None => pure(None),
+        Some(_) => {
+            let premise = first_of<Expr>([complete(assumption()), complete(try_hints(hints))]);
+            match <- attempt(first_of<Expr>([
+                quote_term(List::mem_append_l).bind(λ f => complete(apply(f, premise))),
+                quote_term(List::mem_append_r).bind(λ f => complete(apply(f, premise))),
+            ])) {
+                Done(p) => pure(Some(p)),
+                Failed(_, _) => pure(None),
+            }
         },
-        _ => pure(None),
-    })
+    }
 }
 
 fn find_mem_append_local(ls: List<LocalInfo>) → Tac<Option<Pair<LocalRef, Expr>>> {
-    match ls {
-        Nil => pure(None),
-        Cons(h, rest) => view(h.ty).bind(λ v => match v {
-            HGlobal(_, name, args) => match spi_name_is(name, "Mem", "List::Mem", "list::Mem") {
-                False => find_mem_append_local(rest),
-                True => match args {
-                    Cons(a_h, Cons(xs_h, Nil)) => view(xs_h).bind(λ xv => match xv {
-                        HGlobal(_, xname, Cons(l_h, Cons(r_h, Nil))) => match spi_name_is(xname, "append", "List::append", "list::List::append") {
-                            False => find_mem_append_local(rest),
-                            True => lookup_opt("List::mem_append").bind(λ og => match og {
-                                Some(g) => pure(Some(Pair(h.ref, App(App(App(App(App(Global(g), Blank), Hd(l_h)), Hd(r_h)), Hd(a_h)), Local(h.ref))))),
-                                None => find_mem_append_local(rest),
-                            }),
-                        },
-                        _ => find_mem_append_local(rest),
-                    }),
-                    _ => find_mem_append_local(rest),
-                },
-            },
-            _ => find_mem_append_local(rest),
-        }),
+    let pat <- quote_pat(Mem($a, List::append($xs, $ys)));
+    match <- pat.first_local(ls) {
+        None => pure(None),
+        Some(Pair(h, m)) => {
+            let p <- quote_term(m, List::mem_append($xs, $ys, $a, ${Local(h)}));
+            pure(Some(Pair(h, p)))
+        },
     }
 }
 

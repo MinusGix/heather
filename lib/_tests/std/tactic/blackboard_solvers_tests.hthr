@@ -18,6 +18,7 @@ import span_set;
 import omega;
 import ring;
 import tactic;
+import proof_context;
 import solver_laws;
 import solver_mem;
 import solver_push_inv;
@@ -564,3 +565,36 @@ theorem let_bound_nested_exists_no_blowup(f: Nat → GrindPair, a, b: Nat, h: f(
     let witness: (∃ x: Nat, ∃ y: Nat, x = a ∧ y = b) = Exists(a, Exists(b, by cs_grind()));
     And(witness, by cs_grind())
 }
+
+// Exercise the two quoted rules directly so a fallback cannot hide a
+// missed match or an extra scan of the local context.
+fn append_split() → Tac<Expr> {
+    let g <- goal();
+    match <- find_mem_append_local(g.locals) {
+        None => fail("expected append", []),
+        Some(Pair(_, p)) => exact(p),
+    }
+}
+
+theorem split_at<A>(a: A, xs, ys: List<A>, h: Mem(a, xs ++ ys)): Mem(a, xs) ∨ Mem(a, ys) { by within_requests(9, append_split()) }
+
+// The newer local captures a different element before its list fails
+// the append test. Only the successful candidate should supply captures.
+theorem skip_partial<A>(a, b: A, xs, ys: List<A>, h: Mem(a, xs ++ ys), other: Mem(b, ys)):
+    Mem(a, xs) ∨ Mem(a, ys) { by append_split() }
+
+fn step_len() → Tac<Expr> {
+    let g <- goal();
+    match <- view(g.target) {
+        HEq(t, _) => match <- view(t) {
+            HGlobal(_, _, args) => match <- try_len_cons_hint(args, []) {
+                Cons(h, _) => exact(h),
+                _ => fail("expected a step", []),
+            },
+            _ => fail("expected length", []),
+        },
+        _ => fail("expected equality", []),
+    }
+}
+
+theorem step<A>(x: A, xs: List<A>): Cons(x, xs).len() = xs.len() + 1 { by within_requests(10, step_len()) }

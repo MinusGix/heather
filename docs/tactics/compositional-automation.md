@@ -136,7 +136,8 @@ The kernel remains the authority on each proof.
 
 ## Roadmap
 
-T1 through T4 are implemented. Quotation and proof defaults remain open.
+T1 through T4 are implemented. T5 has scoped quotation and pure snapshot
+matching. Native planning and proof defaults remain open.
 
 | Wave | Useful increment | Acceptance test |
 |---|---|---|
@@ -155,14 +156,78 @@ when that proof is removed.
 This example models the obligation in isolation. Applying it to the
 concrete K0.5 representation is a separate integration task.
 
-For T5, a useful first quotation pattern would bind the read, write and
-index in a nested application and return typed handles. The compiler must
-account for scopes, repeated variables, implicit arguments and dependent
-result types. A pattern match should expose a potential reduction. The
-tactic still needs a theorem for that reduction. A later pure planner can
-operate on the [snapshot DAG](tactic-reflection-and-snapshot-design.md),
-record a small plan and emit checked proof terms only for its selected
-steps. Quotation and native compilation of this planner remain proposals.
+## Scoped tactic quotation
+
+Use `import tactic; import quotation;` or the umbrella `import tactics;`.
+[Quotation](../../lib/std/tactic/quotation.hthr) separates recognizing a
+candidate from constructing a proof. Here is the rule from
+[`solver_push_inv`](../../lib/std/tactic/solver_push_inv.hthr) that finds
+a fact about membership in an appended list.
+
+```heather
+fn find_mem_append_local(ls: List<LocalInfo>) → Tac<Option<Pair<LocalRef, Expr>>> {
+    let pat <- quote_pat(Mem($a, List::append($xs, $ys)));
+    match <- pat.first_local(ls) {
+        None => pure(None),
+        Some(Pair(h, m)) => {
+            let p <- quote_term(m, List::mem_append($xs, $ys, $a, ${Local(h)}));
+            pure(Some(Pair(h, p)))
+        },
+    }
+}
+```
+
+The elaborator resolves fixed names where the tactic is written. Renaming
+a lemma breaks the quotation at its source. A client defining a different
+`Mem` cannot redirect the rule. The resulting Heather program resolves
+the fixed heads to host references when preparing the pattern. The scan
+shares that work and starts fresh captures at each candidate.
+
+* **Match a term.** Use `match_pat(h, quote_pat(Cons($x, $tail)))` for a
+  single handle, or `pat.match_at(h)` to reuse a prepared pattern.
+  `_` ignores one subterm. `$x` binds a scoped handle. `m.get("x")`
+  returns it and `m.expr("x")` wraps it for use in a proof.
+  Constructors match by inductive owner and ordinal.
+* **Require agreement.** In
+  `quote_pat($read($write($xs, $i, $v), $i) = $v)` the repeated index
+  and value must be structurally identical, including hidden arguments and
+  scope. A different local with the same spelling fails. This test never
+  solves holes. Use `defeq` explicitly if conversion is appropriate.
+* **Emit a term.** In `quote_term(m, List::len_cons($x, $tail))`, simple
+  splices look up names in `m`. A missing capture fails the tactic.
+  Compound splices such as `${Local(h)}` evaluate ordinary Heather code.
+  With no environment, `quote_term(sym($p))` takes `p` from the tactic's
+  lexical scope. Both forms produce `Tac<Expr>`. Use `infer`, `apply` or
+  `exact` as appropriate. The usual proof checks at `by` still apply.
+* **Control implicit arguments.** A fixed call matches its visible
+  arguments and emits blanks at implicit positions. `@List::nth($A, $xs, 0)`
+  requests the complete spine. A bare global keeps its full type for
+  `apply`. A captured function head matches visible arguments, but its
+  emitted application needs every argument, including implicit ones.
+* **Work under a binder.** Open it first with `intro_as` or inspect the
+  scoped statement with `statement_view`. Keep captures and prepared
+  patterns inside their host invocation. The current fragment covers
+  global names, positional calls, constructor patterns, equality,
+  numerals, blanks and splices. It does not quote lambdas, named arguments
+  or constructor emission. Modal `code { … }` remains independent.
+
+### Pure matching on a snapshot
+
+After preparing a pattern, `pat.match_node(s, s.target)` inspects the
+[snapshot DAG](tactic-reflection-and-snapshot-design.md) with no host
+calls. `Accepted(Some(m))` gives scoped captures and `Accepted(None)`
+means a definite mismatch. `Refused(why)` means the inspection could not
+finish, for example when it reaches a cut or needs a live spine for
+`@f` or `$f(…)`. Callers can retry that candidate with `match_at`.
+The [quotation tests](../../lib/_tests/std/tactic/quotation_tests.hthr)
+reconstruct a read from the snapshot within five requests including
+preparation, snapshot acquisition and emission.
+
+The [elaborator](../../crates/elab/src/registered/tactic_quote.rs)
+lowers quotations to Heather combinators. Both paths run the same
+matcher. No new kernel rule or host request is involved. A future
+native planner can select steps over snapshots and leave checked proof
+emission to the tactic.
 
 ## Measuring progress
 
@@ -199,6 +264,25 @@ gate times of 2.62 and 0.15 seconds. These runs were taken separately
 from the T3 measurements, so the times cannot establish a speedup.
 The single-index list and occupancy tests use 446 and 463 requests,
 with regression limits of 500 and 520.
+
+T5 removes 34 lines across the two solver modules. The
+[focused checks](../../lib/_tests/std/tactic/blackboard_solvers_tests.hthr)
+call the rules directly so that another solver cannot mask a miss.
+The table compares the same two proofs against the library at
+`139615b6d` and the quoted rules. We alternated five warm selective
+checks per version with one release binary and one kernel worker.
+Times are medians of host plus tactic evaluation time in the profiler.
+
+| Rule | Before | Quoted | Median before | Median quoted |
+|---|---:|---:|---:|---:|
+| Split append membership | 7 requests | 9 requests | 1.6 ms | 2.3 ms |
+| Hint for the length of a cons | 10 requests | 10 requests | 1.3 ms | 1.7 ms |
+
+The two extra lookups resolve `Mem` and `List::append` once per scan.
+Reuse a prepared pattern across candidates. These small proofs show the
+cost of preparation and interpretation. They do not measure the cost
+of a large snapshot scan. The regression tests cap the two rules at
+9 and 10 requests respectively.
 
 Use the [research map](../research-tree-map.md) for measured baselines.
 Prefer request budgets on small tests and profile the real proofs too.

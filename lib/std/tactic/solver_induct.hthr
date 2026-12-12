@@ -21,6 +21,7 @@ import option;
 import char;
 import string;
 import tactic;
+import quotation;
 import derive;
 import solver_push_inv;
 import solver_laws;
@@ -344,25 +345,16 @@ fn try_len_cons_hint(args: List<Handle>, acc: List<Expr>) → Tac<List<Expr>> {
     };
     match xs_opt {
         None => pure(acc),
-        Some(xs_h) => view(xs_h).bind(λ v => match v {
-            HCtor(_, _, name, Cons(x, Cons(rest, Nil))) => match str_same(name, "Cons") {
-                False => pure(acc),
-                True => lookup_opt("List::len_cons").bind(λ lo => match lo {
-                    None => pure(acc),
-                    Some(g) => infer(Hd(x)).bind(λ ic => match ic {
-                        Refused(_) => pure(acc),
-                        Accepted(elem_ty) => {
-                            let hint = App(App(App(Global(g), Hd(elem_ty)), Hd(x)), Hd(rest));
-                            infer(hint).bind(λ hc => match hc {
-                                Refused(_) => pure(acc),
-                                Accepted(_) => pure(Cons(hint, acc)),
-                            })
-                        },
-                    }),
-                }),
+        Some(xs_h) => match <- match_pat(xs_h, quote_pat(Cons($x, $tail))) {
+            None => pure(acc),
+            Some(m) => {
+                let hint <- quote_term(m, List::len_cons($x, $tail));
+                match <- infer(hint) {
+                    Refused(_) => pure(acc),
+                    Accepted(_) => pure(Cons(hint, acc)),
+                }
             },
-            _ => pure(acc),
-        }),
+        },
     }
 }
 

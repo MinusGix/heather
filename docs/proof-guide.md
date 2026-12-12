@@ -205,6 +205,12 @@ Prefer these over hand-written `j` motives:
   the field's premises and the read laws. See `replace_fresh` in
   [transition tests](../lib/_tests/std/tactic/transition_tests.hthr) and
   [the four cases](tactics/compositional-automation.md#deriving-uniqueness-from-freshness).
+- **Write a local tactic rule** with `import tactic; import quotation;`.
+  Match a handle with `match_pat(h, quote_pat(Cons($x, $tail)))`.
+  In the `Some(m)` branch, `quote_term(m, List::len_cons($x, $tail))`
+  builds an expression from the captures. Use `exact` to check it against
+  the goal. Use `_` for an ignored position and repeat `$x` to require
+  the same scoped term. [More examples and snapshot matching](tactics/compositional-automation.md#scoped-tactic-quotation).
 - **Reuse a proof after an update** with `import solver_frame for tactics;`
   or the usual `import tactics;`. Use `by frame_from(old, [len_eq, key_same])`
   when the new statement follows from the old one by the supplied equations.

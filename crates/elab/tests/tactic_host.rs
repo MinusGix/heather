@@ -741,3 +741,47 @@ fn notes_about_terms_are_spelled() {
     );
     assert!(msg.contains("the tactic failed: stuck\n  at `n = 2`\n    tried refl: the sides differ\n  at `p`\n      tried it: too"), "{msg}");
 }
+
+#[test]
+fn tactic_quotation_freezes_global_names_in_the_authoring_module() {
+    let mut e = elaborator();
+    e.elab_module_source("quotation", include_str!("../../../lib/std/tactic/quotation.hthr")).unwrap();
+    e.elab_module_source("rules", r#"
+        import logic;
+        import nat;
+        import option;
+        import tactic;
+        import quotation;
+        fn observe(n: Nat) → Nat { n }
+        theorem keep(n: Nat): observe(n) = n { refl }
+        fn observation() → Tac<Expr> {
+            let g <- goal();
+            match <- match_pat(g.target, quote_pat(observe($i) = $i)) {
+                None => fail("unrelated observation", []),
+                Some(m) => {
+                    quote_term(m, keep($i))
+                },
+            }
+        }
+    "#).unwrap();
+    // The two calls even compute to the same value. The rule should
+    // recognize only the declaration from its own module.
+    e.elab_module_source("client", r#"
+        import rules;
+        fn observe(n: Nat) → Nat { n }
+        theorem keep(n: Nat): n = n { refl }
+        theorem right(n: Nat): rules::observe(n) = n { by observation() }
+    "#).unwrap();
+    let msg = refused_in(e, r#"
+        import client;
+        import rules;
+        theorem wrong(n: Nat): client::observe(n) = n { by observation() }
+    "#);
+    assert!(msg.contains("unrelated observation"), "{msg}");
+}
+
+#[test]
+fn tactic_quotation_names_can_still_be_shadowed() {
+    check("fn quote_pat(n: Nat) → Nat { n }
+           theorem ordinary(quote_term: Nat → Nat, n: Nat): quote_term(quote_pat(n)) = quote_term(n) { refl }");
+}
