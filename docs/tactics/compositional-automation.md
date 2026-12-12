@@ -9,7 +9,7 @@ implementing binder handling, search control and proof reconstruction again.
 Suppose a function updates one slot and must reestablish
 `SwissValid(m, ctrl, slots2, len, empties)`. The context contains a proof
 `v` of the same invariant over `slots`, a definition of `slots2` as a
-write, and a theorem that the key projection agrees at every index.
+write, a bound on the slot index and the old key at that index.
 
 The author of `InsertResultSpec` gives its `valid` field the default
 `:= by preserve()`. The caller supplies the binding at the written key and omits
@@ -19,8 +19,9 @@ unfolding the implementation of the hash function.
 1. Compare the applications of `SwissValid`. Only the slots argument changed.
 2. Recognize the new slots as a write to the old slots. Specialize the
    registered length preservation theorem at this write.
-3. Recognize the local projection equation as a bridge between reads of
-   the old and new slots. Use it only where a field observes those slots.
+3. Specialize `slot_key_preserved` using the write, bound and old key.
+   This gives a key equation at every index. Use it only where a field
+   observes those slots.
 4. Reuse unchanged fields. For other fields, transport the old proof,
    including inputs to implications in the reverse direction.
 5. Submit the resulting constructor application to Heather's ordinary
@@ -103,7 +104,8 @@ record construction even though both misses still transport.
   trigger must identify the write. The planner tries the actual arguments
   from its spine, including implicit parameters. It retains saturated
   observation equations relating the old and new states. Quantified local
-  read laws can be supplied by a theorem applied to the concrete states.
+  read laws can be supplied by a theorem applied to the concrete states
+  or [derived at the write](#deriving-write-facts) with `WriteRule`.
 - [Transport](../../lib/std/tactic/solver_frame.hthr) accepts the same
   prepared evidence whether the author supplied it or discovery found it.
   It matches each rule against the current obligation, checks its premises
@@ -137,7 +139,7 @@ The kernel remains the authority on each proof.
 
 ## Roadmap
 
-T1 through T7 are implemented. The [proof defaults](#proof-defaults) use
+T1 through T8 are implemented. The [proof defaults](#proof-defaults) use
 the planning layer at selected declarations.
 
 | Wave | Useful increment | Acceptance test |
@@ -149,6 +151,7 @@ the planning layer at selected declarations.
 | T5. Quotation and planning | Elaborate scoped term patterns, separate pure planning from proof emission, compile hot algorithms | Replace manual head analysis in two solvers, measure both request count and latency |
 | T6. Proof defaults | Opt in at a library's proof parameters or record fields once the solver is predictable | Omit routine preservation arguments and report a precise failed field on a broken update |
 | T7. Observation preservation | Discover read laws and specialize guard theorems for a quantified equivalence | Omit other-key proofs on all three SwissTable writes and reject a guard about another index |
+| T8. Derive write facts | Match nested writes in theorem statements and discharge local conditions | Derive SwissTable key preservation, packed reads and counter changes and refuse an incorrect payload |
 
 Freshness is specific to the uniqueness obligation. A cache can
 legitimately evict an entry on collision. In the small `cache_replace`
@@ -415,8 +418,8 @@ A read can use one guard to solve a side condition. Guards never chain.
 
 `InsertResultSpec.maps_other` and `RemoveResultSpec.maps_other` use
 `:= by preserve_iff()`. The update proof now constructs its result
-with only `maps_key`. The fresh insertion proof still supplies the
-packed read laws and the evidence about the new key and old occupancy.
+with only `maps_key`. Fresh insertion supplies the key and occupancy
+evidence. The write planner derives the packed read laws.
 Deletion keeps its separate argument that the removed key is absent.
 The [client tests](../../lib/_tests/std/data/swiss_defaults_tests.hthr)
 check that evidence for a different index leaves `val_eq` unresolved.
@@ -434,6 +437,67 @@ The default budget is 4,096 host requests per equivalence. Use
 The [independent tests](../../lib/_tests/std/tactic/observation_tests.hthr)
 cover both orientations, missing premises, mismatched predicates,
 one-sided evidence and unrelated writes.
+
+## Deriving write facts
+
+Start with the statement you would apply by hand. For a single read,
+`write_fact()` recognizes existing `FrameRule` theorems such as the one
+registered in `owned_laws`.
+
+```heather
+theorem written(xs: List<Nat>, i, x: Nat, inside: i < xs.len()):
+    xs.put(i, x).nth(i) = Some(x) { by write_fact() }
+```
+
+A theorem may also describe an entire family of reads. In the
+[list example](../../lib/_tests/std/tactic/write_tests.hthr), replacing
+a cell preserves every mark if the old mark at the write already agrees.
+Here the index expression and the structure of the payload both matter.
+
+```heather
+theorem mark_put(xs: List<PairCell>, i, k, x: Nat, inside: i + 1 < xs.len(),
+    same: cell(xs, i + 1).mark = k, j: Nat):
+    cell(xs.put(i + 1, PairCell(k, x)), j).mark = cell(xs, j).mark {
+    xs.project_put(i + 1, PairCell(k, x), PairCell(0, 0), λ e => e.mark, inside, same, j)
+}
+
+register def marks: WriteRule = WriteRule(name_of(List::put), [name_of(mark_put)]);
+```
+
+The [write solver](../../lib/std/tactic/solver_write.hthr) uses this
+registration in two ways.
+
+- **Transport a family of reads.** Put the write on the left of an
+  equation, along the first argument of the observation or under a
+  projection. Put the parameters determined by the write first, followed
+  by local premises and then the read indices and read conditions.
+  The planner matches the write subterm against the concrete change.
+  It uses the conclusion matcher on a reflexive equation under the
+  theorem's binders, so repeated parameters must agree. It applies the
+  determined prefix, proves the leading conditions from locals and
+  leaves the first undetermined dependent input (`j` here) for the
+  read site. Only an equation bridging the actual changed arguments
+  enters `preserve()`, `push_inv()` or `preserve_iff()`. Pass
+  `derives := []` to disable this source of evidence.
+- **Prove a particular fact.** Add theorems such as a count equation
+  to `facts := [...]` on the same registration. `write_fact()` opens up
+  to twelve inputs, looks for a registered trigger within six edges of
+  the target and matches the entire conclusion. In registration order
+  it tries each rule's facts and reads, then the ordinary frame lemmas.
+  It uses local premises only. A failed application rolls back before
+  the next candidate. The default budget is 512 requests. Use
+  `rules := []` or `frames := []` to select the registries independently.
+
+In [SwissTable](../../lib/std/data/swiss_table.hthr), the theorem
+statements describe both the flat index `8 * g + l` and the nested
+packed byte write. Updating a value supplies the slot bound and old key
+equation, then constructs `HasBindingAt()` with both proofs omitted.
+Insertion and removal each construct `CtrlWrite()` for the changed
+control word. Its fields give the byte at the write, reads away from
+the write and both count changes. Deletion also derives vacancy from
+the new tag's range. The proofs still explain why the prior lane was
+available or occupied, how the probe order changes and why the counters
+fit. The generic tactics have no SwissTable vocabulary.
 
 ## Measuring progress
 
@@ -533,6 +597,24 @@ bindings, costing 13,943 requests. Deriving membership from the binding
 proof and filtering ground equations in the snapshot reduced that cost.
 The counts measure requests only. They exclude the separate declarations
 of the shared membership theorems.
+
+T8 shifts work from the three operation proofs into reusable theorems.
+The same selective checks gave the following counts. Lines count the
+body between the outer braces, including comments.
+
+| SwissTable proof | Body lines T7 → T8 | T7 requests | T8 requests |
+|---|---:|---:|---:|
+| Update | 11 → 6 | 1,932 | 2,297 |
+| Fresh insertion | 80 → 73 | 5,788 | 6,497 |
+| Removal | 92 → 87 | 2,806 | 3,091 |
+| Total | 183 → 166 | 10,526 | 11,885 |
+
+This adds 1,359 requests (12.9%). Fresh insertion uses 3,174 of
+4,096 requests for validity and 2,317 for observation preservation.
+Each `CtrlWrite()` costs 112 requests across three fields. The totals
+exclude checking the shared theorems themselves, including
+`ctrl_count_delta`. The SwissTable module grew overall as it acquired
+those reusable laws. Request counts do not measure elapsed time.
 
 Use the [research map](../research-tree-map.md) for measured baselines.
 Prefer request budgets on small tests and profile the real proofs too.

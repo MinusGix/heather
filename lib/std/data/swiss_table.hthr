@@ -32,6 +32,7 @@ import solver_laws;
 import solver_push_inv for tactics;
 // Clients constructing a result can also omit its preservation proof.
 import solver_transition::{preserve};
+import solver_write::{WriteRule, write_fact};
 import solver_observation::{ObservationRule, preserve_iff};
 import solver_frame for tactics;
 import triangular_probe;
@@ -387,7 +388,7 @@ record HasKeyAt(ctrl: List<u64>, slots: List<SwissEntry>, g, lane: Nat, k: u64) 
 
 record HasBindingAt(ctrl: List<u64>, slots: List<SwissEntry>, g, lane: Nat, k, v: u64) {
     key_at: HasKeyAt(ctrl, slots, g, lane, k) := by preserve(),
-    val_eq: slot_at(slots, 8 * g + lane).val = v,
+    val_eq: slot_at(slots, 8 * g + lane).val = v := by write_fact(),
 }
 
 spec fn SwissHas(ctrl: List<u64>, slots: List<SwissEntry>, k: u64) → Type {
@@ -1378,6 +1379,78 @@ theorem slot_at_put_other_lane(slots: List<SwissEntry>, ga, la: Nat, e: SwissEnt
     slot_at_put_other(slots, 8 * ga + la, e, 8 * g + l, slot_idx_ne(g, l, ga, la, ll, ll0, ne))
 }
 
+// Specialize the write bounds once, leaving just the read coordinates
+// and the conditions on that read for the transport tactics.
+theorem ctrl_byte_away(ctrl: List<u64>, g0, l0: Nat, tag: u64,
+    g0_lt: g0 < ctrl.len(), l0_lt: l0 < 8, g, lane: Nat, ll: lane < 8, ne: (g = g0 ∧ lane = l0) → False):
+    ctrl_byte_at(ctrl.put(g0, set_ctrl_byte(ctrl_at(ctrl, g0), BitVec::ofNat(l0), tag)), g, lane) = ctrl_byte_at(ctrl, g, lane)
+{ ctrl_byte_at_put_other(ctrl, g0, l0, tag, g, lane, g0_lt, l0_lt, ll, ne) }
+
+theorem vacant_after_write(ctrl: List<u64>, g, l: Nat, tag: u64,
+    gl: g < ctrl.len(), ll: l < 8, fit: (tag & 0xff) = tag, ge: 0x80 <= tag):
+    ¬SlotFull(ctrl.put(g, set_ctrl_byte(ctrl_at(ctrl, g), BitVec::ofNat(l), tag)), g, l)
+{
+    λ f => {
+        let bad: (tag < 0x80) = rewrite(sym(ctrl_byte_at_put_same(ctrl, g, l, tag, gl, ll, fit)), f);
+        bv_omega
+    }
+}
+
+// A value-only update supplies the old key at this index. No such
+// equation is available for insertion into a previously vacant lane.
+theorem slot_key_preserved(slots: List<SwissEntry>, idx: Nat, key, val: u64,
+    lt: idx < slots.len(), same: slot_at(slots, idx).key = key, i: Nat):
+    slot_at(slots.put(idx, SwissEntry(key, val)), i).key = slot_at(slots, i).key
+{
+    slots.project_put(idx, SwissEntry(key, val), SwissEntry(0, 0), λ e => e.key, lt, same, i)
+}
+
+theorem slot_value_written(slots: List<SwissEntry>, idx: Nat, key, val: u64, lt: idx < slots.len()):
+    slot_at(slots.put(idx, SwissEntry(key, val)), idx).val = val
+{ rewrite slot_at_put_same(slots, idx, SwissEntry(key, val), lt); refl }
+
+theorem slot_key_written(slots: List<SwissEntry>, idx: Nat, key, val: u64, lt: idx < slots.len()):
+    slot_at(slots.put(idx, SwissEntry(key, val)), idx).key = key
+{ rewrite slot_at_put_same(slots, idx, SwissEntry(key, val), lt); refl }
+
+// Combine the list and packed-word updates once. The caller reasons
+// about one replaced byte, independently of the two storage layers.
+theorem ctrl_count_delta(ctrl: List<u64>, g, l: Nat, tag: u64,
+    gl: g < ctrl.len(), ll: l < 8, fit: (tag & 0xff) = tag):
+    (list_count_full(ctrl.put(g, set_ctrl_byte(ctrl_at(ctrl, g), BitVec::ofNat(l), tag))) +
+        byte_is_full(ctrl_byte(ctrl_at(ctrl, g), l)) = list_count_full(ctrl) + byte_is_full(tag)) ∧
+    (list_count_empty(ctrl.put(g, set_ctrl_byte(ctrl_at(ctrl, g), BitVec::ofNat(l), tag))) +
+        byte_is_empty(ctrl_byte(ctrl_at(ctrl, g), l)) = list_count_empty(ctrl) + byte_is_empty(tag))
+{
+    let w = ctrl_at(ctrl, g);
+    let v = set_ctrl_byte(w, BitVec::ofNat(l), tag);
+    And({
+        let lp = list_count_full_put(ctrl, g, v, gl);
+        let wp = word_count_full_set(w, tag, l, ll);
+        let mask = cong_fn(byte_is_full, fit);
+        omega
+    }, {
+        let lp = list_count_empty_put(ctrl, g, v, gl);
+        let wp = word_count_empty_set(w, tag, l, ll);
+        let mask = cong_fn(byte_is_empty, fit);
+        omega
+    })
+}
+
+register def swiss_put_facts: WriteRule = WriteRule(name_of(List::put), [
+    name_of(ctrl_byte_away), name_of(slot_key_preserved), name_of(slot_at_put_other_lane),
+], facts := [name_of(ctrl_count_delta), name_of(ctrl_byte_at_put_same), name_of(slot_key_written), name_of(slot_value_written), name_of(vacant_after_write)]);
+
+// Collect the written byte, the reads away from it and both counter
+// equations at the concrete control write.
+record CtrlWrite(ctrl, after: List<u64>, g, l: Nat, tag: u64) {
+    here: ctrl_byte_at(after, g, l) = tag := by write_fact(),
+    other: (i, j: Nat) → j < 8 → ((i = g ∧ j = l) → False) →
+        ctrl_byte_at(after, i, j) = ctrl_byte_at(ctrl, i, j) := by write_fact(),
+    counts: (list_count_full(after) + byte_is_full(ctrl_byte(ctrl_at(ctrl, g), l)) = list_count_full(ctrl) + byte_is_full(tag)) ∧
+        (list_count_empty(after) + byte_is_empty(ctrl_byte(ctrl_at(ctrl, g), l)) = list_count_empty(ctrl) + byte_is_empty(tag)) := by write_fact(),
+}
+
 // An empty lane away from the write was already empty. Only the written
 // lane needs a reason why the old group had an empty lane.
 theorem group_empty_before_write(ctrl, ctrl2: List<u64>, ga, la: Nat,
@@ -1403,15 +1476,10 @@ theorem swiss_update_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     InsertResultSpec(m, ctrl, slots, key, val, ctrl, slots.put(8 * g0 + l0, SwissEntry(key, val)), len_u, empties_u)
 {
     let idx = 8 * g0 + l0;
-    let entry = SwissEntry(key, val);
     let sl_lt: (idx < slots.len()) = omega(hk0.group_lt, hk0.lane_lt, v.ctrl_len, v.slots_len);
-    let slots2 = slots.put(idx, entry);
-    let s0 = slot_at_put_same(slots, idx, entry, sl_lt);
     let prior_key = hk0.key_eq;
-    let key_same: ((i: Nat) → slot_at(slots2, i).key = slot_at(slots, i).key) =
-        slots.project_put(idx, entry, SwissEntry(0, 0), λ e => e.key, sl_lt, prior_key);
     InsertResultSpec(
-        maps_key := Exists(g0, Exists(l0, HasBindingAt(val_eq := { rewrite s0; refl }))),
+        maps_key := Exists(g0, Exists(l0, HasBindingAt())),
     )
 }
 
@@ -1447,34 +1515,28 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
     let ctrl2 = ctrl.put(ga, aw2);
     let slots2 = slots.put(idx0, SwissEntry(key, val));
     let changed = λ (g: Nat) (l: Nat) => dec_slot_pair(g, l, ga, la);
-    let cb_same = ctrl_byte_at_put_same(ctrl, ga, la, h2, ga_lt_ctrl, h_la, h2_ff);
-    let cb_other: ((g, lane: Nat) → lane < 8 → ((g = ga ∧ lane = la) → False) → ctrl_byte_at(ctrl2, g, lane) = ctrl_byte_at(ctrl, g, lane)) =
-        λ g lane ll ne => ctrl_byte_at_put_other(ctrl, ga, la, h2, g, lane, ga_lt_ctrl, h_la, ll, ne);
+    let cw: CtrlWrite(ctrl, ctrl2, ga, la, h2) = CtrlWrite();
     let old_b = ctrl_byte(aw, la);
     let old_ge_80: (0x80 <= old_b) = match h_avail {
         Inl(e) => { let eq: (old_b = 0x80) = e; bv_omega },
         Inr(d) => { let eq: (old_b = 0xfe) = d; bv_omega },
     };
     let old_not_full: (¬SlotFull(ctrl, ga, la)) = λ _ => bv_omega;
-    let s0 = slot_at_put_same(slots, idx0, SwissEntry(key, val), idx0_lt);
-    let written: (slot_at(slots2, idx0).key = key) = { rewrite s0; refl };
-    let sl_other = slot_at_put_other_lane(slots, ga, la, SwissEntry(key, val), h_la);
+    let written: (slot_at(slots2, idx0).key = key) = by write_fact();
     let len2_eq: ((len_u + 1).toNat() = list_count_full(ctrl2)) = {
         let fl: (16 * ng < U64_MOD) = v.fits;
         let len_le_cap = swiss_valid_counts_le(m, ctrl, slots, len_u, empties_u);
         let u64_eq = U64_MOD_pow();
         let len1_nat = BitVec::toNat_add_of_lt(64, len_u, 1, { omega });
-        let lp = list_count_full_put(ctrl, ga, aw2, ga_lt_ctrl);
-        let wp = word_count_full_set(aw, h2, la, h_la);
+        let delta = cw.counts.left;
         let bf_old = byte_is_full_of_ge(old_b, old_ge_80);
-        let bf_new = trans(cong_fn(byte_is_full, h2_ff), byte_is_full_of_lt(h2, h2_lt));
+        let bf_new = byte_is_full_of_lt(h2, h2_lt);
         let leq = v.len_eq;
         omega
     };
     let emp2_pair: (new_empties.toNat() = list_count_empty(ctrl2) ∧ 0 < new_empties.toNat()) = {
-        let lp = list_count_empty_put(ctrl, ga, aw2, ga_lt_ctrl);
-        let wp = word_count_empty_set(aw, h2, la, h_la);
-        let be_new = trans(cong_fn(byte_is_empty, h2_ff), byte_is_empty_of_ne(h2, λ _ => bv_omega));
+        let delta = cw.counts.right;
+        let be_new = byte_is_empty_of_ne(h2, λ _ => bv_omega);
         let eeq = v.empties_eq;
         let epos = v.empties_pos;
         match h_avail {
@@ -1492,12 +1554,12 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
             },
         }
     };
-    let emp_mono = group_empty_before_write(ctrl, ctrl2, ga, la, cb_other, λ e => {
-        let eq: (h2 = 0x80) = trans(sym(cb_same), e);
+    let emp_mono = group_empty_before_write(ctrl, ctrl2, ga, la, cw.other, λ e => {
+        let eq: (h2 = 0x80) = trans(sym(cw.here), e);
         false_elim({ bv_omega })
     });
     let tag_here: (ctrl_byte_at(ctrl2, ga, la) = swiss_h2(slot_at(slots2, idx0).key)) =
-        { rewrite cb_same, written; refl };
+        { rewrite cw.here, written; refl };
     let probe_here: ((step, s: Nat) → step < ng → probe_group(m, swiss_h1(slot_at(slots2, idx0).key), step) = ga →
         s < step → ¬GroupHasEmpty(ctrl2, probe_group(m, swiss_h1(slot_at(slots2, idx0).key), s))) =
         λ step s => {
@@ -1510,8 +1572,7 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
     let valid_ctrl = valid_ctrl_put_byte(ctrl, ga, la, h2, v.valid_ctrl, ga_lt_ctrl, h_la, Inl({ rewrite h2_ff; h2_lt }));
     InsertResultSpec(
         maps_key := Exists(ga, Exists(la, HasBindingAt(
-            HasKeyAt({ rewrite ctrl.len_put(ga, aw2); ga_lt_ctrl }, h_la, rewrite(sym(cb_same), in := h2_lt), written),
-            { rewrite s0; refl }))),
+            key_at := HasKeyAt({ rewrite ctrl.len_put(ga, aw2); ga_lt_ctrl }, h_la, rewrite(sym(cw.here), in := h2_lt), written)))),
     )
 }
 
@@ -1684,17 +1745,13 @@ theorem swiss_remove_present_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEnt
         True => { omega },
         False => { omega },
     };
-    let tag_not_full: (¬(tag < 0x80)) = λ _ => bv_omega;
-    let cb_same = ctrl_byte_at_put_same(ctrl, g0, l0, tag, g0_lt_ctrl, l0_lt, tag_ff);
-    let cb_other: ((g, lane: Nat) → lane < 8 → ((g = g0 ∧ lane = l0) → False) → ctrl_byte_at(ctrl2, g, lane) = ctrl_byte_at(ctrl, g, lane)) =
-        λ g lane ll ne => ctrl_byte_at_put_other(ctrl, g0, l0, tag, g, lane, g0_lt_ctrl, l0_lt, ll, ne);
+    let cw: CtrlWrite(ctrl, ctrl2, g0, l0, tag) = CtrlWrite();
     // Exact `len` and `empties` updates:
     let old_b = ctrl_byte(w, l0);
     let bf_old = byte_is_full_of_lt(old_b, f0);
-    let bf_new = trans(cong_fn(byte_is_full, tag_ff), byte_is_full_of_ge(tag, tag_ge_80));
+    let bf_new = byte_is_full_of_ge(tag, tag_ge_80);
     let be_old = byte_is_empty_of_ne(old_b, λ _ => bv_omega);
-    let lp_f = list_count_full_put(ctrl, g0, w2, g0_lt_ctrl);
-    let wp_f = word_count_full_set(w, tag, l0, l0_lt);
+    let full_delta = cw.counts.left;
     let len_pos: (0 < len_u.toNat()) = { let leq = v.len_eq; omega };
     let len1_nat = toNat_sub(64, len_u, 1, len_pos);
     let next_len_eq: (remove_next_len(len_u, code) = len_u - 1) =
@@ -1709,21 +1766,20 @@ theorem swiss_remove_present_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEnt
     let emp2_pair: (next_emp.toNat() = list_count_empty(ctrl2) ∧ 0 < next_emp.toNat()) = {
         let fl: (16 * ng < U64_MOD) = v.fits;
         let u64_eq = U64_MOD_pow();
-        let lp_e = list_count_empty_put(ctrl, g0, w2, g0_lt_ctrl);
-        let wp_e = word_count_empty_set(w, tag, l0, l0_lt);
+        let delta = cw.counts.right;
         let eeq = v.empties_eq;
         let epos = v.empties_pos;
         let e1_nat = BitVec::toNat_add_of_lt(64, empties_u, 1, { omega });
         match c: emp.eq_bit(0) {
             True => {
                 let tag_fe: (tag = 0xfe) = cong_fn(λ (b: Bool) => if !b { (0x80: u64) } else { 0xfe }, c);
-                let be_new: (byte_is_empty(tag & 0xff) = 0) = cong_fn(byte_is_empty, trans(tag_ff, tag_fe));
+                let be_new: (byte_is_empty(tag) = 0) = cong_fn(byte_is_empty, tag_fe);
                 let p1: (empties_u.toNat() = list_count_empty(ctrl2)) = { omega };
                 And(p1, v.empties_pos)
             },
             False => {
                 let tag_80: (tag = 0x80) = cong_fn(λ (b: Bool) => if !b { (0x80: u64) } else { 0xfe }, c);
-                let be_new: (byte_is_empty(tag & 0xff) = 1) = cong_fn(byte_is_empty, trans(tag_ff, tag_80));
+                let be_new: (byte_is_empty(tag) = 1) = cong_fn(byte_is_empty, tag_80);
                 let p1: ((empties_u + 1).toNat() = list_count_empty(ctrl2)) = { omega };
                 let p2: (0 < (empties_u + 1).toNat()) = { omega };
                 And(p1, p2)
@@ -1731,21 +1787,21 @@ theorem swiss_remove_present_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEnt
         }
     };
     // Deletion writes an empty byte only if this group already had one.
-    let emp_mono = group_empty_before_write(ctrl, ctrl2, g0, l0, cb_other, λ e80 => {
+    let emp_mono = group_empty_before_write(ctrl, ctrl2, g0, l0, cw.other, λ e80 => {
         let emp_nz: (emp ≠ 0) = λ z => {
             let tag_fe: (tag = 0xfe) = cong_fn(λ (x: u64) => if !(x.eq_bit(0)) { (0x80: u64) } else { 0xfe }, z);
-            let bad: ((0xfe: u64) = 0x80) = trans(sym(tag_fe), trans(sym(cb_same), e80));
+            let bad: ((0xfe: u64) = 0x80) = trans(sym(tag_fe), trans(sym(cw.here), e80));
             bv_omega
         };
         swar_match_empty_has_lane(w, vw, emp_nz)
     });
-    let vacant: (¬SlotFull(ctrl2, g0, l0)) = λ f => tag_not_full(rewrite(sym(cb_same), f));
+    let vacant: (¬SlotFull(ctrl2, g0, l0)) = by write_fact();
     let away = other_lane_of_full(ctrl2, g0, l0, vacant);
     let valid_ctrl = valid_ctrl_put_byte(ctrl, g0, l0, tag, v.valid_ctrl, g0_lt_ctrl, l0_lt, tag_valid);
     RemoveResultSpec(
         not_has_key := λ h => {
             let ⟨g, l, hk⟩ = h;
-            let old: HasKeyAt(ctrl, slots, g, l, key) = by frame_from(hk, [ctrl.len_put(g0, w2), cb_other], via := [away]);
+            let old: HasKeyAt(ctrl, slots, g, l, key) = by frame_from(hk, [ctrl.len_put(g0, w2), cw.other], via := [away]);
             away(g, l, hk.full, v.no_dup(g, l, g0, l0, old.group_lt, old.lane_lt, g0_lt_ctrl, l0_lt, old.full, f0, trans(old.key_eq, sym(k0_eq))))
         },
         len_present := λ _ => { rewrite next_len_eq; omega },

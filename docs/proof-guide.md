@@ -188,6 +188,14 @@ Prefer these over hand-written `j` motives:
   laws in scope, or overrides the default with `valid := proof`. Failure
   names the first field that could not be rebuilt. Use `:= known` for
   unchanged facts. See the [worked example](tactics/compositional-automation.md#proof-defaults).
+- **Derive a fact about a write** with `by write_fact()`. Import
+  `solver_write::{WriteRule, write_fact}` for a public default. The
+  existing frame lemmas in `owned_laws` handle a same-index read with
+  a local bound. For nested writes, register a read equation with
+  `WriteRule(name_of(List::put), [name_of(keep)])`. Put write parameters
+  and their premises before the read index. The preservation tactics
+  specialize it automatically. Use `facts := [...]` for direct results
+  such as count changes. See the [examples](tactics/compositional-automation.md#deriving-write-facts).
 - **Preserve a record invariant** with `by push_inv()` from
   `import solver_push_inv for tactics;` or `import tactics;`. Keep a
   single prior instance in scope. Bind the operation's read equations,

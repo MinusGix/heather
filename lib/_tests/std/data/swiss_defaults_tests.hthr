@@ -5,6 +5,7 @@ import list;
 import bitvec;
 import owned;
 import swiss_table;
+import swiss_swar;
 
 theorem binding_update(ctrl: List<u64>, before, after: List<SwissEntry>, g, lane: Nat, k, v: u64,
     old: HasKeyAt(ctrl, before, g, lane, k),
@@ -58,4 +59,31 @@ theorem unrelated_write(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, i, j: 
     InsertResultSpec(m, ctrl, slots, k, v, ctrl, slots.put(i, e), len, emp)
 {
     InsertResultSpec(valid := valid, maps_key := present)
+}
+
+// Just the old key and the bound. Both fields are inferred at the write.
+theorem binding_written(ctrl: List<u64>, slots: List<SwissEntry>, g, l: Nat, k, v: u64,
+    old: HasKeyAt(ctrl, slots, g, l, k), inside: 8 * g + l < slots.len()):
+    HasBindingAt(ctrl, slots.put(8 * g + l, SwissEntry(k, v)), g, l, k, v)
+{
+    let prior_key = old.key_eq;
+    HasBindingAt()
+}
+
+// expect-error: no applicable write theorem
+theorem wrong_payload(ctrl: List<u64>, slots: List<SwissEntry>, g, l: Nat, k, v, other: u64,
+    old: HasKeyAt(ctrl, slots, g, l, k), inside: 8 * g + l < slots.len()):
+    HasBindingAt(ctrl, slots.put(8 * g + l, SwissEntry(k, v)), g, l, k, other)
+{
+    let prior_key = old.key_eq;
+    HasBindingAt()
+}
+
+// Without a byte-sized tag, the unmasked tag and the stored byte
+// need not agree. The derived control facts must require this premise.
+// expect-error: no applicable write theorem
+theorem unchecked_tag(ctrl: List<u64>, g, l: Nat, tag: u64, gl: g < ctrl.len(), ll: l < 8):
+    CtrlWrite(ctrl, ctrl.put(g, set_ctrl_byte(ctrl_at(ctrl, g), BitVec::ofNat(l), tag)), g, l, tag)
+{
+    CtrlWrite()
 }
