@@ -300,3 +300,9 @@ fn frame_auto(rules: List<FrameRule> := registered(FrameRule)) → Tac<Expr> {
         Accepted(plan) => execute_transition(plan, rules),
     }
 }
+
+// For proof defaults, keep the first failing field and stop at a fixed
+// request budget. The caller can always supply the proof explicitly.
+fn preserve(rules: List<FrameRule> := registered(FrameRule), budget: Nat := 4096) → Tac<Expr> {
+    within_requests(budget, frame_auto(rules := rules))
+}

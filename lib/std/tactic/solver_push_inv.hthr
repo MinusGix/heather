@@ -2789,7 +2789,7 @@ fn push_inv(frames: List<FrameRule> := registered(FrameRule), rules: List<GrindR
             lenses: List<LensRule> := registered(LensRule)) → Tac<Expr> {
     // Try one local transition before decomposing the whole goal. Keep
     // cs_grind's entry point independent of this additional inspection.
-    match <- attempt(within_requests(4096, frame_auto(rules := frames))) {
+    match <- attempt(preserve(rules := frames)) {
         Done(p) => pure(p),
         Failed(_, _) => cs_grind_with_depth([], [], 3, frames, rules, lenses),
     }
