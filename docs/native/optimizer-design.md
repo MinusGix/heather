@@ -1,34 +1,31 @@
 # A proved optimizer: plans replayed, rules as theorems, proofs requested
 
-Status: design agreed by Minus 2026-11-14 ("Good design"); built parts are
-named in §9.
+Status: design agreed by Minus 2026-11-14 ("Good design"). See §9 for
+implementation history and [§12](#12-writing-passes-in-heather) for
+proposed pass interfaces and examples on the owned path.
 
-> **Current State & Consolidation onto `bytes_level` (updated 2026-12-10):**
-> The proved plan-replayer optimizer (`Refines(p, replay(p, plan))`), baseline
-> searcher (`search_accepted`), and registered **`rule theorem`** rewrite rules
-> (`registered(RuleEntry)`, lifted from `function_ir_replay::Rule` into
-> `bytes_level_replay.hthr` + `bytes_level_search.hthr`) are **built and wired
-> into `compile-owned` on by default** (constant folding + imm32 fold guard,
+> **Current state of `bytes_level` (2026-12-12)**
+> The proved plan replayer, baseline searcher (`search_accepted`) and
+> library rules run by default in `compile-owned`. [`owned_plans`](../../lib/lang/ownership/owned_plans.hthr)
+> passes `[]` for additional rules in both search and replay. Bringing
+> user registrations to this path is open. Current optimizations include
+> constant folding + imm32 fold guard,
 > narrow 1/2/4/8-byte forwarding, dead reloads, merged leaves, branch facts,
 > dead-branch pruning, CSE modulo known constants & copies, spilling coalescing,
 > plus `Body`-IR small-leaf inlining in `owned.hthr` giving ~2× native solver
-> speedups).
+> speedups.
 >
 > **Two complementary user-extensible rewrite layers:**
-> - **`rule theorem` (`registered(RuleEntry)` — live on `FunctionIR` and `bytes_level`):**
->   Proved expression/peephole identities over IR word operators (`x + 0 = x`,
->   `(a + b) - b = a`, shifts/masks, `within` range facts; e.g.,
->   `lib/native/function_ir/function_ir_identities.hthr`,
->   `lib/native/function_ir/function_ir_rules.hthr`). Checked by `replay_with_sound`
->   at zero TCB cost; future work extends `rule theorem` to richer multi-op
->   word idioms (`rotl`/`bswap`/bounds) and `Body`-level fusion before placement.
-> - **`csimp theorem` (planned — `issues/csimp-verified-computational-replacement.md`):**
->   Whole-function computational replacement (`f(x̄) = f_fast(x̄)`, e.g.
->   `List::rev_fast_eq_rev`) applied in $O(1)$ by `GlobalRef` in the bytecode
->   tactic VM / `#eval` and front of native lowering, so standard mathematical
->   definitions (`List::rev`, `Nat::pow`, `List::map`) keep clean definitional
->   proofs in the kernel while executing fast everywhere without dragging
->   pattern-matching or confluence hazards into the VM.
+> - **`rule theorem`** — `compile-x86` reads user registrations. The bytes-level
+>   replayer currently accepts only node premises and conclusions for rule edits.
+>   The library already proves [word identities](../../lib/native/function_ir/function_ir_identities.hthr)
+>   such as `x + 0 = x` and [range facts](../../lib/native/function_ir/function_ir_rules.hthr).
+>   `replay_with_sound` covers accepted bytes-level edits. Section 12
+>   explores how to make the range facts available there too.
+> - **`csimp theorem`** — [whole-function replacement](../../issues/csimp-verified-computational-replacement.md)
+>   runs in the evaluator, including tactics and `heather eval`. The kernel
+>   still unfolds the mathematical definition. Conditional selection of a
+>   native implementation is a separate design question.
 >
 > **Remaining consolidation work on `bytes_level`:**
 > 1. Finish `translated_runs_as_old` and retire `FunctionIR`'s separate
@@ -978,3 +975,307 @@ refinement. The request, a compiler whose optimizations name the proposition
 they lack and take the programmer's theorem as the answer, is this design's
 own. Deciding a bounds test by a path of orders from the index to the
 length is ABCD (Bodik, Gupta and Sarkar), with the path kept as the proof.
+
+## 12. Writing passes in Heather
+
+These are **pseudocode sketches for discussion**. The examples use the
+structured [bytes-level IR](../../lib/native/bytes_level/bytes_level.hthr)
+that `owned fn` targets. A routine has a tree of sequences, branches,
+calls and loops. A leaf contains instructions. A loop passes values to
+its next iteration with `Again` and returns values with `Leave`. We can
+try these ideas without introducing a second control-flow graph.
+
+### What does a library author write?
+
+Suppose a codec repeatedly masks small values. The author proves one
+word identity, writes a recognizer when matching needs help, and chooses
+where to run it. Adapted from the existing [mask learner](../../examples/x86-native/own_learner.hthr).
+
+```heather
+rule theorem mask_low(x: u64, k, hi: Nat,
+    small: x.within(0, hi), fits: hi < 2^k):
+    x & word(2^k - 1) = x { ... }
+
+register def remove_masks = on_compute(BitAnd, λ site => {
+    let (x, mask) = site.operands()
+    let k = low_mask_width(site.constant(mask)?)?
+    let bound = site.ask(UpperBound(x))?
+    site.apply(mask_low, x, k, bound)
+})
+
+def codec_pipeline = pipeline([
+    analyze(ranges),
+    walk([fold, combine, remove_masks, early_cse, memory]),
+    prune_branches,
+    dead_code,
+])
+```
+
+Here `?` declines a candidate when a request fails. `site.apply` builds a
+proposal with references to the evidence used. A learner can guess the
+wrong mask width. Replay must then refuse the replacement. A user who
+only adds a rule with directly matchable premises needs no recognizer.
+
+Registration makes a strategy available by name. A pipeline selects and
+orders strategies. Try the standard pipeline and a library's additions
+through the same interface. In particular, importing a codec needn't run
+its recognizer over every routine in the project.
+
+### Small edits in one walk
+
+[Search](../../lib/native/bytes_level/bytes_level_search.hthr) and
+[replay](../../lib/native/bytes_level/bytes_level_replay.hthr) already
+support the edits below. The callbacks and indexes are proposed conveniences.
+Give callbacks a view of the original program at the site. If a later
+pass needs the edited program, run it on the accepted result. Scope
+cached facts to that input and recompute invalidated facts on demand.
+
+```heather
+// InstCombine. Index matchers by the root operator.
+fn combine(site) {
+    for rule in site.rules_for(site.op) {
+        if let Some(args) = rule.match(site) {
+            site.try(Rule(rule, args))
+        }
+    }
+}
+
+// EarlyCSE. Only a dominating, still available value can be reused.
+fn early_cse(site) {
+    let key = (site.op, site.width, site.operand_versions())
+    let prior = site.available.get(key)?
+    if cheaper_to_copy(site) { site.try(Reuse(prior)) }
+}
+
+// Store-to-load forwarding and a deliberately narrow DSE.
+fn memory(site) {
+    match site.instr {
+        Load(..)  => site.try(Forward),
+        Store(..) => if site.next_memory_op_overwrites_here() {
+            site.try(DropStore)
+        },
+        _ => skip,
+    }
+}
+
+// DCE after rewriting. A word can be read at several widths.
+fn dead_code(routine) {
+    let live = demand_closure(routine.results, routine.body.roots())
+    for op in routine.computes() {
+        if !live.reads_any_view(op.output) { op.try(Drop) }
+    }
+}
+```
+
+The walk invalidates overwritten values and intersects availability at
+joins. Replay checks the actual operands and widths. The current
+`DropStore` checks a later store of the same width at the same place
+with only eligible word operations between. Extending this to two
+different references needs evidence about overlap. An unused result
+alone gives no permission to remove an effect.
+
+For speed, share the walk, index by opcode and stop trying edits at a
+site after one is accepted. Recompute liveness after edits that remove
+uses. The [fixed-point proof](../../lib/_tests/native/bytes_level/bytes_level_replay_tests.hthr)
+applies when the only changing input is the live views. Adding facts
+that change between rounds would require a stronger stopping test.
+
+### Conditional propagation and SimplifyCFG
+
+Consider `if zero_extend(b: u8) < 256 { use(b) } else { fallback() }`.
+The interesting artifact is a short explanation for the branch. A
+worklist deciding which values and paths to visit can stay in Heather.
+
+```heather
+// Search, in the style of sparse conditional constant propagation.
+fn visit(edge, incoming) {
+    let state = join_reachable(edge.target, incoming)
+    if !state.changed { return }
+    match edge.target {
+        Compute(op) => publish(op.output, ranges.transfer(op, state)),
+        Branch(c, yes, no) => match state.ask(Bit(c)) {
+            Known(bit, why) => {
+                propose(Prune(c, bit, why))
+                enqueue(arm(bit, yes, no), state.assume(c, bit))
+            },
+            Unknown => {
+                enqueue(yes, state.assume(c, True))
+                enqueue(no,  state.assume(c, False))
+            },
+        },
+        ...
+    }
+}
+
+// One possible replay trace for the comparison.
+r0 = within_narrow(b, 8)           // x = resize(b, 64), x in [0,255]
+r1 = within_const(256)             // n in [256,256]
+r2 = below_yes(x, n, r0, r1)      // x < n, after weakening n's upper bound
+Prune(condition, True, r2)
+```
+
+A proposal is final only after the relevant incoming paths have been
+accounted for. If a later edge widens a range, revisit dependent uses
+and withdraw stale proposals. At a join, replay needs evidence from
+every possible predecessor, including proof for any edge ruled out.
+The smallest interval containing 3 on one arm and 7 on the other is
+`[3,7]`. Taking either arm's constant would miscompile the program.
+
+One way to make information propagation reusable is to let an analysis
+provide a meaning and checked transfer operations ([domains, §9.1](optimizer-rules-design.md#91-domains-an-analysis-is-one-registered-thing)).
+For example, the range join above could be supplied entirely in Heather.
+
+```heather
+register def ranges = Domain {
+    holds = λ r x => r.lo <= x.toNat() ∧ x.toNat() <= r.hi,
+    join = λ a b => Range(min(a.lo, b.lo), max(a.hi, b.hi)),
+    join_sound = interval_hull_contains_either,
+    transfer = derive_from(range_rules),
+    ...
+}
+```
+
+Each transfer must preserve `holds`. For a wrapping addition, return an
+unknown range unless the bounds justify a tighter result. On a write,
+invalidate facts about the old value. A loop header needs the induction
+check below even if every individual word rule is sound.
+
+This needs a new way to check facts. The [rules](../../lib/native/function_ir/function_ir_rules.hthr)
+exist, but `facts_walked` supplies an empty range map and
+`premises_known` rejects `Within`. Today's `Prune` reads a known bit
+from the original path. A proposed fold in another leaf cannot by
+itself justify pruning. Try attaching the derivation to the branch
+first. Share repeated premises by index. Test a real one-byte `Load`
+separately from `Resize`, since it needs a different producer of the
+range fact.
+
+### LICM, strength reduction and unrolling
+
+The interface changes for a pass that changes loop state. Give the
+author a way to describe a simulation (§6). Provide reusable moves for
+common simulations so most passes only choose where to use them.
+
+```heather
+fn licm(loop) {
+    for op in loop.computes_in_dependency_order() {
+        if op.pure_total() && loop.inputs_invariant(op) && worth_hoisting(op) {
+            loop.try(Hoist(op, fresh_parameter()))
+        }
+    }
+}
+
+fn strength_reduce(loop) {
+    let i = loop.induction_variable(start = 0, step = 1)?
+    let offset = loop.find_word_product(i, 8)?
+    loop.try(Carry(offset, init = 0, next = λ j => j + 8,
+                   relation = λ i j => j == 8 * i))
+}
+
+fn unroll_small(loop) {
+    if loop.small_enough() && budget.allows_copy(loop) {
+        loop.try(Unroll(2))
+    }
+}
+```
+
+- **Hoist.** Compute the value once before the loop and thread it
+  through every `Again`. Check availability on entry, operand stability
+  and fresh names. A load or a division with an unknown divisor could
+  fail on a path that never executed it. Start with total word operations.
+- **Carry.** Prove `j = 8*i` at entry and after every back edge in the
+  word's modular arithmetic. This says nothing about permission to
+  dereference a pointer. A shift may already be cheaper than another
+  live register, so let the cost model decline.
+- **Unroll.** A new iteration runs the old body once, immediately honors
+  `Leave`, and runs a second copy only on `Again` with its updated state.
+  Preserve effect order and early exits. Check odd trip counts and exits
+  from either copy. Current branch pruning explicitly excludes arms
+  containing loop turns. This move needs its own loop proof.
+
+The same entry and back-edge checks can certify an invariant without
+changing the loop. Let search guess it using iteration or widening.
+Replay checks initiation and preservation once per edge. It needn't
+repeat the search for a fixed point.
+
+### Specialization at a call site
+
+The [Levenshtein scan](../../examples/owned-native/levenshtein.hthr)
+is an example where even perfect local range analysis falls short.
+`distance` allocates 256 words. A standalone `scan` has a length
+argument and treats a missing table entry as zero.
+
+```heather
+fn specialize_table(call) {
+    let len = call.length_of_argument(0)?
+    let full = call.ask(AtLeast(len, 256))?
+    if !budget.allows_inline(call) { return miss(CodeSize) }
+    call.try(InlineWithFacts(call.callee, [full]))
+}
+```
+
+Run propagation on the inlined copy. Transfer the proven length through
+the argument binding and into the loop, combine with the byte bound,
+then prune the lookup guard. Retain the public routine with its original
+behavior. If code growth is excessive, try one length test outside the
+loop with a fast and a generic body (§5). This is a natural place for a
+library author to choose a policy. The caller's evidence still has to
+reach each optimized use.
+
+### How much must a pass author prove?
+
+For existing edits the author writes only search. For a genuinely new
+move, let a Heather library supply a checker with a theorem, shared by
+any number of searches. One possible shape at program level is
+
+```heather
+record Move<W> {
+    check: (p: Program, witness: W) → Option<Program>,
+    sound: (p, q: Program) → (w: W) → check(p, w) = Some(q) → Refines(p, q),
+}
+
+register def unroll_move = Move(check_unroll, unroll_refines)
+```
+
+Here `W` might name just the routine, loop and factor. The checker builds
+the result itself. A library combinator should lift a local loop proof
+to the program theorem, so the author does not reprove the semantics of
+calls and I/O. Compose accepted stages with `refines_trans`. If a stage
+is refused or runs out of search fuel, keep the last checked program.
+A strategy can change without updating the proof of the move.
+
+### Reports and the first experiment
+
+Extend the [existing rule explanations](../../lib/native/function_ir/function_ir_explain.hthr)
+to `compile-owned`. Keep the `--explain-optimizer` and
+`--explain-optimizer=all` distinction. The existing owned `--report`
+selects an ELF harness. An illustrative report might read
+
+```text
+distance → scan    applied  prune lookup guard
+    index ≤ 255    byte load, zero extension
+    length ≥ 256   caller's stack allocation, unchanged through loop
+scan               missed   prune lookup guard
+    need length ≥ 256 at entry
+scan               skipped  unroll ×2
+    code growth exceeds budget
+```
+
+Read successes from the accepted plan. With full explanations enabled,
+capture missing facts, budget decisions and replay refusals separately.
+Use compact site and reason IDs and format them on demand. Keep report
+generation outside the proof and off the default hot path.
+
+The following experiments would distinguish the design choices.
+
+1. Port [`sub_self`](../../examples/x86-native/own_rule.hthr) to an owned
+   client. Resolve registrations at the client and give search and the
+   certificate the same ordered rule table. Check the emitted code and
+   the named explanation with and without the import.
+2. Try the byte comparison above outside a loop. Require a checked
+   derivation for 256. With a limit of 255, byte 255 must still take the
+   fallback. Port the mask learner as a second client of the same facts.
+3. Try the [Levenshtein and CRC32 table lookups](../library/levenshtein-design.md).
+   Record search steps, replay cost, emitted bytes and runtime separately.
+   Measure the default path with no user extensions too. That tells us
+   whether to invest next in better facts, cheaper scheduling or stronger
+   structural moves.
