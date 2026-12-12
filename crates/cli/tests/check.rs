@@ -1072,7 +1072,7 @@ fn a_json_run_is_a_stream_of_events_ending_in_its_exit_code() {
     assert!(verdict.contains("\"errors\":3"), "{verdict}");
     assert_eq!(
         events.last().unwrap(),
-        "{\"v\":1,\"event\":\"end\",\"status\":\"failed\",\"exit\":1,\"errors\":3,\"warnings\":0,\"served_by\":\"process\",\"run\":null}",
+        "{\"v\":1,\"event\":\"end\",\"status\":\"failed\",\"exit\":1,\"errors\":3,\"warnings\":0,\"hidden_warnings\":0,\"served_by\":\"process\",\"run\":null}",
         "the fixtures' workspace keeps no record (`[runs] keep = 0`), so the end names no run"
     );
     // Each diagnostic is numbered, says itself on one line, and names the

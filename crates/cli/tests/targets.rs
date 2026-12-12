@@ -82,22 +82,27 @@ fn a_declaration_target_needs_the_cache_and_names_one_declaration() {
     assert!(err.contains("error[cli/target-needs-cache]"), "{err}");
     assert!(err.contains("-P inner"), "{err}");
 
-    // A cold store has no prefix to replay, and says what to run.
-    let out = heather_in(&dir, &["check", "--cache-dir", "store", "good::double"]);
+    // A cold store has no prefix to replay: plain `--only` says what to
+    // run, and a declaration target runs it, checking the module whole.
+    let out = heather_in(&dir, &["check", "--cache", "--cache-dir", "cold", "--only", "double", "good.hthr"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("error[check/only-no-image]"), "{}", text(&out.stderr));
+    let out = heather_in(&dir, &["check", "--cache-dir", "store", "good::double"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("module `good` has no stored image to probe"), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).contains("good.hthr: ok (cache)"), "{}", text(&out.stdout));
 
     let warm = heather_in(&dir, &["check", "--cache-dir", "store", "good.hthr"]);
     assert_eq!(warm.status.code(), Some(0), "{}", text(&warm.stderr));
     let out = heather_in(&dir, &["check", "--cache-dir", "store", "good::double"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert!(text(&out.stderr).contains("--only good::double good.hthr"), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("--only good::double --only-fallback good.hthr"), "{}", text(&out.stderr));
     assert!(text(&out.stdout).contains("good.hthr: ok (only)"), "{}", text(&out.stdout));
 
     // A line inside a declaration names it; one between declarations does not.
     let out = heather_in(&dir, &["check", "--cache-dir", "store", "good.hthr:4"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert!(text(&out.stderr).contains("--only double good.hthr"), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("--only double --only-fallback good.hthr"), "{}", text(&out.stderr));
     let out = heather_in(&dir, &["check", "--cache-dir", "store", "good.hthr:8"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(text(&out.stderr).contains("line 8 of `good.hthr` is not inside a declaration"), "{}", text(&out.stderr));
@@ -176,7 +181,7 @@ fn source_from_e_or_stdin_is_a_module_of_its_own() {
     // The source is nowhere to check again.
     let again = heather_in(&dir, &["check", "@failed"]);
     assert_eq!(again.status.code(), Some(2));
-    assert!(text(&again.stderr).contains("refused only `<stdin>`"), "{}", text(&again.stderr));
+    assert!(text(&again.stderr).contains("every recorded check here was of `-e` or stdin source"), "{}", text(&again.stderr));
 
     for args in [
         &["check", "--import", "helper", "good.hthr"][..],
