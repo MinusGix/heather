@@ -38,29 +38,6 @@ import nat;
 import option;
 
 // ---------------------------------------------------------------------------
-// Outcomes
-
-theorem Ran::then_done<T, U>(r: Ran<T>, k: T → Ran<U>, x: U): r.then(k) = Done(x) → Exists<T>(λ a => (r = Done(a)) ∧ (k(a) = Done(x))) {
-    match r {
-        Done(a) => λ h => Exists(a, ⟨refl, h⟩),
-        Exited(_, _) => λ h => absurd(h),
-        Going(_) => λ h => absurd(h),
-        Stuck(_) => λ h => absurd(h),
-    }
-}
-
-theorem Ran::done_inj<T>(a, b: T, same: Done<T>(a) = Done<T>(b)): a = b {
-    cong_fn<Ran<T>, T>(λ r => match r { Done(x) => x, Exited(_, _) => a, Going(_) => a, Stuck(_) => a }, same)
-}
-
-theorem Ran::of_done<T>(o: Option<T>, io: Io, x: T): Ran::of(o, io) = Done(x) → o = Some(x) {
-    match o {
-        None => λ h => absurd(h),
-        Some(v) => λ h => cong_fn<T, Option<T>>(λ y => Some(y), Ran::done_inj<T>(v, x, h)),
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Ids bound in a scope
 
 fn listed(ids: List<Nat>, id: Nat) → Bool {
@@ -820,35 +797,6 @@ theorem branch_scopes_no(a, b: Locals, used, uy, un: List<Nat>, gy: (x: Nat) →
      frames_right(a, b, used, uy, un, gy, s.right)⟩
 }
 
-// A call's run, taken apart.
-record CallRan(calls: Calls(), callee: Nat, arguments, results: List<Typed>, c, after: Config) {
-    args: List<Value>,
-    answer: Answer,
-    read: read_values(arguments, c.locals) = Some(args),
-    answered: calls(callee, args, c.memory, c.io) = Done(answer),
-    locals: Locals,
-    bound: bind_values(results, answer.words, c.locals) = Some(locals),
-    lands: after = Config(locals, answer.heap, answer.io),
-}
-
-theorem call_ran(blocks: Blocks, calls: Calls(), fuel: Nat, callee: Nat, arguments, results: List<Typed>, c, after: Config,
-    ran: Body::Call(callee, arguments, results).run(blocks, calls, fuel, c) = Done(after)): CallRan(calls, callee, arguments, results, c, after) {
-    let one = Ran::then_done<List<Value>, Config>(Ran::of(read_values(arguments, c.locals), c.io), λ (args: List<Value>) =>
-        calls(callee, args, c.memory, c.io).then(λ (answer: Answer) =>
-            Ran::of(bind_values(results, answer.words, c.locals), answer.io).then(λ (l: Locals) => Done(Config(l, answer.heap, answer.io)))), after, ran);
-    let args = one.witness;
-    let two = Ran::then_done<Answer, Config>(calls(callee, args, c.memory, c.io), λ (answer: Answer) =>
-        Ran::of(bind_values(results, answer.words, c.locals), answer.io).then(λ (l: Locals) => Done(Config(l, answer.heap, answer.io))), after,
-        one.proof.right);
-    let a = two.witness;
-    let three = Ran::then_done<Locals, Config>(Ran::of(bind_values(results, a.words, c.locals), a.io), λ (l: Locals) => Done(Config(l, a.heap, a.io)), after,
-        two.proof.right);
-    CallRan(args := args, answer := a, read := Ran::of_done<List<Value>>(read_values(arguments, c.locals), c.io, args, one.proof.left),
-        answered := two.proof.left, locals := three.witness,
-        bound := Ran::of_done<Locals>(bind_values(results, a.words, c.locals), a.io, three.witness, three.proof.left),
-        lands := sym(Ran::done_inj<Config>(Config(three.witness, a.heap, a.io), after, three.proof.right)))
-}
-
 theorem empty_scoped(): Scoped(Locals::empty(), [], []) { ⟨trivial, λ id loc never => absurd(never)⟩ }
 
 // An id the scope never binds is zero in the valuation.
@@ -861,38 +809,6 @@ theorem spare_zero(start, end: Locals, spans: Spans, u0, used: List<Nat>, spare:
 
 // ---------------------------------------------------------------------------
 // Loops: what a run done through one says
-
-// A loop done: its inputs read, its passes run to an end, its outputs
-// bound from the state it left with.
-record LoopRan(blocks: Blocks, calls: Calls(), fuel: Nat, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>, c, after: Config) {
-    state: List<Value>,
-    read: read_values(inputs, c.locals) = Some(state),
-    end: Ended,
-    looped: loop_run(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), parameters, λ (w: Valuation()) => inner.turn(w), fuel, state, c.memory,
-        c.io) = Done(end),
-    locals: Locals,
-    bound: bind_values(outputs, end.state, c.locals) = Some(locals),
-    lands: after = Config(locals, end.memory, end.io),
-}
-
-theorem loop_ran(blocks: Blocks, calls: Calls(), fuel: Nat, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>, c, after: Config,
-    ran: Body::Loop(inputs, parameters, inner, outputs).run(blocks, calls, fuel, c) = Done(after)): LoopRan(blocks, calls, fuel, inputs, parameters, inner, outputs, c, after) {
-    let step = λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass);
-    let ends = λ (w: Valuation()) => inner.turn(w);
-    let one = Ran::then_done<List<Value>, Config>(Ran::of(read_values(inputs, c.locals), c.io), λ (state: List<Value>) =>
-        loop_run(step, parameters, ends, fuel, state, c.memory, c.io).then(λ (end: Ended) =>
-            Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io)))), after, ran);
-    let state = one.witness;
-    let two = Ran::then_done<Ended, Config>(loop_run(step, parameters, ends, fuel, state, c.memory, c.io), λ (end: Ended) =>
-        Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io))), after, one.proof.right);
-    let end = two.witness;
-    let three = Ran::then_done<Locals, Config>(Ran::of(bind_values(outputs, end.state, c.locals), end.io), λ (l: Locals) =>
-        Done(Config(l, end.memory, end.io)), after, two.proof.right);
-    LoopRan(state := state, read := Ran::of_done<List<Value>>(read_values(inputs, c.locals), c.io, state, one.proof.left), end := end,
-        looped := two.proof.left, locals := three.witness,
-        bound := Ran::of_done<Locals>(bind_values(outputs, end.state, c.locals), end.io, three.witness, three.proof.left),
-        lands := sym(Ran::done_inj<Config>(Config(three.witness, end.memory, end.io), after, three.proof.right)))
-}
 
 // A loop's checks, taken apart.
 record LoopChecked(sigs: Nat → Option<Signature>, kinds, bound: List<Typed>, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>) {
