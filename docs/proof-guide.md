@@ -181,6 +181,20 @@ Prefer these over hand-written `j` motives:
   grind-design §17). Where `ring` is loaded too, an argument pair with a
   product that `omega` does not prove is asked of `ring`
   (`f((a + b) * c) = f(a * c + b * c)`; grind-design §17.1).
+- **Preserve a record invariant** with `by push_inv()` from
+  `import solver_push_inv for tactics;` or `import tactics;`. Keep a
+  single prior instance in scope. Bind the operation's read equations,
+  hit proofs and any one-way implications as ordinary typed locals.
+  Local names are immaterial. A decision like `(i: Nat) → i = a ∨ i ≠ a`
+  is relevant when its negative branch supplies a read law's premise.
+  The tactic also consults registered write laws, including length
+  preservation. See `swiss_update_valid`, `swiss_insert_fresh_valid` and
+  `swiss_remove_present_valid` in [SwissTable](../lib/std/data/swiss_table.hthr).
+  The local strategy has a 4,096-request budget before the ordinary solver
+  takes over. To diagnose just this strategy, use `by frame_auto()` from
+  `import solver_transition for tactics;`. For multiple prior instances or
+  different decisions, use the explicit forms below.
+  [Design and worked example](tactics/compositional-automation.md).
 - **Reuse a proof after an update** with `import solver_frame for tactics;`
   or the usual `import tactics;`. Use `by frame_from(old, [len_eq, key_same])`
   when the new statement follows from the old one by the supplied equations.
@@ -228,8 +242,8 @@ Prefer these over hand-written `j` motives:
   For each top-level field in constructor order, the first supplied
   proof whose type matches wins. Remaining fields use the corresponding
   old projection and the read laws. Use an explicit record update if
-  fields of the same type need different values. See
-  `swiss_remove_present_valid` in [swiss_table.hthr](../lib/std/data/swiss_table.hthr).
+  fields of the same type need different values. See `new_count` and
+  `new_witness` in [frame_from_tests.hthr](../lib/_tests/std/tactic/frame_from_tests.hthr).
 - **Share a write decision across invariant fields** with
   `by frame_rebuild(old, [count], [keep], decision := changed, hits := [small, unique])`.
   Here `changed` is a function such as `λ (i: Nat) => i.eq_dec(at)`.
@@ -240,8 +254,8 @@ Prefer these over hand-written `j` motives:
   specialize the hit proofs in order. Misses use the old field, earlier
   record facts, the supplied equations and optional `via` rules.
   For a different argument order, supply a replacement field using
-  `frame_cases` directly. See `swiss_insert_fresh_valid` in
-  [swiss_table.hthr](../lib/std/data/swiss_table.hthr).
+  `frame_cases` directly. See `keys_updated` and `grid_updated` in
+  [frame_from_tests.hthr](../lib/_tests/std/tactic/frame_from_tests.hthr).
 - **`by cs_grind()` first-order** (blackboard-solvers-design §3.4–3.5):
   unfolds transparent predicate aliases (`fn Has(…) → Type { ∃ g, … }`),
   rebuilds nested `∃` goals from the witnesses a hypothesis carries (across

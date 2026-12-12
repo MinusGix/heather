@@ -1,0 +1,89 @@
+// Small, bounded queries on a proof context. Inspection never applies a
+// theorem or reduces a named predicate to decide what sort of fact it is.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import tactic;
+
+// The result lives under the binders, in declaration order. Inspect it in
+// that scope. To use the theorem elsewhere apply its original proof term.
+record StatementView { binders: List<Opened>, result: Handle, head: Head }
+
+fn statement_view(limit: Nat, ty: Handle) → Tac<StatementView> {
+    let head <- view(ty);
+    match head {
+        HPi(_) => match limit {
+            Zero => fail("statement_view: binder limit", []),
+            Succ(d) => {
+                let o <- open(ty, "_").or_fail("statement_view: ");
+                let rest <- statement_view(d, o.body);
+                pure(StatementView(Cons(o, rest.binders), rest.result, rest.head))
+            },
+        },
+        _ => pure(StatementView([], ty, head)),
+    }
+}
+
+record TypedProof { proof: Expr, ty: Handle }
+
+fn prepare_proofs(es: List<Expr>) → Tac<List<TypedProof>> {
+    match es {
+        Nil => pure([]),
+        Cons(e, rest) => {
+            let ty <- infer(e).or_fail("invalid proof: ");
+            let more <- prepare_proofs(rest);
+            pure(Cons(TypedProof(e, ty), more))
+        },
+    }
+}
+
+// Match first, then checkpoint only the application. A candidate with an
+// unproved premise cannot leave hole assignments for the next candidate.
+fn apply_matching(rules: List<TypedProof>, g: GoalInfo, premise: Tac<Expr>) → Tac<Option<Expr>> {
+    match rules {
+        Nil => pure(None),
+        Cons(r, rest) => match <- match_conclusion(r.ty, g.target) {
+            Refused(_) => apply_matching(rest, g, premise),
+            Accepted(slots) => match <- attempt(complete(apply_slots(slots, r.proof, r.ty, g.locals, premise, []))) {
+                Done(p) => pure(Some(p)),
+                Failed(_, _) => apply_matching(rest, g, premise),
+            },
+        },
+    }
+}
+
+// Count the actual requests emitted by a proof, independently of host speed.
+fn within_requests<A>(n: Nat, t: Tac<A>) → Tac<A> {
+    match t {
+        Pure(p) => pure(p),
+        Ask(r, k) => match n {
+            Zero => fail("tactic request budget exceeded", []),
+            Succ(m) => ask_then(r, λ x => within_requests(m, k(x))),
+        },
+    }
+}
+
+// Collect zero or more facts per candidate, preserving their priority.
+// For a yes/no query, stop inspecting candidates at the first match.
+fn collect_facts<A, B>(xs: List<A>, inspect: A → Tac<List<B>>) → Tac<List<B>> {
+    match xs {
+        Nil => pure([]),
+        Cons(x, rest) => {
+            let here <- inspect(x);
+            let more <- collect_facts(rest, inspect);
+            pure(here ++ more)
+        },
+    }
+}
+
+fn any_matches<A>(xs: List<A>, test: A → Tac<Bool>) → Tac<Bool> {
+    match xs {
+        Nil => pure(False),
+        Cons(x, rest) => match <- test(x) {
+            True => pure(True),
+            False => any_matches(rest, test),
+        },
+    }
+}

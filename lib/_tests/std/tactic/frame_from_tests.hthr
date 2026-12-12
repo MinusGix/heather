@@ -5,17 +5,7 @@ import list;
 import option;
 import tactic;
 import solver_frame;
-
-// Count the actual requests emitted by a proof, independently of host speed.
-fn within_requests(n: Nat, t: Tac<Expr>) → Tac<Expr> {
-    match t {
-        Pure(p) => pure(p),
-        Ask(r, k) => match n {
-            Zero => fail("frame request budget exceeded", []),
-            Succ(m) => ask_then(r, λ x => within_requests(m, k(x))),
-        },
-    }
-}
+import proof_context;
 
 record KeyView(key: Nat → Nat) {
     at_zero: key(0) = 0,

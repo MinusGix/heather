@@ -1,0 +1,131 @@
+import logic;
+import nat;
+import list;
+import owned;
+import owned_laws;
+import proof_context for tactics;
+import solver_transition for tactics;
+import solver_push_inv for tactics;
+
+record ReadInv(f: Nat → Nat) { small: (j: Nat) → f(j) < 8 }
+
+theorem copy_reads(f, g: Nat → Nat, h: ReadInv(f), law: (j: Nat) → g(j) = f(j)):
+    ReadInv(g) { by within_requests(110, frame_auto()) }
+
+theorem renamed(f, g, q: Nat → Nat, initial: ReadInv(f),
+    noise: (i: Nat) → q(i) = f(i), reversed: (k: Nat) → f(k) = g(k)): ReadInv(g) {
+    by frame_auto()
+}
+
+// expect-error: ambiguous prior invariant
+theorem ambiguous(f, g, h: Nat → Nat, left: ReadInv(f), right: ReadInv(h),
+    law: (j: Nat) → g(j) = f(j)): ReadInv(g) {
+    by frame_auto()
+}
+
+// expect-error: no prior invariant
+theorem missing(f: Nat → Nat): ReadInv(f) { by frame_auto() }
+
+// expect-error: field `small`
+theorem wrong_source(f, g, h: Nat → Nat, before: ReadInv(f),
+    law: (j: Nat) → g(j) = h(j)): ReadInv(g) {
+    by frame_auto()
+}
+
+record Indexed(f: Nat → Nat, n: Nat) {
+    count: f(0) = n,
+    bounded: (i: Nat) → f(i) < 128,
+    unique: (i, j: Nat) → f(i) = f(j) → i = j,
+}
+
+theorem fresh(f, g: Nat → Nat, m, n, a, b: Nat, old: Indexed(f, m),
+    unrelated: (i: Nat) → (i = b) ∨ (i ≠ b),
+    decide_at: (i: Nat) → (i = a) ∨ (i ≠ a),
+    elsewhere: (i: Nat) → i ≠ a → g(i) = f(i), at_zero: g(0) = n,
+    small: g(a) < 128, only: (k: Nat) → g(k) = g(a) → k = a): Indexed(g, n) {
+    by within_requests(400, frame_auto())
+}
+
+record Negative(p: Nat → Type) { absent: (i: Nat) → ¬p(i) }
+
+theorem shrinking(before, after: Nat → Type, old: Negative(before),
+    back: (i: Nat) → after(i) → before(i)): Negative(after) {
+    by frame_auto()
+}
+
+// expect-error: field `absent`
+theorem expanding(before, after: Nat → Type, old: Negative(before),
+    forward: (i: Nat) → before(i) → after(i)): Negative(after) {
+    by frame_auto()
+}
+
+// A decision about a different write cannot justify the read law.
+// expect-error: field `small`
+theorem wrong_index(f, g: Nat → Nat, a, b: Nat, old: ReadInv(f),
+    wrong: (k: Nat) → (k = b) ∨ (k ≠ b), small: g(b) < 8,
+    keep: (k: Nat) → k ≠ a → g(k) = f(k)): ReadInv(g) {
+    by frame_auto()
+}
+
+// expect-error: ambiguous index decision
+theorem two_decisions(f, g: Nat → Nat, a: Nat, old: ReadInv(f),
+    first, second: (k: Nat) → (k = a) ∨ (k ≠ a), small: g(a) < 8,
+    keep: (k: Nat) → k ≠ a → g(k) = f(k)): ReadInv(g) {
+    by frame_auto()
+}
+
+// Implicit type parameters come from the concrete write. No length law
+// appears in this proof or in its locals.
+record Sized(xs: List<Nat>, n: Nat) { size: xs.len() = n }
+
+theorem sized_write(xs: List<Nat>, i, v, n: Nat, h: Sized(xs, n)): Sized(xs.put(i, v), n) {
+    by frame_auto()
+}
+
+// expect-error: field `size`
+theorem without_registration(xs: List<Nat>, i, v, n: Nat, h: Sized(xs, n)): Sized(xs.put(i, v), n) {
+    by frame_auto(rules := [])
+}
+
+// An unchanged function field must retain its value even if another
+// function in scope has exactly the same type.
+record Carry(f: Nat → Nat) { tag: Nat → Nat, small: (i: Nat) → f(i) < 8 }
+
+theorem retain(f, g: Nat → Nat, old: Carry(f), other: Nat → Nat,
+    same: (i: Nat) → g(i) = f(i)): ∃ h: Carry(g), h.tag = old.tag {
+    let h: Carry(g) = by frame_auto();
+    Exists(h, refl)
+}
+
+// The existing general driver remains available without a prior instance.
+theorem fallback(P, Q: Type, p: P, q: Q): P ∧ Q { by push_inv() }
+
+// expect-error: tactic request budget exceeded
+theorem bounded(f, g: Nat → Nat, old: ReadInv(f), same: (i: Nat) → g(i) = f(i)): ReadInv(g) {
+    by within_requests(1, frame_auto())
+}
+
+// A direct-mapped cache can evict an entry on collision. Two reads change
+// together, and there is no global uniqueness or freshness hypothesis.
+record CacheInv(tag, value, eval: Nat → Nat) {
+    sound: (i: Nat) → value(i) = eval(tag(i)),
+}
+
+theorem cache_replace(tag, value, tag2, value2, eval: Nat → Nat, at: Nat,
+    old: CacheInv(tag, value, eval),
+    tag_away: (i: Nat) → i ≠ at → tag2(i) = tag(i),
+    value_away: (i: Nat) → i ≠ at → value2(i) = value(i),
+    written: value2(at) = eval(tag2(at))): CacheInv(tag2, value2, eval) {
+    let decide_at = λ (i: Nat) => i.eq_dec(at);
+    by within_requests(280, frame_auto())
+}
+
+// The tag alone gives no information about the replacement payload.
+// expect-error: field `sound`
+theorem cache_without_payload(tag, value, tag2, value2, eval: Nat → Nat, at: Nat,
+    old: CacheInv(tag, value, eval),
+    tag_away: (i: Nat) → i ≠ at → tag2(i) = tag(i),
+    value_away: (i: Nat) → i ≠ at → value2(i) = value(i)): CacheInv(tag2, value2, eval) {
+    let decide_at = λ (i: Nat) => i.eq_dec(at);
+    by frame_auto()
+}

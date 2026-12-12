@@ -1398,8 +1398,8 @@ theorem swiss_update_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
         λ k2 val2 ne => by frame_iff([key_same, slot_at_put_other(slots, idx, entry)],
             via := [other_slot_of_key(slots, idx, key, k2, hk0.key_eq, ne)]);
     InsertResultSpec(
-        valid := by frame_from(v, [slots.len_put(idx, entry), key_same]),
-        maps_key := Exists(g0, Exists(l0, HasBindingAt(by frame_from(hk0, [key_same]), { rewrite s0; refl }))),
+        valid := by push_inv(),
+        maps_key := Exists(g0, Exists(l0, HasBindingAt(by push_inv(), { rewrite s0; refl }))),
         has_other := λ k2 ne => swiss_has_iff_of_maps_iff(ctrl, ctrl, slots, slots2, k2, λ val2 => maps_other(k2, val2, ne)),
         maps_other := maps_other,
     )
@@ -1512,10 +1512,7 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
                     }
                 };
             let valid_ctrl = valid_ctrl_put_byte(ctrl, ga, la, h2, v.valid_ctrl, ga_lt_ctrl, h_la, Inl({ rewrite h2_ff; h2_lt }));
-            let slots_len = trans(slots.len_put(idx0, SwissEntry(key, val)), v.slots_len);
-            by frame_rebuild(v, [slots_len, valid_ctrl, len2_eq, emp2_pair.left, emp2_pair.right],
-                [ctrl.len_put(ga, aw2), cb_other, sl_other],
-                via := [emp_mono], decision := changed, hits := [tag_here, unique, probe_here])
+            by push_inv()
         },
         maps_key := Exists(ga, Exists(la, HasBindingAt(
             HasKeyAt({ rewrite ctrl.len_put(ga, aw2); ga_lt_ctrl }, h_la, rewrite(sym(cb_same), in := h2_lt), written),
@@ -1750,8 +1747,7 @@ theorem swiss_remove_present_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEnt
             via := [away, other_lane_of_key(slots, g0, l0, key, k2, k0_eq, ne)]);
     let valid_ctrl = valid_ctrl_put_byte(ctrl, g0, l0, tag, v.valid_ctrl, g0_lt_ctrl, l0_lt, tag_valid);
     RemoveResultSpec(
-        valid := by frame_rebuild(v, [valid_ctrl, len2_eq, emp2_pair.left, emp2_pair.right],
-            [ctrl.len_put(g0, w2), cb_other], via := [away, emp_mono]),
+        valid := by push_inv(),
         not_has_key := λ h => {
             let ⟨g, l, hk⟩ = h;
             let old: HasKeyAt(ctrl, slots, g, l, key) = by frame_from(hk, [ctrl.len_put(g0, w2), cb_other], via := [away]);

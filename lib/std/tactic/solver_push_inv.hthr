@@ -26,6 +26,8 @@ import tactic;
 import derive;
 import solver_laws;
 import solver_frame;
+import proof_context;
+import solver_transition;
 import solver_mem;
 import hgrind_core;
 import hgrind_split;
@@ -431,16 +433,9 @@ fn project_expr_fields(fuel: Nat, e: Expr, ty: Handle, acc: List<Expr>) → Tac<
 }
 
 fn pi_ends_in_eq_local(fuel: Nat, ty: Handle) → Tac<Bool> {
-    match fuel {
-        Zero => pure(False),
-        Succ(f) => view(ty).bind(λ v => match v {
-            HEq(_, _) => pure(True),
-            HPi(_) => open(ty, "x").bind(λ oc => match oc {
-                Refused(_) => pure(False),
-                Accepted(op) => pi_ends_in_eq_local(f, op.body),
-            }),
-            _ => pure(False),
-        }),
+    match <- attempt(statement_view(fuel, ty)) {
+        Done(stmt) => pure(match stmt.head { HEq(_, _) => True, _ => False }),
+        Failed(_, _) => pure(False),
     }
 }
 
@@ -2817,7 +2812,12 @@ fn cs_grind_with_depth(
 // `hgrind` + `solver_mem` and the rules registered where it is called.
 fn push_inv(frames: List<FrameRule> := registered(FrameRule), rules: List<GrindRule> := registered(GrindRule),
             lenses: List<LensRule> := registered(LensRule)) → Tac<Expr> {
-    cs_grind_with_depth([], [], 3, frames, rules, lenses)
+    // Try one local transition before decomposing the whole goal. Keep
+    // cs_grind's entry point independent of this additional inspection.
+    match <- attempt(within_requests(4096, frame_auto(rules := frames))) {
+        Done(p) => pure(p),
+        Failed(_, _) => cs_grind_with_depth([], [], 3, frames, rules, lenses),
+    }
 }
 
 // `cs_grind_with(names, hints)`: run `push_inv` + `hgrind` + `solver_mem` with
