@@ -3,7 +3,7 @@ title: The library does not check from source at master: omega is stuck in BitVe
 status: open
 labels: [library,elab,regression]
 created: 2026-12-08
-updated: 2026-12-11
+updated: 2026-12-12
 area: tactics
 ---
 
@@ -91,3 +91,4 @@ will say.
     - Not the commit's `host.rs` half (the `gate_oracle` / `withheld_policy` enforcement): c3cd90a with `host.rs` at 73edf42 fails the same. Its library half: c3cd90a's compiler with `hgrind_split`, `hgrind_ematch`, `hgrind_arith` and `hgrind_core` at 73edf42 checks both modules (`hgrind_core` alone reverted does not; the others cannot be reverted alone, their new names cross).
     - `bitset`'s refusal is an `Assume` (`assume_request` → `reify_ty` → `lift`) of a type handle from scope 34 under a local of the sibling scope 33: neither encloses the other. All three come from one site, `_hg_sq1` in `hg_is_irrel_arg` (`hgrind_split.hthr`), which assumes two locals of an argument's type under the fixed `r.under` (`hg_assume`) to test proof irrelevance. An argument read in a branch's scope makes that a host `Protocol` fault, which ends the run, so the function's `Refused(_) => pure(False)` fallback never sees it. `hg_is_irrel_arg` and its callers (`hg_all_irrel_snaps`, `hg_classify_squash_args`) are unchanged by c3cd90a: what is new is that branch-scoped terms reach squash congruence, most likely through the commit's record-field unpacking (`infer_branch_fields`, `unpack_and_locals_step`), match-wrapper unfolding or loop rounds. Either `hg_is_irrel_arg` assumes at the argument's own scope, or the host answers a sibling-scope handle with a refusal (`Ill`) rather than a `Protocol` fault.
     - `slot_map`'s request-budget overruns flip at the same commit; their mechanism was not traced.
+- 2026-12-12: Fixed the `bitset` handle fault on `claude/modest-albattani-vjzx6p` (801f00f): `Assume(Hd(t), _, None)` now assumes in `t`'s own scope, and `hg_is_irrel_arg` passes `None`; `assume_in_branch` (`lib/_tests/std/tactic/tactic_tests.hthr`) fails on the parent compiler with the fault. `word_at_union_bit` and `word_at_inter_bit` check; `word_at_minus_bit` (bitset.hthr:210, 4 errors left) and `slot_map.hthr:85,91` exceed `auto_induct`'s 10000-request budget. That budget was already tight before c3cd90a: at 73edf42 the three `bitset` proofs take 7930, 8322 and 8986 requests and the two `slot_map` ones 7873 and 7550 (`HEATHER_TACTIC_PROFILE=1`); c3cd90a's hgrind adds about 10% (`bitset`) and over 27% (`slot_map`). A plain `scripts/test` on the fix fails what the 8242d54 entry lists, less `rt_tests`.

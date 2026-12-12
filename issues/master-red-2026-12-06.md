@@ -4,7 +4,7 @@ status: open
 labels: [testing, sentinel]
 area: infrastructure
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-12
 ---
 
 Nightly sentinel on master `4abdc7f37` (Merge pull request #936).
@@ -45,3 +45,4 @@ One cause: a single failing target with a single failing test file (`real_log_te
 ## Log
 
 - 2026-12-06: Also red here (cloud box, `scripts/test --pr` and alone, at master `0b2260c` sources too): `crates/cli/tests/native_owned.rs` `owned_nested_loops_compile_certify_and_run` — `compile-owned … lex_tokens --report --run` aborts with `memory allocation of 1610612736 bytes failed` in the untrusted evaluator (`heather_run::alloc_thunk` growing its state vector, crates/run/src/lib.rs:665, under `eval_loop`). Not seen by the 4abdc7f sentinel, so likely past the address-space rail only on this box (or new since #937); found while verifying the arena EndToEnd round (issues/owned-fresh-arena-end-to-end.md), which does not touch it.
+- 2026-12-12: 2026-12-12 cloud box: `native_linked.rs` `linked_exports_are_what_the_compiler_emits` fails the same way: `compile-owned lib/native/solver/cutsat_native.hthr cutsat_solve` aborts (`memory allocation of 1610612736 bytes failed`) in a plain `scripts/test` on `claude/modest-albattani-vjzx6p` 801f00f, and alone. Not that round's change: under the test's 6 GiB address-space rail from a cold cache it aborts at 801f00f (peak RSS 3.2 GiB, a 384 MiB allocation refused) and at its parent eab1e6e (2.6 GiB, 768 MiB refused). The size refused varies run to run, so it is at the rail's edge; it passed in a plain `scripts/test` at 8242d54 the same day.
