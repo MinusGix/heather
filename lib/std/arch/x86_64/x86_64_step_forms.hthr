@@ -560,13 +560,34 @@ fn decode_plain_pair(first, second: BitVec(8), rest: List<BitVec(8)>) → Option
     }
 }
 
+// F3 AB and F3 48 AB. Other F3 prefixes (including POPCNT) fall
+// through to the ordinary instruction decoder.
+fn decode_stos(rest: List<BitVec(8)>) → Option<StepForm> {
+    match rest {
+        Nil => None,
+        Cons(b, tail) => match rex_like(b) {
+            False => match b.eq_dec(0xab) { Inl(_) => Some(FormStore(RepStos(StosD))), Inr(_) => None },
+            True => match tail {
+                Nil => None,
+                Cons(op, _) => match op.eq_dec(0xab) {
+                    Inl(_) => match b.eq_dec(0x48) { Inl(_) => Some(FormStore(RepStos(StosQ))), Inr(_) => None },
+                    Inr(_) => None,
+                },
+            },
+        },
+    }
+}
+
 // No REX: RET (C3) is one byte, CALL (E8) its rel32; the rest are pairs.
 fn decode_plain_form(first: BitVec(8), rest: List<BitVec(8)>) → Option<StepForm> {
     match first.eq_dec(BitVec::ofNat(0xc3)) {
         Inl(_) => Some(FormStack(ReturnNear)),
         Inr(_) => match first.eq_dec(BitVec::ofNat(0xe8)) {
             Inl(_) => match decode_rel32(rest) { None => None, Some(displacement) => Some(FormStack(CallNear(displacement))) },
-            Inr(_) => match rest { Nil => None, Cons(second, tail) => decode_plain_pair(first, second, tail) },
+            Inr(_) => match first.eq_dec(0xf3) {
+                Inl(_) => decode_stos(rest),
+                Inr(_) => match rest { Nil => None, Cons(second, tail) => decode_plain_pair(first, second, tail) },
+            },
         },
     }
 }
@@ -1002,6 +1023,7 @@ theorem store_form_complete(store: MemoryStore, rest: List<BitVec(8)>):
         StoreWord(word) => word_store_form_complete(word, rest),
         StoreByte(byte) => byte_store_form_complete(byte, rest),
         StoreDword(dword) => dword_store_form_complete(dword, rest),
+        RepStos(width) => match width { _ => refl },
     }
 }
 

@@ -121,3 +121,20 @@ theorem dword_store_on_the_cpu(): encodings([dword_bytes(w(0x0000000000000000)),
 // half, so a model that left it would be refused here.
 // expect-error: `refl` needs both sides to be definitionally equal
 theorem dword_load_keeps_upper(): imm32_from_bytes(b(0x79), b(0xcf), b(0xea), b(0x8b)).zero_extend(32) = w(0xdc1b77ae8beacf79) { refl }
+
+// REP STOSD/Q. Count zero must work even if the address is unwritable,
+// and must never call the memory model's store. A live step stays at RIP.
+theorem stosd_decodes(): decode_step_form([0xf3, 0xab, 0xc3]) = Some(FormStore(RepStos(StosD))) { refl }
+theorem stosq_decodes(): decode_step_form([0xf3, 0x48, 0xab, 0xc3]) = Some(FormStore(RepStos(StosQ))) { refl }
+theorem stos_truncated(): decode_step_form([0xf3, 0x48]) = None { refl }
+
+fn last_write() → ByteWrites<List<u8>> { ByteWrites(λ _ addr _ => addr = 24, λ _ _ bytes => bytes) }
+fn stos_regs(n, base: u64) → Gprs { write_gpr(Rax, 0x123456789abcdef0, write_gpr(Rcx, n, write_gpr(Rdi, base, Gprs::all(0)))) }
+
+theorem stos_empty_ok(): RepStos(StosQ).Writable(last_write(), MachineState(stos_regs(0, 0), clear_flags(), 100, [1])) { trivial }
+theorem stos_empty(): memory_store_after(last_write(), RepStos(StosQ), MachineState(stos_regs(0, 0), clear_flags(), 100, [1])) =
+    MachineState(stos_regs(0, 0), clear_flags(), 103, [1]) { refl }
+theorem stos_dword(): memory_store_after(last_write(), RepStos(StosD), MachineState(stos_regs(2, 24), clear_flags(), 100, [])) =
+    MachineState(stos_regs(1, 28), clear_flags(), 100, [0xf0, 0xde, 0xbc, 0x9a]) { refl }
+theorem stos_qword(): memory_store_after(last_write(), RepStos(StosQ), MachineState(stos_regs(1, 24), clear_flags(), 100, [])) =
+    MachineState(stos_regs(0, 32), clear_flags(), 100, [0xf0, 0xde, 0xbc, 0x9a, 0x78, 0x56, 0x34, 0x12]) { refl }

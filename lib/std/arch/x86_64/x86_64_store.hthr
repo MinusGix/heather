@@ -65,19 +65,34 @@ fn dword_bytes(value: BitVec(64)) → List<BitVec(8)> {
     [imm_byte0(value), imm_byte1(value), imm_byte2(value), imm_byte3(value)]
 }
 
+// REP STOS in the forward direction (the System V ABI requires DF clear,
+// and none of our instructions sets it). A nonempty repetition performs
+// one store at RIP. A final count test advances RIP without touching memory.
+// These are restartable microsteps, not a count of retired instructions.
+inductive StosWidth { StosD, StosQ }
+
+fn StosWidth::size(self width: StosWidth) → Nat { match width { StosD => 4, StosQ => 8 } }
+fn StosWidth::code(self width: StosWidth) → List<BitVec(8)> {
+    match width { StosD => [0xf3, 0xab], StosQ => [0xf3, 0x48, 0xab] }
+}
+fn StosWidth::data(self width: StosWidth, value: BitVec(64)) → List<BitVec(8)> {
+    match width { StosD => dword_bytes(value), StosQ => word_bytes(value) }
+}
+
 inductive MemoryStore {
     StoreWord(store: WordStore),
     StoreByte(store: ByteStore),
     StoreDword(store: DwordStore),
+    RepStos(width: StosWidth),
 }
 fn memory_store_bytes(store: MemoryStore) → List<BitVec(8)> {
-    match store { StoreWord(word) => word_store_bytes(word), StoreByte(byte) => byte_store_bytes(byte), StoreDword(dword) => dword_store_bytes(dword) }
+    match store { StoreWord(word) => word_store_bytes(word), StoreByte(byte) => byte_store_bytes(byte), StoreDword(dword) => dword_store_bytes(dword), RepStos(width) => width.code() }
 }
 fn memory_store_base(store: MemoryStore) → Gpr {
-    match store { StoreWord(word) => word.base, StoreByte(byte) => byte.base, StoreDword(dword) => dword.base }
+    match store { StoreWord(word) => word.base, StoreByte(byte) => byte.base, StoreDword(dword) => dword.base, RepStos(_) => Rdi }
 }
 fn memory_store_width(store: MemoryStore) → Nat {
-    match store { StoreWord(_) => 8, StoreByte(_) => 1, StoreDword(_) => 4 }
+    match store { StoreWord(_) => 8, StoreByte(_) => 1, StoreDword(_) => 4, RepStos(width) => width.size() }
 }
 // What a store writes: the source's eight bytes, or its low one.
 fn memory_store_data(store: MemoryStore, gprs: Gprs) → List<BitVec(8)> {
@@ -85,6 +100,7 @@ fn memory_store_data(store: MemoryStore, gprs: Gprs) → List<BitVec(8)> {
         StoreWord(word) => word_bytes(read_gpr(word.source, gprs)),
         StoreByte(byte) => [imm_byte0(read_gpr(byte.source, gprs))],
         StoreDword(dword) => dword_bytes(read_gpr(dword.source, gprs)),
+        RepStos(width) => width.data(gprs.rax),
     }
 }
 
@@ -102,9 +118,37 @@ fn ByteWrites::EmptyRange<M>(self writes: ByteWrites<M>) → Type {
     (memory: M) → (a: BitVec(64)) → writes.writable(memory, a, 0) ∧ (writes.store(memory, a, []) = memory)
 }
 
+fn MemoryStore::Writable<M>(self store: MemoryStore, writes: ByteWrites<M>, s: MachineState<M>) → Type {
+    let room = writes.writable(s.memory, read_gpr(memory_store_base(store), s.gprs), memory_store_width(store));
+    match store {
+        RepStos(_) => match s.gprs.rcx.eq_bit(0) { True => True, False => room },
+        _ => room,
+    }
+}
+
+fn StosWidth::advance(self width: StosWidth, g: Gprs) → Gprs {
+    write_gpr(Rdi, g.rdi + BitVec::ofNat(width.size()), write_gpr(Rcx, g.rcx - 1, g))
+}
+
+fn stos_after<M>(width: StosWidth, before: MachineState<M>, stored: M, empty: Bool) → MachineState<M> {
+    match empty {
+        True => MachineState(before.gprs, before.flags, next_rip(before.rip, width.code().len()), before.memory),
+        False => MachineState(width.advance(before.gprs), before.flags, before.rip, stored),
+    }
+}
+
+theorem stos_erased<M>(width: StosWidth, before: MachineState<M>, stored: M, empty: Bool):
+    erase_undefined(stos_after(width, before, stored, empty)) = stos_after(width, erase_undefined(before), stored, empty) {
+    match empty { _ => refl }
+}
+
 fn memory_store_after<M>(writes: ByteWrites<M>, store: MemoryStore, before: MachineState<M>) → MachineState<M> {
-    MachineState(before.gprs, before.flags, next_rip(before.rip, 3),
-        writes.store(before.memory, read_gpr(memory_store_base(store), before.gprs), memory_store_data(store, before.gprs)))
+    let g = before.gprs;
+    let stored = writes.store(before.memory, read_gpr(memory_store_base(store), g), memory_store_data(store, g));
+    match store {
+        RepStos(width) => stos_after(width, before, stored, g.rcx.eq_bit(0)),
+        _ => MachineState(g, before.flags, next_rip(before.rip, 3), stored),
+    }
 }
 fn word_store_after<M>(writes: ByteWrites<M>, store: WordStore, before: MachineState<M>) → MachineState<M> {
     memory_store_after(writes, StoreWord(store), before)
@@ -118,14 +162,17 @@ fn dword_store_after<M>(writes: ByteWrites<M>, store: DwordStore, before: Machin
 
 evidence theorem memory_store_respects_defined<M>({writes: ByteWrites<M>}, {store: MemoryStore}):
     PreservesRelation(SameDefinedState<M>, SameDefinedState<M>, memory_store_after<M>(writes, store)) {
-    same_defined_respects(memory_store_after<M>(writes, store), λ state => refl)
+    same_defined_respects(memory_store_after<M>(writes, store), λ state => match store {
+        RepStos(width) => stos_erased(width, state, writes.store(state.memory, state.gprs.rdi, width.data(state.gprs.rax)), state.gprs.rcx.eq_bit(0)),
+        _ => refl,
+    })
 }
 
 // One fetched store: the exact bytes at RIP, a plain base, a writable span.
 fn StoreStep<M>(fetch: FetchAccess<M>, writes: ByteWrites<M>, before, after: MachineState<M>) → Type {
     Exists<MemoryStore>(λ store => (store_base_plain(memory_store_base(store)) = True) ∧
         (FetchedFrom(fetch, before.memory, InstructionBytes(before.rip, memory_store_bytes(store))) ∧
-        (writes.writable(before.memory, read_gpr(memory_store_base(store), before.gprs), memory_store_width(store)) ∧
+        (store.Writable(writes, before) ∧
         after = memory_store_after(writes, store, before))))
 }
 
@@ -139,14 +186,14 @@ theorem store_step_respects_same_witness<M>(fetch: FetchAccess<M>, writes: ByteW
     let runner: (candidate: MemoryStore) → (left.witness = candidate) →
         ((store_base_plain(memory_store_base(candidate)) = True) ∧
          (FetchedFrom(fetch, before_right.memory, InstructionBytes(before_right.rip, memory_store_bytes(candidate))) ∧
-         (writes.writable(before_right.memory, read_gpr(memory_store_base(candidate), before_right.gprs), memory_store_width(candidate)) ∧
+         (candidate.Writable(writes, before_right) ∧
           after_right = memory_store_after(writes, candidate, before_right)))) →
         SameDefinedState<M>(after_left, after_right) =
         λ candidate same evidence =>
             j(same, λ actual _ =>
                 ((store_base_plain(memory_store_base(actual)) = True) ∧
                  (FetchedFrom(fetch, before_right.memory, InstructionBytes(before_right.rip, memory_store_bytes(actual))) ∧
-                 (writes.writable(before_right.memory, read_gpr(memory_store_base(actual), before_right.gprs), memory_store_width(actual)) ∧
+                 (actual.Writable(writes, before_right) ∧
                   after_right = memory_store_after(writes, actual, before_right)))) →
                 SameDefinedState<M>(after_left, after_right),
                 λ agreed => calc {
