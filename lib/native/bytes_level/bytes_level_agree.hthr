@@ -740,12 +740,23 @@ fn ended_same() → Ended → Ended → Type { λ (a: Ended) (b: Ended) => b = a
 
 fn answer_same() → Answer → Answer → Type { λ (a: Answer) (b: Answer) => b = a }
 
-fn StepsAgree(live: Live, step, step2: Nat → Config → Ran<Config>) → Type {
-    (n: Nat) → (c, c2: Config) → ConfigAgree(live, c, c2) → RanRelated<Config>(config_agree(live), step(n, c), step2(n, c2))
+// The predicate concerns the original run. A pass needs to agree only
+// when its parameters satisfy it. Leave owes nothing to the next pass.
+fn Enters(inv: Locals → Type, parameters: List<Typed>, state: List<Value>) → Type {
+    (l: Locals) → pass_locals(parameters, state) = Some(l) → inv(l)
 }
 
-fn EndsSame(later, later2: List<Value> → Heap → Io → Ran<Ended>) → Type {
-    (state: List<Value>) → (m: Heap) → (io: Io) → RanRelated<Ended>(ended_same(), later(state, m, io), later2(state, m, io))
+fn Preserves(inv: Locals → Type, step: Nat → Config → Ran<Config>, parameters: List<Typed>, ends: Valuation() → Option<Turn>) → Type {
+    (n: Nat) → (a, z: Config) → inv(a.locals) → step(n, a) = Done(z) → (t: Turn) → ends(z.locals.words) = Some(t) →
+    (more: List<Value>) → read_values(t.ids, z.locals) = Some(more) → t.again = True → Enters(inv, parameters, more)
+}
+
+fn StepsAgree(live: Live, inv: Locals → Type, step, step2: Nat → Config → Ran<Config>) → Type {
+    (n: Nat) → (c, c2: Config) → inv(c.locals) → ConfigAgree(live, c, c2) → RanRelated<Config>(config_agree(live), step(n, c), step2(n, c2))
+}
+
+fn EndsSame(inv: Locals → Type, parameters: List<Typed>, later, later2: List<Value> → Heap → Io → Ran<Ended>) → Type {
+    (state: List<Value>) → (m: Heap) → (io: Io) → Enters(inv, parameters, state) → RanRelated<Ended>(ended_same(), later(state, m, io), later2(state, m, io))
 }
 
 // What a pass's leaf reads: the bits its branches test on the way to it,
@@ -818,12 +829,12 @@ record EndsAlike(live: Live, ends, ends2: Valuation() → Option<Turn>) {
     reads: (w: Valuation()) → (t: Turn) → ends(w) = Some(t) → live.covers(word_views(t.ids)) = True,
 }
 
-theorem loop_pass_agrees(live: Live, step, step2: Nat → Config → Ran<Config>, steps: StepsAgree(live, step, step2), parameters: List<Typed>,
-    ends, ends2: Valuation() → Option<Turn>, alike: EndsAlike(live, ends, ends2), fuel: Nat,
-    later, later2: List<Value> → Heap → Io → Ran<Ended>, each: EndsSame(later, later2)):
-    EndsSame(loop_pass(step, parameters, ends, fuel, later), loop_pass(step2, parameters, ends2, fuel, later2)) {
-    λ state m io => ran_of_same_then(ended_same(), refl, refl, λ l => ran_then(config_agree(live), ended_same(),
-        steps(fuel, Config(l, m, io), Config(l, m, io), ConfigAgree::same(live, Config(l, m, io))), λ after after2 h => {
+theorem loop_pass_agrees(live: Live, inv: Locals → Type, step, step2: Nat → Config → Ran<Config>, steps: StepsAgree(live, inv, step, step2), parameters: List<Typed>,
+    ends, ends2: Valuation() → Option<Turn>, alike: EndsAlike(live, ends, ends2), closed: Preserves(inv, step, parameters, ends), fuel: Nat,
+    later, later2: List<Value> → Heap → Io → Ran<Ended>, each: EndsSame(inv, parameters, later, later2)):
+    EndsSame(inv, parameters, loop_pass(step, parameters, ends, fuel, later), loop_pass(step2, parameters, ends2, fuel, later2)) {
+    λ state m io start => ran_of_same_then_at(ended_same(), refl, refl, λ l bound => ran_then_at(config_agree(live), ended_same(),
+        steps(fuel, Config(l, m, io), Config(l, m, io), start(l, bound), ConfigAgree::same(live, Config(l, m, io))), λ after after2 ran h => {
             let k1 = λ (t: Turn) => Ran::of(read_values(t.ids, after.locals), after.io).then(λ (more: List<Value>) => match t.again {
                 True => later(more, after.memory, after.io),
                 False => Done(Ended(more, after.memory, after.io)),
@@ -836,7 +847,7 @@ theorem loop_pass_agrees(live: Live, step, step2: Nat → Config → Ran<Config>
                 (match ends(after.locals.words) as λ o => ends(after.locals.words) = o →
                     RanRelated<Ended>(ended_same(), Ran::of(o, after.io).then(k1), Ran::of(o, after2.io).then(k2)) {
                     None => λ _ => h.io,
-                    Some(t) => λ e => ran_of_same_then(ended_same(),
+                    Some(t) => λ e => ran_of_same_then_at(ended_same(),
                         k := λ (more: List<Value>) => match t.again {
                             True => later(more, after.memory, after.io),
                             False => Done(Ended(more, after.memory, after.io)),
@@ -846,32 +857,36 @@ theorem loop_pass_agrees(live: Live, step, step2: Nat → Config → Ran<Config>
                             False => Done(Ended(more, after2.memory, after2.io)),
                         },
                         same := read_values_agree(live, t.ids, after.locals, after2.locals, h.locals,
-                        alike.reads(after.locals.words, t, e)), world := h.io, each := λ more => rewrite(h.memory, h.io, match t.again {
-                            True => each(more, after.memory, after.io),
-                            False => refl,
-                        })),
+                        alike.reads(after.locals.words, t, e)), world := h.io, each := λ more read => rewrite(h.memory, h.io,
+                            (match t.again as λ v => t.again = v → RanRelated<Ended>(ended_same(),
+                                match v { True => later(more, after.memory, after.io), False => Done(Ended(more, after.memory, after.io)) },
+                                match v { True => later2(more, after.memory, after.io), False => Done(Ended(more, after.memory, after.io)) }) {
+                            True => λ again => each(more, after.memory, after.io,
+                                closed(fuel, Config(l, m, io), after, start(l, bound), ran, t, e, more, read, again)),
+                            False => λ _ => refl,
+                        })(refl))),
                 })(refl);
             j(sym(alike.same(after.locals, after2.locals, h.locals)), λ o _ => RanRelated<Ended>(ended_same(), Ran::of(ends(after.locals.words), after.io).then(k1),
                 Ran::of(o, after2.io).then(k2)), same)
         }))
 }
 
-theorem loop_later_agrees(live: Live, step, step2: Nat → Config → Ran<Config>, steps: StepsAgree(live, step, step2), parameters: List<Typed>,
-    ends, ends2: Valuation() → Option<Turn>, alike: EndsAlike(live, ends, ends2), fuel: Nat):
-    EndsSame(loop_later(step, parameters, ends, fuel), loop_later(step2, parameters, ends2, fuel)) {
+theorem loop_later_agrees(live: Live, inv: Locals → Type, step, step2: Nat → Config → Ran<Config>, steps: StepsAgree(live, inv, step, step2), parameters: List<Typed>,
+    ends, ends2: Valuation() → Option<Turn>, alike: EndsAlike(live, ends, ends2), closed: Preserves(inv, step, parameters, ends), fuel: Nat):
+    EndsSame(inv, parameters, loop_later(step, parameters, ends, fuel), loop_later(step2, parameters, ends2, fuel)) {
     match fuel {
-        Zero => λ state m io => refl,
-        Succ(rest) => loop_pass_agrees(live, step, step2, steps, parameters, ends, ends2, alike, rest,
+        Zero => λ _ _ _ _ => refl,
+        Succ(rest) => loop_pass_agrees(live, inv, step, step2, steps, parameters, ends, ends2, alike, closed, rest,
             loop_later(step, parameters, ends, rest), loop_later(step2, parameters, ends2, rest),
-            loop_later_agrees(live, step, step2, steps, parameters, ends, ends2, alike, rest)),
+            loop_later_agrees(live, inv, step, step2, steps, parameters, ends, ends2, alike, closed, rest)),
     }
 }
 
-theorem loop_run_agrees(live: Live, step, step2: Nat → Config → Ran<Config>, steps: StepsAgree(live, step, step2), parameters: List<Typed>,
-    ends, ends2: Valuation() → Option<Turn>, alike: EndsAlike(live, ends, ends2), fuel: Nat):
-    EndsSame(loop_run(step, parameters, ends, fuel), loop_run(step2, parameters, ends2, fuel)) {
-    loop_pass_agrees(live, step, step2, steps, parameters, ends, ends2, alike, fuel, loop_later(step, parameters, ends, fuel),
-        loop_later(step2, parameters, ends2, fuel), loop_later_agrees(live, step, step2, steps, parameters, ends, ends2, alike, fuel))
+theorem loop_run_agrees(live: Live, inv: Locals → Type, step, step2: Nat → Config → Ran<Config>, steps: StepsAgree(live, inv, step, step2), parameters: List<Typed>,
+    ends, ends2: Valuation() → Option<Turn>, alike: EndsAlike(live, ends, ends2), closed: Preserves(inv, step, parameters, ends), fuel: Nat):
+    EndsSame(inv, parameters, loop_run(step, parameters, ends, fuel), loop_run(step2, parameters, ends2, fuel)) {
+    loop_pass_agrees(live, inv, step, step2, steps, parameters, ends, ends2, alike, closed, fuel, loop_later(step, parameters, ends, fuel),
+        loop_later(step2, parameters, ends2, fuel), loop_later_agrees(live, inv, step, step2, steps, parameters, ends, ends2, alike, closed, fuel))
 }
 
 // ---------------------------------------------------------------------------
@@ -1187,17 +1202,20 @@ fn CallsAlike(calls, calls2: Calls()) → Type {
 
 // A loop whose passes run alike, ending alike, runs alike.
 theorem loop_alike(live: Live, blocks: Blocks, calls, calls2: Calls(), inputs, parameters: List<Typed>, inner, inner2: Body, outputs: List<Typed>,
-    steps: StepsAgree(live, λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), λ (n: Nat) (pass: Config) => inner2.run(blocks, calls2, n, pass)),
+    inv: Locals → Type,
+    closed: Preserves(inv, λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), parameters, λ (w: Valuation()) => inner.turn(w)),
+    steps: StepsAgree(live, inv, λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), λ (n: Nat) (pass: Config) => inner2.run(blocks, calls2, n, pass)),
     alike: EndsAlike(live, λ (w: Valuation()) => inner.turn(w), λ (w: Valuation()) => inner2.turn(w)), inputs_read: live.covers(word_views(inputs)) = True,
-    fuel: Nat, a, b: Config, agree: ConfigAgree(live, a, b)):
+    fuel: Nat, a, b: Config, agree: ConfigAgree(live, a, b),
+    start: (state: List<Value>) → read_values(inputs, a.locals) = Some(state) → Enters(inv, parameters, state)):
     RanRelated<Config>(config_agree(live), Body::run(Loop(inputs, parameters, inner, outputs), blocks, calls, fuel, a),
         Body::run(Loop(inputs, parameters, inner2, outputs), blocks, calls2, fuel, b)) {
     ConfigAgree::at(λ c => RanRelated<Config>(config_agree(live), Body::run(Loop(inputs, parameters, inner, outputs), blocks, calls, fuel, a),
             Body::run(Loop(inputs, parameters, inner2, outputs), blocks, calls2, fuel, c)), agree,
-        ran_of_same_then(config_agree(live), read_values_agree(live, inputs, a.locals, b.locals, agree.locals, inputs_read), refl, λ state =>
+        ran_of_same_then_at(config_agree(live), read_values_agree(live, inputs, a.locals, b.locals, agree.locals, inputs_read), refl, λ state read =>
             ran_then(ended_same(), config_agree(live),
-                loop_run_agrees(live, λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), λ (n: Nat) (pass: Config) => inner2.run(blocks, calls2, n, pass),
-                    steps, parameters, λ (w: Valuation()) => inner.turn(w), λ (w: Valuation()) => inner2.turn(w), alike, fuel, state, a.memory, a.io),
+                loop_run_agrees(live, inv, λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), λ (n: Nat) (pass: Config) => inner2.run(blocks, calls2, n, pass),
+                    steps, parameters, λ (w: Valuation()) => inner.turn(w), λ (w: Valuation()) => inner2.turn(w), alike, closed, fuel, state, a.memory, a.io, start(state, read)),
                 λ end end2 (h: end2 = end) => j(sym(h), λ x _ => RanRelated<Config>(config_agree(live),
                         Ran::of(bind_values(outputs, end.state, a.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io))),
                         Ran::of(bind_values(outputs, x.state, b.locals), x.io).then(λ (l: Locals) => Done(Config(l, x.memory, x.io)))),
@@ -1255,8 +1273,9 @@ theorem Body::run_sim(self old: Body, live: Live, blocks: Blocks, calls, calls2:
             j(sym(e), λ n _ => RanRelated<Config>(config_agree(live), Body::run(Loop(inputs, parameters, inner, outputs), blocks, calls, fuel, a),
                     n.run(blocks, calls2, fuel, b)),
                 loop_alike(live, blocks, calls, calls2, inputs, parameters, inner, inner2, outputs,
-                    λ n x y h => inner.run_sim(live, blocks, calls, calls2, called, inner2, s1, n, x, y, h), inner.sim_ends(live, inner2, s1, turn_read),
-                    inputs_read, fuel, a, b, agree))
+                    λ _ => True, λ _ _ _ _ _ _ _ _ _ _ _ _ => trivial,
+                    λ n x y _ h => inner.run_sim(live, blocks, calls, calls2, called, inner2, s1, n, x, y, h), inner.sim_ends(live, inner2, s1, turn_read),
+                    inputs_read, fuel, a, b, agree, λ _ _ _ _ => trivial))
         },
         Sys(call) => λ new s fuel a b agree =>
             j(sym(s.left), λ n _ => RanRelated<Config>(config_agree(live), Body::run(Sys(call), blocks, calls, fuel, a), n.run(blocks, calls2, fuel, b)),

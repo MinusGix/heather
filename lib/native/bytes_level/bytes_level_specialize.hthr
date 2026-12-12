@@ -1,0 +1,73 @@
+// Specialize one call. The returned routine can be used at this site
+// under the caller's facts. Other callers still need the original.
+// A pass redirecting a call must also justify the routine lookup.
+import bytes_level;
+import bytes_level_agree;
+import bytes_level_renames;
+import bytes_level_replay;
+import bytes_level_search;
+import bytes_memory;
+import x86_64_call_contract;
+import function_ir_match;
+import function_ir_replay::{Rule};
+import function_ir_rule;
+import function_ir_rules;
+import list;
+import logic;
+import nat;
+import option;
+import bool;
+
+fn SameCall(site: Known, args: List<Typed>, old, new: Routine) → Type {
+    (a: Config) → site.Holds(a) → (values: List<Value>) → read_values(args, a.locals) = Some(values) →
+    (blocks: Blocks) → (calls, calls2: Calls()) → CallsAlike(calls, calls2) → (fuel: Nat) →
+    new.call(blocks, calls2, fuel, values, a.memory, a.io) = old.call(blocks, calls, fuel, values, a.memory, a.io)
+}
+
+record Specialized(site: Known, args: List<Typed>, old: Routine) {
+    routine: Routine,
+    correct: SameCall(site, args, old, routine),
+}
+
+// The only entry assumption is the equation proved by the argument
+// transfer. The caller's references and store facts never enter the body.
+theorem specialize_sound(site: Known, args: List<Typed>, old: Routine, fact: ArgumentFact, table: List<Rule>, plan: RoutinePlan, new: Routine,
+    sent: fact.sent(old.parameters, args, site) = True,
+    accepted: replay_from(Known([fact.equation()], None), table, old, plan) = Some(new)): SameCall(site, args, old, new) {
+    let entry = Known([fact.equation()], None);
+    let live = plan.live;
+    let ⟨body, post, e, results, sim⟩ = replay_from_sound(entry, table, old, plan, new, accepted);
+    rewrite(e, λ a held values read blocks calls calls2 alike fuel =>
+        ran_same_eq(old.call(blocks, calls, fuel, values, a.memory, a.io), Routine(old.parameters, body, old.results).call(blocks, calls2, fuel, values, a.memory, a.io),
+            ran_of_same_then_at(answer_same(), refl, refl, λ l bound => {
+                let start = Config(l, a.memory, a.io);
+                let initial: entry.Holds(start) = ⟨⟨fact.sent_sound(old.parameters, args, site, a, held, values, read, l, bound, sent), trivial⟩, trivial⟩;
+                ran_then(agree_known(live, post), answer_same(),
+                    old.body.run_simk(live, blocks, calls, calls2, alike, entry, body, post, sim, fuel, start, start, initial, ConfigAgree::same(live, start)),
+                    λ x y h => ran_of_same_then(answer_same(), read_values_agree(live, old.results, x.locals, y.locals, h.left.locals, results), h.left.io,
+                        λ _ => rewrite(h.left.memory, h.left.io, refl)))
+            })))
+}
+
+// Default to a single walk keeping all views live. For cleanup after
+// pruning, pass a planner that calls routine_plan with the same entry.
+// The proof checks the chosen plan independently of its author.
+fn one_walk(choices: Tables, old: Routine, entry: Known) → RoutinePlan {
+    routine_plan_at(choices.rules, choices, old, All, entry := entry)
+}
+
+fn Known::specialize(self site: Known, args: List<Typed>, old: Routine, fact: ArgumentFact,
+    choices: Tables := Tables::of(registered(RuleEntry), registered(Learner)),
+    propose: Tables → Routine → Known → RoutinePlan := one_walk) → Option<Specialized(site, args, old)> {
+    match sent: fact.sent(old.parameters, args, site) {
+        False => None,
+        True => {
+            let entry = Known([fact.equation()], None);
+            let plan = propose(choices, old, entry);
+            match accepted: replay_from(entry, choices.rules, old, plan) {
+                None => None,
+                Some(new) => Some(Specialized(new, specialize_sound(site, args, old, fact, choices.rules, plan, new, sent, accepted))),
+            }
+        },
+    }
+}

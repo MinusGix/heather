@@ -19,6 +19,7 @@ import bytes_level::{run};
 import bytes_level_agree::{View, view_table_of};
 import bytes_level_replay::{replay};
 import bytes_level_search;
+import bytes_level_specialize;
 import bytes_memory;
 import x86_64_memory_contract;
 import x86_64_call_contract;
@@ -544,24 +545,24 @@ theorem same_views_changed_id(): same_views([View(8, 1)], [View(8, 2)]) = False 
 
 // Reference search spends the entire round budget, continuing even
 // when the live views have not changed. Refusal keeps the last plan.
-section(rules: List<Rule>, ms: Tables, r: Routine) {
-    fn candidate(vs: List<View>) → RoutinePlan { routine_plan_at(rules, ms, r, Live::indexed(vs)) }
+section(rules: List<Rule>, ms: Tables, r: Routine, entry: Known) {
+    fn candidate(vs: List<View>) → RoutinePlan { routine_plan_at(rules, ms, r, Live::indexed(vs), entry := entry) }
 
     fn all_rounds(vs: List<View>, prev: RoutinePlan, fuel: Nat) → RoutinePlan {
-        let p = candidate(rules, ms, r, vs);
-        match replay_routine(rules, r, p) {
+        let p = candidate(rules, ms, r, entry, vs);
+        match replay_from(entry, rules, r, p) {
             None => prev,
             Some(after) => match fuel {
                 Zero => p,
-                Succ(k) => all_rounds(rules, ms, r, routine_views(after), p, k),
+                Succ(k) => all_rounds(rules, ms, r, entry, routine_views(after), p, k),
             },
         }
     }
 
     theorem stable(vs: List<View>, after: Routine,
-        accepted: replay_routine(rules, r, candidate(rules, ms, r, vs)) = Some(after),
+        accepted: replay_from(entry, rules, r, candidate(rules, ms, r, entry, vs)) = Some(after),
         same: routine_views(after) = vs, fuel: Nat):
-        all_rounds(rules, ms, r, vs, candidate(rules, ms, r, vs), fuel) = candidate(rules, ms, r, vs)
+        all_rounds(rules, ms, r, entry, vs, candidate(rules, ms, r, entry, vs), fuel) = candidate(rules, ms, r, entry, vs)
     {
         match fuel {
             Zero => simp_only(all_rounds, accepted),
@@ -571,19 +572,19 @@ section(rules: List<Rule>, ms: Tables, r: Routine) {
 
     theorem stop_preserves_plan(fuel: Nat):
         (vs: List<View>) → (prev: RoutinePlan) →
-        routine_rounds(rules, ms, r, vs, candidate(rules, ms, r, vs), prev, fuel) =
-            all_rounds(rules, ms, r, vs, prev, fuel)
+        routine_rounds(rules, ms, r, entry, vs, candidate(rules, ms, r, entry, vs), prev, fuel) =
+            all_rounds(rules, ms, r, entry, vs, prev, fuel)
     {
         match fuel {
             Zero => λ vs prev => refl,
-            Succ(k, ih) => λ vs prev => match accepted: replay_routine(rules, r, candidate(rules, ms, r, vs)) {
+            Succ(k, ih) => λ vs prev => match accepted: replay_from(entry, rules, r, candidate(rules, ms, r, entry, vs)) {
                 None => simp_only(routine_rounds, all_rounds, accepted),
                 Some(after) => match same: same_views(vs, routine_views(after)) {
                     False => simp_only(routine_rounds, all_rounds, accepted, same,
-                        then := ih(routine_views(after), candidate(rules, ms, r, vs))),
+                        then := ih(routine_views(after), candidate(rules, ms, r, entry, vs))),
                     True => {
                         let fixed = sym(same_views_sound(vs, routine_views(after), same));
-                        let stuck = stable(rules, ms, r, vs, after, accepted, fixed, k);
+                        let stuck = stable(rules, ms, r, entry, vs, after, accepted, fixed, k);
                         simp_only(routine_rounds, all_rounds, accepted, same, fixed, then := sym(stuck))
                     },
                 },
@@ -591,3 +592,76 @@ section(rules: List<Rule>, ms: Tables, r: Routine) {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Parallel arguments, call frames and induction
+
+fn before_call() → Known { Known([Const(64, 0, 9), Move(64, 2, 1), Const(64, 3, 4)], Some(Stored(5, 0, 8))) }
+
+theorem returned_frame(): before_call().returned([ref_id(0), word_id(1), word_id(3)]) = Known([Const(64, 0, 9)], None) { refl }
+theorem no_store_across_call(): before_call().returned([]).stored = None { refl }
+theorem last_word_wins(): source_of([word_id(1), word_id(1)], [word_id(2), word_id(3)], 1, None) = Some(3) { refl }
+
+// A call can produce any answer. Only the caller's own literal survives.
+fn across_call(out: Nat) → Program {
+    Program([Routine([], Seq(Leaf([Compute(Const(64, 0, 9))]), Seq(Call(1, [], [word_id(out)]), Leaf([Compute(Add(64, 2, 0, 0))]))), [word_id(2)]),
+        Routine([], Leaf([Compute(Const(64, 0, 5))]), [word_id(0)])])
+}
+
+theorem folded_after_call(): body_instrs(body_of(optimized([], across_call(1)))) = [Compute(Const(64, 2, 18))] { refl }
+theorem call_answer_unknown(): replay(table(), across_call(0), plan_of(across_call(1))) = None { refl }
+theorem fresh_answer_used(): answer_word(go(optimized([], across_call(0))), 0) = Some(10) { refl }
+
+// The two limits agree on entry and through a copy on every backedge.
+// The index changes. The store-like inner guard tests the second limit.
+fn counted(limit, next: Nat) → Program {
+    let pass = Seq(Leaf([Compute(UnsignedLessThan(64, 6, 3, 4))]),
+        Branch(6, Seq(Leaf([Compute(UnsignedLessThan(64, 7, 3, 5))]),
+            Seq(Branch(7, Leaf([Compute(Move(64, 8, 5))]), Leaf([Compute(Move(64, 8, 5))])),
+                Seq(Leaf([Compute(Const(64, 9, 1)), Compute(Add(64, 10, 3, 9))]), Again([word_id(10), word_id(4), word_id(next)])))),
+            Leave([word_id(3)])));
+    Program([Routine([word_id(0), word_id(1)], Seq(Leaf([Compute(Const(64, 2, 0))]),
+        Loop([word_id(2), word_id(0), word_id(limit)], [word_id(3), word_id(4), word_id(5)], pass, [word_id(11)])), [word_id(11)])])
+}
+
+fn counted_answer(n: Nat) → Option<Nat> {
+    answer_word(run(optimized([], counted(0, 8)), everywhere(), 8, 0, [Word(BitVec::ofNat(n)), Word(BitVec::ofNat(0))], heap0(), io0()), 0)
+}
+
+theorem equal_limits_pruned(): branches(body_of(optimized([], counted(0, 8)))) = 1 { refl }
+theorem zero_trip(): counted_answer(0) = Some(0) { refl }
+theorem several_trips(): counted_answer(3) = Some(3) { refl }
+theorem different_limits_kept(): branches(body_of(optimized([], counted(1, 8)))) = 2 { refl }
+theorem initial_only_kept(): branches(body_of(optimized([], counted(0, 10)))) = 2 { refl }
+theorem false_entry_refused(): replay(table(), counted(1, 8), plan_of(counted(0, 8))) = None { refl }
+theorem false_induction_refused(): replay(table(), counted(0, 10), plan_of(counted(0, 8))) = None { refl }
+
+// The final value of bit 7 selects Again, even if the run took the other
+// arm above. The second parameter there is unrelated to the first.
+fn flipped_end() → Body {
+    Branch(7, Again([word_id(0), word_id(1)]), Seq(Leaf([Compute(Const(1, 7, 1)), Compute(Const(64, 1, 8))]), Leave([])))
+}
+
+theorem overwritten_turn_checked(): Known::none().header([word_id(4), word_id(4)], [word_id(0), word_id(1)], flipped_end()) = Known::none() { refl }
+theorem carried_constant(): before_call().header([word_id(0)], [word_id(6)], Again([word_id(6)])) = Known([Const(64, 6, 9)], None) { refl }
+theorem changed_constant(): before_call().header([word_id(0)], [word_id(6)], Seq(Leaf([Compute(Const(64, 6, 7))]), Again([word_id(6)]))) =
+    Known::none() { refl }
+
+// Two call sites ask for a specialized retest. Only one passes
+// the same word twice. Replaying its plan at the other must fail.
+fn compare_args() → Routine {
+    let yes = Seq(Leaf([Compute(UnsignedLessThan(64, 4, 2, 1))]),
+        Branch(4, Leaf([Compute(Const(64, 5, 1))]), Leaf([Compute(Const(64, 5, 2))])));
+    Routine([word_id(0), word_id(1), word_id(2)], Seq(Leaf([Compute(UnsignedLessThan(64, 3, 2, 0))]),
+        Branch(3, yes, Leaf([Compute(Const(64, 5, 3))]))), [word_id(5)])
+}
+
+fn actual_words(second: Nat) → List<Typed> { [word_id(8), word_id(second), word_id(10)] }
+
+theorem shared_input_pruned(): Known::none().specialize(actual_words(8), compare_args(), EqualWords(1, 0)).map(λ result =>
+    branches(result.routine.body)) = Some(1) { refl }
+
+theorem distinct_inputs_refused(): Known::none().specialize(actual_words(9), compare_args(), EqualWords(1, 0)).is_some() = False { refl }
+
+theorem transplanted_plan_refused(): before_call().specialize([word_id(0), word_id(1), word_id(2)], compare_args(), FixedWord(0, 9),
+    propose := λ tables old _ => routine_plan(tables.rules, tables, old, entry := Known([Move(64, 1, 0)], None))).is_some() = False { refl }
