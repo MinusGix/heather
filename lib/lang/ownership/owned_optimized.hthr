@@ -288,12 +288,24 @@ fn replay_plan_at(plans: List<RoutinePlan>, k: Nat) → RoutinePlan {
     plans.nth(k).unwrap_or(RoutinePlan(All, Nil))
 }
 
-fn place_replay_one(table: List<Rule> := rules_with(registered(RuleEntry)), tys: Nat → Type, cx: PCx(tys), merge: Bool, f: Func, plan: RoutinePlan) → Option<Routine> {
+// A large routine can spend the entire conversion budget on placement
+// and replay together. Check its merged input once per schema. The same
+// replay proof then serves both schemas, since replay needs only this
+// input, the rule table and the plan.
+fn place_replay_input(tys: Nat → Type, cx: PCx(tys), merge: Bool, f: Func) → Option<Routine> {
     (match body_jumps(f.body) { True => Some(loop_stub()), False => f.place(tys, cx) }).and_then(λ (r: Routine) =>
-        match r.body.allocates() {
-            True => None,
-            False => replay_routine(table, match merge { True => r.merged(), False => r }, plan),
-        })
+        match r.body.allocates() { True => None, False => Some(match merge { True => r.merged(), False => r }) })
+}
+
+fn place_replay_one(table: List<Rule> := rules_with(registered(RuleEntry)), tys: Nat → Type, cx: PCx(tys), merge: Bool, f: Func, plan: RoutinePlan) → Option<Routine> {
+    place_replay_input(tys, cx, merge, f).and_then(λ (r: Routine) => replay_routine(table, r, plan))
+}
+
+theorem place_replay_one_of(table: List<Rule> := rules_with(registered(RuleEntry)), tys: Nat → Type, cx: PCx(tys), merge: Bool,
+    f: Func, plan: RoutinePlan, input, q: Routine, placed: place_replay_input(tys, cx, merge, f) = Some(input),
+    replayed: replay_routine(table, input, plan) = Some(q)):
+    place_replay_one(tys, cx, merge, f, plan, table := table) = Some(q) {
+    j(sym(placed), λ o _ => o.and_then(λ (r: Routine) => replay_routine(table, r, plan)) = Some(q), replayed)
 }
 
 fn PlaceReplayAll(table: List<Rule> := rules_with(registered(RuleEntry)), tys: Nat → Type, cx: PCx(tys), merge: Bool, fs: List<Func>, plans: List<RoutinePlan>, qs: List<Routine>) → Type {
@@ -319,18 +331,18 @@ theorem place_replay_cons(table: List<Rule>, tys: Nat → Type, cx: PCx(tys), me
     h2: PlaceReplayAll(tys, cx, merge, rest_f, rest_p, rest_q, table := table)):
     PlaceReplayAll(tys, cx, merge, Cons(f, rest_f), Cons(plan, rest_p), Cons(q, rest_q), table := table)
 {
+    let checked = Option::and_then_some(place_replay_input(tys, cx, merge, f), λ (r: Routine) => replay_routine(table, r, plan), q, h1);
     let x = Option::and_then_some(match body_jumps(f.body) { True => Some(loop_stub()), False => f.place(tys, cx) },
-        λ (r: Routine) => match r.body.allocates() {
-            True => None,
-            False => replay_routine(table, match merge { True => r.merged(), False => r }, plan),
-        }, q, h1);
+        λ (r: Routine) => match r.body.allocates() { True => None, False => Some(match merge { True => r.merged(), False => r }) },
+        checked.witness, checked.proof.left);
     let r = x.witness;
     have hpr: ((match body_jumps(f.body) { True => Some(loop_stub()), False => f.place(tys, cx) }) = Some(r)) = x.proof.left;
-    let al: ((r.body.allocates() = False) ∧ (replay_routine(table, match merge { True => r.merged(), False => r }, plan) = Some(q))) =
-        (match r.body.allocates() as λ b => (match b { True => None, False => replay_routine(table, match merge { True => r.merged(), False => r }, plan) }) = Some(q) →
-            (b = False) ∧ (replay_routine(table, match merge { True => r.merged(), False => r }, plan) = Some(q)) {
+    let input = match merge { True => r.merged(), False => r };
+    let al: ((r.body.allocates() = False) ∧ (replay_routine(table, input, plan) = Some(q))) =
+        (match r.body.allocates() as λ b => (match b { True => None, False => Some(input) }) = Some(checked.witness) →
+            (b = False) ∧ (replay_routine(table, input, plan) = Some(q)) {
             True => λ no => absurd(no),
-            False => λ hr => ⟨refl, hr⟩,
+            False => λ hr => ⟨refl, j(sym(Option::some_inj(input, checked.witness, hr)), λ z _ => replay_routine(table, z, plan) = Some(q), checked.proof.right)⟩,
         })(x.proof.right);
     let rs = h2.witness;
     have hpa: (place_all(tys, cx, Cons(f, rest_f)) = Some(Cons(r, rs))) =

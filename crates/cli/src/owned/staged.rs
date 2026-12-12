@@ -5,6 +5,8 @@
 //!
 //! - the placed program as a literal, a routine a definition
 //!   (`{p}_r{k}`), checked against placement once (`{p}_placed`);
+//!   long routines also give the merged input (`{p}_input_{k}`) so
+//!   one replay proof serves both the executable and specification schemas;
 //! - each routine's emission at the literal code before it
 //!   (`{p}_emits_{k}`), its body a `Seq` part at a time where the routine is
 //!   long (`{p}_e{k}_s{i}`, `Body::emit_by_seq_of`), joined from the
@@ -32,6 +34,10 @@ const STRETCH: usize = 32;
 /// Seq parts a routine's body is stated in, at most this many
 /// instructions each: past it, a part is its own statement.
 pub(super) const PART: usize = 24;
+
+/// Beyond this many instructions, stage placement separately from replay.
+/// Keep the extra input literal out of the usual short certificates.
+pub(super) const REPLAY_LIMIT: usize = 96;
 
 /// What the probe read of each routine's emission: its items (name, item
 /// literal) and their lengths, its placement's rest's length after it, and
@@ -87,6 +93,7 @@ pub(super) struct Parts { pub saves: u64, pub slots: u64, pub spare: u64, pub sh
 /// Everything the staged certificate states.
 pub(super) struct Staging {
     pub routines: Vec<(String, String, String)>,
+    pub inputs: Vec<Option<(String, Bd, String)>>,
     pub emits: Vec<Emit>,
     pub parts: Vec<Option<Parts>>,
     pub cyclic: Option<Cyclic>,
@@ -212,23 +219,30 @@ fn body(r: &mut Reader<'_>) -> Result<Bd, String> {
     })
 }
 
-/// The routines (`oc_routines`: each counted, `Routine::spelled`): each one's
-/// parameters, body and results literals.
+/// One `Routine::spelled`, shared by the optimized output and the
+/// optional input to replay.
+fn routine(numbers: &[u64]) -> Result<(String, Bd, String), String> {
+    let mut r = Reader { numbers, at: 0 };
+    let parameters = typed(&mut r)?;
+    let b = body(&mut r)?;
+    let results = typed(&mut r)?;
+    if r.at != numbers.len() { return Err(bad("routines")); }
+    Ok((parameters, b, results))
+}
+
 pub(super) fn routines(numbers: &[u64]) -> Result<Vec<(String, String, String)>, String> {
-    let mut out = Vec::new();
-    let mut at = 0;
-    while at < numbers.len() {
-        let len = numbers[at] as usize;
-        let slice = numbers.get(at + 1..at + 1 + len).ok_or_else(|| bad("routines"))?;
-        let mut r = Reader { numbers: slice, at: 0 };
-        let parameters = typed(&mut r)?;
-        let b = body(&mut r)?.literal();
-        let results = typed(&mut r)?;
-        if r.at != slice.len() { return Err(bad("routines")); }
-        out.push((parameters, b, results));
-        at += 1 + len;
-    }
-    Ok(out)
+    read_lists(numbers, "routines", |ns| {
+        let (params, b, results) = routine(ns)?;
+        Ok((params, b.literal(), results))
+    })
+}
+
+pub(super) fn replay_inputs(numbers: &[u64], count: usize) -> Result<Vec<Option<(String, Bd, String)>>, String> {
+    let inputs = read_lists(numbers, "replay inputs", |ns| {
+        if ns.is_empty() { Ok(None) } else { routine(ns).map(Some) }
+    })?;
+    if inputs.len() != count { return Err(bad("replay inputs")); }
+    Ok(inputs)
 }
 
 fn items(numbers: &[u64]) -> Result<Vec<(u64, String)>, String> {
@@ -266,15 +280,19 @@ pub(super) fn stop(numbers: &[u64]) -> Result<(Vec<(u64, String)>, Vec<u64>), St
 }
 
 /// Counted lists, one after another.
-pub(super) fn lists(numbers: &[u64]) -> Result<Vec<Vec<u64>>, String> {
+fn read_lists<T>(numbers: &[u64], what: &str, read: impl Fn(&[u64]) -> Result<T, String>) -> Result<Vec<T>, String> {
     let mut out = Vec::new();
     let mut at = numbers;
     while let [len, tail @ ..] = at {
         let len = *len as usize;
-        out.push(tail.get(..len).ok_or_else(|| bad("guards"))?.to_vec());
+        out.push(read(tail.get(..len).ok_or_else(|| bad(what))?)?);
         at = &tail[len..];
     }
     Ok(out)
+}
+
+pub(super) fn lists(numbers: &[u64]) -> Result<Vec<Vec<u64>>, String> {
+    read_lists(numbers, "guards", |ns| Ok(ns.to_vec()))
 }
 
 /// A file (`File::spelled`): sixteen slots, each 0 for none or 1, the id and
@@ -394,6 +412,35 @@ pub(super) fn parts(numbers: &[u64], routines: usize) -> Result<Vec<Option<Parts
 // ---------------------------------------------------------------------------
 // The statements
 
+impl Staging {
+    pub(super) fn compact_placement(&self) -> bool {
+        self.routines.len() <= 4 && self.inputs.iter().all(Option::is_none)
+    }
+
+    /// For a large routine the kernel checks that each placement gives
+    /// the same input, then uses one common replay equality. A wrong input
+    /// or replay fails in the corresponding equality.
+    pub(super) fn placement_proofs(&self, text: &mut String, p: &str, spec: bool) {
+        let (prefix, tys) = if spec {
+            (format!("{p}_spec"), format!("spec_tys({p}_ds())"))
+        } else {
+            (p.to_string(), "owned::schema_tys()".to_string())
+        };
+        for (k, input) in self.inputs.iter().enumerate() {
+            let arguments = format!("{tys}, {prefix}_cx(), {p}_merge(), func_at({p}_pf(), {k})");
+            let plan = format!("replay_plan_at({p}_plans(), {k})");
+            let proof = if input.is_some() {
+                if !spec {
+                    text.push_str(&format!("theorem {p}_replay_{k}(): replay_routine(owned_plans::owned_rules(), {p}_input_{k}(), {plan}) = Some({p}_r{k}()) {{ refl }}\n"));
+                }
+                text.push_str(&format!("theorem {prefix}_input_eq_{k}(): place_replay_input({arguments}) = Some({p}_input_{k}()) {{ refl }}\n"));
+                format!("place_replay_one_of({arguments}, {plan}, {p}_input_{k}(), {p}_r{k}(), {prefix}_input_eq_{k}(), {p}_replay_{k}())")
+            } else { "refl".to_string() };
+            text.push_str(&format!("theorem {prefix}_place_one_{k}(): place_replay_one({arguments}, {plan}) = Some({p}_r{k}()) {{ {proof} }}\n"));
+        }
+    }
+}
+
 /// The staged definitions and theorems, replacing the one-`refl` lowering:
 /// `{p}_q`, `{p}_ps`, `{p}_code`, `{p}_started`, and the theorems
 /// `{p}_placed`, `{p}_lowers`, `{p}_lowered` and `{p}_bytes` the rest of the
@@ -416,16 +463,27 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
     let pl = |len: usize| format!("{p}_pl_{len}()");
     // The long routines' bodies as definitions of their parts, then the
     // placed program.
+    let define_body = |p: &str, k, tree: &Bd| {
+        let mut staging = Gen { p, k, g: String::new(), saves: 0, slots: 0, short: String::new(), bound: n, spare: 0, start: 0,
+            at: &|_| String::new(), pl: &pl, defs: String::new(), thms: String::new(), next: 0 };
+        (staging.node(tree), staging.defs)
+    };
     let mut bodies: Vec<Option<String>> = Vec::new();
     let mut defs_by_routine: Vec<Option<(String, String)>> = vec![None; n];
     for (k, parts) in s.parts.iter().enumerate() {
         if let Some(parts) = parts {
-            let mut staging = Gen { p, k, g: String::new(), saves: 0, slots: 0, short: String::new(), bound: n, spare: 0, start: 0,
-                at: &|_| String::new(), pl: &pl, defs: String::new(), thms: String::new(), next: 0 };
-            let whole = staging.node(&parts.whole);
-            let (body, _) = children(&staging.defs, &whole)?;
-            t.push_str(&staging.defs);
+            let (whole, defs) = define_body(p, k, &parts.whole);
+            let (body, _) = children(&defs, &whole)?;
+            t.push_str(&defs);
             defs_by_routine[k] = Some((whole, body));
+        }
+    }
+    let input_prefix = format!("{p}_input");
+    for (k, input) in s.inputs.iter().enumerate() {
+        if let Some((params, tree, results)) = input {
+            let (body, defs) = define_body(&input_prefix, k, tree);
+            t.push_str(&defs);
+            t.push_str(&format!("fn {p}_input_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
         }
     }
     for (k, (params, b, results)) in s.routines.iter().enumerate() {
@@ -487,13 +545,11 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
         let guards: Vec<String> = c.guards.iter().map(|g| format!("[{}]", join(g))).collect();
         t.push_str(&format!("fn {p}_guards() → List<List<Nat>> {{ [{}] }}\nfn {p}_rooms() → List<Nat> {{ [{}] }}\n", guards.join(", "), join(&c.rooms)));
     }
-    if n <= 4 {
+    if s.compact_placement() {
         t.push_str(&format!("\ntheorem {p}_placed(): owned_plans::placed_replayed(owned::place_program({p}_ds(), {p}_fs()), {p}_merge(), {p}_plans()) = Some({p}_q()) {{ refl }}\n"));
     } else {
         t.push_str(&format!("\nfn {p}_cx() → PCx(owned::schema_tys()) {{ place_cx(owned::schema_tys(), owned::schema_strs({p}_ds()), λ _ => False, {p}_pf()) }}\n"));
-        for k in 0..n {
-            t.push_str(&format!("theorem {p}_place_one_{k}(): place_replay_one(owned::schema_tys(), {p}_cx(), {p}_merge(), func_at({p}_pf(), {k}), replay_plan_at({p}_plans(), {k})) = Some({p}_r{k}()) {{ refl }}\n"));
-        }
+        s.placement_proofs(&mut t, p, false);
         t.push_str(&format!("theorem {p}_place_all_{n}(): PlaceReplayAll(owned::schema_tys(), {p}_cx(), {p}_merge(), {p}_pf().drop({n}), {p}_plans().drop({n}), {p}_rs_{n}()) {{\n    place_replay_tail_nil(owned::schema_tys(), {p}_cx(), {p}_merge(), {p}_pf(), {p}_plans(), {n}, refl, refl)\n}}\n"));
         for k in (0..n).rev() {
             t.push_str(&format!("theorem {p}_place_all_{k}(): PlaceReplayAll(owned::schema_tys(), {p}_cx(), {p}_merge(), {p}_pf().drop({k}), {p}_plans().drop({k}), {p}_rs_{k}()) {{\n    place_replay_tail_step(owned::schema_tys(), {p}_cx(), {p}_merge(), {p}_pf(), {p}_plans(), {k}, {p}_r{k}(), {p}_rs_{}(), refl, refl, {p}_place_one_{k}(), {p}_place_all_{}())\n}}\n", k + 1, k + 1));

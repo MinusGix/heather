@@ -86,6 +86,25 @@ fn le_words(bytes: &[u8], width: usize) -> Vec<u64> {
     bytes.chunks(width).map(|c| c.iter().rev().fold(0, |acc, &b| acc << 8 | b as u64)).collect()
 }
 
+// Even a single routine can exhaust conversion fuel if placement and
+// replay share one declaration. Both schemas must justify the same input.
+#[test]
+fn owned_large_routine_shares_replay_between_schemas() {
+    let dir = scratch("replay");
+    let file = dir.join("long_input.hthr");
+    let source = format!("import bool;\nimport nat;\nimport bitvec;\nimport owned;\n\n\
+        owned fn advance(x: u64) → u64 {{\n    let mut total: u64 = x;\n{}    total\n}}\n",
+        "    total += 1;\n".repeat(50));
+    std::fs::write(&file, source).unwrap();
+    let elf = dir.join("advance");
+    compiled_in(file.to_str().unwrap(), "advance", &["--arg", "7", "--elf", elf.to_str().unwrap()]);
+    assert_eq!(run(&elf).0, Some(57));
+    let certificate = std::fs::read_to_string(dir.join("advance_certificate.hthr")).unwrap();
+    assert_eq!(certificate.matches("place_replay_one_of(").count(), 2);
+    assert_eq!(certificate.matches("long_input_advance_replay_0()").count(), 3);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 // Entered through the certified start code, each kernel exits with its
 // answer's low byte; the certificate it was checked against is written
 // beside it, states what the run relies on, and rechecks on its own.

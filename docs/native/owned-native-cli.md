@@ -94,9 +94,9 @@ is written beside the first output as `<stem>_certificate.hthr`, and
   program), is replayed at the optimizer's plan (`bytes_level_replay`): the
   plan is the search's (`bytes_level_search`), read on the untrusted
   evaluator and written out as a literal, so the kernel checks the replay
-  and never runs the search. `<p>_q()` is the optimized program written out
-  a routine a definition (`<p>_r<k>`), so nothing after it places or
-  replays the program again. `--no-optimize` writes the plan that keeps
+  and never runs the search. Each routine in the optimized program
+  `<p>_q()` has its own definition `<p>_r<k>`. The lowering proof uses
+  these definitions directly. `--no-optimize` writes the plan that keeps
   every node and no merge;
 - `<p>_lowered`, `<p>_lowers`: `<p>_q()` lowers at its plan `<p>_ps()`
   with the start code for the budget, and without it. The plan is the one
@@ -128,11 +128,29 @@ A certificate that reaches an axiom is refused (`refuse_assumptions`, as
 for `compile-x86`). `--no-certify` skips the check and says so on every
 output.
 
-**Staged: no theorem grows with the program.** `<p>_lowers` and
-`<p>_bytes` are not one `refl` each (a lowering of a few routines is past
-a declaration's kernel fuel). The certificate states the lowering a piece
-at a time (`crates/cli/src/owned/staged.rs`, the lemmas in
-`lib/native/bytes_level/bytes_level_staged.hthr`):
+**Staging placement and optimizer replay.** A single conversion can run
+out of kernel fuel even when the compiler can readily compute its answer.
+The [certificate writer](../../crates/cli/src/owned/staged.rs) checks
+placement one routine at a time, except when the whole program has at
+most four short routines. For each routine longer than
+`staged::REPLAY_LIMIT` (96 instructions by `Body::size`, before
+optimization), it splits placement and replay further.
+
+1. The probe proposes an input to replay, `<p>_input_<k>`, with adjacent
+   leaves merged when requested. The kernel checks
+   [`place_replay_input`](../../lib/lang/ownership/owned_optimized.hthr)
+   against this literal separately at the executable and specification
+   schemas. The check includes the loop stub and allocation decisions.
+2. One theorem `<p>_replay_<k>` checks that `replay_routine` on that
+   input, the registered rules and the proposed plan returns the exact
+   optimized routine `<p>_r<k>`.
+3. `place_replay_one_of` combines each placement equality with the same
+   replay theorem. Both schema checks must agree on the input for this
+   reuse to type check. The untrusted probe can supply a bad literal,
+   but the kernel then rejects the certificate.
+
+**Staging emission.** The certificate states the lowering a piece at
+a time using [the staging lemmas](../../lib/native/bytes_level/bytes_level_staged.hthr).
 
 - the code as a literal cut into definitions (`<p>_at_<c>`), and each
   routine's emission its own theorem at the code before it
@@ -161,12 +179,10 @@ at a time (`crates/cli/src/owned/staged.rs`, the lemmas in
   `Program::lower_of_plain`, `Program::lower_of_guarded`,
   `Program::lower_started_of_lower`).
 
-Each statement's cost is that of one routine's opening and close, one
-part, one stretch of the table or one piece of bytes, so a program's
-certificate grows by statements, not by the fuel of any one. What still
-reads a whole routine is its scope check and slot cap (linear walks, at
-the routine's own theorem), and `<p>_placed` reads the whole program's
-placement once.
+The number of statements grows with the program. A single routine's
+placement, replay, scope check and slot cap can each still require a
+whole-routine walk. A routine whose replay alone exceeds the kernel
+budget would need finer staging.
 
 **The specification (`lib/lang/ownership/owned_spec.hthr`,
 `spec_world.hthr`).** Built once for every program, so the certificate only
