@@ -2568,6 +2568,12 @@ impl Checking<'_> {
         omega_mark: usize,
     ) {
         use heather_kernel::subst::{global_var_bound_ty, local_bound_ty};
+        // A review probe can refine an existing hypothesis in a trial
+        // match. Its certificate has not passed the declaration gate and
+        // must not escape into the proof of the original expression.
+        if self.attempt.motive_redundancy_probe.get() {
+            return;
+        }
         let Some(proof) = self.attempt.goal_arena.capture_transparent(term) else {
             return;
         };
