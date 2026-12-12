@@ -1244,8 +1244,9 @@ changing ranges are also open.
 The [fill lowering](../../lib/native/bytes_level/bytes_level_fill.hthr)
 is a first example of selecting a machine loop in Heather. It works for
 the optimized [owned stack helpers](../../lib/lang/ownership/owned_stack.hthr)
-and for other routines with exactly the same bytes-level body and input
-registers. For a 64-bit fill it selects
+and for [ordinary owned loops](../../lib/_tests/lang/ownership/owned_fill_tests.hthr)
+with the same operation sequence and input registers. For a 64-bit fill
+it selects
 
 ```asm
 mov rax, rdx
@@ -1268,10 +1269,11 @@ specification intact.
 
 1. `recognize_fill` produces a `FillMatch` with equality to the entire
    routine body, including its answer, and evidence for each argument's
-   register. It checks a bounded pattern at the routine boundary. There
-   is no search over subtrees. The matcher is sensitive to numbering
-   and operand order. A different numbering, extra effect or missing
-   register keeps ordinary emission.
+   register. The recognizer samples fixed positions in a routine and
+   reconstructs its body using the observed local IDs and either order
+   of the two captured words. The equality check rejects changes to
+   the stride, stored operand, back edge or any other effect. See
+   the [negative tests](../../lib/_tests/native/bytes_level/bytes_level_routines_tests.hthr).
 2. `fill_complete` and `fill_prefix` turn the loop facts into a
    `FillTrace`. At index `i` the address is `base + (i << shift)`
    and the remaining count is `length - i`. The pass guard proves
@@ -1293,10 +1295,67 @@ specification intact.
 This version retains the scalar plan to consume its placements and label
 numbers. That keeps later routines on the same plan and preserves refusal
 behavior. It also means compiler time still includes scalar planning.
-A reusable next step would abstract the cursor proof from the numbered
-body, so alternative loop shapes could produce the same trace. A general
-`rule` for word equations would still need a way to discharge the heap,
-frame and progress obligations.
+An explicit `while` changes the numbers of the loop locals. Binding the
+fill word to a local after reading the length reverses the order in
+which the loop captures those words. In both cases the 64-bit test
+program went from 47 to 23 certified bytes including its loop helper,
+excluding the start code and System V shim. Unrolling, changing the
+parameter registers or changing the sequence structure still falls back
+to ordinary emission.
+
+### 12.5 Proving one loop pass in Heather
+
+[LoopModel<C>](../../lib/native/bytes_level/bytes_level_refinement.hthr)
+separates the proof of one pass from induction over fuel. Choose an
+ordinary Heather type `C` for the state and supply the actual loop
+parameters, pass facts and turn function. The other four fields say
+what you want to establish.
+
+| Field | Meaning |
+|---|---|
+| `words(c)` | The concrete words for the next pass, in parameter order |
+| `valid(c, a)` | The invariant at the loop head, with heap and I/O in `a` |
+| `step(c, a, d, b)` | The effect of taking a back edge from `c` to `d` |
+| `leave(c, a, out, b)` | The result words and effects on exit |
+
+For example, the [countdown proof](../../lib/_tests/native/bytes_level/bytes_level_refinement_tests.hthr)
+uses this model.
+
+```heather
+fn model(spans: Spans, blocks: Blocks, answers: RoutineAnswers()) → LoopModel<u64> {
+    LoopModel<u64>([word_id(0)], λ v a b => countdown().Holds(spans, blocks, v, answers, 0, a, b),
+        λ v => countdown().turn(v), λ n => [n], λ n a => True,
+        λ n a m b => m.toNat() < n.toNat(), λ n a out b => out = [0])
+}
+```
+
+The subtraction runs even at zero. Its wrapped result can never enter
+the next pass. `one_pass` proves `model(...).Refines()` by splitting on
+the actual branch. On a back edge it supplies the next state, proves
+its words match the turn, reestablishes the invariant and proves strict
+decrease. On exit it proves that the returned word is zero.
+
+Two ordinary theorem calls use that same proof.
+
+* `complete` takes a postcondition, a proof for leaving and a way to
+  extend a result back across one step. For countdown the returned
+  word stays zero across every preceding step.
+* `prefix` takes a postcondition indexed by fuel. Prove it at zero,
+  when the pass itself stops, and across one back edge. For countdown
+  the number of back edges cannot exceed the initial word. A loop
+  stopped at fuel `k` has already entered the first pass, so the bound
+  is `k + 1 <= initial.toNat()`. `Body::no_inner_stop` discharges the
+  middle obligation for passes built from leaves, sequences, branches
+  and turns. A call, exit or nested loop needs separate evidence.
+
+Only facts in the model can be used by these inductions. The countdown
+example makes no claim about preserving memory. The fill model needs
+the exact write and preservation of I/O, so its step includes both.
+`fill_refinement` packages the resulting complete and prefix traces as
+`FillRefinement`. That is the interface to the machine proof. A future
+recognizer for a different loop body could construct the same evidence
+and reuse the REP STOS proof. Registering arbitrary loop transformations
+from a client module is still open.
 
 ### What does a library author write?
 

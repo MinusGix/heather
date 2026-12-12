@@ -114,9 +114,10 @@ import a collection just to reason about complement.
 - [x] **Bulk initialization.** The [verified fill lowering](../native/optimizer-design.md#124-lowering-a-counted-fill)
   selects `rep stosq` for both the masks and the 65-word DP row, and
   `rep stosd` for CRC32. Certified code shrinks from 627 to 603 bytes
-  for `distance` and from 810 to 785 for `crc32`. The matcher checks the
-  current numbered loop exactly. Generalizing it to alternate placements
-  or unrolled loops is separate work.
+  for `distance` and from 810 to 785 for `crc32`. The
+  [loop refinement](../native/optimizer-design.md#125-proving-one-loop-pass-in-heather)
+  handles renamed locals and either capture order for the value and
+  length. Alternate input registers and unrolled loops remain open.
 - [x] **Specialize a single call.** The [IR example](../../examples/owned-native/levenshtein_specialize.hthr)
   proves the lookup fallback in `scan` can go under a caller hypothesis
   of 256 words. A 255-word table keeps the fallback.
