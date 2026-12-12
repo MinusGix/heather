@@ -53,14 +53,14 @@ fn bad_file_prints_all_diagnostics_exit_one() {
     let err = String::from_utf8_lossy(&out.stderr);
     // A false `refl` keeps the kernel's verdict and is pointed at the `refl`,
     // with both sides (`issues/elab-refl-accepts-match-eta-kernel-rejects.md`) …
-    assert!(err.contains("error[conv/mismatch]: the kernel rejected `broken`: NotConvertible"), "{err}");
+    assert!(err.contains("error[conv/mismatch]: the kernel rejected `broken` (NotConvertible)"), "{err}");
     assert!(
         err.contains("`refl` needs both sides to be definitionally equal"),
         "{err}"
     );
     assert!(err.contains("--> bad.hthr:6:5"), "{err}");
     // … while a refusal checking holds no note about stays at its declaration.
-    assert!(err.contains("error[conv/mismatch]: the kernel rejected `unchecked`: NotConvertible"), "{err}");
+    assert!(err.contains("error[conv/mismatch]: the kernel rejected `unchecked` (NotConvertible)"), "{err}");
     assert!(err.contains("--> bad.hthr:12:1"), "{err}");
     assert!(err.contains("unsolved goals in `open_goal`"), "{err}");
     assert!(err.contains("bad.hthr: 3 errors"), "{err}");
@@ -1078,7 +1078,7 @@ fn a_json_run_is_a_stream_of_events_ending_in_its_exit_code() {
     // Each diagnostic is numbered, says itself on one line, and names the
     // declaration it is inside: what `@failed` and `show run:…#d2` read.
     assert!(diagnostics[1].contains("\"id\":\"d2\""), "{}", diagnostics[1]);
-    assert!(diagnostics[1].contains("\"summary\":\"the kernel rejected `unchecked`: NotConvertible\""), "{}", diagnostics[1]);
+    assert!(diagnostics[1].contains("\"summary\":\"the kernel rejected `unchecked`: a term's type does not convert to the type expected where it stands\""), "{}", diagnostics[1]);
     assert!(diagnostics[1].contains("\"module\":\"bad\",\"decl\":\"unchecked\""), "{}", diagnostics[1]);
 }
 

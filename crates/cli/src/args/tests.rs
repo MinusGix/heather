@@ -278,6 +278,27 @@ fn help_json_is_json() {
     assert!(text.starts_with("{\"schema\":\"heather-cli-spec/1\""));
 }
 
+#[test]
+fn help_json_takes_one_command() {
+    let one = |line: &str| match front_door(&words(line)) {
+        Ok(Outcome::Print { text, stdout: true, code: 0 }) => text,
+        other => panic!("`{line}`: expected the spec, got {other:?}"),
+    };
+    for (line, path) in [("help --json build", "[\"build\"]"), ("help --json native owned", "[\"native\",\"owned\"]"),
+        ("help --json compile-x86", "[\"native\",\"x86\"]")]
+    {
+        let text = one(line);
+        let mut p = JsonCheck { s: text.trim_end().as_bytes(), i: 0 };
+        p.value();
+        assert_eq!(p.i, p.s.len(), "`{line}`: trailing bytes after the JSON value");
+        assert!(text.contains(&format!("\"path\":{path}")), "`{line}`: {text}");
+        assert!(text.len() < help::spec_json().len() / 4, "`{line}` is not scoped");
+    }
+    assert!(refuse("help --json agents").message.contains("is a help topic"));
+    assert_eq!(refuse("help --json chek").code, "cli/unknown-command");
+    assert_eq!(refuse("help --json check nothing").code, "cli/unknown-command");
+}
+
 /// A strict JSON syntax check, enough to hold `help --json` to the grammar.
 struct JsonCheck<'a> {
     s: &'a [u8],

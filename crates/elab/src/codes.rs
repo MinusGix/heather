@@ -35,6 +35,7 @@ pub const CODES: &[Code] = &[
     Code { name: "kernel/refused", summary: "the kernel refused an elaborated declaration" },
     Code { name: "elab/type-mismatch", summary: "a term has a type other than the one expected where it stands" },
     Code { name: "elab/cannot-infer", summary: "an implicit argument could not be inferred" },
+    Code { name: "elab/arity", summary: "a declaration given more or fewer arguments than it takes" },
     Code { name: "elab/unsolved-goals", summary: "a declaration left goals no `on` statement discharged" },
     Code { name: "elab/duplicate", summary: "a name, clause or arm is given twice" },
     Code { name: "elab/out-of-fuel", summary: "elaboration-time evaluation ran out of its budget" },
@@ -94,6 +95,28 @@ impl Warning {
     }
 }
 
+/// What a kernel failure means, in words, for a refusal the elaborator has
+/// no closer note for.
+pub fn kernel_phrase(err: TypeError) -> &'static str {
+    match err {
+        TypeError::OutOfFuel => "a conversion ran out of its fuel before deciding",
+        TypeError::NotConvertible => "a term's type does not convert to the type expected where it stands",
+        TypeError::LevelMismatch => "a universe level is not the one expected",
+        TypeError::IllFormedLevel => "a universe level is not well formed here",
+        TypeError::UnboundLocalVar(_)
+        | TypeError::UnboundGlobalVar(_)
+        | TypeError::MisspelledGlobal(_)
+        | TypeError::WrongGlobalBinding(_) => "the elaborated term names a binding that is not there (a bug in Heather)",
+        TypeError::LayerMismatch => "a rule was used at a layer that does not admit it",
+        TypeError::NotInferable => "a term in inference position has no type to infer",
+        TypeError::UnderBox => "a checked spelling stands inside a quotation",
+        TypeError::HeadMismatch => "the head of an application or projection does not have the type it needs",
+        TypeError::UnivArityMismatch => "a list of universe arguments has the wrong length",
+        TypeError::SubstMismatch => "a substitution does not match its contexts",
+        TypeError::SignatureUnderUniverses => "a constant was committed with a universe variable in scope",
+    }
+}
+
 fn kernel_code(err: TypeError) -> &'static str {
     match err {
         TypeError::NotConvertible | TypeError::HeadMismatch => "conv/mismatch",
@@ -120,6 +143,10 @@ pub fn classify(msg: &str) -> String {
     } else if msg.starts_with("unbound name")
         || msg.starts_with("unknown type")
         || msg.contains("` has no meaning here: no constraint binder named it")
+        || msg.contains("` is not a declared global")
+        || msg.contains("` is not declared")
+        || msg.contains("` is not reached from this module")
+        || msg.starts_with('`') && (msg.contains("` has no field `") || msg.contains("` is not a constructor of `"))
     {
         "resolve/unbound"
     } else if msg.starts_with("no instance for") {
@@ -128,8 +155,10 @@ pub fn classify(msg: &str) -> String {
         "resolve/ambiguous"
     } else if msg.starts_with("this has type") {
         "elab/type-mismatch"
-    } else if msg.starts_with("could not infer") {
+    } else if msg.starts_with("could not infer") || msg.starts_with("cannot infer") {
         "elab/cannot-infer"
+    } else if msg.starts_with('`') && arity(msg) {
+        "elab/arity"
     } else if msg.starts_with("duplicate ") {
         "elab/duplicate"
     } else if msg.contains("must decrease the measure")
@@ -143,6 +172,17 @@ pub fn classify(msg: &str) -> String {
         "elab/unclassified"
     };
     code.into()
+}
+
+/// `` `f` takes 2 argument(s), found 3 ``: a count of arguments, type
+/// arguments, indices or fields against what was given.
+fn arity(msg: &str) -> bool {
+    let Some((_, rest)) = msg[1..].split_once("` takes ") else { return false };
+    let rest = rest.strip_prefix("exactly ").unwrap_or(rest);
+    let counted = rest.starts_with(|c: char| c.is_ascii_digit())
+        || ["one ", "two ", "no "].iter().any(|w| rest.starts_with(w));
+    counted
+        && ["argument(s)", "index", "field(s)"].iter().any(|w| rest.contains(w))
 }
 
 /// The tactic a message reports for, if it opens as a tactic's report:
@@ -175,6 +215,13 @@ mod tests {
             ("`x` is ambiguous here: inside a member of `T`", "resolve/ambiguous"),
             ("this has type `Nat`, but `Bool` is expected here", "elab/type-mismatch"),
             ("could not infer the implicit argument `A` of `id`", "elab/cannot-infer"),
+            ("cannot infer the type argument `A` of `List` here — no argument of `Nil` determines it", "elab/cannot-infer"),
+            ("`f` takes 2 argument(s), found 3", "elab/arity"),
+            ("`Vec` takes 1 type argument(s), 2 given", "elab/arity"),
+            ("`Fin` takes exactly one index", "elab/arity"),
+            ("`Pair` has no field `third`", "resolve/unbound"),
+            ("`Foo` is not a constructor of `Bar`", "resolve/unbound"),
+            ("`lemma` is not a declared global", "resolve/unbound"),
             ("duplicate clause `decreases`", "elab/duplicate"),
             ("this recursive call must decrease the measure, and `n` was not shown to", "termination/unproved"),
             ("evaluating the tactic ran out of fuel or nesting depth", "elab/out-of-fuel"),

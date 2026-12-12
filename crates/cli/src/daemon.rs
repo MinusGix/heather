@@ -851,7 +851,8 @@ impl ResidentState {
                 "daemon",
             )
             .with_record(crate::start_record(&opts, cwd))
-            .with_max_output(opts.max_output);
+            .with_max_output(opts.max_output)
+            .with_all_warnings(opts.all_warnings);
             let code = self.check_files(cwd, &opts, &files, &mut report, &mut watched);
             report.end(code);
             code
@@ -938,6 +939,9 @@ impl ResidentState {
                 }
             };
             let root_refs = roots.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+            // The targets: a module outside them is only imported (`report.rs`).
+            let targets: std::collections::HashSet<PathBuf> =
+                roots.iter().map(|r| r.canonicalize().unwrap_or_else(|_| r.clone())).collect();
             let graph = {
                 let mut scan = self.scan_cache.lock().unwrap();
                 match loader::load_graph_cached(&root_refs, &search, &mut scan) {
@@ -1017,7 +1021,7 @@ impl ResidentState {
 
             let mut emit_outcome = |m: &loader::Module, outcome: heather_cli::semantic::ModuleOutcome, blocked: bool| {
                 for notice in &outcome.notices {
-                    report.notice(notice);
+                    report.cache_notice(notice);
                 }
                 forced_items += outcome.forced_items;
                 if blocked {
@@ -1042,7 +1046,8 @@ impl ResidentState {
                 };
                 let warns = outcome.warnings;
                 let shown = display_path_in(&m.path, &root_path, path);
-                report.module(&shown, &m.src, &errs, &warns, hint);
+                let imported = !targets.contains(&m.path.canonicalize().unwrap_or_else(|_| m.path.clone()));
+                report.module(&shown, &m.src, &errs, &warns, imported, hint);
                 if !errs.is_empty() {
                     root_ok = false;
                     failed = true;

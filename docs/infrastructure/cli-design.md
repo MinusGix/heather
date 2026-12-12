@@ -1245,13 +1245,85 @@ Deviations and what is left:
 - Not done: §4.2's `@failed` as a declaration selection (it selects files),
   the hidden `__build-worker`, `show NAME`, and `search`/`ctx` (P5).
 
+### 11.1.7 After the showcase: the critique's fixes (2026-12-12)
+
+A showcase over a scratch workspace (a broken theorem, a lint, holes, a
+module never cached), driven as an agent would drive it, found these; each
+is fixed.
+
+- **Diagnostics are scoped to the targets.** A run printed every warning of
+  every imported module: `-P agent --review` on a one-theorem file printed
+  188 standard-library warnings and, under the 16 KiB budget, cut the
+  target's own error. Now an imported module's warnings are recorded
+  (`"import":true`) and counted (`hidden_warnings` on the verdict and the
+  end event), not printed; the human format says how many on one `note:`
+  line. `--all-warnings` (on `check`, `fix`, `watch` and `show`) prints
+  them. An imported module's *error* is still printed: it fails the target.
+- **Errors come first under `--max-output`.** In the short and JSON formats
+  with a budget, diagnostics are held until the verdict and released errors
+  first, then warnings, each in run order, so a budget is spent on what
+  fails the run. Without a budget, and in the human format, output stays
+  streamed.
+- **Summaries are a sentence.** The `summary` field and the short format
+  print the message's first sentence (not after `e.g.`/`i.e.`, not inside
+  backticks), at most 200 characters. A kernel rejection's summary is `the
+  kernel rejected `x`: <why>`, where *why* is the elaborator's explanation
+  or, without one, the kernel error in words (`codes::kernel_phrase`, one
+  per `TypeError`). The full message reads `the kernel rejected `x`
+  (NotConvertible): <why>`: the variant stays as a tag, which tests and
+  `// expect-error(kernel)` directives match, and no longer stands as prose.
+- **More messages have a code.** `cannot infer …` is `elab/cannot-infer`;
+  unbound names in their other phrasings (`is not a declared global`, `is
+  not reached from this module`, `has no field`, `is not a constructor of`)
+  are `resolve/unbound`; a call with the wrong number of arguments is the
+  new `elab/arity`.
+- **A declaration target works on a module the store has never held.** It
+  was `check/only-no-image`; now the module is checked whole (and its image
+  stored), with a notice that says so, and the verdict is the whole check's
+  (`ok (cache)`), not `ok (only)`. The next probe replays the rest. Plain
+  `--only` keeps the refusal (`--only-fallback`, hidden, is the switch the
+  target adds).
+- **Stale-image notices are one line.** Under `-P inner` every replayed
+  module printed a `cache:` notice (twenty in a standard-library run). They
+  are recorded (`"cache":"stale"`) and counted, and the run prints one line;
+  `heather show run:last#cache` lists them.
+- **`@failed` reads the last check of files**, passing over a `-e` or stdin
+  check, which no file holds.
+- **Short warnings carry their id** (`(d4)`), as errors did, so `show
+  run:last#d4` can fetch one.
+- **`check -h` lists only what most runs need**: `--dry-run` and `--diff`
+  belong to `fix` (hidden on `check`), `--plan` sits with the build flags.
+- **The overview's native rows say which surface is which**: `native x86`
+  is the legacy `runtime fn` compiler, `native owned` the compiler under
+  `build` and `run` with all its options.
+- **Records keep what was typed.** `cmd.json` gains `typed`, the command
+  line before the front door expanded it (`-P agent`, a declaration target,
+  `@failed`); `show runs`, a record's footer and `--plan`'s `last:` line
+  print it. `argv` stays the line that ran.
+- **`heather help --json <command>`** prints one command's spec (with the
+  global flags), a few KiB against the whole interface's hundred.
+- **A closed stdout ends the run quietly** (exit 141) instead of as
+  `internal/panic`: `heather show run:last | head` is a normal thing to type.
+- **The event stream has a schema**:
+  `docs/infrastructure/check-events.schema.json` (JSON Schema 2020-12).
+  `crates/cli/tests/events.rs` validates every event of a dozen runs, and
+  of their records, against it, and refuses a schema keyword it does not
+  check.
+
+Seen and left: a declaration target in a module with a broken declaration
+elsewhere can report that error too (the probe elaborated it rather than
+replaying it), and the verdict reads `FAILED`. That is honest about the
+file, but the verdict does not yet say that the target itself passed.
+
 ### 11.2 Testing
 
 - The spec engine has unit tests, plus a **round-trip property**: for every
   command, render the spec's own examples, parse them, and compare.
 - Each renderer gets golden files over shared fixtures (`crates/cli/tests`).
-  The JSON schema has a checked-in JSON Schema document, and every event in
-  every test run is validated against it.
+  The JSON schema has a checked-in JSON Schema document
+  (`docs/infrastructure/check-events.schema.json`), and every event of the
+  runs in `crates/cli/tests/events.rs`, and of their records, is validated
+  against it.
 - `explain` coverage: a test fails if a code is emitted with no page, and
   another if a page names a code that is never emitted.
 - `lint/docs` runs in the PR lane.

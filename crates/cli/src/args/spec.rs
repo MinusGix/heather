@@ -304,14 +304,14 @@ pub static PLAN: Flag = Flag {
     aliases: &[],
     arity: Arity::Switch,
     repeat: false,
-    group: Group::Common,
+    group: Group::Build,
     effect: Effect::Presentation,
     daemon: Daemon::Local,
     help: "check nothing: say how many modules would replay from images and how many be elaborated, \
            what the last recorded check of these targets cost, and the CPU rail it would run under",
 };
 
-/// `--dry-run`, with `--fix`: say what would change, write nothing.
+/// `--dry-run`: say what `fix` would change, write nothing.
 pub static DRY_RUN: Flag = Flag {
     name: "--dry-run",
     aliases: &[],
@@ -320,10 +320,10 @@ pub static DRY_RUN: Flag = Flag {
     group: Group::Common,
     effect: Effect::Presentation,
     daemon: Daemon::Local,
-    help: "with `--fix` (or `heather fix`): say which files the fixes would change, and write nothing",
+    help: "say which files the fixes would change, and write nothing",
 };
 
-/// `--diff`, with `--fix`: print the edits as a unified diff.
+/// `--diff`: print `fix`'s edits as a unified diff.
 pub static DIFF: Flag = Flag {
     name: "--diff",
     aliases: &[],
@@ -332,7 +332,45 @@ pub static DIFF: Flag = Flag {
     group: Group::Common,
     effect: Effect::Presentation,
     daemon: Daemon::Local,
-    help: "with `--fix` (or `heather fix`): print the edits as a unified diff, on stdout",
+    help: "print the edits as a unified diff, on stdout",
+};
+
+/// The same two on `check`, where `heather fix` puts them: accepted with
+/// `--fix`, listed under `fix` only.
+pub static CHECK_DRY_RUN: Flag = Flag { group: Group::Internal, ..DRY_RUN };
+pub static CHECK_DIFF: Flag = Flag { group: Group::Internal, ..DIFF };
+
+/// What a declaration target adds beside its `--only`: a module with no
+/// stored image to replay the prefix from is checked whole (and stored)
+/// rather than refused. Not for typing: the front door writes it.
+pub static ONLY_FALLBACK: Flag = Flag {
+    name: "--only-fallback",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Internal,
+    effect: Effect::Presentation,
+    daemon: Daemon::Local,
+    help: "with `--only`: check a module with no stored image whole, storing it, rather than refuse",
+};
+
+/// `show --all-warnings`: the run's imported modules' warnings too.
+pub static SHOW_ALL_WARNINGS: Flag = Flag {
+    daemon: Daemon::Local,
+    help: "print the warnings of imported modules too, which the run did not print",
+    ..ALL_WARNINGS
+};
+
+/// `--all-warnings`: the warnings of imported modules too.
+pub static ALL_WARNINGS: Flag = Flag {
+    name: "--all-warnings",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Output,
+    effect: Effect::Presentation,
+    daemon: Daemon::Forward,
+    help: "print the warnings of imported modules too (by default only the targets' are printed;            the run's record keeps them all)",
 };
 
 pub static FIX: Flag = Flag {
@@ -420,7 +458,8 @@ pub static CHECK_FLAGS: &[&Flag] = &[
     &DENY_AXIOMS, &REVIEW, &EXPECTATIONS, &FIX, &MEANING_CHECK,
     &TIMINGS, &FORMAT, &CHECK_JSON, &MAX_OUTPUT, &KERNEL_WORKERS,
     &BUILD_JOBS, &BUILD_ONLY, &BUILD_FIRST, &BUILD_TIMES, &UNBUILT, &BUILD_WORKER,
-    &USE_DAEMON, &NO_DAEMON, &SOCKET, &WORLD_IGNORED, &SOURCE, &IMPORT, &DRY_RUN, &DIFF, &PLAN,
+    &USE_DAEMON, &NO_DAEMON, &SOCKET, &WORLD_IGNORED, &SOURCE, &IMPORT, &CHECK_DRY_RUN, &CHECK_DIFF, &PLAN,
+    &ALL_WARNINGS, &ONLY_FALLBACK,
 ];
 
 /// `heather fix`: `check --fix` as a verb (docs/infrastructure/cli-design.md §3).
@@ -435,7 +474,7 @@ pub static FIX_COMMAND: Command = Command {
     min: 1,
     max: None,
     min_unless: &[],
-    flags: &[&SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE_CHECK, &REVIEW, &DRY_RUN, &DIFF, &TIMINGS, &KERNEL_WORKERS, &NO_DAEMON],
+    flags: &[&SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE_CHECK, &REVIEW, &DRY_RUN, &DIFF, &ALL_WARNINGS, &TIMINGS, &KERNEL_WORKERS, &NO_DAEMON],
     subcommands: &[],
     double_dash: false,
     examples: &["heather fix lib/std/data/list.hthr", "heather fix --review --dry-run --diff lib/std/data/list.hthr"],
@@ -638,7 +677,7 @@ pub static WATCH: Command = Command {
         &DENY_AXIOMS, &REVIEW, &EXPECTATIONS, &FIX, &MEANING_CHECK,
         &TIMINGS, &FORMAT, &CHECK_JSON, &KERNEL_WORKERS,
         &BUILD_JOBS, &BUILD_ONLY, &BUILD_FIRST, &BUILD_TIMES, &UNBUILT, &BUILD_WORKER,
-        &USE_DAEMON, &NO_DAEMON, &SOCKET, &WORLD_IGNORED,
+        &USE_DAEMON, &NO_DAEMON, &SOCKET, &WORLD_IGNORED, &ALL_WARNINGS,
     ],
     subcommands: &[],
     double_dash: false,
@@ -781,7 +820,7 @@ pub static EXPLAIN_OPTIMIZER: Flag = Flag {
 pub static COMPILE_X86: Command = Command {
     name: "x86",
     section: Section::Native,
-    about: "compile a `runtime fn` to x86-64 assembly with a kernel-checked certificate (legacy; prefer `build`)",
+    about: "compile a `runtime fn` (the legacy native surface) to x86-64 assembly with a kernel-checked certificate; new code is an `owned fn`, built by `build`",
     positionals: &[
         Positional { name: "<file.hthr>", help: "the module that declares the function" },
         Positional { name: "<function>", help: "the function: a name, or a method's path (`Type::method`)" },
@@ -1026,7 +1065,7 @@ pub static NO_OPTIMIZE: Flag = Flag {
 pub static COMPILE_OWNED: Command = Command {
     name: "owned",
     section: Section::Native,
-    about: "compile an `owned fn` to native code with a kernel-checked certificate, and optionally run it",
+    about: "the compiler under `build` and `run`, with all of its options (executable, assembly, report, stack and arena sizes, symbol name)",
     positionals: &[
         Positional { name: "<file.hthr>", help: "the module that declares the function" },
         Positional { name: "<function>", help: "the `owned fn`" },
@@ -1730,13 +1769,14 @@ pub static SHOW: Command = Command {
         name: "[<run:ref>|runs]",
         help: "`run:last`, `run:-2`, `run:r-7f3a` (an id or its prefix), with `#d3` for one diagnostic, \
                `#goals` for every open goal, or `#timings` for the slowest declarations of the `--timings` \
-               table the run wrote (and those still running if it was stopped); `runs` lists the records. \
+               table the run wrote (and those still running if it was stopped), or `#cache` for each module it \
+               replayed from a stale image (a run prints one line for them); `runs` lists the records. \
                None is `run:last`",
     }],
     min: 0,
     max: Some(1),
     min_unless: &[],
-    flags: &[&SHOW_FORMAT, &SHOW_JSON, &SHOW_TOP],
+    flags: &[&SHOW_FORMAT, &SHOW_JSON, &SHOW_TOP, &SHOW_ALL_WARNINGS],
     subcommands: &[],
     double_dash: false,
     examples: &[

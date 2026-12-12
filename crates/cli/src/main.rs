@@ -154,6 +154,8 @@ fn one_malloc_arena() {}
 
 fn main() -> ExitCode {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    heather_cli::runs::set_typed(raw_args.clone());
+    rails::quiet_broken_pipe();
     // The front door (`heather_cli::args`, docs/infrastructure/cli-design.md
     // §4): the command line is checked against its command's declaration
     // and handed on in one spelling, or refused here with a coded
@@ -429,6 +431,12 @@ pub(crate) struct Opts {
     pub(crate) scratch: Option<Arc<Scratch>>,
     /// `--dry-run` and `--diff`, with `--fix`.
     pub(crate) fix_dry_run: bool,
+    /// `--all-warnings`: print the warnings of imported modules too, not
+    /// only the targets' (`report.rs`).
+    pub(crate) all_warnings: bool,
+    /// `--only-fallback`, which declaration targets add: a module with no
+    /// stored image is checked whole rather than refused.
+    pub(crate) only_fallback: bool,
     pub(crate) fix_diff: bool,
     /// `--plan`: say what the check would do, and do nothing.
     pub(crate) plan: bool,
@@ -543,6 +551,8 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
         goals: false,
         scratch: None,
         fix_dry_run: false,
+        all_warnings: false,
+        only_fallback: false,
         fix_diff: false,
         plan: false,
     };
@@ -604,6 +614,8 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
             },
             "--deny-axioms" => opts.deny_axioms = true,
             "--review" => opts.review = true,
+            "--all-warnings" => opts.all_warnings = true,
+            "--only-fallback" => opts.only_fallback = true,
             "--fix" => opts.fix = true,
             "--dry-run" => opts.fix_dry_run = true,
             "--plan" => opts.plan = true,
@@ -923,6 +935,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
         report::Reporter::new(opts.format, &mut stdout, &mut stderr, (stdout_color, stderr_color), "process")
             .with_record(record)
             .with_max_output(opts.max_output)
+            .with_all_warnings(opts.all_warnings)
             .with_goals(opts.goals);
     let cache = opts.cache.then(|| {
         let (c, rejected) = Cache::open(opts.cache_dir.clone());
@@ -1041,9 +1054,11 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                 map.entry(module).or_default().insert(name);
                 map
             });
+        let only_modules: Vec<String> = only.keys().cloned().collect();
         let mut semantic = SemanticSession::new(opts.cache.then(|| opts.cache_dir.clone()))
             .with_freshness(opts.images)
             .with_only(only)
+            .with_only_fallback(opts.only_fallback)
             .with_force_fresh(
                 opts.review
                     .then(|| modules.last().map(|m| m.name.clone()))
@@ -1058,6 +1073,11 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
         }
         let mut forced_items = 0;
         let mut refusals_matched = 0;
+        // Modules `--only` named that had no image to probe, checked whole
+        // instead (`--only-fallback`): a run in which every one was is a
+        // whole check, and its verdict says so.
+        let only_modules: Vec<String> = only_modules;
+        let mut checked_whole: std::collections::BTreeSet<String> = Default::default();
         // `HEATHER_VALUE_METRICS`: print the kernel's value-machine counters
         // per module (meaningful with the `value-metrics` feature; zeros
         // otherwise). Observational only — it cannot change a verdict.
@@ -1112,7 +1132,10 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
             modules.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
         let mut emit_outcome = |m: &loader::Module, outcome: heather_cli::semantic::ModuleOutcome, blocked: bool| {
             for notice in &outcome.notices {
-                report.notice(notice);
+                if notice.kind == heather_cli::semantic::CacheNoticeKind::CheckedWhole {
+                    checked_whole.insert(notice.module.clone());
+                }
+                report.cache_notice(notice);
             }
             forced_items += outcome.forced_items;
             // A module refused for its import's failure is not checked, and
@@ -1147,9 +1170,10 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
             if !opts.review {
                 warns.retain(|w| !w.lint.is_review_only());
             }
+            let canonical = m.path.canonicalize().unwrap_or_else(|_| m.path.clone());
+            let target = target_paths.contains(&canonical);
             if opts.fix && errs.is_empty() {
-                let canonical = m.path.canonicalize().unwrap_or_else(|_| m.path.clone());
-                if target_paths.contains(&canonical) {
+                if target {
                     let fixes: Vec<heather_elab::LintFix> =
                         warns.iter().filter_map(|w| w.fix.clone()).collect();
                     if !fixes.is_empty() {
@@ -1163,7 +1187,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
             }
             // Rendered against the module's own source and its own path: an
             // error in an imported file is that file's error.
-            report.module(&shown_path(opts, &m.path, path), &m.src, &errs, &warns, hint);
+            report.module(&shown_path(opts, &m.path, path), &m.src, &errs, &warns, !target, hint);
             if !errs.is_empty() {
                 root_ok = false;
                 failed = true;
@@ -1443,7 +1467,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
         report.verdict(&report::Verdict {
             path: shown_root,
             ok: root_ok,
-            only: opts.only.is_some(),
+            only: opts.only.is_some() && !only_modules.iter().all(|m| checked_whole.contains(m)),
             forced_items,
             replayed_items: semantic.replayed_items(),
             expected_refusals: refusals_matched,
@@ -2329,8 +2353,7 @@ fn plan(opts: &Opts, files: &[String]) -> ExitCode {
     let rail = limits::chosen().and_then(|(l, source)| l.cpu.map(|cpu| (cpu, source)));
     match &last {
         Some(r) => {
-            let argv: Vec<String> = r.cmd_field("argv").map(|a| heather_cli::runs::elements(&a)).unwrap_or_default()
-                .iter().map(|a| heather_cli::args::shell_word(&heather_cli::runs::unquote(a))).collect();
+            let argv: Vec<String> = r.typed().iter().map(|a| heather_cli::args::shell_word(a)).collect();
             let secs = |ms: u128| if ms < 1000 { format!("{:.2}", ms as f64 / 1000.0) } else { format!("{:.1}", ms as f64 / 1000.0) };
             let cost = match (r.wall_ms(), r.cpu_ms()) {
                 (Some(w), Some(c)) => format!("{} s, {} CPU-s", secs(w), secs(c)),

@@ -156,7 +156,7 @@ Outside `unfolding`, a gate refusal over a term that mentions a withheld
 global says so (`interfaces.rs`, `withheld_note`):
 
 ```
-error: the kernel rejected `client`: NotConvertible. …
+error: the kernel rejected `client` (NotConvertible): …
 note: `List::sorted_insert` is an interface definition of `list`, so its body
       is withheld here at open arguments: cite `List::sorted_insert_unfold_Nil`,
       `List::sorted_insert_unfold_Cons` or a lemma about it, or declare the

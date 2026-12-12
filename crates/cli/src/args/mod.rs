@@ -904,6 +904,13 @@ fn expand_targets(path: &[&'static Command], canonical: Vec<String>) -> Result<V
                 items.insert(first, Item::Flag { flag: &spec::ONLY, value: Some(names.join(",")) });
             }
         }
+        // A module the store has never held is checked whole the first time
+        // rather than refused (`semantic.rs`, `CheckedWhole`): a target is a
+        // request to check, not a probe that needs a prefix.
+        if !items.iter().any(|i| matches!(i, Item::Flag { flag, .. } if flag.name == "--only-fallback")) {
+            let at = items.iter().position(|i| matches!(i, Item::Positional(_) | Item::DoubleDash)).unwrap_or(items.len());
+            items.insert(at, Item::Flag { flag: &spec::ONLY_FALLBACK, value: None });
+        }
         if others.is_empty() {
             let first = items.iter().position(|i| matches!(i, Item::DoubleDash)).unwrap_or(items.len());
             items.insert(first, Item::Positional(file));
@@ -991,7 +998,13 @@ fn help_command(args: &[String]) -> Result<String, CliError> {
     if json {
         return match words.as_slice() {
             [] => Ok(help::spec_json()),
-            _ => Err(CliError::new("cli/unexpected-argument", "`heather help --json` prints the whole interface; it takes no command".into())),
+            [name, more @ ..] => match help_path(name, more)? {
+                Some(path) => Ok(help::command_spec_json(&path)),
+                None => Err(CliError::new(
+                    "cli/unexpected-argument",
+                    format!("`heather help --json` takes a command, and `{name}` is a help topic; `heather help --json` alone holds every topic"),
+                )),
+            },
         };
     }
     match words.as_slice() {
@@ -1003,34 +1016,41 @@ fn help_command(args: &[String]) -> Result<String, CliError> {
         ["-Z" | "z"] => Ok(help::z()),
         ["--trace" | "trace"] => Ok(help::trace()),
         ["config"] => Ok(help::config()),
-        [name, more @ ..] => {
-            if let Some(path) = spec::renamed(name) {
-                return Ok(help::command(&path, true));
+        [name, more @ ..] => match help_path(name, more)? {
+            Some(path) => Ok(help::command(&path, true)),
+            None => unreachable!("every topic is matched above"),
+        },
+    }
+}
+
+/// The command a help line names (`build`, `native owned`, an old name),
+/// `None` for a help topic, refused when it names neither.
+fn help_path(name: &str, more: &[&str]) -> Result<Option<Vec<&'static Command>>, CliError> {
+    if (help::TOPICS.contains(&name) || matches!(name, "z" | "trace")) && more.is_empty() && spec::command(name).is_none() {
+        return Ok(None);
+    }
+    if let Some(path) = spec::renamed(name) {
+        return Ok(Some(path));
+    }
+    let Some(command) = spec::command(name) else {
+        let mut err = CliError::new("cli/unknown-command", format!("no command or help topic `{name}`"));
+        let candidates = spec::COMMANDS.iter().map(|c| c.name).chain(help::TOPICS.iter().copied());
+        if let Some(near) = nearest(name, candidates) {
+            err.helps.push(format!("did you mean `heather help {near}`?"));
+        }
+        err.notes.push(format!("help topics: {}", help::TOPICS.join(", ")));
+        return Err(err);
+    };
+    let mut path = vec![command];
+    for w in more {
+        match path.last().unwrap().subcommand(w) {
+            Some(sub) => path.push(sub),
+            None => {
+                return Err(CliError::new("cli/unknown-command", format!("`{}` has no subcommand `{w}`", command_name(&path))));
             }
-            let Some(command) = spec::command(name) else {
-                let mut err = CliError::new("cli/unknown-command", format!("no command or help topic `{name}`"));
-                let candidates = spec::COMMANDS.iter().map(|c| c.name).chain(help::TOPICS.iter().copied());
-                if let Some(near) = nearest(name, candidates) {
-                    err.helps.push(format!("did you mean `heather help {near}`?"));
-                }
-                err.notes.push(format!("help topics: {}", help::TOPICS.join(", ")));
-                return Err(err);
-            };
-            let mut path = vec![command];
-            for w in more {
-                match path.last().unwrap().subcommand(w) {
-                    Some(sub) => path.push(sub),
-                    None => {
-                        return Err(CliError::new(
-                            "cli/unknown-command",
-                            format!("`{}` has no subcommand `{w}`", command_name(&path)),
-                        ));
-                    }
-                }
-            }
-            Ok(help::command(&path, true))
         }
     }
+    Ok(Some(path))
 }
 
 /// Reads `words` against the last command of `path`: which words are flags,

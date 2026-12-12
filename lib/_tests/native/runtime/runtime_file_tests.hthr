@@ -178,7 +178,7 @@ theorem linked_raise(span: List<BitVec(8)>, rest: List<List<BitVec(8)>>, x: BitV
 
 // The loop's call named `twice`, function 0: what the program answers there
 // is not the meaning the loop's table has for its callee.
-// expect-error(kernel): the kernel rejected `linked_misnamed`: NotConvertible
+// expect-error(kernel): the kernel rejected `linked_misnamed` (NotConvertible)
 theorem linked_misnamed(rest: List<List<BitVec(8)>>, own: List<BitVec(8)>):
     List::map(Cons(0, Nil), λ (n: Nat) => link_source(linked_srcs()(rest, own).map(span_word), n)) =
         Sig::uncurried(Table::none(), raise_table().sigs, raise_callees()(Cons(own, rest))) { refl }

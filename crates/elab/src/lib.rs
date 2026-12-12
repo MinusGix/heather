@@ -530,11 +530,12 @@ impl std::fmt::Display for ElabError {
             ElabError::Kernel {
                 decl, err, note, ..
             } => {
-                write!(f, "the kernel rejected `{decl}`: {err:?}")?;
-                if let Some(note) = note {
-                    write!(f, ". {note}")?;
-                }
-                Ok(())
+                // The kernel's name for the failure as a tag (scripts and
+                // `// expect-error: NotConvertible` match it), then what it
+                // means: the elaborator's note when it recorded where the
+                // comparison happened, else the failure in words.
+                let why = note.as_deref().unwrap_or_else(|| codes::kernel_phrase(*err));
+                write!(f, "the kernel rejected `{decl}` ({err:?}): {why}")
             }
             ElabError::UnsolvedGoals { decl, goals } => {
                 writeln!(f, "unsolved goals in `{decl}`:")?;

@@ -223,7 +223,7 @@ pub fn overview() -> String {
     row(&mut out, "-V, --version", "print the version", column);
     out.push_str(
         "\n`heather help <command>` or `heather <command> --help` for a command's options.\n\
-         `heather help --json` prints this whole interface as data.\n\
+         `heather help --json` prints this whole interface as data (`heather help --json <command>`, one command).\n\
          Topics: `heather help agents` (driving heather from a script or an agent), `heather help env`\n\
          (environment variables), `heather help limits` (resource rails), `heather help profiles`,\n\
          `heather help -Z`, `heather help --trace`, `heather help config` (`.heather/config.toml`).\n\
@@ -347,9 +347,10 @@ pub fn agents() -> String {
     ]);
     section(&mut out, "Output", &[
         ("--format short", "`path:line:col: severity[code]: message (dN)`, then one verdict line per target"),
-        ("--format json (--json)", "a stream of JSON events: `diagnostic` (code, position, summary, module, decl, goals), `verdict`, `end`"),
-        ("--max-output <size>", "print at most this much; the record keeps the rest (an `elided` event says so)"),
-        ("heather show run:last", "the last run again, in any `--format`; `#goals`, `#timings`, `#dN`"),
+        ("--format json (--json)", "a stream of JSON events: `diagnostic` (code, position, summary, module, decl, goals), `verdict`, `end`; docs/infrastructure/check-events.schema.json"),
+        ("--max-output <size>", "print at most this much, errors first; the record keeps the rest (an `elided` event says so)"),
+        ("heather show run:last", "the last run again, in any `--format`; `#goals`, `#timings`, `#dN`, `#cache`"),
+        ("--all-warnings", "print imported modules' warnings too (only the targets' are printed; the verdict counts the rest)"),
         ("heather show runs", "the recorded runs, newest last"),
     ]);
     out.push_str(&wrap(
@@ -404,7 +405,8 @@ pub fn agents() -> String {
         section(&mut out, "This workspace's tasks (`heather x`; `.heather/config.toml` `[x]`)", &rows.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect::<Vec<_>>());
     }
     out.push_str(&wrap(
-        "The whole interface as data: `heather help --json` (every command, flag, code and variable), \
+        "The whole interface as data: `heather help --json` (every command, flag, code and variable; \
+         `heather help --json check` for one command), \
          `heather env --json` (every setting in effect and where it came from), `heather <command> --help`.",
         0,
         0,
@@ -542,6 +544,20 @@ fn command_json(path: &[&Command]) -> String {
         ("examples", json::strings(command.examples.iter().copied())),
         ("notes", json::strings(command.notes.iter().copied())),
     ])
+}
+
+/// `heather help --json <command>`: one command's part of `spec_json`, with
+/// the flags every command takes.
+pub fn command_spec_json(path: &[&Command]) -> String {
+    let mut out = json::object(&[
+        ("schema", json::string("heather-cli-spec/1")),
+        ("version", json::string(env!("CARGO_PKG_VERSION"))),
+        ("global_flags", json::array(spec::GLOBAL_FLAGS.iter().map(|f| flag_json(f)))),
+        ("path", json::strings(path.iter().map(|c| c.name))),
+        ("command", command_json(path)),
+    ]);
+    out.push('\n');
+    out
 }
 
 /// `heather help --json`: the whole interface as one JSON object.

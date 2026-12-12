@@ -148,7 +148,7 @@ impl Verdict<'_> {
         }
     }
 
-    fn json(&self, errors: usize, warnings: usize, served_by: &str) -> String {
+    fn json(&self, errors: usize, warnings: usize, hidden: usize, served_by: &str) -> String {
         let cache = match &self.cache {
             None => json::null(),
             Some(c) => json::object(&[
@@ -177,6 +177,8 @@ impl Verdict<'_> {
             ("z", z_json()),
             ("errors", json::number(errors)),
             ("warnings", json::number(warnings)),
+            // Imported modules' warnings, recorded but not printed (`--all-warnings`).
+            ("hidden_warnings", json::number(hidden)),
             ("served_by", json::string(served_by)),
         ])
     }
@@ -267,6 +269,28 @@ pub(crate) struct Reporter<'a> {
     /// `heather goals`: the open goals in full, every other error on a
     /// line, no warnings; verdicts always.
     goals: bool,
+    /// `--all-warnings`: print imported modules' warnings too. Without it
+    /// they are recorded and counted (`hidden`, since the last verdict and
+    /// in the whole run), not printed: a check of one file is about that
+    /// file, as Cargo's is about the workspace and not its dependencies.
+    all_warnings: bool,
+    hidden: (usize, usize),
+    /// Under `--max-output`, the short and JSON formats hold a target's
+    /// diagnostics until its verdict and print its errors first, so the
+    /// budget goes to what failed.
+    pending: Vec<Pending>,
+    /// Modules replayed from another build's image or moved from another
+    /// dependency world: recorded one by one, said once at the end.
+    stale: usize,
+}
+
+/// A diagnostic held for its target's verdict: its rank (errors first),
+/// the bytes it counts against `--max-output`, and its text.
+struct Pending {
+    rank: u8,
+    len: usize,
+    text: String,
+    to_err: bool,
 }
 
 impl<'a> Reporter<'a> {
@@ -293,6 +317,10 @@ impl<'a> Reporter<'a> {
             budget: None,
             elided: (0, 0),
             goals: false,
+            all_warnings: false,
+            hidden: (0, 0),
+            pending: Vec::new(),
+            stale: 0,
         }
     }
 
@@ -316,6 +344,44 @@ impl<'a> Reporter<'a> {
         self
     }
 
+    /// `--all-warnings`.
+    pub(crate) fn with_all_warnings(mut self, all: bool) -> Self {
+        self.all_warnings = all;
+        self
+    }
+
+    /// Whether diagnostics wait for their target's verdict ([`Pending`]).
+    fn holding(&self) -> bool {
+        self.budget.is_some() && self.format != Format::Human
+    }
+
+    /// Prints a diagnostic's text, or holds it ([`Self::holding`]); says
+    /// whether it was printed or held, rather than held back by
+    /// `--max-output`.
+    fn put(&mut self, rank: u8, len: usize, text: String, to_err: bool) -> bool {
+        if self.holding() {
+            self.pending.push(Pending { rank, len, text, to_err });
+            return true;
+        }
+        if !self.fits(len) {
+            return false;
+        }
+        let _ = if to_err { write!(self.err, "{text}") } else { write!(self.out, "{text}") };
+        true
+    }
+
+    /// The held diagnostics, errors first and otherwise in the order they
+    /// came, as far as `--max-output` lets them.
+    fn release(&mut self) {
+        let mut held = std::mem::take(&mut self.pending);
+        held.sort_by_key(|p| p.rank);
+        for p in held {
+            if self.fits(p.len) {
+                let _ = if p.to_err { write!(self.err, "{}", p.text) } else { write!(self.out, "{}", p.text) };
+            }
+        }
+    }
+
     /// Whether events are wanted as JSON: for stdout or for the record.
     fn json_wanted(&self) -> bool {
         self.format == Format::Json || self.record.is_some()
@@ -323,7 +389,7 @@ impl<'a> Reporter<'a> {
 
     /// One event: to the record, and to stdout in the JSON format when
     /// `print` (a diagnostic past `--max-output` is recorded only).
-    fn emit(&mut self, fields: &[(&str, String)], print: bool) {
+    fn emit(&mut self, fields: &[(&str, String)], print: bool) -> String {
         let mut all = vec![("v", json::number(EVENTS_VERSION))];
         all.extend(fields.iter().cloned());
         let line = json::object(&all);
@@ -333,6 +399,7 @@ impl<'a> Reporter<'a> {
         if print && self.format == Format::Json {
             let _ = writeln!(self.out, "{line}");
         }
+        line
     }
 
     fn event(&mut self, fields: &[(&str, String)]) {
@@ -364,8 +431,30 @@ impl<'a> Reporter<'a> {
         }
     }
 
+    /// A notice of the semantic cache. A module replayed from a stale image
+    /// is the rule under `-P inner`, one per module, and the verdict already
+    /// says the run accepted stale images: those are recorded and counted,
+    /// and [`Self::end`] says how many in one line. Every other kind is a
+    /// [`Self::notice`].
+    pub(crate) fn cache_notice(&mut self, notice: &heather_cli::semantic::CacheNotice) {
+        use heather_cli::semantic::CacheNoticeKind;
+        if matches!(notice.kind, CacheNoticeKind::StaleReplayed | CacheNoticeKind::Relocated) {
+            self.stale += 1;
+            if self.record.is_some() {
+                self.emit(
+                    &[("event", json::string("notice")), ("text", json::string(&notice.to_string())), ("cache", json::string("stale"))],
+                    false,
+                );
+            }
+            return;
+        }
+        self.notice(notice);
+    }
+
     /// One module's diagnostics, rendered against its own source and path:
-    /// an error in an imported file is that file's error. `expect_hint` is
+    /// an error in an imported file is that file's error. `imported`: the
+    /// module is not one of the targets, only loaded for them, so its
+    /// warnings are not printed without `--all-warnings`. `expect_hint` is
     /// the number of `// expect-error` directives a run without
     /// `--expectations` did not read.
     pub(crate) fn module(
@@ -374,41 +463,48 @@ impl<'a> Reporter<'a> {
         src: &str,
         errs: &[ElabError],
         warns: &[Warning],
+        imported: bool,
         expect_hint: Option<usize>,
     ) {
+        let hide = imported && !self.all_warnings;
+        let to_err = self.format == Format::Human && !self.goals;
         for w in warns {
-            self.target.1 += 1;
-            self.total.1 += 1;
+            if hide {
+                self.hidden.0 += 1;
+                self.hidden.1 += 1;
+            } else {
+                self.target.1 += 1;
+                self.total.1 += 1;
+            }
             self.seq += 1;
             let id = format!("d{}", self.seq);
             let rendered = w.render_snippet(src, shown);
             let printed = match self.format {
-                _ if self.goals => String::new(),
+                _ if self.goals || hide => String::new(),
                 Format::Human => format!("{}\n", color::diagnostic(&rendered, color::Severity::Warning, self.err_color)),
                 Format::Short => {
                     let (line, col) = line_col(src, w.span.start);
-                    format!("{shown}:{line}:{col}: warning[{}]: {}\n", w.code(), first_line(&w.msg))
+                    format!("{shown}:{line}:{col}: warning[{}]: {} ({id})\n", w.code(), capped(first_line(&w.msg)))
                 }
                 Format::Json => String::new(),
             };
-            let shows = self.fits(if self.format == Format::Json { rendered.len() } else { printed.len() });
-            if self.json_wanted() {
-                let fields = location(shown, src, w.span.start, w.span.end);
-                self.diagnostic(&id, "warning", &w.code(), &w.msg, first_line(&w.msg), &rendered, fields, 1, None, shows);
-            }
-            if shows && !self.goals {
-                match self.format {
-                    Format::Human => {
-                        let _ = write!(self.err, "{printed}");
-                    }
-                    Format::Short => {
-                        let _ = write!(self.out, "{printed}");
-                    }
-                    Format::Json => {}
+            let line = self.json_wanted().then(|| {
+                let mut fields = location(shown, src, w.span.start, w.span.end);
+                if imported {
+                    fields.push(("import", json::bool(true)));
                 }
+                self.diagnostic(&id, "warning", &w.code(), &w.msg, &capped(first_line(&w.msg)), &rendered, fields, 1, None)
+            });
+            if hide || self.goals {
+                continue;
             }
+            let (len, text) = match (self.format, line) {
+                (Format::Json, Some(line)) => (rendered.len(), format!("{line}\n")),
+                _ => (printed.len(), printed),
+            };
+            self.put(1, len, text, to_err);
         }
-        if !warns.is_empty() && self.format == Format::Human && !self.goals {
+        if !warns.is_empty() && !hide && self.format == Format::Human && !self.goals {
             let count = plural(warns.len(), "warning", "warnings");
             let _ = writeln!(self.err, "{shown}: {}", color::warning_count(&count, self.err_color));
         }
@@ -466,8 +562,7 @@ impl<'a> Reporter<'a> {
                 }
                 Format::Json => String::new(),
             };
-            let shows = self.fits(if self.format == Format::Json { text.len() } else { printed.len() });
-            if self.json_wanted() {
+            let line = self.json_wanted().then(|| {
                 let mut fields = match e.span() {
                     Some(span) => location(shown, src, span.start, span.end),
                     None => vec![("file", json::string(shown))],
@@ -477,24 +572,19 @@ impl<'a> Reporter<'a> {
                     fields.push(("module", json::string(&module)));
                     fields.push(("decl", json::string(name)));
                 }
+                if imported {
+                    fields.push(("import", json::bool(true)));
+                }
                 let goals = goals_json(e, src);
                 let summary = short_message(e);
-                self.diagnostic(&id, "error", &e.code(), e.to_string().trim_end(), &summary, text, fields, *k, goals, shows);
-            }
-            if shows {
+                self.diagnostic(&id, "error", &e.code(), e.to_string().trim_end(), &summary, text, fields, *k, goals)
+            });
+            let (len, out) = match (self.format, line) {
+                (Format::Json, Some(line)) => (text.len(), format!("{line}\n")),
+                _ => (printed.len(), printed),
+            };
+            if self.put(0, len, out, to_err) {
                 first_shown = false;
-                match self.format {
-                    _ if self.goals => {
-                        let _ = write!(self.out, "{printed}");
-                    }
-                    Format::Human => {
-                        let _ = write!(self.err, "{printed}");
-                    }
-                    Format::Short => {
-                        let _ = write!(self.out, "{printed}");
-                    }
-                    Format::Json => {}
-                }
             }
         }
         let hint = expect_hint.map(|n| {
@@ -537,8 +627,7 @@ impl<'a> Reporter<'a> {
         location: Vec<(&str, String)>,
         repeats: usize,
         goals: Option<String>,
-        print: bool,
-    ) {
+    ) -> String {
         let mut fields = vec![
             ("event", json::string("diagnostic")),
             ("id", json::string(id)),
@@ -554,7 +643,7 @@ impl<'a> Reporter<'a> {
             fields.push(("goals", goals));
         }
         fields.push(("rendered", json::string(rendered)));
-        self.emit(&fields, print);
+        self.emit(&fields, false)
     }
 
     /// An error of the run rather than of a file's contents: an unreadable
@@ -565,8 +654,12 @@ impl<'a> Reporter<'a> {
         self.seq += 1;
         let id = format!("d{}", self.seq);
         let line = format!("error[{code}]: {message}");
+        self.release();
         if self.json_wanted() {
-            self.diagnostic(&id, "error", code, message, first_line(message), &format!("{line}\n"), Vec::new(), 1, None, true);
+            let event = self.diagnostic(&id, "error", code, message, first_line(message), &format!("{line}\n"), Vec::new(), 1, None);
+            if self.format == Format::Json {
+                let _ = writeln!(self.out, "{event}");
+            }
         }
         match self.format {
             Format::Human => {
@@ -583,8 +676,10 @@ impl<'a> Reporter<'a> {
     /// it always has (a failing target's diagnostics and count are above
     /// it); the others print every one. Never held back by `--max-output`.
     pub(crate) fn verdict(&mut self, v: &Verdict) {
+        self.release();
         let (errors, warnings) = std::mem::take(&mut self.target);
-        let line = v.json(errors, warnings, self.served_by);
+        let hidden = std::mem::take(&mut self.hidden.0);
+        let line = v.json(errors, warnings, hidden, self.served_by);
         if let Some(record) = self.record.as_mut() {
             let _ = writeln!(record.events(), "{line}");
         }
@@ -614,6 +709,17 @@ impl<'a> Reporter<'a> {
 
     /// The end of the run, with its exit code.
     pub(crate) fn end(&mut self, exit: u8) {
+        self.release();
+        if self.stale > 0 {
+            let text = format!(
+                "cache: {} from images another build wrote or moved from another dependency world, each \
+                 kernel-rechecked or vouched for by the verdict store; a run without stale images re-elaborates them \
+                 (`heather show run:last#cache` lists them)",
+                plural(self.stale, "module replayed", "modules replayed")
+            );
+            self.stale = 0;
+            self.notice(text);
+        }
         // A switch that selects what the run means is said beside its
         // verdicts, every time: on stderr, so the lines scripts read from
         // stdout keep their shape (JSON carries it in each verdict's `z`).
@@ -657,6 +763,15 @@ impl<'a> Reporter<'a> {
                 }
             }
         }
+        // Imported modules' warnings, in a person's output only: an agent
+        // reads the count in the verdict, and pays for every line.
+        if self.hidden.1 > 0 && self.format == Format::Human {
+            let _ = writeln!(
+                self.err,
+                "note: {} in imported modules not shown; `--all-warnings` prints them",
+                plural(self.hidden.1, "warning", "warnings")
+            );
+        }
         let (errors, warnings) = self.total;
         self.event(&[
             ("event", json::string("end")),
@@ -664,6 +779,7 @@ impl<'a> Reporter<'a> {
             ("exit", json::number(exit as usize)),
             ("errors", json::number(errors)),
             ("warnings", json::number(warnings)),
+            ("hidden_warnings", json::number(self.hidden.1)),
             ("served_by", json::string(self.served_by)),
             ("run", run.as_deref().map_or_else(json::null, json::string)),
         ]);
@@ -747,9 +863,47 @@ fn short_message(e: &ElabError) -> String {
                     None => format!("?{} : {}", g.name, g.statement),
                 })
                 .collect();
-            format!("unsolved goals in `{decl}`: {}", goals.join("; "))
+            capped(&format!("unsolved goals in `{decl}`: {}", goals.join("; ")))
         }
-        _ => first_line(&e.to_string()).to_string(),
+        // What the refusal means, without the kernel's name for it, which
+        // the code already says (`conv/mismatch`) and the message keeps.
+        ElabError::Kernel { decl, err, note, .. } => {
+            let why = note.as_deref().unwrap_or_else(|| heather_elab::codes::kernel_phrase(*err));
+            capped(&format!("the kernel rejected `{decl}`: {}", sentence(why)))
+        }
+        _ => capped(sentence(first_line(&e.to_string()))),
+    }
+}
+
+/// The longest a summary runs: a line an agent reads in full, where
+/// `heather show run:last#dN` has the rest.
+const SUMMARY_MAX: usize = 200;
+
+/// `text`'s first sentence: up to the first `. ` outside backticks (not
+/// after `e.g.` or `i.e.`), without its full stop.
+fn sentence(text: &str) -> &str {
+    let mut quoted = false;
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '`' => quoted = !quoted,
+            '.' if !quoted && chars.peek().is_some_and(|(_, n)| *n == ' ') => {
+                let head = &text[..i];
+                if !(head.ends_with("e.g") || head.ends_with("i.e")) {
+                    return head;
+                }
+            }
+            _ => {}
+        }
+    }
+    text.strip_suffix('.').unwrap_or(text)
+}
+
+/// `text`, cut at [`SUMMARY_MAX`] characters with an ellipsis.
+fn capped(text: &str) -> String {
+    match text.char_indices().nth(SUMMARY_MAX) {
+        Some((at, _)) => format!("{}…", text[..at].trim_end()),
+        None => text.to_string(),
     }
 }
 
@@ -841,6 +995,23 @@ mod tests {
         );
         v.ok = false;
         assert_eq!(v.human_line(false), "f.hthr: FAILED");
+    }
+
+    #[test]
+    fn a_summary_is_the_first_sentence_and_at_most_a_line() {
+        assert_eq!(
+            sentence("cannot infer the type argument `A` of `List` here — no argument of `Nil` determines it. Two ways out: …"),
+            "cannot infer the type argument `A` of `List` here — no argument of `Nil` determines it"
+        );
+        // Not at a full stop inside backticks, nor after `e.g.`.
+        assert_eq!(sentence("write `a. b` instead. Then …"), "write `a. b` instead");
+        assert_eq!(sentence("a binder, e.g. `x`, is unused"), "a binder, e.g. `x`, is unused");
+        assert_eq!(sentence("one sentence."), "one sentence");
+        let long = "x".repeat(SUMMARY_MAX + 50);
+        let cut = capped(&long);
+        assert_eq!(cut.chars().count(), SUMMARY_MAX + 1);
+        assert!(cut.ends_with('…'));
+        assert_eq!(capped("short"), "short");
     }
 
     #[test]

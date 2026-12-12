@@ -31,6 +31,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("conv", include_str!("../../../docs/diagnostics/conv/README.md")),
     ("conv/mismatch", include_str!("../../../docs/diagnostics/conv/mismatch.md")),
     ("elab", include_str!("../../../docs/diagnostics/elab/README.md")),
+    ("elab/arity", include_str!("../../../docs/diagnostics/elab/arity.md")),
     ("elab/internal", include_str!("../../../docs/diagnostics/elab/internal.md")),
     ("elab/type-mismatch", include_str!("../../../docs/diagnostics/elab/type-mismatch.md")),
     ("elab/unclassified", include_str!("../../../docs/diagnostics/elab/unclassified.md")),

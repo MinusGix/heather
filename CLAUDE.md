@@ -99,12 +99,15 @@ Useful mechanics:
 - **The CLI describes itself**: `heather <command> --help` (or `-h`),
   `heather help env` for every `HEATHER_*` variable and what it can change,
   and `heather help --json` for the whole interface as data
-  (`crates/cli/src/args/spec.rs` declares it; `crates/cli/tests/cli_spec.rs`
+  (`heather help --json check` for one command;
+  `crates/cli/src/args/spec.rs` declares it; `crates/cli/tests/cli_spec.rs`
   holds every `heather …` line in the docs to it). Every diagnostic has a
   `family/name` code (`error[conv/mismatch]`); `heather explain <code>`
   prints its page (`docs/diagnostics/`). `check --format short` prints one
   line per diagnostic, and `--format json` (or `--json`) prints a stream of
-  events with codes, positions, goals and a typed verdict. `-P inner` is
+  events with codes, positions, goals and a typed verdict
+  (`docs/infrastructure/check-events.schema.json`). Only the targets'
+  warnings are printed; `--all-warnings` adds the imports'. `-P inner` is
   `--cache --accept-stale-images` and `-P agent` is `--format short
   --max-output 16KiB`
   (`heather help profiles`); `-Z lexer=linked`, `-Z reads=check`, … replace
@@ -114,8 +117,8 @@ Useful mechanics:
   effect with its source.
 - **Run records**: every `check` in this checkout keeps its whole event
   stream under `target/heather/runs/` (the last 20), so fetch rather than
-  re-run: `heather show run:last` (or `#d3`, `#goals`, `#timings`, any
-  `--format`), `heather show runs`, and `heather check @failed` checks
+  re-run: `heather show run:last` (or `#d3`, `#goals`, `#timings`,
+  `#cache`, any `--format`), `heather show runs`, and `heather check @failed` checks
   again what the last check refused. `--max-output 16KiB` bounds what a
   run prints; the record keeps the rest. A run stopped at its rail exits 3
   with `error[rail/cpu]`/`error[rail/memory]` naming the declaration that

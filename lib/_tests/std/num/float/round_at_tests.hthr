@@ -163,5 +163,5 @@ theorem at140(): binary16().round_at(TowardNeg, False, 4095, 5, False) = hf(Fals
 theorem at141(): binary16().round_at(TowardZero, False, 4095, 5, False) = hf(False, 2047, 29, trivial) { refl }
 
 // A result one unit in the last place off is refused.
-// expect-error(kernel): the kernel rejected `at_off_by_one`: NotConvertible
+// expect-error(kernel): the kernel rejected `at_off_by_one` (NotConvertible)
 theorem at_off_by_one(): binary64().round_at(NearestEven, False, 1, 0, False) = df(False, 4503599627370497, 1022, trivial) { refl }

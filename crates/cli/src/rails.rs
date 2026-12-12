@@ -389,6 +389,33 @@ fn address_space_in_use() -> Option<u64> {
     Some(kb * 1024)
 }
 
+/// Exit code of a run whose reader closed its stdout (`| head`): what a
+/// shell reports for a process `SIGPIPE` ended.
+const EXIT_PIPE: u8 = 128 + 13;
+
+/// `println!` panics when the reader of stdout has gone, which is no bug:
+/// `heather show run:last | head` read what it wanted. Such a panic prints
+/// nothing, and `panicked` ends the run with `EXIT_PIPE`. Every other
+/// panic is printed as the standard library would.
+pub(crate) fn quiet_broken_pipe() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let what = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        if !broken_pipe(&what) {
+            default(info);
+        }
+    }));
+}
+
+fn broken_pipe(what: &str) -> bool {
+    what.starts_with("failed printing to stdout") && what.contains("Broken pipe")
+}
+
 /// A panic that reached `main`: the standard library has printed it; this
 /// says what it is and what to do, records it, and gives exit 4.
 pub(crate) fn panicked(payload: &(dyn std::any::Any + Send)) -> std::process::ExitCode {
@@ -397,6 +424,9 @@ pub(crate) fn panicked(payload: &(dyn std::any::Any + Send)) -> std::process::Ex
         .map(|s| s.to_string())
         .or_else(|| payload.downcast_ref::<String>().cloned())
         .unwrap_or_else(|| "a panic".to_string());
+    if broken_pipe(&what) {
+        return std::process::ExitCode::from(EXIT_PIPE);
+    }
     let first = what.lines().next().unwrap_or("").to_string();
     let record = RECORD.lock().ok().and_then(|r| r.clone());
     let mut out = String::new();

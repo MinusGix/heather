@@ -58,6 +58,10 @@ pub enum CacheNoticeKind {
     Relocated,
     /// A relocated image failed its replay; the module is elaborated.
     RelocationRejected,
+    /// `--only` named declarations of a module with no previous image, and
+    /// the run asked for the fallback ([`SemanticSession::with_only_fallback`]):
+    /// the module was checked whole, which stores its image when it checks.
+    CheckedWhole,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +100,11 @@ impl fmt::Display for CacheNotice {
             CacheNoticeKind::RelocationRejected => write!(
                 f,
                 "cache: the image of module `{}` moved from another dependency world failed replay ({}) — rebuilding",
+                self.module, self.error
+            ),
+            CacheNoticeKind::CheckedWhole => write!(
+                f,
+                "cache: module `{}` has no stored image to probe {} in, so it was checked whole; once it checks, its image is stored and the next probe replays the rest",
                 self.module, self.error
             ),
             CacheNoticeKind::StaleReplayed => write!(
@@ -904,6 +913,9 @@ pub struct SemanticSession {
     only: BTreeMap<String, BTreeSet<String>>,
     /// The `--only` names the passes met, `module::name`.
     only_met: BTreeSet<String>,
+    /// `--only` over a module with no previous image checks it whole
+    /// instead of refusing ([`CacheNoticeKind::CheckedWhole`]).
+    only_fallback: bool,
     /// Modules to elaborate fresh from source rather than replaying a cached
     /// image (e.g. the target file under `--review`, since on-disk images do
     /// not key on `review_lints`). Dependencies still replay from cache.
@@ -1015,6 +1027,7 @@ impl SemanticSession {
             audit: std::env::var_os("HEATHER_RELOCATION_AUDIT").map(PathBuf::from),
             only: BTreeMap::new(),
             only_met: BTreeSet::new(),
+            only_fallback: false,
             force_fresh: BTreeSet::new(),
             expectations: false,
             hit: None,
@@ -1491,6 +1504,15 @@ impl SemanticSession {
     /// while the rest of the module replays (`docs/infrastructure/check-only-design.md`).
     pub fn with_only(mut self, only: BTreeMap<String, BTreeSet<String>>) -> Self {
         self.only = only;
+        self
+    }
+
+    /// A declaration target's `--only` (`heather check list::List::len_append`):
+    /// a module with no previous image to replay the prefix from is checked
+    /// whole, and says so, rather than refused. A plain `--only` keeps the
+    /// refusal (`docs/infrastructure/check-only-design.md` §2).
+    pub fn with_only_fallback(mut self, fallback: bool) -> Self {
+        self.only_fallback = fallback;
         self
     }
 
@@ -3247,7 +3269,22 @@ impl SemanticSession {
             };
         }
         if let Some(force) = self.only.get(&module.name).cloned() {
-            return self.check_only(elab, module, dependencies, force, notices);
+            match self.check_only(elab, module, dependencies.clone(), force.clone(), notices) {
+                Ok(outcome) => return outcome,
+                // No previous image, and the fallback is on: on to the whole
+                // check below, which elaborates the named declarations with
+                // the rest.
+                Err(mut back) => {
+                    self.only_met.extend(force.iter().map(|n| format!("{}::{n}", module.name)));
+                    let names: Vec<String> = force.iter().map(|n| format!("`{n}`")).collect();
+                    back.push(CacheNotice {
+                        module: module.name.clone(),
+                        kind: CacheNoticeKind::CheckedWhole,
+                        error: names.join(", "),
+                    });
+                    notices = back;
+                }
+            }
         }
         let images = self.images.as_ref().expect("usable images have a cache");
         // A miss takes the key's build lock and looks again before building:
@@ -4095,7 +4132,7 @@ impl SemanticSession {
         dependencies: ModuleDependencyIdentity,
         force: BTreeSet<String>,
         mut notices: Vec<CacheNotice>,
-    ) -> (ModuleOutcome, Option<ModuleDelta>) {
+    ) -> Result<(ModuleOutcome, Option<ModuleDelta>), Vec<CacheNotice>> {
         let images = self.images.as_ref().expect("usable images have a cache");
         let hot_prev = self
             .hot_previous
@@ -4128,18 +4165,26 @@ impl SemanticSession {
                 images.load_previous(&module.name, &dependencies, elab.psi().clone(), self.freshness)
             }) {
                 Ok(Some(previous)) => previous.delta,
-                Ok(None) => return refused(notices),
+                // A store that refused the image on size would refuse it
+                // again after a whole check: that one stays a refusal.
+                Ok(None) if self.only_fallback && images.refusal(&module.name, &dependencies).is_none() => {
+                    return Err(notices);
+                }
+                Ok(None) => return Ok(refused(notices)),
                 Err(error) => {
                     notices.push(CacheNotice {
                         module: module.name.clone(),
                         kind: CacheNoticeKind::PreviousUnusable,
                         error: error.to_string(),
                     });
-                    return refused(notices);
+                    if self.only_fallback {
+                        return Err(notices);
+                    }
+                    return Ok(refused(notices));
                 }
             },
         };
-        match elab.check_module_delta_only(&module.name, &module.src, dependencies, &previous, force) {
+        Ok(match elab.check_module_delta_only(&module.name, &module.src, dependencies, &previous, force) {
             Ok((delta, report, met)) => {
                 elab.take_omega_reports();
                 self.replayed_items += report.replayed;
@@ -4172,7 +4217,7 @@ impl SemanticSession {
                 },
                 None,
             ),
-        }
+        })
     }
 }
 

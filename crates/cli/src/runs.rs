@@ -2,7 +2,8 @@
 //! inside a workspace keeps what it reported, unbounded, under
 //! `<workspace>/target/heather/runs/<id>/`:
 //!
-//! - `cmd.json`: the command line, the working directory, when it started,
+//! - `cmd.json`: the command line (`argv`, as run, and `typed`, as typed
+//!   before the front door expanded it), the working directory, when it started,
 //!   its process id, the settings it ran under (`heather env`'s rows) and
 //!   the `--timings` table it wrote, if it wrote one;
 //! - `events.jsonl`: the whole event stream (`report.rs`), whatever
@@ -47,6 +48,16 @@ pub fn place(cwd: &Path) -> Option<(PathBuf, usize)> {
         return None;
     }
     Some((ws.root.join(DIR), keep))
+}
+
+/// The command line as it was typed, before the front door expanded it
+/// (`args::front_door`): what a record shows a person. `argv` keeps the
+/// expanded line the run executed, which `@failed` and `--plan` read.
+static TYPED: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+/// Says what was typed; the first call wins.
+pub fn set_typed(argv: Vec<String>) {
+    let _ = TYPED.set(argv);
 }
 
 /// One run's record, being written.
@@ -106,6 +117,7 @@ impl Record {
             ("schema", json::number(1)),
             ("id", json::string(&id)),
             ("argv", json::strings(argv.iter().map(String::as_str))),
+            ("typed", TYPED.get().map_or_else(json::null, |t| json::strings(t.iter().map(String::as_str)))),
             ("command", json::string(argv.first().map_or("", String::as_str))),
             ("cwd", json::string(&cwd_abs.display().to_string())),
             ("started_ms", started.to_string()),
@@ -171,6 +183,12 @@ impl Stored {
     /// A field of `cmd.json` (a string field's raw JSON text).
     pub fn cmd_field(&self, name: &str) -> Option<String> {
         field(&self.cmd, name)
+    }
+
+    /// The command line as typed, where the record kept it, else as run;
+    /// each word unquoted.
+    pub fn typed(&self) -> Vec<String> {
+        self.cmd_field("typed").or_else(|| self.cmd_field("argv")).map(|a| elements(&a).iter().map(|w| unquote(w)).collect()).unwrap_or_default()
     }
 
     pub fn exit(&self) -> Option<u8> {
@@ -400,9 +418,20 @@ pub struct Failed {
 /// Reads the last `check` record for `@failed`.
 pub fn failed(cwd: &Path) -> Result<Failed, String> {
     let all = list(cwd)?;
-    // `goals` is a check that prints differently.
-    let Some(last) = all.iter().rev().find(|s| matches!(s.cmd_field("command").as_deref(), Some("check" | "goals"))) else {
-        return Err("`@failed` reads the last `check` (or `goals`) run, and none is recorded here".into());
+    // `goals` is a check that prints differently. A check of `-e` or stdin
+    // source alone is passed over: no file holds what it checked, so it is
+    // not what a later `@failed` can mean.
+    let checks: Vec<&Stored> =
+        all.iter().rev().filter(|s| matches!(s.cmd_field("command").as_deref(), Some("check" | "goals"))).collect();
+    let scratch_only = |s: &Stored| {
+        let paths = s.verdict_paths();
+        !paths.is_empty() && paths.iter().all(|p| p.starts_with('<'))
+    };
+    let Some(last) = checks.iter().copied().find(|s| !scratch_only(s)) else {
+        return Err(match checks.first() {
+            None => "`@failed` reads the last `check` (or `goals`) run, and none is recorded here".into(),
+            Some(_) => "`@failed` reads the last `check` of files, and every recorded check here was of `-e` or stdin source, which no file holds".into(),
+        });
     };
     let run_cwd = last.cmd_field("cwd").map(PathBuf::from).unwrap_or_default();
     let here = std::env::current_dir().unwrap_or_default();

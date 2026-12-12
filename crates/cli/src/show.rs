@@ -21,6 +21,8 @@ enum Part {
     Diagnostic(String),
     Goals,
     Timings,
+    /// The per-module notices of stale images the run counted in one line.
+    Cache,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -46,6 +48,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     };
     let mut format = Format::Human;
     let mut top = 20usize;
+    let mut all_warnings = false;
     let mut target = None;
     for item in &matches.items {
         match item {
@@ -63,6 +66,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
                         }
                     }
                     "--json" => format = Format::Json,
+                    "--all-warnings" => all_warnings = true,
                     "--top" => match value.parse::<usize>() {
                         Ok(n) if n > 0 => top = n,
                         _ => return refuse("cli/unexpected-value", "`--top` needs a positive integer", &[]),
@@ -88,12 +92,13 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
         None => (reference, Part::All),
         Some((r, "goals")) => (r, Part::Goals),
         Some((r, "timings")) => (r, Part::Timings),
+        Some((r, "cache")) => (r, Part::Cache),
         Some((r, d)) if d.starts_with('d') && d[1..].parse::<usize>().is_ok() => (r, Part::Diagnostic(d.to_string())),
         Some((_, other)) => {
             return refuse(
                 "cli/unknown-run",
                 &format!("`#{other}` names nothing in a run"),
-                &["`#d3` is one diagnostic (the `(d3)` a short line ends with), `#goals` every open goal, `#timings` the run's timings".into()],
+                &["`#d3` is one diagnostic (the `(d3)` a short line ends with), `#goals` every open goal, `#timings` the run's timings, `#cache` each module the run replayed from a stale image".into()],
             );
         }
     };
@@ -104,7 +109,7 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
     if let Part::Timings = part {
         return show_timings(&stored, top, format);
     }
-    show(&stored, &part, format)
+    show(&stored, &part, format, all_warnings)
 }
 
 /// `heather show runs`: every record, oldest first, with the reference that
@@ -120,6 +125,7 @@ fn list(cwd: &Path, format: Format) -> ExitCode {
         let back = n - i;
         let reference = if back == 1 { "last".to_string() } else { format!("-{back}") };
         let argv = s.cmd_field("argv").map(|a| words(&a)).unwrap_or_default();
+        let typed = s.typed();
         if format == Format::Json {
             println!(
                 "{}",
@@ -127,6 +133,7 @@ fn list(cwd: &Path, format: Format) -> ExitCode {
                     ("id", json::string(&s.id)),
                     ("ref", json::string(&format!("run:{reference}"))),
                     ("argv", json::strings(argv.iter().map(String::as_str))),
+                    ("typed", json::strings(typed.iter().map(String::as_str))),
                     ("started_ms", s.started_ms.to_string()),
                     ("exit", s.exit().map_or_else(json::null, |e| json::number(e as usize))),
                     ("end_code", s.end.as_deref().and_then(|e| field(e, "code")).map_or_else(json::null, |c| json::string(&c))),
@@ -139,7 +146,7 @@ fn list(cwd: &Path, format: Format) -> ExitCode {
             (Some(e), None) => format!("exit {e}"),
             (None, _) => "did not finish".to_string(),
         };
-        println!("{:<6} {}  {:>9}  {:<16} heather {}", reference, s.id, age(now.saturating_sub(s.started_ms)), exit, shell_line(&argv));
+        println!("{:<6} {}  {:>9}  {:<16} heather {}", reference, s.id, age(now.saturating_sub(s.started_ms)), exit, shell_line(&typed));
     }
     if n == 0 && format != Format::Json {
         println!("no run is recorded here yet");
@@ -162,13 +169,20 @@ fn words(array: &str) -> Vec<String> {
     runs::elements(array).iter().map(|w| runs::unquote(w)).collect()
 }
 
-fn show(stored: &Stored, part: &Part, format: Format) -> ExitCode {
+fn show(stored: &Stored, part: &Part, format: Format, all_warnings: bool) -> ExitCode {
     let events = stored.events();
     let mut found = false;
     for line in events.lines() {
         let event = field(line, "event");
+        // As the run printed it: an imported module's warning only with
+        // `--all-warnings` (or by its id).
+        let imported_warning =
+            field(line, "import").as_deref() == Some("true") && field(line, "severity").as_deref() == Some("warning");
+        // The run printed one line for these, its last notice.
+        let stale = field(line, "cache").as_deref() == Some("stale");
         let wanted = match (part, event.as_deref()) {
-            (Part::All, _) => true,
+            (Part::All, _) => (all_warnings || !imported_warning) && !stale,
+            (Part::Cache, _) => stale,
             (Part::Diagnostic(id), Some("diagnostic")) => field(line, "id").as_deref() == Some(id.as_str()),
             (Part::Goals, Some("diagnostic")) => field(line, "goals").is_some(),
             (Part::Timings, _) => false,
@@ -199,13 +213,19 @@ fn show(stored: &Stored, part: &Part, format: Format) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        Part::Cache => {
+            if format != Format::Json {
+                println!("run {} replayed no stale image", stored.id);
+            }
+            ExitCode::SUCCESS
+        }
         Part::Timings => unreachable!("printed by `show_timings`"),
     }
 }
 
 /// The record's last line: whose run it was and how it ended.
 fn footer(stored: &Stored) {
-    let argv = stored.cmd_field("argv").map(|a| words(&a)).unwrap_or_default();
+    let argv = stored.typed();
     let ended = match (stored.exit(), stored.end.as_deref().and_then(|e| field(e, "code"))) {
         (Some(e), Some(code)) => format!("exit {e}, stopped: {code}"),
         (Some(e), None) => format!("exit {e}"),
