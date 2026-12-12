@@ -379,6 +379,12 @@ Prefer these over hand-written `j` motives:
   result of `f_spec`. Use `by outcome()` for the field that consumes the
   test, or `by contract_at(h)` to select a particular guard. See the
   [worked example](tactics/algorithm-proofs.md#discovering-a-contract-from-a-guard).
+- **Known paths.** With `import solver_path;`, use
+  `rewrite by follow_path(call, [hit, index]);` to evaluate a call along
+  the given facts. Supply `a < b` or `b <= a` for `a.unsigned_lt_bit(b)`,
+  a guard equation for other tests, or an equation for a coordinate.
+  Order matters. An unresolved outer test or unused equation fails.
+  See [commit insertion](tactics/algorithm-proofs.md#following-a-known-path).
 - **Visited prefixes.** With `import loop;`, use `extend_prefix(inc, prev, here)`
   for `(i: Nat) → i < next → P(i)` given `inc: next = n + 1`,
   `prev: (i: Nat) → i < n → P(i)` and `here: P(n)`. The

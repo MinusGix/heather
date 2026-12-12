@@ -36,6 +36,7 @@ import solver_write::{EvidenceRule, WriteRule, write_fact};
 import solver_witness::{witness};
 import solver_observation::{ObservationRule, preserve_iff};
 import solver_frame for tactics;
+import solver_path::{follow_path};
 import solver_contract::{ContractRule, contract, outcome};
 import triangular_probe;
 import swiss_swar;
@@ -1564,6 +1565,39 @@ record CommitInsertSpec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     len_absent: ¬SwissHas(ctrl, slots, key) → commit_next_len(len_u, code).toNat() = len_u.toNat() + 1,
 }
 
+// Both fresh codes authorize the same writes and length increment. Only
+// the change to the empty count depends on the old control byte.
+record FreshCommit(len, emp, byte, code: u64) {
+    writes: !(code.eq_bit(3)) = True,
+    grows: commit_next_len(len, code) = len + 1,
+    counts: (byte = 0x80 → commit_next_emp(emp, code).toNat() + 1 = emp.toNat() ∧ 0 < commit_next_emp(emp, code).toNat()) ∧
+        (byte = 0xfe → commit_next_emp(emp, code) = emp),
+}
+
+fn FreshCommit::remaining({len, emp, byte, code: u64}, self c: FreshCommit(len, emp, byte, code)) → u64 {
+    commit_next_emp(emp, code)
+}
+
+theorem fresh_commit({mask, byte: u64}, len, emp: u64, room: 1 < emp.toNat(),
+    classify: (mask = 0 → byte ≠ 0x80) ∧ (mask ≠ 0 → byte = 0x80)):
+    FreshCommit(len, emp, byte, if mask.eq_bit(0) { 1 } else if (1: u64).unsigned_lt_bit(emp) { 2 } else { 3 })
+{
+    rewrite BitVec::unsigned_lt_bit_true(1, emp, room);
+    match e: mask.eq_bit(0) {
+        True => {
+            let not_empty = classify.left(BitVec::eq_of_eq_bit(64, mask, 0, e));
+            FreshCommit(refl, refl, And(λ empty => absurd_of(empty, not_empty), λ _ => refl))
+        },
+        False => {
+            let empty = classify.right(BitVec::ne_of_eq_bit(64, mask, 0, e));
+            let dec = toNat_sub(64, emp, 1, { omega });
+            let left: ((emp - 1).toNat() + 1 = emp.toNat() ∧ 0 < (emp - 1).toNat()) = And({ omega }, { omega });
+            let not_deleted: (byte ≠ 0xfe) = λ del => absurd(cong_fn(λ (x: u64) => x.eq_bit(0x80), trans(sym(empty), del)));
+            FreshCommit(refl, refl, And(λ _ => left, λ del => false_elim(not_deleted(del))))
+        },
+    }
+}
+
 // Combined `swiss_commit_insert` specification when paired with `swiss_probe_insert`.
 theorem swiss_commit_insert_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     len_u, empties_u, key, val: u64,
@@ -1576,87 +1610,34 @@ theorem swiss_commit_insert_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
 {
     let cap = ctrl.len_u64() << 3;
     let probe = swiss_probe_insert(ctrl, slots, key);
+    let call = swiss_commit_insert(ctrl, slots, probe, empties_u, key, val);
     let sp = swiss_probe_insert_spec(m, ctrl, slots, len_u, empties_u, key, v);
-    let ng = Nat::pow(2, m);
-    let fl: (16 * ng < U64_MOD) = v.fits;
-    let u64_eq = U64_MOD_pow();
-    let len_le_cap = swiss_valid_counts_le(m, ctrl, slots, len_u, empties_u);
-    let len1_nat = BitVec::toNat_add_of_lt(64, len_u, 1, { omega });
     match sp.cases {
-        Inl(p_lt) => {
-            let ⟨g0, l0, p_n, hk0⟩ = sp.on_hit(p_lt);
-            let lt_t = BitVec::unsigned_lt_bit_true(probe, cap, p_lt);
-            let r_eq1: (swiss_commit_insert(ctrl, slots, probe, empties_u, key, val)
-                = (ctrl, slots.put(probe.toNat(), SwissEntry(key, val)), (0: u64))) =
-                simp_only(swiss_commit_insert, lt_t);
-            let r_eq: (swiss_commit_insert(ctrl, slots, probe, empties_u, key, val)
-                = (ctrl, slots.put(8 * g0 + l0, SwissEntry(key, val)), (0: u64))) =
-                trans(r_eq1, cong(p_n));
-            rewrite r_eq;
-            CommitInsertSpec(
-                result := swiss_update_valid(m, ctrl, slots, len_u, empties_u, key, val, g0, l0, v, hk0),
-                len_present := λ _ => refl,
-                len_absent := λ nm => false_elim(nm(Exists(g0, Exists(l0, hk0)))),
-            )
+        Inl(hit) => {
+            let ⟨g, l, index, hk⟩ = sp.on_hit(hit);
+            rewrite by follow_path(call, [hit, index]);
+            CommitInsertSpec(swiss_update_valid(m, ctrl, slots, len_u, empties_u, key, val, g, l, v, hk),
+                λ _ => refl, λ nm => false_elim(nm(Exists(g, Exists(l, hk)))))
         },
-        Inr(abs) => {
-            let cap_le: (cap <= probe) = abs.left;
-            let nm: (¬SwissHas(ctrl, slots, key)) = abs.right.left;
-            let va: ValidAvailSlot(m, ctrl, key, cap, probe - cap) = abs.right.right;
-            let emp_gt1: (1 < empties_u.toNat()) = match room { Inl(has) => false_elim(nm(has)), Inr(gt1) => gt1 };
-            let sub1 = toNat_sub(64, empties_u, 1, { omega });
-            let emp_sub_ok: ((empties_u - 1).toNat() + 1 = empties_u.toNat() ∧ 0 < (empties_u - 1).toNat()) =
-                And({ omega }, { omega });
-            let aslot = probe - cap;
-            let ⟨sa, h_sa, av_nz, aslot_n, h_no_emp⟩ = va.witness_step;
-            let ga = probe_group(m, swiss_h1(key), sa);
-            let ga_lt_ng: (ga < ng) = probe_group_lt(m, swiss_h1(key), sa);
-            let ga_lt_ctrl: (ga < ctrl.len()) = { let cl = v.ctrl_len; omega };
-            let aw = ctrl_at(ctrl, ga);
-            let la = (swar_match_avail(aw).ctz() >> 3).toNat();
-            let vw = v.valid_ctrl(ga, ga_lt_ctrl);
-            let av_info = swar_match_avail_ctz_lane(aw, vw, av_nz);
-            let h_la: (la < 8) = av_info.left;
-            let h_avail: SlotAvail(ctrl, ga, la) = av_info.right;
-            let dm = slot_div8_mod8(aslot, ga, la, aslot_n, h_la);
-            let ag_n = dm.left;
-            let lane_eq = dm.right;
-            let lt1_f = BitVec::unsigned_lt_bit_false(probe, cap, cap_le);
-            let lt2_t = BitVec::unsigned_lt_bit_true(aslot, cap, va.lt_cap);
-            let gt1_t = BitVec::unsigned_lt_bit_true(1, empties_u, emp_gt1);
-            let is_emp_at = aw & (aw << 1).complement() & swar_match_avail(aw) & (0 - swar_match_avail(aw));
-            let emp_iff = swar_low_avail_is_empty_iff(aw, vw, av_nz);
-            let ctrl2 = ctrl.put(ga, set_ctrl_byte(aw, BitVec::ofNat(la), swiss_h2(key)));
-            let slots2 = slots.put(8 * ga + la, SwissEntry(key, val));
-            let code_v: u64 = if is_emp_at.eq_bit(0) { 1 } else { 2 };
-            let not3: (!(code_v.eq_bit(3)) = True) = match is_emp_at.eq_bit(0) { True => refl, False => refl };
-            let step_eval1: (swiss_commit_insert(ctrl, slots, probe, empties_u, key, val)
-                = (ctrl2, slots.put(aslot.toNat(), SwissEntry(key, val)), code_v)) =
-                simp_only(swiss_commit_insert, lt1_f, lt2_t, gt1_t, ag_n, lane_eq, not3);
-            let step_eval: (swiss_commit_insert(ctrl, slots, probe, empties_u, key, val) = (ctrl2, slots2, code_v)) =
-                trans(step_eval1, cong(aslot_n));
-            rewrite step_eval;
-            match ie: is_emp_at.eq_bit(0) {
-                True => CommitInsertSpec(
-                    result := swiss_insert_fresh_valid(m, ctrl, slots, len_u, empties_u, key, val, sa, la,
-                        v, nm, h_sa, h_la, h_avail, h_no_emp, empties_u,
-                        And(λ e80 => false_elim(emp_iff.left(BitVec::eq_of_eq_bit(64, is_emp_at, 0, ie))(e80)), λ _ => refl)),
-                    len_present := λ has => false_elim(nm(has)),
-                    len_absent := λ _ => len1_nat,
-                ),
-                False => {
-                    let is_80: (ctrl_byte(aw, la) = 0x80) = emp_iff.right(λ z =>
-                        absurd(trans(sym(cong_fn(λ (x: u64) => x.eq_bit(0), z)), ie)));
-                    CommitInsertSpec(
-                        result := swiss_insert_fresh_valid(m, ctrl, slots, len_u, empties_u, key, val, sa, la,
-                            v, nm, h_sa, h_la, h_avail, h_no_emp, empties_u - 1,
-                            And(λ _ => emp_sub_ok,
-                                λ efe => absurd(cong_fn(λ (x: u64) => x.eq_bit(0x80), trans(sym(is_80), efe))))),
-                        len_present := λ has => false_elim(nm(has)),
-                        len_absent := λ _ => len1_nat,
-                    )
-                },
-            }
+        Inr(miss) => {
+            let ⟨past, nm, va⟩ = miss;
+            let ⟨s, bound, nz, index, prev⟩ = va.witness_step;
+            let g = probe_group(m, swiss_h1(key), s);
+            let w = ctrl_at(ctrl, g);
+            let l = (swar_match_avail(w).ctz() >> 3).toNat();
+            let vw = v.valid_ctrl(g, { rewrite v.ctrl_len; probe_group_lt(m, swiss_h1(key), s) });
+            let lane = swar_match_avail_ctz_lane(w, vw, nz);
+            let dm = slot_div8_mod8(probe - cap, g, l, index, lane.left);
+            let code = fresh_commit(len_u, empties_u, or_resolve(or_swap(room), nm), swar_low_avail_is_empty_iff(w, vw, nz));
+            // Substitute the flat index before introducing the group and lane,
+            // whose witnesses depend on that index.
+            rewrite by follow_path(call, [past, va.lt_cap, index, dm.left, dm.right, code.writes]);
+            let len1_nat = BitVec::toNat_add_of_lt(64, len_u, 1,
+                omega(v.fits, U64_MOD_pow(), swiss_valid_counts_le(m, ctrl, slots, len_u, empties_u)));
+            let fresh = swiss_insert_fresh_valid(m, ctrl, slots, len_u, empties_u, key, val, s, l,
+                v, nm, bound, lane.left, lane.right, prev, code.remaining(), code.counts);
+            CommitInsertSpec(rewrite(sym(code.grows), in := fresh), λ has => false_elim(nm(has)),
+                λ _ => trans(cong(code.grows), len1_nat))
         },
     }
 }
@@ -1799,10 +1780,8 @@ theorem swiss_remove_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     match sp.bound {
         Inl(eq_cap) => {
             let nm = sp.on_miss(eq_cap);
-            let lt_f = BitVec::unsigned_lt_bit_false(slot, cap, { bv_omega });
-            let eval_eq: (swiss_remove(ctrl, slots, key) = Mutated(ctrl, (0: u64))) =
-                simp_only(swiss_remove, ng_ne, lt_f);
-            rewrite eval_eq;
+            let ge: (cap <= slot) = { rewrite eq_cap; Nat::le_refl(cap.toNat()) };
+            rewrite by follow_path(swiss_remove(ctrl, slots, key), [ng_ne, ge]);
             RemoveResultSpec(
                 valid := v,
                 not_has_key := nm,
@@ -1813,16 +1792,7 @@ theorem swiss_remove_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
         Inr(lt_cap) => {
             let ⟨g0, l0, slot_n, hk0⟩ = sp.on_hit(lt_cap);
             let dm = slot_div8_mod8(slot, g0, l0, slot_n, hk0.lane_lt);
-            let g_n = dm.left;
-            let lane_eq = dm.right;
-            let lt_t = BitVec::unsigned_lt_bit_true(slot, cap, lt_cap);
-            let w0 = ctrl_at(ctrl, g0);
-            let emp0 = swar_match_empty(w0);
-            let eval_eq: (swiss_remove(ctrl, slots, key) =
-                Mutated(ctrl.put(g0, set_ctrl_byte(w0, BitVec::ofNat(l0), if !(emp0.eq_bit(0)) { 0x80 } else { 0xfe })),
-                    if !(emp0.eq_bit(0)) { 2 } else { 1 })) =
-                simp_only(swiss_remove, ng_ne, lt_t, g_n, lane_eq);
-            rewrite eval_eq;
+            rewrite by follow_path(swiss_remove(ctrl, slots, key), [ng_ne, lt_cap, dm.left, dm.right]);
             swiss_remove_present_valid(m, ctrl, slots, len_u, empties_u, key, g0, l0, v, hk0)
         },
     }

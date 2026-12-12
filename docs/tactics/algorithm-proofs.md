@@ -20,11 +20,11 @@ for development. They do not gate CI.
 |---|---:|---:|---:|---|
 | `swiss_find_slot_run_spec` | 63 | 31 | 10 | Interpret scan outcomes, extend a visited prefix |
 | `swiss_probe_insert_run_spec` | 83 | 36 | 15 | Preserve a candidate and two independent prefixes |
-| `swiss_commit_insert_spec` | 85 | 85 | 15 | Evaluate guards from a prior call's postcondition |
+| `swiss_commit_insert_spec` | 85 | 30 | 15 | Evaluate guards from a prior call's postcondition |
 | `swiss_insert_fresh_valid` | 69 | 69 | 15 | Compose writes, observations, membership and counters |
 | `swiss_remove_present_valid` | 85 | 85 | 15 | Preserve the probe invariant across conditional deletion |
 | [`bsearch_fuel_spec`](../../lib/std/data/sorted_vec.hthr) | 41 | 41 | 10 | Transfer to a shrinking interval and sortedness |
-| **Body lines** | **426** | **347** | **80** | |
+| **Body lines** | **426** | **292** | **80** | |
 
 The original estimate of roughly 440 lines included some signatures and
 comments. Count nonblank code lines inside each outer pair of braces.
@@ -34,13 +34,16 @@ functions and the binary search implementation against the baseline,
 ignoring whitespace and line comments. Review changes to predicates and
 their dependencies separately.
 
-The first pass extracted a scan contract and a prefix lemma. The next
-pass discovers the contract from each path. Together they save 79 body
+The first pass extracted a scan contract and a prefix lemma. The second
+pass added discovery of that contract on each path. Together they save 79 body
 lines and add 38 SwissTable lines (including the import and registration)
-and 8 general loop lines. **Net saving is 33 code lines** across the
-three benchmark modules. The separate costs of the new general tactic,
-the host API and tests are outside that count. The script charges every
-change outside the six bodies in those files, including unrelated edits.
+and 8 general loop lines. The [commit proof](#following-a-known-path)
+saves another 55 body lines and adds 29 SwissTable lines including the
+import. A separate transfer to `swiss_remove_spec` saves 11 lines outside
+the six proofs. **Net saving is 70 code lines** across the three benchmark
+modules, 59 before the transfer. General tactics, the host API and tests
+are outside that count. The script charges every change outside the six
+bodies in those files, including unrelated edits.
 A useful milestone should halve the combined source cost including new
 domain-specific machinery.
 
@@ -50,6 +53,7 @@ domain-specific machinery.
 scripts/bench-proofs
 cargo build --release -p heather-cli
 scripts/bench-proofs --measure --loops
+scripts/bench-proofs --measure --paths
 scripts/bench-proofs --measure
 ```
 
@@ -86,9 +90,7 @@ profiled requests. Discovery uses 340 for lookup and 330 for insertion.
 In each loop there are zero additional splits and six restores, one per
 matched premise. That extra work buys inference at all six call sites.
 Fresh insertion and removal retain their T10 counts of 6,658 and
-3,249 requests with six and zero splits respectively. Commit insertion
-has no profiled requests but uses 8,957,339 evaluation steps. That makes
-its guard reasoning a particularly valuable next benchmark.
+3,249 requests with six and zero splits respectively.
 
 Read declaration body, kernel gate and total times separately. Use
 evaluation steps as a work counter. Charge shared declarations once
@@ -140,8 +142,9 @@ second predicate in scope and reject evidence about the wrong index.
 The [SwissTable tests](../../lib/_tests/std/data/swiss_defaults_tests.hthr)
 prove that a word full of tombstones has an available lane and no empty
 lane. A future driver must leave the empty premise outstanding if given
-only availability. Another negative test should drop the room premise
-from commit insertion and expose the possible refusal.
+only availability. The [commit tests](../../lib/_tests/std/data/swiss_table_tests.hthr)
+cover a different distinction. A valid candidate can still lead to refusal
+when only one empty slot remains.
 
 ## Discovering a contract from a guard
 
@@ -185,6 +188,61 @@ another key's probe equation and another key's tag. A different step
 with its own valid equation can establish a contract for that step.
 The inferred type records which step the proof is about.
 
+## Following a known path
+
+The probe postcondition already partitions the input to
+`swiss_commit_insert`. An existing key implies an in-place update. A miss
+gives a candidate below capacity after subtracting the tag offset, a proof
+of absence and a witness for the selected group's first available lane.
+Absence rules out the first disjunct of `room`, so at least two empty
+slots remain.
+
+The [path tactic](../../lib/std/tactic/solver_path.hthr) takes that evidence
+in order and returns one equation for the entire call. The proof uses it
+directly under `rewrite`. These are the two paths in different branches.
+
+```heather
+rewrite by follow_path(call, [hit, index]);
+rewrite by follow_path(call, [past, va.lt_cap, index, dm.left, dm.right, code.writes]);
+```
+
+1. Unfold the call once. For a bound, read the operands of the current
+   unsigned comparison and check which direction the supplied proof
+   establishes. A domain can supply a different reader with `guard :=`.
+2. For an equation, abstract its left side from the remaining expression.
+   A guard may have a definitionally equal spelling in the program.
+   Coordinate rewrites use the written term. Replace the flat index
+   before introducing group and lane witnesses whose types mention it.
+3. Apply the abstraction to the right side and reduce the resulting
+   application and selected match. Compose these steps with `path_step`,
+   an ordinary congruence and transitivity proof. An unused equation or
+   unresolved outer match fails. The default budget is 128 requests.
+
+The fresh path uses `fresh_commit` to classify the old byte once. Both
+codes permit writing and increase length. Only EMPTY decreases the
+reserve. The SWAR theorem fixes the implicit mask and byte, and both
+cases share one call to `swiss_insert_fresh_valid`. We still supply the
+ordered evidence explicitly. There is no search over permutations.
+
+| Declaration | Steps before (`a5b206967`) | Steps now | Requests now |
+|---|---:|---:|---:|
+| `swiss_commit_insert_spec` | 8,957,339 | 185,695 | 101 |
+| `FreshCommit` and `FreshCommit::remaining` | — | 36 | 0 |
+| `fresh_commit` | — | 36,275 | 0 |
+| `path_step` | — | 0 | 0 |
+| **Commit including helpers** | **8,957,339** | **222,006** | **101** |
+| Transfer to `swiss_remove_spec` | 12,380,955 | 118,545 | 219 |
+
+Both proofs use zero tactic splits and zero restores. Counts cover the
+whole declaration, including defaults. The removal proof fell from 36
+to 25 lines. Its signature is checked separately from the original six.
+It calls `swiss_remove_present_valid`, which remains a benchmark in its
+own right. [Generic tests](../../lib/_tests/std/tactic/solver_path_tests.hthr)
+cover a second comparison tree, wrong operands, unused equations and budgets.
+[Without a reserve proof](../../lib/_tests/std/data/swiss_contract_tests.hthr)
+the tactic stops at the write guard. On a concrete full table, inserting a
+fresh key returns code 3 with both arrays unchanged.
+
 ## Next experiments
 
 A successful driver should eventually allow a proof as short as
@@ -200,12 +258,11 @@ A successful driver should eventually allow a proof as short as
    extend quantified prefixes and use local arithmetic on the remaining
    bounds. Keep the candidate update abstract. The target is four outer
    paths per probe loop regardless of nested candidate decisions.
-3. **Compose across calls.** In commit insertion, inspect
-   `ProbeInsertSpec.cases` before reducing implementation guards. The
-   valid candidate bound and the room premise eliminate refusal. Split
-   the remaining slot classification only when the empty count depends
-   on it. The three reachable results are update, tombstone reuse and
-   empty-slot insertion.
+3. **Select path evidence on demand.** Use the current guard to query
+   the prior contract for a unique supporting bound. A remaining
+   coordinate equation may require another fact first. Track those
+   dependencies explicitly, and stop on ambiguity or a missing reserve
+   proof. Measure against the two ordered lists above.
 4. **Test transfer.** Keep binary search as an independent case. Moving
    a bound by half an interval needs sorted monotonicity. The same
    driver should accept that theorem and re-establish the remaining

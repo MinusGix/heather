@@ -8,6 +8,7 @@ import owned;
 import swiss_swar;
 import swiss_table;
 import triangular_probe;
+import solver_path;
 import solver_contract for tactics;
 
 theorem scan_hit(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, len, emp, key, g, step: u64,
@@ -40,4 +41,16 @@ theorem wrong_scan_tag(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, len, em
         swiss_scan_group(slots, g, ctrl_at(ctrl, g.toNat()), swiss_h2(other) * 0x0101010101010101, key, ctrl.len_u64() << 3))
 {
     by outcome()
+}
+
+// A valid candidate proves the first two guards, but does not establish
+// that an EMPTY lane may be consumed. Stop at the refusal check.
+// expect-error: path: unresolved guard
+theorem missing_reserve(ctrl: List<u64>, slots: List<SwissEntry>, probe, emp, key, val: u64,
+    past: (ctrl.len_u64() << 3) <= probe,
+    candidate: probe - (ctrl.len_u64() << 3) < (ctrl.len_u64() << 3)):
+    swiss_commit_insert(ctrl, slots, probe, emp, key, val).value ≠ 3
+{
+    rewrite by follow_path(swiss_commit_insert(ctrl, slots, probe, emp, key, val), [past, candidate]);
+    λ e => absurd(e)
 }
