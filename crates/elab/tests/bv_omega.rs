@@ -24,10 +24,25 @@ const MODULES: &[(&str, &str)] = &[
     ("morphism", include_str!("../../../lib/std/algebra/morphism.hthr")),
     ("int", include_str!("../../../lib/std/num/int.hthr")),
     ("omega", include_str!("../../../lib/std/tactic/omega.hthr")),
+    ("char", include_str!("../../../lib/std/text/char.hthr")),
+    ("string", include_str!("../../../lib/std/text/string.hthr")),
+    ("tactic", include_str!("../../../lib/std/tactic/tactic.hthr")),
+    ("solver_laws", include_str!("../../../lib/std/tactic/solver_laws.hthr")),
+    ("reflect_kit", include_str!("../../../lib/std/tactic/reflect_kit.hthr")),
+    ("when", include_str!("../../../lib/std/core/when.hthr")),
+    ("collection_api", include_str!("../../../lib/std/data/collection_api.hthr")),
+    ("nat_map", include_str!("../../../lib/std/data/nat_map.hthr")),
     ("bitvec", include_str!("../../../lib/std/bitvec/bitvec.hthr")),
     ("bitvec_nat", include_str!("../../../lib/std/bitvec/bitvec_nat.hthr")),
+    ("bitvec_resize", include_str!("../../../lib/std/bitvec/bitvec_resize.hthr")),
+    ("bitvec_shift_nat", include_str!("../../../lib/std/bitvec/bitvec_shift_nat.hthr")),
+    ("cutsat_cert", include_str!("../../../lib/std/tactic/cutsat_cert.hthr")),
+    ("cutsat_solver", include_str!("../../../lib/std/tactic/cutsat_solver.hthr")),
+    ("cutsat_refs", include_str!("../../../lib/std/tactic/cutsat_refs.hthr")),
+    ("cutsat_reify", include_str!("../../../lib/std/tactic/cutsat_reify.hthr")),
+    ("cutsat_diag", include_str!("../../../lib/std/tactic/cutsat_diag.hthr")),
+    ("cutsat", include_str!("../../../lib/std/tactic/cutsat.hthr")),
     ("bitvec_omega", include_str!("../../../lib/std/tactic/bitvec_omega.hthr")),
-    ("char", include_str!("../../../lib/std/text/char.hthr")),
     ("byte", include_str!("../../../lib/std/bitvec/byte.hthr")),
 ];
 
@@ -371,10 +386,14 @@ fn lifts_in_other_positions() {
         "theorem t(y: BitVec(64), small: double(y).toNat() < 100): double(y).add(BitVec::ofNat(1)).toNat() < 101 { bv_omega }");
     checks("a fact in scope over a word taken apart",
         "theorem t(y: BitVec(64), small: y.toNat() < 10, h: y.add(BitVec::ofNat(1)).toNat() = 5): y.toNat() = 4 { bv_omega }");
-    // Control: a stated word's value may already have wrapped, so it says
-    // nothing about the sum it was built from.
-    let message = refused("a wrapped word's bound",
+    // `double(y)` unfolds to `y.add(y)`: even if `y.add(y)` wrapped, `small`
+    // bounds its modular value below 100, so adding 1 cannot overflow.
+    checks("a wrapped word's bound via unfolding",
         "theorem t(y: BitVec(64), small: double(y).toNat() < 100): y.add(y).add(BitVec::ofNat(1)).toNat() < 101 { bv_omega }");
+    // Control: `double(y)` may have wrapped (`y = 2^63`), so `double(y) < 100`
+    // does not imply `y < 100`.
+    let message = refused("a wrapped word does not bound its operand",
+        "theorem t(y: BitVec(64), small: double(y).toNat() < 100): y.toNat() < 100 { bv_omega }");
     assert!(message.contains("may overflow 64 bits"), "{message}");
 }
 
@@ -428,8 +447,11 @@ fn unfolds_only_what_no_fact_states() {
 }
 
 fn refuses_naming_the_side_condition() {
-    let message = refused("an unbounded word_of_nat",
+    // Under exact modular semantics `x - x = 0` holds even when `word_of_nat` wraps.
+    checks("an unbounded word_of_nat subtracted from itself",
         "theorem self_sub(e: Nat): bitvec_nat::word_of_nat(64, e).sub(bitvec_nat::word_of_nat(64, e)).toNat() = 0 { bv_omega }");
+    let message = refused("an unbounded word_of_nat value",
+        "theorem word_id(e: Nat): bitvec_nat::word_of_nat(64, e).toNat() = e { bv_omega }");
     assert!(message.contains("does not fit 64 bits"), "{message}");
     checks("a bounded word_of_nat subtracted from itself",
         "theorem t(e: Nat, small: e < 1000): bitvec_nat::word_of_nat(64, e).sub(bitvec_nat::word_of_nat(64, e)).toNat() = 0 { bv_omega }");
@@ -439,26 +461,25 @@ fn refuses_naming_the_side_condition() {
         "theorem t(a: BitVec(64)): a.sub(a).toNat() = 0 { bv_omega }");
     let message = refused("an unbounded shared operand below the minuend",
         "theorem t(e: Nat): double(bitvec_nat::word_of_nat(64, e)).sub(bitvec_nat::word_of_nat(64, e)).toNat() = e { bv_omega }");
-    assert!(message.contains("may overflow 64 bits"), "{message}");
+    assert!(message.contains("may overflow 64 bits") || message.contains("does not fit 64 bits"), "{message}");
     let message = refused("a wrong self subtraction",
         "theorem t(e: Nat, small: e < 1000): bitvec_nat::word_of_nat(64, e).sub(bitvec_nat::word_of_nat(64, e)).toNat() = 1 { bv_omega }");
     assert!(message.contains("no contradiction"), "{message}");
     let message = refused("an overflowing doubling",
         "theorem t(y: BitVec(64), v: Nat, value: y.toNat() = v, bound: v < 18446744073709551615): double(y).toNat() = v * 2 { bv_omega }");
-    assert!(message.contains("`double(y)` may overflow 64 bits"), "{message}");
+    assert!(message.contains("may overflow 64 bits"), "{message}");
     let message = refused("a borrowing subtraction",
         "theorem t(a, b: BitVec(64), x, y: Nat, ha: a.toNat() = x, hb: b.toNat() = y): a.sub(b).toNat() + y = x { bv_omega }");
     assert!(message.contains("may borrow"), "{message}");
     let message = refused("a constant past the width",
         "theorem t(): BitVec::ofNat(nat::Nat::pow(2, 64), n := 64).toNat() = nat::Nat::pow(2, 64) { bv_omega }");
     assert!(message.contains("does not fit 64 bits"), "{message}");
-    // Every side condition holds and the goal is false: the final `omega`
-    // refuses it.
+    // Every side condition holds and the goal is false: refused with no contradiction.
     let message = refused("a wrong value",
         "theorem t(y: BitVec(64), v: Nat, value: y.toNat() = v, bound: v < 1000): double(y).toNat() = v + v + 1 { bv_omega }");
     assert!(message.contains("no contradiction"), "{message}");
-    let message = refused("no word", "theorem t(n: Nat, h: n < 3): n < 5 { bv_omega }");
-    assert!(message.contains("found no `toNat` of a word"), "{message}");
+    // Pure Nat goals also work directly through CutSat.
+    checks("pure Nat goal via bv_omega", "theorem t(n: Nat, h: n < 3): n < 5 { bv_omega }");
 }
 
 /// `omega` names its atom list by a transparent slot (docs/tactics/bv-omega-design.md

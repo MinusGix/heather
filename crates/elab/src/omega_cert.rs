@@ -9098,6 +9098,113 @@ fn refute_prepared(
     })
 }
 
+/// Whether `ty` compares words or mentions the `toNat` of one: where a stuck `omega` has
+/// `bv_omega` to fall back on.
+pub(crate) fn mentions_word(elab: &Elaborator, ty: &Type) -> bool {
+    fn go(elab: &Elaborator, tm: &Rc<Term>) -> bool {
+        if named_args(elab, tm, "bitvec::BitVec::toNat").is_some() {
+            return true;
+        }
+        if let Term::Succ(inner) = &**tm {
+            return go(elab, inner);
+        }
+        crate::spelling::app_spine(tm).1.into_iter().any(|arg| go(elab, arg))
+    }
+    let compares = |tm: &Rc<Term>| {
+        [
+            "bitvec::BitVec::unsigned_lt",
+            "bitvec::BitVec::unsigned_le",
+            "bitvec::BitVec::unsigned_lt_bit",
+            "bitvec::BitVec::unsigned_le_bit",
+            "bitvec::BitVec::eq_bit",
+        ]
+        .iter()
+        .any(|name| named_args(elab, tm, name).is_some())
+    };
+    match ty {
+        Type::El { tm, .. } => compares(tm) || go(elab, tm),
+        Type::Id { lhs, rhs, .. } => compares(lhs) || compares(rhs) || go(elab, lhs) || go(elab, rhs),
+        _ => false,
+    }
+}
+
+/// Whether `omega` reads `ty` as a fact: a Nat order or equation.
+pub(crate) fn is_nat_relation(elab: &Elaborator, cx: &Cx, ty: &Type) -> bool {
+    match ty {
+        Type::El { tm, .. } => ["nat::Nat::Le", "nat::Nat::Lt"].iter().any(|name| named_args(elab, tm, name).is_some()),
+        Type::Id { ty, .. } => elab.display_type(cx, ty) == "Nat",
+        _ => false,
+    }
+}
+
+/// The goal with each term that does not spell read as a reduct that does:
+/// a call whose definition steps to a local (`s.put(i, v, inside := …).len()`
+/// of a `Bytes(n)` is `n`), or a field of a value built in place (`b.next.lo`
+/// where `b` is a constructor's payload, after `Pass::Keeps` steps: it is
+/// the `lo` the value was built with).
+pub(crate) fn aliased_goal(elab: &Elaborator, cx: &Cx, expected: &Type) -> Option<Type> {
+    fn collect(elab: &Elaborator, cx: &Cx, tm: &Rc<Term>, out: &mut Vec<(Term, Term)>) -> bool {
+        if elab.spell_term_source(cx, tm).is_some() {
+            return true;
+        }
+        if let Term::Succ(inner) = &**tm {
+            return collect(elab, cx, inner, out);
+        }
+        let (head, args) = crate::spelling::app_spine(tm);
+        let call = matches!(head, Term::GlobalTm { .. }) && !args.is_empty();
+        let oracle = elab.goal_oracle();
+        if call && let Some(local) = oracle.unfold_to(&cx.gamma, tm, Unfold::WordShape, |reduct| matches!(reduct, Term::Var(_)).then_some(reduct)) {
+            out.push(((**tm).clone(), local));
+            return true;
+        }
+        let mark = out.len();
+        let mut all = true;
+        for arg in &args {
+            all &= collect(elab, cx, arg, out);
+        }
+        if call && all && out.len() > mark {
+            return true;
+        }
+        let mut first = None;
+        let reduct = oracle
+            .unfold_to(&cx.gamma, tm, Unfold::WordShape, |reduct| {
+                if elab.spell_term_source(cx, &reduct).is_none() {
+                    return None;
+                }
+                if matches!(crate::spelling::app_spine(&reduct).0, Term::GlobalTm { .. } | Term::Var(_) | Term::NatLit(_) | Term::Zero) {
+                    return Some(reduct);
+                }
+                first.get_or_insert(reduct);
+                None
+            })
+            .or(first);
+        match reduct {
+            Some(reduct) => {
+                out.truncate(mark);
+                out.push(((**tm).clone(), reduct));
+                true
+            }
+            None => false,
+        }
+    }
+    let mut pairs = Vec::new();
+    match expected {
+        Type::El { tm, .. } => {
+            collect(elab, cx, tm, &mut pairs);
+        }
+        Type::Id { lhs, rhs, .. } => {
+            collect(elab, cx, lhs, &mut pairs);
+            collect(elab, cx, rhs, &mut pairs);
+        }
+        _ => {}
+    }
+    if pairs.is_empty() {
+        return None;
+    }
+    let pairs: Vec<(Term, Term)> = pairs.into_iter().map(|(pat, local)| (pat, local.shift_local(1))).collect();
+    Some(expected.abstract_local_with_all(&pairs)?.inst_top(0, &Term::TmNat))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

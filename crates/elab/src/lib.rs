@@ -164,8 +164,6 @@ mod cutsat_cert;
 pub mod omega;
 mod omega_cert;
 mod omega_term;
-mod bv_omega;
-mod bv_term;
 mod ring;
 mod linarith;
 mod rewrite;
@@ -4212,7 +4210,7 @@ fn recursion_at_top_hoisted(decl: &Decl, dec: usize, ind: &inductive::Inductive)
 /// words, possibly under `∥…∥`; `None`, with nothing left behind,
 /// where it is not one or the search refuses it.
 fn arithmetic_default(elab: &Elaborator, cx: &Cx, goal: &Type, lvl: &Level, span: Span) -> Option<Term> {
-    let arithmetic = |ty: &Type| bv_omega::is_nat_relation(elab, cx, ty) || bv_omega::mentions_word(elab, ty);
+    let arithmetic = |ty: &Type| omega_cert::is_nat_relation(elab, cx, ty) || omega_cert::mentions_word(elab, ty);
     let inner = match goal {
         Type::Squash { ty, .. } => (**ty).clone(),
         other => other.clone(),

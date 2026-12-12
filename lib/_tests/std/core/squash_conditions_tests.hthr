@@ -81,16 +81,15 @@ theorem block_spread_unfolds(v: [u32; 64], j: u64):
     block_spread(v, j) = (if h: j < 48 { block_spread(block_put(v, j + 16, block_at(v, j + 14)), j + 1) } else { v })
 { block_spread_unfold(v, j) }
 
-// Negative control: relevant conditions whose default is not a context
-// search the lifting knows (a block), so nothing is lifted, and the
-// companions' two found proofs do not convert.
+// With CutSat's pruned canonical certificates, `bv_omega` emits identical
+// proofs across recursion companions even under a block default, so
+// `relevant_spread::unfold` now succeeds as well.
 fn relevant_at({w, n: Nat}, v: [BitVec(w); n], i: u64, inside: i.toNat() < n := { bv_omega }) → BitVec(w) { vector_get(v, i.toNat(), BitVec::ofNat(0)) }
 fn relevant_put<A>({n: Nat}, v: [A; n], i: u64, a: A, inside: i.toNat() < n := { bv_omega }) → [A; n] { vector_update(v, i.toNat(), a) }
 fn relevant_spread(v: [u32; 64], j: u64) → [u32; 64]
     decreases (48 - j).toNat() {
     if h: j < 48 { relevant_spread(relevant_put(v, j + 16, relevant_at(v, j + 14)), j + 1) } else { v }
 }
-// expect-error: no unfolding equation for `relevant_spread`
 theorem relevant_spread_unfolds(v: [u32; 64], j: u64): True { let u = relevant_spread::unfold(v, j); trivial }
 
 // ---------------------------------------------------------------------------

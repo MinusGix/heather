@@ -1,4 +1,30 @@
-# `bv_omega`: lifting word arithmetic to Nat
+# `bv_omega` and Heather CutSat
+
+## Current implementation
+
+Import `bitvec_omega` and write `bv_omega` in proof position. The elaborator
+requests branch equations and invokes [`cutsat`](../../lib/std/tactic/cutsat.hthr)
+through the tactic host. It retains the existing defaults, memoization and
+counterexample reporting. There is no separate Rust word solver.
+
+[`cutsat_reify`](../../lib/std/tactic/cutsat_reify.hthr) reads the goal and
+locals from a snapshot. It represents each word by its natural value and
+tracks widths, including symbolic widths, and modular arithmetic. On retry
+it unfolds definitions and can identify calls with convertible hidden
+arguments. Each new snapshot retains the active branch's assumptions.
+Library facts such as `List::len_eq_put_at` and `window_fits_sound` enter
+as lemma applications whose types the host infers.
+
+The solver searches for a contradiction. The tactic prunes the resulting
+certificate and constructs a term checked against the goal. For a failed
+search, the diagnostic can distinguish a missing bound from an overflow by
+comparing the integer and modular problems. See
+[the migration issue](../../issues/omega-bv-omega-cutsat-subsumption.md).
+
+## Historical design of the Rust solver
+
+The following sections describe the removed source-generating implementation
+and the bridge lemmas retained in `bitvec_omega.hthr`.
 
 Status: implemented 2026-09-26. Anchor issues:
 `issues/bitvec-nat-lifting-tactic.md` (the tactic and the verdicts it rests

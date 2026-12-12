@@ -56,5 +56,10 @@ theorem spelling_one_atom_nat(p: List<u64>, x: u64, k: Nat, h: p.nth(x.toNat()).
 theorem spelling_fuel(p: List<u64>, x, n, fuel: u64, h: n.toNat() - par(p, x).toNat() <= fuel.toNat()):
     n.toNat() - p.nth(x.toNat()).unwrap_or(0).toNat() <= fuel.toNat() { bv_omega }
 
+// The same parent lookup occurs inside the index of the outer call.
+// Both occurrences unfold in the loop body generated for union-find.
+theorem nested_parent_bound(p: List<u64>, x, n: u64, h: par(p, par(p, x)) < n):
+    p.nth(p.nth(x.toNat()).unwrap_or(0).toNat()).unwrap_or(0) < n { bv_omega }
+
 // 5. `known` is the tactic under `import tactics`.
 theorem known_here(a, b: Nat, h: a < b): a < b { known }

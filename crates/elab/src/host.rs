@@ -3164,6 +3164,43 @@ impl Host<'_> {
         self.speak(&world, closed, |speaker| self.run_tactic(cx, speaker, &shown, goal, lvl, quoted, span))
     }
 
+    /// Run the Heather-level `cutsat::cutsat` tactic directly as `bv_omega`
+    /// without going through surface elaboration of a `by` expression.
+    pub(crate) fn run_cutsat_bv_omega(&self, cx: &Cx, goal: &Type, lvl: &Level, span: Span) -> R<Term> {
+        let cutsat_abs = self.global_abs("cutsat::cutsat").or_else(|| {
+            (self.names.reaches("cutsat") && self.names.declares("cutsat", "cutsat"))
+                .then(|| self.names.global("cutsat::cutsat").map(|info| info.abs as usize))
+                .flatten()
+        });
+        let Some(abs) = cutsat_abs else {
+            return err("`bv_omega` requires `cutsat`; add `import bitvec_omega;`", span);
+        };
+        let world = self.goal_psi();
+        let Some(var) = world.reference(abs) else {
+            return err("`bv_omega` could not locate `cutsat::cutsat` in the goal world", span);
+        };
+        let closed = Term::GlobalTm { var, subst: LocalSubst::id(&LocalCtx::nil()) };
+        let result = self.speak(&world, closed, |speaker| {
+            self.run_tactic(cx, speaker, "bv_omega", goal, lvl, Vec::new(), span)
+        });
+        result.map_err(|failure| match failure {
+            crate::ElabError::Elab { msg, span } => {
+                let body = msg.strip_prefix("`by bv_omega`: ").unwrap_or(&msg);
+                let body = body.strip_prefix("the tactic failed: ").unwrap_or(body);
+                let body = body.strip_prefix("cutsat: ").unwrap_or(body);
+                let formatted = if body.starts_with("satisfiable") && !body.contains("no contradiction") {
+                    format!("`bv_omega` got stuck: no contradiction ({body})")
+                } else if body.starts_with("`bv_omega`") {
+                    body.to_string()
+                } else {
+                    format!("`bv_omega` got stuck: {body}")
+                };
+                crate::ElabError::Elab { msg: formatted, span }
+            }
+            other => other,
+        })
+    }
+
     /// `tactic::name`'s head and type in `world`.
     fn protocol_signature(&self, world: &GlobalCtx, name: &str, keyword: &str, span: Span) -> R<(Term, Type)> {
         let key = format!("tactic::{name}");
@@ -4160,6 +4197,15 @@ impl Host<'_> {
             let w = (*crate::spelling::contract_projections(&Rc::new(w))).clone();
             if w != t {
                 return Ok(run.issue(at, Held::Term(w, ty, level)));
+            }
+            if matches!(head, Term::Fst { .. } | Term::FstAt { .. } | Term::Snd { .. } | Term::SndAt { .. }) {
+                let oracle = self.goal_oracle();
+                if let Some(reduct) = oracle.unfold_to(&gamma, &t, crate::oracle::Unfold::WordShape, |r| {
+                    let c = crate::spelling::contract_projections(&Rc::new(r.clone()));
+                    (*c != r && *c != t).then_some((*c).clone())
+                }) {
+                    return Ok(run.issue(at, Held::Term(reduct, ty, level)));
+                }
             }
             return Err(Fault::Ill("its head is not a global, so there is no definition to unfold".into()));
         };

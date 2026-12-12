@@ -1,5 +1,9 @@
-// The facts `bv_omega` builds, one per word (docs/tactics/bv-omega-design.md). A
-// word's value is `w.toNat() + Q = P`, where `P` and `Q` are *forms*: sums
+// Import this module to enable the `bv_omega` arithmetic leaf. The host
+// invokes Heather's `cutsat` tactic, which emits a checked certificate via
+// `cutsat_cert`. The original Nat bridge lemmas below remain available to
+// proofs that call them directly. See docs/tactics/bv-omega-design.md.
+//
+// In the original construction a word's value is `w.toNat() + Q = P`, where `P` and `Q` are *forms*: sums
 // `c₁ * a₁ + (c₂ * a₂ + (… + k))` over the call's atoms in a fixed order,
 // with literal coefficients. Adding two forms is one `form_*` step per atom,
 // and the coefficients add as literals, which the checker computes; so no
@@ -14,6 +18,8 @@ import bool;
 import logic;
 import nat;
 import bitvec_nat;
+import cutsat_cert;
+import cutsat;
 
 // ---------------------------------------------------------------------------
 // Forms.

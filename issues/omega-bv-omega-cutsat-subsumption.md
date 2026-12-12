@@ -5,7 +5,7 @@ labels: [tactics,arith,solver,bitvec,omega,performance,heather-in-heather]
 area: tactics
 milestone: [tac-arith,tac-general]
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 `crates/elab/src/` currently carries **22,128 LOC** of Rust arithmetic tactics:
@@ -55,3 +55,7 @@ Almost every `bv_omega` caller sits above `bitvec` and `tactic`.
 - Duplicate Rust `crates/elab/src/cutsat.rs` is deleted in favor of `crates/linked`'s `cutsat_solve`.
 - `bv_omega.rs` and `bv_term.rs` are subsumed by Heather `cutsat` and deleted.
 - Rust `omega` is reduced to a clean, zero-source-text direct-term bootstrap core, with all complex linear integer/BitVec arithmetic handled by Heather `cutsat`.
+
+## Log
+
+- 2026-12-12: Stage 2 routes bv_omega through the Heather CutSat tactic. Removed bv_omega.rs and bv_term.rs. The host retains the checking-position syntax, branch equations, memoization and diagnostics. The solver now preserves focused branches while gathering record facts, recognizes convertible nested calls, and avoids chasing upper bounds around strict cycles after eliminating modular rows. The arithmetic family passed 253 tests with one ignored. The decimal-line fixture, positive and negative overflow controls, and union-find proofs check. Stage 3 remains open for the ordinary omega bootstrap.

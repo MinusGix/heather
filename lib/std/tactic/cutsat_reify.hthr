@@ -25,6 +25,18 @@ import cutsat_refs;
 // Each atom in `env: List<Int>` is either an `Int` term directly (`Hd(h)`),
 // `OfNat(Hd(h))` for a `Nat` term `h` (with automatic `0 <= atom` constraint!),
 // or `OfNat(v.toNat())` for a `BitVec(w)` term `v` (canonicalized by `bv_node`).
+inductive BvWidth {
+    BvLit(w: Nat),
+    BvSym(w_expr: Expr, w_node: Option<Nat>, w_loc: Option<Nat>),
+}
+
+fn bv_width_expr(bw: BvWidth) → Expr {
+    match bw {
+        BvLit(w) => NatLit(w),
+        BvSym(we, _, _) => we,
+    }
+}
+
 record AtomEntry {
     node: Nat,
     expr: Expr,
@@ -34,6 +46,16 @@ record AtomEntry {
     has_node: Bool,
     bv_node: Option<Nat>,
     bv_width: Nat,
+    bv_w_expr: Option<Expr>,
+    bv_w_node: Option<Nat>,
+    bv_w_loc: Option<Nat>,
+}
+
+fn bv_width_from_entry(a: AtomEntry) → BvWidth {
+    match a.bv_w_expr {
+        Some(we) => BvSym(we, a.bv_w_node, a.bv_w_loc),
+        None => BvLit(a.bv_width),
+    }
 }
 
 record HypEntry {
@@ -159,14 +181,14 @@ fn intern_int_atom(s: SnapInfo, st: ReifyState, node: Nat) → Pair<Nat, ReifySt
     match st.count {
         Zero => {
             let h = s.handle_of(node);
-            Pair(0, ReifyState([AtomEntry(node, Hd(h), False, Hd(h), h, True, None, 0)], 1, st.hyps))
+            Pair(0, ReifyState([AtomEntry(node, Hd(h), False, Hd(h), h, True, None, 0, None, None, None)], 1, st.hyps))
         },
         Succ(last) => match find_atom_node(s, st.atoms, node, last) {
             Some(id) => Pair(id, st),
             None => {
                 let id = st.count;
                 let h = s.handle_of(node);
-                Pair(id, ReifyState(Cons(AtomEntry(node, Hd(h), False, Hd(h), h, True, None, 0), st.atoms), id + 1, st.hyps))
+                Pair(id, ReifyState(Cons(AtomEntry(node, Hd(h), False, Hd(h), h, True, None, 0, None, None, None), st.atoms), id + 1, st.hyps))
             },
         },
     }
@@ -177,7 +199,7 @@ fn intern_nat_atom(k: CutRefs, s: SnapInfo, st: ReifyState, node: Nat) → Pair<
         Zero => {
             let h = s.handle_of(node);
             let e = App(rref(k.mk_ofnat), Hd(h));
-            Pair(0, ReifyState([AtomEntry(node, e, True, Hd(h), h, True, None, 0)], 1, st.hyps))
+            Pair(0, ReifyState([AtomEntry(node, e, True, Hd(h), h, True, None, 0, None, None, None)], 1, st.hyps))
         },
         Succ(last) => match find_atom_node(s, st.atoms, node, last) {
             Some(id) => Pair(id, st),
@@ -185,7 +207,7 @@ fn intern_nat_atom(k: CutRefs, s: SnapInfo, st: ReifyState, node: Nat) → Pair<
                 let h = s.handle_of(node);
                 let e = App(rref(k.mk_ofnat), Hd(h));
                 let id = st.count;
-                Pair(id, ReifyState(Cons(AtomEntry(node, e, True, Hd(h), h, True, None, 0), st.atoms), id + 1, st.hyps))
+                Pair(id, ReifyState(Cons(AtomEntry(node, e, True, Hd(h), h, True, None, 0, None, None, None), st.atoms), id + 1, st.hyps))
             },
         },
     }
@@ -193,6 +215,10 @@ fn intern_nat_atom(k: CutRefs, s: SnapInfo, st: ReifyState, node: Nat) → Pair<
 
 fn bv_tonat_expr(k: CutRefs, s: SnapInfo, w: Nat, bv_n: Nat) → Expr {
     App(App(rref(k.bv_to_nat), NatLit(w)), Hd(s.handle_of(bv_n)))
+}
+
+fn bv_tonat_expr_w(k: CutRefs, s: SnapInfo, bw: BvWidth, bv_n: Nat) → Expr {
+    App(App(rref(k.bv_to_nat), bv_width_expr(bw)), Hd(s.handle_of(bv_n)))
 }
 
 fn follow_alias_step(aliases: List<Pair<Nat, Nat>>, node: Nat) → Option<Nat> {
@@ -216,8 +242,8 @@ fn follow_alias(aliases: List<Pair<Nat, Nat>>, node: Nat) → Nat {
     follow_alias_go(8, aliases, node)
 }
 
-fn intern_bv_atom_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, st: ReifyState,
-    w: Nat, bv_n0: Nat, tonat_opt: Option<Nat>) → Pair<Nat, ReifyState> {
+fn intern_bv_atom_w(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, st: ReifyState,
+    bw: BvWidth, bv_n0: Nat, tonat_opt: Option<Nat>) → Pair<Nat, ReifyState> {
     let bv_n = follow_alias(aliases, bv_n0);
     let found: Option<Nat> = match st.count {
         Zero => None,
@@ -230,7 +256,7 @@ fn intern_bv_atom_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, st: 
             let use_tonat: Option<Nat> = match bv_n.same(bv_n0) { True => tonat_opt, False => None };
             let nat_e: Expr = match use_tonat {
                 Some(tn) => Hd(s.handle_of(tn)),
-                None => bv_tonat_expr(k, s, w, bv_n),
+                None => bv_tonat_expr_w(k, s, bw, bv_n),
             };
             let h: Handle = match use_tonat {
                 Some(tn) => s.handle_of(tn),
@@ -238,25 +264,34 @@ fn intern_bv_atom_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, st: 
             };
             let has_n: Bool = match use_tonat { Some(_) => True, None => False };
             let n_id: Nat = match use_tonat { Some(tn) => tn, None => 0 };
+            let w_nat: Nat = match bw { BvLit(w) => w, BvSym(_, _, _) => 0 };
+            let w_opt: Option<Expr> = match bw { BvLit(_) => None, BvSym(we, _, _) => Some(we) };
+            let wn_opt: Option<Nat> = match bw { BvLit(_) => None, BvSym(_, wn, _) => wn };
+            let wl_opt: Option<Nat> = match bw { BvLit(_) => None, BvSym(_, _, wl) => wl };
             let e = App(rref(k.mk_ofnat), nat_e);
-            Pair(id, ReifyState(Cons(AtomEntry(n_id, e, True, nat_e, h, has_n, Some(bv_n), w), st.atoms), id + 1, st.hyps))
+            Pair(id, ReifyState(Cons(AtomEntry(n_id, e, True, nat_e, h, has_n, Some(bv_n), w_nat, w_opt, wn_opt, wl_opt), st.atoms), id + 1, st.hyps))
         },
     }
 }
 
+fn intern_bv_atom_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, st: ReifyState,
+    w: Nat, bv_n0: Nat, tonat_opt: Option<Nat>) → Pair<Nat, ReifyState> {
+    intern_bv_atom_w(k, s, aliases, st, BvLit(w), bv_n0, tonat_opt)
+}
+
 fn intern_bv_atom(k: CutRefs, s: SnapInfo, st: ReifyState, w: Nat, bv_n: Nat, tonat_opt: Option<Nat>) → Pair<Nat, ReifyState> {
-    intern_bv_atom_a(k, s, [], st, w, bv_n, tonat_opt)
+    intern_bv_atom_w(k, s, [], st, BvLit(w), bv_n, tonat_opt)
 }
 
 fn intern_synth_nat_atom(k: CutRefs, st: ReifyState, nat_e: Expr, fallback_h: Handle) → Pair<Nat, ReifyState> {
     let id = st.count;
     let e = App(rref(k.mk_ofnat), nat_e);
-    Pair(id, ReifyState(Cons(AtomEntry(0, e, True, nat_e, fallback_h, False, None, 0), st.atoms), id + 1, st.hyps))
+    Pair(id, ReifyState(Cons(AtomEntry(0, e, True, nat_e, fallback_h, False, None, 0, None, None, None), st.atoms), id + 1, st.hyps))
 }
 
 fn intern_synth_int_atom(st: ReifyState, int_e: Expr, fallback_h: Handle) → Pair<Nat, ReifyState> {
     let id = st.count;
-    Pair(id, ReifyState(Cons(AtomEntry(0, int_e, False, int_e, fallback_h, False, None, 0), st.atoms), id + 1, st.hyps))
+    Pair(id, ReifyState(Cons(AtomEntry(0, int_e, False, int_e, fallback_h, False, None, 0, None, None, None), st.atoms), id + 1, st.hyps))
 }
 
 fn snap_hidden_of(s: SnapInfo, i: Nat) → List<Nat> {
@@ -349,17 +384,17 @@ fn read_nat_lit(k: CutRefs, s: SnapInfo, fuel: Nat, node: Nat) → Option<Nat> {
                                 },
                                 False => match two_args(s.args_of(node)) {
                                     None => None,
-                                    Some(Pair(an, bn)) => match h.is(k.nat_add) {
+                                    Some(Pair(an, bn)) => match h.is(k.nat_add) || string_eq_bit(name, "add") {
                                         True => match read_nat_lit(k, s, f, an) {
                                             Some(av) => match read_nat_lit(k, s, f, bn) { Some(bv) => Some(av + bv), None => None },
                                             None => None,
                                         },
-                                        False => match h.is(k.nat_mul) {
+                                        False => match h.is(k.nat_mul) || string_eq_bit(name, "mul") {
                                             True => match read_nat_lit(k, s, f, an) {
                                                 Some(av) => match read_nat_lit(k, s, f, bn) { Some(bv) => Some(av * bv), None => None },
                                                 None => None,
                                             },
-                                            False => match h.is(k.bv.nat_sub) {
+                                            False => match h.is(k.bv.nat_sub) || string_eq_bit(name, "sub") {
                                                 True => match read_nat_lit(k, s, f, an) {
                                                     Some(av) => match read_nat_lit(k, s, f, bn) { Some(bv) => Some(av - bv), None => None },
                                                     None => None,
@@ -411,6 +446,25 @@ fn read_int_lit(k: CutRefs, s: SnapInfo, fuel: Nat, node: Nat) → Option<Int> {
 record ReifiedI { e: IExpr, st: ReifyState }
 
 // Reify a `Nat` snapshot node as an `IExpr` (whose `eval` is `OfNat(node)` definitionally!).
+fn bv_width_any_from_hidden(k: CutRefs, s: SnapInfo, fuel: Nat, node: Nat) → Option<BvWidth> {
+    match one_arg(snap_hidden_of(s, node)) {
+        None => None,
+        Some(w_n) => {
+            let wl: Option<Nat> = match s.head_of(w_n) {
+                SLocal(x) => match s.args_of(w_n) { Nil => Some(x.id), Cons(_, _) => None },
+                _ => None,
+            };
+            match read_nat_lit(k, s, fuel, w_n) {
+                Some(w) => match w.leb(64) {
+                    True => Some(BvLit(w)),
+                    False => Some(BvSym(Hd(s.handle_of(w_n)), Some(w_n), wl)),
+                },
+                None => Some(BvSym(Hd(s.handle_of(w_n)), Some(w_n), wl)),
+            }
+        },
+    }
+}
+
 fn reify_nat_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat, node0: Nat, st: ReifyState) → ReifiedI {
     let node = follow_alias(aliases, node0);
     match fuel {
@@ -433,16 +487,10 @@ fn reify_nat_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat
                     },
                     False => match h.is(k.bv_to_nat) {
                         True => match one_arg(args) {
-                            Some(bv_n) => match one_arg(snap_hidden_of(s, node)) {
-                                Some(w_n) => match read_nat_lit(k, s, f, w_n) {
-                                    Some(w) => match w.leb(64) {
-                                        True => {
-                                            let r = intern_bv_atom_a(k, s, aliases, st, w, bv_n, Some(node));
-                                            ReifiedI(IAtom(r.fst), r.snd)
-                                        },
-                                        False => { let r = intern_nat_atom(k, s, st, node); ReifiedI(IAtom(r.fst), r.snd) },
-                                    },
-                                    None => { let r = intern_nat_atom(k, s, st, node); ReifiedI(IAtom(r.fst), r.snd) },
+                            Some(bv_n) => match bv_width_any_from_hidden(k, s, f, node) {
+                                Some(bw) => {
+                                    let r = intern_bv_atom_w(k, s, aliases, st, bw, bv_n, Some(node));
+                                    ReifiedI(IAtom(r.fst), r.snd)
                                 },
                                 None => { let r = intern_nat_atom(k, s, st, node); ReifiedI(IAtom(r.fst), r.snd) },
                             },
@@ -614,17 +662,61 @@ inductive ArithKind {
     AKInt,
     AKNat,
     AKBv(w: Nat),
+    AKBvSym(w_expr: Expr, w_loc: Option<Nat>),
+}
+
+fn read_handle_nat_lit_go(fuel: Nat, k: CutRefs, h: Handle) → Tac<Option<Nat>> {
+    match fuel {
+        Zero => pure(None),
+        Succ(f) => view(h).bind(λ v => match v {
+            HLit(n) => pure(Some(n)),
+            HCtor(ty, idx, _, args) => match k.nat_ty {
+                Some(nt) => match ty.id.same(nt.id) {
+                    False => pure(None),
+                    True => match idx {
+                        Zero => pure(Some(0)),
+                        Succ(Zero) => match args {
+                            Cons(inner, Nil) => read_handle_nat_lit_go(f, k, inner).bind(λ om => match om {
+                                Some(m) => pure(Some(Succ(m))),
+                                None => pure(None),
+                            }),
+                            _ => pure(None),
+                        },
+                        _ => pure(None),
+                    },
+                },
+                None => pure(None),
+            },
+            HGlobal(_, nm, args) => match string_eq_bit(nm, "Succ") {
+                True => match args {
+                    Cons(inner, Nil) => read_handle_nat_lit_go(f, k, inner).bind(λ om => match om {
+                        Some(m) => pure(Some(Succ(m))),
+                        None => pure(None),
+                    }),
+                    _ => pure(None),
+                },
+                False => whnf(h).bind(λ wc => match wc {
+                    Refused(_) => pure(None),
+                    Accepted(wh) => match wh.id.same(h.id) {
+                        True => pure(None),
+                        False => read_handle_nat_lit_go(f, k, wh),
+                    },
+                }),
+            },
+            HLocal(_, _) => pure(None),
+            _ => whnf(h).bind(λ wc => match wc {
+                Refused(_) => pure(None),
+                Accepted(wh) => match wh.id.same(h.id) {
+                    True => pure(None),
+                    False => read_handle_nat_lit_go(f, k, wh),
+                },
+            }),
+        }),
+    }
 }
 
 fn read_handle_nat_lit(k: CutRefs, h: Handle) → Tac<Option<Nat>> {
-    view(h).bind(λ v => match v {
-        HLit(n) => pure(Some(n)),
-        HCtor(ty, idx, _, _) => match k.nat_ty {
-            Some(nt) => match ty.id.same(nt.id) && idx.same(0) { True => pure(Some(0)), False => pure(None) },
-            None => pure(None),
-        },
-        _ => pure(None),
-    })
+    read_handle_nat_lit_go(66, k, h)
 }
 
 fn classify_arith_view(k: CutRefs, v: Head) → Tac<Option<ArithKind>> {
@@ -649,8 +741,17 @@ fn classify_arith_view(k: CutRefs, v: Head) → Tac<Option<ArithKind>> {
                                 False => pure(None),
                                 True => match args {
                                     Cons(wh, Nil) => read_handle_nat_lit(k, wh).bind(λ ow => match ow {
-                                        Some(w) => match w.leb(64) { True => pure(Some(AKBv(w))), False => pure(None) },
-                                        None => pure(None),
+                                        Some(w) => match w.leb(64) {
+                                            True => pure(Some(AKBv(w))),
+                                            False => pure(Some(AKBvSym(Hd(wh), None))),
+                                        },
+                                        None => view(wh).bind(λ wv => {
+                                            let wl: Option<Nat> = match wv {
+                                                HLocal(x, Nil) => Some(x.id),
+                                                _ => None,
+                                            };
+                                            pure(Some(AKBvSym(Hd(wh), wl)))
+                                        }),
                                     }),
                                     _ => pure(None),
                                 },
@@ -709,6 +810,44 @@ fn bv_width_of(k: CutRefs, s: SnapInfo, fuel: Nat, call_node, arg_node: Nat) →
         Some(w) => pure(Some(w)),
         None => classify_arith_handle(k, s.handle_of(arg_node)).bind(λ o => match o {
             Some(AKBv(w)) => pure(Some(w)),
+            _ => pure(None),
+        }),
+    }
+}
+
+fn find_snap_node_by_handle_go(ns: List<SNode>, hid: Nat, i: Nat) → Option<Nat> {
+    match ns {
+        Nil => None,
+        Cons(nd, rest) => match nd.handle.id.same(hid) {
+            True => Some(i),
+            False => find_snap_node_by_handle_go(rest, hid, i + 1),
+        },
+    }
+}
+
+fn bv_width_any_of(k: CutRefs, s: SnapInfo, fuel: Nat, call_node, arg_node: Nat) → Tac<Option<BvWidth>> {
+    match bv_width_any_from_hidden(k, s, fuel, call_node) {
+        Some(BvLit(w)) => pure(Some(BvLit(w))),
+        Some(BvSym(we, wn, None)) => match we {
+            Hd(wh) => read_handle_nat_lit(k, wh).bind(λ ow => match ow {
+                Some(w) => match w.leb(64) {
+                    True => pure(Some(BvLit(w))),
+                    False => pure(Some(BvSym(we, wn, None))),
+                },
+                None => pure(Some(BvSym(we, wn, None))),
+            }),
+            _ => pure(Some(BvSym(we, wn, None))),
+        },
+        Some(bw) => pure(Some(bw)),
+        None => classify_arith_handle(k, s.handle_of(arg_node)).bind(λ o => match o {
+            Some(AKBv(w)) => pure(Some(BvLit(w))),
+            Some(AKBvSym(we, wl)) => {
+                let wn: Option<Nat> = match we {
+                    Hd(wh) => find_snap_node_by_handle_go(s.nodes, wh.id, 0),
+                    _ => None,
+                };
+                pure(Some(BvSym(we, wn, wl)))
+            },
             _ => pure(None),
         }),
     }
@@ -882,54 +1021,56 @@ fn ingest_bool_eq_go(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fue
                                                     },
                                                 }
                                             },
-                                            False => match bv_width_from_hidden(k, s, fuel, lhs_n) {
+                                            False => match bv_width_any_from_hidden(k, s, fuel, lhs_n) {
                                                 None => st,
-                                                Some(w) => match h.is(k.bv.bv_unsigned_lt_bit) {
+                                                Some(bw) => {
+                                                    let we = bv_width_expr(bw);
+                                                    match h.is(k.bv.bv_unsigned_lt_bit) {
                                                     True => {
-                                                        let ra = intern_bv_atom_a(k, s, aliases, st, w, a, None);
-                                                        let rb = intern_bv_atom_a(k, s, aliases, ra.snd, w, b, None);
+                                                        let ra = intern_bv_atom_w(k, s, aliases, st, bw, a, None);
+                                                        let rb = intern_bv_atom_w(k, s, aliases, ra.snd, bw, b, None);
                                                         let ea = IAtom(ra.fst);
                                                         let eb = IAtom(rb.fst);
                                                         match bval {
                                                             True => add_hyp_2(rb.snd, CLe(ISub(IAdd(ea, IConst(OfNat(1))), eb).to_poly()), ea, eb,
                                                                 nat_add_uniq(59, nat_add_uniq(172, pf_refs)),
                                                                 λ _ get ea_e eb_e ae => {
-                                                                    let lt_pf = App(App(App(App(get(172), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), mk_pf(get));
+                                                                    let lt_pf = App(App(App(App(get(172), we), Hd(s.handle_of(a))), Hd(s.handle_of(b))), mk_pf(get));
                                                                     App(App(App(App(get(59), ae), ea_e), eb_e), lt_pf)
                                                                 }),
                                                             False => add_hyp_2(rb.snd, CLe(ISub(eb, ea).to_poly()), eb, ea,
                                                                 nat_add_uniq(58, nat_add_uniq(173, pf_refs)),
                                                                 λ _ get eb_e ea_e ae => {
-                                                                    let le_pf = App(App(App(App(get(173), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), mk_pf(get));
+                                                                    let le_pf = App(App(App(App(get(173), we), Hd(s.handle_of(a))), Hd(s.handle_of(b))), mk_pf(get));
                                                                     App(App(App(App(get(58), ae), eb_e), ea_e), le_pf)
                                                                 }),
                                                         }
                                                     },
                                                     False => match h.is(k.bv.bv_unsigned_le_bit) {
                                                         True => {
-                                                            let ra = intern_bv_atom_a(k, s, aliases, st, w, a, None);
-                                                            let rb = intern_bv_atom_a(k, s, aliases, ra.snd, w, b, None);
+                                                            let ra = intern_bv_atom_w(k, s, aliases, st, bw, a, None);
+                                                            let rb = intern_bv_atom_w(k, s, aliases, ra.snd, bw, b, None);
                                                             let ea = IAtom(ra.fst);
                                                             let eb = IAtom(rb.fst);
                                                             match bval {
                                                                 True => add_hyp_2(rb.snd, CLe(ISub(ea, eb).to_poly()), ea, eb,
                                                                     nat_add_uniq(58, nat_add_uniq(174, pf_refs)),
                                                                     λ _ get ea_e eb_e ae => {
-                                                                        let le_pf = App(App(App(App(get(174), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), mk_pf(get));
+                                                                        let le_pf = App(App(App(App(get(174), we), Hd(s.handle_of(a))), Hd(s.handle_of(b))), mk_pf(get));
                                                                         App(App(App(App(get(58), ae), ea_e), eb_e), le_pf)
                                                                     }),
                                                                 False => add_hyp_2(rb.snd, CLe(ISub(IAdd(eb, IConst(OfNat(1))), ea).to_poly()), eb, ea,
                                                                     nat_add_uniq(59, nat_add_uniq(175, pf_refs)),
                                                                     λ _ get eb_e ea_e ae => {
-                                                                        let lt_pf = App(App(App(App(get(175), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), mk_pf(get));
+                                                                        let lt_pf = App(App(App(App(get(175), we), Hd(s.handle_of(a))), Hd(s.handle_of(b))), mk_pf(get));
                                                                         App(App(App(App(get(59), ae), eb_e), ea_e), lt_pf)
                                                                     }),
                                                             }
                                                         },
                                                         False => match h.is(k.bv.bv_eq_bit) {
                                                             True => {
-                                                                let ra = intern_bv_atom_a(k, s, aliases, st, w, a, None);
-                                                                let rb = intern_bv_atom_a(k, s, aliases, ra.snd, w, b, None);
+                                                                let ra = intern_bv_atom_w(k, s, aliases, st, bw, a, None);
+                                                                let rb = intern_bv_atom_w(k, s, aliases, ra.snd, bw, b, None);
                                                                 let ea = IAtom(ra.fst);
                                                                 let eb = IAtom(rb.fst);
                                                                 match bval {
@@ -937,21 +1078,22 @@ fn ingest_bool_eq_go(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fue
                                                                         nat_add_uniq(156, nat_add_uniq(176, pf_refs)),
                                                                         λ kit get ea_e eb_e ae => {
                                                                             let rfl = rfl_expr(kit);
-                                                                            let eq_pf = App(App(App(App(get(176), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), mk_pf(get));
-                                                                            App(App(App(App(App(App(App(App(App(get(156), ae), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), ea_e), eb_e), rfl), rfl), eq_pf)
+                                                                            let eq_pf = App(App(App(App(get(176), we), Hd(s.handle_of(a))), Hd(s.handle_of(b))), mk_pf(get));
+                                                                            App(App(App(App(App(App(App(App(App(get(156), ae), we), Hd(s.handle_of(a))), Hd(s.handle_of(b))), ea_e), eb_e), rfl), rfl), eq_pf)
                                                                         }),
                                                                     False => add_hyp_2(rb.snd, CNe(ISub(ea, eb).to_poly()), ea, eb,
                                                                         nat_add_uniq(157, nat_add_uniq(177, pf_refs)),
                                                                         λ kit get ea_e eb_e ae => {
                                                                             let rfl = rfl_expr(kit);
-                                                                            let ne_pf = App(App(App(App(get(177), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), mk_pf(get));
-                                                                            App(App(App(App(App(App(App(App(App(get(157), ae), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), ea_e), eb_e), rfl), rfl), ne_pf)
+                                                                            let ne_pf = App(App(App(App(get(177), we), Hd(s.handle_of(a))), Hd(s.handle_of(b))), mk_pf(get));
+                                                                            App(App(App(App(App(App(App(App(App(get(157), ae), we), Hd(s.handle_of(a))), Hd(s.handle_of(b))), ea_e), eb_e), rfl), rfl), ne_pf)
                                                                         }),
                                                                 }
                                                             },
                                                             False => st,
                                                         },
                                                     },
+                                                    }
                                                 },
                                             },
                                         },
@@ -1009,6 +1151,19 @@ fn ingest_neg_hyp_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel
                             App(App(App(App(App(App(App(App(App(get(157), ae), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), ea_e), eb_e), rfl), rfl), pf_e)
                         }))
                 },
+                Some(AKBvSym(we, wl)) => {
+                    let bw = BvSym(we, None, wl);
+                    let ra = intern_bv_atom_w(k, s, aliases, st, bw, a, None);
+                    let rb = intern_bv_atom_w(k, s, aliases, ra.snd, bw, b, None);
+                    let ea = IAtom(ra.fst);
+                    let eb = IAtom(rb.fst);
+                    let atom = CNe(ISub(ea, eb).to_poly());
+                    pure(add_hyp_2(rb.snd, atom, ea, eb, [157],
+                        λ kit get ea_e eb_e ae => {
+                            let rfl = rfl_expr(kit);
+                            App(App(App(App(App(App(App(App(App(get(157), ae), we), Hd(s.handle_of(a))), Hd(s.handle_of(b))), ea_e), eb_e), rfl), rfl), pf_e)
+                        }))
+                },
             }),
         },
         _ => match h.is(k.int_le) || h.is(k.nat_le) {
@@ -1035,10 +1190,10 @@ fn ingest_neg_hyp_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel
                 },
                 False => match h.is(k.bv.bv_unsigned_le) {
                     True => match two_args(args) {
-                        Some(Pair(a, b)) => bv_width_of(k, s, fuel, inner, a).bind(λ ow => match ow {
-                            Some(w) => {
-                                let ra = intern_bv_atom_a(k, s, aliases, st, w, a, None);
-                                let rb = intern_bv_atom_a(k, s, aliases, ra.snd, w, b, None);
+                        Some(Pair(a, b)) => bv_width_any_of(k, s, fuel, inner, a).bind(λ ow => match ow {
+                            Some(bw) => {
+                                let ra = intern_bv_atom_w(k, s, aliases, st, bw, a, None);
+                                let rb = intern_bv_atom_w(k, s, aliases, ra.snd, bw, b, None);
                                 let ea = IAtom(ra.fst);
                                 let eb = IAtom(rb.fst);
                                 let atom = CLe(ISub(IAdd(eb, IConst(OfNat(1))), ea).to_poly());
@@ -1051,10 +1206,10 @@ fn ingest_neg_hyp_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel
                     },
                     False => match h.is(k.bv.bv_unsigned_lt) {
                         True => match two_args(args) {
-                            Some(Pair(a, b)) => bv_width_of(k, s, fuel, inner, a).bind(λ ow => match ow {
-                                Some(w) => {
-                                    let ra = intern_bv_atom_a(k, s, aliases, st, w, a, None);
-                                    let rb = intern_bv_atom_a(k, s, aliases, ra.snd, w, b, None);
+                            Some(Pair(a, b)) => bv_width_any_of(k, s, fuel, inner, a).bind(λ ow => match ow {
+                                Some(bw) => {
+                                    let ra = intern_bv_atom_w(k, s, aliases, st, bw, a, None);
+                                    let rb = intern_bv_atom_w(k, s, aliases, ra.snd, bw, b, None);
                                     let ea = IAtom(ra.fst);
                                     let eb = IAtom(rb.fst);
                                     let atom = CLe(ISub(eb, ea).to_poly());
@@ -1217,10 +1372,62 @@ fn ingest_hyp_go_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel:
             SEq => match two_args(args) {
                 None => pure(st),
                 Some(Pair(a, b)) => match read_bool_lit(k, s, b) {
-                    Some(bv) => pure(ingest_bv_bool_eq_a(k, s, aliases, fuel, a, bv, pf_e, st)),
+                    Some(bv) => {
+                        let a2 = follow_alias(aliases, a);
+                        match s.head_of(a2).is(k.s1.bool_decide_bit) {
+                            True => match two_args(snap_hidden_of(s, a2)) {
+                                Some(Pair(p_n, dec_n)) => match bv {
+                                    True => match and_fuel {
+                                        Zero => pure(st),
+                                        Succ(af) => lookup("bool::decide_bit_true").bind(λ c => match c {
+                                            Accepted(g) => ingest_hyp_go_a(k, s, aliases, fuel, af, p_n,
+                                                App(App(App(Global(g), Hd(s.handle_of(p_n))), Hd(s.handle_of(dec_n))), pf_e), st),
+                                            Refused(_) => pure(st),
+                                        }),
+                                    },
+                                    False => lookup("bool::decide_bit_false").bind(λ c => match c {
+                                        Accepted(g) => ingest_neg_hyp_a(k, s, aliases, fuel, p_n,
+                                            App(App(App(Global(g), Hd(s.handle_of(p_n))), Hd(s.handle_of(dec_n))), pf_e), st),
+                                        Refused(_) => pure(st),
+                                    }),
+                                },
+                                None => pure(st),
+                            },
+                            False => pure(ingest_bv_bool_eq_a(k, s, aliases, fuel, a, bv, pf_e, st)),
+                        }
+                    },
                     None => match read_bool_lit(k, s, a) {
-                        Some(bv) => pure(ingest_bool_eq_go(k, s, aliases, fuel, 8, b, bv, [271],
-                            λ get => App(App(App(App(get(271), Blank), Blank), Blank), pf_e), st)),
+                        Some(bv) => {
+                            let b2 = follow_alias(aliases, b);
+                            match s.head_of(b2).is(k.s1.bool_decide_bit) {
+                                True => match two_args(snap_hidden_of(s, b2)) {
+                                    Some(Pair(p_n, dec_n)) => lookup("cutsat_cert::eq_sym").bind(λ sc => match sc {
+                                        Refused(_) => pure(st),
+                                        Accepted(sym_g) => {
+                                            let pf_sym = App(App(App(App(Global(sym_g), Blank), Blank), Blank), pf_e);
+                                            match bv {
+                                                True => match and_fuel {
+                                                    Zero => pure(st),
+                                                    Succ(af) => lookup("bool::decide_bit_true").bind(λ c => match c {
+                                                        Accepted(g) => ingest_hyp_go_a(k, s, aliases, fuel, af, p_n,
+                                                            App(App(App(Global(g), Hd(s.handle_of(p_n))), Hd(s.handle_of(dec_n))), pf_sym), st),
+                                                        Refused(_) => pure(st),
+                                                    }),
+                                                },
+                                                False => lookup("bool::decide_bit_false").bind(λ c => match c {
+                                                    Accepted(g) => ingest_neg_hyp_a(k, s, aliases, fuel, p_n,
+                                                        App(App(App(Global(g), Hd(s.handle_of(p_n))), Hd(s.handle_of(dec_n))), pf_sym), st),
+                                                    Refused(_) => pure(st),
+                                                }),
+                                            }
+                                        },
+                                    }),
+                                    None => pure(st),
+                                },
+                                False => pure(ingest_bool_eq_go(k, s, aliases, fuel, 8, b, bv, [271],
+                                    λ get => App(App(App(App(get(271), Blank), Blank), Blank), pf_e), st)),
+                            }
+                        },
                         None => classify_arith_handle(k, s.handle_of(a)).bind(λ o => match o {
                         None => pure(st),
                         Some(AKInt) => {
@@ -1250,6 +1457,23 @@ fn ingest_hyp_go_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel:
                                 λ kit get ea_e eb_e ae => {
                                     let rfl = rfl_expr(kit);
                                     App(App(App(App(App(App(App(App(App(get(156), ae), NatLit(w)), Hd(s.handle_of(a))), Hd(s.handle_of(b))), ea_e), eb_e), rfl), rfl), pf_e)
+                                }))
+                        },
+                        Some(AKBvSym(we, wl)) => {
+                            let wn: Option<Nat> = match we {
+                                Hd(wh) => find_snap_node_by_handle_go(s.nodes, wh.id, 0),
+                                _ => None,
+                            };
+                            let bw = BvSym(we, wn, wl);
+                            let ra = intern_bv_atom_w(k, s, aliases, st, bw, a, None);
+                            let rb = intern_bv_atom_w(k, s, aliases, ra.snd, bw, b, None);
+                            let ea = IAtom(ra.fst);
+                            let eb = IAtom(rb.fst);
+                            let atom = CEq(ISub(ea, eb).to_poly());
+                            pure(add_hyp_2(rb.snd, atom, ea, eb, [156],
+                                λ kit get ea_e eb_e ae => {
+                                    let rfl = rfl_expr(kit);
+                                    App(App(App(App(App(App(App(App(App(get(156), ae), we), Hd(s.handle_of(a))), Hd(s.handle_of(b))), ea_e), eb_e), rfl), rfl), pf_e)
                                 }))
                         },
                     }),
@@ -1315,10 +1539,10 @@ fn ingest_hyp_go_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel:
                             },
                             False => match h.is(k.bv.bv_unsigned_le) {
                                 True => match two_args(args) {
-                                    Some(Pair(a, b)) => bv_width_of(k, s, fuel, ty_node, a).bind(λ ow => match ow {
-                                        Some(w) => {
-                                            let ra = intern_bv_atom_a(k, s, aliases, st, w, a, None);
-                                            let rb = intern_bv_atom_a(k, s, aliases, ra.snd, w, b, None);
+                                    Some(Pair(a, b)) => bv_width_any_of(k, s, fuel, ty_node, a).bind(λ ow => match ow {
+                                        Some(bw) => {
+                                            let ra = intern_bv_atom_w(k, s, aliases, st, bw, a, None);
+                                            let rb = intern_bv_atom_w(k, s, aliases, ra.snd, bw, b, None);
                                             let ea = IAtom(ra.fst);
                                             let eb = IAtom(rb.fst);
                                             let atom = CLe(ISub(ea, eb).to_poly());
@@ -1331,10 +1555,10 @@ fn ingest_hyp_go_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel:
                                 },
                                 False => match h.is(k.bv.bv_unsigned_lt) {
                                     True => match two_args(args) {
-                                        Some(Pair(a, b)) => bv_width_of(k, s, fuel, ty_node, a).bind(λ ow => match ow {
-                                            Some(w) => {
-                                                let ra = intern_bv_atom_a(k, s, aliases, st, w, a, None);
-                                                let rb = intern_bv_atom_a(k, s, aliases, ra.snd, w, b, None);
+                                        Some(Pair(a, b)) => bv_width_any_of(k, s, fuel, ty_node, a).bind(λ ow => match ow {
+                                            Some(bw) => {
+                                                let ra = intern_bv_atom_w(k, s, aliases, st, bw, a, None);
+                                                let rb = intern_bv_atom_w(k, s, aliases, ra.snd, bw, b, None);
                                                 let ea = IAtom(ra.fst);
                                                 let eb = IAtom(rb.fst);
                                                 let atom = CLe(ISub(IAdd(ea, IConst(OfNat(1))), eb).to_poly());
@@ -1495,6 +1719,15 @@ fn ingest_locals_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel:
     }
 }
 
+fn ingest_rec_hyps_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat,
+    rhs: List<Pair<Expr, Nat>>, st: ReifyState) → Tac<ReifyState> {
+    match rhs {
+        Nil => pure(st),
+        Cons(p, rest) => ingest_hyp_go_a(k, s, aliases, fuel, 6, p.snd, p.fst, st).bind(λ st2 =>
+            ingest_rec_hyps_a(k, s, aliases, fuel, rest, st2)),
+    }
+}
+
 fn ingest_locals(kit: KitRefs, k: CutRefs, s: SnapInfo, fuel: Nat, ls: List<SnapLocal>, st: ReifyState) → Tac<ReifyState> {
     let _ = kit;
     ingest_locals_a(k, s, [], fuel, ls, st)
@@ -1631,6 +1864,779 @@ fn bv_widen_dims(k: CutRefs, h: SHead) → Option<Pair<Nat, Nat>> {
     match h.is(k.bv.bv_widen_16_64) { True => Some(Pair(16, 48)), False =>
     match h.is(k.bv.bv_widen_32_64) { True => Some(Pair(32, 32)), False => None
     }}}}}}
+}
+
+// Stage 2 BV theory helpers: disjoint shift-left `bor`, `take_low`/`drop_low`,
+// `udiv`/`urem`, and symbolic-width `BitVec(w)`.
+fn find_pow2_atom_any(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat,
+    w_e: Expr, w_node_opt, w_loc_opt: Option<Nat>, xs: List<AtomEntry>, idx_from_end: Nat) → Option<Nat> {
+    let wh_id_opt: Option<Nat> = match w_e { Hd(wh) => Some(wh.id), _ => None };
+    match xs {
+        Nil => None,
+        Cons(a, rest) => {
+            let hit: Bool = match a.is_nat {
+                False => False,
+                True => match a.has_node {
+                    True => match s.head_of(a.node).is(k.nat_pow) {
+                        True => match two_args(s.args_of(a.node)) {
+                            Some(Pair(base_n, exp_n)) => match read_nat_lit(k, s, fuel, follow_alias(aliases, base_n)) {
+                                Some(b) => match b.same(2) {
+                                    False => False,
+                                    True => {
+                                        let exp2 = follow_alias(aliases, exp_n);
+                                        let by_loc: Bool = match w_loc_opt {
+                                            Some(wl) => match s.head_of(exp2) {
+                                                SLocal(x) => match s.args_of(exp2) { Nil => x.id.same(wl), Cons(_, _) => False },
+                                                _ => False,
+                                            },
+                                            None => False,
+                                        };
+                                        match by_loc {
+                                            True => True,
+                                            False => match w_node_opt {
+                                                Some(wn) => same_snap_node(s, exp2, follow_alias(aliases, wn)),
+                                                None => match wh_id_opt {
+                                                    Some(wid) => s.handle_of(exp2).id.same(wid),
+                                                    None => False,
+                                                },
+                                            },
+                                        }
+                                    },
+                                },
+                                None => False,
+                            },
+                            None => False,
+                        },
+                        False => False,
+                    },
+                    False => match a.bv_width.same(999999) {
+                        False => False,
+                        True => {
+                            let by_loc: Bool = match w_loc_opt {
+                                Some(wl) => match a.bv_w_loc { Some(awl) => awl.same(wl), None => False },
+                                None => False,
+                            };
+                            match by_loc {
+                                True => True,
+                                False => match w_node_opt {
+                                    Some(wn) => match a.bv_w_node {
+                                        Some(awn) => same_snap_node(s, follow_alias(aliases, awn), follow_alias(aliases, wn)),
+                                        None => match wh_id_opt { Some(wid) => a.handle.id.same(wid), None => False },
+                                    },
+                                    None => match wh_id_opt {
+                                        Some(wid) => a.handle.id.same(wid),
+                                        None => False,
+                                    },
+                                },
+                            }
+                        },
+                    },
+                },
+            };
+            match hit {
+                True => Some(idx_from_end),
+                False => match idx_from_end {
+                    Zero => None,
+                    Succ(prev) => find_pow2_atom_any(k, s, aliases, fuel, w_e, w_node_opt, w_loc_opt, rest, prev),
+                },
+            }
+        },
+    }
+}
+
+fn intern_pow2_atom(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat,
+    w_e: Expr, w_node_opt, w_loc_opt: Option<Nat>, fallback_h: Handle, st: ReifyState) → Pair<Nat, ReifyState> {
+    let found: Option<Nat> = match st.count {
+        Zero => None,
+        Succ(last) => find_pow2_atom_any(k, s, aliases, fuel, w_e, w_node_opt, w_loc_opt, st.atoms, last),
+    };
+    match found {
+        Some(id) => Pair(id, st),
+        None => {
+            let pow_e = App(App(rref(k.nat_pow), NatLit(2)), w_e);
+            let id = st.count;
+            let e = App(rref(k.mk_ofnat), pow_e);
+            let tag_h: Handle = match w_e { Hd(wh) => wh, _ => fallback_h };
+            let st1 = ReifyState(Cons(AtomEntry(0, e, True, pow_e, tag_h, False, None, 999999, None, w_node_opt, w_loc_opt), st.atoms), id + 1, st.hyps);
+            // Always inject `0 < Nat::pow(2, w)` (i.e. `1 <= P`) via `Nat::pow_two_pos(w)`!
+            let ep = IAtom(id);
+            let ez = IConst(OfNat(0));
+            let st2 = add_hyp_2(st1, CLe(ISub(IAdd(ez, IConst(OfNat(1))), ep).to_poly()), ez, ep,
+                [59, 285],
+                λ _ get ez_e ep_e ae => App(App(App(App(get(59), ae), ez_e), ep_e), App(get(285), w_e)));
+            Pair(id, st2)
+        },
+    }
+}
+
+fn find_bv_triop_atom(s: SnapInfo, aliases: List<Pair<Nat, Nat>>, op: Option<GlobalRef>,
+    n_n, m_n, x_n: Nat, xs: List<AtomEntry>, idx_from_end: Nat) → Option<Nat> {
+    match xs {
+        Nil => None,
+        Cons(a, rest) => {
+            let hit: Bool = match a.bv_node {
+                None => False,
+                Some(bn) => match s.head_of(bn).is(op) {
+                    False => False,
+                    True => match s.args_of(bn) {
+                        Cons(an, Cons(am, Cons(ax, Nil))) =>
+                            same_snap_node(s, follow_alias(aliases, an), follow_alias(aliases, n_n)) &&
+                            same_snap_node(s, follow_alias(aliases, am), follow_alias(aliases, m_n)) &&
+                            same_snap_node(s, follow_alias(aliases, ax), follow_alias(aliases, x_n)),
+                        _ => False,
+                    },
+                },
+            };
+            match hit {
+                True => Some(idx_from_end),
+                False => match idx_from_end {
+                    Zero => None,
+                    Succ(prev) => find_bv_triop_atom(s, aliases, op, n_n, m_n, x_n, rest, prev),
+                },
+            }
+        },
+    }
+}
+
+fn find_bv_binop_atom(s: SnapInfo, aliases: List<Pair<Nat, Nat>>, op: Option<GlobalRef>,
+    a_n, b_n: Nat, xs: List<AtomEntry>, idx_from_end: Nat) → Option<Nat> {
+    match xs {
+        Nil => None,
+        Cons(a, rest) => {
+            let hit: Bool = match a.bv_node {
+                None => False,
+                Some(bn) => match s.head_of(bn).is(op) {
+                    False => False,
+                    True => match two_args(s.args_of(bn)) {
+                        Some(Pair(aa, ab)) =>
+                            same_snap_node(s, follow_alias(aliases, aa), follow_alias(aliases, a_n)) &&
+                            same_snap_node(s, follow_alias(aliases, ab), follow_alias(aliases, b_n)),
+                        None => False,
+                    },
+                },
+            };
+            match hit {
+                True => Some(idx_from_end),
+                False => match idx_from_end {
+                    Zero => None,
+                    Succ(prev) => find_bv_binop_atom(s, aliases, op, a_n, b_n, rest, prev),
+                },
+            }
+        },
+    }
+}
+
+fn find_nat_pow_mul_atom(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat,
+    n_n, m_n, x_n: Nat, xs: List<AtomEntry>, idx_from_end: Nat) → Option<Nat> {
+    let nn = follow_alias(aliases, n_n);
+    let mn = follow_alias(aliases, m_n);
+    let xn = follow_alias(aliases, x_n);
+    match xs {
+        Nil => None,
+        Cons(a, rest) => {
+            let hit: Bool = match a.is_nat && a.has_node {
+                False => False,
+                True => match s.head_of(a.node).is(k.nat_mul) {
+                    False => False,
+                    True => match two_args(s.args_of(a.node)) {
+                        Some(Pair(l_n, r_n)) => {
+                            let l2 = follow_alias(aliases, l_n);
+                            let r2 = follow_alias(aliases, r_n);
+                            let is_pow2: Bool = match s.head_of(l2).is(k.nat_pow) {
+                                True => match two_args(s.args_of(l2)) {
+                                    Some(Pair(b_n, e_n)) => match read_nat_lit(k, s, fuel, follow_alias(aliases, b_n)) {
+                                        Some(bv) => bv.same(2) && same_snap_node(s, follow_alias(aliases, e_n), nn),
+                                        None => False,
+                                    },
+                                    None => False,
+                                },
+                                False => False,
+                            };
+                            let is_drop_tonat: Bool = match s.head_of(r2).is(k.bv_to_nat) {
+                                True => match one_arg(s.args_of(r2)) {
+                                    Some(bn0) => {
+                                        let bn = follow_alias(aliases, bn0);
+                                        match s.head_of(bn).is(k.s1.bv_drop_low) {
+                                            True => match s.args_of(bn) {
+                                                Cons(an, Cons(am, Cons(ax, Nil))) =>
+                                                    same_snap_node(s, follow_alias(aliases, an), nn) &&
+                                                    same_snap_node(s, follow_alias(aliases, am), mn) &&
+                                                    same_snap_node(s, follow_alias(aliases, ax), xn),
+                                                _ => False,
+                                            },
+                                            False => False,
+                                        }
+                                    },
+                                    None => False,
+                                },
+                                False => False,
+                            };
+                            is_pow2 && is_drop_tonat
+                        },
+                        None => False,
+                    },
+                },
+            };
+            match hit {
+                True => Some(idx_from_end),
+                False => match idx_from_end {
+                    Zero => None,
+                    Succ(prev) => find_nat_pow_mul_atom(k, s, aliases, fuel, n_n, m_n, x_n, rest, prev),
+                },
+            }
+        },
+    }
+}
+
+fn add_bv_bor_shl_hyps_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat,
+    r_id: Nat, r_nat_e: Expr, w: Nat, a_n, b_n: Nat, ea, eb: IExpr, st: ReifyState) → ReifyState {
+    let er = IAtom(r_id);
+    let a2 = follow_alias(aliases, a_n);
+    let b2 = follow_alias(aliases, b_n);
+    // Case 1: `(x << sh) | b`
+    let st1: ReifyState = match s.head_of(a2).is(k.bv.bv_shl) {
+        False => st,
+        True => match two_args(s.args_of(a2)) {
+            None => st,
+            Some(Pair(x_n, sh_n)) => match read_nat_lit(k, s, fuel, follow_alias(aliases, sh_n)) {
+                None => st,
+                Some(sh) => match sh.leb(w) {
+                    False => st,
+                    True => {
+                        let pk = Nat::pow(2, sh);
+                        let epk = IConst(OfNat(pk));
+                        let rhs_ie = IAdd(ea, eb);
+                        let a_nat = bv_tonat_expr(k, s, w, a_n);
+                        let b_nat = bv_tonat_expr(k, s, w, b_n);
+                        let sum_nat = App(App(rref(k.nat_add), a_nat), b_nat);
+                        let atom_or = COrLe(ISub(epk, eb).to_poly(), ISub(rhs_ie, er).to_poly());
+                        let ew = w - sh;
+                        add_hyp_3(st, atom_or, eb, er, rhs_ie,
+                            [18, 27, 283, 295],
+                            λ kit get eb_e er_e rhs_e ae => {
+                                let rfl = rfl_expr(kit);
+                                let pf_or = App(App(App(App(get(295), NatLit(sh)), NatLit(ew)), Hd(s.handle_of(x_n))), Hd(s.handle_of(b_n)));
+                                let epk_e = App(get(27), App(get(18), NatLit(pk)));
+                                App(App(App(App(App(App(App(App(App(App(App(App(App(App(get(283), ae), NatLit(pk)), b_nat), r_nat_e), sum_nat), epk_e), eb_e), er_e), rhs_e), rfl), rfl), rfl), rfl), pf_or)
+                            })
+                    },
+                },
+            },
+        },
+    };
+    // Case 2: `a | (x << sh)`
+    match s.head_of(b2).is(k.bv.bv_shl) {
+        False => st1,
+        True => match two_args(s.args_of(b2)) {
+            None => st1,
+            Some(Pair(x_n, sh_n)) => match read_nat_lit(k, s, fuel, follow_alias(aliases, sh_n)) {
+                None => st1,
+                Some(sh) => match sh.leb(w) {
+                    False => st1,
+                    True => {
+                        let pk = Nat::pow(2, sh);
+                        let epk = IConst(OfNat(pk));
+                        let rhs_ie = IAdd(ea, eb);
+                        let a_nat = bv_tonat_expr(k, s, w, a_n);
+                        let b_nat = bv_tonat_expr(k, s, w, b_n);
+                        let sum_nat = App(App(rref(k.nat_add), a_nat), b_nat);
+                        let atom_or = COrLe(ISub(epk, ea).to_poly(), ISub(rhs_ie, er).to_poly());
+                        let ew = w - sh;
+                        add_hyp_3(st1, atom_or, ea, er, rhs_ie,
+                            [18, 27, 283, 294],
+                            λ kit get ea_e er_e rhs_e ae => {
+                                let rfl = rfl_expr(kit);
+                                let pf_or = App(App(App(App(get(294), NatLit(sh)), NatLit(ew)), Hd(s.handle_of(x_n))), Hd(s.handle_of(a_n)));
+                                let epk_e = App(get(27), App(get(18), NatLit(pk)));
+                                App(App(App(App(App(App(App(App(App(App(App(App(App(App(get(283), ae), NatLit(pk)), a_nat), r_nat_e), sum_nat), epk_e), ea_e), er_e), rhs_e), rfl), rfl), rfl), rfl), pf_or)
+                            })
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn add_bv_take_drop_hyps_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat,
+    is_take: Bool, r_id: Nat, r_nat_e: Expr, bv_n: Nat, n_n, m_n, x_n: Nat, st0: ReifyState) → ReifyState {
+    let n_lit = read_nat_lit(k, s, fuel, follow_alias(aliases, n_n));
+    let m_lit = read_nat_lit(k, s, fuel, follow_alias(aliases, m_n));
+    let n_e = Hd(s.handle_of(n_n));
+    let m_e = Hd(s.handle_of(m_n));
+    let x_e = Hd(s.handle_of(x_n));
+    let x_bw: BvWidth = match n_lit {
+        Some(nv) => match m_lit {
+            Some(mv) => match (mv + nv).leb(64) {
+                True => BvLit(mv + nv),
+                False => BvSym(App(App(rref(k.nat_add), m_e), n_e), None, None),
+            },
+            None => BvSym(App(App(rref(k.nat_add), m_e), n_e), None, None),
+        },
+        None => BvSym(App(App(rref(k.nat_add), m_e), n_e), None, None),
+    };
+    let rx = intern_bv_atom_w(k, s, aliases, st0, x_bw, x_n, None);
+    let x_nat_e = bv_tonat_expr_w(k, s, x_bw, x_n);
+    let ex = IAtom(rx.fst);
+    let st1 = rx.snd;
+    // Obtain both `take_low(n, m, x)` and `drop_low(n, m, x)` atom IDs & Nat expressions.
+    let take_e_bv = App(App(App(rref(k.s1.bv_take_low), n_e), m_e), x_e);
+    let drop_e_bv = App(App(App(rref(k.s1.bv_drop_low), n_e), m_e), x_e);
+    let take_nat_syn = App(App(rref(k.bv_to_nat), n_e), take_e_bv);
+    let drop_nat_syn = App(App(rref(k.bv_to_nat), m_e), drop_e_bv);
+    let pair_res: Pair<Pair<Nat, Expr>, Pair<Pair<Nat, Expr>, ReifyState>> = match is_take {
+        True => {
+            let found_d: Option<Nat> = match st1.count {
+                Zero => None,
+                Succ(last) => find_bv_triop_atom(s, aliases, k.s1.bv_drop_low, n_n, m_n, x_n, st1.atoms, last),
+            };
+            match found_d {
+                Some(did) => Pair(Pair(r_id, r_nat_e), Pair(Pair(did, drop_nat_syn), st1)),
+                None => {
+                    let rd = intern_synth_nat_atom(k, st1, drop_nat_syn, s.handle_of(bv_n));
+                    let st2: ReifyState = match m_lit {
+                        Some(mv) => match mv.leb(64) {
+                            True => {
+                                let pm = Nat::pow(2, mv);
+                                let epm = IConst(OfNat(pm));
+                                let ed = IAtom(rd.fst);
+                                add_hyp_2(rd.snd, CLe(ISub(IAdd(ed, IConst(OfNat(1))), epm).to_poly()), ed, epm,
+                                    [59, 81],
+                                    λ _ get ed_e epm_e ae => App(App(App(App(get(59), ae), ed_e), epm_e), App(App(get(81), m_e), drop_e_bv)))
+                            },
+                            False => rd.snd,
+                        },
+                        None => rd.snd,
+                    };
+                    Pair(Pair(r_id, r_nat_e), Pair(Pair(rd.fst, drop_nat_syn), st2))
+                },
+            }
+        },
+        False => {
+            let found_t: Option<Nat> = match st1.count {
+                Zero => None,
+                Succ(last) => find_bv_triop_atom(s, aliases, k.s1.bv_take_low, n_n, m_n, x_n, st1.atoms, last),
+            };
+            match found_t {
+                Some(tid) => Pair(Pair(tid, take_nat_syn), Pair(Pair(r_id, r_nat_e), st1)),
+                None => {
+                    let rt = intern_synth_nat_atom(k, st1, take_nat_syn, s.handle_of(bv_n));
+                    let st2: ReifyState = match n_lit {
+                        Some(nv) => match nv.leb(64) {
+                            True => {
+                                let pn = Nat::pow(2, nv);
+                                let epn = IConst(OfNat(pn));
+                                let et = IAtom(rt.fst);
+                                add_hyp_2(rt.snd, CLe(ISub(IAdd(et, IConst(OfNat(1))), epn).to_poly()), et, epn,
+                                    [59, 81],
+                                    λ _ get et_e epn_e ae => App(App(App(App(get(59), ae), et_e), epn_e), App(App(get(81), n_e), take_e_bv)))
+                            },
+                            False => rt.snd,
+                        },
+                        None => rt.snd,
+                    };
+                    Pair(Pair(rt.fst, take_nat_syn), Pair(Pair(r_id, r_nat_e), st2))
+                },
+            }
+        },
+    };
+    let tid = pair_res.fst.fst;
+    let t_nat_e = pair_res.fst.snd;
+    let did = pair_res.snd.fst.fst;
+    let d_nat_e = pair_res.snd.fst.snd;
+    let st2 = pair_res.snd.snd;
+    let et = IAtom(tid);
+    let ed = IAtom(did);
+    let rhs_nat_e = App(App(rref(k.nat_add), t_nat_e), App(App(rref(k.nat_mul), App(App(rref(k.nat_pow), NatLit(2)), n_e)), d_nat_e));
+    match n_lit {
+        Some(nv) => match nv.leb(64) {
+            True => {
+                let p2 = Nat::pow(2, nv);
+                let rhs_ie = IAdd(et, IMulL(OfNat(p2), ed));
+                add_hyp_2(st2, CEq(ISub(ex, rhs_ie).to_poly()), ex, rhs_ie,
+                    [65, 296],
+                    λ kit get ex_e rhs_e ae => {
+                        let rfl = rfl_expr(kit);
+                        let pf = App(App(App(get(296), n_e), m_e), x_e);
+                        App(App(App(App(App(App(App(App(get(65), ae), x_nat_e), rhs_nat_e), ex_e), rhs_e), rfl), rfl), pf)
+                    })
+            },
+            False => st2,
+        },
+        None => {
+            // Symbolic `n`: match existing `Nat::pow(2, n) * drop.toNat()` atom if present!
+            let found_p: Option<Nat> = match st2.count {
+                Zero => None,
+                Succ(last) => find_nat_pow_mul_atom(k, s, aliases, fuel, n_n, m_n, x_n, st2.atoms, last),
+            };
+            let prod_nat_e = App(App(rref(k.nat_mul), App(App(rref(k.nat_pow), NatLit(2)), n_e)), d_nat_e);
+            let rp: Pair<Nat, ReifyState> = match found_p {
+                Some(pid) => Pair(pid, st2),
+                None => intern_synth_nat_atom(k, st2, prod_nat_e, s.handle_of(bv_n)),
+            };
+            let rhs_ie = IAdd(et, IAtom(rp.fst));
+            add_hyp_2(rp.snd, CEq(ISub(ex, rhs_ie).to_poly()), ex, rhs_ie,
+                [65, 296],
+                λ kit get ex_e rhs_e ae => {
+                    let rfl = rfl_expr(kit);
+                    let pf = App(App(App(get(296), n_e), m_e), x_e);
+                    App(App(App(App(App(App(App(App(get(65), ae), x_nat_e), rhs_nat_e), ex_e), rhs_e), rfl), rfl), pf)
+                })
+        },
+    }
+}
+
+fn read_bv_lit_val(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat, d_n: Nat) → Option<Nat> {
+    let d2 = follow_alias(aliases, d_n);
+    let hd = s.head_of(d2);
+    match hd.is(k.bv.bv_of_nat) {
+        True => match one_arg(s.args_of(d2)) {
+            Some(cn) => read_nat_lit(k, s, fuel, follow_alias(aliases, cn)),
+            None => None,
+        },
+        False => match hd.is(k.bv.bv_word_of_nat) {
+            True => match two_args(s.args_of(d2)) {
+                Some(Pair(_, cn)) => read_nat_lit(k, s, fuel, follow_alias(aliases, cn)),
+                None => None,
+            },
+            False => None,
+        },
+    }
+}
+
+fn add_bv_div_rem_hyps_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat,
+    is_rem: Bool, r_id: Nat, r_nat_e: Expr, bw: BvWidth, a_n, d_n: Nat, st0: ReifyState) → ReifyState {
+    let we = bv_width_expr(bw);
+    let ra = intern_bv_atom_w(k, s, aliases, st0, bw, a_n, None);
+    let rd = intern_bv_atom_w(k, s, aliases, ra.snd, bw, d_n, None);
+    let er = IAtom(r_id);
+    let ea = IAtom(ra.fst);
+    let ed = IAtom(rd.fst);
+    let a_e = Hd(s.handle_of(a_n));
+    let d_e = Hd(s.handle_of(d_n));
+    let a_nat = bv_tonat_expr_w(k, s, bw, a_n);
+    let d_nat = bv_tonat_expr_w(k, s, bw, d_n);
+    let ez = IConst(OfNat(0));
+    let st1 = rd.snd;
+    let lit_c_opt: Option<Nat> = match bw {
+        BvLit(w) => match read_bv_lit_val(k, s, aliases, fuel, d_n) {
+            Some(Succ(cm)) => {
+                let c = Succ(cm);
+                match !Nat::pow(2, w).leb(c) { True => Some(c), False => None }
+            },
+            _ => None,
+        },
+        BvSym(_, _, _) => None,
+    };
+    let d_is_won = s.head_of(follow_alias(aliases, d_n)).is(k.bv.bv_word_of_nat);
+    let small_rid: Nat = match d_is_won { True => 274, False => 273 };
+    match is_rem {
+        True => {
+            // 1. `r <= a` (`toNat_urem_le`, ref 303)
+            let st2 = add_hyp_2(st1, CLe(ISub(er, ea).to_poly()), er, ea,
+                [58, 303],
+                λ _ get er_e ea_e ae => App(App(App(App(get(58), ae), er_e), ea_e), App(App(App(get(303), we), a_e), d_e)));
+            // 2. `d <= 0 ∨ r < d` (`toNat_urem_lt_or`, ref 304)
+            let st3 = add_hyp_3(st2, COrLe(ISub(ed, ez).to_poly(), ISub(IAdd(er, IConst(OfNat(1))), ed).to_poly()), ed, er, ez,
+                [282, 304],
+                λ kit get ed_e er_e ez_e ae => {
+                    let rfl = rfl_expr(kit);
+                    let pf_or = App(App(App(get(304), we), a_e), d_e);
+                    App(App(App(App(App(App(App(App(App(App(App(App(App(App(get(282), ae), d_nat), NatLit(0)), r_nat_e), d_nat), ed_e), ez_e), er_e), ed_e), rfl), rfl), rfl), rfl), pf_or)
+                });
+            // 3. Literal positive divisor `c`: `r < c` (`toNat_urem_lt_value`, ref 306)
+            match lit_c_opt {
+                None => st3,
+                Some(c) => {
+                    let ec = IConst(OfNat(c));
+                    add_hyp_2(st3, CLe(ISub(IAdd(er, IConst(OfNat(1))), ec).to_poly()), er, ec,
+                        [59, 306, small_rid],
+                        λ kit get er_e ec_e ae => {
+                            let rfl = rfl_expr(kit);
+                            let pf_val = App(App(App(get(small_rid), we), NatLit(c)), rfl);
+                            let pf_lt = App(App(App(App(App(App(get(306), we), a_e), d_e), NatLit(c)), pf_val), Hd(kit.triv));
+                            App(App(App(App(get(59), ae), er_e), ec_e), pf_lt)
+                        })
+                },
+            }
+        },
+        False => {
+            // 1. `d <= 0 ∨ q <= a` (`toNat_udiv_le_or`, ref 305)
+            let st2 = add_hyp_3(st1, COrLe(ISub(ed, ez).to_poly(), ISub(er, ea).to_poly()), ed, er, ea,
+                [18, 27, 281, 305],
+                λ kit get ed_e er_e ea_e ae => {
+                    let rfl = rfl_expr(kit);
+                    let pf_or = App(App(App(get(305), we), a_e), d_e);
+                    let ez_e = App(get(27), App(get(18), NatLit(0)));
+                    App(App(App(App(App(App(App(App(App(App(App(App(App(App(get(281), ae), d_nat), NatLit(0)), r_nat_e), a_nat), ed_e), ez_e), er_e), ea_e), rfl), rfl), rfl), rfl), pf_or)
+                });
+            // 2. Literal positive divisor `c`: `q * c <= a`, `a < q * c + c`, and if `a % d` exists, `q * c + r = a`!
+            match lit_c_opt {
+                None => st2,
+                Some(c) => {
+                    let scaled = IMulR(er, OfNat(c));
+                    let st3 = add_hyp_2(st2, CLe(ISub(scaled, ea).to_poly()), scaled, ea,
+                        [58, 307, small_rid],
+                        λ kit get sc_e ea_e ae => {
+                            let rfl = rfl_expr(kit);
+                            let pf_val = App(App(App(get(small_rid), we), NatLit(c)), rfl);
+                            let pf_le = App(App(App(App(App(get(307), we), a_e), d_e), NatLit(c)), pf_val);
+                            App(App(App(App(get(58), ae), sc_e), ea_e), pf_le)
+                        });
+                    let hi = IAdd(scaled, IConst(OfNat(c)));
+                    let st4 = add_hyp_2(st3, CLe(ISub(IAdd(ea, IConst(OfNat(1))), hi).to_poly()), ea, hi,
+                        [59, 308, small_rid],
+                        λ kit get ea_e hi_e ae => {
+                            let rfl = rfl_expr(kit);
+                            let pf_val = App(App(App(get(small_rid), we), NatLit(c)), rfl);
+                            let pf_lt = App(App(App(App(App(App(get(308), we), a_e), d_e), NatLit(c)), pf_val), Hd(kit.triv));
+                            App(App(App(App(get(59), ae), ea_e), hi_e), pf_lt)
+                        });
+                    let found_r: Option<Nat> = match st4.count {
+                        Zero => None,
+                        Succ(last) => find_bv_binop_atom(s, aliases, k.s1.bv_urem, a_n, d_n, st4.atoms, last),
+                    };
+                    match found_r {
+                        None => st4,
+                        Some(rem_id) => {
+                            let erem = IAtom(rem_id);
+                            let rem_bv_e = App(App(App(rref(k.s1.bv_urem), we), a_e), d_e);
+                            let rem_nat = App(App(rref(k.bv_to_nat), we), rem_bv_e);
+                            let lhs_ie = IAdd(scaled, erem);
+                            let lhs_nat = App(App(rref(k.nat_add), App(App(rref(k.nat_mul), r_nat_e), NatLit(c))), rem_nat);
+                            add_hyp_2(st4, CEq(ISub(ea, lhs_ie).to_poly()), ea, lhs_ie,
+                                [65, 309, small_rid],
+                                λ kit get ea_e lhs_e ae => {
+                                    let rfl = rfl_expr(kit);
+                                    let pf_val = App(App(App(get(small_rid), we), NatLit(c)), rfl);
+                                    let pf_eq = App(App(App(App(App(get(309), we), a_e), d_e), NatLit(c)), pf_val);
+                                    App(App(App(App(App(App(App(App(get(65), ae), a_nat), lhs_nat), ea_e), lhs_e), rfl), rfl), pf_eq)
+                                })
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+fn add_bv_sym_op_hyps_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat,
+    r_id: Nat, r_nat_e: Expr, w_e: Expr, w_node_opt, w_loc_opt: Option<Nat>, bv_n: Nat, st0: ReifyState) → ReifyState {
+    let bw = BvSym(w_e, w_node_opt, w_loc_opt);
+    let er = IAtom(r_id);
+    let bv_e = Hd(s.handle_of(bv_n));
+    let rp = intern_pow2_atom(k, s, aliases, fuel, w_e, w_node_opt, w_loc_opt, s.handle_of(bv_n), st0);
+    let ep = IAtom(rp.fst);
+    let pow_nat_e = App(App(rref(k.nat_pow), NatLit(2)), w_e);
+    // Always inject `r < Nat::pow(2, w)` via `BitVec::toNat_lt_pow(w, bv)`!
+    let st = add_hyp_2(rp.snd, CLe(ISub(IAdd(er, IConst(OfNat(1))), ep).to_poly()), er, ep,
+        [59, 81],
+        λ _ get er_e ep_e ae => App(App(App(App(get(59), ae), er_e), ep_e), App(App(get(81), w_e), bv_e)));
+    let hd = s.head_of(bv_n);
+    let args = s.args_of(bv_n);
+    match hd.is(k.bv.bv_zero) || hd.is(k.bv.bv_min_value) {
+        True => {
+            let ez = IConst(OfNat(0));
+            add_hyp_2(st, CEq(ISub(er, ez).to_poly()), er, ez,
+                [65, 160],
+                λ kit get er_e ez_e ae => {
+                    let rfl = rfl_expr(kit);
+                    App(App(App(App(App(App(App(App(get(65), ae), r_nat_e), NatLit(0)), er_e), ez_e), rfl), rfl), App(get(160), w_e))
+                })
+        },
+        False => match hd.is(k.bv.bv_of_nat) || hd.is(k.bv.bv_word_of_nat) {
+            True => {
+                let is_won = hd.is(k.bv.bv_word_of_nat);
+                let ox: Option<Nat> = match is_won {
+                    True => match two_args(args) { Some(Pair(_, xn)) => Some(xn), None => None },
+                    False => one_arg(args),
+                };
+                match ox {
+                    None => st,
+                    Some(x_n) => {
+                        let x_e = Hd(s.handle_of(x_n));
+                        match read_nat_lit(k, s, fuel, follow_alias(aliases, x_n)) {
+                            Some(Zero) => {
+                                let z_rid: Nat = match is_won { True => 289, False => 288 };
+                                let ez = IConst(OfNat(0));
+                                add_hyp_2(st, CEq(ISub(er, ez).to_poly()), er, ez,
+                                    [65, z_rid],
+                                    λ kit get er_e ez_e ae => {
+                                        let rfl = rfl_expr(kit);
+                                        App(App(App(App(App(App(App(App(get(65), ae), r_nat_e), NatLit(0)), er_e), ez_e), rfl), rfl), App(get(z_rid), w_e))
+                                    })
+                            },
+                            _ => {
+                                let rx = reify_nat_a(k, s, aliases, fuel, x_n, st);
+                                let le_rid: Nat = match is_won { True => 290, False => 297 };
+                                let or_rid: Nat = match is_won { True => 287, False => 286 };
+                                let st1 = add_hyp_2(rx.st, CLe(ISub(er, rx.e).to_poly()), er, rx.e,
+                                    [58, le_rid],
+                                    λ _ get er_e ex_e ae => App(App(App(App(get(58), ae), er_e), ex_e), App(App(get(le_rid), w_e), x_e)));
+                                add_hyp_3(st1, COrLe(ISub(ep, rx.e).to_poly(), ISub(rx.e, er).to_poly()), ep, rx.e, er,
+                                    [283, or_rid],
+                                    λ kit get ep_e ex_e er_e ae => {
+                                        let rfl = rfl_expr(kit);
+                                        let pf_or = App(App(get(or_rid), w_e), x_e);
+                                        App(App(App(App(App(App(App(App(App(App(App(App(App(App(get(283), ae), pow_nat_e), x_e), r_nat_e), x_e), ep_e), ex_e), er_e), ex_e), rfl), rfl), rfl), rfl), pf_or)
+                                    })
+                            },
+                        }
+                    },
+                }
+            },
+            False => match hd.is(k.bv.bv_add) || hd.is(k.bv.bv_ripple_add) {
+                True => match two_args(args) {
+                    None => st,
+                    Some(Pair(a_n, b_n)) => {
+                        let ra = intern_bv_atom_w(k, s, aliases, st, bw, a_n, None);
+                        let rb = intern_bv_atom_w(k, s, aliases, ra.snd, bw, b_n, None);
+                        let sum_ie = IAdd(IAtom(ra.fst), IAtom(rb.fst));
+                        let a_nat = bv_tonat_expr_w(k, s, bw, a_n);
+                        let b_nat = bv_tonat_expr_w(k, s, bw, b_n);
+                        let sum_nat = App(App(rref(k.nat_add), a_nat), b_nat);
+                        let st1 = add_hyp_2(rb.snd, CLe(ISub(er, sum_ie).to_poly()), er, sum_ie,
+                            [58, 291],
+                            λ _ get er_e sum_e ae => App(App(App(App(get(58), ae), er_e), sum_e), App(App(App(get(291), w_e), Hd(s.handle_of(a_n))), Hd(s.handle_of(b_n)))));
+                        add_hyp_3(st1, COrLe(ISub(ep, sum_ie).to_poly(), ISub(sum_ie, er).to_poly()), ep, sum_ie, er,
+                            [283, 292],
+                            λ kit get ep_e sum_e er_e ae => {
+                                let rfl = rfl_expr(kit);
+                                let pf_or = App(App(App(get(292), w_e), Hd(s.handle_of(a_n))), Hd(s.handle_of(b_n)));
+                                App(App(App(App(App(App(App(App(App(App(App(App(App(App(get(283), ae), pow_nat_e), sum_nat), r_nat_e), sum_nat), ep_e), sum_e), er_e), sum_e), rfl), rfl), rfl), rfl), pf_or)
+                            })
+                    },
+                },
+                False => match hd.is(k.bv.bv_sub) || hd.is(k.bv.bv_ripple_sub) {
+                    True => match two_args(args) {
+                        None => st,
+                        Some(Pair(a_n, b_n)) => {
+                            let ra = intern_bv_atom_w(k, s, aliases, st, bw, a_n, None);
+                            let rb = intern_bv_atom_w(k, s, aliases, ra.snd, bw, b_n, None);
+                            let ea = IAtom(ra.fst);
+                            let eb = IAtom(rb.fst);
+                            let rhs_ie = IAdd(er, eb);
+                            let a_nat = bv_tonat_expr_w(k, s, bw, a_n);
+                            let b_nat = bv_tonat_expr_w(k, s, bw, b_n);
+                            let rhs_nat = App(App(rref(k.nat_add), r_nat_e), b_nat);
+                            let st1 = add_hyp_2(rb.snd, CLe(ISub(ea, rhs_ie).to_poly()), ea, rhs_ie,
+                                [58, 153],
+                                λ _ get ea_e rhs_e ae => App(App(App(App(get(58), ae), ea_e), rhs_e), App(App(App(get(153), w_e), Hd(s.handle_of(a_n))), Hd(s.handle_of(b_n)))));
+                            add_hyp_3(st1, COrLe(ISub(IAdd(ea, IConst(OfNat(1))), eb).to_poly(), ISub(rhs_ie, ea).to_poly()), ea, eb, rhs_ie,
+                                [284, 293],
+                                λ kit get ea_e eb_e rhs_e ae => {
+                                    let rfl = rfl_expr(kit);
+                                    let pf_or = App(App(App(get(293), w_e), Hd(s.handle_of(a_n))), Hd(s.handle_of(b_n)));
+                                    App(App(App(App(App(App(App(App(App(App(App(App(App(App(get(284), ae), a_nat), b_nat), rhs_nat), a_nat), ea_e), eb_e), rhs_e), ea_e), rfl), rfl), rfl), rfl), pf_or)
+                                })
+                        },
+                    },
+                    False => match hd.is(k.bv.bv_shr) {
+                        True => match two_args(args) {
+                            None => st,
+                            Some(Pair(a_n, k_n)) => match read_nat_lit(k, s, fuel, follow_alias(aliases, k_n)) {
+                                None => st,
+                                Some(sh) => match sh.leb(64) {
+                                    False => st,
+                                    True => {
+                                        let p2 = Nat::pow(2, sh);
+                                        let ra = intern_bv_atom_w(k, s, aliases, st, bw, a_n, None);
+                                        let ea = IAtom(ra.fst);
+                                        let scaled = IMulR(er, OfNat(p2));
+                                        let st1 = add_hyp_2(ra.snd, CLe(ISub(scaled, ea).to_poly()), scaled, ea,
+                                            [58, 164],
+                                            λ _ get sc_e ea_e ae => App(App(App(App(get(58), ae), sc_e), ea_e), App(App(App(get(164), w_e), Hd(s.handle_of(a_n))), NatLit(sh))));
+                                        let hi_ie = IAdd(scaled, IConst(OfNat(p2)));
+                                        add_hyp_2(st1, CLe(ISub(IAdd(ea, IConst(OfNat(1))), hi_ie).to_poly()), ea, hi_ie,
+                                            [59, 165],
+                                            λ _ get ea_e hi_e ae => App(App(App(App(get(59), ae), ea_e), hi_e), App(App(App(get(165), w_e), Hd(s.handle_of(a_n))), NatLit(sh))))
+                                    },
+                                },
+                            },
+                        },
+                        False => match hd.is(k.bv.bv_band) {
+                            True => match two_args(args) {
+                                None => st,
+                                Some(Pair(a_n, m_n)) => {
+                                    let ra = intern_bv_atom_w(k, s, aliases, st, bw, a_n, None);
+                                    let rm = intern_bv_atom_w(k, s, aliases, ra.snd, bw, m_n, None);
+                                    let ea = IAtom(ra.fst);
+                                    let em = IAtom(rm.fst);
+                                    let st1 = add_hyp_2(rm.snd, CLe(ISub(er, ea).to_poly()), er, ea,
+                                        [58, 166],
+                                        λ _ get er_e ea_e ae => App(App(App(App(get(58), ae), er_e), ea_e), App(App(App(get(166), w_e), Hd(s.handle_of(a_n))), Hd(s.handle_of(m_n)))));
+                                    let st2 = add_hyp_2(st1, CLe(ISub(er, em).to_poly()), er, em,
+                                        [58, 167],
+                                        λ _ get er_e em_e ae => App(App(App(App(get(58), ae), er_e), em_e), App(App(App(get(167), w_e), Hd(s.handle_of(a_n))), Hd(s.handle_of(m_n)))));
+                                    let mn2 = follow_alias(aliases, m_n);
+                                    match s.head_of(mn2).is(k.bv.bv_of_nat) {
+                                        False => st2,
+                                        True => match one_arg(s.args_of(mn2)) {
+                                            None => st2,
+                                            Some(cn) => {
+                                                let rc = reify_nat_a(k, s, aliases, fuel, cn, st2);
+                                                add_hyp_2(rc.st, CLe(ISub(er, rc.e).to_poly()), er, rc.e,
+                                                    [58, 298],
+                                                    λ _ get er_e ec_e ae => App(App(App(App(get(58), ae), er_e), ec_e), App(App(App(get(298), w_e), Hd(s.handle_of(a_n))), Hd(s.handle_of(cn)))))
+                                            },
+                                        },
+                                    }
+                                },
+                            },
+                            False => match hd.is(k.bv.bv_bor) {
+                                True => match two_args(args) {
+                                    None => st,
+                                    Some(Pair(a_n, b_n)) => {
+                                        let ra = intern_bv_atom_w(k, s, aliases, st, bw, a_n, None);
+                                        let rb = intern_bv_atom_w(k, s, aliases, ra.snd, bw, b_n, None);
+                                        let rhs = IAdd(IAtom(ra.fst), IAtom(rb.fst));
+                                        add_hyp_2(rb.snd, CLe(ISub(er, rhs).to_poly()), er, rhs,
+                                            [58, 169],
+                                            λ _ get er_e rhs_e ae => App(App(App(App(get(58), ae), er_e), rhs_e), App(App(App(get(169), w_e), Hd(s.handle_of(a_n))), Hd(s.handle_of(b_n)))))
+                                    },
+                                },
+                                False => match hd.is(k.bv.bv_zero_extend) {
+                                    True => match two_args(args) {
+                                        None => st,
+                                        Some(Pair(ex_n, a_n)) => match bv_width_any_from_hidden(k, s, fuel, bv_n) {
+                                            None => st,
+                                            Some(ibw) => {
+                                                let ra = intern_bv_atom_w(k, s, aliases, st, ibw, a_n, None);
+                                                let ea = IAtom(ra.fst);
+                                                let a_nat = bv_tonat_expr_w(k, s, ibw, a_n);
+                                                let iwe = bv_width_expr(ibw);
+                                                add_hyp_2(ra.snd, CEq(ISub(er, ea).to_poly()), er, ea,
+                                                    [65, 170],
+                                                    λ kit get er_e ea_e ae => {
+                                                        let rfl = rfl_expr(kit);
+                                                        let pf_ze = App(App(App(get(170), iwe), Hd(s.handle_of(ex_n))), Hd(s.handle_of(a_n)));
+                                                        App(App(App(App(App(App(App(App(get(65), ae), r_nat_e), a_nat), er_e), ea_e), rfl), rfl), pf_ze)
+                                                    })
+                                            },
+                                        },
+                                    },
+                                    False => match hd.is(k.s1.bv_take_low) || hd.is(k.s1.bv_drop_low) {
+                                        True => match args {
+                                            Cons(n_n, Cons(m_n, Cons(x_n, Nil))) =>
+                                                add_bv_take_drop_hyps_a(k, s, aliases, fuel, hd.is(k.s1.bv_take_low), r_id, r_nat_e, bv_n, n_n, m_n, x_n, st),
+                                            _ => st,
+                                        },
+                                        False => match hd.is(k.s1.bv_urem) || hd.is(k.s1.bv_udiv) {
+                                            True => match two_args(args) {
+                                                Some(Pair(a_n, d_n)) =>
+                                                    add_bv_div_rem_hyps_a(k, s, aliases, fuel, hd.is(k.s1.bv_urem), r_id, r_nat_e, bw, a_n, d_n, st),
+                                                None => st,
+                                            },
+                                            False => st,
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
 }
 
 fn add_bv_op_hyps_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel: Nat,
@@ -1982,13 +2988,16 @@ fn add_bv_op_hyps_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel
                                                         Some(Pair(a_n, b_n)) => {
                                                             let ra = intern_bv_atom_a(k, s, aliases, st, w, a_n, None);
                                                             let rb = intern_bv_atom_a(k, s, aliases, ra.snd, w, b_n, None);
-                                                            let rhs = IAdd(IAtom(ra.fst), IAtom(rb.fst));
-                                                            add_hyp_2(rb.snd, CLe(ISub(er, rhs).to_poly()), er, rhs,
+                                                            let ea = IAtom(ra.fst);
+                                                            let eb = IAtom(rb.fst);
+                                                            let rhs = IAdd(ea, eb);
+                                                            let st1 = add_hyp_2(rb.snd, CLe(ISub(er, rhs).to_poly()), er, rhs,
                                                                 [58, 169],
                                                                 λ _ get er_e rhs_e ae => {
                                                                     let pf_or = App(App(App(get(169), NatLit(w)), Hd(s.handle_of(a_n))), Hd(s.handle_of(b_n)));
                                                                     App(App(App(App(get(58), ae), er_e), rhs_e), pf_or)
-                                                                })
+                                                                });
+                                                            add_bv_bor_shl_hyps_a(k, s, aliases, fuel, r_id, r_nat_e, w, a_n, b_n, ea, eb, st1)
                                                         },
                                                     },
                                                     False => match hd.is(k.bv.bv_zero_extend) {
@@ -2052,7 +3061,21 @@ fn add_bv_op_hyps_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>, fuel
                                                                     },
                                                                     _ => st,
                                                                 },
-                                                                False => st,
+                                                                False => match hd.is(k.s1.bv_take_low) || hd.is(k.s1.bv_drop_low) {
+                                                                    True => match args {
+                                                                        Cons(n_n, Cons(m_n, Cons(x_n, Nil))) =>
+                                                                            add_bv_take_drop_hyps_a(k, s, aliases, fuel, hd.is(k.s1.bv_take_low), r_id, r_nat_e, bv_n, n_n, m_n, x_n, st),
+                                                                        _ => st,
+                                                                    },
+                                                                    False => match hd.is(k.s1.bv_urem) || hd.is(k.s1.bv_udiv) {
+                                                                        True => match two_args(args) {
+                                                                            Some(Pair(a_n, d_n)) =>
+                                                                                add_bv_div_rem_hyps_a(k, s, aliases, fuel, hd.is(k.s1.bv_urem), r_id, r_nat_e, BvLit(w), a_n, d_n, st),
+                                                                            None => st,
+                                                                        },
+                                                                        False => st,
+                                                                    },
+                                                                },
                                                             },
                                                         },
                                                     },
@@ -2088,7 +3111,10 @@ fn expand_theory_batch_a(k: CutRefs, s: SnapInfo, aliases: List<Pair<Nat, Nat>>,
         Nil => Pair(seen, st),
         Cons(a, rest) => match a.bv_node {
             Some(bv_n) => {
-                let st1 = add_bv_op_hyps_a(k, s, aliases, fuel, idx, a.nat_expr, a.bv_width, bv_n, st);
+                let st1: ReifyState = match a.bv_w_expr {
+                    Some(we) => add_bv_sym_op_hyps_a(k, s, aliases, fuel, idx, a.nat_expr, we, a.bv_w_node, a.bv_w_loc, bv_n, st),
+                    None => add_bv_op_hyps_a(k, s, aliases, fuel, idx, a.nat_expr, a.bv_width, bv_n, st),
+                };
                 expand_theory_batch_a(k, s, aliases, fuel, rest, idx + 1, seen, st1)
             },
             None => match a.has_node {
@@ -2424,7 +3450,7 @@ fn cstep_out(s: CStep) → Nat {
         SDvdFromEq(out, _, _) => out,
         SDvdTriv(out, _, _) => out,
         SDvdScale(out, _, _) => out,
-        SDvdShrink(out, _, _) => out,
+        SDvdShrink(out, _, _, _) => out,
         SDvdCut(out, _, _) => out,
         SDvdCutW(out, _, _, _) => out,
         SDvdEq0(out, _, _, _) => out,
@@ -2445,7 +3471,7 @@ fn cstep_inputs(s: CStep) → List<Nat> {
         SDvdFromEq(_, _, ie) => [ie],
         SDvdTriv(_, _, _) => [],
         SDvdScale(_, _, id) => [id],
-        SDvdShrink(_, _, id) => [id],
+        SDvdShrink(_, _, _, id) => [id],
         SDvdCut(_, id, il) => [id, il],
         SDvdCutW(_, id, il, _) => [id, il],
         SDvdEq0(_, id, il1, il2) => [id, il1, il2],
@@ -2586,7 +3612,7 @@ fn remap_cstep(rr: Nat → Nat, ra: Nat → Nat, s: CStep) → CStep {
         SDvdFromEq(out, d, ie) => SDvdFromEq(rr(out), d, rr(ie)),
         SDvdTriv(out, d, p) => SDvdTriv(rr(out), d, remap_cpoly(ra, p)),
         SDvdScale(out, m, id) => SDvdScale(rr(out), m, rr(id)),
-        SDvdShrink(out, dn, id) => SDvdShrink(rr(out), dn, rr(id)),
+        SDvdShrink(out, dn, q, id) => SDvdShrink(rr(out), dn, q, rr(id)),
         SDvdCut(out, id, il) => SDvdCut(rr(out), rr(id), rr(il)),
         SDvdCutW(out, id, il, k) => SDvdCutW(rr(out), rr(id), rr(il), k),
         SDvdEq0(out, id, il1, il2) => SDvdEq0(rr(out), rr(id), rr(il1), rr(il2)),
@@ -2970,7 +3996,12 @@ fn root_pairs_to_aliases(s: SnapInfo, root_ids: List<Nat>, reject_match: Bool, a
                         True => !is_bad_alias_head(s.head_of(n2)),
                     },
                 };
-                let acc2 = match keep { True => Cons(Pair(n1, n2), acc), False => acc };
+                // A conversion can point back to an already unfolded call.
+                // Keep a single representative regardless of discovery order.
+                let acc2 = match keep && !follow_alias(acc, n2).same(n1) {
+                    True => Cons(Pair(n1, n2), acc),
+                    False => acc,
+                };
                 root_pairs_to_aliases(s, rest, reject_match, acc2)
             },
         },
@@ -2994,13 +4025,171 @@ fn zip_sq_nodes(sqs: List<SqRoot>, nodes: List<Nat>) → List<Pair<LocalRef, Nat
     }
 }
 
+fn is_rec_hyp_cand_name(name: String) → Bool {
+    (string_eq_bit(name, "Pair") || !is_known_non_pred_name(name))
+        && !string_eq_bit(name, "And") && !string_eq_bit(name, "Or") && !string_eq_bit(name, "Not")
+        && !string_eq_bit(name, "IsTrue") && !string_eq_bit(name, "Divides") && !string_eq_bit(name, "ModEq")
+        && !string_eq_bit(name, "unsigned_lt") && !string_eq_bit(name, "unsigned_le")
+        && !string_eq_bit(name, "fits")
+}
+
+fn push_field_work(depth: Nat, fps: List<FieldProj>, rest: List<Pair<Nat, FieldProj>>) → List<Pair<Nat, FieldProj>> {
+    match fps {
+        Nil => rest,
+        Cons(fp, fr) => Cons(Pair(depth, fp), push_field_work(depth, fr, rest)),
+    }
+}
+
+fn collect_field_worklist(fuel: Nat, work: List<Pair<Nat, FieldProj>>,
+    acc_rev: List<Pair<Expr, Handle>>) → Tac<List<Pair<Expr, Handle>>> {
+    match fuel {
+        Zero => pure(acc_rev),
+        Succ(f) => match work {
+            Nil => pure(acc_rev),
+            Cons(item, rest) => {
+                let d0 = item.fst;
+                let fp = item.snd;
+                infer(Hd(fp.term)).bind(λ ic => match ic {
+                    Refused(_) => collect_field_worklist(f, rest, acc_rev),
+                    Accepted(fty_h) => {
+                        let acc1 = Cons(Pair(Hd(fp.term), fty_h), acc_rev);
+                        match d0 {
+                            Zero => collect_field_worklist(f, rest, acc1),
+                            Succ(d) => view(fty_h).bind(λ vf => match vf {
+                                HGlobal(_, nm, _) => match is_rec_hyp_cand_name(nm) {
+                                    True => fields(Hd(fp.term)).bind(λ fc => match fc {
+                                        Refused(_) => collect_field_worklist(f, rest, acc1),
+                                        Accepted(proj) => collect_field_worklist(f, push_field_work(d, proj.fields, rest), acc1),
+                                    }),
+                                    False => collect_field_worklist(f, rest, acc1),
+                                },
+                                _ => collect_field_worklist(f, rest, acc1),
+                            }),
+                        }
+                    },
+                })
+            },
+        },
+    }
+}
+
+// Some library operations expose arithmetic facts by theorem. Reify the
+// inferred type and keep the application as its proof. A name match only
+// selects a candidate, and a missing or inapplicable lemma adds no fact.
+fn arithmetic_fact(pf: Expr) → Tac<Option<Pair<Expr, Handle>>> {
+    infer(pf).bind(λ ic => match ic {
+        Refused(_) => pure(None),
+        Accepted(ty) => pure(Some(Pair(pf, ty))),
+    })
+}
+
+fn equation_fact(s: SnapInfo, l: SnapLocal) → Tac<Option<Pair<Expr, Handle>>> {
+    match two_args(s.args_of(l.ty)) {
+        None => pure(None),
+        Some(Pair(lhs, rhs)) => {
+            let write = match s.head_of(rhs) { SGlobal(_, nm) => string_eq_bit(nm, "put_at"), _ => False };
+            let window = match s.head_of(lhs) { SGlobal(_, nm) => string_eq_bit(nm, "window_fits"), _ => False };
+            match write {
+                True => lookup("list_words::List::len_eq_put_at").bind(λ c => match c {
+                    Refused(_) => pure(None),
+                    Accepted(g) => arithmetic_fact(App(App(App(App(App(App(App(Global(g), Blank), Blank), Blank), Blank), Blank), Blank), Local(l.local.ref))),
+                }),
+                False => match window {
+                    False => pure(None),
+                    True => match s.args_of(lhs) {
+                        Cons(base, Cons(len, Cons(limit, Nil))) => {
+                            let yes = match s.head_of(rhs) {
+                                SCtor(_, _, name) => string_eq_bit(name, "True"),
+                                SGlobal(_, name) => string_eq_bit(name, "True"),
+                                _ => False,
+                            };
+                            let lemma = match yes {
+                                True => "word_fits::window_fits_sound",
+                                False => "word_fits::window_fits_false",
+                            };
+                            lookup(lemma).bind(λ c => match c {
+                                Refused(_) => pure(None),
+                                Accepted(g) => arithmetic_fact(App(App(App(App(Global(g), Hd(s.handle_of(base))), Hd(s.handle_of(len))), Hd(s.handle_of(limit))), Local(l.local.ref))),
+                            })
+                        },
+                        _ => pure(None),
+                    },
+                },
+            }
+        },
+    }
+}
+
+fn collect_rec_hyp_locals(s: SnapInfo, budget: Nat, ls: List<SnapLocal>,
+    acc_rev: List<Pair<Expr, Handle>>) → Tac<List<Pair<Expr, Handle>>> {
+    match budget {
+        Zero => pure(acc_rev.rev_fast()),
+        Succ(b) => match ls {
+            Nil => pure(acc_rev.rev_fast()),
+            Cons(l, rest) => match s.head_of(l.ty) {
+                SGlobal(_, nm) => match is_rec_hyp_cand_name(nm) {
+                    False => collect_rec_hyp_locals(s, b, rest, acc_rev),
+                    True => fields(Local(l.local.ref)).bind(λ fc => match fc {
+                        Refused(_) => collect_rec_hyp_locals(s, b, rest, acc_rev),
+                        Accepted(proj) => collect_field_worklist(16, push_field_work(2, proj.fields, []), acc_rev).bind(λ acc2 =>
+                            collect_rec_hyp_locals(s, b, rest, acc2)),
+                    }),
+                },
+                SEq => equation_fact(s, l).bind(λ o => match o {
+                    None => collect_rec_hyp_locals(s, b, rest, acc_rev),
+                    Some(p) => collect_rec_hyp_locals(s, b, rest, Cons(p, acc_rev)),
+                }),
+                _ => collect_rec_hyp_locals(s, b, rest, acc_rev),
+            },
+        },
+    }
+}
+
+fn zip_rec_nodes(rs: List<Pair<Expr, Handle>>, nodes: List<Nat>) → List<Pair<Expr, Nat>> {
+    match rs {
+        Nil => [],
+        Cons(r, r1) => match nodes {
+            Nil => [],
+            Cons(n, r2) => Cons(Pair(r.fst, n), zip_rec_nodes(r1, r2)),
+        },
+    }
+}
+
 record PrepSnap {
     snap: SnapInfo,
     target_node: Nat,
     goal_is_squash: Bool,
     sq_roots: List<Pair<LocalRef, Nat>>,
+    rec_hyps: List<Pair<Expr, Nat>>,
     aliases: List<Pair<Nat, Nat>>,
     pre_tbl: List<Pair<Nat, Option<GlobalRef>>>,
+}
+
+fn cs_zip_snap_locals(ls: List<LocalInfo>, ns: List<Nat>) → List<SnapLocal> {
+    match ls {
+        Nil => [],
+        Cons(l, lr) => match ns {
+            Nil => [],
+            Cons(n, nr) => Cons(SnapLocal(l, n), cs_zip_snap_locals(lr, nr)),
+        },
+    }
+}
+
+// Snapshot's default goal is the original goal. Re-root a second snapshot
+// at the current focus as well, or collecting record facts can lose a
+// branch's new assumptions and restore the target from before a split.
+fn extend_snap(s: SnapInfo, extra: List<Handle>) → Tac<Checked<SnapInfo>> {
+    let locs = s.locals.map(λ l => s.handle_of(l.ty));
+    snapshot(Cons(s.handle_of(s.target), locs ++ extra), 64, 4096).bind(λ sc => match sc {
+        Refused(w) => pure(Refused(w)),
+        Accepted(sw) => match sw.roots {
+            Nil => pure(Refused("missing snapshot target")),
+            Cons(tgt, rest) => {
+                let ls = cs_zip_snap_locals(s.locals.map(λ l => l.local), rest);
+                pure(Accepted(SnapInfo(tgt, ls, list_drop(locs.len(), rest), sw.nodes)))
+            },
+        },
+    })
 }
 
 fn prepare_snap(s0: SnapInfo) → Tac<PrepSnap> {
@@ -3039,7 +4228,7 @@ fn prepare_snap(s0: SnapInfo) → Tac<PrepSnap> {
         let init_extra: List<Handle> = match goal_opt_h { Some(gh) => Cons(gh, sq_hs), None => sq_hs };
         let snap1_act: Tac<Pair<SnapInfo, Pair<Nat, List<Pair<LocalRef, Nat>>>>> = match init_extra {
             Nil => pure(Pair(s0, Pair(s0.target, []))),
-            Cons(_, _) => snapshot(init_extra, 64, 4096).bind(λ sc => match sc {
+            Cons(_, _) => extend_snap(s0, init_extra).bind(λ sc => match sc {
                 Refused(_) => pure(Pair(s0, Pair(s0.target, []))),
                 Accepted(s1) => match goal_opt_h {
                     Some(_) => match s1.roots {
@@ -3060,31 +4249,43 @@ fn prepare_snap(s0: SnapInfo) → Tac<PrepSnap> {
             let cands_sq = gather_pred_cands_nodes(s1, sq_n_list, []);
             let cands_loc = gather_pred_cands_nodes(s1, loc_n_list, []);
             let cands2 = cands_t ++ cands_sq ++ cands_loc;
-            unfold_pred_cands(s1, 12, cands2, []).bind(λ uf_pairs => match uf_pairs {
-                Nil => pure(PrepSnap(s1, t_node1, goal_sq, sq_nodes1, [], pre0)),
-                Cons(_, _) => {
-                    let n_init = init_extra.len();
-                    let all_roots = init_extra ++ pairs_to_handles(uf_pairs);
-                    snapshot(all_roots, 64, 4096).bind(λ sc2 => match sc2 {
-                        Refused(_) => pure(PrepSnap(s1, t_node1, goal_sq, sq_nodes1, [], pre0)),
-                        Accepted(s2) => {
-                            let init_ids = list_take(n_init, s2.roots);
-                            let pair_ids = list_drop(n_init, s2.roots);
-                            let t_node2: Nat = match goal_opt_h {
-                                Some(_) => match init_ids { Cons(tn, _) => tn, Nil => s2.target },
-                                None => s2.target,
-                            };
-                            let sq_ids2: List<Nat> = match goal_opt_h {
-                                Some(_) => match init_ids { Cons(_, rest) => rest, Nil => [] },
-                                None => init_ids,
-                            };
-                            let sq_nodes2 = zip_sq_nodes(sq_list, sq_ids2);
-                            let aliases = root_pairs_to_aliases(s2, pair_ids, False, []);
-                            pure(PrepSnap(s2, t_node2, goal_sq, sq_nodes2, aliases, pre0))
+            collect_rec_hyp_locals(s1, 16, s1.locals, []).bind(λ rec_pairs =>
+                unfold_pred_cands(s1, 12, cands2, []).bind(λ uf_pairs => {
+                    let has_extra: Bool = match uf_pairs {
+                        Cons(_, _) => True,
+                        Nil => match rec_pairs { Cons(_, _) => True, Nil => False },
+                    };
+                    match has_extra {
+                        False => pure(PrepSnap(s1, t_node1, goal_sq, sq_nodes1, [], [], pre0)),
+                        True => {
+                            let n_init = init_extra.len();
+                            let n_rec = rec_pairs.len();
+                            let rec_ty_hs: List<Handle> = rec_pairs.map(λ p => p.snd);
+                            let all_roots = init_extra ++ rec_ty_hs ++ pairs_to_handles(uf_pairs);
+                            extend_snap(s1, all_roots).bind(λ sc2 => match sc2 {
+                                Refused(_) => pure(PrepSnap(s1, t_node1, goal_sq, sq_nodes1, [], [], pre0)),
+                                Accepted(s2) => {
+                                    let init_ids = list_take(n_init, s2.roots);
+                                    let after_init = list_drop(n_init, s2.roots);
+                                    let rec_ids = list_take(n_rec, after_init);
+                                    let pair_ids = list_drop(n_rec, after_init);
+                                    let t_node2: Nat = match goal_opt_h {
+                                        Some(_) => match init_ids { Cons(tn, _) => tn, Nil => s2.target },
+                                        None => s2.target,
+                                    };
+                                    let sq_ids2: List<Nat> = match goal_opt_h {
+                                        Some(_) => match init_ids { Cons(_, rest) => rest, Nil => [] },
+                                        None => init_ids,
+                                    };
+                                    let sq_nodes2 = zip_sq_nodes(sq_list, sq_ids2);
+                                    let rec_nodes2 = zip_rec_nodes(rec_pairs, rec_ids);
+                                    let aliases = root_pairs_to_aliases(s2, pair_ids, False, []);
+                                    pure(PrepSnap(s2, t_node2, goal_sq, sq_nodes2, rec_nodes2, aliases, pre0))
+                                },
+                            })
                         },
-                    })
-                },
-            })
+                    }
+                }))
         })
     })
 }
@@ -3102,6 +4303,8 @@ fn is_interpreted_atom_name(name: String) → Bool {
         || string_eq_bit(name, "shift_left") || string_eq_bit(name, "shift_right")
         || string_eq_bit(name, "band") || string_eq_bit(name, "bor") || string_eq_bit(name, "low_mask")
         || string_eq_bit(name, "zero_extend") || string_eq_bit(name, "truncate")
+        || string_eq_bit(name, "take_low") || string_eq_bit(name, "drop_low")
+        || string_eq_bit(name, "udiv") || string_eq_bit(name, "urem")
         || string_eq_bit(name, "widen_8_16") || string_eq_bit(name, "widen_8_32") || string_eq_bit(name, "widen_8_64")
         || string_eq_bit(name, "widen_16_32") || string_eq_bit(name, "widen_16_64") || string_eq_bit(name, "widen_32_64")
         || string_eq_bit(name, "toInt") || string_eq_bit(name, "Succ")
@@ -3170,6 +4373,8 @@ fn collect_wave_cands(s: SnapInfo, fuel: Nat, queue: List<Nat>, seen: List<Nat>,
                     match s.head_of(n) {
                         SLocal(_) => collect_wave_cands(s, f, rest, seen1, Cons(n, acc)),
                         SMatch => collect_wave_cands(s, f, rest, seen1, Cons(n, acc)),
+                        SField(_) => collect_wave_cands(s, f, rest, seen1, Cons(n, acc)),
+                        SOpaque => collect_wave_cands(s, f, rest, seen1, Cons(n, acc)),
                         SGlobal(_, name) => match is_interpreted_atom_name(name) {
                             True => collect_wave_cands(s, f, s.args_of(n) ++ rest, seen1, acc),
                             False => collect_wave_cands(s, f, rest, seen1, Cons(n, acc)),
@@ -3230,10 +4435,27 @@ fn unfold_wave_cands(
                     }),
                     SMatch => unfold(h).bind(λ cw => match cw {
                         Refused(_) => unfold_wave_cands(s, rest, budget, seen_locs, next_rev, pairs_rev),
-                        Accepted(h2) => view(h2).bind(λ vw => match vw {
-                            HMatch(_) => unfold_wave_cands(s, rest, budget, seen_locs, next_rev, pairs_rev),
-                            _ => unfold_wave_cands(s, rest, b, seen_locs, Cons(h2, next_rev), Cons(Pair(h, h2), pairs_rev)),
-                        }),
+                        Accepted(h2) => match h2.id.same(h.id) {
+                            True => unfold_wave_cands(s, rest, budget, seen_locs, next_rev, pairs_rev),
+                            False => view(h2).bind(λ vw => match vw {
+                                HMatch(_) => unfold_wave_cands(s, rest, budget, seen_locs, next_rev, pairs_rev),
+                                _ => unfold_wave_cands(s, rest, b, seen_locs, Cons(h2, next_rev), Cons(Pair(h, h2), pairs_rev)),
+                            }),
+                        },
+                    }),
+                    SField(_) => unfold(h).bind(λ cw => match cw {
+                        Refused(_) => unfold_wave_cands(s, rest, budget, seen_locs, next_rev, pairs_rev),
+                        Accepted(h2) => match h2.id.same(h.id) {
+                            True => unfold_wave_cands(s, rest, budget, seen_locs, next_rev, pairs_rev),
+                            False => unfold_wave_cands(s, rest, b, seen_locs, Cons(h2, next_rev), Cons(Pair(h, h2), pairs_rev)),
+                        },
+                    }),
+                    SOpaque => unfold(h).bind(λ cw => match cw {
+                        Refused(_) => unfold_wave_cands(s, rest, budget, seen_locs, next_rev, pairs_rev),
+                        Accepted(h2) => match h2.id.same(h.id) {
+                            True => unfold_wave_cands(s, rest, budget, seen_locs, next_rev, pairs_rev),
+                            False => unfold_wave_cands(s, rest, b, seen_locs, Cons(h2, next_rev), Cons(Pair(h, h2), pairs_rev)),
+                        },
                     }),
                     _ => unfold_wave_cands(s, rest, budget, seen_locs, next_rev, pairs_rev),
                 }
@@ -3286,6 +4508,8 @@ fn collect_unfold_seeds(s: SnapInfo, xs: List<AtomEntry>, acc_rev: List<Handle>)
                     match hd {
                         SLocal(_) => collect_unfold_seeds(s, rest, Cons(s.handle_of(n), acc_rev)),
                         SMatch => collect_unfold_seeds(s, rest, Cons(s.handle_of(n), acc_rev)),
+                        SField(_) => collect_unfold_seeds(s, rest, Cons(s.handle_of(n), acc_rev)),
+                        SOpaque => collect_unfold_seeds(s, rest, Cons(s.handle_of(n), acc_rev)),
                         SGlobal(_, name) => match is_interpreted_atom_name(name) {
                             True => collect_unfold_seeds(s, rest, acc_rev),
                             False => collect_unfold_seeds(s, rest, Cons(s.handle_of(n), acc_rev)),
@@ -3344,12 +4568,62 @@ fn collect_bool_guard_seeds_locals(s: SnapInfo, ls: List<SnapLocal>, acc_rev: Li
     }
 }
 
+// An opaque call may occur both folded and unfolded under another
+// operation. Two calls can also differ only at a hidden type argument.
+// Compare original handles on retry, before unfolding loses that structure.
+fn opaque_calls(s: SnapInfo, xs: List<AtomEntry>, acc: List<Handle>) → List<Handle> {
+    match xs {
+        Nil => acc,
+        Cons(a, rest) => {
+            let node = match a.bv_node { Some(n) => Some(n), None => match a.has_node { True => Some(a.node), False => None } };
+            let next = match node {
+                None => acc,
+                Some(n) => match s.head_of(n) {
+                    SGlobal(_, name) => match is_interpreted_atom_name(name) {
+                        True => acc,
+                        False => Cons(s.handle_of(n), acc),
+                    },
+                    _ => acc,
+                },
+            };
+            opaque_calls(s, rest, next)
+        },
+    }
+}
+
+fn atom_aliases(fuel: Nat, seeds, rest: List<Handle>, acc: List<Pair<Handle, Handle>>) → Tac<List<Pair<Handle, Handle>>> {
+    match fuel {
+        Zero => pure(acc),
+        Succ(f) => match seeds {
+            Nil => pure(acc),
+            Cons(h, hs) => match rest {
+                Nil => match hs {
+                    Nil => pure(acc),
+                    Cons(_, tail) => atom_aliases(f, hs, tail, acc),
+                },
+                Cons(other, more) => defeq(Hd(h), Hd(other)).bind(λ eq => match eq {
+                    True => atom_aliases(f, seeds, [], Cons(Pair(h, other), acc)),
+                    False => atom_aliases(f, seeds, more, acc),
+                }),
+            },
+        },
+    }
+}
+
 fn collect_atom_unfold_pairs(s: SnapInfo, budget: Nat, xs: List<AtomEntry>, acc_rev: List<Pair<Handle, Handle>>) → Tac<List<Pair<Handle, Handle>>> {
     let seeds0 = collect_unfold_seeds(s, xs, []);
     let seeds1 = collect_bool_guard_seeds_locals(s, s.locals, seeds0);
     let seeds = collect_bool_guard_seeds_node(s, s.target, seeds1);
     match seeds {
         Nil => pure(acc_rev.rev_fast()),
-        Cons(_, _) => unfold_waves(48, seeds, budget, [], acc_rev),
+        Cons(_, _) => unfold_waves(48, seeds, budget, [], acc_rev).bind(λ pairs => {
+            let calls = opaque_calls(s, xs, []);
+            match calls {
+                Nil => pure(pairs),
+                // root_pairs_to_aliases reverses the list, so a conversion
+                // between two atoms takes precedence over unfolding one.
+                Cons(_, rest) => atom_aliases(24, calls, rest, []).bind(λ aliases => pure(pairs ++ aliases)),
+            }
+        }),
     }
 }

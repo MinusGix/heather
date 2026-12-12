@@ -26,6 +26,13 @@ fn arith_kind_eq(a, b: ArithKind) → Bool {
         AKInt => match b { AKInt => True, _ => False },
         AKNat => match b { AKNat => True, _ => False },
         AKBv(w1) => match b { AKBv(w2) => w1.same(w2), _ => False },
+        AKBvSym(_, l1) => match b {
+            AKBvSym(_, l2) => match l1 {
+                Some(i1) => match l2 { Some(i2) => i1.same(i2), None => False },
+                None => False,
+            },
+            _ => False,
+        },
     }
 }
 
@@ -34,6 +41,7 @@ fn arith_kind_tag(ak: ArithKind) → Nat {
         AKInt => 0,
         AKNat => 1,
         AKBv(w) => 2 + w,
+        AKBvSym(_, _) => 127,
     }
 }
 
@@ -279,6 +287,7 @@ fn add_cc_eq_to_cutsat(
                 })
             }))
         },
+        AKBvSym(_, _) => st,
     }
 }
 
@@ -400,6 +409,7 @@ fn eval_arith_in_model(k: CutRefs, s: SnapInfo, fuel: Nat, st_full: ReifyState, 
             let ra = intern_bv_atom(k, s, st_full, w, a.snap, None);
             eval_poly_model(IAtom(ra.fst).to_poly(), model)
         },
+        AKBvSym(_, _) => OfNat(0),
     }
 }
 
@@ -551,20 +561,16 @@ fn try_cutsat_refute_wrapped(
     try_cutsat_refute_wrapped_opt(ctx, s, fuel, st0, split_d, !split_d.leb(2), extra_refs, wrap_pf)
 }
 
-// When `ctx.omega_cert` is `True` (e.g. inside `cs_grind`, where the caller may
-// `import solver_push_inv for tactics;` without `import cutsat_cert;`), certify
-// arithmetic obligations via `omega` (`arith_at`, whose `omega::*` lemmas live
-// in the common prelude) or `bv_omega` (`bv_arith_at`) before falling back to
-// `cutsat_cert`.
+// Try the bootstrap arithmetic certificate when CutSat lemmas may not
+// be visible. The caller already has a CutSat search and its reified facts.
+// Invoking bv_arith_at here would recursively start a fresh CutSat tactic
+// for each candidate equality in the congruence closure.
 fn hg_try_omega_handle(ctx: CutCtx, h: Handle) → Tac<Option<Expr>> {
     match ctx.omega_cert {
         False => pure(None),
         True => arith_at(h, ctx.omega_facts).bind(λ oc => match oc {
             Accepted(pf) => pure(Some(Hd(pf))),
-            Refused(_) => bv_arith_at(h, ctx.omega_facts).bind(λ bc => match bc {
-                Accepted(pf) => pure(Some(Hd(pf))),
-                Refused(_) => pure(None),
-            }),
+            Refused(_) => pure(None),
         }),
     }
 }
@@ -748,6 +754,7 @@ fn try_cutsat_prove_eq(
                         try_cutsat_refute_wrapped(ctx, s, fuel, st_g, split_d, [140],
                             λ get pf => App(App(App(App(get(140), NatLit(w)), ha), hb), Lam(loc.ref, pf)))
                     })),
+                AKBvSym(_, _) => pure(None),
             },
         })
     };
@@ -1684,7 +1691,7 @@ fn hg_diag_neg_goal(
                                                     [CLe(ISub(IAdd(IAtom(ra.fst), IConst(OfNat(1))), IAtom(rb.fst)).to_poly())],
                                                     [CLe(ISub(IAdd(IAtom(rb.fst), IConst(OfNat(1))), IAtom(ra.fst)).to_poly())],
                                                 ])))),
-                                        None => pure(Pair(st0, [[]])),
+                                        _ => pure(Pair(st0, [[]])),
                                     }),
                                     None => pure(Pair(st0, [[]])),
                                 },
