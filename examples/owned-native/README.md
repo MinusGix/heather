@@ -170,3 +170,65 @@ printf 'a\tb\n' | ./cat
 ```
 
 All three are certified, the looping filters included.
+
+## Levenshtein distance
+
+[Myers' bit-vector algorithm](levenshtein.hthr) computes global, unit-cost
+edit distance on **bytes**. A pattern of 0 through 64 bytes fits in one
+word. The text can be longer. Heather checks the pattern bound at the
+call site and erases it, so C callers must enforce it. The native code
+requires x86-64 with POPCNT.
+
+The proof has three parts.
+
+1. [Wagner–Fischer](levenshtein_spec.hthr) defines the reference distance
+   on natural numbers. [Optimality](levenshtein_optimal.hthr) constructs an
+   alignment at that cost and proves every alignment costs at least as
+   much. The cost is at most the longer input length.
+2. A column starts at the text prefix length. Each step down the column
+   changes the distance by +1, 0 or −1. Two bitsets mark the increases and
+   decreases. The [carry lemma](levenshtein_bits.hthr) explains why one
+   addition propagates matches through consecutive increases. The local
+   proof covers both outcomes of the byte comparison for every pair
+   of incoming changes.
+3. [The implementation proof](levenshtein_proof.hthr) follows the actual
+   table writes and scan loop. Summing the changes needs just two masked
+   population counts after the loop. The theorem `distance_optimal` gives
+   the minimum alignment cost as a natural number for any text whose
+   length fits a word, even when an intermediate sum wraps.
+
+[The single-row implementation](levenshtein_row.hthr) is a separate
+executable comparison. It gets the same compilation checks and differential
+tests. The minimum-cost theorem covers Myers. The native certificates
+cover the compiled programs, with the System V shims outside the proof.
+
+For one pattern against many texts, zero a 256-word table and call
+`masks(table, 256, pattern, m)` once. Then call
+`scan(table, 256, text, n, m)` for each text, keeping the table and
+pattern length together. Zero the table again before changing patterns.
+The same `masks_correct` and `scan_correct` proofs apply.
+
+Run from the repository root with `heather` on PATH.
+
+```sh
+d=examples/owned-native
+out=target/levenshtein
+mkdir -p "$out"
+heather axioms distance_optimal --deny-axioms --cache "$d/levenshtein_proof.hthr"
+for entry in distance masks scan; do
+    heather compile-owned "$d/levenshtein.hthr" "$entry" --cache --asm "$out/$entry.s"
+done
+heather compile-owned "$d/levenshtein_row.hthr" row_distance --cache --asm "$out/row_distance.s"
+cc -std=c11 -O3 "$d/levenshtein_test.c" "$out/distance.s" "$out/row_distance.s" \
+    "$out/masks.s" "$out/scan.s" -o "$out/check"
+"$out/check" --bench
+```
+
+The [driver](levenshtein_test.c) checks all three paths against a two-row C reference.
+It exhausts pairs of strings through length seven over bytes 0 and 255,
+then checks full-word carries, empty inputs and deterministic random data.
+Omit `--bench` for tests alone. The first benchmark includes setup on
+every call for 128 independent pairs per size. The second uses one pattern
+against 128 texts and compares rebuilding the table with reusing it.
+Only the reuse timing excludes preparation. Each time is the best of six
+samples with rotating execution order and input generation excluded.

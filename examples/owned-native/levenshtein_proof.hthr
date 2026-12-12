@@ -1,0 +1,319 @@
+// distance_optimal is the public result. The column proof (packed_step)
+// and table proof (masks_correct) meet at scan_correct. Both use the
+// actual generated fold steps of the owned functions.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import bitvec_count;
+import bitvec_resize;
+import bitvec_nat;
+import bitvec_shift_nat;
+import omega;
+import owned;
+import owned_stack;
+import owned_laws;
+import levenshtein;
+import levenshtein_bits;
+import levenshtein_spec;
+import levenshtein_optimal;
+
+fn run_scan(t: List<u64>, text: List<u8>) → scan::State {
+    text.foldl(scan::step(t), scan::State(0xffffffffffffffff, 0))
+}
+
+// Incoming horizontal differences at each position. The low bit is +1
+// because D(0,j+1) = D(0,j)+1. The carry lemma supplies all other bits.
+fn hp(e, x, y: u64) → u64 { ((y | (horizontal(e, x) | x).complement()) << 1) | 1 }
+fn hn(e, x: u64) → u64 { (x & horizontal(e, x)) << 1 }
+fn vp(e, x, y: u64) → u64 { hn(e, x) | ((e | y) | hp(e, x, y)).complement() }
+fn vn(e, x, y: u64) → u64 { hp(e, x, y) & (e | y) }
+
+theorem xh_bit(e, x: u64, i: Nat): horizontal(e, x).bit_at(i) = (e.bit_at(i) || hn(e, x).bit_at(i)) {
+    trans(cong_fn(λ (w: u64) => w.bit_at(i), horizontal_recurrence(e, x)), BitVec::bit_at_bor(64, e, hn(e, x), i))
+}
+
+theorem hp_bit(e, x, y: u64, i: Nat, h: i + 1 < 64):
+    hp(e, x, y).bit_at(Succ(i)) = rise(hn(e, x).bit_at(i), x.bit_at(i), y.bit_at(i), e.bit_at(i))
+{
+    let z = y | (horizontal(e, x) | x).complement();
+    let a: (hp(e, x, y).bit_at(i + 1) = (z.bit_at(i) || False)) = {
+        let b = BitVec::bit_at_bor(64, z << 1, 1, i + 1);
+        trans(b, { rewrite shifted(z, i, h), one_above(i); })
+    };
+    let drop: ((z.bit_at(i) || False) = z.bit_at(i)) = match z.bit_at(i) { True => refl, False => refl };
+    rewrite a, drop;
+    rewrite BitVec::bit_at_bor(64, y, (horizontal(e, x) | x).complement(), i),
+        inv_at(64, horizontal(e, x) | x, i, omega), BitVec::bit_at_bor(64, horizontal(e, x), x, i), xh_bit(e, x, i);
+}
+
+theorem hn_bit(e, x: u64, i: Nat, h: i + 1 < 64):
+    hn(e, x).bit_at(Succ(i)) = fall(hn(e, x).bit_at(i), x.bit_at(i), e.bit_at(i))
+{
+    let step = shifted(x & horizontal(e, x), i, h);
+    trans(step, trans(BitVec::bit_at_band(64, x, horizontal(e, x), i),
+        cong(xh_bit(e, x, i))))
+}
+
+theorem vp_bit(e, x, y: u64, i: Nat, h: i < 64):
+    vp(e, x, y).bit_at(i) = rise(y.bit_at(i), hp(e, x, y).bit_at(i), hn(e, x).bit_at(i), e.bit_at(i))
+{
+    let z = (e | y) | hp(e, x, y);
+    trans(BitVec::bit_at_bor(64, hn(e, x), z.complement(), i), {
+        rewrite inv_at(64, z, i, h), BitVec::bit_at_bor(64, e | y, hp(e, x, y), i), BitVec::bit_at_bor(64, e, y, i);
+    })
+}
+
+theorem vn_bit(e, x, y: u64, i: Nat):
+    vn(e, x, y).bit_at(i) = fall(y.bit_at(i), hp(e, x, y).bit_at(i), e.bit_at(i))
+{
+    trans(BitVec::bit_at_band(64, hp(e, x, y), e | y, i), {
+        rewrite BitVec::bit_at_bor(64, e, y, i);
+    })
+}
+
+// A packed column holds all successive differences of the reference
+// column. The zeroth distance is tracked separately.
+fn Packed(m: Nat, col: Nat → Nat, x, y: u64) → Type {
+    (i: Nat) → i < m → Delta(col(i), col(i + 1), x.bit_at(i), y.bit_at(i))
+}
+
+fn EqBits(pattern: List<u8>, b: u8, e: u64) → Type {
+    (i: Nat) → i < pattern.len() → e.bit_at(i) = matches_at(pattern, b, i)
+}
+
+section(pattern: List<u8>, prev: Nat → Nat, b: u8, e, x, y: u64,
+    fits: pattern.len() <= 64, bits: EqBits(pattern, b, e), old: Packed(pattern.len(), prev, x, y)) {
+
+    theorem horizontal_edge(i: Nat): i < pattern.len() →
+        Delta(prev(i), advance(pattern, prev, b, i), hp(e, x, y).bit_at(i), hn(e, x).bit_at(i))
+    {
+        match i {
+            Zero => λ _ => Delta(refl, refl),
+            Succ(j, ih) => λ h => {
+                rewrite hp_bit(e, x, y, j, omega), hn_bit(e, x, j, omega), bits(j, omega);
+                across(prev(j), prev(j + 1), advance(pattern, prev, b, j), x.bit_at(j), y.bit_at(j),
+                    hp(e, x, y).bit_at(j), hn(e, x).bit_at(j), matches_at(pattern, b, j), old(j, omega), ih(omega))
+            },
+        }
+    }
+
+    theorem packed_step(): Packed(pattern.len(), advance(pattern, prev, b), vp(e, x, y), vn(e, x, y)) {
+        λ i h => {
+            rewrite vp_bit(e, x, y, i, omega), vn_bit(e, x, y, i), bits(i, h);
+            opposite(prev(i), prev(i + 1), advance(pattern, prev, b, i), x.bit_at(i), y.bit_at(i),
+                hp(e, x, y).bit_at(i), hn(e, x).bit_at(i), matches_at(pattern, b, i), old(i, h),
+                horizontal_edge(pattern, prev, b, e, x, y, fits, bits, old, i, h))
+        }
+    }
+}
+
+fn lookup(t: List<u64>, b: u8) → u64 { t.nth(b.as_u64().toNat()).unwrap_or(0) }
+fn Table(t: List<u64>, pattern: List<u8>) → Type { (b: u8) → EqBits(pattern, b, lookup(t, b)) }
+
+theorem packed_fold(t: List<u64>, pattern, text: List<u8>, fits: pattern.len() <= 64, tab: Table(t, pattern)):
+    (prev: Nat → Nat) → (s: scan::State) → Packed(pattern.len(), prev, s.pos, s.neg) →
+    Packed(pattern.len(), text.foldl(advance(pattern), prev),
+        text.foldl(scan::step(t), s).pos, text.foldl(scan::step(t), s).neg)
+{
+    match text {
+        Nil => λ _ _ old => old,
+        Cons(b, rest) => λ prev s old => packed_fold(t, pattern, rest, fits, tab, advance(pattern, prev, b), scan::step(t, s, b),
+            packed_step(pattern, prev, b, lookup(t, b), s.pos, s.neg, fits, tab(b), old)),
+    }
+}
+
+theorem initial(m: Nat, fits: m <= 64): Packed(m, λ (i: Nat) => i, 0xffffffffffffffff, 0) {
+    λ i h => {
+        let z: ((0: u64).bit_at(i) = False) = BitVec::bit_at_zero(64, i);
+        rewrite ones_at(i, omega), z;
+        Delta(refl, refl)
+    }
+}
+
+theorem base_cell(text: List<u8>, pattern: List<u8>): (prev: Nat → Nat) →
+    text.foldl(advance(pattern), prev)(0) = prev(0) + text.len()
+{
+    match text {
+        Nil => λ _ => refl,
+        Cons(b, rest) => λ prev =>
+            trans(base_cell(rest, pattern, advance(pattern, prev, b)), Nat::add_succ_left(prev(0), rest.len())),
+    }
+}
+
+theorem unbias(a, b: Nat, p, n: Bool, h: Delta(a, b, p, n)):
+    b + Nat::of_bit(n) = a + Nat::of_bit(p)
+{
+    let sum: (Nat::of_bit(!n) + Nat::of_bit(n) = 1) = match n { True => refl, False => refl };
+    let v: (b + 1 = a + (Nat::of_bit(p) + Nat::of_bit(!n))) = h.value;
+    omega
+}
+
+// The differences telescope, so no score update is needed inside the loop.
+theorem telescope(col: Nat → Nat, x, y: u64, m: Nat, fits: m <= 64, packed: Packed(m, col, x, y)):
+    (i: Nat) → i <= m → col(0) + tally(x, i) = col(i) + tally(y, i)
+{
+    λ i => match i {
+        Zero => λ _ => { rewrite tally_nil(64, x), tally_nil(64, y); },
+        Succ(j, ih) => λ h => {
+            let last = unbias(col(j), col(j + 1), x.bit_at(j), y.bit_at(j), packed(j, h));
+            let prior = ih(omega);
+            let a: (tally(x, Succ(j)) = tally(x, j) + Nat::of_bit(x.bit_at(j))) = tally_step(64, x, j, omega);
+            let b: (tally(y, Succ(j)) = tally(y, j) + Nat::of_bit(y.bit_at(j))) = tally_step(64, y, j, omega);
+            omega
+        },
+    }
+}
+
+theorem score(pattern, text: List<u8>, t: List<u64>, fits: pattern.len() <= 64, tab: Table(t, pattern)):
+    text.len() + tally(run_scan(t, text).pos, pattern.len()) =
+    levenshtein(pattern, text) + tally(run_scan(t, text).neg, pattern.len())
+{
+    let col = text.foldl(advance(pattern), λ (i: Nat) => i);
+    let s = run_scan(t, text);
+    let done = packed_fold(t, pattern, text, fits, tab, λ (i: Nat) => i, scan::State(0xffffffffffffffff, 0),
+        initial(pattern.len(), fits));
+    let start: (col(0) = text.len()) = trans(base_cell(text, pattern, λ (i: Nat) => i), Nat::add_left_zero(text.len()));
+    trans(Nat::cong(λ (n: Nat) => n + tally(s.pos, pattern.len()), sym(start)),
+        telescope(col, s.pos, s.neg, pattern.len(), fits, done, pattern.len(), Nat::le_refl(pattern.len())))
+}
+
+theorem final_word(n, a, b, d: Nat, sum: n + a = d + b):
+    BitVec::ofNat(n, n := 64) + BitVec::ofNat(a) - BitVec::ofNat(b) = BitVec::ofNat(d)
+{
+    let sub: (n + a - b = d) = omega;
+    rewrite BitVec::ofNat_add(64, n, a), BitVec::ofNat_sub(64, n + a, b, omega), sub;
+}
+
+theorem scan_correct(pattern, text: List<u8>, t: List<u64>, fits: pattern.len() <= 64, tab: Table(t, pattern)):
+    scan(t, text, pattern.len_u64()) = BitVec::ofNat(levenshtein(pattern, text))
+{
+    let s = run_scan(t, text);
+    let mask: (((1: u64) << pattern.len_u64().toNat()) - 1 = BitVec::low_mask(pattern.len())) = {
+        let lim: (64 < Nat::pow(2, 64)) = trivial;
+        rewrite pattern.len_u64_toNat(omega);
+        low(pattern.len())
+    };
+    let finish = λ (w: u64) => text.len_u64() + (s.pos & w).popcount() - (s.neg & w).popcount();
+    trans(cong_fn(finish, mask), final_word(text.len(), tally(s.pos, pattern.len()), tally(s.neg, pattern.len()),
+        levenshtein(pattern, text), score(pattern, text, t, fits, tab)))
+}
+
+// Constructing the equality masks. After k bytes the cursor marks k,
+// and each table bit says whether that position holds the queried byte.
+// Positions beyond the prefix are clear, including for byte zero.
+theorem marker(k: Nat): (i: Nat) → i < 64 → ((1: u64) << k).bit_at(i) = k.same(i) {
+    match k {
+        Zero => λ i => match i { Zero => λ _ => refl, Succ(j) => λ _ => one_above(j) },
+        Succ(j, ih) => λ i => match i {
+            Zero => λ _ => refl,
+            Succ(l) => λ h => trans(shifted((1: u64) << j, l, h), ih(l, omega)),
+        },
+    }
+}
+
+theorem byte_write(s: masks::State, a, b: u8, full: s.t.len() = 256, i: Nat):
+    lookup(masks::step(s, a).t, b).bit_at(i) =
+        (lookup(s.t, b).bit_at(i) || (a.eq_bit(b) && s.bit.bit_at(i)))
+{
+    let k = a.as_u64().toNat();
+    let v = lookup(s.t, a) | s.bit;
+    let read = λ (o: Option<u64>) => o.unwrap_or(0).bit_at(i);
+    match BitVec::eq_bit_dec(a, b) {
+        Inl(e) => {
+            let lt: (k < 256) = { rewrite BitVec::resize_toNat(8, 64, trivial, a); BitVec::toNat_lt_pow(8, a) };
+            rewrite sym(e), BitVec::eq_bit_self(8, a);
+            trans(cong_fn(read, s.t.nth_put_same(k, v, omega)), BitVec::bit_at_bor(64, lookup(s.t, a), s.bit, i))
+        },
+        Inr(ne) => {
+            let diff: (b.as_u64().toNat() ≠ k) = λ h => ne(trans(sym(BitVec::ofNat_toNat(8, a)),
+                trans(BitVec::ofNat_cong(8, trans(sym(BitVec::resize_toNat(8, 64, trivial, a)),
+                    trans(sym(h), BitVec::resize_toNat(8, 64, trivial, b)))), BitVec::ofNat_toNat(8, b))));
+            rewrite BitVec::eq_bit_of_ne(8, a, b, ne);
+            trans(cong_fn(read, s.t.nth_put_other(k, v, b.as_u64().toNat(), diff)), sym(Bool::or_false_r(lookup(s.t, b).bit_at(i))))
+        },
+    }
+}
+
+theorem append_byte(xs: List<u8>, a, b: u8, i: Nat):
+    matches_at(xs ++ [a], b, i) = (matches_at(xs, b, i) || (a.eq_bit(b) && xs.len().same(i)))
+{
+    let observe = λ (o: Option<u8>) => match o { Some(x) => x.eq_bit(b), None => False };
+    match decide<(i = xs.len())>() {
+        Inl(at) => {
+            rewrite at, Nat::same_self(xs.len()), Bool::and_true_r(a.eq_bit(b));
+            let empty: (matches_at(xs, b, xs.len()) = False) = cong_fn(observe, xs.nth_past_end(xs.len(), Nat::le_refl(xs.len())));
+            rewrite empty;
+            cong_fn(observe, xs.nth_snoc_here(a))
+        },
+        Inr(ne) => {
+            let off: (xs.len().same(i) = False) = reflects_false_iff(xs.len().same_reflects(i)).mpr(λ e => ne(sym(e)));
+            rewrite off, Bool::and_false_r(a.eq_bit(b)), Bool::or_false_r(matches_at(xs, b, i));
+            cong_fn(observe, xs.nth_snoc_other(a, i, ne))
+        },
+    }
+}
+
+record Building(xs: List<u8>, s: masks::State) {
+    full: s.t.len() = 256,
+    cursor: s.bit = ((1: u64) << xs.len()),
+    entry: (b: u8) → (i: Nat) → i < 64 → lookup(s.t, b).bit_at(i) = matches_at(xs, b, i),
+}
+
+theorem extend(xs: List<u8>, a: u8, s: masks::State, h: Building(xs, s)):
+    Building(xs ++ [a], masks::step(s, a))
+{
+    Building(
+        trans(s.t.len_put(a.as_u64().toNat(), lookup(s.t, a) | s.bit), h.full),
+        { rewrite xs.len_append([a]); cong(h.cursor) },
+        λ b i hi => {
+            rewrite byte_write(s, a, b, h.full, i), h.entry(b, i, hi), h.cursor, marker(xs.len(), i, hi);
+            sym(append_byte(xs, a, b, i))
+        })
+}
+
+fn empty_table() → List<u64> { List::on_stack(0u64, 256) }
+
+theorem start_table(): Building(Nil, masks::State(empty_table(), 1)) {
+    Building(List::len_replicate(0u64, 256), refl, λ b i _ => {
+        let lt: (b.as_u64().toNat() < 256) = { rewrite BitVec::resize_toNat(8, 64, trivial, b); BitVec::toNat_lt_pow(8, b) };
+        trans(cong_fn(λ (o: Option<u64>) => o.unwrap_or(0).bit_at(i), List::nth_replicate(0u64, 256, b.as_u64().toNat(), lt)),
+            BitVec::bit_at_zero(64, i))
+    })
+}
+
+theorem masks_correct(pattern: List<u8>, fits: pattern.len() <= 64): Table(masks(empty_table(), pattern).after, pattern) {
+    let h = pattern.foldl_invariant(masks::step, Building, extend, masks::State(empty_table(), 1), start_table());
+    λ b i hi => h.entry(b, i, omega)
+}
+
+theorem distance_correct(pattern, text: List<u8>, fits: pattern.len() <= 64):
+    distance(pattern, text, fits) = BitVec::ofNat(levenshtein(pattern, text))
+{
+    scan_correct(pattern, text, masks(empty_table(), pattern).after, fits, masks_correct(pattern, fits))
+}
+
+// At ABI-representable lengths the result is exact, even if the
+// intermediate addition before subtracting the negative count wraps.
+theorem distance_exact(pattern, text: List<u8>, fits: pattern.len() <= 64, size: text.len() < Nat::pow(2, 64)):
+    distance(pattern, text, fits).toNat() = levenshtein(pattern, text)
+{
+    let limit: (64 < Nat::pow(2, 64)) = trivial;
+    let bound = optimal(pattern, text).bound;
+    let safe: (levenshtein(pattern, text) < Nat::pow(2, 64)) = match pattern.len().le_total(text.len()) {
+        Inl(h) => { let le = Nat::max_eq_r(pattern.len(), text.len(), h); omega },
+        Inr(h) => { let le = Nat::max_eq_l(pattern.len(), text.len(), h); omega },
+    };
+    rewrite distance_correct(pattern, text, fits);
+    BitVec::toNat_ofNat(64, levenshtein(pattern, text), safe)
+}
+
+theorem distance_optimal(pattern, text: List<u8>, fits: pattern.len() <= 64, size: text.len() < Nat::pow(2, 64)):
+    Least(Alignment(pattern, text), distance(pattern, text, fits).toNat())
+{
+    rewrite distance_exact(pattern, text, fits, size);
+    optimal(pattern, text).least
+}

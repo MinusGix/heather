@@ -197,3 +197,35 @@ int main(void) {
     assert!(out.status.success() && text(&out).contains("crc32 agrees with C"), "{}", text(&out));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn levenshtein_minimum_and_native_byte_distances() {
+    let out = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())
+        .args(["axioms", "distance_optimal", "--deny-axioms", "examples/owned-native/levenshtein_proof.hthr"])
+        .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"]).output().unwrap();
+    assert!(out.status.success() && text(&out).contains("distance_optimal: no axioms"), "{}", text(&out));
+
+    let dir = scratch("levenshtein");
+    let fast = object(&dir, "examples/owned-native/levenshtein.hthr", "distance",
+        "uint64_t distance(const uint8_t *pattern, uint64_t pattern_len, const uint8_t *text, uint64_t text_len);");
+    let row = object(&dir, "examples/owned-native/levenshtein_row.hthr", "row_distance",
+        "uint64_t row_distance(const uint8_t *pattern, uint64_t pattern_len, const uint8_t *text, uint64_t text_len);");
+    let masks = object(&dir, "examples/owned-native/levenshtein.hthr", "masks",
+        "void masks(uint64_t *t, uint64_t t_len, const uint8_t *pattern, uint64_t pattern_len);");
+    let scan = object(&dir, "examples/owned-native/levenshtein.hthr", "scan",
+        "uint64_t scan(const uint64_t *t, uint64_t t_len, const uint8_t *text, uint64_t text_len, uint64_t m);");
+    for name in ["distance", "row_distance", "masks", "scan"] {
+        let assembly = std::fs::read_to_string(dir.join(format!("{name}.s"))).unwrap();
+        assert!(assembly.contains("precondition: closed"), "{assembly}");
+    }
+    if std::is_x86_feature_detected!("popcnt") {
+        let binary = dir.join("client");
+        let built = Command::new("cc").args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])
+            .arg(root().join("examples/owned-native/levenshtein_test.c"))
+            .arg(fast).arg(row).arg(masks).arg(scan).arg("-o").arg(&binary).output().unwrap();
+        assert!(built.status.success(), "{}", text(&built));
+        let out = Command::new(&binary).output().unwrap();
+        assert!(out.status.success() && text(&out).contains("cases passed"), "{}", text(&out));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
