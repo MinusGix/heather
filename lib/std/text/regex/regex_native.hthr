@@ -399,32 +399,89 @@ theorem Regex::native_accepts(self r: Regex, T: Table, ok: T.check(r) = True, fi
 //
 // What `regex def` declares (`name: String → Bool` and `name::term`), and
 //
-//     fn name::table() → Table                        the search's table
-//     theorem name::checked(): its check passes       by evaluation
+//     fn name::table() → Table                        the search's table, as a literal
+//     theorem name::rows_k(): rows k.. pass the check  one row by `refl`, the rest by name::rows_{k+1}
+//     theorem name::checked(): its check passes       the first row and name::rows_0
 //     theorem name::fits(): its layout fits           by evaluation
 //     theorem name::native(s: List<u8>):
 //         regex_run(name::table().class_words(), name::table().words(), s) = 1
 //             ↔ name::term.Denotes(Regex::codes(s))
 //
-// A search that cannot close the table within its fuel (1000 states) leaves
-// `name::checked` refused by `refl`, naming the declaration.
+// The search runs once, in the generator, and the table is written out
+// rather than recomputed: the kernel then checks one row per theorem
+// (`Table::rows_ok_step`), where one `refl` on the whole check runs out of
+// its conversion budget at about a dozen states. A search that cannot close
+// the table within its fuel (1000 states) is refused here, by name.
 
-fn native_regex_text(name: String) → String {
+fn Regex::src(self r: Regex) → String {
+    match r {
+        NoMatch => "NoMatch",
+        Eps => "Eps",
+        Range(lo, hi) => "Range(" ++ nat_key(lo) ++ ", " ++ nat_key(hi) ++ ")",
+        Seq(a, b) => "Seq(" ++ a.src() ++ ", " ++ b.src() ++ ")",
+        Alt(a, b) => "Alt(" ++ a.src() ++ ", " ++ b.src() ++ ")",
+        Star(q) => "Star(" ++ q.src() ++ ")",
+    }
+}
+
+// Items separated by commas.
+fn Regex::commas<A>(xs: List<A>, f: A → String) → String {
+    match xs { Nil => "", Cons(x, rest) => rest.foldl(λ acc y => acc ++ ", " ++ f(y), f(x)) }
+}
+
+fn Row::src(self row: Row) → String {
+    "Row(" ++ row.expr.src() ++ ", " ++ (match row.accept { True => "True", False => "False" }) ++ ", ["
+        ++ Regex::commas(row.next, nat_key) ++ "])"
+}
+
+fn Table::src(self T: Table) → String {
+    "Table([" ++ Regex::commas(T.cuts, nat_key) ++ "], [" ++ Regex::commas(T.rows, λ row => row.src()) ++ "])"
+}
+
+// `name::rows_k` for k = m-1 down to 0, each resting on the one after it.
+fn native_regex_rows(name: String, m: Nat) → String {
+    match m {
+        Zero => "",
+        Succ(k) => {
+            let t = name ++ "::table()";
+            "theorem " ++ name ++ "::rows_" ++ nat_key(k) ++ "(): Table::rows_ok_from(" ++ t ++ ", " ++ nat_key(k) ++ ") = True { Table::rows_ok_step("
+                ++ t ++ ", " ++ nat_key(k) ++ ", refl, " ++ name ++ "::rows_" ++ nat_key(m) ++ "()) }\n" ++ native_regex_rows(name, k)
+        },
+    }
+}
+
+fn native_regex_text(name: String, T: Table) → String {
     let t = name ++ "::table()";
     let r = name ++ "::term";
-    "fn " ++ t ++ " → Table { Regex::table(" ++ r ++ ", 1000) }\n"
-        ++ "theorem " ++ name ++ "::checked(): Table::check(" ++ t ++ ", " ++ r ++ ") = True { refl }\n"
+    let n = T.rows.len();
+    "fn " ++ t ++ " → Table { " ++ T.src() ++ " }\n"
+        ++ "theorem " ++ name ++ "::rows_" ++ nat_key(n) ++ "(): Table::rows_ok_from(" ++ t ++ ", " ++ nat_key(n) ++ ") = True { Table::rows_ok_end(" ++ t ++ ") }\n"
+        ++ native_regex_rows(name, n)
+        ++ "theorem " ++ name ++ "::checked(): Table::check(" ++ t ++ ", " ++ r ++ ") = True { Table::check_of_rows(" ++ t ++ ", " ++ r ++ ", refl, " ++ name ++ "::rows_0()) }\n"
         ++ "theorem " ++ name ++ "::fits(): Table::Fits(" ++ t ++ ") { decide }\n"
         ++ "theorem " ++ name ++ "::native(s: List<u8>): regex_run(Table::class_words(" ++ t ++ "), Table::words(" ++ t ++ "), s) = 1 ↔ Regex::Denotes("
         ++ r ++ ", Regex::codes(s)) { Regex::native_accepts(" ++ r ++ ", " ++ t ++ ", " ++ name ++ "::checked(), " ++ name ++ "::fits(), s) }\n"
 }
 
+// A search out of fuel leaves an entry past the rows; one that closed leaves
+// none, and the check is then the kernel's to run, row by row.
+fn Table::closed(self T: Table, n: Nat) → Bool { T.rows.all_bit(λ row => row.next.all_bit(λ t => Succ(t).leb(n))) }
+
+// The table is a parameter, not a `let`: a generator's `let` is evaluated
+// again at every use (issues/generator-let-recomputed-per-use.md).
+fn native_regex_found(name: String, source: String, r: Regex, T: Table) → Tac<List<Decl>> {
+    match T.closed(T.rows.len()) {
+        False => fail("native_regex: the table search for `" ++ source ++ "` did not close within 1000 states", []),
+        True => {
+            let ds <- regex_decls(name, <- regex_refs(), r);
+            pure(ds ++ [Decl(AsSource(native_regex_text(name, T)), name ++ "::native", [], NatLit(0), NatLit(0))])
+        },
+    }
+}
+
 fn native_regex(name: String, source: String) → Tac<List<Decl>> {
     match Regex::parse(source) {
         None => fail("native_regex: `" ++ source ++ "` is not a regular expression (an unclosed `(` or `[`, a stray `)` or postfix operator, or a trailing backslash)", []),
-        Some(r) => {
-            let ds <- regex_decls(name, <- regex_refs(), r);
-            pure(ds ++ [Decl(AsSource(native_regex_text(name)), name ++ "::native", [], NatLit(0), NatLit(0))])
-        },
+        Some(r) => native_regex_found(name, source, r, r.table(1000)),
     }
 }

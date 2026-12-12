@@ -134,8 +134,9 @@ an expression is its data, the two word lists `Table::class_words` and
 `Table::words`. `Regex::native_accepts` proves, for every checked table
 that fits, that it answers 1 exactly on the byte strings the expression
 denotes; `matchers.hthr` declares `[0-9a-f]+` and `[a-z_][a-z0-9_]*` by
-`native_regex def`, which publishes each table with that theorem at it, its
-check and size by evaluation.
+`native_regex def`, which publishes each table with that theorem at it, the
+table written out as a literal and its check proved one row per theorem
+(its size by evaluation).
 `crates/cli/tests/native_owned.rs` links the `.s` from C with the layouts
 `heather eval` prints and checks it against C matchers written by hand:
 

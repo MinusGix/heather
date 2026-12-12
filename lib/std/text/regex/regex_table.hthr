@@ -319,6 +319,51 @@ theorem Table::check_matches(self T: Table, r: Regex, ok: T.check(r) = True, w: 
 }
 
 // ---------------------------------------------------------------------------
+// The check in stages. One `refl` on the whole check runs out of the
+// kernel's conversion budget at about a dozen states (each row re-derives its
+// expression once per class); one theorem per row keeps every conversion the
+// size of a row, and these lemmas put the rows back together.
+
+fn Table::first_ok(self T: Table, r: Regex) → Bool { T.rows.nth(0).is_some_and(λ row => row.expr.eqb(r.simplify())) }
+
+fn Table::row_ok_at(self T: Table, k: Nat) → Bool {
+    match T.rows.nth(k) { None => True, Some(row) => T.row_ok(row) }
+}
+
+// The rows from `k` on pass.
+fn Table::rows_ok_from(self T: Table, k: Nat) → Bool { T.rows.drop(k).all_bit(λ row => T.row_ok(row)) }
+
+theorem Table::rows_head(self T: Table, ys: List<Row>):
+    (match ys.nth(0) { None => True, Some(row) => T.row_ok(row) }) = True
+        → ys.drop(1).all_bit(λ row => T.row_ok(row)) = True
+        → ys.all_bit(λ row => T.row_ok(row)) = True {
+    match ys {
+        Nil => λ _ _ => refl,
+        Cons(row, rest) => λ h t => {
+            let t0: (rest.all_bit(λ x => T.row_ok(x)) = True) = rewrite(rest.drop_zero(), in := t);
+            T.row_ok(row).and_true_of(rest.all_bit(λ x => T.row_ok(x)), h, t0)
+        },
+    }
+}
+
+theorem Table::rows_ok_end(self T: Table): T.rows_ok_from(T.rows.len()) = True {
+    let e: (T.rows.drop(T.rows.len()) = Nil) = T.rows.drop_len();
+    let none: ((Nil: List<Row>).all_bit(λ row => T.row_ok(row)) = True) = refl;
+    rewrite(sym(e), in := none)
+}
+
+theorem Table::rows_ok_step(self T: Table, k: Nat, here: T.row_ok_at(k) = True, rest: T.rows_ok_from(k + 1) = True): T.rows_ok_from(k) = True {
+    let h: ((match T.rows.nth(k) { None => True, Some(row) => T.row_ok(row) }) = True) = here;
+    let t: (T.rows.drop(k + 1).all_bit(λ row => T.row_ok(row)) = True) = rest;
+    T.rows_head(T.rows.drop(k), rewrite(T.rows.nth_drop(k), in := h), rewrite(T.rows.drop_succ(k), in := t))
+}
+
+theorem Table::check_of_rows(self T: Table, r: Regex, first: T.first_ok(r) = True, rows: T.rows_ok_from(0) = True): T.check(r) = True {
+    let all: (T.rows.all_bit(λ row => T.row_ok(row)) = True) = rewrite(T.rows.drop_zero(), in := rows);
+    T.first_ok(r).and_true_of(T.rows.all_bit(λ row => T.row_ok(row)), first, all)
+}
+
+// ---------------------------------------------------------------------------
 // The search. Nothing is proved about it: `Table::check` judges its answer.
 
 fn Regex::add_cut(bs: List<Nat>, b: Nat) → List<Nat> {
@@ -367,16 +412,28 @@ fn Regex::class_rep(bs: List<Nat>, k: Nat) → Nat {
     Cons(0, bs).find(λ p => Regex::class(bs, p).same(k)).unwrap_or(0)
 }
 
-// A derivative the search did not reach gets a row number past the table,
-// which the check refuses.
-fn Regex::row_of(bs: List<Nat>, states: List<Regex>, q: Regex) → Row {
-    Row(q, q.nullable(), List::range(bs.len() + 1).map(λ k =>
-        Regex::index_in(states, q.deriv_simp(Regex::class_rep(bs, k))).unwrap_or(states.len())))
+// A row's entries, by the classes' codes in class order (`reps`, found once
+// per table). A derivative the search did not reach gets a row number past
+// the table, which the check refuses.
+fn Regex::row_of(reps: List<Nat>, states: List<Regex>, q: Regex) → Row {
+    Row(q, q.nullable(), reps.map(λ p => Regex::index_in(states, q.deriv_simp(p)).unwrap_or(states.len())))
 }
 
-// The table of `r`, exploring at most `fuel` states.
-fn Regex::table(self r: Regex, fuel: Nat) → Table {
-    let bs = r.cuts(Nil);
-    let states = Regex::explore(fuel, Cons(0, bs), [r.simplify()], 0);
-    Table(bs, states.map(λ q => Regex::row_of(bs, states, q)))
+fn Regex::table_of(bs: List<Nat>, reps: List<Nat>, states: List<Regex>) → Table {
+    Table(bs, states.map(λ q => Regex::row_of(reps, states, q)))
 }
+
+fn Regex::table_by(self r: Regex, fuel: Nat, bs: List<Nat>, reps: List<Nat>) → Table {
+    Regex::table_of(bs, reps, Regex::explore(fuel, reps, [r.simplify()], 0))
+}
+
+fn Regex::table_cut(self r: Regex, fuel: Nat, bs: List<Nat>) → Table {
+    r.table_by(fuel, bs, List::range(bs.len() + 1).map(λ k => Regex::class_rep(bs, k)))
+}
+
+// The table of `r`, exploring at most `fuel` states. Codes of one class have
+// the same derivatives, so the search derives by one code per class. (Each
+// stage is its own function: the evaluator shares a function's arguments,
+// where a `let` would be recomputed at every use, the exploration once per
+// row.)
+fn Regex::table(self r: Regex, fuel: Nat) → Table { r.table_cut(fuel, r.cuts(Nil)) }

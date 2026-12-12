@@ -39,6 +39,11 @@ theorem starved_runs(s: List<u8>): regex_run(starved().class_words(), starved().
     starved().run_words(starved_fits(), s)
 }
 theorem starved_dead(): regex_run(starved().class_words(), starved().words(), [49, 97]) = 0 { refl }
+// Its staged check fails at the first row, as the whole one does, and the
+// frontend's cheaper test, an entry past the rows, already refuses it.
+theorem starved_row(): starved().row_ok_at(0) = False { refl }
+theorem starved_open(): starved().closed(starved().rows.len()) = False { refl }
+theorem hex_closed(): hex_table().closed(hex_table().rows.len()) = True { refl }
 
 // The layout's lists, evaluated.
 theorem hex_classes(): hex_table().classes().take(50) = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2] { refl }
@@ -49,6 +54,19 @@ native_regex def digits = "[0-9]+";
 theorem digits_native(s: List<u8>): regex_run(digits::table().class_words(), digits::table().words(), s) = 1 ↔ digits::term.Denotes(Regex::codes(s)) { digits::native(s) }
 theorem digits_run(): regex_run(digits::table().class_words(), digits::table().words(), [55, 48]) = 1 { refl }
 theorem digits_meaning(): digits("70") = True { refl }
+
+// Tables past where one `refl` on the whole check runs out of the kernel's
+// conversion budget (about a dozen states): ten keywords (42 rows) and a
+// token grammar (35 rows, 48 classes), checked a row per theorem.
+native_regex def keywords = "fn|theorem|match|let|import|record|inductive|owned|runtime|where";
+theorem keywords_rows(): keywords::table().rows.len() = 42 { refl }
+theorem keywords_where(): regex_run(keywords::table().class_words(), keywords::table().words(), [119, 104, 101, 114, 101]) = 1 { refl }
+theorem keywords_wher(): regex_run(keywords::table().class_words(), keywords::table().words(), [119, 104, 101, 114]) = 0 { refl }
+
+native_regex def tokens = "fn|theorem|match|let|import|record|[a-z_][a-zA-Z0-9_]*|0x[0-9a-fA-F_]+|[0-9][0-9_]*|::|->|=>|==|<=|>=|[-+*/<>=:;,.(){}]";
+theorem tokens_rows(): tokens::table().rows.len() = 35 { refl }
+theorem tokens_hex(): regex_run(tokens::table().class_words(), tokens::table().words(), [48, 120, 70, 95]) = 1 { refl }
+theorem tokens_arrow_eq(): regex_run(tokens::table().class_words(), tokens::table().words(), [45, 62, 61]) = 0 { refl }
 
 // expect-error: is not a regular expression
 native_regex def broken = "[0-9";
