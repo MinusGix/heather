@@ -1367,6 +1367,19 @@ theorem slot_at_put_other_lane(slots: List<SwissEntry>, ga, la: Nat, e: SwissEnt
     slot_at_put_other(slots, 8 * ga + la, e, 8 * g + l, slot_idx_ne(g, l, ga, la, ll, ll0, ne))
 }
 
+// An empty lane away from the write was already empty. Only the written
+// lane needs a reason why the old group had an empty lane.
+theorem group_empty_before_write(ctrl, ctrl2: List<u64>, ga, la: Nat,
+    other: (g, l: Nat) → l < 8 → ((g = ga ∧ l = la) → False) → ctrl_byte_at(ctrl2, g, l) = ctrl_byte_at(ctrl, g, l),
+    here: SlotEmpty(ctrl2, ga, la) → GroupHasEmpty(ctrl, ga), g: Nat, he: GroupHasEmpty(ctrl2, g)):
+    GroupHasEmpty(ctrl, g) {
+    let ⟨l, ll, e80⟩ = he;
+    let old: (SlotEmpty(ctrl, g, l) → GroupHasEmpty(ctrl, g)) = λ h => Exists(l, And(ll, h));
+    let lift: (SlotEmpty(ctrl2, g, l) → GroupHasEmpty(ctrl, g)) =
+        by frame_cases(old, [FrameCase(dec_slot_pair(g, l, ga, la), here)], [other]);
+    lift(e80)
+}
+
 // Helper 4D.1: Updating an existing key's value in place preserves `SwissValid` and all other keys.
 theorem swiss_update_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     len_u, empties_u, key, val: u64, g0, l0: Nat,
@@ -1475,24 +1488,35 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
     };
     InsertResultSpec(
         valid := {
-            let emp_mono: ((g: Nat) → GroupHasEmpty(ctrl2, g) → GroupHasEmpty(ctrl, g)) = λ g he => {
-                let ⟨l, ll, e80⟩ = he;
-                match dec_slot_pair(g, l, ga, la) {
-                    Inl(eqp) => {
-                        let e80_a: (ctrl_byte_at(ctrl2, ga, la) = 0x80) =
-                            rewrite(eqp.right, eqp.left, in := e80);
-                        let eq: (h2 = 0x80) = trans(sym(cb_same), e80_a);
-                        false_elim({ bv_omega })
-                    },
-                    Inr(nep) => { let cb_eq = cb_other(g, l, ll, nep); Exists(l, And(ll, trans(sym(cb_eq), e80))) },
-                }
-            };
-            let old_key_of: ((g, l: Nat) → g < ctrl2.len() → l < 8 → SlotFull(ctrl2, g, l) →
-                ((g = ga ∧ l = la) → False) → HasKeyAt(ctrl, slots, g, l, slot_at(slots2, 8 * g + l).key)) =
-                λ g l hg hl fg nep => {
-                    let cb_eq = cb_other(g, l, hl, nep);
-                    let sl_eq = sl_other(g, l, hl, nep);
-                    HasKeyAt({ rewrite sym(ctrl.len_put(ga, aw2)); hg }, hl, slot_full_of_eq(ctrl2, ctrl, g, l, cb_eq, fg), sym(cong(sl_eq)))
+            let emp_mono = group_empty_before_write(ctrl, ctrl2, ga, la, cb_other, λ e => {
+                let eq: (h2 = 0x80) = trans(sym(cb_same), e);
+                false_elim({ bv_omega })
+            });
+            let tag_here: (ctrl_byte_at(ctrl2, ga, la) = swiss_h2(slot_at(slots2, idx0).key)) =
+                { rewrite cb_same, written; refl };
+            // A second full lane with the written key would contradict freshness.
+            let absent: ((g, l: Nat) → g < ctrl.len() → l < 8 → SlotFull(ctrl, g, l) →
+                slot_at(slots, 8 * g + l).key = slot_at(slots2, idx0).key → g = ga ∧ l = la) =
+                λ g l gl ll full eq => false_elim(nm(Exists(g, Exists(l, HasKeyAt(gl, ll, full, trans(eq, written))))));
+            let same: (ga = ga ∧ la = la) = And(refl, refl);
+            let unique: ((g, l: Nat) → g < ctrl2.len() → l < 8 → SlotFull(ctrl2, g, l) →
+                slot_at(slots2, 8 * g + l).key = slot_at(slots2, idx0).key → g = ga ∧ l = la) =
+                λ g l => by frame_cases(absent(g, l), [FrameCase(dec_slot_pair(g, l, ga, la), same)],
+                    [ctrl.len_put(ga, aw2), cb_other, sl_other]);
+            let unique_rev: ((g, l: Nat) → g < ctrl2.len() → l < 8 → SlotFull(ctrl2, g, l) →
+                slot_at(slots2, idx0).key = slot_at(slots2, 8 * g + l).key → ga = g ∧ la = l) =
+                λ g l gl ll full eq => {
+                    let p = unique(g, l, gl, ll, full, sym(eq));
+                    And(sym(p.left), sym(p.right))
+                };
+            let probe_here: ((step, s: Nat) → step < ng → probe_group(m, swiss_h1(slot_at(slots2, idx0).key), step) = ga →
+                s < step → ¬GroupHasEmpty(ctrl2, probe_group(m, swiss_h1(slot_at(slots2, idx0).key), s))) =
+                λ step s => {
+                    rewrite written;
+                    λ sl pg ss he => {
+                        let eq = probe_group_injective(m, swiss_h1(key), step, sa, sl, h_sa, pg);
+                        h_no_emp(s, { omega }, emp_mono(probe_group(m, swiss_h1(key), s), he))
+                    }
                 };
             v with {
                 ctrl_len = cl2,
@@ -1502,56 +1526,14 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
                 len_eq = len2_eq,
                 empties_eq = emp2_pair.left,
                 empties_pos = emp2_pair.right,
-                tag_sound = λ g lane gl ll full => match dec_slot_pair(g, lane, ga, la) {
-                    Inl(eqp) => { rewrite eqp.left, eqp.right, cb_same, s0; refl },
-                    Inr(nep) => {
-                        let hk = old_key_of(g, lane, gl, ll, full, nep);
-                        trans(cb_other(g, lane, ll, nep), trans(v.tag_sound(g, lane, hk.group_lt, ll, hk.full), cong_fn(swiss_h2, hk.key_eq)))
-                    },
-                },
-                no_dup = λ g1 l1 g2 l2 hg1 hl1 hg2 hl2 f1 f2 keq => match dec_slot_pair(g1, l1, ga, la) {
-                    Inl(p1) => match dec_slot_pair(g2, l2, ga, la) {
-                        Inl(p2) => And(trans(p1.left, sym(p2.left)), trans(p1.right, sym(p2.right))),
-                        Inr(np2) => {
-                            let hk2 = old_key_of(g2, l2, hg2, hl2, f2, np2);
-                            let k_eq: (slot_at(slots, 8 * g2 + l2).key = key) = { rewrite hk2.key_eq, sym(keq), p1.left, p1.right, s0; refl };
-                            false_elim(nm(Exists(g2, Exists(l2, HasKeyAt(hk2.group_lt, hl2, hk2.full, k_eq)))))
-                        },
-                    },
-                    Inr(np1) => match dec_slot_pair(g2, l2, ga, la) {
-                        Inl(p2) => {
-                            let hk1 = old_key_of(g1, l1, hg1, hl1, f1, np1);
-                            let k_eq: (slot_at(slots, 8 * g1 + l1).key = key) = { rewrite hk1.key_eq, keq, p2.left, p2.right, s0; refl };
-                            false_elim(nm(Exists(g1, Exists(l1, HasKeyAt(hk1.group_lt, hl1, hk1.full, k_eq)))))
-                        },
-                        Inr(np2) => {
-                            let hk1 = old_key_of(g1, l1, hg1, hl1, f1, np1);
-                            let hk2 = old_key_of(g2, l2, hg2, hl2, f2, np2);
-                            v.no_dup(g1, l1, g2, l2, hk1.group_lt, hl1, hk2.group_lt, hl2, hk1.full, hk2.full,
-                                trans(hk1.key_eq, trans(keq, sym(hk2.key_eq))))
-                        },
-                    },
-                },
-                probe_closed = λ g lane step s gl ll full sl pg ss he2 => {
-                    let he1 = emp_mono(probe_group(m, swiss_h1(slot_at(slots2, 8 * g + lane).key), s), he2);
-                    match dec_slot_pair(g, lane, ga, la) {
-                        Inl(eqp) => {
-                            let idx_eq: (8 * g + lane = idx0) = { let eg = eqp.left; let el = eqp.right; omega };
-                            let k_eq: (slot_at(slots2, 8 * g + lane).key = key) =
-                                trans(cong_fn(λ idx => slot_at(slots2, idx).key, idx_eq), cong_fn(λ e => e.key, s0));
-                            let pg_k: (probe_group(m, swiss_h1(key), step) = ga) =
-                                trans(cong_fn(λ k => probe_group(m, swiss_h1(k), step), sym(k_eq)), trans(pg, eqp.left));
-                            let step_eq = probe_group_injective(m, swiss_h1(key), step, sa, sl, h_sa, pg_k);
-                            h_no_emp(s, { omega }, j(cong_fn(λ k => probe_group(m, swiss_h1(k), s), k_eq), λ x _ => GroupHasEmpty(ctrl, x), he1))
-                        },
-                        Inr(nep) => {
-                            let hk = old_key_of(g, lane, gl, ll, full, nep);
-                            v.probe_closed(g, lane, step, s, hk.group_lt, ll, hk.full, sl,
-                                trans(cong(hk.key_eq), pg), ss,
-                                j(cong_fn(λ k => probe_group(m, swiss_h1(k), s), sym(hk.key_eq)), λ x _ => GroupHasEmpty(ctrl, x), he1))
-                        },
-                    }
-                },
+                tag_sound = λ g l => by frame_cases(v.tag_sound(g, l),
+                    [FrameCase(dec_slot_pair(g, l, ga, la), tag_here)], [ctrl.len_put(ga, aw2), cb_other, sl_other]),
+                no_dup = λ g l j k => by frame_cases(v.no_dup(g, l, j, k),
+                    [FrameCase(dec_slot_pair(g, l, ga, la), unique_rev(j, k)), FrameCase(dec_slot_pair(j, k, ga, la), unique(g, l))],
+                    [ctrl.len_put(ga, aw2), cb_other, sl_other]),
+                probe_closed = λ g l step s => by frame_cases(v.probe_closed(g, l, step, s),
+                    [FrameCase(dec_slot_pair(g, l, ga, la), probe_here(step, s))],
+                    [ctrl.len_put(ga, aw2), cb_other, sl_other], via := [emp_mono]),
             }
         },
         maps_key := Exists(ga, Exists(la, HasBindingAt(
@@ -1713,7 +1695,6 @@ theorem swiss_remove_present_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEnt
     let code: u64 = if !(emp.eq_bit(0)) { 2 } else { 1 };
     let w2 = set_ctrl_byte(w, BitVec::ofNat(l0), tag);
     let ctrl2 = ctrl.put(g0, w2);
-    let cl2: (ctrl2.len() = ng) = trans(ctrl.len_put(g0, w2), v.ctrl_len);
     let tag_ff: ((tag & 0xff) = tag) = match emp.eq_bit(0) { True => refl, False => refl };
     let tag_valid: ValidCtrlByte(tag & 0xff) = {
         rewrite tag_ff;
@@ -1772,40 +1753,24 @@ theorem swiss_remove_present_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEnt
             },
         }
     };
-    // CROWN JEWEL: Abseil tombstone-avoiding deletion preserves `GroupHasEmpty(ctrl2, g) → GroupHasEmpty(ctrl, g)`!
-    let emp_mono: ((g: Nat) → GroupHasEmpty(ctrl2, g) → GroupHasEmpty(ctrl, g)) = λ g he => {
-        let ⟨l, ll, e80⟩ = he;
-        match dec_slot_pair(g, l, g0, l0) {
-            Inl(eqp) => {
-                let emp_nz: (emp ≠ 0) = λ z => {
-                    let tag_fe: (tag = 0xfe) = cong_fn(λ (x: u64) => if !(x.eq_bit(0)) { (0x80: u64) } else { 0xfe }, z);
-                    let e80_0: (ctrl_byte_at(ctrl2, g0, l0) = 0x80) =
-                        rewrite(eqp.right, eqp.left, in := e80);
-                    let bad: ((0xfe: u64) = 0x80) = trans(sym(tag_fe), trans(sym(cb_same), e80_0));
-                    bv_omega
-                };
-                rewrite eqp.left;
-                swar_match_empty_has_lane(w, vw, emp_nz)
-            },
-            Inr(nep) => { let cb_eq = cb_other(g, l, ll, nep); Exists(l, And(ll, trans(sym(cb_eq), e80))) },
-        }
-    };
+    // Deletion writes an empty byte only if this group already had one.
+    let emp_mono = group_empty_before_write(ctrl, ctrl2, g0, l0, cb_other, λ e80 => {
+        let emp_nz: (emp ≠ 0) = λ z => {
+            let tag_fe: (tag = 0xfe) = cong_fn(λ (x: u64) => if !(x.eq_bit(0)) { (0x80: u64) } else { 0xfe }, z);
+            let bad: ((0xfe: u64) = 0x80) = trans(sym(tag_fe), trans(sym(cb_same), e80));
+            bv_omega
+        };
+        swar_match_empty_has_lane(w, vw, emp_nz)
+    });
     let vacant: (¬SlotFull(ctrl2, g0, l0)) = λ f => tag_not_full(rewrite(sym(cb_same), f));
     let away = other_lane_of_full(ctrl2, g0, l0, vacant);
     let maps_other: ((k2, val2: u64) → k2 ≠ key → (SwissMaps(ctrl2, slots, k2, val2) ↔ SwissMaps(ctrl, slots, k2, val2))) =
         λ k2 val2 ne => by frame_iff([ctrl.len_put(g0, w2), cb_other],
             via := [away, other_lane_of_key(slots, g0, l0, key, k2, k0_eq, ne)]);
+    let valid_ctrl = valid_ctrl_put_byte(ctrl, g0, l0, tag, v.valid_ctrl, g0_lt_ctrl, l0_lt, tag_valid);
     RemoveResultSpec(
-        valid := v with {
-            ctrl_len = cl2,
-            valid_ctrl = λ g gl => valid_ctrl_put_byte(ctrl, g0, l0, tag, v.valid_ctrl, g0_lt_ctrl, l0_lt, tag_valid, g, gl),
-            len_eq = len2_eq,
-            empties_eq = emp2_pair.left,
-            empties_pos = emp2_pair.right,
-            tag_sound = by frame_from(v.tag_sound, [ctrl.len_put(g0, w2), cb_other], via := [away]),
-            no_dup = by frame_from(v.no_dup, [ctrl.len_put(g0, w2), cb_other], via := [away]),
-            probe_closed = by frame_from(v.probe_closed, [ctrl.len_put(g0, w2), cb_other], via := [away, emp_mono]),
-        },
+        valid := by frame_rebuild(v, [valid_ctrl, len2_eq, emp2_pair.left, emp2_pair.right],
+            [ctrl.len_put(g0, w2), cb_other], via := [away, emp_mono]),
         not_has_key := λ h => {
             let ⟨g, l, hk⟩ = h;
             let old: HasKeyAt(ctrl, slots, g, l, key) = by frame_from(hk, [ctrl.len_put(g0, w2), cb_other], via := [away]);

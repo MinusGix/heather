@@ -121,7 +121,7 @@ fn frame_premise(facts: List<Expr>) → Tac<Expr> {
 // reads committed types and cannot solve a hole. Only applying the slots
 // of a matching law needs a checkpoint for backtracking.
 record FrameLaw { proof: Expr, ty: Handle }
-record FrameHints { laws: List<FrameLaw>, via: List<FrameLaw> }
+record FrameHints { laws: List<FrameLaw>, via: List<FrameLaw>, inputs: List<LocalInfo> }
 
 fn frame_prepare(es: List<Expr>) → Tac<List<FrameLaw>> {
     match es {
@@ -163,13 +163,28 @@ fn frame_via(via: List<FrameLaw>, premise, fallback: Tac<Expr>) → Tac<Expr> {
     }
 }
 
+// Bounds and occupancy usually come from the binders just opened for
+// this field. Try those before projecting earlier fields of a large record.
+fn frame_guard(inputs: List<LocalInfo>, facts: List<Expr>) → Tac<Expr> {
+    match inputs {
+        Nil => frame_premise(facts),
+        Cons(_, _) => {
+            let g <- goal();
+            match <- attempt(assumption_among(g.target, inputs, [])) {
+                Done(p) => pure(p),
+                Failed(_, _) => frame_premise(facts),
+            }
+        },
+    }
+}
+
 // Instantiate a quantified equation only at the changed read.
 fn frame_rule(hints: FrameHints, facts: List<Expr>, a, b: Handle) → Tac<Option<Expr>> {
     let g <- goal();
     match <- as_type(Equation(Hd(a), Hd(b))) {
         Refused(_) => pure(None),
         Accepted(ty) => {
-            let from_facts = frame_premise(facts);
+            let from_facts = frame_guard(hints.inputs, facts);
             frame_match(hints.laws, GoalInfo(ty, g.locals), frame_via(hints.via, from_facts, from_facts))
         },
     }
@@ -246,12 +261,12 @@ fn frame_alias(e: Expr, src: Handle, how: TransportRule) → Tac<Expr> {
 
 // A one-way implication suffices for a function argument. Under ¬P the
 // argument is a proof of P, so this also handles contrapositive reasoning.
-fn frame_input(via: List<FrameLaw>, a, b: LocalInfo, fallback: Tac<Expr>) → Tac<Expr> {
+fn frame_input(via: List<FrameLaw>, a, b: LocalInfo, premise, fallback: Tac<Expr>) → Tac<Expr> {
     match via {
         Nil => fallback,
         Cons(_, _) => match <- frame_same(a.ty, b.ty) {
             True => pure(Local(a.ref)),
-            False => frame_via(via, exact(Local(a.ref)), fallback),
+            False => frame_via(via, premise, fallback),
         },
     }
 }
@@ -270,7 +285,6 @@ fn frame_go(fuel: Nat, e: Expr, hints: FrameHints, facts: List<Expr>) → Tac<Ex
             Zero => fail("frame_from: depth limit", []),
             Succ(d) => {
                 let how = TransportRule(frame_same, λ a b => frame_eq(hints, facts, a, b), exact(e));
-                let sub = λ (x: Expr) => frame_go(d, x, hints, facts);
                 let target <- view(g.target);
                 let negated = match hints.via {
                     Nil => False,
@@ -288,8 +302,14 @@ fn frame_go(fuel: Nat, e: Expr, hints: FrameHints, facts: List<Expr>) → Tac<Ex
                         let o <- frame_open(g.target, negated);
                         let s <- frame_open(src, negated);
                         let ls = Cons(o.local, g.locals);
-                        let a <- focus(GoalInfo(s.local.ty, ls), frame_input(hints.via, o.local, s.local, sub(Local(o.local.ref))));
-                        let p <- focus(GoalInfo(o.body, ls), sub(App(e, a)));
+                        // The implication may change one argument while a read
+                        // law changes another. Disable via on its premises.
+                        let x = Local(o.local.ref);
+                        let under = FrameHints(hints.laws, hints.via, Cons(o.local, hints.inputs));
+                        let premise = frame_go(d, x, FrameHints(hints.laws, [], under.inputs), facts);
+                        let fallback = frame_go(d, x, under, facts);
+                        let a <- focus(GoalInfo(s.local.ty, ls), frame_input(hints.via, o.local, s.local, premise, fallback));
+                        let p <- focus(GoalInfo(o.body, ls), frame_go(d, App(e, a), under, facts));
                         pure(Lam(o.local.ref, p))
                     },
                     False => match <- attempt(transport_by(8, e, src, how)) {
@@ -321,7 +341,7 @@ fn frame_go(fuel: Nat, e: Expr, hints: FrameHints, facts: List<Expr>) → Tac<Ex
 fn frame_setup(laws, via: List<Expr>) → Tac<FrameHints> {
     let eqs <- frame_prepare(laws);
     let rules <- frame_prepare(via);
-    pure(FrameHints(eqs, rules))
+    pure(FrameHints(eqs, rules, []))
 }
 
 fn frame_from(e: Expr, laws: List<Expr>, via: List<Expr> := []) → Tac<Expr> {
@@ -337,4 +357,103 @@ fn frame_iff(laws: List<Expr>, via: List<Expr> := []) → Tac<Expr> {
         Cons(x, _) => complete(frame_go(32, Local(x.ref), hints, [])),
         Nil => fail("frame_iff: expected an implication", []),
     }))))
+}
+
+// A read can hit the changed location or miss it. Each hit supplies a
+// proof at that location. Only the miss continues with the next decision.
+record FrameCase { decision: Expr, here: Expr }
+
+// Ignore unused hypotheses on the hit path. The specialized proof may
+// also need some of the hypotheses in a different order.
+fn frame_here(n: Nat, here: Expr) → Tac<Expr> {
+    match n {
+        Zero => fail("frame_cases: too many binders", []),
+        Succ(d) => {
+            let g <- goal();
+            match <- view(g.target) {
+                HPi(_) => intro(frame_here(d, here)),
+                _ => match <- attempt(complete(apply(here, assumption()))) {
+                    Done(p) => pure(p),
+                    Failed(_, notes) => fail("frame_cases: the hit proof does not establish the updated case", notes),
+                },
+            }
+        },
+    }
+}
+
+// Substitute the coordinates in the whole goal, including the domains of
+// unopened binders. A packed index may supply several equalities at once.
+fn frame_at(eqs: List<Expr>, here: Expr) → Tac<Expr> {
+    match eqs {
+        Nil => frame_here(32, here),
+        Cons(eq, rest) => {
+            let ty <- infer(eq).or_fail("frame_cases: ");
+            match <- view(ty) {
+                HEq(x, y) => {
+                    let g <- goal();
+                    let motive <- abstract_over(g.target, Hd(x)).or_fail("frame_cases: ");
+                    let t <- as_type(App(Hd(motive), Hd(y))).or_fail("frame_cases: ");
+                    let p <- focus(GoalInfo(t, g.locals), frame_at(rest, here));
+                    let r <- lookup("logic::eq_subst_l").or_fail("frame_cases: ");
+                    pure(apps(Global(r), [Blank, Blank, Blank, Hd(motive), eq, p]))
+                },
+                _ => fail("frame_cases: expected a coordinate equality", []),
+            }
+        },
+    }
+}
+
+fn frame_hit(b: Branch, here: Expr) → Tac<Expr> {
+    match b.fields {
+        Cons(eq, Nil) => match <- fields(Hd(eq)) {
+            Accepted(fs) => frame_at(fs.fields.map(λ f => Hd(f.term)), here),
+            Refused(_) => frame_at([Hd(eq)], here),
+        },
+        _ => fail("frame_cases: expected a decision carrying equality evidence", []),
+    }
+}
+
+fn frame_split(changes: List<FrameCase>, e: Expr, hints: FrameHints, apart: List<Expr>) → Tac<Expr> {
+    match changes {
+        Nil => frame_go(32, e, hints, apart),
+        Cons(c, rest) => {
+            let g <- goal();
+            let sp <- branches(c.decision, g.target).or_fail("frame_cases: ");
+            match sp.branches {
+                Cons(hit, Cons(miss, Nil)) => {
+                    let yes <- focus(GoalInfo(hit.goal, hit.locals ++ g.locals), frame_hit(hit, c.here));
+                    // Keep evidence from every miss available to the read laws.
+                    let no <- focus(GoalInfo(miss.goal, miss.locals ++ g.locals), frame_split(rest, e, hints, miss.fields.map(λ h => Hd(h)) ++ apart));
+                    let proof <- close(sp.id, [yes, no]).or_fail("frame_cases: ");
+                    pure(Hd(proof))
+                },
+                _ => fail("frame_cases: expected a two-way decision", []),
+            }
+        },
+    }
+}
+
+fn frame_cases(e: Expr, changes: List<FrameCase>, laws: List<Expr>, via: List<Expr> := []) → Tac<Expr> {
+    let hints <- frame_setup(laws, via);
+    complete(frame_split(changes, e, hints, []))
+}
+
+// Replace whole fields by type, then frame the remaining fields in order.
+// Replacements apply only to this record, never to nested witnesses.
+fn frame_override(proofs: List<FrameLaw>, target: Handle, fallback: Tac<Expr>) → Tac<Expr> {
+    match proofs {
+        Nil => fallback,
+        Cons(p, rest) => match <- defeq(Hd(p.ty), Hd(target)) {
+            True => pure(p.proof),
+            False => frame_override(rest, target, fallback),
+        },
+    }
+}
+
+fn frame_rebuild(e: Expr, proofs, laws: List<Expr>, via: List<Expr> := []) → Tac<Expr> {
+    let hints <- frame_setup(laws, via);
+    let old <- fields(e).or_fail("frame_rebuild: ");
+    let replacements <- frame_prepare(proofs);
+    complete(frame_record(old, λ x prev => goal().bind(λ g =>
+        frame_override(replacements, g.target, frame_go(32, x, hints, Cons(e, prev))))))
 }

@@ -205,7 +205,27 @@ Prefer these over hand-written `j` motives:
   `frame_from` also use `via` for function arguments. Given
   `back: (i: Nat) → after(i) → before(i)`, the proof
   `by frame_from(old, [], via := [back])` carries
-  `old: (i: Nat) → ¬before(i)` to `(i: Nat) → ¬after(i)`.
+  `old: (i: Nat) → ¬before(i)` to `(i: Nat) → ¬after(i)`. If the
+  index also changes, a read equation can transport the argument of
+  `back`. The tactic disables `via` while doing that transport.
+- **Split on the changed index** when the law requires a miss and the
+  written value needs its own proof. For a goal `g(i) < 8`, given
+  `old: f(i) < 8`, `here: g(at) < 8` and
+  `keep: (j: Nat) → j ≠ at → g(j) = f(j)`, write
+  `by frame_cases(old, [FrameCase(i.eq_dec(at), here)], [keep])`.
+  Each decision has two branches. On a hit the tactic substitutes the
+  equality (or a record of coordinate equalities) from left to right in
+  the whole goal, then applies the supplied proof using local assumptions.
+  Only a miss continues to the next decision. After all misses the tactic
+  uses their evidence with `frame_from`. See the two reads in the
+  `no_dup` field of `swiss_insert_fresh_valid`.
+- **Rebuild an invariant with changed fields** using
+  `by frame_rebuild(old, [new_count, new_bound], [keep], via := [away])`.
+  For each top-level field in constructor order, the first supplied
+  proof whose type matches wins. Remaining fields use the corresponding
+  old projection and the read laws. Use an explicit record update if
+  fields of the same type need different values. See
+  `swiss_remove_present_valid` in [swiss_table.hthr](../lib/std/data/swiss_table.hthr).
 - **`by cs_grind()` first-order** (blackboard-solvers-design §3.4–3.5):
   unfolds transparent predicate aliases (`fn Has(…) → Type { ∃ g, … }`),
   rebuilds nested `∃` goals from the witnesses a hypothesis carries (across

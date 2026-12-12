@@ -113,3 +113,78 @@ theorem backwards_implication(before, after: Nat → Type, old: (i: Nat) → ¬b
     forward: (i: Nat) → before(i) → after(i)): (i: Nat) → ¬after(i) {
     by frame_from(old, [], via := [forward])
 }
+
+theorem after_one_write(f, g: Nat → Nat, at, i: Nat, here: g(at) < 8,
+    old: f(i) < 8, keep: (j: Nat) → j ≠ at → g(j) = f(j)): g(i) < 8 {
+    by frame_cases(old, [FrameCase(i.eq_dec(at), here)], [keep])
+}
+
+theorem after_two_writes(f, g: Nat → Nat, a, b, i: Nat, ha: g(a) < 8, hb: g(b) < 8,
+    old: f(i) < 8, keep: (j: Nat) → j ≠ a → j ≠ b → g(j) = f(j)): g(i) < 8 {
+    by within_requests(130, frame_cases(old, [FrameCase(i.eq_dec(a), ha), FrameCase(i.eq_dec(b), hb)], [keep]))
+}
+
+theorem after_packed_write(f, g: Nat → Nat → Nat, a, b, i, j: Nat, here: g(a, b) = 0,
+    d: (i = a ∧ j = b) ∨ ((i = a ∧ j = b) → False),
+    old: j < 8 → f(i, j) = 0,
+    keep: (u, v: Nat) → v < 8 → ((u = a ∧ v = b) → False) → g(u, v) = f(u, v)):
+    j < 8 → g(i, j) = 0 {
+    by within_requests(130, frame_cases(old, [FrameCase(d, here)], [keep]))
+}
+
+theorem changed_probe(before, after: Nat → Type, f, g: Nat → Nat, i: Nat, old: ¬before(f(i)),
+    keep: g(i) = f(i), back: (j: Nat) → after(j) → before(j)): ¬after(g(i)) {
+    by frame_from(old, [keep], via := [back])
+}
+
+// expect-error: the hit proof does not establish
+theorem wrong_hit(f, g: Nat → Nat, at, i: Nat, here: g(at) = 9,
+    old: f(i) < 8, keep: (j: Nat) → j ≠ at → g(j) = f(j)): g(i) < 8 {
+    by frame_cases(old, [FrameCase(i.eq_dec(at), here)], [keep])
+}
+
+// expect-error: missing equality
+theorem missing_miss(f, g: Nat → Nat, at, i: Nat, here: g(at) < 8, old: f(i) < 8): g(i) < 8 {
+    by frame_cases(old, [FrameCase(i.eq_dec(at), here)], [])
+}
+
+record Counted(f: Nat → Nat, n: Nat) { count: f(0) = n, tail: (i: Nat) → f(i + 1) = 0 }
+
+theorem new_count(f, g: Nat → Nat, m, n: Nat, old: Counted(f, m), h: g(0) = n,
+    keep: (i: Nat) → g(i + 1) = f(i + 1)): Counted(g, n) {
+    by within_requests(130, frame_rebuild(old, [h], [keep]))
+}
+
+// expect-error: field `tail`
+theorem missing_tail(f, g: Nat → Nat, m, n: Nat, old: Counted(f, m), h: g(0) = n): Counted(g, n) {
+    by frame_rebuild(old, [h], [])
+}
+
+// The replacement for the witness changes the type of the next field.
+theorem new_witness(f, g: Nat → Nat, old: ∃ i: Nat, f(i) = 0, j: Nat, h: g(j) = 0):
+    ∃ i: Nat, g(i) = 0 {
+    by frame_rebuild(old, [j, h], [])
+}
+
+// Even when a read equation is available, the argument of a via rule
+// cannot use a second implication.
+// expect-error: missing equality
+theorem chained_probe(before, middle, after: Nat → Type, f, g: Nat → Nat, i: Nat, old: ¬before(f(i)),
+    keep: g(i) = f(i), first: (j: Nat) → middle(j) → before(j), second: (j: Nat) → after(j) → middle(j)):
+    ¬after(g(i)) {
+    by frame_from(old, [keep], via := [first, second])
+}
+
+// The final field uses a local bound. Searching the earlier fields for
+// that bound first would make its cost grow with the invariant.
+record BoundedReads(f: Nat → Nat, n: Nat) {
+    nonempty: 0 < n,
+    fits: n < 1024,
+    even: n % 2 = 0,
+    small: (i: Nat) → i < n → f(i) < 8,
+}
+
+theorem bounded_after_write(f, g: Nat → Nat, n: Nat, old: BoundedReads(f, n),
+    keep: (i: Nat) → i < n → g(i) = f(i)): BoundedReads(g, n) {
+    by within_requests(135, frame_from(old, [keep]))
+}
