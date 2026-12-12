@@ -1,6 +1,7 @@
 import logic;
 import nat;
 import list;
+import option;
 import owned;
 import owned_laws;
 import proof_context for tactics;
@@ -126,6 +127,96 @@ theorem cache_without_payload(tag, value, tag2, value2, eval: Nat → Nat, at: N
     old: CacheInv(tag, value, eval),
     tag_away: (i: Nat) → i ≠ at → tag2(i) = tag(i),
     value_away: (i: Nat) → i ≠ at → value2(i) = value(i)): CacheInv(tag2, value2, eval) {
+    let decide_at = λ (i: Nat) => i.eq_dec(at);
+    by frame_auto()
+}
+
+// Replacing an element of a distinct list by an absent element preserves
+// uniqueness. There is only one coordinate and no occupancy predicate.
+record Distinct(xs: List<Nat>) {
+    unique: (i, j: Nat) → i < xs.len() → j < xs.len() → xs.nth(i) = xs.nth(j) → i = j,
+}
+
+theorem replace_fresh(xs: List<Nat>, old: Distinct(xs), at, key: Nat, inside: at < xs.len(),
+    fresh: ¬(∃ j: Nat, xs.nth(j) = Some(key))): Distinct(xs.put(at, key)) {
+    let decide_at = λ (i: Nat) => i.eq_dec(at);
+    let written = xs.nth_put_same(at, key, inside);
+    let elsewhere = xs.nth_put_other(at, key);
+    by within_requests(500, frame_auto())
+}
+
+// The comparison and the write equation may each have the opposite
+// orientation. An unrelated exclusion must not mask the matching one.
+record Injective(read: Nat → Nat) {
+    unique: (i, j: Nat) → read(j) = read(i) → i = j,
+}
+
+theorem reversed_reads(f, g: Nat → Nat, old: Injective(f), at, key, other: Nat,
+    keep: (i: Nat) → i ≠ at → f(i) = g(i), written: key = g(at),
+    absent: ¬(∃ i: Nat, f(i) = key), noise: ¬(∃ i: Nat, f(i) = other)): Injective(g) {
+    let decide_at = λ (i: Nat) => i.eq_dec(at);
+    by frame_auto()
+}
+
+// expect-error: field `unique`
+theorem wrong_fresh_key(f, g: Nat → Nat, old: Injective(f), at, key, other: Nat,
+    keep: (i: Nat) → i ≠ at → g(i) = f(i), written: g(at) = key,
+    absent: ¬(∃ i: Nat, f(i) = other)): Injective(g) {
+    let decide_at = λ (i: Nat) => i.eq_dec(at);
+    by frame_auto()
+}
+
+// expect-error: field `unique`
+theorem missing_written(f, g: Nat → Nat, old: Injective(f), at, key: Nat,
+    keep: (i: Nat) → i ≠ at → g(i) = f(i), absent: ¬(∃ i: Nat, f(i) = key)): Injective(g) {
+    let decide_at = λ (i: Nat) => i.eq_dec(at);
+    by frame_auto()
+}
+
+// expect-error: field `unique`
+theorem wrong_fresh_source(f, g, unrelated: Nat → Nat, old: Injective(f), at, key: Nat,
+    keep: (i: Nat) → i ≠ at → g(i) = f(i), written: g(at) = key,
+    absent: ¬(∃ i: Nat, unrelated(i) = key)): Injective(g) {
+    let decide_at = λ (i: Nat) => i.eq_dec(at);
+    by frame_auto()
+}
+
+record OccupiedAt(tags, keys: Nat → Nat, i, key: Nat) {
+    full: tags(i) < 8,
+    found: keys(i) = key,
+}
+
+record OccupiedKeys(tags, keys: Nat → Nat) {
+    unique: (i, j: Nat) → tags(i) < 8 → tags(j) < 8 → keys(i) = keys(j) → i = j,
+}
+
+theorem replace_occupied(tags, f, g: Nat → Nat, old: OccupiedKeys(tags, f), at, key: Nat,
+    keep: (i: Nat) → i ≠ at → g(i) = f(i), written: g(at) = key,
+    fresh: ¬(∃ i: Nat, OccupiedAt(tags, f, i, key))): OccupiedKeys(tags, g) {
+    let decide_at = λ (i: Nat) => i.eq_dec(at);
+    by within_requests(520, frame_auto())
+}
+
+// Injectivity supplies no occupancy premise. Both misses still transport,
+// but the mixed case cannot construct the full membership witness.
+// expect-error: field `unique`
+theorem missing_occupancy(tags, f, g: Nat → Nat, old: Injective(f), at, key: Nat,
+    keep: (i: Nat) → i ≠ at → g(i) = f(i), written: g(at) = key,
+    fresh: ¬(∃ i: Nat, OccupiedAt(tags, f, i, key))): Injective(g) {
+    let decide_at = λ (i: Nat) => i.eq_dec(at);
+    by frame_auto()
+}
+
+// The freshness statement can also name the new read directly.
+theorem fresh_read(f, g: Nat → Nat, old: Injective(f), at: Nat,
+    keep: (i: Nat) → i ≠ at → g(i) = f(i), fresh: ¬(∃ i: Nat, f(i) = g(at))): Injective(g) {
+    let decide_at = λ (i: Nat) => i.eq_dec(at);
+    by frame_auto()
+}
+
+// expect-error: field `unique`
+theorem missing_freshness(f, g: Nat → Nat, old: Injective(f), at, key: Nat,
+    keep: (i: Nat) → i ≠ at → g(i) = f(i), written: g(at) = key): Injective(g) {
     let decide_at = λ (i: Nat) => i.eq_dec(at);
     by frame_auto()
 }

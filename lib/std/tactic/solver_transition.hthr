@@ -84,7 +84,7 @@ fn bridges(changes: List<Change>, a, b: Handle) → Tac<Bool> {
 
 // A rule can supply an exact field even if it is also useful on a hit.
 // The classes below select candidates. No class bypasses type checking.
-inductive FactRole { ReadLaw(stmt: StatementView), Guard, AtWrite, WholeField, Decision(width: Nat) }
+inductive FactRole { ReadLaw(stmt: StatementView), Guard, AtWrite, Exclusion, WholeField, Decision(width: Nat) }
 record TransitionFact { rule: TypedProof, role: FactRole }
 
 fn called(h: Head, name: String) → Bool {
@@ -179,7 +179,13 @@ fn local_facts(s: SnapInfo, l: SnapLocal, changes: List<Change>) → Tac<List<Tr
                     },
                 },
             },
-            Inr(_) => ground_fact(s, l.ty, p, changes),
+            Inr(_) => match string_eq_dec(name, "Not") {
+                Inl(_) => {
+                    let hit <- ground_fact(s, l.ty, p, changes);
+                    pure(Cons(TransitionFact(p, Exclusion), hit))
+                },
+                Inr(_) => ground_fact(s, l.ty, p, changes),
+            },
         },
         SEq => ground_fact(s, l.ty, p, changes),
         _ => pure([]),
@@ -254,13 +260,13 @@ fn covers_read(dec: Expr, width: Nat, stmt: StatementView) → Tac<Bool> {
     }
 }
 
-fn write_for(f: TransitionFact, reads: List<TransitionFact>, hits: List<TypedProof>) → Tac<List<FrameWrite>> {
+fn write_for(f: TransitionFact, reads: List<TransitionFact>, hits, exclusions: List<TypedProof>) → Tac<List<FrameWrite>> {
     match f.role {
         Decision(n) => match <- any_matches(reads, λ r => match r.role {
             ReadLaw(stmt) => covers_read(f.rule.proof, n, stmt),
             _ => pure(False),
         }) {
-            True => pure([FrameWrite(f.rule.proof, n, hits)]),
+            True => pure([FrameWrite(f.rule.proof, n, hits, exclusions)]),
             False => pure([]),
         },
         _ => pure([]),
@@ -276,7 +282,8 @@ fn frame_auto(rules: List<FrameRule> := registered(FrameRule)) → Tac<Expr> {
     let hits = facts_for(fs, λ r => match r { AtWrite => True, _ => False });
     let fields = facts_for(fs, λ r => match r { WholeField => True, _ => False });
     let reads = fs.filter(λ f => match f.role { ReadLaw(_) => True, _ => False });
-    let writes <- collect_facts(fs, λ f => write_for(f, reads, hits));
+    let exclusions = facts_for(fs, λ r => match r { Exclusion => True, _ => False });
+    let writes <- collect_facts(fs, λ f => write_for(f, reads, hits, exclusions));
     let hints = FrameHints(reads.map(λ f => f.rule) ++ eqs, guards, []);
     match writes {
         Nil => rebuild_fields(tr.source, fields ++ hits, hints, None, True),

@@ -199,12 +199,9 @@ fn frame_record(old: Projected, sub: Expr → List<Expr> → Tac<Expr>) → Tac<
     match <- view(w) {
         HGlobal(r, _, _) => match r.id.same(old.ty.id) {
             False => fail("frame_from: different records", []),
-            True => match <- ctors(w) {
-                Accepted(Cons(ci, Nil)) => match ci.ctor {
-                    Some(c) => frame_fields(old.fields, Hd(c), [], sub),
-                    None => fail("frame_from: no constructor term", []),
-                },
-                _ => fail("frame_from: expected one constructor", []),
+            True => {
+                let c <- record_ctor(w);
+                frame_fields(old.fields, c.term, [], sub)
             },
         },
         _ => fail("frame_from: expected a record", []),
@@ -409,31 +406,26 @@ fn frame_apply_hit(inputs: Nat, hits: List<TypedProof>) → Tac<Expr> {
     }
 }
 
-fn frame_here(n, inputs: Nat, hits: List<TypedProof>) → Tac<Expr> {
-    match n {
-        Zero => fail("frame_cases: too many binders", []),
-        Succ(d) => {
-            let g <- goal();
-            match <- view(g.target) {
-                HPi(_) => intro(frame_here(d, Succ(inputs), hits)),
-                _ => match <- attempt(frame_apply_hit(inputs, hits)) {
-                    Done(p) => pure(p),
-                    Failed(_, _) => match <- attempt(frame_reverse(g, frame_apply_hit(inputs, hits))) {
-                        Done(p) => pure(p),
-                        Failed(_, _) => fail("frame_cases: the hit proof does not establish the updated case",
-                            [At(Hd(g.target), Tried("hit", "no matching proof"))]),
-                    },
-                },
-            }
-        },
-    }
+fn frame_here(hits: List<TypedProof>) → Tac<Expr> {
+    under_inputs(32, [], λ inputs => {
+        let g <- goal();
+        let prove = frame_apply_hit(inputs.len(), hits);
+        match <- attempt(prove) {
+            Done(p) => pure(p),
+            Failed(_, _) => match <- attempt(frame_reverse(g, prove)) {
+                Done(p) => pure(p),
+                Failed(_, _) => fail("frame_cases: the hit proof does not establish the updated case",
+                    [At(Hd(g.target), Tried("hit", "no matching proof"))]),
+            },
+        }
+    })
 }
 
 // Substitute the coordinates in the whole goal, including the domains of
 // unopened binders. A packed index may supply several equalities at once.
-fn frame_at(eqs: List<Expr>, here: List<TypedProof>) → Tac<Expr> {
+fn frame_at(eqs: List<Expr>, here: Tac<Expr>) → Tac<Expr> {
     match eqs {
-        Nil => frame_here(32, 0, here),
+        Nil => here,
         Cons(eq, rest) => {
             let ty <- infer(eq).or_fail("frame_cases: ");
             match <- view(ty) {
@@ -451,7 +443,7 @@ fn frame_at(eqs: List<Expr>, here: List<TypedProof>) → Tac<Expr> {
     }
 }
 
-fn frame_hit(b: Branch, here: List<TypedProof>) → Tac<Expr> {
+fn frame_hit(b: Branch, here: Tac<Expr>) → Tac<Expr> {
     match b.fields {
         Cons(eq, Nil) => match <- fields(Hd(eq)) {
             Accepted(fs) => frame_at(fs.fields.map(λ f => Hd(f.term)), here),
@@ -474,23 +466,26 @@ fn frame_tests(changes: List<FrameCase>) → Tac<List<FrameTest>> {
     }
 }
 
+// Hit substitution covers the whole goal. On a miss the continuation
+// receives the evidence needed by the read laws at this exact index.
+fn frame_decide(test: Expr, yes: Tac<Expr>, no: List<Expr> → Tac<Expr>) → Tac<Expr> {
+    let g <- goal();
+    let sp <- branches(test, g.target).or_fail("frame_cases: ");
+    match sp.branches {
+        Cons(hit, Cons(miss, Nil)) => {
+            let p <- focus(GoalInfo(hit.goal, hit.locals ++ g.locals), frame_hit(hit, yes));
+            let q <- focus(GoalInfo(miss.goal, miss.locals ++ g.locals), no(miss.fields.map(λ h => Hd(h))));
+            let proof <- close(sp.id, [p, q]).or_fail("frame_cases: ");
+            pure(Hd(proof))
+        },
+        _ => fail("frame_cases: expected a two-way decision", []),
+    }
+}
+
 fn frame_split(changes: List<FrameTest>, e: Expr, hints: FrameHints, apart: List<Expr>) → Tac<Expr> {
     match changes {
         Nil => frame_go(32, e, hints, apart),
-        Cons(c, rest) => {
-            let g <- goal();
-            let sp <- branches(c.decision, g.target).or_fail("frame_cases: ");
-            match sp.branches {
-                Cons(hit, Cons(miss, Nil)) => {
-                    let yes <- focus(GoalInfo(hit.goal, hit.locals ++ g.locals), frame_hit(hit, c.hits));
-                    // Keep evidence from every miss available to the read laws.
-                    let no <- focus(GoalInfo(miss.goal, miss.locals ++ g.locals), frame_split(rest, e, hints, miss.fields.map(λ h => Hd(h)) ++ apart));
-                    let proof <- close(sp.id, [yes, no]).or_fail("frame_cases: ");
-                    pure(Hd(proof))
-                },
-                _ => fail("frame_cases: expected a two-way decision", []),
-            }
-        },
+        Cons(c, rest) => frame_decide(c.decision, frame_here(c.hits), λ miss => frame_split(rest, e, hints, miss ++ apart)),
     }
 }
 
@@ -551,7 +546,7 @@ fn frame_unique(t: Handle, xs, ys: List<Expr>) → Tac<Bool> {
     }
 }
 
-record FrameWrite { decision: Expr, width: Nat, hits: List<TypedProof> }
+record FrameWrite { decision: Expr, width: Nat, hits: List<TypedProof>, exclusions: List<TypedProof> }
 
 // Some parameters occur only in premises. Try the field's remaining
 // parameters in order, then allow a proof to omit unused ones.
@@ -569,6 +564,116 @@ fn frame_specialize(hits: List<TypedProof>, args: List<Expr>) → Tac<List<Typed
     }
 }
 
+// The mixed case gives a comparison of the two new reads. Compose it
+// with the equation at the write before transporting the remaining read.
+// Rewriting the key itself could also rewrite the state containing it.
+fn frame_link(read: Expr, written, key: Handle, hits: List<TypedProof>, hints: FrameHints, miss: List<Expr>) → Tac<Expr> {
+    match <- defeq(Hd(written), Hd(key)) {
+        True => frame_go(8, read, hints, miss),
+        False => match <- frame_eq(FrameHints(hits, [], []), [], written, key) {
+            None => fail("frame_auto: missing equation at the write", []),
+            Some(p) => {
+                let tr <- lookup("trans").or_fail("frame_auto: ");
+                frame_go(8, chain(tr, [read, p]), hints, miss)
+            },
+        },
+    }
+}
+
+// Retain only comparisons and premises at the observed coordinates.
+// This keeps evidence for the write out of the old membership proof.
+fn frame_observes_index(depth: Nat, at: List<Expr>, arg: Handle) → Tac<Bool> {
+    let h <- view(arg);
+    match h {
+        HLocal(x, Nil) => pure(at.any_bit(λ i => match i { Local(y) => x.id.same(y.id), _ => False })),
+        _ => match depth {
+            Zero => pure(False),
+            Succ(d) => any_matches(head_args(h), λ x => frame_observes_index(d, at, x)),
+        },
+    }
+}
+
+fn frame_observed_inputs(at: List<Expr>, inputs: List<LocalInfo>) → Tac<List<LocalInfo>> {
+    collect_facts(inputs, λ l => match <- view(l.ty) {
+        HEq(_, _) => pure([l]),
+        HGlobal(_, _, args) => match <- any_matches(args, λ arg => frame_observes_index(1, at, arg)) {
+            True => pure([l]),
+            False => pure([]),
+        },
+        _ => pure([]),
+    })
+}
+
+fn frame_observation(l: LocalInfo, target: Head, hits: List<TypedProof>, hints: FrameHints, miss: List<Expr>) → Tac<Expr> {
+    let x = Local(l.ref);
+    let src <- view(l.ty);
+    match target {
+        HEq(_, key) => match src {
+            HEq(a, b) => first_of([frame_link(x, b, key, hits, hints, miss),
+                frame_sym(x).bind(λ y => frame_link(y, a, key, hits, hints, miss))]),
+            _ => fail("expected a key equation", []),
+        },
+        HGlobal(r, _, _) => match src {
+            HGlobal(q, _, _) => match r.id.same(q.id) {
+                True => frame_go(8, x, hints, miss),
+                False => fail("different predicates", []),
+            },
+            _ => fail("expected a predicate", []),
+        },
+        _ => fail("unsupported membership field", []),
+    }
+}
+
+fn frame_member_field(hits: List<TypedProof>, hints: FrameHints, miss: List<Expr>) → Tac<Expr> {
+    let g <- goal();
+    match <- attempt(assumption_among(g.target, hints.inputs, [])) {
+        Done(p) => pure(p),
+        Failed(_, _) => {
+            let v <- view(g.target);
+            first_of(hints.inputs.map(λ l => frame_observation(l, v, hits, hints, miss)))
+        },
+    }
+}
+
+// A scalar comparison is already an equation. A packed comparison or
+// membership record supplies one obligation per independent field.
+fn frame_components(field: Tac<Expr>) → Tac<Expr> {
+    let g <- goal();
+    let w <- whnf_or(g.target);
+    match <- view(w) {
+        HEq(_, _) => focus(GoalInfo(w, g.locals), field),
+        _ => {
+            let c <- record_ctor(w);
+            supply_fields(c.fields, c.term, g.locals, field)
+        },
+    }
+}
+
+fn frame_contradiction(neg: TypedProof, at: List<Expr>, field: Tac<Expr>) → Tac<Expr> {
+    let g <- goal();
+    let o <- frame_open(neg.ty, True);
+    let member <- focus(GoalInfo(o.local.ty, g.locals), with_witnesses(at, frame_components(field)));
+    let elim <- lookup("logic::false_elim").or_fail("frame_auto: ");
+    exact(apps(Global(elim), [Hd(g.target), App(neg.proof, member)]))
+}
+
+fn frame_mixed(write: FrameWrite, at: List<Expr>, hints: FrameHints, miss: List<Expr>) → Tac<Expr> {
+    under_inputs(32, [], λ inputs => {
+        let observed <- frame_observed_inputs(at, inputs);
+        let field = frame_member_field(write.hits, FrameHints(hints.laws, [], observed), miss);
+        let g <- goal();
+        focus(GoalInfo(g.target, observed), first_of(write.exclusions.map(λ neg => frame_contradiction(neg, at, field))))
+    })
+}
+
+// Split exactly the two indices already compared by the invariant.
+fn frame_distinct(write: FrameWrite, xs, ys: List<Expr>, e: Expr, hints: FrameHints, facts: List<Expr>) → Tac<Expr> {
+    let right = apps(write.decision, ys);
+    frame_decide(apps(write.decision, xs),
+        frame_decide(right, under_inputs(32, [], λ _ => frame_components(reflexivity())), λ miss => frame_mixed(write, ys, hints, miss)),
+        λ left => frame_decide(right, frame_mixed(write, xs, hints, left), λ miss => frame_go(32, e, hints, miss ++ left ++ facts)))
+}
+
 fn frame_reads(write: FrameWrite, e: Expr, hints: FrameHints, t: Handle, xs, ys, facts: List<Expr>) → Tac<Expr> {
     match xs.len().same(write.width) {
         False => frame_go(32, e, hints, facts),
@@ -579,7 +684,17 @@ fn frame_reads(write: FrameWrite, e: Expr, hints: FrameHints, t: Handle, xs, ys,
                 True => frame_unique(t, xs, ys),
             };
             match twice {
-                True => frame_split([FrameTest(test, write.hits), FrameTest(apps(write.decision, ys), write.hits)], e, hints, facts),
+                True => {
+                    let other = apps(write.decision, ys);
+                    let direct = frame_split([FrameTest(test, write.hits), FrameTest(other, write.hits)], e, hints, facts);
+                    match write.exclusions {
+                        Nil => direct,
+                        Cons(_, _) => match <- attempt(direct) {
+                            Done(p) => pure(p),
+                            Failed(_, _) => frame_distinct(write, xs, ys, e, hints, facts),
+                        },
+                    }
+                },
                 False => {
                     let more <- match ys { Nil => pure([]), Cons(_, _) => frame_specialize(write.hits, ys) };
                     frame_split([FrameTest(test, more ++ write.hits)], e, hints, facts)
@@ -655,7 +770,7 @@ fn frame_rebuild(e: Expr, proofs, laws: List<Expr>, via: List<Expr> := [], decis
                 Nil => fail("frame_rebuild: expected a decision function over indices", []),
                 Cons(_, _) => {
                     let rules <- prepare_proofs(hits);
-                    rebuild_fields(e, replacements, hints, Some(FrameWrite(decision, stmt.binders.len(), rules)), False)
+                    rebuild_fields(e, replacements, hints, Some(FrameWrite(decision, stmt.binders.len(), rules, [])), False)
                 },
             }
         },

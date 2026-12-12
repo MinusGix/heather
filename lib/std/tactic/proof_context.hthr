@@ -5,6 +5,7 @@ import bool;
 import nat;
 import list;
 import option;
+import string;
 import tactic;
 
 // The result lives under the binders, in declaration order. Inspect it in
@@ -84,6 +85,74 @@ fn any_matches<A>(xs: List<A>, test: A → Tac<Bool>) → Tac<Bool> {
         Cons(x, rest) => match <- test(x) {
             True => pure(True),
             False => any_matches(rest, test),
+        },
+    }
+}
+
+// Introduce a bounded sequence of premises and give the leaf tactic just
+// the locals it acquired, newest first, independent of the outer context.
+fn under_inputs(limit: Nat, inputs: List<LocalInfo>, leaf: List<LocalInfo> → Tac<Expr>) → Tac<Expr> {
+    let g <- goal();
+    match <- view(g.target) {
+        HPi(_) => match limit {
+            Zero => fail("under_inputs: binder limit", []),
+            Succ(d) => {
+                let o <- open(g.target, "_").or_fail("under_inputs: ");
+                let p <- focus(GoalInfo(o.body, Cons(o.local, g.locals)), under_inputs(d, Cons(o.local, inputs), leaf));
+                pure(Lam(o.local.ref, p))
+            },
+        },
+        _ => leaf(inputs),
+    }
+}
+
+record RecordCtor { term: Expr, fields: List<FieldInfo> }
+
+fn record_ctor(w: Handle) → Tac<RecordCtor> {
+    match <- ctors(w) {
+        Accepted(Cons(ci, Nil)) => match ci.ctor {
+            Some(c) => pure(RecordCtor(Hd(c), ci.fields)),
+            None => fail("record_ctor: missing constructor", []),
+        },
+        _ => fail("record_ctor: expected a single constructor", []),
+    }
+}
+
+// The record type can live in an outer scope, while the field proofs
+// depend on later binders. Assemble the term in the caller's context.
+fn supply_fields(fs: List<FieldInfo>, ctor: Expr, locals: List<LocalInfo>, field: Tac<Expr>) → Tac<Expr> {
+    match fs {
+        Nil => pure(ctor),
+        Cons(f, rest) => match f.ty {
+            None => fail("supply_fields: dependent field", []),
+            Some(t) => {
+                let p <- focus(GoalInfo(t, locals), field);
+                supply_fields(rest, App(ctor, p), locals, field)
+            },
+        },
+    }
+}
+
+// Supply known witnesses in order. Opening the predicate at each actual
+// witness also handles a later witness whose type depends on an earlier one.
+fn with_witnesses(xs: List<Expr>, leaf: Tac<Expr>) → Tac<Expr> {
+    match xs {
+        Nil => leaf,
+        Cons(x, rest) => {
+            let g <- goal();
+            let w <- whnf(g.target).or_fail("with_witnesses: ");
+            match <- view(w) {
+                HGlobal(_, name, Cons(_, Cons(pred, Nil))) => match string_eq_dec(name, "Exists") {
+                    Inr(_) => fail("with_witnesses: expected an existential", []),
+                    Inl(_) => {
+                        let c <- record_ctor(w);
+                        let t <- as_type(App(Hd(pred), x)).or_fail("with_witnesses: ");
+                        let p <- focus(GoalInfo(t, g.locals), with_witnesses(rest, leaf));
+                        pure(App(App(c.term, x), p))
+                    },
+                },
+                _ => fail("with_witnesses: expected an existential", []),
+            }
         },
     }
 }

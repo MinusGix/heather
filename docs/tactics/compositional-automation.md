@@ -30,8 +30,7 @@ has two physical representations. The proof provides a decision over the
 group and lane, together with the facts specific to insertion. The decision
 is useful because its negative branch proves a premise of a read law. The
 same decision works for tag soundness and probe closure. Uniqueness compares
-two locations, so it needs two decisions. Their order does not require two
-versions of the uniqueness lemma.
+two locations, so the tactic applies that decision at each location.
 
 | Field or obligation | Evidence worth looking for | Scope of work |
 |---|---|---|
@@ -40,7 +39,7 @@ versions of the uniqueness lemma.
 | Aggregate count or new bound | Existing equality or bound, possibly in a conjunction | One matching field |
 | Read away from the write | Pointwise equation and its premises | One differing read |
 | Read at the write | Local proof of the new observation | The hit branch |
-| Uniqueness | Equality of indices or a pair of coordinate equalities | One or two index decisions |
+| Uniqueness | A hit lemma or freshness plus the equation at the write | Two observed locations |
 | Probe closure | A backwards implication about empty groups, plus a key equation | One implication and its local premises |
 
 These are descriptions of proof obligations. The implementation recognizes
@@ -49,6 +48,37 @@ field name. The manual proof still supplies the reason insertion is fresh,
 the new count, the control byte's validity and the probe argument. See
 [the proofs](../../lib/std/data/swiss_table.hthr) and the independent
 [small tests](../../lib/_tests/std/tactic/transition_tests.hthr).
+
+### Deriving uniqueness from freshness
+
+The input to `swiss_insert_fresh_valid` already says the inserted key is
+absent from the old table. Once the proof establishes `written`, the
+equation for the new key at the changed lane, `push_inv()` has enough
+information to derive `no_dup`. It first tries a supplied uniqueness
+lemma. If that fails and a local negation is available, it checks the
+following cases.
+
+| First read | Second read | Proof |
+|---|---|---|
+| Miss | Miss | Transport the old uniqueness proof through both read equations. |
+| Hit | Hit | Substitute the write coordinates and prove reflexivity at each coordinate. |
+| Hit | Miss | Use the second location to contradict freshness. |
+| Miss | Hit | Use the first location to contradict freshness. |
+
+In each mixed case the field premises give equal keys at the two new
+locations. Orient that equation from the untouched read to the written
+read and compose it with `written`. Transport the untouched read back
+through its miss law. This order keeps the key inside the write itself
+intact. The untouched lane's bounds and fullness must also hold in the
+old table. Together these facts construct `HasKeyAt`, then `SwissHas`,
+contradicting the original absence hypothesis.
+
+Only the untouched coordinates are offered as existential witnesses.
+The negated predicate must unfold to one existential per coordinate
+followed by an equation or a record with independent fields. A list
+needs just one witness and an equation, as shown by `replace_fresh`.
+Removing the occupancy premise in `missing_occupancy` prevents the
+record construction even though both misses still transport.
 
 ## Interfaces and boundaries
 
@@ -60,7 +90,11 @@ the new count, the control byte's validity and the probe argument. See
   zero or more typed results per candidate in priority order, while
   `any_matches` stops at the first success. `apply_matching` checks a
   conclusion before attempting to prove the premises, so an inapplicable
-  candidate never starts a proof search.
+  candidate never starts a proof search. `under_inputs` gives the leaf
+  tactic the premises it just introduced. `with_witnesses` specializes
+  nested existential predicates in order. `record_ctor` and `supply_fields`
+  assemble independent fields in the caller's scope, where the evidence
+  can include locals introduced after the record type was formed.
 - [Discovery](../../lib/std/tactic/solver_transition.hthr) takes a goal
   snapshot and finds one prior instance by global identity. It compares
   arguments, classifies locals and looks up existing
@@ -96,10 +130,13 @@ shared local decision function. It looks for changed arguments at the
 top level and follows a short receiver path through reads and projections.
 A nested representation change may need an explicit bridge. The fast
 path does not enumerate combinations of source records, try every global
-theorem, unfold every definition, or construct a cross product of branches.
+theorem or unfold every definition. Only a recognized uniqueness
+conclusion triggers the four cases above.
 The kernel remains the authority on each proof.
 
-## What to build next
+## Roadmap
+
+T1 through T4 are implemented. Quotation and proof defaults remain open.
 
 | Wave | Useful increment | Acceptance test |
 |---|---|---|
@@ -110,14 +147,11 @@ The kernel remains the authority on each proof.
 | T5. Quotation and planning | Elaborate scoped term patterns, separate pure planning from proof emission, compile hot algorithms | Replace manual head analysis in two solvers, measure both request count and latency |
 | T6. Proof defaults | Opt in at a library's proof parameters or record fields once the solver is predictable | Omit routine preservation arguments and report a precise failed field on a broken update |
 
-For T4, first try to build the *old* membership witness only at the
-observed index. Transport fullness and the observed key back through the
-miss laws. Freshness rules out that witness. Two hits are reflexive and
-two misses already follow from the old invariant. This decomposition
-also applies to caches, where collisions are allowed and freshness may
-be unavailable. In the small `cache_replace` test a single decision
-governs both tag and value reads. The solver accepts replacement with a
-proof about the new payload and refuses it when that proof is removed.
+Freshness is specific to the uniqueness obligation. A cache can
+legitimately evict an entry on collision. In the small `cache_replace`
+test a single decision governs both tag and value reads. The solver
+accepts replacement with a proof about the new payload and refuses it
+when that proof is removed.
 This example models the obligation in isolation. Applying it to the
 concrete K0.5 representation is a separate integration task.
 
@@ -153,6 +187,18 @@ Times are medians in seconds, with the range for total time.
 Discovery added 948 requests (12.6%). Fresh insertion accounted for 640
 of them. The timing ranges overlap, so use the request counts to guide
 the next optimization and remeasure latency on an idle machine.
+
+T4 removes nine lines from `swiss_insert_fresh_valid`. Its former
+`frame_cases` and `push_inv()` calls used 264 and 2,297 requests. One
+`push_inv()` now uses 3,023, down from 3,401 in the first implementation
+after restricting the membership proof to the relevant premises.
+The three declarations together cost 8,910 requests, up 5.5% from T3.
+Three separate warm selective checks reproduced this count. Total
+time ranged from 2.88 to 3.05 seconds, with median body and kernel
+gate times of 2.62 and 0.15 seconds. These runs were taken separately
+from the T3 measurements, so the times cannot establish a speedup.
+The single-index list and occupancy tests use 446 and 463 requests,
+with regression limits of 500 and 520.
 
 Use the [research map](../research-tree-map.md) for measured baselines.
 Prefer request budgets on small tests and profile the real proofs too.

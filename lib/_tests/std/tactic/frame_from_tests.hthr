@@ -19,6 +19,11 @@ theorem keys_after_update(f, g: Nat → Nat, old: KeyView(f), keep: (i: Nat) →
 theorem witness_after_update(f, g: Nat → Nat, old: ∃ i: Nat, f(i) = 2, keep: (i: Nat) → g(i) = f(i)):
     ∃ i: Nat, g(i) = 2 { by frame_from(old, [keep]) }
 
+// The second witness has the type obtained by supplying the first.
+theorem known_witness(i, j: Nat, eq: i = j): ∃ x: Nat, ∃ p: x = j, p = p {
+    by with_witnesses([i, eq], reflexivity())
+}
+
 theorem read_after_put(xs: List<Nat>, i, j, v, k: Nat, old: xs.nth(j) = Some(k), ne: j ≠ i):
     xs.update(i, λ _ => v).nth(j) = Some(k) { by frame_from(old, [xs.nth_update_other(i, λ _ => v, j, ne)]) }
 

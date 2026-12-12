@@ -195,6 +195,16 @@ Prefer these over hand-written `j` motives:
   `import solver_transition for tactics;`. For multiple prior instances or
   different decisions, use the explicit forms below.
   [Design and worked example](tactics/compositional-automation.md).
+- **Preserve uniqueness when writing a fresh key** with the same
+  `by push_inv()`. For a list, keep `fresh: ¬(∃ j: Nat, xs.nth(j) = Some(key))`
+  in scope and bind `xs.nth_put_same(at, key, inside)`,
+  `xs.nth_put_other(at, key)` and `λ (i: Nat) => i.eq_dec(at)` locally.
+  When exactly one read hits the write, the other index would witness
+  membership in the old list. For a packed index, the tactic supplies
+  both coordinates and proves the required bounds and occupancy from
+  the field's premises and the read laws. See `replace_fresh` in
+  [transition tests](../lib/_tests/std/tactic/transition_tests.hthr) and
+  [the four cases](tactics/compositional-automation.md#deriving-uniqueness-from-freshness).
 - **Reuse a proof after an update** with `import solver_frame for tactics;`
   or the usual `import tactics;`. Use `by frame_from(old, [len_eq, key_same])`
   when the new statement follows from the old one by the supplied equations.

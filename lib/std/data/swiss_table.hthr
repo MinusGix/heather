@@ -1493,15 +1493,6 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
             });
             let tag_here: (ctrl_byte_at(ctrl2, ga, la) = swiss_h2(slot_at(slots2, idx0).key)) =
                 { rewrite cb_same, written; refl };
-            // A second full lane with the written key would contradict freshness.
-            let absent: ((g, l: Nat) → g < ctrl.len() → l < 8 → SlotFull(ctrl, g, l) →
-                slot_at(slots, 8 * g + l).key = slot_at(slots2, idx0).key → g = ga ∧ l = la) =
-                λ g l gl ll full eq => false_elim(nm(Exists(g, Exists(l, HasKeyAt(gl, ll, full, trans(eq, written))))));
-            let same: (ga = ga ∧ la = la) = And(refl, refl);
-            let unique: ((g, l: Nat) → g < ctrl2.len() → l < 8 → SlotFull(ctrl2, g, l) →
-                slot_at(slots2, 8 * g + l).key = slot_at(slots2, idx0).key → g = ga ∧ l = la) =
-                λ g l => by frame_cases(absent(g, l), [FrameCase(changed(g, l), same)],
-                    [ctrl.len_put(ga, aw2), cb_other, sl_other]);
             let probe_here: ((step, s: Nat) → step < ng → probe_group(m, swiss_h1(slot_at(slots2, idx0).key), step) = ga →
                 s < step → ¬GroupHasEmpty(ctrl2, probe_group(m, swiss_h1(slot_at(slots2, idx0).key), s))) =
                 λ step s => {
