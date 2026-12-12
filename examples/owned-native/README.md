@@ -159,12 +159,19 @@ heather compile-owned examples/owned-native/matchers.hthr hex_run --asm hex_run.
 # C: uint64_t hex_run(const uint8_t *s, uint64_t s_len);
 ```
 
+`native_matcher def` matches UTF-8 text: its table is of the expression's
+translation to bytes (`lib/std/text/regex/regex_utf8.hthr`), which matches
+exactly the UTF-8 spellings of what the expression matches, so `word =
+"[a-zé€]+"` takes `é` and `€` as the two- and three-byte sequences they are,
+with nothing decoded at run time. `native_owned.rs` checks `word_run` and
+`word_scan` against a strict C decoder.
+
 `native_matcher def` also declares `owned fn hex_scan(s)`, a scanner over
 the same constants (`lib/std/text/regex/regex_matcher.hthr`): it answers
 the longest prefix of `s` the expression denotes, 0 for none and its
 length plus one otherwise, the step a tokenizer takes per token.
-`hex::scan_accepts` says the prefix it names is denoted and
-`hex::scan_maximal` that no longer prefix is:
+`hex::scan_accepts` says the prefix it names spells a match and
+`hex::scan_maximal` that no longer prefix does:
 
 ```sh
 heather compile-owned examples/owned-native/matchers.hthr hex_scan --asm hex_scan.s

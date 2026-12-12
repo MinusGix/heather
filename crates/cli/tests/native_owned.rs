@@ -797,6 +797,95 @@ int main(void) {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+// A UTF-8 matcher (`native_matcher def word = "[a-zé€]+"`): `word_run`
+// and `word_scan` agree with a strict C decoder (overlong forms, surrogates
+// and cut sequences rejected) on strings built from whole, cut and invalid
+// spellings.
+#[test]
+fn owned_native_utf8_matcher_agrees_with_a_decoder() {
+    let dir = scratch("utf8_matcher");
+    let mut objects = Vec::new();
+    for name in ["word_run", "word_scan"] {
+        let assembly = dir.join(format!("{name}.s"));
+        let stdout = compiled_in(MATCHERS, name, &["--asm", assembly.to_str().unwrap()]);
+        assert!(stdout.contains(&format!("uint64_t {name}(const uint8_t *p1, uint64_t p1_len);")), "{stdout}");
+        objects.push(assembly);
+    }
+    let driver = dir.join("main.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+#include <stdio.h>
+#include <stddef.h>
+#include <string.h>
+uint64_t word_run(const uint8_t *s, uint64_t s_len);
+uint64_t word_scan(const uint8_t *s, uint64_t s_len);
+
+/* One scalar value off the front, strictly; its length, or 0. */
+static size_t decode(const uint8_t *s, size_t n, uint32_t *out) {
+    if (n == 0) return 0;
+    uint8_t b = s[0];
+    size_t len; uint32_t c, min;
+    if (b < 0x80) { *out = b; return 1; }
+    else if ((b & 0xE0) == 0xC0) { len = 2; c = b & 0x1F; min = 0x80; }
+    else if ((b & 0xF0) == 0xE0) { len = 3; c = b & 0x0F; min = 0x800; }
+    else if ((b & 0xF8) == 0xF0) { len = 4; c = b & 0x07; min = 0x10000; }
+    else return 0;
+    if (n < len) return 0;
+    for (size_t i = 1; i < len; ++i) {
+        if ((s[i] & 0xC0) != 0x80) return 0;
+        c = (c << 6) | (s[i] & 0x3F);
+    }
+    if (c < min || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) return 0;
+    *out = c;
+    return len;
+}
+static int in_set(uint32_t c) { return (c >= 'a' && c <= 'z') || c == 0xE9 || c == 0x20AC; }
+static size_t run_of(const uint8_t *s, size_t n) {
+    size_t i = 0; uint32_t c;
+    for (;;) { size_t l = decode(s + i, n - i, &c); if (l == 0 || !in_set(c)) return i; i += l; }
+}
+static uint64_t word_ref(const uint8_t *s, size_t n) { return n > 0 && run_of(s, n) == n; }
+static uint64_t scan_ref(const uint8_t *s, size_t n) { size_t m = run_of(s, n); return m == 0 ? 0 : m + 1; }
+
+static uint64_t state = 7;
+static uint64_t next(void) { state = state * UINT64_C(6364136223846793005) + 1; return state >> 33; }
+
+int main(void) {
+    static const char *pieces[] = {
+        "a", "q", "z", "\xC3\xA9", "\xE2\x82\xAC", "!", "A", "\xC3", "\xE2\x82", "\xE9",
+        "\xC3\xA8", "\xED\xA0\x80", "\xC0\xA1", "\xF0\x9F\x98\x80", "\x82", "\xF4\x90\x80\x80",
+    };
+    const size_t npieces = sizeof pieces / sizeof pieces[0];
+    uint8_t buf[64];
+    unsigned hits = 0, partial = 0;
+    for (unsigned t = 0; t < 100000; ++t) {
+        size_t n = 0, k = next() % 7;
+        for (size_t i = 0; i < k; ++i) {
+            const char *p = pieces[next() % npieces];
+            size_t l = strlen(p);
+            memcpy(buf + n, p, l);
+            n += l;
+        }
+        uint64_t r = word_run(buf, n), sc = word_scan(buf, n);
+        if (r != word_ref(buf, n)) { printf("word_run: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)r); return 3; }
+        if (sc != scan_ref(buf, n)) { printf("word_scan: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)sc); return 4; }
+        hits += (unsigned)r;
+        partial += sc > 1 && sc < n + 1;
+    }
+    if (hits < 1000 || partial < 1000) { printf("hits %u, partial %u\n", hits, partial); return 5; }
+    printf("utf8 matcher agrees with C: %u matches, %u partial prefixes\n", hits, partial);
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("main");
+    let linked = Command::new("cc").args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]).arg(&driver).args(&objects).arg("-o").arg(&binary)
+        .output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    let out = Command::new(&binary).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 // Each refusal names its stage and its reason, and writes nothing.
 #[test]
 fn owned_kernels_refusals_name_their_reason() {

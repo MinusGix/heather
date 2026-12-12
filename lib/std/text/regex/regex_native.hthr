@@ -30,9 +30,11 @@
 //   constants and `owned fn`s walking them, compiled with their tables in
 //   their code.
 //
-// The bytes are the letters. An expression whose ranges stay in ASCII means
-// the same on UTF-8 text as on its scalar values; one with a range above 127
-// is matched against single bytes, not decoded characters.
+// The bytes are the letters: `native_regex def` matches an expression's
+// ranges against single bytes, which is its meaning on UTF-8 text only when
+// they stay in ASCII. `native_matcher def` lays out the table of
+// `r.utf8()` instead (regex_utf8.hthr), which matches exactly the UTF-8
+// spellings of what `r` matches.
 import logic;
 import bool;
 import nat;
@@ -453,9 +455,10 @@ fn native_regex_rows(name: String, m: Nat) → String {
     }
 }
 
-fn native_regex_text(name: String, T: Table) → String {
+// The same at the expression `r` names (`native_matcher def` checks the
+// table against `Regex::utf8(name::term)`, regex_utf8.hthr).
+fn native_regex_text_of(name: String, r: String, T: Table) → String {
     let t = name ++ "::table()";
-    let r = name ++ "::term";
     let n = T.rows.len();
     "fn " ++ t ++ " → Table { " ++ T.src() ++ " }\n"
         ++ "theorem " ++ name ++ "::rows_" ++ nat_key(n) ++ "(): Table::rows_ok_from(" ++ t ++ ", " ++ nat_key(n) ++ ") = True { Table::rows_ok_end(" ++ t ++ ") }\n"
@@ -466,21 +469,26 @@ fn native_regex_text(name: String, T: Table) → String {
         ++ r ++ ", Regex::codes(s)) { Regex::native_accepts(" ++ r ++ ", " ++ t ++ ", " ++ name ++ "::checked(), " ++ name ++ "::fits(), s) }\n"
 }
 
+fn native_regex_text(name: String, T: Table) → String { native_regex_text_of(name, name ++ "::term", T) }
+
 // A search out of fuel leaves an entry past the rows; one that closed leaves
 // none, and the check is then the kernel's to run, row by row.
 fn Table::closed(self T: Table, n: Nat) → Bool { T.rows.all_bit(λ row => row.next.all_bit(λ t => Succ(t).leb(n))) }
 
 // The table is a parameter, not a `let`: a generator's `let` is evaluated
 // again at every use (issues/generator-let-recomputed-per-use.md).
-fn native_regex_found(name: String, source: String, r: Regex, T: Table) → Tac<List<Decl>> {
+// `T` checked against the expression `subject` names.
+fn native_regex_found_of(name: String, source: String, r: Regex, subject: String, T: Table) → Tac<List<Decl>> {
     match T.closed(T.rows.len()) {
         False => fail("native_regex: the table search for `" ++ source ++ "` did not close within 1000 states", []),
         True => {
             let ds <- regex_decls(name, <- regex_refs(), r);
-            pure(ds ++ [Decl(AsSource(native_regex_text(name, T)), name ++ "::native", [], NatLit(0), NatLit(0))])
+            pure(ds ++ [Decl(AsSource(native_regex_text_of(name, subject, T)), name ++ "::native", [], NatLit(0), NatLit(0))])
         },
     }
 }
+
+fn native_regex_found(name: String, source: String, r: Regex, T: Table) → Tac<List<Decl>> { native_regex_found_of(name, source, r, name ++ "::term", T) }
 
 fn native_regex(name: String, source: String) → Tac<List<Decl>> {
     match Regex::parse(source) {

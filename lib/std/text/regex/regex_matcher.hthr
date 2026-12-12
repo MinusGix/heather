@@ -18,11 +18,12 @@
 //   `Dfa::longest` on the bytes' codes. With the table's check,
 //   `Regex::scan_denotes` and `Regex::scan_bounds` say it names the
 //   longest prefix the expression denotes.
-// - **The frontend.** `native_matcher def name = "…";` declares what
-//   `native_regex def` does, the layout as constants, and two `owned fn`s
-//   reading them: `name_run(s)` (the whole input matches) and `name_scan(s)`
-//   (the longest matching prefix). Compiled, each carries its tables in its
-//   code, so a caller passes only the bytes.
+// - **The frontend.** `native_matcher def name = "…";` matches UTF-8: its
+//   table is of `name::term.utf8()` (regex_utf8.hthr), laid out as
+//   constants that two `owned fn`s read: `name_run(s)` (the whole input
+//   spells a match) and `name_scan(s)` (the longest prefix that does).
+//   Compiled, each carries its tables in its code, so a caller passes only
+//   the bytes.
 import logic;
 import bool;
 import nat;
@@ -48,6 +49,7 @@ import regex_dfa;
 import regex_table::{Row, Table};
 import regex_native;
 import regex_longest;
+import regex_utf8;
 
 // ---------------------------------------------------------------------------
 // The code.
@@ -185,29 +187,39 @@ theorem Regex::run_at({cs1, cs2, ws1, ws2: List<u64>}, ec: cs1 = cs2, ew: ws1 = 
     rewrite(ec, ew, refl)
 }
 
+// A statement equivalent to the translation's language is equivalent to
+// the expression's UTF-8 language.
+theorem Regex::utf8_iff(r: Regex, P: Type, w: List<Nat>, h: P ↔ r.utf8().Denotes(w)): P ↔ r.Utf8Of(w) {
+    let u = r.utf8_denotes(w);
+    Iff(mp := λ p => u.mp(h.mp(p)), mpr := λ x => h.mpr(u.mpr(x)))
+}
+
 // ---------------------------------------------------------------------------
-// The frontend: `native_matcher def name = "…";` declares everything
-// `native_regex def` does, the table's two lists as constants
+// The frontend: `native_matcher def name = "…";` matches UTF-8 text. It
+// declares what `regex def` does (`name`, `name::term`), the table of
+// `name::term.utf8()` (regex_utf8.hthr) with what `native_regex def`
+// declares of it (`name::checked`, `name::fits`, `name::native`), the table's two lists as constants
 // (`name::classes()`, `name::words()`, literal `u64`s), and two `owned fn`s
 // reading them. Compiled, their tables are laid out in their code
 // (constant table reads, issues/rt-fixed-arrays-and-tables.md), so a caller
 // passes only the bytes.
 //
 //     owned fn name_run(s)   `regex_run` on the constants
-//     theorem name::run_native(s): name_run(s) = 1 ↔ the expression denotes s
+//     theorem name::run_native(s): name_run(s) = 1 ↔ s spells, in UTF-8,
+//         scalar values the expression denotes (`Regex::Utf8Of`)
 //     owned fn name_scan(s)  `regex_scan` on the constants
 //     theorem name::scan_longest(s, short): name_scan(s) is Dfa::longest on s
-//     theorem name::scan_accepts(s, short, k, e): name_scan(s) = k + 1 → the
-//         expression denotes s's first k bytes
+//     theorem name::scan_accepts(s, short, k, e): name_scan(s) = k + 1 → s's
+//         first k bytes spell scalar values the expression denotes
 //     theorem name::scan_maximal(s, short, k, klen, den): a prefix of length
-//         k it denotes is at most what name_scan(s) names
+//         k that spells such values is at most what name_scan(s) names
 //
 // `name_run(s) = regex_run(name::classes(), name::words(), s)` is `refl`;
 // `name_scan`'s loop state is a record of its own, so `name::scan_code`
 // carries the walk over through `name::lift` instead. The text's names
 // resolve where the `native_matcher def` is, so its module imports `owned`
 // (whose `owned fn` the text uses), `bitvec_bounds` (`U64_MOD`),
-// `regex_longest` and `regex_matcher`.
+// `regex_longest`, `regex_utf8` and `regex_matcher`.
 
 // The lists and `name_run`.
 fn native_matcher_run_text(name: String, T: Table) → String {
@@ -231,9 +243,10 @@ fn native_matcher_run_text(name: String, T: Table) → String {
         ++ "    " ++ ws ++ ".nth(o.toNat()).unwrap_or(0)\n"
         ++ "}\n"
         ++ "theorem " ++ name ++ "::code(s: List<u8>): " ++ run ++ "(s) = regex_run(" ++ cs ++ ", " ++ ws ++ ", s) { refl }\n"
-        ++ "theorem " ++ name ++ "::run_native(s: List<u8>): " ++ run ++ "(s) = 1 ↔ Regex::Denotes(" ++ name ++ "::term, Regex::codes(s)) {\n"
-        ++ "    j(sym(trans(" ++ name ++ "::code(s), Regex::run_at(" ++ lid ++ ", s))), λ x _ => x = 1 ↔ Regex::Denotes("
-        ++ name ++ "::term, Regex::codes(s)), " ++ name ++ "::native(s))\n"
+        ++ "theorem " ++ name ++ "::run_native(s: List<u8>): " ++ run ++ "(s) = 1 ↔ Regex::Utf8Of(" ++ name ++ "::term, Regex::codes(s)) {\n"
+        ++ "    j(sym(trans(" ++ name ++ "::code(s), Regex::run_at(" ++ lid ++ ", s))), λ x _ => x = 1 ↔ Regex::Utf8Of("
+        ++ name ++ "::term, Regex::codes(s)), Regex::utf8_iff(" ++ name ++ "::term, regex_run(" ++ cls ++ ", " ++ wds ++ ", s) = 1, Regex::codes(s), "
+        ++ name ++ "::native(s)))\n"
         ++ "}\n"
 }
 
@@ -285,19 +298,20 @@ fn native_matcher_scan_thms(name: String) → String {
     let scan = name ++ "_scan";
     let lid = name ++ "::classes_laid(), " ++ name ++ "::words_laid()";
     let longest = "Dfa::longest(Table::dfa(" ++ t ++ "), Regex::codes(s))";
+    let u = "Regex::utf8(" ++ name ++ "::term)";
     "theorem " ++ name ++ "::scan_longest(s: List<u8>, short: s.len() + 2 < U64_MOD): " ++ scan ++ "(s).toNat() = " ++ longest ++ " {\n"
         ++ "    trans(cong_fn(λ (x: u64) => x.toNat(), trans(" ++ name ++ "::scan_code(s), Regex::scan_at(" ++ lid ++ ", s))), Table::scan_words("
         ++ t ++ ", " ++ name ++ "::fits(), s, short))\n"
         ++ "}\n"
-        ++ "theorem " ++ name ++ "::scan_accepts(s: List<u8>, short: s.len() + 2 < U64_MOD, k: Nat, e: " ++ scan ++ "(s).toNat() = k + 1): Regex::Denotes("
+        ++ "theorem " ++ name ++ "::scan_accepts(s: List<u8>, short: s.len() + 2 < U64_MOD, k: Nat, e: " ++ scan ++ "(s).toNat() = k + 1): Regex::Utf8Of("
         ++ name ++ "::term, Regex::codes(s).take(k)) {\n"
-        ++ "    Table::longest_denotes(" ++ t ++ ", " ++ name ++ "::term, " ++ name ++ "::checked(), Regex::codes(s), k, trans(sym("
-        ++ name ++ "::scan_longest(s, short)), e))\n"
+        ++ "    (Regex::utf8_denotes(" ++ name ++ "::term, Regex::codes(s).take(k))).mp(Table::longest_denotes(" ++ t ++ ", " ++ u ++ ", "
+        ++ name ++ "::checked(), Regex::codes(s), k, trans(sym(" ++ name ++ "::scan_longest(s, short)), e)))\n"
         ++ "}\n"
-        ++ "theorem " ++ name ++ "::scan_maximal(s: List<u8>, short: s.len() + 2 < U64_MOD, k: Nat, klen: k <= s.len(), den: Regex::Denotes("
+        ++ "theorem " ++ name ++ "::scan_maximal(s: List<u8>, short: s.len() + 2 < U64_MOD, k: Nat, klen: k <= s.len(), den: Regex::Utf8Of("
         ++ name ++ "::term, Regex::codes(s).take(k))): k + 1 <= " ++ scan ++ "(s).toNat() {\n"
-        ++ "    rewrite(" ++ name ++ "::scan_longest(s, short), Table::longest_bounds(" ++ t ++ ", " ++ name ++ "::term, " ++ name
-        ++ "::checked(), Regex::codes(s), k, Regex::scan_len(s, k, klen), den))\n"
+        ++ "    rewrite(" ++ name ++ "::scan_longest(s, short), Table::longest_bounds(" ++ t ++ ", " ++ u ++ ", " ++ name
+        ++ "::checked(), Regex::codes(s), k, Regex::scan_len(s, k, klen), (Regex::utf8_denotes(" ++ name ++ "::term, Regex::codes(s).take(k))).mpr(den)))\n"
         ++ "}\n"
 }
 
@@ -307,13 +321,13 @@ fn native_matcher_text(name: String, T: Table) → String {
 }
 
 fn native_matcher_found(name: String, source: String, r: Regex, T: Table) → Tac<List<Decl>> {
-    let ds <- native_regex_found(name, source, r, T);
+    let ds <- native_regex_found_of(name, source, r, "Regex::utf8(" ++ name ++ "::term)", T);
     pure(ds ++ [Decl(AsSource(native_matcher_text(name, T)), name ++ "::native_matcher", [], NatLit(0), NatLit(0))])
 }
 
 fn native_matcher(name: String, source: String) → Tac<List<Decl>> {
     match Regex::parse(source) {
         None => fail("native_matcher: `" ++ source ++ "` is not a regular expression (an unclosed `(` or `[`, a stray `)` or postfix operator, or a trailing backslash)", []),
-        Some(r) => native_matcher_found(name, source, r, r.table(1000)),
+        Some(r) => native_matcher_found(name, source, r, r.utf8().table(1000)),
     }
 }
