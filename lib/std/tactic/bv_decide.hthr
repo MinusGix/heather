@@ -1465,8 +1465,10 @@ fn bv_ite_of(ops: BVOps, h: Handle, fuel: Nat) → Tac<Option<Pair<Handle, Pair<
                 HMatch(sc) => {
                     let vs <- view(sc);
                     match vs {
-                        // A match a split has decided: the arm it selects.
-                        HCtor(_, _, _, Nil) => bv_ite_step(h).bind(λ w => match w { Some(h2) => bv_ite_of(ops, h2, f), None => pure(None) }),
+                        // A known constructor selects an arm even with
+                        // payloads. Reduce the application so its fields
+                        // are substituted before looking for a Boolean.
+                        HCtor(_, _, _, _) => bv_ite_step(h).bind(λ w => match w { Some(h2) => bv_ite_of(ops, h2, f), None => pure(None) }),
                         _ => {
                             // Or whose test computes (a register file's
                             // dispatch on a register).
@@ -2117,13 +2119,12 @@ fn BVReading::pred(self r: BVReading) → BVPred {
     bv_under(r.hs, bv_under_defs(r.st.defs, r.stmt.pred())).placed(bv_offsets(r.st.words, 0), bv_word_bits(r.st.words))
 }
 
-// A reading's outcome: the claim proved, or past the blasting budget (not
-// blasted), which `bv_decide_opaque` reads as a reason not to open the
-// calls further.
-inductive BVSized { BVProved(e: Expr), BVTooLarge(msg: String) }
+// A completed reading can yield a proof or a model. Keep a model
+// distinct from an unreadable term, which can prompt a case split.
+inductive BVSized { BVProved(e: Expr), BVModel(msg: String, notes: List<Note>), BVTooLarge(msg: String) }
 
 fn bv_decide_verdict(binder: Option<LocalRef>, opaque: Bool, ops: BVOps, g: GoalInfo, reading: BVReading, read: Pair<BVStmt, BVAtoms>, hs: List<BVHyp>,
-    ws: List<BVWord>, bs: List<LocalRef>, wbits: Nat, k: Nat, offs: List<Nat>, pred: BVPred, q: BVQuote, l: BVLemmas, pe: Expr, verdict: SatVerdict) → Tac<Expr> {
+    ws: List<BVWord>, bs: List<LocalRef>, wbits: Nat, k: Nat, offs: List<Nat>, pred: BVPred, q: BVQuote, l: BVLemmas, pe: Expr, verdict: SatVerdict) → Tac<BVSized> {
     match verdict {
         // A model is a counterexample only if every hypothesis that could
         // rule it out was read: one set aside (a case of a test the reader
@@ -2139,10 +2140,18 @@ fn bv_decide_verdict(binder: Option<LocalRef>, opaque: Bool, ops: BVOps, g: Goal
                 // model is a counterexample only if its values are
                 // possible together, which the tactic cannot see.
                 Nil => match bv_whole_notes(ws, 0, model) {
-                    Nil => fail(bv_counterexample(g.locals, ws, bs, wbits, model), []),
-                    Cons(n, more) => fail("bv_decide: the claim fails where the words it read whole take the values below" ++
-                        (match bv_show_words(g.locals, ws, 0, model) ++ bv_show_bools(g.locals, bs, wbits, model) { Nil => "", Cons(a, rest) => ", at " ++ bv_joined(Cons(a, rest)) }) ++
-                        ", if those values are possible together", Cons(n, more)),
+                    Nil => pure(BVModel(bv_counterexample(g.locals, ws, bs, wbits, model), [])),
+                    Cons(n, more) => {
+                        let msg = "bv_decide: the claim fails where the words it read whole take the values below" ++
+                            (match bv_show_words(g.locals, ws, 0, model) ++ bv_show_bools(g.locals, bs, wbits, model) { Nil => "", Cons(a, rest) => ", at " ++ bv_joined(Cons(a, rest)) }) ++
+                            ", if those values are possible together";
+                        // The conditional was already encoded, including
+                        // both arms. Splitting on it repeats the same work.
+                        match read.fst {
+                            SIte(_, _, _, _, _, _, _, _, _, _, _) => pure(BVModel(msg, Cons(n, more))),
+                            _ => fail(msg, Cons(n, more)),
+                        }
+                    },
                 },
                 Cons(_, _) => fail("bv_decide: undecided: hypotheses it could not read are set aside, and without them the claim fails" ++
                     (match bv_show_words(g.locals, ws, 0, model) ++ bv_show_bools(g.locals, bs, wbits, model) { Nil => "", Cons(a, rest) => " at " ++ bv_joined(Cons(a, rest)) }), aside),
@@ -2159,7 +2168,8 @@ fn bv_decide_verdict(binder: Option<LocalRef>, opaque: Bool, ops: BVOps, g: Goal
             let cx <- bv_cx(l, q, k, ws, backs, offs, wbits, bits, binder);
             let past <- bv_discharge(cx, hs, pred, all);
             let holds <- bv_discharge_defs(cx, reading.st.defs, bv_past_hyps(hs, pred), past);
-            cx.bridge(read.fst, True, holds, cx.under)
+            let e <- cx.bridge(read.fst, True, holds, cx.under);
+            pure(BVProved(e))
         },
     }
 }
@@ -2193,8 +2203,7 @@ fn bv_decide_sized(binder: Option<LocalRef>, opaque: Bool, depth: Nat) → Tac<B
     match cost.leb(bv_blast_budget()) {
         True => {
             let verdict <- sat(bv_app(l.clauses, [bv_app(l.norm, [pe]), NatLit(k)]), k + 1).or_fail("bv_decide: ");
-            let e <- bv_decide_verdict(binder, opaque, ops, g, reading, read, hs, ws, bs, wbits, k, offs, pred, q, l, pe, verdict);
-            pure(BVProved(e))
+            bv_decide_verdict(binder, opaque, ops, g, reading, read, hs, ws, bs, wbits, k, offs, pred, q, l, pe, verdict)
         },
         False => pure(BVTooLarge("bv_decide: the claim is too large to blast: about " ++ bv_decimal(20, cost) ++ " circuit bits, past the budget of " ++ bv_decimal(20, bv_blast_budget()) ++
             " (a word read bit by bit is blasted once per bit)")),
@@ -2204,7 +2213,7 @@ fn bv_decide_sized(binder: Option<LocalRef>, opaque: Bool, depth: Nat) → Tac<B
 // `opaque`: read with the calls past `depth` levels taken whole.
 fn bv_decide_once(binder: Option<LocalRef>, opaque: Bool, depth: Nat) → Tac<Expr> {
     let t <- bv_decide_sized(binder, opaque, depth);
-    match t { BVProved(e) => pure(e), BVTooLarge(msg) => fail(msg, []) }
+    match t { BVProved(e) => pure(e), BVModel(msg, ns) => fail(msg, ns), BVTooLarge(msg) => fail(msg, []) }
 }
 
 // An arm's body under the binder an encoded constructor's payload is, when
@@ -2285,7 +2294,9 @@ fn bv_word_blocker(ops: BVOps, fuel: Nat, t: Handle) → Tac<Option<Handle>> {
 }
 
 fn bv_goal_sides(v: Head) → List<Handle> {
-    match v { HEq(l, r) => [l, r], _ => head_args(v) }
+    // The statement reader can encode a conditional on the left. Free
+    // its right operand first so one split can decide both sides.
+    match v { HEq(l, r) => [r, l], _ => head_args(v) }
 }
 
 // Opaque first: a claim that holds whatever the helpers it calls compute
@@ -2305,16 +2316,21 @@ fn bv_decide_opaque(under: Option<LocalRef>) → Tac<Expr> {
     match o {
         Done(BVProved(e)) => pure(e),
         Done(BVTooLarge(msg)) => fail(msg, []),
+        Done(BVModel(msg, ns)) => fail(msg, ns),
         Failed(_, _) => bv_decide_once(under, True, 1),
     }
 }
 
 // Every call unfolded last: the opaque readings, then the plain one.
-fn bv_decide_tiers(under: Option<LocalRef>) → Tac<Expr> {
+fn bv_decide_tiers(under: Option<LocalRef>) → Tac<Outcome<Expr>> {
     let o <- attempt(bv_decide_opaque(under));
     match o {
-        Done(e) => pure(e),
-        Failed(_, _) => bv_decide_once(under, False, 0),
+        Done(e) => pure(Done(e)),
+        Failed(_, _) => match <- bv_decide_sized(under, False, 0) {
+            BVTooLarge(msg) => fail(msg, []),
+            BVProved(e) => pure(Done(e)),
+            BVModel(msg, ns) => pure(Failed(msg, ns)),
+        },
     }
 }
 
@@ -2326,7 +2342,8 @@ fn bv_decide_split(fuel: Nat, under: Option<LocalRef>) → Tac<Expr> {
     let g <- goal();
     let tried <- attempt(bv_decide_tiers(under));
     match tried {
-        Done(e) => pure(e),
+        Done(Done(e)) => pure(e),
+        Done(Failed(msg, ns)) => fail(msg, ns),
         Failed(msg, notes) => match fuel {
             Zero => fail(msg, notes),
             Succ(f) => {

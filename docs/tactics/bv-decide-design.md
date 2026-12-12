@@ -278,6 +278,16 @@ whenever a plain reading had to take a word whole. A split's case runs its
 bridge's λs under the case equation's binder (`BVCx::under`): under the
 root's, the terms read in the case are in a sibling scope.
 
+A constructor carrying arguments also determines its branch. Reduce the
+match with its payloads before continuing to look for a Boolean test.
+The reader encodes a conditional on the left of an equation, so if
+reading fails, look for a test on the right first. This lets the reader
+handle the left in both branches. A model for a fully read claim ends
+the run. When the statement reader has already encoded a conditional
+and its two arms, report even a conditional model with its qualifications
+instead of splitting the same test again. Opaque readings still fall back
+to unfolding before any model can be reported.
+
 A word read bit by bit (CMP's ZF is `is_zero_bits(64, a - b)`, `head_bit` of
 `tail_bits` of it 64 deep) is read once per bit but memoized by handle
 (`BVSeen`), and a slice's tail stays one slice (`bv_tail_of`,
@@ -332,7 +342,7 @@ equation on a word chosen by `if`s is read without splitting
 (`table_ascii_goal`). The negative control of
 `crates/cli/tests/native_lift_obj.rs` (a CMOVBE's `c_max_meets_spec`, its
 ZF read bit by bit) had gone past the tactic's 10,000-request budget; it
-now fails in about 7,800 with the register words' model.
+must report the register words' model within that same budget.
 
 **Statements named by a definition** (2026-12-06). A goal or hypothesis
 whose head is a definition the reader does not know (`IsCtrlMask(m)`,
