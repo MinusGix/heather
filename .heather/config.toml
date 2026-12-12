@@ -1,0 +1,30 @@
+# Heather's workspace configuration (docs/infrastructure/cli-design.md §5.1).
+# `heather` reads the nearest `.heather/config.toml` above the directory it
+# runs in; `heather env` shows what it took from here. Not a package
+# manifest: search paths, resource and presentation defaults, profiles and
+# tasks only. Nothing here can weaken a verdict (no cache, no stale images,
+# no `-Z`): those are given on the command line, where a transcript shows them.
+
+[paths]
+# The standard library, then the rest of `lib/` (the native compiler,
+# certgen), joined to this directory: a run means the same from any
+# directory of the checkout.
+search = ["lib/std", "lib"]
+
+[defaults]
+# CLAUDE.md's hard rail, enforced by the tool: an unflagged `heather` run in
+# this checkout has `memory=8G,cpu=120,core=0`. `--limits` and
+# `HEATHER_LIMITS` win over it (`--limits dev,cpu=600` to loosen one run,
+# `off` for none); `daemon` and `watch` take only its core limit (the daemon
+# bounds its own memory). `scripts/test` and the bench scripts set their own.
+limits = "dev"
+
+[profile.agent]
+about = "one line per diagnostic, for agents and editors"
+format = "short"
+
+[x]
+test = { run = "scripts/test", about = "Rust tests under the rails" }
+issue = { run = "scripts/issue", about = "the repository's issue tracker" }
+timings = { run = "scripts/timings", about = "read a --timings table" }
+fmt = { run = "scripts/fmt", about = "format .hthr files" }
