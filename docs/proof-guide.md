@@ -240,6 +240,13 @@ Prefer these over hand-written `j` motives:
   agrees at the written index. See `swiss_update_valid` in
   [swiss_table.hthr](../lib/std/data/swiss_table.hthr) and
   [frame_from_tests.hthr](../lib/_tests/std/tactic/frame_from_tests.hthr).
+- **Preserve observations at other keys** with `by preserve_iff()` or
+  a result field default `:= by preserve_iff()`. Import
+  `solver_observation::{preserve_iff}` for a public default. Keep
+  pointwise read laws in scope or register them against the write with
+  `FrameRule`. Where a distinct key implies a distinct index, register
+  that implication with `ObservationRule` on the observed predicate.
+  [Worked example and guard order](tactics/compositional-automation.md#automatic-observation-preservation).
 - **Prove a read is outside the write** with
   `by frame_iff([keep], via := [other])`. For example, if `keep` requires
   `i ≠ at`, supply a rule `other: (i: Nat) → key(i) = k → i ≠ at`.

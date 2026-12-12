@@ -12,8 +12,8 @@ Suppose a function updates one slot and must reestablish
 write, and a theorem that the key projection agrees at every index.
 
 The author of `InsertResultSpec` gives its `valid` field the default
-`:= by preserve()`. The caller supplies the mapping proofs and omits
-`valid`. Heather checks the missing field in the caller's context without
+`:= by preserve()`. The caller supplies the binding at the written key and omits
+both `valid` and `maps_other`. Heather checks the missing field in the caller's context without
 unfolding the implementation of the hash function.
 
 1. Compare the applications of `SwissValid`. Only the slots argument changed.
@@ -137,7 +137,7 @@ The kernel remains the authority on each proof.
 
 ## Roadmap
 
-T1 through T6 are implemented. The [proof defaults](#proof-defaults) use
+T1 through T7 are implemented. The [proof defaults](#proof-defaults) use
 the planning layer at selected declarations.
 
 | Wave | Useful increment | Acceptance test |
@@ -148,6 +148,7 @@ the planning layer at selected declarations.
 | T4. Derive facts at the write | Build a membership witness from a full lane and its key, then use freshness to discharge the mixed case | Delete the local uniqueness proof in insertion and reuse the operation in another collection |
 | T5. Quotation and planning | Elaborate scoped term patterns, separate pure planning from proof emission, compile hot algorithms | Replace manual head analysis in two solvers, measure both request count and latency |
 | T6. Proof defaults | Opt in at a library's proof parameters or record fields once the solver is predictable | Omit routine preservation arguments and report a precise failed field on a broken update |
+| T7. Observation preservation | Discover read laws and specialize guard theorems for a quantified equivalence | Omit other-key proofs on all three SwissTable writes and reject a guard about another index |
 
 Freshness is specific to the uniqueness obligation. A cache can
 legitimately evict an entry on collision. In the small `cache_replace`
@@ -358,6 +359,82 @@ Two helpers, `swiss_valid_geom` and `swiss_valid_counts_le`, use
 Code passing that final argument positionally should omit it or write
 `v := proof`.
 
+## Automatic observation preservation
+
+A write often preserves what a client can observe at a different key.
+Use [`preserve_iff()`](../../lib/std/tactic/solver_observation.hthr)
+for a quantified equivalence between two applications of the same
+predicate. The two sides may appear in either order.
+
+```heather
+import logic;
+import nat;
+import list;
+import option;
+import owned;
+import owned_laws;
+import solver_observation::{preserve_iff};
+
+record Cell(xs: List<Nat>, i, v: Nat) { value: xs.nth(i) = Some(v) }
+
+theorem untouched(xs: List<Nat>, a, x: Nat):
+    (i, v: Nat) → i ≠ a → (Cell(xs.put(a, x), i, v) ↔ Cell(xs, i, v)) {
+    by preserve_iff()
+}
+```
+
+Here `owned_laws` registers `List::nth_put_other` against `List::put`.
+The tactic opens up to twelve inputs and compares the predicate
+arguments in one snapshot. A write must take the opposite argument as
+its receiver. It specializes registered theorems at that write, including
+implicit type arguments, and also tries the visible arguments for a
+monomorphic read theorem. Quantified equations can leave up to eight
+more inputs for the read site. Local equations must bridge a changed
+pair of arguments. The same prepared laws drive witness transport in
+both directions. An unchanged observation uses `iff_refl`.
+
+### When a key is not an index
+
+In SwissTable, knowing that the requested key differs from the written
+key does not directly establish that two indices differ. Prove that
+implication once and register it against the predicate being preserved.
+
+```heather
+register def swiss_maps_other: ObservationRule = ObservationRule(name_of(SwissMaps), [
+    name_of(other_slot_of_key), name_of(other_lane_of_key), name_of(other_lane_of_full),
+]);
+```
+
+Order a guard theorem so its first proof premise determines every
+preceding parameter. For `other_slot_of_key` the equation at the write
+determines the slots, index and key. The next premise can use a newly
+introduced input such as `k ≠ key`. The remaining implication takes the
+witness's key equation and proves that this read misses the write.
+For an empty lane, the vacancy proof alone specializes the guard.
+A read can use one guard to solve a side condition. Guards never chain.
+
+`InsertResultSpec.maps_other` and `RemoveResultSpec.maps_other` use
+`:= by preserve_iff()`. The update proof now constructs its result
+with only `maps_key`. The fresh insertion proof still supplies the
+packed read laws and the evidence about the new key and old occupancy.
+Deletion keeps its separate argument that the removed key is absent.
+The [client tests](../../lib/_tests/std/data/swiss_defaults_tests.hthr)
+check that evidence for a different index leaves `val_eq` unresolved.
+
+Membership follows from preservation of all bindings. Both result
+records expose `r.has_other(k, ne)` as a theorem derived from
+`r.maps_other`. Constructors should omit the old `has_other` field,
+including its positional argument. In explicit calls to
+`other_slot_of_key` and `other_lane_of_key`, pass the proof `here`
+before the query key `k`.
+
+The default budget is 4,096 host requests per equivalence. Use
+`rules := []` or `guards := []` to disable either registry, or use
+`frame_iff(laws, via := guards)` to choose the evidence directly.
+The [independent tests](../../lib/_tests/std/tactic/observation_tests.hthr)
+cover both orientations, missing premises, mismatched predicates,
+one-sided evidence and unrelated writes.
+
 ## Measuring progress
 
 Measure the source proof and the reusable implementation separately.
@@ -440,6 +517,22 @@ requests saved correspond to the four rollback marks that `push_inv()`
 took before trying the local strategy. Insertion's default uses 3,015
 of its 4,096 requests. The benefit here is how much proof code callers
 write. The underlying proof work is essentially unchanged.
+
+For T7 the same three selective checks gave these request counts.
+
+| SwissTable proof | T6 | T7 | Of which `preserve_iff()` |
+|---|---:|---:|---:|
+| Update | 1,677 | 1,932 | 817 |
+| Fresh insertion | 4,765 | 5,788 | 2,129 |
+| Removal | 2,448 | 2,806 | 1,053 |
+| Total | 8,890 | 10,526 | 3,999 |
+
+Discovery adds 1,636 requests (18.4%) across the three proofs. An
+earlier T7 implementation independently transported membership and
+bindings, costing 13,943 requests. Deriving membership from the binding
+proof and filtering ground equations in the snapshot reduced that cost.
+The counts measure requests only. They exclude the separate declarations
+of the shared membership theorems.
 
 Use the [research map](../research-tree-map.md) for measured baselines.
 Prefer request budgets on small tests and profile the real proofs too.

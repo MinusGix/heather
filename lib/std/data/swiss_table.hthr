@@ -32,6 +32,7 @@ import solver_laws;
 import solver_push_inv for tactics;
 // Clients constructing a result can also omit its preservation proof.
 import solver_transition::{preserve};
+import solver_observation::{ObservationRule, preserve_iff};
 import solver_frame for tactics;
 import triangular_probe;
 import swiss_swar;
@@ -1338,23 +1339,31 @@ record InsertResultSpec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
 {
     valid: SwissValid(m, ctrl2, slots2, len2, emp2) := by preserve(),
     maps_key: SwissMaps(ctrl2, slots2, key, val),
-    has_other: (k2: u64) → k2 ≠ key → (SwissHas(ctrl2, slots2, k2) ↔ SwissHas(ctrl, slots, k2)),
-    maps_other: (k2, v2: u64) → k2 ≠ key → (SwissMaps(ctrl2, slots2, k2, v2) ↔ SwissMaps(ctrl, slots, k2, v2)),
+    maps_other: (k2, v2: u64) → k2 ≠ key → (SwissMaps(ctrl2, slots2, k2, v2) ↔ SwissMaps(ctrl, slots, k2, v2)) := by preserve_iff(),
+}
+
+// Membership follows from the binding proof. Derive it on demand so
+// the two observations share the same witness transport.
+theorem InsertResultSpec::has_other({m: Nat}, {ctrl, ctrl2: List<u64>}, {slots, slots2: List<SwissEntry>},
+    {key, val, len2, emp2: u64}, self r: InsertResultSpec(m, ctrl, slots, key, val, ctrl2, slots2, len2, emp2),
+    k: u64, ne: k ≠ key): SwissHas(ctrl2, slots2, k) ↔ SwissHas(ctrl, slots, k)
+{
+    swiss_has_iff_of_maps_iff(ctrl, ctrl2, slots, slots2, k, λ v => r.maps_other(k, v, ne))
 }
 
 // A different key cannot occupy the written index. Both the flat and
 // packed read laws can use this fact directly as a frame side condition.
-theorem other_slot_of_key(slots: List<SwissEntry>, idx: Nat, key, k: u64,
-    here: slot_at(slots, idx).key = key, ne: k ≠ key, i: Nat, hit: slot_at(slots, i).key = k):
+theorem other_slot_of_key(slots: List<SwissEntry>, idx: Nat, key: u64,
+    here: slot_at(slots, idx).key = key, k: u64, ne: k ≠ key, i: Nat, hit: slot_at(slots, i).key = k):
     i ≠ idx {
     λ eq => ne(trans(sym(hit), { rewrite eq; here }))
 }
 
-theorem other_lane_of_key(slots: List<SwissEntry>, ga, la: Nat, key, k: u64,
-    here: slot_at(slots, 8 * ga + la).key = key, ne: k ≠ key,
+theorem other_lane_of_key(slots: List<SwissEntry>, ga, la: Nat, key: u64,
+    here: slot_at(slots, 8 * ga + la).key = key, k: u64, ne: k ≠ key,
     g, l: Nat, hit: slot_at(slots, 8 * g + l).key = k):
     (g = ga ∧ l = la) → False {
-    λ p => other_slot_of_key(slots, 8 * ga + la, key, k, here, ne, 8 * g + l, hit, { rewrite p.left, p.right; refl })
+    λ p => other_slot_of_key(slots, 8 * ga + la, key, here, k, ne, 8 * g + l, hit, { rewrite p.left, p.right; refl })
 }
 
 theorem other_lane_of_full(ctrl: List<u64>, ga, la: Nat, vacant: ¬SlotFull(ctrl, ga, la),
@@ -1382,6 +1391,10 @@ theorem group_empty_before_write(ctrl, ctrl2: List<u64>, ga, la: Nat,
     lift(e80)
 }
 
+register def swiss_maps_other: ObservationRule = ObservationRule(name_of(SwissMaps), [
+    name_of(other_slot_of_key), name_of(other_lane_of_key), name_of(other_lane_of_full),
+]);
+
 // Helper 4D.1: Updating an existing key's value in place preserves `SwissValid` and all other keys.
 theorem swiss_update_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     len_u, empties_u, key, val: u64, g0, l0: Nat,
@@ -1394,15 +1407,11 @@ theorem swiss_update_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     let sl_lt: (idx < slots.len()) = omega(hk0.group_lt, hk0.lane_lt, v.ctrl_len, v.slots_len);
     let slots2 = slots.put(idx, entry);
     let s0 = slot_at_put_same(slots, idx, entry, sl_lt);
+    let prior_key = hk0.key_eq;
     let key_same: ((i: Nat) → slot_at(slots2, i).key = slot_at(slots, i).key) =
-        slots.project_put(idx, entry, SwissEntry(0, 0), λ e => e.key, sl_lt, hk0.key_eq);
-    let maps_other: ((k2, val2: u64) → k2 ≠ key → (SwissMaps(ctrl, slots2, k2, val2) ↔ SwissMaps(ctrl, slots, k2, val2))) =
-        λ k2 val2 ne => by frame_iff([key_same, slot_at_put_other(slots, idx, entry)],
-            via := [other_slot_of_key(slots, idx, key, k2, hk0.key_eq, ne)]);
+        slots.project_put(idx, entry, SwissEntry(0, 0), λ e => e.key, sl_lt, prior_key);
     InsertResultSpec(
         maps_key := Exists(g0, Exists(l0, HasBindingAt(val_eq := { rewrite s0; refl }))),
-        has_other := λ k2 ne => swiss_has_iff_of_maps_iff(ctrl, ctrl, slots, slots2, k2, λ val2 => maps_other(k2, val2, ne)),
-        maps_other := maps_other,
     )
 }
 
@@ -1446,13 +1455,10 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
         Inl(e) => { let eq: (old_b = 0x80) = e; bv_omega },
         Inr(d) => { let eq: (old_b = 0xfe) = d; bv_omega },
     };
-    let old_not_full: (¬(old_b < 0x80)) = λ _ => bv_omega;
+    let old_not_full: (¬SlotFull(ctrl, ga, la)) = λ _ => bv_omega;
     let s0 = slot_at_put_same(slots, idx0, SwissEntry(key, val), idx0_lt);
     let written: (slot_at(slots2, idx0).key = key) = { rewrite s0; refl };
     let sl_other = slot_at_put_other_lane(slots, ga, la, SwissEntry(key, val), h_la);
-    let maps_other: ((k2, val2: u64) → k2 ≠ key → (SwissMaps(ctrl2, slots2, k2, val2) ↔ SwissMaps(ctrl, slots, k2, val2))) =
-        λ k2 val2 ne => by frame_iff([ctrl.len_put(ga, aw2), cb_other, sl_other],
-            via := [other_lane_of_key(slots2, ga, la, key, k2, written, ne), other_lane_of_full(ctrl, ga, la, old_not_full)]);
     let len2_eq: ((len_u + 1).toNat() = list_count_full(ctrl2)) = {
         let fl: (16 * ng < U64_MOD) = v.fits;
         let len_le_cap = swiss_valid_counts_le(m, ctrl, slots, len_u, empties_u);
@@ -1506,8 +1512,6 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
         maps_key := Exists(ga, Exists(la, HasBindingAt(
             HasKeyAt({ rewrite ctrl.len_put(ga, aw2); ga_lt_ctrl }, h_la, rewrite(sym(cb_same), in := h2_lt), written),
             { rewrite s0; refl }))),
-        has_other := λ k2 ne => swiss_has_iff_of_maps_iff(ctrl, ctrl2, slots, slots2, k2, λ val2 => maps_other(k2, val2, ne)),
-        maps_other := maps_other,
     )
 }
 
@@ -1632,10 +1636,16 @@ record RemoveResultSpec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     valid: SwissValid(m, ctrl2, slots,
         remove_next_len(len_u, code), remove_next_emp(empties_u, code)) := by preserve(),
     not_has_key: ¬SwissHas(ctrl2, slots, key),
-    has_other: (k2: u64) → k2 ≠ key → (SwissHas(ctrl2, slots, k2) ↔ SwissHas(ctrl, slots, k2)),
-    maps_other: (k2, v2: u64) → k2 ≠ key → (SwissMaps(ctrl2, slots, k2, v2) ↔ SwissMaps(ctrl, slots, k2, v2)),
+    maps_other: (k2, v2: u64) → k2 ≠ key → (SwissMaps(ctrl2, slots, k2, v2) ↔ SwissMaps(ctrl, slots, k2, v2)) := by preserve_iff(),
     len_present: SwissHas(ctrl, slots, key) → remove_next_len(len_u, code).toNat() + 1 = len_u.toNat(),
     len_absent: ¬SwissHas(ctrl, slots, key) → remove_next_len(len_u, code).toNat() = len_u.toNat(),
+}
+
+theorem RemoveResultSpec::has_other({m: Nat}, {ctrl, ctrl2: List<u64>}, {slots: List<SwissEntry>},
+    {len, emp, key, code: u64}, self r: RemoveResultSpec(m, ctrl, slots, len, emp, key, ctrl2, code),
+    k: u64, ne: k ≠ key): SwissHas(ctrl2, slots, k) ↔ SwissHas(ctrl, slots, k)
+{
+    swiss_has_iff_of_maps_iff(ctrl, ctrl2, slots, slots, k, λ v => r.maps_other(k, v, ne))
 }
 
 // Helper: deleting a present key at `(g0, l0)` preserves `SwissValid` under BOTH
@@ -1731,9 +1741,6 @@ theorem swiss_remove_present_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEnt
     });
     let vacant: (¬SlotFull(ctrl2, g0, l0)) = λ f => tag_not_full(rewrite(sym(cb_same), f));
     let away = other_lane_of_full(ctrl2, g0, l0, vacant);
-    let maps_other: ((k2, val2: u64) → k2 ≠ key → (SwissMaps(ctrl2, slots, k2, val2) ↔ SwissMaps(ctrl, slots, k2, val2))) =
-        λ k2 val2 ne => by frame_iff([ctrl.len_put(g0, w2), cb_other],
-            via := [away, other_lane_of_key(slots, g0, l0, key, k2, k0_eq, ne)]);
     let valid_ctrl = valid_ctrl_put_byte(ctrl, g0, l0, tag, v.valid_ctrl, g0_lt_ctrl, l0_lt, tag_valid);
     RemoveResultSpec(
         not_has_key := λ h => {
@@ -1741,8 +1748,6 @@ theorem swiss_remove_present_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEnt
             let old: HasKeyAt(ctrl, slots, g, l, key) = by frame_from(hk, [ctrl.len_put(g0, w2), cb_other], via := [away]);
             away(g, l, hk.full, v.no_dup(g, l, g0, l0, old.group_lt, old.lane_lt, g0_lt_ctrl, l0_lt, old.full, f0, trans(old.key_eq, sym(k0_eq))))
         },
-        has_other := λ k2 ne => swiss_has_iff_of_maps_iff(ctrl, ctrl2, slots, slots, k2, λ val2 => maps_other(k2, val2, ne)),
-        maps_other := maps_other,
         len_present := λ _ => { rewrite next_len_eq; omega },
         len_absent := λ nm => false_elim(nm(has_k)),
     )
@@ -1770,8 +1775,6 @@ theorem swiss_remove_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
             RemoveResultSpec(
                 valid := v,
                 not_has_key := nm,
-                has_other := λ _ _ => Iff(λ h => h, λ h => h),
-                maps_other := λ _ _ _ => Iff(λ h => h, λ h => h),
                 len_present := λ has => false_elim(nm(has)),
                 len_absent := λ _ => refl,
             )

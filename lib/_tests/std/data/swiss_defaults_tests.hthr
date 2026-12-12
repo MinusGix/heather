@@ -3,6 +3,7 @@ import logic;
 import nat;
 import list;
 import bitvec;
+import owned;
 import swiss_table;
 
 theorem binding_update(ctrl: List<u64>, before, after: List<SwissEntry>, g, lane: Nat, k, v: u64,
@@ -32,7 +33,29 @@ theorem broken_count(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, k, v, len
 {
     InsertResultSpec(
         maps_key := present,
-        has_other := λ _ _ => Iff(λ h => h, λ h => h),
         maps_other := λ _ _ _ => Iff(λ h => h, λ h => h),
     )
+}
+
+// The control bytes and projections are unchanged. Moving a value
+// observation additionally needs evidence that the write was at k.
+theorem update_observations(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, i: Nat,
+    k, v, len, emp: u64, e: SwissEntry, here: slot_at(slots, i).key = k,
+    keep: (j: Nat) → slot_at(slots.put(i, e), j).key = slot_at(slots, j).key,
+    valid: SwissValid(m, ctrl, slots.put(i, e), len, emp),
+    present: SwissMaps(ctrl, slots.put(i, e), k, v)):
+    InsertResultSpec(m, ctrl, slots, k, v, ctrl, slots.put(i, e), len, emp)
+{
+    InsertResultSpec(valid := valid, maps_key := present)
+}
+
+// expect-error: field `val_eq`
+theorem unrelated_write(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, i, j: Nat,
+    k, v, len, emp: u64, e: SwissEntry, elsewhere: slot_at(slots, j).key = k,
+    keep: (q: Nat) → slot_at(slots.put(i, e), q).key = slot_at(slots, q).key,
+    valid: SwissValid(m, ctrl, slots.put(i, e), len, emp),
+    present: SwissMaps(ctrl, slots.put(i, e), k, v)):
+    InsertResultSpec(m, ctrl, slots, k, v, ctrl, slots.put(i, e), len, emp)
+{
+    InsertResultSpec(valid := valid, maps_key := present)
 }
