@@ -171,6 +171,38 @@ printf 'a\tb\n' | ./cat
 
 All three are certified, the looping filters included.
 
+## Client optimizer rules
+
+[own_optimizer.hthr](own_optimizer.hthr) imports [own_word_rules.hthr](own_word_rules.hthr).
+That import makes two proved word identities and a learner available to
+`compile-owned`. Try them from the repository root.
+
+```sh
+heather compile-owned examples/owned-native/own_optimizer.hthr delta --asm delta.s
+heather compile-owned examples/owned-native/own_optimizer.hthr top_byte --asm top_byte.s
+heather compile-owned examples/owned-native/own_optimizer.hthr low_seven_of_top_byte --asm seven.s
+heather check --deny-axioms examples/owned-native/refinement.hthr
+```
+
+* In `delta`, the matcher sees both operands of `x - x` and applies
+  `sub_self` directly.
+* In `top_byte`, the learner sees a shift by 56 and proposes `k = 8`
+  for `top_mask`. Replay checks the shift and the mask against the rule.
+  Since `2^8 - 1 = 255`, the mask disappears.
+* In `low_seven_of_top_byte`, the learner makes the same guess, but the
+  mask is 127. The check fails and the AND stays in the program.
+
+Look for `Edit::Rule` in the generated certificates. Remove `register`
+from `top_bits` to try just the theorems, or pass `--no-optimize` to keep
+every node. The current replayer can use equations about instructions.
+Rules requiring range facts still need support on this path.
+
+[refinement.hthr](refinement.hthr) shows how to compose these operations
+in Heather with `keep(p).apply(merge).apply(simplify)`. It proves the
+result refines the input even when a cost function chooses the pipeline.
+See [optimizer design §12.1](../../docs/native/optimizer-design.md#121-optimizations-as-refinement-tactics)
+for the distinction between this example and the CLI pipeline.
+
 ## Levenshtein distance
 
 The [Levenshtein tracker](../../docs/library/levenshtein-design.md) covers

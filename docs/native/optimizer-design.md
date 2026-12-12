@@ -7,8 +7,9 @@ proposed pass interfaces and examples on the owned path.
 > **Current state of `bytes_level` (2026-12-12)**
 > The proved plan replayer, baseline searcher (`search_accepted`) and
 > library rules run by default in `compile-owned`. [`owned_plans`](../../lib/lang/ownership/owned_plans.hthr)
-> passes `[]` for additional rules in both search and replay. Bringing
-> user registrations to this path is open. Current optimizations include
+> picks up the client's registered rules and learners. See
+> [§12.1](#121-optimizations-as-refinement-tactics) for a checked example.
+> Current optimizations include
 > constant folding + imm32 fold guard,
 > narrow 1/2/4/8-byte forwarding, dead reloads, merged leaves, branch facts,
 > dead-branch pruning, CSE modulo known constants & copies, spilling coalescing,
@@ -16,7 +17,7 @@ proposed pass interfaces and examples on the owned path.
 > speedups.
 >
 > **Two complementary user-extensible rewrite layers:**
-> - **`rule theorem`** — `compile-x86` reads user registrations. The bytes-level
+> - **`rule theorem`** — both native paths read user registrations. The bytes-level
 >   replayer currently accepts only node premises and conclusions for rule edits.
 >   The library already proves [word identities](../../lib/native/function_ir/function_ir_identities.hthr)
 >   such as `x + 0 = x` and [range facts](../../lib/native/function_ir/function_ir_rules.hthr).
@@ -978,12 +979,92 @@ length is ABCD (Bodik, Gupta and Sarkar), with the path kept as the proof.
 
 ## 12. Writing passes in Heather
 
-These are **pseudocode sketches for discussion**. The examples use the
+Section 12.1 has a working example. The other pass interfaces below
+are **pseudocode sketches for discussion**. The examples use the
 structured [bytes-level IR](../../lib/native/bytes_level/bytes_level.hthr)
 that `owned fn` targets. A routine has a tree of sequences, branches,
 calls and loops. A leaf contains instructions. A loop passes values to
 its next iteration with `Again` and returns values with `Leave`. We can
 try these ideas without introducing a second control-flow graph.
+
+### 12.1 Optimizations as refinement tactics
+
+A tactic searches for evidence of a goal. An optimization searches for
+a new program and evidence that it refines the old one. The goal names
+the *input* program. A successful result keeps the output and its
+justification together. This gives ordinary functions a useful type to
+return, even when their choices are heuristic.
+
+The [checked example](../../examples/owned-native/refinement.hthr)
+uses the stronger contract required by the current owned pipeline.
+[`RunsSame`](../../lib/lang/ownership/owned_optimized.hthr) preserves
+the exact run at every fuel and the number of routines. This suffices
+for `Refines`. A future transformation that changes the number of loop
+iterations may only prove `Refines`. Using it in an owned certificate
+will need a corresponding composition theorem at the lowering boundary.
+
+```heather
+record Checked(p: Program) {
+    program: Program,
+    correct: RunsSame(p, program),
+}
+
+fn Checked::apply({p: Program}, self prev: Checked(p),
+    pass: (q: Program) → Checked(q)) → Checked(p) {
+    let next = pass(prev.program);
+    Checked(next.program, runs_same_trans(p, prev.program, next.program,
+        prev.correct, next.correct))
+}
+
+fn choose(p: Program, cost: Program → Nat) → Checked(p) {
+    let a = keep(p).apply(simplify);
+    let b = keep(p).apply(merge).apply(simplify);
+    if cost(b.program) < cost(a.program) { b } else { a }
+}
+```
+
+To run a particular pipeline, write `keep(p).apply(merge).apply(simplify)`.
+The caller owes no composition proof. Both branches of `choose` have
+type `Checked(p)`, so changing the cost function cannot break correctness.
+`choose_refines` proves that for every cost function. Comparing two full
+pipelines costs two searches. Do it selectively, for example at a hot
+loop where two placements are plausible.
+
+**Where proofs enter.** In the example, `establish(p, plans, entries)`
+returns `Option<Checked(p)>`. It calls `replay` and uses the successful
+equation to apply `replay_runs_same`. A failed attempt returns `None`.
+The caller can try another plan or keep the input. The example's
+`wrong_mask_refused` theorem tries the very same plan on a different
+mask and checks that replay refuses it.
+
+We can use the same shape for individual facts. For example, a proposed
+helper for moving a computation out of a loop could read
+
+```heather
+fn try_hoist(site, expr) {
+    let stable = establish(site, Invariant(expr))?;
+    let safe = establish(site, SafeToSpeculate(expr))?;
+    site.hoist(expr, stable, safe)
+}
+```
+
+Here `establish(site, goal)` would return optional evidence indexed by
+both the program point and the proposition. A fact learned under a
+branch stays scoped to that arm until a join proof justifies using it
+elsewhere. Helpers can first look in the context, ask a domain or use a
+bounded tactic. The signature of `hoist` exposes what must be proved.
+Reserve special syntax until ordinary functions, pattern matching and
+existing proof tactics show a concrete limitation.
+
+**What runs in the compiler.** The example explores the API. The CLI
+still evaluates search once and writes a compact plan. A learner's guess
+becomes an ordinary `Rule(index, arguments)` edit. The certificate checks
+that edit from the rule table and the facts at the site. It never needs
+to replay the learner's search or justify a profitability decision.
+Arbitrary proof-producing functions do not automatically get this
+representation. A new move needs a checked interpretation of its witness.
+The old [`Stage` combinators](../../lib/native/function_ir/function_ir_stage.hthr)
+are a useful precedent for composing these interpretations.
 
 ### What does a library author write?
 
@@ -1016,10 +1097,11 @@ proposal with references to the evidence used. A learner can guess the
 wrong mask width. Replay must then refuse the replacement. A user who
 only adds a rule with directly matchable premises needs no recognizer.
 
-Registration makes a strategy available by name. A pipeline selects and
-orders strategies. Try the standard pipeline and a library's additions
-through the same interface. In particular, importing a codec needn't run
-its recognizer over every routine in the project.
+Today, importing a module enables its registered rules and learners in
+the default search. In this proposal, registration would make a strategy
+available by name. A pipeline would select and order strategies through
+the same interface for built-in and library passes. A codec could then
+run its recognizer only on the routines that need it.
 
 ### Small edits in one walk
 
@@ -1267,13 +1349,16 @@ generation outside the proof and off the default hot path.
 
 The following experiments would distinguish the design choices.
 
-1. Port [`sub_self`](../../examples/x86-native/own_rule.hthr) to an owned
-   client. Resolve registrations at the client and give search and the
-   certificate the same ordered rule table. Check the emitted code and
-   the named explanation with and without the import.
+1. [The owned client](../../examples/owned-native/own_optimizer.hthr)
+   now imports `sub_self` and a learner for `top_mask`.
+   [The integration test](../../crates/cli/tests/native_owned.rs)
+   compares code with and without them. Next, expose the named rule and
+   its premises in the owned optimizer report.
 2. Try the byte comparison above outside a loop. Require a checked
    derivation for 256. With a limit of 255, byte 255 must still take the
-   fallback. Port the mask learner as a second client of the same facts.
+   fallback. Port the [range-based mask learner](../../examples/x86-native/own_learner.hthr)
+   as a second client of the same facts. The current owned example uses
+   the equation for a shift and needs only node facts.
 3. Try the [Levenshtein and CRC32 table lookups](../library/levenshtein-design.md).
    Record search steps, replay cost, emitted bytes and runtime separately.
    Measure the default path with no user extensions too. That tells us

@@ -742,3 +742,54 @@ fn owned_fresh_buffer_allocates_from_the_arena() {
         "{}", String::from_utf8_lossy(&out.stderr));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// The ordinary Heather pass combinators prove refinement for any cost
+/// function and reject a valid plan applied to the wrong mask.
+#[test]
+fn owned_client_refinement_tactics() {
+    let _slot = heather_cli::showcase::bounded_compile_slot();
+    let out = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())
+        .args(["check", "--deny-axioms", "examples/owned-native/refinement.hthr"])
+        .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// The client imports its own rules. Only search sees the learner. The
+/// written certificate must still replay the selected rule by its index.
+#[test]
+fn owned_client_rules_and_learners() {
+    let dir = scratch("client-rules");
+    let source = dir.join("own_optimizer.hthr");
+    let library = dir.join("own_word_rules.hthr");
+    let client = std::fs::read_to_string(root().join("examples/owned-native/own_optimizer.hthr")).unwrap();
+    let rules = std::fs::read_to_string(root().join("examples/owned-native/own_word_rules.hthr")).unwrap();
+    let compile = |name: &str, status: i32, uses_rule: bool, optimize: bool| {
+        let elf = dir.join(name);
+        let asm = dir.join(format!("{name}.s"));
+        let mut args = vec!["--elf", elf.to_str().unwrap(), "--asm", asm.to_str().unwrap(), "--arg", "18446744073709551615"];
+        if !optimize { args.push("--no-optimize"); }
+        let out = compiled_in(source.to_str().unwrap(), name, &args);
+        assert!(out.contains("`EndToEnd`"), "{out}");
+        assert_eq!(run(&elf).0, Some(status));
+        let certificate = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
+        assert_eq!(certificate.contains("Edit::Rule("), uses_rule, "{name}");
+        let text = std::fs::read_to_string(asm).unwrap();
+        text.lines().filter_map(|line| line.trim().strip_prefix(".byte"))
+            .flat_map(|line| line.split(',').map(|b| u8::from_str_radix(b.trim().trim_start_matches("0x"), 16).unwrap()))
+            .collect::<Vec<_>>()
+    };
+
+    std::fs::write(&source, client.replace("import own_word_rules;", "")).unwrap();
+    let plain = compile("delta", 0, false, true);
+    std::fs::write(&source, client).unwrap();
+    // Keep the theorem, but make the learner an ordinary unregistered definition.
+    std::fs::write(&library, rules.replace("register def top_bits", "def top_bits")).unwrap();
+    assert_ne!(plain, compile("delta", 0, true, true));
+    let masked = compile("top_byte", 255, false, true);
+    std::fs::write(&library, rules).unwrap();
+    assert!(compile("top_byte", 255, true, true).len() < masked.len());
+    // Same shift, wrong mask. Trusting the learner would return 255.
+    compile("low_seven_of_top_byte", 127, false, true);
+    compile("top_byte", 255, false, false);
+    std::fs::remove_dir_all(dir).unwrap();
+}

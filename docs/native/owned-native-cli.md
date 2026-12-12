@@ -44,6 +44,12 @@ library's:
 | lowering | `Program::lower` | whether the table of stack room by routine settled; then the lowering's report (below) |
 | start | `Program::lower_started` (bytes_level_start.hthr) | the stack the entry needs against `--stack` |
 
+The optimizer sees `rule theorem` declarations and registered `Learner`
+values in the client's imports. Learners run during search. The certificate
+replays the selected edits against the same ordered rule table. See the
+[client example](../../examples/owned-native/README.md#client-optimizer-rules)
+for a direct match, a learner and a rejected guess.
+
 The probe module (`heather_owned_probe`, written by `Defs::probe`) states
 each stage's verdict, the layout, the entry's words and the bytes as
 `List<Nat>`. They are read on the untrusted evaluator

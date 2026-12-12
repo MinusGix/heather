@@ -1,0 +1,47 @@
+// Two ways for an owned program to extend the optimizer.
+import logic;
+import bool;
+import nat;
+import nat_map;
+import list;
+import option;
+import pair;
+import bitvec;
+import bitvec_nat;
+import bitvec_shift_nat;
+import bitvec_ring;
+import ring;
+import omega;
+import function_ir_match;
+import function_ir_replay;
+import function_ir_rule;
+
+// Both occurrences of the input can be read directly from the subtraction.
+rule theorem sub_self({w: Nat}, a: BitVec(w)): a - a = 0 { ring }
+
+// After extracting the top k bits, masking to k bits is redundant.
+// The instructions contain 64-k and 2^k-1, neither gives k directly.
+rule theorem top_mask(a, x: u64, k: Nat, fits: k <= 64, shifted: x = a >> (64 - k)):
+    x & BitVec::ofNat(Nat::pow(2, k) - 1) = x
+{
+    let bound: (a.toNat() < Nat::pow(2, 64 - k) * Nat::pow(2, k)) = {
+        let full: (64 - k + k = 64) = omega;
+        rewrite sym(Nat::pow_add(2, 64 - k, k)), full;
+        BitVec::toNat_lt_pow(64, a)
+    };
+    let small: (x.toNat() < Nat::pow(2, k)) = {
+        rewrite shifted, BitVec::toNat_shift_right(64, a, 64 - k);
+        Nat::div_lt_of_lt_mul(a.toNat(), Nat::pow(2, 64 - k), Nat::pow(2, k), bound)
+    };
+    rewrite sym(BitVec::low_mask_eq_ofNat(64, k));
+    BitVec::band_low_mask_of_lt(64, k, x, small)
+}
+
+// Guess k from the shift. The optimizer checks the mask too.
+register def top_bits: Learner = Learner(λ had at => match at {
+    BitAnd(_, o, x, c) => nat_map_get(had.made, x).and_then(λ made => match made {
+        LogicalShiftRight(_, _, a, shift) => Some(Proposed(top_mask_entry, [a, x, 64 - shift, o, c])),
+        _ => None,
+    }),
+    _ => None,
+});

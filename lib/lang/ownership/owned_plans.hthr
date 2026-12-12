@@ -2,7 +2,7 @@
 // (crates/cli/src/owned.rs; owned_optimized.hthr states the composed
 // theorem at it): the placed program with its runs of leaves merged
 // (`Program::merged`), and the bytes level's baseline search
-// (`bytes_level_search::search`) at the library's registered rules, or the
+// (`bytes_level_search::search`) at the client's registered rules and learners, or the
 // plan that keeps every node (`--no-optimize`), which replays to the placed
 // program itself (`bytes_level_search::replay_routines_kept`). The search
 // is trusted for nothing: the certificate checks that the placed program
@@ -13,13 +13,16 @@ import bytes_level_replay::{replay};
 import bytes_level_search;
 import function_ir_replay::{Rule};
 import function_ir_rules;
+import function_ir_rule::{RuleEntry};
+import function_ir_match::{Learner};
 import bool;
 import list;
 import nat;
 import option;
 
-// The rules the pipeline's plans name: the library's registered ones.
-fn owned_rules() → List<Rule> { rules_with([]) }
+// Registry defaults are read at the call site, in the module importing
+// the client. Only the rule table, never the learners, is used by replay.
+fn owned_rules(entries: List<RuleEntry> := registered(RuleEntry)) → List<Rule> { rules_with(entries) }
 
 // The program the plan is for: the placed one, its runs of leaves merged
 // where it is optimized (`Program::merged`) and does not allocate: the arena's
@@ -31,8 +34,8 @@ fn owned_base(q: Program, merge: Bool) → Program {
 
 // The placed program (merged where `merge`) replayed at `plans`, where both
 // answer.
-fn placed_replayed(o: Option<Program>, merge: Bool, plans: List<RoutinePlan>) → Option<Program> {
-    o.and_then(λ (q: Program) => replay(owned_rules(), owned_base(q, merge), plans))
+fn placed_replayed(table: List<Rule> := rules_with(registered(RuleEntry)), o: Option<Program>, merge: Bool, plans: List<RoutinePlan>) → Option<Program> {
+    o.and_then(λ (q: Program) => replay(table, owned_base(q, merge), plans))
 }
 
 // Whether a routine's plan edits anything.
@@ -49,10 +52,11 @@ fn plans_compact(plans: List<RoutinePlan>) → List<RoutinePlan> {
 
 // The plan the pipeline replays: the search's, or the one that keeps every
 // node.
-fn owned_plans(o: Option<Program>, optimize: Bool) → List<RoutinePlan> {
+fn owned_plans(o: Option<Program>, optimize: Bool, entries: List<RuleEntry> := registered(RuleEntry),
+    learners: List<Learner> := registered(Learner)) → List<RoutinePlan> {
     match o {
         None => Nil,
-        Some(q) => match optimize { True => plans_compact(search([], owned_base(q, True))), False => routines_kept(q.routines) },
+        Some(q) => match optimize { True => plans_compact(search(entries, owned_base(q, True), learners := learners)), False => routines_kept(q.routines) },
     }
 }
 

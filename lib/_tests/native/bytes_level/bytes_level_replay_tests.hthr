@@ -23,7 +23,6 @@ import bytes_memory;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import function_ir;
-import function_ir_match;
 import function_ir_replay::{Rule};
 import function_ir_rules;
 import linux_world;
@@ -481,7 +480,7 @@ theorem same_views_changed_id(): same_views([View(8, 1)], [View(8, 2)]) = False 
 
 // Reference search spends the entire round budget, continuing even
 // when the live views have not changed. Refusal keeps the last plan.
-section(rules: List<Rule>, ms: List<Matchable>, r: Routine) {
+section(rules: List<Rule>, ms: Rewrites, r: Routine) {
     fn candidate(vs: List<View>) → RoutinePlan { routine_plan_at(rules, ms, r, Live::indexed(vs)) }
 
     fn all_rounds(vs: List<View>, prev: RoutinePlan, fuel: Nat) → RoutinePlan {
