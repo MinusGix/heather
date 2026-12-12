@@ -175,7 +175,30 @@ fn wrong_results_are_refused_at_the_by() {
 }
 
 #[test]
-fn by_needs_a_goal_and_the_protocol() {
+fn a_forward_tactic_can_infer_its_own_result() {
+    check(
+        "import list;
+         fn echo(e: Expr) → Tac<Expr> { pure(e) }
+         fn newest() → Tac<Expr> {
+             match <- locals() { Nil => pure(NatLit(0)), Cons(l, _) => pure(Local(l.ref)) }
+         }
+         theorem forward<A>(x: A): A { let p = by echo(x); p }
+         theorem local(n: Nat, h: n = 3): n = 3 { let p = by newest(); p }
+         theorem closed(): Nat { let n = by newest(); n }",
+    );
+    let msg = refused(
+        "fn unfinished(e: Expr) → Tac<Expr> {
+             let t <- infer(e).or_fail(\"infer\");
+             let h <- hole(t).or_fail(\"hole\");
+             pure(Hd(h))
+         }
+         theorem t(n: Nat): Nat { let p = by unfinished(n); p }",
+    );
+    assert!(msg.contains("mentions a hole nothing solved"), "{msg}");
+}
+
+#[test]
+fn a_goal_directed_tactic_needs_a_goal_and_the_protocol() {
     let msg = refused("theorem t(n: Nat, h: n = 3): Nat { let p = by assumption; 0 }");
     assert!(msg.contains("there is none here"), "{msg}");
     let msg = refused_in(elaborator(), "theorem t(n: Nat, h: n = 3): n = 3 { by assumption }");

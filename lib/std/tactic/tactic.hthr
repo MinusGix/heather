@@ -11,7 +11,9 @@
 // A tactic's argument that expects an `Expr` may be any term of the goal's
 // context: `by exact(h)` with `h` a hypothesis hands the tactic a handle to
 // `h`. Everything else about a tactic's arguments is closed; a tactic reaches
-// the goal's locals through `Goal`. A term with no type of its own (an
+// the locals through `Goal` or `Locals`. In an unannotated let the tactic
+// can read `Locals` and return a term whose type the host infers. There
+// is no implicit goal in that position. A term with no type of its own (an
 // unannotated `λ`) is handed over as written: its handle can only be an
 // argument of the result, or the result, and is checked at the type that
 // place expects (`wlog`'s cases; design §26).
@@ -585,6 +587,8 @@ inductive Req {
     // Just this target and the supplied roots, weakened to its scope.
     // Refuse an unrelated root, even when it has identical syntax.
     SnapshotAt(target: Handle, roots: List<Handle>, depth: Nat, budget: Nat),
+    // The current context even when the result type is being inferred.
+    Locals,
 }
 
 // What the native CutSat solver found (`CutSatSolve`).
@@ -614,6 +618,7 @@ inductive Never {}
 fn Resp(r: Req) → Type {
     match r {
         Goal => GoalInfo,
+        Locals => List<LocalInfo>,
         Defeq(_, _) => Bool,
         Fail(_, _) => Never,
         Infer(_) => Checked<Handle>,
@@ -694,6 +699,8 @@ instance Bind<Tac> { bind := Tac::bind }
 instance Pointed<Tac> { pure := λ {A} a => pure(a) }
 
 fn goal() → Tac<GoalInfo> { ask(Goal) }
+
+fn locals() → Tac<List<LocalInfo>> { ask(Locals) }
 
 fn defeq(a: Expr, b: Expr) → Tac<Bool> { ask(Defeq(a, b)) }
 // Whether `e` mentions no unsolved hole (`Closed`).
@@ -853,6 +860,7 @@ inductive Fit<R> { Mismatch, Fits(a: R) }
 fn fit(r: Req, a: Answer) → Fit<Resp(r)> {
     match r {
         Goal => match a { AGoal(g) => Fits(g), _ => Mismatch },
+        Locals => match a { AGoal(g) => Fits(g.locals), _ => Mismatch },
         Defeq(_, _) => match a { ABool(b) => Fits(b), _ => Mismatch },
         Fail(_, _) => Mismatch,
         Infer(_) => match a { AHandle(c) => Fits(c), _ => Mismatch },
@@ -914,7 +922,7 @@ fn fit(r: Req, a: Answer) → Fit<Resp(r)> {
 // its requests itself and passes the rest on, so the elaborator never knows
 // about them.
 
-// Run `t` against `g`: its `Goal` requests are answered with `g`, and every
+// Run `t` against `g`: its `Goal` and `Locals` requests use `g`, and every
 // other request goes to the elaborator. This is how a tactic works on a
 // subgoal, such as the body of a binder it opened.
 fn focus<A>(g: GoalInfo, t: Tac<A>) → Tac<A> {
@@ -1349,6 +1357,7 @@ fn host_tag(t: Tac<Expr>) → Nat {
             CutSatSolve(_, _) => 51,
             CCSolve(_) => 52,
             SnapshotAt(_, _, _, _) => 53,
+            Locals => 54,
         },
     }
 }
