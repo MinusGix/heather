@@ -1179,9 +1179,71 @@ the same source replays, and no file names it. Without the cache (the
 default) nothing is written. Not checking that at publish time kept the
 image cache (`semantic.rs`) out of this round.
 
-Left for P4: noun-verb names and their aliases, `build`/`run`/`fix`,
-`--plan`, `heather x`, targets for `watch`/`obligations`/`fix`, and §4.2's
-`@failed` as a declaration selection.
+The rest of P4 is §11.1.6.
+
+### 11.1.6 Status of P4, the rest (2026-12-12)
+
+Landed:
+
+- **The tree** (§3). `native {owned, x86, elf, reflect, warm, exports}`,
+  `obj {lift, audit}`, `export {k0, web}` and `dev {probe, sat}` are
+  groups; `spec::RENAMED` maps each old name to its path. The front door
+  turns a new path back into the old name before `main` and the daemon see
+  it (`spec::dispatch_name`), so neither changed. An old name runs as
+  before and prints a `note:` naming the new path on stderr; `help <old>` is the new
+  command's page; a typo of an old name is pointed at the new one. A group
+  alone, or with a command it lacks, is `cli/unknown-command` naming its
+  commands. `help --json` adds `renamed` (old → path) and `tasks`.
+- **`heather build <file.hthr::fn | module::fn>`** and **`heather run …
+  [-- args]`** are `native owned` (today's `compile-owned`) with
+  `--emit elf,asm,report` (each optionally `=<path>`) and `-o`: `build`
+  writes the executable unless told otherwise, `--emit report` implies it,
+  and the default name is the function's. `run` takes the arguments after
+  `--` as `--arg`s and writes nothing, so it has no `--emit` or `-o`
+  (the refusal names `build`). A module name is found as an import would be. The
+  native-owned line it runs is said on stderr (`build: heather native owned
+  …`).
+- **`heather fix <target>…`** is `check --fix`, plus **`--dry-run`**
+  (print what would change, write nothing) and **`--diff`** (unified diffs
+  of what was or would be written; `crates/cli/src/diff.rs`). Either one
+  without `--fix` on `check` is `cli/flag-conflict`, pointing at `fix`. A
+  `fix` with nothing to fix says so.
+- **Targets for `fix`, `watch` and `obligations`.** `obligations` reads
+  whole files, so a declaration target there is `cli/unknown-target` naming
+  the file to give instead.
+- **`heather x [<task> [args…]]`** (§9): the `[x]` table, listed when no
+  task is named (and in `help agents` and `help --json`); an unknown task
+  is `cli/unknown-task` with did-you-mean. The repository's table gains
+  `perf`, `linked` and `closures`.
+- **`check --plan`** (§7.6): loads the targets' modules, says how many the
+  current image policy would replay and how many it would elaborate, what
+  `-P cached`/`-P inner` would replay instead, and the last recorded check
+  of the same files (not an `--only` run) with its wall and CPU time, which
+  run records now keep (`end.json` `cpu_ms`); it warns when that CPU time
+  is at or near the run's CPU rail. Nothing is elaborated.
+
+Deviations and what is left:
+
+- **`heather x` runs without the rails** and in the directory it was asked
+  from, not the root: the tasks are scripts that set their own
+  (`scripts/test` exports `HEATHER_LIMITS=off` for its children), and
+  `scripts/issue` and the others read their arguments relative to where
+  they are typed. The task's first word is made absolute when it is a file
+  under the root. `x lint/docs` is not built in: `crates/cli/tests/cli_spec.rs`
+  already holds the docs to the spec in every test lane.
+- **§6.6 (human diagnostics to stdout) is deferred.** `--format short` and
+  `--format json` already write the product to stdout and nothing else
+  there; only human mode keeps diagnostics on stderr. Moving them breaks
+  every fixture and script that reads human stderr, for no gain to an agent,
+  which reads the short or JSON forms. It waits until something needs it.
+- **A deprecated name prints its note on stderr in every format**, not as a
+  JSON `notice` event (§11.3): the front door runs before the format is
+  known, and stdout stays clean either way.
+- The benchmark scripts (`scripts/bench-probes` and the like) keep the old
+  names: `scripts/perf ab` runs them against older binaries, which know
+  only those.
+- Not done: §4.2's `@failed` as a declaration selection (it selects files),
+  the hidden `__build-worker`, `show NAME`, and `search`/`ctx` (P5).
 
 ### 11.2 Testing
 

@@ -145,17 +145,79 @@ heather fmt [--check] <file-or-directory>...
 
 `--check` reports non-canonical files without rewriting them.
 
-## Native x86-64 output
+## Fix
 
 ```text
-heather compile-x86 <file.hthr> <function> -o <output.s> [options]
-heather build-x86 <file.hthr> <function> --arg <u64> --arg <u64> \
-    -o <executable> [options]
+heather fix [options] <target>...
 ```
 
-These commands export a supported checked function through the certified x86
-pipeline. See `examples/x86-native/README.md` for the supported source subset,
-callee options, and proof boundary.
+`fix` is `check --fix`: when the check passes, it applies the suggestions
+that come with a machine-applicable fix (`--review` adds the review lints'
+ones), then checks the changed files again. `--dry-run` prints what it
+would change and writes nothing, and `--diff` prints each change as a
+unified diff:
+
+```text
+heather fix --review --dry-run --diff @changed
+```
+
+## Plan a check
+
+```text
+heather check --plan [options] <target>...
+```
+
+`--plan` elaborates nothing. It says how many of the targets' modules the
+image policy would replay and how many it would elaborate, what
+`-P cached` and `-P inner` would replay instead, how long the last recorded
+check of the same files took, and the CPU limit this run would take.
+
+## Build and run an `owned fn`
+
+```text
+heather build <file.hthr::function> [--emit elf,asm,report] [-o <out>] [options]
+heather run <file.hthr::function> [options] [-- <u64>...]
+```
+
+`build` writes the function as an x86-64 executable, named after the
+function unless `-o` names it. `--emit` chooses what to write: `elf`, `asm`
+(the assembly, `<out>.s`) and `report`; each takes its own path as
+`asm=gcd.s`. `run` builds it in memory and runs it with the arguments after
+`--`, so `heather run examples/owned-native/arith.hthr::gcd -- 12 18`
+prints `ran: exit status 6`. A module name works in place of the file
+(`arith::gcd`, with `-L examples/owned-native`). Both are
+`heather native owned`, which keeps the full option list.
+
+## Native and object code
+
+```text
+heather native owned <file.hthr> <function> [options]
+heather native x86 <file.hthr> <function> -o <output.s> [options]
+heather native elf <file.hthr> [<program>] -o <executable> [options]
+heather obj lift <file.o> <symbol> [options]
+heather obj audit <file.o-or-directory>... [options]
+heather export k0 <path>...
+heather export web <path>... -o <directory>
+heather dev probe [options] <file-or-dir>...
+heather dev sat <file.cnf>
+```
+
+`native x86` exports a supported `runtime fn` through the certified x86
+pipeline; see `examples/x86-native/README.md` for the supported source
+subset, callee options and proof boundary. The earlier names
+(`compile-owned`, `compile-x86`, `write-elf`, `lift-obj`, `export-k0`, …)
+keep working and print their new name on stderr.
+
+## Repository tasks
+
+```text
+heather x [<task> [<argument>...]]
+```
+
+Inside a workspace, `heather x` lists the tasks its
+`.heather/config.toml` declares under `[x]`, and `heather x <task>` runs
+one with the arguments that follow; in this repository `heather x test
+--fast` is `scripts/test --fast`.
 
 ## Build this book
 

@@ -317,6 +317,11 @@ impl Command {
     fn subcommand(&self, word: &str) -> Option<&'static Command> {
         self.subcommands.iter().copied().find(|c| c.name == word)
     }
+
+    /// A group (`native`): subcommands, and nothing of its own.
+    pub fn is_group(&self) -> bool {
+        !self.subcommands.is_empty() && self.flags.is_empty() && self.positionals.is_empty()
+    }
 }
 
 /// A coded refusal of a command line (exit 2).
@@ -489,23 +494,29 @@ pub fn front_door(args: &[String]) -> Result<Outcome, CliError> {
     };
     match first.as_str() {
         "help" => return help_command(rest).map(print_stdout),
+        // `heather x <task> [args…]`: the words after the task are the
+        // task's, read by nothing here.
+        "x" => return x_command(rest),
         "--version" | "-V" | "version" => return Ok(print_stdout(format!("heather {}\n", env!("CARGO_PKG_VERSION")))),
         _ => {}
     }
-    let Some(command) = spec::command(first) else {
-        let mut err = CliError::new("cli/unknown-command", format!("no command `{first}`"));
-        if let Some(near) = nearest(first, spec::COMMANDS.iter().map(|c| c.name)) {
-            err.helps.push(format!("did you mean `heather {near}`?"));
-        }
-        err.usage = Some(help::TOP_USAGE.into());
-        err.notes.push("`heather help` lists every command".into());
-        return Err(err);
+    let mut path = match spec::command(first) {
+        Some(command) => vec![command],
+        // An old name (§11.3): the command it became, said once.
+        None => match spec::renamed(first) {
+            Some(path) => {
+                note(format!("note: `heather {first}` is now `{}`; the old name keeps working", command_name(&path)));
+                path
+            }
+            None => return Err(unknown_command(first)),
+        },
     };
-    // A subcommand is the first word after its command (`daemon status`).
-    let mut path = vec![command];
+    // A subcommand is the first word after its command (`daemon status`,
+    // `native x86`).
     let mut words = rest;
-    if let Some((w, more)) = words.split_first()
-        && let Some(sub) = command.subcommand(w)
+    if path.len() == 1
+        && let Some((w, more)) = words.split_first()
+        && let Some(sub) = path[0].subcommand(w)
     {
         path.push(sub);
         words = more;
@@ -513,22 +524,84 @@ pub fn front_door(args: &[String]) -> Result<Outcome, CliError> {
     if let Some(long) = asks_for_help(path.last().unwrap(), words) {
         return Ok(print_stdout(help::command(&path, long)));
     }
+    let group = *path.last().unwrap();
+    if group.is_group() {
+        let subs: Vec<&str> = group.subcommands.iter().map(|c| c.name).collect();
+        let message = match words.first() {
+            Some(w) if !w.starts_with('-') => format!("`{}` has no command `{w}`", command_name(&path)),
+            _ => format!("`{}` needs a command", command_name(&path)),
+        };
+        let mut err = CliError::new("cli/unknown-command", message);
+        err.usage = Some(format!("usage: {} <command> [options] [arguments]", command_name(&path)));
+        if let Some(near) = words.first().and_then(|w| nearest(w, subs.iter().copied())) {
+            err.helps.push(format!("did you mean `{} {near}`?", command_name(&path)));
+        }
+        err.notes.push(format!("its commands are {}; `{} --help` says what each does", subs.join(", "), command_name(&path)));
+        return Err(err);
+    }
     let matches = read(path, words)?;
     check_counts(&matches)?;
     let mut canonical = matches.canonical();
+    // The binary dispatches a renamed command on its old name.
+    let dispatch = spec::dispatch_name(&matches.path);
+    canonical.splice(..matches.path.len(), dispatch.iter().map(|w| w.to_string()));
     // The leading globals go after the command's words: every reader of them
     // looks anywhere on the line, and the daemon's client and the dispatch
     // read the command first.
-    let at = matches.path.len();
+    let at = dispatch.len();
     canonical.splice(at..at, leading);
     let canonical = expand_profiles(&matches.path, canonical)?;
-    expand_targets(&matches.path, canonical).map(Outcome::Run)
+    let canonical = expand_build(&matches.path, canonical)?;
+    let canonical = expand_targets(&matches.path, canonical)?;
+    Ok(Outcome::Run(expand_fix(&matches.path, canonical)))
+}
+
+/// `heather x`: the task list, or the line that runs one.
+fn x_command(rest: &[String]) -> Result<Outcome, CliError> {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let ws = crate::config::discover(&cwd)?;
+    match rest.first().map(String::as_str) {
+        None | Some("-h" | "--help") => match &ws {
+            Some(ws) => Ok(print_stdout(crate::x::listing(ws))),
+            None => {
+                let mut err = CliError::new("cli/unknown-task", "there is no workspace here, so no tasks".into());
+                err.notes.push("`heather x` runs the tasks of the nearest `.heather/config.toml` (its `[x]` table)".into());
+                Err(err)
+            }
+        },
+        Some(name) => {
+            crate::x::find(ws.as_ref(), name)?;
+            Ok(Outcome::Run(std::iter::once("x".to_string()).chain(rest.iter().cloned()).collect()))
+        }
+    }
+}
+
+/// `no command `x``, with the nearest command, or the nearest old name's
+/// new one.
+fn unknown_command(first: &str) -> CliError {
+    let mut err = CliError::new("cli/unknown-command", format!("no command `{first}`"));
+    let leaves: Vec<String> = spec::all().iter().filter(|p| !p.last().unwrap().is_group()).map(|p| command_name(p)["heather ".len()..].to_string()).collect();
+    let old = spec::RENAMED.iter().map(|(o, _)| *o);
+    let candidates = spec::COMMANDS.iter().map(|c| c.name).chain(old).chain(leaves.iter().map(String::as_str));
+    if let Some(near) = nearest(first, candidates) {
+        let near = spec::renamed(near).map_or(near.to_string(), |p| command_name(&p)["heather ".len()..].to_string());
+        err.helps.push(format!("did you mean `heather {near}`?"));
+    }
+    err.usage = Some(help::TOP_USAGE.into());
+    err.notes.push("`heather help` lists every command".into());
+    err
 }
 
 /// Lines the front door has to say on stderr once the command runs (what
 /// `@failed` stood for); `main` prints them with [`take_notes`], after the
 /// process has executed itself again, so they are said once.
 static NOTES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn note(line: String) {
+    if let Ok(mut n) = NOTES.lock() {
+        n.push(line);
+    }
+}
 
 pub fn take_notes() -> Vec<String> {
     NOTES.lock().map(|mut n| std::mem::take(&mut *n)).unwrap_or_default()
@@ -572,6 +645,150 @@ fn source_alone(items: &[Item], source: bool) -> Result<(), CliError> {
     Ok(())
 }
 
+/// `fix …` is `check --fix …`: the line `main` dispatches.
+fn expand_fix(path: &[&'static Command], mut canonical: Vec<String>) -> Vec<String> {
+    if path.len() == 1 && path[0].name == "fix" {
+        canonical.splice(0..1, ["check".to_string(), "--fix".to_string()]);
+    }
+    canonical
+}
+
+/// The search path a command will have: `-L`, or the workspace's, or the
+/// default.
+fn search_of(items: &[Item], cwd: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let explicit: Vec<std::path::PathBuf> = items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Flag { flag, value: Some(v) } if flag.name == "-L" => Some(cwd.join(v)),
+            _ => None,
+        })
+        .collect();
+    if explicit.is_empty() {
+        crate::config::default_search(cwd, crate::config::workspace(cwd).as_ref())
+    } else {
+        explicit
+    }
+}
+
+/// `build` and `run` (docs/infrastructure/cli-design.md §3) as the
+/// `native owned` line they stand for, which is the line that runs, and is
+/// said on stderr. `<file.hthr>::<function>` or `<module>::<function>`
+/// names the function; `--emit` and `-o` become `--asm` and `--elf`; `run`'s
+/// words after `--` become `--arg`s.
+fn expand_build(path: &[&'static Command], canonical: Vec<String>) -> Result<Vec<String>, CliError> {
+    if path.len() != 1 || !matches!(path[0].name, "build" | "run") {
+        return Ok(canonical);
+    }
+    let running = path[0].name == "run";
+    let matches = read(path.to_vec(), &canonical[1..])?;
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let mut positionals = matches.items.iter().filter_map(|i| match i {
+        Item::Positional(p) => Some(p.clone()),
+        _ => None,
+    });
+    let target = positionals.next().unwrap_or_default();
+    let run_args: Vec<String> = positionals.collect();
+    let (file, function) = owned_target(&target, &cwd, &search_of(&matches.items, &cwd))?;
+    let bad = |message: String| {
+        let mut err = CliError::new("cli/bad-value", message);
+        err.notes.push("`--emit` takes `elf`, `asm` and `report`, each optionally `=<path>`: `--emit asm,elf=bin/gcd`".into());
+        Err(err)
+    };
+    let (mut asm, mut elf, mut report) = (None::<Option<String>>, None::<Option<String>>, false);
+    let mut out = None;
+    let mut rest = Vec::new();
+    for item in &matches.items {
+        match item {
+            Item::Flag { flag, value: Some(v) } if flag.name == "--emit" => {
+                for kind in v.split(',').map(str::trim).filter(|k| !k.is_empty()) {
+                    let (name, at) = match kind.split_once('=') {
+                        Some((n, p)) => (n, Some(p.to_string())),
+                        None => (kind, None),
+                    };
+                    match (name, at) {
+                        ("asm", at) => asm = Some(at),
+                        ("elf", at) => elf = Some(at),
+                        ("report", None) => report = true,
+                        ("report", Some(_)) => return bad("`--emit report` writes the executable `elf` names: give the path there".into()),
+                        (other, _) => return bad(format!("`--emit` writes no `{other}`")),
+                    }
+                }
+            }
+            Item::Flag { flag, value } if flag.name == "-o" => out = value.clone(),
+            Item::Positional(_) | Item::DoubleDash => {}
+            other => rest.push(other.clone()),
+        }
+    }
+    // `build` writes the executable unless it is told what else to write.
+    if !running && asm.is_none() && elf.is_none() {
+        elf = Some(None);
+    }
+    if report && elf.is_none() {
+        elf = Some(None);
+    }
+    let out = out.unwrap_or_else(|| function.rsplit("::").next().unwrap_or(&function).to_string());
+    let mut line = vec!["compile-owned".to_string(), file, function];
+    if let Some(at) = asm {
+        line.extend(["--asm".to_string(), at.unwrap_or_else(|| format!("{out}.s"))]);
+    }
+    if let Some(at) = elf {
+        line.extend(["--elf".to_string(), at.unwrap_or_else(|| out.clone())]);
+    }
+    if report {
+        line.push("--report".into());
+    }
+    if running {
+        line.push("--run".into());
+    }
+    let mut tail = Matches { path: vec![&spec::COMPILE_OWNED], items: rest };
+    tail.items.extend(run_args.into_iter().map(|a| Item::Flag { flag: &spec::OWNED_ARG, value: Some(a) }));
+    line.extend(tail.canonical().into_iter().skip(1));
+    let shown: Vec<String> = std::iter::once("heather native owned".to_string()).chain(line[1..].iter().map(|w| shell_word(w))).collect();
+    note(format!("{}: {}", path[0].name, shown.join(" ")));
+    Ok(line)
+}
+
+/// A word as a shell reads it back: quoted when it has a space or a shell
+/// character.
+pub fn shell_word(w: &str) -> String {
+    if !w.is_empty() && w.chars().all(|c| c.is_alphanumeric() || "-_./:=,@%+#".contains(c)) {
+        w.to_string()
+    } else {
+        format!("'{}'", w.replace('\'', "'\\''"))
+    }
+}
+
+/// `build`'s target: `<file.hthr>::<function>`, or `<module>::<function>`
+/// with the module found as `import` finds it. The function may itself be a
+/// path (`List::sum`).
+fn owned_target(word: &str, cwd: &std::path::Path, search: &[std::path::PathBuf]) -> Result<(String, String), CliError> {
+    let refuse = |message: String| {
+        let mut err = CliError::new("cli/unknown-target", message);
+        err.notes.push("`build` and `run` name a function after its file or module: `arith.hthr::gcd`, `arith::gcd`".into());
+        Err(err)
+    };
+    if let Some(at) = word.find(".hthr::") {
+        let (file, function) = (&word[..at + ".hthr".len()], &word[at + ".hthr::".len()..]);
+        if function.is_empty() {
+            return refuse(format!("`{word}` names no function after its file"));
+        }
+        if !cwd.join(file).is_file() {
+            return refuse(format!("no file `{file}`"));
+        }
+        return Ok((file.to_string(), function.to_string()));
+    }
+    let Some((module, function)) = word.split_once("::") else {
+        return refuse(format!("`{word}` names no function: write `<file.hthr>::<function>` or `<module>::<function>`"));
+    };
+    match crate::loader::find_module(module, search) {
+        Ok(file) => {
+            let shown = file.strip_prefix(cwd).map(|p| p.display().to_string()).unwrap_or_else(|_| file.display().to_string());
+            Ok((shown, function.to_string()))
+        }
+        Err(_) => refuse(format!("no module `{module}` in the search path (a file is written `{module}.hthr::{function}`)")),
+    }
+}
+
 /// Reads a `check` or `goals` line's targets (`crate::targets`): a module,
 /// a declaration, `file.hthr:<line>`, `@failed`, `@changed` become the files
 /// and `--only` names the commands take. When any did, the line that runs is
@@ -582,31 +799,27 @@ fn source_alone(items: &[Item], source: bool) -> Result<(), CliError> {
 /// `@failed` is files, not declarations: `--only` replays the prefix from
 /// the module's previous image, and a module that failed stored none.
 fn expand_targets(path: &[&'static Command], canonical: Vec<String>) -> Result<Vec<String>, CliError> {
-    if path.len() != 1 || !matches!(path[0].name, "check" | "goals") {
+    if path.len() != 1 || !matches!(path[0].name, "check" | "goals" | "fix" | "watch" | "obligations") {
         return Ok(canonical);
     }
+    // `obligations` lists whole files: a declaration is a selection within
+    // a check, which it does not make. `watch` re-checks what `check` would.
+    let whole_files = path[0].name == "obligations";
     let at = path.len();
     let mut matches = read(path.to_vec(), &canonical[at..])?;
     let cwd = std::env::current_dir().unwrap_or_default();
     let flagged = |items: &[Item], names: &[&str]| {
         items.iter().any(|i| matches!(i, Item::Flag { flag, .. } if names.contains(&flag.name)))
     };
-    source_alone(&matches.items, flagged(&matches.items, &["-e"]))?;
-    // The search path the command will have: `-L`, or the workspace's, or
-    // the default.
-    let explicit: Vec<std::path::PathBuf> = matches
-        .items
-        .iter()
-        .filter_map(|i| match i {
-            Item::Flag { flag, value: Some(v) } if flag.name == "-L" => Some(cwd.join(v)),
-            _ => None,
-        })
-        .collect();
-    let search = if explicit.is_empty() {
-        crate::config::default_search(&cwd, crate::config::workspace(&cwd).as_ref())
-    } else {
-        explicit
-    };
+    if matches!(path[0].name, "check" | "goals" | "fix") {
+        source_alone(&matches.items, flagged(&matches.items, &["-e"]))?;
+    }
+    if path[0].name == "check" && flagged(&matches.items, &["--dry-run", "--diff"]) && !flagged(&matches.items, &["--fix"]) {
+        let mut err = CliError::new("cli/flag-conflict", "`--dry-run` and `--diff` say what `--fix` does, and this line has no `--fix`".into());
+        err.helps.push("`heather fix --dry-run --diff <target>`".into());
+        return Err(err);
+    }
+    let search = search_of(&matches.items, &cwd);
     let mut items = Vec::new();
     let mut decls: Vec<(String, String)> = Vec::new();
     let mut expanded = false;
@@ -633,6 +846,15 @@ fn expand_targets(path: &[&'static Command], canonical: Vec<String>) -> Result<V
                     failed_note = crate::runs::failed(&cwd).ok();
                 }
                 items.extend(files.into_iter().map(Item::Positional));
+            }
+            Some(crate::targets::Target::Decl { file, name }) if whole_files => {
+                let mut err = CliError::new(
+                    "cli/unknown-target",
+                    format!("`heather {}` takes files and modules; `{word}` is a declaration, which `check`, `goals`, `fix` and `watch` select", path[0].name),
+                );
+                err.helps.push(format!("name its file: `{file}`"));
+                let _ = name;
+                return Err(err);
             }
             Some(crate::targets::Target::Decl { file, name }) => {
                 expanded = true;
@@ -782,6 +1004,9 @@ fn help_command(args: &[String]) -> Result<String, CliError> {
         ["--trace" | "trace"] => Ok(help::trace()),
         ["config"] => Ok(help::config()),
         [name, more @ ..] => {
+            if let Some(path) = spec::renamed(name) {
+                return Ok(help::command(&path, true));
+            }
             let Some(command) = spec::command(name) else {
                 let mut err = CliError::new("cli/unknown-command", format!("no command or help topic `{name}`"));
                 let candidates = spec::COMMANDS.iter().map(|c| c.name).chain(help::TOPICS.iter().copied());
@@ -944,12 +1169,12 @@ fn unknown_flag(path: &[&Command], word: &str) -> CliError {
         err.helps.push(format!("did you mean `{canonical}`?"));
     } else {
         // Another command's option: say whose.
-        let owners: Vec<&str> = spec::COMMANDS.iter()
-            .filter(|c| c.flags.iter().any(|f| f.spelled(word) && !f.hidden()))
-            .map(|c| c.name)
+        let owners: Vec<String> = spec::all().iter()
+            .filter(|p| p.last().unwrap().flags.iter().any(|f| f.spelled(word) && !f.hidden()))
+            .map(|p| command_name(p))
             .collect();
         if !owners.is_empty() {
-            let list: Vec<String> = owners.iter().map(|o| format!("`heather {o}`")).collect();
+            let list: Vec<String> = owners.iter().map(|o| format!("`{o}`")).collect();
             err.helps.push(format!("`{word}` is an option of {}", list.join(", ")));
         }
     }
@@ -1013,7 +1238,7 @@ pub fn takes_value(command: &str, word: &str) -> bool {
 
 fn flag_of(command: &str, word: &str) -> Option<&'static Flag> {
     let name = if word.starts_with("--") { word.split('=').next().unwrap_or(word) } else { word };
-    spec::command(command)?.flag(name)
+    spec::by_dispatch_name(command)?.flag(name)
 }
 
 #[cfg(test)]

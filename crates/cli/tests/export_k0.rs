@@ -272,11 +272,11 @@ fn usage_and_help_exit_codes() {
     // Help is the command's product, so it goes to stdout (`heather_cli::args`).
     let (code, stdout, stderr) = heather(&["export-k0", "--help"]);
     assert_eq!(code, Some(0), "stderr: {stderr}");
-    assert!(stdout.contains("usage: heather export-k0"), "stdout: {stdout}");
+    assert!(stdout.contains("usage: heather export k0"), "stdout: {stdout}");
 
     let (code, _, stderr) = heather(&["export-k0"]);
     assert_eq!(code, Some(2), "stderr: {stderr}");
-    assert!(stderr.contains("usage: heather export-k0"), "stderr: {stderr}");
+    assert!(stderr.contains("usage: heather export k0"), "stderr: {stderr}");
 
     let (code, _, stderr) = heather(&["export-k0", "--unknown-flag", "foo.hthr"]);
     assert_eq!(code, Some(2), "stderr: {stderr}");

@@ -96,7 +96,8 @@ fn command_lines(code: &str) -> Vec<Vec<String>> {
         let mut j = i + 1;
         while j < words.len() {
             let x = words[j].as_str();
-            if matches!(x, "|" | "||" | "&&" | ";" | ">" | ">>" | "2>" | "2>&1" | "&" | "<") || x.starts_with('>') || x.starts_with("2>") {
+            // `#` starts a shell comment (`cargo build --bin heather  # outside any ulimit`).
+            if matches!(x, "|" | "||" | "&&" | ";" | ">" | ">>" | "2>" | "2>&1" | "&" | "<") || x.starts_with('>') || x.starts_with("2>") || x.starts_with('#') {
                 break;
             }
             line.push(words[j].clone());
@@ -147,7 +148,9 @@ const WRONG: &[&str] = &["cli/unknown-flag", "cli/unexpected-value", "cli/unknow
 #[test]
 fn documented_command_lines_parse() {
     let root = repo_root();
-    let commands: Vec<&str> = spec::COMMANDS.iter().map(|c| c.name).chain(["help"]).collect();
+    // Old names stay accepted (`compile-x86`), so a doc that still uses one is held to it too.
+    let commands: Vec<&str> =
+        spec::COMMANDS.iter().map(|c| c.name).chain(spec::RENAMED.iter().map(|(old, _)| *old)).chain(["help"]).collect();
     let mut failures = Vec::new();
     let mut read = 0usize;
     for doc in documents(&root) {
@@ -236,5 +239,5 @@ fn old_spellings_reach_the_command() {
     }
     let (code, _, stderr) = heather(&["sat"]);
     assert_eq!(code, Some(2));
-    assert!(stderr.contains("error[cli/missing-argument]: `heather sat` needs <file.cnf>"), "{stderr}");
+    assert!(stderr.contains("error[cli/missing-argument]: `heather dev sat` needs <file.cnf>"), "{stderr}");
 }

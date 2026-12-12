@@ -29,6 +29,9 @@ pub const CODES: &[(&str, &str)] = &[
     ("cli/nothing-failed", "`@failed` found no recorded `check` that refused something"),
     ("cli/unknown-target", "a target names no file, directory, module or declaration"),
     ("cli/target-needs-cache", "a declaration target was given on a line without the cache it replays from"),
+    ("cli/unknown-task", "`heather x` names no task of the workspace's `[x]` table"),
+    ("cli/flag-conflict", "an option was given without the option it qualifies (`--diff` without `--fix`)"),
+    ("cli/bad-value", "an option was given a value it does not take (`--emit pdf`)"),
     ("cli/source-conflict", "`-e` or `-` (stdin) was given beside another target or a flag that needs a file, or `--import` without either"),
 ];
 
@@ -202,7 +205,13 @@ pub fn overview() -> String {
     for section in [Section::Check, Section::Native, Section::Object, Section::Export, Section::Service] {
         out.push_str(&format!("\n{}:\n", section.title()));
         for c in spec::COMMANDS.iter().filter(|c| c.section == section) {
-            row(&mut out, c.name, c.about, column);
+            if c.is_group() {
+                for sub in c.subcommands {
+                    row(&mut out, &format!("{} {}", c.name, sub.name), sub.about, column);
+                }
+            } else {
+                row(&mut out, c.name, c.about, column);
+            }
         }
     }
     out.push_str("\nGlobal options:\n");
@@ -324,8 +333,10 @@ pub fn agents() -> String {
         ("heather goals <target>", "the open goals, each with the hypotheses in scope"),
         ("heather explain <code>", "what a code (`conv/mismatch`) means and what usually fixes it"),
         ("heather check @failed", "check again what the last check refused"),
+        ("heather fix --dry-run --diff <target>", "what the machine-applicable fixes would change; drop `--dry-run` to write them"),
+        ("heather check --plan <target>", "what would replay or elaborate and what the last such check cost; runs nothing"),
     ]);
-    section(&mut out, "Targets (`check`, `goals`)", &[
+    section(&mut out, "Targets (`check`, `goals`, `fix`, `watch`)", &[
         ("<file.hthr>, <dir>", "a file with its imports; a directory's files as one closure"),
         ("<module>", "a module by name, as `import` finds it (`list`)"),
         ("<module>::<decl>", "one declaration over its module's replayed prefix; needs the cache (`-P inner`)"),
@@ -388,9 +399,9 @@ pub fn agents() -> String {
         let rows: Vec<(String, String)> = w
             .tasks
             .iter()
-            .map(|t| (t.run.clone(), t.about.clone().unwrap_or_default()))
+            .map(|t| (format!("heather x {}", t.name), format!("{} ({})", t.about.clone().unwrap_or_default(), t.run).trim_start().to_string()))
             .collect();
-        section(&mut out, "This workspace's tasks (`.heather/config.toml` `[x]`)", &rows.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect::<Vec<_>>());
+        section(&mut out, "This workspace's tasks (`heather x`; `.heather/config.toml` `[x]`)", &rows.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect::<Vec<_>>());
     }
     out.push_str(&wrap(
         "The whole interface as data: `heather help --json` (every command, flag, code and variable), \
@@ -554,6 +565,18 @@ pub fn spec_json() -> String {
         ("env", json::array(env)),
         ("codes", json::array(codes)),
         ("topics", json::strings(TOPICS.iter().copied())),
+        ("renamed", json::array(spec::RENAMED.iter().map(|(old, path)| {
+            json::object(&[("old", json::string(old)), ("path", json::strings(path.iter().copied()))])
+        }))),
+        ("tasks", json::array(
+            crate::config::discover(&std::env::current_dir().unwrap_or_default()).ok().flatten().into_iter().flat_map(|w| w.tasks).map(|t| {
+                json::object(&[
+                    ("name", json::string(&t.name)),
+                    ("run", json::string(&t.run)),
+                    ("about", t.about.as_deref().map_or_else(json::null, json::string)),
+                ])
+            }),
+        )),
         ("profiles", json::array(crate::config::BUILTIN_PROFILES.iter().map(|(name, flags, about)| {
             json::object(&[("name", json::string(name)), ("flags", json::strings(flags.iter().copied())), ("about", json::string(about))])
         }))),

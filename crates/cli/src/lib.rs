@@ -20,6 +20,10 @@
 pub mod args;
 // `.heather/config.toml` (docs/infrastructure/cli-design.md §5.1).
 pub mod config;
+// `heather fix --diff`.
+pub mod diff;
+// `heather x`: the workspace's tasks.
+pub mod x;
 pub mod expect;
 pub mod explain;
 // Untrusted Ψ→K0 exporter and `heather export-k0` driver.

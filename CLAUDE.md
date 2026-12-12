@@ -126,6 +126,14 @@ Useful mechanics:
   or `@changed` besides files; `heather check -e '<source>' --import list`
   (or `-` for stdin) checks a statement without a file. `heather help
   agents` is the one-screen summary of the loop.
+- **Fixes, plans, builds and tasks**: `heather fix --dry-run --diff <target>`
+  shows what `check --fix` would write; `check --plan <target>` says what
+  would replay, what would elaborate and what the last such check cost,
+  before a long run; `heather build file.hthr::f` / `heather run
+  file.hthr::f -- 3 4` compile an `owned fn`; `heather x` lists the
+  repository's scripts as tasks (`heather x test --fast` is `scripts/test
+  --fast`). Plumbing sits under `native`, `obj`, `export` and `dev`
+  (`heather native x86` is `compile-x86`); the old names still work.
 - **Probing one declaration**: `--cache --only <mod::item> --timings f.tsv`
   elaborates and gates just that item over a replayed prefix
   (`docs/infrastructure/check-only-design.md`). Even if a run hits a limit rail,

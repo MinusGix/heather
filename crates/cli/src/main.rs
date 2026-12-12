@@ -170,6 +170,11 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // `heather x <task>`: the task, in place of this process, with none of
+    // a check's rails (the task sets its own) (`heather_cli::x`).
+    if raw_args.first().map(String::as_str) == Some("x") {
+        return run_task(&raw_args[1..]);
+    }
     // `-Z` and `--trace` (and `HEATHER_TRACE`) become the variables they
     // name, before anything reads one and while the process has one
     // thread (`heather_cli::switches`).
@@ -221,6 +226,28 @@ fn main() -> ExitCode {
     };
     report_lexer();
     code
+}
+
+/// Runs task `args[0]` of the workspace with the rest of `args`, as
+/// `sh -c '<run> "$@"'`, replacing this process.
+fn run_task(args: &[String]) -> ExitCode {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let ws = heather_cli::config::discover(&cwd).ok().flatten();
+    let task = match heather_cli::x::find(ws.as_ref(), &args[0]) {
+        Ok(t) => t,
+        Err(refusal) => {
+            eprint!("{}", color::cli_error(&refusal.render(), color::stderr_enabled()));
+            return ExitCode::from(2);
+        }
+    };
+    let root = ws.as_ref().map(|w| w.root.clone()).unwrap_or_default();
+    let line = heather_cli::x::shell_line(task, &root);
+    let mut cmd = std::process::Command::new("sh");
+    cmd.arg("-c").arg(&line).arg(format!("heather x {}", task.name)).args(&args[1..]);
+    use std::os::unix::process::CommandExt;
+    let err = cmd.exec();
+    eprintln!("{}: could not run `{}`: {err}", color::error_label(color::stderr_enabled()), task.run);
+    ExitCode::from(2)
 }
 
 fn run(args: Vec<String>) -> ExitCode {
@@ -400,6 +427,11 @@ pub(crate) struct Opts {
     pub(crate) goals: bool,
     /// `-e <source>` or `-`: the source, written to a file of its own.
     pub(crate) scratch: Option<Arc<Scratch>>,
+    /// `--dry-run` and `--diff`, with `--fix`.
+    pub(crate) fix_dry_run: bool,
+    pub(crate) fix_diff: bool,
+    /// `--plan`: say what the check would do, and do nothing.
+    pub(crate) plan: bool,
 }
 
 /// The module `check -e` or `check -` checks (docs/infrastructure/cli-design.md
@@ -510,6 +542,9 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
         argv: std::iter::once("check".to_string()).chain(args.iter().cloned()).collect(),
         goals: false,
         scratch: None,
+        fix_dry_run: false,
+        fix_diff: false,
+        plan: false,
     };
     // The words are read by the spec (`heather_cli::args`): `check`'s
     // declaration says which flags exist and which take a value, in every
@@ -570,6 +605,9 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
             "--deny-axioms" => opts.deny_axioms = true,
             "--review" => opts.review = true,
             "--fix" => opts.fix = true,
+            "--dry-run" => opts.fix_dry_run = true,
+            "--plan" => opts.plan = true,
+            "--diff" => opts.fix_diff = true,
             "--meaning-check" => opts.meaning_check = true,
             "--world" => opts.world = Some(PathBuf::from(value)),
             "--expectations" => opts.expectations = true,
@@ -637,6 +675,9 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
         files.push(scratch.file.clone());
         opts.scratch = Some(Arc::new(scratch));
     }
+    if (opts.fix_dry_run || opts.fix_diff) && !opts.fix {
+        return Err("`--dry-run` and `--diff` are for `--fix` (or `heather fix`)".into());
+    }
     if opts.fix && opts.format != report::Format::Human {
         return Err("`--fix` reports in the human format: drop `--format`".into());
     }
@@ -667,10 +708,19 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
     if opts.unbuilt {
         return unbuilt(opts, files);
     }
+    if opts.plan {
+        return plan(opts, files);
+    }
     let stderr_color = color::stderr_enabled();
     let (code, mut pending_fixes) = check_pass(opts, files);
     if !opts.fix || code != ExitCode::SUCCESS || pending_fixes.is_empty() {
+        if opts.fix && code == ExitCode::SUCCESS {
+            println!("fix: nothing to fix");
+        }
         return code;
+    }
+    if opts.fix_dry_run {
+        return fix_dry_run(opts, &pending_fixes);
     }
 
     const MAX_FIX_PASSES: usize = 6;
@@ -726,10 +776,7 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
         passes += 1;
         total_applied += pass_applied;
         last_skipped = pass_skipped;
-        let modified_files: Vec<String> = modified_this_pass
-            .iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
+        let modified_files: Vec<String> = modified_this_pass.iter().map(|p| relative_to_cwd(p)).collect();
         let (recheck, next_pending) = check_pass(&recheck_opts, &modified_files);
         if recheck != ExitCode::SUCCESS {
             for (file_path, orig_src) in &originals {
@@ -765,6 +812,12 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
         } else {
             String::new()
         };
+        if opts.fix_diff {
+            for (path, orig) in &originals {
+                let now = std::fs::read_to_string(path).unwrap_or_default();
+                print!("{}", heather_cli::diff::unified(orig, &now, &relative_to_cwd(path)));
+            }
+        }
         println!(
             "fix: applied {total_applied} fix{} in {} file{}{pass_note} (re-checked ok){deferred}",
             if total_applied == 1 { "" } else { "es" },
@@ -773,6 +826,45 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
         );
     }
     ExitCode::SUCCESS
+}
+
+/// `fix --dry-run`: what the first pass would write, file by file (as a
+/// diff under `--diff`), with nothing written. Later passes depend on the
+/// re-check of this one's text, so they are not forecast.
+fn fix_dry_run(opts: &Opts, pending: &PendingFixes) -> ExitCode {
+    let (mut fixes, mut files) = (0usize, 0usize);
+    for (path, (src, edits)) in pending {
+        match fix::apply_fixes(src, edits) {
+            Ok(applied) if applied.text != *src => {
+                fixes += applied.applied;
+                files += 1;
+                let shown = relative_to_cwd(path);
+                if opts.fix_diff {
+                    print!("{}", heather_cli::diff::unified(src, &applied.text, &shown));
+                } else {
+                    println!("fix: would apply {} fix{} to {shown}", applied.applied, if applied.applied == 1 { "" } else { "es" });
+                }
+            }
+            Ok(_) => {}
+            Err(msg) => {
+                eprintln!("{}: {}: {msg}", color::error_label(color::stderr_enabled()), path.display());
+                return ExitCode::from(1);
+            }
+        }
+    }
+    println!(
+        "fix: would apply {fixes} fix{} in {files} file{} (dry run: nothing written)",
+        if fixes == 1 { "" } else { "es" },
+        if files == 1 { "" } else { "s" },
+    );
+    ExitCode::SUCCESS
+}
+
+/// A path as the user would type it here.
+fn relative_to_cwd(path: &Path) -> String {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    canonical.strip_prefix(&cwd).map(|p| p.display().to_string()).unwrap_or_else(|_| path.display().to_string())
 }
 
 /// The run's record (`heather_cli::runs`), for a check a person or an agent
@@ -2159,6 +2251,107 @@ fn unbuilt(opts: &Opts, files: &[String]) -> ExitCode {
         }
     }
     ExitCode::from(if missing.is_empty() { 0 } else { 1 })
+}
+
+/// `check --plan` (docs/infrastructure/cli-design.md §7.6): the modules
+/// the check would load, how many would replay from the store under this
+/// line's image policy and how many be elaborated (and how many the other
+/// policies would replay), the cost of the last recorded check of the same
+/// targets, and this run's CPU rail. Elaborates nothing; the numbers of an
+/// earlier run are an estimate, said as one.
+fn plan(opts: &Opts, files: &[String]) -> ExitCode {
+    use heather_cli::semantic::{BuildPlan, BuildState};
+    let stderr_color = color::stderr_enabled();
+    let mut modules: Vec<loader::Module> = Vec::new();
+    for path in files {
+        let root_path = Path::new(path);
+        let search = search_for_path(root_path, &opts.search);
+        let loaded = roots_for_path(root_path, &search).and_then(|roots| {
+            let refs = roots.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+            loader::load_many(&refs, &search).map_err(|e| e.msg)
+        });
+        match loaded {
+            Ok(ms) => {
+                for m in ms {
+                    if !modules.iter().any(|seen| seen.name == m.name) {
+                        modules.push(m);
+                    }
+                }
+            }
+            Err(msg) => {
+                eprintln!("{}: {msg}", color::error_label(stderr_color));
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let total = modules.len();
+    let replayed = |dir: &Path, freshness: ImageFreshness| {
+        let plan = BuildPlan::new(dir.to_path_buf(), freshness, modules.clone());
+        (0..total).filter(|&i| plan.state(i) == BuildState::Built).count()
+    };
+    let policy = match (opts.cache, opts.images) {
+        (false, _) => "no `--cache`: every module elaborated, every declaration kernel-checked",
+        (true, ImageFreshness::Exact) => "`--cache`: images this build wrote",
+        (true, ImageFreshness::AcceptStale) => "`--cache --accept-stale-images`: images of any build, kernel-rechecked",
+    };
+    let now = if opts.cache { replayed(&opts.cache_dir, opts.images) } else { 0 };
+    println!("plan: {total} module{} — {now} replayed, {} elaborated ({policy})", if total == 1 { "" } else { "s" }, total - now);
+    if opts.only.is_some() {
+        println!("      `--only`: the named declarations elaborate over their modules' last images; the rest replays");
+    }
+    // What the other policies would replay, from the same store.
+    let store = &opts.cache_dir;
+    if !opts.cache || opts.images == ImageFreshness::Exact {
+        let exact = replayed(store, ImageFreshness::Exact);
+        let stale = replayed(store, ImageFreshness::AcceptStale);
+        if !opts.cache && exact > 0 {
+            println!("help: `-P cached` replays {exact} of them from {}", store.display());
+        }
+        if stale > exact.max(now) {
+            println!("help: `-P inner` replays {stale} (stale images, kernel-rechecked)");
+        }
+    }
+    // The last recorded check of these targets.
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let mut wanted: Vec<String> = files.to_vec();
+    wanted.sort();
+    let last = heather_cli::runs::list(&cwd).ok().and_then(|all| {
+        all.into_iter().rev().find(|r| {
+            let mut paths = r.verdict_paths();
+            paths.sort();
+            paths.dedup();
+            // A run of a few declarations (`--only`) says nothing of a whole check's cost.
+            let argv = r.cmd_field("argv").map(|a| heather_cli::runs::elements(&a)).unwrap_or_default();
+            r.cmd_field("command").as_deref() == Some("check") && r.end.is_some() && paths == wanted
+                && !argv.iter().any(|a| heather_cli::runs::unquote(a).starts_with("--only"))
+        })
+    });
+    let rail = limits::chosen().and_then(|(l, source)| l.cpu.map(|cpu| (cpu, source)));
+    match &last {
+        Some(r) => {
+            let argv: Vec<String> = r.cmd_field("argv").map(|a| heather_cli::runs::elements(&a)).unwrap_or_default()
+                .iter().map(|a| heather_cli::args::shell_word(&heather_cli::runs::unquote(a))).collect();
+            let secs = |ms: u128| if ms < 1000 { format!("{:.2}", ms as f64 / 1000.0) } else { format!("{:.1}", ms as f64 / 1000.0) };
+            let cost = match (r.wall_ms(), r.cpu_ms()) {
+                (Some(w), Some(c)) => format!("{} s, {} CPU-s", secs(w), secs(c)),
+                (Some(w), None) => format!("{} s", secs(w)),
+                _ => "an unknown time".into(),
+            };
+            println!("last:  {} (`heather {}`) took {cost}, exit {}; an estimate, under that run's images",
+                r.id, argv.join(" "), r.exit().map_or("?".into(), |e| e.to_string()));
+            if let (Some((cpu, source)), Some(used)) = (rail, r.cpu_ms())
+                && used >= cpu as u128 * 1000 * 9 / 10
+            {
+                println!("note:  that is at or near this run's CPU rail ({cpu} CPU-s, {}): narrow the targets, \
+                          or raise it (`--limits dev,cpu={}`)", limits::describe_source(source), (used / 1000 * 2).max(cpu as u128 * 2));
+            }
+        }
+        None => println!("last:  no recorded check of these targets here"),
+    }
+    if let Some((cpu, source)) = rail {
+        println!("rail:  {cpu} CPU-s ({})", limits::describe_source(source));
+    }
+    ExitCode::SUCCESS
 }
 
 pub(crate) fn search_for_path(path: &Path, configured: &[PathBuf]) -> Vec<PathBuf> {

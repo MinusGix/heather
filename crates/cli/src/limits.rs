@@ -165,6 +165,18 @@ pub enum Source {
     None,
 }
 
+/// Where the limits came from, as a reader would look for them: `from
+/// --limits`, `from <file> [defaults]`, ….
+pub fn describe_source(source: &Source) -> String {
+    match source {
+        Source::Flag => "from --limits".to_string(),
+        Source::Env => "from HEATHER_LIMITS".to_string(),
+        Source::Workspace(file) => format!("from {} [defaults]", file.display()),
+        Source::Inherited => "inherited from the heather that started this one".to_string(),
+        Source::None => "set before heather started".to_string(),
+    }
+}
+
 /// Set for the processes a railed `heather` starts (build workers, a
 /// native gate's children): their parent's limits are theirs already, so
 /// the workspace's default is not applied again over a `--limits` the

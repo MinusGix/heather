@@ -4,7 +4,7 @@
 //! A flag is a `static`, and a command lists the flags it takes. Two
 //! commands that read a flag the same way share one declaration; where
 //! commands grew different meanings under one name (`--json` is a switch for
-//! `obligations` and a file for `probe`), each meaning is declared on its
+//! `obligations` and a file for `dev probe`), each meaning is declared on its
 //! own, and `tests.rs` keeps the list of those names, so a new one is a
 //! decision rather than drift.
 //!
@@ -297,6 +297,44 @@ pub static WORLD_IGNORED: Flag = Flag {
     help: "accepted and ignored: every module is now checked over its own closure (docs/infrastructure/module-dag-design.md)",
 };
 
+/// `--plan`: what a check would do, and what it cost last time, without
+/// doing it (docs/infrastructure/cli-design.md §7.6).
+pub static PLAN: Flag = Flag {
+    name: "--plan",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Presentation,
+    daemon: Daemon::Local,
+    help: "check nothing: say how many modules would replay from images and how many be elaborated, \
+           what the last recorded check of these targets cost, and the CPU rail it would run under",
+};
+
+/// `--dry-run`, with `--fix`: say what would change, write nothing.
+pub static DRY_RUN: Flag = Flag {
+    name: "--dry-run",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Presentation,
+    daemon: Daemon::Local,
+    help: "with `--fix` (or `heather fix`): say which files the fixes would change, and write nothing",
+};
+
+/// `--diff`, with `--fix`: print the edits as a unified diff.
+pub static DIFF: Flag = Flag {
+    name: "--diff",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Presentation,
+    daemon: Daemon::Local,
+    help: "with `--fix` (or `heather fix`): print the edits as a unified diff, on stdout",
+};
+
 pub static FIX: Flag = Flag {
     name: "--fix",
     aliases: &[],
@@ -382,8 +420,31 @@ pub static CHECK_FLAGS: &[&Flag] = &[
     &DENY_AXIOMS, &REVIEW, &EXPECTATIONS, &FIX, &MEANING_CHECK,
     &TIMINGS, &FORMAT, &CHECK_JSON, &MAX_OUTPUT, &KERNEL_WORKERS,
     &BUILD_JOBS, &BUILD_ONLY, &BUILD_FIRST, &BUILD_TIMES, &UNBUILT, &BUILD_WORKER,
-    &USE_DAEMON, &NO_DAEMON, &SOCKET, &WORLD_IGNORED, &SOURCE, &IMPORT,
+    &USE_DAEMON, &NO_DAEMON, &SOCKET, &WORLD_IGNORED, &SOURCE, &IMPORT, &DRY_RUN, &DIFF, &PLAN,
 ];
+
+/// `heather fix`: `check --fix` as a verb (docs/infrastructure/cli-design.md §3).
+pub static FIX_COMMAND: Command = Command {
+    name: "fix",
+    section: Section::Check,
+    about: "apply the fixes lints offer, then check the files again",
+    positionals: &[Positional {
+        name: "<target>...",
+        help: "what `check` takes; the fixes go into the files named (and a directory's files), never into their imports",
+    }],
+    min: 1,
+    max: None,
+    min_unless: &[],
+    flags: &[&SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE_CHECK, &REVIEW, &DRY_RUN, &DIFF, &TIMINGS, &KERNEL_WORKERS, &NO_DAEMON],
+    subcommands: &[],
+    double_dash: false,
+    examples: &["heather fix lib/std/data/list.hthr", "heather fix --review --dry-run --diff lib/std/data/list.hthr"],
+    notes: &[
+        "`fix` is `check --fix`: the files are written only when the check passes, then checked again, \
+         up to six passes; every file is restored if the result does not check. `--dry-run` writes nothing \
+         and says what one pass would change (`--diff` shows it).",
+    ],
+};
 
 /// `-e <source>`: check this text as a module of its own
 /// (docs/infrastructure/cli-design.md §7.5). `-` as a target reads it from stdin.
@@ -523,7 +584,7 @@ pub static OBLIGATIONS: Command = Command {
     name: "obligations",
     section: Section::Check,
     about: "list each obligation-bearing field of every declaration, with its statement",
-    positionals: &[Positional { name: "<file.hthr>...", help: "the files whose declarations are listed (each is checked first)" }],
+    positionals: &[Positional { name: "<target>...", help: "the files whose declarations are listed (each is checked first): a file, a module (`list`), `@failed` or `@changed`" }],
     min: 1,
     max: None,
     min_unless: &[],
@@ -567,7 +628,7 @@ pub static WATCH: Command = Command {
     name: "watch",
     section: Section::Check,
     about: "check, then check again each time a file of the load changes",
-    positionals: &[Positional { name: "<file-or-dir>...", help: "as for `check`" }],
+    positionals: &[Positional { name: "<target>...", help: "what `check` takes, except `-`" }],
     min: 1,
     max: None,
     min_unless: &[],
@@ -718,9 +779,9 @@ pub static EXPLAIN_OPTIMIZER: Flag = Flag {
 };
 
 pub static COMPILE_X86: Command = Command {
-    name: "compile-x86",
+    name: "x86",
     section: Section::Native,
-    about: "compile a `runtime fn` to x86-64 assembly with a kernel-checked certificate (legacy; prefer compile-owned)",
+    about: "compile a `runtime fn` to x86-64 assembly with a kernel-checked certificate (legacy; prefer `build`)",
     positionals: &[
         Positional { name: "<file.hthr>", help: "the module that declares the function" },
         Positional { name: "<function>", help: "the function: a name, or a method's path (`Type::method`)" },
@@ -731,8 +792,8 @@ pub static COMPILE_X86: Command = Command {
     flags: &[&COMPILE_OUT_S, &SYMBOL, &ENTRY, &STACK_BYTES, &EXPLAIN_OPTIMIZER, &SUPPORT_DIR, &SEARCH, &CACHE_DIR, &ACCEPT_STALE, &TIMINGS, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
     subcommands: &[],
     double_dash: false,
-    examples: &["heather compile-x86 lib/native/native_tool_words.hthr raise_letter -o raise_letter.s"],
-    notes: &["Rows of `crates/linked/generated/EXPORTS.tsv` are built with this; new compiled code uses `owned fn` and `compile-owned`."],
+    examples: &["heather native x86 lib/native/native_tool_words.hthr raise_letter -o raise_letter.s"],
+    notes: &["Rows of `crates/linked/generated/EXPORTS.tsv` are built with this; new compiled code uses `owned fn` and `native owned`."],
 };
 
 pub static REFLECT: Command = Command {
@@ -749,7 +810,7 @@ pub static REFLECT: Command = Command {
     flags: &[&REFLECT_OUT, &STACK_BYTES, &SUPPORT_DIR, &SEARCH, &CACHE_DIR, &ACCEPT_STALE, &TIMINGS, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
     subcommands: &[],
     double_dash: false,
-    examples: &["heather reflect lib/native/native_tool_words.hthr raise_letter -o raise_letter.hthr"],
+    examples: &["heather native reflect lib/native/native_tool_words.hthr raise_letter -o raise_letter.hthr"],
     notes: &[],
 };
 
@@ -798,9 +859,9 @@ pub static CACHE_DIR_STORE: Flag = Flag {
 };
 
 pub static WARM_NATIVE: Command = Command {
-    name: "warm-native",
+    name: "warm",
     section: Section::Native,
-    about: "check the modules `compile-x86` would check for these sources, into the store, and nothing else",
+    about: "check the modules `native x86` would check for these sources, into the store, and nothing else",
     positionals: &[Positional { name: "<file.hthr>...", help: "the sources whose closures are checked" }],
     min: 1,
     max: None,
@@ -808,7 +869,7 @@ pub static WARM_NATIVE: Command = Command {
     flags: &[&CACHE_DIR_STORE, &THROUGH, &LIST_ORDER, &WARM_UNBUILT, &ACCEPT_STALE, &SUPPORT_DIR, &SEARCH, &KERNEL_WORKERS],
     subcommands: &[],
     double_dash: false,
-    examples: &["heather warm-native lib/native/native_tool_words.hthr --cache-dir target/decl-cache --unbuilt"],
+    examples: &["heather native warm lib/native/native_tool_words.hthr --cache-dir target/decl-cache --unbuilt"],
     notes: &["`scripts/test` warms the store with this before the native tests, so no test builds a whole closure under one rail."],
 };
 
@@ -846,7 +907,7 @@ pub static WORLD_ELF: Flag = Flag {
 };
 
 pub static WRITE_ELF: Command = Command {
-    name: "write-elf",
+    name: "elf",
     section: Section::Native,
     about: "write a program as a Linux x86-64 executable, with its kernel-checked certificate",
     positionals: &[
@@ -859,7 +920,7 @@ pub static WRITE_ELF: Command = Command {
     flags: &[&ELF_OUT, &ELF_STACK, &SEARCH, &CACHE_DIR, &ACCEPT_STALE, &TIMINGS, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET, &WORLD_ELF],
     subcommands: &[],
     double_dash: false,
-    examples: &["heather write-elf examples/utf8/utf8check.hthr -o utf8check"],
+    examples: &["heather native elf examples/utf8/utf8check.hthr -o utf8check"],
     notes: &[],
 };
 
@@ -963,7 +1024,7 @@ pub static NO_OPTIMIZE: Flag = Flag {
 };
 
 pub static COMPILE_OWNED: Command = Command {
-    name: "compile-owned",
+    name: "owned",
     section: Section::Native,
     about: "compile an `owned fn` to native code with a kernel-checked certificate, and optionally run it",
     positionals: &[
@@ -976,8 +1037,77 @@ pub static COMPILE_OWNED: Command = Command {
     flags: &[&OWNED_ELF, &OWNED_ASM, &SYMBOL, &OWNED_STACK, &OWNED_ARENA, &OWNED_ARG, &OWNED_REPORT, &OWNED_RUN, &NO_CERTIFY, &NO_OPTIMIZE, &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
     subcommands: &[],
     double_dash: false,
-    examples: &["heather compile-owned examples/owned-native/arith.hthr gcd --run --arg 12 --arg 18"],
+    examples: &["heather native owned examples/owned-native/arith.hthr gcd --run --arg 12 --arg 18"],
     notes: &["The target surface for compiled Heather (`owned fn`): rows of `crates/linked/generated/OWNED.tsv` are built with this."],
+};
+
+/// `--emit asm,elf,report` (docs/infrastructure/cli-design.md §3, after
+/// rustc's): what `build` writes, each kind optionally `=<path>`.
+pub static EMIT: Flag = Flag {
+    name: "--emit",
+    aliases: &[],
+    arity: Arity::Value(Kind::List, "<kind[=path],...>"),
+    repeat: true,
+    group: Group::Common,
+    effect: Effect::Output,
+    daemon: Daemon::Forward,
+    help: "what to write: `elf` (the executable, the default), `asm` (the assembly, `<out>.s`), `report` (an \
+           executable that prints the function's results for the `--arg` values); `elf=<path>` names a file",
+};
+
+pub static BUILD_OUT: Flag = Flag {
+    name: "-o",
+    aliases: &[],
+    arity: Arity::Value(Kind::File, "<out>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Output,
+    daemon: Daemon::Forward,
+    help: "where to write: the executable, and `<out>.s` for the assembly (default: the function's name, here)",
+};
+
+/// `heather build`: `native owned` under the name the design gives the
+/// everyday verb (docs/infrastructure/cli-design.md §3). The front door
+/// writes the `native owned` line it stands for.
+pub static BUILD: Command = Command {
+    name: "build",
+    section: Section::Native,
+    about: "compile an `owned fn` with a kernel-checked certificate",
+    positionals: &[Positional {
+        name: "<file.hthr::function>",
+        help: "the function, after its file (`arith.hthr::gcd`) or its module (`arith::gcd`)",
+    }],
+    min: 1,
+    max: Some(1),
+    min_unless: &[],
+    flags: &[&EMIT, &BUILD_OUT, &OWNED_ARG, &SYMBOL, &OWNED_STACK, &OWNED_ARENA, &NO_CERTIFY, &NO_OPTIMIZE, &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
+    subcommands: &[],
+    double_dash: false,
+    examples: &[
+        "heather build examples/owned-native/arith.hthr::gcd",
+        "heather build examples/owned-native/arith.hthr::gcd --emit asm,elf -o target/gcd",
+    ],
+    notes: &["`build` is `native owned` with `--emit`: `heather build f.hthr::g --emit asm,elf -o out` runs \
+              `heather native owned f.hthr g --asm out.s --elf out`, said on stderr."],
+};
+
+/// `heather run`: build, then run on the arguments after `--`.
+pub static RUN: Command = Command {
+    name: "run",
+    section: Section::Native,
+    about: "compile an `owned fn` and run it on the arguments after `--`",
+    positionals: &[
+        Positional { name: "<file.hthr::function>", help: "the function, as `build` names it" },
+        Positional { name: "[-- <arg>...]", help: "one argument per parameter, in order" },
+    ],
+    min: 1,
+    max: None,
+    min_unless: &[],
+    flags: &[&OWNED_ARG, &SYMBOL, &OWNED_STACK, &OWNED_ARENA, &NO_CERTIFY, &NO_OPTIMIZE, &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
+    subcommands: &[],
+    double_dash: true,
+    examples: &["heather run examples/owned-native/arith.hthr::gcd -- 12 18"],
+    notes: &["`run` is `native owned --run`, its arguments `--arg`s."],
 };
 
 pub static LINKED_CHECK: Flag = Flag {
@@ -1010,11 +1140,11 @@ pub static LINKED_OWNED_ROWS: Flag = Flag {
     group: Group::Common,
     effect: Effect::Presentation,
     daemon: Daemon::None,
-    help: "print the `owned fn` rows: module, function, symbol, and the modules `compile-owned` loads beside them",
+    help: "print the `owned fn` rows: module, function, symbol, and the modules `native owned` loads beside them",
 };
 
 pub static LINKED_EXPORTS: Command = Command {
-    name: "linked-exports",
+    name: "exports",
     section: Section::Native,
     about: "regenerate the Rust bindings of `crates/linked` from its generated directory",
     positionals: &[Positional { name: "<generated-dir>", help: "`crates/linked/generated`; the one option comes after it" }],
@@ -1024,7 +1154,7 @@ pub static LINKED_EXPORTS: Command = Command {
     flags: &[&LINKED_CHECK, &LINKED_ROWS, &LINKED_OWNED_ROWS],
     subcommands: &[],
     double_dash: false,
-    examples: &["heather linked-exports crates/linked/generated --check"],
+    examples: &["heather native exports crates/linked/generated --check"],
     notes: &["`scripts/linked` drives this; see crates/linked/CLAUDE.md."],
 };
 
@@ -1051,7 +1181,7 @@ pub static LIFT_NAME: Flag = Flag {
 };
 
 pub static LIFT_OBJ: Command = Command {
-    name: "lift-obj",
+    name: "lift",
     section: Section::Object,
     about: "lift a function of an x86-64 object file into a Heather module",
     positionals: &[
@@ -1064,7 +1194,7 @@ pub static LIFT_OBJ: Command = Command {
     flags: &[&LIFT_OUT, &LIFT_NAME],
     subcommands: &[],
     double_dash: false,
-    examples: &["heather lift-obj sum_bytes.o sum_bytes --name c_sum -o c_sum.hthr"],
+    examples: &["heather obj lift sum_bytes.o sum_bytes --name c_sum -o c_sum.hthr"],
     notes: &[],
 };
 
@@ -1135,7 +1265,7 @@ pub static AUDIT_CACHE_DIR: Flag = Flag {
 };
 
 pub static AUDIT_OBJ: Command = Command {
-    name: "audit-obj",
+    name: "audit",
     section: Section::Object,
     about: "lift every function of x86-64 object files and report what is proved about each",
     positionals: &[Positional { name: "<file.o | dir>...", help: "object files, or directories of them" }],
@@ -1145,7 +1275,7 @@ pub static AUDIT_OBJ: Command = Command {
     flags: &[&AUDIT_JSON, &AUDIT_TSV, &AUDIT_PROOFS, &AUDIT_NO_CHECK, &AUDIT_WORK, &AUDIT_CACHE_DIR, &ACCEPT_STALE],
     subcommands: &[],
     double_dash: false,
-    examples: &["heather audit-obj sum_bytes.o --tsv"],
+    examples: &["heather obj audit sum_bytes.o --tsv"],
     notes: &[],
 };
 
@@ -1282,7 +1412,7 @@ pub static K0_CACHE_DIR: Flag = Flag {
 };
 
 pub static EXPORT_K0: Command = Command {
-    name: "export-k0",
+    name: "k0",
     section: Section::Export,
     about: "export checked declarations as a certificate for the minimal core kernel (K0)",
     positionals: &[Positional { name: "<path>...", help: "files or directories, as for `check`" }],
@@ -1292,7 +1422,7 @@ pub static EXPORT_K0: Command = Command {
     flags: &[&K0_OUT, &K0_BIN, &K0_EMIT_5, &K0_ROOT, &K0_CHECK, &K0_STRICT, &K0_FUEL, &K0_MAX_LEVEL, &K0_ALLOW_REFUSED, &K0_SEARCH, &K0_CACHE, &K0_CACHE_DIR],
     subcommands: &[],
     double_dash: false,
-    examples: &["heather export-k0 lib/std/data/list.hthr -o list.k0 --check"],
+    examples: &["heather export k0 lib/std/data/list.hthr -o list.k0 --check"],
     notes: &[],
 };
 
@@ -1308,7 +1438,7 @@ pub static WEB_OUT: Flag = Flag {
 };
 
 pub static WEB_BUNDLE: Command = Command {
-    name: "web-bundle",
+    name: "web",
     section: Section::Export,
     about: "write the modules and images the web editor loads",
     positionals: &[Positional { name: "<file-or-dir>...", help: "the roots of the bundle" }],
@@ -1318,7 +1448,7 @@ pub static WEB_BUNDLE: Command = Command {
     flags: &[&WEB_OUT, &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE_CHECK, &KERNEL_WORKERS],
     subcommands: &[],
     double_dash: false,
-    examples: &["heather web-bundle --cache-dir target/decl-cache -o web/bundle lib/std"],
+    examples: &["heather export web --cache-dir target/decl-cache -o web/bundle lib/std"],
     notes: &["`scripts/web-build` drives this (docs/infrastructure/web-build-design.md)."],
 };
 
@@ -1333,7 +1463,7 @@ pub static SAT: Command = Command {
     flags: &[],
     subcommands: &[],
     double_dash: false,
-    examples: &["heather sat formula.cnf"],
+    examples: &["heather dev sat formula.cnf"],
     notes: &["Exit codes, as SAT solvers use them: 10 satisfiable, 20 unsatisfiable (the refutation follows `s UNSATISFIABLE`)."],
 };
 
@@ -1424,7 +1554,7 @@ pub static PROBE: Command = Command {
     ],
     subcommands: &[],
     double_dash: false,
-    examples: &["heather probe --cache --only List::len_append lib/std/data/list.hthr"],
+    examples: &["heather dev probe --cache --only List::len_append lib/std/data/list.hthr"],
     notes: &[],
 };
 
@@ -1626,15 +1756,159 @@ pub static SHOW: Command = Command {
 };
 
 pub static COMMANDS: &[&Command] = &[
-    &CHECK, &GOALS, &WATCH, &EVAL, &FMT, &OBLIGATIONS, &AXIOMS, &EXPLAIN, &SHOW, &ENV_COMMAND,
-    &COMPILE_OWNED, &COMPILE_X86, &WRITE_ELF, &REFLECT, &WARM_NATIVE, &LINKED_EXPORTS,
-    &LIFT_OBJ, &AUDIT_OBJ,
-    &EXPORT_K0, &WEB_BUNDLE,
-    &DAEMON, &PROBE, &SAT,
+    &CHECK, &GOALS, &FIX_COMMAND, &WATCH, &EVAL, &FMT, &OBLIGATIONS, &AXIOMS, &EXPLAIN, &SHOW, &ENV_COMMAND,
+    &BUILD, &RUN, &NATIVE,
+    &OBJ,
+    &EXPORT,
+    &DAEMON, &DEV, &X,
 ];
 
+/// A group (docs/infrastructure/cli-design.md §3): a word whose
+/// subcommands are the commands, and which takes nothing of its own.
+const fn group(name: &'static str, section: Section, about: &'static str, subcommands: &'static [&'static Command], examples: &'static [&'static str]) -> Command {
+    Command {
+        name,
+        section,
+        about,
+        positionals: &[],
+        min: 0,
+        max: Some(0),
+        min_unless: &[],
+        flags: &[],
+        subcommands,
+        double_dash: false,
+        examples,
+        notes: &[],
+    }
+}
+
+pub static NATIVE: Command = group(
+    "native",
+    Section::Native,
+    "compile Heather to native code, and the tools beside it",
+    &[&COMPILE_OWNED, &COMPILE_X86, &WRITE_ELF, &REFLECT, &WARM_NATIVE, &LINKED_EXPORTS],
+    &["heather native owned examples/owned-native/arith.hthr gcd --run --arg 12 --arg 18"],
+);
+
+pub static OBJ: Command = group(
+    "obj",
+    Section::Object,
+    "lift and audit x86-64 object code",
+    &[&LIFT_OBJ, &AUDIT_OBJ],
+    &["heather obj audit sum_bytes.o --tsv"],
+);
+
+pub static EXPORT: Command = group(
+    "export",
+    Section::Export,
+    "write checked declarations out for another checker or the web editor",
+    &[&EXPORT_K0, &WEB_BUNDLE],
+    &["heather export k0 lib/std/data/list.hthr -o list.k0 --check"],
+);
+
+pub static DEV: Command = group(
+    "dev",
+    Section::Service,
+    "tools for working on Heather itself",
+    &[&PROBE, &SAT],
+    &["heather dev sat formula.cnf"],
+);
+
+/// `heather x`: read by the front door itself, since the words after the
+/// task are the task's; declared for `help` and `help --json`.
+pub static X: Command = Command {
+    name: "x",
+    section: Section::Service,
+    about: "run a task of this workspace (`.heather/config.toml` `[x]`): `heather x test`",
+    positionals: &[
+        Positional { name: "[<task>]", help: "the task; none lists them" },
+        Positional { name: "[<arg>...]", help: "the task's own arguments, passed on as they are" },
+    ],
+    min: 0,
+    max: None,
+    min_unless: &[],
+    flags: &[],
+    subcommands: &[],
+    double_dash: false,
+    examples: &["heather x", "heather x test --fast -p heather-cli"],
+    notes: &["A task runs in the directory it was asked from, without `heather`'s own limits: \
+              the task sets its own (`scripts/test` does)."],
+};
+
+/// The commands the tree renamed (docs/infrastructure/cli-design.md §3,
+/// §11.3): each old name and the path it has now. An old name keeps
+/// working, with a note, and stays the name the binary dispatches on, so
+/// the daemon's protocol and every caller of `main`'s dispatch are
+/// unchanged.
+pub static RENAMED: &[(&str, &[&str])] = &[
+    ("compile-owned", &["native", "owned"]),
+    ("compile-x86", &["native", "x86"]),
+    ("write-elf", &["native", "elf"]),
+    ("reflect", &["native", "reflect"]),
+    ("warm-native", &["native", "warm"]),
+    ("linked-exports", &["native", "exports"]),
+    ("lift-obj", &["obj", "lift"]),
+    ("audit-obj", &["obj", "audit"]),
+    ("export-k0", &["export", "k0"]),
+    ("web-bundle", &["export", "web"]),
+    ("probe", &["dev", "probe"]),
+    ("sat", &["dev", "sat"]),
+];
+
+/// A top-level command by name.
 pub fn command(name: &str) -> Option<&'static Command> {
     COMMANDS.iter().copied().find(|c| c.name == name)
+}
+
+/// The commands a path of words names (`["native", "x86"]`).
+pub fn path(words: &[&str]) -> Option<Vec<&'static Command>> {
+    let (first, rest) = words.split_first()?;
+    let mut path = vec![command(first)?];
+    for w in rest {
+        let sub = path.last()?.subcommands.iter().copied().find(|c| c.name == *w)?;
+        path.push(sub);
+    }
+    Some(path)
+}
+
+/// The path an old name was renamed to.
+pub fn renamed(old: &str) -> Option<Vec<&'static Command>> {
+    RENAMED.iter().find(|(o, _)| *o == old).and_then(|(_, words)| path(words))
+}
+
+/// The name the binary dispatches a path on: the old name of a renamed
+/// command, else the path's words.
+pub fn dispatch_name(path: &[&Command]) -> Vec<&'static str> {
+    let words: Vec<&'static str> = path.iter().map(|c| c.name).collect();
+    match RENAMED.iter().find(|(_, w)| *w == words.as_slice()) {
+        Some((old, _)) => vec![old],
+        None => words,
+    }
+}
+
+/// The command a dispatched line names: a top-level command, or a renamed
+/// one by its old name (the daemon's client asks with those).
+pub fn by_dispatch_name(name: &str) -> Option<&'static Command> {
+    command(name).or_else(|| renamed(name).and_then(|p| p.last().copied()))
+}
+
+/// Every command with its path, groups' subcommands included, in overview
+/// order.
+pub fn all() -> Vec<Vec<&'static Command>> {
+    fn walk(path: &mut Vec<&'static Command>, out: &mut Vec<Vec<&'static Command>>) {
+        out.push(path.clone());
+        let subs = path.last().unwrap().subcommands;
+        for sub in subs {
+            path.push(sub);
+            walk(path, out);
+            path.pop();
+        }
+    }
+    let mut out = Vec::new();
+    for c in COMMANDS {
+        walk(&mut vec![*c], &mut out);
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -1681,7 +1955,7 @@ pub static ENV: &[EnvVar] = &[
     var!("HEATHER_READS", Selects, Local, "`kernel` or `check`: read values with the kernel's evaluator, or with both and compare, instead of the untrusted one"),
     var!("HEATHER_LEXER", Selects, Local, "`linked`: cut tokens with Heather's own compiled scanner instead of the Rust lexer"),
     var!("HEATHER_OPTIMIZE", Selects, Local, "`off`: compile without the verified optimizer (to measure it)"),
-    var!("HEATHER_ELF_ALLOCATOR", Selects, Local, "`both`: check `write-elf`'s output under both allocators"),
+    var!("HEATHER_ELF_ALLOCATOR", Selects, Local, "`both`: check `native elf`'s output under both allocators"),
     var!("HEATHER_KERNEL_SELF_CHECKS", Selects, Local, "`off`, `sampled` or `full`: re-derive what the kernel's memos skip (debug builds only)"),
     var!("HEATHER_MERKLE_SHARE", Presentation, Local, "print a line per declaration the cache hashes (name, prefix length, opacity)"),
     var!("HEATHER_RELOCATION_AUDIT", Presentation, Local, "write a record of module relocations to this file"),
@@ -1717,7 +1991,7 @@ pub static Z_SWITCHES: &[Switch] = &[
     Switch { name: "reads", var: "HEATHER_READS", values: &["kernel", "check"], help: "read values with the kernel's evaluator, or with both and compare" },
     Switch { name: "lexer", var: "HEATHER_LEXER", values: &["linked", "rust"], help: "cut tokens with Heather's own compiled scanner, or the Rust lexer (the default)" },
     Switch { name: "optimize", var: "HEATHER_OPTIMIZE", values: &["off", "on"], help: "compile with or without the verified optimizer" },
-    Switch { name: "elf-allocator", var: "HEATHER_ELF_ALLOCATOR", values: &["both"], help: "check `write-elf`'s output under both allocators" },
+    Switch { name: "elf-allocator", var: "HEATHER_ELF_ALLOCATOR", values: &["both"], help: "check `native elf`'s output under both allocators" },
     Switch { name: "kernel/self-checks", var: "HEATHER_KERNEL_SELF_CHECKS", values: &["off", "sampled", "full"], help: "re-derive what the kernel's memos skip (debug builds only)" },
 ];
 

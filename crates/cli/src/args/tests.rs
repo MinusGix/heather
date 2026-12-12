@@ -1,4 +1,5 @@
 use super::*;
+use std::path::Path;
 
 fn words(s: &str) -> Vec<String> {
     s.split_whitespace().map(String::from).collect()
@@ -115,7 +116,7 @@ fn help_goes_to_stdout_and_exits_zero() {
     // A bare `heather` is a usage error, as it always was.
     assert!(matches!(front_door(&[]), Ok(Outcome::Print { stdout: false, code: 2, .. })));
     let Ok(Outcome::Print { text, .. }) = front_door(&words("export-k0 --help")) else { unreachable!() };
-    assert!(text.contains("usage: heather export-k0"), "{text}");
+    assert!(text.contains("usage: heather export k0"), "{text}");
 }
 
 #[test]
@@ -148,7 +149,16 @@ fn every_example_is_a_command_line_the_spec_accepts() {
     for e in examples {
         let w = shell_words(&e);
         assert_eq!(w[0], "heather", "{e}");
-        assert!(matches!(front_door(&w[1..]), Ok(Outcome::Run(_))), "example `{e}`: {:?}", front_door(&w[1..]));
+        match front_door(&w[1..]) {
+            // `heather x` alone lists the tasks.
+            Ok(Outcome::Run(_) | Outcome::Print { code: 0, .. }) => {}
+            // `build` checks its file exists, and examples name files from
+            // the repository's root, not this crate's (the tests' cwd).
+            Err(err) if err.code == "cli/unknown-target"
+                && err.message.strip_prefix("no file `").and_then(|m| m.strip_suffix('`'))
+                    .is_some_and(|f| Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(f).is_file()) => {}
+            other => panic!("example `{e}`: {other:?}"),
+        }
     }
 }
 
@@ -341,4 +351,66 @@ impl JsonCheck<'_> {
         }
         self.eat(b'"');
     }
+}
+
+#[test]
+fn an_old_name_runs_as_before_and_a_new_path_runs_as_the_old_name() {
+    // The dispatch name `main` and the daemon read stays the old one, so
+    // neither changed with the tree.
+    assert_eq!(run("compile-x86 f.hthr g -o g.s"), words("compile-x86 f.hthr g -o g.s"));
+    assert_eq!(run("native x86 f.hthr g -o g.s"), words("compile-x86 f.hthr g -o g.s"));
+    assert_eq!(run("obj lift f.o sym"), run("lift-obj f.o sym"));
+    assert_eq!(run("export web f.hthr -o d"), run("web-bundle f.hthr -o d"));
+    assert_eq!(run("dev sat f.cnf"), words("sat f.cnf"));
+    for (old, path) in spec::RENAMED {
+        assert_eq!(spec::dispatch_name(&spec::path(path).unwrap()), vec![*old], "{old}");
+    }
+}
+
+#[test]
+fn a_group_alone_or_with_an_unknown_command_lists_its_commands() {
+    let e = refuse("native");
+    assert_eq!(e.code, "cli/unknown-command");
+    assert!(e.notes.iter().any(|n| n.contains("x86") && n.contains("owned")), "{e:?}");
+    let e = refuse("native x68 f.hthr");
+    assert_eq!(e.helps, vec!["did you mean `heather native x86`?".to_string()]);
+    // An old name a letter off is pointed at its new one.
+    assert_eq!(refuse("compile-x8 f").helps, vec!["did you mean `heather native x86`?".to_string()]);
+}
+
+#[test]
+fn build_and_run_are_compile_owned_with_emit_spelled_out() {
+    let f = "tests/fixtures/good.hthr";
+    assert_eq!(run(&format!("build {f}::double")), words(&format!("compile-owned {f} double --elf double")));
+    assert_eq!(
+        run(&format!("build {f}::double --emit asm,elf -o out/d")),
+        words(&format!("compile-owned {f} double --asm out/d.s --elf out/d"))
+    );
+    // A report needs the executable; a path given to a kind wins over `-o`.
+    assert_eq!(
+        run(&format!("build {f}::double --emit report,asm=x.s")),
+        words(&format!("compile-owned {f} double --asm x.s --elf double --report"))
+    );
+    assert_eq!(
+        run(&format!("run {f}::double --no-certify -- 3 4")),
+        words(&format!("compile-owned {f} double --run --no-certify --arg 3 --arg 4"))
+    );
+    // A module name goes through the search path like an import.
+    assert_eq!(run("build -L tests/fixtures good::double"), words(&format!("compile-owned {f} double --elf double -L tests/fixtures")));
+
+    // `run` writes nothing, so it has no `--emit`: the refusal names `build`.
+    let e = refuse(&format!("run {f}::double --emit asm"));
+    assert_eq!(e.code, "cli/unknown-flag");
+    assert!(e.helps.iter().any(|h| h.contains("`heather build`")), "{e:?}");
+    assert_eq!(refuse(&format!("build {f}::double --emit pdf")).code, "cli/bad-value");
+    assert_eq!(refuse("build tests/fixtures/nosuch.hthr::f").code, "cli/unknown-target");
+    assert_eq!(refuse("build good").code, "cli/unknown-target");
+}
+
+#[test]
+fn fix_is_check_fix_and_dry_run_or_diff_need_it() {
+    assert_eq!(run("fix --dry-run --diff f.hthr"), words("check --fix --dry-run --diff f.hthr"));
+    let e = refuse("check --diff f.hthr");
+    assert_eq!(e.code, "cli/flag-conflict");
+    assert!(e.helps.iter().any(|h| h.contains("heather fix --dry-run --diff")), "{e:?}");
 }

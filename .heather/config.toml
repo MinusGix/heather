@@ -35,3 +35,6 @@ test = { run = "scripts/test", about = "Rust tests under the rails" }
 issue = { run = "scripts/issue", about = "the repository's issue tracker" }
 timings = { run = "scripts/timings", about = "read a --timings table" }
 fmt = { run = "scripts/fmt", about = "format .hthr files" }
+perf = { run = "scripts/perf", about = "A/B performance measurement (perf/CLAUDE.md)" }
+linked = { run = "scripts/linked", about = "regenerate crates/linked" }
+closures = { run = "scripts/lib-closures", about = "check or fix the `// lib-closure:` lists" }

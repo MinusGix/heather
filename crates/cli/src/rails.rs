@@ -316,13 +316,7 @@ fn source() -> (Option<limits::Limits>, String) {
     match limits::chosen() {
         Some((l, s)) => (
             Some(*l),
-            match s {
-                limits::Source::Flag => "from --limits".to_string(),
-                limits::Source::Env => "from HEATHER_LIMITS".to_string(),
-                limits::Source::Workspace(file) => format!("from {} [defaults]", file.display()),
-                limits::Source::Inherited => "inherited from the heather that started this one".to_string(),
-                limits::Source::None => "set before heather started".to_string(),
-            },
+            limits::describe_source(s),
         ),
         None => (None, "set before heather started".to_string()),
     }

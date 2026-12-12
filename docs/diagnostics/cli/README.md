@@ -3,7 +3,10 @@
 The command line itself was refused, before any file was read; the exit
 code is 2. The refusal says what to write instead.
 
-- `cli/unknown-command`: no such command (with the nearest one).
+- `cli/unknown-command`: no such command (with the nearest one; a
+  mistyped old name, `compile-x8`, is pointed at its new one,
+  `heather native x86`). A group (`native`, `obj`, `export`, `dev`) given
+  alone or with a command it lacks lists its commands.
 - `cli/unknown-flag`: the command has no such option (with the nearest
   one, or the commands that do have it).
 - `cli/missing-value`: an option that takes a value was given none.
@@ -33,18 +36,31 @@ code is 2. The refusal says what to write instead.
   or the last one refused nothing. Runs are recorded inside a workspace
   only, and not under `HEATHER_RUNS=off` or `[runs] keep = 0`.
 
-- `cli/unknown-target`: a `check` or `goals` target names no file,
+- `cli/unknown-target`: a `check`, `goals`, `fix`, `watch` or
+  `obligations` target names no file,
   directory, module or declaration: a misspelt module (with the nearest
   one), a declaration its module does not have (with the nearest, or the
   module that does declare it), or `file.hthr:<line>` on a line between
   declarations (with the nearest). Two declaration targets must be in one
-  file, with no other target beside them.
+  file, with no other target beside them. `obligations` reads whole
+  files, so a declaration target there is refused with its file named.
+  `heather build`/`heather run` take `file.hthr::function` or
+  `module::function`: a file that does not exist, a module the search path
+  does not hold, or no `::function` is this code too.
 - `cli/target-needs-cache`: a declaration target (`list::List::len_append`,
   `list.hthr:101`) replays the rest of its module from the store, so the
   line needs the cache: `-P inner`, `-P cached` or `--cache`.
 - `cli/source-conflict`: `-e <source>` or `-` (stdin) was given beside
   another target, beside each other, or beside `--fix` or `--only`, which
   need a file; or `--import` was given without either.
+
+- `cli/unknown-task`: `heather x` names no task of the workspace's `[x]`
+  table (with the nearest one), or there is no workspace.
+- `cli/flag-conflict`: two options that do not go together, or one that
+  needs another: `check --dry-run` or `check --diff` without `--fix`
+  (`heather fix --dry-run --diff <target>` is the spelling).
+- `cli/bad-value`: an option's value does not read: `--emit` takes `elf`,
+  `asm` and `report`, and only `elf` and `asm` take a path.
 
 `heather <command> --help` lists a command's options; `heather help --json`
 gives the whole interface as data.

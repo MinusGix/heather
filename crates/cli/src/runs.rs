@@ -56,6 +56,25 @@ pub struct Record {
     events: std::fs::File,
 }
 
+/// The CPU time, user and system, this process and the children it has
+/// waited for have used, in milliseconds: what `check --plan` compares with
+/// the CPU rail.
+#[allow(unsafe_code)]
+fn cpu_ms() -> u128 {
+    let mut total = 0u128;
+    for who in [libc::RUSAGE_SELF, libc::RUSAGE_CHILDREN] {
+        // SAFETY: `getrusage` writes one `rusage` into the zeroed value it is
+        // given and reads nothing else.
+        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+        if unsafe { libc::getrusage(who, &mut usage) } == 0 {
+            for t in [usage.ru_utime, usage.ru_stime] {
+                total += t.tv_sec as u128 * 1000 + t.tv_usec as u128 / 1000;
+            }
+        }
+    }
+    total
+}
+
 fn now_ms() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis())
 }
@@ -119,6 +138,7 @@ pub fn finish_at(dir: &Path, exit: u8, code: Option<&str>) {
         ("exit", json::number(exit as usize)),
         ("code", code.map_or_else(json::null, json::string)),
         ("finished_ms", now_ms().to_string()),
+        ("cpu_ms", cpu_ms().to_string()),
     ]);
     let _ = std::fs::write(dir.join("end.json"), format!("{end}\n"));
 }
@@ -159,6 +179,23 @@ impl Stored {
 
     pub fn events(&self) -> String {
         std::fs::read_to_string(self.dir.join("events.jsonl")).unwrap_or_default()
+    }
+
+    /// How long the run took, from start to `end.json`.
+    pub fn wall_ms(&self) -> Option<u128> {
+        let finished: u128 = self.end.as_ref().and_then(|e| field(e, "finished_ms")).and_then(|v| v.parse().ok())?;
+        Some(finished.saturating_sub(self.started_ms))
+    }
+
+    /// The CPU time the run used, where its record says (records before
+    /// `cpu_ms` was written do not).
+    pub fn cpu_ms(&self) -> Option<u128> {
+        self.end.as_ref().and_then(|e| field(e, "cpu_ms")).and_then(|v| v.parse().ok())
+    }
+
+    /// The targets its verdicts named, in order.
+    pub fn verdict_paths(&self) -> Vec<String> {
+        self.events().lines().filter(|l| field(l, "event").as_deref() == Some("verdict")).filter_map(|l| field(l, "path")).collect()
     }
 }
 
