@@ -351,8 +351,17 @@ theorem valid_ctrl_put_byte(ctrl: List<u64>, g0, l0: Nat, tag: u64,
     g: Nat, gl: g < ctrl.put(g0, set_ctrl_byte(ctrl_at(ctrl, g0), BitVec::ofNat(l0), tag)).len()):
     ValidCtrlWord(ctrl_at(ctrl.put(g0, set_ctrl_byte(ctrl_at(ctrl, g0), BitVec::ofNat(l0), tag)), g))
 {
-    let _ = set_ctrl_byte_valid(ctrl_at(ctrl, g0), tag, l0, vc(g0, g0_lt), l0_lt, vb);
-    by cs_grind()
+    let w = set_ctrl_byte(ctrl_at(ctrl, g0), BitVec::ofNat(l0), tag);
+    match Nat::eq_dec(g, g0) {
+        Inl(eq) => {
+            rewrite eq, ctrl_at_put_same(ctrl, g0, w, g0_lt);
+            set_ctrl_byte_valid(ctrl_at(ctrl, g0), tag, l0, vc(g0, g0_lt), l0_lt, vb)
+        },
+        Inr(ne) => {
+            rewrite ctrl_at_put_other(ctrl, g0, w, g, ne);
+            vc(g, { rewrite sym(ctrl.len_put(g0, w)); gl })
+        },
+    }
 }
 
 spec fn SlotFull(ctrl: List<u64>, g, lane: Nat) → Type { ctrl_byte_at(ctrl, g, lane) < 0x80 }
@@ -1286,10 +1295,11 @@ theorem swiss_probe_insert_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>
     let ng_u = ctrl.len_u64();
     let h1 = swiss_h1(key);
     let h2 = swiss_h2(key);
-    let ng_nz = geom.ng_nz;
+    let ng_ne = BitVec::eq_bit_of_ne(64, ng_u, 0, geom.ng_nz);
     let run_res = swiss_probe_insert::run(ctrl, slots, key, h2 * 0x0101010101010101,
         h1 & (ng_u - 1), 0, ng_u << 4).res;
-    let eq_run: (swiss_probe_insert(ctrl, slots, key) = run_res) = simp_only(swiss_probe_insert);
+    let eq_run: (swiss_probe_insert(ctrl, slots, key) = run_res) =
+        cong_fn(λ (c: Bool) => if c { (0: u64) } else { run_res }, ng_ne);
     let g0_nat: ((h1 & (ng_u - 1)).toNat() = probe_group(m, h1, 0)) = {
         rewrite geom.mask_eq; probe_group_init(m, h1)
     };
@@ -1349,7 +1359,19 @@ theorem swiss_update_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
             λ hm => { let ⟨g, l, hb⟩ = hm; Exists(g, Exists(l, by cs_grind())) },
             λ hm => { let ⟨g, l, hb⟩ = hm; Exists(g, Exists(l, by cs_grind())) });
     InsertResultSpec(
-        valid := v with { .. := by cs_grind() },
+        valid := v with {
+            slots_len = trans(slots.len_put(8 * g0 + l0, SwissEntry(key, val)), v.slots_len),
+            tag_sound = λ g l gl ll full =>
+                trans(v.tag_sound(g, l, gl, ll, full), cong_fn(swiss_h2, sym(key_same(8 * g + l)))),
+            no_dup = λ g l j k gl ll jl kl fg fj eq =>
+                v.no_dup(g, l, j, k, gl, ll, jl, kl, fg, fj,
+                    trans(sym(key_same(8 * g + l)), trans(eq, key_same(8 * j + k)))),
+            probe_closed = λ g l step s gl ll full sl pg ss he => {
+                let same = key_same(8 * g + l);
+                v.probe_closed(g, l, step, s, gl, ll, full, sl,
+                    { rewrite sym(same); pg }, ss, { rewrite sym(same); he })
+            },
+        },
         maps_key := Exists(g0, Exists(l0, by cs_grind())),
         has_other := λ k2 ne => swiss_has_iff_of_maps_iff(ctrl, ctrl, slots, slots2, k2, λ val2 => maps_other(k2, val2, ne)),
         maps_other := maps_other,
@@ -1725,7 +1747,11 @@ theorem swiss_remove_present_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEnt
     let len1_nat = toNat_sub(64, len_u, 1, len_pos);
     let next_len_eq: (remove_next_len(len_u, code) = len_u - 1) =
         match emp.eq_bit(0) { True => refl, False => refl };
-    let len2_eq: (remove_next_len(len_u, code).toNat() = list_count_full(ctrl2)) = bv_omega;
+    let len2_eq: (remove_next_len(len_u, code).toNat() = list_count_full(ctrl2)) = {
+        rewrite next_len_eq;
+        let leq = v.len_eq;
+        omega
+    };
     let next_emp = if code.eq_bit(2) { empties_u + 1 } else { empties_u };
     let emp_le_cap = swiss_valid_counts_le(m, ctrl, slots, len_u, empties_u, v);
     let emp2_pair: (next_emp.toNat() = list_count_empty(ctrl2) ∧ 0 < next_emp.toNat()) = {

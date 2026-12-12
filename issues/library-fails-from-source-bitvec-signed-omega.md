@@ -3,7 +3,7 @@ title: The library does not check from source at master: omega is stuck in BitVe
 status: open
 labels: [library,elab,regression]
 created: 2026-12-08
-updated: 2026-12-11
+updated: 2026-12-12
 area: tactics
 ---
 
@@ -77,3 +77,4 @@ will say.
 - 2026-12-11: Still true at `origin/master` bdb1511, with a different set of modules. Checked from source with a fresh cache directory at untouched master: `lib/std/data/bitset.hthr` has 10 errors (three `by auto_induct_with(…)`: "a handle is used outside the binder it lives under", the rest knock-on) and `examples/owned-native/dropin.hthr` has 6 (`by grind_using(…)`: "the tactic's result is not a term", the rest knock-on). A `scripts/test --pr` on a branch that edits `lib/std/num/nat.hthr`, which makes every module elaborate afresh, fails `library.rs` on `sound_vd`, `sparse_set`, `swiss_table`, `bitset`, `slot_map`, `rt_tests`, `indexing_tests` and `seq_frame_put_tests` (`cs_grind` and `auto_induct` over their request budget, `simp_only` not meeting, and what follows from those), fails `native_dropin`, `native_sort`, `native_lift_obj` and `native_owned` on the same errors in the example files, and runs into the lane's 30-minute ceiling with four native test binaries unfinished. `bitvec_signed.hthr` and `rat.hthr` from the original report check now. Three smaller failures of the gate were fixed on `claude/clever-curie-07xhns`: a stuck `omega` in `p3109_codes.hthr`, `lib/_tests/squash_ergonomics_tests.hthr` outside any folder, and `spec_auto.hthr` unformatted.
 
 - 2026-12-11: At `origin/master` ba68c75 (merged into `claude/beautiful-fermat-myqv7g`, which changes nothing under `lib/` or `examples/`), a `scripts/test --pr` that elaborates every module afresh fails `library.rs` on `bitset` (10 errors), `sparse_set` (16), `swiss_table` (27), `slot_map` (39) and `indexing_tests` (9), and `native_dropin`, `native_sort` and `native_lift_obj` on `examples/owned-native/dropin.hthr` (6), with the errors of the entry above (`auto_induct_with`'s handle outside its binder, `grind_using`'s result not a term, `auto_induct` over its request budget, and what follows). `sound_vd`, `rt_tests` and `seq_frame_put_tests` no longer fail. The same run found `conv::dom::values::tests::term_identity_fast_path_is_scope_sensitive` failing on ba68c75's new scope assertion; fixed on that branch.
+- 2026-12-12: The CutSat migration and direct proofs for control-byte writes, nonempty probe initialization, key preservation and removal counts pass the Swiss table check with --deny-axioms. Sparse set and ownership indexing checks also pass. Other modules in this issue were outside this sweep.
