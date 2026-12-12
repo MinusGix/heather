@@ -5,17 +5,7 @@ import list;
 import option;
 import tactic;
 import solver_frame;
-
-// Count the actual requests emitted by a proof, independently of host speed.
-fn within_requests(n: Nat, t: Tac<Expr>) → Tac<Expr> {
-    match t {
-        Pure(p) => pure(p),
-        Ask(r, k) => match n {
-            Zero => fail("frame request budget exceeded", []),
-            Succ(m) => ask_then(r, λ x => within_requests(m, k(x))),
-        },
-    }
-}
+import proof_context;
 
 record KeyView(key: Nat → Nat) {
     at_zero: key(0) = 0,
@@ -28,6 +18,11 @@ theorem keys_after_update(f, g: Nat → Nat, old: KeyView(f), keep: (i: Nat) →
 
 theorem witness_after_update(f, g: Nat → Nat, old: ∃ i: Nat, f(i) = 2, keep: (i: Nat) → g(i) = f(i)):
     ∃ i: Nat, g(i) = 2 { by frame_from(old, [keep]) }
+
+// The second witness has the type obtained by supplying the first.
+theorem known_witness(i, j: Nat, eq: i = j): ∃ x: Nat, ∃ p: x = j, p = p {
+    by with_witnesses([i, eq], reflexivity())
+}
 
 theorem read_after_put(xs: List<Nat>, i, j, v, k: Nat, old: xs.nth(j) = Some(k), ne: j ≠ i):
     xs.update(i, λ _ => v).nth(j) = Some(k) { by frame_from(old, [xs.nth_update_other(i, λ _ => v, j, ne)]) }
@@ -54,3 +49,229 @@ spec fn Occupied(f: Nat → Nat, i: Nat) → Type { f(i) < 128 }
 
 theorem occupancy(f, g: Nat → Nat, i: Nat, h: Occupied(f, i), same: g(i) = f(i)):
     Occupied(g, i) { by frame_from(h, [same]) }
+
+// A value may precede the key that establishes why the read is untouched.
+record ValueFirst(key, val: Nat → Nat, i, k, v: Nat) {
+    value: val(i) = v,
+    hit: key(i) = k,
+}
+spec fn Entry(key, val: Nat → Nat, k, v: Nat) → Type { ∃ i: Nat, ValueFirst(key, val, i, k, v) }
+
+theorem other_index(key: Nat → Nat, at, k: Nat, ne: k ≠ key(at), i: Nat, hit: key(i) = k): i ≠ at {
+    λ eq => ne(trans(sym(hit), cong_fn(key, eq)))
+}
+
+theorem guarded_entry(key, a, b: Nat → Nat, at, k, v: Nat, ne: k ≠ key(at),
+    keep: (i: Nat) → i ≠ at → b(i) = a(i)):
+    Entry(key, b, k, v) ↔ Entry(key, a, k, v) {
+    by within_requests(500, frame_iff([keep], via := [other_index(key, at, k, ne)]))
+}
+
+// The stored value could have changed at the observed key. A rule for
+// another key, or one that requires its own conclusion, cannot help.
+// expect-error: missing equality
+theorem unrelated_guard(key, a, b: Nat → Nat, at, k, v: Nat, ne: k + 1 ≠ key(at),
+    keep: (i: Nat) → i ≠ at → b(i) = a(i)):
+    Entry(key, b, k, v) ↔ Entry(key, a, k, v) {
+    by frame_iff([keep], via := [other_index(key, at, k + 1, ne)])
+}
+
+// expect-error: missing equality
+theorem circular_guard(key, a, b: Nat → Nat, at, k, v: Nat,
+    keep: (i: Nat) → i ≠ at → b(i) = a(i), loop_rule: (i: Nat) → i ≠ at → i ≠ at):
+    Entry(key, b, k, v) ↔ Entry(key, a, k, v) {
+    by within_requests(500, frame_iff([keep], via := [loop_rule]))
+}
+
+// A nested implication uses the bound and occupancy assumptions introduced
+// for this particular lane. The pair of indices must be inferred together.
+theorem disjoint_when_full(f: Nat → Nat → Nat, g0, l0: Nat, vacant: ¬(f(g0, l0) < 128),
+    g, l: Nat, full: f(g, l) < 128): (g = g0 ∧ l = l0) → False {
+    λ p => vacant({ rewrite sym(p.left), sym(p.right); full })
+}
+
+theorem kept_tag(f, g, tag: Nat → Nat → Nat, g0, l0: Nat, vacant: ¬(g(g0, l0) < 128),
+    keep: (i, j: Nat) → j < 8 → ((i = g0 ∧ j = l0) → False) → g(i, j) = f(i, j),
+    old: (i, j: Nat) → j < 8 → f(i, j) < 128 → f(i, j) = tag(i, j)):
+    (i, j: Nat) → j < 8 → g(i, j) < 128 → g(i, j) = tag(i, j) {
+    by frame_from(old, [keep], via := [disjoint_when_full(g, g0, l0, vacant)])
+}
+
+theorem still_nonempty(before, after: Nat → Type, old: (i: Nat) → ¬before(i),
+    back: (i: Nat) → after(i) → before(i)): (i: Nat) → ¬after(i) {
+    by frame_from(old, [], via := [back])
+}
+
+// A one-way implication cannot be used in reverse.
+// expect-error: missing equality
+theorem backwards_implication(before, after: Nat → Type, old: (i: Nat) → ¬before(i),
+    forward: (i: Nat) → before(i) → after(i)): (i: Nat) → ¬after(i) {
+    by frame_from(old, [], via := [forward])
+}
+
+theorem after_one_write(f, g: Nat → Nat, at, i: Nat, here: g(at) < 8,
+    old: f(i) < 8, keep: (j: Nat) → j ≠ at → g(j) = f(j)): g(i) < 8 {
+    by frame_cases(old, [FrameCase(i.eq_dec(at), here)], [keep])
+}
+
+theorem after_two_writes(f, g: Nat → Nat, a, b, i: Nat, ha: g(a) < 8, hb: g(b) < 8,
+    old: f(i) < 8, keep: (j: Nat) → j ≠ a → j ≠ b → g(j) = f(j)): g(i) < 8 {
+    by within_requests(130, frame_cases(old, [FrameCase(i.eq_dec(a), ha), FrameCase(i.eq_dec(b), hb)], [keep]))
+}
+
+theorem after_packed_write(f, g: Nat → Nat → Nat, a, b, i, j: Nat, here: g(a, b) = 0,
+    d: (i = a ∧ j = b) ∨ ((i = a ∧ j = b) → False),
+    old: j < 8 → f(i, j) = 0,
+    keep: (u, v: Nat) → v < 8 → ((u = a ∧ v = b) → False) → g(u, v) = f(u, v)):
+    j < 8 → g(i, j) = 0 {
+    by within_requests(130, frame_cases(old, [FrameCase(d, here)], [keep]))
+}
+
+theorem changed_probe(before, after: Nat → Type, f, g: Nat → Nat, i: Nat, old: ¬before(f(i)),
+    keep: g(i) = f(i), back: (j: Nat) → after(j) → before(j)): ¬after(g(i)) {
+    by frame_from(old, [keep], via := [back])
+}
+
+// expect-error: the hit proof does not establish
+theorem wrong_hit(f, g: Nat → Nat, at, i: Nat, here: g(at) = 9,
+    old: f(i) < 8, keep: (j: Nat) → j ≠ at → g(j) = f(j)): g(i) < 8 {
+    by frame_cases(old, [FrameCase(i.eq_dec(at), here)], [keep])
+}
+
+// expect-error: missing equality
+theorem missing_miss(f, g: Nat → Nat, at, i: Nat, here: g(at) < 8, old: f(i) < 8): g(i) < 8 {
+    by frame_cases(old, [FrameCase(i.eq_dec(at), here)], [])
+}
+
+record Counted(f: Nat → Nat, n: Nat) { count: f(0) = n, tail: (i: Nat) → f(i + 1) = 0 }
+
+theorem new_count(f, g: Nat → Nat, m, n: Nat, old: Counted(f, m), h: g(0) = n,
+    keep: (i: Nat) → g(i + 1) = f(i + 1)): Counted(g, n) {
+    by within_requests(130, frame_rebuild(old, [h], [keep]))
+}
+
+// expect-error: field `tail`
+theorem missing_tail(f, g: Nat → Nat, m, n: Nat, old: Counted(f, m), h: g(0) = n): Counted(g, n) {
+    by frame_rebuild(old, [h], [])
+}
+
+// The replacement for the witness changes the type of the next field.
+theorem new_witness(f, g: Nat → Nat, old: ∃ i: Nat, f(i) = 0, j: Nat, h: g(j) = 0):
+    ∃ i: Nat, g(i) = 0 {
+    by frame_rebuild(old, [j, h], [])
+}
+
+// Even when a read equation is available, the argument of a via rule
+// cannot use a second implication.
+// expect-error: missing equality
+theorem chained_probe(before, middle, after: Nat → Type, f, g: Nat → Nat, i: Nat, old: ¬before(f(i)),
+    keep: g(i) = f(i), first: (j: Nat) → middle(j) → before(j), second: (j: Nat) → after(j) → middle(j)):
+    ¬after(g(i)) {
+    by frame_from(old, [keep], via := [first, second])
+}
+
+// The final field uses a local bound. Searching the earlier fields for
+// that bound first would make its cost grow with the invariant.
+record BoundedReads(f: Nat → Nat, n: Nat) {
+    nonempty: 0 < n,
+    fits: n < 1024,
+    even: n % 2 = 0,
+    small: (i: Nat) → i < n → f(i) < 8,
+}
+
+theorem bounded_after_write(f, g: Nat → Nat, n: Nat, old: BoundedReads(f, n),
+    keep: (i: Nat) → i < n → g(i) = f(i)): BoundedReads(g, n) {
+    by within_requests(135, frame_from(old, [keep]))
+}
+
+theorem flipped(f, g: Nat → Nat, a, i, j: Nat,
+    old: f(i) = f(j) → i = j, here: (k: Nat) → g(k) = g(a) → k = a,
+    keep: (k: Nat) → k ≠ a → g(k) = f(k)): g(i) = g(j) → i = j {
+    by frame_cases(old, [FrameCase(i.eq_dec(a), here), FrameCase(j.eq_dec(a), here)], [keep])
+}
+
+theorem flipped_pair(f, g: Nat → Nat → Nat, a, b, i, j, k, l: Nat,
+    dec: (x, y: Nat) → (x = a ∧ y = b) ∨ ((x = a ∧ y = b) → False),
+    old: f(i, j) = f(k, l) → i = k ∧ j = l, here: (x, y: Nat) → g(x, y) = g(a, b) → x = a ∧ y = b,
+    keep: (x, y: Nat) → ((x = a ∧ y = b) → False) → g(x, y) = f(x, y)): g(i, j) = g(k, l) → i = k ∧ j = l {
+    by frame_cases(old, [FrameCase(dec(i, j), here), FrameCase(dec(k, l), here)], [keep])
+}
+
+// Only unique compares two indices. The second Nat in bound is an
+// independent parameter and must not trigger a second split.
+record Keys(f: Nat → Nat, n: Nat) {
+    count: f(0) = n,
+    small: (i: Nat) → f(i) < 128,
+    unique: (i, j: Nat) → f(i) = f(j) → i = j,
+    bound: (i, j: Nat) → j < 8 → f(i) < j + 128,
+}
+
+theorem keys_updated(f, g: Nat → Nat, a, m, n: Nat, old: Keys(f, m),
+    dec: (i: Nat) → (i = a) ∨ (i ≠ a), h: g(0) = n,
+    keep: (i: Nat) → i ≠ a → g(i) = f(i), small: g(a) < 128,
+    unique: (i: Nat) → g(i) = g(a) → i = a, bound: (j: Nat) → j < 8 → g(a) < j + 128): Keys(g, n) {
+    by within_requests(415, frame_rebuild(old, [h], [keep], decision := dec, hits := [small, unique, bound]))
+}
+
+record Grid(f: Nat → Nat → Nat) {
+    unique: (i, j, k, l: Nat) → f(i, j) = f(k, l) → i = k ∧ j = l,
+}
+
+theorem grid_updated(f, g: Nat → Nat → Nat, a, b: Nat, old: Grid(f),
+    dec: (x, y: Nat) → (x = a ∧ y = b) ∨ ((x = a ∧ y = b) → False),
+    keep: (x, y: Nat) → ((x = a ∧ y = b) → False) → g(x, y) = f(x, y),
+    unique: (x, y: Nat) → g(x, y) = g(a, b) → x = a ∧ y = b): Grid(g) {
+    by within_requests(235, frame_rebuild(old, [], [keep], decision := dec, hits := [unique]))
+}
+
+// The premise is directional. Reversing the resulting equality must
+// never be taken as permission to reverse a strict inequality.
+// expect-error: the hit proof does not establish
+theorem asymmetric(f, g: Nat → Nat, a, i, j: Nat,
+    old: f(i) < f(j) → i = j, here: (k: Nat) → g(k) < g(a) → k = a,
+    keep: (k: Nat) → k ≠ a → g(k) = f(k)): g(i) < g(j) → i = j {
+    by frame_cases(old, [FrameCase(i.eq_dec(a), here), FrameCase(j.eq_dec(a), here)], [keep])
+}
+
+// A hit proof about the wrong lane cannot establish uniqueness.
+// expect-error: field `unique`
+theorem wrong_lane(f, g: Nat → Nat → Nat, a, b: Nat, old: Grid(f),
+    dec: (x, y: Nat) → (x = a ∧ y = b) ∨ ((x = a ∧ y = b) → False),
+    keep: (x, y: Nat) → ((x = a ∧ y = b) → False) → g(x, y) = f(x, y),
+    unique: (x, y: Nat) → g(x, y) = g(a, b + 1) → x = a ∧ y = b): Grid(g) {
+    by frame_rebuild(old, [], [keep], decision := dec, hits := [unique])
+}
+
+record WithContext(f: Nat → Nat, pred: Nat → Type) {
+    context: (i: Nat) → pred(i),
+    at_index: (i: Nat) → f(i) < 128,
+}
+
+theorem shared_context(f, g: Nat → Nat, pred: Nat → Type, a: Nat, old: WithContext(f, pred),
+    dec: (i: Nat) → (i = a) ∨ (i ≠ a), keep: (i: Nat) → i ≠ a → g(i) = f(i),
+    here: g(a) < 128): WithContext(g, pred) {
+    by frame_rebuild(old, [], [keep], decision := dec, hits := [here])
+}
+
+record PriorBound(f: Nat → Nat, n: Nat) {
+    room: n < 32,
+    small: (i: Nat) → f(i) < 128,
+}
+
+theorem prior_bound(f, g: Nat → Nat, n, a: Nat, old: PriorBound(f, n),
+    dec: (i: Nat) → (i = a) ∨ (i ≠ a), keep: (i: Nat) → n < 32 → i ≠ a → g(i) = f(i),
+    here: g(a) < 128): PriorBound(g, n) {
+    by frame_rebuild(old, [], [keep], decision := dec, hits := [here])
+}
+
+// A step that occurs only in premises cannot be inferred from the
+// conclusion. Use the field's remaining parameters in order.
+record Probes(f: Nat → Nat) {
+    closed: (i, step, s: Nat) → step < 8 → f(i) = step → s < step → ¬(f(i) = s),
+}
+
+theorem probe_updated(f, g: Nat → Nat, a: Nat, old: Probes(f),
+    dec: (i: Nat) → (i = a) ∨ (i ≠ a), keep: (i: Nat) → i ≠ a → g(i) = f(i),
+    here: (step, s: Nat) → step < 8 → g(a) = step → s < step → ¬(g(a) = s)): Probes(g) {
+    by frame_rebuild(old, [], [keep], decision := dec, hits := [here])
+}

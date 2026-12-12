@@ -97,12 +97,10 @@ theorem past_len(s: List<u8>, i: u64, fits: s.len() < U64_MOD, h: i < s.len_u64(
     bv_omega
 }
 
-// The proven read `s[i]` (`s.at(i.toNat())`) is the total read where its
-// bound holds. The loop's arms state the read with the proof the loop found,
-// which a proof does not spell: `grind_using` matches this law against the
-// arm's hypothesis, its `h` bound by the match.
-theorem at_is_nth(s: List<u8>, k: Nat, h: k < s.len()): s.at(k, h := h) = s.nth(k).unwrap_or(0) {
-    j(sym(s.at_nth(k, h)), λ o _ => s.at(k, h := h) = o.unwrap_or(0), refl)
+// The proven read agrees with the total read. Infer the exact bound proof
+// from the read in each loop arm, since the lifted loop supplies it.
+theorem at_is_nth(s: List<u8>, k: Nat, {h: k < s.len()}): s.at(k, h := h) = s.nth(k).unwrap_or(0) {
+    rewrite(s.at_nth(k, h), refl)
 }
 
 // ---------------------------------------------------------------------------
@@ -115,8 +113,8 @@ theorem run_spec(s: List<u8>, c: u8, n, i: u64, fits: s.len() < U64_MOD, hi: i.t
     induct memchr8::run(s, c, n, i) {
         True::True::True => {
             let lt = below_len(s, i, h2);
-            let read: (s.nth(i.toNat()).unwrap_or(0) = c) = by grind_using(["at_is_nth"], []);
-            let le = first_index_least(s, c, i.toNat(), lt, read);
+            let read: (c = s.nth(i.toNat()).unwrap_or(0)) = trans(sym(h3), at_is_nth(s, i.toNat()));
+            let le = first_index_least(s, c, i.toNat(), lt, sym(read));
             let iln: i.toNat() < n.toNat() = bv_omega;
             ⟨λ _ => omega, λ k => false_elim(omega)⟩
         },
@@ -124,8 +122,8 @@ theorem run_spec(s: List<u8>, c: u8, n, i: u64, fits: s.len() < U64_MOD, hi: i.t
             let lt = below_len(s, i, h2);
             let ne: (i.toNat() = first_index(s, c)) → False = λ e => {
                 let hit = first_index_hit(s, c, omega);
-                let read: (s.nth(i.toNat()).unwrap_or(0) = c) = j(sym(e), λ k _ => (s.nth(k).unwrap_or(0) = c), hit);
-                by grind_using(["at_is_nth"], [])
+                let read: (s.nth(i.toNat()).unwrap_or(0) = c) = rewrite(e, hit);
+                h3(trans(at_is_nth(s, i.toNat()), read))
             };
             let lt2: i.toNat() < first_index(s, c) = omega;
             ih(fits, bv_omega, bv_omega)
@@ -162,7 +160,7 @@ theorem memchr8_absent(s: List<u8>, c: u8, n: u64, fits: s.len().fits(64), h: n.
 theorem memchr8_none_before(s: List<u8>, c: u8, n: u64, fits: s.len().fits(64),
     j: Nat, before: j < memchr8(s, c, n).toNat(), in_s: j < s.len()):
     s[j] ≠ c {
-    let eq = at_is_nth(s, j, in_s);
+    let eq = at_is_nth(s, j, h := in_s);
     let le = first_index_le(s, c);
     match lt: Nat::leb(first_index(s, c) + 1, n.toNat()) {
         True => {
@@ -171,7 +169,7 @@ theorem memchr8_none_before(s: List<u8>, c: u8, n: u64, fits: s.len().fits(64),
         },
         False => {
             let at = memchr8_absent(s, c, n, fits, omega(lt));
-            let vn: (memchr8(s, c, n).toNat() = n.toNat()) = cong_fn(λ (w: u64) => w.toNat(), at);
+            let vn: (memchr8(s, c, n).toNat() = n.toNat()) = cong(at);
             λ hit => first_index_miss(s, c, j, omega(before, vn, lt), trans(sym(eq), hit))
         },
     }
@@ -185,12 +183,11 @@ theorem memchr8_hit(s: List<u8>, c: u8, n: u64, fits: s.len().fits(64),
         True => {
             let at = memchr8_found(s, c, n, fits, omega(lt));
             let hit = first_index_hit(s, c, omega(at, in_s));
-            trans(at_is_nth(s, memchr8(s, c, n).toNat(), in_s),
-                j(sym(at), λ k _ => s.nth(k).unwrap_or(0) = c, hit))
+            trans(at_is_nth(s, memchr8(s, c, n).toNat(), h := in_s), rewrite(at, hit))
         },
         False => {
             let at = memchr8_absent(s, c, n, fits, omega(lt));
-            let vn: (memchr8(s, c, n).toNat() = n.toNat()) = cong_fn(λ (w: u64) => w.toNat(), at);
+            let vn: (memchr8(s, c, n).toNat() = n.toNat()) = cong(at);
             false_elim(bv_omega)
         },
     }

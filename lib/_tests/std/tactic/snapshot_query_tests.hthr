@@ -1,0 +1,153 @@
+// Planning a search neither emits a proof nor asks the host to compare
+// terms. The last step alone uses the selected local as a proof.
+import logic;
+import bool;
+import nat;
+import list;
+import pair;
+import option;
+import string;
+import tactic;
+import quotation;
+import snapshot_query;
+import solver_transition;
+import proof_context;
+
+// The same node can be reached first by a longer path in depth-first
+// order. Its child is in range only on the shorter path.
+fn shared_graph() → SnapInfo {
+    SnapInfo(4, [], [], [
+        SNode(Handle(10), SLit(42), [], []),
+        SNode(Handle(11), SLocal(LocalRef(1)), [0], []),
+        SNode(Handle(12), SLocal(LocalRef(2)), [1], []),
+        SNode(Handle(13), SLit(8), [], []),
+        SNode(Handle(14), SEq, [2, 1], [3]),
+    ])
+}
+
+theorem shared_short_path(): shared_graph().any_below(4, 2, λ i _ => i.same(0)) = Accepted(True) { refl }
+theorem bounded_path(): shared_graph().any_below(4, 1, λ i _ => i.same(0)) = Accepted(False) { refl }
+theorem visible(): shared_graph().any_below(4, 4, λ i _ => i.same(3)) = Accepted(False) { refl }
+theorem hidden(): shared_graph().any_below(4, 1, λ i _ => i.same(3), hidden := True) = Accepted(True) { refl }
+
+theorem one_change(): shared_graph().arg_changes([0, 1, 2], [0, 3, 2]) = Accepted([ArgChange(1, 1, 3, Handle(11), Handle(13))]) { refl }
+theorem lost_arg(): shared_graph().arg_changes([0], []) = Refused("snapshot: argument count differs") { refl }
+theorem no_such_node(): shared_graph().arg_changes([8], [8]) = Refused("snapshot: invalid node") { refl }
+
+fn prefer_first() → Tac<Expr> {
+    let p <- quote_pat($x = $x);
+    let q = p.query().select(λ _ => True);
+    let fallback = inspect_node().select(λ _ => False);
+    let s <- snapshot([], 1, 64).or_fail("read: ");
+    match q.otherwise(fallback).at_goal(s) {
+        Accepted(Some(True)) => match q.first_local(s) {
+            Accepted(Some(Pair(h, _))) => pure(Local(h)),
+            _ => fail("expected a local match", []),
+        },
+        _ => fail("expected a repeated term", []),
+    }
+}
+
+theorem first(x, y: Nat, old: x = x, recent: y = y, skip: x = y): y = y {
+    by within_requests(1, prefer_first())
+}
+
+// A cut does not let a lower priority rule win.
+fn cut_priority() → Tac<Expr> {
+    let p <- quote_pat(_ = _);
+    let q <- quote_pat(_);
+    let s <- snapshot([], 0, 0).or_fail("read: ");
+    match p.query().otherwise(q.query()).at_goal(s) {
+        Refused(why) => fail(why, []),
+        _ => fail("unexpected fallback", []),
+    }
+}
+
+// expect-error: snapshot was cut
+theorem cut(x: Nat): x = x { by cut_priority() }
+
+// Scan the same locals with no node budget. A live retry must still
+// respect the order in the supplied context.
+fn retry_first() → Tac<Expr> {
+    let g <- goal();
+    let p <- quote_pat($x = $x);
+    match <- p.scan_locals(g.locals, 0, 0) {
+        Some(Pair(h, _)) => pure(Local(h)),
+        _ => fail("missing local", []),
+    }
+}
+
+theorem retry(x, y: Nat, old: x = x, recent: y = y): y = y { by retry_first() }
+
+record LengthInv(xs: List<Nat>, n: Nat) { count: xs.len() = n }
+
+fn preview_write() → Tac<Expr> {
+    let s <- snapshot([], 6, 128).or_fail("read: ");
+    match plan_transition(s) {
+        Refused(why) => fail(why, []),
+        Accepted(plan) => match plan.writes {
+            Cons(w, Nil) => match w.change.position.same(0) {
+                True => pure(Local(plan.source)),
+                False => fail("wrong changed argument", []),
+            },
+            _ => fail("expected a write", []),
+        },
+    }
+}
+
+// A selected candidate alone is not a proof of the transition.
+// expect-error: the tactic returned a proof of
+theorem preview(xs: List<Nat>, n: Nat, h: LengthInv(xs, n)): LengthInv(xs ++ xs, n) {
+    by within_requests(1, preview_write())
+}
+
+// expect-error: expected a write
+theorem unrelated(xs, ys: List<Nat>, n: Nat, h: LengthInv(xs, n)): LengthInv(ys ++ xs, n) {
+    by preview_write()
+}
+
+record ReadBound(f: Nat → Nat) { bounded: (i: Nat) → f(i) < 8 }
+
+// The prior invariant is available only inside the opened binder.
+theorem focused(f, g: Nat → Nat, law: (i: Nat) → g(i) = f(i)): ReadBound(f) → ReadBound(g) {
+    by intro_as("prior", frame_auto())
+}
+
+// Two opens of the same binder are distinct scopes. Neither can lend
+// its body to a plan for the other, even if the types print identically.
+fn sibling_roots() → Tac<Expr> {
+    let g <- goal();
+    let a <- open(g.target, "x").or_fail("open: ");
+    let b <- open(g.target, "x").or_fail("open: ");
+    match <- snapshot_at(a.body, [b.body], 1, 16) {
+        Refused(why) => fail(why, []),
+        Accepted(_) => fail("crossed sibling scopes", []),
+    }
+}
+
+// expect-error: snapshot root is outside the target scope
+theorem siblings(): (x: Nat) → x = x { by sibling_roots() }
+
+record Payload { count: Nat, next: Nat }
+
+// A projected field is normalized on the snapshot. Its receiver remains
+// available as a handle even when the read budget stops at the field.
+fn projection_read() → Tac<Expr> {
+    let g <- goal();
+    let s <- snapshot_for(g, 1, 32).or_fail("read: ");
+    match s.entry(s.target) {
+        Accepted(n) => match n.args {
+            Cons(i, _) => match field_receiver("count").at_node(s, i) {
+                Accepted(Some(h)) => match <- view(h) {
+                    HLocal(_, Nil) => reflexivity(),
+                    _ => fail("wrong receiver", []),
+                },
+                _ => fail("expected a projection", []),
+            },
+            _ => fail("missing lhs", []),
+        },
+        Refused(why) => fail(why, []),
+    }
+}
+
+theorem projection(x: Payload): x.count = x.count { by projection_read() }

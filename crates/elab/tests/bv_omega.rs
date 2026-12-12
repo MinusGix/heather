@@ -75,6 +75,30 @@ fn refused(what: &str, body: &str) -> String {
     message(elaborator().elab_module_source("probe", &source).expect_err(what))
 }
 
+// The convoy lint tries the proof with a refined `zero` in place of
+// `sum`. Reusing that trial's omega certificate for the written match
+// used to fail the kernel gate on tail_zero#aux2.
+#[test]
+fn review_convoy_keeps_arithmetic_certificates_local() {
+    let mut e = elaborator();
+    e.set_review_lints(true);
+    let source = r#"
+        import bitvec; import nat; import bool; import logic; import omega;
+        theorem tail_zero(k: Nat, x: BitVec(Succ(k)), zero: x.toNat() = 0): x.tail_bits().toNat() = 0 {
+            let t = x.tail_bits();
+            (match x.head_bit() as λ h => Nat::of_bit(h) + t.toNat().twice() = 0 → t.toNat() = 0 {
+                False => λ sum => {
+                    let two: (t.toNat().twice() = t.toNat() + t.toNat()) = Nat::twice_add_self(t.toNat());
+                    let s: (0 + t.toNat().twice() = 0) = sum;
+                    omega
+                },
+                True => λ sum => false_elim({ let one: (1 + t.toNat().twice() = 0) = sum; omega }),
+            })(zero)
+        }
+    "#;
+    e.elab_module_source("probe", source).unwrap_or_else(|error| panic!("{}", message(error)));
+}
+
 #[test]
 fn bv_omega_suite() {
     respelled_atoms_elaborate();

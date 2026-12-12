@@ -586,6 +586,8 @@ pub struct DeclView {
 #[derive(Clone, Debug)]
 pub enum Request {
     Goal,
+    /// Only the locals of the root context. No target is required.
+    Locals,
     Defeq(RExpr, RExpr),
     /// The message and its search state, which the host renders.
     Fail(String, Vec<NoteView>),
@@ -681,6 +683,8 @@ pub enum Request {
     /// hash-consed DAG, to a depth and a node budget
     /// ([`Host::snapshot_request`]).
     Snapshot(Vec<u64>, u64, u64),
+    /// A focused target plus explicit roots in its scope. No ambient locals.
+    SnapshotAt(u64, Vec<u64>, u64, u64),
     /// A goal's handle, to be proved by `bv_omega` with the facts beside
     /// the locals (issues/u64-nat-bridge.md).
     BvArith(u64, Vec<RExpr>),
@@ -1599,6 +1603,7 @@ impl<B: Values> Interpreted<B> {
                 Ok(Step::Done(self.expr(self.call("host_result", vec![tree])?, &mut budget)?))
             }
             1 => Ok(Step::Ask(Request::Goal)),
+            54 => Ok(Step::Ask(Request::Locals)),
             2 => {
                 let mut budget = READ_BUDGET;
                 let a = self.expr(self.call("host_lhs", vec![tree])?, &mut budget)?;
@@ -1755,7 +1760,7 @@ impl<B: Values> Interpreted<B> {
             45 => Ok(Step::Ask(Request::ParamNames(self.nat_of("host_handle", vec![tree])?))),
             46 => Ok(Step::Ask(Request::ReturnTuple(self.nat_of("host_handle", vec![tree])?))),
             47 => Ok(Step::Ask(Request::Redex(self.nat_of("host_handle", vec![tree])?))),
-            49 => {
+            tag @ (49 | 53) => {
                 let count = self.nat_of("host_snap_root_count", vec![tree])?;
                 if count > READ_BUDGET as u64 {
                     return Err(format!("a snapshot of {count} roots"));
@@ -1766,7 +1771,11 @@ impl<B: Values> Interpreted<B> {
                 }
                 let depth = self.nat_of("host_snap_depth", vec![tree])?;
                 let budget = self.nat_of("host_snap_budget", vec![tree])?;
-                Ok(Step::Ask(Request::Snapshot(roots, depth, budget)))
+                Ok(Step::Ask(if tag == 53 {
+                    Request::SnapshotAt(self.nat_of("host_handle", vec![tree])?, roots, depth, budget)
+                } else {
+                    Request::Snapshot(roots, depth, budget)
+                }))
             }
             51 => {
                 let n_vars = self.nat_of("host_cutsat_nvars", vec![tree])?;
@@ -2189,41 +2198,48 @@ impl SnapBuild {
         Ok(id)
     }
 
-    /// The nodes reachable from the roots, renumbered children first.
-    fn finish(self, target: usize, locals: Vec<(LocalView, usize)>, roots: Vec<usize>) -> SnapView {
-        let mut order: Vec<Option<usize>> = vec![None; self.nodes.len()];
-        let mut out: Vec<usize> = Vec::with_capacity(self.nodes.len());
-        let mut on_stack = vec![false; self.nodes.len()];
-        let starts = std::iter::once(target).chain(locals.iter().map(|(_, n)| *n)).chain(roots.iter().copied()).collect::<Vec<_>>();
-        for start in starts {
-            if order[start].is_some() {
+    /// Children first, visiting shared nodes once. The native walker uses
+    /// the same root and argument priority as the portable traversal.
+    fn postorder(&self, starts: &[usize]) -> Vec<usize> {
+        #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+        if let Some(out) = heather_linked::snapshot::postorder(self.nodes.len(), starts, |n| {
+            (&self.nodes[n].args, &self.nodes[n].hidden)
+        }) {
+            return out;
+        }
+
+        let mut seen = vec![false; self.nodes.len()];
+        let mut out = Vec::with_capacity(self.nodes.len());
+        let mut stack = Vec::new();
+        for &start in starts {
+            if std::mem::replace(&mut seen[start], true) {
                 continue;
             }
-            // Iterative post-order: each entry is a node and the next of
-            // its children to visit. Terms are finite, so the walk is too;
-            // a node already on the stack is not entered again all the
-            // same, and an edge back to it is dropped below.
-            let mut stack = vec![(start, 0usize)];
-            on_stack[start] = true;
-            while let Some(top) = stack.len().checked_sub(1) {
-                let (n, next) = stack[top];
-                let node = &self.nodes[n];
-                if next < node.args.len() + node.hidden.len() {
-                    stack[top].1 += 1;
-                    let k = if next < node.args.len() { node.args[next] } else { node.hidden[next - node.args.len()] };
-                    if order[k].is_none() && !on_stack[k] {
-                        on_stack[k] = true;
-                        stack.push((k, 0));
-                    }
+            stack.push((start, 0usize));
+            while let Some((n, next)) = stack.last_mut() {
+                let node = &self.nodes[*n];
+                if *next == node.args.len() + node.hidden.len() {
+                    out.push(*n);
+                    stack.pop();
                     continue;
                 }
-                stack.pop();
-                on_stack[n] = false;
-                if order[n].is_none() {
-                    order[n] = Some(out.len());
-                    out.push(n);
+                let k = if *next < node.args.len() { node.args[*next] } else { node.hidden[*next - node.args.len()] };
+                *next += 1;
+                if !std::mem::replace(&mut seen[k], true) {
+                    stack.push((k, 0));
                 }
             }
+        }
+        out
+    }
+
+    /// The nodes reachable from the roots, renumbered children first.
+    fn finish(self, target: usize, locals: Vec<(LocalView, usize)>, roots: Vec<usize>) -> SnapView {
+        let starts = std::iter::once(target).chain(locals.iter().map(|(_, n)| *n)).chain(roots.iter().copied()).collect::<Vec<_>>();
+        let out = self.postorder(&starts);
+        let mut order = vec![None; self.nodes.len()];
+        for (i, &n) in out.iter().enumerate() {
+            order[n] = Some(i);
         }
         let at = |n: usize| order[n].expect("a reachable node is numbered");
         let mut nodes = Vec::with_capacity(out.len());
@@ -2313,6 +2329,9 @@ struct LetLocal {
     ty: u64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RunKind { Check, Infer, Generate }
+
 /// Everything one run issued: its scopes, its handles (each in a scope),
 /// the locals its scopes introduced, its holes, the global references it
 /// handed out and its splits. Ids of the goal's own locals are their
@@ -2348,9 +2367,7 @@ struct Run {
     globals_index: std::collections::HashMap<GlobalKey, u64>,
     splits: Vec<Rc<Split>>,
     span: Span,
-    /// A generator's run (`generate`): its root is the module's empty
-    /// context, it has no goal, and it ends by publishing.
-    generator: bool,
+    kind: RunKind,
     /// The run is a **compiling** generator's (`runtime fn`, `owned fn`;
     /// [`COMPILING_PREFIXES`]): every definition whose body, modes or
     /// unfolding it asks for is one its program would run, so a `spec fn`
@@ -2543,7 +2560,7 @@ impl Fault {
 }
 
 impl Run {
-    fn new(cx: &Cx, span: Span, generator: bool) -> Run {
+    fn new(cx: &Cx, span: Span, kind: RunKind) -> Run {
         Run {
             scopes: vec![Scope { parent: None, cx: cx.clone(), world: 0, locals: Vec::new() }],
             held: Vec::new(),
@@ -2557,7 +2574,7 @@ impl Run {
             globals_index: std::collections::HashMap::new(),
             splits: Vec::new(),
             span,
-            generator,
+            kind,
             compiles: false,
             readings: std::collections::HashMap::new(),
             shared: std::collections::HashMap::new(),
@@ -3110,25 +3127,36 @@ impl Host<'_> {
     /// `by t` at `goal`: elaborate `t` as a `tactic::Tac<tactic::Expr>`, or
     /// look it up among the registered native tactics, and run it.
     pub(crate) fn run_by(&self, cx: &Cx, tactic: &Expr, goal: &Type, lvl: &Level, span: Span) -> R<Term> {
-        // A module's tactic-only imports are in scope for the tactic
-        // expression and while the tactic runs, and nowhere else; the term it
-        // returns is checked against the module's own world, so it may cite
-        // nothing only they reach (issues/tactic-only-imports.md).
-        let Some(tactics) = self.tactic_scope() else {
-            return self.run_by_in_scope(cx, tactic, goal, lvl, span);
-        };
-        let term = self.run_by_in_scope(cx, tactic, goal, lvl, span)?;
-        drop(tactics);
-        self.refuse_tactic_only_citations(&term, tactic, span)?;
-        Ok(term)
+        self.run_by_at(cx, tactic, Some((goal, lvl)), span).map(|r| r.term)
+    }
+
+    /// A forward tactic must build a term with a type of its own.
+    pub(crate) fn infer_by(&self, cx: &Cx, tactic: &Expr, span: Span) -> R<(Term, Type, Level)> {
+        self.run_by_at(cx, tactic, None, span).map(|r| (r.term, r.ty, r.level))
+    }
+
+    fn run_by_at(&self, cx: &Cx, tactic: &Expr, goal: Option<(&Type, &Level)>, span: Span) -> R<Reified> {
+        // Tactic-only imports are in scope for the tactic expression and
+        // the run. Neither the proof nor an inferred type may leak them.
+        let scope = self.tactic_scope();
+        let r = self.run_by_in_scope(cx, tactic, goal, span)?;
+        if scope.is_some() {
+            drop(scope);
+            self.refuse_tactic_only_citations(&r.term, goal.is_none().then_some(&r.ty), tactic, span)?;
+        }
+        Ok(r)
     }
 
     /// The proof a `by` returned cites no declaration that only the
     /// module's tactic-only imports reach; the first such is named.
-    fn refuse_tactic_only_citations(&self, term: &Term, tactic: &Expr, span: Span) -> R<()> {
+    fn refuse_tactic_only_citations(&self, term: &Term, ty: Option<&Type>, tactic: &Expr, span: Span) -> R<()> {
         let psi_len = self.psi.bindings.len();
         let scope = self.goal_psi().bindings.len();
-        for abs in heather_kernel::subst::global_positions_tm(term, scope) {
+        let mut positions = heather_kernel::subst::global_positions_tm(term, scope);
+        if let Some(ty) = ty {
+            positions.extend(heather_kernel::subst::global_positions_ty(ty, scope));
+        }
+        for abs in positions {
             if abs >= psi_len {
                 continue;
             }
@@ -3149,19 +3177,19 @@ impl Host<'_> {
         Ok(())
     }
 
-    fn run_by_in_scope(&self, cx: &Cx, tactic: &Expr, goal: &Type, lvl: &Level, span: Span) -> R<Term> {
+    fn run_by_in_scope(&self, cx: &Cx, tactic: &Expr, goal: Option<(&Type, &Level)>, span: Span) -> R<Reified> {
         let shown = tactic_name(tactic);
         if let heather_syntax::ast::ExprKind::Var(name) = &tactic.kind {
             if self.key_of(name).is_none() && !self.shadowed(cx, name) {
                 if let Some(make) = self.policy.native_tactics.borrow().get(name.as_str()) {
                     let mut speaker: Box<dyn NativeTactic> = make();
-                    return self.run_tactic(cx, &mut speaker, &shown, goal, lvl, Vec::new(), span);
+                    return self.run_tactic(cx, &mut speaker, &shown, goal, Vec::new(), span);
                 }
             }
         }
         let world = self.goal_psi();
-        let (closed, quoted) = self.protocol_value(cx, &world, tactic, "host_tag", "by", span)?;
-        self.speak(&world, closed, |speaker| self.run_tactic(cx, speaker, &shown, goal, lvl, quoted, span))
+        let (closed, quoted) = self.protocol_value(cx, &world, tactic, "host_tag", "by", goal.is_none(), span)?;
+        self.speak(&world, closed, |speaker| self.run_tactic(cx, speaker, &shown, goal, quoted, span))
     }
 
     /// Run the Heather-level `cutsat::cutsat` tactic directly as `bv_omega`
@@ -3181,7 +3209,7 @@ impl Host<'_> {
         };
         let closed = Term::GlobalTm { var, subst: LocalSubst::id(&LocalCtx::nil()) };
         let result = self.speak(&world, closed, |speaker| {
-            self.run_tactic(cx, speaker, "bv_omega", goal, lvl, Vec::new(), span)
+            self.run_tactic(cx, speaker, "bv_omega", Some((goal, lvl)), Vec::new(), span).map(|r| r.term)
         });
         result.map_err(|failure| match failure {
             crate::ElabError::Elab { msg, span } => {
@@ -3217,9 +3245,10 @@ impl Host<'_> {
 
     /// Elaborate `e`, a `by`'s tactic or a `generate`'s generator, at the
     /// type `tactic::entry` takes, with quoting on: a closed term and the
-    /// handles its arguments quoted. A generator issues no goal handle, so
-    /// its quoted handles start at 0.
-    fn protocol_value(&self, cx: &Cx, world: &GlobalCtx, e: &Expr, entry: &str, keyword: &str, span: Span) -> R<(Term, Vec<Quoted>)> {
+    /// handles its arguments quoted. Without a goal the quoted handles
+    /// start at 0.
+    #[allow(clippy::too_many_arguments)]
+    fn protocol_value(&self, cx: &Cx, world: &GlobalCtx, e: &Expr, entry: &str, keyword: &str, no_goal: bool, span: Span) -> R<(Term, Vec<Quoted>)> {
         let shown = tactic_name(e);
         let (_, takes) = self.protocol_signature(world, entry, keyword, span)?;
         let Type::Pi { dom_level, dom, .. } = takes else {
@@ -3236,7 +3265,7 @@ impl Host<'_> {
             root: cx.gamma.clone(),
             terms: RefCell::new(Vec::new()),
             plain: Cell::new(None),
-            no_goal: keyword == "generate",
+            no_goal,
         });
         let term = self.scoped_cell(|s| &s.by_quoting, Some(Rc::clone(&quoting)), || {
             self.elab_check(cx, e, &dom, &dom_level)
@@ -3385,25 +3414,26 @@ impl Host<'_> {
     }
 
     /// The host loop: drive `speaker` to a result, answering its requests in
-    /// `cx`, and check the result at `goal`. Handle 0 is the goal; `quoted`
-    /// are the terms the tactic's arguments quoted, handles 1 onwards.
+    /// `cx`, and check or infer the result. When present, the goal is
+    /// handle 0. Quoted arguments follow it.
     #[allow(clippy::too_many_arguments)]
     fn run_tactic(
         &self,
         cx: &Cx,
         speaker: &mut dyn Speaker,
         shown: &str,
-        goal: &Type,
-        lvl: &Level,
+        goal: Option<(&Type, &Level)>,
         quoted: Vec<Quoted>,
         span: Span,
-    ) -> R<Term> {
+    ) -> R<Reified> {
         let fail = |msg: String| err(format!("`by {shown}`: {msg}"), span);
         // An `omega` refused inside a tactic is part of its search, not a
         // verdict (crate::counterexample).
         let _counterexample_scope = crate::counterexample::TacticRun::enter();
-        let mut run = Run::new(cx, span, false);
-        run.issue(0, Held::Type(goal.clone(), lvl.clone()));
+        let mut run = Run::new(cx, span, if goal.is_some() { RunKind::Check } else { RunKind::Infer });
+        if let Some((ty, lvl)) = goal {
+            run.issue(0, Held::Type(ty.clone(), lvl.clone()));
+        }
         run.issue_quoted(quoted);
         self.issue_lets(cx, &mut run);
         // Restarts off for the run (`GoalArena::without_restarts`): a slot
@@ -3412,7 +3442,7 @@ impl Host<'_> {
         let arena = &self.attempt.goal_arena;
         match arena.without_restarts(|| self.drive(&mut run, speaker)) {
             Ok(Ended::Result(e)) => {
-                let proof = match arena.without_restarts(|| self.finish(&mut run, &e, cx, goal, lvl)) {
+                let proof = match arena.without_restarts(|| self.finish(&mut run, &e, cx, goal)) {
                     Ok(proof) => proof,
                     Err(msg) => {
                         return match run.surface_error.take() {
@@ -3441,8 +3471,8 @@ impl Host<'_> {
     /// scopes. The error is the reason the run stopped.
     fn drive(&self, run: &mut Run, speaker: &mut dyn Speaker) -> Result<Ended, String> {
         let span = run.span;
-        let what = if run.generator { "generator" } else { "tactic" };
-        let budget = if run.generator {
+        let what = if run.kind == RunKind::Generate { "generator" } else { "tactic" };
+        let budget = if run.kind == RunKind::Generate {
             GENERATOR_REQUEST_BUDGET
         } else {
             self.policy.probe_max_requests.map_or(REQUEST_BUDGET, |cap| cap.min(REQUEST_BUDGET))
@@ -3458,7 +3488,7 @@ impl Host<'_> {
             {
                 return Err(format!("the {what} exceeded the probe time limit after {answered} requests"));
             }
-            if !run.generator
+            if run.kind != RunKind::Generate
                 && let (Some(cap), Some(counter)) = (self.policy.probe_max_requests, &self.policy.probe_requests_made)
                 && counter.load(std::sync::atomic::Ordering::Relaxed) >= cap
             {
@@ -3474,14 +3504,17 @@ impl Host<'_> {
             }
             let asked = profile.start(&request);
             let answer = match request {
-                Request::Goal if run.generator => {
+                Request::Goal if run.kind == RunKind::Generate => {
                     return Err("a generator has no goal: `focus` a tactic on a statement it built".into());
                 }
-                Request::Goal => Answer::Goal(self.goal_view(&run.scopes[0].cx.clone(), run)),
+                Request::Goal if run.kind == RunKind::Infer => {
+                    return Err("this tactic needs a goal and there is none here. Annotate the binding: `let p: P = by t;`".into());
+                }
+                Request::Goal | Request::Locals => Answer::Goal(self.goal_view(&run.scopes[0].cx.clone(), run)),
                 Request::Defeq(a, b) => Answer::Bool(self.defeq(run, &a, &b).map_err(Fault::msg)?),
                 Request::Fail(msg, notes) => {
                     let rendered = self.render_notes(run, &notes).map_err(Fault::msg)?;
-                    if !run.generator {
+                    if run.kind == RunKind::Check {
                         self.record_counterexample(run);
                     }
                     return Err(format!("the {what} failed: {msg}{rendered}"));
@@ -3522,11 +3555,17 @@ impl Host<'_> {
                 Request::RingEq(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::Ring, span))?),
                 Request::BvArith(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::BvOmega, span))?),
                 Request::Spine(h) => Answer::Spine(refusable(self.spine_request(run, h))?),
-                Request::Snapshot(..) if run.generator => {
+                Request::Snapshot(..) | Request::SnapshotAt(..) if run.kind == RunKind::Generate => {
                     Answer::Snapshot(Err("a generator has no goal to snapshot".into()))
                 }
+                Request::Snapshot(..) if run.kind == RunKind::Infer => {
+                    Answer::Snapshot(Err("no goal to snapshot. Use snapshot_at with an explicit target".into()))
+                }
                 Request::Snapshot(roots, depth, budget) => {
-                    Answer::Snapshot(refusable(self.snapshot_request(run, &roots, depth, budget))?)
+                    Answer::Snapshot(refusable(self.snapshot_request(run, None, &roots, depth, budget))?)
+                }
+                Request::SnapshotAt(target, roots, depth, budget) => {
+                    Answer::Snapshot(refusable(self.snapshot_request(run, Some(target), &roots, depth, budget))?)
                 }
                 Request::CutSatSolve(n_vars, words) => {
                     Answer::CutSat(Ok(self.cutsat_solve_request(n_vars, &words)))
@@ -3557,7 +3596,7 @@ impl Host<'_> {
                     run.said.push(format!("{msg}{rendered}"));
                     Answer::Unit
                 }
-                Request::Publish(decls) if run.generator => return Ok(Ended::Published(decls)),
+                Request::Publish(decls) if run.kind == RunKind::Generate => return Ok(Ended::Published(decls)),
                 Request::Publish(_) => return Err("only `generate` publishes declarations; a tactic cannot".into()),
             };
             profile.answered(asked);
@@ -3566,25 +3605,32 @@ impl Host<'_> {
         Err(format!("the {what} made more than {budget} requests without finishing"))
     }
 
-    /// The tactic's result as a proof of the goal: elaborated, compared with
-    /// the goal (which may solve holes), and in the committed world.
-    fn finish(&self, run: &mut Run, e: &RExpr, cx: &Cx, goal: &Type, lvl: &Level) -> Result<Term, String> {
-        if let RExpr::Hd(h) = e
+    /// Reify in the root scope. In inference position both the term and
+    /// its type must be independent of the scratch world's open holes.
+    fn finish(&self, run: &mut Run, e: &RExpr, cx: &Cx, expected: Option<(&Type, &Level)>) -> Result<Reified, String> {
+        if let Some((goal, lvl)) = expected
+            && let RExpr::Hd(h) = e
             && run.surfaces.contains_key(h)
         {
             let shifted = goal.shift_global(run.world() as u32);
             let term = self.check_surface(run, *h, &shifted, lvl, 0).map_err(Fault::msg)?;
-            return run.committed_tm(&term).ok_or_else(|| "the tactic's proof mentions a hole nothing solved".to_string());
+            let term = run.committed_tm(&term).ok_or_else(|| "the tactic's proof mentions a hole nothing solved".to_string())?;
+            return Ok(Reified { term, ty: goal.clone(), level: lvl.clone() });
         }
         let r = self.reify(run, e, 0).map_err(|f| format!("the tactic's result is not a term: {}", f.msg()))?;
-        let same = r.level.equiv(lvl) && self.same_ty(run, 0, &r.ty, &goal.shift_global(run.world() as u32), lvl).map_err(Fault::msg)?;
-        if !same {
-            return Err(format!(
-                "the tactic returned a proof of `{}`, not of the goal `{}`",
-                self.shown_ty(run, 0, &r.ty),
-                self.display_type(cx, goal)
-            ));
-        }
+        let ty = if let Some((goal, lvl)) = expected {
+            let same = r.level.equiv(lvl) && self.same_ty(run, 0, &r.ty, &goal.shift_global(run.world() as u32), lvl).map_err(Fault::msg)?;
+            if !same {
+                return Err(format!(
+                    "the tactic returned a proof of `{}`, not of the goal `{}`",
+                    self.shown_ty(run, 0, &r.ty),
+                    self.display_type(cx, goal)
+                ));
+            }
+            goal.clone()
+        } else {
+            run.committed_ty(&r.ty).ok_or("the tactic's inferred type mentions a hole nothing solved")?
+        };
         let proof = run.committed_tm(&r.term).ok_or_else(|| {
             format!("the tactic's proof `{}` mentions a hole nothing solved", self.shown_tm(run, 0, &r.term))
         })?;
@@ -3598,7 +3644,7 @@ impl Host<'_> {
                 l.alias.splice(0);
             }
         }
-        Ok(proof)
+        Ok(Reified { term: proof, ty, level: r.level })
     }
 
     /// The goal's locals, the most recent first: its binders, and between
@@ -4837,11 +4883,14 @@ impl Host<'_> {
     /// `budget` nodes have been read; the rest are `Cut`, their handles
     /// still good for a `View`. A node `View` declines on is `Opaque`, not
     /// a refusal of the whole read. The nodes come back children first.
-    fn snapshot_request(&self, run: &mut Run, roots: &[u64], depth: u64, budget: u64) -> Result<SnapView, Fault> {
+    fn snapshot_request(&self, run: &mut Run, focus: Option<u64>, roots: &[u64], depth: u64, budget: u64) -> Result<SnapView, Fault> {
         /// What one request may read, whatever the budget says.
         const SNAPSHOT_NODES: u64 = 1 << 16;
         let budget = budget.min(SNAPSHOT_NODES);
-        let goal = self.goal_view(&run.scopes[0].cx.clone(), run);
+        let (goal, scope) = match focus {
+            None => (self.goal_view(&run.scopes[0].cx.clone(), run), None),
+            Some(target) => (GoalView { target, locals: Vec::new() }, Some(run.held(target)?.0)),
+        };
         let mut st = SnapBuild::default();
         let target = st.intern(run, goal.target)?;
         let mut locals = Vec::with_capacity(goal.locals.len());
@@ -4851,7 +4900,24 @@ impl Host<'_> {
         }
         let mut root_ids = Vec::with_capacity(roots.len());
         for &h in roots {
-            root_ids.push(st.intern(run, h)?);
+            // Opening an outer local's type in its original scope would
+            // create a sibling of the focused goal. Weaken *before*
+            // interning, so repeated arguments also share the same node.
+            let mut root = h;
+            if let Some(at) = scope {
+                let (from, held) = run.held(h)?;
+                if !run.encloses(from, at) {
+                    return Err(Fault::Ill("snapshot root is outside the target scope".into()));
+                }
+                if from != at {
+                    let lifted = run.lift(from, at, |d| match held {
+                        Held::Type(ty, l) => Held::Type(ty.shift_local(d), l),
+                        Held::Term(t, ty, l) => Held::Term(t.shift_local(d), ty.shift_local(d), l),
+                    })?;
+                    root = run.issue_in(at, run.world(), lifted);
+                }
+            }
+            root_ids.push(st.intern(run, root)?);
         }
         let mut queue: std::collections::VecDeque<(usize, u64)> = (0..st.nodes.len()).map(|id| (id, 0)).collect();
         let mut read = 0u64;
@@ -7265,7 +7331,7 @@ impl Host<'_> {
         let fail = |msg: String| err(format!("`{label}`: {msg}"), span);
         let cx = Cx::empty();
         let world = self.goal_psi();
-        let (closed, quoted) = self.protocol_value(&cx, &world, generator, "host_generator", "generate", span)?;
+        let (closed, quoted) = self.protocol_value(&cx, &world, generator, "host_generator", "generate", true, span)?;
         let (head, runs) = self.protocol_signature(&world, "host_generator", "generate", span)?;
         let Type::Pi { dom_level, cod_level, dom, cod } = runs else {
             return err("`tactic::host_generator` takes nothing", span);
@@ -7281,7 +7347,7 @@ impl Host<'_> {
             ));
         }
         let tree = Term::App { fun: Rc::new(head), dom_level, cod_level, dom, cod, arg: Rc::new(closed) };
-        let mut run = Run::new(&cx, span, true);
+        let mut run = Run::new(&cx, span, RunKind::Generate);
         run.compiles = generator_head(generator).is_some_and(|h| COMPILING_PREFIXES.contains(&h));
         run.issue_quoted(quoted);
         match self.speak(&world, tree, |speaker| self.drive(&mut run, speaker)) {

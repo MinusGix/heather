@@ -1,0 +1,53 @@
+// A preservation default runs at the use site. The library chooses the
+// tactic and budget, while the caller supplies the update's evidence.
+import logic;
+import nat;
+import list;
+import owned;
+import owned_laws;
+import solver_transition::{preserve};
+
+record Small(f: Nat → Nat) { small: (i: Nat) → f(i) < 8 }
+record Step(f: Nat → Nat) { valid: Small(f) := by preserve(budget := 110) }
+
+fn commit(f: Nat → Nat, ok: Small(f) := by preserve(budget := 110)) → Small(f) { ok }
+
+theorem step(f, g: Nat → Nat, old: Small(f), keep: (i: Nat) → g(i) = f(i)): Step(g) { Step() }
+
+// A caller's name cannot capture the tactic.
+theorem parameter(f, g: Nat → Nat, old: Small(f), preserve: (i: Nat) → g(i) = f(i)): Small(g) {
+    commit(g)
+}
+
+// Two possible sources need an explicit choice. Supplying either default
+// by name bypasses the search and retains the chosen proof.
+theorem override(f: Nat → Nat, a, b: Small(f)): Step(f) {
+    Step(valid := commit(f, ok := b))
+}
+
+// expect-error: ambiguous prior invariant
+theorem ambiguous(f: Nat → Nat, a, b: Small(f)): Step(f) { Step() }
+
+// expect-error: no prior invariant
+theorem missing(g: Nat → Nat): Small(g) { commit(g) }
+
+// expect-error: field `small`: frame_from: missing equality
+theorem no_bridge(f, g: Nat → Nat, old: Small(f)): Small(g) { commit(g) }
+
+// The inner diagnostic must use the caller's names too.
+// expect-error: at `g(x) < 8`
+theorem wrong_bridge(f, g, h: Nat → Nat, old: Small(f), wrong: (i: Nat) → h(i) = f(i)): Step(g) { Step() }
+
+record Tiny(f: Nat → Nat) { valid: Small(f) := by preserve(budget := 1) }
+
+// expect-error: tactic request budget exceeded
+theorem bounded(f, g: Nat → Nat, old: Small(f), keep: (i: Nat) → g(i) = f(i)): Tiny(g) { Tiny() }
+
+record Sized(xs: List<Nat>, n: Nat) { size: xs.len() = n }
+record Saved(xs: List<Nat>, n: Nat) { valid: Sized(xs, n) := by preserve() }
+
+// No local length lemma. The write supplies the arguments to a registered law.
+theorem update(xs: List<Nat>, i, v, n: Nat, old: Sized(xs, n)): Saved(xs.put(i, v), n) { Saved() }
+
+// expect-error: field `size`
+theorem resize(xs: List<Nat>, n: Nat, old: Sized(xs, n)): Saved(xs, n + 1) { Saved() }

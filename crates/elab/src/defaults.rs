@@ -28,6 +28,15 @@ use crate::unification::{EarlierArg, strengthen_ty};
 use crate::{Cx, ElabError, Elaborator, R, ResolutionScope, application, datarepr, err, stats, surface};
 use crate::refusals::Refusals;
 
+/// Both parameter and field defaults run in `Cx::hygienic`. Restore the
+/// caller's spelling when showing the failed tactic's goals and notes.
+pub(crate) fn default_failure(error: ElabError) -> String {
+    match error {
+        ElabError::Elab { msg, .. } => msg,
+        other => other.to_string(),
+    }.replace("__caller_", "")
+}
+
 /// Defaults' part of the elaborator.
 pub(crate) struct Defaults<'e>(pub(crate) &'e Elaborator);
 
@@ -127,14 +136,7 @@ impl Defaults<'_> {
         let _scope = self.use_scope(&default.scope);
         self.elab_check(&hidden, &default.expr, expected, lvl).map_err(|error| ElabError::Elab {
             msg: format!("`{callee}`'s `{name}` was left to its default, which did not give `{goal}` here: {}; \
-                give it by name (`{name} := …`){or_test}", match error {
-                    ElabError::Elab { msg, .. } => msg,
-                    other => other.to_string(),
-                }
-                // The default ran in the caller's locals under the reserved
-                // spelling `Cx::hygienic` gives them; reported at the call,
-                // they are the names the caller wrote.
-                .replace("__caller_", "")),
+                give it by name (`{name} := …`){or_test}", default_failure(error)),
             span,
         })
     }

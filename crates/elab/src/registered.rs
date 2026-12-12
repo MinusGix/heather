@@ -14,6 +14,8 @@
 //!   (`rows: List<T> := registered(T)`) it is read where the call is, so a
 //!   tactic's `by` sees the rows of the modules its client imports.
 
+mod tactic_quote;
+
 use heather_syntax::ast::{Block, Expr, ExprKind, Stmt, Ty, TyKind};
 
 use crate::{err, Cx, Elaborator, R};
@@ -89,20 +91,21 @@ impl Elaborator {
 }
 
 impl Registered<'_> {
-    /// `name_of(p)` and `registered(T)`, rewritten to the expressions they
-    /// stand for: a string literal, and a list literal of the registered
-    /// globals at their written type. `None` for anything else, and where a
-    /// local or a global of the form's own name hides it.
+    /// Rewrite name queries, registration queries and tactic quotations
+    /// at the use site. Ordinary local and global bindings take priority.
     pub(crate) fn registry_rewrite(&self, cx: &Cx, e: &Expr) -> R<Option<Expr>> {
         let ExprKind::App { head, args, named, explicit: false, goal_oriented: false } = &e.kind else {
             return Ok(None);
         };
         let ExprKind::Var(form) = &head.kind else { return Ok(None) };
-        if form != "name_of" && form != "registered" {
+        if !matches!(form.as_str(), "name_of" | "registered" | "quote_pat" | "quote_term") {
             return Ok(None);
         }
         if self.shadowed(cx, form) {
             return Ok(None);
+        }
+        if matches!(form.as_str(), "quote_pat" | "quote_term") {
+            return self.tactic_quote(cx, form, args, named.is_empty(), e.span).map(Some);
         }
         let ([arg], true) = (args.as_slice(), named.is_empty()) else {
             return err(format!("`{form}` takes one name: `{form}(…)`"), e.span);

@@ -181,6 +181,72 @@ Prefer these over hand-written `j` motives:
   grind-design §17). Where `ring` is loaded too, an argument pair with a
   product that `omega` does not prove is asked of `ring`
   (`f((a + b) * c) = f(a * c + b * c)`; grind-design §17.1).
+- **Omit repeated preservation proofs** with an ordinary
+  `import solver_transition::{preserve};` in the library defining the
+  default. Write `valid: Inv(next) := by preserve()` on a record field
+  or proof parameter. The caller supplies an old invariant and read
+  laws in scope, or overrides the default with `valid := proof`. Failure
+  names the first field that could not be rebuilt. Use `:= known` for
+  unchanged facts. See the [worked example](tactics/compositional-automation.md#proof-defaults).
+- **Construct an existential witness** with `by witness()` from
+  `solver_witness`. One indexed record or equation must determine the
+  whole tuple. A prior membership proof can supply coordinates across
+  a registered write. The new record still needs proofs for all its
+  fields. Use `witness_with(t)` for a custom field tactic or give the
+  witnesses explicitly with `Exists(i, proof)`. See the
+  [SwissTable example](tactics/compositional-automation.md#automatic-witness-construction).
+- **Derive a fact about a write** with `by write_fact()`. Import
+  `solver_write::{WriteRule, write_fact}` for a public default. The
+  existing frame lemmas in `owned_laws` handle a same-index read with
+  a local bound. For nested writes, register a read equation with
+  `WriteRule(name_of(List::put), [name_of(keep)])`. Put write parameters
+  and their premises before the read index. The preservation tactics
+  specialize it automatically. Use `facts := [...]` for direct results
+  such as count changes. See the [examples](tactics/compositional-automation.md#deriving-write-facts).
+- **Share evidence across defaults** by registering the record containing
+  it with `register def shared: EvidenceRule = EvidenceRule(name_of(Reads));`
+  from `solver_write`. Direct fields can provide equations for transport,
+  premises of write theorems and inputs to observation guards. Keep one
+  proof of the record in scope. See the [worked example](tactics/compositional-automation.md#compositional-evidence-discovery).
+- **Preserve a record invariant** with `by push_inv()` from
+  `import solver_push_inv for tactics;` or `import tactics;`. Keep a
+  single prior instance in scope. Bind the operation's read equations,
+  hit proofs and any one-way implications as ordinary typed locals.
+  Local names are immaterial. A decision like `(i: Nat) → i = a ∨ i ≠ a`
+  is inferred from a read condition `i ≠ a`. A local decision takes
+  priority. For two coordinates register the decision function with
+  `DecisionRule(name_of(dec_slot_pair), 2)` from `solver_transition`.
+  The tactic also consults registered write laws, including length
+  preservation. See the defaults used by `swiss_update_valid`, `swiss_insert_fresh_valid` and
+  `swiss_remove_present_valid` in [SwissTable](../lib/std/data/swiss_table.hthr).
+  The local strategy has a 4,096-request budget before the ordinary solver
+  takes over. To diagnose just this strategy, use `by frame_auto()` from
+  `import solver_transition for tactics;`. For multiple prior instances or
+  different decisions, use the explicit forms below.
+  [Design and worked example](tactics/compositional-automation.md).
+- **Preserve uniqueness when writing a fresh key** with the same
+  `by push_inv()`. For a list, keep `fresh: ¬(∃ j: Nat, xs.nth(j) = Some(key))`
+  in scope and bind `xs.nth_put_same(at, key, inside)`
+  and `xs.nth_put_other(at, key)` locally.
+  When exactly one read hits the write, the other index would witness
+  membership in the old list. For a packed index, the tactic supplies
+  both coordinates and proves the required bounds and occupancy from
+  the field's premises and the read laws. See `replace_fresh` in
+  [transition tests](../lib/_tests/std/tactic/solver_transition_tests.hthr) and
+  [the four cases](tactics/compositional-automation.md#deriving-uniqueness-from-freshness).
+- **Write a local tactic rule** with `import tactic; import quotation;`.
+  Match a handle with `match_pat(h, quote_pat(Cons($x, $tail)))`.
+  In the `Some(m)` branch, `quote_term(m, List::len_cons($x, $tail))`
+  builds an expression from the captures. Use `exact` to check it against
+  the goal. Use `_` for an ignored position and repeat `$x` to require
+  the same scoped term. [More examples and snapshot matching](tactics/compositional-automation.md#scoped-tactic-quotation).
+- **Plan before emitting a proof** with `import snapshot_query;`. Prepare
+  a pattern `p` once. Use `let s <- snapshot_for(g, 2, 128).or_fail("read: ");`
+  with the current goal `g`, then `p.query().first_local(s)`. A hit gives
+  a local reference and captures. `Accepted(None)` means a miss and
+  `Refused(why)` reports an incomplete read. For a live retry in the same
+  priority order use `p.scan_locals(g.locals, 2, 128)`.
+  [Query operations and examples](tactics/compositional-automation.md#planning-from-one-snapshot).
 - **Reuse a proof after an update** with `import solver_frame for tactics;`
   or the usual `import tactics;`. Use `by frame_from(old, [len_eq, key_same])`
   when the new statement follows from the old one by the supplied equations.
@@ -189,11 +255,65 @@ Prefer these over hand-written `j` motives:
   It carries witnesses across existential goals and transports function
   arguments backwards before transporting results forwards.
   For an equivalence, `by frame_iff([key_same, keep])` does this both ways.
-  Conditional laws can use local assumptions, earlier fields of the old and
-  rebuilt records, and one level of their projections. Put the key evidence
-  before the value evidence when a value law needs it. A missing equation
-  reports the field path. See `swiss_update_valid` in
+  Conditional laws can use local assumptions, previously copied fields and
+  one level of their projections. A missing equation reports the field path.
+  For a padded list read, `xs.project_put(i, v, pad, project, lt, same)`
+  from `owned_laws` gives a pointwise equation when the projected value
+  agrees at the written index. See `swiss_update_valid` in
   [swiss_table.hthr](../lib/std/data/swiss_table.hthr) and
+  [frame_from_tests.hthr](../lib/_tests/std/tactic/frame_from_tests.hthr).
+- **Preserve observations at other keys** with `by preserve_iff()` or
+  a result field default `:= by preserve_iff()`. Import
+  `solver_observation::{preserve_iff}` for a public default. Keep
+  pointwise read laws in scope or register them against the write with
+  `FrameRule`. Where a distinct key implies a distinct index, register
+  that implication with `ObservationRule` on the observed predicate.
+  [Worked example and guard order](tactics/compositional-automation.md#automatic-observation-preservation).
+- **Prove a read is outside the write** with
+  `by frame_iff([keep], via := [other])`. For example, if `keep` requires
+  `i ≠ at`, supply a rule `other: (i: Nat) → key(i) = k → i ≠ at`.
+  The tactic matches the rule at the actual index and can use the source
+  record's key evidence even when it comes after the value. It tries one
+  rule per premise, without chaining rules. Both `frame_iff` and
+  `frame_from` also use `via` for function arguments. Given
+  `back: (i: Nat) → after(i) → before(i)`, the proof
+  `by frame_from(old, [], via := [back])` carries
+  `old: (i: Nat) → ¬before(i)` to `(i: Nat) → ¬after(i)`. If the
+  index also changes, a read equation can transport the argument of
+  `back`. The tactic disables `via` while doing that transport.
+- **Split on the changed index** when the law requires a miss and the
+  written value needs its own proof. For a goal `g(i) < 8`, given
+  `old: f(i) < 8`, `here: g(at) < 8` and
+  `keep: (j: Nat) → j ≠ at → g(j) = f(j)`, write
+  `by frame_cases(old, [FrameCase(i.eq_dec(at), here)], [keep])`.
+  Each decision has two branches. On a hit the tactic substitutes the
+  equality (or a record of coordinate equalities) from left to right in
+  the whole goal, then applies the supplied proof using local assumptions.
+  Only a miss continues to the next decision. After all misses the tactic
+  uses their evidence with `frame_from`. A uniqueness lemma such as
+  `unique: (j: Nat) → g(j) = g(at) → j = at` works for either read.
+  The tactic can reverse an equality premise and an equality result
+  (including both coordinates of a pair). It preserves the direction
+  of other relations. See `flipped` and `flipped_pair` in
+  [frame_from_tests.hthr](../lib/_tests/std/tactic/frame_from_tests.hthr).
+- **Rebuild an invariant with changed fields** using
+  `by frame_rebuild(old, [new_count, new_bound], [keep], via := [away])`.
+  For each top-level field in constructor order, the first supplied
+  proof whose type matches wins. Remaining fields use the corresponding
+  old projection and the read laws. Use an explicit record update if
+  fields of the same type need different values. See `new_count` and
+  `new_witness` in [frame_from_tests.hthr](../lib/_tests/std/tactic/frame_from_tests.hthr).
+- **Share a write decision across invariant fields** with
+  `by frame_rebuild(old, [count], [keep], decision := changed, hits := [small, unique])`.
+  Here `changed` is a function such as `λ (i: Nat) => i.eq_dec(at)`.
+  The tactic copies unchanged fields and takes the first arguments of
+  each remaining indexed field as the coordinates for `changed`.
+  A conclusion of the form `i = j` or `g = g2 ∧ l = l2` comparing
+  two consecutive indices triggers a second split. Other parameters
+  specialize the hit proofs in order. Misses use the old field, earlier
+  record facts, the supplied equations and optional `via` rules.
+  For a different argument order, supply a replacement field using
+  `frame_cases` directly. See `keys_updated` and `grid_updated` in
   [frame_from_tests.hthr](../lib/_tests/std/tactic/frame_from_tests.hthr).
 - **`by cs_grind()` first-order** (blackboard-solvers-design §3.4–3.5):
   unfolds transparent predicate aliases (`fn Has(…) → Type { ∃ g, … }`),
@@ -253,6 +373,17 @@ Prefer these over hand-written `j` motives:
   `f::True`, `f::False`, `f::False::True`, `f::Ctor(x̄, ȳ, h)`, `f::step`, `f::done`, `f::induct`.
 - **Loops:** `BitVec::loop_up` + `BitVec::run_up_invariant` for bounded word
   loops; `List::foldl_invariant` / `List::foldl_induct` for `for` loops.
+- **Call contracts.** With `import solver_contract;`, register a theorem
+  with `register def rule: ContractRule = ContractRule(name_of(f), name_of(f_spec));`.
+  A local test on `f(…)` lets `let s = by contract();` infer the whole
+  result of `f_spec`. Use `by outcome()` for the field that consumes the
+  test, or `by contract_at(h)` to select a particular guard. See the
+  [worked example](tactics/algorithm-proofs.md#discovering-a-contract-from-a-guard).
+- **Visited prefixes.** With `import loop;`, use `extend_prefix(inc, prev, here)`
+  for `(i: Nat) → i < next → P(i)` given `inc: next = n + 1`,
+  `prev: (i: Nat) → i < n → P(i)` and `here: P(n)`. The
+  [SwissTable loops](tactics/algorithm-proofs.md#lookup-as-a-worked-example)
+  use one exact word increment for several predicates.
 
 ---
 

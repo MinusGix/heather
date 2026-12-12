@@ -341,6 +341,16 @@ recognised by name and a local cannot shadow the mechanism. Existing
 name-recognised tactics are unaffected; giving them `by` spellings is the
 composition issue's job once some of them live in Heather.
 
+A forward tactic can also run in inference position, as in
+`let scan = by contract();` or `(by outcome()).on_hit`. Its first quoted
+handle is zero. There is no implicit target. `locals()` reads the current
+context and `snapshot_at` accepts an explicit target. A tactic using
+`goal()` needs an annotation or a `focus` that supplies a subgoal.
+The host reifies the result at the root, commits both term and type,
+and checks both for escaping holes and tactic-only citations.
+[Call contracts](../tactics/algorithm-proofs.md#discovering-a-contract-from-a-guard)
+use this to recover a theorem instance before the caller selects a field.
+
 ---
 
 ## 8. Cost and budgets

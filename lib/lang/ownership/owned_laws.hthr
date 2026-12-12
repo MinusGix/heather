@@ -43,6 +43,17 @@ theorem List::nth_put_other<A>(self xs: List<A>, i: Nat, v: A, k: Nat, ne: k ≠
     xs.nth_update_other(i, λ _ => v, k, ne)
 }
 
+// If the write preserves one observation of the entry (for example its
+// key), every padded read preserves that observation at every index.
+theorem List::project_put<A, B>(self xs: List<A>, i: Nat, v, pad: A, project: A → B,
+    lt: i < xs.len(), same: project(xs.nth(i).unwrap_or(pad)) = project(v)):
+    (j: Nat) → project(xs.put(i, v).nth(j).unwrap_or(pad)) = project(xs.nth(j).unwrap_or(pad)) {
+    λ j => match Nat::eq_dec(j, i) {
+        Inl(eq) => { rewrite eq, xs.nth_put_same(i, v, lt); sym(same) },
+        Inr(ne) => cong(xs.nth_put_other(i, v, j, ne)),
+    }
+}
+
 // Another word index reads what it read: the words differ, so their
 // `toNat`s do.
 theorem List::nth_put_word_other<A>(w: Nat, self xs: List<A>, i, j: BitVec(w), v: A, ne: j ≠ i):

@@ -146,10 +146,7 @@ impl Constructors<'_> {
         // (`Cx::hygienic`; docs/language/named-arguments-design.md §9.6).
         self.elab_check(&cx.hygienic(), default, expected, lvl).map_err(|error| crate::ElabError::Elab {
             msg: format!("`{field}` was left to its default, which did not prove `{goal}` here: {}; \
-                give it by name (`{field} := …`)", match error {
-                    crate::ElabError::Elab { msg, .. } => msg,
-                    other => other.to_string(),
-                }),
+                give it by name (`{field} := …`)", crate::defaults::default_failure(error)),
             span,
         })
     }

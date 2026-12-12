@@ -12,6 +12,7 @@
 #
 #   scripts/linked            # rewrite crates/linked/generated/*.s, exports.rs, owned.rs
 #   scripts/linked --check    # exit 1 if a file on disk is not what is emitted
+#   scripts/linked --owned=NAME  # one owned symbol plus the shared declarations
 #   scripts/linked --debug …  # compile with the debug binary instead
 #
 # `crates/cli/tests/native_linked.rs` is the gate that holds the assembly to
@@ -44,11 +45,13 @@ cd "$(dirname "$0")/.."
 
 check=false
 profile=release
+only_owned=
 for arg in "$@"; do
   case "$arg" in
     --check) check=true ;;
     --debug) profile=debug ;;
-    *) echo "usage: scripts/linked [--check] [--debug]" >&2; exit 2 ;;
+    --owned=?*) only_owned=${arg#--owned=} ;;
+    *) echo "usage: scripts/linked [--check] [--debug] [--owned=NAME]" >&2; exit 2 ;;
   esac
 done
 
@@ -79,6 +82,7 @@ declare -A function_of entries_of
 declare -A key closure_of
 misses=()
 while IFS=$'\t' read -r module function symbol entries; do
+  [[ -z "$only_owned" ]] || continue
   function_of[$symbol]=$function
   entries_of[$symbol]=$entries
   if [[ -z "${closure_of[$module]:-}" ]]; then
@@ -100,6 +104,7 @@ owned_rows=$("$heather" linked-exports "$generated" --owned-rows)
 declare -A owned_function
 while IFS=$'\t' read -r module function symbol imports; do
   [[ -z "$symbol" ]] && continue
+  [[ -z "$only_owned" || "$symbol" == "$only_owned" ]] || continue
   owned_function[$symbol]=$function
   stem=$(basename "$module" .hthr)
   closure=$(scripts/lib-closures --files "$stem" $imports | xargs sha256sum | sha256sum | cut -d' ' -f1)
@@ -108,6 +113,11 @@ while IFS=$'\t' read -r module function symbol imports; do
     misses+=("$module"$'\t'"$symbol")
   fi
 done <<< "$owned_rows"
+
+if [[ -n "$only_owned" && -z "${owned_function[$only_owned]:-}" ]]; then
+  echo "scripts/linked: unknown owned symbol: $only_owned" >&2
+  exit 2
+fi
 
 # One compiler per program, four at a time: a program costs a certificate.
 compile() {
@@ -145,6 +155,7 @@ fi
 
 stale=0
 while IFS=$'\t' read -r module function symbol entries; do
+  [[ -z "$only_owned" || "$symbol" == "$only_owned" ]] || continue
   emitted="$memo/${key[$symbol]}.s"
   how=cached
   [[ -f "$work/$symbol.s" ]] && { emitted="$work/$symbol.s"; how=compiled; }
@@ -161,6 +172,7 @@ done < <(printf '%s\n' "$rows"; [[ -n "$owned_rows" ]] && printf '%s\n' "$owned_
 # A file no row has is a row that went, or became an entry of another's
 # program: nothing links it.
 for file in "$generated"/*.s; do
+  [[ -z "$only_owned" ]] || break
   symbol=$(basename "$file" .s)
   [[ -n "${key[$symbol]:-}" ]] && continue
   if $check; then

@@ -120,6 +120,8 @@ pub mod sha512;
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 pub mod union_find;
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+pub mod snapshot;
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 pub mod cutsat;
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 pub mod cc;

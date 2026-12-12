@@ -93,6 +93,18 @@ fn pairs_left(n, i: BitVec(64)) → Nat decreases (n - i).toNat() {
 }
 theorem pairs_left_lit(): pairs_left(10, 3) = 3 { refl }
 
+// Isolate the unchanged-counter arm of the README newline loop. The
+// induction hypothesis bounds the result by count + (n - (i + 1)).
+// Transferring that bound to count + (n - i) needs the no-wrap fact.
+fn skip_count(n, i, count: u64) → u64 decreases (n - i).toNat() {
+    if h: i < n { skip_count(n, i + 1, count) } else { count }
+}
+theorem skip_count_bound(n, i, count: u64,
+    started: i <= n, room: count.toNat() + (n - i).toNat() < 2 ^ 64):
+    skip_count(n, i, count) <= count + (n - i) {
+    induct skip_count(n, i, count); all_goals { bv_omega }
+}
+
 // Negative control: the inner guard does not leave room for two steps.
 // expect-error: must decrease the measure
 fn pairs_left_wrong(n, i: BitVec(64)) → Nat decreases (n - i).toNat() {
