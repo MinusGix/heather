@@ -1193,10 +1193,44 @@ theorem emit_word_nodes_grows(saves: Nat, prog: Prog, file: File, nodes: List<No
     }
 }
 
+theorem emit_table_read_grows(saves: Nat, prog: Prog, file: File, table: TableLeaf, placement: List<Place>, names: Nat):
+    Grows(prog, emit_table_read(saves, prog, file, table, placement, names)) {
+    match placement {
+        Nil => trivial,
+        Cons(place, rest) => match place.destination(saves) {
+            None => trivial,
+            Some(destination) => match destination.sib_base() {
+                None => trivial,
+                Some(base) => match file.find(Held(table.index, Narrow(table.bits))) {
+                    None => trivial,
+                    Some(found) => match found.register.sib_index() {
+                        None => trivial,
+                        Some(index) => match file.found_at(Held(table.index, Narrow(table.bits)), index.gpr()) {
+                            None => trivial,
+                            Some(_) => match table.fits() && (!base.gpr().same(index.gpr()) && base.gpr().apart(body_kept(saves))) {
+                                False => trivial,
+                                True => table_read_within(prog, base, index, table.entries),
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+theorem emit_compute_grows(saves: Nat, prog: Prog, file: File, node: Node, placement: List<Place>, names: Nat):
+    Grows(prog, emit_compute(saves, prog, file, node, placement, names)) {
+    match node.as_table() {
+        None => emit_word_nodes_grows(saves, prog, file, [node], placement, names),
+        Some(table) => emit_table_read_grows(saves, prog, file, table, placement, names),
+    }
+}
+
 theorem Instr::emit_grows(self instr: Instr, saves: Nat, prog: Prog, file: File, placement: List<Place>, names: Nat):
     Grows(prog, instr.emit(saves, prog, file, placement, names)) {
     match instr {
-        Compute(node) => emit_word_nodes_grows(saves, prog, file, [node], placement, names),
+        Compute(node) => emit_compute_grows(saves, prog, file, node, placement, names),
         Load(bytes, view, output, place) => match placement {
             Nil => trivial,
             Cons(p, later) => match p.destination(saves) {
