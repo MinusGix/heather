@@ -156,7 +156,10 @@ fn owned_bulk_fills_respect_count_and_word_width() {
     let file = "lib/lang/ownership/owned_stack.hthr";
     let d = object(&dir, file, "stack_fill_u32", "void stack_fill_u32(uint32_t *w, uint64_t w_len, uint32_t v);");
     let q = object(&dir, file, "stack_fill_u64", "void stack_fill_u64(uint64_t *w, uint64_t w_len, uint64_t v);");
-    for (name, wide) in [("stack_fill_u32", false), ("stack_fill_u64", true)] {
+    let variants = "lib/_tests/lang/ownership/owned_fill_tests.hthr";
+    let counted = object(&dir, variants, "while_fill", "void while_fill(uint64_t *w, uint64_t w_len, uint64_t v);");
+    let local = object(&dir, variants, "local_fill", "void local_fill(uint32_t *w, uint64_t w_len, uint32_t v);");
+    for (name, wide) in [("stack_fill_u32", false), ("stack_fill_u64", true), ("while_fill", true), ("local_fill", false)] {
         let assembly = std::fs::read_to_string(dir.join(format!("{name}.s"))).unwrap();
         assert!(has_stos(&assembly, wide), "{assembly}");
     }
@@ -167,26 +170,32 @@ fn owned_bulk_fills_respect_count_and_word_width() {
 #include <stdint.h>
 void stack_fill_u32(uint32_t *, uint64_t, uint32_t);
 void stack_fill_u64(uint64_t *, uint64_t, uint64_t);
+void while_fill(uint64_t *, uint64_t, uint64_t);
+void local_fill(uint32_t *, uint64_t, uint32_t);
 int main(void) {
     const uint32_t d = UINT32_C(0xf1e2d3c4);
     const uint64_t q = UINT64_C(0xf1e2d3c4b5a69788);
     for (unsigned n = 0; n <= 257; ++n) {
-        uint32_t a[259];
-        uint64_t b[259];
-        for (unsigned i = 0; i < 259; ++i) a[i] = b[i] = i + 1;
+        uint32_t a[259], c[259];
+        uint64_t b[259], e[259];
+        for (unsigned i = 0; i < 259; ++i) a[i] = b[i] = c[i] = e[i] = i + 1;
         stack_fill_u32(a + 1, n, d);
         stack_fill_u64(b + 1, n, q);
+        local_fill(c + 1, n, d);
+        while_fill(e + 1, n, q);
         for (unsigned i = 0; i < 259; ++i) {
             int written = i > 0 && i <= n;
             if (a[i] != (written ? d : i + 1)) return 1;
             if (b[i] != (written ? q : i + 1)) return 2;
+            if (c[i] != a[i]) return 3;
+            if (e[i] != b[i]) return 4;
         }
     }
     return 0;
 }
 "#).unwrap();
     let binary = dir.join("fill");
-    let out = Command::new("cc").arg("-O2").arg(client).arg(d).arg(q).arg("-o").arg(&binary).output().unwrap();
+    let out = Command::new("cc").arg("-O2").arg(client).arg(d).arg(q).arg(counted).arg(local).arg("-o").arg(&binary).output().unwrap();
     assert!(out.status.success(), "{}", text(&out));
     let out = Command::new(&binary).output().unwrap();
     assert!(out.status.success(), "{}: {}", out.status, text(&out));

@@ -1,0 +1,27 @@
+// Same update as owned_stack's helpers with different loop locals.
+// native_dropin compiles both through EndToEnd, checks the selected
+// instruction and tests the stores and their boundaries from C.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import owned;
+
+owned fn while_fill(w: &mut List<u64>, v: u64) {
+    let n: u64 = w.len_u64();
+    let mut i: u64 = 0;
+    while i < n decreases (n - i).toNat() {
+        w[i.toNat()] := v;
+        i := i + 1;
+    }
+}
+
+// Capturing a local after n puts n before the fill word on the back edge.
+owned fn local_fill(w: &mut List<u32>, v: u32) {
+    let n: u64 = w.len_u64();
+    let value = v;
+    for i in 0..n { w[i.toNat()] := value; }
+}
