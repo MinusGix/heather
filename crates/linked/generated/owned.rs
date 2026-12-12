@@ -28,6 +28,7 @@ linked!("uf_find.s");
 linked!("uf_union.s");
 linked!("cc_solve.s");
 linked!("cutsat_solve.s");
+linked!("snapshot_order.s");
 
 // Each function as its code takes it: a sequence its address and its element
 // count. `unsafe`, because the certificate holds only where those are a
@@ -45,6 +46,9 @@ mod raw {
     }
     unsafe extern "sysv64" {
         pub unsafe fn cutsat_solve(buf: *mut u64, buf_len: u64, n_vars: u64, max_rows: u64, max_rounds: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn snapshot_order(buf: *mut u64, buf_len: u64, out: u64, budget: u64) -> u64;
     }
 }
 
@@ -150,4 +154,30 @@ pub fn cutsat_solve(buf: &mut [u64], n_vars: u64, max_rows: u64, max_rounds: u64
     //   the program has no guarded call (refused here otherwise), so it never
     //   exits the process. The room is the platform's to give.
     unsafe { raw::cutsat_solve(buf.as_mut_ptr(), buf.len() as u64, n_vars, max_rows, max_rounds) }
+}
+
+/// `owned fn snapshot_order` of `lib/native/solver/snapshot_native.hthr`. STACK: 992 bytes.
+pub fn snapshot_order(buf: &mut [u64], out: u64, budget: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `buf` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::snapshot_order(buf.as_mut_ptr(), buf.len() as u64, out, budget) }
 }

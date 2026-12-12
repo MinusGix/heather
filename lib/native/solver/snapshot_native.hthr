@@ -1,0 +1,54 @@
+// Children-first order for the tactic snapshot query engine. Each node
+// occupies three words [next edge, end of edges, parent + 1]. Edges are
+// word offsets to node headers. Header zero is a virtual root whose edges
+// list the target, local types and extra roots, in that priority order.
+// A nonzero parent marks both active and completed nodes, so sharing and
+// back edges cost one edge visit. The parent links are the DFS stack.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_omega;
+import loop;
+import owned;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+import list_words;
+
+// Append each real node's header to the output on the way back up.
+// Each step consumes an edge or finishes a node including the virtual
+// root. Return the end cursor on success, zero on fuel exhaustion.
+owned fn snapshot_order(buf: &mut List<u64>, out, budget: u64) → u64 {
+    let mut fuel: u64 = budget;
+    let mut node: u64 = 0;
+    let mut cursor: u64 = out;
+    let mut answer: u64 = 0;
+    while 0 < fuel decreases fuel.toNat() {
+        let next = buf.nth(node.toNat()).unwrap_or(0);
+        let stop = buf.nth((node + 1).toNat()).unwrap_or(0);
+        if next < stop {
+            let child = buf.nth(next.toNat()).unwrap_or(0);
+            buf[node.toNat()] := next + 1;
+            let parent = buf.nth((child + 2).toNat()).unwrap_or(0);
+            if parent = 0 {
+                buf[(child + 2).toNat()] := node + 1;
+                node := child;
+            }
+        } else {
+            if node = 0 {
+                answer := cursor;
+                break;
+            }
+            buf[cursor.toNat()] := node;
+            cursor := cursor + 1;
+            node := buf.nth((node + 2).toNat()).unwrap_or(0) - 1;
+        }
+        fuel := fuel - 1;
+    }
+    answer
+}
+
+generate prove_spec_total("snapshot_order", snapshot_order::program);

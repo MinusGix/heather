@@ -681,6 +681,8 @@ pub enum Request {
     /// hash-consed DAG, to a depth and a node budget
     /// ([`Host::snapshot_request`]).
     Snapshot(Vec<u64>, u64, u64),
+    /// A focused target plus explicit roots in its scope. No ambient locals.
+    SnapshotAt(u64, Vec<u64>, u64, u64),
     /// A goal's handle, to be proved by `bv_omega` with the facts beside
     /// the locals (issues/u64-nat-bridge.md).
     BvArith(u64, Vec<RExpr>),
@@ -1755,7 +1757,7 @@ impl<B: Values> Interpreted<B> {
             45 => Ok(Step::Ask(Request::ParamNames(self.nat_of("host_handle", vec![tree])?))),
             46 => Ok(Step::Ask(Request::ReturnTuple(self.nat_of("host_handle", vec![tree])?))),
             47 => Ok(Step::Ask(Request::Redex(self.nat_of("host_handle", vec![tree])?))),
-            49 => {
+            tag @ (49 | 53) => {
                 let count = self.nat_of("host_snap_root_count", vec![tree])?;
                 if count > READ_BUDGET as u64 {
                     return Err(format!("a snapshot of {count} roots"));
@@ -1766,7 +1768,11 @@ impl<B: Values> Interpreted<B> {
                 }
                 let depth = self.nat_of("host_snap_depth", vec![tree])?;
                 let budget = self.nat_of("host_snap_budget", vec![tree])?;
-                Ok(Step::Ask(Request::Snapshot(roots, depth, budget)))
+                Ok(Step::Ask(if tag == 53 {
+                    Request::SnapshotAt(self.nat_of("host_handle", vec![tree])?, roots, depth, budget)
+                } else {
+                    Request::Snapshot(roots, depth, budget)
+                }))
             }
             51 => {
                 let n_vars = self.nat_of("host_cutsat_nvars", vec![tree])?;
@@ -2189,41 +2195,48 @@ impl SnapBuild {
         Ok(id)
     }
 
-    /// The nodes reachable from the roots, renumbered children first.
-    fn finish(self, target: usize, locals: Vec<(LocalView, usize)>, roots: Vec<usize>) -> SnapView {
-        let mut order: Vec<Option<usize>> = vec![None; self.nodes.len()];
-        let mut out: Vec<usize> = Vec::with_capacity(self.nodes.len());
-        let mut on_stack = vec![false; self.nodes.len()];
-        let starts = std::iter::once(target).chain(locals.iter().map(|(_, n)| *n)).chain(roots.iter().copied()).collect::<Vec<_>>();
-        for start in starts {
-            if order[start].is_some() {
+    /// Children first, visiting shared nodes once. The native walker uses
+    /// the same root and argument priority as the portable traversal.
+    fn postorder(&self, starts: &[usize]) -> Vec<usize> {
+        #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+        if let Some(out) = heather_linked::snapshot::postorder(self.nodes.len(), starts, |n| {
+            (&self.nodes[n].args, &self.nodes[n].hidden)
+        }) {
+            return out;
+        }
+
+        let mut seen = vec![false; self.nodes.len()];
+        let mut out = Vec::with_capacity(self.nodes.len());
+        let mut stack = Vec::new();
+        for &start in starts {
+            if std::mem::replace(&mut seen[start], true) {
                 continue;
             }
-            // Iterative post-order: each entry is a node and the next of
-            // its children to visit. Terms are finite, so the walk is too;
-            // a node already on the stack is not entered again all the
-            // same, and an edge back to it is dropped below.
-            let mut stack = vec![(start, 0usize)];
-            on_stack[start] = true;
-            while let Some(top) = stack.len().checked_sub(1) {
-                let (n, next) = stack[top];
-                let node = &self.nodes[n];
-                if next < node.args.len() + node.hidden.len() {
-                    stack[top].1 += 1;
-                    let k = if next < node.args.len() { node.args[next] } else { node.hidden[next - node.args.len()] };
-                    if order[k].is_none() && !on_stack[k] {
-                        on_stack[k] = true;
-                        stack.push((k, 0));
-                    }
+            stack.push((start, 0usize));
+            while let Some((n, next)) = stack.last_mut() {
+                let node = &self.nodes[*n];
+                if *next == node.args.len() + node.hidden.len() {
+                    out.push(*n);
+                    stack.pop();
                     continue;
                 }
-                stack.pop();
-                on_stack[n] = false;
-                if order[n].is_none() {
-                    order[n] = Some(out.len());
-                    out.push(n);
+                let k = if *next < node.args.len() { node.args[*next] } else { node.hidden[*next - node.args.len()] };
+                *next += 1;
+                if !std::mem::replace(&mut seen[k], true) {
+                    stack.push((k, 0));
                 }
             }
+        }
+        out
+    }
+
+    /// The nodes reachable from the roots, renumbered children first.
+    fn finish(self, target: usize, locals: Vec<(LocalView, usize)>, roots: Vec<usize>) -> SnapView {
+        let starts = std::iter::once(target).chain(locals.iter().map(|(_, n)| *n)).chain(roots.iter().copied()).collect::<Vec<_>>();
+        let out = self.postorder(&starts);
+        let mut order = vec![None; self.nodes.len()];
+        for (i, &n) in out.iter().enumerate() {
+            order[n] = Some(i);
         }
         let at = |n: usize| order[n].expect("a reachable node is numbered");
         let mut nodes = Vec::with_capacity(out.len());
@@ -3522,11 +3535,14 @@ impl Host<'_> {
                 Request::RingEq(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::Ring, span))?),
                 Request::BvArith(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::BvOmega, span))?),
                 Request::Spine(h) => Answer::Spine(refusable(self.spine_request(run, h))?),
-                Request::Snapshot(..) if run.generator => {
+                Request::Snapshot(..) | Request::SnapshotAt(..) if run.generator => {
                     Answer::Snapshot(Err("a generator has no goal to snapshot".into()))
                 }
                 Request::Snapshot(roots, depth, budget) => {
-                    Answer::Snapshot(refusable(self.snapshot_request(run, &roots, depth, budget))?)
+                    Answer::Snapshot(refusable(self.snapshot_request(run, None, &roots, depth, budget))?)
+                }
+                Request::SnapshotAt(target, roots, depth, budget) => {
+                    Answer::Snapshot(refusable(self.snapshot_request(run, Some(target), &roots, depth, budget))?)
                 }
                 Request::CutSatSolve(n_vars, words) => {
                     Answer::CutSat(Ok(self.cutsat_solve_request(n_vars, &words)))
@@ -4837,11 +4853,14 @@ impl Host<'_> {
     /// `budget` nodes have been read; the rest are `Cut`, their handles
     /// still good for a `View`. A node `View` declines on is `Opaque`, not
     /// a refusal of the whole read. The nodes come back children first.
-    fn snapshot_request(&self, run: &mut Run, roots: &[u64], depth: u64, budget: u64) -> Result<SnapView, Fault> {
+    fn snapshot_request(&self, run: &mut Run, focus: Option<u64>, roots: &[u64], depth: u64, budget: u64) -> Result<SnapView, Fault> {
         /// What one request may read, whatever the budget says.
         const SNAPSHOT_NODES: u64 = 1 << 16;
         let budget = budget.min(SNAPSHOT_NODES);
-        let goal = self.goal_view(&run.scopes[0].cx.clone(), run);
+        let (goal, scope) = match focus {
+            None => (self.goal_view(&run.scopes[0].cx.clone(), run), None),
+            Some(target) => (GoalView { target, locals: Vec::new() }, Some(run.held(target)?.0)),
+        };
         let mut st = SnapBuild::default();
         let target = st.intern(run, goal.target)?;
         let mut locals = Vec::with_capacity(goal.locals.len());
@@ -4851,7 +4870,24 @@ impl Host<'_> {
         }
         let mut root_ids = Vec::with_capacity(roots.len());
         for &h in roots {
-            root_ids.push(st.intern(run, h)?);
+            // Opening an outer local's type in its original scope would
+            // create a sibling of the focused goal. Weaken *before*
+            // interning, so repeated arguments also share the same node.
+            let mut root = h;
+            if let Some(at) = scope {
+                let (from, held) = run.held(h)?;
+                if !run.encloses(from, at) {
+                    return Err(Fault::Ill("snapshot root is outside the target scope".into()));
+                }
+                if from != at {
+                    let lifted = run.lift(from, at, |d| match held {
+                        Held::Type(ty, l) => Held::Type(ty.shift_local(d), l),
+                        Held::Term(t, ty, l) => Held::Term(t.shift_local(d), ty.shift_local(d), l),
+                    })?;
+                    root = run.issue_in(at, run.world(), lifted);
+                }
+            }
+            root_ids.push(st.intern(run, root)?);
         }
         let mut queue: std::collections::VecDeque<(usize, u64)> = (0..st.nodes.len()).map(|id| (id, 0)).collect();
         let mut read = 0u64;

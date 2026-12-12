@@ -582,6 +582,9 @@ inductive Req {
     // (`lib/native/solver/cc_native.hthr`, linked via `heather-linked::cc`) on a
     // flat serialized DAG + equations + disequations buffer.
     CCSolve(words: List<Nat>),
+    // Just this target and the supplied roots, weakened to its scope.
+    // Refuse an unrelated root, even when it has identical syntax.
+    SnapshotAt(target: Handle, roots: List<Handle>, depth: Nat, budget: Nat),
 }
 
 // What the native CutSat solver found (`CutSatSolve`).
@@ -658,6 +661,7 @@ fn Resp(r: Req) → Type {
         ReturnTuple(_) => Checked<List<TupleComponent>>,
         Redex(_) => Checked<RedexInfo>,
         Snapshot(_, _, _) => Checked<SnapInfo>,
+        SnapshotAt(_, _, _, _) => Checked<SnapInfo>,
         BvArith(_, _) => Checked<Handle>,
         CutSatSolve(_, _) => Checked<CutSatVerdict>,
         CCSolve(_) => Checked<CCVerdict>,
@@ -702,6 +706,11 @@ fn bv_arith_at(goal: Handle, facts: List<Expr>) → Tac<Checked<Handle>> { ask(B
 fn ring_at(goal: Handle, facts: List<Expr>) → Tac<Checked<Handle>> { ask(RingEq(goal, facts)) }
 // The goal, its locals and `roots` as one DAG (`Snapshot`).
 fn snapshot(roots: List<Handle>, depth: Nat, budget: Nat) → Tac<Checked<SnapInfo>> { ask(Snapshot(roots, depth, budget)) }
+// Just the target and roots in its scope. The caller supplies the locals.
+fn snapshot_at(target: Handle, roots: List<Handle>, depth, budget: Nat) → Tac<Checked<SnapInfo>> {
+    ask(SnapshotAt(target, roots, depth, budget))
+}
+
 // The goal and its locals as one DAG, at a default budget.
 fn goal_snapshot() → Tac<Checked<SnapInfo>> { ask(Snapshot([], 64, 4096)) }
 // Run the Heather-compiled native x86-64 CutSat solver on a serialized flat buffer.
@@ -891,6 +900,7 @@ fn fit(r: Req, a: Answer) → Fit<Resp(r)> {
         ReturnTuple(_) => match a { AReturnTuple(c) => Fits(c), _ => Mismatch },
         Redex(_) => match a { ARedex(c) => Fits(c), _ => Mismatch },
         Snapshot(_, _, _) => match a { ASnapshot(c) => Fits(c), _ => Mismatch },
+        SnapshotAt(_, _, _, _) => match a { ASnapshot(c) => Fits(c), _ => Mismatch },
         BvArith(_, _) => match a { AHandle(c) => Fits(c), _ => Mismatch },
         CutSatSolve(_, _) => match a { ACutSat(c) => Fits(c), _ => Mismatch },
         CCSolve(_) => match a { ACC(c) => Fits(c), _ => Mismatch },
@@ -1338,6 +1348,7 @@ fn host_tag(t: Tac<Expr>) → Nat {
             BvArith(_, _) => 50,
             CutSatSolve(_, _) => 51,
             CCSolve(_) => 52,
+            SnapshotAt(_, _, _, _) => 53,
         },
     }
 }
@@ -1405,6 +1416,7 @@ fn host_handle(t: Tac<Expr>) → Nat {
             RingEq(goal, _) => goal.id,
             BvArith(goal, _) => goal.id,
             Spine(h) => h.id,
+            SnapshotAt(h, _, _, _) => h.id,
             Absurd(_, goal) => goal.id,
             Unfold(h) => h.id,
             Repr(ty) => ty.id,
@@ -1933,7 +1945,7 @@ fn host_no_redex(why: String) → Answer { ARedex(Refused(why)) }
 
 // `Snapshot`'s roots, read one at a time, and its depth and budget.
 fn host_snap_roots(t: Tac<Expr>) → List<Handle> {
-    match t { Pure(_) => [], Ask(r, _) => match r { Snapshot(roots, _, _) => roots, _ => [] } }
+    match t { Pure(_) => [], Ask(r, _) => match r { Snapshot(roots, _, _) => roots, SnapshotAt(_, roots, _, _) => roots, _ => [] } }
 }
 
 fn handles_len(hs: List<Handle>) → Nat { match hs { Nil => 0, Cons(_, rest) => handles_len(rest) + 1 } }
@@ -1947,11 +1959,11 @@ fn host_snap_root_count(t: Tac<Expr>) → Nat { handles_len(host_snap_roots(t)) 
 fn host_snap_root(t: Tac<Expr>, i: Nat) → Nat { handles_at(host_snap_roots(t), i) }
 
 fn host_snap_depth(t: Tac<Expr>) → Nat {
-    match t { Pure(_) => 0, Ask(r, _) => match r { Snapshot(_, d, _) => d, _ => 0 } }
+    match t { Pure(_) => 0, Ask(r, _) => match r { Snapshot(_, d, _) => d, SnapshotAt(_, _, d, _) => d, _ => 0 } }
 }
 
 fn host_snap_budget(t: Tac<Expr>) → Nat {
-    match t { Pure(_) => 0, Ask(r, _) => match r { Snapshot(_, _, b) => b, _ => 0 } }
+    match t { Pure(_) => 0, Ask(r, _) => match r { Snapshot(_, _, b) => b, SnapshotAt(_, _, _, b) => b, _ => 0 } }
 }
 
 // `Snapshot`'s answer is built back to front, so each step is a `Cons`:
