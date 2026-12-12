@@ -13,6 +13,7 @@
 // three of the four are taken. Backward shifting stops at an empty slot, and
 // at a full table it is wrong (`word_map_laws.hthr`'s negative control), as
 // Knuth's Algorithm R (TAOCP 6.4) takes fewer keys than slots.
+import bool;
 import omega;
 import runtime_data;
 
@@ -59,13 +60,15 @@ runtime fn WordMap::get(self m: WordMap, k: u64) → u64 { m.find_at(k, word_map
 // slot looked at next. An entry whose probe passed the hole moves into it,
 // leaving its own slot the hole; the first empty slot ends the shift, the
 // hole cleared and the count one less. 1 when done, 2 past the budget.
+// Reuse the two slot guards at each access. Re-solving their bounds
+// under the hash and distance tests can exhaust the tactic budget.
 runtime fn WordMap::shift_at(self m: WordMap, i, j, left: u64) → Mutated<WordMap, u64> decreases left.toNat() {
     if more: 0 < left {
         if lt: j < 4 {
             if li: i < 4 {
-                if empty: m.keys.at(j) = 0 { Mutated(m with { keys = m.keys.put(i, 0), count = m.count - 1 }, 1) }
-                else if moves: (j - i).band(3) <= (j - word_map_home(m.keys.at(j))).band(3) {
-                    @shift_at(m with { keys = m.keys.put(i, m.keys.at(j)), vals = m.vals.put(i, m.vals.at(j)) }, j, (j + 1).band(3), left - 1)
+                if empty: m.keys.at(j, inside := lt) = 0 { Mutated(m with { keys = m.keys.put(i, 0, inside := li), count = m.count - 1 }, 1) }
+                else if moves: (j - i).band(3) <= (j - word_map_home(m.keys.at(j, inside := lt))).band(3) {
+                    @shift_at(m with { keys = m.keys.put(i, m.keys.at(j, inside := lt), inside := li), vals = m.vals.put(i, m.vals.at(j, inside := lt), inside := li) }, j, (j + 1).band(3), left - 1)
                 }
                 else { @shift_at(m, i, (j + 1).band(3), left - 1) }
             } else { Mutated(m, 2) }
