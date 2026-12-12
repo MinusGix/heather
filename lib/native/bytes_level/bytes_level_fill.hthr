@@ -5,6 +5,7 @@ import bytes_memory;
 import bytes_level;
 import bytes_level_lower;
 import bytes_level_refinement;
+import bytes_level_scope;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import function_ir;
@@ -54,23 +55,58 @@ generate decidable_eq(Body);
 
 fn StosWidth::shift(self w: StosWidth) → Nat { match w { StosD => 2, StosQ => 3 } }
 
-fn fill_regs() → List<Typed> { [word_id(9), word_id(10), ref_id(11), word_id(12), word_id(13)] }
-fn fill_next() → List<Typed> { [word_id(9), word_id(10), ref_id(24), word_id(25), word_id(28)] }
-
-fn fill_write(w: StosWidth) → Body {
-    Seq(Leaf([]), Seq(Leaf([Compute(ShiftLeft(64, 21, 13, w.shift())), Offset(22, 11, 21), Store(w.size(), 64, 22, 9),
-        Compute(Const(64, 23, 0)), Offset(24, 11, 23), Compute(Move(64, 25, 12))]),
-        Seq(Leaf([Compute(Const(64, 27, 1)), Compute(Add(64, 28, 13, 27))]), Again(fill_next()))))
+// The loop's binders are local. The two captured words can appear in
+// either order. Their roles come from the actual inputs to the loop.
+record FillIds {
+    seed: Nat,
+    reversed: Bool,
+    value: Nat,
+    limit: Nat,
+    base: Nat,
+    copy: Nat,
+    index: Nat,
+    test: Nat,
+    shift: Nat,
+    address: Nat,
+    zero: Nat,
+    next_base: Nat,
+    next_copy: Nat,
+    one: Nat,
+    next_index: Nat,
+    outputs: List<Typed>,
 }
 
-fn fill_pass(w: StosWidth) → Body {
-    Seq(Leaf([Compute(UnsignedLessThan(64, 19, 13, 10))]), Branch(19, fill_write(w), Leave(fill_regs())))
+fn captures<A>(rev: Bool, value, limit: A, tail: List<A>) → List<A> {
+    match rev { True => Cons(limit, Cons(value, tail)), False => Cons(value, Cons(limit, tail)) }
 }
 
-fn fill_body(w: StosWidth, spare: Nat) → Body {
-    Seq(Seq(Leaf([Compute(Const(64, 3, 0))]), Seq(
-        Loop([word_id(2), word_id(1), ref_id(0), word_id(1), word_id(3)], fill_regs(), fill_pass(w),
-            [word_id(29), word_id(30), ref_id(31), word_id(32), word_id(33)]), Leaf([]))),
+theorem capture_words(rev: Bool, v: Valuation(), value, limit: Nat, rest: List<Typed>):
+    words_of(v, typed_ids(captures(rev, word_id(value), word_id(limit), rest))) =
+    captures(rev, v(64, value), v(64, limit), words_of(v, typed_ids(rest))) {
+    match rev { _ => refl }
+}
+
+fn fill_regs(i: FillIds) → List<Typed> {
+    captures(i.reversed, word_id(i.value), word_id(i.limit), [ref_id(i.base), word_id(i.copy), word_id(i.index)])
+}
+fn fill_next(i: FillIds) → List<Typed> {
+    captures(i.reversed, word_id(i.value), word_id(i.limit), [ref_id(i.next_base), word_id(i.next_copy), word_id(i.next_index)])
+}
+
+fn fill_write(i: FillIds, w: StosWidth) → Body {
+    Seq(Leaf([]), Seq(Leaf([Compute(ShiftLeft(64, i.shift, i.index, w.shift())), Offset(i.address, i.base, i.shift), Store(w.size(), 64, i.address, i.value),
+        Compute(Const(64, i.zero, 0)), Offset(i.next_base, i.base, i.zero), Compute(Move(64, i.next_copy, i.copy))]),
+        Seq(Leaf([Compute(Const(64, i.one, 1)), Compute(Add(64, i.next_index, i.index, i.one))]), Again(fill_next(i)))))
+}
+
+fn fill_pass(i: FillIds, w: StosWidth) → Body {
+    Seq(Leaf([Compute(UnsignedLessThan(64, i.test, i.index, i.limit))]), Branch(i.test, fill_write(i, w), Leave(fill_regs(i))))
+}
+
+fn fill_body(i: FillIds, w: StosWidth, spare: Nat) → Body {
+    Seq(Seq(Leaf([Compute(Const(64, i.seed, 0))]), Seq(
+        Loop(captures(i.reversed, word_id(2), word_id(1), [ref_id(0), word_id(1), word_id(i.seed)]),
+            fill_regs(i), fill_pass(i, w), i.outputs), Leaf([]))),
         Leaf([Compute(Const(64, spare, 0))]))
 }
 
@@ -122,17 +158,17 @@ theorem fill_inc(n, i: u64, lt: i.toNat() < n.toNat()): (i + 1).toNat() <= n.toN
 
 record Cursor { value: u64, limit: u64, base: u64, copy: u64, index: u64 }
 
-fn Cursor::words(self c: Cursor) → List<u64> { [c.value, c.limit, c.base, c.copy, c.index] }
+fn Cursor::words(self c: Cursor, rev: Bool) → List<u64> { captures(rev, c.value, c.limit, [c.base, c.copy, c.index]) }
 fn Cursor::more(self c: Cursor) → Cursor { Cursor(c.value, c.limit, c.base, c.copy, c.index + 1) }
 fn Cursor::addr(self c: Cursor, w: StosWidth) → u64 { c.base + c.index.shift_left(w.shift()) }
 fn Cursor::left(self c: Cursor) → u64 { c.limit - c.index }
 fn Cursor::Fits(self c: Cursor) → Type { c.index.toNat() <= c.limit.toNat() }
-fn cursor(v: Valuation()) → Cursor { Cursor(v(64, 9), v(64, 10), v(64, 11), v(64, 12), v(64, 13)) }
+fn cursor(i: FillIds, v: Valuation()) → Cursor { Cursor(v(64, i.value), v(64, i.limit), v(64, i.base), v(64, i.copy), v(64, i.index)) }
 
-theorem cursor_inj(a, b: Cursor, eq: a.words() = b.words()): a = b {
-    let read = λ (xs: List<u64>) => Cursor(xs.nth(0).unwrap_or(0), xs.nth(1).unwrap_or(0), xs.nth(2).unwrap_or(0),
-        xs.nth(3).unwrap_or(0), xs.nth(4).unwrap_or(0));
-    cong_fn(read, eq)
+theorem cursor_inj(a, b: Cursor, rev: Bool): a.words(rev) = b.words(rev) → a = b {
+    let read = λ (m: Nat) (n: Nat) (xs: List<u64>) => Cursor(xs.nth(m).unwrap_or(0), xs.nth(n).unwrap_or(0),
+        xs.nth(2).unwrap_or(0), xs.nth(3).unwrap_or(0), xs.nth(4).unwrap_or(0));
+    match rev { True => λ eq => cong_fn(read(1, 0), eq), False => λ eq => cong_fn(read(0, 1), eq) }
 }
 
 fn Wrote(w: StosWidth, spans: Spans, blocks: Blocks, c: Cursor, before, after: Now) → Type {
@@ -140,10 +176,10 @@ fn Wrote(w: StosWidth, spans: Spans, blocks: Blocks, c: Cursor, before, after: N
         (before.heap.put(blocks.written, loc, Piece::plain(w.data(c.value))) = Some(after.heap)))
 }
 
-theorem fill_written(w: StosWidth, spans: Spans, blocks: Blocks, v: Valuation(), answers: RoutineAnswers(), spare: Nat, before, after: Now,
-    lt: v(64, 13).toNat() < v(64, 10).toNat(), h: fill_write(w).Holds(spans, blocks, v, answers, spare, before, after)):
-    (after.io = before.io) ∧ (Wrote(w, spans, blocks, cursor(v), before, after) ∧
-        (words_of(v, typed_ids(fill_next())) = cursor(v).more().words())) {
+theorem fill_written(i: FillIds, w: StosWidth, spans: Spans, blocks: Blocks, v: Valuation(), answers: RoutineAnswers(), spare: Nat, before, after: Now,
+    lt: v(64, i.index).toNat() < v(64, i.limit).toNat(), h: fill_write(i, w).Holds(spans, blocks, v, answers, spare, before, after)):
+    (after.io = before.io) ∧ (Wrote(w, spans, blocks, cursor(i, v), before, after) ∧
+        (words_of(v, typed_ids(fill_next(i))) = cursor(i, v).more().words(i.reversed))) {
     let leaf = h.proof.left.right.proof.left.left;
     let last = h.proof.left.right.proof.left.right;
     let adv = last.proof.left.left;
@@ -154,22 +190,25 @@ theorem fill_written(w: StosWidth, spans: Spans, blocks: Blocks, v: Valuation(),
     let back = zero.proof.right;
     let mv = back.proof.right;
     let store = st.proof.left;
-    let addr: (v(64, 22) = cursor(v).addr(w)) = trans(offset_adds(spans, v, 22, 11, 21, off.proof.left.left),
-        cong_fn(λ (x: u64) => v(64, 11) + x, sh.proof.left.left));
-    let base: (v(64, 24) = v(64, 11)) = trans(offset_adds(spans, v, 24, 11, 23, back.proof.left.left),
-        trans(cong_fn(λ (x: u64) => v(64, 11) + x, zero.proof.left.left), BitVec::add_zero(64, v(64, 11))));
-    let copy: (v(64, 25) = v(64, 12)) = mv.proof.left.left;
-    let inc: (v(64, 28) = v(64, 13) + 1) = trans(adv.left.proof.right.proof.left.left, cong_fn(λ (x: u64) => v(64, 13) + x, adv.left.proof.left.left));
+    let addr: (v(64, i.address) = cursor(i, v).addr(w)) = trans(offset_adds(spans, v, i.address, i.base, i.shift, off.proof.left.left),
+        cong_fn(λ (x: u64) => v(64, i.base) + x, sh.proof.left.left));
+    let base: (v(64, i.next_base) = v(64, i.base)) = trans(offset_adds(spans, v, i.next_base, i.base, i.zero, back.proof.left.left),
+        trans(cong_fn(λ (x: u64) => v(64, i.base) + x, zero.proof.left.left), BitVec::add_zero(64, v(64, i.base))));
+    let copy: (v(64, i.next_copy) = v(64, i.copy)) = mv.proof.left.left;
+    let inc: (v(64, i.next_index) = v(64, i.index) + 1) = trans(adv.left.proof.right.proof.left.left, cong_fn(λ (x: u64) => v(64, i.index) + x, adv.left.proof.left.left));
     let same: (off.witness = before.heap) = trans(off.proof.left.right, trans(sh.proof.left.right, h.proof.left.left.left));
     let done: (after.heap = st.witness) = trans(cong_fn(λ (x: Now) => x.heap, last.proof.left.right),
         trans(adv.left.proof.right.proof.right, trans(adv.left.proof.right.proof.left.right, trans(adv.left.proof.left.right,
         trans(mv.proof.right, trans(mv.proof.left.right, trans(back.proof.left.right, zero.proof.left.right)))))));
     let io: (after.io = before.io) = trans(cong_fn(λ (x: Now) => x.io, last.proof.left.right), trans(adv.right, trans(leaf.right, h.proof.left.left.right)));
     let put = store.proof.right;
-    let bytes = fill_data(w, v(64, 9));
+    let out: List<u64> = [v(64, i.next_base), v(64, i.next_copy), v(64, i.next_index)];
+    let show_next: (out = [v(64, i.base), v(64, i.copy), v(64, i.index) + 1]) = rewrite(base, copy, inc, refl);
+    let bytes = fill_data(w, v(64, i.value));
     ⟨io, ⟨⟨lt,
         Exists(store.witness, ⟨trans(sym(addr), store.proof.left), rewrite(sym(same), done, sym(bytes), put)⟩)⟩,
-        { let eq: ([v(64, 9), v(64, 10), v(64, 24), v(64, 25), v(64, 28)] = cursor(v).more().words()) = rewrite(base, copy, inc, refl); eq }⟩⟩
+        trans(capture_words(i.reversed, v, i.value, i.limit, [ref_id(i.next_base), word_id(i.next_copy), word_id(i.next_index)]),
+            cong_fn(λ (tail: List<u64>) => captures(i.reversed, v(64, i.value), v(64, i.limit), tail), show_next))⟩⟩
 }
 
 fn Cursor::Trace(self c: Cursor, w: StosWidth, spans: Spans, blocks: Blocks, end: u64 → Heap → Type, n: Nat, before: Now) → Type {
@@ -187,60 +226,61 @@ theorem prepend_write(c: Cursor, w: StosWidth, spans: Spans, blocks: Blocks, end
         rewrite(sym(next), sym(count), rest)⟩)⟩)⟩
 }
 
-fn FillPass(w: StosWidth, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), spare: Nat) → Valuation() → Now → Now → Type {
-    λ (v: Valuation()) (before: Now) (after: Now) => fill_pass(w).Holds(spans, blocks, v, answers, spare, before, after)
+fn FillPass(i: FillIds, w: StosWidth, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), spare: Nat) → Valuation() → Now → Now → Type {
+    λ (v: Valuation()) (before: Now) (after: Now) => fill_pass(i, w).Holds(spans, blocks, v, answers, spare, before, after)
 }
-fn fill_end(w: StosWidth) → Valuation() → Option<Turn> { λ (v: Valuation()) => fill_pass(w).turn(v) }
+fn fill_end(i: FillIds, w: StosWidth) → Valuation() → Option<Turn> { λ (v: Valuation()) => fill_pass(i, w).turn(v) }
 
 // Isolate the local proof from both uses of loop induction. No client of
 // the model needs to know which registers supplied the cursor.
-fn fill_model(w: StosWidth, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), spare: Nat) → LoopModel<Cursor> {
-    LoopModel<Cursor>(fill_regs(), FillPass(w, spans, blocks, answers, spare), fill_end(w), Cursor::words,
+fn fill_model(i: FillIds, w: StosWidth, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), spare: Nat) → LoopModel<Cursor> {
+    LoopModel<Cursor>(fill_regs(i), FillPass(i, w, spans, blocks, answers, spare), fill_end(i, w), λ c => c.words(i.reversed),
         λ c _ => c.Fits(),
         λ c a d b => (d = c.more()) ∧ ((b.io = a.io) ∧ Wrote(w, spans, blocks, c, a, b)),
         λ c a _ b => (b.io = a.io) ∧ ((c.left() = 0) ∧ (b.heap = a.heap)))
 }
 
-theorem fill_refines(w: StosWidth, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), spare: Nat):
-    fill_model(w, spans, blocks, answers, spare).Refines() {
+theorem fill_refines(i: FillIds, w: StosWidth, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), spare: Nat):
+    fill_model(i, w, spans, blocks, answers, spare).Refines() {
     λ c before fits v eq after h t turned => {
-        let a = cursor(v);
-        let outcome = λ (z: Cursor) (e: Turn) => fill_model(w, spans, blocks, answers, spare).Turned(z, before, after, e.again, words_of(v, typed_ids(e.ids)));
-        let same = cursor_inj(a, c, eq);
-        let bound: (v(64, 13).toNat() <= v(64, 10).toNat()) = j(sym(same), λ z _ => z.Fits(), fits);
+        let a = cursor(i, v);
+        let outcome = λ (z: Cursor) (e: Turn) => fill_model(i, w, spans, blocks, answers, spare).Turned(z, before, after, e.again, words_of(v, typed_ids(e.ids)));
+        let read = capture_words(i.reversed, v, i.value, i.limit, [ref_id(i.base), word_id(i.copy), word_id(i.index)]);
+        let same = cursor_inj(a, c, i.reversed, trans(sym(read), eq));
+        let bound: (v(64, i.index).toNat() <= v(64, i.limit).toNat()) = j(sym(same), λ z _ => z.Fits(), fits);
         let head = h.proof.left.left;
-        let test: (v(1, 19).head_bit() = v(64, 13).unsigned_lt_bit(v(64, 10))) = cong_fn(λ (b: BitVec(1)) => b.head_bit(), head.left.proof.left.left);
+        let test: (v(1, i.test).head_bit() = v(64, i.index).unsigned_lt_bit(v(64, i.limit))) = cong_fn(λ (b: BitVec(1)) => b.head_bit(), head.left.proof.left.left);
         let heap: (h.witness.heap = before.heap) = trans(head.left.proof.right, head.left.proof.left.right);
         j(same, λ z _ => outcome(z, t),
-            (match v(1, 19).head_bit() as λ b =>
-                (b = v(64, 13).unsigned_lt_bit(v(64, 10))) →
-                (match b as λ _ => Type { True => fill_write(w).Holds(spans, blocks, v, answers, spare, h.witness, after), False => after = h.witness }) →
-                ((match b { True => Some(Turn(True, fill_next())), False => Some(Turn(False, fill_regs())) }) = Some(t)) →
+            (match v(1, i.test).head_bit() as λ b =>
+                (b = v(64, i.index).unsigned_lt_bit(v(64, i.limit))) →
+                (match b as λ _ => Type { True => fill_write(i, w).Holds(spans, blocks, v, answers, spare, h.witness, after), False => after = h.witness }) →
+                ((match b { True => Some(Turn(True, fill_next(i))), False => Some(Turn(False, fill_regs(i))) }) = Some(t)) →
                 outcome(a, t) {
                 True => λ bit yes edge => {
-                    let lt = v(64, 13).lt_of_unsigned_lt_bit(v(64, 10), sym(bit));
-                    let wrote = fill_written(w, spans, blocks, v, answers, spare, h.witness, after, lt, yes);
-                    j(Option::some_inj(Turn(True, fill_next()), t, edge), λ e _ => outcome(a, e),
+                    let lt = v(64, i.index).lt_of_unsigned_lt_bit(v(64, i.limit), sym(bit));
+                    let wrote = fill_written(i, w, spans, blocks, v, answers, spare, h.witness, after, lt, yes);
+                    j(Option::some_inj(Turn(True, fill_next(i)), t, edge), λ e _ => outcome(a, e),
                         Exists(a.more(), ⟨wrote.right.right, ⟨fill_inc(a.limit, a.index, lt),
                             ⟨refl, ⟨trans(wrote.left, head.right), ⟨lt, Exists(wrote.right.left.right.witness,
                                 ⟨wrote.right.left.right.proof.left, rewrite(sym(heap), wrote.right.left.right.proof.right)⟩)⟩⟩⟩⟩⟩))
                 },
                 False => λ bit no edge => {
-                    let ge = v(64, 13).ge_of_unsigned_lt_bit_false(v(64, 10), sym(bit));
-                    let equal: (v(64, 10) = v(64, 13)) = BitVec::toNat_inj(64, omega());
-                    let left: (v(64, 10) - v(64, 13) = 0) = rewrite(equal, BitVec::sub_eq_add_neg(64, v(64, 13), v(64, 13)), BitVec::add_neg(64, v(64, 13)));
-                    j(Option::some_inj(Turn(False, fill_regs()), t, edge), λ e _ => outcome(a, e),
+                    let ge = v(64, i.index).ge_of_unsigned_lt_bit_false(v(64, i.limit), sym(bit));
+                    let equal: (v(64, i.limit) = v(64, i.index)) = BitVec::toNat_inj(64, omega());
+                    let left: (v(64, i.limit) - v(64, i.index) = 0) = rewrite(equal, BitVec::sub_eq_add_neg(64, v(64, i.index), v(64, i.index)), BitVec::add_neg(64, v(64, i.index)));
+                    j(Option::some_inj(Turn(False, fill_regs(i)), t, edge), λ e _ => outcome(a, e),
                         ⟨trans(cong_fn(λ (x: Now) => x.io, no), head.right), ⟨left, trans(cong_fn(λ (x: Now) => x.heap, no), heap)⟩⟩)
                 },
             })(test, h.proof.left.right, turned))
     }
 }
 
-theorem fill_complete(w: StosWidth, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), spare, n: Nat):
+theorem fill_complete(i: FillIds, w: StosWidth, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), spare, n: Nat):
     (c: Cursor) → (before: Now) → c.Fits() → (final: List<u64>) → (after: Now) →
-    PassesHold(FillPass(w, spans, blocks, answers, spare), fill_regs(), fill_end(w), n, c.words(), before, final, after) →
+    PassesHold(FillPass(i, w, spans, blocks, answers, spare), fill_regs(i), fill_end(i, w), n, c.words(i.reversed), before, final, after) →
     (after.io = before.io) ∧ Exists<Nat>(λ k => c.Trace(w, spans, blocks, Filled(after.heap), k, before)) {
-    fill_model(w, spans, blocks, answers, spare).complete(fill_refines(w, spans, blocks, answers, spare),
+    fill_model(i, w, spans, blocks, answers, spare).complete(fill_refines(i, w, spans, blocks, answers, spare),
         λ c a _ z => (z.io = a.io) ∧ Exists<Nat>(λ k => c.Trace(w, spans, blocks, Filled(z.heap), k, a)),
         λ c a out b done => ⟨done.left, Exists(0, done.right)⟩,
         λ c a d b step out z tail => ⟨trans(tail.left, step.right.left), Exists(tail.right.witness + 1,
@@ -250,49 +290,35 @@ theorem fill_complete(w: StosWidth, spans: Spans, blocks: Blocks, answers: Routi
 
 // A pass has no calls, exits or nested loops. Only its back edge can
 // consume fuel. Even the last turn before exhaustion has done its write.
-fn FillStops(w: StosWidth, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), goes: RoutineStops(), x: Stop, spare: Nat) →
+fn FillStops(i: FillIds, w: StosWidth, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), goes: RoutineStops(), x: Stop, spare: Nat) →
     Valuation() → Nat → Now → Type {
-    λ (v: Valuation()) (fuel: Nat) (now: Now) => fill_pass(w).Stops(spans, blocks, v, answers, goes, x, spare, fuel, now)
-}
-
-theorem no_fill_stop(w: StosWidth, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), goes: RoutineStops(), x: Stop, spare: Nat,
-    v: Valuation(), fuel: Nat, now: Now, h: FillStops(w, spans, blocks, answers, goes, x, spare)(v, fuel, now)): False {
-    match h {
-        Inl(never) => never,
-        Inr(step) => (match v(1, 19).head_bit() as λ b => (match b as λ _ => Type {
-            False => False, True => fill_write(w).Stops(spans, blocks, v, answers, goes, x, spare, fuel, step.witness),
-        }) → False {
-            False => λ never => never,
-            True => λ yes => match yes {
-                Inl(never) => never,
-                Inr(a) => match a.proof.right {
-                    Inl(never) => never,
-                    Inr(b) => match b.proof.right { Inl(never) => never, Inr(d) => d.proof.right },
-                },
-            },
-        })(step.proof.right),
-    }
+    λ (v: Valuation()) (fuel: Nat) (now: Now) => fill_pass(i, w).Stops(spans, blocks, v, answers, goes, x, spare, fuel, now)
 }
 
 fn Prefix() → u64 → Heap → Type { λ (_: u64) (_: Heap) => True }
 
-theorem fill_prefix(w: StosWidth, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), goes: RoutineStops(), x: Stop, spare, fuel: Nat):
+theorem fill_prefix(i: FillIds, w: StosWidth, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), goes: RoutineStops(), x: Stop, spare, fuel: Nat):
     (c: Cursor) → (before: Now) → c.Fits() →
-    LaterStop(FillPass(w, spans, blocks, answers, spare), FillStops(w, spans, blocks, answers, goes, x, spare), fill_regs(), fill_end(w), x.ZeroAt(), fuel)(c.words(), before) →
+    LaterStop(FillPass(i, w, spans, blocks, answers, spare), FillStops(i, w, spans, blocks, answers, goes, x, spare), fill_regs(i), fill_end(i, w), x.ZeroAt(), fuel)(c.words(i.reversed), before) →
     x.Zero(before.io) ∧ c.Trace(w, spans, blocks, Prefix(), fuel, before) {
-    fill_model(w, spans, blocks, answers, spare).prefix(fill_refines(w, spans, blocks, answers, spare),
-        FillStops(w, spans, blocks, answers, goes, x, spare), x.ZeroAt(),
+    fill_model(i, w, spans, blocks, answers, spare).prefix(fill_refines(i, w, spans, blocks, answers, spare),
+        FillStops(i, w, spans, blocks, answers, goes, x, spare), x.ZeroAt(),
         λ c a n => x.Zero(a.io) ∧ c.Trace(w, spans, blocks, Prefix(), n, a),
         λ c a fits zero => ⟨zero, trivial⟩,
-        λ c a fits v eq m stopped => false_elim(no_fill_stop(w, spans, blocks, answers, goes, x, spare, v, m, a, stopped)),
+        λ c a fits v eq m stopped => false_elim(fill_pass(i, w).no_inner_stop(spans, blocks, v, answers, goes, x, spare, m, a, refl, stopped)),
         λ c a d b step m tail => ⟨rewrite(sym(step.right.left), tail.left),
             prepend_write(c, w, spans, blocks, Prefix(), m, a, b, step.right.right, rewrite(sym(step.left), tail.right))⟩, fuel)
 }
 
-fn start_cursor(v: Valuation()) → Cursor { Cursor(v(64, 2), v(64, 1), v(64, 0), v(64, 1), v(64, 3)) }
+fn start_cursor(i: FillIds, v: Valuation()) → Cursor { Cursor(v(64, 2), v(64, 1), v(64, 0), v(64, 1), v(64, i.seed)) }
 
-theorem fill_start_fits(v: Valuation(), zero: v(64, 3) = 0): start_cursor(v).Fits() {
-    let le: (v(64, 3).toNat() <= v(64, 1).toNat()) = rewrite(zero, trivial);
+theorem start_words(i: FillIds, v: Valuation()):
+    words_of(v, typed_ids(captures(i.reversed, word_id(2), word_id(1), [ref_id(0), word_id(1), word_id(i.seed)]))) = start_cursor(i, v).words(i.reversed) {
+    capture_words(i.reversed, v, 2, 1, [ref_id(0), word_id(1), word_id(i.seed)])
+}
+
+theorem fill_start_fits(i: FillIds, v: Valuation(), zero: v(64, i.seed) = 0): start_cursor(i, v).Fits() {
+    let le: (v(64, i.seed).toNat() <= v(64, 1).toNat()) = rewrite(zero, trivial);
     le
 }
 
@@ -300,38 +326,39 @@ fn InputTrace(w: StosWidth, spans: Spans, blocks: Blocks, v: Valuation(), end: u
     FillTrace(w, spans, blocks, v(64, 2), end, n, v(64, 0), v(64, 1), before.heap)
 }
 
-theorem trace_start(w: StosWidth, spans: Spans, blocks: Blocks, v: Valuation(), end: u64 → Heap → Type, n: Nat, before, from: Now,
-    zero: v(64, 3) = 0, same: from.heap = before.heap, h: start_cursor(v).Trace(w, spans, blocks, end, n, from)):
+theorem trace_start(i: FillIds, w: StosWidth, spans: Spans, blocks: Blocks, v: Valuation(), end: u64 → Heap → Type, n: Nat, before, from: Now,
+    zero: v(64, i.seed) = 0, same: from.heap = before.heap, h: start_cursor(i, v).Trace(w, spans, blocks, end, n, from)):
     InputTrace(w, spans, blocks, v, end, n, before) {
     let offset: ((0u64).shift_left(w.shift()) = 0) = match w { _ => refl };
-    let addr: (v(64, 0) + v(64, 3).shift_left(w.shift()) = v(64, 0)) = rewrite(zero, offset, BitVec::add_zero(64, v(64, 0)));
-    let left: (v(64, 1) - v(64, 3) = v(64, 1)) = rewrite(zero, BitVec::sub_zero(64, v(64, 1)));
+    let addr: (v(64, 0) + v(64, i.seed).shift_left(w.shift()) = v(64, 0)) = rewrite(zero, offset, BitVec::add_zero(64, v(64, 0)));
+    let left: (v(64, 1) - v(64, i.seed) = v(64, 1)) = rewrite(zero, BitVec::sub_zero(64, v(64, 1)));
     let goal: FillTrace(w, spans, blocks, v(64, 2), end, n, v(64, 0), v(64, 1), before.heap) =
         rewrite(sym(addr), sym(left), sym(same), h);
     goal
 }
 
-theorem fill_holds(w: StosWidth, spans: Spans, blocks: Blocks, v: Valuation(), answers: RoutineAnswers(), spare: Nat, before, after: Now,
-    h: fill_body(w, spare).Holds(spans, blocks, v, answers, spare, before, after)):
+theorem fill_holds(i: FillIds, w: StosWidth, spans: Spans, blocks: Blocks, v: Valuation(), answers: RoutineAnswers(), spare: Nat, before, after: Now,
+    h: fill_body(i, w, spare).Holds(spans, blocks, v, answers, spare, before, after)):
     (after.io = before.io) ∧ ((v(64, spare) = 0) ∧ Exists<Nat>(λ n => InputTrace(w, spans, blocks, v, Filled(after.heap), n, before))) {
     let body = h.proof.left.left;
     let result = h.proof.left.right;
     let init = body.proof.left.left;
     let looped = body.proof.left.right;
     let passes = looped.proof.left.left;
-    let zero: (v(64, 3) = 0) = init.left.proof.left.left;
-    let final = words_of(v, [29, 30, 31, 32, 33]);
-    let complete = fill_complete(w, spans, blocks, answers, spare, passes.witness, start_cursor(v),
-        body.witness, fill_start_fits(v, zero), final, looped.witness, passes.proof);
+    let zero: (v(64, i.seed) = 0) = init.left.proof.left.left;
+    let final = words_of(v, typed_ids(i.outputs));
+    let complete = fill_complete(i, w, spans, blocks, answers, spare, passes.witness, start_cursor(i, v),
+        body.witness, fill_start_fits(i, v, zero), final, looped.witness,
+        rewrite(sym(start_words(i, v)), passes.proof));
     let same: (after.heap = looped.witness.heap) = trans(result.left.proof.right, trans(result.left.proof.left.right, looped.proof.left.right.left));
     let io = trans(result.right, trans(looped.proof.left.right.right, trans(complete.left, init.right)));
     ⟨io, ⟨result.left.proof.left.left, Exists(complete.right.witness, rewrite(same,
-        trace_start(w, spans, blocks, v, Filled(looped.witness.heap), complete.right.witness, before, body.witness, zero,
+        trace_start(i, w, spans, blocks, v, Filled(looped.witness.heap), complete.right.witness, before, body.witness, zero,
             trans(init.left.proof.right, init.left.proof.left.right), complete.right.proof)))⟩⟩
 }
 
-theorem fill_stops(w: StosWidth, spans: Spans, blocks: Blocks, v: Valuation(), answers: RoutineAnswers(), goes: RoutineStops(), x: Stop,
-    spare, fuel: Nat, before: Now, h: fill_body(w, spare).Stops(spans, blocks, v, answers, goes, x, spare, fuel, before)):
+theorem fill_stops(i: FillIds, w: StosWidth, spans: Spans, blocks: Blocks, v: Valuation(), answers: RoutineAnswers(), goes: RoutineStops(), x: Stop,
+    spare, fuel: Nat, before: Now, h: fill_body(i, w, spare).Stops(spans, blocks, v, answers, goes, x, spare, fuel, before)):
     x.Zero(before.io) ∧ InputTrace(w, spans, blocks, v, Prefix(), fuel + 1, before) {
     match h {
         Inr(never) => false_elim(never.proof.right),
@@ -341,9 +368,10 @@ theorem fill_stops(w: StosWidth, spans: Spans, blocks: Blocks, v: Valuation(), a
                 Inr(never) => false_elim(never.proof.right),
                 Inl(passes) => {
                     let init = body.proof.left;
-                    let zero: (v(64, 3) = 0) = init.left.proof.left.left;
-                    let prefix = fill_prefix(w, spans, blocks, answers, goes, x, spare, fuel + 1, start_cursor(v), body.witness, fill_start_fits(v, zero), passes);
-                    ⟨rewrite(sym(init.right), prefix.left), trace_start(w, spans, blocks, v, Prefix(), fuel + 1, before, body.witness, zero,
+                    let zero: (v(64, i.seed) = 0) = init.left.proof.left.left;
+                    let prefix = fill_prefix(i, w, spans, blocks, answers, goes, x, spare, fuel + 1, start_cursor(i, v), body.witness, fill_start_fits(i, v, zero),
+                        rewrite(sym(start_words(i, v)), passes));
+                    ⟨rewrite(sym(init.right), prefix.left), trace_start(i, w, spans, blocks, v, Prefix(), fuel + 1, before, body.witness, zero,
                         trans(init.left.proof.right, init.left.proof.left.right), prefix.right)⟩
                 },
             },
@@ -416,16 +444,37 @@ fn fill_start(prog: Prog) → Prog { At(prog, 0, Block(fill_moves())) }
 fn fill_result() → List<Instruction> { [MovRI32(Rax, 0)] }
 fn fill_code(prog: Prog, w: StosWidth) → Prog { At(stos_at(fill_start(prog), w), 0, Block(fill_result())) }
 
+// What the machine proof needs from any proposed loop implementation.
+// A recognizer can supply these two functions without exposing its syntax,
+// cursor, iteration invariant or numbering to instruction selection.
+record FillRefinement(body: Body, spare: Nat, w: StosWidth) {
+    complete: (spans: Spans) → (blocks: Blocks) → (v: Valuation()) → (answers: RoutineAnswers()) → (before: Now) → (after: Now) →
+        body.Holds(spans, blocks, v, answers, spare, before, after) →
+        (after.io = before.io) ∧ ((v(64, spare) = 0) ∧ Exists<Nat>(λ n => InputTrace(w, spans, blocks, v, Filled(after.heap), n, before))),
+    prefix: (spans: Spans) → (blocks: Blocks) → (v: Valuation()) → (answers: RoutineAnswers()) → (goes: RoutineStops()) →
+        (x: Stop) → (fuel: Nat) → (before: Now) → body.Stops(spans, blocks, v, answers, goes, x, spare, fuel, before) →
+        x.Zero(before.io) ∧ InputTrace(w, spans, blocks, v, Prefix(), fuel + 1, before),
+}
+
 record FillMatch(body: Body, spare: Nat, file: File) {
     width: StosWidth,
-    shape: body = fill_body(width, spare),
+    ids: FillIds,
+    shape: body = fill_body(ids, width, spare),
     base: FoundAt(file, Held(0, Word), Rdi),
     count: FoundAt(file, Held(1, Word), Rsi),
     value: FoundAt(file, Held(2, Word), Rdx),
 }
 
-fn fill_match(body: Body, spare: Nat, file: File, w: StosWidth) → Option<FillMatch(body, spare, file)> {
-    match body.eq_dec(fill_body(w, spare)) {
+// Build the semantic proof here, outside the executable recognizer.
+theorem fill_refinement(body: Body, spare: Nat, file: File, m: FillMatch(body, spare, file)):
+    FillRefinement(body, spare, m.width) {
+    j(sym(m.shape), λ b _ => FillRefinement(b, spare, m.width), FillRefinement(
+        λ spans blocks v answers => fill_holds(m.ids, m.width, spans, blocks, v, answers, spare),
+        λ spans blocks v answers goes x => fill_stops(m.ids, m.width, spans, blocks, v, answers, goes, x, spare)))
+}
+
+fn fill_match(body: Body, spare: Nat, file: File, i: FillIds, w: StosWidth) → Option<FillMatch(body, spare, file)> {
+    match body.eq_dec(fill_body(i, w, spare)) {
         Inr(_) => None,
         Inl(shape) => match file.found_at(Held(0, Word), Rdi) {
             None => None,
@@ -433,17 +482,53 @@ fn fill_match(body: Body, spare: Nat, file: File, w: StosWidth) → Option<FillM
                 None => None,
                 Some(count) => match file.found_at(Held(2, Word), Rdx) {
                     None => None,
-                    Some(value) => Some(FillMatch(w, shape, base, count, value)),
+                    Some(value) => Some(FillMatch(w, i, shape, base, count, value)),
                 },
             },
         },
     }
 }
 
+// Read a candidate at fixed positions. These projections are untrusted
+// hints. Even a default id that happens to be in use must survive equality
+// against the entire reconstructed body, including every operand.
+fn fill_first(b: Body) → Body { match b { Seq(a, _) => a, _ => Leaf([]) } }
+fn fill_rest(b: Body) → Body { match b { Seq(_, z) => z, _ => Leaf([]) } }
+fn fill_leaf(b: Body) → List<Instr> { match b { Leaf(xs) => xs, _ => [] } }
+fn fill_id(xs: List<Typed>, n: Nat) → Nat { xs.nth(n).unwrap_or(word_id(0)).id }
+fn fill_bound(xs: List<Instr>, n: Nat) → Nat {
+    xs.nth(n).and_then(λ (instr: Instr) => instr.binds()).unwrap_or(word_id(0)).id
+}
+
+fn fill_ids(seed: Nat, inputs, params, outputs: List<Typed>, test: Nat, stores, add: List<Instr>) → FillIds {
+    let rev = fill_id(inputs, 0).same(1);
+    let a = fill_id(params, 0);
+    let b = fill_id(params, 1);
+    FillIds(seed, rev, if rev { b } else { a }, if rev { a } else { b },
+        fill_id(params, 2), fill_id(params, 3), fill_id(params, 4), test,
+        fill_bound(stores, 0), fill_bound(stores, 1), fill_bound(stores, 3), fill_bound(stores, 4), fill_bound(stores, 5),
+        fill_bound(add, 0), fill_bound(add, 1), outputs.take(5))
+}
+
 fn recognize_fill(body: Body, spare: Nat, file: File) → Option<FillMatch(body, spare, file)> {
-    match fill_match(body, spare, file, StosQ) {
-        Some(m) => Some(m),
-        None => fill_match(body, spare, file, StosD),
+    let main = fill_first(body);
+    match fill_first(fill_rest(main)) {
+        Loop(inputs, params, pass, outputs) => match fill_rest(pass) {
+            Branch(test, yes, _) => {
+                let write = fill_rest(yes);
+                let stores = fill_leaf(fill_first(write));
+                let add = fill_leaf(fill_first(fill_rest(write)));
+                let seed = fill_bound(fill_leaf(fill_first(main)), 0);
+                let ids = fill_ids(seed, inputs, params, outputs, test, stores, add);
+                let width: Option<StosWidth> = stores.nth(2).and_then(λ (instr: Instr) => match instr {
+                    Store(bytes, _, _, _) => if bytes.same(4) { Some(StosD) } else { bytes.same(8).then(Some(StosQ)) },
+                    _ => None,
+                });
+                match width { None => None, Some(w) => fill_match(body, spare, file, ids, w) }
+            },
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -508,8 +593,7 @@ theorem fill_emits<M>(body: Body, spare: Nat, file: File, m: FillMatch(body, spa
     let finish = stos_at(start, w);
     let fits = site.program.laid_out_fits(laid);
     ⟨fill_within(prog, w), λ within r here resident held => {
-        let h = fill_holds(w, spans, blocks, v, answers, spare, before, after,
-            j(m.shape, λ b _ => b.Holds(spans, blocks, v, answers, spare, before, after), held.left.left.right.left));
+        let h = fill_refinement(body, spare, file, m).complete(spans, blocks, v, answers, before, after, held.left.left.right.left);
         let run = fill_runs(body, spare, file, m, saves, site, laid, stack, top, spans, loan, blocks, lent, d, s0, prog, within,
             Filled(after.heap), h.right.right.witness, v, before, h.right.right.proof, r.state, here, resident, held.left.left.left, held.left.right);
         let t = run.witness;
@@ -551,8 +635,7 @@ theorem fill_emits_stop<M>(body: Body, spare: Nat, file: File, m: FillMatch(body
     StopsHeap<M>(x, esc, saves, site, stack, spans, v, d, s0, prog, file, body.Stops(spans, blocks, v, answers, goes, x, spare, fuel, before),
         before, x.least(fuel), fill_out(prog, m.width, spare, old)) {
     ⟨fill_within(prog, m.width), λ within r here resident held => {
-        let h = fill_stops(m.width, spans, blocks, v, answers, goes, x, spare, fuel, before,
-            j(m.shape, λ b _ => b.Stops(spans, blocks, v, answers, goes, x, spare, fuel, before), held.left.left.right));
+        let h = fill_refinement(body, spare, file, m).prefix(spans, blocks, v, answers, goes, x, fuel, before, held.left.left.right);
         let run = fill_runs(body, spare, file, m, saves, site, laid, stack, top, spans, loan, blocks, lent, d, s0, prog, within,
             Prefix(), fuel + 1, v, before, h.right, r.state, here, resident, held.left.left.left, held.left.right);
         let t = run.witness;
