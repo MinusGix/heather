@@ -196,12 +196,19 @@ Prefer these over hand-written `j` motives:
   and their premises before the read index. The preservation tactics
   specialize it automatically. Use `facts := [...]` for direct results
   such as count changes. See the [examples](tactics/compositional-automation.md#deriving-write-facts).
+- **Share evidence across defaults** by registering the record containing
+  it with `register def shared: EvidenceRule = EvidenceRule(name_of(Reads));`
+  from `solver_write`. Direct fields can provide equations for transport,
+  premises of write theorems and inputs to observation guards. Keep one
+  proof of the record in scope. See the [worked example](tactics/compositional-automation.md#compositional-evidence-discovery).
 - **Preserve a record invariant** with `by push_inv()` from
   `import solver_push_inv for tactics;` or `import tactics;`. Keep a
   single prior instance in scope. Bind the operation's read equations,
   hit proofs and any one-way implications as ordinary typed locals.
   Local names are immaterial. A decision like `(i: Nat) → i = a ∨ i ≠ a`
-  is relevant when its negative branch supplies a read law's premise.
+  is inferred from a read condition `i ≠ a`. A local decision takes
+  priority. For two coordinates register the decision function with
+  `DecisionRule(name_of(dec_slot_pair), 2)` from `solver_transition`.
   The tactic also consults registered write laws, including length
   preservation. See the defaults used by `swiss_update_valid`, `swiss_insert_fresh_valid` and
   `swiss_remove_present_valid` in [SwissTable](../lib/std/data/swiss_table.hthr).
@@ -212,8 +219,8 @@ Prefer these over hand-written `j` motives:
   [Design and worked example](tactics/compositional-automation.md).
 - **Preserve uniqueness when writing a fresh key** with the same
   `by push_inv()`. For a list, keep `fresh: ¬(∃ j: Nat, xs.nth(j) = Some(key))`
-  in scope and bind `xs.nth_put_same(at, key, inside)`,
-  `xs.nth_put_other(at, key)` and `λ (i: Nat) => i.eq_dec(at)` locally.
+  in scope and bind `xs.nth_put_same(at, key, inside)`
+  and `xs.nth_put_other(at, key)` locally.
   When exactly one read hits the write, the other index would witness
   membership in the old list. For a packed index, the tactic supplies
   both coordinates and proves the required bounds and occupancy from

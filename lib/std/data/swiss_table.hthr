@@ -31,8 +31,8 @@ import world;
 import solver_laws;
 import solver_push_inv for tactics;
 // Clients constructing a result can also omit its preservation proof.
-import solver_transition::{preserve};
-import solver_write::{WriteRule, write_fact};
+import solver_transition::{DecisionRule, preserve};
+import solver_write::{EvidenceRule, WriteRule, write_fact};
 import solver_observation::{ObservationRule, preserve_iff};
 import solver_frame for tactics;
 import triangular_probe;
@@ -1379,13 +1379,6 @@ theorem slot_at_put_other_lane(slots: List<SwissEntry>, ga, la: Nat, e: SwissEnt
     slot_at_put_other(slots, 8 * ga + la, e, 8 * g + l, slot_idx_ne(g, l, ga, la, ll, ll0, ne))
 }
 
-// Specialize the write bounds once, leaving just the read coordinates
-// and the conditions on that read for the transport tactics.
-theorem ctrl_byte_away(ctrl: List<u64>, g0, l0: Nat, tag: u64,
-    g0_lt: g0 < ctrl.len(), l0_lt: l0 < 8, g, lane: Nat, ll: lane < 8, ne: (g = g0 ∧ lane = l0) → False):
-    ctrl_byte_at(ctrl.put(g0, set_ctrl_byte(ctrl_at(ctrl, g0), BitVec::ofNat(l0), tag)), g, lane) = ctrl_byte_at(ctrl, g, lane)
-{ ctrl_byte_at_put_other(ctrl, g0, l0, tag, g, lane, g0_lt, l0_lt, ll, ne) }
-
 theorem vacant_after_write(ctrl: List<u64>, g, l: Nat, tag: u64,
     gl: g < ctrl.len(), ll: l < 8, fit: (tag & 0xff) = tag, ge: 0x80 <= tag):
     ¬SlotFull(ctrl.put(g, set_ctrl_byte(ctrl_at(ctrl, g), BitVec::ofNat(l), tag)), g, l)
@@ -1438,8 +1431,16 @@ theorem ctrl_count_delta(ctrl: List<u64>, g, l: Nat, tag: u64,
 }
 
 register def swiss_put_facts: WriteRule = WriteRule(name_of(List::put), [
-    name_of(ctrl_byte_away), name_of(slot_key_preserved), name_of(slot_at_put_other_lane),
-], facts := [name_of(ctrl_count_delta), name_of(ctrl_byte_at_put_same), name_of(slot_key_written), name_of(slot_value_written), name_of(vacant_after_write)]);
+    name_of(slot_key_preserved), name_of(slot_at_put_other_lane),
+], facts := [name_of(ctrl_count_delta), name_of(ctrl_byte_at_put_same), name_of(slot_key_written), name_of(slot_value_written),
+    name_of(vacant_after_write), name_of(ctrl_byte_at_put_other)]);
+
+// Keep the write-first argument order for callers specializing this
+// law explicitly. The shared defaults below use the original theorem.
+theorem ctrl_byte_away(ctrl: List<u64>, g0, l0: Nat, tag: u64,
+    g0_lt: g0 < ctrl.len(), l0_lt: l0 < 8, g, lane: Nat, ll: lane < 8, ne: (g = g0 ∧ lane = l0) → False):
+    ctrl_byte_at(ctrl.put(g0, set_ctrl_byte(ctrl_at(ctrl, g0), BitVec::ofNat(l0), tag)), g, lane) = ctrl_byte_at(ctrl, g, lane)
+{ by write_fact() }
 
 // Collect the written byte, the reads away from it and both counter
 // equations at the concrete control write.
@@ -1450,6 +1451,12 @@ record CtrlWrite(ctrl, after: List<u64>, g, l: Nat, tag: u64) {
     counts: (list_count_full(after) + byte_is_full(ctrl_byte(ctrl_at(ctrl, g), l)) = list_count_full(ctrl) + byte_is_full(tag)) ∧
         (list_count_empty(after) + byte_is_empty(ctrl_byte(ctrl_at(ctrl, g), l)) = list_count_empty(ctrl) + byte_is_empty(tag)) := by write_fact(),
 }
+
+// The two preservation defaults share the same control read. The key
+// equation for a value update comes from the old membership witness.
+register def ctrl_evidence: EvidenceRule = EvidenceRule(name_of(CtrlWrite));
+register def key_evidence: EvidenceRule = EvidenceRule(name_of(HasKeyAt));
+register def lane_decision: DecisionRule = DecisionRule(name_of(dec_slot_pair), 2);
 
 // An empty lane away from the write was already empty. Only the written
 // lane needs a reason why the old group had an empty lane.
@@ -1477,7 +1484,6 @@ theorem swiss_update_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
 {
     let idx = 8 * g0 + l0;
     let sl_lt: (idx < slots.len()) = omega(hk0.group_lt, hk0.lane_lt, v.ctrl_len, v.slots_len);
-    let prior_key = hk0.key_eq;
     InsertResultSpec(
         maps_key := Exists(g0, Exists(l0, HasBindingAt())),
     )
@@ -1514,7 +1520,6 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
     let aw2 = set_ctrl_byte(aw, BitVec::ofNat(la), h2);
     let ctrl2 = ctrl.put(ga, aw2);
     let slots2 = slots.put(idx0, SwissEntry(key, val));
-    let changed = λ (g: Nat) (l: Nat) => dec_slot_pair(g, l, ga, la);
     let cw: CtrlWrite(ctrl, ctrl2, ga, la, h2) = CtrlWrite();
     let old_b = ctrl_byte(aw, la);
     let old_ge_80: (0x80 <= old_b) = match h_avail {

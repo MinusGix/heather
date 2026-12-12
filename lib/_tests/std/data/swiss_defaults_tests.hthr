@@ -66,7 +66,6 @@ theorem binding_written(ctrl: List<u64>, slots: List<SwissEntry>, g, l: Nat, k, 
     old: HasKeyAt(ctrl, slots, g, l, k), inside: 8 * g + l < slots.len()):
     HasBindingAt(ctrl, slots.put(8 * g + l, SwissEntry(k, v)), g, l, k, v)
 {
-    let prior_key = old.key_eq;
     HasBindingAt()
 }
 
@@ -75,7 +74,6 @@ theorem wrong_payload(ctrl: List<u64>, slots: List<SwissEntry>, g, l: Nat, k, v,
     old: HasKeyAt(ctrl, slots, g, l, k), inside: 8 * g + l < slots.len()):
     HasBindingAt(ctrl, slots.put(8 * g + l, SwissEntry(k, v)), g, l, k, other)
 {
-    let prior_key = old.key_eq;
     HasBindingAt()
 }
 
