@@ -83,16 +83,6 @@ fn write_receiver(fuel: Nat, trigger: GlobalRef, h: Handle) → Tac<Handle> {
     }
 }
 
-// The conclusion matcher works over types. Quoting the write on both
-// sides of an equation gives it a typed pattern, without invoking a
-// simplifier or searching for an equality proof.
-fn write_pattern(bs: List<Opened>, h: Handle) → Expr {
-    match bs {
-        Nil => Equation(Hd(h), Hd(h)),
-        Cons(b, rest) => Pi(b.local.ref, write_pattern(rest, h)),
-    }
-}
-
 fn write_prefix(bs: List<Opened>, slots: List<Option<Handle>>) → List<Option<Handle>> {
     match bs {
         Nil => [],
@@ -130,7 +120,7 @@ fn derive_read(name: String, trigger: GlobalRef, target: Handle, ls: List<LocalI
     match stmt.head {
         HEq(a, _) => {
             let h <- write_receiver(5, trigger, a);
-            let pat <- as_type(write_pattern(stmt.binders, h)).or_fail("write: ");
+            let pat <- as_type(call_pattern(stmt.binders, h)).or_fail("write: ");
             let slots <- match_conclusion(pat, target).or_fail("write: ");
             let prefix = write_prefix(stmt.binders, slots);
             let p <- complete(apply_slots(prefix, Global(r), ty, ls, write_premise(projected), []));

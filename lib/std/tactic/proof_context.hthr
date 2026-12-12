@@ -27,6 +27,16 @@ fn statement_view(limit: Nat, ty: Handle) → Tac<StatementView> {
     }
 }
 
+// The conclusion matcher works over types. Quoting a call on both
+// sides of an equation gives it a typed pattern, without invoking a
+// simplifier or searching for an equality proof.
+fn call_pattern(bs: List<Opened>, h: Handle) → Expr {
+    match bs {
+        Nil => Equation(Hd(h), Hd(h)),
+        Cons(b, rest) => Pi(b.local.ref, call_pattern(rest, h)),
+    }
+}
+
 record TypedProof { proof: Expr, ty: Handle }
 
 fn prepare_proofs(es: List<Expr>) → Tac<List<TypedProof>> {
