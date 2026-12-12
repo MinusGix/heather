@@ -127,6 +127,11 @@ import a collection just to reason about complement.
 
 ## How to judge a change
 
+Run [`scripts/bench-native --kernels`](../native/native-benchmarking.md#levenshtein-and-crc32)
+to compare the two optimizer settings, C Myers and the row algorithms.
+The empty cases measure setup. Compare the one-pattern runs with C's
+generic and fixed-length lookups to guide specialization work.
+
 Use the [build and benchmark recipe](../../examples/owned-native/README.md#levenshtein-distance)
 and [native integration test](../../crates/cli/tests/native_dropin.rs).
 Short independent pairs expose setup costs. Reusing one pattern across

@@ -112,6 +112,9 @@ as memchr8.s -o memchr8.o
 cc client.c memchr_abi.c memchr8.o      # memchr_abi.c: void *memchr(const void *, int, size_t) over memchr8
 ```
 
+[Benchmark CRC32](../../docs/native/native-benchmarking.md#levenshtein-and-crc32)
+with and without table preparation using `scripts/bench-native --kernels`.
+
 `crc.hthr` holds `crc32`, zlib's CRC-32, whose 256-word table is a stack
 array (`let mut t = List::on_stack(0u32, 256);`, lib/lang/ownership/owned_stack.hthr):
 the C caller passes only the CRC and the bytes, and the `.s` shim carves the
@@ -239,6 +242,11 @@ branch choice. In `below_255`, input 255 still takes the fallback.
 See [how the proofs work](../../docs/native/optimizer-design.md#122-asking-for-a-local-fact).
 
 ## Levenshtein distance
+
+Run [`scripts/bench-native --kernels`](../../docs/native/native-benchmarking.md#levenshtein-and-crc32)
+to compare both optimizer modes with C Myers, including repeated patterns.
+The command also benchmarks CRC32 against C and system zlib and writes a
+standalone HTML report.
 
 The [Levenshtein tracker](../../docs/library/levenshtein-design.md) covers
 library candidates, proof friction and optimizer experiments.

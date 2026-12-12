@@ -14,8 +14,12 @@ against Rust baselines ([Data structures](#data-structures)). Owning issue:
 
 ## Running it
 
+For the [Levenshtein and CRC32 comparison](#levenshtein-and-crc32)
+against C and system zlib, run `scripts/bench-native --kernels`.
+The linked benchmark modes run separately.
+
 ```
-scripts/bench-native                 # measure everything and print the table
+scripts/bench-native                 # measure the linked suite and print the table
 scripts/bench-native --check         # compare against the snapshot
 scripts/bench-native --save          # record a new snapshot
 scripts/bench-native --quick --no-compile   # iterate: shapes, a minute
@@ -35,6 +39,77 @@ the dev profile builds that crate at opt-level 3 for its tests, and a
 profile of its own so it never clobbers the dev profile's artifacts. A full run is dominated by the cold compiles: each SHA-256
 export is compiled from an empty image store, which takes minutes. `--quick`
 compiles only `sha256_compress`.
+
+## Levenshtein and CRC32
+
+Run `scripts/bench-native --kernels` on Linux x86-64 with POPCNT, a C11
+compiler, zlib development files and Python 3.8 or newer. For a smoke test
+append `--quick`. To reduce migration noise, prefix the command with
+`taskset -c N` for an available CPU. Use `CC` or `HEATHER` to select a
+compiler. By default the [driver](../../perf/bench/kernels/run.sh) builds
+the release CLI and compiles the C peers with `cc -O3 -mpopcnt`.
+
+This mode compiles the [owned examples](../../examples/owned-native/README.md)
+directly, including certification, in default and `--no-optimize` modes.
+The latter skips the bytes-level optimizer. Both still use the same native
+lowering. The single-row Heather comparison uses default optimization.
+Compilation, input generation and correctness checks are outside the timer.
+The measurements include the System V call boundary. Byte counts cover
+the certified routines and exclude the shim and start code.
+
+### Reading the comparison
+
+Each row gives median nanoseconds per call. Lower is faster. The ratio
+divides the unoptimized time by the optimized one. A value above one
+favors optimization. When the certified bytes match, the report says
+`same`. Even identical routines can differ in timing through alignment,
+scheduling and other noise.
+
+| Workload | What one call includes | What to compare |
+|---|---|---|
+| Distance | Global byte distance for one of 128 independent pattern/text pairs. Myers builds its masks each time. Dimensions are pattern × text bytes. | Compare Heather with C Myers to study code generation. Compare each with its one-row Wagner–Fischer version for algorithm choice. Empty text exposes setup. |
+| Scan | One pattern shared by 128 texts. Each implementation prepares its own table before timing. H rebuild repeats setup for each text. | Compare H rebuild with Heather on the same inputs. C scan accepts short tables. C fixed assumes all 256 entries exist, as in the [specialization experiment](../../examples/owned-native/levenshtein_specialize.hthr). |
+| CRC32 | Seeded CRC-32/ISO-HDLC. Heather, no-opt and C table create the 256-word table every call. Reuse variants prepare it once and include both CRC inversions on every call. | Compare table construction and reuse separately. System zlib's `crc32_z` is a production comparison with its own algorithms and setup policy. |
+
+The [C peers](../../perf/bench/kernels/reference.c) compile separately
+from the [timing loop](../../perf/bench/kernels/bench.c), without LTO.
+The driver checks every input against one-row dynamic programming or
+bit-at-a-time CRC32, then checks each timed batch's sum. Levenshtein
+uses deterministic draws over 26 byte values. CRC32 uses arbitrary bytes,
+zero and nonzero seeds, and up to 128 inputs totaling at most 1 MiB.
+Inputs repeat in memory. These are warm microbenchmarks.
+
+Each method warms up and doubles its batch until it takes at least 4 ms.
+Three rotations give each method every slot three times, for 15 samples
+per Levenshtein result and 21 per CRC32 result. Quick mode uses one
+rotation and a 0.2 ms target. Use full runs for comparisons. Inspect the
+middle 50% of samples before interpreting small differences and repeat
+on the same machine when the distributions overlap.
+
+### Results and follow-up
+
+Each run replaces the local outputs in `target/bench-native/kernels/`.
+Open `report.html` for expandable charts with quartiles. It is a
+self-contained file. `report.txt`, `environment.txt`, `summary.tsv` and
+`samples.tsv` hold the terminal table, machine details, quartiles and
+raw batches. The assembly, certificates and binary stay beside them.
+Use `objdump -d -M intel target/bench-native/kernels/bench` to inspect
+both implementations.
+
+The [cloud run](../../perf/bench/kernels/cloud.tsv) is a reference point.
+This mode has no automatic regression threshold and does not change
+the linked benchmark snapshot. Three observations suggest useful
+optimizer experiments.
+
+* The short-pair gap to C Myers is already visible with an empty
+  pattern and text. GCC emits `rep stosq` to clear the mask table.
+  Try a verified bulk fill and measure the empty case again.
+* Prepared long scans have overlapping Heather and C timings.
+  Compare C scan with C fixed before estimating the payoff from
+  removing the lookup guard.
+* Table reuse closes much of the short CRC gap to zlib. For long
+  inputs both table walkers trail zlib. Investigate processing several
+  bytes per step and combining independent CRCs over the same polynomial.
 
 ## What the table says
 
