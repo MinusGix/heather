@@ -1,0 +1,52 @@
+// Exercise the induction driver's two proof builders directly. The generic
+// element type must be recovered from the applications, without an extra
+// host query for the left side of each equation.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import tactic;
+import solver_induct;
+import proof_context;
+
+fn close_defeq_hint() → Tac<Expr> {
+    let g <- goal();
+    match <- view(g.target) {
+        HEq(a, b) => match <- make_defeq_hint(a, b) {
+            None => fail("not a definition step", []),
+            Some(h) => exact(h),
+        },
+        _ => fail("expected equality", []),
+    }
+}
+
+fn first_or<A>(xs: List<A>, fallback: A) → A {
+    match xs { Nil => fallback, Cons(x, _) => x }
+}
+
+theorem generic_step<A>(x, y: A, tail: List<A>): first_or(Cons(x, tail), y) = x { by within_requests(8, close_defeq_hint()) }
+
+// expect-error: not a definition step
+theorem different_step<A>(x, y: A, tail: List<A>): first_or(Cons(x, tail), y) = y { by close_defeq_hint() }
+
+fn close_by_case_equality() → Tac<Expr> {
+    let g <- goal();
+    match g.locals {
+        Cons(eq, _) => fi_along_eq_direct(Some(eq), λ moved => match moved {
+            True => assumption(),
+            False => fail("no case equation", []),
+        }),
+        Nil => fail("expected a case", []),
+    }
+}
+
+theorem carry<A>(x, y: A, P: A → Type, py: P(y), h: x = y): P(x) { by within_requests(10, close_by_case_equality()) }
+
+// An induction equation may have to rewrite under reverted binders.
+theorem carry_under<A>(x, y: A, P: A → Nat → Type, py: (n: Nat) → P(y, n), h: x = y): (n: Nat) → P(x, n) {
+    by within_requests(10, close_by_case_equality())
+}
+
+// expect-error: no case equation
+theorem not_equality<A>(x: A, P: A → Type, px: P(x)): P(x) { by close_by_case_equality() }

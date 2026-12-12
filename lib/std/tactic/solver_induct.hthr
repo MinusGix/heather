@@ -238,25 +238,15 @@ fn any_ctor_arg(hs: List<Handle>) → Tac<Bool> {
     }
 }
 
+// Keep both spellings in the fact even though the certificate uses only
+// the left. The induction step can then match either side syntactically.
 fn make_defeq_hint(lhs, rhs: Handle) → Tac<Option<Expr>> {
-    lookup_opt("logic::eq_defn").bind(λ lo_eq =>
-        lookup_opt("logic::eq_rfl").bind(λ lo_refl => match lo_eq {
-            None => pure(None),
-            Some(eq_g) => match lo_refl {
-                None => pure(None),
-                Some(refl_g) => infer(Hd(lhs)).bind(λ ic => match ic {
-                    Refused(_) => pure(None),
-                    Accepted(ty) => {
-                        let pf = App(App(Global(refl_g), Hd(ty)), Hd(lhs));
-                        let hint = App(App(App(App(Global(eq_g), Hd(ty)), Hd(lhs)), Hd(rhs)), pf);
-                        infer(hint).bind(λ hc => match hc {
-                            Refused(_) => pure(None),
-                            Accepted(_) => pure(Some(hint)),
-                        })
-                    },
-                }),
-            },
-        }))
+    let x = Hd(lhs);
+    let hint <- quote_term(logic::eq_defn($x, ${Hd(rhs)}, @logic::eq_rfl(_, $x)));
+    match <- infer(hint) {
+        Refused(_) => pure(None),
+        Accepted(_) => pure(Some(hint)),
+    }
 }
 
 record StepHintsOut { hints: List<Expr>, rhss: List<Handle> }
@@ -1708,29 +1698,25 @@ fn fi_new_locals(ls: List<LocalInfo>, outer: List<LocalInfo>) → List<LocalInfo
 // `k` when `eq` actually rewrote the goal so `run_fi_leaf` can drop `eq` from
 // the leaf context (preventing `adt_invert` from wasting a split inverting it).
 fn fi_along_eq_direct(eo: Option<LocalInfo>, k: Bool → Tac<Expr>) → Tac<Expr> {
-    goal().bind(λ g0 => whnf_or_non_order(g0.target).bind(λ target => {
-        let g = GoalInfo(target, g0.locals);
-        match eo {
-            None => focus(g, k(False)),
-            Some(e) => view(e.ty).bind(λ ve => match ve {
-                HEq(lhs, rhs) => abstract_over(target, Hd(lhs)).bind(λ pc => match pc {
+    let g0 <- goal();
+    let target <- whnf_or_non_order(g0.target);
+    let g = GoalInfo(target, g0.locals);
+    match eo {
+        None => focus(g, k(False)),
+        Some(e) => match <- view(e.ty) {
+            HEq(lhs, rhs) => match <- abstract_over(target, Hd(lhs)) {
+                Refused(_) => focus(g, k(False)),
+                Accepted(motive) => match <- as_type(App(Hd(motive), Hd(rhs))) {
                     Refused(_) => focus(g, k(False)),
-                    Accepted(motive) => as_type(App(Hd(motive), Hd(rhs))).bind(λ tc => match tc {
-                        Refused(_) => focus(g, k(False)),
-                        Accepted(wt) => infer(Hd(lhs)).bind(λ ic => match ic {
-                            Refused(_) => focus(g, k(False)),
-                            Accepted(cty) => lookup_opt("logic::eq_subst_l").bind(λ lo => match lo {
-                                None => focus(g, k(False)),
-                                Some(along) => focus(GoalInfo(wt, g.locals), k(True)).bind(λ pb =>
-                                    pure(App(App(App(App(App(App(Global(along), Hd(cty)), Hd(lhs)), Hd(rhs)), Hd(motive)), Local(e.ref)), pb))),
-                            }),
-                        }),
-                    }),
-                }),
-                _ => focus(g, k(False)),
-            }),
-        }
-    }))
+                    Accepted(wt) => {
+                        let pb <- focus(GoalInfo(wt, g.locals), k(True));
+                        quote_term(logic::eq_subst_l(${Hd(motive)}, ${Local(e.ref)}, $pb))
+                    },
+                },
+            },
+            _ => focus(g, k(False)),
+        },
+    }
 }
 
 // Fast closer for discharging IH premises (no multi-split blackboard search!).
