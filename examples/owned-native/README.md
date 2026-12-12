@@ -167,8 +167,12 @@ heather compile-owned examples/owned-native/matchers.hthr hex_run --asm hex_run.
 translation to bytes (`lib/std/text/regex/regex_utf8.hthr`), which matches
 exactly the UTF-8 spellings of what the expression matches, so `word =
 "[a-zé€]+"` takes `é` and `€` as the two- and three-byte sequences they are,
-with nothing decoded at run time. `native_owned.rs` checks `word_run` and
-`word_scan` against a strict C decoder.
+with nothing decoded at run time. Those spellings are the standard
+encoder's bytes (`lib/std/text/regex/regex_utf8_string.hthr`), so
+`word_string` states the matcher on a `String`: run on its UTF-8 encoding,
+`word_run` answers 1 exactly when `[a-zé€]+` matches the string.
+`native_owned.rs` checks `word_run` and `word_scan` against a strict C
+decoder.
 
 `native_matcher def` also declares `owned fn hex_scan(s)`, a scanner over
 the same constants (`lib/std/text/regex/regex_matcher.hthr`): it answers

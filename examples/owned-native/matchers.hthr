@@ -35,6 +35,9 @@ import regex_table;
 import regex_native;
 import regex_longest;
 import regex_utf8;
+import string;
+import utf8;
+import regex_utf8_string;
 import regex_matcher;
 
 // `native_matcher def` matches UTF-8 text: it declares the expression's
@@ -76,4 +79,11 @@ theorem word_scan_longest(s: List<u8>, short: s.len() + 2 < U64_MOD, k: Nat, kle
     k + 1 <= word_scan(s).toNat()
 {
     word::scan_maximal(s, short, k, klen, den)
+}
+
+// The same matcher at a `String`: run on its UTF-8 encoding, `word_run`
+// answers 1 exactly when `[a-zé€]+` denotes the string's characters
+// (lib/std/text/regex/regex_utf8_string.hthr).
+theorem word_string(s: String): word_run(encode(s)) = 1 ↔ word::term.Denotes(Regex::char_codes(s.chars)) {
+    word::term.native_string(word_run, word::run_native, s)
 }

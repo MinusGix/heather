@@ -25,7 +25,9 @@
 //   itself.
 // - **The theorem.** `Regex::utf8_denotes`: `r.utf8()` denotes `w` exactly
 //   when `w` is the UTF-8 spelling of scalar values `r` denotes
-//   (`r.Utf8Of(w)`).
+//   (`r.Utf8Of(w)`). `regex_utf8_string.hthr` says these are the standard
+//   encoder's bytes (`utf8::encode_char`), so over a `String` the
+//   translation matches the encoding exactly when `r` matches the string.
 import logic;
 import bool;
 import nat;
