@@ -13,6 +13,60 @@ import solver_laws;
 
 record WriteRule { trigger: String, reads: List<String>, facts: List<String> := [] }
 
+// A record opts its direct fields into local evidence discovery. Select
+// sources by global identity in the original goal snapshot. Keep the
+// resulting projections as proof terms, never as invented context locals.
+record EvidenceRule { source: String }
+
+fn evidence_fields(s: SnapInfo, sources: List<EvidenceRule>) → Tac<List<TypedProof>> {
+    let refs <- collect_facts(sources, λ rule => match <- lookup(rule.source) as λ _ => Tac<List<GlobalRef>> {
+        Refused(_) => pure([]),
+        Accepted(r) => pure([r]),
+    });
+    match refs {
+        Nil => pure([]),
+        _ => {
+            let ls <- pure(query_all<SnapLocal, LocalRef>(s.locals, λ l => {
+                let n <- s.inspect(l.ty);
+                Accepted(match n.head {
+                    SGlobal(r, _) => match refs.any_bit(λ ref => r.id.same(ref.id)) {
+                        True => Some(l.local.ref),
+                        False => None,
+                    },
+                    _ => None,
+                })
+            })).or_fail("evidence: ");
+            let terms <- collect_facts(ls, λ x => match <- fields(Local(x)) as λ _ => Tac<List<Handle>> {
+                Refused(_) => pure([]),
+                Accepted(fs) => pure(fs.fields.map(λ f => f.term)),
+            });
+            // A projection may come from outside the quantified goal.
+            // Rebase it before opening any binders of the read law.
+            match terms {
+                Nil => pure([]),
+                _ => {
+                    let g <- goal();
+                    let scope <- snapshot_at(g.target, terms, 0, 128).or_fail("evidence: ");
+                    collect_facts(scope.roots, λ i => match scope.entry(i) {
+                        Refused(why) => fail(why, []),
+                        Accepted(n) => prepare_proofs([Hd(n.handle)]),
+                    })
+                },
+            }
+        },
+    }
+}
+
+fn field_premise(ps: List<TypedProof>, g: GoalInfo) → Tac<Expr> {
+    match ps {
+        Nil => assumption_among(g.target, g.locals, []),
+        Cons(p, more) => match <- defeq(Hd(p.ty), Hd(g.target)) {
+            True => pure(p.proof),
+            False => field_premise(more, g),
+        },
+    }
+}
+
 fn write_receiver(fuel: Nat, trigger: GlobalRef, h: Handle) → Tac<Handle> {
     match fuel {
         Zero => fail("write: receiver limit", []),
@@ -57,7 +111,7 @@ fn write_prefix(bs: List<Opened>, slots: List<Option<Handle>>) → List<Option<H
 
 // Bounds are often repeated verbatim in a large context. Compare their
 // snapshot nodes first, then allow definitional equality (including aliases).
-fn write_premise() → Tac<Expr> {
+fn write_premise(projected: List<TypedProof>) → Tac<Expr> {
     let g <- goal();
     let hit = match <- snapshot_for(g, 0, 128) {
         Refused(_) => None,
@@ -65,11 +119,11 @@ fn write_premise() → Tac<Expr> {
     };
     match hit {
         Some(l) => pure(Local(l.local.ref)),
-        None => assumption_among(g.target, g.locals, []),
+        None => field_premise(projected, g),
     }
 }
 
-fn derive_read(name: String, trigger: GlobalRef, target: Handle, ls: List<LocalInfo>) → Tac<TypedProof> {
+fn derive_read(name: String, trigger: GlobalRef, target: Handle, ls: List<LocalInfo>, projected: List<TypedProof>) → Tac<TypedProof> {
     let r <- lookup(name).or_fail("write: ");
     let ty <- infer(Global(r)).or_fail("write: ");
     let stmt <- statement_view(12, ty);
@@ -79,7 +133,7 @@ fn derive_read(name: String, trigger: GlobalRef, target: Handle, ls: List<LocalI
             let pat <- as_type(write_pattern(stmt.binders, h)).or_fail("write: ");
             let slots <- match_conclusion(pat, target).or_fail("write: ");
             let prefix = write_prefix(stmt.binders, slots);
-            let p <- complete(apply_slots(prefix, Global(r), ty, ls, write_premise(), []));
+            let p <- complete(apply_slots(prefix, Global(r), ty, ls, write_premise(projected), []));
             let result <- infer(p).or_fail("write: ");
             pure(TypedProof(p, result))
         },
@@ -94,7 +148,7 @@ fn write_matches(rule: WriteRule, trigger: GlobalRef) → Tac<Bool> {
     }
 }
 
-fn write_reads(rules: List<WriteRule>, trigger: GlobalRef, after: Handle) → Tac<List<TypedProof>> {
+fn write_reads(rules: List<WriteRule>, trigger: GlobalRef, after: Handle, projected: List<TypedProof>) → Tac<List<TypedProof>> {
     match rules {
         Nil => pure([]),
         _ => {
@@ -102,7 +156,7 @@ fn write_reads(rules: List<WriteRule>, trigger: GlobalRef, after: Handle) → Ta
             let t <- as_type(Equation(Hd(after), Hd(after))).or_fail("write: ");
             collect_facts(rules, λ rule => match <- write_matches(rule, trigger) {
                 False => pure([]),
-                True => collect_facts(rule.reads, λ name => match <- attempt(derive_read(name, trigger, t, g.locals)) {
+                True => collect_facts(rule.reads, λ name => match <- attempt(derive_read(name, trigger, t, g.locals, projected)) {
                     Failed(_, _) => pure([]),
                     Done(p) => pure([p]),
                 }),
@@ -127,27 +181,35 @@ fn write_candidates(s: SnapInfo, rule: WriteRule) → Tac<List<String>> {
     }
 }
 
-fn try_write(names: List<String>, g: GoalInfo) → Tac<Expr> {
+fn try_write(names: List<String>, g: GoalInfo, projected: List<TypedProof>) → Tac<Expr> {
     match names {
         Nil => fail("write_fact: no applicable write theorem with proved premises", [At(Hd(g.target), Tried("write", "unproved fact"))]),
         Cons(name, rest) => {
             let r <- lookup(name).or_fail("write_fact: ");
             let ps <- prepare_proofs([Global(r)]);
-            match <- apply_matching(ps, g, write_premise()) {
+            match <- apply_matching(ps, g, write_premise(projected)) {
                 Some(p) => pure(p),
-                None => try_write(rest, g),
+                None => try_write(rest, g, projected),
             }
         },
     }
 }
 
-fn write_fact(rules: List<WriteRule> := registered(WriteRule), frames: List<FrameRule> := registered(FrameRule), budget: Nat := 512) → Tac<Expr> {
+fn write_fact(rules: List<WriteRule> := registered(WriteRule), frames: List<FrameRule> := registered(FrameRule), budget: Nat := 512,
+    sources: List<EvidenceRule> := registered(EvidenceRule)) → Tac<Expr> {
     within_requests(budget, under_inputs(12, [], λ _ => {
         let g <- goal();
         let s <- snapshot_at(g.target, [], 7, 256).or_fail("write_fact: ");
         // Ordinary frame theorems already include same-index reads.
         let existing = frames.map(λ f => WriteRule(f.trigger, [], facts := f.lemmas));
         let facts <- collect_facts(rules ++ existing, λ r => write_candidates(s, r));
-        try_write(facts, g)
+        let projected <- match sources as λ _ => Tac<List<TypedProof>> {
+            Nil => pure([]),
+            _ => {
+                let context <- snapshot_for(g, 1, 256).or_fail("write_fact: ");
+                evidence_fields(context, sources)
+            },
+        };
+        try_write(facts, g, projected)
     }))
 }

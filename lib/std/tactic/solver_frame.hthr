@@ -550,7 +550,14 @@ fn frame_unique(t: Handle, xs, ys: List<Expr>) → Tac<Bool> {
     }
 }
 
-record FrameWrite { decision: Expr, width: Nat, hits: List<TypedProof>, exclusions: List<TypedProof> }
+inductive FrameOrder { ExplicitSplit, ReadFirst, SplitFirst }
+record FrameWrite {
+    decision: Expr,
+    width: Nat,
+    hits: List<TypedProof>,
+    exclusions: List<TypedProof>,
+    order: FrameOrder := ExplicitSplit,
+}
 
 // Some parameters occur only in premises. Try the field's remaining
 // parameters in order, then allow a proof to omit unused ones.
@@ -746,7 +753,17 @@ fn rebuild_field(x: Expr, facts: List<Expr>, replacements: List<TypedProof>, hin
     let g <- goal();
     let fallback = match plan as λ _ => Tac<Expr> {
         None => frame_go(32, x, hints, facts),
-        Some(write) => frame_indexed(32, write, x, hints, [], facts),
+        Some(write) => {
+            let indexed = frame_indexed(32, write, x, hints, [], facts);
+            // Inference must leave ordinary transport available. Try
+            // the cheaper path first and roll back only this field.
+            let direct = frame_go(32, x, hints, facts);
+            match write.order {
+                ExplicitSplit => indexed,
+                ReadFirst => match <- attempt(direct) { Done(p) => pure(p), Failed(_, _) => indexed },
+                SplitFirst => match <- attempt(indexed) { Done(p) => pure(p), Failed(_, _) => direct },
+            }
+        },
     };
     match preserve {
         True => rebuild_field_copy(x, g.target, frame_override(replacements, g.target, fallback)),

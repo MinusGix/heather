@@ -76,19 +76,6 @@ fn plan_observation(s: SnapInfo, iff: GlobalRef) → Checked<ObservationPlan> {
     }
 }
 
-fn observation_read(cs: List<ArgChange>, l: LocalInfo) → Tac<List<TypedProof>> {
-    match <- attempt(statement_view(12, l.ty)) {
-        Failed(_, _) => pure([]),
-        Done(stmt) => match stmt.head {
-            HEq(a, b) => match <- bridges(cs, a, b) {
-                True => pure([TypedProof(Local(l.ref), l.ty)]),
-                False => pure([]),
-            },
-            _ => pure([]),
-        },
-    }
-}
-
 // Match a rule's first premise against an already proved fact. Every
 // parameter before the premise must be fixed by that one match.
 fn premise_pattern(fuel: Nat, ty: Handle) → Tac<Expr> {
@@ -107,20 +94,13 @@ fn premise_pattern(fuel: Nat, ty: Handle) → Tac<Expr> {
     }
 }
 
-fn fixed_prefix(slots: List<Option<Handle>>, e: Expr) → Option<Expr> {
-    match slots {
-        Nil => Some(e),
-        Cons(x, more) => match x { None => None, Some(h) => fixed_prefix(more, App(e, Hd(h))) },
-    }
-}
-
-fn use_premise(pat: Handle, rule: Expr, fact: LocalInfo) → Tac<List<TypedProof>> {
+fn use_premise(pat: Handle, rule: Expr, fact: TypedProof) → Tac<List<TypedProof>> {
     match <- match_conclusion(pat, fact.ty) {
         Refused(_) => pure([]),
         Accepted(slots) => match fixed_prefix(slots, rule) {
             None => pure([]),
             Some(p) => {
-                let q = App(p, Local(fact.ref));
+                let q = App(p, fact.proof);
                 match <- infer(q) {
                     Refused(_) => pure([]),
                     Accepted(ty) => pure([TypedProof(q, ty)]),
@@ -130,7 +110,7 @@ fn use_premise(pat: Handle, rule: Expr, fact: LocalInfo) → Tac<List<TypedProof
     }
 }
 
-fn specialize_premise(rule: TypedProof, facts: List<LocalInfo>) → Tac<List<TypedProof>> {
+fn specialize_premise(rule: TypedProof, facts: List<TypedProof>) → Tac<List<TypedProof>> {
     let e <- premise_pattern(8, rule.ty);
     let pat <- as_type(e).or_fail("preserve_iff: ");
     collect_facts(facts, λ l => use_premise(pat, rule.proof, l))
@@ -139,7 +119,7 @@ fn specialize_premise(rule: TypedProof, facts: List<LocalInfo>) → Tac<List<Typ
 // A second premise can be an input of the equivalence, such as k ≠ key.
 // Otherwise leave the rule for the witness's own fields. Do not search
 // the context again or recursively apply more guards.
-fn bind_inputs(rule: TypedProof, inputs: List<LocalInfo>) → Tac<List<TypedProof>> {
+fn bind_inputs(rule: TypedProof, inputs: List<TypedProof>) → Tac<List<TypedProof>> {
     match inputs {
         Nil => pure([rule]),
         Cons(_, _) => match <- attempt(specialize_premise(rule, inputs)) {
@@ -149,13 +129,13 @@ fn bind_inputs(rule: TypedProof, inputs: List<LocalInfo>) → Tac<List<TypedProo
     }
 }
 
-fn specialize_guard(name: String, ls: List<LocalInfo>) → Tac<List<TypedProof>> {
+fn specialize_guard(name: String, ls: List<TypedProof>) → Tac<List<TypedProof>> {
     let r <- lookup(name).or_fail("preserve_iff: ");
     let ty <- infer(Global(r)).or_fail("preserve_iff: ");
     specialize_premise(TypedProof(Global(r), ty), ls)
 }
 
-fn observation_guards(predicate: GlobalRef, rule: ObservationRule, ls: List<LocalInfo>) → Tac<List<TypedProof>> {
+fn observation_guards(predicate: GlobalRef, rule: ObservationRule, ls: List<TypedProof>) → Tac<List<TypedProof>> {
     match <- lookup(rule.predicate) {
         Refused(_) => pure([]),
         Accepted(r) => match r.id.same(predicate.id) {
@@ -165,18 +145,24 @@ fn observation_guards(predicate: GlobalRef, rule: ObservationRule, ls: List<Loca
     }
 }
 
-fn execute_observation(plan: ObservationPlan, rules: List<FrameRule>, guards: List<ObservationRule>, inputs: List<LocalInfo>, derives: List<WriteRule> := registered(WriteRule)) → Tac<Expr> {
-    let local <- collect_facts(plan.locals, λ l => observation_read(plan.changes, l));
-    let derived <- collect_facts(plan.writes, λ w => derived_reads(w, derives));
+fn local_proofs(ls: List<LocalInfo>) → List<TypedProof> {
+    ls.map(λ l => TypedProof(Local(l.ref), l.ty))
+}
+
+fn execute_observation(plan: ObservationPlan, rules: List<FrameRule>, guards: List<ObservationRule>, inputs: List<LocalInfo>, derives: List<WriteRule> := registered(WriteRule),
+    projected: List<TypedProof> := []) → Tac<Expr> {
+    let shared <- shared_reads(local_proofs(plan.locals) ++ projected, plan.changes);
+    let derived <- collect_facts(plan.writes, λ w => derived_reads(w, derives, projected));
     let laws <- collect_facts(plan.writes, λ w => registered_reads(w, rules, quantified := True));
     let g <- goal();
-    let partials <- collect_facts(guards, λ r => observation_guards(plan.predicate, r, g.locals));
-    let via <- collect_facts(partials, λ p => bind_inputs(p, inputs));
-    frame_iff_with(FrameHints(local ++ derived.map(λ f => f.rule) ++ laws, via, []))
+    let facts = local_proofs(g.locals) ++ projected;
+    let partials <- collect_facts(guards, λ r => observation_guards(plan.predicate, r, facts));
+    let via <- collect_facts(partials, λ p => bind_inputs(p, local_proofs(inputs)));
+    frame_iff_with(FrameHints((shared ++ derived).map(λ f => f.rule) ++ laws, via, []))
 }
 
 fn preserve_iff(rules: List<FrameRule> := registered(FrameRule), guards: List<ObservationRule> := registered(ObservationRule),
-    budget: Nat := 4096, derives: List<WriteRule> := registered(WriteRule)) → Tac<Expr> {
+    budget: Nat := 4096, derives: List<WriteRule> := registered(WriteRule), sources: List<EvidenceRule> := registered(EvidenceRule)) → Tac<Expr> {
     within_requests(budget, under_inputs(12, [], λ inputs => {
         let g <- goal();
         let iff <- lookup("logic::Iff").or_fail("preserve_iff: ");
@@ -190,7 +176,10 @@ fn preserve_iff(rules: List<FrameRule> := registered(FrameRule), guards: List<Ob
                     let r <- lookup("logic::iff_refl").or_fail("preserve_iff: ");
                     complete(apply(Global(r), assumption()))
                 },
-                Cons(_, _) => execute_observation(plan, rules, guards, inputs, derives := derives),
+                Cons(_, _) => {
+                    let projected <- evidence_fields(s, sources);
+                    execute_observation(plan, rules, guards, inputs, derives := derives, projected := projected)
+                },
             },
         }
     }))
