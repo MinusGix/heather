@@ -355,8 +355,6 @@ theorem BitVec::toInt_ofInt_of_fits(k: Nat, z: Int,
     BitVec::ofInt(z, n := k + 1).toInt() = z {
     let p = Nat::pow(2, k);
     let two_p = Nat::pow_two_succ_add(k);
-    let lo = fits.left;
-    let hi = fits.right;
     match z as λ v => (-OfNat(p) <= v) → (v < OfNat(p)) → BitVec::ofInt(v, n := k + 1).toInt() = v {
         OfNat(m) => λ _ hhi => {
             let m_lt_p: (m < p) = hhi;
@@ -385,7 +383,7 @@ theorem BitVec::toInt_ofInt_of_fits(k: Nat, z: Int,
             let res: (neg_w.toInt() = -OfNat(m + 1)) = { omega(ti, int_sum) };
             res
         },
-    }(lo, hi)
+    }(fits.left, fits.right)
 }
 
 theorem BitVec::ofInt_toInt(k: Nat, x: BitVec(k + 1)):
