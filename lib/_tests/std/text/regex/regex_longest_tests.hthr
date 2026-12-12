@@ -1,0 +1,31 @@
+// Longest match (lib/std/text/regex/regex_longest.hthr) at concrete tables.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import bitvec;
+import regex;
+import regex_language;
+import regex_dfa;
+import regex_table;
+import regex_native;
+import regex_longest;
+
+native_regex def hexl = "[0-9a-f]+";
+native_regex def kw = "if|iff|in";
+
+// `ab!`: the longest hex prefix is `ab`.
+theorem hexl_two(): hexl::table().dfa().longest([97, 98, 33]) = 3 { refl }
+// Nothing at a non-hex start, and the empty prefix is not `+`'s.
+theorem hexl_none(): hexl::table().dfa().longest([33, 97]) = 0 { refl }
+// Longest, not first: `iff` over `if`, and `if` when the third letter misses.
+theorem kw_iff(): kw::table().dfa().longest([105, 102, 102, 32]) = 4 { refl }
+theorem kw_if(): kw::table().dfa().longest([105, 102, 120]) = 3 { refl }
+// Past a dead state the walk keeps the last accepted prefix: `in` then junk.
+theorem kw_in(): kw::table().dfa().longest([105, 110, 110, 102]) = 3 { refl }
+
+// The specification at the expression.
+theorem hexl_longest_denotes(w: List<Nat>, k: Nat, e: hexl::table().dfa().longest(w) = k + 1): hexl::term.Denotes(w.take(k)) {
+    hexl::table().longest_denotes(hexl::term, hexl::checked(), w, k, e)
+}
