@@ -5,7 +5,7 @@ labels: [kernel,metatheory,design]
 area: kernel
 milestone: [none]
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-10
 ---
 
 ## Log
@@ -53,3 +53,8 @@ updated: 2026-12-05
   - **Lean 4 unconditional `checkEnv_sound` (40,839 LOC in `CoreKernel/Spec/`)**: caught and fixed an untyped-`DefEq` spec collapse bug by refactoring `Declarative.lean` to typed `CtxWF`/`HasType`/`DefEqTy`/`DefEq`; added Scott `D∞` `DomainModel.lean` (9,198 LOC, proving `Sort 0 ≢ Sort 1`, `0 ≢ 1 : Nat`, and all level injectivities), staged logical relation `Inversion.lean` (8,333 LOC), and 3-way Fundamental Lemma `Fundamental.lean` (10,187 LOC, discharging all 7 structural type-former injectivities); collapsed `SoundnessMeta` from 13 semantic fields → 0 semantic axioms and proved unconditional `checkEnv_sound` / `checkEnv_wellTyped` with zero hypotheses (59-job `lake build` green, zero `sorry`/warnings, `#print axioms` clean).
   - **Standalone `heather export-k0` CLI (`crates/cli/src/export_k0.rs`)**: deduplicated `tests/library_sweep.rs` onto `heather_cli::export_k0` while keeping `crates/core-kernel` zero-dependency.
   - **Rung 1 `C0` micro-compiler + `K0.5` DAG validator (`lib/c0/`, 3,101 LOC)** + `try_meet_before_eta` upgrade (Rust `conv.rs` & Lean `Check.lean`/`Soundness.lean`): verified straight-line arithmetic/selects (`c0.hthr`, 755/755), `if_nz` + `while_nz` loops (`c0_asm.hthr`, 1,244/1,244), flat 64-bit word loads/stores & pointer-walking loops (`c0_mem.hthr`, 1,387/1,387), `CALL`/`RET` subroutines (`c0_call.hthr`, 1,336/1,336), and the first `K0.5` x86-64 component `k0_5_dag.hthr` (1,456/1,456, 301 B `.k0` DAG acyclicity validator verified on live x86-64 silicon against its own 65,578-node `k0_5_dag.k0` certificate). **100% Rust↔Lean `--strict --print-verified` parity (diff = 0)** across all **12 strict certificates**.
+- 2026-12-10: Horizon 1 Gaps A1 and A2 closed and merged to `master` (`a6f8b0549`):
+  - `k0_5_parse` wired directly into `k0_5_elf.hthr` `_start` (178,243 B zero-libc static Linux ELF64 natively parsing raw `.k0` text on stdin; zero Rust `.k0b` encoder in TCB) with `k0_5_parse_machine_sound` verified in `k0_5_sweep`.
+  - Pure zero-axiom algorithmic-to-declarative metatheory `lib/c0/k0_alg.hthr` (`613/613` Rust↔Lean `diff = 0` under `--max-level 3`).
+  - All checker modules (`k0_5_{arena,core,conv,check,check_env}`) ported to `c0_high`, proved sound via `c0_high_hoare`, and composed on `k0_5_elf_prog()` in `lib/c0/k0_5_elf_sound.hthr` (`k0_5_elf_sound`, `k0_5_elf_sound_le3`, `k0_5_elf_binary_complete`: `no axioms`, `4,289/4,289` exported with `0` refused; ELF code/BSS/memory bridge `1,554/1,554` Rust↔Lean `diff = 0`).
+  - Follow-up issues filed: [[k0-lazy-delta-and-head-congruence]], [[k0-5-whnf-conv-cache-and-fuel]], [[k0-5-check-env-cold-cache-and-start-syscall]], [[c0-high-hoare-vcgen-tactic]], [[k0-bytes-level-whole-verification]].

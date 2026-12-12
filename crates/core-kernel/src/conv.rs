@@ -8,31 +8,15 @@
 use crate::check::{Ctx, Error, infer};
 use crate::expr::{Env, Expr, Node, app, fst, mk_fin, mk_nth, mk_vec, pi, rc, snd, var};
 use crate::reduce::{Budget, delta_head, unfold_head_once, whnf};
-use crate::subst::{lift_b, subst_b, subst2_b};
+use crate::subst::{lift_b, subst_b, subst_many_b, subst2_b};
 
-/// O(1) syntactic equality for atomic leaves (mirrors `CoreKernel.Check.sameLeaf`).
+/// Exact DAG-memoized structural equality (mirrors `CoreKernel.Check.sameExpr`).
+///
+/// Uses `Expr::ptr_eq` and precomputed `hash_u64()` for O(1) fast paths, then
+/// confirms exact structural equality in O(DAG size) via `Expr::eq`.
 #[inline]
-fn same_leaf(a: &Expr, b: &Expr) -> bool {
-    Expr::ptr_eq(a, b)
-        || matches!(
-            (&**a, &**b),
-            (Node::Var(i), Node::Var(j)) if i == j
-        )
-        || matches!(
-            (&**a, &**b),
-            (Node::Const(c1), Node::Const(c2)) if c1 == c2
-        )
-        || matches!(
-            (&**a, &**b),
-            (Node::Sort(l1), Node::Sort(l2))
-                | (Node::Unit(l1), Node::Unit(l2))
-                | (Node::Triv(l1), Node::Triv(l2))
-                | (Node::Empty(l1), Node::Empty(l2))
-                | (Node::SEmpty(l1), Node::SEmpty(l2))
-                | (Node::NatLit(l1), Node::NatLit(l2))
-                if l1 == l2
-        )
-        || matches!((&**a, &**b), (Node::Nat, Node::Nat) | (Node::Zero, Node::Zero))
+pub(crate) fn same_expr(a: &Expr, b: &Expr) -> bool {
+    a == b
 }
 
 /// Compare two well-typed types `a` and `b` for definitional equality.
@@ -43,7 +27,15 @@ pub fn is_def_eq_ty(
     b: &Expr,
     budget: &mut Budget,
 ) -> Result<bool, Error> {
-    budget.with_depth(|budget| is_def_eq_ty_inner(env, ctx, a, b, budget))
+    ctx.enter_env(env);
+    if same_expr(a, b) || ctx.conv_ty_hit(a, b) {
+        return Ok(true);
+    }
+    let eq = budget.with_depth(|budget| is_def_eq_ty_inner(env, ctx, a, b, budget))?;
+    if eq {
+        ctx.conv_ty_record(a, b);
+    }
+    Ok(eq)
 }
 
 fn is_def_eq_ty_inner(
@@ -54,7 +46,7 @@ fn is_def_eq_ty_inner(
     budget: &mut Budget,
 ) -> Result<bool, Error> {
     budget.spend()?;
-    if same_leaf(a, b) {
+    if same_expr(a, b) {
         return Ok(true);
     }
     let Some((a, b)) = reduce_for_eq(env, ctx, a, b, budget)? else {
@@ -127,7 +119,7 @@ fn is_def_eq_inner(
     budget: &mut Budget,
 ) -> Result<bool, Error> {
     budget.spend()?;
-    if same_leaf(a, b) {
+    if same_expr(a, b) {
         return Ok(true);
     }
 
@@ -210,7 +202,7 @@ fn is_def_eq_inner(
                             (Node::Succ(x), Node::Succ(y)) => {
                                 let (nx, ny) = (x.clone(), y.clone());
                                 budget.spend()?;
-                                if same_leaf(&nx, &ny) {
+                                if same_expr(&nx, &ny) {
                                     return Ok(true);
                                 }
                                 match reduce_for_eq(env, ctx, &nx, &ny, budget)? {
@@ -228,7 +220,7 @@ fn is_def_eq_inner(
                                     rc(if *n == 1 { Node::Zero } else { Node::NatLit(*n - 1) });
                                 let ny = y.clone();
                                 budget.spend()?;
-                                if same_leaf(&pred, &ny) {
+                                if same_expr(&pred, &ny) {
                                     return Ok(true);
                                 }
                                 match reduce_for_eq(env, ctx, &pred, &ny, budget)? {
@@ -304,7 +296,7 @@ fn try_meet_before_eta(
     let mut b = whnf(env, b, false, budget)?;
     loop {
         budget.spend()?;
-        if same_leaf(&a, &b) {
+        if same_expr(&a, &b) {
             return Ok(None);
         }
         match (delta_head(env, &a), delta_head(env, &b)) {
@@ -347,6 +339,41 @@ fn try_meet_before_eta(
     }
 }
 
+/// True for canonical type formers and value constructors, which can never
+/// meet a defined-`Const` head without full δ-reduction of the other side.
+#[inline]
+fn is_canonical_head(e: &Expr) -> bool {
+    matches!(
+        &**e,
+        Node::Sort(_)
+            | Node::Pi(_, _)
+            | Node::Lam(_, _)
+            | Node::Sigma(_, _)
+            | Node::Pair(_, _, _, _)
+            | Node::Unit(_)
+            | Node::Triv(_)
+            | Node::Empty(_)
+            | Node::Sum(_, _)
+            | Node::Inl(_, _, _)
+            | Node::Inr(_, _, _)
+            | Node::Nat
+            | Node::Zero
+            | Node::NatLit(_)
+            | Node::Succ(_)
+            | Node::Id(_, _, _)
+            | Node::Refl(_, _)
+            | Node::SEq(_, _, _)
+            | Node::SRefl(_, _)
+            | Node::SEmpty(_)
+            | Node::Squash(_)
+            | Node::MkSquash(_, _)
+            | Node::W(_, _)
+            | Node::Sup(_, _, _, _)
+            | Node::Wf(_, _, _)
+            | Node::Supf(_, _, _, _, _)
+    )
+}
+
 /// δ-lazy reduction loop: attempts same-head structural meets before unfolding
 /// definitions, unfolding the newer global (`higher id`) first.
 ///
@@ -363,7 +390,7 @@ fn reduce_for_eq(
     let mut b = whnf(env, b, false, budget)?;
     loop {
         budget.spend()?;
-        if same_leaf(&a, &b) {
+        if same_expr(&a, &b) {
             return Ok(None);
         }
         match (delta_head(env, &a), delta_head(env, &b)) {
@@ -385,12 +412,20 @@ fn reduce_for_eq(
                 b = whnf(env, &b_next, false, budget)?;
             }
             (Some(_), None) => {
-                a = whnf(env, &a, true, budget)?;
-                return Ok(Some((a, b)));
+                if is_canonical_head(&b) {
+                    let a1 = whnf(env, &a, true, budget)?;
+                    return Ok(if same_expr(&a1, &b) { None } else { Some((a1, b)) });
+                }
+                let a_next = unfold_head_once(env, &a).expect("delta_head was Some");
+                a = whnf(env, &a_next, false, budget)?;
             }
             (None, Some(_)) => {
-                b = whnf(env, &b, true, budget)?;
-                return Ok(Some((a, b)));
+                if is_canonical_head(&a) {
+                    let b1 = whnf(env, &b, true, budget)?;
+                    return Ok(if same_expr(&a, &b1) { None } else { Some((a, b1)) });
+                }
+                let b_next = unfold_head_once(env, &b).expect("delta_head was Some");
+                b = whnf(env, &b_next, false, budget)?;
             }
             (None, None) => return Ok(Some((a, b))),
         }
@@ -424,37 +459,136 @@ fn eq_neutral_inner(
             Ok(env.get(*c1).map(|d| d.ty.clone()))
         }
 
-        (Node::App(f1, a1), Node::App(f2, a2)) => {
-            let Some(f_ty) = eq_neutral(env, ctx, f1, f2, budget)? else {
-                return Ok(None);
-            };
-            let Node::Pi(dom, cod) = &*whnf(env, &f_ty, true, budget)? else {
-                return Ok(None);
-            };
-            if !is_def_eq(env, ctx, a1, a2, dom, budget)? {
-                return Ok(None);
+        (Node::App(_, _), Node::App(_, _)) => {
+            // Unroll matching App spines in lockstep and batch Pi-codomain
+            // substitutions via `subst_many_b`, skipping `dom` substitution
+            // entirely for syntactically identical arguments (`same_expr`).
+            let mut args_rev: Vec<(&Expr, &Expr)> = Vec::new();
+            let mut h1 = a;
+            let mut h2 = b;
+            while let (Node::App(f1, a1), Node::App(f2, a2)) = (&**h1, &**h2) {
+                args_rev.push((a1, a2));
+                h1 = f1;
+                h2 = f2;
             }
-            Ok(Some(subst_b(cod, a1, budget)?))
+            for _ in 1..args_rev.len() {
+                budget.spend()?;
+            }
+            let Some(mut cur_ty) = eq_neutral(env, ctx, h1, h2, budget)? else {
+                return Ok(None);
+            };
+            let mut pending: Vec<Expr> = Vec::new();
+            for (a1, a2) in args_rev.into_iter().rev() {
+                if !matches!(&*cur_ty, Node::Pi(_, _)) {
+                    if !pending.is_empty() {
+                        cur_ty = subst_many_b(&cur_ty, &pending, budget)?;
+                        pending.clear();
+                    }
+                    cur_ty = whnf(env, &cur_ty, true, budget)?;
+                }
+                let Node::Pi(dom, cod) = &*cur_ty else {
+                    return Ok(None);
+                };
+                if !same_expr(a1, a2) {
+                    let dom_inst = if pending.is_empty() {
+                        dom.clone()
+                    } else {
+                        subst_many_b(dom, &pending, budget)?
+                    };
+                    if !is_def_eq(env, ctx, a1, a2, &dom_inst, budget)? {
+                        return Ok(None);
+                    }
+                }
+                pending.push(a1.clone());
+                cur_ty = cod.clone();
+            }
+            if !pending.is_empty() {
+                cur_ty = subst_many_b(&cur_ty, &pending, budget)?;
+            }
+            Ok(Some(cur_ty))
         }
 
         (Node::Fst(p1), Node::Fst(p2)) => {
-            let Some(p_ty) = eq_neutral(env, ctx, p1, p2, budget)? else {
+            let mut snd_spine_rev: Vec<&Expr> = Vec::new();
+            let mut b1 = p1;
+            let mut b2 = p2;
+            while let (Node::Snd(i1), Node::Snd(i2)) = (&**b1, &**b2) {
+                snd_spine_rev.push(i1);
+                b1 = i1;
+                b2 = i2;
+            }
+            for _ in 0..snd_spine_rev.len() {
+                budget.spend()?;
+            }
+            let Some(mut cur_ty) = eq_neutral(env, ctx, b1, b2, budget)? else {
                 return Ok(None);
             };
-            let Node::Sigma(fst_ty, _) = &*whnf(env, &p_ty, true, budget)? else {
+            let mut pending: Vec<Expr> = Vec::new();
+            for proj_base in snd_spine_rev.into_iter().rev() {
+                if !matches!(&*cur_ty, Node::Sigma(_, _)) {
+                    if !pending.is_empty() {
+                        cur_ty = subst_many_b(&cur_ty, &pending, budget)?;
+                        pending.clear();
+                    }
+                    cur_ty = whnf(env, &cur_ty, true, budget)?;
+                }
+                let Node::Sigma(_, snd_ty) = &*cur_ty else {
+                    return Ok(None);
+                };
+                pending.push(fst(proj_base.clone()));
+                cur_ty = snd_ty.clone();
+            }
+            if !matches!(&*cur_ty, Node::Sigma(_, _)) {
+                if !pending.is_empty() {
+                    cur_ty = subst_many_b(&cur_ty, &pending, budget)?;
+                    pending.clear();
+                }
+                cur_ty = whnf(env, &cur_ty, true, budget)?;
+            }
+            let Node::Sigma(fst_ty, _) = &*cur_ty else {
                 return Ok(None);
             };
-            Ok(Some(fst_ty.clone()))
+            if pending.is_empty() {
+                Ok(Some(fst_ty.clone()))
+            } else {
+                Ok(Some(subst_many_b(fst_ty, &pending, budget)?))
+            }
         }
 
-        (Node::Snd(p1), Node::Snd(p2)) => {
-            let Some(p_ty) = eq_neutral(env, ctx, p1, p2, budget)? else {
+        (Node::Snd(_), Node::Snd(_)) => {
+            let mut snd_spine_rev: Vec<&Expr> = Vec::new();
+            let mut b1 = a;
+            let mut b2 = b;
+            while let (Node::Snd(i1), Node::Snd(i2)) = (&**b1, &**b2) {
+                snd_spine_rev.push(i1);
+                b1 = i1;
+                b2 = i2;
+            }
+            for _ in 1..snd_spine_rev.len() {
+                budget.spend()?;
+            }
+            let Some(mut cur_ty) = eq_neutral(env, ctx, b1, b2, budget)? else {
                 return Ok(None);
             };
-            let Node::Sigma(_, snd_ty) = &*whnf(env, &p_ty, true, budget)? else {
-                return Ok(None);
-            };
-            Ok(Some(subst_b(snd_ty, &fst(p1.clone()), budget)?))
+            let mut pending: Vec<Expr> = Vec::new();
+            for proj_base in snd_spine_rev.into_iter().rev() {
+                if !matches!(&*cur_ty, Node::Sigma(_, _)) {
+                    if !pending.is_empty() {
+                        cur_ty = subst_many_b(&cur_ty, &pending, budget)?;
+                        pending.clear();
+                    }
+                    cur_ty = whnf(env, &cur_ty, true, budget)?;
+                }
+                let Node::Sigma(_, snd_ty) = &*cur_ty else {
+                    return Ok(None);
+                };
+                pending.push(fst(proj_base.clone()));
+                cur_ty = snd_ty.clone();
+            }
+            if !pending.is_empty() {
+                cur_ty = subst_many_b(&cur_ty, &pending, budget)?;
+            }
+            Ok(Some(cur_ty))
         }
 
         (Node::ElimEmpty(m1, s1), Node::ElimEmpty(m2, s2)) => {

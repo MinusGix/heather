@@ -3,6 +3,8 @@
 //! One uniform recursive traversal per operation. Global constants (`Const`)
 //! are always closed and addressed by absolute position, so they are untouched.
 
+use std::collections::HashMap;
+
 use crate::check::Error;
 use crate::expr::{Expr, Node, rc};
 use crate::reduce::Budget;
@@ -167,12 +169,15 @@ fn map_children_if_changed(node: &Node, mut f: impl FnMut(&Expr, u32) -> Expr) -
     changed.then_some(mapped)
 }
 
-/// Shift every free variable `>= cutoff` up by `by`.
-pub fn lift(e: &Expr, by: u32, cutoff: u32) -> Expr {
+fn lift_memo(e: &Expr, by: u32, cutoff: u32, memo: &mut SubstMemo) -> Expr {
     if by == 0 || e.loose_bvars() <= cutoff {
         return e.clone();
     }
-    match &**e {
+    let id = e.ptr_id();
+    if let Some(cached) = memo.get(id, cutoff) {
+        return cached;
+    }
+    let res = match &**e {
         Node::Var(i) => {
             if *i >= cutoff {
                 rc(Node::Var(*i + by))
@@ -189,11 +194,22 @@ pub fn lift(e: &Expr, by: u32, cutoff: u32) -> Expr {
         | Node::Zero
         | Node::NatLit(_)
         | Node::SEmpty(_) => e.clone(),
-        other => match map_children_if_changed(other, |c, k| lift(c, by, cutoff + k)) {
+        other => match map_children_if_changed(other, |c, k| lift_memo(c, by, cutoff + k, memo)) {
             Some(node) => rc(node),
             None => e.clone(),
         },
+    };
+    memo.record(id, cutoff, &res);
+    res
+}
+
+/// Shift every free variable `>= cutoff` up by `by` (DAG-memoized).
+pub fn lift(e: &Expr, by: u32, cutoff: u32) -> Expr {
+    if by == 0 || e.loose_bvars() <= cutoff {
+        return e.clone();
     }
+    let mut memo = SubstMemo::new();
+    lift_memo(e, by, cutoff, &mut memo)
 }
 
 /// Substitute `Var(depth)` with `lift(val, depth, 0)` and decrement `Var(i)`
@@ -298,57 +314,60 @@ fn try_map_children_opt(
     })
 }
 
-fn lift_opt(e: &Expr, by: u32, cutoff: u32, budget: &mut Budget) -> Option<Expr> {
-    if by == 0 || e.loose_bvars() <= cutoff {
-        return Some(e.clone());
+/// Lazily-allocated DAG memo table for a single `lift_b` or `subst_at_b` call.
+/// Stays `None` for small traversals (<= 32 open nodes) so tiny substitutions
+/// allocate zero heap memory; switches to a `(ptr_id, depth) -> Expr` map on
+/// larger DAGs so shared open sub-DAGs are traversed once and stay shared.
+struct SubstMemo {
+    steps: u32,
+    map: Option<HashMap<(usize, u32), Expr>>,
+}
+
+impl SubstMemo {
+    #[inline]
+    fn new() -> Self {
+        Self { steps: 0, map: None }
     }
-    if !budget.spend_subst_node() {
-        return None;
+
+    #[inline]
+    fn get(&self, id: usize, d: u32) -> Option<Expr> {
+        self.map.as_ref().and_then(|m| m.get(&(id, d)).cloned())
     }
-    match &**e {
-        Node::Var(i) => Some(if *i >= cutoff {
-            rc(Node::Var(*i + by))
-        } else {
-            e.clone()
-        }),
-        Node::Const(_)
-        | Node::Sort(_)
-        | Node::Unit(_)
-        | Node::Triv(_)
-        | Node::Empty(_)
-        | Node::Nat
-        | Node::Zero
-        | Node::NatLit(_)
-        | Node::SEmpty(_) => Some(e.clone()),
-        other => {
-            let mut changed = false;
-            let mapped = try_map_children_opt(other, |c, k| {
-                let nc = lift_opt(c, by, cutoff + k, budget)?;
-                if !Expr::ptr_eq(c, &nc) {
-                    changed = true;
-                }
-                Some(nc)
-            })?;
-            Some(if changed { rc(mapped) } else { e.clone() })
+
+    #[inline]
+    fn record(&mut self, id: usize, d: u32, res: &Expr) {
+        self.steps = self.steps.saturating_add(1);
+        if self.steps > 8 {
+            self.map
+                .get_or_insert_with(|| HashMap::with_capacity(64))
+                .insert((id, d), res.clone());
         }
     }
 }
 
-fn subst_at_opt(e: &Expr, val: &Expr, depth: u32, budget: &mut Budget) -> Option<Expr> {
-    if e.loose_bvars() <= depth {
+fn lift_opt(
+    e: &Expr,
+    by: u32,
+    cutoff: u32,
+    budget: &mut Budget,
+    memo: &mut SubstMemo,
+) -> Option<Expr> {
+    if by == 0 || e.loose_bvars() <= cutoff {
         return Some(e.clone());
+    }
+    let id = e.ptr_id();
+    if let Some(cached) = memo.get(id, cutoff) {
+        return Some(cached);
     }
     if !budget.spend_subst_node() {
         return None;
     }
-    match &**e {
+    let res = match &**e {
         Node::Var(i) => {
-            if *i == depth {
-                lift_opt(val, depth, 0, budget)
-            } else if *i > depth {
-                Some(rc(Node::Var(*i - 1)))
+            if *i >= cutoff {
+                rc(Node::Var(*i + by))
             } else {
-                Some(e.clone())
+                e.clone()
             }
         }
         Node::Const(_)
@@ -359,25 +378,92 @@ fn subst_at_opt(e: &Expr, val: &Expr, depth: u32, budget: &mut Budget) -> Option
         | Node::Nat
         | Node::Zero
         | Node::NatLit(_)
-        | Node::SEmpty(_) => Some(e.clone()),
+        | Node::SEmpty(_) => e.clone(),
         other => {
             let mut changed = false;
             let mapped = try_map_children_opt(other, |c, k| {
-                let nc = subst_at_opt(c, val, depth + k, budget)?;
+                let nc = lift_opt(c, by, cutoff + k, budget, memo)?;
                 if !Expr::ptr_eq(c, &nc) {
                     changed = true;
                 }
                 Some(nc)
             })?;
-            Some(if changed { rc(mapped) } else { e.clone() })
+            if changed { rc(mapped) } else { e.clone() }
         }
+    };
+    memo.record(id, cutoff, &res);
+    Some(res)
+}
+
+fn subst_at_opt(
+    e: &Expr,
+    val: &Expr,
+    depth: u32,
+    budget: &mut Budget,
+    memo: &mut SubstMemo,
+    lifted_val: &mut Option<HashMap<u32, Expr>>,
+) -> Option<Expr> {
+    if e.loose_bvars() <= depth {
+        return Some(e.clone());
     }
+    let id = e.ptr_id();
+    if let Some(cached) = memo.get(id, depth) {
+        return Some(cached);
+    }
+    if !budget.spend_subst_node() {
+        return None;
+    }
+    let res = match &**e {
+        Node::Var(i) => {
+            if *i == depth {
+                if depth == 0 || val.loose_bvars() == 0 {
+                    val.clone()
+                } else if let Some(cached) = lifted_val.as_ref().and_then(|m| m.get(&depth)) {
+                    cached.clone()
+                } else {
+                    let mut lift_memo = SubstMemo::new();
+                    let l = lift_opt(val, depth, 0, budget, &mut lift_memo)?;
+                    lifted_val
+                        .get_or_insert_with(HashMap::new)
+                        .insert(depth, l.clone());
+                    l
+                }
+            } else if *i > depth {
+                rc(Node::Var(*i - 1))
+            } else {
+                e.clone()
+            }
+        }
+        Node::Const(_)
+        | Node::Sort(_)
+        | Node::Unit(_)
+        | Node::Triv(_)
+        | Node::Empty(_)
+        | Node::Nat
+        | Node::Zero
+        | Node::NatLit(_)
+        | Node::SEmpty(_) => e.clone(),
+        other => {
+            let mut changed = false;
+            let mapped = try_map_children_opt(other, |c, k| {
+                let nc = subst_at_opt(c, val, depth + k, budget, memo, lifted_val)?;
+                if !Expr::ptr_eq(c, &nc) {
+                    changed = true;
+                }
+                Some(nc)
+            })?;
+            if changed { rc(mapped) } else { e.clone() }
+        }
+    };
+    memo.record(id, depth, &res);
+    Some(res)
 }
 
 /// Fuel-metered `lift`: charges `budget.subst_fuel` per visited open node so
 /// shared DAGs cannot cause unmetered CPU blowup.
 pub fn lift_b(e: &Expr, by: u32, cutoff: u32, budget: &mut Budget) -> Result<Expr, Error> {
-    lift_opt(e, by, cutoff, budget).ok_or(Error::OutOfFuel)
+    let mut memo = SubstMemo::new();
+    lift_opt(e, by, cutoff, budget, &mut memo).ok_or(Error::OutOfFuel)
 }
 
 /// Fuel-metered `subst_at`: charges `budget.subst_fuel` per visited open node
@@ -388,7 +474,95 @@ pub fn subst_at_b(
     depth: u32,
     budget: &mut Budget,
 ) -> Result<Expr, Error> {
-    subst_at_opt(e, val, depth, budget).ok_or(Error::OutOfFuel)
+    let mut memo = SubstMemo::new();
+    let mut lifted_val = None;
+    subst_at_opt(e, val, depth, budget, &mut memo, &mut lifted_val).ok_or(Error::OutOfFuel)
+}
+
+/// Fuel-metered simultaneous substitution: replaces `Var(depth + j)` (`0 <= j < vals.len()`)
+/// with `lift(vals[vals.len() - 1 - j], depth, 0)` and shifts `Var(i >= depth + vals.len())`
+/// down by `vals.len()`.
+///
+/// Arguments are in application order and share the outer context. Traverse
+/// the body once, preserving DAG sharing via `SubstMemo`. Never substitute
+/// one argument into another, even when they contain free variables.
+fn subst_many_opt(
+    e: &Expr,
+    vals: &[Expr],
+    depth: u32,
+    budget: &mut Budget,
+    memo: &mut SubstMemo,
+    lifted_vals: &mut HashMap<(u32, u32), Expr>,
+) -> Option<Expr> {
+    let k = vals.len() as u32;
+    if k == 0 || e.loose_bvars() <= depth {
+        return Some(e.clone());
+    }
+    let id = e.ptr_id();
+    if let Some(cached) = memo.get(id, depth) {
+        return Some(cached);
+    }
+    if !budget.spend_subst_node() {
+        return None;
+    }
+    let res = match &**e {
+        Node::Var(i) => {
+            if *i >= depth {
+                let rel = *i - depth;
+                if rel < k {
+                    let val = &vals[(k - 1 - rel) as usize];
+                    if depth == 0 || val.loose_bvars() == 0 {
+                        val.clone()
+                    } else if let Some(cached) = lifted_vals.get(&(rel, depth)) {
+                        cached.clone()
+                    } else {
+                        let mut lift_memo = SubstMemo::new();
+                        let l = lift_opt(val, depth, 0, budget, &mut lift_memo)?;
+                        lifted_vals.insert((rel, depth), l.clone());
+                        l
+                    }
+                } else {
+                    rc(Node::Var(*i - k))
+                }
+            } else {
+                e.clone()
+            }
+        }
+        Node::Const(_)
+        | Node::Sort(_)
+        | Node::Unit(_)
+        | Node::Triv(_)
+        | Node::Empty(_)
+        | Node::Nat
+        | Node::Zero
+        | Node::NatLit(_)
+        | Node::SEmpty(_) => e.clone(),
+        other => {
+            let mut changed = false;
+            let mapped = try_map_children_opt(other, |c, b| {
+                let nc = subst_many_opt(c, vals, depth + b, budget, memo, lifted_vals)?;
+                if !Expr::ptr_eq(c, &nc) {
+                    changed = true;
+                }
+                Some(nc)
+            })?;
+            if changed { rc(mapped) } else { e.clone() }
+        }
+    };
+    memo.record(id, depth, &res);
+    Some(res)
+}
+
+pub fn subst_many_b(e: &Expr, vals: &[Expr], budget: &mut Budget) -> Result<Expr, Error> {
+    if vals.is_empty() || e.loose_bvars() == 0 {
+        return Ok(e.clone());
+    }
+    if vals.len() == 1 {
+        return subst_b(e, &vals[0], budget);
+    }
+    let mut memo = SubstMemo::new();
+    let mut lifted_vals = HashMap::new();
+    subst_many_opt(e, vals, 0, budget, &mut memo, &mut lifted_vals).ok_or(Error::OutOfFuel)
 }
 
 pub fn subst_b(e: &Expr, val: &Expr, budget: &mut Budget) -> Result<Expr, Error> {
@@ -396,8 +570,7 @@ pub fn subst_b(e: &Expr, val: &Expr, budget: &mut Budget) -> Result<Expr, Error>
 }
 
 pub fn subst2_b(e: &Expr, v1: &Expr, v0: &Expr, budget: &mut Budget) -> Result<Expr, Error> {
-    let e1 = subst_at_b(e, v1, 1, budget)?;
-    subst_b(&e1, v0, budget)
+    subst_many_b(e, &[v1.clone(), v0.clone()], budget)
 }
 
 pub fn subst3_b(
@@ -407,9 +580,7 @@ pub fn subst3_b(
     v0: &Expr,
     budget: &mut Budget,
 ) -> Result<Expr, Error> {
-    let e1 = subst_at_b(e, v2, 2, budget)?;
-    let e2 = subst_at_b(&e1, v1, 1, budget)?;
-    subst_b(&e2, v0, budget)
+    subst_many_b(e, &[v2.clone(), v1.clone(), v0.clone()], budget)
 }
 
 /// Substitute three binders (`Var(2) := v2`, `Var(1) := v1`, `Var(0) := v0`)

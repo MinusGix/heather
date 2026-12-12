@@ -1,7 +1,7 @@
 //! Unit tests and negative soundness controls for `K0` (`heather-core-kernel`).
 
 use heather_core_kernel::check::{CheckConfig, Ctx, DeclStatus, Error, check_env, infer};
-use heather_core_kernel::conv::is_def_eq;
+use heather_core_kernel::conv::{is_def_eq, is_def_eq_ty};
 use heather_core_kernel::expr::{
     Decl, Env, Expr, Node, app, fst, konst, lam, mk_fin, mk_nth, mk_vec, pair, pi, rc, sigma, snd,
     var,
@@ -28,6 +28,50 @@ fn num(n: u64) -> Expr {
         e = succ(e);
     }
     e
+}
+
+#[test]
+fn substitution_budget_is_bounded_even_with_large_step_limits() {
+    use heather_core_kernel::reduce::{MAX_SUBST_FUEL, SUBST_FUEL_PER_STEP};
+
+    assert_eq!(Budget::new(1).subst_fuel, SUBST_FUEL_PER_STEP);
+    assert_eq!(Budget::new(u64::MAX).subst_fuel, MAX_SUBST_FUEL);
+}
+
+#[test]
+fn memoized_results_follow_the_global_environment() {
+    let define = |body| {
+        let decl = Decl { name: "T".into(), ty: rc(Node::Sort(0)), body: Some(body) };
+        let report = check_env(&[decl], CheckConfig::default());
+        assert_eq!(report.verified_count(), 1);
+        report.env
+    };
+    let first = define(nat());
+    let second = define(rc(Node::Unit(0)));
+    let t = konst(0);
+    let n = nat();
+    let term = app(lam(t.clone(), var(0)), zero());
+    let mut ctx = Ctx::new();
+    let mut budget = Budget::new(1000);
+    assert_eq!(whnf(&first, &t, true, &mut budget), Ok(n.clone()));
+    assert_eq!(is_def_eq_ty(&first, &mut ctx, &t, &n, &mut budget), Ok(true));
+    assert!(infer(&first, &mut ctx, &term, &mut budget).is_ok());
+
+    // Same expression pointers and local scope, different meaning of @0.
+    assert_eq!(whnf(&second, &t, true, &mut budget), Ok(rc(Node::Unit(0))));
+    assert_eq!(is_def_eq_ty(&second, &mut ctx, &t, &n, &mut budget), Ok(false));
+    assert!(matches!(infer(&second, &mut ctx, &term, &mut budget), Err(Error::TypeMismatch { .. })));
+}
+
+#[test]
+fn simultaneous_substitution_respects_binder_depth_and_argument_order() {
+    use heather_core_kernel::subst::subst_many_b;
+    let shared = app(var(1), var(0));
+    let body = app(shared.clone(), lam(shared.clone(), app(shared, var(3))));
+    let mut budget = Budget::new(100);
+    let result = subst_many_b(&body, &[var(7), var(2)], &mut budget).unwrap();
+    let outside = app(var(7), var(2));
+    assert_eq!(result, app(outside.clone(), lam(outside, app(app(var(3), var(0)), var(1)))));
 }
 
 #[test]
@@ -430,15 +474,28 @@ fn sigma_eta_chases_newer_defined_head() {
 
 #[test]
 fn metered_subst_prevents_dag_blowup_and_wf_guards_u64_max() {
-    // 1. A 40-deep shared diamond DAG under a β-redex cannot hang on low fuel:
-    //    `subst_b` meters every visited open node against `Budget`.
+    // 1a. A 40-deep shared diamond DAG (2^40 tree nodes, 41 DAG nodes) under a
+    //     β-redex reduces cleanly in O(DAG size) steps via DAG-memoized `subst_b`.
     let mut dag = var(0);
     for _ in 0..40 {
         dag = pair(nat(), nat(), dag.clone(), dag);
     }
     let body = app(lam(nat(), dag), zero());
     let mut b = Budget::new(500);
-    assert_eq!(whnf(&Env::new(), &body, true, &mut b), Err(Error::OutOfFuel));
+    let res = whnf(&Env::new(), &body, true, &mut b).expect("DAG-memoized subst handles diamond");
+    assert_eq!(res.loose_bvars(), 0);
+    assert!(b.subst_fuel > 500 * 64 - 200, "diamond DAG should stay O(40) subst steps");
+
+    // 1b. A 200-deep distinct open chain still meters every open node against
+    //     `Budget::subst_fuel` and returns `OutOfFuel` on tiny fuel.
+    let mut chain = var(0);
+    for _ in 0..200 {
+        chain = rc(Node::Succ(chain));
+    }
+    let big_body = app(lam(nat(), chain), zero());
+    let mut b_tiny = Budget::new(1);
+    b_tiny.fuel = 100;
+    assert_eq!(whnf(&Env::new(), &big_body, true, &mut b_tiny), Err(Error::OutOfFuel));
 
     // 2. `Wf(u64::MAX, ...)` is rejected with `LevelOverflow` so `mk_vec` never
     //    forms an `ElimNat` motive at universe-top `Sort(u64::MAX)`.
@@ -458,6 +515,17 @@ fn metered_subst_prevents_dag_blowup_and_wf_guards_u64_max() {
     let mut ctx = Ctx::new();
     assert_eq!(
         infer(&Env::new(), &mut ctx, &rc(Node::Wf(u64::MAX, rc(Node::Unit(u64::MAX)), zero())), &mut b2),
+        Err(Error::LevelOverflow)
+    );
+    // 3. `Refl(Sort(u64::MAX), Sort(u64::MAX - 1))` must still reject with
+    //    `LevelOverflow` even though `infer(Sort(u64::MAX - 1)) == Sort(u64::MAX)`.
+    assert_eq!(
+        infer(
+            &Env::new(),
+            &mut ctx,
+            &rc(Node::Refl(rc(Node::Sort(u64::MAX)), rc(Node::Sort(u64::MAX - 1)))),
+            &mut b2,
+        ),
         Err(Error::LevelOverflow)
     );
 }

@@ -1,39 +1,133 @@
 //! Type synthesis (`infer`), checking (`check`), and sound fuel-skipping
 //! environment verification (`check_env`) for `K0`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::time::Instant;
 
-use crate::conv::is_def_eq_ty;
+use crate::conv::{is_def_eq_ty, same_expr};
 use crate::expr::{Decl, Env, Expr, Level, Node, app, fst, mk_fin, mk_nth, mk_vec, pi, rc, sort, var};
 use crate::reduce::{Budget, whnf};
-use crate::subst::{for_each_child, lift, lift_b, subst_b, subst2_b};
+use crate::subst::{for_each_child, lift, lift_b, subst_b, subst_many_b, subst2_b};
 
 /// Local typing context. `entries.last()` is the innermost binder (`Var(0)`).
 /// Each entry lives in the prefix of the context strictly before it, so
 /// `lookup(i)` lifts by `i + 1`.
-#[derive(Clone, Default)]
+///
+/// Carries a monotonic per-context scope ID (`id_stack`) and a per-declaration
+/// DAG memo table `infer_memo` keyed by `(scope_id, expr.ptr_id())` (`scope_id = 0`
+/// for closed expressions, typed in the empty context; `scope_id >= 1` for open
+/// expressions under the exact active context). Every `push` mints a fresh ID
+/// and `pop` restores the enclosing scope ID, so `(cid, ptr)` uniquely identifies
+/// `(ctx, e)` in O(1) without hashing or comparing full `Expr` trees.
+#[derive(Clone)]
 pub struct Ctx {
     entries: Vec<Expr>,
+    id_stack: Vec<u64>,
+    next_id: u64,
+    revision: Option<std::rc::Rc<()>>,
+    infer_memo: HashMap<(u64, usize), (Expr, Expr)>,
+    lookup_memo: HashMap<(u64, u32), Expr>,
+    conv_ty_memo: HashMap<(u64, usize, usize), (Expr, Expr)>,
+}
+
+impl Default for Ctx {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Ctx {
     pub fn new() -> Self {
-        Self { entries: Vec::new() }
+        Self {
+            entries: Vec::new(),
+            id_stack: vec![1],
+            next_id: 2,
+            revision: None,
+            infer_memo: HashMap::new(),
+            lookup_memo: HashMap::new(),
+            conv_ty_memo: HashMap::new(),
+        }
+    }
+
+    // A caller can reuse the same Ctx with a different global environment.
+    // Lookup only lifts local entries, so it needs no invalidation.
+    #[inline]
+    pub(crate) fn enter_env(&mut self, env: &Env) {
+        if env.sync_revision(&mut self.revision) {
+            self.infer_memo.clear();
+            self.conv_ty_memo.clear();
+        }
+    }
+
+    #[inline]
+    pub(crate) fn conv_ty_hit(&self, a: &Expr, b: &Expr) -> bool {
+        let scope = if a.loose_bvars() == 0 && b.loose_bvars() == 0 {
+            0u64
+        } else {
+            self.id()
+        };
+        let (pa, pb) = (a.ptr_id(), b.ptr_id());
+        let (key, e1, e2) = if pa <= pb {
+            ((scope, pa, pb), a, b)
+        } else {
+            ((scope, pb, pa), b, a)
+        };
+        if let Some((oa, ob)) = self.conv_ty_memo.get(&key) {
+            Expr::ptr_eq(oa, e1) && Expr::ptr_eq(ob, e2)
+        } else {
+            false
+        }
+    }
+
+    #[inline]
+    pub(crate) fn conv_ty_record(&mut self, a: &Expr, b: &Expr) {
+        if self.conv_ty_memo.len() < 16_384 {
+            let scope = if a.loose_bvars() == 0 && b.loose_bvars() == 0 {
+                0u64
+            } else {
+                self.id()
+            };
+            let (pa, pb) = (a.ptr_id(), b.ptr_id());
+            if pa <= pb {
+                self.conv_ty_memo
+                    .insert((scope, pa, pb), (a.clone(), b.clone()));
+            } else {
+                self.conv_ty_memo
+                    .insert((scope, pb, pa), (b.clone(), a.clone()));
+            }
+        }
+    }
+
+    #[inline]
+    pub fn id(&self) -> u64 {
+        *self.id_stack.last().unwrap_or(&1)
     }
 
     pub fn push(&mut self, ty: Expr) {
         self.entries.push(ty);
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1).max(2);
+        self.id_stack.push(id);
     }
 
     pub fn pop(&mut self) {
         self.entries.pop();
+        if self.id_stack.len() > 1 {
+            self.id_stack.pop();
+        }
     }
 
-    pub fn lookup(&self, i: u32) -> Option<Expr> {
+    pub fn lookup(&mut self, i: u32) -> Option<Expr> {
+        let cid = self.id();
+        if let Some(cached) = self.lookup_memo.get(&(cid, i)) {
+            return Some(cached.clone());
+        }
         let len = self.entries.len();
         let idx = len.checked_sub(1 + i as usize)?;
-        Some(lift(&self.entries[idx], i + 1, 0))
+        let lifted = lift(&self.entries[idx], i + 1, 0);
+        self.lookup_memo.insert((cid, i), lifted.clone());
+        Some(lifted)
     }
 }
 
@@ -106,7 +200,35 @@ pub fn check(
 
 /// Synthesize the unique type of `e` in `(env, ctx)`.
 pub fn infer(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Result<Expr, Error> {
-    budget.with_depth(|budget| infer_inner(env, ctx, e, budget))
+    ctx.enter_env(env);
+    let closed = e.loose_bvars() == 0;
+    let memo_key = if closed {
+        (0u64, e.ptr_id())
+    } else {
+        (ctx.id(), e.ptr_id())
+    };
+    if let Some((orig, ty)) = ctx.infer_memo.get(&memo_key) {
+        if Expr::ptr_eq(orig, e) {
+            return Ok(ty.clone());
+        }
+    }
+    let ty = if closed && !ctx.entries.is_empty() {
+        // Temporarily switch to the empty context so the inferred type is
+        // valid in `[]` (and hence in every well-formed context by weakening),
+        // while reusing the same `infer_memo` table!
+        let saved_entries = std::mem::take(&mut ctx.entries);
+        let saved_ids = std::mem::replace(&mut ctx.id_stack, vec![1]);
+        let res = budget.with_depth(|budget| infer_inner(env, ctx, e, budget));
+        ctx.entries = saved_entries;
+        ctx.id_stack = saved_ids;
+        res?
+    } else {
+        budget.with_depth(|budget| infer_inner(env, ctx, e, budget))?
+    };
+    if !is_atomic_leaf(e) && ctx.infer_memo.len() < 32_768 {
+        ctx.infer_memo.insert(memo_key, (e.clone(), ty.clone()));
+    }
+    Ok(ty)
 }
 
 fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Result<Expr, Error> {
@@ -138,17 +260,50 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
             Ok(pi(dom.clone(), cod?))
         }
 
-        Node::App(fun, arg) => {
-            let f_ty = infer(env, ctx, fun, budget)?;
-            let f_ty_w = whnf(env, &f_ty, true, budget)?;
-            let Node::Pi(dom, cod) = &*f_ty_w else {
-                return Err(Error::ExpectedFormer {
-                    expected: "Pi",
-                    got: format!("{f_ty_w:?}"),
-                });
-            };
-            check(env, ctx, arg, dom, budget)?;
-            subst_b(cod, arg, budget)
+        Node::App(_, _) => {
+            // Unroll the application spine `head a_0 a_1 ... a_{m-1}` and
+            // batch Pi-codomain substitutions via `subst_many_b` ($O(m)$ instead
+            // of $O(m^2)$ on multi-argument constructors and recursors).
+            let mut args_rev: Vec<&Expr> = Vec::new();
+            let mut head = e;
+            while let Node::App(f, a) = &**head {
+                args_rev.push(a);
+                head = f;
+            }
+            // Match single-step fuel accounting for inner `App` nodes (outermost
+            // `App` already spent 1 fuel at entry to `infer_inner`).
+            for _ in 1..args_rev.len() {
+                budget.spend()?;
+            }
+            let mut cur_ty = infer(env, ctx, head, budget)?;
+            let mut pending: Vec<Expr> = Vec::new();
+            for arg in args_rev.into_iter().rev() {
+                if !matches!(&*cur_ty, Node::Pi(_, _)) {
+                    if !pending.is_empty() {
+                        cur_ty = subst_many_b(&cur_ty, &pending, budget)?;
+                        pending.clear();
+                    }
+                    cur_ty = whnf(env, &cur_ty, true, budget)?;
+                }
+                let Node::Pi(dom, cod) = &*cur_ty else {
+                    return Err(Error::ExpectedFormer {
+                        expected: "Pi",
+                        got: format!("{cur_ty:?}"),
+                    });
+                };
+                let dom_inst = if pending.is_empty() {
+                    dom.clone()
+                } else {
+                    subst_many_b(dom, &pending, budget)?
+                };
+                check(env, ctx, arg, &dom_inst, budget)?;
+                pending.push(arg.clone());
+                cur_ty = cod.clone();
+            }
+            if !pending.is_empty() {
+                cur_ty = subst_many_b(&cur_ty, &pending, budget)?;
+            }
+            Ok(cur_ty)
         }
 
         // ---- Dependent pairs ----
@@ -161,39 +316,127 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
         }
 
         Node::Pair(fst_ty, snd_ty, a, b) => {
-            let _ = infer_sort(env, ctx, fst_ty, budget)?;
-            ctx.push(fst_ty.clone());
-            let snd_ok = infer_sort(env, ctx, snd_ty, budget);
-            ctx.pop();
-            let _ = snd_ok?;
-            check(env, ctx, a, fst_ty, budget)?;
-            let b_expected = subst_b(snd_ty, a, budget)?;
-            check(env, ctx, b, &b_expected, budget)?;
+            let got_a = infer(env, ctx, a, budget)?;
+            if !(is_small_type_head(fst_ty) && same_expr(&got_a, fst_ty)) {
+                let _ = infer_sort(env, ctx, fst_ty, budget)?;
+                if !is_def_eq_ty(env, ctx, &got_a, fst_ty, budget)? {
+                    return Err(Error::TypeMismatch {
+                        expected: format!("{fst_ty:?}"),
+                        got: format!("{got_a:?}"),
+                    });
+                }
+            }
+            if snd_ty.loose_bvars() == 0 {
+                let got_b = infer(env, ctx, b, budget)?;
+                if !(is_small_type_head(snd_ty) && same_expr(&got_b, snd_ty)) {
+                    ctx.push(fst_ty.clone());
+                    let snd_ok = infer_sort(env, ctx, snd_ty, budget);
+                    ctx.pop();
+                    let _ = snd_ok?;
+                    if !is_def_eq_ty(env, ctx, &got_b, snd_ty, budget)? {
+                        return Err(Error::TypeMismatch {
+                            expected: format!("{snd_ty:?}"),
+                            got: format!("{got_b:?}"),
+                        });
+                    }
+                }
+            } else {
+                ctx.push(fst_ty.clone());
+                let snd_ok = infer_sort(env, ctx, snd_ty, budget);
+                ctx.pop();
+                let _ = snd_ok?;
+                let b_expected = subst_b(snd_ty, a, budget)?;
+                check(env, ctx, b, &b_expected, budget)?;
+            }
             Ok(rc(Node::Sigma(fst_ty.clone(), snd_ty.clone())))
         }
 
         Node::Fst(p) => {
-            let p_ty = infer(env, ctx, p, budget)?;
-            let p_ty_w = whnf(env, &p_ty, true, budget)?;
-            let Node::Sigma(fst_ty, _) = &*p_ty_w else {
+            // Unroll `Fst(Snd^k(base))` (record field #k projection) so we
+            // peel `k` nested `Sigma`s and substitute `[Fst(base), Fst(Snd(base)), ...]`
+            // ONCE into `fst_ty` instead of $O(k^2)$ intermediate tail substitutions!
+            let mut snd_spine_rev: Vec<&Expr> = Vec::new();
+            let mut base = p;
+            while let Node::Snd(inner) = &**base {
+                snd_spine_rev.push(inner);
+                base = inner;
+            }
+            for _ in 0..snd_spine_rev.len() {
+                budget.spend()?;
+            }
+            let mut cur_ty = infer(env, ctx, base, budget)?;
+            let mut pending: Vec<Expr> = Vec::new();
+            for proj_base in snd_spine_rev.into_iter().rev() {
+                if !matches!(&*cur_ty, Node::Sigma(_, _)) {
+                    if !pending.is_empty() {
+                        cur_ty = subst_many_b(&cur_ty, &pending, budget)?;
+                        pending.clear();
+                    }
+                    cur_ty = whnf(env, &cur_ty, true, budget)?;
+                }
+                let Node::Sigma(_, snd_ty) = &*cur_ty else {
+                    return Err(Error::ExpectedFormer {
+                        expected: "Sigma",
+                        got: format!("{cur_ty:?}"),
+                    });
+                };
+                pending.push(fst(proj_base.clone()));
+                cur_ty = snd_ty.clone();
+            }
+            if !matches!(&*cur_ty, Node::Sigma(_, _)) {
+                if !pending.is_empty() {
+                    cur_ty = subst_many_b(&cur_ty, &pending, budget)?;
+                    pending.clear();
+                }
+                cur_ty = whnf(env, &cur_ty, true, budget)?;
+            }
+            let Node::Sigma(fst_ty, _) = &*cur_ty else {
                 return Err(Error::ExpectedFormer {
                     expected: "Sigma",
-                    got: format!("{p_ty_w:?}"),
+                    got: format!("{cur_ty:?}"),
                 });
             };
-            Ok(fst_ty.clone())
+            if pending.is_empty() {
+                Ok(fst_ty.clone())
+            } else {
+                subst_many_b(fst_ty, &pending, budget)
+            }
         }
 
-        Node::Snd(p) => {
-            let p_ty = infer(env, ctx, p, budget)?;
-            let p_ty_w = whnf(env, &p_ty, true, budget)?;
-            let Node::Sigma(_, snd_ty) = &*p_ty_w else {
-                return Err(Error::ExpectedFormer {
-                    expected: "Sigma",
-                    got: format!("{p_ty_w:?}"),
-                });
-            };
-            subst_b(snd_ty, &fst(p.clone()), budget)
+        Node::Snd(_) => {
+            let mut snd_spine_rev: Vec<&Expr> = Vec::new();
+            let mut base = e;
+            while let Node::Snd(inner) = &**base {
+                snd_spine_rev.push(inner);
+                base = inner;
+            }
+            for _ in 1..snd_spine_rev.len() {
+                budget.spend()?;
+            }
+            let mut cur_ty = infer(env, ctx, base, budget)?;
+            let mut pending: Vec<Expr> = Vec::new();
+            for proj_base in snd_spine_rev.into_iter().rev() {
+                if !matches!(&*cur_ty, Node::Sigma(_, _)) {
+                    if !pending.is_empty() {
+                        cur_ty = subst_many_b(&cur_ty, &pending, budget)?;
+                        pending.clear();
+                    }
+                    cur_ty = whnf(env, &cur_ty, true, budget)?;
+                }
+                let Node::Sigma(_, snd_ty) = &*cur_ty else {
+                    return Err(Error::ExpectedFormer {
+                        expected: "Sigma",
+                        got: format!("{cur_ty:?}"),
+                    });
+                };
+                pending.push(fst(proj_base.clone()));
+                cur_ty = snd_ty.clone();
+            }
+            if pending.is_empty() {
+                Ok(cur_ty)
+            } else {
+                subst_many_b(&cur_ty, &pending, budget)
+            }
         }
 
         // ---- Unit and Empty ----
@@ -225,16 +468,32 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
         }
 
         Node::Inl(a, b, x) => {
-            let _ = infer_sort(env, ctx, a, budget)?;
+            let got = infer(env, ctx, x, budget)?;
+            if !(is_small_type_head(a) && same_expr(&got, a)) {
+                let _ = infer_sort(env, ctx, a, budget)?;
+                if !is_def_eq_ty(env, ctx, &got, a, budget)? {
+                    return Err(Error::TypeMismatch {
+                        expected: format!("{a:?}"),
+                        got: format!("{got:?}"),
+                    });
+                }
+            }
             let _ = infer_sort(env, ctx, b, budget)?;
-            check(env, ctx, x, a, budget)?;
             Ok(rc(Node::Sum(a.clone(), b.clone())))
         }
 
         Node::Inr(a, b, y) => {
             let _ = infer_sort(env, ctx, a, budget)?;
-            let _ = infer_sort(env, ctx, b, budget)?;
-            check(env, ctx, y, b, budget)?;
+            let got = infer(env, ctx, y, budget)?;
+            if !(is_small_type_head(b) && same_expr(&got, b)) {
+                let _ = infer_sort(env, ctx, b, budget)?;
+                if !is_def_eq_ty(env, ctx, &got, b, budget)? {
+                    return Err(Error::TypeMismatch {
+                        expected: format!("{b:?}"),
+                        got: format!("{got:?}"),
+                    });
+                }
+            }
             Ok(rc(Node::Sum(a.clone(), b.clone())))
         }
 
@@ -315,8 +574,16 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
         }
 
         Node::Refl(ty, a) => {
-            let _ = infer_sort(env, ctx, ty, budget)?;
-            check(env, ctx, a, ty, budget)?;
+            let got = infer(env, ctx, a, budget)?;
+            if !(is_small_type_head(ty) && same_expr(&got, ty)) {
+                let _ = infer_sort(env, ctx, ty, budget)?;
+                if !is_def_eq_ty(env, ctx, &got, ty, budget)? {
+                    return Err(Error::TypeMismatch {
+                        expected: format!("{ty:?}"),
+                        got: format!("{got:?}"),
+                    });
+                }
+            }
             Ok(rc(Node::Id(ty.clone(), a.clone(), a.clone())))
         }
 
@@ -351,8 +618,16 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
         }
 
         Node::SRefl(ty, a) => {
-            let _ = infer_sort(env, ctx, ty, budget)?;
-            check(env, ctx, a, ty, budget)?;
+            let got = infer(env, ctx, a, budget)?;
+            if !(is_small_type_head(ty) && same_expr(&got, ty)) {
+                let _ = infer_sort(env, ctx, ty, budget)?;
+                if !is_def_eq_ty(env, ctx, &got, ty, budget)? {
+                    return Err(Error::TypeMismatch {
+                        expected: format!("{ty:?}"),
+                        got: format!("{got:?}"),
+                    });
+                }
+            }
             Ok(rc(Node::SEq(ty.clone(), a.clone(), a.clone())))
         }
 
@@ -380,8 +655,16 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
         }
 
         Node::MkSquash(ty, a) => {
-            let _ = infer_sort(env, ctx, ty, budget)?;
-            check(env, ctx, a, ty, budget)?;
+            let got = infer(env, ctx, a, budget)?;
+            if !(is_small_type_head(ty) && same_expr(&got, ty)) {
+                let _ = infer_sort(env, ctx, ty, budget)?;
+                if !is_def_eq_ty(env, ctx, &got, ty, budget)? {
+                    return Err(Error::TypeMismatch {
+                        expected: format!("{ty:?}"),
+                        got: format!("{got:?}"),
+                    });
+                }
+            }
             Ok(rc(Node::Squash(ty.clone())))
         }
 
@@ -668,6 +951,10 @@ pub struct CheckReport {
     pub statuses: Vec<DeclStatus>,
     /// Fuel consumed per declaration (`0` when skipped before checking).
     pub fuel_used: Vec<u64>,
+    /// Substitution-node budget consumed per declaration.
+    pub subst_used: Vec<u64>,
+    /// Wall-clock microseconds spent per declaration (`0` when skipped before checking).
+    pub elapsed_us: Vec<u64>,
 }
 
 impl CheckReport {
@@ -700,6 +987,32 @@ fn collect_consts(e: &Expr, seen: &mut HashSet<usize>, out: &mut Vec<u32>) {
     for_each_child(e, |c, _| collect_consts(c, seen, out));
 }
 
+/// True when any `IsType` judgment for `e` guarantees `∃ l, HasType e (Sort l)`
+/// (i.e. `e` cannot be top universe `Sort(u64::MAX)` or a top-universe `Pi`).
+/// Used to soundly elide redundant `infer_sort(ty)` when `infer(a) == ty`.
+#[inline]
+fn is_small_type_head(e: &Expr) -> bool {
+    !matches!(&**e, Node::Sort(_) | Node::Pi(_, _))
+}
+
+/// True for atomic leaf nodes whose `infer` is already O(1) (no cache needed).
+#[inline]
+fn is_atomic_leaf(e: &Expr) -> bool {
+    matches!(
+        &**e,
+        Node::Var(_)
+            | Node::Const(_)
+            | Node::Sort(_)
+            | Node::Unit(_)
+            | Node::Triv(_)
+            | Node::Empty(_)
+            | Node::SEmpty(_)
+            | Node::Nat
+            | Node::Zero
+            | Node::NatLit(_)
+    )
+}
+
 /// Check declarations `0..decls.len()` in order with sound fuel-skipping.
 ///
 /// Every accepted declaration is guaranteed well-typed in the verified prefix
@@ -709,6 +1022,8 @@ pub fn check_env(decls: &[Decl], config: CheckConfig) -> CheckReport {
     let mut env = Env::new();
     let mut statuses = Vec::with_capacity(decls.len());
     let mut fuel_used = Vec::with_capacity(decls.len());
+    let mut subst_used = Vec::with_capacity(decls.len());
+    let mut elapsed_us = Vec::with_capacity(decls.len());
 
     for (idx, decl) in decls.iter().enumerate() {
         let mut refs = Vec::new();
@@ -726,42 +1041,52 @@ pub fn check_env(decls: &[Decl], config: CheckConfig) -> CheckReport {
                 out_of_scope = Some(r);
                 break;
             }
-            if env.slots[r as usize].is_none() {
+            if env.get(r).is_none() {
                 bad_deps.push(r);
             }
         }
         if let Some(r) = out_of_scope {
-            env.slots.push(None);
+            env.push(None);
             statuses.push(DeclStatus::Rejected(Error::UnknownConst(r)));
             fuel_used.push(0);
+            subst_used.push(0);
+            elapsed_us.push(0);
             continue;
         }
         if !bad_deps.is_empty() {
             bad_deps.sort_unstable();
             bad_deps.dedup();
-            env.slots.push(None);
+            env.push(None);
             statuses.push(DeclStatus::SkippedDependsOn(bad_deps));
             fuel_used.push(0);
+            subst_used.push(0);
+            elapsed_us.push(0);
             continue;
         }
 
         if decl.body.is_none() && !config.allow_axioms {
-            env.slots.push(None);
+            env.push(None);
             statuses.push(DeclStatus::Rejected(Error::AxiomDisallowed(decl.name.clone())));
             fuel_used.push(0);
+            subst_used.push(0);
+            elapsed_us.push(0);
             continue;
         }
 
         if let Some(max_level) = config.max_level {
             if !decl_levels_within(decl, max_level) {
-                env.slots.push(None);
+                env.push(None);
                 statuses.push(DeclStatus::Rejected(Error::LevelOverflow));
                 fuel_used.push(0);
+                subst_used.push(0);
+                elapsed_us.push(0);
                 continue;
             }
         }
 
+        let t0 = Instant::now();
         let mut budget = Budget::new(config.fuel_per_decl);
+        let init_subst = budget.subst_fuel;
         let mut ctx = Ctx::new();
         let verdict = infer_sort(&env, &mut ctx, &decl.ty, &mut budget).and_then(|_| {
             if let Some(body) = &decl.body {
@@ -771,10 +1096,12 @@ pub fn check_env(decls: &[Decl], config: CheckConfig) -> CheckReport {
             }
         });
         fuel_used.push(config.fuel_per_decl.saturating_sub(budget.fuel));
+        subst_used.push(init_subst.saturating_sub(budget.subst_fuel));
+        elapsed_us.push(t0.elapsed().as_micros() as u64);
 
         match verdict {
             Ok(()) => {
-                env.slots.push(Some(decl.clone()));
+                env.push(Some(decl.clone()));
                 if decl.body.is_some() {
                     statuses.push(DeclStatus::Verified);
                 } else {
@@ -782,15 +1109,15 @@ pub fn check_env(decls: &[Decl], config: CheckConfig) -> CheckReport {
                 }
             }
             Err(Error::OutOfFuel) => {
-                env.slots.push(None);
+                env.push(None);
                 statuses.push(DeclStatus::SkippedFuel);
             }
             Err(err) => {
-                env.slots.push(None);
+                env.push(None);
                 statuses.push(DeclStatus::Rejected(err));
             }
         }
     }
 
-    CheckReport { env, statuses, fuel_used }
+    CheckReport { env, statuses, fuel_used, subst_used, elapsed_us }
 }

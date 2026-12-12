@@ -371,9 +371,6 @@ theorem checkEnv_accepted_verified (decls : Array Decl) (cfg : CheckConfig := {}
 -- Section 2: Unconditional helpers & syntax-directed `HasType` inversion
 -- ============================================================================
 
-theorem sameLeaf_eq {a b : Expr} (h : sameLeaf a b = true) : a = b := by
-  cases a <;> cases b <;> simp [sameLeaf] at h <;> subst_vars <;> rfl
-
 theorem reduces_sort_eq {env : Env} {l : Level} {w : Expr} (h : Reduces env (.sort l) w) :
     w = .sort l := by
   cases h with
@@ -415,6 +412,13 @@ theorem isType_small_of_ne {env : Env} (hClosed : EnvClosed env) {ctx : Ctx} {e 
   · exact hsm
   · exact absurd htop hneSort
   · exact absurd hpi (hnePi d c)
+
+private theorem isType_small_of_head {env : Env} (hClosed : EnvClosed env) {ctx : Ctx} {e : Expr}
+    (hHead : isSmallTypeHead e = true) (h : IsType env ctx e) :
+    ∃ l, HasType env ctx e (.sort l) :=
+  isType_small_of_ne hClosed h
+    (by cases e <;> simp [isSmallTypeHead] at hHead ⊢)
+    (fun _ _ => by cases e <;> simp [isSmallTypeHead] at hHead ⊢)
 
 /-- Reflexive closure of `DefEqTy`, keeping `hasType_inv` unconditional (before `validity`). -/
 private def TyEq (env : Env) (ctx : Ctx) (T1 T2 : Expr) : Prop :=
@@ -2354,8 +2358,8 @@ private theorem step_isDefEqTy {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
     (h : isDefEqTy env ctx a b (fuel' + 1) = .ok (true, rem)) :
     DefEqTy env ctx a b := by
   unfold isDefEqTy at h
-  by_cases hsl : sameLeaf a b = true
-  · rw [sameLeaf_eq hsl]; exact hb
+  by_cases hsl : sameExpr a b = true
+  · rw [sameExpr_eq hsl]; exact hb
   · simp only [hsl, Bool.false_eq_true, ↓reduceIte] at h
     unstepF red r1 hr1 rem1 hred h ← h
     have ihRed := (ih fuel' (by omega)).2.2.2.2.1 ctx a b red ⟨r1, hr1⟩ hred
@@ -2586,8 +2590,8 @@ private theorem step_isDefEq {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
     (h : isDefEq env ctx a b ty (fuel' + 1) = .ok (true, rem)) :
     DefEq env ctx ty a b := by
   unfold isDefEq at h
-  by_cases hsl : sameLeaf a b = true
-  · rw [sameLeaf_eq hsl]; exact .refl hb
+  by_cases hsl : sameExpr a b = true
+  · rw [sameExpr_eq hsl]; exact .refl hb
   · simp only [hsl, Bool.false_eq_true, ↓reduceIte] at h
     unstepF tyW r1 hr1 rem1 htyW h ← h
     have redTy := whnf_sound env true fuel' ty tyW ⟨r1, hr1⟩ htyW
@@ -3024,10 +3028,10 @@ private theorem step_tryMeetLoop {env : Env} (M : SoundnessMeta env) {fuel' : Na
     | some (a', b') => Reduces env a a' ∧ Reduces env b b' := by
   intro h
   unfold tryMeetLoop at h
-  by_cases hsl : sameLeaf a b = true
+  by_cases hsl : sameExpr a b = true
   · simp only [hsl, ↓reduceIte] at h
     have hres := okFuel_ok h; subst hres
-    rw [sameLeaf_eq hsl]; exact sameOrEq_refl
+    rw [sameExpr_eq hsl]; exact sameOrEq_refl
   · simp only [hsl, Bool.false_eq_true, ↓reduceIte] at h
     cases hda : deltaHead env a with
     | none =>
@@ -3192,10 +3196,10 @@ private theorem step_reduceLoop {env : Env} (M : SoundnessMeta env) {fuel' : Nat
     | some (a', b') => Reduces env a a' ∧ Reduces env b b' := by
   intro h
   unfold reduceLoop at h
-  by_cases hsl : sameLeaf a b = true
+  by_cases hsl : sameExpr a b = true
   · simp only [hsl, ↓reduceIte] at h
     have hres := okFuel_ok h; subst hres
-    rw [sameLeaf_eq hsl]; exact sameOrEq_refl
+    rw [sameExpr_eq hsl]; exact sameOrEq_refl
   · simp only [hsl, Bool.false_eq_true, ↓reduceIte] at h
     cases hda : deltaHead env a with
     | none =>
@@ -3206,16 +3210,64 @@ private theorem step_reduceLoop {env : Env} (M : SoundnessMeta env) {fuel' : Nat
         exact ⟨.refl _, .refl _⟩
       | some cb =>
         simp only [hda, hdb] at h
-        unstepF b1 r1 hr1 rem1 hb1 h ← h
-        have hres := okFuel_ok h; subst hres
-        exact ⟨.refl _, whnf_sound env true fuel' b b1 ⟨r1, hr1⟩ hb1⟩
+        by_cases hca : isCanonicalHead a = true
+        · simp only [hca, ↓reduceIte] at h
+          unstepF b1 r1 hr1 rem1 hb1 h ← h
+          by_cases hsm : sameExpr a b1 = true
+          · simp only [hsm, ↓reduceIte] at h
+            have hres := okFuel_ok h; subst hres
+            have hred := whnf_sound env true fuel' b b1 ⟨r1, hr1⟩ hb1
+            rw [← sameExpr_eq hsm] at hred
+            exact sameOrEq_red M (.refl _) hred sameOrEq_refl
+          · simp only [hsm, Bool.false_eq_true, ↓reduceIte] at h
+            have hres := okFuel_ok h; subst hres
+            exact ⟨.refl _, whnf_sound env true fuel' b b1 ⟨r1, hr1⟩ hb1⟩
+        · simp only [hca, Bool.false_eq_true, ↓reduceIte] at h
+          cases hunf : unfoldHeadOnce env b with
+          | none =>
+            simp only [hunf] at h
+            have hres := okFuel_ok h; subst hres
+            exact ⟨.refl _, .refl _⟩
+          | some bNext =>
+            simp only [hunf] at h
+            unstepF b1 r1 hr1 rem1 hb1 h ← h
+            have redB : Reduces env b b1 :=
+              .step (unfoldHeadOnce_sound env hunf) (whnf_sound env false fuel' bNext b1 ⟨r1, hr1⟩ hb1)
+            have ihRec := (ih r1 (by omega)).2.2.2.2.2.1 ctx a b1 res rem1 h
+            cases res with
+            | none => exact sameOrEq_red M (.refl _) redB ihRec
+            | some ab => exact ⟨ihRec.1, redB.trans ihRec.2⟩
     | some ca =>
       cases hdb : deltaHead env b with
       | none =>
         simp only [hda, hdb] at h
-        unstepF a1 r1 hr1 rem1 ha1 h ← h
-        have hres := okFuel_ok h; subst hres
-        exact ⟨whnf_sound env true fuel' a a1 ⟨r1, hr1⟩ ha1, .refl _⟩
+        by_cases hcb : isCanonicalHead b = true
+        · simp only [hcb, ↓reduceIte] at h
+          unstepF a1 r1 hr1 rem1 ha1 h ← h
+          by_cases hsm : sameExpr a1 b = true
+          · simp only [hsm, ↓reduceIte] at h
+            have hres := okFuel_ok h; subst hres
+            have hred := whnf_sound env true fuel' a a1 ⟨r1, hr1⟩ ha1
+            rw [sameExpr_eq hsm] at hred
+            exact sameOrEq_red M hred (.refl _) sameOrEq_refl
+          · simp only [hsm, Bool.false_eq_true, ↓reduceIte] at h
+            have hres := okFuel_ok h; subst hres
+            exact ⟨whnf_sound env true fuel' a a1 ⟨r1, hr1⟩ ha1, .refl _⟩
+        · simp only [hcb, Bool.false_eq_true, ↓reduceIte] at h
+          cases hunf : unfoldHeadOnce env a with
+          | none =>
+            simp only [hunf] at h
+            have hres := okFuel_ok h; subst hres
+            exact ⟨.refl _, .refl _⟩
+          | some aNext =>
+            simp only [hunf] at h
+            unstepF a1 r1 hr1 rem1 ha1 h ← h
+            have redA : Reduces env a a1 :=
+              .step (unfoldHeadOnce_sound env hunf) (whnf_sound env false fuel' aNext a1 ⟨r1, hr1⟩ ha1)
+            have ihRec := (ih r1 (by omega)).2.2.2.2.2.1 ctx a1 b res rem1 h
+            cases res with
+            | none => exact sameOrEq_red M redA (.refl _) ihRec
+            | some ab => exact ⟨redA.trans ihRec.1, ihRec.2⟩
       | some cb =>
         simp only [hda, hdb] at h
         by_cases hcab : ca == cb
@@ -4426,18 +4478,39 @@ private theorem step_infer {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
     have hfst := (ih fuel' (by omega)).2.2.2.2.2.2.2.1 ctx fstTy l1 ⟨r1, hr1⟩ hwf h1
     exact .sigma hfst ((ih r1 (by omega)).2.2.2.2.2.2.2.1 (ctx.push fstTy) sndTy l2 ⟨r2, hr2⟩ (.cons hwf hfst) h2)
   | pair fstTy sndTy a b =>
-    unstepF l1 r1 hr1 rem1 h1 h ← h
-    unstepF l2 r2 hr2 rem2 h2 h ← h
-    have hfT := (ih fuel' (by omega)).2.2.2.2.2.2.2.1 ctx fstTy l1 ⟨r1, hr1⟩ hwf h1
-    have hsT := (ih r1 (by omega)).2.2.2.2.2.2.2.1 (ctx.push fstTy) sndTy l2 ⟨r2, hr2⟩ (.cons hwf hfT) h2
-    unstepF _v r3 hr3 rem3 h3 h ← h
-    have ha := (ih r2 (by omega)).2.2.2.2.2.2.2.2.1 ctx a fstTy ⟨r3, hr3⟩ hwf hfT.isType h3
-    have hsSub : HasType env ctx (subst sndTy a) (.sort l2) := by
-      simpa [subst, substAt] using M.substHasType hsT ha
-    unstepF _v r4 hr4 rem4 h4 h ← h
-    have hb := (ih r3 (by omega)).2.2.2.2.2.2.2.2.1 ctx b (subst sndTy a) ⟨r4, hr4⟩ hwf hsSub.isType h4
-    have hty := okFuel_ok h; subst hty
-    exact .pair hfT hsT ha hb
+    unstepF gotA r1 hr1 rem1 h1 h ← h
+    have ha0 := (ih fuel' (by omega)).2.2.2.2.2.2.2.2.2 ctx a gotA ⟨r1, hr1⟩ hwf h1
+    by_cases hsm : (isSmallTypeHead fstTy && sameExpr gotA fstTy) = true
+    · simp only [hsm, ↓reduceIte] at h
+      simp only [Bool.and_eq_true] at hsm
+      rw [sameExpr_eq hsm.2] at ha0
+      obtain ⟨l1, hfT⟩ := isType_small_of_head M.envClosed hsm.1 (M.validity ha0)
+      unstepF l2 r2 hr2 rem2 h2 h ← h
+      have hsT := (ih r1 (by omega)).2.2.2.2.2.2.2.1 (ctx.push fstTy) sndTy l2 ⟨r2, hr2⟩ (.cons hwf hfT) h2
+      have hsSub : HasType env ctx (subst sndTy a) (.sort l2) := by
+        simpa [subst, substAt] using M.substHasType hsT ha0
+      unstepF _v r3 hr3 rem3 h3 h ← h
+      have hb := (ih r2 (by omega)).2.2.2.2.2.2.2.2.1 ctx b (subst sndTy a) ⟨r3, hr3⟩ hwf hsSub.isType h3
+      have hty := okFuel_ok h; subst hty
+      exact .pair hfT hsT ha0 hb
+    · simp only [hsm, Bool.false_eq_true, ↓reduceIte] at h
+      unstepF l1 r2 hr2 rem2 h2 h ← h
+      have hfT := (ih r1 (by omega)).2.2.2.2.2.2.2.1 ctx fstTy l1 ⟨r2, hr2⟩ hwf h2
+      unstepF eqA r3 hr3 rem3 h3 h ← h
+      cases eqA with
+      | false => cases h
+      | true =>
+        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+        have ha : HasType env ctx a fstTy :=
+          .conv ha0 ((ih r2 (by omega)).1 ctx gotA fstTy ⟨r3, hr3⟩ (M.validity ha0) hfT.isType h3)
+        unstepF l2 r4 hr4 rem4 h4 h ← h
+        have hsT := (ih r3 (by omega)).2.2.2.2.2.2.2.1 (ctx.push fstTy) sndTy l2 ⟨r4, hr4⟩ (.cons hwf hfT) h4
+        have hsSub : HasType env ctx (subst sndTy a) (.sort l2) := by
+          simpa [subst, substAt] using M.substHasType hsT ha
+        unstepF _v r5 hr5 rem5 h5 h ← h
+        have hb := (ih r4 (by omega)).2.2.2.2.2.2.2.2.1 ctx b (subst sndTy a) ⟨r5, hr5⟩ hwf hsSub.isType h5
+        have hty := okFuel_ok h; subst hty
+        exact .pair hfT hsT ha hb
   | fst p =>
     unstepF pTy r1 hr1 rem1 h1 h ← h
     unstepF pTyW r2 hr2 rem2 h2 h ← h
@@ -4483,23 +4556,55 @@ private theorem step_infer {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
     exact .sum ((ih fuel' (by omega)).2.2.2.2.2.2.2.1 ctx a l1 ⟨r1, hr1⟩ hwf h1)
                ((ih r1 (by omega)).2.2.2.2.2.2.2.1 ctx b l2 ⟨r2, hr2⟩ hwf h2)
   | inl a b x =>
-    unstepF l1 r1 hr1 rem1 h1 h ← h
-    unstepF l2 r2 hr2 rem2 h2 h ← h
-    have ha := (ih fuel' (by omega)).2.2.2.2.2.2.2.1 ctx a l1 ⟨r1, hr1⟩ hwf h1
-    have hb := (ih r1 (by omega)).2.2.2.2.2.2.2.1 ctx b l2 ⟨r2, hr2⟩ hwf h2
-    unstepF _v r3 hr3 rem3 h3 h ← h
-    have hx := (ih r2 (by omega)).2.2.2.2.2.2.2.2.1 ctx x a ⟨r3, hr3⟩ hwf ha.isType h3
-    have hty := okFuel_ok h; subst hty
-    exact .inl ha hb hx
+    unstepF got r1 hr1 rem1 h1 h ← h
+    have hx0 := (ih fuel' (by omega)).2.2.2.2.2.2.2.2.2 ctx x got ⟨r1, hr1⟩ hwf h1
+    by_cases hsm : (isSmallTypeHead a && sameExpr got a) = true
+    · simp only [hsm, ↓reduceIte] at h
+      simp only [Bool.and_eq_true] at hsm
+      rw [sameExpr_eq hsm.2] at hx0
+      obtain ⟨l1, ha⟩ := isType_small_of_head M.envClosed hsm.1 (M.validity hx0)
+      unstepF l2 r2 hr2 rem2 h2 h ← h
+      have hb := (ih r1 (by omega)).2.2.2.2.2.2.2.1 ctx b l2 ⟨r2, hr2⟩ hwf h2
+      have hty := okFuel_ok h; subst hty
+      exact .inl ha hb hx0
+    · simp only [hsm, Bool.false_eq_true, ↓reduceIte] at h
+      unstepF l1 r2 hr2 rem2 h2 h ← h
+      have ha := (ih r1 (by omega)).2.2.2.2.2.2.2.1 ctx a l1 ⟨r2, hr2⟩ hwf h2
+      unstepF eqA r3 hr3 rem3 h3 h ← h
+      cases eqA with
+      | false => cases h
+      | true =>
+        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+        have hx : HasType env ctx x a :=
+          .conv hx0 ((ih r2 (by omega)).1 ctx got a ⟨r3, hr3⟩ (M.validity hx0) ha.isType h3)
+        unstepF l2 r4 hr4 rem4 h4 h ← h
+        have hb := (ih r3 (by omega)).2.2.2.2.2.2.2.1 ctx b l2 ⟨r4, hr4⟩ hwf h4
+        have hty := okFuel_ok h; subst hty
+        exact .inl ha hb hx
   | inr a b y =>
     unstepF l1 r1 hr1 rem1 h1 h ← h
-    unstepF l2 r2 hr2 rem2 h2 h ← h
     have ha := (ih fuel' (by omega)).2.2.2.2.2.2.2.1 ctx a l1 ⟨r1, hr1⟩ hwf h1
-    have hb := (ih r1 (by omega)).2.2.2.2.2.2.2.1 ctx b l2 ⟨r2, hr2⟩ hwf h2
-    unstepF _v r3 hr3 rem3 h3 h ← h
-    have hy := (ih r2 (by omega)).2.2.2.2.2.2.2.2.1 ctx y b ⟨r3, hr3⟩ hwf hb.isType h3
-    have hty := okFuel_ok h; subst hty
-    exact .inr ha hb hy
+    unstepF got r2 hr2 rem2 h2 h ← h
+    have hy0 := (ih r1 (by omega)).2.2.2.2.2.2.2.2.2 ctx y got ⟨r2, hr2⟩ hwf h2
+    by_cases hsm : (isSmallTypeHead b && sameExpr got b) = true
+    · simp only [hsm, ↓reduceIte] at h
+      have hty := okFuel_ok h; subst hty
+      simp only [Bool.and_eq_true] at hsm
+      rw [sameExpr_eq hsm.2] at hy0
+      obtain ⟨l2, hb⟩ := isType_small_of_head M.envClosed hsm.1 (M.validity hy0)
+      exact .inr ha hb hy0
+    · simp only [hsm, Bool.false_eq_true, ↓reduceIte] at h
+      unstepF l2 r3 hr3 rem3 h3 h ← h
+      have hb := (ih r2 (by omega)).2.2.2.2.2.2.2.1 ctx b l2 ⟨r3, hr3⟩ hwf h3
+      unstepF eqB r4 hr4 rem4 h4 h ← h
+      cases eqB with
+      | false => cases h
+      | true =>
+        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+        have hty := okFuel_ok h; subst hty
+        have hy : HasType env ctx y b :=
+          .conv hy0 ((ih r3 (by omega)).1 ctx got b ⟨r4, hr4⟩ (M.validity hy0) hb.isType h4)
+        exact .inr ha hb hy
   | case motive caseL caseR scrut =>
     unstepF sTy r1 hr1 rem1 h1 h ← h
     unstepF sTyW r2 hr2 rem2 h2 h ← h
@@ -4577,12 +4682,26 @@ private theorem step_infer {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
     have hty := okFuel_ok h; subst hty
     exact .id ht hl hr
   | refl t a =>
-    unstepF l r1 hr1 rem1 h1 h ← h
-    have ht := (ih fuel' (by omega)).2.2.2.2.2.2.2.1 ctx t l ⟨r1, hr1⟩ hwf h1
-    unstepF _v r2 hr2 rem2 h2 h ← h
-    have ha := (ih r1 (by omega)).2.2.2.2.2.2.2.2.1 ctx a t ⟨r2, hr2⟩ hwf ht.isType h2
-    have hty := okFuel_ok h; subst hty
-    exact .refl ht ha
+    unstepF got r1 hr1 rem1 h1 h ← h
+    have ha0 := (ih fuel' (by omega)).2.2.2.2.2.2.2.2.2 ctx a got ⟨r1, hr1⟩ hwf h1
+    by_cases hsm : (isSmallTypeHead t && sameExpr got t) = true
+    · simp only [hsm, ↓reduceIte] at h
+      have hty := okFuel_ok h; subst hty
+      simp only [Bool.and_eq_true] at hsm
+      rw [sameExpr_eq hsm.2] at ha0
+      obtain ⟨l, ht⟩ := isType_small_of_head M.envClosed hsm.1 (M.validity ha0)
+      exact .refl ht ha0
+    · simp only [hsm, Bool.false_eq_true, ↓reduceIte] at h
+      unstepF l r2 hr2 rem2 h2 h ← h
+      have ht := (ih r1 (by omega)).2.2.2.2.2.2.2.1 ctx t l ⟨r2, hr2⟩ hwf h2
+      unstepF eqT r3 hr3 rem3 h3 h ← h
+      cases eqT with
+      | false => cases h
+      | true =>
+        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+        have hty := okFuel_ok h; subst hty
+        have heq := (ih r2 (by omega)).1 ctx got t ⟨r3, hr3⟩ (M.validity ha0) ht.isType h3
+        exact .refl ht (.conv ha0 heq)
   | j motive base eq =>
     unstepF eqTy r1 hr1 rem1 h1 h ← h
     unstepF eqTyW r2 hr2 rem2 h2 h ← h
@@ -4625,12 +4744,26 @@ private theorem step_infer {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
     have hty := okFuel_ok h; subst hty
     exact .sEq ht hl hr
   | sRefl t a =>
-    unstepF l r1 hr1 rem1 h1 h ← h
-    have ht := (ih fuel' (by omega)).2.2.2.2.2.2.2.1 ctx t l ⟨r1, hr1⟩ hwf h1
-    unstepF _v r2 hr2 rem2 h2 h ← h
-    have ha := (ih r1 (by omega)).2.2.2.2.2.2.2.2.1 ctx a t ⟨r2, hr2⟩ hwf ht.isType h2
-    have hty := okFuel_ok h; subst hty
-    exact .sRefl ht ha
+    unstepF got r1 hr1 rem1 h1 h ← h
+    have ha0 := (ih fuel' (by omega)).2.2.2.2.2.2.2.2.2 ctx a got ⟨r1, hr1⟩ hwf h1
+    by_cases hsm : (isSmallTypeHead t && sameExpr got t) = true
+    · simp only [hsm, ↓reduceIte] at h
+      have hty := okFuel_ok h; subst hty
+      simp only [Bool.and_eq_true] at hsm
+      rw [sameExpr_eq hsm.2] at ha0
+      obtain ⟨l, ht⟩ := isType_small_of_head M.envClosed hsm.1 (M.validity ha0)
+      exact .sRefl ht ha0
+    · simp only [hsm, Bool.false_eq_true, ↓reduceIte] at h
+      unstepF l r2 hr2 rem2 h2 h ← h
+      have ht := (ih r1 (by omega)).2.2.2.2.2.2.2.1 ctx t l ⟨r2, hr2⟩ hwf h2
+      unstepF eqT r3 hr3 rem3 h3 h ← h
+      cases eqT with
+      | false => cases h
+      | true =>
+        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+        have hty := okFuel_ok h; subst hty
+        have heq := (ih r2 (by omega)).1 ctx got t ⟨r3, hr3⟩ (M.validity ha0) ht.isType h3
+        exact .sRefl ht (.conv ha0 heq)
   | sEmpty l => have hty := okFuel_ok h; subst hty; exact .sEmpty hwf
   | elimSEmpty motive scrut =>
     unstepF sTy r1 hr1 rem1 h1 h ← h
@@ -4650,12 +4783,26 @@ private theorem step_infer {env : Env} (M : SoundnessMeta env) {fuel' : Nat}
     have hty := okFuel_ok h; subst hty
     exact .squash ((ih fuel' (by omega)).2.2.2.2.2.2.2.1 ctx t l ⟨r1, hr1⟩ hwf h1)
   | mkSquash t a =>
-    unstepF l r1 hr1 rem1 h1 h ← h
-    have ht := (ih fuel' (by omega)).2.2.2.2.2.2.2.1 ctx t l ⟨r1, hr1⟩ hwf h1
-    unstepF _v r2 hr2 rem2 h2 h ← h
-    have ha := (ih r1 (by omega)).2.2.2.2.2.2.2.2.1 ctx a t ⟨r2, hr2⟩ hwf ht.isType h2
-    have hty := okFuel_ok h; subst hty
-    exact .mkSquash ht ha
+    unstepF got r1 hr1 rem1 h1 h ← h
+    have ha0 := (ih fuel' (by omega)).2.2.2.2.2.2.2.2.2 ctx a got ⟨r1, hr1⟩ hwf h1
+    by_cases hsm : (isSmallTypeHead t && sameExpr got t) = true
+    · simp only [hsm, ↓reduceIte] at h
+      have hty := okFuel_ok h; subst hty
+      simp only [Bool.and_eq_true] at hsm
+      rw [sameExpr_eq hsm.2] at ha0
+      obtain ⟨l, ht⟩ := isType_small_of_head M.envClosed hsm.1 (M.validity ha0)
+      exact .mkSquash ht ha0
+    · simp only [hsm, Bool.false_eq_true, ↓reduceIte] at h
+      unstepF l r2 hr2 rem2 h2 h ← h
+      have ht := (ih r1 (by omega)).2.2.2.2.2.2.2.1 ctx t l ⟨r2, hr2⟩ hwf h2
+      unstepF eqT r3 hr3 rem3 h3 h ← h
+      cases eqT with
+      | false => cases h
+      | true =>
+        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+        have hty := okFuel_ok h; subst hty
+        have heq := (ih r2 (by omega)).1 ctx got t ⟨r3, hr3⟩ (M.validity ha0) ht.isType h3
+        exact .mkSquash ht (.conv ha0 heq)
   | elimSquash motive case scrut =>
     unstepF sTy r1 hr1 rem1 h1 h ← h
     unstepF sTyW r2 hr2 rem2 h2 h ← h

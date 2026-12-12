@@ -101,23 +101,28 @@ fn main() {
                 eprintln!("rejected\t{i}\t{}\t{err}", decls[i].name);
             }
             DeclStatus::SkippedFuel => {
-                eprintln!("skipped-fuel\t{i}\t{}\t(fuel>{fuel})", decls[i].name);
+                eprintln!(
+                    "skipped-fuel\t{i}\t{}\t(steps={} subst={})",
+                    decls[i].name, report.fuel_used[i], report.subst_used[i]
+                );
             }
             _ => {}
         }
     }
     if let Some(top_n) = print_slow {
-        let mut ranked: Vec<(u64, usize)> = report
+        let mut ranked: Vec<(u64, u64, usize)> = report
             .fuel_used
             .iter()
             .copied()
+            .zip(report.elapsed_us.iter().copied())
             .enumerate()
-            .filter(|(_, f)| *f > 0)
-            .map(|(i, f)| (f, i))
+            .filter(|(_, (f, us))| *f > 0 || *us > 0)
+            .map(|(i, (f, us))| (us, f, i))
             .collect();
-        ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        for (used, i) in ranked.into_iter().take(top_n) {
-            eprintln!("fuel\t{used}\t{i}\t{}", decls[i].name);
+        ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+        for (us, used, i) in ranked.into_iter().take(top_n) {
+            let su = report.subst_used[i];
+            eprintln!("slow\t{:.1}ms\tfuel={used}\tsubst={su}\t{i}\t{}", (us as f64) / 1000.0, decls[i].name);
         }
     }
 

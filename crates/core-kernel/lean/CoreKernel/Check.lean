@@ -22,23 +22,190 @@ macro "bindF " pat:term ", " r:ident " ← " e:term "; " rest:term : term =>
     | .error err => .error err
     | .ok ($pat, ⟨$r, _⟩) => liftRes ($rest) (by omega))
 
-/-- O(1) syntactic equality for atomic leaves (trivially reflexive). -/
-@[inline] def sameLeaf : Expr → Expr → Bool
-  | .var i, .var j => i == j
-  | .const c1, .const c2 => c1 == c2
-  | .sort l1, .sort l2 => l1 == l2
-  | .unit l1, .unit l2 => l1 == l2
-  | .triv l1, .triv l2 => l1 == l2
-  | .empty l1, .empty l2 => l1 == l2
-  | .sEmpty l1, .sEmpty l2 => l1 == l2
-  | .nat, .nat => true
-  | .zero, .zero => true
-  | .natLit a, .natLit b => a == b
-  | _, _ => false
+/-- Node-budgeted structural equality returning remaining budget on match. -/
+def sameExprFuel (n : Nat) (a b : Expr) : Option { r : Nat // r ≤ n } :=
+  match n with
+  | 0 => none
+  | n + 1 =>
+    match a, b with
+    | .var i, .var j => if i == j then some ⟨n, Nat.le_succ n⟩ else none
+    | .const c1, .const c2 => if c1 == c2 then some ⟨n, Nat.le_succ n⟩ else none
+    | .sort l1, .sort l2 => if l1 == l2 then some ⟨n, Nat.le_succ n⟩ else none
+    | .unit l1, .unit l2 => if l1 == l2 then some ⟨n, Nat.le_succ n⟩ else none
+    | .triv l1, .triv l2 => if l1 == l2 then some ⟨n, Nat.le_succ n⟩ else none
+    | .empty l1, .empty l2 => if l1 == l2 then some ⟨n, Nat.le_succ n⟩ else none
+    | .sEmpty l1, .sEmpty l2 => if l1 == l2 then some ⟨n, Nat.le_succ n⟩ else none
+    | .nat, .nat => some ⟨n, Nat.le_succ n⟩
+    | .zero, .zero => some ⟨n, Nat.le_succ n⟩
+    | .natLit x, .natLit y => if x == y then some ⟨n, Nat.le_succ n⟩ else none
+    | .fst x1, .fst x2
+    | .snd x1, .snd x2
+    | .succ x1, .succ x2
+    | .squash x1, .squash x2
+    | .unsquashEmpty x1, .unsquashEmpty x2 =>
+      (sameExprFuel n x1 x2).map fun ⟨r, hr⟩ => ⟨r, by omega⟩
+    | .pi a1 b1, .pi a2 b2
+    | .lam a1 b1, .lam a2 b2
+    | .app a1 b1, .app a2 b2
+    | .sigma a1 b1, .sigma a2 b2
+    | .elimEmpty a1 b1, .elimEmpty a2 b2
+    | .sum a1 b1, .sum a2 b2
+    | .refl a1 b1, .refl a2 b2
+    | .sRefl a1 b1, .sRefl a2 b2
+    | .elimSEmpty a1 b1, .elimSEmpty a2 b2
+    | .mkSquash a1 b1, .mkSquash a2 b2
+    | .w a1 b1, .w a2 b2 =>
+      match sameExprFuel n a1 a2 with
+      | some ⟨n1, _⟩ =>
+        (sameExprFuel n1 b1 b2).map fun ⟨r, hr⟩ => ⟨r, by omega⟩
+      | none => none
+    | .inl a1 b1 c1, .inl a2 b2 c2
+    | .inr a1 b1 c1, .inr a2 b2 c2
+    | .id a1 b1 c1, .id a2 b2 c2
+    | .j a1 b1 c1, .j a2 b2 c2
+    | .sEq a1 b1 c1, .sEq a2 b2 c2
+    | .elimSquash a1 b1 c1, .elimSquash a2 b2 c2
+    | .elimW a1 b1 c1, .elimW a2 b2 c2
+    | .elimWf a1 b1 c1, .elimWf a2 b2 c2 =>
+      match sameExprFuel n a1 a2 with
+      | some ⟨n1, _⟩ =>
+        match sameExprFuel n1 b1 b2 with
+        | some ⟨n2, _⟩ =>
+          (sameExprFuel n2 c1 c2).map fun ⟨r, hr⟩ => ⟨r, by omega⟩
+        | none => none
+      | none => none
+    | .pair a1 b1 c1 d1, .pair a2 b2 c2 d2
+    | .case a1 b1 c1 d1, .case a2 b2 c2 d2
+    | .elimNat a1 b1 c1 d1, .elimNat a2 b2 c2 d2
+    | .sup a1 b1 c1 d1, .sup a2 b2 c2 d2 =>
+      match sameExprFuel n a1 a2 with
+      | some ⟨n1, _⟩ =>
+        match sameExprFuel n1 b1 b2 with
+        | some ⟨n2, _⟩ =>
+          match sameExprFuel n2 c1 c2 with
+          | some ⟨n3, _⟩ =>
+            (sameExprFuel n3 d1 d2).map fun ⟨r, hr⟩ => ⟨r, by omega⟩
+          | none => none
+        | none => none
+      | none => none
+    | .wf l1 a1 b1, .wf l2 a2 b2 =>
+      if l1 == l2 then
+        match sameExprFuel n a1 a2 with
+        | some ⟨n1, _⟩ =>
+          (sameExprFuel n1 b1 b2).map fun ⟨r, hr⟩ => ⟨r, by omega⟩
+        | none => none
+      else none
+    | .supf l1 a1 b1 c1 d1, .supf l2 a2 b2 c2 d2 =>
+      if l1 == l2 then
+        match sameExprFuel n a1 a2 with
+        | some ⟨n1, _⟩ =>
+          match sameExprFuel n1 b1 b2 with
+          | some ⟨n2, _⟩ =>
+            match sameExprFuel n2 c1 c2 with
+            | some ⟨n3, _⟩ =>
+              (sameExprFuel n3 d1 d2).map fun ⟨r, hr⟩ => ⟨r, by omega⟩
+            | none => none
+          | none => none
+        | none => none
+      else none
+    | _, _ => none
+termination_by n
+
+/-- Bounded structural equality (at most 256 nodes visited; safe on shared DAGs). -/
+@[inline] def sameExpr (a b : Expr) : Bool :=
+  (sameExprFuel 256 a b).isSome
+
+theorem sameExprFuel_eq : ∀ n {a b : Expr} {r : { r : Nat // r ≤ n }},
+    sameExprFuel n a b = some r → a = b := by
+  intro n
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+    cases n with
+    | zero => intro _ _ _ h; simp [sameExprFuel] at h
+    | succ n =>
+      intro a b r h
+      unfold sameExprFuel at h
+      dsimp only at h
+      split at h
+      all_goals
+        try rfl
+        try (cases h)
+        try (simp only [Option.map_eq_some_iff, beq_iff_eq] at h;
+             try (split at h <;> simp_all);
+             try (rcases h with ⟨⟨_, _⟩, h1, _⟩; rw [ih n (Nat.lt_succ_self n) h1]))
+      all_goals
+        try (
+          split at h
+          · rename_i n1 hn1 h1
+            simp only [Option.map_eq_some_iff] at h
+            rcases h with ⟨⟨_, _⟩, h2, _⟩
+            exact ⟨ih n (Nat.lt_succ_self n) _ _ h1, ih n1 (by omega) _ _ h2⟩
+          · cases h)
+      all_goals
+        try (
+          split at h
+          · rename_i n1 hn1 h1
+            simp only [Option.map_eq_some_iff] at h
+            rcases h with ⟨⟨_, _⟩, h2, _⟩
+            rw [ih n (Nat.lt_succ_self n) h1, ih n1 (by omega) h2]
+          · cases h)
+      all_goals
+        try (
+          split at h
+          · rename_i n1 hn1 h1
+            split at h
+            · rename_i n2 hn2 h2
+              simp only [Option.map_eq_some_iff] at h
+              rcases h with ⟨⟨_, _⟩, h3, _⟩
+              rw [ih n (Nat.lt_succ_self n) h1, ih n1 (by omega) h2, ih n2 (by omega) h3]
+            · cases h
+          · cases h)
+      all_goals
+        try (
+          split at h
+          · rename_i n1 hn1 h1
+            split at h
+            · rename_i n2 hn2 h2
+              split at h
+              · rename_i n3 hn3 h3
+                simp only [Option.map_eq_some_iff] at h
+                rcases h with ⟨⟨_, _⟩, h4, _⟩
+                first
+                  | exact ⟨ih n (Nat.lt_succ_self n) _ _ h1, ih n1 (by omega) _ _ h2,
+                           ih n2 (by omega) _ _ h3, ih n3 (by omega) _ _ h4⟩
+                  | rw [ih n (Nat.lt_succ_self n) h1, ih n1 (by omega) h2,
+                        ih n2 (by omega) h3, ih n3 (by omega) h4]
+              · cases h
+            · cases h
+          · cases h)
+
+theorem sameExpr_eq {a b : Expr} (h : sameExpr a b = true) : a = b := by
+  unfold sameExpr at h
+  cases hsf : sameExprFuel 256 a b with
+  | none => rw [hsf] at h; cases h
+  | some r => exact sameExprFuel_eq 256 hsf
+
+/-- True when any `IsType` / `SemIsType` judgment for `e` guarantees a small `Sort l`
+    (i.e. `e` is neither a top `Sort` nor a top-level `Pi`). Used to soundly elide
+    redundant `inferSort` when `infer` already returned the exact same expression. -/
+@[inline] def isSmallTypeHead : Expr → Bool
+  | .sort _ | .pi _ _ => false
+  | _ => true
 
 /-- True when `e` is an intro form for an η-expanded type (`Lam` or `Pair`). -/
 @[inline] def isEtaIntro : Expr → Bool
   | .lam _ _ | .pair _ _ _ _ => true
+  | _ => false
+
+/-- True for canonical type formers and value constructors, which cannot meet a
+    defined-`Const` head without full δ-reduction of the other side. -/
+@[inline] def isCanonicalHead : Expr → Bool
+  | .sort _ | .pi _ _ | .lam _ _ | .sigma _ _ | .pair _ _ _ _
+  | .unit _ | .triv _ | .empty _ | .sum _ _ | .inl _ _ _ | .inr _ _ _
+  | .nat | .zero | .natLit _ | .succ _
+  | .id _ _ _ | .refl _ _ | .sEq _ _ _ | .sRefl _ _ | .sEmpty _
+  | .squash _ | .mkSquash _ _
+  | .w _ _ | .sup _ _ _ _ | .wf _ _ _ | .supf _ _ _ _ _ => true
   | _ => false
 
 mutual
@@ -48,7 +215,7 @@ def isDefEqTy (env : Env) (ctx : Ctx) (a b : Expr) (fuel : Nat) : FuelRes Bool f
   match fuel with
   | 0 => .error .outOfFuel
   | fuel' + 1 =>
-    if sameLeaf a b then okFuel true fuel' else
+    if sameExpr a b then okFuel true fuel' else
     bindF red, r1 ← reduceForEq env ctx a b fuel';
     match red with
     | none => okFuel true r1
@@ -98,7 +265,7 @@ def isDefEq (env : Env) (ctx : Ctx) (a b ty : Expr) (fuel : Nat) : FuelRes Bool 
   match fuel with
   | 0 => .error .outOfFuel
   | fuel' + 1 =>
-    if sameLeaf a b then okFuel true fuel' else
+    if sameExpr a b then okFuel true fuel' else
     bindF tyW, r1 ← whnf env ty true fuel';
     match tyW with
     -- Proof-irrelevant types and Unit η: any two inhabitants convert.
@@ -210,7 +377,7 @@ def tryMeetLoop (env : Env) (ctx : Ctx) (a b : Expr) (fuel : Nat) :
   match fuel with
   | 0 => .error .outOfFuel
   | fuel' + 1 =>
-    if sameLeaf a b then okFuel none fuel' else
+    if sameExpr a b then okFuel none fuel' else
     match deltaHead env a, deltaHead env b with
     | some ca, some cb =>
       if ca == cb then
@@ -274,7 +441,7 @@ def reduceLoop (env : Env) (ctx : Ctx) (a b : Expr) (fuel : Nat) :
   match fuel with
   | 0 => .error .outOfFuel
   | fuel' + 1 =>
-    if sameLeaf a b then okFuel none fuel' else
+    if sameExpr a b then okFuel none fuel' else
     match deltaHead env a, deltaHead env b with
     | some ca, some cb =>
       if ca == cb then
@@ -299,11 +466,25 @@ def reduceLoop (env : Env) (ctx : Ctx) (a b : Expr) (fuel : Nat) :
           reduceLoop env ctx a b1 r1
         | none => okFuel (some (a, b)) fuel'
     | some _, none =>
-      bindF a1, r1 ← whnf env a true fuel';
-      okFuel (some (a1, b)) r1
+      if isCanonicalHead b then
+        bindF a1, r1 ← whnf env a true fuel';
+        if sameExpr a1 b then okFuel none r1 else okFuel (some (a1, b)) r1
+      else
+        match unfoldHeadOnce env a with
+        | some aNext =>
+          bindF a1, r1 ← whnf env aNext false fuel';
+          reduceLoop env ctx a1 b r1
+        | none => okFuel (some (a, b)) fuel'
     | none, some _ =>
-      bindF b1, r1 ← whnf env b true fuel';
-      okFuel (some (a, b1)) r1
+      if isCanonicalHead a then
+        bindF b1, r1 ← whnf env b true fuel';
+        if sameExpr a b1 then okFuel none r1 else okFuel (some (a, b1)) r1
+      else
+        match unfoldHeadOnce env b with
+        | some bNext =>
+          bindF b1, r1 ← whnf env bNext false fuel';
+          reduceLoop env ctx a b1 r1
+        | none => okFuel (some (a, b)) fuel'
     | none, none => okFuel (some (a, b)) fuel'
 termination_by fuel
 
@@ -567,11 +748,18 @@ def infer (env : Env) (ctx : Ctx) (e : Expr) (fuel : Nat) : FuelRes Expr fuel :=
       okFuel (.sort (max l1 l2)) r2
 
     | .pair fstTy sndTy a b =>
-      bindF _, r1 ← inferSort env ctx fstTy fuel';
-      bindF _, r2 ← inferSort env (ctx.push fstTy) sndTy r1;
-      bindF _, r3 ← check env ctx a fstTy r2;
-      bindF _, r4 ← check env ctx b (subst sndTy a) r3;
-      okFuel (.sigma fstTy sndTy) r4
+      bindF gotA, r1 ← infer env ctx a fuel';
+      if isSmallTypeHead fstTy && sameExpr gotA fstTy then
+        bindF _, r2 ← inferSort env (ctx.push fstTy) sndTy r1;
+        bindF _, r3 ← check env ctx b (subst sndTy a) r2;
+        okFuel (.sigma fstTy sndTy) r3
+      else
+        bindF _, r2 ← inferSort env ctx fstTy r1;
+        bindF eqA, r3 ← isDefEqTy env ctx gotA fstTy r2;
+        if !eqA then .error .typeMismatch else
+        bindF _, r4 ← inferSort env (ctx.push fstTy) sndTy r3;
+        bindF _, r5 ← check env ctx b (subst sndTy a) r4;
+        okFuel (.sigma fstTy sndTy) r5
 
     | .fst p =>
       bindF pTy, r1 ← infer env ctx p fuel';
@@ -608,16 +796,27 @@ def infer (env : Env) (ctx : Ctx) (e : Expr) (fuel : Nat) : FuelRes Expr fuel :=
       okFuel (.sort (max l1 l2)) r2
 
     | .inl a b x =>
-      bindF _, r1 ← inferSort env ctx a fuel';
-      bindF _, r2 ← inferSort env ctx b r1;
-      bindF _, r3 ← check env ctx x a r2;
-      okFuel (.sum a b) r3
+      bindF got, r1 ← infer env ctx x fuel';
+      if isSmallTypeHead a && sameExpr got a then
+        bindF _, r2 ← inferSort env ctx b r1;
+        okFuel (.sum a b) r2
+      else
+        bindF _, r2 ← inferSort env ctx a r1;
+        bindF eqA, r3 ← isDefEqTy env ctx got a r2;
+        if !eqA then .error .typeMismatch else
+        bindF _, r4 ← inferSort env ctx b r3;
+        okFuel (.sum a b) r4
 
     | .inr a b y =>
       bindF _, r1 ← inferSort env ctx a fuel';
-      bindF _, r2 ← inferSort env ctx b r1;
-      bindF _, r3 ← check env ctx y b r2;
-      okFuel (.sum a b) r3
+      bindF got, r2 ← infer env ctx y r1;
+      if isSmallTypeHead b && sameExpr got b then
+        okFuel (.sum a b) r2
+      else
+        bindF _, r3 ← inferSort env ctx b r2;
+        bindF eqB, r4 ← isDefEqTy env ctx got b r3;
+        if !eqB then .error .typeMismatch else
+        okFuel (.sum a b) r4
 
     | .case motive caseL caseR scrut =>
       bindF sTy, r1 ← infer env ctx scrut fuel';
@@ -657,9 +856,14 @@ def infer (env : Env) (ctx : Ctx) (e : Expr) (fuel : Nat) : FuelRes Expr fuel :=
       okFuel (.sort l) r3
 
     | .refl ty a =>
-      bindF _, r1 ← inferSort env ctx ty fuel';
-      bindF _, r2 ← check env ctx a ty r1;
-      okFuel (.id ty a a) r2
+      bindF got, r1 ← infer env ctx a fuel';
+      if isSmallTypeHead ty && sameExpr got ty then
+        okFuel (.id ty a a) r1
+      else
+        bindF _, r2 ← inferSort env ctx ty r1;
+        bindF eqT, r3 ← isDefEqTy env ctx got ty r2;
+        if !eqT then .error .typeMismatch else
+        okFuel (.id ty a a) r3
 
     | .j motive base eq =>
       bindF eqTy, r1 ← infer env ctx eq fuel';
@@ -681,9 +885,14 @@ def infer (env : Env) (ctx : Ctx) (e : Expr) (fuel : Nat) : FuelRes Expr fuel :=
       okFuel (.sort l) r3
 
     | .sRefl ty a =>
-      bindF _, r1 ← inferSort env ctx ty fuel';
-      bindF _, r2 ← check env ctx a ty r1;
-      okFuel (.sEq ty a a) r2
+      bindF got, r1 ← infer env ctx a fuel';
+      if isSmallTypeHead ty && sameExpr got ty then
+        okFuel (.sEq ty a a) r1
+      else
+        bindF _, r2 ← inferSort env ctx ty r1;
+        bindF eqT, r3 ← isDefEqTy env ctx got ty r2;
+        if !eqT then .error .typeMismatch else
+        okFuel (.sEq ty a a) r3
 
     | .sEmpty l => okFuel (.sort l) fuel'
 
@@ -701,9 +910,14 @@ def infer (env : Env) (ctx : Ctx) (e : Expr) (fuel : Nat) : FuelRes Expr fuel :=
       okFuel (.sort l) r1
 
     | .mkSquash ty a =>
-      bindF _, r1 ← inferSort env ctx ty fuel';
-      bindF _, r2 ← check env ctx a ty r1;
-      okFuel (.squash ty) r2
+      bindF got, r1 ← infer env ctx a fuel';
+      if isSmallTypeHead ty && sameExpr got ty then
+        okFuel (.squash ty) r1
+      else
+        bindF _, r2 ← inferSort env ctx ty r1;
+        bindF eqT, r3 ← isDefEqTy env ctx got ty r2;
+        if !eqT then .error .typeMismatch else
+        okFuel (.squash ty) r3
 
     | .elimSquash motive case scrut =>
       bindF sTy, r1 ← infer env ctx scrut fuel';

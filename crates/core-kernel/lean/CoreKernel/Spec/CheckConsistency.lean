@@ -5087,8 +5087,13 @@ private theorem semWFExpr_to_typed {env : Env} {ev : EnvVal} {ctx : Ctx} {e : Ex
     | topPi _ _ _ => exact absurd rfl (hnp _ _)
   · exact hterm
 
-private theorem sameLeaf_eq {a b : Expr} (h : sameLeaf a b = true) : a = b := by
-  cases a <;> cases b <;> simp [sameLeaf] at h <;> subst_vars <;> rfl
+private theorem semIsType_of_head {env : Env} {ev : EnvVal} {ctx : Ctx} {e : Expr}
+    (hHead : isSmallTypeHead e = true) (h : SemIsType env ev ctx e) :
+    ∃ l, l ≤ 3 ∧ SemTyped env ev ctx e (.sort l) := by
+  cases h with
+  | ofSort hl ht => exact ⟨_, hl, ht⟩
+  | topSort => simp [isSmallTypeHead] at hHead
+  | topPi _ _ _ => simp [isSmallTypeHead] at hHead
 
 private theorem piSet_eta {A : ZFSet.{4}} {B : ZFSet.{4} → ZFSet.{4}} {f : ZFSet.{4}}
     (hf : f ∈' piSet A B) : f = lamSet A (fun x => appSet f x) := by
@@ -5190,9 +5195,9 @@ private theorem step_isDefEqTy {env : Env} {ev : EnvVal} (hWF : SemEnvWF env ev)
       ∀ ρ, CtxSatT ev ctx ρ → evalT ev a ρ = evalT ev b ρ := by
   intro ctx a b rem hwf ha hb hcall
   unfold isDefEqTy at hcall
-  by_cases hsl : sameLeaf a b = true
-  · intro ρ _; rw [sameLeaf_eq hsl]
-  · have hslf : sameLeaf a b = false := Bool.eq_false_iff.mpr hsl
+  by_cases hsl : sameExpr a b = true
+  · intro ρ _; rw [sameExpr_eq hsl]
+  · have hslf : sameExpr a b = false := Bool.eq_false_iff.mpr hsl
     simp only [hslf, Bool.false_eq_true, ↓reduceIte] at hcall
     cases hred : reduceForEq env ctx a b fuel' with
     | error err => rw [hred] at hcall; cases hcall
@@ -5459,9 +5464,9 @@ private theorem step_isDefEq {env : Env} {ev : EnvVal} (hWF : SemEnvWF env ev)
       ∀ ρ, CtxSatT ev ctx ρ → evalT ev a ρ = evalT ev b ρ := by
   intro ctx a b ty rem hwf ha hb hcall
   unfold isDefEq at hcall
-  by_cases hsl : sameLeaf a b = true
-  · intro ρ _; rw [sameLeaf_eq hsl]
-  · have hslf : sameLeaf a b = false := Bool.eq_false_iff.mpr hsl
+  by_cases hsl : sameExpr a b = true
+  · intro ρ _; rw [sameExpr_eq hsl]
+  · have hslf : sameExpr a b = false := Bool.eq_false_iff.mpr hsl
     simp only [hslf, Bool.false_eq_true, ↓reduceIte] at hcall
     cases hwt : whnf env ty true fuel' with
     | error err => rw [hwt] at hcall; cases hcall
@@ -5879,10 +5884,10 @@ private theorem step_tryMeetLoop {env : Env} {ev : EnvVal} (hWF : SemEnvWF env e
           (∀ ρ, CtxSatT ev ctx ρ → evalT ev b ρ = evalT ev b' ρ) := by
   intro ctx a b ty res rem hwf ha hb hcall
   unfold tryMeetLoop at hcall
-  by_cases hsl : sameLeaf a b = true
+  by_cases hsl : sameExpr a b = true
   · simp only [hsl, ↓reduceIte] at hcall
-    cases okFuel_inv hcall; intro ρ _; rw [sameLeaf_eq hsl]
-  · have hslf : sameLeaf a b = false := Bool.eq_false_iff.mpr hsl
+    cases okFuel_inv hcall; intro ρ _; rw [sameExpr_eq hsl]
+  · have hslf : sameExpr a b = false := Bool.eq_false_iff.mpr hsl
     simp only [hslf, Bool.false_eq_true, ↓reduceIte] at hcall
     cases hda : deltaHead env a <;> cases hdb : deltaHead env b <;> simp only [hda, hdb] at hcall
     · -- none, none
@@ -6112,34 +6117,96 @@ private theorem step_reduceLoop {env : Env} {ev : EnvVal} (hWF : SemEnvWF env ev
           (∀ ρ, CtxSatT ev ctx ρ → evalT ev b ρ = evalT ev b' ρ) := by
   intro ctx a b res rem hwf ha hb hcall
   unfold reduceLoop at hcall
-  by_cases hsl : sameLeaf a b = true
+  by_cases hsl : sameExpr a b = true
   · simp only [hsl, ↓reduceIte] at hcall
-    cases okFuel_inv hcall; intro ρ _; rw [sameLeaf_eq hsl]
-  · have hslf : sameLeaf a b = false := Bool.eq_false_iff.mpr hsl
+    cases okFuel_inv hcall; intro ρ _; rw [sameExpr_eq hsl]
+  · have hslf : sameExpr a b = false := Bool.eq_false_iff.mpr hsl
     simp only [hslf, Bool.false_eq_true, ↓reduceIte] at hcall
     cases hda : deltaHead env a <;> cases hdb : deltaHead env b <;> simp only [hda, hdb] at hcall
     · -- none, none
       cases okFuel_inv hcall; exact ⟨id, id, fun _ => id, fun _ => id, fun _ _ => rfl, fun _ _ => rfl⟩
     · -- none, some cb
-      cases hwb : whnf env b true fuel' with
-      | error err => rw [hwb] at hcall; cases hcall
-      | ok p =>
-        rcases p with ⟨b1, ⟨r1, hr1⟩⟩
-        rw [hwb] at hcall; dsimp only at hcall
-        obtain ⟨_, hok⟩ := liftRes_inv hcall
-        cases okFuel_inv hok
-        obtain ⟨hb1T, hb1E, hb1eq⟩ := semWFExpr_whnf hWF hwf hb true hwb
-        exact ⟨id, hb1T, fun _ => id, hb1E, fun _ _ => rfl, hb1eq⟩
+      by_cases hca : isCanonicalHead a = true
+      · simp only [hca, ↓reduceIte] at hcall
+        cases hwb : whnf env b true fuel' with
+        | error err => rw [hwb] at hcall; cases hcall
+        | ok p =>
+          rcases p with ⟨b1, ⟨r1, hr1⟩⟩
+          rw [hwb] at hcall; dsimp only at hcall
+          obtain ⟨_, hok⟩ := liftRes_inv hcall
+          obtain ⟨hb1T, hb1E, hb1eq⟩ := semWFExpr_whnf hWF hwf hb true hwb
+          by_cases hsm : sameExpr a b1 = true
+          · simp only [hsm, ↓reduceIte] at hok
+            cases okFuel_inv hok
+            intro ρ hρ; rw [sameExpr_eq hsm]; exact (hb1eq ρ hρ).symm
+          · simp only [hsm, Bool.false_eq_true, ↓reduceIte] at hok
+            cases okFuel_inv hok
+            exact ⟨id, hb1T, fun _ => id, hb1E, fun _ _ => rfl, hb1eq⟩
+      · have hcaf : isCanonicalHead a = false := Bool.eq_false_iff.mpr hca
+        simp only [hcaf, Bool.false_eq_true, ↓reduceIte] at hcall
+        cases hub : unfoldHeadOnce env b with
+        | none => rw [hub] at hcall; cases okFuel_inv hcall; exact ⟨id, id, fun _ => id, fun _ => id, fun _ _ => rfl, fun _ _ => rfl⟩
+        | some bNext =>
+          rw [hub] at hcall; dsimp only at hcall
+          obtain ⟨hbNT, hbNE, hbNeq⟩ := semWFExpr_unfoldHeadOnce hWF hwf hb hub
+          have hbNW : SemWFExpr env ev ctx bNext := hb.elim (fun h => Or.inl (hbNT h)) (fun ⟨t, h⟩ => Or.inr ⟨t, hbNE t h⟩)
+          cases hwb : whnf env bNext false fuel' with
+          | error err => rw [hwb] at hcall; cases hcall
+          | ok p =>
+            rcases p with ⟨b1, ⟨r1, hr1⟩⟩
+            rw [hwb] at hcall; dsimp only at hcall
+            obtain ⟨rem1, h1⟩ := liftRes_inv hcall
+            obtain ⟨hb1T, hb1E, hb1eq⟩ := semWFExpr_whnf hWF hwf hbNW false hwb
+            have hb1W : SemWFExpr env ev ctx b1 := hbNW.elim (fun h => Or.inl (hb1T h)) (fun ⟨t, h⟩ => Or.inr ⟨t, hb1E t h⟩)
+            have hloop := (ih r1 (by omega)).2.2.2.2.2.1 ctx a b1 res rem1 hwf ha hb1W h1
+            cases res with
+            | none => intro ρ hρ; exact (hloop ρ hρ).trans ((hb1eq ρ hρ).symm.trans (hbNeq ρ hρ).symm)
+            | some ab =>
+              rcases ab with ⟨a', b'⟩
+              obtain ⟨ha'T, hb'T, ha'E, hb'E, ha'eq, hb'eq⟩ := hloop
+              exact ⟨ha'T, fun h => hb'T (hb1T (hbNT h)), ha'E, fun ty h => hb'E ty (hb1E ty (hbNE ty h)),
+                     ha'eq, fun ρ hρ => (hbNeq ρ hρ).trans ((hb1eq ρ hρ).trans (hb'eq ρ hρ))⟩
     · -- some ca, none
-      cases hwa : whnf env a true fuel' with
-      | error err => rw [hwa] at hcall; cases hcall
-      | ok p =>
-        rcases p with ⟨a1, ⟨r1, hr1⟩⟩
-        rw [hwa] at hcall; dsimp only at hcall
-        obtain ⟨_, hok⟩ := liftRes_inv hcall
-        cases okFuel_inv hok
-        obtain ⟨ha1T, ha1E, ha1eq⟩ := semWFExpr_whnf hWF hwf ha true hwa
-        exact ⟨ha1T, id, ha1E, fun _ => id, ha1eq, fun _ _ => rfl⟩
+      by_cases hcb : isCanonicalHead b = true
+      · simp only [hcb, ↓reduceIte] at hcall
+        cases hwa : whnf env a true fuel' with
+        | error err => rw [hwa] at hcall; cases hcall
+        | ok p =>
+          rcases p with ⟨a1, ⟨r1, hr1⟩⟩
+          rw [hwa] at hcall; dsimp only at hcall
+          obtain ⟨_, hok⟩ := liftRes_inv hcall
+          obtain ⟨ha1T, ha1E, ha1eq⟩ := semWFExpr_whnf hWF hwf ha true hwa
+          by_cases hsm : sameExpr a1 b = true
+          · simp only [hsm, ↓reduceIte] at hok
+            cases okFuel_inv hok
+            intro ρ hρ; rw [← sameExpr_eq hsm]; exact ha1eq ρ hρ
+          · simp only [hsm, Bool.false_eq_true, ↓reduceIte] at hok
+            cases okFuel_inv hok
+            exact ⟨ha1T, id, ha1E, fun _ => id, ha1eq, fun _ _ => rfl⟩
+      · have hcbf : isCanonicalHead b = false := Bool.eq_false_iff.mpr hcb
+        simp only [hcbf, Bool.false_eq_true, ↓reduceIte] at hcall
+        cases hua : unfoldHeadOnce env a with
+        | none => rw [hua] at hcall; cases okFuel_inv hcall; exact ⟨id, id, fun _ => id, fun _ => id, fun _ _ => rfl, fun _ _ => rfl⟩
+        | some aNext =>
+          rw [hua] at hcall; dsimp only at hcall
+          obtain ⟨haNT, haNE, haNeq⟩ := semWFExpr_unfoldHeadOnce hWF hwf ha hua
+          have haNW : SemWFExpr env ev ctx aNext := ha.elim (fun h => Or.inl (haNT h)) (fun ⟨t, h⟩ => Or.inr ⟨t, haNE t h⟩)
+          cases hwa : whnf env aNext false fuel' with
+          | error err => rw [hwa] at hcall; cases hcall
+          | ok p =>
+            rcases p with ⟨a1, ⟨r1, hr1⟩⟩
+            rw [hwa] at hcall; dsimp only at hcall
+            obtain ⟨rem1, h1⟩ := liftRes_inv hcall
+            obtain ⟨ha1T, ha1E, ha1eq⟩ := semWFExpr_whnf hWF hwf haNW false hwa
+            have ha1W : SemWFExpr env ev ctx a1 := haNW.elim (fun h => Or.inl (ha1T h)) (fun ⟨t, h⟩ => Or.inr ⟨t, ha1E t h⟩)
+            have hloop := (ih r1 (by omega)).2.2.2.2.2.1 ctx a1 b res rem1 hwf ha1W hb h1
+            cases res with
+            | none => intro ρ hρ; exact (haNeq ρ hρ).trans ((ha1eq ρ hρ).trans (hloop ρ hρ))
+            | some ab =>
+              rcases ab with ⟨a', b'⟩
+              obtain ⟨ha'T, hb'T, ha'E, hb'E, ha'eq, hb'eq⟩ := hloop
+              exact ⟨fun h => ha'T (ha1T (haNT h)), hb'T, fun ty h => ha'E ty (ha1E ty (haNE ty h)), hb'E,
+                     fun ρ hρ => (haNeq ρ hρ).trans ((ha1eq ρ hρ).trans (ha'eq ρ hρ)), hb'eq⟩
     · -- some ca, some cb
       rename_i ca cb
       by_cases heqC : (ca == cb) = true
@@ -8260,39 +8327,76 @@ private theorem step_infer {env : Env} {ev : EnvVal} (hWF : SemEnvWF env ev)
   | pair fstTy sndTy a b =>
     simp only [exprLevelsWithin, Bool.and_eq_true] at hlv
     dsimp only at hcall
-    cases h1 : inferSort env ctx fstTy fuel' with
+    cases h1 : infer env ctx a fuel' with
     | error err => rw [h1] at hcall; cases hcall
     | ok p1 =>
-      rcases p1 with ⟨l1, ⟨r1, hr1⟩⟩
+      rcases p1 with ⟨gotA, ⟨r1, hr1⟩⟩
       rw [h1] at hcall; dsimp only at hcall
       obtain ⟨rem1, hc1⟩ := liftRes_inv hcall
-      obtain ⟨hl1, hf⟩ := (ih fuel' (Nat.lt_succ_self _)).2.2.2.2.2.2.2.1 ctx fstTy l1 ⟨r1, hr1⟩ hwf hlv.1.1.1 h1
-      cases h2 : inferSort env (ctx.push fstTy) sndTy r1 with
-      | error err => rw [h2] at hc1; cases hc1
-      | ok p2 =>
-        rcases p2 with ⟨l2, ⟨r2, hr2⟩⟩
-        rw [h2] at hc1; dsimp only at hc1
-        obtain ⟨rem2, hc2⟩ := liftRes_inv hc1
-        obtain ⟨hl2, hs⟩ := (ih r1 (by omega)).2.2.2.2.2.2.2.1 (ctx.push fstTy) sndTy l2 ⟨r2, hr2⟩
-          (semCtxWF_push hWF.closed hwf hl1 hf) hlv.1.1.2 h2
-        cases h3 : check env ctx a fstTy r2 with
-        | error err => rw [h3] at hc2; cases hc2
-        | ok p3 =>
-          rcases p3 with ⟨_, ⟨r3, hr3⟩⟩
-          rw [h3] at hc2; dsimp only at hc2
-          obtain ⟨rem3, hc3⟩ := liftRes_inv hc2
-          have ha := (ih r2 (by omega)).2.2.2.2.2.2.2.2.1 ctx a fstTy ⟨r3, hr3⟩ hwf (.ofSort hl1 hf) hlv.1.2 h3
+      have ha0 := (ih fuel' (Nat.lt_succ_self _)).2.2.2.2.2.2.2.2.2 ctx a gotA ⟨r1, hr1⟩ hwf hlv.1.2 h1
+      by_cases hsm : (isSmallTypeHead fstTy && sameExpr gotA fstTy) = true
+      · simp only [hsm, ↓reduceIte] at hc1
+        simp only [Bool.and_eq_true] at hsm
+        rw [sameExpr_eq hsm.2] at ha0
+        obtain ⟨l1, hl1, hf⟩ := semIsType_of_head hsm.1 (semTyped_validity hWF hwf ha0)
+        cases h2 : inferSort env (ctx.push fstTy) sndTy r1 with
+        | error err => rw [h2] at hc1; cases hc1
+        | ok p2 =>
+          rcases p2 with ⟨l2, ⟨r2, hr2⟩⟩
+          rw [h2] at hc1; dsimp only at hc1
+          obtain ⟨rem2, hc2⟩ := liftRes_inv hc1
+          obtain ⟨hl2, hs⟩ := (ih r1 (by omega)).2.2.2.2.2.2.2.1 (ctx.push fstTy) sndTy l2 ⟨r2, hr2⟩
+            (semCtxWF_push hWF.closed hwf hl1 hf) hlv.1.1.2 h2
           have hsA : SemIsType env ev ctx (subst sndTy a) :=
-            .ofSort hl2 (by simpa [subst, substAt] using semTyped_subst hWF.closed hWF.sat hs ha)
-          cases h4 : check env ctx b (subst sndTy a) r3 with
-          | error err => rw [h4] at hc3; cases hc3
-          | ok p4 =>
-            rcases p4 with ⟨_, ⟨r4, hr4⟩⟩
-            rw [h4] at hc3; dsimp only at hc3
-            obtain ⟨_, hc4⟩ := liftRes_inv hc3
-            cases okFuel_inv hc4
-            have hb := (ih r3 (by omega)).2.2.2.2.2.2.2.2.1 ctx b (subst sndTy a) ⟨r4, hr4⟩ hwf hsA hlv.2 h4
-            exact .pair hl1 hl2 hf hs ha hb
+            .ofSort hl2 (by simpa [subst, substAt] using semTyped_subst hWF.closed hWF.sat hs ha0)
+          cases h3 : check env ctx b (subst sndTy a) r2 with
+          | error err => rw [h3] at hc2; cases hc2
+          | ok p3 =>
+            rcases p3 with ⟨_, ⟨r3, hr3⟩⟩
+            rw [h3] at hc2; dsimp only at hc2
+            obtain ⟨_, hc3⟩ := liftRes_inv hc2
+            cases okFuel_inv hc3
+            have hb := (ih r2 (by omega)).2.2.2.2.2.2.2.2.1 ctx b (subst sndTy a) ⟨r3, hr3⟩ hwf hsA hlv.2 h3
+            exact .pair hl1 hl2 hf hs ha0 hb
+      · simp only [hsm, Bool.false_eq_true, ↓reduceIte] at hc1
+        cases h2 : inferSort env ctx fstTy r1 with
+        | error err => rw [h2] at hc1; cases hc1
+        | ok p2 =>
+          rcases p2 with ⟨l1, ⟨r2, hr2⟩⟩
+          rw [h2] at hc1; dsimp only at hc1
+          obtain ⟨rem2, hc2⟩ := liftRes_inv hc1
+          obtain ⟨hl1, hf⟩ := (ih r1 (by omega)).2.2.2.2.2.2.2.1 ctx fstTy l1 ⟨r2, hr2⟩ hwf hlv.1.1.1 h2
+          cases h3 : isDefEqTy env ctx gotA fstTy r2 with
+          | error err => rw [h3] at hc2; cases hc2
+          | ok p3 =>
+            rcases p3 with ⟨eqA, ⟨r3, hr3⟩⟩
+            rw [h3] at hc2; dsimp only at hc2
+            obtain ⟨rem3, hc3⟩ := liftRes_inv hc2
+            cases eqA with
+            | false => cases hc3
+            | true =>
+              simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hc3
+              have heqA := (ih r2 (by omega)).1 ctx gotA fstTy ⟨r3, hr3⟩ hwf (semTyped_validity hWF hwf ha0) (.ofSort hl1 hf) h3
+              have ha := SemTyped.convSem ha0 (.ofSort hl1 hf) heqA
+              cases h4 : inferSort env (ctx.push fstTy) sndTy r3 with
+              | error err => rw [h4] at hc3; cases hc3
+              | ok p4 =>
+                rcases p4 with ⟨l2, ⟨r4, hr4⟩⟩
+                rw [h4] at hc3; dsimp only at hc3
+                obtain ⟨rem4, hc4⟩ := liftRes_inv hc3
+                obtain ⟨hl2, hs⟩ := (ih r3 (by omega)).2.2.2.2.2.2.2.1 (ctx.push fstTy) sndTy l2 ⟨r4, hr4⟩
+                  (semCtxWF_push hWF.closed hwf hl1 hf) hlv.1.1.2 h4
+                have hsA : SemIsType env ev ctx (subst sndTy a) :=
+                  .ofSort hl2 (by simpa [subst, substAt] using semTyped_subst hWF.closed hWF.sat hs ha)
+                cases h5 : check env ctx b (subst sndTy a) r4 with
+                | error err => rw [h5] at hc4; cases hc4
+                | ok p5 =>
+                  rcases p5 with ⟨_, ⟨r5, hr5⟩⟩
+                  rw [h5] at hc4; dsimp only at hc4
+                  obtain ⟨_, hc5⟩ := liftRes_inv hc4
+                  cases okFuel_inv hc5
+                  have hb := (ih r4 (by omega)).2.2.2.2.2.2.2.2.1 ctx b (subst sndTy a) ⟨r5, hr5⟩ hwf hsA hlv.2 h5
+                  exact .pair hl1 hl2 hf hs ha hb
   | fst p =>
     dsimp only [exprLevelsWithin] at hlv
     dsimp only at hcall
@@ -8393,29 +8497,56 @@ private theorem step_infer {env : Env} {ev : EnvVal} (hWF : SemEnvWF env ev)
   | inl a b x =>
     simp only [exprLevelsWithin, Bool.and_eq_true] at hlv
     dsimp only at hcall
-    cases h1 : inferSort env ctx a fuel' with
+    cases h1 : infer env ctx x fuel' with
     | error err => rw [h1] at hcall; cases hcall
     | ok p1 =>
-      rcases p1 with ⟨l1, ⟨r1, hr1⟩⟩
+      rcases p1 with ⟨got, ⟨r1, hr1⟩⟩
       rw [h1] at hcall; dsimp only at hcall
       obtain ⟨rem1, hc1⟩ := liftRes_inv hcall
-      obtain ⟨hl1, ha⟩ := (ih fuel' (Nat.lt_succ_self _)).2.2.2.2.2.2.2.1 ctx a l1 ⟨r1, hr1⟩ hwf hlv.1.1 h1
-      cases h2 : inferSort env ctx b r1 with
-      | error err => rw [h2] at hc1; cases hc1
-      | ok p2 =>
-        rcases p2 with ⟨l2, ⟨r2, hr2⟩⟩
-        rw [h2] at hc1; dsimp only at hc1
-        obtain ⟨rem2, hc2⟩ := liftRes_inv hc1
-        obtain ⟨hl2, hb⟩ := (ih r1 (by omega)).2.2.2.2.2.2.2.1 ctx b l2 ⟨r2, hr2⟩ hwf hlv.1.2 h2
-        cases h3 : check env ctx x a r2 with
-        | error err => rw [h3] at hc2; cases hc2
-        | ok p3 =>
-          rcases p3 with ⟨_, ⟨r3, hr3⟩⟩
-          rw [h3] at hc2; dsimp only at hc2
-          obtain ⟨_, hc3⟩ := liftRes_inv hc2
-          cases okFuel_inv hc3
-          have hx := (ih r2 (by omega)).2.2.2.2.2.2.2.2.1 ctx x a ⟨r3, hr3⟩ hwf (.ofSort hl1 ha) hlv.2 h3
-          exact .inl hl1 hl2 ha hb hx
+      have hx0 := (ih fuel' (Nat.lt_succ_self _)).2.2.2.2.2.2.2.2.2 ctx x got ⟨r1, hr1⟩ hwf hlv.2 h1
+      by_cases hsm : (isSmallTypeHead a && sameExpr got a) = true
+      · simp only [hsm, ↓reduceIte] at hc1
+        simp only [Bool.and_eq_true] at hsm
+        rw [sameExpr_eq hsm.2] at hx0
+        obtain ⟨l1, hl1, ha⟩ := semIsType_of_head hsm.1 (semTyped_validity hWF hwf hx0)
+        cases h2 : inferSort env ctx b r1 with
+        | error err => rw [h2] at hc1; cases hc1
+        | ok p2 =>
+          rcases p2 with ⟨l2, ⟨r2, hr2⟩⟩
+          rw [h2] at hc1; dsimp only at hc1
+          obtain ⟨_, hc2⟩ := liftRes_inv hc1
+          cases okFuel_inv hc2
+          obtain ⟨hl2, hb⟩ := (ih r1 (by omega)).2.2.2.2.2.2.2.1 ctx b l2 ⟨r2, hr2⟩ hwf hlv.1.2 h2
+          exact .inl hl1 hl2 ha hb hx0
+      · simp only [hsm, Bool.false_eq_true, ↓reduceIte] at hc1
+        cases h2 : inferSort env ctx a r1 with
+        | error err => rw [h2] at hc1; cases hc1
+        | ok p2 =>
+          rcases p2 with ⟨l1, ⟨r2, hr2⟩⟩
+          rw [h2] at hc1; dsimp only at hc1
+          obtain ⟨rem2, hc2⟩ := liftRes_inv hc1
+          obtain ⟨hl1, ha⟩ := (ih r1 (by omega)).2.2.2.2.2.2.2.1 ctx a l1 ⟨r2, hr2⟩ hwf hlv.1.1 h2
+          cases h3 : isDefEqTy env ctx got a r2 with
+          | error err => rw [h3] at hc2; cases hc2
+          | ok p3 =>
+            rcases p3 with ⟨eqA, ⟨r3, hr3⟩⟩
+            rw [h3] at hc2; dsimp only at hc2
+            obtain ⟨rem3, hc3⟩ := liftRes_inv hc2
+            cases eqA with
+            | false => cases hc3
+            | true =>
+              simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hc3
+              have heqA := (ih r2 (by omega)).1 ctx got a ⟨r3, hr3⟩ hwf (semTyped_validity hWF hwf hx0) (.ofSort hl1 ha) h3
+              have hx := SemTyped.convSem hx0 (.ofSort hl1 ha) heqA
+              cases h4 : inferSort env ctx b r3 with
+              | error err => rw [h4] at hc3; cases hc3
+              | ok p4 =>
+                rcases p4 with ⟨l2, ⟨r4, hr4⟩⟩
+                rw [h4] at hc3; dsimp only at hc3
+                obtain ⟨_, hc4⟩ := liftRes_inv hc3
+                cases okFuel_inv hc4
+                obtain ⟨hl2, hb⟩ := (ih r3 (by omega)).2.2.2.2.2.2.2.1 ctx b l2 ⟨r4, hr4⟩ hwf hlv.1.2 h4
+                exact .inl hl1 hl2 ha hb hx
   | inr a b y =>
     simp only [exprLevelsWithin, Bool.and_eq_true] at hlv
     dsimp only at hcall
@@ -8426,22 +8557,41 @@ private theorem step_infer {env : Env} {ev : EnvVal} (hWF : SemEnvWF env ev)
       rw [h1] at hcall; dsimp only at hcall
       obtain ⟨rem1, hc1⟩ := liftRes_inv hcall
       obtain ⟨hl1, ha⟩ := (ih fuel' (Nat.lt_succ_self _)).2.2.2.2.2.2.2.1 ctx a l1 ⟨r1, hr1⟩ hwf hlv.1.1 h1
-      cases h2 : inferSort env ctx b r1 with
+      cases h2 : infer env ctx y r1 with
       | error err => rw [h2] at hc1; cases hc1
       | ok p2 =>
-        rcases p2 with ⟨l2, ⟨r2, hr2⟩⟩
+        rcases p2 with ⟨got, ⟨r2, hr2⟩⟩
         rw [h2] at hc1; dsimp only at hc1
         obtain ⟨rem2, hc2⟩ := liftRes_inv hc1
-        obtain ⟨hl2, hb⟩ := (ih r1 (by omega)).2.2.2.2.2.2.2.1 ctx b l2 ⟨r2, hr2⟩ hwf hlv.1.2 h2
-        cases h3 : check env ctx y b r2 with
-        | error err => rw [h3] at hc2; cases hc2
-        | ok p3 =>
-          rcases p3 with ⟨_, ⟨r3, hr3⟩⟩
-          rw [h3] at hc2; dsimp only at hc2
-          obtain ⟨_, hc3⟩ := liftRes_inv hc2
-          cases okFuel_inv hc3
-          have hy := (ih r2 (by omega)).2.2.2.2.2.2.2.2.1 ctx y b ⟨r3, hr3⟩ hwf (.ofSort hl2 hb) hlv.2 h3
-          exact .inr hl1 hl2 ha hb hy
+        have hy0 := (ih r1 (by omega)).2.2.2.2.2.2.2.2.2 ctx y got ⟨r2, hr2⟩ hwf hlv.2 h2
+        by_cases hsm : (isSmallTypeHead b && sameExpr got b) = true
+        · simp only [hsm, ↓reduceIte] at hc2
+          cases okFuel_inv hc2
+          simp only [Bool.and_eq_true] at hsm
+          rw [sameExpr_eq hsm.2] at hy0
+          obtain ⟨l2, hl2, hb⟩ := semIsType_of_head hsm.1 (semTyped_validity hWF hwf hy0)
+          exact .inr hl1 hl2 ha hb hy0
+        · simp only [hsm, Bool.false_eq_true, ↓reduceIte] at hc2
+          cases h3 : inferSort env ctx b r2 with
+          | error err => rw [h3] at hc2; cases hc2
+          | ok p3 =>
+            rcases p3 with ⟨l2, ⟨r3, hr3⟩⟩
+            rw [h3] at hc2; dsimp only at hc2
+            obtain ⟨rem3, hc3⟩ := liftRes_inv hc2
+            obtain ⟨hl2, hb⟩ := (ih r2 (by omega)).2.2.2.2.2.2.2.1 ctx b l2 ⟨r3, hr3⟩ hwf hlv.1.2 h3
+            cases h4 : isDefEqTy env ctx got b r3 with
+            | error err => rw [h4] at hc3; cases hc3
+            | ok p4 =>
+              rcases p4 with ⟨eqB, ⟨r4, hr4⟩⟩
+              rw [h4] at hc3; dsimp only at hc3
+              obtain ⟨_, hc4⟩ := liftRes_inv hc3
+              cases eqB with
+              | false => cases hc4
+              | true =>
+                simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hc4
+                cases okFuel_inv hc4
+                have heqB := (ih r3 (by omega)).1 ctx got b ⟨r4, hr4⟩ hwf (semTyped_validity hWF hwf hy0) (.ofSort hl2 hb) h4
+                exact .inr hl1 hl2 ha hb (.convSem hy0 (.ofSort hl2 hb) heqB)
   | case motive caseL caseR scrut =>
     simp only [exprLevelsWithin, Bool.and_eq_true] at hlv
     dsimp only at hcall
@@ -8568,22 +8718,41 @@ private theorem step_infer {env : Env} {ev : EnvVal} (hWF : SemEnvWF env ev)
   | refl aTy a =>
     simp only [exprLevelsWithin, Bool.and_eq_true] at hlv
     dsimp only at hcall
-    cases h1 : inferSort env ctx aTy fuel' with
+    cases h1 : infer env ctx a fuel' with
     | error err => rw [h1] at hcall; cases hcall
     | ok p1 =>
-      rcases p1 with ⟨lv, ⟨r1, hr1⟩⟩
+      rcases p1 with ⟨got, ⟨r1, hr1⟩⟩
       rw [h1] at hcall; dsimp only at hcall
       obtain ⟨rem1, hc1⟩ := liftRes_inv hcall
-      obtain ⟨hlv_, ha⟩ := (ih fuel' (Nat.lt_succ_self _)).2.2.2.2.2.2.2.1 ctx aTy lv ⟨r1, hr1⟩ hwf hlv.1 h1
-      cases h2 : check env ctx a aTy r1 with
-      | error err => rw [h2] at hc1; cases hc1
-      | ok p2 =>
-        rcases p2 with ⟨_, ⟨r2, hr2⟩⟩
-        rw [h2] at hc1; dsimp only at hc1
-        obtain ⟨_, hc2⟩ := liftRes_inv hc1
-        cases okFuel_inv hc2
-        have hx := (ih r1 (by omega)).2.2.2.2.2.2.2.2.1 ctx a aTy ⟨r2, hr2⟩ hwf (.ofSort hlv_ ha) hlv.2 h2
-        exact .refl hlv_ ha hx
+      have hx0 := (ih fuel' (Nat.lt_succ_self _)).2.2.2.2.2.2.2.2.2 ctx a got ⟨r1, hr1⟩ hwf hlv.2 h1
+      by_cases hsm : (isSmallTypeHead aTy && sameExpr got aTy) = true
+      · simp only [hsm, ↓reduceIte] at hc1
+        cases okFuel_inv hc1
+        simp only [Bool.and_eq_true] at hsm
+        rw [sameExpr_eq hsm.2] at hx0
+        obtain ⟨lv, hlv_, ha⟩ := semIsType_of_head hsm.1 (semTyped_validity hWF hwf hx0)
+        exact .refl hlv_ ha hx0
+      · simp only [hsm, Bool.false_eq_true, ↓reduceIte] at hc1
+        cases h2 : inferSort env ctx aTy r1 with
+        | error err => rw [h2] at hc1; cases hc1
+        | ok p2 =>
+          rcases p2 with ⟨lv, ⟨r2, hr2⟩⟩
+          rw [h2] at hc1; dsimp only at hc1
+          obtain ⟨rem2, hc2⟩ := liftRes_inv hc1
+          obtain ⟨hlv_, ha⟩ := (ih r1 (by omega)).2.2.2.2.2.2.2.1 ctx aTy lv ⟨r2, hr2⟩ hwf hlv.1 h2
+          cases h3 : isDefEqTy env ctx got aTy r2 with
+          | error err => rw [h3] at hc2; cases hc2
+          | ok p3 =>
+            rcases p3 with ⟨eqT, ⟨r3, hr3⟩⟩
+            rw [h3] at hc2; dsimp only at hc2
+            obtain ⟨_, hc3⟩ := liftRes_inv hc2
+            cases eqT with
+            | false => cases hc3
+            | true =>
+              simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hc3
+              cases okFuel_inv hc3
+              have heqT := (ih r2 (by omega)).1 ctx got aTy ⟨r3, hr3⟩ hwf (semTyped_validity hWF hwf hx0) (.ofSort hlv_ ha) h3
+              exact .refl hlv_ ha (.convSem hx0 (.ofSort hlv_ ha) heqT)
   | j motive base eq =>
     simp only [exprLevelsWithin, Bool.and_eq_true] at hlv
     dsimp only at hcall
@@ -8652,22 +8821,41 @@ private theorem step_infer {env : Env} {ev : EnvVal} (hWF : SemEnvWF env ev)
   | sRefl aTy a =>
     simp only [exprLevelsWithin, Bool.and_eq_true] at hlv
     dsimp only at hcall
-    cases h1 : inferSort env ctx aTy fuel' with
+    cases h1 : infer env ctx a fuel' with
     | error err => rw [h1] at hcall; cases hcall
     | ok p1 =>
-      rcases p1 with ⟨lv, ⟨r1, hr1⟩⟩
+      rcases p1 with ⟨got, ⟨r1, hr1⟩⟩
       rw [h1] at hcall; dsimp only at hcall
       obtain ⟨rem1, hc1⟩ := liftRes_inv hcall
-      obtain ⟨hlv_, ha⟩ := (ih fuel' (Nat.lt_succ_self _)).2.2.2.2.2.2.2.1 ctx aTy lv ⟨r1, hr1⟩ hwf hlv.1 h1
-      cases h2 : check env ctx a aTy r1 with
-      | error err => rw [h2] at hc1; cases hc1
-      | ok p2 =>
-        rcases p2 with ⟨_, ⟨r2, hr2⟩⟩
-        rw [h2] at hc1; dsimp only at hc1
-        obtain ⟨_, hc2⟩ := liftRes_inv hc1
-        cases okFuel_inv hc2
-        have hx := (ih r1 (by omega)).2.2.2.2.2.2.2.2.1 ctx a aTy ⟨r2, hr2⟩ hwf (.ofSort hlv_ ha) hlv.2 h2
-        exact .sRefl hlv_ ha hx
+      have hx0 := (ih fuel' (Nat.lt_succ_self _)).2.2.2.2.2.2.2.2.2 ctx a got ⟨r1, hr1⟩ hwf hlv.2 h1
+      by_cases hsm : (isSmallTypeHead aTy && sameExpr got aTy) = true
+      · simp only [hsm, ↓reduceIte] at hc1
+        cases okFuel_inv hc1
+        simp only [Bool.and_eq_true] at hsm
+        rw [sameExpr_eq hsm.2] at hx0
+        obtain ⟨lv, hlv_, ha⟩ := semIsType_of_head hsm.1 (semTyped_validity hWF hwf hx0)
+        exact .sRefl hlv_ ha hx0
+      · simp only [hsm, Bool.false_eq_true, ↓reduceIte] at hc1
+        cases h2 : inferSort env ctx aTy r1 with
+        | error err => rw [h2] at hc1; cases hc1
+        | ok p2 =>
+          rcases p2 with ⟨lv, ⟨r2, hr2⟩⟩
+          rw [h2] at hc1; dsimp only at hc1
+          obtain ⟨rem2, hc2⟩ := liftRes_inv hc1
+          obtain ⟨hlv_, ha⟩ := (ih r1 (by omega)).2.2.2.2.2.2.2.1 ctx aTy lv ⟨r2, hr2⟩ hwf hlv.1 h2
+          cases h3 : isDefEqTy env ctx got aTy r2 with
+          | error err => rw [h3] at hc2; cases hc2
+          | ok p3 =>
+            rcases p3 with ⟨eqT, ⟨r3, hr3⟩⟩
+            rw [h3] at hc2; dsimp only at hc2
+            obtain ⟨_, hc3⟩ := liftRes_inv hc2
+            cases eqT with
+            | false => cases hc3
+            | true =>
+              simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hc3
+              cases okFuel_inv hc3
+              have heqT := (ih r2 (by omega)).1 ctx got aTy ⟨r3, hr3⟩ hwf (semTyped_validity hWF hwf hx0) (.ofSort hlv_ ha) h3
+              exact .sRefl hlv_ ha (.convSem hx0 (.ofSort hlv_ ha) heqT)
   | sEmpty l =>
     dsimp only at hcall; cases okFuel_inv hcall; exact .sEmpty (le3_of_decide hlv)
   | elimSEmpty motive scrut =>
@@ -8717,22 +8905,41 @@ private theorem step_infer {env : Env} {ev : EnvVal} (hWF : SemEnvWF env ev)
   | mkSquash aTy a =>
     simp only [exprLevelsWithin, Bool.and_eq_true] at hlv
     dsimp only at hcall
-    cases h1 : inferSort env ctx aTy fuel' with
+    cases h1 : infer env ctx a fuel' with
     | error err => rw [h1] at hcall; cases hcall
     | ok p1 =>
-      rcases p1 with ⟨lv, ⟨r1, hr1⟩⟩
+      rcases p1 with ⟨got, ⟨r1, hr1⟩⟩
       rw [h1] at hcall; dsimp only at hcall
       obtain ⟨rem1, hc1⟩ := liftRes_inv hcall
-      obtain ⟨hlv_, ha⟩ := (ih fuel' (Nat.lt_succ_self _)).2.2.2.2.2.2.2.1 ctx aTy lv ⟨r1, hr1⟩ hwf hlv.1 h1
-      cases h2 : check env ctx a aTy r1 with
-      | error err => rw [h2] at hc1; cases hc1
-      | ok p2 =>
-        rcases p2 with ⟨_, ⟨r2, hr2⟩⟩
-        rw [h2] at hc1; dsimp only at hc1
-        obtain ⟨_, hc2⟩ := liftRes_inv hc1
-        cases okFuel_inv hc2
-        have hx := (ih r1 (by omega)).2.2.2.2.2.2.2.2.1 ctx a aTy ⟨r2, hr2⟩ hwf (.ofSort hlv_ ha) hlv.2 h2
-        exact .mkSquash hlv_ ha hx
+      have hx0 := (ih fuel' (Nat.lt_succ_self _)).2.2.2.2.2.2.2.2.2 ctx a got ⟨r1, hr1⟩ hwf hlv.2 h1
+      by_cases hsm : (isSmallTypeHead aTy && sameExpr got aTy) = true
+      · simp only [hsm, ↓reduceIte] at hc1
+        cases okFuel_inv hc1
+        simp only [Bool.and_eq_true] at hsm
+        rw [sameExpr_eq hsm.2] at hx0
+        obtain ⟨lv, hlv_, ha⟩ := semIsType_of_head hsm.1 (semTyped_validity hWF hwf hx0)
+        exact .mkSquash hlv_ ha hx0
+      · simp only [hsm, Bool.false_eq_true, ↓reduceIte] at hc1
+        cases h2 : inferSort env ctx aTy r1 with
+        | error err => rw [h2] at hc1; cases hc1
+        | ok p2 =>
+          rcases p2 with ⟨lv, ⟨r2, hr2⟩⟩
+          rw [h2] at hc1; dsimp only at hc1
+          obtain ⟨rem2, hc2⟩ := liftRes_inv hc1
+          obtain ⟨hlv_, ha⟩ := (ih r1 (by omega)).2.2.2.2.2.2.2.1 ctx aTy lv ⟨r2, hr2⟩ hwf hlv.1 h2
+          cases h3 : isDefEqTy env ctx got aTy r2 with
+          | error err => rw [h3] at hc2; cases hc2
+          | ok p3 =>
+            rcases p3 with ⟨eqT, ⟨r3, hr3⟩⟩
+            rw [h3] at hc2; dsimp only at hc2
+            obtain ⟨_, hc3⟩ := liftRes_inv hc2
+            cases eqT with
+            | false => cases hc3
+            | true =>
+              simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hc3
+              cases okFuel_inv hc3
+              have heqT := (ih r2 (by omega)).1 ctx got aTy ⟨r3, hr3⟩ hwf (semTyped_validity hWF hwf hx0) (.ofSort hlv_ ha) h3
+              exact .mkSquash hlv_ ha (.convSem hx0 (.ofSort hlv_ ha) heqT)
   | elimSquash motive case scrut =>
     simp only [exprLevelsWithin, Bool.and_eq_true] at hlv
     dsimp only at hcall

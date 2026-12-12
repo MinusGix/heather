@@ -34,6 +34,10 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
         .map_err(|e| e.msg)
         .expect("load k0_alg closure");
 
+    let batch_modules = loader::load(&root.join("lib/c0/k0_batch.hthr"), &search_dirs)
+        .map_err(|e| e.msg)
+        .expect("load k0_batch closure");
+
     let decl_cache = heather_cache::shared_store(&root, heather_cache::DECL_CACHE);
     let (cache, _) = heather_cache::Cache::open(decl_cache);
     let cache = Arc::new(cache);
@@ -44,6 +48,7 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
         .iter()
         .chain(parse_sound_modules.iter())
         .chain(alg_modules.iter())
+        .chain(batch_modules.iter())
     {
         if loaded.insert(m.name.clone()) {
             e.elab_module_source(&m.name, &m.src)
@@ -123,6 +128,7 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
         // lib/c0/k0_alg.hthr (algorithmic-to-declarative K0 metatheory)
         "k0_alg::k0_alg_check_env_sound",
         "k0_alg::k0_alg_check_env_le3_sound",
+        "k0_batch::k0_reduces_beta_many",
     ];
 
     let root_strings: Vec<String> = all_roots.iter().map(|s| (*s).to_string()).collect();

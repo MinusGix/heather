@@ -1,12 +1,14 @@
 //! Fuel-bounded weak-head reduction (`whnf`) for `K0`.
 //!
-//! Straightforward substitution reduction with no closures, runs, transducers,
-//! or memo tables. The outer loop is iterative so long tail-reduction chains
+//! Substitution reduction with a bounded per-environment memo table.
+//! The outer loop is iterative so long tail-reduction chains
 //! run in constant stack space.
+
+use std::collections::HashMap;
 
 use crate::check::Error;
 use crate::expr::{Env, Expr, Node, lam, mk_fin, mk_nth, rc, var};
-use crate::subst::{lift_b, subst_b, subst2_b, subst3_b};
+use crate::subst::{lift_b, subst_b, subst_many_b, subst2_b, subst3_b};
 
 /// Default maximum recursion depth across `whnf`, `conv`, and `check`.
 pub const DEFAULT_MAX_DEPTH: u32 = 1024;
@@ -14,8 +16,13 @@ pub const DEFAULT_MAX_DEPTH: u32 = 1024;
 /// Default substitution-node budget multiplier per unit of step fuel.
 pub const SUBST_FUEL_PER_STEP: u64 = 64;
 
-/// Shared step and recursion-depth budget for reduction, conversion, and typing.
-#[derive(Debug, Clone, Copy)]
+/// Each visit can allocate a new expression, which may remain reachable
+/// through the per-declaration memo tables. Raising the reduction budget
+/// must not also permit billions of live substitution nodes.
+pub const MAX_SUBST_FUEL: u64 = 32_000_000;
+
+/// Shared step, recursion-depth, and per-declaration WHNF memoization budget.
+#[derive(Debug, Clone)]
 pub struct Budget {
     pub fuel: u64,
     /// Separate open-node visit budget for `lift_b`/`subst_at_b` (`O(fuel)`),
@@ -24,24 +31,27 @@ pub struct Budget {
     pub subst_fuel: u64,
     pub depth: u32,
     pub max_depth: u32,
+    revision: Option<std::rc::Rc<()>>,
+    /// Per-declaration WHNF memo table keyed by `(e.ptr_id(), unfold_delta)`.
+    /// Stores `(e, res)` to keep `e` alive for the declaration so its `Rc`
+    /// address can never be reused (ABA-free). Valid for a fixed `Env` because
+    /// `whnf` does not depend on `Ctx`.
+    whnf_memo: HashMap<(usize, bool), (Expr, Expr)>,
 }
 
 impl Budget {
     pub fn new(fuel: u64) -> Self {
-        Self {
-            fuel,
-            subst_fuel: fuel.saturating_mul(SUBST_FUEL_PER_STEP),
-            depth: 0,
-            max_depth: DEFAULT_MAX_DEPTH,
-        }
+        Self::with_max_depth(fuel, DEFAULT_MAX_DEPTH)
     }
 
     pub fn with_max_depth(fuel: u64, max_depth: u32) -> Self {
         Self {
             fuel,
-            subst_fuel: fuel.saturating_mul(SUBST_FUEL_PER_STEP),
+            subst_fuel: fuel.saturating_mul(SUBST_FUEL_PER_STEP).min(MAX_SUBST_FUEL),
             depth: 0,
             max_depth,
+            revision: None,
+            whnf_memo: HashMap::new(),
         }
     }
 
@@ -80,10 +90,62 @@ impl Budget {
     }
 }
 
+/// True for expressions already in WHNF regardless of `unfold_delta`.
+#[inline]
+fn is_immediate_whnf(e: &Expr, unfold_delta: bool) -> bool {
+    match &**e {
+        Node::Var(_)
+        | Node::Sort(_)
+        | Node::Pi(_, _)
+        | Node::Lam(_, _)
+        | Node::Sigma(_, _)
+        | Node::Pair(_, _, _, _)
+        | Node::Unit(_)
+        | Node::Triv(_)
+        | Node::Empty(_)
+        | Node::Sum(_, _)
+        | Node::Inl(_, _, _)
+        | Node::Inr(_, _, _)
+        | Node::Nat
+        | Node::Zero
+        | Node::NatLit(_)
+        | Node::Succ(_)
+        | Node::Id(_, _, _)
+        | Node::Refl(_, _)
+        | Node::SEq(_, _, _)
+        | Node::SRefl(_, _)
+        | Node::SEmpty(_)
+        | Node::Squash(_)
+        | Node::MkSquash(_, _)
+        | Node::W(_, _)
+        | Node::Sup(_, _, _, _)
+        | Node::Wf(_, _, _)
+        | Node::Supf(_, _, _, _, _) => true,
+        Node::Const(_) => !unfold_delta,
+        _ => false,
+    }
+}
+
 /// Weak-head normalize `e`. When `unfold_delta` is false, global definitions
 /// (`Const`) stay folded so conversion can attempt a same-head meet first.
 pub fn whnf(env: &Env, e: &Expr, unfold_delta: bool, budget: &mut Budget) -> Result<Expr, Error> {
-    budget.with_depth(|budget| whnf_inner(env, e, unfold_delta, budget))
+    if is_immediate_whnf(e, unfold_delta) {
+        return Ok(e.clone());
+    }
+    if env.sync_revision(&mut budget.revision) {
+        budget.whnf_memo.clear();
+    }
+    let key = (e.ptr_id(), unfold_delta);
+    if let Some((orig, cached)) = budget.whnf_memo.get(&key) {
+        if Expr::ptr_eq(orig, e) {
+            return Ok(cached.clone());
+        }
+    }
+    let res = budget.with_depth(|budget| whnf_inner(env, e, unfold_delta, budget))?;
+    if budget.whnf_memo.len() < 16_384 {
+        budget.whnf_memo.insert(key, (e.clone(), res.clone()));
+    }
+    Ok(res)
 }
 
 fn whnf_inner(env: &Env, e: &Expr, unfold_delta: bool, budget: &mut Budget) -> Result<Expr, Error> {
@@ -99,17 +161,42 @@ fn whnf_inner(env: &Env, e: &Expr, unfold_delta: bool, budget: &mut Budget) -> R
                 return Ok(cur);
             }
 
-            Node::App(fun, arg) => {
-                let f = whnf(env, fun, unfold_delta, budget)?;
-                if let Node::Lam(_, body) = &*f {
-                    cur = subst_b(body, arg, budget)?;
+            Node::App(_, _) => {
+                // Unroll application spine and batch multi-arg β-redexes via `subst_many_b`.
+                let mut args_rev: Vec<Expr> = Vec::new();
+                let mut head = cur.clone();
+                while let Node::App(f, a) = &*head {
+                    args_rev.push(a.clone());
+                    head = f.clone();
+                }
+                args_rev.reverse();
+                let f = whnf(env, &head, unfold_delta, budget)?;
+                let mut body = f.clone();
+                let mut consumed = 0usize;
+                while consumed < args_rev.len() {
+                    if let Node::Lam(_, b) = &*body {
+                        body = b.clone();
+                        consumed += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if consumed > 0 {
+                    let mut next = subst_many_b(&body, &args_rev[..consumed], budget)?;
+                    for rem_arg in &args_rev[consumed..] {
+                        next = rc(Node::App(next, rem_arg.clone()));
+                    }
+                    cur = next;
                     continue;
                 }
-                return Ok(if Expr::ptr_eq(&f, fun) {
-                    cur
-                } else {
-                    rc(Node::App(f, arg.clone()))
-                });
+                if Expr::ptr_eq(&f, &head) {
+                    return Ok(cur);
+                }
+                let mut rebuilt = f;
+                for arg in args_rev {
+                    rebuilt = rc(Node::App(rebuilt, arg));
+                }
+                return Ok(rebuilt);
             }
 
             Node::Fst(p) => {
