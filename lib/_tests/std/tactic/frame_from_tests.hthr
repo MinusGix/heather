@@ -54,3 +54,62 @@ spec fn Occupied(f: Nat → Nat, i: Nat) → Type { f(i) < 128 }
 
 theorem occupancy(f, g: Nat → Nat, i: Nat, h: Occupied(f, i), same: g(i) = f(i)):
     Occupied(g, i) { by frame_from(h, [same]) }
+
+// A value may precede the key that establishes why the read is untouched.
+record ValueFirst(key, val: Nat → Nat, i, k, v: Nat) {
+    value: val(i) = v,
+    hit: key(i) = k,
+}
+spec fn Entry(key, val: Nat → Nat, k, v: Nat) → Type { ∃ i: Nat, ValueFirst(key, val, i, k, v) }
+
+theorem other_index(key: Nat → Nat, at, k: Nat, ne: k ≠ key(at), i: Nat, hit: key(i) = k): i ≠ at {
+    λ eq => ne(trans(sym(hit), cong_fn(key, eq)))
+}
+
+theorem guarded_entry(key, a, b: Nat → Nat, at, k, v: Nat, ne: k ≠ key(at),
+    keep: (i: Nat) → i ≠ at → b(i) = a(i)):
+    Entry(key, b, k, v) ↔ Entry(key, a, k, v) {
+    by within_requests(500, frame_iff([keep], via := [other_index(key, at, k, ne)]))
+}
+
+// The stored value could have changed at the observed key. A rule for
+// another key, or one that requires its own conclusion, cannot help.
+// expect-error: missing equality
+theorem unrelated_guard(key, a, b: Nat → Nat, at, k, v: Nat, ne: k + 1 ≠ key(at),
+    keep: (i: Nat) → i ≠ at → b(i) = a(i)):
+    Entry(key, b, k, v) ↔ Entry(key, a, k, v) {
+    by frame_iff([keep], via := [other_index(key, at, k + 1, ne)])
+}
+
+// expect-error: missing equality
+theorem circular_guard(key, a, b: Nat → Nat, at, k, v: Nat,
+    keep: (i: Nat) → i ≠ at → b(i) = a(i), loop_rule: (i: Nat) → i ≠ at → i ≠ at):
+    Entry(key, b, k, v) ↔ Entry(key, a, k, v) {
+    by within_requests(500, frame_iff([keep], via := [loop_rule]))
+}
+
+// A nested implication uses the bound and occupancy assumptions introduced
+// for this particular lane. The pair of indices must be inferred together.
+theorem disjoint_when_full(f: Nat → Nat → Nat, g0, l0: Nat, vacant: ¬(f(g0, l0) < 128),
+    g, l: Nat, full: f(g, l) < 128): (g = g0 ∧ l = l0) → False {
+    λ p => vacant({ rewrite sym(p.left), sym(p.right); full })
+}
+
+theorem kept_tag(f, g, tag: Nat → Nat → Nat, g0, l0: Nat, vacant: ¬(g(g0, l0) < 128),
+    keep: (i, j: Nat) → j < 8 → ((i = g0 ∧ j = l0) → False) → g(i, j) = f(i, j),
+    old: (i, j: Nat) → j < 8 → f(i, j) < 128 → f(i, j) = tag(i, j)):
+    (i, j: Nat) → j < 8 → g(i, j) < 128 → g(i, j) = tag(i, j) {
+    by frame_from(old, [keep], via := [disjoint_when_full(g, g0, l0, vacant)])
+}
+
+theorem still_nonempty(before, after: Nat → Type, old: (i: Nat) → ¬before(i),
+    back: (i: Nat) → after(i) → before(i)): (i: Nat) → ¬after(i) {
+    by frame_from(old, [], via := [back])
+}
+
+// A one-way implication cannot be used in reverse.
+// expect-error: missing equality
+theorem backwards_implication(before, after: Nat → Type, old: (i: Nat) → ¬before(i),
+    forward: (i: Nat) → before(i) → after(i)): (i: Nat) → ¬after(i) {
+    by frame_from(old, [], via := [forward])
+}

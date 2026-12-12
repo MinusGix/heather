@@ -189,12 +189,23 @@ Prefer these over hand-written `j` motives:
   It carries witnesses across existential goals and transports function
   arguments backwards before transporting results forwards.
   For an equivalence, `by frame_iff([key_same, keep])` does this both ways.
-  Conditional laws can use local assumptions, earlier fields of the old and
-  rebuilt records, and one level of their projections. Put the key evidence
-  before the value evidence when a value law needs it. A missing equation
-  reports the field path. See `swiss_update_valid` in
+  Conditional laws can use local assumptions, previously copied fields and
+  one level of their projections. A missing equation reports the field path.
+  For a padded list read, `xs.project_put(i, v, pad, project, lt, same)`
+  from `owned_laws` gives a pointwise equation when the projected value
+  agrees at the written index. See `swiss_update_valid` in
   [swiss_table.hthr](../lib/std/data/swiss_table.hthr) and
   [frame_from_tests.hthr](../lib/_tests/std/tactic/frame_from_tests.hthr).
+- **Prove a read is outside the write** with
+  `by frame_iff([keep], via := [other])`. For example, if `keep` requires
+  `i ≠ at`, supply a rule `other: (i: Nat) → key(i) = k → i ≠ at`.
+  The tactic matches the rule at the actual index and can use the source
+  record's key evidence even when it comes after the value. It tries one
+  rule per premise, without chaining rules. Both `frame_iff` and
+  `frame_from` also use `via` for function arguments. Given
+  `back: (i: Nat) → after(i) → before(i)`, the proof
+  `by frame_from(old, [], via := [back])` carries
+  `old: (i: Nat) → ¬before(i)` to `(i: Nat) → ¬after(i)`.
 - **`by cs_grind()` first-order** (blackboard-solvers-design §3.4–3.5):
   unfolds transparent predicate aliases (`fn Has(…) → Type { ∃ g, … }`),
   rebuilds nested `∃` goals from the witnesses a hypothesis carries (across

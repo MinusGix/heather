@@ -1340,6 +1340,33 @@ record InsertResultSpec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     maps_other: (k2, v2: u64) → k2 ≠ key → (SwissMaps(ctrl2, slots2, k2, v2) ↔ SwissMaps(ctrl, slots, k2, v2)),
 }
 
+// A different key cannot occupy the written index. Both the flat and
+// packed read laws can use this fact directly as a frame side condition.
+theorem other_slot_of_key(slots: List<SwissEntry>, idx: Nat, key, k: u64,
+    here: slot_at(slots, idx).key = key, ne: k ≠ key, i: Nat, hit: slot_at(slots, i).key = k):
+    i ≠ idx {
+    λ eq => ne(trans(sym(hit), { rewrite eq; here }))
+}
+
+theorem other_lane_of_key(slots: List<SwissEntry>, ga, la: Nat, key, k: u64,
+    here: slot_at(slots, 8 * ga + la).key = key, ne: k ≠ key,
+    g, l: Nat, hit: slot_at(slots, 8 * g + l).key = k):
+    (g = ga ∧ l = la) → False {
+    λ p => other_slot_of_key(slots, 8 * ga + la, key, k, here, ne, 8 * g + l, hit, { rewrite p.left, p.right; refl })
+}
+
+theorem other_lane_of_full(ctrl: List<u64>, ga, la: Nat, vacant: ¬SlotFull(ctrl, ga, la),
+    g, l: Nat, full: SlotFull(ctrl, g, l)):
+    (g = ga ∧ l = la) → False {
+    λ p => vacant({ rewrite sym(p.left), sym(p.right); full })
+}
+
+theorem slot_at_put_other_lane(slots: List<SwissEntry>, ga, la: Nat, e: SwissEntry, ll0: la < 8,
+    g, l: Nat, ll: l < 8, ne: (g = ga ∧ l = la) → False):
+    slot_at(slots.put(8 * ga + la, e), 8 * g + l) = slot_at(slots, 8 * g + l) {
+    slot_at_put_other(slots, 8 * ga + la, e, 8 * g + l, slot_idx_ne(g, l, ga, la, ll, ll0, ne))
+}
+
 // Helper 4D.1: Updating an existing key's value in place preserves `SwissValid` and all other keys.
 theorem swiss_update_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     len_u, empties_u, key, val: u64, g0, l0: Nat,
@@ -1349,20 +1376,14 @@ theorem swiss_update_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
 {
     let idx = 8 * g0 + l0;
     let entry = SwissEntry(key, val);
-    let sl_lt: (idx < slots.len()) = by cs_grind();
+    let sl_lt: (idx < slots.len()) = omega(hk0.group_lt, hk0.lane_lt, v.ctrl_len, v.slots_len);
     let slots2 = slots.put(idx, entry);
     let s0 = slot_at_put_same(slots, idx, entry, sl_lt);
-    let key_same: ((i: Nat) → slot_at(slots2, i).key = slot_at(slots, i).key) = λ i =>
-        match Nat::eq_dec(i, idx) {
-            Inl(eq) => { rewrite eq, s0; sym(hk0.key_eq) },
-            Inr(ne) => cong(slot_at_put_other(slots, idx, entry, i, ne)),
-        };
+    let key_same: ((i: Nat) → slot_at(slots2, i).key = slot_at(slots, i).key) =
+        slots.project_put(idx, entry, SwissEntry(0, 0), λ e => e.key, sl_lt, hk0.key_eq);
     let maps_other: ((k2, val2: u64) → k2 ≠ key → (SwissMaps(ctrl, slots2, k2, val2) ↔ SwissMaps(ctrl, slots, k2, val2))) =
-        λ k2 val2 ne => {
-            let keep = λ (i: Nat) (h: slot_at(slots, i).key = k2) =>
-                slot_at_put_other(slots, idx, entry, i, λ eq => ne(trans(sym(h), { rewrite eq; hk0.key_eq })));
-            by frame_iff([key_same, keep])
-        };
+        λ k2 val2 ne => by frame_iff([key_same, slot_at_put_other(slots, idx, entry)],
+            via := [other_slot_of_key(slots, idx, key, k2, hk0.key_eq, ne)]);
     InsertResultSpec(
         valid := by frame_from(v, [slots.len_put(idx, entry), key_same]),
         maps_key := Exists(g0, Exists(l0, HasBindingAt(by frame_from(hk0, [key_same]), { rewrite s0; refl }))),
@@ -1414,25 +1435,11 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
     };
     let old_not_full: (¬(old_b < 0x80)) = λ _ => bv_omega;
     let s0 = slot_at_put_same(slots, idx0, SwissEntry(key, val), idx0_lt);
+    let written: (slot_at(slots2, idx0).key = key) = { rewrite s0; refl };
+    let sl_other = slot_at_put_other_lane(slots, ga, la, SwissEntry(key, val), h_la);
     let maps_other: ((k2, val2: u64) → k2 ≠ key → (SwissMaps(ctrl2, slots2, k2, val2) ↔ SwissMaps(ctrl, slots, k2, val2))) =
-        λ k2 val2 ne => Iff(
-            λ hm => {
-                let ⟨g, l, hb⟩ = hm;
-                let nep: ((g = ga ∧ l = la) → False) = λ eqp => {
-                    let eq_k: (slot_at(slots2, 8 * g + l).key = key) = { rewrite eqp.left, eqp.right, s0; refl };
-                    ne(trans(sym(hb.key_at.key_eq), eq_k))
-                };
-                let cb_eq = cb_other(g, l, hb.key_at.lane_lt, nep);
-                let sl_eq = slot_at_put_other(slots, idx0, SwissEntry(key, val), 8 * g + l, slot_idx_ne(g, l, ga, la, hb.key_at.lane_lt, h_la, nep));
-                by frame_from(hm, [ctrl.len_put(ga, aw2), cb_eq, sl_eq])
-            },
-            λ hm => {
-                let ⟨g, l, hb⟩ = hm;
-                let nep: ((g = ga ∧ l = la) → False) = λ eqp => old_not_full({ rewrite sym(eqp.left), sym(eqp.right); hb.key_at.full });
-                let cb_eq = cb_other(g, l, hb.key_at.lane_lt, nep);
-                let sl_eq = slot_at_put_other(slots, idx0, SwissEntry(key, val), 8 * g + l, slot_idx_ne(g, l, ga, la, hb.key_at.lane_lt, h_la, nep));
-                by frame_from(hm, [ctrl.len_put(ga, aw2), cb_eq, sl_eq])
-            });
+        λ k2 val2 ne => by frame_iff([ctrl.len_put(ga, aw2), cb_other, sl_other],
+            via := [other_lane_of_key(slots2, ga, la, key, k2, written, ne), other_lane_of_full(ctrl, ga, la, old_not_full)]);
     let len2_eq: ((len_u + 1).toNat() = list_count_full(ctrl2)) = {
         let fl: (16 * ng < U64_MOD) = v.fits;
         let len_le_cap = swiss_valid_counts_le(m, ctrl, slots, len_u, empties_u, v);
@@ -1484,7 +1491,7 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
                 ((g = ga ∧ l = la) → False) → HasKeyAt(ctrl, slots, g, l, slot_at(slots2, 8 * g + l).key)) =
                 λ g l hg hl fg nep => {
                     let cb_eq = cb_other(g, l, hl, nep);
-                    let sl_eq = slot_at_put_other(slots, idx0, SwissEntry(key, val), 8 * g + l, slot_idx_ne(g, l, ga, la, hl, h_la, nep));
+                    let sl_eq = sl_other(g, l, hl, nep);
                     HasKeyAt({ rewrite sym(ctrl.len_put(ga, aw2)); hg }, hl, slot_full_of_eq(ctrl2, ctrl, g, l, cb_eq, fg), sym(cong(sl_eq)))
                 };
             v with {
@@ -1548,7 +1555,7 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
             }
         },
         maps_key := Exists(ga, Exists(la, HasBindingAt(
-            HasKeyAt({ rewrite ctrl.len_put(ga, aw2); ga_lt_ctrl }, h_la, rewrite(sym(cb_same), in := h2_lt), { rewrite s0; refl }),
+            HasKeyAt({ rewrite ctrl.len_put(ga, aw2); ga_lt_ctrl }, h_la, rewrite(sym(cb_same), in := h2_lt), written),
             { rewrite s0; refl }))),
         has_other := λ k2 ne => swiss_has_iff_of_maps_iff(ctrl, ctrl2, slots, slots2, k2, λ val2 => maps_other(k2, val2, ne)),
         maps_other := maps_other,
@@ -1783,31 +1790,11 @@ theorem swiss_remove_present_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEnt
             Inr(nep) => { let cb_eq = cb_other(g, l, ll, nep); Exists(l, And(ll, trans(sym(cb_eq), e80))) },
         }
     };
-    let full_old: ((g, l: Nat) → l < 8 → SlotFull(ctrl2, g, l) →
-        ((g = g0 ∧ l = l0) → False) ∧ SlotFull(ctrl, g, l)) = λ g l ll fg => {
-        let nep: ((g = g0 ∧ l = l0) → False) = λ eqp => {
-            let fg0: SlotFull(ctrl2, g0, l0) =
-                rewrite(eqp.right, eqp.left, in := fg);
-            tag_not_full(rewrite(sym(cb_same), fg0))
-        };
-        let cb_eq = cb_other(g, l, ll, nep);
-        And(nep, slot_full_of_eq(ctrl2, ctrl, g, l, cb_eq, fg))
-    };
+    let vacant: (¬SlotFull(ctrl2, g0, l0)) = λ f => tag_not_full(rewrite(sym(cb_same), f));
+    let away = other_lane_of_full(ctrl2, g0, l0, vacant);
     let maps_other: ((k2, val2: u64) → k2 ≠ key → (SwissMaps(ctrl2, slots, k2, val2) ↔ SwissMaps(ctrl, slots, k2, val2))) =
-        λ k2 val2 ne => Iff(
-            λ hm => {
-                let ⟨g, l, hb⟩ = hm;
-                let fo = full_old(g, l, hb.key_at.lane_lt, hb.key_at.full);
-                let cb_eq = cb_other(g, l, hb.key_at.lane_lt, fo.left);
-                by frame_from(hm, [ctrl.len_put(g0, w2), cb_eq])
-            },
-            λ hm => {
-                let ⟨g, l, hb⟩ = hm;
-                let nep: ((g = g0 ∧ l = l0) → False) = λ eqp =>
-                    ne(trans(sym(hb.key_at.key_eq), { rewrite eqp.left, eqp.right; k0_eq }));
-                let cb_eq = cb_other(g, l, hb.key_at.lane_lt, nep);
-                by frame_from(hm, [ctrl.len_put(g0, w2), cb_eq])
-            });
+        λ k2 val2 ne => by frame_iff([ctrl.len_put(g0, w2), cb_other],
+            via := [away, other_lane_of_key(slots, g0, l0, key, k2, k0_eq, ne)]);
     RemoveResultSpec(
         valid := v with {
             ctrl_len = cl2,
@@ -1815,29 +1802,14 @@ theorem swiss_remove_present_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEnt
             len_eq = len2_eq,
             empties_eq = emp2_pair.left,
             empties_pos = emp2_pair.right,
-            tag_sound = λ g lane gl ll fg => {
-                let fo = full_old(g, lane, ll, fg);
-                let cb_eq = cb_other(g, lane, ll, fo.left);
-                trans(cb_eq, v.tag_sound(g, lane, { rewrite sym(ctrl.len_put(g0, w2)); gl }, ll, fo.right))
-            },
-            no_dup = λ g1 l1 g2 l2 hg1 hl1 hg2 hl2 f1 f2 keq => {
-                let fo1 = full_old(g1, l1, hl1, f1);
-                let fo2 = full_old(g2, l2, hl2, f2);
-                v.no_dup(g1, l1, g2, l2,
-                    { rewrite sym(ctrl.len_put(g0, w2)); hg1 }, hl1,
-                    { rewrite sym(ctrl.len_put(g0, w2)); hg2 }, hl2,
-                    fo1.right, fo2.right, keq)
-            },
-            probe_closed = λ g lane step s gl ll fg sl pg ss he2 => {
-                let fo = full_old(g, lane, ll, fg);
-                let he1 = emp_mono(probe_group(m, swiss_h1(slot_at(slots, 8 * g + lane).key), s), he2);
-                v.probe_closed(g, lane, step, s, { rewrite sym(ctrl.len_put(g0, w2)); gl }, ll, fo.right, sl, pg, ss, he1)
-            },
+            tag_sound = by frame_from(v.tag_sound, [ctrl.len_put(g0, w2), cb_other], via := [away]),
+            no_dup = by frame_from(v.no_dup, [ctrl.len_put(g0, w2), cb_other], via := [away]),
+            probe_closed = by frame_from(v.probe_closed, [ctrl.len_put(g0, w2), cb_other], via := [away, emp_mono]),
         },
         not_has_key := λ h => {
             let ⟨g, l, hk⟩ = h;
-            let fo = full_old(g, l, hk.lane_lt, hk.full);
-            fo.left(v.no_dup(g, l, g0, l0, { rewrite sym(ctrl.len_put(g0, w2)); hk.group_lt }, hk.lane_lt, g0_lt_ctrl, l0_lt, fo.right, f0, trans(hk.key_eq, sym(k0_eq))))
+            let old: HasKeyAt(ctrl, slots, g, l, key) = by frame_from(hk, [ctrl.len_put(g0, w2), cb_other], via := [away]);
+            away(g, l, hk.full, v.no_dup(g, l, g0, l0, old.group_lt, old.lane_lt, g0_lt_ctrl, l0_lt, old.full, f0, trans(old.key_eq, sym(k0_eq))))
         },
         has_other := λ k2 ne => swiss_has_iff_of_maps_iff(ctrl, ctrl2, slots, slots, k2, λ val2 => maps_other(k2, val2, ne)),
         maps_other := maps_other,

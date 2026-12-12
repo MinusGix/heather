@@ -107,6 +107,13 @@ theorem slot_undecided_some(slots: List<Slot>, i, k: Nat, s: Slot, lt: i < slots
     by cs_grind()
 }
 
+// The key is preserved everywhere, even when the stored value changes.
+theorem slot_keys_preserved(slots: List<Slot>, i: Nat, s: Slot, lt: i < slots.len(),
+    same: slot_at(slots, i).key = s.key):
+    (j: Nat) → slot_at(slots.put(i, s), j).key = slot_at(slots, j).key {
+    slots.project_put(i, s, Slot(0, 0), λ e => e.key, lt, same)
+}
+
 // Field projection of a padded read after a write (issues/padded-read-projection-grind-budget.md).
 theorem slot_proj_decided(slots: List<Slot>, i, k, key: Nat, s: Slot, ne: k ≠ i, was: slot_at(slots, k).key = key):
     slot_at(slots.put(i, s), k).key = key {
