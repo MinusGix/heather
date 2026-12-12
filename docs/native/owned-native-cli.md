@@ -52,7 +52,10 @@ for a direct match, a learner and a rejected guess. For
 [range-dependent edits](optimizer-design.md#122-asking-for-a-local-fact),
 `Edit::Using` records the steps needed before a rewrite and `Edit::PruneBy`
 records the proof of a branch's condition. Each step names a rule by its
-table index and gives its arguments.
+table index and gives its arguments. Replay also checks [loop invariants
+and caller facts](optimizer-design.md#123-loop-invariants-and-call-arguments)
+directly from the original IR. The call specialization API is available
+to Heather passes. The CLI still compiles callees for general arguments.
 
 The probe module (`heather_owned_probe`, written by `Defs::probe`) states
 each stage's verdict, the layout, the entry's words and the bytes as

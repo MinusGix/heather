@@ -31,7 +31,7 @@ proposed pass interfaces and examples on the owned path.
 > 1. Finish `translated_runs_as_old` and retire `FunctionIR`'s separate
 >    buffer/lowering half (keeping only its pure word-expression nodes inside
 >    `bytes_level::Compute` and reusing `function_ir_rule` algebraic theorems).
-> 2. Widen `bytes_level` optimizer moves (LICM / facts into loop bodies, shared
+> 2. Widen `bytes_level` optimizer moves (LICM / induction over ranges, shared
 >    exit arms / jump threading).
 > 3. After cutover, clean up `bytes_level`'s inherited multi-width `Valuation()`
 >    wart (`issues/bytes-level-single-width-locals.md`).
@@ -978,7 +978,7 @@ length is ABCD (Bodik, Gupta and Sarkar), with the path kept as the proof.
 
 ## 12. Writing passes in Heather
 
-Sections 12.1 and 12.2 have working examples. The later pass interfaces
+Sections 12.1 through 12.3 have working examples. The later pass interfaces
 are **pseudocode sketches for discussion**. The examples use the
 structured [bytes-level IR](../../lib/native/bytes_level/bytes_level.hthr)
 that `owned fn` targets. A routine has a tree of sequences, branches,
@@ -1152,10 +1152,92 @@ totals sum `eval_steps` for the test module's item rows. They measure
 kernel work on those checks, including search and replay. Native
 execution and whole-compiler timings need separate measurements.
 
-Facts can be lost at that limit, across calls, or on entry to loops.
-The search can recover facts inside a loop body, including those from
-its own loads. A general interval join, loop induction and transporting
-a caller's table length into its callee are still open.
+### 12.3 Loop invariants and call arguments
+
+Two questions about a boundary need different proofs.
+
+* **What survives in the caller?** A call or loop can change the heap
+  and bind output words. `Known::returned` discards stored-memory facts
+  and every equation mentioning a returned word, including equations
+  that read it. Other caller words keep their values. This works for
+  arbitrary callees, including recursive ones.
+* **What holds in a fresh frame?** `ArgumentFact::sent` checks one
+  equation about the *parameters* against the *actual arguments*. A
+  `FixedWord(x, n)` asks for a literal. `EqualWords(x, y)` asks whether
+  the two words have the same source after following copies and known
+  constants. Both operate at 64 bits, the width the boundary transfers.
+  `source_of_sound` accounts for parallel reads and the order of binding,
+  including the last write to a repeated destination.
+
+**Loops in compiled code.** The
+[simulation](../../lib/native/bytes_level/bytes_level_agree.hthr)
+accepts any predicate on the original pass's locals. `Enters` requires
+the predicate when the initial state binds successfully. `Preserves`
+requires it again after a completed pass whose final turn is `Again`.
+Induction on fuel then lets the optimizer assume the predicate on every
+pass, even when the optimized run differs on dead words. A `Leave`
+doesn't require another induction step.
+
+For example, [stack_fill_u64](../../lib/lang/ownership/owned_stack.hthr)
+compares its index against a saved length, then checks the store against
+the slice length. They arrive in different parameters with the same
+initial value. One is copied before the next iteration. The
+[replayer](../../lib/native/bytes_level/bytes_level_replay.hthr) proves
+the equality through that copy. Inside the true arm of the first test,
+the second comparison now has a known result. Ordinary pruning and dead
+code elimination remove the guard. The loop still handles a length of
+zero. The certified x86-64 code for `distance` shrank from 634 bytes
+at `d70e9ff61` to 627, excluding the start code and shim.
+[CRC32](../../examples/owned-native/crc.hthr) also loses a redundant
+fill guard. Its table builder carries the constant 256, so the branch
+fact `i < 256` proves a trip from 64 bits to 32 and back redundant.
+Together these changes take CRC32 from 820 to 810 bytes.
+
+In the disassembly, each fill iteration loses a compare, a conditional
+jump and a jump to the immediately following instruction. With the
+shim's 256 entries, the fill executes 768 fewer instructions per call.
+CRC32 also loses a `mov r8d, r8d` per table entry, for 1,024 fewer
+instructions across its two setup loops. These counts follow from the
+emitted instructions and trip counts. They do not measure elapsed time.
+
+The first implementation tries one equation per loop. Repeated inputs
+take priority over a constant carried unchanged. The checker walks the
+original body, invalidating writes and tracking copies without filling
+the fact window with unrelated arithmetic. It keeps the final arms
+separate. The IR reads the turn condition *after* the pass, so a lost
+condition requires checking both possible turns. A failed check gives
+an empty header. The [controls](../../lib/_tests/native/bytes_level/bytes_level_replay_tests.hthr)
+include a changed bound, a replaced condition, a clobbered call result
+and an attempted reuse of another caller's plan.
+
+**Specializing one call in Heather.** Given a caller context, actual
+arguments and a routine, the following ordinary function call asks for
+a version assuming that parameter 1 is 256.
+
+```heather
+site.specialize(args, routine, FixedWord(1, 256))
+```
+
+A successful [result](../../lib/native/bytes_level/bytes_level_specialize.hthr)
+carries a routine and a `SameCall` proof. Supply a configuration satisfying
+the site facts and the actual argument read. For any fuel and tables of
+calls that agree, the two routine calls have the same outcome, including
+the returned heap and I/O. The proof checks the argument transfer and
+replays a plan under that equation. The default planner makes one walk
+with all views live. This keeps the [scan example](../../examples/owned-native/levenshtein_specialize.hthr)
+within the kernel budget. A pass can instead supply a planner with
+`propose := λ tables old entry => routine_plan(tables.rules, tables, old, entry := entry)`
+to recompute liveness and clean up dead code.
+
+The example places the actual `scan` routine and supplies a caller
+length hypothesis. With 256 words the only branch left is the loop
+test. With 255 the fallback stays. Claiming 256 at the latter site
+fails. A whole-program pass still needs to justify the caller's length
+and route the call to that version. The stack length comes from the
+external shim, and the current owned certificate covers every routine
+at every argument list. The CLI therefore emits generic `scan`.
+Interval joins, multiple simultaneous hypotheses and induction on
+changing ranges are also open.
 
 ### What does a library author write?
 
@@ -1361,17 +1443,18 @@ fn unroll_small(loop) {
   from either copy. Current branch pruning explicitly excludes arms
   containing loop turns. This move needs its own loop proof.
 
-The same entry and back-edge checks can certify an invariant without
-changing the loop. Let search guess it using iteration or widening.
-Replay checks initiation and preservation once per edge. It needn't
-repeat the search for a fixed point.
+[Section 12.3](#123-loop-invariants-and-call-arguments) already uses
+entry and back-edge checks to certify an equation without changing the
+loop. A richer search could use iteration or widening to propose ranges.
 
 ### Specialization at a call site
 
 The [Levenshtein scan](../../examples/owned-native/levenshtein.hthr)
 is an example where even perfect local range analysis falls short.
 `distance` allocates 256 words. A standalone `scan` has a length
-argument and treats a missing table entry as zero.
+argument and treats a missing table entry as zero. The
+[checked call example](#123-loop-invariants-and-call-arguments) covers
+an exact length. An inlining policy for a lower bound could look like this.
 
 ```heather
 fn specialize_table(call) {

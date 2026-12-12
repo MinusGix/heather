@@ -99,20 +99,26 @@ import a collection just to reason about complement.
   stale bound after reassignment or a join with the opposite edge.
   See [the scoped proof API](../native/optimizer-design.md#122-asking-for-a-local-fact).
 - [x] **Masked values in CRC32.** The [CRC32 example](../../examples/owned-native/crc.hthr)
-  now uses 18 range-dependent rewrites, including `narrow_back` after
-  bitwise AND. Its certified routine bytes fell from 898 to 820. This
-  removes redundant casts. The table length question below remains.
-- [ ] **Table bounds across calls.** `scan` accepts short tables and reads
-  missing entries as zero. Local propagation left `distance` at 634
-  bytes. Even `Table` only specifies the observed bits.
-  An empty pattern satisfies it with an empty table. Compare specializing
-  the fixed-length call inside `distance` with carrying a checked length
-  fact into the loop. Preserve the generic entry point's behavior.
-- [ ] **Redundant checks in [`stack_fill_u64`](../../lib/lang/ownership/owned_stack.hthr).**
-  The loop already tests `i < len`. Trace whether the store guard uses
-  the same values or copies. Try reusing the branch fact before adding a
-  loop invariant. Check zero-length fills and a loop with a different
-  store bound where the guard must stay.
+  used 18 range-dependent rewrites with local propagation, shrinking
+  certified code from 898 to 820 bytes. Loop induction cuts it to 810.
+  Besides pruning the extra fill guard, the optimizer now knows that
+  `crc_table` carries a fixed limit of 256. In the loop body `i < 256`
+  lets `narrow_back` remove the trip through 32 bits. This is the 19th
+  range-dependent rewrite.
+- [x] **Redundant checks in [stack_fill_u64](../../lib/lang/ownership/owned_stack.hthr).**
+  The saved length and slice length are separate loop parameters. The
+  [induction proof](../native/optimizer-design.md#123-loop-invariants-and-call-arguments)
+  follows the copy on the backedge. The store guard disappears, bringing
+  certified `distance` from 634 to 627 bytes. Zero trips, unequal limits
+  and an initially equal but changing bound have regression tests.
+- [x] **Specialize a single call.** The [IR example](../../examples/owned-native/levenshtein_specialize.hthr)
+  proves the lookup fallback in `scan` can go under a caller hypothesis
+  of 256 words. A 255-word table keeps the fallback.
+- [ ] **Use the specialization inside `distance`.** Prove the caller has
+  the length supplied by the shim, then redirect that call or inline it.
+  Keep standalone `scan` valid for short tables. Even `Table` only
+  specifies the observed bits. An empty pattern satisfies it with an
+  empty table. The 627-byte measurement still includes generic lookups.
 - [ ] **Instruction selection.** The scan materializes all ones and XORs
   twice per byte. [`BitVec::bxor_all_ones`](../../lib/std/bitvec/bitvec.hthr)
   gives the value identity. Try a proved 64-bit NOT lowering and account

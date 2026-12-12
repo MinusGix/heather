@@ -243,6 +243,17 @@ See [how the proofs work](../../docs/native/optimizer-design.md#122-asking-for-a
 The [Levenshtein tracker](../../docs/library/levenshtein-design.md) covers
 library candidates, proof friction and optimizer experiments.
 
+The [specialization example](levenshtein_specialize.hthr) runs a checked
+Heather pass on the placed `scan` routine. Compare a table of 256 words
+with one of 255. Only the shorter table needs the fallback. This is a
+[call-site proof](../../docs/native/optimizer-design.md#123-loop-invariants-and-call-arguments).
+The CLI retains the generic lookup and uses loop induction to remove
+the duplicate guard in the stack fill.
+
+```sh
+heather check --deny-axioms examples/owned-native/levenshtein_specialize.hthr
+```
+
 [Myers' bit-vector algorithm](levenshtein.hthr) computes global, unit-cost
 edit distance on **bytes**. A pattern of 0 through 64 bytes fits in one
 word. The text can be longer. Heather checks the pattern bound at the

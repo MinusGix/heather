@@ -1,0 +1,54 @@
+// A call-site optimization of the real scan routine. This experiment
+// stops at the IR. compile-owned still emits the generic scan.
+import levenshtein;
+import owned;
+import owned_spec;
+import placement;
+import bytes_level;
+import bytes_level_replay;
+import bytes_level_search;
+import bytes_level_specialize;
+import function_ir;
+import function_ir_match;
+import function_ir_rule;
+import function_ir_rules;
+import bool;
+import list;
+import nat;
+import option;
+
+fn scanner() → Option<Routine> {
+    let ds = levenshtein::scan::schema;
+    let fs = owned::program_fns(levenshtein::scan::program);
+    place(spec_tys(ds), spec_strs(ds), λ _ => False, fs).and_then(λ (p: Program) => p.routines.nth(0).map(λ (r: Routine) => r.merged()))
+}
+
+// The caller's table length is word 5. The second parameter of scan
+// is word 1 in the fresh callee frame.
+fn actuals() → List<Typed> { [ref_id(4), word_id(5), ref_id(2), word_id(3), word_id(1)] }
+
+// This is the hypothesis a caller must supply. The fill and masks
+// calls can change memory but bind no results in the caller.
+fn caller(n: Nat) → Known { Known([Const(64, 5, n)], None).returned([]).returned([]) }
+
+fn specialize_scan(n: Nat, r: Routine) → Option<Specialized(caller(n), actuals(), r)> {
+    caller(n).specialize(actuals(), r, FixedWord(1, n))
+}
+
+fn count_branches(b: Body) → Nat {
+    match b {
+        Seq(first, rest) => count_branches(first) + count_branches(rest),
+        Branch(_, yes, no) => 1 + (count_branches(yes) + count_branches(no)),
+        Loop(_, _, inner, _) => count_branches(inner),
+        _ => 0,
+    }
+}
+
+fn remaining(n: Nat) → Option<Nat> {
+    scanner().and_then(λ (r: Routine) => specialize_scan(n, r).map(λ result => count_branches(result.routine.body)))
+}
+
+// The loop test stays. A full byte table needs no lookup fallback.
+theorem full_table(): remaining(256) = Some(1) { refl }
+theorem short_table(): remaining(255) = Some(2) { refl }
+theorem wrong_site(): scanner().map(λ r => caller(255).specialize(actuals(), r, FixedWord(1, 256)).is_some()) = Some(False) { refl }
