@@ -238,7 +238,8 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
             i += 1;
             continue;
         }
-        if a == "-h" || a == "--help" {
+        // Help, and `-` (stdin is this process's, not the daemon's).
+        if a == "-h" || a == "--help" || a == "-" {
             return None;
         }
         if let Some(s) = a.strip_prefix("--socket=") {

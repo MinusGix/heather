@@ -39,6 +39,7 @@ pub mod semantic;
 pub mod showcase;
 // `-Z` and `--trace`: names for the variables that select or trace (§5.2).
 pub mod switches;
+pub mod targets;
 // One prefix for every process that checks the library
 // (`docs/archive/library-world-design.md`).
 pub mod world;

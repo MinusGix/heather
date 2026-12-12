@@ -67,12 +67,6 @@ mod sat;
 mod show;
 mod web_bundle;
 
-/// Where the standard library lives when nobody says otherwise
-/// (docs/language/modules-design.md §3.2). Defaulted only if it exists, so a run from
-/// a directory without one behaves exactly as it did before modules.
-const DEFAULT_LIB: &str = loader::STDLIB_DIR;
-const DEFAULT_LIB_ROOT: &str = "lib";
-
 /// `HEATHER_LEXER=linked` has every source cut into tokens by Heather's own
 /// scanner, compiled from `lib/lang/lexer/lexer_span.hthr` and linked into
 /// this binary, in place of the Rust lexer's own loop
@@ -242,6 +236,18 @@ fn run(args: Vec<String>) -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        Some((cmd, rest)) if cmd == "goals" => match parse_check_args(rest) {
+            Ok((mut opts, files)) if !files.is_empty() => {
+                opts.goals = true;
+                opts.argv[0] = "goals".into();
+                check(&opts, &files)
+            }
+            Ok(_) => usage(),
+            Err(msg) => {
+                eprintln!("{}: {msg}", color::error_label(stderr_color));
+                ExitCode::from(2)
+            }
+        },
         Some((cmd, rest)) if cmd == "obligations" => match parse_check_args(rest) {
             Ok((opts, files)) if !files.is_empty() => obligations(&opts, &files),
             Ok(_) => usage(),
@@ -390,6 +396,78 @@ pub(crate) struct Opts {
     pub(crate) max_output: Option<usize>,
     /// The command line after `heather` (`check …`), for the run's record.
     pub(crate) argv: Vec<String>,
+    /// `heather goals`: the run prints its open goals (`report.rs`).
+    pub(crate) goals: bool,
+    /// `-e <source>` or `-`: the source, written to a file of its own.
+    pub(crate) scratch: Option<Arc<Scratch>>,
+}
+
+/// The module `check -e` or `check -` checks (docs/infrastructure/cli-design.md
+/// §7.5): the source in a directory of its own, removed when the run ends,
+/// and shown under the name it was given by rather than its file's.
+pub(crate) struct Scratch {
+    pub(crate) dir: PathBuf,
+    pub(crate) file: String,
+    pub(crate) shown: &'static str,
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        // Shared by every copy of the options: the directory goes with the
+        // last.
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// The scratch module's stem: what `import` would call it, so not a name the
+/// library's search answers.
+const SCRATCH_MODULE: &str = "scratch_input";
+
+/// `-e <source>`, `-`, and the `--import`s they take, as the scratch module
+/// a run checks; `None` when the line has neither. The imports are written
+/// ahead of the source on its first line, so every later line keeps its
+/// number.
+fn scratch_source(source: Option<String>, stdin: bool, imports: &[String], files: &[String], opts: &Opts) -> Result<Option<Scratch>, String> {
+    let (src, shown) = match (source, stdin) {
+        (Some(_), true) => return Err("`-e` and `-` each give the source to check: pass one".into()),
+        (Some(src), false) => (src, "<-e>"),
+        (None, true) => {
+            let mut src = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut src).map_err(|e| format!("cannot read stdin: {e}"))?;
+            (src, "<stdin>")
+        }
+        (None, false) if imports.is_empty() => return Ok(None),
+        (None, false) => return Err("`--import` names what the source of `-e` or `-` imports: pass one of them".into()),
+    };
+    if !files.is_empty() {
+        return Err(format!("`{shown}` is checked on its own: drop the other targets ({})", files.join(", ")));
+    }
+    if opts.fix {
+        return Err(format!("`--fix` edits files, and `{shown}` is not one"));
+    }
+    if opts.only.is_some() {
+        return Err(format!("`--only` picks declarations of a file a check has seen before; `{shown}` is checked whole"));
+    }
+    if let Some(bad) = imports.iter().find(|m| !m.chars().all(|c| c.is_alphanumeric() || c == '_') || m.starts_with(|c: char| c.is_ascii_digit())) {
+        return Err(format!("`--import {bad}`: a module is named by its stem, such as `list`"));
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("heather-scratch-{}-{stamp}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot write {}: {e}", dir.display()))?;
+    let scratch = Scratch { file: dir.join(SCRATCH_MODULE).with_extension("hthr").display().to_string(), dir, shown };
+    let prefix: String = imports.iter().map(|m| format!("import {m}; ")).collect();
+    std::fs::write(&scratch.file, format!("{prefix}{src}")).map_err(|e| format!("cannot write {}: {e}", scratch.file))?;
+    Ok(Some(scratch))
+}
+
+/// How a run shows a module's path: under the name its source was given by
+/// for the scratch module, else as [`display_path`] reads it against the
+/// root it was named by.
+fn shown_path(opts: &Opts, module_path: &Path, root_arg: &str) -> String {
+    match &opts.scratch {
+        Some(s) if module_path == Path::new(&s.file) || Path::new(&s.file).canonicalize().is_ok_and(|c| c == module_path) => s.shown.to_string(),
+        _ => display_path(module_path, root_arg),
+    }
 }
 
 /// `-L <dir>` (repeatable) and the cache flags may appear before, after or
@@ -430,6 +508,8 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
         build_worker: false,
         max_output: None,
         argv: std::iter::once("check".to_string()).chain(args.iter().cloned()).collect(),
+        goals: false,
+        scratch: None,
     };
     // The words are read by the spec (`heather_cli::args`): `check`'s
     // declaration says which flags exist and which take a value, in every
@@ -440,8 +520,18 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
     let matches = heather_cli::args::read(vec![&heather_cli::args::spec::CHECK], args).map_err(|e| e.message)?;
     let mut files = Vec::new();
     let mut format_given = false;
+    let mut source: Option<String> = None;
+    let mut stdin = false;
+    let mut imports: Vec<String> = Vec::new();
     for item in &matches.items {
         let (name, value) = match item {
+            heather_cli::args::Item::Positional(p) if p == "-" => {
+                if stdin {
+                    return Err("`-` reads stdin once: name it once".into());
+                }
+                stdin = true;
+                continue;
+            }
             heather_cli::args::Item::Positional(p) => {
                 files.push(p.clone());
                 continue;
@@ -492,6 +582,8 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
             "--build-times" => opts.build_times = Some(PathBuf::from(value)),
             "--unbuilt" => opts.unbuilt = true,
             "--build-worker" => opts.build_worker = true,
+            "-e" => source = Some(value.to_string()),
+            "--import" => imports.extend(value.split(',').map(str::trim).filter(|m| !m.is_empty()).map(String::from)),
             "--only" => {
                 let names: Vec<String> = value.split(',').map(str::trim).filter(|n| !n.is_empty()).map(String::from).collect();
                 if names.is_empty() {
@@ -524,17 +616,7 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
     // here, so it finds the client's workspace.
     let workspace = heather_cli::config::workspace(cwd);
     if opts.search.is_empty() {
-        match workspace.as_ref().and_then(|w| w.search.clone()) {
-            Some(dirs) => opts.search.extend(dirs.into_iter().filter(|p| p.is_dir())),
-            None => {
-                for dir in [DEFAULT_LIB, DEFAULT_LIB_ROOT] {
-                    let p = if cwd == Path::new(".") { PathBuf::from(dir) } else { cwd.join(dir) };
-                    if p.is_dir() {
-                        opts.search.push(p);
-                    }
-                }
-            }
-        }
+        opts.search = heather_cli::config::default_search(cwd, workspace.as_ref());
     }
     if opts.kernel_workers.is_none() && std::env::var_os("HEATHER_KERNEL_WORKERS").is_none() {
         opts.kernel_workers = workspace.as_ref().and_then(|w| w.defaults.kernel_workers);
@@ -550,6 +632,10 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
         && let Some(m) = workspace.as_ref().and_then(|w| w.defaults.max_output.as_deref())
     {
         opts.max_output = Some(output_size(m)?);
+    }
+    if let Some(scratch) = scratch_source(source, stdin, &imports, &files, &opts)? {
+        files.push(scratch.file.clone());
+        opts.scratch = Some(Arc::new(scratch));
     }
     if opts.fix && opts.format != report::Format::Human {
         return Err("`--fix` reports in the human format: drop `--format`".into());
@@ -744,7 +830,8 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
     let mut report =
         report::Reporter::new(opts.format, &mut stdout, &mut stderr, (stdout_color, stderr_color), "process")
             .with_record(record)
-            .with_max_output(opts.max_output);
+            .with_max_output(opts.max_output)
+            .with_goals(opts.goals);
     let cache = opts.cache.then(|| {
         let (c, rejected) = Cache::open(opts.cache_dir.clone());
         if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
@@ -984,7 +1071,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
             }
             // Rendered against the module's own source and its own path: an
             // error in an imported file is that file's error.
-            report.module(&display_path(&m.path, path), &m.src, &errs, &warns, hint);
+            report.module(&shown_path(opts, &m.path, path), &m.src, &errs, &warns, hint);
             if !errs.is_empty() {
                 root_ok = false;
                 failed = true;
@@ -1257,8 +1344,12 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
             }
             _ => None,
         };
+        let shown_root = match &opts.scratch {
+            Some(s) if s.file == *path => s.shown,
+            _ => path.as_str(),
+        };
         report.verdict(&report::Verdict {
-            path,
+            path: shown_root,
             ok: root_ok,
             only: opts.only.is_some(),
             forced_items,

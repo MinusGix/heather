@@ -1130,6 +1130,59 @@ selection once a failed module's previous image can be found, the
 `trace` events, and the rail report's `--> while` line with the
 declaration's source position (the register keeps the name only).
 
+### 11.1.5 Status of P4, the agent-facing half (2026-12-12)
+
+Landed:
+
+- **Targets** (§4.2; `crates/cli/src/targets.rs`), for `check` and
+  `goals`. The front door reads each positional before the command does:
+  a word that is a path stays one; `list` is the module the loader's
+  resolution finds (`loader::find_module`) over the search the run will
+  take; `list::List::len_append` is module `list`, declaration
+  `List::len_append`, checked to exist (a misspelling gets the nearest; a
+  name declared in another module names that module); `file.hthr:<line>` is
+  the top-level declaration whose lines hold it; `@failed` as in P3;
+  `@changed` is git's changed and untracked `.hthr` files. Declaration
+  targets become `--only` plus their file, so they need the cache
+  (`error[cli/target-needs-cache]`), must be in one file, and take no other
+  target beside them; everything else is `error[cli/unknown-target]`. The
+  line run is said on stderr (`targets: heather check --only …`), so a
+  transcript shows what was checked. A declaration target over a store
+  that never held its module is `error[check/only-no-image]` (before, an
+  `elab/unclassified` `--only` refusal), whose page says to check the file
+  once with `-P inner`; check-only-design §2 keeps that refusal rather than
+  quietly checking the module whole.
+- **`heather goals <target>…`**: `check` whose human and short output
+  print each open goal (`?name`, a `decreasing` obligation) with its
+  statement and the hypotheses in scope, and every other error on one line;
+  warnings are not printed. Its JSON is `check`'s stream. `@failed` reads a
+  `goals` run as it reads a `check`.
+- **`check -e '<source>'`, `check -`** (§7.5) with `--import <module>`
+  (repeatable, comma lists), also on `goals`. The source is written to a
+  temporary directory as module `scratch_input`, removed when the run ends,
+  and shown as `<-e>` or `<stdin>`. The imports are written ahead of the
+  source on its first line, so every later line keeps its number and only
+  line 1's columns count them. A lone `-` is a positional for every
+  command. Beside another target, beside each other, with `--fix` or
+  `--only`, or `--import` alone: `error[cli/source-conflict]`. Both run
+  locally, never in the daemon. `@failed` after a run that refused only
+  scratch source says there is no file to check again.
+- **`heather help agents`** (§7.2): the loop, targets, output, the
+  assurance line, exit codes and rails, then the profiles and `[x]` tasks
+  of the workspace it runs in; about 60 lines.
+- `show runs` and `show run:` print a recorded line with shell quoting,
+  so it can be pasted back.
+
+Deviation: §7.5 said nothing is published. With `--cache` the scratch
+module's image is published like any module's; it is keyed by content, so
+the same source replays, and no file names it. Without the cache (the
+default) nothing is written. Not checking that at publish time kept the
+image cache (`semantic.rs`) out of this round.
+
+Left for P4: noun-verb names and their aliases, `build`/`run`/`fix`,
+`--plan`, `heather x`, targets for `watch`/`obligations`/`fix`, and §4.2's
+`@failed` as a declaration selection.
+
 ### 11.2 Testing
 
 - The spec engine has unit tests, plus a **round-trip property**: for every

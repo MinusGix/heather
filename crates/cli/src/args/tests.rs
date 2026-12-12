@@ -52,7 +52,7 @@ fn typo_is_refused_with_the_nearest_flag() {
     assert_eq!(e.code, "cli/unknown-flag");
     assert!(e.message.contains("unknown option `--acept-stale-images` for `heather check`"), "{e:?}");
     assert_eq!(e.helps, vec!["did you mean `--accept-stale-images`?".to_string()]);
-    assert!(e.render().contains("= usage: heather check [options] <file-or-dir>..."), "{}", e.render());
+    assert!(e.render().contains("= usage: heather check [options] <target>..."), "{}", e.render());
     // An alias is suggested by its flag's name.
     let e = refuse("compile-x86 f g -o g.s --item-timing t");
     assert_eq!(e.helps, vec!["did you mean `--timings`?".to_string()]);
@@ -85,7 +85,7 @@ fn values() {
 fn argument_counts() {
     let e = refuse("check --cache");
     assert_eq!(e.code, "cli/missing-argument");
-    assert!(e.message.contains("needs <file-or-dir>..."), "{e:?}");
+    assert!(e.message.contains("needs <target>..."), "{e:?}");
     let e = refuse("eval f.hthr");
     assert!(e.message.contains("needs <file.hthr> <term>"), "{e:?}");
     let e = refuse("sat a.cnf b.cnf");

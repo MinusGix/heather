@@ -522,7 +522,7 @@ pub fn front_door(args: &[String]) -> Result<Outcome, CliError> {
     let at = matches.path.len();
     canonical.splice(at..at, leading);
     let canonical = expand_profiles(&matches.path, canonical)?;
-    expand_failed(&matches.path, canonical).map(Outcome::Run)
+    expand_targets(&matches.path, canonical).map(Outcome::Run)
 }
 
 /// Lines the front door has to say on stderr once the command runs (what
@@ -534,52 +534,179 @@ pub fn take_notes() -> Vec<String> {
     NOTES.lock().map(|mut n| std::mem::take(&mut *n)).unwrap_or_default()
 }
 
-/// Replaces a `check` line's `@failed` with the targets the last recorded
-/// `check` refused (`crate::runs::failed`). The line that runs is said on
-/// stderr, with the declarations the refusals were in: what was checked is
-/// never left to a record the reader cannot see.
+/// `-e <source>` and `-` (stdin) are the run's one module
+/// (docs/infrastructure/cli-design.md §7.5): refused beside another target,
+/// beside each other, or beside a flag that needs a file (`--fix` writes one,
+/// `--only` replays one); `--import` gives their imports and is refused
+/// without them.
+fn source_alone(items: &[Item], source: bool) -> Result<(), CliError> {
+    let stdin = items.iter().filter(|i| matches!(i, Item::Positional(p) if p == "-")).count();
+    let flag = |name: &str| items.iter().any(|i| matches!(i, Item::Flag { flag, .. } if flag.name == name));
+    let conflict = |message: String| {
+        let mut err = CliError::new("cli/source-conflict", message);
+        err.notes.push("`-e <source>` (or `-`, stdin) is checked as a module of its own, importing what `--import` names".into());
+        Err(err)
+    };
+    if !source && stdin == 0 {
+        return if flag("--import") { conflict("`--import` names what the source of `-e` or `-` imports, and neither is given".into()) } else { Ok(()) };
+    }
+    let shown = if source { "-e" } else { "-" };
+    if source && stdin > 0 {
+        return conflict("`-e` and `-` each give the source to check: pass one".into());
+    }
+    if stdin > 1 {
+        return conflict("`-` reads stdin once: name it once".into());
+    }
+    let others: Vec<&str> = items.iter().filter_map(|i| match i {
+        Item::Positional(p) if p != "-" => Some(p.as_str()),
+        _ => None,
+    }).collect();
+    if !others.is_empty() {
+        return conflict(format!("`{shown}` is checked on its own, beside no other target (here {})", others.iter().map(|o| format!("`{o}`")).collect::<Vec<_>>().join(", ")));
+    }
+    for (name, why) in [("--fix", "edits the files it checks"), ("--only", "replays the rest of a file a check has seen before")] {
+        if flag(name) {
+            return conflict(format!("`{name}` {why}, and the source of `{shown}` is no file"));
+        }
+    }
+    Ok(())
+}
+
+/// Reads a `check` or `goals` line's targets (`crate::targets`): a module,
+/// a declaration, `file.hthr:<line>`, `@failed`, `@changed` become the files
+/// and `--only` names the commands take. When any did, the line that runs is
+/// said on stderr: what was checked is never left to a resolution the
+/// reader cannot see. `@failed` also names the declarations its refusals
+/// were in.
 ///
-/// It is targets, not `--only` declarations: `--only` replays the prefix
-/// from the module's previous image, and a module that failed stored none,
-/// so the note names the `--only` line for a module that passed before.
-fn expand_failed(path: &[&'static Command], canonical: Vec<String>) -> Result<Vec<String>, CliError> {
-    if path.len() != 1 || path[0].name != "check" {
+/// `@failed` is files, not declarations: `--only` replays the prefix from
+/// the module's previous image, and a module that failed stored none.
+fn expand_targets(path: &[&'static Command], canonical: Vec<String>) -> Result<Vec<String>, CliError> {
+    if path.len() != 1 || !matches!(path[0].name, "check" | "goals") {
         return Ok(canonical);
     }
     let at = path.len();
     let mut matches = read(path.to_vec(), &canonical[at..])?;
-    if !matches.items.iter().any(|i| matches!(i, Item::Positional(p) if p == "@failed")) {
-        return Ok(canonical);
-    }
     let cwd = std::env::current_dir().unwrap_or_default();
-    let failed = crate::runs::failed(&cwd).map_err(|why| {
-        let mut err = CliError::new("cli/nothing-failed", why);
-        err.notes.push("`heather show runs` lists the recorded runs".into());
-        err
-    })?;
+    let flagged = |items: &[Item], names: &[&str]| {
+        items.iter().any(|i| matches!(i, Item::Flag { flag, .. } if names.contains(&flag.name)))
+    };
+    source_alone(&matches.items, flagged(&matches.items, &["-e"]))?;
+    // The search path the command will have: `-L`, or the workspace's, or
+    // the default.
+    let explicit: Vec<std::path::PathBuf> = matches
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Flag { flag, value: Some(v) } if flag.name == "-L" => Some(cwd.join(v)),
+            _ => None,
+        })
+        .collect();
+    let search = if explicit.is_empty() {
+        crate::config::default_search(&cwd, crate::config::workspace(&cwd).as_ref())
+    } else {
+        explicit
+    };
     let mut items = Vec::new();
+    let mut decls: Vec<(String, String)> = Vec::new();
+    let mut expanded = false;
+    let mut failed_note = None;
+    let mut after_dash = false;
     for item in std::mem::take(&mut matches.items) {
-        match item {
-            Item::Positional(p) if p == "@failed" => {
-                items.extend(failed.targets.iter().cloned().map(Item::Positional));
+        let word = match &item {
+            Item::Positional(p) if !after_dash => p.clone(),
+            Item::DoubleDash => {
+                after_dash = true;
+                items.push(item);
+                continue;
             }
-            other => items.push(other),
+            _ => {
+                items.push(item);
+                continue;
+            }
+        };
+        match crate::targets::resolve(&word, &cwd, &search)? {
+            None => items.push(item),
+            Some(crate::targets::Target::Paths(files)) => {
+                expanded = true;
+                if word == "@failed" {
+                    failed_note = crate::runs::failed(&cwd).ok();
+                }
+                items.extend(files.into_iter().map(Item::Positional));
+            }
+            Some(crate::targets::Target::Decl { file, name }) => {
+                expanded = true;
+                decls.push((file, name));
+            }
+        }
+    }
+    if !decls.is_empty() {
+        let file = decls[0].0.clone();
+        if let Some((other, name)) = decls.iter().find(|(f, _)| *f != file) {
+            return Err(CliError::new(
+                "cli/unknown-target",
+                format!(
+                    "declaration targets select within one module: `{}` is in `{file}`, `{name}` in `{other}`; check them in two runs",
+                    decls[0].1
+                ),
+            ));
+        }
+        let others: Vec<String> = items.iter().filter_map(|i| match i { Item::Positional(p) => Some(p.clone()), _ => None }).collect();
+        if let Some(other) = others.iter().find(|p| **p != file) {
+            return Err(CliError::new(
+                "cli/unknown-target",
+                format!("a declaration target checks one module; `{other}` is another target beside `{}`: check it in its own run", decls[0].1),
+            ));
+        }
+        if !flagged(&items, &["--cache", "--accept-stale-images", "--cache-dir"]) {
+            let mut err = CliError::new(
+                "cli/target-needs-cache",
+                format!("`{}` is checked over the rest of its module, replayed from the cache, and this line has none", decls[0].1),
+            );
+            err.helps.push("add `-P inner` (or `-P cached`, or `--cache`)".into());
+            err.notes.push("docs/infrastructure/check-only-design.md: a declaration target is `--only`".into());
+            return Err(err);
+        }
+        let names: Vec<String> = decls.iter().map(|(_, n)| n.clone()).collect();
+        // Beside any `--only` the line already has.
+        match items.iter_mut().find_map(|i| match i {
+            Item::Flag { flag, value: Some(v) } if flag.name == "--only" => Some(v),
+            _ => None,
+        }) {
+            Some(v) => {
+                v.push(',');
+                v.push_str(&names.join(","));
+            }
+            None => {
+                let first = items.iter().position(|i| matches!(i, Item::Positional(_) | Item::DoubleDash)).unwrap_or(items.len());
+                items.insert(first, Item::Flag { flag: &spec::ONLY, value: Some(names.join(",")) });
+            }
+        }
+        if others.is_empty() {
+            let first = items.iter().position(|i| matches!(i, Item::DoubleDash)).unwrap_or(items.len());
+            items.insert(first, Item::Positional(file));
         }
     }
     matches.items = items;
     let line = matches.canonical();
-    let mut note = format!("@failed ({}): heather {}", failed.id, line.join(" "));
-    if let Some(decls) = &failed.decls {
-        note.push_str(&format!("\n  refused: {}", decls.join(", ")));
-        if failed.targets.len() == 1 {
-            note.push_str(&format!(
-                "; over an image from an earlier passing `--cache` check, `--cache --only {}` checks just those",
-                decls.join(",")
-            ));
+    if expanded {
+        let mut note = match &failed_note {
+            Some(f) => format!("@failed ({}): heather {}", f.id, line.join(" ")),
+            None => format!("targets: heather {}", line.join(" ")),
+        };
+        if let Some(decls) = failed_note.as_ref().and_then(|f| f.decls.as_ref().map(|d| (d, f.targets.len()))) {
+            let (decls, n) = decls;
+            note.push_str(&format!("\n  refused: {}", decls.join(", ")));
+            if n == 1 {
+                note.push_str(&format!(
+                    "; over an image from an earlier passing `--cache` check, `--cache --only {}` checks just those",
+                    decls.join(",")
+                ));
+            }
         }
-    }
-    if let Ok(mut notes) = NOTES.lock() {
-        notes.push(note);
+        if let Ok(mut notes) = NOTES.lock() {
+            notes.push(note);
+        }
     }
     Ok(line)
 }
@@ -647,6 +774,7 @@ fn help_command(args: &[String]) -> Result<String, CliError> {
     }
     match words.as_slice() {
         [] => Ok(help::overview()),
+        ["agents"] => Ok(help::agents()),
         ["env"] => Ok(help::env()),
         ["limits"] => Ok(help::limits()),
         ["profiles"] => Ok(help::profiles()),
@@ -701,7 +829,8 @@ pub fn read(path: Vec<&'static Command>, words: &[String]) -> Result<Matches, Cl
             }
             break;
         }
-        if !w.starts_with('-') {
+        // A lone `-` is a positional: stdin, where a command reads it.
+        if !w.starts_with('-') || w == "-" {
             items.push(Item::Positional(word.clone()));
             continue;
         }

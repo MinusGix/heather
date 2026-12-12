@@ -211,7 +211,7 @@ fn a_mistyped_option_is_refused_with_a_suggestion() {
 fn help_and_version_print_to_stdout() {
     let (code, stdout, _) = heather(&["check", "--help"]);
     assert_eq!(code, Some(0));
-    assert!(stdout.contains("usage: heather check [options] <file-or-dir>...") && stdout.contains("--accept-stale-images"), "{stdout}");
+    assert!(stdout.contains("usage: heather check [options] <target>...") && stdout.contains("--accept-stale-images"), "{stdout}");
     let (code, stdout, _) = heather(&["help", "--json"]);
     assert_eq!(code, Some(0));
     assert!(stdout.starts_with("{\"schema\":\"heather-cli-spec/1\""), "{stdout}");

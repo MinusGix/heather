@@ -10,6 +10,7 @@ use crate::args::{CliError, nearest};
 /// Codes of `heather check`'s own requests (`check --only`, `--deny-axioms`).
 pub const CHECK_CODES: &[(&str, &str)] = &[
     ("check/only-unmet", "`--only` named a declaration no module of the closure declares"),
+    ("check/only-no-image", "`--only` (or a declaration target) found no stored image of the module to replay the rest from"),
     ("check/forbidden-axiom", "under `--deny-axioms`, a declaration depends on a user axiom"),
 ];
 

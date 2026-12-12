@@ -110,7 +110,12 @@ pub fn classify(msg: &str) -> String {
     if let Some(tactic) = tactic_of(msg) {
         return tactic_code(tactic);
     }
-    let code = if msg.starts_with("internal") {
+    // The CLI's `--only` probe, refused for want of a stored prefix
+    // (`crates/cli/src/semantic.rs`, `NoPreviousImage`): the run's request,
+    // not the file's contents, so the CLI's `check` family.
+    let code = if msg.starts_with("--only: ") {
+        "check/only-no-image"
+    } else if msg.starts_with("internal") {
         "elab/internal"
     } else if msg.starts_with("unbound name")
         || msg.starts_with("unknown type")
@@ -174,6 +179,7 @@ mod tests {
             ("this recursive call must decrease the measure, and `n` was not shown to", "termination/unproved"),
             ("evaluating the tactic ran out of fuel or nesting depth", "elab/out-of-fuel"),
             ("internal: a malformed spine", "elab/internal"),
+            ("--only: no stored image of module `m` over these dependencies", "check/only-no-image"),
             ("`omega` got stuck: no contradiction", "tactic/omega"),
             ("`bv_omega` exceeded the budget", "tactic/bv-omega"),
             ("`trivial` proves `True`, and this goal is not", "tactic/trivial"),

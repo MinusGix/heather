@@ -33,5 +33,18 @@ code is 2. The refusal says what to write instead.
   or the last one refused nothing. Runs are recorded inside a workspace
   only, and not under `HEATHER_RUNS=off` or `[runs] keep = 0`.
 
+- `cli/unknown-target`: a `check` or `goals` target names no file,
+  directory, module or declaration: a misspelt module (with the nearest
+  one), a declaration its module does not have (with the nearest, or the
+  module that does declare it), or `file.hthr:<line>` on a line between
+  declarations (with the nearest). Two declaration targets must be in one
+  file, with no other target beside them.
+- `cli/target-needs-cache`: a declaration target (`list::List::len_append`,
+  `list.hthr:101`) replays the rest of its module from the store, so the
+  line needs the cache: `-P inner`, `-P cached` or `--cache`.
+- `cli/source-conflict`: `-e <source>` or `-` (stdin) was given beside
+  another target, beside each other, or beside `--fix` or `--only`, which
+  need a file; or `--import` was given without either.
+
 `heather <command> --help` lists a command's options; `heather help --json`
 gives the whole interface as data.

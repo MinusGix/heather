@@ -817,6 +817,58 @@ impl Walk<'_> {
     }
 }
 
+/// The file `import <module>;` would load from outside any file: the
+/// search directories, then the directories below them, as [`Walk::resolve`]
+/// does (`heather check list`, docs/infrastructure/cli-design.md §4.2).
+pub fn find_module(module: &str, search: &[PathBuf]) -> Result<PathBuf, String> {
+    let none = HashMap::new();
+    let mut w = Walk {
+        search,
+        below_files: None,
+        below_dirs: Vec::new(),
+        overlays: &none,
+        provided: &[],
+        done: HashMap::new(),
+        scan_cache: HashMap::new(),
+        resident: None,
+        stack: Vec::new(),
+        out: Vec::new(),
+        imports: Vec::new(),
+        raw_imports: Vec::new(),
+        src_hashes: Vec::new(),
+        by_name: HashMap::new(),
+        common: None,
+    };
+    match w.resolve(module, Path::new("")) {
+        Ok(p) => Ok(p),
+        Err(Unresolved::Missing(e) | Unresolved::Refused(e)) => Err(e.msg),
+    }
+}
+
+/// Every module name the search directories (and those below them) answer,
+/// sorted, for a did-you-mean.
+pub fn module_names(search: &[PathBuf]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for dir in search {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.extension().is_some_and(|x| x == "hthr")
+                    && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
+                {
+                    names.push(stem.to_string());
+                }
+            }
+        }
+    }
+    if let Ok((below, _)) = files_below(search) {
+        names.extend(below.into_keys());
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// Why an import did not resolve. Only a `Missing` name may be left to a
 /// caller that provides it; an ambiguous one, or a directory that couldn't be
 /// read, is refused whoever provides the name.

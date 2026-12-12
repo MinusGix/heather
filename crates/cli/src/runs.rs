@@ -363,8 +363,9 @@ pub struct Failed {
 /// Reads the last `check` record for `@failed`.
 pub fn failed(cwd: &Path) -> Result<Failed, String> {
     let all = list(cwd)?;
-    let Some(last) = all.iter().rev().find(|s| s.cmd_field("command").as_deref() == Some("check")) else {
-        return Err("`@failed` reads the last `check` run, and none is recorded here".into());
+    // `goals` is a check that prints differently.
+    let Some(last) = all.iter().rev().find(|s| matches!(s.cmd_field("command").as_deref(), Some("check" | "goals"))) else {
+        return Err("`@failed` reads the last `check` (or `goals`) run, and none is recorded here".into());
     };
     let run_cwd = last.cmd_field("cwd").map(PathBuf::from).unwrap_or_default();
     let here = std::env::current_dir().unwrap_or_default();
@@ -377,12 +378,16 @@ pub fn failed(cwd: &Path) -> Result<Failed, String> {
         }
     };
     let mut targets = Vec::new();
+    let mut scratch = None;
     let mut decls: Option<Vec<String>> = Some(Vec::new());
     for line in last.events().lines() {
         match field(line, "event").as_deref() {
             Some("verdict") if field(line, "status").as_deref() == Some("failed") => {
-                if let Some(path) = field(line, "path") {
-                    targets.push(place(&path));
+                // `<-e>` and `<stdin>` were checked from text no file holds.
+                match field(line, "path") {
+                    Some(path) if path.starts_with('<') => scratch = Some(path),
+                    Some(path) => targets.push(place(&path)),
+                    None => {}
                 }
             }
             Some("diagnostic") if field(line, "severity").as_deref() == Some("error") => {
@@ -400,6 +405,9 @@ pub fn failed(cwd: &Path) -> Result<Failed, String> {
             }
             _ => {}
         }
+    }
+    if let (true, Some(shown)) = (targets.is_empty(), scratch) {
+        return Err(format!("the last `check` ({}) refused only `{shown}`, which no file holds: give the source again", last.id));
     }
     if targets.is_empty() {
         let how = if last.end.is_none() { " (it did not finish)" } else { "" };

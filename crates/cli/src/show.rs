@@ -139,7 +139,7 @@ fn list(cwd: &Path, format: Format) -> ExitCode {
             (Some(e), None) => format!("exit {e}"),
             (None, _) => "did not finish".to_string(),
         };
-        println!("{:<6} {}  {:>9}  {:<16} heather {}", reference, s.id, age(now.saturating_sub(s.started_ms)), exit, argv.join(" "));
+        println!("{:<6} {}  {:>9}  {:<16} heather {}", reference, s.id, age(now.saturating_sub(s.started_ms)), exit, shell_line(&argv));
     }
     if n == 0 && format != Format::Json {
         println!("no run is recorded here yet");
@@ -211,7 +211,7 @@ fn footer(stored: &Stored) {
         (Some(e), None) => format!("exit {e}"),
         (None, _) => "it did not finish (stopped from outside)".to_string(),
     };
-    println!("run {}: heather {} — {ended}", stored.id, argv.join(" "));
+    println!("run {}: heather {} — {ended}", stored.id, shell_line(&argv));
 }
 
 fn human(line: &str, event: Option<&str>, part: &Part) {
@@ -378,4 +378,16 @@ fn items(table: &str) -> Vec<(String, String, u128, u128)> {
             Some((name, cells[scope].to_string(), num(Some(total)), num(gate)))
         })
         .collect()
+}
+
+/// A recorded command line as a shell would take it back: a word with a
+/// space or a shell character in it is quoted.
+fn shell_line(argv: &[String]) -> String {
+    argv.iter()
+        .map(|w| {
+            let plain = !w.is_empty() && w.chars().all(|c| c.is_alphanumeric() || "-_./:=,@%+#".contains(c));
+            if plain { w.clone() } else { format!("'{}'", w.replace('\'', "'\\''")) }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }

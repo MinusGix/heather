@@ -382,8 +382,35 @@ pub static CHECK_FLAGS: &[&Flag] = &[
     &DENY_AXIOMS, &REVIEW, &EXPECTATIONS, &FIX, &MEANING_CHECK,
     &TIMINGS, &FORMAT, &CHECK_JSON, &MAX_OUTPUT, &KERNEL_WORKERS,
     &BUILD_JOBS, &BUILD_ONLY, &BUILD_FIRST, &BUILD_TIMES, &UNBUILT, &BUILD_WORKER,
-    &USE_DAEMON, &NO_DAEMON, &SOCKET, &WORLD_IGNORED,
+    &USE_DAEMON, &NO_DAEMON, &SOCKET, &WORLD_IGNORED, &SOURCE, &IMPORT,
 ];
+
+/// `-e <source>`: check this text as a module of its own
+/// (docs/infrastructure/cli-design.md §7.5). `-` as a target reads it from stdin.
+pub static SOURCE: Flag = Flag {
+    name: "-e",
+    aliases: &["--source"],
+    arity: Arity::Value(Kind::Text, "<source>"),
+    repeat: false,
+    group: Group::Common,
+    effect: Effect::Input,
+    daemon: Daemon::Local,
+    help: "check this source as a module of its own, shown as `<-e>` (`-` as the target reads it from stdin, \
+           shown as `<stdin>`); nothing else is checked beside it",
+};
+
+/// `--import <module,...>`: what the `-e` or stdin source imports.
+pub static IMPORT: Flag = Flag {
+    name: "--import",
+    aliases: &[],
+    arity: Arity::Value(Kind::List, "<module,...>"),
+    repeat: true,
+    group: Group::Common,
+    effect: Effect::Input,
+    daemon: Daemon::Local,
+    help: "a module the `-e` or stdin source imports, as if it began with `import <module>;` \
+           (written ahead of it on its first line)",
+};
 
 /// `--max-output`: how much of `check`'s diagnostics to print.
 pub static MAX_OUTPUT: Flag = Flag {
@@ -436,13 +463,15 @@ pub static CHECK: Command = Command {
     section: Section::Check,
     about: "elaborate and kernel-check files and everything they import",
     positionals: &[Positional {
-        name: "<file-or-dir>...",
-        help: "a `.hthr` file, checked with its import closure, or a directory, whose immediate `.hthr` files \
-               are checked as one deduplicated closure",
+        name: "<target>...",
+        help: "a `.hthr` file, checked with its import closure; a directory, whose `.hthr` files are checked as one \
+               deduplicated closure; a module (`list`); a declaration (`list::List::len_append`, with the cache); \
+               `file.hthr:<line>`, the declaration around that line; `@failed`, what the last check refused; \
+               `@changed`, the `.hthr` files git sees changed; or `-`, source read from stdin",
     }],
     min: 1,
     max: None,
-    min_unless: &["--build-worker"],
+    min_unless: &["--build-worker", "-e"],
     flags: CHECK_FLAGS,
     subcommands: &[],
     double_dash: false,
@@ -450,6 +479,9 @@ pub static CHECK: Command = Command {
         "heather check lib/std/data/list.hthr",
         "heather check --cache --accept-stale-images --only List::len_append lib/std/data/list.hthr",
         "heather check --cache --expectations lib/_tests",
+        "heather check list",
+        "heather check -P inner list::List::len_append",
+        "heather check -e 'theorem t(): Cons(1, Nil<Nat>).len() = 1 { refl }' --import list",
     ],
     notes: &[
         "Exit codes: 0 every file checked; 1 some file had diagnostics; 2 the run itself failed \
@@ -457,6 +489,33 @@ pub static CHECK: Command = Command {
         "An unflagged `heather check` is the merge gate: every declaration faces this build's kernel. \
          With `--cache`, `--accept-stale-images` or `--only` the ok line says so and counts what was trusted.",
         "Diagnostics go to stderr, ok lines to stdout. Output is plain when redirected, with NO_COLOR, or TERM=dumb.",
+    ],
+};
+
+pub static GOALS: Command = Command {
+    name: "goals",
+    section: Section::Check,
+    about: "check targets and print their open goals, each with its context",
+    positionals: &[Positional {
+        name: "<target>...",
+        help: "what `check` takes: a file, a directory, a module (`list`), a declaration \
+               (`list::List::len_append`, with the cache), `file.hthr:<line>`, `@failed`, `@changed` or `-` (stdin)",
+    }],
+    min: 1,
+    max: None,
+    min_unless: &["-e"],
+    flags: &[
+        &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE_CHECK, &ONLY, &EXPECTATIONS, &TIMINGS, &FORMAT, &CHECK_JSON,
+        &MAX_OUTPUT, &KERNEL_WORKERS, &NO_DAEMON, &SOURCE, &IMPORT,
+    ],
+    subcommands: &[],
+    double_dash: false,
+    examples: &["heather goals lib/std/data/list.hthr", "heather goals -P inner list::List::len_append", "heather goals --format short list"],
+    notes: &[
+        "Each open goal (`?name`, a `decreasing` obligation) is printed with its statement and the \
+         hypotheses in scope, and every other error on one line; warnings are left out. `--format json` \
+         is `check`'s event stream, whose diagnostics carry the goals as data. Exit codes are `check`'s: \
+         1 while any goal is open.",
     ],
 };
 
@@ -1567,7 +1626,7 @@ pub static SHOW: Command = Command {
 };
 
 pub static COMMANDS: &[&Command] = &[
-    &CHECK, &WATCH, &EVAL, &FMT, &OBLIGATIONS, &AXIOMS, &EXPLAIN, &SHOW, &ENV_COMMAND,
+    &CHECK, &GOALS, &WATCH, &EVAL, &FMT, &OBLIGATIONS, &AXIOMS, &EXPLAIN, &SHOW, &ENV_COMMAND,
     &COMPILE_OWNED, &COMPILE_X86, &WRITE_ELF, &REFLECT, &WARM_NATIVE, &LINKED_EXPORTS,
     &LIFT_OBJ, &AUDIT_OBJ,
     &EXPORT_K0, &WEB_BUNDLE,

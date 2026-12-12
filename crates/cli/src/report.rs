@@ -264,6 +264,9 @@ pub(crate) struct Reporter<'a> {
     /// held back once they ran out (diagnostics, bytes).
     budget: Option<usize>,
     elided: (usize, usize),
+    /// `heather goals`: the open goals in full, every other error on a
+    /// line, no warnings; verdicts always.
+    goals: bool,
 }
 
 impl<'a> Reporter<'a> {
@@ -289,7 +292,15 @@ impl<'a> Reporter<'a> {
             seq: 0,
             budget: None,
             elided: (0, 0),
+            goals: false,
         }
+    }
+
+    /// `heather goals`'s listing (outside the JSON format, which is the
+    /// same stream as `check`'s).
+    pub(crate) fn with_goals(mut self, goals: bool) -> Self {
+        self.goals = goals && self.format != Format::Json;
+        self
     }
 
     /// Also writes every event to the run's record, which [`Self::end`]
@@ -372,6 +383,7 @@ impl<'a> Reporter<'a> {
             let id = format!("d{}", self.seq);
             let rendered = w.render_snippet(src, shown);
             let printed = match self.format {
+                _ if self.goals => String::new(),
                 Format::Human => format!("{}\n", color::diagnostic(&rendered, color::Severity::Warning, self.err_color)),
                 Format::Short => {
                     let (line, col) = line_col(src, w.span.start);
@@ -384,7 +396,7 @@ impl<'a> Reporter<'a> {
                 let fields = location(shown, src, w.span.start, w.span.end);
                 self.diagnostic(&id, "warning", &w.code(), &w.msg, first_line(&w.msg), &rendered, fields, 1, None, shows);
             }
-            if shows {
+            if shows && !self.goals {
                 match self.format {
                     Format::Human => {
                         let _ = write!(self.err, "{printed}");
@@ -396,7 +408,7 @@ impl<'a> Reporter<'a> {
                 }
             }
         }
-        if !warns.is_empty() && self.format == Format::Human {
+        if !warns.is_empty() && self.format == Format::Human && !self.goals {
             let count = plural(warns.len(), "warning", "warnings");
             let _ = writeln!(self.err, "{shown}: {}", color::warning_count(&count, self.err_color));
         }
@@ -427,6 +439,7 @@ impl<'a> Reporter<'a> {
             self.seq += 1;
             let id = format!("d{}", self.seq);
             let printed = match self.format {
+                _ if self.goals => goals_text(e, src, shown, &id, self.format == Format::Short),
                 Format::Human => {
                     let mut p = String::new();
                     if !first_shown {
@@ -471,6 +484,9 @@ impl<'a> Reporter<'a> {
             if shows {
                 first_shown = false;
                 match self.format {
+                    _ if self.goals => {
+                        let _ = write!(self.out, "{printed}");
+                    }
                     Format::Human => {
                         let _ = write!(self.err, "{printed}");
                     }
@@ -488,6 +504,7 @@ impl<'a> Reporter<'a> {
             )
         });
         match self.format {
+            _ if self.goals => {}
             Format::Human => {
                 let count = plural(distinct.len(), "error", "errors");
                 let _ = writeln!(self.err, "\n{shown}: {}", color::error_count(&count, self.err_color));
@@ -572,12 +589,12 @@ impl<'a> Reporter<'a> {
             let _ = writeln!(record.events(), "{line}");
         }
         match self.format {
-            Format::Human => {
+            Format::Human if !self.goals => {
                 if v.ok {
                     let _ = writeln!(self.out, "{}", v.human_line(self.out_color));
                 }
             }
-            Format::Short => {
+            Format::Human | Format::Short => {
                 let line = v.human_line(false);
                 let _ = if v.ok {
                     writeln!(self.out, "{line}")
@@ -656,6 +673,43 @@ impl<'a> Reporter<'a> {
             record.finish(exit);
         }
     }
+}
+
+/// `heather goals`' text for one error: each open goal with its context
+/// (or, `short`, on a line), and any other error on a line.
+fn goals_text(e: &ElabError, src: &str, shown: &str, id: &str, short: bool) -> String {
+    let ElabError::UnsolvedGoals { decl, goals } = e else {
+        let at = match e.span() {
+            Some(span) => {
+                let (line, col) = line_col(src, span.start);
+                format!("{shown}:{line}:{col}")
+            }
+            None => shown.to_string(),
+        };
+        return format!("{at}: error[{}]: {} ({id})\n", e.code(), short_message(e));
+    };
+    let mut out = String::new();
+    for g in goals {
+        let (line, col) = line_col(src, g.span.start);
+        let name = match g.name.strip_prefix("#decreasing:") {
+            Some(f) => format!("decreasing {f}"),
+            None => format!("?{}", g.name),
+        };
+        if short {
+            out.push_str(&format!("{shown}:{line}:{col}: {name} : {} (in {decl}; {id})\n", g.statement));
+            continue;
+        }
+        out.push_str(&format!("{shown}:{line}:{col}: in `{decl}` ({id})\n"));
+        out.push_str(&format!("  {name} : {}\n", g.statement));
+        for (n, t) in &g.context {
+            out.push_str(&format!("      {n} : {t}\n"));
+        }
+        if let Some(origin) = &g.origin {
+            out.push_str(&format!("    = from {origin}\n"));
+        }
+        out.push('\n');
+    }
+    out
 }
 
 /// `12.3 KiB`, `512 B`.

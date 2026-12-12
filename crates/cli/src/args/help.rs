@@ -11,7 +11,7 @@ use super::{json, spec, Arity, Command, Flag, Group, Section};
 /// The usage line of `heather` itself, before a command is known.
 pub const TOP_USAGE: &str = "usage: heather <command> [options] [arguments]";
 
-pub const TOPICS: &[&str] = &["env", "limits", "profiles", "-Z", "--trace", "config"];
+pub const TOPICS: &[&str] = &["agents", "env", "limits", "profiles", "-Z", "--trace", "config"];
 
 /// The codes of the refusals the front door gives, for `help --json`.
 pub const CODES: &[(&str, &str)] = &[
@@ -27,11 +27,14 @@ pub const CODES: &[(&str, &str)] = &[
     ("cli/bad-config", "the workspace's `.heather/config.toml` (or `~/.heather/config.toml`) does not read"),
     ("cli/unknown-run", "`heather show` names no recorded run, or nothing in one"),
     ("cli/nothing-failed", "`@failed` found no recorded `check` that refused something"),
+    ("cli/unknown-target", "a target names no file, directory, module or declaration"),
+    ("cli/target-needs-cache", "a declaration target was given on a line without the cache it replays from"),
+    ("cli/source-conflict", "`-e` or `-` (stdin) was given beside another target or a flag that needs a file, or `--import` without either"),
 ];
 
 const WIDTH: usize = 100;
 
-/// `usage: heather check [options] <file-or-dir>...`
+/// `usage: heather check [options] <target>...`
 pub fn usage_line(path: &[&Command]) -> String {
     let command = *path.last().expect("a command");
     let mut line = format!("usage: {}", super::command_name(path));
@@ -212,9 +215,10 @@ pub fn overview() -> String {
     out.push_str(
         "\n`heather help <command>` or `heather <command> --help` for a command's options.\n\
          `heather help --json` prints this whole interface as data.\n\
-         Topics: `heather help env` (environment variables), `heather help limits` (resource rails),\n\
-         `heather help profiles`, `heather help -Z`, `heather help --trace`, `heather help config`\n\
-         (`.heather/config.toml`). `heather env` shows the settings a run here would take.\n",
+         Topics: `heather help agents` (driving heather from a script or an agent), `heather help env`\n\
+         (environment variables), `heather help limits` (resource rails), `heather help profiles`,\n\
+         `heather help -Z`, `heather help --trace`, `heather help config` (`.heather/config.toml`).\n\
+         `heather env` shows the settings a run here would take.\n",
     );
     out
 }
@@ -293,6 +297,108 @@ pub fn profiles() -> String {
             row(&mut out, &p.name, &format!("{about}; {}", flags.join(" ")), 10);
         }
     }
+    out
+}
+
+/// `heather help agents`: how to drive heather from a script or an agent
+/// (docs/infrastructure/cli-design.md §9): the loop, then the parts it is
+/// made of. The profiles and tasks are this workspace's, read as `profiles`
+/// reads them; the rest is fixed text, kept short enough to read whole.
+pub fn agents() -> String {
+    let ws = crate::config::discover(&std::env::current_dir().unwrap_or_default()).ok().flatten();
+    let mut out = String::from("Driving heather from a script or an agent\n\n");
+    let section = |out: &mut String, title: &str, rows: &[(&str, &str)]| {
+        out.push_str(title);
+        out.push('\n');
+        let column = rows.iter().map(|(n, _)| n.chars().count() + 4).max().unwrap_or(0).min(36);
+        for (name, help) in rows {
+            row(out, name, help, column);
+        }
+        out.push('\n');
+    };
+    let agent = ws.as_ref().is_some_and(|w| w.profiles.iter().any(|p| p.name == "agent"));
+    let check = if agent { "heather check -P agent <target>" } else { "heather check --format short <target>" };
+    section(&mut out, "The loop", &[
+        (check, "one line per diagnostic, each ending in its id: `(d3)`"),
+        ("heather show run:last#d3", "that diagnostic whole, from the run's record: no re-run"),
+        ("heather goals <target>", "the open goals, each with the hypotheses in scope"),
+        ("heather explain <code>", "what a code (`conv/mismatch`) means and what usually fixes it"),
+        ("heather check @failed", "check again what the last check refused"),
+    ]);
+    section(&mut out, "Targets (`check`, `goals`)", &[
+        ("<file.hthr>, <dir>", "a file with its imports; a directory's files as one closure"),
+        ("<module>", "a module by name, as `import` finds it (`list`)"),
+        ("<module>::<decl>", "one declaration over its module's replayed prefix; needs the cache (`-P inner`)"),
+        ("<file.hthr>:<line>", "the declaration around that line, the same way"),
+        ("@failed, @changed", "what the last check refused; the `.hthr` files git sees changed"),
+        ("-e '<source>' [--import m]", "check text as a module of its own, shown as `<-e>`"),
+        ("-", "the same, read from stdin, shown as `<stdin>`"),
+    ]);
+    section(&mut out, "Output", &[
+        ("--format short", "`path:line:col: severity[code]: message (dN)`, then one verdict line per target"),
+        ("--format json (--json)", "a stream of JSON events: `diagnostic` (code, position, summary, module, decl, goals), `verdict`, `end`"),
+        ("--max-output <size>", "print at most this much; the record keeps the rest (an `elided` event says so)"),
+        ("heather show run:last", "the last run again, in any `--format`; `#goals`, `#timings`, `#dN`"),
+        ("heather show runs", "the recorded runs, newest last"),
+    ]);
+    out.push_str(&wrap(
+        "Verdicts: an unflagged `check` is the merge gate, every declaration facing this build's kernel. \
+         A run that trusted anything says so on its verdict line: a cache, stale images, `--only`, and each \
+         `-Z` switch in effect. Read the verdict line, not the exit code alone, before calling work verified.",
+        0,
+        0,
+    ));
+    out.push_str("\n\n");
+    section(&mut out, "Exit codes", &[
+        ("0", "every target checked"),
+        ("1", "diagnostics: the targets do not check"),
+        ("2", "the run could not start: usage (`cli/...`), a file or import (`load/...`)"),
+        ("3", "a rail stopped it: `rail/cpu`, `rail/memory`, naming the declaration that was running"),
+        ("4", "heather panicked (`internal/panic`): a bug in heather, not in the source"),
+        ("130", "interrupted"),
+    ]);
+    out.push_str(&wrap(
+        "Rails: deep checks can take much memory. Cap a run with `--limits dev` (8 GiB, 120 CPU-s, no core \
+         file) and loosen one bound at a time (`--limits dev,cpu=600`); `heather help limits`. A run stopped \
+         at a rail exits 3 and its record says where it was.",
+        0,
+        0,
+    ));
+    out.push_str("\n\n");
+    let mut profiles: Vec<(String, String)> = crate::config::BUILTIN_PROFILES
+        .iter()
+        .map(|(name, flags, _)| (name.to_string(), if flags.is_empty() { "(no flags)".to_string() } else { flags.join(" ") }))
+        .collect();
+    for p in ws.iter().flat_map(|w| &w.profiles) {
+        let s = &p.settings;
+        let flags: Vec<String> = [
+            s.format.as_ref().map(|f| format!("--format {f}")),
+            s.max_output.as_ref().map(|m| format!("--max-output {m}")),
+            s.kernel_workers.map(|n| format!("--kernel-workers {n}")),
+            s.limits.as_ref().map(|l| format!("--limits {l}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        profiles.push((p.name.clone(), flags.join(" ")));
+    }
+    let rows: Vec<(String, String)> = profiles.into_iter().map(|(n, f)| (format!("-P {n}"), f)).collect();
+    section(&mut out, "Profiles here (`heather help profiles`)", &rows.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect::<Vec<_>>());
+    if let Some(w) = ws.as_ref().filter(|w| !w.tasks.is_empty()) {
+        let rows: Vec<(String, String)> = w
+            .tasks
+            .iter()
+            .map(|t| (t.run.clone(), t.about.clone().unwrap_or_default()))
+            .collect();
+        section(&mut out, "This workspace's tasks (`.heather/config.toml` `[x]`)", &rows.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect::<Vec<_>>());
+    }
+    out.push_str(&wrap(
+        "The whole interface as data: `heather help --json` (every command, flag, code and variable), \
+         `heather env --json` (every setting in effect and where it came from), `heather <command> --help`.",
+        0,
+        0,
+    ));
+    out.push('\n');
     out
 }
 

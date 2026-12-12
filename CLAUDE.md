@@ -120,6 +120,12 @@ Useful mechanics:
   run prints; the record keeps the rest. A run stopped at its rail exits 3
   with `error[rail/cpu]`/`error[rail/memory]` naming the declaration that
   was running; a panic exits 4 (`error[internal/panic]`), Ctrl-C 130.
+- **Targets and scratch checks**: `check` (and `goals`, which prints each
+  open goal with its context) takes a module name (`list`), a declaration
+  (`list::List::len_append` or `list.hthr:101`, with `-P inner`), `@failed`
+  or `@changed` besides files; `heather check -e '<source>' --import list`
+  (or `-` for stdin) checks a statement without a file. `heather help
+  agents` is the one-screen summary of the loop.
 - **Probing one declaration**: `--cache --only <mod::item> --timings f.tsv`
   elaborates and gates just that item over a replayed prefix
   (`docs/infrastructure/check-only-design.md`). Even if a run hits a limit rail,

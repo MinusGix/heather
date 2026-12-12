@@ -3,11 +3,13 @@
 ## Check
 
 ```text
-heather check [options] <file-or-directory>...
+heather check [options] <target>...
+heather goals [options] <target>...
 ```
 
-A directory checks its immediate `.hthr` files as one deduplicated import
-closure. Important options:
+A directory checks its `.hthr` files as one deduplicated import closure.
+`goals` is `check` printing each open goal with the hypotheses in scope,
+and every other error on one line. Important options:
 
 | Option | Meaning |
 |---|---|
@@ -24,7 +26,30 @@ closure. Important options:
 | `--max-output <size>` | Print at most this much of the diagnostics (`16KiB`); the record keeps all |
 | `-P <profile>` | A named bundle of flags (below) |
 
-A target may be `@failed`: the files the last recorded `check` refused.
+A target is one of:
+
+| Target | Means |
+|---|---|
+| `file.hthr`, `dir/` | The file with its imports; the directory's files |
+| `list` | A module, by the name `import` finds it by |
+| `list::List::len_append` | One declaration over its module's stored image (needs the cache: `-P inner`) |
+| `list.hthr:101` | The declaration around that line, the same way |
+| `@failed` | The files the last recorded `check` refused |
+| `@changed` | The `.hthr` files git sees changed or untracked |
+| `-` | Source read from stdin, shown as `<stdin>` |
+
+`-e '<source>'` checks text as a module of its own, shown as `<-e>`, and
+`--import <module>` (repeatable) gives it, or stdin's source, its imports:
+
+```text
+heather check -e 'theorem t(): Cons(1, Nil<Nat>).len() = 1 { refl }' --import list
+```
+
+The imports are written ahead of the source on its first line, so later
+lines keep their numbers. The front door says what a target was read as
+(`targets: heather check --only List::len_append lib/std/data/list.hthr`).
+A declaration target on a cache that has never seen its module is
+`error[check/only-no-image]`: check the file once with `-P inner`.
 
 Exit status is 0 for success, 1 for source diagnostics, 2 for invocation
 or loading failures, 3 for a run stopped at a resource limit
@@ -50,6 +75,11 @@ heather show runs                  # the records kept
 
 The newest 20 are kept; `[runs] keep = <n>` in the workspace file changes
 that, and `HEATHER_RUNS=off` records nothing.
+
+`heather help agents` is the same, shortened for scripts and agents: the
+loop (check, show a diagnostic, goals, explain, `@failed`), the output
+formats and exit codes, and the profiles and tasks of the workspace it runs
+in.
 
 ## Profiles
 
