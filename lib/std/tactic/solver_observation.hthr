@@ -11,6 +11,7 @@ import snapshot_query;
 import solver_laws;
 import solver_frame;
 import solver_transition;
+import solver_write;
 
 // Implications discharging side conditions on reads in this predicate.
 // They are only tried for a premise of a matching observation equation.
@@ -164,17 +165,18 @@ fn observation_guards(predicate: GlobalRef, rule: ObservationRule, ls: List<Loca
     }
 }
 
-fn execute_observation(plan: ObservationPlan, rules: List<FrameRule>, guards: List<ObservationRule>, inputs: List<LocalInfo>) → Tac<Expr> {
+fn execute_observation(plan: ObservationPlan, rules: List<FrameRule>, guards: List<ObservationRule>, inputs: List<LocalInfo>, derives: List<WriteRule> := registered(WriteRule)) → Tac<Expr> {
     let local <- collect_facts(plan.locals, λ l => observation_read(plan.changes, l));
+    let derived <- collect_facts(plan.writes, λ w => derived_reads(w, derives));
     let laws <- collect_facts(plan.writes, λ w => registered_reads(w, rules, quantified := True));
     let g <- goal();
     let partials <- collect_facts(guards, λ r => observation_guards(plan.predicate, r, g.locals));
     let via <- collect_facts(partials, λ p => bind_inputs(p, inputs));
-    frame_iff_with(FrameHints(local ++ laws, via, []))
+    frame_iff_with(FrameHints(local ++ derived.map(λ f => f.rule) ++ laws, via, []))
 }
 
 fn preserve_iff(rules: List<FrameRule> := registered(FrameRule), guards: List<ObservationRule> := registered(ObservationRule),
-    budget: Nat := 4096) → Tac<Expr> {
+    budget: Nat := 4096, derives: List<WriteRule> := registered(WriteRule)) → Tac<Expr> {
     within_requests(budget, under_inputs(12, [], λ inputs => {
         let g <- goal();
         let iff <- lookup("logic::Iff").or_fail("preserve_iff: ");
@@ -188,7 +190,7 @@ fn preserve_iff(rules: List<FrameRule> := registered(FrameRule), guards: List<Ob
                     let r <- lookup("logic::iff_refl").or_fail("preserve_iff: ");
                     complete(apply(Global(r), assumption()))
                 },
-                Cons(_, _) => execute_observation(plan, rules, guards, inputs),
+                Cons(_, _) => execute_observation(plan, rules, guards, inputs, derives := derives),
             },
         }
     }))

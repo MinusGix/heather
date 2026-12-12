@@ -1,0 +1,84 @@
+// The receiver, index expression and payload must all come from the actual
+// write. Only the side conditions are supplied by local evidence.
+import logic;
+import nat;
+import list;
+import option;
+import owned;
+import owned_laws;
+import solver_write;
+import solver_transition;
+import solver_observation;
+import solver_push_inv for tactics;
+
+record PairCell { mark: Nat, data: Nat }
+fn cell(xs: List<PairCell>, i: Nat) → PairCell { xs.nth(i).unwrap_or(PairCell(0, 0)) }
+
+theorem mark_put(xs: List<PairCell>, i, k, x: Nat, inside: i + 1 < xs.len(),
+    same: cell(xs, i + 1).mark = k, j: Nat):
+    cell(xs.put(i + 1, PairCell(k, x)), j).mark = cell(xs, j).mark {
+    xs.project_put(i + 1, PairCell(k, x), PairCell(0, 0), λ e => e.mark, inside, same, j)
+}
+
+register def marks: WriteRule = WriteRule(name_of(List::put), [name_of(mark_put)]);
+
+record Marks(xs: List<PairCell>) { small: (j: Nat) → cell(xs, j).mark < 10 }
+record HasMark(xs: List<PairCell>, k, i: Nat) { hit: cell(xs, i).mark = k }
+
+theorem update(xs: List<PairCell>, i, k, x: Nat, h: Marks(xs),
+    inside: i + 1 < xs.len(), same: cell(xs, i + 1).mark = k):
+    Marks(xs.put(i + 1, PairCell(k, x))) { by preserve(rules := []) }
+
+theorem push_update(xs: List<PairCell>, i, k, x: Nat, h: Marks(xs),
+    inside: i + 1 < xs.len(), same: cell(xs, i + 1).mark = k):
+    Marks(xs.put(i + 1, PairCell(k, x))) { by push_inv(frames := []) }
+
+theorem observe(xs: List<PairCell>, i, k, x: Nat,
+    inside: i + 1 < xs.len(), same: cell(xs, i + 1).mark = k):
+    (q, j: Nat) → (HasMark(xs, q, j) ↔ HasMark(xs.put(i + 1, PairCell(k, x)), q, j)) {
+    by preserve_iff(rules := [])
+}
+
+// This matches the whole conclusion, but needs an extra premise. Roll
+// back that application and continue to the registration in owned_laws.
+theorem guarded(xs: List<Nat>, i, x: Nat, inside: i < xs.len(), small: x < 8):
+    xs.put(i, x).nth(i) = Some(x) { xs.nth_put_same(i, x, inside) }
+
+register def guarded_reads: WriteRule = WriteRule(name_of(List::put), [], facts := [name_of(guarded)]);
+
+theorem guarded_write(xs: List<Nat>, i, x: Nat, inside: i < xs.len(), small: x < 8):
+    xs.put(i, x).nth(i) = Some(x) { by write_fact(frames := []) }
+
+theorem written(xs: List<Nat>, i, x: Nat, inside: i < xs.len()):
+    xs.put(i, x).nth(i) = Some(x) { by write_fact() }
+
+// expect-error: field `small`
+theorem no_bound(xs: List<PairCell>, i, k, x: Nat, h: Marks(xs),
+    same: cell(xs, i + 1).mark = k):
+    Marks(xs.put(i + 1, PairCell(k, x))) { by preserve(rules := []) }
+
+// expect-error: field `small`
+theorem wrong_key(xs: List<PairCell>, i, k, x: Nat, h: Marks(xs),
+    inside: i + 1 < xs.len(), same: cell(xs, i + 1).mark = x):
+    Marks(xs.put(i + 1, PairCell(k, x))) { by preserve(rules := []) }
+
+// expect-error: field `small`
+theorem disabled(xs: List<PairCell>, i, k, x: Nat, h: Marks(xs),
+    inside: i + 1 < xs.len(), same: cell(xs, i + 1).mark = k):
+    Marks(xs.put(i + 1, PairCell(k, x))) { by preserve(rules := [], derives := []) }
+
+// expect-error: no applicable write theorem
+theorem wrong_bound(xs: List<Nat>, i, j, x: Nat, inside: j < xs.len()):
+    xs.put(i, x).nth(i) = Some(x) { by write_fact() }
+
+// expect-error: no applicable write theorem
+theorem wrong_value(xs: List<Nat>, i, x, y: Nat, inside: i < xs.len()):
+    xs.put(i, x).nth(i) = Some(y) { by write_fact() }
+
+// expect-error: tactic request budget exceeded
+theorem budgeted(xs: List<Nat>, i, x: Nat, inside: i < xs.len()):
+    xs.put(i, x).nth(i) = Some(x) { by write_fact(budget := 1) }
+
+// expect-error: no applicable write theorem
+theorem no_frames(xs: List<Nat>, i, x: Nat, inside: i < xs.len()):
+    xs.put(i, x).nth(i) = Some(x) { by write_fact(frames := []) }

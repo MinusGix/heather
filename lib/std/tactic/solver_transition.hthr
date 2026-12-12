@@ -14,6 +14,7 @@ import pair;
 import snapshot_query;
 import solver_frame;
 import solver_laws;
+import solver_write;
 
 // Plans contain scoped references and coordinates only. The executor
 // opens dependent statements and builds proof expressions after selection.
@@ -307,13 +308,27 @@ fn write_for(f: TransitionFact, reads: List<TransitionFact>, hits, exclusions: L
     }
 }
 
-fn execute_transition(tr: TransitionPlan, rules: List<FrameRule>) → Tac<Expr> {
+// Match only the write portion of the theorem first. The remaining
+// read indices and their premises belong to the field being transported.
+fn derived_reads(w: WriteStep, rules: List<WriteRule>) → Tac<List<TransitionFact>> {
+    let ps <- write_reads(rules, w.trigger, w.change.after);
+    collect_facts(ps, λ p => {
+        let stmt <- statement_view(12, p.ty);
+        match <- classify_rule([w.change], stmt) {
+            ReadLaw(r) => pure([TransitionFact(p, ReadLaw(r))]),
+            _ => pure([]),
+        }
+    })
+}
+
+fn execute_transition(tr: TransitionPlan, rules: List<FrameRule>, derives: List<WriteRule> := registered(WriteRule)) → Tac<Expr> {
     let fs <- collect_facts(tr.evidence, λ step => run_local(step, tr.changes));
+    let derived <- collect_facts(tr.writes, λ w => derived_reads(w, derives));
     let eqs <- collect_facts(tr.writes, λ w => registered_reads(w, rules));
     let guards = facts_for(fs, λ r => match r { Guard => True, _ => False });
     let hits = facts_for(fs, λ r => match r { AtWrite => True, _ => False });
     let fields = facts_for(fs, λ r => match r { WholeField => True, _ => False });
-    let reads = fs.filter(λ f => match f.role { ReadLaw(_) => True, _ => False });
+    let reads = fs.filter(λ f => match f.role { ReadLaw(_) => True, _ => False }) ++ derived;
     let exclusions = facts_for(fs, λ r => match r { Exclusion => True, _ => False });
     let writes <- collect_facts(fs, λ f => write_for(f, reads, hits, exclusions));
     let hints = FrameHints(reads.map(λ f => f.rule) ++ eqs, guards, []);
@@ -324,17 +339,17 @@ fn execute_transition(tr: TransitionPlan, rules: List<FrameRule>) → Tac<Expr> 
     }
 }
 
-fn frame_auto(rules: List<FrameRule> := registered(FrameRule)) → Tac<Expr> {
+fn frame_auto(rules: List<FrameRule> := registered(FrameRule), derives: List<WriteRule> := registered(WriteRule)) → Tac<Expr> {
     let g <- goal();
     let s <- snapshot_for(g, 6, 512).or_fail("frame_auto: ");
     match plan_transition(s) {
         Refused(why) => fail("frame_auto: " ++ why, []),
-        Accepted(plan) => execute_transition(plan, rules),
+        Accepted(plan) => execute_transition(plan, rules, derives := derives),
     }
 }
 
 // For proof defaults, keep the first failing field and stop at a fixed
 // request budget. The caller can always supply the proof explicitly.
-fn preserve(rules: List<FrameRule> := registered(FrameRule), budget: Nat := 4096) → Tac<Expr> {
-    within_requests(budget, frame_auto(rules := rules))
+fn preserve(rules: List<FrameRule> := registered(FrameRule), budget: Nat := 4096, derives: List<WriteRule> := registered(WriteRule)) → Tac<Expr> {
+    within_requests(budget, frame_auto(rules := rules, derives := derives))
 }

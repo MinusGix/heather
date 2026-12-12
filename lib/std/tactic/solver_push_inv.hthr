@@ -30,6 +30,7 @@ import proof_context;
 import quotation;
 import snapshot_query;
 import solver_transition;
+import solver_write;
 import solver_mem;
 import hgrind_core;
 import hgrind_split;
@@ -2786,10 +2787,10 @@ fn cs_grind_with_depth(
 // `push_inv()`: push an invariant record/conjunction across a step using
 // `hgrind` + `solver_mem` and the rules registered where it is called.
 fn push_inv(frames: List<FrameRule> := registered(FrameRule), rules: List<GrindRule> := registered(GrindRule),
-            lenses: List<LensRule> := registered(LensRule)) → Tac<Expr> {
+            lenses: List<LensRule> := registered(LensRule), derives: List<WriteRule> := registered(WriteRule)) → Tac<Expr> {
     // Try one local transition before decomposing the whole goal. Keep
     // cs_grind's entry point independent of this additional inspection.
-    match <- attempt(preserve(rules := frames)) {
+    match <- attempt(preserve(rules := frames, derives := derives)) {
         Done(p) => pure(p),
         Failed(_, _) => cs_grind_with_depth([], [], 3, frames, rules, lenses),
     }

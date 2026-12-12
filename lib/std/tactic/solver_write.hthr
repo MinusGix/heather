@@ -1,0 +1,153 @@
+// Derive a read law at one concrete write. The theorem itself describes
+// the write pattern, including nested representation-specific indices.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import string;
+import tactic;
+import proof_context;
+import snapshot_query;
+import solver_laws;
+
+record WriteRule { trigger: String, reads: List<String>, facts: List<String> := [] }
+
+fn write_receiver(fuel: Nat, trigger: GlobalRef, h: Handle) → Tac<Handle> {
+    match fuel {
+        Zero => fail("write: receiver limit", []),
+        Succ(d) => {
+            let v <- view(h);
+            match (match v { HGlobal(r, _, _) => r.id.same(trigger.id), _ => False }) {
+                True => pure(h),
+                False => match head_args(v) {
+                    Nil => fail("write: different receiver", []),
+                    Cons(a, _) => write_receiver(d, trigger, a),
+                },
+            }
+        },
+    }
+}
+
+// The conclusion matcher works over types. Quoting the write on both
+// sides of an equation gives it a typed pattern, without invoking a
+// simplifier or searching for an equality proof.
+fn write_pattern(bs: List<Opened>, h: Handle) → Expr {
+    match bs {
+        Nil => Equation(Hd(h), Hd(h)),
+        Cons(b, rest) => Pi(b.local.ref, write_pattern(rest, h)),
+    }
+}
+
+fn write_prefix(bs: List<Opened>, slots: List<Option<Handle>>) → List<Option<Handle>> {
+    match bs {
+        Nil => [],
+        Cons(b, more) => match slots {
+            Nil => [],
+            Cons(x, rest) => match x {
+                Some(_) => Cons(x, write_prefix(more, rest)),
+                None => match b.dependent {
+                    True => [],
+                    False => Cons(None, write_prefix(more, rest)),
+                },
+            },
+        },
+    }
+}
+
+// Bounds are often repeated verbatim in a large context. Compare their
+// snapshot nodes first, then allow definitional equality (including aliases).
+fn write_premise() → Tac<Expr> {
+    let g <- goal();
+    let hit = match <- snapshot_for(g, 0, 128) {
+        Refused(_) => None,
+        Accepted(s) => s.locals.find(λ l => l.ty.same(s.target)),
+    };
+    match hit {
+        Some(l) => pure(Local(l.local.ref)),
+        None => assumption_among(g.target, g.locals, []),
+    }
+}
+
+fn derive_read(name: String, trigger: GlobalRef, target: Handle, ls: List<LocalInfo>) → Tac<TypedProof> {
+    let r <- lookup(name).or_fail("write: ");
+    let ty <- infer(Global(r)).or_fail("write: ");
+    let stmt <- statement_view(12, ty);
+    match stmt.head {
+        HEq(a, _) => {
+            let h <- write_receiver(5, trigger, a);
+            let pat <- as_type(write_pattern(stmt.binders, h)).or_fail("write: ");
+            let slots <- match_conclusion(pat, target).or_fail("write: ");
+            let prefix = write_prefix(stmt.binders, slots);
+            let p <- complete(apply_slots(prefix, Global(r), ty, ls, write_premise(), []));
+            let result <- infer(p).or_fail("write: ");
+            pure(TypedProof(p, result))
+        },
+        _ => fail("write: expected a read equation", []),
+    }
+}
+
+fn write_matches(rule: WriteRule, trigger: GlobalRef) → Tac<Bool> {
+    match <- lookup(rule.trigger) {
+        Refused(_) => pure(False),
+        Accepted(r) => pure(r.id.same(trigger.id)),
+    }
+}
+
+fn write_reads(rules: List<WriteRule>, trigger: GlobalRef, after: Handle) → Tac<List<TypedProof>> {
+    match rules {
+        Nil => pure([]),
+        _ => {
+            let g <- goal();
+            let t <- as_type(Equation(Hd(after), Hd(after))).or_fail("write: ");
+            collect_facts(rules, λ rule => match <- write_matches(rule, trigger) {
+                False => pure([]),
+                True => collect_facts(rule.reads, λ name => match <- attempt(derive_read(name, trigger, t, g.locals)) {
+                    Failed(_, _) => pure([]),
+                    Done(p) => pure([p]),
+                }),
+            })
+        },
+    }
+}
+
+// A standalone fact has a complete goal. Match its whole conclusion,
+// including the particular read index, then discharge its local premises.
+fn write_candidates(s: SnapInfo, rule: WriteRule) → Tac<List<String>> {
+    match <- lookup(rule.trigger) {
+        Refused(_) => pure([]),
+        Accepted(trigger) => match s.any_below(s.target, 6, λ _ n => match n.head {
+            SGlobal(r, _) => r.id.same(trigger.id),
+            _ => False,
+        }) {
+            Accepted(True) => pure(rule.facts ++ rule.reads),
+            Accepted(False) => pure([]),
+            Refused(why) => fail("write_fact: " ++ why, []),
+        },
+    }
+}
+
+fn try_write(names: List<String>, g: GoalInfo) → Tac<Expr> {
+    match names {
+        Nil => fail("write_fact: no applicable write theorem with proved premises", [At(Hd(g.target), Tried("write", "unproved fact"))]),
+        Cons(name, rest) => {
+            let r <- lookup(name).or_fail("write_fact: ");
+            let ps <- prepare_proofs([Global(r)]);
+            match <- apply_matching(ps, g, write_premise()) {
+                Some(p) => pure(p),
+                None => try_write(rest, g),
+            }
+        },
+    }
+}
+
+fn write_fact(rules: List<WriteRule> := registered(WriteRule), frames: List<FrameRule> := registered(FrameRule), budget: Nat := 512) → Tac<Expr> {
+    within_requests(budget, under_inputs(12, [], λ _ => {
+        let g <- goal();
+        let s <- snapshot_at(g.target, [], 7, 256).or_fail("write_fact: ");
+        // Ordinary frame theorems already include same-index reads.
+        let existing = frames.map(λ f => WriteRule(f.trigger, [], facts := f.lemmas));
+        let facts <- collect_facts(rules ++ existing, λ r => write_candidates(s, r));
+        try_write(facts, g)
+    }))
+}
