@@ -174,6 +174,7 @@ impl Verdict<'_> {
             ("cache", cache),
             ("images", json::string(if self.stale_images { "accept-stale" } else { "exact" })),
             ("env", weakening_env()),
+            ("z", z_json()),
             ("errors", json::number(errors)),
             ("warnings", json::number(warnings)),
             ("served_by", json::string(served_by)),
@@ -207,6 +208,23 @@ fn weakening_env() -> String {
                 ]))
             }),
     )
+}
+
+/// The `-Z` switches the run is under and where each came from
+/// (docs/infrastructure/cli-design.md §5.2): `-Z` or its old variable.
+fn z_json() -> String {
+    json::array(heather_cli::switches::in_effect().into_iter().map(|z| {
+        json::object(&[("name", json::string(z.name)), ("value", json::string(&z.value)), ("from", json::string(z.from))])
+    }))
+}
+
+/// `-Z lexer=linked (from HEATHER_LEXER), -Z reads=check`, or `None`.
+fn z_note() -> Option<String> {
+    let z = heather_cli::switches::in_effect();
+    if z.is_empty() {
+        return None;
+    }
+    Some(z.iter().map(heather_cli::switches::InEffect::spelled).collect::<Vec<_>>().join(", "))
 }
 
 /// `line:col`, one-based, columns in characters.
@@ -471,6 +489,14 @@ impl<'a> Reporter<'a> {
 
     /// The end of the run, with its exit code.
     pub(crate) fn end(&mut self, exit: u8) {
+        // A switch that selects what the run means is said beside its
+        // verdicts, every time: on stderr, so the lines scripts read from
+        // stdout keep their shape (JSON carries it in each verdict's `z`).
+        if self.format != Format::Json
+            && let Some(z) = z_note()
+        {
+            let _ = writeln!(self.err, "note: this run was under {z}");
+        }
         if self.format == Format::Json {
             let (errors, warnings) = self.total;
             self.event(&[

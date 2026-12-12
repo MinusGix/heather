@@ -218,10 +218,15 @@ pub fn parse_args(args: &[String]) -> Result<ExportAction, String> {
     }
 
     if opts.search.is_empty() {
-        for dir in [DEFAULT_LIB, DEFAULT_LIB_ROOT] {
-            let p = PathBuf::from(dir);
-            if p.is_dir() {
-                opts.search.push(p);
+        match crate::config::workspace_search(Path::new(".")) {
+            Some(dirs) => opts.search.extend(dirs.into_iter().filter(|p| p.is_dir())),
+            None => {
+                for dir in [DEFAULT_LIB, DEFAULT_LIB_ROOT] {
+                    let p = PathBuf::from(dir);
+                    if p.is_dir() {
+                        opts.search.push(p);
+                    }
+                }
             }
         }
     }

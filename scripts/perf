@@ -546,6 +546,9 @@ def run_check(args, heather: Path, file: str, search, cache, tsv: Path, workers:
 
     env = dict(os.environ)
     env.pop("HEATHER_TIMINGS", None)
+    # The rails are `limits()` above; the workspace's default `heather`
+    # rail (`.heather/config.toml`) would lower the CPU one under them.
+    env.setdefault("HEATHER_LIMITS", "off")
     t0 = time.perf_counter()
     p = subprocess.Popen(cmd, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          text=True, preexec_fn=limits, env=env)

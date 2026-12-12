@@ -64,6 +64,8 @@ mkdir -p "$work"
 # reservation and compile-x86's (scripts/linked gives it 8 GiB); the CPU cap
 # is per process, so each compile has its own.
 ulimit -v 8388608 -c 0
+# These caps are the run's; the workspace's default `heather` rail is not.
+export HEATHER_LIMITS="${HEATHER_LIMITS:-off}"
 ulimit -t "${HEATHER_BENCH_CPU_SECS:-1500}"
 cargo bench -q -p heather-linked --bench native --profile bench-o0 -- time "${quick[@]}" "${select[@]}" > "$PWD/$work/debug-times.tsv"
 exec cargo bench -q -p heather-linked --bench native -- report --debug-times "$PWD/$work/debug-times.tsv" \

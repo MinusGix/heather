@@ -27,6 +27,7 @@ pub static LIMITS: Flag = Flag {
     daemon: Daemon::Local,
     help: "resource limits for this process: `dev` (memory=8G,cpu=120,core=0), `off`, or a list such as \
            `memory=8G,cpu=600,core=0`, read left to right (`dev,cpu=600`); also HEATHER_LIMITS. \
+           Inside a workspace whose `.heather/config.toml` sets `[defaults] limits`, that is the default. \
            See `heather help limits`",
 };
 
@@ -41,7 +42,50 @@ pub static HELP: Flag = Flag {
     help: "print help: `-h` a summary, `--help` everything",
 };
 
-pub static GLOBAL_FLAGS: &[&Flag] = &[&LIMITS, &HELP];
+/// `-P <profile>`: expanded by the front door into its flags
+/// (`crate::config::profile_flags`), so no command reads it.
+pub static PROFILE: Flag = Flag {
+    name: "-P",
+    aliases: &["--profile"],
+    arity: Arity::Value(Kind::Name, "<profile>"),
+    repeat: true,
+    group: Group::Common,
+    effect: Effect::Weakens,
+    daemon: Daemon::Forward,
+    help: "a named bundle of flags: `exact` (the default), `cached` (`--cache`), `inner` \
+           (`--cache --accept-stale-images`), or one of the workspace's own \
+           (`.heather/config.toml`). See `heather help profiles`",
+};
+
+/// `-Z <name>=<value>`: a switch that selects what a run means. Set as its
+/// old variable ([`Z_SWITCHES`]) before the command starts, and named in
+/// the run's assurance record.
+pub static Z: Flag = Flag {
+    name: "-Z",
+    aliases: &[],
+    arity: Arity::Value(Kind::Spec, "<name>=<value>"),
+    repeat: true,
+    group: Group::Advanced,
+    effect: Effect::Selects,
+    daemon: Daemon::Local,
+    help: "an unstable switch that selects what a run means (`-Z lexer=linked`); each one in effect \
+           is named beside the verdict. `heather help -Z` lists them",
+};
+
+/// `--trace <a,b>`: diagnostic output that never changes a verdict.
+pub static TRACE: Flag = Flag {
+    name: "--trace",
+    aliases: &[],
+    arity: Arity::Value(Kind::List, "<name[=value],...>"),
+    repeat: true,
+    group: Group::Advanced,
+    effect: Effect::Presentation,
+    daemon: Daemon::Local,
+    help: "print what a part of the run does, on stderr (`--trace read,optimize`); also \
+           HEATHER_TRACE. `heather help --trace` lists them",
+};
+
+pub static GLOBAL_FLAGS: &[&Flag] = &[&LIMITS, &PROFILE, &Z, &TRACE, &HELP];
 
 // ---------------------------------------------------------------------------
 // Flags shared by several commands.
@@ -1411,8 +1455,38 @@ pub static EXPLAIN: Command = Command {
     notes: &["The pages are `docs/diagnostics/<family>/<name>.md`, compiled in; a code without a page of its own prints its family's."],
 };
 
+pub static ENV_JSON: Flag = Flag {
+    name: "--json",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Output,
+    effect: Effect::Presentation,
+    daemon: Daemon::None,
+    help: "print the table as JSON (`schema`, then a row per setting)",
+};
+
+pub static ENV_COMMAND: Command = Command {
+    name: "env",
+    section: Section::Service,
+    about: "the settings a run here would take, and where each comes from",
+    positionals: &[],
+    min: 0,
+    max: Some(0),
+    min_unless: &[],
+    flags: &[&ENV_JSON],
+    subcommands: &[],
+    double_dash: false,
+    examples: &["heather env", "heather env --json", "heather -Z lexer=linked env"],
+    notes: &[
+        "Each row is a setting, its value, and its source: a flag, a variable, the workspace's \
+         `.heather/config.toml` (found by walking up from the working directory), the user's \
+         `~/.heather/config.toml`, or the built-in default. `-Z` switches and traces in effect are rows too.",
+    ],
+};
+
 pub static COMMANDS: &[&Command] = &[
-    &CHECK, &WATCH, &EVAL, &FMT, &OBLIGATIONS, &AXIOMS, &EXPLAIN,
+    &CHECK, &WATCH, &EVAL, &FMT, &OBLIGATIONS, &AXIOMS, &EXPLAIN, &ENV_COMMAND,
     &COMPILE_OWNED, &COMPILE_X86, &WRITE_ELF, &REFLECT, &WARM_NATIVE, &LINKED_EXPORTS,
     &LIFT_OBJ, &AUDIT_OBJ,
     &EXPORT_K0, &WEB_BUNDLE,
@@ -1447,7 +1521,9 @@ macro_rules! var {
 
 pub static ENV: &[EnvVar] = &[
     var!("NO_COLOR", Presentation, None, "any value: plain output on a terminal too"),
-    var!("HEATHER_LIMITS", Resources, Local, "as `--limits`, which wins over it"),
+    var!("HEATHER_TRACE", Presentation, Local, "as `--trace`: a comma-separated list of traces"),
+    var!("HEATHER_LIMITS", Resources, Local, "as `--limits`, which wins over it; it wins over the workspace's `[defaults] limits` (`off`: none)"),
+    var!("HEATHER_LIMITS_INHERITED", Internal, None, "set by `heather` for the processes it starts once it has set its limits: they inherit them, and take no workspace default"),
     var!("HEATHER_KERNEL_WORKERS", Resources, Forward, "as `--kernel-workers`"),
     var!("HEATHER_MODULE_WORKERS", Resources, Local, "how many modules are checked, and images decoded, in parallel"),
     var!("HEATHER_TIMINGS", Presentation, Local, "as `--timings`"),
@@ -1484,6 +1560,64 @@ pub static ENV: &[EnvVar] = &[
     var!("HEATHER_GENDEF_DECLINES", Presentation, None, "one line per decline of a generated definition's fast path"),
     var!("HEATHER_IMAGE_ATTRIBUTION", Presentation, None, "attribute module image size to what it holds"),
     var!("HEATHER_IMAGE_ATTRIBUTION_BIG", Presentation, None, "with HEATHER_IMAGE_ATTRIBUTION: spell the heaviest slots"),
+];
+
+/// One `-Z` switch: a name for an old variable that selects semantics
+/// (docs/infrastructure/cli-design.md §5.2). The variable stays an alias.
+#[derive(Debug)]
+pub struct Switch {
+    pub name: &'static str,
+    pub var: &'static str,
+    pub values: &'static [&'static str],
+    pub help: &'static str,
+}
+
+pub static Z_SWITCHES: &[Switch] = &[
+    Switch { name: "reads", var: "HEATHER_READS", values: &["kernel", "check"], help: "read values with the kernel's evaluator, or with both and compare" },
+    Switch { name: "lexer", var: "HEATHER_LEXER", values: &["linked", "rust"], help: "cut tokens with Heather's own compiled scanner, or the Rust lexer (the default)" },
+    Switch { name: "optimize", var: "HEATHER_OPTIMIZE", values: &["off", "on"], help: "compile with or without the verified optimizer" },
+    Switch { name: "elf-allocator", var: "HEATHER_ELF_ALLOCATOR", values: &["both"], help: "check `write-elf`'s output under both allocators" },
+    Switch { name: "kernel/self-checks", var: "HEATHER_KERNEL_SELF_CHECKS", values: &["off", "sampled", "full"], help: "re-derive what the kernel's memos skip (debug builds only)" },
+];
+
+/// What a trace's value is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TraceValue {
+    /// `--trace read`: set to `1`.
+    None,
+    /// `--trace sat` or `--trace sat=fit`.
+    Optional(&'static str),
+    /// `--trace conv/miss=<item>`.
+    Required(&'static str),
+}
+
+/// One `--trace` name: a name for an old `*_TRACE`, `*_PROFILE` or
+/// `*_REPORT` variable, which stays an alias.
+#[derive(Debug)]
+pub struct Trace {
+    pub name: &'static str,
+    pub var: &'static str,
+    pub value: TraceValue,
+    pub help: &'static str,
+}
+
+pub static TRACES: &[Trace] = &[
+    Trace { name: "read", var: "HEATHER_READ_TRACE", value: TraceValue::None, help: "evaluator steps, time and peak memory per read, and which evaluator answered" },
+    Trace { name: "read/profile", var: "HEATHER_READ_PROFILE", value: TraceValue::Optional("all"), help: "the definitions kernel reads referenced most" },
+    Trace { name: "optimize", var: "HEATHER_OPTIMIZE_TRACE", value: TraceValue::None, help: "what the optimizer's search found, and why a stage declined a function" },
+    Trace { name: "conv/miss", var: "HEATHER_CONV_MISS_TRACE", value: TraceValue::Required("<declaration>"), help: "every conversion-cache miss of one declaration (`value-metrics` builds)" },
+    Trace { name: "conv/query", var: "HEATHER_CONV_QUERY_TRACE", value: TraceValue::Required("<declaration>[:<every>]"), help: "sampled conversion queries of one declaration (`value-metrics` builds)" },
+    Trace { name: "tactic/profile", var: "HEATHER_TACTIC_PROFILE", value: TraceValue::None, help: "where a tactic run's time goes" },
+    Trace { name: "tactic/say", var: "HEATHER_SAY_TRACE", value: TraceValue::None, help: "each tactic `say` as it is made" },
+    Trace { name: "sat", var: "HEATHER_SAT_TRACE", value: TraceValue::Optional("fit"), help: "the bit-level decision procedure" },
+    Trace { name: "let-redex", var: "HEATHER_LET_REDEX_TRACE", value: TraceValue::None, help: "let-redex reductions in tactic hosting" },
+    Trace { name: "counterexample", var: "HEATHER_COUNTEREXAMPLE_TRACE", value: TraceValue::None, help: "why a counterexample search found nothing" },
+    Trace { name: "gendef/declines", var: "HEATHER_GENDEF_DECLINES", value: TraceValue::None, help: "one line per decline of a generated definition's fast path" },
+    Trace { name: "lexer", var: "HEATHER_LEXER_REPORT", value: TraceValue::None, help: "at exit, how many sources the linked scanner answered for" },
+    Trace { name: "relocation", var: "HEATHER_RELOCATION_DEBUG", value: TraceValue::None, help: "why a module was or was not moved onto a changed world" },
+    Trace { name: "merkle", var: "HEATHER_MERKLE_SHARE", value: TraceValue::None, help: "a line per declaration the cache hashes" },
+    Trace { name: "value-metrics", var: "HEATHER_VALUE_METRICS", value: TraceValue::None, help: "the kernel's value-machine counters per module (`value-metrics` builds)" },
+    Trace { name: "image/attribution", var: "HEATHER_IMAGE_ATTRIBUTION", value: TraceValue::Required("<file>"), help: "attribute module image size to what it holds, into a file" },
 ];
 
 /// The variables under which a run stays in this process.

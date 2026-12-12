@@ -61,6 +61,29 @@ impl Limits {
         self.memory.is_none() && self.cpu.is_none() && self.core.is_none()
     }
 
+    /// The spec that asks for these: `memory=8G,cpu=120,core=0`, or `off`.
+    pub fn spec(&self) -> String {
+        fn size(n: u64) -> String {
+            for (shift, unit) in [(40, "T"), (30, "G"), (20, "M"), (10, "K")] {
+                if n != 0 && n % (1u64 << shift) == 0 {
+                    return format!("{}{unit}", n >> shift);
+                }
+            }
+            n.to_string()
+        }
+        let mut items = Vec::new();
+        if let Some(m) = self.memory {
+            items.push(format!("memory={}", size(m)));
+        }
+        if let Some(c) = self.cpu {
+            items.push(format!("cpu={c}"));
+        }
+        if let Some(c) = self.core {
+            items.push(format!("core={}", size(c)));
+        }
+        if items.is_empty() { "off".into() } else { items.join(",") }
+    }
+
     /// The limits a spec asks for (the module's grammar).
     pub fn parse(spec: &str) -> Result<Limits, String> {
         let mut limits = Limits::default();
@@ -142,16 +165,91 @@ pub fn take_flag(args: &mut Vec<String>) -> Result<Option<Limits>, String> {
     Limits::parse(&specs.join(",")).map(Some).map_err(|why| format!("--limits: {why}"))
 }
 
+/// Where a run's limits came from (`heather env` says).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    Flag,
+    Env,
+    /// `[defaults] limits` of this workspace file.
+    Workspace(std::path::PathBuf),
+    /// A `heather` that started this one applied them, and they are
+    /// inherited ([`INHERITED`]).
+    Inherited,
+    None,
+}
+
+/// Set for the processes a railed `heather` starts (build workers, a
+/// native gate's children): their parent's limits are theirs already, so
+/// the workspace's default is not applied again over a `--limits` the
+/// parent was given.
+pub const INHERITED: &str = "HEATHER_LIMITS_INHERITED";
+
+/// The commands that live for a long time: the workspace's default gives
+/// them its core limit only. A CPU limit counts a process's whole life, and
+/// the daemon holds several worlds and runs native certifications that
+/// stack past one run's memory rail (`native_concurrency_limit` in
+/// `daemon.rs` plans for an 18 GiB one), trimming itself by
+/// `HEATHER_DAEMON_SOFT_RSS_MB` instead. `--limits` and `HEATHER_LIMITS`
+/// are taken as written.
+const LONG_LIVED: &[&str] = &["daemon", "watch"];
+
 /// The limits this run asks for: `--limits` where given (taken out of
-/// `args`), else `HEATHER_LIMITS` where set, else none.
-pub fn choose(args: &mut Vec<String>) -> Result<Limits, String> {
-    if let Some(limits) = take_flag(args)? {
-        return Ok(limits);
+/// `args`), else `HEATHER_LIMITS` where set, else the workspace's
+/// `[defaults] limits` (`.heather/config.toml`, found from `cwd`), else
+/// none.
+pub fn choose(args: &mut Vec<String>, cwd: &std::path::Path) -> Result<(Limits, Source), String> {
+    let flag = take_flag(args)?;
+    resolve(flag, args.first().map_or("", String::as_str), cwd)
+}
+
+/// [`choose`] once the flag is read: also `heather env`'s answer.
+pub fn resolve(flag: Option<Limits>, command: &str, cwd: &std::path::Path) -> Result<(Limits, Source), String> {
+    if let Some(limits) = flag {
+        return Ok((limits, Source::Flag));
     }
     match std::env::var("HEATHER_LIMITS") {
-        Ok(spec) if !spec.trim().is_empty() => Limits::parse(&spec).map_err(|why| format!("HEATHER_LIMITS: {why}")),
-        _ => Ok(Limits::default()),
+        Ok(spec) if !spec.trim().is_empty() => {
+            return Limits::parse(&spec).map(|l| (l, Source::Env)).map_err(|why| format!("HEATHER_LIMITS: {why}"));
+        }
+        _ => {}
     }
+    if inherited_at_start() {
+        return Ok((Limits::default(), Source::Inherited));
+    }
+    let Some(ws) = heather_cli::config::workspace(cwd) else { return Ok((Limits::default(), Source::None)) };
+    let Some(spec) = ws.defaults.limits.as_deref() else { return Ok((Limits::default(), Source::None)) };
+    let mut limits = Limits::parse(spec).map_err(|why| format!("{} [defaults] limits: {why}", ws.file.display()))?;
+    if LONG_LIVED.contains(&command) {
+        limits.cpu = None;
+        limits.memory = None;
+    }
+    Ok((limits, Source::Workspace(ws.file)))
+}
+
+/// Whether a `heather` that started this process had set [`INHERITED`]:
+/// read once, before [`mark_inherited`] sets it for this process's own
+/// children, so `heather env` still answers for a run started here.
+///
+/// The variable holds the process id that set it: `one_malloc_arena`
+/// executes this same process again (one pid), and that second start is
+/// not a child, so it chooses its limits as the first did.
+fn inherited_at_start() -> bool {
+    static AT_START: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AT_START.get_or_init(|| {
+        std::env::var(INHERITED).is_ok_and(|setter| setter != std::process::id().to_string())
+    })
+}
+
+/// Says to the processes this one starts that its limits are theirs
+/// ([`INHERITED`]).
+///
+/// `set_var` is `unsafe` because another thread may read the environment;
+/// `main` calls this before the process has a second thread.
+#[allow(unsafe_code)]
+pub fn mark_inherited() {
+    inherited_at_start();
+    // SAFETY: called once from `main`, before any thread is spawned.
+    unsafe { std::env::set_var(INHERITED, std::process::id().to_string()) }
 }
 
 #[cfg(unix)]
@@ -227,6 +325,13 @@ mod tests {
         assert!(Limits::parse("memory=1.5G").is_err());
         assert!(Limits::parse("memory=99999999999T").is_err());
         assert!(Limits::parse("cpu=two").is_err());
+    }
+
+    #[test]
+    fn a_spec_is_spelled_back() {
+        assert_eq!(DEV.spec(), "memory=8G,cpu=120,core=0");
+        assert_eq!(Limits::default().spec(), "off");
+        assert_eq!(Limits { memory: Some(1536 << 20), ..Limits::default() }.spec(), "memory=1536M");
     }
 
     #[test]

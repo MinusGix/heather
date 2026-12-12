@@ -1,0 +1,176 @@
+//! `heather env`: the settings a run here would take, and where each comes
+//! from (docs/infrastructure/cli-design.md §5.3).
+//!
+//! The question the table answers is the one two transcripts with the same
+//! command line could not: what else was this run under? So every row
+//! names its source — a flag, a variable, the workspace's
+//! `.heather/config.toml`, the user's `~/.heather/config.toml` or the
+//! built-in default — and a `-Z` switch or a trace in effect is a row too.
+//! The variables the spec declares (`heather help env`) and this process
+//! has set are listed after the settings, with what each can change.
+
+use std::path::Path;
+use std::process::ExitCode;
+
+use heather_cli::args::json;
+use heather_cli::args::Effect;
+use heather_cli::args::spec;
+use heather_cli::config;
+
+use crate::{daemon, limits};
+
+/// One row: a setting, its value, where the value came from.
+struct Row {
+    name: String,
+    value: String,
+    source: String,
+    /// `selects`/`weakens` for what changes a verdict's meaning.
+    effect: Option<Effect>,
+}
+
+fn row(name: impl Into<String>, value: impl Into<String>, source: impl Into<String>) -> Row {
+    Row { name: name.into(), value: value.into(), source: source.into(), effect: None }
+}
+
+pub(crate) fn run(args: &[String]) -> ExitCode {
+    let json_out = args.iter().any(|a| a == "--json");
+    let cwd = std::env::current_dir().unwrap_or_default();
+    match rows(&cwd) {
+        Ok(rows) => {
+            if json_out {
+                print_json(&rows);
+            } else {
+                print_table(&rows);
+            }
+            ExitCode::SUCCESS
+        }
+        Err(msg) => {
+            eprintln!("{}: {msg}", crate::color::error_label(crate::color::stderr_enabled()));
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn rows(cwd: &Path) -> Result<Vec<Row>, String> {
+    let ws = config::discover(cwd).map_err(|e| e.message)?;
+    let user = config::user().map_err(|e| e.message)?;
+    let ws_file = |table: &str| ws.as_ref().map(|w| format!("{} [{table}]", w.file.display())).unwrap_or_default();
+    let mut out = Vec::new();
+
+    out.push(match &ws {
+        Some(w) => row("workspace", w.root.display().to_string(), w.file.display().to_string()),
+        None => row("workspace", "none", format!("no {} above {}", config::FILE, cwd.display())),
+    });
+
+    let search = match ws.as_ref().and_then(|w| w.search.clone()) {
+        Some(dirs) => (dirs, ws_file("paths")),
+        None => (
+            ["lib/std", "lib"].iter().map(|d| cwd.join(d)).filter(|p| p.is_dir()).collect(),
+            "default: lib/std and lib under the working directory".to_string(),
+        ),
+    };
+    let shown: Vec<String> = search.0.iter().map(|p| p.display().to_string()).collect();
+    out.push(row("search-path", if shown.is_empty() { "(empty)".into() } else { shown.join(", ") }, search.1));
+
+    let (lim, source) = limits::resolve(None, "check", cwd)?;
+    let source = match source {
+        limits::Source::Flag => "--limits".to_string(),
+        limits::Source::Env => "HEATHER_LIMITS".to_string(),
+        limits::Source::Workspace(_) => format!("{} (daemon and watch: core only)", ws_file("defaults")),
+        limits::Source::Inherited => format!("inherited from the heather that started this one ({})", limits::INHERITED),
+        limits::Source::None => "default: none".to_string(),
+    };
+    out.push(row("limits", lim.spec(), source));
+
+    let kw = match std::env::var("HEATHER_KERNEL_WORKERS") {
+        Ok(v) => row("kernel-workers", v, "HEATHER_KERNEL_WORKERS"),
+        Err(_) => match ws.as_ref().and_then(|w| w.defaults.kernel_workers) {
+            Some(n) => row("kernel-workers", n.to_string(), ws_file("defaults")),
+            None => row("kernel-workers", heather_elab::DEFAULT_KERNEL_WORKERS.to_string(), "default"),
+        },
+    };
+    out.push(kw);
+
+    let format = match (ws.as_ref().and_then(|w| w.defaults.format.clone()), user.as_ref().and_then(|u| u.format.clone())) {
+        (Some(f), _) => row("format", f, ws_file("defaults")),
+        (None, Some(f)) => row("format", f, format!("{} [defaults]", user.as_ref().unwrap().file.display())),
+        (None, None) => row("format", "human", "default"),
+    };
+    out.push(format);
+
+    let cache = heather_cache::default_dir();
+    out.push(row(
+        "cache-dir",
+        cache.display().to_string(),
+        if std::env::var_os("HEATHER_CACHE_DIR").is_some() { "HEATHER_CACHE_DIR" } else { "default: under the working directory" },
+    ));
+
+    let socket = daemon::default_socket_path();
+    let daemon_source = if std::env::var("HEATHER_DAEMON_SOCKET").is_ok_and(|v| !v.is_empty()) { "HEATHER_DAEMON_SOCKET" } else { "default" };
+    let daemon_value = if daemon::env_disables_daemon() {
+        "off".to_string()
+    } else if socket.exists() {
+        format!("socket {} (present)", socket.display())
+    } else {
+        format!("socket {} (none running)", socket.display())
+    };
+    out.push(row("daemon", daemon_value, daemon_source));
+
+    let mut profiles: Vec<String> = config::BUILTIN_PROFILES.iter().map(|(n, _, _)| n.to_string()).collect();
+    if let Some(w) = &ws {
+        profiles.extend(w.profiles.iter().map(|p| p.name.clone()));
+    }
+    out.push(row("profiles", profiles.join(", "), if ws.as_ref().is_some_and(|w| !w.profiles.is_empty()) { "built-in and the workspace's" } else { "built-in" }));
+    if let Some(w) = ws.as_ref().filter(|w| !w.tasks.is_empty()) {
+        let names: Vec<&str> = w.tasks.iter().map(|t| t.name.as_str()).collect();
+        out.push(row("tasks", names.join(", "), ws_file("x")));
+    }
+
+    for z in heather_cli::switches::in_effect() {
+        let mut r = row(format!("-Z {}", z.name), z.value.clone(), z.from);
+        r.effect = Some(Effect::Selects);
+        out.push(r);
+    }
+    for (name, value) in heather_cli::switches::traces_in_effect() {
+        let var = spec::TRACES.iter().find(|t| t.name == name).map_or("", |t| t.var);
+        out.push(row(format!("trace {name}"), value, var));
+    }
+
+    // Every other declared variable this process has, with what it can do.
+    let shown_vars: Vec<&str> = spec::Z_SWITCHES.iter().map(|s| s.var)
+        .chain(spec::TRACES.iter().map(|t| t.var))
+        .chain(["HEATHER_LIMITS", "HEATHER_KERNEL_WORKERS", "HEATHER_CACHE_DIR", "HEATHER_DAEMON_SOCKET", "HEATHER_TRACE", limits::INHERITED])
+        .collect();
+    for v in spec::ENV.iter().filter(|v| !shown_vars.contains(&v.name)) {
+        if let Ok(value) = std::env::var(v.name) {
+            let mut r = row(format!("env {}", v.name), value, "environment");
+            r.effect = Some(v.effect);
+            out.push(r);
+        }
+    }
+    Ok(out)
+}
+
+fn print_table(rows: &[Row]) {
+    let name_w = rows.iter().map(|r| r.name.chars().count()).max().unwrap_or(0);
+    let value_w = rows.iter().map(|r| r.value.chars().count()).max().unwrap_or(0).min(60);
+    for r in rows {
+        let mark = match r.effect {
+            Some(Effect::Selects | Effect::Weakens) => "   <- changes what a verdict means",
+            _ => "",
+        };
+        println!("{:<name_w$}  {:<value_w$}  {}{mark}", r.name, r.value, r.source);
+    }
+}
+
+fn print_json(rows: &[Row]) {
+    let items = rows.iter().map(|r| {
+        json::object(&[
+            ("name", json::string(&r.name)),
+            ("value", json::string(&r.value)),
+            ("source", json::string(&r.source)),
+            ("effect", r.effect.map_or_else(json::null, |e| json::string(e.as_str()))),
+        ])
+    });
+    println!("{}", json::object(&[("schema", json::number(1)), ("settings", json::array(items))]));
+}

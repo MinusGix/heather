@@ -165,7 +165,9 @@ fn options_in(cwd: &Path, args: &[String]) -> Result<Options, String> {
         run: false,
         certify: true,
         optimize: true,
-        search: vec![resolve_in(cwd, Path::new("lib/std")), resolve_in(cwd, Path::new("lib"))],
+        // A workspace's `[paths] search` where there is one (`.heather/config.toml`).
+        search: heather_cli::config::workspace_search(cwd)
+            .unwrap_or_else(|| vec![resolve_in(cwd, Path::new("lib/std")), resolve_in(cwd, Path::new("lib"))]),
         cache: None,
         freshness: ImageFreshness::Exact,
         kernel_workers: None,

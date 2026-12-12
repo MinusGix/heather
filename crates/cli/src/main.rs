@@ -51,6 +51,7 @@ use heather_cli::{expect, loader, semantic::SemanticSession};
 
 mod color;
 mod daemon;
+mod env_cmd;
 mod eval;
 mod fix;
 mod fmt;
@@ -162,7 +163,7 @@ fn main() -> ExitCode {
     // and handed on in one spelling, or refused here with a coded
     // diagnostic, or answered (help, version). Everything after this reads
     // the canonical line.
-    let raw_args = match heather_cli::args::front_door(&raw_args) {
+    let mut raw_args = match heather_cli::args::front_door(&raw_args) {
         Ok(heather_cli::args::Outcome::Run(line)) => line,
         Ok(heather_cli::args::Outcome::Print { text, stdout, code }) => {
             if stdout { print!("{text}") } else { eprint!("{text}") }
@@ -173,15 +174,35 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // `-Z` and `--trace` (and `HEATHER_TRACE`) become the variables they
+    // name, before anything reads one and while the process has one
+    // thread (`heather_cli::switches`).
+    if let Err(refusal) = heather_cli::switches::take(&mut raw_args) {
+        eprint!("{}", color::cli_error(&refusal.render(), color::stderr_enabled()));
+        return ExitCode::from(2);
+    }
     if let Some(code) = daemon::try_client_fast_path(&raw_args) {
         return code;
     }
-    one_malloc_arena();
     let mut args = raw_args;
-    if let Err(msg) = limits::choose(&mut args).and_then(|limits| limits.apply()) {
-        eprintln!("{}: {msg}", color::error_label(color::stderr_enabled()));
-        return ExitCode::from(2);
+    // The limits are set before `one_malloc_arena` executes this binary
+    // again: a limit survives `exec`, and the second process then finds
+    // `HEATHER_LIMITS_INHERITED` and applies no workspace default over them.
+    let cwd = std::env::current_dir().unwrap_or_default();
+    match limits::choose(&mut args, &cwd).and_then(|(limits, source)| limits.apply().map(|()| (limits, source))) {
+        Ok((limits, source)) => {
+            // `--limits off` is passed on too: a child of a run told to have
+            // no limits takes no workspace default either.
+            if matches!(source, limits::Source::Flag) || (matches!(source, limits::Source::Workspace(_)) && !limits.is_empty()) {
+                limits::mark_inherited();
+            }
+        }
+        Err(msg) => {
+            eprintln!("{}: {msg}", color::error_label(color::stderr_enabled()));
+            return ExitCode::from(2);
+        }
     }
+    one_malloc_arena();
     if let Err(msg) = choose_kernel_self_checks() {
         eprintln!("{}: {msg}", color::error_label(color::stderr_enabled()));
         return ExitCode::from(2);
@@ -232,6 +253,7 @@ fn run(args: Vec<String>) -> ExitCode {
         Some((cmd, rest)) if cmd == "fmt" => fmt::run(rest),
         Some((cmd, rest)) if cmd == "sat" => sat::run(rest),
         Some((cmd, rest)) if cmd == "explain" => explain(rest),
+        Some((cmd, rest)) if cmd == "env" => env_cmd::run(rest),
         Some((cmd, rest)) if cmd == "compile-x86" => native::run(rest),
         Some((cmd, rest)) if cmd == "reflect" => native::reflect(rest),
         Some((cmd, rest)) if cmd == "warm-native" => native::warm(rest),
@@ -387,6 +409,7 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
     // forwarded requests, `watch`, `web-bundle`).
     let matches = heather_cli::args::read(vec![&heather_cli::args::spec::CHECK], args).map_err(|e| e.message)?;
     let mut files = Vec::new();
+    let mut format_given = false;
     for item in &matches.items {
         let (name, value) = match item {
             heather_cli::args::Item::Positional(p) => {
@@ -409,8 +432,12 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
             "--json" => {
                 opts.json = true;
                 opts.format = report::Format::Json;
+                format_given = true;
             }
-            "--format" => opts.format = report::Format::parse(value)?,
+            "--format" => {
+                opts.format = report::Format::parse(value)?;
+                format_given = true;
+            }
             "--accept-stale-images" => {
                 opts.cache = true;
                 opts.images = ImageFreshness::AcceptStale;
@@ -457,12 +484,35 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
     // certgen), as the native builder and the editor search: modules there
     // import each other across folders. The lint profile keys on `lib/std`
     // alone.
+    //
+    // Inside a workspace (`.heather/config.toml`, found from `cwd`) its
+    // `[paths] search` replaces that default, joined to the workspace's
+    // root, so a run means the same from any directory of the checkout; its
+    // `[defaults]` give `--kernel-workers` and `--format` where neither the
+    // line nor the environment does. The daemon reads the client's `cwd`
+    // here, so it finds the client's workspace.
+    let workspace = heather_cli::config::workspace(cwd);
     if opts.search.is_empty() {
-        for dir in [DEFAULT_LIB, DEFAULT_LIB_ROOT] {
-            let p = if cwd == Path::new(".") { PathBuf::from(dir) } else { cwd.join(dir) };
-            if p.is_dir() {
-                opts.search.push(p);
+        match workspace.as_ref().and_then(|w| w.search.clone()) {
+            Some(dirs) => opts.search.extend(dirs.into_iter().filter(|p| p.is_dir())),
+            None => {
+                for dir in [DEFAULT_LIB, DEFAULT_LIB_ROOT] {
+                    let p = if cwd == Path::new(".") { PathBuf::from(dir) } else { cwd.join(dir) };
+                    if p.is_dir() {
+                        opts.search.push(p);
+                    }
+                }
             }
+        }
+    }
+    if opts.kernel_workers.is_none() && std::env::var_os("HEATHER_KERNEL_WORKERS").is_none() {
+        opts.kernel_workers = workspace.as_ref().and_then(|w| w.defaults.kernel_workers);
+    }
+    if !format_given && !opts.fix {
+        let configured = workspace.as_ref().and_then(|w| w.defaults.format.clone())
+            .or_else(|| heather_cli::config::user().ok().flatten().and_then(|u| u.format));
+        if let Some(f) = configured {
+            opts.format = report::Format::parse(&f)?;
         }
     }
     if opts.fix && opts.format != report::Format::Human {

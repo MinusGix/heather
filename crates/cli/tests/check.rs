@@ -77,9 +77,15 @@ fn heather_with(lexer: Option<&str>, args: &[&str]) -> Output {
 }
 
 /// What `HEATHER_LEXER_REPORT` printed, and stderr without it.
+/// The run's `lexer:` report, and the rest of its stderr without the note
+/// that names the switch (`note: this run was under -Z lexer=linked (from
+/// HEATHER_LEXER)`, docs/infrastructure/cli-design.md §5.2): a switch that
+/// selects what a run means is said beside its verdict, which is the one
+/// thing the switch is meant to change on stderr.
 fn lexer_report(out: &Output) -> (String, String) {
     let stderr = String::from_utf8_lossy(&out.stderr);
-    let (report, rest): (Vec<&str>, Vec<&str>) = stderr.lines().partition(|line| line.starts_with("lexer: "));
+    let (report, rest): (Vec<&str>, Vec<&str>) =
+        stderr.lines().filter(|line| !line.starts_with("note: this run was under -Z lexer=")).partition(|line| line.starts_with("lexer: "));
     assert_eq!(report.len(), 1, "{stderr}");
     (report[0].to_string(), rest.join("\n"))
 }
@@ -100,6 +106,9 @@ fn the_linked_lexer_changes_nothing_but_who_cuts_the_tokens() {
         let ((rust_report, rust_err), (linked_report, linked_err)) = (lexer_report(&rust), lexer_report(&linked));
         assert_eq!(rust_err, linked_err, "{args:?}");
         assert_eq!(rust_report, "lexer: the Rust lexer (no scanner installed)");
+        let named = "note: this run was under -Z lexer=linked (from HEATHER_LEXER)";
+        assert!(String::from_utf8_lossy(&linked.stderr).lines().any(|l| l == named), "{args:?}");
+        assert!(!String::from_utf8_lossy(&rust.stderr).contains("note: this run was under"), "{args:?}");
         // Every source is the scanner's to answer for.
         let cut: u64 = linked_report
             .strip_prefix("lexer: the linked scanner answered for ")
@@ -318,9 +327,10 @@ fn cache_dir(tag: &str) -> std::path::PathBuf {
 fn without_the_flag_the_output_is_unchanged() {
     let out = heather(&["check", "good.hthr"]);
     assert_eq!(String::from_utf8_lossy(&out.stdout), "good.hthr: ok\n");
+    // No store: the fixtures' `.heather/` holds only their workspace file.
     assert!(!std::path::Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/.heather"
+        "/tests/fixtures/.heather/cache"
     ))
     .exists());
 }

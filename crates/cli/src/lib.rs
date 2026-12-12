@@ -18,6 +18,8 @@
 
 // `check --expectations`' reader, here so its unit tests run with the lib.
 pub mod args;
+// `.heather/config.toml` (docs/infrastructure/cli-design.md §5.1).
+pub mod config;
 pub mod expect;
 pub mod explain;
 // Untrusted Ψ→K0 exporter and `heather export-k0` driver.
@@ -33,6 +35,8 @@ pub mod semantic;
 // dirs", and a second implementation is what drifts
 // (issues/showcase-harness.md).
 pub mod showcase;
+// `-Z` and `--trace`: names for the variables that select or trace (§5.2).
+pub mod switches;
 // One prefix for every process that checks the library
 // (`docs/archive/library-world-design.md`).
 pub mod world;

@@ -161,7 +161,7 @@ fn env_is_truthy(name: &str) -> bool {
     std::env::var(name).is_ok_and(|v| !v.is_empty() && v != "0" && v != "false")
 }
 
-fn env_disables_daemon() -> bool {
+pub(crate) fn env_disables_daemon() -> bool {
     if env_is_truthy("HEATHER_NO_DAEMON") {
         return true;
     }
@@ -180,7 +180,11 @@ fn env_disables_daemon() -> bool {
 fn has_process_scoped_env() -> bool {
     // The list is the spec's: each variable declared `Daemon::Local` in
     // `args/spec.rs` (`heather help env` shows them).
-    heather_cli::args::spec::process_scoped_env().any(|k| std::env::var_os(k).is_some())
+    // `HEATHER_LIMITS=off` asks for no rail, so it scopes nothing: the test
+    // runner sets it, under rails of its own, to keep a workspace's default
+    // limits off its children.
+    heather_cli::args::spec::process_scoped_env()
+        .any(|k| std::env::var_os(k).is_some_and(|v| !(k == "HEATHER_LIMITS" && v.to_str().is_some_and(|v| v.trim() == "off"))))
 }
 
 /// Fast client entry point invoked in `main()` BEFORE `one_malloc_arena()` so

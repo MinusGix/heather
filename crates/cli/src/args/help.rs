@@ -11,7 +11,7 @@ use super::{json, spec, Arity, Command, Flag, Group, Section};
 /// The usage line of `heather` itself, before a command is known.
 pub const TOP_USAGE: &str = "usage: heather <command> [options] [arguments]";
 
-pub const TOPICS: &[&str] = &["env", "limits"];
+pub const TOPICS: &[&str] = &["env", "limits", "profiles", "-Z", "--trace", "config"];
 
 /// The codes of the refusals the front door gives, for `help --json`.
 pub const CODES: &[(&str, &str)] = &[
@@ -22,6 +22,9 @@ pub const CODES: &[(&str, &str)] = &[
     ("cli/missing-argument", "the command needs more arguments"),
     ("cli/unexpected-argument", "the command takes fewer arguments"),
     ("cli/unknown-code", "`heather explain` was given a code no page answers"),
+    ("cli/unknown-profile", "`-P` names no profile, or one whose flags the command does not take"),
+    ("cli/unknown-switch", "`-Z` or `--trace` names no switch or trace, or gives it a value it does not take"),
+    ("cli/bad-config", "the workspace's `.heather/config.toml` (or `~/.heather/config.toml`) does not read"),
 ];
 
 const WIDTH: usize = 100;
@@ -199,12 +202,17 @@ pub fn overview() -> String {
     }
     out.push_str("\nGlobal options:\n");
     row(&mut out, &spelling(&spec::LIMITS), "resource limits for this process, e.g. `dev` (`heather help limits`)", column);
+    row(&mut out, &spelling(&spec::PROFILE), "a named bundle of flags: `cached`, `inner`, or the workspace's (`heather help profiles`)", column);
+    row(&mut out, &spelling(&spec::Z), "a switch that selects what a run means (`heather help -Z`)", column);
+    row(&mut out, &spelling(&spec::TRACE), "print what a part of the run does, on stderr (`heather help --trace`)", column);
     row(&mut out, &spelling(&spec::HELP), spec::HELP.help, column);
     row(&mut out, "-V, --version", "print the version", column);
     out.push_str(
         "\n`heather help <command>` or `heather <command> --help` for a command's options.\n\
          `heather help --json` prints this whole interface as data.\n\
-         Topics: `heather help env` (environment variables), `heather help limits` (resource rails).\n",
+         Topics: `heather help env` (environment variables), `heather help limits` (resource rails),\n\
+         `heather help profiles`, `heather help -Z`, `heather help --trace`, `heather help config`\n\
+         (`.heather/config.toml`). `heather env` shows the settings a run here would take.\n",
     );
     out
 }
@@ -233,8 +241,11 @@ pub fn env() -> String {
 pub fn limits() -> String {
     let text = "Resource limits (`--limits <spec>`, or HEATHER_LIMITS)\n\n\
         Development runs of heather can take a machine's whole memory or run for hours; `--limits` \
-        caps this process with setrlimit, soft and hard, as `ulimit` would. Off unless asked for. \
-        The flag wins over the variable.\n\n\
+        caps this process with setrlimit, soft and hard, as `ulimit` would. Off unless asked for, \
+        or unless the workspace's `.heather/config.toml` sets `[defaults] limits`. The flag wins \
+        over the variable, which wins over the workspace (`HEATHER_LIMITS=off`: none). `daemon` \
+        and `watch` take only the workspace's core limit: a CPU limit would count their whole life, \
+        and the daemon keeps its own memory in bounds (HEATHER_DAEMON_SOFT_RSS_MB).\n\n\
         A spec is read left to right:\n\
         \x20 dev            memory=8G,cpu=120,core=0 (the repository's rail)\n\
         \x20 off            no limits\n\
@@ -244,6 +255,117 @@ pub fn limits() -> String {
         Examples: `--limits dev`, `--limits dev,cpu=600`, `--limits memory=16G`.\n\n\
         A limit is only ever lowered: under a 6 GiB rail, `dev` stays at 6 GiB.\n";
     text.to_string()
+}
+
+/// `heather help profiles`.
+pub fn profiles() -> String {
+    let mut out = String::from("Profiles (`-P <name>`, repeatable)\n\n");
+    out.push_str(&wrap(
+        "A profile is shorthand for flags, written where `-P` stands, so a flag after it still wins \
+         (`-P agent --format human`). The default is `exact`, and configuration cannot change it: an \
+         unflagged `heather check` is the merge gate in every checkout. The built-in profiles are the \
+         only ones that may weaken a verdict; a workspace's own (`[profile.<name>]` in \
+         `.heather/config.toml`) set presentation and resources only (`format`, `kernel-workers`, \
+         `limits`), and apply where the command takes them.",
+        0,
+        0,
+    ));
+    out.push_str("\n\n");
+    for (name, flags, about) in crate::config::BUILTIN_PROFILES {
+        let flags = if flags.is_empty() { "(no flags)".to_string() } else { flags.join(" ") };
+        row(&mut out, name, &format!("{about}; {flags}"), 10);
+    }
+    if let Ok(Some(ws)) = crate::config::discover(&std::env::current_dir().unwrap_or_default()) {
+        for p in &ws.profiles {
+            let mut flags = Vec::new();
+            if let Some(f) = &p.settings.format {
+                flags.push(format!("--format {f}"));
+            }
+            if let Some(n) = p.settings.kernel_workers {
+                flags.push(format!("--kernel-workers {n}"));
+            }
+            if let Some(l) = &p.settings.limits {
+                flags.push(format!("--limits {l}"));
+            }
+            let about = p.about.as_deref().unwrap_or("this workspace's");
+            row(&mut out, &p.name, &format!("{about}; {}", flags.join(" ")), 10);
+        }
+    }
+    out
+}
+
+/// `heather help -Z`.
+pub fn z() -> String {
+    let mut out = String::from("Switches (`-Z <name>=<value>`, repeatable; unstable)\n\n");
+    out.push_str(&wrap(
+        "A `-Z` switch selects what a run means: which evaluator reads values, which lexer cuts \
+         tokens. Each one in effect is named beside the run's verdicts (`note: this run was under \
+         -Z lexer=linked`, and `z` in each JSON verdict), with its source when its old variable set \
+         it. A run under one is never served by a resident daemon. The old variables stay as aliases.",
+        0,
+        0,
+    ));
+    out.push_str("\n\n");
+    for s in spec::Z_SWITCHES {
+        row(&mut out, &format!("{}={}", s.name, s.values.join("|")), &format!("{} (was {})", s.help, s.var), 34);
+    }
+    out
+}
+
+/// `heather help --trace`.
+pub fn trace() -> String {
+    let mut out = String::from("Traces (`--trace <name[=value],...>`, or HEATHER_TRACE)\n\n");
+    out.push_str(&wrap(
+        "A trace prints what a part of the run does, on stderr, and never changes a verdict, so it \
+         may come from the environment too. Each is a name for an older variable, which still works.",
+        0,
+        0,
+    ));
+    out.push_str("\n\n");
+    for t in spec::TRACES {
+        let name = match t.value {
+            spec::TraceValue::None => t.name.to_string(),
+            spec::TraceValue::Optional(v) => format!("{}[={v}]", t.name),
+            spec::TraceValue::Required(v) => format!("{}={v}", t.name),
+        };
+        row(&mut out, &name, &format!("{} (was {})", t.help, t.var), 40);
+    }
+    out
+}
+
+/// `heather help config`.
+pub fn config() -> String {
+    let mut out = String::from("Workspace configuration (`.heather/config.toml`)\n\n");
+    out.push_str(&wrap(
+        "heather reads the nearest `.heather/config.toml` above the working directory; that \
+         directory is the workspace. Outside one, heather behaves as it always has. `heather env` \
+         shows what a run here takes and from where. The file is not a package manifest:",
+        0,
+        0,
+    ));
+    out.push_str(
+        "\n\n\
+         \x20 [paths]\n\
+         \x20 search = [\"lib/std\", \"lib\"]      # the default search path, joined to the workspace root\n\n\
+         \x20 [defaults]\n\
+         \x20 limits = \"dev\"                   # the default `--limits` (HEATHER_LIMITS and the flag win)\n\
+         \x20 kernel-workers = 8               # the default `--kernel-workers`\n\
+         \x20 format = \"human\"                 # the default `check --format`\n\n\
+         \x20 [profile.agent]                  # `-P agent`: presentation and resources only\n\
+         \x20 format = \"short\"\n\n\
+         \x20 [x]                              # repository tasks (listed by `heather env`)\n\
+         \x20 test = { run = \"scripts/test\", about = \"Rust tests\" }\n\n",
+    );
+    out.push_str(&wrap(
+        "Nothing in the file can weaken a verdict or select its meaning (a cache, stale images, \
+         `-Z`): those are given on the command line. A key the file has no use for is refused \
+         (error[cli/bad-config]), not skipped. `~/.heather/config.toml` may set `[defaults] format` \
+         only, and never makes a directory a workspace.",
+        0,
+        0,
+    ));
+    out.push('\n');
+    out
 }
 
 fn flag_json(flag: &Flag) -> String {
@@ -320,6 +442,25 @@ pub fn spec_json() -> String {
         ("env", json::array(env)),
         ("codes", json::array(codes)),
         ("topics", json::strings(TOPICS.iter().copied())),
+        ("profiles", json::array(crate::config::BUILTIN_PROFILES.iter().map(|(name, flags, about)| {
+            json::object(&[("name", json::string(name)), ("flags", json::strings(flags.iter().copied())), ("about", json::string(about))])
+        }))),
+        ("z", json::array(spec::Z_SWITCHES.iter().map(|s| {
+            json::object(&[("name", json::string(s.name)), ("values", json::strings(s.values.iter().copied())), ("alias", json::string(s.var)), ("help", json::string(s.help))])
+        }))),
+        ("traces", json::array(spec::TRACES.iter().map(|t| {
+            let value = match t.value {
+                spec::TraceValue::None => json::null(),
+                spec::TraceValue::Optional(v) | spec::TraceValue::Required(v) => json::string(v),
+            };
+            json::object(&[
+                ("name", json::string(t.name)),
+                ("value", value),
+                ("value_required", json::bool(matches!(t.value, spec::TraceValue::Required(_)))),
+                ("alias", json::string(t.var)),
+                ("help", json::string(t.help)),
+            ])
+        }))),
     ]);
     out.push('\n');
     out

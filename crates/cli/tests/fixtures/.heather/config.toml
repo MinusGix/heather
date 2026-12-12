@@ -1,0 +1,6 @@
+# The CLI tests' fixtures are a workspace of their own, so the checkout's
+# `.heather/config.toml` (its search path, its default limits) does not
+# reach the runs these tests make here: a fixture's run means what it meant
+# before workspaces existed, with no search path unless the test passes -L.
+[paths]
+search = []

@@ -235,7 +235,7 @@ impl Flag {
         self.name == word || self.aliases.contains(&word)
     }
 
-    fn one_letter(&self) -> bool {
+    pub(crate) fn one_letter(&self) -> bool {
         self.name.len() == 2 && !self.name.starts_with("--")
     }
 }
@@ -458,6 +458,14 @@ pub fn front_door(args: &[String]) -> Result<Outcome, CliError> {
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
+        // A one-letter global with its value attached (`-Zlexer=linked`,
+        // `-Pinner`).
+        if let Some(f) = spec::GLOBAL_FLAGS.iter().find(|f| f.one_letter() && a.len() > 2 && a.starts_with(f.name)) {
+            leading.push(f.name.to_string());
+            leading.push(a[2..].trim_start_matches('=').to_string());
+            i += 1;
+            continue;
+        }
         match spec::GLOBAL_FLAGS.iter().find(|f| f.spelled(a.split('=').next().unwrap_or(a))) {
             Some(f) if f.name == "--help" => return Ok(print_stdout(help::overview())),
             Some(f) if matches!(f.arity, Arity::Value(..)) && !a.contains('=') => {
@@ -513,7 +521,41 @@ pub fn front_door(args: &[String]) -> Result<Outcome, CliError> {
     // read the command first.
     let at = matches.path.len();
     canonical.splice(at..at, leading);
-    Ok(Outcome::Run(canonical))
+    expand_profiles(&matches.path, canonical).map(Outcome::Run)
+}
+
+/// Replaces each `-P <name>` of a canonical line with the flags its profile
+/// stands for (`crate::config::profile_flags`), where it stood, so a flag
+/// written after it still wins (`-P agent --format human`), and reads the
+/// result again: what reaches a command never says `-P`. A workspace file
+/// that does not read refuses every command (`error[cli/bad-config]`), as
+/// Cargo refuses a bad `.cargo/config.toml`.
+fn expand_profiles(path: &[&'static Command], canonical: Vec<String>) -> Result<Vec<String>, CliError> {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let workspace = crate::config::discover(&cwd)?;
+    crate::config::user()?;
+    let at = path.len();
+    let end = canonical[at..].iter().position(|w| w == "--").map_or(canonical.len(), |p| p + at);
+    if !canonical[at..end].iter().any(|w| w == "-P") {
+        return Ok(canonical);
+    }
+    let command = *path.last().expect("a command");
+    let takes = |flag: &str| command.flag(flag).is_some();
+    let mut words = Vec::new();
+    let mut i = at;
+    while i < canonical.len() {
+        if i < end && canonical[i] == "-P" {
+            let name = canonical.get(i + 1).map(String::as_str).unwrap_or("");
+            words.extend(crate::config::profile_flags(name, workspace.as_ref(), &command_name(path)[8..], &takes)?);
+            i += 2;
+        } else {
+            words.push(canonical[i].clone());
+            i += 1;
+        }
+    }
+    let matches = read(path.to_vec(), &words)?;
+    check_counts(&matches)?;
+    Ok(matches.canonical())
 }
 
 fn print_stdout(text: String) -> Outcome {
@@ -547,6 +589,10 @@ fn help_command(args: &[String]) -> Result<String, CliError> {
         [] => Ok(help::overview()),
         ["env"] => Ok(help::env()),
         ["limits"] => Ok(help::limits()),
+        ["profiles"] => Ok(help::profiles()),
+        ["-Z" | "z"] => Ok(help::z()),
+        ["--trace" | "trace"] => Ok(help::trace()),
+        ["config"] => Ok(help::config()),
         [name, more @ ..] => {
             let Some(command) = spec::command(name) else {
                 let mut err = CliError::new("cli/unknown-command", format!("no command or help topic `{name}`"));

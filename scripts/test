@@ -97,6 +97,13 @@ fi
 
 SKIP=()
 PR_BASE=
+# Every `heather` this runner starts is under the runner's own rails (the
+# `ulimit`s below and run-test-targets.mjs'). Inside this checkout
+# `.heather/config.toml` gives an unflagged `heather` the `dev` rail by
+# default, whose CPU limit is below what the library gate and the native
+# gates need, so the children take none of it unless the caller asked for
+# limits of their own.
+export HEATHER_LIMITS="${HEATHER_LIMITS:-off}"
 TEST_ARGS=()
 CARGO_FLAGS=()
 TEST_LANE=full

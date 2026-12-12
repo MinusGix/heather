@@ -195,6 +195,8 @@ def limits():
 def run(cmd, log, workers="1"):
     """Run `cmd` under the rails; returns (exit code, CPU seconds, wall, peak_rss_kib)."""
     env = dict(os.environ, HEATHER_KERNEL_WORKERS=workers)
+    # The rails are `limits()`; not the workspace's default `heather` rail.
+    env.setdefault("HEATHER_LIMITS", "off")
     env.pop("HEATHER_DAEMON_SOCKET", None)
     env.pop("HEATHER_SUITE_DAEMON_SOCKET", None)
     start = time.monotonic()

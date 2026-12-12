@@ -103,9 +103,13 @@ def run_one(heather, row, extra, mem_gib, cpu_secs, quiet):
         # same hazard wearing a different hat.
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
+    # The rails are `limits()`; not the workspace's default `heather` rail
+    # (`.heather/config.toml`), whose CPU limit could be the lower one.
+    env = dict(os.environ)
+    env.setdefault("HEATHER_LIMITS", "off")
     t0 = time.perf_counter()
     p = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         text=True, preexec_fn=limits)
+                         text=True, preexec_fn=limits, env=env)
     output = p.stdout.read()
     _, status, ru = os.wait4(p.pid, 0)
     code = os.waitstatus_to_exitcode(status)

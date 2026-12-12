@@ -225,6 +225,8 @@ fn the_daemon_runs_locally_under_the_same_variables_as_before() {
         "HEATHER_VALUE_METRICS", "HEATHER_RELOCATION_AUDIT", "HEATHER_RELOCATION_DEBUG", "HEATHER_MERKLE_SHARE",
         "HEATHER_MODULE_WORKERS", "HEATHER_TIMINGS", "HEATHER_TIMINGS_DIR", "HEATHER_ELF_ALLOCATOR",
         "HEATHER_OPTIMIZE", "HEATHER_OPTIMIZE_TRACE", "HEATHER_READS", "HEATHER_READ_TRACE",
+        // P2: `--trace`'s variable. It names traces that were local, so it is.
+        "HEATHER_TRACE",
     ];
     let mut now: Vec<&str> = spec::process_scoped_env().collect();
     before.sort();
