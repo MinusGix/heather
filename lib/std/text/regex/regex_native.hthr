@@ -26,6 +26,9 @@
 // - **The frontend.** `native_regex def name = "…";` declares what
 //   `regex def` does (`name`, `name::term`) and the table, its check, its size
 //   and `name::native`, that theorem at the expression, each by evaluation.
+//   `native_matcher def` also declares the layout as constants and
+//   `owned fn name_run(s)` walking them, compiled with its tables in its code
+//   (`name::run_native`; the end of this file).
 //
 // The bytes are the letters. An expression whose ranges stay in ASCII means
 // the same on UTF-8 text as on its scalar values; one with a range above 127
@@ -483,5 +486,57 @@ fn native_regex(name: String, source: String) → Tac<List<Decl>> {
     match Regex::parse(source) {
         None => fail("native_regex: `" ++ source ++ "` is not a regular expression (an unclosed `(` or `[`, a stray `)` or postfix operator, or a trailing backslash)", []),
         Some(r) => native_regex_found(name, source, r, r.table(1000)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A self-contained matcher: `native_matcher def name = "…";` declares
+// everything `native_regex def` does, and the table's two lists as
+// constants (`name::classes()`, `name::words()`, literal `u64`s) with an
+// `owned fn name_run(s)` that walks them. Compiled, its tables are laid out
+// in its code (constant table reads, issues/rt-fixed-arrays-and-tables.md),
+// so a caller passes only the bytes. `name::run_native` says it answers 1
+// exactly on the byte strings the expression denotes. The text's names
+// resolve where the `native_matcher def` is, so its module imports `owned`
+// (whose `owned fn` the text uses) and `regex_native`.
+
+fn native_matcher_text(name: String, T: Table) → String {
+    let t = name ++ "::table()";
+    let run = name ++ "_run";
+    let cs = name ++ "::classes()";
+    let ws = name ++ "::words()";
+    "fn " ++ cs ++ " → List<u64> { [" ++ Regex::commas(T.classes(), nat_key) ++ "] }\n"
+        ++ "fn " ++ ws ++ " → List<u64> { [" ++ Regex::commas(T.flat(), nat_key) ++ "] }\n"
+        ++ "owned fn " ++ run ++ "(s: List<u8>) → u64 {\n"
+        ++ "    let mut o: u64 = 0;\n"
+        ++ "    for b in s {\n"
+        ++ "        let c: u64 = " ++ cs ++ ".nth(b.as_u64().toNat()).unwrap_or(0);\n"
+        ++ "        o := " ++ ws ++ ".nth((o + c).toNat()).unwrap_or(0);\n"
+        ++ "    }\n"
+        ++ "    " ++ ws ++ ".nth(o.toNat()).unwrap_or(0)\n"
+        ++ "}\n"
+        ++ "theorem " ++ name ++ "::code(s: List<u8>): " ++ run ++ "(s) = regex_run(" ++ cs ++ ", " ++ ws ++ ", s) { refl }\n"
+        ++ "theorem " ++ name ++ "::classes_laid(): " ++ cs ++ " = Table::class_words(" ++ t ++ ") { refl }\n"
+        ++ "theorem " ++ name ++ "::words_laid(): " ++ ws ++ " = Table::words(" ++ t ++ ") { refl }\n"
+        ++ "theorem " ++ name ++ "::run_native(s: List<u8>): " ++ run ++ "(s) = 1 ↔ Regex::Denotes(" ++ name ++ "::term, Regex::codes(s)) {\n"
+        ++ "    j(sym(trans(" ++ name ++ "::code(s), Regex::run_at(" ++ name ++ "::classes_laid(), " ++ name ++ "::words_laid(), s))), λ x _ => x = 1 ↔ Regex::Denotes("
+        ++ name ++ "::term, Regex::codes(s)), " ++ name ++ "::native(s))\n"
+        ++ "}\n"
+}
+
+// `regex_run` at equal lists.
+theorem Regex::run_at({cs1, cs2, ws1, ws2: List<u64>}, ec: cs1 = cs2, ew: ws1 = ws2, s: List<u8>): regex_run(cs1, ws1, s) = regex_run(cs2, ws2, s) {
+    rewrite(ec, ew, refl)
+}
+
+fn native_matcher_found(name: String, source: String, r: Regex, T: Table) → Tac<List<Decl>> {
+    let ds <- native_regex_found(name, source, r, T);
+    pure(ds ++ [Decl(AsSource(native_matcher_text(name, T)), name ++ "::run_native", [], NatLit(0), NatLit(0))])
+}
+
+fn native_matcher(name: String, source: String) → Tac<List<Decl>> {
+    match Regex::parse(source) {
+        None => fail("native_matcher: `" ++ source ++ "` is not a regular expression (an unclosed `(` or `[`, a stray `)` or postfix operator, or a trailing backslash)", []),
+        Some(r) => native_matcher_found(name, source, r, r.table(1000)),
     }
 }

@@ -15,7 +15,8 @@
 // the byte strings the expression denotes. `heather eval` prints the lists
 // a C program embeds (`hex::table().flat()`, `hex::table().classes()`);
 // `crates/cli/tests/native_owned.rs` does that, links the routine and
-// checks it against C matchers written by hand.
+// checks it against C matchers written by hand, and links `hex_run` and
+// `ident_run` the same way with no tables passed.
 import logic;
 import bool;
 import nat;
@@ -23,17 +24,21 @@ import omega;
 import list;
 import option;
 import bitvec;
+import owned;
 import regex;
 import regex_language;
 import regex_dfa;
 import regex_table;
 import regex_native;
 
-// `native_regex def` declares each expression's table, its check, its size
-// and the theorem about the native code at it (`hex::native`), each by
-// evaluation.
-native_regex def hex = "[0-9a-f]+";
-native_regex def ident = "[a-z_][a-z0-9_]*";
+// `native_matcher def` declares what `native_regex def` does (each
+// expression's table, its check, its size and the theorem about the native
+// code at it, `hex::native`, each by evaluation) and a self-contained
+// matcher: `hex_run(s)`, an `owned fn` whose two tables are constants laid
+// out in its compiled code, so a C caller passes only the bytes
+// (`uint64_t hex_run(const uint8_t *s, uint64_t s_len);`).
+native_matcher def hex = "[0-9a-f]+";
+native_matcher def ident = "[a-z_][a-z0-9_]*";
 
 // What `hex::native` says, restated: given `hex`'s table, the native code
 // answers 1 exactly on the byte strings `[0-9a-f]+` denotes.
@@ -43,3 +48,7 @@ theorem hex_native(s: List<u8>): regex_run(hex::table().class_words(), hex::tabl
 theorem ident_matches(s: List<u8>): regex_run(ident::table().class_words(), ident::table().words(), s) = (BitVec::ofNat(bit(ident::term.matches(Regex::codes(s)))): u64) {
     ident::term.native_matches(ident::table(), ident::checked(), ident::fits(), s)
 }
+
+// The self-contained matcher, restated: it answers 1 exactly on the byte
+// strings `[a-z_][a-z0-9_]*` denotes.
+theorem ident_run_native(s: List<u8>): ident_run(s) = 1 ↔ ident::term.Denotes(Regex::codes(s)) { ident::run_native(s) }

@@ -9,7 +9,8 @@
 //! real standard output; one of them allocates its own buffer out of the
 //! arena its ELF reserves (examples/owned-native/fresh.hthr). One routine
 //! matches every checked regular expression's table
-//! (lib/std/text/regex/regex_native.hthr, examples/owned-native/matchers.hthr).
+//! (lib/std/text/regex/regex_native.hthr, examples/owned-native/matchers.hthr);
+//! a self-contained matcher carries its own table in its code.
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -696,6 +697,76 @@ int main(void) {{
 "#)).unwrap();
     let binary = dir.join("main");
     let linked = Command::new("cc").args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]).arg(&driver).arg(&assembly).arg("-o").arg(&binary)
+        .output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    let out = Command::new(&binary).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// Self-contained matchers (`native_matcher def`, examples/owned-native/matchers.hthr):
+// `hex_run` and `ident_run` carry their tables in their code, so C passes
+// only the bytes; each agrees with a C matcher written by hand on random
+// strings over an alphabet crossing every class, and on every single byte.
+#[test]
+fn owned_native_matchers_carry_their_tables() {
+    let dir = scratch("matchers");
+    let mut objects = Vec::new();
+    for name in ["hex_run", "ident_run"] {
+        let assembly = dir.join(format!("{name}.s"));
+        let stdout = compiled_in(MATCHERS, name, &["--asm", assembly.to_str().unwrap()]);
+        let declaration = format!("uint64_t {name}(const uint8_t *p1, uint64_t p1_len);");
+        assert!(stdout.contains(&declaration), "{stdout}");
+        objects.push(assembly);
+    }
+    let driver = dir.join("main.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+#include <stdio.h>
+#include <stddef.h>
+uint64_t hex_run(const uint8_t *s, uint64_t s_len);
+uint64_t ident_run(const uint8_t *s, uint64_t s_len);
+
+static int is_hex(uint8_t b) { return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f'); }
+static int is_lower(uint8_t b) { return b >= 'a' && b <= 'z'; }
+static uint64_t hex_ref(const uint8_t *s, size_t n) {
+    if (n == 0) return 0;
+    for (size_t i = 0; i < n; ++i) if (!is_hex(s[i])) return 0;
+    return 1;
+}
+static uint64_t ident_ref(const uint8_t *s, size_t n) {
+    if (n == 0 || !(is_lower(s[0]) || s[0] == '_')) return 0;
+    for (size_t i = 1; i < n; ++i) if (!(is_lower(s[i]) || (s[i] >= '0' && s[i] <= '9') || s[i] == '_')) return 0;
+    return 1;
+}
+
+static uint64_t state = 1;
+static uint64_t next(void) { state = state * UINT64_C(6364136223846793005) + 1; return state >> 33; }
+
+int main(void) {
+    static const uint8_t alphabet[] = "/09:`afgz{_A \xff";
+    uint8_t buf[16];
+    unsigned hex_hits = 0, ident_hits = 0;
+    for (unsigned t = 0; t < 100000; ++t) {
+        size_t n = next() % 12;
+        for (size_t i = 0; i < n; ++i) buf[i] = alphabet[next() % (sizeof alphabet - 1)];
+        uint64_t h = hex_run(buf, n), d = ident_run(buf, n);
+        if (h != hex_ref(buf, n)) { printf("hex: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)h); return 3; }
+        if (d != ident_ref(buf, n)) { printf("ident: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)d); return 4; }
+        hex_hits += (unsigned)h;
+        ident_hits += (unsigned)d;
+    }
+    for (unsigned b = 0; b < 256; ++b) {
+        uint8_t c = (uint8_t)b;
+        if (hex_run(&c, 1) != hex_ref(&c, 1) || ident_run(&c, 1) != ident_ref(&c, 1)) { printf("byte %u\n", b); return 6; }
+    }
+    if (hex_hits < 1000 || hex_hits > 99000 || ident_hits < 1000 || ident_hits > 99000) { printf("hits %u %u\n", hex_hits, ident_hits); return 5; }
+    printf("matchers agree with C: %u and %u matches\n", hex_hits, ident_hits);
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("main");
+    let linked = Command::new("cc").args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]).arg(&driver).args(&objects).arg("-o").arg(&binary)
         .output().unwrap();
     assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
     let out = Command::new(&binary).output().unwrap();

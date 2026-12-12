@@ -147,6 +147,18 @@ heather eval examples/owned-native/matchers.hthr 'hex::table().flat()'
 # [0, 6, 12, 6, 12, 6, 0, 6, 6, 6, 6, 6, 1, 6, 12, 6, 12, 6, 0, 18, 18, 18, 18, 18]
 ```
 
+The same two expressions are declared by `native_matcher def`, which also
+writes each table's two lists as constants and an `owned fn hex_run(s)`
+that walks them; `T.nth(i).unwrap_or(d)` on a constant list compiles to a
+table laid out in the code (`Stmt::Table`), so the routine is
+self-contained, and `hex::run_native` says it answers 1 exactly on the
+strings the expression denotes:
+
+```sh
+heather compile-owned examples/owned-native/matchers.hthr hex_run --asm hex_run.s
+# C: uint64_t hex_run(const uint8_t *s, uint64_t s_len);
+```
+
 `mode1.hthr` and `mode1_loop.hthr` are Mode 1 of the same design (stages D3
 and D3-loops): a specification, an `owned fn` meeting it, and the lemma a
 foreign object's proof meets it through. `crates/cli/tests/native_lift_obj.rs`

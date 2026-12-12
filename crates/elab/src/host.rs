@@ -7029,19 +7029,15 @@ impl HostMut<'_> {
                 heather_syntax::Item::Decl(d) => (self.elab_decl(d), d.span),
                 heather_syntax::Item::Instance(i) => (crate::traits::ClassesMut(self).elab_instance(i), i.span),
                 heather_syntax::Item::Inductive(i) => (self.elab_inductive(i), i.span),
-                // `register def x: T = e;`, the built-in prefix only: a
-                // group that enters what it declares in a registry
-                // (`generate decidable_eq(T);`'s `T::same_reflection`).
-                heather_syntax::Item::Prefixed(p)
-                    if prefix_name(&p.generator) == "register"
-                        && matches!(p.generator.kind, heather_syntax::ExprKind::Var(_))
-                        && !matches!(self.resolve_name("register"), crate::NameRes::Found(_)) =>
-                {
-                    (self.elab_registered_def(&p.decl), p.decl.span)
-                }
+                // A prefixed item, as written at the `generate`: the built-in
+                // `register def x: T = e;` (a group that enters what it
+                // declares in a registry, `generate decidable_eq(T);`'s
+                // `T::same_reflection`) or a generator in scope, run in
+                // turn, such as `owned fn` (`native_matcher def`'s matcher).
+                heather_syntax::Item::Prefixed(p) => (self.elab_prefixed(p), p.decl.span),
                 _ => {
                     return err(
-                        "its source may hold only `fn`, `theorem`, `instance`, `inductive`, `record` and `register def` items",
+                        "its source may hold only `fn`, `theorem`, `instance`, `inductive`, `record` and prefixed (`register def`, `owned fn`, …) items",
                         span,
                     )
                 }

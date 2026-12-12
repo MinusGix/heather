@@ -1,0 +1,28 @@
+// Self-contained native matchers (`native_matcher def`,
+// lib/std/text/regex/regex_native.hthr): the table's lists are constants
+// and `name_run` reads them, laid out in its compiled code.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import bitvec;
+import owned;
+import regex;
+import regex_language;
+import regex_dfa;
+import regex_table;
+import regex_native;
+
+native_matcher def hexm = "[0-9a-f]+";
+
+// The matcher by evaluation: a hit, a miss, and the empty string.
+theorem hexm_hit(): hexm_run([0x61, 0x30]) = 1 { refl }
+theorem hexm_miss(): hexm_run([0x61, 0x67]) = 0 { refl }
+theorem hexm_empty(): hexm_run([]) = 0 { refl }
+
+// What the generator states, restated at its expression.
+theorem hexm_native(s: List<u8>): hexm_run(s) = 1 ↔ hexm::term.Denotes(Regex::codes(s)) { hexm::run_native(s) }
+
+theorem hexm_checked(): owned::check_prog_ok(hexm_run::schema, hexm_run::program, [True, True]) = True { hexm_run::checked }
+theorem hexm_placed(): owned::place_prog_ok(hexm_run::schema, hexm_run::program) = True { hexm_run::placed }
