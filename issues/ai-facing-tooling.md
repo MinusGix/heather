@@ -5,7 +5,7 @@ labels: [tooling,design,meta,diagnostics]
 area: tactics
 milestone: [tac-general]
 created: 2026-08-05
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 Direction issue, not scheduled — filed from the 2026-08-05 riff (while the
@@ -136,3 +136,4 @@ structured-output conventions.
 - 2026-11-02: grind's failure report is the first instance (docs/tactics/grind-design.md §4): each side's class, every class with its members, the facts read and not, and the equation that would close it, as Note data; see [[grind-port]].
 - 2026-12-11: Design proposal for the whole CLI surface, filed as [[cli-frontend-redesign]] (docs/infrastructure/cli-design.md): its phase P1 is this issue's `heather check --json` loop primitive, as a versioned JSONL event stream shared with the LSP.
 - 2026-12-11: The loop primitive landed (P1 of [[cli-frontend-redesign]]): `heather check --format json` (or `--json`) prints a JSONL event stream on stdout (notices, diagnostics, a verdict per target, an end). Each diagnostic carries a `family/name` code (`conv/mismatch`, `resolve/unbound`, `tactic/omega`), its position and byte range, its repeat count and its rendering. An unsolved-goal diagnostic carries each goal's name, statement and context as data. The verdict is the `ok` line typed. `--format short` is one line per diagnostic. `heather explain <code>` prints a code's page (`docs/diagnostics/`), and the LSP publishes the same codes. Still open here: `heather ctx`, and module events in the stream.
+- 2026-12-12: Records landed (P3 of [[cli-frontend-redesign]]): every `check` in a workspace keeps its event stream (`heather show run:last`, `#d3`, `#goals`, `#timings`), so an agent fetches a fact instead of re-running the check; `--max-output` bounds what a run prints (the checkout's `-P agent` sets 16KiB) and says where the rest is; `check @failed` re-checks the last run's refusals; a rail stop is a coded diagnostic with exit 3 naming the running declaration.

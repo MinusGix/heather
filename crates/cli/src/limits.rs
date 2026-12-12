@@ -29,7 +29,9 @@
 //! them.
 //!
 //! Each limit is set as both the soft and the hard limit, as `ulimit` does,
-//! and only ever lowered: a limit above the one the process already has
+//! except that the CPU limit's soft one is [`CPU_MARGIN`] seconds under the
+//! hard one, so a run at the rail is told (`SIGXCPU`) and can say so
+//! (`rails.rs`) before it is killed; and each is only ever lowered: a limit above the one the process already has
 //! keeps the one it has. The limits are the process's from then on and its
 //! children's, and a run that executes itself again keeps them, with the
 //! CPU time it has used.
@@ -251,16 +253,30 @@ pub fn mark_inherited() {
 
 #[cfg(unix)]
 fn apply(limits: &Limits) -> Result<(), String> {
-    for (name, resource, value) in [
-        ("memory", libc::RLIMIT_AS, limits.memory),
-        ("cpu", libc::RLIMIT_CPU, limits.cpu),
-        ("core", libc::RLIMIT_CORE, limits.core),
+    for (name, resource, value, warned) in [
+        ("memory", libc::RLIMIT_AS, limits.memory, false),
+        ("cpu", libc::RLIMIT_CPU, limits.cpu, true),
+        ("core", libc::RLIMIT_CORE, limits.core, false),
     ] {
         if let Some(value) = value {
-            lower(resource, value).map_err(|err| format!("could not set the {name} limit: {err}"))?;
+            lower(resource, value, warned).map_err(|err| format!("could not set the {name} limit: {err}"))?;
         }
     }
     Ok(())
+}
+
+/// CPU-seconds between the soft CPU limit and the hard one. At the soft
+/// limit Linux sends `SIGXCPU`, and the rail's watcher (`rails.rs`) says
+/// what the run was doing and ends it with exit code 3; at the hard one it
+/// sends `SIGKILL`, which nothing sees. Two CPU-seconds are a quarter of a
+/// second of wall time at eight busy threads, against the milliseconds the
+/// report takes. A limit of a few seconds keeps soft and hard equal.
+pub const CPU_MARGIN: u64 = 2;
+
+/// The soft limit for a hard one: [`CPU_MARGIN`] under it where it is
+/// above twice the margin.
+pub fn soft_cpu(hard: u64) -> u64 {
+    if hard > 2 * CPU_MARGIN { hard - CPU_MARGIN } else { hard }
 }
 
 #[cfg(not(unix))]
@@ -268,14 +284,15 @@ fn apply(_: &Limits) -> Result<(), String> {
     Err("resource limits are set with `setrlimit`, which this platform does not have".into())
 }
 
-/// Sets `resource`'s soft and hard limit to `value`, or to the hard limit
-/// the process already has where that is lower.
+/// Sets `resource`'s hard limit to `value`, or to the hard limit the
+/// process already has where that is lower, and its soft limit to the same,
+/// or, `warned`, to [`soft_cpu`] of it (the CPU limit's warning).
 ///
 /// The one place the crate's `unsafe_code = "deny"` is lifted
 /// (`Cargo.toml`): `getrlimit` and `setrlimit` are foreign functions.
 #[cfg(unix)]
 #[allow(unsafe_code)]
-fn lower(resource: RlimitResource, value: u64) -> std::io::Result<()> {
+fn lower(resource: RlimitResource, value: u64, warned: bool) -> std::io::Result<()> {
     let mut now = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
     // SAFETY: `now` is a valid, writable `rlimit` for the call's duration,
     // and `resource` is one of libc's own constants.
@@ -284,7 +301,8 @@ fn lower(resource: RlimitResource, value: u64) -> std::io::Result<()> {
     }
     let wanted = libc::rlim_t::try_from(value).unwrap_or(libc::RLIM_INFINITY);
     let at = if now.rlim_max == libc::RLIM_INFINITY { wanted } else { wanted.min(now.rlim_max) };
-    let new = libc::rlimit { rlim_cur: at, rlim_max: at };
+    let soft = if !warned || at == libc::RLIM_INFINITY { at } else { soft_cpu(at as u64) as libc::rlim_t };
+    let new = libc::rlimit { rlim_cur: soft, rlim_max: at };
     // SAFETY: `new` is a valid `rlimit` for the call's duration; it never
     // raises the hard limit, which is all the call could refuse.
     if unsafe { libc::setrlimit(resource, &new) } != 0 {
@@ -296,9 +314,9 @@ fn lower(resource: RlimitResource, value: u64) -> std::io::Result<()> {
 /// The type libc gives the resource argument: glibc's is an enum of its
 /// own, every other libc's an `int`.
 #[cfg(all(unix, target_os = "linux", target_env = "gnu"))]
-type RlimitResource = libc::__rlimit_resource_t;
+pub(crate) type RlimitResource = libc::__rlimit_resource_t;
 #[cfg(all(unix, not(all(target_os = "linux", target_env = "gnu"))))]
-type RlimitResource = libc::c_int;
+pub(crate) type RlimitResource = libc::c_int;
 
 #[cfg(test)]
 mod tests {

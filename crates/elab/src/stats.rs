@@ -664,7 +664,33 @@ pub(crate) fn set_value_metrics_source(source: Option<ValueMetrics>) {
 
 /// Open a scope. Free (one branch, no clock, no allocation) when collection is
 /// off, so an item bracket is paid only by a run that asked for one.
+/// The declaration begun last, in any thread, kept whether or not anything
+/// is collected: a run stopped at a resource rail says what it was doing
+/// (`crates/cli/src/rails.rs`). One uncontended lock and a copy into a
+/// reused buffer per declaration.
+static RUNNING: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// `module::item` of the declaration begun last, if one was. Never blocks:
+/// a reader at a rail does not wait on a thread that may never run again.
+pub fn running() -> Option<String> {
+    RUNNING.try_lock().ok().filter(|s| !s.is_empty()).map(|s| s.clone())
+}
+
+fn note_running(module: &str, item: &str) {
+    if let Ok(mut s) = RUNNING.lock() {
+        s.clear();
+        if !module.is_empty() {
+            s.push_str(module);
+            s.push_str("::");
+        }
+        s.push_str(item);
+    }
+}
+
 pub fn scope(kind: ScopeKind, module: &str, item: &str) -> ScopeGuard {
+    if kind == ScopeKind::Item {
+        note_running(module, item);
+    }
     let (explicit, ambient) = REG.with(|r| (r.collecting.get(), r.dump_to.is_some()));
     if !explicit && !ambient {
         return ScopeGuard { open: None };

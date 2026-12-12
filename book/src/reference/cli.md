@@ -21,12 +21,35 @@ closure. Important options:
 | `--timings <file.tsv>` | Write per-declaration and run attribution |
 | `--kernel-workers <n>` | Set proof-checking worker count |
 | `--format human\|short\|json` | How the run is printed; `--json` is `--format json` |
+| `--max-output <size>` | Print at most this much of the diagnostics (`16KiB`); the record keeps all |
 | `-P <profile>` | A named bundle of flags (below) |
 
-Exit status is 0 for success, 1 for source diagnostics, and 2 for invocation
-or loading failures. Every diagnostic carries a code such as
-`error[conv/mismatch]`, and `heather explain conv/mismatch` says what it
-means and what usually fixes it.
+A target may be `@failed`: the files the last recorded `check` refused.
+
+Exit status is 0 for success, 1 for source diagnostics, 2 for invocation
+or loading failures, 3 for a run stopped at a resource limit
+(`error[rail/cpu]`, `error[rail/memory]`), 4 for an internal error
+(`error[internal/panic]`), and 130 for an interrupt. Every diagnostic
+carries a code such as `error[conv/mismatch]`, and
+`heather explain conv/mismatch` says what it means and what usually fixes
+it.
+
+## Run records
+
+Inside a workspace every `check` keeps what it reported under
+`target/heather/runs/`, so a fact computed once is fetched rather than
+computed again:
+
+```text
+heather show run:last              # the last run, every diagnostic in full
+heather show run:last#d3           # one diagnostic (a short line ends with its id)
+heather show run:last#goals        # every open goal
+heather show run:-2 --format json  # the run before, as its event stream
+heather show runs                  # the records kept
+```
+
+The newest 20 are kept; `[runs] keep = <n>` in the workspace file changes
+that, and `HEATHER_RUNS=off` records nothing.
 
 ## Profiles
 
@@ -40,7 +63,7 @@ still wins:
 | `inner` | `--cache --accept-stale-images` |
 
 A workspace may add profiles of its own that set presentation and
-resources (`format`, `kernel-workers`); `heather help profiles` lists the
+resources (`format`, `max-output`, `kernel-workers`); `heather help profiles` lists the
 ones in effect.
 
 ## Workspace configuration

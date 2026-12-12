@@ -4,7 +4,7 @@ status: open
 labels: [tooling,cli,ai,design,diagnostics]
 area: infrastructure
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 The `heather` CLI grew one subcommand at a time: nineteen subcommands,
@@ -46,3 +46,4 @@ unchanged) and P1 (events, codes and `check --json`) come first.
 - 2026-12-11: Revised: codes are `family/name` (conv/mismatch, tactic/omega-stuck), each part lowercase and dashed; Minus preferred the slash form after all.
 - 2026-12-11: P1 landed: `crates/elab/src/codes.rs` (codes by variant and opening words, `elab/unclassified` otherwise), coded headings in every rendering, `crates/cli/src/report.rs` (one Reporter for the process and the daemon, `--format human|short|json`, the verdict record), `heather explain` with 22 pages in `docs/diagnostics/`, and codes in the LSP. Status and what is left: docs/infrastructure/cli-design.md §11.1.2.
 - 2026-12-12: P2 landed: `.heather/config.toml` (crates/cli/src/config.rs; `[paths]`, `[defaults]`, `[profile.*]`, `[x]`; the checkout's file makes `--limits dev` the default here), `-P` profiles expanded at the front door, `-Z` and `--trace` over the old variables (crates/cli/src/switches.rs) with `-Z` named in each verdict, `heather env [--json]`, and help topics. Status and what is left (the daemon's `Effective` handshake, `trace` events): docs/infrastructure/cli-design.md §11.1.3.
+- 2026-12-12: P3 (records and rails) landed; status and deviations in docs/infrastructure/cli-design.md §11.1.4. Run records under target/heather/runs/ (cmd.json, events.jsonl, end.json; [runs] keep, HEATHER_RUNS=off), numbered diagnostics with summary and module::decl, `heather show run:<ref>[#dN|#goals|#timings]` and `show runs`, `--max-output <size>` (also a [defaults]/profile key; the checkout's agent profile sets 16KiB), `check @failed` (expands to the refused targets; `--only` waits for a failed module's previous image). Stops: exit 3 with error[rail/cpu] / error[rail/memory], 4 with error[internal/panic], 130 at an interrupt, each naming the declaration begun last and finishing the record. No supervisor process: an in-process watcher on a self-pipe (SIGXCPU at a soft CPU limit 2 s under the hard one, SIGABRT under an address-space limit, SIGINT), because tests and the runner rely on the run's own pid. Left: the term budget and `--full`, `@failed` declarations, trace events, the stop's source position.

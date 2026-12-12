@@ -352,9 +352,13 @@ pub fn config() -> String {
          \x20 [defaults]\n\
          \x20 limits = \"dev\"                   # the default `--limits` (HEATHER_LIMITS and the flag win)\n\
          \x20 kernel-workers = 8               # the default `--kernel-workers`\n\
-         \x20 format = \"human\"                 # the default `check --format`\n\n\
+         \x20 format = \"human\"                 # the default `check --format`\n\
+         \x20 max-output = \"64KiB\"             # the default `check --max-output`\n\n\
          \x20 [profile.agent]                  # `-P agent`: presentation and resources only\n\
-         \x20 format = \"short\"\n\n\
+         \x20 format = \"short\"\n\
+         \x20 max-output = \"16KiB\"\n\n\
+         \x20 [runs]\n\
+         \x20 keep = 20                        # run records kept (`heather show`); 0: none\n\n\
          \x20 [x]                              # repository tasks (listed by `heather env`)\n\
          \x20 test = { run = \"scripts/test\", about = \"Rust tests\" }\n\n",
     );

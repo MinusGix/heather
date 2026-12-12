@@ -13,6 +13,14 @@ pub const CHECK_CODES: &[(&str, &str)] = &[
     ("check/forbidden-axiom", "under `--deny-axioms`, a declaration depends on a user axiom"),
 ];
 
+/// Codes of a run's stop (`crates/cli/src/rails.rs`): a resource rail, a
+/// panic.
+pub const STOP_CODES: &[(&str, &str)] = &[
+    ("rail/cpu", "the run used its CPU time (exit 3)"),
+    ("rail/memory", "an allocation was refused at the address-space limit (exit 3)"),
+    ("internal/panic", "heather panicked: a bug in heather, to be filed (exit 4)"),
+];
+
 /// Every page: a code (`conv/mismatch`), a family (`conv`), or `README`,
 /// the page about codes themselves.
 pub const PAGES: &[(&str, &str)] = &[
@@ -26,11 +34,13 @@ pub const PAGES: &[(&str, &str)] = &[
     ("elab/type-mismatch", include_str!("../../../docs/diagnostics/elab/type-mismatch.md")),
     ("elab/unclassified", include_str!("../../../docs/diagnostics/elab/unclassified.md")),
     ("elab/unsolved-goals", include_str!("../../../docs/diagnostics/elab/unsolved-goals.md")),
+    ("internal", include_str!("../../../docs/diagnostics/internal/README.md")),
     ("kernel", include_str!("../../../docs/diagnostics/kernel/README.md")),
     ("kernel/out-of-fuel", include_str!("../../../docs/diagnostics/kernel/out-of-fuel.md")),
     ("lint", include_str!("../../../docs/diagnostics/lint/README.md")),
     ("load", include_str!("../../../docs/diagnostics/load/README.md")),
     ("parse", include_str!("../../../docs/diagnostics/parse/README.md")),
+    ("rail", include_str!("../../../docs/diagnostics/rail/README.md")),
     ("resolve", include_str!("../../../docs/diagnostics/resolve/README.md")),
     ("resolve/no-instance", include_str!("../../../docs/diagnostics/resolve/no-instance.md")),
     ("resolve/unbound", include_str!("../../../docs/diagnostics/resolve/unbound.md")),
@@ -46,7 +56,7 @@ pub const PAGES: &[(&str, &str)] = &[
 /// listed: a `by name(…)` failure is the named tactic's.
 pub fn codes() -> Vec<(String, &'static str)> {
     let mut out = heather_elab::codes::all();
-    for list in [crate::loader::LOAD_CODES, CHECK_CODES, crate::args::help::CODES] {
+    for list in [crate::loader::LOAD_CODES, CHECK_CODES, STOP_CODES, crate::args::help::CODES] {
         out.extend(list.iter().map(|(code, about)| (code.to_string(), *about)));
     }
     out

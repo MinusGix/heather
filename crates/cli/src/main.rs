@@ -61,6 +61,7 @@ mod audit_obj;
 mod native;
 mod owned;
 mod probe;
+mod rails;
 mod report;
 mod sat;
 mod show;
@@ -213,7 +214,17 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     choose_lexer();
-    let code = heather_elab::run_on_decode_stack(move || run(args));
+    // From here the process has a second thread: the rails' watcher
+    // (`rails.rs`), which reports a stop at a rail (exit 3) or an
+    // interrupt (130). A panic that reaches here is an internal error
+    // (exit 4), said as one.
+    rails::install(args.first().map_or("", String::as_str));
+    let code = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        heather_elab::run_on_decode_stack(move || run(args))
+    })) {
+        Ok(code) => code,
+        Err(payload) => return rails::panicked(payload.as_ref()),
+    };
     report_lexer();
     code
 }
@@ -721,9 +732,18 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
     // threw an existing file away (a stale kernel, a corrupted file) — the
     // one thing a cache must never do is quietly do nothing.
     let (mut stdout, mut stderr) = (std::io::stdout(), std::io::stderr());
+    let record = start_record(opts, Path::new("."));
+    rails::set_run(
+        match opts.format {
+            report::Format::Human => rails::FORMAT_HUMAN,
+            report::Format::Short => rails::FORMAT_SHORT,
+            report::Format::Json => rails::FORMAT_JSON,
+        },
+        record.as_ref().map(|r| (r.dir.clone(), r.id.clone())),
+    );
     let mut report =
         report::Reporter::new(opts.format, &mut stdout, &mut stderr, (stdout_color, stderr_color), "process")
-            .with_record(start_record(opts, Path::new(".")))
+            .with_record(record)
             .with_max_output(opts.max_output);
     let cache = opts.cache.then(|| {
         let (c, rejected) = Cache::open(opts.cache_dir.clone());

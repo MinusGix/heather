@@ -105,12 +105,21 @@ Useful mechanics:
   prints its page (`docs/diagnostics/`). `check --format short` prints one
   line per diagnostic, and `--format json` (or `--json`) prints a stream of
   events with codes, positions, goals and a typed verdict. `-P inner` is
-  `--cache --accept-stale-images` and `-P agent` is `--format short`
+  `--cache --accept-stale-images` and `-P agent` is `--format short
+  --max-output 16KiB`
   (`heather help profiles`); `-Z lexer=linked`, `-Z reads=check`, … replace
   the semantics-selecting variables and are named beside the verdict
   (`heather help -Z`); `--trace read,optimize` replaces the `*_TRACE`
   variables (`heather help --trace`); `heather env` lists every setting in
   effect with its source.
+- **Run records**: every `check` in this checkout keeps its whole event
+  stream under `target/heather/runs/` (the last 20), so fetch rather than
+  re-run: `heather show run:last` (or `#d3`, `#goals`, `#timings`, any
+  `--format`), `heather show runs`, and `heather check @failed` checks
+  again what the last check refused. `--max-output 16KiB` bounds what a
+  run prints; the record keeps the rest. A run stopped at its rail exits 3
+  with `error[rail/cpu]`/`error[rail/memory]` naming the declaration that
+  was running; a panic exits 4 (`error[internal/panic]`), Ctrl-C 130.
 - **Probing one declaration**: `--cache --only <mod::item> --timings f.tsv`
   elaborates and gates just that item over a replayed prefix
   (`docs/infrastructure/check-only-design.md`). Even if a run hits a limit rail,

@@ -20,8 +20,15 @@ search = ["lib/std", "lib"]
 limits = "dev"
 
 [profile.agent]
-about = "one line per diagnostic, for agents and editors"
+about = "one line per diagnostic, at most 16 KiB of them, for agents and editors"
 format = "short"
+# What is held back is in the run's record: `heather show run:last#d7`.
+max-output = "16KiB"
+
+# Run records (`heather show run:last`, `check @failed`) under
+# target/heather/runs/: the newest 20.
+[runs]
+keep = 20
 
 [x]
 test = { run = "scripts/test", about = "Rust tests under the rails" }

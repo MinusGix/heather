@@ -879,7 +879,7 @@ and is ordered by value per unit of risk.
 | **P0 — spec engine** | `args/` engine. Port all 19 commands onto it with **identical flags** (pure refactor: today's `crates/cli/tests` must pass unchanged). The daemon fast path reads the spec. `--help` everywhere, did-you-mean, usage errors as one-diagnostic output. `help --json`. `x lint/docs`. | help works; typo errors are short |
 | **P1 — events and codes** | Event model; `--format json\|short\|human` for `check`, `goals`, `obligations`, `axioms`; `code` on `ElabError` with `elab/unclassified` fallback; `explain` with the first ~20 pages; the assurance record (content identical to today's ok line); LSP publishes codes. | **`check --json`** (ai-facing-tooling's loop primitive); codes in output |
 | **P2 — configuration** | `.heather/config.toml` (paths, defaults, profiles, `[x]`); `heather env`; `-Z` and `--trace` with the old variables as aliases; the daemon receives `Effective` | rails by default in the repo; `-P inner`; `heather env` |
-| **P3 — records and rails** | run records; `show run:`; `--max-output`; `@failed`; the supervisor and rail diagnostics; exit codes 3, 4 and 130 | bounded output; nothing lost; rail stops explained |
+| **P3 — records and rails** | run records; `show run:`; `--max-output`; `@failed`; the rail diagnostics (in-process, §11.1.4); exit codes 3, 4 and 130 | bounded output; nothing lost; rail stops explained |
 | **P4 — the tree** | noun-verb names with old names as aliases; `build`/`run`/`fix` verbs; target selectors; `-e`/stdin; `--plan`; `goals`; `help agents` | new names; old ones warn |
 | **P5 — understanding** | `search`, `ctx` (owned by their issues; this proposal provides the slot and the schema) | |
 
@@ -1048,6 +1048,87 @@ decline with a reason. Traces go to stderr in every format; §5.2's `trace`
 events in the JSON stream need the tracing sites to write through the
 reporter. `probe` keeps its own search-path default. The `[x]` tasks wait
 for `heather x` (P4).
+
+### 11.1.4 Status of P3 (2026-12-12)
+
+Landed:
+
+- **Run records** (`crates/cli/src/runs.rs`). Every `check` inside a
+  workspace writes `target/heather/runs/r-<6 hex>/`: `cmd.json` (argv, the
+  working directory, the start, the pid, `heather env`'s rows as the
+  settings it ran under, and the path of the `--timings` table if one was
+  asked for), `events.jsonl` (every event, JSON whatever the format and
+  whatever `--max-output` printed) and `end.json` (exit code, and the stop's
+  code for a rail or an interrupt; a record without one was killed). The
+  newest 20 are kept: `[runs] keep = <n>` (0: none) or `HEATHER_RUNS=off`.
+  Two departures from §6.5: nothing is recorded outside a workspace, and
+  the timings table is not always written — the scope machinery does not
+  run unless asked, and the live table costs a write per scope — so the
+  record points at the table a run was asked for. `--build-jobs`' workers
+  and `--unbuilt` keep no record; the daemon records the runs it serves, in
+  the client's workspace. `scripts/test` sets `HEATHER_RUNS=off`.
+- **Diagnostic ids.** Each diagnostic of a run is numbered (`d1`, `d2`,
+  …). A JSON diagnostic carries its `id`, a one-line `summary` (the short
+  format's text) and, for an error inside a top-level declaration, its
+  `module` and `decl`; a short-format line ends with ` (d3)`. The end event
+  names the run.
+- **`heather show`** (`crates/cli/src/show.rs`):
+  `show run:<last|-N|id-prefix>` renders a record in `human`, `short` or
+  `json` (the record itself) from the events alone; `#d3` is one
+  diagnostic, `#goals` every open goal, `#timings [--top N]` the slowest
+  declarations of the run's table and those still running at a stop
+  (`--timings` was a flag in §6.5; a flag name takes one kind of value
+  everywhere, and `check --timings` takes a path). `show runs` lists the
+  records with the reference that names each. A reference that names
+  nothing is `error[cli/unknown-run]`. There is no `--full`: nothing in a
+  diagnostic is elided yet (§6.2's term budget is not built), so every
+  rendering is already full.
+- **`--max-output <size>`** (`16KiB`, `4096`), also a `[defaults]` or
+  profile key (`max-output`): whole diagnostics, in order, until the next
+  would pass the budget; from there none, so the cut is a prefix. Verdicts
+  and the end are always printed, then `note: 3 more diagnostics (2.1 KiB)
+  not shown under --max-output; `heather show run:r-7f3a` prints them` (an
+  `elided` event in JSON).
+- **`@failed`**, a `check` target: the front door replaces it with the
+  targets the last recorded `check` refused, and says the line it runs and
+  the declarations the refusals were in on stderr
+  (`error[cli/nothing-failed]` when there are none). It expands to targets,
+  not to §4.2's declaration selection: `--only` replays the prefix from the
+  module's previous image, and a module that failed stored none, so the
+  note gives the `--cache --only …` line for a module that passed before.
+- **Stops** (`crates/cli/src/rails.rs`), exit codes as §8.1: 3 for
+  `error[rail/cpu]` and `error[rail/memory]`, 4 for `error[internal/panic]`
+  (a panic that reached `main`), 130 for an interrupt. Each says the
+  declaration begun last (`heather_elab::stats::running`, kept whether or
+  not anything is collected), the limit and where it came from, and the
+  `--limits` that would raise it; it is printed in the run's format and
+  appended to its record, which it finishes. Under an address-space limit
+  a thread that could not be spawned is the memory rail too.
+
+**Deviation: no supervisor process (§8.2).** The report comes from inside
+the run, which keeps its process id. The CPU limit's soft value is set two
+CPU-seconds under its hard one (`limits::CPU_MARGIN`; equal below five
+seconds), and `SIGXCPU` at the soft one is reported before the hard one's
+`SIGKILL`. An abort while an address-space limit is set is the memory rail:
+the standard library aborts on an allocation the limit refused, after
+printing its size. Signal handlers write the signal to a pipe; a watcher
+thread, started once the process has stopped re-executing and setting its
+environment, writes the report straight to the file descriptors (no
+stream lock another thread might hold), finishes the record and `_exit`s,
+while an aborting thread waits in its handler. A supervisor would have
+changed the process the tests and scripts signal and inspect:
+`tests/limits.rs` reads `/proc/<child>/limits`, `tests/timings.rs` stops
+`child.id()` with `SIGSTOP`, which a parent cannot pass on, and the test
+runner signals the processes it starts. What the supervisor would have
+added and this does not: a report after a `SIGKILL` (the hard limit, the
+OOM killer), and a memory limit set before the process reserves anything
+(`issues/limits-flag.md`). Limits set by a shell's `ulimit -t` have soft
+equal to hard, so a run under them is still killed without a report.
+
+Left: §6.2's term budget (and so `--full`), the `@failed` declaration
+selection once a failed module's previous image can be found, the
+`trace` events, and the rail report's `--> while` line with the
+declaration's source position (the register keeps the name only).
 
 ### 11.2 Testing
 
