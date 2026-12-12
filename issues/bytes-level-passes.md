@@ -5,7 +5,7 @@ labels: [native,function-ir,optimizer,memory,ownership]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-12-06
+updated: 2026-12-12
 ---
 
 Stage 2 of `docs/language/ownership-design.md` §17.5: the optimizer's passes over the bytes level (`lib/native/bytes_level/`), each proved as one statement, `Refines(p, pass(p))`: every answer of the input is an answer of the output ([[bytes-level-language]]). There is no second meaning, no definedness side condition and no bridge between forms.
@@ -119,3 +119,9 @@ The optimizer's word passes and at least forwarding and dead-store elimination r
     - **LICM / facts into loop bodies.** Still needs a `Loop` invariant lemma beside `loop_alike` (a relation on the state each pass keeps). In these six kernels coalescing already removed what the invariant state cost (the reference and length copied out and back each pass); the packed-count divide in `score`/`empty_words` is the case it would win.
     - **Constants read after a loop** stay in registers (`plan_loop_crossed`): `sort_u64`'s outer pass still materializes a zero for `Offset(.., zero)` after the inner loop.
     - A `mov r32, imm32` to RAX–RDI carries a REX byte it does not need; the encoder is shared with `compile-x86`.
+- 2026-12-12: The baseline search stops when its ordered live views are unchanged. For a fixed original routine, rules and matchers, those views determine the plan. A refused candidate retains the last plan, and the next round no longer replays that plan again. The whole-program acceptance check stays in place. `same_views_sound` in `bytes_level_replay_tests.hthr` checks the stopping condition, including ids read at several widths.
+
+  Measured with `scripts/perf ab --source-patch` (one cold pair at width one, fixed release binary) over the existing replay tests before adding the stopping-condition probes. Summing `scripts/timings --columns steps --all bytes_level_replay_tests::` gives 3,687,420 → 1,813,757 evaluator steps for that module. `after_branch_reused` fell from 201,817 to 66,467 and `chain_folded` from 32,487 to 21,163. Across the entire import closure the reduction was 2.3%. The box was busy, so there is no wall-time conclusion. The linked Myers example's object was byte-identical across the change.
+
+  Remaining code-generation targets in `examples/owned-native/levenshtein.hthr` include the repeated index test in `stack_fill_u64`, the guard on a byte lookup into a 256-word table, and two 64-bit complements per scanned byte. The last currently materialize all ones then XOR. A proved NOT lowering must account for the difference in flag effects. A guard elimination needs evidence of the table length at the call site since `scan` alone also accepts short tables.
+- 2026-12-12: The stronger theorem `stop_preserves_plan` in `bytes_level_replay_tests.hthr` now proves equality with the full-budget search for any round budget, including refusal, with no axioms. The Levenshtein driver also isolates setup by timing one pattern against many texts with and without a prepared table. The fixed cost of clearing and building the table dominates short inputs. Prioritize the fill loop there and the scan loop for longer texts.

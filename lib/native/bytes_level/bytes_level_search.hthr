@@ -110,8 +110,20 @@ fn close_views(nodes: List<Node>, views: List<View>, fuel: Nat) → List<View> {
     }
 }
 
-fn routine_live(r: Routine) → Live {
-    shared(r.body.nodes(), λ nodes => Live::indexed(close_views(nodes, views_add(Nil, word_views(r.results) ++ r.body.roots()), 8 * nodes.len() + 8)))
+fn routine_views(r: Routine) → List<View> {
+    shared(r.body.nodes(), λ nodes => close_views(nodes, views_add(Nil, word_views(r.results) ++ r.body.roots()), 8 * nodes.len() + 8))
+}
+
+// Compare the ordered inputs to Live::indexed. Different orders may cost
+// an extra round, but a hit always gives exactly the same plan.
+fn same_views(xs, ys: List<View>) → Bool {
+    match xs {
+        Nil => match ys { Nil => True, Cons(_, _) => False },
+        Cons(x, tail) => match ys {
+            Nil => False,
+            Cons(y, rest) => x.id.same(y.id) && x.width.same(y.width) && same_views(tail, rest),
+        },
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -239,24 +251,30 @@ fn Body::edits(self body: Body, table: List<Rule>, matchables: List<Matchable>, 
 
 fn routine_plan_at(table: List<Rule>, matchables: List<Matchable>, r: Routine, live: Live) → RoutinePlan { RoutinePlan(live, r.body.edits(table, matchables, live)) }
 
-// The plan at the views the last round's program reads: a node a fold or
-// a forward left unread is dropped in the next round. A round the replay
-// refuses ends the rounds at the one before.
-fn routine_rounds(table: List<Rule>, matchables: List<Matchable>, r: Routine, plan: RoutinePlan, fuel: Nat) → RoutinePlan {
-    match fuel {
-        Zero => plan,
-        Succ(more) => match replay_routine(table, r, plan) {
-            None => plan,
-            Some(r2) => shared(routine_plan_at(table, matchables, r, routine_live(r2)), λ next => match replay_routine(table, r, next) {
-                None => plan,
-                Some(_) => routine_rounds(table, matchables, r, next, more),
+// Recompute liveness after each accepted plan: a fold or a forward
+// can leave a node unread. Search always plans the original routine r,
+// so once its input views repeat it would produce the very same plan.
+// Replay each candidate once, retaining the last plan on refusal. As
+// before, search_with handles rejection of the initial plan itself.
+fn routine_rounds(table: List<Rule>, matchables: List<Matchable>, r: Routine, views: List<View>,
+    plan, fallback: RoutinePlan, fuel: Nat) → RoutinePlan
+{
+    match replay_routine(table, r, plan) {
+        None => fallback,
+        Some(r2) => match fuel {
+            Zero => plan,
+            Succ(more) => shared(routine_views(r2), λ fresh => match same_views(views, fresh) {
+                True => plan,
+                False => routine_rounds(table, matchables, r, fresh,
+                    routine_plan_at(table, matchables, r, Live::indexed(fresh)), plan, more),
             }),
         },
     }
 }
 
 fn routine_plan(table: List<Rule>, matchables: List<Matchable>, r: Routine) → RoutinePlan {
-    routine_rounds(table, matchables, r, routine_plan_at(table, matchables, r, routine_live(r)), 3)
+    shared(routine_views(r), λ views => shared(routine_plan_at(table, matchables, r, Live::indexed(views)),
+        λ first => routine_rounds(table, matchables, r, views, first, first, 3)))
 }
 
 fn routines_plans(table: List<Rule>, matchables: List<Matchable>, routines: List<Routine>) → List<RoutinePlan> {

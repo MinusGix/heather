@@ -23,6 +23,7 @@ import bytes_memory;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import function_ir;
+import function_ir_match;
 import function_ir_replay::{Rule};
 import function_ir_rules;
 import linux_world;
@@ -454,3 +455,76 @@ theorem past_refs_folded(): leaf_of(optimized([], past_refs())) =
     Some([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Offset(2, 0, 1), Compute(Const(64, 3, 8))]) { refl }
 
 theorem past_refs_runs(): answer_word(go(optimized([], past_refs())), 0) = Some(8) { refl }
+
+// Stopping search is conservative even for ids read at multiple widths.
+// A hit compares the entire input to Live::indexed, in order.
+theorem same_views_sound(xs: List<View>): (ys: List<View>) → same_views(xs, ys) = True → xs = ys {
+    match xs {
+        Nil => λ ys => match ys { Nil => λ _ => refl, Cons(_, _) => λ h => absurd(h) },
+        Cons(x, tail) => λ ys => match ys {
+            Nil => λ h => absurd(h),
+            Cons(y, rest) => λ h => {
+                let ⟨a, b⟩ = Bool::and_true_split(h);
+                let ⟨id, width⟩ = Bool::and_true_split(a);
+                let eq: (View(x.width, x.id) = View(y.width, y.id)) = {
+                    rewrite x.id.same_sound(y.id, id), x.width.same_sound(y.width, width);
+                };
+                trans(cong_fn(λ (z: View) => Cons(z, tail), eq), List::cong_cons(y, same_views_sound(tail, rest, b)))
+            },
+        },
+    }
+}
+
+theorem same_views_duplicate_id(): same_views([View(8, 1), View(64, 1)], [View(8, 1), View(64, 1)]) = True { refl }
+theorem same_views_changed_width(): same_views([View(8, 1), View(64, 1)], [View(8, 1), View(32, 1)]) = False { refl }
+theorem same_views_changed_id(): same_views([View(8, 1)], [View(8, 2)]) = False { refl }
+
+// Reference search spends the entire round budget, continuing even
+// when the live views have not changed. Refusal keeps the last plan.
+section(rules: List<Rule>, ms: List<Matchable>, r: Routine) {
+    fn candidate(vs: List<View>) → RoutinePlan { routine_plan_at(rules, ms, r, Live::indexed(vs)) }
+
+    fn all_rounds(vs: List<View>, prev: RoutinePlan, fuel: Nat) → RoutinePlan {
+        let p = candidate(rules, ms, r, vs);
+        match replay_routine(rules, r, p) {
+            None => prev,
+            Some(after) => match fuel {
+                Zero => p,
+                Succ(k) => all_rounds(rules, ms, r, routine_views(after), p, k),
+            },
+        }
+    }
+
+    theorem stable(vs: List<View>, after: Routine,
+        accepted: replay_routine(rules, r, candidate(rules, ms, r, vs)) = Some(after),
+        same: routine_views(after) = vs, fuel: Nat):
+        all_rounds(rules, ms, r, vs, candidate(rules, ms, r, vs), fuel) = candidate(rules, ms, r, vs)
+    {
+        match fuel {
+            Zero => simp_only(all_rounds, accepted),
+            Succ(k, ih) => simp_only(all_rounds, accepted, same, then := ih),
+        }
+    }
+
+    theorem stop_preserves_plan(fuel: Nat):
+        (vs: List<View>) → (prev: RoutinePlan) →
+        routine_rounds(rules, ms, r, vs, candidate(rules, ms, r, vs), prev, fuel) =
+            all_rounds(rules, ms, r, vs, prev, fuel)
+    {
+        match fuel {
+            Zero => λ vs prev => refl,
+            Succ(k, ih) => λ vs prev => match accepted: replay_routine(rules, r, candidate(rules, ms, r, vs)) {
+                None => simp_only(routine_rounds, all_rounds, accepted),
+                Some(after) => match same: same_views(vs, routine_views(after)) {
+                    False => simp_only(routine_rounds, all_rounds, accepted, same,
+                        then := ih(routine_views(after), candidate(rules, ms, r, vs))),
+                    True => {
+                        let fixed = sym(same_views_sound(vs, routine_views(after), same));
+                        let stuck = stable(rules, ms, r, vs, after, accepted, fixed, k);
+                        simp_only(routine_rounds, all_rounds, accepted, same, fixed, then := sym(stuck))
+                    },
+                },
+            },
+        }
+    }
+}
