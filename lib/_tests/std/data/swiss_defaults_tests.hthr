@@ -1,0 +1,38 @@
+// A client only imports the data library. Its defaults carry the tactic.
+import logic;
+import nat;
+import list;
+import bitvec;
+import swiss_table;
+
+theorem binding_update(ctrl: List<u64>, before, after: List<SwissEntry>, g, lane: Nat, k, v: u64,
+    old: HasKeyAt(ctrl, before, g, lane, k),
+    keep: (i: Nat) → slot_at(after, i).key = slot_at(before, i).key,
+    written: slot_at(after, 8 * g + lane).val = v):
+    HasBindingAt(ctrl, after, g, lane, k, v)
+{
+    HasBindingAt(val_eq := written)
+}
+
+// A value write alone does not establish preservation of the key.
+// expect-error: field `key_eq`
+theorem lost_key(ctrl: List<u64>, before, after: List<SwissEntry>, g, lane: Nat, k, v: u64,
+    old: HasKeyAt(ctrl, before, g, lane, k),
+    written: slot_at(after, 8 * g + lane).val = v):
+    HasBindingAt(ctrl, after, g, lane, k, v)
+{
+    HasBindingAt(val_eq := written)
+}
+
+// Keep every lookup the same but change the count with no supporting proof.
+// expect-error: field `len_eq`
+theorem broken_count(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, k, v, len, next, emp: u64,
+    old: SwissValid(m, ctrl, slots, len, emp), present: SwissMaps(ctrl, slots, k, v)):
+    InsertResultSpec(m, ctrl, slots, k, v, ctrl, slots, next, emp)
+{
+    InsertResultSpec(
+        maps_key := present,
+        has_other := λ _ _ => Iff(λ h => h, λ h => h),
+        maps_other := λ _ _ _ => Iff(λ h => h, λ h => h),
+    )
+}

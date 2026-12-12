@@ -11,9 +11,10 @@ Suppose a function updates one slot and must reestablish
 `v` of the same invariant over `slots`, a definition of `slots2` as a
 write, and a theorem that the key projection agrees at every index.
 
-The caller writes `valid := by push_inv()`. The following steps explain why
-this can work even when unfolding the implementation of the hash function
-would be prohibitively expensive.
+The author of `InsertResultSpec` gives its `valid` field the default
+`:= by preserve()`. The caller supplies the mapping proofs and omits
+`valid`. Heather checks the missing field in the caller's context without
+unfolding the implementation of the hash function.
 
 1. Compare the applications of `SwissValid`. Only the slots argument changed.
 2. Recognize the new slots as a write to the old slots. Specialize the
@@ -53,7 +54,7 @@ the new count, the control byte's validity and the probe argument. See
 
 The input to `swiss_insert_fresh_valid` already says the inserted key is
 absent from the old table. Once the proof establishes `written`, the
-equation for the new key at the changed lane, `push_inv()` has enough
+equation for the new key at the changed lane, `preserve()` has enough
 information to derive `no_dup`. It first tries a supplied uniqueness
 lemma. If that fails and a local negation is available, it checks the
 following cases.
@@ -136,8 +137,8 @@ The kernel remains the authority on each proof.
 
 ## Roadmap
 
-T1 through T5 are implemented. T6 will use the planning layer to supply
-routine proof arguments at selected declarations.
+T1 through T6 are implemented. The [proof defaults](#proof-defaults) use
+the planning layer at selected declarations.
 
 | Wave | Useful increment | Acceptance test |
 |---|---|---|
@@ -301,6 +302,62 @@ arguments, field receivers, shared paths and scope boundaries. A
 one-request preview picks a write and returns the old invariant to
 demonstrate that a correct plan alone cannot prove the new statement.
 
+## Proof defaults
+
+Choose a default where a proof obligation originates. Use `:= known`
+for an existing fact. Use `:= by preserve()` when a change of state
+requires rebuilding an invariant. Both run only when a caller omits the
+argument or field. The caller can always supply the proof by name.
+
+```heather
+import logic;
+import nat;
+import solver_transition::{preserve};
+
+record Small(f: Nat → Nat) { small: (i: Nat) → f(i) < 8 }
+record Step(f: Nat → Nat) { valid: Small(f) := by preserve() }
+
+fn commit(f: Nat → Nat, ok: Small(f) := by preserve()) → Small(f) { ok }
+
+theorem update(f, g: Nat → Nat, old: Small(f),
+    keep: (i: Nat) → g(i) = f(i)): Step(g) {
+    Step()
+}
+```
+
+The same hypotheses suffice for `commit(g)`. When there are two possible
+sources, use `Step(valid := p)` or `commit(g, ok := p)` with an explicit
+proof of `Small(g)`. A missing bridge reports the omitted slot, the
+instantiated goal, the field `small` and the old and new read types.
+See the [parameter and field tests](../../lib/_tests/std/tactic/proof_defaults_tests.hthr).
+
+The default runs the local transition planner with a budget of 4,096
+host requests. A library can tighten it with `preserve(budget := 110)`
+or restrict the registered laws with `preserve(rules := …)`. Failure
+stops at that boundary. `push_inv()` uses the same strategy and can
+continue with the general solver. Neither tactic changes the kernel's
+checks. The budget limits host requests, so it cannot bound the cost of
+a single conversion or the pure planning work.
+
+For a public default, use an ordinary selective import as above. This
+puts the planner in clients' dependency worlds without asking them to
+import tactic names. A tactic-only import is sufficient for proofs
+run within the declaring module, but does not travel with a default.
+
+In [SwissTable](../../lib/std/data/swiss_table.hthr), update and fresh
+insertion share `InsertResultSpec.valid`. Deleting a present key omits
+`RemoveResultSpec.valid`, while a miss passes the unchanged proof
+`valid := v`. Updating a value also omits `HasBindingAt.key_at` because
+the key projection is preserved. For a fresh key the constructor
+supplies that proof explicitly. The [client tests](../../lib/_tests/std/data/swiss_defaults_tests.hthr)
+remove the key equation and change the count without evidence. The first
+failing fields are `key_eq` and `len_eq`, respectively.
+
+Two helpers, `swiss_valid_geom` and `swiss_valid_counts_le`, use
+`v: SwissValid(…) := known`. Eleven calls omit the exact proof in scope.
+Code passing that final argument positionally should omit it or write
+`v := proof`.
+
 ## Measuring progress
 
 Measure the source proof and the reusable implementation separately.
@@ -375,6 +432,14 @@ speedup from native traversal. The two append tests now cap requests at
 eight. [Induction tests](../../lib/_tests/std/tactic/induct_quotation_tests.hthr)
 also cap definition hints and case transport at eight and ten after
 quotation removed one type query from each.
+
+T6 reduces the number of explicit preservation calls in these proofs
+from four to zero. The same selective checks took 1,677 requests for
+update, 4,765 for insertion and 2,448 for removal (8,890 total). The four
+requests saved correspond to the four rollback marks that `push_inv()`
+took before trying the local strategy. Insertion's default uses 3,015
+of its 4,096 requests. The benefit here is how much proof code callers
+write. The underlying proof work is essentially unchanged.
 
 Use the [research map](../research-tree-map.md) for measured baselines.
 Prefer request budgets on small tests and profile the real proofs too.

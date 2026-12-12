@@ -181,6 +181,13 @@ Prefer these over hand-written `j` motives:
   grind-design §17). Where `ring` is loaded too, an argument pair with a
   product that `omega` does not prove is asked of `ring`
   (`f((a + b) * c) = f(a * c + b * c)`; grind-design §17.1).
+- **Omit repeated preservation proofs** with an ordinary
+  `import solver_transition::{preserve};` in the library defining the
+  default. Write `valid: Inv(next) := by preserve()` on a record field
+  or proof parameter. The caller supplies an old invariant and read
+  laws in scope, or overrides the default with `valid := proof`. Failure
+  names the first field that could not be rebuilt. Use `:= known` for
+  unchanged facts. See the [worked example](tactics/compositional-automation.md#proof-defaults).
 - **Preserve a record invariant** with `by push_inv()` from
   `import solver_push_inv for tactics;` or `import tactics;`. Keep a
   single prior instance in scope. Bind the operation's read equations,
@@ -188,7 +195,7 @@ Prefer these over hand-written `j` motives:
   Local names are immaterial. A decision like `(i: Nat) → i = a ∨ i ≠ a`
   is relevant when its negative branch supplies a read law's premise.
   The tactic also consults registered write laws, including length
-  preservation. See `swiss_update_valid`, `swiss_insert_fresh_valid` and
+  preservation. See the defaults used by `swiss_update_valid`, `swiss_insert_fresh_valid` and
   `swiss_remove_present_valid` in [SwissTable](../lib/std/data/swiss_table.hthr).
   The local strategy has a 4,096-request budget before the ordinary solver
   takes over. To diagnose just this strategy, use `by frame_auto()` from
