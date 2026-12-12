@@ -217,8 +217,12 @@ Prefer these over hand-written `j` motives:
   equality (or a record of coordinate equalities) from left to right in
   the whole goal, then applies the supplied proof using local assumptions.
   Only a miss continues to the next decision. After all misses the tactic
-  uses their evidence with `frame_from`. See the two reads in the
-  `no_dup` field of `swiss_insert_fresh_valid`.
+  uses their evidence with `frame_from`. A uniqueness lemma such as
+  `unique: (j: Nat) → g(j) = g(at) → j = at` works for either read.
+  The tactic can reverse an equality premise and an equality result
+  (including both coordinates of a pair). It preserves the direction
+  of other relations. See `flipped` and `flipped_pair` in
+  [frame_from_tests.hthr](../lib/_tests/std/tactic/frame_from_tests.hthr).
 - **Rebuild an invariant with changed fields** using
   `by frame_rebuild(old, [new_count, new_bound], [keep], via := [away])`.
   For each top-level field in constructor order, the first supplied
@@ -226,6 +230,18 @@ Prefer these over hand-written `j` motives:
   old projection and the read laws. Use an explicit record update if
   fields of the same type need different values. See
   `swiss_remove_present_valid` in [swiss_table.hthr](../lib/std/data/swiss_table.hthr).
+- **Share a write decision across invariant fields** with
+  `by frame_rebuild(old, [count], [keep], decision := changed, hits := [small, unique])`.
+  Here `changed` is a function such as `λ (i: Nat) => i.eq_dec(at)`.
+  The tactic copies unchanged fields and takes the first arguments of
+  each remaining indexed field as the coordinates for `changed`.
+  A conclusion of the form `i = j` or `g = g2 ∧ l = l2` comparing
+  two consecutive indices triggers a second split. Other parameters
+  specialize the hit proofs in order. Misses use the old field, earlier
+  record facts, the supplied equations and optional `via` rules.
+  For a different argument order, supply a replacement field using
+  `frame_cases` directly. See `swiss_insert_fresh_valid` in
+  [swiss_table.hthr](../lib/std/data/swiss_table.hthr).
 - **`by cs_grind()` first-order** (blackboard-solvers-design §3.4–3.5):
   unfolds transparent predicate aliases (`fn Has(…) → Type { ∃ g, … }`),
   rebuilds nested `∃` goals from the witnesses a hypothesis carries (across

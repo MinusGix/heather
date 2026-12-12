@@ -1436,8 +1436,7 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
     let aw2 = set_ctrl_byte(aw, BitVec::ofNat(la), h2);
     let ctrl2 = ctrl.put(ga, aw2);
     let slots2 = slots.put(idx0, SwissEntry(key, val));
-    let cl2: (ctrl2.len() = ng) = trans(ctrl.len_put(ga, aw2), v.ctrl_len);
-    let sl2: (slots2.len() = 8 * ng) = trans(slots.len_put(idx0, SwissEntry(key, val)), v.slots_len);
+    let changed = λ (g: Nat) (l: Nat) => dec_slot_pair(g, l, ga, la);
     let cb_same = ctrl_byte_at_put_same(ctrl, ga, la, h2, ga_lt_ctrl, h_la, h2_ff);
     let cb_other: ((g, lane: Nat) → lane < 8 → ((g = ga ∧ lane = la) → False) → ctrl_byte_at(ctrl2, g, lane) = ctrl_byte_at(ctrl, g, lane)) =
         λ g lane ll ne => ctrl_byte_at_put_other(ctrl, ga, la, h2, g, lane, ga_lt_ctrl, h_la, ll, ne);
@@ -1501,14 +1500,8 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
             let same: (ga = ga ∧ la = la) = And(refl, refl);
             let unique: ((g, l: Nat) → g < ctrl2.len() → l < 8 → SlotFull(ctrl2, g, l) →
                 slot_at(slots2, 8 * g + l).key = slot_at(slots2, idx0).key → g = ga ∧ l = la) =
-                λ g l => by frame_cases(absent(g, l), [FrameCase(dec_slot_pair(g, l, ga, la), same)],
+                λ g l => by frame_cases(absent(g, l), [FrameCase(changed(g, l), same)],
                     [ctrl.len_put(ga, aw2), cb_other, sl_other]);
-            let unique_rev: ((g, l: Nat) → g < ctrl2.len() → l < 8 → SlotFull(ctrl2, g, l) →
-                slot_at(slots2, idx0).key = slot_at(slots2, 8 * g + l).key → ga = g ∧ la = l) =
-                λ g l gl ll full eq => {
-                    let p = unique(g, l, gl, ll, full, sym(eq));
-                    And(sym(p.left), sym(p.right))
-                };
             let probe_here: ((step, s: Nat) → step < ng → probe_group(m, swiss_h1(slot_at(slots2, idx0).key), step) = ga →
                 s < step → ¬GroupHasEmpty(ctrl2, probe_group(m, swiss_h1(slot_at(slots2, idx0).key), s))) =
                 λ step s => {
@@ -1518,23 +1511,11 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
                         h_no_emp(s, { omega }, emp_mono(probe_group(m, swiss_h1(key), s), he))
                     }
                 };
-            v with {
-                ctrl_len = cl2,
-                slots_len = sl2,
-                valid_ctrl = λ g gl => valid_ctrl_put_byte(ctrl, ga, la, h2, v.valid_ctrl, ga_lt_ctrl, h_la,
-                    Inl({ rewrite h2_ff; h2_lt }), g, gl),
-                len_eq = len2_eq,
-                empties_eq = emp2_pair.left,
-                empties_pos = emp2_pair.right,
-                tag_sound = λ g l => by frame_cases(v.tag_sound(g, l),
-                    [FrameCase(dec_slot_pair(g, l, ga, la), tag_here)], [ctrl.len_put(ga, aw2), cb_other, sl_other]),
-                no_dup = λ g l j k => by frame_cases(v.no_dup(g, l, j, k),
-                    [FrameCase(dec_slot_pair(g, l, ga, la), unique_rev(j, k)), FrameCase(dec_slot_pair(j, k, ga, la), unique(g, l))],
-                    [ctrl.len_put(ga, aw2), cb_other, sl_other]),
-                probe_closed = λ g l step s => by frame_cases(v.probe_closed(g, l, step, s),
-                    [FrameCase(dec_slot_pair(g, l, ga, la), probe_here(step, s))],
-                    [ctrl.len_put(ga, aw2), cb_other, sl_other], via := [emp_mono]),
-            }
+            let valid_ctrl = valid_ctrl_put_byte(ctrl, ga, la, h2, v.valid_ctrl, ga_lt_ctrl, h_la, Inl({ rewrite h2_ff; h2_lt }));
+            let slots_len = trans(slots.len_put(idx0, SwissEntry(key, val)), v.slots_len);
+            by frame_rebuild(v, [slots_len, valid_ctrl, len2_eq, emp2_pair.left, emp2_pair.right],
+                [ctrl.len_put(ga, aw2), cb_other, sl_other],
+                via := [emp_mono], decision := changed, hits := [tag_here, unique, probe_here])
         },
         maps_key := Exists(ga, Exists(la, HasBindingAt(
             HasKeyAt({ rewrite ctrl.len_put(ga, aw2); ga_lt_ctrl }, h_la, rewrite(sym(cb_same), in := h2_lt), written),

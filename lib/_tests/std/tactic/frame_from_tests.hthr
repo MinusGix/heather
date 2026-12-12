@@ -188,3 +188,95 @@ theorem bounded_after_write(f, g: Nat → Nat, n: Nat, old: BoundedReads(f, n),
     keep: (i: Nat) → i < n → g(i) = f(i)): BoundedReads(g, n) {
     by within_requests(135, frame_from(old, [keep]))
 }
+
+theorem flipped(f, g: Nat → Nat, a, i, j: Nat,
+    old: f(i) = f(j) → i = j, here: (k: Nat) → g(k) = g(a) → k = a,
+    keep: (k: Nat) → k ≠ a → g(k) = f(k)): g(i) = g(j) → i = j {
+    by frame_cases(old, [FrameCase(i.eq_dec(a), here), FrameCase(j.eq_dec(a), here)], [keep])
+}
+
+theorem flipped_pair(f, g: Nat → Nat → Nat, a, b, i, j, k, l: Nat,
+    dec: (x, y: Nat) → (x = a ∧ y = b) ∨ ((x = a ∧ y = b) → False),
+    old: f(i, j) = f(k, l) → i = k ∧ j = l, here: (x, y: Nat) → g(x, y) = g(a, b) → x = a ∧ y = b,
+    keep: (x, y: Nat) → ((x = a ∧ y = b) → False) → g(x, y) = f(x, y)): g(i, j) = g(k, l) → i = k ∧ j = l {
+    by frame_cases(old, [FrameCase(dec(i, j), here), FrameCase(dec(k, l), here)], [keep])
+}
+
+// Only unique compares two indices. The second Nat in bound is an
+// independent parameter and must not trigger a second split.
+record Keys(f: Nat → Nat, n: Nat) {
+    count: f(0) = n,
+    small: (i: Nat) → f(i) < 128,
+    unique: (i, j: Nat) → f(i) = f(j) → i = j,
+    bound: (i, j: Nat) → j < 8 → f(i) < j + 128,
+}
+
+theorem keys_updated(f, g: Nat → Nat, a, m, n: Nat, old: Keys(f, m),
+    dec: (i: Nat) → (i = a) ∨ (i ≠ a), h: g(0) = n,
+    keep: (i: Nat) → i ≠ a → g(i) = f(i), small: g(a) < 128,
+    unique: (i: Nat) → g(i) = g(a) → i = a, bound: (j: Nat) → j < 8 → g(a) < j + 128): Keys(g, n) {
+    by within_requests(415, frame_rebuild(old, [h], [keep], decision := dec, hits := [small, unique, bound]))
+}
+
+record Grid(f: Nat → Nat → Nat) {
+    unique: (i, j, k, l: Nat) → f(i, j) = f(k, l) → i = k ∧ j = l,
+}
+
+theorem grid_updated(f, g: Nat → Nat → Nat, a, b: Nat, old: Grid(f),
+    dec: (x, y: Nat) → (x = a ∧ y = b) ∨ ((x = a ∧ y = b) → False),
+    keep: (x, y: Nat) → ((x = a ∧ y = b) → False) → g(x, y) = f(x, y),
+    unique: (x, y: Nat) → g(x, y) = g(a, b) → x = a ∧ y = b): Grid(g) {
+    by within_requests(235, frame_rebuild(old, [], [keep], decision := dec, hits := [unique]))
+}
+
+// The premise is directional. Reversing the resulting equality must
+// never be taken as permission to reverse a strict inequality.
+// expect-error: the hit proof does not establish
+theorem asymmetric(f, g: Nat → Nat, a, i, j: Nat,
+    old: f(i) < f(j) → i = j, here: (k: Nat) → g(k) < g(a) → k = a,
+    keep: (k: Nat) → k ≠ a → g(k) = f(k)): g(i) < g(j) → i = j {
+    by frame_cases(old, [FrameCase(i.eq_dec(a), here), FrameCase(j.eq_dec(a), here)], [keep])
+}
+
+// A hit proof about the wrong lane cannot establish uniqueness.
+// expect-error: field `unique`
+theorem wrong_lane(f, g: Nat → Nat → Nat, a, b: Nat, old: Grid(f),
+    dec: (x, y: Nat) → (x = a ∧ y = b) ∨ ((x = a ∧ y = b) → False),
+    keep: (x, y: Nat) → ((x = a ∧ y = b) → False) → g(x, y) = f(x, y),
+    unique: (x, y: Nat) → g(x, y) = g(a, b + 1) → x = a ∧ y = b): Grid(g) {
+    by frame_rebuild(old, [], [keep], decision := dec, hits := [unique])
+}
+
+record WithContext(f: Nat → Nat, pred: Nat → Type) {
+    context: (i: Nat) → pred(i),
+    at_index: (i: Nat) → f(i) < 128,
+}
+
+theorem shared_context(f, g: Nat → Nat, pred: Nat → Type, a: Nat, old: WithContext(f, pred),
+    dec: (i: Nat) → (i = a) ∨ (i ≠ a), keep: (i: Nat) → i ≠ a → g(i) = f(i),
+    here: g(a) < 128): WithContext(g, pred) {
+    by frame_rebuild(old, [], [keep], decision := dec, hits := [here])
+}
+
+record PriorBound(f: Nat → Nat, n: Nat) {
+    room: n < 32,
+    small: (i: Nat) → f(i) < 128,
+}
+
+theorem prior_bound(f, g: Nat → Nat, n, a: Nat, old: PriorBound(f, n),
+    dec: (i: Nat) → (i = a) ∨ (i ≠ a), keep: (i: Nat) → n < 32 → i ≠ a → g(i) = f(i),
+    here: g(a) < 128): PriorBound(g, n) {
+    by frame_rebuild(old, [], [keep], decision := dec, hits := [here])
+}
+
+// A step that occurs only in premises cannot be inferred from the
+// conclusion. Use the field's remaining parameters in order.
+record Probes(f: Nat → Nat) {
+    closed: (i, step, s: Nat) → step < 8 → f(i) = step → s < step → ¬(f(i) = s),
+}
+
+theorem probe_updated(f, g: Nat → Nat, a: Nat, old: Probes(f),
+    dec: (i: Nat) → (i = a) ∨ (i ≠ a), keep: (i: Nat) → i ≠ a → g(i) = f(i),
+    here: (step, s: Nat) → step < 8 → g(a) = step → s < step → ¬(g(a) = s)): Probes(g) {
+    by frame_rebuild(old, [], [keep], decision := dec, hits := [here])
+}
