@@ -5,6 +5,8 @@
 import bool;
 import bitvec;
 import bytes_level;
+import bytes_memory;
+import x86_64_memory_contract;
 import bytes_level_lower;
 import function_ir;
 import list;
@@ -91,5 +93,47 @@ theorem LoopModel::prefix<C>(self l: LoopModel<C>, one: l.Refines(), stops: Valu
                 },
             }
         },
+    }
+}
+
+// A common discharge for prefix's inside case. Scope it to one pass.
+// A nested loop, call or exit needs its own progress argument.
+fn Body::local_pass(self body: Body) → Bool {
+    match body {
+        Leaf(_) => True,
+        Seq(a, b) => a.local_pass() && b.local_pass(),
+        Branch(_, a, b) => a.local_pass() && b.local_pass(),
+        Again(_) => True,
+        Leave(_) => True,
+        _ => False,
+    }
+}
+
+theorem Body::no_inner_stop(self body: Body, spans: Spans, blocks: Blocks, v: Valuation(), answers: RoutineAnswers(),
+    goes: RoutineStops(), x: Stop, spare, fuel: Nat):
+    (before: Now) → body.local_pass() = True → body.Stops(spans, blocks, v, answers, goes, x, spare, fuel, before) → False {
+    match body {
+        Leaf(_) => λ before ok never => never,
+        Seq(a, b) => λ before ok stop => {
+            let parts = Bool::and_true_parts(a.local_pass(), b.local_pass(), ok);
+            match stop {
+                Inl(h) => a.no_inner_stop(spans, blocks, v, answers, goes, x, spare, fuel, before, parts.left, h),
+                Inr(h) => b.no_inner_stop(spans, blocks, v, answers, goes, x, spare, fuel, h.witness, parts.right, h.proof.right),
+            }
+        },
+        Branch(bit, a, b) => λ before ok stop => {
+            let parts = Bool::and_true_parts(a.local_pass(), b.local_pass(), ok);
+            let branch: (match v(1, bit).head_bit() as λ _ => Type {
+                True => a.Stops(spans, blocks, v, answers, goes, x, spare, fuel, before),
+                False => b.Stops(spans, blocks, v, answers, goes, x, spare, fuel, before),
+            }) = stop;
+            match v(1, bit).head_bit() {
+                True => a.no_inner_stop(spans, blocks, v, answers, goes, x, spare, fuel, before, parts.left, branch),
+                False => b.no_inner_stop(spans, blocks, v, answers, goes, x, spare, fuel, before, parts.right, branch),
+            }
+        },
+        Again(_) => λ before ok never => never,
+        Leave(_) => λ before ok never => never,
+        _ => λ before never h => absurd(never),
     }
 }
