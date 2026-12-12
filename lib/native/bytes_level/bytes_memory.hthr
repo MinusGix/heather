@@ -77,6 +77,23 @@ fn word_of_bytes(bytes: List<BitVec(8)>) → BitVec(64) {
         byte_at(bytes, 6), byte_at(bytes, 7))
 }
 
+// A byte past a list's end reads zero.
+theorem byte_at_past(bytes: List<BitVec(8)>): (k: Nat) → bytes.len() <= k → byte_at(bytes, k) = BitVec::zero() {
+    match bytes {
+        Nil => λ k _ => refl,
+        Cons(_, rest) => λ k past => match k {
+            Zero => false_elim(omega(past)),
+            Succ(j) => byte_at_past(rest, j, omega(past)),
+        },
+    }
+}
+
+// One byte, zero-extended: `MOVZX`.
+theorem word_of_one(bytes: List<BitVec(8)>, len: bytes.len() = 1): word_of_bytes(bytes) = byte_at(bytes, 0).zero_extend(56) {
+    let z = λ (k: Nat) (low: 1 <= k) => byte_at_past(bytes, k, omega(len, low));
+    rewrite(z(1, trivial), z(2, trivial), z(3, trivial), z(4, trivial), z(5, trivial), z(6, trivial), z(7, trivial), refl)
+}
+
 // The `n` low bytes of a word, the least significant first: what a store
 // of `n` bytes writes, as the machine's stores of a byte, a doubleword and
 // a word write a register's.

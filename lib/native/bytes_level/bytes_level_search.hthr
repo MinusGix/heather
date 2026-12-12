@@ -23,7 +23,7 @@
 // - Each body, walked as the replayer walks it (`Body::planned`), so a
 //   leaf starts from what is known where it starts: a branch's bit in its
 //   arms, the facts both arms keep after it. A branch whose bit is known is
-//   replaced by the arm it takes (`[Prune]`); a word node a fact already
+//   replaced by the arm it takes (`Prune` or `PruneBy`); a word node a fact already
 //   computed reads it (`Reuse`).
 // - Rounds: the views read are computed again over the program the last
 //   round's plan gives, and the edits found again at them, so what a fold
@@ -137,11 +137,85 @@ fn facts_walked(facts: List<Node>) → Walked {
         NatMap::empty())
 }
 
-// The rules' edits at a node: each matchable rule's instance there.
-fn rule_edits(matchables: List<Matchable>, node: Node, had: Walked) → List<Edit> {
+// Infer ranges only at sites that can use them. Known.facts is a bounded,
+// newest-first list of equations, already invalidated at writes and joined
+// at branches. Reconstruct the ranges oldest first. Keep the reasons newest
+// first so a single backward walk can extract a proof of a requested bound.
+record Bounds { had: Walked, reasons: List<Told> }
+
+fn Bounds::learn(self b: Bounds, fact: Told) → Bounds {
+    let had = b.had;
+    let old = range_known(had.range, fact.id);
+    match old.inside(fact.range) {
+        True => b,
+        False => Bounds(Walked(had.made, nat_map_set(had.range, fact.id, old.meet(fact.range)), had.bits), Cons(fact, b.reasons)),
+    }
+}
+
+fn Bounds::assuming(self b: Bounds, tests: List<Matchable>, at: Node) → Bounds {
+    match tests {
+        Nil => b,
+        Cons(m, rest) => match m.told_at(at, b.had) {
+            None => b.assuming(rest, at),
+            Some(told) => b.learn(told).assuming(rest, at),
+        },
+    }
+}
+
+// A branch contributes a one-bit constant in addition to the comparison
+// that produced it. Keep both spellings for the test rule's premises.
+fn Bounds::note(self b: Bounds, choices: Tables, node: Node) → Bounds {
+    let id = node_output(node).id;
+    let had = b.had;
+    let taken = match node { Const(w, _, v) => w.same(1).then(Some(v.same(1))), _ => None };
+    match taken {
+        Some(value) => {
+            let bit = Bounds(Walked(had.made, had.range, nat_map_set(had.bits, id, value)), b.reasons);
+            match nat_map_get(had.made, id) {
+                None => bit,
+                Some(at) => bit.assuming(choices.testing_at(at), at),
+            }
+        },
+        None => {
+            let next = Bounds(Walked(nat_map_set(had.made, id, node), had.range, had.bits), b.reasons);
+            match ranged_among(choices.ranging_at(node), node, had, None) {
+                None => next,
+                Some(r) => next.learn(Told(r.place, r.numbers, id, r.range, r.needs)),
+            }
+        },
+    }
+}
+
+fn infer_bounds(choices: Tables, facts: List<Node>) → Bounds {
+    list_fold_right(facts, Bounds(Walked(NatMap::empty(), NatMap::empty(), NatMap::empty()), []), λ (node: Node) (b: Bounds) => b.note(choices, node))
+}
+
+// A range may be the intersection of several bounds. Include each reason
+// for a needed id once, adding its dependencies as we go back in time.
+fn supporting_steps(reasons: List<Told>, needs: List<Nat>, steps: List<Inference>) → List<Inference> {
+    match reasons {
+        Nil => steps,
+        Cons(r, rest) => match ids_avoid(needs, r.id) {
+            True => supporting_steps(rest, needs, steps),
+            False => supporting_steps(rest, r.needs ++ needs, Cons(Inference(r.place, r.numbers), steps)),
+        },
+    }
+}
+
+fn Matched::edit(self found: Matched, reasons: List<Told>) → Edit {
+    match found.needs {
+        Nil => Rule(found.place, found.numbers),
+        Cons(_, _) => Using(supporting_steps(reasons, found.needs, []), found.place, found.numbers),
+    }
+}
+
+fn rule_edits(matchables: List<Matchable>, node: Node, b: Bounds) → List<Edit> {
     match matchables {
         Nil => Nil,
-        Cons(m, rest) => match m.found_at(node, had) { None => rule_edits(rest, node, had), Some(found) => Cons(Rule(found.place, found.numbers), rule_edits(rest, node, had)) },
+        Cons(m, rest) => match m.found_at(node, b.had) {
+            None => rule_edits(rest, node, b),
+            Some(found) => Cons(found.edit(b.reasons), rule_edits(rest, node, b)),
+        },
     }
 }
 
@@ -174,28 +248,75 @@ fn first_accepted(instr: Instr, table: List<Rule>, live: Live, known: Known, edi
 // A learner proposes an instance only after the ordinary edits miss.
 // The walk helps it find the arguments. Only the registered rule at
 // that index and the replayer's own facts can justify the edit.
-record Rewrites { patterns: List<Matchable>, learners: List<Learner>, placed: List<RuleEntry> }
-
-// Build the node index once, and only if the cheap edits missed.
-fn choose_rule(node: Node, table: List<Rule>, choices: Rewrites, live: Live, known: Known, had: Walked) → Edit {
+fn choose_rule(node: Node, table: List<Rule>, choices: Tables, live: Live, known: Known, patterns: List<Matchable>, b: Bounds) → Edit {
     let instr = Compute(node);
-    let matched = first_accepted(instr, table, live, known, rule_edits(choices.patterns, node, had));
+    let matched = first_accepted(instr, table, live, known, rule_edits(patterns, node, b));
     match matched {
-        Keep => match proposed_among(choices.learners, choices.placed, node, had) {
+        Keep => match proposed_among(choices.learners, choices.placed, node, b.had) {
             None => Keep,
-            Some(found) => first_accepted(instr, table, live, known, [Rule(found.place, found.numbers)]),
+            Some(found) => first_accepted(instr, table, live, known, [found.edit(b.reasons)]),
         },
         _ => matched,
     }
 }
 
-fn choose_edit(instr: Instr, table: List<Rule>, choices: Rewrites, live: Live, known: Known) → Edit {
+fn reads_bounds(ps: List<PatternFact>) → Bool {
+    match ps { Nil => False, Cons(p, rest) => match p { Ranges(_, _, _) => True, _ => reads_bounds(rest) } }
+}
+
+fn wants_bounds(ms: List<Matchable>) → Bool {
+    match ms { Nil => False, Cons(m, rest) => reads_bounds(m.pattern.premises) || wants_bounds(rest) }
+}
+
+// The built-in unsigned comparison rules need a bound on the left
+// operand to decide x < c for a nonzero literal c. Without a defining
+// equation or an assumed bit, x still has its full range. Leave all
+// client patterns and learners eligible, including non-constant rewrites.
+fn may_bound(facts: List<Node>, x: Nat) → Bool {
+    match facts {
+        Nil => False,
+        Cons(node, rest) => node_output(node).id.same(x) || (match node { Const(w, _, _) => w.same(1), _ => False }) || may_bound(rest, x),
+    }
+}
+
+fn open_comparison(node: Node, facts: List<Node>, choices: Tables) → Bool {
+    match node {
+        UnsignedLessThan(_, _, x, y) => match const_of(facts, y) {
+            Some(c) => match !c.value.same(0) && !may_bound(facts, x) {
+                True => match choices.learners {
+                    Nil => match entries_added(choices.placed) { Nil => True, Cons(_, _) => False },
+                    Cons(_, _) => False,
+                },
+                False => False,
+            },
+            None => False,
+        },
+        _ => False,
+    }
+}
+
+fn try_rules(node: Node, table: List<Rule>, choices: Tables, live: Live, known: Known) → Edit {
+    let patterns = choices.rewriting_at(node);
+    let asks = match choices.learners { Nil => wants_bounds(patterns), Cons(_, _) => True };
+    match asks {
+        True => match open_comparison(node, known.facts, choices) {
+            True => Keep,
+            False => choose_rule(node, table, choices, live, known, patterns, infer_bounds(choices, known.after(Compute(node)).facts)),
+        },
+        False => match patterns {
+            Nil => Keep,
+            Cons(_, _) => choose_rule(node, table, choices, live, known, patterns, Bounds(facts_walked(known.after(Compute(node)).facts), [])),
+        },
+    }
+}
+
+fn choose_edit(instr: Instr, table: List<Rule>, choices: Tables, live: Live, known: Known) → Edit {
     match instr {
         Compute(node) => {
             let cheap = match node { Const(_, _, _) => [Drop], _ => Cons(Drop, Cons(Fold, reuse_edits(known, node))) };
             let edit = first_accepted(instr, table, live, known, cheap);
             match edit {
-                Keep => choose_rule(node, table, choices, live, known, facts_walked(known.after(instr).facts)),
+                Keep => try_rules(node, table, choices, live, known),
                 _ => edit,
             }
         },
@@ -215,7 +336,7 @@ fn store_dropped(live: Live, instr: Instr, rest: List<Instr>) → Option<Overwri
 }
 
 // (`fuel`, the leaf's length, bounds the walk: a dropped store skips ahead.)
-fn leaf_edits_fuel(table: List<Rule>, choices: Rewrites, live: Live, known: Known, instrs: List<Instr>, fuel: Nat) → List<Edit> {
+fn leaf_edits_fuel(table: List<Rule>, choices: Tables, live: Live, known: Known, instrs: List<Instr>, fuel: Nat) → List<Edit> {
     match fuel {
         Zero => Nil,
         Succ(more) => match instrs {
@@ -229,19 +350,75 @@ fn leaf_edits_fuel(table: List<Rule>, choices: Rewrites, live: Live, known: Know
     }
 }
 
-fn leaf_edits(table: List<Rule>, choices: Rewrites, live: Live, known: Known, instrs: List<Instr>) → List<Edit> {
+fn leaf_edits(table: List<Rule>, choices: Tables, live: Live, known: Known, instrs: List<Instr>) → List<Edit> {
     leaf_edits_fuel(table, choices, live, known, instrs, instrs.len())
 }
+
+// Decide at the branch, where the comparison's inputs are still known.
+// A preceding edit that rewrote the comparison is not itself evidence.
+// Even when the comparison is later dropped as dead, replay still has the
+// old equation and can check this independent derivation.
+fn defining(facts: List<Node>, id: Nat) → Option<Node> {
+    match facts {
+        Nil => None,
+        Cons(node, rest) => match node_output(node).id.same(id) { True => Some(node), False => defining(rest, id) },
+    }
+}
+
+fn Known::decision(self k: Known, choices: Tables, condition: Nat) → Option<Decision> {
+    match k.bit(condition) {
+        Some(bit) => Some(Decision(bit, [])),
+        None => defining(k.facts, condition).and_then(λ node => match choices.rewriting_at(node) {
+            Nil => None,
+            Cons(m, rest) => match open_comparison(node, k.facts, choices) {
+                True => None,
+                False => {
+                    let b = infer_bounds(choices, k.facts);
+                    decided_among(Cons(m, rest), node, b.had).and_then(λ found => found.bit().map(λ bit =>
+                        Decision(bit, supporting_steps(b.reasons, found.needs, [Inference(found.place, found.numbers)]))))
+                },
+            },
+        }),
+    }
+}
+
+// An ordinary pass can ask for the proof as well as its compact witness.
+// The goal and the exact facts at the site are part of the result type.
+record Established(k: Known, goal: Fact) {
+    steps: List<Inference>,
+    proof: (c: Config) → k.Holds(c) → goal.Holds(c.locals.words, Nil),
+}
+
+fn Known::evidence(self k: Known, choices: Tables, goal: Fact) → List<Inference> {
+    match goal {
+        Within(id, _, _) => supporting_steps(infer_bounds(choices, k.facts).reasons, [id], []),
+        Is(node) => match node {
+            Const(_, id, _) => match k.decision(choices, id) { None => [], Some(d) => d.steps },
+            _ => [],
+        },
+        _ => [],
+    }
+}
+
+fn Known::establish(self k: Known, goal: Fact, choices: Tables := Tables::of(registered(RuleEntry), [])) → Option<Established(k, goal)> {
+    let steps = k.evidence(choices, goal);
+    match ok: justified(choices.rules, k.facts, steps, [goal]) {
+        False => None,
+        True => Some(Established(steps, λ c held => justified_hold(choices.rules, k.facts, steps, [goal], c.locals.words, held.left, ok).left)),
+    }
+}
+
+fn Decision::prune(self d: Decision) → Edit { match d.steps { Nil => Prune, Cons(_, _) => PruneBy(d) } }
 
 // Each leaf's edits, in the order the replayer reads them, and what the
 // replayer knows after the body. Each leaf starts from what is known where
 // it starts, as the replayer walks it (`replay_body`); a branch whose bit
-// the facts know is replaced by the arm it takes (`[Prune]` first). The
+// the facts know is replaced by the arm it takes (`Prune` or `PruneBy` first). The
 // replayer reads a kept branch's first entry as its own, so a branch at
 // the head of a kept branch's entries (`head` false) is kept.
 record Planned { leaves: List<List<Edit>>, known: Known }
 
-fn Body::planned(self body: Body, table: List<Rule>, choices: Rewrites, live: Live, known: Known, head: Bool) → Planned {
+fn Body::planned(self body: Body, table: List<Rule>, choices: Tables, live: Live, known: Known, head: Bool) → Planned {
     match body {
         Leaf(instrs) => Planned([leaf_edits(table, choices, live, known, instrs)], known.through(instrs)),
         Seq(first, rest) => shared(first.planned(table, choices, live, known, head), λ p =>
@@ -249,10 +426,10 @@ fn Body::planned(self body: Body, table: List<Rule>, choices: Rewrites, live: Li
                 Planned(p.leaves ++ q.leaves, q.known))),
         // A branch with a pass's leaf in an arm is kept: the loop reads its
         // bit at the pass's end (`replay_body`).
-        Branch(condition, yes, no) => match head.then(match yes.has_turns() || no.has_turns() { True => None, False => known.bit(condition) }) {
-            Some(taken) => match taken {
-                True => shared(yes.planned(table, choices, live, known, True), λ p => Planned(Cons([Prune], p.leaves), p.known)),
-                False => shared(no.planned(table, choices, live, known, True), λ p => Planned(Cons([Prune], p.leaves), p.known)),
+        Branch(condition, yes, no) => match (match head && !(yes.has_turns() || no.has_turns()) { False => None, True => known.decision(choices, condition) }) {
+            Some(d) => match d.taken {
+                True => shared(yes.planned(table, choices, live, known, True), λ p => Planned(Cons([d.prune()], p.leaves), p.known)),
+                False => shared(no.planned(table, choices, live, known, True), λ p => Planned(Cons([d.prune()], p.leaves), p.known)),
             },
             None => shared(yes.planned(table, choices, live, known.when(condition, True), False), λ p =>
                 shared(no.planned(table, choices, live, known.when(condition, False), match p.leaves { Nil => False, Cons(_, _) => True }), λ q =>
@@ -267,18 +444,18 @@ fn Body::planned(self body: Body, table: List<Rule>, choices: Rewrites, live: Li
     }
 }
 
-fn Body::edits(self body: Body, table: List<Rule>, choices: Rewrites, live: Live) → List<List<Edit>> {
+fn Body::edits(self body: Body, table: List<Rule>, choices: Tables, live: Live) → List<List<Edit>> {
     body.planned(table, choices, live, Known::none(), True).leaves
 }
 
-fn routine_plan_at(table: List<Rule>, choices: Rewrites, r: Routine, live: Live) → RoutinePlan { RoutinePlan(live, r.body.edits(table, choices, live)) }
+fn routine_plan_at(table: List<Rule>, choices: Tables, r: Routine, live: Live) → RoutinePlan { RoutinePlan(live, r.body.edits(table, choices, live)) }
 
 // Recompute liveness after each accepted plan: a fold or a forward
 // can leave a node unread. Search always plans the original routine r,
 // so once its input views repeat it would produce the very same plan.
 // Replay each candidate once, retaining the last plan on refusal. As
 // before, search_with handles rejection of the initial plan itself.
-fn routine_rounds(table: List<Rule>, choices: Rewrites, r: Routine, views: List<View>,
+fn routine_rounds(table: List<Rule>, choices: Tables, r: Routine, views: List<View>,
     plan, fallback: RoutinePlan, fuel: Nat) → RoutinePlan
 {
     match replay_routine(table, r, plan) {
@@ -294,12 +471,12 @@ fn routine_rounds(table: List<Rule>, choices: Rewrites, r: Routine, views: List<
     }
 }
 
-fn routine_plan(table: List<Rule>, choices: Rewrites, r: Routine) → RoutinePlan {
+fn routine_plan(table: List<Rule>, choices: Tables, r: Routine) → RoutinePlan {
     shared(routine_views(r), λ views => shared(routine_plan_at(table, choices, r, Live::indexed(views)),
         λ first => routine_rounds(table, choices, r, views, first, first, 3)))
 }
 
-fn routines_plans(table: List<Rule>, choices: Rewrites, routines: List<Routine>) → List<RoutinePlan> {
+fn routines_plans(table: List<Rule>, choices: Tables, routines: List<Routine>) → List<RoutinePlan> {
     match routines { Nil => Nil, Cons(r, rest) => Cons(routine_plan(table, choices, r), routines_plans(table, choices, rest)) }
 }
 
@@ -308,22 +485,13 @@ fn routines_kept(routines: List<Routine>) → List<RoutinePlan> {
     match routines { Nil => Nil, Cons(_, rest) => Cons(RoutinePlan(All, Nil), routines_kept(rest)) }
 }
 
-// The rules registered, and those the search applies by matching.
-fn search_matchables(entries: List<RuleEntry>) → List<Matchable> { matchable() ++ entries_rewriting(entries_added(entries), rules().len()) }
-
-// The placed entries let a learner name its rule. Ordinary matching
-// needs only the patterns, so avoid building that list without learners.
-fn rewrites(entries: List<RuleEntry>, learners: List<Learner>) → Rewrites {
-    Rewrites(search_matchables(entries), learners, match learners { Nil => Nil, Cons(_, _) => entries_placed(entries) })
-}
-
-fn search_with(table: List<Rule>, choices: Rewrites, p: Program) → List<RoutinePlan> {
+fn search_with(table: List<Rule>, choices: Tables, p: Program) → List<RoutinePlan> {
     shared(routines_plans(table, choices, p.routines), λ found => match replay(table, p, found) { Some(_) => found, None => routines_kept(p.routines) })
 }
 
 // Learners affect discovery alone. The certificate replays ordinary
 // rule numbers and arguments against the same ordered entries.
-fn search(entries: List<RuleEntry>, p: Program, learners: List<Learner> := []) → List<RoutinePlan> { search_with(rules_with(entries), rewrites(entries, learners), p) }
+fn search(entries: List<RuleEntry>, p: Program, learners: List<Learner> := []) → List<RoutinePlan> { search_with(rules_with(entries), Tables::of(entries, learners), p) }
 
 // The program the search's plan gives.
 fn optimized(entries: List<RuleEntry>, p: Program, learners: List<Learner> := []) → Program { replay_with(entries, p, search(entries, p, learners := learners)) }
@@ -415,7 +583,7 @@ theorem replay_routines_kept(table: List<Rule>, routines: List<Routine>): replay
 }
 
 // The search's plan is always replayed: the replayer never refuses it.
-theorem search_with_accepted(table: List<Rule>, choices: Rewrites, p: Program):
+theorem search_with_accepted(table: List<Rule>, choices: Tables, p: Program):
     Exists<Program>(λ q => replay(table, p, search_with(table, choices, p)) = Some(q)) {
     let found = routines_plans(table, choices, p.routines);
     (match replay(table, p, found) as λ o => replay(table, p, found) = o →
@@ -427,7 +595,7 @@ theorem search_with_accepted(table: List<Rule>, choices: Rewrites, p: Program):
 }
 
 theorem search_accepted(entries: List<RuleEntry>, p: Program, learners: List<Learner> := []): Exists<Program>(λ q => replay(rules_with(entries), p, search(entries, p, learners := learners)) = Some(q)) {
-    search_with_accepted(rules_with(entries), rewrites(entries, learners), p)
+    search_with_accepted(rules_with(entries), Tables::of(entries, learners), p)
 }
 
 // ---------------------------------------------------------------------------

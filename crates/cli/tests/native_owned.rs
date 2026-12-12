@@ -793,3 +793,28 @@ fn owned_client_rules_and_learners() {
     compile("top_byte", 255, false, false);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Run the checked code as well as checking the shape of the evidence.
+/// In particular the two sums differ in bit 8, invisible in an exit status.
+#[test]
+fn owned_range_evidence() {
+    let dir = scratch("ranges");
+    let check = |name: &str, inputs: &[&str], answer: u64, uses: usize, prunes: usize| {
+        let asm = dir.join(format!("{name}.s"));
+        let mut args = vec!["--report", "--run", "--asm", asm.to_str().unwrap()];
+        for input in inputs { args.extend(["--arg", *input]); }
+        let out = compiled_in("examples/owned-native/own_ranges.hthr", name, &args);
+        assert!(out.contains(&format!("ran: answer [{answer}]")), "{out}");
+        let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
+        assert_eq!(cert.matches("Edit::Using(").count(), uses, "{name}");
+        assert_eq!(cert.matches("Edit::PruneBy(").count(), prunes, "{name}");
+    };
+    check("sum_mask", &["255", "255"], 510, 1, 0);
+    check("high_byte_sum", &["0xff00000000000000", "0xff00000000000000"], 510, 1, 0);
+    check("sum_low_byte", &["255", "255"], 254, 0, 0);
+    check("masked_sum", &["255,1,2"], 258, 1, 0);
+    check("guarded_mask", &["511"], 127, 1, 0);
+    check("below_256", &["255"], 1, 0, 1);
+    check("below_255", &["255"], 2, 0, 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}

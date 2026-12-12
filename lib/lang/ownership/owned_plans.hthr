@@ -60,14 +60,30 @@ fn owned_plans(o: Option<Program>, optimize: Bool, entries: List<RuleEntry> := r
     }
 }
 
+fn inference_numbers(steps: List<Inference>) → List<Nat> {
+    match steps {
+        Nil => Nil,
+        Cons(step, rest) => Cons(step.rule, Cons(step.args.len(), step.args ++ inference_numbers(rest))),
+    }
+}
+
 // A plan as numbers, as `compile-owned` reads it back and writes it out:
 // per routine its views (0 every one; 1, their count, each width and id;
-// 2 the same, indexed by id: `Live::indexed`)
-// and its leaves (counted, each its edits counted: 0 keep, 1 drop, 2 a rule
-// with its index and its arguments counted, 3 forward, 4 a dropped store,
-// 5 a fold).
+// 2 the same, indexed by id: `Live::indexed`) and its leaves (counted,
+// each its edits counted). Using extends Rule with a counted proof.
 fn edit_numbers(e: Edit) → List<Nat> {
-    match e { Keep => [0], Drop => [1], Rule(k, args) => Cons(2, Cons(k, Cons(args.len(), args))), Forward => [3], DropStore => [4], Fold => [5], Prune => [6], Reuse(g) => [7, g] }
+    match e {
+        Keep => [0],
+        Drop => [1],
+        Rule(k, args) => Cons(2, Cons(k, Cons(args.len(), args))),
+        Forward => [3],
+        DropStore => [4],
+        Fold => [5],
+        Prune => [6],
+        PruneBy(d) => Cons(9, Cons(match d.taken { False => 0, True => 1 }, Cons(d.steps.len(), inference_numbers(d.steps)))),
+        Reuse(g) => [7, g],
+        Using(steps, k, args) => Cons(8, Cons(k, Cons(args.len(), args ++ Cons(steps.len(), inference_numbers(steps))))),
+    }
 }
 
 fn edits_numbers(es: List<Edit>) → List<Nat> { match es { Nil => Nil, Cons(e, rest) => edit_numbers(e) ++ edits_numbers(rest) } }

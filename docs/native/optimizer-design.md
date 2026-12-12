@@ -17,12 +17,11 @@ proposed pass interfaces and examples on the owned path.
 > speedups.
 >
 > **Two complementary user-extensible rewrite layers:**
-> - **`rule theorem`** — both native paths read user registrations. The bytes-level
->   replayer currently accepts only node premises and conclusions for rule edits.
->   The library already proves [word identities](../../lib/native/function_ir/function_ir_identities.hthr)
->   such as `x + 0 = x` and [range facts](../../lib/native/function_ir/function_ir_rules.hthr).
->   `replay_with_sound` covers accepted bytes-level edits. Section 12
->   explores how to make the range facts available there too.
+> - **`rule theorem`** — both native paths read user registrations. The
+>   owned path uses [word identities](../../lib/native/function_ir/function_ir_identities.hthr)
+>   and [range facts](../../lib/native/function_ir/function_ir_rules.hthr)
+>   to rewrite instructions and decide branches. See
+>   [§12.2](#122-asking-for-a-local-fact) for the checked interface.
 > - **`csimp theorem`** — [whole-function replacement](../../issues/csimp-verified-computational-replacement.md)
 >   runs in the evaluator, including tactics and `heather eval`. The kernel
 >   still unfolds the mathematical definition. Conditional selection of a
@@ -979,7 +978,7 @@ length is ABCD (Bodik, Gupta and Sarkar), with the path kept as the proof.
 
 ## 12. Writing passes in Heather
 
-Section 12.1 has a working example. The other pass interfaces below
+Sections 12.1 and 12.2 have working examples. The later pass interfaces
 are **pseudocode sketches for discussion**. The examples use the
 structured [bytes-level IR](../../lib/native/bytes_level/bytes_level.hthr)
 that `owned fn` targets. A routine has a tree of sequences, branches,
@@ -1058,13 +1057,105 @@ existing proof tactics show a concrete limitation.
 
 **What runs in the compiler.** The example explores the API. The CLI
 still evaluates search once and writes a compact plan. A learner's guess
-becomes an ordinary `Rule(index, arguments)` edit. The certificate checks
+can become a `Rule` or a `Using` edit. The certificate checks
 that edit from the rule table and the facts at the site. It never needs
 to replay the learner's search or justify a profitability decision.
 Arbitrary proof-producing functions do not automatically get this
 representation. A new move needs a checked interpretation of its witness.
 The old [`Stage` combinators](../../lib/native/function_ir/function_ir_stage.hthr)
 are a useful precedent for composing these interpretations.
+
+### 12.2 Asking for a local fact
+
+The [bytes-level search](../../lib/native/bytes_level/bytes_level_search.hthr)
+now has a small working version of the per-site API. A site is the
+`Known` context at a point in the **original** run. A goal is a `Fact`.
+The optional result carries a proof and the rule instances used to get it.
+
+```heather
+record Established(k: Known, goal: Fact) {
+    steps: List<Inference>,
+    proof: (c: Config) → k.Holds(c) → goal.Holds(c.locals.words, Nil),
+}
+```
+
+For instance, after testing whether word 0 is below 256, with the result
+in bit 3, the [tests](../../lib/_tests/native/bytes_level/bytes_level_replay_tests.hthr)
+ask for a bound in the true arm.
+
+```heather
+tested().when(3, True).establish(Within(0, 0, 255))
+```
+
+Both endpoints are inclusive. Asking for 254 fails. To use a successful
+answer `e` at a configuration `c`, apply `e.proof(c, held)`. The caller
+must show that this site's facts hold at `c`. That premise is what keeps
+a fact learned under a branch local to the arm. Passes making many
+queries can share `Tables::of(entries, learners)` via `choices := tables`.
+
+**How search finds the steps.** `infer_bounds` walks the surviving
+equations in execution order. It uses the same [registered range and
+test rules](../../lib/native/function_ir/function_ir_rules.hthr) as the
+word matcher. A successful one-byte load supplies the equation saying
+that its 64-bit value equals its low byte widened again. The proof
+comes from the heap read and its length. A resize supplies an equation
+directly. In either case `within_narrow` gives the range [0, 255].
+
+A rule may consume earlier ranges. For example, `within_add` proves the
+sum of two such bytes lies in [0, 510] after checking for overflow.
+The [mask learner](../../examples/owned-native/own_ranges.hthr) reads
+that upper bound and proposes `mask_low` for a nine-bit mask. A backward
+walk over the reasons selects the two byte bounds and the addition,
+putting dependencies first and omitting unrelated facts. The resulting
+`Using(steps, rule, args)` is a rewrite with explicit premises.
+
+The same example registers `high_byte_range`, a theorem about `x >> 56`.
+The optimizer uses it twice in `high_byte_sum`, once for each operand.
+The library's addition rule and the learner then apply unchanged.
+Declaring the theorem without `rule` leaves the mask in place.
+
+**What replay trusts.** The [replayer](../../lib/native/bytes_level/bytes_level_replay.hthr)
+starts with the equations at the site, calls `Facts::derive` on each
+rule number and argument list, then checks the requested goals.
+`Facts::establish_sound` proves this check sufficient. Neither the
+learner's range map nor the decision to try the rewrite appears in the
+proof. Plain equation rewrites keep the short `Rule` path.
+
+A branch gets its **own** evidence. `PruneBy` must establish the exact
+condition bit from the original equations. For a byte below 256 the
+steps are `within_narrow`, `within_const`, then `below_yes`. This still
+works after dead code elimination drops the comparison. Upon replay its
+original equation remains available. `Known::selected_sound` proves
+that every run satisfying the context takes the chosen arm. A known
+literal bit still uses `Prune` without further derivations.
+
+**Cost and limits.** The search indexes rules by node kind. It builds
+ranges on demand for consumers and learners, skipping a comparison
+against a positive literal when the built-in rules have no way to bound
+the left operand. A write invalidates equations mentioning its target.
+At a join only common equations survive. The window holds 16 equations.
+While updating that window, replay looks for aliases among the eight
+most recent equations. Explicit `Reuse` edits can use all 16. This
+bounds the work spent on instructions that stay unchanged and keeps
+the [unrolled CRC32 routine](../../examples/owned-native/crc.hthr)
+within the kernel's conversion budget. It can miss a chain of copies
+that starts with an older alias.
+
+On the shared replay checks, evaluator work went from 1,877,137 steps
+at `ffedebdce` to 1,804,919 with these changes. To reproduce this
+comparison, use the old replay test file up to the stopping proof,
+omit `retest_other_kept` (the optimizer now proves that branch), and
+add the same unused `Option<Bool>` parameter to each remaining theorem
+to force a fresh check. With separate warm dependency caches,
+`heather check --timings` checked 74 declarations on each side. The
+totals sum `eval_steps` for the test module's item rows. They measure
+kernel work on those checks, including search and replay. Native
+execution and whole-compiler timings need separate measurements.
+
+Facts can be lost at that limit, across calls, or on entry to loops.
+The search can recover facts inside a loop body, including those from
+its own loads. A general interval join, loop induction and transporting
+a caller's table length into its callee are still open.
 
 ### What does a library author write?
 
@@ -1222,14 +1313,10 @@ unknown range unless the bounds justify a tighter result. On a write,
 invalidate facts about the old value. A loop header needs the induction
 check below even if every individual word rule is sound.
 
-This needs a new way to check facts. The [rules](../../lib/native/function_ir/function_ir_rules.hthr)
-exist, but `facts_walked` supplies an empty range map and
-`premises_known` rejects `Within`. Today's `Prune` reads a known bit
-from the original path. A proposed fold in another leaf cannot by
-itself justify pruning. Try attaching the derivation to the branch
-first. Share repeated premises by index. Test a real one-byte `Load`
-separately from `Resize`, since it needs a different producer of the
-range fact.
+The [local checker](#122-asking-for-a-local-fact) handles the straight-line
+example above. The worklist and domain interface are proposals. In
+particular, propagating different bounds from two incoming arms through
+a join will require evidence covering both arms.
 
 ### LICM, strength reduction and unrolling
 
@@ -1354,11 +1441,10 @@ The following experiments would distinguish the design choices.
    [The integration test](../../crates/cli/tests/native_owned.rs)
    compares code with and without them. Next, expose the named rule and
    its premises in the owned optimizer report.
-2. Try the byte comparison above outside a loop. Require a checked
-   derivation for 256. With a limit of 255, byte 255 must still take the
-   fallback. Port the [range-based mask learner](../../examples/x86-native/own_learner.hthr)
-   as a second client of the same facts. The current owned example uses
-   the equation for a shift and needs only node facts.
+2. [The range examples](../../examples/owned-native/README.md#checked-range-propagation)
+   cover the 256 and 255 controls, a load in a loop, a guarded mask and a
+   sum. Try sharing common derivations between two nearby consumers and
+   measure how much work the extra bookkeeping saves.
 3. Try the [Levenshtein and CRC32 table lookups](../library/levenshtein-design.md).
    Record search steps, replay cost, emitted bytes and runtime separately.
    Measure the default path with no user extensions too. That tells us

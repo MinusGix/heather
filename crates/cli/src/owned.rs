@@ -1569,6 +1569,20 @@ fn places_literal(codes: &[u64]) -> Result<Vec<String>, String> {
 /// The probe's optimizer plan (`oc_plans_read`, owned_plans::plans_numbers)
 /// as the certificate's literal.
 fn plans_literal(codes: &[u64]) -> Result<String, String> {
+    fn instance(next: &mut impl FnMut() -> Result<u64, String>) -> Result<String, String> {
+        let k = next()?;
+        let n = next()?;
+        let args = (0..n).map(|_| next().map(|a| a.to_string())).collect::<Result<Vec<_>, String>>()?;
+        Ok(format!("{k}, [{}]", args.join(", ")))
+    }
+
+    fn inferences(next: &mut impl FnMut() -> Result<u64, String>) -> Result<String, String> {
+        let mut steps = Vec::new();
+        for _ in 0..next()? {
+            steps.push(format!("bytes_level_replay::Inference({})", instance(next)?));
+        }
+        Ok(format!("[{}]", steps.join(", ")))
+    }
     let bad = || format!("the optimizer's plan does not read back at {codes:?} (a defect of `compile-owned`)");
     let mut it = codes.iter().copied();
     let mut next = || it.next().ok_or_else(bad);
@@ -1598,17 +1612,20 @@ fn plans_literal(codes: &[u64]) -> Result<String, String> {
                 es.push(match next()? {
                     0 => "Edit::Keep".to_string(),
                     1 => "Edit::Drop".to_string(),
-                    2 => {
-                        let k = next()?;
-                        let n = next()?;
-                        let args = (0..n).map(|_| next().map(|a| a.to_string())).collect::<Result<Vec<_>, String>>()?;
-                        format!("Edit::Rule({k}, [{}])", args.join(", "))
-                    }
+                    2 => format!("Edit::Rule({})", instance(&mut next)?),
                     3 => "Edit::Forward".to_string(),
                     4 => "Edit::DropStore".to_string(),
                     5 => "Edit::Fold".to_string(),
                     6 => "Edit::Prune".to_string(),
                     7 => format!("Edit::Reuse({})", next()?),
+                    8 => {
+                        let rewrite = instance(&mut next)?;
+                        format!("Edit::Using({}, {rewrite})", inferences(&mut next)?)
+                    }
+                    9 => {
+                        let bit = match next()? { 0 => "False", 1 => "True", _ => return Err(bad()) };
+                        format!("Edit::PruneBy(bytes_level_replay::Decision({bit}, {}))", inferences(&mut next)?)
+                    }
                     _ => return Err(bad()),
                 });
             }

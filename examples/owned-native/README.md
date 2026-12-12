@@ -194,14 +194,49 @@ heather check --deny-axioms examples/owned-native/refinement.hthr
 
 Look for `Edit::Rule` in the generated certificates. Remove `register`
 from `top_bits` to try just the theorems, or pass `--no-optimize` to keep
-every node. The current replayer can use equations about instructions.
-Rules requiring range facts still need support on this path.
+every node.
 
 [refinement.hthr](refinement.hthr) shows how to compose these operations
 in Heather with `keep(p).apply(merge).apply(simplify)`. It proves the
 result refines the input even when a cost function chooses the pipeline.
 See [optimizer design §12.1](../../docs/native/optimizer-design.md#121-optimizations-as-refinement-tactics)
 for the distinction between this example and the CLI pipeline.
+
+## Checked range propagation
+
+[own_ranges.hthr](own_ranges.hthr) registers a mask rule and a learner.
+The learner asks how large a word can be. The same code works for a
+byte load, an addition and a branch condition.
+
+```sh
+heather compile-owned examples/owned-native/own_ranges.hthr sum_mask --report --run --arg 255 --arg 255
+heather compile-owned examples/owned-native/own_ranges.hthr sum_low_byte --report --run --arg 255 --arg 255
+heather compile-owned examples/owned-native/own_ranges.hthr masked_sum --report --run --arg 255,1,2
+heather compile-owned examples/owned-native/own_ranges.hthr below_256 --asm below.s
+```
+
+The sums return 510 and 254. The first mask covers all possible sums
+and disappears. The second clears bit 8 and must stay. The loop returns
+258 and needs no mask after the byte load.
+
+To add a new source of bounds, `high_byte_range` proves that a word
+shifted right by 56 is at most 255. Try replacing `rule theorem` with
+`theorem` on that declaration. With the rule, `high_byte_sum` compiles to
+15 bytes. Without it, the mask stays and the function takes 24 bytes.
+
+| Function | Before range propagation | With range propagation |
+|---|---:|---:|
+| `sum_mask` | 38 bytes | 29 bytes |
+| `masked_sum` | 56 bytes | 47 bytes |
+| `below_256` | 35 bytes | 7 bytes |
+| [`crc32`](crc.hthr) | 898 bytes | 820 bytes |
+
+These are certified x86-64 routine bytes for the same source with the
+library at `ffedebdce` and with local range propagation. The count excludes
+the start code and System V shim. The certificate records `Edit::Using`
+for a rewrite with derived premises and `Edit::PruneBy` for a proved
+branch choice. In `below_255`, input 255 still takes the fallback.
+See [how the proofs work](../../docs/native/optimizer-design.md#122-asking-for-a-local-fact).
 
 ## Levenshtein distance
 

@@ -48,7 +48,11 @@ The optimizer sees `rule theorem` declarations and registered `Learner`
 values in the client's imports. Learners run during search. The certificate
 replays the selected edits against the same ordered rule table. See the
 [client example](../../examples/owned-native/README.md#client-optimizer-rules)
-for a direct match, a learner and a rejected guess.
+for a direct match, a learner and a rejected guess. For
+[range-dependent edits](optimizer-design.md#122-asking-for-a-local-fact),
+`Edit::Using` records the steps needed before a rewrite and `Edit::PruneBy`
+records the proof of a branch's condition. Each step names a rule by its
+table index and gives its arguments.
 
 The probe module (`heather_owned_probe`, written by `Defs::probe`) states
 each stage's verdict, the layout, the entry's words and the bytes as

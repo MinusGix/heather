@@ -90,29 +90,21 @@ import a collection just to reason about complement.
 
 ## Where would stronger `rule` support help?
 
-Start with a straight-line fragment computing `zero_extend(byte) < 256`
-followed by a branch. Can search prove the comparison true and can replay
-prune the branch? Use a limit of 255 and input byte 255 as a negative
-control. This separates local reasoning from the problem of getting a
-length into a callee.
-
-The [word rules](../../lib/native/function_ir/function_ir_rules.hthr)
-already include `within_narrow` and `below_yes`. In the owned pipeline,
-[`facts_walked`](../../lib/native/bytes_level/bytes_level_search.hthr)
-starts with an empty range map. [`premises_known` and `concluded`](../../lib/native/bytes_level/bytes_level_replay.hthr)
-accept only `Is(node)` premises and conclusions for a rule edit.
-Adding more range theorems alone leaves that gap open.
-
-- [ ] **Local comparisons.** Compare a direct node rule for the experiment
-  with replaying a short derivation of `Within` facts. Favor the latter
-  if it also handles the masked index in CRC32 at reasonable cost.
-  Check whether a folded comparison reaches the branch as a known bit.
-  [`Body::planned`](../../lib/native/bytes_level/bytes_level_search.hthr)
-  currently passes on what it learns from the original leaf. Try both a resize
-  and an actual byte load. `Known::after` currently clears facts for the
-  load destination. Require replay to reject stale facts after a write.
+- [x] **Local comparisons.** The [owned examples](../../examples/owned-native/README.md#checked-range-propagation)
+  and [replay tests](../../lib/_tests/native/bytes_level/bytes_level_replay_tests.hthr)
+  cover a resize and a one-byte load. Search proves a byte is below 256
+  using `within_narrow`, `within_const` and `below_yes`. Replay checks
+  the steps at the branch even when the comparison itself is dead.
+  A limit of 255 leaves the fallback reachable. Replay also rejects a
+  stale bound after reassignment or a join with the opposite edge.
+  See [the scoped proof API](../native/optimizer-design.md#122-asking-for-a-local-fact).
+- [x] **Masked values in CRC32.** The [CRC32 example](../../examples/owned-native/crc.hthr)
+  now uses 18 range-dependent rewrites, including `narrow_back` after
+  bitwise AND. Its certified routine bytes fell from 898 to 820. This
+  removes redundant casts. The table length question below remains.
 - [ ] **Table bounds across calls.** `scan` accepts short tables and reads
-  missing entries as zero. Even `Table` only specifies the observed bits.
+  missing entries as zero. Local propagation left `distance` at 634
+  bytes. Even `Table` only specifies the observed bits.
   An empty pattern satisfies it with an empty table. Compare specializing
   the fixed-length call inside `distance` with carrying a checked length
   fact into the loop. Preserve the generic entry point's behavior.

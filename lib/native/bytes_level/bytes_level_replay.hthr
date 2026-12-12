@@ -12,13 +12,15 @@
 //   bytes_level_agree's `refines_of_sim`.
 // - Along a leaf the replayer knows facts of the old run where it stands
 //   (`Known`): word equations of nodes it ran (`NodeHolds`, FunctionIR's),
-//   while nothing since wrote what they mention; and the last eight-byte
+//   including the widening of a byte load, while nothing since wrote
+//   what they mention; and the last eight-byte
 //   store of a word at 64, while nothing since wrote the word or memory.
 // - The edits: keep a node whose reads are read (`Keep`); drop a node that
 //   computes a view nothing reads (`Drop`); replace a node by the node a
 //   registered FunctionIR word rule concludes from the known facts
 //   (`Rule`, function_ir_replay's `Rule`, so every `rule theorem` lifts);
-//   and answer a load of the bytes just stored with the stored word
+//   check a sequence of rule instances before rewriting a word or erasing
+//   a branch (`Using`, `PruneBy`); answer a load with the stored word
 //   (`Forward`).
 // - A rule is a theorem at one width, and a word has a view at every
 //   width: a rule's node replaces the old one where its output is read at
@@ -878,8 +880,16 @@ theorem nodes_hold_take(values: Valuation(), facts: List<Node>): NodesHold(value
 // as long as the leaf.
 fn facts_kept() → Nat { 16 }
 
-// The node a fact that computed what `node` computes gives it.
-fn reuse_known(facts: List<Node>, node: Node) → Option<Node> { reuse_find(facts, node).and_then(λ (g: Nat) => reuse_node(facts, node, g)) }
+// Replay also looks for aliases at every original instruction, even a
+// Keep. Bound this speculative search separately from the 16 live facts:
+// a large unrolled leaf (crc_table) otherwise exhausts conversion fuel.
+// Search can still request Reuse of any retained fact. Its check and
+// operand normalization both use the full context.
+fn recent_alias(facts: List<Node>, node: Node) → Option<Nat> {
+    reuse_find_at(facts.take(8), facts, node.norm(facts), node_output(node).id)
+}
+
+fn reuse_known(facts: List<Node>, node: Node) → Option<Node> { recent_alias(facts, node).and_then(λ (g: Nat) => reuse_node(facts, node, g)) }
 
 fn Node::is_const(self node: Node) → Bool { match node { Const(_, _, _) => True, _ => False } }
 
@@ -979,7 +989,7 @@ theorem learn_all_hold(node: Node, values: Valuation(), facts: List<Node>, held:
                             }) {
                         None => λ _ => ⟨itself, held⟩,
                         Some(n2) => λ found => {
-                            let x = Option::and_then_some(reuse_find(facts, node), λ (g: Nat) => reuse_node(facts, node, g), n2, found);
+                            let x = Option::and_then_some(recent_alias(facts, node), λ (g: Nat) => reuse_node(facts, node, g), n2, found);
                             let after = node.step(values);
                             // The node's equation from the run after it is its
                             // equation after it again: it left what it leaves.
@@ -1106,11 +1116,50 @@ theorem store_stored(written: Nat → Bool, bytes, view, place, value: Nat, l: L
     })(refl)
 }
 
+// A one-byte load establishes an equation about the word just written.
+// Resize here is a fact about two views of the same local, never a new
+// instruction. Reusing the ordinary range rule needs no special edit.
+fn load_facts(facts: List<Node>, bytes, out: Nat) → List<Node> {
+    let rest = facts_without(facts, out);
+    match bytes.same(1) { False => rest, True => Cons(Resize(8, 64, out, out), rest).take(facts_kept()) }
+}
+
+theorem byte_loaded(heap: Heap, loc: Loc, x: BitVec(64), loaded: heap.load(loc, 1) = Some(x)):
+    x = x.resize(8).resize(64) {
+    let read = heap.load_some(loc, 1, x, loaded);
+    let bs = read.witness;
+    let y = byte_at(bs, 0);
+    let wide: (x = y.resize(64)) = trans(sym(read.proof.right),
+        trans(word_of_one(bs, heap.read_bytes_len(loc, 1, bs, read.proof.left)), sym(BitVec::resize_zero_extend(8, 56, y))));
+    j(sym(wide), λ z _ => z = z.resize(8).resize(64),
+        sym(cong_fn<BitVec(8), BitVec(64)>(λ z => z.resize(64), BitVec::resize_round_trip(8, 64, trivial, y))))
+}
+
+theorem load_facts_hold(values: Valuation(), facts: List<Node>, held: NodesHold(values, facts), heap: Heap, loc: Loc, bytes, out: Nat, x: BitVec(64),
+    loaded: heap.load(loc, bytes) = Some(x)):
+    NodesHold(Valuation::set(values, out, word_value(x)), load_facts(facts, bytes, out)) {
+    let rest = facts_without_hold(values, out, word_value(x), facts, held);
+    let after = Valuation::set(values, out, word_value(x));
+    (match bytes.same(1) as λ b => bytes.same(1) = b → NodesHold(after, match b {
+        False => facts_without(facts, out),
+        True => Cons(Resize(8, 64, out, out), facts_without(facts, out)).take(facts_kept()),
+    }) {
+        False => λ _ => rest,
+        True => λ one => {
+            let eq = byte_loaded(heap, loc, x, j(bytes.same_sound(1, one), λ n _ => heap.load(loc, n) = Some(x), loaded));
+            let low: (after(8, out) = x.resize(8)) = trans(Valuation::set_here(values, out, word_value(x), 8), word_value_nat(x, 8));
+            let fact: NodeHolds(after, Resize(8, 64, out, out)) = trans(Valuation::set_here(values, out, word_value(x), 64),
+                trans(eq, cong_fn<BitVec(8), BitVec(64)>(λ v => v.resize(64), sym(low))));
+            nodes_hold_take(after, Cons(Resize(8, 64, out, out), facts_without(facts, out)), ⟨fact, rest⟩, facts_kept())
+        },
+    })(refl)
+}
+
 // What is known after a node of the old run.
 fn Known::after(self k: Known, instr: Instr) → Known {
     match instr {
         Compute(node) => Known(learn(facts_without(k.facts, node_output(node).id), node), stored_past(k.stored, node_output(node).id)),
-        Load(_, _, output, _) => Known(facts_without(k.facts, output), stored_past(k.stored, output)),
+        Load(bytes, _, output, _) => Known(load_facts(k.facts, bytes, output), stored_past(k.stored, output)),
         Store(bytes, view, place, value) => Known(k.facts, stored_of_store(bytes, view, place, value)),
         // The rest write no word: the facts stay.
         _ => Known(k.facts, None),
@@ -1145,7 +1194,7 @@ theorem Known::after_holds(self k: Known, instr: Instr, blocks: Blocks, a, a2: C
                 Some(Config(a.locals.set_word(output, word_value(x)), a.memory, a.io)), a2, got.proof.right);
             let c = Config(a.locals.set_word(output, word_value(loaded.witness)), a.memory, a.io);
             let here: k.after(Load(bytes, view, output, place)).Holds(c) =
-                ⟨facts_without_hold(a.locals.words, output, word_value(loaded.witness), k.facts, held.left),
+                ⟨load_facts_hold(a.locals.words, k.facts, held.left, a.memory, got.witness, bytes, output, loaded.witness, loaded.proof.left),
                  stored_past_holds(k.stored, output, a, c, λ p => refl, refl,
                     λ w x ne => Valuation::set_other(a.locals.words, output, word_value(loaded.witness), w, x, ne), held.right)⟩;
             j(Option::some_inj(c, a2, loaded.proof.right), λ d _ => k.after(Load(bytes, view, output, place)).Holds(d), here)
@@ -1203,11 +1252,16 @@ theorem Known::after_holds(self k: Known, instr: Instr, blocks: Blocks, a, a2: C
 // ---------------------------------------------------------------------------
 // Rules
 
-// Premises the replay knows: equations among its facts.
+// Premises that need no intermediate proof: available equations and
+// intervals containing every word.
 fn premises_known(facts: List<Node>, premises: List<Fact>) → Bool {
     match premises {
         Nil => True,
-        Cons(fact, rest) => match fact { Is(node) => nodes_have(facts, node) && premises_known(facts, rest), _ => False },
+        Cons(fact, rest) => match fact {
+            Is(node) => nodes_have(facts, node) && premises_known(facts, rest),
+            Within(_, low, high) => Range::any().inside(Range(low, high)) && premises_known(facts, rest),
+            _ => False,
+        },
     }
 }
 
@@ -1220,7 +1274,11 @@ theorem premises_known_hold(values: Valuation(), facts: List<Node>, held: NodesH
                 let parts = Bool::and_true_parts(nodes_have(facts, node), premises_known(facts, rest), known);
                 ⟨nodes_have_holds(values, node, facts, held, parts.left), premises_known_hold(values, facts, held, buffers, rest, parts.right)⟩
             },
-            Within(_, _, _) => λ no => absurd(no),
+            Within(id, low, high) => λ known => {
+                let parts = Bool::and_true_parts(Range::any().inside(Range(low, high)), premises_known(facts, rest), known);
+                ⟨Range::any().inside_holds(Range(low, high), values(64, id), parts.left, Range::any_holds(values(64, id))),
+                 premises_known_hold(values, facts, held, buffers, rest, parts.right)⟩
+            },
             AtMost(_, _, _, _) => λ no => absurd(no),
             Low(_, _, _) => λ no => absurd(no),
             Split(_, _, _, _, _) => λ no => absurd(no),
@@ -1230,23 +1288,85 @@ theorem premises_known_hold(values: Valuation(), facts: List<Node>, held: NodesH
     }
 }
 
-// The node a rule concludes from the facts: an equation.
-fn concluded(table: List<Rule>, facts: List<Node>, rule: Nat, args: List<Nat>) → Option<Node> {
-    table.nth(rule).and_then(λ (found: Rule) => found.make(args).and_then(λ (clause: Clause) =>
-        premises_known(facts, clause.premises).then(match clause.conclusion { Is(node) => Some(node), _ => None })))
+// A rule instance is a small witness. The checker reconstructs its
+// conclusion and checks every premise in order, independently of search.
+record Inference { rule: Nat, args: List<Nat> }
+
+// Seed the proof with exactly the equations available here. In particular,
+// no ranges survive an assignment or a join on the strength of an id alone.
+fn local_facts(nodes: List<Node>) → Facts {
+    match nodes { Nil => Facts::none(), Cons(node, rest) => local_facts(rest).add(node) }
 }
 
-theorem concluded_holds(table: List<Rule>, facts: List<Node>, rule: Nat, args: List<Nat>, node: Node, values: Valuation(), held: NodesHold(values, facts),
-    made: concluded(table, facts, rule, args) = Some(node)): NodeHolds(values, node) {
+theorem local_facts_hold(nodes: List<Node>, values: Valuation(), buffers: Buffers()):
+    NodesHold(values, nodes) → local_facts(nodes).Hold(values) ∧ local_facts(nodes).Remembered(values, buffers) {
+    match nodes {
+        Nil => λ _ => ⟨Facts::none_hold(values), trivial⟩,
+        Cons(node, rest) => λ held => {
+            let ih = local_facts_hold(rest, values, buffers, held.right);
+            ⟨local_facts(rest).add_hold(values, ih.left, node, held.left), ih.right⟩
+        },
+    }
+}
+
+fn Facts::establish(self facts: Facts, table: List<Rule>, steps: List<Inference>, goals: List<Fact>) → Bool {
+    match steps {
+        Nil => facts.knows_all(goals),
+        Cons(step, rest) => match facts.derive(table, step.rule, step.args) {
+            None => False,
+            Some(more) => more.establish(table, rest, goals),
+        },
+    }
+}
+
+theorem Facts::establish_sound(self facts: Facts, table: List<Rule>, steps: List<Inference>, goals: List<Fact>, values: Valuation(), buffers: Buffers(),
+    held: facts.Hold(values), loaded: facts.Remembered(values, buffers)):
+    facts.establish(table, steps, goals) = True → FactsHold(values, buffers, goals) {
+    match steps {
+        Nil => λ ok => facts.knows_all_hold(values, buffers, held, loaded, goals, ok),
+        Cons(step, rest) => (match eq: facts.derive(table, step.rule, step.args) {
+            None => λ no => absurd(no),
+            Some(more) => λ ok => {
+                let valid = facts.derive_hold(table, values, buffers, step.rule, step.args, more, held, loaded, eq);
+                more.establish_sound(table, rest, goals, values, buffers, valid.left, valid.right, ok)
+            },
+        }),
+    }
+}
+
+// Keep the direct path for ordinary equation rewrites.
+fn justified(table: List<Rule>, facts: List<Node>, steps: List<Inference>, goals: List<Fact>) → Bool {
+    match steps { Nil => premises_known(facts, goals), Cons(_, _) => local_facts(facts).establish(table, steps, goals) }
+}
+
+theorem justified_hold(table: List<Rule>, facts: List<Node>, steps: List<Inference>, goals: List<Fact>, values: Valuation(), held: NodesHold(values, facts)):
+    justified(table, facts, steps, goals) = True → FactsHold(values, Nil, goals) {
+    match steps {
+        Nil => premises_known_hold(values, facts, held, Nil, goals),
+        Cons(step, rest) => λ ok => {
+            let seed = local_facts_hold(facts, values, Nil, held);
+            local_facts(facts).establish_sound(table, Cons(step, rest), goals, values, Nil, seed.left, seed.right, ok)
+        },
+    }
+}
+
+// The node a rule concludes from the facts: an equation.
+fn concluded(table: List<Rule>, facts: List<Node>, steps: List<Inference>, rule: Nat, args: List<Nat>) → Option<Node> {
+    table.nth(rule).and_then(λ (found: Rule) => found.make(args).and_then(λ (clause: Clause) =>
+        justified(table, facts, steps, clause.premises).then(match clause.conclusion { Is(node) => Some(node), _ => None })))
+}
+
+theorem concluded_holds(table: List<Rule>, facts: List<Node>, steps: List<Inference>, rule: Nat, args: List<Nat>, node: Node, values: Valuation(), held: NodesHold(values, facts),
+    made: concluded(table, facts, steps, rule, args) = Some(node)): NodeHolds(values, node) {
     let a = Option::and_then_some(table.nth(rule), λ (found: Rule) => found.make(args).and_then(λ (clause: Clause) =>
-        premises_known(facts, clause.premises).then(match clause.conclusion { Is(n) => Some(n), _ => None })), node, made);
+        justified(table, facts, steps, clause.premises).then(match clause.conclusion { Is(n) => Some(n), _ => None })), node, made);
     let found = a.witness;
     let b = Option::and_then_some(found.make(args), λ (clause: Clause) =>
-        premises_known(facts, clause.premises).then(match clause.conclusion { Is(n) => Some(n), _ => None }), node, a.proof.right);
+        justified(table, facts, steps, clause.premises).then(match clause.conclusion { Is(n) => Some(n), _ => None }), node, a.proof.right);
     let clause = b.witness;
-    let c = Bool::then_some(premises_known(facts, clause.premises), match clause.conclusion { Is(n) => Some(n), _ => None }, node, b.proof.right);
+    let c = Bool::then_some(justified(table, facts, steps, clause.premises), match clause.conclusion { Is(n) => Some(n), _ => None }, node, b.proof.right);
     let sound: clause.conclusion.Holds(values, Nil) =
-        found.sound(args, clause, b.proof.left)(values, Nil, premises_known_hold(values, facts, held, Nil, clause.premises, c.left));
+        found.sound(args, clause, b.proof.left)(values, Nil, justified_hold(table, facts, steps, clause.premises, values, held, c.left));
     (match clause.conclusion as λ f => f.Holds(values, Nil) → (match f { Is(n) => Some(n), _ => None }) = Some(node) → NodeHolds(values, node) {
         Is(n) => λ h e => j(Option::some_inj(n, node, e), λ x _ => NodeHolds(values, x), h),
         Within(_, _, _) => λ _ no => absurd(no),
@@ -1289,6 +1409,8 @@ theorem rule_agrees(live: Live, node, node2: Node, a, b: Valuation(), pure2: nod
 // ---------------------------------------------------------------------------
 // Edits
 
+record Decision { taken: Bool, steps: List<Inference> }
+
 inductive Edit { Keep, Drop, Rule(rule: Nat, args: List<Nat>), Forward,
     // A store dropped where a store of its width at its place follows with
     // only word nodes between: those and the second store are kept, and
@@ -1302,7 +1424,10 @@ inductive Edit { Keep, Drop, Rule(rule: Nat, args: List<Nat>), Forward,
     Reuse(fact: Nat),
     // Not a node's edit: as a branch's edits, the arm its known bit takes
     // replaces it (`replay_body`).
-    Prune }
+    Prune,
+    PruneBy(why: Decision),
+    // Prove intermediate facts before applying the final word rule.
+    Using(steps: List<Inference>, rule: Nat, args: List<Nat>) }
 
 // What a node becomes: nothing, or a node.
 fn run_made(blocks: Blocks, made: Option<Instr>, c: Config) → Option<Config> { match made { None => Some(c), Some(i) => i.step(blocks, c) } }
@@ -1337,6 +1462,14 @@ fn load_known(stored: Option<Stored>, bytes, place: Nat) → Bool {
     match stored { None => False, Some(s) => bytes.same(s.bytes) && s.place.same(place) }
 }
 
+fn Instr::apply_rule(self instr: Instr, table: List<Rule>, live: Live, known: Known, steps: List<Inference>, rule: Nat, args: List<Nat>) → Option<Option<Instr>> {
+    match instr {
+        Compute(node) => concluded(table, known.after(instr).facts, steps, rule, args).and_then(λ (node2: Node) =>
+            rule_fits(live, node, node2).then(Some(Some(Compute(node2))))),
+        _ => None,
+    }
+}
+
 fn Instr::edited(self instr: Instr, table: List<Rule>, live: Live, known: Known, edit: Edit) → Option<Option<Instr>> {
     match edit {
         Keep => instr.closed(live).then(Some(Some(instr))),
@@ -1345,11 +1478,8 @@ fn Instr::edited(self instr: Instr, table: List<Rule>, live: Live, known: Known,
             Load(bytes, _, output, place) => (load_known(known.stored, bytes, place) && live.dead(output)).then(Some(None)),
             _ => None,
         },
-        Rule(rule, args) => match instr {
-            Compute(node) => concluded(table, known.after(instr).facts, rule, args).and_then(λ (node2: Node) =>
-                rule_fits(live, node, node2).then(Some(Some(Compute(node2))))),
-            _ => None,
-        },
+        Rule(rule, args) => instr.apply_rule(table, live, known, [], rule, args),
+        Using(steps, rule, args) => instr.apply_rule(table, live, known, steps, rule, args),
         Forward => match instr {
             Load(bytes, _, output, place) => forward_fits(live, known.stored, bytes, place).map(λ (value: Nat) => Some(Compute(Resize(8 * bytes, 64, output, value)))),
             _ => None,
@@ -1365,6 +1495,7 @@ fn Instr::edited(self instr: Instr, table: List<Rule>, live: Live, known: Known,
             _ => None,
         },
         Prune => None,
+        PruneBy(_) => None,
     }
 }
 
@@ -1443,8 +1574,8 @@ theorem reuse_sim(live: Live, known: Known, node, node2: Node, fact: Nat, pure: 
         λ blocks a held => reuse_holds(known.facts, node, node2, fact, a.locals.words, held.left, pure, made), fits)
 }
 
-theorem rule_sim(table: List<Rule>, live: Live, known: Known, node, node2: Node, rule: Nat, args: List<Nat>,
-    made: concluded(table, known.after(Compute(node)).facts, rule, args) = Some(node2), fits: rule_fits(live, node, node2) = True):
+theorem rule_sim(table: List<Rule>, live: Live, known: Known, node, node2: Node, steps: List<Inference>, rule: Nat, args: List<Nat>,
+    made: concluded(table, known.after(Compute(node)).facts, steps, rule, args) = Some(node2), fits: rule_fits(live, node, node2) = True):
     EditSim(live, known, Compute(node), Some(Compute(node2))) {
     let p1 = Bool::and_true_parts(node.pure() && node.total(), (node2.pure() && node2.total()) && (node_output(node2).id.same(node_output(node).id) &&
         (ids_avoid(node2.reads(), node_output(node).id) && (live.only_at(node_output(node).id, node_output(node2).width) &&
@@ -1452,7 +1583,7 @@ theorem rule_sim(table: List<Rule>, live: Live, known: Known, node, node2: Node,
     let old = Bool::and_true_parts(node.pure(), node.total(), p1.left);
     replace_sim(live, known, node, node2, λ blocks a held => {
         let after = known.after_holds(Compute(node), blocks, a, computed(node, a), held, compute_step(node, blocks, a, old.left, old.right));
-        concluded_holds(table, known.after(Compute(node)).facts, rule, args, node2, node.step(a.locals.words), after.left, made)
+        concluded_holds(table, known.after(Compute(node)).facts, steps, rule, args, node2, node.step(a.locals.words), after.left, made)
     }, fits)
 }
 
@@ -1545,6 +1676,26 @@ theorem drop_load_sim(live: Live, known: Known, bytes, view, output, place: Nat,
     }
 }
 
+theorem apply_rule_sim(self instr: Instr, table: List<Rule>, live: Live, known: Known, steps: List<Inference>, rule: Nat, args: List<Nat>, made: Option<Instr>):
+    instr.apply_rule(table, live, known, steps, rule, args) = Some(made) → EditSim(live, known, instr, made) {
+    match instr {
+        Compute(node) => λ h => {
+            let a = Option::and_then_some(concluded(table, known.after(Compute(node)).facts, steps, rule, args), λ (node2: Node) =>
+                rule_fits(live, node, node2).then(Some(Some(Compute(node2)))), made, h);
+            let c = Bool::then_some(rule_fits(live, node, a.witness), Some(Some(Compute(a.witness))), made, a.proof.right);
+            j(Option::some_inj(Some(Compute(a.witness)), made, c.right), λ m _ => EditSim(live, known, Compute(node), m),
+                rule_sim(table, live, known, node, a.witness, steps, rule, args, a.proof.left, c.left))
+        },
+        Load(_, _, _, _) => λ no => absurd(no),
+        Store(_, _, _, _) => λ no => absurd(no),
+        LoadRef(_, _) => λ no => absurd(no),
+        StoreRef(_, _) => λ no => absurd(no),
+        Offset(_, _, _) => λ no => absurd(no),
+        Copy(_, _, _) => λ no => absurd(no),
+        Alloc(_, _, _) => λ no => absurd(no),
+    }
+}
+
 theorem edited_sim(self instr: Instr, table: List<Rule>, live: Live, known: Known, edit: Edit, made: Option<Instr>,
     h: instr.edited(table, live, known, edit) = Some(made)): EditSim(live, known, instr, made) {
     (match edit as λ e => instr.edited(table, live, known, e) = Some(made) → EditSim(live, known, instr, made) {
@@ -1572,22 +1723,8 @@ theorem edited_sim(self instr: Instr, table: List<Rule>, live: Live, known: Know
             Copy(_, _, _) => λ no => absurd(no),
             Alloc(_, _, _) => λ no => absurd(no),
         }),
-        Rule(rule, args) => (match instr {
-            Compute(node) => λ h => {
-                let a = Option::and_then_some(concluded(table, known.after(Compute(node)).facts, rule, args), λ (node2: Node) =>
-                    rule_fits(live, node, node2).then(Some(Some(Compute(node2)))), made, h);
-                let c = Bool::then_some(rule_fits(live, node, a.witness), Some(Some(Compute(a.witness))), made, a.proof.right);
-                j(Option::some_inj(Some(Compute(a.witness)), made, c.right), λ m _ => EditSim(live, known, Compute(node), m),
-                    rule_sim(table, live, known, node, a.witness, rule, args, a.proof.left, c.left))
-            },
-            Load(_, _, _, _) => λ no => absurd(no),
-            Store(_, _, _, _) => λ no => absurd(no),
-            LoadRef(_, _) => λ no => absurd(no),
-            StoreRef(_, _) => λ no => absurd(no),
-            Offset(_, _, _) => λ no => absurd(no),
-            Copy(_, _, _) => λ no => absurd(no),
-            Alloc(_, _, _) => λ no => absurd(no),
-        }),
+        Rule(rule, args) => instr.apply_rule_sim(table, live, known, [], rule, args, made),
+        Using(steps, rule, args) => instr.apply_rule_sim(table, live, known, steps, rule, args, made),
         Forward => (match instr {
             Load(bytes, view, output, place) => λ h => {
                 let a = map_some_parts(forward_fits(live, known.stored, bytes, place), λ (value: Nat) => Some(Compute(Resize(8 * bytes, 64, output, value))), made, h);
@@ -1637,6 +1774,7 @@ theorem edited_sim(self instr: Instr, table: List<Rule>, live: Live, known: Know
             Alloc(_, _, _) => λ no => absurd(no),
         }),
         Prune => λ no => absurd(no),
+        PruneBy(_) => λ no => absurd(no),
     })(h)
 }
 
@@ -1915,6 +2053,8 @@ fn replay_instrs(table: List<Rule>, live: Live, known: Known, instrs: List<Instr
                     replay_instrs(table, live, known.after(instr), rest, later).map(λ (rest2: List<Instr>) => emit(made, rest2))),
                 Rule(rule, args) => instr.edited(table, live, known, Rule(rule, args)).and_then(λ (made: Option<Instr>) =>
                     replay_instrs(table, live, known.after(instr), rest, later).map(λ (rest2: List<Instr>) => emit(made, rest2))),
+                Using(steps, rule, args) => instr.edited(table, live, known, Using(steps, rule, args)).and_then(λ (made: Option<Instr>) =>
+                    replay_instrs(table, live, known.after(instr), rest, later).map(λ (rest2: List<Instr>) => emit(made, rest2))),
                 Forward => instr.edited(table, live, known, Forward).and_then(λ (made: Option<Instr>) =>
                     replay_instrs(table, live, known.after(instr), rest, later).map(λ (rest2: List<Instr>) => emit(made, rest2))),
                 Fold => instr.edited(table, live, known, Fold).and_then(λ (made: Option<Instr>) =>
@@ -1922,6 +2062,7 @@ fn replay_instrs(table: List<Rule>, live: Live, known: Known, instrs: List<Instr
                 Reuse(fact) => instr.edited(table, live, known, Reuse(fact)).and_then(λ (made: Option<Instr>) =>
                     replay_instrs(table, live, known.after(instr), rest, later).map(λ (rest2: List<Instr>) => emit(made, rest2))),
                 Prune => None,
+                PruneBy(_) => None,
                 DropStore => match instr {
                     Store(bytes, _, place, _) => overwritten(rest, bytes, place).and_then(λ (o: Overwritten) =>
                         (instrs_closed(computes(o.nodes), live) && live.has(o.view, o.value)).then(
@@ -1970,6 +2111,8 @@ theorem replay_instrs_sound(table: List<Rule>, live: Live, edits: List<Edit>): (
                 Drop => λ new h => edit_sound(table, live, known, instr, rest, Drop, later, λ k i n h2 => replay_instrs_sound(table, live, later, k, i, n, h2), new, h),
                 Rule(rule, args) => λ new h => edit_sound(table, live, known, instr, rest, Rule(rule, args), later,
                     λ k i n h2 => replay_instrs_sound(table, live, later, k, i, n, h2), new, h),
+                Using(steps, rule, args) => λ new h => edit_sound(table, live, known, instr, rest, Using(steps, rule, args), later,
+                    λ k i n h2 => replay_instrs_sound(table, live, later, k, i, n, h2), new, h),
                 Forward => λ new h => edit_sound(table, live, known, instr, rest, Forward, later,
                     λ k i n h2 => replay_instrs_sound(table, live, later, k, i, n, h2), new, h),
                 Fold => λ new h => edit_sound(table, live, known, instr, rest, Fold, later,
@@ -1977,6 +2120,7 @@ theorem replay_instrs_sound(table: List<Rule>, live: Live, edits: List<Edit>): (
                 Reuse(fact) => λ new h => edit_sound(table, live, known, instr, rest, Reuse(fact), later,
                     λ k i n h2 => replay_instrs_sound(table, live, later, k, i, n, h2), new, h),
                 Prune => λ new no => absurd(no),
+                PruneBy(_) => λ new no => absurd(no),
                 DropStore => (match instr as λ i => (new: List<Instr>) → replay_instrs(table, live, known, Cons(i, rest), Cons(DropStore, later)) = Some(new) →
                         LeafSimFrom(live, known, Cons(i, rest), new) {
                     Store(bytes, view, place, value) => λ new h => {
@@ -2057,6 +2201,32 @@ theorem Known::bit_head(self k: Known, condition: Nat, taken: Bool, c: Config, h
             False => λ _ no => absurd(no),
         })(refl),
     })(refl, known)
+}
+
+// A branch can be erased only if the original run takes the chosen arm.
+// State that requirement independently of how the bit was proved.
+fn Known::Takes(self k: Known, condition: Nat, taken: Bool) → Type {
+    (c: Config) → k.Holds(c) → c.locals.words(1, condition).head_bit() = taken
+}
+
+fn Known::selected(self k: Known, table: List<Rule>, condition: Nat, why: Option<Decision>) → Option<Bool> {
+    match why {
+        None => k.bit(condition),
+        Some(d) => justified(table, k.facts, d.steps, [Is(bit_fact(condition, d.taken))]).then(Some(d.taken)),
+    }
+}
+
+theorem Known::selected_sound(self k: Known, table: List<Rule>, condition: Nat, why: Option<Decision>, taken: Bool):
+    k.selected(table, condition, why) = Some(taken) → k.Takes(condition, taken) {
+    match why {
+        None => λ ok c held => k.bit_head(condition, taken, c, held, ok),
+        Some(d) => λ ok c held => {
+            let goals: List<Fact> = [Fact::Is(bit_fact(condition, d.taken))];
+            let pass = Bool::then_some(justified(table, k.facts, d.steps, goals), Some(d.taken), taken, ok);
+            let proof = justified_hold(table, k.facts, d.steps, goals, c.locals.words, held.left, pass.left);
+            trans(bit_fact_head(c.locals.words, condition, d.taken, proof.left), Option::some_inj(d.taken, taken, pass.right))
+        },
+    }
 }
 
 // After a branch, what both arms know: the first arm's facts the second
@@ -2204,7 +2374,7 @@ fn Body::SimK(self old: Body, live: Live, pre: Known, new: Body, post: Known) �
                 (new = Branch(condition, yes2, no2)) ∧ ((live.has(1, condition) = True) ∧ (yes.SimK(live, pre.when(condition, True), yes2, ky) ∧
                     (no.SimK(live, pre.when(condition, False), no2, kn) ∧ (post = ky.meet(kn))))))))) ∨
             (((yes.has_turns() || no.has_turns()) = False) ∧
-                (((pre.bit(condition) = Some(True)) ∧ yes.SimK(live, pre, new, post)) ∨ ((pre.bit(condition) = Some(False)) ∧ no.SimK(live, pre, new, post)))),
+                ((pre.Takes(condition, True) ∧ yes.SimK(live, pre, new, post)) ∨ (pre.Takes(condition, False) ∧ no.SimK(live, pre, new, post)))),
         Call(callee, arguments, results) => ((new = Call(callee, arguments, results)) ∧ (live.covers(word_views(arguments)) = True)) ∧ (post = Known::none()),
         Loop(inputs, parameters, inner, outputs) => Exists<Body>(λ inner2 => Exists<Known>(λ ki =>
             (new = Loop(inputs, parameters, inner2, outputs)) ∧ ((live.covers(word_views(inputs)) = True) ∧
@@ -2327,7 +2497,7 @@ theorem Body::run_simk(self old: Body, live: Live, blocks: Blocks, calls, calls2
             },
             Inr(pruned) => match pruned.right {
                 Inl(taken) => {
-                    let bit: (a.locals.words(1, condition).head_bit() = True) = pre.bit_head(condition, True, a, held, taken.left);
+                    let bit: (a.locals.words(1, condition).head_bit() = True) = taken.left(a, held);
                     let ran: RanRelated<Config>(agree_known(live, post), yes.run(blocks, calls, fuel, a), new.run(blocks, calls2, fuel, b)) =
                         yes.run_simk(live, blocks, calls, calls2, called, pre, new, post, taken.right, fuel, a, b, held, agree);
                     let goal: RanRelated<Config>(agree_known(live, post),
@@ -2336,7 +2506,7 @@ theorem Body::run_simk(self old: Body, live: Live, blocks: Blocks, calls, calls2
                     goal
                 },
                 Inr(taken) => {
-                    let bit: (a.locals.words(1, condition).head_bit() = False) = pre.bit_head(condition, False, a, held, taken.left);
+                    let bit: (a.locals.words(1, condition).head_bit() = False) = taken.left(a, held);
                     let ran: RanRelated<Config>(agree_known(live, post), no.run(blocks, calls, fuel, a), new.run(blocks, calls2, fuel, b)) =
                         no.run_simk(live, blocks, calls, calls2, called, pre, new, post, taken.right, fuel, a, b, held, agree);
                     let goal: RanRelated<Config>(agree_known(live, post),
@@ -2402,7 +2572,11 @@ fn next_edits(leaves: List<List<Edit>>) → List<Edit> { match leaves { Nil => N
 fn rest_edits(leaves: List<List<Edit>>) → List<List<Edit>> { match leaves { Nil => Nil, Cons(_, rest) => rest } }
 
 // A branch's edits that ask for the arm its known bit takes.
-fn is_prune(edits: List<Edit>) → Bool { match edits { Nil => False, Cons(e, _) => match e { Prune => True, _ => False } } }
+fn is_prune(edits: List<Edit>) → Bool { match edits { Nil => False, Cons(e, _) => match e { Prune => True, PruneBy(_) => True, _ => False } } }
+
+fn prune_reason(leaves: List<List<Edit>>) → Option<Decision> {
+    match next_edits(leaves) { Nil => None, Cons(e, _) => match e { PruneBy(d) => Some(d), _ => None } }
+}
 
 // Each leaf, in order, takes the next edits (none past the plan's end),
 // knowing what is known of the old run where it starts; a branch takes
@@ -2418,7 +2592,7 @@ fn replay_body(table: List<Rule>, live: Live, known: Known, body: Body, leaves: 
         Branch(condition, yes, no) => match is_prune(next_edits(leaves)) {
             True => match yes.has_turns() || no.has_turns() {
                 True => None,
-                False => known.bit(condition).and_then(λ (taken: Bool) => match taken {
+                False => known.selected(table, condition, prune_reason(leaves)).and_then(λ (taken: Bool) => match taken {
                     True => replay_body(table, live, known, yes, rest_edits(leaves)),
                     False => replay_body(table, live, known, no, rest_edits(leaves)),
                 }),
@@ -2467,7 +2641,7 @@ theorem replay_body_sound(table: List<Rule>, live: Live, body: Body): (known: Kn
         Branch(condition, yes, no) => λ known leaves s h => (match is_prune(next_edits(leaves)) as λ v => (match v {
                 True => match yes.has_turns() || no.has_turns() {
                     True => None,
-                    False => known.bit(condition).and_then(λ (taken: Bool) => match taken {
+                    False => known.selected(table, condition, prune_reason(leaves)).and_then(λ (taken: Bool) => match taken {
                         True => replay_body(table, live, known, yes, rest_edits(leaves)),
                         False => replay_body(table, live, known, no, rest_edits(leaves)),
                     }),
@@ -2478,23 +2652,25 @@ theorem replay_body_sound(table: List<Rule>, live: Live, body: Body): (known: Kn
             }) = Some(s) → Body::SimK(Branch(condition, yes, no), live, known, s.body, s.known) {
             True => (match yes.has_turns() || no.has_turns() as λ u => (yes.has_turns() || no.has_turns()) = u → (match u {
                     True => None,
-                    False => known.bit(condition).and_then(λ (taken: Bool) => match taken {
+                    False => known.selected(table, condition, prune_reason(leaves)).and_then(λ (taken: Bool) => match taken {
                         True => replay_body(table, live, known, yes, rest_edits(leaves)),
                         False => replay_body(table, live, known, no, rest_edits(leaves)),
                     }),
                 }) = Some(s) → Body::SimK(Branch(condition, yes, no), live, known, s.body, s.known) {
                 True => λ _ never => absurd(never),
                 False => λ plain h2 => {
-                    let x = Option::and_then_some(known.bit(condition), λ (taken: Bool) => match taken {
+                    let x = Option::and_then_some(known.selected(table, condition, prune_reason(leaves)), λ (taken: Bool) => match taken {
                         True => replay_body(table, live, known, yes, rest_edits(leaves)),
                         False => replay_body(table, live, known, no, rest_edits(leaves)),
                     }, s, h2);
-                    (match x.witness as λ t => known.bit(condition) = Some(t) → (match t {
+                    (match x.witness as λ t => known.selected(table, condition, prune_reason(leaves)) = Some(t) → (match t {
                             True => replay_body(table, live, known, yes, rest_edits(leaves)),
                             False => replay_body(table, live, known, no, rest_edits(leaves)),
                         }) = Some(s) → Body::SimK(Branch(condition, yes, no), live, known, s.body, s.known) {
-                        True => λ bit r => Inr(⟨plain, Inl(⟨bit, replay_body_sound(table, live, yes, known, rest_edits(leaves), s, r)⟩)⟩),
-                        False => λ bit r => Inr(⟨plain, Inr(⟨bit, replay_body_sound(table, live, no, known, rest_edits(leaves), s, r)⟩)⟩),
+                        True => λ bit r => Inr(⟨plain, Inl(⟨known.selected_sound(table, condition, prune_reason(leaves), True, bit),
+                            replay_body_sound(table, live, yes, known, rest_edits(leaves), s, r)⟩)⟩),
+                        False => λ bit r => Inr(⟨plain, Inr(⟨known.selected_sound(table, condition, prune_reason(leaves), False, bit),
+                            replay_body_sound(table, live, no, known, rest_edits(leaves), s, r)⟩)⟩),
                     })(x.proof.left, x.proof.right)
                 },
             })(refl),

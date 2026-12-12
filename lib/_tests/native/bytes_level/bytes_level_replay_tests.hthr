@@ -365,14 +365,16 @@ theorem other_bytes_refused(): replay(table(), reload([Store(4, 32, 0, 9)]), rel
 // word (`same` 2) or another word (`6`) holding the same constant `5`,
 // the second test is the first's (`Reuse` modulo constants), so its bit is
 // known there and the inner branch is replaced by its true arm (`Prune`).
-fn retest(same: Nat) → Program {
+fn retest_at(same, limit: Nat) → Program {
     Program([Routine([word_id(0)],
-        Seq(Leaf([Compute(Const(64, 2, 5)), Compute(Const(64, 6, 5)), Compute(Const(64, 7, 6)), Compute(UnsignedLessThan(64, 3, 0, 2))]),
+        Seq(Leaf([Compute(Const(64, 2, 5)), Compute(Const(64, 6, 5)), Compute(Const(64, 7, limit)), Compute(UnsignedLessThan(64, 3, 0, 2))]),
             Branch(3,
                 Seq(Leaf([Compute(UnsignedLessThan(64, 5, 0, same))]), Branch(5, Leaf([Compute(Const(64, 4, 1))]), Leaf([Compute(Const(64, 4, 2))]))),
                 Leaf([Compute(Const(64, 4, 3))]))),
         [word_id(4)])])
 }
+
+fn retest(same: Nat) → Program { retest_at(same, 6) }
 
 theorem retest_pruned(): branches(body_of(optimized([], retest(2)))) = 1 { refl }
 
@@ -386,10 +388,12 @@ theorem retest_const_runs(): (answer_word(go_v(optimized([], retest(6)), 1), 0) 
     ⟨refl, refl⟩
 }
 
-// Controls: read from a word holding a different constant (`7`, which is 6)
-// the second test is not matched, and both branches stay; a plan that
-// prunes it anyway is refused.
-theorem retest_other_kept(): branches(body_of(optimized([], retest(7)))) = 2 { refl }
+// Reuse cannot identify these different comparisons. The true edge of
+// x < 5 does prove x < 6, but leaves x < 4 open. Plain Prune still
+// cannot claim the stronger result without its derivation.
+theorem retest_weaker_pruned(): branches(body_of(optimized([], retest(7)))) = 1 { refl }
+theorem retest_stronger_kept(): branches(body_of(optimized([], retest_at(7, 4)))) = 2 { refl }
+theorem retest_wrong_proof_refused(): replay(table(), retest_at(7, 4), plan_of(retest(7))) = None { refl }
 
 fn prune_plan() → List<RoutinePlan> { [RoutinePlan(All, [[Edit::Keep, Edit::Keep, Edit::Keep, Edit::Keep], [Edit::Keep], [Edit::Prune]])] }
 
@@ -455,6 +459,66 @@ theorem past_refs_folded(): leaf_of(optimized([], past_refs())) =
 
 theorem past_refs_runs(): answer_word(go(optimized([], past_refs())), 0) = Some(8) { refl }
 
+// A real byte load and a comparison in separate leaves. The comparison
+// rule reads the two ranges proved by within_narrow and within_const.
+fn byte_test(bytes, limit: Nat) → Program {
+    Program([Routine([ref_id(0)], Seq(Leaf([Load(bytes, 64, 1, 0)]),
+        Seq(Leaf([Compute(Const(64, 2, limit)), Compute(UnsignedLessThan(64, 3, 1, 2))]),
+            Branch(3, Leaf([Compute(Const(64, 4, 1))]), Leaf([Compute(Const(64, 4, 0))])))), [word_id(4)])])
+}
+
+theorem byte_below_256(): body_instrs(body_of(optimized([], byte_test(1, 256)))) =
+    [Load(1, 64, 1, 0), Compute(Const(64, 4, 1))]
+{ refl }
+
+theorem byte_never_below_zero(): body_instrs(body_of(optimized([], byte_test(1, 0)))) =
+    [Load(1, 64, 1, 0), Compute(Const(64, 4, 0))]
+{ refl }
+
+theorem byte_can_equal_255(): optimized([], byte_test(1, 255)) = byte_test(1, 255) { refl }
+theorem wrong_limit_refused(): replay(table(), byte_test(1, 255), plan_of(byte_test(1, 256))) = None { refl }
+theorem wider_load_refused(): replay(table(), byte_test(2, 256), plan_of(byte_test(1, 256))) = None { refl }
+
+// The branch proves x < 256 only on the true edge. The proof cannot
+// survive a write to x, a join with the other arm or a missing premise.
+fn tested() → Known { Known::none().through([Compute(Const(64, 2, 256)), Compute(UnsignedLessThan(64, 3, 0, 2))]) }
+fn byte_bound(k: Known, steps: List<Inference>) → Bool { local_facts(k.facts).establish(table(), steps, [Within(0, 0, 255)]) }
+fn why_byte() → List<Inference> { [Inference(2, [256, 2]), Inference(9, [0, 2, 255, 3])] }
+
+theorem established_in_arm(): tested().when(3, True).establish(Within(0, 0, 255)).is_some() = True { refl }
+theorem bound_too_strong(): tested().when(3, True).establish(Within(0, 0, 254)).is_some() = False { refl }
+
+// A valid proof of the true arm cannot authorize the other arm.
+fn load_tested() → Known {
+    Known::none().through([Load(1, 64, 1, 0), Compute(Const(64, 2, 256)), Compute(UnsignedLessThan(64, 3, 1, 2))])
+}
+
+fn selected_arm(take: Bool) → Option<Bool> {
+    let k = load_tested();
+    k.decision(Tables::of([], []), 3).and_then(λ d => k.selected(table(), 3, Some(Decision(take, d.steps))))
+}
+
+theorem true_decision_accepted(): selected_arm(True) = Some(True) { refl }
+theorem false_decision_refused(): selected_arm(False) = None { refl }
+
+theorem wrong_rule_refused(): byte_bound(tested().when(3, True), [Inference(999, [])]) = False { refl }
+theorem taken_bound(): byte_bound(tested().when(3, True), why_byte()) = True { refl }
+theorem opposite_edge_refused(): byte_bound(tested().when(3, False), why_byte()) = False { refl }
+theorem missing_step_refused(): byte_bound(tested().when(3, True), [Inference(9, [0, 2, 255, 3])]) = False { refl }
+theorem overwritten_bound_refused(): byte_bound(tested().when(3, True).after(Compute(Const(64, 0, 300))), why_byte()) = False { refl }
+theorem joined_bound_refused(): byte_bound(tested().when(3, True).meet(tested().when(3, False)), why_byte()) = False { refl }
+
+// Speculative alias discovery is short, but explicit reuse can still
+// reach an equation behind eight more recent ones.
+fn long_context() → Known {
+    Known::none().through([Compute(Add(64, 2, 0, 1)), Compute(Const(64, 3, 3)), Compute(Const(64, 4, 4)), Compute(Const(64, 5, 5)),
+        Compute(Const(64, 6, 6)), Compute(Const(64, 7, 7)), Compute(Const(64, 8, 8)), Compute(Const(64, 9, 9)), Compute(Const(64, 10, 10))])
+}
+
+theorem older_reuse_checked(): Instr::Compute(Add(64, 11, 0, 1)).edited(table(), Only([View(64, 2), View(64, 11)]), long_context(), Reuse(2)) =
+    Some(Some(Compute(Move(64, 11, 2))))
+{ refl }
+
 // Stopping search is conservative even for ids read at multiple widths.
 // A hit compares the entire input to Live::indexed, in order.
 theorem same_views_sound(xs: List<View>): (ys: List<View>) → same_views(xs, ys) = True → xs = ys {
@@ -480,7 +544,7 @@ theorem same_views_changed_id(): same_views([View(8, 1)], [View(8, 2)]) = False 
 
 // Reference search spends the entire round budget, continuing even
 // when the live views have not changed. Refusal keeps the last plan.
-section(rules: List<Rule>, ms: Rewrites, r: Routine) {
+section(rules: List<Rule>, ms: Tables, r: Routine) {
     fn candidate(vs: List<View>) → RoutinePlan { routine_plan_at(rules, ms, r, Live::indexed(vs)) }
 
     fn all_rounds(vs: List<View>, prev: RoutinePlan, fuel: Nat) → RoutinePlan {
