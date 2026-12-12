@@ -319,14 +319,18 @@ fn frame_from(e: Expr, laws: List<Expr>, via: List<Expr> := []) → Tac<Expr> {
     complete(frame_go(32, e, hints, []))
 }
 
-// Transport the same witnesses in both directions of an equivalence.
-fn frame_iff(laws: List<Expr>, via: List<Expr> := []) → Tac<Expr> {
-    let hints <- frame_setup(laws, via);
+fn frame_iff_with(hints: FrameHints) → Tac<Expr> {
     let iff <- lookup("logic::iff_of").or_fail("frame_iff: ");
     complete(apply(Global(iff), intro(goal().bind(λ body => match body.locals {
         Cons(x, _) => complete(frame_go(32, Local(x.ref), hints, [])),
         Nil => fail("frame_iff: expected an implication", []),
     }))))
+}
+
+// Transport the same witnesses in both directions of an equivalence.
+fn frame_iff(laws: List<Expr>, via: List<Expr> := []) → Tac<Expr> {
+    let hints <- frame_setup(laws, via);
+    frame_iff_with(hints)
 }
 
 // A read can hit the changed location or miss it. Each hit supplies a

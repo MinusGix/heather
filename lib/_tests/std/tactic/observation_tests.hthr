@@ -1,0 +1,82 @@
+// Observation transport on unrelated domains. No tactic knows these names.
+import logic;
+import nat;
+import list;
+import option;
+import owned;
+import owned_laws;
+import solver_observation;
+
+record Holds(f: Nat → Nat, k: Nat) { same: f(k) = 1 }
+
+theorem basic(f, g: Nat → Nat, law: (i: Nat) → f(i) = g(i)):
+    (k: Nat) → (Holds(g, k) ↔ Holds(f, k)) { by preserve_iff(budget := 240) }
+
+theorem away(f, g: Nat → Nat, a: Nat, law: (i: Nat) → i ≠ a → g(i) = f(i)):
+    (k: Nat) → k ≠ a → (Holds(g, k) ↔ Holds(f, k)) { by preserve_iff() }
+
+// expect-error: field `same`
+theorem wrong_index(f, g: Nat → Nat, a, b: Nat, law: (i: Nat) → i ≠ a → g(i) = f(i)):
+    (k: Nat) → k ≠ b → (Holds(g, k) ↔ Holds(f, k)) { by preserve_iff() }
+
+record Entry(f: Nat → Nat, k, i: Nat) { key: f(i) = k }
+spec fn Contains(f: Nat → Nat, k: Nat) → Type { ∃ i: Nat, Entry(f, k, i) }
+
+theorem elsewhere(f: Nat → Nat, a, key: Nat, at: f(a) = key, k: Nat, ne: k ≠ key,
+    i: Nat, hit: f(i) = k): i ≠ a {
+    λ eq => ne(trans(sym(hit), { rewrite eq; at }))
+}
+
+register def not_here: ObservationRule = ObservationRule(name_of(Contains), [name_of(elsewhere)]);
+
+theorem update(f, g: Nat → Nat, a, key: Nat, same: (i: Nat) → i ≠ a → g(i) = f(i),
+    before: f(a) = key, after: g(a) = key):
+    (k: Nat) → k ≠ key → (Contains(g, k) ↔ Contains(f, k)) { by preserve_iff(budget := 500) }
+
+// One direction alone cannot establish the equivalence.
+// expect-error: field `key`
+theorem one_side(f, g: Nat → Nat, a, key: Nat, same: (i: Nat) → i ≠ a → g(i) = f(i), before: f(a) = key):
+    (k: Nat) → k ≠ key → (Contains(g, k) ↔ Contains(f, k)) { by preserve_iff() }
+
+// expect-error: field `key`
+theorem no_guard(f, g: Nat → Nat, a, key: Nat, same: (i: Nat) → i ≠ a → g(i) = f(i),
+    before: f(a) = key, after: g(a) = key):
+    (k: Nat) → k ≠ key → (Contains(g, k) ↔ Contains(f, k)) { by preserve_iff(guards := []) }
+
+record Cell(xs: List<Nat>, i, v: Nat) { value: xs.nth(i) = Some(v) }
+
+// Both orientations use just the registered, polymorphic List::nth_put_other.
+theorem forward_put(xs: List<Nat>, a, x: Nat):
+    (i, v: Nat) → i ≠ a → (Cell(xs.put(a, x), i, v) ↔ Cell(xs, i, v)) { by preserve_iff() }
+
+theorem reverse_put(xs: List<Nat>, a, x: Nat):
+    (i, v: Nat) → i ≠ a → (Cell(xs, i, v) ↔ Cell(xs.put(a, x), i, v)) { by preserve_iff() }
+
+// expect-error: field `value`
+theorem no_rule(xs: List<Nat>, a, x: Nat):
+    (i, v: Nat) → i ≠ a → (Cell(xs.put(a, x), i, v) ↔ Cell(xs, i, v)) { by preserve_iff(rules := []) }
+
+// expect-error: different observation predicates
+theorem different(f: Nat → Nat, k: Nat): Holds(f, k) ↔ Contains(f, k) { by preserve_iff() }
+
+// expect-error: tactic request budget exceeded
+theorem limit(f, g: Nat → Nat, law: (i: Nat) → g(i) = f(i)):
+    (k: Nat) → (Holds(g, k) ↔ Holds(f, k)) { by preserve_iff(budget := 1) }
+
+// Ground equations are selected by the same bounded snapshot as the write.
+theorem ground(f, g: Nat → Nat, i: Nat, at: g(i) = f(i)): Holds(f, i) ↔ Holds(g, i) { by preserve_iff() }
+
+// No closure over an intermediate state, even with both links in scope.
+// expect-error: field `same`
+theorem intermediate(f, g, h: Nat → Nat, i: Nat, left: f(i) = h(i), right: h(i) = g(i)):
+    Holds(f, i) ↔ Holds(g, i) { by preserve_iff() }
+
+// A write to a third list cannot explain the change.
+// expect-error: field `value`
+theorem wrong_receiver(xs, ys: List<Nat>, a, x: Nat):
+    (i, v: Nat) → i ≠ a → (Cell(xs.put(a, x), i, v) ↔ Cell(ys, i, v)) { by preserve_iff() }
+
+// An unchanged observation needs no read laws or guard matching.
+theorem unchanged(f: Nat → Nat, i: Nat): Holds(f, i) ↔ Holds(f, i) {
+    by preserve_iff(rules := [], guards := [], budget := 12)
+}

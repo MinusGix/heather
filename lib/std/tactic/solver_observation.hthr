@@ -1,0 +1,195 @@
+// Preserve a named observation in both directions of a state change.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import string;
+import tactic;
+import proof_context;
+import snapshot_query;
+import solver_laws;
+import solver_frame;
+import solver_transition;
+
+// Implications discharging side conditions on reads in this predicate.
+// They are only tried for a premise of a matching observation equation.
+record ObservationRule { predicate: String, guards: List<String> }
+
+record ObservationPlan {
+    predicate: GlobalRef,
+    changes: List<ArgChange>,
+    writes: List<WriteStep>,
+    locals: List<LocalInfo>,
+}
+
+fn observation_write(s: SnapInfo, c: ArgChange) → Checked<Option<WriteStep>> {
+    match <- plan_write(s, c) {
+        Some(w) => Accepted(Some(w)),
+        None => plan_write(s, ArgChange(c.position, c.new_node, c.old_node, c.after, c.before)),
+    }
+}
+
+// A quantified law exposes only its domain until opened. For a ground
+// equation we can already require a reference to the changed state.
+fn observation_candidate(s: SnapInfo, cs: List<ArgChange>, l: SnapLocal) → Checked<Option<LocalInfo>> {
+    let t <- s.inspect(l.ty);
+    match t.head {
+        SPi => Accepted(Some(l.local)),
+        SEq => match <- mentions_after(s, 4, l.ty, cs) {
+            True => Accepted(Some(l.local)),
+            False => Accepted(None),
+        },
+        _ => Accepted(None),
+    }
+}
+
+// Both orientations of the equivalence use one set of read equations.
+// Only a write whose receiver is the opposite argument gets registry lookups.
+fn plan_observation(s: SnapInfo, iff: GlobalRef) → Checked<ObservationPlan> {
+    match <- global_call(iff).at_goal(s) {
+        None => Refused("expected an equivalence"),
+        Some(n) => match n.args {
+            Cons(i, Cons(j, Nil)) => {
+                let lhs <- s.inspect(i);
+                match lhs.head {
+                    SGlobal(r, _) => match <- global_call(r).at_node(s, j) {
+                        None => Refused("different observation predicates"),
+                        Some(rhs) => {
+                            let cs <- s.arg_changes(rhs.args, lhs.args);
+                            match cs {
+                                Nil => Accepted(ObservationPlan(r, [], [], [])),
+                                Cons(_, _) => {
+                                    let ws <- query_all(cs, λ c => observation_write(s, c));
+                                    let ls <- query_all(s.locals, λ l => observation_candidate(s, cs, l));
+                                    Accepted(ObservationPlan(r, cs, ws, ls))
+                                },
+                            }
+                        },
+                    },
+                    _ => Refused("expected a named observation"),
+                }
+            },
+            _ => Refused("expected two observations"),
+        },
+    }
+}
+
+fn observation_read(cs: List<ArgChange>, l: LocalInfo) → Tac<List<TypedProof>> {
+    match <- attempt(statement_view(12, l.ty)) {
+        Failed(_, _) => pure([]),
+        Done(stmt) => match stmt.head {
+            HEq(a, b) => match <- bridges(cs, a, b) {
+                True => pure([TypedProof(Local(l.ref), l.ty)]),
+                False => pure([]),
+            },
+            _ => pure([]),
+        },
+    }
+}
+
+// Match a rule's first premise against an already proved fact. Every
+// parameter before the premise must be fixed by that one match.
+fn premise_pattern(fuel: Nat, ty: Handle) → Tac<Expr> {
+    match fuel {
+        Zero => fail("preserve_iff: guard prefix too long", []),
+        Succ(d) => {
+            let o <- open(ty, "_").or_fail("preserve_iff: expected a guard premise: ");
+            match o.dependent {
+                True => {
+                    let body <- premise_pattern(d, o.body);
+                    pure(Pi(o.local.ref, body))
+                },
+                False => pure(Hd(o.local.ty)),
+            }
+        },
+    }
+}
+
+fn fixed_prefix(slots: List<Option<Handle>>, e: Expr) → Option<Expr> {
+    match slots {
+        Nil => Some(e),
+        Cons(x, more) => match x { None => None, Some(h) => fixed_prefix(more, App(e, Hd(h))) },
+    }
+}
+
+fn use_premise(pat: Handle, rule: Expr, fact: LocalInfo) → Tac<List<TypedProof>> {
+    match <- match_conclusion(pat, fact.ty) {
+        Refused(_) => pure([]),
+        Accepted(slots) => match fixed_prefix(slots, rule) {
+            None => pure([]),
+            Some(p) => {
+                let q = App(p, Local(fact.ref));
+                match <- infer(q) {
+                    Refused(_) => pure([]),
+                    Accepted(ty) => pure([TypedProof(q, ty)]),
+                }
+            },
+        },
+    }
+}
+
+fn specialize_premise(rule: TypedProof, facts: List<LocalInfo>) → Tac<List<TypedProof>> {
+    let e <- premise_pattern(8, rule.ty);
+    let pat <- as_type(e).or_fail("preserve_iff: ");
+    collect_facts(facts, λ l => use_premise(pat, rule.proof, l))
+}
+
+// A second premise can be an input of the equivalence, such as k ≠ key.
+// Otherwise leave the rule for the witness's own fields. Do not search
+// the context again or recursively apply more guards.
+fn bind_inputs(rule: TypedProof, inputs: List<LocalInfo>) → Tac<List<TypedProof>> {
+    match inputs {
+        Nil => pure([rule]),
+        Cons(_, _) => match <- attempt(specialize_premise(rule, inputs)) {
+            Done(Cons(p, ps)) => pure(Cons(p, ps)),
+            _ => pure([rule]),
+        },
+    }
+}
+
+fn specialize_guard(name: String, ls: List<LocalInfo>) → Tac<List<TypedProof>> {
+    let r <- lookup(name).or_fail("preserve_iff: ");
+    let ty <- infer(Global(r)).or_fail("preserve_iff: ");
+    specialize_premise(TypedProof(Global(r), ty), ls)
+}
+
+fn observation_guards(predicate: GlobalRef, rule: ObservationRule, ls: List<LocalInfo>) → Tac<List<TypedProof>> {
+    match <- lookup(rule.predicate) {
+        Refused(_) => pure([]),
+        Accepted(r) => match r.id.same(predicate.id) {
+            False => pure([]),
+            True => collect_facts(rule.guards, λ name => specialize_guard(name, ls)),
+        },
+    }
+}
+
+fn execute_observation(plan: ObservationPlan, rules: List<FrameRule>, guards: List<ObservationRule>, inputs: List<LocalInfo>) → Tac<Expr> {
+    let local <- collect_facts(plan.locals, λ l => observation_read(plan.changes, l));
+    let laws <- collect_facts(plan.writes, λ w => registered_reads(w, rules, quantified := True));
+    let g <- goal();
+    let partials <- collect_facts(guards, λ r => observation_guards(plan.predicate, r, g.locals));
+    let via <- collect_facts(partials, λ p => bind_inputs(p, inputs));
+    frame_iff_with(FrameHints(local ++ laws, via, []))
+}
+
+fn preserve_iff(rules: List<FrameRule> := registered(FrameRule), guards: List<ObservationRule> := registered(ObservationRule),
+    budget: Nat := 4096) → Tac<Expr> {
+    within_requests(budget, under_inputs(12, [], λ inputs => {
+        let g <- goal();
+        let iff <- lookup("logic::Iff").or_fail("preserve_iff: ");
+        let s <- snapshot_for(g, 6, 512).or_fail("preserve_iff: ");
+        match plan_observation(s, iff) {
+            Refused(why) => fail("preserve_iff: " ++ why, []),
+            Accepted(plan) => match plan.changes {
+                // The visible arguments agree. Check the whole equivalence,
+                // including any hidden parameters, before returning.
+                Nil => {
+                    let r <- lookup("logic::iff_refl").or_fail("preserve_iff: ");
+                    complete(apply(Global(r), assumption()))
+                },
+                Cons(_, _) => execute_observation(plan, rules, guards, inputs),
+            },
+        }
+    }))
+}

@@ -37,6 +37,7 @@ export import solver_frame;
 export import solver_induct;
 export import solver_laws;
 export import solver_mem;
+export import solver_observation;
 export import solver_push_inv;
 export import solver_transition;
 export import tactic;

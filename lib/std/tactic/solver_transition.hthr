@@ -201,21 +201,35 @@ fn facts_for(fs: List<TransitionFact>, keep: FactRole → Bool) → List<TypedPr
     fs.filter(λ f => keep(f.role)).map(λ f => f.rule)
 }
 
+fn write_head(ty: Handle, quantified: Bool) → Tac<Head> {
+    match quantified {
+        False => view(ty),
+        True => match <- attempt(statement_view(8, ty)) {
+            Failed(_, _) => pure(HOther),
+            Done(stmt) => pure(stmt.head),
+        },
+    }
+}
+
 // Specialize registered laws at the write's actual arguments, including
-// implicit type parameters. Keep only complete observation equations.
-fn write_equation(name: String, args: List<Expr>, change: ArgChange) → Tac<List<TypedProof>> {
+// implicit type parameters. Observation transport can also use a law
+// with remaining read indices and premises at the witness being moved.
+fn write_equation(name: String, args: List<Expr>, change: ArgChange, quantified: Bool := False) → Tac<List<TypedProof>> {
     match <- lookup(name) {
         Refused(_) => pure([]),
         Accepted(r) => {
             let p = apps(Global(r), args);
             match <- infer(p) {
                 Refused(_) => pure([]),
-                Accepted(ty) => match <- view(ty) {
-                    HEq(a, b) => match <- observes_change(change, a, b) {
-                        True => pure([TypedProof(p, ty)]),
-                        False => pure([]),
-                    },
-                    _ => pure([]),
+                Accepted(ty) => {
+                    let head <- write_head(ty, quantified);
+                    match head {
+                        HEq(a, b) => match <- observes_change(change, a, b) {
+                            True => pure([TypedProof(p, ty)]),
+                            False => pure([]),
+                        },
+                        _ => pure([]),
+                    }
                 },
             }
         },
@@ -237,14 +251,32 @@ fn write_names(rules: List<FrameRule>, trigger: GlobalRef, names: List<String>) 
     }
 }
 
-fn registered_reads(w: WriteStep, rules: List<FrameRule>) → Tac<List<TypedProof>> {
+fn registered_reads(w: WriteStep, rules: List<FrameRule>, quantified: Bool := False) → Tac<List<TypedProof>> {
     let names <- write_names(rules, w.trigger, []);
     match names {
         Nil => pure([]),
         _ => {
             let sp <- spine(w.change.after).or_fail("frame_auto: ");
             let args = sp.args.map(λ x => Hd(x.arg));
-            collect_facts(names, λ name => write_equation(name, args, w.change))
+            match quantified {
+                False => collect_facts(names, λ name => write_equation(name, args, w.change)),
+                True => {
+                    // A monomorphic observation of a generic write can omit
+                    // the type parameters present on the write's full spine.
+                    let v <- view(w.change.after);
+                    let visible = head_args(v).map(λ h => Hd(h));
+                    collect_facts(names, λ name => {
+                        let found <- write_equation(name, args, w.change, quantified := True);
+                        match found {
+                            Cons(_, _) => pure(found),
+                            Nil => match visible.len().same(args.len()) {
+                                True => pure([]),
+                                False => write_equation(name, visible, w.change, quantified := True),
+                            },
+                        }
+                    })
+                },
+            }
         },
     }
 }
