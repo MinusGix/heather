@@ -5,9 +5,12 @@
 # what each number means and when to re-record the snapshot
 # (`crates/linked/benches/baseline.tsv`).
 #
-# Usage: scripts/bench-native [--quick] [--no-compile] [--no-count]
+# Usage: scripts/bench-native --kernels [--quick]
+#        scripts/bench-native [--quick] [--no-compile] [--no-count]
 #                             [--data-structures | --ds <filter>] [--save | --check]
 #
+#   --kernels     only Levenshtein and CRC32, freshly compiled with and
+#                 without optimization, against C and zlib (must come first)
 #   --quick       fewer, shorter samples, and only sha256_compress compiled
 #                 (shapes, not measurements; --save refuses them)
 #   --no-compile  skip compile-x86's cold and warm times (the slow part:
@@ -28,6 +31,11 @@
 #                 for an optimizer round
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+if [[ ${1:-} == --kernels ]]; then
+  shift
+  exec bash perf/bench/kernels/run.sh "$@"
+fi
 
 # The flags the binary takes: --data-structures is its --ds-only, --ds
 # <filter> its --ds-filter <filter> (and both skip the compile times).
