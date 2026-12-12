@@ -188,6 +188,13 @@ Prefer these over hand-written `j` motives:
   laws in scope, or overrides the default with `valid := proof`. Failure
   names the first field that could not be rebuilt. Use `:= known` for
   unchanged facts. See the [worked example](tactics/compositional-automation.md#proof-defaults).
+- **Construct an existential witness** with `by witness()` from
+  `solver_witness`. One indexed record or equation must determine the
+  whole tuple. A prior membership proof can supply coordinates across
+  a registered write. The new record still needs proofs for all its
+  fields. Use `witness_with(t)` for a custom field tactic or give the
+  witnesses explicitly with `Exists(i, proof)`. See the
+  [SwissTable example](tactics/compositional-automation.md#automatic-witness-construction).
 - **Derive a fact about a write** with `by write_fact()`. Import
   `solver_write::{WriteRule, write_fact}` for a public default. The
   existing frame lemmas in `owned_laws` handle a same-index read with

@@ -12,9 +12,10 @@ Suppose a function updates one slot and must reestablish
 write, a bound on the slot index and a membership witness for the old key.
 
 The author of `InsertResultSpec` gives its `valid` field the default
-`:= by preserve()`. The caller supplies the binding at the written key and omits
-both `valid` and `maps_other`. Heather checks the missing field in the caller's context without
-unfolding the implementation of the hash function.
+`:= by preserve()`. The defaults for `maps_key` and `maps_other` use
+[`witness()`](#automatic-witness-construction) and `preserve_iff()`.
+The caller writes `InsertResultSpec()`. Heather checks each proof in
+the caller's context without unfolding the hash function.
 
 1. Compare the applications of `SwissValid`. Only the slots argument changed.
 2. Recognize the new slots as a write to the old slots. Specialize the
@@ -139,7 +140,7 @@ The kernel remains the authority on each proof.
 
 ## Roadmap
 
-T1 through T9 are implemented. The [proof defaults](#proof-defaults) use
+T1 through T10 are implemented. The [proof defaults](#proof-defaults) use
 the planning layer at selected declarations.
 
 | Wave | Useful increment | Acceptance test |
@@ -153,6 +154,7 @@ the planning layer at selected declarations.
 | T7. Observation preservation | Discover read laws and specialize guard theorems for a quantified equivalence | Omit other-key proofs on all three SwissTable writes and reject a guard about another index |
 | T8. Derive write facts | Match nested writes in theorem statements and discharge local conditions | Derive SwissTable key preservation, packed reads and counter changes and refuse an incorrect payload |
 | T9. Compositional evidence discovery | Share record fields across proof defaults and derive decisions from read premises | Remove the explicit key projection and lane decision and reject evidence for another state |
+| T10. Automatic witness construction | Recover an entire existential tuple from one fact and verify the result at the new state | Close both SwissTable insert results with `InsertResultSpec()` and reject a different value |
 
 Freshness is specific to the uniqueness obligation. A cache can
 legitimately evict an entry on collision. In the small `cache_replace`
@@ -353,8 +355,8 @@ In [SwissTable](../../lib/std/data/swiss_table.hthr), update and fresh
 insertion share `InsertResultSpec.valid`. Deleting a present key omits
 `RemoveResultSpec.valid`, while a miss passes the unchanged proof
 `valid := v`. Updating a value also omits `HasBindingAt.key_at` because
-the key projection is preserved. For a fresh key the constructor
-supplies that proof explicitly. The [client tests](../../lib/_tests/std/data/swiss_defaults_tests.hthr)
+the key projection is preserved. For a fresh key, `key_at_write`
+supplies that proof from the control tag and slot equation. The [client tests](../../lib/_tests/std/data/swiss_defaults_tests.hthr)
 remove the key equation and change the count without evidence. The first
 failing fields are `key_eq` and `len_eq`, respectively.
 
@@ -418,9 +420,9 @@ For an empty lane, the vacancy proof alone specializes the guard.
 A read can use one guard to solve a side condition. Guards never chain.
 
 `InsertResultSpec.maps_other` and `RemoveResultSpec.maps_other` use
-`:= by preserve_iff()`. The update proof now constructs its result
-with only `maps_key`. Fresh insertion supplies the key and occupancy
-evidence. The write planner derives the packed read laws.
+`:= by preserve_iff()`. Fresh insertion supplies key and occupancy
+evidence. Both insert and remove share the packed read law through
+`CtrlWrite.other`.
 Deletion keeps its separate argument that the removed key is absent.
 The [client tests](../../lib/_tests/std/data/swiss_defaults_tests.hthr)
 check that evidence for a different index leaves `val_eq` unresolved.
@@ -568,6 +570,63 @@ Otherwise it tries the inferred split first. Failure rolls back only
 the current field before trying the other path. Pass `decisions := []`
 to disable inference while keeping local decisions.
 
+## Automatic witness construction
+
+Use [`witness()`](../../lib/std/tactic/solver_witness.hthr) when a
+membership proof or a read equation already identifies the location.
+For example, a caller with `h: f(i) = k` can construct a witness without
+mentioning `i` in the proof.
+
+```heather
+import logic;
+import nat;
+import solver_witness;
+
+record At(f: Nat → Nat, i, k: Nat) { found: f(i) = k }
+spec fn Present(f: Nat → Nat, k: Nat) → Type { ∃ i: Nat, At(f, i, k) }
+
+theorem from_equation(f: Nat → Nat, i, k: Nat, h: f(i) = k):
+    Present(f, k) { by witness() }
+```
+
+The tactic first looks for the goal itself. Otherwise it opens up to
+four existential binders and turns the body and its independent record
+fields into patterns quantified over those binders. A field whose type
+is registered with `EvidenceRule` can expose one more level of patterns.
+The conclusion matcher must recover **every coordinate from a single
+fact**. In particular, the tactic never pairs an arbitrary group bound
+with an unrelated lane bound.
+
+The executor applies each complete tuple to the original existential
+predicate using `with_witnesses`. It checks local proofs first, then
+uses `preserve()` and `write_fact()` to establish remaining fields.
+A failed tuple rolls back before the next candidate. A named observation
+may also contain a write registered with `WriteRule` or `FrameRule`.
+If direct construction fails, substituting that write's receiver into
+the observation gives a pattern for earlier evidence. A match there
+supplies coordinates only. Every field still needs a proof about the
+new state.
+
+### SwissTable bindings
+
+`InsertResultSpec.maps_key` defaults to `by witness()`. Both operations
+end in `InsertResultSpec()`, but find their coordinates differently.
+
+- **Update.** The prior `HasKeyAt` witness selects the group and lane.
+  The old key and the slot bound justify preservation. The value equation
+  follows from the write.
+- **Fresh insertion.** The equation for the written key matches the
+  nested `HasKeyAt.key_eq` field. The `key_at_write` theorem checks the
+  group and lane bounds and the control tag from `CtrlWrite.here`.
+  The value equation again comes from the write.
+
+The [client tests](../../lib/_tests/std/data/swiss_defaults_tests.hthr)
+exercise all three defaults and reject a different value at `val_eq`.
+Pass `maps_key := proof` to choose the binding explicitly. The
+[independent tests](../../lib/_tests/std/tactic/witness_tests.hthr)
+also demonstrate `witness_with(reflexivity())` for a custom field
+solver. Both entry points have a default budget of 1,024 requests.
+
 ## Measuring progress
 
 Measure the source proof and the reusable implementation separately.
@@ -703,6 +762,21 @@ work on update and removal. Fresh insertion spends 3,201 of its 4,096
 requests on validity. In the [transition tests](../../lib/_tests/std/tactic/transition_tests.hthr),
 `cache_replace` and `replace_fresh` now infer their decisions within
 the existing budgets of 280 and 500 requests respectively.
+
+T10 adds witness construction to the same selective checks. Both
+insert results now omit every field. The update body establishes just
+the slot bound before constructing the result.
+
+| SwissTable proof | T9 requests | T10 requests | Of which `witness()` |
+|---|---:|---:|---:|
+| Update | 2,550 | 2,621 | 361 |
+| Fresh insertion | 6,514 | 6,658 | 183 |
+| Removal | 3,249 | 3,249 | 0 |
+| Total | 12,313 | 12,528 | 544 |
+
+The net increase is 215 requests (1.75%). The earlier constructors
+already spent 329 requests on the field proofs now made inside
+`witness()`. These counts exclude the shared `key_at_write` theorem.
 
 Use the [research map](../research-tree-map.md) for measured baselines.
 Prefer request budgets on small tests and profile the real proofs too.

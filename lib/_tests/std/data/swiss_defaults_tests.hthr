@@ -85,3 +85,24 @@ theorem unchecked_tag(ctrl: List<u64>, g, l: Nat, tag: u64, gl: g < ctrl.len(), 
 {
     CtrlWrite()
 }
+
+// All three fields are defaults. The old membership proof supplies the
+// coordinates. The write is responsible for the new value.
+theorem update_result(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, g, l: Nat,
+    k, v, len, emp: u64, valid: SwissValid(m, ctrl, slots, len, emp),
+    old: HasKeyAt(ctrl, slots, g, l, k), inside: 8 * g + l < slots.len()):
+    InsertResultSpec(m, ctrl, slots, k, v, ctrl, slots.put(8 * g + l, SwissEntry(k, v)), len, emp)
+{
+    InsertResultSpec()
+}
+
+// Isolate the witness default from both preservation defaults.
+// expect-error: field `val_eq`
+theorem wrong_result_value(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, g, l: Nat,
+    k, v, other, len, emp: u64, old: HasKeyAt(ctrl, slots, g, l, k), inside: 8 * g + l < slots.len(),
+    valid: SwissValid(m, ctrl, slots.put(8 * g + l, SwissEntry(k, v)), len, emp),
+    keep: (q, x: u64) → q ≠ k → (SwissMaps(ctrl, slots.put(8 * g + l, SwissEntry(k, v)), q, x) ↔ SwissMaps(ctrl, slots, q, x))):
+    InsertResultSpec(m, ctrl, slots, k, other, ctrl, slots.put(8 * g + l, SwissEntry(k, v)), len, emp)
+{
+    InsertResultSpec(valid := valid, maps_other := keep)
+}

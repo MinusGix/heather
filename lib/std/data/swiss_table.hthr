@@ -33,6 +33,7 @@ import solver_push_inv for tactics;
 // Clients constructing a result can also omit its preservation proof.
 import solver_transition::{DecisionRule, preserve};
 import solver_write::{EvidenceRule, WriteRule, write_fact};
+import solver_witness::{witness};
 import solver_observation::{ObservationRule, preserve_iff};
 import solver_frame for tactics;
 import triangular_probe;
@@ -1339,7 +1340,7 @@ record InsertResultSpec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     key, val: u64, ctrl2: List<u64>, slots2: List<SwissEntry>, len2, emp2: u64)
 {
     valid: SwissValid(m, ctrl2, slots2, len2, emp2) := by preserve(),
-    maps_key: SwissMaps(ctrl2, slots2, key, val),
+    maps_key: SwissMaps(ctrl2, slots2, key, val) := by witness(),
     maps_other: (k2, v2: u64) → k2 ≠ key → (SwissMaps(ctrl2, slots2, k2, v2) ↔ SwissMaps(ctrl, slots, k2, v2)) := by preserve_iff(),
 }
 
@@ -1430,10 +1431,20 @@ theorem ctrl_count_delta(ctrl: List<u64>, g, l: Nat, tag: u64,
     })
 }
 
+// A control write keeps the group in bounds. The stored tag and key
+// are already available from the control and slot proofs.
+theorem key_at_write(ctrl: List<u64>, slots: List<SwissEntry>, g, l: Nat, key, word: u64,
+    gl: g < ctrl.len(), ll: l < 8, tag: ctrl_byte_at(ctrl.put(g, word), g, l) = swiss_h2(key),
+    written: slot_at(slots, 8 * g + l).key = key):
+    HasKeyAt(ctrl.put(g, word), slots, g, l, key)
+{
+    HasKeyAt({ rewrite ctrl.len_put(g, word); gl }, ll, rewrite(sym(tag), in := swiss_h2_lt_80(key)), written)
+}
+
 register def swiss_put_facts: WriteRule = WriteRule(name_of(List::put), [
     name_of(slot_key_preserved), name_of(slot_at_put_other_lane),
 ], facts := [name_of(ctrl_count_delta), name_of(ctrl_byte_at_put_same), name_of(slot_key_written), name_of(slot_value_written),
-    name_of(vacant_after_write), name_of(ctrl_byte_at_put_other)]);
+    name_of(vacant_after_write), name_of(ctrl_byte_at_put_other), name_of(key_at_write)]);
 
 // Keep the write-first argument order for callers specializing this
 // law explicitly. The shared defaults below use the original theorem.
@@ -1484,9 +1495,7 @@ theorem swiss_update_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
 {
     let idx = 8 * g0 + l0;
     let sl_lt: (idx < slots.len()) = omega(hk0.group_lt, hk0.lane_lt, v.ctrl_len, v.slots_len);
-    InsertResultSpec(
-        maps_key := Exists(g0, Exists(l0, HasBindingAt())),
-    )
+    InsertResultSpec()
 }
 
 // Helper 4D.2: Inserting a fresh absent key at `(ga, la)` preserves `SwissValid` and all other keys.
@@ -1575,10 +1584,7 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
             }
         };
     let valid_ctrl = valid_ctrl_put_byte(ctrl, ga, la, h2, v.valid_ctrl, ga_lt_ctrl, h_la, Inl({ rewrite h2_ff; h2_lt }));
-    InsertResultSpec(
-        maps_key := Exists(ga, Exists(la, HasBindingAt(
-            key_at := HasKeyAt({ rewrite ctrl.len_put(ga, aw2); ga_lt_ctrl }, h_la, rewrite(sym(cw.here), in := h2_lt), written)))),
-    )
+    InsertResultSpec()
 }
 
 fn commit_next_len(len_u, code: u64) → u64 { if code.eq_bit(0) { len_u } else { len_u + 1 } }
