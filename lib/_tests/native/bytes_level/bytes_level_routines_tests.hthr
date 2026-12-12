@@ -14,6 +14,8 @@
 import bytes_level::{run};
 import bytes_memory;
 import bytes_level_lower;
+import bytes_level_fill;
+import x86_64_store;
 import bytes_level_scope;
 import bytes_level_routines;
 import bytes_level_whole;
@@ -577,3 +579,13 @@ fn accesses() → Routine {
 fn accesses_places() → List<Place> { into([Rax, Rax, Rax, Rax, Rax, Rax, Rcx, Rcx, Rdx, Rax, Rax]) }
 
 theorem accesses_lowers(): lowers(Program([accesses()]), accesses_places()) = True { refl }
+
+// A matched fill can discard the scalar loop's temporary registers only
+// for the complete body, including the result, in the checked input file.
+fn fill_file() → File { input_file(word_ports([0, 1, 2]), parameter_registers()).get(trivial) }
+
+theorem recognize_fill_dword(): recognize_fill(fill_body(StosD, 34), 34, fill_file()).get(trivial).width = StosD { refl }
+theorem recognize_fill_qword(): recognize_fill(fill_body(StosQ, 34), 34, fill_file()).get(trivial).width = StosQ { refl }
+theorem different_result_keeps_scalar(): recognize_fill(fill_body(StosQ, 35), 34, fill_file()) = None { refl }
+theorem missing_count_keeps_scalar(): recognize_fill(fill_body(StosD, 34), 34, fill_file().write(Rsi, None)) = None { refl }
+theorem extra_write_keeps_scalar(): recognize_fill(Seq(fill_body(StosQ, 34), Leaf([Store(8, 64, 0, 1)])), 34, fill_file()) = None { refl }

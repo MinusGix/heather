@@ -1006,7 +1006,7 @@ fn parts_text(p: &str, k: usize, parts: &Parts, whole: &str, g: &str, guarded: b
     // conversion. Computed in the closing as well, a long routine's scope
     // walk put that one theorem past the kernel's budget (wc_c).
     let spare = parts.spare;
-    let closed = staging.theorem(format!("{r}.closing({asked}, placement_saves({rest}), {spare}, ({fout}).emitted) = Some({out})"),
+    let closed = staging.theorem(format!("{r}.close_framed({asked}, placement_saves({rest}), {spare}, {}, {}, {fout}) = Some({out})", x.prog, x.file),
         "refl".into());
     let body = staging.theorem(
         format!("{r}.emit_body_by({g}, {asked}, placement_saves({rest}), placement_short({rest}), {before}, {k}, {bound}, {spare}, {}, placement_body({rest}), {names}) = Some({out})",

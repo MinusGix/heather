@@ -31,6 +31,7 @@ import bytes_level;
 import bytes_level_lower;
 import bytes_level_scope;
 import bytes_level_frame;
+import bytes_level_fill;
 import bytes_level_routines;
 import bytes_level_start;
 import function_ir;
@@ -132,14 +133,23 @@ theorem routines_valid_cons_of(signatures: Nat → Option<Signature>, r: Routine
 // A routine's body a `Seq` part at a time
 
 // A routine's code from its body's: `Routine::emit_body_by` is the body's
-// emission from the empty frame map, then the routine's close.
+// emission from the empty frame map, then instruction selection and
+// the routine's close. A split certificate checks the same selection
+// as a single whole-body reduction.
+fn Routine::close_framed(self r: Routine, asked, saves, spare: Nat, opened: Prog, file: File, body: FEmitted) → Option<Emitted> {
+    match lower_fill(r.whole(spare), spare, file, opened, Some(body.emitted)) {
+        None => None,
+        Some(b) => r.closing(asked, saves, spare, b),
+    }
+}
+
 theorem Routine::emit_body_by_of(self r: Routine, g: CallGuards, asked, saves: Nat, short: List<Nat>, prog: Prog, k, bound, spare: Nat, file: File,
     placement: List<Place>, names: Nat, body: FEmitted,
     framed: r.whole(spare).emit_by(g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
         [], placement, names) = Some(body),
-    out: Option<Emitted>, closed: r.closing(asked, saves, spare, body.emitted) = out):
+    out: Option<Emitted>, closed: r.close_framed(asked, saves, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file, body) = out):
     r.emit_body_by(g, asked, saves, short, prog, k, bound, spare, file, placement, names) = out {
-    j(sym(framed), λ o _ => (match fe_emitted(o) as λ _ => Option<Emitted> {
+    j(sym(framed), λ o _ => (match lower_fill(r.whole(spare), spare, file, function_opened(prog, k, r.loads(), r.slots(asked), saves), fe_emitted(o)) as λ _ => Option<Emitted> {
         None => None,
         Some(b) => r.closing(asked, saves, spare, b),
     }) = out, closed)

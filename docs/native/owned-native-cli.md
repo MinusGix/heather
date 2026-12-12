@@ -310,7 +310,10 @@ Everything around the certified bytes is plain Rust, outside the proof:
 - **Stack arrays** (`let mut t = List::on_stack(v, N);` at the head of
   the body, lib/lang/ownership/owned_stack.hthr): each is the entry's
   last parameters to the certificate, a lent buffer the certified code
-  fills with `v` before it reads it, and none to C. The `.s` shim carves
+  fills with `v` before it reads it, and none to C. The optimized 32-bit
+  and 64-bit helpers use [verified REP STOS](optimizer-design.md#124-lowering-a-counted-fill).
+  As required by System V, the direction flag must be clear on entry.
+  The `.s` shim carves
   them out of its own frame, below the saved registers and above the
   entry's return address, at 16-byte boundaries (`sub rsp`, counted in
   `# stack:`), and passes their addresses and counts. `--elf` and

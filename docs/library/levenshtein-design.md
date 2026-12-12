@@ -111,6 +111,12 @@ import a collection just to reason about complement.
   follows the copy on the backedge. The store guard disappears, bringing
   certified `distance` from 634 to 627 bytes. Zero trips, unequal limits
   and an initially equal but changing bound have regression tests.
+- [x] **Bulk initialization.** The [verified fill lowering](../native/optimizer-design.md#124-lowering-a-counted-fill)
+  selects `rep stosq` for both the masks and the 65-word DP row, and
+  `rep stosd` for CRC32. Certified code shrinks from 627 to 603 bytes
+  for `distance` and from 810 to 785 for `crc32`. The matcher checks the
+  current numbered loop exactly. Generalizing it to alternate placements
+  or unrolled loops is separate work.
 - [x] **Specialize a single call.** The [IR example](../../examples/owned-native/levenshtein_specialize.hthr)
   proves the lookup fallback in `scan` can go under a caller hypothesis
   of 256 words. A 255-word table keeps the fallback.
@@ -118,7 +124,7 @@ import a collection just to reason about complement.
   the length supplied by the shim, then redirect that call or inline it.
   Keep standalone `scan` valid for short tables. Even `Table` only
   specifies the observed bits. An empty pattern satisfies it with an
-  empty table. The 627-byte measurement still includes generic lookups.
+  empty table. The 603-byte measurement still includes generic lookups.
 - [ ] **Instruction selection.** The scan materializes all ones and XORs
   twice per byte. [`BitVec::bxor_all_ones`](../../lib/std/bitvec/bitvec.hthr)
   gives the value identity. Try a proved 64-bit NOT lowering and account

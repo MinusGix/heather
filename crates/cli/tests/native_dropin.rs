@@ -140,6 +140,59 @@ int main(void) {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+// Look only at the certified .byte stream. A REP in the shim would not
+// exercise the lowering proof, and the instruction can cross a line.
+fn has_stos(assembly: &str, wide: bool) -> bool {
+    let bytes = assembly.lines().filter_map(|line| line.trim().strip_prefix(".byte "))
+        .flat_map(|line| line.split(',').map(|b| u8::from_str_radix(b.trim().trim_start_matches("0x"), 16).unwrap()))
+        .collect::<Vec<_>>();
+    let opcode: &[u8] = if wide { &[0xf3, 0x48, 0xab] } else { &[0xf3, 0xab] };
+    bytes.windows(opcode.len()).any(|window| window == opcode)
+}
+
+#[test]
+fn owned_bulk_fills_respect_count_and_word_width() {
+    let dir = scratch("fill");
+    let file = "lib/lang/ownership/owned_stack.hthr";
+    let d = object(&dir, file, "stack_fill_u32", "void stack_fill_u32(uint32_t *w, uint64_t w_len, uint32_t v);");
+    let q = object(&dir, file, "stack_fill_u64", "void stack_fill_u64(uint64_t *w, uint64_t w_len, uint64_t v);");
+    for (name, wide) in [("stack_fill_u32", false), ("stack_fill_u64", true)] {
+        let assembly = std::fs::read_to_string(dir.join(format!("{name}.s"))).unwrap();
+        assert!(has_stos(&assembly, wide), "{assembly}");
+    }
+    // Exercise the helpers directly. CRC overwrites its table, so a
+    // missing or truncated initialization could escape a checksum test.
+    let client = dir.join("fill.c");
+    std::fs::write(&client, r#"
+#include <stdint.h>
+void stack_fill_u32(uint32_t *, uint64_t, uint32_t);
+void stack_fill_u64(uint64_t *, uint64_t, uint64_t);
+int main(void) {
+    const uint32_t d = UINT32_C(0xf1e2d3c4);
+    const uint64_t q = UINT64_C(0xf1e2d3c4b5a69788);
+    for (unsigned n = 0; n <= 257; ++n) {
+        uint32_t a[259];
+        uint64_t b[259];
+        for (unsigned i = 0; i < 259; ++i) a[i] = b[i] = i + 1;
+        stack_fill_u32(a + 1, n, d);
+        stack_fill_u64(b + 1, n, q);
+        for (unsigned i = 0; i < 259; ++i) {
+            int written = i > 0 && i <= n;
+            if (a[i] != (written ? d : i + 1)) return 1;
+            if (b[i] != (written ? q : i + 1)) return 2;
+        }
+    }
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("fill");
+    let out = Command::new("cc").arg("-O2").arg(client).arg(d).arg(q).arg("-o").arg(&binary).output().unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    let out = Command::new(&binary).output().unwrap();
+    assert!(out.status.success(), "{}: {}", out.status, text(&out));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn crc32_with_a_stack_table_links_behind_zlibs_signature() {
     let dir = scratch("crc32");
@@ -147,6 +200,7 @@ fn crc32_with_a_stack_table_links_behind_zlibs_signature() {
     // The table is no parameter of the C function: the `.s` file's shim
     // carves it from its own frame.
     let assembly = std::fs::read_to_string(dir.join("crc32.s")).unwrap();
+    assert!(has_stos(&assembly, false), "{assembly}");
     assert!(assembly.contains("sub rsp, 1024") && assembly.contains("stack arrays"), "{assembly}");
     let client = dir.join("client.c");
     std::fs::write(&client, r#"
@@ -217,6 +271,7 @@ fn levenshtein_minimum_and_native_byte_distances() {
     for name in ["distance", "row_distance", "masks", "scan"] {
         let assembly = std::fs::read_to_string(dir.join(format!("{name}.s"))).unwrap();
         assert!(assembly.contains("precondition: closed"), "{assembly}");
+        assert_eq!(has_stos(&assembly, true), matches!(name, "distance" | "row_distance"), "{name}");
     }
     if std::is_x86_feature_detected!("popcnt") {
         let binary = dir.join("client");

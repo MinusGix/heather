@@ -35,6 +35,7 @@
 import bytes_memory;
 import bytes_level;
 import bytes_level_lower;
+import bytes_level_fill;
 import bytes_level_alloc;
 import x86_64_memory_contract;
 import x86_64_call_contract;
@@ -1031,7 +1032,7 @@ fn Body::emit_by(self body: Body, g: CallGuards, saves, slots: Nat, short: List<
 // A routine body's code: from an empty frame map.
 fn Body::emit_code(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
     placement: List<Place>, names: Nat) → Option<Emitted> {
-    fe_emitted(body.emit_by(g, saves, slots, short, bound, spare, prog, file, [], placement, names))
+    lower_fill(body, spare, file, prog, fe_emitted(body.emit_by(g, saves, slots, short, bound, spare, prog, file, [], placement, names)))
 }
 
 // The emission with no guard: every program with no cycle.

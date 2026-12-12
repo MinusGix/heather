@@ -1239,6 +1239,65 @@ at every argument list. The CLI therefore emits generic `scan`.
 Interval joins, multiple simultaneous hypotheses and induction on
 changing ranges are also open.
 
+### 12.4 Lowering a counted fill
+
+The [fill lowering](../../lib/native/bytes_level/bytes_level_fill.hthr)
+is a first example of selecting a machine loop in Heather. It works for
+the optimized [owned stack helpers](../../lib/lang/ownership/owned_stack.hthr)
+and for other routines with exactly the same bytes-level body and input
+registers. For a 64-bit fill it selects
+
+```asm
+mov rax, rdx
+mov rcx, rsi
+rep stosq
+mov eax, 0
+```
+
+The destination already occupies RDI. For a 32-bit fill, `rep stosd`
+stores the low half of RAX. The zero in EAX is the conventional answer
+for a routine returning no words. Neither the fill value nor the length
+has to be constant.
+
+**Where the proof lives.** The [loop induction](#123-loop-invariants-and-call-arguments)
+first removes the store guard. The bytes-level loop still specifies each
+write and charges fuel at each back edge. Replacing that loop by a single
+heap update would have to explain the intermediate heaps and the exact
+prefix reached when fuel runs out. Instruction selection can keep this
+specification intact.
+
+1. `recognize_fill` produces a `FillMatch` with equality to the entire
+   routine body, including its answer, and evidence for each argument's
+   register. It checks a bounded pattern at the routine boundary. There
+   is no search over subtrees. The matcher is sensitive to numbering
+   and operand order. A different numbering, extra effect or missing
+   register keeps ordinary emission.
+2. `fill_complete` and `fill_prefix` turn the loop facts into a
+   `FillTrace`. At index `i` the address is `base + (i << shift)`
+   and the remaining count is `length - i`. The pass guard proves
+   that the index increment fits. Each trace entry supplies the precise
+   successful heap write, including its location and bytes.
+3. `stos_runs` consumes this trace. It proves writability and preserves
+   code, frame and memory injection at each step. The [machine model](../../lib/std/arch/x86_64/x86_64_store.hthr)
+   treats a nonempty repetition as one store with RDI advanced, RCX
+   decremented and RIP unchanged. At zero it advances RIP without
+   touching memory. These are semantic steps. Counting them cannot
+   predict hardware throughput. The forward direction assumes the
+   System V requirement that DF is clear. The modeled subset has no
+   instruction setting DF.
+4. `fill_emits` proves the returning case, including the zero answer.
+   `fill_emits_stop` proves the lower bound on steps for fuel exhaustion.
+   Both use the same `FillMatch`. Ordinary and [staged certificates](../../lib/native/bytes_level/bytes_level_staged.hthr)
+   check the same lowering. Rust prints the staged closing equation.
+
+This version retains the scalar plan to consume its placements and label
+numbers. That keeps later routines on the same plan and preserves refusal
+behavior. It also means compiler time still includes scalar planning.
+A reusable next step would abstract the cursor proof from the numbered
+body, so alternative loop shapes could produce the same trace. A general
+`rule` for word equations would still need a way to discharge the heap,
+frame and progress obligations.
+
 ### What does a library author write?
 
 Suppose a codec repeatedly masks small values. The author proves one

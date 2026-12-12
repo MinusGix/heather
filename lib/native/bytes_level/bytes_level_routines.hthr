@@ -33,6 +33,7 @@
 import bytes_memory;
 import bytes_level;
 import bytes_level_lower;
+import bytes_level_fill;
 import bytes_level_frame;
 import bytes_level_alloc;
 import bytes_level_scope;
@@ -784,12 +785,17 @@ theorem routine_runs<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, 
         call_result(r.results, spare), call_also(r.results), body, facts ∧ c.Under(after), values, d, before, after, s0,
         λ x1 rsp_x1 kept1 => r.whole(spare).emit_code(g, saves, slots, short, bound, spare, opened, file, placement, names).all_some(
             λ (e: Emitted) => EmitsNow<M>(saves, site, stack, spans, c, values, d + 8 * slots, x1, opened, file, facts, before, after, e), body, emitted,
+            lower_fill_all(r.whole(spare), spare, file, opened,
+                λ (e: Emitted) => EmitsNow<M>(saves, site, stack, spans, c, values, d + 8 * slots, x1, opened, file, facts, before, after, e),
+                λ m e => fill_emits(r.whole(spare), spare, file, m, saves, site, laid, stack, top, spans, loan, blocks, lent, c, values, answers,
+                    d + 8 * slots, x1, opened, before, after, e),
+                fe_emitted(r.whole(spare).emit_by(g, saves, slots, short, bound, spare, opened, file, [], placement, names)),
             framed_emits_now<M>(saves, site, stack, spans, c, values, d, slots, x1, opened, file, facts, before, after,
                 r.whole(spare).emit_by(g, saves, slots, short, bound, spare, opened, file, [], placement, names),
                 r.whole(spare).emit_emits<M>(g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail, answers,
                     grows, floored, spends, callees, c, spare, d, x1, ⟨rsp_x1, ⟨room, ⟨refl, ⟨fits_body, under_slots⟩⟩⟩⟩,
                     λ fl gp kept => trans(kept_rbp(saves, few_saves(fl), x1.gprs, gp, kept), trans(kept_callee_rbp(s0.gprs, x1.gprs, kept1), floor0(fl))),
-                    guarding, stopping, spent, carries, arena, short, ⟨shallow, trivial⟩, ⟨deeply, trivial⟩, values, opened, file, [], placement, names, before, after))),
+                    guarding, stopping, spent, carries, arena, short, ⟨shallow, trivial⟩, ⟨deeply, trivial⟩, values, opened, file, [], placement, names, before, after)))),
         moves, keeps(values), placed, leaves, entered(values), few, within, rsp, fits, under, in_memory, passed, ⟨holds, reach⟩)
 }
 
@@ -1080,6 +1086,11 @@ theorem routine_stops<M>(x: Stop, r: Routine, spare, asked, saves: Nat, short: L
             r.whole(spare).emit_code(g, saves, slots, short, bound, spare, opened, file, placement, names).all_some(
                 λ (e: Emitted) => StopsHeap<M>(x, esc, saves, site, stack, spans, values, d + 8 * slots, x1, opened, file, facts, Now(heap, io), x.least(fuel),
                     e), body, emitted,
+                lower_fill_all(r.whole(spare), spare, file, opened,
+                    λ (e: Emitted) => StopsHeap<M>(x, esc, saves, site, stack, spans, values, d + 8 * slots, x1, opened, file, facts, Now(heap, io), x.least(fuel), e),
+                    λ m e => fill_emits_stop(r.whole(spare), spare, file, m, saves, site, laid, stack, top, spans, loan, blocks, lent, values, answers, goes,
+                        x, esc, fuel, d + 8 * slots, x1, opened, Now(heap, io), e),
+                    fe_emitted(r.whole(spare).emit_by(g, saves, slots, short, bound, spare, opened, file, [], placement, names)),
                 framed_stops_heap<M>(x, esc, saves, site, stack, spans, values, d, slots, x1, opened, file, facts, Now(heap, io), x.least(fuel),
                 r.whole(spare).emit_by(g, saves, slots, short, bound, spare, opened, file, [], placement, names),
                 r.whole(spare).emit_stops<M>(x, esc, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, g.rooms(k) - size,
@@ -1097,7 +1108,7 @@ theorem routine_stops<M>(x: Stop, r: Routine, spare, asked, saves: Nat, short: L
                     },
                     λ callee below2 fit count few2 t spent => ⟨spent.left, escaping_map(g.arena, ¬(rooms_below(room, cap)(callee) <= (d - 8 * count) - 8), ¬(room(k, cap) <= i0), λ nle le => nle(callee_not_short(i, i0, size, room(k, cap), rooms_below(room, cap)(callee), d, count, same_i, back, framed, fit, few2, le)), spent.right)⟩,
                     arena_escape_spends<M>(site, stack, spans, g.arena, g.stop, arena_laid, ¬(room(k, cap) <= i0)), short, ⟨roomy.right, trivial⟩, ⟨deeply.right.right, trivial⟩, values, opened, file, [], placement, names, fuel, fuel.le_refl(),
-                    Now(heap, io)))).right(body_in);
+                    Now(heap, io))))).right(body_in);
         function_enters_claim_kept<M, Now, Io>(slots, saves, r.slots_few(asked), site, laid, stack, top, spans, now_in<M>(site.data, spans),
             NowWorld(), site.ceiling(stack, c), c.count(), x.least(fuel), now_in_stable<M>(stack, top, spans, loan), k, prog, file,
             typed_ids(r.parameters), facts, values, d, Now(heap, io), x.Reached(site, stack), s.state, body_claims, Prog::within_trans(grew, body_in),
@@ -1773,8 +1784,9 @@ theorem Body::emit_by_grows(self body: Body, g: CallGuards, saves, slots: Nat, s
 
 theorem Body::emit_code_grows(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
     placement: List<Place>, names: Nat): Grows(prog, body.emit_code(g, saves, slots, short, bound, spare, prog, file, placement, names)) {
-    fe_emitted_grows(prog, body.emit_by(g, saves, slots, short, bound, spare, prog, file, [], placement, names),
-        body.emit_by_grows(g, saves, slots, short, bound, spare, prog, file, [], placement, names))
+    let old = body.emit_by(g, saves, slots, short, bound, spare, prog, file, [], placement, names);
+    lower_fill_all(body, spare, file, prog, λ (e: Emitted) => prog.Within(e.prog), λ m e => fill_within(prog, m.width), fe_emitted(old),
+        fe_emitted_grows(prog, old, body.emit_by_grows(g, saves, slots, short, bound, spare, prog, file, [], placement, names)))
 }
 
 // The emission with no guard.
@@ -2104,7 +2116,7 @@ theorem Body::emit_code_plain(self body: Body, g: CallGuards, plain: g.at = [], 
     prog: Prog, file: File, placement: List<Place>, names: Nat):
     body.emit_code(g, saves, slots, short, bound, spare, prog, file, placement, names) =
         body.emit_code(CallGuards::none(), saves, slots, short, bound, spare, prog, file, placement, names) {
-    cong_fn<Option<FEmitted>, Option<Emitted>>(λ o => fe_emitted(o),
+    cong_fn<Option<FEmitted>, Option<Emitted>>(λ o => lower_fill(body, spare, file, prog, fe_emitted(o)),
         body.emit_by_plain(g, plain, quiet, saves, slots, short, bound, spare, prog, file, [], placement, names))
 }
 
