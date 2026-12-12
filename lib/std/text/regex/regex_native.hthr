@@ -1,0 +1,430 @@
+// A regular expression's checked table as words, and one `owned fn` that
+// runs any such table over bytes (issues/regex-dfa-compiler.md).
+//
+// `regex_table.hthr` builds a table for an expression and checks it: a table
+// that passes accepts exactly the expression's language
+// (`Table::check_accepts`). This module lays that table out for a machine and
+// proves the machine's walk is the table's run, once for every table.
+//
+// - **The layout.** Two word lists. `class_words` maps each byte to its class
+//   plus one. `words` is the transition table, one row of `width` words per
+//   state: the accepting bit in column 0, then one column per class holding
+//   the *offset* of the next row (its number times `width`), so the walk adds
+//   and loads, with no multiply. States are clamped to one past the last row,
+//   and that extra row is dead: it never accepts and only leads to itself.
+//   That is what the table's own run does past its rows (`Table::next` stays
+//   where it is and `Table::accepting` says no), so the layout is total and
+//   needs no check of its own.
+// - **The code.** `regex_run(classes, words, s)` walks the bytes `s` from
+//   offset 0 and answers the accepting column of the row it ends on. It is
+//   one routine for every expression; an expression is its data.
+// - **The theorem.** `Table::run_words`: for a table whose layout fits in
+//   64-bit offsets, `regex_run` answers 1 or 0 as the table's run accepts or
+//   rejects the bytes' codes. With the table's check
+//   (`Regex::native_accepts`), it answers 1 exactly on the byte strings the
+//   expression denotes.
+// - **The frontend.** `native_regex def name = "…";` declares what
+//   `regex def` does (`name`, `name::term`) and the table, its check, its size
+//   and `name::native`, that theorem at the expression, each by evaluation.
+//
+// The bytes are the letters. An expression whose ranges stay in ASCII means
+// the same on UTF-8 text as on its scalar values; one with a range above 127
+// is matched against single bytes, not decoded characters.
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import list_words;
+import bitvec;
+import bitvec_bounds;
+import bitvec_resize;
+import bitvec_omega;
+import tactics;
+import string;
+import char;
+import owned;
+import owned_laws;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+import regex;
+import regex_language;
+import regex_dfa;
+import regex_table::{Row, Table};
+
+// ---------------------------------------------------------------------------
+// The code.
+
+// Walk `s` through the table: from offset `o`, a byte's class picks the
+// column, and the column holds the next row's offset. The answer is the
+// accepting column of the row the walk ends on.
+owned fn regex_run(classes: List<u64>, words: List<u64>, s: List<u8>) → u64 {
+    let mut o: u64 = 0;
+    for b in s {
+        let c: u64 = classes.nth(b.as_u64().toNat()).unwrap_or(0);
+        o := words.nth((o + c).toNat()).unwrap_or(0);
+    }
+    words.nth(o.toNat()).unwrap_or(0)
+}
+
+// Its precondition in closed form: every argument a caller passing words and
+// slices can make meets it, so the certificate `compile-owned` writes states
+// `EndToEnd` with no precondition left to the caller
+// (docs/native/owned-native-cli.md §2).
+theorem regex_run_pres_total():
+    SpecTotal(spec_tys(regex_run::schema), spec_strs(regex_run::schema), owned::program_fns(regex_run::program), spec_dflt(regex_run::schema))
+{
+    let fs = owned::program_fns(regex_run::program);
+    auto_spec_total(regex_run::schema, fs, auto_infer_ranks(fs), refl, refl, refl)
+}
+
+// ---------------------------------------------------------------------------
+// The layout, in numbers.
+
+// A row: the accepting bit, then one column per class (`cuts.len() + 1`).
+fn Table::width(self T: Table) → Nat { T.cuts.len() + 2 }
+
+// Every state at or past the last row is the dead row's.
+fn Table::clamp(self T: Table, s: Nat) → Nat { s.min(T.rows.len()) }
+
+// Row `i`, column `j`.
+fn Table::cell(self T: Table, i: Nat, j: Nat) → Nat {
+    match T.rows.nth(i) {
+        None => match j { Zero => 0, Succ(_) => T.rows.len() * T.width() },
+        Some(row) => match j {
+            Zero => bit(row.accept),
+            Succ(k) => T.clamp(row.next.nth(k).unwrap_or(i)) * T.width(),
+        },
+    }
+}
+
+fn Table::row_cells(self T: Table, i: Nat) → List<Nat> { List::count_from(0, T.width()).map(λ j => T.cell(i, j)) }
+
+// Rows `i`, …, `i + m - 1`, one after another.
+fn Table::blocks(self T: Table, i: Nat, m: Nat) → List<Nat> {
+    match m { Zero => Nil, Succ(k) => T.row_cells(i) ++ T.blocks(i + 1, k) }
+}
+
+// Every row and the dead one after them.
+fn Table::flat(self T: Table) → List<Nat> { T.blocks(0, T.rows.len() + 1) }
+
+// The layout fits when every offset, and every offset plus a class, is a
+// word.
+fn Table::Fits(self T: Table) → Type { (T.rows.len() + 1) * T.width() < U64_MOD }
+
+// ---------------------------------------------------------------------------
+// The layout, in words.
+
+fn Table::words(self T: Table) → List<u64> { T.flat().map(λ x => (BitVec::ofNat(x): u64)) }
+
+// Each byte's class plus one (column 0 is the accepting bit).
+fn Table::classes(self T: Table) → List<Nat> { List::count_from(0, 256).map(λ c => Regex::class(T.cuts, c) + 1) }
+
+fn Table::class_words(self T: Table) → List<u64> { T.classes().map(λ x => (BitVec::ofNat(x): u64)) }
+
+// The bytes' codes, the letters a table reads.
+fn Regex::codes(s: List<u8>) → List<Nat> { s.map(λ b => b.toNat()) }
+
+// ---------------------------------------------------------------------------
+// Reading the layout.
+
+theorem List::nth_count_from(a, n: Nat): (i: Nat) → i < n → List::count_from(a, n).nth(i) = Some(a + i) {
+    match n {
+        Zero => λ i h => { let no: False = omega(h); false_elim(no) },
+        Succ(k) => λ i h => match i {
+            Zero => refl,
+            Succ(j) => {
+                let e: (a + 1 + j = a + Succ(j)) = omega;
+                trans(List::nth_count_from(a + 1, k, j, omega(h)), cong(e))
+            },
+        },
+    }
+}
+
+theorem Table::len_row_cells(self T: Table, i: Nat): T.row_cells(i).len() = T.width() {
+    trans(List::count_from(0, T.width()).len_map(λ j => T.cell(i, j)), List::len_count_from(0, T.width()))
+}
+
+theorem Table::nth_row_cells(self T: Table, i, j: Nat, h: j < T.width()): T.row_cells(i).nth(j) = Some(T.cell(i, j)) {
+    let at: (List::count_from(0, T.width()).nth(j) = Some(j)) = { let z: (0 + j = j) = omega; trans(List::nth_count_from(0, T.width(), j, h), cong(z)) };
+    List::count_from(0, T.width()).nth_map_some(λ k => T.cell(i, k), j, j, at)
+}
+
+theorem Table::len_blocks(self T: Table, i: Nat, m: Nat): T.blocks(i, m).len() = m * T.width() {
+    match m {
+        Zero => sym(Nat::mul_left_zero(T.width())),
+        Succ(k) => {
+            let e: (T.width() + k * T.width() = Succ(k) * T.width()) = ring;
+            trans(T.row_cells(i).len_append(T.blocks(i + 1, k)),
+                trans(cong_fn(λ (x: Nat) => x + T.blocks(i + 1, k).len(), T.len_row_cells(i)),
+                    trans(cong(T.len_blocks(i + 1, k)), e)))
+        },
+    }
+}
+
+theorem Table::nth_blocks(self T: Table, m: Nat): (i, t, c: Nat) → t < m → c < T.width() → T.blocks(i, m).nth(t * T.width() + c) = Some(T.cell(i + t, c)) {
+    match m {
+        Zero => λ i t c ht hc => { let no: False = omega(ht); false_elim(no) },
+        Succ(k) => λ i t c ht hc => match t {
+            Zero => {
+                let e: (0 * T.width() + c = c) = ring;
+                rewrite e;
+                trans(T.row_cells(i).nth_append_lt(T.blocks(i + 1, k), c, rewrite(T.len_row_cells(i), hc)), T.nth_row_cells(i, c, hc))
+            },
+            Succ(u) => {
+                let x = u * T.width() + c;
+                let e: (Succ(u) * T.width() + c = T.width() + x) = ring;
+                let lw = T.len_row_cells(i);
+                let ge: T.row_cells(i).len() <= T.width() + x = omega(lw);
+                let back: ((T.width() + x) - T.row_cells(i).len() = x) = omega(lw);
+                let at: (i + 1 + u = i + Succ(u)) = omega;
+                rewrite e;
+                trans(T.row_cells(i).nth_append_ge(T.blocks(i + 1, k), T.width() + x, ge),
+                    trans(cong_fn(λ (z: Nat) => T.blocks(i + 1, k).nth(z), back),
+                        trans(T.nth_blocks(k, i + 1, u, c, omega(ht), hc), cong(at))))
+            },
+        },
+    }
+}
+
+theorem Table::len_flat(self T: Table): T.flat().len() = (T.rows.len() + 1) * T.width() { T.len_blocks(0, T.rows.len() + 1) }
+
+// Row `i` (at most the dead one), column `c`.
+theorem Table::flat_at(self T: Table, i, c: Nat, hi: i <= T.rows.len(), hc: c < T.width()): T.flat().nth(i * T.width() + c) = Some(T.cell(i, c)) {
+    let z: (0 + i = i) = omega;
+    trans(T.nth_blocks(T.rows.len() + 1, 0, i, c, omega(hi), hc), cong(z))
+}
+
+theorem Table::words_at(self T: Table, i, c: Nat, hi: i <= T.rows.len(), hc: c < T.width()): T.words().nth(i * T.width() + c) = Some((BitVec::ofNat(T.cell(i, c)): u64)) {
+    T.flat().nth_map_some(λ x => (BitVec::ofNat(x): u64), i * T.width() + c, T.cell(i, c), T.flat_at(i, c, hi, hc))
+}
+
+// An offset `i·width + c` is below the layout's length.
+theorem Table::offset_below(x, y, z, c, w: Nat, xy: x <= y, zy: z = y + w, cw: c < w): x + c < z { omega }
+
+theorem Table::offset_lt(self T: Table, i, c: Nat, hi: i <= T.rows.len(), hc: c < T.width()): i * T.width() + c < (T.rows.len() + 1) * T.width() {
+    let n = T.rows.len();
+    let e: ((n + 1) * T.width() = n * T.width() + T.width()) = ring;
+    Table::offset_below(i * T.width(), n * T.width(), (n + 1) * T.width(), c, T.width(), T.width().mul_le_mono_r(i, n, hi), e, hc)
+}
+
+theorem Table::clamp_le(self T: Table, s: Nat): T.clamp(s) <= T.rows.len() { s.min_le_r(T.rows.len()) }
+
+// A row found is below the row count, so the clamp leaves its number alone.
+theorem Table::clamp_found(self T: Table, s: Nat, row: Row, e: T.rows.nth(s) = Some(row)): T.clamp(s) = s {
+    let lt = T.rows.nth_some_below(s, row, e);
+    Nat::min_eq_l(s, T.rows.len(), omega(lt))
+}
+
+theorem Table::past_rows(self T: Table, s: Nat, e: T.rows.nth(s) = None): T.rows.len() <= s {
+    match Nat::lt_or_ge(s, T.rows.len()) {
+        Inl(lt) => match T.rows.nth_present(s, lt) { ⟨x, hx⟩ => { let clash = trans(sym(e), hx); known } },
+        Inr(ge) => ge,
+    }
+}
+
+theorem Table::clamp_past(self T: Table, s: Nat, e: T.rows.nth(s) = None): T.clamp(s) = T.rows.len() {
+    Nat::min_eq_r(s, T.rows.len(), T.past_rows(s, e))
+}
+
+// ---------------------------------------------------------------------------
+// One step of the walk is one step of the table.
+
+// The cells the walk reads: the next row's offset in a class's column, the
+// accepting bit in column 0 (`o` is the row at `q`, named so that the cases
+// do not disturb the goal).
+theorem Table::cell_next_at(self T: Table, q: Nat, c: Nat, o: Option<Row>):
+    T.rows.nth(q) = o → T.cell(T.clamp(q), Regex::class(T.cuts, c) + 1) = T.clamp(T.next(q, c)) * T.width()
+{
+    match o {
+        None => λ e => {
+            let at: (T.clamp(q) = T.rows.len()) = T.clamp_past(q, e);
+            let none: (T.rows.nth(T.rows.len()) = None) = T.rows.nth_past_end(T.rows.len(), omega);
+            let stay: (T.next(q, c) = q) = cong_fn(λ (x: Option<Row>) => match x { None => q, Some(row) => row.next.nth(Regex::class(T.cuts, c)).unwrap_or(q) }, e);
+            let dead: (T.cell(T.rows.len(), Regex::class(T.cuts, c) + 1) = T.rows.len() * T.width()) =
+                cong_fn(λ (x: Option<Row>) => match x { None => T.rows.len() * T.width(), Some(row) => T.clamp(row.next.nth(Regex::class(T.cuts, c)).unwrap_or(T.rows.len())) * T.width() }, none);
+            rewrite stay, at;
+            dead
+        },
+        Some(row) => λ e => {
+            let at: (T.clamp(q) = q) = T.clamp_found(q, row, e);
+            let live: (T.cell(q, Regex::class(T.cuts, c) + 1) = T.clamp(row.next.nth(Regex::class(T.cuts, c)).unwrap_or(q)) * T.width()) =
+                cong_fn(λ (x: Option<Row>) => match x { None => T.rows.len() * T.width(), Some(y) => T.clamp(y.next.nth(Regex::class(T.cuts, c)).unwrap_or(q)) * T.width() }, e);
+            let step: (T.next(q, c) = row.next.nth(Regex::class(T.cuts, c)).unwrap_or(q)) =
+                cong_fn(λ (x: Option<Row>) => match x { None => q, Some(y) => y.next.nth(Regex::class(T.cuts, c)).unwrap_or(q) }, e);
+            rewrite at, step;
+            live
+        },
+    }
+}
+
+theorem Table::cell_next(self T: Table, q: Nat, c: Nat): T.cell(T.clamp(q), Regex::class(T.cuts, c) + 1) = T.clamp(T.next(q, c)) * T.width() {
+    T.cell_next_at(q, c, T.rows.nth(q), refl)
+}
+
+theorem Table::cell_accept_at(self T: Table, q: Nat, o: Option<Row>): T.rows.nth(q) = o → T.cell(T.clamp(q), 0) = bit(T.accepting(q)) {
+    match o {
+        None => λ e => {
+            let at: (T.clamp(q) = T.rows.len()) = T.clamp_past(q, e);
+            let none: (T.rows.nth(T.rows.len()) = None) = T.rows.nth_past_end(T.rows.len(), omega);
+            let dead: (T.cell(T.rows.len(), 0) = 0) = cong_fn(λ (x: Option<Row>) => match x { None => 0, Some(row) => bit(row.accept) }, none);
+            let no: (T.accepting(q) = False) = cong_fn(λ (x: Option<Row>) => match x { None => False, Some(row) => row.accept }, e);
+            rewrite at, no;
+            dead
+        },
+        Some(row) => λ e => {
+            let at: (T.clamp(q) = q) = T.clamp_found(q, row, e);
+            let live: (T.cell(q, 0) = bit(row.accept)) = cong_fn(λ (x: Option<Row>) => match x { None => 0, Some(y) => bit(y.accept) }, e);
+            let acc: (T.accepting(q) = row.accept) = cong_fn(λ (x: Option<Row>) => match x { None => False, Some(y) => y.accept }, e);
+            rewrite at, acc;
+            live
+        },
+    }
+}
+
+theorem Table::cell_accept(self T: Table, q: Nat): T.cell(T.clamp(q), 0) = bit(T.accepting(q)) { T.cell_accept_at(q, T.rows.nth(q), refl) }
+
+// Word sums that do not wrap.
+theorem Table::add_fits(o, d: u64, x, y: Nat, hx: o.toNat() = x, hy: d.toNat() = y, fit: x + y < U64_MOD): (o + d).toNat() = x + y { bv_omega }
+
+theorem Table::word_of(x: Nat, fit: x < U64_MOD): (BitVec::ofNat(x): u64).toNat() = x { BitVec::toNat_ofNat(64, x, rewrite(sym(U64_MOD_pow()), fit)) }
+
+theorem Table::class_le(cuts: List<Nat>, c: Nat): Regex::class(cuts, c) <= cuts.len() { cuts.len_filter(λ b => b.leb(c)) }
+
+// A byte's class word.
+theorem Table::class_at(self T: Table, b: u8): T.class_words().nth(b.as_u64().toNat()) = Some((BitVec::ofNat(Regex::class(T.cuts, b.toNat()) + 1): u64)) {
+    let k: (b.as_u64().toNat() = b.toNat()) = BitVec::resize_toNat(8, 64, omega, b);
+    let lt: b.toNat() < 256 = bv_omega;
+    let z: (0 + b.toNat() = b.toNat()) = omega;
+    let at: (T.classes().nth(b.toNat()) = Some(Regex::class(T.cuts, b.toNat()) + 1)) =
+        List::count_from(0, 256).nth_map_some(λ c => Regex::class(T.cuts, c) + 1, b.toNat(), b.toNat(),
+            trans(List::nth_count_from(0, 256, b.toNat(), lt), cong(z)));
+    rewrite k;
+    T.classes().nth_map_some(λ x => (BitVec::ofNat(x): u64), b.toNat(), Regex::class(T.cuts, b.toNat()) + 1, at)
+}
+
+theorem Table::width_le(self T: Table): T.width() <= (T.rows.len() + 1) * T.width() {
+    let one: (1 * T.width() = T.width()) = ring;
+    rewrite(one, in := T.width().mul_le_mono_r(1, T.rows.len() + 1, omega))
+}
+
+// Where the walk stands: at the offset of the row of the table's state `q`.
+fn Table::At(self T: Table, q: Nat, o: u64) → Type { o.toNat() = T.clamp(q) * T.width() }
+
+theorem Table::step_words(self T: Table, fits: T.Fits(), q: Nat, o: u64, at: T.At(q, o), b: u8):
+    T.At(T.next(q, b.toNat()), regex_run::step(T.class_words(), T.words(), o, b))
+{
+    let n = T.rows.len();
+    let k = Regex::class(T.cuts, b.toNat());
+    let kw: k + 1 < T.width() = omega(Table::class_le(T.cuts, b.toNat()));
+    let wl = T.width_le();
+    let d: ((BitVec::ofNat(k + 1): u64).toNat() = k + 1) = Table::word_of(k + 1, omega(kw, wl, fits));
+    let below = T.offset_lt(T.clamp(q), k + 1, T.clamp_le(q), kw);
+    let sum: ((o + (BitVec::ofNat(k + 1): u64)).toNat() = T.clamp(q) * T.width() + (k + 1)) =
+        Table::add_fits(o, BitVec::ofNat(k + 1), T.clamp(q) * T.width(), k + 1, at, d, omega(below, fits));
+    let cls: (T.class_words().nth(b.as_u64().toNat()).unwrap_or(0) = (BitVec::ofNat(k + 1): u64)) =
+        cong_fn(λ (x: Option<u64>) => x.unwrap_or(0), T.class_at(b));
+    let read: (T.words().nth(T.clamp(q) * T.width() + (k + 1)) = Some((BitVec::ofNat(T.cell(T.clamp(q), k + 1)): u64))) =
+        T.words_at(T.clamp(q), k + 1, T.clamp_le(q), kw);
+    let next = T.clamp(T.next(q, b.toNat()));
+    let cell: (T.cell(T.clamp(q), k + 1) = next * T.width()) = T.cell_next(q, b.toNat());
+    let lands = T.offset_lt(next, 0, T.clamp_le(T.next(q, b.toNat())), omega(kw));
+    let back: ((BitVec::ofNat(next * T.width()): u64).toNat() = next * T.width()) = Table::word_of(next * T.width(), omega(lands, fits));
+    let e1: (regex_run::step(T.class_words(), T.words(), o, b) = T.words().nth((o + T.class_words().nth(b.as_u64().toNat()).unwrap_or(0)).toNat()).unwrap_or(0)) = refl;
+    rewrite e1, cls, sum, read, cell;
+    back
+}
+
+theorem Table::accept_words(self T: Table, fits: T.Fits(), q: Nat, o: u64, at: T.At(q, o)):
+    T.words().nth(o.toNat()).unwrap_or(0) = (BitVec::ofNat(bit(T.accepting(q))): u64)
+{
+    let read: (T.words().nth(T.clamp(q) * T.width()) = Some((BitVec::ofNat(T.cell(T.clamp(q), 0)): u64))) = T.words_at(T.clamp(q), 0, T.clamp_le(q), omega);
+    rewrite at;
+    trans(cong_fn(λ (x: Option<u64>) => x.unwrap_or(0), read), cong(T.cell_accept(q)))
+}
+
+// The walk from any state, by the bytes.
+theorem Table::walk(self T: Table, fits: T.Fits(), s: List<u8>): (q: Nat) → (o: u64) → T.At(q, o) →
+    T.words().nth(s.foldl(λ x b => regex_run::step(T.class_words(), T.words(), x, b), o).toNat()).unwrap_or(0)
+        = (BitVec::ofNat(bit(T.dfa().run_from(q, Regex::codes(s)))): u64)
+{
+    match s {
+        Nil => λ q o at => T.accept_words(fits, q, o, at),
+        Cons(b, t) => λ q o at => T.walk(fits, t, T.next(q, b.toNat()), regex_run::step(T.class_words(), T.words(), o, b), T.step_words(fits, q, o, at, b)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The theorems.
+
+// The code runs the table: 1 where the table's run accepts the bytes' codes,
+// 0 where it rejects them.
+theorem Table::run_words(self T: Table, fits: T.Fits(), s: List<u8>):
+    regex_run(T.class_words(), T.words(), s) = (BitVec::ofNat(bit(T.dfa().run(Regex::codes(s)))): u64)
+{
+    let start: T.At(0, 0) = {
+        let z: (T.clamp(0) = 0) = Nat::min_eq_l(0, T.rows.len(), omega);
+        let e: (T.clamp(0) * T.width() = 0) = rewrite(z, Nat::mul_left_zero(T.width()));
+        let t: ((0: u64).toNat() = 0) = refl;
+        trans(t, sym(e))
+    };
+    T.walk(fits, s, 0, 0, start)
+}
+
+// With the table's check, the code is the expression's matcher on the bytes.
+theorem Regex::native_matches(self r: Regex, T: Table, ok: T.check(r) = True, fits: T.Fits(), s: List<u8>):
+    regex_run(T.class_words(), T.words(), s) = (BitVec::ofNat(bit(r.matches(Regex::codes(s)))): u64)
+{
+    trans(T.run_words(fits, s), cong(T.check_matches(r, ok, Regex::codes(s))))
+}
+
+// The code answers 1 exactly on the bytes whose codes the expression denotes.
+theorem Regex::native_accepts(self r: Regex, T: Table, ok: T.check(r) = True, fits: T.Fits(), s: List<u8>):
+    regex_run(T.class_words(), T.words(), s) = 1 ↔ r.Denotes(Regex::codes(s))
+{
+    let run = T.run_words(fits, s);
+    let lang = T.check_accepts(r, ok, Regex::codes(s));
+    match e: T.dfa().run(Regex::codes(s)) {
+        True => Iff(mp := λ _ => lang.mp(e), mpr := λ _ => rewrite(e, in := run)),
+        False => Iff(
+            mp := λ h => { let one: ((BitVec::ofNat(0): u64) = 1) = trans(sym(rewrite(e, in := run)), h); let no: False = bv_omega; false_elim(no) },
+            mpr := λ d => { let t = lang.mpr(d); let clash: (False = True) = trans(sym(e), t); known }),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The frontend: `native_regex def name = "…";`.
+//
+// What `regex def` declares (`name: String → Bool` and `name::term`), and
+//
+//     fn name::table() → Table                        the search's table
+//     theorem name::checked(): its check passes       by evaluation
+//     theorem name::fits(): its layout fits           by evaluation
+//     theorem name::native(s: List<u8>):
+//         regex_run(name::table().class_words(), name::table().words(), s) = 1
+//             ↔ name::term.Denotes(Regex::codes(s))
+//
+// A search that cannot close the table within its fuel (1000 states) leaves
+// `name::checked` refused by `refl`, naming the declaration.
+
+fn native_regex_text(name: String) → String {
+    let t = name ++ "::table()";
+    let r = name ++ "::term";
+    "fn " ++ t ++ " → Table { Regex::table(" ++ r ++ ", 1000) }\n"
+        ++ "theorem " ++ name ++ "::checked(): Table::check(" ++ t ++ ", " ++ r ++ ") = True { refl }\n"
+        ++ "theorem " ++ name ++ "::fits(): Table::Fits(" ++ t ++ ") { decide }\n"
+        ++ "theorem " ++ name ++ "::native(s: List<u8>): regex_run(Table::class_words(" ++ t ++ "), Table::words(" ++ t ++ "), s) = 1 ↔ Regex::Denotes("
+        ++ r ++ ", Regex::codes(s)) { Regex::native_accepts(" ++ r ++ ", " ++ t ++ ", " ++ name ++ "::checked(), " ++ name ++ "::fits(), s) }\n"
+}
+
+fn native_regex(name: String, source: String) → Tac<List<Decl>> {
+    match Regex::parse(source) {
+        None => fail("native_regex: `" ++ source ++ "` is not a regular expression (an unclosed `(` or `[`, a stray `)` or postfix operator, or a trailing backslash)", []),
+        Some(r) => {
+            let ds <- regex_decls(name, <- regex_refs(), r);
+            pure(ds ++ [Decl(AsSource(native_regex_text(name)), name ++ "::native", [], NatLit(0), NatLit(0))])
+        },
+    }
+}

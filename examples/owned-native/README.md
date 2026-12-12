@@ -127,6 +127,25 @@ heather compile-owned examples/owned-native/crc.hthr crc32 --run --arg 0 --arg '
 # ran: exit status 38   (0x26, the low byte of 0xCBF43926, the standard check value)
 ```
 
+`matchers.hthr` is regular expressions matched by one routine:
+`regex_run` (lib/std/text/regex/regex_native.hthr) walks a checked table's
+layout over the bytes, an add and two loads a byte, and is compiled once;
+an expression is its data, the two word lists `Table::class_words` and
+`Table::words`. `Regex::native_accepts` proves, for every checked table
+that fits, that it answers 1 exactly on the byte strings the expression
+denotes; `matchers.hthr` declares `[0-9a-f]+` and `[a-z_][a-z0-9_]*` by
+`native_regex def`, which publishes each table with that theorem at it, its
+check and size by evaluation.
+`crates/cli/tests/native_owned.rs` links the `.s` from C with the layouts
+`heather eval` prints and checks it against C matchers written by hand:
+
+```sh
+heather compile-owned lib/std/text/regex/regex_native.hthr regex_run --asm regex_run.s
+# C: uint64_t regex_run(const uint64_t *classes, uint64_t classes_len, const uint64_t *words, uint64_t words_len, const uint8_t *s, uint64_t s_len);
+heather eval examples/owned-native/matchers.hthr 'hex::table().flat()'
+# [0, 6, 12, 6, 12, 6, 0, 6, 6, 6, 6, 6, 1, 6, 12, 6, 12, 6, 0, 18, 18, 18, 18, 18]
+```
+
 `mode1.hthr` and `mode1_loop.hthr` are Mode 1 of the same design (stages D3
 and D3-loops): a specification, an `owned fn` meeting it, and the lemma a
 foreign object's proof meets it through. `crates/cli/tests/native_lift_obj.rs`

@@ -7,7 +7,9 @@
 //! references (docs/native/owned-native-cli.md). The I/O filters
 //! (examples/owned-native/filters.hthr) read real standard input and write
 //! real standard output; one of them allocates its own buffer out of the
-//! arena its ELF reserves (examples/owned-native/fresh.hthr).
+//! arena its ELF reserves (examples/owned-native/fresh.hthr). One routine
+//! matches every checked regular expression's table
+//! (lib/std/text/regex/regex_native.hthr, examples/owned-native/matchers.hthr).
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -22,6 +24,8 @@ const SWAR_TABLE: &str = "examples/owned-native/swar_table.hthr";
 const RECORDS: &str = "examples/owned-native/records.hthr";
 const FRESH: &str = "examples/owned-native/fresh.hthr";
 const ERASED: &str = "examples/owned-native/erased.hthr";
+const REGEX_NATIVE: &str = "lib/std/text/regex/regex_native.hthr";
+const MATCHERS: &str = "examples/owned-native/matchers.hthr";
 
 fn root() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../..") }
 
@@ -607,6 +611,91 @@ int main(void) {
 "#).unwrap();
     let binary = dir.join("main");
     let linked = Command::new("cc").args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]).arg(&driver).args(&objects).arg("-o").arg(&binary)
+        .output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    let out = Command::new(&binary).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// One routine for every regular expression (lib/std/text/regex/regex_native.hthr):
+// `regex_run` compiled to a `.s` file with its precondition closed, linked
+// from C with the layouts of two checked tables that `heather eval` prints
+// (examples/owned-native/matchers.hthr), and checked against C matchers
+// written by hand on random strings over an alphabet that crosses every
+// class, the empty string and a byte above 127 included.
+#[test]
+fn owned_regex_run_matches_checked_tables_from_c() {
+    let dir = scratch("regex");
+    let assembly = dir.join("regex_run.s");
+    let stdout = compiled_in(REGEX_NATIVE, "regex_run", &["--asm", assembly.to_str().unwrap()]);
+    let declaration = "uint64_t regex_run(const uint64_t *classes, uint64_t classes_len, const uint64_t *words, uint64_t words_len, const uint8_t *s, uint64_t s_len);";
+    assert!(stdout.contains(declaration), "{stdout}");
+    let text = std::fs::read_to_string(&assembly).unwrap();
+    assert!(text.contains("# precondition: closed (`regex_native_regex_run_pres_total`"), "{text}");
+    let layout = |term: &str| -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())
+            .args(["eval", MATCHERS, term]).args(heather_cli::showcase::native_image_args())
+            .output().unwrap();
+        let printed = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(out.status.success(), "{term}: {printed}\n{}", String::from_utf8_lossy(&out.stderr));
+        let numbers: Vec<u64> = printed.trim().trim_start_matches('[').trim_end_matches(']').split(',')
+            .map(|n| n.trim().parse().expect("a number")).collect();
+        numbers.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")
+    };
+    let (hex_classes, hex_words) = (layout("hex::table().classes()"), layout("hex::table().flat()"));
+    let (ident_classes, ident_words) = (layout("ident::table().classes()"), layout("ident::table().flat()"));
+    let driver = dir.join("main.c");
+    std::fs::write(&driver, format!(r#"
+#include <stdint.h>
+#include <stdio.h>
+#include <stddef.h>
+uint64_t regex_run(const uint64_t *classes, uint64_t classes_len, const uint64_t *words, uint64_t words_len, const uint8_t *s, uint64_t s_len);
+static const uint64_t hex_classes[] = {{{hex_classes}}};
+static const uint64_t hex_words[] = {{{hex_words}}};
+static const uint64_t ident_classes[] = {{{ident_classes}}};
+static const uint64_t ident_words[] = {{{ident_words}}};
+#define LEN(a) (sizeof(a) / sizeof((a)[0]))
+
+static int is_hex(uint8_t b) {{ return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f'); }}
+static int is_lower(uint8_t b) {{ return b >= 'a' && b <= 'z'; }}
+static uint64_t hex_ref(const uint8_t *s, size_t n) {{
+    if (n == 0) return 0;
+    for (size_t i = 0; i < n; ++i) if (!is_hex(s[i])) return 0;
+    return 1;
+}}
+static uint64_t ident_ref(const uint8_t *s, size_t n) {{
+    if (n == 0 || !(is_lower(s[0]) || s[0] == '_')) return 0;
+    for (size_t i = 1; i < n; ++i) if (!(is_lower(s[i]) || (s[i] >= '0' && s[i] <= '9') || s[i] == '_')) return 0;
+    return 1;
+}}
+
+static uint64_t state = 1;
+static uint64_t next(void) {{ state = state * UINT64_C(6364136223846793005) + 1; return state >> 33; }}
+
+int main(void) {{
+    if (LEN(hex_classes) != 256 || LEN(ident_classes) != 256) {{ puts("a class list is not 256 long"); return 2; }}
+    static const uint8_t alphabet[] = "/09:`afgz{{_A \xff";
+    uint8_t buf[16];
+    unsigned hex_hits = 0, ident_hits = 0;
+    for (unsigned t = 0; t < 100000; ++t) {{
+        size_t n = next() % 12;
+        for (size_t i = 0; i < n; ++i) buf[i] = alphabet[next() % (sizeof alphabet - 1)];
+        uint64_t h = regex_run(hex_classes, LEN(hex_classes), hex_words, LEN(hex_words), buf, n);
+        uint64_t d = regex_run(ident_classes, LEN(ident_classes), ident_words, LEN(ident_words), buf, n);
+        if (h != hex_ref(buf, n)) {{ printf("hex: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)h); return 3; }}
+        if (d != ident_ref(buf, n)) {{ printf("ident: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)d); return 4; }}
+        hex_hits += (unsigned)h;
+        ident_hits += (unsigned)d;
+    }}
+    // Both answers occur, so neither matcher passes by answering one way.
+    if (hex_hits < 1000 || hex_hits > 99000 || ident_hits < 1000 || ident_hits > 99000) {{ printf("hits %u %u\n", hex_hits, ident_hits); return 5; }}
+    printf("regex_run agrees with C: %u and %u matches\n", hex_hits, ident_hits);
+    return 0;
+}}
+"#)).unwrap();
+    let binary = dir.join("main");
+    let linked = Command::new("cc").args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]).arg(&driver).arg(&assembly).arg("-o").arg(&binary)
         .output().unwrap();
     assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
     let out = Command::new(&binary).output().unwrap();

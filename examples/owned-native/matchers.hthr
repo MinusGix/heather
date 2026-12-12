@@ -1,0 +1,45 @@
+// Regular expressions matched by one certified native routine
+// (lib/std/text/regex/regex_native.hthr, issues/regex-dfa-compiler.md).
+//
+// `regex_run` is compiled once: `heather compile-owned
+// lib/std/text/regex/regex_native.hthr regex_run --asm regex_run.s` writes
+//
+//     uint64_t regex_run(const uint64_t *classes, uint64_t classes_len,
+//                        const uint64_t *words, uint64_t words_len,
+//                        const uint8_t *s, uint64_t s_len);
+//
+// and an expression is its data: the two lists a checked table lays out
+// (`Table::classes`, `Table::flat`; as words, `class_words` and `words`).
+// Here are two expressions, each with its table checked by evaluation and
+// the theorem that the native code, given that table, answers 1 exactly on
+// the byte strings the expression denotes. `heather eval` prints the lists
+// a C program embeds (`hex::table().flat()`, `hex::table().classes()`);
+// `crates/cli/tests/native_owned.rs` does that, links the routine and
+// checks it against C matchers written by hand.
+import logic;
+import bool;
+import nat;
+import omega;
+import list;
+import option;
+import bitvec;
+import regex;
+import regex_language;
+import regex_dfa;
+import regex_table;
+import regex_native;
+
+// `native_regex def` declares each expression's table, its check, its size
+// and the theorem about the native code at it (`hex::native`), each by
+// evaluation.
+native_regex def hex = "[0-9a-f]+";
+native_regex def ident = "[a-z_][a-z0-9_]*";
+
+// What `hex::native` says, restated: given `hex`'s table, the native code
+// answers 1 exactly on the byte strings `[0-9a-f]+` denotes.
+theorem hex_native(s: List<u8>): regex_run(hex::table().class_words(), hex::table().words(), s) = 1 ↔ hex::term.Denotes(Regex::codes(s)) { hex::native(s) }
+
+// The table's run is the matcher `regex def` declares, on the bytes' codes.
+theorem ident_matches(s: List<u8>): regex_run(ident::table().class_words(), ident::table().words(), s) = (BitVec::ofNat(bit(ident::term.matches(Regex::codes(s)))): u64) {
+    ident::term.native_matches(ident::table(), ident::checked(), ident::fits(), s)
+}

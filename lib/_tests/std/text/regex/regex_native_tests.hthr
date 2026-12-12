@@ -1,0 +1,54 @@
+// Probes of `lib/std/text/regex/regex_native.hthr`
+// (issues/regex-dfa-compiler.md): layouts of closed tables, the walk run by
+// evaluation, and the language theorem at a closed expression from one
+// evaluated check and one evaluated size. Tests, not library: nothing
+// imports this module (docs/test-value-audit.md §4.5).
+import logic; import bool; import nat; import omega; import list; import option; import bitvec; import bitvec_bounds;
+import regex; import regex_language; import regex_dfa; import regex_table; import regex_native; import string; import char;
+
+// `[0-9a-f]+`: three states, four breakpoints, so five classes and rows of six.
+fn hex() → Regex { Seq(Alt(Range(48, 57), Range(97, 102)), Star(Alt(Range(48, 57), Range(97, 102)))) }
+fn hex_table() → Table { hex().table(8) }
+
+theorem hex_ok(): hex_table().check(hex()) = True { refl }
+theorem hex_fits(): hex_table().Fits() { decide }
+theorem hex_width(): hex_table().width() = 6 { refl }
+theorem hex_layout_len(): hex_table().words().len() = 24 { refl }
+theorem hex_classes_len(): hex_table().class_words().len() = 256 { refl }
+
+// The walk, evaluated: "1af" is hexadecimal, "1g" and "" are not.
+theorem hex_run_in(): regex_run(hex_table().class_words(), hex_table().words(), [49, 97, 102]) = 1 { refl }
+theorem hex_run_out(): regex_run(hex_table().class_words(), hex_table().words(), [49, 103]) = 0 { refl }
+theorem hex_run_empty(): regex_run(hex_table().class_words(), hex_table().words(), Nil) = 0 { refl }
+
+// expect-error(kernel)
+theorem hex_run_wrong(): regex_run(hex_table().class_words(), hex_table().words(), [49, 103]) = 1 { refl }
+
+// Every byte string, from the check and the size.
+theorem hex_native(s: List<u8>): regex_run(hex_table().class_words(), hex_table().words(), s) = 1 ↔ hex().Denotes(Regex::codes(s)) {
+    hex().native_accepts(hex_table(), hex_ok(), hex_fits(), s)
+}
+
+// A table that does not pass its check still runs as its automaton does: a
+// search out of fuel leaves an entry past the rows, which the layout sends
+// to the dead row.
+fn starved() → Table { hex().table(0) }
+theorem starved_refused(): starved().check(hex()) = False { refl }
+theorem starved_fits(): starved().Fits() { decide }
+theorem starved_runs(s: List<u8>): regex_run(starved().class_words(), starved().words(), s) = (BitVec::ofNat(bit(starved().dfa().run(Regex::codes(s)))): u64) {
+    starved().run_words(starved_fits(), s)
+}
+theorem starved_dead(): regex_run(starved().class_words(), starved().words(), [49, 97]) = 0 { refl }
+
+// The layout's lists, evaluated.
+theorem hex_classes(): hex_table().classes().take(50) = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2] { refl }
+theorem hex_flat(): hex_table().flat() = [0, 6, 12, 6, 12, 6, 0, 6, 6, 6, 6, 6, 1, 6, 12, 6, 12, 6, 0, 18, 18, 18, 18, 18] { refl }
+
+// The frontend: a declaration group per expression.
+native_regex def digits = "[0-9]+";
+theorem digits_native(s: List<u8>): regex_run(digits::table().class_words(), digits::table().words(), s) = 1 ↔ digits::term.Denotes(Regex::codes(s)) { digits::native(s) }
+theorem digits_run(): regex_run(digits::table().class_words(), digits::table().words(), [55, 48]) = 1 { refl }
+theorem digits_meaning(): digits("70") = True { refl }
+
+// expect-error: is not a regular expression
+native_regex def broken = "[0-9";
