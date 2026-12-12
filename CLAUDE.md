@@ -40,6 +40,11 @@ These exist because violating them breaks the machine or the repo:
   (`--limits dev,cpu=600`, `memory=16G`) when needed — never uncapped.
   `HEATHER_LIMITS=dev` does the same; keep `--limits` out of user-facing docs.
   Keep `core=0` so a killed process doesn't dump an 8+ GiB core file.
+  Inside this checkout `.heather/config.toml` makes `dev` the default for an
+  unflagged run too (`heather env` shows the limits a run would take and from
+  where); still pass `--limits`, which also covers runs from outside the
+  checkout. A script that sets its own rails around `heather` exports
+  `HEATHER_LIMITS=off` for it (as `scripts/test` does).
   Non-`heather` binaries (like `cargo`) still need shell `ulimit` if run directly.
 - **Build before entering `ulimit -v`**: `.cargo/config.toml` links with `mold`,
   which reserves ~8 GiB virtual address space per link. Build (`cargo … --no-run`)
@@ -99,7 +104,13 @@ Useful mechanics:
   `family/name` code (`error[conv/mismatch]`); `heather explain <code>`
   prints its page (`docs/diagnostics/`). `check --format short` prints one
   line per diagnostic, and `--format json` (or `--json`) prints a stream of
-  events with codes, positions, goals and a typed verdict.
+  events with codes, positions, goals and a typed verdict. `-P inner` is
+  `--cache --accept-stale-images` and `-P agent` is `--format short`
+  (`heather help profiles`); `-Z lexer=linked`, `-Z reads=check`, … replace
+  the semantics-selecting variables and are named beside the verdict
+  (`heather help -Z`); `--trace read,optimize` replaces the `*_TRACE`
+  variables (`heather help --trace`); `heather env` lists every setting in
+  effect with its source.
 - **Probing one declaration**: `--cache --only <mod::item> --timings f.tsv`
   elaborates and gates just that item over a replayed prefix
   (`docs/infrastructure/check-only-design.md`). Even if a run hits a limit rail,

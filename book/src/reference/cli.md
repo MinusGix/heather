@@ -20,9 +20,59 @@ closure. Important options:
 | `--review` | Enable additional review-mode lints |
 | `--timings <file.tsv>` | Write per-declaration and run attribution |
 | `--kernel-workers <n>` | Set proof-checking worker count |
+| `--format human\|short\|json` | How the run is printed; `--json` is `--format json` |
+| `-P <profile>` | A named bundle of flags (below) |
 
 Exit status is 0 for success, 1 for source diagnostics, and 2 for invocation
-or loading failures.
+or loading failures. Every diagnostic carries a code such as
+`error[conv/mismatch]`, and `heather explain conv/mismatch` says what it
+means and what usually fixes it.
+
+## Profiles
+
+`-P <name>` stands for flags, written where it stands, so a flag after it
+still wins:
+
+| Profile | Flags |
+|---|---|
+| `exact` | none: the default, and what a final check runs |
+| `cached` | `--cache` |
+| `inner` | `--cache --accept-stale-images` |
+
+A workspace may add profiles of its own that set presentation and
+resources (`format`, `kernel-workers`); `heather help profiles` lists the
+ones in effect.
+
+## Workspace configuration
+
+`heather` reads the nearest `.heather/config.toml` above the directory it
+runs in. Outside one it behaves as it always has.
+
+```toml
+[paths]
+search = ["lib/std", "lib"]   # the default search path, from the workspace root
+
+[defaults]
+kernel-workers = 4
+format = "short"
+
+[profile.agent]
+format = "json"
+```
+
+Nothing in the file can weaken a verdict: the cache, stale images and the
+`-Z` switches are given on the command line. A key the file does not know
+is refused with its line. `heather env` prints every setting a run in this
+directory would take and where each comes from; `heather help config` has
+the details.
+
+## Switches and traces
+
+`-Z <name>=<value>` selects what a run means, such as which lexer cuts the
+tokens (`-Z lexer=linked`); a run under one says so beside its verdict.
+`--trace <name>,...` prints what a part of the run does, on stderr, and
+never changes a verdict. `heather help -Z` and `heather help --trace` list
+them.
 
 ## Inspect obligations and axioms
 

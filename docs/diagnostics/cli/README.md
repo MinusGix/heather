@@ -11,6 +11,19 @@ code is 2. The refusal says what to write instead.
 - `cli/missing-argument`, `cli/unexpected-argument`: too few or too many
   arguments.
 - `cli/unknown-code`: `heather explain` was given a code no page answers.
+- `cli/unknown-profile`: `-P` names no profile (`heather help profiles`
+  lists them), or a built-in one whose flags the command does not take
+  (`-P cached` on `fmt`).
+- `cli/unknown-switch`: `-Z` or `--trace` (or `HEATHER_TRACE`) names no
+  switch or trace, or gives it a value it does not take
+  (`heather help -Z`, `heather help --trace`).
+- `cli/bad-config`: the workspace's `.heather/config.toml`, or
+  `~/.heather/config.toml`, does not read. The refusal names the file and
+  line: a key the file has no use for (with the nearest one), a value of
+  the wrong kind, or a setting that would weaken a verdict, which belongs
+  on the command line instead (`cache = true` → `--cache` or `-P cached`).
+  `heather help config` shows what the file may say; every command is
+  refused until it reads, as Cargo refuses a bad `.cargo/config.toml`.
 
 `heather <command> --help` lists a command's options; `heather help --json`
 gives the whole interface as data.

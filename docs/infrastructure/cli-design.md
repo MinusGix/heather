@@ -369,7 +369,7 @@ search = ["lib/std", "lib"]           # replaces the cwd-relative default
 
 [defaults]
 limits = "dev"                        # the CLAUDE.md rail, applied inside this workspace only
-kernel/workers = 8
+kernel-workers = 8
 
 [profile.agent]                       # presentation and resources only (principle 2)
 format = "short"
@@ -966,6 +966,88 @@ Left: `--format` for `obligations` and `axioms` (they keep their own
 `--json`); module events (elaborated, replayed, stale) in the stream, which
 today arrive only as notice text; and a census of `elab/unclassified` by
 frequency, to choose the next classification rules.
+
+### 11.1.3 Status of P2 (2026-12-12)
+
+Landed:
+
+- **The workspace file** (`crates/cli/src/config.rs`). `heather` reads the
+  nearest `.heather/config.toml` above the working directory, through a
+  reader of the TOML subset the tables need (the crate takes no
+  dependencies). A workspace is marked by the *file*, not by a bare
+  `.heather/` as §5.1 first said: the declaration cache's default store is
+  `.heather/cache` under whatever directory a `--cache` run started in, so
+  the bare directory already exists in places that are not workspaces. The
+  nearest file wins whole; files further up are not merged. Keys are the
+  flags' names (`kernel-workers`; the `kernel/workers` of §5.1's first
+  example is not a bare TOML key). A key the file has no use for, a value of
+  the wrong kind, and any setting that would weaken a verdict (`cache`,
+  `accept-stale-images`, `only`, …) are refused with the file's line
+  (`error[cli/bad-config]`), and a file that does not read refuses every
+  command, as Cargo does. `~/.heather/config.toml` may set
+  `[defaults] format` only and never makes a directory a workspace.
+- **What it sets.** `[paths] search` replaces the cwd-relative default
+  search path of `check`, `obligations`, `axioms`, `eval`, `compile-owned`,
+  `write-elf` and `export-k0` (joined to the workspace root, so a run means
+  the same from any directory); `[defaults]` gives `limits`,
+  `kernel-workers` and `check`'s `format` where neither the line nor the
+  environment does; `[profile.<name>]` gives presentation and resource
+  profiles; `[x]` tasks are read and listed by `heather env`, for `heather x`
+  in P4. The checkout's own file sets the search path, `limits = "dev"`
+  (CLAUDE.md's rail, now the tool's default here), an `agent` profile and
+  four tasks.
+- **Limits from the workspace.** `--limits` wins over `HEATHER_LIMITS`,
+  which wins over the workspace default (`HEATHER_LIMITS=off`: none).
+  `daemon` and `watch` take only the default's core limit: a CPU limit
+  counts a process's whole life, and the daemon holds several worlds and
+  runs native certifications past one run's memory rail, bounding itself by
+  `HEATHER_DAEMON_SOFT_RSS_MB` instead. A railed `heather` sets
+  `HEATHER_LIMITS_INHERITED` (its pid) for the processes it starts, so a
+  build worker inherits its parent's `--limits dev,cpu=600` instead of
+  having the default's `cpu=120` applied over it; the second start of
+  `one_malloc_arena`'s re-execution has the same pid and is not taken for a
+  child. The limits are now set before that re-execution (a limit survives
+  `exec`). `scripts/test`, `perf`, `bench-probes`, `bench-native`,
+  `bench-frontend` and `showcase` run `heather` under rails of their own and
+  set `HEATHER_LIMITS=off` (unless the caller set it), so their children
+  behave exactly as before; `HEATHER_LIMITS=off` scopes nothing for the
+  daemon's client. The CLI's test fixtures are a workspace of their own
+  (`crates/cli/tests/fixtures/.heather/config.toml`, `search = []`), so the
+  checkout's file does not reach them.
+- **Profiles** (`-P <name>`, repeatable, before or after the command). The
+  front door replaces each with its flags where it stood, so a later flag
+  wins, and reads the line again: no command parser sees `-P`. Built-ins
+  `exact`, `cached` and `inner` cannot be redefined, and a command without
+  their flags refuses them (`error[cli/unknown-profile]`); a workspace
+  profile's settings apply where the command takes them.
+- **`-Z <name>=<value>` and `--trace <a,b>`** (`crates/cli/src/switches.rs`).
+  `main` takes them off the line and sets the old variable each names, while
+  the process has one thread, so nothing below `main` changed and the old
+  variables are aliases. `-Z`: `reads`, `lexer`, `optimize`,
+  `elf-allocator`, `kernel/self-checks`. Traces: sixteen, among them `read`,
+  `optimize`, `conv/miss=<item>`, `tactic/profile` and `sat[=fit]`.
+  `HEATHER_TRACE=a,b` is `--trace`. A bad name or value is
+  `error[cli/unknown-switch]` with a "did you mean". Each `-Z` switch in
+  effect, from the flag or its variable, is in every JSON verdict's `z`
+  (`{"name":"lexer","value":"linked","from":"HEATHER_LEXER"}`) and, in the
+  human and short formats, in a `note: this run was under -Z lexer=linked
+  (from HEATHER_LEXER)` line on stderr. It is not on the `ok` line itself,
+  whose shape scripts read.
+- **`heather env`** (and `--json`): workspace, search path, limits, kernel
+  workers, format, cache directory, daemon socket, profiles, tasks, `-Z`
+  switches and traces in effect, and every other declared variable set,
+  each with its source.
+- **Help**: `heather help profiles`, `help -Z`, `help --trace`,
+  `help config`; `help --json` lists profiles, switches and traces.
+
+Left: the daemon still decides by its lists, now read from the spec. A run
+under `-Z` or a trace runs locally because their flags and variables are
+declared `Daemon::Local`, which meets §5.4's rule, but the client sends
+flags rather than a resolved `Effective` value, and the daemon does not
+decline with a reason. Traces go to stderr in every format; §5.2's `trace`
+events in the JSON stream need the tracing sites to write through the
+reporter. `probe` keeps its own search-path default. The `[x]` tasks wait
+for `heather x` (P4).
 
 ### 11.2 Testing
 

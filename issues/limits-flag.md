@@ -53,3 +53,4 @@ Moved to it: CLAUDE.md's rail, `scripts/fmt`, `scripts/linked`'s
 ## Log
 
 - 2026-12-11: [[cli-frontend-redesign]] proposes the rails as a workspace default (heather.toml [defaults]) and a supervisor process that closes the two 'Left' items: limits set before the allocator's first arena, and a rail stop that names the rail and the declaration (docs/infrastructure/cli-design.md §5.1, §8.2).
+- 2026-12-12: The rail is now a workspace default: the checkout's `.heather/config.toml` sets `[defaults] limits = "dev"`, which `--limits` and `HEATHER_LIMITS` beat; `daemon` and `watch` take only its core limit (the daemon bounds its own memory), a railed process's children inherit rather than re-apply it (`HEATHER_LIMITS_INHERITED`), and the limits are now set before `one_malloc_arena`'s re-execution (docs/infrastructure/cli-design.md §11.1.3). The supervisor (§8.2) is still to come.
