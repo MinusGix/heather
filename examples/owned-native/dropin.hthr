@@ -99,10 +99,16 @@ theorem past_len(s: List<u8>, i: u64, fits: s.len() < U64_MOD, h: i < s.len_u64(
 
 // The proven read `s[i]` (`s.at(i.toNat())`) is the total read where its
 // bound holds. The loop's arms state the read with the proof the loop found,
-// which a proof does not spell: `grind_using` matches this law against the
-// arm's hypothesis, its `h` bound by the match.
+// so infer the bound witness from the read in each branch hypothesis.
 theorem at_is_nth(s: List<u8>, k: Nat, h: k < s.len()): s.at(k, h := h) = s.nth(k).unwrap_or(0) {
     j(sym(s.at_nth(k, h)), λ o _ => s.at(k, h := h) = o.unwrap_or(0), refl)
+}
+
+theorem read_hit(s: List<u8>, k: Nat, c: u8, {h: k < s.len()}, hit: s.at(k, h := h) = c): s.nth(k).unwrap_or(0) = c {
+    trans(sym(at_is_nth(s, k, h)), hit)
+}
+theorem read_miss(s: List<u8>, k: Nat, c: u8, {h: k < s.len()}, miss: s.at(k, h := h) = c → False, read: s.nth(k).unwrap_or(0) = c): False {
+    miss(trans(at_is_nth(s, k, h), read))
 }
 
 // ---------------------------------------------------------------------------
@@ -115,7 +121,7 @@ theorem run_spec(s: List<u8>, c: u8, n, i: u64, fits: s.len() < U64_MOD, hi: i.t
     induct memchr8::run(s, c, n, i) {
         True::True::True => {
             let lt = below_len(s, i, h2);
-            let read: (s.nth(i.toNat()).unwrap_or(0) = c) = by grind_using(["at_is_nth"], []);
+            let read: (s.nth(i.toNat()).unwrap_or(0) = c) = read_hit(s, i.toNat(), c, h3);
             let le = first_index_least(s, c, i.toNat(), lt, read);
             let iln: i.toNat() < n.toNat() = bv_omega;
             ⟨λ _ => omega, λ k => false_elim(omega)⟩
@@ -125,7 +131,7 @@ theorem run_spec(s: List<u8>, c: u8, n, i: u64, fits: s.len() < U64_MOD, hi: i.t
             let ne: (i.toNat() = first_index(s, c)) → False = λ e => {
                 let hit = first_index_hit(s, c, omega);
                 let read: (s.nth(i.toNat()).unwrap_or(0) = c) = j(sym(e), λ k _ => (s.nth(k).unwrap_or(0) = c), hit);
-                by grind_using(["at_is_nth"], [])
+                read_miss(s, i.toNat(), c, h3, read)
             };
             let lt2: i.toNat() < first_index(s, c) = omega;
             ih(fits, bv_omega, bv_omega)
