@@ -61,10 +61,8 @@ fn simp_children(v: Head) → List<Handle> {
     }
 }
 
-// The types of the values in a goal: every subterm the views reach, at most
-// `fuel` of them.
-// What sits under a binder: the body of a function type (a `∀`, an
-// implication) or of a λ (an `∃`'s predicate), which `Open` reaches.
+// Open function types and lambdas, including the payload binders of a
+// match's arms. Keep the scrutinee even if the host cannot expose the arms.
 fn simp_below(h: Handle, v: Head) → Tac<List<Handle>> {
     match v {
         HPi(dom) => open(h, "x").bind(λ o => match o {
@@ -75,6 +73,10 @@ fn simp_below(h: Handle, v: Head) → Tac<List<Handle>> {
             Accepted(o) => pure([o.body]),
             Refused(_) => pure([]),
         }),
+        HMatch(scrut) => match <- arms(h) {
+            Accepted(m) => pure(Cons(scrut, m.args ++ m.arms.map(λ a => a.body))),
+            Refused(_) => pure([scrut]),
+        },
         _ => pure([]),
     }
 }
@@ -88,7 +90,13 @@ fn simp_types(fuel: Nat, todo: List<Handle>, seen: List<SimpType>) → Tac<List<
                 let ty <- simp_type_of(h);
                 let v <- view(h);
                 let below <- simp_below(h, v);
-                simp_types(f, simp_children(v) ++ below ++ rest, simp_add(seen, ty))
+                // A large match on the left should not spend the whole
+                // discovery budget before reaching the right side.
+                let todo = match v {
+                    HMatch(_) => rest ++ below,
+                    _ => simp_children(v) ++ below ++ rest,
+                };
+                simp_types(f, todo, simp_add(seen, ty))
             },
         },
     }
@@ -175,13 +183,21 @@ fn simp_notes(chosen: List<SimpChoice>) → List<Note> {
 // names come first by position; `simp` is the call that names none.
 fn simp_with(sets: List<SimpSet>, extra: List<Expr> := [], defaults: Bool := True, entries: List<SimpSet> := registered(SimpSet)) → Tac<Expr> {
     let g <- goal();
-    let types <- simp_types(256, [g.target], []);
-    let picked <- match defaults { True => simp_pick(entries, types), False => pure([]) };
+    let picked <- match defaults {
+        True => simp_types(256, [g.target], []).bind(λ types => simp_pick(entries, types)),
+        False => pure([]),
+    };
     let chosen = simp_named(sets) ++ picked;
     let laws <- simp_laws_of(chosen);
     match <- simp_by(extra ++ laws, g.target) {
         Accepted(p) => pure(Hd(p)),
-        Refused(why) => fail(why, match chosen { Nil => [Tried("sets", "none: no type in the goal has a default set here, and the call names none")], Cons(_, _) => simp_notes(chosen) }),
+        Refused(why) => fail(why, match chosen {
+            Nil => match defaults {
+                True => [Tried("sets", "none: no type in the goal has a default set here, and the call names none")],
+                False => [Tried("sets", "none: the call disabled type defaults and named no sets")],
+            },
+            Cons(_, _) => simp_notes(chosen),
+        }),
     }
 }
 

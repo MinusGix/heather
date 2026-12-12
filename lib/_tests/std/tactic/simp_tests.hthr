@@ -7,6 +7,7 @@
 import logic; import bool; import nat; import list; import option; import pair; import char; import string; import tactic;
 import relation; import relation_props; import algebra_rel; import algebra; import regex; import regex_language; import regex_dfa;
 import simp_laws; import simp; import list_pointwise; import bitvec; import vector;
+import proof_context;
 
 // ---------------------------------------------------------------------------
 // Equations: both sides normalised, the goal closed where they meet.
@@ -290,6 +291,36 @@ theorem with_a_hypothesis(a, b: Nat, f: Nat → Nat, h: f(a) = b): f(0 + a) + 0 
 register def simp_tests_commute: SimpSet = simp_set("simp_tests::commute", [name_of(Nat::add_comm)]);
 
 theorem named_set(a, b: Nat): a + b = b + a { by simp_with([simp_tests_commute], defaults := False) }
+
+// Only Goal and Simp are needed when the caller supplies the entire law list.
+theorem explicit_law_only<A>(xs: List<A>): xs ++ Nil = xs {
+    by within_requests(2, simp(defaults := False, extra := [List::append_nil]))
+}
+
+// expect-error: the call disabled type defaults and named no sets
+theorem disabled_defaults<A>(xs: List<A>): xs ++ Nil = xs {
+    by simp(defaults := False)
+}
+
+// Both sides have type Bool. Only the match exposes the list value that
+// selects List::shape, once in each position the match can contain it.
+theorem defaults_in_match_scrut<A>(xs: List<A>, f: List<A> → Bool):
+    (match f(xs ++ Nil) { False => True, True => False }) =
+    (match f(xs) { False => True, True => False }) {
+    by simp()
+}
+
+theorem defaults_in_match_arm<A>(xs: List<A>, f: List<A> → Bool, b: Bool):
+    (match b { False => f(xs ++ Nil), True => True }) =
+    (match b { False => f(xs), True => True }) {
+    by simp()
+}
+
+theorem defaults_in_match_args<A>(xs: List<A>, f, g: List<A> → Bool, b: Bool):
+    (match b { False => f, True => g })(xs ++ Nil) =
+    (match b { False => f, True => g })(xs) {
+    by simp()
+}
 
 // A default does not hold what the goal needs: the report is the route and
 // the sets that were used, each with the type that brought it.
