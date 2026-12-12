@@ -24,6 +24,7 @@ import when;
 import world;
 import solver_laws;
 import solver_push_inv for tactics;
+import solver_frame for tactics;
 import collection_api;
 
 // ---------------------------------------------------------------------------
@@ -242,14 +243,7 @@ fn RingBuffer::put<V>(self r: RingBuffer<V>, i: Nat, v: V, inside: ∥i < r.len(
     let nb = r.buf.update(slot, λ _ => v);
     let nv: ∥RingValid(nb.len(), r.head, r.count)∥ = within Squash {
         let rv <- r.valid;
-        let bl: (nb.len() = r.buf.len()) = r.buf.len_update(slot, λ _ => v);
-        And(
-            λ pos => { let _ = rv.left({ omega }); omega },
-            And(
-                λ z => rv.right.left({ omega }),
-                { omega },
-            ),
-        )
+        by frame_from(rv, [r.buf.len_update(slot, λ _ => v)])
     };
     RingBuffer<V>(buf := nb, head := r.head, count := r.count, valid := nv)
 }

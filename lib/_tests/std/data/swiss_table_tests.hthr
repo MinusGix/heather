@@ -194,7 +194,7 @@ theorem swiss_probe_insert_placed(): owned::place_prog_ok(swiss_probe_insert::sc
     swiss_probe_insert::placed
 }
 
-theorem swiss_commit_insert_placed(): owned::place_prog_ok(swiss_commit_insert::schema, swiss_commit_insert::program) = True {
+theorem swiss_commit_insert_placed(): owned::place_ok(swiss_commit_insert::schema, swiss_commit_insert::ir) = True {
     swiss_commit_insert::placed
 }
 

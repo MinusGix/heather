@@ -23,6 +23,7 @@ import when;
 import world;
 import solver_laws;
 import solver_induct for tactics;
+import solver_frame for tactics;
 import collection_api;
 
 // ---------------------------------------------------------------------------
@@ -79,16 +80,27 @@ theorem count_occ_snoc_occ<V>(xs: List<SlotEntry<V>>, g: Nat, v: V):
     by auto_induct()
 }
 
+fn SlotEntry::occupancy<V>(e: SlotEntry<V>) → Nat {
+    match e { Vacant(_) => 0, Occupied(_, _) => 1 }
+}
+
+theorem count_occ_eq_sum_map<V>(xs: List<SlotEntry<V>>):
+    count_occ(xs) = xs.sum_map(SlotEntry::occupancy) {
+    by auto_induct()
+}
+
 theorem count_occ_update_vac_to_occ<V>(xs: List<SlotEntry<V>>, i, g, g2: Nat, v: V,
     h: xs.nth(i) = Some(Vacant(g))):
     count_occ(xs.update(i, λ _ => Occupied(g2, v))) = count_occ(xs) + 1 {
-    by auto_induct()
+    let delta = xs.sum_map_update_nth(SlotEntry::occupancy, i, λ _ => Occupied(g2, v), Vacant(g), h);
+    by frame_from(delta, [count_occ_eq_sum_map<V>])
 }
 
 theorem count_occ_update_occ_to_vac<V>(xs: List<SlotEntry<V>>, i, g, g2: Nat, v: V,
     h: xs.nth(i) = Some(Occupied(g, v))):
     count_occ(xs.update(i, λ _ => Vacant(g2))) + 1 = count_occ(xs) {
-    by auto_induct()
+    let delta = xs.sum_map_update_nth(SlotEntry::occupancy, i, λ _ => Vacant(g2), Occupied(g, v), h);
+    by frame_from(delta, [count_occ_eq_sum_map<V>])
 }
 
 theorem count_occ_clear<V>(xs: List<SlotEntry<V>>):

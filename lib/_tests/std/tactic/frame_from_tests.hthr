@@ -1,0 +1,56 @@
+// A value-only update preserves facts that depend only on the key projection.
+import logic;
+import nat;
+import list;
+import option;
+import tactic;
+import solver_frame;
+
+// Count the actual requests emitted by a proof, independently of host speed.
+fn within_requests(n: Nat, t: Tac<Expr>) → Tac<Expr> {
+    match t {
+        Pure(p) => pure(p),
+        Ask(r, k) => match n {
+            Zero => fail("frame request budget exceeded", []),
+            Succ(m) => ask_then(r, λ x => within_requests(m, k(x))),
+        },
+    }
+}
+
+record KeyView(key: Nat → Nat) {
+    at_zero: key(0) = 0,
+    unique: (i, j: Nat) → key(i) = key(j) → i = j,
+    closed: (i, j: Nat) → key(i) = j → ¬(key(j) = j + 1),
+}
+
+theorem keys_after_update(f, g: Nat → Nat, old: KeyView(f), keep: (i: Nat) → g(i) = f(i)):
+    KeyView(g) { by frame_from(old, [keep]) }
+
+theorem witness_after_update(f, g: Nat → Nat, old: ∃ i: Nat, f(i) = 2, keep: (i: Nat) → g(i) = f(i)):
+    ∃ i: Nat, g(i) = 2 { by frame_from(old, [keep]) }
+
+theorem read_after_put(xs: List<Nat>, i, j, v, k: Nat, old: xs.nth(j) = Some(k), ne: j ≠ i):
+    xs.update(i, λ _ => v).nth(j) = Some(k) { by frame_from(old, [xs.nth_update_other(i, λ _ => v, j, ne)]) }
+
+record KeyAt(key: Nat → Nat, i, k: Nat) { hit: key(i) = k }
+record Binding(key, val: Nat → Nat, i, k, v: Nat) { at_key: KeyAt(key, i, k), value: val(i) = v }
+spec fn Maps(key, val: Nat → Nat, k, v: Nat) → Type { ∃ i: Nat, Binding(key, val, i, k, v) }
+
+theorem unchanged_entry(f, g, a, b: Nat → Nat, k, v: Nat,
+    keys: (i: Nat) → g(i) = f(i), keep: (i: Nat) → f(i) = k → b(i) = a(i)):
+    Maps(g, b, k, v) ↔ Maps(f, a, k, v) { by within_requests(1000, frame_iff([keys, keep])) }
+
+// expect-error: missing equality
+theorem changed_value(f, g, a, b: Nat → Nat, k, v: Nat, keys: (i: Nat) → g(i) = f(i)):
+    Maps(g, b, k, v) ↔ Maps(f, a, k, v) { by frame_iff([keys]) }
+
+// A conditional law for a different key cannot justify this change.
+// expect-error: missing equality
+theorem wrong_key(f, a, b: Nat → Nat, k, v: Nat,
+    keep: (i: Nat) → f(i) = k + 1 → b(i) = a(i)):
+    Maps(f, b, k, v) ↔ Maps(f, a, k, v) { by frame_iff([keep]) }
+
+spec fn Occupied(f: Nat → Nat, i: Nat) → Type { f(i) < 128 }
+
+theorem occupancy(f, g: Nat → Nat, i: Nat, h: Occupied(f, i), same: g(i) = f(i)):
+    Occupied(g, i) { by frame_from(h, [same]) }

@@ -1,0 +1,161 @@
+// Reuse an existing proof across a change of representation or state.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import string;
+import tactic;
+import derive;
+import solver_push_inv;
+
+// A law may depend on the field just copied (for example a key before
+// its value). Consult the old and new projections only when a law has a
+// premise. Look one level into sibling records, without recursive search.
+fn frame_premise(facts: List<Expr>) → Tac<Expr> {
+    match facts {
+        Nil => assumption(),
+        Cons(h, rest) => match <- attempt(exact(h)) {
+            Done(p) => pure(p),
+            Failed(_, _) => match <- fields(h) {
+                Refused(_) => frame_premise(rest),
+                Accepted(fs) => match <- attempt(first_of(fs.fields.map(λ f => exact(Hd(f.term))))) {
+                    Done(p) => pure(p),
+                    Failed(_, _) => frame_premise(rest),
+                },
+            },
+        },
+    }
+}
+
+// Local transport across an update. Match only the supplied equations, in
+// either direction, at the first differing subterm. A quantified equation
+// is instantiated at the read in question, never at every index in scope.
+fn frame_rule(laws, facts: List<Expr>, a, b: Handle) → Tac<Expr> {
+    let g <- goal();
+    let ty <- as_type(Equation(Hd(a), Hd(b))).or_fail("frame_from: ");
+    focus(GoalInfo(ty, g.locals), first_of(laws.map(λ law => complete(apply(law, frame_premise(facts))))))
+}
+
+fn frame_eq(laws, facts: List<Expr>, a, b: Handle) → Tac<Option<Expr>> {
+    match <- attempt(frame_rule(laws, facts, a, b)) {
+        Done(p) => pure(Some(p)),
+        Failed(_, _) => match <- attempt(frame_rule(laws, facts, b, a)) {
+            Done(p) => {
+                let sr <- lookup("sym").or_fail("frame_from: ");
+                pure(Some(apps(Global(sr), [Blank, Blank, Blank, p])))
+            },
+            Failed(_, _) => pure(None),
+        },
+    }
+}
+
+// Apply the new constructor in order. Its next domain then refers to the
+// witnesses already copied, including the witness of an existential.
+fn frame_fields(fs: List<FieldProj>, ctor: Expr, prev: List<Expr>, sub: Expr → List<Expr> → Tac<Expr>) → Tac<Expr> {
+    match fs {
+        Nil => pure(ctor),
+        Cons(f, rest) => {
+            let ty <- infer(ctor).or_fail("frame_from: ");
+            let o <- open(ty, f.name).or_fail("frame_from: ");
+            let g <- goal();
+            match <- attempt(focus(GoalInfo(o.local.ty, g.locals), sub(Hd(f.term), prev))) {
+                Failed(msg, notes) => fail("frame_from: field `" ++ f.name ++ "`: " ++ msg, notes),
+                Done(p) => frame_fields(rest, App(ctor, p), Cons(Hd(f.term), Cons(p, prev)), sub),
+            }
+        },
+    }
+}
+
+fn frame_record(old: Projected, sub: Expr → List<Expr> → Tac<Expr>) → Tac<Expr> {
+    let g <- goal();
+    let w <- whnf_or_non_order(g.target);
+    match <- view(w) {
+        HGlobal(r, _, _) => match r.id.same(old.ty.id) {
+            False => fail("frame_from: different records", []),
+            True => match <- ctors(w) {
+                Accepted(Cons(ci, Nil)) => match ci.ctor {
+                    Some(c) => frame_fields(old.fields, Hd(c), [], sub),
+                    None => fail("frame_from: no constructor term", []),
+                },
+                _ => fail("frame_from: expected one constructor", []),
+            },
+        },
+        _ => fail("frame_from: expected a record", []),
+    }
+}
+
+// A zero-budget snapshot still interns the two roots. In particular we
+// need not evaluate a hash or probe sequence just to find the changed key.
+fn frame_same(a, b: Handle) → Tac<Bool> {
+    match <- snapshot([a, b], 0, 0) {
+        Accepted(s) => match s.roots {
+            Cons(i, Cons(j, _)) => pure(i.same(j)),
+            _ => pure(False),
+        },
+        Refused(_) => pure(False),
+    }
+}
+
+// Try one layer of a predicate alias (such as a slot's occupancy
+// test). Keep the expressions inside it folded for matching the laws.
+fn frame_alias(e: Expr, src: Handle, how: TransportRule) → Tac<Expr> {
+    let g <- goal();
+    let t <- next_spelling(Hd(g.target)).or_fail("frame_from: ");
+    let s <- next_spelling(Hd(src)).or_fail("frame_from: ");
+    focus(GoalInfo(t, g.locals), transport_by(8, e, s, how))
+}
+
+fn frame_go(fuel: Nat, e: Expr, laws, facts: List<Expr>) → Tac<Expr> {
+    let g <- goal();
+    let src <- infer(e).or_fail("frame_from: ");
+    match <- frame_same(src, g.target) {
+        True => pure(e),
+        False => match fuel {
+            Zero => fail("frame_from: depth limit", []),
+            Succ(d) => {
+                let how = TransportRule(frame_same, λ a b => frame_eq(laws, facts, a, b), exact(e));
+                let sub = λ (x: Expr) => frame_go(d, x, laws, facts);
+                match <- view(g.target) {
+                    HPi(_) => {
+                        // Inputs travel backwards, results forwards.
+                        let o <- open(g.target, "x").or_fail("frame_from: ");
+                        let s <- open(src, "x").or_fail("frame_from: ");
+                        let ls = Cons(o.local, g.locals);
+                        let a <- focus(GoalInfo(s.local.ty, ls), sub(Local(o.local.ref)));
+                        let p <- focus(GoalInfo(o.body, ls), sub(App(e, a)));
+                        pure(Lam(o.local.ref, p))
+                    },
+                    _ => match <- attempt(transport_by(8, e, src, how)) {
+                        Done(p) => pure(p),
+                        Failed(_, _) => {
+                            match <- fields(e) {
+                                Accepted(old) => frame_record(old, λ x prev => frame_go(d, x, laws, prev)),
+                                Refused(_) => match <- attempt(frame_alias(e, src, how)) {
+                                    Done(p) => pure(p),
+                                    Failed(_, _) => fail("frame_from: missing equality", [
+                                        At(Hd(src), Tried("source", "old field type")),
+                                        At(Hd(g.target), Tried("target", "new field type")),
+                                    ]),
+                                },
+                            }
+                        },
+                    },
+                }
+            },
+        },
+    }
+}
+
+fn frame_from(e: Expr, laws: List<Expr>) → Tac<Expr> {
+    complete(frame_go(32, e, laws, []))
+}
+
+// Transport the same witnesses in both directions of an equivalence.
+fn frame_iff(laws: List<Expr>) → Tac<Expr> {
+    let iff <- lookup("logic::iff_of").or_fail("frame_iff: ");
+    complete(apply(Global(iff), intro(goal().bind(λ body => match body.locals {
+        Cons(x, _) => frame_from(Local(x.ref), laws),
+        Nil => fail("frame_iff: expected an implication", []),
+    }))))
+}

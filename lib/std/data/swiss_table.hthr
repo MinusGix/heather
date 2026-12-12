@@ -30,6 +30,7 @@ import when;
 import world;
 import solver_laws;
 import solver_push_inv for tactics;
+import solver_frame for tactics;
 import triangular_probe;
 import swiss_swar;
 import view;
@@ -1346,33 +1347,25 @@ theorem swiss_update_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     hk0: HasKeyAt(ctrl, slots, g0, l0, key)):
     InsertResultSpec(m, ctrl, slots, key, val, ctrl, slots.put(8 * g0 + l0, SwissEntry(key, val)), len_u, empties_u)
 {
-    let sl_lt: (8 * g0 + l0 < slots.len()) = by cs_grind();
-    let slots2 = slots.put(8 * g0 + l0, SwissEntry(key, val));
-    let s0 = slot_at_put_same(slots, 8 * g0 + l0, SwissEntry(key, val), sl_lt);
-    let key_same: ((idx: Nat) → slot_at(slots2, idx).key = slot_at(slots, idx).key) = λ idx =>
-        match Nat::eq_dec(idx, 8 * g0 + l0) {
-            Inl(_) => by cs_grind(),
-            Inr(_) => by cs_grind(),
+    let idx = 8 * g0 + l0;
+    let entry = SwissEntry(key, val);
+    let sl_lt: (idx < slots.len()) = by cs_grind();
+    let slots2 = slots.put(idx, entry);
+    let s0 = slot_at_put_same(slots, idx, entry, sl_lt);
+    let key_same: ((i: Nat) → slot_at(slots2, i).key = slot_at(slots, i).key) = λ i =>
+        match Nat::eq_dec(i, idx) {
+            Inl(eq) => { rewrite eq, s0; sym(hk0.key_eq) },
+            Inr(ne) => cong(slot_at_put_other(slots, idx, entry, i, ne)),
         };
     let maps_other: ((k2, val2: u64) → k2 ≠ key → (SwissMaps(ctrl, slots2, k2, val2) ↔ SwissMaps(ctrl, slots, k2, val2))) =
-        λ k2 val2 ne => Iff(
-            λ hm => { let ⟨g, l, hb⟩ = hm; Exists(g, Exists(l, by cs_grind())) },
-            λ hm => { let ⟨g, l, hb⟩ = hm; Exists(g, Exists(l, by cs_grind())) });
+        λ k2 val2 ne => {
+            let keep = λ (i: Nat) (h: slot_at(slots, i).key = k2) =>
+                slot_at_put_other(slots, idx, entry, i, λ eq => ne(trans(sym(h), { rewrite eq; hk0.key_eq })));
+            by frame_iff([key_same, keep])
+        };
     InsertResultSpec(
-        valid := v with {
-            slots_len = trans(slots.len_put(8 * g0 + l0, SwissEntry(key, val)), v.slots_len),
-            tag_sound = λ g l gl ll full =>
-                trans(v.tag_sound(g, l, gl, ll, full), cong_fn(swiss_h2, sym(key_same(8 * g + l)))),
-            no_dup = λ g l j k gl ll jl kl fg fj eq =>
-                v.no_dup(g, l, j, k, gl, ll, jl, kl, fg, fj,
-                    trans(sym(key_same(8 * g + l)), trans(eq, key_same(8 * j + k)))),
-            probe_closed = λ g l step s gl ll full sl pg ss he => {
-                let same = key_same(8 * g + l);
-                v.probe_closed(g, l, step, s, gl, ll, full, sl,
-                    { rewrite sym(same); pg }, ss, { rewrite sym(same); he })
-            },
-        },
-        maps_key := Exists(g0, Exists(l0, by cs_grind())),
+        valid := by frame_from(v, [slots.len_put(idx, entry), key_same]),
+        maps_key := Exists(g0, Exists(l0, HasBindingAt(by frame_from(hk0, [key_same]), { rewrite s0; refl }))),
         has_other := λ k2 ne => swiss_has_iff_of_maps_iff(ctrl, ctrl, slots, slots2, k2, λ val2 => maps_other(k2, val2, ne)),
         maps_other := maps_other,
     )
@@ -1431,20 +1424,14 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
                 };
                 let cb_eq = cb_other(g, l, hb.key_at.lane_lt, nep);
                 let sl_eq = slot_at_put_other(slots, idx0, SwissEntry(key, val), 8 * g + l, slot_idx_ne(g, l, ga, la, hb.key_at.lane_lt, h_la, nep));
-                Exists(g, Exists(l, HasBindingAt(
-                    HasKeyAt({ rewrite sym(ctrl.len_put(ga, aw2)); hb.key_at.group_lt }, hb.key_at.lane_lt,
-                        slot_full_of_eq(ctrl2, ctrl, g, l, cb_eq, hb.key_at.full), { rewrite sym(sl_eq); hb.key_at.key_eq }),
-                    { rewrite sym(sl_eq); hb.val_eq })))
+                by frame_from(hm, [ctrl.len_put(ga, aw2), cb_eq, sl_eq])
             },
             λ hm => {
                 let ⟨g, l, hb⟩ = hm;
                 let nep: ((g = ga ∧ l = la) → False) = λ eqp => old_not_full({ rewrite sym(eqp.left), sym(eqp.right); hb.key_at.full });
                 let cb_eq = cb_other(g, l, hb.key_at.lane_lt, nep);
                 let sl_eq = slot_at_put_other(slots, idx0, SwissEntry(key, val), 8 * g + l, slot_idx_ne(g, l, ga, la, hb.key_at.lane_lt, h_la, nep));
-                Exists(g, Exists(l, HasBindingAt(
-                    HasKeyAt({ rewrite ctrl.len_put(ga, aw2); hb.key_at.group_lt }, hb.key_at.lane_lt,
-                        slot_full_of_eq(ctrl, ctrl2, g, l, sym(cb_eq), hb.key_at.full), { rewrite sl_eq; hb.key_at.key_eq }),
-                    { rewrite sl_eq; hb.val_eq })))
+                by frame_from(hm, [ctrl.len_put(ga, aw2), cb_eq, sl_eq])
             });
     let len2_eq: ((len_u + 1).toNat() = list_count_full(ctrl2)) = {
         let fl: (16 * ng < U64_MOD) = v.fits;
@@ -1811,18 +1798,15 @@ theorem swiss_remove_present_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEnt
             λ hm => {
                 let ⟨g, l, hb⟩ = hm;
                 let fo = full_old(g, l, hb.key_at.lane_lt, hb.key_at.full);
-                Exists(g, Exists(l, HasBindingAt(
-                    HasKeyAt({ rewrite sym(ctrl.len_put(g0, w2)); hb.key_at.group_lt }, hb.key_at.lane_lt, fo.right, hb.key_at.key_eq),
-                    hb.val_eq)))
+                let cb_eq = cb_other(g, l, hb.key_at.lane_lt, fo.left);
+                by frame_from(hm, [ctrl.len_put(g0, w2), cb_eq])
             },
             λ hm => {
                 let ⟨g, l, hb⟩ = hm;
                 let nep: ((g = g0 ∧ l = l0) → False) = λ eqp =>
                     ne(trans(sym(hb.key_at.key_eq), { rewrite eqp.left, eqp.right; k0_eq }));
                 let cb_eq = cb_other(g, l, hb.key_at.lane_lt, nep);
-                Exists(g, Exists(l, HasBindingAt(
-                    HasKeyAt({ rewrite ctrl.len_put(g0, w2); hb.key_at.group_lt }, hb.key_at.lane_lt, slot_full_of_eq(ctrl, ctrl2, g, l, sym(cb_eq), hb.key_at.full), hb.key_at.key_eq),
-                    hb.val_eq)))
+                by frame_from(hm, [ctrl.len_put(g0, w2), cb_eq])
             });
     RemoveResultSpec(
         valid := v with {
