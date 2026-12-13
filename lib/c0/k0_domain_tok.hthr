@@ -1,0 +1,967 @@
+// Constructive Token-Set D_inf Domain Spike (Track 1C — Phase 0 De-Risking).
+//
+// Plain Tier-1 Wf token inductive `Tok : Type`, constructive token entailment
+// `tok_le`, setoid `D := Tok -> Type` at `Sort 1`, lattice/function/pair
+// combinators with sanity laws, plus `Sort 1` `ElimNat` (`pD_k_spike`) and
+// `ElimWf` (`eval_spike` over `K0Expr`) checks targeting `--max-level 3`.
+
+import k0_spec;
+import logic;
+import nat;
+import omega for tactics;
+
+// ---------------------------------------------------------------------------
+// 1. Finite Tag Enums and 12-Constructor Plain Tier-1 Wf Inductive `Tok`
+
+inductive AtomTag {
+    ATSort(l: Nat),
+    ATUnit(l: Nat),
+    ATEmpty(l: Nat),
+    ATSEmpty(l: Nat),
+    ATNat,
+    ATZero,
+    ATTriv,
+    ATSRefl,
+    ATMkSquash,
+}
+
+inductive Tag1 {
+    T1Squash,
+    T1Inl,
+    T1Inr,
+    T1Succ,
+    T1Refl,
+}
+
+inductive Tag2 {
+    T2Sum,
+    T2Sup,
+    T2Supf,
+}
+
+inductive TriTag {
+    T3Id,
+    T3SEq,
+}
+
+inductive TriPos {
+    P1,
+    P2,
+    P3,
+}
+
+inductive FamTag {
+    FTPi,
+    FTSigma,
+    FTW,
+    FTWf(l: Nat),
+}
+
+inductive HeadTag {
+    HTAtom(a: AtomTag),
+    HTTag1(t: Tag1),
+    HTTag2(t: Tag2),
+    HTId,
+    HTSEq,
+    HTFam(t: FamTag),
+}
+
+inductive Tok {
+    THead(h: HeadTag),
+    TTag1(t: Tag1, a: Tok),
+    TTag2L(t: Tag2, a: Tok),
+    TTag2R(t: Tag2, b: Tok),
+    TTri(t: TriTag, pos: TriPos, a: Tok),
+    TFamA(t: FamTag, a: Tok),
+    TFamB(t: FamTag, inp: Tok, out: Tok),
+    TLam(inp: Tok, out: Tok),
+    TPairFst(a: Tok),
+    TPairSnd(b: Tok),
+    TNone,
+    TBoth(a: Tok, b: Tok),
+}
+
+// ---------------------------------------------------------------------------
+// 2. Token Size, Finite-Set Membership, and Constructive Entailment `tok_le`
+
+fn tok_size(t: Tok) → Nat {
+    match t {
+        THead(_) => 1,
+        TTag1(_, a) => Succ(tok_size(a)),
+        TTag2L(_, a) => Succ(tok_size(a)),
+        TTag2R(_, b) => Succ(tok_size(b)),
+        TTri(_, _, a) => Succ(tok_size(a)),
+        TFamA(_, a) => Succ(tok_size(a)),
+        TFamB(_, inp, out) => Succ(tok_size(inp) + tok_size(out)),
+        TLam(inp, out) => Succ(tok_size(inp) + tok_size(out)),
+        TPairFst(a) => Succ(tok_size(a)),
+        TPairSnd(b) => Succ(tok_size(b)),
+        TNone => 1,
+        TBoth(a, b) => Succ(tok_size(a) + tok_size(b)),
+    }
+}
+
+fn IsPrime(t: Tok) → Type {
+    match t {
+        TNone => False,
+        TBoth(_, _) => False,
+        _ => True,
+    }
+}
+
+theorem tok_cases(
+    P: Tok → Type,
+    t: Tok,
+    h_none: P(TNone),
+    h_both: (a, b: Tok) → P(TBoth(a, b)),
+    h_prime: (u: Tok) → IsPrime(u) → P(u),
+): P(t) {
+    match t as λ u => P(u) {
+        TNone => h_none,
+        TBoth(a, b) => h_both(a, b),
+        THead(h) => h_prime(THead(h), trivial),
+        TTag1(k, a) => h_prime(TTag1(k, a), trivial),
+        TTag2L(k, a) => h_prime(TTag2L(k, a), trivial),
+        TTag2R(k, b) => h_prime(TTag2R(k, b), trivial),
+        TTri(k, p, a) => h_prime(TTri(k, p, a), trivial),
+        TFamA(k, a) => h_prime(TFamA(k, a), trivial),
+        TFamB(k, i, o) => h_prime(TFamB(k, i, o), trivial),
+        TLam(i, o) => h_prime(TLam(i, o), trivial),
+        TPairFst(a) => h_prime(TPairFst(a), trivial),
+        TPairSnd(b) => h_prime(TPairSnd(b), trivial),
+    }
+}
+
+fn MemFin(t: Tok, inp: Tok) → Type {
+    match inp {
+        TNone => False,
+        TBoth(a, b) => MemFin(t, a) ∨ MemFin(t, b),
+        _ => t = inp,
+    }
+}
+
+// One-step entailment on prime-prime pairs (`t1 <= t2` in information order: `t2` entails `t1`).
+fn tok_le_prime(step: Tok → Tok → Type, t1, t2: Tok) → Type {
+    match t1 {
+        THead(h1) => match t2 { THead(h2) => h1 = h2, _ => False },
+        TTag1(k1, a1) => match t2 { TTag1(k2, a2) => (k1 = k2) ∧ step(a1, a2), _ => False },
+        TTag2L(k1, a1) => match t2 { TTag2L(k2, a2) => (k1 = k2) ∧ step(a1, a2), _ => False },
+        TTag2R(k1, b1) => match t2 { TTag2R(k2, b2) => (k1 = k2) ∧ step(b1, b2), _ => False },
+        TTri(k1, p1, a1) => match t2 { TTri(k2, p2, a2) => (k1 = k2) ∧ (p1 = p2) ∧ step(a1, a2), _ => False },
+        TFamA(k1, a1) => match t2 { TFamA(k2, a2) => (k1 = k2) ∧ step(a1, a2), _ => False },
+        TFamB(k1, i1, o1) => match t2 { TFamB(k2, i2, o2) => (k1 = k2) ∧ step(i2, i1) ∧ step(o1, o2), _ => False },
+        TLam(i1, o1) => match t2 { TLam(i2, o2) => step(i2, i1) ∧ step(o1, o2), _ => False },
+        TPairFst(a1) => match t2 { TPairFst(a2) => step(a1, a2), _ => False },
+        TPairSnd(b1) => match t2 { TPairSnd(b2) => step(b1, b2), _ => False },
+        TNone => False,
+        TBoth(_, _) => False,
+    }
+}
+
+fn tok_le_non_join(step: Tok → Tok → Type, t1, t2: Tok) → Type {
+    match t2 {
+        TNone => False,
+        TBoth(b1, b2) => step(t1, b1) ∨ step(t1, b2),
+        _ => tok_le_prime(step, t1, t2),
+    }
+}
+
+fn tok_le_step(step: Tok → Tok → Type, t1, t2: Tok) → Type {
+    match t1 {
+        TNone => True,
+        TBoth(a1, a2) => step(a1, t2) ∧ step(a2, t2),
+        _ => tok_le_non_join(step, t1, t2),
+    }
+}
+
+fn tok_le_at(fuel: Nat, t1, t2: Tok) → Type {
+    match fuel {
+        Zero => False,
+        Succ(f) => tok_le_step(λ x y => tok_le_at(f, x, y), t1, t2),
+    }
+}
+
+fn tok_le(t1, t2: Tok) → Type {
+    tok_le_at(Succ(tok_size(t1) + tok_size(t2)), t1, t2)
+}
+
+theorem tok_le_prime_map(
+    R1, R2: Tok → Tok → Type,
+    t1, t2: Tok,
+    f: (x, y: Tok) → tok_size(x) + tok_size(y) < tok_size(t1) + tok_size(t2) → R1(x, y) → R2(x, y),
+    h: tok_le_prime(R1, t1, t2),
+): tok_le_prime(R2, t1, t2) {
+    match t1 {
+        THead(_) => match t2 { THead(_) => h, _ => false_elim(h) },
+        TTag1(_, a1) => match t2 { TTag1(_, a2) => And(h.left, f(a1, a2, { omega }, h.right)), _ => false_elim(h) },
+        TTag2L(_, a1) => match t2 { TTag2L(_, a2) => And(h.left, f(a1, a2, { omega }, h.right)), _ => false_elim(h) },
+        TTag2R(_, b1) => match t2 { TTag2R(_, b2) => And(h.left, f(b1, b2, { omega }, h.right)), _ => false_elim(h) },
+        TTri(_, _, a1) => match t2 {
+            TTri(_, _, a2) => And(h.left, And(h.right.left, f(a1, a2, { omega }, h.right.right))),
+            _ => false_elim(h),
+        },
+        TFamA(_, a1) => match t2 { TFamA(_, a2) => And(h.left, f(a1, a2, { omega }, h.right)), _ => false_elim(h) },
+        TFamB(_, i1, o1) => match t2 {
+            TFamB(_, i2, o2) => And(h.left, And(f(i2, i1, { omega }, h.right.left), f(o1, o2, { omega }, h.right.right))),
+            _ => false_elim(h),
+        },
+        TLam(i1, o1) => match t2 {
+            TLam(i2, o2) => And(f(i2, i1, { omega }, h.left), f(o1, o2, { omega }, h.right)),
+            _ => false_elim(h),
+        },
+        TPairFst(a1) => match t2 { TPairFst(a2) => f(a1, a2, { omega }, h), _ => false_elim(h) },
+        TPairSnd(b1) => match t2 { TPairSnd(b2) => f(b1, b2, { omega }, h), _ => false_elim(h) },
+        TNone => false_elim(h),
+        TBoth(_, _) => false_elim(h),
+    }
+}
+
+theorem tok_le_non_join_map(
+    R1, R2: Tok → Tok → Type,
+    t1, t2: Tok,
+    f: (x, y: Tok) → tok_size(x) + tok_size(y) < tok_size(t1) + tok_size(t2) → R1(x, y) → R2(x, y),
+    h: tok_le_non_join(R1, t1, t2),
+): tok_le_non_join(R2, t1, t2) {
+    match t2 {
+        TNone => false_elim(h),
+        TBoth(b1, b2) => match h {
+            Inl(h1) => Inl(f(t1, b1, { omega }, h1)),
+            Inr(h2) => Inr(f(t1, b2, { omega }, h2)),
+        },
+        _ => tok_le_prime_map(R1, R2, t1, t2, f, h),
+    }
+}
+
+theorem tok_le_step_map(
+    R1, R2: Tok → Tok → Type,
+    t1, t2: Tok,
+    f: (x, y: Tok) → tok_size(x) + tok_size(y) < tok_size(t1) + tok_size(t2) → R1(x, y) → R2(x, y),
+    h: tok_le_step(R1, t1, t2),
+): tok_le_step(R2, t1, t2) {
+    match t1 {
+        TNone => trivial,
+        TBoth(a1, a2) => And(f(a1, t2, { omega }, h.left), f(a2, t2, { omega }, h.right)),
+        _ => tok_le_non_join_map(R1, R2, t1, t2, f, h),
+    }
+}
+
+// Fuel independence of `tok_le_at` whenever fuel exceeds `tok_size(t1) + tok_size(t2)`.
+theorem tok_le_at_irrel(f1: Nat):
+    (f2: Nat) → (t1, t2: Tok) →
+    tok_size(t1) + tok_size(t2) < f1 →
+    tok_size(t1) + tok_size(t2) < f2 →
+    tok_le_at(f1, t1, t2) → tok_le_at(f2, t1, t2) {
+    match f1 {
+        Zero => λ _ _ _ h1 _ _ => false_elim(h1),
+        Succ(f1p) => λ f2 t1 t2 h1 h2 h => match f2 {
+            Zero => false_elim(h2),
+            Succ(f2p) => tok_le_step_map(
+                λ x y => tok_le_at(f1p, x, y),
+                λ x y => tok_le_at(f2p, x, y),
+                t1, t2,
+                λ x y hlt hxy => tok_le_at_irrel(f1p, f2p, x, y, { omega }, { omega }, hxy),
+                h,
+            ),
+        },
+    }
+}
+
+theorem tok_le_unfold(t1, t2: Tok, h: tok_le(t1, t2)): tok_le_step(tok_le, t1, t2) {
+    tok_le_step_map(
+        λ x y => tok_le_at(tok_size(t1) + tok_size(t2), x, y),
+        tok_le,
+        t1, t2,
+        λ x y hlt hxy => tok_le_at_irrel(tok_size(t1) + tok_size(t2), Succ(tok_size(x) + tok_size(y)), x, y, hlt, { omega }, hxy),
+        h,
+    )
+}
+
+theorem tok_le_fold(t1, t2: Tok, h: tok_le_step(tok_le, t1, t2)): tok_le(t1, t2) {
+    tok_le_step_map(
+        tok_le,
+        λ x y => tok_le_at(tok_size(t1) + tok_size(t2), x, y),
+        t1, t2,
+        λ x y hlt hxy => tok_le_at_irrel(Succ(tok_size(x) + tok_size(y)), tok_size(t1) + tok_size(t2), x, y, { omega }, hlt, hxy),
+        h,
+    )
+}
+
+// Prime-aware helpers for `tok_le` (all at `Sort 0`).
+theorem tok_le_step_prime_to(R: Tok → Tok → Type, t1, t2: Tok, hp: IsPrime(t1), h: tok_le_step(R, t1, t2)):
+    tok_le_non_join(R, t1, t2) {
+    match t1 { TNone => false_elim(hp), TBoth(_, _) => false_elim(hp), _ => h }
+}
+
+theorem tok_le_step_prime_of(R: Tok → Tok → Type, t1, t2: Tok, hp: IsPrime(t1), h: tok_le_non_join(R, t1, t2)):
+    tok_le_step(R, t1, t2) {
+    match t1 { TNone => false_elim(hp), TBoth(_, _) => false_elim(hp), _ => h }
+}
+
+theorem tok_le_non_join_prime_to(R: Tok → Tok → Type, t1, t2: Tok, hp: IsPrime(t2), h: tok_le_non_join(R, t1, t2)):
+    tok_le_prime(R, t1, t2) {
+    match t2 { TNone => false_elim(hp), TBoth(_, _) => false_elim(hp), _ => h }
+}
+
+theorem tok_le_non_join_prime_of(R: Tok → Tok → Type, t1, t2: Tok, hp: IsPrime(t2), h: tok_le_prime(R, t1, t2)):
+    tok_le_non_join(R, t1, t2) {
+    match t2 { TNone => false_elim(hp), TBoth(_, _) => false_elim(hp), _ => h }
+}
+
+theorem tok_le_prime_none(t1: Tok, hp: IsPrime(t1), h: tok_le(t1, TNone)): False {
+    tok_le_step_prime_to(tok_le, t1, TNone, hp, tok_le_unfold(t1, TNone, h))
+}
+
+theorem tok_le_prime_both_r_inv(t1, b1, b2: Tok, hp: IsPrime(t1), h: tok_le(t1, TBoth(b1, b2))):
+    tok_le(t1, b1) ∨ tok_le(t1, b2) {
+    tok_le_step_prime_to(tok_le, t1, TBoth(b1, b2), hp, tok_le_unfold(t1, TBoth(b1, b2), h))
+}
+
+theorem tok_le_prime_inv(t1, t2: Tok, hp1: IsPrime(t1), hp2: IsPrime(t2), h: tok_le(t1, t2)):
+    tok_le_prime(tok_le, t1, t2) {
+    tok_le_non_join_prime_to(tok_le, t1, t2, hp2, tok_le_step_prime_to(tok_le, t1, t2, hp1, tok_le_unfold(t1, t2, h)))
+}
+
+theorem tok_le_prime_intro(t1, t2: Tok, hp1: IsPrime(t1), hp2: IsPrime(t2), h: tok_le_prime(tok_le, t1, t2)):
+    tok_le(t1, t2) {
+    tok_le_fold(t1, t2, tok_le_step_prime_of(tok_le, t1, t2, hp1, tok_le_non_join_prime_of(tok_le, t1, t2, hp2, h)))
+}
+
+theorem tok_le_both_r_l(x, y, z: Tok, h: tok_le(x, y)): tok_le(x, TBoth(y, z)) {
+    match x {
+        TNone => tok_le_fold(TNone, TBoth(y, z), trivial),
+        TBoth(a1, a2) => {
+            let hu = tok_le_unfold(TBoth(a1, a2), y, h);
+            tok_le_fold(TBoth(a1, a2), TBoth(y, z), And(tok_le_both_r_l(a1, y, z, hu.left), tok_le_both_r_l(a2, y, z, hu.right)))
+        },
+        _ => tok_le_fold(x, TBoth(y, z), Inl(h)),
+    }
+}
+
+theorem tok_le_both_r_r(x, y, z: Tok, h: tok_le(x, z)): tok_le(x, TBoth(y, z)) {
+    match x {
+        TNone => tok_le_fold(TNone, TBoth(y, z), trivial),
+        TBoth(a1, a2) => {
+            let hu = tok_le_unfold(TBoth(a1, a2), z, h);
+            tok_le_fold(TBoth(a1, a2), TBoth(y, z), And(tok_le_both_r_r(a1, y, z, hu.left), tok_le_both_r_r(a2, y, z, hu.right)))
+        },
+        _ => tok_le_fold(x, TBoth(y, z), Inr(h)),
+    }
+}
+
+theorem tok_size_pos(t: Tok): 1 <= tok_size(t) {
+    match t {
+        THead(_) => trivial,
+        TTag1(_, _) => trivial,
+        TTag2L(_, _) => trivial,
+        TTag2R(_, _) => trivial,
+        TTri(_, _, _) => trivial,
+        TFamA(_, _) => trivial,
+        TFamB(_, _, _) => trivial,
+        TLam(_, _) => trivial,
+        TPairFst(_) => trivial,
+        TPairSnd(_) => trivial,
+        TNone => trivial,
+        TBoth(_, _) => trivial,
+    }
+}
+
+theorem tok_le_refl(t: Tok): tok_le(t, t) {
+    match t {
+        THead(h) => tok_le_fold(THead(h), THead(h), refl),
+        TTag1(k, a) => tok_le_fold(TTag1(k, a), TTag1(k, a), And(refl, tok_le_refl(a))),
+        TTag2L(k, a) => tok_le_fold(TTag2L(k, a), TTag2L(k, a), And(refl, tok_le_refl(a))),
+        TTag2R(k, b) => tok_le_fold(TTag2R(k, b), TTag2R(k, b), And(refl, tok_le_refl(b))),
+        TTri(k, p, a) => tok_le_fold(TTri(k, p, a), TTri(k, p, a), And(refl, And(refl, tok_le_refl(a)))),
+        TFamA(k, a) => tok_le_fold(TFamA(k, a), TFamA(k, a), And(refl, tok_le_refl(a))),
+        TFamB(k, i, o) => tok_le_fold(TFamB(k, i, o), TFamB(k, i, o), And(refl, And(tok_le_refl(i), tok_le_refl(o)))),
+        TLam(i, o) => tok_le_fold(TLam(i, o), TLam(i, o), And(tok_le_refl(i), tok_le_refl(o))),
+        TPairFst(a) => tok_le_fold(TPairFst(a), TPairFst(a), tok_le_refl(a)),
+        TPairSnd(b) => tok_le_fold(TPairSnd(b), TPairSnd(b), tok_le_refl(b)),
+        TNone => tok_le_fold(TNone, TNone, trivial),
+        TBoth(a, b) => tok_le_fold(TBoth(a, b), TBoth(a, b),
+            And(tok_le_both_r_l(a, a, b, tok_le_refl(a)), tok_le_both_r_r(b, a, b, tok_le_refl(b)))),
+    }
+}
+
+theorem tok_le_prime_trans(
+    a, b, c: Tok,
+    tr: (x, y, z: Tok) → tok_size(x) + tok_size(y) + tok_size(z) < tok_size(a) + tok_size(b) + tok_size(c) →
+        tok_le(x, y) → tok_le(y, z) → tok_le(x, z),
+    hab: tok_le_prime(tok_le, a, b),
+    hbc: tok_le_prime(tok_le, b, c),
+): tok_le_prime(tok_le, a, c) {
+    match a {
+        THead(_) => match b {
+            THead(_) => match c { THead(_) => trans(hab, hbc), _ => false_elim(hbc) },
+            _ => false_elim(hab),
+        },
+        TTag1(_, a1) => match b {
+            TTag1(_, a2) => match c {
+                TTag1(_, a3) => And(trans(hab.left, hbc.left), tr(a1, a2, a3, { omega }, hab.right, hbc.right)),
+                _ => false_elim(hbc),
+            },
+            _ => false_elim(hab),
+        },
+        TTag2L(_, a1) => match b {
+            TTag2L(_, a2) => match c {
+                TTag2L(_, a3) => And(trans(hab.left, hbc.left), tr(a1, a2, a3, { omega }, hab.right, hbc.right)),
+                _ => false_elim(hbc),
+            },
+            _ => false_elim(hab),
+        },
+        TTag2R(_, b1) => match b {
+            TTag2R(_, b2) => match c {
+                TTag2R(_, b3) => And(trans(hab.left, hbc.left), tr(b1, b2, b3, { omega }, hab.right, hbc.right)),
+                _ => false_elim(hbc),
+            },
+            _ => false_elim(hab),
+        },
+        TTri(_, _, a1) => match b {
+            TTri(_, _, a2) => match c {
+                TTri(_, _, a3) => And(trans(hab.left, hbc.left),
+                    And(trans(hab.right.left, hbc.right.left), tr(a1, a2, a3, { omega }, hab.right.right, hbc.right.right))),
+                _ => false_elim(hbc),
+            },
+            _ => false_elim(hab),
+        },
+        TFamA(_, a1) => match b {
+            TFamA(_, a2) => match c {
+                TFamA(_, a3) => And(trans(hab.left, hbc.left), tr(a1, a2, a3, { omega }, hab.right, hbc.right)),
+                _ => false_elim(hbc),
+            },
+            _ => false_elim(hab),
+        },
+        TFamB(_, i1, o1) => match b {
+            TFamB(_, i2, o2) => match c {
+                TFamB(_, i3, o3) => And(trans(hab.left, hbc.left),
+                    And(tr(i3, i2, i1, { omega }, hbc.right.left, hab.right.left),
+                        tr(o1, o2, o3, { omega }, hab.right.right, hbc.right.right))),
+                _ => false_elim(hbc),
+            },
+            _ => false_elim(hab),
+        },
+        TLam(i1, o1) => match b {
+            TLam(i2, o2) => match c {
+                TLam(i3, o3) => And(tr(i3, i2, i1, { omega }, hbc.left, hab.left),
+                    tr(o1, o2, o3, { omega }, hab.right, hbc.right)),
+                _ => false_elim(hbc),
+            },
+            _ => false_elim(hab),
+        },
+        TPairFst(a1) => match b {
+            TPairFst(a2) => match c {
+                TPairFst(a3) => tr(a1, a2, a3, { omega }, hab, hbc),
+                _ => false_elim(hbc),
+            },
+            _ => false_elim(hab),
+        },
+        TPairSnd(b1) => match b {
+            TPairSnd(b2) => match c {
+                TPairSnd(b3) => tr(b1, b2, b3, { omega }, hab, hbc),
+                _ => false_elim(hbc),
+            },
+            _ => false_elim(hab),
+        },
+        TNone => false_elim(hab),
+        TBoth(_, _) => false_elim(hab),
+    }
+}
+
+theorem tok_le_trans_aux(n: Nat):
+    (a, b, c: Tok) → tok_size(a) + tok_size(b) + tok_size(c) <= n →
+    tok_le(a, b) → tok_le(b, c) → tok_le(a, c) {
+    match n {
+        Zero => λ a b c hle _ _ => {
+            have hpos: 1 <= tok_size(a) = tok_size_pos(a);
+            false_elim({ omega })
+        },
+        Succ(n1) => λ a b c hle hab hbc =>
+            tok_cases(
+                λ u => tok_size(u) + tok_size(b) + tok_size(c) <= Succ(n1) → tok_le(u, b) → tok_le(u, c),
+                a,
+                λ _ _ => tok_le_fold(TNone, c, trivial),
+                λ a1 a2 hle1 hab1 => {
+                    let hu = tok_le_unfold(TBoth(a1, a2), b, hab1);
+                    tok_le_fold(TBoth(a1, a2), c, And(
+                        tok_le_trans_aux(n1, a1, b, c, { omega }, hu.left, hbc),
+                        tok_le_trans_aux(n1, a2, b, c, { omega }, hu.right, hbc),
+                    ))
+                },
+                λ u hpu hle1 hab1 =>
+                    tok_cases(
+                        λ v => tok_size(u) + tok_size(v) + tok_size(c) <= Succ(n1) → tok_le(u, v) → tok_le(v, c) → tok_le(u, c),
+                        b,
+                        λ _ hab0 _ => false_elim(tok_le_prime_none(u, hpu, hab0)),
+                        λ b1 b2 hle2 hab2 hbc2 => {
+                            let hv = tok_le_unfold(TBoth(b1, b2), c, hbc2);
+                            match tok_le_prime_both_r_inv(u, b1, b2, hpu, hab2) {
+                                Inl(h1) => tok_le_trans_aux(n1, u, b1, c, { omega }, h1, hv.left),
+                                Inr(h2) => tok_le_trans_aux(n1, u, b2, c, { omega }, h2, hv.right),
+                            }
+                        },
+                        λ v hpv hle2 hab2 hbc2 =>
+                            tok_cases(
+                                λ w => tok_size(u) + tok_size(v) + tok_size(w) <= Succ(n1) → tok_le(v, w) → tok_le(u, w),
+                                c,
+                                λ _ hbc0 => false_elim(tok_le_prime_none(v, hpv, hbc0)),
+                                λ c1 c2 hle3 hbc3 =>
+                                    match tok_le_prime_both_r_inv(v, c1, c2, hpv, hbc3) {
+                                        Inl(h1) => tok_le_both_r_l(u, c1, c2, tok_le_trans_aux(n1, u, v, c1, { omega }, hab2, h1)),
+                                        Inr(h2) => tok_le_both_r_r(u, c1, c2, tok_le_trans_aux(n1, u, v, c2, { omega }, hab2, h2)),
+                                    },
+                                λ w hpw hle3 hbc3 => tok_le_prime_intro(u, w, hpu, hpw, tok_le_prime_trans(
+                                    u, v, w,
+                                    λ x y z hlt hxy hyz => tok_le_trans_aux(n1, x, y, z, { omega }, hxy, hyz),
+                                    tok_le_prime_inv(u, v, hpu, hpv, hab2),
+                                    tok_le_prime_inv(v, w, hpv, hpw, hbc3),
+                                )),
+                                hle2, hbc2,
+                            ),
+                        hle1, hab1, hbc,
+                    ),
+                hle, hab,
+            ),
+    }
+}
+
+theorem tok_le_trans(a, b, c: Tok, hab: tok_le(a, b), hbc: tok_le(b, c)): tok_le(a, c) {
+    tok_le_trans_aux(tok_size(a) + tok_size(b) + tok_size(c), a, b, c, { omega }, hab, hbc)
+}
+
+// ---------------------------------------------------------------------------
+// 3. Domain Setoid `D := Tok -> Type` (Sort 1), Lattice, and Finite Elements
+
+fn D() → Type<1> { Tok → Type }
+
+fn cl(x: D(), t: Tok) → Type { Exists<Tok>(λ s => x(s) ∧ tok_le(t, s)) }
+
+theorem cl_eta(x: D(), t: Tok, hx: x(t)): cl(x, t) { Exists(t, And(hx, tok_le_refl(t))) }
+
+theorem cl_downward(x: D(), t1, t2: Tok, hle: tok_le(t1, t2), hx: cl(x, t2)): cl(x, t1) {
+    Exists(hx.witness, And(hx.proof.left, tok_le_trans(t1, t2, hx.witness, hle, hx.proof.right)))
+}
+
+fn DLe(x, y: D()) → Type { (t: Tok) → x(t) → cl(y, t) }
+
+fn DEq(x, y: D()) → Type { DLe(x, y) ∧ DLe(y, x) }
+
+theorem cl_mono(x, y: D(), hxy: DLe(x, y), t: Tok, hx: cl(x, t)): cl(y, t) {
+    cl_downward(y, t, hx.witness, hx.proof.right, hxy(hx.witness, hx.proof.left))
+}
+
+theorem dle_refl(x: D()): DLe(x, x) { λ t hx => cl_eta(x, t, hx) }
+
+theorem dle_trans(x, y, z: D(), hxy: DLe(x, y), hyz: DLe(y, z)): DLe(x, z) {
+    λ t hx => cl_mono(y, z, hyz, t, hxy(t, hx))
+}
+
+theorem deq_refl(x: D()): DEq(x, x) { And(dle_refl(x), dle_refl(x)) }
+
+theorem deq_symm(x, y: D(), h: DEq(x, y)): DEq(y, x) { And(h.right, h.left) }
+
+theorem deq_trans(x, y, z: D(), h1: DEq(x, y), h2: DEq(y, z)): DEq(x, z) {
+    And(dle_trans(x, y, z, h1.left, h2.left), dle_trans(z, y, x, h2.right, h1.right))
+}
+
+fn botD() → D() { λ _ => False }
+
+theorem botD_le(x: D()): DLe(botD(), x) { λ _ h => false_elim(h) }
+
+fn singleD(tok: Tok) → D() { λ t => t = tok }
+
+fn supD(s: Nat → D()) → D() { λ t => Exists<Nat>(λ n => s(n, t)) }
+
+theorem le_supD(s: Nat → D(), n: Nat): DLe(s(n), supD(s)) {
+    λ t ht => cl_eta(supD(s), t, Exists(n, ht))
+}
+
+theorem supD_le(s: Nat → D(), y: D(), h: (n: Nat) → DLe(s(n), y)): DLe(supD(s), y) {
+    λ t ht => h(ht.witness, t, ht.proof)
+}
+
+fn meetD(x, y: D()) → D() { λ t => cl(x, t) ∧ cl(y, t) }
+
+theorem meetD_le_l(x, y: D()): DLe(meetD(x, y), x) { λ _ h => h.left }
+
+theorem meetD_le_r(x, y: D()): DLe(meetD(x, y), y) { λ _ h => h.right }
+
+theorem le_meetD(z, x, y: D(), hx: DLe(z, x), hy: DLe(z, y)): DLe(z, meetD(x, y)) {
+    λ t hz => cl_eta(meetD(x, y), t, And(hx(t, hz), hy(t, hz)))
+}
+
+// Finite elements, `InFin`, and Scott continuity (at `Sort 1`).
+fn finD(inp: Tok) → D() { λ t => MemFin(t, inp) }
+
+fn InFin(x: D(), inp: Tok) → Type { (t: Tok) → MemFin(t, inp) → cl(x, t) }
+
+theorem infin_mono(x, y: D(), hxy: DLe(x, y), inp: Tok, hin: InFin(x, inp)): InFin(y, inp) {
+    λ t hm => cl_mono(x, y, hxy, t, hin(t, hm))
+}
+
+theorem memfin_prime_eq(t, inp: Tok, hp: IsPrime(inp), hm: MemFin(t, inp)): t = inp {
+    match inp { TNone => false_elim(hp), TBoth(_, _) => false_elim(hp), _ => hm }
+}
+
+theorem memfin_prime_refl(inp: Tok, hp: IsPrime(inp)): MemFin(inp, inp) {
+    match inp { TNone => false_elim(hp), TBoth(_, _) => false_elim(hp), _ => refl }
+}
+
+theorem memfin_is_prime(t, inp: Tok, hm: MemFin(t, inp)): IsPrime(t) {
+    match inp {
+        TNone => false_elim(hm),
+        TBoth(a, b) => match hm {
+            Inl(ha) => memfin_is_prime(t, a, ha),
+            Inr(hb) => memfin_is_prime(t, b, hb),
+        },
+        _ => j(sym(memfin_prime_eq(t, inp, trivial, hm)), λ u _ => IsPrime(u), trivial),
+    }
+}
+
+theorem memfin_to_tok_le(t, inp: Tok, hm: MemFin(t, inp)): tok_le(t, inp) {
+    match inp {
+        TNone => false_elim(hm),
+        TBoth(a, b) => match hm {
+            Inl(ha) => tok_le_both_r_l(t, a, b, memfin_to_tok_le(t, a, ha)),
+            Inr(hb) => tok_le_both_r_r(t, a, b, memfin_to_tok_le(t, b, hb)),
+        },
+        _ => j(sym(memfin_prime_eq(t, inp, trivial, hm)), λ u _ => tok_le(u, inp), tok_le_refl(inp)),
+    }
+}
+
+theorem prime_tok_le_to_memfin(u: Tok, hpu: IsPrime(u), inp: Tok, hle: tok_le(u, inp)):
+    Exists<Tok>(λ v => MemFin(v, inp) ∧ tok_le(u, v)) {
+    match inp {
+        TNone => false_elim(tok_le_prime_none(u, hpu, hle)),
+        TBoth(b1, b2) => match tok_le_prime_both_r_inv(u, b1, b2, hpu, hle) {
+            Inl(h1) => {
+                let r = prime_tok_le_to_memfin(u, hpu, b1, h1);
+                Exists(r.witness, And(Inl(r.proof.left), r.proof.right))
+            },
+            Inr(h2) => {
+                let r = prime_tok_le_to_memfin(u, hpu, b2, h2);
+                Exists(r.witness, And(Inr(r.proof.left), r.proof.right))
+            },
+        },
+        _ => Exists(inp, And(memfin_prime_refl(inp, trivial), hle)),
+    }
+}
+
+theorem infin_finD_to_tok_le(inp1, inp: Tok, hin: InFin(finD(inp), inp1)): tok_le(inp1, inp) {
+    match inp1 {
+        TNone => tok_le_fold(TNone, inp, trivial),
+        TBoth(a, b) => tok_le_fold(TBoth(a, b), inp, And(
+            infin_finD_to_tok_le(a, inp, λ t ht => hin(t, Inl(ht))),
+            infin_finD_to_tok_le(b, inp, λ t ht => hin(t, Inr(ht))),
+        )),
+        _ => {
+            let hc = hin(inp1, memfin_prime_refl(inp1, trivial));
+            tok_le_trans(inp1, hc.witness, inp, hc.proof.right, memfin_to_tok_le(hc.witness, inp, hc.proof.left))
+        },
+    }
+}
+
+theorem finD_le_of_infin_tok_le(x: D(), inp1, inp: Tok, hin: InFin(x, inp), hle: tok_le(inp1, inp)):
+    DLe(finD(inp1), x) {
+    λ u hu => {
+        let hpu = memfin_is_prime(u, inp1, hu);
+        let h_u_inp = tok_le_trans(u, inp1, inp, memfin_to_tok_le(u, inp1, hu), hle);
+        let r = prime_tok_le_to_memfin(u, hpu, inp, h_u_inp);
+        cl_downward(x, u, r.witness, r.proof.right, hin(r.witness, r.proof.left))
+    }
+}
+
+record ScottCont(f: D() → D()) {
+    mono: (x, y: D()) → DLe(x, y) → DLe(f(x), f(y)),
+    cont: (x: D()) → (t: Tok) → f(x, t) → Exists<Tok>(λ inp => InFin(x, inp) ∧ cl(f(finD(inp)), t)),
+}
+
+// ---------------------------------------------------------------------------
+// 4. Function Space (`lamD`, `appD`) and Pairs (`pairD`, `fstD`, `sndD`)
+
+fn lamD(f: D() → D()) → D() {
+    λ t => match t {
+        TLam(inp, out) => cl(f(finD(inp)), out),
+        _ => False,
+    }
+}
+
+fn appD(g, x: D()) → D() {
+    λ t => Exists<Tok>(λ inp => InFin(x, inp) ∧ cl(g, TLam(inp, t)))
+}
+
+theorem lamD_bot(): DEq(lamD(λ _ => botD()), botD()) {
+    And(
+        λ t h => match t { TLam(_, _) => false_elim(h.proof.left), _ => false_elim(h) },
+        botD_le(lamD(λ _ => botD())),
+    )
+}
+
+theorem appD_lamD(f: D() → D(), hf: ScottCont(f), x: D()): DEq(appD(lamD(f), x), f(x)) {
+    And(
+        λ t ht => {
+            let inp = ht.witness;
+            let hin = ht.proof.left;
+            let hlam = ht.proof.right;
+            let s = hlam.witness;
+            let hs: lamD(f, s) = hlam.proof.left;
+            let hle: tok_le(TLam(inp, t), s) = hlam.proof.right;
+            match s {
+                TLam(inp1, out1) => {
+                    let hpair = tok_le_unfold(TLam(inp, t), TLam(inp1, out1), hle);
+                    let hfin = finD_le_of_infin_tok_le(x, inp1, inp, hin, hpair.left);
+                    cl_downward(f(x), t, out1, hpair.right, cl_mono(f(finD(inp1)), f(x), hf.mono(finD(inp1), x, hfin), out1, hs))
+                },
+                _ => false_elim(hs),
+            }
+        },
+        λ t ht => {
+            let r = hf.cont(x, t, ht);
+            cl_eta(appD(lamD(f), x), t, Exists(r.witness, And(r.proof.left, cl_eta(lamD(f), TLam(r.witness, t), r.proof.right))))
+        },
+    )
+}
+
+theorem lamD_le_of_appD_le(f: D() → D(), g: D(), h: (x: D()) → DLe(f(x), appD(g, x))): DLe(lamD(f), g) {
+    λ t ht => match t {
+        TLam(inp, out) => {
+            let hc = cl_mono(f(finD(inp)), appD(g, finD(inp)), h(finD(inp)), out, ht);
+            let out1 = hc.witness;
+            let happ = hc.proof.left;
+            let hout = hc.proof.right;
+            let inp1 = happ.witness;
+            let h_in = infin_finD_to_tok_le(inp1, inp, happ.proof.left);
+            let h_lam_le: tok_le(TLam(inp, out), TLam(inp1, out1)) =
+                tok_le_fold(TLam(inp, out), TLam(inp1, out1), And(h_in, hout));
+            cl_downward(g, TLam(inp, out), TLam(inp1, out1), h_lam_le, happ.proof.right)
+        },
+        _ => false_elim(ht),
+    }
+}
+
+theorem lamD_cong(f, g: D() → D(), h: (x: D()) → DEq(f(x), g(x))): DEq(lamD(f), lamD(g)) {
+    And(
+        λ t ht => match t {
+            TLam(inp, out) => cl_eta(lamD(g), TLam(inp, out), cl_mono(f(finD(inp)), g(finD(inp)), h(finD(inp)).left, out, ht)),
+            _ => false_elim(ht),
+        },
+        λ t ht => match t {
+            TLam(inp, out) => cl_eta(lamD(f), TLam(inp, out), cl_mono(g(finD(inp)), f(finD(inp)), h(finD(inp)).right, out, ht)),
+            _ => false_elim(ht),
+        },
+    )
+}
+
+theorem appD_mono(g1, g2, x1, x2: D(), hg: DLe(g1, g2), hx: DLe(x1, x2)): DLe(appD(g1, x1), appD(g2, x2)) {
+    λ t ht => cl_eta(appD(g2, x2), t, Exists(ht.witness, And(
+        infin_mono(x1, x2, hx, ht.witness, ht.proof.left),
+        cl_mono(g1, g2, hg, TLam(ht.witness, t), ht.proof.right),
+    )))
+}
+
+theorem appD_cong(g1, g2, x1, x2: D(), hg: DEq(g1, g2), hx: DEq(x1, x2)): DEq(appD(g1, x1), appD(g2, x2)) {
+    And(appD_mono(g1, g2, x1, x2, hg.left, hx.left), appD_mono(g2, g1, x2, x1, hg.right, hx.right))
+}
+
+fn pairD(a, b: D()) → D() {
+    λ t => match t {
+        TPairFst(u) => cl(a, u),
+        TPairSnd(v) => cl(b, v),
+        _ => False,
+    }
+}
+
+fn fstD(p: D()) → D() { λ t => cl(p, TPairFst(t)) }
+
+fn sndD(p: D()) → D() { λ t => cl(p, TPairSnd(t)) }
+
+theorem pairD_bot(): DEq(pairD(botD(), botD()), botD()) {
+    And(
+        λ t h => match t {
+            TPairFst(_) => false_elim(h.proof.left),
+            TPairSnd(_) => false_elim(h.proof.left),
+            _ => false_elim(h),
+        },
+        botD_le(pairD(botD(), botD())),
+    )
+}
+
+theorem fstD_pairD(a, b: D()): DEq(fstD(pairD(a, b)), a) {
+    And(
+        λ t ht => {
+            let s = ht.witness;
+            let hs: pairD(a, b, s) = ht.proof.left;
+            let hle: tok_le(TPairFst(t), s) = ht.proof.right;
+            match s {
+                TPairFst(u) => cl_downward(a, t, u, tok_le_unfold(TPairFst(t), TPairFst(u), hle), hs),
+                TPairSnd(v) => false_elim(tok_le_unfold(TPairFst(t), TPairSnd(v), hle)),
+                _ => false_elim(hs),
+            }
+        },
+        λ t ht => cl_eta(fstD(pairD(a, b)), t, cl_eta(pairD(a, b), TPairFst(t), cl_eta(a, t, ht))),
+    )
+}
+
+theorem sndD_pairD(a, b: D()): DEq(sndD(pairD(a, b)), b) {
+    And(
+        λ t ht => {
+            let s = ht.witness;
+            let hs: pairD(a, b, s) = ht.proof.left;
+            let hle: tok_le(TPairSnd(t), s) = ht.proof.right;
+            match s {
+                TPairFst(u) => false_elim(tok_le_unfold(TPairSnd(t), TPairFst(u), hle)),
+                TPairSnd(v) => cl_downward(b, t, v, tok_le_unfold(TPairSnd(t), TPairSnd(v), hle), hs),
+                _ => false_elim(hs),
+            }
+        },
+        λ t ht => cl_eta(sndD(pairD(a, b)), t, cl_eta(pairD(a, b), TPairSnd(t), cl_eta(b, t, ht))),
+    )
+}
+
+theorem pairD_le_of_proj_le(a, b, p: D(), hf: DLe(a, fstD(p)), hs: DLe(b, sndD(p))): DLe(pairD(a, b), p) {
+    λ t ht => match t {
+        TPairFst(u) => {
+            let hc = cl_mono(a, fstD(p), hf, u, ht);
+            cl_downward(p, TPairFst(u), TPairFst(hc.witness), tok_le_fold(TPairFst(u), TPairFst(hc.witness), hc.proof.right), hc.proof.left)
+        },
+        TPairSnd(v) => {
+            let hc = cl_mono(b, sndD(p), hs, v, ht);
+            cl_downward(p, TPairSnd(v), TPairSnd(hc.witness), tok_le_fold(TPairSnd(v), TPairSnd(hc.witness), hc.proof.right), hc.proof.left)
+        },
+        _ => false_elim(ht),
+    }
+}
+
+theorem pairD_cong(a1, a2, b1, b2: D(), ha: DEq(a1, a2), hb: DEq(b1, b2)): DEq(pairD(a1, b1), pairD(a2, b2)) {
+    And(
+        λ t ht => match t {
+            TPairFst(u) => cl_eta(pairD(a2, b2), TPairFst(u), cl_mono(a1, a2, ha.left, u, ht)),
+            TPairSnd(v) => cl_eta(pairD(a2, b2), TPairSnd(v), cl_mono(b1, b2, hb.left, v, ht)),
+            _ => false_elim(ht),
+        },
+        λ t ht => match t {
+            TPairFst(u) => cl_eta(pairD(a1, b1), TPairFst(u), cl_mono(a2, a1, ha.right, u, ht)),
+            TPairSnd(v) => cl_eta(pairD(a1, b1), TPairSnd(v), cl_mono(b2, b1, hb.right, v, ht)),
+            _ => false_elim(ht),
+        },
+    )
+}
+
+theorem fstD_cong(p1, p2: D(), hp: DEq(p1, p2)): DEq(fstD(p1), fstD(p2)) {
+    And(
+        λ t ht => cl_eta(fstD(p2), t, cl_mono(p1, p2, hp.left, TPairFst(t), ht)),
+        λ t ht => cl_eta(fstD(p1), t, cl_mono(p2, p1, hp.right, TPairFst(t), ht)),
+    )
+}
+
+theorem sndD_cong(p1, p2: D(), hp: DEq(p1, p2)): DEq(sndD(p1), sndD(p2)) {
+    And(
+        λ t ht => cl_eta(sndD(p2), t, cl_mono(p1, p2, hp.left, TPairSnd(t), ht)),
+        λ t ht => cl_eta(sndD(p1), t, cl_mono(p2, p1, hp.right, TPairSnd(t), ht)),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// 5. Critical `--max-level 3` `Sort 1` Eliminator Checks (`ElimNat` & `ElimWf`)
+
+// 5a. `ElimNat` with motive at `Sort 1`: rank-k deflationary projection spike.
+fn pD_k_spike(k: Nat, a: D(), x: D()) → D() {
+    match k {
+        Zero => botD(),
+        Succ(k1) => supD(λ n => match n {
+            Zero => meetD(x, a),
+            Succ(m) => match m {
+                Zero => pairD(pD_k_spike(k1, fstD(a), fstD(x)), pD_k_spike(k1, sndD(a), sndD(x))),
+                Succ(_) => lamD(λ y => pD_k_spike(k1, appD(a, y), appD(x, y))),
+            },
+        }),
+    }
+}
+
+theorem pD_k_spike_defl(k: Nat): (a, x: D()) → DLe(pD_k_spike(k, a, x), x) {
+    match k {
+        Zero => λ _ x => botD_le(x),
+        Succ(k1) => λ a x => supD_le(
+            λ n => match n {
+                Zero => meetD(x, a),
+                Succ(m) => match m {
+                    Zero => pairD(pD_k_spike(k1, fstD(a), fstD(x)), pD_k_spike(k1, sndD(a), sndD(x))),
+                    Succ(_) => lamD(λ y => pD_k_spike(k1, appD(a, y), appD(x, y))),
+                },
+            },
+            x,
+            λ n => match n {
+                Zero => meetD_le_l(x, a),
+                Succ(m) => match m {
+                    Zero => pairD_le_of_proj_le(
+                        pD_k_spike(k1, fstD(a), fstD(x)),
+                        pD_k_spike(k1, sndD(a), sndD(x)),
+                        x,
+                        pD_k_spike_defl(k1, fstD(a), fstD(x)),
+                        pD_k_spike_defl(k1, sndD(a), sndD(x)),
+                    ),
+                    Succ(_) => lamD_le_of_appD_le(
+                        λ y => pD_k_spike(k1, appD(a, y), appD(x, y)),
+                        x,
+                        λ y => pD_k_spike_defl(k1, appD(a, y), appD(x, y)),
+                    ),
+                },
+            },
+        ),
+    }
+}
+
+// 5b. `ElimWf` over `K0Expr` with motive at `Sort 1`: evaluator extensionality spike.
+fn env_ext(rho: Nat → D(), v: D()) → Nat → D() {
+    λ i => match i { Zero => v, Succ(i1) => rho(i1) }
+}
+
+fn EnvEq(r1, r2: Nat → D()) → Type { (i: Nat) → DEq(r1(i), r2(i)) }
+
+theorem env_ext_eq(r1, r2: Nat → D(), v1, v2: D(), hr: EnvEq(r1, r2), hv: DEq(v1, v2)):
+    EnvEq(env_ext(r1, v1), env_ext(r2, v2)) {
+    λ i => match i { Zero => hv, Succ(i1) => hr(i1) }
+}
+
+fn eval_spike(e: K0Expr, rho: Nat → D()) → D() {
+    match e {
+        K0Var(i) => rho(i),
+        K0Sort(l) => singleD(THead(HTAtom(ATSort(l)))),
+        K0Lam(_, body) => lamD(λ v => eval_spike(body, env_ext(rho, v))),
+        K0App(f, a) => appD(eval_spike(f, rho), eval_spike(a, rho)),
+        K0Pair(_, _, a, b) => pairD(eval_spike(a, rho), eval_spike(b, rho)),
+        K0Fst(p) => fstD(eval_spike(p, rho)),
+        K0Snd(p) => sndD(eval_spike(p, rho)),
+        K0Nat => singleD(THead(HTAtom(ATNat))),
+        K0Zero => singleD(THead(HTAtom(ATZero))),
+        _ => botD(),
+    }
+}
+
+theorem eval_spike_ext(e: K0Expr): (r1, r2: Nat → D()) → EnvEq(r1, r2) → DEq(eval_spike(e, r1), eval_spike(e, r2)) {
+    match e {
+        K0Var(i) => λ _ _ hr => hr(i),
+        K0Sort(l) => λ _ _ _ => deq_refl(singleD(THead(HTAtom(ATSort(l))))),
+        K0Lam(_, body) => λ r1 r2 hr => lamD_cong(
+            λ v => eval_spike(body, env_ext(r1, v)),
+            λ v => eval_spike(body, env_ext(r2, v)),
+            λ v => eval_spike_ext(body, env_ext(r1, v), env_ext(r2, v), env_ext_eq(r1, r2, v, v, hr, deq_refl(v))),
+        ),
+        K0App(f, a) => λ r1 r2 hr => appD_cong(
+            eval_spike(f, r1), eval_spike(f, r2),
+            eval_spike(a, r1), eval_spike(a, r2),
+            eval_spike_ext(f, r1, r2, hr),
+            eval_spike_ext(a, r1, r2, hr),
+        ),
+        K0Pair(_, _, a, b) => λ r1 r2 hr => pairD_cong(
+            eval_spike(a, r1), eval_spike(a, r2),
+            eval_spike(b, r1), eval_spike(b, r2),
+            eval_spike_ext(a, r1, r2, hr),
+            eval_spike_ext(b, r1, r2, hr),
+        ),
+        K0Fst(p) => λ r1 r2 hr => fstD_cong(eval_spike(p, r1), eval_spike(p, r2), eval_spike_ext(p, r1, r2, hr)),
+        K0Snd(p) => λ r1 r2 hr => sndD_cong(eval_spike(p, r1), eval_spike(p, r2), eval_spike_ext(p, r1, r2, hr)),
+        K0Nat => λ _ _ _ => deq_refl(singleD(THead(HTAtom(ATNat)))),
+        K0Zero => λ _ _ _ => deq_refl(singleD(THead(HTAtom(ATZero)))),
+        _ => λ _ _ _ => deq_refl(botD()),
+    }
+}

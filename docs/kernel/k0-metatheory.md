@@ -184,9 +184,52 @@ corresponding Heather field.
 
 ## Suggested proof order
 
-1. **Develop injectivity (`empty_inj`, `sempty_inj`, `pi/sum/id/w/wf_inj`).** Empty levels need closedness. Structural injectivity needs a stronger argument in Lean, via the fundamental theorem (noting intensional Heather lacks `funext`, so either a setoid Scott `D_∞` or a level-stratified logical relation is needed).
+1. **Develop injectivity (`empty_inj`, `sempty_inj`, `pi/sum/id/w/wf_inj`) via constructive Token-Set `D_∞`.** See [Constructive Token-Set `D_∞` design](#constructive-token-set-d_-design-for-the-remaining-9-obligations) below.
 2. **Prove uniqueness and typed reduction.** Use a raw typing inversion that records syntactic equality or conversion. Avoid calling `k0_typing_inv` in a proof of uniqueness because its initial validity proof already uses uniqueness. Prove the head rules and congruences, then close under transitivity using regularity.
 3. **Remove the premise.** Build the witness from each strict prefix, specialize both environment theorems and their ELF corollaries, then repeat the [seven-root replay](trust-and-bootstrap-status.md#independent-replay-of-k05).
+
+## Constructive Token-Set `D_∞` design for the remaining 9 obligations
+
+### Why Lean's `OmegaCPO` cannot be ported literally
+
+An audit of Lean's 27.7k-LOC semantic metatheory ([DomainModel.lean](../../crates/core-kernel/lean/CoreKernel/Spec/DomainModel.lean), [Inversion.lean](../../crates/core-kernel/lean/CoreKernel/Spec/Inversion.lean), [Fundamental.lean](../../crates/core-kernel/lean/CoreKernel/Spec/Fundamental.lean)) shows:
+
+- `DomainModel.lean` uses **71 `Classical`** (38 `Classical.choose`) and **91 `funext`** (0 `propext`, 0 `Quot`). All `Classical.choose` calls come from disjoint-sum `RawF.sup` (picking a non-bottom chain index) and coalesced `mkLam`/`mkPair` (deciding `≠ bot`).
+- `Inversion.lean` uses **28 `Classical`** (19 `choose`) and **20 `funext`** — almost entirely `rawF_sup_cases`, `vecLenDn`, and 4 `IsTypeShape` splits.
+- `Fundamental.lean` uses **0 `Classical`** and **73 `funext`** (purely pointwise `Nat → Expr` / `Nat → D` equalities).
+
+Layer-free `K0` Heather has no `Classical.choice`, `funext`, `propext`, or quotients. Replacing `=` with a setoid on `RawF`/`Flat` alone does not remove `Classical.choose`.
+
+### Token-Set / Filter `D_∞` architecture
+
+Because Heather's Tier-1 `Wf` forbids nested inductives (`List<Tok>` inside `Tok`) and mutual inductives, bake finite input joins (`TNone`, `TBoth`) directly into a single 12-constructor plain Tier-1 inductive `Tok : Sort 0` (`THead`, `TTag1`, `TTag2L`, `TTag2R`, `TTri`, `TFamA`, `TFamB`, `TLam`, `TPairFst`, `TPairSnd`, `TNone`, `TBoth`).
+
+- **Carrier & setoid order:** Unbundled `D := Tok → Sort 0` (living in `Sort 1`), structural token entailment `tok_le(t1, t2)` (contravariant in `inp`, covariant in `out`), closure `cl(x)(t) := ∃ t', x(t') ∧ tok_le(t', t)`, `DLe(x, y) := ∀ t, x(t) → cl(y)(t)`, `DEq := DLe ∧ DLe`, `botD := False`.
+- **Constructive `sup` and `meetD`:**
+  - `supD(s) := λ t => ∃ k, s(k, t)` (1-line union — zero `Classical`, zero `funext`).
+  - `meetD(x, y) := λ t => cl(x)(t) ∧ cl(y)(t)` (replaces ~750 LOC of `meetDn`/`meetF`/`meetDom` in Lean with ~15 LOC).
+- **Automatic coalescing:** `TLam` and `TPairFst`/`TPairSnd` carry no head token, so `lamD(const botD) ≡ botD` and `pairD(botD, botD) ≡ botD` hold automatically without classical splits.
+- **No projective tower:** Because `Tok` is directly inductive with subterms `inp`/`out`, the entire Lean tower (`Dn n`, `epDn`, `projLimit`, `RelStage n`, `rawF_sup_cases`, `vecLenDn`, ~3,500+ LOC) disappears. `RelTyTok`/`RelTmTok` recurse structurally on `tok : Tok`, and `relTyInf_sup`/`relTmInf_sup` are 1-line proofs.
+- **Projectors & η/irrelevance:** All 13 `pD`/`pTy` projectors, `pD_k_defl`, `pD_k_idem`, and all η/irrelevance laws (`unitEta`, `sEqIrr`, `sEmptyIrr`, `squashIrr`, `piEta`, `sigmaEta`) hold constructively without a consistency predicate.
+
+### Universe budget (`--max-level 3`)
+
+All declarations stay strictly inside `--max-level 3` (`l < 3`, no `Sort 3` or `Sort 4`) while proving injectivity for **all** `K0` universe levels (`0..2^64-1`):
+
+- `Sort 0`: `Tok`, `tok_le`, `DLe`, `DEq`, `EnvSat`, `RelTyTok`, `RelTmTok`, `RelTyInf`, `RelTmInf`, `ConstRel`, list-recursive `RelSubst`, and all 9 `K0AlgMeta` obligations.
+- `Sort 1`: `D`, `ScottCont`, `pD_k` (`ElimNat` at `lm = 1`), `evalHom` (`ElimWf` at `lm = 1`), `RelInvAt`, and the `eval_sound_*` / `fund_*_prefix` motives.
+
+### Phased roadmap (~19k–25k LOC across ~12 modular files)
+
+| Phase | Modules | Obligations discharged | Est. LOC |
+| --- | --- | --- | ---: |
+| **Phase 0 (Spike)** | `k0_domain_tok.hthr` (`Tok`, `tok_le`, `D`, `supD`/`meetD`, `lamD`/`appD`/`pairD`, `Sort 1` `pD_k` & `eval` spike) | De-risks `Sort 1` `ElimNat`/`ElimWf` under `k0-crosscheck --max-level 3` | ~300 |
+| **Phase 1 (Domain)** | `k0_domain_{tok,proj,eval}.hthr` | **9 → 7** (`empty_inj`, `sempty_inj` + bonus `sort_inj`, `wf_level_inj`) | 4.5k–6.0k |
+| **Phase 2 (Logical Relation)** | `k0_lr_{subst,rel,inv}.hthr` (`RelTyTok`/`RelTmTok`, 5-way `RelInvAt`) | Infrastructure for Phase 3 | 4.5k–6.0k |
+| **Phase 3 (Fundamental)** | `k0_fund_{base,w,wf,main}.hthr` | **7 → 2** (`pi_inj`, `sum_inj`, `id_inj`, `w_inj`, `wf_inj` + bonus `sigma_inj`, `squash_inj`) | 8.0k–11.0k |
+| **Phase 4 (Closure)** | `k0_uniqueness.hthr`, `k0_red_sound.hthr`, wire into `k0_alg.hthr` / `k0_5_elf_sound.hthr` | **2 → 0** (`type_uniqueness`, `reduces_to_def_eq`; removes `K0AlgMeta` premise) | 1.8k–2.5k |
+
+Note on auxiliary injectivities: `type_uniqueness` and `reduces_to_def_eq` also require `sort_inj`, `wf_level_inj` (Phase 1), `sigma_inj`, `squash_inj` (Phase 3), raw typing inversion (without calling `k0_typing_inv`), and `defEq_congLam` (derived from `DEPiEta` + `DEBetaApp`). Keep every 40-ctor / 25-rule induction split into per-group helper theorems and opaque projector lemmas to stay well within K0's 10M–30M step and 128M substitution budgets.
 
 ## Focused replay
 
