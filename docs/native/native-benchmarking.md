@@ -520,6 +520,54 @@ placement and replay totals.
 | One window per leaf (`6ed6f3c86`) | 378,319 | 715,515 |
 | Multiple windows and scheduling (`2481ca1e7`) | 364,501 | 702,153 |
 
+#### Where to optimize after the recurrence
+
+At `43cb8dc78` the main gap on short independent pairs was mask
+construction. The following exploratory measurements use the kernels
+driver on an EPYC 9V74, pinned to CPU 2, with 128 pairs per size, three
+rotations per run and medians pooled over three runs (ns per call).
+Each method was checked against the one-row oracle. The assembly
+variants were local experiments outside the certificate.
+
+| Pattern × text | Heather | Reassembled control | Fixed | Indexed | Inline | C carry |
+|---|---:|---:|---:|---:|---:|---:|
+| 0 × 0 | 33.3 | 31.7 | 32.2 | 32.3 | 29.0 | 22.9 |
+| 64 × 0 | 95.6 | 95.3 | 82.1 | 65.3 | 64.0 | 56.2 |
+| 8 × 8 | 60.5 | 60.1 | 58.7 | 55.0 | 53.3 | 49.0 |
+| 16 × 32 | 125.9 | 128.4 | 119.8 | 117.4 | 109.6 | 103.5 |
+| 64 × 64 | 238.4 | 242.3 | 226.9 | 207.4 | 204.4 | 199.8 |
+| 64 × 512 | 1195.6 | 1209.6 | 1204.1 | 1218.1 | 1226.3 | 1194.3 |
+
+The control reassembled the disassembly of `opt_distance`. Fixed
+removed the two table guards and their miss paths under the benchmark's
+256-entry assumption. Indexed also used base-plus-index byte loads in
+both loops and `or [base + index*8], bit` in the builder. Inline also
+put the fill and mask construction in the caller. A second series
+without inlining measured 239.4, 224.2 and 210.3 ns for Heather,
+Fixed and Indexed at 64 × 64, against 205.4 ns for C carry.
+The indexed change alone, keeping the checks, took 240.6 ns.
+Small differences on long texts varied between runs.
+
+1. Version loops under an explicit length test, retaining the generic
+   path. Later, prove the length at entry and transfer it to callees.
+2. Select indexed updates after proving that the same slot is read and
+   written, with no intervening effect. Measure in combination with the
+   guard change and alone.
+3. Investigate preserving registers across calls, selective inlining
+   and tail calls. The caller spends 22 stack accesses around two calls.
+4. Separately measure empty-input returns, common prefix and suffix
+   trimming, prepared patterns and thresholded distance on realistic
+   distributions. For throughput, try independent comparisons in SIMD lanes.
+
+A temporary Heather experiment also distributed the shift over the AND
+in `keep`. With `x = eq | neg`, `moved = (sum | eq | pos) << 1` and
+`gate = (~neg) << 1`, the new positive mask was
+`(delta ^ overlap) | (moved & (gate & ~x))` and the negative mask was
+`x ^ (moved & (gate & x))`. The longest logical path fell from seven
+operations to six at the cost of more instructions. On prepared 64 × 512
+scans the pooled medians were 1201 ns originally and 1245 ns factored.
+There was no consistent win, so keep the current recurrence.
+
 ## What the table says
 
 **SHA-256 compression, ns per block**, the minimum of the samples, at
