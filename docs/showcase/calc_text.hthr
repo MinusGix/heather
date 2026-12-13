@@ -31,11 +31,6 @@ import char;
 import string;
 import parser;
 import calc;
-// The mutual `decreases` group states its obligations at the flattened
-// measure over these three, as in `calc_parser`.
-import pair;
-import int;
-import omega;
 
 inductive ParseError { ExpectedAtom, UnexpectedEnd, BadParen, Trailing }
 

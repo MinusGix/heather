@@ -1934,9 +1934,9 @@ impl DeclarationsMut<'_> {
                 "mutual `decreases` group {{{group_names}}}: termination obligations use `nat::Nat::Lt` and `nat::Nat::le_trans`"
             ),
         );
-        // §3: the group's motive is a nested `Pair`, and its members are
+        // §3: the group's motive is a nested `pair::Pair`, and its members are
         // reached by `.fst`/`.snd`.
-        if self.lookup_inductive("Pair").is_none() {
+        if self.lookup_inductive("pair::Pair").is_none() {
             return err(
                 "a mutual `decreases` group shares one recursion whose motive is the \
                  product of its members' (docs/language/recursion/mutual-recursion-design.md §3): \
@@ -1947,7 +1947,7 @@ impl DeclarationsMut<'_> {
         self.record_import_feature(
             "pair",
             &format!(
-                "mutual `decreases` group {{{group_names}}}: shared recursion motive is a nested `Pair`"
+                "mutual `decreases` group {{{group_names}}}: shared recursion motive is a nested `pair::Pair`"
             ),
         );
         let omega_available = ["omega::nat_le_of_not_not_le", "int::Int::negsucc_lt_ofnat"]

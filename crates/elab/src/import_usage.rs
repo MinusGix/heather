@@ -804,6 +804,19 @@ struct TransitiveNeed {
     summaries: BTreeSet<String>,
 }
 
+/// Whether `spell` is canonically module-qualified by `origin` (e.g.
+/// `pair::Pair` for `"pair"`, or `regex::dfa::Dfa` for `"regex/dfa"`), so
+/// `common_reaches` resolves it identically without any direct `import origin;`.
+fn is_canonical_module_qualified(origin: &str, spell: &str) -> bool {
+    let surf = surface_module_name(origin);
+    spell
+        .strip_prefix(&surf)
+        .is_some_and(|rest| rest.starts_with("::"))
+        || spell
+            .strip_prefix(origin)
+            .is_some_and(|rest| rest.starts_with("::"))
+}
+
 fn transitive_closure(elab: &Elaborator, root: &str) -> BTreeSet<String> {
     let mut seen = BTreeSet::new();
     let mut stack = vec![root.to_string()];
@@ -926,6 +939,19 @@ fn analyze_module_imports(
                 via_alias,
                 in_tactic,
             } => {
+                // When `origin` is already in `common`'s closure, a canonically
+                // module-qualified reference (`pair::Pair`, `nat::Nat::Lt`, …)
+                // resolves via `common_reaches` without a direct `import origin;`,
+                // unless it depended on a listed selection, an alias/short-leaf
+                // qualifier, or a separate facade module.
+                if common_closure.contains(origin)
+                    && via_alias.is_none()
+                    && listed.is_none()
+                    && via.as_deref().is_none_or(|v| v == origin.as_str())
+                    && is_canonical_module_qualified(origin, spell)
+                {
+                    continue;
+                }
                 if let Some((dm, listed_name)) = listed {
                     used_listed_by_mod
                         .entry(dm.clone())
@@ -1147,6 +1173,12 @@ fn analyze_module_imports(
                 detail,
                 in_tactic,
             } => {
+                // When `origin` is already in `common`'s closure, the feature
+                // reaches its qualified symbols via `common_reaches` without a
+                // direct `import origin;`.
+                if common_closure.contains(origin) {
+                    continue;
+                }
                 let reason = ImportUseReason::Feature {
                     origin: origin.clone(),
                     detail: detail.clone(),

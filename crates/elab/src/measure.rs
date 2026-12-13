@@ -688,7 +688,7 @@ fn lex_ty(xs: &[Expr], ys: &[Expr], span: Span) -> Ty {
     }
     let le = of_expr(app(var("nat::Nat::Le", span), vec![xs[0].clone(), ys[0].clone()], span));
     let named = |name: &str, args: Vec<Ty>| Ty { kind: TyKind::Named { name: name.into(), args }, span };
-    named("Or", vec![lt, named("And", vec![le, lex_ty(&xs[1..], &ys[1..], span)])])
+    named("logic::Or", vec![lt, named("logic::And", vec![le, lex_ty(&xs[1..], &ys[1..], span)])])
 }
 
 /// The lexicographic order as a diagnostic spells it.
@@ -1512,14 +1512,14 @@ pub(crate) fn lower_group(
         },
         span,
     };
-    // `Pair(a, Pair(b, c))` / `Pair<A, Pair<B, C>>` — the product is nested
-    // right, so member i's projection is `.snd`×i then `.fst` (§3).
+    // `pair::Pair(a, pair::Pair(b, c))` / `pair::Pair<A, pair::Pair<B, C>>` —
+    // the product is nested right, so member i's projection is `.snd`×i then `.fst` (§3).
     let nest_ty = |mut parts: Vec<Ty>| {
         let mut out = parts.pop().expect("a group has members");
         while let Some(t) = parts.pop() {
             out = Ty {
                 kind: TyKind::Named {
-                    name: "Pair".into(),
+                    name: "pair::Pair".into(),
                     args: vec![t, out],
                 },
                 span,
@@ -1530,7 +1530,7 @@ pub(crate) fn lower_group(
     let nest = |mut parts: Vec<Expr>| {
         let mut out = parts.pop().expect("a group has members");
         while let Some(e) = parts.pop() {
-            out = app(var("Pair", span), vec![e, out], span);
+            out = app(var("pair::Pair", span), vec![e, out], span);
         }
         out
     };
@@ -6163,7 +6163,7 @@ pub(crate) fn step_equations(decl: &Decl, name: &str) -> Result<Vec<Lowered>, St
             }
             None => {
                 let name = fresh_hyp(eq);
-                let ctor = var(if truth { "True" } else { "False" }, span);
+                let ctor = var(if truth { "bool::True" } else { "bool::False" }, span);
                 let ty = eq_ty((**scrut).clone(), ctor, span);
                 let bit_eq = var(&name, span);
                 ArmHyp { name, ty, bit_eq }

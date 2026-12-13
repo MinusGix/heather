@@ -49,3 +49,5 @@ mod parallel_theorems;
 mod import_lint;
 #[path = "../scoped_registries.rs"]
 mod scoped_registries;
+#[path = "../feature_implicit_deps.rs"]
+mod feature_implicit_deps;
