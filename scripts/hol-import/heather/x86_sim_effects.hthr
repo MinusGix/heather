@@ -16,10 +16,11 @@
 //   operand;
 // - the register-register family itself, and MOV of a register;
 // - MOV of an immediate, at 64 and 32 bits;
-// - the 32-bit register-immediate forms (`Alu32RI8`, `Alu32RI32`,
-//   `Test32RI`), through `Alu32`: the generated operation at `SqS32` is the
-//   32-bit one on zero-extended operands (x86_sim_flags' `sq_masked_*32`
-//   and `sq_flag_*32`).
+// - the 32-bit ALU forms, with an immediate (`Alu32RI8`, `Alu32RI32`,
+//   `Test32RI`) or a register (`Alu32Rex`, `Alu32Low`), through `Alu32`:
+//   the generated operation at `SqS32` is the 32-bit one on zero-extended
+//   operands (x86_sim_flags' `sq_masked_*32` and `sq_flag_*32`); and the
+//   32-bit MOVs between registers (`MovSelf32` and the MOV of both forms).
 import logic;
 import bool;
 import nat;
@@ -410,6 +411,51 @@ theorem alu32_imm_executes<G, M, P, X>(op: Alu32, ops: SqX86Storage<G, M, P, X>,
     match op { _ => refl }
 }
 
+// The generated execution of a 32-bit ALU operation on register `d` and a
+// right operand `gi`, where Heather's effect is `op` on `d`'s low half and
+// `b`: the generated right operand is `b` zero-extended.
+fn Alu32Next<G, M, P, X>(op: Alu32, ops: SqX86Storage<G, M, P, X>, d: Gpr, len: Nat, s: SqX86Machine<G, M, P, X>,
+    q: Pair<BitVec(64), SqEflags>) → SqX86Result<SqX86Machine<G, M, P, X>>
+{
+    SqNext(sq_register_next(ops, op.writes(), d, len, s, Pair(q.fst.band(sq_size_mask(SqS32)), q.snd)))
+}
+
+// A register read through the generated 32-bit operand mask: its low half,
+// zero-extended.
+theorem sq_read32<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s), r: Gpr):
+    ops.get_reg(s.regs)(r.sq()).band(sq_size_mask(SqS32)) = low32(read_gpr(r, h.gprs)).zero_extend(32)
+{
+    trans(cong_fn(λ (y: BitVec(64)) => y.band(sq_size_mask(SqS32)), agree.regs(r)), sq_low32_masked(read_gpr(r, h.gprs)))
+}
+
+theorem alu32_matched<Mh, G, M, P, X>(op: Alu32, instruction: Instruction, i: SqX86Instr, d: Gpr, gi: BitVec(64), b: BitVec(32),
+    right: gi = b.zero_extend(32),
+    ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s), u: SqEflags,
+    effect: execute_register(instruction, h.gprs, h.flags) = RegisterEffect(
+        written_if(op.writes(), d, widen32(op.value(low32(read_gpr(d, h.gprs)), b)), h.gprs), op.flags(low32(read_gpr(d, h.gprs)), b)),
+    executes: sq_execute_with(ops, cpu, u, i, canonical_bytes(instruction).len(), s)
+        = Alu32Next(op, ops, d, canonical_bytes(instruction).len(), s,
+            sq_binop_result(u, s.flags.cf, SqS32, op.sq(), ops.get_reg(s.regs)(d.sq()).band(sq_size_mask(SqS32)), gi))):
+    RegisterMatched<G, M, P, X>(ops, cpu, u, instruction, i, h.gprs, h.flags, s)
+{
+    let a = low32(read_gpr(d, h.gprs));
+    let c = s.flags.cf;
+    let len = canonical_bytes(instruction).len();
+    let next = λ (q: Pair<BitVec(64), SqEflags>) => Alu32Next(op, ops, d, len, s, q);
+    let executed = trans(executes,
+        trans(cong_fn(λ (x: BitVec(64)) => next(sq_binop_result(u, c, SqS32, op.sq(), x, gi)),
+                sq_read32(ops, access, data, h, s, agree, d)),
+            trans(cong_fn(λ (y: BitVec(64)) => next(sq_binop_result(u, c, SqS32, op.sq(), a.zero_extend(32), y)), right),
+                cong_fn(next, op.sq_result(u, c, a, b)))));
+    let p = sq_binop_sized(u, c, SqS32, op.sq(), a.zero_extend(32), b.zero_extend(32), op.value(a, b).zero_extend(32));
+    RegisterMatched(w := op.writes(), d := d, v := widen32(op.value(a, b)), hflags := op.flags(a, b),
+        p := Pair(p.fst.band(sq_size_mask(SqS32)), p.snd),
+        effect := effect, executes := executed,
+        value := sq_masked_zext32(op.value(a, b)), flags := op.sq_flags_raw(u, c, a, b))
+}
+
 theorem alu32_imm_matched<Mh, G, M, P, X>(op: Alu32, instruction: Instruction, d: Gpr, imm: BitVec(64), b: BitVec(32),
     masked: imm.band(sq_size_mask(SqS32)) = b.zero_extend(32),
     effect: (g: Gprs) → (f: Flags) → execute_register(instruction, g, f)
@@ -418,23 +464,9 @@ theorem alu32_imm_matched<Mh, G, M, P, X>(op: Alu32, instruction: Instruction, d
     h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s), u: SqEflags):
     RegisterMatched<G, M, P, X>(ops, cpu, u, instruction, SqBinopImm(op.sq(), SqS32, SqRmReg(d.sq()), imm), h.gprs, h.flags, s)
 {
-    let a = low32(read_gpr(d, h.gprs));
-    let c = s.flags.cf;
-    let len = canonical_bytes(instruction).len();
-    let gi = imm.band(sq_size_mask(SqS32));
-    let next = λ (q: Pair<BitVec(64), SqEflags>) =>
-        SqNext<SqX86Machine<G, M, P, X>>(sq_register_next(ops, op.writes(), d, len, s, Pair(q.fst.band(sq_size_mask(SqS32)), q.snd)));
-    let reg: (ops.get_reg(s.regs)(d.sq()).band(sq_size_mask(SqS32)) = a.zero_extend(32)) =
-        trans(cong_fn(λ (y: BitVec(64)) => y.band(sq_size_mask(SqS32)), agree.regs(d)), sq_low32_masked(read_gpr(d, h.gprs)));
-    let executes = trans(alu32_imm_executes(op, ops, cpu, u, d, imm, len, s),
-        trans(cong_fn(λ (x: BitVec(64)) => next(sq_binop_result(u, c, SqS32, op.sq(), x, gi)), reg),
-            trans(cong_fn(λ (y: BitVec(64)) => next(sq_binop_result(u, c, SqS32, op.sq(), a.zero_extend(32), y)), masked),
-                cong_fn(next, op.sq_result(u, c, a, b)))));
-    let p = sq_binop_sized(u, c, SqS32, op.sq(), a.zero_extend(32), b.zero_extend(32), op.value(a, b).zero_extend(32));
-    RegisterMatched(w := op.writes(), d := d, v := widen32(op.value(a, b)), hflags := op.flags(a, b),
-        p := Pair(p.fst.band(sq_size_mask(SqS32)), p.snd),
-        effect := effect(h.gprs, h.flags), executes := executes,
-        value := sq_masked_zext32(op.value(a, b)), flags := op.sq_flags_raw(u, c, a, b))
+    alu32_matched(op, instruction, SqBinopImm(op.sq(), SqS32, SqRmReg(d.sq()), imm), d, imm.band(sq_size_mask(SqS32)), b,
+        masked, ops, cpu, access, data, h, s, agree, u, effect(h.gprs, h.flags),
+        alu32_imm_executes(op, ops, cpu, u, d, imm, canonical_bytes(instruction).len(), s))
 }
 
 fn ImmOp::alu32(self op: ImmOp) → Alu32 {
@@ -484,4 +516,102 @@ theorem mov_ri32_low_simulated<Mh, G, M, P, X>(d: Gpr32Low, v: BitVec(32), ops: 
         λ h s agree u => mov_imm_matched(MovRI32Low(d, v), SqS32, d.gpr(), sq_imm32(v),
             sq_imm32(v).band(sq_size_mask(SqS32)).band(BitVec::ofNat(4294967295)), v.zero_extend(32),
             λ _ _ _ _ => refl, sq_imm32_written32(v), λ _ _ => refl, ops, cpu, access, data, h, s, agree, u))
+}
+
+// ---------------------------------------------------------------------------
+// The 32-bit register-register forms (`Alu32Rex`, and `Alu32Low` without a
+// REX): the same operations with the source's low half as the right operand.
+
+theorem alu32_rr_executes<G, M, P, X>(op: Alu32, ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, u: SqEflags,
+    d, src: Gpr, len: Nat, s: SqX86Machine<G, M, P, X>):
+    sq_execute_with(ops, cpu, u, SqBinopC(op.sq(), SqS32, SqRmReg(d.sq()), SqRmReg(src.sq())), len, s)
+        = Alu32Next(op, ops, d, len, s, sq_binop_result(u, s.flags.cf, SqS32, op.sq(),
+            ops.get_reg(s.regs)(d.sq()).band(sq_size_mask(SqS32)), ops.get_reg(s.regs)(src.sq()).band(sq_size_mask(SqS32))))
+{
+    match op { _ => refl }
+}
+
+theorem alu32_rr_simulated<Mh, G, M, P, X>(op: Alu32, instruction: Instruction, d, src: Gpr,
+    read: FormEmitted(EmitOrdinary(instruction)).sq() = Some(SqBinopC(op.sq(), SqS32, SqRmReg(d.sq()), SqRmReg(src.sq()))),
+    reads: (defined: DefinedFlags) → instruction.reads_defined(defined) = True,
+    safe: (g: Gprs) → instruction.faults(g) = False,
+    effect: (g: Gprs) → (f: Flags) → execute_register(instruction, g, f)
+        = RegisterEffect(written_if(op.writes(), d, widen32(op.value(low32(read_gpr(d, g)), low32(read_gpr(src, g)))), g),
+            op.flags(low32(read_gpr(d, g)), low32(read_gpr(src, g)))),
+    ops: SqX86Storage<G, M, P, X>, laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu,
+    access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(instruction)))
+{
+    ordinary_register_simulated(instruction, SqBinopC(op.sq(), SqS32, SqRmReg(d.sq()), SqRmReg(src.sq())), read,
+        ops, laws, cpu, access, data, writes, reads, safe,
+        λ h s agree u => alu32_matched(op, instruction, SqBinopC(op.sq(), SqS32, SqRmReg(d.sq()), SqRmReg(src.sq())), d,
+            ops.get_reg(s.regs)(src.sq()).band(sq_size_mask(SqS32)), low32(read_gpr(src, h.gprs)),
+            sq_read32(ops, access, data, h, s, agree, src), ops, cpu, access, data, h, s, agree, u, effect(h.gprs, h.flags),
+            alu32_rr_executes(op, ops, cpu, u, d, src, canonical_bytes(instruction).len(), s)))
+}
+
+// MOV between 32-bit registers: the source's low half, zero-extended, the
+// flags kept (the generated write masks the masked read again).
+theorem mov32_rr_simulated<Mh, G, M, P, X>(instruction: Instruction, d, src: Gpr,
+    read: FormEmitted(EmitOrdinary(instruction)).sq() = Some(SqMov(SqS32, SqRmReg(d.sq()), SqRmReg(src.sq()))),
+    effect: (g: Gprs) → (f: Flags) → execute_register(instruction, g, f)
+        = RegisterEffect(written_if(True, d, widen32(low32(read_gpr(src, g))), g), f),
+    reads: (defined: DefinedFlags) → instruction.reads_defined(defined) = True,
+    safe: (g: Gprs) → instruction.faults(g) = False,
+    ops: SqX86Storage<G, M, P, X>, laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu,
+    access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(instruction)))
+{
+    ordinary_register_simulated(instruction, SqMov(SqS32, SqRmReg(d.sq()), SqRmReg(src.sq())), read,
+        ops, laws, cpu, access, data, writes, reads, safe,
+        λ h s agree u => {
+            let len = canonical_bytes(instruction).len();
+            let b = low32(read_gpr(src, h.gprs));
+            RegisterMatched(w := True, d := d, v := widen32(b), hflags := h.flags,
+                p := Pair(b.zero_extend(32).band(sq_size_mask(SqS32)), s.flags), effect := effect(h.gprs, h.flags),
+                executes := cong_fn(λ (y: BitVec(64)) => SqNext(sq_register_next(ops, True, d, len, s,
+                        Pair(y.band(sq_size_mask(SqS32)), s.flags))), sq_read32(ops, access, data, h, s, agree, src)),
+                value := sq_masked_zext32(b), flags := agree.flags)
+        })
+}
+
+// MOV is not an `Alu32` operation: its forms go through
+// `mov32_rr_simulated`, and its arm here is never reached.
+fn Op32::alu32(self op: Op32) → Alu32 {
+    match op {
+        Mov32 => A32Add, Add32 => A32Add, Sub32 => A32Sub, And32 => A32And, Or32 => A32Or,
+        Xor32 => A32Xor, Cmp32 => A32Cmp, Test32 => A32Test,
+    }
+}
+
+theorem alu32_rex_simulated<Mh, G, M, P, X>(op: Op32, d, src: Gpr, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(Alu32Rex(op, d, src))))
+{
+    match op {
+        Mov32 => mov32_rr_simulated(Alu32Rex(Mov32, d, src), d, src, refl, λ _ _ => refl, λ _ => refl, λ _ => refl,
+            ops, laws, cpu, access, data, writes),
+        _ => alu32_rr_simulated(op.alu32(), Alu32Rex(op, d, src), d, src, refl, λ _ => refl, λ _ => refl, λ _ _ => refl,
+            ops, laws, cpu, access, data, writes),
+    }
+}
+
+theorem alu32_low_simulated<Mh, G, M, P, X>(op: Op32, d, src: Gpr32Low, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(Alu32Low(op, d, src))))
+{
+    match op {
+        Mov32 => mov32_rr_simulated(Alu32Low(Mov32, d, src), d.gpr(), src.gpr(), refl, λ _ _ => refl, λ _ => refl, λ _ => refl,
+            ops, laws, cpu, access, data, writes),
+        _ => alu32_rr_simulated(op.alu32(), Alu32Low(op, d, src), d.gpr(), src.gpr(), refl, λ _ => refl, λ _ => refl, λ _ _ => refl,
+            ops, laws, cpu, access, data, writes),
+    }
+}
+
+// MOV of a register's low half onto itself: the 32-bit MOV with one register.
+theorem mov_self32_simulated<Mh, G, M, P, X>(d: Gpr, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(MovSelf32(d))))
+{
+    mov32_rr_simulated(MovSelf32(d), d, d, refl, λ _ _ => refl, λ _ => refl, λ _ => refl, ops, laws, cpu, access, data, writes)
 }
