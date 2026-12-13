@@ -423,6 +423,54 @@ before any image is looked up; only the importer's and its clients' worlds
 are spared. A module with tactic-only imports is not offered the slice
 replay or the stale relocation lanes, and is checked serially.
 
+### 3.11 Scoped and non-transitive ambient registries (2026-12-13)
+
+By default, class `instance`s and operator `designation`s follow the ordinary
+import closure so that importing a library brings its typeclass instances and
+operator notation into scope without ceremony. Two opt-in mechanisms bound that
+ambient visibility when a module needs local-only registries or must suppress
+rival instances/designations:
+
+1. **Import-site registry suppression (`hiding`):**
+   An ordinary import may suppress ambient instances, operator designations, or
+   both from the imported module while keeping its types, functions, classes,
+   and theorems usable as usual:
+
+   ```heather
+   import m hiding instances;
+   import m hiding designations;
+   import m hiding (instances, designations);
+   import m::{Foo, bar} as alias hiding instances;
+   ```
+
+   `hiding`, `instances`, and `designations` are contextual identifiers (not
+   reserved keywords). `hiding` applies to ordinary `import` items only (not
+   `export` or `import … for tactics;`). Semantics:
+   - **Direct & diamond override:** `import m hiding instances;` always
+     suppresses `m`'s own instances in the importing module, even in a diamond
+     where another non-hiding import transitively imports `m`.
+   - **Transitive suppression:** any dependency `x` reached *only* through
+     `hiding instances` edges is also hidden; importing `x` directly (or via a
+     non-hiding path) restores `x`'s instances while keeping `m`'s hidden.
+   - **Rival disambiguation:** independent modules that do not see each other's
+     instances or designations may declare rival entries at the same key; a
+     downstream module importing both receives an ambiguity error until it
+     suppresses one with `import m hiding instances;` / `hiding designations;`.
+   - The exact same rules govern `hiding designations`. Both `DemandIndex` (for
+     on-demand / cyclic elaboration) and `ImportUsage` (`UnusedImport` lint)
+     respect `hiding`: hidden registries are never demanded and `hiding`
+     imports are not flagged as unused.
+
+2. **Declaration-site visibility (`priv` and `pkg`):**
+   `instance` and `designation` declarations accept the same `priv` and `pkg`
+   visibility modifiers as `fn`/`theorem`/`record`/`class`:
+   - `priv instance` / `priv designation`: visible only inside the declaring
+     module — strictly non-transitive and invisible to direct and indirect
+     importers alike (public functions in the declaring module may still use
+     them internally, since kernel terms are nameless).
+   - `pkg instance` / `pkg designation`: visible across modules in the same
+     package (`<pkg>` and `<pkg>::…`), and invisible outside that package.
+
 ## 4. Names: unambiguous-or-qualified, never silently shadowed
 
 The regime, and the one deliberate departure from Rust/ML convention:

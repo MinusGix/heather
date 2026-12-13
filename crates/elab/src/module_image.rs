@@ -34,10 +34,10 @@ use crate::resolve::DerivedInst;
 use crate::slots::Slot;
 use crate::traits::{ClassInfo, CsimpRule, DesignationInfo, EvidenceRule, InstanceInfo};
 
-const MAGIC: &[u8; 8] = b"HTHMOD\0\x31";
-const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x29";
-const DECL_RECORDS_MAGIC: &[u8; 8] = b"HTHDCL\0\x01";
-const SCOPES_MAGIC: &[u8; 8] = b"HTHSCP\0\x01";
+const MAGIC: &[u8; 8] = b"HTHMOD\0\x32";
+const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x2a";
+const DECL_RECORDS_MAGIC: &[u8; 8] = b"HTHDCL\0\x02";
+const SCOPES_MAGIC: &[u8; 8] = b"HTHSCP\0\x02";
 
 /// The two encodings' versions, image then interface: what a module cache
 /// key covers, so a bump of either is a clean miss for every reader rather
@@ -2019,6 +2019,8 @@ fn put_scope(w: &mut Writer, scope: &Scope) {
         w.option(import.alias.as_ref(), |w, alias| w.string(alias));
         w.vec(&import.listed, |w, name| w.string(name));
         w.vec(&import.exported, |w, name| w.string(name));
+        w.bool(import.hide_instances);
+        w.bool(import.hide_designations);
     });
     // Apart from `imports`: a client never reads them
     // (issues/tactic-only-imports.md).
@@ -2034,6 +2036,8 @@ fn get_scope(r: &mut Reader<'_>) -> Result<Scope, ModuleImageDecodeError> {
             alias: r.option(Reader::string)?,
             listed: r.vec(Reader::string)?,
             exported: r.vec(Reader::string)?,
+            hide_instances: r.bool()?,
+            hide_designations: r.bool()?,
         }))?,
         // A module's written paths are its own (§3.8): not stored.
         paths: Vec::new(),
@@ -2846,20 +2850,25 @@ fn get_slot(r: &mut Reader<'_>) -> Result<Slot, ModuleImageDecodeError> {
 
 fn put_instance(w: &mut Writer, info: &InstanceInfo) {
     w.string(&info.global); w.string(&info.written); w.string(&info.index); w.bool(info.parameterized);
+    put_visibility(w, info.vis);
 }
 
 fn get_instance(r: &mut Reader<'_>) -> Result<InstanceInfo, ModuleImageDecodeError> {
     Ok(InstanceInfo {
         global: r.string()?, written: r.string()?, index: r.string()?, parameterized: r.bool()?,
+        vis: get_visibility(r)?,
     })
 }
 
 fn put_designation(w: &mut Writer, info: &DesignationInfo) {
     w.string(&info.op); w.string(&info.written); w.string(&info.carrier);
+    put_visibility(w, info.vis);
 }
 
 fn get_designation(r: &mut Reader<'_>) -> Result<DesignationInfo, ModuleImageDecodeError> {
-    Ok(DesignationInfo { op: r.string()?, written: r.string()?, carrier: r.string()? })
+    Ok(DesignationInfo {
+        op: r.string()?, written: r.string()?, carrier: r.string()?, vis: get_visibility(r)?,
+    })
 }
 
 fn put_derived(w: &mut Writer, info: &DerivedInst) {

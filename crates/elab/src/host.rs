@@ -7619,6 +7619,7 @@ impl HostMut<'_> {
             }
         }
         let decl = InstanceDecl {
+            visibility: heather_syntax::Visibility::Public,
             tyvars: Vec::new(),
             valparams,
             class: ClassRef {

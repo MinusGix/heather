@@ -1705,10 +1705,14 @@ impl Deltas<'_> {
                 Some("nominal-type")
             }
             DeltaEvent::Class { key, .. } if self.traits.has_class(key) => Some("class"),
-            DeltaEvent::Instance { key, .. } if self.traits.has_instance(key) => Some("instance"),
-            DeltaEvent::Designation { key, .. } if self.traits.designation(key).is_some() => {
-                Some("designation")
-            }
+            DeltaEvent::Instance { key, info }
+                if self.traits.has_conflicting_instance(key, info, |owner, vis| {
+                    self.instance_visible_in_active_scope(owner, vis)
+                }) => Some("instance"),
+            DeltaEvent::Designation { key, .. }
+                if self.traits.has_conflicting_designation(key, self.names.module(), |owner, vis| {
+                    self.designation_visible_in_active_scope(owner, vis)
+                }) => Some("designation"),
             DeltaEvent::Derived(info)
                 if self.traits.derived().iter().any(|old| old.abs == info.abs) => Some("derived-instance"),
             DeltaEvent::Evidence(rule) if self.traits.has_evidence(&rule.global) => Some("evidence-rule"),

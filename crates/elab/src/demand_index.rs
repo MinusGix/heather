@@ -92,6 +92,8 @@ pub struct ResolvedImport {
     pub reexport: bool,
     pub whole: bool,
     pub tactic: bool,
+    pub hide_instances: bool,
+    pub hide_designations: bool,
     pub alias: Option<String>,
     pub listed: Vec<(String, Span)>,
     pub module_span: Span,
@@ -156,6 +158,16 @@ pub struct ModuleIndex {
     /// Modules reachable via `import … for tactics;` (and their ordinary
     /// closures).
     pub tactic_closure: BTreeSet<usize>,
+    /// Modules whose ambient instances are visible in this module (respecting
+    /// `import M hiding instances;`).
+    pub instance_closure: BTreeSet<usize>,
+    /// Tactic-scope modules whose ambient instances are visible.
+    pub tactic_instance_closure: BTreeSet<usize>,
+    /// Modules whose ambient designations are visible in this module (respecting
+    /// `import M hiding designations;`).
+    pub designation_closure: BTreeSet<usize>,
+    /// Tactic-scope modules whose ambient designations are visible.
+    pub tactic_designation_closure: BTreeSet<usize>,
 }
 
 /// Syntactic head index over all ambient registries in the closure (§5).
@@ -179,6 +191,9 @@ pub struct RegistryHeadIndex {
     pub cimps: BTreeMap<HeadKey, Vec<ItemId>>,
     /// `meta fn … for family.slot` by `(family, slot)`.
     pub meta_slots: BTreeMap<(String, String), Vec<ItemId>>,
+    /// Declared visibility for non-public registry items (`priv`/`pkg`
+    /// instances and designations). Absent entries are `Visibility::Public`.
+    pub item_vis: BTreeMap<ItemId, Visibility>,
 }
 
 /// Complete Stage 1a static index over a (possibly cyclic) multi-file closure.
@@ -242,8 +257,12 @@ impl DemandIndex {
                 prefix_hooks,
                 generators,
                 member_bases,
-                ordinary_closure,
+                ordinary_closure: ordinary_closure.clone(),
                 tactic_closure: BTreeSet::new(),
+                instance_closure: ordinary_closure.clone(),
+                tactic_instance_closure: BTreeSet::new(),
+                designation_closure: ordinary_closure,
+                tactic_designation_closure: BTreeSet::new(),
             }],
             by_name,
             registries,
@@ -328,6 +347,10 @@ impl DemandIndex {
                 member_bases,
                 ordinary_closure: BTreeSet::new(),
                 tactic_closure: BTreeSet::new(),
+                instance_closure: BTreeSet::new(),
+                tactic_instance_closure: BTreeSet::new(),
+                designation_closure: BTreeSet::new(),
+                tactic_designation_closure: BTreeSet::new(),
             });
         }
 
@@ -485,6 +508,8 @@ impl DemandIndex {
                     reexport: imp.reexport,
                     whole: imp.whole,
                     tactic: imp.tactic,
+                    hide_instances: imp.hidden_registries.instances,
+                    hide_designations: imp.hidden_registries.designations,
                     alias: imp.alias.as_ref().map(|(a, _)| a.clone()),
                     listed: imp.listed.clone(),
                     module_span: imp.module_span,
@@ -500,18 +525,61 @@ impl DemandIndex {
             modules[mod_idx].external_listed = external_listed;
         }
 
-        // Phase 3: compute transitive ordinary and tactic closures.
+        // Phase 3: compute transitive ordinary, tactic, and scoped-registry closures.
         for mod_idx in 0..n {
             let ord = compute_ordinary_closure(mod_idx, &modules, implicit_imports);
+            let inst_cl =
+                compute_registry_closure(mod_idx, &modules, implicit_imports, |i| i.hide_instances);
+            let desig_cl = compute_registry_closure(mod_idx, &modules, implicit_imports, |i| {
+                i.hide_designations
+            });
+            let hidden_inst: BTreeSet<usize> = modules[mod_idx]
+                .imports
+                .iter()
+                .filter(|i| !i.tactic && i.hide_instances)
+                .map(|i| i.target)
+                .collect();
+            let hidden_desig: BTreeSet<usize> = modules[mod_idx]
+                .imports
+                .iter()
+                .filter(|i| !i.tactic && i.hide_designations)
+                .map(|i| i.target)
+                .collect();
             let mut tac = BTreeSet::new();
+            let mut tac_inst = BTreeSet::new();
+            let mut tac_desig = BTreeSet::new();
             for imp in &modules[mod_idx].imports {
                 if imp.tactic {
                     let sub = compute_ordinary_closure(imp.target, &modules, implicit_imports);
                     tac.extend(sub);
+                    for m in compute_registry_closure(
+                        imp.target,
+                        &modules,
+                        implicit_imports,
+                        |i| i.hide_instances,
+                    ) {
+                        if !hidden_inst.contains(&m) {
+                            tac_inst.insert(m);
+                        }
+                    }
+                    for m in compute_registry_closure(
+                        imp.target,
+                        &modules,
+                        implicit_imports,
+                        |i| i.hide_designations,
+                    ) {
+                        if !hidden_desig.contains(&m) {
+                            tac_desig.insert(m);
+                        }
+                    }
                 }
             }
             modules[mod_idx].ordinary_closure = ord;
             modules[mod_idx].tactic_closure = tac;
+            modules[mod_idx].instance_closure = inst_cl;
+            modules[mod_idx].tactic_instance_closure = tac_inst;
+            modules[mod_idx].designation_closure = desig_cl;
+            modules[mod_idx].tactic_designation_closure = tac_desig;
         }
 
         // Phase 4: monotone least fixpoint for module exports (`export M::{…}`
@@ -901,6 +969,42 @@ impl DemandIndex {
             || (include_tactics && self.modules[in_mod].tactic_closure.contains(&target))
     }
 
+    fn instance_visible(&self, in_mod: usize, id: ItemId, include_tactics: bool) -> bool {
+        let in_closure = self.modules[in_mod].instance_closure.contains(&id.module_idx)
+            || (include_tactics
+                && self.modules[in_mod]
+                    .tactic_instance_closure
+                    .contains(&id.module_idx));
+        if !in_closure {
+            return false;
+        }
+        let vis = self
+            .registries
+            .item_vis
+            .get(&id)
+            .copied()
+            .unwrap_or(Visibility::Public);
+        vis_allows(vis, &self.modules[id.module_idx].name, &self.modules[in_mod].name)
+    }
+
+    fn designation_visible(&self, in_mod: usize, id: ItemId, include_tactics: bool) -> bool {
+        let in_closure = self.modules[in_mod].designation_closure.contains(&id.module_idx)
+            || (include_tactics
+                && self.modules[in_mod]
+                    .tactic_designation_closure
+                    .contains(&id.module_idx));
+        if !in_closure {
+            return false;
+        }
+        let vis = self
+            .registries
+            .item_vis
+            .get(&id)
+            .copied()
+            .unwrap_or(Visibility::Public);
+        vis_allows(vis, &self.modules[id.module_idx].name, &self.modules[in_mod].name)
+    }
+
     /// True if any module in `in_mod`'s visibility closure declares a member
     /// (`T::base`) with suffix `base` (or has an unexpanded `generate` item).
     pub fn has_member_base(&self, in_mod: usize, base: &str) -> bool {
@@ -942,7 +1046,7 @@ impl DemandIndex {
                 out.extend(
                     ids.iter()
                         .copied()
-                        .filter(|id| self.closure_contains(in_mod, id.module_idx, include_tactics)),
+                        .filter(|&id| self.instance_visible(in_mod, id, include_tactics)),
                 );
             }
             let wild = (class_leaf.to_string(), HeadKey::Wildcard);
@@ -950,7 +1054,7 @@ impl DemandIndex {
                 out.extend(
                     ids.iter()
                         .copied()
-                        .filter(|id| self.closure_contains(in_mod, id.module_idx, include_tactics)),
+                        .filter(|&id| self.instance_visible(in_mod, id, include_tactics)),
                 );
             }
         } else {
@@ -959,7 +1063,7 @@ impl DemandIndex {
                     out.extend(
                         ids.iter()
                             .copied()
-                            .filter(|id| self.closure_contains(in_mod, id.module_idx, include_tactics)),
+                            .filter(|&id| self.instance_visible(in_mod, id, include_tactics)),
                     );
                 }
             }
@@ -995,7 +1099,7 @@ impl DemandIndex {
                 out.extend(
                     ids.iter()
                         .copied()
-                        .filter(|id| self.closure_contains(in_mod, id.module_idx, include_tactics)),
+                        .filter(|&id| self.designation_visible(in_mod, id, include_tactics)),
                 );
             }
         }
@@ -1032,7 +1136,7 @@ impl DemandIndex {
                 out.extend(
                     ids.iter()
                         .copied()
-                        .filter(|id| self.closure_contains(in_mod, id.module_idx, include_tactics)),
+                        .filter(|&id| self.designation_visible(in_mod, id, include_tactics)),
                 );
             }
         }
@@ -1041,7 +1145,7 @@ impl DemandIndex {
             out.extend(
                 ids.iter()
                     .copied()
-                    .filter(|id| self.closure_contains(in_mod, id.module_idx, include_tactics)),
+                    .filter(|&id| self.designation_visible(in_mod, id, include_tactics)),
             );
         }
         out.sort();
@@ -1064,7 +1168,7 @@ impl DemandIndex {
                 && sym == symbol
                 && ids
                     .iter()
-                    .any(|id| self.closure_contains(in_mod, id.module_idx, include_tactics))
+                    .any(|&id| self.designation_visible(in_mod, id, include_tactics))
         })
     }
 
@@ -1195,6 +1299,65 @@ fn compute_ordinary_closure(
                 }
             }
         }
+    }
+    visited
+}
+
+fn compute_registry_closure(
+    start: usize,
+    modules: &[ModuleIndex],
+    implicit_imports: &[Vec<usize>],
+    is_hidden: impl Fn(&ResolvedImport) -> bool,
+) -> BTreeSet<usize> {
+    let is_hidden_in = |u: usize, target: usize| -> bool {
+        modules[u]
+            .imports
+            .iter()
+            .any(|imp| !imp.tactic && imp.target == target && is_hidden(imp))
+    };
+    let explicitly_hidden: BTreeSet<usize> = modules[start]
+        .imports
+        .iter()
+        .filter(|imp| !imp.tactic && is_hidden(imp))
+        .map(|imp| imp.target)
+        .collect();
+    let mut visited = BTreeSet::new();
+    visited.insert(start);
+    let mut stack = Vec::new();
+    for imp in &modules[start].imports {
+        if !imp.tactic && !is_hidden_in(start, imp.target) && !visited.contains(&imp.target) {
+            stack.push(imp.target);
+        }
+    }
+    if let Some(extras) = implicit_imports.get(start) {
+        for &dep in extras {
+            if dep < modules.len()
+                && !explicitly_hidden.contains(&dep)
+                && !visited.contains(&dep)
+            {
+                stack.push(dep);
+            }
+        }
+    }
+    while let Some(u) = stack.pop() {
+        if !visited.insert(u) {
+            continue;
+        }
+        for imp in &modules[u].imports {
+            if !imp.tactic && !is_hidden_in(u, imp.target) && !visited.contains(&imp.target) {
+                stack.push(imp.target);
+            }
+        }
+        if let Some(extras) = implicit_imports.get(u) {
+            for &dep in extras {
+                if dep < modules.len() && !visited.contains(&dep) {
+                    stack.push(dep);
+                }
+            }
+        }
+    }
+    for h in explicitly_hidden {
+        visited.remove(&h);
     }
     visited
 }
@@ -1395,6 +1558,9 @@ fn index_item(
                 .push(id);
         }
         Item::Instance(inst) => {
+            if inst.visibility != Visibility::Public {
+                registries.item_vis.insert(id, inst.visibility);
+            }
             let class_leaf = leaf_segment(&inst.class.name).to_string();
             let bound: Vec<&str> = inst.tyvars.iter().map(|t| t.name.as_str()).collect();
             let carrier_head = inst
@@ -1410,6 +1576,9 @@ fn index_item(
                 .push(id);
         }
         Item::Designation(des) => {
+            if des.visibility != Visibility::Public {
+                registries.item_vis.insert(id, des.visibility);
+            }
             let bound: Vec<&str> = des.tyvars.iter().map(String::as_str).collect();
             let carrier_head = ty_head(&des.carrier, &bound);
             registries

@@ -47,3 +47,5 @@ mod order_independence;
 mod parallel_theorems;
 #[path = "../import_lint.rs"]
 mod import_lint;
+#[path = "../scoped_registries.rs"]
+mod scoped_registries;

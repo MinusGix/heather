@@ -18,7 +18,7 @@ use heather_kernel::rc::Rc;
 use heather_syntax::{
     Block, ClassDecl, ClassRef, CtorDecl, Decl, DeclKind, DesignationDecl, Expr, ExprKind,
     FieldDecl, InductiveDecl, InstanceBody, InstanceDecl, InstanceField, LamBinder, OpFixity,
-    Param, RecordLitField, Span, Stmt, Ty, TyKind,
+    Param, RecordLitField, Span, Stmt, Ty, TyKind, Visibility,
 };
 
 use heather_kernel::term::Term;
@@ -128,6 +128,16 @@ pub(crate) struct InstanceInfo {
     /// `requires` binders), in which case it cannot be projected from by name
     /// alone — fill-by-reference is refused against it with a clear message.
     pub parameterized: bool,
+    /// Declared visibility (`pub` by default, `pkg` for package-scoped,
+    /// `priv` for module-local).
+    pub vis: Visibility,
+}
+
+impl InstanceInfo {
+    /// Canonical module that declared this instance (read off `global`).
+    pub(crate) fn owner(&self) -> &str {
+        crate::names::split_qual(&self.global).map(|(m, _)| m).unwrap_or("")
+    }
 }
 
 /// A registered **designation**: what one operator symbol means at one
@@ -147,6 +157,17 @@ pub(crate) struct DesignationInfo {
     /// (`issues/diagnostics-name-the-written-form.md`), and once the key
     /// stopped being a spelling there was nowhere else to read it off.
     pub carrier: String,
+    /// Declared visibility (`pub` by default, `pkg` for package-scoped,
+    /// `priv` for module-local).
+    pub vis: Visibility,
+}
+
+/// Result of resolving an operator designation at `(fixity, symbol, carrier)`
+/// in the active module scope.
+pub(crate) enum VisibleDesignation {
+    None,
+    One { op: String, owner: String },
+    Ambiguous(Vec<(String, String)>),
 }
 
 /// The key a designation is registered under: **(fixity, symbol,
@@ -229,21 +250,31 @@ pub(crate) struct Traits {
     /// Derived index: member name -> sorted `(class_key, ClassInfo)` for every
     /// class that directly declares that member (`owner.is_none()`).
     classes_by_member: crate::layered::NameMap<String, Vec<(String, Rc<ClassInfo>)>>,
-    instances: HashMap<InstKey, InstanceInfo>,
-    /// Derived index: `class_key` -> `(head_key, global, parameterized, index)`
+    /// Instances keyed by `(class_key, head_key, index)`. Multiple modules may
+    /// register instances at the same key when neither sees the other's
+    /// (independent siblings, `priv`/`pkg` instances, or `hiding instances`);
+    /// each bucket stays sorted by `info.global`.
+    instances: HashMap<InstKey, Vec<InstanceInfo>>,
+    /// Reverse index: canonical instance `global` -> `(InstKey, Visibility)`.
+    instance_by_global: HashMap<String, (InstKey, Visibility)>,
+    /// Derived index: `class_key` -> `(head_key, global, parameterized, index, vis)`
     /// kept sorted by `(global, parameterized, index)`.
-    instances_by_class: crate::layered::NameMap<String, Vec<(String, String, bool, String)>>,
-    designations: HashMap<DesigKey, DesignationInfo>,
+    instances_by_class: crate::layered::NameMap<String, Vec<(String, String, bool, String, Visibility)>>,
+    /// Designations keyed by `(fixity, symbol, carrier_key)`. Multiple modules
+    /// may register designations at the same key when neither sees the other's;
+    /// each bucket stores `(owner_module, DesignationInfo)` sorted by `(owner, op)`.
+    designations: HashMap<DesigKey, Vec<(String, DesignationInfo)>>,
     /// Canonical module that declared each designation (populated at commit
-    /// time for both fresh elaboration and module-image replay without changing
-    /// the binary image format).
+    /// time for both fresh elaboration and module-image replay).
     designation_owners: HashMap<DesigKey, String>,
-    /// Derived index: `op` -> `(carrier_key, fixity, symbol)`, sorted by
-    /// `(fixity as u8, symbol)`.
-    designations_by_op: crate::layered::NameMap<String, Vec<(String, OpFixity, String)>>,
-    /// Derived index: `symbol` -> `(fixity, carrier_written, op)`, sorted by
-    /// `(carrier_written, op)`.
-    designations_by_sym: crate::layered::NameMap<String, Vec<(OpFixity, String, String)>>,
+    /// Pending owner recorded right before [`Traits::commit_designation`].
+    pending_designation_owner: Option<(DesigKey, String)>,
+    /// Derived index: `op` -> `(carrier_key, fixity, symbol, owner, vis)`, sorted by
+    /// `(fixity as u8, symbol, owner)`.
+    designations_by_op: crate::layered::NameMap<String, Vec<(String, OpFixity, String, String, Visibility)>>,
+    /// Derived index: `symbol` -> `(fixity, carrier_written, op, owner, vis)`, sorted by
+    /// `(carrier_written, op, owner)`.
+    designations_by_sym: crate::layered::NameMap<String, Vec<(OpFixity, String, String, String, Visibility)>>,
     derived: Vec<DerivedInst>,
     /// Evidence rules by the qualified key of their conclusion's relation
     /// (`nat::Nat::Lt`), each list in canonical (global-name) order
@@ -336,27 +367,72 @@ impl Traits {
     }
 
     pub(crate) fn instance(&self, key: &InstKey) -> Option<&InstanceInfo> {
-        self.instances.get(key)
+        self.instances.get(key).and_then(|v| v.first())
+    }
+
+    pub(crate) fn instance_visible(
+        &self,
+        key: &InstKey,
+        is_visible: impl Fn(&str, Visibility) -> bool,
+    ) -> Option<&InstanceInfo> {
+        self.instances
+            .get(key)?
+            .iter()
+            .find(|info| is_visible(info.owner(), info.vis))
+    }
+
+    pub(crate) fn visible_instances_at<'a>(
+        &'a self,
+        key: &InstKey,
+        is_visible: impl Fn(&str, Visibility) -> bool + 'a,
+    ) -> Vec<&'a InstanceInfo> {
+        self.instances
+            .get(key)
+            .map(|v| {
+                v.iter()
+                    .filter(|info| is_visible(info.owner(), info.vis))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub(crate) fn has_instance(&self, key: &InstKey) -> bool {
-        self.instances.contains_key(key)
+        self.instances.get(key).is_some_and(|v| !v.is_empty())
+    }
+
+    pub(crate) fn has_conflicting_instance(
+        &self,
+        key: &InstKey,
+        incoming: &InstanceInfo,
+        is_visible: impl Fn(&str, Visibility) -> bool,
+    ) -> bool {
+        self.instances.get(key).is_some_and(|v| {
+            v.iter()
+                .any(|e| e.global == incoming.global || is_visible(e.owner(), e.vis))
+        })
+    }
+
+    pub(crate) fn instance_entry_by_global(&self, global: &str) -> Option<(&InstKey, Visibility)> {
+        self.instance_by_global
+            .get(global)
+            .map(|(k, v)| (k, *v))
     }
 
     /// A generic class index overlaps every concrete index at the same class
     /// and carrier. Resolution tries candidates by canonical name rather than
     /// specificity, so admit neither declaration order: coexistence would make
     /// the selected dictionary an artifact of sorting.
-    pub(crate) fn generic_index_overlap(
+    pub(crate) fn generic_index_overlap_visible(
         &self,
         class_key: &str,
         head_key: &str,
         index: &str,
+        is_visible: impl Fn(&str, Visibility) -> bool,
     ) -> Option<&InstanceInfo> {
         let parts: Vec<_> = index.split(", ").collect();
         self.instances
             .iter()
-            .find(|((class, head, other_index), _)| {
+            .filter(|((class, head, other_index), _)| {
                 let other: Vec<_> = other_index.split(", ").collect();
                 class == class_key
                     && head == head_key
@@ -365,18 +441,30 @@ impl Traits {
                         a == &b || a.starts_with("#binder") || b.starts_with("#binder")
                     })
             })
-            .map(|(_, info)| info)
+            .flat_map(|(_, list)| list.iter())
+            .filter(|info| is_visible(info.owner(), info.vis))
+            .min_by(|a, b| a.global.cmp(&b.global))
     }
 
     pub(crate) fn commit_instance(&mut self, key: InstKey, info: InstanceInfo) {
-        debug_assert!(!self.instances.contains_key(&key));
+        let bucket = self.instances.entry(key.clone()).or_default();
+        debug_assert!(!bucket.iter().any(|e| e.global == info.global));
+        let pos = bucket.partition_point(|e| e.global.as_str() < info.global.as_str());
         let list = self.instances_by_class.entry(key.0.clone()).or_default();
-        let item = (key.1.clone(), info.global.clone(), info.parameterized, info.index.clone());
-        let at = list.partition_point(|(_, g, p, i)| {
+        let item = (
+            key.1.clone(),
+            info.global.clone(),
+            info.parameterized,
+            info.index.clone(),
+            info.vis,
+        );
+        let at = list.partition_point(|(_, g, p, i, _)| {
             (g.as_str(), *p, i.as_str()) < (item.1.as_str(), item.2, item.3.as_str())
         });
         list.insert(at, item);
-        self.instances.insert(key, info);
+        self.instance_by_global
+            .insert(info.global.clone(), (key, info.vis));
+        bucket.insert(pos, info);
     }
 
     /// The candidates of a class in the order resolution tries them
@@ -387,29 +475,36 @@ impl Traits {
     /// one; a candidate at another head can still fit by unfolding the goal,
     /// and building it costs that unfolding whether or not it wins
     /// (docs/tactics/reflection-through-decide-instances-design.md §3).
-    pub(crate) fn candidates(
+    pub(crate) fn candidates_visible(
         &self,
         class_key: &str,
         prefer: Option<&str>,
-    ) -> Vec<(String, bool, String)> {
+        is_visible: impl Fn(&str, Visibility) -> bool,
+    ) -> Vec<(String, String, bool, String)> {
         let Some(list) = self.instances_by_class.get(class_key) else {
             return Vec::new();
         };
         let mut out = Vec::with_capacity(list.len());
+        let visible_entry = |g: &str, vis: Visibility| {
+            let owner = crate::names::split_qual(g).map(|(m, _)| m).unwrap_or("");
+            is_visible(owner, vis)
+        };
         if let Some(p) = prefer {
-            for (head, g, param, idx) in list {
-                if head == p {
-                    out.push((g.clone(), *param, idx.clone()));
+            for (head, g, param, idx, vis) in list {
+                if head == p && visible_entry(g, *vis) {
+                    out.push((head.clone(), g.clone(), *param, idx.clone()));
                 }
             }
-            for (head, g, param, idx) in list {
-                if head != p {
-                    out.push((g.clone(), *param, idx.clone()));
+            for (head, g, param, idx, vis) in list {
+                if head != p && visible_entry(g, *vis) {
+                    out.push((head.clone(), g.clone(), *param, idx.clone()));
                 }
             }
         } else {
-            for (_, g, param, idx) in list {
-                out.push((g.clone(), *param, idx.clone()));
+            for (head, g, param, idx, vis) in list {
+                if visible_entry(g, *vis) {
+                    out.push((head.clone(), g.clone(), *param, idx.clone()));
+                }
             }
         }
         out
@@ -429,6 +524,24 @@ impl Traits {
         out
     }
 
+    pub(crate) fn instances_of_class_visible(
+        &self,
+        class_key: &str,
+        is_visible: impl Fn(&str, Visibility) -> bool,
+    ) -> Vec<(String, String)> {
+        let mut out: Vec<_> = self
+            .instances
+            .iter()
+            .filter(|((class, _, _), list)| {
+                class == class_key
+                    && list.iter().any(|info| is_visible(info.owner(), info.vis))
+            })
+            .map(|((_, head, index), _)| (head.clone(), index.clone()))
+            .collect();
+        out.sort();
+        out
+    }
+
     pub(crate) fn instances_answering(
         &self,
         class_key: &str,
@@ -440,22 +553,65 @@ impl Traits {
             .filter(|((class, head, _), _)| {
                 class == class_key && head_key.is_none_or(|key| head == key)
             })
-            .map(|(_, info)| info.written.clone())
+            .flat_map(|(_, list)| list.iter().map(|info| info.written.clone()))
             .collect();
         out.sort();
         out
     }
 
-    pub(crate) fn designation(&self, key: &DesigKey) -> Option<&DesignationInfo> {
-        self.designations.get(key)
+    pub(crate) fn instances_answering_visible(
+        &self,
+        class_key: &str,
+        head_key: Option<&str>,
+        is_visible: impl Fn(&str, Visibility) -> bool,
+    ) -> Vec<String> {
+        let mut out: Vec<_> = self
+            .instances
+            .iter()
+            .filter(|((class, head, _), _)| {
+                class == class_key && head_key.is_none_or(|key| head == key)
+            })
+            .flat_map(|(_, list)| {
+                list.iter()
+                    .filter(|info| is_visible(info.owner(), info.vis))
+                    .map(|info| info.written.clone())
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    pub(crate) fn visible_designations_at<'a>(
+        &'a self,
+        key: &DesigKey,
+        is_visible: impl Fn(&str, Visibility) -> bool + 'a,
+    ) -> Vec<(&'a str, &'a DesignationInfo)> {
+        self.designations
+            .get(key)
+            .map(|v| {
+                v.iter()
+                    .filter(|(owner, info)| is_visible(owner, info.vis))
+                    .map(|(owner, info)| (owner.as_str(), info))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn has_conflicting_designation(
+        &self,
+        key: &DesigKey,
+        current_mod: &str,
+        is_visible: impl Fn(&str, Visibility) -> bool,
+    ) -> bool {
+        self.designations.get(key).is_some_and(|v| {
+            v.iter()
+                .any(|(owner, info)| owner == current_mod || is_visible(owner, info.vis))
+        })
     }
 
     pub(crate) fn record_designation_owner(&mut self, key: &DesigKey, owner: &str) {
         self.designation_owners.insert(key.clone(), owner.to_string());
-    }
-
-    pub(crate) fn designation_owner(&self, key: &DesigKey) -> Option<&str> {
-        self.designation_owners.get(key).map(String::as_str)
+        self.pending_designation_owner = Some((key.clone(), owner.to_string()));
     }
 
     pub(crate) fn commit_evidence(&mut self, rule: EvidenceRule) {
@@ -533,50 +689,75 @@ impl Traits {
     }
 
     pub(crate) fn commit_designation(&mut self, key: DesigKey, info: DesignationInfo) {
-        debug_assert!(!self.designations.contains_key(&key));
+        let owner = match self.pending_designation_owner.take() {
+            Some((pk, owner)) if pk == key => owner,
+            _ => self
+                .designation_owners
+                .get(&key)
+                .cloned()
+                .or_else(|| crate::names::split_qual(&info.op).map(|(m, _)| m.to_string()))
+                .unwrap_or_default(),
+        };
         let (fixity, ref symbol, ref carrier_key) = key;
         let by_op = self.designations_by_op.entry(info.op.clone()).or_default();
-        let at_op = by_op.partition_point(|(_, f, s)| {
-            (*f as u8, s.as_str()) < (fixity as u8, symbol.as_str())
+        let at_op = by_op.partition_point(|(_, f, s, o, _)| {
+            (*f as u8, s.as_str(), o.as_str()) < (fixity as u8, symbol.as_str(), owner.as_str())
         });
-        by_op.insert(at_op, (carrier_key.clone(), fixity, symbol.clone()));
+        by_op.insert(
+            at_op,
+            (carrier_key.clone(), fixity, symbol.clone(), owner.clone(), info.vis),
+        );
 
         let by_sym = self.designations_by_sym.entry(symbol.clone()).or_default();
-        let at_sym = by_sym.partition_point(|(_, c, o)| {
-            (c.as_str(), o.as_str()) < (info.carrier.as_str(), info.op.as_str())
+        let at_sym = by_sym.partition_point(|(_, c, op, o, _)| {
+            (c.as_str(), op.as_str(), o.as_str())
+                < (info.carrier.as_str(), info.op.as_str(), owner.as_str())
         });
-        by_sym.insert(at_sym, (fixity, info.carrier.clone(), info.op.clone()));
+        by_sym.insert(
+            at_sym,
+            (fixity, info.carrier.clone(), info.op.clone(), owner.clone(), info.vis),
+        );
 
-        self.designations.insert(key, info);
+        let bucket = self.designations.entry(key).or_default();
+        debug_assert!(!bucket.iter().any(|(o, _)| o == &owner));
+        let pos = bucket.partition_point(|(o, i)| {
+            (o.as_str(), i.op.as_str()) < (owner.as_str(), info.op.as_str())
+        });
+        bucket.insert(pos, (owner, info));
     }
 
-    pub(crate) fn designated(
+    pub(crate) fn has_designation_for_visible(
         &self,
         fixity: OpFixity,
         symbol: &str,
+        is_visible: impl Fn(&str, Visibility) -> bool,
+    ) -> bool {
+        self.designations_by_sym.get(symbol).is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|(f, _, _, owner, vis)| *f == fixity && is_visible(owner, *vis))
+        })
+    }
+
+    pub(crate) fn designations_at_visible(
+        &self,
         carrier_key: &str,
-    ) -> Option<&str> {
-        self.designations
-            .get(&designation_key(fixity, symbol, carrier_key))
-            .map(|info| info.op.as_str())
-    }
-
-    pub(crate) fn has_designation_for(&self, fixity: OpFixity, symbol: &str) -> bool {
-        self.designations_by_sym
-            .get(symbol)
-            .is_some_and(|entries| entries.iter().any(|(f, _, _)| *f == fixity))
-    }
-
-    pub(crate) fn designations_at(&self, carrier_key: &str) -> Vec<(String, String)> {
+        is_visible: impl Fn(&str, Visibility) -> bool,
+    ) -> Vec<(String, String)> {
         let mut out: Vec<_> = self
             .designations
             .iter()
             .filter(|((fixity, _, carrier), _)| {
                 *fixity == OpFixity::Infix && carrier == carrier_key
             })
-            .map(|((_, symbol, _), info)| (symbol.clone(), info.op.clone()))
+            .flat_map(|((_, symbol, _), list)| {
+                list.iter()
+                    .filter(|(owner, info)| is_visible(owner, info.vis))
+                    .map(|(_, info)| (symbol.clone(), info.op.clone()))
+            })
             .collect();
         out.sort();
+        out.dedup();
         out
     }
 
@@ -588,22 +769,31 @@ impl Traits {
         let Some(entries) = self.designations_by_op.get(op) else {
             return Vec::new();
         };
-        entries
+        let mut out: Vec<_> = entries
             .iter()
-            .filter(|(carrier, _, _)| carrier == carrier_key)
-            .map(|(_, fixity, symbol)| (*fixity, symbol.clone()))
-            .collect()
+            .filter(|(carrier, _, _, _, _)| carrier == carrier_key)
+            .map(|(_, fixity, symbol, _, _)| (*fixity, symbol.clone()))
+            .collect();
+        out.dedup();
+        out
     }
 
-    pub(crate) fn designations_for(&self, fixity: OpFixity, symbol: &str) -> Vec<(String, String)> {
+    pub(crate) fn designations_for_visible(
+        &self,
+        fixity: OpFixity,
+        symbol: &str,
+        is_visible: impl Fn(&str, Visibility) -> bool,
+    ) -> Vec<(String, String)> {
         let Some(entries) = self.designations_by_sym.get(symbol) else {
             return Vec::new();
         };
-        entries
+        let mut out: Vec<_> = entries
             .iter()
-            .filter(|(f, _, _)| *f == fixity)
-            .map(|(_, carrier, op)| (carrier.clone(), op.clone()))
-            .collect()
+            .filter(|(f, _, _, owner, vis)| *f == fixity && is_visible(owner, *vis))
+            .map(|(_, carrier, op, _, _)| (carrier.clone(), op.clone()))
+            .collect();
+        out.dedup();
+        out
     }
 
     pub(crate) fn derived(&self) -> &[DerivedInst] {
@@ -3456,7 +3646,12 @@ impl ClassesMut<'_> {
         // `DesignationInfo::carrier` keeps for the read side.
         let head_key = self.carrier_key(&head);
         let key = designation_key(d.fixity, &d.symbol, &head_key);
-        if let Some(prev) = self.traits.designation(&key) {
+        let visible_prev = self
+            .traits
+            .visible_designations_at(&key, |owner, vis| {
+                self.designation_visible_in_active_scope(owner, vis)
+            });
+        if let Some((_, prev)) = visible_prev.first() {
             return err(
                 format!(
                     "`{}` already designates `{}` at `{head_key}` (`{}`): a designation is \
@@ -3471,15 +3666,92 @@ impl ClassesMut<'_> {
                 d.span,
             );
         }
-        let info = DesignationInfo { op, written, carrier: head };
+        let info = DesignationInfo { op, written, carrier: head, vis: d.visibility };
         DeltasMut(self).semantic_commit_designation(key, info);
         Ok(())
     }
 }
 
 impl Elaborator {
-    /// The operation `sym` designates at the carrier `head_key`, if any. The
-    /// whole of the designation table's read side.
+    pub(crate) fn instance_visible_in_active_scope(&self, owner: &str, vis: Visibility) -> bool {
+        let scopes = self.scope.resolution_scopes.borrow();
+        let scope = scopes.last().map_or(self.names.scope(), |s| &**s);
+        self.names.instance_visible_in(scope, owner, vis)
+    }
+
+    pub(crate) fn designation_visible_in_active_scope(
+        &self,
+        owner: &str,
+        vis: Visibility,
+    ) -> bool {
+        let scopes = self.scope.resolution_scopes.borrow();
+        let scope = scopes.last().map_or(self.names.scope(), |s| &**s);
+        self.names.designation_visible_in(scope, owner, vis)
+    }
+
+    pub(crate) fn visible_instance(&self, key: &InstKey) -> Option<&InstanceInfo> {
+        self.traits
+            .instance_visible(key, |owner, vis| self.instance_visible_in_active_scope(owner, vis))
+    }
+
+    pub(crate) fn visible_candidates(
+        &self,
+        class_key: &str,
+        prefer: Option<&str>,
+    ) -> Vec<(String, String, bool, String)> {
+        self.traits.candidates_visible(class_key, prefer, |owner, vis| {
+            self.instance_visible_in_active_scope(owner, vis)
+        })
+    }
+
+    pub(crate) fn visible_instances_of_class(&self, class_key: &str) -> Vec<(String, String)> {
+        self.traits.instances_of_class_visible(class_key, |owner, vis| {
+            self.instance_visible_in_active_scope(owner, vis)
+        })
+    }
+
+    pub(crate) fn visible_designation_lookup(
+        &self,
+        sym: &str,
+        fixity: OpFixity,
+        head_key: &str,
+    ) -> VisibleDesignation {
+        let key = designation_key(fixity, sym, head_key);
+        let hits = self.traits.visible_designations_at(&key, |owner, vis| {
+            self.designation_visible_in_active_scope(owner, vis)
+        });
+        match hits.as_slice() {
+            [] => VisibleDesignation::None,
+            [(owner, info)] => VisibleDesignation::One {
+                op: info.op.clone(),
+                owner: (*owner).to_string(),
+            },
+            many => VisibleDesignation::Ambiguous(
+                many.iter()
+                    .map(|(owner, info)| ((*owner).to_string(), info.op.clone()))
+                    .collect(),
+            ),
+        }
+    }
+
+    pub(crate) fn has_visible_designation_for(&self, fixity: OpFixity, sym: &str) -> bool {
+        self.traits.has_designation_for_visible(fixity, sym, |owner, vis| {
+            self.designation_visible_in_active_scope(owner, vis)
+        })
+    }
+
+    pub(crate) fn visible_designations_for(
+        &self,
+        fixity: OpFixity,
+        sym: &str,
+    ) -> Vec<(String, String)> {
+        self.traits.designations_for_visible(fixity, sym, |owner, vis| {
+            self.designation_visible_in_active_scope(owner, vis)
+        })
+    }
+
+    /// The operation `sym` designates at the carrier `head_key`, if uniquely
+    /// visible in the active scope.
     ///
     /// `head_key` is **resolved**, never a written head: every caller reaches
     /// this through [`Carriers::carrier_of_ty`] (a lowered operand) or
@@ -3487,19 +3759,22 @@ impl Elaborator {
     /// lookup lands on the key the declaration registered even where two
     /// modules declare the head's name.
     pub(crate) fn designated(&self, sym: &str, fixity: OpFixity, head_key: &str) -> Option<String> {
-        self.traits
-            .designated(fixity, sym, head_key)
-            .map(str::to_string)
+        match self.visible_designation_lookup(sym, fixity, head_key) {
+            VisibleDesignation::One { op, .. } => Some(op),
+            VisibleDesignation::None | VisibleDesignation::Ambiguous(_) => None,
+        }
     }
 }
 
 impl Classes<'_> {
-    /// Every designation at one carrier, as `` (`+`, `or`) `` pairs sorted by
+    /// Every visible designation at one carrier, as `` (`+`, `or`) `` pairs sorted by
     /// symbol — what a value-slot refusal lists so that the reader is told
     /// which binder would have worked (§6, §7). `head_key` is resolved, as
     /// [`Elaborator::designated`]'s is.
     pub(crate) fn designations_at(&self, head_key: &str) -> Vec<(String, String)> {
-        self.traits.designations_at(head_key)
+        self.traits.designations_at_visible(head_key, |owner, vis| {
+            self.designation_visible_in_active_scope(owner, vis)
+        })
     }
 
     /// Resolve an instance header's class, canonical carrier head, index
@@ -3660,7 +3935,7 @@ pub(crate) fn expand_instance_member(
     m: &Decl,
 ) -> Decl {
     Decl {
-        visibility: heather_syntax::Visibility::Public,
+        visibility: d.visibility,
         kind: m.kind,
         is_meta: m.is_meta,
         is_evidence: m.is_evidence,
@@ -3721,7 +3996,7 @@ impl ClassesMut<'_> {
         // written string, because it is what the canonical name is built from
         // and what a diagnostic should print.
         let key = instance_key(&class_key, &head_key, &index);
-        if let Some(prev) = self.traits.instance(&key) {
+        if let Some(prev) = self.visible_instance(&key) {
             return err(
                 format!(
                     "`{}` already has an instance of `{}`{} (`{}`), declared as `{}`: an \
@@ -3753,7 +4028,12 @@ impl ClassesMut<'_> {
             );
         }
         Classes(self).check_out_coherence(d, &class, &head_key)?;
-        if let Some(prev) = self.traits.generic_index_overlap(&class_key, &head_key, &index) {
+        if let Some(prev) = self.traits.generic_index_overlap_visible(
+            &class_key,
+            &head_key,
+            &index,
+            |owner, vis| self.instance_visible_in_active_scope(owner, vis),
+        ) {
             return err(
                 format!(
                     "`{}` already has an overlapping generic-index instance of `{}` \
@@ -3843,7 +4123,7 @@ impl ClassesMut<'_> {
         self.scope.instance_scope.clear();
         r?;
         let global = qkey(self.names.module(), &prefix);
-        let info = InstanceInfo { global, written, index, parameterized };
+        let info = InstanceInfo { global, written, index, parameterized, vis: d.visibility };
         DeltasMut(self).semantic_commit_instance(key, info);
         Ok(())
     }
@@ -3973,8 +4253,7 @@ impl ClassesMut<'_> {
             let aleaf = akey.rsplit("::").next().unwrap_or(&akey);
             let carrier_leaf = head_key.rsplit("::").next().unwrap_or(head_key);
             if self
-                .traits
-                .instance(&instance_key(&akey, head_key, &aindex))
+                .visible_instance(&instance_key(&akey, head_key, &aindex))
                 .is_none()
                 && self.demand_with(|d, active, tac| {
                     d.check_instances(active, aleaf, Some(carrier_leaf), tac)
@@ -3983,8 +4262,7 @@ impl ClassesMut<'_> {
                 return err("deferred for ancestor instance", span);
             }
             let Some(inst) = self
-                .traits
-                .instance(&instance_key(&akey, head_key, &aindex))
+                .visible_instance(&instance_key(&akey, head_key, &aindex))
             else {
                 continue;
             };
@@ -4180,8 +4458,8 @@ impl ClassesMut<'_> {
             let aref = anc_ref(&a);
             let aindex = Classes(self).index_spelling(&aref, &ainfo, d)?;
             if self
-                .traits
-                .has_instance(&instance_key(&akey, head_key, &aindex))
+                .visible_instance(&instance_key(&akey, head_key, &aindex))
+                .is_some()
             {
                 continue;
             }
@@ -4323,6 +4601,7 @@ impl ClassesMut<'_> {
                 written: class_ref_written(&aref),
                 index: aindex,
                 parameterized,
+                vis: d.visibility,
             };
             DeltasMut(self).semantic_commit_instance(key, info);
         }
@@ -4699,8 +4978,7 @@ impl Classes<'_> {
             let aleaf = akey.rsplit("::").next().unwrap_or(&akey);
             let carrier_leaf = head_key.rsplit("::").next().unwrap_or(head_key);
             if self
-                .traits
-                .instance(&instance_key(&akey, head_key, ""))
+                .visible_instance(&instance_key(&akey, head_key, ""))
                 .is_none()
                 && self.demand_with(|d, active, tac| {
                     d.check_instances(active, aleaf, Some(carrier_leaf), tac)
@@ -4708,7 +4986,7 @@ impl Classes<'_> {
             {
                 return err("deferred for ancestor instance", d.class.span);
             }
-            let Some(prev) = self.traits.instance(&instance_key(&akey, head_key, "")).cloned() else {
+            let Some(prev) = self.visible_instance(&instance_key(&akey, head_key, "")).cloned() else {
                 continue;
             };
             let Some(aind) = self.types.inductive(&akey).cloned() else { continue };
@@ -4843,7 +5121,7 @@ impl ClassesMut<'_> {
         span: Span,
     ) -> R<()> {
         let decl = Decl {
-            visibility: heather_syntax::Visibility::Public,
+            visibility: d.visibility,
             kind,
             is_meta: false,
             is_evidence: false,

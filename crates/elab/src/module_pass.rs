@@ -1428,12 +1428,16 @@ impl ModulePassMut<'_> {
                     }
                     existing.listed.extend(listed);
                     existing.exported.extend(exported);
+                    existing.hide_instances |= imp.hidden_registries.instances;
+                    existing.hide_designations |= imp.hidden_registries.designations;
                 }
                 None => scope.imports.push(ImportSpec {
                     module: imp_module,
                     alias,
                     listed,
                     exported,
+                    hide_instances: imp.hidden_registries.instances,
+                    hide_designations: imp.hidden_registries.designations,
                 }),
             }
         }
@@ -1447,6 +1451,8 @@ impl ModulePassMut<'_> {
                 alias: None,
                 listed: Vec::new(),
                 exported: Vec::new(),
+                hide_instances: false,
+                hide_designations: false,
             });
         }
         scope.paths.extend(written_paths.iter().cloned());
@@ -2185,12 +2191,16 @@ impl ModulePassMut<'_> {
                     }
                     existing.listed.extend(listed);
                     existing.exported.extend(exported);
+                    existing.hide_instances |= imp.hidden_registries.instances;
+                    existing.hide_designations |= imp.hidden_registries.designations;
                 }
                 None => scope.imports.push(ImportSpec {
                     module: imp_module,
                     alias,
                     listed,
                     exported,
+                    hide_instances: imp.hidden_registries.instances,
+                    hide_designations: imp.hidden_registries.designations,
                 }),
             }
         }
@@ -2207,6 +2217,8 @@ impl ModulePassMut<'_> {
                 alias: None,
                 listed: Vec::new(),
                 exported: Vec::new(),
+                hide_instances: false,
+                hide_designations: false,
             });
         }
         // The modules its paths name (`fs::read`, `regex::dfa::accepts`) without

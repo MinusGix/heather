@@ -143,7 +143,7 @@ impl Operators<'_> {
         //    one, search for an inference-capable anchor under operator
         //    notation: `-(1 + a)` has the same anchor as `1 + a`.
         let mut uncovered_carrier = None;
-        let has_desig = self.traits.has_designation_for(fixity, sym)
+        let has_desig = self.has_visible_designation_for(fixity, sym)
             || self.demand_with(|d, active, tac| d.has_designation_for(active, fixity, sym, tac));
         if has_desig {
             // A collection literal on the left has no carrier of its own
@@ -230,15 +230,37 @@ impl Operators<'_> {
                 // (issues/designation-key-collides-across-modules.md): a file
                 // that sees two `List`s asks about the one its operand
                 // actually has, and the other module's `++` is not consulted.
-                if let Some(op) = self.designated(sym, fixity, &head.key) {
-                    let owner = self
-                        .traits
-                        .designation_owner(&traits::designation_key(fixity, sym, &head.key));
-                    self.record_import_designation(owner, sym, &head.key, &op);
-                    if from == Elaborator::FROM_OPERAND {
-                        self.warn_numeral_default(cx, sym, fixity, args, &op, span);
+                match self.visible_designation_lookup(sym, fixity, &head.key) {
+                    traits::VisibleDesignation::One { op, owner } => {
+                        self.record_import_designation(Some(&owner), sym, &head.key, &op);
+                        if from == Elaborator::FROM_OPERAND {
+                            self.warn_numeral_default(cx, sym, fixity, args, &op, span);
+                        }
+                        return Ok(op);
                     }
-                    return Ok(op);
+                    traits::VisibleDesignation::Ambiguous(choices) => {
+                        let rendered: Vec<String> = choices
+                            .iter()
+                            .map(|(owner, op)| {
+                                format!(
+                                    "`{}` (`{}`)",
+                                    crate::names::surface_module_name(owner),
+                                    crate::names::display_key(op),
+                                )
+                            })
+                            .collect();
+                        return err(
+                            format!(
+                                "ambiguous designation for `{sym}` at `{}`: multiple visible \
+                                 modules designate it ({}); suppress unwanted ones with \
+                                 `import <module> hiding designations;`",
+                                head.written,
+                                rendered.join(", "),
+                            ),
+                            span,
+                        );
+                    }
+                    traits::VisibleDesignation::None => {}
                 }
                 let leaf = head.key.rsplit("::").next().unwrap_or(&head.key);
                 self.demand_with(|d, active, tac| {
@@ -342,8 +364,7 @@ impl Operators<'_> {
         // never typed. Say what *was* typed, and what would have to be
         // true for it to mean something.
         let known = self
-            .traits
-            .designations_for(fixity, sym)
+            .visible_designations_for(fixity, sym)
             .into_iter()
             // The *written* carrier, not the key: this line tells a reader
             // where the symbol does mean something, and `list::List` is the
@@ -424,8 +445,7 @@ impl Operators<'_> {
             return;
         }
         let others: Vec<String> = self
-            .traits
-            .designations_for(fixity, sym)
+            .visible_designations_for(fixity, sym)
             .into_iter()
             .filter(|(_, other)| other != op)
             .map(|(carrier, _)| format!("`{carrier}`"))
@@ -511,7 +531,7 @@ impl Operators<'_> {
         expected: Option<&Type>,
         span: Span,
     ) -> bool {
-        let has_desig = self.traits.has_designation_for(OpFixity::Infix, sym)
+        let has_desig = self.has_visible_designation_for(OpFixity::Infix, sym)
             || self.demand_with(|d, active, tac| {
                 d.has_designation_for(active, OpFixity::Infix, sym, tac)
             });
@@ -586,11 +606,10 @@ impl Operators<'_> {
             }
             let ckey = crate::names::qkey(&ind.scope.module, &ind.name);
             let Some(class) = self.traits.class(&ckey) else { continue };
-            if let Some(op) = self.designated(sym, fixity, &ckey) {
-                let owner = self
-                    .traits
-                    .designation_owner(&traits::designation_key(fixity, sym, &ckey));
-                self.record_import_designation(owner, sym, &ckey, &op);
+            if let traits::VisibleDesignation::One { op, owner } =
+                self.visible_designation_lookup(sym, fixity, &ckey)
+            {
+                self.record_import_designation(Some(&owner), sym, &ckey, &op);
                 return Some(op);
             }
             let inherited = class
@@ -599,14 +618,15 @@ impl Operators<'_> {
                 .filter(|a| a.path.is_empty())
                 .filter_map(|a| self.key_of(&a.name))
                 .find_map(|akey| {
-                    let op = self.designated(sym, fixity, &akey)?;
-                    Some((akey, op))
+                    let traits::VisibleDesignation::One { op, owner } =
+                        self.visible_designation_lookup(sym, fixity, &akey)
+                    else {
+                        return None;
+                    };
+                    Some((akey, op, owner))
                 });
-            if let Some((akey, op)) = inherited {
-                let owner = self
-                    .traits
-                    .designation_owner(&traits::designation_key(fixity, sym, &akey));
-                self.record_import_designation(owner, sym, &akey, &op);
+            if let Some((akey, op, owner)) = inherited {
+                self.record_import_designation(Some(&owner), sym, &akey, &op);
                 return Some(op);
             }
         }
@@ -818,6 +838,6 @@ impl Operators<'_> {
     /// could start refusing. With it, such a file runs byte-identical code.
     pub(crate) fn symbol_needs_a_carrier(&self, cx: &Cx, sym: &str, fixity: OpFixity) -> bool {
         (fixity != OpFixity::Infix || !cx.op_locals.iter_inner().any(|(s, _)| s == sym))
-            && self.traits.has_designation_for(fixity, sym)
+            && self.has_visible_designation_for(fixity, sym)
     }
 }

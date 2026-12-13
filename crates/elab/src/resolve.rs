@@ -525,7 +525,9 @@ impl Resolution<'_> {
         });
         let can_memo = !self.under_quotation()
             && matches!(cx.gamma.base, heather_kernel::term::CtxBase::Nil);
-        let in_tactic = self.scope.ring_depth.get() > 0 || self.scope.omega_depth.get() > 0;
+        let in_tactic = self.scope.ring_depth.get() > 0
+            || self.scope.omega_depth.get() > 0
+            || self.is_in_tactic_import_scope();
 
         if can_memo {
             if let Some(hit) = self.resolve_memo_hit(
@@ -853,7 +855,7 @@ impl Resolution<'_> {
         // declaration order and never `HashMap` order (design §3.1) — with
         // the instances keyed at the goal carrier's own head first, when the
         // caller could name it.
-        let cands = self.traits.candidates(&ckey, prefer);
+        let cands = self.visible_candidates(&ckey, prefer);
         if let Some(head) = prefer {
             tr.push(line(depth, "head", head.to_string()));
         }
@@ -880,7 +882,8 @@ impl Resolution<'_> {
             .expect("class existence checked above")
             .valparams
             .is_empty();
-        for (g, parameterized, index) in cands {
+        for (cand_idx, (head_key, g, parameterized, index)) in cands.iter().enumerate() {
+            let parameterized = *parameterized;
             // Candidate construction elaborates a real global reference, but
             // a rejected candidate is search state rather than part of the
             // winning term. Only the accepted branch may publish its edges.
@@ -906,17 +909,56 @@ impl Resolution<'_> {
                 },
             ));
             // A conclusion that cannot meet the goal is dropped unbuilt.
-            if AppUnify(self).conclusion_clashes(cx, &g, goal, span) {
+            if AppUnify(self).conclusion_clashes(cx, g, goal, span) {
                 crate::stats::count(crate::stats::Counter::ConclusionClashes);
                 tr.push(line(depth + 1, "rejected", "conclusion does not match".to_string()));
                 continue;
             }
             self.scope.resolve_depth.set(depth + 1);
-            let built = self.build_candidate(cx, &g, goal, lvl, span);
+            let built = self.build_candidate(cx, g, goal, lvl, span);
             self.scope.resolve_depth.set(depth);
             match built {
                 Ok(t) if self.checks_at(cx, &t, goal, lvl) => {
-                    self.record_import_instance(&g, &ckey);
+                    // Check for rival visible instances at the exact same
+                    // `(class, head_key, index)` key: if another module also
+                    // provides a matching visible instance, refuse as ambiguous
+                    // rather than picking silently by module name order.
+                    let rival = cands.iter().enumerate().find_map(|(j, (h2, g2, _, i2))| {
+                        if j == cand_idx || h2 != head_key || i2 != index {
+                            return None;
+                        }
+                        if AppUnify(self).conclusion_clashes(cx, g2, goal, span) {
+                            return None;
+                        }
+                        let dep_m = self.attempt.direct_dependencies.borrow().mark();
+                        let imp_m = self.pass.import_usage.borrow().len();
+                        let note_m = self.attempt.check_notes.borrow().len();
+                        self.scope.resolve_depth.set(depth + 1);
+                        let built2 = self.build_candidate(cx, g2, goal, lvl, span);
+                        self.scope.resolve_depth.set(depth);
+                        let ok2 = matches!(built2, Ok(ref t2) if self.checks_at(cx, t2, goal, lvl));
+                        self.attempt.direct_dependencies.borrow_mut().rollback(dep_m);
+                        self.pass.import_usage.borrow_mut().truncate(imp_m);
+                        self.attempt.check_notes.borrow_mut().truncate(note_m);
+                        ok2.then(|| g2.clone())
+                    });
+                    if let Some(g2) = rival {
+                        tr.push(line(
+                            depth,
+                            "ambiguous",
+                            format!(
+                                "multiple visible instances satisfy this goal: `{}` and `{}` \
+                                 (suppress one with `import <module> hiding instances;`)",
+                                crate::names::display_key(g),
+                                crate::names::display_key(&g2),
+                            ),
+                        ));
+                        self.attempt.direct_dependencies.borrow_mut().rollback(dependency_mark);
+                        self.pass.import_usage.borrow_mut().truncate(import_mark);
+                        self.attempt.check_notes.borrow_mut().truncate(notes_mark);
+                        return None;
+                    }
+                    self.record_import_instance(g, &ckey);
                     // Only a *derivation* is canonicalized. A declared
                     // instance's value is already one global reached by name,
                     // and minting a second one for it would duplicate the very
@@ -2228,6 +2270,38 @@ impl Resolution<'_> {
         }
     }
 
+    /// Whether a cached canonical derivation `d` relies exclusively on
+    /// instances that are visible and unambiguous in the active scope.
+    fn derived_visible(&self, d: &DerivedInst) -> bool {
+        let Some((_, body)) = NameLookup(self).global_body_at(d.abs as usize) else {
+            return self
+                .names
+                .global_name_at(d.abs)
+                .and_then(|g| crate::names::split_qual(g).map(|(m, _)| m))
+                .is_none_or(|owner| {
+                    self.instance_visible_in_active_scope(owner, heather_syntax::Visibility::Public)
+                });
+        };
+        for abs in heather_kernel::subst::global_positions_tm(&body, d.abs as usize) {
+            let Some(g) = self.names.global_name_at(abs as u32) else {
+                continue;
+            };
+            if let Some((ikey, vis)) = self.traits.instance_entry_by_global(g) {
+                let owner = crate::names::split_qual(g).map(|(m, _)| m).unwrap_or("");
+                if !self.instance_visible_in_active_scope(owner, vis) {
+                    return false;
+                }
+                let visible_at_key = self.traits.visible_instances_at(ikey, |o, v| {
+                    self.instance_visible_in_active_scope(o, v)
+                });
+                if visible_at_key.len() > 1 {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     fn derived_hit(
         &self,
         cx: &Cx,
@@ -2245,7 +2319,7 @@ impl Resolution<'_> {
                     && heads_may_agree(d.head.as_deref(), prefer)
                     && !self.types_manifestly_disjoint(&d.ty, goal_head, goal_tag)
             })
-            .find(|d| self.derived_conv(cx, &d.ty, goal, &d.level))?;
+            .find(|d| self.derived_conv(cx, &d.ty, goal, &d.level) && self.derived_visible(d))?;
         self.record_derived_import_usage(d, goal);
         Some(self.derived_ref(d.abs))
     }
@@ -2267,7 +2341,7 @@ impl Resolution<'_> {
                     && heads_may_agree(d.head.as_deref(), prefer)
                     && !self.types_manifestly_disjoint(&d.ty, spelled_head, spelled_tag)
             })
-            .find(|d| self.derived_conv(cx, &d.ty, spelled, &d.level))?;
+            .find(|d| self.derived_conv(cx, &d.ty, spelled, &d.level) && self.derived_visible(d))?;
         self.record_derived_import_usage(d, spelled);
         Some(self.derived_ref(d.abs))
     }

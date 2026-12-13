@@ -159,6 +159,7 @@ pub struct GenerateItem {
 /// instance's literal field is.
 #[derive(Debug, Clone)]
 pub struct DesignationDecl {
+    pub visibility: Visibility,
     /// `designation<A> …` — bound only so that `List<A>` parses. The key is
     /// the carrier's head, so these never reach it.
     pub tyvars: Vec<String>,
@@ -197,6 +198,25 @@ impl OpFixity {
     }
 }
 
+/// Which ambient registries an `import` explicitly hides locally
+/// (`import M hiding instances;`, `import M hiding designations;`,
+/// `import M hiding (instances, designations);`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct HiddenRegistries {
+    pub instances: bool,
+    pub designations: bool,
+}
+
+impl HiddenRegistries {
+    pub fn any(self) -> bool {
+        self.instances || self.designations
+    }
+
+    pub fn is_empty(self) -> bool {
+        !self.any()
+    }
+}
+
 /// One `import` item. The listed names are a *standing disambiguation*, not a
 /// different mode: `import m::{…}` imports all of `m` exactly as `import m;`
 /// does, and additionally says which `m` the listed names mean when something
@@ -223,6 +243,10 @@ pub struct ImportItem {
     /// importing module's closure, and its importers never see it. Never with
     /// `reexport` or a list.
     pub tactic: bool,
+    /// Opt-in ambient registry suppression (`import m hiding instances;`,
+    /// `import m hiding designations;`, `import m hiding (instances, designations);`).
+    /// Never with `reexport` or `tactic`.
+    pub hidden_registries: HiddenRegistries,
     pub span: Span,
 }
 
@@ -251,11 +275,11 @@ impl Item {
             Item::Decl(x) => x.visibility,
             Item::Inductive(x) => x.visibility,
             Item::Class(x) => x.visibility,
+            Item::Instance(x) => x.visibility,
+            Item::Designation(x) => x.visibility,
             Item::Prefixed(x) => x.visibility,
             Item::PrefixedRecord(x) => x.visibility,
-            Item::Instance(_)
-            | Item::Designation(_)
-            | Item::Datarepr(_)
+            Item::Datarepr(_)
             | Item::Impl(_)
             | Item::Import(_)
             | Item::Generate(_) => Visibility::Public,
@@ -414,6 +438,7 @@ pub struct ClassRef {
 /// (docs/language/classes/traits-layer1-design.md §4).
 #[derive(Debug, Clone)]
 pub struct InstanceDecl {
+    pub visibility: Visibility,
     /// `instance<A, B> …` — the generic instance's type parameters. They
     /// become leading implicit parameters of every member and of the assembled
     /// value, exactly as a `fn`'s do.

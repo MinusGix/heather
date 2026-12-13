@@ -2459,7 +2459,7 @@ impl Parser {
         )?;
         let op = self.expr()?;
         let span = start.join(op.span);
-        Ok(DesignationDecl { tyvars, fixity, symbol, carrier, op, span })
+        Ok(DesignationDecl { visibility: Visibility::Public, tyvars, fixity, symbol, carrier, op, span })
     }
 
     /// `datarepr N for S { R := …, mk Cons := …, … }` and
@@ -2647,7 +2647,7 @@ impl Parser {
         };
         let end = self.expect(&TokKind::RBrace, "`}` to close the instance body")?;
         let _ = open;
-        Ok(InstanceDecl { tyvars, valparams, class, requires, body, span: start.join(end) })
+        Ok(InstanceDecl { visibility: Visibility::Public, tyvars, valparams, class, requires, body, span: start.join(end) })
     }
 
     /// `requires ma: Monoid<A>, Monoid<B>`, or nothing — the class
@@ -2989,8 +2989,89 @@ impl Parser {
             self.bump();
             self.bump();
         }
+        // `import m hiding instances;`, `import m hiding designations;`,
+        // `import m hiding (instances, designations);` — contextual identifiers.
+        let mut hidden_registries = HiddenRegistries::default();
+        if matches!(self.peek(), TokKind::Ident(w) if w == "hiding") {
+            let hspan = self.bump().span;
+            if reexport {
+                return Err(ParseError {
+                    msg: "an `export` cannot take a `hiding` clause: `hiding` suppresses ambient \
+                          registries locally on an ordinary `import`"
+                        .into(),
+                    span: hspan,
+                });
+            }
+            if tactic {
+                return Err(ParseError {
+                    msg: "a tactic-only import cannot take a `hiding` clause: `hiding` applies to \
+                          ordinary imports only"
+                        .into(),
+                    span: hspan,
+                });
+            }
+            let parse_kind = |p: &mut Parser, hidden: &mut HiddenRegistries| -> R<()> {
+                let (word, wspan) =
+                    p.ident("registry kind (`instances` or `designations`) after `hiding`")?;
+                match word.as_str() {
+                    "instances" => {
+                        if hidden.instances {
+                            return Err(ParseError {
+                                msg: "`instances` is listed twice in `hiding`".into(),
+                                span: wspan,
+                            });
+                        }
+                        hidden.instances = true;
+                        Ok(())
+                    }
+                    "designations" => {
+                        if hidden.designations {
+                            return Err(ParseError {
+                                msg: "`designations` is listed twice in `hiding`".into(),
+                                span: wspan,
+                            });
+                        }
+                        hidden.designations = true;
+                        Ok(())
+                    }
+                    other => Err(ParseError {
+                        msg: format!(
+                            "unknown registry `{other}` in `hiding`: expected `instances` or `designations`"
+                        ),
+                        span: wspan,
+                    }),
+                }
+            };
+            if matches!(self.peek(), TokKind::LParen) {
+                self.bump();
+                if matches!(self.peek(), TokKind::RParen) {
+                    return self.err(
+                        "`hiding (...)` cannot be empty: list `instances`, `designations`, or both",
+                    );
+                }
+                loop {
+                    parse_kind(self, &mut hidden_registries)?;
+                    if !matches!(self.peek(), TokKind::Comma) {
+                        break;
+                    }
+                    self.bump();
+                    if matches!(self.peek(), TokKind::RParen) {
+                        break;
+                    }
+                }
+                self.expect(&TokKind::RParen, "`)` to close `hiding (...)`")?;
+            } else {
+                parse_kind(self, &mut hidden_registries)?;
+            }
+            if self.at_kw("for") && matches!(self.nth(1), TokKind::Ident(w) if w == "tactics") {
+                return self.err(
+                    "a tactic-only import cannot take a `hiding` clause: `hiding` applies to \
+                     ordinary imports only",
+                );
+            }
+        }
         let end = self.expect(&TokKind::Semi, "`;` to end the import")?;
-        Ok(ImportItem { reexport, whole, module, module_span, alias, listed, tactic, span: start.join(end) })
+        Ok(ImportItem { reexport, whole, module, module_span, alias, listed, tactic, hidden_registries, span: start.join(end) })
     }
 
     /// A field written `x: Pos<A>`, expanded: `x: A`, then `x_pos: 0 < x`,
@@ -12269,13 +12350,29 @@ mod tests {
         // Leading `pkg fn` (not `pkg module;`) does not confuse `leading_imports`.
         assert!(leading_imports("pkg fn f() -> Nat { 0 }\n").is_empty());
 
+        // Scoped `priv` / `pkg` instances and designations parse cleanly.
+        let scoped = parse_file(
+            "pkg instance Foo<Nat> { }\n\
+             priv instance Bar<Nat> { }\n\
+             priv designation + at Nat := add\n\
+             pkg designation * at Nat := mul\n",
+        )
+        .expect("parse scoped instances and designations");
+        assert_eq!(
+            scoped.items.iter().map(|i| i.visibility()).collect::<Vec<_>>(),
+            vec![
+                Visibility::Package,
+                Visibility::Private,
+                Visibility::Private,
+                Visibility::Package,
+            ]
+        );
+
         // Refused placements.
         for bad in [
             "priv module;\nfn f() -> Nat { 0 }",
             "import a;\npkg module;\nfn f() -> Nat { 0 }",
             "priv import a;\n",
-            "pkg instance Foo<Nat> { }",
-            "priv designation + at Nat := add",
         ] {
             assert!(parse_file(bad).is_err(), "expected parse error for: {bad}");
         }
@@ -12346,6 +12443,16 @@ fn apply_visibility(item: Item, vis: Visibility, kw: &str, vspan: Span, widen_sp
             c.span = join(c.span);
             Ok(Item::Class(c))
         }
+        Item::Instance(mut i) => {
+            i.visibility = pick(i.visibility);
+            i.span = join(i.span);
+            Ok(Item::Instance(i))
+        }
+        Item::Designation(mut d) => {
+            d.visibility = pick(d.visibility);
+            d.span = join(d.span);
+            Ok(Item::Designation(d))
+        }
         Item::Prefixed(mut p) => {
             let v = pick(p.visibility);
             p.visibility = v;
@@ -12363,7 +12470,7 @@ fn apply_visibility(item: Item, vis: Visibility, kw: &str, vspan: Span, widen_sp
         other => Err(ParseError {
             msg: format!(
                 "`{kw}` applies to declarations (`fn`, `theorem`, `def`, `axiom`, `inductive`, \
-                 `codata`, `record`, `class`, `section`) — not to this item"
+                 `codata`, `record`, `class`, `instance`, `designation`, `section`) — not to this item"
             ),
             span: vspan.join(other.span()),
         }),

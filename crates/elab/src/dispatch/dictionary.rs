@@ -340,7 +340,7 @@ impl Dictionaries<'_> {
         }
         // 2. The registry: the instances whose conclusion the inputs select.
         let mut found: Option<(String, Type, Vec<Sol>)> = None;
-        for (g, _, _) in self.traits.candidates(&key, None) {
+        for (_, g, _, _) in self.visible_candidates(&key, None) {
             let Some(answer) = AppUnify(self).conclusion_against_partial(cx, &g, dom, n, sols, span) else {
                 continue;
             };
@@ -728,7 +728,9 @@ impl Dictionaries<'_> {
         let hkey = head.map(|h| h.key.clone());
         let listed: Vec<String> = self
             .traits
-            .instances_answering(&ckey, hkey.as_deref())
+            .instances_answering_visible(&ckey, hkey.as_deref(), |owner, vis| {
+                self.instance_visible_in_active_scope(owner, vis)
+            })
             .into_iter()
             .map(|written| format!("`{written}`"))
             .collect();

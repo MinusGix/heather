@@ -1181,6 +1181,28 @@ fn analyze_module_imports(
     for w in &written {
         if w.item.reexport {
             required_ordinary.insert(w.target.clone());
+        } else if w.item.hidden_registries.any() {
+            // An explicit `hiding` clause actively suppresses ambient
+            // registries from this module (even in diamonds), so removing the
+            // import would change elaboration.
+            let detail = match (
+                w.item.hidden_registries.instances,
+                w.item.hidden_registries.designations,
+            ) {
+                (true, true) => "hides ambient instances and designations",
+                (true, false) => "hides ambient instances",
+                (false, true) => "hides ambient designations",
+                (false, false) => unreachable!(),
+            };
+            direct_reasons
+                .entry((w.target.clone(), false))
+                .or_default()
+                .insert(ImportUseReason::Feature {
+                    origin: w.target.clone(),
+                    detail: detail.to_string(),
+                    in_tactic: false,
+                });
+            required_ordinary.insert(w.target.clone());
         } else if w.item.tactic {
             if direct_reasons
                 .get(&(w.target.clone(), true))
