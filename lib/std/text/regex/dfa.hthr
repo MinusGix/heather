@@ -21,7 +21,7 @@
 // first already has (`Regex::has_summand`, by the Boolean equality
 // `Regex::eqb`), which closes `a*a*`. `Alt` is not treated as commutative
 // or associative, so the reachable set is not bounded in general; the
-// table of `regex_table.hthr` is checked, not proved to exist.
+// table of `regex/table.hthr` is checked, not proved to exist.
 
 import logic;
 import bool;
@@ -37,7 +37,7 @@ import relation_props;
 import algebra_rel;
 import algebra;
 import regex;
-import regex_language;
+import regex::language;
 import simp_laws;
 import simp;
 

@@ -1,7 +1,7 @@
 // A regular expression's automaton as a finite table, checked
 // (issues/regular-languages-by-derivatives.md).
 //
-// `regex_dfa.hthr`'s automaton has expressions as states and every code as
+// `regex/dfa.hthr`'s automaton has expressions as states and every code as
 // a letter. A table has numbers for both: its states are row numbers, and
 // its letters are the classes a list of breakpoints cuts the codes into
 // (`Regex::class`). Each row keeps the expression its state stands for;
@@ -31,8 +31,8 @@ import relation_props;
 import algebra_rel;
 import algebra;
 import regex;
-import regex_language;
-import regex_dfa;
+import regex::language;
+import regex::dfa;
 
 // ---------------------------------------------------------------------------
 // Classes of codes.

@@ -5,7 +5,7 @@
 // refusal with the route it took, and the sets a goal's types bring. Tests, not library: nothing imports this
 // module (docs/test-value-audit.md §4.5).
 import logic; import bool; import nat; import list; import option; import pair; import char; import string; import tactic;
-import relation; import relation_props; import algebra_rel; import algebra; import regex; import regex_language; import regex_dfa;
+import relation; import relation_props; import algebra_rel; import algebra; import regex; import regex::language; import regex::dfa;
 import simp_laws; import simp; import list_pointwise; import bitvec; import vector;
 import proof_context;
 
