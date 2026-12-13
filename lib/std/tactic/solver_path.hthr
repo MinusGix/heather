@@ -75,6 +75,24 @@ fn path_reduct(f, y: Handle) → Tac<Handle> {
     }
 }
 
+// Both explicit and automatic paths check each motive and construct
+// the same congruence proof. Selection lives in the continuation.
+fn path_advance(h: Handle, eq: PathFact, go: Handle → Tac<Expr>) → Tac<Expr> {
+    let f <- match <- abstract_over(h, Hd(eq.lhs)) as λ _ => Tac<Handle> {
+        Accepted(f) => pure(f),
+        Refused(why) => fail("path: " ++ why, [At(Hd(eq.lhs), Tried("rewrite", "cannot abstract"))]),
+    };
+    let o <- open(f, "_").or_fail("path: ");
+    match o.dependent {
+        False => fail("path: unused equation", [At(eq.proof, Tried("rewrite", "left side missing"))]),
+        True => {
+            let next <- path_reduct(f, eq.rhs);
+            let rest <- go(next);
+            quote_term(path_step(${Hd(f)}, ${eq.proof}, $rest))
+        },
+    }
+}
+
 fn path_steps(h: Handle, facts: List<Expr>, guard: Handle → Expr → Tac<PathFact>) → Tac<Expr> {
     match facts {
         Nil => match <- view(h) {
@@ -83,19 +101,7 @@ fn path_steps(h: Handle, facts: List<Expr>, guard: Handle → Expr → Tac<PathF
         },
         Cons(e, es) => {
             let eq <- path_fact(h, e, guard);
-            let f <- match <- abstract_over(h, Hd(eq.lhs)) as λ _ => Tac<Handle> {
-                Accepted(f) => pure(f),
-                Refused(why) => fail("path: " ++ why, [At(Hd(eq.lhs), Tried("rewrite", "cannot abstract"))]),
-            };
-            let o <- open(f, "_").or_fail("path: ");
-            match o.dependent {
-                False => fail("path: unused equation", [At(e, Tried("rewrite", "left side missing"))]),
-                True => {
-                    let next <- path_reduct(f, eq.rhs);
-                    let rest <- path_steps(next, es, guard);
-                    quote_term(path_step(${Hd(f)}, ${eq.proof}, $rest))
-                },
-            }
+            path_advance(h, eq, λ next => path_steps(next, es, guard))
         },
     }
 }

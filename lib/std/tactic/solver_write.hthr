@@ -45,8 +45,8 @@ fn evidence_fields(s: SnapInfo, sources: List<EvidenceRule>) → Tac<List<TypedP
             match terms {
                 Nil => pure([]),
                 _ => {
-                    let g <- goal();
-                    let scope <- snapshot_at(g.target, terms, 0, 128).or_fail("evidence: ");
+                    let anchor <- pure(s.entry(s.target)).or_fail("evidence: ");
+                    let scope <- snapshot_at(anchor.handle, terms, 0, 128).or_fail("evidence: ");
                     collect_facts(scope.roots, λ i => match scope.entry(i) {
                         Refused(why) => fail(why, []),
                         Accepted(n) => prepare_proofs([Hd(n.handle)]),

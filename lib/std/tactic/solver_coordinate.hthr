@@ -1,0 +1,161 @@
+// Derive coordinates from one local equation. The first equation in the
+// theorem's inputs determines its parameters. The result is a pair of
+// equations, optionally conditional on local evidence.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import string;
+import pair;
+import tactic;
+import proof_context;
+import snapshot_query;
+import solver_write;
+import solver_path;
+
+record CoordinateRule { law: String }
+
+// Turn (x, y, ..., h: P(x,y), ...) into the pattern (x, y, ...) → P(x,y).
+fn coordinate_pattern(fuel: Nat, ty: Handle) → Tac<Expr> {
+    match fuel {
+        Zero => fail("auto_path: coordinate binder limit", []),
+        Succ(n) => match <- view(ty) {
+            HPi(dom) => match <- view(dom) {
+                HEq(_, _) => pure(Hd(dom)),
+                _ => {
+                    let o <- open(ty, "_").or_fail("auto_path: ");
+                    let more <- coordinate_pattern(n, o.body);
+                    pure(Pi(o.local.ref, more))
+                },
+            },
+            _ => fail("auto_path: coordinate rule needs an equation premise", []),
+        },
+    }
+}
+
+fn coordinate_args(slots: List<Option<Handle>>, f: Expr) → Checked<Expr> {
+    match slots {
+        Nil => Accepted(f),
+        Cons(slot, more) => match slot {
+            None => Refused("coordinate equation does not determine the parameters"),
+            Some(h) => coordinate_args(more, App(f, Hd(h))),
+        },
+    }
+}
+
+// Inspect both outputs in the opened scope. A sibling field read (p.snd
+// when only p.fst occurs) can refuse abstraction. Only a checked,
+// dependent motive creates a demand. No temporary binder escapes.
+fn coordinate_demand(h, result: Handle, known: List<PathFact>) → Tac<List<Bool>> {
+    let both <- lookup("logic::And").or_fail("auto_path: ");
+    let s <- snapshot_at(result, known.map(λ e => e.lhs), 1, 512).or_fail("auto_path: ");
+    let n <- pure(s.inspect(s.target)).or_fail("auto_path: ");
+    let valid = match n.head { SGlobal(r, _) => r.id.same(both.id), _ => False };
+    match Pair(valid, n.args ++ n.hidden) {
+        Pair(True, Cons(a, Cons(b, Nil))) => collect_facts<Nat, Bool>([a, b], λ i => {
+            let e <- pure(s.inspect(i)).or_fail("auto_path: ");
+            match Pair(e.head, e.args) {
+                // A supplied coordinate takes precedence over derivation.
+                Pair(SEq, Cons(x, _)) => match s.roots.any_bit(λ j => j.same(x)) {
+                    True => pure([False]),
+                    False => {
+                        let lhs <- pure(s.entry(x)).or_fail("auto_path: ");
+                        match <- abstract_over(h, Hd(lhs.handle)) {
+                            Refused(_) => pure([False]),
+                            Accepted(f) => {
+                                let o <- open(f, "_").or_fail("auto_path: ");
+                                pure([o.dependent])
+                            },
+                        }
+                    },
+                },
+                _ => fail("auto_path: expected a coordinate equation", []),
+            }
+        }),
+        _ => fail("auto_path: coordinate rule must return two equations", []),
+    }
+}
+
+// Exact local premises take priority over projections of the same facts.
+// Only expose a conjunction if one component is the requested premise.
+fn coordinate_premise(ty: Handle, evidence: List<EvidenceRule>, law: String) → Tac<Expr> {
+    let ls <- locals();
+    let s <- snapshot_for(GoalInfo(ty, ls), 1, 512).or_fail("auto_path: ");
+    let direct = s.locals.filter(λ l => l.ty.same(s.target));
+    let hits <- match direct as λ _ => Tac<List<Expr>> {
+        Nil => {
+            let both <- lookup("logic::And").or_fail("auto_path: ");
+            let records <- pure(query_all<SnapLocal, SnapLocal>(s.locals, λ l => {
+                let n <- s.inspect(l.ty);
+                let ok = match n.head {
+                    SGlobal(r, _) => !r.id.same(both.id) || (n.args ++ n.hidden).any_bit(λ i => i.same(s.target)),
+                    _ => False,
+                };
+                Accepted(match ok { True => Some(l), False => None })
+            })).or_fail("auto_path: ");
+            let fs <- evidence_fields(s with { locals = records }, Cons(EvidenceRule("logic::And"), evidence));
+            let rows <- snapshot_at(ty, fs.map(λ p => p.ty), 0, 0).or_fail("auto_path: ");
+            pure(fs.zip(rows.roots).filter(λ p => p.snd.same(rows.target)).map(λ p => p.fst.proof))
+        },
+        _ => pure(direct.map(λ l => Local(l.local.ref))),
+    };
+    match hits {
+        Cons(p, Nil) => pure(p),
+        Nil => fail("auto_path: missing coordinate premise", [At(Hd(ty), Tried(law, "no matching evidence"))]),
+        _ => fail("auto_path: ambiguous coordinate premise", [At(Hd(ty), Tried(law, "multiple matches"))]),
+    }
+}
+
+// Specialize each successive premise in the caller's scope. Projected
+// evidence for a later premise must never refer to a planning binder.
+fn coordinate_apply(bs: List<Opened>, f: Expr, ty: Handle, evidence: List<EvidenceRule>, law: String) → Tac<Expr> {
+    match bs {
+        Nil => pure(f),
+        Cons(_, more) => match <- view(ty) {
+            HPi(dom) => {
+                let p <- coordinate_premise(dom, evidence, law);
+                let next = App(f, p);
+                match more {
+                    Nil => pure(next),
+                    _ => coordinate_apply(more, next, <- infer(next).or_fail("auto_path: "), evidence, law),
+                }
+            },
+            _ => fail("auto_path: expected a coordinate premise", []),
+        },
+    }
+}
+
+fn derive_coordinates(h: Handle, rule: CoordinateRule, es: List<PathFact>, evidence: List<EvidenceRule>) → Tac<List<PathFact>> {
+    let r <- lookup(rule.law).or_fail("auto_path: ");
+    let ty <- infer(Global(r)).or_fail("auto_path: ");
+    let pattern <- as_type(<- coordinate_pattern(12, ty)).or_fail("auto_path: ");
+    collect_facts(es, λ e => {
+        let anchor <- infer(e.proof).or_fail("auto_path: ");
+        match <- match_conclusion(pattern, anchor) {
+            Refused(_) => pure([]),
+            Accepted(slots) => {
+                let f <- pure(coordinate_args(slots, Global(r))).or_fail("auto_path: ");
+                let applied = App(f, e.proof);
+                let partial <- infer(applied).or_fail("auto_path: ");
+                let stmt <- statement_view(4, partial);
+                let demand <- coordinate_demand(h, stmt.result, es);
+                match demand.any_bit(λ d => d) {
+                    False => pure([]),
+                    True => {
+                        let proof <- coordinate_apply(stmt.binders, applied, partial, evidence, rule.law);
+                        let fs <- fields(proof).or_fail("auto_path: ");
+                        let used = fs.fields.zip(demand).filter(λ p => p.snd);
+                        collect_facts<FieldProj, PathFact>(used.map(λ p => p.fst), λ field => {
+                            let eq <- infer(Hd(field.term)).or_fail("auto_path: ");
+                            match <- view(eq) {
+                                HEq(x, y) => pure([PathFact(x, y, Hd(field.term))]),
+                                _ => fail("auto_path: expected a coordinate equation", []),
+                            }
+                        })
+                    },
+                }
+            },
+        }
+    })
+}
