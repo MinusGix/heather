@@ -1018,3 +1018,237 @@ fn tactic_world_slice_replay_and_only_and_tactic_edit_invalidation() {
 
     let _ = std::fs::remove_dir_all(cache);
 }
+
+/// Under `ImageFreshness::AcceptStale`, a module with `import … for tactics;`
+/// relocates via `WorldRecord` when an ordinary dependency shifts (even keeping
+/// deferred tactic-only modules unmaterialized), and refuses relocation when
+/// a tactic-only dependency changes (`SourceKey::for_source_with_tactics`).
+#[test]
+fn tactic_world_module_relocates_on_accept_stale_and_invalidates_on_tactic_edit() {
+    let cache = temp("tactic-stale-reloc");
+    let ord_v1 = module("ord", "fn base_val() -> Nat { 7 }\n");
+    let ord_v2 = module(
+        "ord",
+        "fn base_val() -> Nat { 7 }\ntheorem unrelated(): 0 = 0 { refl }\n",
+    );
+    let t_v1 = module("t_helper", "fn tac_val() -> Nat { 1 }\n");
+    let t_v2 = module("t_helper", "fn tac_val() -> Nat { 2 }\n");
+    let user = module(
+        "user",
+        "import ord;\nimport t_helper for tactics;\ntheorem t1(): base_val() = 7 { refl }\n",
+    );
+
+    // 1. Cold exact build publishes `user` with its tactic-keyed WorldRecord.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        for m in [&ord_v1, &t_v1, &user] {
+            let out = session.check(&mut elab, m, LintProfile::Default);
+            assert!(out.errors.is_empty(), "{}: {:?}", m.name, out.errors);
+        }
+    }
+
+    // 2. Append an unrelated theorem to `ord` under AcceptStale: `user`
+    //    relocates onto `ord_v2` WITHOUT materializing deferred `t_helper`!
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone()))
+            .without_process_world()
+            .with_freshness(ImageFreshness::AcceptStale);
+        assert!(session.check(&mut elab, &ord_v2, LintProfile::Default).errors.is_empty());
+        assert!(session.try_defer_tactic_module(&t_v1, LintProfile::Default, None, None));
+        let out = session.check(&mut elab, &user, LintProfile::Default);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(out.replayed, "expected stale relocation replay");
+        assert_eq!(session.relocated(), 1);
+        assert!(
+            out.notices.iter().any(|n| n.kind == CacheNoticeKind::Relocated),
+            "{:?}",
+            out.notices
+        );
+        assert_eq!(
+            session.deferred_tactic_modules(),
+            1,
+            "stale relocation must keep deferred tactic-only modules unmaterialized"
+        );
+    }
+
+    // 3. Edit `t_helper` (`t_v2`): tactic-world SourceKey changes so `user`
+    //    must NOT relocate and instead elaborates fresh over `t_v2`.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone()))
+            .without_process_world()
+            .with_freshness(ImageFreshness::AcceptStale);
+        assert!(session.check(&mut elab, &ord_v2, LintProfile::Default).errors.is_empty());
+        assert!(session.check(&mut elab, &t_v2, LintProfile::Default).errors.is_empty());
+        let out = session.check(&mut elab, &user, LintProfile::Default);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(!out.replayed, "edited tactic module must not relocate");
+        assert_eq!(session.relocated(), 0);
+    }
+
+    let _ = std::fs::remove_dir_all(cache);
+}
+
+/// `SemanticSession::prepare_parallel` checks modules with `import … for tactics;`
+/// on worker threads (both cold elaboration, warm vouched hits keeping tactic
+/// modules deferred, edited slice-replay over `wide`, and tactic-leak refusal).
+#[test]
+fn prepare_parallel_spawns_and_commits_tactic_world_modules() {
+    let cache = temp("tactic-parallel");
+    let ord = module("ord", "fn base_val() -> Nat { 7 }\n");
+    let t_helper = module("t_helper", "fn tac_val() -> Nat { 9 }\n");
+    let user_v1 = module(
+        "user",
+        "import ord;\nimport t_helper for tactics;\n\
+         theorem t1(): base_val() = 7 { refl }\n\
+         theorem t2(): 2 = 2 { refl }\n",
+    );
+    let user_v2 = module(
+        "user",
+        "import ord;\nimport t_helper for tactics;\n\
+         theorem t1(): base_val() = 7 { refl }\n\
+         theorem t2(): 3 = 3 { refl }\n",
+    );
+    let client = module("client", "import user;\ntheorem ok(): t1() = t1() { refl }\n");
+    let leaky = module(
+        "leaky",
+        "import ord;\nimport t_helper for tactics;\nfn bad() -> Nat { tac_val() }\n",
+    );
+
+    // 1. Cold parallel build spawns `user_v1` onto a worker thread and commits cleanly.
+    let gate: std::sync::Arc<dyn heather_elab::gate::KernelGate> =
+        std::sync::Arc::new(heather_cache::Cache::in_process());
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        elab.set_gate(std::sync::Arc::clone(&gate));
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.check(&mut elab, &ord, LintProfile::Default).errors.is_empty());
+        assert!(session.check(&mut elab, &t_helper, LintProfile::Default).errors.is_empty());
+        let prepared = match session.prepare_parallel(
+            &mut elab,
+            2,
+            &user_v1,
+            LintProfile::Default,
+            Some(&["ord".into(), "t_helper".into()]),
+            1,
+        ) {
+            heather_cli::semantic::ParallelPlan::Spawn(p) => p,
+            heather_cli::semantic::ParallelPlan::Done(_) => panic!("expected Spawn on cold run, got Done"),
+            heather_cli::semantic::ParallelPlan::Serial => panic!("expected Spawn for tactic module, got Serial"),
+        };
+        let completed = std::thread::spawn(move || prepared.execute(false)).join().unwrap();
+        let out = session.commit_parallel(completed);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(!out.replayed);
+
+        // Downstream client checks cleanly over `user_v1`'s canon world.
+        let cout = session.check(&mut elab, &client, LintProfile::Default);
+        assert!(cout.errors.is_empty(), "{:?}", cout.errors);
+    }
+
+    // 2a. Warm parallel run with a verdict gate and deferred `t_helper` resolves
+    //     `user_v1` as `Done` via vouched hit without materializing `t_helper`.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        elab.set_gate(std::sync::Arc::clone(&gate));
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.check(&mut elab, &ord, LintProfile::Default).errors.is_empty());
+        assert!(session.try_defer_tactic_module(&t_helper, LintProfile::Default, None, None));
+        let out = match session.prepare_parallel(
+            &mut elab,
+            2,
+            &user_v1,
+            LintProfile::Default,
+            Some(&["ord".into(), "t_helper".into()]),
+            1,
+        ) {
+            heather_cli::semantic::ParallelPlan::Done(o) => o,
+            heather_cli::semantic::ParallelPlan::Spawn(_) => panic!("expected Done on vouched warm hit, got Spawn"),
+            heather_cli::semantic::ParallelPlan::Serial => panic!("expected Done on vouched warm hit, got Serial"),
+        };
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(out.replayed);
+        assert_eq!(session.deferred_tactic_modules(), 1);
+    }
+
+    // 2b. Even without a verdict gate, a warm exact-build hit stays unmaterialized
+    //     by falling back to `check_over_tactic_world`'s canon replay.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.check(&mut elab, &ord, LintProfile::Default).errors.is_empty());
+        assert!(session.try_defer_tactic_module(&t_helper, LintProfile::Default, None, None));
+        assert!(matches!(
+            session.prepare_parallel(
+                &mut elab,
+                2,
+                &user_v1,
+                LintProfile::Default,
+                Some(&["ord".into(), "t_helper".into()]),
+                1,
+            ),
+            heather_cli::semantic::ParallelPlan::Serial
+        ));
+        let out = session.check_with_imports(
+            &mut elab,
+            &user_v1,
+            LintProfile::Default,
+            Some(&["ord".into(), "t_helper".into()]),
+        );
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(out.replayed);
+        assert_eq!(session.deferred_tactic_modules(), 1);
+    }
+
+    // 3. Edit `user_v1` -> `user_v2` with deferred `t_helper`: `prepare_parallel`
+    //    materializes `t_helper`, spawns `user_v2` on a worker thread, and
+    //    slice-replays unchanged declarations (`2 imports + t1`).
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.check(&mut elab, &ord, LintProfile::Default).errors.is_empty());
+        assert!(session.try_defer_tactic_module(&t_helper, LintProfile::Default, None, None));
+        let prepared = match session.prepare_parallel(
+            &mut elab,
+            2,
+            &user_v2,
+            LintProfile::Default,
+            Some(&["ord".into(), "t_helper".into()]),
+            1,
+        ) {
+            heather_cli::semantic::ParallelPlan::Spawn(p) => p,
+            heather_cli::semantic::ParallelPlan::Done(_) => panic!("expected Spawn on edit, got Done"),
+            heather_cli::semantic::ParallelPlan::Serial => panic!("expected Spawn on edit, got Serial"),
+        };
+        let completed = std::thread::spawn(move || prepared.execute(false)).join().unwrap();
+        let out = session.commit_parallel(completed);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert_eq!(out.replayed_items, 3, "2 imports + t1 should slice-replay on worker thread");
+    }
+
+    // 4. Parallel worker also refuses a tactic-only module that leaks a tactic binding.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.check(&mut elab, &ord, LintProfile::Default).errors.is_empty());
+        assert!(session.check(&mut elab, &t_helper, LintProfile::Default).errors.is_empty());
+        let prepared = match session.prepare_parallel(
+            &mut elab,
+            2,
+            &leaky,
+            LintProfile::Default,
+            Some(&["ord".into(), "t_helper".into()]),
+            1,
+        ) {
+            heather_cli::semantic::ParallelPlan::Spawn(p) => p,
+            _ => panic!("expected Spawn for leaky tactic module"),
+        };
+        let completed = std::thread::spawn(move || prepared.execute(false)).join().unwrap();
+        let out = session.commit_parallel(completed);
+        assert!(!out.errors.is_empty(), "expected error on leaked tactic-only binding");
+    }
+
+    let _ = std::fs::remove_dir_all(cache);
+}

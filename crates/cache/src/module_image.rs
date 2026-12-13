@@ -178,6 +178,36 @@ impl SourceKey {
         }]);
         Self(h.finish())
     }
+
+    /// [`Self::for_source`] for a module with tactic-only imports (`import … for tactics;`):
+    /// includes the ordered interface hashes of the tactic-only dependency
+    /// closure (`wide \ canon`) so a stale-relocation candidate is only ever
+    /// considered when the tactic world itself is unchanged.
+    pub fn for_source_with_tactics(
+        module: &str,
+        source: &str,
+        lint_profile: LintProfile,
+        tactic_identities: &[[u8; 32]],
+    ) -> Self {
+        if tactic_identities.is_empty() {
+            return Self::for_source(module, source, lint_profile);
+        }
+        let mut h = Sha256::new();
+        h.update(DOMAIN_SOURCE);
+        h.update(&heather_elab::image_format());
+        put_bytes(&mut h, module.as_bytes());
+        h.update(&sha256(source.as_bytes()));
+        h.update(&[match lint_profile {
+            LintProfile::Default => 0,
+            LintProfile::Stdlib => 1,
+        }]);
+        h.update(b"heather/tactic-source/1\0");
+        h.update(&(tactic_identities.len() as u64).to_le_bytes());
+        for id in tactic_identities {
+            h.update(id);
+        }
+        Self(h.finish())
+    }
 }
 
 /// What an image records about the dependency world it was elaborated over,

@@ -511,16 +511,26 @@ closures or pollute user scopes:
      `wide` (recovering automatically if a tactic `.hmi` was corrupted on disk,
      and keeping tactic-only modules out of `process_world`).
 5. **Declaration-slice replay and `--only`:** on a cache miss (or `--only`)
-   with unchanged tactic dependencies, `check_over_tactic_world` looks up the
-   module's previous `canon` image keyed by its combined `canon + wide`
-   dependency identity (`publish_latest`), relocates that previous delta onto
-   `wide`, and replays unchanged declarations without re-running their `by`
-   tactics. Any edit to a tactic-only dependency changes the combined key and
-   invalidates slice replay so all declarations re-elaborate over the new tactic
-   world.
-6. **Remaining limitations:** modules with tactic-only imports skip stale
-   relocation and are checked serially; source files of tactic-only closures are
-   still scanned by the loader on `--no-daemon` runs to hash source changes.
+   with unchanged tactic dependencies, `check_over_tactic_world` (and
+   `PreparedModule::execute`) looks up the module's previous `canon` image keyed
+   by its combined `canon + wide` dependency identity (`publish_latest`),
+   relocates that previous delta onto `wide`, and replays unchanged declarations
+   without re-running their `by` tactics. Any edit to a tactic-only dependency
+   changes the combined key and invalidates slice replay so all declarations
+   re-elaborate over the new tactic world.
+6. **Parallel worker checking and stale early-cutoff relocation:**
+   - `SemanticSession::prepare_parallel_resident` checks tactic-world modules on
+     worker threads via `PreparedTacticWorld` (keeping warm hits deferred via
+     `try_hot_hit` / `try_vouched_hit`, and materializing deferred tactic
+     modules only on a miss before spawning).
+   - Under `ImageFreshness::AcceptStale`, tactic-world modules record a
+     `WorldRecord` over `canon` under `SourceKey::for_source_with_tactics`
+     (binding the exact interface hashes of `wide \ canon`), so an unrelated
+     upstream edit in an ordinary import relocates cleanly onto the new `canon`
+     world without even materializing deferred tactic-only modules, while any
+     edit to a tactic-only module invalidates relocation.
+7. **Remaining limitation:** source files of tactic-only closures are still
+   scanned by the loader on `--no-daemon` runs to hash source changes.
 
 ---
 
