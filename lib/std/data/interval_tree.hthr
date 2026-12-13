@@ -2892,6 +2892,10 @@ fn IntervalTree::lookup<V>(self t: IntervalTree<V>, iv: Interval) → Option<V> 
     iv_lookup(t.tree, iv)
 }
 
+fn IntervalTree::get<V>(self t: IntervalTree<V>, iv: Interval) → Option<V> {
+    t.lookup(iv)
+}
+
 fn IntervalTree::Has<V>(self t: IntervalTree<V>, iv: Interval) → Type {
     (t.lookup(iv)).IsSome()
 }
@@ -2901,6 +2905,10 @@ fn IntervalTree::contains<V>(self t: IntervalTree<V>, iv: Interval) → Bool {
         None => False,
         Some(_) => True,
     }
+}
+
+fn IntervalTree::has<V>(self t: IntervalTree<V>, iv: Interval) → Bool {
+    t.contains(iv)
 }
 
 fn IntervalTree::at<V>(self t: IntervalTree<V>, iv: Interval) → When<V, t.Has(iv)> {
@@ -2980,6 +2988,18 @@ theorem IntervalTree::len_eq_count<V>(t: IntervalTree<V>): t.len() = t.tree.coun
 
 theorem IntervalTree::lookup_empty<V>(iv: Interval): IntervalTree::empty<V>().lookup(iv) = None { refl }
 
+theorem IntervalTree::get_eq_lookup<V>(t: IntervalTree<V>, iv: Interval): t.get(iv) = t.lookup(iv) { refl }
+
+theorem IntervalTree::has_eq_contains<V>(t: IntervalTree<V>, iv: Interval): t.has(iv) = t.contains(iv) { refl }
+
+theorem IntervalTree::get_empty<V>(iv: Interval): IntervalTree::empty<V>().get(iv) = None { refl }
+
+theorem IntervalTree::has_empty<V>(iv: Interval): IntervalTree::empty<V>().has(iv) = False { refl }
+
+theorem IntervalTree::not_has_empty<V>(iv: Interval): ¬IntervalTree::empty<V>().Has(iv) {
+    Option::not_is_some_of_eq_none((IntervalTree::empty<V>()).lookup(iv), refl)
+}
+
 theorem IntervalTree::lookup_clear<V>(t: IntervalTree<V>, iv: Interval): t.clear().lookup(iv) = None { refl }
 
 theorem IntervalTree::lookup_singleton_same<V>(iv: Interval, v: V):
@@ -3056,6 +3076,11 @@ theorem IntervalTree::contains_reflects<V>(t: IntervalTree<V>, iv: Interval):
         None => And(λ h => absurd(h), λ _ f => f),
         Some(_) => And(λ _ => trivial, λ hf _ => absurd(hf)),
     }
+}
+
+theorem IntervalTree::has_reflects<V>(t: IntervalTree<V>, iv: Interval):
+    Reflects(t.Has(iv), t.has(iv)) {
+    IntervalTree::contains_reflects(t, iv)
 }
 
 theorem IntervalTree::is_empty_reflects<V>(t: IntervalTree<V>):
@@ -3446,6 +3471,16 @@ register def iv_tree_remove_rules: GrindRule = grind_rule(name_of(IntervalTree::
 
 register def iv_tree_clear_rules: GrindRule = grind_rule(name_of(IntervalTree::clear), Rewrite, [
     name_of(IntervalTree::lookup_clear),
+]);
+
+register def iv_tree_get_rules: GrindRule = grind_rule(name_of(IntervalTree::get), Rewrite, [
+    name_of(IntervalTree::get_eq_lookup),
+    name_of(IntervalTree::get_empty),
+]);
+
+register def iv_tree_has_rules: GrindRule = grind_rule(name_of(IntervalTree::has), Rewrite, [
+    name_of(IntervalTree::has_eq_contains),
+    name_of(IntervalTree::has_empty),
 ]);
 
 // ---------------------------------------------------------------------------

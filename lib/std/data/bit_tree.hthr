@@ -1487,6 +1487,12 @@ fn BitTree::contains(self t: BitTree, x: Nat) → Bool {
     }
 }
 
+fn BitTree::has(self t: BitTree, x: Nat) → Bool {
+    t.contains(x)
+}
+
+theorem BitTree::has_eq_contains(t: BitTree, x: Nat): t.has(x) = t.contains(x) { refl }
+
 fn BitTree::Mem(self t: BitTree, x: Nat) → Type {
     x < 4096 ∧ word_at(t.leaves, x.div(64)).bit_at(x.mod(64)) = True
 }
@@ -1524,6 +1530,14 @@ theorem BitTree::contains_empty(x: Nat): BitTree::empty().contains(x) = False {
         True => trans(cong_fn(λ w => w.bit_at(mod64(x)), word_at_nil(div64(x))), BitVec::bit_at_zero(64, mod64(x))),
         False => refl,
     }
+}
+
+theorem BitTree::has_reflects(t: BitTree, x: Nat): Reflects(t.Mem(x), t.has(x)) {
+    BitTree::contains_reflects(t, x)
+}
+
+theorem BitTree::has_empty(x: Nat): BitTree::empty().has(x) = False {
+    BitTree::contains_empty(x)
 }
 
 theorem BitTree::not_mem_empty(x: Nat): ¬BitTree::empty().Mem(x) {
@@ -3354,6 +3368,111 @@ theorem BitTree::from_list_to_list_mem(t: BitTree, y: Nat):
     )
 }
 
+// `init_range(k)`: dense bit-tree containing `{0, ..., min(k, 4096) - 1}`.
+fn init_range_go(n: Nat) → BitTree {
+    match n {
+        Zero => BitTree::empty(),
+        Succ(m) => init_range_go(m).insert(m),
+    }
+}
+
+fn BitTree::init_range(k: Nat) → BitTree {
+    if k.leb(4096) { init_range_go(k) } else { init_range_go(4096) }
+}
+
+theorem mem_init_range_go_iff(n: Nat): (x: Nat) →
+    (init_range_go(n).Mem(x) ↔ (x < n ∧ x < 4096))
+{
+    match n {
+        Zero => λ x => Iff(
+            λ m => false_elim(BitTree::not_mem_empty(x, m)),
+            λ p => { let _lt = p.left; false_elim({ omega }) },
+        ),
+        Succ(m) => λ x => {
+            let ins = BitTree::mem_insert_iff(init_range_go(m), m, x);
+            let rec = mem_init_range_go_iff(m, x);
+            Iff(
+                λ mx => match ins.mp(mx) {
+                    Inl(eqm) => {
+                        let e = eqm.left;
+                        let lt = eqm.right;
+                        And({ omega(e) }, { omega(e, lt) })
+                    },
+                    Inr(mr) => {
+                        let ⟨xm, x4096⟩ = rec.mp(mr);
+                        And({ omega(xm) }, x4096)
+                    },
+                },
+                λ p => {
+                    let ⟨xlt, x4096⟩ = p;
+                    match Nat::eq_dec(x, m) {
+                        Inl(eq) => ins.mpr(Inl(And(eq, { omega(eq, x4096) }))),
+                        Inr(ne) => ins.mpr(Inr(rec.mpr(And({ omega(xlt, ne) }, x4096)))),
+                    }
+                },
+            )
+        },
+    }
+}
+
+theorem count_init_range_go(n: Nat): n <= 4096 → init_range_go(n).count() = n {
+    match n {
+        Zero => λ _ => refl,
+        Succ(m) => λ hle => {
+            let ih = count_init_range_go(m, { omega(hle) });
+            let nm: ¬init_range_go(m).Mem(m) = λ mm => {
+                let ⟨mlt, _⟩ = (mem_init_range_go_iff(m, m)).mp(mm);
+                omega(mlt)
+            };
+            let cf = BitTree::count_insert_fresh(init_range_go(m), m, { omega(hle) }, nm);
+            omega(cf, ih)
+        },
+    }
+}
+
+theorem BitTree::mem_init_range_iff(k, x: Nat):
+    BitTree::init_range(k).Mem(x) ↔ (x < k ∧ x < 4096)
+{
+    match hb: k.leb(4096) {
+        True => {
+            let eq_go: (BitTree::init_range(k) = init_range_go(k)) =
+                j(sym(hb), λ b _ => (if b { init_range_go(k) } else { init_range_go(4096) }) = init_range_go(k), refl);
+            rewrite eq_go;
+            mem_init_range_go_iff(k, x)
+        },
+        False => {
+            let eq_go: (BitTree::init_range(k) = init_range_go(4096)) =
+                j(sym(hb), λ b _ => (if b { init_range_go(k) } else { init_range_go(4096) }) = init_range_go(4096), refl);
+            rewrite eq_go;
+            let nle: ¬(k <= 4096) = k.not_le_of_leb(4096, hb);
+            let go = mem_init_range_go_iff(4096, x);
+            Iff(
+                λ mx => {
+                    let ⟨_, x4096⟩ = go.mp(mx);
+                    And({ omega(nle, x4096) }, x4096)
+                },
+                λ p => go.mpr(And(p.right, p.right)),
+            )
+        },
+    }
+}
+
+theorem BitTree::has_init_range_true(k, x: Nat, hx: x < k, h4096: x < 4096):
+    BitTree::init_range(k).has(x) = True
+{
+    let mem = (BitTree::mem_init_range_iff(k, x)).mpr(And(hx, h4096));
+    set_true_of(BitTree::has_reflects(BitTree::init_range(k), x), mem)
+}
+
+theorem BitTree::count_init_range(k: Nat, hk: k <= 4096):
+    BitTree::init_range(k).count() = k
+{
+    let ht: (k.leb(4096) = True) = k.leb_true(4096, hk);
+    let eq_go: (BitTree::init_range(k) = init_range_go(k)) =
+        j(sym(ht), λ b _ => (if b { init_range_go(k) } else { init_range_go(4096) }) = init_range_go(k), refl);
+    trans(cong_fn(λ t => t.count(), eq_go), count_init_range_go(k, hk))
+}
+
 // ---------------------------------------------------------------------------
 // 12. `dec_set` instances (enabling Heather's `sets` tactic on `BitTree`!)
 
@@ -3436,6 +3555,18 @@ register def bit_tree_contains_rules: GrindRule = grind_rule(name_of(BitTree::co
     name_of(BitTree::contains_diff),
 ]);
 
+register def bit_tree_has_rules: GrindRule = grind_rule(name_of(BitTree::has), Rewrite, [
+    name_of(BitTree::has_eq_contains),
+    name_of(BitTree::has_empty),
+    name_of(BitTree::has_init_range_true),
+    name_of(BitTree::contains_empty),
+    name_of(BitTree::contains_insert_same),
+    name_of(BitTree::contains_remove_same),
+    name_of(BitTree::contains_union),
+    name_of(BitTree::contains_inter),
+    name_of(BitTree::contains_diff),
+]);
+
 register def bit_tree_count_rules: GrindRule = grind_rule(name_of(BitTree::count), Rewrite, [
     name_of(BitTree::count_empty),
     name_of(BitTree::count_clear),
@@ -3443,6 +3574,7 @@ register def bit_tree_count_rules: GrindRule = grind_rule(name_of(BitTree::count
     name_of(BitTree::count_insert_dup),
     name_of(BitTree::count_remove_present),
     name_of(BitTree::count_remove_absent),
+    name_of(BitTree::count_init_range),
 ]);
 
 register def bit_tree_is_empty_rules: GrindRule = grind_rule(name_of(BitTree::is_empty), Rewrite, [

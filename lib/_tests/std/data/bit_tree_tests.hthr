@@ -359,3 +359,77 @@ theorem bt_symbolic_next_ge_le_prev_le(t: BitTree, x, lo, hi: Nat,
     let ⟨_, x_le_hi, _⟩ = BitTree::next_ge_some(t, x, hi, hhi);
     omega(lo_le_x, x_le_hi)
 }
+
+// ---------------------------------------------------------------------------
+// 9. `BitTree::has` standardization and `BitTree::init_range`
+
+theorem bt_has_0(): bt_bounds.has(0) = True { refl }
+theorem bt_has_2(): bt_bounds.has(2) = False { refl }
+theorem bt_has_4095(): bt_bounds.has(4095) = True { refl }
+theorem bt_has_4096(): bt_bounds.has(4096) = False { refl }
+theorem bt_empty_has_0(): BitTree::empty().has(0) = False { refl }
+
+theorem bt_sym_has_eq_contains(t: BitTree, x: Nat): t.has(x) = t.contains(x) {
+    BitTree::has_eq_contains(t, x)
+}
+
+theorem bt_sym_has_reflects(t: BitTree, x: Nat): t.has(x) = True ↔ t.Mem(x) {
+    reflects_true_iff(BitTree::has_reflects(t, x))
+}
+
+theorem bt_sym_has_empty(x: Nat): BitTree::empty().has(x) = False {
+    BitTree::has_empty(x)
+}
+
+// Concrete `init_range` evaluation (empty, small, cross-word boundary).
+theorem bt_init_range_0_empty(): BitTree::init_range(0).is_empty() = True { refl }
+theorem bt_init_range_0_count(): BitTree::init_range(0).count() = 0 { refl }
+theorem bt_init_range_5_list(): BitTree::init_range(5).to_list() = [0, 1, 2, 3, 4] { refl }
+theorem bt_init_range_5_count(): BitTree::init_range(5).count() = 5 { refl }
+theorem bt_init_range_5_has_4(): BitTree::init_range(5).has(4) = True { refl }
+theorem bt_init_range_5_has_5(): BitTree::init_range(5).has(5) = False { refl }
+
+def bt_range70: BitTree = BitTree::init_range(70);
+theorem bt_init_range_70_count(): bt_range70.count() = 70 { refl }
+theorem bt_init_range_70_has_0(): bt_range70.has(0) = True { refl }
+theorem bt_init_range_70_has_63(): bt_range70.has(63) = True { refl }
+theorem bt_init_range_70_has_64(): bt_range70.has(64) = True { refl }
+theorem bt_init_range_70_has_69(): bt_range70.has(69) = True { refl }
+theorem bt_init_range_70_has_70(): bt_range70.has(70) = False { refl }
+theorem bt_init_range_70_min(): bt_range70.min() = Some(0) { refl }
+theorem bt_init_range_70_max(): bt_range70.max() = Some(69) { refl }
+
+// Symbolic `init_range` laws & `by cs_grind()` with `BitTree::has` and `init_range`.
+theorem bt_sym_mem_init_range_iff(k, x: Nat):
+    BitTree::init_range(k).Mem(x) ↔ (x < k ∧ x < 4096) {
+    BitTree::mem_init_range_iff(k, x)
+}
+
+theorem bt_sym_has_init_range_true(k, x: Nat, hx: x < k, h4096: x < 4096):
+    BitTree::init_range(k).has(x) = True {
+    BitTree::has_init_range_true(k, x, hx, h4096)
+}
+
+theorem bt_sym_count_init_range(k: Nat, hk: k <= 4096):
+    BitTree::init_range(k).count() = k {
+    BitTree::count_init_range(k, hk)
+}
+
+theorem bt_grind_has_empty(x: Nat): BitTree::empty().has(x) = False {
+    by cs_grind()
+}
+
+theorem bt_grind_has_insert_same(t: BitTree, x: Nat, hx: x < 4096):
+    t.insert(x).has(x) = True {
+    by cs_grind()
+}
+
+theorem bt_grind_has_remove_same(t: BitTree, x: Nat):
+    t.remove(x).has(x) = False {
+    by cs_grind()
+}
+
+theorem bt_grind_count_init_range(k: Nat, hk: k <= 4096):
+    BitTree::init_range(k).count() = k {
+    by cs_grind()
+}
