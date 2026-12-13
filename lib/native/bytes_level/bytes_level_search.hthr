@@ -604,16 +604,15 @@ theorem search_accepted(entries: List<RuleEntry>, p: Program, learners: List<Lea
 // Leaves merged
 
 // A body with each run of leaves in sequence as one leaf: placement writes
-// a node a leaf, and the replay's facts reach the end of a leaf, so a move
-// that reads an earlier node's fact needs the two in one leaf. It keeps
-// every node, so it is `Sim` at every view (`Body::merged_sim`).
-fn Body::merged(self body: Body) → Body {
+// a node per leaf. Run client passes once at each loop after merging its
+// body, from the innermost loop out. With no passes this keeps every node.
+fn Body::merged_with(self body: Body, passes: List<LoopPass>) → Body {
     match body {
         Leaf(instrs) => Leaf(instrs),
-        Seq(first, rest) => seq_join(first.merged(), rest.merged()),
-        Branch(condition, yes, no) => Branch(condition, yes.merged(), no.merged()),
+        Seq(first, rest) => seq_join(first.merged_with(passes), rest.merged_with(passes)),
+        Branch(condition, yes, no) => Branch(condition, yes.merged_with(passes), no.merged_with(passes)),
         Call(callee, arguments, results) => Call(callee, arguments, results),
-        Loop(inputs, parameters, inner, outputs) => Loop(inputs, parameters, inner.merged(), outputs),
+        Loop(inputs, parameters, inner, outputs) => Loop(inputs, parameters, run_passes(passes, inputs, parameters, outputs, inner.merged_with(passes)).body, outputs),
         Sys(call) => Sys(call),
         Exit(status) => Exit(status),
         Again(next) => Again(next),
@@ -621,22 +620,26 @@ fn Body::merged(self body: Body) → Body {
     }
 }
 
-fn Routine::merged(self r: Routine) → Routine { Routine(r.parameters, r.body.merged(), r.results) }
+fn Routine::merged_with(self r: Routine, passes: List<LoopPass>) → Routine { Routine(r.parameters, r.body.merged_with(passes), r.results) }
 
-fn routines_merged(routines: List<Routine>) → List<Routine> {
-    match routines { Nil => Nil, Cons(r, rest) => Cons(r.merged(), routines_merged(rest)) }
+fn routines_merged_with(routines: List<Routine>, passes: List<LoopPass>) → List<Routine> {
+    match routines { Nil => Nil, Cons(r, rest) => Cons(r.merged_with(passes), routines_merged_with(rest, passes)) }
 }
 
-fn Program::merged(self p: Program) → Program { Program(routines_merged(p.routines)) }
+fn Program::merged_with(self p: Program, passes: List<LoopPass>) → Program { Program(routines_merged_with(p.routines, passes)) }
 
-theorem Body::merged_sim(self body: Body): body.Sim(All, body.merged()) {
+theorem Body::merged_with_sim(self body: Body, passes: List<LoopPass>): body.Sim(All, body.merged_with(passes)) {
     match body {
         Leaf(instrs) => Exists(instrs, ⟨refl, leaf_sim_same(All, instrs, instrs_closed_all(instrs))⟩),
-        Seq(first, rest) => Exists(first.merged(), Exists(rest.merged(), ⟨Inr(refl), ⟨first.merged_sim(), rest.merged_sim()⟩⟩)),
-        Branch(_, yes, no) => Exists(yes.merged(), Exists(no.merged(), ⟨refl, ⟨refl, ⟨yes.merged_sim(), no.merged_sim()⟩⟩⟩)),
+        Seq(first, rest) => Exists(first.merged_with(passes), Exists(rest.merged_with(passes), ⟨Inr(refl), ⟨first.merged_with_sim(passes), rest.merged_with_sim(passes)⟩⟩)),
+        Branch(_, yes, no) => Exists(yes.merged_with(passes), Exists(no.merged_with(passes), ⟨refl, ⟨refl, ⟨yes.merged_with_sim(passes), no.merged_with_sim(passes)⟩⟩⟩)),
         Call(_, arguments, _) => ⟨refl, all_covers(word_views(arguments))⟩,
-        Loop(inputs, _, inner, _) => Exists(inner.merged(),
-            ⟨refl, ⟨all_covers(word_views(inputs)), ⟨all_covers(inner.turn_views()), inner.merged_sim()⟩⟩⟩),
+        Loop(inputs, parameters, inner, outputs) => {
+            let mid = inner.merged_with(passes);
+            let edit = run_passes(passes, inputs, parameters, outputs, mid);
+            Exists(edit.body, ⟨refl, ⟨all_covers(word_views(inputs)), ⟨all_covers(inner.turn_views()),
+                Exists(mid, ⟨inner.merged_with_sim(passes), edit.proof⟩)⟩⟩⟩)
+        },
         Sys(call) => ⟨refl, all_covers(call.demands())⟩,
         Exit(_) => ⟨refl, refl⟩,
         Again(_) => refl,
@@ -644,10 +647,18 @@ theorem Body::merged_sim(self body: Body): body.Sim(All, body.merged()) {
     }
 }
 
-theorem routines_merged_sim(routines: List<Routine>): RoutinesSim(routines, routines_merged(routines)) {
+theorem routines_merged_with_sim(routines: List<Routine>, passes: List<LoopPass>): RoutinesSim(routines, routines_merged_with(routines, passes)) {
     match routines {
         Nil => trivial,
-        Cons(r, rest) => ⟨Exists(All, Exists(r.body.merged(), ⟨refl, ⟨all_covers(word_views(r.results)), r.body.runs_alike(All, r.body.merged(), r.body.merged_sim())⟩⟩)),
-            routines_merged_sim(rest)⟩,
+        Cons(r, rest) => ⟨Exists(All, Exists(r.body.merged_with(passes), ⟨refl, ⟨all_covers(word_views(r.results)), r.body.runs_alike(All, r.body.merged_with(passes), r.body.merged_with_sim(passes))⟩⟩)),
+            routines_merged_with_sim(rest, passes)⟩,
     }
 }
+
+fn Body::merged(self body: Body) → Body { body.merged_with([]) }
+fn Routine::merged(self r: Routine) → Routine { r.merged_with([]) }
+fn routines_merged(rs: List<Routine>) → List<Routine> { routines_merged_with(rs, []) }
+fn Program::merged(self p: Program) → Program { p.merged_with([]) }
+
+theorem Body::merged_sim(self body: Body): body.Sim(All, body.merged()) { body.merged_with_sim([]) }
+theorem routines_merged_sim(rs: List<Routine>): RoutinesSim(rs, routines_merged(rs)) { routines_merged_with_sim(rs, []) }

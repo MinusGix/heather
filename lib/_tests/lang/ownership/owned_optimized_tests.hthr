@@ -7,6 +7,7 @@ import logic;
 import option;
 import list;
 import bytes_level;
+import bytes_level_agree;
 import bytes_level_replay;
 import bytes_level_search;
 import owned_plans;
@@ -23,3 +24,14 @@ theorem kept_runs_same(p: Program): RunsSame(p, Program(p.routines)) {
 // Merging the leaves keeps every node: the merged program runs as the
 // placed one, whatever the plan after it.
 theorem merged_runs_same(p: Program): RunsSame(p, owned_base(p, True)) { base_runs_same(p, True) }
+
+// The new empty leaf is observable in the IR but has no effect on a run.
+register def prefix: LoopPass = LoopPass(λ _ _ inner _ =>
+    Some(LoopEdit(Seq(Leaf([]), inner), SamePass(λ _ _ _ _ => refl, λ _ => refl))));
+
+fn single(inner: Body) → Program { Program([Routine([], Loop([], [], inner, []), [])]) }
+
+theorem registered_on_merge(): owned_base(single(Leave([])), True) = single(Seq(Leaf([]), Leave([]))) { refl }
+theorem no_opt_skips_pass(): owned_base(single(Leave([])), False) = single(Leave([])) { refl }
+theorem passes_compose(): owned_base(single(Again([])), True, passes := [prefix, LoopPass(λ _ _ _ _ => None), prefix]) =
+    single(Seq(Leaf([]), Seq(Leaf([]), Again([])))) { refl }

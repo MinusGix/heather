@@ -1,12 +1,9 @@
-// The plan `heather compile-owned` replays the placed program at
-// (crates/cli/src/owned.rs; owned_optimized.hthr states the composed
-// theorem at it): the placed program with its runs of leaves merged
-// (`Program::merged`), and the bytes level's baseline search
-// (`bytes_level_search::search`) at the client's registered rules and learners, or the
-// plan that keeps every node (`--no-optimize`), which replays to the placed
-// program itself (`bytes_level_search::replay_routines_kept`). The search
-// is trusted for nothing: the certificate checks that the placed program
-// replays at the plan written out.
+// The plan replayed by heather compile-owned (crates/cli/src/owned.rs).
+// Program::merged_with merges leaves and runs registered loop passes
+// before search sees the client's rules and learners. With --no-optimize
+// every node is kept (bytes_level_search::replay_routines_kept).
+// The certificate checks replay at the written plan. The composed theorem
+// in owned_optimized.hthr makes no assumptions about the search.
 import bytes_level::{run};
 import bytes_level_agree::{View};
 import bytes_level_replay::{replay};
@@ -21,21 +18,26 @@ import nat;
 import option;
 
 // Registry defaults are read at the call site, in the module importing
-// the client. Only the rule table, never the learners, is used by replay.
+// the client. Loop passes shape the input to both search and replay.
+// Learners only guide search.
 fn owned_rules(entries: List<RuleEntry> := registered(RuleEntry)) → List<Rule> { rules_with(entries) }
 
+// The staged probe spells this same input for large routines.
+fn owned_merged(r: Routine, passes: List<LoopPass> := registered(LoopPass)) → Routine { r.merged_with(passes) }
+
 // The program the plan is for: the placed one, its runs of leaves merged
-// where it is optimized (`Program::merged`) and does not allocate: the arena's
+// where it is optimized (`Program::merged_with`) and does not allocate: the arena's
 // lowering (`Program::lower_arena`) refuses an allocating program merged
 // (issues/bytes-level-passes.md).
-fn owned_base(q: Program, merge: Bool) → Program {
-    match merge { True => match q.allocates() { True => q, False => q.merged() }, False => q }
+fn owned_base(q: Program, merge: Bool, passes: List<LoopPass> := registered(LoopPass)) → Program {
+    match merge { True => match q.allocates() { True => q, False => q.merged_with(passes) }, False => q }
 }
 
 // The placed program (merged where `merge`) replayed at `plans`, where both
 // answer.
-fn placed_replayed(table: List<Rule> := rules_with(registered(RuleEntry)), o: Option<Program>, merge: Bool, plans: List<RoutinePlan>) → Option<Program> {
-    o.and_then(λ (q: Program) => replay(table, owned_base(q, merge), plans))
+fn placed_replayed(passes: List<LoopPass> := registered(LoopPass), table: List<Rule> := rules_with(registered(RuleEntry)),
+    o: Option<Program>, merge: Bool, plans: List<RoutinePlan>) → Option<Program> {
+    o.and_then(λ (q: Program) => replay(table, owned_base(q, merge, passes := passes), plans))
 }
 
 // Whether a routine's plan edits anything.
@@ -53,10 +55,10 @@ fn plans_compact(plans: List<RoutinePlan>) → List<RoutinePlan> {
 // The plan the pipeline replays: the search's, or the one that keeps every
 // node.
 fn owned_plans(o: Option<Program>, optimize: Bool, entries: List<RuleEntry> := registered(RuleEntry),
-    learners: List<Learner> := registered(Learner)) → List<RoutinePlan> {
+    learners: List<Learner> := registered(Learner), passes: List<LoopPass> := registered(LoopPass)) → List<RoutinePlan> {
     match o {
         None => Nil,
-        Some(q) => match optimize { True => plans_compact(search(entries, owned_base(q, True), learners := learners)), False => routines_kept(q.routines) },
+        Some(q) => match optimize { True => plans_compact(search(entries, owned_base(q, True, passes := passes), learners := learners)), False => routines_kept(q.routines) },
     }
 }
 

@@ -1138,10 +1138,69 @@ theorem seq_join_turn(first, rest: Body, w: Valuation()): seq_join(first, rest).
     }
 }
 
+// A loop observes both the run of its body and the turn selected by the
+// final words. Equality of the runs alone would allow Again → Leave.
+record SamePass(old, new: Body) {
+    runs: (blocks: Blocks) → (calls: Calls()) → (fuel: Nat) → (c: Config) →
+        new.run(blocks, calls, fuel, c) = old.run(blocks, calls, fuel, c),
+    turn: (w: Valuation()) → new.turn(w) = old.turn(w),
+}
+
+record LoopEdit(old: Body) {
+    body: Body,
+    proof: SamePass(old, body),
+}
+
+fn Body::unchanged(self old: Body) → LoopEdit(old) {
+    LoopEdit(old, SamePass(λ _ _ _ _ => refl, λ _ => refl))
+}
+
+record LoopPass {
+    recognize: (inputs, parameters: List<Typed>) → (inner: Body) → (outputs: List<Typed>) → Option<LoopEdit(inner)>,
+}
+
+// Look inside the continuing arm of a counted loop. The exit and the
+// header condition stay in place, including for an empty iteration space.
+fn guarded_edit(recognize: (work: Body) → Option<LoopEdit(work)>, body: Body) → Option<LoopEdit(body)> {
+    match body {
+        Seq(test, Branch(bit, work, exit)) => match recognize(work) {
+            None => None,
+            Some(edit) => Some(LoopEdit(Seq(test, Branch(bit, edit.body, exit)), SamePass(
+                λ blocks calls fuel c => Ran::then_cong(test.run(blocks, calls, fuel, c),
+                    λ a => Body::run(Branch(bit, edit.body, exit), blocks, calls, fuel, a),
+                    λ a => Body::run(Branch(bit, work, exit), blocks, calls, fuel, a),
+                    λ a => match a.locals.words(1, bit).head_bit() { True => edit.proof.runs(blocks, calls, fuel, a), False => refl }),
+                λ w => match w(1, bit).head_bit() { True => edit.proof.turn(w), False => refl }))),
+        },
+        _ => None,
+    }
+}
+
+fn LoopPass::guarded(recognize: (work: Body) → Option<LoopEdit(work)>) → LoopPass {
+    LoopPass(λ _ _ inner _ => guarded_edit(recognize, inner))
+}
+
+// Each recognizer gets the result of its predecessors exactly once.
+fn run_passes(passes: List<LoopPass>, inputs, parameters, outputs: List<Typed>) → (inner: Body) → LoopEdit(inner) {
+    match passes {
+        Nil => λ inner => inner.unchanged(),
+        Cons(pass, rest) => λ inner => match pass.recognize(inputs, parameters, inner, outputs) {
+            None => run_passes(rest, inputs, parameters, outputs, inner),
+            Some(edit) => {
+                let next = run_passes(rest, inputs, parameters, outputs, edit.body);
+                LoopEdit(next.body, SamePass(
+                    λ b f n c => trans(next.proof.runs(b, f, n, c), edit.proof.runs(b, f, n, c)),
+                    λ w => trans(next.proof.turn(w), edit.proof.turn(w))))
+            },
+        },
+    }
+}
+
 // `new` is `old` with its leaves replaced by leaves that keep agreement,
 // and every other part reads views that are read; a part in sequence may
 // be joined to the part after it (`seq_join`: its sequences in turn, a
-// leaf run as one with the leaf after it).
+// leaf run as one with the leaf after it). At a loop, the transformed
+// inner body may be further rewritten by a proved pass.
 fn Body::Sim(self old: Body, live: Live, new: Body) → Type {
     match old {
         Leaf(instrs) => Exists<List<Instr>>(λ instrs2 => (new = Leaf(instrs2)) ∧ LeafSim(live, instrs, instrs2)),
@@ -1152,7 +1211,7 @@ fn Body::Sim(self old: Body, live: Live, new: Body) → Type {
         Call(callee, arguments, results) => (new = Call(callee, arguments, results)) ∧ (live.covers(word_views(arguments)) = True),
         Loop(inputs, parameters, inner, outputs) => Exists<Body>(λ inner2 =>
             (new = Loop(inputs, parameters, inner2, outputs)) ∧ ((live.covers(word_views(inputs)) = True) ∧
-                ((live.covers(inner.turn_views()) = True) ∧ inner.Sim(live, inner2)))),
+                ((live.covers(inner.turn_views()) = True) ∧ Exists<Body>(λ mid => inner.Sim(live, mid) ∧ SamePass(mid, inner2))))),
         Sys(call) => (new = Sys(call)) ∧ (live.covers(call.demands()) = True),
         Exit(status) => (new = Exit(status)) ∧ (live.has(64, status) = True),
         Again(next) => new = Again(next),
@@ -1269,12 +1328,16 @@ theorem Body::run_sim(self old: Body, live: Live, blocks: Blocks, calls, calls2:
                                 ran_of_then(locals_agree(live), config_agree(live), bind_values_agree(live, results, ans.words, a.locals, b.locals, agree.locals), refl,
                                     λ l l2 hl => ConfigAgree(locals := hl, memory := refl, io := refl))))))),
         Loop(inputs, parameters, inner, outputs) => λ new s fuel a b agree => {
-            let ⟨inner2, e, inputs_read, turn_read, s1⟩ = s;
+            let ⟨inner2, e, inputs_read, turn_read, mid, s1, pass⟩ = s;
+            let ends = inner.sim_ends(live, mid, s1, turn_read);
             j(sym(e), λ n _ => RanRelated<Config>(config_agree(live), Body::run(Loop(inputs, parameters, inner, outputs), blocks, calls, fuel, a),
                     n.run(blocks, calls2, fuel, b)),
                 loop_alike(live, blocks, calls, calls2, inputs, parameters, inner, inner2, outputs,
                     λ _ => True, λ _ _ _ _ _ _ _ _ _ _ _ _ => trivial,
-                    λ n x y _ h => inner.run_sim(live, blocks, calls, calls2, called, inner2, s1, n, x, y, h), inner.sim_ends(live, inner2, s1, turn_read),
+                    λ n x y _ h => j(sym(pass.runs(blocks, calls2, n, y)),
+                        λ r _ => RanRelated<Config>(config_agree(live), inner.run(blocks, calls, n, x), r),
+                        inner.run_sim(live, blocks, calls, calls2, called, mid, s1, n, x, y, h)),
+                    EndsAlike(same := λ x y h => trans(pass.turn(y.words), ends.same(x, y, h)), reads := ends.reads),
                     inputs_read, fuel, a, b, agree, λ _ _ _ _ => trivial))
         },
         Sys(call) => λ new s fuel a b agree =>
