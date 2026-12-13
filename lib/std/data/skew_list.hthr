@@ -1351,6 +1351,10 @@ fn SkewList::lookup<V>(self s: SkewList<V>, i: Nat) → Option<V> {
     s.spine.lookup(i)
 }
 
+fn SkewList::get<V>(self s: SkewList<V>, i: Nat) → Option<V> {
+    s.lookup(i)
+}
+
 theorem SkewList::lookup_eq_nth<V>(s: SkewList<V>, i: Nat): s.lookup(i) = s.to_list().nth(i) {
     s.spine.lookup_eq_nth(s.valid().left, i)
 }
@@ -1749,6 +1753,48 @@ theorem SkewList::lookup_map<V, W>(s: SkewList<V>, f: V → W, i: Nat):
     )
 }
 
+theorem SkewList::get_eq_lookup<V>(s: SkewList<V>, i: Nat): s.get(i) = s.lookup(i) { refl }
+
+theorem SkewList::get_eq_nth<V>(s: SkewList<V>, i: Nat): s.get(i) = s.to_list().nth(i) {
+    SkewList::lookup_eq_nth(s, i)
+}
+
+theorem SkewList::get_empty<V>(i: Nat): SkewList::empty<V>().get(i) = None { refl }
+
+theorem SkewList::get_cons_zero<V>(v: V, s: SkewList<V>): s.cons(v).get(0) = Some(v) {
+    SkewList::lookup_cons_zero(v, s)
+}
+
+theorem SkewList::get_cons_succ<V>(v: V, s: SkewList<V>, i: Nat):
+    s.cons(v).get(i + 1) = s.get(i) {
+    SkewList::lookup_cons_succ(v, s, i)
+}
+
+theorem SkewList::get_past_end<V>(s: SkewList<V>, i: Nat, ge: s.len() <= i):
+    s.get(i) = None {
+    SkewList::lookup_past_end(s, i, ge)
+}
+
+theorem SkewList::get_update_same<V>(s: SkewList<V>, i: Nat, v: V, lt: i < s.len()):
+    s.update(i, v).get(i) = Some(v) {
+    SkewList::lookup_update_same(s, i, v, lt)
+}
+
+theorem SkewList::get_update_other<V>(s: SkewList<V>, i, j: Nat, v: V, ne: j ≠ i):
+    s.update(i, v).get(j) = s.get(j) {
+    SkewList::lookup_update_other(s, i, j, v, ne)
+}
+
+theorem SkewList::get_drop<V>(s: SkewList<V>, k, i: Nat):
+    s.drop(k).get(i) = s.get(k + i) {
+    SkewList::lookup_drop(s, k, i)
+}
+
+theorem SkewList::get_map<V, W>(s: SkewList<V>, f: V → W, i: Nat):
+    s.map(f).get(i) = s.get(i).map(f) {
+    SkewList::lookup_map(s, f, i)
+}
+
 theorem SkewList::drop_zero_to_list<V>(s: SkewList<V>): s.drop(0).to_list() = s.to_list() {
     trans(SkewList::to_list_drop(s, 0), s.to_list().drop_zero())
 }
@@ -1977,6 +2023,8 @@ register def skew_list_cons_rules: GrindRule = grind_rule(name_of(SkewList::cons
     name_of(SkewList::uncons_cons),
     name_of(SkewList::lookup_cons_zero),
     name_of(SkewList::lookup_cons_succ),
+    name_of(SkewList::get_cons_zero),
+    name_of(SkewList::get_cons_succ),
     name_of(SkewList::at_cons_zero),
     name_of(SkewList::at_cons_succ),
 ]);
@@ -1997,6 +2045,8 @@ register def skew_list_update_rules: GrindRule = grind_rule(name_of(SkewList::up
     name_of(SkewList::to_list_update),
     name_of(SkewList::lookup_update_same),
     name_of(SkewList::lookup_update_other),
+    name_of(SkewList::get_update_same),
+    name_of(SkewList::get_update_other),
 ]);
 
 register def skew_list_seq_put_rules: GrindRule = grind_rule(name_of(SkewList::seq_put), Rewrite, [
@@ -2010,6 +2060,7 @@ register def skew_list_drop_rules: GrindRule = grind_rule(name_of(SkewList::drop
     name_of(SkewList::len_drop),
     name_of(SkewList::to_list_drop),
     name_of(SkewList::lookup_drop),
+    name_of(SkewList::get_drop),
     name_of(SkewList::at_drop),
 ]);
 
@@ -2017,6 +2068,7 @@ register def skew_list_map_rules: GrindRule = grind_rule(name_of(SkewList::map),
     name_of(SkewList::len_map),
     name_of(SkewList::to_list_map),
     name_of(SkewList::lookup_map),
+    name_of(SkewList::get_map),
     name_of(SkewList::at_map),
 ]);
 

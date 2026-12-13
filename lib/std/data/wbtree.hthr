@@ -3354,6 +3354,10 @@ fn WBMap::lookup<K, V>({kc: KeyCmp<K>}, self m: WBMap<K, V>(kc), k: K) → Optio
     wb_lookup_cmp(kc.run, m.tree, k)
 }
 
+fn WBMap::get<K, V>({kc: KeyCmp<K>}, self m: WBMap<K, V>(kc), k: K) → Option<V> {
+    m.lookup(k)
+}
+
 fn WBMap::Has<K, V>({kc: KeyCmp<K>}, self m: WBMap<K, V>(kc), k: K) → Type {
     (m.lookup(k)).IsSome()
 }
@@ -3564,6 +3568,63 @@ theorem WBMap::lookup_split_gt<K: OrdKey, V>(m: WBMap<K, V>, k, x: K):
           trans(wb_lookup_split_gt(ord, k, m.tree, x, vt),
                 cong_fn(λ o => match ord.cmp(k, x) { CmpLt => o, CmpEq => None, CmpGt => None },
                     sym(wb_lookup_cmp_eq(ord, m.tree, x)))))
+}
+
+theorem WBMap::get_eq_lookup<K, V>({kc: KeyCmp<K>}, m: WBMap<K, V>(kc), k: K):
+    m.get(k) = m.lookup(k) { refl }
+
+theorem WBMap::get_empty<K: OrdKey, V>(k: K): WBMap::empty<K, V>().get(k) = None { refl }
+
+theorem WBMap::get_singleton_same<K: OrdKey, V>(k: K, v: V):
+    WBMap::singleton(k, v).get(k) = Some(v) {
+    WBMap::lookup_singleton_same(k, v)
+}
+
+theorem WBMap::get_singleton_other<K: OrdKey, V>(k, k2: K, v: V, ne: k2 ≠ k):
+    WBMap::singleton(k, v).get(k2) = None {
+    WBMap::lookup_singleton_other(k, k2, v, ne)
+}
+
+theorem WBMap::get_set_same<K: OrdKey, V>(m: WBMap<K, V>, k: K, v: V):
+    m.set(k, v).get(k) = Some(v) {
+    WBMap::lookup_set_same(m, k, v)
+}
+
+theorem WBMap::get_set_other<K: OrdKey, V>(m: WBMap<K, V>, k, k2: K, v: V, ne: k2 ≠ k):
+    m.set(k, v).get(k2) = m.get(k2) {
+    WBMap::lookup_set_other(m, k, k2, v, ne)
+}
+
+theorem WBMap::get_remove_same<K: OrdKey, V>(m: WBMap<K, V>, k: K):
+    m.remove(k).get(k) = None {
+    WBMap::lookup_remove_same(m, k)
+}
+
+theorem WBMap::get_remove_other<K: OrdKey, V>(m: WBMap<K, V>, k, k2: K, ne: k2 ≠ k):
+    m.remove(k).get(k2) = m.get(k2) {
+    WBMap::lookup_remove_other(m, k, k2, ne)
+}
+
+theorem WBMap::get_map<K: OrdKey, V, W>(m: WBMap<K, V>, f: V → W, k: K):
+    m.map(f).get(k) = (m.get(k)).map(f) {
+    WBMap::lookup_map(m, f, k)
+}
+
+theorem WBMap::get_filter<K: OrdKey, V>(m: WBMap<K, V>, pred: K → V → Bool, k: K):
+    m.filter(pred).get(k) = opt_filter(pred, k, m.get(k)) {
+    WBMap::lookup_filter(m, pred, k)
+}
+
+theorem WBMap::get_split_lt<K: OrdKey, V>(m: WBMap<K, V>, k, x: K):
+    m.split_lt(k).get(x) =
+    (match (ord_key_of<K>()).cmp(x, k) { CmpLt => m.get(x), CmpEq => None, CmpGt => None }) {
+    WBMap::lookup_split_lt(m, k, x)
+}
+
+theorem WBMap::get_split_gt<K: OrdKey, V>(m: WBMap<K, V>, k, x: K):
+    m.split_gt(k).get(x) =
+    (match (ord_key_of<K>()).cmp(k, x) { CmpLt => m.get(x), CmpEq => None, CmpGt => None }) {
+    WBMap::lookup_split_gt(m, k, x)
 }
 
 theorem WBMap::min_entry_lookup<K: OrdKey, V>(m: WBMap<K, V>, kv: Pair<K, V>, h: m.min_entry() = Some(kv)):
@@ -3942,6 +4003,8 @@ instance<K: OrdCmp(kc), V>(kc: KeyCmp<K>) OrderedMap<WBMap<K, V>(kc), K, V> {
 register def wb_map_set_rules: GrindRule = grind_rule(name_of(WBMap::set), Rewrite, [
     name_of(WBMap::lookup_set_same),
     name_of(WBMap::lookup_set_other),
+    name_of(WBMap::get_set_same),
+    name_of(WBMap::get_set_other),
     name_of(WBMap::at_set_same),
     name_of(WBMap::at_set_other_rw),
 ]);
@@ -3949,6 +4012,8 @@ register def wb_map_set_rules: GrindRule = grind_rule(name_of(WBMap::set), Rewri
 register def wb_map_remove_rules: GrindRule = grind_rule(name_of(WBMap::remove), Rewrite, [
     name_of(WBMap::lookup_remove_same),
     name_of(WBMap::lookup_remove_other),
+    name_of(WBMap::get_remove_same),
+    name_of(WBMap::get_remove_other),
     name_of(WBMap::at_remove_other_rw),
 ]);
 
@@ -3957,6 +4022,14 @@ register def wb_map_lookup_rules: GrindRule = grind_rule(name_of(WBMap::lookup),
     name_of(WBMap::lookup_filter),
     name_of(WBMap::lookup_split_lt),
     name_of(WBMap::lookup_split_gt),
+]);
+
+register def wb_map_get_rules: GrindRule = grind_rule(name_of(WBMap::get), Rewrite, [
+    name_of(WBMap::get_empty),
+    name_of(WBMap::get_map),
+    name_of(WBMap::get_filter),
+    name_of(WBMap::get_split_lt),
+    name_of(WBMap::get_split_gt),
 ]);
 
 // ---------------------------------------------------------------------------

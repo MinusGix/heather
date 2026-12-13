@@ -324,3 +324,51 @@ theorem xor8_has_auto_no_false_negatives(
     };
     XorFilter::build_auto_no_false_negatives(block_len, keys, max_seeds, f, hb, x, hmiss)
 }
+
+// ---------------------------------------------------------------------------
+// Standardized `.has(...)` API + `cs_grind` rules
+
+theorem xor_has_eq_contains_test(f: XorFilter, x: u64):
+    f.has(x) = f.contains(x) {
+    XorFilter::has_eq_contains(f, x)
+}
+
+theorem xor_grind_has_build_sound(
+    seed, block_len: u64,
+    keys: List<u64>,
+    f: XorFilter,
+    hb: XorFilter::build(seed, block_len, keys) = Some(f),
+    x: u64,
+    mx: Mem(x, keys),
+):
+    f.has(x) = True
+{
+    by cs_grind()
+}
+
+theorem xor_grind_has_build_auto_sound(
+    block_len: u64,
+    keys: List<u64>,
+    max_seeds: Nat,
+    f: XorFilter,
+    hb: XorFilter::build_auto(block_len, keys, max_seeds) = Some(f),
+    x: u64,
+    mx: Mem(x, keys),
+):
+    f.has(x) = True
+{
+    by cs_grind()
+}
+
+theorem xor_has_no_false_negatives_test(
+    seed, block_len: u64,
+    keys: List<u64>,
+    f: XorFilter,
+    hb: XorFilter::build(seed, block_len, keys) = Some(f),
+    x: u64,
+    hmiss: f.has(x) = False,
+):
+    ¬Mem(x, keys)
+{
+    XorFilter::has_no_false_negatives(seed, block_len, keys, f, hb, x, hmiss)
+}

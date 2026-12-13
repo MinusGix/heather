@@ -1184,6 +1184,10 @@ fn XorFilter::contains(self f: XorFilter, x: u64) → Bool {
     xor8_query(f.fps, f.block_len, f.seed, x)
 }
 
+fn XorFilter::has(self f: XorFilter, x: u64) → Bool {
+    f.contains(x)
+}
+
 fn XorFilter::size_bytes(self f: XorFilter) → Nat {
     f.fps.len()
 }
@@ -1516,4 +1520,93 @@ register def xor_filter_rules: GrindRule = grind_rule(name_of(XorFilter::contain
     name_of(XorFilter::build_sound),
     name_of(XorFilter::build_auto_sound),
     name_of(XorFilter::build_from_stack_sound),
+]);
+
+theorem XorFilter::has_eq_contains(f: XorFilter, x: u64):
+    f.has(x) = f.contains(x) { refl }
+
+theorem XorFilter::has_build_sound(
+    seed, block_len: u64,
+    keys: List<u64>,
+    f: XorFilter,
+    hb: XorFilter::build(seed, block_len, keys) = Some(f),
+    x: u64,
+    mx: Mem(x, keys),
+):
+    f.has(x) = True
+{
+    XorFilter::build_sound(seed, block_len, keys, f, hb, x, mx)
+}
+
+theorem XorFilter::has_no_false_negatives(
+    seed, block_len: u64,
+    keys: List<u64>,
+    f: XorFilter,
+    hb: XorFilter::build(seed, block_len, keys) = Some(f),
+    x: u64,
+    hmiss: f.has(x) = False,
+):
+    ¬Mem(x, keys)
+{
+    XorFilter::no_false_negatives(seed, block_len, keys, f, hb, x, hmiss)
+}
+
+theorem XorFilter::has_build_from_sound(
+    remaining: Nat,
+    seed, block_len: u64,
+    keys: List<u64>,
+    f: XorFilter,
+):
+    XorFilter::build_from(seed, block_len, keys, remaining) = Some(f) →
+    (x: u64) → Mem(x, keys) → f.has(x) = True
+{
+    XorFilter::build_from_sound(remaining, seed, block_len, keys, f)
+}
+
+theorem XorFilter::has_build_auto_sound(
+    block_len: u64,
+    keys: List<u64>,
+    max_seeds: Nat,
+    f: XorFilter,
+    hb: XorFilter::build_auto(block_len, keys, max_seeds) = Some(f),
+    x: u64,
+    mx: Mem(x, keys),
+):
+    f.has(x) = True
+{
+    XorFilter::build_auto_sound(block_len, keys, max_seeds, f, hb, x, mx)
+}
+
+theorem XorFilter::has_build_auto_no_false_negatives(
+    block_len: u64,
+    keys: List<u64>,
+    max_seeds: Nat,
+    f: XorFilter,
+    hb: XorFilter::build_auto(block_len, keys, max_seeds) = Some(f),
+    x: u64,
+    hmiss: f.has(x) = False,
+):
+    ¬Mem(x, keys)
+{
+    XorFilter::build_auto_no_false_negatives(block_len, keys, max_seeds, f, hb, x, hmiss)
+}
+
+theorem XorFilter::has_build_from_stack_sound(
+    seed, block_len: u64,
+    keys: List<u64>,
+    stack: List<Pair<u64, Nat>>,
+    f: XorFilter,
+    hb: XorFilter::build_from_stack(seed, block_len, keys, stack) = Some(f),
+    x: u64,
+    mx: Mem(x, keys),
+):
+    f.has(x) = True
+{
+    XorFilter::build_from_stack_sound(seed, block_len, keys, stack, f, hb, x, mx)
+}
+
+register def xor_filter_has_rules: GrindRule = grind_rule(name_of(XorFilter::has), Rewrite, [
+    name_of(XorFilter::has_build_sound),
+    name_of(XorFilter::has_build_auto_sound),
+    name_of(XorFilter::has_build_from_stack_sound),
 ]);

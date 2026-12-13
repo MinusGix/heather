@@ -394,3 +394,30 @@ theorem stree_kernels_placed():
     owned::place_prog_ok(stree_has::schema, stree_has::program) = True {
     And(stree_lower_bound_placed(), stree_has_placed())
 }
+
+// ---------------------------------------------------------------------------
+// 7. Standardized `.has(...)` API + `cs_grind` rules
+
+theorem stree_has_eq_contains_test(t: StaticBTree, x: u64):
+    t.has(x) = t.contains(x) {
+    StaticBTree::has_eq_contains(t, x)
+}
+
+theorem stree_has_reflects_test(t: StaticBTree, x: u64):
+    Reflects(t.Mem(x), t.has(x)) {
+    StaticBTree::has_reflects(t, x)
+}
+
+theorem stree_has_iff_mem_test(t: StaticBTree, x: u64):
+    t.has(x) = True ↔ t.Mem(x) {
+    StaticBTree::has_iff_mem(t, x)
+}
+
+theorem stree_grind_has_empty(x: u64): StaticBTree::empty().has(x) = False {
+    by cs_grind()
+}
+
+theorem stree_has_spot():
+    stree80().has(450) = True ∧ stree80().has(451) = False {
+    And(refl, refl)
+}

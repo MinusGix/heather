@@ -255,6 +255,10 @@ fn TrailArray::lookup<V>(self a: TrailArray<V>, i: Nat) → Option<V> {
     a.data.nth(i)
 }
 
+fn TrailArray::get<V>(self a: TrailArray<V>, i: Nat) → Option<V> {
+    a.lookup(i)
+}
+
 fn TrailArray::seq_at<V>(self a: TrailArray<V>, i: Nat, inside: ∥i < a.len()∥ := known) → V {
     a.data.at_squashed(i, inside)
 }
@@ -1278,6 +1282,73 @@ theorem TrailArray::lookup_commit_all<V>(a: TrailArray<V>, i: Nat): a.commit_all
 theorem TrailArray::depth_commit_all<V>(a: TrailArray<V>): a.commit_all().depth() = 0 { refl }
 theorem TrailArray::trail_len_commit_all<V>(a: TrailArray<V>): a.commit_all().trail_len() = 0 { refl }
 
+// Standardized `.get(...)` laws (1-line delegates to `lookup_*` / `to_list_*`)
+
+theorem TrailArray::get_eq_lookup<V>(a: TrailArray<V>, i: Nat): a.get(i) = a.lookup(i) { refl }
+
+theorem TrailArray::get_empty<V>(i: Nat): TrailArray::empty<V>().get(i) = None {
+    match i { Zero => refl, Succ(_) => refl }
+}
+
+theorem TrailArray::get_from_list<V>(xs: List<V>, i: Nat):
+    TrailArray::from_list(xs).get(i) = xs.nth(i) { refl }
+
+theorem TrailArray::get_replicate<V>(n: Nat, v: V, i: Nat, lt: i < n):
+    TrailArray::replicate(n, v).get(i) = Some(v) {
+    TrailArray::lookup_replicate(n, v, i, lt)
+}
+
+theorem TrailArray::get_set_same<V>(a: TrailArray<V>, i: Nat, v: V, lt: i < a.len()):
+    a.set(i, v).get(i) = Some(v) {
+    TrailArray::lookup_set_same(a, i, v, lt)
+}
+
+theorem TrailArray::get_set_other<V>(a: TrailArray<V>, i, j: Nat, v: V, ne: j ≠ i):
+    a.set(i, v).get(j) = a.get(j) {
+    TrailArray::lookup_set_other(a, i, j, v, ne)
+}
+
+theorem TrailArray::get_push_last<V>(a: TrailArray<V>, v: V):
+    a.push(v).get(a.len()) = Some(v) {
+    TrailArray::lookup_push_last(a, v)
+}
+
+theorem TrailArray::get_push_prior<V>(a: TrailArray<V>, v: V, i: Nat, lt: i < a.len()):
+    a.push(v).get(i) = a.get(i) {
+    TrailArray::lookup_push_prior(a, v, i, lt)
+}
+
+theorem TrailArray::get_push_other<V>(a: TrailArray<V>, v: V, i: Nat, ne: i ≠ a.len()):
+    a.push(v).get(i) = a.get(i) {
+    TrailArray::lookup_push_other(a, v, i, ne)
+}
+
+theorem TrailArray::get_modify_same<V>(a: TrailArray<V>, i: Nat, f: V → V, old: V, eq: a.get(i) = Some(old)):
+    a.modify(i, f).get(i) = Some(f(old)) {
+    TrailArray::lookup_modify_same(a, i, f, old, eq)
+}
+
+theorem TrailArray::get_modify_other<V>(a: TrailArray<V>, i, j: Nat, f: V → V, ne: j ≠ i):
+    a.modify(i, f).get(j) = a.get(j) {
+    TrailArray::lookup_modify_other(a, i, j, f, ne)
+}
+
+theorem TrailArray::get_checkpoint<V>(a: TrailArray<V>, i: Nat):
+    a.checkpoint().get(i) = a.get(i) { refl }
+
+theorem TrailArray::get_rollback<V>(a: TrailArray<V>, i: Nat):
+    a.rollback().get(i) = a.snapshot_at(1).nth(i) {
+    cong_fn<List<V>, Option<V>>(λ xs => xs.nth(i), TrailArray::to_list_rollback(a))
+}
+
+theorem TrailArray::get_commit<V>(a: TrailArray<V>, i: Nat):
+    a.commit().get(i) = a.get(i) {
+    TrailArray::lookup_commit(a, i)
+}
+
+theorem TrailArray::get_commit_all<V>(a: TrailArray<V>, i: Nat):
+    a.commit_all().get(i) = a.get(i) { refl }
+
 // ---------------------------------------------------------------------------
 // 10. `collection_api`, `View`, and `GrindRule` integrations
 
@@ -1342,6 +1413,8 @@ register def trail_array_set_rules: GrindRule = grind_rule(name_of(TrailArray::s
     name_of(TrailArray::depth_set),
     name_of(TrailArray::lookup_set_same),
     name_of(TrailArray::lookup_set_other),
+    name_of(TrailArray::get_set_same),
+    name_of(TrailArray::get_set_other),
     name_of(TrailArray::snapshot_at_set),
     name_of(TrailArray::rollback_set),
     name_of(TrailArray::rollback_set_checkpoint),
@@ -1363,6 +1436,8 @@ register def trail_array_push_rules: GrindRule = grind_rule(name_of(TrailArray::
     name_of(TrailArray::depth_push),
     name_of(TrailArray::lookup_push_last),
     name_of(TrailArray::lookup_push_prior),
+    name_of(TrailArray::get_push_last),
+    name_of(TrailArray::get_push_prior),
     name_of(TrailArray::at_push_last),
     name_of(TrailArray::at_push_prior),
     name_of(TrailArray::snapshot_at_push),
@@ -1376,6 +1451,8 @@ register def trail_array_modify_rules: GrindRule = grind_rule(name_of(TrailArray
     name_of(TrailArray::depth_modify),
     name_of(TrailArray::lookup_modify_same),
     name_of(TrailArray::lookup_modify_other),
+    name_of(TrailArray::get_modify_same),
+    name_of(TrailArray::get_modify_other),
     name_of(TrailArray::snapshot_at_modify),
     name_of(TrailArray::rollback_modify),
     name_of(TrailArray::rollback_modify_checkpoint),
@@ -1387,6 +1464,7 @@ register def trail_array_checkpoint_rules: GrindRule = grind_rule(name_of(TrailA
     name_of(TrailArray::depth_checkpoint),
     name_of(TrailArray::trail_len_checkpoint),
     name_of(TrailArray::lookup_checkpoint),
+    name_of(TrailArray::get_checkpoint),
     name_of(TrailArray::snapshot_at_checkpoint_one),
     name_of(TrailArray::snapshot_at_checkpoint_succ),
     name_of(TrailArray::rollback_checkpoint),
@@ -1396,6 +1474,7 @@ register def trail_array_checkpoint_rules: GrindRule = grind_rule(name_of(TrailA
 register def trail_array_rollback_rules: GrindRule = grind_rule(name_of(TrailArray::rollback), Rewrite, [
     name_of(TrailArray::depth_rollback),
     name_of(TrailArray::to_list_rollback),
+    name_of(TrailArray::get_rollback),
     name_of(TrailArray::snapshot_at_rollback),
 ]);
 
@@ -1403,6 +1482,7 @@ register def trail_array_commit_rules: GrindRule = grind_rule(name_of(TrailArray
     name_of(TrailArray::to_list_commit),
     name_of(TrailArray::len_commit),
     name_of(TrailArray::lookup_commit),
+    name_of(TrailArray::get_commit),
     name_of(TrailArray::depth_commit),
     name_of(TrailArray::snapshot_at_commit),
     name_of(TrailArray::rollback_commit),
@@ -1424,6 +1504,7 @@ register def trail_array_commit_all_rules: GrindRule = grind_rule(name_of(TrailA
     name_of(TrailArray::to_list_commit_all),
     name_of(TrailArray::len_commit_all),
     name_of(TrailArray::lookup_commit_all),
+    name_of(TrailArray::get_commit_all),
     name_of(TrailArray::depth_commit_all),
     name_of(TrailArray::trail_len_commit_all),
 ]);
@@ -1441,6 +1522,7 @@ register def trail_array_from_list_rules: GrindRule = grind_rule(name_of(TrailAr
     name_of(TrailArray::depth_from_list),
     name_of(TrailArray::trail_len_from_list),
     name_of(TrailArray::lookup_from_list),
+    name_of(TrailArray::get_from_list),
 ]);
 
 register def trail_array_replicate_rules: GrindRule = grind_rule(name_of(TrailArray::replicate), Rewrite, [
@@ -1449,6 +1531,7 @@ register def trail_array_replicate_rules: GrindRule = grind_rule(name_of(TrailAr
     name_of(TrailArray::depth_replicate),
     name_of(TrailArray::trail_len_replicate),
     name_of(TrailArray::lookup_replicate),
+    name_of(TrailArray::get_replicate),
 ]);
 
 register def trail_array_apply_edits_rules: GrindRule = grind_rule(name_of(TrailArray::apply_edits), Rewrite, [

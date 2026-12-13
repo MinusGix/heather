@@ -2845,9 +2845,29 @@ theorem StaticBTree::contains_iff(t: StaticBTree, x: u64):
     )
 }
 
+theorem StaticBTree::has_eq_contains(t: StaticBTree, x: u64):
+    t.has(x) = t.contains(x) { refl }
+
 theorem StaticBTree::has_reflects(t: StaticBTree, x: u64):
     Reflects(t.Mem(x), t.has(x)) {
     StaticBTree::contains_reflects(t, x)
+}
+
+theorem StaticBTree::has_iff_mem(t: StaticBTree, x: u64):
+    t.has(x) = True ↔ t.Mem(x) {
+    StaticBTree::contains_iff(t, x)
+}
+
+theorem StaticBTree::has_empty(x: u64):
+    StaticBTree::empty().has(x) = False {
+    match b: StaticBTree::empty().has(x) {
+        False => refl,
+        True => {
+            let ⟨_, rlt, _⟩ = (StaticBTree::has_reflects(StaticBTree::empty(), x)).left(b);
+            let ff: False = omega(rlt);
+            false_elim(ff)
+        },
+    }
 }
 
 // Equivalence between `StaticBTree::contains` and native `stree_has` when full (`t.n = t.buf.len()`).
@@ -2917,6 +2937,16 @@ theorem StaticBTree::contains_eq_native_lt_max(t: StaticBTree, x: u64, lt_max: x
     }
 }
 
+theorem StaticBTree::has_eq_native_full(t: StaticBTree, x: u64, full: t.len() = t.buf.len()):
+    t.has(x) = (stree_has(t.buf, x)).eq_bit(1) {
+    StaticBTree::contains_eq_native_full(t, x, full)
+}
+
+theorem StaticBTree::has_eq_native_lt_max(t: StaticBTree, x: u64, lt_max: x.toNat() < (STREE_PAD()).toNat()):
+    t.has(x) = (stree_has(t.buf, x)).eq_bit(1) {
+    StaticBTree::contains_eq_native_lt_max(t, x, lt_max)
+}
+
 // ===========================================================================
 // 8. `collection_api` instances & `GrindRule` packs
 
@@ -2971,4 +3001,8 @@ register def static_btree_rules: GrindRule = grind_rule(name_of(StaticBTree::low
 register def static_btree_len_rules: GrindRule = grind_rule(name_of(StaticBTree::len), Rewrite, [
     name_of(StaticBTree::len_empty),
     name_of(StaticBTree::len_clear),
+]);
+
+register def static_btree_has_rules: GrindRule = grind_rule(name_of(StaticBTree::has), Rewrite, [
+    name_of(StaticBTree::has_empty),
 ]);

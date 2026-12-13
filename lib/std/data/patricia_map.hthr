@@ -3244,6 +3244,10 @@ fn PatriciaMap::lookup<V>(self m: PatriciaMap<V>, k: u64) → Option<V> {
     plookup(m.tree, k)
 }
 
+fn PatriciaMap::get<V>(self m: PatriciaMap<V>, k: u64) → Option<V> {
+    m.lookup(k)
+}
+
 fn PatriciaMap::Has<V>(self m: PatriciaMap<V>, k: u64) → Type {
     (m.lookup(k)).IsSome()
 }
@@ -3610,6 +3614,95 @@ theorem PatriciaMap::lookup_split_gt<V>(m: PatriciaMap<V>, k, x: u64):
     plookup_psplit_gt(m.tree, k, x, pvalid_unsquash(m.tree, m.ok))
 }
 
+theorem PatriciaMap::get_eq_lookup<V>(m: PatriciaMap<V>, k: u64):
+    m.get(k) = m.lookup(k) { refl }
+
+theorem PatriciaMap::get_empty<V>(k: u64): PatriciaMap::empty<V>().get(k) = None { refl }
+
+theorem PatriciaMap::get_singleton<V>(k0: u64, v: V, k: u64):
+    PatriciaMap::singleton(k0, v).get(k) = (if k.eq_bit(k0) { Some(v) } else { None }) { refl }
+
+theorem PatriciaMap::get_insert_with<V>(m: PatriciaMap<V>, f: V → V → V, k: u64, v: V, k2: u64):
+    m.insert_with(f, k, v).get(k2) =
+    (if k2.eq_bit(k) { opt_insert_with(f, v, m.get(k)) } else { m.get(k2) }) {
+    PatriciaMap::lookup_insert_with(m, f, k, v, k2)
+}
+
+theorem PatriciaMap::get_set<V>(m: PatriciaMap<V>, k: u64, v: V, k2: u64):
+    m.set(k, v).get(k2) = (if k2.eq_bit(k) { Some(v) } else { m.get(k2) }) {
+    PatriciaMap::lookup_set(m, k, v, k2)
+}
+
+theorem PatriciaMap::get_set_same<V>(m: PatriciaMap<V>, k: u64, v: V):
+    m.set(k, v).get(k) = Some(v) {
+    PatriciaMap::lookup_set_same(m, k, v)
+}
+
+theorem PatriciaMap::get_set_other<V>(m: PatriciaMap<V>, k, k2: u64, v: V, ne: k2 ≠ k):
+    m.set(k, v).get(k2) = m.get(k2) {
+    PatriciaMap::lookup_set_other(m, k, k2, v, ne)
+}
+
+theorem PatriciaMap::get_remove<V>(m: PatriciaMap<V>, k, k2: u64):
+    m.remove(k).get(k2) = (if k2.eq_bit(k) { None } else { m.get(k2) }) {
+    PatriciaMap::lookup_remove(m, k, k2)
+}
+
+theorem PatriciaMap::get_remove_same<V>(m: PatriciaMap<V>, k: u64):
+    m.remove(k).get(k) = None {
+    PatriciaMap::lookup_remove_same(m, k)
+}
+
+theorem PatriciaMap::get_remove_other<V>(m: PatriciaMap<V>, k, k2: u64, ne: k2 ≠ k):
+    m.remove(k).get(k2) = m.get(k2) {
+    PatriciaMap::lookup_remove_other(m, k, k2, ne)
+}
+
+theorem PatriciaMap::get_union_with<V>(m1: PatriciaMap<V>, f: V → V → V, m2: PatriciaMap<V>, k: u64):
+    m1.union_with(f, m2).get(k) = opt_union_with(f, m1.get(k), m2.get(k)) {
+    PatriciaMap::lookup_union_with(m1, f, m2, k)
+}
+
+theorem PatriciaMap::get_inter_with<V, W, Z>(m1: PatriciaMap<V>, f: V → W → Z, m2: PatriciaMap<W>, k: u64):
+    m1.inter_with(f, m2).get(k) = opt_inter_with(f, m1.get(k), m2.get(k)) {
+    PatriciaMap::lookup_inter_with(m1, f, m2, k)
+}
+
+theorem PatriciaMap::get_diff<V, W>(m1: PatriciaMap<V>, m2: PatriciaMap<W>, k: u64):
+    m1.diff(m2).get(k) = opt_diff(m1.get(k), m2.get(k)) {
+    PatriciaMap::lookup_diff(m1, m2, k)
+}
+
+theorem PatriciaMap::get_map<V, W>(m: PatriciaMap<V>, f: V → W, k: u64):
+    m.map(f).get(k) = (m.get(k)).map(f) {
+    PatriciaMap::lookup_map(m, f, k)
+}
+
+theorem PatriciaMap::get_filter<V>(m: PatriciaMap<V>, pred: u64 → V → Bool, k: u64):
+    m.filter(pred).get(k) = opt_filter(pred, k, m.get(k)) {
+    PatriciaMap::lookup_filter(m, pred, k)
+}
+
+theorem PatriciaMap::get_alter<V>(m: PatriciaMap<V>, k: u64, f: Option<V> → Option<V>, k2: u64):
+    (m.alter(k, f)).get(k2) = (if k2.eq_bit(k) { f(m.get(k)) } else { m.get(k2) }) {
+    PatriciaMap::lookup_alter(m, k, f, k2)
+}
+
+theorem PatriciaMap::get_modify<V>(m: PatriciaMap<V>, k: u64, f: V → V, k2: u64):
+    (m.modify(k, f)).get(k2) = (if k2.eq_bit(k) { (m.get(k)).map(f) } else { m.get(k2) }) {
+    PatriciaMap::lookup_modify(m, k, f, k2)
+}
+
+theorem PatriciaMap::get_split_lt<V>(m: PatriciaMap<V>, k, x: u64):
+    (m.split_lt(k)).get(x) = (if x.unsigned_lt_bit(k) { m.get(x) } else { None }) {
+    PatriciaMap::lookup_split_lt(m, k, x)
+}
+
+theorem PatriciaMap::get_split_gt<V>(m: PatriciaMap<V>, k, x: u64):
+    (m.split_gt(k)).get(x) = (if k.unsigned_lt_bit(x) { m.get(x) } else { None }) {
+    PatriciaMap::lookup_split_gt(m, k, x)
+}
+
 theorem PatriciaMap::to_list_len<V>(m: PatriciaMap<V>): (m.to_list()).len() = m.len() {
     pto_list_len(m.tree)
 }
@@ -3889,6 +3982,8 @@ instance<V> OrderedMap<PatriciaMap<V>, u64, V> {
 register def patricia_map_set_rules: GrindRule = grind_rule(name_of(PatriciaMap::set), Rewrite, [
     name_of(PatriciaMap::lookup_set_same),
     name_of(PatriciaMap::lookup_set_other),
+    name_of(PatriciaMap::get_set_same),
+    name_of(PatriciaMap::get_set_other),
     name_of(PatriciaMap::at_set_same),
     name_of(PatriciaMap::at_set_other_rw),
 ]);
@@ -3896,6 +3991,8 @@ register def patricia_map_set_rules: GrindRule = grind_rule(name_of(PatriciaMap:
 register def patricia_map_remove_rules: GrindRule = grind_rule(name_of(PatriciaMap::remove), Rewrite, [
     name_of(PatriciaMap::lookup_remove_same),
     name_of(PatriciaMap::lookup_remove_other),
+    name_of(PatriciaMap::get_remove_same),
+    name_of(PatriciaMap::get_remove_other),
     name_of(PatriciaMap::at_remove_other_rw),
 ]);
 
@@ -3908,6 +4005,18 @@ register def patricia_map_merge_rules: GrindRule = grind_rule(name_of(PatriciaMa
     name_of(PatriciaMap::lookup_alter),
     name_of(PatriciaMap::lookup_split_lt),
     name_of(PatriciaMap::lookup_split_gt),
+]);
+
+register def patricia_map_get_rules: GrindRule = grind_rule(name_of(PatriciaMap::get), Rewrite, [
+    name_of(PatriciaMap::get_empty),
+    name_of(PatriciaMap::get_union_with),
+    name_of(PatriciaMap::get_inter_with),
+    name_of(PatriciaMap::get_diff),
+    name_of(PatriciaMap::get_map),
+    name_of(PatriciaMap::get_filter),
+    name_of(PatriciaMap::get_alter),
+    name_of(PatriciaMap::get_split_lt),
+    name_of(PatriciaMap::get_split_gt),
 ]);
 
 // ---------------------------------------------------------------------------
