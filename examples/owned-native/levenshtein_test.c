@@ -115,7 +115,25 @@ static void bench(unsigned m, unsigned n, int repeated) {
     puts("");
 }
 
+// Exercise both paths of the fused table guard. Include the first
+// out-of-range byte in the backing storage so a stray write is visible.
+static void short_tables(void) {
+    const uint8_t pattern[] = {255, 0, 254, 1, 0, 255};
+    for (unsigned n = 0; n <= 256; ++n) {
+        uint64_t got[256], want[256];
+        for (unsigned k = 0; k < 256; ++k) got[k] = want[k] = UINT64_C(1) << 63;
+        for (unsigned i = 0; i < sizeof pattern; ++i)
+            if (pattern[i] < n) want[pattern[i]] |= UINT64_C(1) << i;
+        masks(got, n, pattern, sizeof pattern);
+        if (memcmp(got, want, sizeof got)) {
+            fprintf(stderr, "wrong mask update at table length %u\n", n);
+            exit(1);
+        }
+    }
+}
+
 int main(int argc, char **argv) {
+    short_tables();
     uint8_t p[64], s[512];
     check((const uint8_t *)"kitten", 6, (const uint8_t *)"sitting", 7);
     for (unsigned x = 1; x < 256; ++x) {

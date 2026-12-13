@@ -55,7 +55,8 @@ fn object(dir: &Path, file: &str, function: &str, declaration: &str) -> PathBuf 
 #[test]
 fn dropin_spec_has_no_axioms() {
     let out = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())
-        .args(["check", "--deny-axioms", "examples/owned-native/dropin.hthr", "examples/owned-native/crc.hthr"])
+        .args(["check", "--deny-axioms", "examples/owned-native/dropin.hthr", "examples/owned-native/crc.hthr",
+            "examples/owned-native/levenshtein_specialize.hthr"])
         .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"]).output().unwrap();
     assert!(out.status.success(), "{}", text(&out));
 }
@@ -277,6 +278,10 @@ fn levenshtein_minimum_and_native_byte_distances() {
         "void masks(uint64_t *t, uint64_t t_len, const uint8_t *pattern, uint64_t pattern_len);");
     let scan = object(&dir, "examples/owned-native/levenshtein.hthr", "scan",
         "uint64_t scan(const uint64_t *t, uint64_t t_len, const uint8_t *text, uint64_t text_len, uint64_t m);");
+    // The registered pass fuses the lookup and update guards. Standalone
+    // masks still needs the loop test and one short-table fallback.
+    let cert = std::fs::read_to_string(dir.join("masks_certificate.hthr")).unwrap();
+    assert_eq!(cert.matches("bytes_level::Branch(").count(), 2);
     for name in ["distance", "row_distance", "masks", "scan"] {
         let assembly = std::fs::read_to_string(dir.join(format!("{name}.s"))).unwrap();
         assert!(assembly.contains("precondition: closed"), "{assembly}");

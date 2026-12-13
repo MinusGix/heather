@@ -13,6 +13,7 @@ import owned_stack;
 import owned_spec;
 import spec_closed;
 import spec_auto;
+import loop_guards;
 
 // The zeroed table gains a one at position i in entry pattern[i].
 owned fn masks(t: &mut List<u64>, pattern: List<u8>) {

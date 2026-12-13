@@ -1,0 +1,126 @@
+// Fuse a guarded read and a guarded update in a loop. Ask the ordinary
+// fact transfer whether the second branch follows the first on BOTH paths.
+// Even an intervening load may kill one of the comparison's inputs.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import bitvec;
+import bytes_level;
+import bytes_level_agree;
+import bytes_level_replay;
+import bytes_memory;
+import x86_64_call_contract;
+
+record Guards {
+    before: List<Instr>,
+    first: Nat,
+    yes: List<Instr>,
+    no: List<Instr>,
+    between: List<Instr>,
+    second: Nat,
+    hit: List<Instr>,
+    miss: List<Instr>,
+    tail: Body,
+}
+
+fn Guards::original(self g: Guards) → Body {
+    Seq(Leaf(g.before), Seq(Branch(g.first, Leaf(g.yes), Leaf(g.no)),
+        Seq(Leaf(g.between), Seq(Branch(g.second, Leaf(g.hit), Leaf(g.miss)), g.tail))))
+}
+
+fn Guards::fused(self g: Guards) → Body {
+    Seq(Leaf(g.before), Seq(Branch(g.first, Leaf(g.yes ++ (g.between ++ g.hit)), Leaf(g.no ++ (g.between ++ g.miss))), g.tail))
+}
+
+fn follows(k: Known, first, second: Nat, arm, between: List<Instr>, taken: Bool) → Option<Bool> {
+    k.when(first, taken).through(arm).through(between).bit(second)
+}
+
+// A failed instruction must stop both versions in the same way.
+theorem after_leaf(blocks: Blocks, xs: List<Instr>, a: Config, k, l: Config → Ran<Config>,
+    same: (c: Config) → run_instrs(blocks, xs, a) = Some(c) → k(c) = l(c)):
+    Ran::of(run_instrs(blocks, xs, a), a.io).then(k) = Ran::of(run_instrs(blocks, xs, a), a.io).then(l) {
+    match h: run_instrs(blocks, xs, a) {
+        None => refl,
+        Some(c) => same(c, h),
+    }
+}
+
+theorem arm_runs(g: Guards, blocks: Blocks, calls: Calls(), fuel: Nat, k: Known, a: Config, held: k.Holds(a),
+    arm: List<Instr>, taken: Bool, bit: a.locals.words(1, g.first).head_bit() = taken,
+    checked: follows(k, g.first, g.second, arm, g.between, taken) = Some(taken)):
+    Body::run(Leaf(arm ++ (g.between ++ match taken { True => g.hit, False => g.miss })), blocks, calls, fuel, a)
+        .then(λ c => g.tail.run(blocks, calls, fuel, c)) =
+    Body::run(Leaf(arm), blocks, calls, fuel, a).then(λ c =>
+        Body::run(Seq(Leaf(g.between), Seq(Branch(g.second, Leaf(g.hit), Leaf(g.miss)), g.tail)), blocks, calls, fuel, c)) {
+    let last = match taken { True => g.hit, False => g.miss };
+    let tail = λ (c: Config) => g.tail.run(blocks, calls, fuel, c);
+    let branch = Branch(g.second, Leaf(g.hit), Leaf(g.miss));
+    let rest = Seq(Leaf(g.between), Seq(branch, g.tail));
+    let start = k.when(g.first, taken);
+    trans(leaves_then(blocks, arm, g.between ++ last, a, tail),
+        after_leaf(blocks, arm, a, λ b => Body::run(Leaf(g.between ++ last), blocks, calls, fuel, b).then(tail),
+            λ b => rest.run(blocks, calls, fuel, b), λ b ran => {
+                let h = through_holds(blocks, arm, start, a, b, k.when_holds(g.first, taken, a, held, bit), ran);
+                trans(leaves_then(blocks, g.between, last, b, tail),
+                    after_leaf(blocks, g.between, b, λ c => Body::run(Leaf(last), blocks, calls, fuel, c).then(tail),
+                        λ c => branch.run(blocks, calls, fuel, c).then(tail), λ c more => {
+                            let know = start.through(arm);
+                            let e = know.through(g.between).bit_head(g.second, taken, c, through_holds(blocks, g.between, know, b, c, h, more), checked);
+                            let same: (Body::run(Leaf(last), blocks, calls, fuel, c) =
+                                match c.locals.words(1, g.second).head_bit() {
+                                    True => Body::run(Leaf(g.hit), blocks, calls, fuel, c),
+                                    False => Body::run(Leaf(g.miss), blocks, calls, fuel, c),
+                                }) = rewrite(e, match taken { _ => refl });
+                            cong(same)
+                        }))
+            }))
+}
+
+theorem Guards::sound(self g: Guards,
+    yes: follows(Known::none().through(g.before), g.first, g.second, g.yes, g.between, True) = Some(True),
+    no: follows(Known::none().through(g.before), g.first, g.second, g.no, g.between, False) = Some(False)):
+    SamePass(g.original(), g.fused()) {
+    SamePass(λ blocks calls fuel c => {
+        let k = Known::none().through(g.before);
+        let tail = λ (a: Config) => g.tail.run(blocks, calls, fuel, a);
+        let rest = Seq(Leaf(g.between), Seq(Branch(g.second, Leaf(g.hit), Leaf(g.miss)), g.tail));
+        let more = λ (a: Config) => rest.run(blocks, calls, fuel, a);
+        let run = λ (a: Config) (xs: List<Instr>) => Body::run(Leaf(xs), blocks, calls, fuel, a);
+        after_leaf(blocks, g.before, c,
+            λ a => (match a.locals.words(1, g.first).head_bit() {
+                True => run(a, g.yes ++ (g.between ++ g.hit)), False => run(a, g.no ++ (g.between ++ g.miss)) }).then(tail),
+            λ a => (match a.locals.words(1, g.first).head_bit() { True => run(a, g.yes), False => run(a, g.no) }).then(more),
+            λ a ran => {
+                let held = through_holds(blocks, g.before, Known::none(), c, a, Known::none_holds(c), ran);
+                match h: a.locals.words(1, g.first).head_bit() {
+                    True => arm_runs(g, blocks, calls, fuel, k, a, held, g.yes, True, h, yes),
+                    False => arm_runs(g, blocks, calls, fuel, k, a, held, g.no, False, h, no),
+                }
+            })
+    }, λ _ => refl)
+}
+
+fn Guards::try_fuse(self g: Guards) → Option<LoopEdit(g.original())> {
+    let k = Known::none().through(g.before);
+    match yes: follows(k, g.first, g.second, g.yes, g.between, True) {
+        Some(True) => match no: follows(k, g.first, g.second, g.no, g.between, False) {
+            Some(False) => Some(LoopEdit(g.fused(), g.sound(yes, no))),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn fuse(body: Body) → Option<LoopEdit(body)> {
+    match body {
+        Seq(Leaf(before), Seq(Branch(first, Leaf(yes), Leaf(no)),
+            Seq(Leaf(between), Seq(Branch(second, Leaf(hit), Leaf(miss)), tail)))) =>
+            Guards(before, first, yes, no, between, second, hit, miss, tail).try_fuse(),
+        _ => None,
+    }
+}
+
+register def fuse_guards: LoopPass = LoopPass::guarded(fuse);
