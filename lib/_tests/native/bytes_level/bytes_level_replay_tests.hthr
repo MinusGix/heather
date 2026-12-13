@@ -665,3 +665,28 @@ theorem distinct_inputs_refused(): Known::none().specialize(actual_words(9), com
 
 theorem transplanted_plan_refused(): before_call().specialize([word_id(0), word_id(1), word_id(2)], compare_args(), FixedWord(0, 9),
     propose := λ tables old _ => routine_plan(tables.rules, tables, old, entry := Known([Move(64, 1, 0)], None))).is_some() = False { refl }
+
+// Only a live, true, full-width equality establishes a constant.
+fn limit_test(width: Nat) → Known {
+    Known::none().through([Compute(Const(64, 8, 256)), Compute(Equal(width, 9, 0, 8))])
+}
+theorem literal_on_hit(): const_of(limit_test(64).when(9, True).facts, 0) = Some(Constant(64, 256)) { refl }
+theorem none_on_miss(): const_of(limit_test(64).when(9, False).facts, 0) = None { refl }
+theorem other_bit(): const_of(limit_test(64).when(7, True).facts, 0) = None { refl }
+theorem narrow_test(): const_of(limit_test(32).when(9, True).facts, 0) = None { refl }
+theorem literal_clobbered(): const_of(limit_test(64).after(Compute(Const(64, 8, 42))).when(9, True).facts, 0) = None { refl }
+theorem through_copy(): limit_test(64).when(9, True).header([word_id(0)], [word_id(2)],
+    Seq(Leaf([Compute(Move(64, 3, 2))]), Again([word_id(3)]))) = Known([Const(64, 2, 256)], None) { refl }
+
+// A literal known by induction need not be materialized again at a
+// back edge. Keep a coalescible copy only if replay can read its source.
+fn copy_edit(next: List<Typed>, live: Live) → Edit {
+    let end = bytes_level::Again(next);
+    choose_edit(Compute(Move(64, 2, 0)), table(), Tables::of([], []), live, Known([Const(64, 0, 17)], None),
+        λ src out => end.feeds_back([word_id(0), word_id(1)], src, out))
+}
+
+theorem copy_back_kept(): copy_edit([word_id(2), word_id(1)], sum_live()) = Edit::Keep { refl }
+theorem copy_other_slot_folded(): copy_edit([word_id(0), word_id(2)], sum_live()) = Edit::Fold { refl }
+theorem copy_without_source_folded(): copy_edit([word_id(2), word_id(1)], Live::indexed([View(64, 2)])) = Edit::Fold { refl }
+theorem copy_dead_dropped(): copy_edit([word_id(0), word_id(1)], Live::indexed([View(64, 0)])) = Edit::Drop { refl }

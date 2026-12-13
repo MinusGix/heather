@@ -432,6 +432,16 @@ Prefer these over hand-written `j` motives:
   If several facts match, pick one explicitly with `import solver_path;`
   and `rewrite by follow_path(call, [hit, index]);`.
   See [insertion and removal](tactics/algorithm-proofs.md#automatic-path-evidence).
+- **All possible returns.** With `import solver_returns;`, use
+  `by all_returns()` for `safe(choose(x, y)) = True`, where `safe`
+  is a unary Boolean function. Local guard equations and word bounds
+  can select a branch as in `auto_path`. For an unknown Boolean test,
+  both results must satisfy `safe` independently. A leaf can compute to
+  true or use a local proof such as `safe(x) = True`. The default opens
+  one function body. Use `by all_returns(depth := 2)` to follow a call
+  inside it. The default request budget is 2048. See the
+  [examples](../lib/_tests/std/tactic/solver_returns_tests.hthr) and
+  [scanner transitions](../lib/lang/lexer/lexer_slot_states.hthr).
 - **Derived coordinates.** With `import solver_coordinate;`, add
   `register def split_rule: CoordinateRule = CoordinateRule(name_of(split_spec));`.
   Write `split_spec` so its first equation premise determines all earlier

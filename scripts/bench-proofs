@@ -6,6 +6,7 @@ scripts/bench-proofs --measure          # also check and profile each proof
 scripts/bench-proofs --measure --loops  # only profile the probe loops and helpers
 scripts/bench-proofs --measure --paths  # commit, its helpers and transfer to remove
 scripts/bench-proofs --measure --validity  # insertion and removal validity
+scripts/bench-proofs --measure --scanner   # scanner transition invariants
 """
 import argparse
 import csv
@@ -36,6 +37,8 @@ PATH_HELPERS = [(SWISS, "FreshCommit"), (SWISS, "FreshCommit::remaining"), (SWIS
                 ("lib/std/tactic/solver_path.hthr", "path_step"),
                 ("lib/std/tactic/solver_auto_path.hthr", "path_at_limit")]
 TRANSFER = (SWISS, "swiss_remove_spec")
+SCANNER = [("lib/lang/lexer/lexer_slot_states.hthr", name) for name in
+           ("slot_other_family", "slot_start_cases", "slot_clear_next", "slot_not_dot")]
 
 
 def code(src):
@@ -169,9 +172,10 @@ if __name__ == "__main__":
     subset.add_argument("--loops", action="store_true", help="restrict measurement to the two loops and their helpers")
     subset.add_argument("--paths", action="store_true", help="restrict measurement to commit, its helpers and removal")
     subset.add_argument("--validity", action="store_true", help="restrict measurement to insert/remove validity")
+    subset.add_argument("--scanner", action="store_true", help="restrict measurement to the scanner transition proofs")
     args = parser.parse_args()
-    if (args.loops or args.paths or args.validity) and not args.measure:
-        parser.error("--loops, --paths and --validity require --measure")
+    if (args.loops or args.paths or args.validity or args.scanner) and not args.measure:
+        parser.error("--loops, --paths, --validity and --scanner require --measure")
     os.chdir(ROOT)
     score()
     if args.measure:
@@ -182,5 +186,7 @@ if __name__ == "__main__":
             measure([(SWISS, "swiss_commit_insert_spec")] + PATH_HELPERS + [TRANSFER])
         elif args.validity:
             measure(cases[3:5])
+        elif args.scanner:
+            measure(SCANNER)
         else:
-            measure(cases + LOOP_HELPERS + PATH_HELPERS + [TRANSFER])
+            measure(cases + LOOP_HELPERS + PATH_HELPERS + [TRANSFER] + SCANNER)

@@ -33,6 +33,7 @@
 import bytes_memory;
 import bytes_level;
 import bytes_level_lower;
+import bytes_level_update;
 import bytes_level_fill;
 import bytes_level_frame;
 import bytes_level_alloc;
@@ -1592,7 +1593,18 @@ theorem emit_exit_grows(prog: Prog, file: File, status: Nat, placement: List<Pla
 theorem emit_leaf_grows(g: CallGuards, saves, slots: Nat, instrs: List<Instr>, prog: Prog, file: File, frame: List<Option<Nat>>,
     placement: List<Place>, names: Nat): FramedGrows(prog, emit_leaf_by(g, saves, slots, prog, file, frame, instrs, placement, names)) {
     match leaf_alloc(instrs) as λ o => FramedGrows(prog, emit_leaf_with(g, saves, slots, prog, file, frame, instrs, o, placement, names)) {
-        None => emit_framed_instrs_grows(saves, slots, instrs, prog, file, frame, placement, names),
+        None => match selected_update(instrs, file, placement) as λ pick =>
+            FramedGrows(prog, emit_plain_leaf(saves, slots, prog, file, frame, instrs, placement, names, pick)) {
+            None => emit_framed_instrs_grows(saves, slots, instrs, prog, file, frame, placement, names),
+            Some(m) => {
+                let next = At(prog, 0, asm_indexed_or(m.op));
+                (match emit_framed_instrs(saves, slots, next, file, frame, m.tail, placement.drop(8), names) as λ o =>
+                    FramedGrows(next, o) → FramedGrows(prog, o) {
+                    None => λ _ => trivial,
+                    Some(_) => λ w => Prog::within_trans(prog.within_then(0, asm_indexed_or(m.op)), w),
+                })(emit_framed_instrs_grows(saves, slots, m.tail, next, file, frame, placement.drop(8), names))
+            },
+        },
         Some(a) => after_moves_grows(saves, slots, prog, file, frame, placement,
             λ (moved: Moved) => framed_as(emit_alloc(g, saves, moved.prog, moved.file, a.output, a.length, a.fill, moved.placement, names), moved.frame),
             λ moved => framed_as_grows(moved.prog, emit_alloc(g, saves, moved.prog, moved.file, a.output, a.length, a.fill, moved.placement, names),

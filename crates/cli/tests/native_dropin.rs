@@ -143,10 +143,14 @@ int main(void) {
 
 // Look only at the certified .byte stream. A REP in the shim would not
 // exercise the lowering proof, and the instruction can cross a line.
-fn has_stos(assembly: &str, wide: bool) -> bool {
-    let bytes = assembly.lines().filter_map(|line| line.trim().strip_prefix(".byte "))
+fn program_bytes(assembly: &str) -> Vec<u8> {
+    assembly.lines().filter_map(|line| line.trim().strip_prefix(".byte "))
         .flat_map(|line| line.split(',').map(|b| u8::from_str_radix(b.trim().trim_start_matches("0x"), 16).unwrap()))
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+fn has_stos(assembly: &str, wide: bool) -> bool {
+    let bytes = program_bytes(assembly);
     let opcode: &[u8] = if wide { &[0xf3, 0x48, 0xab] } else { &[0xf3, 0xab] };
     bytes.windows(opcode.len()).any(|window| window == opcode)
 }
@@ -278,17 +282,26 @@ fn levenshtein_minimum_and_native_byte_distances() {
         "void masks(uint64_t *t, uint64_t t_len, const uint8_t *pattern, uint64_t pattern_len);");
     let scan = object(&dir, "examples/owned-native/levenshtein.hthr", "scan",
         "uint64_t scan(const uint64_t *t, uint64_t t_len, const uint8_t *text, uint64_t text_len, uint64_t m);");
-    // The registered pass fuses the lookup and update guards. Standalone
-    // masks still needs the loop test and one short-table fallback.
+    // One dispatch and two loop tests. Only the fallback still needs
+    // the fused table guard. The fast arm must justify pruning it.
     let cert = std::fs::read_to_string(dir.join("masks_certificate.hthr")).unwrap();
-    assert_eq!(cert.matches("bytes_level::Branch(").count(), 2);
+    let branches = |prefix: &str| cert.lines().filter(|line|
+        line.starts_with(prefix) && line.contains("bytes_level::Branch(")
+    ).count();
+    assert_eq!(branches("fn levenshtein_masks_input_k"), 2);
+    assert_eq!(branches("fn levenshtein_masks_k"), 4);
+    assert_eq!(cert.matches("Edit::PruneBy(").count(), 1);
+    // Both schemas use one replay per optimized loop, including the
+    // versioned builder when it appears inside distance.
+    for (name, shared) in [("masks", 1), ("scan", 1), ("distance", 2)] {
+        let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
+        assert_eq!(cert.matches("owned_plans::replay_words(").count(), shared, "{name}");
+        assert_eq!(cert.matches("place_replay_one_of(").count(), 2 * shared, "{name}");
+    }
     // Stable library slots (function_ir_rules::library). Require both
     // rewrites in the certified loop, including the one inside distance.
     for name in ["scan", "distance"] {
         let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
-        // One proof of the word passes and rule replay, used by both schemas.
-        assert_eq!(cert.matches("owned_plans::replay_words(").count(), 1, "{name}");
-        assert_eq!(cert.matches("place_replay_one_of(").count(), 2, "{name}");
         for (slot, rule) in [(46, "xor_or_mask"), (47, "masked_add_carries")] {
             assert!(cert.contains(&format!("Edit::Rule({slot},")), "{name} did not use {rule}");
         }
@@ -297,6 +310,24 @@ fn levenshtein_minimum_and_native_byte_distances() {
         let assembly = std::fs::read_to_string(dir.join(format!("{name}.s"))).unwrap();
         assert!(assembly.contains("precondition: closed"), "{assembly}");
         assert_eq!(has_stos(&assembly, true), matches!(name, "distance" | "row_distance"), "{name}");
+        // REX.W 09 /r with mod 00, SIB and scale eight. Expect one in
+        // each builder arm, independent of register allocation.
+        let bytes = program_bytes(&assembly);
+        let updates = bytes.windows(4).enumerate().filter_map(|(i, b)|
+            (b[0] & 0xf8 == 0x48 && b[1] == 0x09 && b[2] & 0xc7 == 4 && b[3] & 0xc0 == 0xc0).then_some(i)
+        ).collect::<Vec<_>>();
+        assert_eq!(updates.len(), if matches!(name, "masks" | "distance") { 2 } else { 0 }, "{name}");
+        if let [fast, fallback] = updates[..] {
+            // Find the short back edge over the first OR. The initial
+            // bit and table-length dispatch outside the loop are fine.
+            let body = bytes[..fallback].windows(2).enumerate().skip(fast + 4).find_map(|(i, b)| {
+                let start = (i + 2).checked_add_signed(b[1] as i8 as isize)?;
+                (b[0] == 0xeb && start <= fast).then(|| &bytes[start..i])
+            }).expect("fast mask loop back edge");
+            // MOV r32, imm32 uses B8+r, optionally preceded by REX.
+            assert!(!body.windows(5).any(|b| b[0] & 0xf8 == 0xb8 &&
+                (b[1..] == 1u32.to_le_bytes() || b[1..] == 256u32.to_le_bytes())), "{name}: {body:02x?}");
+        }
     }
     if std::is_x86_feature_detected!("popcnt") {
         let binary = dir.join("client");

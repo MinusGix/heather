@@ -1,0 +1,58 @@
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import bitvec;
+import bitvec_omega;
+import byte;
+import string;
+import utf8;
+import lexer_scan;
+import lexer_tokens;
+import lexer_payload;
+import lexer_number;
+import lexer_slot_values;
+import lexer_slot_source;
+import lexer_slot_inversion;
+import lexer_inversion;
+
+// Recover the spelling from the scanner's answer. There is no premise
+// describing the dot, the digits, the next token or the previous state.
+theorem index_before_arrow():
+    ∃ ds: List<u8>, slot_digits(ds) ∧ utf8::encode("·₀₁").len() = slot_span(ds).len() ∧
+        slot_decimal(ds, 0, 2) = Pair(1, 0) {
+    let src = utf8::encode("a ·₀₁→x");
+    let ys: List<Pair<Token, Payload>> = [
+        Pair(Token(KIND_IDENT, 0, 1), Payload::Name("a")),
+        Pair(Token(KIND_ARG_SLOT, 2, 10), Payload::Slot(Some(1))),
+        Pair(Token(KIND_ARROW, 10, 13), Payload::Fixed),
+        Pair(Token(KIND_IDENT, 13, 14), Payload::Name("x")),
+        Pair(Token(KIND_EOF, 14, 14), Payload::Fixed)];
+    let ⟨ds, valid, shape, _, _, exact⟩ = slot_index_inverse(src, ys, 2, 10, 1, trivial, refl, Inr(Inl(refl)));
+    Exists(ds, And(valid, And(cong_fn(λ (xs: List<u8>) => xs.len(), shape), exact)))
+}
+
+theorem anonymous_before_number():
+    utf8::encode("·12").take(2).drop(0) = [194, 183] ∧ slot_boundary(utf8::encode("·12").drop(2)) {
+    slot_anonymous_inverse(utf8::encode("·12"), [
+        Pair(Token(KIND_ARG_SLOT, 0, 2), Payload::Slot(None)),
+        Pair(Token(KIND_NUM, 2, 4), Payload::Number(NumberLiteral::Whole(12))),
+        Pair(Token(KIND_EOF, 4, 4), Payload::Fixed)], 0, 2, trivial, refl, Inl(refl))
+}
+
+// This generic theorem also reaches an ordinary token after trivia.
+theorem later_name():
+    cut_witness(utf8::encode("· // x\n abc"), Token(KIND_IDENT, 9, 12)) {
+    token_cut(utf8::encode("· // x\n abc"), [Token(KIND_ARG_SLOT, 0, 2), Token(KIND_IDENT, 9, 12), Token(KIND_EOF, 12, 12)],
+        Token(KIND_IDENT, 9, 12), refl, Inr(Inl(refl)), bv_omega)
+}
+
+// A partial UTF-8 prefix at EOF belongs to the suffix. The rest of
+// the file need not lex successfully to invert this one cut.
+theorem truncated_lookahead():
+    ∃ ds: List<u8>, slot_digits(ds) ∧ slot_boundary([226, 130]) ∧
+        [194, 183, 226, 130] = slot_span(ds) ++ [226, 130] ∧ 7 = 5 + slot_span(ds).len() {
+    slot_cut_inverse([194, 183, 226, 130], 5, 7, [226, 130], KIND_IDENT, refl)
+}

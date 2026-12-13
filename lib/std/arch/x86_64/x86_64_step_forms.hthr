@@ -321,10 +321,30 @@ fn decode_dword_load_form(rex, modrm: BitVec(8), rest: List<BitVec(8)>) → Opti
     }
 }
 
-// After REX and an opcode that is not 0F or B8+r: mod 11 is a register form,
-// a frame slot a stack form, and otherwise a store into [base], of a byte
-// (88 /r) or a word (89 /r), or a word load (8B /r, `decode_word_load_form`).
-// A store's SIB or displacement byte, if any, the decoder never reads.
+// The read-modify-write form requires REX.W and a scale-eight SIB.
+// Plain base stores use a separate path below.
+fn indexed_or_form(source, base, index: Gpr) → Option<StepForm> {
+    match index.sib_index() {
+        None => None,
+        Some(i) => match base.sib_base() {
+            None => None,
+            Some(b) => Some(FormStore(OrIndexed(IndexedOr(source, b, i)))),
+        },
+    }
+}
+
+fn decode_indexed_or(rex, modrm: BitVec(8), rest: List<BitVec(8)>) → Option<StepForm> {
+    match rest {
+        Nil => None,
+        Cons(sib, _) => match byte_bit3(rex) && (!byte_bit6(modrm) && (sib_follows(modrm) && (byte_bit6(sib) && byte_bit7(sib)))) {
+            True => indexed_or_form(reg_of(rex, modrm), sib_base_of(rex, sib), sib_index_of(rex, sib)),
+            False => None,
+        },
+    }
+}
+
+// Decode the ModRM after REX and a single-byte opcode. Plain stores
+// need only the base register. Indexed OR also reads the SIB.
 fn decode_modrm_form(rex, opcode: BitVec(8), rest: List<BitVec(8)>) → Option<StepForm> {
     match rest {
         Nil => None,
@@ -353,7 +373,10 @@ fn decode_modrm_form(rex, opcode: BitVec(8), rest: List<BitVec(8)>) → Option<S
                                     False => Some(FormStore(StoreDword(DwordStore(base := rm_of(rex, modrm), source := reg_of(rex, modrm))))),
                                 },
                                 // CMP byte [m] (38, 80 /7) is a memory form (x86_64_memory_operand).
-                                Inr(_) => None,
+                                Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x09)) {
+                                    Inl(_) => decode_indexed_or(rex, modrm, tail),
+                                    Inr(_) => None,
+                                },
                             },
                         },
                     },
@@ -956,6 +979,35 @@ theorem indexed_word_load_form_complete(load: IndexedWordLoad, rest: List<BitVec
         indexed_word_load_emitted(load, rest))
 }
 
+theorem indexed_or_emitted(load: IndexedOr, rest: List<BitVec(8)>):
+    decode_emitted_step_form(load.bytes() ++ rest) = Some(FormStore(OrIndexed(load))) {
+    let base = load.base.gpr();
+    let index = load.index.gpr();
+    let d = load.source;
+    let named = λ (x: Gpr) (b: Gpr) (i: Gpr) => indexed_or_form(x, b, i);
+    let raw = λ (r: Gpr) => gpr_from_fields(gpr_bit0(r), gpr_bit1(r), gpr_bit2(r), gpr_extended(r));
+    trans(cong_fn(λ (x: Gpr) => named(x, raw(base), raw(index)), gpr_fields_roundtrip(d)),
+    trans(cong_fn(λ (b: Gpr) => named(d, b, raw(index)), gpr_fields_roundtrip(base)),
+    trans(cong_fn(λ (i: Gpr) => named(d, base, i), gpr_fields_roundtrip(index)),
+        j(sym(load.index.back()), λ found _ => (match found {
+            None => None,
+            Some(i) => match base.sib_base() {
+                None => None,
+                Some(b) => Some(FormStore(OrIndexed(IndexedOr(source := d, base := b, index := i)))),
+            },
+        }) = Some(FormStore(OrIndexed(load))),
+        j(sym(load.base.back()), λ found _ => (match found {
+                None => None,
+                Some(b) => Some(FormStore(OrIndexed(IndexedOr(source := d, base := b, index := load.index)))),
+            }) = Some(FormStore(OrIndexed(load))), refl)))))
+}
+
+theorem indexed_or_form_complete(load: IndexedOr, rest: List<BitVec(8)>):
+    decode_step_form(load.bytes() ++ rest) = Some(FormStore(OrIndexed(load))) {
+    emitted_step_complete(load.bytes() ++ rest, FormStore(OrIndexed(load)),
+        indexed_or_emitted(load, rest))
+}
+
 theorem word_store_form_complete(store: WordStore, rest: List<BitVec(8)>):
     decode_step_form(word_store_bytes(store) ++ rest) = Some(FormStore(StoreWord(store))) {
     let modrm = byte_from_fields(gpr_bit0(store.base), gpr_bit1(store.base), gpr_bit2(store.base),
@@ -1027,6 +1079,7 @@ theorem store_form_complete(store: MemoryStore, rest: List<BitVec(8)>):
     decode_step_form(memory_store_bytes(store) ++ rest) = Some(FormStore(store)) {
     match store {
         StoreWord(word) => word_store_form_complete(word, rest),
+        OrIndexed(op) => indexed_or_form_complete(op, rest),
         StoreByte(byte) => byte_store_form_complete(byte, rest),
         StoreDword(dword) => dword_store_form_complete(dword, rest),
         RepStos(width) => match width { _ => refl },
@@ -1279,7 +1332,7 @@ theorem step_respects_defined<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>,
                 Inl(fr) => false_elim(j(agree(FormStore(sl.witness), FormEmitted(fr.witness), sl.proof.right.left, fr.proof.left),
                     λ form _ => IsStore(form), trivial)),
                 Inr(other) => match other {
-                    Inl(sr) => store_step_respects_same_witness(fetch, writes, before_left, before_right, after_left, after_right,
+                    Inl(sr) => store_step_respects_same_witness(fetch, data, writes, before_left, before_right, after_left, after_right,
                         same, sl, sr, cong_fn(λ form => store_of(form, sl.witness),
                             agree(FormStore(sl.witness), FormStore(sr.witness), sl.proof.right.left, sr.proof.right.left))),
                     Inr(kr) => false_elim(j(agree(FormStore(sl.witness), FormStack(kr.witness), sl.proof.right.left, kr.proof.left),

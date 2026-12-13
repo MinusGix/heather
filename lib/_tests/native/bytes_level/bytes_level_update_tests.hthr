@@ -1,0 +1,41 @@
+// Indexed OR selection is a checked request from the register planner.
+import bytes_level;
+import bytes_level_update;
+import bytes_level_frame;
+import bytes_level_plan;
+import function_ir;
+import function_ir_lower;
+import function_ir_lower_structured;
+import function_ir_lower_reads;
+import x86_64;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn update_regs() → File {
+    File::empty().write(Rbx, Some(Held(0, Word))).write(Rcx, Some(Held(1, Word))).write(Rax, Some(Held(2, Word)))
+}
+
+fn update_leaf(base, scale, width: Nat, tail: List<Instr>) → List<Instr> {
+    [Compute(ShiftLeft(64, 3, 1, scale)), Offset(4, 0, 3), Load(8, 64, 5, 4),
+        Compute(Move(64, 6, 5)), Compute(BitOr(64, 7, 6, 2)), Compute(Move(64, 8, 3)),
+        Offset(9, base, 8), Store(width, 64, 9, 7)] ++ tail
+}
+
+fn update_plan(tail: List<Instr>, live: List<Nat>) → Option<Plan> {
+    let empty = reads_from([]);
+    let cx = PlanCx([], [], 0, 12, 0, empty, empty, empty, True, True, empty, empty, [], None);
+    plan_update(cx, update_regs(), update_leaf(0, 3, 8, tail), reads_from(live))
+}
+
+theorem update_selected(): update_plan([], [0, 1, 2]) = Some(Plan([Folded, Folded, Folded, Folded, Folded, Folded, Folded, Folded], update_regs())) { refl }
+theorem update_live_out(): update_plan([], [5]) = None { refl }
+theorem update_live_tail(): update_plan([Compute(Move(64, 10, 7))], []) = None { refl }
+theorem update_other_base(): indexed_update(update_leaf(1, 3, 8, []), update_regs()).is_some() = False { refl }
+theorem update_other_scale(): indexed_update(update_leaf(0, 2, 8, []), update_regs()).is_some() = False { refl }
+theorem update_narrow_store(): indexed_update(update_leaf(0, 3, 4, []), update_regs()).is_some() = False { refl }
+theorem update_missing_source(): indexed_update(update_leaf(0, 3, 8, []), update_regs().write(Rax, None)).is_some() = False { refl }
+theorem update_intervening_store():
+    indexed_update(update_leaf(0, 3, 8, []).take(7) ++ [Store(8, 64, 9, 2), Store(8, 64, 9, 7)], update_regs()).is_some() = False { refl }

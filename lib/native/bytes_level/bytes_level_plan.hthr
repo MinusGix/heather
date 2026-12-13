@@ -107,6 +107,7 @@ import pair;
 import nat_map;
 import bytes_level;
 import bytes_level_lower;
+import bytes_level_update;
 import bytes_level_frame;
 import bytes_level_scope;
 import bytes_level_routines;
@@ -488,14 +489,18 @@ fn plan_try(saves: Nat, file: File, i: Instr, after: Reads(), cands: List<Gpr>) 
 fn plan_then(a: Plan, b: Option<Plan>) → Option<Plan> { b.map(λ (p: Plan) => Plan(a.places ++ p.places, p.file)) }
 
 // Whether `i`, binding `id`, is folded (the module's head says when);
-// `last`: it is its leaf's last node. A 64-bit constant is folded only
+// `last` says whether it ends the leaf. Replay can leave a constant
+// whose id is read only in a sibling arm. Use the actual continuation
+// here. A dead literal only needs a file fact, even for a one-bit test
+// whose branch was pruned. A live 64-bit constant is folded only
 // where both it and its negation fit the immediate forms (`cmp_immediate`,
 // `add_immediate`, `File::sub`), so a large constant like `1 << 63` stays
 // in a register instead of forcing the whole routine off the folding rung.
-fn plan_foldable(cx: PlanCx, i: Instr, id: Nat, last: Bool) → Bool {
+fn plan_foldable(cx: PlanCx, i: Instr, id: Nat, after: Reads(), last: Bool) → Bool {
     cx.fold && (!reads_has(cx.escape, id) && match i {
         Compute(node) => match node {
-            Const(width, _, value) => width.same(64) && (!reads_has(cx.hard, id) && (cmp_immediate(value).is_some() && cmp_immediate(neg_value(value)).is_some())),
+            Const(width, _, value) => !reads_has(after, id) ||
+                (width.same(64) && !reads_has(cx.hard, id) && cmp_immediate(value).is_some() && cmp_immediate(neg_value(value)).is_some()),
             UnsignedLessThan(width, _, _, _) => last && (width.same(64) && !reads_has(cx.plain, id)),
             SignedLessThan(width, _, _, _) => last && (width.same(64) && !reads_has(cx.plain, id)),
             Equal(width, _, _, _) => last && (width.same(64) && !reads_has(cx.plain, id)),
@@ -505,8 +510,8 @@ fn plan_foldable(cx: PlanCx, i: Instr, id: Nat, last: Bool) → Bool {
     })
 }
 
-fn plan_fold(cx: PlanCx, file: File, i: Instr, id: Nat, last: Bool) → Option<Plan> {
-    match plan_foldable(cx, i, id, last) {
+fn plan_fold(cx: PlanCx, file: File, i: Instr, id: Nat, after: Reads(), last: Bool) → Option<Plan> {
+    match plan_foldable(cx, i, id, after, last) {
         False => None,
         True => emit_instrs(cx.saves, Start, file, [i], [Folded], 0).map(λ (out: Emitted) => Plan([Folded], out.file)),
     }
@@ -551,7 +556,7 @@ fn plan_coalesced(cx: PlanCx, file: File, i: Instr, id: Nat, after: Reads()) →
 }
 
 fn plan_value(cx: PlanCx, file: File, i: Instr, id: Nat, after: Reads(), last: Bool) → Option<Plan> {
-    match plan_fold(cx, file, i, id, last) {
+    match plan_fold(cx, file, i, id, after, last) {
         Some(p) => Some(p),
         None => plan_try(cx.saves, file, i, after, plan_coalesced(cx, file, i, id, after) ++ plan_candidates(cx, id)),
     }
@@ -611,6 +616,23 @@ fn plan_instrs(cx: PlanCx, file: File, is: List<Instr>, k: Reads()) → Option<P
                 Some(t) => plan_next(cx, file, i, t.id, after, rest, k),
             };
             match step { None => None, Some(p) => plan_then(p, plan_instrs(cx, p.file, rest, k)) }
+        },
+    }
+}
+
+// The update writes memory only. Keep the incoming file and plan the
+// suffix afresh. Any use of a temporary makes ordinary lowering preferable.
+fn UpdateIds::dead(self u: UpdateIds, live: Reads()) → Bool {
+    !(reads_has(live, u.scale) || reads_has(live, u.ptr) || reads_has(live, u.loaded) || reads_has(live, u.copy) ||
+        reads_has(live, u.word) || reads_has(live, u.again) || reads_has(live, u.target))
+}
+
+fn plan_update(cx: PlanCx, file: File, is: List<Instr>, k: Reads()) → Option<Plan> {
+    match indexed_update(is, file) {
+        None => None,
+        Some(m) => match m.ids.dead(plan_after(k, plan_instrs_reads(m.tail))) {
+            False => None,
+            True => plan_then(Plan([Folded, Folded, Folded, Folded, Folded, Folded, Folded, Folded], file), plan_instrs(cx, file, m.tail, k)),
         },
     }
 }
@@ -747,7 +769,7 @@ fn plan_call(cx: PlanCx, file: File, callee: Nat, arguments, results: List<Typed
 // A body's places from `file`, `k` read after it, in `Body::emit`'s order.
 fn plan_body(cx: PlanCx, file: File, b: Body, k: Reads()) → Option<Plan> {
     match b {
-        Leaf(is) => plan_instrs(cx, file, is, k),
+        Leaf(is) => match plan_update(cx, file, is, k) { Some(p) => Some(p), None => plan_instrs(cx, file, is, k) },
         Seq(first, rest) => match plan_body(cx.crossing(cross_before(cx.calls, k, rest, False), cross_before(cx.sys, k, rest, True)).plain_part(), file,
                 first, plan_after(k, plan_reads(rest))) {
             None => None,
@@ -1034,7 +1056,7 @@ fn Top::clear_hint(self st: Top, cx: PlanCx, id: Nat, after: Reads()) → Option
 fn Top::value(self st: Top, cx: PlanCx, i: Instr, after: Reads(), last: Bool, keep: List<Nat>, rest: List<Instr>) → Option<Top> {
     match i.binds() {
         None => emit_instrs(cx.saves, Start, st.file, [i], [Into(Rax)], 0).map(λ (out: Emitted) => st.then(Plan([Into(Rax)], out.file))),
-        Some(t) => match plan_fold(cx, st.file, i, t.id, last) {
+        Some(t) => match plan_fold(cx, st.file, i, t.id, after, last) {
             Some(p) => Some(st.then(p)),
             None => match st.clear_hint(cx, t.id, after) {
                 None => None,
@@ -1321,7 +1343,10 @@ fn top_loop(cx: PlanCx, walk: PlanCx → Top → Option<Top>, st: Top, inputs, p
 // A body's places at the top level, `k` read after it.
 fn plan_top(cx: PlanCx, st: Top, b: Body, k: Reads()) → Option<Top> {
     match b {
-        Leaf(is) => top_instrs(cx, st, is, leaf_afters(is, k)),
+        Leaf(is) => match plan_update(cx, st.file, is, k) {
+            Some(p) => Some(st.then(p)),
+            None => top_instrs(cx, st, is, leaf_afters(is, k)),
+        },
         Seq(first, rest) => match plan_top(cx.crossing(cross_before(cx.calls, k, rest, False), cross_before(cx.sys, k, rest, True)).plain_part(), st, first,
                 plan_after(k, plan_reads(rest))) {
             None => None,

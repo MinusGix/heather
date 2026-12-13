@@ -3,7 +3,7 @@
 // step decoder reads them back without taking the plain load's SIB for one,
 // and the address is the base plus eight times the index. Tests, not
 // library (docs/test-value-audit.md §4.5).
-import x86_64; import x86_64_data_read; import x86_64_fetched_code; import x86_64_step_forms; import x86_64_asm; import x86_64_stack_runs;
+import x86_64; import x86_64_data_read; import x86_64_fetched_code; import x86_64_step_forms; import x86_64_store; import x86_64_asm; import x86_64_stack_runs;
 import bitvec; import bool; import list; import logic; import nat; import option;
 
 // `mov rax, [rbx + rcx*8]` is 48 8B 04 CB; `mov r9, [r12 + r13*8]` is
@@ -70,3 +70,22 @@ theorem indexed_piece_other(): asm_indexed_load(table_read_load(BRax, XRcx)) =
     Piece([BitVec::ofNat(0x48), BitVec::ofNat(0x8b), BitVec::ofNat(0x04), BitVec::ofNat(0xd0)], 4, trivial) { refl }
 // expect-error: `trivial` proves `True`
 fn piece_overlong() → Asm { Piece([BitVec::ofNat(0x48), BitVec::ofNat(0x8b)], 4, trivial) }
+
+// OR qword ptr [rdi + r10*8], r8. The REX.R and REX.X bits are both set.
+fn sample_or() → IndexedOr { IndexedOr(R8, BRdi, XR10) }
+theorem or_bytes(): sample_or().bytes() = [0x4e, 0x09, 0x04, 0xd7] { refl }
+theorem or_decodes(): decode_step_form(sample_or().bytes()) = Some(FormStore(OrIndexed(sample_or()))) { refl }
+theorem or_scale_four_rejected(): decode_step_form([0x4e, 0x09, 0x04, 0x97]) = None { refl }
+theorem or_narrow_rejected(): decode_step_form([0x46, 0x09, 0x04, 0xd7]) = None { refl }
+
+fn or_regs() → Gprs { write_gpr(R8, 6, write_gpr(R10, 3, write_gpr(Rdi, 1000, zero_gprs()))) }
+fn or_before() → MachineState<List<u8>> { MachineState(or_regs(), clear_flags(), 100, []) }
+fn or_writes() → ByteWrites<List<u8>> { ByteWrites(λ _ addr _ => addr = 1024, λ _ _ bytes => bytes) }
+fn or_reads() → ByteReadAccess<List<u8>> { ByteReadAccess(λ _ _ => Some(3)) }
+
+theorem or_indexed_allowed(): OrIndexed(sample_or()).allowed(or_reads(), or_writes(), or_before()) { ⟨trivial, ⟨refl, refl⟩⟩ }
+theorem or_updates_word(): store_result(or_reads(), or_writes(), OrIndexed(sample_or()), or_before()) =
+    MachineState(or_regs(), logic_flags(0x0303030303030307), 104, [7, 3, 3, 3, 3, 3, 3, 3]) { refl }
+theorem or_requires_read(): ¬OrIndexed(sample_or()).allowed(ByteReadAccess(λ _ _ => None), or_writes(), or_before()) {
+    λ h => absurd(cong_fn<Option<BitVec(64)>, Nat>(λ o => match o { None => 0, Some(_) => 1 }, h.right.left))
+}

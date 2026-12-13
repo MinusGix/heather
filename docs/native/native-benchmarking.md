@@ -520,6 +520,195 @@ placement and replay totals.
 | One window per leaf (`6ed6f3c86`) | 378,319 | 715,515 |
 | Multiple windows and scheduling (`2481ca1e7`) | 364,501 | 702,153 |
 
+#### Where to optimize after the recurrence
+
+At `43cb8dc78` the main gap on short independent pairs was mask
+construction. The following exploratory measurements use the kernels
+driver on an EPYC 9V74, pinned to CPU 2, with 128 pairs per size, three
+rotations per run and medians pooled over three runs (ns per call).
+Each method was checked against the one-row oracle. The assembly
+variants were local experiments outside the certificate.
+
+| Pattern × text | Heather | Reassembled control | Fixed | Indexed | Inline | C carry |
+|---|---:|---:|---:|---:|---:|---:|
+| 0 × 0 | 33.3 | 31.7 | 32.2 | 32.3 | 29.0 | 22.9 |
+| 64 × 0 | 95.6 | 95.3 | 82.1 | 65.3 | 64.0 | 56.2 |
+| 8 × 8 | 60.5 | 60.1 | 58.7 | 55.0 | 53.3 | 49.0 |
+| 16 × 32 | 125.9 | 128.4 | 119.8 | 117.4 | 109.6 | 103.5 |
+| 64 × 64 | 238.4 | 242.3 | 226.9 | 207.4 | 204.4 | 199.8 |
+| 64 × 512 | 1195.6 | 1209.6 | 1204.1 | 1218.1 | 1226.3 | 1194.3 |
+
+The control reassembled the disassembly of `opt_distance`. Fixed
+removed the two table guards and their miss paths under the benchmark's
+256-entry assumption. Indexed also used base-plus-index byte loads in
+both loops and `or [base + index*8], bit` in the builder. Inline also
+put the fill and mask construction in the caller. A second series
+without inlining measured 239.4, 224.2 and 210.3 ns for Heather,
+Fixed and Indexed at 64 × 64, against 205.4 ns for C carry.
+The indexed change alone, keeping the checks, took 240.6 ns.
+Small differences on long texts varied between runs.
+
+1. Version loops under an explicit length test, retaining the generic
+   path. Later, prove the length at entry and transfer it to callees.
+2. Select indexed updates after proving that the same slot is read and
+   written, with no intervening effect. Measure in combination with the
+   guard change and alone.
+3. Investigate preserving registers across calls, selective inlining
+   and tail calls. The caller spends 22 stack accesses around two calls.
+4. Separately measure empty-input returns, common prefix and suffix
+   trimming, prepared patterns and thresholded distance on realistic
+   distributions. For throughput, try independent comparisons in SIMD lanes.
+
+A temporary Heather experiment also distributed the shift over the AND
+in `keep`. With `x = eq | neg`, `moved = (sum | eq | pos) << 1` and
+`gate = (~neg) << 1`, the new positive mask was
+`(delta ^ overlap) | (moved & (gate & ~x))` and the negative mask was
+`x ^ (moved & (gate & x))`. The longest logical path fell from seven
+operations to six at the cost of more instructions. On prepared 64 × 512
+scans the pooled medians were 1201 ns originally and 1245 ns factored.
+There was no consistent win, so keep the current recurrence.
+
+#### Checked loop versioning and indexed OR
+
+The first two changes above now run in the shared Heather optimizer and
+lowering. Neither requires a change to the Levenshtein implementation.
+
+* [Versioning](../../lib/native/bytes_level/bytes_level_version.hthr)
+  splits a small byte-indexed update loop at routine entry. The proof
+  checks that two scratch ids are dead and starts both arms with the
+  same body. Replay learns that the table length equals 256 in the
+  true arm. The loop must preserve that fact before replay can remove
+  the per-byte guard. Other lengths keep the checked loop. The cost
+  policy leaves the larger read-only scan alone.
+* [Indexed OR](../../lib/native/bytes_level/bytes_level_update.hthr)
+  recognizes a 64-bit load, OR and store at the start of a short leaf.
+  The planner checks that all seven intermediate values die there.
+  The lowering checks the eight instructions, both address calculations
+  and the available registers. Its proof uses the original read and write
+  permissions at the same address. No general alias analysis is needed.
+  Both builder arms use the instruction. The scan is unchanged.
+
+At `fbb3ec6fb` the 256-entry builder ran this loop. The length test
+and fallback are outside it.
+
+```asm
+loop:
+    cmp   r9, rcx
+    jae   done
+    lea   r10, [rdx+r9]
+    movzx r10, byte ptr [r10]
+    mov   r11d, 1
+    or    qword ptr [rdi+r10*8], r8
+    shl   r8, 1
+    add   r9, 1
+    mov   esi, 256
+    jmp   loop
+```
+
+Each indexed OR replaces 20 bytes with four. The certified body of
+`distance` grew from 564 to 641 bytes with versioning and fell to 609
+with both changes. The next section covers deleting
+the unused `r11d` definition and preserving the known length in `rsi`
+across the back edge. An indexed byte load could also absorb the LEA.
+
+The table reports median ns per **fresh distance**, including fill,
+mask construction and scan. The 64 × 0 row isolates setup and call
+overhead. Each variant used the same inputs and passed the row oracle.
+
+| Pattern × text | Before | Version only | Indexed OR only | Both | C carry |
+|---|---:|---:|---:|---:|---:|
+| 0 × 0 | 33.0 | 33.3 | 33.0 | 32.1 | 25.3 |
+| 64 × 0 | 96.5 | 87.5 | 87.8 | 75.5 | 60.0 |
+| 8 × 8 | 62.7 | 60.3 | 59.2 | 60.4 | 50.7 |
+| 16 × 32 | 122.1 | 119.3 | 113.7 | 113.3 | 104.6 |
+| 64 × 64 | 229.9 | 225.7 | 221.3 | 216.0 | 203.8 |
+| 64 × 512 | 1193.9 | 1175.3 | 1192.9 | 1167.5 | 1153.6 |
+
+Together these cut 64 × 0 time by 21.7% and 64 × 64 by 6.0%.
+The short pattern cases vary across runs. For long texts the unchanged
+scan dominates, so take small differences there as noise.
+
+To repeat the comparison, use `opt_distance` at `43cb8dc78`, at
+`0effae90b`, and at `fbb3ec6fb` with indexed OR enabled. For the indexed-only variant
+make `Routine::byte_version` return `None` and regenerate the certificate.
+Give the four functions distinct symbols and time them alongside the
+C carry variant in the [kernels driver](../../perf/bench/kernels/bench.c).
+Use the sizes above, 128 pairs and three rotations per run. These are
+pooled medians from five runs pinned to CPU 2 on the EPYC 9V74, giving
+75 samples per method and size. The C code used `cc -O3 -mpopcnt`.
+
+**Checking cost.** With versioning, the two schemas initially checked
+the builder independently. The same placement and replay count as above
+rose from 702,153 steps before versioning to 935,221. Sharing the
+builder proof through `stage_input` brought it to 785,086 (16.1% fewer
+than separate checks, 11.8% above the earlier baseline). The two input
+checks cost 59,852 and 60,113 steps and the shared replay cost 143,749.
+The distance certificate grew from 500,719 to 506,444 bytes with
+sharing. The generated program bytes stayed identical. To compare the
+last two counts, use the procedure above with and without the
+`version_input` probe in `stage_input`.
+
+#### Eliminating the two constant moves
+
+The fast loop above originally reloaded two literals every iteration.
+They came from different decisions in the shared optimizer.
+
+* At `a345dcf3a`, the [register planner](../../lib/native/bytes_level/bytes_level_plan.hthr)
+  uses the reads after the definition on this path. The fallback still
+  branches on the comparison, so the shared live set keeps its id.
+  In the fast arm no one reads the proven bit. A folded file fact
+  suffices and `mov r11d, 1` disappears. Values that escape the arm
+  or have a later register use still need a register.
+* At `bd61574f2`, [search](../../lib/native/bytes_level/bytes_level_search.hthr)
+  keeps an otherwise foldable word copy when its output feeds the
+  source parameter's slot on a back edge. Replay must still accept
+  the source as live. The copy from the table length to the next
+  length then coalesces in RSI. Folding that copy had forced
+  `mov esi, 256` on every iteration. The comparison at entry and
+  the proof of the length inside the loop are unchanged.
+
+The fast loop now executes eight instructions per pattern byte, down
+from ten. Its back edge spans 26 bytes, down from 38. Each change saved
+six bytes in both `masks` (129 → 123 → 117) and `distance` (609 → 603 →
+597). Neither change touched the fallback instructions. Rechecking
+both distance certificates with the same release checker gave 785,086
+placement and replay steps before and 779,822 after. This count excludes
+search and register planning.
+
+```asm
+loop:
+    cmp   r9, rcx
+    jae   done
+    lea   r10, [rdx+r9]
+    movzx r10, byte ptr [r10]
+    or    qword ptr [rdi+r10*8], r8
+    shl   r8, 1
+    add   r9, 1
+    jmp   loop
+```
+
+The isolated 64-byte builder took less time in each of five runs.
+The first change alone gave the lowest pooled builder median. Whole
+distance measurements were sensitive to layout. At 64 × 64 the ordinary
+build took 218.3 ns before and 218.5 ns after. Aligning the function
+entries to 64 bytes gave 214.7 and 212.5 ns. The instruction savings
+are reproducible. The whole-call difference is inconclusive.
+
+| Median ns per call, aligned entries | Before | Dead literal folded | Both | C |
+|---|---:|---:|---:|---:|
+| Builder only, 64 bytes | 46.8 | 42.3 | 44.0 | 42.4 |
+| Fresh distance, 64 × 0 | 74.4 | 77.9 | 71.5 | 56.0 |
+| Fresh distance, 64 × 64 | 214.7 | 217.9 | 212.5 | 193.0 |
+
+Use the same driver and CPU as above with four methods (`c2b048cd0`,
+`a345dcf3a`, `bd61574f2`, and C). Compare `distance` against C carry
+and the row oracle. For the builder alone, check each of 128 patterns
+against a fresh 256-word reference, then time only the OR updates on
+one warm table without clearing it between calls. Give each method
+each timing slot three times per run, yielding 60 samples after pooling
+five runs. Align only the public symbol at the start of each Heather
+assembly file for the aligned series.
+
 ## What the table says
 
 **SHA-256 compression, ns per block**, the minimum of the samples, at

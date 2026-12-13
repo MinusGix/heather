@@ -317,6 +317,11 @@ Run the check below to compare the same input with and without the
 pass (`fused_guards` and `separate_guards`). See the [proof interface](../../docs/native/optimizer-design.md#126-registered-loop-passes)
 and [timings](../../docs/native/native-benchmarking.md#fusing-the-mask-table-guards).
 
+The optimized builder also checks the table length once at entry.
+With 256 words, every byte is in range. Other lengths keep the fused
+bounds check. Both paths use an indexed OR for each in-range update.
+See the [assembly and timings](../../docs/native/native-benchmarking.md#checked-loop-versioning-and-indexed-or).
+
 The [specialization example](levenshtein_specialize.hthr) runs a checked
 Heather pass on the placed `scan` routine. Compare a table of 256 words
 with one of 255. Only the shorter table needs the fallback. This is a

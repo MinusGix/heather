@@ -2180,13 +2180,57 @@ theorem through_holds(blocks: Blocks, instrs: List<Instr>): (k: Known) → (a, a
     walk_holds(blocks, Known::after, λ k i => k.after_holds(i, blocks), instrs)
 }
 
-// In a branch's arm, its bit is known (FunctionIR's `bit_fact`).
-fn Known::when(self k: Known, condition: Nat, taken: Bool) → Known { Known(Cons(bit_fact(condition, taken), k.facts).take(facts_kept()), k.stored) }
+// A true equality to a known literal establishes the same literal for
+// the other word. The candidate is untrusted, including its width and
+// the id of the condition. Both source equations must still hold.
+record LiteralTest { id: Nat, other: Nat, value: Nat }
+
+fn latest_test(facts: List<Node>) → Option<LiteralTest> {
+    match facts {
+        Cons(Equal(_, _, id, other), _) => const_of(facts, other).map(λ c => LiteralTest(id, other, c.value)),
+        _ => None,
+    }
+}
+
+record ArmFacts(k: Known, condition: Nat, taken: Bool) {
+    facts: List<Node>,
+    valid: (c: Config) → k.Holds(c) → c.locals.words(1, condition).head_bit() = taken → NodesHold(c.locals.words, facts),
+}
+
+fn Known::arm(self k: Known, bit: Nat, taken: Bool) → ArmFacts(k, bit, taken) {
+    let plain: ArmFacts(k, bit, taken) = ArmFacts(k.facts, λ c h _ => h.left);
+    match latest_test(k.facts) {
+        None => plain,
+        Some(t) => {
+            let test = Equal(64, bit, t.id, t.other);
+            let lit = Const(64, t.other, t.value);
+            match ok: taken && (nodes_have(k.facts, test) && nodes_have(k.facts, lit)) {
+                False => plain,
+                True => ArmFacts(Cons(Const(64, t.id, t.value), k.facts), λ c h yes => {
+                    let both = Bool::and_true_parts(taken, nodes_have(k.facts, test) && nodes_have(k.facts, lit), ok);
+                    let facts = Bool::and_true_parts(nodes_have(k.facts, test), nodes_have(k.facts, lit), both.right);
+                    let v = c.locals.words;
+                    let eq = nodes_have_holds(v, test, k.facts, h.left, facts.left);
+                    let head = λ (x: BitVec(1)) => x.head_bit();
+                    let read: ((b: Bool) → head(BitVec::ofBool(b)) = b) = λ b => match b { True => refl, False => refl };
+                    let same = trans(sym(read(v(64, t.id).eq_bit(v(64, t.other)))), trans(sym(cong_fn(head, eq)), trans(yes, both.left)));
+                    ⟨trans(BitVec::eq_of_eq_bit(64, v(64, t.id), v(64, t.other), same),
+                        nodes_have_holds(v, lit, k.facts, h.left, facts.right)), h.left⟩
+                }),
+            }
+        },
+    }
+}
+
+fn Known::when(self k: Known, condition: Nat, taken: Bool) → Known {
+    Known(Cons(bit_fact(condition, taken), k.arm(condition, taken).facts).take(facts_kept()), k.stored)
+}
 
 theorem Known::when_holds(self k: Known, condition: Nat, taken: Bool, c: Config, held: k.Holds(c), bit: c.locals.words(1, condition).head_bit() = taken):
     k.when(condition, taken).Holds(c) {
-    ⟨nodes_hold_take(c.locals.words, Cons(bit_fact(condition, taken), k.facts), ⟨bit_fact_holds(c.locals.words, condition, taken, bit), held.left⟩, facts_kept()),
-     held.right⟩
+    let a = k.arm(condition, taken);
+    ⟨nodes_hold_take(c.locals.words, Cons(bit_fact(condition, taken), a.facts),
+        ⟨bit_fact_holds(c.locals.words, condition, taken, bit), a.valid(c, held, bit)⟩, facts_kept()), held.right⟩
 }
 
 // The bit the facts know a one-bit word has.
@@ -2700,6 +2744,19 @@ fn Body::carried(self body: Body, ps: List<Typed>, id: Nat) → Bool {
     }
 }
 
+// A tested argument may be copied to a new id on a back edge. Try
+// that candidate too. The induction check below follows the copies
+// and must establish the constant at every back edge.
+fn tested_argument(facts: List<Node>, id: Nat) → Bool {
+    match facts {
+        Nil => False,
+        Cons(n, rest) => match n {
+            Equal(_, _, x, _) => x.same(id) || tested_argument(rest, id),
+            _ => tested_argument(rest, id),
+        },
+    }
+}
+
 fn conjecture(k: Known, body: Body, ps, rest, args: List<Typed>, fallback: Option<ArgumentFact>) → Option<ArgumentFact> {
     match rest {
         Nil => fallback,
@@ -2710,7 +2767,10 @@ fn conjecture(k: Known, body: Body, ps, rest, args: List<Typed>, fallback: Optio
                 WordKind => match repeated_input(a.id, tail, more) {
                     Some(other) => Some(EqualWords(other, p.id)),
                     None => conjecture(k, body, ps, tail, more, match const_of(k.facts, a.id) {
-                        Some(c) => match c.width.same(64) && body.carried(ps, p.id) { True => Some(FixedWord(p.id, c.value)), False => fallback },
+                        Some(c) => match c.width.same(64) && (body.carried(ps, p.id) || tested_argument(k.facts, a.id)) {
+                            True => Some(FixedWord(p.id, c.value)),
+                            False => fallback,
+                        },
                         None => fallback,
                     }),
                 },
