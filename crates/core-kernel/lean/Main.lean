@@ -1,5 +1,6 @@
 import CoreKernel
 import CoreKernel.Parallel
+import CoreKernel.FastParallel
 import Std.Sync.Mutex
 import Std.Data.HashMap
 
@@ -7,13 +8,16 @@ import Std.Data.HashMap
 Standalone Lean 4 `K0` CLI (`k0_lean`), mirroring Rust's `k0-check`.
 
 Usage:
-  k0_lean [--fuel N] [--max-level N] [--allow-axioms] [--strict] [--parallel] [--progress] [--print-slow N] [--print-verified] <file.k0>
+  k0_lean [--fuel N] [--max-level N] [--allow-axioms] [--strict] [--parallel] [--progress] [--print-slow N] [--print-verified] [--legacy] <file.k0>
+
+Defaults to the arena-backed DAG + memoized `FastCheck` checker (`checkEnvFast` /
+`checkEnvFastParallel`), with `--legacy` selecting the original tree-based `Check.lean`
+checker for differential regression checks.
 -/
 
 open CoreKernel
 
-/-- Budget-capped AST node count (safe on DAG-shared expressions).
-    Returns remaining budget after visiting `e`; `cap - rem` is the capped size. -/
+/-- Budget-capped AST node count (safe on DAG-shared expressions) for legacy scheduling. -/
 private def exprSizeBudget (e : Expr) (b : Nat) : Nat :=
   if b == 0 then 0 else
   let b' := b - 1
@@ -84,6 +88,187 @@ private def emitStderr (line : String) : IO Unit := do
   err.putStrLn line
   err.flush
 
+private def spawnHeartbeat (n startAllMs : Nat) (stateMutex : Std.Mutex ProgressState) :
+    IO (Task (Except IO.Error Unit)) :=
+  IO.asTask (prio := .dedicated) do
+    while true do
+      IO.sleep 150
+      let now ← IO.monoMsNow
+      let msgOpt ← stateMutex.atomically do
+        let st ← get
+        if st.finished then
+          return some (none : Option String)
+        else if now - st.lastReportMs >= 5000 then
+          set { st with lastReportMs := now }
+          return some (some (formatProgressLine n startAllMs now st))
+        else
+          return none
+      match msgOpt with
+      | some none => break
+      | some (some line) => emitStderr line
+      | none => pure ()
+
+-- ============================================================================
+-- Fast (Arena + DAG + Memo) IO drivers
+-- ============================================================================
+
+private def runFastParallelIO (base : BaseArena) (decls : Array FastDecl) (cfg : CheckConfig)
+    (progress : Bool) (printSlow : Nat) : IO (FastCheckReport × Array (Nat × Nat × String)) := do
+  let n := decls.size
+  if !Arena.checkBaseWF base then
+    return ({ env := { slots := Array.replicate n none },
+              statuses := Array.replicate n (.rejected (.unknownConst 0)) }, #[])
+  let fullSlots : Array (Option FastDecl) := decls.map some
+  let startAllMs ← IO.monoMsNow
+  let stateMutex ← Std.Mutex.new ({ lastReportMs := startAllMs } : ProgressState)
+
+  let heartbeatTask ←
+    if progress then pure (some (← spawnHeartbeat n startAllMs stateMutex))
+    else pure none
+
+  -- Spawn in descending declaration index order so heavy late declarations start at t = 0.
+  let mut tasks : Array (Option (Task (Except IO.Error (Option FastDecl × DeclStatus × Nat)))) :=
+    Array.replicate n none
+  for k in [:n] do
+    let idx := n - 1 - k
+    let d := decls[idx]!
+    let t ← IO.asTask do
+      let t0 ← IO.monoMsNow
+      if progress then
+        stateMutex.atomically do
+          modify fun st =>
+            { st with active := st.active.insert idx { name := d.name, startMs := t0 } }
+      let env : FastEnv := ⟨fullSlots.extract 0 idx⟩
+      let (slot, status) := checkDeclStatusFast base cfg env d
+      let t1 ← IO.monoMsNow
+      let dur := t1 - t0
+      if progress then
+        let lineOpt ← stateMutex.atomically do
+          let st ← get
+          let active' := st.active.erase idx
+          let done' := st.done + 1
+          let (verified', failed') :=
+            match status with
+            | .verified => (st.verified + 1, st.failed)
+            | _ => (st.verified, st.failed + 1)
+          let (slowestMs', slowestName') :=
+            if dur > st.slowestMs || st.slowestName.isEmpty then
+              (dur, d.name)
+            else
+              (st.slowestMs, st.slowestName)
+          let shouldReport := t1 - st.lastReportMs >= 2000
+          let st' : ProgressState := {
+            st with
+            done := done'
+            verified := verified'
+            failed := failed'
+            slowestMs := slowestMs'
+            slowestName := slowestName'
+            lastReportMs := if shouldReport then t1 else st.lastReportMs
+            reportedFinal := st.reportedFinal || (shouldReport && done' == n)
+            active := active'
+          }
+          set st'
+          if shouldReport then
+            return some (formatProgressLine n startAllMs t1 st')
+          else
+            return none
+        if let some line := lineOpt then
+          emitStderr line
+      return (slot, status, dur)
+    tasks := tasks.set! idx (some t)
+
+  -- Join in ascending order; justified by `checkEnvFast_of_all_verified` when all `.verified`.
+  let mut timings : Array (Nat × Nat × String) :=
+    if printSlow > 0 then Array.mkEmpty n else #[]
+  let mut firstFail : Option (Nat × Option FastDecl × DeclStatus) := none
+  for h : i in [:n] do
+    let some task := tasks[i]!
+      | throw <| IO.userError s!"internal error: missing task for decl {i}"
+    let res ← IO.wait task
+    let (slot, status, dur) ← IO.ofExcept res
+    if printSlow > 0 then
+      timings := timings.push (dur, i, decls[i].name)
+    match status with
+    | .verified => pure ()
+    | _ =>
+      firstFail := some (i, slot, status)
+      for j in [i + 1 : n] do
+        if let some remTask := tasks[j]! then
+          IO.cancel remTask
+      break
+
+  if let some ht := heartbeatTask then
+    stateMutex.atomically do
+      modify fun st => { st with finished := true }
+    let _ ← IO.wait ht
+
+  let report : FastCheckReport ←
+    match firstFail with
+    | none =>
+      if progress then
+        let now ← IO.monoMsNow
+        let lineOpt ← stateMutex.atomically do
+          let st ← get
+          if st.reportedFinal then return none
+          else return some (formatProgressLine n startAllMs now st)
+        if let some line := lineOpt then
+          emitStderr line
+      pure { env := ⟨fullSlots⟩, statuses := Array.replicate n .verified }
+    | some (k, slot, status) =>
+      if progress then
+        let now ← IO.monoMsNow
+        emitStderr s!"[k0_lean] first non-verified at #{k} {decls[k]!.name} ({fmtSec (now - startAllMs)}); finishing serially from #{k + 1}"
+      let envK : FastEnv := (specPrefixFast decls k).push slot
+      let ssK : Array DeclStatus := (Array.replicate k .verified).push status
+      pure (checkEnvLoopFast base decls cfg (k + 1) envK ssK)
+
+  return (report, timings)
+
+private def runFastSerialIO (base : BaseArena) (decls : Array FastDecl) (cfg : CheckConfig)
+    (progress : Bool) (printSlow : Nat) : IO (FastCheckReport × Array (Nat × Nat × String)) := do
+  let n := decls.size
+  if !Arena.checkBaseWF base then
+    return ({ env := { slots := Array.replicate n none },
+              statuses := Array.replicate n (.rejected (.unknownConst 0)) }, #[])
+  let startAllMs ← IO.monoMsNow
+  let mut lastReportMs := startAllMs
+  let mut env : FastEnv := {}
+  let mut ss : Array DeclStatus := Array.mkEmpty n
+  let mut verified : Nat := 0
+  let mut failed : Nat := 0
+  let mut slowestMs : Nat := 0
+  let mut slowestName : String := ""
+  let mut timings : Array (Nat × Nat × String) :=
+    if printSlow > 0 then Array.mkEmpty n else #[]
+  for h : i in [:n] do
+    let d := decls[i]
+    let t0 ← IO.monoMsNow
+    let (env', ss') := checkEnvStepFast base cfg env ss d
+    let t1 ← IO.monoMsNow
+    let dur := t1 - t0
+    env := env'
+    ss := ss'
+    match ss.back? with
+    | some .verified => verified := verified + 1
+    | _ => failed := failed + 1
+    if dur > slowestMs || slowestName.isEmpty then
+      slowestMs := dur
+      slowestName := d.name
+    if printSlow > 0 then
+      timings := timings.push (dur, i, d.name)
+    if progress && (t1 - lastReportMs >= 2000 || i + 1 == n) then
+      lastReportMs := t1
+      let st : ProgressState := {
+        done := i + 1, verified, failed, slowestMs, slowestName, lastReportMs
+      }
+      emitStderr (formatProgressLine n startAllMs t1 st)
+  return ({ env, statuses := ss }, timings)
+
+-- ============================================================================
+-- Legacy (tree-based `Check.lean`) IO drivers
+-- ============================================================================
+
 private def runParallelIO (decls : Array Decl) (cfg : CheckConfig)
     (progress : Bool) (printSlow : Nat) : IO (CheckReport × Array (Nat × Nat × String)) := do
   let n := decls.size
@@ -91,34 +276,14 @@ private def runParallelIO (decls : Array Decl) (cfg : CheckConfig)
   let startAllMs ← IO.monoMsNow
   let stateMutex ← Std.Mutex.new ({ lastReportMs := startAllMs } : ProgressState)
 
-  -- Schedule heavier (and higher-index) declarations first so stragglers start at t = 0.
   let mut order : Array (Nat × Nat) := Array.mkEmpty n
   for h : i in [:n] do
     order := order.push (declSizeCapped 4096 decls[i], i)
   order := order.qsort (fun a b => if a.1 != b.1 then a.1 > b.1 else a.2 > b.2)
 
   let heartbeatTask ←
-    if progress then
-      let t ← IO.asTask (prio := .dedicated) do
-        while true do
-          IO.sleep 150
-          let now ← IO.monoMsNow
-          let msgOpt ← stateMutex.atomically do
-            let st ← get
-            if st.finished then
-              return some (none : Option String)
-            else if now - st.lastReportMs >= 5000 then
-              set { st with lastReportMs := now }
-              return some (some (formatProgressLine n startAllMs now st))
-            else
-              return none
-          match msgOpt with
-          | some none => break
-          | some (some line) => emitStderr line
-          | none => pure ()
-      pure (some t)
-    else
-      pure none
+    if progress then pure (some (← spawnHeartbeat n startAllMs stateMutex))
+    else pure none
 
   let mut tasks : Array (Option (Task (Except IO.Error (Option Decl × DeclStatus × Nat)))) :=
     Array.replicate n none
@@ -170,9 +335,6 @@ private def runParallelIO (decls : Array Decl) (cfg : CheckConfig)
       return (slot, status, dur)
     tasks := tasks.set! idx (some t)
 
-  -- Join tasks in ascending declaration order. If all return `.verified`, the report
-  -- matches `checkEnv decls cfg` by `checkEnv_of_all_verified`. On the first non-verified
-  -- index `k`, finish serially via `checkEnvLoop`.
   let mut timings : Array (Nat × Nat × String) :=
     if printSlow > 0 then Array.mkEmpty n else #[]
   let mut firstFail : Option (Nat × Option Decl × DeclStatus) := none
@@ -204,10 +366,8 @@ private def runParallelIO (decls : Array Decl) (cfg : CheckConfig)
         let now ← IO.monoMsNow
         let lineOpt ← stateMutex.atomically do
           let st ← get
-          if st.reportedFinal then
-            return none
-          else
-            return some (formatProgressLine n startAllMs now st)
+          if st.reportedFinal then return none
+          else return some (formatProgressLine n startAllMs now st)
         if let some line := lineOpt then
           emitStderr line
       pure { env := ⟨fullSlots⟩, statuses := Array.replicate n .verified }
@@ -267,6 +427,7 @@ def main (args : List String) : IO UInt32 := do
   let mut printSlow : Nat := 0
   let mut strict : Bool := false
   let mut printVerified : Bool := false
+  let mut legacy : Bool := false
   let mut path : Option String := none
 
   let mut rest := args
@@ -299,8 +460,12 @@ def main (args : List String) : IO UInt32 := do
       strict := true; rest := tl
     | "--print-verified" :: tl =>
       printVerified := true; rest := tl
+    | "--legacy" :: tl =>
+      legacy := true; rest := tl
+    | "--fast" :: tl =>
+      legacy := false; rest := tl
     | "-h" :: _ | "--help" :: _ =>
-      IO.eprintln "usage: k0_lean [--fuel N] [--max-level N] [--allow-axioms] [--strict] [--parallel] [--progress] [--print-slow N] [--print-verified] <file.k0>"
+      IO.eprintln "usage: k0_lean [--fuel N] [--max-level N] [--allow-axioms] [--strict] [--parallel] [--progress] [--print-slow N] [--print-verified] [--legacy] <file.k0>"
       return 0
     | arg :: tl =>
       if arg.startsWith "-" then
@@ -314,20 +479,37 @@ def main (args : List String) : IO UInt32 := do
   let some filePath := path
     | IO.eprintln "k0_lean: missing <file.k0> argument"; return 2
   let input ← IO.FS.readFile filePath
-  let decls ← match decodeWire input with
-    | .ok d => pure d
-    | .error err => IO.eprintln s!"k0_lean: decode `{filePath}`: {err}"; return 2
-
   let cfg : CheckConfig := { fuelPerDecl := fuel, allowAxioms, maxLevel }
-  let (report, timings) ←
-    if parallel && (progress || printSlow > 0) then
-      runParallelIO decls cfg progress printSlow
-    else if parallel then
-      pure (checkEnvParallel decls cfg, #[])
-    else if progress || printSlow > 0 then
-      runSerialIO decls cfg progress printSlow
+
+  let (names, statuses, timings) ←
+    if legacy then
+      let decls ← match decodeWire input with
+        | .ok d => pure d
+        | .error err => IO.eprintln s!"k0_lean: decode `{filePath}`: {err}"; return 2
+      let (report, timings) ←
+        if parallel && (progress || printSlow > 0) then
+          runParallelIO decls cfg progress printSlow
+        else if parallel then
+          pure (checkEnvParallel decls cfg, #[])
+        else if progress || printSlow > 0 then
+          runSerialIO decls cfg progress printSlow
+        else
+          pure (checkEnv decls cfg, #[])
+      pure (decls.map (·.name), report.statuses, timings)
     else
-      pure (checkEnv decls cfg, #[])
+      let (base, decls) ← match decodeWireFast input with
+        | .ok res => pure res
+        | .error err => IO.eprintln s!"k0_lean: decode `{filePath}`: {err}"; return 2
+      let (report, timings) ←
+        if parallel && (progress || printSlow > 0) then
+          runFastParallelIO base decls cfg progress printSlow
+        else if parallel then
+          pure (checkEnvFastParallel base decls cfg, #[])
+        else if progress || printSlow > 0 then
+          runFastSerialIO base decls cfg progress printSlow
+        else
+          pure (checkEnvFast base decls cfg, #[])
+      pure (decls.map (·.name), report.statuses, timings)
 
   if printSlow > 0 then
     let sorted := timings.qsort (fun a b =>
@@ -344,20 +526,23 @@ def main (args : List String) : IO UInt32 := do
   let mut skippedDep : Nat := 0
   let mut rejected : Nat := 0
 
-  for h : i in [:report.statuses.size] do
-    match report.statuses[i] with
+  for h : i in [:statuses.size] do
+    match statuses[i] with
     | .verified =>
       verified := verified + 1
       if printVerified then
-        IO.println s!"ok\t{i}\t{decls[i]!.name}"
-    | .axiom_ => axioms := axioms + 1
-    | .skippedFuel => skippedFuel := skippedFuel + 1
-    | .skippedDependsOn _ => skippedDep := skippedDep + 1
+        IO.println s!"ok\t{i}\t{names[i]!}"
+    | .axiom_ =>
+      axioms := axioms + 1
+    | .skippedFuel =>
+      skippedFuel := skippedFuel + 1
+    | .skippedDependsOn _ =>
+      skippedDep := skippedDep + 1
     | .rejected err =>
       rejected := rejected + 1
-      IO.eprintln s!"rejected\t{i}\t{decls[i]!.name}\t{err}"
+      IO.eprintln s!"rejected\t{i}\t{names[i]!}\t{err}"
 
-  IO.println s!"k0_lean {filePath}: {decls.size} decls, {verified} verified, {axioms} axioms, {skippedFuel} skipped-fuel, {skippedDep} skipped-dep, {rejected} rejected"
+  IO.println s!"k0_lean {filePath}: {statuses.size} decls, {verified} verified, {axioms} axioms, {skippedFuel} skipped-fuel, {skippedDep} skipped-dep, {rejected} rejected"
 
-  let ok := if strict then verified == decls.size else rejected == 0
+  let ok := if strict then verified == statuses.size else rejected == 0
   return if ok then 0 else 1

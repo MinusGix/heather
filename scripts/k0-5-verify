@@ -37,8 +37,9 @@ done
 sha256sum "$cert"
 ulimit -v 12582912
 ulimit -s 131072
-# Rust meters reduction and substitution separately. Lean also checks every
-# occurrence of a shared subterm. Budget exhaustion is a strict failure.
+# Rust meters reduction and substitution separately; Lean fast mode shares the
+# decoded DAG and memoizes WHNF/inference/conversion. Budget exhaustion is a
+# strict failure.
 echo "Replaying $(grep -c '^d ' "$cert") declarations with Rust and Lean" >&2
 scripts/k0-crosscheck --max-level 3 --rust-fuel 10000000 --rust-subst-limit 128000000 \
-  --lean-parallel --lean-progress --lean-print-slow 15 --lean-fuel 3000000000 "$cert"
+  --lean-parallel --lean-progress --lean-print-slow 15 --lean-fuel 10000000 "$cert"
