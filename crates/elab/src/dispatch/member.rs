@@ -449,7 +449,9 @@ impl Members<'_> {
         constructor_fallback: bool,
         span: Span,
     ) -> R<String> {
-        if !self.names.has_member_base(name) {
+        if !self.names.has_member_base(name)
+            && !self.demand_with(|d, active| d.has_member_base(active, name))
+        {
             return Ok(name.to_string());
         }
         // A constructor identifies its nominal owner even when its result

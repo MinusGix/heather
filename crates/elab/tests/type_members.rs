@@ -596,8 +596,9 @@ fn a_subject_typed_by_an_opaque_family_stays_ambiguous() {
 
 // -- 6: diagnostics -------------------------------------------------------
 
-// "declared below" is about the name that missed: a member `V::get` further
-// down is not a bare `get`, and a member's base name is never ambient.
+// A member `V::get` further down is not a bare `get`, and a member's base
+// name is never ambient — whereas a bare `fn get` further down resolves via
+// order-independent elaboration.
 #[test]
 fn a_member_declared_below_is_not_the_bare_name_declared_below() {
     let e = bad("inductive V { V0 }
@@ -605,10 +606,9 @@ fn a_member_declared_below_is_not_the_bare_name_declared_below() {
         fn V::get(self v: V) -> Nat { 0 }");
     assert!(e.contains("unbound name `get`"), "{e}");
     assert!(!e.contains("declared below"), "{e}");
-    // Control: a bare `get` further down still gets the hint.
-    let e = bad("fn u(n: Nat) -> Nat { get(n) }
+    // Control: a bare `get` further down resolves order-independently.
+    ok("fn u(n: Nat) -> Nat { get(n) }
         fn get(n: Nat) -> Nat { n }");
-    assert!(e.contains("`get` is declared below"), "{e}");
 }
 
 /// issues/type-member-missing-self-diagnostic.md: the receiver is meant for
@@ -822,8 +822,10 @@ fn two_modules_attaching_one_function_member_are_ambiguous() {
 fn a_theorem_or_an_unknown_owner_is_refused() {
     let e = bad("theorem t(): 0 = 0 { refl } theorem t::again(): 0 = 0 { refl }");
     assert!(e.contains("`t` is a theorem, so `t::again` attaches to nothing"), "{e}");
-    let e = bad("theorem later::zero(): 0 = 0 { refl } fn later(n: Nat) -> Nat { n }");
+    let e = bad("theorem ghost::zero(): 0 = 0 { refl }");
     assert!(e.contains("not a type, a type former or a function in scope"), "{e}");
+    // A function owner declared further down resolves order-independently.
+    ok("theorem later::zero(): 0 = 0 { refl } fn later(n: Nat) -> Nat { n }");
 }
 
 // `f::name` reads as the module `f`'s `name` first, so a function named like a

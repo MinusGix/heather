@@ -143,6 +143,7 @@ impl Operators<'_> {
         //    one, search for an inference-capable anchor under operator
         //    notation: `-(1 + a)` has the same anchor as `1 + a`.
         let mut uncovered_carrier = None;
+        self.demand_with(|d, active| d.check_designations(active, fixity, sym));
         if self.traits.has_designation_for(fixity, sym) {
             // A collection literal on the left has no carrier of its own
             // to propose either: `[BitVec::zero()] ++ xs` is `xs`'s `++`
@@ -476,6 +477,7 @@ impl Operators<'_> {
         expected: Option<&Type>,
         span: Span,
     ) -> bool {
+        self.demand_with(|d, active| d.check_designations(active, OpFixity::Infix, sym));
         if !self.traits.has_designation_for(OpFixity::Infix, sym) {
             return false;
         }

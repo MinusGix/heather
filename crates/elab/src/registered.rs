@@ -128,6 +128,8 @@ impl Registered<'_> {
                 arg.span,
             );
         };
+        let ty_leaf = key.rsplit("::").next().unwrap_or(&key);
+        self.demand_with(|d, active| d.check_registered(active, Some(ty_leaf)));
         let names_only = form == "registered_names";
         let items: Vec<Expr> = self
             .traits

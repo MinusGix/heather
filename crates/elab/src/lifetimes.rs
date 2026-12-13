@@ -136,6 +136,10 @@ pub(crate) struct ModulePass {
     /// its statement, so an entry left behind by a rolled-back declaration
     /// never answers for the binding that later reuses its index.
     pub(crate) export_proofs: Option<std::collections::BTreeMap<usize, (Rc<Type>, Rc<heather_kernel::term::SealedProof>)>>,
+    /// Active demand-driven elaboration context (`crates/elab/src/demand.rs`).
+    /// Shared across clones and untouched by `probe` / `roll_back_to` so a
+    /// recorded demand always propagates back to the demand driver.
+    pub(crate) demand: Option<Rc<crate::demand::DemandContext>>,
 }
 
 impl ModulePass {
@@ -157,6 +161,7 @@ impl ModulePass {
             recursions: RefCell::new(std::collections::HashMap::new()),
             decl_visibility: Cell::new(heather_syntax::Visibility::Public),
             export_proofs: None,
+            demand: None,
         }
     }
 
@@ -197,6 +202,8 @@ impl ModulePass {
             recursions,
             decl_visibility,
             export_proofs,
+            // Kept live across rollbacks: the demand driver owns its lifetime.
+            demand: _,
         } = snapshot;
         let live = self.module_journal.take();
         self.module_journal = module_journal;
@@ -257,6 +264,8 @@ impl ModulePass {
             decl_visibility: _,
             // A plain field.
             export_proofs: _,
+            // Never rolled back by probes: a recorded demand must reach the driver.
+            demand: _,
         } = self;
         PassMark {
             warnings: warnings.borrow().len(),
@@ -315,6 +324,7 @@ impl Clone for ModulePass {
             recursions: self.recursions.clone(),
             decl_visibility: self.decl_visibility.clone(),
             export_proofs: self.export_proofs.clone(),
+            demand: self.demand.clone(),
         }
     }
 }

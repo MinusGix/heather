@@ -200,78 +200,33 @@ impl ModulePassMut<'_> {
         self.enter_module(module, &file, src)?;
         DeltasMut(self).slice_enter(module);
         let plan = self.begin_container(&file);
+        let demand_ctx = crate::demand::DemandContext::for_file(module, &file);
         for (idx, item) in file.items.iter().enumerate() {
-            if self.policy.interrupted() {
-                return err("the check was interrupted", lint::item_span(item));
+            if matches!(item, Item::Import(_)) {
+                demand_ctx.mark_committed(&[crate::demand_index::ItemId {
+                    module_idx: 0,
+                    item_idx: idx,
+                }]);
             }
-            self.memos.omega_memo.borrow_mut().clear();
-            let name = item_timing_name(item);
-            let _item = stats::scope(stats::ScopeKind::Item, module, &name);
-            // The miss sampler's item column
-            // (issues/conv-miss-sampler-item-attribution.md): every
-            // conversion miss the kernel records until the item ends is
-            // charged to this declaration. A no-op without `value-metrics`.
-            #[cfg(feature = "value-metrics")]
-            if let Some(metrics) = &self.policy.value_metrics {
-                metrics.set_current_item(Some(std::sync::Arc::from(name.as_str())));
+        }
+        let prev_demand = self.pass.demand.replace(heather_kernel::rc::Rc::clone(&demand_ctx));
+        let mut out_of_order = false;
+        let mut loop_res = Ok(());
+        for idx in 0..file.items.len() {
+            if let Err(e) = self.elab_item_demand(
+                module,
+                &file,
+                src,
+                idx,
+                &plan,
+                &lint_source,
+                &demand_ctx,
+                &mut out_of_order,
+                deferred_failed,
+            ) {
+                loop_res = Err(e);
+                break;
             }
-            let slice_source = slice_source(&file, src, idx, &plan);
-            let slice_start = lint::item_span(item).start;
-            let slice_mark = Deltas(self).slice_begin();
-            // Every sealed proof the item opens, here or in its kernel
-            // checks, is charged to its slice (`issues/theorem-witness-unfolding.md`).
-            let unsealing = heather_kernel::unseal::Recording::start();
-            // `--only` names items that elaborate from source however exact
-            // the prefix is (`docs/infrastructure/check-only-design.md`); a group is named
-            // through any member.
-            let forced = DeltasMut(self).slice_forced(&slice_names(&file, idx, &plan));
-            // A replayed slice carries the item's warnings, source lints
-            // included: nothing is re-run over it.
-            if !forced && DeltasMut(self).try_replay_slice(idx, &slice_source, slice_start, item_is_inert(item, idx, &plan)) {
-                if let Some(mark) = slice_mark {
-                    DeltasMut(self).slice_end(mark, slice_source, slice_start, true, unsealing.finish());
-                }
-                continue;
-            }
-            let warn_mark = self.pass.warnings.borrow().len();
-            let omega_mark = self.pass.omega_reports.borrow().len();
-            let r = self.elab_item_at(&file, idx, item, &plan);
-            // Canonical derived instances are minted **between** items, where
-            // Ψ may grow (docs/language/classes/traits-layer2-design.md §8). A failed item
-            // mints nothing: its derivations are as speculative as the rest of
-            // it.
-            if r.is_err() {
-                self.pass.pending_derived.borrow_mut().clear();
-                self.pass.warnings.borrow_mut().truncate(warn_mark);
-                self.pass.omega_reports.borrow_mut().truncate(omega_mark);
-            } else {
-                ResolutionMut(self).mint_pending();
-                stats::timed(stats::Timer::Lint, || NameLookup(self).run_source_lints(item, &lint_source, warn_mark));
-                if let Some(mark) = slice_mark {
-                    DeltasMut(self).slice_elaborated();
-                    DeltasMut(self).slice_end(mark, slice_source, slice_start, false, unsealing.finish());
-                }
-            }
-            #[cfg(feature = "value-metrics")]
-            if let Some(metrics) = &self.policy.value_metrics {
-                metrics.set_current_item(None);
-            }
-            if r.is_err() {
-                self.pass.container_decls.borrow_mut().clear();
-                if let Some(g) = self.policy.gate.as_ref() {
-                    g.abandon(&self.psi);
-                }
-                // Nothing may outlive the module with proofs in flight, the
-                // failure path included (`docs/kernel/parallel-kernel-gate-design.md`
-                // §5). The item's own error is the one reported — unless a
-                // queued proof also failed, in which case this whole pass is
-                // discarded and replayed serially, and the error the caller
-                // sees is the replay's.
-                if self.join_kernel_gate().is_some() {
-                    *deferred_failed = true;
-                }
-            }
-            r?;
             // The early abort (§5.1): a queued proof has already failed, so
             // the rest of this pass is work the replay will do again. Stop
             // here and let the join report it.
@@ -279,7 +234,9 @@ impl ModulePassMut<'_> {
                 break;
             }
         }
+        self.pass.demand = prev_demand;
         self.pass.container_decls.borrow_mut().clear();
+        loop_res?;
         // The join, before this returns and therefore before any caller can
         // publish an image, record a verdict, or write an executable.
         match self.join_kernel_gate() {
@@ -288,6 +245,220 @@ impl ModulePassMut<'_> {
                 Err(e)
             }
             None => Ok(()),
+        }
+    }
+
+    /// Elaborate item `idx` (or its mutual group) on demand, recursively
+    /// fulfilling any forward references or ambient registry demands before
+    /// retrying (`docs/language/package-order-independence-design.md` §4, §7).
+    #[allow(clippy::too_many_arguments)]
+    fn elab_item_demand(
+        &mut self,
+        module: &str,
+        file: &heather_syntax::File,
+        src: &str,
+        idx: usize,
+        plan: &ItemPlan,
+        lint_source: &lint::Source<'_>,
+        demand_ctx: &crate::demand::DemandContext,
+        out_of_order: &mut bool,
+        deferred_failed: &mut bool,
+    ) -> R<()> {
+        use crate::demand::{DemandNeed, ItemStatus};
+        use crate::demand_index::ItemId;
+
+        let (rep, members): (usize, Vec<ItemId>) = match plan.in_group.get(&idx) {
+            Some(&g) => (
+                plan.groups[g][0],
+                plan.groups[g]
+                    .iter()
+                    .map(|&k| ItemId { module_idx: 0, item_idx: k })
+                    .collect(),
+            ),
+            None => (idx, vec![ItemId { module_idx: 0, item_idx: idx }]),
+        };
+        let rep_id = ItemId { module_idx: 0, item_idx: rep };
+        match demand_ctx.status(rep_id) {
+            ItemStatus::Committed | ItemStatus::Poisoned => return Ok(()),
+            ItemStatus::Active(_) => {
+                return Err(demand_ctx.format_cycle(rep_id, lint::item_span(&file.items[rep])));
+            }
+            ItemStatus::Unvisited => {}
+        }
+
+        let item = &file.items[rep];
+        if self.policy.interrupted() {
+            return err("the check was interrupted", lint::item_span(item));
+        }
+        let name = item_timing_name(item);
+        let span = lint::item_span(item);
+        let slice_source = slice_source(file, src, rep, plan);
+        let slice_start = span.start;
+        // `--only` names items that elaborate from source however exact
+        // the prefix is (`docs/infrastructure/check-only-design.md`); a group is named
+        // through any member.
+        let forced = DeltasMut(self).slice_forced(&slice_names(file, rep, plan));
+
+        // Fast path: when items have elaborated in source order so far,
+        // replay cached declaration slices identically to the serial loop.
+        if !*out_of_order && !forced {
+            let slice_mark = Deltas(self).slice_begin();
+            let unsealing = heather_kernel::unseal::Recording::start();
+            if DeltasMut(self).try_replay_slice(
+                rep,
+                &slice_source,
+                slice_start,
+                item_is_inert(item, rep, plan),
+            ) {
+                if let Some(mark) = slice_mark {
+                    DeltasMut(self).slice_end(
+                        mark,
+                        slice_source,
+                        slice_start,
+                        true,
+                        unsealing.finish(),
+                    );
+                }
+                demand_ctx.mark_committed(&members);
+                return Ok(());
+            }
+        }
+
+        // Simple `fn`/`theorem`/`axiom` items check `demand.has_pending()`
+        // before mutating `CommittedWorld`, so they need no per-declaration
+        // `SessionCheckpoint` (keeping CoW registry layers O(1) per module,
+        // not O(N) per declaration). Compound items (`inductive`, `instance`,
+        // `class`, mutual groups, `decreases`, `partial`, loops, generators)
+        // may commit helpers mid-way and take a checkpoint.
+        let needs_checkpoint = plan.in_group.contains_key(&rep)
+            || !matches!(
+                item,
+                Item::Decl(d)
+                    if d.decreases.is_none()
+                        && d.partial.is_none()
+                        && !d.is_meta
+                        && !crate::loops::has_loop(d)
+            );
+
+        demand_ctx.push_active(&members, name.clone(), span);
+        loop {
+            demand_ctx.take_pending();
+            self.memos.omega_memo.borrow_mut().clear();
+            let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
+            let simple_marks = (!needs_checkpoint).then(|| {
+                (
+                    self.pass.warnings.borrow().len(),
+                    self.pass.omega_reports.borrow().len(),
+                    self.pass.omega_failure_reports.borrow().len(),
+                    crate::stats::rows_mark(),
+                )
+            });
+            let _item_scope = stats::scope(stats::ScopeKind::Item, module, &name);
+            // The miss sampler's item column
+            // (issues/conv-miss-sampler-item-attribution.md): every
+            // conversion miss the kernel records until the item ends is
+            // charged to this declaration. A no-op without `value-metrics`.
+            #[cfg(feature = "value-metrics")]
+            if let Some(metrics) = &self.policy.value_metrics {
+                metrics.set_current_item(Some(std::sync::Arc::from(name.as_str())));
+            }
+            let slice_mark = (!*out_of_order).then(|| Deltas(self).slice_begin()).flatten();
+            // Every sealed proof the item opens, here or in its kernel
+            // checks, is charged to its slice (`issues/theorem-witness-unfolding.md`).
+            let unsealing = heather_kernel::unseal::Recording::start();
+            let warn_mark = self.pass.warnings.borrow().len();
+            let omega_mark = self.pass.omega_reports.borrow().len();
+            let r = self.elab_item_at(file, rep, item, plan);
+            // Canonical derived instances are minted **between** items, where
+            // Ψ may grow (docs/language/classes/traits-layer2-design.md §8).
+            if r.is_ok() && !demand_ctx.has_pending() {
+                ResolutionMut(self).mint_pending();
+            }
+            #[cfg(feature = "value-metrics")]
+            if let Some(metrics) = &self.policy.value_metrics {
+                metrics.set_current_item(None);
+            }
+            drop(_item_scope);
+
+            if let Some(need) = demand_ctx.take_pending() {
+                // Drain any in-flight deferred kernel proofs before rolling
+                // back the suspended attempt.
+                if !self.pass.kernel_pool.is_inline()
+                    && let Some(e) = self.join_kernel_gate()
+                {
+                    *deferred_failed = true;
+                    demand_ctx.pop_active(&members, ItemStatus::Poisoned);
+                    return Err(e);
+                }
+                if let Some(cp) = checkpoint {
+                    self.restore_demand_attempt(cp);
+                } else if let Some((w, o, of, rows)) = simple_marks {
+                    self.pass.warnings.borrow_mut().truncate(w);
+                    self.pass.omega_reports.borrow_mut().truncate(o);
+                    self.pass.omega_failure_reports.borrow_mut().truncate(of);
+                    self.pass.pending_derived.borrow_mut().clear();
+                    self.attempt = crate::attempt::DeclAttempt::default();
+                    self.scope = crate::lifetimes::DynamicScope::default();
+                    crate::stats::truncate_rows(rows);
+                }
+                match need {
+                    DemandNeed::Items(targets) => {
+                        *out_of_order = true;
+                        for target in targets {
+                            if let Err(e) = self.elab_item_demand(
+                                module,
+                                file,
+                                src,
+                                target.item_idx,
+                                plan,
+                                lint_source,
+                                demand_ctx,
+                                out_of_order,
+                                deferred_failed,
+                            ) {
+                                demand_ctx.pop_active(&members, ItemStatus::Poisoned);
+                                return Err(e);
+                            }
+                        }
+                        continue;
+                    }
+                    DemandNeed::Cycle { target, span: cyc_span } => {
+                        let e = demand_ctx.format_cycle(target, cyc_span);
+                        demand_ctx.pop_active(&members, ItemStatus::Poisoned);
+                        return Err(e);
+                    }
+                }
+            }
+
+            if r.is_err() {
+                self.pass.pending_derived.borrow_mut().clear();
+                self.pass.warnings.borrow_mut().truncate(warn_mark);
+                self.pass.omega_reports.borrow_mut().truncate(omega_mark);
+                demand_ctx.pop_active(&members, ItemStatus::Poisoned);
+                if let Some(g) = self.policy.gate.as_ref() {
+                    g.abandon(&self.psi);
+                }
+                if self.join_kernel_gate().is_some() {
+                    *deferred_failed = true;
+                }
+                return r;
+            }
+
+            stats::timed(stats::Timer::Lint, || {
+                NameLookup(self).run_source_lints(item, lint_source, warn_mark)
+            });
+            if let Some(mark) = slice_mark {
+                DeltasMut(self).slice_elaborated();
+                DeltasMut(self).slice_end(
+                    mark,
+                    slice_source,
+                    slice_start,
+                    false,
+                    unsealing.finish(),
+                );
+            }
+            demand_ctx.pop_active(&members, ItemStatus::Committed);
+            return Ok(());
         }
     }
 

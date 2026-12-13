@@ -178,6 +178,7 @@ pub mod counterexample;
 mod context;
 mod spine;
 mod defaults;
+mod demand;
 pub mod demand_index;
 mod datarepr;
 pub mod codes;
@@ -3318,6 +3319,24 @@ impl Elaborator {
 
     // -- types --------------------------------------------------------------
 
+    /// Consult the active demand context (if any) with the currently active
+    /// resolution module name (`crates/elab/src/demand.rs`).
+    #[inline]
+    pub(crate) fn demand_with(
+        &self,
+        f: impl FnOnce(&crate::demand::DemandContext, &str) -> bool,
+    ) -> bool {
+        let Some(d) = &self.pass.demand else {
+            return false;
+        };
+        let scopes = self.scope.resolution_scopes.borrow();
+        let active = scopes
+            .last()
+            .map(|s| s.module.as_str())
+            .unwrap_or_else(|| self.names.module());
+        f(d, active)
+    }
+
     fn elab_ty(&self, cx: &Cx, ty: &Ty) -> R<(Type, Level)> {
         // A class over a type constructor, `Bind<Option>`, is its record
         // applied to the constructor (issues/higher-kinded-classes.md).
@@ -3887,68 +3906,63 @@ fn calls_in(block: &heather_syntax::Block, names: &[String], out: &mut Vec<usize
     scan(&block.result);
 }
 
-/// The mutual groups of `docs/language/recursion/mutual-recursion-design.md` §1: within each
-/// maximal run of *consecutive* `decreases` declarations, the strongly
-/// connected components of size > 1, as item indices in declaration order.
+/// The mutual `decreases` groups (`docs/language/recursion/mutual-recursion-design.md` §1,
+/// `docs/language/package-order-independence-design.md` §6): across all
+/// `decreases` declarations in the container (adjacency is not required), the
+/// strongly connected components of size > 1, as item indices in declaration
+/// order.
 ///
 /// Nothing here is trusted — a wrong grouping costs an uglier obligation or a
 /// refused generated term, never a wrong proof (§1).
 fn measure_groups(items: &[Item]) -> Vec<Vec<usize>> {
-    let mut groups = Vec::new();
-    let mut i = 0;
-    while i < items.len() {
-        let start = i;
-        while i < items.len()
-            && matches!(&items[i], Item::Decl(d) if d.decreases.is_some() && !d.is_meta)
+    let mut indices: Vec<usize> = Vec::new();
+    let mut run: Vec<&Decl> = Vec::new();
+    for (idx, it) in items.iter().enumerate() {
+        if let Item::Decl(d) = it
+            && d.decreases.is_some()
+            && !d.is_meta
         {
-            i += 1;
+            indices.push(idx);
+            run.push(d);
         }
-        if i == start {
-            i += 1;
-            continue;
+    }
+    let n = run.len();
+    if n < 2 {
+        return Vec::new();
+    }
+    let names: Vec<String> = run.iter().map(|d| base_name(&d.name).to_string()).collect();
+    // `reach[a][b]`: `a` calls `b`, transitively.
+    let mut reach = vec![vec![false; n]; n];
+    for (a, d) in run.iter().enumerate() {
+        let mut hits = Vec::new();
+        calls_in(&d.body, &names, &mut hits);
+        for b in hits {
+            reach[a][b] = true;
         }
-        let run: Vec<&Decl> = items[start..i]
-            .iter()
-            .map(|it| match it {
-                Item::Decl(d) => d,
-                _ => unreachable!("the run holds declarations only"),
-            })
-            .collect();
-        let n = run.len();
-        let names: Vec<String> = run.iter().map(|d| base_name(&d.name).to_string()).collect();
-        // `reach[a][b]`: `a` calls `b`, transitively. The runs are a handful
-        // of declarations, so the closure is cheaper than a Tarjan.
-        let mut reach = vec![vec![false; n]; n];
-        for (a, d) in run.iter().enumerate() {
-            let mut hits = Vec::new();
-            calls_in(&d.body, &names, &mut hits);
-            for b in hits {
-                reach[a][b] = true;
-            }
-        }
-        for k in 0..n {
-            for a in 0..n {
-                for b in 0..n {
-                    if reach[a][k] && reach[k][b] {
-                        reach[a][b] = true;
-                    }
+    }
+    for k in 0..n {
+        for a in 0..n {
+            for b in 0..n {
+                if reach[a][k] && reach[k][b] {
+                    reach[a][b] = true;
                 }
             }
         }
-        let mut taken = vec![false; n];
-        for a in 0..n {
-            if taken[a] {
-                continue;
-            }
-            let comp: Vec<usize> = (a..n)
-                .filter(|&b| b == a || (reach[a][b] && reach[b][a]))
-                .collect();
-            for &b in &comp {
-                taken[b] = true;
-            }
-            if comp.len() > 1 {
-                groups.push(comp.into_iter().map(|b| start + b).collect());
-            }
+    }
+    let mut groups = Vec::new();
+    let mut taken = vec![false; n];
+    for a in 0..n {
+        if taken[a] {
+            continue;
+        }
+        let comp: Vec<usize> = (a..n)
+            .filter(|&b| b == a || (reach[a][b] && reach[b][a]))
+            .collect();
+        for &b in &comp {
+            taken[b] = true;
+        }
+        if comp.len() > 1 {
+            groups.push(comp.into_iter().map(|b| indices[b]).collect());
         }
     }
     groups

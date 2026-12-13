@@ -41,3 +41,5 @@ mod check_reports_mismatch;
 mod display_surface;
 #[path = "../csimp.rs"]
 mod csimp;
+#[path = "../order_independence.rs"]
+mod order_independence;

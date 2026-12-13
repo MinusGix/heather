@@ -1251,7 +1251,130 @@ pub(crate) fn check_group_shape(members: &[GroupMember<'_>]) -> R<()> {
     Ok(())
 }
 
-/// Lower a mutual group of N > 1 adjacent `decreases` declarations into the
+/// Compute order-independent ranks for a mutual `decreases` group by
+/// topologically sorting same-measure sibling call edges
+/// (`docs/language/package-order-independence-design.md` §6).
+///
+/// Whenever member `i` calls sibling `j != i` with a substituted measure
+/// syntactically equal to `i`'s own measure, we record edge `i → j`, requiring
+/// `rank[i] > rank[j]`. Acyclic same-measure edges therefore receive a valid
+/// rank regardless of declaration order (ties broken deterministically by
+/// member index `0..n`). If same-measure edges contain a cycle, unplaced cycle
+/// members fall back to index order so the cycle's back-edge fails with a
+/// clean `m < m` obligation.
+fn topological_same_measure_ranks(members: &[GroupMember<'_>]) -> Vec<usize> {
+    let n = members.len();
+    let mut edges: Vec<std::collections::BTreeSet<usize>> =
+        vec![std::collections::BTreeSet::new(); n];
+    let rendered: Vec<String> = members
+        .iter()
+        .map(|m| crate::traits::render_expr(&m.measure))
+        .collect();
+
+    for (caller_idx, caller) in members.iter().enumerate() {
+        let mut inspect_call = |callee_name: &str, args: &[Expr], recv: Option<&Expr>| {
+            let Some(target_idx) = members
+                .iter()
+                .position(|m| m.self_name == callee_name || m.decl.name == callee_name)
+            else {
+                return;
+            };
+            if target_idx == caller_idx {
+                return;
+            }
+            let target = &members[target_idx];
+            let mut map: Vec<(&str, &Expr)> = Vec::new();
+            if let Some(r) = recv {
+                let mut a_iter = args.iter();
+                for p in &target.decl.params {
+                    if p.implicit {
+                        continue;
+                    }
+                    if p.is_self {
+                        map.push((p.name.as_str(), r));
+                    } else if let Some(arg) = a_iter.next() {
+                        map.push((p.name.as_str(), arg));
+                    }
+                }
+            } else {
+                let mut a_iter = args.iter();
+                for p in &target.decl.params {
+                    if p.implicit {
+                        continue;
+                    }
+                    if let Some(arg) = a_iter.next() {
+                        map.push((p.name.as_str(), arg));
+                    }
+                }
+            }
+            if map.is_empty() && !target.decl.params.iter().all(|p| p.implicit) {
+                return;
+            }
+            let at_args = subst(&target.measure, &map, &mut Vec::new());
+            if crate::traits::render_expr(&at_args) == rendered[caller_idx] {
+                edges[caller_idx].insert(target_idx);
+            }
+        };
+
+        let mut visit = |e: &Expr| match &e.kind {
+            ExprKind::App { head, args, .. } => {
+                let name = match &head.kind {
+                    ExprKind::Var(s) => Some(s.as_str()),
+                    ExprKind::TyApp { head: inner, .. } => match &inner.kind {
+                        ExprKind::Var(s) => Some(s.as_str()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(name) = name {
+                    inspect_call(name, args, None);
+                }
+            }
+            ExprKind::Dot { recv, name, args: Some(args), .. } => {
+                inspect_call(name.as_str(), args, Some(recv));
+            }
+            _ => {}
+        };
+
+        let body_expr = Expr {
+            kind: ExprKind::Block(Box::new(caller.decl.body.clone())),
+            span: caller.decl.span,
+        };
+        crate::surface::walk_expr(&body_expr, &mut visit);
+    }
+
+    let mut in_deg = vec![0usize; n];
+    for adj in &edges {
+        for &v in adj {
+            in_deg[v] += 1;
+        }
+    }
+    let mut ready: std::collections::BTreeSet<usize> =
+        (0..n).filter(|&i| in_deg[i] == 0).collect();
+    let mut order: Vec<usize> = Vec::with_capacity(n);
+    while let Some(u) = ready.pop_first() {
+        order.push(u);
+        for &v in &edges[u] {
+            in_deg[v] -= 1;
+            if in_deg[v] == 0 {
+                ready.insert(v);
+            }
+        }
+    }
+    // Deterministic fallback for members caught in a same-measure cycle.
+    for i in 0..n {
+        if !order.contains(&i) {
+            order.push(i);
+        }
+    }
+    let mut ranks = vec![0usize; n];
+    for (pos, &member) in order.iter().enumerate() {
+        ranks[member] = n - 1 - pos;
+    }
+    ranks
+}
+
+/// Lower a mutual group of N > 1 `decreases` declarations into the
 /// one recursion of `docs/language/recursion/mutual-recursion-design.md` §3: the lifted
 /// obligations, the product motive `f#grp`, one `g#body` per member, the
 /// shared `f#grp_rec`, and each member as a projection of it. Keyed on the
@@ -1269,6 +1392,13 @@ pub(crate) fn lower_group(
     let first = members[0].decl;
     let span = members[0].measure.span;
     check_group_shape(members)?;
+    // Assign member ranks from the topological order of same-measure call
+    // edges (`docs/language/package-order-independence-design.md` §6): if `a`
+    // calls `b` at an unchanged measure, `rank[a] > rank[b]` regardless of
+    // declaration order. Ties break by index so already-ordered groups keep
+    // identical ranks; a genuine same-measure cycle falls back to index order
+    // so the cycle's back-edge fails cleanly with `m < m`.
+    let ranks = topological_same_measure_ranks(members);
     // §4's arithmetic is `Nat::scaled_lt`/`Nat::scaled_le`, so `omega` is only
     // the default closer of a site nobody discharges, as in Part A.
     let sibs: Vec<Sibling> = members
@@ -1279,7 +1409,7 @@ pub(crate) fn lower_group(
             params: m.decl.params.clone(),
             result: m.decl.result.clone(),
             raw: m.measure.clone(),
-            measure: scaled(&m.measure, n, n - 1 - i),
+            measure: scaled(&m.measure, n, ranks[i]),
             // `.snd` down to this component, then `.fst` — except the last,
             // which *is* the innermost `.snd` (§3).
             proj: Some(if i + 1 == n {
@@ -1287,7 +1417,7 @@ pub(crate) fn lower_group(
             } else {
                 (i, "fst")
             }),
-            rank: n - 1 - i,
+            rank: ranks[i],
         })
         .collect();
 
@@ -2137,9 +2267,9 @@ impl<'a> Rewrite<'a> {
                     ))
             .then(|| {
                 format!(
-                    "`{tname}` is declared above `{}`, so a call at an unchanged measure \
-                     may only go forward in the group; reorder the declarations, or make \
-                     the measure strictly decrease",
+                    "`{}` and `{tname}` form a cycle of calls at an unchanged measure, so no \
+                     rank ordering can pay for both directions; make the measure strictly \
+                     decrease along at least one call in the cycle",
                     caller.name
                 )
             });

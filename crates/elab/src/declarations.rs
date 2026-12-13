@@ -2580,6 +2580,11 @@ impl DeclarationsMut<'_> {
         if self.attempt.goal_arena.restart_requested() {
             return err("internal: restarting declaration for goal capacity", decl.span);
         }
+        // A pending demand discards this attempt before gating or committing,
+        // so simple declarations never need a per-declaration CoW checkpoint.
+        if self.pass.demand.as_ref().is_some_and(|d| d.has_pending()) {
+            return err("internal: restarting declaration for pending demand", decl.span);
+        }
         let (sigma, aux, lifted_world) = self.lift_proved(&decl.name, decl.span)?;
         let lifted = aux.len() as u32;
         let goal_base = self.attempt.goal_arena.base();

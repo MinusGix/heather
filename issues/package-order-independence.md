@@ -54,3 +54,15 @@ umbrella replay) → Stage 3 (parallel leaf theorem checking).
 
 Independent of [[receiver-dispatch-coinciding-readings]], which fixes the
 name clash that prompted this without any ordering change.
+
+## Log
+
+- 2026-12-13: Stage 0 & design pass (`7a99f4492`) + Stage 1a (`8655ba653`:
+  `loader::load_cyclic_graph` with Tarjan SCCs, `DemandIndex` monotone
+  visibility fixpoint, and syntactic `RegistryHeadIndex`).
+- 2026-12-13: Stage 1b — in-file order-independent demand driver
+  (`crates/elab/src/demand.rs`, `module_pass.rs::elab_item_demand`),
+  non-adjacent mutual inductive/decreases/structural groups, and topological
+  same-measure ranking (`measure.rs::topological_same_measure_ranks`). Zero
+  per-declaration CoW copies for ordinary `fn`/`theorem`/`axiom` items;
+  Stage 1c (cross-file cyclic elaboration + `lib/std` dogfooding) next.

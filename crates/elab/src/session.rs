@@ -137,6 +137,29 @@ impl Elaborator {
         crate::stats::truncate_rows(mark.rows);
     }
 
+    /// Undo one suspended item attempt inside the demand driver
+    /// (`crates/elab/src/demand.rs`): restores committed state, journal,
+    /// warnings, reports, and attempt/scope scratch state while keeping the
+    /// enclosing module's `container_decls` and `demand` context live.
+    pub(crate) fn restore_demand_attempt(&mut self, mark: ModulePassCheckpoint) {
+        mark.committed.restore(self);
+        if let Some((events, items)) = mark.journal
+            && let Some(journal) = self.pass.module_journal.borrow_mut().as_mut()
+        {
+            journal.events.truncate(events);
+            journal.items.truncate(items);
+        }
+        self.pass.warnings.borrow_mut().truncate(mark.warnings);
+        self.pass.omega_reports.borrow_mut().truncate(mark.omega_reports);
+        self.pass.omega_failure_reports
+            .borrow_mut()
+            .truncate(mark.omega_failure_reports);
+        self.pass.pending_derived.borrow_mut().clear();
+        self.attempt = crate::attempt::DeclAttempt::default();
+        self.scope = crate::lifetimes::DynamicScope::default();
+        crate::stats::truncate_rows(mark.rows);
+    }
+
     /// Capture all committed semantic state and none of this session's
     /// transient checking state.
     ///

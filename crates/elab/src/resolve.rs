@@ -784,7 +784,15 @@ impl Resolution<'_> {
         // same-named local class redirect search away from the goal's actual
         // class; use the declaration identity carried by the tag instead.
         let ckey = crate::names::qkey(&ind.scope.module, &ind.name);
-        if !self.traits.has_class(&ckey) {
+        if self.traits.has_class(&ckey) {
+            let carrier_leaf = prefer.map(|p| p.rsplit("::").next().unwrap_or(p));
+            if self.demand_with(|d, active| d.check_instances(active, &ind.name, carrier_leaf)) {
+                return None;
+            }
+        } else {
+            if self.demand_with(|d, active| d.check_evidence(active, Some(&ind.name))) {
+                return None;
+            }
             if !self.traits.evidence_rules(&ckey).is_empty() {
                 return self.resolve_proposition(cx, goal, lvl, span, depth, tr);
             }
@@ -1101,6 +1109,10 @@ impl Resolution<'_> {
             if head.is_none() && matches!(crate::spelling::app_spine(arg).0, Term::Var(_)) {
                 *head = Some("#local".into());
             }
+        }
+        let pred_leaf = relation.rsplit("::").next().unwrap_or(&relation);
+        if self.demand_with(|d, active| d.check_evidence(active, Some(pred_leaf))) {
+            return None;
         }
         // A relation no rule is about at all may be a *computed* proposition
         // (`PowOk(x, n)`, a sign-dependent side condition): search what it

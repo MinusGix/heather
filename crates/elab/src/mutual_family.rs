@@ -49,36 +49,31 @@ pub(crate) fn member_ctor_name(name: &str) -> String {
     format!("{name}#member")
 }
 
-/// The groups of §1: within each maximal run of consecutive `inductive`
-/// items, the strongly connected components of size > 1 under "a field or a
-/// result annotation names", as item indices in declaration order. A
-/// singleton is not a group and is elaborated as it always was.
+/// Mutual inductive groups (`docs/inductives/mutual-inductive-design.md` §1,
+/// `docs/language/package-order-independence-design.md` §6): across all
+/// `inductive` items in the container (adjacency is not required), the strongly
+/// connected components of size > 1 under "a field or a result annotation
+/// names", as item indices in declaration order. A singleton is not a group and
+/// is elaborated as it always was.
 ///
 /// Syntactic, like `measure_groups`: a mis-grouping costs a refusal, never a
 /// wrong lowering, since a group is only ever elaborated through the routes.
 pub(crate) fn inductive_groups(items: &[Item]) -> Vec<Vec<usize>> {
+    let mut indices: Vec<usize> = Vec::new();
+    let mut decls: Vec<&InductiveDecl> = Vec::new();
+    for (idx, it) in items.iter().enumerate() {
+        if let Item::Inductive(d) = it {
+            indices.push(idx);
+            decls.push(d);
+        }
+    }
+    if decls.len() < 2 {
+        return Vec::new();
+    }
     let mut groups = Vec::new();
-    let mut i = 0;
-    while i < items.len() {
-        let start = i;
-        while i < items.len() && matches!(&items[i], Item::Inductive(_)) {
-            i += 1;
-        }
-        if i == start {
-            i += 1;
-            continue;
-        }
-        let run: Vec<&InductiveDecl> = items[start..i]
-            .iter()
-            .map(|it| match it {
-                Item::Inductive(d) => d,
-                _ => unreachable!("the run holds inductives only"),
-            })
-            .collect();
-        for comp in strongly_connected(&run) {
-            if comp.len() > 1 {
-                groups.push(comp.into_iter().map(|b| start + b).collect());
-            }
+    for comp in strongly_connected(&decls) {
+        if comp.len() > 1 {
+            groups.push(comp.into_iter().map(|b| indices[b]).collect());
         }
     }
     groups

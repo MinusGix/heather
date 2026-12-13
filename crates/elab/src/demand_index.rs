@@ -138,6 +138,10 @@ pub struct ModuleIndex {
     pub prefix_hooks: BTreeMap<String, Vec<ItemId>>,
     /// Unexpanded `Item::Generate` items in this module.
     pub generators: Vec<ItemId>,
+    /// Base suffixes of type-owned members (`T::m` -> `"m"`) declared in this
+    /// module, so `member_head`'s negative guard does not skip unelaborated
+    /// forward-declared methods.
+    pub member_bases: BTreeSet<String>,
     /// Modules transitively reachable via ordinary (non-tactic) imports,
     /// including `self.idx`.
     pub ordinary_closure: BTreeSet<usize>,
@@ -178,6 +182,63 @@ pub struct DemandIndex {
 }
 
 impl DemandIndex {
+    /// Build a single-file index for order-independent elaboration within one
+    /// module whose imports have already been committed (`Stage 1b`).
+    ///
+    /// Unlike [`Self::build`], this does not require imported modules to be
+    /// present in `files`: it indexes only `file`'s own declarations, hooks,
+    /// and ambient registries so the demand driver can resolve forward
+    /// references inside `file`.
+    pub fn build_for_file(raw_name: &str, file: &File) -> Self {
+        let mod_name = canonical_module_name(raw_name);
+        let mut local: BTreeMap<String, SymbolEntry> = BTreeMap::new();
+        let mut prefix_hooks: BTreeMap<String, Vec<ItemId>> = BTreeMap::new();
+        let mut generators: Vec<ItemId> = Vec::new();
+        let mut member_bases: BTreeSet<String> = BTreeSet::new();
+        let mut registries = RegistryHeadIndex::default();
+        let mut inductive_ctors: BTreeMap<ItemId, Vec<String>> = BTreeMap::new();
+
+        for (item_idx, item) in file.items.iter().enumerate() {
+            let id = ItemId { module_idx: 0, item_idx };
+            index_item(
+                &mod_name,
+                id,
+                item,
+                &mut local,
+                &mut prefix_hooks,
+                &mut generators,
+                &mut member_bases,
+                &mut registries,
+                &mut inductive_ctors,
+            );
+        }
+
+        let exported = local.clone();
+        let mut ordinary_closure = BTreeSet::new();
+        ordinary_closure.insert(0);
+        let mut by_name = BTreeMap::new();
+        by_name.insert(mod_name.clone(), 0);
+        DemandIndex {
+            modules: vec![ModuleIndex {
+                idx: 0,
+                name: mod_name,
+                pkg_private: file.pkg_private,
+                local,
+                exported,
+                imports: Vec::new(),
+                listed_disambigs: BTreeMap::new(),
+                short_qualifiers: BTreeMap::new(),
+                prefix_hooks,
+                generators,
+                member_bases,
+                ordinary_closure,
+                tactic_closure: BTreeSet::new(),
+            }],
+            by_name,
+            registries,
+        }
+    }
+
     /// Build the static symbol tables, monotone visibility fixpoint, and
     /// syntactic registry head index for a parsed closure of `(canonical_name,
     /// &File)` pairs.
@@ -209,6 +270,7 @@ impl DemandIndex {
             let mut local: BTreeMap<String, SymbolEntry> = BTreeMap::new();
             let mut prefix_hooks: BTreeMap<String, Vec<ItemId>> = BTreeMap::new();
             let mut generators: Vec<ItemId> = Vec::new();
+            let mut member_bases: BTreeSet<String> = BTreeSet::new();
 
             for (item_idx, item) in file.items.iter().enumerate() {
                 let id = ItemId { module_idx: mod_idx, item_idx };
@@ -219,6 +281,7 @@ impl DemandIndex {
                     &mut local,
                     &mut prefix_hooks,
                     &mut generators,
+                    &mut member_bases,
                     &mut registries,
                     &mut inductive_ctors,
                 );
@@ -235,6 +298,7 @@ impl DemandIndex {
                 short_qualifiers: BTreeMap::new(),
                 prefix_hooks,
                 generators,
+                member_bases,
                 ordinary_closure: BTreeSet::new(),
                 tactic_closure: BTreeSet::new(),
             });
@@ -679,8 +743,19 @@ impl DemandIndex {
         LookupOutcome::NotFound
     }
 
+    /// True if any module in `in_mod`'s ordinary closure declares a member
+    /// (`T::base`) with suffix `base` (or has an unexpanded `generate` item).
+    pub fn has_member_base(&self, in_mod: usize, base: &str) -> bool {
+        self.modules[in_mod].ordinary_closure.iter().any(|&m| {
+            self.modules[m].member_bases.contains(base)
+                || !self.modules[m].generators.is_empty()
+        })
+    }
+
     /// Candidate `instance` items in `in_mod`'s ordinary visibility closure
     /// for `class_leaf` and optional concrete carrier head `carrier`.
+    /// When `carrier` is `None`, returns all instances for `class_leaf` in the
+    /// closure so carrier-less searches never miss an unelaborated candidate.
     pub fn instance_candidates(
         &self,
         in_mod: usize,
@@ -694,10 +769,38 @@ impl DemandIndex {
             if let Some(ids) = self.registries.instances.get(&key) {
                 out.extend(ids.iter().copied().filter(|id| closure.contains(&id.module_idx)));
             }
+            let wild = (class_leaf.to_string(), HeadKey::Wildcard);
+            if let Some(ids) = self.registries.instances.get(&wild) {
+                out.extend(ids.iter().copied().filter(|id| closure.contains(&id.module_idx)));
+            }
+        } else {
+            for ((cls, _), ids) in &self.registries.instances {
+                if cls == class_leaf {
+                    out.extend(ids.iter().copied().filter(|id| closure.contains(&id.module_idx)));
+                }
+            }
         }
-        let wild = (class_leaf.to_string(), HeadKey::Wildcard);
-        if let Some(ids) = self.registries.instances.get(&wild) {
-            out.extend(ids.iter().copied().filter(|id| closure.contains(&id.module_idx)));
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// All `designation` items in `in_mod`'s ordinary visibility closure for
+    /// `(fixity, symbol)` across all carriers and classes (e.g. both `+ at Nat`
+    /// and `<= at Cmp`).
+    pub fn designations_for_symbol(
+        &self,
+        in_mod: usize,
+        fixity: OpFixity,
+        symbol: &str,
+    ) -> Vec<ItemId> {
+        let closure = &self.modules[in_mod].ordinary_closure;
+        let fk = fixity_key(fixity);
+        let mut out = Vec::new();
+        for ((f, sym, _), ids) in &self.registries.designations {
+            if *f == fk && sym == symbol {
+                out.extend(ids.iter().copied().filter(|id| closure.contains(&id.module_idx)));
+            }
         }
         out.sort();
         out.dedup();
@@ -964,10 +1067,14 @@ fn index_item(
     local: &mut BTreeMap<String, SymbolEntry>,
     prefix_hooks: &mut BTreeMap<String, Vec<ItemId>>,
     generators: &mut Vec<ItemId>,
+    member_bases: &mut BTreeSet<String>,
     registries: &mut RegistryHeadIndex,
     inductive_ctors: &mut BTreeMap<ItemId, Vec<String>>,
 ) {
     let mut add_sym = |name: String, kind: SymbolKind, vis: Visibility| {
+        if let Some((_, tail)) = name.rsplit_once("::") {
+            member_bases.insert(tail.to_string());
+        }
         local.entry(name.clone()).or_insert_with(|| SymbolEntry {
             name,
             origin: SymbolOrigin { origin_module: mod_name.to_string(), item: id, kind },

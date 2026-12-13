@@ -71,6 +71,9 @@ impl NameLookup<'_> {
         {
             return NameRes::Found(module.to_string());
         }
+        if self.demand_with(|d, active| d.check_static_name(active, name)) {
+            return NameRes::NotFound;
+        }
         let res = self.names
             .resolve_kinds(scopes.last().map(Rc::as_ref), name, kinds, |m, ty, ctor| {
                 self.types
@@ -92,8 +95,15 @@ impl NameLookup<'_> {
                     Some((module, base)) if base == name && self.names.declares(module, base) && self.names.reaches(module) => {
                         NameRes::Found(module.to_string())
                     }
-                    _ => NameRes::NotFound,
+                    _ => {
+                        self.demand_with(|d, active| d.check_lazy_name(active, name));
+                        NameRes::NotFound
+                    }
                 }
+            }
+            NameRes::NotFound => {
+                self.demand_with(|d, active| d.check_lazy_name(active, name));
+                NameRes::NotFound
             }
             other => other,
         }
