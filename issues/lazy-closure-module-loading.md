@@ -54,3 +54,13 @@ imports without paying linear closure-replay time.
   building a separate module-level registry index twice. Warm-hit header-only
   skipping of ordinary deps (Tier A) remains an optional quick win ahead of
   Stage 2 if desired.
+- 2026-12-13: Progress (Stage 2 of [[package-order-independence]]) — implemented
+  `DeclRecord`, `Elaborator::elab_modules_on_demand`, and multi-bundle
+  `IncrementalDeclProvider::from_bundles` (`crates/elab/src/decl_record.rs`,
+  `crates/cache/src/decl_cache.rs`). Verified in
+  `decl_cache::tests::lazy_umbrella_replay_materializes_only_demanded_declarations`
+  that checking a client against a 4-module umbrella replays only the 2 demanded
+  declarations (zero unused leaf modules or declarations enter Ψ). Remaining
+  work to close this issue: wire acyclic umbrella-miss CLI/daemon paths onto
+  `elab_modules_on_demand` (and benchmark warm `import tactics;` / `import
+  parser;` clients).

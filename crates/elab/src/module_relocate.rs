@@ -670,3 +670,111 @@ impl NameWorld {
         NameObservations { bytes, globals }
     }
 }
+
+/// Relocated kernel and registry payloads of one [`crate::decl_record::DeclRecord`].
+pub(crate) struct RelocatedDeclParts {
+    pub(crate) extension: Vec<GlobalBinding>,
+    pub(crate) sealed: Vec<(usize, Rc<SealedProof>)>,
+    pub(crate) opened_deps: Vec<(usize, Rc<SealedProof>)>,
+    pub(crate) events: Vec<DeltaEvent>,
+}
+
+/// Exhaustively collect every upstream Ψ position `< base_psi_len` referenced
+/// by one declaration's bindings, sealed proofs, opened dependency proofs, or
+/// logical `DeltaEvent`s, by driving [`Mover`] over every payload.
+pub(crate) fn collect_decl_dep_positions(
+    base_psi_len: usize,
+    extension: &[GlobalBinding],
+    sealed: &[(usize, Rc<SealedProof>)],
+    opened_deps: &[(usize, Rc<SealedProof>)],
+    events: &[DeltaEvent],
+) -> Vec<usize> {
+    let mut deps: BTreeSet<usize> = BTreeSet::new();
+    let mut record = |a: usize| {
+        if a < base_psi_len {
+            deps.insert(a);
+        }
+        Some(a)
+    };
+    let mut m = Mover {
+        old_base: base_psi_len,
+        new_base: base_psi_len,
+        map: &mut record,
+        reindexer: GlobalReindexer::new(),
+    };
+    for (i, b) in extension.iter().enumerate() {
+        let _ = m.binding(base_psi_len + i, b);
+    }
+    for (i, proof) in sealed {
+        let _ = m.tm_rc(base_psi_len + *i, proof.term());
+    }
+    for (a, proof) in opened_deps {
+        let _ = m.abs(*a);
+        let _ = m.dependency_tm_rc(*a, proof.term());
+    }
+    for e in events {
+        let _ = m.event(e);
+    }
+    deps.into_iter().collect()
+}
+
+/// Relocate one [`crate::decl_record::DeclRecord`]'s bindings, sealed proofs,
+/// opened dependency proofs, and events onto `new_base` using `map` for
+/// upstream positions `< record.base_psi_len`.
+pub(crate) fn relocate_decl_record_parts(
+    record: &crate::decl_record::DeclRecord,
+    new_base: usize,
+    map: &mut dyn FnMut(usize) -> Option<usize>,
+) -> Result<RelocatedDeclParts, RelocationRefusal> {
+    let old_base = record.base_psi_len;
+    let mut m = Mover {
+        old_base,
+        new_base,
+        map,
+        reindexer: GlobalReindexer::new(),
+    };
+    let extension = record
+        .extension
+        .iter()
+        .enumerate()
+        .map(|(i, b)| m.binding(old_base + i, b))
+        .collect::<Result<Vec<_>, _>>()?;
+    let sealed = record
+        .sealed
+        .iter()
+        .map(|(i, proof)| {
+            let moved = m.tm_rc(old_base + *i, proof.term())?;
+            let moved_proof = if Rc::ptr_eq(&moved, proof.term()) {
+                Rc::clone(proof)
+            } else {
+                Rc::new(SealedProof::new(moved))
+            };
+            Ok((*i, moved_proof))
+        })
+        .collect::<Result<Vec<_>, RelocationRefusal>>()?;
+    let opened_deps = record
+        .opened_deps
+        .iter()
+        .map(|(a, proof)| {
+            let target_a = m.abs(*a).ok_or(NO_COUNTERPART)?;
+            let moved_tm = m.dependency_tm_rc(*a, proof.term())?;
+            let moved_proof = if Rc::ptr_eq(&moved_tm, proof.term()) {
+                Rc::clone(proof)
+            } else {
+                Rc::new(SealedProof::new(moved_tm))
+            };
+            Ok((target_a, moved_proof))
+        })
+        .collect::<Result<Vec<_>, RelocationRefusal>>()?;
+    let events = record
+        .events
+        .iter()
+        .map(|e| m.event(e))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(RelocatedDeclParts {
+        extension,
+        sealed,
+        opened_deps,
+        events,
+    })
+}

@@ -1047,6 +1047,11 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                 let mut root_ok = true;
                 let mut refusals_matched = 0usize;
                 let mut mod_failed = vec![false; cyclic.graph.modules.len()];
+                let decl_cache = (opts.cache && !opts.expectations)
+                    .then(|| heather_cache::decl_cache::DeclRecordCache::new(&opts.cache_dir));
+                let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
+                let mut modules_replayed = 0usize;
+                let mut replayed_items = 0usize;
 
                 let mut emit_cyclic_module = |m: &loader::Module,
                                               errors: Vec<heather_elab::ElabError>,
@@ -1104,7 +1109,91 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                         failed = true;
                         continue;
                     }
-                    if scc.len() == 1 {
+                    if let Some(dcache) = &decl_cache {
+                        let specs: Vec<(&str, &str, heather_elab::LintProfile)> = scc
+                            .iter()
+                            .map(|&i| {
+                                let m = &cyclic.graph.modules[i];
+                                (m.name.as_str(), m.src.as_str(), lint_profiles[i])
+                            })
+                            .collect();
+                        let upstream = psi_index.world_digest(&elab);
+                        let exact_key = heather_cache::decl_cache::SccCacheKey::compute(
+                            &specs,
+                            &upstream,
+                            opts.review,
+                            opts.meaning_check,
+                        );
+                        let scc_id = heather_cache::decl_cache::SccId::compute(&specs);
+                        if let Some(bundle) = dcache.load_exact(exact_key, opts.images)
+                            && let Ok(per_mod_warns) = heather_cache::decl_cache::replay_exact_scc(
+                                &mut elab,
+                                &bundle,
+                                &mut psi_index,
+                            )
+                        {
+                            modules_replayed += scc.len();
+                            for (pos, &i) in scc.iter().enumerate() {
+                                let m = &cyclic.graph.modules[i];
+                                let warns = per_mod_warns.get(pos).cloned().unwrap_or_default();
+                                if emit_cyclic_module(m, Vec::new(), warns) {
+                                    mod_failed[i] = true;
+                                    root_ok = false;
+                                    failed = true;
+                                }
+                            }
+                            continue;
+                        }
+                        let prev_bundle = dcache.load_latest(scc_id, opts.images);
+                        elab.reset_value_metrics();
+                        let res = match &prev_bundle {
+                            Some(prev) => {
+                                let mut prov =
+                                    heather_cache::decl_cache::IncrementalDeclProvider::new(
+                                        prev,
+                                        &mut psi_index,
+                                    );
+                                elab.elab_cyclic_modules_cached(&specs, Some(&mut prov), true)
+                            }
+                            None => elab.elab_cyclic_modules_cached(&specs, None, true),
+                        };
+                        match res {
+                            Ok(outcome) => {
+                                elab.take_omega_reports();
+                                replayed_items += outcome.replayed_items;
+                                let _ = dcache.save(
+                                    exact_key,
+                                    scc_id,
+                                    &outcome,
+                                    &elab,
+                                    &mut psi_index,
+                                );
+                                for (pos, &i) in scc.iter().enumerate() {
+                                    let m = &cyclic.graph.modules[i];
+                                    let warns =
+                                        outcome.warnings.get(pos).cloned().unwrap_or_default();
+                                    if emit_cyclic_module(m, Vec::new(), warns) {
+                                        mod_failed[i] = true;
+                                        root_ok = false;
+                                        failed = true;
+                                    }
+                                }
+                            }
+                            Err((fail_pos, err)) => {
+                                elab.take_omega_reports();
+                                elab.take_warnings();
+                                let fail_idx = scc[fail_pos];
+                                let m = &cyclic.graph.modules[fail_idx];
+                                if emit_cyclic_module(m, vec![err], Vec::new()) {
+                                    root_ok = false;
+                                    failed = true;
+                                }
+                                for &i in scc {
+                                    mod_failed[i] = true;
+                                }
+                            }
+                        }
+                    } else if scc.len() == 1 {
                         let i = scc[0];
                         let m = &cyclic.graph.modules[i];
                         elab.set_lint_profile(lint_profiles[i]);
@@ -1178,6 +1267,21 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                         }
                     }
                 }
+                let cache_counts = match (&cache, before) {
+                    (Some(c), Some(before)) => {
+                        let n = c.counts().since(&before);
+                        Some(report::CacheCounts {
+                            kernel_checked: n.checked,
+                            from_cache: n.hits,
+                            modules_replayed,
+                            relocated: 0,
+                            vouched_whole: n.replay_hits,
+                            resident: 0,
+                            deferred_tactic_modules: 0,
+                        })
+                    }
+                    _ => None,
+                };
                 let shown_root = match &opts.scratch {
                     Some(s) if s.file == *path => s.shown,
                     _ => path.as_str(),
@@ -1187,9 +1291,9 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                     ok: root_ok,
                     only: false,
                     forced_items: 0,
-                    replayed_items: 0,
+                    replayed_items,
                     expected_refusals: refusals_matched,
-                    cache: None,
+                    cache: cache_counts,
                     stale_images: opts.images == ImageFreshness::AcceptStale,
                     decls: Vec::new(),
                 });

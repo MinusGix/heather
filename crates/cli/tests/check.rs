@@ -1690,5 +1690,50 @@ fn cyclic_modules_and_upside_down_files_check_and_declaration_cycles_fail() {
         "expected cross-file declaration cycle diagnostic, got:\n{stderr}"
     );
 
+    // 4. Persistent DeclRecord caching (`--cache`): cold -> warm exact SCC replay -> incremental single-theorem edit.
+    let cache_dir = root.join("cache");
+    let run_cached = |file: &str| {
+        Command::new(env!("CARGO_BIN_EXE_heather"))
+            .current_dir(&root)
+            .args([
+                "check",
+                "--no-daemon",
+                "--cache",
+                "--cache-dir",
+                cache_dir.to_str().unwrap(),
+                file,
+            ])
+            .output()
+            .expect("run heather --cache")
+    };
+    let cold = run_cached("client.hthr");
+    assert_eq!(cold.status.code(), Some(0), "cold stderr: {}", String::from_utf8_lossy(&cold.stderr));
+    let warm = run_cached("client.hthr");
+    assert_eq!(warm.status.code(), Some(0), "warm stderr: {}", String::from_utf8_lossy(&warm.stderr));
+    let warm_out = String::from_utf8_lossy(&warm.stdout);
+    assert!(
+        warm_out.contains("0 declarations kernel-checked")
+            && warm_out.contains("4 semantic modules replayed"),
+        "expected all 4 modules (3 cyclic + client) to replay from DeclRecordCache, got: {warm_out}"
+    );
+
+    // Edit one theorem inside `m_nat.hthr`: unchanged declarations replay incrementally from DeclRecords.
+    std::fs::write(
+        root.join("m_nat.hthr"),
+        "import m_list;\nimport m_algebra;\n\
+         inductive MNat { MZero, MSucc(MNat) }\n\
+         fn mnat_is_zero(n: MNat) -> Nat { match n { MZero => 1, MSucc(_) => 0 } }\n\
+         instance MCmp<MNat> { is_base := mnat_is_zero }\n\
+         theorem empty_is_zero(): mnat_is_zero(mlist_len(MNil)) = 1 { sym(refl) }\n",
+    )
+    .unwrap();
+    let inc = run_cached("client.hthr");
+    assert_eq!(inc.status.code(), Some(0), "inc stderr: {}", String::from_utf8_lossy(&inc.stderr));
+    let inc_out = String::from_utf8_lossy(&inc.stdout);
+    assert!(
+        inc_out.contains("declarations replayed after an edit"),
+        "expected incremental DeclRecord replay after editing 1 theorem, got: {inc_out}"
+    );
+
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -312,12 +312,12 @@ impl ImportSpec {
 
 /// The visibility of the module currently being elaborated.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Scope {
+pub struct Scope {
     pub module: String,
     /// True when this module opens with `pkg module;` — external packages
     /// cannot import it or reference it via written paths.
     pub pkg_private: bool,
-    pub imports: Vec<ImportSpec>,
+    pub(crate) imports: Vec<ImportSpec>,
     /// The modules the source's paths name without importing them
     /// (`fs::read`, docs/language/modules-design.md §3.8): in this module's
     /// closure, qualified only, and not passed on to its importers, so not

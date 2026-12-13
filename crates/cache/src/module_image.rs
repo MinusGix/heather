@@ -66,6 +66,10 @@ impl SemanticsIdentity {
         self.0
     }
 
+    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
     /// The identity an image carries when it was not elaborated but
     /// **relocated** by this build from an image of the same source over
     /// another dependency world (`docs/infrastructure/module-interface-cutoff-design.md`).
@@ -153,6 +157,10 @@ impl ModuleCacheKey {
 
     pub fn bytes(self) -> [u8; 32] {
         self.0
+    }
+
+    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
     }
 }
 
@@ -1391,7 +1399,7 @@ impl ModuleImageCache {
     }
 }
 
-fn encode_warnings(
+pub(crate) fn encode_warnings(
     out: &mut Vec<u8>,
     warnings: &[Warning],
     limits: ModuleImageLimits,
@@ -1450,7 +1458,7 @@ fn put_span(out: &mut Vec<u8>, span: Span) {
     out.extend_from_slice(&(span.end as u64).to_le_bytes());
 }
 
-fn decode_warnings(
+pub(crate) fn decode_warnings(
     bytes: &[u8],
     count: usize,
     source_len: usize,

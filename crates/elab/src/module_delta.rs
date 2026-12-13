@@ -1460,7 +1460,7 @@ impl DeltasMut<'_> {
     /// 2026-09-17 a replay rechecked every stored body regardless, so a warm
     /// run of an unchanged file cost more than an edited one
     /// (`issues/semantic-replay-phase-attribution.md`).
-    fn recheck_extension(
+    pub(crate) fn recheck_extension(
         &mut self,
         module: &str,
         extension: &[GlobalBinding],
@@ -1630,7 +1630,7 @@ impl DeltasMut<'_> {
         verdict
     }
 
-    fn apply_module_event(&mut self, event: DeltaEvent) {
+    pub(crate) fn apply_module_event(&mut self, event: DeltaEvent) {
         match event {
             DeltaEvent::Name { name, kind, vis } => self.semantic_commit_name_vis(&name, kind, vis),
             DeltaEvent::Global { abs, registration, is_axiom, direct_dependencies } => {
@@ -1673,7 +1673,7 @@ impl DeltasMut<'_> {
 }
 
 impl Deltas<'_> {
-    fn preflight_module_event(&self, event: &DeltaEvent) -> Result<(), ModuleReplayError> {
+    pub(crate) fn preflight_module_event(&self, event: &DeltaEvent) -> Result<(), ModuleReplayError> {
         let conflict = match event {
             DeltaEvent::Name { name, .. }
                 if self.names.declares(&self.names.scope().module, name) => Some("name"),

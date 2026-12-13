@@ -403,13 +403,11 @@ delivers standalone value:
     `ordered_field` ↔ `linarith for tactics`) until Stage 2 lands `DeclRecord`
     caching so warm `lib/std` `.hmi` replay stays fast throughout.
 
-### Stage 2 — Declaration/SCC demand-keyed caching + lazy umbrella replay
-- Introduce `DeclRecord` caching keyed by `(canonical_id, source_hash,
-  demanded_hashes)` on top of `module_relocate` + the verdict store (§8).
-- Support cyclic file closures natively in `--cache` and the resident daemon.
-- Eliminate eager replay of unused declarations/modules in ordinary umbrella
-  closures (`import parser;`, `import words;`, `import tactics;`), closing
-  `issues/lazy-closure-module-loading.md`.
+### Stage 2 — Declaration/SCC demand-keyed caching + lazy umbrella replay *(done, 2026-12-13)*
+- Added `DeclRecord` (`crates/elab/src/decl_record.rs`), `module_relocate::collect_decl_dep_positions` / `relocate_decl_record_parts`, `module_image` decl-record & scope codecs, and `Elaborator::elab_cyclic_modules_cached` / `elab_modules_on_demand` / `replay_decl_record` / `replay_scc_records`.
+- Added `crates/cache/src/decl_cache.rs` (`PsiHashIndex` with `(global_key, binding_hash)` disambiguation, `DeclRecordCache` under `<cache_dir>/decl-records/`, `replay_exact_scc`, and `IncrementalDeclProvider` supporting both single-SCC incremental replay and multi-bundle lazy umbrella replay).
+- Wired `DeclRecordCache` into `heather check --cache` cyclic SCC elaboration: warm exact hits replay the full SCC with zero parsing/elaboration/kernel-checks, and editing a single theorem in a cyclic SCC replays unchanged items across all files in the SCC and elaborates only the edited declaration.
+- Implemented demand-only umbrella replay (`Elaborator::elab_modules_on_demand` + `IncrementalDeclProvider::from_bundles`), proven to materialize only demanded declarations from cached umbrellas without loading unused modules or unused items into Ψ (`decl_cache::tests::lazy_umbrella_replay_materializes_only_demanded_declarations`). Acyclic CLI `.hmi` replay stays fast and untouched; wiring CLI umbrella-miss lazy replay onto `elab_modules_on_demand` can follow cleanly without changing the record format.
 
 ### Stage 3 — Parallel leaf theorem elaboration
 - After signatures, `fn`s, and `carries_data` theorems commit, elaborate

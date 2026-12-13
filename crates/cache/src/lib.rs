@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use heather_elab::gate::{GateItem, KernelGate};
 use heather_kernel::term::GlobalCtx;
 
+pub mod decl_cache;
 pub mod merkle;
 pub mod module_image;
 pub mod sha256;

@@ -179,6 +179,7 @@ mod context;
 mod spine;
 mod defaults;
 mod demand;
+pub mod decl_record;
 pub mod demand_index;
 mod datarepr;
 pub mod codes;
@@ -260,8 +261,12 @@ mod registered;
 mod representations;
 pub mod resolve;
 mod session;
+pub use decl_record::{CyclicElabOutcome, DeclRecord, DeclReplayProvider};
 pub use module_delta::{ItemSlice, ModuleDelta, ModuleDependencyIdentity, ModuleReplayError, OnlyRefused, SliceReport};
-pub use module_image::{ModuleImageDecodeError, ModuleImageLimits, image_format};
+pub use module_image::{
+    ModuleImageDecodeError, ModuleImageLimits, decode_decl_records, decode_scopes,
+    encode_decl_records, encode_scopes, image_format,
+};
 #[doc(hidden)]
 pub use module_image::stack_checks as module_image_stack_checks;
 pub use session::SemanticImage;
@@ -314,7 +319,7 @@ pub const PRELUDE: &str = include_str!("prelude.hthr");
 pub const PRELUDE_MODULE: &str = names::PRELUDE_MODULE;
 pub const COMMON_MODULE: &str = names::COMMON_MODULE;
 pub use names::{
-    canonical_module_name, display_key, module_leaf, resolve_relative_module_name,
+    Scope, canonical_module_name, display_key, module_leaf, resolve_relative_module_name,
     resolve_relative_prefix, surface_module_name,
 };
 
@@ -2762,18 +2767,90 @@ impl Elaborator {
         &mut self,
         modules: &[(&str, &str, LintProfile)],
     ) -> Result<Vec<Vec<Warning>>, (usize, ElabError)> {
+        self.elab_cyclic_modules_cached(modules, None, false)
+            .map(|out| out.warnings)
+    }
+
+    /// Like [`Self::elab_cyclic_modules_with_profiles`], with optional
+    /// per-declaration [`decl_record::DeclReplayProvider`] replay and
+    /// [`decl_record::DeclRecord`] capture (`docs/language/package-order-independence-design.md`
+    /// §8, Stage 2).
+    pub fn elab_cyclic_modules_cached(
+        &mut self,
+        modules: &[(&str, &str, LintProfile)],
+        provider: Option<&mut dyn decl_record::DeclReplayProvider>,
+        capture_records: bool,
+    ) -> Result<decl_record::CyclicElabOutcome, (usize, ElabError)> {
+        self.elab_modules_on_demand_inner(modules, None, provider, capture_records)
+    }
+
+    /// Elaborate `required_modules` (indices into `modules`) on demand over
+    /// the closure `modules`, demanding and replaying (via `provider`) only
+    /// the declarations in non-required modules that `required_modules`
+    /// transitively reference (`docs/language/package-order-independence-design.md`
+    /// §8, `issues/lazy-closure-module-loading.md`).
+    pub fn elab_modules_on_demand(
+        &mut self,
+        modules: &[(&str, &str, LintProfile)],
+        required_modules: &[usize],
+        provider: Option<&mut dyn decl_record::DeclReplayProvider>,
+        capture_records: bool,
+    ) -> Result<decl_record::CyclicElabOutcome, (usize, ElabError)> {
+        self.elab_modules_on_demand_inner(
+            modules,
+            Some(required_modules),
+            provider,
+            capture_records,
+        )
+    }
+
+    fn elab_modules_on_demand_inner(
+        &mut self,
+        modules: &[(&str, &str, LintProfile)],
+        required_modules: Option<&[usize]>,
+        mut provider: Option<&mut dyn decl_record::DeclReplayProvider>,
+        capture_records: bool,
+    ) -> Result<decl_record::CyclicElabOutcome, (usize, ElabError)> {
         let mut deferred_failed = false;
         if self.gate_is_inline() {
-            return ModulePassMut(self).elab_cyclic_modules_pass(modules, &mut deferred_failed);
+            return ModulePassMut(self).elab_cyclic_modules_pass(
+                modules,
+                required_modules,
+                provider,
+                capture_records,
+                &mut deferred_failed,
+            );
         }
         self.pass.kernel_replay.clear();
         let mark = self.module_pass_checkpoint();
-        let parallel = ModulePassMut(self).elab_cyclic_modules_pass(modules, &mut deferred_failed);
+        let parallel = {
+            let p_ref = provider
+                .as_mut()
+                .map(|p| &mut **p as &mut dyn decl_record::DeclReplayProvider);
+            ModulePassMut(self).elab_cyclic_modules_pass(
+                modules,
+                required_modules,
+                p_ref,
+                capture_records,
+                &mut deferred_failed,
+            )
+        };
         if !deferred_failed {
             return parallel;
         }
         self.restore_module_pass(mark);
-        ModulePassMut(self).serially(|me| me.elab_cyclic_modules_pass(modules, &mut false))
+        let p_ref = provider
+            .as_mut()
+            .map(|p| &mut **p as &mut dyn decl_record::DeclReplayProvider);
+        ModulePassMut(self).serially(|me| {
+            me.elab_cyclic_modules_pass(
+                modules,
+                required_modules,
+                p_ref,
+                capture_records,
+                &mut false,
+            )
+        })
     }
 
     // -- name resolution (docs/language/modules-design.md §4) -------------------------

@@ -65,12 +65,22 @@ name clash that prompted this without any ordering change.
   non-adjacent mutual inductive/decreases/structural groups, and topological
   same-measure ranking (`measure.rs::topological_same_measure_ranks`). Zero
   per-declaration CoW copies for ordinary `fn`/`theorem`/`axiom` items.
-- 2026-12-13: Stage 1c — cross-file cyclic SCC elaboration
+- 2026-12-13: Stage 1c (`c720a4948`) — cross-file cyclic SCC elaboration
   (`Elaborator::elab_cyclic_modules` / `elab_cyclic_modules_with_profiles`),
   tactic-scoped demand queries (`import … for tactics;` across cycles without
   leaking into clients), cross-file re-export publication on commit, demand-driven
   `check_module_pass`, carrier-specific operator/instance demand, and CLI
   `heather check` cyclic SCC fallback (preserving the acyclic `.hmi` fast path
-  untouched). `lib/std` cyclic dogfooding (`nat` ↔ `algebra`, `ordered_field` ↔
-  `linarith for tactics`) waits on Stage 2 (`DeclRecord` caching) so warm
-  `lib/std` `.hmi` replay never regresses.
+  untouched).
+- 2026-12-13: Stage 2 — `DeclRecord` demand-keyed caching and lazy umbrella
+  replay (`crates/elab/src/decl_record.rs`, `crates/cache/src/decl_cache.rs`,
+  `Elaborator::elab_cyclic_modules_cached`, `Elaborator::elab_modules_on_demand`,
+  `Elaborator::replay_scc_records`). Wired into `heather check --cache` cyclic
+  SCC path: warm exact SCC replay does zero parsing/elaboration/kernel checks;
+  editing one theorem in a 3-file cyclic SCC replays 9/10 declarations across
+  all files and elaborates only the 1 edited item. Multi-bundle
+  `IncrementalDeclProvider::from_bundles` + `elab_modules_on_demand` replays
+  only demanded declarations from cached umbrellas without touching unused
+  modules or items. Next: `lib/std` cyclic dogfooding (`nat` ↔ `algebra`,
+  `ordered_field` ↔ `linarith for tactics`) and Stage 3 (parallel leaf theorem
+  checking over `Rc<CommittedWorld>`).

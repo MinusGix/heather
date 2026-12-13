@@ -36,6 +36,8 @@ use crate::traits::{ClassInfo, CsimpRule, DesignationInfo, EvidenceRule, Instanc
 
 const MAGIC: &[u8; 8] = b"HTHMOD\0\x31";
 const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x29";
+const DECL_RECORDS_MAGIC: &[u8; 8] = b"HTHDCL\0\x01";
+const SCOPES_MAGIC: &[u8; 8] = b"HTHSCP\0\x01";
 
 /// The two encodings' versions, image then interface: what a module cache
 /// key covers, so a bump of either is a clean miss for every reader rather
@@ -3304,6 +3306,105 @@ pub(crate) fn encode_interface_signature(
     w.vec(params, put_param_meta);
     w.option(surface, put_lazy_decl);
     w.bytes
+}
+
+/// Encode a sequence of [`crate::decl_record::DeclRecord`]s (excluding
+/// warnings, which callers store alongside using their own lint codec).
+pub fn encode_decl_records(records: &[crate::decl_record::DeclRecord]) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.bytes.extend_from_slice(DECL_RECORDS_MAGIC);
+    w.vec(records, |w, rec| {
+        w.string(&rec.module);
+        w.string(&rec.item_name);
+        w.string(&rec.source);
+        w.usize(rec.span_start);
+        w.usize(rec.base_psi_len);
+        w.vec(&rec.dep_positions, |w, p| w.usize(*p));
+        w.vec(&rec.extension, put_binding);
+        w.vec(&rec.sealed, put_sealed);
+        w.vec(&rec.opened_deps, put_sealed);
+        w.vec(&rec.events, put_event);
+        w.len(rec.static_fingerprint.len());
+        w.bytes.extend_from_slice(&rec.static_fingerprint);
+    });
+    w.bytes
+}
+
+/// Decode a sequence of [`crate::decl_record::DeclRecord`]s encoded by
+/// [`encode_decl_records`], bounded by `limits`.
+pub fn decode_decl_records(
+    bytes: &[u8],
+    limits: ModuleImageLimits,
+) -> Result<Vec<crate::decl_record::DeclRecord>, ModuleImageDecodeError> {
+    let stack = (limits.max_depth as usize)
+        .saturating_mul(DECODE_FRAME_BYTES)
+        .saturating_add(DECODE_BASE_BYTES);
+    if stack <= DEFAULT_DECODE_STACK && HAS_DECODE_STACK.with(|c| c.get()) {
+        return decode_decl_records_here(bytes, limits);
+    }
+    decode_on_own_stack(&limits, || decode_decl_records_here(bytes, limits))
+}
+
+fn decode_decl_records_here(
+    bytes: &[u8],
+    limits: ModuleImageLimits,
+) -> Result<Vec<crate::decl_record::DeclRecord>, ModuleImageDecodeError> {
+    let mut r = Reader::new(bytes, limits)?;
+    if r.take(DECL_RECORDS_MAGIC.len())? != DECL_RECORDS_MAGIC {
+        return Err(ModuleImageDecodeError::UnsupportedFormat);
+    }
+    let records = r.vec(|r| {
+        let module = r.string()?;
+        let item_name = r.string()?;
+        let source = r.string()?;
+        let span_start = r.usize()?;
+        let base_psi_len = r.usize()?;
+        let dep_positions = r.vec(Reader::usize)?;
+        let extension = r.vec(get_binding)?;
+        let sealed = r.vec(get_sealed)?;
+        let opened_deps = r.vec(get_sealed)?;
+        let events = r.vec(get_event)?;
+        let fp_len = r.len()?;
+        let static_fingerprint = r.take(fp_len)?.to_vec();
+        Ok(crate::decl_record::DeclRecord {
+            module,
+            item_name,
+            source,
+            span_start,
+            base_psi_len,
+            dep_positions,
+            extension,
+            sealed,
+            opened_deps,
+            events,
+            static_fingerprint,
+            warnings: Vec::new(),
+        })
+    })?;
+    r.finish()?;
+    Ok(records)
+}
+
+/// Encode a slice of module [`Scope`]s (for persisted SCC bundles).
+pub fn encode_scopes(scopes: &[Scope]) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.bytes.extend_from_slice(SCOPES_MAGIC);
+    w.vec(scopes, put_scope);
+    w.bytes
+}
+
+/// Decode module [`Scope`]s encoded by [`encode_scopes`].
+pub fn decode_scopes(
+    bytes: &[u8],
+    limits: ModuleImageLimits,
+) -> Result<Vec<Scope>, ModuleImageDecodeError> {
+    let mut r = Reader::new(bytes, limits)?;
+    if r.take(SCOPES_MAGIC.len())? != SCOPES_MAGIC {
+        return Err(ModuleImageDecodeError::UnsupportedFormat);
+    }
+    let scopes = r.vec(get_scope)?;
+    r.finish()?;
+    Ok(scopes)
 }
 
 pub(crate) fn encode_delta(delta: &ModuleDelta) -> Vec<u8> {

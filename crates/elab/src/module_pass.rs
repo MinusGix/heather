@@ -503,14 +503,25 @@ impl ModulePassMut<'_> {
     pub(crate) fn elab_cyclic_modules_pass(
         &mut self,
         modules: &[(&str, &str, LintProfile)],
+        required_modules: Option<&[usize]>,
+        mut provider: Option<&mut dyn crate::decl_record::DeclReplayProvider>,
+        capture_records: bool,
         deferred_failed: &mut bool,
-    ) -> Result<Vec<Vec<Warning>>, (usize, ElabError)> {
+    ) -> Result<crate::decl_record::CyclicElabOutcome, (usize, ElabError)> {
+        use crate::decl_record::{CyclicElabOutcome, DeclRecord};
         use crate::demand::DemandContext;
         use crate::demand_index::{DemandIndex, ItemId};
 
         let k = modules.len();
         if k == 0 {
-            return Ok(Vec::new());
+            return Ok(CyclicElabOutcome {
+                warnings: Vec::new(),
+                scopes: Vec::new(),
+                reexport_aliases: Vec::new(),
+                records: Vec::new(),
+                replayed_items: 0,
+                elaborated_items: 0,
+            });
         }
 
         // Phase 1: parse all SCC files and expand return tuples.
@@ -772,10 +783,35 @@ impl ModulePassMut<'_> {
             .demand
             .replace(heather_kernel::rc::Rc::clone(&demand_ctx));
         let prev_profile = self.policy.lint_profile;
+        let prev_journal = if capture_records {
+            let base_psi = self.psi.bindings.len();
+            let base_warnings = self.pass.warnings.borrow().len();
+            self.pass
+                .module_journal
+                .borrow_mut()
+                .replace(crate::module_delta::ModuleJournal::new(
+                    base_psi,
+                    base_warnings,
+                ))
+        } else {
+            None
+        };
         let mut per_mod_warnings: Vec<Vec<Warning>> = vec![Vec::new(); k];
+        let mut recorded_decls: Vec<DeclRecord> = Vec::new();
+        let mut replayed_items = 0usize;
+        let mut elaborated_items = 0usize;
         let mut loop_res: Result<(), (usize, ElabError)> = Ok(());
 
-        'outer: for mod_idx in 0..k {
+        let all_indices: Vec<usize>;
+        let drive_mods: &[usize] = match required_modules {
+            Some(req) => req,
+            None => {
+                all_indices = (0..k).collect();
+                &all_indices
+            }
+        };
+
+        'outer: for &mod_idx in drive_mods {
             for item_idx in 0..files[mod_idx].items.len() {
                 let id = ItemId { module_idx: mod_idx, item_idx };
                 if let Err(e) = self.elab_item_demand_multi(
@@ -789,6 +825,11 @@ impl ModulePassMut<'_> {
                     &lint_sources,
                     &reexporters_of,
                     &demand_ctx,
+                    &mut provider,
+                    capture_records,
+                    &mut recorded_decls,
+                    &mut replayed_items,
+                    &mut elaborated_items,
                     &mut per_mod_warnings,
                     deferred_failed,
                 ) {
@@ -805,15 +846,76 @@ impl ModulePassMut<'_> {
         self.policy.lint_profile = prev_profile;
         self.pass.container_decls.borrow_mut().clear();
         self.names.finish_layer();
-        loop_res?;
-
-        match self.join_kernel_gate() {
-            Some(e) => {
-                *deferred_failed = true;
-                Err((0, e))
+        if let Err(e) = loop_res {
+            if capture_records {
+                *self.pass.module_journal.borrow_mut() = prev_journal;
             }
-            None => Ok(per_mod_warnings),
+            return Err(e);
         }
+
+        if let Some(e) = self.join_kernel_gate() {
+            if capture_records {
+                *self.pass.module_journal.borrow_mut() = prev_journal;
+            }
+            *deferred_failed = true;
+            return Err((0, e));
+        }
+
+        if capture_records {
+            let finished = self.pass.module_journal.borrow_mut().take();
+            *self.pass.module_journal.borrow_mut() = prev_journal;
+            if let Some(journal) = finished {
+                for (queued_at, unsealed) in journal.deferred_unseals {
+                    if let Some(rec) = recorded_decls.iter_mut().find(|r| {
+                        queued_at >= r.base_psi_len
+                            && queued_at < r.base_psi_len + r.extension.len()
+                    }) {
+                        let mut changed = false;
+                        for pos in unsealed {
+                            if pos < rec.base_psi_len
+                                && let Some(proof) = self.psi.sealed_kept(pos)
+                                && !rec.opened_deps.iter().any(|(p, _)| *p == pos)
+                            {
+                                rec.opened_deps.push((pos, heather_kernel::rc::Rc::clone(proof)));
+                                changed = true;
+                            }
+                        }
+                        if changed {
+                            rec.opened_deps.sort_by_key(|(p, _)| *p);
+                            rec.dep_positions = crate::module_relocate::collect_decl_dep_positions(
+                                rec.base_psi_len,
+                                &rec.extension,
+                                &rec.sealed,
+                                &rec.opened_deps,
+                                &rec.events,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut reexport_aliases: Vec<(String, String, String)> = Vec::new();
+        for reexps in reexporters_of.values() {
+            for (facade_idx, origin_mod, sym_name) in reexps {
+                reexport_aliases.push((
+                    canon_names[*facade_idx].clone(),
+                    origin_mod.clone(),
+                    sym_name.clone(),
+                ));
+            }
+        }
+        reexport_aliases.sort();
+        reexport_aliases.dedup();
+
+        Ok(CyclicElabOutcome {
+            warnings: per_mod_warnings,
+            scopes,
+            reexport_aliases,
+            records: recorded_decls,
+            replayed_items,
+            elaborated_items,
+        })
     }
 
     fn build_scc_scope(
@@ -1164,9 +1266,15 @@ impl ModulePassMut<'_> {
         lint_sources: &[lint::Source<'_>],
         reexporters_of: &BTreeMap<crate::demand_index::ItemId, Vec<(usize, String, String)>>,
         demand_ctx: &crate::demand::DemandContext,
+        provider: &mut Option<&mut dyn crate::decl_record::DeclReplayProvider>,
+        capture_records: bool,
+        recorded_decls: &mut Vec<crate::decl_record::DeclRecord>,
+        replayed_items: &mut usize,
+        elaborated_items: &mut usize,
         per_mod_warnings: &mut [Vec<Warning>],
         deferred_failed: &mut bool,
     ) -> Result<(), (usize, ElabError)> {
+        use crate::decl_record::DeclRecord;
         use crate::demand::{DemandNeed, ItemStatus};
         use crate::demand_index::ItemId;
 
@@ -1211,6 +1319,8 @@ impl ModulePassMut<'_> {
         let name = item_timing_name(item);
         let span = lint::item_span(item);
         let label = format!("{}::{}", surface_module_name(&canon_names[mod_idx]), name);
+        let item_slice_src = (capture_records || provider.is_some())
+            .then(|| slice_source(file, modules[mod_idx].1, rep, plan));
 
         let needs_checkpoint = plan.in_group.contains_key(&rep)
             || !matches!(
@@ -1232,6 +1342,91 @@ impl ModulePassMut<'_> {
                 self.refresh_delta_psi();
             }
 
+            // Fast path: try replaying a cached `DeclRecord` for this item once
+            // all of its referenced upstream bindings are present in Ψ with
+            // matching content hashes (also fires on retry after a cross-file
+            // demand commits its dependencies!).
+            if let (Some(prov), Some(src_key)) = (provider.as_deref_mut(), item_slice_src.as_deref())
+                && let Some((cached, dep_map)) = prov.lookup(self, &canon_names[mod_idx], src_key)
+            {
+                let psi_mark = self.psi.bindings.len();
+                let ev_mark = self
+                    .pass
+                    .module_journal
+                    .borrow()
+                    .as_ref()
+                    .map_or(0, |j| j.events.len());
+                let replay_res = self.replay_decl_record(&cached, span.start, &mut |a| {
+                    dep_map.get(&a).copied()
+                });
+                if let Ok(replayed_warns) = replay_res {
+                    per_mod_warnings[mod_idx].extend(replayed_warns.clone());
+                    *replayed_items += 1;
+                    if capture_records {
+                        let extension: Vec<_> = (psi_mark..self.psi.bindings.len())
+                            .map(|p| self.psi.bindings[p].clone())
+                            .collect();
+                        let sealed: Vec<_> = (psi_mark..self.psi.bindings.len())
+                            .filter_map(|p| {
+                                self.psi
+                                    .sealed_kept(p)
+                                    .map(|s| (p - psi_mark, heather_kernel::rc::Rc::clone(s)))
+                            })
+                            .collect();
+                        let opened_deps: Vec<_> = cached
+                            .opened_deps
+                            .iter()
+                            .filter_map(|(old_a, _)| {
+                                let new_a = dep_map.get(old_a).copied()?;
+                                let proof = self.psi.sealed_kept(new_a)?;
+                                Some((new_a, heather_kernel::rc::Rc::clone(proof)))
+                            })
+                            .collect();
+                        let events = self
+                            .pass
+                            .module_journal
+                            .borrow()
+                            .as_ref()
+                            .map(|j| j.events[ev_mark..].to_vec())
+                            .unwrap_or_default();
+                        let static_fp =
+                            self.item_static_fingerprint(&canon_names[mod_idx], src_key);
+                        recorded_decls.push(DeclRecord::capture(
+                            canon_names[mod_idx].clone(),
+                            name.clone(),
+                            src_key.to_string(),
+                            span.start,
+                            psi_mark,
+                            extension,
+                            sealed,
+                            opened_deps,
+                            events,
+                            static_fp,
+                            replayed_warns,
+                        ));
+                    }
+                    for &member_id in &members {
+                        if let Some(reexps) = reexporters_of.get(&member_id) {
+                            for (facade_idx, origin_mod, sym_name) in reexps {
+                                self.names.publish_reexport_alias(
+                                    &canon_names[*facade_idx],
+                                    origin_mod,
+                                    sym_name,
+                                );
+                            }
+                        }
+                    }
+                    if matches!(
+                        item,
+                        Item::Generate(_) | Item::Prefixed(_) | Item::PrefixedRecord(_)
+                    ) {
+                        self.propagate_scc_reexports(canon_names, &demand_ctx.index);
+                    }
+                    demand_ctx.pop_active(&members, ItemStatus::Committed);
+                    return Ok(());
+                }
+            }
+
             demand_ctx.take_pending();
             self.memos.omega_memo.borrow_mut().clear();
             let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
@@ -1250,6 +1445,14 @@ impl ModulePassMut<'_> {
             }
             let warn_mark = self.pass.warnings.borrow().len();
             let omega_mark = self.pass.omega_reports.borrow().len();
+            let psi_mark = self.psi.bindings.len();
+            let ev_mark = self
+                .pass
+                .module_journal
+                .borrow()
+                .as_ref()
+                .map_or(0, |j| j.events.len());
+            let unsealing = capture_records.then(heather_kernel::unseal::Recording::start);
             let r = self.elab_item_at(file, rep, item, plan);
             if r.is_ok() && !demand_ctx.has_pending() {
                 ResolutionMut(self).mint_pending();
@@ -1293,6 +1496,11 @@ impl ModulePassMut<'_> {
                                 lint_sources,
                                 reexporters_of,
                                 demand_ctx,
+                                provider,
+                                capture_records,
+                                recorded_decls,
+                                replayed_items,
+                                elaborated_items,
                                 per_mod_warnings,
                                 deferred_failed,
                             ) {
@@ -1329,7 +1537,53 @@ impl ModulePassMut<'_> {
             });
             let new_warns: Vec<Warning> =
                 self.pass.warnings.borrow_mut().drain(warn_mark..).collect();
-            per_mod_warnings[mod_idx].extend(new_warns);
+            per_mod_warnings[mod_idx].extend(new_warns.clone());
+            *elaborated_items += 1;
+
+            if capture_records {
+                let unsealed = unsealing.map(|u| u.finish()).unwrap_or_default();
+                let extension: Vec<_> = (psi_mark..self.psi.bindings.len())
+                            .map(|p| self.psi.bindings[p].clone())
+                            .collect();
+                let sealed: Vec<_> = (psi_mark..self.psi.bindings.len())
+                    .filter_map(|p| {
+                        self.psi
+                            .sealed_kept(p)
+                            .map(|s| (p - psi_mark, heather_kernel::rc::Rc::clone(s)))
+                    })
+                    .collect();
+                let opened_deps: Vec<_> = unsealed
+                    .into_iter()
+                    .filter(|&p| p < psi_mark)
+                    .filter_map(|p| {
+                        self.psi
+                            .sealed_kept(p)
+                            .map(|s| (p, heather_kernel::rc::Rc::clone(s)))
+                    })
+                    .collect();
+                let events = self
+                    .pass
+                    .module_journal
+                    .borrow()
+                    .as_ref()
+                    .map(|j| j.events[ev_mark..].to_vec())
+                    .unwrap_or_default();
+                let src_key = item_slice_src.clone().unwrap_or_default();
+                let static_fp = self.item_static_fingerprint(&canon_names[mod_idx], &src_key);
+                recorded_decls.push(DeclRecord::capture(
+                    canon_names[mod_idx].clone(),
+                    name.clone(),
+                    src_key,
+                    span.start,
+                    psi_mark,
+                    extension,
+                    sealed,
+                    opened_deps,
+                    events,
+                    static_fp,
+                    new_warns,
+                ));
+            }
 
             // Publish re-export aliases for any SCC facade that re-exports this item.
             for &member_id in &members {

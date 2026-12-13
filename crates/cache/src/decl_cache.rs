@@ -1,0 +1,752 @@
+//! Persistent content-addressed cache for relocatable `DeclRecord` bundles
+//! (`docs/language/package-order-independence-design.md` §8, Stage 2).
+//!
+//! Stores cyclic SCC bundles (and individual relocatable `DeclRecord`s) under
+//! `<cache_dir>/decl-records/`:
+//! - Exact SCC key (`<exact_hex>.hscc`): byte-identical SCC + upstream world,
+//!   replayed directly via [`replay_exact_scc`] with zero parsing/elaboration
+//!   and full verdict-store vouching.
+//! - Latest SCC bundle (`latest-<scc_id_hex>.hscc`): loaded on an exact miss
+//!   (e.g. one theorem or function edited inside a cyclic SCC) to power
+//!   [`IncrementalDeclProvider`], replaying every unchanged item whose
+//!   Merkle dependency hashes and static name/registry fingerprint still match.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use heather_elab::{
+    CyclicElabOutcome, DeclRecord, DeclReplayProvider, Elaborator, LintProfile,
+    ModuleImageLimits, ModuleReplayError, Scope, Warning, decode_decl_records, decode_scopes,
+    encode_decl_records, encode_scopes, image_format,
+};
+
+use crate::merkle::{DigestMemo, Hash, PrefixSlot, materialize_slots};
+use crate::module_image::{
+    ImageFreshness, SemanticsIdentity, decode_warnings, encode_warnings,
+};
+use crate::sha256::{Sha256, hex, sha256};
+
+const MAGIC: &[u8; 8] = b"HTHSCC\0\x01";
+const DOMAIN_EXACT_KEY: &[u8] = b"heather/scc-exact-key/1\0";
+const DOMAIN_SCC_ID: &[u8] = b"heather/scc-id/1\0";
+const DOMAIN_WORLD_DIGEST: &[u8] = b"heather/scc-world-digest/1\0";
+static TEMP_ID: AtomicU64 = AtomicU64::new(0);
+
+/// One upstream Ψ position referenced by a [`DeclRecord`], paired with its
+/// canonical global key (when named) and its Merkle binding interface hash.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DepSlot {
+    pub old_abs: usize,
+    pub global_key: Option<String>,
+    pub hash: Hash,
+}
+
+/// Incremental Merkle binding hash index over an [`Elaborator`]'s live Ψ.
+#[derive(Default)]
+pub struct PsiHashIndex {
+    slots: Vec<PrefixSlot>,
+    memo: DigestMemo,
+    by_hash: BTreeMap<Hash, usize>,
+    by_key_and_hash: BTreeMap<(String, Hash), usize>,
+}
+
+impl PsiHashIndex {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Incrementally materialize Merkle hashes for any bindings added to
+    /// `elab.psi()` since the last sync, and index them for relocation lookup.
+    pub fn sync(&mut self, elab: &Elaborator) {
+        let len = elab.psi().bindings.len();
+        if self.slots.len() > len {
+            // Ψ was rolled back; reset to stay consistent.
+            self.slots.clear();
+            self.by_hash.clear();
+            self.by_key_and_hash.clear();
+        }
+        let start = self.slots.len();
+        if start == len {
+            return;
+        }
+        self.slots.resize(len, PrefixSlot::Uncomputed);
+        let seeds: Vec<usize> = (start..len).collect();
+        materialize_slots(
+            elab.psi(),
+            &mut self.slots,
+            seeds,
+            &mut self.memo,
+            &|at| elab.is_assumption_at(at),
+        );
+        for pos in start..len {
+            if let Some(h) = self.slots[pos].to_option() {
+                self.by_hash.entry(h).or_insert(pos);
+                if let Some(key) = elab.global_key_at(pos) {
+                    self.by_key_and_hash
+                        .entry((key.to_string(), h))
+                        .or_insert(pos);
+                }
+            }
+        }
+    }
+
+    /// Merkle interface hash of Ψ binding at `pos`, if materialized and non-poisoned.
+    pub fn hash_at(&self, pos: usize) -> Option<Hash> {
+        self.slots.get(pos).copied().and_then(PrefixSlot::to_option)
+    }
+
+    /// Find the Ψ position in the current world matching `slot`.
+    pub fn find_counterpart(&self, slot: &DepSlot) -> Option<usize> {
+        if let Some(key) = &slot.global_key
+            && let Some(&pos) = self.by_key_and_hash.get(&(key.clone(), slot.hash))
+        {
+            return Some(pos);
+        }
+        self.by_hash.get(&slot.hash).copied()
+    }
+
+    /// Deterministic digest of all binding hashes currently in `elab.psi()`
+    /// (used to key an SCC's upstream dependency world).
+    pub fn world_digest(&mut self, elab: &Elaborator) -> Hash {
+        self.sync(elab);
+        let mut h = Sha256::new();
+        h.update(DOMAIN_WORLD_DIGEST);
+        h.update(&(self.slots.len() as u64).to_le_bytes());
+        for (pos, slot) in self.slots.iter().enumerate() {
+            match slot.to_option() {
+                Some(bh) => {
+                    h.update(&[1]);
+                    h.update(&bh);
+                }
+                None => h.update(&[0]),
+            }
+            if let Some(key) = elab.global_key_at(pos) {
+                h.update(&[1]);
+                h.update(&(key.len() as u32).to_le_bytes());
+                h.update(key.as_bytes());
+            } else {
+                h.update(&[0]);
+            }
+        }
+        h.finish()
+    }
+}
+
+/// Content-addressed key for an exact cyclic SCC build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SccCacheKey(pub [u8; 32]);
+
+/// Stable identifier of a cyclic SCC's member module names (independent of source
+/// edits), used to locate the previous bundle for incremental declaration replay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SccId(pub [u8; 32]);
+
+impl SccId {
+    pub fn compute(modules: &[(&str, &str, LintProfile)]) -> Self {
+        let mut names: Vec<&str> = modules.iter().map(|&(n, _, _)| n).collect();
+        names.sort_unstable();
+        let mut h = Sha256::new();
+        h.update(DOMAIN_SCC_ID);
+        h.update(&(names.len() as u64).to_le_bytes());
+        for n in names {
+            h.update(&(n.len() as u64).to_le_bytes());
+            h.update(n.as_bytes());
+        }
+        Self(h.finish())
+    }
+}
+
+impl SccCacheKey {
+    pub fn compute(
+        modules: &[(&str, &str, LintProfile)],
+        upstream_world_digest: &Hash,
+        review_lints: bool,
+        meaning_check: bool,
+    ) -> Self {
+        let mut h = Sha256::new();
+        h.update(DOMAIN_EXACT_KEY);
+        h.update(&image_format());
+        h.update(upstream_world_digest);
+        h.update(&[u8::from(review_lints), u8::from(meaning_check)]);
+        h.update(&(modules.len() as u64).to_le_bytes());
+        for &(name, src, profile) in modules {
+            h.update(&(name.len() as u64).to_le_bytes());
+            h.update(name.as_bytes());
+            h.update(&sha256(src.as_bytes()));
+            h.update(&[lint_profile_tag(profile)]);
+        }
+        Self(h.finish())
+    }
+}
+
+fn lint_profile_tag(profile: LintProfile) -> u8 {
+    match profile {
+        LintProfile::Default => 0,
+        LintProfile::Stdlib => 1,
+    }
+}
+
+/// One decoded SCC cache bundle ready for exact replay or incremental lookup.
+pub struct LoadedSccBundle {
+    pub semantics: SemanticsIdentity,
+    pub scopes: Vec<Scope>,
+    pub reexport_aliases: Vec<(String, String, String)>,
+    pub records: Vec<DeclRecord>,
+    pub dep_slots: Vec<Vec<DepSlot>>,
+}
+
+/// Persistent on-disk store for [`LoadedSccBundle`]s under `<cache_dir>/decl-records/`.
+#[derive(Clone)]
+pub struct DeclRecordCache {
+    dir: PathBuf,
+    limits: ModuleImageLimits,
+}
+
+impl DeclRecordCache {
+    pub fn new(cache_dir: &Path) -> Self {
+        Self {
+            dir: cache_dir.join("decl-records"),
+            limits: ModuleImageLimits::default(),
+        }
+    }
+
+    fn exact_path(&self, key: SccCacheKey) -> PathBuf {
+        self.dir.join(format!("{}.hscc", hex(&key.0)))
+    }
+
+    fn latest_path(&self, scc_id: SccId) -> PathBuf {
+        self.dir.join(format!("latest-{}.hscc", hex(&scc_id.0)))
+    }
+
+    /// Load an exact SCC bundle matching `key` and `freshness`.
+    pub fn load_exact(
+        &self,
+        key: SccCacheKey,
+        freshness: ImageFreshness,
+    ) -> Option<LoadedSccBundle> {
+        let bundle = self.load_file(&self.exact_path(key))?;
+        if freshness == ImageFreshness::Exact && bundle.semantics != SemanticsIdentity::current() {
+            return None;
+        }
+        Some(bundle)
+    }
+
+    /// Load the latest bundle saved for `scc_id` (for incremental per-declaration
+    /// replay when one file in the SCC was edited).
+    pub fn load_latest(
+        &self,
+        scc_id: SccId,
+        freshness: ImageFreshness,
+    ) -> Option<LoadedSccBundle> {
+        let bundle = self.load_file(&self.latest_path(scc_id))?;
+        if freshness == ImageFreshness::Exact && bundle.semantics != SemanticsIdentity::current() {
+            return None;
+        }
+        Some(bundle)
+    }
+
+    /// Save an elaborated SCC's [`CyclicElabOutcome`] under both `exact_key`
+    /// and `scc_id` (atomically via temp-file rename).
+    pub fn save(
+        &self,
+        exact_key: SccCacheKey,
+        scc_id: SccId,
+        outcome: &CyclicElabOutcome,
+        elab: &Elaborator,
+        psi_index: &mut PsiHashIndex,
+    ) -> std::io::Result<()> {
+        psi_index.sync(elab);
+        let mut dep_slots: Vec<Vec<DepSlot>> = Vec::with_capacity(outcome.records.len());
+        for rec in &outcome.records {
+            let mut slots = Vec::with_capacity(rec.dep_positions.len());
+            for &old_abs in &rec.dep_positions {
+                let Some(hash) = psi_index.hash_at(old_abs) else {
+                    // Unhashable/poisoned dep: skip persisting this bundle cleanly.
+                    return Ok(());
+                };
+                let global_key = elab.global_key_at(old_abs).map(str::to_string);
+                slots.push(DepSlot { old_abs, global_key, hash });
+            }
+            dep_slots.push(slots);
+        }
+
+        let bytes = match encode_bundle(
+            SemanticsIdentity::current(),
+            &outcome.scopes,
+            &outcome.reexport_aliases,
+            &outcome.records,
+            &dep_slots,
+            self.limits,
+        ) {
+            Some(b) => b,
+            None => return Ok(()),
+        };
+
+        std::fs::create_dir_all(&self.dir)?;
+        write_atomic(&self.exact_path(exact_key), &bytes)?;
+        write_atomic(&self.latest_path(scc_id), &bytes)?;
+        Ok(())
+    }
+
+    fn load_file(&self, path: &Path) -> Option<LoadedSccBundle> {
+        let bytes = std::fs::read(path).ok()?;
+        decode_bundle(&bytes, self.limits)
+    }
+}
+
+/// Replay a full cached [`LoadedSccBundle`] onto `elab` on an exact SCC hit,
+/// with zero source parsing or elaboration and full verdict-store vouching.
+pub fn replay_exact_scc(
+    elab: &mut Elaborator,
+    bundle: &LoadedSccBundle,
+    psi_index: &mut PsiHashIndex,
+) -> Result<Vec<Vec<Warning>>, ModuleReplayError> {
+    elab.replay_scc_records(
+        &bundle.scopes,
+        &bundle.records,
+        &bundle.reexport_aliases,
+        |rec_idx, old_abs, live_elab| {
+            psi_index.sync(live_elab);
+            let slot = bundle.dep_slots[rec_idx]
+                .iter()
+                .find(|s| s.old_abs == old_abs)?;
+            psi_index.find_counterpart(slot)
+        },
+    )
+}
+
+/// Incremental and lazy-umbrella per-declaration [`DeclReplayProvider`] backed
+/// by one or more [`LoadedSccBundle`]s and a live [`PsiHashIndex`].
+pub struct IncrementalDeclProvider<'a> {
+    /// `(module, source_slice)` -> `(bundle_idx, record_idx)`.
+    index: BTreeMap<(String, String), (usize, usize)>,
+    bundles: Vec<&'a LoadedSccBundle>,
+    psi_index: &'a mut PsiHashIndex,
+}
+
+impl<'a> IncrementalDeclProvider<'a> {
+    pub fn new(bundle: &'a LoadedSccBundle, psi_index: &'a mut PsiHashIndex) -> Self {
+        Self::from_bundles(vec![bundle], psi_index)
+    }
+
+    pub fn from_bundles(
+        bundles: Vec<&'a LoadedSccBundle>,
+        psi_index: &'a mut PsiHashIndex,
+    ) -> Self {
+        let mut index = BTreeMap::new();
+        for (b_idx, bundle) in bundles.iter().enumerate() {
+            for (r_idx, rec) in bundle.records.iter().enumerate() {
+                index.insert((rec.module.clone(), rec.source.clone()), (b_idx, r_idx));
+            }
+        }
+        Self { index, bundles, psi_index }
+    }
+}
+
+impl DeclReplayProvider for IncrementalDeclProvider<'_> {
+    fn lookup(
+        &mut self,
+        elab: &Elaborator,
+        module: &str,
+        source_slice: &str,
+    ) -> Option<(DeclRecord, BTreeMap<usize, usize>)> {
+        let &(b_idx, rec_idx) = self
+            .index
+            .get(&(module.to_string(), source_slice.to_string()))?;
+        let bundle = self.bundles[b_idx];
+        let rec = &bundle.records[rec_idx];
+        // Verify static name/registry fingerprint matches identically so new
+        // shadowing declarations or ambient registry additions invalidate cleanly.
+        let cur_fp = elab.item_static_fingerprint(module, source_slice);
+        if cur_fp != rec.static_fingerprint {
+            return None;
+        }
+        self.psi_index.sync(elab);
+        let mut dep_map = BTreeMap::new();
+        for slot in &bundle.dep_slots[rec_idx] {
+            let new_abs = self.psi_index.find_counterpart(slot)?;
+            dep_map.insert(slot.old_abs, new_abs);
+        }
+        Some((rec.clone(), dep_map))
+    }
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let n = TEMP_ID.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("hscc.tmp.{}.{}", std::process::id(), n));
+    std::fs::write(&tmp, bytes)?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn encode_bundle(
+    semantics: SemanticsIdentity,
+    scopes: &[Scope],
+    reexport_aliases: &[(String, String, String)],
+    records: &[DeclRecord],
+    dep_slots: &[Vec<DepSlot>],
+    limits: ModuleImageLimits,
+) -> Option<Vec<u8>> {
+    let scopes_bytes = encode_scopes(scopes);
+    let records_bytes = encode_decl_records(records);
+
+    let mut out = Vec::with_capacity(scopes_bytes.len() + records_bytes.len() + 256);
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&semantics.bytes());
+
+    let put_bytes = |buf: &mut Vec<u8>, b: &[u8]| {
+        buf.extend_from_slice(&(b.len() as u64).to_le_bytes());
+        buf.extend_from_slice(b);
+    };
+    let put_str = |buf: &mut Vec<u8>, s: &str| put_bytes(buf, s.as_bytes());
+
+    put_bytes(&mut out, &scopes_bytes);
+    out.extend_from_slice(&(reexport_aliases.len() as u64).to_le_bytes());
+    for (f, o, n) in reexport_aliases {
+        put_str(&mut out, f);
+        put_str(&mut out, o);
+        put_str(&mut out, n);
+    }
+    put_bytes(&mut out, &records_bytes);
+
+    // Dep slots per record
+    out.extend_from_slice(&(dep_slots.len() as u64).to_le_bytes());
+    for slots in dep_slots {
+        out.extend_from_slice(&(slots.len() as u64).to_le_bytes());
+        for s in slots {
+            out.extend_from_slice(&(s.old_abs as u64).to_le_bytes());
+            match &s.global_key {
+                Some(k) => {
+                    out.push(1);
+                    put_str(&mut out, k);
+                }
+                None => out.push(0),
+            }
+            out.extend_from_slice(&s.hash);
+        }
+    }
+
+    // Warnings per record
+    out.extend_from_slice(&(records.len() as u64).to_le_bytes());
+    for rec in records {
+        let mut wbytes = Vec::new();
+        encode_warnings(&mut wbytes, &rec.warnings, limits).ok()?;
+        out.extend_from_slice(&(rec.warnings.len() as u64).to_le_bytes());
+        put_bytes(&mut out, &wbytes);
+    }
+
+    let checksum = sha256(&out);
+    out.extend_from_slice(&checksum);
+    Some(out)
+}
+
+fn decode_bundle(bytes: &[u8], limits: ModuleImageLimits) -> Option<LoadedSccBundle> {
+    if bytes.len() < MAGIC.len() + 32 + 32 || bytes.len() > limits.max_bytes {
+        return None;
+    }
+    let body_len = bytes.len() - 32;
+    if sha256(&bytes[..body_len]) != bytes[body_len..] {
+        return None;
+    }
+    let body = &bytes[..body_len];
+    let mut at = 0usize;
+    let take = |at: &mut usize, n: usize| -> Option<&[u8]> {
+        let end = at.checked_add(n)?;
+        if end > body.len() {
+            return None;
+        }
+        let s = &body[*at..end];
+        *at = end;
+        Some(s)
+    };
+    let get_u64 = |at: &mut usize| -> Option<usize> {
+        let b = take(at, 8)?;
+        usize::try_from(u64::from_le_bytes(b.try_into().ok()?)).ok()
+    };
+    let get_bytes = |at: &mut usize| -> Option<&[u8]> {
+        let len = get_u64(at)?;
+        take(at, len)
+    };
+    let get_str = |at: &mut usize| -> Option<String> {
+        std::str::from_utf8(get_bytes(at)?).ok().map(str::to_string)
+    };
+
+    if take(&mut at, MAGIC.len())? != MAGIC {
+        return None;
+    }
+    let sem_bytes: [u8; 32] = take(&mut at, 32)?.try_into().ok()?;
+    let semantics = SemanticsIdentity::from_bytes(sem_bytes);
+
+    let scopes_bytes = get_bytes(&mut at)?;
+    let scopes = decode_scopes(scopes_bytes, limits).ok()?;
+
+    let alias_count = get_u64(&mut at)?;
+    let mut reexport_aliases = Vec::with_capacity(alias_count.min(1024));
+    for _ in 0..alias_count {
+        reexport_aliases.push((get_str(&mut at)?, get_str(&mut at)?, get_str(&mut at)?));
+    }
+
+    let records_bytes = get_bytes(&mut at)?;
+    let mut records = decode_decl_records(records_bytes, limits).ok()?;
+
+    let ds_count = get_u64(&mut at)?;
+    if ds_count != records.len() {
+        return None;
+    }
+    let mut dep_slots = Vec::with_capacity(ds_count);
+    for _ in 0..ds_count {
+        let n = get_u64(&mut at)?;
+        let mut slots = Vec::with_capacity(n.min(1024));
+        for _ in 0..n {
+            let old_abs = get_u64(&mut at)?;
+            let has_key = take(&mut at, 1)?[0];
+            let global_key = match has_key {
+                0 => None,
+                1 => Some(get_str(&mut at)?),
+                _ => return None,
+            };
+            let hash: [u8; 32] = take(&mut at, 32)?.try_into().ok()?;
+            slots.push(DepSlot { old_abs, global_key, hash });
+        }
+        dep_slots.push(slots);
+    }
+
+    let w_rec_count = get_u64(&mut at)?;
+    if w_rec_count != records.len() {
+        return None;
+    }
+    for rec in &mut records {
+        let wcount = get_u64(&mut at)?;
+        let wbytes = get_bytes(&mut at)?;
+        if wcount > 0 {
+            rec.warnings = decode_warnings(wbytes, wcount, usize::MAX, limits).ok()?;
+        }
+    }
+
+    if at != body.len() {
+        return None;
+    }
+    Some(LoadedSccBundle {
+        semantics,
+        scopes,
+        reexport_aliases,
+        records,
+        dep_slots,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const M_NAT: &str = r#"
+import m_list;
+import m_algebra;
+inductive MNat { MZero, MSucc(MNat) }
+fn mnat_is_zero(n: MNat) -> Nat { match n { MZero => 1, MSucc(_) => 0 } }
+instance MCmp<MNat> { is_base := mnat_is_zero }
+theorem empty_is_zero(): mnat_is_zero(mlist_len(MNil)) = 1 { refl }
+"#;
+
+    const M_LIST: &str = r#"
+import m_nat;
+import m_algebra;
+inductive MList { MNil, MCons(MNat, MList) }
+fn mlist_len(xs: MList) -> MNat { match xs { MNil => MZero, MCons(_, t) => MSucc(mlist_len(t)) } }
+theorem check_cmp_from_list(): check_base<MNat>(MZero) = 1 { refl }
+"#;
+
+    const M_ALGEBRA: &str = r#"
+import m_nat;
+class MCmp<A> { is_base: A -> Nat }
+fn check_base<A>(x: A, c: MCmp<A> := infer) -> Nat { c.is_base(x) }
+theorem zero_base(): check_base<MNat>(MZero) = 1 { refl }
+"#;
+
+    #[test]
+    fn cyclic_scc_persists_replays_exact_and_replays_incrementally_on_edit() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("heather-decl-cache-{nonce}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = DeclRecordCache::new(&dir);
+
+        let specs = [
+            ("m_nat", M_NAT, LintProfile::Default),
+            ("m_list", M_LIST, LintProfile::Default),
+            ("m_algebra", M_ALGEBRA, LintProfile::Default),
+        ];
+
+        // 1. Cold run: elaborate, capture DeclRecords, and persist.
+        let mut elab1 = Elaborator::with_prelude().expect("prelude");
+        let mut psi1 = PsiHashIndex::new();
+        let upstream = psi1.world_digest(&elab1);
+        let exact_key = SccCacheKey::compute(&specs, &upstream, false, false);
+        let scc_id = SccId::compute(&specs);
+        let outcome1 = elab1
+            .elab_cyclic_modules_cached(&specs, None, true)
+            .unwrap_or_else(|(i, e)| panic!("cold failed at {i}: {e}"));
+        assert_eq!(outcome1.replayed_items, 0);
+        assert!(outcome1.elaborated_items >= 9);
+        assert_eq!(outcome1.records.len(), outcome1.elaborated_items);
+        cache
+            .save(exact_key, scc_id, &outcome1, &elab1, &mut psi1)
+            .expect("save bundle");
+
+        // 2. Warm exact hit: replay the entire SCC with zero parsing/elaboration.
+        let loaded = cache
+            .load_exact(exact_key, ImageFreshness::Exact)
+            .expect("exact hit");
+        let mut elab2 = Elaborator::with_prelude().expect("prelude");
+        let mut psi2 = PsiHashIndex::new();
+        let warns2 = replay_exact_scc(&mut elab2, &loaded, &mut psi2).expect("exact replay");
+        assert_eq!(warns2.len(), 3);
+        // Verify downstream client checks cleanly over the replayed cyclic SCC.
+        elab2
+            .elab_module_source(
+                "client",
+                "import m_nat;\nimport m_list;\ntheorem ok(): mnat_is_zero(mlist_len(MNil)) = 1 { refl }\n",
+            )
+            .expect("client over exact replayed SCC");
+
+        // 3. Incremental edit: modify ONLY one theorem in `m_nat`, keeping everything else unchanged.
+        let m_nat_edited = M_NAT.replace(
+            "theorem empty_is_zero(): mnat_is_zero(mlist_len(MNil)) = 1 { refl }",
+            "theorem empty_is_zero(): mnat_is_zero(mlist_len(MNil)) = 1 { sym(refl) }",
+        );
+        let edited_specs = [
+            ("m_nat", m_nat_edited.as_str(), LintProfile::Default),
+            ("m_list", M_LIST, LintProfile::Default),
+            ("m_algebra", M_ALGEBRA, LintProfile::Default),
+        ];
+        let edited_key = SccCacheKey::compute(&edited_specs, &upstream, false, false);
+        assert!(cache.load_exact(edited_key, ImageFreshness::Exact).is_none());
+        let prev = cache
+            .load_latest(scc_id, ImageFreshness::Exact)
+            .expect("latest bundle");
+
+        let mut elab3 = Elaborator::with_prelude().expect("prelude");
+        let mut psi3 = PsiHashIndex::new();
+        let mut provider = IncrementalDeclProvider::new(&prev, &mut psi3);
+        let outcome3 = elab3
+            .elab_cyclic_modules_cached(&edited_specs, Some(&mut provider), true)
+            .unwrap_or_else(|(i, e)| panic!("incremental failed at {i}: {e}"));
+        assert_eq!(
+            outcome3.elaborated_items, 1,
+            "expected only the 1 edited theorem to elaborate, got elaborated={} replayed={}",
+            outcome3.elaborated_items, outcome3.replayed_items
+        );
+        assert_eq!(
+            outcome3.replayed_items,
+            outcome1.elaborated_items - 1,
+            "expected every other declaration across all 3 cyclic files to replay from DeclRecord"
+        );
+        elab3
+            .elab_module_source(
+                "client",
+                "import m_nat;\nimport m_list;\ntheorem ok(): mnat_is_zero(mlist_len(MNil)) = 1 { refl }\n",
+            )
+            .expect("client over incrementally replayed SCC");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lazy_umbrella_replay_materializes_only_demanded_declarations() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("heather-lazy-umbrella-{nonce}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = DeclRecordCache::new(&dir);
+
+        let leaf_a = r#"
+inductive TagA { MkA(Nat) }
+fn get_a(x: TagA) -> Nat { match x { MkA(n) => n } }
+fn unused_a1() -> Nat { 11 }
+fn unused_a2() -> Nat { 12 }
+theorem unused_thm_a(): unused_a1() = 11 { refl }
+"#;
+        let leaf_b = r#"
+inductive TagB { MkB(Nat) }
+fn get_b(x: TagB) -> Nat { match x { MkB(n) => n } }
+fn unused_b1() -> Nat { 21 }
+theorem unused_thm_b(): unused_b1() = 21 { refl }
+"#;
+        let leaf_c = r#"
+inductive TagC { MkC(Nat) }
+fn get_c(x: TagC) -> Nat { match x { MkC(n) => n } }
+theorem unused_thm_c(): get_c(MkC(3)) = 3 { refl }
+"#;
+        let umbrella = "export import leaf_a;\nexport import leaf_b;\nexport import leaf_c;\n";
+        let client = "import umbrella;\ntheorem use_one(): get_a(MkA(5)) = 5 { refl }\n";
+
+        // 1. Pre-populate DeclRecord cache for the umbrella closure (12 items across 4 modules).
+        let umbrella_specs = [
+            ("leaf_a", leaf_a, LintProfile::Default),
+            ("leaf_b", leaf_b, LintProfile::Default),
+            ("leaf_c", leaf_c, LintProfile::Default),
+            ("umbrella", umbrella, LintProfile::Default),
+        ];
+        let mut warm_elab = Elaborator::with_prelude().expect("prelude");
+        let mut warm_psi = PsiHashIndex::new();
+        let upstream = warm_psi.world_digest(&warm_elab);
+        let umb_key = SccCacheKey::compute(&umbrella_specs, &upstream, false, false);
+        let umb_id = SccId::compute(&umbrella_specs);
+        let umb_out = warm_elab
+            .elab_cyclic_modules_cached(&umbrella_specs, None, true)
+            .unwrap_or_else(|(i, e)| panic!("umbrella failed at {i}: {e}"));
+        assert_eq!(umb_out.elaborated_items, 12);
+        cache
+            .save(umb_key, umb_id, &umb_out, &warm_elab, &mut warm_psi)
+            .expect("save umbrella");
+
+        // 2. Check an edited client importing `umbrella` on demand: ONLY `TagA` and `get_a`
+        //    should be replayed from `DeclRecord`, and ONLY `use_one` elaborated!
+        let loaded_umb = cache
+            .load_exact(umb_key, ImageFreshness::Exact)
+            .expect("load umbrella");
+        let mut client_elab = Elaborator::with_prelude().expect("prelude");
+        let mut client_psi = PsiHashIndex::new();
+        let mut prov = IncrementalDeclProvider::from_bundles(vec![&loaded_umb], &mut client_psi);
+        let all_specs = [
+            ("leaf_a", leaf_a, LintProfile::Default),
+            ("leaf_b", leaf_b, LintProfile::Default),
+            ("leaf_c", leaf_c, LintProfile::Default),
+            ("umbrella", umbrella, LintProfile::Default),
+            ("client", client, LintProfile::Default),
+        ];
+        let outcome = client_elab
+            .elab_modules_on_demand(&all_specs, &[4], Some(&mut prov), false)
+            .unwrap_or_else(|(i, e)| panic!("lazy umbrella client failed at {i}: {e}"));
+
+        assert_eq!(
+            outcome.elaborated_items, 1,
+            "expected only client's 1 theorem to elaborate"
+        );
+        assert_eq!(
+            outcome.replayed_items, 2,
+            "expected only `TagA` and `get_a` to replay from the 12-item umbrella, got {}",
+            outcome.replayed_items
+        );
+        // Confirm unused modules (`leaf_b`, `leaf_c`) and unused functions in `leaf_a`
+        // were never committed into Ψ.
+        let committed_keys: Vec<&str> = (0..client_elab.psi().bindings.len())
+            .filter_map(|p| client_elab.global_key_at(p))
+            .collect();
+        assert!(committed_keys.contains(&"leaf_a::get_a"));
+        assert!(committed_keys.contains(&"client::use_one"));
+        assert!(!committed_keys.iter().any(|k| k.starts_with("leaf_b::")));
+        assert!(!committed_keys.iter().any(|k| k.starts_with("leaf_c::")));
+        assert!(!committed_keys.contains(&"leaf_a::unused_a1"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

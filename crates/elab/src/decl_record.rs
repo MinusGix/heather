@@ -1,0 +1,382 @@
+//! Relocatable per-declaration / mutual-group cache records
+//! (`docs/language/package-order-independence-design.md` §8, Stage 2).
+//!
+//! A [`DeclRecord`] captures the exact Ψ suffix, sealed proofs, opened
+//! dependency proofs, logical `DeltaEvent`s, and warnings produced by one
+//! top-level AST item (or mutual group) together with the sorted list of
+//! upstream Ψ positions it references (`dep_positions`).
+//!
+//! Because every Ψ reference is reindexed through [`crate::module_relocate`]
+//! and every kernel binding is rechecked or vouched through the installed
+//! [`crate::gate::KernelGate`] (verdict store) on replay, a `DeclRecord` can
+//! be replayed at any Ψ position in any cyclic or acyclic closure without
+//! trusting disk bytes.
+
+use std::collections::BTreeMap;
+
+use heather_kernel::rc::Rc;
+use heather_kernel::term::{GlobalBinding, SealedProof};
+
+use crate::diagnostics::Warning;
+use crate::module_delta::{DeltaEvent, Deltas, DeltasMut, ModuleReplayError, extend_sealed};
+use crate::module_image::same_proof;
+use crate::module_relocate;
+use crate::names::Scope;
+use crate::Elaborator;
+
+/// One self-contained, relocatable elaborated item (or mutual group).
+#[derive(Clone)]
+pub struct DeclRecord {
+    /// Canonical module name where this item lives.
+    pub module: String,
+    /// Primary item name (for diagnostics/observability).
+    pub item_name: String,
+    /// Canonical source slice key (`slice_names + '\0' + slice_text`).
+    pub source: String,
+    /// Starting byte offset of the item in its source file (for shifting
+    /// warning and event spans on replay).
+    pub span_start: usize,
+    /// Ψ length immediately before this item was elaborated (`old_base`).
+    pub base_psi_len: usize,
+    /// Sorted unique Ψ positions `< base_psi_len` referenced by `extension`,
+    /// `sealed`, `opened_deps`, or `events`.
+    pub dep_positions: Vec<usize>,
+    /// Kernel bindings appended by this item (in order).
+    pub extension: Vec<GlobalBinding>,
+    /// Sealed proofs of `extension` (by relative index into `extension`, ascending).
+    pub sealed: Vec<(usize, Rc<SealedProof>)>,
+    /// Dependency sealed proofs opened during this item's elaboration (by
+    /// absolute Ψ position `< base_psi_len`, ascending).
+    pub opened_deps: Vec<(usize, Rc<SealedProof>)>,
+    /// Logical `DeltaEvent`s emitted by this item.
+    pub(crate) events: Vec<DeltaEvent>,
+    /// Deterministic fingerprint of the item's entry `Scope`, static symbol
+    /// resolutions for identifiers in `source`, and visible ambient registry
+    /// heads at elaboration time (for sound incremental replay across edits).
+    pub static_fingerprint: Vec<u8>,
+    /// Warnings raised by this item (with spans in its original source file).
+    pub warnings: Vec<Warning>,
+}
+
+/// Outcome of elaborating a cyclic SCC with optional `DeclRecord` replay and
+/// capture (`Elaborator::elab_cyclic_modules_cached`).
+pub struct CyclicElabOutcome {
+    /// Per-module warnings (each span indexes into that module's `src`).
+    pub warnings: Vec<Vec<Warning>>,
+    /// Constructed `Scope` for each SCC module, in input order.
+    pub scopes: Vec<Scope>,
+    /// Cross-module re-export aliases `(facade_mod, origin_mod, name)` published
+    /// across the SCC (needed when replaying the SCC from cached records).
+    pub reexport_aliases: Vec<(String, String, String)>,
+    /// Captured `DeclRecord`s in exact elaboration order (empty unless
+    /// `capture_records` was `true`).
+    pub records: Vec<DeclRecord>,
+    /// Number of items replayed from `DeclReplayProvider`.
+    pub replayed_items: usize,
+    /// Number of items elaborated from source.
+    pub elaborated_items: usize,
+}
+
+/// Lookup hook supplying cached [`DeclRecord`]s during demand-driven
+/// elaboration (`docs/language/package-order-independence-design.md` §8).
+///
+/// The elaborator itself performs no hashing or filesystem I/O: the caller
+/// (e.g. `heather-cache` / `heather-cli`) validates content hashes and builds
+/// the position map `old_abs -> new_abs` for every slot in
+/// `record.dep_positions`.
+pub trait DeclReplayProvider {
+    /// Look up a cached [`DeclRecord`] for `(module, source_slice)` that is
+    /// valid in `elab`'s current world. Returns `(record, dep_map)` where
+    /// `dep_map` maps every `old_abs` in `record.dep_positions` to its
+    /// matching `new_abs` in `elab.psi()`.
+    fn lookup(
+        &mut self,
+        elab: &Elaborator,
+        module: &str,
+        source_slice: &str,
+    ) -> Option<(DeclRecord, BTreeMap<usize, usize>)>;
+}
+
+impl DeclRecord {
+    /// Build a [`DeclRecord`] from freshly committed item outputs, collecting
+    /// `dep_positions` exhaustively via [`module_relocate`].
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn capture(
+        module: String,
+        item_name: String,
+        source: String,
+        span_start: usize,
+        base_psi_len: usize,
+        extension: Vec<GlobalBinding>,
+        sealed: Vec<(usize, Rc<SealedProof>)>,
+        opened_deps: Vec<(usize, Rc<SealedProof>)>,
+        events: Vec<DeltaEvent>,
+        static_fingerprint: Vec<u8>,
+        warnings: Vec<Warning>,
+    ) -> Self {
+        let dep_positions = module_relocate::collect_decl_dep_positions(
+            base_psi_len,
+            &extension,
+            &sealed,
+            &opened_deps,
+            &events,
+        );
+        Self {
+            module,
+            item_name,
+            source,
+            span_start,
+            base_psi_len,
+            dep_positions,
+            extension,
+            sealed,
+            opened_deps,
+            events,
+            static_fingerprint,
+            warnings,
+        }
+    }
+}
+
+impl Elaborator {
+    /// Deterministic fingerprint of the static name/registry environment seen
+    /// by an item `source_slice` in `module` during demand-driven elaboration:
+    /// covers `module`'s entry `Scope`, how every identifier in `source_slice`
+    /// resolves in the active `DemandIndex`, and the ambient registry heads in
+    /// `module`'s closure (independent of line numbers or item indices).
+    pub fn item_static_fingerprint(&self, module: &str, source_slice: &str) -> Vec<u8> {
+        use crate::demand_index::{HeadKey, LookupOutcome};
+        let mut out = Vec::new();
+        let put_str = |buf: &mut Vec<u8>, s: &str| {
+            buf.extend_from_slice(&(s.len() as u32).to_le_bytes());
+            buf.extend_from_slice(s.as_bytes());
+        };
+        if let Some(scope) = self.names.module_scope(module) {
+            let sb = crate::module_image::encode_interface_scope(scope);
+            out.extend_from_slice(&(sb.len() as u32).to_le_bytes());
+            out.extend_from_slice(&sb);
+        } else {
+            out.extend_from_slice(&0u32.to_le_bytes());
+        }
+        if let Some(demand) = &self.pass.demand
+            && let Some(&in_mod) = demand.index.by_name.get(module)
+        {
+            let idents = module_relocate::source_identifiers(source_slice);
+            for ident in &idents {
+                put_str(&mut out, ident);
+                for tac in [false, true] {
+                    match demand.index.resolve_bare_in_mode(in_mod, ident, tac) {
+                        LookupOutcome::Found(e) => {
+                            out.push(1);
+                            put_str(&mut out, &e.origin.origin_module);
+                            out.push(e.origin.kind as u8);
+                        }
+                        LookupOutcome::Ambiguous(es) => {
+                            out.push(2);
+                            out.extend_from_slice(&(es.len() as u32).to_le_bytes());
+                            for e in es {
+                                put_str(&mut out, &e.origin.origin_module);
+                                out.push(e.origin.kind as u8);
+                            }
+                        }
+                        LookupOutcome::NeedsPrefixed(ids) => {
+                            out.push(3);
+                            out.extend_from_slice(&(ids.len() as u32).to_le_bytes());
+                        }
+                        LookupOutcome::NeedsGenerators(mods) => {
+                            out.push(4);
+                            out.extend_from_slice(&(mods.len() as u32).to_le_bytes());
+                        }
+                        LookupOutcome::NotFound => out.push(0),
+                    }
+                }
+            }
+            // Ambient registry head counts in `module`'s ordinary + tactic closures.
+            let m = &demand.index.modules[in_mod];
+            let in_closure = |midx: usize| {
+                m.ordinary_closure.contains(&midx) || m.tactic_closure.contains(&midx)
+            };
+            let put_head = |buf: &mut Vec<u8>, hk: &HeadKey| match hk {
+                HeadKey::Named(s) => {
+                    buf.push(1);
+                    put_str(buf, s);
+                }
+                HeadKey::Wildcard => buf.push(0),
+            };
+            out.push(0xF1);
+            for ((fk, sym, hk), ids) in &demand.index.registries.designations {
+                let cnt = ids.iter().filter(|id| in_closure(id.module_idx)).count() as u32;
+                if cnt > 0 {
+                    out.push(*fk);
+                    put_str(&mut out, sym);
+                    put_head(&mut out, hk);
+                    out.extend_from_slice(&cnt.to_le_bytes());
+                }
+            }
+            out.push(0xF2);
+            for ((cls, hk), ids) in &demand.index.registries.instances {
+                let cnt = ids.iter().filter(|id| in_closure(id.module_idx)).count() as u32;
+                if cnt > 0 {
+                    put_str(&mut out, cls);
+                    put_head(&mut out, hk);
+                    out.extend_from_slice(&cnt.to_le_bytes());
+                }
+            }
+            out.push(0xF3);
+            for (hk, ids) in &demand.index.registries.evidence {
+                let cnt = ids.iter().filter(|id| in_closure(id.module_idx)).count() as u32;
+                if cnt > 0 {
+                    put_head(&mut out, hk);
+                    out.extend_from_slice(&cnt.to_le_bytes());
+                }
+            }
+            out.push(0xF4);
+            for (hk, ids) in &demand.index.registries.registered {
+                let cnt = ids.iter().filter(|id| in_closure(id.module_idx)).count() as u32;
+                if cnt > 0 {
+                    put_head(&mut out, hk);
+                    out.extend_from_slice(&cnt.to_le_bytes());
+                }
+            }
+        }
+        out
+    }
+
+    /// Relocate and replay one [`DeclRecord`] onto `self` (assuming `self.names`
+    /// is already switched to `record.module`'s scope).
+    ///
+    /// Every kernel binding in `record.extension` is rechecked or vouched
+    /// through the installed [`crate::gate::KernelGate`]; every event faces
+    /// preflight before commit. On success, returns the record's warnings with
+    /// spans shifted to `new_span_start`.
+    pub fn replay_decl_record(
+        &mut self,
+        record: &DeclRecord,
+        new_span_start: usize,
+        dep_map: &mut dyn FnMut(usize) -> Option<usize>,
+    ) -> Result<Vec<Warning>, ModuleReplayError> {
+        let new_base = self.psi.bindings.len();
+        let relocated = module_relocate::relocate_decl_record_parts(record, new_base, dep_map)
+            .map_err(|_| ModuleReplayError::DependencyIdentity)?;
+
+        let offset = (new_span_start as i64) - (record.span_start as i64);
+        let events = if offset == 0 {
+            relocated.events
+        } else {
+            crate::module_image::relocate_events(&relocated.events, offset)
+                .map_err(|_| ModuleReplayError::MetadataConflict("relocated decl record"))?
+        };
+
+        for (dep_pos, expected) in &relocated.opened_deps {
+            if !self
+                .psi
+                .sealed_kept(*dep_pos)
+                .is_some_and(|current| same_proof(current, expected))
+            {
+                return Err(ModuleReplayError::OpenedProofChanged);
+            }
+        }
+
+        for event in &events {
+            Deltas(self).preflight_module_event(event)?;
+        }
+
+        let mut clean = true;
+        DeltasMut(self).recheck_extension(
+            &record.module,
+            &relocated.extension,
+            &relocated.sealed,
+            false,
+            &mut clean,
+        )?;
+
+        extend_sealed(&mut self.psi, &relocated.extension, &relocated.sealed);
+        for event in events {
+            DeltasMut(self).apply_module_event(event);
+        }
+        self.refresh_delta_psi();
+        self.memos.clear_positional();
+
+        let shift = |at: usize| (at as i64 + offset) as usize;
+        let warnings = record
+            .warnings
+            .iter()
+            .map(|w| {
+                let mut w = w.clone();
+                if offset != 0 {
+                    w.span = heather_syntax::Span {
+                        start: shift(w.span.start),
+                        end: shift(w.span.end),
+                    };
+                    if let Some(fix) = w.fix.as_mut() {
+                        fix.span = heather_syntax::Span {
+                            start: shift(fix.span.start),
+                            end: shift(fix.span.end),
+                        };
+                    }
+                }
+                w
+            })
+            .collect();
+        Ok(warnings)
+    }
+
+    /// Replay a complete cached cyclic SCC (`scopes` + ordered `records`) onto
+    /// `self` with zero source parsing or elaboration, relocating each record
+    /// through `dep_map(record_idx, old_abs) -> Option<new_abs>` and vouching
+    /// every kernel binding through the installed gate.
+    ///
+    /// `reexport_edges` lists `(facade_mod, origin_mod, name)` aliases to
+    /// publish across SCC facades as records commit (or at the end of the SCC).
+    pub fn replay_scc_records(
+        &mut self,
+        scopes: &[Scope],
+        records: &[DeclRecord],
+        reexport_aliases: &[(String, String, String)],
+        mut dep_map: impl FnMut(usize, usize, &Elaborator) -> Option<usize>,
+    ) -> Result<Vec<Vec<Warning>>, ModuleReplayError> {
+        let mut by_mod: BTreeMap<&str, usize> = BTreeMap::new();
+        for (i, s) in scopes.iter().enumerate() {
+            by_mod.insert(s.module.as_str(), i);
+        }
+
+        let checkpoint = self.module_pass_checkpoint();
+        self.names.finish_layer();
+        for s in scopes {
+            self.names.register_module_scope(s.clone());
+        }
+
+        let mut per_mod_warnings: Vec<Vec<Warning>> = vec![Vec::new(); scopes.len()];
+        for (rec_idx, record) in records.iter().enumerate() {
+            let Some(&mod_idx) = by_mod.get(record.module.as_str()) else {
+                self.restore_module_pass(checkpoint);
+                return Err(ModuleReplayError::MetadataConflict("record module not in SCC"));
+            };
+            self.names.switch_scope(scopes[mod_idx].clone());
+            let mut local_map: BTreeMap<usize, usize> = BTreeMap::new();
+            for &old_abs in &record.dep_positions {
+                let Some(new_abs) = dep_map(rec_idx, old_abs, self) else {
+                    self.restore_module_pass(checkpoint);
+                    return Err(ModuleReplayError::DependencyIdentity);
+                };
+                local_map.insert(old_abs, new_abs);
+            }
+            match self.replay_decl_record(record, record.span_start, &mut |a| {
+                local_map.get(&a).copied()
+            }) {
+                Ok(ws) => per_mod_warnings[mod_idx].extend(ws),
+                Err(e) => {
+                    self.restore_module_pass(checkpoint);
+                    return Err(e);
+                }
+            }
+        }
+
+        // Publish SCC cross-module re-export aliases now that all origins are committed.
+        for (facade, origin, name) in reexport_aliases {
+            self.names.publish_reexport_alias(facade, origin, name);
+        }
+        self.names.finish_layer();
+        Ok(per_mod_warnings)
+    }
+}
