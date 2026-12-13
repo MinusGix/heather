@@ -2338,3 +2338,24 @@ theorem Site::moves_indexed_or<M>(self site: Site<M>, writes: ByteWrites<M>, fit
             ⟨site.rip_after(s, prog_len(before), 4, here), ⟨kept, done⟩⟩⟩)
     }
 }
+
+fn asm_indexed_byte_load(load: IndexedByteLoad) → Asm { Asm::piece(indexed_byte_load_bytes(load), 5, indexed_byte_load_length(load)) }
+
+theorem Site::moves_indexed_byte_load<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()), k: Nat,
+    before: Prog, name: Nat, load: IndexedByteLoad, at: asm_back(site.program, k) = At(before, name, asm_indexed_byte_load(load)),
+    pre, post: MachineState<M> → Type,
+    step: (s: MachineState<M>) → pre(s) → Exists<BitVec(8)>(λ byte =>
+        (indexed_byte_address(load, s.gprs).toNat() < Nat::pow(2, 47)) ∧
+        ((site.data.read(s.memory, indexed_byte_address(load, s.gprs)) = Some(byte)) ∧ post(indexed_byte_load_after(load, byte, s))))):
+    site.Moves(writes, prog_len(before), prog_len(before) + 5, pre, post) {
+    λ s here resident holds => {
+        let found = step(s, holds);
+        let after = indexed_byte_load_after(load, found.witness, s);
+        let one: FetchedStep(site.fetch, site.data, s, after) = Exists(EmitIndexedByteLoad(load),
+            ⟨site.item_fetched(fits, s, resident, k, before, name, asm_indexed_byte_load(load), at, here),
+             Exists(found.witness, IndexedByteLoadStep(canonical := BitVec::drop_low_zero_of_lt(47, 17, indexed_byte_address(load, s.gprs), found.proof.left),
+                present := found.proof.right.left, execution := refl))⟩);
+        Exists(after, ⟨machine_steps_of_fetched(site.fetch, site.data, writes, s, after, fetched_steps_one(site.fetch, site.data, s, after, one)),
+            ⟨site.rip_after(s, prog_len(before), 5, here), ⟨resident, found.proof.right.right⟩⟩⟩)
+    }
+}

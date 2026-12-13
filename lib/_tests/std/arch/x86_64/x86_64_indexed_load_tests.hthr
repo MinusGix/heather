@@ -1,8 +1,5 @@
-// MOV r64, [base + index*8] (`IndexedWordLoad`, x86_64_data_read;
-// `asm_indexed_load`, x86_64_stack_runs): its bytes are the manual's, the
-// step decoder reads them back without taking the plain load's SIB for one,
-// and the address is the base plus eight times the index. Tests, not
-// library (docs/test-value-audit.md §4.5).
+// Indexed word MOV and byte MOVZX. Check their bytes, addresses and
+// decoding, including the SIB that names no index on a plain load.
 import x86_64; import x86_64_data_read; import x86_64_fetched_code; import x86_64_step_forms; import x86_64_store; import x86_64_asm; import x86_64_stack_runs;
 import bitvec; import bool; import list; import logic; import nat; import option;
 
@@ -88,4 +85,28 @@ theorem or_updates_word(): store_result(or_reads(), or_writes(), OrIndexed(sampl
     MachineState(or_regs(), logic_flags(0x0303030303030307), 104, [7, 3, 3, 3, 3, 3, 3, 3]) { refl }
 theorem or_requires_read(): ¬OrIndexed(sample_or()).allowed(ByteReadAccess(λ _ _ => None), or_writes(), or_before()) {
     λ h => absurd(cong_fn<Option<BitVec(64)>, Nat>(λ o => match o { None => 0, Some(_) => 1 }, h.right.left))
+}
+
+// MOVZX r10, byte [rdx + r9] uses REX.R and REX.X, scale one.
+fn sample_movzx() → IndexedByteLoad { IndexedByteLoad(R10, BRdx, XR9) }
+theorem movzx_indexed_bytes(): indexed_byte_load_bytes(sample_movzx()) = [0x4e, 0x0f, 0xb6, 0x14, 0x0a] { refl }
+theorem movzx_indexed_decodes(): decode_step_form(indexed_byte_load_bytes(sample_movzx())) =
+    Some(FormEmitted(EmitIndexedByteLoad(sample_movzx()))) { refl }
+
+// Only REX.X differs between a plain load at R12 and one indexed by R12.
+theorem movzx_plain_r12(): decode_step_form([0x4d, 0x0f, 0xb6, 0x24, 0x24]) =
+    Some(FormEmitted(EmitLoad(ByteLoad(R12, R12)))) { refl }
+theorem movzx_index_r12(): decode_step_form([0x4f, 0x0f, 0xb6, 0x24, 0x24]) =
+    Some(FormEmitted(EmitIndexedByteLoad(IndexedByteLoad(R12, BR12, XR12)))) { refl }
+theorem movzx_scaled_rejected(): decode_step_form([0x4e, 0x0f, 0xb6, 0x14, 0xca]) = None { refl }
+theorem movzx_no_base_rejected(): decode_step_form([0x4e, 0x0f, 0xb6, 0x14, 0x0d]) = None { refl }
+theorem movzx_no_sib_rejected(): decode_step_form([0x4e, 0x0f, 0xb6, 0x14]) = None { refl }
+
+// Index and destination coincide. A high bit in the byte must leave
+// the upper 56 bits clear, with flags and memory unchanged.
+theorem movzx_over_index(): IndexedByteLoadStep<Nat>(
+    ByteReadAccess(λ _ x => match x.eq_bit(1003) { True => Some(0x80), False => None }),
+    IndexedByteLoad(Rcx, BRbx, XRcx), 0x80, MachineState(sample_gprs(), clear_flags(), 90, 7),
+    MachineState(write_gpr(Rcx, 128, sample_gprs()), clear_flags(), 95, 7)) {
+    IndexedByteLoadStep(canonical := refl, present := refl, execution := refl)
 }
