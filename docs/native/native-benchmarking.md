@@ -67,8 +67,8 @@ scheduling and other noise.
 
 | Workload | What one call includes | What to compare |
 |---|---|---|
-| Distance | Global byte distance for one of 128 independent pattern/text pairs. Myers builds its masks each time. Dimensions are pattern × text bytes. | Compare Heather with C Myers to study code generation. Compare each with its one-row Wagner–Fischer version for algorithm choice. Empty text exposes setup. |
-| Scan | One pattern shared by 128 texts. Each implementation prepares its own table before timing. H rebuild repeats setup for each text. | Compare H rebuild with Heather on the same inputs. C scan accepts short tables. C fixed assumes all 256 entries exist, as in the [specialization experiment](../../examples/owned-native/levenshtein_specialize.hthr). |
+| Distance | Global byte distance for one of 128 independent pattern/text pairs. Myers builds its masks each time. Dimensions are pattern × text bytes. | C Myers uses the original equations. C carry spells out the optimized recurrence. Compare each with its one-row Wagner–Fischer version for algorithm choice. Empty text exposes setup. |
+| Scan | One pattern shared by 128 texts. Each implementation prepares its own table before timing. H rebuild repeats setup for each text. | Compare H rebuild with Heather on the same inputs. C scan, C keep and C carry accept short tables. They use the original equations, the new source and the optimized equations respectively. C fixed assumes all 256 entries exist, as in the [specialization experiment](../../examples/owned-native/levenshtein_specialize.hthr). |
 | CRC32 | Seeded CRC-32/ISO-HDLC. Heather, no-opt and C table create the 256-word table every call. Reuse variants prepare it once and include both CRC inversions on every call. | Compare table construction and reuse separately. System zlib's `crc32_z` is a production comparison with its own algorithms and setup policy. |
 
 The [C peers](../../perf/bench/kernels/reference.c) compile separately
@@ -80,8 +80,8 @@ zero and nonzero seeds, and up to 128 inputs totaling at most 1 MiB.
 Inputs repeat in memory. These are warm microbenchmarks.
 
 Each method warms up and doubles its batch until it takes at least 4 ms.
-Three rotations give each method every slot three times, for 15 samples
-per Levenshtein result and 21 per CRC32 result. Quick mode uses one
+Three rotations give each method every slot three times, for 18 samples
+per distance result and 21 per scan or CRC32 result. Quick mode uses one
 rotation and a 0.2 ms target. Use full runs for comparisons. Inspect the
 middle 50% of samples before interpreting small differences and repeat
 on the same machine when the distributions overlap.
@@ -125,10 +125,12 @@ to variation in the C control, and even the empty CRC timings overlap
 across runs. This mode has no regression threshold and leaves the linked
 benchmark snapshot alone.
 
-Two experiments still look useful.
+Two follow-ups from this run are worth tracking.
 
-* Compare C scan with C fixed before changing the lookup guard. At
-  64×512, prepared Heather and C scans were within 5 ns of each other.
+* With the original recurrence, C scan and C fixed later took 1715 and
+  1708 ns at 64 × 512. Their middle 50% ranges overlap. Measure the
+  guard again on the [shorter recurrence](#shortening-the-levenshtein-recurrence)
+  before prioritizing specialization.
 * For 64 B, reusing the CRC table brought Heather down to 150 ns,
   versus 111 ns for zlib. At 64 KiB even the prepared table walk takes
   about ten times as long as zlib. Investigate processing several bytes
@@ -213,7 +215,7 @@ in one instruction. These counts alone cannot predict throughput.
 Certified code shrank from 595 to 541 bytes for `distance`, 301 to
 251 for `scan`, 98 to 82 for `crc_update` and 785 to 651 for `crc32`. Both optimizer modes
 use the new x86 instruction selection. In particular, `--no-optimize`
-now produces the same scan bytes. Use the earlier revision to measure
+produced the same scan bytes at that revision. Use the earlier revision to measure
 the change to lowering.
 
 **Scan.** Heather uses R10 as the index, RDX as the text base and RDI
@@ -324,9 +326,8 @@ long update alone. This comparison is with scalar table code. System
 zlib took 16,102 ns for 65,536 bytes. The Levenshtein interquartile
 ranges overlap, with higher setup and short-distance medians. There
 is no clear speedup there. The prepared scan spends most of its time
-on a chain of operations depending on the previous iteration. A useful
-next experiment is to shorten that chain and measure it separately
-from table setup.
+on a chain of operations depending on the previous iteration. The [recurrence experiment](#shortening-the-levenshtein-recurrence)
+measures that chain separately from table setup.
 
 **Replay cost.** At `5e118d493`, the release checker took 92,558
 evaluator steps on `levenshtein_masks_placed` and 125,395 on
@@ -351,6 +352,76 @@ Counting instruction addresses from `sha256_compress_program` through
 the end of the export gave 49,785 at `545c052b5`, 50,377 with the
 extra copies and 49,465 after the fix. These figures use the same
 counter for all three versions. The Callgrind snapshot is unchanged.
+
+### Shortening the Levenshtein recurrence
+
+Each byte needs the previous byte's `pos` and `neg`. The old loop
+computed a horizontal mask, shifted it and set its low bit. The
+[new loop](../../examples/owned-native/levenshtein.hthr) computes the
+complement, `keep`. The shift supplies the required low zero for free.
+This also lets the complement of `xv` run in parallel with the addition.
+[`scan_step`](../../examples/owned-native/levenshtein_proof.hthr) proves
+the same two outputs for every input state and table.
+
+Two [standard word rules](../../lib/native/function_ir/function_ir_rules.hthr)
+then fire in both `scan` and `distance`. Write `overlap = eq & pos`,
+`sum = overlap + pos` and `delta = sum XOR pos`.
+
+* `xor_or_mask` lets `keep` consume `sum` directly. In
+  `delta | (eq | pos)`, every bit the XOR could change is already set
+  by the other operand. The XOR still runs for the second output.
+* `masked_add_carries` replaces `(pos & (delta | eq)) << 1` with
+  `delta XOR overlap`. XORing a sum with both addends recovers the
+  incoming carry at each bit, already in the right position.
+
+The longest arithmetic and logical path from `pos` back to `pos`
+drops from 12 operations to 8 in the source and 7 after rewriting.
+The final path is AND, LEA (addition), OR, AND, SHL, AND, OR. This
+counts dependencies, excluding moves and loads. Actual latency
+depends on the processor. The in-range loop actually grows from 30 instructions to 31.
+The certified scan grows from 251 to 274 bytes and saves two more
+registers outside the loop. GCC 14.2 keeps the XOR on the path to
+`keep` and both shifts in `c_scan_keep`. Giving GCC both rewrites
+explicitly in `c_scan_carry` closes the gap on long texts.
+
+[Measurements](../../perf/bench/kernels/cloud-recurrence.tsv) are median
+ns per prepared scan on one AMD EPYC 9V74 core. “Source” includes the
+change of polarity and regrouping the ORs. Each single-rule column
+starts from that same source.
+
+| Pattern × text | Old | Source | Bypass only | Carries only | Heather (both) | C keep | C carry |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 8 × 8 | 23.6 | 19.4 | 18.6 | 17.8 | 17.7 | 17.0 | 14.9 |
+| 16 × 32 | 103.9 | 78.2 | 69.1 | 73.3 | 66.0 | 70.8 | 61.6 |
+| 64 × 64 | 209.0 | 148.5 | 134.1 | 142.6 | 126.3 | 143.8 | 125.7 |
+| 64 × 512 | 1709.5 | 1198.9 | 1079.7 | 1148.7 | 1008.4 | 1147.5 | 1004.3 |
+
+At 64 × 512, Heather takes 41% less time. The rules save 16% relative
+to the changed source, or 27% of the total time saved. The middle 50%
+of samples spans 995–1030 ns for Heather and 991–1029 ns for C carry.
+With a fresh table each call, Heather goes from 1796.9 to 1092.7 ns,
+against 1064.8 ns for C carry. Setup still matters on short inputs.
+At 64 × 0 Heather goes from 86.5 to 89.1 ns, against 48.6 ns for C carry.
+
+**Reproduction.** Run `scripts/bench-native --kernels` for current code
+and disassembly. To isolate the changes, use the Levenshtein cases of
+the driver at `796481a0a`. Use optimized code from `a90efc6fe` for both
+`no-opt` slots, labeled `old`. Replace `H rebuild` with three scans
+compiled by that earlier optimizer against the new source. Use the
+source unchanged, substitute `sum` for `delta` in `keep` only, or
+substitute `delta.bxor(overlap)` for `mh`'s right hand side only.
+Give each a unique symbol and the same prepared mask table. Raise
+`max_methods` to at least nine. Pool three full runs of this binary
+pinned to CPU 2, giving 81 samples per scan and 54 per distance.
+The new optimizer produces identical scan assembly to writing both
+substitutions by hand with the old optimizer.
+
+**Replay cost.** Using the [same timing probe](#measuring-instruction-selection)
+on the new source with the earlier plan and the two-rule plan, the
+release checker at `796481a0a` took 128,705 and 181,133 evaluator steps
+for `levenshtein_scan_placed` respectively (+41%). The corresponding
+`_placed_spec` counts were 128,918 and 181,346. This measures checking
+the plan, excluding optimizer search, lowering and assembly.
 
 ## What the table says
 

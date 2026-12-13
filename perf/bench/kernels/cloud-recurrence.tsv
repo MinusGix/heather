@@ -1,0 +1,79 @@
+# Cloud Linux x86-64, 2026-12-12, taskset -c 2, AMD EPYC 9V74 80-Core Processor
+# cc (Debian 14.2.0-19) 14.2.0, -std=c11 -O3 -mpopcnt, zlib 1.3.1
+# old = optimized a90efc6fe, Heather = optimized 796481a0a. C peers at 796481a0a.
+# source, bypass and carries use the a90efc6fe optimizer with the new source
+# and zero or one manual rewrite. See docs/native/native-benchmarking.md.
+# Three full Levenshtein runs of one executable, three rotations each.
+workload	m	n	method	samples	p25_ns	median_ns	p75_ns
+distance	0	0	Heather	54	29.230	29.576	30.334
+distance	0	0	old	54	28.920	29.080	29.716
+distance	0	0	C Myers	54	19.575	19.764	20.279
+distance	0	0	C carry	54	19.538	19.674	20.121
+distance	0	0	Heather row	54	18.924	19.129	19.551
+distance	0	0	C row	54	2.765	2.797	2.871
+distance	64	0	Heather	54	84.982	89.120	92.357
+distance	64	0	old	54	83.952	86.515	91.457
+distance	64	0	C Myers	54	46.171	47.062	49.665
+distance	64	0	C carry	54	47.408	48.545	50.656
+distance	64	0	Heather row	54	51.995	55.103	57.546
+distance	64	0	C row	54	12.193	12.223	12.421
+distance	8	8	Heather	54	53.697	53.977	54.833
+distance	8	8	old	54	58.440	58.749	59.858
+distance	8	8	C Myers	54	44.407	45.007	46.039
+distance	8	8	C carry	54	40.547	40.802	41.777
+distance	8	8	Heather row	54	183.268	184.136	192.401
+distance	8	8	C row	54	67.022	67.514	68.950
+distance	16	32	Heather	54	105.828	106.710	108.891
+distance	16	32	old	54	143.604	144.770	146.803
+distance	16	32	C Myers	54	125.685	126.217	128.512
+distance	16	32	C carry	54	89.216	89.863	91.615
+distance	16	32	Heather row	54	1924.797	1945.157	1983.942
+distance	16	32	C row	54	484.876	487.081	493.609
+distance	64	64	Heather	54	209.670	212.495	217.996
+distance	64	64	old	54	290.325	293.139	302.139
+distance	64	64	C Myers	54	257.464	260.305	265.647
+distance	64	64	C carry	54	176.822	179.693	183.467
+distance	64	64	Heather row	54	15558.865	15777.107	16107.787
+distance	64	64	C row	54	5120.806	5187.791	5373.758
+distance	64	512	Heather	54	1073.293	1092.741	1123.540
+distance	64	512	old	54	1775.285	1796.896	1828.186
+distance	64	512	C Myers	54	1741.040	1767.054	1812.591
+distance	64	512	C carry	54	1040.484	1064.769	1098.887
+distance	64	512	Heather row	54	135508.635	138100.523	140673.992
+distance	64	512	C row	54	40904.170	41564.117	43345.762
+scan	8	8	Heather	81	17.600	17.719	18.132
+scan	8	8	old	81	23.339	23.573	24.370
+scan	8	8	C scan	81	20.154	20.210	20.796
+scan	8	8	C fixed	81	19.256	19.418	19.858
+scan	8	8	C keep	81	16.891	16.990	17.393
+scan	8	8	C carry	81	14.701	14.851	15.242
+scan	8	8	source	81	19.279	19.396	19.724
+scan	8	8	bypass	81	18.424	18.575	18.940
+scan	8	8	carries	81	17.703	17.754	18.167
+scan	16	32	Heather	81	64.218	66.017	68.756
+scan	16	32	old	81	102.211	103.888	106.634
+scan	16	32	C scan	81	99.244	100.768	103.978
+scan	16	32	C fixed	81	98.047	99.022	101.435
+scan	16	32	C keep	81	69.773	70.755	72.499
+scan	16	32	C carry	81	60.856	61.576	63.245
+scan	16	32	source	81	76.139	78.223	80.939
+scan	16	32	bypass	81	67.158	69.126	72.164
+scan	16	32	carries	81	70.762	73.263	76.695
+scan	64	64	Heather	81	125.648	126.324	128.699
+scan	64	64	old	81	208.323	209.004	213.500
+scan	64	64	C scan	81	206.765	208.808	213.747
+scan	64	64	C fixed	81	205.543	207.197	212.554
+scan	64	64	C keep	81	143.005	143.836	147.887
+scan	64	64	C carry	81	124.749	125.673	128.221
+scan	64	64	source	81	147.428	148.454	151.774
+scan	64	64	bypass	81	133.354	134.114	137.892
+scan	64	64	carries	81	141.405	142.555	148.319
+scan	64	512	Heather	81	995.207	1008.362	1030.067
+scan	64	512	old	81	1694.635	1709.484	1755.780
+scan	64	512	C scan	81	1691.190	1714.868	1765.624
+scan	64	512	C fixed	81	1691.591	1708.208	1748.328
+scan	64	512	C keep	81	1131.959	1147.457	1170.660
+scan	64	512	C carry	81	990.776	1004.316	1029.441
+scan	64	512	source	81	1182.572	1198.949	1230.098
+scan	64	512	bypass	81	1062.679	1079.733	1096.819
+scan	64	512	carries	81	1134.705	1148.729	1170.501

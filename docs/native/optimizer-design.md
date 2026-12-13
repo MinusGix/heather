@@ -1188,6 +1188,29 @@ totals sum `eval_steps` for the test module's item rows. They measure
 kernel work on those checks, including search and replay. Native
 execution and whole-compiler timings need separate measurements.
 
+#### Choosing a mask or its complement
+
+The [Myers scan](../../examples/owned-native/levenshtein.hthr) shows what
+a single `rule` can already express. A pattern can inspect several
+definitions while replacing just one destination with an operation on
+available values. For instance, `masked_add_carries` follows the shift
+back through an AND, OR, XOR and masked addition. It replaces the shift
+with one XOR. Ordinary liveness drops the unused AND and OR. The
+companion `xor_or_mask` bypasses a live XOR for one consumer. A policy
+that only considers rewrites deleting instructions would miss that win.
+
+The [larger saving](native-benchmarking.md#shortening-the-levenshtein-recurrence)
+still needs a source change. Given `ph = (t << 1) | 1`, try carrying
+`keep = (~t) << 1` instead. One consumer becomes `~xv & keep` and the
+other becomes `~keep & xv`. This requires a coordinated edit. A Heather
+pass could propose both expressions, establish `keep = ~ph`, then
+prove each live output equal under that fact. Keep the original if
+some other use still needs `ph` and the extra work outweighs the shorter
+chain. The [step proof](../../examples/owned-native/levenshtein_proof.hthr)
+shows the equality obligations without requiring any loop invariant.
+The current matcher needs the regrouped OR and the chosen polarity
+in the source. It does not search across these alternatives.
+
 ### 12.3 Loop invariants and call arguments
 
 Two questions about a boundary need different proofs.

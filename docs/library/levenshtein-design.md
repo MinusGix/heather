@@ -78,11 +78,10 @@ import a collection just to reason about complement.
   equality bit. Try finite case splitting here. It should eliminate the
   impossible double signs, preserve readable failure cases and keep proof
   checking cheap. The word-wide carry identity already works with `bv_decide`.
-- [ ] **Keeping proofs in sync with loops.** The proof repeats parts of
-  `scan` as `hp`, `hn`, `vp` and `vn`. Try stating one equation for the
-  generated `scan::step` in terms of these helpers. A change in the word
-  expressions should require updating that equation alone when the bit
-  behavior is unchanged. Keep the proof connected to the actual fold.
+- [x] **Keeping proofs in sync with loops.** [`scan_step`](../../examples/owned-native/levenshtein_proof.hthr)
+  states one equation for the generated `scan::step` in terms of
+  `vp` and `vn`. The proof of the fold uses this equation. Changing
+  the polarity of a temporary left the column proofs untouched.
 - [ ] **Minimum-cost witnesses.** [`Least`, `only`, `pay` and `choose`](../../examples/owned-native/levenshtein_optimal.hthr)
   say nothing about bytes. Try them on a second problem such as shortest
   paths before choosing a general API. Preserve the witness as well as
@@ -133,15 +132,19 @@ import a collection just to reason about complement.
   the loop could supply the hypothesis while keeping a fallback.
   Keep standalone `scan` valid for short tables. Even `Table` only
   specifies the observed bits. An empty pattern satisfies it with an
-  empty table. The 595-byte version still checks the scan lookup.
-- [ ] **Scaled addressing.** The [assembly comparison](../native/native-benchmarking.md#reading-the-generated-assembly)
-  shows separate shifts and adds on both lookup paths. Fold offsets
-  into indexed loads and stores, then consider a memory OR in `masks`.
-- [ ] **Instruction selection.** The scan materializes all ones and XORs
-  twice per byte. [`BitVec::bxor_all_ones`](../../lib/std/bitvec/bitvec.hthr)
-  gives the value identity. Try a proved 64-bit NOT lowering and account
-  for flags, which NOT preserves and XOR changes. Inspect the generated
-  scan for remaining constants, moves and spills.
+  empty table. The 564-byte version still checks the scan lookup.
+- [x] **Instruction selection.** The [scan](../native/native-benchmarking.md#reading-the-generated-assembly)
+  now uses indexed word loads and NOT. Look for further opportunities
+  in the read-modify-write sequence in `masks`.
+- [x] **Shorter recurrence.** Two [standard rules](../../lib/native/function_ir/function_ir_rules.hthr)
+  bypass a masked XOR and recover incoming carries from an addition.
+  Both apply to `scan` and to the loop in `distance`. The
+  [measurements](../native/native-benchmarking.md#shortening-the-levenshtein-recurrence)
+  separate the source change from each rewrite and track replay cost.
+- [ ] **Choose a mask's polarity across uses.** Try to recover the new
+  scan from the original equations. A [pass](../native/optimizer-design.md#choosing-a-mask-or-its-complement)
+  should account for both consumers, the length of the dependent chain,
+  register pressure and the cost of checking the plan.
 
 ## How to judge a change
 

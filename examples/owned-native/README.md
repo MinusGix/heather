@@ -352,6 +352,13 @@ The proof has three parts.
    the minimum alignment cost as a natural number for any text whose
    length fits a word, even when an intermediate sum wraps.
 
+The scan keeps the complement of the horizontal plus mask so a left
+shift supplies the low bit. `scan_step` relates this loop to the
+original column equations. Two [library rules](../../lib/native/function_ir/function_ir_rules.hthr)
+then let one use skip an XOR and recover the carry bits with another XOR.
+The [benchmark](../../docs/native/native-benchmarking.md#shortening-the-levenshtein-recurrence)
+measures the source change and each optimizer rule separately.
+
 [The single-row implementation](levenshtein_row.hthr) is a separate
 executable comparison. It gets the same compilation checks and differential
 tests. The minimum-cost theorem covers Myers. The native certificates
