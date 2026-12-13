@@ -391,3 +391,33 @@ theorem ta_from_list_replicate_grind(n, v, i: Nat, lt: i < n):
     (TrailArray::replicate(n, v).lookup(i) = Some(v)) {
     And(by cs_grind(), by cs_grind())
 }
+
+// Standardized `.get(...)` API + `cs_grind` rules
+theorem ta_get_eq_lookup_test<V>(a: TrailArray<V>, i: Nat): a.get(i) = a.lookup(i) {
+    TrailArray::get_eq_lookup(a, i)
+}
+
+theorem ta_get_empty_test<V>(i: Nat): TrailArray::empty<V>().get(i) = None {
+    TrailArray::get_empty(i)
+}
+
+theorem ta_grind_get_from_list_replicate(n, v, i: Nat, xs: List<Nat>, lt: i < n):
+    (TrailArray::from_list(xs).get(i) = xs.nth(i)) ∧
+    (TrailArray::replicate(n, v).get(i) = Some(v)) {
+    And({ by cs_grind() }, { by cs_grind() })
+}
+
+theorem ta_grind_get_set_same<V>(a: TrailArray<V>, i: Nat, v: V, lt: i < a.len()):
+    a.set(i, v).get(i) = Some(v) {
+    by cs_grind()
+}
+
+theorem ta_grind_get_set_other<V>(a: TrailArray<V>, i, j: Nat, v: V, ne: j ≠ i):
+    a.set(i, v).get(j) = a.get(j) {
+    by cs_grind()
+}
+
+theorem ta_grind_get_rollback<V>(a: TrailArray<V>, i: Nat):
+    a.rollback().get(i) = a.snapshot_at(1).nth(i) {
+    by cs_grind()
+}

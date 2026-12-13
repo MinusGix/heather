@@ -272,3 +272,122 @@ theorem iheap_grind_clear_cap(h: IndexedMinHeap, k: Nat):
     h.clear().len() = 0 ∧ h.clear().cap() = h.cap() ∧ h.clear().lookup(k) = None {
     by cs_grind()
 }
+
+// ===========================================================================
+// 6. `get` standardization, lookup/get convenience lemmas, and `upsert_min`
+
+theorem empty8_get_0(): empty8().get(0) = None { refl }
+theorem dijk6_get_4(): dijk_6().get(4) = Some(60) { refl }
+theorem dijk6_get_6(): dijk_6().get(6) = None { refl }
+
+theorem symbolic_get_eq_lookup(h: IndexedMinHeap, k: Nat): h.get(k) = h.lookup(k) {
+    IndexedMinHeap::get_eq_lookup(h, k)
+}
+
+theorem symbolic_get_empty(cap, k: Nat): IndexedMinHeap::new(cap).get(k) = None {
+    IndexedMinHeap::get_empty(cap, k)
+}
+
+theorem symbolic_get_some_none(h: IndexedMinHeap, k, p: Nat, e: h.get(k) = Some(p)):
+    h.Has(k) ∧ k < h.cap() ∧ h.at(k).val(holds := squash(IndexedMinHeap::has_of_get_some(h, k, p, e))) = p {
+    let hk = IndexedMinHeap::has_of_get_some(h, k, p, e);
+    And(hk, And(
+        IndexedMinHeap::lt_cap_of_get_some(h, k, p, e),
+        IndexedMinHeap::at_eq_of_get_some(h, k, p, squash(hk), e)))
+}
+
+theorem symbolic_lookup_helpers(h: IndexedMinHeap, k, p: Nat, e: h.lookup(k) = Some(p)):
+    h.Has(k) ∧ k < h.cap() ∧ h.at(k).val(holds := squash(IndexedMinHeap::has_of_lookup_some(h, k, p, e))) = p {
+    let hk = IndexedMinHeap::has_of_lookup_some(h, k, p, e);
+    And(hk, And(
+        IndexedMinHeap::lt_cap_of_lookup_some(h, k, p, e),
+        IndexedMinHeap::at_eq_of_lookup_some(h, k, p, squash(hk), e)))
+}
+
+theorem symbolic_none_of_empty(h: IndexedMinHeap, k: Nat, emp: h.len() = 0):
+    h.lookup(k) = None ∧ h.get(k) = None {
+    And(IndexedMinHeap::lookup_none_of_empty(h, k, emp), IndexedMinHeap::get_none_of_empty(h, k, emp))
+}
+
+theorem symbolic_get_congr(h1, h2: IndexedMinHeap, k: Nat,
+    same_has: h1.Has(k) ↔ h2.Has(k),
+    same_prio: h1.Has(k) → h1.lookup(k) = h2.lookup(k)):
+    h1.get(k) = h2.get(k) {
+    match IndexedMinHeap::has_dec(h1, k) {
+        Inl(hk1) => same_prio(hk1),
+        Inr(nh1) => trans(
+            IndexedMinHeap::get_none_of_not_has(h1, k, nh1),
+            sym(IndexedMinHeap::get_none_of_not_has(h2, k, λ hk2 => nh1(same_has.mpr(hk2))))),
+    }
+}
+
+// Concrete `upsert_min`: absent insert, present decrease, present no-op (greater & equal).
+fn dijk_upsert_absent() → IndexedMinHeap {
+    dijk_6().upsert_min(7, 25, lt_cap := squash({ let _ = dijk6_cap(); omega }))
+}
+theorem dijk_upsert_absent_len(): dijk_upsert_absent().len() = 7 { refl }
+theorem dijk_upsert_absent_cap(): dijk_upsert_absent().cap() = 8 { refl }
+theorem dijk_upsert_absent_get_7(): dijk_upsert_absent().get(7) = Some(25) { refl }
+theorem dijk_upsert_absent_get_4(): dijk_upsert_absent().get(4) = Some(60) { refl }
+
+fn dijk_upsert_dec() → IndexedMinHeap {
+    dijk_upsert_absent().upsert_min(4, 5, lt_cap := squash({ let _ = dijk_upsert_absent_cap(); omega }))
+}
+theorem dijk_upsert_dec_len(): dijk_upsert_dec().len() = 7 { refl }
+theorem dijk_upsert_dec_cap(): dijk_upsert_dec().cap() = 8 { refl }
+theorem dijk_upsert_dec_get_4(): dijk_upsert_dec().get(4) = Some(5) { refl }
+theorem dijk_upsert_dec_min(): dijk_upsert_dec().peek_min_entry(ne := squash({ let _ = dijk_upsert_dec_len(); omega })) = Pair(4, 5) { refl }
+
+fn dijk_upsert_noop_gt() → IndexedMinHeap {
+    dijk_upsert_dec().upsert_min(5, 99, lt_cap := squash({ let _ = dijk_upsert_dec_cap(); omega }))
+}
+theorem dijk_upsert_noop_gt_get_5(): dijk_upsert_noop_gt().get(5) = Some(20) { refl }
+theorem dijk_upsert_noop_gt_len(): dijk_upsert_noop_gt().len() = 7 { refl }
+
+fn dijk_upsert_noop_eq() → IndexedMinHeap {
+    dijk_upsert_dec().upsert_min(5, 20, lt_cap := squash({ let _ = dijk_upsert_dec_cap(); omega }))
+}
+theorem dijk_upsert_noop_eq_get_5(): dijk_upsert_noop_eq().get(5) = Some(20) { refl }
+
+// Symbolic `upsert_min` laws and `cs_grind` with `get` / `upsert_min`.
+theorem symbolic_upsert_min_has(h: IndexedMinHeap, k, p, k2: Nat, lt_cap: ∥k < h.cap()∥):
+    h.upsert_min(k, p, lt_cap := lt_cap).Has(k2) ↔ k2 = k ∨ h.Has(k2) {
+    IndexedMinHeap::upsert_min_has_iff(h, k, p, lt_cap, k2)
+}
+
+theorem symbolic_upsert_min_len_le(h: IndexedMinHeap, k, p: Nat, lt_cap: ∥k < h.cap()∥):
+    h.upsert_min(k, p, lt_cap := lt_cap).len() <= h.len() + 1 {
+    IndexedMinHeap::upsert_min_len_le(h, k, p, lt_cap)
+}
+
+theorem iheap_grind_get_insert(h: IndexedMinHeap, k, p: Nat, in_cap: ∥k < h.cap()∥):
+    h.insert(k, p, in_cap := in_cap).get(k) = Some(p) {
+    by cs_grind()
+}
+
+theorem iheap_grind_get_empty(c, k: Nat):
+    IndexedMinHeap::new(c).get(k) = None {
+    by cs_grind()
+}
+
+theorem iheap_grind_upsert_min_absent(h: IndexedMinHeap, k, k2, p: Nat,
+    lt_cap: ∥k < h.cap()∥, nh: ¬h.Has(k), ne: k2 ≠ k):
+    h.upsert_min(k, p, lt_cap := lt_cap).get(k) = Some(p)
+    ∧ h.upsert_min(k, p, lt_cap := lt_cap).get(k2) = h.get(k2)
+    ∧ h.upsert_min(k, p, lt_cap := lt_cap).len() = h.len() + 1
+    ∧ h.upsert_min(k, p, lt_cap := lt_cap).cap() = h.cap() {
+    by cs_grind()
+}
+
+theorem iheap_grind_upsert_min_present_lt(h: IndexedMinHeap, k, p, cur: Nat,
+    lt_cap: ∥k < h.cap()∥, hk: h.Has(k), eg: h.get(k) = Some(cur), hlt: p < cur):
+    h.upsert_min(k, p, lt_cap := lt_cap).get(k) = Some(p)
+    ∧ h.upsert_min(k, p, lt_cap := lt_cap).len() = h.len() {
+    by cs_grind()
+}
+
+theorem iheap_grind_upsert_min_present_ge(h: IndexedMinHeap, k, p, cur: Nat,
+    lt_cap: ∥k < h.cap()∥, eg: h.get(k) = Some(cur), hge: cur <= p):
+    h.upsert_min(k, p, lt_cap := lt_cap).get(k) = Some(cur) {
+    by cs_grind()
+}

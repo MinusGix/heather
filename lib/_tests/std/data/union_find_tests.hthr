@@ -238,3 +238,44 @@ theorem uf_grind_find_compress_root_and_find(uf: UnionFind, x, y: Nat,
     ∧ uf.find_compress(x, inside := hx).snd = uf.find(x, inside := hx) {
     by cs_grind()
 }
+
+// ===========================================================================
+// 7. `connected_total` and `union_find_len_rules` tests
+
+theorem u3_conn_total_hit(): uf6_u3().connected_total(0, 2) = True { refl }
+theorem u3_conn_total_miss(): uf6_u3().connected_total(0, 4) = False { refl }
+theorem u3_conn_total_oob_l(): uf6_u3().connected_total(6, 0) = False { refl }
+theorem u3_conn_total_oob_r(): uf6_u3().connected_total(0, 99) = False { refl }
+theorem empty_conn_total_oob(): UnionFind::empty().connected_total(0, 0) = False { refl }
+
+theorem symbolic_connected_total_true_iff(uf: UnionFind, a, b: Nat):
+    uf.connected_total(a, b) = True ↔ uf.Equiv(a, b) {
+    reflects_true_iff(UnionFind::connected_total_reflects(uf, a, b))
+}
+
+theorem symbolic_connected_total_eq(uf: UnionFind, a, b: Nat,
+    ha: ∥a < uf.len()∥, hb: ∥b < uf.len()∥):
+    uf.connected_total(a, b) = uf.connected(a, b, ha := ha, hb := hb) {
+    UnionFind::connected_total_eq_connected(uf, a, b, ha, hb)
+}
+
+theorem symbolic_connected_total_oob_left(uf: UnionFind, a, b: Nat, h: uf.len() <= a):
+    uf.connected_total(a, b) = False {
+    UnionFind::connected_total_oob_left(uf, a, b, h)
+}
+
+theorem symbolic_connected_total_oob_right(uf: UnionFind, a, b: Nat, h: uf.len() <= b):
+    uf.connected_total(a, b) = False {
+    UnionFind::connected_total_oob_right(uf, a, b, h)
+}
+
+theorem uf_grind_empty_len(): UnionFind::empty().len() = 0 {
+    by cs_grind()
+}
+
+theorem uf_grind_len_chain(uf: UnionFind, a, b: Nat,
+    ha: ∥a < uf.len()∥, hb: ∥b < uf.len()∥,
+    hx: ∥a < uf.union(a, b, ha := ha, hb := hb).len()∥):
+    uf.union(a, b, ha := ha, hb := hb).find_compress(a, inside := hx).fst.push().fst.len() = uf.len() + 1 {
+    by cs_grind()
+}

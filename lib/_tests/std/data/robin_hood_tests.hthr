@@ -341,3 +341,53 @@ theorem grind_full_replace_tombstone_free<V>(m: RobinHoodMap<V>, k1, k2: Nat, v2
     m.remove(k1).set(k2, v2, room := squash(Inr(RobinHoodMap::len_remove_lt_cap(m, k1, present)))).cap() = m.cap() {
     And({ by cs_grind() }, { by cs_grind() })
 }
+
+// ---------------------------------------------------------------------------
+// Standardized `.get(...)` & `.has(...)` API + `cs_grind` rules
+
+theorem rh_get_eq_lookup_test<V>(m: RobinHoodMap<V>, k: Nat):
+    m.get(k) = m.lookup(k) {
+    RobinHoodMap::get_eq_lookup(m, k)
+}
+
+theorem rh_has_eq_contains_test<V>(m: RobinHoodMap<V>, k: Nat):
+    m.has(k) = m.contains(k) {
+    RobinHoodMap::has_eq_contains(m, k)
+}
+
+theorem rh_has_reflects_test<V>(m: RobinHoodMap<V>, k: Nat):
+    Reflects(m.Has(k), m.has(k)) {
+    RobinHoodMap::has_reflects(m, k)
+}
+
+theorem rh_grind_get_has_new<V>(cap, k: Nat):
+    RobinHoodMap::new<V>(cap).get(k) = None ∧
+    RobinHoodMap::new<V>(cap).has(k) = False {
+    And({ by cs_grind() }, { by cs_grind() })
+}
+
+theorem rh_grind_get_has_set_same<V>(m: RobinHoodMap<V>, k: Nat, v: V,
+    room: ∥m.Has(k) ∨ m.len() < m.cap()∥):
+    m.set(k, v, room := room).get(k) = Some(v) ∧
+    m.set(k, v, room := room).has(k) = True {
+    And({ by cs_grind() }, { by cs_grind() })
+}
+
+theorem rh_grind_get_has_set_other<V>(m: RobinHoodMap<V>, k1, k2: Nat, v: V, ne: k2 ≠ k1,
+    room: ∥m.Has(k1) ∨ m.len() < m.cap()∥):
+    m.set(k1, v, room := room).get(k2) = m.get(k2) ∧
+    m.set(k1, v, room := room).has(k2) = m.has(k2) {
+    And({ by cs_grind() }, { by cs_grind() })
+}
+
+theorem rh_grind_get_has_remove_same<V>(m: RobinHoodMap<V>, k: Nat):
+    m.remove(k).get(k) = None ∧
+    m.remove(k).has(k) = False {
+    And({ by cs_grind() }, { by cs_grind() })
+}
+
+theorem rh_grind_get_has_remove_other<V>(m: RobinHoodMap<V>, k1, k2: Nat, ne: k2 ≠ k1):
+    m.remove(k1).get(k2) = m.get(k2) ∧
+    m.remove(k1).has(k2) = m.has(k2) {
+    And({ by cs_grind() }, { by cs_grind() })
+}

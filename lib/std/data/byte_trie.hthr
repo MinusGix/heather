@@ -2745,6 +2745,10 @@ fn ByteTrie::lookup<V>(self t: ByteTrie<V>, k: List<u8>) → Option<V> {
     node_lookup(t.root, k)
 }
 
+fn ByteTrie::get<V>(self t: ByteTrie<V>, k: List<u8>) → Option<V> {
+    t.lookup(k)
+}
+
 fn ByteTrie::Has<V>(self t: ByteTrie<V>, k: List<u8>) → Type {
     (t.lookup(k)).IsSome()
 }
@@ -3063,6 +3067,85 @@ theorem ByteTrie::lookup_map<V, W>(t: ByteTrie<V>, f: V → W, k: List<u8>):
 theorem ByteTrie::lookup_filter<V>(t: ByteTrie<V>, pred: List<u8> → V → Bool, k: List<u8>):
     (t.filter(pred)).lookup(k) = opt_filter(pred, k, t.lookup(k)) {
     node_lookup_filter(pred, t.root, trie_valid_unsquash(t.root, t.ok), k)
+}
+
+theorem ByteTrie::get_eq_lookup<V>(t: ByteTrie<V>, k: List<u8>):
+    t.get(k) = t.lookup(k) { refl }
+
+theorem ByteTrie::get_empty<V>(k: List<u8>):
+    (ByteTrie::empty<V>()).get(k) = None {
+    ByteTrie::lookup_empty(k)
+}
+
+theorem ByteTrie::get_singleton<V>(k: List<u8>, v: V, k2: List<u8>):
+    (ByteTrie::singleton(k, v)).get(k2) = (if k2.list_eq_bit(k) { Some(v) } else { None }) {
+    ByteTrie::lookup_singleton(k, v, k2)
+}
+
+theorem ByteTrie::get_insert_with<V>(t: ByteTrie<V>, f: V → V → V, k: List<u8>, v: V, k2: List<u8>):
+    (t.insert_with(f, k, v)).get(k2) =
+        (if k2.list_eq_bit(k) { opt_insert_with(f, v, t.get(k)) } else { t.get(k2) }) {
+    ByteTrie::lookup_insert_with(t, f, k, v, k2)
+}
+
+theorem ByteTrie::get_set<V>(t: ByteTrie<V>, k: List<u8>, v: V, k2: List<u8>):
+    (t.set(k, v)).get(k2) = (if k2.list_eq_bit(k) { Some(v) } else { t.get(k2) }) {
+    ByteTrie::lookup_set(t, k, v, k2)
+}
+
+theorem ByteTrie::get_set_same<V>(t: ByteTrie<V>, k: List<u8>, v: V):
+    (t.set(k, v)).get(k) = Some(v) {
+    ByteTrie::lookup_set_same(t, k, v)
+}
+
+theorem ByteTrie::get_set_other<V>(t: ByteTrie<V>, k, k2: List<u8>, v: V, ne: k2 ≠ k):
+    (t.set(k, v)).get(k2) = t.get(k2) {
+    ByteTrie::lookup_set_other(t, k, k2, v, ne)
+}
+
+theorem ByteTrie::get_remove<V>(t: ByteTrie<V>, k, k2: List<u8>):
+    (t.remove(k)).get(k2) = (if k2.list_eq_bit(k) { None } else { t.get(k2) }) {
+    ByteTrie::lookup_remove(t, k, k2)
+}
+
+theorem ByteTrie::get_remove_same<V>(t: ByteTrie<V>, k: List<u8>):
+    (t.remove(k)).get(k) = None {
+    ByteTrie::lookup_remove_same(t, k)
+}
+
+theorem ByteTrie::get_remove_other<V>(t: ByteTrie<V>, k, k2: List<u8>, ne: k2 ≠ k):
+    (t.remove(k)).get(k2) = t.get(k2) {
+    ByteTrie::lookup_remove_other(t, k, k2, ne)
+}
+
+theorem ByteTrie::get_subtrie<V>(t: ByteTrie<V>, pref, sfx: List<u8>):
+    (t.subtrie(pref)).get(sfx) = t.get(pref ++ sfx) {
+    ByteTrie::lookup_subtrie(t, pref, sfx)
+}
+
+theorem ByteTrie::get_union_with<V>(t1: ByteTrie<V>, f: V → V → V, t2: ByteTrie<V>, k: List<u8>):
+    (t1.union_with(f, t2)).get(k) = opt_union_with(f, t1.get(k), t2.get(k)) {
+    ByteTrie::lookup_union_with(t1, f, t2, k)
+}
+
+theorem ByteTrie::get_inter_with<V, W, Z>(t1: ByteTrie<V>, f: V → W → Z, t2: ByteTrie<W>, k: List<u8>):
+    (t1.inter_with(f, t2)).get(k) = opt_inter_with(f, t1.get(k), t2.get(k)) {
+    ByteTrie::lookup_inter_with(t1, f, t2, k)
+}
+
+theorem ByteTrie::get_diff<V, W>(t1: ByteTrie<V>, t2: ByteTrie<W>, k: List<u8>):
+    (t1.diff(t2)).get(k) = opt_diff(t1.get(k), t2.get(k)) {
+    ByteTrie::lookup_diff(t1, t2, k)
+}
+
+theorem ByteTrie::get_map<V, W>(t: ByteTrie<V>, f: V → W, k: List<u8>):
+    (t.map(f)).get(k) = (t.get(k)).map(f) {
+    ByteTrie::lookup_map(t, f, k)
+}
+
+theorem ByteTrie::get_filter<V>(t: ByteTrie<V>, pred: List<u8> → V → Bool, k: List<u8>):
+    (t.filter(pred)).get(k) = opt_filter(pred, k, t.get(k)) {
+    ByteTrie::lookup_filter(t, pred, k)
 }
 
 theorem ByteTrie::to_list_len<V>(t: ByteTrie<V>): (t.to_list()).len() = t.len() {
@@ -3465,6 +3548,8 @@ instance SetReflects<ByteTrie<True>, List<u8>>(ByteTrie::has<True>, ByteTrieSet_
 register def byte_trie_set_rules: GrindRule = grind_rule(name_of(ByteTrie::set), Rewrite, [
     name_of(ByteTrie::lookup_set_same),
     name_of(ByteTrie::lookup_set_other),
+    name_of(ByteTrie::get_set_same),
+    name_of(ByteTrie::get_set_other),
     name_of(ByteTrie::at_set_same),
     name_of(ByteTrie::at_set_other_rw),
 ]);
@@ -3472,11 +3557,14 @@ register def byte_trie_set_rules: GrindRule = grind_rule(name_of(ByteTrie::set),
 register def byte_trie_remove_rules: GrindRule = grind_rule(name_of(ByteTrie::remove), Rewrite, [
     name_of(ByteTrie::lookup_remove_same),
     name_of(ByteTrie::lookup_remove_other),
+    name_of(ByteTrie::get_remove_same),
+    name_of(ByteTrie::get_remove_other),
     name_of(ByteTrie::at_remove_other_rw),
 ]);
 
 register def byte_trie_subtrie_rules: GrindRule = grind_rule(name_of(ByteTrie::subtrie), Rewrite, [
     name_of(ByteTrie::lookup_subtrie),
+    name_of(ByteTrie::get_subtrie),
 ]);
 
 register def byte_trie_lookup_rules: GrindRule = grind_rule(name_of(ByteTrie::lookup), Rewrite, [
@@ -3485,4 +3573,13 @@ register def byte_trie_lookup_rules: GrindRule = grind_rule(name_of(ByteTrie::lo
     name_of(ByteTrie::lookup_diff),
     name_of(ByteTrie::lookup_map),
     name_of(ByteTrie::lookup_filter),
+]);
+
+register def byte_trie_get_rules: GrindRule = grind_rule(name_of(ByteTrie::get), Rewrite, [
+    name_of(ByteTrie::get_empty),
+    name_of(ByteTrie::get_union_with),
+    name_of(ByteTrie::get_inter_with),
+    name_of(ByteTrie::get_diff),
+    name_of(ByteTrie::get_map),
+    name_of(ByteTrie::get_filter),
 ]);
