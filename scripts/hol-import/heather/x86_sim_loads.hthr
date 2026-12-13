@@ -1,0 +1,572 @@
+// The forms that read memory, at the endpoint: the byte, word and
+// doubleword loads at a register (`EmitLoad`, `EmitWordLoad`,
+// `EmitDwordLoad`), at a base plus a scaled index (`EmitIndexedWordLoad`,
+// `EmitIndexedByteLoad`), LEA of a RIP-relative address (`EmitLeaRip`), and
+// the byte memory operands of foreign code (`EmitMemory`: MOVZX and MOVSX
+// r32, and CMP with a register or an immediate). With `ordinary_simulated`
+// they make `emitted_simulated`, every emitted form but the short and near
+// control transfers.
+//
+// Heather reads its bytes one by one at `next_rip(a, k)` (`read_word`,
+// `read_dword`, `ByteReadAccess::read`); the generated model checks the
+// permission of each byte at `a`, `a + 1`, ... and reads them as one
+// little-endian word (`sq_load`). The agreement's `reads` field gives, byte
+// by byte, that a byte Heather reads is the generated one and readable
+// there (`sq_load_of`), so a load Heather completes the generated model
+// completes, with the same value. Heather's canonical-address conditions
+// are not needed here: the generated model does not ask for them.
+//
+// One bridge serves them all (`load_simulated`): the step Heather took is
+// the fetched form's (`emitted_step_executes`), and the form writes at most
+// one register and sets the flags, as the generated instruction does
+// (`LoadMatched`).
+
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import bitvec;
+import bv_decide;
+import hol_prelude;
+import x86isa;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_fetched_code;
+import x86_64_data_read;
+import x86_64_memory_operand;
+import x86_64_store;
+import x86_64_step_forms;
+import x86_sim;
+import x86_sim_runs;
+import x86_sim_decode;
+import x86_sim_effects;
+
+// ---------------------------------------------------------------------------
+// Bytes read in a run.
+
+// `bytes` lie at `a`, `a + 1`, ..., as the generated reads step.
+fn sq_bytes_read<Mh>(data: ByteReadAccess<Mh>, memory: Mh, a: BitVec(64), bytes: List<BitVec(8)>) → Type {
+    match bytes {
+        Nil => True,
+        Cons(b, rest) => data.read(memory, a) = Some(b) ∧ sq_bytes_read(data, memory, a.add(1), rest),
+    }
+}
+
+theorem sq_bytes_agree<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, data: ByteReadAccess<Mh>, memory: Mh,
+    s: SqX86Machine<G, M, P, X>, agrees: sq_data_agrees(ops, data, memory, s), bytes: List<BitVec(8)>):
+    (a: BitVec(64)) → sq_bytes_read(data, memory, a, bytes) →
+        sq_access_ok(ops, SqRead, bytes.len(), s, a) = True ∧ sq_read_bytes(ops, bytes.len(), s, a) = bytes
+{
+    match bytes {
+        Nil => λ a _ => ⟨refl, refl⟩,
+        Cons(b, rest) => λ a present => {
+            let here = agrees(a, b, present.left);
+            let more = sq_bytes_agree(ops, data, memory, s, agrees, rest, a.add(1), present.right);
+            ⟨trans(cong_fn(λ (c: Bool) => c && sq_access_ok(ops, SqRead, rest.len(), s, a.add(1)), here.right), more.left),
+                trans(cong_fn(λ (x: BitVec(8)) => Cons(x, sq_read_bytes(ops, rest.len(), s, a.add(1))), here.left),
+                    cong_fn(λ (l: List<BitVec(8)>) => Cons(b, l), more.right))⟩
+        },
+    }
+}
+
+// A run of bytes Heather reads, the generated model loads.
+theorem sq_load_of<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, data: ByteReadAccess<Mh>, memory: Mh,
+    s: SqX86Machine<G, M, P, X>, agrees: sq_data_agrees(ops, data, memory, s), bytes: List<BitVec(8)>,
+    a: BitVec(64), present: sq_bytes_read(data, memory, a, bytes)):
+    sq_load(ops, bytes.len(), a, s) = Some(sq_le_word(bytes))
+{
+    let got = sq_bytes_agree(ops, data, memory, s, agrees, bytes, a, present);
+    trans(cong_fn(λ (c: Bool) => (if c { Some(sq_le_word(sq_read_bytes(ops, bytes.len(), s, a))) } else { (None: Option<BitVec(64)>) }: Option<BitVec(64)>),
+            got.left),
+        cong_fn(λ (l: List<BitVec(8)>) => Some(sq_le_word(l)), got.right))
+}
+
+// Heather's offsets `next_rip(a, k)` are the generated steps `a + 1 + ... + 1`.
+fn sq_chain(a: BitVec(64), k: Nat) → BitVec(64) { match k { Zero => a, Succ(j) => sq_chain(a, j).add(1) } }
+
+theorem next_rip_chain(a: BitVec(64), k: Nat): next_rip(a, k) = sq_chain(a, k) {
+    match k {
+        Zero => refl,
+        Succ(j) => trans(next_rip_one(next_rip(a, j)), cong_fn(λ (x: BitVec(64)) => x.add(1), next_rip_chain(a, j))),
+    }
+}
+
+theorem sq_read_chain<Mh>(data: ByteReadAccess<Mh>, memory: Mh, a: BitVec(64), k: Nat, b: BitVec(8),
+    present: data.read(memory, next_rip(a, k)) = Some(b)):
+    data.read(memory, sq_chain(a, k)) = Some(b)
+{
+    j(next_rip_chain(a, k), λ x _ => data.read(memory, x) = Some(b), present)
+}
+
+// ---------------------------------------------------------------------------
+// The little-endian values. `widen_bits` is zero extension; spelled with
+// it, `bv_decide` reads the rest.
+
+theorem sq_widen8(b: BitVec(8)): BitVec::widen_bits(64, 8, b, False) = b.zero_extend(56) {
+    BitVec::widen_bits_concat(False, 56, 8, b)
+}
+
+fn sq_le_zext(bytes: List<BitVec(8)>) → BitVec(64) {
+    match bytes { Nil => (0: BitVec(64)), Cons(b, rest) => b.zero_extend(56).bor(sq_le_zext(rest).shift_left(8)) }
+}
+
+theorem sq_le_word_zext(bytes: List<BitVec(8)>): sq_le_word(bytes) = sq_le_zext(bytes) {
+    match bytes {
+        Nil => refl,
+        Cons(b, rest) => trans(cong_fn(λ (x: BitVec(64)) => x.bor(sq_le_word(rest).shift_left(8)), sq_widen8(b)),
+            cong_fn(λ (y: BitVec(64)) => b.zero_extend(56).bor(y.shift_left(8)), sq_le_word_zext(rest))),
+    }
+}
+
+theorem sq_le_byte_spelled(b0: BitVec(8)): b0.zero_extend(56).bor((0: BitVec(64)).shift_left(8)).band(18446744073709551615) = b0.zero_extend(56) {
+    by bv_decide()
+}
+theorem sq_le_byte(b: BitVec(8)): sq_movx_value(False, SqS64, SqS8, sq_le_word([b])) = b.zero_extend(56) {
+    trans(cong_fn(λ (x: BitVec(64)) => x.band(sq_size_mask(SqS64)), sq_le_word_zext([b])), sq_le_byte_spelled(b))
+}
+
+theorem sq_le_word8_spelled(b0, b1, b2, b3, b4, b5, b6, b7: BitVec(8)):
+    b0.zero_extend(56).bor(b1.zero_extend(56).bor(b2.zero_extend(56).bor(b3.zero_extend(56).bor(b4.zero_extend(56).bor(b5.zero_extend(56).bor(b6.zero_extend(56).bor(b7.zero_extend(56).bor((0: BitVec(64)).shift_left(8)).shift_left(8)).shift_left(8)).shift_left(8)).shift_left(8)).shift_left(8)).shift_left(8)).shift_left(8)) = b0.concat(b1.concat(b2.concat(b3.concat(b4.concat(b5.concat(b6.concat(b7)))))))
+{
+    by bv_decide()
+}
+theorem sq_le_word8(b0, b1, b2, b3, b4, b5, b6, b7: BitVec(8)): sq_le_word([b0, b1, b2, b3, b4, b5, b6, b7]) = immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7) {
+    trans(sq_le_word_zext([b0, b1, b2, b3, b4, b5, b6, b7]), sq_le_word8_spelled(b0, b1, b2, b3, b4, b5, b6, b7))
+}
+
+theorem sq_le_dword_spelled(b0, b1, b2, b3: BitVec(8)):
+    b0.zero_extend(56).bor(b1.zero_extend(56).bor(b2.zero_extend(56).bor(b3.zero_extend(56).bor((0: BitVec(64)).shift_left(8)).shift_left(8)).shift_left(8)).shift_left(8)).band(4294967295) = b0.concat(b1.concat(b2.concat(b3))).zero_extend(32)
+{
+    by bv_decide()
+}
+theorem sq_le_dword(b0, b1, b2, b3: BitVec(8)):
+    sq_le_word([b0, b1, b2, b3]).band(4294967295) = imm32_from_bytes(b0, b1, b2, b3).zero_extend(32)
+{
+    trans(cong_fn(λ (x: BitVec(64)) => x.band(4294967295), sq_le_word_zext([b0, b1, b2, b3])), sq_le_dword_spelled(b0, b1, b2, b3))
+}
+
+// ---------------------------------------------------------------------------
+// Words and doublewords read: each byte present.
+
+fn sq_byte_of(o: Option<BitVec(8)>) → BitVec(8) { match o { None => BitVec::zero(), Some(b) => b } }
+
+record SqWordRead(o0, o1, o2, o3, o4, o5, o6, o7: Option<BitVec(8)>, w: BitVec(64)) {
+    e0: o0 = Some(sq_byte_of(o0)),
+    e1: o1 = Some(sq_byte_of(o1)),
+    e2: o2 = Some(sq_byte_of(o2)),
+    e3: o3 = Some(sq_byte_of(o3)),
+    e4: o4 = Some(sq_byte_of(o4)),
+    e5: o5 = Some(sq_byte_of(o5)),
+    e6: o6 = Some(sq_byte_of(o6)),
+    e7: o7 = Some(sq_byte_of(o7)),
+    value: w = immediate_from_bytes(sq_byte_of(o0), sq_byte_of(o1), sq_byte_of(o2), sq_byte_of(o3), sq_byte_of(o4), sq_byte_of(o5), sq_byte_of(o6), sq_byte_of(o7)),
+}
+
+theorem sq_word_read(o0, o1, o2, o3, o4, o5, o6, o7: Option<BitVec(8)>, w: BitVec(64)):
+    word_of_reads(o0, o1, o2, o3, o4, o5, o6, o7) = Some(w) → SqWordRead(o0, o1, o2, o3, o4, o5, o6, o7, w)
+{
+    match o0 { None => λ no => absurd(no), Some(b0) => match o1 { None => λ no => absurd(no), Some(b1) => match o2 { None => λ no => absurd(no), Some(b2) => match o3 { None => λ no => absurd(no), Some(b3) => match o4 { None => λ no => absurd(no), Some(b4) => match o5 { None => λ no => absurd(no), Some(b5) => match o6 { None => λ no => absurd(no), Some(b6) => match o7 { None => λ no => absurd(no), Some(b7) => λ e => SqWordRead(e0 := refl, e1 := refl, e2 := refl, e3 := refl, e4 := refl, e5 := refl, e6 := refl, e7 := refl, value := Option::some_inj(w, immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7), sym(e))) } } } } } } } }
+}
+
+record SqDwordRead(o0, o1, o2, o3: Option<BitVec(8)>, w: BitVec(32)) {
+    e0: o0 = Some(sq_byte_of(o0)),
+    e1: o1 = Some(sq_byte_of(o1)),
+    e2: o2 = Some(sq_byte_of(o2)),
+    e3: o3 = Some(sq_byte_of(o3)),
+    value: w = imm32_from_bytes(sq_byte_of(o0), sq_byte_of(o1), sq_byte_of(o2), sq_byte_of(o3)),
+}
+
+theorem sq_dword_read(o0, o1, o2, o3: Option<BitVec(8)>, w: BitVec(32)):
+    dword_of_reads(o0, o1, o2, o3) = Some(w) → SqDwordRead(o0, o1, o2, o3, w)
+{
+    match o0 { None => λ no => absurd(no), Some(b0) => match o1 { None => λ no => absurd(no), Some(b1) => match o2 { None => λ no => absurd(no), Some(b2) => match o3 { None => λ no => absurd(no), Some(b3) => λ e => SqDwordRead(e0 := refl, e1 := refl, e2 := refl, e3 := refl, value := Option::some_inj(w, imm32_from_bytes(b0, b1, b2, b3), sym(e))) } } } }
+}
+
+// The generated loads of a word and a doubleword Heather read.
+theorem sq_load_word<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, data: ByteReadAccess<Mh>, memory: Mh,
+    s: SqX86Machine<G, M, P, X>, agrees: sq_data_agrees(ops, data, memory, s), a, w: BitVec(64),
+    present: read_word(data, memory, a) = Some(w)):
+    sq_load(ops, 8, a, s) = Some(w)
+{
+    let r = sq_word_read(data.read(memory, a), data.read(memory, next_rip(a, 1)), data.read(memory, next_rip(a, 2)), data.read(memory, next_rip(a, 3)), data.read(memory, next_rip(a, 4)), data.read(memory, next_rip(a, 5)), data.read(memory, next_rip(a, 6)), data.read(memory, next_rip(a, 7)), w, present);
+    let c1 = sq_byte_of(data.read(memory, next_rip(a, 1)));
+    let c2 = sq_byte_of(data.read(memory, next_rip(a, 2)));
+    let c3 = sq_byte_of(data.read(memory, next_rip(a, 3)));
+    let c4 = sq_byte_of(data.read(memory, next_rip(a, 4)));
+    let c5 = sq_byte_of(data.read(memory, next_rip(a, 5)));
+    let c6 = sq_byte_of(data.read(memory, next_rip(a, 6)));
+    let c7 = sq_byte_of(data.read(memory, next_rip(a, 7)));
+    let c0 = sq_byte_of(data.read(memory, a));
+    let bytes: List<BitVec(8)> = [c0, c1, c2, c3, c4, c5, c6, c7];
+    let read: sq_bytes_read(data, memory, a, bytes) =
+        ⟨r.e0, ⟨sq_read_chain(data, memory, a, 1, c1, r.e1), ⟨sq_read_chain(data, memory, a, 2, c2, r.e2), ⟨sq_read_chain(data, memory, a, 3, c3, r.e3), ⟨sq_read_chain(data, memory, a, 4, c4, r.e4), ⟨sq_read_chain(data, memory, a, 5, c5, r.e5), ⟨sq_read_chain(data, memory, a, 6, c6, r.e6), ⟨sq_read_chain(data, memory, a, 7, c7, r.e7), trivial⟩⟩⟩⟩⟩⟩⟩⟩;
+    trans(sq_load_of(ops, data, memory, s, agrees, bytes, a, read),
+        cong_fn(λ (x: BitVec(64)) => Some(x), trans(sq_le_word8(c0, c1, c2, c3, c4, c5, c6, c7), sym(r.value))))
+}
+
+theorem sq_load_dword<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, data: ByteReadAccess<Mh>, memory: Mh,
+    s: SqX86Machine<G, M, P, X>, agrees: sq_data_agrees(ops, data, memory, s), a: BitVec(64), w: BitVec(32),
+    present: read_dword(data, memory, a) = Some(w)):
+    sq_load(ops, 4, a, s) = Some(sq_le_word([sq_byte_of(data.read(memory, a)), sq_byte_of(data.read(memory, next_rip(a, 1))), sq_byte_of(data.read(memory, next_rip(a, 2))), sq_byte_of(data.read(memory, next_rip(a, 3)))]))
+        ∧ sq_le_word([sq_byte_of(data.read(memory, a)), sq_byte_of(data.read(memory, next_rip(a, 1))), sq_byte_of(data.read(memory, next_rip(a, 2))), sq_byte_of(data.read(memory, next_rip(a, 3)))]).band(4294967295) = w.zero_extend(32)
+{
+    let r = sq_dword_read(data.read(memory, a), data.read(memory, next_rip(a, 1)), data.read(memory, next_rip(a, 2)), data.read(memory, next_rip(a, 3)), w, present);
+    let c1 = sq_byte_of(data.read(memory, next_rip(a, 1)));
+    let c2 = sq_byte_of(data.read(memory, next_rip(a, 2)));
+    let c3 = sq_byte_of(data.read(memory, next_rip(a, 3)));
+    let c0 = sq_byte_of(data.read(memory, a));
+    let bytes: List<BitVec(8)> = [c0, c1, c2, c3];
+    let read: sq_bytes_read(data, memory, a, bytes) =
+        ⟨r.e0, ⟨sq_read_chain(data, memory, a, 1, c1, r.e1), ⟨sq_read_chain(data, memory, a, 2, c2, r.e2), ⟨sq_read_chain(data, memory, a, 3, c3, r.e3), trivial⟩⟩⟩⟩;
+    ⟨sq_load_of(ops, data, memory, s, agrees, bytes, a, read),
+        trans(sq_le_dword(c0, c1, c2, c3), cong_fn(λ (x: BitVec(32)) => x.zero_extend(32), sym(r.value)))⟩
+}
+
+// ---------------------------------------------------------------------------
+// The bridge: an emitted form that writes at most one register (`w`, `d`,
+// `v`), sets the flags to `hflags` and advances RIP over its bytes, keeping
+// memory, against a generated instruction that writes the same and sets
+// flags `sflags` matching Heather's.
+
+record LoadMatched<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, u: SqEflags, i: SqX86Instr, len: Nat,
+    before, after: MachineState<Mh>, s: SqX86Machine<G, M, P, X>)
+{
+    w: Bool,
+    d: Gpr,
+    v: BitVec(64),
+    hflags: Flags,
+    sflags: SqEflags,
+    after_is: after = MachineState<Mh>(gprs := written_if(w, d, v, before.gprs), flags := hflags,
+        rip := next_rip(before.rip, len), memory := before.memory),
+    executes: sq_execute_with(ops, cpu, u, i, len, s) = SqNext(sq_register_next(ops, w, d, len, s, Pair(v, sflags))),
+    flags: FlagsMatch(hflags, sflags),
+}
+
+theorem load_simulated<Mh, G, M, P, X>(emitted: EmittedInstruction, i: SqX86Instr,
+    read: FormEmitted(emitted).sq() = Some(i),
+    ops: SqX86Storage<G, M, P, X>, laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu,
+    access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>,
+    matched: (before, after: MachineState<Mh>) → EmittedExecutes(data, emitted, before, after) →
+        (s: SqX86Machine<G, M, P, X>) → SqAgree<Mh, G, M, P, X>(ops, access, data, before, s) → (u: SqEflags) →
+        LoadMatched<Mh, G, M, P, X>(ops, cpu, u, i, step_form_bytes(FormEmitted(emitted)).len(), before, after, s)):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(emitted))
+{
+    FormEmitted(emitted).simulated_of_execute(i, read, ops, cpu, access, data, writes,
+        λ before after fetched step s agree u => {
+            let m = matched(before, after, emitted_step_executes(access, data, writes, emitted, before, after, fetched, step), s, agree, u);
+            let len = step_form_bytes(FormEmitted(emitted)).len();
+            let next = sq_register_next(ops, m.w, m.d, len, s, Pair(m.v, m.sflags));
+            let own = MachineState<Mh>(gprs := written_if(m.w, m.d, m.v, before.gprs), flags := m.hflags,
+                rip := next_rip(before.rip, len), memory := before.memory);
+            let own_agree: SqAgree<Mh, G, M, P, X>(ops, access, data, own, next) = SqAgree(
+                regs := λ r => sq_regs_after(ops, laws, access, data, before, s, agree, m.w, m.d, m.v, r),
+                rip := sq_rip_after(s.rip, before.rip, agree.rip, len),
+                flags := m.flags,
+                code := agree.code,
+                reads := agree.reads);
+            Exists(next, ⟨m.executes, j(sym(m.after_is), λ x _ => SqAgree<Mh, G, M, P, X>(ops, access, data, x, next), own_agree)⟩)
+        })
+}
+
+// The generated MOV once its source read is known.
+theorem sq_mov_reads<G, M, P, X>(ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, u: SqEflags, sz: SqSize,
+    d: Gpr, src: SqRm, len: Nat, s: SqX86Machine<G, M, P, X>, v: BitVec(64), reads: sq_read_operand(ops, sz, s, len, src) = Some(v)):
+    sq_execute_with(ops, cpu, u, SqMov(sz, SqRmReg(d.sq()), src), len, s)
+        = SqNext(sq_register_next(ops, True, d, len, s, Pair(sq_merge_reg(sz, ops.get_reg(s.regs)(d.sq()), v), s.flags)))
+{
+    cong_fn(λ (o: Option<BitVec(64)>) => (match o {
+        None => SqFault(SqLoad),
+        Some(w) => SqNext(sq_register_next(ops, True, d, len, s, Pair(sq_merge_reg(sz, ops.get_reg(s.regs)(d.sq()), w), s.flags))),
+    }: SqX86Result<SqX86Machine<G, M, P, X>>), reads)
+}
+
+// A register as the whole address.
+theorem sq_base_reads<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s), len: Nat, base: Gpr):
+    sq_address_of(ops, s, len, sq_base_address(base)) = read_gpr(base, h.gprs)
+{
+    let x = ops.get_reg(s.regs)(base.sq());
+    trans(BitVec::add_zero(64, x.add(BitVec::ofNat(0))), trans(BitVec::add_zero(64, x), agree.regs(base)))
+}
+
+// ---------------------------------------------------------------------------
+// The loads.
+
+theorem byte_load_simulated<Mh, G, M, P, X>(load: ByteLoad, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitLoad(load)))
+{
+    let d = load.destination;
+    let src = SqRmMem(sq_base_address(load.base));
+    load_simulated(EmitLoad(load), LoadByte.sq(load.base, d.sq()), refl, ops, laws, cpu, access, data, writes,
+        λ before after ran s agree u => {
+            let byte = ran.witness;
+            let len = byte_load_bytes(load).len();
+            let a = read_gpr(load.base, before.gprs);
+            let reads: (sq_read_operand(ops, SqS8, s, len, src) = Some(sq_le_word([byte]))) =
+                trans(cong_fn(λ (x: BitVec(64)) => sq_load(ops, 1, x, s), sq_base_reads(ops, access, data, before, s, agree, len, load.base)),
+                    sq_load_of(ops, data, before.memory, s, agree.reads, [byte], a, ⟨ran.proof.present, trivial⟩));
+            LoadMatched(w := True, d := d, v := byte.zero_extend(56), hflags := before.flags, sflags := s.flags,
+                after_is := ran.proof.execution, flags := agree.flags,
+                executes := trans(sq_movx_reads(ops, cpu, u, False, SqS64, SqS8, d, src, len, s, sq_le_word([byte]), reads),
+                    cong_fn(λ (y: BitVec(64)) => SqNext(sq_register_next(ops, True, d, len, s, Pair(y, s.flags))), sq_le_byte(byte))))
+        })
+}
+
+theorem word_load_simulated<Mh, G, M, P, X>(load: WordLoad, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitWordLoad(load)))
+{
+    let d = load.destination;
+    let src = SqRmMem(sq_base_address(load.base));
+    load_simulated(EmitWordLoad(load), LoadWord.sq(load.base, d.sq()), refl, ops, laws, cpu, access, data, writes,
+        λ before after ran s agree u => {
+            let word = ran.witness;
+            let len = word_load_bytes(load).len();
+            let reads: (sq_read_operand(ops, SqS64, s, len, src) = Some(word)) =
+                trans(cong_fn(λ (x: BitVec(64)) => sq_load(ops, 8, x, s), sq_base_reads(ops, access, data, before, s, agree, len, load.base)),
+                    sq_load_word(ops, data, before.memory, s, agree.reads, read_gpr(load.base, before.gprs), word, ran.proof.present));
+            LoadMatched(w := True, d := d, v := word, hflags := before.flags, sflags := s.flags,
+                after_is := ran.proof.execution, flags := agree.flags,
+                executes := sq_mov_reads(ops, cpu, u, SqS64, d, src, len, s, word, reads))
+        })
+}
+
+theorem dword_load_simulated<Mh, G, M, P, X>(load: DwordLoad, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitDwordLoad(load)))
+{
+    let d = load.destination;
+    let src = SqRmMem(sq_base_address(load.base));
+    load_simulated(EmitDwordLoad(load), LoadDword.sq(load.base, d.sq()), refl, ops, laws, cpu, access, data, writes,
+        λ before after ran s agree u => {
+            let dword = ran.witness;
+            let len = dword_load_bytes(load).len();
+            let a = read_gpr(load.base, before.gprs);
+            let loaded = sq_load_dword(ops, data, before.memory, s, agree.reads, a, dword, ran.proof.present);
+            let raw = sq_le_word([sq_byte_of(data.read(before.memory, a)), sq_byte_of(data.read(before.memory, next_rip(a, 1))),
+                sq_byte_of(data.read(before.memory, next_rip(a, 2))), sq_byte_of(data.read(before.memory, next_rip(a, 3)))]);
+            let reads: (sq_read_operand(ops, SqS32, s, len, src) = Some(raw)) =
+                trans(cong_fn(λ (x: BitVec(64)) => sq_load(ops, 4, x, s), sq_base_reads(ops, access, data, before, s, agree, len, load.base)),
+                    loaded.left);
+            LoadMatched(w := True, d := d, v := dword.zero_extend(32), hflags := before.flags, sflags := s.flags,
+                after_is := ran.proof.execution, flags := agree.flags,
+                executes := trans(sq_mov_reads(ops, cpu, u, SqS32, d, src, len, s, raw, reads),
+                    cong_fn(λ (y: BitVec(64)) => SqNext(sq_register_next(ops, True, d, len, s, Pair(y, s.flags))), loaded.right)))
+        })
+}
+
+// An indexed address: the base plus the index scaled by 8 or by 1.
+theorem sq_indexed_word_address(base: SibBase, index: SibIndex, g: Gprs):
+    lea_value(SibPlain(base, index.gpr(), Times8), g) = read_gpr(base.gpr(), g).add(read_gpr(index.gpr(), g).shift_left(3))
+{
+    match index { _ => refl }
+}
+
+theorem sq_shift_left_zero(x: BitVec(64)): x.shift_left(0) = x { by bv_decide() }
+
+theorem sq_indexed_byte_address(base: SibBase, index: SibIndex, g: Gprs):
+    lea_value(SibPlain(base, index.gpr(), Times1), g) = read_gpr(base.gpr(), g).add(read_gpr(index.gpr(), g))
+{
+    let b = read_gpr(base.gpr(), g);
+    let step = λ (r: Gpr) => cong_fn(λ (y: BitVec(64)) => b.add(y), sq_shift_left_zero(read_gpr(r, g)));
+    match index {
+        XRax => step(Rax), XRcx => step(Rcx), XRdx => step(Rdx), XRbx => step(Rbx), XRbp => step(Rbp), XRsi => step(Rsi),
+        XRdi => step(Rdi), XR8 => step(R8), XR9 => step(R9), XR10 => step(R10), XR11 => step(R11), XR12 => step(R12),
+        XR13 => step(R13), XR14 => step(R14), XR15 => step(R15),
+    }
+}
+
+theorem indexed_word_load_simulated<Mh, G, M, P, X>(load: IndexedWordLoad, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitIndexedWordLoad(load)))
+{
+    let d = load.destination;
+    let address = SibPlain(load.base, load.index.gpr(), Times8);
+    let src = SqRmMem(address.sq());
+    load_simulated(EmitIndexedWordLoad(load), IxWord.sq(load.base, load.index, d.sq()), refl, ops, laws, cpu, access, data, writes,
+        λ before after ran s agree u => {
+            let word = ran.witness;
+            let len = indexed_word_load_bytes(load).len();
+            let at = trans(sq_lea_address(ops, access, data, before, s, agree, len, address),
+                sq_indexed_word_address(load.base, load.index, before.gprs));
+            let reads: (sq_read_operand(ops, SqS64, s, len, src) = Some(word)) =
+                trans(cong_fn(λ (x: BitVec(64)) => sq_load(ops, 8, x, s), at),
+                    sq_load_word(ops, data, before.memory, s, agree.reads, indexed_address(load, before.gprs), word, ran.proof.present));
+            LoadMatched(w := True, d := d, v := word, hflags := before.flags, sflags := s.flags,
+                after_is := ran.proof.execution, flags := agree.flags,
+                executes := sq_mov_reads(ops, cpu, u, SqS64, d, src, len, s, word, reads))
+        })
+}
+
+theorem indexed_byte_load_simulated<Mh, G, M, P, X>(load: IndexedByteLoad, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitIndexedByteLoad(load)))
+{
+    let d = load.destination;
+    let address = SibPlain(load.base, load.index.gpr(), Times1);
+    let src = SqRmMem(address.sq());
+    load_simulated(EmitIndexedByteLoad(load), IxByte.sq(load.base, load.index, d.sq()), refl, ops, laws, cpu, access, data, writes,
+        λ before after ran s agree u => {
+            let byte = ran.witness;
+            let len = indexed_byte_load_bytes(load).len();
+            let at = trans(sq_lea_address(ops, access, data, before, s, agree, len, address),
+                sq_indexed_byte_address(load.base, load.index, before.gprs));
+            let reads: (sq_read_operand(ops, SqS8, s, len, src) = Some(sq_le_word([byte]))) =
+                trans(cong_fn(λ (x: BitVec(64)) => sq_load(ops, 1, x, s), at),
+                    sq_load_of(ops, data, before.memory, s, agree.reads, [byte], indexed_byte_address(load, before.gprs),
+                        ⟨ran.proof.present, trivial⟩));
+            LoadMatched(w := True, d := d, v := byte.zero_extend(56), hflags := before.flags, sflags := s.flags,
+                after_is := ran.proof.execution, flags := agree.flags,
+                executes := trans(sq_movx_reads(ops, cpu, u, False, SqS64, SqS8, d, src, len, s, sq_le_word([byte]), reads),
+                    cong_fn(λ (y: BitVec(64)) => SqNext(sq_register_next(ops, True, d, len, s, Pair(y, s.flags))), sq_le_byte(byte))))
+        })
+}
+
+// LEA of RIP plus a displacement: no memory read, the generated address
+// from the RIP after the instruction.
+theorem lea_rip_simulated<Mh, G, M, P, X>(lea: LeaRip, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitLeaRip(lea)))
+{
+    let d = lea.destination;
+    load_simulated(EmitLeaRip(lea), SqLea(SqS64, d.sq(), SqRipRel(sq_rel_disp32(lea.displacement))), refl,
+        ops, laws, cpu, access, data, writes,
+        λ before after ran s agree u => {
+            let a = s.rip.add(BitVec::ofNat(7)).add(sq_rel_disp32(lea.displacement));
+            let value: (a.band(sq_size_mask(SqS64)) = near_branch_target(before.rip, 7, lea.displacement)) =
+                trans(BitVec::band_all_ones_r(64, a),
+                    trans(cong_fn(λ (x: BitVec(64)) => x.add(sq_rel_disp32(lea.displacement)), sq_rip_after(s.rip, before.rip, agree.rip, 7)),
+                        cong_fn(λ (y: BitVec(64)) => next_rip(before.rip, 7).add(y), sq_rel_disp32_value(lea.displacement))));
+            LoadMatched(w := True, d := d, v := near_branch_target(before.rip, 7, lea.displacement), hflags := before.flags, sflags := s.flags,
+                after_is := ran, flags := agree.flags,
+                executes := cong_fn(λ (y: BitVec(64)) => SqNext(sq_register_next(ops, True, d, 7, s, Pair(y, s.flags))), value))
+        })
+}
+
+// ---------------------------------------------------------------------------
+// The memory forms (`EmitMemory`): MOVZX and MOVSX r32 of a byte in memory,
+// and CMP of a byte in memory with a low byte register or an immediate.
+
+theorem sq_lea_offset(lea: LeaAddress): sq_address_offset(lea.sq()) = lea.sq() { match lea { _ => refl } }
+
+theorem MemAddress::sq_reads<Mh, G, M, P, X>(self address: MemAddress, ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>,
+    data: ByteReadAccess<Mh>, h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s),
+    len: Nat):
+    sq_address_of(ops, s, len, address.sq()) = address.value(h.gprs)
+{
+    match address {
+        AtBase(base) => sq_base_reads(ops, access, data, h, s, agree, len, base.gpr()),
+        AtLea(lea) => trans(cong_fn(λ (x: SqAddress) => sq_address_of(ops, s, len, x), sym(sq_lea_offset(lea))),
+            sq_lea_address(ops, access, data, h, s, agree, len, lea)),
+    }
+}
+
+theorem sq_le_one_spelled(b: BitVec(8)): b.zero_extend(56).bor((0: BitVec(64)).shift_left(8)) = b.zero_extend(56) { by bv_decide() }
+theorem sq_le_one(b: BitVec(8)): sq_le_word([b]) = b.zero_extend(56) { trans(sq_le_word_zext([b]), sq_le_one_spelled(b)) }
+
+// The byte at a memory operand Heather read, as the generated 8-bit read.
+theorem sq_reads_mem_byte<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s),
+    len: Nat, address: MemAddress, byte: BitVec(8), present: data.read(h.memory, address.value(h.gprs)) = Some(byte)):
+    sq_read_operand(ops, SqS8, s, len, SqRmMem(address.sq())) = Some(byte.zero_extend(56))
+{
+    trans(cong_fn(λ (x: BitVec(64)) => sq_load(ops, 1, x, s), address.sq_reads(ops, access, data, h, s, agree, len)),
+        trans(sq_load_of(ops, data, h.memory, s, agree.reads, [byte], address.value(h.gprs), ⟨present, trivial⟩),
+            cong_fn(λ (x: BitVec(64)) => Some(x), sq_le_one(byte))))
+}
+
+theorem sq_read_zext_spelled(b: BitVec(8)): b.zero_extend(56).band(4294967295).band(4294967295) = b.zero_extend(56) { by bv_decide() }
+theorem sq_read_sext_spelled(b: BitVec(8)):
+    b.zero_extend(56).truncate(8, 56).sign_extend(56).band(4294967295).band(4294967295) = b.sign_extend(24).zero_extend(32)
+{
+    by bv_decide()
+}
+theorem sq_read_extend(sign: Bool, o: BitVec(64), b: BitVec(8)):
+    sq_merge_reg(SqS32, o, sq_movx_value(sign, SqS32, SqS8, b.zero_extend(56))) = read_extend(sign, b)
+{
+    match sign { False => sq_read_zext_spelled(b), True => sq_read_sext_spelled(b) }
+}
+
+theorem memory_simulated<Mh, G, M, P, X>(form: MemoryForm, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitMemory(form)))
+{
+    match form {
+        ByteRead(sign, d, address) => {
+            let src = SqRmMem(address.sq());
+            load_simulated(EmitMemory(ByteRead(sign, d, address)), SqMovx(sign, SqS32, SqS8, d.sq(), src), refl,
+                ops, laws, cpu, access, data, writes,
+                λ before after ran s agree u => {
+                    let byte = ran.witness;
+                    let len = ByteRead(sign, d, address).bytes().len();
+                    let reads = sq_reads_mem_byte(ops, access, data, before, s, agree, len, address, byte, ran.proof.present);
+                    LoadMatched(w := True, d := d, v := read_extend(sign, byte), hflags := before.flags, sflags := s.flags,
+                        after_is := ran.proof.execution, flags := agree.flags,
+                        executes := trans(sq_movx_reads(ops, cpu, u, sign, SqS32, SqS8, d, src, len, s, byte.zero_extend(56), reads),
+                            cong_fn(λ (y: BitVec(64)) => SqNext(sq_register_next(ops, True, d, len, s, Pair(y, s.flags))),
+                                sq_read_extend(sign, ops.get_reg(s.regs)(d.sq()), byte))))
+                })
+        },
+        CompareByteReg(address, right) => {
+            let r = low_byte_gpr(right);
+            let dst = SqRmMem(address.sq());
+            load_simulated(EmitMemory(CompareByteReg(address, right)), SqBinopC(SqCMP, SqS8, dst, SqRmReg(r.sq())), refl,
+                ops, laws, cpu, access, data, writes,
+                λ before after ran s agree u => {
+                    let a = ran.witness;
+                    let b = low8(read_gpr(r, before.gprs));
+                    let len = CompareByteReg(address, right).bytes().len();
+                    let p = sq_binop_result(u, s.flags.cf, SqS8, SqCMP, a.zero_extend(56), b.zero_extend(56));
+                    LoadMatched(w := False, d := Rax, v := p.fst, hflags := Cmp8.flags(a, b), sflags := p.snd,
+                        after_is := ran.proof.execution, flags := Cmp8.sq_flags(u, s.flags.cf, a, b),
+                        executes := byte8_rr_executes(Cmp8, len, dst, SqRmReg(r.sq()), a, b, ops, cpu, u, s,
+                            sq_reads_mem_byte(ops, access, data, before, s, agree, len, address, a, ran.proof.present),
+                            trans(sq_reads_reg(ops, access, data, SqS8, len, r, before, s, agree),
+                                cong_fn(λ (y: BitVec(64)) => Some(y), sq_low8_masked(read_gpr(r, before.gprs))))))
+                })
+        },
+        CompareByteImm(address, imm) => {
+            let dst = SqRmMem(address.sq());
+            load_simulated(EmitMemory(CompareByteImm(address, imm)), SqBinopImm(SqCMP, SqS8, dst, sq_imm8(imm)), refl,
+                ops, laws, cpu, access, data, writes,
+                λ before after ran s agree u => {
+                    let a = ran.witness;
+                    let len = CompareByteImm(address, imm).bytes().len();
+                    let p = sq_binop_result(u, s.flags.cf, SqS8, SqCMP, a.zero_extend(56), imm.zero_extend(56));
+                    LoadMatched(w := False, d := Rax, v := p.fst, hflags := Cmp8.flags(a, imm), sflags := p.snd,
+                        after_is := ran.proof.execution, flags := Cmp8.sq_flags(u, s.flags.cf, a, imm),
+                        executes := byte8_imm_executes(Cmp8, len, dst, sq_imm8(imm), a, imm, ops, cpu, u, s,
+                            sq_reads_mem_byte(ops, access, data, before, s, agree, len, address, a, ran.proof.present),
+                            sq_imm8_masked8(imm)))
+                })
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Every emitted form but the control transfers, which are left as
+// hypotheses: the endpoint's obligation for `FormEmitted`.
+
+theorem emitted_simulated<Mh, G, M, P, X>(emitted: EmittedInstruction, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>,
+    short: (control: ShortControl) → FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitShort(control))),
+    near: (control: NearControl) → FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitNear(control)))):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(emitted))
+{
+    match emitted {
+        EmitOrdinary(instruction) => ordinary_simulated(instruction, ops, laws, cpu, access, data, writes),
+        EmitLoad(load) => byte_load_simulated(load, ops, laws, cpu, access, data, writes),
+        EmitWordLoad(load) => word_load_simulated(load, ops, laws, cpu, access, data, writes),
+        EmitLeaRip(lea) => lea_rip_simulated(lea, ops, laws, cpu, access, data, writes),
+        EmitIndexedWordLoad(load) => indexed_word_load_simulated(load, ops, laws, cpu, access, data, writes),
+        EmitIndexedByteLoad(load) => indexed_byte_load_simulated(load, ops, laws, cpu, access, data, writes),
+        EmitDwordLoad(load) => dword_load_simulated(load, ops, laws, cpu, access, data, writes),
+        EmitShort(control) => short(control),
+        EmitNear(control) => near(control),
+        EmitMemory(form) => memory_simulated(form, ops, laws, cpu, access, data, writes),
+    }
+}

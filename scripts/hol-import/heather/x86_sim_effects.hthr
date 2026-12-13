@@ -97,23 +97,21 @@ record RegisterMatched<G, M, P, X>(ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu,
     flags: FlagsMatch(hflags, p.snd),
 }
 
-// The step Heather took from a state where an ordinary instruction is
-// fetched is that instruction's: the fetched forms agree
-// (`fetched_forms_equal`), and only an emitted form executes one.
-theorem ordinary_step_execute<Mh>(access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>,
-    instruction: Instruction, before, after: MachineState<Mh>,
-    fetched: FetchedFrom(access, before.memory, InstructionBytes(before.rip, step_form_bytes(FormEmitted(EmitOrdinary(instruction))))),
+// The step Heather took from a state where an emitted form is fetched is
+// that form's: the fetched forms agree (`fetched_forms_equal`), and only an
+// emitted form executes one.
+theorem emitted_step_executes<Mh>(access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>,
+    emitted: EmittedInstruction, before, after: MachineState<Mh>,
+    fetched: FetchedFrom(access, before.memory, InstructionBytes(before.rip, step_form_bytes(FormEmitted(emitted)))),
     step: MachineStep(access, data, writes, before, after)):
-    Execute(decoded_canonical(instruction), before, Returned(after))
+    EmittedExecutes(data, emitted, before, after)
 {
-    let form = FormEmitted(EmitOrdinary(instruction));
+    let form = FormEmitted(emitted);
     match step {
         Inl(fl) => {
             let same = fetched_forms_equal(access, before.memory, before.rip, FormEmitted(fl.witness), form, fl.proof.left, fetched);
-            let ran: EmittedExecutes(data, EmitOrdinary(instruction), before, after) =
-                j(cong_fn(λ (f: StepForm) => emitted_of(f, fl.witness), same),
-                    λ e _ => EmittedExecutes(data, e, before, after), fl.proof.right);
-            ran.right.right
+            j(cong_fn(λ (f: StepForm) => emitted_of(f, fl.witness), same),
+                λ e _ => EmittedExecutes(data, e, before, after), fl.proof.right)
         },
         Inr(other) => match other {
             Inl(sr) => false_elim(j(fetched_forms_equal(access, before.memory, before.rip, FormStore(sr.witness), form,
@@ -122,6 +120,16 @@ theorem ordinary_step_execute<Mh>(access: FetchAccess<Mh>, data: ByteReadAccess<
                 kr.proof.left, fetched), λ f _ => IsStack(f), trivial)),
         },
     }
+}
+
+// For an ordinary instruction, that is its execution.
+theorem ordinary_step_execute<Mh>(access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>,
+    instruction: Instruction, before, after: MachineState<Mh>,
+    fetched: FetchedFrom(access, before.memory, InstructionBytes(before.rip, step_form_bytes(FormEmitted(EmitOrdinary(instruction))))),
+    step: MachineStep(access, data, writes, before, after)):
+    Execute(decoded_canonical(instruction), before, Returned(after))
+{
+    emitted_step_executes(access, data, writes, EmitOrdinary(instruction), before, after, fetched, step).right.right
 }
 
 // A step that returned did not fault.
@@ -1879,6 +1887,41 @@ fn sq_byte8_after<G, M, P, X>(op: Byte8Op, ops: SqX86Storage<G, M, P, X>, u: SqE
     sq_next_rip(len, if w { sq_write_operand(ops, SqS8, s with { flags = p.snd }, len, dst, p.fst) } else { SqNext(s with { flags = p.snd }) })
 }
 
+// The generated 8-bit CMP or TEST, once its operands read as Heather's
+// bytes, at any length.
+theorem byte8_imm_executes<G, M, P, X>(op: Byte8Op, len: Nat, dst: SqRm, imm: BitVec(64), a, b: BitVec(8),
+    ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, u: SqEflags, s: SqX86Machine<G, M, P, X>,
+    reads: sq_read_operand(ops, SqS8, s, len, dst) = Some(a.zero_extend(56)),
+    masked: imm.band(sq_size_mask(SqS8)) = b.zero_extend(56)):
+    sq_execute_with(ops, cpu, u, SqBinopImm(op.sq(), SqS8, dst, imm), len, s)
+        = SqNext(sq_register_next(ops, False, Rax, len, s, sq_binop_result(u, s.flags.cf, SqS8, op.sq(), a.zero_extend(56), b.zero_extend(56))))
+{
+    let after = λ (w: Bool) (x: BitVec(64)) (y: BitVec(64)) => sq_byte8_after(op, ops, u, len, s, dst, w, x, y);
+    trans(cong_fn(λ (o: Option<BitVec(64)>) => (match o { None => SqFault(SqLoad), Some(x) => after(sq_writes_result(op.sq()), x, imm.band(sq_size_mask(SqS8))) }: SqX86Result<SqX86Machine<G, M, P, X>>), reads),
+        trans(cong_fn(λ (y: BitVec(64)) => after(sq_writes_result(op.sq()), a.zero_extend(56), y), masked),
+            cong_fn(λ (w: Bool) => after(w, a.zero_extend(56), b.zero_extend(56)), op.sq_writes())))
+}
+
+theorem byte8_rr_executes<G, M, P, X>(op: Byte8Op, len: Nat, dst, src: SqRm, a, b: BitVec(8),
+    ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, u: SqEflags, s: SqX86Machine<G, M, P, X>,
+    reads_dst: sq_read_operand(ops, SqS8, s, len, dst) = Some(a.zero_extend(56)),
+    reads_src: sq_read_operand(ops, SqS8, s, len, src) = Some(b.zero_extend(56))):
+    sq_execute_with(ops, cpu, u, SqBinopC(op.sq(), SqS8, dst, src), len, s)
+        = SqNext(sq_register_next(ops, False, Rax, len, s, sq_binop_result(u, s.flags.cf, SqS8, op.sq(), a.zero_extend(56), b.zero_extend(56))))
+{
+    let after = λ (w: Bool) (x: BitVec(64)) (y: BitVec(64)) => sq_byte8_after(op, ops, u, len, s, dst, w, x, y);
+    trans(cong_fn(λ (o: Option<BitVec(64)>) => (match o {
+                None => SqFault(SqLoad),
+                Some(x) => (match sq_read_operand(ops, SqS8, s, len, src) {
+                    None => SqFault(SqLoad), Some(y) => after(sq_writes_result(op.sq()), x, y),
+                }: SqX86Result<SqX86Machine<G, M, P, X>>),
+            }: SqX86Result<SqX86Machine<G, M, P, X>>), reads_dst),
+        trans(cong_fn(λ (o: Option<BitVec(64)>) => (match o {
+                    None => SqFault(SqLoad), Some(y) => after(sq_writes_result(op.sq()), a.zero_extend(56), y),
+                }: SqX86Result<SqX86Machine<G, M, P, X>>), reads_src),
+            cong_fn(λ (w: Bool) => after(w, a.zero_extend(56), b.zero_extend(56)), op.sq_writes())))
+}
+
 theorem byte8_imm_matched<Mh, G, M, P, X>(op: Byte8Op, instruction: Instruction, dst: SqRm, imm: BitVec(64), a, b: BitVec(8),
     ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, u: SqEflags, h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>,
     reads: sq_read_operand(ops, SqS8, s, canonical_bytes(instruction).len(), dst) = Some(a.zero_extend(56)),
@@ -1886,14 +1929,9 @@ theorem byte8_imm_matched<Mh, G, M, P, X>(op: Byte8Op, instruction: Instruction,
     effect: execute_register(instruction, h.gprs, h.flags) = RegisterEffect(h.gprs, op.flags(a, b))):
     RegisterMatched<G, M, P, X>(ops, cpu, u, instruction, SqBinopImm(op.sq(), SqS8, dst, imm), h.gprs, h.flags, s)
 {
-    let len = canonical_bytes(instruction).len();
     let p = sq_binop_result(u, s.flags.cf, SqS8, op.sq(), a.zero_extend(56), b.zero_extend(56));
-    let after = λ (w: Bool) (x: BitVec(64)) (y: BitVec(64)) => sq_byte8_after(op, ops, u, len, s, dst, w, x, y);
-    let executes: (sq_execute_with(ops, cpu, u, SqBinopImm(op.sq(), SqS8, dst, imm), len, s) = SqNext(sq_register_next(ops, False, Rax, len, s, p))) =
-        trans(cong_fn(λ (o: Option<BitVec(64)>) => (match o { None => SqFault(SqLoad), Some(x) => after(sq_writes_result(op.sq()), x, imm.band(sq_size_mask(SqS8))) }: SqX86Result<SqX86Machine<G, M, P, X>>), reads),
-            trans(cong_fn(λ (y: BitVec(64)) => after(sq_writes_result(op.sq()), a.zero_extend(56), y), masked),
-                cong_fn(λ (w: Bool) => after(w, a.zero_extend(56), b.zero_extend(56)), op.sq_writes())));
-    RegisterMatched(w := False, d := Rax, v := p.fst, hflags := op.flags(a, b), p := p, effect := effect, executes := executes,
+    RegisterMatched(w := False, d := Rax, v := p.fst, hflags := op.flags(a, b), p := p, effect := effect,
+        executes := byte8_imm_executes(op, canonical_bytes(instruction).len(), dst, imm, a, b, ops, cpu, u, s, reads, masked),
         value := refl, flags := op.sq_flags(u, s.flags.cf, a, b))
 }
 
@@ -1904,21 +1942,9 @@ theorem byte8_rr_matched<Mh, G, M, P, X>(op: Byte8Op, instruction: Instruction, 
     effect: execute_register(instruction, h.gprs, h.flags) = RegisterEffect(h.gprs, op.flags(a, b))):
     RegisterMatched<G, M, P, X>(ops, cpu, u, instruction, SqBinopC(op.sq(), SqS8, dst, src), h.gprs, h.flags, s)
 {
-    let len = canonical_bytes(instruction).len();
     let p = sq_binop_result(u, s.flags.cf, SqS8, op.sq(), a.zero_extend(56), b.zero_extend(56));
-    let after = λ (w: Bool) (x: BitVec(64)) (y: BitVec(64)) => sq_byte8_after(op, ops, u, len, s, dst, w, x, y);
-    let executes: (sq_execute_with(ops, cpu, u, SqBinopC(op.sq(), SqS8, dst, src), len, s) = SqNext(sq_register_next(ops, False, Rax, len, s, p))) =
-        trans(cong_fn(λ (o: Option<BitVec(64)>) => (match o {
-                    None => SqFault(SqLoad),
-                    Some(x) => (match sq_read_operand(ops, SqS8, s, len, src) {
-                        None => SqFault(SqLoad), Some(y) => after(sq_writes_result(op.sq()), x, y),
-                    }: SqX86Result<SqX86Machine<G, M, P, X>>),
-                }: SqX86Result<SqX86Machine<G, M, P, X>>), reads_dst),
-            trans(cong_fn(λ (o: Option<BitVec(64)>) => (match o {
-                        None => SqFault(SqLoad), Some(y) => after(sq_writes_result(op.sq()), a.zero_extend(56), y),
-                    }: SqX86Result<SqX86Machine<G, M, P, X>>), reads_src),
-                cong_fn(λ (w: Bool) => after(w, a.zero_extend(56), b.zero_extend(56)), op.sq_writes())));
-    RegisterMatched(w := False, d := Rax, v := p.fst, hflags := op.flags(a, b), p := p, effect := effect, executes := executes,
+    RegisterMatched(w := False, d := Rax, v := p.fst, hflags := op.flags(a, b), p := p, effect := effect,
+        executes := byte8_rr_executes(op, canonical_bytes(instruction).len(), dst, src, a, b, ops, cpu, u, s, reads_dst, reads_src),
         value := refl, flags := op.sq_flags(u, s.flags.cf, a, b))
 }
 

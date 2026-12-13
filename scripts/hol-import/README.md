@@ -76,9 +76,13 @@ tests/x86*Cases*Script.sml ──parse_cases.py──▶ cases.json ──gen_re
   CMOV, NOT, 32-bit NEG, the shifts and rotates, the extensions, LEA,
   IMUL, MUL, DIV and the bit counts (their values are in
   `x86_sim_arith.hthr`), the 8-bit CMP and TEST, NOP, ENDBR64 and BSWAP32:
-  every ordinary instruction (`ordinary_simulated`). They live here
-  because nothing in `lib/` imports the generated models; `run check x86`
-  checks them.
+  every ordinary instruction (`ordinary_simulated`).
+  `x86_sim_loads.hthr` adds the forms that read memory: the byte, word
+  and doubleword loads, the indexed loads, LEA of a RIP-relative address
+  and the byte memory operands (`EmitMemory`). Its `emitted_simulated`
+  covers every emitted form but the short and near control transfers,
+  which it takes as hypotheses. They live here because nothing in `lib/`
+  imports the generated models; `run check x86` checks them.
 
 ## Running it
 
