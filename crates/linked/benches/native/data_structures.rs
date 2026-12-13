@@ -200,6 +200,29 @@ pub fn structures() -> Vec<Structure> {
             ],
             same_buffer: false,
         },
+        Structure {
+            key: "segtree",
+            title: "Iterative flat 2n SegTree (point set + [l, r) sum/min query)",
+            unit: "op",
+            workloads: segtree_workloads,
+            impls: &[
+                Impl { name: "rust", what: "Rust, exact iterative 2n SegTree", run: segtree_rust, symbols: &[] },
+                Impl { name: "linked", what: "linked: segtree_sum_{set,query}, segtree_min_{set,query}", run: segtree_linked, symbols: &["segtree_sum_set", "segtree_sum_query", "segtree_min_set", "segtree_min_query"] },
+            ],
+            same_buffer: true,
+        },
+        Structure {
+            key: "stree",
+            title: "Implicit Static B-Tree / S-Tree (B=8 64B cache-line nodes)",
+            unit: "op",
+            workloads: stree_workloads,
+            impls: &[
+                Impl { name: "rust", what: "Rust, exact B=8 S-Tree lower_bound", run: stree_rust, symbols: &[] },
+                Impl { name: "std", what: "Rust slice::partition_point over sorted array", run: stree_std, symbols: &[] },
+                Impl { name: "linked", what: "linked: stree_lower_bound", run: stree_linked, symbols: &["stree_lower_bound"] },
+            ],
+            same_buffer: true,
+        },
     ]
 }
 
@@ -2142,6 +2165,306 @@ fn indexed_heap_linked(buf: &mut [u64], ops: &[u64]) -> u64 {
             }
         };
         acc = mix(acc, ans);
+    }
+    acc
+}
+
+// ---------------------------------------------------------------------------
+// Iterative flat 2n SegTree (sum and min)
+
+const SEG_SUM_SET: u64 = 0;
+const SEG_SUM_QRY: u64 = 1;
+const SEG_MIN_SET: u64 = 2;
+const SEG_MIN_QRY: u64 = 3;
+
+fn segtree_workloads() -> Vec<Workload> {
+    let mut out = Vec::new();
+    for n in [256usize, 4096, 65536] {
+        let mut rng = XorShift(0x5e97_2ee0 ^ n as u64);
+
+        // Sum mixed updates + range queries
+        let mut sum_init = vec![0u64; 2 * n];
+        for i in 0..n {
+            sum_init[n + i] = rng.below(1024) + 1;
+        }
+        for i in (1..n).rev() {
+            sum_init[i] = sum_init[2 * i] + sum_init[2 * i + 1];
+        }
+        let n_ops = 8192usize;
+        let mut sum_ops = Vec::with_capacity(n_ops * 3);
+        for _ in 0..n_ops {
+            if rng.below(3) == 0 {
+                sum_ops.extend([SEG_SUM_SET, rng.below(n as u64), rng.below(1024) + 1]);
+            } else {
+                let a = rng.below(n as u64);
+                let b = rng.below(n as u64);
+                let (l, r) = if a <= b { (a, b + 1) } else { (b, a + 1) };
+                sum_ops.extend([SEG_SUM_QRY, l, r]);
+            }
+        }
+        out.push(Workload {
+            name: format!("sum/{n}"),
+            buffer: sum_init,
+            units: n_ops as u64,
+            ops: sum_ops,
+        });
+
+        // Min mixed updates + range queries
+        let mut min_init = vec![u64::MAX; 2 * n];
+        for i in 0..n {
+            min_init[n + i] = rng.below(100_000);
+        }
+        for i in (1..n).rev() {
+            min_init[i] = min_init[2 * i].min(min_init[2 * i + 1]);
+        }
+        let mut min_ops = Vec::with_capacity(n_ops * 3);
+        for _ in 0..n_ops {
+            if rng.below(3) == 0 {
+                min_ops.extend([SEG_MIN_SET, rng.below(n as u64), rng.below(100_000)]);
+            } else {
+                let a = rng.below(n as u64);
+                let b = rng.below(n as u64);
+                let (l, r) = if a <= b { (a, b + 1) } else { (b, a + 1) };
+                min_ops.extend([SEG_MIN_QRY, l, r]);
+            }
+        }
+        out.push(Workload {
+            name: format!("min/{n}"),
+            buffer: min_init,
+            units: n_ops as u64,
+            ops: min_ops,
+        });
+    }
+    out
+}
+
+fn segtree_rust(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let n = (buf.len() >> 1) as u64;
+    let mut acc = 0u64;
+    for op in ops.chunks_exact(3) {
+        let ans = match op[0] {
+            SEG_SUM_SET => {
+                let idx = op[1];
+                if idx < n {
+                    let mut p = (n + idx) as usize;
+                    buf[p] = op[2];
+                    while p > 1 {
+                        let parent = p >> 1;
+                        buf[parent] = buf[p].wrapping_add(buf[p ^ 1]);
+                        p = parent;
+                    }
+                    1
+                } else {
+                    0
+                }
+            }
+            SEG_SUM_QRY => {
+                let hi = op[2].min(n);
+                if op[1] < hi {
+                    let mut l = (op[1] + n) as usize;
+                    let mut r = (hi + n) as usize;
+                    let mut res = 0u64;
+                    while l < r {
+                        if (l & 1) != 0 {
+                            res = res.wrapping_add(buf[l]);
+                            l += 1;
+                        }
+                        if (r & 1) != 0 {
+                            r -= 1;
+                            res = res.wrapping_add(buf[r]);
+                        }
+                        l >>= 1;
+                        r >>= 1;
+                    }
+                    res
+                } else {
+                    0
+                }
+            }
+            SEG_MIN_SET => {
+                let idx = op[1];
+                if idx < n {
+                    let mut p = (n + idx) as usize;
+                    buf[p] = op[2];
+                    while p > 1 {
+                        let parent = p >> 1;
+                        buf[parent] = buf[p].min(buf[p ^ 1]);
+                        p = parent;
+                    }
+                    1
+                } else {
+                    0
+                }
+            }
+            _ => {
+                let hi = op[2].min(n);
+                if op[1] < hi {
+                    let mut l = (op[1] + n) as usize;
+                    let mut r = (hi + n) as usize;
+                    let mut res = u64::MAX;
+                    while l < r {
+                        if (l & 1) != 0 {
+                            res = res.min(buf[l]);
+                            l += 1;
+                        }
+                        if (r & 1) != 0 {
+                            r -= 1;
+                            res = res.min(buf[r]);
+                        }
+                        l >>= 1;
+                        r >>= 1;
+                    }
+                    res
+                } else {
+                    u64::MAX
+                }
+            }
+        };
+        acc = mix(acc, ans);
+    }
+    acc
+}
+
+fn segtree_linked(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let mut acc = 0u64;
+    for op in ops.chunks_exact(3) {
+        let ans = match op[0] {
+            SEG_SUM_SET => owned::segtree_sum_set(buf, op[1], op[2]),
+            SEG_SUM_QRY => owned::segtree_sum_query(buf, op[1], op[2]),
+            SEG_MIN_SET => owned::segtree_min_set(buf, op[1], op[2]),
+            _ => owned::segtree_min_query(buf, op[1], op[2]),
+        };
+        acc = mix(acc, ans);
+    }
+    acc
+}
+
+// ---------------------------------------------------------------------------
+// Implicit Static B-Tree / S-Tree (B = 8, 64-byte cache-line nodes)
+// Uses the exact same RNG, keys, sizes, and queries as `ds/eytzinger`!
+
+fn stree_fill(sorted: &[u64], stree: &mut [u64], num_nodes: usize, node: usize, cursor: &mut usize) {
+    if node < num_nodes {
+        for j in 0..8 {
+            stree_fill(sorted, stree, num_nodes, node * 9 + j + 1, cursor);
+            stree[node * 8 + j] = sorted[*cursor];
+            *cursor += 1;
+        }
+        stree_fill(sorted, stree, num_nodes, node * 9 + 9, cursor);
+    }
+}
+
+fn stree_pack_buffer(sorted: &[u64]) -> Vec<u64> {
+    let n = sorted.len();
+    debug_assert_eq!(n % 8, 0);
+    let num_nodes = n / 8;
+    let mut stree = vec![0u64; n];
+    let mut cursor = 0usize;
+    stree_fill(sorted, &mut stree, num_nodes, 0, &mut cursor);
+    let mut buf = Vec::with_capacity(2 * n + 1);
+    buf.push(n as u64);
+    buf.extend_from_slice(sorted);
+    buf.extend_from_slice(&stree);
+    buf
+}
+
+fn stree_workloads() -> Vec<Workload> {
+    let mut out = Vec::new();
+    for n in EYTZ_SIZES {
+        let mut rng = XorShift(0x736f_6d65_7073_6575 ^ n as u64);
+        let mut sorted: Vec<u64> = (0..n).map(|_| rng.next() & 0x00ff_ffff_ffff_fffe).collect();
+        sorted.sort_unstable();
+        let buffer = stree_pack_buffer(&sorted);
+
+        let mut random_ops = Vec::with_capacity(EYTZ_QUERIES);
+        for i in 0..EYTZ_QUERIES {
+            let q = if i == 0 {
+                0
+            } else if i == 1 {
+                u64::MAX
+            } else if (rng.next() & 1) == 0 {
+                sorted[rng.below(n as u64) as usize]
+            } else {
+                sorted[rng.below(n as u64) as usize].wrapping_add(1)
+            };
+            random_ops.push(q);
+        }
+        out.push(Workload {
+            name: format!("random/{n}"),
+            buffer: buffer.clone(),
+            units: random_ops.len() as u64,
+            ops: random_ops,
+        });
+
+        let mut skewed_ops = Vec::with_capacity(EYTZ_QUERIES);
+        for _ in 0..EYTZ_QUERIES {
+            let idx = if rng.below(5) < 4 {
+                rng.below(16.min(n as u64)) as usize
+            } else {
+                rng.below(n as u64) as usize
+            };
+            skewed_ops.push(sorted[idx]);
+        }
+        out.push(Workload {
+            name: format!("skewed/{n}"),
+            buffer,
+            units: skewed_ops.len() as u64,
+            ops: skewed_ops,
+        });
+    }
+    out
+}
+
+fn stree_rust(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let n = buf[0] as usize;
+    let stree = &buf[1 + n..];
+    let num_nodes = n >> 3;
+    let mut acc = 0u64;
+    for &x in ops {
+        let mut node = 0usize;
+        let mut ans = n;
+        while node < num_nodes {
+            let base = node << 3;
+            let mut j = 0usize;
+            j += usize::from(stree[base] < x);
+            j += usize::from(stree[base + 1] < x);
+            j += usize::from(stree[base + 2] < x);
+            j += usize::from(stree[base + 3] < x);
+            j += usize::from(stree[base + 4] < x);
+            j += usize::from(stree[base + 5] < x);
+            j += usize::from(stree[base + 6] < x);
+            j += usize::from(stree[base + 7] < x);
+            if j < 8 {
+                ans = base + j;
+            }
+            node = (node << 3) + node + j + 1;
+        }
+        let val = if ans < n { stree[ans] } else { u64::MAX };
+        acc = mix(acc, val);
+    }
+    acc
+}
+
+fn stree_std(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let n = buf[0] as usize;
+    let sorted = &buf[1..1 + n];
+    let mut acc = 0u64;
+    for &x in ops {
+        let idx = sorted.partition_point(|&v| v < x);
+        let val = if idx < n { sorted[idx] } else { u64::MAX };
+        acc = mix(acc, val);
+    }
+    acc
+}
+
+fn stree_linked(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let n = buf[0] as usize;
+    let stree = &buf[1 + n..];
+    let mut acc = 0u64;
+    for &x in ops {
+        let pos = owned::stree_lower_bound(stree, x) as usize;
+        let val = if pos < n { stree[pos] } else { u64::MAX };
+        acc = mix(acc, val);
     }
     acc
 }

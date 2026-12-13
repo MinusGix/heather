@@ -51,6 +51,12 @@ linked!("rh_remove.s");
 linked!("iheap_insert.s");
 linked!("iheap_decrease_key.s");
 linked!("iheap_pop_min.s");
+linked!("segtree_sum_set.s");
+linked!("segtree_sum_query.s");
+linked!("segtree_min_set.s");
+linked!("segtree_min_query.s");
+linked!("stree_lower_bound.s");
+linked!("stree_has.s");
 
 // Each function as its code takes it: a sequence its address and its element
 // count. `unsafe`, because the certificate holds only where those are a
@@ -137,6 +143,24 @@ mod raw {
     }
     unsafe extern "sysv64" {
         pub unsafe fn iheap_pop_min(buf: *mut u64, buf_len: u64, cap: u64, size: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn segtree_sum_set(tree: *mut u64, tree_len: u64, idx: u64, val: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn segtree_sum_query(tree: *const u64, tree_len: u64, l: u64, r: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn segtree_min_set(tree: *mut u64, tree_len: u64, idx: u64, val: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn segtree_min_query(tree: *const u64, tree_len: u64, l: u64, r: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn stree_lower_bound(buf: *const u64, buf_len: u64, x: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn stree_has(buf: *const u64, buf_len: u64, x: u64) -> u64;
     }
 }
 
@@ -796,4 +820,144 @@ pub fn iheap_pop_min(buf: &mut [u64], cap: u64, size: u64) -> u64 {
     //   the program has no guarded call (refused here otherwise), so it never
     //   exits the process. The room is the platform's to give.
     unsafe { raw::iheap_pop_min(buf.as_mut_ptr(), buf.len() as u64, cap, size) }
+}
+
+/// `owned fn segtree_sum_set` of `lib/native/data/segtree_native.hthr`. STACK: 608 bytes.
+pub fn segtree_sum_set(tree: &mut [u64], idx: u64, val: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `tree`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `tree` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::segtree_sum_set(tree.as_mut_ptr(), tree.len() as u64, idx, val) }
+}
+
+/// `owned fn segtree_sum_query` of `lib/native/data/segtree_native.hthr`. STACK: 672 bytes.
+pub fn segtree_sum_query(tree: &[u64], l: u64, r: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `tree`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::segtree_sum_query(tree.as_ptr(), tree.len() as u64, l, r) }
+}
+
+/// `owned fn segtree_min_set` of `lib/native/data/segtree_native.hthr`. STACK: 624 bytes.
+pub fn segtree_min_set(tree: &mut [u64], idx: u64, val: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `tree`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `tree` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::segtree_min_set(tree.as_mut_ptr(), tree.len() as u64, idx, val) }
+}
+
+/// `owned fn segtree_min_query` of `lib/native/data/segtree_native.hthr`. STACK: 704 bytes.
+pub fn segtree_min_query(tree: &[u64], l: u64, r: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `tree`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::segtree_min_query(tree.as_ptr(), tree.len() as u64, l, r) }
+}
+
+/// `owned fn stree_lower_bound` of `lib/native/data/static_btree_native.hthr`. STACK: 1160 bytes.
+pub fn stree_lower_bound(buf: &[u64], x: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::stree_lower_bound(buf.as_ptr(), buf.len() as u64, x) }
+}
+
+/// `owned fn stree_has` of `lib/native/data/static_btree_native.hthr`. STACK: 1224 bytes.
+pub fn stree_has(buf: &[u64], x: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::stree_has(buf.as_ptr(), buf.len() as u64, x) }
 }

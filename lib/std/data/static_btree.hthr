@@ -1,0 +1,2974 @@
+// Implicit Static B-Tree / S-Tree (`B = 8` keys per 64-byte cache-line node)
+// (Sergey Slotin, *Algorithms for Modern Hardware* / Algorithmica):
+//
+// Representation:
+//   A flat implicit 9-ary search tree stored in `buf: List<u64>` of length
+//   `cap = 8 * num_nodes` (zero pointers!):
+//   - Node `k` (`0 <= k < num_nodes`) occupies the 64-byte cache line
+//     `buf[8*k .. 8*k + 7]` (`8` sorted `u64` keys).
+//   - Child `j` (`0 <= j <= 8`) of node `k` lives at node index
+//     `child(k, j) = 9 * k + j + 1` (root = `0`, children of `0` = `1..9`,
+//     every node `k >= 1` has unique parent `(k - 1) / 9` and child slot
+//     `(k - 1) % 9`).
+//   - Arbitrary sorted inputs of length `n` are padded to `8 * ceil(n / 8)`
+//     slots with `STREE_PAD = u64::MAX` at trailing in-order ranks `n..8*m - 1`,
+//     preserving sortedness across all `u64` values (including `u64::MAX`).
+//
+// Search (`owned fn stree_lower_bound`):
+//   Starting at `node := 0`, `ans := cap`, descends at most 16 cache-line hops
+//   (covering `9^16 > 1.85e15` slots):
+//     - Unrolled 8-way branchless intra-node rank `j = #{t < 8 | buf[8*node + t] < x}`
+//     - Branchless candidate update `ans := if j < 8 { 8*node + j } else { ans }`
+//     - Shift-add descent `node := (node << 3) + node + j + 1` (no `MUL`)
+//   returning the flat buffer index of the first element `>= x`, or `cap` if none.
+//
+// Instantiated on `collection_api.hthr`:
+//   `Member`, `HasKey`, `Len`, `Emptiness`, `HasEmpty`, `Clear`, `SeqRead`, `OrderedSeq`
+// plus `GrindRule` packs and native placement certificates.
+
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import list_words;
+import bitvec;
+import bitvec_bounds;
+import bitvec_nat;
+import bitvec_shift_nat;
+import bitvec_omega;
+import loop;
+import owned;
+import world;
+import solver_laws;
+import collection_api::{Member, HasKey, Emptiness, HasEmpty, Clear, Len, SeqRead, OrderedSeq};
+
+// ===========================================================================
+// 1. Native `owned fn` kernels & placement certificates
+
+// Unrolled 8-way branchless intra-node rank: counts keys in `buf[base .. base+7]` `< x`.
+owned fn stree_scan8(buf: List<u64>, base, x: u64) → u64 {
+    let b0: u64 = if buf.nth(base.toNat()).unwrap_or(0) < x { 1 } else { 0 };
+    let b1: u64 = if buf.nth((base + 1).toNat()).unwrap_or(0) < x { 1 } else { 0 };
+    let b2: u64 = if buf.nth((base + 2).toNat()).unwrap_or(0) < x { 1 } else { 0 };
+    let b3: u64 = if buf.nth((base + 3).toNat()).unwrap_or(0) < x { 1 } else { 0 };
+    let b4: u64 = if buf.nth((base + 4).toNat()).unwrap_or(0) < x { 1 } else { 0 };
+    let b5: u64 = if buf.nth((base + 5).toNat()).unwrap_or(0) < x { 1 } else { 0 };
+    let b6: u64 = if buf.nth((base + 6).toNat()).unwrap_or(0) < x { 1 } else { 0 };
+    let b7: u64 = if buf.nth((base + 7).toNat()).unwrap_or(0) < x { 1 } else { 0 };
+    ((((((b0 + b1) + b2) + b3) + b4) + b5) + b6) + b7
+}
+
+// Branchless B = 8 Implicit Static B-Tree lower bound.
+// Returns flat buffer index `0 <= ans < cap` of the smallest element `>= x`,
+// or `cap` (`buf.len_u64()`) when every element in `buf` is `< x` (or `cap < 8`).
+owned fn stree_lower_bound(buf: List<u64>, x: u64) → u64 {
+    let cap: u64 = buf.len_u64();
+    let num_nodes: u64 = cap >> 3;
+    let mut node: u64 = 0;
+    let mut ans: u64 = cap;
+    let mut fuel: u64 = 16;
+    while node < num_nodes && 0 < fuel decreases fuel.toNat() {
+        fuel := fuel - 1;
+        let base: u64 = node << 3;
+        let j: u64 = stree_scan8(buf, base, x);
+        let next_ans: u64 = if j < 8 { base + j } else { ans };
+        ans := next_ans;
+        node := (node << 3) + node + j + 1;
+    }
+    ans
+}
+
+// Branchless membership test over a full `8 * m` static B-tree buffer:
+// returns `1` if `x` occurs in `buf`, else `0`.
+owned fn stree_has(buf: List<u64>, x: u64) → u64 {
+    let cap: u64 = buf.len_u64();
+    let pos: u64 = stree_lower_bound(buf, x);
+    if pos < cap {
+        if buf.nth(pos.toNat()).unwrap_or(0) == x { 1 } else { 0 }
+    } else {
+        0
+    }
+}
+
+theorem stree_lower_bound_placed():
+    owned::place_prog_ok(stree_lower_bound::schema, stree_lower_bound::program) = True {
+    stree_lower_bound::placed
+}
+
+theorem stree_has_placed():
+    owned::place_prog_ok(stree_has::schema, stree_has::program) = True {
+    stree_has::placed
+}
+
+// ===========================================================================
+// 2. Arithmetic helpers (`9^16 <= 2^56 < 2^64`, `div`/`mod` by 8 and 9)
+
+theorem pow9_succ(k: Nat): Nat::pow(9, k + 1) = 9 * Nat::pow(9, k) {
+    let e: (Nat::pow(9, k + 1) = Nat::pow(9, k) * 9) = refl;
+    trans(e, Nat::mul_comm(Nat::pow(9, k), 9))
+}
+
+theorem pow2_add_step(a, b: Nat): Nat::pow(2, a + b) = Nat::pow(2, a) * Nat::pow(2, b) {
+    Nat::pow_add(2, a, b)
+}
+
+theorem pow9_two_k_le_pow2_seven_k(k: Nat): Nat::pow(9, 2 * k) <= Nat::pow(2, 7 * k) {
+    match k {
+        Zero => Nat::le_refl(1),
+        Succ(m) => {
+            let ih = pow9_two_k_le_pow2_seven_k(m);
+            let e9: (2 * Succ(m) = 2 * m + 2) = { omega };
+            let l1: (Nat::pow(9, 2 * Succ(m)) = Nat::pow(9, 2 * m) * 81) =
+                trans(cong_fn(λ e => Nat::pow(9, e), e9), Nat::pow_add(9, 2 * m, 2));
+            let e2: (7 * Succ(m) = 7 * m + 7) = { omega };
+            let r1: (Nat::pow(2, 7 * Succ(m)) = Nat::pow(2, 7 * m) * 128) =
+                trans(cong_fn(λ e => Nat::pow(2, e), e2), Nat::pow_add(2, 7 * m, 7));
+            let c1: (Nat::pow(9, 2 * m) * 81 = 81 * Nat::pow(9, 2 * m)) = Nat::mul_comm(Nat::pow(9, 2 * m), 81);
+            let c2: (Nat::pow(2, 7 * m) * 128 = 128 * Nat::pow(2, 7 * m)) = Nat::mul_comm(Nat::pow(2, 7 * m), 128);
+            omega(ih, l1, r1, c1, c2)
+        },
+    }
+}
+
+theorem pow9_16_le_pow2_56(): Nat::pow(9, 16) <= Nat::pow(2, 56) {
+    pow9_two_k_le_pow2_seven_k(8)
+}
+
+theorem pow2_64_eq_256_mul_pow2_56(): Nat::pow(2, 64) = 256 * Nat::pow(2, 56) {
+    let e: (64 = 56 + 8) = refl;
+    let p: (Nat::pow(2, 64) = Nat::pow(2, 56) * 256) =
+        trans(cong_fn(λ k => Nat::pow(2, k), e), Nat::pow_add(2, 56, 8));
+    trans(p, Nat::mul_comm(Nat::pow(2, 56), 256))
+}
+
+theorem pow9_16_mul9_lt_pow2_64(k: Nat, lt: k < Nat::pow(9, 16)):
+    9 * k + 9 < Nat::pow(2, 64) {
+    let le56 = pow9_16_le_pow2_56();
+    let e64 = pow2_64_eq_256_mul_pow2_56();
+    let pos56: (1 <= Nat::pow(2, 56)) = Nat::one_le_pow(2, 56, { omega });
+    omega(lt, le56, e64, pos56)
+}
+
+theorem pow9_16_lt_pow2_64(): Nat::pow(9, 16) < Nat::pow(2, 64) {
+    let le56 = pow9_16_le_pow2_56();
+    let e64 = pow2_64_eq_256_mul_pow2_56();
+    let pos56: (1 <= Nat::pow(2, 56)) = Nat::one_le_pow(2, 56, { omega });
+    omega(le56, e64, pos56)
+}
+
+theorem pow9_16_pos(): 0 < Nat::pow(9, 16) {
+    let p: (1 <= Nat::pow(9, 16)) = Nat::one_le_pow(9, 16, { omega });
+    omega(p)
+}
+
+// ===========================================================================
+// 3. Implicit 9-ary tree geometry (`0 .. m - 1`, `B = 8` keys per node)
+
+fn stree_child(k, j: Nat) → Nat { 9 * k + j + 1 }
+
+fn stree_parent(k: Nat) → Nat { (k - 1).div(9) }
+
+fn stree_cslot(k: Nat) → Nat { (k - 1).mod(9) }
+
+theorem div9_mul_add(k, j: Nat, hj: j < 9): (9 * k + j).div(9) = k {
+    let parts: (k * 9 + j = 9 * k + j) = { omega };
+    ((9 * k + j).div_mod_unique(9, k, j, parts, hj)).left
+}
+
+theorem mod9_mul_add(k, j: Nat, hj: j < 9): (9 * k + j).mod(9) = j {
+    let parts: (k * 9 + j = 9 * k + j) = { omega };
+    ((9 * k + j).div_mod_unique(9, k, j, parts, hj)).right
+}
+
+theorem div8_mul_add(k, j: Nat, hj: j < 8): (8 * k + j).div(8) = k {
+    let parts: (k * 8 + j = 8 * k + j) = { omega };
+    ((8 * k + j).div_mod_unique(8, k, j, parts, hj)).left
+}
+
+theorem mod8_mul_add(k, j: Nat, hj: j < 8): (8 * k + j).mod(8) = j {
+    let parts: (k * 8 + j = 8 * k + j) = { omega };
+    ((8 * k + j).div_mod_unique(8, k, j, parts, hj)).right
+}
+
+theorem stree_parent_child(k, j: Nat, hj: j < 9): stree_parent(stree_child(k, j)) = k {
+    let sub: ((9 * k + j + 1) - 1 = 9 * k + j) = { omega };
+    trans(cong_fn(λ v => v.div(9), sub), div9_mul_add(k, j, hj))
+}
+
+theorem stree_cslot_child(k, j: Nat, hj: j < 9): stree_cslot(stree_child(k, j)) = j {
+    let sub: ((9 * k + j + 1) - 1 = 9 * k + j) = { omega };
+    trans(cong_fn(λ v => v.mod(9), sub), mod9_mul_add(k, j, hj))
+}
+
+theorem stree_cslot_lt(k: Nat): stree_cslot(k) < 9 {
+    (k - 1).mod_lt(9, divisor_pos := { omega })
+}
+
+theorem stree_child_parent(k: Nat, pos: 0 < k):
+    stree_child(stree_parent(k), stree_cslot(k)) = k {
+    let dm: ((k - 1).div(9) * 9 + (k - 1).mod(9) = k - 1) = (k - 1).div_mul_add_mod(9);
+    omega(pos, dm)
+}
+
+theorem stree_parent_lt(k: Nat, pos: 0 < k): stree_parent(k) < k {
+    let cp = stree_child_parent(k, pos);
+    omega(cp)
+}
+
+theorem div9_lt_succ(m: Nat): m.div(9) < Succ(m) {
+    let dm: (m.div(9) * 9 + m.mod(9) = m) = m.div_mul_add_mod(9);
+    omega(dm)
+}
+
+// Number of nodes in the 9-ary subtree rooted at `k` within `0 .. m - 1`.
+fn stree_nodes(m, k: Nat) → Nat decreases m - k {
+    match m.le_dec(k) {
+        Inl(_) => 0,
+        Inr(_) =>
+            1
+            + stree_nodes(m, 9 * k + 1)
+            + stree_nodes(m, 9 * k + 2)
+            + stree_nodes(m, 9 * k + 3)
+            + stree_nodes(m, 9 * k + 4)
+            + stree_nodes(m, 9 * k + 5)
+            + stree_nodes(m, 9 * k + 6)
+            + stree_nodes(m, 9 * k + 7)
+            + stree_nodes(m, 9 * k + 8)
+            + stree_nodes(m, 9 * k + 9),
+    }
+}
+
+theorem stree_nodes_ge(m, k: Nat, ge: m <= k): stree_nodes(m, k) = 0 {
+    rewrite stree_nodes::unfold(m, k);
+    match m.le_dec(k) {
+        Inl(_) => refl,
+        Inr(nle) => false_elim(nle(ge)),
+    }
+}
+
+theorem stree_nodes_step(m, k: Nat, lt: k < m):
+    stree_nodes(m, k) =
+        1
+        + stree_nodes(m, 9 * k + 1)
+        + stree_nodes(m, 9 * k + 2)
+        + stree_nodes(m, 9 * k + 3)
+        + stree_nodes(m, 9 * k + 4)
+        + stree_nodes(m, 9 * k + 5)
+        + stree_nodes(m, 9 * k + 6)
+        + stree_nodes(m, 9 * k + 7)
+        + stree_nodes(m, 9 * k + 8)
+        + stree_nodes(m, 9 * k + 9) {
+    rewrite stree_nodes::unfold(m, k);
+    match m.le_dec(k) {
+        Inl(bad) => { let ff: False = omega(lt, bad); false_elim(ff) },
+        Inr(_) => refl,
+    }
+}
+
+// 9-ary ancestor predicate: `k` is an ancestor of `p` (inclusive, `0`-indexed).
+fn is_anc9(k, p: Nat) → Bool decreases p {
+    match Nat::eq_dec(k, p) {
+        Inl(_) => True,
+        Inr(_) => match p {
+            Zero => False,
+            Succ(pm) => is_anc9(k, pm.div(9)),
+        },
+    }
+    on ?dec1 := div9_lt_succ(pm);
+}
+
+theorem is_anc9_self(k: Nat): is_anc9(k, k) = True {
+    rewrite is_anc9::unfold(k, k);
+    match Nat::eq_dec(k, k) {
+        Inl(_) => refl,
+        Inr(ne) => false_elim(ne(refl)),
+    }
+}
+
+theorem is_anc9_zero_p(k: Nat, pos: 0 < k): is_anc9(k, 0) = False {
+    rewrite is_anc9::unfold(k, 0);
+    match Nat::eq_dec(k, 0) {
+        Inl(eq) => { let ff: False = omega(pos, eq); false_elim(ff) },
+        Inr(_) => refl,
+    }
+}
+
+theorem is_anc9_step(k, p: Nat, pos: 0 < p, ne: k ≠ p):
+    is_anc9(k, p) = is_anc9(k, stree_parent(p)) {
+    match p as λ q => 0 < q → k ≠ q → is_anc9(k, q) = is_anc9(k, stree_parent(q)) {
+        Zero => λ hp _ => { let ff: False = omega(hp); false_elim(ff) },
+        Succ(pm) => λ _ hne => {
+            rewrite is_anc9::unfold(k, Succ(pm));
+            match Nat::eq_dec(k, Succ(pm)) {
+                Inl(eq) => false_elim(hne(eq)),
+                Inr(_) => {
+                    let e: (Succ(pm) - 1 = pm) = { omega };
+                    cong_fn(λ v => is_anc9(k, v.div(9)), sym(e))
+                },
+            }
+        },
+    }(pos, ne)
+}
+
+theorem is_anc9_gt_false(k, p: Nat, gt: p < k): is_anc9(k, p) = False decreases p {
+    match p as λ q => q < k → is_anc9(k, q) = False {
+        Zero => λ hlt => is_anc9_zero_p(k, hlt),
+        Succ(pm) => λ hlt => {
+            let ne: (k ≠ Succ(pm)) = λ eq => { omega(hlt, eq) };
+            let par_lt: (stree_parent(Succ(pm)) < Succ(pm)) = stree_parent_lt(Succ(pm), { omega });
+            trans(is_anc9_step(k, Succ(pm), { omega }, ne),
+                is_anc9_gt_false(k, stree_parent(Succ(pm)), { omega(hlt, par_lt) }))
+        },
+    }(gt)
+}
+
+theorem is_anc9_root(p: Nat): is_anc9(0, p) = True decreases p {
+    match p {
+        Zero => is_anc9_self(0),
+        Succ(pm) => {
+            let ne: (0 ≠ Succ(pm)) = λ eq => { omega(eq) };
+            let par_lt: (stree_parent(Succ(pm)) < Succ(pm)) = stree_parent_lt(Succ(pm), { omega });
+            trans(is_anc9_step(0, Succ(pm), { omega }, ne), is_anc9_root(stree_parent(Succ(pm))))
+        },
+    }
+    on ?dec1 := par_lt;
+}
+
+theorem is_anc9_other_child_false(k, j, p: Nat, par_eq: stree_parent(p) = k, pos: 0 < p,
+    ne: 9 * k + j + 1 ≠ p): is_anc9(9 * k + j + 1, p) = False {
+    trans(is_anc9_step(9 * k + j + 1, p, pos, ne),
+        trans(cong_fn(λ v => is_anc9(9 * k + j + 1, v), par_eq),
+            is_anc9_gt_false(9 * k + j + 1, k, { omega })))
+}
+
+// Helper for the direct-child case of `is_anc9_children_sum`.
+theorem is_anc9_direct_child_sum(k, cs, p: Nat, par_eq: stree_parent(p) = k, pos: 0 < p,
+    p_eq: p = 9 * k + cs + 1, hcs: cs < 9):
+    Nat::of_bit(is_anc9(9 * k + 1, p))
+    + Nat::of_bit(is_anc9(9 * k + 2, p))
+    + Nat::of_bit(is_anc9(9 * k + 3, p))
+    + Nat::of_bit(is_anc9(9 * k + 4, p))
+    + Nat::of_bit(is_anc9(9 * k + 5, p))
+    + Nat::of_bit(is_anc9(9 * k + 6, p))
+    + Nat::of_bit(is_anc9(9 * k + 7, p))
+    + Nat::of_bit(is_anc9(9 * k + 8, p))
+    + Nat::of_bit(is_anc9(9 * k + 9, p)) = 1 {
+    let f_of: ((j: Nat) → j ≠ cs → is_anc9(9 * k + j + 1, p) = False) = λ j jne =>
+        is_anc9_other_child_false(k, j, p, par_eq, pos, λ eq => jne({ omega(eq, p_eq) }));
+    let t_of: ((j: Nat) → j = cs → is_anc9(9 * k + j + 1, p) = True) = λ j jeq => {
+        let peq: (9 * k + j + 1 = p) = { omega(p_eq, jeq) };
+        rewrite peq;
+        is_anc9_self(p)
+    };
+    match cs as λ c => c = cs →
+        Nat::of_bit(is_anc9(9 * k + 1, p))
+        + Nat::of_bit(is_anc9(9 * k + 2, p))
+        + Nat::of_bit(is_anc9(9 * k + 3, p))
+        + Nat::of_bit(is_anc9(9 * k + 4, p))
+        + Nat::of_bit(is_anc9(9 * k + 5, p))
+        + Nat::of_bit(is_anc9(9 * k + 6, p))
+        + Nat::of_bit(is_anc9(9 * k + 7, p))
+        + Nat::of_bit(is_anc9(9 * k + 8, p))
+        + Nat::of_bit(is_anc9(9 * k + 9, p)) = 1 {
+        Zero => λ h => {
+            let b0 = t_of(0, h);
+            let b1 = f_of(1, λ e => { omega(e, h) });
+            let b2 = f_of(2, λ e => { omega(e, h) });
+            let b3 = f_of(3, λ e => { omega(e, h) });
+            let b4 = f_of(4, λ e => { omega(e, h) });
+            let b5 = f_of(5, λ e => { omega(e, h) });
+            let b6 = f_of(6, λ e => { omega(e, h) });
+            let b7 = f_of(7, λ e => { omega(e, h) });
+            let b8 = f_of(8, λ e => { omega(e, h) });
+            rewrite b0, b1, b2, b3, b4, b5, b6, b7, b8;
+            refl
+        },
+        Succ(Zero) => λ h => {
+            let b0 = f_of(0, λ e => { omega(e, h) });
+            let b1 = t_of(1, h);
+            let b2 = f_of(2, λ e => { omega(e, h) });
+            let b3 = f_of(3, λ e => { omega(e, h) });
+            let b4 = f_of(4, λ e => { omega(e, h) });
+            let b5 = f_of(5, λ e => { omega(e, h) });
+            let b6 = f_of(6, λ e => { omega(e, h) });
+            let b7 = f_of(7, λ e => { omega(e, h) });
+            let b8 = f_of(8, λ e => { omega(e, h) });
+            rewrite b0, b1, b2, b3, b4, b5, b6, b7, b8;
+            refl
+        },
+        Succ(Succ(Zero)) => λ h => {
+            let b0 = f_of(0, λ e => { omega(e, h) });
+            let b1 = f_of(1, λ e => { omega(e, h) });
+            let b2 = t_of(2, h);
+            let b3 = f_of(3, λ e => { omega(e, h) });
+            let b4 = f_of(4, λ e => { omega(e, h) });
+            let b5 = f_of(5, λ e => { omega(e, h) });
+            let b6 = f_of(6, λ e => { omega(e, h) });
+            let b7 = f_of(7, λ e => { omega(e, h) });
+            let b8 = f_of(8, λ e => { omega(e, h) });
+            rewrite b0, b1, b2, b3, b4, b5, b6, b7, b8;
+            refl
+        },
+        Succ(Succ(Succ(Zero))) => λ h => {
+            let b0 = f_of(0, λ e => { omega(e, h) });
+            let b1 = f_of(1, λ e => { omega(e, h) });
+            let b2 = f_of(2, λ e => { omega(e, h) });
+            let b3 = t_of(3, h);
+            let b4 = f_of(4, λ e => { omega(e, h) });
+            let b5 = f_of(5, λ e => { omega(e, h) });
+            let b6 = f_of(6, λ e => { omega(e, h) });
+            let b7 = f_of(7, λ e => { omega(e, h) });
+            let b8 = f_of(8, λ e => { omega(e, h) });
+            rewrite b0, b1, b2, b3, b4, b5, b6, b7, b8;
+            refl
+        },
+        Succ(Succ(Succ(Succ(Zero)))) => λ h => {
+            let b0 = f_of(0, λ e => { omega(e, h) });
+            let b1 = f_of(1, λ e => { omega(e, h) });
+            let b2 = f_of(2, λ e => { omega(e, h) });
+            let b3 = f_of(3, λ e => { omega(e, h) });
+            let b4 = t_of(4, h);
+            let b5 = f_of(5, λ e => { omega(e, h) });
+            let b6 = f_of(6, λ e => { omega(e, h) });
+            let b7 = f_of(7, λ e => { omega(e, h) });
+            let b8 = f_of(8, λ e => { omega(e, h) });
+            rewrite b0, b1, b2, b3, b4, b5, b6, b7, b8;
+            refl
+        },
+        Succ(Succ(Succ(Succ(Succ(Zero))))) => λ h => {
+            let b0 = f_of(0, λ e => { omega(e, h) });
+            let b1 = f_of(1, λ e => { omega(e, h) });
+            let b2 = f_of(2, λ e => { omega(e, h) });
+            let b3 = f_of(3, λ e => { omega(e, h) });
+            let b4 = f_of(4, λ e => { omega(e, h) });
+            let b5 = t_of(5, h);
+            let b6 = f_of(6, λ e => { omega(e, h) });
+            let b7 = f_of(7, λ e => { omega(e, h) });
+            let b8 = f_of(8, λ e => { omega(e, h) });
+            rewrite b0, b1, b2, b3, b4, b5, b6, b7, b8;
+            refl
+        },
+        Succ(Succ(Succ(Succ(Succ(Succ(Zero)))))) => λ h => {
+            let b0 = f_of(0, λ e => { omega(e, h) });
+            let b1 = f_of(1, λ e => { omega(e, h) });
+            let b2 = f_of(2, λ e => { omega(e, h) });
+            let b3 = f_of(3, λ e => { omega(e, h) });
+            let b4 = f_of(4, λ e => { omega(e, h) });
+            let b5 = f_of(5, λ e => { omega(e, h) });
+            let b6 = t_of(6, h);
+            let b7 = f_of(7, λ e => { omega(e, h) });
+            let b8 = f_of(8, λ e => { omega(e, h) });
+            rewrite b0, b1, b2, b3, b4, b5, b6, b7, b8;
+            refl
+        },
+        Succ(Succ(Succ(Succ(Succ(Succ(Succ(Zero))))))) => λ h => {
+            let b0 = f_of(0, λ e => { omega(e, h) });
+            let b1 = f_of(1, λ e => { omega(e, h) });
+            let b2 = f_of(2, λ e => { omega(e, h) });
+            let b3 = f_of(3, λ e => { omega(e, h) });
+            let b4 = f_of(4, λ e => { omega(e, h) });
+            let b5 = f_of(5, λ e => { omega(e, h) });
+            let b6 = f_of(6, λ e => { omega(e, h) });
+            let b7 = t_of(7, h);
+            let b8 = f_of(8, λ e => { omega(e, h) });
+            rewrite b0, b1, b2, b3, b4, b5, b6, b7, b8;
+            refl
+        },
+        Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Zero)))))))) => λ h => {
+            let b0 = f_of(0, λ e => { omega(e, h) });
+            let b1 = f_of(1, λ e => { omega(e, h) });
+            let b2 = f_of(2, λ e => { omega(e, h) });
+            let b3 = f_of(3, λ e => { omega(e, h) });
+            let b4 = f_of(4, λ e => { omega(e, h) });
+            let b5 = f_of(5, λ e => { omega(e, h) });
+            let b6 = f_of(6, λ e => { omega(e, h) });
+            let b7 = f_of(7, λ e => { omega(e, h) });
+            let b8 = t_of(8, h);
+            rewrite b0, b1, b2, b3, b4, b5, b6, b7, b8;
+            refl
+        },
+        Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(_))))))))) => λ h => {
+            let ff: False = omega(hcs, h);
+            false_elim(ff)
+        },
+    }(refl)
+}
+
+// 9-ary ancestor partition: for `k < p`, `k` is an ancestor of `p` iff
+// exactly one of its 9 children `9*k + 1 .. 9*k + 9` is an ancestor of `p`.
+theorem is_anc9_children_sum(k, p: Nat, lt: k < p):
+    Nat::of_bit(is_anc9(9 * k + 1, p))
+    + Nat::of_bit(is_anc9(9 * k + 2, p))
+    + Nat::of_bit(is_anc9(9 * k + 3, p))
+    + Nat::of_bit(is_anc9(9 * k + 4, p))
+    + Nat::of_bit(is_anc9(9 * k + 5, p))
+    + Nat::of_bit(is_anc9(9 * k + 6, p))
+    + Nat::of_bit(is_anc9(9 * k + 7, p))
+    + Nat::of_bit(is_anc9(9 * k + 8, p))
+    + Nat::of_bit(is_anc9(9 * k + 9, p)) = Nat::of_bit(is_anc9(k, p)) decreases p {
+    let p_pos: (0 < p) = { omega(lt) };
+    let par = stree_parent(p);
+    let cs = stree_cslot(p);
+    let hcs: (cs < 9) = stree_cslot_lt(p);
+    let cp: (9 * par + cs + 1 = p) = stree_child_parent(p, p_pos);
+    let par_lt: (par < p) = stree_parent_lt(p, p_pos);
+    let ne_kp: (k ≠ p) = λ eq => { omega(lt, eq) };
+    let sk: (is_anc9(k, p) = is_anc9(k, par)) = is_anc9_step(k, p, p_pos, ne_kp);
+    match Nat::eq_dec(par, k) {
+        Inl(eq_pk) => {
+            let tk: (is_anc9(k, p) = True) = trans(sk, trans(cong_fn(λ v => is_anc9(k, v), eq_pk), is_anc9_self(k)));
+            let rhs: (Nat::of_bit(is_anc9(k, p)) = 1) = cong_fn(Nat::of_bit, tk);
+            let p_eq: (p = 9 * k + cs + 1) = { omega(cp, eq_pk) };
+            trans(is_anc9_direct_child_sum(k, cs, p, eq_pk, p_pos, p_eq, hcs), sym(rhs))
+        },
+        Inr(ne_pk) => match (k + 1).le_dec(par) {
+            Inl(k_lt_par) => {
+                // `k < par` implies `9*k + j + 1 < 9*par + cs + 1 = p` for all `j < 9`.
+                let s1 = is_anc9_step(9 * k + 1, p, p_pos, λ e => { omega(e, cp, k_lt_par) });
+                let s2 = is_anc9_step(9 * k + 2, p, p_pos, λ e => { omega(e, cp, k_lt_par) });
+                let s3 = is_anc9_step(9 * k + 3, p, p_pos, λ e => { omega(e, cp, k_lt_par) });
+                let s4 = is_anc9_step(9 * k + 4, p, p_pos, λ e => { omega(e, cp, k_lt_par) });
+                let s5 = is_anc9_step(9 * k + 5, p, p_pos, λ e => { omega(e, cp, k_lt_par) });
+                let s6 = is_anc9_step(9 * k + 6, p, p_pos, λ e => { omega(e, cp, k_lt_par) });
+                let s7 = is_anc9_step(9 * k + 7, p, p_pos, λ e => { omega(e, cp, k_lt_par) });
+                let s8 = is_anc9_step(9 * k + 8, p, p_pos, λ e => { omega(e, cp, k_lt_par) });
+                let s9 = is_anc9_step(9 * k + 9, p, p_pos, λ e => { omega(e, cp, k_lt_par) });
+                let ih = is_anc9_children_sum(k, par, k_lt_par);
+                rewrite s1, s2, s3, s4, s5, s6, s7, s8, s9, sk;
+                ih
+            },
+            Inr(not_lt) => {
+                // `par < k` implies `p <= 9*k < 9*k + j + 1` for all `j < 9`.
+                let par_lt_k: (par < k) = { omega(not_lt, ne_pk) };
+                let fk: (is_anc9(k, p) = False) = trans(sk, is_anc9_gt_false(k, par, par_lt_k));
+                let f1 = is_anc9_gt_false(9 * k + 1, p, { omega(cp, hcs, par_lt_k) });
+                let f2 = is_anc9_gt_false(9 * k + 2, p, { omega(cp, hcs, par_lt_k) });
+                let f3 = is_anc9_gt_false(9 * k + 3, p, { omega(cp, hcs, par_lt_k) });
+                let f4 = is_anc9_gt_false(9 * k + 4, p, { omega(cp, hcs, par_lt_k) });
+                let f5 = is_anc9_gt_false(9 * k + 5, p, { omega(cp, hcs, par_lt_k) });
+                let f6 = is_anc9_gt_false(9 * k + 6, p, { omega(cp, hcs, par_lt_k) });
+                let f7 = is_anc9_gt_false(9 * k + 7, p, { omega(cp, hcs, par_lt_k) });
+                let f8 = is_anc9_gt_false(9 * k + 8, p, { omega(cp, hcs, par_lt_k) });
+                let f9 = is_anc9_gt_false(9 * k + 9, p, { omega(cp, hcs, par_lt_k) });
+                rewrite f1, f2, f3, f4, f5, f6, f7, f8, f9, fk;
+                refl
+            },
+        },
+    }
+    on ?dec1 := par_lt;
+}
+
+// Adding node `m` increments `stree_nodes(m, k)` by `1` iff `k` is an ancestor of `m`.
+theorem stree_nodes_succ_fuel(fuel, m: Nat):
+    (k: Nat) → (m + 1) - k <= fuel →
+    stree_nodes(m + 1, k) = stree_nodes(m, k) + Nat::of_bit(is_anc9(k, m)) {
+    match fuel {
+        Zero => λ k hfl => {
+            let gt: (m < k) = { omega(hfl) };
+            let z1 = stree_nodes_ge(m + 1, k, { omega(gt) });
+            let z0 = stree_nodes_ge(m, k, { omega(gt) });
+            let fa = is_anc9_gt_false(k, m, gt);
+            rewrite z1, z0, fa;
+            refl
+        },
+        Succ(f) => λ k hfl => match (m + 1).le_dec(k) {
+            Inl(gt) => {
+                let z1 = stree_nodes_ge(m + 1, k, gt);
+                let z0 = stree_nodes_ge(m, k, { omega(gt) });
+                let fa = is_anc9_gt_false(k, m, { omega(gt) });
+                rewrite z1, z0, fa;
+                refl
+            },
+            Inr(le_m) => match Nat::eq_dec(k, m) as λ _ =>
+                stree_nodes(m + 1, k) = stree_nodes(m, k) + Nat::of_bit(is_anc9(k, m)) {
+                Inl(eq) => {
+                    let s1 = stree_nodes_step(m + 1, k, { omega(eq) });
+                    let z1 = stree_nodes_ge(m + 1, 9 * k + 1, { omega(eq) });
+                    let z2 = stree_nodes_ge(m + 1, 9 * k + 2, { omega(eq) });
+                    let z3 = stree_nodes_ge(m + 1, 9 * k + 3, { omega(eq) });
+                    let z4 = stree_nodes_ge(m + 1, 9 * k + 4, { omega(eq) });
+                    let z5 = stree_nodes_ge(m + 1, 9 * k + 5, { omega(eq) });
+                    let z6 = stree_nodes_ge(m + 1, 9 * k + 6, { omega(eq) });
+                    let z7 = stree_nodes_ge(m + 1, 9 * k + 7, { omega(eq) });
+                    let z8 = stree_nodes_ge(m + 1, 9 * k + 8, { omega(eq) });
+                    let z9 = stree_nodes_ge(m + 1, 9 * k + 9, { omega(eq) });
+                    let z0 = stree_nodes_ge(m, k, { omega(eq) });
+                    let ta: (is_anc9(k, m) = True) = rewrite(sym(eq), is_anc9_self(k));
+                    let b1: (Nat::of_bit(is_anc9(k, m)) = 1) = cong_fn(Nat::of_bit, ta);
+                    omega(s1, z1, z2, z3, z4, z5, z6, z7, z8, z9, z0, b1)
+                },
+                Inr(ne) => {
+                    let k_lt_m: (k < m) = { omega(le_m, ne) };
+                    let s1 = stree_nodes_step(m + 1, k, { omega(k_lt_m) });
+                    let s0 = stree_nodes_step(m, k, k_lt_m);
+                    let ih1 = stree_nodes_succ_fuel(f, m, 9 * k + 1, { omega(k_lt_m, hfl) });
+                    let ih2 = stree_nodes_succ_fuel(f, m, 9 * k + 2, { omega(k_lt_m, hfl) });
+                    let ih3 = stree_nodes_succ_fuel(f, m, 9 * k + 3, { omega(k_lt_m, hfl) });
+                    let ih4 = stree_nodes_succ_fuel(f, m, 9 * k + 4, { omega(k_lt_m, hfl) });
+                    let ih5 = stree_nodes_succ_fuel(f, m, 9 * k + 5, { omega(k_lt_m, hfl) });
+                    let ih6 = stree_nodes_succ_fuel(f, m, 9 * k + 6, { omega(k_lt_m, hfl) });
+                    let ih7 = stree_nodes_succ_fuel(f, m, 9 * k + 7, { omega(k_lt_m, hfl) });
+                    let ih8 = stree_nodes_succ_fuel(f, m, 9 * k + 8, { omega(k_lt_m, hfl) });
+                    let ih9 = stree_nodes_succ_fuel(f, m, 9 * k + 9, { omega(k_lt_m, hfl) });
+                    let part = is_anc9_children_sum(k, m, k_lt_m);
+                    omega(s1, s0, ih1, ih2, ih3, ih4, ih5, ih6, ih7, ih8, ih9, part)
+                },
+            },
+        },
+    }
+}
+
+theorem stree_nodes_succ(m, k: Nat):
+    stree_nodes(m + 1, k) = stree_nodes(m, k) + Nat::of_bit(is_anc9(k, m)) {
+    stree_nodes_succ_fuel((m + 1) - k, m, k, Nat::le_refl((m + 1) - k))
+}
+
+// Root subtree covers all `m` nodes!
+theorem stree_nodes_root(m: Nat): stree_nodes(m, 0) = m {
+    match m {
+        Zero => stree_nodes_ge(0, 0, Nat::le_refl(0)),
+        Succ(m0) => {
+            let ih = stree_nodes_root(m0);
+            let st = stree_nodes_succ(m0, 0);
+            let a0 = is_anc9_root(m0);
+            let b0: (Nat::of_bit(is_anc9(0, m0)) = 1) = cong_fn(Nat::of_bit, a0);
+            let res: (stree_nodes(m0 + 1, 0) = m0 + 1) = { omega(ih, st, b0) };
+            res
+        },
+    }
+}
+
+// ===========================================================================
+// 4. In-order intervals & flat-slot <-> sorted-rank bijection (`0 .. 8*m - 1`)
+
+// Number of keys in subtree `k` strictly before child `j` (`0 <= j <= 8`).
+fn stree_prefix(m, k, j: Nat) → Nat {
+    match j {
+        Zero => 0,
+        Succ(j0) => stree_prefix(m, k, j0) + 8 * stree_nodes(m, 9 * k + j0 + 1) + 1,
+    }
+}
+
+// In-order interval `[stree_lo(m, k), stree_hi(m, k))` owned by node `k`.
+fn stree_lo(m, k: Nat) → Nat decreases k {
+    match k {
+        Zero => 0,
+        Succ(km) => stree_lo(m, km.div(9)) + stree_prefix(m, km.div(9), km.mod(9)),
+    }
+    on ?dec1 := div9_lt_succ(km);
+}
+
+fn stree_hi(m, k: Nat) → Nat { stree_lo(m, k) + 8 * stree_nodes(m, k) }
+
+// Sorted rank of key `(k, j)` (`0 <= j < 8`) in an `m`-node static B-tree.
+fn stree_key_rank(m, k, j: Nat) → Nat {
+    stree_lo(m, k) + stree_prefix(m, k, j) + 8 * stree_nodes(m, 9 * k + j + 1)
+}
+
+// Sorted rank of flat buffer slot `pos` (`pos = 8 * node + lane`).
+fn stree_to_rank(m, pos: Nat) → Nat {
+    stree_key_rank(m, pos.div(8), pos.mod(8))
+}
+
+theorem stree_lo_zero(m: Nat): stree_lo(m, 0) = 0 {
+    stree_lo::unfold(m, 0)
+}
+
+theorem stree_hi_zero(m: Nat): stree_hi(m, 0) = 8 * m {
+    let l0 = stree_lo_zero(m);
+    let r0 = stree_nodes_root(m);
+    let e: (stree_hi(m, 0) = stree_lo(m, 0) + 8 * stree_nodes(m, 0)) = refl;
+    omega(e, l0, r0)
+}
+
+theorem stree_lo_child(m, k, j: Nat, hj: j < 9):
+    stree_lo(m, 9 * k + j + 1) = stree_lo(m, k) + stree_prefix(m, k, j) {
+    let e_succ: (9 * k + j + 1 = Succ(9 * k + j)) = { omega };
+    rewrite e_succ;
+    rewrite stree_lo::unfold(m, Succ(9 * k + j));
+    let d = div9_mul_add(k, j, hj);
+    let r = mod9_mul_add(k, j, hj);
+    rewrite d, r;
+    refl
+}
+
+theorem stree_lo_child_succ(m, k, j: Nat, hj: j < 8):
+    stree_lo(m, 9 * k + (j + 1) + 1) = stree_key_rank(m, k, j) + 1 {
+    let lc = stree_lo_child(m, k, j + 1, { omega(hj) });
+    let ep: (stree_prefix(m, k, j + 1) = stree_prefix(m, k, j) + 8 * stree_nodes(m, 9 * k + j + 1) + 1) = refl;
+    let er: (stree_key_rank(m, k, j) = stree_lo(m, k) + stree_prefix(m, k, j) + 8 * stree_nodes(m, 9 * k + j + 1)) = refl;
+    omega(lc, ep, er)
+}
+
+theorem stree_hi_child_lt8(m, k, j: Nat, hj: j < 8):
+    stree_hi(m, 9 * k + j + 1) = stree_key_rank(m, k, j) {
+    let lc = stree_lo_child(m, k, j, { omega(hj) });
+    let eh: (stree_hi(m, 9 * k + j + 1) = stree_lo(m, 9 * k + j + 1) + 8 * stree_nodes(m, 9 * k + j + 1)) = refl;
+    let er: (stree_key_rank(m, k, j) = stree_lo(m, k) + stree_prefix(m, k, j) + 8 * stree_nodes(m, 9 * k + j + 1)) = refl;
+    omega(lc, eh, er)
+}
+
+theorem stree_prefix_eight(m, k: Nat):
+    stree_prefix(m, k, 8) =
+        8
+        + 8 * stree_nodes(m, 9 * k + 1)
+        + 8 * stree_nodes(m, 9 * k + 2)
+        + 8 * stree_nodes(m, 9 * k + 3)
+        + 8 * stree_nodes(m, 9 * k + 4)
+        + 8 * stree_nodes(m, 9 * k + 5)
+        + 8 * stree_nodes(m, 9 * k + 6)
+        + 8 * stree_nodes(m, 9 * k + 7)
+        + 8 * stree_nodes(m, 9 * k + 8) {
+    let p0: (stree_prefix(m, k, 0) = 0) = refl;
+    let p1: (stree_prefix(m, k, 1) = stree_prefix(m, k, 0) + 8 * stree_nodes(m, 9 * k + 1) + 1) = refl;
+    let p2: (stree_prefix(m, k, 2) = stree_prefix(m, k, 1) + 8 * stree_nodes(m, 9 * k + 2) + 1) = refl;
+    let p3: (stree_prefix(m, k, 3) = stree_prefix(m, k, 2) + 8 * stree_nodes(m, 9 * k + 3) + 1) = refl;
+    let p4: (stree_prefix(m, k, 4) = stree_prefix(m, k, 3) + 8 * stree_nodes(m, 9 * k + 4) + 1) = refl;
+    let p5: (stree_prefix(m, k, 5) = stree_prefix(m, k, 4) + 8 * stree_nodes(m, 9 * k + 5) + 1) = refl;
+    let p6: (stree_prefix(m, k, 6) = stree_prefix(m, k, 5) + 8 * stree_nodes(m, 9 * k + 6) + 1) = refl;
+    let p7: (stree_prefix(m, k, 7) = stree_prefix(m, k, 6) + 8 * stree_nodes(m, 9 * k + 7) + 1) = refl;
+    let p8: (stree_prefix(m, k, 8) = stree_prefix(m, k, 7) + 8 * stree_nodes(m, 9 * k + 8) + 1) = refl;
+    rewrite p8, p7, p6, p5, p4, p3, p2, p1, p0;
+    omega
+}
+
+theorem stree_hi_child_8(m, k: Nat, lt: k < m):
+    stree_hi(m, 9 * k + 9) = stree_hi(m, k) {
+    let lc: (stree_lo(m, 9 * k + 9) = stree_lo(m, k) + stree_prefix(m, k, 8)) =
+        stree_lo_child(m, k, 8, { omega });
+    let p8 = stree_prefix_eight(m, k);
+    let ns = stree_nodes_step(m, k, lt);
+    let eh1: (stree_hi(m, 9 * k + 9) = stree_lo(m, 9 * k + 9) + 8 * stree_nodes(m, 9 * k + 9)) = refl;
+    let eh0: (stree_hi(m, k) = stree_lo(m, k) + 8 * stree_nodes(m, k)) = refl;
+    omega(lc, p8, ns, eh1, eh0)
+}
+
+theorem stree_prefix_step(m, k, j: Nat):
+    stree_prefix(m, k, j + 1) = stree_prefix(m, k, j) + 8 * stree_nodes(m, 9 * k + j + 1) + 1 {
+    refl
+}
+
+theorem stree_prefix_le_of_le(m, k, j1, j2: Nat, hle: j1 <= j2):
+    stree_prefix(m, k, j1) <= stree_prefix(m, k, j2) {
+    match j2 as λ q => j1 <= q → stree_prefix(m, k, j1) <= stree_prefix(m, k, q) {
+        Zero => λ h => { let z: (j1 = 0) = { omega(h) }; rewrite z; Nat::le_refl(0) },
+        Succ(q0) => λ h => match Nat::eq_dec(j1, Succ(q0)) {
+            Inl(eq) => { rewrite eq; Nat::le_refl(stree_prefix(m, k, Succ(q0))) },
+            Inr(ne) => {
+                let hle0: (j1 <= q0) = { omega(h, ne) };
+                let ih = stree_prefix_le_of_le(m, k, j1, q0, hle0);
+                let st = stree_prefix_step(m, k, q0);
+                omega(ih, st)
+            },
+        },
+    }(hle)
+}
+
+theorem stree_key_rank_lt_prefix_of_lt(m, k, j1, j2: Nat, hlt: j1 < j2):
+    stree_key_rank(m, k, j1) < stree_lo(m, k) + stree_prefix(m, k, j2) {
+    let le_p = stree_prefix_le_of_le(m, k, j1 + 1, j2, hlt);
+    let st = stree_prefix_step(m, k, j1);
+    let er: (stree_key_rank(m, k, j1) = stree_lo(m, k) + stree_prefix(m, k, j1) + 8 * stree_nodes(m, 9 * k + j1 + 1)) = refl;
+    omega(le_p, st, er)
+}
+
+theorem stree_key_rank_lt_of_lt(m, k, j1, j2: Nat, hlt: j1 < j2):
+    stree_key_rank(m, k, j1) < stree_key_rank(m, k, j2) {
+    let lt_p = stree_key_rank_lt_prefix_of_lt(m, k, j1, j2, hlt);
+    let er2: (stree_key_rank(m, k, j2) = stree_lo(m, k) + stree_prefix(m, k, j2) + 8 * stree_nodes(m, 9 * k + j2 + 1)) = refl;
+    omega(lt_p, er2)
+}
+
+theorem stree_key_rank_le_of_le(m, k, j1, j2: Nat, hle: j1 <= j2):
+    stree_key_rank(m, k, j1) <= stree_key_rank(m, k, j2) {
+    match Nat::eq_dec(j1, j2) {
+        Inl(eq) => { rewrite eq; Nat::le_refl(stree_key_rank(m, k, j2)) },
+        Inr(ne) => {
+            let lt = stree_key_rank_lt_of_lt(m, k, j1, j2, { omega(hle, ne) });
+            omega(lt)
+        },
+    }
+}
+
+theorem stree_key_rank_lt_hi(m, k, j: Nat, lt: k < m, hj: j < 8):
+    stree_key_rank(m, k, j) < stree_hi(m, k) {
+    let lt_p8 = stree_key_rank_lt_prefix_of_lt(m, k, j, 8, hj);
+    let h8 = stree_hi_child_8(m, k, lt);
+    let l8 = stree_lo_child(m, k, 8, { omega });
+    let eh: (stree_hi(m, 9 * k + 9) = stree_lo(m, 9 * k + 9) + 8 * stree_nodes(m, 9 * k + 9)) = refl;
+    omega(lt_p8, h8, l8, eh)
+}
+
+theorem stree_child_interval_sub(m, k, j: Nat, lt: k < m, hj: j < 9):
+    stree_lo(m, k) <= stree_lo(m, 9 * k + j + 1) ∧
+    stree_hi(m, 9 * k + j + 1) <= stree_hi(m, k) {
+    let lc = stree_lo_child(m, k, j, hj);
+    match (j + 1).le_dec(8) {
+        Inl(j_lt8) => {
+            let hc = stree_hi_child_lt8(m, k, j, j_lt8);
+            let rk_lt = stree_key_rank_lt_hi(m, k, j, lt, j_lt8);
+            And({ omega(lc) }, { omega(hc, rk_lt) })
+        },
+        Inr(not_lt8) => {
+            let j8: (j = 8) = { omega(hj, not_lt8) };
+            let h8 = stree_hi_child_8(m, k, lt);
+            let hc: (stree_hi(m, 9 * k + j + 1) = stree_hi(m, 9 * k + 9)) =
+                cong_fn(λ v => stree_hi(m, 9 * k + v + 1), j8);
+            And({ omega(lc) }, { omega(hc, h8) })
+        },
+    }
+}
+
+theorem stree_hi_le_cap_fuel(fuel, m: Nat):
+    (k: Nat) → k <= fuel → k <= 9 * m → stree_hi(m, k) <= 8 * m {
+    match fuel {
+        Zero => λ k hle _ => {
+            let kz: (k = 0) = { omega(hle) };
+            let h0 = stree_hi_zero(m);
+            rewrite kz, h0;
+            Nat::le_refl(8 * m)
+        },
+        Succ(f) => λ k => match k as λ q => q <= Succ(f) → q <= 9 * m → stree_hi(m, q) <= 8 * m {
+            Zero => λ _ _ => {
+                let h0 = stree_hi_zero(m);
+                rewrite h0;
+                Nat::le_refl(8 * m)
+            },
+            Succ(km) => λ hle1 hlim1 => {
+                let par = stree_parent(Succ(km));
+                let cs = stree_cslot(Succ(km));
+                let hcs: (cs < 9) = stree_cslot_lt(Succ(km));
+                let cp: (9 * par + cs + 1 = Succ(km)) = stree_child_parent(Succ(km), { omega });
+                let par_lt: (par < Succ(km)) = stree_parent_lt(Succ(km), { omega });
+                let par_lt_m: (par < m) = { omega(hlim1, cp) };
+                let ih = stree_hi_le_cap_fuel(f, m, par, { omega(par_lt, hle1) }, { omega(par_lt_m) });
+                let sub = stree_child_interval_sub(m, par, cs, par_lt_m, hcs);
+                let eqh: (stree_hi(m, Succ(km)) = stree_hi(m, 9 * par + cs + 1)) =
+                    cong_fn(λ v => stree_hi(m, v), sym(cp));
+                omega(eqh, sub.right, ih)
+            },
+        },
+    }
+}
+
+theorem stree_hi_le_cap(m, k: Nat, hlim: k <= 9 * m): stree_hi(m, k) <= 8 * m {
+    stree_hi_le_cap_fuel(k, m, k, Nat::le_refl(k), hlim)
+}
+
+theorem stree_to_rank_eq(m, k, j: Nat, hj: j < 8):
+    stree_to_rank(m, 8 * k + j) = stree_key_rank(m, k, j) {
+    let d = div8_mul_add(k, j, hj);
+    let r = mod8_mul_add(k, j, hj);
+    let e: (stree_to_rank(m, 8 * k + j) = stree_key_rank(m, (8 * k + j).div(8), (8 * k + j).mod(8))) = refl;
+    rewrite e, d, r;
+    refl
+}
+
+theorem stree_to_rank_lt(m, pos: Nat, lt: pos < 8 * m): stree_to_rank(m, pos) < 8 * m {
+    let k = pos.div(8);
+    let j = pos.mod(8);
+    let dm: (k * 8 + j = pos) = pos.div_mul_add_mod(8);
+    let hj: (j < 8) = pos.mod_lt(8, divisor_pos := { omega });
+    let k_lt_m: (k < m) = { omega(lt, dm) };
+    let rk_lt = stree_key_rank_lt_hi(m, k, j, k_lt_m, hj);
+    let hi_le = stree_hi_le_cap(m, k, { omega(k_lt_m) });
+    let er: (stree_to_rank(m, pos) = stree_key_rank(m, k, j)) = refl;
+    omega(er, rk_lt, hi_le)
+}
+
+// Subtree interval nesting along 9-ary ancestry.
+theorem stree_interval_of_anc_fuel(fuel, m, k: Nat):
+    (p: Nat) → p <= fuel → p < m → is_anc9(k, p) = True →
+    stree_lo(m, k) <= stree_lo(m, p) ∧ stree_hi(m, p) <= stree_hi(m, k) {
+    match fuel {
+        Zero => λ p hle _ anc => {
+            let pz: (p = 0) = { omega(hle) };
+            let kz: (k = 0) = match k as λ q => is_anc9(q, p) = True → q = 0 {
+                Zero => λ _ => refl,
+                Succ(km) => λ h => {
+                    let f: (is_anc9(Succ(km), p) = False) = trans(cong_fn(λ v => is_anc9(Succ(km), v), pz), is_anc9_zero_p(Succ(km), { omega }));
+                    absurd(trans(sym(f), h))
+                },
+            }(anc);
+            rewrite pz, kz;
+            And(Nat::le_refl(stree_lo(m, 0)), Nat::le_refl(stree_hi(m, 0)))
+        },
+        Succ(f) => λ p hle pm => match Nat::eq_dec(k, p) as λ _ =>
+            is_anc9(k, p) = True → stree_lo(m, k) <= stree_lo(m, p) ∧ stree_hi(m, p) <= stree_hi(m, k) {
+            Inl(eq) => λ _ => rewrite(sym(eq), And(Nat::le_refl(stree_lo(m, k)), Nat::le_refl(stree_hi(m, k)))),
+            Inr(ne) => λ anc0 => {
+                let p_pos: (0 < p) = match p as λ q => k ≠ q → is_anc9(k, q) = True → 0 < q {
+                    Zero => λ hne ha => {
+                        let k_pos: (0 < k) = match k as λ r => r ≠ 0 → 0 < r {
+                            Zero => λ zne => false_elim(zne(refl)),
+                            Succ(_) => λ _ => { omega },
+                        }(hne);
+                        absurd(trans(sym(is_anc9_zero_p(k, k_pos)), ha))
+                    },
+                    Succ(_) => λ _ _ => { omega },
+                }(ne, anc0);
+                let par = stree_parent(p);
+                let cs = stree_cslot(p);
+                let hcs: (cs < 9) = stree_cslot_lt(p);
+                let cp: (9 * par + cs + 1 = p) = stree_child_parent(p, p_pos);
+                let par_lt: (par < p) = stree_parent_lt(p, p_pos);
+                let st_anc: (is_anc9(k, p) = is_anc9(k, par)) = is_anc9_step(k, p, p_pos, ne);
+                let anc_par: (is_anc9(k, par) = True) = trans(sym(st_anc), anc0);
+                let par_lt_m: (par < m) = { omega(par_lt, pm) };
+                let ih = stree_interval_of_anc_fuel(f, m, k, par, { omega(par_lt, hle) }, par_lt_m, anc_par);
+                let sub = stree_child_interval_sub(m, par, cs, par_lt_m, hcs);
+                let el: (stree_lo(m, p) = stree_lo(m, 9 * par + cs + 1)) = cong_fn(λ v => stree_lo(m, v), sym(cp));
+                let eh: (stree_hi(m, p) = stree_hi(m, 9 * par + cs + 1)) = cong_fn(λ v => stree_hi(m, v), sym(cp));
+                And({ omega(el, sub.left, ih.left) }, { omega(eh, sub.right, ih.right) })
+            },
+        },
+    }
+}
+
+theorem stree_interval_of_anc(m, k, p: Nat, pm: p < m, anc: is_anc9(k, p) = True):
+    stree_lo(m, k) <= stree_lo(m, p) ∧ stree_hi(m, p) <= stree_hi(m, k) {
+    stree_interval_of_anc_fuel(p, m, k, p, Nat::le_refl(p), pm, anc)
+}
+
+theorem stree_key_rank_in_anc(m, k, p, lane: Nat, pm: p < m, hl: lane < 8, anc: is_anc9(k, p) = True):
+    stree_lo(m, k) <= stree_key_rank(m, p, lane) ∧ stree_key_rank(m, p, lane) < stree_hi(m, k) {
+    let sub = stree_interval_of_anc(m, k, p, pm, anc);
+    let rk_lt = stree_key_rank_lt_hi(m, p, lane, pm, hl);
+    let er: (stree_key_rank(m, p, lane) = stree_lo(m, p) + stree_prefix(m, p, lane) + 8 * stree_nodes(m, 9 * p + lane + 1)) = refl;
+    And({ omega(sub.left, er) }, { omega(sub.right, rk_lt) })
+}
+
+// Inverse map: walk down the 9-ary tree to find the flat slot `pos < 8*m` of rank `r < 8*m`.
+fn rank_to_stree_scan(go: Nat → Nat → Nat, m, k, lo, r, j, rem: Nat) → Nat {
+    match rem {
+        Zero => go(9 * k + j + 1, lo + stree_prefix(m, k, j)),
+        Succ(rem0) => {
+            let mid = lo + stree_prefix(m, k, j) + 8 * stree_nodes(m, 9 * k + j + 1);
+            match (r + 1).le_dec(mid) {
+                Inl(_) => go(9 * k + j + 1, lo + stree_prefix(m, k, j)),
+                Inr(_) => match Nat::eq_dec(r, mid) {
+                    Inl(_) => 8 * k + j,
+                    Inr(_) => rank_to_stree_scan(go, m, k, lo, r, j + 1, rem0),
+                },
+            }
+        },
+    }
+}
+
+fn rank_to_stree_fuel(fuel, m, k, lo, r: Nat) → Nat {
+    match fuel {
+        Zero => 0,
+        Succ(f) => match m.le_dec(k) {
+            Inl(_) => 0,
+            Inr(_) => rank_to_stree_scan(λ ck clo => rank_to_stree_fuel(f, m, ck, clo, r), m, k, lo, r, 0, 8),
+        },
+    }
+}
+
+fn rank_to_stree(m, r: Nat) → Nat { rank_to_stree_fuel(m + 1, m, 0, 0, r) }
+
+theorem rank_to_stree_scan_lt(go: Nat → Nat → Nat, m, k, lo, r, j, rem0: Nat,
+    lt: r < lo + stree_prefix(m, k, j) + 8 * stree_nodes(m, 9 * k + j + 1)):
+    rank_to_stree_scan(go, m, k, lo, r, j, Succ(rem0)) = go(9 * k + j + 1, lo + stree_prefix(m, k, j)) {
+    match (r + 1).le_dec(lo + stree_prefix(m, k, j) + 8 * stree_nodes(m, 9 * k + j + 1)) {
+        Inl(_) => refl,
+        Inr(bad) => false_elim(bad(lt)),
+    }
+}
+
+theorem rank_to_stree_scan_eq(go: Nat → Nat → Nat, m, k, lo, r, j, rem0: Nat,
+    eq: r = lo + stree_prefix(m, k, j) + 8 * stree_nodes(m, 9 * k + j + 1)):
+    rank_to_stree_scan(go, m, k, lo, r, j, Succ(rem0)) = 8 * k + j {
+    match (r + 1).le_dec(lo + stree_prefix(m, k, j) + 8 * stree_nodes(m, 9 * k + j + 1)) {
+        Inl(bad) => { let ff: False = omega(eq, bad); false_elim(ff) },
+        Inr(_) => match Nat::eq_dec(r, lo + stree_prefix(m, k, j) + 8 * stree_nodes(m, 9 * k + j + 1)) {
+            Inl(_) => refl,
+            Inr(ne) => false_elim(ne(eq)),
+        },
+    }
+}
+
+theorem rank_to_stree_scan_gt(go: Nat → Nat → Nat, m, k, lo, r, j, rem0: Nat,
+    gt: lo + stree_prefix(m, k, j) + 8 * stree_nodes(m, 9 * k + j + 1) < r):
+    rank_to_stree_scan(go, m, k, lo, r, j, Succ(rem0)) = rank_to_stree_scan(go, m, k, lo, r, j + 1, rem0) {
+    match (r + 1).le_dec(lo + stree_prefix(m, k, j) + 8 * stree_nodes(m, 9 * k + j + 1)) {
+        Inl(bad) => { let ff: False = omega(gt, bad); false_elim(ff) },
+        Inr(_) => match Nat::eq_dec(r, lo + stree_prefix(m, k, j) + 8 * stree_nodes(m, 9 * k + j + 1)) {
+            Inl(bad) => { let ff: False = omega(gt, bad); false_elim(ff) },
+            Inr(_) => refl,
+        },
+    }
+}
+
+theorem rank_to_stree_scan_spec(go: Nat → Nat → Nat, m, k, r: Nat, k_lt_m: k < m,
+    h_go: (c: Nat) → c < 9 → stree_lo(m, 9 * k + c + 1) <= r → r < stree_hi(m, 9 * k + c + 1) →
+        go(9 * k + c + 1, stree_lo(m, 9 * k + c + 1)) < 8 * m ∧
+        stree_to_rank(m, go(9 * k + c + 1, stree_lo(m, 9 * k + c + 1))) = r,
+    rem: Nat):
+    (j: Nat) → j + rem = 8 →
+    stree_lo(m, k) + stree_prefix(m, k, j) <= r → r < stree_hi(m, k) →
+    rank_to_stree_scan(go, m, k, stree_lo(m, k), r, j, rem) < 8 * m ∧
+    stree_to_rank(m, rank_to_stree_scan(go, m, k, stree_lo(m, k), r, j, rem)) = r {
+    match rem {
+        Zero => λ j hsum hlo hhi => {
+            let j8: (j = 8) = { omega(hsum) };
+            let lc = stree_lo_child(m, k, 8, { omega });
+            let hc = stree_hi_child_8(m, k, k_lt_m);
+            let goal_eq: (rank_to_stree_scan(go, m, k, stree_lo(m, k), r, j, 0) =
+                go(9 * k + 8 + 1, stree_lo(m, 9 * k + 8 + 1))) = {
+                rewrite j8, sym(lc);
+                refl
+            };
+            rewrite goal_eq;
+            let hlo8: (stree_lo(m, k) + stree_prefix(m, k, 8) <= r) = rewrite(j8, in := hlo);
+            h_go(8, { omega }, { omega(hlo8, lc) }, { omega(hhi, hc) })
+        },
+        Succ(rem0) => λ j hsum hlo hhi => {
+            let j_lt8: (j < 8) = { omega(hsum) };
+            let mid = stree_lo(m, k) + stree_prefix(m, k, j) + 8 * stree_nodes(m, 9 * k + j + 1);
+            let mid_eq: (mid = stree_key_rank(m, k, j)) = refl;
+            match (r + 1).le_dec(mid) {
+                Inl(r_lt_mid) => {
+                    let lc = stree_lo_child(m, k, j, { omega(j_lt8) });
+                    let hc = stree_hi_child_lt8(m, k, j, j_lt8);
+                    let goal_eq: (rank_to_stree_scan(go, m, k, stree_lo(m, k), r, j, Succ(rem0)) =
+                        go(9 * k + j + 1, stree_lo(m, 9 * k + j + 1))) =
+                        trans(rank_to_stree_scan_lt(go, m, k, stree_lo(m, k), r, j, rem0, r_lt_mid),
+                            cong_fn(λ v => go(9 * k + j + 1, v), sym(lc)));
+                    rewrite goal_eq;
+                    h_go(j, { omega(j_lt8) }, { omega(hlo, lc) }, { omega(r_lt_mid, mid_eq, hc) })
+                },
+                Inr(not_lt) => match Nat::eq_dec(r, mid) {
+                    Inl(eq_mid) => {
+                        rewrite rank_to_stree_scan_eq(go, m, k, stree_lo(m, k), r, j, rem0, eq_mid);
+                        let slot_lt: (8 * k + j < 8 * m) = { omega(k_lt_m, j_lt8) };
+                        let rk_eq: (stree_to_rank(m, 8 * k + j) = r) =
+                            trans(stree_to_rank_eq(m, k, j, j_lt8), trans(sym(mid_eq), sym(eq_mid)));
+                        And(slot_lt, rk_eq)
+                    },
+                    Inr(ne_mid) => {
+                        rewrite rank_to_stree_scan_gt(go, m, k, stree_lo(m, k), r, j, rem0, { omega(not_lt, ne_mid) });
+                        let st = stree_prefix_step(m, k, j);
+                        let hlo2: (stree_lo(m, k) + stree_prefix(m, k, j + 1) <= r) =
+                            { omega(not_lt, ne_mid, st) };
+                        rank_to_stree_scan_spec(go, m, k, r, k_lt_m, h_go, rem0, j + 1, { omega(hsum) }, hlo2, hhi)
+                    },
+                },
+            }
+        },
+    }
+}
+
+theorem rank_to_stree_fuel_step(f, m, k, lo, r: Nat, lt: k < m):
+    rank_to_stree_fuel(Succ(f), m, k, lo, r) =
+        rank_to_stree_scan(λ ck clo => rank_to_stree_fuel(f, m, ck, clo, r), m, k, lo, r, 0, 8) {
+    match m.le_dec(k) {
+        Inl(bad) => { let ff: False = omega(lt, bad); false_elim(ff) },
+        Inr(_) => refl,
+    }
+}
+
+theorem rank_to_stree_fuel_spec(fuel, m: Nat):
+    (k, r: Nat) → m - k <= fuel →
+    stree_lo(m, k) <= r → r < stree_hi(m, k) →
+    rank_to_stree_fuel(fuel, m, k, stree_lo(m, k), r) < 8 * m ∧
+    stree_to_rank(m, rank_to_stree_fuel(fuel, m, k, stree_lo(m, k), r)) = r {
+    match fuel {
+        Zero => λ k r hfl hlo hhi => {
+            let k_ge: (m <= k) = { omega(hfl) };
+            let z = stree_nodes_ge(m, k, k_ge);
+            let eh: (stree_hi(m, k) = stree_lo(m, k) + 8 * stree_nodes(m, k)) = refl;
+            let ff: False = omega(hlo, hhi, z, eh);
+            false_elim(ff)
+        },
+        Succ(f) => λ k r hfl hlo hhi => match m.le_dec(k) {
+            Inl(k_ge) => {
+                let z = stree_nodes_ge(m, k, k_ge);
+                let eh: (stree_hi(m, k) = stree_lo(m, k) + 8 * stree_nodes(m, k)) = refl;
+                let ff: False = omega(hlo, hhi, z, eh);
+                false_elim(ff)
+            },
+            Inr(nle) => {
+                let k_lt_m: (k < m) = { omega(nle) };
+                rewrite rank_to_stree_fuel_step(f, m, k, stree_lo(m, k), r, k_lt_m);
+                let h_go: ((c: Nat) → c < 9 → stree_lo(m, 9 * k + c + 1) <= r → r < stree_hi(m, 9 * k + c + 1) →
+                    rank_to_stree_fuel(f, m, 9 * k + c + 1, stree_lo(m, 9 * k + c + 1), r) < 8 * m ∧
+                    stree_to_rank(m, rank_to_stree_fuel(f, m, 9 * k + c + 1, stree_lo(m, 9 * k + c + 1), r)) = r) =
+                    λ c _ clo chi => rank_to_stree_fuel_spec(f, m, 9 * k + c + 1, r, { omega(k_lt_m, hfl) }, clo, chi);
+                rank_to_stree_scan_spec(λ ck clo => rank_to_stree_fuel(f, m, ck, clo, r),
+                    m, k, r, k_lt_m, h_go, 8, 0, refl, { omega(hlo) }, hhi)
+            },
+        },
+    }
+}
+
+theorem rank_to_stree_spec(m, r: Nat, lt: r < 8 * m):
+    rank_to_stree(m, r) < 8 * m ∧ stree_to_rank(m, rank_to_stree(m, r)) = r {
+    let l0 = stree_lo_zero(m);
+    let h0 = stree_hi_zero(m);
+    let eq0: (rank_to_stree(m, r) = rank_to_stree_fuel(m + 1, m, 0, stree_lo(m, 0), r)) =
+        cong_fn(λ v => rank_to_stree_fuel(m + 1, m, 0, v, r), sym(l0));
+    rewrite eq0;
+    rank_to_stree_fuel_spec(m + 1, m, 0, r, { omega }, { omega(l0) }, { omega(lt, h0) })
+}
+
+// Helper: `rank_to_stree_scan` hits key `(k, lane)` when `r = stree_key_rank(m, k, lane)`.
+theorem rank_to_stree_scan_hit(go: Nat → Nat → Nat, m, k, lane: Nat, hl: lane < 8, rem: Nat):
+    (j: Nat) → j + rem = 8 → j <= lane →
+    rank_to_stree_scan(go, m, k, stree_lo(m, k), stree_key_rank(m, k, lane), j, rem) = 8 * k + lane {
+    match rem {
+        Zero => λ j hsum j_le => { let ff: False = omega(hsum, j_le, hl); false_elim(ff) },
+        Succ(rem0) => λ j hsum j_le => {
+            let r = stree_key_rank(m, k, lane);
+            let mid = stree_lo(m, k) + stree_prefix(m, k, j) + 8 * stree_nodes(m, 9 * k + j + 1);
+            let mid_eq: (mid = stree_key_rank(m, k, j)) = refl;
+            let mid_le_r: (mid <= r) = {
+                let le = stree_key_rank_le_of_le(m, k, j, lane, j_le);
+                omega(mid_eq, le)
+            };
+            match (r + 1).le_dec(mid) {
+                Inl(bad) => { let ff: False = omega(bad, mid_le_r); false_elim(ff) },
+                Inr(_) => match Nat::eq_dec(r, mid) {
+                    Inl(eq_rm) => {
+                        let jl_eq: (j = lane) = match Nat::eq_dec(j, lane) {
+                            Inl(eq) => eq,
+                            Inr(ne) => {
+                                let lt = stree_key_rank_lt_of_lt(m, k, j, lane, { omega(j_le, ne) });
+                                let ff: False = omega(lt, mid_eq, eq_rm);
+                                false_elim(ff)
+                            },
+                        };
+                        cong_fn(λ v => 8 * k + v, jl_eq)
+                    },
+                    Inr(ne_rm) => {
+                        let j_lt_lane: (j < lane) = match Nat::eq_dec(j, lane) {
+                            Inl(eq) => false_elim(ne_rm(trans(cong_fn(λ v => stree_key_rank(m, k, v), sym(eq)), sym(mid_eq)))),
+                            Inr(ne) => { omega(j_le, ne) },
+                        };
+                        rank_to_stree_scan_hit(go, m, k, lane, hl, rem0, j + 1, { omega(hsum) }, j_lt_lane)
+                    },
+                },
+            }
+        },
+    }
+}
+
+// Helper: `rank_to_stree_scan` descends into child `c < 9` when `r` lies in child `c`'s interval.
+theorem rank_to_stree_scan_child(go: Nat → Nat → Nat, m, k, c, r: Nat, hc: c < 9,
+    r_lo: stree_lo(m, 9 * k + c + 1) <= r, r_hi: r < stree_hi(m, 9 * k + c + 1), rem: Nat):
+    (j: Nat) → j + rem = 8 → j <= c →
+    rank_to_stree_scan(go, m, k, stree_lo(m, k), r, j, rem) =
+        go(9 * k + c + 1, stree_lo(m, 9 * k + c + 1)) {
+    match rem {
+        Zero => λ j hsum j_le => {
+            let j8: (j = 8) = { omega(hsum) };
+            let c8: (c = 8) = { omega(j8, j_le, hc) };
+            let lc = stree_lo_child(m, k, 8, { omega });
+            rewrite j8, c8, sym(lc);
+            refl
+        },
+        Succ(rem0) => λ j hsum j_le => {
+            let j_lt8: (j < 8) = { omega(hsum) };
+            let mid = stree_lo(m, k) + stree_prefix(m, k, j) + 8 * stree_nodes(m, 9 * k + j + 1);
+            let mid_eq: (mid = stree_key_rank(m, k, j)) = refl;
+            match Nat::eq_dec(j, c) {
+                Inl(eq_jc) => {
+                    let hc_eq = stree_hi_child_lt8(m, k, j, j_lt8);
+                    let r_lt_mid: (r < mid) = {
+                        let rh: (r < stree_hi(m, 9 * k + j + 1)) = rewrite(eq_jc, r_hi);
+                        omega(rh, hc_eq, mid_eq)
+                    };
+                    match (r + 1).le_dec(mid) {
+                        Inl(_) => {
+                            let lc = stree_lo_child(m, k, j, { omega(j_lt8) });
+                            trans(cong_fn(λ v => go(9 * k + j + 1, v), sym(lc)),
+                                cong_fn(λ q => go(9 * k + q + 1, stree_lo(m, 9 * k + q + 1)), eq_jc))
+                        },
+                        Inr(bad) => false_elim(bad(r_lt_mid)),
+                    }
+                },
+                Inr(ne_jc) => {
+                    let j_lt_c: (j < c) = { omega(j_le, ne_jc) };
+                    let lc = stree_lo_child(m, k, c, hc);
+                    let mid_lt_r: (mid < r) = {
+                        let lt_p = stree_key_rank_lt_prefix_of_lt(m, k, j, c, j_lt_c);
+                        omega(mid_eq, lt_p, lc, r_lo)
+                    };
+                    match (r + 1).le_dec(mid) {
+                        Inl(bad) => { let ff: False = omega(bad, mid_lt_r); false_elim(ff) },
+                        Inr(_) => match Nat::eq_dec(r, mid) {
+                            Inl(bad) => { let ff: False = omega(bad, mid_lt_r); false_elim(ff) },
+                            Inr(_) => rank_to_stree_scan_child(go, m, k, c, r, hc, r_lo, r_hi, rem0, j + 1, { omega(hsum) }, j_lt_c),
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+// Helper: extract the child index `c < 9` with `is_anc9(9*k + c + 1, p) = True`.
+theorem is_anc9_find_child(k, p: Nat, lt: k < p, anc: is_anc9(k, p) = True):
+    ∃ c: Nat, c < 9 ∧ is_anc9(9 * k + c + 1, p) = True {
+    let part = is_anc9_children_sum(k, p, lt);
+    let bk: (Nat::of_bit(is_anc9(k, p)) = 1) = cong_fn(Nat::of_bit, anc);
+    match b0: is_anc9(9 * k + 1, p) {
+        True => Exists(0, And({ omega }, b0)),
+        False => match b1: is_anc9(9 * k + 2, p) {
+            True => Exists(1, And({ omega }, b1)),
+            False => match b2: is_anc9(9 * k + 3, p) {
+                True => Exists(2, And({ omega }, b2)),
+                False => match b3: is_anc9(9 * k + 4, p) {
+                    True => Exists(3, And({ omega }, b3)),
+                    False => match b4: is_anc9(9 * k + 5, p) {
+                        True => Exists(4, And({ omega }, b4)),
+                        False => match b5: is_anc9(9 * k + 6, p) {
+                            True => Exists(5, And({ omega }, b5)),
+                            False => match b6: is_anc9(9 * k + 7, p) {
+                                True => Exists(6, And({ omega }, b6)),
+                                False => match b7: is_anc9(9 * k + 8, p) {
+                                    True => Exists(7, And({ omega }, b7)),
+                                    False => match b8: is_anc9(9 * k + 9, p) {
+                                        True => Exists(8, And({ omega }, b8)),
+                                        False => {
+                                            let z0: (Nat::of_bit(is_anc9(9 * k + 1, p)) = 0) = cong_fn(Nat::of_bit, b0);
+                                            let z1: (Nat::of_bit(is_anc9(9 * k + 2, p)) = 0) = cong_fn(Nat::of_bit, b1);
+                                            let z2: (Nat::of_bit(is_anc9(9 * k + 3, p)) = 0) = cong_fn(Nat::of_bit, b2);
+                                            let z3: (Nat::of_bit(is_anc9(9 * k + 4, p)) = 0) = cong_fn(Nat::of_bit, b3);
+                                            let z4: (Nat::of_bit(is_anc9(9 * k + 5, p)) = 0) = cong_fn(Nat::of_bit, b4);
+                                            let z5: (Nat::of_bit(is_anc9(9 * k + 6, p)) = 0) = cong_fn(Nat::of_bit, b5);
+                                            let z6: (Nat::of_bit(is_anc9(9 * k + 7, p)) = 0) = cong_fn(Nat::of_bit, b6);
+                                            let z7: (Nat::of_bit(is_anc9(9 * k + 8, p)) = 0) = cong_fn(Nat::of_bit, b7);
+                                            let z8: (Nat::of_bit(is_anc9(9 * k + 9, p)) = 0) = cong_fn(Nat::of_bit, b8);
+                                            let ff: False = omega(part, bk, z0, z1, z2, z3, z4, z5, z6, z7, z8);
+                                            false_elim(ff)
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+theorem rank_to_stree_fuel_inverse(fuel, m: Nat):
+    (k, p, lane: Nat) → p < m → lane < 8 → m - k <= fuel → is_anc9(k, p) = True →
+    rank_to_stree_fuel(fuel, m, k, stree_lo(m, k), stree_key_rank(m, p, lane)) = 8 * p + lane {
+    match fuel {
+        Zero => λ k p _ pm _ hfl anc => {
+            let k_ge: (m <= k) = { omega(hfl) };
+            let fa = is_anc9_gt_false(k, p, { omega(k_ge, pm) });
+            absurd(trans(sym(fa), anc))
+        },
+        Succ(f) => λ k p lane pm hl hfl anc => {
+            let k_le_p: (k <= p) = match (p + 1).le_dec(k) {
+                Inl(gt) => absurd(trans(sym(is_anc9_gt_false(k, p, gt)), anc)),
+                Inr(nle) => { omega(nle) },
+            };
+            let k_lt_m: (k < m) = { omega(k_le_p, pm) };
+            match m.le_dec(k) {
+                Inl(bad) => { let ff: False = omega(bad, k_lt_m); false_elim(ff) },
+                Inr(_) => match Nat::eq_dec(k, p) {
+                    Inl(eq_kp) => {
+                        let r_eq: (stree_key_rank(m, p, lane) = stree_key_rank(m, k, lane)) =
+                            cong_fn(λ v => stree_key_rank(m, v, lane), sym(eq_kp));
+                        let step = rank_to_stree_scan_hit(λ ck clo => rank_to_stree_fuel(f, m, ck, clo, stree_key_rank(m, k, lane)),
+                            m, k, lane, hl, 8, 0, refl, { omega });
+                        rewrite r_eq, step, eq_kp;
+                        refl
+                    },
+                    Inr(ne_kp) => {
+                        let k_lt_p: (k < p) = { omega(k_le_p, ne_kp) };
+                        let ⟨c, hc, anc_c⟩ = is_anc9_find_child(k, p, k_lt_p, anc);
+                        let sub = stree_key_rank_in_anc(m, 9 * k + c + 1, p, lane, pm, hl, anc_c);
+                        let step = rank_to_stree_scan_child(
+                            λ ck clo => rank_to_stree_fuel(f, m, ck, clo, stree_key_rank(m, p, lane)),
+                            m, k, c, stree_key_rank(m, p, lane), hc, sub.left, sub.right, 8, 0, refl, { omega });
+                        trans(step, rank_to_stree_fuel_inverse(f, m, 9 * k + c + 1, p, lane, pm, hl, { omega(k_lt_m, hfl) }, anc_c))
+                    },
+                },
+            }
+        },
+    }
+}
+
+theorem rank_to_stree_of_stree_to_rank(m, pos: Nat, lt: pos < 8 * m):
+    rank_to_stree(m, stree_to_rank(m, pos)) = pos {
+    let p = pos.div(8);
+    let lane = pos.mod(8);
+    let dm: (p * 8 + lane = pos) = pos.div_mul_add_mod(8);
+    let hl: (lane < 8) = pos.mod_lt(8, divisor_pos := { omega });
+    let pm: (p < m) = { omega(lt, dm) };
+    let l0 = stree_lo_zero(m);
+    let eq0: (rank_to_stree(m, stree_to_rank(m, pos)) =
+        rank_to_stree_fuel(m + 1, m, 0, stree_lo(m, 0), stree_key_rank(m, p, lane))) =
+        cong_fn(λ v => rank_to_stree_fuel(m + 1, m, 0, v, stree_key_rank(m, p, lane)), sym(l0));
+    let inv = rank_to_stree_fuel_inverse(m + 1, m, 0, p, lane, pm, hl, { omega }, is_anc9_root(p));
+    omega(eq0, inv, dm)
+}
+
+// ===========================================================================
+// 5. Explicit in-order flattening & bijection with `stree_elem`
+
+// Logical element at sorted rank `r` (`0 <= r < 8 * (buf.len() / 8)`).
+fn stree_elem(buf: List<u64>, r: Nat) → u64 {
+    buf.nth(rank_to_stree(buf.len().div(8), r)).unwrap_or(0)
+}
+
+theorem stree_pos_elem_eq(buf: List<u64>, pos: Nat, aligned: buf.len().mod(8) = 0, lt: pos < buf.len()):
+    stree_elem(buf, stree_to_rank(buf.len().div(8), pos)) = buf.nth(pos).unwrap_or(0) {
+    let m = buf.len().div(8);
+    let dm: (m * 8 + buf.len().mod(8) = buf.len()) = buf.len().div_mul_add_mod(8);
+    let pos_lt: (pos < 8 * m) = { omega(lt, dm, aligned) };
+    cong_fn(λ idx => buf.nth(idx).unwrap_or(0), rank_to_stree_of_stree_to_rank(m, pos, pos_lt))
+}
+
+theorem list_append_cons_len<A>(xs: List<A>, v: A, ys: List<A>):
+    (xs ++ Cons(v, ys)).len() = xs.len() + 1 + ys.len() {
+    let l = xs.len_append(Cons(v, ys));
+    let lc: ((Cons(v, ys)).len() = ys.len() + 1) = refl;
+    omega(l, lc)
+}
+
+theorem list_append_cons_nth_lt<A>(xs: List<A>, v: A, ys: List<A>, i: Nat, lt: i < xs.len()):
+    (xs ++ Cons(v, ys)).nth(i) = xs.nth(i) {
+    xs.nth_append_lt(Cons(v, ys), i, lt)
+}
+
+theorem list_append_cons_nth_eq<A>(xs: List<A>, v: A, ys: List<A>):
+    (xs ++ Cons(v, ys)).nth(xs.len()) = Some(v) {
+    let r = xs.nth_append_ge(Cons(v, ys), xs.len(), Nat::le_refl(xs.len()));
+    let z: (xs.len() - xs.len() = 0) = { omega };
+    trans(r, cong_fn(λ k => (Cons(v, ys)).nth(k), z))
+}
+
+theorem list_append_cons_nth_gt<A>(xs: List<A>, v: A, ys: List<A>, i: Nat, gt: xs.len() < i):
+    (xs ++ Cons(v, ys)).nth(i) = ys.nth(i - (xs.len() + 1)) {
+    let r = xs.nth_append_ge(Cons(v, ys), i, { omega(gt) });
+    let e: (i - xs.len() = Succ(i - (xs.len() + 1))) = { omega(gt) };
+    trans(r, cong_fn(λ k => (Cons(v, ys)).nth(k), e))
+}
+
+// Explicit recursive in-order traversal of node `k` in an `m`-node B = 8 tree.
+fn stree_inorder_node(buf: List<u64>, m, k: Nat) → List<u64> decreases m - k {
+    match m.le_dec(k) {
+        Inl(_) => Nil,
+        Inr(_) =>
+            stree_inorder_node(buf, m, 9 * k + 1)
+            ++ Cons(buf.nth(8 * k).unwrap_or(0),
+            stree_inorder_node(buf, m, 9 * k + 2)
+            ++ Cons(buf.nth(8 * k + 1).unwrap_or(0),
+            stree_inorder_node(buf, m, 9 * k + 3)
+            ++ Cons(buf.nth(8 * k + 2).unwrap_or(0),
+            stree_inorder_node(buf, m, 9 * k + 4)
+            ++ Cons(buf.nth(8 * k + 3).unwrap_or(0),
+            stree_inorder_node(buf, m, 9 * k + 5)
+            ++ Cons(buf.nth(8 * k + 4).unwrap_or(0),
+            stree_inorder_node(buf, m, 9 * k + 6)
+            ++ Cons(buf.nth(8 * k + 5).unwrap_or(0),
+            stree_inorder_node(buf, m, 9 * k + 7)
+            ++ Cons(buf.nth(8 * k + 6).unwrap_or(0),
+            stree_inorder_node(buf, m, 9 * k + 8)
+            ++ Cons(buf.nth(8 * k + 7).unwrap_or(0),
+            stree_inorder_node(buf, m, 9 * k + 9))))))))),
+    }
+}
+
+fn stree_inorder(buf: List<u64>, m: Nat) → List<u64> {
+    stree_inorder_node(buf, m, 0)
+}
+
+theorem stree_inorder_node_len(buf: List<u64>, m, k: Nat):
+    (stree_inorder_node(buf, m, k)).len() = 8 * stree_nodes(m, k) decreases m - k {
+    rewrite stree_inorder_node::unfold(buf, m, k);
+    match m.le_dec(k) {
+        Inl(ge) => {
+            let z = stree_nodes_ge(m, k, ge);
+            rewrite z;
+            refl
+        },
+        Inr(nle) => {
+            let lt: (k < m) = { omega(nle) };
+            let ns = stree_nodes_step(m, k, lt);
+            let l1 = stree_inorder_node_len(buf, m, 9 * k + 1);
+            let l2 = stree_inorder_node_len(buf, m, 9 * k + 2);
+            let l3 = stree_inorder_node_len(buf, m, 9 * k + 3);
+            let l4 = stree_inorder_node_len(buf, m, 9 * k + 4);
+            let l5 = stree_inorder_node_len(buf, m, 9 * k + 5);
+            let l6 = stree_inorder_node_len(buf, m, 9 * k + 6);
+            let l7 = stree_inorder_node_len(buf, m, 9 * k + 7);
+            let l8 = stree_inorder_node_len(buf, m, 9 * k + 8);
+            let l9 = stree_inorder_node_len(buf, m, 9 * k + 9);
+            let t8 = stree_inorder_node(buf, m, 9 * k + 9);
+            let t7 = stree_inorder_node(buf, m, 9 * k + 8) ++ Cons(buf.nth(8 * k + 7).unwrap_or(0), t8);
+            let t6 = stree_inorder_node(buf, m, 9 * k + 7) ++ Cons(buf.nth(8 * k + 6).unwrap_or(0), t7);
+            let t5 = stree_inorder_node(buf, m, 9 * k + 6) ++ Cons(buf.nth(8 * k + 5).unwrap_or(0), t6);
+            let t4 = stree_inorder_node(buf, m, 9 * k + 5) ++ Cons(buf.nth(8 * k + 4).unwrap_or(0), t5);
+            let t3 = stree_inorder_node(buf, m, 9 * k + 4) ++ Cons(buf.nth(8 * k + 3).unwrap_or(0), t4);
+            let t2 = stree_inorder_node(buf, m, 9 * k + 3) ++ Cons(buf.nth(8 * k + 2).unwrap_or(0), t3);
+            let t1 = stree_inorder_node(buf, m, 9 * k + 2) ++ Cons(buf.nth(8 * k + 1).unwrap_or(0), t2);
+            let a8 = list_append_cons_len(stree_inorder_node(buf, m, 9 * k + 8), buf.nth(8 * k + 7).unwrap_or(0), t8);
+            let a7 = list_append_cons_len(stree_inorder_node(buf, m, 9 * k + 7), buf.nth(8 * k + 6).unwrap_or(0), t7);
+            let a6 = list_append_cons_len(stree_inorder_node(buf, m, 9 * k + 6), buf.nth(8 * k + 5).unwrap_or(0), t6);
+            let a5 = list_append_cons_len(stree_inorder_node(buf, m, 9 * k + 5), buf.nth(8 * k + 4).unwrap_or(0), t5);
+            let a4 = list_append_cons_len(stree_inorder_node(buf, m, 9 * k + 4), buf.nth(8 * k + 3).unwrap_or(0), t4);
+            let a3 = list_append_cons_len(stree_inorder_node(buf, m, 9 * k + 3), buf.nth(8 * k + 2).unwrap_or(0), t3);
+            let a2 = list_append_cons_len(stree_inorder_node(buf, m, 9 * k + 2), buf.nth(8 * k + 1).unwrap_or(0), t2);
+            let a1 = list_append_cons_len(stree_inorder_node(buf, m, 9 * k + 1), buf.nth(8 * k).unwrap_or(0), t1);
+            omega(ns, l1, l2, l3, l4, l5, l6, l7, l8, l9, a1, a2, a3, a4, a5, a6, a7, a8)
+        },
+    }
+}
+
+theorem stree_inorder_len(buf: List<u64>, m: Nat):
+    (stree_inorder(buf, m)).len() = 8 * m {
+    let ln = stree_inorder_node_len(buf, m, 0);
+    let r0 = stree_nodes_root(m);
+    omega(ln, r0)
+}
+
+// Helper for indexing a single `child ++ Cons(key, rest)` step in `stree_inorder_node`.
+theorem stree_inorder_step_nth(buf: List<u64>, m, k, j, off: Nat,
+    aligned: buf.len().mod(8) = 0, m_eq: buf.len().div(8) = m, k_lt_m: k < m, hj: j < 8,
+    rest: List<u64>,
+    h_child: (t: Nat) → t < 8 * stree_nodes(m, 9 * k + j + 1) →
+        (stree_inorder_node(buf, m, 9 * k + j + 1)).nth(t) = Some(stree_elem(buf, stree_lo(m, 9 * k + j + 1) + t)),
+    h_rest: (t: Nat) → stree_lo(m, k) + stree_prefix(m, k, j + 1) + t < stree_hi(m, k) →
+        rest.nth(t) = Some(stree_elem(buf, stree_lo(m, k) + stree_prefix(m, k, j + 1) + t)),
+    h_off: stree_lo(m, k) + stree_prefix(m, k, j) + off < stree_hi(m, k)):
+    (stree_inorder_node(buf, m, 9 * k + j + 1) ++ Cons(buf.nth(8 * k + j).unwrap_or(0), rest)).nth(off) =
+        Some(stree_elem(buf, stree_lo(m, k) + stree_prefix(m, k, j) + off)) {
+    let ch = stree_inorder_node(buf, m, 9 * k + j + 1);
+    let ch_len: (ch.len() = 8 * stree_nodes(m, 9 * k + j + 1)) = stree_inorder_node_len(buf, m, 9 * k + j + 1);
+    let lc = stree_lo_child(m, k, j, { omega(hj) });
+    match (off + 1).le_dec(ch.len()) {
+        Inl(off_lt) => {
+            let e1 = list_append_cons_nth_lt(ch, buf.nth(8 * k + j).unwrap_or(0), rest, off, off_lt);
+            let e2 = h_child(off, { omega(off_lt, ch_len) });
+            let r_eq: (stree_lo(m, 9 * k + j + 1) + off = stree_lo(m, k) + stree_prefix(m, k, j) + off) = { omega(lc) };
+            trans(e1, trans(e2, cong_fn(λ r => Some(stree_elem(buf, r)), r_eq)))
+        },
+        Inr(not_lt) => match Nat::eq_dec(off, ch.len()) {
+            Inl(eq_off) => {
+                let e1: ((ch ++ Cons(buf.nth(8 * k + j).unwrap_or(0), rest)).nth(off) = Some(buf.nth(8 * k + j).unwrap_or(0))) =
+                    trans(cong_fn(λ idx => (ch ++ Cons(buf.nth(8 * k + j).unwrap_or(0), rest)).nth(idx), eq_off),
+                        list_append_cons_nth_eq(ch, buf.nth(8 * k + j).unwrap_or(0), rest));
+                let dm: (buf.len().div(8) * 8 + buf.len().mod(8) = buf.len()) = buf.len().div_mul_add_mod(8);
+                let pos_lt: (8 * k + j < buf.len()) = { omega(dm, m_eq, aligned, k_lt_m, hj) };
+                let pe = stree_pos_elem_eq(buf, 8 * k + j, aligned, pos_lt);
+                let rk = stree_to_rank_eq(m, k, j, hj);
+                let rank_eq: (stree_to_rank(buf.len().div(8), 8 * k + j) = stree_lo(m, k) + stree_prefix(m, k, j) + off) = {
+                    let e_m: (stree_to_rank(buf.len().div(8), 8 * k + j) = stree_key_rank(m, k, j)) =
+                        trans(cong_fn(λ mm => stree_to_rank(mm, 8 * k + j), m_eq), rk);
+                    let er: (stree_key_rank(m, k, j) = stree_lo(m, k) + stree_prefix(m, k, j) + 8 * stree_nodes(m, 9 * k + j + 1)) = refl;
+                    omega(e_m, er, eq_off, ch_len)
+                };
+                trans(e1, cong_fn(Some, trans(sym(pe), cong_fn(λ r => stree_elem(buf, r), rank_eq))))
+            },
+            Inr(ne_off) => {
+                let off_gt: (ch.len() < off) = { omega(not_lt, ne_off) };
+                let e1 = list_append_cons_nth_gt(ch, buf.nth(8 * k + j).unwrap_or(0), rest, off, off_gt);
+                let t = off - (ch.len() + 1);
+                let st = stree_prefix_step(m, k, j);
+                let r_eq: (stree_lo(m, k) + stree_prefix(m, k, j + 1) + t = stree_lo(m, k) + stree_prefix(m, k, j) + off) =
+                    { omega(st, ch_len, off_gt) };
+                trans(e1, trans(h_rest(t, { omega(r_eq, h_off) }), cong_fn(λ r => Some(stree_elem(buf, r)), r_eq)))
+            },
+        },
+    }
+}
+
+theorem stree_inorder_node_nth(buf: List<u64>, m, k: Nat, aligned: buf.len().mod(8) = 0, m_eq: buf.len().div(8) = m):
+    (off: Nat) → off < 8 * stree_nodes(m, k) →
+    (stree_inorder_node(buf, m, k)).nth(off) = Some(stree_elem(buf, stree_lo(m, k) + off)) decreases m - k {
+    rewrite stree_inorder_node::unfold(buf, m, k);
+    match m.le_dec(k) {
+        Inl(ge) => λ off hoff => {
+            let z = stree_nodes_ge(m, k, ge);
+            let ff: False = omega(hoff, z);
+            false_elim(ff)
+        },
+        Inr(nle) => λ off hoff => {
+            let lt: (k < m) = { omega(nle) };
+            let ih1 = stree_inorder_node_nth(buf, m, 9 * k + 1, aligned, m_eq);
+            let ih2 = stree_inorder_node_nth(buf, m, 9 * k + 2, aligned, m_eq);
+            let ih3 = stree_inorder_node_nth(buf, m, 9 * k + 3, aligned, m_eq);
+            let ih4 = stree_inorder_node_nth(buf, m, 9 * k + 4, aligned, m_eq);
+            let ih5 = stree_inorder_node_nth(buf, m, 9 * k + 5, aligned, m_eq);
+            let ih6 = stree_inorder_node_nth(buf, m, 9 * k + 6, aligned, m_eq);
+            let ih7 = stree_inorder_node_nth(buf, m, 9 * k + 7, aligned, m_eq);
+            let ih8 = stree_inorder_node_nth(buf, m, 9 * k + 8, aligned, m_eq);
+            let ih9 = stree_inorder_node_nth(buf, m, 9 * k + 9, aligned, m_eq);
+            let l8 = stree_lo_child(m, k, 8, { omega });
+            let h8 = stree_hi_child_8(m, k, lt);
+            let eh9: (stree_hi(m, 9 * k + 9) = stree_lo(m, 9 * k + 9) + 8 * stree_nodes(m, 9 * k + 9)) = refl;
+            let r8: ((t: Nat) → stree_lo(m, k) + stree_prefix(m, k, 8) + t < stree_hi(m, k) →
+                (stree_inorder_node(buf, m, 9 * k + 9)).nth(t) = Some(stree_elem(buf, stree_lo(m, k) + stree_prefix(m, k, 8) + t))) =
+                λ t ht => {
+                    let r_eq: (stree_lo(m, 9 * k + 9) + t = stree_lo(m, k) + stree_prefix(m, k, 8) + t) = { omega(l8) };
+                    trans(ih9(t, { omega(ht, h8, eh9, l8) }), cong_fn(λ r => Some(stree_elem(buf, r)), r_eq))
+                };
+            let s8 = stree_inorder_node(buf, m, 9 * k + 9);
+            let s7 = stree_inorder_node(buf, m, 9 * k + 8) ++ Cons(buf.nth(8 * k + 7).unwrap_or(0), s8);
+            let s6 = stree_inorder_node(buf, m, 9 * k + 7) ++ Cons(buf.nth(8 * k + 6).unwrap_or(0), s7);
+            let s5 = stree_inorder_node(buf, m, 9 * k + 6) ++ Cons(buf.nth(8 * k + 5).unwrap_or(0), s6);
+            let s4 = stree_inorder_node(buf, m, 9 * k + 5) ++ Cons(buf.nth(8 * k + 4).unwrap_or(0), s5);
+            let s3 = stree_inorder_node(buf, m, 9 * k + 4) ++ Cons(buf.nth(8 * k + 3).unwrap_or(0), s4);
+            let s2 = stree_inorder_node(buf, m, 9 * k + 3) ++ Cons(buf.nth(8 * k + 2).unwrap_or(0), s3);
+            let s1 = stree_inorder_node(buf, m, 9 * k + 2) ++ Cons(buf.nth(8 * k + 1).unwrap_or(0), s2);
+            let r7: ((t: Nat) → stree_lo(m, k) + stree_prefix(m, k, 7) + t < stree_hi(m, k) →
+                s7.nth(t) = Some(stree_elem(buf, stree_lo(m, k) + stree_prefix(m, k, 7) + t))) =
+                λ t ht => stree_inorder_step_nth(buf, m, k, 7, t, aligned, m_eq, lt, { omega }, s8, ih8, r8, ht);
+            let r6: ((t: Nat) → stree_lo(m, k) + stree_prefix(m, k, 6) + t < stree_hi(m, k) →
+                s6.nth(t) = Some(stree_elem(buf, stree_lo(m, k) + stree_prefix(m, k, 6) + t))) =
+                λ t ht => stree_inorder_step_nth(buf, m, k, 6, t, aligned, m_eq, lt, { omega }, s7, ih7, r7, ht);
+            let r5: ((t: Nat) → stree_lo(m, k) + stree_prefix(m, k, 5) + t < stree_hi(m, k) →
+                s5.nth(t) = Some(stree_elem(buf, stree_lo(m, k) + stree_prefix(m, k, 5) + t))) =
+                λ t ht => stree_inorder_step_nth(buf, m, k, 5, t, aligned, m_eq, lt, { omega }, s6, ih6, r6, ht);
+            let r4: ((t: Nat) → stree_lo(m, k) + stree_prefix(m, k, 4) + t < stree_hi(m, k) →
+                s4.nth(t) = Some(stree_elem(buf, stree_lo(m, k) + stree_prefix(m, k, 4) + t))) =
+                λ t ht => stree_inorder_step_nth(buf, m, k, 4, t, aligned, m_eq, lt, { omega }, s5, ih5, r5, ht);
+            let r3: ((t: Nat) → stree_lo(m, k) + stree_prefix(m, k, 3) + t < stree_hi(m, k) →
+                s3.nth(t) = Some(stree_elem(buf, stree_lo(m, k) + stree_prefix(m, k, 3) + t))) =
+                λ t ht => stree_inorder_step_nth(buf, m, k, 3, t, aligned, m_eq, lt, { omega }, s4, ih4, r4, ht);
+            let r2: ((t: Nat) → stree_lo(m, k) + stree_prefix(m, k, 2) + t < stree_hi(m, k) →
+                s2.nth(t) = Some(stree_elem(buf, stree_lo(m, k) + stree_prefix(m, k, 2) + t))) =
+                λ t ht => stree_inorder_step_nth(buf, m, k, 2, t, aligned, m_eq, lt, { omega }, s3, ih3, r3, ht);
+            let r1: ((t: Nat) → stree_lo(m, k) + stree_prefix(m, k, 1) + t < stree_hi(m, k) →
+                s1.nth(t) = Some(stree_elem(buf, stree_lo(m, k) + stree_prefix(m, k, 1) + t))) =
+                λ t ht => stree_inorder_step_nth(buf, m, k, 1, t, aligned, m_eq, lt, { omega }, s2, ih2, r2, ht);
+            let eh0: (stree_hi(m, k) = stree_lo(m, k) + 8 * stree_nodes(m, k)) = refl;
+            let p0: (stree_prefix(m, k, 0) = 0) = refl;
+            let res = stree_inorder_step_nth(buf, m, k, 0, off, aligned, m_eq, lt, { omega }, s1, ih1, r1, { omega(hoff, eh0, p0) });
+            let z0: (8 * k + 0 = 8 * k) = { omega };
+            let r_eq: (stree_lo(m, k) + stree_prefix(m, k, 0) + off = stree_lo(m, k) + off) = { omega(p0) };
+            let res0 = rewrite(z0, in := res);
+            trans(res0, cong_fn(λ r => Some(stree_elem(buf, r)), r_eq))
+        },
+    }
+}
+
+theorem stree_inorder_nth(buf: List<u64>, r: Nat, aligned: buf.len().mod(8) = 0, lt: r < buf.len()):
+    (stree_inorder(buf, buf.len().div(8))).nth(r) = Some(stree_elem(buf, r)) {
+    let m = buf.len().div(8);
+    let dm: (m * 8 + buf.len().mod(8) = buf.len()) = buf.len().div_mul_add_mod(8);
+    let r0 = stree_nodes_root(m);
+    let l0 = stree_lo_zero(m);
+    let step = stree_inorder_node_nth(buf, m, 0, aligned, refl, r, { omega(lt, dm, aligned, r0) });
+    let z0: (stree_lo(m, 0) + r = r) = { omega(l0) };
+    trans(step, cong_fn(λ idx => Some(stree_elem(buf, idx)), z0))
+}
+
+// ===========================================================================
+// 6. Correctness of `stree_lower_bound` and `stree_has`
+
+// Validity of an `8 * m`-slot implicit static B-tree buffer `buf`.
+record STreeValid(buf: List<u64>) {
+    aligned: buf.len().mod(8) = 0,
+    fits: buf.len() < Nat::pow(9, 16),
+    sorted: (r1, r2: Nat) → r1 <= r2 → r2 < buf.len() →
+        (stree_elem(buf, r1)).toNat() <= (stree_elem(buf, r2)).toNat(),
+}
+
+// Sorted `u64` list predicate (non-decreasing).
+fn SortedU64(xs: List<u64>) → Type {
+    (i, j: Nat) → i <= j → j < xs.len() →
+        (xs.nth(i).unwrap_or(0)).toNat() <= (xs.nth(j).unwrap_or(0)).toNat()
+}
+
+// In-order flattening of any valid `STreeValid` buffer is sorted of length `buf.len()`.
+theorem stree_inorder_sorted(buf: List<u64>, v: STreeValid(buf)):
+    SortedU64(stree_inorder(buf, buf.len().div(8))) {
+    let m = buf.len().div(8);
+    let dm: (m * 8 + buf.len().mod(8) = buf.len()) = buf.len().div_mul_add_mod(8);
+    let ilen: ((stree_inorder(buf, m)).len() = 8 * m) = stree_inorder_len(buf, m);
+    λ i j hle hj => {
+        let j_lt: (j < buf.len()) = { omega(hj, ilen, dm, v.aligned) };
+        let i_lt: (i < buf.len()) = { omega(hle, j_lt) };
+        let ei = stree_inorder_nth(buf, i, v.aligned, i_lt);
+        let ej = stree_inorder_nth(buf, j, v.aligned, j_lt);
+        let ui: ((stree_inorder(buf, m)).nth(i).unwrap_or(0) = stree_elem(buf, i)) = cong_fn(λ o => o.unwrap_or(0), ei);
+        let uj: ((stree_inorder(buf, m)).nth(j).unwrap_or(0) = stree_elem(buf, j)) = cong_fn(λ o => o.unwrap_or(0), ej);
+        rewrite ui, uj;
+        v.sorted(i, j, hle, j_lt)
+    }
+}
+
+// 8-lane selector helper for the unrolled intra-node scan proof.
+fn nat_at8(k0, k1, k2, k3, k4, k5, k6, k7, idx: Nat) → Nat {
+    match idx {
+        Zero => k0,
+        Succ(Zero) => k1,
+        Succ(Succ(Zero)) => k2,
+        Succ(Succ(Succ(Zero))) => k3,
+        Succ(Succ(Succ(Succ(Zero)))) => k4,
+        Succ(Succ(Succ(Succ(Succ(Zero))))) => k5,
+        Succ(Succ(Succ(Succ(Succ(Succ(Zero)))))) => k6,
+        _ => k7,
+    }
+}
+
+fn lt_bit(a, x: Nat) → Nat {
+    match (a + 1).le_dec(x) {
+        Inl(_) => 1,
+        Inr(_) => 0,
+    }
+}
+
+theorem lt_bit_le1(a, x: Nat): lt_bit(a, x) <= 1 {
+    match (a + 1).le_dec(x) {
+        Inl(_) => { omega },
+        Inr(_) => { omega },
+    }
+}
+
+theorem lt_bit_anti(a, b, x: Nat, le: a <= b): lt_bit(b, x) <= lt_bit(a, x) {
+    match (b + 1).le_dec(x) {
+        Inl(blt) => match (a + 1).le_dec(x) {
+            Inl(_) => { omega },
+            Inr(nlt) => false_elim(nlt({ omega(le, blt) })),
+        },
+        Inr(_) => { omega },
+    }
+}
+
+theorem lt_bit_one_lt(a, x: Nat, eq: lt_bit(a, x) = 1): a < x {
+    match (a + 1).le_dec(x) as λ d => (match d { Inl(_) => (1: Nat), Inr(_) => 0 }) = 1 → a < x {
+        Inl(lt) => λ _ => lt,
+        Inr(_) => λ bad => { let ff: False = omega(bad); false_elim(ff) },
+    }(eq)
+}
+
+theorem lt_bit_zero_ge(a, x: Nat, eq: lt_bit(a, x) = 0): x <= a {
+    match (a + 1).le_dec(x) as λ d => (match d { Inl(_) => (1: Nat), Inr(_) => 0 }) = 0 → x <= a {
+        Inl(_) => λ bad => { let ff: False = omega(bad); false_elim(ff) },
+        Inr(nlt) => λ _ => { omega(nlt) },
+    }(eq)
+}
+
+theorem lt_bit_of_lt(a, x: Nat, h: a < x): lt_bit(a, x) = 1 {
+    match (a + 1).le_dec(x) {
+        Inl(_) => refl,
+        Inr(nlt) => false_elim(nlt(h)),
+    }
+}
+
+theorem lt_bit_of_ge(a, x: Nat, h: x <= a): lt_bit(a, x) = 0 {
+    match (a + 1).le_dec(x) {
+        Inl(bad) => { let ff: False = omega(bad, h); false_elim(ff) },
+        Inr(_) => refl,
+    }
+}
+
+theorem u64_lt_step_toNat(v, x: u64):
+    ((if v < x { (1: u64) } else { 0 })).toNat() = lt_bit(v.toNat(), x.toNat()) {
+    match c: v.unsigned_lt_bit(x) {
+        True => {
+            let vlt: (v.toNat() < x.toNat()) = { let _ = c; bv_omega };
+            let rhs: (lt_bit(v.toNat(), x.toNat()) = 1) = lt_bit_of_lt(v.toNat(), x.toNat(), vlt);
+            rewrite rhs;
+            refl
+        },
+        False => {
+            let xle: (x.toNat() <= v.toNat()) = { let _ = c; bv_omega };
+            let rhs: (lt_bit(v.toNat(), x.toNat()) = 0) = lt_bit_of_ge(v.toNat(), x.toNat(), xle);
+            rewrite rhs;
+            refl
+        },
+    }
+}
+
+fn scan8_count(k0, k1, k2, k3, k4, k5, k6, k7, x: Nat) → Nat {
+    lt_bit(k0, x) + lt_bit(k1, x) + lt_bit(k2, x) + lt_bit(k3, x) +
+    lt_bit(k4, x) + lt_bit(k5, x) + lt_bit(k6, x) + lt_bit(k7, x)
+}
+
+// Antitone 8-bit sum characterization (O(8) linear proof, zero 2^8 blowup!).
+theorem scan8_spec(k0, k1, k2, k3, k4, k5, k6, k7, x: Nat,
+    h01: k0 <= k1, h12: k1 <= k2, h23: k2 <= k3, h34: k3 <= k4,
+    h45: k4 <= k5, h56: k5 <= k6, h67: k6 <= k7):
+    scan8_count(k0, k1, k2, k3, k4, k5, k6, k7, x) <= 8 ∧
+    (0 < scan8_count(k0, k1, k2, k3, k4, k5, k6, k7, x) →
+        nat_at8(k0, k1, k2, k3, k4, k5, k6, k7, scan8_count(k0, k1, k2, k3, k4, k5, k6, k7, x) - 1) < x) ∧
+    (scan8_count(k0, k1, k2, k3, k4, k5, k6, k7, x) < 8 →
+        x <= nat_at8(k0, k1, k2, k3, k4, k5, k6, k7, scan8_count(k0, k1, k2, k3, k4, k5, k6, k7, x))) {
+    let b0 = lt_bit(k0, x);
+    let b1 = lt_bit(k1, x);
+    let b2 = lt_bit(k2, x);
+    let b3 = lt_bit(k3, x);
+    let b4 = lt_bit(k4, x);
+    let b5 = lt_bit(k5, x);
+    let b6 = lt_bit(k6, x);
+    let b7 = lt_bit(k7, x);
+    let j = b0 + b1 + b2 + b3 + b4 + b5 + b6 + b7;
+    let u0 = lt_bit_le1(k0, x);
+    let u1 = lt_bit_le1(k1, x);
+    let u2 = lt_bit_le1(k2, x);
+    let u3 = lt_bit_le1(k3, x);
+    let u4 = lt_bit_le1(k4, x);
+    let u5 = lt_bit_le1(k5, x);
+    let u6 = lt_bit_le1(k6, x);
+    let u7 = lt_bit_le1(k7, x);
+    let a01 = lt_bit_anti(k0, k1, x, h01);
+    let a12 = lt_bit_anti(k1, k2, x, h12);
+    let a23 = lt_bit_anti(k2, k3, x, h23);
+    let a34 = lt_bit_anti(k3, k4, x, h34);
+    let a45 = lt_bit_anti(k4, k5, x, h45);
+    let a56 = lt_bit_anti(k5, k6, x, h56);
+    let a67 = lt_bit_anti(k6, k7, x, h67);
+    let j_le8: (j <= 8) = { omega(u0, u1, u2, u3, u4, u5, u6, u7) };
+    let h_prev: (0 < j → nat_at8(k0, k1, k2, k3, k4, k5, k6, k7, j - 1) < x) = λ jpos =>
+        match j as λ q => q = j → 0 < q → nat_at8(k0, k1, k2, k3, k4, k5, k6, k7, q - 1) < x {
+            Zero => λ _ hp => { let ff: False = omega(hp); false_elim(ff) },
+            Succ(Zero) => λ eq _ => lt_bit_one_lt(k0, x, { omega(eq, u0, u1, u2, u3, u4, u5, u6, u7, a01, a12, a23, a34, a45, a56, a67) }),
+            Succ(Succ(Zero)) => λ eq _ => lt_bit_one_lt(k1, x, { omega(eq, u0, u1, u2, u3, u4, u5, u6, u7, a01, a12, a23, a34, a45, a56, a67) }),
+            Succ(Succ(Succ(Zero))) => λ eq _ => lt_bit_one_lt(k2, x, { omega(eq, u0, u1, u2, u3, u4, u5, u6, u7, a01, a12, a23, a34, a45, a56, a67) }),
+            Succ(Succ(Succ(Succ(Zero)))) => λ eq _ => lt_bit_one_lt(k3, x, { omega(eq, u0, u1, u2, u3, u4, u5, u6, u7, a01, a12, a23, a34, a45, a56, a67) }),
+            Succ(Succ(Succ(Succ(Succ(Zero))))) => λ eq _ => lt_bit_one_lt(k4, x, { omega(eq, u0, u1, u2, u3, u4, u5, u6, u7, a01, a12, a23, a34, a45, a56, a67) }),
+            Succ(Succ(Succ(Succ(Succ(Succ(Zero)))))) => λ eq _ => lt_bit_one_lt(k5, x, { omega(eq, u0, u1, u2, u3, u4, u5, u6, u7, a01, a12, a23, a34, a45, a56, a67) }),
+            Succ(Succ(Succ(Succ(Succ(Succ(Succ(Zero))))))) => λ eq _ => lt_bit_one_lt(k6, x, { omega(eq, u0, u1, u2, u3, u4, u5, u6, u7, a01, a12, a23, a34, a45, a56, a67) }),
+            Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Zero)))))))) => λ eq _ => lt_bit_one_lt(k7, x, { omega(eq, u0, u1, u2, u3, u4, u5, u6, u7, a01, a12, a23, a34, a45, a56, a67) }),
+            Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(_))))))))) => λ eq _ => { let ff: False = omega(eq, j_le8); false_elim(ff) },
+        }(refl, jpos);
+    let h_curr: (j < 8 → x <= nat_at8(k0, k1, k2, k3, k4, k5, k6, k7, j)) = λ jlt =>
+        match j as λ q => q = j → q < 8 → x <= nat_at8(k0, k1, k2, k3, k4, k5, k6, k7, q) {
+            Zero => λ eq _ => lt_bit_zero_ge(k0, x, { omega(eq, u0, u1, u2, u3, u4, u5, u6, u7, a01, a12, a23, a34, a45, a56, a67) }),
+            Succ(Zero) => λ eq _ => lt_bit_zero_ge(k1, x, { omega(eq, u0, u1, u2, u3, u4, u5, u6, u7, a01, a12, a23, a34, a45, a56, a67) }),
+            Succ(Succ(Zero)) => λ eq _ => lt_bit_zero_ge(k2, x, { omega(eq, u0, u1, u2, u3, u4, u5, u6, u7, a01, a12, a23, a34, a45, a56, a67) }),
+            Succ(Succ(Succ(Zero))) => λ eq _ => lt_bit_zero_ge(k3, x, { omega(eq, u0, u1, u2, u3, u4, u5, u6, u7, a01, a12, a23, a34, a45, a56, a67) }),
+            Succ(Succ(Succ(Succ(Zero)))) => λ eq _ => lt_bit_zero_ge(k4, x, { omega(eq, u0, u1, u2, u3, u4, u5, u6, u7, a01, a12, a23, a34, a45, a56, a67) }),
+            Succ(Succ(Succ(Succ(Succ(Zero))))) => λ eq _ => lt_bit_zero_ge(k5, x, { omega(eq, u0, u1, u2, u3, u4, u5, u6, u7, a01, a12, a23, a34, a45, a56, a67) }),
+            Succ(Succ(Succ(Succ(Succ(Succ(Zero)))))) => λ eq _ => lt_bit_zero_ge(k6, x, { omega(eq, u0, u1, u2, u3, u4, u5, u6, u7, a01, a12, a23, a34, a45, a56, a67) }),
+            Succ(Succ(Succ(Succ(Succ(Succ(Succ(Zero))))))) => λ eq _ => lt_bit_zero_ge(k7, x, { omega(eq, u0, u1, u2, u3, u4, u5, u6, u7, a01, a12, a23, a34, a45, a56, a67) }),
+            Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(_)))))))) => λ _ hl => { let ff: False = omega(hl); false_elim(ff) },
+        }(refl, jlt);
+    And(j_le8, And(h_prev, h_curr))
+}
+
+theorem nat_at8_buf(buf: List<u64>, base, idx: Nat, h: idx < 8):
+    nat_at8(
+        (buf.nth(base).unwrap_or(0)).toNat(),
+        (buf.nth(base + 1).unwrap_or(0)).toNat(),
+        (buf.nth(base + 2).unwrap_or(0)).toNat(),
+        (buf.nth(base + 3).unwrap_or(0)).toNat(),
+        (buf.nth(base + 4).unwrap_or(0)).toNat(),
+        (buf.nth(base + 5).unwrap_or(0)).toNat(),
+        (buf.nth(base + 6).unwrap_or(0)).toNat(),
+        (buf.nth(base + 7).unwrap_or(0)).toNat(),
+        idx) = (buf.nth(base + idx).unwrap_or(0)).toNat() {
+    match idx as λ q => q < 8 →
+        nat_at8(
+            (buf.nth(base).unwrap_or(0)).toNat(),
+            (buf.nth(base + 1).unwrap_or(0)).toNat(),
+            (buf.nth(base + 2).unwrap_or(0)).toNat(),
+            (buf.nth(base + 3).unwrap_or(0)).toNat(),
+            (buf.nth(base + 4).unwrap_or(0)).toNat(),
+            (buf.nth(base + 5).unwrap_or(0)).toNat(),
+            (buf.nth(base + 6).unwrap_or(0)).toNat(),
+            (buf.nth(base + 7).unwrap_or(0)).toNat(),
+            q) = (buf.nth(base + q).unwrap_or(0)).toNat() {
+        Zero => λ _ => { let e: (base = base + 0) = { omega }; rewrite e; refl },
+        Succ(Zero) => λ _ => refl,
+        Succ(Succ(Zero)) => λ _ => refl,
+        Succ(Succ(Succ(Zero))) => λ _ => refl,
+        Succ(Succ(Succ(Succ(Zero)))) => λ _ => refl,
+        Succ(Succ(Succ(Succ(Succ(Zero))))) => λ _ => refl,
+        Succ(Succ(Succ(Succ(Succ(Succ(Zero)))))) => λ _ => refl,
+        Succ(Succ(Succ(Succ(Succ(Succ(Succ(Zero))))))) => λ _ => refl,
+        Succ(Succ(Succ(Succ(Succ(Succ(Succ(Succ(_)))))))) => λ hl => { let ff: False = omega(hl); false_elim(ff) },
+    }(h)
+}
+
+// Postcondition of `stree_lower_bound(buf, x)` returning flat index `pos` (`<= buf.len()`).
+fn STreeLowerBoundSpec(buf: List<u64>, x, pos: u64) → Type {
+    ∃ lb: Nat,
+        lb <= buf.len() ∧
+        ((r: Nat) → r < lb → (stree_elem(buf, r)).toNat() < x.toNat()) ∧
+        ((r: Nat) → lb <= r → r < buf.len() → x.toNat() <= (stree_elem(buf, r)).toNat()) ∧
+        (lb = buf.len() → pos.toNat() = buf.len()) ∧
+        (lb < buf.len() → pos.toNat() < buf.len() ∧ stree_to_rank(buf.len().div(8), pos.toNat()) = lb)
+}
+
+// Helper: sum of 8 `{0,1}` `u64` bits has exact `Nat` value.
+theorem u64_add_bits8(b0, b1, b2, b3, b4, b5, b6, b7: u64,
+    h0: b0.toNat() <= 1, h1: b1.toNat() <= 1, h2: b2.toNat() <= 1, h3: b3.toNat() <= 1,
+    h4: b4.toNat() <= 1, h5: b5.toNat() <= 1, h6: b6.toNat() <= 1, h7: b7.toNat() <= 1):
+    (((((((b0 + b1) + b2) + b3) + b4) + b5) + b6) + b7).toNat() =
+        b0.toNat() + b1.toNat() + b2.toNat() + b3.toNat() +
+        b4.toNat() + b5.toNat() + b6.toNat() + b7.toNat() {
+    let _ = h0; let _ = h1; let _ = h2; let _ = h3;
+    let _ = h4; let _ = h5; let _ = h6; let _ = h7;
+    bv_omega
+}
+
+theorem u64_lt_of_lt_bit(a, b: u64, h: a.unsigned_lt_bit(b) = True): a.toNat() < b.toNat() {
+    let _ = h;
+    bv_omega
+}
+
+theorem u64_ge_of_not_lt_bit(a, b: u64, h: a.unsigned_lt_bit(b) = False): b.toNat() <= a.toNat() {
+    let _ = h;
+    bv_omega
+}
+
+// Loop invariant theorem for `stree_lower_bound::run`.
+theorem stree_run_spec(buf: List<u64>, x: u64, v: STreeValid(buf),
+    node, ans, fuel: u64,
+    h_lim: node.toNat() <= 9 * buf.len().div(8),
+    h_fuel_le: fuel.toNat() <= 16,
+    h_pow: Nat::pow(9, 16 - fuel.toNat()) <= 8 * node.toNat() + 1,
+    h_below: (r: Nat) → r < stree_lo(buf.len().div(8), node.toNat()) → (stree_elem(buf, r)).toNat() < x.toNat(),
+    h_above: (r: Nat) → stree_hi(buf.len().div(8), node.toNat()) <= r → r < buf.len() → x.toNat() <= (stree_elem(buf, r)).toNat(),
+    h_end: stree_hi(buf.len().div(8), node.toNat()) = buf.len() → ans.toNat() = buf.len(),
+    h_in: stree_hi(buf.len().div(8), node.toNat()) < buf.len() →
+        ans.toNat() < buf.len() ∧ stree_to_rank(buf.len().div(8), ans.toNat()) = stree_hi(buf.len().div(8), node.toNat())):
+    STreeLowerBoundSpec(buf, x, (stree_lower_bound::run(buf, x, buf.len_u64() >> 3, node, ans, fuel)).ans) {
+    let m = buf.len().div(8);
+    let dm: (m * 8 + buf.len().mod(8) = buf.len()) = buf.len().div_mul_add_mod(8);
+    let cap_eq: (buf.len() = 8 * m) = { omega(dm, v.aligned) };
+    let cap_lt64: (buf.len() < Nat::pow(2, 64)) = {
+        let p = pow9_16_lt_pow2_64();
+        omega(v.fits, p)
+    };
+    let cap_nat: (buf.len_u64().toNat() = buf.len()) = BitVec::toNat_ofNat(64, buf.len(), cap_lt64);
+    let nn_nat: ((buf.len_u64() >> 3).toNat() = m) = {
+        let sr = BitVec::toNat_shift_right(64, buf.len_u64(), 3);
+        let p3: (Nat::pow(2, 3) = 8) = refl;
+        trans(sr, trans(cong_fn(λ d => buf.len_u64().toNat().div(d), p3),
+            cong_fn(λ q => q.div(8), cap_nat)))
+    };
+    induct stree_lower_bound::run(buf, x, buf.len_u64() >> 3, node, ans, fuel) {
+        True::True => {
+            let k = node.toNat();
+            let k_lt_m: (k < m) = { omega(h, nn_nat) };
+            let fuel_pos: (0 < fuel.toNat()) = h2;
+            let f1_nat: ((fuel - 1).toNat() = fuel.toNat() - 1) = toNat_sub(64, fuel, 1, fuel_pos);
+            let f1_le: ((fuel - 1).toNat() <= 16) = { omega(h_fuel_le, f1_nat) };
+            let k_lt_916: (k < Nat::pow(9, 16)) = { omega(k_lt_m, cap_eq, v.fits) };
+            let mul9_lt64: (9 * k + 9 < Nat::pow(2, 64)) = pow9_16_mul9_lt_pow2_64(k, k_lt_916);
+            let base: u64 = node << 3;
+            let base_nat: (base.toNat() = 8 * k) = {
+                let p3: (Nat::pow(2, 3) = 8) = refl;
+                let sl = BitVec::toNat_shift_left(64, node, 3, { omega(mul9_lt64, p3) });
+                omega(sl, p3)
+            };
+            let b1_nat: ((base + 1).toNat() = 8 * k + 1) = {
+                let a = BitVec::toNat_add_of_lt(64, base, 1, { omega(base_nat, mul9_lt64) });
+                let o: ((1: u64).toNat() = 1) = refl;
+                omega(a, base_nat, o)
+            };
+            let b2_nat: ((base + 2).toNat() = 8 * k + 2) = {
+                let a = BitVec::toNat_add_of_lt(64, base, 2, { omega(base_nat, mul9_lt64) });
+                let o: ((2: u64).toNat() = 2) = refl;
+                omega(a, base_nat, o)
+            };
+            let b3_nat: ((base + 3).toNat() = 8 * k + 3) = {
+                let a = BitVec::toNat_add_of_lt(64, base, 3, { omega(base_nat, mul9_lt64) });
+                let o: ((3: u64).toNat() = 3) = refl;
+                omega(a, base_nat, o)
+            };
+            let b4_nat: ((base + 4).toNat() = 8 * k + 4) = {
+                let a = BitVec::toNat_add_of_lt(64, base, 4, { omega(base_nat, mul9_lt64) });
+                let o: ((4: u64).toNat() = 4) = refl;
+                omega(a, base_nat, o)
+            };
+            let b5_nat: ((base + 5).toNat() = 8 * k + 5) = {
+                let a = BitVec::toNat_add_of_lt(64, base, 5, { omega(base_nat, mul9_lt64) });
+                let o: ((5: u64).toNat() = 5) = refl;
+                omega(a, base_nat, o)
+            };
+            let b6_nat: ((base + 6).toNat() = 8 * k + 6) = {
+                let a = BitVec::toNat_add_of_lt(64, base, 6, { omega(base_nat, mul9_lt64) });
+                let o: ((6: u64).toNat() = 6) = refl;
+                omega(a, base_nat, o)
+            };
+            let b7_nat: ((base + 7).toNat() = 8 * k + 7) = {
+                let a = BitVec::toNat_add_of_lt(64, base, 7, { omega(base_nat, mul9_lt64) });
+                let o: ((7: u64).toNat() = 7) = refl;
+                omega(a, base_nat, o)
+            };
+            // Connect each slot `8*k + t` to its in-order element `stree_elem(buf, stree_key_rank(m, k, t))`.
+            let lane_elem: ((t: Nat) → t < 8 → stree_elem(buf, stree_key_rank(m, k, t)) = buf.nth(8 * k + t).unwrap_or(0)) = λ t ht =>
+                trans(cong_fn(λ r => stree_elem(buf, r), sym(stree_to_rank_eq(m, k, t, ht))),
+                    stree_pos_elem_eq(buf, 8 * k + t, v.aligned, { omega(cap_eq, k_lt_m, ht) }));
+            let lane_le: ((t1, t2: Nat) → t1 <= t2 → t2 < 8 →
+                (buf.nth(8 * k + t1).unwrap_or(0)).toNat() <= (buf.nth(8 * k + t2).unwrap_or(0)).toNat()) = λ t1 t2 h12 ht2 => {
+                let ht1: (t1 < 8) = { omega(h12, ht2) };
+                let e1 = cong_fn(λ (w: u64) => w.toNat(), lane_elem(t1, ht1));
+                let e2 = cong_fn(λ (w: u64) => w.toNat(), lane_elem(t2, ht2));
+                let rk_le = stree_key_rank_le_of_le(m, k, t1, t2, h12);
+                let rk2_lt: (stree_key_rank(m, k, t2) < buf.len()) = {
+                    let lt_h = stree_key_rank_lt_hi(m, k, t2, k_lt_m, ht2);
+                    let hi_l = stree_hi_le_cap(m, k, { omega(k_lt_m) });
+                    omega(lt_h, hi_l, cap_eq)
+                };
+                let s = v.sorted(stree_key_rank(m, k, t1), stree_key_rank(m, k, t2), rk_le, rk2_lt);
+                omega(e1, e2, s)
+            };
+            // Evaluate the 8 branchless comparison bits and their sum `j_u64`.
+            let w0 = buf.nth(base.toNat()).unwrap_or(0);
+            let w1 = buf.nth((base + 1).toNat()).unwrap_or(0);
+            let w2 = buf.nth((base + 2).toNat()).unwrap_or(0);
+            let w3 = buf.nth((base + 3).toNat()).unwrap_or(0);
+            let w4 = buf.nth((base + 4).toNat()).unwrap_or(0);
+            let w5 = buf.nth((base + 5).toNat()).unwrap_or(0);
+            let w6 = buf.nth((base + 6).toNat()).unwrap_or(0);
+            let w7 = buf.nth((base + 7).toNat()).unwrap_or(0);
+            let k0 = (buf.nth(8 * k).unwrap_or(0)).toNat();
+            let k1 = (buf.nth(8 * k + 1).unwrap_or(0)).toNat();
+            let k2 = (buf.nth(8 * k + 2).unwrap_or(0)).toNat();
+            let k3 = (buf.nth(8 * k + 3).unwrap_or(0)).toNat();
+            let k4 = (buf.nth(8 * k + 4).unwrap_or(0)).toNat();
+            let k5 = (buf.nth(8 * k + 5).unwrap_or(0)).toNat();
+            let k6 = (buf.nth(8 * k + 6).unwrap_or(0)).toNat();
+            let k7 = (buf.nth(8 * k + 7).unwrap_or(0)).toNat();
+            let ew0: (w0.toNat() = k0) = cong_fn(λ idx => (buf.nth(idx).unwrap_or(0)).toNat(), base_nat);
+            let ew1: (w1.toNat() = k1) = cong_fn(λ idx => (buf.nth(idx).unwrap_or(0)).toNat(), b1_nat);
+            let ew2: (w2.toNat() = k2) = cong_fn(λ idx => (buf.nth(idx).unwrap_or(0)).toNat(), b2_nat);
+            let ew3: (w3.toNat() = k3) = cong_fn(λ idx => (buf.nth(idx).unwrap_or(0)).toNat(), b3_nat);
+            let ew4: (w4.toNat() = k4) = cong_fn(λ idx => (buf.nth(idx).unwrap_or(0)).toNat(), b4_nat);
+            let ew5: (w5.toNat() = k5) = cong_fn(λ idx => (buf.nth(idx).unwrap_or(0)).toNat(), b5_nat);
+            let ew6: (w6.toNat() = k6) = cong_fn(λ idx => (buf.nth(idx).unwrap_or(0)).toNat(), b6_nat);
+            let ew7: (w7.toNat() = k7) = cong_fn(λ idx => (buf.nth(idx).unwrap_or(0)).toNat(), b7_nat);
+            let s0: u64 = if w0 < x { 1 } else { 0 };
+            let s1: u64 = if w1 < x { 1 } else { 0 };
+            let s2: u64 = if w2 < x { 1 } else { 0 };
+            let s3: u64 = if w3 < x { 1 } else { 0 };
+            let s4: u64 = if w4 < x { 1 } else { 0 };
+            let s5: u64 = if w5 < x { 1 } else { 0 };
+            let s6: u64 = if w6 < x { 1 } else { 0 };
+            let s7: u64 = if w7 < x { 1 } else { 0 };
+            let es0: (s0.toNat() = lt_bit(k0, x.toNat())) = trans(u64_lt_step_toNat(w0, x), cong_fn(λ v => lt_bit(v, x.toNat()), ew0));
+            let es1: (s1.toNat() = lt_bit(k1, x.toNat())) = trans(u64_lt_step_toNat(w1, x), cong_fn(λ v => lt_bit(v, x.toNat()), ew1));
+            let es2: (s2.toNat() = lt_bit(k2, x.toNat())) = trans(u64_lt_step_toNat(w2, x), cong_fn(λ v => lt_bit(v, x.toNat()), ew2));
+            let es3: (s3.toNat() = lt_bit(k3, x.toNat())) = trans(u64_lt_step_toNat(w3, x), cong_fn(λ v => lt_bit(v, x.toNat()), ew3));
+            let es4: (s4.toNat() = lt_bit(k4, x.toNat())) = trans(u64_lt_step_toNat(w4, x), cong_fn(λ v => lt_bit(v, x.toNat()), ew4));
+            let es5: (s5.toNat() = lt_bit(k5, x.toNat())) = trans(u64_lt_step_toNat(w5, x), cong_fn(λ v => lt_bit(v, x.toNat()), ew5));
+            let es6: (s6.toNat() = lt_bit(k6, x.toNat())) = trans(u64_lt_step_toNat(w6, x), cong_fn(λ v => lt_bit(v, x.toNat()), ew6));
+            let es7: (s7.toNat() = lt_bit(k7, x.toNat())) = trans(u64_lt_step_toNat(w7, x), cong_fn(λ v => lt_bit(v, x.toNat()), ew7));
+            let s_sum: u64 = ((((((s0 + s1) + s2) + s3) + s4) + s5) + s6) + s7;
+            let j_u64: u64 = stree_scan8(buf, base, x);
+            let j_def: (j_u64 = s_sum) = refl;
+            let j_sum: (j_u64.toNat() = scan8_count(k0, k1, k2, k3, k4, k5, k6, k7, x.toNat())) = {
+                let add8 = u64_add_bits8(s0, s1, s2, s3, s4, s5, s6, s7,
+                    { let u = lt_bit_le1(k0, x.toNat()); omega(es0, u) },
+                    { let u = lt_bit_le1(k1, x.toNat()); omega(es1, u) },
+                    { let u = lt_bit_le1(k2, x.toNat()); omega(es2, u) },
+                    { let u = lt_bit_le1(k3, x.toNat()); omega(es3, u) },
+                    { let u = lt_bit_le1(k4, x.toNat()); omega(es4, u) },
+                    { let u = lt_bit_le1(k5, x.toNat()); omega(es5, u) },
+                    { let u = lt_bit_le1(k6, x.toNat()); omega(es6, u) },
+                    { let u = lt_bit_le1(k7, x.toNat()); omega(es7, u) });
+                let dj: (j_u64.toNat() = s_sum.toNat()) = cong_fn(λ (w: u64) => w.toNat(), j_def);
+                let sc_def: (scan8_count(k0, k1, k2, k3, k4, k5, k6, k7, x.toNat()) =
+                    lt_bit(k0, x.toNat()) + lt_bit(k1, x.toNat()) + lt_bit(k2, x.toNat()) + lt_bit(k3, x.toNat()) +
+                    lt_bit(k4, x.toNat()) + lt_bit(k5, x.toNat()) + lt_bit(k6, x.toNat()) + lt_bit(k7, x.toNat())) = refl;
+                omega(dj, add8, es0, es1, es2, es3, es4, es5, es6, es7, sc_def)
+            };
+            let sc = scan8_spec(k0, k1, k2, k3, k4, k5, k6, k7, x.toNat(),
+                lane_le(0, 1, { omega }, { omega }),
+                lane_le(1, 2, { omega }, { omega }),
+                lane_le(2, 3, { omega }, { omega }),
+                lane_le(3, 4, { omega }, { omega }),
+                lane_le(4, 5, { omega }, { omega }),
+                lane_le(5, 6, { omega }, { omega }),
+                lane_le(6, 7, { omega }, { omega }));
+            let jn = j_u64.toNat();
+            let j_le8: (jn <= 8) = { omega(j_sum, sc.left) };
+            // Next node `nnode = (node << 3) + node + j_u64 + 1` has exact Nat value `9 * k + jn + 1`.
+            let nnode: u64 = (node << 3) + node + j_u64 + 1;
+            let nnode_nat: (nnode.toNat() = 9 * k + jn + 1) = {
+                let a1 = BitVec::toNat_add_of_lt(64, base, node, { omega(base_nat, mul9_lt64) });
+                let a2 = BitVec::toNat_add_of_lt(64, base + node, j_u64, { omega(a1, base_nat, j_le8, mul9_lt64) });
+                let a3 = BitVec::toNat_add_of_lt(64, (base + node) + j_u64, 1, { omega(a2, a1, base_nat, j_le8, mul9_lt64) });
+                let o: ((1: u64).toNat() = 1) = refl;
+                omega(a3, a2, a1, base_nat, o)
+            };
+            let nnode_lim: (nnode.toNat() <= 9 * m) = { omega(nnode_nat, k_lt_m, j_le8) };
+            let pow_step: (Nat::pow(9, 16 - (fuel - 1).toNat()) = 9 * Nat::pow(9, 16 - fuel.toNat())) = {
+                let d_eq: (16 - (fuel - 1).toNat() = (16 - fuel.toNat()) + 1) = { omega(h_fuel_le, fuel_pos, f1_nat) };
+                rewrite d_eq;
+                pow9_succ(16 - fuel.toNat())
+            };
+            let h_pow2: (Nat::pow(9, 16 - (fuel - 1).toNat()) <= 8 * nnode.toNat() + 1) =
+                { omega(pow_step, h_pow, nnode_nat) };
+            // New lower-bound invariant `h_below2` for child `9 * k + jn + 1`.
+            let lc = stree_lo_child(m, k, jn, { omega(j_le8) });
+            let lo_eq: (stree_lo(m, nnode.toNat()) = stree_lo(m, k) + stree_prefix(m, k, jn)) =
+                trans(cong_fn(λ v => stree_lo(m, v), nnode_nat), lc);
+            let h_below2: ((r: Nat) → r < stree_lo(m, nnode.toNat()) → (stree_elem(buf, r)).toNat() < x.toNat()) = λ r hr =>
+                match Nat::eq_dec(jn, 0) {
+                    Inl(jz) => {
+                        let p0: (stree_prefix(m, k, jn) = 0) = rewrite(jz, refl);
+                        h_below(r, { omega(hr, lo_eq, p0) })
+                    },
+                    Inr(jnz) => {
+                        let jpos: (0 < jn) = { omega(jnz) };
+                        let jm = jn - 1;
+                        let jm_lt8: (jm < 8) = { omega(jpos, j_le8) };
+                        let lcs = stree_lo_child_succ(m, k, jm, jm_lt8);
+                        let nn_eq: (nnode.toNat() = 9 * k + (jm + 1) + 1) = { omega(nnode_nat, jpos) };
+                        let lo_rk: (stree_lo(m, nnode.toNat()) = stree_key_rank(m, k, jm) + 1) =
+                            trans(cong_fn(λ v => stree_lo(m, v), nn_eq), lcs);
+                        let r_le_rk: (r <= stree_key_rank(m, k, jm)) = { omega(hr, lo_rk) };
+                        let rk_lt_cap: (stree_key_rank(m, k, jm) < buf.len()) = {
+                            let lth = stree_key_rank_lt_hi(m, k, jm, k_lt_m, jm_lt8);
+                            let hil = stree_hi_le_cap(m, k, { omega(k_lt_m) });
+                            omega(lth, hil, cap_eq)
+                        };
+                        let mono = v.sorted(r, stree_key_rank(m, k, jm), r_le_rk, rk_lt_cap);
+                        let el_eq: ((stree_elem(buf, stree_key_rank(m, k, jm))).toNat() = (buf.nth(8 * k + jm).unwrap_or(0)).toNat()) =
+                            cong_fn(λ (w: u64) => w.toNat(), lane_elem(jm, jm_lt8));
+                        let at8 = nat_at8_buf(buf, 8 * k, jm, jm_lt8);
+                        let prev_lt: (nat_at8(k0, k1, k2, k3, k4, k5, k6, k7, jm) < x.toNat()) = {
+                            let h0 = sc.right.left({ omega(jpos, j_sum) });
+                            let eq_idx: (scan8_count(k0, k1, k2, k3, k4, k5, k6, k7, x.toNat()) - 1 = jm) =
+                                { omega(j_sum) };
+                            rewrite(eq_idx, in := h0)
+                        };
+                        omega(mono, el_eq, at8, prev_lt)
+                    },
+                };
+            // Case split on `j_u64 < 8` for `nans = if j_u64 < 8 { base + j_u64 } else { ans }`.
+            match c8: j_u64.unsigned_lt_bit(8) {
+                True => {
+                    let j_lt8: (jn < 8) = u64_lt_of_lt_bit(j_u64, 8, c8);
+                    let hc = stree_hi_child_lt8(m, k, jn, j_lt8);
+                    let hi_eq: (stree_hi(m, nnode.toNat()) = stree_key_rank(m, k, jn)) =
+                        trans(cong_fn(λ v => stree_hi(m, v), nnode_nat), hc);
+                    let rk_lt_cap: (stree_key_rank(m, k, jn) < buf.len()) = {
+                        let lth = stree_key_rank_lt_hi(m, k, jn, k_lt_m, j_lt8);
+                        let hil = stree_hi_le_cap(m, k, { omega(k_lt_m) });
+                        omega(lth, hil, cap_eq)
+                    };
+                    let h_above2: ((r: Nat) → stree_hi(m, nnode.toNat()) <= r → r < buf.len() → x.toNat() <= (stree_elem(buf, r)).toNat()) = λ r hr rlt => {
+                        let rk_le_r: (stree_key_rank(m, k, jn) <= r) = { omega(hr, hi_eq) };
+                        let mono = v.sorted(stree_key_rank(m, k, jn), r, rk_le_r, rlt);
+                        let el_eq: ((stree_elem(buf, stree_key_rank(m, k, jn))).toNat() = (buf.nth(8 * k + jn).unwrap_or(0)).toNat()) =
+                            cong_fn(λ (w: u64) => w.toNat(), lane_elem(jn, j_lt8));
+                        let at8 = nat_at8_buf(buf, 8 * k, jn, j_lt8);
+                        let curr_ge: (x.toNat() <= nat_at8(k0, k1, k2, k3, k4, k5, k6, k7, jn)) = {
+                            let h0 = sc.right.right({ omega(j_lt8, j_sum) });
+                            rewrite(sym(j_sum), in := h0)
+                        };
+                        omega(mono, el_eq, at8, curr_ge)
+                    };
+                    let nans: u64 = base + j_u64;
+                    let nans_nat: (nans.toNat() = 8 * k + jn) = {
+                        let a = BitVec::toNat_add_of_lt(64, base, j_u64, { omega(base_nat, j_lt8, mul9_lt64) });
+                        omega(a, base_nat)
+                    };
+                    let h_end2: (stree_hi(m, nnode.toNat()) = buf.len() → nans.toNat() = buf.len()) = λ heq => {
+                        let ff: False = omega(heq, hi_eq, rk_lt_cap);
+                        false_elim(ff)
+                    };
+                    let h_in2: (stree_hi(m, nnode.toNat()) < buf.len() →
+                        nans.toNat() < buf.len() ∧ stree_to_rank(m, nans.toNat()) = stree_hi(m, nnode.toNat())) = λ _ => {
+                        let nans_lt: (nans.toNat() < buf.len()) = { omega(nans_nat, cap_eq, k_lt_m, j_lt8) };
+                        let rk_eq: (stree_to_rank(m, nans.toNat()) = stree_hi(m, nnode.toNat())) =
+                            trans(cong_fn(λ p => stree_to_rank(m, p), nans_nat),
+                                trans(stree_to_rank_eq(m, k, jn, j_lt8), sym(hi_eq)));
+                        And(nans_lt, rk_eq)
+                    };
+                    ih(nnode_lim, f1_le, h_pow2, h_below2, h_above2, h_end2, h_in2)
+                },
+                False => {
+                    let j_eq8: (jn = 8) = {
+                        let ge8: (8 <= jn) = u64_ge_of_not_lt_bit(j_u64, 8, c8);
+                        omega(ge8, j_le8)
+                    };
+                    let nn9: (nnode.toNat() = 9 * k + 9) = { omega(nnode_nat, j_eq8) };
+                    let hi_eq: (stree_hi(m, nnode.toNat()) = stree_hi(m, k)) =
+                        trans(cong_fn(λ v => stree_hi(m, v), nn9), stree_hi_child_8(m, k, k_lt_m));
+                    let h_above2: ((r: Nat) → stree_hi(m, nnode.toNat()) <= r → r < buf.len() → x.toNat() <= (stree_elem(buf, r)).toNat()) =
+                        λ r hr rlt => h_above(r, { omega(hr, hi_eq) }, rlt);
+                    let h_end2: (stree_hi(m, nnode.toNat()) = buf.len() → ans.toNat() = buf.len()) =
+                        λ heq => h_end({ omega(heq, hi_eq) });
+                    let h_in2: (stree_hi(m, nnode.toNat()) < buf.len() →
+                        ans.toNat() < buf.len() ∧ stree_to_rank(m, ans.toNat()) = stree_hi(m, nnode.toNat())) = λ hlt => {
+                        let old = h_in({ omega(hlt, hi_eq) });
+                        And(old.left, trans(old.right, sym(hi_eq)))
+                    };
+                    ih(nnode_lim, f1_le, h_pow2, h_below2, h_above2, h_end2, h_in2)
+                },
+            }
+        },
+        True::False => {
+            let fuel_z: (fuel.toNat() = 0) = match Nat::eq_dec(fuel.toNat(), 0) {
+                Inl(z) => z,
+                Inr(nz) => false_elim(h2({ omega(nz) })),
+            };
+            let p_eq: (16 - fuel.toNat() = 16) = { omega(fuel_z) };
+            let pow_eq: (Nat::pow(9, 16 - fuel.toNat()) = Nat::pow(9, 16)) = cong_fn(λ e => Nat::pow(9, e), p_eq);
+            let m_le_node: (m <= node.toNat()) = { omega(h_pow, pow_eq, v.fits, cap_eq) };
+            let z = stree_nodes_ge(m, node.toNat(), m_le_node);
+            let eh: (stree_hi(m, node.toNat()) = stree_lo(m, node.toNat()) + 8 * stree_nodes(m, node.toNat())) = refl;
+            let lo_eq_hi: (stree_lo(m, node.toNat()) = stree_hi(m, node.toNat())) = { omega(z, eh) };
+            let hi_le: (stree_hi(m, node.toNat()) <= buf.len()) = {
+                let l = stree_hi_le_cap(m, node.toNat(), h_lim);
+                omega(l, cap_eq)
+            };
+            Exists(stree_hi(m, node.toNat()),
+                And(hi_le,
+                And(λ r hr => h_below(r, { omega(hr, lo_eq_hi) }),
+                And(h_above,
+                And(h_end, h_in)))))
+        },
+        False => {
+            let m_le_node: (m <= node.toNat()) = {
+                let ge: ((buf.len_u64() >> 3).toNat() <= node.toNat()) =
+                    match Nat::le_dec((buf.len_u64() >> 3).toNat(), node.toNat()) {
+                        Inl(le) => le,
+                        Inr(nle) => false_elim(h({ omega(nle) })),
+                    };
+                omega(ge, nn_nat)
+            };
+            let z = stree_nodes_ge(m, node.toNat(), m_le_node);
+            let eh: (stree_hi(m, node.toNat()) = stree_lo(m, node.toNat()) + 8 * stree_nodes(m, node.toNat())) = refl;
+            let lo_eq_hi: (stree_lo(m, node.toNat()) = stree_hi(m, node.toNat())) = { omega(z, eh) };
+            let hi_le: (stree_hi(m, node.toNat()) <= buf.len()) = {
+                let l = stree_hi_le_cap(m, node.toNat(), h_lim);
+                omega(l, cap_eq)
+            };
+            Exists(stree_hi(m, node.toNat()),
+                And(hi_le,
+                And(λ r hr => h_below(r, { omega(hr, lo_eq_hi) }),
+                And(h_above,
+                And(h_end, h_in)))))
+        },
+    }
+}
+
+// End-to-end functional correctness of `owned fn stree_lower_bound`.
+theorem stree_lower_bound_spec(buf: List<u64>, x: u64, v: STreeValid(buf)):
+    STreeLowerBoundSpec(buf, x, stree_lower_bound(buf, x)) {
+    let m = buf.len().div(8);
+    let dm: (m * 8 + buf.len().mod(8) = buf.len()) = buf.len().div_mul_add_mod(8);
+    let cap_eq: (buf.len() = 8 * m) = { omega(dm, v.aligned) };
+    let cap_lt64: (buf.len() < Nat::pow(2, 64)) = {
+        let p = pow9_16_lt_pow2_64();
+        omega(v.fits, p)
+    };
+    let cap_nat: (buf.len_u64().toNat() = buf.len()) = BitVec::toNat_ofNat(64, buf.len(), cap_lt64);
+    let l0: (stree_lo(m, (0: u64).toNat()) = 0) = stree_lo_zero(m);
+    let h0: (stree_hi(m, (0: u64).toNat()) = 8 * m) = stree_hi_zero(m);
+    stree_run_spec(buf, x, v, 0, buf.len_u64(), 16,
+        { omega },
+        { omega },
+        { omega },
+        λ r hr => { let ff: False = omega(hr, l0); false_elim(ff) },
+        λ r hr rlt => { let ff: False = omega(hr, rlt, h0, cap_eq); false_elim(ff) },
+        λ _ => cap_nat,
+        λ hlt => { let ff: False = omega(hlt, h0, cap_eq); false_elim(ff) })
+}
+
+theorem u64_zero_ne_one(h: (0: u64) = 1): False {
+    let e: ((0: u64).toNat() = (1: u64).toNat()) = cong_fn(λ (w: u64) => w.toNat(), h);
+    omega(e)
+}
+
+// Soundness & completeness of `owned fn stree_has` over any `STreeValid` buffer.
+theorem stree_has_spec(buf: List<u64>, x: u64, v: STreeValid(buf)):
+    Reflects((∃ r: Nat, r < buf.len() ∧ stree_elem(buf, r) = x), (stree_has(buf, x)).eq_bit(1)) {
+    let pos = stree_lower_bound(buf, x);
+    let sp = stree_lower_bound_spec(buf, x, v);
+    let cap_lt64: (buf.len() < Nat::pow(2, 64)) = {
+        let p = pow9_16_lt_pow2_64();
+        omega(v.fits, p)
+    };
+    let cap_nat: (buf.len_u64().toNat() = buf.len()) = BitVec::toNat_ofNat(64, buf.len(), cap_lt64);
+    And(
+        λ ht => {
+            let eq1: (stree_has(buf, x) = 1) = BitVec::eq_of_eq_bit(64, stree_has(buf, x), 1, ht);
+            match c1: pos.unsigned_lt_bit(buf.len_u64()) {
+                False => {
+                    let z: (stree_has(buf, x) = 0) = { rewrite c1; refl };
+                    false_elim(u64_zero_ne_one(trans(sym(z), eq1)))
+                },
+                True => match c2: (buf.nth(pos.toNat()).unwrap_or(0)).eq_bit(x) {
+                    False => {
+                        let z: (stree_has(buf, x) = 0) = { rewrite c1, c2; refl };
+                        false_elim(u64_zero_ne_one(trans(sym(z), eq1)))
+                    },
+                    True => {
+                        let p_lt: (pos.toNat() < buf.len()) = {
+                            let u: (pos.toNat() < buf.len_u64().toNat()) = { let _ = c1; bv_omega };
+                            omega(u, cap_nat)
+                        };
+                        let m = buf.len().div(8);
+                        let dm: (m * 8 + buf.len().mod(8) = buf.len()) = buf.len().div_mul_add_mod(8);
+                        let r = stree_to_rank(m, pos.toNat());
+                        let r_lt: (r < buf.len()) = {
+                            let lt = stree_to_rank_lt(m, pos.toNat(), { omega(p_lt, dm, v.aligned) });
+                            omega(lt, dm, v.aligned)
+                        };
+                        let val_eq: (buf.nth(pos.toNat()).unwrap_or(0) = x) =
+                            BitVec::eq_of_eq_bit(64, buf.nth(pos.toNat()).unwrap_or(0), x, c2);
+                        let el_eq: (stree_elem(buf, r) = x) =
+                            trans(stree_pos_elem_eq(buf, pos.toNat(), v.aligned, p_lt), val_eq);
+                        Exists(r, And(r_lt, el_eq))
+                    },
+                },
+            }
+        },
+        λ hf mem => {
+            let ⟨r, r_lt, r_eq⟩ = mem;
+            let ⟨lb, hle, hbel, habv, _, hin⟩ = sp;
+            let lb_le_r: (lb <= r) = match Nat::le_dec(lb, r) {
+                Inl(le) => le,
+                Inr(nle) => {
+                    let lt_x = hbel(r, { omega(nle) });
+                    let eq_n: ((stree_elem(buf, r)).toNat() = x.toNat()) = cong_fn(λ (w: u64) => w.toNat(), r_eq);
+                    let ff: False = omega(lt_x, eq_n);
+                    false_elim(ff)
+                },
+            };
+            let lb_lt: (lb < buf.len()) = { omega(lb_le_r, r_lt) };
+            let info = hin(lb_lt);
+            let pos_lt: (pos.toNat() < buf.len()) = info.left;
+            let pos_rk: (stree_to_rank(buf.len().div(8), pos.toNat()) = lb) = info.right;
+            let el_lb_eq_x: (stree_elem(buf, lb) = x) = {
+                let le1 = habv(lb, Nat::le_refl(lb), lb_lt);
+                let le2 = v.sorted(lb, r, lb_le_r, r_lt);
+                let eq_n: ((stree_elem(buf, r)).toNat() = x.toNat()) = cong_fn(λ (w: u64) => w.toNat(), r_eq);
+                BitVec::toNat_inj(64, { omega(le1, le2, eq_n) })
+            };
+            let data_eq: (buf.nth(pos.toNat()).unwrap_or(0) = x) =
+                trans(sym(stree_pos_elem_eq(buf, pos.toNat(), v.aligned, pos_lt)),
+                    trans(cong_fn(λ idx => stree_elem(buf, idx), pos_rk), el_lb_eq_x));
+            let c1: (pos.unsigned_lt_bit(buf.len_u64()) = True) = {
+                let lt_cap: (pos.toNat() < buf.len_u64().toNat()) = { omega(pos_lt, cap_nat) };
+                let _ = lt_cap;
+                bv_omega
+            };
+            let c2: ((buf.nth(pos.toNat()).unwrap_or(0)).eq_bit(x) = True) =
+                trans(cong_fn(λ (w: u64) => w.eq_bit(x), data_eq), BitVec::eq_bit_self(64, x));
+            let is_one: (stree_has(buf, x) = 1) = { rewrite c1, c2; refl };
+            let ht: ((stree_has(buf, x)).eq_bit(1) = True) =
+                trans(cong_fn(λ (w: u64) => w.eq_bit(1), is_one), BitVec::eq_bit_self(64, 1));
+            absurd(trans(sym(hf), ht))
+        },
+    )
+}
+
+// ===========================================================================
+// 7. Verified `StaticBTree` container, builder `from_sorted`, & `collection_api`
+
+fn STREE_PAD() → u64 { 0xFFFFFFFFFFFFFFFF }
+
+theorem u64_le_pad(v: u64): v.toNat() <= (STREE_PAD()).toNat() {
+    bv_omega
+}
+
+// Number of 8-key cache-line nodes for `n` elements: `ceil(n / 8) = (n + 7) / 8`.
+fn stree_num_nodes(n: Nat) → Nat { (n + 7).div(8) }
+
+theorem stree_num_nodes_bounds(n: Nat):
+    n <= 8 * stree_num_nodes(n) ∧ 8 * stree_num_nodes(n) < n + 8 {
+    let dm: ((n + 7).div(8) * 8 + (n + 7).mod(8) = n + 7) = (n + 7).div_mul_add_mod(8);
+    let ml: ((n + 7).mod(8) < 8) = (n + 7).mod_lt(8, divisor_pos := { omega });
+    And({ omega(dm, ml) }, { omega(dm, ml) })
+}
+
+// Logical padded lookup: returns `s[r]` for `r < s.len()`, else `STREE_PAD()`.
+fn stree_padded_get(s: List<u64>, r: Nat) → u64 {
+    match (r + 1).le_dec(s.len()) {
+        Inl(_) => s.nth(r).unwrap_or(0),
+        Inr(_) => STREE_PAD(),
+    }
+}
+
+theorem stree_padded_get_in(s: List<u64>, r: Nat, lt: r < s.len()):
+    stree_padded_get(s, r) = s.nth(r).unwrap_or(0) {
+    match (r + 1).le_dec(s.len()) {
+        Inl(_) => refl,
+        Inr(bad) => false_elim(bad(lt)),
+    }
+}
+
+theorem stree_padded_get_pad(s: List<u64>, r: Nat, ge: s.len() <= r):
+    stree_padded_get(s, r) = STREE_PAD() {
+    match (r + 1).le_dec(s.len()) {
+        Inl(bad) => { let ff: False = omega(bad, ge); false_elim(ff) },
+        Inr(_) => refl,
+    }
+}
+
+// Builds `[stree_padded_get(s, stree_to_rank(m, pos)), ..., stree_padded_get(s, stree_to_rank(m, 8*m - 1))]`.
+fn stree_build_tail(s: List<u64>, m, pos: Nat) → List<u64> decreases 8 * m - pos {
+    match (8 * m).le_dec(pos) {
+        Inl(_) => Nil,
+        Inr(_) => Cons(stree_padded_get(s, stree_to_rank(m, pos)), stree_build_tail(s, m, pos + 1)),
+    }
+}
+
+theorem stree_build_tail_len(s: List<u64>, m, pos: Nat, le: pos <= 8 * m):
+    (stree_build_tail(s, m, pos)).len() = 8 * m - pos decreases 8 * m - pos {
+    let u = stree_build_tail::unfold(s, m, pos);
+    match d: (8 * m).le_dec(pos) {
+        Inl(ge) => {
+            let eq0: (stree_build_tail(s, m, pos) = Nil) =
+                trans(u, j(sym(d), λ z _ => (match z { Inl(_) => Nil, Inr(_) => Cons(stree_padded_get(s, stree_to_rank(m, pos)), stree_build_tail(s, m, pos + 1)) }) = Nil, refl));
+            let len0: ((stree_build_tail(s, m, pos)).len() = 0) = cong_fn(List::len, eq0);
+            omega(len0, ge, le)
+        },
+        Inr(nle) => {
+            let eqc: (stree_build_tail(s, m, pos) = Cons(stree_padded_get(s, stree_to_rank(m, pos)), stree_build_tail(s, m, pos + 1))) =
+                trans(u, j(sym(d), λ z _ => (match z { Inl(_) => Nil, Inr(_) => Cons(stree_padded_get(s, stree_to_rank(m, pos)), stree_build_tail(s, m, pos + 1)) }) =
+                    Cons(stree_padded_get(s, stree_to_rank(m, pos)), stree_build_tail(s, m, pos + 1)), refl));
+            let lenc: ((stree_build_tail(s, m, pos)).len() = (stree_build_tail(s, m, pos + 1)).len() + 1) = cong_fn(List::len, eqc);
+            let ih = stree_build_tail_len(s, m, pos + 1, { omega(nle) });
+            omega(lenc, ih, nle)
+        },
+    }
+}
+
+theorem stree_build_tail_nth(s: List<u64>, m, pos, off: Nat, lt: pos + off < 8 * m):
+    (stree_build_tail(s, m, pos)).nth(off) = Some(stree_padded_get(s, stree_to_rank(m, pos + off))) decreases off {
+    rewrite stree_build_tail::unfold(s, m, pos);
+    match (8 * m).le_dec(pos) {
+        Inl(bad) => { let ff: False = omega(lt, bad); false_elim(ff) },
+        Inr(_) => match off as λ q => pos + q < 8 * m →
+            (Cons(stree_padded_get(s, stree_to_rank(m, pos)), stree_build_tail(s, m, pos + 1))).nth(q) =
+                Some(stree_padded_get(s, stree_to_rank(m, pos + q))) {
+            Zero => λ _ => {
+                let e: (pos + 0 = pos) = { omega };
+                rewrite e;
+                refl
+            },
+            Succ(q0) => λ hlt => {
+                let e: (pos + Succ(q0) = (pos + 1) + q0) = { omega };
+                trans(stree_build_tail_nth(s, m, pos + 1, q0, { omega(hlt) }),
+                    cong_fn(λ idx => Some(stree_padded_get(s, stree_to_rank(m, idx))), sym(e)))
+            },
+        }(lt),
+    }
+}
+
+fn stree_build(s: List<u64>) → List<u64> {
+    stree_build_tail(s, stree_num_nodes(s.len()), 0)
+}
+
+theorem stree_build_len(s: List<u64>):
+    (stree_build(s)).len() = 8 * stree_num_nodes(s.len()) {
+    let tl = stree_build_tail_len(s, stree_num_nodes(s.len()), 0, { omega });
+    omega(tl)
+}
+
+theorem stree_build_nth(s: List<u64>, pos: Nat, lt: pos < 8 * stree_num_nodes(s.len())):
+    (stree_build(s)).nth(pos) = Some(stree_padded_get(s, stree_to_rank(stree_num_nodes(s.len()), pos))) {
+    let e: (0 + pos = pos) = { omega };
+    trans(stree_build_tail_nth(s, stree_num_nodes(s.len()), 0, pos, { omega(lt) }),
+        cong_fn(λ idx => Some(stree_padded_get(s, stree_to_rank(stree_num_nodes(s.len()), idx))), e))
+}
+
+theorem stree_build_elem(s: List<u64>, r: Nat, lt: r < 8 * stree_num_nodes(s.len())):
+    stree_elem(stree_build(s), r) = stree_padded_get(s, r) {
+    let m = stree_num_nodes(s.len());
+    let bl = stree_build_len(s);
+    let m_eq: ((stree_build(s)).len().div(8) = m) =
+        trans(cong_fn(λ v => v.div(8), bl), div8_mul_add(m, 0, { omega }));
+    let pos = rank_to_stree(m, r);
+    let sp = rank_to_stree_spec(m, r, lt);
+    let e1: (stree_elem(stree_build(s), r) = (stree_build(s)).nth(pos).unwrap_or(0)) =
+        cong_fn(λ mm => (stree_build(s)).nth(rank_to_stree(mm, r)).unwrap_or(0), m_eq);
+    let e2 = stree_build_nth(s, pos, sp.left);
+    let e3: ((stree_build(s)).nth(pos).unwrap_or(0) = stree_padded_get(s, stree_to_rank(m, pos))) =
+        cong_fn(λ o => o.unwrap_or(0), e2);
+    let e4: (stree_padded_get(s, stree_to_rank(m, pos)) = stree_padded_get(s, r)) =
+        cong_fn(λ idx => stree_padded_get(s, idx), sp.right);
+    trans(e1, trans(e3, e4))
+}
+
+theorem stree_build_valid(s: List<u64>, sorted: SortedU64(s),
+    fits: 8 * stree_num_nodes(s.len()) < Nat::pow(9, 16)):
+    STreeValid(stree_build(s)) {
+    let m = stree_num_nodes(s.len());
+    let bl = stree_build_len(s);
+    let aligned: ((stree_build(s)).len().mod(8) = 0) =
+        trans(cong_fn(λ v => v.mod(8), bl), mod8_mul_add(m, 0, { omega }));
+    let fits_b: ((stree_build(s)).len() < Nat::pow(9, 16)) = { omega(bl, fits) };
+    STreeValid(
+        aligned,
+        fits_b,
+        λ r1 r2 hle hr2 => {
+            let r2_lt: (r2 < 8 * m) = { omega(hr2, bl) };
+            let r1_lt: (r1 < 8 * m) = { omega(hle, r2_lt) };
+            let e1 = stree_build_elem(s, r1, r1_lt);
+            let e2 = stree_build_elem(s, r2, r2_lt);
+            rewrite e1, e2;
+            match (r2 + 1).le_dec(s.len()) {
+                Inl(r2_in) => {
+                    let r1_in: (r1 < s.len()) = { omega(hle, r2_in) };
+                    rewrite stree_padded_get_in(s, r1, r1_in), stree_padded_get_in(s, r2, r2_in);
+                    sorted(r1, r2, hle, r2_in)
+                },
+                Inr(r2_out) => {
+                    rewrite stree_padded_get_pad(s, r2, { omega(r2_out) });
+                    u64_le_pad(stree_padded_get(s, r1))
+                },
+            }
+        },
+    )
+}
+
+// Verified Implicit Static B-Tree (B = 8 cache-line nodes) supporting arbitrary `n`.
+record StaticBTree {
+    buf: List<u64>,
+    n: Nat,
+    ok: ∥STreeValid(buf) ∧ n <= buf.len() ∧
+        ((r: Nat) → n <= r → r < buf.len() → stree_elem(buf, r) = STREE_PAD())∥,
+}
+
+fn StaticBTree::empty() → StaticBTree {
+    StaticBTree(
+        Nil,
+        0,
+        squash(And(
+            STreeValid(
+                refl,
+                pow9_16_pos(),
+                λ _ _ _ lt => { let ff: False = omega(lt); false_elim(ff) },
+            ),
+            And(Nat::le_refl(0), λ _ _ lt => { let ff: False = omega(lt); false_elim(ff) }),
+        )),
+    )
+}
+
+fn StaticBTree::clear(self _t: StaticBTree) → StaticBTree {
+    StaticBTree::empty()
+}
+
+fn StaticBTree::from_sorted(s: List<u64>, sorted: ∥SortedU64(s)∥,
+    fits: ∥8 * stree_num_nodes(s.len()) < Nat::pow(9, 16)∥) → StaticBTree {
+    let b = stree_build(s);
+    let bl = stree_build_len(s);
+    let nb = stree_num_nodes_bounds(s.len());
+    StaticBTree(
+        b,
+        s.len(),
+        within Squash {
+            let hs <- sorted;
+            let hf <- fits;
+            And(
+                stree_build_valid(s, hs, hf),
+                And(
+                    { omega(bl, nb.left) },
+                    λ r hge hlt => trans(stree_build_elem(s, r, { omega(hlt, bl) }), stree_padded_get_pad(s, r, hge)),
+                ),
+            )
+        },
+    )
+}
+
+fn StaticBTree::len(self t: StaticBTree) → Nat { t.n }
+
+fn StaticBTree::num_nodes(self t: StaticBTree) → Nat { t.buf.len().div(8) }
+
+fn StaticBTree::at(self t: StaticBTree, r: Nat, inside: ∥r < t.len()∥ := known) → u64 {
+    stree_elem(t.buf, r)
+}
+
+fn StaticBTree::Mem(self t: StaticBTree, x: u64) → Type {
+    ∃ r: Nat, r < t.len() ∧ stree_elem(t.buf, r) = x
+}
+
+// Raw native lower bound returning flat buffer index (`0..=t.buf.len()`).
+fn StaticBTree::lower_bound_raw(self t: StaticBTree, x: u64) → u64 {
+    stree_lower_bound(t.buf, x)
+}
+
+// Option-wrapped flat buffer position of the first logical element `>= x`
+// (`None` if every logical element `< x`).
+fn StaticBTree::lower_bound_pos(self t: StaticBTree, x: u64) → Option<u64> {
+    let pos = stree_lower_bound(t.buf, x);
+    if pos < t.buf.len_u64() {
+        let r = stree_to_rank(t.num_nodes(), pos.toNat());
+        match (r + 1).le_dec(t.n) {
+            Inl(_) => Some(pos),
+            Inr(_) => None,
+        }
+    } else {
+        None
+    }
+}
+
+// Logical sorted rank (`0..=t.len()`) of the first element `>= x`.
+fn StaticBTree::lower_bound(self t: StaticBTree, x: u64) → Nat {
+    let pos = stree_lower_bound(t.buf, x);
+    if pos < t.buf.len_u64() {
+        stree_to_rank(t.num_nodes(), pos.toNat())
+    } else {
+        t.n
+    }
+}
+
+// Exact membership test over all `u64` values (including `u64::MAX` on partial trees).
+fn StaticBTree::contains(self t: StaticBTree, x: u64) → Bool {
+    match t.lower_bound_pos(x) {
+        None => False,
+        Some(pos) => (t.buf.nth(pos.toNat()).unwrap_or(0)).eq_bit(x),
+    }
+}
+
+fn StaticBTree::has(self t: StaticBTree, x: u64) → Bool { t.contains(x) }
+
+theorem StaticBTree::len_empty(): StaticBTree::empty().len() = 0 { refl }
+
+theorem StaticBTree::len_clear(t: StaticBTree): t.clear().len() = 0 { refl }
+
+theorem StaticBTree::len_from_sorted(s: List<u64>, sorted: ∥SortedU64(s)∥,
+    fits: ∥8 * stree_num_nodes(s.len()) < Nat::pow(9, 16)∥):
+    (StaticBTree::from_sorted(s, sorted, fits)).len() = s.len() {
+    refl
+}
+
+theorem StaticBTree::at_from_sorted(s: List<u64>, sorted: ∥SortedU64(s)∥,
+    fits: ∥8 * stree_num_nodes(s.len()) < Nat::pow(9, 16)∥,
+    r: Nat, h: ∥r < (StaticBTree::from_sorted(s, sorted, fits)).len()∥):
+    (StaticBTree::from_sorted(s, sorted, fits)).at(r, inside := h) = s.nth(r).unwrap_or(0) {
+    let r_lt: (r < s.len()) = h.recover();
+    let nb = stree_num_nodes_bounds(s.len());
+    trans(stree_build_elem(s, r, { omega(r_lt, nb.left) }), stree_padded_get_in(s, r, r_lt))
+}
+
+theorem StaticBTree::inorder_sorted(t: StaticBTree):
+    SortedU64(stree_inorder(t.buf, t.num_nodes())) {
+    λ i j hle hj => within Squash::recover {
+        let ok <- t.ok;
+        stree_inorder_sorted(t.buf, ok.left, i, j, hle, hj)
+    }
+}
+
+theorem StaticBTree::inorder_len(t: StaticBTree):
+    (stree_inorder(t.buf, t.num_nodes())).len() = t.buf.len() {
+    within Squash::recover {
+        let ok <- t.ok;
+        let ln = stree_inorder_len(t.buf, t.num_nodes());
+        let dm: (t.buf.len().div(8) * 8 + t.buf.len().mod(8) = t.buf.len()) = t.buf.len().div_mul_add_mod(8);
+        let en: (t.num_nodes() = t.buf.len().div(8)) = refl;
+        omega(ln, dm, ok.left.aligned, en)
+    }
+}
+
+// Helper: any `STreeLowerBoundSpec` witness `lb` on a padded `StaticBTree` satisfies `lb <= t.n`.
+theorem stree_lb_le_n(t: StaticBTree, x: u64, lb: Nat,
+    h_le: lb <= t.buf.len(),
+    h_bel: (r: Nat) → r < lb → (stree_elem(t.buf, r)).toNat() < x.toNat()):
+    lb <= t.n {
+    within Squash::recover {
+        let ok <- t.ok;
+        let n_le = ok.right.left;
+        let h_pad = ok.right.right;
+        match Nat::le_dec(lb, t.n) {
+            Inl(le) => le,
+            Inr(nle) => {
+                let n_lt_lb: (t.n < lb) = { omega(nle) };
+                let n_lt_buf: (t.n < t.buf.len()) = { omega(n_lt_lb, h_le) };
+                let pad_eq = h_pad(t.n, Nat::le_refl(t.n), n_lt_buf);
+                let lt_x = h_bel(t.n, n_lt_lb);
+                let x_le = u64_le_pad(x);
+                let e: ((stree_elem(t.buf, t.n)).toNat() = (STREE_PAD()).toNat()) =
+                    cong_fn(λ (w: u64) => w.toNat(), pad_eq);
+                let ff: False = omega(lt_x, x_le, e);
+                false_elim(ff)
+            },
+        }
+    }
+}
+
+// Core lower-bound specification for `StaticBTree::lower_bound`.
+theorem StaticBTree::lower_bound_spec(t: StaticBTree, x: u64):
+    t.lower_bound(x) <= t.len() ∧
+    ((i: Nat) → i < t.lower_bound(x) → (stree_elem(t.buf, i)).toNat() < x.toNat()) ∧
+    ((i: Nat) → t.lower_bound(x) <= i → i < t.len() → x.toNat() <= (stree_elem(t.buf, i)).toNat()) {
+    let pos = stree_lower_bound(t.buf, x);
+    let spec_sq: ∥STreeLowerBoundSpec(t.buf, x, pos) ∧ (t.buf.len_u64().toNat() = t.buf.len()) ∧ t.n <= t.buf.len()∥ =
+        within Squash {
+            let ok <- t.ok;
+            let p64 = pow9_16_lt_pow2_64();
+            let cn = BitVec::toNat_ofNat(64, t.buf.len(), { omega(ok.left.fits, p64) });
+            And(stree_lower_bound_spec(t.buf, x, ok.left), And(cn, ok.right.left))
+        };
+    let lb_eq_goal: ∥(∃ lb: Nat, t.lower_bound(x) = lb ∧ lb <= t.n ∧
+        ((i: Nat) → i < lb → (stree_elem(t.buf, i)).toNat() < x.toNat()) ∧
+        ((i: Nat) → lb <= i → i < t.n → x.toNat() <= (stree_elem(t.buf, i)).toNat()))∥ =
+        within Squash {
+            let ⟨sp, cn, n_le⟩ <- spec_sq;
+            let ⟨lb, hle, hbel, habv, hend, hin⟩ = sp;
+            let lb_le_n = stree_lb_le_n(t, x, lb, hle, hbel);
+            let lb_eq: (t.lower_bound(x) = lb) = match c: pos.unsigned_lt_bit(t.buf.len_u64()) {
+                True => {
+                    let eq_r: (t.lower_bound(x) = stree_to_rank(t.num_nodes(), pos.toNat())) = { rewrite c; refl };
+                    let pos_lt: (pos.toNat() < t.buf.len()) = {
+                        let u: (pos.toNat() < t.buf.len_u64().toNat()) = { let _ = c; bv_omega };
+                        omega(u, cn)
+                    };
+                    let lb_lt: (lb < t.buf.len()) = match Nat::eq_dec(lb, t.buf.len()) {
+                        Inl(eq) => {
+                            let pe = hend(eq);
+                            let ff: False = omega(pos_lt, pe);
+                            false_elim(ff)
+                        },
+                        Inr(ne) => { omega(hle, ne) },
+                    };
+                    trans(eq_r, (hin(lb_lt)).right)
+                },
+                False => {
+                    let eq_n: (t.lower_bound(x) = t.n) = { rewrite c; refl };
+                    let pos_ge: (t.buf.len() <= pos.toNat()) = {
+                        let u: (t.buf.len_u64().toNat() <= pos.toNat()) = { let _ = c; bv_omega };
+                        omega(u, cn)
+                    };
+                    let lb_eq_buf: (lb = t.buf.len()) = match Nat::eq_dec(lb, t.buf.len()) {
+                        Inl(eq) => eq,
+                        Inr(ne) => {
+                            let info = hin({ omega(hle, ne) });
+                            let ff: False = omega(pos_ge, info.left);
+                            false_elim(ff)
+                        },
+                    };
+                    omega(eq_n, lb_eq_buf, lb_le_n, n_le)
+                },
+            };
+            Exists(lb, And(lb_eq, And(lb_le_n, And(hbel, λ i hi ilt => habv(i, hi, { omega(ilt, n_le) })))))
+        };
+    let len_eq: (t.len() = t.n) = refl;
+    And(
+        within Squash::recover { let ⟨_, eq, le, _, _⟩ <- lb_eq_goal; omega(eq, le, len_eq) },
+        And(
+            λ i hi => within Squash::recover { let ⟨_, eq, _, hbel, _⟩ <- lb_eq_goal; hbel(i, { omega(hi, eq) }) },
+            λ i hi ilt => within Squash::recover { let ⟨_, eq, _, _, habv⟩ <- lb_eq_goal; habv(i, { omega(hi, eq) }, { omega(ilt, len_eq) }) },
+        ),
+    )
+}
+
+theorem StaticBTree::lower_bound_le(t: StaticBTree, x: u64): t.lower_bound(x) <= t.len() {
+    (StaticBTree::lower_bound_spec(t, x)).left
+}
+
+theorem StaticBTree::lower_bound_below(t: StaticBTree, x: u64, i: Nat, hi: i < t.lower_bound(x), h: ∥i < t.len()∥):
+    (t.at(i, inside := h)).toNat() < x.toNat() {
+    (StaticBTree::lower_bound_spec(t, x)).right.left(i, hi)
+}
+
+theorem StaticBTree::lower_bound_above(t: StaticBTree, x: u64, i: Nat, hi: t.lower_bound(x) <= i, h: ∥i < t.len()∥):
+    x.toNat() <= (t.at(i, inside := h)).toNat() {
+    (StaticBTree::lower_bound_spec(t, x)).right.right(i, hi, h.recover())
+}
+
+// `lower_bound_pos` soundness: `Some(pos)` gives valid flat index `< buf.len()`,
+// `x <= buf[pos]`, and every rank strictly before `stree_to_rank(pos)` is `< x`.
+theorem StaticBTree::lower_bound_pos_some(t: StaticBTree, x, pos: u64, eq: t.lower_bound_pos(x) = Some(pos)):
+    pos.toNat() < t.buf.len() ∧
+    stree_to_rank(t.num_nodes(), pos.toNat()) < t.len() ∧
+    x.toNat() <= (t.buf.nth(pos.toNat()).unwrap_or(0)).toNat() ∧
+    ((i: Nat) → i < stree_to_rank(t.num_nodes(), pos.toNat()) → (stree_elem(t.buf, i)).toNat() < x.toNat()) {
+    let raw = stree_lower_bound(t.buf, x);
+    let lb_sp = StaticBTree::lower_bound_spec(t, x);
+    let info_sq: ∥(raw.toNat() < t.buf.len() ∧ raw = pos ∧ stree_to_rank(t.num_nodes(), raw.toNat()) < t.n)∥ =
+        within Squash {
+            let ok <- t.ok;
+            let p64 = pow9_16_lt_pow2_64();
+            let cn = BitVec::toNat_ofNat(64, t.buf.len(), { omega(ok.left.fits, p64) });
+            match c: raw.unsigned_lt_bit(t.buf.len_u64()) {
+                False => {
+                    let hnone: (t.lower_bound_pos(x) = None) = { rewrite c; refl };
+                    absurd(trans(sym(hnone), eq))
+                },
+                True => {
+                    let raw_lt: (raw.toNat() < t.buf.len()) = {
+                        let u: (raw.toNat() < t.buf.len_u64().toNat()) = { let _ = c; bv_omega };
+                        omega(u, cn)
+                    };
+                    match d: (stree_to_rank(t.num_nodes(), raw.toNat()) + 1).le_dec(t.n) {
+                        Inr(_) => {
+                            let hnone: (t.lower_bound_pos(x) = None) = { rewrite c, d; refl };
+                            absurd(trans(sym(hnone), eq))
+                        },
+                        Inl(r_lt_n) => {
+                            let hsome: (t.lower_bound_pos(x) = Some(raw)) = { rewrite c, d; refl };
+                            let eq_rp: (raw = pos) = cong_fn(λ o => o.unwrap_or(0), trans(sym(hsome), eq));
+                            And(raw_lt, And(eq_rp, r_lt_n))
+                        },
+                    }
+                },
+            }
+        };
+    let pos_lt: (pos.toNat() < t.buf.len()) = within Squash::recover {
+        let ⟨rlt, erp, _⟩ <- info_sq;
+        rewrite sym(erp);
+        rlt
+    };
+    let rk_lt: (stree_to_rank(t.num_nodes(), pos.toNat()) < t.n) = within Squash::recover {
+        let ⟨_, erp, rkn⟩ <- info_sq;
+        rewrite sym(erp);
+        rkn
+    };
+    let lb_eq_rk: (t.lower_bound(x) = stree_to_rank(t.num_nodes(), pos.toNat())) = within Squash::recover {
+        let ok <- t.ok;
+        let p64 = pow9_16_lt_pow2_64();
+        let cn = BitVec::toNat_ofNat(64, t.buf.len(), { omega(ok.left.fits, p64) });
+        let ⟨rlt, erp, _⟩ <- info_sq;
+        let c: (raw.unsigned_lt_bit(t.buf.len_u64()) = True) = {
+            let u: (raw.toNat() < t.buf.len_u64().toNat()) = { omega(rlt, cn) };
+            let _ = u;
+            bv_omega
+        };
+        let e1: (t.lower_bound(x) = stree_to_rank(t.num_nodes(), raw.toNat())) =
+            j(sym(c), λ b _ => (if b { stree_to_rank(t.num_nodes(), raw.toNat()) } else { t.n }) =
+                stree_to_rank(t.num_nodes(), raw.toNat()), refl);
+        trans(e1, cong_fn(λ (w: u64) => stree_to_rank(t.num_nodes(), w.toNat()), erp))
+    };
+    let ge_x: (x.toNat() <= (t.buf.nth(pos.toNat()).unwrap_or(0)).toNat()) = within Squash::recover {
+        let ok <- t.ok;
+        let ab = lb_sp.right.right(stree_to_rank(t.num_nodes(), pos.toNat()), { omega(lb_eq_rk) }, rk_lt);
+        let pe = stree_pos_elem_eq(t.buf, pos.toNat(), ok.left.aligned, pos_lt);
+        let e: ((stree_elem(t.buf, stree_to_rank(t.num_nodes(), pos.toNat()))).toNat() = (t.buf.nth(pos.toNat()).unwrap_or(0)).toNat()) =
+            cong_fn(λ (w: u64) => w.toNat(), pe);
+        omega(ab, e)
+    };
+    let bel: ((i: Nat) → i < stree_to_rank(t.num_nodes(), pos.toNat()) → (stree_elem(t.buf, i)).toNat() < x.toNat()) =
+        λ i hi => lb_sp.right.left(i, { omega(hi, lb_eq_rk) });
+    And(pos_lt, And(rk_lt, And(ge_x, bel)))
+}
+
+// `lower_bound_pos` completeness: `None` means every logical element is `< x`.
+theorem StaticBTree::lower_bound_pos_none(t: StaticBTree, x: u64, eq: t.lower_bound_pos(x) = None,
+    i: Nat, hi: i < t.len()):
+    (stree_elem(t.buf, i)).toNat() < x.toNat() {
+    let raw = stree_lower_bound(t.buf, x);
+    let lb_sp = StaticBTree::lower_bound_spec(t, x);
+    let len_eq: (t.len() = t.n) = refl;
+    let lb_eq_n: (t.lower_bound(x) = t.n) = within Squash::recover {
+        match c: raw.unsigned_lt_bit(t.buf.len_u64()) {
+            False => j(sym(c), λ b _ => (if b { stree_to_rank(t.num_nodes(), raw.toNat()) } else { t.n }) = t.n, refl),
+            True => {
+                let eq_r: (t.lower_bound(x) = stree_to_rank(t.num_nodes(), raw.toNat())) =
+                    j(sym(c), λ b _ => (if b { stree_to_rank(t.num_nodes(), raw.toNat()) } else { t.n }) =
+                        stree_to_rank(t.num_nodes(), raw.toNat()), refl);
+                match d: (stree_to_rank(t.num_nodes(), raw.toNat()) + 1).le_dec(t.n) {
+                    Inl(_) => {
+                        let hsome: (t.lower_bound_pos(x) = Some(raw)) = { rewrite c, d; refl };
+                        absurd(trans(sym(hsome), eq))
+                    },
+                    Inr(nlt) => { omega(lb_sp.left, eq_r, nlt, len_eq) },
+                }
+            },
+        }
+    };
+    lb_sp.right.left(i, { omega(hi, lb_eq_n, len_eq) })
+}
+
+// Membership reflection: `t.contains(x) = True ↔ x ∈ t` (for EVERY `n` and EVERY `u64`).
+theorem StaticBTree::contains_reflects(t: StaticBTree, x: u64):
+    Reflects(t.Mem(x), t.contains(x)) {
+    And(
+        λ ht => match eq: t.lower_bound_pos(x) {
+            None => {
+                let hf: (t.contains(x) = False) = { rewrite eq; refl };
+                absurd(trans(sym(hf), ht))
+            },
+            Some(pos) => {
+                let info = StaticBTree::lower_bound_pos_some(t, x, pos, eq);
+                let eb: ((t.buf.nth(pos.toNat()).unwrap_or(0)).eq_bit(x) = True) = {
+                    let e: (t.contains(x) = (t.buf.nth(pos.toNat()).unwrap_or(0)).eq_bit(x)) = { rewrite eq; refl };
+                    trans(sym(e), ht)
+                };
+                let val_eq: (t.buf.nth(pos.toNat()).unwrap_or(0) = x) =
+                    BitVec::eq_of_eq_bit(64, t.buf.nth(pos.toNat()).unwrap_or(0), x, eb);
+                let r = stree_to_rank(t.num_nodes(), pos.toNat());
+                let el_eq: (stree_elem(t.buf, r) = x) = within Squash::recover {
+                    let ok <- t.ok;
+                    trans(stree_pos_elem_eq(t.buf, pos.toNat(), ok.left.aligned, info.left), val_eq)
+                };
+                Exists(r, And(info.right.left, el_eq))
+            },
+        },
+        λ hf mem => {
+            let ⟨r, r_lt, r_eq⟩ = mem;
+            match eq: t.lower_bound_pos(x) {
+                None => {
+                    let lt_x = StaticBTree::lower_bound_pos_none(t, x, eq, r, r_lt);
+                    let eq_n: ((stree_elem(t.buf, r)).toNat() = x.toNat()) = cong_fn(λ (w: u64) => w.toNat(), r_eq);
+                    let ff: False = omega(lt_x, eq_n);
+                    false_elim(ff)
+                },
+                Some(pos) => {
+                    let info = StaticBTree::lower_bound_pos_some(t, x, pos, eq);
+                    let rk = stree_to_rank(t.num_nodes(), pos.toNat());
+                    let rk_le_r: (rk <= r) = match Nat::le_dec(rk, r) {
+                        Inl(le) => le,
+                        Inr(nle) => {
+                            let lt_x = info.right.right.right(r, { omega(nle) });
+                            let eq_n: ((stree_elem(t.buf, r)).toNat() = x.toNat()) = cong_fn(λ (w: u64) => w.toNat(), r_eq);
+                            let ff: False = omega(lt_x, eq_n);
+                            false_elim(ff)
+                        },
+                    };
+                    let val_eq: (t.buf.nth(pos.toNat()).unwrap_or(0) = x) = within Squash::recover {
+                        let ok <- t.ok;
+                        let len_eq: (t.len() = t.n) = refl;
+                        let r_lt_buf: (r < t.buf.len()) = { omega(r_lt, ok.right.left, len_eq) };
+                        let mono = ok.left.sorted(rk, r, rk_le_r, r_lt_buf);
+                        let pe = stree_pos_elem_eq(t.buf, pos.toNat(), ok.left.aligned, info.left);
+                        let e_rk: ((stree_elem(t.buf, rk)).toNat() = (t.buf.nth(pos.toNat()).unwrap_or(0)).toNat()) =
+                            cong_fn(λ (w: u64) => w.toNat(), pe);
+                        let e_r: ((stree_elem(t.buf, r)).toNat() = x.toNat()) =
+                            cong_fn(λ (w: u64) => w.toNat(), r_eq);
+                        BitVec::toNat_inj(64, { omega(info.right.right.left, mono, e_rk, e_r) })
+                    };
+                    let eb: ((t.buf.nth(pos.toNat()).unwrap_or(0)).eq_bit(x) = True) =
+                        trans(cong_fn(λ (w: u64) => w.eq_bit(x), val_eq), BitVec::eq_bit_self(64, x));
+                    let ht: (t.contains(x) = True) = { rewrite eq; eb };
+                    absurd(trans(sym(hf), ht))
+                },
+            }
+        },
+    )
+}
+
+theorem StaticBTree::contains_iff(t: StaticBTree, x: u64):
+    t.contains(x) = True ↔ t.Mem(x) {
+    let ref = StaticBTree::contains_reflects(t, x);
+    Iff(
+        ref.left,
+        λ mem => match b: t.contains(x) {
+            True => refl,
+            False => false_elim(ref.right(b, mem)),
+        },
+    )
+}
+
+theorem StaticBTree::has_reflects(t: StaticBTree, x: u64):
+    Reflects(t.Mem(x), t.has(x)) {
+    StaticBTree::contains_reflects(t, x)
+}
+
+// Equivalence between `StaticBTree::contains` and native `stree_has` when full (`t.n = t.buf.len()`).
+theorem StaticBTree::contains_eq_native_full(t: StaticBTree, x: u64, full: t.len() = t.buf.len()):
+    t.contains(x) = (stree_has(t.buf, x)).eq_bit(1) {
+    let ref_t = StaticBTree::contains_reflects(t, x);
+    let ref_n: ∥Reflects((∃ r: Nat, r < t.buf.len() ∧ stree_elem(t.buf, r) = x), (stree_has(t.buf, x)).eq_bit(1))∥ =
+        within Squash {
+            let ok <- t.ok;
+            stree_has_spec(t.buf, x, ok.left)
+        };
+    within Squash::recover {
+        let rn <- ref_n;
+        match b1: t.contains(x) {
+            True => match b2: (stree_has(t.buf, x)).eq_bit(1) {
+                True => refl,
+                False => {
+                    let ⟨r, rlt, req⟩ = ref_t.left(b1);
+                    false_elim(rn.right(b2, Exists(r, And({ omega(rlt, full) }, req))))
+                },
+            },
+            False => match b2: (stree_has(t.buf, x)).eq_bit(1) {
+                False => refl,
+                True => {
+                    let ⟨r, rlt, req⟩ = rn.left(b2);
+                    false_elim(ref_t.right(b1, Exists(r, And({ omega(rlt, full) }, req))))
+                },
+            },
+        }
+    }
+}
+
+// Equivalence between `StaticBTree::contains` and native `stree_has` for any key `< u64::MAX`.
+theorem StaticBTree::contains_eq_native_lt_max(t: StaticBTree, x: u64, lt_max: x.toNat() < (STREE_PAD()).toNat()):
+    t.contains(x) = (stree_has(t.buf, x)).eq_bit(1) {
+    let ref_t = StaticBTree::contains_reflects(t, x);
+    within Squash::recover {
+        let ok <- t.ok;
+        let rn = stree_has_spec(t.buf, x, ok.left);
+        match b1: t.contains(x) {
+            True => match b2: (stree_has(t.buf, x)).eq_bit(1) {
+                True => refl,
+                False => {
+                    let ⟨r, rlt, req⟩ = ref_t.left(b1);
+                    let len_eq: (t.len() = t.n) = refl;
+                    false_elim(rn.right(b2, Exists(r, And({ omega(rlt, ok.right.left, len_eq) }, req))))
+                },
+            },
+            False => match b2: (stree_has(t.buf, x)).eq_bit(1) {
+                False => refl,
+                True => {
+                    let ⟨r, rlt, req⟩ = rn.left(b2);
+                    let r_lt_n: (r < t.n) = match (r + 1).le_dec(t.n) {
+                        Inl(lt) => lt,
+                        Inr(nlt) => {
+                            let pad = ok.right.right(r, { omega(nlt) }, rlt);
+                            let e: (x = STREE_PAD()) = trans(sym(req), pad);
+                            let en: (x.toNat() = (STREE_PAD()).toNat()) = cong_fn(λ (w: u64) => w.toNat(), e);
+                            let ff: False = omega(lt_max, en);
+                            false_elim(ff)
+                        },
+                    };
+                    false_elim(ref_t.right(b1, Exists(r, And(r_lt_n, req))))
+                },
+            },
+        }
+    }
+}
+
+// ===========================================================================
+// 8. `collection_api` instances & `GrindRule` packs
+
+instance Member<StaticBTree, u64> {
+    Mem := StaticBTree::Mem,
+}
+
+instance HasKey<StaticBTree, Nat> {
+    Has := λ t i => i < t.len(),
+}
+
+instance Emptiness<StaticBTree> {
+    IsEmpty := λ t => t.len() = 0,
+}
+
+instance HasEmpty<StaticBTree> {
+    IsEmpty := λ t => t.len() = 0,
+    empty := StaticBTree::empty(),
+    empty_is_empty := refl,
+}
+
+instance Clear<StaticBTree> {
+    IsEmpty := λ t => t.len() = 0,
+    clear := StaticBTree::clear,
+    clear_is_empty := StaticBTree::len_clear,
+}
+
+instance Len<StaticBTree> {
+    len := StaticBTree::len,
+}
+
+instance SeqRead<StaticBTree, u64> {
+    len := StaticBTree::len,
+    seq_at := λ t i h => t.at(i, inside := h),
+}
+
+instance OrderedSeq<StaticBTree, u64> {
+    len := StaticBTree::len,
+    seq_at := λ t i h => t.at(i, inside := h),
+    Le := λ a b => a.toNat() <= b.toNat(),
+    Lt := λ a b => a.toNat() < b.toNat(),
+    lower_bound := StaticBTree::lower_bound,
+    lower_bound_le := StaticBTree::lower_bound_le,
+    lower_bound_below := StaticBTree::lower_bound_below,
+    lower_bound_above := StaticBTree::lower_bound_above,
+}
+
+register def static_btree_rules: GrindRule = grind_rule(name_of(StaticBTree::lower_bound), Rewrite, [
+    name_of(StaticBTree::lower_bound_le),
+]);
+
+register def static_btree_len_rules: GrindRule = grind_rule(name_of(StaticBTree::len), Rewrite, [
+    name_of(StaticBTree::len_empty),
+    name_of(StaticBTree::len_clear),
+]);

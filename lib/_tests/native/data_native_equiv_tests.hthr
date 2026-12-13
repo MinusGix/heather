@@ -15,6 +15,7 @@ import swiss_table;
 import fenwick;
 import bit_tree;
 import indexed_heap;
+import static_btree;
 import eytzinger_native;
 import sparse_native;
 import swiss_native;
@@ -22,6 +23,8 @@ import fenwick_native;
 import bit_tree_native;
 import robin_hood_native;
 import indexed_heap_native;
+import segtree_native;
+import static_btree_native;
 
 // ---------------------------------------------------------------------------
 // 1. SparseSet: exact definitional identity with `lib/std/data/sparse_set.hthr`
@@ -224,4 +227,52 @@ theorem iheap_native_trace_eq_std():
     iheap_native_trace() = [3, 1, 0, 10, 2, 1, 20] ∧
     IndexedMinHeap::new(4).insert(0, 50).insert(1, 20).insert(2, 30).decrease_key(0, 10).peek_min_entry() = Pair(0, 10) {
     And(refl, refl)
+}
+
+// ---------------------------------------------------------------------------
+// 8. Iterative flat 2n SegTree: sum & min smoke checks
+
+fn segtree_native_smoke_vals() → List<u64> {
+    let s0: List<u64> = List::replicate((0: u64), 10);
+    let s1 = segtree_native::segtree_sum_set(s0, 0, 10);
+    let s2 = segtree_native::segtree_sum_set(s1.after, 1, 20);
+    let s3 = segtree_native::segtree_sum_set(s2.after, 2, 30);
+    let s4 = segtree_native::segtree_sum_set(s3.after, 3, 40);
+    let s5 = segtree_native::segtree_sum_set(s4.after, 4, 50);
+    let m0: List<u64> = List::replicate((0xFFFFFFFFFFFFFFFF: u64), 10);
+    let m1 = segtree_native::segtree_min_set(m0, 0, 40);
+    let m2 = segtree_native::segtree_min_set(m1.after, 1, 15);
+    let m3 = segtree_native::segtree_min_set(m2.after, 2, 35);
+    let m4 = segtree_native::segtree_min_set(m3.after, 3, 5);
+    let m5 = segtree_native::segtree_min_set(m4.after, 4, 25);
+    [
+        segtree_native::segtree_sum_query(s5.after, 0, 5),
+        segtree_native::segtree_sum_query(s5.after, 1, 4),
+        segtree_native::segtree_sum_query(s5.after, 3, 3),
+        segtree_native::segtree_min_query(m5.after, 0, 5),
+        segtree_native::segtree_min_query(m5.after, 0, 3),
+        segtree_native::segtree_min_query(m5.after, 2, 5),
+    ]
+}
+
+theorem segtree_native_smoke():
+    segtree_native_smoke_vals() = [150, 90, 0, 5, 15, 5] {
+    refl
+}
+
+// ---------------------------------------------------------------------------
+// 9. Implicit Static B-Tree (B = 8): exact agreement with `static_btree.hthr`
+
+fn stree8_buf() → List<u64> {
+    [10, 20, 30, 40, 50, 60, 70, 80]
+}
+
+theorem stree_native_eq_std_smoke():
+    static_btree_native::stree_lower_bound(stree8_buf(), 0) = static_btree::stree_lower_bound(stree8_buf(), 0) ∧
+    static_btree_native::stree_lower_bound(stree8_buf(), 35) = static_btree::stree_lower_bound(stree8_buf(), 35) ∧
+    static_btree_native::stree_lower_bound(stree8_buf(), 80) = static_btree::stree_lower_bound(stree8_buf(), 80) ∧
+    static_btree_native::stree_lower_bound(stree8_buf(), 99) = static_btree::stree_lower_bound(stree8_buf(), 99) ∧
+    static_btree_native::stree_has(stree8_buf(), 50) = static_btree::stree_has(stree8_buf(), 50) ∧
+    static_btree_native::stree_has(stree8_buf(), 55) = static_btree::stree_has(stree8_buf(), 55) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, refl)))))
 }

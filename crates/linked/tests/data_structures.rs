@@ -459,3 +459,115 @@ fn indexed_heap_matches_reference_randomized() {
         }
     }
 }
+
+#[test]
+fn segtree_sum_and_min_match_reference_randomized() {
+    assert_eq!(owned::segtree_sum_set(&mut [], 0, 10), 0);
+    assert_eq!(owned::segtree_sum_query(&[], 0, 1), 0);
+    assert_eq!(owned::segtree_min_set(&mut [], 0, 10), 0);
+    assert_eq!(owned::segtree_min_query(&[], 0, 1), u64::MAX);
+
+    let mut rng = Rng(0x5e97_2ee5);
+    for n in [1usize, 2, 3, 7, 8, 13, 64, 129] {
+        let mut sum_tree = vec![0u64; 2 * n];
+        let mut min_tree = vec![u64::MAX; 2 * n];
+        let mut arr = vec![0u64; n];
+        // Initialize all leaves via native set so both trees are valid.
+        for i in 0..n {
+            let v = rng.below(10_000);
+            arr[i] = v;
+            assert_eq!(owned::segtree_sum_set(&mut sum_tree, i as u64, v), 1);
+            assert_eq!(owned::segtree_min_set(&mut min_tree, i as u64, v), 1);
+        }
+        for _ in 0..1000 {
+            if rng.below(3) == 0 {
+                let idx = rng.below((n + 2) as u64); // includes OOB
+                let val = rng.below(10_000);
+                let rs = owned::segtree_sum_set(&mut sum_tree, idx, val);
+                let rm = owned::segtree_min_set(&mut min_tree, idx, val);
+                if (idx as usize) < n {
+                    assert_eq!(rs, 1);
+                    assert_eq!(rm, 1);
+                    arr[idx as usize] = val;
+                } else {
+                    assert_eq!(rs, 0);
+                    assert_eq!(rm, 0);
+                }
+            } else {
+                let l = rng.below((n + 3) as u64);
+                let r = rng.below((n + 3) as u64);
+                let got_sum = owned::segtree_sum_query(&sum_tree, l, r);
+                let got_min = owned::segtree_min_query(&min_tree, l, r);
+                let lo = (l as usize).min(n);
+                let hi = (r as usize).min(n);
+                let expected_sum: u64 = if lo < hi { arr[lo..hi].iter().sum() } else { 0 };
+                let expected_min: u64 = if lo < hi { *arr[lo..hi].iter().min().unwrap() } else { u64::MAX };
+                assert_eq!(got_sum, expected_sum, "n={n} sum [{l}, {r})");
+                assert_eq!(got_min, expected_min, "n={n} min [{l}, {r})");
+            }
+        }
+    }
+}
+
+fn stree_fill(padded: &[u64], buf: &mut [u64], num_nodes: usize, node: usize, cursor: &mut usize) {
+    if node < num_nodes {
+        for j in 0..8 {
+            stree_fill(padded, buf, num_nodes, node * 9 + j + 1, cursor);
+            buf[node * 8 + j] = padded[*cursor];
+            *cursor += 1;
+        }
+        stree_fill(padded, buf, num_nodes, node * 9 + 9, cursor);
+    }
+}
+
+fn build_stree(sorted: &[u64]) -> Vec<u64> {
+    let num_nodes = (sorted.len() + 7) / 8;
+    let total = num_nodes * 8;
+    let mut padded = vec![u64::MAX; total];
+    padded[..sorted.len()].copy_from_slice(sorted);
+    let mut buf = vec![0u64; total];
+    let mut cursor = 0usize;
+    stree_fill(&padded, &mut buf, num_nodes, 0, &mut cursor);
+    assert_eq!(cursor, total);
+    buf
+}
+
+#[test]
+fn static_btree_matches_partition_point_randomized() {
+    assert_eq!(owned::stree_lower_bound(&[], 42), 0);
+    assert_eq!(owned::stree_has(&[], 42), 0);
+
+    let mut rng = Rng(0x572e_eb08);
+    for n in [1usize, 7, 8, 9, 16, 72, 80, 256, 513] {
+        let mut sorted: Vec<u64> = (0..n)
+            .map(|_| match rng.below(10) {
+                0 => 0,
+                1 => rng.below(5),
+                _ => rng.next() & 0x00ff_ffff_ffff_fffe,
+            })
+            .collect();
+        sorted.sort_unstable();
+        let buf = build_stree(&sorted);
+        let cap = buf.len();
+        for _ in 0..250 {
+            let x = match rng.below(6) {
+                0 => 0,
+                1 => u64::MAX - 1,
+                2 => sorted[rng.below(n as u64) as usize],
+                3 => sorted[rng.below(n as u64) as usize].saturating_sub(1),
+                4 => sorted[rng.below(n as u64) as usize].saturating_add(1),
+                _ => rng.next() & 0x00ff_ffff_ffff_fffe,
+            };
+            let pos = owned::stree_lower_bound(&buf, x) as usize;
+            let idx = sorted.partition_point(|&v| v < x);
+            if idx == n {
+                assert!(pos == cap || buf[pos] == u64::MAX, "n={n} x={x} pos={pos}");
+            } else {
+                assert!(pos < cap, "n={n} x={x} pos={pos}");
+                assert_eq!(buf[pos], sorted[idx], "n={n} x={x}");
+            }
+            let has = owned::stree_has(&buf, x);
+            assert_eq!(has, u64::from(sorted.binary_search(&x).is_ok()), "has n={n} x={x}");
+        }
+    }
+}

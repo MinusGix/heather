@@ -1,0 +1,94 @@
+// Certified native x86-64 Implicit Static B-Tree (S-Tree, B = 8 keys per
+// 64-byte cache-line node) kernels, compiled via `heather compile-owned`
+// (`crates/linked/generated/OWNED.tsv`).
+//
+// Layout:
+//   `buf: List<u64>` of length `cap = 8 * num_nodes` stores `num_nodes` nodes
+//   in 9-ary implicit heap order (`child(node, j) = 9 * node + j + 1`,
+//   `0 <= j <= 8`), with node `k` occupying the 64-byte cache line
+//   `buf[8*k .. 8*k + 7]`.
+//
+// Functional correctness (in-order sorted bijection, lower-bound soundness &
+// completeness, and membership reflection) is proved in
+// `lib/std/data/static_btree.hthr`.
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_omega;
+import loop;
+import owned;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+import list_words;
+
+// Branchless B = 8 Implicit Static B-Tree lower bound.
+// Returns the flat buffer index `0 <= ans < cap` of the smallest element `>= x`,
+// or `cap` (`buf.len_u64()`) when every element in `buf` is `< x` (or `cap < 8`).
+owned fn stree_lower_bound(buf: List<u64>, x: u64) → u64 {
+    let cap: u64 = buf.len_u64();
+    let num_nodes: u64 = cap >> 3;
+    let mut node: u64 = 0;
+    let mut ans: u64 = cap;
+    let mut fuel: u64 = 16;
+    while 0 < fuel decreases fuel.toNat() {
+        if !(node < num_nodes) {
+            break;
+        }
+        let base: u64 = node << 3;
+        let mut j: u64 = 0;
+        j := j + (if buf.nth(base.toNat()).unwrap_or(0) < x { 1 } else { 0 });
+        j := j + (if buf.nth((base + 1).toNat()).unwrap_or(0) < x { 1 } else { 0 });
+        j := j + (if buf.nth((base + 2).toNat()).unwrap_or(0) < x { 1 } else { 0 });
+        j := j + (if buf.nth((base + 3).toNat()).unwrap_or(0) < x { 1 } else { 0 });
+        j := j + (if buf.nth((base + 4).toNat()).unwrap_or(0) < x { 1 } else { 0 });
+        j := j + (if buf.nth((base + 5).toNat()).unwrap_or(0) < x { 1 } else { 0 });
+        j := j + (if buf.nth((base + 6).toNat()).unwrap_or(0) < x { 1 } else { 0 });
+        j := j + (if buf.nth((base + 7).toNat()).unwrap_or(0) < x { 1 } else { 0 });
+        ans := if j < 8 { base + j } else { ans };
+        node := (node << 3) + node + j + 1;
+        fuel := fuel - 1;
+    }
+    ans
+}
+
+// Branchless B = 8 Implicit Static B-Tree membership test (self-contained so
+// exported symbols never call each other under callgrind `--toggle-collect`).
+// Returns `1` if `x` occurs at the lower-bound slot, else `0`.
+owned fn stree_has(buf: List<u64>, x: u64) → u64 {
+    let cap: u64 = buf.len_u64();
+    let num_nodes: u64 = cap >> 3;
+    let mut node: u64 = 0;
+    let mut ans: u64 = cap;
+    let mut fuel: u64 = 16;
+    while 0 < fuel decreases fuel.toNat() {
+        if !(node < num_nodes) {
+            break;
+        }
+        let base: u64 = node << 3;
+        let mut j: u64 = 0;
+        j := j + (if buf.nth(base.toNat()).unwrap_or(0) < x { 1 } else { 0 });
+        j := j + (if buf.nth((base + 1).toNat()).unwrap_or(0) < x { 1 } else { 0 });
+        j := j + (if buf.nth((base + 2).toNat()).unwrap_or(0) < x { 1 } else { 0 });
+        j := j + (if buf.nth((base + 3).toNat()).unwrap_or(0) < x { 1 } else { 0 });
+        j := j + (if buf.nth((base + 4).toNat()).unwrap_or(0) < x { 1 } else { 0 });
+        j := j + (if buf.nth((base + 5).toNat()).unwrap_or(0) < x { 1 } else { 0 });
+        j := j + (if buf.nth((base + 6).toNat()).unwrap_or(0) < x { 1 } else { 0 });
+        j := j + (if buf.nth((base + 7).toNat()).unwrap_or(0) < x { 1 } else { 0 });
+        ans := if j < 8 { base + j } else { ans };
+        node := (node << 3) + node + j + 1;
+        fuel := fuel - 1;
+    }
+    if ans < cap {
+        if buf.nth(ans.toNat()).unwrap_or(0) == x { 1 } else { 0 }
+    } else {
+        0
+    }
+}
+
+generate prove_spec_total("stree_lower_bound", stree_lower_bound::program);
+generate prove_spec_total("stree_has", stree_has::program);

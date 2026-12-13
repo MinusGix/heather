@@ -37,3 +37,9 @@ lib/native/data/robin_hood_native.hthr	rh_remove
 lib/native/data/indexed_heap_native.hthr	iheap_insert
 lib/native/data/indexed_heap_native.hthr	iheap_decrease_key
 lib/native/data/indexed_heap_native.hthr	iheap_pop_min
+lib/native/data/segtree_native.hthr	segtree_sum_set
+lib/native/data/segtree_native.hthr	segtree_sum_query
+lib/native/data/segtree_native.hthr	segtree_min_set
+lib/native/data/segtree_native.hthr	segtree_min_query
+lib/native/data/static_btree_native.hthr	stree_lower_bound
+lib/native/data/static_btree_native.hthr	stree_has
