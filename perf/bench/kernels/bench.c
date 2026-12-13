@@ -43,12 +43,15 @@ static uint32_t opt_tab[256], plain_tab[256], c_tab[256];
 DISTANCE(myers, opt_distance)
 DISTANCE(myers_plain, plain_distance)
 DISTANCE(myers_c, c_distance)
+DISTANCE(carry_distance, c_distance_carry)
 DISTANCE(row, opt_row)
 DISTANCE(row_c, c_row)
 SCAN(prepared, opt_scan, opt_eq)
 SCAN(prepared_plain, plain_scan, plain_eq)
 SCAN(prepared_c, c_scan, c_eq)
 SCAN(fixed_c, c_scan_fixed, c_eq)
+SCAN(keep_c, c_scan_keep, c_eq)
+SCAN(carry_c, c_scan_carry, c_eq)
 CRC(crc, opt_crc32)
 CRC(crc_plain, plain_crc32)
 CRC(crc_c, c_crc32)
@@ -58,10 +61,12 @@ UPDATE(update_plain, plain_crc_update, plain_tab)
 UPDATE(update_c, c_crc_update, c_tab)
 
 static const Method fresh[] = {
-    {"Heather", myers}, {"no-opt", myers_plain}, {"C Myers", myers_c}, {"Heather row", row}, {"C row", row_c}
+    {"Heather", myers}, {"no-opt", myers_plain}, {"C Myers", myers_c}, {"C carry", carry_distance},
+    {"Heather row", row}, {"C row", row_c}
 };
 static const Method reuse[] = {
-    {"Heather", prepared}, {"no-opt", prepared_plain}, {"C scan", prepared_c}, {"C fixed", fixed_c}, {"H rebuild", myers}
+    {"Heather", prepared}, {"no-opt", prepared_plain}, {"C scan", prepared_c}, {"C fixed", fixed_c},
+    {"C keep", keep_c}, {"C carry", carry_c}, {"H rebuild", myers}
 };
 static const Method checksums[] = {
     {"Heather", crc}, {"no-opt", crc_plain}, {"C table", crc_c}, {"H reuse", update},

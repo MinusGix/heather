@@ -45,6 +45,41 @@ uint64_t c_scan_fixed(const uint64_t *table, uint64_t len, const uint8_t *s, uin
     return c_scan(table, 256, s, n, m);
 }
 
+// Keep the original Myers scan above as a control. These two wrappers
+// give the compiler the new Heather source and the result of its two
+// word rewrites, respectively. Both accept short tables.
+static inline uint64_t scan_keep(const uint64_t *table, uint64_t len, const uint8_t *s,
+                                 uint64_t n, uint64_t m, int carry) {
+    uint64_t up = UINT64_MAX, down = 0;
+    for (uint64_t i = 0; i < n; ++i) {
+        uint64_t eq = s[i] < len ? table[s[i]] : 0;
+        uint64_t x = eq | down;
+        uint64_t overlap = eq & up;
+        uint64_t sum = overlap + up;
+        uint64_t delta = sum ^ up;
+        uint64_t keep = (((carry ? sum : delta) | (eq | up)) & ~down) << 1;
+        uint64_t minus = carry ? (delta ^ overlap) : ((up & (delta | eq)) << 1);
+        up = minus | (~x & keep);
+        down = ~keep & x;
+    }
+    uint64_t active = m == 64 ? UINT64_MAX : (UINT64_C(1) << m) - 1;
+    return n + __builtin_popcountll(up & active) - __builtin_popcountll(down & active);
+}
+
+uint64_t c_scan_keep(const uint64_t *table, uint64_t len, const uint8_t *s, uint64_t n, uint64_t m) {
+    return scan_keep(table, len, s, n, m, 0);
+}
+
+uint64_t c_scan_carry(const uint64_t *table, uint64_t len, const uint8_t *s, uint64_t n, uint64_t m) {
+    return scan_keep(table, len, s, n, m, 1);
+}
+
+uint64_t c_distance_carry(const uint8_t *p, uint64_t m, const uint8_t *s, uint64_t n) {
+    uint64_t table[256] = {0};
+    c_masks(table, 256, p, m);
+    return c_scan_carry(table, 256, s, n, m);
+}
+
 uint64_t c_distance(const uint8_t *p, uint64_t m, const uint8_t *s, uint64_t n) {
     uint64_t table[256] = {0};
     c_masks(table, 256, p, m);
