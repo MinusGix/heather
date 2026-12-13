@@ -1654,6 +1654,7 @@ mod layered_tests {
                 .collect(),
             paths: Vec::new(),
             tactics: Vec::new(),
+            pkg_private: false,
         }
     }
 
