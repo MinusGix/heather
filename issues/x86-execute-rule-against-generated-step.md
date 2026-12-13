@@ -141,3 +141,11 @@ proof recorded here, and the shape of `Agree` is settled with
   - Because a continuation is proved by `refl` against the generated code, a regenerated decoder that changes an arm fails there, at its lemma.
   - Writing the continuations is cheaper than it looks. A continuation need only be definitionally equal to the generated arm, not a copy of it, so `modrm_then` is one small function for every arm that reads through `sq_modrm_imm`.
   - What is left is register forms at 4–5 s each (`shift32`, `imul32_ri`, `RrShape`, the 256-pair `alu32_rex_mov`), which the same split over a register-direct ModRM would shrink.
+- 2026-12-13: The immediate values are proved (`x86_sim_decode.hthr`, the section after the `*_take` lemmas). Each spelling the census uses equals the spelling Heather's semantics use:
+  - `sq_imm8 = sign_extend(56)`, `sq_imm32 = sign_extend(32)`, `sq_imm64 = id`, `sq_count8 = id`;
+  - the disp8 `sresize(64) = sign_extend(56)`;
+  - `sq_disp32`, `sq_rel32` and `sq_rel_disp32` all equal `sign_extend(32)`.
+
+  They also state what the generated execution's size mask (`imm.band(sq_size_mask(sz))`) leaves at 8, 32 and 64 bits. At 32 bits that is `v.sign_extend(24).zero_extend(32)` for imm8 and `v.zero_extend(32)` for imm32. Each proof is a `refl` restatement into words `bv_decide` reads, then `bv_decide`. The whole set costs about 2.5 s, most of it `sq_imm64_value` (1.2 s) and `sq_imm32_value` (0.6 s). The bridge is needed because `bv_decide` reads neither `widen_bits`/`sresize` nor a byte list folded by recursion ([[bv-decide-widen-bits]]).
+
+  The 32-bit displacements and branch offsets turned out to be the 32-bit immediate under other names (`rel32_bytes` and `imm32_list` are the same list by `refl`). So a per-family effect proof needs one `rewrite` for its immediate, not a value lemma of its own.

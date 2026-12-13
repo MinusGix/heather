@@ -10,8 +10,9 @@
 // entry alone.
 //
 // Immediates are spelled as the generated decoder reads the bytes Heather
-// writes (`sq_imm8`, `sq_imm32`, `sq_imm64`, `sq_count8`): which number that
-// is, in Heather's terms, is the value layer's question, not this one.
+// writes (`sq_imm8`, `sq_imm32`, `sq_imm64`, `sq_count8`); which number that
+// is in Heather's terms (`sq_imm8_value`, …), and what the generated
+// execution's size mask leaves of it (`sq_imm8_masked32`, …), follow them.
 //
 // Two things keep the computation small. A register's three low bits never
 // steer the generated decoder once its REX bits are known, so the
@@ -29,6 +30,7 @@ import list;
 import option;
 import pair;
 import bitvec;
+import bv_decide;
 import hol_prelude;
 import x86isa;
 import x86_64;
@@ -149,6 +151,91 @@ theorem sq_rel_disp32_take(displacement: BitVec(32), tail: List<BitVec(8)>):
     sq_disp32_of(rel32_bytes(displacement).append(tail).take(4)) = sq_rel_disp32(displacement)
 {
     rewrite rel32_bytes_take(displacement, tail);
+}
+
+// Which numbers those are, in the spellings Heather's semantics use
+// (`AddRI8`'s `imm.sign_extend(56)`, `MovRI32`'s `imm.zero_extend(32)`, …).
+// `bv_decide` reads neither `widen_bits` nor a recursion over a list of
+// bytes, so each value is first restated by `refl` in words it reads: the
+// byte list folded by `sq_le4`/`sq_le8`, the width changes as `truncate`
+// and `sign_extend`. The 32-bit displacements and the branch offsets are
+// the 32-bit immediate under other names.
+fn sq_le4(b0, b1, b2, b3: BitVec(8)) → BitVec(64) {
+    b0.zero_extend(56).bor(b1.zero_extend(56).bor(b2.zero_extend(56).bor(
+        b3.zero_extend(56).bor((0: BitVec(64)).shift_left(8)).shift_left(8)).shift_left(8)).shift_left(8))
+}
+fn sq_le8(b0, b1, b2, b3, b4, b5, b6, b7: BitVec(8)) → BitVec(64) {
+    b0.zero_extend(56).bor(b1.zero_extend(56).bor(b2.zero_extend(56).bor(
+        b3.zero_extend(56).bor(sq_le4(b4, b5, b6, b7).shift_left(8)).shift_left(8)).shift_left(8)).shift_left(8))
+}
+
+theorem sq_imm8_spelled(immediate: BitVec(8)):
+    sq_imm8(immediate) = immediate.zero_extend(56).bor((0: BitVec(64)).shift_left(8)).truncate(8, 56).sign_extend(56)
+{ refl }
+theorem sq_imm32_spelled(immediate: BitVec(32)):
+    sq_imm32(immediate) = sq_le4(imm32_byte0(immediate), imm32_byte1(immediate), imm32_byte2(immediate),
+        imm32_byte3(immediate)).truncate(32, 32).sign_extend(32)
+{ refl }
+theorem sq_imm64_spelled(immediate: BitVec(64)):
+    sq_imm64(immediate) = sq_le8(imm_byte0(immediate), imm_byte1(immediate), imm_byte2(immediate),
+        imm_byte3(immediate), imm_byte4(immediate), imm_byte5(immediate), imm_byte6(immediate), imm_byte7(immediate))
+{ refl }
+theorem sq_count8_spelled(immediate: BitVec(8)): sq_count8(immediate) = sq_imm8(immediate).truncate(8, 56) { refl }
+
+theorem sq_imm8_value(immediate: BitVec(8)): sq_imm8(immediate) = immediate.sign_extend(56) {
+    trans(sq_imm8_spelled(immediate), by bv_decide())
+}
+theorem sq_imm32_value(immediate: BitVec(32)): sq_imm32(immediate) = immediate.sign_extend(32) {
+    trans(sq_imm32_spelled(immediate), by bv_decide())
+}
+theorem sq_imm64_value(immediate: BitVec(64)): sq_imm64(immediate) = immediate {
+    trans(sq_imm64_spelled(immediate), by bv_decide())
+}
+theorem sq_count8_value(immediate: BitVec(8)): sq_count8(immediate) = immediate {
+    rewrite sq_count8_spelled(immediate), sq_imm8_value(immediate);
+    by bv_decide()
+}
+theorem sq_disp8_value(displacement: BitVec(8)): displacement.sresize(64) = displacement.sign_extend(56) { refl }
+theorem sq_disp32_value(displacement: BitVec(32)): sq_disp32(displacement) = displacement.sign_extend(32) {
+    sq_imm32_value(displacement)
+}
+theorem sq_rel32_value(displacement: BitVec(32)): sq_rel32(displacement) = displacement.sign_extend(32) {
+    sq_imm32_value(displacement)
+}
+theorem sq_rel_disp32_value(displacement: BitVec(32)): sq_rel_disp32(displacement) = displacement.sign_extend(32) {
+    sq_imm32_value(displacement)
+}
+
+// The generated execution masks an immediate to the operation's size
+// (`imm.band(sq_size_mask(sz))`) before it uses it: at 32 bits, Heather's
+// 32-bit value zero-extended, as a 32-bit write leaves the register.
+theorem sq_imm8_masked8(immediate: BitVec(8)): sq_imm8(immediate).band(sq_size_mask(SqS8)) = immediate.zero_extend(56) {
+    rewrite sq_imm8_value(immediate);
+    by bv_decide()
+}
+theorem sq_imm8_masked32(immediate: BitVec(8)):
+    sq_imm8(immediate).band(sq_size_mask(SqS32)) = immediate.sign_extend(24).zero_extend(32)
+{
+    rewrite sq_imm8_value(immediate);
+    by bv_decide()
+}
+theorem sq_imm8_masked64(immediate: BitVec(8)): sq_imm8(immediate).band(sq_size_mask(SqS64)) = immediate.sign_extend(56) {
+    rewrite sq_imm8_value(immediate);
+    by bv_decide()
+}
+theorem sq_imm32_masked32(immediate: BitVec(32)): sq_imm32(immediate).band(sq_size_mask(SqS32)) = immediate.zero_extend(32) {
+    rewrite sq_imm32_value(immediate);
+    by bv_decide()
+}
+theorem sq_imm32_masked64(immediate: BitVec(32)):
+    sq_imm32(immediate).band(sq_size_mask(SqS64)) = immediate.sign_extend(32)
+{
+    rewrite sq_imm32_value(immediate);
+    by bv_decide()
+}
+theorem sq_imm64_masked64(immediate: BitVec(64)): sq_imm64(immediate).band(sq_size_mask(SqS64)) = immediate {
+    rewrite sq_imm64_value(immediate);
+    by bv_decide()
 }
 
 // ---------------------------------------------------------------------------
