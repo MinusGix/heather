@@ -14,7 +14,7 @@ theorem tiny_refuted(v: Nat → Bool): all_true([[2], [3]], v) = False {
 }
 
 // A hint list that stops before the conflict derives nothing.
-// expect-error(kernel): the kernel rejected `tiny_short_hints`: NotConvertible
+// expect-error(kernel): the kernel rejected `tiny_short_hints` (NotConvertible)
 theorem tiny_short_hints(): check(formula_of([[2], [3]]), [Add(3, [], [1])]) = True { refl }
 
 // A satisfiable formula has no refutation the checker accepts: soundness,

@@ -66,9 +66,9 @@ theorem search_body_call(): search::body(0) = CRet(Continue(1)) { refl }
 theorem search_body_stop(): search::body(9) = CRet(Break(9)) { refl }
 
 // The negative controls: a wrong value, and a count too small to reach it.
-// expect-error(kernel): the kernel rejected `search_wrong`: NotConvertible
+// expect-error(kernel): the kernel rejected `search_wrong` (NotConvertible)
 theorem search_wrong(): CoTree::after(Events::none(), 40, search(0)) = ORet(7) { refl }
-// expect-error(kernel): the kernel rejected `search_short`: NotConvertible
+// expect-error(kernel): the kernel rejected `search_short` (NotConvertible)
 theorem search_short(): CoTree::after(Events::none(), 3, search(0)) = ORet(8) { refl }
 
 // Its result, by the invariant rule: whatever it returns is big. The pass
@@ -249,7 +249,7 @@ fn count(k: Nat) → Partial(Nat) {
 }
 theorem count_3(): CoTree::after(Events::none(), 10, count(3)) = ORet(3) { refl }
 theorem count_3_returns(): Returns(Events::none(), count(3), 3) { Returns(10, refl) }
-// expect-error(kernel): the kernel rejected `count_short`: NotConvertible
+// expect-error(kernel): the kernel rejected `count_short` (NotConvertible)
 theorem count_short(): CoTree::after(Events::none(), 2, count(3)) = ORet(3) { refl }
 // A loop that never stops: still a value, observed as silent steps.
 fn forever() → Partial(Nat) {

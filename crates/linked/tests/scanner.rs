@@ -719,8 +719,8 @@ fn every_source_in_the_repository_lexes_the_same() {
             seen.extend(theirs.iter().map(|tok| kind_of(&tok.kind)));
         }
     }
-    // Tactic quotations exercise Dollar. The hand-written tests above and
-    // generated strings below cover the two remaining semantic brackets.
+    // Tactic quotations exercise Dollar. Only the two semantic brackets
+    // still need the hand-written tests and generated strings for coverage.
     assert!(tokens > 1_000_000, "{tokens} tokens in {} sources", corpus.len());
     let missing: Vec<Kind> =
         Kind::ALL.iter().copied().filter(|kind| !matches!(kind, Kind::Space | Kind::Comment) && !seen.contains(kind)).collect();

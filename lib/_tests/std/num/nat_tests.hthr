@@ -81,5 +81,5 @@ fn inner(o: Nat, n: Nat) → Nat { match n { Zero => Zero, Succ(k) => const2(o, 
 fn outer(n: Nat) → Nat { match n { Zero => 7, Succ(k) => inner(outer(k), 5) } }
 
 theorem outer_three(): outer(3) = 7 { refl }
-// expect-error(kernel): the kernel rejected `outer_three_zero`: NotConvertible
+// expect-error(kernel): the kernel rejected `outer_three_zero` (NotConvertible)
 theorem outer_three_zero(): outer(3) = 0 { refl }

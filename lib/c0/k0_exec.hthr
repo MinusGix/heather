@@ -1,14 +1,14 @@
 // Pure Algorithmic Operational Semantics for K0 (`k0_exec`).
 //
-// Defines the exact operational reduction relation (`K0ReducesStep`, `K0Reduces`)
-// mirroring `CoreKernel/Spec/Reduction.lean` and `k0_5_core`'s 11-redex WHNF,
-// plus pure de Bruijn `loose_bvars` short-circuit lemmas (`k0_lift_noop_of_loose_le`,
-// `k0_subst_noop_of_loose_le`, `k0_loose_bvars_le_of_valid`) and the zero-axiom
-// `K0SoundnessMeta` record bridging operational/algorithmic checking into
-// `K0Spec` (`K0StrictEnvWFLe3`).
+// Head reduction (`K0RedStep`, `K0Reduces`) follows CoreKernel/Spec/Reduction.lean.
+// The loose-variable bounds justify skipping lift and substitution traversals
+// via `k0_lift_noop_of_loose_le` and `k0_subst_at_noop_of_loose_le`.
 //
-// Zero `IWf`, zero `M`, zero axioms — strictly K0-verified under Rust `k0_check`,
-// Lean 4 `k0_lean --max-level 3`, and bare-metal `./k0_5`.
+// `K0SoundnessMeta` collects the remaining base hypotheses used by k0_alg.
+// See docs/kernel/k0-metatheory.md for the proof sites and replay scope.
+//
+// This module is layer-free. The independent algorithmic replay checks its
+// reachable declarations under the level-3 bound.
 
 import k0_spec;
 import k0_5_sound;
@@ -586,9 +586,9 @@ theorem k0_subst_at_noop_of_loose_le(e, val: K0Expr):
 }
 
 // ---------------------------------------------------------------------------
-// 2. Operational Head Reduction (`K0ReducesStep`, `K0Reduces`)
+// 2. Operational Head Reduction (`K0RedStep`, `K0Reduces`)
 //    Exact 1-to-1 mirror of `CoreKernel/Spec/Reduction.lean` + `k0_5_core`'s WHNF!
-//    Layer-free step-indexed formulation (`K0ReducesN(k, env, e1, e2)`): zero `IWf`.
+//    Layer-free step-indexed formulation (`K0RedN(k, env, e1, e2)`): zero `IWf`.
 
 fn k0_elimw_rhs(m, step, p, a, f: K0Expr) → K0Expr {
     k0_subst3(step, a, f,
@@ -797,47 +797,24 @@ theorem k0_reduces_cong_elimwf(env: List<Option<K0Decl>>, m, step, s1, s2: K0Exp
 
 // ---------------------------------------------------------------------------
 // 3. Zero-Axiom `K0SoundnessMeta` Record
-//    Captures the exact metatheoretic lemmas already proved unconditionally in
-//    Lean 4 (`crates/core-kernel/lean/CoreKernel/Spec/Soundness.lean`), passed
-//    as a record parameter (zero Heather axioms!) so that machine-code refinement
-//    of `k0_5_core` / `k0_5_conv` / `k0_5_check` discharges `K0StrictEnvWFLe3`.
+//    Residual base assumptions used by algorithmic soundness. In particular,
+//    type uniqueness supplies validity and term reduction plus regularity
+//    supplies subject reduction (see k0_alg).
 
 record K0SoundnessMeta(env: List<Option<K0Decl>>) {
     reduces_to_def_eq: (ctx: List<K0Expr>) → (e1, e2, ty: K0Expr) →
         K0HasType(env, ctx, e1, ty) → K0Reduces(env, e1, e2) → K0DefEq(env, ctx, ty, e1, e2),
-    reduces_to_def_eq_ty: (ctx: List<K0Expr>) → (a, b: K0Expr) →
-        K0IsType(env, ctx, a) → K0Reduces(env, a, b) → K0DefEqTy(env, ctx, a, b),
-    subject_reduction: (ctx: List<K0Expr>) → (e1, e2, ty: K0Expr) →
-        K0HasType(env, ctx, e1, ty) → K0Reduces(env, e1, e2) → K0HasType(env, ctx, e2, ty),
-    validity: (ctx: List<K0Expr>) → (e, ty: K0Expr) →
-        K0HasType(env, ctx, e, ty) → K0IsType(env, ctx, ty),
     type_uniqueness: (ctx: List<K0Expr>) → (e, t1, t2: K0Expr) →
         K0HasType(env, ctx, e, t1) → K0HasType(env, ctx, e, t2) → K0DefEqTy(env, ctx, t1, t2),
-    weaken: (ctx: List<K0Expr>) → (a, e, ty: K0Expr) →
-        K0HasType(env, ctx, e, ty) → K0CtxWF(env, k0_ctx_push(ctx, a)) →
-        K0HasType(env, k0_ctx_push(ctx, a), k0_lift(e, 1, 0), k0_lift(ty, 1, 0)),
-    subst_has_type: (ctx: List<K0Expr>) → (a, e, ty, v: K0Expr) →
-        K0HasType(env, k0_ctx_push(ctx, a), e, ty) → K0HasType(env, ctx, v, a) →
-        K0HasType(env, ctx, k0_subst(e, v), k0_subst(ty, v)),
-    def_eq_ty_to_def_eq: (ctx: List<K0Expr>) → (a, b: K0Expr) → (l: Nat) →
-        K0HasType(env, ctx, a, K0Sort(l)) → K0HasType(env, ctx, b, K0Sort(l)) →
-        K0DefEqTy(env, ctx, a, b) → K0DefEq(env, ctx, K0Sort(l), a, b),
-    sort_inj: (ctx: List<K0Expr>) → (l1, l2: Nat) →
-        K0DefEqTy(env, ctx, K0Sort(l1), K0Sort(l2)) → l1 = l2,
     pi_inj: (ctx: List<K0Expr>) → (d1, c1, d2, c2: K0Expr) →
         K0DefEqTy(env, ctx, K0Pi(d1, c1), K0Pi(d2, c2)) →
         K0DefEqTy(env, ctx, d1, d2) ∧ K0DefEqTy(env, k0_ctx_push(ctx, d1), c1, c2),
-    sigma_inj: (ctx: List<K0Expr>) → (a1, b1, a2, b2: K0Expr) →
-        K0DefEqTy(env, ctx, K0Sigma(a1, b1), K0Sigma(a2, b2)) →
-        K0DefEqTy(env, ctx, a1, a2) ∧ K0DefEqTy(env, k0_ctx_push(ctx, a1), b1, b2),
     sum_inj: (ctx: List<K0Expr>) → (a1, b1, a2, b2: K0Expr) →
         K0DefEqTy(env, ctx, K0Sum(a1, b1), K0Sum(a2, b2)) →
         K0DefEqTy(env, ctx, a1, a2) ∧ K0DefEqTy(env, ctx, b1, b2),
     id_inj: (ctx: List<K0Expr>) → (t1, l1, r1, t2, l2, r2: K0Expr) →
         K0DefEqTy(env, ctx, K0Id(t1, l1, r1), K0Id(t2, l2, r2)) →
         K0DefEqTy(env, ctx, t1, t2) ∧ (K0DefEq(env, ctx, t1, l1, l2) ∧ K0DefEq(env, ctx, t1, r1, r2)),
-    squash_inj: (ctx: List<K0Expr>) → (a1, a2: K0Expr) →
-        K0DefEqTy(env, ctx, K0Squash(a1), K0Squash(a2)) → K0DefEqTy(env, ctx, a1, a2),
     w_inj: (ctx: List<K0Expr>) → (s1, p1, s2, p2: K0Expr) →
         K0DefEqTy(env, ctx, K0W(s1, p1), K0W(s2, p2)) →
         K0DefEqTy(env, ctx, s1, s2) ∧ K0DefEqTy(env, k0_ctx_push(ctx, s1), p1, p2),

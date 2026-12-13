@@ -190,17 +190,23 @@ theorem k0_alg_infer_sort_mk(env: List<Option<K0Decl>>, ctx: List<K0Expr>, l: Na
     Exists(1, AInfGroupBase(AInfSort(l, refl, refl, hlt)))
 }
 
-theorem k0_alg_infer_unit(env: List<Option<K0Decl>>, ctx: List<K0Expr>, l: Nat):
-    K0AlgInfer(env, ctx, K0Unit(l), K0Sort(l)) { Exists(1, AInfGroupPairUnit(AInfUnit(l, refl, refl))) }
+// Arena payloads are unsigned words. Primitive type levels may reach
+// the largest word, while Sort formation needs room for a successor.
+theorem k0_level_of_word(l: Nat, h: l < Nat::pow(2, 64)): l <= k0_max_level() {
+    Nat::le_of_add_le_add_r(1, l, k0_max_level(), j(pow2_64_eq_succ_max(), λ n _ => l + 1 <= n, h))
+}
 
-theorem k0_alg_infer_triv(env: List<Option<K0Decl>>, ctx: List<K0Expr>, l: Nat):
-    K0AlgInfer(env, ctx, K0Triv(l), K0Unit(l)) { Exists(1, AInfGroupPairUnit(AInfTriv(l, refl, refl))) }
+theorem k0_alg_infer_unit(env: List<Option<K0Decl>>, ctx: List<K0Expr>, l: Nat, bound: l <= k0_max_level()):
+    K0AlgInfer(env, ctx, K0Unit(l), K0Sort(l)) { Exists(1, AInfGroupPairUnit(AInfUnit(l, bound, refl, refl))) }
 
-theorem k0_alg_infer_empty(env: List<Option<K0Decl>>, ctx: List<K0Expr>, l: Nat):
-    K0AlgInfer(env, ctx, K0Empty(l), K0Sort(l)) { Exists(1, AInfGroupPairUnit(AInfEmpty(l, refl, refl))) }
+theorem k0_alg_infer_triv(env: List<Option<K0Decl>>, ctx: List<K0Expr>, l: Nat, bound: l <= k0_max_level()):
+    K0AlgInfer(env, ctx, K0Triv(l), K0Unit(l)) { Exists(1, AInfGroupPairUnit(AInfTriv(l, bound, refl, refl))) }
 
-theorem k0_alg_infer_sempty(env: List<Option<K0Decl>>, ctx: List<K0Expr>, l: Nat):
-    K0AlgInfer(env, ctx, K0SEmpty(l), K0Sort(l)) { Exists(1, AInfGroupIrr(AInfSEmpty(l, refl, refl))) }
+theorem k0_alg_infer_empty(env: List<Option<K0Decl>>, ctx: List<K0Expr>, l: Nat, bound: l <= k0_max_level()):
+    K0AlgInfer(env, ctx, K0Empty(l), K0Sort(l)) { Exists(1, AInfGroupPairUnit(AInfEmpty(l, bound, refl, refl))) }
+
+theorem k0_alg_infer_sempty(env: List<Option<K0Decl>>, ctx: List<K0Expr>, l: Nat, bound: l <= k0_max_level()):
+    K0AlgInfer(env, ctx, K0SEmpty(l), K0Sort(l)) { Exists(1, AInfGroupIrr(AInfSEmpty(l, bound, refl, refl))) }
 
 theorem k0_alg_infer_nat(env: List<Option<K0Decl>>, ctx: List<K0Expr>):
     K0AlgInfer(env, ctx, K0Nat, K0Sort(0)) { Exists(1, AInfGroupNatId(AInfNat(refl, refl))) }
@@ -1002,20 +1008,20 @@ theorem hstep_infer_2_9<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.da
                             have ht3: (nd.tag = 3) = bv64_eq_nz_of_lt64(nd.tag, 3, ht64, bv64_small_lt_pow64(3, trivial), h3_);
                             j(sym(k0_dec_inv0(out.sn1.nodes, e_id, nd, e, K0Unit(nd.aux), hnd, dec_e,
                                 λ d0 d1 d2 d3 => j(sym(ht3), λ t _ => k0_decode_node_step(K0ArenaNode(t, nd.aux, nd.c0, nd.c1, nd.c2, nd.c3), d0, d1, d2, d3) = Some(K0Unit(nd.aux)), refl))),
-                                λ x _ => K0AlgInfer(env, lctx, x, K0Sort(nd.aux)), k0_alg_infer_unit(env, lctx, nd.aux))
+                                λ x _ => K0AlgInfer(env, lctx, x, K0Sort(nd.aux)), k0_alg_infer_unit(env, lctx, nd.aux, k0_level_of_word(nd.aux, hwf.right.left)))
                         },
                         Inr(h59_) => match bv64_hc_or_nz(v5, v9, h59_) {
                             Inl(h5_) => {
                                 have ht5: (nd.tag = 5) = bv64_eq_nz_of_lt64(nd.tag, 5, ht64, bv64_small_lt_pow64(5, trivial), h5_);
                                 j(sym(k0_dec_inv0(out.sn1.nodes, e_id, nd, e, K0Empty(nd.aux), hnd, dec_e,
                                     λ d0 d1 d2 d3 => j(sym(ht5), λ t _ => k0_decode_node_step(K0ArenaNode(t, nd.aux, nd.c0, nd.c1, nd.c2, nd.c3), d0, d1, d2, d3) = Some(K0Empty(nd.aux)), refl))),
-                                    λ x _ => K0AlgInfer(env, lctx, x, K0Sort(nd.aux)), k0_alg_infer_empty(env, lctx, nd.aux))
+                                    λ x _ => K0AlgInfer(env, lctx, x, K0Sort(nd.aux)), k0_alg_infer_empty(env, lctx, nd.aux, k0_level_of_word(nd.aux, hwf.right.left)))
                             },
                             Inr(h9_) => {
                                 have ht9: (nd.tag = 9) = bv64_eq_nz_of_lt64(nd.tag, 9, ht64, bv64_small_lt_pow64(9, trivial), h9_);
                                 j(sym(k0_dec_inv0(out.sn1.nodes, e_id, nd, e, K0SEmpty(nd.aux), hnd, dec_e,
                                     λ d0 d1 d2 d3 => j(sym(ht9), λ t _ => k0_decode_node_step(K0ArenaNode(t, nd.aux, nd.c0, nd.c1, nd.c2, nd.c3), d0, d1, d2, d3) = Some(K0SEmpty(nd.aux)), refl))),
-                                    λ x _ => K0AlgInfer(env, lctx, x, K0Sort(nd.aux)), k0_alg_infer_sempty(env, lctx, nd.aux))
+                                    λ x _ => K0AlgInfer(env, lctx, x, K0Sort(nd.aux)), k0_alg_infer_sempty(env, lctx, nd.aux, k0_level_of_word(nd.aux, hwf.right.left)))
                             },
                         },
                     };
@@ -1083,7 +1089,7 @@ theorem hstep_infer_2_9<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.da
                                                                      k0_arena_dec_alloc0(out.sn1.nodes, K0ArenaNode(3, nd.aux, 0, 0, 0, 0), K0Unit(nd.aux), refl))));
                                                      Exists(rid, Exists(K0Unit(nd.aux),
                                                          ⟨henv_set_same(h_1, 3, BitVec::ofNat(rid)), ⟨hrid_lt, ⟨hdec_u,
-                                                             j(sym(he_tr), λ x _ => K0AlgInfer(env, lctx, x, K0Unit(nd.aux)), k0_alg_infer_triv(env, lctx, nd.aux))⟩⟩⟩))
+                                                             j(sym(he_tr), λ x _ => K0AlgInfer(env, lctx, x, K0Unit(nd.aux)), k0_alg_infer_triv(env, lctx, nd.aux, k0_level_of_word(nd.aux, hwf.right.left)))⟩⟩⟩))
                                                  }⟩),
                                         dst := 3, tag_e := h_imm(3), aux_e := HVar(4), c0_e := h_imm(0), c1_e := h_imm(0), c2_e := h_imm(0), c3_e := h_imm(0))
                                 }, f2 := 5)

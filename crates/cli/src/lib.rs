@@ -17,7 +17,15 @@
 //! else here is meant to be a public API.
 
 // `check --expectations`' reader, here so its unit tests run with the lib.
+pub mod args;
+// `.heather/config.toml` (docs/infrastructure/cli-design.md §5.1).
+pub mod config;
+// `heather fix --diff`.
+pub mod diff;
+// `heather x`: the workspace's tasks.
+pub mod x;
 pub mod expect;
+pub mod explain;
 // Untrusted Ψ→K0 exporter and `heather export-k0` driver.
 pub mod export_k0;
 // The declarations of the functions `crates/linked` links, generated: here
@@ -25,12 +33,17 @@ pub mod export_k0;
 pub mod linked;
 pub mod loader;
 pub mod owned_image;
+// Run records: `target/heather/runs/` (docs/infrastructure/cli-design.md §6.5).
+pub mod runs;
 pub mod semantic;
 // The showcase manifest is here for the same reason the loader is: four
 // consumers each carried their own copy of "which showcase, over which `-L`
 // dirs", and a second implementation is what drifts
 // (issues/showcase-harness.md).
 pub mod showcase;
+// `-Z` and `--trace`: names for the variables that select or trace (§5.2).
+pub mod switches;
+pub mod targets;
 // One prefix for every process that checks the library
 // (`docs/archive/library-world-design.md`).
 pub mod world;

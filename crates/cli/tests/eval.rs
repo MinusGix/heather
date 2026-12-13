@@ -108,6 +108,27 @@ fn a_read_past_the_limit_is_cut_and_says_so() {
     assert!(err.contains("cut at 6 encoded numbers"), "{err}");
 }
 
+// `--check`: the kernel decides by `refl` that the term's encoding is the
+// numbers read before the value is printed, so the label says checked; a
+// cut read or a type read by constructors is refused, with the reason.
+#[test]
+fn check_decides_the_value_read_before_printing_it() {
+    let (code, out, err) = eval("check", &["Some(squares(4))", "--check"]);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(out, "Some([1, 4, 9, 16])\n");
+    assert!(err.contains("checked `Some(squares(4))`"), "{err}");
+    assert!(!err.contains("untrusted"), "{err}");
+    let (code, out, err) = eval("check_text", &["greeting(\"wörld\")", "--check"]);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(out, "hello, wörld!\n");
+    let (code, out, err) = eval("check_cut", &["squares(100)", "--limit", "6", "--check"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(err.contains("`--check` needs the whole value"), "{err}");
+    let (code, out, err) = eval("check_data", &["marks()", "--check"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(err.contains("`--check` reads `Nat`"), "{err}");
+}
+
 #[test]
 fn any_other_type_reads_by_its_constructors() {
     // A record by its field names, a constructor as its call, a word as its

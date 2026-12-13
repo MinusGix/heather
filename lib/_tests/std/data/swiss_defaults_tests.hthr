@@ -66,7 +66,6 @@ theorem binding_written(ctrl: List<u64>, slots: List<SwissEntry>, g, l: Nat, k, 
     old: HasKeyAt(ctrl, slots, g, l, k), inside: 8 * g + l < slots.len()):
     HasBindingAt(ctrl, slots.put(8 * g + l, SwissEntry(k, v)), g, l, k, v)
 {
-    let prior_key = old.key_eq;
     HasBindingAt()
 }
 
@@ -75,7 +74,6 @@ theorem wrong_payload(ctrl: List<u64>, slots: List<SwissEntry>, g, l: Nat, k, v,
     old: HasKeyAt(ctrl, slots, g, l, k), inside: 8 * g + l < slots.len()):
     HasBindingAt(ctrl, slots.put(8 * g + l, SwissEntry(k, v)), g, l, k, other)
 {
-    let prior_key = old.key_eq;
     HasBindingAt()
 }
 
@@ -86,4 +84,35 @@ theorem unchecked_tag(ctrl: List<u64>, g, l: Nat, tag: u64, gl: g < ctrl.len(), 
     CtrlWrite(ctrl, ctrl.put(g, set_ctrl_byte(ctrl_at(ctrl, g), BitVec::ofNat(l), tag)), g, l, tag)
 {
     CtrlWrite()
+}
+
+// All three fields are defaults. The old membership proof supplies the
+// coordinates. The write is responsible for the new value.
+theorem update_result(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, g, l: Nat,
+    k, v, len, emp: u64, valid: SwissValid(m, ctrl, slots, len, emp),
+    old: HasKeyAt(ctrl, slots, g, l, k), inside: 8 * g + l < slots.len()):
+    InsertResultSpec(m, ctrl, slots, k, v, ctrl, slots.put(8 * g + l, SwissEntry(k, v)), len, emp)
+{
+    InsertResultSpec()
+}
+
+// Isolate the witness default from both preservation defaults.
+// expect-error: field `val_eq`
+theorem wrong_result_value(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, g, l: Nat,
+    k, v, other, len, emp: u64, old: HasKeyAt(ctrl, slots, g, l, k), inside: 8 * g + l < slots.len(),
+    valid: SwissValid(m, ctrl, slots.put(8 * g + l, SwissEntry(k, v)), len, emp),
+    keep: (q, x: u64) → q ≠ k → (SwissMaps(ctrl, slots.put(8 * g + l, SwissEntry(k, v)), q, x) ↔ SwissMaps(ctrl, slots, q, x))):
+    InsertResultSpec(m, ctrl, slots, k, other, ctrl, slots.put(8 * g + l, SwissEntry(k, v)), len, emp)
+{
+    InsertResultSpec(valid := valid, maps_other := keep)
+}
+
+// A DELETED lane can be reused even though probing must continue.
+// All eight bytes are tombstones. The availability test cannot justify a stop.
+theorem tombstones_do_not_stop():
+    ¬(swar_match_avail(0xfefefefefefefefe) ≠ 0 → swar_match_empty(0xfefefefefefefefe) ≠ 0)
+{
+    let avail: (swar_match_avail(0xfefefefefefefefe) ≠ 0) = λ eq =>
+        absurd(BitVec::eq_bit_of_eq(64, swar_match_avail(0xfefefefefefefefe), 0, eq));
+    λ stop => stop(avail, refl)
 }

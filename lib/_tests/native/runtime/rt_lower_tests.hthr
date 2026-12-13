@@ -82,7 +82,7 @@ theorem arms_disagree_refused():
 
 // A wrong claim about the emitted region is refused: it computes `pick`,
 // not the difference.
-// expect-error(kernel): the kernel rejected `pick_not_sub`: NotConvertible
+// expect-error(kernel): the kernel rejected `pick_not_sub` (NotConvertible)
 theorem pick_not_sub(x, y: BitVec(64), call: Answers(), values: Valuation(),
     held_c: values(1, 0) = BitVec::ofBool(True), held_x: values(64, 1) = x, held_y: values(64, 2) = y):
     Lowered::word(Tm::lower(pick_body(), no_records_world(), pick_context(), [2, 1, 0], 3), call, values) = x.sub(y) {
@@ -97,7 +97,7 @@ fn wrong_add_node(next, width, pa, pb: Nat) → Option<Lowered> {
     Some(Lowered(nodes_region([Sub(width, next, pa, pb)]), next, next + 1))
 }
 
-// expect-error(kernel): the kernel rejected `wrong_add_node_sound`: NotConvertible
+// expect-error(kernel): the kernel rejected `wrong_add_node_sound` (NotConvertible)
 theorem wrong_add_node_sound(w: World, g: List<Ty>, ports: List<Nat>, next, width, a, b, pa, pb: Nat,
     at_a: port_at(ports, a) = Some(pa), at_b: port_at(ports, b) = Some(pb), ea: Ty::at(g, a) = Word(width), eb: Ty::at(g, b) = Word(width)):
     Tm::LowerHolds(Prim(Add(width), [a, b]), w, g, ports, next, wrong_add_node(next, width, pa, pb)) {
@@ -139,7 +139,7 @@ theorem outside_agrees(lo, x, hi: BitVec(64), call: Answers(), values: Valuation
 }
 
 // A wrong claim: the region negates the conjunction.
-// expect-error(kernel): the kernel rejected `outside_not_inside`: NotConvertible
+// expect-error(kernel): the kernel rejected `outside_not_inside` (NotConvertible)
 theorem outside_not_inside(lo, x, hi: BitVec(64), call: Answers(), values: Valuation(),
     held_hi: values(64, 0) = hi, held_x: values(64, 1) = x, held_lo: values(64, 2) = lo):
     Lowered::bit(Tm::lower(outside_body(), no_records_world(), words3(), [0, 1, 2], 3), call, values)
@@ -449,7 +449,7 @@ theorem spread_agrees(x: BitVec(64), call: Answers(), values: Valuation(), held_
 }
 
 // A wrong claim: the byte widened is not its sign extension.
-// expect-error(kernel): the kernel rejected `widen_not_signed`: NotConvertible
+// expect-error(kernel): the kernel rejected `widen_not_signed` (NotConvertible)
 theorem widen_not_signed(b: BitVec(8), call: Answers(), values: Valuation(), held_b: values(8, 0) = b):
     Lowered::word(Tm::lower(Prim(Zext(8, 56), [0]), no_records_world(), [Word(8)], [0], 1), call, values) = b.sign_extend(56) {
     Tm::lower_sound(Prim(Zext(8, 56), [0]), no_records_world(), [Word(8)], [0], 1, call, Tm::calls_agree_none(Table::none(), call), values,

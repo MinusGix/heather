@@ -1,0 +1,251 @@
+// Closed declarations and transport from declaration prefixes. These
+// proofs use only the declarative judgments, independently of K0AlgMeta.
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import k0_spec;
+
+// A prefix can contain holes. Preserve successful lookups only.
+theorem k0_env_take_ext(env: List<Option<K0Decl>>):
+    (n: Nat) → K0EnvExt(env.take(n), env) {
+    match env {
+        Nil => λ _ _ d get => false_elim(Option::none_ne_some(d, get, False)),
+        Cons(_, rest) => λ n => match n {
+            Zero => λ _ d get => false_elim(Option::none_ne_some(d, get, False)),
+            Succ(m) => λ i => match i {
+                Zero => λ _ get => get,
+                Succ(j) => k0_env_take_ext(rest, m, j),
+            },
+        },
+    }
+}
+
+theorem k0_has_type_ext(env, larger: List<Option<K0Decl>>, ext: K0EnvExt(env, larger),
+    ctx: List<K0Expr>, e, ty: K0Expr, h: K0HasType(env, ctx, e, ty)):
+    K0HasType(larger, ctx, e, ty) {
+    let n = h.witness;
+    Exists(n, k0_valid_mono_ext(env, larger, ext, n, n, n.le_refl(), ctx, JHasType(e, ty), h.proof))
+}
+
+// Types and bodies at their *current* slots, as needed by the delta rule.
+fn K0EnvWellTyped(env: List<Option<K0Decl>>) → Type {
+    (i: Nat) → (d: K0Decl) → k0_env_get(env, i) = Some(d) →
+        Exists<Nat>(λ l => K0HasType(env, Nil, d.ty, K0Sort(l))) ∧
+        ((b: K0Expr) → d.body = Some(b) → K0HasType(env, Nil, b, d.ty))
+}
+
+theorem k0_env_well_typed(env: List<Option<K0Decl>>, wf: K0EnvWF(env)): K0EnvWellTyped(env) {
+    λ i d get => {
+        have p = wf(i, d, get);
+        have ext = k0_env_take_ext(env, i);
+        ⟨Exists(p.left.witness, k0_has_type_ext(env.take(i), env, ext, Nil, d.ty, K0Sort(p.left.witness), p.left.proof)),
+         λ b eq => k0_has_type_ext(env.take(i), env, ext, Nil, b, d.ty, p.right(b, eq))⟩
+    }
+}
+
+theorem k0_lookup_bound(ctx: List<K0Expr>):
+    (i: Nat) → (ty: K0Expr) → k0_ctx_lookup(ctx, i) = Some(ty) → i < ctx.len() {
+    match ctx {
+        Nil => λ _ ty eq => false_elim(Option::none_ne_some(ty, eq, False)),
+        Cons(_, rest) => λ i => match i {
+            Zero => λ _ _ => trivial,
+            Succ(j) => λ ty eq =>
+                match k0_ctx_lookup(rest, j) as λ o => (k0_ctx_lookup(rest, j) = o) →
+                    ((match o { None => None, Some(t) => Some(k0_lift(t, 1, 0)) }) = Some(ty)) → j < rest.len() {
+                    None => λ _ bad => false_elim(Option::none_ne_some(ty, bad, False)),
+                    Some(t) => λ got _ => k0_lookup_bound(rest, j, t, got),
+                }(refl, eq),
+        },
+    }
+}
+
+// Map recursive typing premises to scope bounds. The other judgments
+// contribute no premises to this induction, including conversion proofs.
+fn K0Scope(ctx: List<K0Expr>, j: K0Judge) → Type {
+    match j {
+        JHasType(e, _) => k0_loose_bvars(e) <= ctx.len(),
+        _ => True,
+    }
+}
+
+theorem k0_scope_max2(a, b, n: Nat,
+    ha: a <= n, hb: b <= n):
+    a.max(b) <= n {
+    Nat::max_le(a, b, n, ha, hb)
+}
+
+theorem k0_scope_max3(a, b, c, n: Nat,
+    ha: a <= n, hb: b <= n, hc: c <= n):
+    a.max(b).max(c) <= n {
+    Nat::max_le(a.max(b), c, n, k0_scope_max2(a, b, n, ha, hb), hc)
+}
+
+theorem k0_scope_max4(a, b, c, d, n: Nat,
+    ha: a <= n, hb: b <= n, hc: c <= n, hd: d <= n):
+    a.max(b).max(c).max(d) <= n {
+    Nat::max_le(a.max(b).max(c), d, n, k0_scope_max3(a, b, c, n, ha, hb, hc), hd)
+}
+
+theorem k0_scope_step(env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, ty: K0Expr,
+    step: HasTypeStep(env, K0Scope, ctx, e, ty)): k0_loose_bvars(e) <= ctx.len() {
+    let n = ctx.len();
+    match step {
+        HTBase(step1) => match step1 {
+            HTVar(i, eq_e, _, lk) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_lookup_bound(ctx, i, ty, lk)),
+            HTConst(_, _, eq_e, _, _, _) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, trivial),
+            HTSort(_, eq_e, _, _, _) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, trivial),
+            HTPi(dom, cod, _, _, eq_e, _, h1, h2) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max2(k0_loose_bvars(dom), k0_loose_bvars(cod) - 1, n,
+                        h1, Nat::sub_le_of_le_add(k0_loose_bvars(cod), 1, n, h2))),
+            HTLam(dom, body, _, _, eq_e, _, h1, h2) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max2(k0_loose_bvars(dom), k0_loose_bvars(body) - 1, n,
+                        h1, Nat::sub_le_of_le_add(k0_loose_bvars(body), 1, n, h2))),
+            HTApp(fun_, arg, _, _, eq_e, _, h1, h2) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max2(k0_loose_bvars(fun_), k0_loose_bvars(arg), n,
+                        h1, h2)),
+        },
+        HTPairUnit(step1) => match step1 {
+            HTSigma(a, b, _, _, eq_e, _, h1, h2) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max2(k0_loose_bvars(a), k0_loose_bvars(b) - 1, n,
+                        h1, Nat::sub_le_of_le_add(k0_loose_bvars(b), 1, n, h2))),
+            HTPair(d, eq_e, _, h1, h2, h3, h4) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max4(k0_loose_bvars(d.aT), k0_loose_bvars(d.bT) - 1, k0_loose_bvars(d.x), k0_loose_bvars(d.y), n,
+                        h1, Nat::sub_le_of_le_add(k0_loose_bvars(d.bT), 1, n, h2), h3, h4)),
+            HTFst(_, _, _, eq_e, _, h1) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, h1),
+            HTSnd(_, _, _, eq_e, _, h1) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, h1),
+            HTUnit(_, _, eq_e, _, _) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, trivial),
+            HTTriv(_, _, eq_e, _, _) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, trivial),
+            HTEmpty(_, _, eq_e, _, _) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, trivial),
+            HTElimEmpty(m, s, _, _, eq_e, _, h1, h2) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max2(k0_loose_bvars(m) - 1, k0_loose_bvars(s), n,
+                        Nat::sub_le_of_le_add(k0_loose_bvars(m), 1, n, h2), h1)),
+        },
+        HTSumGroup(step1) => match step1 {
+            HTSum(a, b, _, _, eq_e, _, h1, h2) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max2(k0_loose_bvars(a), k0_loose_bvars(b), n,
+                        h1, h2)),
+            HTInl(a, b, x, _, _, eq_e, _, h1, h2, h3) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max3(k0_loose_bvars(a), k0_loose_bvars(b), k0_loose_bvars(x), n,
+                        h1, h2, h3)),
+            HTInr(a, b, y, _, _, eq_e, _, h1, h2, h3) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max3(k0_loose_bvars(a), k0_loose_bvars(b), k0_loose_bvars(y), n,
+                        h1, h2, h3)),
+            HTCase(d, eq_e, _, h1, h2, h3, h4) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max4(k0_loose_bvars(d.m) - 1, k0_loose_bvars(d.cl) - 1, k0_loose_bvars(d.cr) - 1, k0_loose_bvars(d.s), n,
+                        Nat::sub_le_of_le_add(k0_loose_bvars(d.m), 1, n, h2), Nat::sub_le_of_le_add(k0_loose_bvars(d.cl), 1, n, h3), Nat::sub_le_of_le_add(k0_loose_bvars(d.cr), 1, n, h4), h1)),
+        },
+        HTNatId(step1) => match step1 {
+            HTNat(eq_e, _, _) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, trivial),
+            HTZero(eq_e, _, _) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, trivial),
+            HTNatLit(_, eq_e, _, _) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, trivial),
+            HTSucc(_, eq_e, _, h1) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, h1),
+            HTElimNat(d, eq_e, _, h1, h2, h3, h4) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max4(k0_loose_bvars(d.m) - 1, k0_loose_bvars(d.base), k0_loose_bvars(d.st) - 2, k0_loose_bvars(d.s), n,
+                        Nat::sub_le_of_le_add(k0_loose_bvars(d.m), 1, n, h1), h2, Nat::sub_le_of_le_add(k0_loose_bvars(d.st), 2, n, h3), h4)),
+            HTId(aTy, lhs, rhs, _, eq_e, _, h1, h2, h3) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max3(k0_loose_bvars(aTy), k0_loose_bvars(lhs), k0_loose_bvars(rhs), n,
+                        h1, h2, h3)),
+            HTRefl(aTy, a, _, eq_e, _, h1, h2) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max2(k0_loose_bvars(aTy), k0_loose_bvars(a), n,
+                        h1, h2)),
+            HTJ(d, eq_e, _, h1, h2, h3) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max3(k0_loose_bvars(d.m) - 2, k0_loose_bvars(d.base), k0_loose_bvars(d.eq), n,
+                        Nat::sub_le_of_le_add(k0_loose_bvars(d.m), 2, n, h2), h3, h1)),
+        },
+        HTIrr(step1) => match step1 {
+            HTSEq(aTy, lhs, rhs, _, eq_e, _, h1, h2, h3) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max3(k0_loose_bvars(aTy), k0_loose_bvars(lhs), k0_loose_bvars(rhs), n,
+                        h1, h2, h3)),
+            HTSRefl(aTy, a, _, eq_e, _, h1, h2) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max2(k0_loose_bvars(aTy), k0_loose_bvars(a), n,
+                        h1, h2)),
+            HTSEmpty(_, _, eq_e, _, _) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, trivial),
+            HTElimSEmpty(m, s, _, _, eq_e, _, h1, h2) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max2(k0_loose_bvars(m) - 1, k0_loose_bvars(s), n,
+                        Nat::sub_le_of_le_add(k0_loose_bvars(m), 1, n, h2), h1)),
+            HTSquash(_, _, eq_e, _, h1) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, h1),
+            HTMkSquash(aTy, a, _, eq_e, _, h1, h2) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max2(k0_loose_bvars(aTy), k0_loose_bvars(a), n,
+                        h1, h2)),
+            HTElimSquash(d, eq_e, _, h1, h2, h3) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max3(k0_loose_bvars(d.m) - 1, k0_loose_bvars(d.c) - 1, k0_loose_bvars(d.s), n,
+                        Nat::sub_le_of_le_add(k0_loose_bvars(d.m), 1, n, h2), Nat::sub_le_of_le_add(k0_loose_bvars(d.c), 1, n, h3), h1)),
+            HTUnsquashEmpty(_, _, eq_e, _, h1) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, h1),
+        },
+        HTTree(step1) => match step1 {
+            HTW(shape, pos, _, _, eq_e, _, h1, h2) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max2(k0_loose_bvars(shape), k0_loose_bvars(pos) - 1, n,
+                        h1, Nat::sub_le_of_le_add(k0_loose_bvars(pos), 1, n, h2))),
+            HTSup(d, eq_e, _, h1, h2, h3, h4) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max4(k0_loose_bvars(d.shape), k0_loose_bvars(d.pos) - 1, k0_loose_bvars(d.x), k0_loose_bvars(d.f), n,
+                        h1, Nat::sub_le_of_le_add(k0_loose_bvars(d.pos), 1, n, h2), h3, h4)),
+            HTElimW(d, eq_e, _, h1, h2, h3) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max3(k0_loose_bvars(d.m) - 1, k0_loose_bvars(d.st) - 3, k0_loose_bvars(d.s), n,
+                        Nat::sub_le_of_le_add(k0_loose_bvars(d.m), 1, n, h2), Nat::sub_le_of_le_add(k0_loose_bvars(d.st), 3, n, h3), h1)),
+            HTWf(_, shape, arity, eq_e, _, _, h1, h2) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max2(k0_loose_bvars(shape), k0_loose_bvars(arity) - 1, n,
+                        h1, Nat::sub_le_of_le_add(k0_loose_bvars(arity), 1, n, h2))),
+            HTSupf(d, eq_e, _, _, h1, h2, h3, h4) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max4(k0_loose_bvars(d.shape), k0_loose_bvars(d.arity) - 1, k0_loose_bvars(d.x), k0_loose_bvars(d.cs), n,
+                        h1, Nat::sub_le_of_le_add(k0_loose_bvars(d.arity), 1, n, h2), h3, h4)),
+            HTElimWf(d, eq_e, _, h1, h2, h3) =>
+                j(sym(eq_e), λ x _ => k0_loose_bvars(x) <= n, k0_scope_max3(k0_loose_bvars(d.m) - 1, k0_loose_bvars(d.st) - 3, k0_loose_bvars(d.s), n,
+                        Nat::sub_le_of_le_add(k0_loose_bvars(d.m), 1, n, h2), Nat::sub_le_of_le_add(k0_loose_bvars(d.st), 3, n, h3), h1)),
+        },
+        HTConv(_, h, _) => h,
+    }
+}
+
+theorem k0_scope_at(env: List<Option<K0Decl>>, n: Nat):
+    (ctx: List<K0Expr>) → (j: K0Judge) → K0Valid(n, env, ctx, j) → K0Scope(ctx, j) {
+    match n {
+        Zero => λ _ _ h => false_elim(h),
+        Succ(k) => λ ctx j => match j as λ q => K0Valid(Succ(k), env, ctx, q) → K0Scope(ctx, q) {
+            JHasType(e, ty) => λ h => k0_scope_step(env, ctx, e, ty,
+                has_type_step_map(env, env, λ _ _ get => get, K0Valid(k, env), K0Scope, k0_scope_at(env, k), ctx, e, ty, h)),
+            JCtxWF => λ _ => trivial,
+            JDefEqTy(_, _) => λ _ => trivial,
+            JDefEq(_, _, _) => λ _ => trivial,
+        },
+    }
+}
+
+theorem k0_has_type_loose_bvars(env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, ty: K0Expr,
+    h: K0HasType(env, ctx, e, ty)): k0_loose_bvars(e) <= ctx.len() {
+    k0_scope_at(env, h.witness, ctx, JHasType(e, ty), h.proof)
+}
+
+fn K0EnvClosed(env: List<Option<K0Decl>>) → Type {
+    (i: Nat) → (d: K0Decl) → k0_env_get(env, i) = Some(d) →
+        (k0_loose_bvars(d.ty) = 0) ∧ ((b: K0Expr) → d.body = Some(b) → k0_loose_bvars(b) = 0)
+}
+
+theorem k0_closed_of_has_type(env: List<Option<K0Decl>>, e, ty: K0Expr, h: K0HasType(env, Nil, e, ty)):
+    k0_loose_bvars(e) = 0 {
+    Nat::le_antisym(k0_loose_bvars(e), 0, k0_has_type_loose_bvars(env, Nil, e, ty, h), trivial)
+}
+
+theorem k0_env_closed(env: List<Option<K0Decl>>, wf: K0EnvWF(env)): K0EnvClosed(env) {
+    λ i d get => {
+        have p = wf(i, d, get);
+        ⟨k0_closed_of_has_type(env.take(i), d.ty, K0Sort(p.left.witness), p.left.proof),
+         λ b eq => k0_closed_of_has_type(env.take(i), b, d.ty, p.right(b, eq))⟩
+    }
+}

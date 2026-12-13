@@ -2140,6 +2140,18 @@ fn prove_spi_branches(bs: List<Branch>, locals: List<LocalInfo>, reopen: Nat, ba
     }
 }
 
+// A case's payload can be a field alias rather than a local binder.
+// Project its hypotheses under the branch scope, exactly as for local records.
+fn spi_or_fields(flds: List<Expr>, hints: List<Expr>) → Tac<List<Expr>> {
+    match flds {
+        Cons(e, Nil) => match <- infer(e) {
+            Accepted(ty) => project_expr_fields(6, e, ty, Cons(e, hints)),
+            Refused(_) => pure(Cons(e, hints)),
+        },
+        _ => pure(flds ++ hints),
+    }
+}
+
 fn pre_invert_and_push(
     inv_fuel: Nat,
     cfg: SpiCfg,
@@ -2165,7 +2177,8 @@ fn pre_invert_and_push(
                         Accepted(sp) => prove_spi_branches(sp.branches, g2.locals, 0, u_h2, λ u2 flds =>
                             goal().bind(λ gb => attempt(try_false_hint(gb.target, flds)).bind(λ fo => match fo {
                                 Done(p) => pure(p),
-                                Failed(_, _) => pre_invert_and_push(f, cfg.with_under(u2), flds ++ hints, unp2, injected, tried_splits, cont),
+                                Failed(_, _) => spi_or_fields(flds, hints).bind(λ hs =>
+                                    pre_invert_and_push(f, cfg.with_under(u2), hs, unp2, injected, tried_splits, cont)),
                             })), 0).bind(λ bo => match bo.all {
                             True => close(sp.id, bo.proofs).bind(λ cl => match cl {
                                 Refused(w) => fail("push_inv: close after Or split: " ++ w, bo.notes),
@@ -2787,10 +2800,11 @@ fn cs_grind_with_depth(
 // `push_inv()`: push an invariant record/conjunction across a step using
 // `hgrind` + `solver_mem` and the rules registered where it is called.
 fn push_inv(frames: List<FrameRule> := registered(FrameRule), rules: List<GrindRule> := registered(GrindRule),
-            lenses: List<LensRule> := registered(LensRule), derives: List<WriteRule> := registered(WriteRule)) → Tac<Expr> {
+            lenses: List<LensRule> := registered(LensRule), derives: List<WriteRule> := registered(WriteRule),
+            sources: List<EvidenceRule> := registered(EvidenceRule), decisions: List<DecisionRule> := registered(DecisionRule)) → Tac<Expr> {
     // Try one local transition before decomposing the whole goal. Keep
     // cs_grind's entry point independent of this additional inspection.
-    match <- attempt(preserve(rules := frames, derives := derives)) {
+    match <- attempt(preserve(rules := frames, derives := derives, sources := sources, decisions := decisions)) {
         Done(p) => pure(p),
         Failed(_, _) => cs_grind_with_depth([], [], 3, frames, rules, lenses),
     }

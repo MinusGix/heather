@@ -117,7 +117,6 @@ theorem cache_replace(tag, value, tag2, value2, eval: Nat → Nat, at: Nat,
     tag_away: (i: Nat) → i ≠ at → tag2(i) = tag(i),
     value_away: (i: Nat) → i ≠ at → value2(i) = value(i),
     written: value2(at) = eval(tag2(at))): CacheInv(tag2, value2, eval) {
-    let decide_at = λ (i: Nat) => i.eq_dec(at);
     by within_requests(280, frame_auto())
 }
 
@@ -127,7 +126,6 @@ theorem cache_without_payload(tag, value, tag2, value2, eval: Nat → Nat, at: N
     old: CacheInv(tag, value, eval),
     tag_away: (i: Nat) → i ≠ at → tag2(i) = tag(i),
     value_away: (i: Nat) → i ≠ at → value2(i) = value(i)): CacheInv(tag2, value2, eval) {
-    let decide_at = λ (i: Nat) => i.eq_dec(at);
     by frame_auto()
 }
 
@@ -139,7 +137,6 @@ record Distinct(xs: List<Nat>) {
 
 theorem replace_fresh(xs: List<Nat>, old: Distinct(xs), at, key: Nat, inside: at < xs.len(),
     fresh: ¬(∃ j: Nat, xs.nth(j) = Some(key))): Distinct(xs.put(at, key)) {
-    let decide_at = λ (i: Nat) => i.eq_dec(at);
     let written = xs.nth_put_same(at, key, inside);
     let elsewhere = xs.nth_put_other(at, key);
     by within_requests(500, frame_auto())

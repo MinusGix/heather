@@ -188,6 +188,13 @@ Prefer these over hand-written `j` motives:
   laws in scope, or overrides the default with `valid := proof`. Failure
   names the first field that could not be rebuilt. Use `:= known` for
   unchanged facts. See the [worked example](tactics/compositional-automation.md#proof-defaults).
+- **Construct an existential witness** with `by witness()` from
+  `solver_witness`. One indexed record or equation must determine the
+  whole tuple. A prior membership proof can supply coordinates across
+  a registered write. The new record still needs proofs for all its
+  fields. Use `witness_with(t)` for a custom field tactic or give the
+  witnesses explicitly with `Exists(i, proof)`. See the
+  [SwissTable example](tactics/compositional-automation.md#automatic-witness-construction).
 - **Derive a fact about a write** with `by write_fact()`. Import
   `solver_write::{WriteRule, write_fact}` for a public default. The
   existing frame lemmas in `owned_laws` handle a same-index read with
@@ -196,12 +203,19 @@ Prefer these over hand-written `j` motives:
   and their premises before the read index. The preservation tactics
   specialize it automatically. Use `facts := [...]` for direct results
   such as count changes. See the [examples](tactics/compositional-automation.md#deriving-write-facts).
+- **Share evidence across defaults** by registering the record containing
+  it with `register def shared: EvidenceRule = EvidenceRule(name_of(Reads));`
+  from `solver_write`. Direct fields can provide equations for transport,
+  premises of write theorems and inputs to observation guards. Keep one
+  proof of the record in scope. See the [worked example](tactics/compositional-automation.md#compositional-evidence-discovery).
 - **Preserve a record invariant** with `by push_inv()` from
   `import solver_push_inv for tactics;` or `import tactics;`. Keep a
   single prior instance in scope. Bind the operation's read equations,
   hit proofs and any one-way implications as ordinary typed locals.
   Local names are immaterial. A decision like `(i: Nat) → i = a ∨ i ≠ a`
-  is relevant when its negative branch supplies a read law's premise.
+  is inferred from a read condition `i ≠ a`. A local decision takes
+  priority. For two coordinates register the decision function with
+  `DecisionRule(name_of(dec_slot_pair), 2)` from `solver_transition`.
   The tactic also consults registered write laws, including length
   preservation. See the defaults used by `swiss_update_valid`, `swiss_insert_fresh_valid` and
   `swiss_remove_present_valid` in [SwissTable](../lib/std/data/swiss_table.hthr).
@@ -212,13 +226,13 @@ Prefer these over hand-written `j` motives:
   [Design and worked example](tactics/compositional-automation.md).
 - **Preserve uniqueness when writing a fresh key** with the same
   `by push_inv()`. For a list, keep `fresh: ¬(∃ j: Nat, xs.nth(j) = Some(key))`
-  in scope and bind `xs.nth_put_same(at, key, inside)`,
-  `xs.nth_put_other(at, key)` and `λ (i: Nat) => i.eq_dec(at)` locally.
+  in scope and bind `xs.nth_put_same(at, key, inside)`
+  and `xs.nth_put_other(at, key)` locally.
   When exactly one read hits the write, the other index would witness
   membership in the old list. For a packed index, the tactic supplies
   both coordinates and proves the required bounds and occupancy from
   the field's premises and the read laws. See `replace_fresh` in
-  [transition tests](../lib/_tests/std/tactic/transition_tests.hthr) and
+  [transition tests](../lib/_tests/std/tactic/solver_transition_tests.hthr) and
   [the four cases](tactics/compositional-automation.md#deriving-uniqueness-from-freshness).
 - **Write a local tactic rule** with `import tactic; import quotation;`.
   Match a handle with `match_pat(h, quote_pat(Cons($x, $tail)))`.
@@ -359,6 +373,68 @@ Prefer these over hand-written `j` motives:
   `f::True`, `f::False`, `f::False::True`, `f::Ctor(x̄, ȳ, h)`, `f::step`, `f::done`, `f::induct`.
 - **Loops:** `BitVec::loop_up` + `BitVec::run_up_invariant` for bounded word
   loops; `List::foldl_invariant` / `List::foldl_induct` for `for` loops.
+- **Call contracts.** With `import solver_contract;`, register a theorem
+  with `register def rule: ContractRule = ContractRule(name_of(f), name_of(f_spec));`.
+  A local test on `f(…)` lets `let s = by contract();` infer the whole
+  result of `f_spec`. Use `by outcome()` for the field that consumes the
+  test, or `by contract_at(h)` to select a particular guard. See the
+  [worked example](tactics/algorithm-proofs.md#discovering-a-contract-from-a-guard).
+- **Several elementary conclusions.** With `import solver_elementary::{elementary};`,
+  use `by elementary()` for a conjunction or record of nondependent fields.
+  For example, `(if b { 2 } else { 3 }) < 4 ∧ 1 < (if b { 2 } else { 3 })`
+  takes one split. Interleave fields freely. The tactic groups by the
+  Boolean test and reconstructs the original order. It can also use a
+  local `P ∨ Q` and `(P → A) ∧ (Q → B)` when `P` and `Q` unfold to equations
+  on the same operand in the goal. Supply missing bounds with
+  `by elementary(hints := [v.empties_pos])`. The default budget is 3,000
+  requests. See the [examples and limits](tactics/algorithm-proofs.md#scheduling-elementary-proofs).
+- **Infer what a lemma needs.** With `import solver_elementary::{premises, discharge};`,
+  pass a list of partially applied lemmas. For `f(x)` of type
+  `P → Q → R`, use `let ⟨p, q⟩ = by premises([f(x)]);` to keep the
+  inputs or `let r = by discharge([f(x)]);` to get the result. Both
+  schedule all the inputs together. Supply data arguments up front.
+  Inference stops at a dependent parameter, leaving the rest callable.
+  Use `using := [eq]` for an initial rewrite and `hints := [bound]` for
+  branch facts. See the [worked examples](tactics/algorithm-proofs.md#inferring-premises).
+- **Share a write decision.** List the lemmas that need the write in
+  `prepare := [name_of(lemma)]` on its `WriteRule`. Import `write_inputs`
+  from `solver_elementary`. Use
+  `have effects = by write_inputs(after, targets := [step], hints := [prior]);`
+  to prove the missing premises and a related equation together.
+  Destructure the result in registration and argument order, followed by
+  the targets. Exact local and hint matches are omitted. Use `have` to keep
+  the shared proof opaque. See [SwissTable removal](tactics/algorithm-proofs.md#sharing-a-write-decision).
+- **Counter fields.** Import `balances` from `solver_elementary` and
+  `preserve` from `solver_transition`. Use
+  `by preserve(derive_fields := balances())` when a record relates a stored
+  value to a natural-number observation and a local equation gives
+  `after + lost = before + gained`. This also proves lower bounds on
+  the updated value. For contributions such as `weight(x)`, supply
+  `balances(laws := [name_of(unit_weight)])` and the law's premises
+  in the context. See [counter updates](tactics/algorithm-proofs.md#inferring-counter-updates).
+- **Known paths.** With `import solver_auto_path;`, use
+  `rewrite by auto_path(call);` after exposing the relevant contract facts.
+  For `a.unsigned_lt_bit(b)` supply `a < b`, `b <= a` or `a = b`. For
+  `a.eq_bit(b)` supply `a = b` or `a ≠ b`. Other tests need a Boolean
+  equation. The tactic orders coordinate equations, including pairs in
+  a conjunction. To expose a record's immediate fields, use
+  `register def src: PathSource = PathSource(name_of(MyRecord));`.
+  If several facts match, pick one explicitly with `import solver_path;`
+  and `rewrite by follow_path(call, [hit, index]);`.
+  See [insertion and removal](tactics/algorithm-proofs.md#automatic-path-evidence).
+- **Derived coordinates.** With `import solver_coordinate;`, add
+  `register def split_rule: CoordinateRule = CoordinateRule(name_of(split_spec));`.
+  Write `split_spec` so its first equation premise determines all earlier
+  parameters and its result is a conjunction of two equations. `auto_path`
+  checks which outputs occur before looking for any further premises
+  in locals, conjunctions or records registered with `EvidenceRule`.
+  Use `rules := []` to disable derivation for a call. See
+  [the SwissTable example](tactics/algorithm-proofs.md#deriving-coordinates).
+- **Visited prefixes.** With `import loop;`, use `extend_prefix(inc, prev, here)`
+  for `(i: Nat) → i < next → P(i)` given `inc: next = n + 1`,
+  `prev: (i: Nat) → i < n → P(i)` and `here: P(n)`. The
+  [SwissTable loops](tactics/algorithm-proofs.md#lookup-as-a-worked-example)
+  use one exact word increment for several predicates.
 
 ---
 

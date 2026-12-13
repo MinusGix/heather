@@ -6014,7 +6014,7 @@ private theorem step_tryMeetLoop {env : Env} {ev : EnvVal} (hWF : SemEnvWF env e
                       fun ρ hρ => (hbNeq ρ hρ).trans ((hb1eq ρ hρ).trans (hb'e ρ hρ))⟩
       · have heqCf : (ca == cb) = false := Bool.eq_false_iff.mpr heqC
         simp only [heqCf, Bool.false_eq_true, ↓reduceIte] at hcall
-        by_cases hgt : ca > cb
+        by_cases hgt : unfoldLeft a b ca cb = true
         · simp only [hgt, ↓reduceIte] at hcall
           cases hua : unfoldHeadOnce env a with
           | none => rw [hua] at hcall; cases okFuel_inv hcall; exact ⟨ha, hb, fun _ _ => rfl, fun _ _ => rfl⟩
@@ -6035,7 +6035,7 @@ private theorem step_tryMeetLoop {env : Env} {ev : EnvVal} (hWF : SemEnvWF env e
                 rcases ab with ⟨a', b'⟩
                 obtain ⟨ha', hb', ha'e, hb'e⟩ := hloop
                 exact ⟨ha', hb', fun ρ hρ => (haNeq ρ hρ).trans ((ha1eq ρ hρ).trans (ha'e ρ hρ)), hb'e⟩
-        · simp only [hgt, ↓reduceIte] at hcall
+        · rw [ite_eq_right hgt] at hcall
           cases hub : unfoldHeadOnce env b with
           | none => rw [hub] at hcall; cases okFuel_inv hcall; exact ⟨ha, hb, fun _ _ => rfl, fun _ _ => rfl⟩
           | some bNext =>

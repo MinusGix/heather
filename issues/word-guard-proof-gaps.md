@@ -5,7 +5,7 @@ labels: [tactics,bitvec,omega,proofs,ergonomics]
 area: tactics
 milestone: [lang-proof-modularity]
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-12
 ---
 
 Met by the union-find behavioral-proof stress test ([[owned-behavioral-proof-ergonomics]], lib/_tests/lang/ownership/owned_union_find_tests.hthr, 2026-12-04). An `owned fn`'s tests are word comparisons, so its functions and the specification functions written beside them carry `Bool` guards such as `x.unsigned_lt_bit(q) && q.unsigned_lt_bit(n)`, and the proofs mix those with the `u64` propositions `x < q`. Each gap below cost a workaround in that file.
@@ -22,3 +22,5 @@ Met by the union-find behavioral-proof stress test ([[owned-behavioral-proof-erg
 ## Log
 
 - 2026-12-04: Fixed all five. (1) bv_omega's guard_goal proves `g = True/False` for &&/||/! over unsigned_lt_bit/unsigned_le_bit/eq_bit tests through new bitvec_omega::guard_* laws (a `&&`-False / `||`-True proves the right part under the left part's assumed verdict, which the nested call reads as a fact); lib/std/tactic/reflect_bitvec.hthr states BitVec::{unsigned_lt_bit,unsigned_le_bit,eq_bit}_{true,false}_iff and registers them as Reflections (exported from tactics). The unbound `iff_iff_congr`: simp's statement rewriter wrote logic's congruences by bare name, resolved in the caller's scope; now qualified (`logic::iff_iff_congr`, …). (2) word_fact decodes an `if e:` binder's El-typed proposition (decide_true(P, bit)) to its equation. (3) local_facts reads non-function record fields as `v.field` (nested records a few levels). (4) Already held: omega's convertible_atom merges `par(p, x)` with its unfolded spelling; the run_spec failure came from facts gaps 2/3 hid. Pinned in tests. (5) grind's helper renamed `inst_seen`. owned_union_find_tests.hthr: root_up/root_stay are `uf_root::True/False(…, bv_omega)`, no toNat_of_eq lets, no `let l = v.len;`, no fuel_step (run_spec keeps one `match up` for the ∨, which bv_omega does not split); zero axioms (--deny-axioms). Tests: lib/_tests/std/tactic/word_guard_tests.hthr, reflect_bitvec_tests.hthr (no `import logic`).
+- 2026-12-12: A related loop proof in the README examples now exhausts arithmetic search fuel on the T10 baseline. See [[newlines-induction-search-fuel]] for the reproducer.
+- 2026-12-12: Resolved [[newlines-induction-search-fuel]] by retaining exact full bounds during the divisibility check. The original README induction now checks at the default fuel.

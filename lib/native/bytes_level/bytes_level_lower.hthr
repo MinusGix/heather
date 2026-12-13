@@ -1224,6 +1224,165 @@ theorem emit_store_ref_at_emits<M>(saves: Nat, site: Site<M>, laid: site.program
 }
 
 // ---------------------------------------------------------------------------
+// A constant table read
+
+// FunctionIR's table read (`Lowered::table_with`) alone, with no code before
+// it, from the registers chosen below: refused where the index is not held
+// there at its narrow width, the table does not fit, the two registers are
+// one, or the base is one the body keeps.
+fn emit_table_with(saves: Nat, prog: Prog, file: File, table: TableLeaf, base: SibBase, index: SibIndex, rest: List<Place>, names: Nat) → Option<Emitted> {
+    match file.found_at(Held(table.index, Narrow(table.bits)), index.gpr()) {
+        None => None,
+        Some(_) => match table.fits() && (!base.gpr().same(index.gpr()) && base.gpr().apart(body_kept(saves))) {
+            False => None,
+            True => Some(Emitted(table_read_prog(prog, base, index, table.entries), file.write(base.gpr(), Some(Held(table.output, Word))), rest, names)),
+        },
+    }
+}
+
+// The load addresses from the node's register (so not RBP or R13), by the
+// register holding the index (not RSP).
+fn emit_table_read(saves: Nat, prog: Prog, file: File, table: TableLeaf, placement: List<Place>, names: Nat) → Option<Emitted> {
+    match placement {
+        Nil => None,
+        Cons(place, rest) => match place.destination(saves) {
+            None => None,
+            Some(destination) => match destination.sib_base() {
+                None => None,
+                Some(base) => match file.find(Held(table.index, Narrow(table.bits))) {
+                    None => None,
+                    Some(found) => match found.register.sib_index() {
+                        None => None,
+                        Some(index) => emit_table_with(saves, prog, file, table, base, index, rest, names),
+                    },
+                },
+            },
+        },
+    }
+}
+
+theorem table_read_within(prog: Prog, base: SibBase, index: SibIndex, entries: List<Nat>): prog.Within(table_read_prog(prog, base, index, entries)) {
+    let p1 = At(prog, 0, table_lea(base.gpr()));
+    let p2 = At(p1, 0, table_jump(8 * entries.len()));
+    let p3 = At(p2, 0, table_piece(entries));
+    prog.within_step(p3, 0, asm_indexed_load(table_read_load(base, index)),
+        prog.within_step(p2, 0, table_piece(entries), prog.within_step(p1, 0, table_jump(8 * entries.len()), prog.within_then(0, table_lea(base.gpr())))))
+}
+
+// The read meets the node's meaning at any clause, touching no memory: the
+// base register ends holding the table's word at the index, the registers a
+// body keeps as they were (`table_emits`' run, over the clause's trail).
+theorem table_read_emits_by<M, S>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
+    spans: Spans, Mem: S → M → Type, values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog, file: File, table: TableLeaf,
+    base: SibBase, index: SibIndex, at: FoundAt(file, Held(table.index, Narrow(table.bits)), index.gpr()),
+    fits: (table.width = 64) ∧ ((Nat::pow(2, table.bits) <= table.entries.len()) ∧ ((table.bits <= 64) ∧
+        (BitVec::ofNat(8 * table.entries.len(), n := 32).sign_extend(32).toNat() = 8 * table.entries.len()))),
+    apart: (!base.gpr().same(index.gpr())).IsTrue(), kept: base.gpr().apart(body_kept(saves)).IsTrue(), rest: List<Place>, names: Nat, now: S):
+    EmitsBy<M, S>(saves, site, stack, spans, Mem, values, d, s0, prog, file, table.Holds(values), now, now,
+        Emitted(table_read_prog(prog, base, index, table.entries), file.write(base.gpr(), Some(Held(table.output, Word))), rest, names)) {
+    let entries = table.entries;
+    let out_file = file.write(base.gpr(), Some(Held(table.output, Word)));
+    let framed = λ (g: Gprs) (m: M) => Kept(body_kept(saves), s0.gprs, g) ∧ stack.TrailBy(spans, Mem, d, s0.memory, now, m);
+    let pre = λ (g: Gprs) (m: M) => (file.Represents(values, g) ∧ table.Holds(values)) ∧ framed(g, m);
+    let post = λ (g: Gprs) (m: M) => out_file.Represents(values, g) ∧ framed(g, m);
+    ⟨table_read_within(prog, base, index, entries),
+     λ within => site.moves_table_read(stack.writes, stack, site.program.laid_out_fits(laid), within.witness, prog, base, index, entries,
+        within.proof, fits.right.right.right, apart, pre, post,
+        λ g m held => {
+            let v = values(table.bits, table.index);
+            let w = read_gpr(index.gpr(), g);
+            let slot: (v.resize(64) = w) = j(at.holds, λ s _ => SlotRep(values, s, w), held.left.left.left(index.gpr()));
+            let same_nat: (w.toNat() = v.toNat()) =
+                trans(cong_fn(λ (x: BitVec(64)) => x.toNat(), sym(slot)), BitVec::resize_toNat(table.bits, 64, fits.right.right.left, v));
+            let below: (w.toNat() < entries.len()) = j(sym(same_nat), λ i _ => i < entries.len(),
+                Nat::le_trans(v.toNat() + 1, Nat::pow(2, table.bits), entries.len(), BitVec::toNat_lt_pow(table.bits, v), fits.right.left));
+            let wide: (values(64, table.output) = BitVec::ofNat(table_entry(entries, v.toNat()), n := 64)) =
+                j(fits.left, λ k _ => values(k, table.output) = BitVec::ofNat(table_entry(entries, v.toNat()), n := k), held.left.right);
+            let word = table_word(entries, w.toNat());
+            let written: (values(64, table.output) = word) =
+                j(sym(same_nat), λ i _ => values(64, table.output) = BitVec::ofNat(table_entry(entries, i), n := 64), wide);
+            let lea = next_rip(site.origin, prog_len(prog) + 12);
+            let once = write_gpr(base.gpr(), lea, g);
+            let first: Kept(body_kept(saves), s0.gprs, once) =
+                kept_trans(body_kept(saves), s0.gprs, g, once, held.right.left, kept_write(body_kept(saves), base.gpr(), lea, g, kept));
+            ⟨below,
+             ⟨file.represents_overwrite(values, g, base.gpr(), Some(Held(table.output, Word)), lea, word, held.left.left, written),
+              ⟨kept_trans(body_kept(saves), s0.gprs, once, write_gpr(base.gpr(), word, once), first,
+                  kept_write(body_kept(saves), base.gpr(), word, once, kept)), held.right.right⟩⟩⟩
+        })⟩
+}
+
+theorem emit_table_with_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
+    spans: Spans, values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog, file: File, table: TableLeaf, base: SibBase, index: SibIndex,
+    rest: List<Place>, names: Nat, now: Heap):
+    MayEmitHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, table.Holds(values), now, now,
+        emit_table_with(saves, prog, file, table, base, index, rest, names)) {
+    match found: file.found_at(Held(table.index, Narrow(table.bits)), index.gpr()) {
+        None => trivial,
+        Some(at) => {
+            let others = !base.gpr().same(index.gpr()) && base.gpr().apart(body_kept(saves));
+            match ok: table.fits() && others {
+                False => trivial,
+                True => {
+                    let all = Bool::is_true_and(table.fits(), others, is_true_of_eq(table.fits() && others, ok));
+                    let more = Bool::is_true_and(!base.gpr().same(index.gpr()), base.gpr().apart(body_kept(saves)), all.right);
+                    table_read_emits_by<M, Heap>(saves, site, laid, stack, spans, heap_in<M>(site.data, spans), values, d, s0, prog, file, table,
+                        base, index, at, table.fits_sound(all.left), more.left, more.right, rest, names, now)
+                },
+            }
+        },
+    }
+}
+
+theorem emit_table_read_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
+    spans: Spans, values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog, file: File, table: TableLeaf, placement: List<Place>,
+    names: Nat, now: Heap):
+    MayEmitHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, table.Holds(values), now, now,
+        emit_table_read(saves, prog, file, table, placement, names)) {
+    match placement {
+        Nil => trivial,
+        Cons(place, rest) => match place.destination(saves) {
+            None => trivial,
+            Some(destination) => match destination.sib_base() {
+                None => trivial,
+                Some(base) => match file.find(Held(table.index, Narrow(table.bits))) {
+                    None => trivial,
+                    Some(found) => match found.register.sib_index() {
+                        None => trivial,
+                        Some(index) => emit_table_with_emits<M>(saves, site, laid, stack, spans, values, d, s0, prog, file, table, base, index, rest,
+                            names, now),
+                    },
+                },
+            },
+        },
+    }
+}
+
+// A word node's code: a table read as above, any other as FunctionIR lowers it.
+fn emit_compute(saves: Nat, prog: Prog, file: File, node: Node, placement: List<Place>, names: Nat) → Option<Emitted> {
+    match node.as_table() {
+        None => emit_word_nodes(saves, prog, file, [node], placement, names),
+        Some(table) => emit_table_read(saves, prog, file, table, placement, names),
+    }
+}
+
+theorem emit_compute_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
+    spans: Spans, values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog, file: File, node: Node, placement: List<Place>, names: Nat,
+    now: Heap):
+    MayEmitHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, NodeHolds(values, node), now, now,
+        emit_compute(saves, prog, file, node, placement, names)) {
+    let mem = heap_in<M>(site.data, spans);
+    match t: node.as_table() {
+        None => may_emit_by_weaken<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file, NodesHold(values, [node]),
+            NodeHolds(values, node), λ h => ⟨h, trivial⟩, now, now, emit_word_nodes(saves, prog, file, [node], placement, names),
+            emit_word_nodes_emits<M>(saves, site, laid, stack, spans, values, d, s0, prog, file, [node], placement, names, now)),
+        Some(table) => may_emit_by_weaken<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file, table.Holds(values),
+            NodeHolds(values, node), λ h => node.as_table_holds(values, table, t, h), now, now, emit_table_read(saves, prog, file, table, placement, names),
+            emit_table_read_emits<M>(saves, site, laid, stack, spans, values, d, s0, prog, file, table, placement, names, now)),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // A node, and a leaf of them
 
 // A node's meaning at the valuation, from the heap `before` to `after`.
@@ -1241,11 +1400,12 @@ fn Instr::Holds(self instr: Instr, spans: Spans, blocks: Blocks, values: Valuati
     }
 }
 
-// A node's code: a word node as FunctionIR's (an offset is its `ADD`),
-// and a memory node as one instruction. A typed copy is not lowered yet.
+// A node's code: a word node as FunctionIR's (an offset is its `ADD`), a
+// table read in place (`emit_compute`), and a memory node as one
+// instruction. A typed copy is not lowered yet.
 fn Instr::emit(self instr: Instr, saves: Nat, prog: Prog, file: File, placement: List<Place>, names: Nat) → Option<Emitted> {
     match instr {
-        Compute(node) => emit_word_nodes(saves, prog, file, [node], placement, names),
+        Compute(node) => emit_compute(saves, prog, file, node, placement, names),
         Load(bytes, view, output, place) => emit_load_at(saves, prog, file, view, output, place, bytes, placement, names),
         Store(bytes, view, place, value) => emit_store_at(prog, file, view, place, value, bytes, placement, names),
         LoadRef(output, place) => emit_load_ref_at(saves, prog, file, output, place, placement, names),
@@ -1267,11 +1427,11 @@ theorem Instr::emit_emits<M>(self instr: Instr, saves: Nat, site: Site<M>, laid:
     let mem = heap_in<M>(site.data, spans);
     match instr {
         Compute(node) => may_emit_by_still<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
-            NodeHolds(values, node) ∧ (after = before), before, after, λ h => h.right, emit_word_nodes(saves, prog, file, [node], placement, names),
-            may_emit_by_weaken<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file, NodesHold(values, [node]),
-                NodeHolds(values, node) ∧ (after = before), λ h => ⟨h.left, trivial⟩, before, before,
-                emit_word_nodes(saves, prog, file, [node], placement, names),
-                emit_word_nodes_emits<M>(saves, site, laid, stack, spans, values, d, s0, prog, file, [node], placement, names, before))),
+            NodeHolds(values, node) ∧ (after = before), before, after, λ h => h.right, emit_compute(saves, prog, file, node, placement, names),
+            may_emit_by_weaken<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file, NodeHolds(values, node),
+                NodeHolds(values, node) ∧ (after = before), λ h => h.left, before, before,
+                emit_compute(saves, prog, file, node, placement, names),
+                emit_compute_emits<M>(saves, site, laid, stack, spans, values, d, s0, prog, file, node, placement, names, before))),
         Load(bytes, view, output, place) => may_emit_by_still<M, Heap>(saves, site, stack, spans, mem, values, d, s0, prog, file,
             Loads(spans, values, before, bytes, view, output, place) ∧ (after = before), before, after, λ h => h.right,
             emit_load_at(saves, prog, file, view, output, place, bytes, placement, names),

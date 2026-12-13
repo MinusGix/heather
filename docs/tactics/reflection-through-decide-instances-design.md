@@ -149,7 +149,7 @@ value is a function — is the combinator (`Elaborator::decide_shadowed`).
 instance:
 
 ```text
-the kernel rejected `wrong`: NotConvertible. `decide` resolved
+the kernel rejected `wrong` (NotConvertible): `decide` resolved
 `Decide<unsigned_lt(64, …)>` to `bitvec::unsigned_lt::Decide`, whose decision
 here is not `Inl`: the goal is false, or not closed enough to decide
 ```

@@ -67,7 +67,7 @@ theorem bind_tau_refines<A, B>(E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E)
 }
 // A leaf moves `h` to the other value only if the relation says so: `1`
 // continued is not `2` continued.
-// expect-error(kernel): the kernel rejected `wrong_leaf`: NotConvertible
+// expect-error(kernel): the kernel rejected `wrong_leaf` (NotConvertible)
 theorem wrong_leaf(E: Events, h: Nat → CoTree<Nat>(E)):
     CoTree::after(E, 1, CoTree::bind<Nat, Nat>(E, CTau(CRet(1)), h)) = CoTree::after(E, 0, h(2)) { refl }
 

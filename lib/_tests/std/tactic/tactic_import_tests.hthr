@@ -35,3 +35,10 @@ fn cite_budget() → Tac<Expr> {
 
 // expect-error: cites `hgrind_core::nat_lt_bool`, which only a tactic-only import reaches
 fn budget_by_tactic() → Bool { by cite_budget() }
+
+// Inference must enforce the same boundary, even for an unused let.
+// expect-error: cites `hgrind_core::nat_lt_bool`, which only a tactic-only import reaches
+fn budget_by_forward_tactic() → Nat {
+    let hidden = by cite_budget();
+    0
+}

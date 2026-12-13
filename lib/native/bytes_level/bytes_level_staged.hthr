@@ -267,6 +267,70 @@ theorem Body::emit_by_branch_of(condition: Nat, yes, no: Body, g: CallGuards, sa
     by cs_grind()
 }
 
+// A loop's code from its state's and outputs' registers, its entry, its
+// pass from the plain head and the file its outputs open.
+theorem emit_loop_by_of(pass_of: Prog → File → List<Place> → PassEnds → Option<Emitted>, saves: Nat, prog: Prog, file: File, inputs, parameters,
+    outputs: List<Typed>, placement: List<Place>, names: Nat, short: List<Nat>, taken: LoopTaken,
+    took: state_registers(placement, typed_ids(parameters).len()) = Some(taken), outs: LoopTaken,
+    outed: state_registers(taken.rest, typed_ids(outputs).len()) = Some(outs), entry: PlainEntry,
+    entered: file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) = Some(entry), pass: Emitted,
+    passed: pass_of(plain_head(prog, entry.code, names), entry.head, outs.rest, PassEnds(taken.registers, outs.registers, names + 1, names + 3, True))
+        = Some(pass), out: File, opened: input_file(word_ports(typed_ids(outputs)), outs.registers) = Some(out)):
+    emit_loop_by(pass_of, saves, prog, file, inputs, parameters, outputs, placement, names, short)
+        = Some(Emitted(At(pass.prog, names + 3, Block([])), out, pass.placement, pass.names)) {
+    by cs_grind()
+}
+
+// A loop: the moves heading it, then its code (`emit_loop_by_of`), its
+// pass the body's emission at the pass's ends (`Body::emit_in`).
+theorem Body::emit_by_loop_of(inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>, g: CallGuards, saves, slots: Nat, short: List<Nat>,
+    bound, spare: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, placement: List<Place>, names: Nat, moved: Moved,
+    moves: frame_moves(saves, slots, prog, file, frame, placement) = Some(moved), taken: LoopTaken,
+    took: state_registers(moved.placement, typed_ids(parameters).len()) = Some(taken), outs: LoopTaken,
+    outed: state_registers(taken.rest, typed_ids(outputs).len()) = Some(outs), entry: PlainEntry,
+    entered: moved.file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) = Some(entry), pass: FEmitted,
+    passed: inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, plain_head(moved.prog, entry.code, names), entry.head, [],
+        outs.rest, names + 4, Some(PassEnds(taken.registers, outs.registers, names + 1, names + 3, True))) = Some(pass), out: File,
+    opened: input_file(word_ports(typed_ids(outputs)), outs.registers) = Some(out)):
+    Body::Loop(inputs, parameters, inner, outputs).emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)
+        = Some(FEmitted(Emitted(At(pass.emitted.prog, names + 3, Block([])), out, pass.emitted.placement, pass.emitted.names), moved.frame)) {
+    let target = Some(FEmitted(Emitted(At(pass.emitted.prog, names + 3, Block([])), out, pass.emitted.placement, pass.emitted.names), moved.frame));
+    let loop_of = λ (m: Moved) => framed_as(emit_loop_by(λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) =>
+        fe_emitted(inner.emit_in(g, saves, frame_room(m.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))),
+        saves, m.prog, m.file, inputs, parameters, outputs, m.placement, names, short), m.frame);
+    let pass_of = λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) =>
+        fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e)));
+    let here: (loop_of(moved) = target) = cong_fn(λ (o: Option<Emitted>) => framed_as(o, moved.frame),
+        emit_loop_by_of(pass_of, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short, taken, took, outs, outed,
+            entry, entered, pass.emitted, cong_fn(fe_emitted, passed), out, opened));
+    j(sym(moves), λ o _ => (match o as λ _ => Option<FEmitted> { None => None, Some(m) => loop_of(m) }) = target, here)
+}
+
+// A sequence where a pass ends: its first part outside the ends, the rest
+// at them.
+theorem Body::emit_in_seq_of(first, rest: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
+    frame: List<Option<Nat>>, placement: List<Place>, names: Nat, ends: Option<PassEnds>, mid: FEmitted,
+    here: first.emit_in(g, saves, slots, short, bound, spare, prog, file, frame, placement, names, None) = Some(mid), out: Option<FEmitted>,
+    after: rest.emit_in(g, saves, slots, short, bound, spare, mid.emitted.prog, mid.emitted.file, mid.frame, mid.emitted.placement,
+        mid.emitted.names, ends) = out):
+    Body::Seq(first, rest).emit_in(g, saves, slots, short, bound, spare, prog, file, frame, placement, names, ends) = out {
+    by cs_grind()
+}
+
+// A branch where a pass ends: no join; its first arm at the ends inside,
+// its second after the first arm's code and the label its test jumps to.
+theorem Body::emit_in_branch_of(condition: Nat, yes, no: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog,
+    file: File, frame: List<Option<Nat>>, placement: List<Place>, names: Nat, e: PassEnds, moved: Moved,
+    moves: frame_moves(saves, slots, prog, file, frame, placement) = Some(moved), tested: Tested(moved.file, condition),
+    test: moved.file.branch_test(condition) = Some(tested), left: FEmitted,
+    here: yes.emit_in(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
+        moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 1, Some(e.inside())) = Some(left), out: Option<FEmitted>,
+    there: no.emit_in(g, saves, slots, short, bound, spare, At(left.emitted.prog, names + 1, Block([])), moved.file.know(Falsity(condition)),
+        moved.frame, left.emitted.placement, left.emitted.names, Some(e)) = out):
+    Body::Branch(condition, yes, no).emit_in(g, saves, slots, short, bound, spare, prog, file, frame, placement, names, Some(e)) = out {
+    by cs_grind()
+}
+
 // ---------------------------------------------------------------------------
 // The lowering from its parts
 
@@ -320,8 +384,10 @@ theorem Program::lower_started_of_lower(self p: Program, placement: List<Place>,
 // spells each part it would state on its own: a node of at most `limit`
 // instructions whole (0), a sequence by its two parts (1), a long leaf by
 // its first `limit` instructions and the rest (2), a long branch by its
-// arms and the state after (3); a loop whole (its pass ends in its leaves'
-// jumps, `Body::emit_in`, which no lemma here splits yet). Each part's state after it is spelled with it, its frame map too, so
+// arms and the state after (3), a long loop by its pass and the state after
+// (4). Inside a pass (`Body::emit_in` at the pass's ends) a sequence splits
+// as outside, a branch by its arms with no join (5), and a leaf, a call or a
+// loop is refused, so stated whole. Each part's state after it is spelled with it, its frame map too, so
 // the tool writes it as a literal (after a 1; a 0 where the emission
 // fails), and a part the walk cannot take is spelled 9.
 
@@ -396,37 +462,78 @@ fn staged_leaf(rounds: Nat, instrs: List<Instr>, saves, slots: Nat, prog: Prog, 
     }
 }
 
-fn Body::staged(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
-    frame: List<Option<Nat>>, placement: List<Place>, names, limit: Nat) → List<Nat> {
-    let whole = Cons(0, fspelled(body.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)));
+fn Body::staged_in(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
+    frame: List<Option<Nat>>, placement: List<Place>, names: Nat, ends: Option<PassEnds>, limit: Nat) → List<Nat> {
+    let whole = Cons(0, fspelled(body.emit_in(g, saves, slots, short, bound, spare, prog, file, frame, placement, names, ends)));
     match body.size().leb(limit) {
         True => whole,
         False => match body {
             Seq(first, rest) => match first.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) {
                 None => [9],
-                Some(mid) => Cons(1, first.staged(g, saves, slots, short, bound, spare, prog, file, frame, placement, names, limit)
-                    ++ rest.staged(g, saves, slots, short, bound, spare, mid.emitted.prog, mid.emitted.file, mid.frame, mid.emitted.placement,
-                        mid.emitted.names, limit)),
+                Some(mid) => Cons(1, first.staged_in(g, saves, slots, short, bound, spare, prog, file, frame, placement, names, None, limit)
+                    ++ rest.staged_in(g, saves, slots, short, bound, spare, mid.emitted.prog, mid.emitted.file, mid.frame, mid.emitted.placement,
+                        mid.emitted.names, ends, limit)),
             },
-            Leaf(instrs) => staged_leaf(instrs.len(), instrs, saves, slots, prog, file, frame, placement, names, limit),
+            Leaf(instrs) => match ends {
+                None => staged_leaf(instrs.len(), instrs, saves, slots, prog, file, frame, placement, names, limit),
+                Some(_) => whole,
+            },
             Branch(condition, yes, no) => match frame_moves(saves, slots, prog, file, frame, placement) {
                 None => [9],
                 Some(moved) => match moved.file.branch_test(condition) {
                     None => [9],
-                    Some(tested) => match yes.emit_by(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1,
-                        shorts(short, names + 1)), moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 2) {
+                    Some(tested) => match ends {
+                        None => match yes.emit_by(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1,
+                            shorts(short, names + 1)), moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 2) {
+                            None => [9],
+                            Some(left) => Cons(3, yes.staged_in(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1,
+                                shorts(short, names + 1)), moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 2, None, limit)
+                                ++ (no.staged_in(g, saves, slots, short, bound, spare, left.emitted.prog.else_label_by(names + 1, names + 2,
+                                    shorts(short, names + 2)), moved.file.know(Falsity(condition)), moved.frame, left.emitted.placement, left.emitted.names,
+                                    None, limit)
+                                ++ fspelled(body.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)))),
+                        },
+                        // At a pass's ends: no join, so the second arm's
+                        // state is the branch's.
+                        Some(e) => match yes.emit_in(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1,
+                            shorts(short, names + 1)), moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 1, Some(e.inside())) {
+                            None => [9],
+                            Some(left) => Cons(5, yes.staged_in(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1,
+                                shorts(short, names + 1)), moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 1, Some(e.inside()), limit)
+                                ++ no.staged_in(g, saves, slots, short, bound, spare, At(left.emitted.prog, names + 1, Block([])),
+                                    moved.file.know(Falsity(condition)), moved.frame, left.emitted.placement, left.emitted.names, Some(e), limit)),
+                        },
+                    },
+                },
+            },
+            // A loop: its pass at its ends, then the state after it.
+            Loop(inputs, parameters, inner, outputs) => match ends {
+                Some(_) => whole,
+                None => match frame_moves(saves, slots, prog, file, frame, placement) {
+                    None => [9],
+                    Some(moved) => match state_registers(moved.placement, typed_ids(parameters).len()) {
                         None => [9],
-                        Some(left) => Cons(3, yes.staged(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1,
-                            shorts(short, names + 1)), moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 2, limit)
-                            ++ (no.staged(g, saves, slots, short, bound, spare, left.emitted.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)),
-                                moved.file.know(Falsity(condition)), moved.frame, left.emitted.placement, left.emitted.names, limit)
-                            ++ fspelled(body.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)))),
+                        Some(taken) => match state_registers(taken.rest, typed_ids(outputs).len()) {
+                            None => [9],
+                            Some(outs) => match moved.file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
+                                None => [9],
+                                Some(entry) => Cons(4, inner.staged_in(g, saves, frame_room(moved.frame, slots), short, bound, spare,
+                                    plain_head(moved.prog, entry.code, names), entry.head, [], outs.rest, names + 4,
+                                    Some(PassEnds(taken.registers, outs.registers, names + 1, names + 3, True)), limit)
+                                    ++ fspelled(body.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names))),
+                            },
+                        },
                     },
                 },
             },
             _ => whole,
         },
     }
+}
+
+fn Body::staged(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
+    frame: List<Option<Nat>>, placement: List<Place>, names, limit: Nat) → List<Nat> {
+    body.staged_in(g, saves, slots, short, bound, spare, prog, file, frame, placement, names, None, limit)
 }
 
 // ---------------------------------------------------------------------------

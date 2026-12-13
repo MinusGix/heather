@@ -1,6 +1,6 @@
 # Type Theory Ledger: Kernel Rules, Formers, Subsumption & Open Extensions
 
-Last updated: **2026-12-05** (against `crates/kernel/src/term.rs`).
+Last updated: **2026-12-12**. This inventory describes the [production kernel](../../crates/kernel/src/lib.rs). The [K0 checker](../../crates/core-kernel/src/lib.rs) has a smaller, layer-free language. Its [primitive level bounds](k0-metatheory.md#primitive-level-bounds) are specific to the 64-bit K0 representation.
 
 Heather's kernel is **DeLaM** (Dependent Layered Modal Type Theory,
 `docs/delam/04`) plus a small, audited set of fixed type formers — **no
@@ -29,7 +29,13 @@ elaborator (`docs/inductives/`).
   Hofmann–Streicher groupoid model (with key pieces mechanized in
   `heather-coq`) that `UIP₀` is not derivable under the current rule set
   (while Hedberg gives UIP on decidable first-order data like `Nat`).
-  `Π` deliberately has **no definitional η** (unless reconsidered; see §4).
+- **Function η is definitional.** At a dependent function type, conversion
+  compares both sides applied to the same fresh variable. Thus `λ x. f x ≡ f`.
+  The universe, context and type binders use the corresponding fresh
+  arguments. This rule does not turn a family of identity proofs
+  `(x : A) → Id(B(x), f x, g x)` into a proof of `Id(Π x. B(x), f, g)`.
+  See [conversion](../../crates/kernel/src/conv.rs#L3696) and
+  [the four η tests](../../crates/kernel/tests/conv.rs#L190).
 - **Zero-axiom provenance:** `GlobalBinding::Tm` with `body: None` (opaque
   axiom) is tracked transitively by `docs/kernel/axiom-provenance-design.md`
   and gated by `--deny-axioms`.
@@ -38,22 +44,28 @@ elaborator (`docs/inductives/`).
 
 ## 2. Complete Inventory of Current Kernel Formers (`crates/kernel/src/term.rs`)
 
-All **25** `Type` variants currently in the kernel, grouped by provenance:
+The [syntax](../../crates/kernel/src/term.rs#L268) has **25** `Type` variants.
+The [code recursor](../../crates/kernel/src/rec.rs#L218) has **66** branches
+over the syntax of layer `c`. An encoded type, an introduction and its
+eliminator can each have separate branches. Meta-level binders and boxes
+cannot themselves occur as code constructors. In particular, η compares
+live functions, while boxed functions retain their syntax. A global in
+code stays opaque.
 
 ### 2.1 DeLaM ch. 04 Core (10 variants)
 
 | Former | Role | β / η / Irrelevance | Code Recursor (`rec.rs`) | Spec & Metatheory |
 |---|---|---|---|---|
 | `Nat` | Primitive natural numbers (`Zero`, `Succ`, `ElimNat`) | β; no η | Yes | `docs/delam/04`–`08` (see `docs/delam/README.md` errata) |
-| `Pi` | Dependent functions `Π^{l,l'}(x:S). T` | β; **no definitional η** | Yes | `docs/delam/04`–`08` |
+| `Pi` | Dependent functions `Π^{l,l'}(x:S). T` | β + **definitional η** | Yes (`ty_pi`, `tm_pi`, `tm_lam`, `tm_app`) | `docs/delam/04`–`08` |
 | `Ty(l)` | Tarski universe at level `l` | — | Yes | `docs/delam/04`–`08` |
-| `UPi` | Universe-polymorphic functions `ΠΠ ℓ⃗. T` (layer `m`, level `ω`) | β; no η | Yes | `docs/delam/04`–`08` |
+| `UPi` | Universe-polymorphic functions `ΠΠ ℓ⃗. T` (layer `m`, level `ω`) | β + **definitional η** | Meta only | `docs/delam/04`–`08` |
 | `El(l, t)` | Decode term-level type code `t : Ty l` | Decodes `Tm*` codes | Yes | `docs/delam/04`–`08` |
-| `GlobalTy` | Global type variable `U^δ` | Substitutes at `σ` | Yes | `docs/delam/04`–`08` |
-| `CtxPi` | Context-polymorphic functions `(g : Ctx) ⇒ T` (layer `m`) | β | Yes | `docs/delam/04`–`08` |
-| `TyPi` | Type-polymorphic functions `(U : Typ_i(Δ, l)) ⇒ T` (layer `m`) | β | Yes | `docs/delam/04`–`08` |
-| `CodeTy` | Contextual type code `□(Δ ⊢ Ty l)` (layer `m`, level `0`) | `letbox` + `elim^Typ` | Yes | `docs/delam/04`–`08` |
-| `CodeTm` | Contextual term code `□(Δ ⊢ T @ l)` (layer `m`, level `0`) | `letbox` + `elim^Trm` | Yes | `docs/delam/04`–`08` |
+| `GlobalTy` | Global type variable `U^δ` | Substitutes at `σ` | Blocks on a global | `docs/delam/04`–`08` |
+| `CtxPi` | Context-polymorphic functions `(g : Ctx) ⇒ T` (layer `m`) | β + **definitional η** | Meta only | `docs/delam/04`–`08` |
+| `TyPi` | Type-polymorphic functions `(U : Typ_i(Δ, l)) ⇒ T` (layer `m`) | β + **definitional η** | Meta only | `docs/delam/04`–`08` |
+| `CodeTy` | Contextual type code `□(Δ ⊢ Ty l)` (layer `m`, level `0`) | `letbox` + `elim^Typ` | Meta only | `docs/delam/04`–`08` |
+| `CodeTm` | Contextual term code `□(Δ ⊢ T @ l)` (layer `m`, level `0`) | `letbox` + `elim^Trm` | Meta only | `docs/delam/04`–`08` |
 
 ### 2.2 MLTT Extensions (`docs/kernel/delam-extensions.md`, 6 variants + δ)
 
@@ -77,7 +89,13 @@ level/layer system intact (revised 2026-09-30: **no `transp`**, no strip, so
 |---|---|---|---|---|
 | `SEq` | Strict equality `sEq^l(I; a; b)` (`SRefl`, **no eliminator**) | **Definitional irrelevance** (all proofs convertible) | Yes (`ty_seq`/`tm_seq`) | `sprop-design.md` §2.1, `no-uip-model.md` §3 |
 | `SEmpty` | Strict empty `sEmpty^l` (`ElimSEmpty` into any target) | **Definitional irrelevance** | Yes | `sprop-design.md` §2.2, `no-uip-model.md` §3 |
-| `Squash` | Propositional truncation `Squash^l A` (`∥A∥`; `SquashIntro`, `ElimSquash` into squash-headed families only) | **Definitional irrelevance** | Yes | `sprop-design.md`, `issues/sprop-squash.md` |
+| `Squash` | Propositional truncation `Squash^l A` (`∥A∥`; `Term::Squash`, `ElimSquash` into squash-headed families) | **Definitional irrelevance** | Yes | `sprop-design.md`, `issues/sprop-squash.md` |
+
+There is one additional [release rule](../../crates/kernel/src/term.rs#L825).
+`UnsquashEmpty` takes `∥Empty^l∥` to ordinary `Empty^l` and reduces on a
+canonical squash to its witness. It has its own `tm_unsquash_empty` branch.
+This gives a way to use a squashed contradiction. General witness extraction
+and the proposed strict targets in §4.1 remain separate questions.
 
 ### 2.4 Finitary & Indexed Inductives (`wf-former-design.md`, `iwf-former-design.md`, 5 variants)
 
@@ -97,7 +115,7 @@ level/layer system intact (revised 2026-09-30: **no `transp`**, no strip, so
 
 ### 2.6 Non-Rule Evaluator Accelerations (Soundness-Preserving Only)
 These do **not** change the declarative type theory, only kernel conversion/evaluation performance:
-- **Native `Nat` / `Numeral` runs** & fold classification (`docs/kernel/kernel-model-design.md` — `hih-km-probe` and `hih-km-runs` proved in Heather).
+- **Native `Nat` / `Numeral` runs** & fold classification ([kernel model](kernel-model-design.md) — probe and fold theorems for a reference calculus in Heather).
 - **Native closed `BitVec` values** (`docs/kernel/native-bitvector-values-design.md`, `docs/kernel/bitvector-literal-entry-design.md`).
 - **NbE / value-domain conversion** (`docs/kernel/nbe-conversion-design.md`).
 
@@ -110,7 +128,7 @@ older ones, and why Heather currently keeps them separate.
 
 | Pair / Family | Could the Newer Subsume the Older? | Why Kept Separate Today |
 |---|---|---|
-| **`IWf` vs `Wf` vs `W`** | • `IWf` at `I = Unit^0` is mathematically equivalent to `Wf`.<br>• `W` is **not** subsumed by `IWf` (because `IWf` is finitary via `DVec`, whereas `W` supports arbitrary/infinitary branching needed for `Acc`, tier-2 inductives, and `iwf-infinitary-design.md`).<br>• Conversely, `W` alone cannot replace `Wf`/`IWf` without funext (because `Pi` has no η, whereas `Vec`/`DVec` inherit `Σ`/`Unit` η). | `Wf` is simpler and faster (single level `l`, plain `Vec` children, no index transport `o`/`c`, lighter code-recursor branches) for the ~90% of inductives that are unindexed. Merging `Wf` into `IWf` is possible if TCB minimalism outweighs the per-inductive overhead, but not urgent. |
+| **`IWf` vs `Wf` vs `W`** | • `IWf` at `I = Unit^0` is mathematically equivalent to `Wf`.<br>• `W` is **not** subsumed by `IWf` (because `IWf` is finitary via `DVec`, whereas `W` supports arbitrary/infinitary branching needed for `Acc`, tier-2 inductives, and `iwf-infinitary-design.md`).<br>• Conversely, `W` alone cannot replace `Wf`/`IWf` without funext (function η only recovers a function from its own applications. Pointwise identity proofs for children do not give identity of the child functions. Finite tuples expose their components by `Σ`/`Unit` η). | `Wf` is simpler and faster (single level `l`, plain `Vec` children, no index transport `o`/`c`, lighter code-recursor branches) for unindexed inductives. Merging `Wf` into `IWf` is possible if TCB minimalism outweighs the per-inductive overhead, but not urgent. |
 | **`DVec` vs `Vec`** | `DVec^l(k; _. T)` reduces identically to `Vec^l(T; k)` at every canonical `k`, though at a neutral `k` they are distinct neutral types (`iwf-former-design.md` §10). | `Vec` carries no binder (`fam`) and is the fast representation behind `BitVec(n)` (`[Bool; n]`) and unindexed `Wf`. Dropping `Vec` would push dependent-tuple shifting onto every bitvector. |
 | **Full `SProp` universe vs `SEq`/`SEmpty`/`Squash`** | A full `SProp` sort with user-declared irrelevant inductives would subsume `SEq`, `SEmpty`, `Squash`, and `Unit`/`Empty` irrelevance. | Per-former irrelevance avoids adding a third sort/universe axis across DeLaM's 4 layers and code recursor. Re-opened only if a concrete customer forces it (`issues/sprop-inductives-and-squash-bridges.md`). |
 | **`SEmpty` vs `Empty`** | Both are uninhabited with definitional η and eliminate anywhere. | Kept separate in `sprop-design.md` §2.2 so strict-prop absurdity stays cleanly distinguished from ordinary `Empty` (reusing `Empty` is explicitly costed as an alternative in §2.2). |
@@ -130,6 +148,7 @@ older ones, and why Heather currently keeps them separate.
 - **`issues/multimodal-modalities.md`** — Whether MTT can host a later modality `▷` or cost/phase modality beside DeLaM's `v < c < p < m` layers.
 
 ### 4.2 Existing-Rule Tracking, Spec Gaps & Metatheory Debt
+- [Quoted numerals](../../issues/natlit-in-code-is-not-its-unary-spelling.md) — code equality and the code recursor need a consistent account of compact numerals and unary syntax.
 - **`docs/kernel/delam-extensions.md` §17** — Still covers only the 6 v1 MLTT formers + δ; declarative ch. 04-style rules for `SEq`/`SEmpty`/`Squash`, `Vec`/`Fin`/`Wf`, `DVec`/`IWf`, and `M` currently live in their individual design docs (`sprop-design.md`, `wf-former-design.md`, `iwf-former-design.md`, `kernel-coinduction-design.md`, `kernel-m-codes-design.md`) rather than one unified declarative spec.
 - **`issues/metatheory-lemma-sweep.md`** & **`docs/kernel/ch05-06-lemma-audit.md`** — Ongoing machine-checking of ch. 05/06 syntactic lemmas and `heather-coq` alignment.
 - **`issues/kernel-v1-extensions.md`** & **`issues/kernel-coinductive-types.md`** — Historical tracker issues whose implemented formers are now landed in `term.rs` (check before retiring/closing).

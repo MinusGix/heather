@@ -9,12 +9,13 @@ implementing binder handling, search control and proof reconstruction again.
 Suppose a function updates one slot and must reestablish
 `SwissValid(m, ctrl, slots2, len, empties)`. The context contains a proof
 `v` of the same invariant over `slots`, a definition of `slots2` as a
-write, a bound on the slot index and the old key at that index.
+write, a bound on the slot index and a membership witness for the old key.
 
 The author of `InsertResultSpec` gives its `valid` field the default
-`:= by preserve()`. The caller supplies the binding at the written key and omits
-both `valid` and `maps_other`. Heather checks the missing field in the caller's context without
-unfolding the implementation of the hash function.
+`:= by preserve()`. The defaults for `maps_key` and `maps_other` use
+[`witness()`](#automatic-witness-construction) and `preserve_iff()`.
+The caller writes `InsertResultSpec()`. Heather checks each proof in
+the caller's context without unfolding the hash function.
 
 1. Compare the applications of `SwissValid`. Only the slots argument changed.
 2. Recognize the new slots as a write to the old slots. Specialize the
@@ -28,9 +29,9 @@ unfolding the implementation of the hash function.
    elaborator and kernel.
 
 Fresh insertion changes both the control words and slots. One logical write
-has two physical representations. The proof provides a decision over the
-group and lane, together with the facts specific to insertion. The decision
-is useful because its negative branch proves a premise of a read law. The
+has two physical representations. The planner derives a decision over the
+group and lane from a premise of the registered read law. The negative
+branch supplies the proof that an observation misses the write. The
 same decision works for tag soundness and probe closure. Uniqueness compares
 two locations, so the tactic applies that decision at each location.
 
@@ -49,7 +50,7 @@ types, heads, arguments and premises. It contains no test for a SwissTable
 field name. The manual proof still supplies the reason insertion is fresh,
 the new count, the control byte's validity and the probe argument. See
 [the proofs](../../lib/std/data/swiss_table.hthr) and the independent
-[small tests](../../lib/_tests/std/tactic/transition_tests.hthr).
+[small tests](../../lib/_tests/std/tactic/solver_transition_tests.hthr).
 
 ### Deriving uniqueness from freshness
 
@@ -128,8 +129,8 @@ checks the resulting proof.
 
 ### Deliberate limits
 
-The first version handles one unambiguous prior record and at most one
-shared local decision function. It looks for changed arguments at the
+The planner handles one unambiguous prior record and at most one
+shared decision function. It looks for changed arguments at the
 top level and follows a short receiver path through reads and projections.
 A nested representation change may need an explicit bridge. The fast
 path does not enumerate combinations of source records, try every global
@@ -139,8 +140,31 @@ The kernel remains the authority on each proof.
 
 ## Roadmap
 
-T1 through T8 are implemented. The [proof defaults](#proof-defaults) use
-the planning layer at selected declarations.
+T1 through T10 are implemented. The [proof defaults](#proof-defaults) use
+the planning layer at selected declarations. The [algorithm benchmarks](algorithm-proofs.md)
+measure six complete proofs. The SwissTable loops discover scan contracts
+from guards. In the reverse direction, [`auto_path`](algorithm-proofs.md#automatic-path-evidence)
+reads the guards of a later call, selects evidence from local facts and
+registered records, then orders the coordinate equations. A registered
+[coordinate theorem](algorithm-proofs.md#deriving-coordinates) can supply
+missing equations from the prior contract and the same `EvidenceRule`
+records used by write tactics. Both kinds of equations use the checked
+rewrite step shared with the explicit `follow_path` tactic.
+For a result with several unknown fields,
+[`elementary()`](algorithm-proofs.md#scheduling-elementary-proofs) first
+plans the constructor applications in a common scope. It can share a
+split between nonadjacent fields and finish independent fields separately.
+The insertion and removal proofs use this alongside write and preservation
+defaults. [Consumer premises](algorithm-proofs.md#inferring-premises) provide
+another source of goals for the same scheduler. `premises` supplies
+reusable proof arguments and `discharge` supplies the applied results.
+A `preserve` default can pass its chosen old record and projected facts
+to a field solver via `derive_fields`. [Counter updates](algorithm-proofs.md#inferring-counter-updates)
+use this to infer arithmetic obligations from corresponding fields and
+one change equation per observation. The resulting proofs join the usual
+field replacements before frame transport. When a write and its counters
+depend on the same guard, [prepare their inputs together](algorithm-proofs.md#sharing-a-write-decision).
+The field solver reuses proven steps and schedules the remaining counters.
 
 | Wave | Useful increment | Acceptance test |
 |---|---|---|
@@ -152,6 +176,8 @@ the planning layer at selected declarations.
 | T6. Proof defaults | Opt in at a library's proof parameters or record fields once the solver is predictable | Omit routine preservation arguments and report a precise failed field on a broken update |
 | T7. Observation preservation | Discover read laws and specialize guard theorems for a quantified equivalence | Omit other-key proofs on all three SwissTable writes and reject a guard about another index |
 | T8. Derive write facts | Match nested writes in theorem statements and discharge local conditions | Derive SwissTable key preservation, packed reads and counter changes and refuse an incorrect payload |
+| T9. Compositional evidence discovery | Share record fields across proof defaults and derive decisions from read premises | Remove the explicit key projection and lane decision and reject evidence for another state |
+| T10. Automatic witness construction | Recover an entire existential tuple from one fact and verify the result at the new state | Close both SwissTable insert results with `InsertResultSpec()` and reject a different value |
 
 Freshness is specific to the uniqueness obligation. A cache can
 legitimately evict an entry on collision. In the small `cache_replace`
@@ -352,8 +378,8 @@ In [SwissTable](../../lib/std/data/swiss_table.hthr), update and fresh
 insertion share `InsertResultSpec.valid`. Deleting a present key omits
 `RemoveResultSpec.valid`, while a miss passes the unchanged proof
 `valid := v`. Updating a value also omits `HasBindingAt.key_at` because
-the key projection is preserved. For a fresh key the constructor
-supplies that proof explicitly. The [client tests](../../lib/_tests/std/data/swiss_defaults_tests.hthr)
+the key projection is preserved. For a fresh key, `key_at_write`
+supplies that proof from the control tag and slot equation. The [client tests](../../lib/_tests/std/data/swiss_defaults_tests.hthr)
 remove the key equation and change the count without evidence. The first
 failing fields are `key_eq` and `len_eq`, respectively.
 
@@ -417,9 +443,9 @@ For an empty lane, the vacancy proof alone specializes the guard.
 A read can use one guard to solve a side condition. Guards never chain.
 
 `InsertResultSpec.maps_other` and `RemoveResultSpec.maps_other` use
-`:= by preserve_iff()`. The update proof now constructs its result
-with only `maps_key`. Fresh insertion supplies the key and occupancy
-evidence. The write planner derives the packed read laws.
+`:= by preserve_iff()`. Fresh insertion supplies key and occupancy
+evidence. Both insert and remove share the packed read law through
+`CtrlWrite.other`.
 Deletion keeps its separate argument that the removed key is absent.
 The [client tests](../../lib/_tests/std/data/swiss_defaults_tests.hthr)
 check that evidence for a different index leaves `val_eq` unresolved.
@@ -464,8 +490,9 @@ theorem mark_put(xs: List<PairCell>, i, k, x: Nat, inside: i + 1 < xs.len(),
 register def marks: WriteRule = WriteRule(name_of(List::put), [name_of(mark_put)]);
 ```
 
-The [write solver](../../lib/std/tactic/solver_write.hthr) uses this
-registration in two ways.
+The [write solver](../../lib/std/tactic/solver_write.hthr) and
+[elementary solver](../../lib/std/tactic/solver_elementary.hthr) share
+the registration.
 
 - **Transport a family of reads.** Put the write on the left of an
   equation, along the first argument of the observation or under a
@@ -484,20 +511,150 @@ registration in two ways.
   to twelve inputs, looks for a registered trigger within six edges of
   the target and matches the entire conclusion. In registration order
   it tries each rule's facts and reads, then the ordinary frame lemmas.
-  It uses local premises only. A failed application rolls back before
-  the next candidate. The default budget is 512 requests. Use
+  It uses locals and registered record fields. A failed application
+  rolls back before the next candidate. The default budget is 512 requests. Use
   `rules := []` or `frames := []` to select the registries independently.
+- **Prepare a write.** Add consumers to `prepare := [...]` to opt them
+  into `write_inputs(after)`. The planner matches the write in a conclusion
+  argument, specializes its data and collects missing premises up to the
+  first unresolved dependent binder. Optional `targets` join those premises
+  in a single call to the decision scheduler.
 
 In [SwissTable](../../lib/std/data/swiss_table.hthr), the theorem
 statements describe both the flat index `8 * g + l` and the nested
-packed byte write. Updating a value supplies the slot bound and old key
-equation, then constructs `HasBindingAt()` with both proofs omitted.
+packed byte write. Updating a value supplies the slot bound and membership
+witness, then constructs `HasBindingAt()` with both proofs omitted.
 Insertion and removal each construct `CtrlWrite()` for the changed
 control word. Its fields give the byte at the write, reads away from
 the write and both count changes. Deletion also derives vacancy from
 the new tag's range. The proofs still explain why the prior lane was
 available or occupied, how the probe order changes and why the counters
 fit. The generic tactics have no SwissTable vocabulary.
+
+## Compositional evidence discovery
+
+### Share one proof between defaults
+
+A record can expose its direct fields as evidence. The [independent
+example](../../lib/_tests/std/tactic/evidence_tests.hthr) uses the same
+equation twice. One default proves a bound on every read and the other
+proves the equivalence of two observations.
+
+```heather
+record Reads(f, g: Nat → Nat) { same: (i: Nat) → f(i) = g(i) }
+register def shared: EvidenceRule = EvidenceRule(name_of(Reads));
+
+record Step(f, g: Nat → Nat) {
+    valid: Bounded(g) := by preserve(),
+    unchanged: (i: Nat) → (Seen(f, i) ↔ Seen(g, i)) := by preserve_iff(),
+}
+
+theorem shared_step(f, g: Nat → Nat, old: Bounded(f), h: Reads(f, g)):
+    Step(f, g) { Step() }
+```
+
+The [evidence query](../../lib/std/tactic/solver_write.hthr) selects
+local records by global identity. It projects each selected record once
+per tactic invocation. Projections enter the current goal's scope before
+the tactic opens any of their binders. This step matters when a default
+has introduced a query key but the record comes from an outer scope.
+Only equations bridging the changed arguments become read laws.
+Projections can also discharge write premises, prove the hit case or
+specialize observation guards. The registry does not recursively expose nested records. Use
+`sources := []` to turn it off.
+
+On a SwissTable update, the old `HasKeyAt` witness already contains
+the key equation. Both the projection law and an observation guard use
+that field. On fresh insertion and deletion the proof constructs one
+`CtrlWrite()`. The invariant and observation defaults each consume its
+`other` field. This shares the checked proof term across goals.
+Each invocation still plans in its own scope. Code using the packed
+read law outside these operations can put `CtrlWrite()` in scope or
+specialize `ctrl_byte_away` directly when it only has the two bounds.
+
+### Infer a split from the read it serves
+
+A read law `(i: Nat) → i ≠ a → g(i) = f(i)` already specifies where the
+write took place. If a matching local decision is available, it takes
+precedence. Otherwise the [transition planner](../../lib/std/tactic/solver_transition.hthr)
+matches the negative branch of a registered decision against a premise
+of the read law. Every parameter must be determined. Abstracting the
+read coordinates gives a function the frame executor can apply at each
+index. The hit branch still needs a proof about the new state.
+
+`Nat::eq_dec` is registered for one coordinate. SwissTable registers the
+decision for its group and lane together.
+
+```heather
+register def lane_decision: DecisionRule = DecisionRule(name_of(dec_slot_pair), 2);
+```
+
+Put the coordinates first in the read law. Only nondependent premises
+may follow them, such as a lane bound and the proof of a miss. Several
+read laws may imply the same split. If they imply distinct splits, the
+planner leaves ordinary transport available and the caller can choose
+a decision explicitly. When an unconditional read or a guard excluding
+the hit is available, the planner tries ordinary transport first.
+Otherwise it tries the inferred split first. Failure rolls back only
+the current field before trying the other path. Pass `decisions := []`
+to disable inference while keeping local decisions.
+
+## Automatic witness construction
+
+Use [`witness()`](../../lib/std/tactic/solver_witness.hthr) when a
+membership proof or a read equation already identifies the location.
+For example, a caller with `h: f(i) = k` can construct a witness without
+mentioning `i` in the proof.
+
+```heather
+import logic;
+import nat;
+import solver_witness;
+
+record At(f: Nat → Nat, i, k: Nat) { found: f(i) = k }
+spec fn Present(f: Nat → Nat, k: Nat) → Type { ∃ i: Nat, At(f, i, k) }
+
+theorem from_equation(f: Nat → Nat, i, k: Nat, h: f(i) = k):
+    Present(f, k) { by witness() }
+```
+
+The tactic first looks for the goal itself. Otherwise it opens up to
+four existential binders and turns the body and its independent record
+fields into patterns quantified over those binders. A field whose type
+is registered with `EvidenceRule` can expose one more level of patterns.
+The conclusion matcher must recover **every coordinate from a single
+fact**. In particular, the tactic never pairs an arbitrary group bound
+with an unrelated lane bound.
+
+The executor applies each complete tuple to the original existential
+predicate using `with_witnesses`. It checks local proofs first, then
+uses `preserve()` and `write_fact()` to establish remaining fields.
+A failed tuple rolls back before the next candidate. A named observation
+may also contain a write registered with `WriteRule` or `FrameRule`.
+If direct construction fails, substituting that write's receiver into
+the observation gives a pattern for earlier evidence. A match there
+supplies coordinates only. Every field still needs a proof about the
+new state.
+
+### SwissTable bindings
+
+`InsertResultSpec.maps_key` defaults to `by witness()`. Both operations
+end in `InsertResultSpec()`, but find their coordinates differently.
+
+- **Update.** The prior `HasKeyAt` witness selects the group and lane.
+  The old key and the slot bound justify preservation. The value equation
+  follows from the write.
+- **Fresh insertion.** The equation for the written key matches the
+  nested `HasKeyAt.key_eq` field. The `key_at_write` theorem checks the
+  group and lane bounds and the control tag from `CtrlWrite.here`.
+  The value equation again comes from the write.
+
+The [client tests](../../lib/_tests/std/data/swiss_defaults_tests.hthr)
+exercise all three defaults and reject a different value at `val_eq`.
+Pass `maps_key := proof` to choose the binding explicitly. The
+[independent tests](../../lib/_tests/std/tactic/witness_tests.hthr)
+also demonstrate `witness_with(reflexivity())` for a custom field
+solver. Both entry points have a default budget of 1,024 requests.
 
 ## Measuring progress
 
@@ -615,6 +772,40 @@ Each `CtrlWrite()` costs 112 requests across three fields. The totals
 exclude checking the shared theorems themselves, including
 `ctrl_count_delta`. The SwissTable module grew overall as it acquired
 those reusable laws. Request counts do not measure elapsed time.
+
+T9 uses the same three selective checks. The update proof drops
+`prior_key`, fresh insertion drops its decision function and both
+insert and remove share their control read between defaults.
+
+| SwissTable proof | T8 requests | T9 requests |
+|---|---:|---:|
+| Update | 2,297 | 2,550 |
+| Fresh insertion | 6,497 | 6,514 |
+| Removal | 3,091 | 3,249 |
+| Total | 11,885 | 12,313 |
+
+Discovery adds 428 requests (3.6%). An earlier version always tried
+the inferred split first and took 12,719. Preferring ordinary transport
+when a read is unconditional or a guard excludes a hit reduced the
+work on update and removal. Fresh insertion spends 3,201 of its 4,096
+requests on validity. In the [transition tests](../../lib/_tests/std/tactic/solver_transition_tests.hthr),
+`cache_replace` and `replace_fresh` now infer their decisions within
+the existing budgets of 280 and 500 requests respectively.
+
+T10 adds witness construction to the same selective checks. Both
+insert results now omit every field. The update body establishes just
+the slot bound before constructing the result.
+
+| SwissTable proof | T9 requests | T10 requests | Of which `witness()` |
+|---|---:|---:|---:|
+| Update | 2,550 | 2,621 | 361 |
+| Fresh insertion | 6,514 | 6,658 | 183 |
+| Removal | 3,249 | 3,249 | 0 |
+| Total | 12,313 | 12,528 | 544 |
+
+The net increase is 215 requests (1.75%). The earlier constructors
+already spent 329 requests on the field proofs now made inside
+`witness()`. These counts exclude the shared `key_at_write` theorem.
 
 Use the [research map](../research-tree-map.md) for measured baselines.
 Prefer request budgets on small tests and profile the real proofs too.

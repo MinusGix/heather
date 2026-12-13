@@ -133,6 +133,19 @@ theorem crowded_at_7(): crowded_table().at(7).val(holds := squash(refl)) = 70 { 
 // Even when `empties = 1` (at full capacity), updating an existing key succeeds via `Inl`!
 theorem crowded_update_at_cap():
     crowded_table().set(3, 333, room := squash(Inl(refl))).at(3).val(holds := squash(refl)) = 333 { refl }
+// With no room premise, a valid probe can still lead to refusal. The
+// last empty slot is reserved. Both arrays must come back unchanged.
+theorem crowded_refuses_fresh():
+    swiss_commit_insert(crowded_table().ctrl, crowded_table().slots,
+        swiss_probe_insert(crowded_table().ctrl, crowded_table().slots, 8), crowded_table().empties_u, 8, 888)
+    = (crowded_table().ctrl, crowded_table().slots, (3: u64))
+{ refl }
+
+// The low available lane is DELETED even though later lanes are EMPTY.
+theorem commit_uses_tombstone():
+    swiss_commit_insert([0x80808080808080fe], List::replicate(SwissEntry(0, 0), 8), 8, 7, 8, 888).value = 1
+{ refl }
+
 // Removing from a 1-group table (which always has >= 1 EMPTY) reclaims `0x80` immediately!
 theorem crowded_remove_reclaims(): crowded_table().remove(4).empties() = 2 { refl }
 

@@ -2539,6 +2539,7 @@ fn stmt_inlinable(st: Stmt) → Bool {
         Write(_, _) => True,
         Len(_, _) => True,
         Cast(_, _) => True,
+        Table(_, _, _) => True,
         _ => False,
     }
 }
@@ -2729,6 +2730,7 @@ fn inline_stmt(caller_na, callee_na: Nat, arg_vars: List<Var>, d: Nat, st: Stmt)
         Write(p, v) => Stmt::Write(inline_place(caller_na, callee_na, arg_vars, d, p), inline_var(arg_vars, d, v)),
         Len(p, w) => Stmt::Len(inline_place(caller_na, callee_na, arg_vars, d, p), w),
         Cast(v, w) => Stmt::Cast(inline_var(arg_vars, d, v), w),
+        Table(v, bits, es) => Stmt::Table(inline_var(arg_vars, d, v), bits, es),
         _ => st,
     }
 }
@@ -2770,6 +2772,7 @@ fn inline_stmt_shape(tbl: List<TypeEntry>, caller_args: List<BLocal>, locs: List
         Write(_, _) => None,
         Len(_, w) => Some(SWord(w)),
         Cast(_, w) => Some(SWord(w)),
+        Table(_, _, _) => Some(SWord(WBits(64))),
         _ => None,
     }
 }
@@ -3900,7 +3903,111 @@ fn packed_write(rx: ReflectedVal, gi: GuardIx, rv: ReflectedVal, pk: Packed, pla
 // and whose no arm is the default, which places as a compare and a load
 // (issues/owned-nth-unwrap-or-unchecked-read.md). The unchecked read is
 // `xs.at(i, h)`, whose caller states the bound.
-fn reflect_guarded_read(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, xh, ih, dh: Handle) → Tac<ReflectedVal> {
+// ---------------------------------------------------------------------------
+// Constant tables (issues/rt-fixed-arrays-and-tables.md): `T.nth(i).unwrap_or(d)`
+// with `T` a global naming a closed list of `u64` literals reads the
+// entries laid out in the code (`Stmt::Table`), not a parameter's memory.
+
+// A table entry: a `BitVec` literal (`ofNat(k)`, `zero`), unreduced.
+fn table_word(h: Handle) → Tac<Option<Nat>> {
+    view(h).bind(λ v => match v {
+        HLit(n) => pure(Some(n)),
+        HGlobal(_, name, args) => match str_same(base_name(name), "ofNat") {
+            True => match args { Cons(nh, _) => nat_of_handle(80, nh), Nil => pure(None) },
+            False => match str_same(base_name(name), "zero") { True => pure(Some(0)), False => pure(None) },
+        },
+        _ => pure(None),
+    })
+}
+
+// A closed list of literals, its spine read by `whnf`: at most `fuel` long.
+fn table_words(fuel: Nat, h: Handle) → Tac<Option<List<Nat>>> {
+    match fuel {
+        Zero => pure(None),
+        Succ(f) => whnf(h).bind(λ cw => match cw {
+            Refused(_) => pure(None),
+            Accepted(hw) => view(hw).bind(λ v => match v {
+                HCtor(_, _, cn, fs) => match str_same(base_name(cn), "Nil") {
+                    True => pure(Some(Nil)),
+                    False => match str_same(base_name(cn), "Cons") {
+                        True => match fs {
+                            Cons(xh, Cons(rh, Nil)) => table_word(xh).bind(λ ox => match ox {
+                                None => pure(None),
+                                Some(x) => table_words(f, rh).bind(λ orest => pure(orest.map(λ r => Cons(x, r)))),
+                            }),
+                            _ => pure(None),
+                        },
+                        False => pure(None),
+                    },
+                },
+                _ => pure(None),
+            }),
+        }),
+    }
+}
+
+// The entries of a global that takes no arguments and names a closed
+// list of literals; `None` for anything else (a parameter, a call).
+fn closed_table(xh: Handle) → Tac<Option<List<Nat>>> {
+    view(xh).bind(λ v => match v {
+        HGlobal(_, _, Nil) => table_words(65536, xh),
+        _ => pure(None),
+    })
+}
+
+// The bits a table of `n` entries is indexed by: the least `k ≥ 1` with
+// `n ≤ 2^k`.
+fn table_bits_go(fuel, n, k: Nat) → Nat {
+    match fuel { Zero => k, Succ(f) => match n.leb(Nat::pow(2, k)) { True => k, False => table_bits_go(f, n, k + 1) } }
+}
+
+fn table_bits(n: Nat) → Nat { table_bits_go(64, n, 1) }
+
+// The entries padded with zeros to `2^bits` (FunctionIR's `TableRead`
+// reads a full table); the guard keeps the padding unread.
+fn table_padded(ws: List<Nat>, bits: Nat) → List<Nat> { ws ++ List::replicate(0, Nat::pow(2, bits) - ws.len()) }
+
+// `T.nth(i).unwrap_or(d)` over a constant table of `n` entries:
+// `if i < n { T[i] } else { d }`, the test left out when every index of
+// `i`'s width is below `n`.
+fn reflect_table_read(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, ws: List<Nat>, ih, dh: Handle) → Tac<ReflectedVal> {
+    let ct <- infer(Hd(h));
+    match ct {
+        Refused(why) => fail(why, []),
+        Accepted(th) => {
+            let oi <- intern_ty(8, e.reprs, e.tbl, th);
+            match oi {
+                None => fail("`owned`: unsupported entry type of a constant table", []),
+                Some(it) => match it.shape.same(u64_s()) {
+                    False => fail("`owned`: a constant table's entries must be `u64`", []),
+                    True => {
+                        let n = ws.len();
+                        let bits = table_bits(n);
+                        let es = table_padded(ws, bits);
+                        let gi <- reflect_guard_index(go, e.with_tbl(it.tbl), ih);
+                        match gi.w {
+                            WNat => fail("`owned`: a constant table's index must be a fixed-width word", []),
+                            WBits(b) => match Nat::pow(2, b).leb(n) {
+                                True => pure(rv_plain(gi.env.emit(Stmt::Table(gi.var, bits, es), u64_s()), Loc(0), u64_s())),
+                                False => {
+                                    let g = gi.env.emit(Stmt::Lit(gi.w, n), SWord(gi.w));
+                                    let vi = gi.var.shift(1);
+                                    let ye = g.with_items(Nil).emit(Stmt::Table(vi, bits, es), u64_s());
+                                    let rd <- go(g.with_items(Nil), dh);
+                                    let jn = Join(TLt(vi, Loc(0)), ye.close(Yield([Loc(0)])), rd.env.close(Yield([rd.var])), Ret(Nil));
+                                    pure(rv_plain(g.with_callees(rd.env.callees).with_tbl(rd.env.tbl).item(IJoin(jn)).push(u64_s()), Loc(0), u64_s()))
+                                },
+                            },
+                        }
+                    },
+                },
+            }
+        },
+    }
+}
+
+// A guarded read of a list held in memory.
+fn reflect_list_read(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, xh, ih, dh: Handle) → Tac<ReflectedVal> {
     let rx <- go(e, xh);
     match packed_of(rx.env.tbl, rx.shape) {
     Some(pk) => packed_guarded_read(go, rx, pk, ih, dh),
@@ -3930,6 +4037,14 @@ fn reflect_guarded_read(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: H
         },
     }
     },
+    }
+}
+
+fn reflect_guarded_read(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, xh, ih, dh: Handle) → Tac<ReflectedVal> {
+    let ot <- closed_table(xh);
+    match ot {
+        Some(ws) => reflect_table_read(go, e, h, ws, ih, dh),
+        None => reflect_list_read(go, e, h, xh, ih, dh),
     }
 }
 
@@ -5063,6 +5178,7 @@ fn exit_stmt(e: REnv, cs: List<Unit>, tbl: List<TypeEntry>, slots: List<ExitSlot
         Lit(w, _) => Cons(EWord(w), slots),
         Len(_, w) => Cons(EWord(w), slots),
         Cast(_, w) => Cons(EWord(w), slots),
+        Table(_, _, _) => Cons(EWord(WBits(64)), slots),
         Sys(_) => Cons(EWord(WBits(64)), slots),
         Op(_, a, _) => Cons(exit_word_or_other((exit_var(e, slots, a)).shape()), slots),
         Read(p) => {
@@ -5406,6 +5522,7 @@ fn stmt_pure_cond(cs: List<Unit>, st: Stmt) → Bool {
         Read(_) => True,
         Len(_, _) => True,
         Cast(_, _) => True,
+        Table(_, _, _) => True,
         View(_, m) => match m { Reading => True, Writing => False },
         Call(g, _, _) => match g {
             Zero => False,
@@ -6400,6 +6517,7 @@ fn erase_stmt(sigs: Nat → Sig, isw: Shape → Bool, e: WEnv, st: Stmt) → WSt
         Back(p, v) => match e.is(p.root) || e.is(v) { True => WStmt(Nil, e), False => WStmt([Back(e.place(p), e.var(v))], e) },
         Len(p, w) => WStmt([Len(e.place(p), w)], e.push(False)),
         Cast(v, w) => WStmt([Cast(e.var(v), w)], e.push(False)),
+        Table(v, bits, es) => WStmt([Table(e.var(v), bits, es)], e.push(False)),
         View(p, m) => match e.is(p.root) { True => WStmt(Nil, e.push(True)), False => WStmt([View(e.place(p), m)], e.push(False)) },
         Take(p) => match e.is(p.root) { True => WStmt(Nil, e.push(True)), False => WStmt([Take(e.place(p))], e.push(False)) },
         Fresh(c, n, v) => WStmt([Fresh(c, e.var(n), e.var(v))], e.push(False)),
@@ -6561,6 +6679,7 @@ fn stmt_has_arg(st: Stmt, i: Nat) → Bool {
         Back(p, v) => place_has_arg(p, i) || var_is_arg(v, i),
         Len(p, _) => place_has_arg(p, i),
         Cast(v, _) => var_is_arg(v, i),
+        Table(v, _, _) => var_is_arg(v, i),
         View(p, _) => place_has_arg(p, i),
         Take(p) => place_has_arg(p, i),
         Fresh(_, n, v) => var_is_arg(n, i) || var_is_arg(v, i),
@@ -7448,6 +7567,7 @@ fn qk_write(p: Place, v: Var) → Stmt { Stmt::Write(p, v) }
 fn qk_back(p: Place, v: Var) → Stmt { Stmt::Back(p, v) }
 fn qk_len(p: Place, w: Width) → Stmt { Stmt::Len(p, w) }
 fn qk_cast(v: Var, w: Width) → Stmt { Stmt::Cast(v, w) }
+fn qk_table(v: Var, bits: Nat, es: List<Nat>) → Stmt { Stmt::Table(v, bits, es) }
 fn qk_view(p: Place, m: Mode) → Stmt { Stmt::View(p, m) }
 fn qk_take(p: Place) → Stmt { Stmt::Take(p) }
 fn qk_fresh(c: Shape, n, v: Var) → Stmt { Stmt::Fresh(c, n, v) }
@@ -7558,6 +7678,7 @@ record QRefs {
     sys_write: GlobalRef,
     sys_exit: GlobalRef,
     scast: GlobalRef,
+    stable: GlobalRef,
 }
 
 fn need_ref(name: String) → Tac<GlobalRef> {
@@ -7653,6 +7774,7 @@ fn load_qrefs() → Tac<QRefs> {
     let sys_write <- need_ref("owned::qk_sys_write");
     let sys_exit <- need_ref("owned::qk_sys_exit");
     let scast <- need_ref("owned::qk_cast");
+    let stable <- need_ref("owned::qk_table");
     pure(QRefs(nil, cons, wnat, wbits, sword, snamed, sh_plain, sh_object, sh_linear, dlist, drecord, dopaque,
         by_take, by_read, by_write, ofresh, oparam, oview, param, result, sig, func, varg, vloc, alit, avar,
         sfield, selem, swin, place, mread, mwrite, pprim, sop, slit, sread, swrite, sback, slen,
@@ -7661,7 +7783,7 @@ fn load_qrefs() → Tac<QRefs> {
         schema_t, sig_list_t, check_ok_r, check_ok_with_r, place_ok_r, btrue, rfl,
         bfalse, func_list_t, check_prog_ok_r, place_prog_ok_r, check_prog_ok_of_r, prog_refusal_cons_r,
         place_prog_ok_of_r, place_all_some_cons_r, schema_tys_r, schema_strs_r, prog_sigs_r, qk_place_cx_r,
-        sys_read, sys_write, sys_exit, scast))
+        sys_read, sys_write, sys_exit, scast, stable))
 }
 
 fn ap1(f: Expr, a: Expr) → Expr { Expr::App(f, a) }
@@ -7747,6 +7869,7 @@ fn q_stmt(q: QRefs, s: Stmt) → Expr {
         Stmt::Back(p, v) => ap2(Global(q.sback), q_place(q, p), q_var(q, v)),
         Stmt::Len(p, w) => ap2(Global(q.slen), q_place(q, p), q_width(q, w)),
         Stmt::Cast(v, w) => ap2(Global(q.scast), q_var(q, v), q_width(q, w)),
+        Stmt::Table(v, bits, es) => ap3(Global(q.stable), q_var(q, v), NatLit(bits), q_list(q, Global(q.nat_t), λ n => NatLit(n), es)),
         Stmt::View(p, m) => ap2(Global(q.sview), q_place(q, p), q_mode(q, m)),
         Stmt::Take(p) => ap1(Global(q.stake), q_place(q, p)),
         Stmt::Fresh(c, n, v) => ap3(Global(q.sfresh), q_shape(q, c), q_var(q, n), q_var(q, v)),

@@ -1,0 +1,335 @@
+// Select local evidence for one known path. The explicit follow_path
+// remains available when more than one fact matches the same step.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import string;
+import pair;
+import bitvec;
+import tactic;
+import quotation;
+import proof_context;
+import snapshot_query;
+import solver_write;
+import solver_path;
+import solver_coordinate;
+
+record PathSource { source: String }
+record PathContext {
+    lt: GlobalRef, le: GlobalRef, neg: GlobalRef,
+    facts: List<TypedProof>,
+    guards: List<PathFact>,
+    coords: List<PathFact>,
+    rules: List<CoordinateRule>, evidence: List<EvidenceRule>,
+}
+
+// Only project conjunctions of equations. A destructured branch also
+// retains its original payload, which can alias a local bound.
+fn path_pair(s: SnapInfo, n: SNode) → Checked<Bool> {
+    match n.args ++ n.hidden {
+        Cons(i, Cons(j, Nil)) => {
+            let a <- s.inspect(i);
+            let b <- s.inspect(j);
+            Accepted(match a.head { SEq => match b.head { SEq => True, _ => False }, _ => False })
+        },
+        _ => Accepted(False),
+    }
+}
+
+fn path_context(call: Handle, sources: List<PathSource>, rules: List<CoordinateRule>, evidence: List<EvidenceRule>) → Tac<PathContext> {
+    let ls <- locals();
+    let s <- snapshot_for(GoalInfo(call, ls), 1, 512).or_fail("auto_path: ");
+    let lt <- lookup(name_of(BitVec::unsigned_lt)).or_fail("auto_path: ");
+    let le <- lookup(name_of(BitVec::unsigned_le)).or_fail("auto_path: ");
+    let neg <- lookup("logic::Not").or_fail("auto_path: ");
+    let both <- lookup("logic::And").or_fail("auto_path: ");
+    let use_bound = λ (r: GlobalRef) => r.id.same(lt.id) || r.id.same(le.id) || r.id.same(neg.id);
+    let direct <- pure(query_all<SnapLocal, TypedProof>(s.locals, λ l => {
+        let n <- s.inspect(l.ty);
+        let keep = match n.head { SEq => True, SGlobal(r, _) => use_bound(r), _ => False };
+        Accepted(match keep { True => Some(TypedProof(Local(l.local.ref), n.handle)), False => None })
+    })).or_fail("auto_path: ");
+    let records <- pure(query_all<SnapLocal, SnapLocal>(s.locals, λ l => {
+        let n <- s.inspect(l.ty);
+        match n.head {
+            SGlobal(r, _) => match r.id.same(both.id) {
+                True => {
+                    let ok <- path_pair(s, n);
+                    Accepted(match ok { True => Some(l), False => None })
+                },
+                False => Accepted(Some(l)),
+            },
+            _ => Accepted(None),
+        }
+    })).or_fail("auto_path: ");
+    let fields <- evidence_fields(s with { locals = records },
+        Cons(EvidenceRule("logic::And"), sources.map(λ r => EvidenceRule(r.source))));
+    let facts = direct ++ fields;
+    // Classify equations in one snapshot. Inspecting unrelated bounds
+    // individually is expensive in a large context.
+    let rows <- snapshot_at(call, facts.map(λ p => p.ty), 1, 512).or_fail("auto_path: ");
+    let boolean <- lookup("Bool").or_fail("auto_path: ");
+    let eqs <- pure(query_all<Pair<TypedProof, Nat>, Pair<PathFact, Bool>>(facts.zip(rows.roots), λ p => {
+        let n <- rows.inspect(p.snd);
+        match n.head {
+            SEq => match n.args {
+                Cons(x, Cons(y, Nil)) => {
+                    let lhs <- rows.entry(x);
+                    let rhs <- rows.inspect(y);
+                    let guard: Bool = match rhs.head { SCtor(t, _, _) => t.id.same(boolean.id), _ => False };
+                    Accepted(Some(Pair(PathFact(lhs.handle, rhs.handle, p.fst.proof), guard)))
+                },
+                _ => Refused("malformed equation"),
+            },
+            _ => Accepted(None),
+        }
+    })).or_fail("auto_path: ");
+    let guards = eqs.filter(λ p => p.snd).map(λ p => p.fst);
+    let coords = eqs.filter(λ p => !p.snd).map(λ p => p.fst);
+    pure(PathContext(lt, le, neg, facts, guards, coords, rules, evidence))
+}
+
+// A sentinel at the upper limit is a miss.
+theorem path_at_limit({n: Nat}, a, b: BitVec(n), at_limit: a = b): a.unsigned_lt_bit(b) = False {
+    rewrite at_limit;
+    BitVec::unsigned_lt_bit_false(b, b, Nat::le_refl(b.toNat()))
+}
+
+fn path_verdict(sc: Handle, p: Expr) → Tac<PathFact> {
+    let ty <- infer(p).or_fail("auto_path: ");
+    match <- view(ty) {
+        HEq(_, y) => pure(PathFact(sc, y, p)),
+        _ => fail("auto_path: expected a guard equation", []),
+    }
+}
+
+// The rule and both operands are fixed before constructing any proof.
+// A comparison inspects only two visible arguments, including for a
+// reversed non-strict bound. Never run conversion on unrelated calls.
+inductive PathReason { Below, Past, AtLimit, SameWord, DifferentWord }
+
+fn path_reason(s: SnapInfo, i, a, b: Nat, lt: Bool, ctx: PathContext) → Checked<Option<PathReason>> {
+    let n <- s.inspect(i);
+    match n.args {
+        Cons(x, Cons(y, Nil)) => {
+            let same = x.same(a) && y.same(b);
+            match n.head {
+                SEq => Accepted(match same { True => Some(match lt { True => AtLimit, False => SameWord }), False => None }),
+                SGlobal(r, _) => match lt && same && r.id.same(ctx.lt.id) {
+                    True => Accepted(Some(Below)),
+                    False => Accepted(match lt && x.same(b) && y.same(a) && r.id.same(ctx.le.id) {
+                        True => Some(Past), False => None,
+                    }),
+                },
+                _ => Accepted(None),
+            }
+        },
+        Cons(t, Nil) => match n.head {
+            SGlobal(r, _) => match !lt && r.id.same(ctx.neg.id) {
+                False => Accepted(None),
+                True => {
+                    let inner <- s.inspect(t);
+                    match inner.head {
+                        SEq => match inner.args {
+                            Cons(x, Cons(y, Nil)) => Accepted(match x.same(a) && y.same(b) { True => Some(DifferentWord), False => None }),
+                            _ => Accepted(None),
+                        },
+                        _ => Accepted(None),
+                    }
+                },
+            },
+            _ => Accepted(None),
+        },
+        _ => Accepted(None),
+    }
+}
+
+fn comparison_facts(sc: Handle, ctx: PathContext, lt: Bool, a, b: Expr) → Tac<List<PathFact>> {
+    let s <- snapshot_at(sc, ctx.facts.map(λ p => p.ty), 2, 512).or_fail("auto_path: ");
+    let test <- pure(s.inspect(s.target)).or_fail("auto_path: ");
+    match test.args {
+        Cons(x, Cons(y, Nil)) => {
+            let choices <- pure(query_all<Pair<TypedProof, Nat>, Pair<Expr, PathReason>>(ctx.facts.zip(s.roots), λ p => {
+                let reason <- path_reason(s, p.snd, x, y, lt, ctx);
+                Accepted(match reason { None => None, Some(r) => Some(Pair(p.fst.proof, r)) })
+            })).or_fail("auto_path: ");
+            collect_facts(choices, λ choice => {
+                let e = choice.fst;
+                let proof <- match choice.snd as λ _ => Tac<Expr> {
+                    Below => quote_term(BitVec::unsigned_lt_bit_true($a, $b, $e)),
+                    Past => quote_term(BitVec::unsigned_lt_bit_false($a, $b, $e)),
+                    AtLimit => quote_term(path_at_limit($a, $b, $e)),
+                    SameWord => quote_term(BitVec::eq_bit_of_eq(_, $a, $b, $e)),
+                    DifferentWord => quote_term(BitVec::eq_bit_of_ne(_, $a, $b, $e)),
+                };
+                let verdict <- path_verdict(sc, proof);
+                pure([verdict])
+            })
+        },
+        _ => fail("auto_path: expected a binary test", []),
+    }
+}
+
+fn path_comparisons(sc: Handle, ctx: PathContext) → Tac<List<PathFact>> {
+    match <- match_pat(sc, quote_pat(BitVec::unsigned_lt_bit($a, $b))) {
+        Some(m) => comparison_facts(sc, ctx, True, <- m.expr("a"), <- m.expr("b")),
+        None => match <- match_pat(sc, quote_pat(BitVec::eq_bit($a, $b))) {
+            None => pure([]),
+            Some(m) => comparison_facts(sc, ctx, False, <- m.expr("a"), <- m.expr("b")),
+        },
+    }
+}
+
+// Check exact guard equations and word comparisons before touching
+// coordinates. Only try conversion on aliases once coordinates are in
+// place. Otherwise a packed guard can unfold the entire previous call.
+fn path_guard(sc: Handle, ctx: PathContext, aliases: Bool) → Tac<Option<PathFact>> {
+    let tests <- match aliases as λ _ => Tac<List<PathFact>> {
+        True => collect_facts(ctx.guards, λ e => defeq(Hd(sc), Hd(e.lhs)).bind(λ ok =>
+            pure(match ok as λ _ => List<PathFact> { True => [e], False => [] }))),
+        False => {
+            let s <- snapshot_at(sc, ctx.guards.map(λ e => e.lhs), 0, 0).or_fail("auto_path: ");
+            pure(ctx.guards.zip(s.roots).filter(λ p => p.snd.same(s.target)).map(λ p => p.fst))
+        },
+    };
+    let bounds <- match aliases as λ _ => Tac<List<PathFact>> {
+        True => pure([]),
+        False => path_comparisons(sc, ctx),
+    };
+    match tests ++ bounds {
+        Nil => pure(None),
+        Cons(e, Nil) => pure(Some(PathFact(sc, e.rhs, e.proof))),
+        Cons(e, Cons(f, _)) => fail("auto_path: ambiguous guard", [
+            At(Hd(sc), Tried("guard", "multiple matches")),
+            At(e.proof, Tried("first", "matches")), At(f.proof, Tried("second", "matches")),
+        ]),
+    }
+}
+
+fn path_occurs(h, x: Handle) → Tac<Bool> {
+    match <- abstract_over(h, Hd(x)) {
+        Refused(why) => fail("auto_path: " ++ why, [At(Hd(x), Tried("coordinate", "cannot abstract"))]),
+        Accepted(f) => {
+            let o <- open(f, "_").or_fail("auto_path: ");
+            pure(o.dependent)
+        },
+    }
+}
+
+// An equation may introduce a witness whose type still contains a
+// coordinate. Rewrite that coordinate first. An abstraction refused on
+// the right side also counts as a dependency (a dependent occurrence).
+record PathEdit { eq: PathFact, before: List<Nat> }
+
+fn path_dependencies(e: PathFact, others: List<PathFact>) → Tac<PathEdit> {
+    let deps <- collect_facts<PathFact, Nat>(others, λ other => match e.lhs.id.same(other.lhs.id) {
+        True => pure([]),
+        False => match <- abstract_over(e.rhs, Hd(other.lhs)) {
+            Refused(_) => pure([other.lhs.id]),
+            Accepted(f) => {
+                let o <- open(f, "_").or_fail("auto_path: ");
+                pure(match o.dependent as λ _ => List<Nat> { True => [other.lhs.id], False => [] })
+            },
+        },
+    });
+    pure(PathEdit(e, deps))
+}
+
+fn order_path_edits(fuel: Nat, edits: List<PathEdit>) → Tac<List<PathFact>> {
+    match fuel {
+        Zero => fail("auto_path: coordinate limit", []),
+        Succ(n) => match edits {
+            Nil => pure([]),
+            _ => match edits.find(λ edit => !edit.before.any_bit(λ id => edits.any_bit(λ q => q.eq.lhs.id.same(id)))) {
+                None => fail("auto_path: cyclic coordinates", []),
+                Some(e) => {
+                    let more <- order_path_edits(n, edits.filter(λ q => !e.eq.lhs.id.same(q.eq.lhs.id)));
+                    pure(Cons(e.eq, more))
+                },
+            },
+        },
+    }
+}
+
+fn path_edits(h: Handle, ctx: PathContext) → Tac<List<PathFact>> {
+    let more <- match ctx.coords as λ _ => Tac<List<PathFact>> {
+        Nil => pure([]),
+        _ => collect_facts(ctx.rules, λ rule => derive_coordinates(h, rule, ctx.coords, ctx.evidence)),
+    };
+    let direct <- collect_facts<PathFact, PathFact>(ctx.coords, λ e => match <- path_occurs(h, e.lhs) {
+        True => pure([e]),
+        False => pure([]),
+    });
+    let edits = direct ++ more;
+    match edits {
+        Nil => pure([]),
+        Cons(_, Nil) => pure(edits),
+        _ => {
+            let _ <- match edits.len().leb(8) as λ _ => Tac<True> {
+                True => pure(trivial),
+                False => fail("auto_path: coordinate limit", []),
+            };
+            let ids <- snapshot_at(h, edits.map(λ e => e.lhs), 0, 0).or_fail("auto_path: ");
+            match ids.roots.any_bit(λ i => !ids.roots.count(λ j => i.same(j)).same(1)) {
+                True => fail("auto_path: ambiguous coordinate", []),
+                False => {
+                    let plan <- collect_facts<PathFact, PathEdit>(edits, λ e => {
+                        let edit <- path_dependencies(e, edits);
+                        pure([edit])
+                    });
+                    order_path_edits(plan.len() + 1, plan)
+                },
+            }
+        },
+    }
+}
+
+// Consume a batch once, checking that earlier edits did not invalidate
+// a later motive. A chosen arm can still expose a new guard.
+fn apply_coords(es: List<PathFact>, h: Handle, next: Handle → Tac<Expr>) → Tac<Expr> {
+    match es {
+        Nil => next(h),
+        Cons(e, more) => path_advance(h, e, λ h2 => apply_coords(more, h2, next)),
+    }
+}
+
+fn auto_steps(fuel: Nat, h: Handle, ctx: PathContext) → Tac<Expr> {
+    match fuel {
+        Zero => fail("auto_path: step limit", []),
+        Succ(n) => {
+            let v <- view(h);
+            let guard <- match v as λ _ => Tac<Option<PathFact>> {
+                HMatch(sc) => path_guard(sc, ctx, False),
+                _ => pure(None),
+            };
+            match guard {
+                Some(e) => path_advance(h, e, λ next => auto_steps(n, next, ctx)),
+                None => path_edits(h, ctx).bind(λ edits => match edits {
+                    Nil => match v {
+                        HMatch(sc) => match <- path_guard(sc, ctx, True) {
+                            Some(e) => path_advance(h, e, λ next => auto_steps(n, next, ctx)),
+                            None => fail("auto_path: unresolved guard", [At(Hd(sc), Tried("guard", "no matching evidence"))]),
+                        },
+                        _ => quote_term(@logic::eq_rfl(_, ${Hd(h)})),
+                    },
+                    Cons(_, _) => apply_coords(edits, h, λ next => auto_steps(n, next, ctx with { coords = [] })),
+                }),
+            }
+        },
+    }
+}
+
+fn auto_path(call: Expr, sources: List<PathSource> := registered(PathSource), budget: Nat := 256,
+    rules: List<CoordinateRule> := registered(CoordinateRule), evidence: List<EvidenceRule> := registered(EvidenceRule)) → Tac<Expr> {
+    within_requests(budget, match call as λ _ => Tac<Expr> {
+        Hd(x) => {
+            let h <- unfold(x).or_fail("auto_path: ");
+            let ctx <- path_context(x, sources, rules, evidence);
+            let proof <- auto_steps(16, h, ctx);
+            quote_term(logic::eq_defn($call, _, $proof))
+        },
+        _ => fail("auto_path: expected a call", []),
+    })
+}

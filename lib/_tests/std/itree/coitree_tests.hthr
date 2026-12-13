@@ -52,7 +52,7 @@ theorem echo_ticks(): CoTree::obs(Ask(), answer(CoTree::obs(Ask(), echo(1)), 2))
 theorem echo_ticks_open(acc: Nat, m: Nat):
     CoTree::obs(Ask(), answer(CoTree::obs(Ask(), echo(acc)), m + 1)) = OTau(echo(m + 1 + acc)) { refl }
 theorem echo_stops(acc: Nat): CoTree::obs(Ask(), answer(CoTree::obs(Ask(), echo(acc)), 0)) = ORet(acc) { refl }
-// expect-error(kernel): the kernel rejected `echo_stops_wrong`: NotConvertible
+// expect-error(kernel): the kernel rejected `echo_stops_wrong` (NotConvertible)
 theorem echo_stops_wrong(): CoTree::obs(Ask(), answer(CoTree::obs(Ask(), echo(2)), 0)) = ORet(0) { refl }
 
 // Generic results and events, three layers, and a fixed continuation.

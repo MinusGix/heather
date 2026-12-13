@@ -148,7 +148,7 @@ fn a_false_equation_reports_at_the_refl() {
     let src = "theorem broken(n: Nat): n = Succ(n) { refl }\n";
     let r = reject(src);
     let rendered = r.render(src);
-    assert!(rendered.contains("the kernel rejected `broken`: NotConvertible"), "{rendered}");
+    assert!(rendered.contains("the kernel rejected `broken` (NotConvertible)"), "{rendered}");
     assert!(
         rendered.contains(
             "`refl` needs both sides to be definitionally equal, \
@@ -209,7 +209,7 @@ meta fn s(g: Ctx, n: Nat) -> Code(g |- Nat) { n }
 ";
     let r = reject(src);
     let rendered = r.render(src);
-    assert!(rendered.contains("the kernel rejected `s`: NotConvertible"), "{rendered}");
+    assert!(rendered.contains("the kernel rejected `s` (NotConvertible)"), "{rendered}");
     // No note, so the span stays where the gate put it: the declaration.
     let ElabError::Kernel { span, .. } = r else { panic!("expected a kernel rejection: {r}") };
     assert!(src[span.start as usize..span.end as usize].starts_with("meta fn s("), "{rendered}");
@@ -354,7 +354,7 @@ theorem t(r: Step, w: Nat, h: w = match r { Go(p) => dbl(p), Stop(p) => dbl(p), 
 ";
     let r = reject(src);
     let rendered = r.render(src);
-    assert!(rendered.contains("the kernel rejected `t`: NotConvertible"), "{rendered}");
+    assert!(rendered.contains("the kernel rejected `t` (NotConvertible)"), "{rendered}");
     assert!(
         rendered.contains("does not convert to `w = dbl(payload(r))`"),
         "{rendered}"

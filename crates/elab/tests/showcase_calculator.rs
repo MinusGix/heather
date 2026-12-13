@@ -96,7 +96,7 @@ fn calculator_parser_and_compiler_check_and_reject_wrong_answers() {
         let mut control = image.elaborator();
         let err = control.elab_module_source("wrong", &src).expect_err("false calculator theorem");
         let message = err.render(&src);
-        assert!(message.contains("the kernel rejected `wrong`: NotConvertible"), "{message}");
+        assert!(message.contains("the kernel rejected `wrong` (NotConvertible)"), "{message}");
     }
     // Refuse malformed derivations as well as wrong executable answers.
     for body in [
@@ -111,7 +111,7 @@ fn calculator_parser_and_compiler_check_and_reject_wrong_answers() {
         let mut control = image.elaborator();
         let err = control.elab_module_source("bad_grammar", &src).expect_err("invalid grammar derivation");
         let message = err.render(&src);
-        assert!(message.contains("the kernel rejected `bad`: NotConvertible"), "{message}");
+        assert!(message.contains("the kernel rejected `bad` (NotConvertible)"), "{message}");
     }
 
 }

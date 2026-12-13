@@ -76,7 +76,7 @@ fn echo_stale_rt() → EFun {
         Let(Lit(Word(64), 0), Let(Lit(Word(64), 0), Let(Lit(Word(64), 64), Invoke(Reads(0), [2, 3, 1, 0],
         Let(Lit(Word(64), 1), Let(Lit(Word(64), 0), Invoke(Writes(64), [1, 8, 0, 2], Pure(Var(0))))))))))
 }
-// expect-error(kernel): the kernel rejected `echo_stale_misreflects`: NotConvertible
+// expect-error(kernel): the kernel rejected `echo_stale_misreflects` (NotConvertible)
 theorem echo_stale_misreflects(io: Io, buf: List<BitVec(8)>):
     echo_stale_rt().meaning(ETm::plain_world(), [])(io)(buf) = Io::echo_once(io, buf) { refl }
 

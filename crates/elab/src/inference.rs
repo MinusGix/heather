@@ -396,11 +396,10 @@ impl Inference<'_> {
         }
         if let ExprKind::App { head, args, .. } = &e.kind {
             if matches!(&head.kind, ExprKind::Var(name) if name == heather_syntax::BY_TACTIC) {
-                return err(
-                    "`by` runs a tactic against the statement it must prove, and there is none here; \
-                     use it where the expected type is known, or annotate: `let p: P = by t;`",
-                    e.span,
-                );
+                let [tactic] = args.as_slice() else {
+                    return err("`by` runs one tactic", e.span);
+                };
+                return crate::host::Host(self).infer_by(cx, tactic, e.span);
             }
             if matches!(&head.kind, ExprKind::Var(name) if name == heather_syntax::WITHIN) {
                 let [world, body] = args.as_slice() else {

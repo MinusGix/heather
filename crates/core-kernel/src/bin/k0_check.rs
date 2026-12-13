@@ -1,7 +1,7 @@
 //! Minimal standalone `.k0` checker CLI (zero dependencies outside `std`).
 //!
 //! Usage:
-//!   k0-check [--fuel N] [--max-level N] [--allow-axioms] [--strict] [--print-verified] <file.k0>
+//!   k0-check [--fuel N] [--subst-limit N] [--max-level N] [--allow-axioms] [--strict] [--print-verified] <file.k0>
 
 #![forbid(unsafe_code)]
 
@@ -9,12 +9,13 @@ use std::env;
 use std::fs;
 use std::process;
 
-use heather_core_kernel::check::{CheckConfig, DeclStatus, check_env};
+use heather_core_kernel::check::{CheckConfig, DeclStatus, check_env_with_subst_limit};
 use heather_core_kernel::wire::{decode, encode_bin};
 
 fn main() {
     let mut args = env::args().skip(1);
     let mut fuel: u64 = 5_000_000;
+    let mut subst_limit = heather_core_kernel::reduce::MAX_SUBST_FUEL;
     let mut max_level: Option<u64> = None;
     let mut allow_axioms = false;
     let mut strict = false;
@@ -28,6 +29,10 @@ fn main() {
             "--fuel" => {
                 let v = args.next().unwrap_or_else(|| die("expected value after --fuel"));
                 fuel = v.parse().unwrap_or_else(|_| die("invalid integer for --fuel"));
+            }
+            "--subst-limit" => {
+                let v = args.next().unwrap_or_else(|| die("expected value after --subst-limit"));
+                subst_limit = v.parse().unwrap_or_else(|_| die("invalid integer for --subst-limit"));
             }
             "--max-level" => {
                 let v = args.next().unwrap_or_else(|| die("expected value after --max-level"));
@@ -48,7 +53,7 @@ fn main() {
             }
             "-h" | "--help" => {
                 eprintln!(
-                    "usage: k0-check [--fuel N] [--max-level N] [--allow-axioms] [--strict] [--print-verified] [--print-slow N] [--emit-bin <file.k0b>] <file.k0>"
+                    "usage: k0-check [--fuel N] [--subst-limit N] [--max-level N] [--allow-axioms] [--strict] [--print-verified] [--print-slow N] [--emit-bin <file.k0b>] <file.k0>"
                 );
                 return;
             }
@@ -73,13 +78,14 @@ fn main() {
         return;
     }
 
-    let report = check_env(
+    let report = check_env_with_subst_limit(
         &decls,
         CheckConfig {
             fuel_per_decl: fuel,
             allow_axioms,
             max_level,
         },
+        subst_limit,
     );
 
     let axioms = report

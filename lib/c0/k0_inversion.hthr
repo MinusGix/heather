@@ -1,0 +1,403 @@
+// Inversion for the step-indexed declarative judgments. The induction on typing
+// only carries a conversion from the current result to the requested type.
+// Inversion of DefEqTy additionally needs regularity of typed equality.
+
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import k0_spec;
+
+// The facts needed by algorithmic conversion, indexed by the expression.
+// The default covers heads for which the algorithm needs no inversion.
+fn K0TypingView(env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, ty: K0Expr) → Type {
+    match e {
+        K0Unit(l) => l <= k0_max_level(),
+        K0Triv(l) => l <= k0_max_level(),
+        K0Empty(l) => l <= k0_max_level(),
+        K0SEmpty(l) => l <= k0_max_level(),
+        K0Pi(d, c) =>
+            Exists<Nat>(λ l1 => Exists<Nat>(λ l2 =>
+                K0HasType(env, ctx, d, K0Sort(l1)) ∧ (K0HasType(env, k0_ctx_push(ctx, d), c, K0Sort(l2)) ∧
+                K0DefEqTy(env, ctx, K0Sort(l1.max(l2)), ty)))),
+        K0Sigma(a, b) =>
+            Exists<Nat>(λ l1 => Exists<Nat>(λ l2 =>
+                K0HasType(env, ctx, a, K0Sort(l1)) ∧ K0HasType(env, k0_ctx_push(ctx, a), b, K0Sort(l2)))),
+        K0W(s, p) =>
+            Exists<Nat>(λ l1 => Exists<Nat>(λ l2 =>
+                K0HasType(env, ctx, s, K0Sort(l1)) ∧ K0HasType(env, k0_ctx_push(ctx, s), p, K0Sort(l2)))),
+        K0Sum(a, b) =>
+            Exists<Nat>(λ l1 => Exists<Nat>(λ l2 =>
+                K0HasType(env, ctx, a, K0Sort(l1)) ∧ K0HasType(env, ctx, b, K0Sort(l2)))),
+        K0Id(aT, lx, rx) =>
+            Exists<Nat>(λ l =>
+                K0HasType(env, ctx, aT, K0Sort(l)) ∧ (K0HasType(env, ctx, lx, aT) ∧ K0HasType(env, ctx, rx, aT))),
+        K0SEq(aT, lx, rx) =>
+            Exists<Nat>(λ l =>
+                K0HasType(env, ctx, aT, K0Sort(l)) ∧ (K0HasType(env, ctx, lx, aT) ∧ K0HasType(env, ctx, rx, aT))),
+        K0Squash(aT) =>
+            Exists<Nat>(λ l => K0HasType(env, ctx, aT, K0Sort(l))),
+        K0Wf(l, s, ar) =>
+            (l < k0_max_level()) ∧ (K0HasType(env, ctx, s, K0Sort(l)) ∧ K0HasType(env, k0_ctx_push(ctx, s), ar, K0Nat)),
+        K0Inl(a, b, x) =>
+            K0HasType(env, ctx, x, a) ∧ K0DefEqTy(env, ctx, K0Sum(a, b), ty),
+        K0Inr(a, b, y) =>
+            K0HasType(env, ctx, y, b) ∧ K0DefEqTy(env, ctx, K0Sum(a, b), ty),
+        K0Refl(aT, x) =>
+            K0HasType(env, ctx, x, aT) ∧ K0DefEqTy(env, ctx, K0Id(aT, x, x), ty),
+        K0Succ(x) =>
+            K0HasType(env, ctx, x, K0Nat),
+        K0Sup(s, p, x, f) =>
+            K0HasType(env, ctx, x, s) ∧ (K0HasType(env, ctx, f, K0Pi(k0_subst(p, x), k0_lift(K0W(s, p), 1, 0))) ∧
+            K0DefEqTy(env, ctx, K0W(s, p), ty)),
+        K0Supf(l, s, ar, x, cs) =>
+            K0HasType(env, ctx, x, s) ∧ (K0HasType(env, ctx, cs, k0_mk_vec(l, K0Wf(l, s, ar), k0_subst(ar, x))) ∧
+            K0DefEqTy(env, ctx, K0Wf(l, s, ar), ty)),
+        K0App(f, a) =>
+            Exists<K0Expr>(λ dom => Exists<K0Expr>(λ cod =>
+                K0HasType(env, ctx, f, K0Pi(dom, cod)) ∧ K0HasType(env, ctx, a, dom))),
+        K0Fst(p) =>
+            Exists<K0Expr>(λ aT => Exists<K0Expr>(λ bT => K0HasType(env, ctx, p, K0Sigma(aT, bT)))),
+        K0Snd(p) =>
+            Exists<K0Expr>(λ aT => Exists<K0Expr>(λ bT => K0HasType(env, ctx, p, K0Sigma(aT, bT)))),
+        K0ElimEmpty(m, s) =>
+            Exists<Nat>(λ ls => Exists<Nat>(λ lm =>
+                K0HasType(env, ctx, s, K0Empty(ls)) ∧ (K0HasType(env, k0_ctx_push(ctx, K0Empty(ls)), m, K0Sort(lm)) ∧
+                K0DefEqTy(env, ctx, k0_subst(m, s), ty)))),
+        K0ElimSEmpty(m, s) =>
+            Exists<Nat>(λ ls => Exists<Nat>(λ lm =>
+                K0HasType(env, ctx, s, K0SEmpty(ls)) ∧ (K0HasType(env, k0_ctx_push(ctx, K0SEmpty(ls)), m, K0Sort(lm)) ∧
+                K0DefEqTy(env, ctx, k0_subst(m, s), ty)))),
+        K0ElimSquash(m, _, s) =>
+            Exists<K0Expr>(λ src => Exists<Nat>(λ lm =>
+                K0HasType(env, ctx, s, K0Squash(src)) ∧ (K0HasType(env, k0_ctx_push(ctx, K0Squash(src)), m, K0Sort(lm)) ∧
+                K0DefEqTy(env, ctx, K0Squash(k0_subst(m, s)), ty)))),
+        K0Case(m, cl, cr, s) =>
+            Exists<K0CaseData>(λ d =>
+                (d.m = m) ∧ ((d.cl = cl) ∧ ((d.cr = cr) ∧ ((d.s = s) ∧
+                (K0HasType(env, ctx, s, K0Sum(d.lTy, d.rTy)) ∧
+                 (K0HasType(env, k0_ctx_push(ctx, K0Sum(d.lTy, d.rTy)), m, K0Sort(d.lm)) ∧
+                  (K0HasType(env, k0_ctx_push(ctx, d.lTy), cl, k0_subst(k0_lift(m, 1, 1), K0Inl(k0_lift(d.lTy, 1, 0), k0_lift(d.rTy, 1, 0), K0Var(0)))) ∧
+                   (K0HasType(env, k0_ctx_push(ctx, d.rTy), cr, k0_subst(k0_lift(m, 1, 1), K0Inr(k0_lift(d.lTy, 1, 0), k0_lift(d.rTy, 1, 0), K0Var(0)))) ∧
+                    K0DefEqTy(env, ctx, k0_subst(m, s), ty))))))))),
+        K0ElimNat(m, b, st, s) =>
+            Exists<Nat>(λ lm =>
+                K0HasType(env, k0_ctx_push(ctx, K0Nat), m, K0Sort(lm)) ∧
+                (K0HasType(env, ctx, b, k0_subst(m, K0Zero)) ∧
+                 (K0HasType(env, k0_ctx_push(k0_ctx_push(ctx, K0Nat), m), st, k0_subst(k0_lift(m, 2, 1), K0Succ(K0Var(1)))) ∧
+                  (K0HasType(env, ctx, s, K0Nat) ∧ K0DefEqTy(env, ctx, k0_subst(m, s), ty))))),
+        K0J(m, c, eq) =>
+            Exists<K0JData>(λ d =>
+                (d.m = m) ∧ ((d.base = c) ∧ ((d.eq = eq) ∧
+                (K0HasType(env, ctx, eq, K0Id(d.aTy, d.lhs, d.rhs)) ∧
+                 (K0HasType(env, k0_ctx_push(k0_ctx_push(ctx, d.aTy), K0Id(k0_lift(d.aTy, 1, 0), k0_lift(d.lhs, 1, 0), K0Var(0))), m, K0Sort(d.lm)) ∧
+                  (K0HasType(env, ctx, c, k0_subst2(m, d.lhs, K0Refl(d.aTy, d.lhs))) ∧
+                   K0DefEqTy(env, ctx, k0_subst2(m, d.rhs, eq), ty))))))),
+        K0ElimW(m, st, s) =>
+            Exists<K0WData>(λ d =>
+                (d.m = m) ∧ ((d.st = st) ∧ ((d.s = s) ∧
+                (K0HasType(env, ctx, s, K0W(d.shape, d.pos)) ∧
+                 (K0HasType(env, k0_ctx_push(ctx, K0W(d.shape, d.pos)), m, K0Sort(d.lm)) ∧
+                  (K0HasType(env, k0_ctx_push(k0_ctx_push(k0_ctx_push(ctx, d.shape), K0Pi(d.pos, k0_lift(K0W(d.shape, d.pos), 2, 0))),
+                        K0Pi(k0_lift(d.pos, 1, 0), k0_subst(k0_lift(m, 3, 1), K0App(K0Var(1), K0Var(0))))),
+                        st, k0_subst(k0_lift(m, 3, 1), K0Sup(k0_lift(d.shape, 3, 0), k0_lift(d.pos, 3, 1), K0Var(2), K0Var(1)))) ∧
+                   K0DefEqTy(env, ctx, k0_subst(m, s), ty))))))),
+        K0ElimWf(m, st, s) =>
+            Exists<K0WfData>(λ d =>
+                (d.m = m) ∧ ((d.st = st) ∧ ((d.s = s) ∧
+                (K0HasType(env, ctx, s, K0Wf(d.l, d.shape, d.arity)) ∧
+                 (K0HasType(env, k0_ctx_push(ctx, K0Wf(d.l, d.shape, d.arity)), m, K0Sort(d.lm)) ∧
+                  (K0HasType(env, k0_ctx_push(k0_ctx_push(k0_ctx_push(ctx, d.shape), k0_mk_vec(d.l, k0_lift(K0Wf(d.l, d.shape, d.arity), 1, 0), d.arity)),
+                        K0Pi(k0_mk_fin(k0_lift(d.arity, 1, 0)),
+                            k0_subst(k0_lift(m, 3, 1), k0_mk_nth(d.l, k0_lift(K0Wf(d.l, d.shape, d.arity), 3, 0), k0_lift(d.arity, 2, 0), K0Var(1), K0Var(0))))),
+                        st, k0_subst(k0_lift(m, 3, 1), K0Supf(d.l, k0_lift(d.shape, 3, 0), k0_lift(d.arity, 3, 1), K0Var(2), K0Var(1)))) ∧
+                   K0DefEqTy(env, ctx, k0_subst(m, s), ty))))))),
+        _ => True,
+    }
+}
+
+theorem k0_view_cast(env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, head, ty: K0Expr,
+    he: e = head, h: K0TypingView(env, ctx, head, ty)): K0TypingView(env, ctx, e, ty) {
+    j(sym(he), λ x _ => K0TypingView(env, ctx, x, ty), h)
+}
+
+theorem k0_view_base(env: List<Option<K0Decl>>, k: Nat, ctx: List<K0Expr>, e, raw, ty: K0Expr,
+    step: HasTypeBaseStep(env, K0Valid(k, env), ctx, e, raw), conv: K0DefEqTy(env, ctx, raw, ty)):
+    K0TypingView(env, ctx, e, ty) {
+    match step {
+        HTVar(i, eq_e, _, _) =>
+            k0_view_cast(env, ctx, e, K0Var(i), ty, eq_e, trivial),
+        HTConst(id, _, eq_e, _, _, _) =>
+            k0_view_cast(env, ctx, e, K0Const(id), ty, eq_e, trivial),
+        HTSort(l, eq_e, _, _, _) =>
+            k0_view_cast(env, ctx, e, K0Sort(l), ty, eq_e, trivial),
+        HTPi(dom, cod, l1, l2, eq_e, eq_ty, h1, h2) =>
+            k0_view_cast(env, ctx, e, K0Pi(dom, cod), ty, eq_e, Exists(l1, Exists(l2, ⟨Exists(k, h1), ⟨Exists(k, h2), j(eq_ty, λ t _ => K0DefEqTy(env, ctx, t, ty), conv)⟩⟩))),
+        HTLam(dom, body, _, _, eq_e, _, _, _) =>
+            k0_view_cast(env, ctx, e, K0Lam(dom, body), ty, eq_e, trivial),
+        HTApp(fun_, arg, dom, cod, eq_e, _, h1, h2) =>
+            k0_view_cast(env, ctx, e, K0App(fun_, arg), ty, eq_e, Exists(dom, Exists(cod, ⟨Exists(k, h1), Exists(k, h2)⟩))),
+    }
+}
+
+theorem k0_view_pair_unit(env: List<Option<K0Decl>>, k: Nat, ctx: List<K0Expr>, e, raw, ty: K0Expr,
+    step: HasTypePairUnitStep(env, K0Valid(k, env), ctx, e, raw), conv: K0DefEqTy(env, ctx, raw, ty)):
+    K0TypingView(env, ctx, e, ty) {
+    match step {
+        HTSigma(a, b, l1, l2, eq_e, _, h1, h2) =>
+            k0_view_cast(env, ctx, e, K0Sigma(a, b), ty, eq_e, Exists(l1, Exists(l2, ⟨Exists(k, h1), Exists(k, h2)⟩))),
+        HTPair(d, eq_e, _, _, _, _, _) =>
+            k0_view_cast(env, ctx, e, K0Pair(d.aT, d.bT, d.x, d.y), ty, eq_e, trivial),
+        HTFst(p, aT, bT, eq_e, _, h1) =>
+            k0_view_cast(env, ctx, e, K0Fst(p), ty, eq_e, Exists(aT, Exists(bT, Exists(k, h1)))),
+        HTSnd(p, aT, bT, eq_e, _, h1) =>
+            k0_view_cast(env, ctx, e, K0Snd(p), ty, eq_e, Exists(aT, Exists(bT, Exists(k, h1)))),
+        HTUnit(l, bound, eq_e, _, _) =>
+            k0_view_cast(env, ctx, e, K0Unit(l), ty, eq_e, bound),
+        HTTriv(l, bound, eq_e, _, _) =>
+            k0_view_cast(env, ctx, e, K0Triv(l), ty, eq_e, bound),
+        HTEmpty(l, bound, eq_e, _, _) =>
+            k0_view_cast(env, ctx, e, K0Empty(l), ty, eq_e, bound),
+        HTElimEmpty(m, s, ls, lm, eq_e, eq_ty, h1, h2) =>
+            k0_view_cast(env, ctx, e, K0ElimEmpty(m, s), ty, eq_e, Exists(ls, Exists(lm, ⟨Exists(k, h1), ⟨Exists(k, h2), j(eq_ty, λ t _ => K0DefEqTy(env, ctx, t, ty), conv)⟩⟩))),
+    }
+}
+
+theorem k0_view_sum(env: List<Option<K0Decl>>, k: Nat, ctx: List<K0Expr>, e, raw, ty: K0Expr,
+    step: HasTypeSumStep(env, K0Valid(k, env), ctx, e, raw), conv: K0DefEqTy(env, ctx, raw, ty)):
+    K0TypingView(env, ctx, e, ty) {
+    match step {
+        HTSum(a, b, l1, l2, eq_e, _, h1, h2) =>
+            k0_view_cast(env, ctx, e, K0Sum(a, b), ty, eq_e, Exists(l1, Exists(l2, ⟨Exists(k, h1), Exists(k, h2)⟩))),
+        HTInl(a, b, x, _, _, eq_e, eq_ty, _, _, h3) =>
+            k0_view_cast(env, ctx, e, K0Inl(a, b, x), ty, eq_e, ⟨Exists(k, h3), j(eq_ty, λ t _ => K0DefEqTy(env, ctx, t, ty), conv)⟩),
+        HTInr(a, b, y, _, _, eq_e, eq_ty, _, _, h3) =>
+            k0_view_cast(env, ctx, e, K0Inr(a, b, y), ty, eq_e, ⟨Exists(k, h3), j(eq_ty, λ t _ => K0DefEqTy(env, ctx, t, ty), conv)⟩),
+        HTCase(d, eq_e, eq_ty, h1, h2, h3, h4) =>
+            k0_view_cast(env, ctx, e, K0Case(d.m, d.cl, d.cr, d.s), ty, eq_e, Exists(d, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨Exists(k, h1), ⟨Exists(k, h2), ⟨Exists(k, h3), ⟨Exists(k, h4), j(eq_ty, λ t _ => K0DefEqTy(env, ctx, t, ty), conv)⟩⟩⟩⟩⟩⟩⟩⟩)),
+    }
+}
+
+theorem k0_view_nat_id(env: List<Option<K0Decl>>, k: Nat, ctx: List<K0Expr>, e, raw, ty: K0Expr,
+    step: HasTypeNatIdStep(env, K0Valid(k, env), ctx, e, raw), conv: K0DefEqTy(env, ctx, raw, ty)):
+    K0TypingView(env, ctx, e, ty) {
+    match step {
+        HTNat(eq_e, _, _) =>
+            k0_view_cast(env, ctx, e, K0Nat, ty, eq_e, trivial),
+        HTZero(eq_e, _, _) =>
+            k0_view_cast(env, ctx, e, K0Zero, ty, eq_e, trivial),
+        HTNatLit(n, eq_e, _, _) =>
+            k0_view_cast(env, ctx, e, K0NatLit(n), ty, eq_e, trivial),
+        HTSucc(n, eq_e, _, h1) =>
+            k0_view_cast(env, ctx, e, K0Succ(n), ty, eq_e, Exists(k, h1)),
+        HTElimNat(d, eq_e, eq_ty, h1, h2, h3, h4) =>
+            k0_view_cast(env, ctx, e, K0ElimNat(d.m, d.base, d.st, d.s), ty, eq_e, Exists(d.lm, ⟨Exists(k, h1), ⟨Exists(k, h2), ⟨Exists(k, h3), ⟨Exists(k, h4), j(eq_ty, λ t _ => K0DefEqTy(env, ctx, t, ty), conv)⟩⟩⟩⟩)),
+        HTId(aTy, lhs, rhs, l, eq_e, _, h1, h2, h3) =>
+            k0_view_cast(env, ctx, e, K0Id(aTy, lhs, rhs), ty, eq_e, Exists(l, ⟨Exists(k, h1), ⟨Exists(k, h2), Exists(k, h3)⟩⟩)),
+        HTRefl(aTy, a, _, eq_e, eq_ty, _, h2) =>
+            k0_view_cast(env, ctx, e, K0Refl(aTy, a), ty, eq_e, ⟨Exists(k, h2), j(eq_ty, λ t _ => K0DefEqTy(env, ctx, t, ty), conv)⟩),
+        HTJ(d, eq_e, eq_ty, h1, h2, h3) =>
+            k0_view_cast(env, ctx, e, K0J(d.m, d.base, d.eq), ty, eq_e, Exists(d, ⟨refl, ⟨refl, ⟨refl, ⟨Exists(k, h1), ⟨Exists(k, h2), ⟨Exists(k, h3), j(eq_ty, λ t _ => K0DefEqTy(env, ctx, t, ty), conv)⟩⟩⟩⟩⟩⟩)),
+    }
+}
+
+theorem k0_view_irr(env: List<Option<K0Decl>>, k: Nat, ctx: List<K0Expr>, e, raw, ty: K0Expr,
+    step: HasTypeIrrStep(env, K0Valid(k, env), ctx, e, raw), conv: K0DefEqTy(env, ctx, raw, ty)):
+    K0TypingView(env, ctx, e, ty) {
+    match step {
+        HTSEq(aTy, lhs, rhs, l, eq_e, _, h1, h2, h3) =>
+            k0_view_cast(env, ctx, e, K0SEq(aTy, lhs, rhs), ty, eq_e, Exists(l, ⟨Exists(k, h1), ⟨Exists(k, h2), Exists(k, h3)⟩⟩)),
+        HTSRefl(aTy, a, _, eq_e, _, _, _) =>
+            k0_view_cast(env, ctx, e, K0SRefl(aTy, a), ty, eq_e, trivial),
+        HTSEmpty(l, bound, eq_e, _, _) =>
+            k0_view_cast(env, ctx, e, K0SEmpty(l), ty, eq_e, bound),
+        HTElimSEmpty(m, s, ls, lm, eq_e, eq_ty, h1, h2) =>
+            k0_view_cast(env, ctx, e, K0ElimSEmpty(m, s), ty, eq_e, Exists(ls, Exists(lm, ⟨Exists(k, h1), ⟨Exists(k, h2), j(eq_ty, λ t _ => K0DefEqTy(env, ctx, t, ty), conv)⟩⟩))),
+        HTSquash(aTy, l, eq_e, _, h1) =>
+            k0_view_cast(env, ctx, e, K0Squash(aTy), ty, eq_e, Exists(l, Exists(k, h1))),
+        HTMkSquash(aTy, a, _, eq_e, _, _, _) =>
+            k0_view_cast(env, ctx, e, K0MkSquash(aTy, a), ty, eq_e, trivial),
+        HTElimSquash(d, eq_e, eq_ty, h1, h2, _) =>
+            k0_view_cast(env, ctx, e, K0ElimSquash(d.m, d.c, d.s), ty, eq_e, Exists(d.srcTy, Exists(d.lm, ⟨Exists(k, h1), ⟨Exists(k, h2), j(eq_ty, λ t _ => K0DefEqTy(env, ctx, t, ty), conv)⟩⟩))),
+        HTUnsquashEmpty(s, _, eq_e, _, _) =>
+            k0_view_cast(env, ctx, e, K0UnsquashEmpty(s), ty, eq_e, trivial),
+    }
+}
+
+theorem k0_view_tree(env: List<Option<K0Decl>>, k: Nat, ctx: List<K0Expr>, e, raw, ty: K0Expr,
+    step: HasTypeTreeStep(env, K0Valid(k, env), ctx, e, raw), conv: K0DefEqTy(env, ctx, raw, ty)):
+    K0TypingView(env, ctx, e, ty) {
+    match step {
+        HTW(shape, pos, l1, l2, eq_e, _, h1, h2) =>
+            k0_view_cast(env, ctx, e, K0W(shape, pos), ty, eq_e, Exists(l1, Exists(l2, ⟨Exists(k, h1), Exists(k, h2)⟩))),
+        HTSup(d, eq_e, eq_ty, _, _, h3, h4) =>
+            k0_view_cast(env, ctx, e, K0Sup(d.shape, d.pos, d.x, d.f), ty, eq_e, ⟨Exists(k, h3), ⟨Exists(k, h4), j(eq_ty, λ t _ => K0DefEqTy(env, ctx, t, ty), conv)⟩⟩),
+        HTElimW(d, eq_e, eq_ty, h1, h2, h3) =>
+            k0_view_cast(env, ctx, e, K0ElimW(d.m, d.st, d.s), ty, eq_e, Exists(d, ⟨refl, ⟨refl, ⟨refl, ⟨Exists(k, h1), ⟨Exists(k, h2), ⟨Exists(k, h3), j(eq_ty, λ t _ => K0DefEqTy(env, ctx, t, ty), conv)⟩⟩⟩⟩⟩⟩)),
+        HTWf(l, shape, arity, eq_e, _, lt_max, h1, h2) =>
+            k0_view_cast(env, ctx, e, K0Wf(l, shape, arity), ty, eq_e, ⟨lt_max, ⟨Exists(k, h1), Exists(k, h2)⟩⟩),
+        HTSupf(d, eq_e, eq_ty, _, _, _, h3, h4) =>
+            k0_view_cast(env, ctx, e, K0Supf(d.l, d.shape, d.arity, d.x, d.cs), ty, eq_e, ⟨Exists(k, h3), ⟨Exists(k, h4), j(eq_ty, λ t _ => K0DefEqTy(env, ctx, t, ty), conv)⟩⟩),
+        HTElimWf(d, eq_e, eq_ty, h1, h2, h3) =>
+            k0_view_cast(env, ctx, e, K0ElimWf(d.m, d.st, d.s), ty, eq_e, Exists(d, ⟨refl, ⟨refl, ⟨refl, ⟨Exists(k, h1), ⟨Exists(k, h2), ⟨Exists(k, h3), j(eq_ty, λ t _ => K0DefEqTy(env, ctx, t, ty), conv)⟩⟩⟩⟩⟩⟩)),
+    }
+}
+
+// Only conversion changes the type without specifying a head. Accumulating
+// conversions here keeps all constructor cases independent of the induction.
+theorem k0_typing_view_at(env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, ty: K0Expr, n: Nat):
+    (raw: K0Expr) → K0Valid(n, env, ctx, JHasType(e, raw)) → K0DefEqTy(env, ctx, raw, ty) →
+    K0TypingView(env, ctx, e, ty) {
+    match n {
+        Zero => λ _ h _ => false_elim(h),
+        Succ(k) => λ raw step conv => match step {
+            HTBase(s) => k0_view_base(env, k, ctx, e, raw, ty, s, conv),
+            HTPairUnit(s) => k0_view_pair_unit(env, k, ctx, e, raw, ty, s, conv),
+            HTSumGroup(s) => k0_view_sum(env, k, ctx, e, raw, ty, s, conv),
+            HTNatId(s) => k0_view_nat_id(env, k, ctx, e, raw, ty, s, conv),
+            HTIrr(s) => k0_view_irr(env, k, ctx, e, raw, ty, s, conv),
+            HTTree(s) => k0_view_tree(env, k, ctx, e, raw, ty, s, conv),
+            HTConv(t, ht, heq) => k0_typing_view_at(env, ctx, e, ty, k, t, ht,
+                k0_def_eq_ty_trans(env, ctx, t, raw, ty, Exists(k, heq), conv)),
+        },
+    }
+}
+
+// Every rule has either a context premise or a smaller typing derivation
+// in the original context. For natural elimination use the scrutinee.
+theorem k0_ctx_wf_of_has_type_at(env: List<Option<K0Decl>>, ctx: List<K0Expr>, n: Nat):
+    (e, ty: K0Expr) → K0Valid(n, env, ctx, JHasType(e, ty)) → K0CtxWF(env, ctx) {
+    match n {
+        Zero => λ _ _ h => false_elim(h),
+        Succ(k) => λ e ty step => {
+            have ih = k0_ctx_wf_of_has_type_at(env, ctx, k);
+            match step {
+                HTBase(s) => match s {
+                    HTVar(_, _, wf, _) => Exists(k, wf),
+                    HTConst(_, _, _, _, wf, _) => Exists(k, wf),
+                    HTSort(_, _, _, wf, _) => Exists(k, wf),
+                    HTPi(dom, _, l1, _, _, _, h1, _) => ih(dom, K0Sort(l1), h1),
+                    HTLam(dom, _, _, l1, _, _, h1, _) => ih(dom, K0Sort(l1), h1),
+                    HTApp(fun_, _, dom, cod, _, _, h1, _) => ih(fun_, K0Pi(dom, cod), h1),
+                },
+                HTPairUnit(s) => match s {
+                    HTSigma(a, _, l1, _, _, _, h1, _) => ih(a, K0Sort(l1), h1),
+                    HTPair(d, _, _, h1, _, _, _) => ih(d.aT, K0Sort(d.l1), h1),
+                    HTFst(p, aT, bT, _, _, h1) => ih(p, K0Sigma(aT, bT), h1),
+                    HTSnd(p, aT, bT, _, _, h1) => ih(p, K0Sigma(aT, bT), h1),
+                    HTUnit(_, _, _, _, wf) => Exists(k, wf),
+                    HTTriv(_, _, _, _, wf) => Exists(k, wf),
+                    HTEmpty(_, _, _, _, wf) => Exists(k, wf),
+                    HTElimEmpty(_, s, ls, _, _, _, h1, _) => ih(s, K0Empty(ls), h1),
+                },
+                HTSumGroup(s) => match s {
+                    HTSum(a, _, l1, _, _, _, h1, _) => ih(a, K0Sort(l1), h1),
+                    HTInl(a, _, _, l1, _, _, _, h1, _, _) => ih(a, K0Sort(l1), h1),
+                    HTInr(a, _, _, l1, _, _, _, h1, _, _) => ih(a, K0Sort(l1), h1),
+                    HTCase(d, _, _, h1, _, _, _) => ih(d.s, K0Sum(d.lTy, d.rTy), h1),
+                },
+                HTNatId(s) => match s {
+                    HTNat(_, _, wf) => Exists(k, wf),
+                    HTZero(_, _, wf) => Exists(k, wf),
+                    HTNatLit(_, _, _, wf) => Exists(k, wf),
+                    HTSucc(n, _, _, h1) => ih(n, K0Nat, h1),
+                    HTElimNat(d, _, _, _, _, _, h4) => ih(d.s, K0Nat, h4),
+                    HTId(aTy, _, _, l, _, _, h1, _, _) => ih(aTy, K0Sort(l), h1),
+                    HTRefl(aTy, _, l, _, _, h1, _) => ih(aTy, K0Sort(l), h1),
+                    HTJ(d, _, _, h1, _, _) => ih(d.eq, K0Id(d.aTy, d.lhs, d.rhs), h1),
+                },
+                HTIrr(s) => match s {
+                    HTSEq(aTy, _, _, l, _, _, h1, _, _) => ih(aTy, K0Sort(l), h1),
+                    HTSRefl(aTy, _, l, _, _, h1, _) => ih(aTy, K0Sort(l), h1),
+                    HTSEmpty(_, _, _, _, wf) => Exists(k, wf),
+                    HTElimSEmpty(_, s, ls, _, _, _, h1, _) => ih(s, K0SEmpty(ls), h1),
+                    HTSquash(aTy, l, _, _, h1) => ih(aTy, K0Sort(l), h1),
+                    HTMkSquash(aTy, _, l, _, _, h1, _) => ih(aTy, K0Sort(l), h1),
+                    HTElimSquash(d, _, _, h1, _, _) => ih(d.s, K0Squash(d.srcTy), h1),
+                    HTUnsquashEmpty(s, l, _, _, h1) => ih(s, K0Squash(K0Empty(l)), h1),
+                },
+                HTTree(s) => match s {
+                    HTW(shape, _, l1, _, _, _, h1, _) => ih(shape, K0Sort(l1), h1),
+                    HTSup(d, _, _, h1, _, _, _) => ih(d.shape, K0Sort(d.l1), h1),
+                    HTElimW(d, _, _, h1, _, _) => ih(d.s, K0W(d.shape, d.pos), h1),
+                    HTWf(l, shape, _, _, _, _, h1, _) => ih(shape, K0Sort(l), h1),
+                    HTSupf(d, _, _, _, h1, _, _, _) => ih(d.shape, K0Sort(d.l), h1),
+                    HTElimWf(d, _, _, h1, _, _) => ih(d.s, K0Wf(d.l, d.shape, d.arity), h1),
+                },
+                HTConv(t, ht, _) => ih(e, t, ht),
+            }
+        },
+    }
+}
+
+theorem k0_ctx_wf_of_has_type(env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, ty: K0Expr,
+    h: K0HasType(env, ctx, e, ty)): K0CtxWF(env, ctx) {
+    k0_ctx_wf_of_has_type_at(env, ctx, h.witness, e, ty, h.proof)
+}
+
+// At the universe ceiling, IsType can also hold for the top sort or a Pi
+// without a sort judgment for the entire Pi. Keep both alternatives.
+fn K0TypeView(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a: K0Expr) → Type {
+    Exists<Nat>(λ l => K0HasType(env, ctx, a, K0Sort(l))) ∨
+        ((a = K0Sort(k0_max_level())) ∨
+         Exists<K0Expr>(λ d => Exists<K0Expr>(λ c => (a = K0Pi(d, c)) ∧
+             (Exists<Nat>(λ l1 => K0HasType(env, ctx, d, K0Sort(l1))) ∧ K0IsType(env, k0_ctx_push(ctx, d), c)))))
+}
+
+fn K0DefEqRegular(env: List<Option<K0Decl>>) → Type {
+    (ctx: List<K0Expr>) → (ty, a, b: K0Expr) →
+    K0DefEq(env, ctx, ty, a, b) → K0HasType(env, ctx, a, ty) ∧ K0HasType(env, ctx, b, ty)
+}
+
+// Track both endpoints so symmetry is just a swap. In TopPi the last premise
+// is essential for the right codomain in its own extended context.
+theorem k0_type_views_at(env: List<Option<K0Decl>>, reg: K0DefEqRegular(env), ctx: List<K0Expr>, n: Nat):
+    (a, b: K0Expr) → K0Valid(n, env, ctx, JDefEqTy(a, b)) → K0TypeView(env, ctx, a) ∧ K0TypeView(env, ctx, b) {
+    match n {
+        Zero => λ _ _ h => false_elim(h),
+        Succ(k) => λ a b h => match h {
+            DETyOfSort(l, h1) => {
+                have p = reg(ctx, K0Sort(l), a, b, Exists(k, h1));
+                ⟨Inl(Exists(l, p.left)), Inl(Exists(l, p.right))⟩
+            },
+            DETyTopSort(ea, eb, _) => ⟨Inr(Inl(ea)), Inr(Inl(eb))⟩,
+            DETyTopPi(l, d1, d2, c1, c2, ea, eb, h1, h2, h3) => {
+                have p = reg(ctx, K0Sort(l), d1, d2, Exists(k, h1));
+                have hc = k0_is_type_left(env, k0_ctx_push(ctx, d1), c1, c2, Exists(k, h2));
+                ⟨Inr(Inr(Exists(d1, Exists(c1, ⟨ea, ⟨Exists(l, p.left), hc⟩⟩)))),
+                 Inr(Inr(Exists(d2, Exists(c2, ⟨eb, ⟨Exists(l, p.right), Exists(k, h3)⟩⟩))))⟩
+            },
+            DETySymm(h1) => {
+                have p = k0_type_views_at(env, reg, ctx, k, b, a, h1);
+                ⟨p.right, p.left⟩
+            },
+            DETyTrans(mid, h1, h2) =>
+                ⟨k0_type_views_at(env, reg, ctx, k, a, mid, h1).left,
+                 k0_type_views_at(env, reg, ctx, k, mid, b, h2).right⟩,
+        },
+    }
+}
+
+theorem k0_is_type_inv(env: List<Option<K0Decl>>, reg: K0DefEqRegular(env),
+    ctx: List<K0Expr>, a: K0Expr, h: K0IsType(env, ctx, a)): K0TypeView(env, ctx, a) {
+    k0_type_views_at(env, reg, ctx, h.witness, a, a, h.proof).left
+}
+
+fn K0NeedsSort(a: K0Expr) → Type {
+    match a {
+        K0Sort(_) => False,
+        K0Pi(_, _) => False,
+        _ => True,
+    }
+}
+
+theorem k0_is_type_has_sort(env: List<Option<K0Decl>>, reg: K0DefEqRegular(env),
+    ctx: List<K0Expr>, a: K0Expr, h: K0IsType(env, ctx, a), ordinary: K0NeedsSort(a)):
+    Exists<Nat>(λ l => K0HasType(env, ctx, a, K0Sort(l))) {
+    match k0_is_type_inv(env, reg, ctx, a, h) {
+        Inl(p) => p,
+        Inr(Inl(eq)) => false_elim(j(eq, λ x _ => K0NeedsSort(x), ordinary)),
+        Inr(Inr(p)) => false_elim(j(p.proof.proof.left, λ x _ => K0NeedsSort(x), ordinary)),
+    }
+}

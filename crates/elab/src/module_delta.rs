@@ -111,6 +111,15 @@ impl ItemSlice {
     }
 }
 
+/// A refused [`Elaborator::check_module_delta_only`]: the module's errors,
+/// and the forced names the pass met, which it elaborated whatever else it
+/// refused.
+#[derive(Debug)]
+pub struct OnlyRefused {
+    pub errors: Vec<ElabError>,
+    pub met: std::collections::BTreeSet<String>,
+}
+
 /// What a sliced pass did with the previous delta's items.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SliceReport {
@@ -857,6 +866,7 @@ impl Elaborator {
     ) -> Result<(ModuleDelta, SliceReport), Vec<ElabError>> {
         self.check_module_delta_only(module, src, dependencies, previous, Default::default())
             .map(|(delta, report, _)| (delta, report))
+            .map_err(|refused| refused.errors)
     }
 
     /// Like [`Self::elab_module_source`] (stopping at the first error), but
@@ -897,7 +907,9 @@ impl Elaborator {
     /// (`item_timing_name`), and naming any member of a mutual measure
     /// group elaborates the group. The third result is the set of forced
     /// names the pass met; a caller that named something not in this module
-    /// reads the difference.
+    /// reads the difference. A refusal says the same of the names it met:
+    /// a pass that refused another item still elaborated the named ones,
+    /// and its caller says how each of them fared.
     pub fn check_module_delta_only(
         &mut self,
         module: &str,
@@ -905,7 +917,7 @@ impl Elaborator {
         dependencies: ModuleDependencyIdentity,
         previous: &ModuleDelta,
         force: std::collections::BTreeSet<String>,
-    ) -> Result<(ModuleDelta, SliceReport, std::collections::BTreeSet<String>), Vec<ElabError>> {
+    ) -> Result<(ModuleDelta, SliceReport, std::collections::BTreeSet<String>), OnlyRefused> {
         assert!(self.pass.slice_plan.is_none(), "sliced module checks are not nested");
         self.pass.slice_plan = Some(SlicePlan {
             previous: Rc::new(previous.clone()),
@@ -917,7 +929,10 @@ impl Elaborator {
         });
         let result = self.check_module_delta(module, src, dependencies);
         let plan = self.pass.slice_plan.take().expect("the slice plan was installed");
-        result.map(|delta| (delta, plan.report, plan.met))
+        match result {
+            Ok(delta) => Ok((delta, plan.report, plan.met)),
+            Err(errors) => Err(OnlyRefused { errors, met: plan.met }),
+        }
     }
 
     /// [`Self::check_module_delta_refusing`] with a previous delta of the

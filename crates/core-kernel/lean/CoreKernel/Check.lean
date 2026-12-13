@@ -111,9 +111,9 @@ def sameExprFuel (n : Nat) (a b : Expr) : Option { r : Nat // r ≤ n } :=
     | _, _ => none
 termination_by n
 
-/-- Bounded structural equality (at most 256 nodes visited; safe on shared DAGs). -/
+/-- Bounded structural equality (at most 65536 nodes visited; safe on shared DAGs). -/
 @[inline] def sameExpr (a b : Expr) : Bool :=
-  (sameExprFuel 256 a b).isSome
+  (sameExprFuel 65536 a b).isSome
 
 theorem sameExprFuel_eq : ∀ n {a b : Expr} {r : { r : Nat // r ≤ n }},
     sameExprFuel n a b = some r → a = b := by
@@ -181,9 +181,9 @@ theorem sameExprFuel_eq : ∀ n {a b : Expr} {r : { r : Nat // r ≤ n }},
 
 theorem sameExpr_eq {a b : Expr} (h : sameExpr a b = true) : a = b := by
   unfold sameExpr at h
-  cases hsf : sameExprFuel 256 a b with
+  cases hsf : sameExprFuel 65536 a b with
   | none => rw [hsf] at h; cases h
-  | some r => exact sameExprFuel_eq 256 hsf
+  | some r => exact sameExprFuel_eq 65536 hsf
 
 /-- True when any `IsType` / `SemIsType` judgment for `e` guarantees a small `Sort l`
     (i.e. `e` is neither a top `Sort` nor a top-level `Pi`). Used to soundly elide
@@ -207,6 +207,18 @@ theorem sameExpr_eq {a b : Expr} (h : sameExpr a b = true) : a = b := by
   | .squash _ | .mkSquash _ _
   | .w _ _ | .sup _ _ _ _ | .wf _ _ _ | .supf _ _ _ _ _ => true
   | _ => false
+
+/-- Given a defined δ-head, look through applications for a projection or
+    recursor. Unblocking a lookup can reveal the other side unchanged. -/
+def underEliminator : Expr → Bool
+  | .app f _ => underEliminator f
+  | .const _ => false
+  | _ => true
+
+/-- Choose which side takes one δ-step. Equal heads still try congruence first. -/
+def unfoldLeft (a b : Expr) (ca cb : UInt32) : Bool :=
+  let left := underEliminator a
+  if left == underEliminator b then decide (ca > cb) else left
 
 mutual
 
@@ -274,7 +286,7 @@ def isDefEq (env : Env) (ctx : Ctx) (a b ty : Expr) (fuel : Nat) : FuelRes Bool 
     -- Universe elements: compare as types.
     | .sort _ => isDefEqTy env ctx a b r1
 
-    -- Function η (with newer-head chase before expanding).
+    -- Function η (with δ-head chase before expanding).
     | .pi dom cod =>
       bindF m, r2 ← tryMeetBeforeEta env ctx a b r1;
       match m with
@@ -284,7 +296,7 @@ def isDefEq (env : Env) (ctx : Ctx) (a b ty : Expr) (fuel : Nat) : FuelRes Bool 
         let rhs := match b0 with | .lam _ body => body | _ => .app (lift b0 1 0) (.var 0)
         isDefEq env (ctx.push dom) lhs rhs cod r2
 
-    -- Pair η (with newer-head chase before projecting).
+    -- Pair η (with δ-head chase before projecting).
     | .sigma fstTy sndTy =>
       bindF m, r2 ← tryMeetBeforeEta env ctx a b r1;
       match m with
@@ -361,7 +373,7 @@ def isDefEq (env : Env) (ctx : Ctx) (a b ty : Expr) (fuel : Nat) : FuelRes Bool 
           okFuel ne.isSome r3
 termination_by fuel
 
-/-- Chase newer defined heads before η-expanding `Pi` or `Sigma`. -/
+/-- Chase defined heads before η-expanding `Pi` or `Sigma`. -/
 def tryMeetBeforeEta (env : Env) (ctx : Ctx) (a b : Expr) (fuel : Nat) :
     FuelRes (Option (Expr × Expr)) fuel :=
   match fuel with
@@ -389,7 +401,7 @@ def tryMeetLoop (env : Env) (ctx : Ctx) (a b : Expr) (fuel : Nat) :
           bindF b1, r3 ← whnf env bNext false r2;
           tryMeetLoop env ctx a1 b1 r3
         | _, _ => okFuel (some (a, b)) r1
-      else if ca > cb then
+      else if unfoldLeft a b ca cb then
         match unfoldHeadOnce env a with
         | some aNext =>
           bindF a1, r1 ← whnf env aNext false fuel';

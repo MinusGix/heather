@@ -12,6 +12,8 @@ CLAUDE.md says when each one applies.
 - `roadmap.md`: the areas, their priority, the milestones.
 - `research-tree-map.md`: living capability & research-tree map (what works today, how the major directions pull on shared foundations, and current cross-cutting unlocks — keep updated as waves/milestones land).
 - `kernel/type-theory-ledger.md`: living ledger of every kernel type former & rule, metatheory status, subsumption/replacement trade-offs, and open kernel-rule issues.
+- [Kernel reduction model](kernel/kernel-model-design.md) explains the probe, run-fold and partial-evaluator proofs with an example and links to their tests.
+- [K0 metatheory in Heather](kernel/k0-metatheory.md) maps the remaining soundness assumptions to Lean proofs and gives the focused replay procedure.
 - `kernel/trust-and-bootstrap-status.md`: end-to-end inventory of Heather's trust & bootstrap stack (`K0`, Lean 4 metatheory, `C0`/`c0_high`, `K0.5` ELF, `Ψ`/`bytes_level`), honest TCB gap audit, and staged roadmap to full verified bootstrap.
 - `native/architecture.md`: one-page current state of the native compiler pipelines (`owned fn`, `bytes_level`, `crates/linked`, `lift-obj`).
 - `tactics/architecture.md`: map of Heather's tactic implementation (`lib/std/tactic/` vs `crates/elab/src/`, `Tac`, registries, compiled-solver direction).
@@ -42,7 +44,7 @@ CLAUDE.md says when each one applies.
 | `itrees/` | Interaction trees and coinductive itrees |
 | `library/` | Library design: algebra, the separation algebra (`separation-algebra-design.md`), orders, division, reals (`creal.md`), float, strings, the parser, lib layout and style |
 | `showcase/` | Checked example programs (`showcases.tsv` lists them) and the prose around them: subtypes, setoids, relational contexts, the calculator |
-| `infrastructure/` | Testing architecture, caches and module images, module DAG builds, `--only`, instrumentation, benchmarking, the WebAssembly build and web editor (`web-build-design.md`) |
+| `infrastructure/` | Testing architecture, caches and module images, module DAG builds, `--only`, instrumentation, benchmarking, the WebAssembly build and web editor (`web-build-design.md`), the command-line frontend proposal (`cli-design.md`) |
 | `surveys/` | Paper and outside-system surveys, and whole-library assessments |
 | `delam/` | The type theory (`delam/README.md` says which chapters matter) |
 | `papers/` | The papers the docs and issues read, with an index |

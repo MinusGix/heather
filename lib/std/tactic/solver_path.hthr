@@ -1,0 +1,121 @@
+// Evaluate a call down one known path. Each fact either selects the
+// current arm or changes a coordinate in the remaining expression.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import string;
+import bitvec;
+import tactic;
+import quotation;
+import proof_context;
+
+theorem path_step<A, B>(f: A → B, {x, y: A}, {z: B}, eq: x = y, rest: f(y) = z): f(x) = z {
+    trans(cong_fn(f, eq), rest)
+}
+
+record PathFact { lhs: Handle, rhs: Handle, proof: Expr }
+
+// Read the operands from the actual test. Only these two implications
+// can connect an unsigned comparison to the supplied bound. Neither
+// failure nor success causes a split on the comparison.
+fn path_bound(sc: Handle, e: Expr) → Tac<PathFact> {
+    match <- match_pat(sc, quote_pat(BitVec::unsigned_lt_bit($a, $b))) {
+        None => fail("path: expected an equation", [At(Hd(sc), Tried("guard", "unknown test"))]),
+        Some(m) => {
+            let a <- m.expr("a");
+            let b <- m.expr("b");
+            let yes <- quote_term(BitVec::unsigned_lt_bit_true($a, $b, $e));
+            let p <- match <- infer(yes) as λ _ => Tac<TypedProof> {
+                Accepted(t) => pure(TypedProof(yes, t)),
+                Refused(_) => quote_term(BitVec::unsigned_lt_bit_false($a, $b, $e)).bind(λ no =>
+                    infer(no).bind(λ r => match r {
+                        Accepted(t) => pure(TypedProof(no, t)),
+                        Refused(_) => fail("path: bound does not decide guard", [At(Hd(sc), Tried("guard", "no matching comparison"))]),
+                    })),
+            };
+            match <- view(p.ty) {
+                HEq(_, y) => pure(PathFact(sc, y, p.proof)),
+                _ => fail("path: expected a guard equation", []),
+            }
+        },
+    }
+}
+
+// Use the program's exact spelling when a fact mentions the guard
+// through a transparent alias. Coordinate equations rewrite as written.
+fn path_fact(h: Handle, e: Expr, guard: Handle → Expr → Tac<PathFact>) → Tac<PathFact> {
+    let ty <- infer(e).or_fail("path: ");
+    let v <- view(h);
+    match <- view(ty) {
+        HEq(x, y) => {
+            let lhs <- match v as λ _ => Tac<Handle> {
+                HMatch(sc) => defeq(Hd(sc), Hd(x)).bind(λ ok => pure(match ok { True => sc, False => x })),
+                _ => pure(x),
+            };
+            pure(PathFact(lhs, y, e))
+        },
+        _ => match v {
+            HMatch(sc) => guard(sc, e),
+            _ => fail("path: expected an equation", []),
+        },
+    }
+}
+
+// Reify f(y) through an equation to obtain a term handle. Its head is a
+// beta redex, so unfold contracts that application and any chosen match
+// without opening calls in the selected arm or evaluating other arms.
+fn path_reduct(f, y: Handle) → Tac<Handle> {
+    let app = App(Hd(f), Hd(y));
+    let t <- as_type(Equation(app, app)).or_fail("path: ");
+    match <- view(t) {
+        HEq(l, _) => unfold(l).or_fail("path: "),
+        _ => fail("path: expected an equation for the next expression", []),
+    }
+}
+
+// Both explicit and automatic paths check each motive and construct
+// the same congruence proof. Selection lives in the continuation.
+fn path_advance(h: Handle, eq: PathFact, go: Handle → Tac<Expr>) → Tac<Expr> {
+    let f <- match <- abstract_over(h, Hd(eq.lhs)) as λ _ => Tac<Handle> {
+        Accepted(f) => pure(f),
+        Refused(why) => fail("path: " ++ why, [At(Hd(eq.lhs), Tried("rewrite", "cannot abstract"))]),
+    };
+    let o <- open(f, "_").or_fail("path: ");
+    match o.dependent {
+        False => fail("path: unused equation", [At(eq.proof, Tried("rewrite", "left side missing"))]),
+        True => {
+            let next <- path_reduct(f, eq.rhs);
+            let rest <- go(next);
+            quote_term(path_step(${Hd(f)}, ${eq.proof}, $rest))
+        },
+    }
+}
+
+fn path_steps(h: Handle, facts: List<Expr>, guard: Handle → Expr → Tac<PathFact>) → Tac<Expr> {
+    match facts {
+        Nil => match <- view(h) {
+            HMatch(sc) => fail("path: unresolved guard", [At(Hd(sc), Tried("guard", "no evidence left"))]),
+            _ => quote_term(@logic::eq_rfl(_, ${Hd(h)})),
+        },
+        Cons(e, es) => {
+            let eq <- path_fact(h, e, guard);
+            path_advance(h, eq, λ next => path_steps(next, es, guard))
+        },
+    }
+}
+
+// A forward equation from the original call to the selected result.
+// A domain can replace the reader for non-equational facts. Equations
+// and the checked congruence proof are common to all readers.
+fn follow_path(call: Expr, facts: List<Expr>, guard: Handle → Expr → Tac<PathFact> := path_bound, budget: Nat := 128) → Tac<Expr> {
+    within_requests(budget, {
+        let h <- match call as λ _ => Tac<Handle> {
+            Hd(x) => unfold(x).or_fail("path: "),
+            _ => fail("path: expected a call", []),
+        };
+        let proof <- path_steps(h, facts, guard);
+        quote_term(logic::eq_defn($call, _, $proof))
+    })
+}

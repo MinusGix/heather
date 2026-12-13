@@ -7,7 +7,10 @@
 //! references (docs/native/owned-native-cli.md). The I/O filters
 //! (examples/owned-native/filters.hthr) read real standard input and write
 //! real standard output; one of them allocates its own buffer out of the
-//! arena its ELF reserves (examples/owned-native/fresh.hthr).
+//! arena its ELF reserves (examples/owned-native/fresh.hthr). One routine
+//! matches every checked regular expression's table
+//! (lib/std/text/regex/regex_native.hthr, examples/owned-native/matchers.hthr);
+//! a self-contained matcher carries its own table in its code.
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -22,6 +25,8 @@ const SWAR_TABLE: &str = "examples/owned-native/swar_table.hthr";
 const RECORDS: &str = "examples/owned-native/records.hthr";
 const FRESH: &str = "examples/owned-native/fresh.hthr";
 const ERASED: &str = "examples/owned-native/erased.hthr";
+const REGEX_NATIVE: &str = "lib/std/text/regex/regex_native.hthr";
+const MATCHERS: &str = "examples/owned-native/matchers.hthr";
 
 fn root() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../..") }
 
@@ -621,6 +626,276 @@ int main(void) {
     if (abc[16] != 0x61626380 || abc[17] != 0x000f0000) { puts("schedule abc"); return 17; }
     for (uint64_t n = 0; n < 3000; n += 7) if (sum_down(n) != n * (n + 1) / 2) { printf("sum_down %lu\n", (unsigned long)n); return 7; }
     puts("owned kernels agree with C");
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("main");
+    let linked = Command::new("cc").args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]).arg(&driver).args(&objects).arg("-o").arg(&binary)
+        .output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    let out = Command::new(&binary).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// One routine for every regular expression (lib/std/text/regex/regex_native.hthr):
+// `regex_run` compiled to a `.s` file with its precondition closed, linked
+// from C with the layouts of two checked tables that `heather eval --check`
+// prints, the kernel having decided each printed list is the layout
+// (examples/owned-native/matchers.hthr), and checked against C matchers
+// written by hand on random strings over an alphabet that crosses every
+// class, the empty string and a byte above 127 included.
+#[test]
+fn owned_regex_run_matches_checked_tables_from_c() {
+    let dir = scratch("regex");
+    let assembly = dir.join("regex_run.s");
+    let stdout = compiled_in(REGEX_NATIVE, "regex_run", &["--asm", assembly.to_str().unwrap()]);
+    let declaration = "uint64_t regex_run(const uint64_t *classes, uint64_t classes_len, const uint64_t *words, uint64_t words_len, const uint8_t *s, uint64_t s_len);";
+    assert!(stdout.contains(declaration), "{stdout}");
+    let text = std::fs::read_to_string(&assembly).unwrap();
+    assert!(text.contains("# precondition: closed (`regex_native_regex_run_pres_total`"), "{text}");
+    let layout = |term: &str| -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())
+            .args(["eval", MATCHERS, term, "--check"]).args(heather_cli::showcase::native_image_args())
+            .output().unwrap();
+        let printed = String::from_utf8_lossy(&out.stdout).into_owned();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{term}: {printed}\n{said}");
+        assert!(said.contains(&format!("checked `{term}`")), "{term}: {said}");
+        let numbers: Vec<u64> = printed.trim().trim_start_matches('[').trim_end_matches(']').split(',')
+            .map(|n| n.trim().parse().expect("a number")).collect();
+        numbers.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")
+    };
+    let (hex_classes, hex_words) = (layout("hex::table().classes()"), layout("hex::table().flat()"));
+    let (ident_classes, ident_words) = (layout("ident::table().classes()"), layout("ident::table().flat()"));
+    let driver = dir.join("main.c");
+    std::fs::write(&driver, format!(r#"
+#include <stdint.h>
+#include <stdio.h>
+#include <stddef.h>
+uint64_t regex_run(const uint64_t *classes, uint64_t classes_len, const uint64_t *words, uint64_t words_len, const uint8_t *s, uint64_t s_len);
+static const uint64_t hex_classes[] = {{{hex_classes}}};
+static const uint64_t hex_words[] = {{{hex_words}}};
+static const uint64_t ident_classes[] = {{{ident_classes}}};
+static const uint64_t ident_words[] = {{{ident_words}}};
+#define LEN(a) (sizeof(a) / sizeof((a)[0]))
+
+static int is_hex(uint8_t b) {{ return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f'); }}
+static int is_lower(uint8_t b) {{ return b >= 'a' && b <= 'z'; }}
+static uint64_t hex_ref(const uint8_t *s, size_t n) {{
+    if (n == 0) return 0;
+    for (size_t i = 0; i < n; ++i) if (!is_hex(s[i])) return 0;
+    return 1;
+}}
+static uint64_t ident_ref(const uint8_t *s, size_t n) {{
+    if (n == 0 || !(is_lower(s[0]) || s[0] == '_')) return 0;
+    for (size_t i = 1; i < n; ++i) if (!(is_lower(s[i]) || (s[i] >= '0' && s[i] <= '9') || s[i] == '_')) return 0;
+    return 1;
+}}
+
+static uint64_t state = 1;
+static uint64_t next(void) {{ state = state * UINT64_C(6364136223846793005) + 1; return state >> 33; }}
+
+int main(void) {{
+    if (LEN(hex_classes) != 256 || LEN(ident_classes) != 256) {{ puts("a class list is not 256 long"); return 2; }}
+    static const uint8_t alphabet[] = "/09:`afgz{{_A \xff";
+    uint8_t buf[16];
+    unsigned hex_hits = 0, ident_hits = 0;
+    for (unsigned t = 0; t < 100000; ++t) {{
+        size_t n = next() % 12;
+        for (size_t i = 0; i < n; ++i) buf[i] = alphabet[next() % (sizeof alphabet - 1)];
+        uint64_t h = regex_run(hex_classes, LEN(hex_classes), hex_words, LEN(hex_words), buf, n);
+        uint64_t d = regex_run(ident_classes, LEN(ident_classes), ident_words, LEN(ident_words), buf, n);
+        if (h != hex_ref(buf, n)) {{ printf("hex: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)h); return 3; }}
+        if (d != ident_ref(buf, n)) {{ printf("ident: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)d); return 4; }}
+        hex_hits += (unsigned)h;
+        ident_hits += (unsigned)d;
+    }}
+    // Both answers occur, so neither matcher passes by answering one way.
+    if (hex_hits < 1000 || hex_hits > 99000 || ident_hits < 1000 || ident_hits > 99000) {{ printf("hits %u %u\n", hex_hits, ident_hits); return 5; }}
+    printf("regex_run agrees with C: %u and %u matches\n", hex_hits, ident_hits);
+    return 0;
+}}
+"#)).unwrap();
+    let binary = dir.join("main");
+    let linked = Command::new("cc").args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]).arg(&driver).arg(&assembly).arg("-o").arg(&binary)
+        .output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    let out = Command::new(&binary).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// Self-contained matchers (`native_matcher def`, examples/owned-native/matchers.hthr):
+// `hex_run` and `ident_run` carry their tables in their code, so C passes
+// only the bytes; each agrees with a C matcher written by hand on random
+// strings over an alphabet crossing every class, and on every single byte.
+// `hex_scan` and `ident_scan` answer the longest matching prefix (0 for
+// none, its length plus one otherwise) and agree with C scanners the same way.
+#[test]
+fn owned_native_matchers_carry_their_tables() {
+    let dir = scratch("matchers");
+    let mut objects = Vec::new();
+    for name in ["hex_run", "ident_run", "hex_scan", "ident_scan"] {
+        let assembly = dir.join(format!("{name}.s"));
+        let stdout = compiled_in(MATCHERS, name, &["--asm", assembly.to_str().unwrap()]);
+        let declaration = format!("uint64_t {name}(const uint8_t *p1, uint64_t p1_len);");
+        assert!(stdout.contains(&declaration), "{stdout}");
+        objects.push(assembly);
+    }
+    let driver = dir.join("main.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+#include <stdio.h>
+#include <stddef.h>
+uint64_t hex_run(const uint8_t *s, uint64_t s_len);
+uint64_t ident_run(const uint8_t *s, uint64_t s_len);
+uint64_t hex_scan(const uint8_t *s, uint64_t s_len);
+uint64_t ident_scan(const uint8_t *s, uint64_t s_len);
+
+static int is_hex(uint8_t b) { return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f'); }
+static int is_lower(uint8_t b) { return b >= 'a' && b <= 'z'; }
+static uint64_t hex_ref(const uint8_t *s, size_t n) {
+    if (n == 0) return 0;
+    for (size_t i = 0; i < n; ++i) if (!is_hex(s[i])) return 0;
+    return 1;
+}
+static uint64_t ident_ref(const uint8_t *s, size_t n) {
+    if (n == 0 || !(is_lower(s[0]) || s[0] == '_')) return 0;
+    for (size_t i = 1; i < n; ++i) if (!(is_lower(s[i]) || (s[i] >= '0' && s[i] <= '9') || s[i] == '_')) return 0;
+    return 1;
+}
+static uint64_t hex_scan_ref(const uint8_t *s, size_t n) {
+    size_t m = 0;
+    while (m < n && is_hex(s[m])) ++m;
+    return m == 0 ? 0 : m + 1;
+}
+static uint64_t ident_scan_ref(const uint8_t *s, size_t n) {
+    if (n == 0 || !(is_lower(s[0]) || s[0] == '_')) return 0;
+    size_t m = 1;
+    while (m < n && (is_lower(s[m]) || (s[m] >= '0' && s[m] <= '9') || s[m] == '_')) ++m;
+    return m + 1;
+}
+
+static uint64_t state = 1;
+static uint64_t next(void) { state = state * UINT64_C(6364136223846793005) + 1; return state >> 33; }
+
+int main(void) {
+    static const uint8_t alphabet[] = "/09:`afgz{_A \xff";
+    uint8_t buf[16];
+    unsigned hex_hits = 0, ident_hits = 0, partial = 0;
+    for (unsigned t = 0; t < 100000; ++t) {
+        size_t n = next() % 12;
+        for (size_t i = 0; i < n; ++i) buf[i] = alphabet[next() % (sizeof alphabet - 1)];
+        uint64_t h = hex_run(buf, n), d = ident_run(buf, n);
+        if (h != hex_ref(buf, n)) { printf("hex: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)h); return 3; }
+        if (d != ident_ref(buf, n)) { printf("ident: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)d); return 4; }
+        uint64_t hs = hex_scan(buf, n), ds = ident_scan(buf, n);
+        if (hs != hex_scan_ref(buf, n)) { printf("hex_scan: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)hs); return 7; }
+        if (ds != ident_scan_ref(buf, n)) { printf("ident_scan: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)ds); return 8; }
+        partial += (hs > 1 && hs < n + 1) + (ds > 1 && ds < n + 1);
+        hex_hits += (unsigned)h;
+        ident_hits += (unsigned)d;
+    }
+    for (unsigned b = 0; b < 256; ++b) {
+        uint8_t c = (uint8_t)b;
+        if (hex_run(&c, 1) != hex_ref(&c, 1) || ident_run(&c, 1) != ident_ref(&c, 1)) { printf("byte %u\n", b); return 6; }
+        if (hex_scan(&c, 1) != hex_scan_ref(&c, 1) || ident_scan(&c, 1) != ident_scan_ref(&c, 1)) { printf("scan byte %u\n", b); return 9; }
+    }
+    if (hex_hits < 1000 || hex_hits > 99000 || ident_hits < 1000 || ident_hits > 99000 || partial < 1000) {
+        printf("hits %u %u, partial prefixes %u\n", hex_hits, ident_hits, partial);
+        return 5;
+    }
+    printf("matchers agree with C: %u and %u matches, %u partial prefixes\n", hex_hits, ident_hits, partial);
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("main");
+    let linked = Command::new("cc").args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]).arg(&driver).args(&objects).arg("-o").arg(&binary)
+        .output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    let out = Command::new(&binary).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// A UTF-8 matcher (`native_matcher def word = "[a-zé€]+"`): `word_run`
+// and `word_scan` agree with a strict C decoder (overlong forms, surrogates
+// and cut sequences rejected) on strings built from whole, cut and invalid
+// spellings.
+#[test]
+fn owned_native_utf8_matcher_agrees_with_a_decoder() {
+    let dir = scratch("utf8_matcher");
+    let mut objects = Vec::new();
+    for name in ["word_run", "word_scan"] {
+        let assembly = dir.join(format!("{name}.s"));
+        let stdout = compiled_in(MATCHERS, name, &["--asm", assembly.to_str().unwrap()]);
+        assert!(stdout.contains(&format!("uint64_t {name}(const uint8_t *p1, uint64_t p1_len);")), "{stdout}");
+        objects.push(assembly);
+    }
+    let driver = dir.join("main.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+#include <stdio.h>
+#include <stddef.h>
+#include <string.h>
+uint64_t word_run(const uint8_t *s, uint64_t s_len);
+uint64_t word_scan(const uint8_t *s, uint64_t s_len);
+
+/* One scalar value off the front, strictly; its length, or 0. */
+static size_t decode(const uint8_t *s, size_t n, uint32_t *out) {
+    if (n == 0) return 0;
+    uint8_t b = s[0];
+    size_t len; uint32_t c, min;
+    if (b < 0x80) { *out = b; return 1; }
+    else if ((b & 0xE0) == 0xC0) { len = 2; c = b & 0x1F; min = 0x80; }
+    else if ((b & 0xF0) == 0xE0) { len = 3; c = b & 0x0F; min = 0x800; }
+    else if ((b & 0xF8) == 0xF0) { len = 4; c = b & 0x07; min = 0x10000; }
+    else return 0;
+    if (n < len) return 0;
+    for (size_t i = 1; i < len; ++i) {
+        if ((s[i] & 0xC0) != 0x80) return 0;
+        c = (c << 6) | (s[i] & 0x3F);
+    }
+    if (c < min || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) return 0;
+    *out = c;
+    return len;
+}
+static int in_set(uint32_t c) { return (c >= 'a' && c <= 'z') || c == 0xE9 || c == 0x20AC; }
+static size_t run_of(const uint8_t *s, size_t n) {
+    size_t i = 0; uint32_t c;
+    for (;;) { size_t l = decode(s + i, n - i, &c); if (l == 0 || !in_set(c)) return i; i += l; }
+}
+static uint64_t word_ref(const uint8_t *s, size_t n) { return n > 0 && run_of(s, n) == n; }
+static uint64_t scan_ref(const uint8_t *s, size_t n) { size_t m = run_of(s, n); return m == 0 ? 0 : m + 1; }
+
+static uint64_t state = 7;
+static uint64_t next(void) { state = state * UINT64_C(6364136223846793005) + 1; return state >> 33; }
+
+int main(void) {
+    static const char *pieces[] = {
+        "a", "q", "z", "\xC3\xA9", "\xE2\x82\xAC", "!", "A", "\xC3", "\xE2\x82", "\xE9",
+        "\xC3\xA8", "\xED\xA0\x80", "\xC0\xA1", "\xF0\x9F\x98\x80", "\x82", "\xF4\x90\x80\x80",
+    };
+    const size_t npieces = sizeof pieces / sizeof pieces[0];
+    uint8_t buf[64];
+    unsigned hits = 0, partial = 0;
+    for (unsigned t = 0; t < 100000; ++t) {
+        size_t n = 0, k = next() % 7;
+        for (size_t i = 0; i < k; ++i) {
+            const char *p = pieces[next() % npieces];
+            size_t l = strlen(p);
+            memcpy(buf + n, p, l);
+            n += l;
+        }
+        uint64_t r = word_run(buf, n), sc = word_scan(buf, n);
+        if (r != word_ref(buf, n)) { printf("word_run: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)r); return 3; }
+        if (sc != scan_ref(buf, n)) { printf("word_scan: %u bytes, answered %lu\n", (unsigned)n, (unsigned long)sc); return 4; }
+        hits += (unsigned)r;
+        partial += sc > 1 && sc < n + 1;
+    }
+    if (hits < 1000 || partial < 1000) { printf("hits %u, partial %u\n", hits, partial); return 5; }
+    printf("utf8 matcher agrees with C: %u matches, %u partial prefixes\n", hits, partial);
     return 0;
 }
 "#).unwrap();

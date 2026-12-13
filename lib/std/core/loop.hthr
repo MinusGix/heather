@@ -20,6 +20,17 @@ import logic;
 import bool;
 import nat;
 
+// Extend a loop invariant from the visited prefix through its current index.
+// The equality also covers machine counters once the increment is proved exact.
+theorem extend_prefix({n, next: Nat}, {P: Nat → Type}, inc: next = n + 1,
+    prev: (i: Nat) → i < n → P(i), here: P(n)): (i: Nat) → i < next → P(i)
+{
+    λ i lt => match Nat::eq_dec(i, n) {
+        Inl(eq) => { rewrite eq; here },
+        Inr(ne) => prev(i, Nat::lt_of_le_of_ne(i, n, rewrite(inc, in := lt), ne)),
+    }
+}
+
 // A state below `s` by the measure `m`.
 record Lower<S>(m: S → Nat, s: S) { next: S, less: ∥m(next) < m(s)∥ }
 

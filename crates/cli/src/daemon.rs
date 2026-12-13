@@ -20,6 +20,7 @@ use heather_cache::merkle::Hash;
 use heather_cache::module_image::SemanticsIdentity;
 use heather_elab::{Elaborator, SemanticImage, stats};
 
+use heather_cache::module_image::ImageFreshness;
 use heather_cli::semantic::{HotCache, SemanticSession, SharedDeltaCache};
 use heather_cli::{expect, loader};
 
@@ -160,7 +161,7 @@ fn env_is_truthy(name: &str) -> bool {
     std::env::var(name).is_ok_and(|v| !v.is_empty() && v != "0" && v != "false")
 }
 
-fn env_disables_daemon() -> bool {
+pub(crate) fn env_disables_daemon() -> bool {
     if env_is_truthy("HEATHER_NO_DAEMON") {
         return true;
     }
@@ -177,25 +178,13 @@ fn env_disables_daemon() -> bool {
 /// when any of these are set, `heather check` runs locally so the exact
 /// process environment takes effect.
 fn has_process_scoped_env() -> bool {
-    const VARS: &[&str] = &[
-        "HEATHER_LIMITS",
-        "HEATHER_LEXER",
-        "HEATHER_LEXER_REPORT",
-        "HEATHER_KERNEL_SELF_CHECKS",
-        "HEATHER_VALUE_METRICS",
-        "HEATHER_RELOCATION_AUDIT",
-        "HEATHER_RELOCATION_DEBUG",
-        "HEATHER_MERKLE_SHARE",
-        "HEATHER_MODULE_WORKERS",
-        "HEATHER_TIMINGS",
-        "HEATHER_TIMINGS_DIR",
-        "HEATHER_ELF_ALLOCATOR",
-        "HEATHER_OPTIMIZE",
-        "HEATHER_OPTIMIZE_TRACE",
-        "HEATHER_READS",
-        "HEATHER_READ_TRACE",
-    ];
-    VARS.iter().any(|k| std::env::var_os(k).is_some())
+    // The list is the spec's: each variable declared `Daemon::Local` in
+    // `args/spec.rs` (`heather help env` shows them).
+    // `HEATHER_LIMITS=off` asks for no rail, so it scopes nothing: the test
+    // runner sets it, under rails of its own, to keep a workspace's default
+    // limits off its children.
+    heather_cli::args::spec::process_scoped_env()
+        .any(|k| std::env::var_os(k).is_some_and(|v| !(k == "HEATHER_LIMITS" && v.to_str().is_some_and(|v| v.trim() == "off"))))
 }
 
 /// Fast client entry point invoked in `main()` BEFORE `one_malloc_arena()` so
@@ -221,7 +210,7 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
             "eval" => REQ_EVAL,
             _ => REQ_REFLECT,
         };
-        return try_native_client_fast_path(req, rest);
+        return try_native_client_fast_path(cmd, req, rest);
     }
     if cmd != "check" {
         return None;
@@ -249,7 +238,8 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
             i += 1;
             continue;
         }
-        if a == "-h" || a == "--help" {
+        // Help, and `-` (stdin is this process's, not the daemon's).
+        if a == "-h" || a == "--help" || a == "-" {
             return None;
         }
         if let Some(s) = a.strip_prefix("--socket=") {
@@ -266,18 +256,10 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
             eprintln!("{}: `--socket` needs a path", color::error_label(color::stderr_enabled()));
             return Some(ExitCode::from(2));
         }
-        // Process-scoped flags (resource limits, batch build planner) run locally.
-        if a == "--limits"
-            || a.starts_with("--limits=")
-            || a == "--build-jobs"
-            || a.starts_with("--build-jobs=")
-            || a == "--build-only"
-            || a == "--build-first"
-            || a == "--build-times"
-            || a == "--unbuilt"
-            || a == "--build-worker"
-            || a == "--fix"
-        {
+        // Process-scoped flags (resource limits, the batch build planner,
+        // `--fix`'s writes) run locally: each is declared `Daemon::Local` in
+        // `args/spec.rs`.
+        if heather_cli::args::forces_local("check", a) {
             return None;
         }
         if a == "--cache" || a == "--accept-stale-images" {
@@ -296,10 +278,7 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
         }
         // Track whether any positional file/dir argument was given; options with
         // a separate value argument skip their value from positional detection.
-        let takes_next = matches!(
-            a.as_str(),
-            "-L" | "--cache-dir" | "--kernel-workers" | "--world" | "--only" | "--timings" | "--item-timings"
-        );
+        let takes_next = heather_cli::args::takes_value("check", a);
         if takes_next {
             forwarded.push(a.clone());
             if let Some(next) = rest.get(i + 1) {
@@ -351,7 +330,7 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
     client_request(&sock, REQ_CHECK, &forwarded, explicit_daemon, allow_railed_spawn)
 }
 
-fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
+fn try_native_client_fast_path(command: &str, req: u8, rest: &[String]) -> Option<ExitCode> {
     let mut explicit_daemon = false;
     let mut no_daemon = env_disables_daemon();
     let mut socket: Option<PathBuf> = None;
@@ -378,7 +357,7 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
         // The resource rail is the process's own, as for `check`: a run
         // that asks for one runs locally under it (the daemon would refuse
         // the flag, and could not apply it to itself).
-        if a == "-h" || a == "--help" || a == "--limits" || a.starts_with("--limits=") {
+        if a == "-h" || a == "--help" || heather_cli::args::forces_local(command, a) {
             return None;
         }
         if let Some(s) = a.strip_prefix("--socket=") {
@@ -394,12 +373,6 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
             }
             eprintln!("{}: `--socket` needs a path", color::error_label(color::stderr_enabled()));
             return Some(ExitCode::from(2));
-        }
-        // Resource limits are the process's own, as for `check`: a run that
-        // asks for them runs locally, never forwarded to a daemon that would
-        // refuse the flag (and could not apply it to itself).
-        if a == "--limits" || a.starts_with("--limits=") {
-            return None;
         }
         if a == "--cache" {
             has_cache = true;
@@ -421,12 +394,7 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
             forwarded.extend(rest[i..].iter().cloned());
             break;
         }
-        let takes_next = matches!(
-            a.as_str(),
-            "-o" | "-L" | "--cache-dir" | "--kernel-workers" | "--timings" | "--item-timings"
-                | "--symbol" | "--entry" | "--stack" | "--world" | "--support-dir"
-                | "--elf" | "--asm" | "--arg" | "--type" | "--limit"
-        );
+        let takes_next = heather_cli::args::takes_value(command, a);
         if takes_next {
             forwarded.push(a.clone());
             if let Some(next) = rest.get(i + 1) {
@@ -857,28 +825,60 @@ impl ResidentState {
         stderr_color: bool,
     ) -> (u8, String, String, Vec<PathBuf>) {
         self.requests.fetch_add(1, Ordering::Relaxed);
-        let mut out = String::new();
         let mut err = String::new();
         let mut watched = Vec::new();
         let (opts, files) = match parse_check_args_in(args, cwd) {
             Ok((opts, files)) if !files.is_empty() => (opts, files),
             Ok(_) => {
-                let _ = writeln!(err, "{}", crate::USAGE);
-                return (2, out, err, watched);
+                let _ = write!(err, "{}", crate::usage_text());
+                return (2, String::new(), err, watched);
             }
             Err(msg) => {
                 let _ = writeln!(err, "{}: {msg}", color::error_label(stderr_color));
-                let _ = writeln!(err, "{}", crate::USAGE);
-                return (2, out, err, watched);
+                let _ = write!(err, "{}", crate::usage_text());
+                return (2, String::new(), err, watched);
             }
         };
+        // Reported as the process reports (`report.rs`), into buffers the
+        // client prints.
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = {
+            let mut report = crate::report::Reporter::new(
+                opts.format,
+                &mut out,
+                &mut err,
+                (stdout_color, stderr_color),
+                "daemon",
+            )
+            .with_record(crate::start_record(&opts, cwd))
+            .with_max_output(opts.max_output)
+            .with_all_warnings(opts.all_warnings);
+            let code = self.check_files(cwd, &opts, &files, &mut report, &mut watched);
+            report.end(code);
+            code
+        };
+        watched.sort();
+        watched.dedup();
+        (code, String::from_utf8_lossy(&out).into_owned(), String::from_utf8_lossy(&err).into_owned(), watched)
+    }
+
+    /// The body of [`Self::run_check`]: every target, reported to `report`.
+    /// Returns the exit code.
+    fn check_files(
+        &self,
+        cwd: &Path,
+        opts: &Opts,
+        files: &[String],
+        report: &mut crate::report::Reporter,
+        watched: &mut Vec<PathBuf>,
+    ) -> u8 {
         if opts.timings.is_some() {
             stats::enable();
         }
         if let Some(stats::Dest::File(path)) = &opts.timings {
             let resolved = resolve_in(cwd, path);
             if let Err(e) = stats::live_table(&resolved) {
-                let _ = writeln!(err, "timings: could not write: {e}");
+                report.notice(&format!("timings: could not write: {e}"));
             }
         }
         let run_label = opts
@@ -896,7 +896,7 @@ impl ResidentState {
             let mut cache_err = Vec::new();
             let (key, store) = self.open_cached_store(&cache_dir, &mut cache_err);
             if !cache_err.is_empty() {
-                err.push_str(&String::from_utf8_lossy(&cache_err));
+                report.notice(String::from_utf8_lossy(&cache_err).trim_end());
             }
             (Some(key), Some(store))
         } else {
@@ -926,7 +926,7 @@ impl ResidentState {
         let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
         let mut failed = false;
 
-        for path in &files {
+        for path in files {
             let before = cache.as_ref().map(|c| c.counts());
 
             let root_path = resolve_in(cwd, Path::new(path));
@@ -934,18 +934,21 @@ impl ResidentState {
             let roots = match roots_for_path(&root_path, &search) {
                 Ok(roots) => roots,
                 Err(msg) => {
-                    let _ = writeln!(err, "{}: {msg}", color::error_label(stderr_color));
-                    return (2, out, err, watched);
+                    report.error(loader::load_code(&msg), &msg);
+                    return 2;
                 }
             };
             let root_refs = roots.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+            // The targets: a module outside them is only imported (`report.rs`).
+            let targets: std::collections::HashSet<PathBuf> =
+                roots.iter().map(|r| r.canonicalize().unwrap_or_else(|_| r.clone())).collect();
             let graph = {
                 let mut scan = self.scan_cache.lock().unwrap();
                 match loader::load_graph_cached(&root_refs, &search, &mut scan) {
                     Ok(g) => g,
                     Err(e) => {
-                        let _ = writeln!(err, "{}: {}", color::error_label(stderr_color), e.msg);
-                        return (2, out, err, watched);
+                        report.error(e.code(), &e.msg);
+                        return 2;
                     }
                 }
             };
@@ -1018,7 +1021,7 @@ impl ResidentState {
 
             let mut emit_outcome = |m: &loader::Module, outcome: heather_cli::semantic::ModuleOutcome, blocked: bool| {
                 for notice in &outcome.notices {
-                    let _ = writeln!(err, "{notice}");
+                    report.cache_notice(notice);
                 }
                 forced_items += outcome.forced_items;
                 if blocked {
@@ -1042,59 +1045,12 @@ impl ResidentState {
                     outcome.errors
                 };
                 let warns = outcome.warnings;
-                if !warns.is_empty() {
-                    let shown = display_path_in(&m.path, &root_path, path);
-                    for w in &warns {
-                        let _ = write!(
-                            err,
-                            "{}",
-                            color::diagnostic(
-                                &w.render_snippet(&m.src, &shown),
-                                color::Severity::Warning,
-                                stderr_color,
-                            )
-                        );
-                        let _ = writeln!(err);
-                    }
-                    let n = warns.len();
-                    let count = format!("{n} warning{}", if n == 1 { "" } else { "s" });
-                    let _ = writeln!(err, "{shown}: {}", color::warning_count(&count, stderr_color));
-                }
-                if errs.is_empty() {
-                    return;
-                }
-                root_ok = false;
-                failed = true;
                 let shown = display_path_in(&m.path, &root_path, path);
-                let mut distinct: Vec<(String, usize)> = Vec::new();
-                for e in &errs {
-                    let text = e.render_snippet(&m.src, &shown);
-                    match distinct.iter_mut().find(|(t, _)| *t == text) {
-                        Some((_, k)) => *k += 1,
-                        None => distinct.push((text, 1)),
-                    }
-                }
-                for (i, (text, k)) in distinct.iter().enumerate() {
-                    if i > 0 {
-                        let _ = writeln!(err);
-                    }
-                    let _ = write!(err, "{}", color::diagnostic(text, color::Severity::Error, stderr_color));
-                    if *k > 1 {
-                        let _ = writeln!(
-                            err,
-                            "  = this error was reported {k} times at this span, once per declaration elaborating it"
-                        );
-                    }
-                }
-                let n = distinct.len();
-                let count = format!("{n} error{}", if n == 1 { "" } else { "s" });
-                let _ = writeln!(err, "\n{shown}: {}", color::error_count(&count, stderr_color));
-                if let Some(n) = hint {
-                    let _ = writeln!(
-                        err,
-                        "{shown}: {n} `// expect-error` directive{} here; `heather check --expectations` reads them",
-                        if n == 1 { "" } else { "s" },
-                    );
+                let imported = !targets.contains(&m.path.canonicalize().unwrap_or_else(|_| m.path.clone()));
+                report.module(&shown, &m.src, &errs, &warns, imported, hint);
+                if !errs.is_empty() {
+                    root_ok = false;
+                    failed = true;
                 }
             };
 
@@ -1482,11 +1438,12 @@ impl ResidentState {
                 if !unmet.is_empty() {
                     root_ok = false;
                     failed = true;
-                    let _ = writeln!(
-                        err,
-                        "{}: --only named {} that no module of the closure declares",
-                        color::error_label(stderr_color),
-                        unmet.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", "),
+                    report.error(
+                        "check/only-unmet",
+                        &format!(
+                            "--only named {} that no module of the closure declares",
+                            unmet.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", "),
+                        ),
                     );
                 }
             }
@@ -1497,36 +1454,54 @@ impl ResidentState {
                 if !violations.is_empty() {
                     root_ok = false;
                     failed = true;
-                    for report in violations {
-                        let names = report
+                    for violation in violations {
+                        let names = violation
                             .axioms
                             .iter()
                             .map(|a| a.axiom.as_str())
                             .collect::<Vec<_>>()
                             .join(", ");
-                        let _ = writeln!(
-                            err,
-                            "{}: `{}` depends on forbidden axiom{} {names}",
-                            color::error_label(stderr_color),
-                            report.target,
-                            if report.axioms.len() == 1 { "" } else { "s" },
+                        report.error(
+                            "check/forbidden-axiom",
+                            &format!(
+                                "`{}` depends on forbidden axiom{} {names}",
+                                violation.target,
+                                if violation.axioms.len() == 1 { "" } else { "s" },
+                            ),
                         );
                     }
                 }
             }
 
-            write_summary_line(
-                &mut out,
+            let cache_counts = match (&cache, before) {
+                (Some(c), Some(before)) => {
+                    let n = c.counts().since(&before);
+                    Some(crate::report::CacheCounts {
+                        kernel_checked: n.checked,
+                        from_cache: n.hits,
+                        modules_replayed: semantic.hits(),
+                        relocated: semantic.relocated(),
+                        vouched_whole: n.replay_hits,
+                        resident: semantic.hot_hits(),
+                    })
+                }
+                _ => None,
+            };
+            report.verdict(&crate::report::Verdict {
                 path,
-                &opts,
-                root_ok,
+                ok: root_ok,
+                only: opts.only.is_some(),
                 forced_items,
-                refusals_matched,
-                &semantic,
-                cache.as_ref(),
-                before,
-                stdout_color,
-            );
+                replayed_items: semantic.replayed_items(),
+                expected_refusals: refusals_matched,
+                cache: cache_counts,
+                stale_images: opts.images == ImageFreshness::AcceptStale,
+                decls: semantic
+                    .only_statuses()
+                    .into_iter()
+                    .map(|(module, name, status)| (format!("{module}::{name}"), status.as_str()))
+                    .collect(),
+            });
         }
 
         drop(run_scope);
@@ -1536,7 +1511,7 @@ impl ResidentState {
                 stats::Dest::Stderr => stats::Dest::Stderr,
             };
             if let Err(e) = stats::dump(&resolved_dest, &stats::take_rows()) {
-                let _ = writeln!(err, "timings: could not write: {e}");
+                report.notice(&format!("timings: could not write: {e}"));
             }
         }
         if hot_dirty {
@@ -1547,84 +1522,10 @@ impl ResidentState {
             let mut cache_err = Vec::new();
             self.save_cached_store(&cache_dir, key, c, &mut cache_err);
             if !cache_err.is_empty() {
-                err.push_str(&String::from_utf8_lossy(&cache_err));
+                report.notice(String::from_utf8_lossy(&cache_err).trim_end());
             }
         }
-        watched.sort();
-        watched.dedup();
-        (if failed { 1 } else { 0 }, out, err, watched)
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn write_summary_line(
-    out: &mut String,
-    path: &str,
-    opts: &Opts,
-    root_ok: bool,
-    forced_items: usize,
-    refusals_matched: usize,
-    semantic: &SemanticSession,
-    cache: Option<&Arc<Cache>>,
-    before: Option<heather_cache::Counts>,
-    stdout_color: bool,
-) {
-    let refusals = match refusals_matched {
-        0 => String::new(),
-        n => format!(", {n} expected refusal{} matched", if n == 1 { "" } else { "s" }),
-    };
-    if root_ok && opts.only.is_some() {
-        let _ = writeln!(
-            out,
-            "{path}: {} (only) — {} declaration{} elaborated for --only, {} replayed{refusals}",
-            color::success("ok", stdout_color),
-            forced_items,
-            if forced_items == 1 { "" } else { "s" },
-            semantic.replayed_items(),
-        );
-    } else if root_ok {
-        match (cache, before) {
-            (Some(c), Some(before)) => {
-                let n = c.counts().since(&before);
-                let relocated = match semantic.relocated() {
-                    0 => String::new(),
-                    k => format!(" ({k} moved onto a changed dependency world)"),
-                };
-                let relocated = match n.replay_hits {
-                    0 => relocated,
-                    k => format!("{relocated} ({k} vouched for whole)"),
-                };
-                let relocated = match semantic.hot_hits() {
-                    0 => relocated,
-                    k => format!("{relocated} ({k} resident)"),
-                };
-                let _ = writeln!(
-                    out,
-                    "{path}: {} (cache) — {} declaration{} kernel-checked, {} accepted \
-                     from cache, {} semantic module{} replayed{relocated}, {} declaration{} \
-                     replayed after an edit{refusals}",
-                    color::success("ok", stdout_color),
-                    n.checked,
-                    if n.checked == 1 { "" } else { "s" },
-                    n.hits,
-                    semantic.hits(),
-                    if semantic.hits() == 1 { "" } else { "s" },
-                    semantic.replayed_items(),
-                    if semantic.replayed_items() == 1 { "" } else { "s" },
-                );
-            }
-            _ if refusals_matched > 0 => {
-                let _ = writeln!(
-                    out,
-                    "{path}: {} — {}",
-                    color::success("ok", stdout_color),
-                    &refusals[2..],
-                );
-            }
-            _ => {
-                let _ = writeln!(out, "{path}: {}", color::success("ok", stdout_color));
-            }
-        }
+        if failed { 1 } else { 0 }
     }
 }
 
@@ -2767,9 +2668,9 @@ mod tests {
     #[test]
     fn a_native_command_with_limits_runs_locally() {
         for limits in [&["--limits", "dev"][..], &["--limits=dev,cpu=60"]] {
-            for req in [super::REQ_COMPILE_X86, super::REQ_WRITE_ELF, super::REQ_REFLECT, super::REQ_COMPILE_OWNED, super::REQ_EVAL] {
+            for (command, req) in [("compile-x86", super::REQ_COMPILE_X86), ("write-elf", super::REQ_WRITE_ELF), ("reflect", super::REQ_REFLECT), ("compile-owned", super::REQ_COMPILE_OWNED), ("eval", super::REQ_EVAL)] {
                 let args: Vec<String> = ["m.hthr", "f", "--daemon"].iter().chain(limits).map(|a| a.to_string()).collect();
-                assert!(super::try_native_client_fast_path(req, &args).is_none(), "{args:?}");
+                assert!(super::try_native_client_fast_path(command, req, &args).is_none(), "{args:?}");
             }
         }
     }
