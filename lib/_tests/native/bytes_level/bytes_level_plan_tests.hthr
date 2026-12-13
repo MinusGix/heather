@@ -834,3 +834,17 @@ theorem byte_sum_r12_index(): byte_address_in(Rdi, R12) = True { refl }
 theorem byte_sum_needs_displacement(): byte_address_in(R13, Rcx) = False { refl }
 theorem byte_sum_no_stack_index(): byte_address_in(Rdi, Rsp) = False { refl }
 theorem byte_sum_lost_base(): byte_address_in(Rdi, Rdi) = False { refl }
+
+// The spilling walk reloads the index from slot zero before trying
+// the pair. A use after this leaf must still keep the address live.
+fn framed_byte_folds(later: List<Nat>) → Option<Nat> {
+    let empty = reads_from([]);
+    let cx = PlanCx([], [], 0, 4, 0, empty, empty, empty, True, True, empty, empty, [], None);
+    let file = File::empty().write(Rdi, Some(Held(0, Word)));
+    let body: List<Instr> = [Offset(2, 0, 1), Load(1, 64, 3, 2)];
+    top_instrs(cx, Top([], file, [Some(1)]), body, leaf_afters(body, reads_from(later))).map(λ (p: Top) =>
+        p.places.filter(λ (q: Place) => match q { Folded => True, _ => False }).len())
+}
+
+theorem framed_byte_single_use(): framed_byte_folds([]) = Some(1) { refl }
+theorem framed_byte_live_out(): framed_byte_folds([2]) = Some(0) { refl }
