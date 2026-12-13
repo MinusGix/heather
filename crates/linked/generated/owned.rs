@@ -32,6 +32,14 @@ linked!("snapshot_order.s");
 linked!("lex_escape_step.s");
 linked!("lex_numeral.s");
 linked!("lex_slot.s");
+linked!("eytzinger_lower_bound.s");
+linked!("eytzinger_has.s");
+linked!("sparse_has.s");
+linked!("sparse_insert.s");
+linked!("sparse_remove.s");
+linked!("swiss_flat_get_or.s");
+linked!("swiss_flat_insert.s");
+linked!("swiss_flat_remove.s");
 
 // Each function as its code takes it: a sequence its address and its element
 // count. `unsafe`, because the certificate holds only where those are a
@@ -69,6 +77,30 @@ mod raw {
     }
     unsafe extern "sysv64" {
         pub unsafe fn lex_slot(text: *const u8, text_len: u64) -> lex_slot_answer;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn eytzinger_lower_bound(a: *const u64, a_len: u64, x: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn eytzinger_has(a: *const u64, a_len: u64, x: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn sparse_has(dense: *const u64, dense_len: u64, sparse: *const u64, sparse_len: u64, n: u64, x: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn sparse_insert(dense: *mut u64, dense_len: u64, sparse: *mut u64, sparse_len: u64, n: u64, x: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn sparse_remove(dense: *mut u64, dense_len: u64, sparse: *mut u64, sparse_len: u64, n: u64, x: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn swiss_flat_get_or(ctrl: *const u64, ctrl_len: u64, kv: *const u64, kv_len: u64, key: u64, fallback: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn swiss_flat_insert(ctrl: *mut u64, ctrl_len: u64, kv: *mut u64, kv_len: u64, empties: u64, key: u64, val: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn swiss_flat_remove(ctrl: *mut u64, ctrl_len: u64, kv: *const u64, kv_len: u64, key: u64) -> u64;
     }
 }
 
@@ -269,4 +301,196 @@ pub fn lex_slot(text: &[u8]) -> (u64, u64) {
     // A narrow answer comes back zero above its width: the cast
     // keeps every bit.
     (answer.first as u64, answer.second as u64)
+}
+
+/// `owned fn eytzinger_lower_bound` of `lib/native/data/eytzinger_native.hthr`. STACK: 464 bytes.
+pub fn eytzinger_lower_bound(a: &[u64], x: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `a`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::eytzinger_lower_bound(a.as_ptr(), a.len() as u64, x) }
+}
+
+/// `owned fn eytzinger_has` of `lib/native/data/eytzinger_native.hthr`. STACK: 560 bytes.
+pub fn eytzinger_has(a: &[u64], x: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `a`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::eytzinger_has(a.as_ptr(), a.len() as u64, x) }
+}
+
+/// `owned fn sparse_has` of `lib/native/data/sparse_native.hthr`. STACK: 168 bytes.
+pub fn sparse_has(dense: &[u64], sparse: &[u64], n: u64, x: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `dense`, `sparse`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::sparse_has(dense.as_ptr(), dense.len() as u64, sparse.as_ptr(), sparse.len() as u64, n, x) }
+}
+
+/// `owned fn sparse_insert` of `lib/native/data/sparse_native.hthr`. STACK: 400 bytes.
+pub fn sparse_insert(dense: &mut [u64], sparse: &mut [u64], n: u64, x: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `dense`, `sparse`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `dense`, `sparse` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::sparse_insert(dense.as_mut_ptr(), dense.len() as u64, sparse.as_mut_ptr(), sparse.len() as u64, n, x) }
+}
+
+/// `owned fn sparse_remove` of `lib/native/data/sparse_native.hthr`. STACK: 392 bytes.
+pub fn sparse_remove(dense: &mut [u64], sparse: &mut [u64], n: u64, x: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `dense`, `sparse`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `dense`, `sparse` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::sparse_remove(dense.as_mut_ptr(), dense.len() as u64, sparse.as_mut_ptr(), sparse.len() as u64, n, x) }
+}
+
+/// `owned fn swiss_flat_get_or` of `lib/native/data/swiss_native.hthr`. STACK: 1208 bytes.
+pub fn swiss_flat_get_or(ctrl: &[u64], kv: &[u64], key: u64, fallback: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `ctrl`, `kv`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::swiss_flat_get_or(ctrl.as_ptr(), ctrl.len() as u64, kv.as_ptr(), kv.len() as u64, key, fallback) }
+}
+
+/// `owned fn swiss_flat_insert` of `lib/native/data/swiss_native.hthr`. STACK: 1928 bytes.
+pub fn swiss_flat_insert(ctrl: &mut [u64], kv: &mut [u64], empties: u64, key: u64, val: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `ctrl`, `kv`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `ctrl`, `kv` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::swiss_flat_insert(ctrl.as_mut_ptr(), ctrl.len() as u64, kv.as_mut_ptr(), kv.len() as u64, empties, key, val) }
+}
+
+/// `owned fn swiss_flat_remove` of `lib/native/data/swiss_native.hthr`. STACK: 1592 bytes.
+pub fn swiss_flat_remove(ctrl: &mut [u64], kv: &[u64], key: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `ctrl`, `kv`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `ctrl` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::swiss_flat_remove(ctrl.as_mut_ptr(), ctrl.len() as u64, kv.as_ptr(), kv.len() as u64, key) }
 }

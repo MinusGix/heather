@@ -49,3 +49,9 @@ theorem squash_bit(i, n: u64, q: ∥i < n∥): decide_bit<∥(i < n)∥>() = Tru
     })(refl)
 }
 theorem squashed_fact_passes(i, n: u64, q: ∥i < n∥): i < n { decide_true<∥(i < n)∥>(squash_bit(i, n, q)).recover() }
+
+// Dictionary-free recovery from an explicit `P ∨ ¬P` decision (works on
+// arbitrary/polymorphic `P` without a `Decide<P>` instance).
+theorem recover_with_poly<P>(q: ∥P∥, dec: P ∨ ¬P): P { q.recover_with(dec) }
+theorem recover_with_fn_form<P>(q: ∥P∥, dec: P ∨ ¬P): P { Squash::recover_with(q, dec) }
+theorem recover_with_computes<P>(q: ∥P∥, p: P): q.recover_with(Inl(p)) = p { refl }

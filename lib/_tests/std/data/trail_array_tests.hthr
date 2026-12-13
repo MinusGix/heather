@@ -1,0 +1,393 @@
+// End-to-end tests for verified Trail-Based Backtrackable Array (`TrailArray<V>`):
+//   - Basic constructors (`empty`, `from_list`, `replicate`, `clear`),
+//     `len`, `is_empty`, `lookup`, `seq_at`, `seq_get`, zero-allocation depth-0 edits,
+//     out-of-bounds `set`/`modify`, no-op `rollback`/`commit` at depth 0
+//   - Single-level speculative probes mixing `set`, `seq_put`, `push`, `modify`
+//     (including repeated writes to the same slot and mutating freshly pushed slots)
+//   - Deep nested (3-level) `checkpoint` / `rollback` / `commit` traces:
+//       * inner `commit` + outer `rollback` undoing BOTH inner and outer edits
+//       * inner `rollback` + alternative branch + nested final `commit` freeing trail
+//       * exact `snapshot_at(k)` inspection at every depth
+//   - `rollback_to` (multi-level jump, target 0, target >= depth no-op) & `commit_all`
+//   - Generic `collection_api` (`Member`, `HasKey`, `Len`, `Emptiness`, `HasEmpty`,
+//     `Clear`, `SeqRead`, `SeqPut`, `SeqPush`) and `View<TrailArray<V>, List<V>>`
+//   - Symbolic `by cs_grind()` theorems (including multi-step rollback & nested
+//     commit-rollback chains and arbitrary `apply_edits` scripts).
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import when;
+import solver_laws;
+import collection_api;
+import view;
+import trail_array;
+import solver_push_inv for tactics;
+
+// ---------------------------------------------------------------------------
+// 1. Constructors, depth-0 mutations (zero trail), out-of-bounds & depth-0 no-ops
+
+def ta0: TrailArray<Nat> = TrailArray::empty<Nat>();
+def ta_base: TrailArray<Nat> = TrailArray::from_list<Nat>([10, 20, 30]);
+def ta_rep: TrailArray<Nat> = TrailArray::replicate<Nat>(4, 7);
+
+theorem ta_constructors_eval():
+    (ta0.len() = 0) ∧
+    (ta0.is_empty() = True) ∧
+    (ta0.depth() = 0) ∧
+    (ta0.trail_len() = 0) ∧
+    (ta0.to_list() = Nil) ∧
+    (ta_base.len() = 3) ∧
+    (ta_base.is_empty() = False) ∧
+    (ta_base.depth() = 0) ∧
+    (ta_base.trail_len() = 0) ∧
+    (ta_base.to_list() = [10, 20, 30]) ∧
+    (ta_rep.len() = 4) ∧
+    (ta_rep.to_list() = [7, 7, 7, 7]) ∧
+    (ta_rep.depth() = 0) ∧
+    (ta_rep.trail_len() = 0) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl,
+        And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl)))))))))))))
+}
+
+// Mutations at depth 0 allocate zero undo entries.
+def ta_d0_mut: TrailArray<Nat> = ta_base.set(1, 25).push(40).modify(0, λ x => x + 5);
+
+theorem ta_depth0_mutations_and_noops():
+    (ta_d0_mut.to_list() = [15, 25, 30, 40]) ∧
+    (ta_d0_mut.len() = 4) ∧
+    (ta_d0_mut.depth() = 0) ∧
+    (ta_d0_mut.trail_len() = 0) ∧
+    (ta_d0_mut.lookup(0) = Some(15)) ∧
+    (ta_d0_mut.lookup(3) = Some(40)) ∧
+    (ta_d0_mut.lookup(4) = None) ∧
+    (ta_d0_mut.seq_at(2, inside := squash(trivial)) = 30) ∧
+    (ta_base.set(99, 999) = ta_base) ∧
+    (ta_base.modify(99, λ x => x + 1) = ta_base) ∧
+    (ta_base.rollback() = ta_base) ∧
+    (ta_base.commit() = ta_base) ∧
+    (ta_base.clear() = ta0) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl,
+        And(refl, And(refl, And(refl, And(refl, And(refl, refl))))))))))))
+}
+
+// ---------------------------------------------------------------------------
+// 2. Single-level speculative probe mixing `set`, `push`, `modify`, `seq_put`
+
+// Start from `[10, 20, 30]`, open checkpoint 1:
+//   - overwrite slot 1 twice (`20 -> 200 -> 2000`)
+//   - push `40`, push `50`
+//   - mutate newly pushed slot 3 (`40 -> 44`) via `modify`
+//   - out-of-bounds `set(10, 999)` (no-op, records nothing!)
+//   - `seq_put` on slot 0 (`10 -> 11`)
+def p1_cp: TrailArray<Nat> = ta_base.checkpoint();
+def p1_ed: TrailArray<Nat> =
+    p1_cp
+        .set(1, 200)
+        .set(1, 2000)
+        .push(40)
+        .push(50)
+        .modify(3, λ x => x + 4)
+        .set(10, 999)
+        .seq_put(0, 11, inside := squash(trivial));
+
+theorem ta_single_probe_eval():
+    (p1_ed.to_list() = [11, 2000, 30, 44, 50]) ∧
+    (p1_ed.len() = 5) ∧
+    (p1_ed.depth() = 1) ∧
+    (p1_ed.trail_len() = 6) ∧
+    (p1_ed.snapshot_at(0) = [11, 2000, 30, 44, 50]) ∧
+    (p1_ed.snapshot_at(1) = [10, 20, 30]) ∧
+    (p1_ed.rollback() = ta_base) ∧
+    (p1_ed.rollback().depth() = 0) ∧
+    (p1_ed.rollback().trail_len() = 0) ∧
+    (p1_ed.commit().to_list() = [11, 2000, 30, 44, 50]) ∧
+    (p1_ed.commit().depth() = 0) ∧
+    (p1_ed.commit().trail_len() = 0) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl,
+        And(refl, And(refl, And(refl, And(refl, And(refl, refl)))))))))))
+}
+
+// ---------------------------------------------------------------------------
+// 3. Multi-level nested transactions (3 levels deep: rollback, inner commit +
+//    outer rollback, final commit, exact `snapshot_at(0..3)`)
+
+// Level 0: `[10, 20, 30]`
+// Level 1: checkpoint -> set(0, 100), push(40)             => `[100, 20, 30, 40]`
+// Level 2: checkpoint -> set(1, 200), push(50), set(3, 41) => `[100, 200, 30, 41, 50]`
+// Level 3: checkpoint -> modify(2, +7), push(60)           => `[100, 200, 37, 41, 50, 60]`
+def lv1: TrailArray<Nat> = ta_base.checkpoint().set(0, 100).push(40);
+def lv2: TrailArray<Nat> = lv1.checkpoint().set(1, 200).push(50).set(3, 41);
+def lv3: TrailArray<Nat> = lv2.checkpoint().modify(2, λ x => x + 7).push(60);
+
+theorem ta_nested_snapshots_eval():
+    (lv3.depth() = 3) ∧
+    (lv3.trail_len() = 7) ∧
+    (lv3.snapshot_at(0) = [100, 200, 37, 41, 50, 60]) ∧
+    (lv3.snapshot_at(1) = [100, 200, 30, 41, 50]) ∧
+    (lv3.snapshot_at(2) = [100, 20, 30, 40]) ∧
+    (lv3.snapshot_at(3) = [10, 20, 30]) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, refl)))))
+}
+
+// Scenario A: Inner `commit` merges level-3 edits into level-2 frame;
+// then rolling back level 2 undoes BOTH level-3 and level-2 edits back to `lv1`!
+// And rolling back once more undoes level 1 back to exact `ta_base`!
+def lv3_inner_commit: TrailArray<Nat> = lv3.commit();
+
+theorem ta_inner_commit_then_outer_rollback():
+    (lv3_inner_commit.depth() = 2) ∧
+    (lv3_inner_commit.trail_len() = 7) ∧
+    (lv3_inner_commit.to_list() = [100, 200, 37, 41, 50, 60]) ∧
+    (lv3_inner_commit.snapshot_at(1) = [100, 20, 30, 40]) ∧
+    (lv3_inner_commit.snapshot_at(2) = [10, 20, 30]) ∧
+    (lv3_inner_commit.rollback() = lv1) ∧
+    (lv3_inner_commit.rollback().rollback() = ta_base) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl))))))
+}
+
+// Scenario B: Roll back level 3 (abandon failed sub-probe), try alternative
+// edits at level 2 (`set(2, 333)`), commit level 2 into level 1, then commit
+// level 1 permanently (depth 0, trail_len 0).
+def lv2_alt: TrailArray<Nat> = lv3.rollback().set(2, 333);
+def lv1_after_commit: TrailArray<Nat> = lv2_alt.commit();
+def lv0_final: TrailArray<Nat> = lv1_after_commit.commit();
+
+theorem ta_rollback_branch_then_full_commit():
+    (lv2_alt.depth() = 2) ∧
+    (lv2_alt.to_list() = [100, 200, 333, 41, 50]) ∧
+    (lv1_after_commit.depth() = 1) ∧
+    (lv1_after_commit.to_list() = [100, 200, 333, 41, 50]) ∧
+    (lv1_after_commit.snapshot_at(1) = [10, 20, 30]) ∧
+    (lv1_after_commit.rollback() = ta_base) ∧
+    (lv0_final.depth() = 0) ∧
+    (lv0_final.trail_len() = 0) ∧
+    (lv0_final.to_list() = [100, 200, 333, 41, 50]) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl))))))))
+}
+
+// ---------------------------------------------------------------------------
+// 4. `rollback_to` and `commit_all`
+
+theorem ta_rollback_to_and_commit_all_eval():
+    (lv3.rollback_to(3) = lv3) ∧
+    (lv3.rollback_to(5) = lv3) ∧
+    (lv3.rollback_to(2) = lv2) ∧
+    (lv3.rollback_to(1) = lv1) ∧
+    (lv3.rollback_to(0) = ta_base) ∧
+    (lv3.rollback_to(1).depth() = 1) ∧
+    (lv3.rollback_to(0).depth() = 0) ∧
+    (lv3.commit_all().to_list() = [100, 200, 37, 41, 50, 60]) ∧
+    (lv3.commit_all().depth() = 0) ∧
+    (lv3.commit_all().trail_len() = 0) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl)))))))))
+}
+
+// ---------------------------------------------------------------------------
+// 5. Generic `collection_api` helpers & `View<TrailArray<V>, List<V>>`
+
+fn generic_put<C, V>(c: C, i: Nat, v: V, P: SeqPut<C, V> := infer, inside: ∥i < c.len()∥ := known) → C {
+    c.put(i, v, inside)
+}
+
+fn generic_push<C, V>(c: C, v: V, S: SeqPush<C, V> := infer) → C {
+    c.push(v)
+}
+
+theorem generic_clear_empty<C>(c: C, Cl: Clear<C> := infer): Cl.IsEmpty(c.clear()) {
+    Cl.clear_is_empty(c)
+}
+
+theorem generic_put_at_same<C, V>(c: C, i: Nat, v: V, P: SeqPut<C, V> := infer,
+    inside: ∥i < c.len()∥ := known, h: ∥i < generic_put(c, i, v, P := P, inside := inside).len()∥ := known):
+    P.seq_at(generic_put(c, i, v, P := P, inside := inside), i, h) = v {
+    P.at_put_same(c, i, v, inside, h)
+}
+
+theorem generic_push_at_last<C, V>(c: C, v: V, S: SeqPush<C, V> := infer,
+    h: ∥c.len() < generic_push(c, v, S := S).len()∥ := known):
+    S.seq_at(generic_push(c, v, S := S), c.len(), h) = v {
+    S.at_push_last(c, v, h)
+}
+
+theorem ta_collection_api_eval():
+    (seq_get(ta_base, 1, inside := squash(trivial)) = 20) ∧
+    (seq_get(generic_put(ta_base, 1, 99, inside := squash(trivial)), 1, inside := squash(trivial)) = 99) ∧
+    (seq_get(generic_put(ta_base, 1, 99, inside := squash(trivial)), 0, inside := squash(trivial)) = 10) ∧
+    (seq_get(generic_push(ta_base, 40), 3, inside := squash(trivial)) = 40) ∧
+    (generic_push(ta_base, 40).len() = 4) {
+    And(refl, And(refl, And(refl, And(refl, refl))))
+}
+
+theorem ta_generic_clear(a: TrailArray<Nat>): a.clear().len() = 0 {
+    generic_clear_empty(a)
+}
+
+theorem ta_generic_seq_put_law(a: TrailArray<Nat>, i, v: Nat,
+    inside: ∥i < a.len()∥, h: ∥i < generic_put(a, i, v, inside := inside).len()∥):
+    generic_put(a, i, v, inside := inside).seq_at(i, inside := h) = v {
+    generic_put_at_same(a, i, v, inside := inside, h := h)
+}
+
+theorem ta_generic_seq_push_law(a: TrailArray<Nat>, v: Nat,
+    h: ∥a.len() < generic_push(a, v).len()∥):
+    generic_push(a, v).seq_at(a.len(), inside := h) = v {
+    generic_push_at_last(a, v, h := h)
+}
+
+theorem ta_view_laws(a: TrailArray<Nat>, i, v: Nat):
+    (a.set(i, v).view() = a.view().update(i, λ _ => v)) ∧
+    (a.push(v).view() = a.view() ++ [v]) ∧
+    (a.checkpoint().view() = a.view()) ∧
+    (a.commit().view() = a.view()) {
+    And(TrailArray::to_list_set(a, i, v), And(refl, And(refl, TrailArray::to_list_commit(a))))
+}
+
+// ---------------------------------------------------------------------------
+// 6. Symbolic `by cs_grind()` theorems (rollback/commit chains & snapshots)
+
+theorem ta_grind_len_push_set(a: TrailArray<Nat>, i, v1, v2: Nat):
+    a.push(v1).set(i, v2).len() = a.len() + 1 {
+    by cs_grind()
+}
+
+theorem ta_grind_depth_nested_ops(a: TrailArray<Nat>, i, v1, v2: Nat):
+    a.checkpoint().set(i, v1).push(v2).checkpoint().commit().depth() = a.depth() + 1 {
+    let a1 = a.checkpoint().set(i, v1).push(v2);
+    let hd1: (a1.depth() = a.depth() + 1) = by cs_grind();
+    let _ = hd1;
+    by cs_grind()
+}
+
+theorem ta_grind_lookup_set_same(a: TrailArray<Nat>, i, v: Nat, lt: i < a.len()):
+    a.set(i, v).lookup(i) = Some(v) {
+    by cs_grind()
+}
+
+theorem ta_grind_lookup_set_other(a: TrailArray<Nat>, i, j, v: Nat, ne: j ≠ i):
+    a.set(i, v).lookup(j) = a.lookup(j) {
+    by cs_grind()
+}
+
+theorem ta_grind_lookup_push_last(a: TrailArray<Nat>, v: Nat):
+    a.push(v).lookup(a.len()) = Some(v) {
+    by cs_grind()
+}
+
+theorem ta_grind_at_seq_put_same(a: TrailArray<Nat>, i, v: Nat,
+    inside: ∥i < a.len()∥, h: ∥i < a.seq_put(i, v, inside := inside).len()∥):
+    a.seq_put(i, v, inside := inside).seq_at(i, inside := h) = v {
+    by cs_grind()
+}
+
+theorem ta_grind_at_push_last(a: TrailArray<Nat>, v: Nat, h: ∥a.len() < a.push(v).len()∥):
+    a.push(v).seq_at(a.len(), inside := h) = v {
+    by cs_grind()
+}
+
+// Multi-step symbolic rollback chains proved automatically by `cs_grind()`!
+theorem ta_grind_two_step_rollback(a: TrailArray<Nat>, i, v1, v2: Nat):
+    a.checkpoint().set(i, v1).push(v2).rollback() = a {
+    by cs_grind()
+}
+
+theorem ta_grind_multi_step_rollback(a: TrailArray<Nat>, i, j, k, v1, v2, v3: Nat, f: Nat → Nat):
+    a.checkpoint().set(i, v1).push(v2).set(j, v3).modify(k, f).rollback() = a {
+    let a1 = a.checkpoint().set(i, v1).push(v2);
+    let hd1: (a1.depth() = a.depth() + 1) = by cs_grind();
+    let hr1: (a1.rollback() = a) = by cs_grind();
+    let _ = hd1;
+    let _ = hr1;
+    by cs_grind()
+}
+
+// Nested commit followed by outer rollback proved automatically by `cs_grind()`!
+theorem ta_grind_nested_commit_rollback(a: TrailArray<Nat>, i, j, v1, v2, v3, v4: Nat):
+    a.checkpoint().set(i, v1).push(v2).checkpoint().push(v3).set(j, v4).commit().rollback() = a {
+    let a1 = a.checkpoint().set(i, v1).push(v2);
+    let a2 = a1.checkpoint().push(v3).set(j, v4);
+    let hd1: (a1.depth() = a.depth() + 1) = by cs_grind();
+    let hd2: (a2.depth() = a1.depth() + 1) = by cs_grind();
+    let hr1: (a1.rollback() = a) = by cs_grind();
+    let hr2: (a2.rollback() = a1) = by cs_grind();
+    let _ = hd1;
+    let _ = hd2;
+    let _ = hr1;
+    let _ = hr2;
+    by cs_grind()
+}
+
+// Two-level nested rollback chain proved automatically by `cs_grind()`!
+theorem ta_grind_double_checkpoint_rollback(a: TrailArray<Nat>, i, j, v1, v2, v3: Nat):
+    a.checkpoint().set(i, v1).checkpoint().push(v2).set(j, v3).rollback().rollback() = a {
+    by cs_grind()
+}
+
+// Snapshot preservation across a chain of edits inside a checkpoint!
+theorem ta_grind_snapshot_preserved_chain(a: TrailArray<Nat>, i, j, v1, v2, v3: Nat):
+    a.checkpoint().set(i, v1).push(v2).set(j, v3).snapshot_at(1) = a.to_list() {
+    let a1 = a.checkpoint().set(i, v1);
+    let hd1: (a1.depth() = a.depth() + 1) = by cs_grind();
+    let hs1: (a1.snapshot_at(1) = a.to_list()) = by cs_grind();
+    let _ = hd1;
+    let _ = hs1;
+    by cs_grind()
+}
+
+// Outer snapshot preservation across nested checkpoint + edits + commit!
+theorem ta_grind_outer_snapshot_after_inner_commit(a: TrailArray<Nat>, i, v1, v2: Nat):
+    a.checkpoint().set(i, v1).checkpoint().push(v2).commit().snapshot_at(1) = a.to_list() {
+    let a1 = a.checkpoint().set(i, v1);
+    let a2 = a1.checkpoint().push(v2);
+    let hd1: (a1.depth() = a.depth() + 1) = by cs_grind();
+    let hd2: (a2.depth() = a1.depth() + 1) = by cs_grind();
+    let hs1: (a1.snapshot_at(1) = a.to_list()) = by cs_grind();
+    let hs2: (a2.snapshot_at(2) = a1.snapshot_at(1)) = by cs_grind();
+    let _ = hd1;
+    let _ = hd2;
+    let _ = hs1;
+    let _ = hs2;
+    by cs_grind()
+}
+
+// `commit_all` preserves data and zeroes depth/trail.
+theorem ta_grind_commit_all(a: TrailArray<Nat>, v: Nat):
+    (a.checkpoint().push(v).commit_all().depth() = 0) ∧
+    (a.checkpoint().push(v).commit_all().to_list() = a.to_list() ++ [v]) {
+    And(by cs_grind(), by cs_grind())
+}
+
+// `rollback_to` depth and snapshot laws via `cs_grind()`.
+theorem ta_grind_rollback_to_depth(a: TrailArray<Nat>, t: Nat, le: t <= a.depth()):
+    a.rollback_to(t).depth() = t {
+    by cs_grind()
+}
+
+theorem ta_grind_rollback_to_snapshot(a: TrailArray<Nat>, t: Nat):
+    a.rollback_to(t).to_list() = a.snapshot_at(a.depth() - t) {
+    by cs_grind()
+}
+
+// Symbolic arbitrary edit-script rollback & nested transaction laws.
+theorem ta_grind_apply_edits_rollback<V>(a: TrailArray<V>, es: List<Edit<V>>):
+    a.checkpoint().apply_edits(es).rollback() = a {
+    by cs_grind()
+}
+
+theorem ta_nested_edits_transaction<V>(a: TrailArray<V>, es1, es2: List<Edit<V>>):
+    a.checkpoint().apply_edits(es1).checkpoint().apply_edits(es2).commit().rollback() = a {
+    TrailArray::nested_commit_rollback(a, es1, es2)
+}
+
+theorem ta_nested_edits_rollback_to<V>(a: TrailArray<V>, es1, es2: List<Edit<V>>):
+    a.checkpoint().apply_edits(es1).checkpoint().apply_edits(es2).rollback_to(a.depth()) = a {
+    TrailArray::rollback_to_nested(a, es1, es2)
+}
+
+theorem ta_from_list_replicate_grind(n, v, i: Nat, lt: i < n):
+    (TrailArray::replicate(n, v).len() = n) ∧
+    (TrailArray::replicate(n, v).lookup(i) = Some(v)) {
+    And(by cs_grind(), by cs_grind())
+}

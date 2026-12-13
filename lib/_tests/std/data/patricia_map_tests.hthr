@@ -1,0 +1,233 @@
+// End-to-end tests for Okasaki–Gill Big-Endian Patricia `IntMap`
+// (`lib/std/data/patricia_map.hthr`):
+// - Concrete evaluation across 0, small keys, and bit-63 MSB boundary keys
+//   (`0x8000000000000000`, `0xFFFFFFFFFFFFFFFF`)
+// - `set`, `insert_with`, `remove`, `clear`, `len`, `min_entry`, `max_entry`
+// - O(min(m, n)) `union`, `union_with`, `inter`, `inter_with`, `diff`, `map`, `filter`
+// - `m[k]` `When` indexing + generic `collection_api::Map` reuse (`set_two`, `set_two_first`)
+// - `View<PatriciaMap<V>, MapModel<u64, V>>` pointwise `≈` chains
+// - `DecSet`/`SetUnion`/`SetInter`/`SetMinus`/`SetInsert`/`SetFilter`/`SetReflects`
+//   with the `sets` tactic on `PatriciaMap<True>`
+// - Registered `cs_grind` rules on `PatriciaMap::set` and `PatriciaMap::remove`
+
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import pair;
+import bitvec;
+import when;
+import dec_set;
+import set_solve;
+import view;
+import collection_api;
+import patricia_map;
+import tactics for tactics;
+import set_tactic for tactics;
+
+// ---------------------------------------------------------------------------
+// 1. Concrete evaluation (including MSB bit-63 keys)
+
+fn sample_map() → PatriciaMap<Nat> {
+    PatriciaMap::empty<Nat>()
+        .set(0, 10)
+        .set(42, 20)
+        .set(0x8000000000000000, 30)
+        .set(0xFFFFFFFFFFFFFFFF, 40)
+}
+
+theorem sample_len(): sample_map().len() = 4 { refl }
+theorem sample_get_0(): sample_map().lookup(0) = Some(10) { refl }
+theorem sample_get_42(): sample_map().lookup(42) = Some(20) { refl }
+theorem sample_get_msb(): sample_map().lookup(0x8000000000000000) = Some(30) { refl }
+theorem sample_get_max(): sample_map().lookup(0xFFFFFFFFFFFFFFFF) = Some(40) { refl }
+theorem sample_get_miss(): sample_map().lookup(7) = None { refl }
+
+// Unsigned `min_entry` and `max_entry`
+theorem sample_min(): sample_map().min_entry() = Some(Pair(0, 10)) { refl }
+theorem sample_max(): sample_map().max_entry() = Some(Pair(0xFFFFFFFFFFFFFFFF, 40)) { refl }
+
+// Overwrite, `insert_with`, `remove`, `clear`
+theorem sample_overwrite(): sample_map().set(42, 99).lookup(42) = Some(99) { refl }
+theorem sample_insert_with(): sample_map().insert_with(λ a b => a + b, 42, 5).lookup(42) = Some(25) { refl }
+theorem sample_remove_42(): sample_map().remove(42).lookup(42) = None { refl }
+theorem sample_remove_keeps_msb(): sample_map().remove(42).lookup(0x8000000000000000) = Some(30) { refl }
+theorem sample_remove_len(): sample_map().remove(42).len() = 3 { refl }
+theorem sample_clear_len(): sample_map().clear().len() = 0 { refl }
+theorem sample_clear_miss(): sample_map().clear().lookup(0) = None { refl }
+
+// ---------------------------------------------------------------------------
+// 2. O(min(m, n)) `union_with`, `inter_with`, `diff`, `map`, `filter`
+
+fn other_map() → PatriciaMap<Nat> {
+    PatriciaMap::empty<Nat>()
+        .set(42, 100)
+        .set(7, 70)
+        .set(0xFFFFFFFFFFFFFFFF, 1)
+}
+
+fn merged_sum() → PatriciaMap<Nat> { sample_map().union_with(λ a b => a + b, other_map()) }
+fn inter_sum() → PatriciaMap<Nat> { sample_map().inter_with(λ a b => a + b, other_map()) }
+fn diff_map() → PatriciaMap<Nat> { sample_map().diff(other_map()) }
+
+theorem union_len(): merged_sum().len() = 5 { refl }
+theorem union_shared_42(): merged_sum().lookup(42) = Some(120) { refl }
+theorem union_shared_max(): merged_sum().lookup(0xFFFFFFFFFFFFFFFF) = Some(41) { refl }
+theorem union_only_left(): merged_sum().lookup(0x8000000000000000) = Some(30) { refl }
+theorem union_only_right(): merged_sum().lookup(7) = Some(70) { refl }
+
+theorem inter_len(): inter_sum().len() = 2 { refl }
+theorem inter_42(): inter_sum().lookup(42) = Some(120) { refl }
+theorem inter_max(): inter_sum().lookup(0xFFFFFFFFFFFFFFFF) = Some(41) { refl }
+theorem inter_miss_0(): inter_sum().lookup(0) = None { refl }
+
+theorem diff_len(): diff_map().len() = 2 { refl }
+theorem diff_keeps_0(): diff_map().lookup(0) = Some(10) { refl }
+theorem diff_keeps_msb(): diff_map().lookup(0x8000000000000000) = Some(30) { refl }
+theorem diff_drops_42(): diff_map().lookup(42) = None { refl }
+
+theorem map_double(): sample_map().map(λ v => v + v).lookup(42) = Some(40) { refl }
+theorem filter_gt25_len(): sample_map().filter(λ _ v => !v.le_bit(25)).len() = 2 { refl }
+theorem filter_gt25_msb(): sample_map().filter(λ _ v => !v.le_bit(25)).lookup(0x8000000000000000) = Some(30) { refl }
+theorem filter_gt25_drop(): sample_map().filter(λ _ v => !v.le_bit(25)).lookup(42) = None { refl }
+
+// ---------------------------------------------------------------------------
+// 3. `m[k]` `When` indexing & generic `collection_api::Map`
+
+fn pmap_inc(m: PatriciaMap<Nat>, k: u64, h: m.Has(k)) → Nat { m[k] + 1 }
+
+theorem pmap_inc_eval():
+    pmap_inc(PatriciaMap::empty<Nat>().set(7, 41), 7, PatriciaMap::has_set_same(PatriciaMap::empty<Nat>(), 7, 41)) = 42 {
+    refl
+}
+
+theorem generic_set_two_patricia(m: PatriciaMap<Nat>, k1, k2: u64, v1, v2: Nat, ne: k1 ≠ k2,
+    h: ∥set_two(m, k1, v1, k2, v2).Has(k1)∥):
+    set_two(m, k1, v1, k2, v2)[k1].val(holds := h) = v1 {
+    set_two_first(m, k1, k2, v1, v2, ne, h := h)
+}
+
+// ---------------------------------------------------------------------------
+// 4. `View<PatriciaMap<V>, MapModel<u64, V>>` pointwise `≈` chains
+
+theorem view_set_remove_roundtrip(m: PatriciaMap<Nat>, k: u64, v: Nat):
+    (m.set(k, v).remove(k)).view() ≈ (m.view()).del(k) {
+    λ k2 => match BitVec::eq_dec(k2, k) {
+        Inl(eq) => {
+            rewrite eq;
+            let lhs: ((m.set(k, v).remove(k)).lookup(k) = None) = PatriciaMap::lookup_remove_same(m.set(k, v), k);
+            let rhs: ((m.view()).del(k).get(k) = None) = MapModel::get_del_same(m.view(), k);
+            trans(lhs, sym(rhs))
+        },
+        Inr(ne) => {
+            let e1: ((m.set(k, v).remove(k)).lookup(k2) = (m.set(k, v)).lookup(k2)) = PatriciaMap::lookup_remove_other(m.set(k, v), k, k2, ne);
+            let e2: ((m.set(k, v)).lookup(k2) = m.lookup(k2)) = PatriciaMap::lookup_set_other(m, k, k2, v, ne);
+            let rhs: ((m.view()).del(k).get(k2) = m.lookup(k2)) = MapModel::get_del_other(m.view(), k, k2, ne);
+            trans(e1, trans(e2, sym(rhs)))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. `sets` tactic on `PatriciaMap<True>` (`DecSet`/`SetUnion`/`SetInter`/`SetMinus`/`SetInsert`)
+
+theorem patricia_set_distrib(a, b, c: PatriciaMap<True>, x: u64):
+    (PatriciaSet_inter(a, PatriciaSet_union(b, c))).has(x) =
+    (PatriciaSet_union(PatriciaSet_inter(a, b), PatriciaSet_inter(a, c))).has(x) {
+    by sets()
+}
+
+theorem patricia_set_diff_union(a, b, c: PatriciaMap<True>, x: u64):
+    (PatriciaSet_diff(a, PatriciaSet_union(b, c))).has(x) =
+    (PatriciaSet_diff(PatriciaSet_diff(a, b), c)).has(x) {
+    by sets()
+}
+
+theorem patricia_set_insert_mem(a: PatriciaMap<True>, e, x: u64):
+    (PatriciaSet_insert(e, a)).has(x) = True → x = e ∨ a.has(x) = True {
+    match BitVec::eq_dec(x, e) {
+        Inl(eq) => λ _ => Inl(eq),
+        Inr(ne) => λ h => Inr(trans(sym(PatriciaSet_has_insert_other(x, e, a, ne)), h)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. Registered `cs_grind` rules
+
+theorem patricia_grind_set_same(m: PatriciaMap<Nat>, k: u64, v: Nat):
+    m.set(k, v).lookup(k) = Some(v) {
+    by cs_grind()
+}
+
+theorem patricia_grind_set_other(m: PatriciaMap<Nat>, k1, k2: u64, v1, v2: Nat, ne: k1 ≠ k2):
+    m.set(k1, v1).set(k2, v2).lookup(k1) = Some(v1) {
+    by cs_grind()
+}
+
+theorem patricia_grind_remove_same(m: PatriciaMap<Nat>, k: u64, v: Nat):
+    m.set(k, v).remove(k).lookup(k) = None {
+    by cs_grind()
+}
+
+// ---------------------------------------------------------------------------
+// 7. `is_empty`, `alter`/`modify`, `split_lt`/`split_gt`, `fold`/`to_list`/`keys`,
+//    `from_list`, `disjoint`, `is_subset_of`, and generic `OrderedMap`
+
+theorem sample_not_empty(): sample_map().is_empty() = False { refl }
+theorem empty_is_empty_bit(): (PatriciaMap::empty<Nat>()).is_empty() = True { refl }
+
+theorem sample_alter_insert():
+    sample_map().alter(9, λ _ => Some(90)).lookup(9) = Some(90) { refl }
+theorem sample_alter_delete():
+    sample_map().alter(42, λ _ => None).lookup(42) = None { refl }
+theorem sample_modify_hit():
+    sample_map().modify(42, λ v => v + 5).lookup(42) = Some(25) { refl }
+theorem sample_modify_miss():
+    sample_map().modify(7, λ v => v + 5).lookup(7) = None { refl }
+
+// Big-endian `split_lt` / `split_gt` / `split` across bit-63 boundary
+theorem sample_split_lt_msb_len(): sample_map().split_lt(0x8000000000000000).len() = 2 { refl }
+theorem sample_split_lt_msb_42(): sample_map().split_lt(0x8000000000000000).lookup(42) = Some(20) { refl }
+theorem sample_split_lt_msb_drop(): sample_map().split_lt(0x8000000000000000).lookup(0x8000000000000000) = None { refl }
+theorem sample_split_gt_msb_len(): sample_map().split_gt(0x8000000000000000).len() = 1 { refl }
+theorem sample_split_gt_msb_max(): sample_map().split_gt(0x8000000000000000).lookup(0xFFFFFFFFFFFFFFFF) = Some(40) { refl }
+theorem sample_split_gt_msb_drop(): sample_map().split_gt(0x8000000000000000).lookup(42) = None { refl }
+
+// Ascending `fold`, `to_list`, `keys`, and `from_list` round-trip
+theorem sample_fold_sum(): sample_map().fold(0, λ acc _ v => acc + v) = 100 { refl }
+theorem sample_to_list_ascending():
+    sample_map().to_list() = [Pair(0, 10), Pair(42, 20), Pair(0x8000000000000000, 30), Pair(0xFFFFFFFFFFFFFFFF, 40)] {
+    refl
+}
+theorem sample_keys_ascending():
+    sample_map().keys() = [0, 42, 0x8000000000000000, 0xFFFFFFFFFFFFFFFF] {
+    refl
+}
+theorem sample_from_list_roundtrip_symbolic(m: PatriciaMap<Nat>):
+    (PatriciaMap::from_list(m.to_list())).view() ≈ m.view() {
+    PatriciaMap::from_list_to_list(m)
+}
+
+// `disjoint` & `is_subset_of`
+theorem split_sides_disjoint():
+    (sample_map().split_lt(0x8000000000000000)).disjoint(sample_map().split_gt(0x8000000000000000)) = True {
+    refl
+}
+theorem sample_not_disjoint_other(): sample_map().disjoint(other_map()) = False { refl }
+theorem diff_subset_sample(): diff_map().is_subset_of(sample_map()) = True { refl }
+theorem other_not_subset_sample(): other_map().is_subset_of(sample_map()) = False { refl }
+
+// Generic `OrderedMap` theorem exercised on `PatriciaMap<Nat>`
+theorem generic_ordered_map_min_le_max<C, K, V>(m: C, lo, hi: Pair<K, V>,
+    O: OrderedMap<C, K, V> := infer,
+    hmin: O.min_entry(m) = Some(lo), hmax: O.max_entry(m) = Some(hi)):
+    O.Le(lo.fst, hi.fst) {
+    O.min_entry_le(m, lo, hmin, hi.fst, O.max_entry_has(m, hi, hmax))
+}
+
+theorem patricia_ordered_map_min_le_max(m: PatriciaMap<Nat>, lo, hi: Pair<u64, Nat>,
+    hmin: m.min_entry() = Some(lo), hmax: m.max_entry() = Some(hi)):
+    lo.fst.toNat() <= hi.fst.toNat() {
+    generic_ordered_map_min_le_max(m, lo, hi, hmin := hmin, hmax := hmax)
+}

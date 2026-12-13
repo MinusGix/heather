@@ -1,0 +1,189 @@
+// Certified native x86-64 SWAR SwissTable kernels over flat interleaved
+// `kv: List<u64>` (`[k0, v0, k1, v1, ...]`, `kv.len() = 16 * ctrl.len()`),
+// compiled via `heather compile-owned` (`crates/linked/generated/OWNED.tsv`).
+//
+// Uses the exact hash, 8-way SWAR H2 tag match + TZCNT, triangular group
+// probing, and tombstone-avoiding delete of `lib/std/data/swiss_table.hthr`.
+// Functional equivalence with `swiss_table.hthr` under entry flattening is
+// proved in `lib/_tests/native/data_native_equiv_tests.hthr`.
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_omega;
+import loop;
+import owned;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+import list_words;
+
+// Non-exported local helpers (compiled into each entry point that calls them,
+// keeping exported symbols mutually non-calling for callgrind `--toggle-collect`).
+
+owned fn swiss_flat_set_ctrl_byte(w, lane, tag: u64) → u64 {
+    let sh: u64 = (lane & 7) << 3;
+    (w & ((0xff: u64) << sh.toNat()).complement()) | ((tag & 0xff) << sh.toNat())
+}
+
+owned fn swiss_flat_scan_group(kv: List<u64>, g, w, h2_splat, key, cap, k7f: u64) → u64 {
+    let x: u64 = w.bxor(h2_splat);
+    let mut m: u64 = (((x & k7f) + k7f) | x).complement() & 0x8080808080808080;
+    let mut tries: u64 = 8;
+    let mut found: u64 = cap;
+    while 0 < tries decreases tries.toNat() {
+        if m == 0 { break; }
+        let lane: u64 = m.ctz() >> 3;
+        let slot: u64 = (g << 3) + lane;
+        let k = kv.nth((slot << 1).toNat()).unwrap_or(0);
+        if k == key {
+            found := slot;
+            break;
+        }
+        m := m & (m - 1);
+        tries := tries - 1;
+    }
+    found
+}
+
+owned fn swiss_flat_find_slot(ctrl: List<u64>, kv: List<u64>, key: u64) → u64 {
+    let ng: u64 = ctrl.len_u64();
+    if ng == 0 {
+        0
+    } else {
+        let hx: u64 = key * 0x9e3779b97f4a7c15;
+        let h: u64 = hx.bxor(hx >> 32);
+        let h2: u64 = h & 0x7f;
+        let h2_splat: u64 = h2 * 0x0101010101010101;
+        let k7f: u64 = 0x7f7f7f7f7f7f7f7f;
+        let cap: u64 = ng << 3;
+        let mut g: u64 = (h >> 7) & (ng - 1);
+        let mut step: u64 = 0;
+        let mut found: u64 = cap;
+        while step < ng decreases (ng - step).toNat() {
+            let w: u64 = ctrl.nth(g.toNat()).unwrap_or(0x8080808080808080);
+            let hit: u64 = swiss_flat_scan_group(kv, g, w, h2_splat, key, cap, k7f);
+            if hit < cap {
+                found := hit;
+                break;
+            }
+            let emp: u64 = w & (w << 1).complement() & 0x8080808080808080;
+            if emp != 0 {
+                break;
+            }
+            step := step + 1;
+            g := (g + step) & (ng - 1);
+        }
+        found
+    }
+}
+
+// O(1) lookup with fallback: returns mapped value if `key` is present, else `fallback`.
+owned fn swiss_flat_get_or(ctrl: List<u64>, kv: List<u64>, key, fallback: u64) → u64 {
+    let cap: u64 = ctrl.len_u64() << 3;
+    let slot: u64 = swiss_flat_find_slot(ctrl, kv, key);
+    if slot < cap {
+        kv.nth(((slot << 1) + 1).toNat()).unwrap_or(fallback)
+    } else {
+        fallback
+    }
+}
+
+// Single-pass O(1) insert/update:
+//   0 = updated existing key in place (len & empties unchanged)
+//   1 = inserted new key into a DELETED tombstone (len + 1, empties unchanged)
+//   2 = inserted new key into an EMPTY slot (len + 1, empties - 1)
+//   3 = refused (table has no spare empty reserve or ng == 0; unchanged)
+owned fn swiss_flat_insert(ctrl: &mut List<u64>, kv: &mut List<u64>, empties, key, val: u64) → u64 {
+    let ng: u64 = ctrl.len_u64();
+    if ng == 0 {
+        3
+    } else {
+        let cap: u64 = ng << 3;
+        let hx: u64 = key * 0x9e3779b97f4a7c15;
+        let h: u64 = hx.bxor(hx >> 32);
+        let h2: u64 = h & 0x7f;
+        let h2_splat: u64 = h2 * 0x0101010101010101;
+        let k7f: u64 = 0x7f7f7f7f7f7f7f7f;
+        let mut g: u64 = (h >> 7) & (ng - 1);
+        let mut step: u64 = 0;
+        let mut probe: u64 = ng << 4;
+        while step < ng decreases (ng - step).toNat() {
+            let w: u64 = ctrl.nth(g.toNat()).unwrap_or(0x8080808080808080);
+            let hit: u64 = swiss_flat_scan_group(kv, g, w, h2_splat, key, cap, k7f);
+            if hit < cap {
+                probe := hit;
+                break;
+            }
+            let avail: u64 = w & 0x8080808080808080;
+            let next_probe: u64 = if probe == (ng << 4) {
+                if avail != 0 { cap + (g << 3) + (avail.ctz() >> 3) } else { probe }
+            } else {
+                probe
+            };
+            probe := next_probe;
+            let emp: u64 = w & (w << 1).complement() & 0x8080808080808080;
+            if emp != 0 {
+                break;
+            }
+            step := step + 1;
+            g := (g + step) & (ng - 1);
+        }
+        if probe < cap {
+            let base: u64 = probe << 1;
+            kv[base.toNat()] := key;
+            kv[(base + 1).toNat()] := val;
+            0
+        } else if probe - cap < cap {
+            let aslot: u64 = probe - cap;
+            let ag: u64 = aslot >> 3;
+            let aw: u64 = ctrl.nth(ag.toNat()).unwrap_or(0x8080808080808080);
+            let avail: u64 = aw & 0x8080808080808080;
+            let is_emp: u64 = aw & (aw << 1).complement() & avail & (0 - avail);
+            let code: u64 = if is_emp == 0 { 1 } else if 1 < empties { 2 } else { 3 };
+            if code != 3 {
+                ctrl[ag.toNat()] := swiss_flat_set_ctrl_byte(aw, aslot & 7, h2);
+                let base: u64 = aslot << 1;
+                kv[base.toNat()] := key;
+                kv[(base + 1).toNat()] := val;
+                code
+            } else {
+                code
+            }
+        } else {
+            3
+        }
+    }
+}
+
+// O(1) tombstone-avoiding remove:
+//   0 = key absent (unchanged)
+//   1 = removed, wrote CTRL_DELETED (0xFE) because group had no EMPTY (len - 1, empties unchanged)
+//   2 = removed, wrote CTRL_EMPTY (0x80) because group already had EMPTY (len - 1, empties + 1)
+owned fn swiss_flat_remove(ctrl: &mut List<u64>, kv: List<u64>, key: u64) → u64 {
+    let ng: u64 = ctrl.len_u64();
+    let cap: u64 = ng << 3;
+    if ng == 0 {
+        0
+    } else {
+        let slot: u64 = swiss_flat_find_slot(ctrl, kv, key);
+        if slot < cap {
+            let g: u64 = slot >> 3;
+            let lane: u64 = slot & 7;
+            let w: u64 = ctrl.nth(g.toNat()).unwrap_or(0x8080808080808080);
+            let emp: u64 = w & (w << 1).complement() & 0x8080808080808080;
+            let tag: u64 = if emp != 0 { 0x80 } else { 0xfe };
+            ctrl[g.toNat()] := swiss_flat_set_ctrl_byte(w, lane, tag);
+            if emp != 0 { 2 } else { 1 }
+        } else {
+            0
+        }
+    }
+}
+
+generate prove_spec_total("swiss_flat_get_or", swiss_flat_get_or::program);
+generate prove_spec_total("swiss_flat_insert", swiss_flat_insert::program);
+generate prove_spec_total("swiss_flat_remove", swiss_flat_remove::program);

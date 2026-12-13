@@ -1,0 +1,101 @@
+// Equivalence & smoke tests linking the certified native `owned fn` kernels in
+// `lib/native/data/{eytzinger_native,sparse_native,swiss_native}.hthr` to the
+// verified standard-library modules `lib/std/data/{eytzinger,sparse_set,swiss_table}.hthr`.
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import owned;
+import eytzinger;
+import sparse_set;
+import swiss_table;
+import eytzinger_native;
+import sparse_native;
+import swiss_native;
+
+// ---------------------------------------------------------------------------
+// 1. SparseSet: exact definitional identity with `lib/std/data/sparse_set.hthr`
+
+theorem sparse_has_native_eq(dense, sparse: List<u64>, n, x: u64):
+    sparse_native::sparse_has(dense, sparse, n, x) = sparse_set::sparse_has(dense, sparse, n, x) {
+    refl
+}
+
+theorem sparse_insert_smoke_eq():
+    sparse_native::sparse_insert([99, 88, 77, 66], [55, 44, 33, 22], 0, 2).dense =
+        sparse_set::sparse_insert([99, 88, 77, 66], [55, 44, 33, 22], 0, 2).dense ∧
+    sparse_native::sparse_insert([99, 88, 77, 66], [55, 44, 33, 22], 0, 2).sparse =
+        sparse_set::sparse_insert([99, 88, 77, 66], [55, 44, 33, 22], 0, 2).sparse ∧
+    sparse_native::sparse_insert([99, 88, 77, 66], [55, 44, 33, 22], 0, 2).value =
+        sparse_set::sparse_insert([99, 88, 77, 66], [55, 44, 33, 22], 0, 2).value {
+    And(refl, And(refl, refl))
+}
+
+theorem sparse_remove_smoke_eq():
+    sparse_native::sparse_remove([2, 1, 77, 66], [55, 1, 0, 22], 2, 2).dense =
+        sparse_set::sparse_remove([2, 1, 77, 66], [55, 1, 0, 22], 2, 2).dense ∧
+    sparse_native::sparse_remove([2, 1, 77, 66], [55, 1, 0, 22], 2, 2).sparse =
+        sparse_set::sparse_remove([2, 1, 77, 66], [55, 1, 0, 22], 2, 2).sparse ∧
+    sparse_native::sparse_remove([2, 1, 77, 66], [55, 1, 0, 22], 2, 2).value =
+        sparse_set::sparse_remove([2, 1, 77, 66], [55, 1, 0, 22], 2, 2).value {
+    And(refl, And(refl, refl))
+}
+
+// ---------------------------------------------------------------------------
+// 2. Eytzinger: concrete & layout agreement with `lib/std/data/eytzinger.hthr`
+
+fn eytz7_buf() → List<u64> {
+    [0, 40, 20, 60, 10, 30, 50, 70]
+}
+
+theorem eytz_native_lb_empty():
+    eytzinger_native::eytzinger_lower_bound([], 10) = eytzinger::eytzinger_lower_bound([], 10) { refl }
+
+theorem eytz_native_lb_singleton():
+    eytzinger_native::eytzinger_lower_bound([0, 42], 42) = eytzinger::eytzinger_lower_bound([0, 42], 42) { refl }
+
+theorem eytz_native_lb_hit():
+    eytzinger_native::eytzinger_lower_bound(eytz7_buf(), 30) = eytzinger::eytzinger_lower_bound(eytz7_buf(), 30) { refl }
+
+theorem eytz_native_lb_gap():
+    eytzinger_native::eytzinger_lower_bound(eytz7_buf(), 35) = eytzinger::eytzinger_lower_bound(eytz7_buf(), 35) { refl }
+
+theorem eytz_native_lb_above():
+    eytzinger_native::eytzinger_lower_bound(eytz7_buf(), 99) = eytzinger::eytzinger_lower_bound(eytz7_buf(), 99) { refl }
+
+theorem eytz_native_has_hit():
+    eytzinger_native::eytzinger_has(eytz7_buf(), 50) = eytzinger::eytzinger_has(eytz7_buf(), 50) { refl }
+
+theorem eytz_native_has_miss():
+    eytzinger_native::eytzinger_has(eytz7_buf(), 55) = eytzinger::eytzinger_has(eytz7_buf(), 55) { refl }
+
+// ---------------------------------------------------------------------------
+// 3. SwissTable: flat interleaved `[k0, v0, ...]` agreement with `swiss_table.hthr`
+
+theorem swiss_flat_set_ctrl_byte_eq(w, lane, tag: u64):
+    swiss_native::swiss_flat_set_ctrl_byte(w, lane, tag) = swiss_table::owned_set_ctrl_byte(w, lane, tag) {
+    refl
+}
+
+fn swiss_flat_empty_ctrl() → List<u64> { [0x8080808080808080] }
+fn swiss_flat_empty_kv() → List<u64> { [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }
+
+fn swiss_flat_smoke_codes() → List<u64> {
+    let r1 = swiss_native::swiss_flat_insert(swiss_flat_empty_ctrl(), swiss_flat_empty_kv(), 8, 42, 777);
+    let r2 = swiss_native::swiss_flat_insert(r1.ctrl, r1.kv, 7, 99, 888);
+    let g1 = swiss_native::swiss_flat_get_or(r2.ctrl, r2.kv, 42, 0);
+    let g2 = swiss_native::swiss_flat_get_or(r2.ctrl, r2.kv, 99, 0);
+    let g3 = swiss_native::swiss_flat_get_or(r2.ctrl, r2.kv, 123, 555);
+    let d1 = swiss_native::swiss_flat_remove(r2.ctrl, r2.kv, 42);
+    let g4 = swiss_native::swiss_flat_get_or(d1.after, r2.kv, 42, 555);
+    let g5 = swiss_native::swiss_flat_get_or(d1.after, r2.kv, 99, 0);
+    [r1.value, r2.value, g1, g2, g3, d1.value, g4, g5]
+}
+
+theorem swiss_flat_insert_get_remove_smoke():
+    swiss_flat_smoke_codes() = [2, 2, 777, 888, 555, 2, 555, 888] {
+    refl
+}
