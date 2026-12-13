@@ -1,0 +1,3501 @@
+// Verified Augmented Balanced Interval Tree (`IntervalTree<V>`)
+//
+// Closed `Nat` intervals `[lo, hi]` (`lo <= hi`), keyed lexicographically by
+// `(lo, hi)` inside a Hirai–Yamamoto weight-balanced BST (`delta = 3, gamma = 2`
+// over subtree weight `w(t) = size(t) + 1`), augmented at each node with the
+// subtree maximum upper endpoint `max_hi`:
+//   - `O(log n)` worst-case lookup, insert/set, remove, and CLRS `any_overlap`
+//     / `has_overlap` / `any_stab` / `has_stab` queries with `max_hi` pruning
+//   - Pruned `overlaps` / `stab` enumeration (skipping subtrees with
+//     `max_hi < q.lo` and right subtrees with `q.hi < node.iv.lo`) in strictly
+//     increasing `(lo, hi)` order
+//   - Full zero-axiom proofs of balance, `SizeOk`, `MaxHiOk`, exact lookup
+//     semantics, CLRS `any_overlap` soundness & completeness, `overlaps`
+//     exactness & sortedness, `min_entry` / `max_entry` / `to_list` / `from_list`
+//   - `collection_api` instances (`HasKey`, `Emptiness`, `HasEmpty`, `Clear`,
+//     `Len`, `Lookup`, `MapSet`, `MapRemove`, `Map`, `OrderedMap`),
+//     `View<IntervalTree<V>, MapModel<Interval, V>>`, and `GrindRule` packs.
+
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import pair;
+import list;
+import when;
+import world;
+import solver_laws;
+import view;
+import collection_api::{HasKey, Lookup, Emptiness, HasEmpty, Clear, Len, MapSet, MapRemove, Map, OrderedMap};
+
+// ===========================================================================
+// 1. Closed `Nat` Intervals (`Interval`), Overlap, Point-Stabbing, & Order
+
+record Interval {
+    lo: Nat,
+    hi: Nat,
+    valid: ∥lo <= hi∥,
+}
+
+fn Interval::mk(lo, hi: Nat, ok: lo <= hi := omega) → Interval {
+    Interval(lo, hi, squash(ok))
+}
+
+fn Interval::point(x: Nat) → Interval {
+    Interval(x, x, squash(x.le_refl()))
+}
+
+fn Interval::lo_le_hi(self iv: Interval) → iv.lo <= iv.hi {
+    iv.valid.recover_with(iv.lo.le_dec(iv.hi))
+}
+
+// Proof-irrelevance extensionality: two intervals with identical `(lo, hi)` are equal.
+theorem Interval::ext(a, b: Interval, elo: a.lo = b.lo, ehi: a.hi = b.hi): a = b {
+    let ⟨alo, ahi, av⟩ = a;
+    let ⟨blo, bhi, bv⟩ = b;
+    j(elo, λ l _ => (hv: ∥l <= bhi∥) → Interval(alo, ahi, av) = Interval(l, bhi, hv),
+        λ hv => j(ehi, λ h _ => (hv2: ∥alo <= h∥) → Interval(alo, ahi, av) = Interval(alo, h, hv2),
+            λ _ => refl)(hv))(bv)
+}
+
+// Closed-interval overlap: `[a.lo, a.hi] ∩ [b.lo, b.hi] ≠ ∅`.
+fn Interval::overlaps(self a, b: Interval) → Type {
+    a.lo <= b.hi ∧ b.lo <= a.hi
+}
+
+fn Interval::overlaps_bool(self a, b: Interval) → Bool {
+    a.lo.leb(b.hi) && b.lo.leb(a.hi)
+}
+
+theorem Interval::overlaps_reflects(a, b: Interval):
+    Reflects(a.overlaps(b), a.overlaps_bool(b)) {
+    reflects_and(a.lo.leb_reflects(b.hi), b.lo.leb_reflects(a.hi))
+}
+
+theorem Interval::overlaps_iff(a, b: Interval):
+    a.overlaps_bool(b) = True ↔ a.overlaps(b) {
+    let r = Interval::overlaps_reflects(a, b);
+    Iff(mp := r.left, mpr := λ h => match hb: a.overlaps_bool(b) {
+        True => refl,
+        False => false_elim(r.right(hb, h)),
+    })
+}
+
+theorem Interval::overlaps_sym(a, b: Interval, h: a.overlaps(b)): b.overlaps(a) {
+    And(h.right, h.left)
+}
+
+theorem Interval::overlaps_refl(a: Interval): a.overlaps(a) {
+    And(a.lo_le_hi(), a.lo_le_hi())
+}
+
+// Point containment: `x ∈ [iv.lo, iv.hi]`.
+fn Interval::contains_point(self iv: Interval, x: Nat) → Type {
+    iv.lo <= x ∧ x <= iv.hi
+}
+
+fn Interval::contains_point_bool(self iv: Interval, x: Nat) → Bool {
+    iv.lo.leb(x) && x.leb(iv.hi)
+}
+
+theorem Interval::contains_point_reflects(iv: Interval, x: Nat):
+    Reflects(iv.contains_point(x), iv.contains_point_bool(x)) {
+    reflects_and(iv.lo.leb_reflects(x), x.leb_reflects(iv.hi))
+}
+
+theorem Interval::overlaps_point_iff(iv: Interval, x: Nat):
+    iv.overlaps(Interval::point(x)) ↔ iv.contains_point(x) {
+    iff_refl()
+}
+
+// --- Lexicographic `(lo, hi)` total order on `Interval` ---
+
+inductive IvCmp {
+    IvLt,
+    IvEq,
+    IvGt,
+}
+
+fn Interval::Lt(self a, b: Interval) → Type {
+    a.lo < b.lo ∨ (a.lo = b.lo ∧ a.hi < b.hi)
+}
+
+fn Interval::Le(self a, b: Interval) → Type {
+    a.lo < b.lo ∨ (a.lo = b.lo ∧ a.hi <= b.hi)
+}
+
+fn IvCmpSpec(a, b: Interval, c: IvCmp) → Type {
+    match c {
+        IvLt => a.Lt(b),
+        IvEq => a = b,
+        IvGt => b.Lt(a),
+    }
+}
+
+fn Interval::cmp(self a, b: Interval) → IvCmp {
+    if a.lo.leb(b.lo) {
+        if b.lo.leb(a.lo) {
+            if a.hi.leb(b.hi) {
+                if b.hi.leb(a.hi) { IvEq } else { IvLt }
+            } else {
+                IvGt
+            }
+        } else {
+            IvLt
+        }
+    } else {
+        IvGt
+    }
+}
+
+theorem Interval::cmp_spec(a, b: Interval): IvCmpSpec(a, b, a.cmp(b)) {
+    match h1: a.lo.leb(b.lo) {
+        True => {
+            let le1: (a.lo <= b.lo) = a.lo.le_of_leb(b.lo, h1);
+            match h2: b.lo.leb(a.lo) {
+                True => {
+                    let eq_lo: (a.lo = b.lo) = a.lo.le_antisym(b.lo, le1, b.lo.le_of_leb(a.lo, h2));
+                    match h3: a.hi.leb(b.hi) {
+                        True => {
+                            let le3: (a.hi <= b.hi) = a.hi.le_of_leb(b.hi, h3);
+                            match h4: b.hi.leb(a.hi) {
+                                True => {
+                                    let eq_hi: (a.hi = b.hi) = a.hi.le_antisym(b.hi, le3, b.hi.le_of_leb(a.hi, h4));
+                                    Interval::ext(a, b, eq_lo, eq_hi)
+                                },
+                                False => {
+                                    let lt_hi: (a.hi < b.hi) = Nat::lt_of_not_le(a.hi, b.hi, b.hi.not_le_of_leb(a.hi, h4));
+                                    Inr(And(eq_lo, lt_hi))
+                                },
+                            }
+                        },
+                        False => {
+                            let gt_hi: (b.hi < a.hi) = Nat::lt_of_not_le(b.hi, a.hi, a.hi.not_le_of_leb(b.hi, h3));
+                            Inr(And(sym(eq_lo), gt_hi))
+                        },
+                    }
+                },
+                False => {
+                    let lt_lo: (a.lo < b.lo) = Nat::lt_of_not_le(a.lo, b.lo, b.lo.not_le_of_leb(a.lo, h2));
+                    Inl(lt_lo)
+                },
+            }
+        },
+        False => {
+            let gt_lo: (b.lo < a.lo) = Nat::lt_of_not_le(b.lo, a.lo, a.lo.not_le_of_leb(b.lo, h1));
+            Inl(gt_lo)
+        },
+    }
+}
+
+theorem Interval::cmp_lt(a, b: Interval, h: a.cmp(b) = IvLt): a.Lt(b) {
+    j(h, λ c _ => IvCmpSpec(a, b, c), Interval::cmp_spec(a, b))
+}
+
+theorem Interval::cmp_eq(a, b: Interval, h: a.cmp(b) = IvEq): a = b {
+    j(h, λ c _ => IvCmpSpec(a, b, c), Interval::cmp_spec(a, b))
+}
+
+theorem Interval::cmp_gt(a, b: Interval, h: a.cmp(b) = IvGt): b.Lt(a) {
+    j(h, λ c _ => IvCmpSpec(a, b, c), Interval::cmp_spec(a, b))
+}
+
+// Lexicographic `(lo, hi)` order guarantees monotonic lower endpoints (`a.lo <= b.lo`),
+// which is the key property enabling CLRS `max_hi` pruning!
+theorem Interval::lt_lo_le(a, b: Interval, h: a.Lt(b)): a.lo <= b.lo {
+    match h {
+        Inl(hlt) => omega(hlt),
+        Inr(⟨heq, _⟩) => omega(heq),
+    }
+}
+
+theorem Interval::lt_trans(a, b, c: Interval, h1: a.Lt(b), h2: b.Lt(c)): a.Lt(c) {
+    match h1 {
+        Inl(l1) => match h2 {
+            Inl(l2) => Inl({ omega(l1, l2) }),
+            Inr(⟨e2, _⟩) => Inl({ omega(l1, e2) }),
+        },
+        Inr(⟨e1, hi1⟩) => match h2 {
+            Inl(l2) => Inl({ omega(e1, l2) }),
+            Inr(⟨e2, hi2⟩) => Inr(And(trans(e1, e2), { omega(hi1, hi2) })),
+        },
+    }
+}
+
+theorem Interval::lt_irrefl(a: Interval): ¬a.Lt(a) {
+    λ h => match h {
+        Inl(lt) => omega(lt),
+        Inr(⟨_, hlt⟩) => omega(hlt),
+    }
+}
+
+theorem Interval::lt_ne(a, b: Interval, h: a.Lt(b)): a ≠ b {
+    λ eq => Interval::lt_irrefl(a, j(sym(eq), λ x _ => a.Lt(x), h))
+}
+
+theorem Interval::lt_asym(a, b: Interval, h1: a.Lt(b), h2: b.Lt(a)): False {
+    Interval::lt_irrefl(a, Interval::lt_trans(a, b, a, h1, h2))
+}
+
+theorem Interval::lt_le(a, b: Interval, h: a.Lt(b)): a.Le(b) {
+    match h {
+        Inl(l) => Inl(l),
+        Inr(⟨e, hlt⟩) => Inr(And(e, { omega(hlt) })),
+    }
+}
+
+theorem Interval::le_refl(a: Interval): a.Le(a) {
+    Inr(And(refl, a.hi.le_refl()))
+}
+
+theorem Interval::le_of_eq(a, b: Interval, eq: a = b): a.Le(b) {
+    j(eq, λ x _ => a.Le(x), Interval::le_refl(a))
+}
+
+theorem Interval::le_trans(a, b, c: Interval, h1: a.Le(b), h2: b.Le(c)): a.Le(c) {
+    match h1 {
+        Inl(l1) => match h2 {
+            Inl(l2) => Inl({ omega(l1, l2) }),
+            Inr(⟨e2, _⟩) => Inl({ omega(l1, e2) }),
+        },
+        Inr(⟨e1, hi1⟩) => match h2 {
+            Inl(l2) => Inl({ omega(e1, l2) }),
+            Inr(⟨e2, hi2⟩) => Inr(And(trans(e1, e2), { omega(hi1, hi2) })),
+        },
+    }
+}
+
+theorem Interval::cmp_self(a: Interval): a.cmp(a) = IvEq {
+    match c: a.cmp(a) {
+        IvLt => false_elim(Interval::lt_irrefl(a, Interval::cmp_lt(a, a, c))),
+        IvEq => refl,
+        IvGt => false_elim(Interval::lt_irrefl(a, Interval::cmp_gt(a, a, c))),
+    }
+}
+
+theorem Interval::cmp_of_lt(a, b: Interval, h: a.Lt(b)): a.cmp(b) = IvLt {
+    match c: a.cmp(b) {
+        IvLt => refl,
+        IvEq => false_elim(Interval::lt_ne(a, b, h, Interval::cmp_eq(a, b, c))),
+        IvGt => false_elim(Interval::lt_asym(a, b, h, Interval::cmp_gt(a, b, c))),
+    }
+}
+
+theorem Interval::cmp_of_gt(a, b: Interval, h: b.Lt(a)): a.cmp(b) = IvGt {
+    match c: a.cmp(b) {
+        IvLt => false_elim(Interval::lt_asym(b, a, h, Interval::cmp_lt(a, b, c))),
+        IvEq => false_elim(Interval::lt_ne(b, a, h, sym(Interval::cmp_eq(a, b, c)))),
+        IvGt => refl,
+    }
+}
+
+fn Interval::lt_dec(self a, b: Interval) → a.Lt(b) ∨ ¬a.Lt(b) {
+    match c: a.cmp(b) {
+        IvLt => Inl(Interval::cmp_lt(a, b, c)),
+        IvEq => Inr(λ lt => Interval::lt_ne(a, b, lt, Interval::cmp_eq(a, b, c))),
+        IvGt => Inr(λ lt => Interval::lt_asym(a, b, lt, Interval::cmp_gt(a, b, c))),
+    }
+}
+
+fn Interval::eq_dec(self a, b: Interval) → a = b ∨ a ≠ b {
+    match c: a.cmp(b) {
+        IvLt => Inr(Interval::lt_ne(a, b, Interval::cmp_lt(a, b, c))),
+        IvEq => Inl(Interval::cmp_eq(a, b, c)),
+        IvGt => Inr(λ eq => Interval::lt_ne(b, a, Interval::cmp_gt(a, b, c), sym(eq))),
+    }
+}
+
+fn Interval::eq_bit(self a, b: Interval) → Bool {
+    a.lo.same(b.lo) && a.hi.same(b.hi)
+}
+
+theorem Interval::eq_reflects(a, b: Interval): Reflects(a = b, a.eq_bit(b)) {
+    let r = reflects_and(a.lo.same_reflects(b.lo), a.hi.same_reflects(b.hi));
+    And(
+        λ ht => {
+            let ⟨elo, ehi⟩ = r.left(ht);
+            Interval::ext(a, b, elo, ehi)
+        },
+        λ hf eq => r.right(hf, And(cong_fn(λ (q: Interval) => q.lo, eq), cong_fn(λ (q: Interval) => q.hi, eq))))
+}
+
+instance DecEq<Interval> {
+    eq_dec := Interval::eq_dec,
+    eq_bit := Interval::eq_bit,
+    eq_reflects := Interval::eq_reflects,
+}
+
+// ===========================================================================
+// 2. Augmented Weight-Balanced Tree (`IvTree<V>`) & Invariants
+
+inductive IvTree<V> {
+    IvEmpty,
+    IvNode(sz: Nat, max_hi: Nat, iv: Interval, val: V, left: IvTree<V>, right: IvTree<V>),
+}
+
+fn iv_size<V>(t: IvTree<V>) → Nat {
+    match t {
+        IvEmpty => 0,
+        IvNode(sz, _, _, _, _, _) => sz,
+    }
+}
+
+fn iv_weight<V>(t: IvTree<V>) → Nat {
+    iv_size(t) + 1
+}
+
+fn iv_max_hi<V>(t: IvTree<V>) → Nat {
+    match t {
+        IvEmpty => 0,
+        IvNode(_, mh, _, _, _, _) => mh,
+    }
+}
+
+fn IvTree::count<V>(self t: IvTree<V>) → Nat {
+    match t {
+        IvEmpty => 0,
+        IvNode(_, _, _, _, l, r) => l.count() + r.count() + 1,
+    }
+}
+
+fn iv_node<V>(iv: Interval, v: V, l, r: IvTree<V>) → IvTree<V> {
+    IvNode(
+        iv_size(l) + iv_size(r) + 1,
+        iv.hi.max((iv_max_hi(l)).max(iv_max_hi(r))),
+        iv, v, l, r)
+}
+
+fn IvAllLt<V>(bound: Interval, t: IvTree<V>) → Type {
+    match t {
+        IvEmpty => True,
+        IvNode(_, _, iv, _, l, r) => iv.Lt(bound) ∧ IvAllLt(bound, l) ∧ IvAllLt(bound, r),
+    }
+}
+
+fn IvAllGt<V>(bound: Interval, t: IvTree<V>) → Type {
+    match t {
+        IvEmpty => True,
+        IvNode(_, _, iv, _, l, r) => bound.Lt(iv) ∧ IvAllGt(bound, l) ∧ IvAllGt(bound, r),
+    }
+}
+
+// Hirai–Yamamoto safe parameters: delta = 3, gamma = 2 over weight `w(t) = size(t) + 1`.
+fn IvBalanced<V>(l, r: IvTree<V>) → Type {
+    iv_weight(l) <= 3 * iv_weight(r) ∧ iv_weight(r) <= 3 * iv_weight(l)
+}
+
+fn IvValid<V>(t: IvTree<V>) → Type {
+    match t {
+        IvEmpty => True,
+        IvNode(sz, mh, iv, _, l, r) =>
+            sz = iv_size(l) + iv_size(r) + 1 ∧
+            mh = iv.hi.max((iv_max_hi(l)).max(iv_max_hi(r))) ∧
+            IvBalanced(l, r) ∧
+            IvAllLt(iv, l) ∧
+            IvAllGt(iv, r) ∧
+            IvValid(l) ∧
+            IvValid(r),
+    }
+}
+
+fn IvNonEmpty<V>(t: IvTree<V>) → Type {
+    match t {
+        IvEmpty => False,
+        IvNode(_, _, _, _, _, _) => True,
+    }
+}
+
+theorem iv_non_empty_of_max_hi_pos<V>(t: IvTree<V>, hp: 0 < iv_max_hi(t)): IvNonEmpty(t) {
+    match t as λ u => 0 < iv_max_hi(u) → IvNonEmpty(u) {
+        IvEmpty => λ h => false_elim({ omega(h) }),
+        IvNode(_, _, _, _, _, _) => λ _ => trivial,
+    }(hp)
+}
+
+theorem iv_size_eq_count<V>(t: IvTree<V>): IvValid(t) → iv_size(t) = t.count() {
+    match t {
+        IvEmpty => λ _ => refl,
+        IvNode(_, _, _, _, l, r) => λ hv => {
+            let ⟨hsz, _, _, _, _, vl, vr⟩ = hv;
+            let el = iv_size_eq_count(l, vl);
+            let er = iv_size_eq_count(r, vr);
+            rewrite hsz, el, er;
+            refl
+        },
+    }
+}
+
+theorem iv_size_zero_eq_empty<V>(t: IvTree<V>, hv: IvValid(t), hz: iv_size(t) = 0):
+    t = IvEmpty {
+    match t as λ u => IvValid(u) → iv_size(u) = 0 → u = IvEmpty {
+        IvEmpty => λ _ _ => refl,
+        IvNode(sz, _, _, _, l, r) => λ hvu hzu => {
+            let ⟨hsz, _, _, _, _, _, _⟩ = hvu;
+            let hzu0: (sz = 0) = hzu;
+            let ff: False = omega(hsz, hzu0);
+            false_elim(ff)
+        },
+    }(hv, hz)
+}
+
+theorem iv_all_lt_weaken<V>(a, b: Interval, t: IvTree<V>, lt: a.Lt(b)):
+    IvAllLt(a, t) → IvAllLt(b, t) {
+    match t {
+        IvEmpty => λ _ => trivial,
+        IvNode(_, _, iv, _, l, r) => λ h => {
+            let ⟨hiv, hl, hr⟩ = h;
+            And(Interval::lt_trans(iv, a, b, hiv, lt),
+                And(iv_all_lt_weaken(a, b, l, lt, hl), iv_all_lt_weaken(a, b, r, lt, hr)))
+        },
+    }
+}
+
+theorem iv_all_gt_weaken<V>(a, b: Interval, t: IvTree<V>, lt: a.Lt(b)):
+    IvAllGt(b, t) → IvAllGt(a, t) {
+    match t {
+        IvEmpty => λ _ => trivial,
+        IvNode(_, _, iv, _, l, r) => λ h => {
+            let ⟨hiv, hl, hr⟩ = h;
+            And(Interval::lt_trans(a, b, iv, lt, hiv),
+                And(iv_all_gt_weaken(a, b, l, lt, hl), iv_all_gt_weaken(a, b, r, lt, hr)))
+        },
+    }
+}
+
+// ===========================================================================
+// 3. BST Lookup, Exclusion Lemmas, & `max_hi` Semantic Theorems
+
+fn iv_lookup<V>(t: IvTree<V>, x: Interval) → Option<V> {
+    match t {
+        IvEmpty => None,
+        IvNode(_, _, iv, v, l, r) => match x.cmp(iv) {
+            IvLt => iv_lookup(l, x),
+            IvEq => Some(v),
+            IvGt => iv_lookup(r, x),
+        },
+    }
+}
+
+theorem iv_lookup_lt<V>(sz, mh: Nat, iv: Interval, v: V, l, r: IvTree<V>, x: Interval,
+    h: x.cmp(iv) = IvLt):
+    iv_lookup(IvNode(sz, mh, iv, v, l, r), x) = iv_lookup(l, x) {
+    j(sym(h), λ c _ => (match c { IvLt => iv_lookup(l, x), IvEq => Some(v), IvGt => iv_lookup(r, x) }) = iv_lookup(l, x), refl)
+}
+
+theorem iv_lookup_eq<V>(sz, mh: Nat, iv: Interval, v: V, l, r: IvTree<V>, x: Interval,
+    h: x.cmp(iv) = IvEq):
+    iv_lookup(IvNode(sz, mh, iv, v, l, r), x) = Some(v) {
+    j(sym(h), λ c _ => (match c { IvLt => iv_lookup(l, x), IvEq => Some(v), IvGt => iv_lookup(r, x) }) = Some(v), refl)
+}
+
+theorem iv_lookup_gt<V>(sz, mh: Nat, iv: Interval, v: V, l, r: IvTree<V>, x: Interval,
+    h: x.cmp(iv) = IvGt):
+    iv_lookup(IvNode(sz, mh, iv, v, l, r), x) = iv_lookup(r, x) {
+    j(sym(h), λ c _ => (match c { IvLt => iv_lookup(l, x), IvEq => Some(v), IvGt => iv_lookup(r, x) }) = iv_lookup(r, x), refl)
+}
+
+theorem iv_lookup_none_of_all_lt<V>(bound: Interval, t: IvTree<V>, x: Interval, ge: ¬x.Lt(bound)):
+    IvAllLt(bound, t) → iv_lookup(t, x) = None {
+    match t {
+        IvEmpty => λ _ => refl,
+        IvNode(_, _, iv, _, l, r) => λ h => {
+            let ⟨hiv, hl, hr⟩ = h;
+            match c: x.cmp(iv) {
+                IvLt => iv_lookup_none_of_all_lt(bound, l, x, ge, hl),
+                IvEq => {
+                    let eq: (x = iv) = Interval::cmp_eq(x, iv, c);
+                    false_elim(ge(j(sym(eq), λ q _ => q.Lt(bound), hiv)))
+                },
+                IvGt => iv_lookup_none_of_all_lt(bound, r, x, ge, hr),
+            }
+        },
+    }
+}
+
+theorem iv_lookup_none_of_all_gt<V>(bound: Interval, t: IvTree<V>, x: Interval, le: ¬bound.Lt(x)):
+    IvAllGt(bound, t) → iv_lookup(t, x) = None {
+    match t {
+        IvEmpty => λ _ => refl,
+        IvNode(_, _, iv, _, l, r) => λ h => {
+            let ⟨hiv, hl, hr⟩ = h;
+            match c: x.cmp(iv) {
+                IvLt => iv_lookup_none_of_all_gt(bound, l, x, le, hl),
+                IvEq => {
+                    let eq: (x = iv) = Interval::cmp_eq(x, iv, c);
+                    false_elim(le(j(sym(eq), λ q _ => bound.Lt(q), hiv)))
+                },
+                IvGt => iv_lookup_none_of_all_gt(bound, r, x, le, hr),
+            }
+        },
+    }
+}
+
+theorem iv_lookup_some_all_lt<V>(bound: Interval, t: IvTree<V>, h: IvAllLt(bound, t),
+    x: Interval, v: V, lk: iv_lookup(t, x) = Some(v)):
+    x.Lt(bound) {
+    match x.lt_dec(bound) {
+        Inl(lt) => lt,
+        Inr(nlt) => absurd(trans(sym(lk), iv_lookup_none_of_all_lt(bound, t, x, nlt, h))),
+    }
+}
+
+theorem iv_lookup_some_all_gt<V>(bound: Interval, t: IvTree<V>, h: IvAllGt(bound, t),
+    x: Interval, v: V, lk: iv_lookup(t, x) = Some(v)):
+    bound.Lt(x) {
+    match bound.lt_dec(x) {
+        Inl(lt) => lt,
+        Inr(nlt) => absurd(trans(sym(lk), iv_lookup_none_of_all_gt(bound, t, x, nlt, h))),
+    }
+}
+
+// `max_hi` upper bound: every stored interval has `x.hi <= iv_max_hi(t)`.
+theorem iv_max_hi_ge_lookup<V>(t: IvTree<V>, x: Interval, v: V):
+    IvValid(t) → iv_lookup(t, x) = Some(v) → x.hi <= iv_max_hi(t) {
+    match t {
+        IvEmpty => λ _ lk => absurd(lk),
+        IvNode(_, mh, iv, _, l, r) => λ hv lk => {
+            let ⟨_, hmh, _, _, _, vl, vr⟩ = hv;
+            let m_lr = (iv_max_hi(l)).max(iv_max_hi(r));
+            let h_iv_le: (iv.hi <= mh) = j(sym(hmh), λ q _ => iv.hi <= q, iv.hi.le_max_l(m_lr));
+            let h_lr_le: (m_lr <= mh) = j(sym(hmh), λ q _ => m_lr <= q, iv.hi.le_max_r(m_lr));
+            match c: x.cmp(iv) {
+                IvLt => {
+                    let lkl = iv_max_hi_ge_lookup(l, x, v, vl, lk);
+                    let hl_le: (iv_max_hi(l) <= m_lr) = (iv_max_hi(l)).le_max_l(iv_max_hi(r));
+                    let g: (x.hi <= mh) = omega(lkl, hl_le, h_lr_le);
+                    g
+                },
+                IvEq => {
+                    let eq: (x = iv) = Interval::cmp_eq(x, iv, c);
+                    j(sym(eq), λ q _ => q.hi <= mh, h_iv_le)
+                },
+                IvGt => {
+                    let lkr = iv_max_hi_ge_lookup(r, x, v, vr, lk);
+                    let hr_le: (iv_max_hi(r) <= m_lr) = (iv_max_hi(l)).le_max_r(iv_max_hi(r));
+                    let g: (x.hi <= mh) = omega(lkr, hr_le, h_lr_le);
+                    g
+                },
+            }
+        },
+    }
+}
+
+// `max_hi` attainment: every non-empty valid tree contains a witness achieving `max_hi`.
+// This is the core lemma powering CLRS `any_overlap` completeness.
+theorem iv_max_hi_attained<V>(t: IvTree<V>):
+    IvValid(t) → IvNonEmpty(t) →
+    ∃ p: Pair<Interval, V>, iv_lookup(t, p.fst) = Some(p.snd) ∧ p.fst.hi = iv_max_hi(t) {
+    match t {
+        IvEmpty => λ _ ne => false_elim(ne),
+        IvNode(sz, mh, iv, v, l, r) => λ hv _ => {
+            let ⟨_, hmh, _, al, ar, vl, vr⟩ = hv;
+            let m_lr = (iv_max_hi(l)).max(iv_max_hi(r));
+            match m_lr.le_dec(iv.hi) {
+                Inl(h_le) => {
+                    let e_mh: (mh = iv.hi) = trans(hmh, iv.hi.max_eq_l(m_lr, h_le));
+                    let lk = iv_lookup_eq(sz, mh, iv, v, l, r, iv, Interval::cmp_self(iv));
+                    Exists(Pair(iv, v), And(lk, sym(e_mh)))
+                },
+                Inr(h_nle) => {
+                    let h_lt: (iv.hi <= m_lr) = omega(h_nle);
+                    let e_mh: (mh = m_lr) = trans(hmh, iv.hi.max_eq_r(m_lr, h_lt));
+                    let h_pos_lr: (0 < m_lr) = omega(h_nle);
+                    match (iv_max_hi(r)).le_dec(iv_max_hi(l)) {
+                        Inl(hr_le_l) => {
+                            let e_mlr: (m_lr = iv_max_hi(l)) = (iv_max_hi(l)).max_eq_l(iv_max_hi(r), hr_le_l);
+                            let h_pos_l: (0 < iv_max_hi(l)) = omega(h_pos_lr, e_mlr);
+                            let ne_l = iv_non_empty_of_max_hi_pos(l, h_pos_l);
+                            let ex = iv_max_hi_attained(l, vl, ne_l);
+                            let p = ex.witness;
+                            let ⟨lk_l, e_hi⟩ = ex.proof;
+                            let p_lt = iv_lookup_some_all_lt(iv, l, al, p.fst, p.snd, lk_l);
+                            let c = Interval::cmp_of_lt(p.fst, iv, p_lt);
+                            let lk_top = trans(iv_lookup_lt(sz, mh, iv, v, l, r, p.fst, c), lk_l);
+                            Exists(p, And(lk_top, trans(e_hi, trans(sym(e_mlr), sym(e_mh)))))
+                        },
+                        Inr(hr_gt_l) => {
+                            let hl_le_r: (iv_max_hi(l) <= iv_max_hi(r)) = omega(hr_gt_l);
+                            let e_mlr: (m_lr = iv_max_hi(r)) = (iv_max_hi(l)).max_eq_r(iv_max_hi(r), hl_le_r);
+                            let h_pos_r: (0 < iv_max_hi(r)) = omega(h_pos_lr, e_mlr);
+                            let ne_r = iv_non_empty_of_max_hi_pos(r, h_pos_r);
+                            let ex = iv_max_hi_attained(r, vr, ne_r);
+                            let p = ex.witness;
+                            let ⟨lk_r, e_hi⟩ = ex.proof;
+                            let p_gt = iv_lookup_some_all_gt(iv, r, ar, p.fst, p.snd, lk_r);
+                            let c = Interval::cmp_of_gt(p.fst, iv, p_gt);
+                            let lk_top = trans(iv_lookup_gt(sz, mh, iv, v, l, r, p.fst, c), lk_r);
+                            Exists(p, And(lk_top, trans(e_hi, trans(sym(e_mlr), sym(e_mh)))))
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+// ===========================================================================
+// 4. Weight-Balanced Rotations (`iv_balance_l` / `iv_balance_r`)
+
+fn iv_balance_l<V>(iv: Interval, v: V, l, r: IvTree<V>) → IvTree<V> {
+    if iv_weight(l).leb(3 * iv_weight(r)) {
+        iv_node(iv, v, l, r)
+    } else {
+        match l {
+            IvEmpty => iv_node(iv, v, IvEmpty, r),
+            IvNode(_, _, liv, lv, ll, lr) =>
+                if (iv_weight(lr) + 1).leb(2 * iv_weight(ll)) {
+                    iv_node(liv, lv, ll, iv_node(iv, v, lr, r))
+                } else {
+                    match lr {
+                        IvEmpty => iv_node(iv, v, iv_node(liv, lv, ll, IvEmpty), r),
+                        IvNode(_, _, lriv, lrv, lrl, lrr) =>
+                            iv_node(lriv, lrv, iv_node(liv, lv, ll, lrl), iv_node(iv, v, lrr, r)),
+                    }
+                },
+        }
+    }
+}
+
+fn iv_balance_r<V>(iv: Interval, v: V, l, r: IvTree<V>) → IvTree<V> {
+    if iv_weight(r).leb(3 * iv_weight(l)) {
+        iv_node(iv, v, l, r)
+    } else {
+        match r {
+            IvEmpty => iv_node(iv, v, l, IvEmpty),
+            IvNode(_, _, riv, rv, rl, rr) =>
+                if (iv_weight(rl) + 1).leb(2 * iv_weight(rr)) {
+                    iv_node(riv, rv, iv_node(iv, v, l, rl), rr)
+                } else {
+                    match rl {
+                        IvEmpty => iv_node(iv, v, l, iv_node(riv, rv, IvEmpty, rr)),
+                        IvNode(_, _, rliv, rlv, rll, rlr) =>
+                            iv_node(rliv, rlv, iv_node(iv, v, l, rll), iv_node(riv, rv, rlr, rr)),
+                    }
+                },
+        }
+    }
+}
+
+theorem iv_lookup_single_r<V>(iv: Interval, v: V, szl, mhl: Nat, liv: Interval, lv: V,
+    ll, lr, r: IvTree<V>, hlt: liv.Lt(iv), x: Interval):
+    iv_lookup(iv_node(liv, lv, ll, iv_node(iv, v, lr, r)), x) =
+    iv_lookup(iv_node(iv, v, IvNode(szl, mhl, liv, lv, ll, lr), r), x) {
+    let sz_top2 = szl + iv_size(r) + 1;
+    let mh_top2 = iv.hi.max(mhl.max(iv_max_hi(r)));
+    match c1: x.cmp(liv) {
+        IvLt => {
+            let x_lt = Interval::lt_trans(x, liv, iv, Interval::cmp_lt(x, liv, c1), hlt);
+            let c2 = Interval::cmp_of_lt(x, iv, x_lt);
+            let rhs = trans(iv_lookup_lt(sz_top2, mh_top2, iv, v, IvNode(szl, mhl, liv, lv, ll, lr), r, x, c2),
+                            iv_lookup_lt(szl, mhl, liv, lv, ll, lr, x, c1));
+            sym(rhs)
+        },
+        IvEq => {
+            let eq = Interval::cmp_eq(x, liv, c1);
+            let x_lt = j(sym(eq), λ q _ => q.Lt(iv), hlt);
+            let c2 = Interval::cmp_of_lt(x, iv, x_lt);
+            let rhs = trans(iv_lookup_lt(sz_top2, mh_top2, iv, v, IvNode(szl, mhl, liv, lv, ll, lr), r, x, c2),
+                            iv_lookup_eq(szl, mhl, liv, lv, ll, lr, x, c1));
+            sym(rhs)
+        },
+        IvGt => match x.cmp(iv) {
+            IvLt => sym(iv_lookup_gt(szl, mhl, liv, lv, ll, lr, x, c1)),
+            IvEq => refl,
+            IvGt => refl,
+        },
+    }
+}
+
+theorem iv_lookup_single_l<V>(iv: Interval, v: V, szr, mhr: Nat, riv: Interval, rv: V,
+    l, rl, rr: IvTree<V>, hlt: iv.Lt(riv), x: Interval):
+    iv_lookup(iv_node(riv, rv, iv_node(iv, v, l, rl), rr), x) =
+    iv_lookup(iv_node(iv, v, l, IvNode(szr, mhr, riv, rv, rl, rr)), x) {
+    let sz_top2 = iv_size(l) + szr + 1;
+    let mh_top2 = iv.hi.max((iv_max_hi(l)).max(mhr));
+    match c1: x.cmp(riv) {
+        IvLt => match x.cmp(iv) {
+            IvLt => refl,
+            IvEq => refl,
+            IvGt => sym(iv_lookup_lt(szr, mhr, riv, rv, rl, rr, x, c1)),
+        },
+        IvEq => {
+            let eq = Interval::cmp_eq(x, riv, c1);
+            let iv_lt_x = j(sym(eq), λ q _ => iv.Lt(q), hlt);
+            let c2 = Interval::cmp_of_gt(x, iv, iv_lt_x);
+            let rhs = trans(iv_lookup_gt(sz_top2, mh_top2, iv, v, l, IvNode(szr, mhr, riv, rv, rl, rr), x, c2),
+                            iv_lookup_eq(szr, mhr, riv, rv, rl, rr, x, c1));
+            sym(rhs)
+        },
+        IvGt => {
+            let iv_lt_x = Interval::lt_trans(iv, riv, x, hlt, Interval::cmp_gt(x, riv, c1));
+            let c2 = Interval::cmp_of_gt(x, iv, iv_lt_x);
+            let rhs = trans(iv_lookup_gt(sz_top2, mh_top2, iv, v, l, IvNode(szr, mhr, riv, rv, rl, rr), x, c2),
+                            iv_lookup_gt(szr, mhr, riv, rv, rl, rr, x, c1));
+            sym(rhs)
+        },
+    }
+}
+
+theorem iv_lookup_double_r<V>(iv: Interval, v: V, szl, mhl, szlr, mhlr: Nat,
+    liv: Interval, lv: V, ll: IvTree<V>, lriv: Interval, lrv: V, lrl, lrr, r: IvTree<V>,
+    hlt1: liv.Lt(lriv), hlt2: lriv.Lt(iv), x: Interval):
+    iv_lookup(iv_node(lriv, lrv, iv_node(liv, lv, ll, lrl), iv_node(iv, v, lrr, r)), x) =
+    iv_lookup(iv_node(iv, v, IvNode(szl, mhl, liv, lv, ll, IvNode(szlr, mhlr, lriv, lrv, lrl, lrr)), r), x) {
+    let mid = iv_node(lriv, lrv, iv_node(liv, lv, ll, lrl), lrr);
+    let s1 = iv_lookup_single_r(iv, v, iv_size(mid), iv_max_hi(mid),
+        lriv, lrv, iv_node(liv, lv, ll, lrl), lrr, r, hlt2, x);
+    let s2 = iv_lookup_single_l(liv, lv, szlr, mhlr, lriv, lrv, ll, lrl, lrr, hlt1, x);
+    let orig_l = IvNode(szl, mhl, liv, lv, ll, IvNode(szlr, mhlr, lriv, lrv, lrl, lrr));
+    let sz_m = iv_size(mid) + iv_size(r) + 1;
+    let mh_m = iv.hi.max((iv_max_hi(mid)).max(iv_max_hi(r)));
+    let sz_o = szl + iv_size(r) + 1;
+    let mh_o = iv.hi.max(mhl.max(iv_max_hi(r)));
+    match c: x.cmp(iv) {
+        IvLt => trans(s1, trans(iv_lookup_lt(sz_m, mh_m, iv, v, mid, r, x, c),
+            trans(s2, sym(iv_lookup_lt(sz_o, mh_o, iv, v, orig_l, r, x, c))))),
+        IvEq => trans(s1, trans(iv_lookup_eq(sz_m, mh_m, iv, v, mid, r, x, c),
+            sym(iv_lookup_eq(sz_o, mh_o, iv, v, orig_l, r, x, c)))),
+        IvGt => trans(s1, trans(iv_lookup_gt(sz_m, mh_m, iv, v, mid, r, x, c),
+            sym(iv_lookup_gt(sz_o, mh_o, iv, v, orig_l, r, x, c)))),
+    }
+}
+
+theorem iv_lookup_double_l<V>(iv: Interval, v: V, szr, mhr, szrl, mhrl: Nat,
+    l: IvTree<V>, riv: Interval, rv: V, rliv: Interval, rlv: V, rll, rlr, rr: IvTree<V>,
+    hlt1: iv.Lt(rliv), hlt2: rliv.Lt(riv), x: Interval):
+    iv_lookup(iv_node(rliv, rlv, iv_node(iv, v, l, rll), iv_node(riv, rv, rlr, rr)), x) =
+    iv_lookup(iv_node(iv, v, l, IvNode(szr, mhr, riv, rv, IvNode(szrl, mhrl, rliv, rlv, rll, rlr), rr)), x) {
+    let mid = iv_node(rliv, rlv, rll, iv_node(riv, rv, rlr, rr));
+    let s1 = iv_lookup_single_l(iv, v, iv_size(mid), iv_max_hi(mid),
+        rliv, rlv, l, rll, iv_node(riv, rv, rlr, rr), hlt1, x);
+    let s2 = iv_lookup_single_r(riv, rv, szrl, mhrl, rliv, rlv, rll, rlr, rr, hlt2, x);
+    let orig_r = IvNode(szr, mhr, riv, rv, IvNode(szrl, mhrl, rliv, rlv, rll, rlr), rr);
+    let sz_m = iv_size(l) + iv_size(mid) + 1;
+    let mh_m = iv.hi.max((iv_max_hi(l)).max(iv_max_hi(mid)));
+    let sz_o = iv_size(l) + szr + 1;
+    let mh_o = iv.hi.max((iv_max_hi(l)).max(mhr));
+    match c: x.cmp(iv) {
+        IvLt => trans(s1, trans(iv_lookup_lt(sz_m, mh_m, iv, v, l, mid, x, c),
+            sym(iv_lookup_lt(sz_o, mh_o, iv, v, l, orig_r, x, c)))),
+        IvEq => trans(s1, trans(iv_lookup_eq(sz_m, mh_m, iv, v, l, mid, x, c),
+            sym(iv_lookup_eq(sz_o, mh_o, iv, v, l, orig_r, x, c)))),
+        IvGt => trans(s1, trans(iv_lookup_gt(sz_m, mh_m, iv, v, l, mid, x, c),
+            trans(s2, sym(iv_lookup_gt(sz_o, mh_o, iv, v, l, orig_r, x, c))))),
+    }
+}
+
+theorem iv_size_balance_l<V>(iv: Interval, v: V, l, r: IvTree<V>, vl: IvValid(l)):
+    iv_size(iv_balance_l(iv, v, l, r)) = iv_size(l) + iv_size(r) + 1 {
+    match iv_weight(l).leb(3 * iv_weight(r)) {
+        True => refl,
+        False => match l as λ u => IvValid(u) →
+            iv_size(match u {
+                IvEmpty => iv_node(iv, v, IvEmpty, r),
+                IvNode(_, _, liv, lv, ll, lr) =>
+                    if (iv_weight(lr) + 1).leb(2 * iv_weight(ll)) {
+                        iv_node(liv, lv, ll, iv_node(iv, v, lr, r))
+                    } else {
+                        match lr {
+                            IvEmpty => iv_node(iv, v, iv_node(liv, lv, ll, IvEmpty), r),
+                            IvNode(_, _, lriv, lrv, lrl, lrr) =>
+                                iv_node(lriv, lrv, iv_node(liv, lv, ll, lrl), iv_node(iv, v, lrr, r)),
+                        }
+                    },
+            }) = iv_size(u) + iv_size(r) + 1 {
+            IvEmpty => λ _ => refl,
+            IvNode(szl, _, liv, lv, ll, lr) => λ hvl => {
+                let ⟨hszl, _, _, _, _, _, vlr⟩ = hvl;
+                match (iv_weight(lr) + 1).leb(2 * iv_weight(ll)) {
+                    True => {
+                        let g: (iv_size(ll) + (iv_size(lr) + iv_size(r) + 1) + 1 = szl + iv_size(r) + 1) = omega(hszl);
+                        g
+                    },
+                    False => match lr as λ ulr => IvValid(ulr) →
+                        szl = iv_size(ll) + iv_size(ulr) + 1 →
+                        iv_size(match ulr {
+                            IvEmpty => iv_node(iv, v, iv_node(liv, lv, ll, IvEmpty), r),
+                            IvNode(_, _, lriv, lrv, lrl, lrr) =>
+                                iv_node(lriv, lrv, iv_node(liv, lv, ll, lrl), iv_node(iv, v, lrr, r)),
+                        }) = szl + iv_size(r) + 1 {
+                        IvEmpty => λ _ he => {
+                            let he0: (szl = iv_size(ll) + 0 + 1) = he;
+                            let g: ((iv_size(ll) + 0 + 1) + iv_size(r) + 1 = szl + iv_size(r) + 1) = omega(he0);
+                            g
+                        },
+                        IvNode(szlr, _, _, _, lrl, lrr) => λ hvlr he => {
+                            let ⟨hszlr, _, _, _, _, _, _⟩ = hvlr;
+                            let he0: (szl = iv_size(ll) + szlr + 1) = he;
+                            let g: ((iv_size(ll) + iv_size(lrl) + 1) + (iv_size(lrr) + iv_size(r) + 1) + 1 = szl + iv_size(r) + 1) =
+                                omega(he0, hszlr);
+                            g
+                        },
+                    }(vlr, hszl),
+                }
+            },
+        }(vl),
+    }
+}
+
+theorem iv_size_balance_r<V>(iv: Interval, v: V, l, r: IvTree<V>, vr: IvValid(r)):
+    iv_size(iv_balance_r(iv, v, l, r)) = iv_size(l) + iv_size(r) + 1 {
+    match iv_weight(r).leb(3 * iv_weight(l)) {
+        True => refl,
+        False => match r as λ u => IvValid(u) →
+            iv_size(match u {
+                IvEmpty => iv_node(iv, v, l, IvEmpty),
+                IvNode(_, _, riv, rv, rl, rr) =>
+                    if (iv_weight(rl) + 1).leb(2 * iv_weight(rr)) {
+                        iv_node(riv, rv, iv_node(iv, v, l, rl), rr)
+                    } else {
+                        match rl {
+                            IvEmpty => iv_node(iv, v, l, iv_node(riv, rv, IvEmpty, rr)),
+                            IvNode(_, _, rliv, rlv, rll, rlr) =>
+                                iv_node(rliv, rlv, iv_node(iv, v, l, rll), iv_node(riv, rv, rlr, rr)),
+                        }
+                    },
+            }) = iv_size(l) + iv_size(u) + 1 {
+            IvEmpty => λ _ => refl,
+            IvNode(szr, _, riv, rv, rl, rr) => λ hvr => {
+                let ⟨hszr, _, _, _, _, vrl, _⟩ = hvr;
+                match (iv_weight(rl) + 1).leb(2 * iv_weight(rr)) {
+                    True => {
+                        let g: ((iv_size(l) + iv_size(rl) + 1) + iv_size(rr) + 1 = iv_size(l) + szr + 1) = omega(hszr);
+                        g
+                    },
+                    False => match rl as λ url => IvValid(url) →
+                        szr = iv_size(url) + iv_size(rr) + 1 →
+                        iv_size(match url {
+                            IvEmpty => iv_node(iv, v, l, iv_node(riv, rv, IvEmpty, rr)),
+                            IvNode(_, _, rliv, rlv, rll, rlr) =>
+                                iv_node(rliv, rlv, iv_node(iv, v, l, rll), iv_node(riv, rv, rlr, rr)),
+                        }) = iv_size(l) + szr + 1 {
+                        IvEmpty => λ _ he => {
+                            let he0: (szr = 0 + iv_size(rr) + 1) = he;
+                            let g: (iv_size(l) + (0 + iv_size(rr) + 1) + 1 = iv_size(l) + szr + 1) = omega(he0);
+                            g
+                        },
+                        IvNode(szrl, _, _, _, rll, rlr) => λ hvrl he => {
+                            let ⟨hszrl, _, _, _, _, _, _⟩ = hvrl;
+                            let he0: (szr = szrl + iv_size(rr) + 1) = he;
+                            let g: ((iv_size(l) + iv_size(rll) + 1) + (iv_size(rlr) + iv_size(rr) + 1) + 1 = iv_size(l) + szr + 1) =
+                                omega(he0, hszrl);
+                            g
+                        },
+                    }(vrl, hszr),
+                }
+            },
+        }(vr),
+    }
+}
+
+theorem iv_all_lt_balance_l<V>(bound, iv: Interval, v: V, l, r: IvTree<V>,
+    hiv: iv.Lt(bound), hl: IvAllLt(bound, l), hr: IvAllLt(bound, r)):
+    IvAllLt(bound, iv_balance_l(iv, v, l, r)) {
+    match iv_weight(l).leb(3 * iv_weight(r)) {
+        True => And(hiv, And(hl, hr)),
+        False => match l as λ u => IvAllLt(bound, u) →
+            IvAllLt(bound, match u {
+                IvEmpty => iv_node(iv, v, IvEmpty, r),
+                IvNode(_, _, liv, lv, ll, lr) =>
+                    if (iv_weight(lr) + 1).leb(2 * iv_weight(ll)) {
+                        iv_node(liv, lv, ll, iv_node(iv, v, lr, r))
+                    } else {
+                        match lr {
+                            IvEmpty => iv_node(iv, v, iv_node(liv, lv, ll, IvEmpty), r),
+                            IvNode(_, _, lriv, lrv, lrl, lrr) =>
+                                iv_node(lriv, lrv, iv_node(liv, lv, ll, lrl), iv_node(iv, v, lrr, r)),
+                        }
+                    },
+            }) {
+            IvEmpty => λ _ => And(hiv, And(trivial, hr)),
+            IvNode(_, _, liv, lv, ll, lr) => λ h => {
+                let ⟨hliv, hll, hlr⟩ = h;
+                match (iv_weight(lr) + 1).leb(2 * iv_weight(ll)) {
+                    True => And(hliv, And(hll, And(hiv, And(hlr, hr)))),
+                    False => match lr as λ ulr => IvAllLt(bound, ulr) →
+                        IvAllLt(bound, match ulr {
+                            IvEmpty => iv_node(iv, v, iv_node(liv, lv, ll, IvEmpty), r),
+                            IvNode(_, _, lriv, lrv, lrl, lrr) =>
+                                iv_node(lriv, lrv, iv_node(liv, lv, ll, lrl), iv_node(iv, v, lrr, r)),
+                        }) {
+                        IvEmpty => λ _ => And(hiv, And(And(hliv, And(hll, trivial)), hr)),
+                        IvNode(_, _, _, _, _, _) => λ h2 => {
+                            let ⟨hlriv, hlrl, hlrr⟩ = h2;
+                            And(hlriv, And(And(hliv, And(hll, hlrl)), And(hiv, And(hlrr, hr))))
+                        },
+                    }(hlr),
+                }
+            },
+        }(hl),
+    }
+}
+
+theorem iv_all_gt_balance_l<V>(bound, iv: Interval, v: V, l, r: IvTree<V>,
+    hiv: bound.Lt(iv), hl: IvAllGt(bound, l), hr: IvAllGt(bound, r)):
+    IvAllGt(bound, iv_balance_l(iv, v, l, r)) {
+    match iv_weight(l).leb(3 * iv_weight(r)) {
+        True => And(hiv, And(hl, hr)),
+        False => match l as λ u => IvAllGt(bound, u) →
+            IvAllGt(bound, match u {
+                IvEmpty => iv_node(iv, v, IvEmpty, r),
+                IvNode(_, _, liv, lv, ll, lr) =>
+                    if (iv_weight(lr) + 1).leb(2 * iv_weight(ll)) {
+                        iv_node(liv, lv, ll, iv_node(iv, v, lr, r))
+                    } else {
+                        match lr {
+                            IvEmpty => iv_node(iv, v, iv_node(liv, lv, ll, IvEmpty), r),
+                            IvNode(_, _, lriv, lrv, lrl, lrr) =>
+                                iv_node(lriv, lrv, iv_node(liv, lv, ll, lrl), iv_node(iv, v, lrr, r)),
+                        }
+                    },
+            }) {
+            IvEmpty => λ _ => And(hiv, And(trivial, hr)),
+            IvNode(_, _, liv, lv, ll, lr) => λ h => {
+                let ⟨hliv, hll, hlr⟩ = h;
+                match (iv_weight(lr) + 1).leb(2 * iv_weight(ll)) {
+                    True => And(hliv, And(hll, And(hiv, And(hlr, hr)))),
+                    False => match lr as λ ulr => IvAllGt(bound, ulr) →
+                        IvAllGt(bound, match ulr {
+                            IvEmpty => iv_node(iv, v, iv_node(liv, lv, ll, IvEmpty), r),
+                            IvNode(_, _, lriv, lrv, lrl, lrr) =>
+                                iv_node(lriv, lrv, iv_node(liv, lv, ll, lrl), iv_node(iv, v, lrr, r)),
+                        }) {
+                        IvEmpty => λ _ => And(hiv, And(And(hliv, And(hll, trivial)), hr)),
+                        IvNode(_, _, _, _, _, _) => λ h2 => {
+                            let ⟨hlriv, hlrl, hlrr⟩ = h2;
+                            And(hlriv, And(And(hliv, And(hll, hlrl)), And(hiv, And(hlrr, hr))))
+                        },
+                    }(hlr),
+                }
+            },
+        }(hl),
+    }
+}
+
+theorem iv_all_lt_balance_r<V>(bound, iv: Interval, v: V, l, r: IvTree<V>,
+    hiv: iv.Lt(bound), hl: IvAllLt(bound, l), hr: IvAllLt(bound, r)):
+    IvAllLt(bound, iv_balance_r(iv, v, l, r)) {
+    match iv_weight(r).leb(3 * iv_weight(l)) {
+        True => And(hiv, And(hl, hr)),
+        False => match r as λ u => IvAllLt(bound, u) →
+            IvAllLt(bound, match u {
+                IvEmpty => iv_node(iv, v, l, IvEmpty),
+                IvNode(_, _, riv, rv, rl, rr) =>
+                    if (iv_weight(rl) + 1).leb(2 * iv_weight(rr)) {
+                        iv_node(riv, rv, iv_node(iv, v, l, rl), rr)
+                    } else {
+                        match rl {
+                            IvEmpty => iv_node(iv, v, l, iv_node(riv, rv, IvEmpty, rr)),
+                            IvNode(_, _, rliv, rlv, rll, rlr) =>
+                                iv_node(rliv, rlv, iv_node(iv, v, l, rll), iv_node(riv, rv, rlr, rr)),
+                        }
+                    },
+            }) {
+            IvEmpty => λ _ => And(hiv, And(hl, trivial)),
+            IvNode(_, _, riv, rv, rl, rr) => λ h => {
+                let ⟨hriv, hrl, hrr⟩ = h;
+                match (iv_weight(rl) + 1).leb(2 * iv_weight(rr)) {
+                    True => And(hriv, And(And(hiv, And(hl, hrl)), hrr)),
+                    False => match rl as λ url => IvAllLt(bound, url) →
+                        IvAllLt(bound, match url {
+                            IvEmpty => iv_node(iv, v, l, iv_node(riv, rv, IvEmpty, rr)),
+                            IvNode(_, _, rliv, rlv, rll, rlr) =>
+                                iv_node(rliv, rlv, iv_node(iv, v, l, rll), iv_node(riv, rv, rlr, rr)),
+                        }) {
+                        IvEmpty => λ _ => And(hiv, And(hl, And(hriv, And(trivial, hrr)))),
+                        IvNode(_, _, _, _, _, _) => λ h2 => {
+                            let ⟨hrliv, hrll, hrlr⟩ = h2;
+                            And(hrliv, And(And(hiv, And(hl, hrll)), And(hriv, And(hrlr, hrr))))
+                        },
+                    }(hrl),
+                }
+            },
+        }(hr),
+    }
+}
+
+theorem iv_all_gt_balance_r<V>(bound, iv: Interval, v: V, l, r: IvTree<V>,
+    hiv: bound.Lt(iv), hl: IvAllGt(bound, l), hr: IvAllGt(bound, r)):
+    IvAllGt(bound, iv_balance_r(iv, v, l, r)) {
+    match iv_weight(r).leb(3 * iv_weight(l)) {
+        True => And(hiv, And(hl, hr)),
+        False => match r as λ u => IvAllGt(bound, u) →
+            IvAllGt(bound, match u {
+                IvEmpty => iv_node(iv, v, l, IvEmpty),
+                IvNode(_, _, riv, rv, rl, rr) =>
+                    if (iv_weight(rl) + 1).leb(2 * iv_weight(rr)) {
+                        iv_node(riv, rv, iv_node(iv, v, l, rl), rr)
+                    } else {
+                        match rl {
+                            IvEmpty => iv_node(iv, v, l, iv_node(riv, rv, IvEmpty, rr)),
+                            IvNode(_, _, rliv, rlv, rll, rlr) =>
+                                iv_node(rliv, rlv, iv_node(iv, v, l, rll), iv_node(riv, rv, rlr, rr)),
+                        }
+                    },
+            }) {
+            IvEmpty => λ _ => And(hiv, And(hl, trivial)),
+            IvNode(_, _, riv, rv, rl, rr) => λ h => {
+                let ⟨hriv, hrl, hrr⟩ = h;
+                match (iv_weight(rl) + 1).leb(2 * iv_weight(rr)) {
+                    True => And(hriv, And(And(hiv, And(hl, hrl)), hrr)),
+                    False => match rl as λ url => IvAllGt(bound, url) →
+                        IvAllGt(bound, match url {
+                            IvEmpty => iv_node(iv, v, l, iv_node(riv, rv, IvEmpty, rr)),
+                            IvNode(_, _, rliv, rlv, rll, rlr) =>
+                                iv_node(rliv, rlv, iv_node(iv, v, l, rll), iv_node(riv, rv, rlr, rr)),
+                        }) {
+                        IvEmpty => λ _ => And(hiv, And(hl, And(hriv, And(trivial, hrr)))),
+                        IvNode(_, _, _, _, _, _) => λ h2 => {
+                            let ⟨hrliv, hrll, hrlr⟩ = h2;
+                            And(hrliv, And(And(hiv, And(hl, hrll)), And(hriv, And(hrlr, hrr))))
+                        },
+                    }(hrl),
+                }
+            },
+        }(hr),
+    }
+}
+
+// Unified balance validity for `iv_balance_l` (covers insert, remove, delete_min, glue).
+// Notice `SizeOk` and `MaxHiOk` both reduce to `refl` at every `iv_node`!
+theorem iv_valid_balance_l<V>(iv: Interval, v: V, l, r: IvTree<V>,
+    vl: IvValid(l), vr: IvValid(r),
+    al: IvAllLt(iv, l), ar: IvAllGt(iv, r),
+    hr_le: iv_weight(r) <= 3 * iv_weight(l),
+    hl_bound: 3 * iv_weight(l) <= 13 * iv_weight(r) + 5):
+    IvValid(iv_balance_l(iv, v, l, r)) {
+    match hbal: iv_weight(l).leb(3 * iv_weight(r)) {
+        True => {
+            let hl_le: (iv_weight(l) <= 3 * iv_weight(r)) = iv_weight(l).le_of_leb(3 * iv_weight(r), hbal);
+            And(refl, And(refl, And(And(hl_le, hr_le), And(al, And(ar, And(vl, vr))))))
+        },
+        False => {
+            let hgt: ¬(iv_weight(l) <= 3 * iv_weight(r)) = iv_weight(l).not_le_of_leb(3 * iv_weight(r), hbal);
+            match l as λ u => IvValid(u) → IvAllLt(iv, u) →
+                ¬(iv_weight(u) <= 3 * iv_weight(r)) →
+                3 * iv_weight(u) <= 13 * iv_weight(r) + 5 →
+                IvValid(match u {
+                    IvEmpty => iv_node(iv, v, IvEmpty, r),
+                    IvNode(_, _, liv, lv, ll, lr) =>
+                        if (iv_weight(lr) + 1).leb(2 * iv_weight(ll)) {
+                            iv_node(liv, lv, ll, iv_node(iv, v, lr, r))
+                        } else {
+                            match lr {
+                                IvEmpty => iv_node(iv, v, iv_node(liv, lv, ll, IvEmpty), r),
+                                IvNode(_, _, lriv, lrv, lrl, lrr) =>
+                                    iv_node(lriv, lrv, iv_node(liv, lv, ll, lrl), iv_node(iv, v, lrr, r)),
+                            }
+                        },
+                }) {
+                IvEmpty => λ _ _ hgt0 _ => {
+                    let ff: False = omega(hgt0);
+                    false_elim(ff)
+                },
+                IvNode(szl, _, liv, lv, ll, lr) => λ hvl hal hgt0 hbd0 => {
+                    let ⟨hszl, _, ⟨bll, blr⟩, all_ll, agt_lr, vll, vlr⟩ = hvl;
+                    let ⟨liv_lt_iv, _, all_lr_iv⟩ = hal;
+                    match hrot: (iv_weight(lr) + 1).leb(2 * iv_weight(ll)) {
+                        True => {
+                            let hsingle: (iv_weight(lr) + 1 <= 2 * iv_weight(ll)) =
+                                (iv_weight(lr) + 1).le_of_leb(2 * iv_weight(ll), hrot);
+                            let hgt1: ¬(szl + 1 <= 3 * iv_weight(r)) = hgt0;
+                            let hbd1: (3 * (szl + 1) <= 13 * iv_weight(r) + 5) = hbd0;
+                            let b_inner: IvBalanced(lr, r) = And(
+                                { omega(hszl, bll, blr, hgt1, hbd1, hsingle) },
+                                { omega(hszl, bll, blr, hgt1, hbd1, hsingle) });
+                            let v_inner: IvValid(iv_node(iv, v, lr, r)) =
+                                And(refl, And(refl, And(b_inner, And(all_lr_iv, And(ar, And(vlr, vr))))));
+                            let b_outer: IvBalanced(ll, iv_node(iv, v, lr, r)) = And(
+                                { omega(hszl, bll, blr, hgt1, hbd1, hsingle) },
+                                { omega(hszl, bll, blr, hgt1, hbd1, hsingle) });
+                            let agt_outer: IvAllGt(liv, iv_node(iv, v, lr, r)) =
+                                And(liv_lt_iv, And(agt_lr, iv_all_gt_weaken(liv, iv, r, liv_lt_iv, ar)));
+                            And(refl, And(refl, And(b_outer, And(all_ll, And(agt_outer, And(vll, v_inner))))))
+                        },
+                        False => {
+                            let hdbl: ¬(iv_weight(lr) + 1 <= 2 * iv_weight(ll)) =
+                                (iv_weight(lr) + 1).not_le_of_leb(2 * iv_weight(ll), hrot);
+                            match lr as λ ulr => IvValid(ulr) → IvAllGt(liv, ulr) → IvAllLt(iv, ulr) →
+                                szl = iv_size(ll) + iv_size(ulr) + 1 →
+                                iv_weight(ll) <= 3 * iv_weight(ulr) → iv_weight(ulr) <= 3 * iv_weight(ll) →
+                                ¬(iv_weight(ulr) + 1 <= 2 * iv_weight(ll)) →
+                                IvValid(match ulr {
+                                    IvEmpty => iv_node(iv, v, iv_node(liv, lv, ll, IvEmpty), r),
+                                    IvNode(_, _, lriv, lrv, lrl, lrr) =>
+                                        iv_node(lriv, lrv, iv_node(liv, lv, ll, lrl), iv_node(iv, v, lrr, r)),
+                                }) {
+                                IvEmpty => λ _ _ _ _ _ _ hdbl0 => {
+                                    let ff: False = omega(hdbl0);
+                                    false_elim(ff)
+                                },
+                                IvNode(szlr, _, lriv, lrv, lrl, lrr) => λ hvlr hagt_lr hall_lr hszl0 bll0 blr0 hdbl0 => {
+                                    let ⟨hszlr, _, ⟨blrl, blrr⟩, all_lrl, agt_lrr, vlrl, vlrr⟩ = hvlr;
+                                    let ⟨liv_lt_lriv, agt_liv_lrl, _⟩ = hagt_lr;
+                                    let ⟨lriv_lt_iv, _, all_iv_lrr⟩ = hall_lr;
+                                    let hszl1: (szl = iv_size(ll) + szlr + 1) = hszl0;
+                                    let bll1: (iv_size(ll) + 1 <= 3 * (szlr + 1)) = bll0;
+                                    let blr1: (szlr + 1 <= 3 * (iv_size(ll) + 1)) = blr0;
+                                    let hdbl1: ¬(szlr + 2 <= 2 * (iv_size(ll) + 1)) = hdbl0;
+                                    let hgt1: ¬(szl + 1 <= 3 * iv_weight(r)) = hgt0;
+                                    let hbd1: (3 * (szl + 1) <= 13 * iv_weight(r) + 5) = hbd0;
+                                    let b_left: IvBalanced(ll, lrl) = And(
+                                        { omega(hszl1, hszlr, bll1, blr1, blrl, blrr, hgt1, hbd1, hdbl1) },
+                                        { omega(hszl1, hszlr, bll1, blr1, blrl, blrr, hgt1, hbd1, hdbl1) });
+                                    let v_left: IvValid(iv_node(liv, lv, ll, lrl)) =
+                                        And(refl, And(refl, And(b_left, And(all_ll, And(agt_liv_lrl, And(vll, vlrl))))));
+                                    let b_right: IvBalanced(lrr, r) = And(
+                                        { omega(hszl1, hszlr, bll1, blr1, blrl, blrr, hgt1, hbd1, hdbl1) },
+                                        { omega(hszl1, hszlr, bll1, blr1, blrl, blrr, hgt1, hbd1, hdbl1) });
+                                    let v_right: IvValid(iv_node(iv, v, lrr, r)) =
+                                        And(refl, And(refl, And(b_right, And(all_iv_lrr, And(ar, And(vlrr, vr))))));
+                                    let b_root: IvBalanced(iv_node(liv, lv, ll, lrl), iv_node(iv, v, lrr, r)) = And(
+                                        { omega(hszl1, hszlr, bll1, blr1, blrl, blrr, hgt1, hbd1, hdbl1) },
+                                        { omega(hszl1, hszlr, bll1, blr1, blrl, blrr, hgt1, hbd1, hdbl1) });
+                                    let all_root: IvAllLt(lriv, iv_node(liv, lv, ll, lrl)) =
+                                        And(liv_lt_lriv, And(iv_all_lt_weaken(liv, lriv, ll, liv_lt_lriv, all_ll), all_lrl));
+                                    let agt_root: IvAllGt(lriv, iv_node(iv, v, lrr, r)) =
+                                        And(lriv_lt_iv, And(agt_lrr, iv_all_gt_weaken(lriv, iv, r, lriv_lt_iv, ar)));
+                                    And(refl, And(refl, And(b_root, And(all_root, And(agt_root, And(v_left, v_right))))))
+                                },
+                            }(vlr, agt_lr, all_lr_iv, hszl, bll, blr, hdbl)
+                        },
+                    }
+                },
+            }(vl, al, hgt, hl_bound)
+        },
+    }
+}
+
+theorem iv_valid_balance_r<V>(iv: Interval, v: V, l, r: IvTree<V>,
+    vl: IvValid(l), vr: IvValid(r),
+    al: IvAllLt(iv, l), ar: IvAllGt(iv, r),
+    hl_le: iv_weight(l) <= 3 * iv_weight(r),
+    hr_bound: 3 * iv_weight(r) <= 13 * iv_weight(l) + 5):
+    IvValid(iv_balance_r(iv, v, l, r)) {
+    match hbal: iv_weight(r).leb(3 * iv_weight(l)) {
+        True => {
+            let hr_le: (iv_weight(r) <= 3 * iv_weight(l)) = iv_weight(r).le_of_leb(3 * iv_weight(l), hbal);
+            And(refl, And(refl, And(And(hl_le, hr_le), And(al, And(ar, And(vl, vr))))))
+        },
+        False => {
+            let hgt: ¬(iv_weight(r) <= 3 * iv_weight(l)) = iv_weight(r).not_le_of_leb(3 * iv_weight(l), hbal);
+            match r as λ u => IvValid(u) → IvAllGt(iv, u) →
+                ¬(iv_weight(u) <= 3 * iv_weight(l)) →
+                3 * iv_weight(u) <= 13 * iv_weight(l) + 5 →
+                IvValid(match u {
+                    IvEmpty => iv_node(iv, v, l, IvEmpty),
+                    IvNode(_, _, riv, rv, rl, rr) =>
+                        if (iv_weight(rl) + 1).leb(2 * iv_weight(rr)) {
+                            iv_node(riv, rv, iv_node(iv, v, l, rl), rr)
+                        } else {
+                            match rl {
+                                IvEmpty => iv_node(iv, v, l, iv_node(riv, rv, IvEmpty, rr)),
+                                IvNode(_, _, rliv, rlv, rll, rlr) =>
+                                    iv_node(rliv, rlv, iv_node(iv, v, l, rll), iv_node(riv, rv, rlr, rr)),
+                            }
+                        },
+                }) {
+                IvEmpty => λ _ _ hgt0 _ => {
+                    let ff: False = omega(hgt0);
+                    false_elim(ff)
+                },
+                IvNode(szr, _, riv, rv, rl, rr) => λ hvr har hgt0 hbd0 => {
+                    let ⟨hszr, _, ⟨brl, brr⟩, all_rl, agt_rr, vrl, vrr⟩ = hvr;
+                    let ⟨iv_lt_riv, agt_rl_iv, _⟩ = har;
+                    match hrot: (iv_weight(rl) + 1).leb(2 * iv_weight(rr)) {
+                        True => {
+                            let hsingle: (iv_weight(rl) + 1 <= 2 * iv_weight(rr)) =
+                                (iv_weight(rl) + 1).le_of_leb(2 * iv_weight(rr), hrot);
+                            let hgt1: ¬(szr + 1 <= 3 * iv_weight(l)) = hgt0;
+                            let hbd1: (3 * (szr + 1) <= 13 * iv_weight(l) + 5) = hbd0;
+                            let b_inner: IvBalanced(l, rl) = And(
+                                { omega(hszr, brl, brr, hgt1, hbd1, hsingle) },
+                                { omega(hszr, brl, brr, hgt1, hbd1, hsingle) });
+                            let v_inner: IvValid(iv_node(iv, v, l, rl)) =
+                                And(refl, And(refl, And(b_inner, And(al, And(agt_rl_iv, And(vl, vrl))))));
+                            let b_outer: IvBalanced(iv_node(iv, v, l, rl), rr) = And(
+                                { omega(hszr, brl, brr, hgt1, hbd1, hsingle) },
+                                { omega(hszr, brl, brr, hgt1, hbd1, hsingle) });
+                            let all_outer: IvAllLt(riv, iv_node(iv, v, l, rl)) =
+                                And(iv_lt_riv, And(iv_all_lt_weaken(iv, riv, l, iv_lt_riv, al), all_rl));
+                            And(refl, And(refl, And(b_outer, And(all_outer, And(agt_rr, And(v_inner, vrr))))))
+                        },
+                        False => {
+                            let hdbl: ¬(iv_weight(rl) + 1 <= 2 * iv_weight(rr)) =
+                                (iv_weight(rl) + 1).not_le_of_leb(2 * iv_weight(rr), hrot);
+                            match rl as λ url => IvValid(url) → IvAllLt(riv, url) → IvAllGt(iv, url) →
+                                szr = iv_size(url) + iv_size(rr) + 1 →
+                                iv_weight(url) <= 3 * iv_weight(rr) → iv_weight(rr) <= 3 * iv_weight(url) →
+                                ¬(iv_weight(url) + 1 <= 2 * iv_weight(rr)) →
+                                IvValid(match url {
+                                    IvEmpty => iv_node(iv, v, l, iv_node(riv, rv, IvEmpty, rr)),
+                                    IvNode(_, _, rliv, rlv, rll, rlr) =>
+                                        iv_node(rliv, rlv, iv_node(iv, v, l, rll), iv_node(riv, rv, rlr, rr)),
+                                }) {
+                                IvEmpty => λ _ _ _ _ _ _ hdbl0 => {
+                                    let ff: False = omega(hdbl0);
+                                    false_elim(ff)
+                                },
+                                IvNode(szrl, _, rliv, rlv, rll, rlr) => λ hvrl hall_rl hagt_rl hszr0 brl0 brr0 hdbl0 => {
+                                    let ⟨hszrl, _, ⟨brll, brlr⟩, all_rll, agt_rlr, vrll, vrlr⟩ = hvrl;
+                                    let ⟨rliv_lt_riv, _, all_riv_rlr⟩ = hall_rl;
+                                    let ⟨iv_lt_rliv, agt_iv_rll, _⟩ = hagt_rl;
+                                    let hszr1: (szr = szrl + iv_size(rr) + 1) = hszr0;
+                                    let brl1: (szrl + 1 <= 3 * (iv_size(rr) + 1)) = brl0;
+                                    let brr1: (iv_size(rr) + 1 <= 3 * (szrl + 1)) = brr0;
+                                    let hdbl1: ¬(szrl + 2 <= 2 * (iv_size(rr) + 1)) = hdbl0;
+                                    let hgt1: ¬(szr + 1 <= 3 * iv_weight(l)) = hgt0;
+                                    let hbd1: (3 * (szr + 1) <= 13 * iv_weight(l) + 5) = hbd0;
+                                    let b_left: IvBalanced(l, rll) = And(
+                                        { omega(hszr1, hszrl, brl1, brr1, brll, brlr, hgt1, hbd1, hdbl1) },
+                                        { omega(hszr1, hszrl, brl1, brr1, brll, brlr, hgt1, hbd1, hdbl1) });
+                                    let v_left: IvValid(iv_node(iv, v, l, rll)) =
+                                        And(refl, And(refl, And(b_left, And(al, And(agt_iv_rll, And(vl, vrll))))));
+                                    let b_right: IvBalanced(rlr, rr) = And(
+                                        { omega(hszr1, hszrl, brl1, brr1, brll, brlr, hgt1, hbd1, hdbl1) },
+                                        { omega(hszr1, hszrl, brl1, brr1, brll, brlr, hgt1, hbd1, hdbl1) });
+                                    let v_right: IvValid(iv_node(riv, rv, rlr, rr)) =
+                                        And(refl, And(refl, And(b_right, And(all_riv_rlr, And(agt_rr, And(vrlr, vrr))))));
+                                    let b_root: IvBalanced(iv_node(iv, v, l, rll), iv_node(riv, rv, rlr, rr)) = And(
+                                        { omega(hszr1, hszrl, brl1, brr1, brll, brlr, hgt1, hbd1, hdbl1) },
+                                        { omega(hszr1, hszrl, brl1, brr1, brll, brlr, hgt1, hbd1, hdbl1) });
+                                    let all_root: IvAllLt(rliv, iv_node(iv, v, l, rll)) =
+                                        And(iv_lt_rliv, And(iv_all_lt_weaken(iv, rliv, l, iv_lt_rliv, al), all_rll));
+                                    let agt_root: IvAllGt(rliv, iv_node(riv, rv, rlr, rr)) =
+                                        And(rliv_lt_riv, And(agt_rlr, iv_all_gt_weaken(rliv, riv, rr, rliv_lt_riv, agt_rr)));
+                                    And(refl, And(refl, And(b_root, And(all_root, And(agt_root, And(v_left, v_right))))))
+                                },
+                            }(vrl, all_rl, agt_rl_iv, hszr, brl, brr, hdbl)
+                        },
+                    }
+                },
+            }(vr, ar, hgt, hr_bound)
+        },
+    }
+}
+
+theorem iv_lookup_balance_l<V>(iv: Interval, v: V, l, r: IvTree<V>,
+    vl: IvValid(l), al: IvAllLt(iv, l), x: Interval):
+    iv_lookup(iv_balance_l(iv, v, l, r), x) = iv_lookup(iv_node(iv, v, l, r), x) {
+    match iv_weight(l).leb(3 * iv_weight(r)) {
+        True => refl,
+        False => match l as λ u => IvValid(u) → IvAllLt(iv, u) →
+            iv_lookup(match u {
+                IvEmpty => iv_node(iv, v, IvEmpty, r),
+                IvNode(_, _, liv, lv, ll, lr) =>
+                    if (iv_weight(lr) + 1).leb(2 * iv_weight(ll)) {
+                        iv_node(liv, lv, ll, iv_node(iv, v, lr, r))
+                    } else {
+                        match lr {
+                            IvEmpty => iv_node(iv, v, iv_node(liv, lv, ll, IvEmpty), r),
+                            IvNode(_, _, lriv, lrv, lrl, lrr) =>
+                                iv_node(lriv, lrv, iv_node(liv, lv, ll, lrl), iv_node(iv, v, lrr, r)),
+                        }
+                    },
+            }, x) = iv_lookup(iv_node(iv, v, u, r), x) {
+            IvEmpty => λ _ _ => refl,
+            IvNode(szl, mhl, liv, lv, ll, lr) => λ hvl hal => {
+                let ⟨_, _, _, _, agt_lr, _, _⟩ = hvl;
+                let ⟨liv_lt_iv, _, all_lr_iv⟩ = hal;
+                match (iv_weight(lr) + 1).leb(2 * iv_weight(ll)) {
+                    True => iv_lookup_single_r(iv, v, szl, mhl, liv, lv, ll, lr, r, liv_lt_iv, x),
+                    False => match lr as λ ulr => IvAllGt(liv, ulr) → IvAllLt(iv, ulr) →
+                        iv_lookup(match ulr {
+                            IvEmpty => iv_node(iv, v, iv_node(liv, lv, ll, IvEmpty), r),
+                            IvNode(_, _, lriv, lrv, lrl, lrr) =>
+                                iv_node(lriv, lrv, iv_node(liv, lv, ll, lrl), iv_node(iv, v, lrr, r)),
+                        }, x) = iv_lookup(iv_node(iv, v, IvNode(szl, mhl, liv, lv, ll, ulr), r), x) {
+                        IvEmpty => λ _ _ => refl,
+                        IvNode(szlr, mhlr, lriv, lrv, lrl, lrr) => λ hagt hall =>
+                            iv_lookup_double_r(iv, v, szl, mhl, szlr, mhlr, liv, lv, ll, lriv, lrv, lrl, lrr, r, hagt.left, hall.left, x),
+                    }(agt_lr, all_lr_iv),
+                }
+            },
+        }(vl, al),
+    }
+}
+
+theorem iv_lookup_balance_r<V>(iv: Interval, v: V, l, r: IvTree<V>,
+    vr: IvValid(r), ar: IvAllGt(iv, r), x: Interval):
+    iv_lookup(iv_balance_r(iv, v, l, r), x) = iv_lookup(iv_node(iv, v, l, r), x) {
+    match iv_weight(r).leb(3 * iv_weight(l)) {
+        True => refl,
+        False => match r as λ u => IvValid(u) → IvAllGt(iv, u) →
+            iv_lookup(match u {
+                IvEmpty => iv_node(iv, v, l, IvEmpty),
+                IvNode(_, _, riv, rv, rl, rr) =>
+                    if (iv_weight(rl) + 1).leb(2 * iv_weight(rr)) {
+                        iv_node(riv, rv, iv_node(iv, v, l, rl), rr)
+                    } else {
+                        match rl {
+                            IvEmpty => iv_node(iv, v, l, iv_node(riv, rv, IvEmpty, rr)),
+                            IvNode(_, _, rliv, rlv, rll, rlr) =>
+                                iv_node(rliv, rlv, iv_node(iv, v, l, rll), iv_node(riv, rv, rlr, rr)),
+                        }
+                    },
+            }, x) = iv_lookup(iv_node(iv, v, l, u), x) {
+            IvEmpty => λ _ _ => refl,
+            IvNode(szr, mhr, riv, rv, rl, rr) => λ hvr har => {
+                let ⟨_, _, _, all_rl, _, _, _⟩ = hvr;
+                let ⟨iv_lt_riv, agt_rl_iv, _⟩ = har;
+                match (iv_weight(rl) + 1).leb(2 * iv_weight(rr)) {
+                    True => iv_lookup_single_l(iv, v, szr, mhr, riv, rv, l, rl, rr, iv_lt_riv, x),
+                    False => match rl as λ url => IvAllLt(riv, url) → IvAllGt(iv, url) →
+                        iv_lookup(match url {
+                            IvEmpty => iv_node(iv, v, l, iv_node(riv, rv, IvEmpty, rr)),
+                            IvNode(_, _, rliv, rlv, rll, rlr) =>
+                                iv_node(rliv, rlv, iv_node(iv, v, l, rll), iv_node(riv, rv, rlr, rr)),
+                        }, x) = iv_lookup(iv_node(iv, v, l, IvNode(szr, mhr, riv, rv, url, rr)), x) {
+                        IvEmpty => λ _ _ => refl,
+                        IvNode(szrl, mhrl, rliv, rlv, rll, rlr) => λ hall hagt =>
+                            iv_lookup_double_l(iv, v, szr, mhr, szrl, mhrl, l, riv, rv, rliv, rlv, rll, rlr, rr, hagt.left, hall.left, x),
+                    }(all_rl, agt_rl_iv),
+                }
+            },
+        }(vr, ar),
+    }
+}
+
+// ===========================================================================
+// 5. Core Operations: `iv_insert`, `iv_delete_min`, `iv_glue`, `iv_remove`
+
+fn iv_insert<V>(iv: Interval, v: V, t: IvTree<V>) → IvTree<V> {
+    match t {
+        IvEmpty => IvNode(1, iv.hi, iv, v, IvEmpty, IvEmpty),
+        IvNode(sz, mh, iv0, v0, l, r) => match iv.cmp(iv0) {
+            IvLt => iv_balance_l(iv0, v0, iv_insert(iv, v, l), r),
+            IvEq => IvNode(sz, mh, iv0, v, l, r),
+            IvGt => iv_balance_r(iv0, v0, l, iv_insert(iv, v, r)),
+        },
+    }
+}
+
+theorem iv_all_lt_insert<V>(bound, iv: Interval, v: V, t: IvTree<V>, hiv: iv.Lt(bound)):
+    IvAllLt(bound, t) → IvAllLt(bound, iv_insert(iv, v, t)) {
+    match t {
+        IvEmpty => λ _ => And(hiv, And(trivial, trivial)),
+        IvNode(_, _, iv0, v0, l, r) => λ h => {
+            let ⟨hiv0, hl, hr⟩ = h;
+            match iv.cmp(iv0) {
+                IvLt => iv_all_lt_balance_l(bound, iv0, v0, iv_insert(iv, v, l), r, hiv0,
+                    iv_all_lt_insert(bound, iv, v, l, hiv, hl), hr),
+                IvEq => And(hiv0, And(hl, hr)),
+                IvGt => iv_all_lt_balance_r(bound, iv0, v0, l, iv_insert(iv, v, r), hiv0,
+                    hl, iv_all_lt_insert(bound, iv, v, r, hiv, hr)),
+            }
+        },
+    }
+}
+
+theorem iv_all_gt_insert<V>(bound, iv: Interval, v: V, t: IvTree<V>, hiv: bound.Lt(iv)):
+    IvAllGt(bound, t) → IvAllGt(bound, iv_insert(iv, v, t)) {
+    match t {
+        IvEmpty => λ _ => And(hiv, And(trivial, trivial)),
+        IvNode(_, _, iv0, v0, l, r) => λ h => {
+            let ⟨hiv0, hl, hr⟩ = h;
+            match iv.cmp(iv0) {
+                IvLt => iv_all_gt_balance_l(bound, iv0, v0, iv_insert(iv, v, l), r, hiv0,
+                    iv_all_gt_insert(bound, iv, v, l, hiv, hl), hr),
+                IvEq => And(hiv0, And(hl, hr)),
+                IvGt => iv_all_gt_balance_r(bound, iv0, v0, l, iv_insert(iv, v, r), hiv0,
+                    hl, iv_all_gt_insert(bound, iv, v, r, hiv, hr)),
+            }
+        },
+    }
+}
+
+theorem iv_insert_valid_size<V>(iv: Interval, v: V, t: IvTree<V>):
+    IvValid(t) →
+    IvValid(iv_insert(iv, v, t)) ∧
+    iv_size(t) <= iv_size(iv_insert(iv, v, t)) ∧
+    iv_size(iv_insert(iv, v, t)) <= iv_size(t) + 1 {
+    match t {
+        IvEmpty => λ _ =>
+            And(And(refl, And(sym(iv.hi.max_eq_l(0, { omega })),
+                And(And({ omega }, { omega }), And(trivial, And(trivial, And(trivial, trivial)))))),
+                And({ omega }, { omega })),
+        IvNode(sz, mh, iv0, v0, l, r) => λ hv => {
+            let ⟨hsz, hmh, ⟨bl, br⟩, al, ar, vl, vr⟩ = hv;
+            match iv.cmp(iv0) as λ c => IvCmpSpec(iv, iv0, c) →
+                IvValid(match c {
+                    IvLt => iv_balance_l(iv0, v0, iv_insert(iv, v, l), r),
+                    IvEq => IvNode(sz, mh, iv0, v, l, r),
+                    IvGt => iv_balance_r(iv0, v0, l, iv_insert(iv, v, r)),
+                }) ∧
+                sz <= iv_size(match c {
+                    IvLt => iv_balance_l(iv0, v0, iv_insert(iv, v, l), r),
+                    IvEq => IvNode(sz, mh, iv0, v, l, r),
+                    IvGt => iv_balance_r(iv0, v0, l, iv_insert(iv, v, r)),
+                }) ∧
+                iv_size(match c {
+                    IvLt => iv_balance_l(iv0, v0, iv_insert(iv, v, l), r),
+                    IvEq => IvNode(sz, mh, iv0, v, l, r),
+                    IvGt => iv_balance_r(iv0, v0, l, iv_insert(iv, v, r)),
+                }) <= sz + 1 {
+                IvLt => λ hiv_lt => {
+                    let ⟨vl2, hlo, hhi⟩ = iv_insert_valid_size(iv, v, l, vl);
+                    let al2 = iv_all_lt_insert(iv0, iv, v, l, hiv_lt, al);
+                    let vres = iv_valid_balance_l(iv0, v0, iv_insert(iv, v, l), r,
+                        vl2, vr, al2, ar,
+                        { omega(br, hlo) },
+                        { omega(bl, hhi) });
+                    let esz = iv_size_balance_l(iv0, v0, iv_insert(iv, v, l), r, vl2);
+                    let g_lo: (sz <= iv_size(iv_balance_l(iv0, v0, iv_insert(iv, v, l), r))) = omega(hsz, esz, hlo);
+                    let g_hi: (iv_size(iv_balance_l(iv0, v0, iv_insert(iv, v, l), r)) <= sz + 1) = omega(hsz, esz, hhi);
+                    And(vres, And(g_lo, g_hi))
+                },
+                IvEq => λ _ =>
+                    And(And(hsz, And(hmh, And(And(bl, br), And(al, And(ar, And(vl, vr)))))),
+                        And(sz.le_refl(), Nat::le_succ_r(sz, sz, sz.le_refl()))),
+                IvGt => λ hiv_gt => {
+                    let ⟨vr2, hlo, hhi⟩ = iv_insert_valid_size(iv, v, r, vr);
+                    let ar2 = iv_all_gt_insert(iv0, iv, v, r, hiv_gt, ar);
+                    let vres = iv_valid_balance_r(iv0, v0, l, iv_insert(iv, v, r),
+                        vl, vr2, al, ar2,
+                        { omega(bl, hlo) },
+                        { omega(br, hhi) });
+                    let esz = iv_size_balance_r(iv0, v0, l, iv_insert(iv, v, r), vr2);
+                    let g_lo: (sz <= iv_size(iv_balance_r(iv0, v0, l, iv_insert(iv, v, r)))) = omega(hsz, esz, hlo);
+                    let g_hi: (iv_size(iv_balance_r(iv0, v0, l, iv_insert(iv, v, r))) <= sz + 1) = omega(hsz, esz, hhi);
+                    And(vres, And(g_lo, g_hi))
+                },
+            }(Interval::cmp_spec(iv, iv0))
+        },
+    }
+}
+
+theorem iv_valid_insert<V>(iv: Interval, v: V, t: IvTree<V>, hv: IvValid(t)):
+    IvValid(iv_insert(iv, v, t)) {
+    (iv_insert_valid_size(iv, v, t, hv)).left
+}
+
+theorem iv_size_insert_exact<V>(iv: Interval, v: V, t: IvTree<V>):
+    IvValid(t) →
+    (iv_lookup(t, iv) = None → iv_size(iv_insert(iv, v, t)) = iv_size(t) + 1) ∧
+    ((iv_lookup(t, iv)).IsSome() → iv_size(iv_insert(iv, v, t)) = iv_size(t)) {
+    match t {
+        IvEmpty => λ _ => And(λ _ => refl, λ hs => false_elim(hs)),
+        IvNode(sz, _, iv0, v0, l, r) => λ hv => {
+            let ⟨hsz, _, _, _, _, vl, vr⟩ = hv;
+            match iv.cmp(iv0) {
+                IvLt => {
+                    let ⟨ih_none, ih_some⟩ = iv_size_insert_exact(iv, v, l, vl);
+                    let vl2 = iv_valid_insert(iv, v, l, vl);
+                    let esz = iv_size_balance_l(iv0, v0, iv_insert(iv, v, l), r, vl2);
+                    And(
+                        λ hnone => {
+                            let el = ih_none(hnone);
+                            let g: (iv_size(iv_balance_l(iv0, v0, iv_insert(iv, v, l), r)) = sz + 1) = omega(hsz, esz, el);
+                            g
+                        },
+                        λ hsome => {
+                            let el = ih_some(hsome);
+                            let g: (iv_size(iv_balance_l(iv0, v0, iv_insert(iv, v, l), r)) = sz) = omega(hsz, esz, el);
+                            g
+                        })
+                },
+                IvEq => And(λ hnone => absurd(hnone), λ _ => refl),
+                IvGt => {
+                    let ⟨ih_none, ih_some⟩ = iv_size_insert_exact(iv, v, r, vr);
+                    let vr2 = iv_valid_insert(iv, v, r, vr);
+                    let esz = iv_size_balance_r(iv0, v0, l, iv_insert(iv, v, r), vr2);
+                    And(
+                        λ hnone => {
+                            let er = ih_none(hnone);
+                            let g: (iv_size(iv_balance_r(iv0, v0, l, iv_insert(iv, v, r))) = sz + 1) = omega(hsz, esz, er);
+                            g
+                        },
+                        λ hsome => {
+                            let er = ih_some(hsome);
+                            let g: (iv_size(iv_balance_r(iv0, v0, l, iv_insert(iv, v, r))) = sz) = omega(hsz, esz, er);
+                            g
+                        })
+                },
+            }
+        },
+    }
+}
+
+theorem iv_lookup_insert_same<V>(iv: Interval, v: V, t: IvTree<V>):
+    IvValid(t) → iv_lookup(iv_insert(iv, v, t), iv) = Some(v) {
+    match t {
+        IvEmpty => λ _ => iv_lookup_eq(1, iv.hi, iv, v, IvEmpty, IvEmpty, iv, Interval::cmp_self(iv)),
+        IvNode(sz, mh, iv0, v0, l, r) => λ hv => {
+            let ⟨_, _, _, al, ar, vl, vr⟩ = hv;
+            match c: iv.cmp(iv0) {
+                IvLt => {
+                    let l2 = iv_insert(iv, v, l);
+                    let vl2 = iv_valid_insert(iv, v, l, vl);
+                    let al2 = iv_all_lt_insert(iv0, iv, v, l, Interval::cmp_lt(iv, iv0, c), al);
+                    let e1 = iv_lookup_balance_l(iv0, v0, l2, r, vl2, al2, iv);
+                    let e2 = iv_lookup_lt(iv_size(l2) + iv_size(r) + 1,
+                        iv0.hi.max((iv_max_hi(l2)).max(iv_max_hi(r))), iv0, v0, l2, r, iv, c);
+                    trans(e1, trans(e2, iv_lookup_insert_same(iv, v, l, vl)))
+                },
+                IvEq => iv_lookup_eq(sz, mh, iv0, v, l, r, iv, c),
+                IvGt => {
+                    let r2 = iv_insert(iv, v, r);
+                    let vr2 = iv_valid_insert(iv, v, r, vr);
+                    let ar2 = iv_all_gt_insert(iv0, iv, v, r, Interval::cmp_gt(iv, iv0, c), ar);
+                    let e1 = iv_lookup_balance_r(iv0, v0, l, r2, vr2, ar2, iv);
+                    let e2 = iv_lookup_gt(iv_size(l) + iv_size(r2) + 1,
+                        iv0.hi.max((iv_max_hi(l)).max(iv_max_hi(r2))), iv0, v0, l, r2, iv, c);
+                    trans(e1, trans(e2, iv_lookup_insert_same(iv, v, r, vr)))
+                },
+            }
+        },
+    }
+}
+
+theorem iv_lookup_insert_other<V>(iv: Interval, v: V, t: IvTree<V>, x: Interval, ne: x ≠ iv):
+    IvValid(t) → iv_lookup(iv_insert(iv, v, t), x) = iv_lookup(t, x) {
+    match t {
+        IvEmpty => λ _ => match c: x.cmp(iv) {
+            IvLt => refl,
+            IvEq => false_elim(ne(Interval::cmp_eq(x, iv, c))),
+            IvGt => refl,
+        },
+        IvNode(_, _, iv0, v0, l, r) => λ hv => {
+            let ⟨_, _, _, al, ar, vl, vr⟩ = hv;
+            match c: iv.cmp(iv0) {
+                IvLt => {
+                    let l2 = iv_insert(iv, v, l);
+                    let vl2 = iv_valid_insert(iv, v, l, vl);
+                    let al2 = iv_all_lt_insert(iv0, iv, v, l, Interval::cmp_lt(iv, iv0, c), al);
+                    let e1 = iv_lookup_balance_l(iv0, v0, l2, r, vl2, al2, x);
+                    let sz2 = iv_size(l2) + iv_size(r) + 1;
+                    let mh2 = iv0.hi.max((iv_max_hi(l2)).max(iv_max_hi(r)));
+                    match cx: x.cmp(iv0) {
+                        IvLt => {
+                            let e2 = iv_lookup_lt(sz2, mh2, iv0, v0, l2, r, x, cx);
+                            trans(e1, trans(e2, iv_lookup_insert_other(iv, v, l, x, ne, vl)))
+                        },
+                        IvEq => trans(e1, iv_lookup_eq(sz2, mh2, iv0, v0, l2, r, x, cx)),
+                        IvGt => trans(e1, iv_lookup_gt(sz2, mh2, iv0, v0, l2, r, x, cx)),
+                    }
+                },
+                IvEq => {
+                    let eq_iv: (iv = iv0) = Interval::cmp_eq(iv, iv0, c);
+                    match cx: x.cmp(iv0) {
+                        IvLt => refl,
+                        IvEq => false_elim(ne(trans(Interval::cmp_eq(x, iv0, cx), sym(eq_iv)))),
+                        IvGt => refl,
+                    }
+                },
+                IvGt => {
+                    let r2 = iv_insert(iv, v, r);
+                    let vr2 = iv_valid_insert(iv, v, r, vr);
+                    let ar2 = iv_all_gt_insert(iv0, iv, v, r, Interval::cmp_gt(iv, iv0, c), ar);
+                    let e1 = iv_lookup_balance_r(iv0, v0, l, r2, vr2, ar2, x);
+                    let sz2 = iv_size(l) + iv_size(r2) + 1;
+                    let mh2 = iv0.hi.max((iv_max_hi(l)).max(iv_max_hi(r2)));
+                    match cx: x.cmp(iv0) {
+                        IvLt => trans(e1, iv_lookup_lt(sz2, mh2, iv0, v0, l, r2, x, cx)),
+                        IvEq => trans(e1, iv_lookup_eq(sz2, mh2, iv0, v0, l, r2, x, cx)),
+                        IvGt => {
+                            let e2 = iv_lookup_gt(sz2, mh2, iv0, v0, l, r2, x, cx);
+                            trans(e1, trans(e2, iv_lookup_insert_other(iv, v, r, x, ne, vr)))
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+// --- `iv_delete_min`, `iv_glue`, `iv_remove` ---
+
+record IvMinDel<V> {
+    iv: Interval,
+    val: V,
+    rest: IvTree<V>,
+}
+
+fn iv_delete_min<V>(iv: Interval, v: V, l, r: IvTree<V>) → IvMinDel<V> {
+    match l {
+        IvEmpty => IvMinDel(iv, v, r),
+        IvNode(_, _, liv, lv, ll, lr) => {
+            let d = iv_delete_min(liv, lv, ll, lr);
+            IvMinDel(d.iv, d.val, iv_balance_r(iv, v, d.rest, r))
+        },
+    }
+}
+
+theorem iv_all_lt_delete_min<V>(bound, iv: Interval, v: V, l, r: IvTree<V>):
+    iv.Lt(bound) → IvAllLt(bound, l) → IvAllLt(bound, r) →
+    (iv_delete_min(iv, v, l, r)).iv.Lt(bound) ∧ IvAllLt(bound, (iv_delete_min(iv, v, l, r)).rest) {
+    match l {
+        IvEmpty => λ hiv _ hr => And(hiv, hr),
+        IvNode(_, _, liv, lv, ll, lr) => λ hiv hl hr => {
+            let ⟨hliv, hll, hlr⟩ = hl;
+            let ⟨hdiv, hdrest⟩ = iv_all_lt_delete_min(bound, liv, lv, ll, lr, hliv, hll, hlr);
+            And(hdiv, iv_all_lt_balance_r(bound, iv, v, (iv_delete_min(liv, lv, ll, lr)).rest, r, hiv, hdrest, hr))
+        },
+    }
+}
+
+theorem iv_all_gt_delete_min<V>(bound, iv: Interval, v: V, l, r: IvTree<V>):
+    bound.Lt(iv) → IvAllGt(bound, l) → IvAllGt(bound, r) →
+    bound.Lt((iv_delete_min(iv, v, l, r)).iv) ∧ IvAllGt(bound, (iv_delete_min(iv, v, l, r)).rest) {
+    match l {
+        IvEmpty => λ hiv _ hr => And(hiv, hr),
+        IvNode(_, _, liv, lv, ll, lr) => λ hiv hl hr => {
+            let ⟨hliv, hll, hlr⟩ = hl;
+            let ⟨hdiv, hdrest⟩ = iv_all_gt_delete_min(bound, liv, lv, ll, lr, hliv, hll, hlr);
+            And(hdiv, iv_all_gt_balance_r(bound, iv, v, (iv_delete_min(liv, lv, ll, lr)).rest, r, hiv, hdrest, hr))
+        },
+    }
+}
+
+theorem iv_delete_min_spec<V>(iv: Interval, v: V, l, r: IvTree<V>):
+    IvBalanced(l, r) → IvAllLt(iv, l) → IvAllGt(iv, r) → IvValid(l) → IvValid(r) →
+    IvValid((iv_delete_min(iv, v, l, r)).rest) ∧
+    iv_size((iv_delete_min(iv, v, l, r)).rest) = iv_size(l) + iv_size(r) ∧
+    IvAllGt((iv_delete_min(iv, v, l, r)).iv, (iv_delete_min(iv, v, l, r)).rest) ∧
+    iv_lookup(iv_node(iv, v, l, r), (iv_delete_min(iv, v, l, r)).iv) = Some((iv_delete_min(iv, v, l, r)).val) {
+    match l {
+        IvEmpty => λ _ _ ar _ vr =>
+            And(vr, And({ omega }, And(ar,
+                iv_lookup_eq(0 + iv_size(r) + 1, iv.hi.max((0).max(iv_max_hi(r))), iv, v, IvEmpty, r, iv, Interval::cmp_self(iv))))),
+        IvNode(szl, mhl, liv, lv, ll, lr) => λ bal al ar vl vr => {
+            let ⟨bl, br⟩ = bal;
+            let ⟨hszl, _, bal_l, all_ll, agt_lr, vll, vlr⟩ = vl;
+            let ⟨liv_lt_iv, all_ll_iv, all_lr_iv⟩ = al;
+            let ⟨vd, esz_d, agt_d, lk_d⟩ = iv_delete_min_spec(liv, lv, ll, lr, bal_l, all_ll, agt_lr, vll, vlr);
+            let d = iv_delete_min(liv, lv, ll, lr);
+            let ⟨div_lt_iv, all_d_iv⟩ = iv_all_lt_delete_min(iv, liv, lv, ll, lr, liv_lt_iv, all_ll_iv, all_lr_iv);
+            let bl1: (szl + 1 <= 3 * iv_weight(r)) = bl;
+            let br1: (iv_weight(r) <= 3 * (szl + 1)) = br;
+            let vres = iv_valid_balance_r(iv, v, d.rest, r, vd, vr, all_d_iv, ar,
+                { omega(bl1, hszl, esz_d) },
+                { omega(br1, hszl, esz_d) });
+            let esz_res0 = iv_size_balance_r(iv, v, d.rest, r, vr);
+            let esz_res: (iv_size(iv_balance_r(iv, v, d.rest, r)) = szl + iv_size(r)) = omega(esz_res0, esz_d, hszl);
+            let agt_res = iv_all_gt_balance_r(d.iv, iv, v, d.rest, r, div_lt_iv, agt_d,
+                iv_all_gt_weaken(d.iv, iv, r, div_lt_iv, ar));
+            let c_div: (d.iv.cmp(iv) = IvLt) = Interval::cmp_of_lt(d.iv, iv, div_lt_iv);
+            let lk_res: (iv_lookup(iv_node(iv, v, IvNode(szl, mhl, liv, lv, ll, lr), r), d.iv) = Some(d.val)) =
+                trans(iv_lookup_lt(szl + iv_size(r) + 1, iv.hi.max(mhl.max(iv_max_hi(r))),
+                    iv, v, IvNode(szl, mhl, liv, lv, ll, lr), r, d.iv, c_div), lk_d);
+            And(vres, And(esz_res, And(agt_res, lk_res)))
+        },
+    }
+}
+
+theorem iv_lookup_delete_min_other<V>(iv: Interval, v: V, l, r: IvTree<V>, x: Interval):
+    IvBalanced(l, r) → IvAllLt(iv, l) → IvAllGt(iv, r) → IvValid(l) → IvValid(r) →
+    x ≠ (iv_delete_min(iv, v, l, r)).iv →
+    iv_lookup((iv_delete_min(iv, v, l, r)).rest, x) = iv_lookup(iv_node(iv, v, l, r), x) {
+    match l {
+        IvEmpty => λ _ _ ar _ _ ne => match c: x.cmp(iv) {
+            IvLt => {
+                let nlt: ¬iv.Lt(x) = λ gt => Interval::lt_asym(x, iv, Interval::cmp_lt(x, iv, c), gt);
+                iv_lookup_none_of_all_gt(iv, r, x, nlt, ar)
+            },
+            IvEq => false_elim(ne(Interval::cmp_eq(x, iv, c))),
+            IvGt => refl,
+        },
+        IvNode(_, _, liv, lv, ll, lr) => λ _ _ ar vl vr ne => {
+            let ⟨_, _, bal_l, all_ll, agt_lr, vll, vlr⟩ = vl;
+            let d = iv_delete_min(liv, lv, ll, lr);
+            let e1 = iv_lookup_balance_r(iv, v, d.rest, r, vr, ar, x);
+            let sz_d = iv_size(d.rest) + iv_size(r) + 1;
+            let mh_d = iv.hi.max((iv_max_hi(d.rest)).max(iv_max_hi(r)));
+            match cx: x.cmp(iv) {
+                IvLt => {
+                    let e2 = iv_lookup_lt(sz_d, mh_d, iv, v, d.rest, r, x, cx);
+                    let ih = iv_lookup_delete_min_other(liv, lv, ll, lr, x, bal_l, all_ll, agt_lr, vll, vlr, ne);
+                    trans(e1, trans(e2, ih))
+                },
+                IvEq => trans(e1, iv_lookup_eq(sz_d, mh_d, iv, v, d.rest, r, x, cx)),
+                IvGt => trans(e1, iv_lookup_gt(sz_d, mh_d, iv, v, d.rest, r, x, cx)),
+            }
+        },
+    }
+}
+
+fn iv_glue<V>(l, r: IvTree<V>) → IvTree<V> {
+    match l {
+        IvEmpty => r,
+        IvNode(_, _, _, _, _, _) => match r {
+            IvEmpty => l,
+            IvNode(_, _, riv, rv, rl, rr) => {
+                let d = iv_delete_min(riv, rv, rl, rr);
+                iv_balance_l(d.iv, d.val, l, d.rest)
+            },
+        },
+    }
+}
+
+theorem iv_all_lt_glue<V>(bound: Interval, l, r: IvTree<V>,
+    hl: IvAllLt(bound, l), hr: IvAllLt(bound, r)):
+    IvAllLt(bound, iv_glue(l, r)) {
+    match l as λ ul => IvAllLt(bound, ul) → IvAllLt(bound, iv_glue(ul, r)) {
+        IvEmpty => λ _ => hr,
+        IvNode(szl, mhl, liv, lv, ll, lr) => λ h1 => match r as λ ur => IvAllLt(bound, ur) →
+            IvAllLt(bound, iv_glue(IvNode(szl, mhl, liv, lv, ll, lr), ur)) {
+            IvEmpty => λ _ => h1,
+            IvNode(_, _, riv, rv, rl, rr) => λ h2 => {
+                let ⟨hriv, hrl, hrr⟩ = h2;
+                let ⟨hdiv, hdrest⟩ = iv_all_lt_delete_min(bound, riv, rv, rl, rr, hriv, hrl, hrr);
+                let d = iv_delete_min(riv, rv, rl, rr);
+                iv_all_lt_balance_l(bound, d.iv, d.val, IvNode(szl, mhl, liv, lv, ll, lr), d.rest, hdiv, h1, hdrest)
+            },
+        }(hr),
+    }(hl)
+}
+
+theorem iv_all_gt_glue<V>(bound: Interval, l, r: IvTree<V>,
+    hl: IvAllGt(bound, l), hr: IvAllGt(bound, r)):
+    IvAllGt(bound, iv_glue(l, r)) {
+    match l as λ ul => IvAllGt(bound, ul) → IvAllGt(bound, iv_glue(ul, r)) {
+        IvEmpty => λ _ => hr,
+        IvNode(szl, mhl, liv, lv, ll, lr) => λ h1 => match r as λ ur => IvAllGt(bound, ur) →
+            IvAllGt(bound, iv_glue(IvNode(szl, mhl, liv, lv, ll, lr), ur)) {
+            IvEmpty => λ _ => h1,
+            IvNode(_, _, riv, rv, rl, rr) => λ h2 => {
+                let ⟨hriv, hrl, hrr⟩ = h2;
+                let ⟨hdiv, hdrest⟩ = iv_all_gt_delete_min(bound, riv, rv, rl, rr, hriv, hrl, hrr);
+                let d = iv_delete_min(riv, rv, rl, rr);
+                iv_all_gt_balance_l(bound, d.iv, d.val, IvNode(szl, mhl, liv, lv, ll, lr), d.rest, hdiv, h1, hdrest)
+            },
+        }(hr),
+    }(hl)
+}
+
+theorem iv_glue_valid_size<V>(iv0: Interval, l, r: IvTree<V>,
+    bal: IvBalanced(l, r), al: IvAllLt(iv0, l), ar: IvAllGt(iv0, r),
+    vl: IvValid(l), vr: IvValid(r)):
+    IvValid(iv_glue(l, r)) ∧ iv_size(iv_glue(l, r)) = iv_size(l) + iv_size(r) {
+    match l as λ ul => IvBalanced(ul, r) → IvAllLt(iv0, ul) → IvValid(ul) →
+        IvValid(iv_glue(ul, r)) ∧ iv_size(iv_glue(ul, r)) = iv_size(ul) + iv_size(r) {
+        IvEmpty => λ _ _ _ => And(vr, { omega }),
+        IvNode(szl, mhl, liv, lv, ll, lr) => λ bal1 al1 vl1 =>
+            match r as λ ur => IvBalanced(IvNode(szl, mhl, liv, lv, ll, lr), ur) → IvAllGt(iv0, ur) → IvValid(ur) →
+                IvValid(iv_glue(IvNode(szl, mhl, liv, lv, ll, lr), ur)) ∧
+                iv_size(iv_glue(IvNode(szl, mhl, liv, lv, ll, lr), ur)) = szl + iv_size(ur) {
+                IvEmpty => λ _ _ _ => And(vl1, refl),
+                IvNode(szr, _, riv, rv, rl, rr) => λ bal2 ar2 vr2 => {
+                    let ⟨bl, br⟩ = bal2;
+                    let ⟨hszr, _, bal_r, all_rl, agt_rr, vrl, vrr⟩ = vr2;
+                    let ⟨iv0_lt_riv, agt_rl, agt_rr_iv0⟩ = ar2;
+                    let ⟨vd, esz_d, agt_d, _⟩ = iv_delete_min_spec(riv, rv, rl, rr, bal_r, all_rl, agt_rr, vrl, vrr);
+                    let ⟨iv0_lt_div, _⟩ = iv_all_gt_delete_min(iv0, riv, rv, rl, rr, iv0_lt_riv, agt_rl, agt_rr_iv0);
+                    let d = iv_delete_min(riv, rv, rl, rr);
+                    let al_d = iv_all_lt_weaken(iv0, d.iv, IvNode(szl, mhl, liv, lv, ll, lr), iv0_lt_div, al1);
+                    let bl1: (szl + 1 <= 3 * (szr + 1)) = bl;
+                    let br1: (szr + 1 <= 3 * (szl + 1)) = br;
+                    let g1: (iv_weight(d.rest) <= 3 * (szl + 1)) = omega(br1, hszr, esz_d);
+                    let g2: (3 * (szl + 1) <= 13 * iv_weight(d.rest) + 5) = omega(bl1, hszr, esz_d);
+                    let vres = iv_valid_balance_l(d.iv, d.val, IvNode(szl, mhl, liv, lv, ll, lr), d.rest,
+                        vl1, vd, al_d, agt_d, g1, g2);
+                    let esz0: (iv_size(iv_balance_l(d.iv, d.val, IvNode(szl, mhl, liv, lv, ll, lr), d.rest)) = szl + iv_size(d.rest) + 1) =
+                        iv_size_balance_l(d.iv, d.val, IvNode(szl, mhl, liv, lv, ll, lr), d.rest, vl1);
+                    let esz: (iv_size(iv_balance_l(d.iv, d.val, IvNode(szl, mhl, liv, lv, ll, lr), d.rest)) = szl + szr) =
+                        omega(esz0, esz_d, hszr);
+                    And(vres, esz)
+                },
+            }(bal1, ar, vr),
+    }(bal, al, vl)
+}
+
+theorem iv_lookup_glue_same<V>(iv0: Interval, l, r: IvTree<V>,
+    bal: IvBalanced(l, r), al: IvAllLt(iv0, l), ar: IvAllGt(iv0, r),
+    vl: IvValid(l), vr: IvValid(r)):
+    iv_lookup(iv_glue(l, r), iv0) = None {
+    match l as λ ul => IvBalanced(ul, r) → IvAllLt(iv0, ul) → IvValid(ul) →
+        iv_lookup(iv_glue(ul, r), iv0) = None {
+        IvEmpty => λ _ _ _ => iv_lookup_none_of_all_gt(iv0, r, iv0, Interval::lt_irrefl(iv0), ar),
+        IvNode(szl, mhl, liv, lv, ll, lr) => λ _ al1 vl1 =>
+            match r as λ ur => IvAllGt(iv0, ur) → IvValid(ur) →
+                iv_lookup(iv_glue(IvNode(szl, mhl, liv, lv, ll, lr), ur), iv0) = None {
+                IvEmpty => λ _ _ => iv_lookup_none_of_all_lt(iv0, IvNode(szl, mhl, liv, lv, ll, lr), iv0, Interval::lt_irrefl(iv0), al1),
+                IvNode(_, _, riv, rv, rl, rr) => λ ar2 _ => {
+                    let ⟨iv0_lt_riv, agt_rl, agt_rr_iv0⟩ = ar2;
+                    let ⟨iv0_lt_div, _⟩ = iv_all_gt_delete_min(iv0, riv, rv, rl, rr, iv0_lt_riv, agt_rl, agt_rr_iv0);
+                    let d = iv_delete_min(riv, rv, rl, rr);
+                    let al_d = iv_all_lt_weaken(iv0, d.iv, IvNode(szl, mhl, liv, lv, ll, lr), iv0_lt_div, al1);
+                    let e1 = iv_lookup_balance_l(d.iv, d.val, IvNode(szl, mhl, liv, lv, ll, lr), d.rest, vl1, al_d, iv0);
+                    let c_lt = Interval::cmp_of_lt(iv0, d.iv, iv0_lt_div);
+                    let e2 = iv_lookup_lt(szl + iv_size(d.rest) + 1, d.iv.hi.max(mhl.max(iv_max_hi(d.rest))),
+                        d.iv, d.val, IvNode(szl, mhl, liv, lv, ll, lr), d.rest, iv0, c_lt);
+                    let e3 = iv_lookup_none_of_all_lt(iv0, IvNode(szl, mhl, liv, lv, ll, lr), iv0, Interval::lt_irrefl(iv0), al1);
+                    trans(e1, trans(e2, e3))
+                },
+            }(ar, vr),
+    }(bal, al, vl)
+}
+
+theorem iv_lookup_glue_lt<V>(iv0: Interval, l, r: IvTree<V>,
+    bal: IvBalanced(l, r), al: IvAllLt(iv0, l), ar: IvAllGt(iv0, r),
+    vl: IvValid(l), vr: IvValid(r), x: Interval, x_lt: x.Lt(iv0)):
+    iv_lookup(iv_glue(l, r), x) = iv_lookup(l, x) {
+    match l as λ ul => IvBalanced(ul, r) → IvAllLt(iv0, ul) → IvValid(ul) →
+        iv_lookup(iv_glue(ul, r), x) = iv_lookup(ul, x) {
+        IvEmpty => λ _ _ _ => {
+            let nlt: ¬iv0.Lt(x) = λ gt => Interval::lt_asym(x, iv0, x_lt, gt);
+            iv_lookup_none_of_all_gt(iv0, r, x, nlt, ar)
+        },
+        IvNode(szl, mhl, liv, lv, ll, lr) => λ _ al1 vl1 =>
+            match r as λ ur => IvAllGt(iv0, ur) → IvValid(ur) →
+                iv_lookup(iv_glue(IvNode(szl, mhl, liv, lv, ll, lr), ur), x) =
+                iv_lookup(IvNode(szl, mhl, liv, lv, ll, lr), x) {
+                IvEmpty => λ _ _ => refl,
+                IvNode(_, _, riv, rv, rl, rr) => λ ar2 _ => {
+                    let ⟨iv0_lt_riv, agt_rl, agt_rr_iv0⟩ = ar2;
+                    let ⟨iv0_lt_div, _⟩ = iv_all_gt_delete_min(iv0, riv, rv, rl, rr, iv0_lt_riv, agt_rl, agt_rr_iv0);
+                    let d = iv_delete_min(riv, rv, rl, rr);
+                    let al_d = iv_all_lt_weaken(iv0, d.iv, IvNode(szl, mhl, liv, lv, ll, lr), iv0_lt_div, al1);
+                    let e1 = iv_lookup_balance_l(d.iv, d.val, IvNode(szl, mhl, liv, lv, ll, lr), d.rest, vl1, al_d, x);
+                    let x_lt_div = Interval::lt_trans(x, iv0, d.iv, x_lt, iv0_lt_div);
+                    let c_lt = Interval::cmp_of_lt(x, d.iv, x_lt_div);
+                    let e2 = iv_lookup_lt(szl + iv_size(d.rest) + 1, d.iv.hi.max(mhl.max(iv_max_hi(d.rest))),
+                        d.iv, d.val, IvNode(szl, mhl, liv, lv, ll, lr), d.rest, x, c_lt);
+                    trans(e1, e2)
+                },
+            }(ar, vr),
+    }(bal, al, vl)
+}
+
+theorem iv_lookup_glue_gt<V>(iv0: Interval, l, r: IvTree<V>,
+    bal: IvBalanced(l, r), al: IvAllLt(iv0, l), ar: IvAllGt(iv0, r),
+    vl: IvValid(l), vr: IvValid(r), x: Interval, x_gt: iv0.Lt(x)):
+    iv_lookup(iv_glue(l, r), x) = iv_lookup(r, x) {
+    match l as λ ul => IvBalanced(ul, r) → IvAllLt(iv0, ul) → IvValid(ul) →
+        iv_lookup(iv_glue(ul, r), x) = iv_lookup(r, x) {
+        IvEmpty => λ _ _ _ => refl,
+        IvNode(szl, mhl, liv, lv, ll, lr) => λ _ al1 vl1 =>
+            match r as λ ur => IvAllGt(iv0, ur) → IvValid(ur) →
+                iv_lookup(iv_glue(IvNode(szl, mhl, liv, lv, ll, lr), ur), x) = iv_lookup(ur, x) {
+                IvEmpty => λ _ _ => {
+                    let nlt: ¬x.Lt(iv0) = λ lt => Interval::lt_asym(iv0, x, x_gt, lt);
+                    iv_lookup_none_of_all_lt(iv0, IvNode(szl, mhl, liv, lv, ll, lr), x, nlt, al1)
+                },
+                IvNode(szr, mhr, riv, rv, rl, rr) => λ ar2 vr2 => {
+                    let ⟨_, _, bal_r, all_rl, agt_rr, vrl, vrr⟩ = vr2;
+                    let ⟨iv0_lt_riv, agt_rl, agt_rr_iv0⟩ = ar2;
+                    let ⟨_, _, agt_d, lk_d⟩ = iv_delete_min_spec(riv, rv, rl, rr, bal_r, all_rl, agt_rr, vrl, vrr);
+                    let ⟨iv0_lt_div, _⟩ = iv_all_gt_delete_min(iv0, riv, rv, rl, rr, iv0_lt_riv, agt_rl, agt_rr_iv0);
+                    let d = iv_delete_min(riv, rv, rl, rr);
+                    let al_d = iv_all_lt_weaken(iv0, d.iv, IvNode(szl, mhl, liv, lv, ll, lr), iv0_lt_div, al1);
+                    let e1 = iv_lookup_balance_l(d.iv, d.val, IvNode(szl, mhl, liv, lv, ll, lr), d.rest, vl1, al_d, x);
+                    let sz_g = szl + iv_size(d.rest) + 1;
+                    let mh_g = d.iv.hi.max(mhl.max(iv_max_hi(d.rest)));
+                    match c: x.cmp(d.iv) {
+                        IvLt => {
+                            let e2 = iv_lookup_lt(sz_g, mh_g, d.iv, d.val, IvNode(szl, mhl, liv, lv, ll, lr), d.rest, x, c);
+                            let nlt_l: ¬x.Lt(iv0) = λ lt => Interval::lt_asym(iv0, x, x_gt, lt);
+                            let e_l = iv_lookup_none_of_all_lt(iv0, IvNode(szl, mhl, liv, lv, ll, lr), x, nlt_l, al1);
+                            let ne_d: (x ≠ d.iv) = Interval::lt_ne(x, d.iv, Interval::cmp_lt(x, d.iv, c));
+                            let e_r1 = iv_lookup_delete_min_other(riv, rv, rl, rr, x, bal_r, all_rl, agt_rr, vrl, vrr, ne_d);
+                            let nlt_d: ¬d.iv.Lt(x) = λ gt => Interval::lt_asym(x, d.iv, Interval::cmp_lt(x, d.iv, c), gt);
+                            let e_r2 = iv_lookup_none_of_all_gt(d.iv, d.rest, x, nlt_d, agt_d);
+                            let rhs_none: (iv_lookup(IvNode(szr, mhr, riv, rv, rl, rr), x) = None) =
+                                trans(sym(e_r1), e_r2);
+                            trans(e1, trans(e2, trans(e_l, sym(rhs_none))))
+                        },
+                        IvEq => {
+                            let eq_x: (x = d.iv) = Interval::cmp_eq(x, d.iv, c);
+                            let e2 = iv_lookup_eq(sz_g, mh_g, d.iv, d.val, IvNode(szl, mhl, liv, lv, ll, lr), d.rest, x, c);
+                            let e_r: (iv_lookup(IvNode(szr, mhr, riv, rv, rl, rr), x) = Some(d.val)) =
+                                j(sym(eq_x), λ q _ => iv_lookup(IvNode(szr, mhr, riv, rv, rl, rr), q) = Some(d.val), lk_d);
+                            trans(e1, trans(e2, sym(e_r)))
+                        },
+                        IvGt => {
+                            let e2 = iv_lookup_gt(sz_g, mh_g, d.iv, d.val, IvNode(szl, mhl, liv, lv, ll, lr), d.rest, x, c);
+                            let ne_d: (x ≠ d.iv) = λ eq => Interval::lt_ne(d.iv, x, Interval::cmp_gt(x, d.iv, c), sym(eq));
+                            let e_r = iv_lookup_delete_min_other(riv, rv, rl, rr, x, bal_r, all_rl, agt_rr, vrl, vrr, ne_d);
+                            trans(e1, trans(e2, e_r))
+                        },
+                    }
+                },
+            }(ar, vr),
+    }(bal, al, vl)
+}
+
+fn iv_remove<V>(iv: Interval, t: IvTree<V>) → IvTree<V> {
+    match t {
+        IvEmpty => IvEmpty,
+        IvNode(_, _, iv0, v0, l, r) => match iv.cmp(iv0) {
+            IvLt => iv_balance_r(iv0, v0, iv_remove(iv, l), r),
+            IvEq => iv_glue(l, r),
+            IvGt => iv_balance_l(iv0, v0, l, iv_remove(iv, r)),
+        },
+    }
+}
+
+theorem iv_all_lt_remove<V>(bound, iv: Interval, t: IvTree<V>):
+    IvAllLt(bound, t) → IvAllLt(bound, iv_remove(iv, t)) {
+    match t {
+        IvEmpty => λ _ => trivial,
+        IvNode(_, _, iv0, v0, l, r) => λ h => {
+            let ⟨hiv0, hl, hr⟩ = h;
+            match iv.cmp(iv0) {
+                IvLt => iv_all_lt_balance_r(bound, iv0, v0, iv_remove(iv, l), r, hiv0,
+                    iv_all_lt_remove(bound, iv, l, hl), hr),
+                IvEq => iv_all_lt_glue(bound, l, r, hl, hr),
+                IvGt => iv_all_lt_balance_l(bound, iv0, v0, l, iv_remove(iv, r), hiv0,
+                    hl, iv_all_lt_remove(bound, iv, r, hr)),
+            }
+        },
+    }
+}
+
+theorem iv_all_gt_remove<V>(bound, iv: Interval, t: IvTree<V>):
+    IvAllGt(bound, t) → IvAllGt(bound, iv_remove(iv, t)) {
+    match t {
+        IvEmpty => λ _ => trivial,
+        IvNode(_, _, iv0, v0, l, r) => λ h => {
+            let ⟨hiv0, hl, hr⟩ = h;
+            match iv.cmp(iv0) {
+                IvLt => iv_all_gt_balance_r(bound, iv0, v0, iv_remove(iv, l), r, hiv0,
+                    iv_all_gt_remove(bound, iv, l, hl), hr),
+                IvEq => iv_all_gt_glue(bound, l, r, hl, hr),
+                IvGt => iv_all_gt_balance_l(bound, iv0, v0, l, iv_remove(iv, r), hiv0,
+                    hl, iv_all_gt_remove(bound, iv, r, hr)),
+            }
+        },
+    }
+}
+
+theorem iv_remove_valid_size<V>(iv: Interval, t: IvTree<V>):
+    IvValid(t) →
+    IvValid(iv_remove(iv, t)) ∧
+    iv_size(iv_remove(iv, t)) <= iv_size(t) ∧
+    iv_size(t) <= iv_size(iv_remove(iv, t)) + 1 {
+    match t {
+        IvEmpty => λ _ => And(trivial, And({ omega }, { omega })),
+        IvNode(sz, _, iv0, v0, l, r) => λ hv => {
+            let ⟨hsz, _, ⟨bl, br⟩, al, ar, vl, vr⟩ = hv;
+            match iv.cmp(iv0) as λ c =>
+                IvValid(match c {
+                    IvLt => iv_balance_r(iv0, v0, iv_remove(iv, l), r),
+                    IvEq => iv_glue(l, r),
+                    IvGt => iv_balance_l(iv0, v0, l, iv_remove(iv, r)),
+                }) ∧
+                iv_size(match c {
+                    IvLt => iv_balance_r(iv0, v0, iv_remove(iv, l), r),
+                    IvEq => iv_glue(l, r),
+                    IvGt => iv_balance_l(iv0, v0, l, iv_remove(iv, r)),
+                }) <= sz ∧
+                sz <= iv_size(match c {
+                    IvLt => iv_balance_r(iv0, v0, iv_remove(iv, l), r),
+                    IvEq => iv_glue(l, r),
+                    IvGt => iv_balance_l(iv0, v0, l, iv_remove(iv, r)),
+                }) + 1 {
+                IvLt => {
+                    let ⟨vl2, hhi, hlo⟩ = iv_remove_valid_size(iv, l, vl);
+                    let al2 = iv_all_lt_remove(iv0, iv, l, al);
+                    let vres = iv_valid_balance_r(iv0, v0, iv_remove(iv, l), r,
+                        vl2, vr, al2, ar,
+                        { omega(bl, hhi) },
+                        { omega(br, hlo) });
+                    let esz = iv_size_balance_r(iv0, v0, iv_remove(iv, l), r, vr);
+                    let g_hi: (iv_size(iv_balance_r(iv0, v0, iv_remove(iv, l), r)) <= sz) = omega(hsz, esz, hhi);
+                    let g_lo: (sz <= iv_size(iv_balance_r(iv0, v0, iv_remove(iv, l), r)) + 1) = omega(hsz, esz, hlo);
+                    And(vres, And(g_hi, g_lo))
+                },
+                IvEq => {
+                    let ⟨vg, esz⟩ = iv_glue_valid_size(iv0, l, r, And(bl, br), al, ar, vl, vr);
+                    let g_hi: (iv_size(iv_glue(l, r)) <= sz) = omega(hsz, esz);
+                    let g_lo: (sz <= iv_size(iv_glue(l, r)) + 1) = omega(hsz, esz);
+                    And(vg, And(g_hi, g_lo))
+                },
+                IvGt => {
+                    let ⟨vr2, hhi, hlo⟩ = iv_remove_valid_size(iv, r, vr);
+                    let ar2 = iv_all_gt_remove(iv0, iv, r, ar);
+                    let vres = iv_valid_balance_l(iv0, v0, l, iv_remove(iv, r),
+                        vl, vr2, al, ar2,
+                        { omega(br, hhi) },
+                        { omega(bl, hlo) });
+                    let esz = iv_size_balance_l(iv0, v0, l, iv_remove(iv, r), vl);
+                    let g_hi: (iv_size(iv_balance_l(iv0, v0, l, iv_remove(iv, r))) <= sz) = omega(hsz, esz, hhi);
+                    let g_lo: (sz <= iv_size(iv_balance_l(iv0, v0, l, iv_remove(iv, r))) + 1) = omega(hsz, esz, hlo);
+                    And(vres, And(g_hi, g_lo))
+                },
+            }
+        },
+    }
+}
+
+theorem iv_valid_remove<V>(iv: Interval, t: IvTree<V>, hv: IvValid(t)):
+    IvValid(iv_remove(iv, t)) {
+    (iv_remove_valid_size(iv, t, hv)).left
+}
+
+theorem iv_lookup_remove_same<V>(iv: Interval, t: IvTree<V>):
+    IvValid(t) → iv_lookup(iv_remove(iv, t), iv) = None {
+    match t {
+        IvEmpty => λ _ => refl,
+        IvNode(_, _, iv0, v0, l, r) => λ hv => {
+            let ⟨_, _, bal, al, ar, vl, vr⟩ = hv;
+            match c: iv.cmp(iv0) {
+                IvLt => {
+                    let l2 = iv_remove(iv, l);
+                    let e1 = iv_lookup_balance_r(iv0, v0, l2, r, vr, ar, iv);
+                    let e2 = iv_lookup_lt(iv_size(l2) + iv_size(r) + 1,
+                        iv0.hi.max((iv_max_hi(l2)).max(iv_max_hi(r))), iv0, v0, l2, r, iv, c);
+                    trans(e1, trans(e2, iv_lookup_remove_same(iv, l, vl)))
+                },
+                IvEq => {
+                    let eq_iv: (iv = iv0) = Interval::cmp_eq(iv, iv0, c);
+                    j(sym(eq_iv), λ q _ => iv_lookup(iv_glue(l, r), q) = None,
+                        iv_lookup_glue_same(iv0, l, r, bal, al, ar, vl, vr))
+                },
+                IvGt => {
+                    let r2 = iv_remove(iv, r);
+                    let e1 = iv_lookup_balance_l(iv0, v0, l, r2, vl, al, iv);
+                    let e2 = iv_lookup_gt(iv_size(l) + iv_size(r2) + 1,
+                        iv0.hi.max((iv_max_hi(l)).max(iv_max_hi(r2))), iv0, v0, l, r2, iv, c);
+                    trans(e1, trans(e2, iv_lookup_remove_same(iv, r, vr)))
+                },
+            }
+        },
+    }
+}
+
+theorem iv_lookup_remove_other<V>(iv: Interval, t: IvTree<V>, x: Interval, ne: x ≠ iv):
+    IvValid(t) → iv_lookup(iv_remove(iv, t), x) = iv_lookup(t, x) {
+    match t {
+        IvEmpty => λ _ => refl,
+        IvNode(_, _, iv0, v0, l, r) => λ hv => {
+            let ⟨_, _, bal, al, ar, vl, vr⟩ = hv;
+            match c: iv.cmp(iv0) {
+                IvLt => {
+                    let l2 = iv_remove(iv, l);
+                    let e1 = iv_lookup_balance_r(iv0, v0, l2, r, vr, ar, x);
+                    let sz2 = iv_size(l2) + iv_size(r) + 1;
+                    let mh2 = iv0.hi.max((iv_max_hi(l2)).max(iv_max_hi(r)));
+                    match cx: x.cmp(iv0) {
+                        IvLt => {
+                            let e2 = iv_lookup_lt(sz2, mh2, iv0, v0, l2, r, x, cx);
+                            trans(e1, trans(e2, iv_lookup_remove_other(iv, l, x, ne, vl)))
+                        },
+                        IvEq => trans(e1, iv_lookup_eq(sz2, mh2, iv0, v0, l2, r, x, cx)),
+                        IvGt => trans(e1, iv_lookup_gt(sz2, mh2, iv0, v0, l2, r, x, cx)),
+                    }
+                },
+                IvEq => {
+                    let eq_iv: (iv = iv0) = Interval::cmp_eq(iv, iv0, c);
+                    match cx: x.cmp(iv0) {
+                        IvLt => iv_lookup_glue_lt(iv0, l, r, bal, al, ar, vl, vr, x, Interval::cmp_lt(x, iv0, cx)),
+                        IvEq => false_elim(ne(trans(Interval::cmp_eq(x, iv0, cx), sym(eq_iv)))),
+                        IvGt => iv_lookup_glue_gt(iv0, l, r, bal, al, ar, vl, vr, x, Interval::cmp_gt(x, iv0, cx)),
+                    }
+                },
+                IvGt => {
+                    let r2 = iv_remove(iv, r);
+                    let e1 = iv_lookup_balance_l(iv0, v0, l, r2, vl, al, x);
+                    let sz2 = iv_size(l) + iv_size(r2) + 1;
+                    let mh2 = iv0.hi.max((iv_max_hi(l)).max(iv_max_hi(r2)));
+                    match cx: x.cmp(iv0) {
+                        IvLt => trans(e1, iv_lookup_lt(sz2, mh2, iv0, v0, l, r2, x, cx)),
+                        IvEq => trans(e1, iv_lookup_eq(sz2, mh2, iv0, v0, l, r2, x, cx)),
+                        IvGt => {
+                            let e2 = iv_lookup_gt(sz2, mh2, iv0, v0, l, r2, x, cx);
+                            trans(e1, trans(e2, iv_lookup_remove_other(iv, r, x, ne, vr)))
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+// ===========================================================================
+// 6. Interval Overlap & Point-Stabbing Queries (CLRS `any_overlap` & `overlaps`)
+
+// Classic CLRS `O(log n)` single-path interval search:
+// Explicitly matches `l` so that `q.lo = 0` on an empty left subtree (`max_hi = 0`)
+// never mistakenly skips `r`.
+fn iv_any_overlap<V>(t: IvTree<V>, q: Interval) → Option<Pair<Interval, V>> {
+    match t {
+        IvEmpty => None,
+        IvNode(_, _, iv, v, l, r) =>
+            if iv.overlaps_bool(q) {
+                Some(Pair(iv, v))
+            } else {
+                match l {
+                    IvEmpty => iv_any_overlap(r, q),
+                    IvNode(_, lmh, _, _, _, _) =>
+                        if q.lo.leb(lmh) {
+                            iv_any_overlap(l, q)
+                        } else {
+                            iv_any_overlap(r, q)
+                        },
+                }
+            },
+    }
+}
+
+theorem iv_any_overlap_sound<V>(t: IvTree<V>, q: Interval):
+    IvValid(t) → (kv: Pair<Interval, V>) →
+    iv_any_overlap(t, q) = Some(kv) →
+    iv_lookup(t, kv.fst) = Some(kv.snd) ∧ kv.fst.overlaps(q) {
+    match t {
+        IvEmpty => λ _ _ h => absurd(h),
+        IvNode(sz, mh, iv, v, l, r) => λ hv kv => {
+            let ⟨_, _, _, al, ar, vl, vr⟩ = hv;
+            let ihl = iv_any_overlap_sound(l, q, vl);
+            let ihr = iv_any_overlap_sound(r, q, vr);
+            match hov: iv.overlaps_bool(q) {
+                True => λ h => {
+                    let eq_kv: (Pair(iv, v) = kv) = Option::some_inj(Pair(iv, v), kv, h);
+                    let e_iv: (iv = kv.fst) = cong_fn(λ (p: Pair<Interval, V>) => p.fst, eq_kv);
+                    let e_v: (v = kv.snd) = cong_fn(λ (p: Pair<Interval, V>) => p.snd, eq_kv);
+                    let ov_iv: iv.overlaps(q) = (Interval::overlaps_reflects(iv, q)).left(hov);
+                    let lk_iv: (iv_lookup(IvNode(sz, mh, iv, v, l, r), iv) = Some(v)) =
+                        iv_lookup_eq(sz, mh, iv, v, l, r, iv, Interval::cmp_self(iv));
+                    And(
+                        { rewrite sym(e_iv), sym(e_v); lk_iv },
+                        j(e_iv, λ z _ => z.overlaps(q), ov_iv))
+                },
+                False => match l as λ ul => IvAllLt(iv, ul) →
+                    ((p: Pair<Interval, V>) → iv_any_overlap(ul, q) = Some(p) → iv_lookup(ul, p.fst) = Some(p.snd) ∧ p.fst.overlaps(q)) →
+                    (match ul {
+                        IvEmpty => iv_any_overlap(r, q),
+                        IvNode(_, lmh, _, _, _, _) =>
+                            if q.lo.leb(lmh) { iv_any_overlap(ul, q) } else { iv_any_overlap(r, q) },
+                    }) = Some(kv) →
+                    iv_lookup(IvNode(sz, mh, iv, v, ul, r), kv.fst) = Some(kv.snd) ∧ kv.fst.overlaps(q) {
+                    IvEmpty => λ _ _ hr => {
+                        let ⟨lkr, ov⟩ = ihr(kv, hr);
+                        let kv_gt = iv_lookup_some_all_gt(iv, r, ar, kv.fst, kv.snd, lkr);
+                        let c = Interval::cmp_of_gt(kv.fst, iv, kv_gt);
+                        And(trans(iv_lookup_gt(sz, mh, iv, v, IvEmpty, r, kv.fst, c), lkr), ov)
+                    },
+                    IvNode(szl, lmh, liv, lv, ll, lr) => λ hal hihl =>
+                        match q.lo.leb(lmh) {
+                            True => λ hl => {
+                                let ⟨lkl, ov⟩ = hihl(kv, hl);
+                                let kv_lt = iv_lookup_some_all_lt(iv, IvNode(szl, lmh, liv, lv, ll, lr), hal, kv.fst, kv.snd, lkl);
+                                let c = Interval::cmp_of_lt(kv.fst, iv, kv_lt);
+                                And(trans(iv_lookup_lt(sz, mh, iv, v, IvNode(szl, lmh, liv, lv, ll, lr), r, kv.fst, c), lkl), ov)
+                            },
+                            False => λ hr => {
+                                let ⟨lkr, ov⟩ = ihr(kv, hr);
+                                let kv_gt = iv_lookup_some_all_gt(iv, r, ar, kv.fst, kv.snd, lkr);
+                                let c = Interval::cmp_of_gt(kv.fst, iv, kv_gt);
+                                And(trans(iv_lookup_gt(sz, mh, iv, v, IvNode(szl, lmh, liv, lv, ll, lr), r, kv.fst, c), lkr), ov)
+                            },
+                        },
+                }(al, ihl),
+            }
+        },
+    }
+}
+
+// Helper for CLRS completeness: when `l` is non-empty, `q.lo <= l.max_hi`, and
+// no interval in `l` overlaps `q`, then no interval `x` with `iv.Lt(x)` can overlap `q`.
+theorem iv_clrs_prune_right<V>(iv: Interval, l: IvTree<V>, q: Interval,
+    vl: IvValid(l), nel: IvNonEmpty(l), al: IvAllLt(iv, l),
+    h_qlo: q.lo <= iv_max_hi(l),
+    no_l: (a: Interval) → (va: V) → iv_lookup(l, a) = Some(va) → ¬a.overlaps(q),
+    x: Interval, iv_lt_x: iv.Lt(x)):
+    ¬x.overlaps(q) {
+    let ex = iv_max_hi_attained(l, vl, nel);
+    let a = ex.witness.fst;
+    let va = ex.witness.snd;
+    let ⟨lk_a, hi_a⟩ = ex.proof;
+    let no_a: ¬(a.lo <= q.hi ∧ q.lo <= a.hi) = no_l(a, va, lk_a);
+    let qlo_le_ahi: (q.lo <= a.hi) = j(sym(hi_a), λ m _ => q.lo <= m, h_qlo);
+    let a_lt_iv: a.Lt(iv) = iv_lookup_some_all_lt(iv, l, al, a, va, lk_a);
+    let alo_le_ivlo: (a.lo <= iv.lo) = Interval::lt_lo_le(a, iv, a_lt_iv);
+    let ivlo_le_xlo: (iv.lo <= x.lo) = Interval::lt_lo_le(iv, x, iv_lt_x);
+    λ hov => {
+        let ⟨xlo_le_qhi, _⟩ = hov;
+        no_a(And({ omega(alo_le_ivlo, ivlo_le_xlo, xlo_le_qhi) }, qlo_le_ahi))
+    }
+}
+
+theorem iv_any_overlap_complete<V>(t: IvTree<V>, q: Interval):
+    IvValid(t) → iv_any_overlap(t, q) = None →
+    (x: Interval) → (vx: V) → iv_lookup(t, x) = Some(vx) → ¬x.overlaps(q) {
+    match t {
+        IvEmpty => λ _ _ _ _ lk => absurd(lk),
+        IvNode(_, _, iv, v, l, r) => λ hv => {
+            let ⟨_, _, _, al, _, vl, vr⟩ = hv;
+            let ihl = iv_any_overlap_complete(l, q, vl);
+            let ihr = iv_any_overlap_complete(r, q, vr);
+            match hov: iv.overlaps_bool(q) {
+                True => λ h => absurd(h),
+                False => {
+                    let no_iv: ¬iv.overlaps(q) = (Interval::overlaps_reflects(iv, q)).right(hov);
+                    match l as λ ul => IvValid(ul) → IvAllLt(iv, ul) →
+                        (iv_any_overlap(ul, q) = None → (a: Interval) → (va: V) → iv_lookup(ul, a) = Some(va) → ¬a.overlaps(q)) →
+                        (match ul {
+                            IvEmpty => iv_any_overlap(r, q),
+                            IvNode(_, lmh, _, _, _, _) =>
+                                if q.lo.leb(lmh) { iv_any_overlap(ul, q) } else { iv_any_overlap(r, q) },
+                        }) = None →
+                        (x: Interval) → (vx: V) →
+                        (match x.cmp(iv) { IvLt => iv_lookup(ul, x), IvEq => Some(v), IvGt => iv_lookup(r, x) }) = Some(vx) →
+                        ¬x.overlaps(q) {
+                        IvEmpty => λ _ _ _ hr_none x vx => match c: x.cmp(iv) {
+                            IvLt => λ lk => absurd(lk),
+                            IvEq => λ _ => j(sym(Interval::cmp_eq(x, iv, c)), λ z _ => ¬z.overlaps(q), no_iv),
+                            IvGt => λ lk => ihr(hr_none, x, vx, lk),
+                        },
+                        IvNode(szl, lmh, liv, lv, ll, lr) => λ hvl hal hihl =>
+                            match hq: q.lo.leb(lmh) {
+                                True => λ hl_none => {
+                                    let qlo_le: (q.lo <= lmh) = q.lo.le_of_leb(lmh, hq);
+                                    let no_l = hihl(hl_none);
+                                    λ x vx => match c: x.cmp(iv) {
+                                        IvLt => λ lk => no_l(x, vx, lk),
+                                        IvEq => λ _ => j(sym(Interval::cmp_eq(x, iv, c)), λ z _ => ¬z.overlaps(q), no_iv),
+                                        IvGt => λ _ => iv_clrs_prune_right(iv, IvNode(szl, lmh, liv, lv, ll, lr), q,
+                                            hvl, trivial, hal, qlo_le, no_l, x, Interval::cmp_gt(x, iv, c)),
+                                    }
+                                },
+                                False => λ hr_none => {
+                                    let qlo_gt: ¬(q.lo <= lmh) = q.lo.not_le_of_leb(lmh, hq);
+                                    λ x vx => match c: x.cmp(iv) {
+                                        IvLt => λ lk => {
+                                            let xhi_le: (x.hi <= lmh) = iv_max_hi_ge_lookup(IvNode(szl, lmh, liv, lv, ll, lr), x, vx, hvl, lk);
+                                            λ hov_x => {
+                                                let ⟨_, qlo_le_xhi⟩ = hov_x;
+                                                qlo_gt({ omega(xhi_le, qlo_le_xhi) })
+                                            }
+                                        },
+                                        IvEq => λ _ => j(sym(Interval::cmp_eq(x, iv, c)), λ z _ => ¬z.overlaps(q), no_iv),
+                                        IvGt => λ lk => ihr(hr_none, x, vx, lk),
+                                    }
+                                },
+                            },
+                    }(vl, al, ihl)
+                },
+            }
+        },
+    }
+}
+
+// Pruned overlap enumeration:
+// - skips any subtree whose `max_hi < q.lo` in `O(1)`
+// - skips the right subtree whenever `q.hi < iv.lo` (`!iv.lo.leb(q.hi)`)
+// - returns entries in strictly increasing `(lo, hi)` order
+fn iv_overlaps<V>(t: IvTree<V>, q: Interval) → List<Pair<Interval, V>> {
+    match t {
+        IvEmpty => Nil,
+        IvNode(_, mh, iv, v, l, r) =>
+            if !q.lo.leb(mh) {
+                Nil
+            } else {
+                let left_res = iv_overlaps(l, q);
+                let right_res = if iv.lo.leb(q.hi) { iv_overlaps(r, q) } else { Nil };
+                if iv.overlaps_bool(q) {
+                    left_res ++ Cons(Pair(iv, v), right_res)
+                } else {
+                    left_res ++ right_res
+                }
+            },
+    }
+}
+
+theorem mem_iv_overlaps_iff<V>(t: IvTree<V>, q: Interval, x: Interval, vx: V):
+    IvValid(t) →
+    (list::Mem(Pair(x, vx), iv_overlaps(t, q)) ↔ (iv_lookup(t, x) = Some(vx) ∧ x.overlaps(q))) {
+    match t {
+        IvEmpty => λ _ => Iff(mp := λ h => false_elim(h), mpr := λ h => absurd(h.left)),
+        IvNode(sz, mh, iv, v, l, r) => λ hv => {
+            let ⟨_, _, _, al, ar, vl, vr⟩ = hv;
+            match hq: q.lo.leb(mh) {
+                False => {
+                    let h_nle: ¬(q.lo <= mh) = q.lo.not_le_of_leb(mh, hq);
+                    Iff(
+                        mp := λ h => false_elim(h),
+                        mpr := λ h => {
+                            let ⟨lk, ⟨_, qlo_le_xhi⟩⟩ = h;
+                            let xhi_le: (x.hi <= mh) = iv_max_hi_ge_lookup(IvNode(sz, mh, iv, v, l, r), x, vx, hv, lk);
+                            false_elim(h_nle({ omega(xhi_le, qlo_le_xhi) }))
+                        })
+                },
+                True => {
+                    let ihl = mem_iv_overlaps_iff(l, q, x, vx, vl);
+                    let ihr = mem_iv_overlaps_iff(r, q, x, vx, vr);
+                    let right_res = if iv.lo.leb(q.hi) { iv_overlaps(r, q) } else { Nil };
+                    have h_right: (list::Mem(Pair(x, vx), right_res) ↔ (iv_lookup(r, x) = Some(vx) ∧ x.overlaps(q))) =
+                        match hrc: iv.lo.leb(q.hi) {
+                            True => ihr,
+                            False => {
+                                let nle_r: ¬(iv.lo <= q.hi) = iv.lo.not_le_of_leb(q.hi, hrc);
+                                Iff(
+                                    mp := λ h => false_elim(h),
+                                    mpr := λ h => {
+                                        let ⟨lkr, ⟨xlo_le_qhi, _⟩⟩ = h;
+                                        let iv_lt_x = iv_lookup_some_all_gt(iv, r, ar, x, vx, lkr);
+                                        let ivlo_le_xlo = Interval::lt_lo_le(iv, x, iv_lt_x);
+                                        false_elim(nle_r({ omega(ivlo_le_xlo, xlo_le_qhi) }))
+                                    })
+                            },
+                        };
+                    match hov: iv.overlaps_bool(q) {
+                        True => {
+                            let ov_iv = (Interval::overlaps_reflects(iv, q)).left(hov);
+                            Iff(
+                                mp := λ hm => match (iv_overlaps(l, q)).mem_append(Cons(Pair(iv, v), right_res), Pair(x, vx), hm) {
+                                    Inl(ml) => {
+                                        let ⟨lkl, ovx⟩ = ihl.mp(ml);
+                                        let x_lt = iv_lookup_some_all_lt(iv, l, al, x, vx, lkl);
+                                        let c = Interval::cmp_of_lt(x, iv, x_lt);
+                                        And(trans(iv_lookup_lt(sz, mh, iv, v, l, r, x, c), lkl), ovx)
+                                    },
+                                    Inr(mr0) => match mr0 {
+                                        Inl(eq_p) => {
+                                            let ex: (x = iv) = cong_fn(λ (p: Pair<Interval, V>) => p.fst, eq_p);
+                                            let ev: (vx = v) = cong_fn(λ (p: Pair<Interval, V>) => p.snd, eq_p);
+                                            let c: (x.cmp(iv) = IvEq) = trans(cong_fn(λ z => z.cmp(iv), ex), Interval::cmp_self(iv));
+                                            And(
+                                                trans(iv_lookup_eq(sz, mh, iv, v, l, r, x, c), cong_fn(λ z => Some(z), sym(ev))),
+                                                j(sym(ex), λ z _ => z.overlaps(q), ov_iv))
+                                        },
+                                        Inr(mr) => {
+                                            let ⟨lkr, ovx⟩ = h_right.mp(mr);
+                                            let x_gt = iv_lookup_some_all_gt(iv, r, ar, x, vx, lkr);
+                                            let c = Interval::cmp_of_gt(x, iv, x_gt);
+                                            And(trans(iv_lookup_gt(sz, mh, iv, v, l, r, x, c), lkr), ovx)
+                                        },
+                                    },
+                                },
+                                mpr := λ h => {
+                                    let ⟨lk, ovx⟩ = h;
+                                    match c: x.cmp(iv) {
+                                        IvLt => {
+                                            let lkl = trans(sym(iv_lookup_lt(sz, mh, iv, v, l, r, x, c)), lk);
+                                            (iv_overlaps(l, q)).mem_append_l(Cons(Pair(iv, v), right_res), Pair(x, vx), ihl.mpr(And(lkl, ovx)))
+                                        },
+                                        IvEq => {
+                                            let ex: (x = iv) = Interval::cmp_eq(x, iv, c);
+                                            let lk_eq = trans(sym(iv_lookup_eq(sz, mh, iv, v, l, r, x, c)), lk);
+                                            let ev: (vx = v) = sym(Option::some_inj(v, vx, lk_eq));
+                                            let ep: (Pair(x, vx) = Pair(iv, v)) = { rewrite ex, ev; refl };
+                                            (iv_overlaps(l, q)).mem_append_r(Cons(Pair(iv, v), right_res), Pair(x, vx), Inl(ep))
+                                        },
+                                        IvGt => {
+                                            let lkr = trans(sym(iv_lookup_gt(sz, mh, iv, v, l, r, x, c)), lk);
+                                            (iv_overlaps(l, q)).mem_append_r(Cons(Pair(iv, v), right_res), Pair(x, vx), Inr(h_right.mpr(And(lkr, ovx))))
+                                        },
+                                    }
+                                })
+                        },
+                        False => {
+                            let no_iv = (Interval::overlaps_reflects(iv, q)).right(hov);
+                            Iff(
+                                mp := λ hm => match (iv_overlaps(l, q)).mem_append(right_res, Pair(x, vx), hm) {
+                                    Inl(ml) => {
+                                        let ⟨lkl, ovx⟩ = ihl.mp(ml);
+                                        let x_lt = iv_lookup_some_all_lt(iv, l, al, x, vx, lkl);
+                                        let c = Interval::cmp_of_lt(x, iv, x_lt);
+                                        And(trans(iv_lookup_lt(sz, mh, iv, v, l, r, x, c), lkl), ovx)
+                                    },
+                                    Inr(mr) => {
+                                        let ⟨lkr, ovx⟩ = h_right.mp(mr);
+                                        let x_gt = iv_lookup_some_all_gt(iv, r, ar, x, vx, lkr);
+                                        let c = Interval::cmp_of_gt(x, iv, x_gt);
+                                        And(trans(iv_lookup_gt(sz, mh, iv, v, l, r, x, c), lkr), ovx)
+                                    },
+                                },
+                                mpr := λ h => {
+                                    let ⟨lk, ovx⟩ = h;
+                                    match c: x.cmp(iv) {
+                                        IvLt => {
+                                            let lkl = trans(sym(iv_lookup_lt(sz, mh, iv, v, l, r, x, c)), lk);
+                                            (iv_overlaps(l, q)).mem_append_l(right_res, Pair(x, vx), ihl.mpr(And(lkl, ovx)))
+                                        },
+                                        IvEq => {
+                                            let ex: (x = iv) = Interval::cmp_eq(x, iv, c);
+                                            false_elim(no_iv(j(ex, λ z _ => z.overlaps(q), ovx)))
+                                        },
+                                        IvGt => {
+                                            let lkr = trans(sym(iv_lookup_gt(sz, mh, iv, v, l, r, x, c)), lk);
+                                            (iv_overlaps(l, q)).mem_append_r(right_res, Pair(x, vx), h_right.mpr(And(lkr, ovx)))
+                                        },
+                                    }
+                                })
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+// ===========================================================================
+// 7. Min/Max Entry, Ordered Traversal (`to_list`), Sortedness, & Decidable Validity
+
+fn iv_min<V>(t: IvTree<V>) → Option<Pair<Interval, V>> {
+    match t {
+        IvEmpty => None,
+        IvNode(_, _, iv, v, l, _) => match l {
+            IvEmpty => Some(Pair(iv, v)),
+            IvNode(_, _, _, _, _, _) => iv_min(l),
+        },
+    }
+}
+
+fn iv_max<V>(t: IvTree<V>) → Option<Pair<Interval, V>> {
+    match t {
+        IvEmpty => None,
+        IvNode(_, _, iv, v, _, r) => match r {
+            IvEmpty => Some(Pair(iv, v)),
+            IvNode(_, _, _, _, _, _) => iv_max(r),
+        },
+    }
+}
+
+theorem iv_min_none_eq_empty<V>(t: IvTree<V>): iv_min(t) = None → t = IvEmpty {
+    match t {
+        IvEmpty => λ _ => refl,
+        IvNode(sz, mh, iv, v, l, r) => {
+            let ihl = iv_min_none_eq_empty(l);
+            match l as λ ul => (iv_min(ul) = None → ul = IvEmpty) →
+                (match ul { IvEmpty => Some(Pair(iv, v)), IvNode(_, _, _, _, _, _) => iv_min(ul) }) = None →
+                IvNode(sz, mh, iv, v, ul, r) = IvEmpty {
+                IvEmpty => λ _ h => absurd(h),
+                IvNode(szl, mhl, liv, lv, ll, lr) => λ hihl h => {
+                    let le: (IvNode(szl, mhl, liv, lv, ll, lr) = IvEmpty) = hihl(h);
+                    absurd(le)
+                },
+            }(ihl)
+        },
+    }
+}
+
+theorem iv_max_none_eq_empty<V>(t: IvTree<V>): iv_max(t) = None → t = IvEmpty {
+    match t {
+        IvEmpty => λ _ => refl,
+        IvNode(sz, mh, iv, v, l, r) => {
+            let ihr = iv_max_none_eq_empty(r);
+            match r as λ ur => (iv_max(ur) = None → ur = IvEmpty) →
+                (match ur { IvEmpty => Some(Pair(iv, v)), IvNode(_, _, _, _, _, _) => iv_max(ur) }) = None →
+                IvNode(sz, mh, iv, v, l, ur) = IvEmpty {
+                IvEmpty => λ _ h => absurd(h),
+                IvNode(szr, mhr, riv, rv, rl, rr) => λ hihr h => {
+                    let re: (IvNode(szr, mhr, riv, rv, rl, rr) = IvEmpty) = hihr(h);
+                    absurd(re)
+                },
+            }(ihr)
+        },
+    }
+}
+
+theorem iv_min_lookup<V>(t: IvTree<V>):
+    IvValid(t) → (kv: Pair<Interval, V>) → iv_min(t) = Some(kv) → iv_lookup(t, kv.fst) = Some(kv.snd) {
+    match t {
+        IvEmpty => λ _ _ h => absurd(h),
+        IvNode(sz, mh, iv, v, l, r) => λ hv kv => {
+            let ⟨_, _, _, al, _, vl, _⟩ = hv;
+            let ihl = iv_min_lookup(l, vl);
+            match l as λ ul => IvAllLt(iv, ul) →
+                ((p: Pair<Interval, V>) → iv_min(ul) = Some(p) → iv_lookup(ul, p.fst) = Some(p.snd)) →
+                (match ul { IvEmpty => Some(Pair(iv, v)), IvNode(_, _, _, _, _, _) => iv_min(ul) }) = Some(kv) →
+                iv_lookup(IvNode(sz, mh, iv, v, ul, r), kv.fst) = Some(kv.snd) {
+                IvEmpty => λ _ _ h => {
+                    let eq_p: (Pair(iv, v) = kv) = Option::some_inj(Pair(iv, v), kv, h);
+                    let e_iv: (iv = kv.fst) = cong_fn(λ (p: Pair<Interval, V>) => p.fst, eq_p);
+                    let e_v: (v = kv.snd) = cong_fn(λ (p: Pair<Interval, V>) => p.snd, eq_p);
+                    let lk = iv_lookup_eq(sz, mh, iv, v, IvEmpty, r, iv, Interval::cmp_self(iv));
+                    rewrite sym(e_iv), sym(e_v);
+                    lk
+                },
+                IvNode(szl, mhl, liv, lv, ll, lr) => λ hal hihl h => {
+                    let lkl = hihl(kv, h);
+                    let lt = iv_lookup_some_all_lt(iv, IvNode(szl, mhl, liv, lv, ll, lr), hal, kv.fst, kv.snd, lkl);
+                    let c = Interval::cmp_of_lt(kv.fst, iv, lt);
+                    trans(iv_lookup_lt(sz, mh, iv, v, IvNode(szl, mhl, liv, lv, ll, lr), r, kv.fst, c), lkl)
+                },
+            }(al, ihl)
+        },
+    }
+}
+
+theorem iv_min_le_all<V>(t: IvTree<V>):
+    IvValid(t) → (kv: Pair<Interval, V>) → iv_min(t) = Some(kv) →
+    (x: Interval) → (vx: V) → iv_lookup(t, x) = Some(vx) → kv.fst.Le(x) {
+    match t {
+        IvEmpty => λ _ _ h _ _ _ => absurd(h),
+        IvNode(_, _, iv, v, l, r) => λ hv kv => {
+            let ⟨_, _, _, al, _, vl, _⟩ = hv;
+            let ihl = iv_min_le_all(l, vl);
+            match l as λ ul => IvValid(ul) → IvAllLt(iv, ul) →
+                ((p: Pair<Interval, V>) → iv_min(ul) = Some(p) → (y: Interval) → (vy: V) → iv_lookup(ul, y) = Some(vy) → p.fst.Le(y)) →
+                (match ul { IvEmpty => Some(Pair(iv, v)), IvNode(_, _, _, _, _, _) => iv_min(ul) }) = Some(kv) →
+                (x: Interval) → (vx: V) →
+                (match x.cmp(iv) { IvLt => iv_lookup(ul, x), IvEq => Some(v), IvGt => iv_lookup(r, x) }) = Some(vx) →
+                kv.fst.Le(x) {
+                IvEmpty => λ _ _ _ h x vx => {
+                    let eq_p: (Pair(iv, v) = kv) = Option::some_inj(Pair(iv, v), kv, h);
+                    let e_iv: (iv = kv.fst) = cong_fn(λ (p: Pair<Interval, V>) => p.fst, eq_p);
+                    match c: x.cmp(iv) {
+                        IvLt => λ lk => absurd(lk),
+                        IvEq => λ _ => Interval::le_of_eq(kv.fst, x, trans(sym(e_iv), sym(Interval::cmp_eq(x, iv, c)))),
+                        IvGt => λ _ => j(e_iv, λ z _ => z.Le(x), Interval::lt_le(iv, x, Interval::cmp_gt(x, iv, c))),
+                    }
+                },
+                IvNode(szl, mhl, liv, lv, ll, lr) => λ hvl hal hihl h x vx => {
+                    let lkl = iv_min_lookup(IvNode(szl, mhl, liv, lv, ll, lr), hvl, kv, h);
+                    let kv_lt_iv = iv_lookup_some_all_lt(iv, IvNode(szl, mhl, liv, lv, ll, lr), hal, kv.fst, kv.snd, lkl);
+                    match c: x.cmp(iv) {
+                        IvLt => λ lk => hihl(kv, h, x, vx, lk),
+                        IvEq => λ _ => {
+                            let ex = Interval::cmp_eq(x, iv, c);
+                            Interval::lt_le(kv.fst, x, j(sym(ex), λ z _ => kv.fst.Lt(z), kv_lt_iv))
+                        },
+                        IvGt => λ _ => Interval::lt_le(kv.fst, x, Interval::lt_trans(kv.fst, iv, x, kv_lt_iv, Interval::cmp_gt(x, iv, c))),
+                    }
+                },
+            }(vl, al, ihl)
+        },
+    }
+}
+
+theorem iv_max_lookup<V>(t: IvTree<V>):
+    IvValid(t) → (kv: Pair<Interval, V>) → iv_max(t) = Some(kv) → iv_lookup(t, kv.fst) = Some(kv.snd) {
+    match t {
+        IvEmpty => λ _ _ h => absurd(h),
+        IvNode(sz, mh, iv, v, l, r) => λ hv kv => {
+            let ⟨_, _, _, _, ar, _, vr⟩ = hv;
+            let ihr = iv_max_lookup(r, vr);
+            match r as λ ur => IvAllGt(iv, ur) →
+                ((p: Pair<Interval, V>) → iv_max(ur) = Some(p) → iv_lookup(ur, p.fst) = Some(p.snd)) →
+                (match ur { IvEmpty => Some(Pair(iv, v)), IvNode(_, _, _, _, _, _) => iv_max(ur) }) = Some(kv) →
+                iv_lookup(IvNode(sz, mh, iv, v, l, ur), kv.fst) = Some(kv.snd) {
+                IvEmpty => λ _ _ h => {
+                    let eq_p: (Pair(iv, v) = kv) = Option::some_inj(Pair(iv, v), kv, h);
+                    let e_iv: (iv = kv.fst) = cong_fn(λ (p: Pair<Interval, V>) => p.fst, eq_p);
+                    let e_v: (v = kv.snd) = cong_fn(λ (p: Pair<Interval, V>) => p.snd, eq_p);
+                    let lk = iv_lookup_eq(sz, mh, iv, v, l, IvEmpty, iv, Interval::cmp_self(iv));
+                    rewrite sym(e_iv), sym(e_v);
+                    lk
+                },
+                IvNode(szr, mhr, riv, rv, rl, rr) => λ har hihr h => {
+                    let lkr = hihr(kv, h);
+                    let gt = iv_lookup_some_all_gt(iv, IvNode(szr, mhr, riv, rv, rl, rr), har, kv.fst, kv.snd, lkr);
+                    let c = Interval::cmp_of_gt(kv.fst, iv, gt);
+                    trans(iv_lookup_gt(sz, mh, iv, v, l, IvNode(szr, mhr, riv, rv, rl, rr), kv.fst, c), lkr)
+                },
+            }(ar, ihr)
+        },
+    }
+}
+
+theorem iv_max_ge_all<V>(t: IvTree<V>):
+    IvValid(t) → (kv: Pair<Interval, V>) → iv_max(t) = Some(kv) →
+    (x: Interval) → (vx: V) → iv_lookup(t, x) = Some(vx) → x.Le(kv.fst) {
+    match t {
+        IvEmpty => λ _ _ h _ _ _ => absurd(h),
+        IvNode(_, _, iv, v, l, r) => λ hv kv => {
+            let ⟨_, _, _, _, ar, _, vr⟩ = hv;
+            let ihr = iv_max_ge_all(r, vr);
+            match r as λ ur => IvValid(ur) → IvAllGt(iv, ur) →
+                ((p: Pair<Interval, V>) → iv_max(ur) = Some(p) → (y: Interval) → (vy: V) → iv_lookup(ur, y) = Some(vy) → y.Le(p.fst)) →
+                (match ur { IvEmpty => Some(Pair(iv, v)), IvNode(_, _, _, _, _, _) => iv_max(ur) }) = Some(kv) →
+                (x: Interval) → (vx: V) →
+                (match x.cmp(iv) { IvLt => iv_lookup(l, x), IvEq => Some(v), IvGt => iv_lookup(ur, x) }) = Some(vx) →
+                x.Le(kv.fst) {
+                IvEmpty => λ _ _ _ h x vx => {
+                    let eq_p: (Pair(iv, v) = kv) = Option::some_inj(Pair(iv, v), kv, h);
+                    let e_iv: (iv = kv.fst) = cong_fn(λ (p: Pair<Interval, V>) => p.fst, eq_p);
+                    match c: x.cmp(iv) {
+                        IvLt => λ _ => j(e_iv, λ z _ => x.Le(z), Interval::lt_le(x, iv, Interval::cmp_lt(x, iv, c))),
+                        IvEq => λ _ => Interval::le_of_eq(x, kv.fst, trans(Interval::cmp_eq(x, iv, c), e_iv)),
+                        IvGt => λ lk => absurd(lk),
+                    }
+                },
+                IvNode(szr, mhr, riv, rv, rl, rr) => λ hvr har hihr h x vx => {
+                    let lkr = iv_max_lookup(IvNode(szr, mhr, riv, rv, rl, rr), hvr, kv, h);
+                    let iv_lt_kv = iv_lookup_some_all_gt(iv, IvNode(szr, mhr, riv, rv, rl, rr), har, kv.fst, kv.snd, lkr);
+                    match c: x.cmp(iv) {
+                        IvLt => λ _ => Interval::lt_le(x, kv.fst, Interval::lt_trans(x, iv, kv.fst, Interval::cmp_lt(x, iv, c), iv_lt_kv)),
+                        IvEq => λ _ => {
+                            let ex = Interval::cmp_eq(x, iv, c);
+                            Interval::lt_le(x, kv.fst, j(sym(ex), λ z _ => z.Lt(kv.fst), iv_lt_kv))
+                        },
+                        IvGt => λ lk => hihr(kv, h, x, vx, lk),
+                    }
+                },
+            }(vr, ar, ihr)
+        },
+    }
+}
+
+// --- Ordered traversal `iv_to_list` & `StrictlySortedIv` ---
+
+fn iv_to_list<V>(t: IvTree<V>) → List<Pair<Interval, V>> {
+    match t {
+        IvEmpty => Nil,
+        IvNode(_, _, iv, v, l, r) => iv_to_list(l) ++ Cons(Pair(iv, v), iv_to_list(r)),
+    }
+}
+
+theorem iv_to_list_len<V>(t: IvTree<V>):
+    IvValid(t) → (iv_to_list(t)).len() = iv_size(t) {
+    match t {
+        IvEmpty => λ _ => refl,
+        IvNode(sz, _, iv, v, l, r) => λ hv => {
+            let ⟨hsz, _, _, _, _, vl, vr⟩ = hv;
+            let el = iv_to_list_len(l, vl);
+            let er = iv_to_list_len(r, vr);
+            let ea = (iv_to_list(l)).len_append(Cons(Pair(iv, v), iv_to_list(r)));
+            let g: ((iv_to_list(l)).len() + ((iv_to_list(r)).len() + 1) = sz) = omega(hsz, el, er);
+            trans(ea, g)
+        },
+    }
+}
+
+theorem mem_iv_to_list_iff<V>(t: IvTree<V>, x: Interval, vx: V):
+    IvValid(t) → (list::Mem(Pair(x, vx), iv_to_list(t)) ↔ iv_lookup(t, x) = Some(vx)) {
+    match t {
+        IvEmpty => λ _ => Iff(mp := λ h => false_elim(h), mpr := λ h => absurd(h)),
+        IvNode(sz, mh, iv, v, l, r) => λ hv => {
+            let ⟨_, _, _, al, ar, vl, vr⟩ = hv;
+            let ihl = mem_iv_to_list_iff(l, x, vx, vl);
+            let ihr = mem_iv_to_list_iff(r, x, vx, vr);
+            Iff(
+                mp := λ hm => match (iv_to_list(l)).mem_append(Cons(Pair(iv, v), iv_to_list(r)), Pair(x, vx), hm) {
+                    Inl(ml) => {
+                        let lkl = ihl.mp(ml);
+                        let x_lt = iv_lookup_some_all_lt(iv, l, al, x, vx, lkl);
+                        let c = Interval::cmp_of_lt(x, iv, x_lt);
+                        trans(iv_lookup_lt(sz, mh, iv, v, l, r, x, c), lkl)
+                    },
+                    Inr(mr0) => match mr0 {
+                        Inl(eq_p) => {
+                            let ex: (x = iv) = cong_fn(λ (p: Pair<Interval, V>) => p.fst, eq_p);
+                            let ev: (vx = v) = cong_fn(λ (p: Pair<Interval, V>) => p.snd, eq_p);
+                            let c: (x.cmp(iv) = IvEq) = trans(cong_fn(λ z => z.cmp(iv), ex), Interval::cmp_self(iv));
+                            trans(iv_lookup_eq(sz, mh, iv, v, l, r, x, c), cong_fn(λ z => Some(z), sym(ev)))
+                        },
+                        Inr(mr) => {
+                            let lkr = ihr.mp(mr);
+                            let x_gt = iv_lookup_some_all_gt(iv, r, ar, x, vx, lkr);
+                            let c = Interval::cmp_of_gt(x, iv, x_gt);
+                            trans(iv_lookup_gt(sz, mh, iv, v, l, r, x, c), lkr)
+                        },
+                    },
+                },
+                mpr := λ lk => match c: x.cmp(iv) {
+                    IvLt => (iv_to_list(l)).mem_append_l(Cons(Pair(iv, v), iv_to_list(r)), Pair(x, vx), ihl.mpr(lk)),
+                    IvEq => {
+                        let ex: (x = iv) = Interval::cmp_eq(x, iv, c);
+                        let ev: (vx = v) = sym(Option::some_inj(v, vx, lk));
+                        let ep: (Pair(x, vx) = Pair(iv, v)) = { rewrite ex, ev; refl };
+                        (iv_to_list(l)).mem_append_r(Cons(Pair(iv, v), iv_to_list(r)), Pair(x, vx), Inl(ep))
+                    },
+                    IvGt => (iv_to_list(l)).mem_append_r(Cons(Pair(iv, v), iv_to_list(r)), Pair(x, vx), Inr(ihr.mpr(lk))),
+                })
+        },
+    }
+}
+
+fn StrictlySortedIv<V>(xs: List<Pair<Interval, V>>) → Type {
+    match xs {
+        Nil => True,
+        Cons(kv, rest) =>
+            ((q: Pair<Interval, V>) → list::Mem(q, rest) → kv.fst.Lt(q.fst)) ∧
+            StrictlySortedIv(rest),
+    }
+}
+
+theorem strictly_sorted_iv_append<V>(xs, ys: List<Pair<Interval, V>>):
+    StrictlySortedIv(xs) →
+    StrictlySortedIv(ys) →
+    ((a, b: Pair<Interval, V>) → list::Mem(a, xs) → list::Mem(b, ys) → a.fst.Lt(b.fst)) →
+    StrictlySortedIv(xs ++ ys) {
+    match xs {
+        Nil => λ _ sy _ => sy,
+        Cons(hd, rest) => λ sx sy cross => {
+            let ⟨h_hd, s_rest⟩ = sx;
+            And(
+                λ q mq => match rest.mem_append(ys, q, mq) {
+                    Inl(mr) => h_hd(q, mr),
+                    Inr(my) => cross(hd, q, Inl(refl), my),
+                },
+                strictly_sorted_iv_append(rest, ys, s_rest, sy,
+                    λ a b ma mb => cross(a, b, Inr(ma), mb)))
+        },
+    }
+}
+
+theorem iv_to_list_sorted<V>(t: IvTree<V>):
+    IvValid(t) → StrictlySortedIv(iv_to_list(t)) {
+    match t {
+        IvEmpty => λ _ => trivial,
+        IvNode(_, _, iv, v, l, r) => λ hv => {
+            let ⟨_, _, _, al, ar, vl, vr⟩ = hv;
+            let sl = iv_to_list_sorted(l, vl);
+            let sr = iv_to_list_sorted(r, vr);
+            let s_kr: StrictlySortedIv(Cons(Pair(iv, v), iv_to_list(r))) =
+                And(
+                    λ q mq => iv_lookup_some_all_gt(iv, r, ar, q.fst, q.snd,
+                        (mem_iv_to_list_iff(r, q.fst, q.snd, vr)).mp(mq)),
+                    sr);
+            strictly_sorted_iv_append(iv_to_list(l), Cons(Pair(iv, v), iv_to_list(r)), sl, s_kr,
+                λ a b ma mb => {
+                    let a_lt_iv = iv_lookup_some_all_lt(iv, l, al, a.fst, a.snd,
+                        (mem_iv_to_list_iff(l, a.fst, a.snd, vl)).mp(ma));
+                    match mb {
+                        Inl(eq_b) => j(sym(cong_fn(λ (p: Pair<Interval, V>) => p.fst, eq_b)), λ z _ => a.fst.Lt(z), a_lt_iv),
+                        Inr(mr) => {
+                            let iv_lt_b = iv_lookup_some_all_gt(iv, r, ar, b.fst, b.snd,
+                                (mem_iv_to_list_iff(r, b.fst, b.snd, vr)).mp(mr));
+                            Interval::lt_trans(a.fst, iv, b.fst, a_lt_iv, iv_lt_b)
+                        },
+                    }
+                })
+        },
+    }
+}
+
+theorem iv_overlaps_sorted<V>(t: IvTree<V>, q: Interval):
+    IvValid(t) → StrictlySortedIv(iv_overlaps(t, q)) {
+    match t {
+        IvEmpty => λ _ => trivial,
+        IvNode(_, mh, iv, v, l, r) => λ hv => {
+            let ⟨_, _, _, al, ar, vl, vr⟩ = hv;
+            match q.lo.leb(mh) {
+                False => trivial,
+                True => {
+                    let sl = iv_overlaps_sorted(l, q, vl);
+                    let right_res = if iv.lo.leb(q.hi) { iv_overlaps(r, q) } else { Nil };
+                    have sr: StrictlySortedIv(right_res) = match iv.lo.leb(q.hi) {
+                        True => iv_overlaps_sorted(r, q, vr),
+                        False => trivial,
+                    };
+                    have mem_r_gt: ((b: Pair<Interval, V>) → list::Mem(b, right_res) → iv.Lt(b.fst)) =
+                        match iv.lo.leb(q.hi) {
+                            True => λ b mb => iv_lookup_some_all_gt(iv, r, ar, b.fst, b.snd,
+                                ((mem_iv_overlaps_iff(r, q, b.fst, b.snd, vr)).mp(mb)).left),
+                            False => λ _ mb => false_elim(mb),
+                        };
+                    match iv.overlaps_bool(q) {
+                        True => {
+                            let s_kr: StrictlySortedIv(Cons(Pair(iv, v), right_res)) =
+                                And(mem_r_gt, sr);
+                            strictly_sorted_iv_append(iv_overlaps(l, q), Cons(Pair(iv, v), right_res), sl, s_kr,
+                                λ a b ma mb => {
+                                    let a_lt_iv = iv_lookup_some_all_lt(iv, l, al, a.fst, a.snd,
+                                        ((mem_iv_overlaps_iff(l, q, a.fst, a.snd, vl)).mp(ma)).left);
+                                    match mb {
+                                        Inl(eq_b) => j(sym(cong_fn(λ (p: Pair<Interval, V>) => p.fst, eq_b)), λ z _ => a.fst.Lt(z), a_lt_iv),
+                                        Inr(mr) => Interval::lt_trans(a.fst, iv, b.fst, a_lt_iv, mem_r_gt(b, mr)),
+                                    }
+                                })
+                        },
+                        False => strictly_sorted_iv_append(iv_overlaps(l, q), right_res, sl, sr,
+                            λ a b ma mb => {
+                                let a_lt_iv = iv_lookup_some_all_lt(iv, l, al, a.fst, a.snd,
+                                    ((mem_iv_overlaps_iff(l, q, a.fst, a.snd, vl)).mp(ma)).left);
+                                Interval::lt_trans(a.fst, iv, b.fst, a_lt_iv, mem_r_gt(b, mb))
+                            }),
+                    }
+                },
+            }
+        },
+    }
+}
+
+// --- Decidable validity (`iv_valid_dec` / `iv_valid_unsquash`) for polymorphic `V` ---
+
+fn iv_dec_and<P, Q>(dp: P ∨ ¬P, dq: Q ∨ ¬Q) → (P ∧ Q) ∨ ¬(P ∧ Q) {
+    match dp {
+        Inl(p) => match dq {
+            Inl(q) => Inl(And(p, q)),
+            Inr(nq) => Inr(λ h => nq(h.right)),
+        },
+        Inr(np) => Inr(λ h => np(h.left)),
+    }
+}
+
+fn iv_all_lt_dec<V>(bound: Interval, t: IvTree<V>) → IvAllLt(bound, t) ∨ ¬IvAllLt(bound, t) {
+    match t {
+        IvEmpty => Inl(trivial),
+        IvNode(_, _, iv, _, l, r) =>
+            iv_dec_and(iv.lt_dec(bound),
+                iv_dec_and(iv_all_lt_dec(bound, l), iv_all_lt_dec(bound, r))),
+    }
+}
+
+fn iv_all_gt_dec<V>(bound: Interval, t: IvTree<V>) → IvAllGt(bound, t) ∨ ¬IvAllGt(bound, t) {
+    match t {
+        IvEmpty => Inl(trivial),
+        IvNode(_, _, iv, _, l, r) =>
+            iv_dec_and(bound.lt_dec(iv),
+                iv_dec_and(iv_all_gt_dec(bound, l), iv_all_gt_dec(bound, r))),
+    }
+}
+
+fn iv_balanced_dec<V>(l, r: IvTree<V>) → IvBalanced(l, r) ∨ ¬IvBalanced(l, r) {
+    iv_dec_and(iv_weight(l).le_dec(3 * iv_weight(r)), iv_weight(r).le_dec(3 * iv_weight(l)))
+}
+
+// Inspects only `Interval` keys and `Nat` metadata (`sz`, `max_hi`), ignoring polymorphic `V`.
+fn iv_valid_dec<V>(t: IvTree<V>) → IvValid(t) ∨ ¬IvValid(t) {
+    match t {
+        IvEmpty => Inl(trivial),
+        IvNode(sz, mh, iv, _, l, r) =>
+            iv_dec_and(Nat::eq_dec(sz, iv_size(l) + iv_size(r) + 1),
+            iv_dec_and(Nat::eq_dec(mh, iv.hi.max((iv_max_hi(l)).max(iv_max_hi(r)))),
+            iv_dec_and(iv_balanced_dec(l, r),
+            iv_dec_and(iv_all_lt_dec(iv, l),
+            iv_dec_and(iv_all_gt_dec(iv, r),
+            iv_dec_and(iv_valid_dec(l), iv_valid_dec(r))))))),
+    }
+}
+
+fn iv_valid_unsquash<V>(t: IvTree<V>, q: ∥IvValid(t)∥) → IvValid(t) {
+    q.recover_with(iv_valid_dec(t))
+}
+
+// ===========================================================================
+// 8. Public `IntervalTree<V>` API, Proofs, `collection_api`, `View`, & `GrindRule`s
+
+record IntervalTree<V> {
+    tree: IvTree<V>,
+    ok: ∥IvValid(tree)∥,
+}
+
+fn IntervalTree::empty<V>() → IntervalTree<V> {
+    IntervalTree(tree := IvEmpty, ok := squash(trivial))
+}
+
+fn IntervalTree::singleton<V>(iv: Interval, v: V) → IntervalTree<V> {
+    IntervalTree(
+        tree := IvNode(1, iv.hi, iv, v, IvEmpty, IvEmpty),
+        ok := squash(And(refl, And(sym(iv.hi.max_eq_l(0, { omega })),
+            And(And({ omega }, { omega }), And(trivial, And(trivial, And(trivial, trivial))))))))
+}
+
+fn IntervalTree::clear<V>(self _t: IntervalTree<V>) → IntervalTree<V> {
+    IntervalTree(tree := IvEmpty, ok := squash(trivial))
+}
+
+// O(1) cached size (proved equal to recursive node count in `IntervalTree::len_eq_count`).
+fn IntervalTree::len<V>(self t: IntervalTree<V>) → Nat {
+    iv_size(t.tree)
+}
+
+fn IntervalTree::is_empty<V>(self t: IntervalTree<V>) → Bool {
+    match t.tree {
+        IvEmpty => True,
+        IvNode(_, _, _, _, _, _) => False,
+    }
+}
+
+// O(1) cached maximum upper endpoint across all stored intervals (`0` when empty).
+fn IntervalTree::max_hi<V>(self t: IntervalTree<V>) → Nat {
+    iv_max_hi(t.tree)
+}
+
+fn IntervalTree::lookup<V>(self t: IntervalTree<V>, iv: Interval) → Option<V> {
+    iv_lookup(t.tree, iv)
+}
+
+fn IntervalTree::Has<V>(self t: IntervalTree<V>, iv: Interval) → Type {
+    (t.lookup(iv)).IsSome()
+}
+
+fn IntervalTree::contains<V>(self t: IntervalTree<V>, iv: Interval) → Bool {
+    match t.lookup(iv) {
+        None => False,
+        Some(_) => True,
+    }
+}
+
+fn IntervalTree::at<V>(self t: IntervalTree<V>, iv: Interval) → When<V, t.Has(iv)> {
+    When::from_option(t.lookup(iv))
+}
+
+fn IntervalTree::set<V>(self t: IntervalTree<V>, iv: Interval, v: V) → IntervalTree<V> {
+    IntervalTree(tree := iv_insert(iv, v, t.tree), ok := within Squash {
+        let vt <- t.ok;
+        iv_valid_insert(iv, v, t.tree, vt)
+    })
+}
+
+fn IntervalTree::insert<V>(self t: IntervalTree<V>, iv: Interval, v: V) → IntervalTree<V> {
+    t.set(iv, v)
+}
+
+fn IntervalTree::remove<V>(self t: IntervalTree<V>, iv: Interval) → IntervalTree<V> {
+    IntervalTree(tree := iv_remove(iv, t.tree), ok := within Squash {
+        let vt <- t.ok;
+        iv_valid_remove(iv, t.tree, vt)
+    })
+}
+
+fn IntervalTree::any_overlap<V>(self t: IntervalTree<V>, q: Interval) → Option<Pair<Interval, V>> {
+    iv_any_overlap(t.tree, q)
+}
+
+fn IntervalTree::has_overlap<V>(self t: IntervalTree<V>, q: Interval) → Bool {
+    match t.any_overlap(q) {
+        None => False,
+        Some(_) => True,
+    }
+}
+
+fn IntervalTree::overlaps<V>(self t: IntervalTree<V>, q: Interval) → List<Pair<Interval, V>> {
+    iv_overlaps(t.tree, q)
+}
+
+fn IntervalTree::any_stab<V>(self t: IntervalTree<V>, x: Nat) → Option<Pair<Interval, V>> {
+    t.any_overlap(Interval::point(x))
+}
+
+fn IntervalTree::has_stab<V>(self t: IntervalTree<V>, x: Nat) → Bool {
+    t.has_overlap(Interval::point(x))
+}
+
+fn IntervalTree::stab<V>(self t: IntervalTree<V>, x: Nat) → List<Pair<Interval, V>> {
+    t.overlaps(Interval::point(x))
+}
+
+fn IntervalTree::min_entry<V>(self t: IntervalTree<V>) → Option<Pair<Interval, V>> {
+    iv_min(t.tree)
+}
+
+fn IntervalTree::max_entry<V>(self t: IntervalTree<V>) → Option<Pair<Interval, V>> {
+    iv_max(t.tree)
+}
+
+fn IntervalTree::to_list<V>(self t: IntervalTree<V>) → List<Pair<Interval, V>> {
+    iv_to_list(t.tree)
+}
+
+fn IntervalTree::from_list<V>(xs: List<Pair<Interval, V>>) → IntervalTree<V> {
+    match xs {
+        Nil => IntervalTree::empty<V>(),
+        Cons(kv, rest) => (IntervalTree::from_list(rest)).set(kv.fst, kv.snd),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Core specification theorems on `IntervalTree<V>`
+
+theorem IntervalTree::len_eq_count<V>(t: IntervalTree<V>): t.len() = t.tree.count() {
+    iv_size_eq_count(t.tree, iv_valid_unsquash(t.tree, t.ok))
+}
+
+theorem IntervalTree::lookup_empty<V>(iv: Interval): IntervalTree::empty<V>().lookup(iv) = None { refl }
+
+theorem IntervalTree::lookup_clear<V>(t: IntervalTree<V>, iv: Interval): t.clear().lookup(iv) = None { refl }
+
+theorem IntervalTree::lookup_singleton_same<V>(iv: Interval, v: V):
+    IntervalTree::singleton(iv, v).lookup(iv) = Some(v) {
+    iv_lookup_eq(1, iv.hi, iv, v, IvEmpty, IvEmpty, iv, Interval::cmp_self(iv))
+}
+
+theorem IntervalTree::lookup_singleton_other<V>(iv, iv2: Interval, v: V, ne: iv2 ≠ iv):
+    IntervalTree::singleton(iv, v).lookup(iv2) = None {
+    match c: iv2.cmp(iv) {
+        IvLt => refl,
+        IvEq => false_elim(ne(Interval::cmp_eq(iv2, iv, c))),
+        IvGt => refl,
+    }
+}
+
+theorem IntervalTree::lookup_set_same<V>(t: IntervalTree<V>, iv: Interval, v: V):
+    t.set(iv, v).lookup(iv) = Some(v) {
+    iv_lookup_insert_same(iv, v, t.tree, iv_valid_unsquash(t.tree, t.ok))
+}
+
+theorem IntervalTree::lookup_set_other<V>(t: IntervalTree<V>, iv, iv2: Interval, v: V, ne: iv2 ≠ iv):
+    t.set(iv, v).lookup(iv2) = t.lookup(iv2) {
+    iv_lookup_insert_other(iv, v, t.tree, iv2, ne, iv_valid_unsquash(t.tree, t.ok))
+}
+
+theorem IntervalTree::lookup_insert_same<V>(t: IntervalTree<V>, iv: Interval, v: V):
+    t.insert(iv, v).lookup(iv) = Some(v) {
+    IntervalTree::lookup_set_same(t, iv, v)
+}
+
+theorem IntervalTree::lookup_insert_other<V>(t: IntervalTree<V>, iv, iv2: Interval, v: V, ne: iv2 ≠ iv):
+    t.insert(iv, v).lookup(iv2) = t.lookup(iv2) {
+    IntervalTree::lookup_set_other(t, iv, iv2, v, ne)
+}
+
+theorem IntervalTree::len_set_bounds<V>(t: IntervalTree<V>, iv: Interval, v: V):
+    t.len() <= t.set(iv, v).len() ∧ t.set(iv, v).len() <= t.len() + 1 {
+    (iv_insert_valid_size(iv, v, t.tree, iv_valid_unsquash(t.tree, t.ok))).right
+}
+
+theorem IntervalTree::len_set_fresh<V>(t: IntervalTree<V>, iv: Interval, v: V, nh: ¬t.Has(iv)):
+    t.set(iv, v).len() = t.len() + 1 {
+    let ⟨h_none, _⟩ = iv_size_insert_exact(iv, v, t.tree, iv_valid_unsquash(t.tree, t.ok));
+    match lk: t.lookup(iv) {
+        None => h_none(lk),
+        Some(v0) => false_elim(nh(Option::is_some_of_eq_some(t.lookup(iv), v0, lk))),
+    }
+}
+
+theorem IntervalTree::len_set_upd<V>(t: IntervalTree<V>, iv: Interval, v: V, h: t.Has(iv)):
+    t.set(iv, v).len() = t.len() {
+    (iv_size_insert_exact(iv, v, t.tree, iv_valid_unsquash(t.tree, t.ok))).right(h)
+}
+
+theorem IntervalTree::lookup_remove_same<V>(t: IntervalTree<V>, iv: Interval):
+    t.remove(iv).lookup(iv) = None {
+    iv_lookup_remove_same(iv, t.tree, iv_valid_unsquash(t.tree, t.ok))
+}
+
+theorem IntervalTree::lookup_remove_other<V>(t: IntervalTree<V>, iv, iv2: Interval, ne: iv2 ≠ iv):
+    t.remove(iv).lookup(iv2) = t.lookup(iv2) {
+    iv_lookup_remove_other(iv, t.tree, iv2, ne, iv_valid_unsquash(t.tree, t.ok))
+}
+
+theorem IntervalTree::len_remove_bounds<V>(t: IntervalTree<V>, iv: Interval):
+    t.remove(iv).len() <= t.len() ∧ t.len() <= t.remove(iv).len() + 1 {
+    (iv_remove_valid_size(iv, t.tree, iv_valid_unsquash(t.tree, t.ok))).right
+}
+
+theorem IntervalTree::contains_reflects<V>(t: IntervalTree<V>, iv: Interval):
+    Reflects(t.Has(iv), t.contains(iv)) {
+    match t.lookup(iv) {
+        None => And(λ h => absurd(h), λ _ f => f),
+        Some(_) => And(λ _ => trivial, λ hf _ => absurd(hf)),
+    }
+}
+
+theorem IntervalTree::is_empty_reflects<V>(t: IntervalTree<V>):
+    Reflects((iv: Interval) → ¬t.Has(iv), t.is_empty()) {
+    let ⟨tr, _⟩ = t;
+    match tr as λ u => Reflects((iv: Interval) → ¬(iv_lookup(u, iv)).IsSome(),
+        match u { IvEmpty => True, IvNode(_, _, _, _, _, _) => False }) {
+        IvEmpty => And(λ _ _ => Option::not_is_some_of_eq_none(None<V>(), refl), λ h _ => absurd(h)),
+        IvNode(sz, mh, iv0, v0, l, r) => And(λ h => absurd(h), λ _ emp => {
+            let lk = iv_lookup_eq(sz, mh, iv0, v0, l, r, iv0, Interval::cmp_self(iv0));
+            emp(iv0, Option::is_some_of_eq_some(iv_lookup(IvNode(sz, mh, iv0, v0, l, r), iv0), v0, lk))
+        }),
+    }
+}
+
+theorem IntervalTree::len_zero_iff_empty<V>(t: IntervalTree<V>):
+    t.len() = 0 ↔ ((iv: Interval) → ¬t.Has(iv)) {
+    let vt = iv_valid_unsquash(t.tree, t.ok);
+    Iff(
+        mp := λ hz iv => {
+            let te = iv_size_zero_eq_empty(t.tree, vt, hz);
+            Option::not_is_some_of_eq_none(t.lookup(iv), cong_fn(λ u => iv_lookup(u, iv), te))
+        },
+        mpr := λ emp => match em: t.is_empty() {
+            True => {
+                let ⟨tr, _⟩ = t;
+                match tr as λ u => (match u { IvEmpty => True, IvNode(_, _, _, _, _, _) => False }) = True → iv_size(u) = 0 {
+                    IvEmpty => λ _ => refl,
+                    IvNode(_, _, _, _, _, _) => λ h => absurd(h),
+                }(em)
+            },
+            False => false_elim((IntervalTree::is_empty_reflects(t)).right(em, emp)),
+        })
+}
+
+theorem IntervalTree::max_hi_ge_lookup<V>(t: IntervalTree<V>, iv: Interval, v: V,
+    lk: t.lookup(iv) = Some(v)):
+    iv.hi <= t.max_hi() {
+    iv_max_hi_ge_lookup(t.tree, iv, v, iv_valid_unsquash(t.tree, t.ok), lk)
+}
+
+theorem IntervalTree::max_hi_attained<V>(t: IntervalTree<V>, hp: 0 < t.len()):
+    ∃ p: Pair<Interval, V>, t.lookup(p.fst) = Some(p.snd) ∧ p.fst.hi = t.max_hi() {
+    let vt = iv_valid_unsquash(t.tree, t.ok);
+    let ne: IvNonEmpty(t.tree) = match t.tree as λ u => 0 < iv_size(u) → IvNonEmpty(u) {
+        IvEmpty => λ h => false_elim({ omega(h) }),
+        IvNode(_, _, _, _, _, _) => λ _ => trivial,
+    }(hp);
+    iv_max_hi_attained(t.tree, vt, ne)
+}
+
+// --- Overlap & Point-Stabbing Specification Theorems ---
+
+theorem IntervalTree::any_overlap_sound<V>(t: IntervalTree<V>, q: Interval, kv: Pair<Interval, V>,
+    h: t.any_overlap(q) = Some(kv)):
+    t.lookup(kv.fst) = Some(kv.snd) ∧ kv.fst.overlaps(q) {
+    iv_any_overlap_sound(t.tree, q, iv_valid_unsquash(t.tree, t.ok), kv, h)
+}
+
+theorem IntervalTree::any_overlap_sound_pair<V>(t: IntervalTree<V>, q, iv: Interval, v: V,
+    h: t.any_overlap(q) = Some(Pair(iv, v))):
+    t.lookup(iv) = Some(v) ∧ iv.overlaps(q) {
+    IntervalTree::any_overlap_sound(t, q, Pair(iv, v), h)
+}
+
+theorem IntervalTree::any_overlap_complete<V>(t: IntervalTree<V>, q: Interval,
+    h: t.any_overlap(q) = None, iv: Interval, hs: t.Has(iv)):
+    ¬iv.overlaps(q) {
+    let vt = iv_valid_unsquash(t.tree, t.ok);
+    match lk: t.lookup(iv) {
+        None => false_elim(Option::not_is_some_of_eq_none(t.lookup(iv), lk, hs)),
+        Some(v) => iv_any_overlap_complete(t.tree, q, vt, h, iv, v, lk),
+    }
+}
+
+theorem IntervalTree::has_overlap_reflects<V>(t: IntervalTree<V>, q: Interval):
+    Reflects(∃ iv: Interval, t.Has(iv) ∧ iv.overlaps(q), t.has_overlap(q)) {
+    match ho: t.any_overlap(q) {
+        None => And(
+            λ ht => absurd(ht),
+            λ _ ex => IntervalTree::any_overlap_complete(t, q, ho, ex.witness, ex.proof.left, ex.proof.right)),
+        Some(kv) => {
+            let ⟨lk, ov⟩ = IntervalTree::any_overlap_sound(t, q, kv, ho);
+            let hs = Option::is_some_of_eq_some(t.lookup(kv.fst), kv.snd, lk);
+            And(
+                λ _ => Exists(kv.fst, And(hs, ov)),
+                λ hf _ => absurd(hf))
+        },
+    }
+}
+
+theorem IntervalTree::has_overlap_iff<V>(t: IntervalTree<V>, q: Interval):
+    t.has_overlap(q) = True ↔ (∃ iv: Interval, t.Has(iv) ∧ iv.overlaps(q)) {
+    let r = IntervalTree::has_overlap_reflects(t, q);
+    Iff(
+        mp := r.left,
+        mpr := λ ex => match hb: t.has_overlap(q) {
+            True => refl,
+            False => false_elim(r.right(hb, ex)),
+        })
+}
+
+theorem IntervalTree::mem_overlaps_iff<V>(t: IntervalTree<V>, q, iv: Interval, v: V):
+    list::Mem(Pair(iv, v), t.overlaps(q)) ↔ (t.lookup(iv) = Some(v) ∧ iv.overlaps(q)) {
+    mem_iv_overlaps_iff(t.tree, q, iv, v, iv_valid_unsquash(t.tree, t.ok))
+}
+
+theorem IntervalTree::overlaps_sorted<V>(t: IntervalTree<V>, q: Interval):
+    StrictlySortedIv(t.overlaps(q)) {
+    iv_overlaps_sorted(t.tree, q, iv_valid_unsquash(t.tree, t.ok))
+}
+
+theorem IntervalTree::any_stab_sound<V>(t: IntervalTree<V>, x: Nat, kv: Pair<Interval, V>,
+    h: t.any_stab(x) = Some(kv)):
+    t.lookup(kv.fst) = Some(kv.snd) ∧ kv.fst.contains_point(x) {
+    IntervalTree::any_overlap_sound(t, Interval::point(x), kv, h)
+}
+
+theorem IntervalTree::any_stab_complete<V>(t: IntervalTree<V>, x: Nat,
+    h: t.any_stab(x) = None, iv: Interval, hs: t.Has(iv)):
+    ¬iv.contains_point(x) {
+    IntervalTree::any_overlap_complete(t, Interval::point(x), h, iv, hs)
+}
+
+theorem IntervalTree::has_stab_reflects<V>(t: IntervalTree<V>, x: Nat):
+    Reflects(∃ iv: Interval, t.Has(iv) ∧ iv.contains_point(x), t.has_stab(x)) {
+    IntervalTree::has_overlap_reflects(t, Interval::point(x))
+}
+
+theorem IntervalTree::has_stab_iff<V>(t: IntervalTree<V>, x: Nat):
+    t.has_stab(x) = True ↔ (∃ iv: Interval, t.Has(iv) ∧ iv.contains_point(x)) {
+    IntervalTree::has_overlap_iff(t, Interval::point(x))
+}
+
+theorem IntervalTree::mem_stab_iff<V>(t: IntervalTree<V>, x: Nat, iv: Interval, v: V):
+    list::Mem(Pair(iv, v), t.stab(x)) ↔ (t.lookup(iv) = Some(v) ∧ iv.contains_point(x)) {
+    IntervalTree::mem_overlaps_iff(t, Interval::point(x), iv, v)
+}
+
+theorem IntervalTree::stab_sorted<V>(t: IntervalTree<V>, x: Nat):
+    StrictlySortedIv(t.stab(x)) {
+    IntervalTree::overlaps_sorted(t, Interval::point(x))
+}
+
+// --- `min_entry`, `max_entry`, `to_list`, `from_list` Theorems ---
+
+theorem IntervalTree::min_entry_lookup<V>(t: IntervalTree<V>, kv: Pair<Interval, V>,
+    h: t.min_entry() = Some(kv)):
+    t.lookup(kv.fst) = Some(kv.snd) {
+    iv_min_lookup(t.tree, iv_valid_unsquash(t.tree, t.ok), kv, h)
+}
+
+theorem IntervalTree::min_entry_le<V>(t: IntervalTree<V>, kv: Pair<Interval, V>,
+    h: t.min_entry() = Some(kv), iv: Interval, v: V, lk: t.lookup(iv) = Some(v)):
+    kv.fst.Le(iv) {
+    iv_min_le_all(t.tree, iv_valid_unsquash(t.tree, t.ok), kv, h, iv, v, lk)
+}
+
+theorem IntervalTree::min_entry_none<V>(t: IntervalTree<V>, h: t.min_entry() = None, iv: Interval):
+    ¬t.Has(iv) {
+    let te: (t.tree = IvEmpty) = iv_min_none_eq_empty(t.tree, h);
+    Option::not_is_some_of_eq_none(t.lookup(iv), cong_fn(λ u => iv_lookup(u, iv), te))
+}
+
+theorem IntervalTree::max_entry_lookup<V>(t: IntervalTree<V>, kv: Pair<Interval, V>,
+    h: t.max_entry() = Some(kv)):
+    t.lookup(kv.fst) = Some(kv.snd) {
+    iv_max_lookup(t.tree, iv_valid_unsquash(t.tree, t.ok), kv, h)
+}
+
+theorem IntervalTree::max_entry_ge<V>(t: IntervalTree<V>, kv: Pair<Interval, V>,
+    h: t.max_entry() = Some(kv), iv: Interval, v: V, lk: t.lookup(iv) = Some(v)):
+    iv.Le(kv.fst) {
+    iv_max_ge_all(t.tree, iv_valid_unsquash(t.tree, t.ok), kv, h, iv, v, lk)
+}
+
+theorem IntervalTree::max_entry_none<V>(t: IntervalTree<V>, h: t.max_entry() = None, iv: Interval):
+    ¬t.Has(iv) {
+    let te: (t.tree = IvEmpty) = iv_max_none_eq_empty(t.tree, h);
+    Option::not_is_some_of_eq_none(t.lookup(iv), cong_fn(λ u => iv_lookup(u, iv), te))
+}
+
+theorem IntervalTree::to_list_len<V>(t: IntervalTree<V>): (t.to_list()).len() = t.len() {
+    iv_to_list_len(t.tree, iv_valid_unsquash(t.tree, t.ok))
+}
+
+theorem IntervalTree::mem_to_list_iff<V>(t: IntervalTree<V>, iv: Interval, v: V):
+    list::Mem(Pair(iv, v), t.to_list()) ↔ t.lookup(iv) = Some(v) {
+    mem_iv_to_list_iff(t.tree, iv, v, iv_valid_unsquash(t.tree, t.ok))
+}
+
+theorem IntervalTree::to_list_sorted<V>(t: IntervalTree<V>): StrictlySortedIv(t.to_list()) {
+    iv_to_list_sorted(t.tree, iv_valid_unsquash(t.tree, t.ok))
+}
+
+theorem IntervalTree::from_list_mem_lookup<V>(xs: List<Pair<Interval, V>>, iv: Interval):
+    StrictlySortedIv(xs) →
+    ((v: V) → list::Mem(Pair(iv, v), xs) → (IntervalTree::from_list(xs)).lookup(iv) = Some(v)) ∧
+    (((v: V) → ¬list::Mem(Pair(iv, v), xs)) → (IntervalTree::from_list(xs)).lookup(iv) = None) {
+    match xs {
+        Nil => λ _ => And(λ _ h => false_elim(h), λ _ => refl),
+        Cons(kv, rest) => λ su => {
+            let ⟨h_lt, sr⟩ = su;
+            let ⟨ih_in, ih_out⟩ = IntervalTree::from_list_mem_lookup(rest, iv, sr);
+            And(
+                λ v hm => match hm {
+                    Inl(eq) => {
+                        let eiv: (iv = kv.fst) = cong_fn(λ (q: Pair<Interval, V>) => q.fst, eq);
+                        let ev: (v = kv.snd) = cong_fn(λ (q: Pair<Interval, V>) => q.snd, eq);
+                        rewrite eiv, ev;
+                        IntervalTree::lookup_set_same(IntervalTree::from_list(rest), kv.fst, kv.snd)
+                    },
+                    Inr(mr) => {
+                        let lt = h_lt(Pair(iv, v), mr);
+                        let ne: (iv ≠ kv.fst) = λ eq => Interval::lt_ne(kv.fst, iv, lt, sym(eq));
+                        trans(IntervalTree::lookup_set_other(IntervalTree::from_list(rest), kv.fst, iv, kv.snd, ne), ih_in(v, mr))
+                    },
+                },
+                λ nmem => {
+                    let ne: (iv ≠ kv.fst) = λ eq => nmem(kv.snd, Inl(cong_fn(λ q => Pair(q, kv.snd), eq)));
+                    trans(IntervalTree::lookup_set_other(IntervalTree::from_list(rest), kv.fst, iv, kv.snd, ne),
+                          ih_out(λ v mr => nmem(v, Inr(mr))))
+                })
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `collection_api` instances & `GrindRule`s for `IntervalTree<V>`
+
+theorem IntervalTree::has_set_same<V>(t: IntervalTree<V>, iv: Interval, v: V): t.set(iv, v).Has(iv) {
+    Option::is_some_of_eq_some(t.set(iv, v).lookup(iv), v, IntervalTree::lookup_set_same(t, iv, v))
+}
+
+theorem IntervalTree::has_set_other<V>(t: IntervalTree<V>, iv, iv2: Interval, v: V, ne: iv2 ≠ iv):
+    t.set(iv, v).Has(iv2) ↔ t.Has(iv2) {
+    Option::is_some_iff_of_eq(t.set(iv, v).lookup(iv2), t.lookup(iv2), IntervalTree::lookup_set_other(t, iv, iv2, v, ne))
+}
+
+theorem IntervalTree::at_set_same<V>(t: IntervalTree<V>, iv: Interval, v: V, h: ∥t.set(iv, v).Has(iv)∥):
+    t.set(iv, v)[iv].val(holds := h) = v {
+    When::from_option_val_some(t.set(iv, v).lookup(iv), v, IntervalTree::lookup_set_same(t, iv, v), h)
+}
+
+theorem IntervalTree::at_set_other<V>(t: IntervalTree<V>, iv, iv2: Interval, v: V, ne: iv2 ≠ iv,
+    h1: ∥t.set(iv, v).Has(iv2)∥, h2: ∥t.Has(iv2)∥):
+    t.set(iv, v)[iv2].val(holds := h1) = t[iv2].val(holds := h2) {
+    When::from_option_val_eq(t.set(iv, v).lookup(iv2), t.lookup(iv2), IntervalTree::lookup_set_other(t, iv, iv2, v, ne), h1, h2)
+}
+
+theorem IntervalTree::at_set_other_rw<V>(t: IntervalTree<V>, iv, iv2: Interval, v: V, ne: iv2 ≠ iv,
+    h1: ∥t.set(iv, v).Has(iv2)∥):
+    t.set(iv, v)[iv2].val(holds := h1) =
+        t[iv2].val(holds := squash_map(h1, (IntervalTree::has_set_other(t, iv, iv2, v, ne)).mp)) {
+    IntervalTree::at_set_other(t, iv, iv2, v, ne, h1, squash_map(h1, (IntervalTree::has_set_other(t, iv, iv2, v, ne)).mp))
+}
+
+theorem IntervalTree::not_has_remove_same<V>(t: IntervalTree<V>, iv: Interval): ¬t.remove(iv).Has(iv) {
+    Option::not_is_some_of_eq_none(t.remove(iv).lookup(iv), IntervalTree::lookup_remove_same(t, iv))
+}
+
+theorem IntervalTree::has_remove_other<V>(t: IntervalTree<V>, iv, iv2: Interval, ne: iv2 ≠ iv):
+    t.remove(iv).Has(iv2) ↔ t.Has(iv2) {
+    Option::is_some_iff_of_eq(t.remove(iv).lookup(iv2), t.lookup(iv2), IntervalTree::lookup_remove_other(t, iv, iv2, ne))
+}
+
+theorem IntervalTree::at_remove_other<V>(t: IntervalTree<V>, iv, iv2: Interval, ne: iv2 ≠ iv,
+    h1: ∥t.remove(iv).Has(iv2)∥, h2: ∥t.Has(iv2)∥):
+    t.remove(iv)[iv2].val(holds := h1) = t[iv2].val(holds := h2) {
+    When::from_option_val_eq(t.remove(iv).lookup(iv2), t.lookup(iv2), IntervalTree::lookup_remove_other(t, iv, iv2, ne), h1, h2)
+}
+
+theorem IntervalTree::at_remove_other_rw<V>(t: IntervalTree<V>, iv, iv2: Interval, ne: iv2 ≠ iv,
+    h1: ∥t.remove(iv).Has(iv2)∥):
+    t.remove(iv)[iv2].val(holds := h1) =
+        t[iv2].val(holds := squash_map(h1, (IntervalTree::has_remove_other(t, iv, iv2, ne)).mp)) {
+    IntervalTree::at_remove_other(t, iv, iv2, ne, h1, squash_map(h1, (IntervalTree::has_remove_other(t, iv, iv2, ne)).mp))
+}
+
+instance<V> Len<IntervalTree<V>> {
+    len := IntervalTree::len,
+}
+
+instance<V> HasKey<IntervalTree<V>, Interval> {
+    Has := IntervalTree::Has,
+}
+
+instance<V> Lookup<IntervalTree<V>, Interval, V> {
+    Has := IntervalTree::Has,
+    at := IntervalTree::at,
+}
+
+instance<V> Emptiness<IntervalTree<V>> {
+    IsEmpty := λ t => (iv: Interval) → ¬t.Has(iv),
+}
+
+instance<V> HasEmpty<IntervalTree<V>> {
+    IsEmpty := λ t => (iv: Interval) → ¬t.Has(iv),
+    empty := IntervalTree::empty<V>(),
+    empty_is_empty := λ iv => Option::not_is_some_of_eq_none((IntervalTree::empty<V>()).lookup(iv), refl),
+}
+
+instance<V> Clear<IntervalTree<V>> {
+    IsEmpty := λ t => (iv: Interval) → ¬t.Has(iv),
+    clear := IntervalTree::clear,
+    clear_is_empty := λ _ iv => Option::not_is_some_of_eq_none((IntervalTree::empty<V>()).lookup(iv), refl),
+}
+
+instance<V> MapSet<IntervalTree<V>, Interval, V> {
+    Has := IntervalTree::Has,
+    at := IntervalTree::at,
+    set := IntervalTree::set,
+    has_set_same := IntervalTree::has_set_same,
+    has_set_other := IntervalTree::has_set_other,
+    get_set_same := IntervalTree::at_set_same,
+    get_set_other := IntervalTree::at_set_other,
+}
+
+instance<V> MapRemove<IntervalTree<V>, Interval, V> {
+    Has := IntervalTree::Has,
+    at := IntervalTree::at,
+    remove := IntervalTree::remove,
+    not_has_remove_same := IntervalTree::not_has_remove_same,
+    has_remove_other := IntervalTree::has_remove_other,
+    get_remove_other := IntervalTree::at_remove_other,
+}
+
+instance<V> Map<IntervalTree<V>, Interval, V> {
+    Has := IntervalTree::Has,
+    at := IntervalTree::at,
+    IsEmpty := λ t => (iv: Interval) → ¬t.Has(iv),
+    empty := IntervalTree::empty<V>(),
+    empty_is_empty := λ iv => Option::not_is_some_of_eq_none((IntervalTree::empty<V>()).lookup(iv), refl),
+    set := IntervalTree::set,
+    has_set_same := IntervalTree::has_set_same,
+    has_set_other := IntervalTree::has_set_other,
+    get_set_same := IntervalTree::at_set_same,
+    get_set_other := IntervalTree::at_set_other,
+    remove := IntervalTree::remove,
+    not_has_remove_same := IntervalTree::not_has_remove_same,
+    has_remove_other := IntervalTree::has_remove_other,
+    get_remove_other := IntervalTree::at_remove_other,
+}
+
+instance<V> OrderedMap<IntervalTree<V>, Interval, V> {
+    Has := IntervalTree::Has,
+    at := IntervalTree::at,
+    Le := Interval::Le,
+    min_entry := IntervalTree::min_entry,
+    max_entry := IntervalTree::max_entry,
+    min_entry_has := λ t kv h =>
+        Option::is_some_of_eq_some(t.lookup(kv.fst), kv.snd, IntervalTree::min_entry_lookup(t, kv, h)),
+    min_entry_val := λ t kv h ok =>
+        When::from_option_val_some(t.lookup(kv.fst), kv.snd, IntervalTree::min_entry_lookup(t, kv, h), ok),
+    min_entry_le := λ t kv h iv hiv => match lk: t.lookup(iv) {
+        None => false_elim(Option::not_is_some_of_eq_none(t.lookup(iv), lk, hiv)),
+        Some(v) => IntervalTree::min_entry_le(t, kv, h, iv, v, lk),
+    },
+    min_entry_none := IntervalTree::min_entry_none,
+    max_entry_has := λ t kv h =>
+        Option::is_some_of_eq_some(t.lookup(kv.fst), kv.snd, IntervalTree::max_entry_lookup(t, kv, h)),
+    max_entry_val := λ t kv h ok =>
+        When::from_option_val_some(t.lookup(kv.fst), kv.snd, IntervalTree::max_entry_lookup(t, kv, h), ok),
+    max_entry_ge := λ t kv h iv hiv => match lk: t.lookup(iv) {
+        None => false_elim(Option::not_is_some_of_eq_none(t.lookup(iv), lk, hiv)),
+        Some(v) => IntervalTree::max_entry_ge(t, kv, h, iv, v, lk),
+    },
+    max_entry_none := IntervalTree::max_entry_none,
+}
+
+register def iv_tree_set_rules: GrindRule = grind_rule(name_of(IntervalTree::set), Rewrite, [
+    name_of(IntervalTree::lookup_set_same),
+    name_of(IntervalTree::lookup_set_other),
+    name_of(IntervalTree::at_set_same),
+    name_of(IntervalTree::at_set_other_rw),
+]);
+
+register def iv_tree_insert_rules: GrindRule = grind_rule(name_of(IntervalTree::insert), Rewrite, [
+    name_of(IntervalTree::lookup_insert_same),
+    name_of(IntervalTree::lookup_insert_other),
+]);
+
+register def iv_tree_remove_rules: GrindRule = grind_rule(name_of(IntervalTree::remove), Rewrite, [
+    name_of(IntervalTree::lookup_remove_same),
+    name_of(IntervalTree::lookup_remove_other),
+    name_of(IntervalTree::at_remove_other_rw),
+]);
+
+register def iv_tree_clear_rules: GrindRule = grind_rule(name_of(IntervalTree::clear), Rewrite, [
+    name_of(IntervalTree::lookup_clear),
+]);
+
+// ---------------------------------------------------------------------------
+// `View<IntervalTree<V>, MapModel<Interval, V>>` with pointwise `≈` laws
+
+instance<V> View<IntervalTree<V>, MapModel<Interval, V>> {
+    view := λ t => MapModel(λ iv => t.lookup(iv)),
+}
+
+theorem IntervalTree::view_empty<V>():
+    (IntervalTree::empty<V>()).view() ≈ MapModel::empty<Interval, V>() {
+    λ _ => refl
+}
+
+theorem IntervalTree::view_set<V>(t: IntervalTree<V>, iv: Interval, v: V):
+    (t.set(iv, v)).view() ≈ (t.view()).put(iv, v) {
+    λ iv2 => match b: iv2.eq_bit(iv) {
+        True => {
+            let eq = (Interval::eq_reflects(iv2, iv)).left(b);
+            rewrite eq;
+            IntervalTree::lookup_set_same(t, iv, v)
+        },
+        False => IntervalTree::lookup_set_other(t, iv, iv2, v, (Interval::eq_reflects(iv2, iv)).right(b)),
+    }
+}
+
+theorem IntervalTree::view_remove<V>(t: IntervalTree<V>, iv: Interval):
+    (t.remove(iv)).view() ≈ (t.view()).del(iv) {
+    λ iv2 => match b: iv2.eq_bit(iv) {
+        True => {
+            let eq = (Interval::eq_reflects(iv2, iv)).left(b);
+            rewrite eq;
+            IntervalTree::lookup_remove_same(t, iv)
+        },
+        False => IntervalTree::lookup_remove_other(t, iv, iv2, (Interval::eq_reflects(iv2, iv)).right(b)),
+    }
+}
+
+theorem IntervalTree::view_clear<V>(t: IntervalTree<V>):
+    (t.clear()).view() ≈ MapModel::empty<Interval, V>() {
+    λ _ => refl
+}
+
+theorem IntervalTree::from_list_to_list<V>(t: IntervalTree<V>):
+    (IntervalTree::from_list(t.to_list())).view() ≈ t.view() {
+    λ iv => {
+        let ⟨h_in, h_out⟩ = IntervalTree::from_list_mem_lookup(t.to_list(), iv, IntervalTree::to_list_sorted(t));
+        match lk: t.lookup(iv) {
+            Some(v) => trans(h_in(v, (IntervalTree::mem_to_list_iff(t, iv, v)).mpr(lk)), sym(lk)),
+            None => trans(h_out(λ v mem => absurd(trans(sym(lk), (IntervalTree::mem_to_list_iff(t, iv, v)).mp(mem)))), sym(lk)),
+        }
+    }
+}
