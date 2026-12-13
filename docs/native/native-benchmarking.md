@@ -609,7 +609,7 @@ Each indexed OR replaces 20 bytes with four. The certified body of
 `distance` grew from 564 to 641 bytes with versioning and fell to 609
 with both changes. The next section covers deleting
 the unused `r11d` definition and preserving the known length in `rsi`
-across the back edge. An indexed byte load could also absorb the LEA.
+across the back edge. The [indexed byte load](#indexed-byte-loads) below absorbs the LEA.
 
 The table reports median ns per **fresh distance**, including fill,
 mask construction and scan. The 64 × 0 row isolates setup and call
@@ -708,6 +708,85 @@ one warm table without clearing it between calls. Give each method
 each timing slot three times per run, yielding 60 samples after pooling
 five runs. Align only the public symbol at the start of each Heather
 assembly file for the aligned series.
+
+#### Indexed byte loads
+
+At `8dfee2823` the [register planner](../../lib/native/bytes_level/bytes_level_plan.hthr)
+folds a single-use byte address into the following load. In the fast
+builder loop the two instructions above become one five-byte instruction.
+
+```asm
+    movzx r10, byte ptr [rdx+r9]    # 4e 0f b6 14 0a
+```
+
+That leaves seven instructions over 23 bytes from the comparison
+through the back edge. Both arms of the builder and the scan each
+save three bytes. In particular, the three static sites in `distance`
+save one instruction per pattern byte and one per text byte. The
+same selection works on CRC32 input bytes. At `f2d5cc5a1`, the planner
+that can spill to the stack also tries the pair. That removes the
+last separate byte address in `row_distance` and takes the numeral
+lexer from two to five indexed loads.
+
+| Certified bytes, excluding the System V shim | `0882731cd` | Indexed MOVZX |
+|---|---:|---:|
+| `masks` | 117 | 111 |
+| `scan` | 274 | 271 |
+| `distance` | 597 | 588 |
+| `row_distance` | 737 | 731 |
+| `crc_update` | 82 | 79 |
+| `lex_numeral` | 1805 | 1789 |
+| `lex_slot` | 219 | 216 |
+
+Fresh checks of the two `distance` certificates both took 779,822
+placement and replay steps using the [same counting method](#recovering-the-fast-loop-automatically)
+with distinct numerals 819 and 820. This measures the unchanged
+optimizer replay. Register planning and machine-code checking are
+outside that count.
+
+The timing comparison uses the driver above with three methods
+(previous Heather, indexed Heather, C carry), 128 inputs and CPU 2
+on the EPYC 9V74. Check distances and prepared scans against the row
+oracle and each builder against a fresh reference table. Time the
+builder alone with the warm table as above.
+
+To account for code layout, place the two Heather entries for each
+function at the same offset modulo 64. Change only the first
+`.p2align 4` in each file to `.p2align 6` followed by 0, 16, 32 or 48
+bytes of padding before the public label. Cycle through the four
+layouts five times with three timing rotations per run. This gives
+45 samples per method per layout and 180 per pooled median.
+
+| Median ns per call, pooled | Before | Indexed MOVZX | C |
+|---|---:|---:|---:|
+| Builder only, 64 bytes | 42.8 | 37.6 | 40.2 |
+| Fresh distance, 64 × 0 | 71.3 | 67.6 | 55.4 |
+| Fresh distance, 64 × 64 | 220.4 | 215.3 | 202.5 |
+| Fresh distance, 64 × 512 | 1231.1 | 1211.2 | 1233.1 |
+| Prepared scan, 64 × 64 | 148.0 | 145.5 | 144.2 |
+| Prepared scan, 64 × 512 | 1170.5 | 1189.3 | 1163.6 |
+
+The isolated builder took 12% less time pooled. It improved by
+12.5–15.1% at offsets 0, 16 and 32, then regressed by 2.1% at 48.
+Fresh 64 × 64 distance ranged from 1.2% slower to 3.6% faster.
+The long prepared scan slowed down at three of four offsets. The
+smaller code and fewer instructions hold across layouts. A general
+speedup for scanning or whole calls remains unproven.
+
+For CRC32, compare the two `crc_update` loops with `c_crc_update`
+using the same four layouts and rotations. Prepare the tables outside
+the timings and check every result against the bitwise reference.
+The indexed version removed one instruction per byte. The pooled
+timings were close, with the largest difference at 4096 bytes switching
+direction across layouts. The separate LEA for the 32-bit table read
+remains in both versions.
+
+| Prepared CRC32, median ns per call | Before | Indexed MOVZX | C |
+|---|---:|---:|---:|
+| 64 bytes | 141.7 | 141.4 | 136.3 |
+| 1024 bytes | 2509.5 | 2527.3 | 2506.3 |
+| 4096 bytes | 9944.7 | 10067.3 | 10123.5 |
+| 65536 bytes | 162539.8 | 162621.3 | 163059.2 |
 
 ## What the table says
 

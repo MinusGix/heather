@@ -983,13 +983,27 @@ If the destination already holds the constant in `constant + x` and
 `x` is in a register, `reuse_addend` keeps that register ADD.
 Commuting the sum to use an immediate would introduce a copy.
 
-For a following 64-bit read, a deferred `SumOf` and the checked scale
-of eight let the load use the address directly. Replay checks that
-the registers still hold both inputs. The indexed load uses the same
-span and memory evidence as the original access. A different width,
-a different scale or a clobbered index cannot reuse this proof.
-The [assembly comparison](native-benchmarking.md#reading-the-generated-assembly)
-shows both the folded scan and a CRC32 lookup that still needs a LEA.
+**Indexed loads.** When only the next load reads an offset, the
+[planner](../../lib/native/bytes_level/bytes_level_plan.hthr) can defer
+that sum as a `SumOf` fact. [Lowering](../../lib/native/bytes_level/bytes_level_lower.hthr)
+requires an `IndexedAddress` proof that the available base and index
+registers compute the address of the original read.
+
+* A word read uses `[base + index*8]`. A `Scaled` fact justifies using
+  the source of a deferred shift as the index.
+* A byte read uses `movzx dst, byte ptr [base + index]`. The register
+  must hold the actual byte offset. A deferred shift alone cannot
+  supply that register.
+
+Both proofs use the original span and memory evidence. The CPU reads
+the address before writing the destination, so the destination can
+reuse either input. If either register is unavailable or the pair cannot
+be encoded without a displacement, the planner keeps the separate
+address calculation. In a leaf that permits spills, `Top::indexed_pair`
+tries both placements together after reloading the inputs. If the
+load would require a spill between them, the ordinary planner takes
+over. See the [word](native-benchmarking.md#reading-the-generated-assembly)
+and [byte](native-benchmarking.md#indexed-byte-loads) assembly comparisons.
 
 **Indexed read-modify-write.** The [register planner](../../lib/native/bytes_level/bytes_level_plan.hthr)
 can request a single `or [base + index*8], source` by marking eight
