@@ -16,13 +16,19 @@ import tactic;
 
 record Row { op: String, lemma: String }
 
+record EmptyRow { op: String }
+
 fn rows(rs: List<Row> := registered(Row)) → List<Row> { rs }
 
 fn row_names(ns: List<String> := registered_names(Row)) → List<String> { ns }
 
-// A default is read where the call is: nothing is registered yet here.
-theorem no_names_yet(): row_names() = [] { refl }
-theorem none_yet(): rows() = [] { refl }
+fn empty_rows(rs: List<EmptyRow> := registered(EmptyRow)) → List<EmptyRow> { rs }
+
+fn empty_row_names(ns: List<String> := registered_names(EmptyRow)) → List<String> { ns }
+
+// A type with no `register def` in scope reads as empty.
+theorem no_names_yet(): empty_row_names() = [] { refl }
+theorem none_yet(): empty_rows() = [] { refl }
 
 register def row_b: Row = Row(name_of(Nat::add), name_of(Nat::add_le_mono_l));
 

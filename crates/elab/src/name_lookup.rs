@@ -278,7 +278,13 @@ impl NameLookup<'_> {
         // from a parent registered in a module it never imported
         // (`algebra`'s `CommMonoidRel<Nat>(RelId, add)` under `semiring`'s
         // `CommSemiring<Nat>`).
-        if name.contains('#') && split_qual(name).is_some() && self.names.global(name).is_some() {
+        if name.contains('#')
+            && split_qual(name).is_some()
+            && self
+                .names
+                .global(name)
+                .is_some_and(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit))
+        {
             if let Some((module, base)) = split_qual(name) {
                 self.record_import_reached_name(module, base, name);
             }
@@ -297,7 +303,12 @@ impl NameLookup<'_> {
             // `decreases` query's scope).
             return self.key_of_declared_kinds(target, kinds).or_else(|| {
                 let own = format!("{}::{target}", self.names.module());
-                (target.contains('#') && self.names.global(&own).is_some()).then_some(own)
+                (target.contains('#')
+                    && self
+                        .names
+                        .global(&own)
+                        .is_some_and(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit)))
+                    .then_some(own)
             });
         }
         // `f::unfold`, the unfolding equation's designed spelling, is the

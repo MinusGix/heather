@@ -306,6 +306,7 @@ fn run(args: Vec<String>) -> ExitCode {
         Some((cmd, rest)) if cmd == "eval" => eval::run(rest),
         Some((cmd, rest)) if cmd == "fmt" => fmt::run(rest),
         Some((cmd, rest)) if cmd == "sat" => sat::run(rest),
+        Some((cmd, rest)) if cmd == "explain-import" => explain_import_cmd(rest),
         Some((cmd, rest)) if cmd == "explain" => explain(rest),
         Some((cmd, rest)) if cmd == "env" => env_cmd::run(rest),
         Some((cmd, rest)) if cmd == "show" => show::run(rest),
@@ -2211,6 +2212,51 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
 
 /// `heather explain [<code>]` (`heather_cli::explain`): a code's page, or
 /// every code; on stdout, as help is.
+fn explain_import_cmd(args: &[String]) -> ExitCode {
+    let stderr_color = color::stderr_enabled();
+    let mut search: Vec<PathBuf> = Vec::new();
+    let mut json = false;
+    let mut positionals: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-L" => {
+                i += 1;
+                if i < args.len() {
+                    search.push(PathBuf::from(&args[i]));
+                }
+            }
+            "--json" => json = true,
+            other => positionals.push(other.to_string()),
+        }
+        i += 1;
+    }
+    let Some(file_arg) = positionals.first() else {
+        return usage();
+    };
+    if search.is_empty() {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let workspace = heather_cli::config::workspace(&cwd);
+        search = heather_cli::config::default_search(&cwd, workspace.as_ref());
+    }
+    let file_path = Path::new(file_arg);
+    let effective_search = search_for_path(file_path, &search);
+    let opts = heather_cli::explain_import::ExplainImportOptions {
+        target_import: positionals.get(1).cloned(),
+        json,
+    };
+    match heather_cli::explain_import::run_explain_import(file_path, &effective_search, &opts) {
+        Ok(out) => {
+            print!("{out}");
+            ExitCode::SUCCESS
+        }
+        Err(msg) => {
+            eprintln!("{}: {msg}", color::error_label(stderr_color));
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn explain(args: &[String]) -> ExitCode {
     match args.first() {
         None => {

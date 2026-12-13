@@ -3865,7 +3865,12 @@ impl Elaborator {
         }
         let resolved_global = self
             .key_of(NameLookup(self).instance_alias(name))
-            .and_then(|key| self.names.global(&key).map(|info| (key, info)));
+            .and_then(|key| {
+                self.names
+                    .global(&key)
+                    .filter(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit))
+                    .map(|info| (key, info))
+            });
         match resolved_global {
             Some((key, GlobalInfo { abs, .. })) => {
                 // A committed binding is a constant: the same reference

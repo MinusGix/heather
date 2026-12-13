@@ -513,11 +513,17 @@ impl Members<'_> {
         match self.resolve_name(&qualified) {
             // A member only the closure reaches (docs/language/modules-design.md
             // §3.7) is the last reading, never a rival: where the bare name
-            // resolves, the call is the ambient one it always was.
+            // resolves, the call is the ambient one it always was. Pause demand
+            // during this speculative rival probe so a member call like
+            // `c.code.Copy(c.tys)` never demands a same-named `class Copy`
+            // declared later in the file (`lib/lang/facts/copy.hthr`).
             NameRes::Found(_)
                 if !matches!(crate::names::without_closure_members(|| self.resolve_name(&qualified)), NameRes::Found(_))
-                    && (matches!(self.resolve_name(name), NameRes::Found(_) | NameRes::Ambiguous(_))
-                        || self.ambient_reading_survives(cx, name, &carrier, span)) =>
+                    && {
+                        let _pause = self.pass.demand.as_ref().map(|d| d.pause());
+                        matches!(self.resolve_name(name), NameRes::Found(_) | NameRes::Ambiguous(_))
+                            || self.ambient_reading_survives(cx, name, &carrier, span)
+                    } =>
             {
                 return Ok(name.to_string());
             }

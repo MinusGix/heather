@@ -1,10 +1,10 @@
 ---
 title: Answer "what does this import contribute" without deleting it and re-checking
-status: open
+status: closed
 labels: [tooling,modules,elaboration,diagnostics,ergonomics]
 area: language
 created: 2026-09-16
-updated: 2026-09-16
+updated: 2026-12-13
 ---
 
 `docs/showcase/calc_parser.hthr` imports `pair`, `int` and `omega` and names
@@ -45,3 +45,4 @@ distinction [[feature-implicit-module-dependencies]] wants to erase.
 
 - 2026-09-16: Filed from the `calc_parser.hthr` pass, where the three imports
   were confirmed load-bearing by deletion probes.
+- 2026-12-13: Closed — implemented `Elaborator::explain_module_imports` / `ImportExplanation` over the shared `ImportUsage` table (`crates/elab/src/import_usage.rs`) and wired `heather explain-import <file> [module] [--json]` (`crates/cli/src/explain_import.rs`, `args/spec.rs`, `main.rs`). Verified live on `docs/showcase/calc_parser.hthr`, accurately reporting the mutual `decreases` obligations over `pair`, `int`, and `omega` alongside every resolved name, instance, designation, and transitive provider.
