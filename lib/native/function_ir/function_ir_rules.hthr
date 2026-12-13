@@ -500,6 +500,74 @@ rule theorem mask_after_narrow(a: u64, n, mask: Nat, width: n <= 64, fits: Succ(
             λ x => masked_resize(n, 64 - n, x, b)))(a))
 }
 
+// The outer OR already sets every bit the XOR would flip. Bypass
+// the XOR even when it remains live for a different consumer.
+theorem masked_xor_bit(a, b, c: Bool): (a.xor(b) || (c || b)) = (a || (c || b)) {
+    match a { False => match b { False => refl, True => match c { True => refl, False => refl } },
+              True => match b { False => refl, True => match c { True => refl, False => refl } } }
+}
+
+theorem masked_xor_eq(n: Nat): (a, b, c: BitVec(n)) → (a.bxor(b) | (c | b)) = (a | (c | b)) {
+    match n {
+        Zero => λ _ _ _ => refl,
+        Succ(k, ih) => λ a b c => BitVec::cons_bit_cong(k, masked_xor_bit(a.head_bit(), b.head_bit(), c.head_bit()),
+            ih(a.tail_bits(), b.tail_bits(), c.tail_bits())),
+    }
+}
+
+rule theorem xor_or_mask({w: Nat}, a, b, c: BitVec(w)): (a.bxor(b) | (c | b)) = (a | (c | b)) {
+    masked_xor_eq(w, a, b, c)
+}
+
+// In the sum (e & x) + x, cancelling both summands by XOR gives
+// the mask of incoming carries. The outgoing carry is the majority
+// of e & x, x and the incoming bit, hence x & (e | (sum XOR x)).
+// Shifting the latter mask drops the final carry and inserts zero.
+theorem carry_in_bit(e, x, c: Bool): c = BitVec::sum_bit(e && x, x, c).xor(x).xor(e && x) {
+    match e {
+        False => match x { False => match c { False => refl, True => refl }, True => match c { False => refl, True => refl } },
+        True => match x { False => match c { False => refl, True => refl }, True => match c { False => refl, True => refl } },
+    }
+}
+
+theorem carry_out_bit(e, x, c: Bool): (x && (BitVec::sum_bit(e && x, x, c).xor(x) || e)) = BitVec::carry_majority(e && x, x, c) {
+    match e {
+        False => match x { False => match c { False => refl, True => refl }, True => match c { False => refl, True => refl } },
+        True => match x { False => match c { False => refl, True => refl }, True => match c { False => refl, True => refl } },
+    }
+}
+
+// With a specified incoming bit, compare the low n outgoing carries
+// and that bit with the n+1 incoming carries. This also handles the
+// one-bit word without a special case in the selector.
+fn CarryColumn(n: Nat, e, x, sum: BitVec(n + 1), c: Bool) → Type {
+    (x & (sum.bxor(x) | e)).init().cons_bit(c) = sum.bxor(x).bxor(e & x)
+}
+
+theorem carry_column(n: Nat): (e, x: BitVec(n + 1)) → (c: Bool) → CarryColumn(n, e, x, (e & x).add_bits(x, c), c) {
+    match n {
+        Zero => λ e x c => BitVec::cons_bit_cong(0, carry_in_bit(e.head_bit(), x.head_bit(), c), refl),
+        Succ(k, ih) => λ e x c => {
+            let a = e.tail_bits();
+            let b = x.tail_bits();
+            let next = BitVec::carry_majority(e.head_bit() && x.head_bit(), x.head_bit(), c);
+            let step: CarryColumn(k, a, b, BitVec::add_bits_next(a & b, b, next, λ u v z => u.add_bits(v, z)), next) =
+                match next as λ d => CarryColumn(k, a, b, BitVec::add_bits_next(a & b, b, d, λ u v z => u.add_bits(v, z)), d) {
+                    False => ih(a, b, False), True => ih(a, b, True),
+                };
+            BitVec::cons_bit_cong(k + 1, carry_in_bit(e.head_bit(), x.head_bit(), c),
+                j(sym(carry_out_bit(e.head_bit(), x.head_bit(), c)), λ d _ =>
+                    CarryColumn(k, a, b, BitVec::add_bits_next(a & b, b, next, λ u v z => u.add_bits(v, z)), d), step))
+        },
+    }
+}
+
+// Both XOR inputs are already in the matched expression. Replay can
+// replace the shift with one XOR and drop dead AND/OR nodes.
+rule theorem masked_add_carries({w: Nat}, e, x: BitVec(w)): (x & (((e & x) + x).bxor(x) | e)) << 1 = ((e & x) + x).bxor(x).bxor(e & x) {
+    match w { Zero => refl, Succ(k) => carry_column(k, e, x, False) }
+}
+
 // The library's rules, each in its place: a plan's `Derive` steps index
 // the table by place, so a rule keeps its own and new ones are added at
 // the end.
@@ -569,6 +637,9 @@ fn library() → List<RuleEntry> {
         swap_twice_entry,
         // 45
         mask_after_narrow_entry,
+        // 46
+        xor_or_mask_entry,
+        masked_add_carries_entry,
     ]
 }
 
@@ -584,7 +655,8 @@ fn rules() → List<Rule> { entries_rules(library()) }
 // decided). One is added here and nothing else is written for it.
 fn matchable() → List<Matchable> {
     [add_zero_entry.at(0), below_yes_entry.at(7), below_no_entry.at(8), narrow_back_entry.at(15), or_of_clear_entry.at(36), or_of_set_entry.at(37),
-        or_of_set_right_entry.at(38), swap_twice_entry.at(44), mask_after_narrow_entry.at(45)]
+        or_of_set_right_entry.at(38), swap_twice_entry.at(44), mask_after_narrow_entry.at(45),
+        xor_or_mask_entry.at(46), masked_add_carries_entry.at(47)]
 }
 
 // The rules that give the range of the word a node writes, read the same
