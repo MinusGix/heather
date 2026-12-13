@@ -63,12 +63,13 @@ cargo build --release -p heather-cli
 scripts/bench-proofs --measure --loops
 scripts/bench-proofs --measure --paths
 scripts/bench-proofs --measure --validity
+scripts/bench-proofs --measure --scanner
 scripts/bench-proofs --measure
 ```
 
 The first command needs only Git and Python. Measurement checks with
 `--deny-axioms` and one kernel worker. It warms the modules, then uses
-`--only` separately for each SwissTable item and each new helper. The
+`--only` separately for each SwissTable item, helper and scanner transition proof. The
 script refuses a selective run that also elaborates another declaration
 because its requests would be included in the same profile. The
 SortedVec row comes from a full uncached check because its extra tactic
@@ -322,6 +323,58 @@ requests for inspection and dependency checks. Most of the reduction in
 evaluation steps comes from removal, where the proof can use the sentinel
 equation directly. At this stage the two validity theorems called from these paths
 cost 3,990,441 and 2,033,222 steps respectively.
+
+## Checking all returns
+
+A scanner can leave the path to an argument slot on its very first byte.
+How can we prove that it never returns to that path? Following the exact
+route of a comment, string or numeral through the scanner would require
+facts about every later byte. The useful claim is smaller. Every
+possible transition from the remaining states stays outside the slot
+path. Check it once and use induction over the input.
+
+[all_returns](../../lib/std/tactic/solver_returns.hthr) proves such
+claims for a unary Boolean predicate. Here `ne` and `hi` rule out the
+only bad return. The remaining test can go either way.
+
+```heather
+fn small(x: u64) → Bool { x.unsigned_lt_bit(5) }
+fn classify(x, y: u64) → u64 {
+    if x.eq_bit(99) || x.unsigned_lt_bit(y) { 98 } else if y.eq_bit(10) { 1 } else { 2 }
+}
+theorem excluded(x, y: u64, ne: x ≠ 99, hi: y <= x): small(classify(x, y)) = True {
+    by all_returns()
+}
+```
+
+The tactic shares guard selection with `auto_path`. For a known guard,
+`return_known` uses the equation to select one arm. For an unknown
+guard, `return_both` combines independent proofs of the two results.
+No test becomes a new hypothesis. A result can compute, use a local
+proof for that predicate and argument, or unfold a call within the
+depth budget. A reachable or unresolved bad result fails the proof.
+The [tests](../../lib/_tests/std/tactic/solver_returns_tests.hthr)
+include the same theorem with `hi` omitted.
+
+In [slot_other_family](../../lib/lang/lexer/lexer_slot_states.hthr),
+`depth := 2` opens the dispatcher and the selected family bodies.
+The invariant distinguishes a live acceptance from a failure because
+one failure code occupies the same bits as the slot kind. Once the
+proof excludes rival prefixes, [slot_cut_inverse](../../lib/lang/lexer/lexer_slot_inversion.hthr)
+splits the subscript run, invokes the forward theorem and equates
+the two answers of the same deterministic function. That recovers
+the exact suffix even when the scanner read past the last acceptance.
+
+| Declaration | Evaluation steps | Requests | Splits | Restores |
+|---|---:|---:|---:|---:|
+| `slot_other_family` | 1,710,804 | 9,163 | 0 | 0 |
+| `slot_start_cases` | 260,193 | 1,052 | 0 | 0 |
+| `slot_clear_next` | 212,904 | 79 | 0 | 0 |
+| `slot_not_dot` | 16,480 | 63 | 0 | 0 |
+
+Run `scripts/bench-proofs --measure --scanner` to repeat the measurement.
+The tactic requested no branch splits. The shared theorems still prove
+their claims by ordinary case analysis.
 
 ## Deriving coordinates
 

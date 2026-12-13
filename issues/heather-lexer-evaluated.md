@@ -124,3 +124,11 @@ refused).
   prefix bytes with a subscript. `slot_source` covers a whole input consisting
   of one slot, through EOF or refusal. The reverse direction, recovering a
   well-formed spelling from an arbitrary slot cut, is still open.
+- 2026-12-13: [token_cut](../lib/lang/lexer/lexer_inversion.hthr) now recovers the
+  longest cut for any non-EOF token in a successful scan. The
+  [slot converse](../lib/lang/lexer/lexer_slot_inversion.hthr) rules out
+  other prefixes, splits the subscript run and uses the forward proof to
+  identify the end and suffix. Membership in a successful value stream
+  and the source length bound suffice for the anonymous or indexed result.
+  [Tests](../lib/_tests/lang/lexer/lexer_inversion_tests.hthr) include trivia
+  and a truncated suffix. Spelling inversion for numerals remains open.

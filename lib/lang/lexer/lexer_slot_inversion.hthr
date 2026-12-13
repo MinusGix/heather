@@ -1,0 +1,231 @@
+// Invert any slot in a successful scan, including tokens surrounded by
+// unrelated input. First rule out all other prefixes, then use determinism
+// and the forward theorem at the first non-subscript.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import bitvec;
+import bitvec_nat;
+import bitvec_omega;
+import bitvec_resize;
+import omega;
+import lexer_scan;
+import lexer_tokens;
+import lexer_inversion;
+import lexer_slot_states;
+import lexer_slot_values;
+import lexer_slot_source;
+import lexer_payload;
+import lexer_composition;
+
+fn no_slot(a: Accepted) → Type { a.kind ≠ KIND_ARG_SLOT }
+
+theorem clear_accept(s: u64, at: Nat, t: List<u8>, ok: slot_clear(s) = True, live: s.band(255).eq_bit(FAIL) = False):
+    no_slot(Accepted(scan_accept(s), at, t)) {
+    let safe: (s.band(255).eq_bit(FAIL) || !scan_accept(s).eq_bit(KIND_ARG_SLOT) = True) =
+        Bool::and_true_split(ok).left;
+    let neq: (!scan_accept(s).eq_bit(KIND_ARG_SLOT) = True) = rewrite(live, in := safe);
+    BitVec::ne_of_eq_bit(64, scan_accept(s), KIND_ARG_SLOT, Bool::not_true_split(neq))
+}
+
+theorem other_prefix(s: u64, b: u8, t: List<u8>, at: Nat, last: Cut,
+    prior: last.holds(no_slot), safe: slot_clear(scan_step(s, b.as_u64())) = True):
+    Accepted::longest(s, Cons(b, t), at, last).holds(no_slot) {
+    let dest = scan_step(s, b.zero_extend(56));
+    let inside: (slot_clear(dest) = True) = { rewrite sym(BitVec::resize_zero_extend(8, 56, b)); safe };
+    byte_holds(dest, t, at, last, no_slot, prior, clear_accept(dest, at + 1, t, inside),
+        λ c => longest_holds(t, λ u _ _ => slot_clear(u) = True, no_slot,
+            λ u i a xs h => {
+                let clear = slot_clear_next(u, a.zero_extend(56), h);
+                And(clear, clear_accept(scan_step(u, a.zero_extend(56)), i + 1, xs, clear))
+            }, dest, at + 1, c, inside))
+}
+
+fn subscript_split(xs: List<u8>) → Type {
+    ∃ ds: List<u8>, ∃ rest: List<u8>, xs = slot_bytes(ds) ++ rest ∧ slot_digits(ds) ∧ slot_boundary(rest)
+}
+
+theorem subscripts_stop(xs: List<u8>, end: slot_boundary(xs)): subscript_split(xs) {
+    Exists([], Exists(xs, And(refl, And(trivial, end))))
+}
+
+theorem slot_narrow(b, x: u8, h: b.as_u64() = x.as_u64()): b = x {
+    let eq = cong_fn(λ (y: u64) => y.toNat(), h);
+    BitVec::toNat_inj(8, trans(sym(BitVec::resize_toNat(8, 64, trivial, b)), trans(eq, BitVec::resize_toNat(8, 64, trivial, x))))
+}
+
+theorem prepend_subscript(a, b, c: u8, t: List<u8>, ha: a.as_u64().eq_bit(226) = True,
+    hb: b.as_u64().eq_bit(130) = True, hc: (c.as_u64() - 128).unsigned_lt_bit(10) = True, tail: subscript_split(t)):
+    subscript_split(Cons(a, Cons(b, Cons(c, t)))) {
+    let bytes = Cons(a, Cons(b, Cons(c, t)));
+    let small = (c.as_u64() - 128).lt_of_unsigned_lt_bit(10, hc);
+    let x = slot_narrow(a, 226, BitVec::eq_of_eq_bit(64, a.as_u64(), 226, ha));
+    let y = slot_narrow(b, 130, BitVec::eq_of_eq_bit(64, b.as_u64(), 130, hb));
+    let ⟨ds, rest, cut, valid, stop⟩ = tail;
+    let shape: (bytes = slot_bytes(Cons(c, ds)) ++ rest) = {
+        rewrite x, y;
+        cong_fn(λ l => Cons(226u8, Cons(130u8, Cons(c, l))), cut)
+    };
+    let digit: (128 <= c.as_u64() ∧ c.as_u64() < 138) = And(bv_omega, bv_omega);
+    Exists(Cons(c, ds), Exists(rest, And(shape, And(And(digit, valid), stop))))
+}
+
+// Look ahead at most three bytes. Recurse only after recognizing a
+// whole subscript, so the first partial or unrelated prefix stays intact.
+theorem split_subscripts(xs: List<u8>): subscript_split(xs) {
+    match xs {
+        Nil => subscripts_stop([], trivial),
+        Cons(a, more) => match more {
+            Nil => subscripts_stop([a], λ _ => trivial),
+            Cons(b, after) => match after {
+                Nil => subscripts_stop([a, b], λ _ _ => trivial),
+                Cons(c, t) => {
+                    let bytes = Cons(a, Cons(b, Cons(c, t)));
+                    match ha: a.as_u64().eq_bit(226) {
+                        False => subscripts_stop(bytes, λ yes => absurd(trans(sym(ha), yes))),
+                        True => match hb: b.as_u64().eq_bit(130) {
+                            False => subscripts_stop(bytes, λ _ yes => absurd(trans(sym(hb), yes))),
+                            True => match hc: (c.as_u64() - 128).unsigned_lt_bit(10) {
+                                False => subscripts_stop(bytes, λ _ _ => (c.as_u64() - 128).ge_of_unsigned_lt_bit_false(10, hc)),
+                                True => prepend_subscript(a, b, c, t, ha, hb, hc, split_subscripts(t)),
+                            },
+                        },
+                    }
+                },
+            },
+        },
+    }
+}
+
+// An acceptance of kind 6 is impossible after leaving the slot path.
+theorem not_a_slot(c: Cut, stop: Nat, rest: List<u8>, off: c.holds(no_slot), hit: c = slot_cut(stop, rest)): False {
+    let impossible: (KIND_ARG_SLOT ≠ KIND_ARG_SLOT) = rewrite(hit, in := off);
+    impossible(refl)
+}
+
+theorem slot_dot(xs: List<u8>, at, stop: Nat, rest: List<u8>):
+    Accepted::longest(LEAD_C2, xs, at + 1, Cut::Refusal(REFUSED_UNEXPECTED, at)) = slot_cut(stop, rest) →
+    ∃ tail: List<u8>, xs = Cons(183, tail) {
+    match xs {
+        Nil => λ hit => absurd(hit),
+        Cons(b, tail) => λ hit => match eq: b.as_u64().eq_bit(183) {
+            True => Exists(tail, cong_fn(λ x => Cons(x, tail), slot_narrow(b, 183, BitVec::eq_of_eq_bit(64, b.as_u64(), 183, eq)))),
+            False => {
+                let other = slot_not_dot(b.as_u64(), BitVec::ne_of_eq_bit(64, b.as_u64(), 183, eq));
+                let last = Cut::Refusal(REFUSED_UNEXPECTED, at);
+                let off = other_prefix(LEAD_C2, b, tail, at + 1, last, trivial, other);
+                false_elim(not_a_slot(Accepted::longest(LEAD_C2, Cons(b, tail), at + 1, last), stop, rest, off, hit))
+            },
+        },
+    }
+}
+
+theorem slot_lead(xs: List<u8>, at, stop: Nat, rest: List<u8>, s: u64, start: s = START ∨ s = START_SHIFT):
+    Accepted::longest(s, xs, at, Cut::Refusal(REFUSED_UNEXPECTED, at)) = slot_cut(stop, rest) →
+    ∃ tail: List<u8>, xs = Cons(194, Cons(183, tail)) {
+    match xs {
+        Nil => λ hit => match start {
+            Inl(eq) => absurd(rewrite(eq, in := hit)),
+            Inr(eq) => absurd(rewrite(eq, in := hit)),
+        },
+        Cons(a, t) => λ hit => match eq: a.as_u64().eq_bit(194) {
+            True => {
+                let lead = slot_narrow(a, 194, BitVec::eq_of_eq_bit(64, a.as_u64(), 194, eq));
+                let next: (Accepted::longest(LEAD_C2, t, at + 1, Cut::Refusal(REFUSED_UNEXPECTED, at)) = slot_cut(stop, rest)) =
+                    match start {
+                        Inl(u) => rewrite(u, lead, in := hit),
+                        Inr(u) => rewrite(u, lead, in := hit),
+                    };
+                let ⟨tail, followed⟩ = slot_dot(t, at, stop, rest, next);
+                Exists(tail, trans(cong_fn(λ b => Cons(b, t), lead), List::cong_cons(194, followed)))
+            },
+            False => {
+                let other = slot_start(s, a.as_u64(), start, BitVec::ne_of_eq_bit(64, a.as_u64(), 194, eq));
+                let last = Cut::Refusal(REFUSED_UNEXPECTED, at);
+                let off = other_prefix(s, a, t, at, last, trivial, other);
+                false_elim(not_a_slot(Accepted::longest(s, Cons(a, t), at, last), stop, rest, off, hit))
+            },
+        },
+    }
+}
+
+// Split the suffix independently of the scanner, then apply the forward
+// longest-match theorem. Determinism fixes both the end and the suffix,
+// even if lookahead advanced beyond the token before falling back.
+theorem slot_cut_inverse(xs: List<u8>, at, stop: Nat, rest: List<u8>, previous: u64,
+    hit: Accepted::longest(scan_begin(previous), xs, at, Cut::Refusal(REFUSED_UNEXPECTED, at)) = slot_cut(stop, rest)):
+    ∃ ds: List<u8>, slot_digits(ds) ∧ slot_boundary(rest) ∧ xs = slot_span(ds) ++ rest ∧ stop = at + slot_span(ds).len() {
+    let ⟨tail, dot⟩ = slot_lead(xs, at, stop, rest, scan_begin(previous), scan_begin_cases(previous), hit);
+    let ⟨ds, later, bytes, valid, stop_at⟩ = split_subscripts(tail);
+    let input: (xs = slot_span(ds) ++ later) = trans(dot, cong_fn(λ t => Cons(194u8, Cons(183u8, t)), bytes));
+    let same: (slot_cut(stop, rest) = slot_cut(at + slot_span(ds).len(), later)) =
+        trans(sym(rewrite(input, in := hit)), slot_longest_before(ds, later, at, previous, valid, stop_at));
+    let suffix: (rest = later) = cong_fn(λ c => match c { Found(a) => a.rest, Refusal(_, _) => rest }, same);
+    let end: (stop = at + slot_span(ds).len()) = cong_fn(λ c => match c { Found(a) => a.end, Refusal(_, _) => at }, same);
+    Exists(ds, And(valid, And(rewrite(suffix, stop_at), And(trans(input, cong(sym(suffix))), end))))
+}
+
+theorem slot_spelling(source: List<u8>, ts: List<Token>, at, stop: Nat,
+    scan: Scanned::of(source) = Scanned::Tokens(ts), member: Mem(Token(KIND_ARG_SLOT, at, stop), ts)):
+    ∃ ds: List<u8>, slot_digits(ds) ∧ source.take(stop).drop(at) = slot_span(ds) ∧
+        slot_boundary(source.drop(stop)) ∧ stop = at + slot_span(ds).len() ∧ stop <= source.len() {
+    let ⟨_, bound, previous, hit⟩ = token_cut(source, ts, Token(KIND_ARG_SLOT, at, stop), scan, member, bv_omega);
+    let ⟨ds, valid, boundary, input, end⟩ = slot_cut_inverse(source.drop(at), at, stop, source.drop(stop), previous, hit);
+    let span = cut_slice(source, slot_span(ds), source.drop(stop), at, stop, input, end);
+    Exists(ds, And(valid, And(span, And(boundary, And(end, bound)))))
+}
+
+// Payload inversion. The source length is the only machine bound. The
+// scanner supplies the spelling, its exact end and the digit alphabet.
+theorem slot_value_inverse(source: List<u8>, ys: List<Pair<Token, Payload>>, at, stop: Nat, v: Payload,
+    fits: source.len() < Nat::pow(2, 64), read: lex_values(source) = Some(ys),
+    member: Mem(Pair(Token(KIND_ARG_SLOT, at, stop), v), ys)):
+    ∃ ds: List<u8>, slot_digits(ds) ∧ source.take(stop).drop(at) = slot_span(ds) ∧
+        slot_boundary(source.drop(stop)) ∧ slot_expected(ds) = Some(v) {
+    let tok = Token(KIND_ARG_SLOT, at, stop);
+    let ⟨scan, all⟩ = lex_values_iff(source, ys).mp(read);
+    let inside = ys.mem_map(Pair(tok, v), λ p => p.fst, member);
+    let ⟨ds, valid, shape, boundary, end, bound⟩ = slot_spelling(source, ys.map(λ p => p.fst), at, stop, scan, inside);
+    let local: (slot_payload(source.take(stop).drop(at)) = Some(v)) = all(tok, v, member);
+    let exact = slot_payload_correct(ds, valid, omega);
+    Exists(ds, And(valid, And(shape, And(boundary, trans(sym(exact), rewrite(shape, in := local))))))
+}
+
+theorem indexed_answer(ds: List<u8>, index: Nat):
+    slot_expected(ds) = Some(Payload::Slot(Some(index))) → ds ≠ Nil ∧ slot_decimal(ds, 0, 2) = Pair(index, 0) {
+    match ds {
+        Nil => λ h => { invert h; refl },
+        Cons(b, t) => λ h => And(λ e => absurd(e), slot_answer_exact(slot_decimal(Cons(b, t), 0, 2), index, h)),
+    }
+}
+
+theorem slot_index_inverse(source: List<u8>, ys: List<Pair<Token, Payload>>, at, stop, index: Nat,
+    fits: source.len() < Nat::pow(2, 64), read: lex_values(source) = Some(ys),
+    member: Mem(Pair(Token(KIND_ARG_SLOT, at, stop), Payload::Slot(Some(index))), ys)):
+    ∃ ds: List<u8>, slot_digits(ds) ∧ source.take(stop).drop(at) = slot_span(ds) ∧
+        slot_boundary(source.drop(stop)) ∧ ds ≠ Nil ∧ slot_decimal(ds, 0, 2) = Pair(index, 0) {
+    let ⟨ds, valid, shape, boundary, exact⟩ = slot_value_inverse(source, ys, at, stop, Payload::Slot(Some(index)), fits, read, member);
+    Exists(ds, And(valid, And(shape, And(boundary, indexed_answer(ds, index, exact)))))
+}
+
+theorem anonymous_answer(ds: List<u8>): slot_expected(ds) = Some(Payload::Slot(None)) → ds = Nil {
+    match ds {
+        Nil => λ _ => refl,
+        Cons(b, t) => λ h => {
+            let bad: (slot_answer(slot_decimal(Cons(b, t), 0, 2)) = Some(Payload::Slot(None))) = h;
+            invert bad;
+            refl
+        },
+    }
+}
+
+theorem slot_anonymous_inverse(source: List<u8>, ys: List<Pair<Token, Payload>>, at, stop: Nat,
+    fits: source.len() < Nat::pow(2, 64), read: lex_values(source) = Some(ys),
+    member: Mem(Pair(Token(KIND_ARG_SLOT, at, stop), Payload::Slot(None)), ys)):
+    source.take(stop).drop(at) = [194, 183] ∧ slot_boundary(source.drop(stop)) {
+    let ⟨ds, _, shape, boundary, exact⟩ = slot_value_inverse(source, ys, at, stop, Payload::Slot(None), fits, read, member);
+    And(rewrite(anonymous_answer(ds, exact), in := shape), boundary)
+}

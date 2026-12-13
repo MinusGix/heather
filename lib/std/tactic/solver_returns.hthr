@@ -1,0 +1,147 @@
+// Prove a Boolean postcondition from a function's possible returns.
+// Split only its output tree. A known guard discards an arm, and an
+// unknown one requires two proofs with no case hypothesis or search.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import string;
+import tactic;
+import quotation;
+import proof_context;
+import solver_path;
+import solver_auto_path;
+
+theorem return_both<A>(p: A → Bool, test: Bool, yes, no: A, left: p(yes) = True, right: p(no) = True):
+    p(if test { yes } else { no }) = True {
+    match test { True => left, False => right }
+}
+
+theorem return_known<A>(p: A → Bool, test: Bool, yes, no: A, v: Bool, eq: test = v,
+    branch: p(if v { yes } else { no }) = True):
+    p(if test { yes } else { no }) = True {
+    rewrite eq; branch
+}
+
+fn return_arm(arm: ArmInfo) → Tac<Handle> {
+    let o <- open(arm.body, "_").or_fail("all_returns: ");
+    match o.dependent {
+        True => fail("all_returns: arm reads a constructor field", []),
+        False => pure(o.body),
+    }
+}
+
+// Match only summaries for this predicate. Comparing whole verdicts by
+// conversion would conflate distinct inputs that both compute to True.
+fn return_summary(gs: List<PathFact>, h: Handle, p: GlobalRef) → Tac<Option<Expr>> {
+    match gs {
+        Nil => pure(None),
+        Cons(g, more) => {
+            let same <- match <- view(g.lhs) as λ _ => Tac<Bool> {
+                HGlobal(r, _, Cons(x, Nil)) => match p.id.same(r.id) {
+                    False => pure(False),
+                    True => defeq(Hd(x), Hd(h)),
+                },
+                _ => pure(False),
+            };
+            match same {
+                False => return_summary(more, h, p),
+                True => match <- defeq(Hd(g.rhs), <- quote_term(path_true)) {
+                    True => pure(Some(g.proof)),
+                    False => fail("all_returns: contradicted return", [At(Hd(h), Tried("return", "local verdict is false"))]),
+                },
+            }
+        },
+    }
+}
+
+// A proved summary also closes a call that we could unfold. This lets
+// a caller increase the inline depth without losing earlier summaries.
+fn return_leaf(h: Handle, p: GlobalRef, ctx: PathContext) → Tac<Option<Expr>> {
+    match <- defeq(App(Global(p), Hd(h)), <- quote_term(path_true)) {
+        True => pure(Some(<- quote_term(@logic::eq_rfl(_, path_true)))),
+        False => return_summary(ctx.guards, h, p),
+    }
+}
+
+fn returns_go(fuel, depth: Nat, h: Handle, p: GlobalRef, ctx: PathContext) → Tac<Expr> {
+    match fuel {
+        Zero => fail("all_returns: depth limit", []),
+        Succ(n) => {
+            let node <- view(h);
+            match node {
+                HMatch(sc) => {
+                    let m <- arms(h).or_fail("all_returns: ");
+                    match m.arms {
+                        Cons(a, Cons(b, Nil)) => {
+                            let ty <- infer(Hd(sc)).or_fail("all_returns: ");
+                            let boolean <- lookup("Bool").or_fail("all_returns: ");
+                            let is_bool <- defeq(Hd(ty), Global(boolean));
+                            let _ <- match is_bool && m.args.len().same(0) && m.path.len().same(0) as λ _ => Tac<True> {
+                                True => pure(trivial),
+                                False => fail("all_returns: expected a plain Boolean decision", []),
+                            };
+                            let no <- return_arm(a);
+                            let yes <- return_arm(b);
+                            let test = Hd(sc);
+                            let evidence <- match ctx.facts as λ _ => Tac<Option<PathFact>> {
+                                Nil => pure(None),
+                                _ => path_tree(8, sc, ctx),
+                            };
+                            match evidence {
+                                Some(e) => {
+                                    let take <- defeq(Hd(e.rhs), <- quote_term(path_true));
+                                    let chosen = match take { True => yes, False => no };
+                                    let proof <- returns_go(n, depth, chosen, p, ctx);
+                                    quote_term(return_known(${Global(p)}, $test, ${Hd(yes)}, ${Hd(no)}, ${Hd(e.rhs)}, ${e.proof}, $proof))
+                                },
+                                None => {
+                                    let left <- returns_go(n, depth, yes, p, ctx);
+                                    let right <- returns_go(n, depth, no, p, ctx);
+                                    quote_term(return_both(${Global(p)}, $test, ${Hd(yes)}, ${Hd(no)}, $left, $right))
+                                },
+                            }
+                        },
+                        _ => fail("all_returns: expected a Boolean decision", []),
+                    }
+                },
+                _ => match <- return_leaf(h, p, ctx) {
+                    Some(proof) => pure(proof),
+                    None => {
+                        let can_open = match node { HGlobal(_, _, Cons(_, _)) => True, _ => False };
+                        match (if can_open { depth } else { 0 }) {
+                            Succ(d) => {
+                                let body <- unfold(h).or_fail("all_returns: ");
+                                returns_go(n, d, body, p, ctx)
+                            },
+                            Zero => fail("all_returns: unproved return", [
+                                At(Hd(h), Tried("return", "no local proof and the postcondition did not compute to true")),
+                            ]),
+                        }
+                    },
+                },
+            }
+        },
+    }
+}
+
+fn all_returns(depth: Nat := 1, budget: Nat := 2048) → Tac<Expr> {
+    within_requests(budget, {
+        let g <- goal();
+        match <- view(g.target) {
+            HEq(lhs, rhs) => match <- view(lhs) {
+                HGlobal(p, _, Cons(call, Nil)) => {
+                    let _ <- match <- defeq(Hd(rhs), <- quote_term(path_true)) as λ _ => Tac<True> {
+                        True => pure(trivial),
+                        False => fail("all_returns: expected a true verdict", []),
+                    };
+                    let ctx <- path_context(call, [], [], []);
+                    returns_go(64, depth, call, p, ctx)
+                },
+                _ => fail("all_returns: expected a unary predicate", []),
+            },
+            _ => fail("all_returns: expected a Boolean equation", []),
+        }
+    })
+}
