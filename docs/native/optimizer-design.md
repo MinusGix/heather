@@ -1538,6 +1538,17 @@ including the move that returns the borrowed table. The byte load and
 `below_yes` justify removing the fused guard on the fast path.
 `--explain-optimizer` shows the dispatch and those replay steps.
 
+**Materializing a known value.** Replay can know the result of a
+comparison even if its id is live in another arm. The planner checks
+the reads left on this path before allocating a register for that
+literal. The lowering already knows how to record a bit without
+emitting an instruction. For a loop parameter copied back to its own
+slot, search can instead keep the copy. Replay checks that its source
+is available. Register allocation can then keep the value in place.
+This [removes two moves](native-benchmarking.md#eliminating-the-two-constant-moves)
+from the fast builder while retaining the facts needed to prune the
+guard.
+
 A stronger solution is to certify the entry setup and carry its equation
 to the calls. This would benefit the scan and avoid duplicating the
 builder in the fixed-size entry.

@@ -312,10 +312,22 @@ fn levenshtein_minimum_and_native_byte_distances() {
         assert_eq!(has_stos(&assembly, true), matches!(name, "distance" | "row_distance"), "{name}");
         // REX.W 09 /r with mod 00, SIB and scale eight. Expect one in
         // each builder arm, independent of register allocation.
-        let updates = program_bytes(&assembly).windows(4).filter(|b|
-            b[0] & 0xf8 == 0x48 && b[1] == 0x09 && b[2] & 0xc7 == 4 && b[3] & 0xc0 == 0xc0
-        ).count();
-        assert_eq!(updates, if matches!(name, "masks" | "distance") { 2 } else { 0 }, "{name}");
+        let bytes = program_bytes(&assembly);
+        let updates = bytes.windows(4).enumerate().filter_map(|(i, b)|
+            (b[0] & 0xf8 == 0x48 && b[1] == 0x09 && b[2] & 0xc7 == 4 && b[3] & 0xc0 == 0xc0).then_some(i)
+        ).collect::<Vec<_>>();
+        assert_eq!(updates.len(), if matches!(name, "masks" | "distance") { 2 } else { 0 }, "{name}");
+        if let [fast, fallback] = updates[..] {
+            // Find the short back edge over the first OR. The initial
+            // bit and table-length dispatch outside the loop are fine.
+            let body = bytes[..fallback].windows(2).enumerate().skip(fast + 4).find_map(|(i, b)| {
+                let start = (i + 2).checked_add_signed(b[1] as i8 as isize)?;
+                (b[0] == 0xeb && start <= fast).then(|| &bytes[start..i])
+            }).expect("fast mask loop back edge");
+            // MOV r32, imm32 uses B8+r, optionally preceded by REX.
+            assert!(!body.windows(5).any(|b| b[0] & 0xf8 == 0xb8 &&
+                (b[1..] == 1u32.to_le_bytes() || b[1..] == 256u32.to_le_bytes())), "{name}: {body:02x?}");
+        }
     }
     if std::is_x86_feature_detected!("popcnt") {
         let binary = dir.join("client");

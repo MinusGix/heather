@@ -140,10 +140,11 @@ import a collection just to reason about complement.
   now uses indexed word loads and NOT. Both arms of `masks` now use
   [indexed OR](../native/native-benchmarking.md#checked-loop-versioning-and-indexed-or).
   The two changes together cut 64 × 64 time by 6% on the reference CPU.
-- [ ] **Remove leftover setup instructions.** The fast loop loads 1 into
-  an unused register and restores 256 every iteration. Track liveness
-  after pruning a branch and preserve known constants on the back edge.
-  Then try folding the byte address into MOVZX.
+- [x] **Remove leftover setup instructions.** Local liveness and keeping
+  the loop-carried copy remove [two immediate moves](../native/native-benchmarking.md#eliminating-the-two-constant-moves)
+  per pattern byte. The fast loop is now eight instructions.
+- [ ] **Fold the byte address into MOVZX.** Both loops still use a
+  separate LEA to index the input bytes.
 - [x] **Shorter recurrence.** Two [standard rules](../../lib/native/function_ir/function_ir_rules.hthr)
   bypass a masked XOR and recover incoming carries from an addition.
   Both apply to `scan` and to the loop in `distance`. The

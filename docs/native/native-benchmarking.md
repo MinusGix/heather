@@ -588,7 +588,7 @@ lowering. Neither requires a change to the Levenshtein implementation.
   permissions at the same address. No general alias analysis is needed.
   Both builder arms use the instruction. The scan is unchanged.
 
-For a 256-entry table the builder now runs this loop. The length test
+At `fbb3ec6fb` the 256-entry builder ran this loop. The length test
 and fallback are outside it.
 
 ```asm
@@ -607,7 +607,7 @@ loop:
 
 Each indexed OR replaces 20 bytes with four. The certified body of
 `distance` grew from 564 to 641 bytes with versioning and fell to 609
-with both changes. The next two opportunities in this loop are deleting
+with both changes. The next section covers deleting
 the unused `r11d` definition and preserving the known length in `rsi`
 across the back edge. An indexed byte load could also absorb the LEA.
 
@@ -647,6 +647,67 @@ The distance certificate grew from 500,719 to 506,444 bytes with
 sharing. The generated program bytes stayed identical. To compare the
 last two counts, use the procedure above with and without the
 `version_input` probe in `stage_input`.
+
+#### Eliminating the two constant moves
+
+The fast loop above originally reloaded two literals every iteration.
+They came from different decisions in the shared optimizer.
+
+* At `a345dcf3a`, the [register planner](../../lib/native/bytes_level/bytes_level_plan.hthr)
+  uses the reads after the definition on this path. The fallback still
+  branches on the comparison, so the shared live set keeps its id.
+  In the fast arm no one reads the proven bit. A folded file fact
+  suffices and `mov r11d, 1` disappears. Values that escape the arm
+  or have a later register use still need a register.
+* At `bd61574f2`, [search](../../lib/native/bytes_level/bytes_level_search.hthr)
+  keeps an otherwise foldable word copy when its output feeds the
+  source parameter's slot on a back edge. Replay must still accept
+  the source as live. The copy from the table length to the next
+  length then coalesces in RSI. Folding that copy had forced
+  `mov esi, 256` on every iteration. The comparison at entry and
+  the proof of the length inside the loop are unchanged.
+
+The fast loop now executes eight instructions per pattern byte, down
+from ten. Its back edge spans 26 bytes, down from 38. Each change saved
+six bytes in both `masks` (129 → 123 → 117) and `distance` (609 → 603 →
+597). Neither change touched the fallback instructions. Rechecking
+both distance certificates with the same release checker gave 785,086
+placement and replay steps before and 779,822 after. This count excludes
+search and register planning.
+
+```asm
+loop:
+    cmp   r9, rcx
+    jae   done
+    lea   r10, [rdx+r9]
+    movzx r10, byte ptr [r10]
+    or    qword ptr [rdi+r10*8], r8
+    shl   r8, 1
+    add   r9, 1
+    jmp   loop
+```
+
+The isolated 64-byte builder took less time in each of five runs.
+The first change alone gave the lowest pooled builder median. Whole
+distance measurements were sensitive to layout. At 64 × 64 the ordinary
+build took 218.3 ns before and 218.5 ns after. Aligning the function
+entries to 64 bytes gave 214.7 and 212.5 ns. The instruction savings
+are reproducible. The whole-call difference is inconclusive.
+
+| Median ns per call, aligned entries | Before | Dead literal folded | Both | C |
+|---|---:|---:|---:|---:|
+| Builder only, 64 bytes | 46.8 | 42.3 | 44.0 | 42.4 |
+| Fresh distance, 64 × 0 | 74.4 | 77.9 | 71.5 | 56.0 |
+| Fresh distance, 64 × 64 | 214.7 | 217.9 | 212.5 | 193.0 |
+
+Use the same driver and CPU as above with four methods (`c2b048cd0`,
+`a345dcf3a`, `bd61574f2`, and C). Compare `distance` against C carry
+and the row oracle. For the builder alone, check each of 128 patterns
+against a fresh 256-word reference, then time only the OR updates on
+one warm table without clearing it between calls. Give each method
+each timing slot three times per run, yielding 60 samples after pooling
+five runs. Align only the public symbol at the start of each Heather
+assembly file for the aligned series.
 
 ## What the table says
 
