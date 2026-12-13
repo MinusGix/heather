@@ -1061,6 +1061,8 @@ Heather chooses the layout in `choose_loop`. The guard must compare
 two words and branch on that exact result. The true arm must end in
 one `Again`, and the false arm must be a `Leave`. Interior branches
 may rejoin. Calls, nested loops and early exits use ordinary lowering.
+A `TableRead` with inline entries also keeps the staged layout because
+its proof cost grows with the table. Loads through a pointer can rotate.
 Rotation also needs a usable register assignment and a folded guard.
 The rotated pass is checked as one piece, so the current limit is 48
 instructions by `Body::size`. Larger loops keep the staged proof of

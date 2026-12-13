@@ -1096,6 +1096,18 @@ fn loop_shape(inner: Body) → Option<LoopShape(inner)> {
     }
 }
 
+// An inline table is a single IR instruction but its entries all
+// participate in the proof. Keep such loops on the staged path.
+fn Body::rotation_candidate(self body: Body) → Bool {
+    match body {
+        Leaf(instrs) => !instrs.any_bit(λ (i: Instr) => match i { Compute(TableRead(_, _, _, _, _)) => True, _ => False }),
+        Seq(a, b) => a.rotation_candidate() && b.rotation_candidate(),
+        Branch(_, yes, no) => yes.rotation_candidate() && no.rotation_candidate(),
+        Again(_) => True,
+        _ => False,
+    }
+}
+
 fn rotated_loop(saves, slots: Nat, prog: Prog, file: File, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>,
     placement: List<Place>, names: Nat, short: List<Nat>) → Option<Rotation(saves, slots, prog, file, inputs, parameters, inner, outputs, names, short)> {
     match loop_shape(inner) {
@@ -1105,7 +1117,7 @@ fn rotated_loop(saves, slots: Nat, prog: Prog, file: File, inputs, parameters: L
             let bit = guard.bit;
             // Rotated passes certify in one piece. Keep larger loops
             // on the path that stages the pass one part at a time.
-            match inner.size().leb(48) {
+            match inner.size().leb(48) && guard.work.rotation_candidate() {
                 False => None,
                 True => match local: inner.local_pass() {
                     False => None,

@@ -331,3 +331,8 @@ theorem materialized_test_stays(): rotates(idle_pass(64, 4), Into(Rdx)) = False 
 
 theorem materialized_test_lowers(): lowered(Loop([word_id(0), word_id(1)], idle_state(), idle_pass(64, 4), [word_id(5)]),
     idle_places(Into(Rdx))).is_some() = True { refl }
+
+// The size cap alone misses the cost of inline data. An ordinary
+// memory load is still cheap enough for a single proof.
+theorem inline_table_stays(): Body::Seq(Leaf([Compute(TableRead(64, 6, 1, 2, [7, 9]))]), Again(idle_state())).rotation_candidate() = False { refl }
+theorem memory_load_fits(): Body::Seq(Leaf([Load(1, 64, 6, 2)]), Again(idle_state())).rotation_candidate() = True { refl }
