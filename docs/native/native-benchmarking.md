@@ -462,6 +462,15 @@ Relative to hand-written polarity the scan costs 1.8% more and
 distance costs 0.5% less. The generated scan certificate grew from
 224,889 to 237,857 bytes with the extra input literal.
 
+At `ccc378a14`, [matching across independent instructions](optimizer-design.md#matching-across-independent-instructions)
+preserved the generated assembly of both routines. For the same direct
+equations, the shared proofs took 378,319 steps for scan and 715,515
+for distance, increases of 2.3% and 1.2% over the adjacent matcher.
+These counts measure placement and replay. They exclude the search
+for an optimization plan. Trying an exact prefix first saved 557 scan
+steps but repeated comparisons on interleaved inputs, so the matcher
+uses a single selection walk.
+
 To repeat the count, check all three certificates under the same
 release checker. For the hand-written version use the example at
 `99931fe3b`. For separate proofs on the direct version, disable the

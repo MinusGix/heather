@@ -1237,7 +1237,7 @@ Given equal input words, it proves equal outputs. `MaskUse::same`
 substitutes the equations and applies two bit-vector identities proved
 with `bv_decide`. The framework discharges the remaining obligations.
 
-1. Compare every proposed original node with the actual prefix, including
+1. Compare every proposed original node with a selected instruction, including
    operand ids, widths and constants. Refuse partial operations, memory
    access, self reads and writes to previously mentioned ids. Independent
    definitions may move past larger ids.
@@ -1258,14 +1258,67 @@ word patches and finally searches for ordinary edits. Staged certificates
 [share the check](owned-native-cli.md) for both schemas. Allocating
 programs and `--no-optimize` skip this stage.
 
-The current search tries the first matching window per leaf, in program
-order and then registry order. If a check fails, it keeps the routine as
-it stood after loop passes. It does not retry another match. The
+#### Matching across independent instructions
+
+The mask pass anchors at the first instruction and follows operand ids.
+For example, an independent OR can occur just before the OR that uses
+`ph`. The pass asks for the next OR with `ph` on the right.
+
+```heather
+fn WordCursor::with_right(self c: WordCursor, id: Nat) → Option<WordHit> {
+    c.seek(λ n => match n { BitOr(_, _, a, b) => capture_if(b.same(id), arg := a), _ => None })
+}
+```
+
+A hit gives the output id, the captured word id (zero if unused)
+and the cursor for the next search. The cursor carries one budget of
+eight skipped computations for the entire match. Search is greedy.
+If two identical constants both look suitable, it tries only the first.
+
+`select_words` checks the proposal independently, including the skip
+budget. It moves each skipped computation to the end of the replacement,
+preserving their relative order. For each remaining original node it
+checks that neither reads the other's output and their outputs differ.
+The checks use ids across all widths. Shared inputs are fine. Loads,
+stores, partial operations and the end of a leaf stop the search.
+
+`delay_step` proves that the move preserves every word at every width.
+The skipped computations still run after the replacement, so their
+reads contribute to the live views. This catches a use of an earlier
+scratch value even when the move itself would be legal. A chain of
+skipped computations can use its own intermediate results.
+
+Here is a native probe. Insert it alongside the functions in
+[levenshtein.hthr](../../examples/owned-native/levenshtein.hthr).
+The independent computations `aux` and `other` are both needed for
+the answer. Moving them together after `next` exposes the whole mask
+update to the same pass as in `scan`.
+
+```heather
+owned fn step_probe(eq, pos, neg: u64) → u64 {
+    let xv = eq | neg;
+    let xh = ((eq & pos) + pos).bxor(pos) | eq;
+    let aux = eq + neg;
+    let ph = ((neg | (xh | pos).complement()) << 1) | 1;
+    let other = aux | eq;
+    let mh = (pos & xh) << 1;
+    let next = mh | (xv | ph).complement();
+    next.bxor(ph & xv).bxor(other)
+}
+```
+
+At `ccc378a14` the certificate contains both subsequent rules
+(`xor_or_mask` and `masked_add_carries`). With inputs 42, 123456 and 8
+the optimized and unoptimized native programs both returned 246996.
+
+The search tries the first selected window per leaf in program order
+and then registry order. If the subsequent frame check fails, the
+routine keeps its form after loop passes. The
 [tests](../../lib/_tests/native/bytes_level/bytes_level_patch_tests.hthr)
-cover escaping scratch values, wrong shifts and a registered pass
-that proposes its proof at the wrong site. Finding the same graph
-across unrelated instructions and comparing alternative schedules for
-register pressure remain open.
+exercise both mask patterns, conflicting reads and writes, effects,
+budget exhaustion and a pass that proposes a patch at the wrong site.
+Choosing between moving work earlier or later to reduce register
+pressure remains open.
 
 ### 12.3 Loop invariants and call arguments
 
