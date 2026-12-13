@@ -198,6 +198,7 @@ pub use datarepr::{Obligation, Provenance};
 mod layered;
 mod names;
 mod oracle;
+mod parallel_theorems;
 mod readback;
 mod refold;
 mod patterns;
@@ -2133,6 +2134,26 @@ impl measure::BinderTys for Elaborator {
 /// what makes a default above 1 safe to ship.
 pub const DEFAULT_KERNEL_WORKERS: usize = 8;
 
+/// Default worker count for Stage 3 parallel leaf theorem elaboration when
+/// neither `HEATHER_THEOREM_WORKERS` nor `HEATHER_KERNEL_WORKERS` is set.
+/// On WebAssembly targets, always runs inline at width 1.
+pub const DEFAULT_THEOREM_WORKERS: usize = DEFAULT_KERNEL_WORKERS;
+
+/// The theorem worker count `HEATHER_THEOREM_WORKERS` asks for, if it names a
+/// usable positive integer.
+pub fn theorem_workers_from_env() -> Option<usize> {
+    kernel_workers_from_spec(&std::env::var("HEATHER_THEOREM_WORKERS").ok()?)
+}
+
+pub(crate) fn default_theorem_workers() -> usize {
+    if cfg!(target_family = "wasm") {
+        return 1;
+    }
+    theorem_workers_from_env()
+        .or_else(kernel_workers_from_env)
+        .unwrap_or(DEFAULT_THEOREM_WORKERS)
+}
+
 /// The kernel worker count `HEATHER_KERNEL_WORKERS` asks for, if it names a
 /// usable one (`docs/kernel/parallel-kernel-gate-design.md` §4).
 ///
@@ -2222,6 +2243,27 @@ impl Elaborator {
         self.pass.kernel_pool.set_workers(workers);
     }
 
+    /// How many worker threads Stage 3 parallel leaf theorem elaboration uses
+    /// (`docs/language/package-order-independence-design.md` §7.3, §9 Stage 3).
+    ///
+    /// `1` elaborates leaf theorem bodies serially inline; `> 1` elaborates
+    /// eligible ordinary proposition `theorem` proof bodies concurrently over
+    /// frozen `CommittedWorld` snapshots when a pass has at least two queued
+    /// leaf theorems, committing results in strict canonical order. On
+    /// WebAssembly targets this is always clamped to `1`.
+    pub fn set_theorem_workers(&mut self, workers: usize) {
+        self.pass.theorem_workers = if cfg!(target_family = "wasm") {
+            1
+        } else {
+            workers.max(1)
+        };
+    }
+
+    /// The configured Stage 3 leaf theorem worker count.
+    pub fn theorem_workers(&self) -> usize {
+        self.pass.theorem_workers
+    }
+
     /// Record the info tree (`info.rs`): from now on every declaration's
     /// expected types, inferred types and block scopes are spelled and kept
     /// for [`Self::take_info`]. Off by default, and turning it off drops
@@ -2274,6 +2316,7 @@ impl Elaborator {
     pub fn fork(&self) -> Self {
         let mut forked = self.clone();
         forked.set_kernel_workers(self.kernel_workers());
+        forked.set_theorem_workers(self.theorem_workers());
         forked
     }
 
@@ -2406,7 +2449,7 @@ impl Elaborator {
     fn charge_deferred_unseals(&self, outcomes: &[pool::Outcome]) {
         if let Some(journal) = self.pass.module_journal.borrow_mut().as_mut() {
             for outcome in outcomes.iter().filter(|o| !o.unsealed.is_empty()) {
-                journal.deferred_unseals.push((outcome.item.psi.bindings.len(), outcome.unsealed.clone()));
+                journal.deferred_unseals.push((outcome.item.unseal_target, outcome.unsealed.clone()));
             }
         }
     }
@@ -2441,6 +2484,7 @@ impl Elaborator {
             lands_in_psi,
             fuel: self.policy.fuel,
             unsealed,
+            unseal_target: self.psi.bindings.len(),
             row: stats::current_item(),
         });
     }
@@ -2683,9 +2727,15 @@ impl Elaborator {
         let mut e = Self::new();
         // The prelude is elaborated on every fresh elaborator, in tests and in
         // shipping code alike, and nothing said how much that cost
-        // (`issues/prelude-clone-cost-grew.md`).
+        // (`issues/prelude-clone-cost-grew.md`). Keep its 4 tiny one-line
+        // theorems inline so `with_prelude` pays neither worker-thread spawn
+        // overhead nor an extra pass checkpoint.
         let _prelude = stats::guard(stats::Timer::Prelude);
-        e.elab_module_source(PRELUDE_MODULE, PRELUDE)?;
+        let thm_workers = e.theorem_workers();
+        e.set_theorem_workers(1);
+        let res = e.elab_module_source(PRELUDE_MODULE, PRELUDE);
+        e.set_theorem_workers(thm_workers);
+        res?;
         Ok(e)
     }
 
@@ -2726,7 +2776,7 @@ impl Elaborator {
     /// the same declaration, with the same notes, over the same Ψ.
     pub fn elab_module_source(&mut self, module: &str, src: &str) -> R<()> {
         let mut deferred_failed = false;
-        if self.gate_is_inline() {
+        if self.gate_is_inline() && self.theorem_workers() <= 1 {
             return ModulePassMut(self).elab_module_pass(module, src, &mut deferred_failed);
         }
         self.pass.kernel_replay.clear();
@@ -2812,7 +2862,7 @@ impl Elaborator {
         capture_records: bool,
     ) -> Result<decl_record::CyclicElabOutcome, (usize, ElabError)> {
         let mut deferred_failed = false;
-        if self.gate_is_inline() {
+        if self.gate_is_inline() && self.theorem_workers() <= 1 {
             return ModulePassMut(self).elab_cyclic_modules_pass(
                 modules,
                 required_modules,
@@ -2978,7 +3028,11 @@ impl Elaborator {
     }
 
     pub(crate) fn lookup_global(&self, name: &str) -> Option<&GlobalInfo> {
-        self.names.global(&self.key_of(NameLookup(self).instance_alias(name))?)
+        let info = self.names.global(&self.key_of(NameLookup(self).instance_alias(name))?)?;
+        if self.pass.psi_limit.is_some_and(|limit| info.abs >= limit) {
+            return None;
+        }
+        Some(info)
     }
 
     /// The inductive a name denotes **in type position**.
@@ -3315,6 +3369,64 @@ impl Elaborator {
                     Some(o) => o.explain(error),
                     None => error,
                 })
+            }
+        }
+    }
+
+    /// Elaborate and gate a single deferred leaf theorem without committing it
+    /// to `CommittedWorld` (used by Stage 3 worker threads over a shared
+    /// read-only `CommittedWorld` snapshot to avoid CoW copies of registry
+    /// layers on workers).
+    pub(crate) fn elab_leaf_decl_no_commit(&mut self, decl: &Decl) -> R<PendingDecl> {
+        if self.scope.let_redexes && decl.kind == heather_syntax::DeclKind::Theorem {
+            return self.scoped(
+                |s| &mut s.let_redexes,
+                false,
+                |me| me.elab_leaf_decl_no_commit(decl),
+            );
+        }
+        let warn_mark = self.pass.warnings.borrow().len();
+        let mut reserved = 0;
+        self.attempt.goal_arena.enable_restarts();
+        let r = loop {
+            self.attempt.prepare();
+            self.pass.pending_derived.borrow_mut().clear();
+            counterexample::forget();
+            let r = DeclarationsMut(self).check_decl(decl, reserved);
+            let requested = self.attempt.goal_arena.take_requested_base();
+            if requested <= reserved {
+                break r.map_err(|e| counterexample::Counterexamples(self).enrich(decl, e));
+            }
+            self.pass.warnings.borrow_mut().truncate(warn_mark);
+            self.attempt.clear_goals();
+            reserved = reserved.max(requested);
+        };
+        info::InfoTree(self).harvest();
+        self.attempt.finish();
+        self.refresh_delta_psi();
+        match r {
+            Ok(pending) => {
+                for used in self.attempt.op_fallback_uses.borrow_mut().drain(..) {
+                    self.emit_lint(
+                        Lint::OperatorFallback,
+                        format!(
+                            "`{}` has no designation at `{}` ({}), so this notation resolved through the compatibility fallback `{}`; install or import `designation {} at {} := {}` to make the meaning explicit",
+                            used.symbol,
+                            used.carrier,
+                            used.from,
+                            used.fallback,
+                            used.symbol,
+                            used.carrier,
+                            used.fallback,
+                        ),
+                        used.span,
+                    );
+                }
+                Ok(pending)
+            }
+            Err(error) => {
+                self.attempt.op_fallback_uses.borrow_mut().clear();
+                Err(error)
             }
         }
     }

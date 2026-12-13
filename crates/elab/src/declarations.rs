@@ -267,7 +267,7 @@ impl DeclarationsMut<'_> {
     /// declaration, or an importer, finds it by its designed name. A
     /// function that has none gets the reason recorded once, for the step
     /// to report.
-    fn demand_principles(&mut self, decl: &Decl) {
+    pub(crate) fn demand_principles(&mut self, decl: &Decl) {
         let mut heads: Vec<String> = Vec::new();
         // The heads an `induct` or an `f::induct` names, whose refusal is
         // reported; an equation's path asks only of a recorded recursion.
@@ -2769,6 +2769,25 @@ impl DeclarationsMut<'_> {
                 DeclKind::Theorem | DeclKind::Axiom => None,
             },
         };
+        // An ordinary non-`carries_data` theorem discards its proof body
+        // (`body: None`, `sealed: None`). Unless `export_proofs` is keeping
+        // the proof or the public statement itself references a lifted proof
+        // (`f(x, p := bv_omega)`), proof-only `#aux` lemmas are unreachable
+        // unnamed bindings once gated; discarding them keeps Ψ identical
+        // across serial and parallel leaf theorem elaboration.
+        let aux = if !aux.is_empty()
+            && decl.kind == DeclKind::Theorem
+            && sealed.is_none()
+            && export_proof.is_none()
+            && let GlobalBinding::Tm { ty, .. } = &binding
+            && heather_kernel::subst::global_positions_ty(ty, lifted_psi.bindings.len())
+                .iter()
+                .all(|&p| p < self.psi.bindings.len())
+        {
+            Vec::new()
+        } else {
+            aux
+        };
         if decl.kind == DeclKind::Axiom
             && let Some(gate) = self.policy.gate.as_ref()
         {
@@ -2967,6 +2986,7 @@ impl DeclarationsMut<'_> {
                 lands_in_psi: true,
                 fuel: self.0.policy.fuel,
                 unsealed: recording.finish(),
+                unseal_target: self.0.psi.bindings.len(),
                 row: stats::current_item(),
             });
         }

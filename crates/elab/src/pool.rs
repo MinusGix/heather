@@ -74,6 +74,10 @@ pub(crate) struct Deferred {
     /// thread, before the body was queued (`heather_kernel::unseal`): the
     /// verdict depends on them as much as on the body's own.
     pub(crate) unsealed: Vec<usize>,
+    /// Absolute Ψ index where the enclosing declaration's slice begins, so
+    /// deferred unseals attribute to the declaration's slice even when
+    /// proof-only `#aux` lemmas are discarded after gating.
+    pub(crate) unseal_target: usize,
     /// The declaration scope open when this was queued — the row its timings
     /// fold back into (`docs/kernel/parallel-kernel-gate-design.md` §7). `None` when
     /// nothing is collecting.

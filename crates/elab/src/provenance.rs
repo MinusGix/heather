@@ -167,6 +167,12 @@ impl Provenance {
         self.entry(key).is_some()
     }
 
+    /// Raw recorded `(is_axiom, direct)` for `key` (used to re-propagate
+    /// transitive axiom provenance after parallel leaf theorem checking).
+    pub(crate) fn entry_raw(&self, key: &str) -> Option<(bool, Vec<String>)> {
+        self.entry(key).map(|e| (e.is_axiom, e.direct.clone()))
+    }
+
     /// The recorded names the unrecorded global at Ψ position `abs` reaches
     /// through `body`, computed by `read` the first time this body is asked
     /// about.

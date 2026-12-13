@@ -172,12 +172,15 @@ impl ModulePassMut<'_> {
     /// only after a join, and the inline pass queues nothing.
     pub(crate) fn serially<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let width = self.pass.kernel_pool.workers();
+        let thm_width = self.pass.theorem_workers;
         self.pass.kernel_pool.set_workers(1);
+        self.pass.theorem_workers = 1;
         // The discarded pass's verdicts become answerable exactly here, for
         // exactly this pass (§5.2).
         self.pass.kernel_replay.arm();
         let out = f(self);
         self.pass.kernel_replay.finish();
+        self.pass.theorem_workers = thm_width;
         self.pass.kernel_pool.set_workers(width);
         out
     }
@@ -204,6 +207,7 @@ impl ModulePassMut<'_> {
         let demand_ctx = crate::demand::DemandContext::for_file(module, &file);
         let prev_demand = self.pass.demand.replace(heather_kernel::rc::Rc::clone(&demand_ctx));
         let mut out_of_order = false;
+        let mut deferred_leaves: Vec<crate::parallel_theorems::DeferredLeafTheorem> = Vec::new();
         let mut loop_res = Ok(());
         for idx in 0..file.items.len() {
             if let Err(e) = self.elab_item_demand(
@@ -215,6 +219,7 @@ impl ModulePassMut<'_> {
                 &lint_source,
                 &demand_ctx,
                 &mut out_of_order,
+                &mut deferred_leaves,
                 deferred_failed,
             ) {
                 loop_res = Err(e);
@@ -229,6 +234,59 @@ impl ModulePassMut<'_> {
         }
         self.pass.demand = prev_demand;
         self.pass.container_decls.borrow_mut().clear();
+
+        if !deferred_leaves.is_empty() && !self.pass.kernel_pool.poll_failed() {
+            let cfg = crate::parallel_theorems::WorkerConfig::capture(
+                self,
+                std::sync::Arc::clone(&demand_ctx.index),
+            );
+            let items: Vec<&Item> = deferred_leaves
+                .iter()
+                .map(|j| &file.items[j.item_idx])
+                .collect();
+            let lint_srcs: Vec<&lint::Source<'_>> = vec![&lint_source; deferred_leaves.len()];
+            let frozen_world = heather_kernel::rc::Rc::clone(&self.committed);
+            let outcomes = crate::parallel_theorems::run_leaf_theorems_parallel(
+                &frozen_world,
+                &deferred_leaves,
+                &items,
+                &lint_srcs,
+                &cfg,
+                self.theorem_workers(),
+            );
+            drop(frozen_world);
+            for (job, outcome) in deferred_leaves.iter().zip(&outcomes) {
+                match &outcome.status {
+                    crate::parallel_theorems::LeafTheoremStatus::Ok { .. } => {}
+                    crate::parallel_theorems::LeafTheoremStatus::Failed(e) => {
+                        let _ = self.join_kernel_gate();
+                        *deferred_failed = true;
+                        return Err(e.clone());
+                    }
+                    crate::parallel_theorems::LeafTheoremStatus::NeedsSerialFallback => {
+                        let _ = self.join_kernel_gate();
+                        *deferred_failed = true;
+                        return err("internal: replaying deferred leaf theorem serially", job.span);
+                    }
+                    crate::parallel_theorems::LeafTheoremStatus::Panicked => {
+                        let _ = self.join_kernel_gate();
+                        *deferred_failed = true;
+                        return err(
+                            format!("internal: leaf theorem worker panicked while checking `{}`", job.name),
+                            job.span,
+                        );
+                    }
+                }
+            }
+            if loop_res.is_ok() {
+                crate::parallel_theorems::commit_single_file_outcomes(
+                    self,
+                    &deferred_leaves,
+                    outcomes,
+                );
+            }
+        }
+
         loop_res?;
         // The join, before this returns and therefore before any caller can
         // publish an image, record a verdict, or write an executable.
@@ -255,6 +313,7 @@ impl ModulePassMut<'_> {
         lint_source: &lint::Source<'_>,
         demand_ctx: &crate::demand::DemandContext,
         out_of_order: &mut bool,
+        deferred_leaves: &mut Vec<crate::parallel_theorems::DeferredLeafTheorem>,
         deferred_failed: &mut bool,
     ) -> R<()> {
         use crate::demand::{DemandNeed, ItemStatus};
@@ -400,7 +459,65 @@ impl ModulePassMut<'_> {
             let unsealing = heather_kernel::unseal::Recording::start();
             let warn_mark = self.pass.warnings.borrow().len();
             let omega_mark = self.pass.omega_reports.borrow().len();
-            let r = self.elab_item_at(file, rep, item, plan);
+            let mut deferred_outcome = None;
+            if crate::parallel_theorems::can_defer_leaf_theorems(self)
+                && crate::parallel_theorems::is_leaf_theorem_item(item, rep, plan)
+                && let Item::Decl(decl) = item
+                && !crate::parallel_theorems::body_mentions_unvisited_item(
+                    demand_ctx, module, decl,
+                )
+            {
+                self.pass.container_at.set(rep);
+                match crate::parallel_theorems::ParallelTheoremsMut(self).try_defer_leaf_theorem(
+                    deferred_leaves.len(),
+                    0,
+                    module,
+                    rep,
+                    item,
+                    decl,
+                    demand_ctx,
+                    warn_mark,
+                ) {
+                    crate::parallel_theorems::StmtDeferOutcome::Deferred(mut job) => {
+                        #[cfg(feature = "value-metrics")]
+                        if let Some(metrics) = &self.policy.value_metrics {
+                            metrics.set_current_item(None);
+                        }
+                        drop(_item_scope);
+                        let unsealed_phase_a = unsealing.finish();
+                        if let Some(mark) = slice_mark {
+                            DeltasMut(self).slice_elaborated();
+                            DeltasMut(self).slice_end(
+                                mark,
+                                slice_source,
+                                slice_start,
+                                false,
+                                unsealed_phase_a,
+                            );
+                            job.slice_idx = self
+                                .pass
+                                .module_journal
+                                .borrow()
+                                .as_ref()
+                                .and_then(|j| j.items.len().checked_sub(1));
+                        }
+                        deferred_leaves.push(job);
+                        demand_ctx.pop_active(&members, ItemStatus::Committed);
+                        return Ok(());
+                    }
+                    crate::parallel_theorems::StmtDeferOutcome::NotDeferrable => {}
+                    crate::parallel_theorems::StmtDeferOutcome::PendingDemand => {
+                        deferred_outcome = Some(err("internal: pending demand", span));
+                    }
+                    crate::parallel_theorems::StmtDeferOutcome::Failed(e) => {
+                        deferred_outcome = Some(Err(e));
+                    }
+                }
+            }
+            let r = match deferred_outcome {
+                Some(r) => r,
+                None => self.elab_item_at(file, rep, item, plan),
+            };
             // Canonical derived instances are minted **between** items, where
             // Ψ may grow (docs/language/classes/traits-layer2-design.md §8).
             if r.is_ok() && !demand_ctx.has_pending() {
@@ -446,6 +563,7 @@ impl ModulePassMut<'_> {
                                 lint_source,
                                 demand_ctx,
                                 out_of_order,
+                                deferred_leaves,
                                 deferred_failed,
                             ) {
                                 demand_ctx.pop_active(&members, ItemStatus::Poisoned);
@@ -800,6 +918,7 @@ impl ModulePassMut<'_> {
         let mut recorded_decls: Vec<DeclRecord> = Vec::new();
         let mut replayed_items = 0usize;
         let mut elaborated_items = 0usize;
+        let mut deferred_leaves: Vec<crate::parallel_theorems::DeferredLeafTheorem> = Vec::new();
         let mut loop_res: Result<(), (usize, ElabError)> = Ok(());
 
         let all_indices: Vec<usize>;
@@ -831,6 +950,7 @@ impl ModulePassMut<'_> {
                     &mut replayed_items,
                     &mut elaborated_items,
                     &mut per_mod_warnings,
+                    &mut deferred_leaves,
                     deferred_failed,
                 ) {
                     loop_res = Err(e);
@@ -845,6 +965,88 @@ impl ModulePassMut<'_> {
         self.pass.demand = prev_demand;
         self.policy.lint_profile = prev_profile;
         self.pass.container_decls.borrow_mut().clear();
+
+        if !deferred_leaves.is_empty() && !self.pass.kernel_pool.poll_failed() {
+            let cfg = crate::parallel_theorems::WorkerConfig::capture(
+                self,
+                std::sync::Arc::clone(&demand_ctx.index),
+            );
+            let items: Vec<&Item> = deferred_leaves
+                .iter()
+                .map(|j| &files[j.mod_idx].items[j.item_idx])
+                .collect();
+            let lint_srcs: Vec<&lint::Source<'_>> = deferred_leaves
+                .iter()
+                .map(|j| &lint_sources[j.mod_idx])
+                .collect();
+            let frozen_world = heather_kernel::rc::Rc::clone(&self.committed);
+            let outcomes = crate::parallel_theorems::run_leaf_theorems_parallel(
+                &frozen_world,
+                &deferred_leaves,
+                &items,
+                &lint_srcs,
+                &cfg,
+                self.theorem_workers(),
+            );
+            drop(frozen_world);
+            for (job, outcome) in deferred_leaves.iter().zip(&outcomes) {
+                match &outcome.status {
+                    crate::parallel_theorems::LeafTheoremStatus::Ok { .. } => {}
+                    crate::parallel_theorems::LeafTheoremStatus::Failed(e) => {
+                        let _ = self.join_kernel_gate();
+                        self.names.finish_layer();
+                        if capture_records {
+                            *self.pass.module_journal.borrow_mut() = prev_journal;
+                        }
+                        *deferred_failed = true;
+                        return Err((job.mod_idx, e.clone()));
+                    }
+                    crate::parallel_theorems::LeafTheoremStatus::NeedsSerialFallback => {
+                        let _ = self.join_kernel_gate();
+                        self.names.finish_layer();
+                        if capture_records {
+                            *self.pass.module_journal.borrow_mut() = prev_journal;
+                        }
+                        *deferred_failed = true;
+                        return Err((
+                            job.mod_idx,
+                            ElabError::Elab {
+                                msg: "internal: replaying deferred leaf theorem serially".into(),
+                                span: job.span,
+                            },
+                        ));
+                    }
+                    crate::parallel_theorems::LeafTheoremStatus::Panicked => {
+                        let _ = self.join_kernel_gate();
+                        self.names.finish_layer();
+                        if capture_records {
+                            *self.pass.module_journal.borrow_mut() = prev_journal;
+                        }
+                        *deferred_failed = true;
+                        return Err((
+                            job.mod_idx,
+                            ElabError::Elab {
+                                msg: format!(
+                                    "internal: leaf theorem worker panicked while checking `{}`",
+                                    job.name
+                                ),
+                                span: job.span,
+                            },
+                        ));
+                    }
+                }
+            }
+            if loop_res.is_ok() {
+                crate::parallel_theorems::commit_cyclic_outcomes(
+                    self,
+                    &deferred_leaves,
+                    outcomes,
+                    &mut per_mod_warnings,
+                    &mut recorded_decls,
+                );
+            }
+        }
+
         self.names.finish_layer();
         if let Err(e) = loop_res {
             if capture_records {
@@ -1272,6 +1474,7 @@ impl ModulePassMut<'_> {
         replayed_items: &mut usize,
         elaborated_items: &mut usize,
         per_mod_warnings: &mut [Vec<Warning>],
+        deferred_leaves: &mut Vec<crate::parallel_theorems::DeferredLeafTheorem>,
         deferred_failed: &mut bool,
     ) -> Result<(), (usize, ElabError)> {
         use crate::decl_record::DeclRecord;
@@ -1453,7 +1656,110 @@ impl ModulePassMut<'_> {
                 .as_ref()
                 .map_or(0, |j| j.events.len());
             let unsealing = capture_records.then(heather_kernel::unseal::Recording::start);
-            let r = self.elab_item_at(file, rep, item, plan);
+            let mut deferred_outcome = None;
+            if crate::parallel_theorems::can_defer_leaf_theorems(self)
+                && crate::parallel_theorems::is_leaf_theorem_item(item, rep, plan)
+                && let Item::Decl(decl) = item
+                && !crate::parallel_theorems::body_mentions_unvisited_item(
+                    demand_ctx,
+                    &canon_names[mod_idx],
+                    decl,
+                )
+            {
+                self.pass.container_at.set(rep);
+                match crate::parallel_theorems::ParallelTheoremsMut(self).try_defer_leaf_theorem(
+                    deferred_leaves.len(),
+                    mod_idx,
+                    &canon_names[mod_idx],
+                    rep,
+                    item,
+                    decl,
+                    demand_ctx,
+                    per_mod_warnings[mod_idx].len(),
+                ) {
+                    crate::parallel_theorems::StmtDeferOutcome::Deferred(mut job) => {
+                        #[cfg(feature = "value-metrics")]
+                        if let Some(metrics) = &self.policy.value_metrics {
+                            metrics.set_current_item(None);
+                        }
+                        drop(_item_scope);
+                        *elaborated_items += 1;
+                        if capture_records {
+                            let unsealed = unsealing.map(|u| u.finish()).unwrap_or_default();
+                            let extension: Vec<_> = (psi_mark..self.psi.bindings.len())
+                                .map(|p| self.psi.bindings[p].clone())
+                                .collect();
+                            let sealed: Vec<_> = (psi_mark..self.psi.bindings.len())
+                                .filter_map(|p| {
+                                    self.psi
+                                        .sealed_kept(p)
+                                        .map(|s| (p - psi_mark, heather_kernel::rc::Rc::clone(s)))
+                                })
+                                .collect();
+                            let opened_deps: Vec<_> = unsealed
+                                .into_iter()
+                                .filter(|&p| p < psi_mark)
+                                .filter_map(|p| {
+                                    self.psi
+                                        .sealed_kept(p)
+                                        .map(|s| (p, heather_kernel::rc::Rc::clone(s)))
+                                })
+                                .collect();
+                            let events = self
+                                .pass
+                                .module_journal
+                                .borrow()
+                                .as_ref()
+                                .map(|j| j.events[ev_mark..].to_vec())
+                                .unwrap_or_default();
+                            let src_key = item_slice_src.clone().unwrap_or_default();
+                            let static_fp =
+                                self.item_static_fingerprint(&canon_names[mod_idx], &src_key);
+                            job.record_idx = Some(recorded_decls.len());
+                            recorded_decls.push(DeclRecord::capture(
+                                canon_names[mod_idx].clone(),
+                                name.clone(),
+                                src_key,
+                                span.start,
+                                psi_mark,
+                                extension,
+                                sealed,
+                                opened_deps,
+                                events,
+                                static_fp,
+                                Vec::new(),
+                            ));
+                        } else if let Some(u) = unsealing {
+                            let _ = u.finish();
+                        }
+                        for &member_id in &members {
+                            if let Some(reexps) = reexporters_of.get(&member_id) {
+                                for (facade_idx, origin_mod, sym_name) in reexps {
+                                    self.names.publish_reexport_alias(
+                                        &canon_names[*facade_idx],
+                                        origin_mod,
+                                        sym_name,
+                                    );
+                                }
+                            }
+                        }
+                        deferred_leaves.push(job);
+                        demand_ctx.pop_active(&members, ItemStatus::Committed);
+                        return Ok(());
+                    }
+                    crate::parallel_theorems::StmtDeferOutcome::NotDeferrable => {}
+                    crate::parallel_theorems::StmtDeferOutcome::PendingDemand => {
+                        deferred_outcome = Some(err("internal: pending demand", span));
+                    }
+                    crate::parallel_theorems::StmtDeferOutcome::Failed(e) => {
+                        deferred_outcome = Some(Err(e));
+                    }
+                }
+            }
+            let r = match deferred_outcome {
+                Some(r) => r,
+                None => self.elab_item_at(file, rep, item, plan),
+            };
             if r.is_ok() && !demand_ctx.has_pending() {
                 ResolutionMut(self).mint_pending();
             }
@@ -1502,6 +1808,7 @@ impl ModulePassMut<'_> {
                                 replayed_items,
                                 elaborated_items,
                                 per_mod_warnings,
+                                deferred_leaves,
                                 deferred_failed,
                             ) {
                                 demand_ctx.pop_active(&members, ItemStatus::Poisoned);
@@ -1909,7 +2216,7 @@ impl ModulePassMut<'_> {
 
     pub(crate) fn check_module_source_inner(&mut self, module: &str, src: &str) -> Vec<ElabError> {
         let mut deferred_failed = false;
-        if self.gate_is_inline() {
+        if self.gate_is_inline() && self.theorem_workers() <= 1 {
             return self.check_module_pass(module, src, &mut deferred_failed);
         }
         self.pass.kernel_replay.clear();
@@ -1953,13 +2260,18 @@ impl ModulePassMut<'_> {
             .demand
             .replace(heather_kernel::rc::Rc::clone(&demand_ctx));
         let mut out_of_order = false;
-        let mut errs = Vec::new();
+        let mut order_seq = 0usize;
+        let mut deferred_leaves: Vec<crate::parallel_theorems::DeferredLeafTheorem> = Vec::new();
+        let mut ordered_errs: Vec<(usize, ElabError)> = Vec::new();
         for idx in 0..file.items.len() {
             if self.policy.interrupted() {
-                errs.push(ElabError::Elab {
-                    msg: "the check was interrupted".into(),
-                    span: lint::item_span(&file.items[idx]),
-                });
+                ordered_errs.push((
+                    order_seq,
+                    ElabError::Elab {
+                        msg: "the check was interrupted".into(),
+                        span: lint::item_span(&file.items[idx]),
+                    },
+                ));
                 break;
             }
             self.check_item_demand(
@@ -1971,8 +2283,10 @@ impl ModulePassMut<'_> {
                 &lint_source,
                 &demand_ctx,
                 &mut out_of_order,
+                &mut order_seq,
+                &mut deferred_leaves,
                 deferred_failed,
-                &mut errs,
+                &mut ordered_errs,
             );
             // The early abort (§5.1): this pass is already doomed to be
             // replayed serially, so stop elaborating declarations for it.
@@ -1982,6 +2296,44 @@ impl ModulePassMut<'_> {
         }
         self.pass.demand = prev_demand;
         self.pass.container_decls.borrow_mut().clear();
+
+        if !deferred_leaves.is_empty() && !self.pass.kernel_pool.poll_failed() {
+            let cfg = crate::parallel_theorems::WorkerConfig::capture(
+                self,
+                std::sync::Arc::clone(&demand_ctx.index),
+            );
+            let items: Vec<&Item> = deferred_leaves
+                .iter()
+                .map(|j| &file.items[j.item_idx])
+                .collect();
+            let lint_srcs: Vec<&lint::Source<'_>> = vec![&lint_source; deferred_leaves.len()];
+            let frozen_world = heather_kernel::rc::Rc::clone(&self.committed);
+            let outcomes = crate::parallel_theorems::run_leaf_theorems_parallel(
+                &frozen_world,
+                &deferred_leaves,
+                &items,
+                &lint_srcs,
+                &cfg,
+                self.theorem_workers(),
+            );
+            drop(frozen_world);
+            let any_non_ok = outcomes
+                .iter()
+                .any(|o| !matches!(o.status, crate::parallel_theorems::LeafTheoremStatus::Ok { .. }));
+            if any_non_ok {
+                let _ = self.join_kernel_gate();
+                *deferred_failed = true;
+                return Vec::new();
+            }
+            crate::parallel_theorems::commit_single_file_outcomes(
+                self,
+                &deferred_leaves,
+                outcomes,
+            );
+        }
+
+        ordered_errs.sort_by_key(|(seq, _)| *seq);
+        let mut errs: Vec<ElabError> = ordered_errs.into_iter().map(|(_, e)| e).collect();
         // The join (`docs/kernel/parallel-kernel-gate-design.md` §5). This is the
         // path `check_module_delta` runs inside, so the semantic image, the
         // declaration cache and `heather check`'s verdict all sit behind it.
@@ -2005,8 +2357,10 @@ impl ModulePassMut<'_> {
         lint_source: &lint::Source<'_>,
         demand_ctx: &crate::demand::DemandContext,
         out_of_order: &mut bool,
+        order_seq: &mut usize,
+        deferred_leaves: &mut Vec<crate::parallel_theorems::DeferredLeafTheorem>,
         deferred_failed: &mut bool,
-        errs: &mut Vec<ElabError>,
+        errs: &mut Vec<(usize, ElabError)>,
     ) {
         use crate::demand::{DemandNeed, ItemStatus};
         use crate::demand_index::ItemId;
@@ -2064,7 +2418,12 @@ impl ModulePassMut<'_> {
                 return;
             }
             ItemStatus::Active(_) => {
-                errs.push(demand_ctx.format_cycle(rep_id, lint::item_span(&file.items[rep])));
+                let seq = *order_seq;
+                *order_seq += 1;
+                errs.push((
+                    seq,
+                    demand_ctx.format_cycle(rep_id, lint::item_span(&file.items[rep])),
+                ));
                 return;
             }
             ItemStatus::Unvisited => {}
@@ -2072,10 +2431,15 @@ impl ModulePassMut<'_> {
 
         let item = &file.items[rep];
         if self.policy.interrupted() {
-            errs.push(ElabError::Elab {
-                msg: "the check was interrupted".into(),
-                span: lint::item_span(item),
-            });
+            let seq = *order_seq;
+            *order_seq += 1;
+            errs.push((
+                seq,
+                ElabError::Elab {
+                    msg: "the check was interrupted".into(),
+                    span: lint::item_span(item),
+                },
+            ));
             return;
         }
         let name = item_timing_name(item);
@@ -2102,6 +2466,7 @@ impl ModulePassMut<'_> {
                         unsealing.finish(),
                     );
                 }
+                *order_seq += 1;
                 demand_ctx.mark_committed(&members);
                 return;
             }
@@ -2138,7 +2503,67 @@ impl ModulePassMut<'_> {
             }
             let slice_mark = (!*out_of_order).then(|| Deltas(self).slice_begin()).flatten();
             let unsealing = heather_kernel::unseal::Recording::start();
-            let r = self.elab_item_at(file, rep, item, plan);
+            let mut deferred_outcome = None;
+            if crate::parallel_theorems::can_defer_leaf_theorems(self)
+                && crate::parallel_theorems::is_leaf_theorem_item(item, rep, plan)
+                && let Item::Decl(decl) = item
+                && !crate::parallel_theorems::body_mentions_unvisited_item(
+                    demand_ctx, module, decl,
+                )
+            {
+                self.pass.container_at.set(rep);
+                let seq = *order_seq;
+                match crate::parallel_theorems::ParallelTheoremsMut(self).try_defer_leaf_theorem(
+                    seq,
+                    0,
+                    module,
+                    rep,
+                    item,
+                    decl,
+                    demand_ctx,
+                    warn_mark,
+                ) {
+                    crate::parallel_theorems::StmtDeferOutcome::Deferred(mut job) => {
+                        *order_seq += 1;
+                        #[cfg(feature = "value-metrics")]
+                        if let Some(metrics) = &self.policy.value_metrics {
+                            metrics.set_current_item(None);
+                        }
+                        drop(item_scope);
+                        let unsealed_phase_a = unsealing.finish();
+                        if let Some(mark) = slice_mark {
+                            DeltasMut(self).slice_elaborated();
+                            DeltasMut(self).slice_end(
+                                mark,
+                                slice_source,
+                                slice_start,
+                                false,
+                                unsealed_phase_a,
+                            );
+                            job.slice_idx = self
+                                .pass
+                                .module_journal
+                                .borrow()
+                                .as_ref()
+                                .and_then(|j| j.items.len().checked_sub(1));
+                        }
+                        deferred_leaves.push(job);
+                        demand_ctx.pop_active(&members, ItemStatus::Committed);
+                        return;
+                    }
+                    crate::parallel_theorems::StmtDeferOutcome::NotDeferrable => {}
+                    crate::parallel_theorems::StmtDeferOutcome::PendingDemand => {
+                        deferred_outcome = Some(err("internal: pending demand", span));
+                    }
+                    crate::parallel_theorems::StmtDeferOutcome::Failed(e) => {
+                        deferred_outcome = Some(Err(e));
+                    }
+                }
+            }
+            let r = match deferred_outcome {
+                Some(r) => r,
+                None => self.elab_item_at(file, rep, item, plan),
+            };
             #[cfg(feature = "value-metrics")]
             if let Some(metrics) = &self.policy.value_metrics {
                 metrics.set_current_item(None);
@@ -2151,7 +2576,9 @@ impl ModulePassMut<'_> {
                 {
                     *deferred_failed = true;
                     demand_ctx.pop_active(&members, ItemStatus::Poisoned);
-                    errs.push(e);
+                    let seq = *order_seq;
+                    *order_seq += 1;
+                    errs.push((seq, e));
                     return;
                 }
                 if let Some(cp) = checkpoint {
@@ -2178,6 +2605,8 @@ impl ModulePassMut<'_> {
                                 lint_source,
                                 demand_ctx,
                                 out_of_order,
+                                order_seq,
+                                deferred_leaves,
                                 deferred_failed,
                                 errs,
                             );
@@ -2185,7 +2614,9 @@ impl ModulePassMut<'_> {
                         continue;
                     }
                     DemandNeed::Cycle { target, span: cyc_span } => {
-                        errs.push(demand_ctx.format_cycle(target, cyc_span));
+                        let seq = *order_seq;
+                        *order_seq += 1;
+                        errs.push((seq, demand_ctx.format_cycle(target, cyc_span)));
                         demand_ctx.pop_active(&members, ItemStatus::Poisoned);
                         return;
                     }
@@ -2196,7 +2627,9 @@ impl ModulePassMut<'_> {
                 self.pass.pending_derived.borrow_mut().clear();
                 self.pass.warnings.borrow_mut().truncate(warn_mark);
                 DeltasMut(self).slice_failed(slice_mark, slice_source, slice_start);
-                errs.push(e);
+                let seq = *order_seq;
+                *order_seq += 1;
+                errs.push((seq, e));
                 if let Some(g) = self.policy.gate.as_ref() {
                     g.abandon(&self.psi);
                 }
@@ -2218,6 +2651,7 @@ impl ModulePassMut<'_> {
                     unsealing.finish(),
                 );
             }
+            *order_seq += 1;
             demand_ctx.pop_active(&members, ItemStatus::Committed);
             return;
         }

@@ -1,0 +1,620 @@
+//! Stage 3 integration tests: parallel elaboration of ordinary proposition
+//! leaf theorem bodies (`docs/language/package-order-independence-design.md`
+//! §7.3, §9 Stage 3).
+//!
+//! Verifies:
+//! 1. Exact equivalence between `theorem_workers = 1` and `theorem_workers = 4`
+//!    (identical Ψ bindings, warnings, errors, and transitive axiom provenance).
+//! 2. Soundness: self-referential and mutually circular bogus theorems remain
+//!    refused under parallel leaf checking.
+//! 3. Real proof & induction leaf theorems running concurrently in both a
+//!    single module and a mutually-importing cyclic SCC (`elab_cyclic_modules`).
+//! 4. `carries_data` theorems (`record` witness / `Sigma` / `Decidable`),
+//!    `evidence theorem`s, and `csimp theorem`s are NOT deferred past items
+//!    that unseal or search them.
+//! 5. Multiple failing leaf theorems report diagnostics in exact canonical
+//!    order regardless of worker completion order, without leaking failed
+//!    bindings into Ψ or `Names`.
+//! 6. `DeclRecord` capture & replay (`elab_cyclic_modules_cached` +
+//!    `replay_scc_records`) and `slice_replay` (`check_module_delta_from`)
+//!    with `theorem_workers = 4` match serial output identically.
+
+use std::collections::BTreeMap;
+
+use heather_elab::{
+    Elaborator, LintProfile, ModuleDependencyIdentity, SliceReport,
+};
+
+use crate::support::{NAT_SUITE, psi_hash};
+
+fn elab_with(workers: usize) -> Elaborator {
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    e.set_kernel_workers(1);
+    e.set_theorem_workers(workers);
+    e
+}
+
+fn warnings_summary(e: &mut Elaborator) -> Vec<(String, usize, usize)> {
+    warnings_of(&e.take_warnings())
+}
+
+fn warnings_of(ws: &[heather_elab::Warning]) -> Vec<(String, usize, usize)> {
+    ws.iter()
+        .map(|w| (w.msg.clone(), w.span.start, w.span.end))
+        .collect()
+}
+
+/// Many ordinary proposition leaf theorems (induction, equality rewriting,
+/// lemmas citing earlier theorems, interleaved with `fn`s) elaborate to
+/// identical Ψ bindings, warnings, and hash at width 1 and width 4.
+#[test]
+fn single_module_equivalence_between_1_and_4_workers() {
+    let src = format!(
+        "{NAT_SUITE}\n\
+         fn double(n: Nat) -> Nat {{ add(n, n) }}\n\
+         theorem double_zero(): double(0) = 0 {{ refl }}\n\
+         theorem double_one(): double(1) = 2 {{ refl }}\n\
+         theorem double_two(): double(2) = 4 {{ refl }}\n\
+         theorem add_zero_left(n: Nat): add(0, n) = n {{ refl }}\n\
+         theorem add_comm_double(n: Nat): add(n, 0) = add(0, n) {{ add_zero(n) }}\n\
+         theorem double_succ(n: Nat): double(Succ(n)) = Succ(Succ(double(n))) {{\n\
+             @Nat::cong_succ(add(n, Succ(n)), Succ(add(n, n)), add_succ(n, n))\n\
+         }}\n\
+         fn triple(n: Nat) -> Nat {{ add(n, double(n)) }}\n\
+         theorem triple_zero(): triple(0) = 0 {{ refl }}\n\
+         theorem triple_one(): triple(1) = 3 {{ refl }}\n\
+         theorem triple_two(): triple(2) = 6 {{ refl }}\n\
+         theorem add_assoc_zero(a: Nat, b: Nat): add(add(a, b), 0) = add(a, add(b, 0)) {{\n\
+             add_assoc(a, b, 0)\n\
+         }}\n"
+    );
+
+    let mut e1 = elab_with(1);
+    e1.elab_module_source("m", &src).expect("serial check");
+    let w1 = warnings_summary(&mut e1);
+
+    for _round in 0..4 {
+        let mut e4 = elab_with(4);
+        assert_eq!(e4.theorem_workers(), 4);
+        e4.elab_module_source("m", &src).expect("parallel check");
+        let w4 = warnings_summary(&mut e4);
+        assert_eq!(e4.psi(), e1.psi(), "Ψ must match exactly between 1 and 4 theorem workers");
+        assert_eq!(psi_hash(e4.psi()), psi_hash(e1.psi()), "exact Ψ hash must match");
+        assert_eq!(w4, w1, "warnings must match in exact canonical order");
+    }
+}
+
+/// Warnings raised inside deferred leaf theorems AND interleaved `fn`s must
+/// appear in the exact canonical serial order.
+#[test]
+fn warnings_from_parallel_leaf_theorems_preserve_canonical_order() {
+    let src = "\
+fn add(m: Nat, n: Nat) -> Nat {
+    match m { Zero => n, Succ(k, ih) => Succ(ih) }
+}
+theorem t1(n: Nat): add(n, 0) = n {
+    match n as λ z => add(z, 0) = z {
+        Zero => refl,
+        Succ(k, ih) => @Nat::cong_succ(add(k, 0), k, ih),
+    }
+}
+fn mid(x: Nat) -> Nat {
+    let unused_mid = x;
+    x
+}
+theorem t2(n: Nat): n = n {
+    let unused_t2 = n;
+    refl
+}
+theorem t3(n: Nat): add(0, n) = n {
+    let unused_t3 = n;
+    refl
+}
+fn after(y: Nat) -> Nat {
+    let unused_after = y;
+    y
+}
+theorem t4(n: Nat): add(n, 0) = n {
+    let unused_t4 = n;
+    t1(n)
+}
+";
+    let mut e1 = elab_with(1);
+    e1.elab_module_source("m", src).expect("serial");
+    let w1 = warnings_summary(&mut e1);
+
+    let mut e4 = elab_with(4);
+    e4.elab_module_source("m", src).expect("parallel");
+    let w4 = warnings_summary(&mut e4);
+
+    assert_eq!(e4.psi(), e1.psi());
+    assert_eq!(w4, w1, "warnings must stay in exact canonical order");
+}
+
+/// Axiom provenance — including transitive chains crossing deferred leaf
+/// theorems into later deferred leaf theorems AND later `fn`s — must match
+/// serial elaboration 100% (`--deny-axioms` soundness).
+#[test]
+fn transitive_axiom_provenance_matches_serial() {
+    let src = "\
+inductive Void {}
+axiom magic(): Void;
+theorem leaf_direct(): Void { magic() }
+theorem leaf_indirect(): Void { leaf_direct() }
+theorem leaf_clean(n: Nat): n = n { refl }
+theorem leaf_via_indirect(): Void { leaf_indirect() }
+fn fn_using_leaf() -> Void { leaf_indirect() }
+theorem leaf_via_fn(): Void { fn_using_leaf() }
+";
+    let mut e1 = elab_with(1);
+    e1.elab_module_source("m", src).expect("serial");
+
+    let mut e4 = elab_with(4);
+    e4.elab_module_source("m", src).expect("parallel");
+
+    assert_eq!(e4.psi(), e1.psi());
+    assert_eq!(e4.axiom_violations(), e1.axiom_violations());
+    for name in [
+        "leaf_direct",
+        "leaf_indirect",
+        "leaf_clean",
+        "leaf_via_indirect",
+        "fn_using_leaf",
+        "leaf_via_fn",
+    ] {
+        assert_eq!(
+            e4.axiom_report(name),
+            e1.axiom_report(name),
+            "axiom report for `{name}` must match serial"
+        );
+    }
+    let r = e4.axiom_report("fn_using_leaf").unwrap();
+    assert_eq!(
+        r.axioms[0].path,
+        ["m::fn_using_leaf", "m::leaf_indirect", "m::leaf_direct", "m::magic"]
+    );
+    assert!(e4.axiom_report("leaf_clean").unwrap().axioms.is_empty());
+}
+
+/// Soundness: deferring opaque theorem bindings in Phase A must NEVER allow a
+/// theorem to cite itself or form a mutual proof cycle with a later theorem.
+#[test]
+fn soundness_refuses_self_and_mutual_circular_theorems() {
+    let self_cycle = "\
+inductive Void {}
+theorem ok1(): 0 = 0 { refl }
+theorem bogus(): Void { bogus() }
+theorem ok2(): 1 = 1 { refl }
+";
+    let mut e4 = elab_with(4);
+    assert!(
+        e4.elab_module_source("m", self_cycle).is_err(),
+        "self-referential bogus theorem must be refused"
+    );
+
+    let mutual_cycle = "\
+inductive Void {}
+theorem ok1(): 0 = 0 { refl }
+theorem a(): Void { b() }
+theorem b(): Void { a() }
+theorem ok2(): 1 = 1 { refl }
+";
+    let mut e4 = elab_with(4);
+    assert!(
+        e4.elab_module_source("m", mutual_cycle).is_err(),
+        "mutually circular bogus theorems must be refused"
+    );
+    let mut e4_chk = elab_with(4);
+    let errs = e4_chk.check_module_source("m", mutual_cycle);
+    assert!(!errs.is_empty(), "check_module_source must reject circular theorems");
+    assert!(!e4_chk.has_global("m::a"), "failed theorem `a` must not remain committed");
+    assert!(!e4_chk.has_global("m::b"), "failed theorem `b` must not remain committed");
+}
+
+/// `carries_data` theorems (witness records, `Decidable`/`Sigma`), `evidence
+/// theorem`s, and `csimp theorem`s must NOT be deferred past items that need
+/// to unseal or search them.
+#[test]
+fn carries_data_evidence_and_csimp_are_not_deferred_past_users() {
+    let src = "\
+fn add(m: Nat, n: Nat) -> Nat {
+    match m { Zero => n, Succ(k, ih) => Succ(ih) }
+}
+fn add_fast(m: Nat, n: Nat) -> Nat {
+    match m { Zero => n, Succ(k, ih) => Succ(ih) }
+}
+record Wit { n: Nat, ok: n = 2 }
+theorem wit(): Wit { Wit(n := 2, ok := refl) }
+theorem wit_two(): wit().n = 2 { refl }
+theorem leaf_after_wit(): add(wit().n, 0) = 2 { refl }
+
+inductive IsGood(n: Nat) { MkGood }
+evidence theorem IsGood::zero(): IsGood(0) { MkGood }
+fn needs_good(n: Nat, h: IsGood(n) := infer) -> Nat { n }
+theorem use_ev1(): needs_good(0) = 0 { refl }
+theorem use_ev2(): add(needs_good(0), 1) = 1 { refl }
+
+csimp theorem add_eq_fast(m: Nat, n: Nat): add(m, n) = add_fast(m, n) {
+    match m as λ z => add(z, n) = add_fast(z, n) {
+        Zero => refl,
+        Succ(k, ih) => @Nat::cong_succ(add(k, n), add_fast(k, n), ih),
+    }
+}
+theorem after_csimp(n: Nat): add(0, n) = n { refl }
+";
+    let mut e1 = elab_with(1);
+    e1.elab_module_source("m", src).expect("serial");
+
+    let mut e4 = elab_with(4);
+    e4.elab_module_source("m", src).expect("parallel");
+
+    assert_eq!(e4.psi(), e1.psi(), "Ψ with carries_data/evidence/csimp must match serial");
+    assert_eq!(warnings_summary(&mut e4), warnings_summary(&mut e1));
+}
+
+/// Multiple failing leaf theorems in `check_module_source` report diagnostics
+/// in exact canonical order regardless of which worker finishes first, and
+/// never leak failed bindings into Ψ or `Names`.
+#[test]
+fn multiple_failing_leaf_theorems_report_in_exact_canonical_order() {
+    let trailing_failures = "\
+fn add(m: Nat, n: Nat) -> Nat {
+    match m { Zero => n, Succ(k, ih) => Succ(ih) }
+}
+theorem good_prefix(n: Nat): add(n, 0) = n {
+    match n as λ z => add(z, 0) = z {
+        Zero => refl,
+        Succ(k, ih) => @Nat::cong_succ(add(k, 0), k, ih),
+    }
+}
+theorem bad_first(n: Nat): add(n, 1) = n {
+    match n as λ z => add(z, 1) = z {
+        Zero => refl,
+        Succ(k, ih) => @Nat::cong_succ(add(k, 1), k, ih),
+    }
+}
+theorem bad_second(): 1 = 2 { refl }
+theorem bad_third(n: Nat): add(n, 2) = n { refl }
+theorem bad_fourth(): 3 = 4 { refl }
+";
+    let mut e1 = elab_with(1);
+    let errs1: Vec<String> = e1
+        .check_module_source("m", trailing_failures)
+        .into_iter()
+        .map(|e| e.render(trailing_failures))
+        .collect();
+    assert_eq!(errs1.len(), 4);
+
+    for _round in 0..4 {
+        let mut e4 = elab_with(4);
+        let errs4: Vec<String> = e4
+            .check_module_source("m", trailing_failures)
+            .into_iter()
+            .map(|e| e.render(trailing_failures))
+            .collect();
+        assert_eq!(errs4, errs1, "canonical error order must match serial");
+        assert_eq!(e4.psi(), e1.psi(), "failed theorems must not leak into Ψ");
+        assert!(e4.has_global("m::good_prefix"));
+        assert!(!e4.has_global("m::bad_first"));
+        assert!(!e4.has_global("m::bad_second"));
+        assert!(!e4.has_global("m::bad_third"));
+        assert!(!e4.has_global("m::bad_fourth"));
+    }
+
+    // Interleaved pass/fail/pass/fail also matches serial exactly (both errors
+    // and surviving Ψ bindings).
+    let mixed = "\
+theorem fail_a(): 0 = 1 { refl }
+theorem pass_b(): 0 = 0 { refl }
+theorem fail_c(): 2 = 3 { refl }
+theorem pass_d(): 1 = 1 { refl }
+";
+    let mut m1 = elab_with(1);
+    let merrs1: Vec<String> = m1
+        .check_module_source("m", mixed)
+        .into_iter()
+        .map(|e| e.render(mixed))
+        .collect();
+    let mut m4 = elab_with(4);
+    let merrs4: Vec<String> = m4
+        .check_module_source("m", mixed)
+        .into_iter()
+        .map(|e| e.render(mixed))
+        .collect();
+    assert_eq!(merrs4, merrs1);
+    assert_eq!(m4.psi(), m1.psi());
+    assert!(!m4.has_global("m::fail_a"));
+    assert!(m4.has_global("m::pass_b"));
+    assert!(!m4.has_global("m::fail_c"));
+    assert!(m4.has_global("m::pass_d"));
+}
+
+/// A broken theorem statement fails in Phase A identically to serial, and an
+/// out-of-order theorem whose proof body references a later declaration still
+/// succeeds cleanly at `theorem_workers = 4`.
+#[test]
+fn statement_failure_and_out_of_order_proof_body_match_serial() {
+    let bad_stmt = "\
+theorem ok1(): 0 = 0 { refl }
+theorem bad_stmt(x: NoSuchType): x = x { refl }
+theorem ok2(): 1 = 1 { refl }
+";
+    let mut e1 = elab_with(1);
+    let err1 = e1.elab_module_source("m", bad_stmt).unwrap_err().render(bad_stmt);
+    let mut e4 = elab_with(4);
+    let err4 = e4.elab_module_source("m", bad_stmt).unwrap_err().render(bad_stmt);
+    assert_eq!(err4, err1);
+
+    let out_of_order = "\
+theorem top_thm(n: Nat): helper(n) = n { helper_id(n) }
+theorem leaf_a(): helper(0) = 0 { refl }
+theorem leaf_b(): helper(1) = 1 { refl }
+theorem leaf_c(): helper(2) = 2 { refl }
+fn helper(n: Nat) -> Nat {
+    match n { Zero => 0, Succ(k, ih) => Succ(ih) }
+}
+theorem helper_id(n: Nat): helper(n) = n {
+    match n as λ z => helper(z) = z {
+        Zero => refl,
+        Succ(k, ih) => @Nat::cong_succ(helper(k), k, ih),
+    }
+}
+";
+    let mut o1 = elab_with(1);
+    o1.elab_module_source("m", out_of_order).expect("serial out-of-order");
+    let mut o4 = elab_with(4);
+    o4.elab_module_source("m", out_of_order).expect("parallel out-of-order");
+    assert_eq!(o4.psi(), o1.psi());
+}
+
+/// Cyclic SCC (`elab_cyclic_modules` and `elab_cyclic_modules_cached`) with
+/// multiple leaf theorems across mutually importing files matches serial
+/// output and captures valid relocatable `DeclRecord`s that replay cleanly.
+#[test]
+fn cyclic_scc_parallel_theorems_and_decl_record_replay() {
+    let mod_a = "\
+import b;
+fn a_add(m: Nat, n: Nat) -> Nat {
+    match m { Zero => n, Succ(k, ih) => Succ(ih) }
+}
+theorem a_add_zero(n: Nat): a_add(n, 0) = n {
+    match n as λ z => a_add(z, 0) = z {
+        Zero => refl,
+        Succ(k, ih) => @Nat::cong_succ(a_add(k, 0), k, ih),
+    }
+}
+theorem a_add_succ(m: Nat, n: Nat): a_add(m, Succ(n)) = Succ(a_add(m, n)) {
+    match m as λ z => a_add(z, Succ(n)) = Succ(a_add(z, n)) {
+        Zero => refl,
+        Succ(k, ih) => @Nat::cong_succ(a_add(k, Succ(n)), Succ(a_add(k, n)), ih),
+    }
+}
+theorem a_uses_b(): b_double(2) = 4 { refl }
+theorem a_uses_b2(n: Nat): a_add(b_double(n), 0) = b_double(n) {
+    a_add_zero(b_double(n))
+}
+";
+    let mod_b = "\
+import a;
+fn b_double(n: Nat) -> Nat { a_add(n, n) }
+theorem b_double_zero(): b_double(0) = 0 { refl }
+theorem b_double_one(): b_double(1) = 2 { refl }
+theorem b_double_succ(n: Nat): b_double(Succ(n)) = Succ(Succ(b_double(n))) {
+    @Nat::cong_succ(a_add(n, Succ(n)), Succ(a_add(n, n)), a_add_succ(n, n))
+}
+theorem b_comm_zero(n: Nat): a_add(n, 0) = a_add(0, n) { a_add_zero(n) }
+";
+    let specs = [
+        ("a", mod_a, LintProfile::Default),
+        ("b", mod_b, LintProfile::Default),
+    ];
+
+    let mut e1 = elab_with(1);
+    let out1 = e1
+        .elab_cyclic_modules_cached(&specs, None, true)
+        .expect("serial cyclic SCC");
+
+    let mut e4 = elab_with(4);
+    let out4 = e4
+        .elab_cyclic_modules_cached(&specs, None, true)
+        .expect("parallel cyclic SCC");
+
+    assert_eq!(e4.psi(), e1.psi(), "cyclic SCC Ψ must match serial");
+    let w1: Vec<_> = out1.warnings.iter().map(|ws| warnings_of(ws)).collect();
+    let w4: Vec<_> = out4.warnings.iter().map(|ws| warnings_of(ws)).collect();
+    assert_eq!(w4, w1, "cyclic SCC warnings must match serial");
+    assert_eq!(out4.records.len(), out1.records.len());
+    assert_eq!(out4.elaborated_items, out1.elaborated_items);
+
+    // Replay the captured DeclRecords from the parallel run into a fresh
+    // Elaborator and verify exact Ψ equivalence and downstream usability.
+    let mut replayed = elab_with(1);
+    let mut old_to_new: BTreeMap<usize, usize> = BTreeMap::new();
+    let base_len = replayed.psi().bindings.len();
+    for p in 0..base_len {
+        old_to_new.insert(p, p);
+    }
+    for rec in &out4.records {
+        for offset in 0..rec.extension.len() {
+            let abs = rec.base_psi_len + offset;
+            old_to_new.insert(abs, abs);
+        }
+    }
+    let replayed_warns = replayed
+        .replay_scc_records(
+            &out4.scopes,
+            &out4.records,
+            &out4.reexport_aliases,
+            |_rec_idx, old_abs, _| old_to_new.get(&old_abs).copied(),
+        )
+        .expect("DeclRecords captured with parallel leaf theorems must replay cleanly");
+    let rw: Vec<_> = replayed_warns.iter().map(|ws| warnings_of(ws)).collect();
+    assert_eq!(rw, w1);
+    assert_eq!(replayed.psi(), e1.psi());
+
+    replayed
+        .elab_module_source(
+            "client",
+            "import a; import b;\ntheorem check_client(n: Nat): b_double(Succ(n)) = Succ(Succ(b_double(n))) { b_double_succ(n) }\n",
+        )
+        .expect("downstream client checks after replaying parallel SCC records");
+}
+
+/// `slice_replay` (`check_module_delta` / `check_module_delta_from`) with
+/// `theorem_workers = 4` produces byte-identical deltas and replays unchanged
+/// items after a proof edit.
+#[test]
+fn slice_replay_and_module_delta_match_serial_with_parallel_theorems() {
+    let base = "\
+fn add(m: Nat, n: Nat) -> Nat {
+    match m { Zero => n, Succ(k, ih) => Succ(ih) }
+}
+theorem t1(n: Nat): add(n, 0) = n {
+    match n as λ z => add(z, 0) = z {
+        Zero => refl,
+        Succ(k, ih) => @Nat::cong_succ(add(k, 0), k, ih),
+    }
+}
+theorem t2(): add(1, 2) = 3 { refl }
+theorem t3(n: Nat): add(0, n) = n { refl }
+fn after(n: Nat) -> Nat { add(n, 1) }
+";
+    let edited = "\
+fn add(m: Nat, n: Nat) -> Nat {
+    match m { Zero => n, Succ(k, ih) => Succ(ih) }
+}
+theorem t1(n: Nat): add(n, 0) = n {
+    @sym(n, add(n, 0), @sym(add(n, 0), n, match n as λ z => add(z, 0) = z {
+        Zero => refl,
+        Succ(k, ih) => @Nat::cong_succ(add(k, 0), k, ih),
+    }))
+}
+theorem t2(): add(1, 2) = 3 { refl }
+theorem t3(n: Nat): add(0, n) = n { refl }
+fn after(n: Nat) -> Nat { add(n, 1) }
+";
+
+    let mut e1 = elab_with(1);
+    let delta1 = e1
+        .check_module_delta("m", base, ModuleDependencyIdentity::default())
+        .expect("serial delta");
+
+    let mut e4 = elab_with(4);
+    let delta4 = e4
+        .check_module_delta("m", base, ModuleDependencyIdentity::default())
+        .expect("parallel delta");
+
+    assert_eq!(delta4.to_image_bytes(), delta1.to_image_bytes());
+    assert_eq!(delta4.items(), delta1.items());
+    assert_eq!(e4.psi(), e1.psi());
+
+    let mut inc4 = elab_with(4);
+    let (inc_delta, report) = inc4
+        .check_module_delta_from("m", edited, ModuleDependencyIdentity::default(), &delta4)
+        .expect("incremental parallel slice replay");
+    assert_eq!(report, SliceReport { replayed: 4, elaborated: 1, forced: 0 });
+
+    let mut fresh1 = elab_with(1);
+    let fresh_delta = fresh1
+        .check_module_delta("m", edited, ModuleDependencyIdentity::default())
+        .expect("fresh serial delta");
+    assert_eq!(inc_delta.to_image_bytes(), fresh_delta.to_image_bytes());
+    assert_eq!(inc_delta.items(), fresh_delta.items());
+}
+
+/// Real tactic/meta proof execution (`by` native tactic + goal holes) inside
+/// multiple leaf theorems actually runs concurrently across distinct OS worker
+/// threads and produces exact serial results.
+#[test]
+fn tactic_leaf_theorems_run_concurrently_and_match_serial() {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    use std::thread::ThreadId;
+    use std::time::{Duration, Instant};
+
+    use heather_elab::host::{Answer, NativeTactic, RExpr, Request, Step};
+
+    static SEEN_THREADS: OnceLock<Mutex<HashSet<ThreadId>>> = OnceLock::new();
+
+    struct AssumeLastRecorder;
+    impl NativeTactic for AssumeLastRecorder {
+        fn start(&mut self) -> Result<Step, String> {
+            let set = SEEN_THREADS.get_or_init(|| Mutex::new(HashSet::new()));
+            let tid = std::thread::current().id();
+            {
+                let mut guard = set.lock().unwrap();
+                guard.insert(tid);
+            }
+            // Brief spin/yield (capped at 200ms) so sibling workers overlap
+            // deterministically even on fast goals.
+            let deadline = Instant::now() + Duration::from_millis(200);
+            while Instant::now() < deadline {
+                if set.lock().unwrap().len() >= 2 {
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            Ok(Step::Ask(Request::Goal))
+        }
+
+        fn resume(&mut self, answer: Answer) -> Result<Step, String> {
+            match answer {
+                Answer::Goal(g) => {
+                    let h = g
+                        .locals
+                        .iter()
+                        .find(|l| l.name == "h")
+                        .ok_or("no local hypothesis `h`")?
+                        .id;
+                    Ok(Step::Done(RExpr::Local(h)))
+                }
+                other => Err(format!("unexpected answer: {other:?}")),
+            }
+        }
+    }
+
+    let src = "\
+fn add(m: Nat, n: Nat) -> Nat {
+    match m { Zero => n, Succ(k, ih) => Succ(ih) }
+}
+theorem tac_t1(h: add(1, 2) = 3): add(1, 2) = 3 { by assume_record }
+theorem tac_t2(n: Nat, h: add(0, n) = n): add(0, n) = n { by assume_record }
+theorem tac_t3(n: Nat, h: n = n): n = n { by assume_record }
+theorem tac_t4(h: add(2, 2) = 4): add(2, 2) = 4 { by assume_record }
+theorem tac_t5(n: Nat): add(n, 0) = n {
+    ?g
+    on ?g := match n as λ z => add(z, 0) = z {
+        Zero => refl,
+        Succ(k, ih) => @Nat::cong_succ(add(k, 0), k, ih),
+    };
+}
+theorem tac_t6(n: Nat): add(n, 0) = add(0, n) {
+    ?g
+    on ?g := tac_t5(n);
+}
+";
+    let mut e1 = elab_with(1);
+    e1.register_native_tactic("assume_record", || Box::new(AssumeLastRecorder));
+    SEEN_THREADS
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap()
+        .clear();
+    e1.elab_module_source("m", src).expect("serial");
+    assert_eq!(
+        SEEN_THREADS.get().unwrap().lock().unwrap().len(),
+        1,
+        "width 1 must run all leaf theorems on one thread"
+    );
+
+    SEEN_THREADS.get().unwrap().lock().unwrap().clear();
+    let mut e4 = elab_with(4);
+    e4.register_native_tactic("assume_record", || Box::new(AssumeLastRecorder));
+    e4.elab_module_source("m", src).expect("parallel");
+    let parallel_threads = SEEN_THREADS.get().unwrap().lock().unwrap().len();
+    assert!(
+        parallel_threads >= 2,
+        "expected >= 2 distinct OS threads to run leaf theorems concurrently, saw {parallel_threads}"
+    );
+    assert_eq!(e4.psi(), e1.psi());
+}

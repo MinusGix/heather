@@ -43,3 +43,5 @@ mod display_surface;
 mod csimp;
 #[path = "../order_independence.rs"]
 mod order_independence;
+#[path = "../parallel_theorems.rs"]
+mod parallel_theorems;

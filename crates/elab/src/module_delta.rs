@@ -1558,6 +1558,7 @@ impl DeltasMut<'_> {
                             lands_in_psi: true,
                             fuel: self.0.policy.fuel,
                             unsealed: Vec::new(),
+                            unseal_target: prefix.bindings.len(),
                             row: None,
                         });
                     }

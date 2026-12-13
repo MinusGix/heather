@@ -16,6 +16,7 @@
 //! retries. On already-ordered files, no `DemandNeed` ever fires (0 restarts).
 
 use std::cell::{Cell, RefCell};
+use std::sync::Arc;
 
 use heather_kernel::rc::Rc;
 use heather_syntax::ast::{File, OpFixity};
@@ -47,7 +48,7 @@ pub(crate) enum DemandNeed {
 /// Shared demand state installed on `ModulePass::demand` while the demand
 /// driver runs over one file (Stage 1b) or a cyclic multi-file SCC (Stage 1c).
 pub(crate) struct DemandContext {
-    pub(crate) index: DemandIndex,
+    pub(crate) index: Arc<DemandIndex>,
     statuses: RefCell<Vec<Vec<ItemStatus>>>,
     /// Active demand frames: `(member_items, display_label, span)`.
     stack: RefCell<Vec<(Vec<ItemId>, String, Span)>>,
@@ -82,7 +83,7 @@ impl DemandContext {
 
     /// Construct a demand context for a single module file (`Stage 1b`).
     pub(crate) fn for_file(module: &str, file: &File) -> Rc<Self> {
-        let index = DemandIndex::build_for_file(module, file);
+        let index = Arc::new(DemandIndex::build_for_file(module, file));
         let statuses = vec![vec![ItemStatus::Unvisited; file.items.len()]];
         Rc::new(Self {
             index,
@@ -100,12 +101,84 @@ impl DemandContext {
             .map(|&n| vec![ItemStatus::Unvisited; n])
             .collect();
         Rc::new(Self {
-            index,
+            index: Arc::new(index),
             statuses: RefCell::new(statuses),
             stack: RefCell::new(Vec::new()),
             pending: RefCell::new(None),
             paused: Cell::new(0),
         })
+    }
+
+    /// Snapshot the current item lifecycle statuses for a parallel leaf
+    /// theorem worker.
+    pub(crate) fn statuses_snapshot(&self) -> Vec<Vec<ItemStatus>> {
+        self.statuses.borrow().clone()
+    }
+
+    /// Build a worker-local [`DemandContext`] over a shared `Arc<DemandIndex>`
+    /// and a status snapshot so any forward reference inside a deferred
+    /// theorem body triggers `has_pending()` cleanly.
+    pub(crate) fn from_snapshot(
+        index: Arc<DemandIndex>,
+        statuses: Vec<Vec<ItemStatus>>,
+        active_id: ItemId,
+        label: String,
+        span: Span,
+    ) -> Rc<Self> {
+        let ctx = Rc::new(Self {
+            index,
+            statuses: RefCell::new(statuses),
+            stack: RefCell::new(Vec::new()),
+            pending: RefCell::new(None),
+            paused: Cell::new(0),
+        });
+        ctx.push_active(&[active_id], label, span);
+        ctx
+    }
+
+    /// Non-mutating check: whether `name` in `active_module` resolves to an
+    /// `Unvisited` static item (or lazy hook) in this demand context.
+    pub(crate) fn name_is_unvisited(&self, active_module: &str, name: &str) -> bool {
+        let Some(&in_mod) = self.index.by_name.get(active_module) else {
+            return false;
+        };
+        for include_tactics in [false, true] {
+            match self.lookup_in_index(in_mod, name, include_tactics) {
+                LookupOutcome::Found(entry) => {
+                    if self.status(entry.origin.item) == ItemStatus::Unvisited {
+                        return true;
+                    }
+                }
+                LookupOutcome::Ambiguous(entries) => {
+                    if entries
+                        .iter()
+                        .any(|e| self.status(e.origin.item) == ItemStatus::Unvisited)
+                    {
+                        return true;
+                    }
+                }
+                LookupOutcome::NeedsPrefixed(ids) => {
+                    if ids
+                        .iter()
+                        .any(|&id| self.status(id) == ItemStatus::Unvisited)
+                    {
+                        return true;
+                    }
+                }
+                LookupOutcome::NeedsGenerators(mods) => {
+                    if mods.iter().any(|&m| {
+                        self.index.modules[m]
+                            .generators
+                            .iter()
+                            .any(|&id| self.status(id) == ItemStatus::Unvisited)
+                    }) {
+                        return true;
+                    }
+                }
+                LookupOutcome::NotFound => {}
+            }
+        }
+        false
     }
 
     pub(crate) fn status(&self, id: ItemId) -> ItemStatus {

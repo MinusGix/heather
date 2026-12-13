@@ -105,6 +105,24 @@ impl NameLookup<'_> {
                 self.demand_with(|d, active, tac| d.check_lazy_name(active, name, tac));
                 NameRes::NotFound
             }
+            NameRes::Found(module) => {
+                if let Some(limit) = self.pass.psi_limit {
+                    let base = if self.names.declares(&module, name) {
+                        name
+                    } else {
+                        Self::base_name(name)
+                    };
+                    let origin = self.names.origin(&module, base).unwrap_or(module.as_str());
+                    if self
+                        .names
+                        .global(&qkey(origin, base))
+                        .is_some_and(|info| info.abs >= limit)
+                    {
+                        return NameRes::NotFound;
+                    }
+                }
+                NameRes::Found(module)
+            }
             other => other,
         }
     }
@@ -370,6 +388,15 @@ impl NameLookup<'_> {
     /// The duplicate-declaration test: a *module* never declares one name
     /// twice, while two modules may.
     pub(crate) fn own_declares(&self, name: &str, kinds: &[NameKind]) -> bool {
+        if let Some(limit) = self.pass.psi_limit
+            && kinds == [NameKind::Global]
+            && self
+                .names
+                .global(&qkey(self.names.module(), name))
+                .is_some_and(|info| info.abs >= limit)
+        {
+            return false;
+        }
         self.names.declares_own(self.names.module(), name, kinds)
     }
 

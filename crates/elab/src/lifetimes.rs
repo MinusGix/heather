@@ -59,6 +59,13 @@ pub(crate) struct ModulePass {
     /// Not shared by clones: a clone gets a fresh pool with the same worker
     /// count, like the rest of the transient scratch state.
     pub(crate) kernel_pool: pool::KernelPool,
+    /// Worker count for Stage 3 parallel leaf theorem elaboration
+    /// (`docs/language/package-order-independence-design.md` §7.3, §9 Stage 3).
+    /// `1` runs leaf theorem bodies serially inline; `> 1` elaborates eligible
+    /// leaf theorem proof bodies concurrently across worker threads over frozen
+    /// `CommittedWorld` snapshots and commits results in canonical order.
+    /// Like `kernel_pool`, clones start at `1` (only `Elaborator::fork` copies it).
+    pub(crate) theorem_workers: usize,
     /// The verdicts a discarded parallel pass earned, held for the serial
     /// replay that follows it (`docs/kernel/parallel-kernel-gate-design.md` §5.2).
     /// Empty everywhere else, and never inherited by a clone.
@@ -140,12 +147,17 @@ pub(crate) struct ModulePass {
     /// Shared across clones and untouched by `probe` / `roll_back_to` so a
     /// recorded demand always propagates back to the demand driver.
     pub(crate) demand: Option<Rc<crate::demand::DemandContext>>,
+    /// Exclusive upper bound on visible Ψ positions for a Stage 3 parallel
+    /// leaf theorem worker checking against a shared end-of-Phase-A
+    /// `CommittedWorld` snapshot (`None` everywhere else).
+    pub(crate) psi_limit: Option<u32>,
 }
 
 impl ModulePass {
     pub(crate) fn new() -> Self {
         ModulePass {
             kernel_pool: pool::KernelPool::default(),
+            theorem_workers: crate::default_theorem_workers(),
             kernel_replay: pool::ReplaySlot::default(),
             module_journal: module_delta::JournalSlot::new(),
             slice_plan: None,
@@ -162,6 +174,7 @@ impl ModulePass {
             decl_visibility: Cell::new(heather_syntax::Visibility::Public),
             export_proofs: None,
             demand: None,
+            psi_limit: None,
         }
     }
 
@@ -186,6 +199,7 @@ impl ModulePass {
     pub(crate) fn roll_back_to(&mut self, snapshot: ModulePass) {
         let ModulePass {
             kernel_pool: _,
+            theorem_workers: _,
             kernel_replay: _,
             module_journal,
             slice_plan,
@@ -204,6 +218,7 @@ impl ModulePass {
             export_proofs,
             // Kept live across rollbacks: the demand driver owns its lifetime.
             demand: _,
+            psi_limit,
         } = snapshot;
         let live = self.module_journal.take();
         self.module_journal = module_journal;
@@ -220,6 +235,7 @@ impl ModulePass {
         self.recursions = recursions;
         self.decl_visibility = decl_visibility;
         self.export_proofs = export_proofs;
+        self.psi_limit = psi_limit;
     }
 }
 
@@ -242,6 +258,8 @@ impl ModulePass {
         let ModulePass {
             // `submit` and `join` take `&mut`.
             kernel_pool: _,
+            // Set by `&mut` configuration.
+            theorem_workers: _,
             // Consulted only at the gate sites, which take `&mut`.
             kernel_replay: _,
             module_journal,
@@ -266,6 +284,8 @@ impl ModulePass {
             export_proofs: _,
             // Never rolled back by probes: a recorded demand must reach the driver.
             demand: _,
+            // Set once on a worker elaborator.
+            psi_limit: _,
         } = self;
         PassMark {
             warnings: warnings.borrow().len(),
@@ -306,6 +326,7 @@ impl Clone for ModulePass {
             // driver that wants a clone to run wide says so with
             // `set_kernel_workers` (`Elaborator::fork` does).
             kernel_pool: pool::KernelPool::inline(),
+            theorem_workers: 1,
             // Never inherited: the verdicts belong to the pass replaying them.
             kernel_replay: pool::ReplaySlot::default(),
             // Only the journal's lengths, which are what a rollback to this
@@ -325,6 +346,7 @@ impl Clone for ModulePass {
             decl_visibility: self.decl_visibility.clone(),
             export_proofs: self.export_proofs.clone(),
             demand: self.demand.clone(),
+            psi_limit: self.psi_limit,
         }
     }
 }

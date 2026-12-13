@@ -172,6 +172,9 @@ impl KernelGate for NoGate {
         false
     }
     fn accepted(&self, _psi: &GlobalCtx, _item: &GateItem<'_>, _unsealed: &[usize]) {}
+    fn fork_for_worker(&self) -> Option<Arc<dyn KernelGate>> {
+        Some(Arc::new(NoGate))
+    }
 }
 
 /// A gate that never admits the named declarations and never learns that

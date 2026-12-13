@@ -92,6 +92,27 @@ pub fn take_name_lookups() -> Option<std::collections::BTreeSet<String>> {
     QUERIED.with(|q| q.borrow_mut().take()).map(|noted| noted.into_iter().collect())
 }
 
+/// Whether this thread is currently recording name lookups.
+pub(crate) fn is_recording_name_lookups() -> bool {
+    RECORDING.with(|r| r.get())
+}
+
+/// Merge a worker thread's recorded name lookups into this thread's active record.
+pub(crate) fn merge_name_lookups(names: &std::collections::BTreeSet<String>) {
+    if !RECORDING.with(|r| r.get()) {
+        return;
+    }
+    QUERIED.with(|q| {
+        if let Some(set) = q.borrow_mut().as_mut() {
+            for name in names {
+                if !set.contains(name.as_str()) {
+                    set.insert(name.clone());
+                }
+            }
+        }
+    });
+}
+
 thread_local! {
     /// Which record [`QUERIED`] is: stepped whenever one starts or is taken,
     /// so that a lookup answered from a table ([`CommonClosure`]) knows
