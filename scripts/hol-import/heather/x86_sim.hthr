@@ -16,6 +16,7 @@ import hol_prelude;
 import x86isa;
 import x86_64;
 import x86_64_fetch;
+import x86_64_data_read;
 import relation;
 import x86_sim_flags;
 
@@ -68,6 +69,14 @@ fn sq_code_agrees<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAc
     ((a: BitVec(64)) → (b: BitVec(8)) → access.read_byte(memory, a) = Some(b) → ops.get_byte(s.mem)(a) = b)
     ∧ ((a: BitVec(64)) → access.executable(memory, a) = True →
         sq_allowed(SqExecute, ops.get_perm(s.perms)(a)) = True)
+}
+
+// Bytes Heather reads as data, the generated model holds and may read.
+fn sq_data_agrees<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, data: ByteReadAccess<Mh>,
+    memory: Mh, s: SqX86Machine<G, M, P, X>) → Type
+{
+    (a: BitVec(64)) → (b: BitVec(8)) → data.read(memory, a) = Some(b) →
+        ops.get_byte(s.mem)(a) = b ∧ sq_allowed(SqRead, ops.get_perm(s.perms)(a)) = True
 }
 
 theorem next_rip_one(a: BitVec(64)): next_rip(a, 1) = a.add((1: BitVec(64))) {
@@ -184,17 +193,18 @@ fn FlagsMatch(heather: Flags, generated: SqEflags) → Type {
 }
 
 record SqAgree<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>,
-    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>)
+    data: ByteReadAccess<Mh>, h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>)
 {
     regs: (r: Gpr) → ops.get_reg(s.regs)(r.sq()) = read_gpr(r, h.gprs),
     rip: s.rip = h.rip,
     flags: FlagsMatch(h.flags, s.flags),
     code: sq_code_agrees(ops, access, h.memory, s),
+    reads: sq_data_agrees(ops, data, h.memory, s),
 }
 
 // One step, simulated: Heather fetches and executes `decoded` from `h` to
 // `after`, the generated model steps `s` to `next`, and they agree again.
-record SimulatedStep<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>,
+record SimulatedStep<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>,
     cpu: SqX86Cpu, u: SqEflags, span: InstructionBytes, decoded: DecodedInstruction,
     h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>)
 {
@@ -202,7 +212,7 @@ record SimulatedStep<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: Fetc
     next: SqX86Machine<G, M, P, X>,
     heather: ExecuteFetched(access, span, decoded, h, Returned(after)),
     generated: sq_step_with(ops, cpu, u, s) = SqNext(next),
-    agree: SqAgree<Mh, G, M, P, X>(ops, access, after, next),
+    agree: SqAgree<Mh, G, M, P, X>(ops, access, data, after, next),
 }
 
 // ---------------------------------------------------------------------------
@@ -224,8 +234,8 @@ fn sq_register_next<G, M, P, X>(ops: SqX86Storage<G, M, P, X>, w: Bool, d: Gpr, 
 }
 
 theorem sq_regs_after<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, laws: SqRegisterLaws<G, M, P, X>(ops),
-    access: FetchAccess<Mh>, h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>,
-    agree: SqAgree<Mh, G, M, P, X>(ops, access, h, s), w: Bool, d: Gpr, v: BitVec(64), r: Gpr):
+    access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>,
+    agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s), w: Bool, d: Gpr, v: BitVec(64), r: Gpr):
     ops.get_reg(sq_put_if(ops, w, d, v, s.regs))(r.sq()) = read_gpr(r, written_if(w, d, v, h.gprs))
 {
     match w {
@@ -247,8 +257,8 @@ theorem sq_rip_after(a, b: BitVec(64), same: a = b, len: Nat):
 // model decodes the same bytes to `i`, whose execution writes `p.fst` and
 // sets `p.snd`; the values agree and the flags match.
 theorem register_step_simulated<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>,
-    laws: SqRegisterLaws<G, M, P, X>(ops), access: FetchAccess<Mh>, cpu: SqX86Cpu, u: SqEflags,
-    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, h, s),
+    laws: SqRegisterLaws<G, M, P, X>(ops), access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, cpu: SqX86Cpu, u: SqEflags,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s),
     first: BitVec(8), more: List<BitVec(8)>, extra: Nat, fits: extra + Succ(more.len()) = 15,
     decoded: DecodedInstruction,
     fetched: FetchedFrom(access, h.memory, InstructionBytes(start := h.rip, bytes := Cons(first, more))),
@@ -262,7 +272,7 @@ theorem register_step_simulated<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>,
     p: Pair<BitVec(64), SqEflags>,
     sq_executes: sq_execute_with(ops, cpu, u, i, decoded.length, s) = SqNext(sq_register_next(ops, w, d, decoded.length, s, p)),
     value: p.fst = v, flags: FlagsMatch(hflags, p.snd)):
-    SimulatedStep<Mh, G, M, P, X>(ops, access, cpu, u, InstructionBytes(start := h.rip, bytes := Cons(first, more)), decoded, h, s)
+    SimulatedStep<Mh, G, M, P, X>(ops, access, data, cpu, u, InstructionBytes(start := h.rip, bytes := Cons(first, more)), decoded, h, s)
 {
     let other = p.snd.with_defined(hflags.defined);
     let after = MachineState<Mh>(gprs := written_if(w, d, v, h.gprs), flags := other,
@@ -287,11 +297,12 @@ theorem register_step_simulated<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>,
         heather := ⟨fetched, ⟨refl, ⟨decodes, ⟨reads, outcome⟩⟩⟩⟩,
         generated := stepped,
         agree := SqAgree(
-            regs := λ r => trans(sq_regs_after(ops, laws, access, h, s, agree, w, d, p.fst, r),
+            regs := λ r => trans(sq_regs_after(ops, laws, access, data, h, s, agree, w, d, p.fst, r),
                 cong_fn(λ (x: BitVec(64)) => read_gpr(r, written_if(w, d, x, h.gprs)), value)),
             rip := sq_rip_after(s.rip, h.rip, agree.rip, decoded.length),
             flags := other.fill_self(),
-            code := agree.code))
+            code := agree.code,
+            reads := agree.reads))
 }
 
 // ---------------------------------------------------------------------------
@@ -317,19 +328,59 @@ fn SqFunctionalMachine() → Type {
 
 fn sq_byte_or_zero(read: Option<BitVec(8)>) → BitVec(8) { match read { Some(b) => b, None => BitVec::zero() } }
 
-fn sq_of_heather<Mh>(access: FetchAccess<Mh>, h: MachineState<Mh>, rest: SqFunctionalMachine()) → SqFunctionalMachine() {
+// One memory from Heather's two views of it: the data byte where there is
+// one, the fetched byte otherwise.
+fn sq_byte_of(data_read, fetch_read: Option<BitVec(8)>) → BitVec(8) {
+    match data_read { Some(b) => b, None => sq_byte_or_zero(fetch_read) }
+}
+
+// Readable where Heather reads data or fetches, executable where it
+// fetches, never writable (stores come with their own laws).
+fn sq_perm_of(data_read: Option<BitVec(8)>, executable: Bool) → SqPerm {
+    SqPerm(match data_read { Some(_) => True, None => executable }, False, executable)
+}
+
+theorem sq_byte_of_data(data_read, fetch_read: Option<BitVec(8)>, b: BitVec(8), present: data_read = Some(b)):
+    sq_byte_of(data_read, fetch_read) = b { rewrite(present, refl) }
+
+theorem sq_byte_of_fetch(data_read, fetch_read: Option<BitVec(8)>, b: BitVec(8), present: fetch_read = Some(b),
+    coherent: (c: BitVec(8)) → data_read = Some(c) → b = c): sq_byte_of(data_read, fetch_read) = b
+{
+    (match data_read as λ o => ((c: BitVec(8)) → o = Some(c) → b = c) → sq_byte_of(o, fetch_read) = b {
+        Some(c) => λ same => sym(same(c, refl)),
+        None => λ _ => rewrite(present, refl),
+    })(coherent)
+}
+
+theorem sq_perm_of_exec(data_read: Option<BitVec(8)>, executable: Bool, allowed: executable = True):
+    sq_allowed(SqExecute, sq_perm_of(data_read, executable)) = True
+{
+    rewrite(allowed, match data_read { Some(_) => refl, None => refl })
+}
+
+theorem sq_perm_of_read(data_read: Option<BitVec(8)>, executable: Bool, b: BitVec(8), present: data_read = Some(b)):
+    sq_allowed(SqRead, sq_perm_of(data_read, executable)) = True { rewrite(present, refl) }
+
+// Heather's two views agree where both have a byte: the one hypothesis a
+// single generated memory needs.
+fn ViewsCoherent<Mh>(access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, memory: Mh) → Type {
+    (a: BitVec(64)) → (b, c: BitVec(8)) → access.read_byte(memory, a) = Some(b) → data.read(memory, a) = Some(c) → b = c
+}
+
+fn sq_of_heather<Mh>(access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, h: MachineState<Mh>, rest: SqFunctionalMachine()) → SqFunctionalMachine() {
     rest with {
         regs = λ (q: BitVec(4)) => read_gpr(Gpr::of_sq(q), h.gprs),
         rip = h.rip,
         flags = SqEflags(h.flags.cf, h.flags.pf, h.flags.af, h.flags.zf, h.flags.sf, h.flags.of),
-        mem = λ (a: BitVec(64)) => sq_byte_or_zero(access.read_byte(h.memory, a)),
-        perms = λ (a: BitVec(64)) => SqPerm(access.executable(h.memory, a), False, access.executable(h.memory, a)),
+        mem = λ (a: BitVec(64)) => sq_byte_of(data.read(h.memory, a), access.read_byte(h.memory, a)),
+        perms = λ (a: BitVec(64)) => sq_perm_of(data.read(h.memory, a), access.executable(h.memory, a)),
     }
 }
 
-theorem sq_of_heather_agrees<Mh>(access: FetchAccess<Mh>, h: MachineState<Mh>, rest: SqFunctionalMachine()):
+theorem sq_of_heather_agrees<Mh>(access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, h: MachineState<Mh>,
+    rest: SqFunctionalMachine(), coherent: ViewsCoherent(access, data, h.memory)):
     SqAgree<Mh, BitVec(4) → BitVec(64), BitVec(64) → BitVec(8), BitVec(64) → SqPerm, BitVec(4) → BitVec(128)>(
-        sq_functional_storage, access, h, sq_of_heather(access, h, rest))
+        sq_functional_storage, access, data, h, sq_of_heather(access, data, h, rest))
 {
     let d = h.flags.defined;
     SqAgree(
@@ -338,6 +389,9 @@ theorem sq_of_heather_agrees<Mh>(access: FetchAccess<Mh>, h: MachineState<Mh>, r
         flags := Flags::fields_eq(d,
             keep_defined_self(d.cf, h.flags.cf), keep_defined_self(d.pf, h.flags.pf), keep_defined_self(d.af, h.flags.af),
             keep_defined_self(d.zf, h.flags.zf), keep_defined_self(d.sf, h.flags.sf), keep_defined_self(d.of, h.flags.of)),
-        code := ⟨λ a b present => j(sym(present), λ o _ => sq_byte_or_zero(o) = b, refl),
-            λ a allowed => j(sym(allowed), λ x _ => sq_allowed(SqExecute, SqPerm(x, False, x)) = True, refl)⟩)
+        code := ⟨λ a b present => sq_byte_of_fetch(data.read(h.memory, a), access.read_byte(h.memory, a), b, present,
+                λ c other => coherent(a, b, c, present, other)),
+            λ a allowed => sq_perm_of_exec(data.read(h.memory, a), access.executable(h.memory, a), allowed)⟩,
+        reads := λ a b present => ⟨sq_byte_of_data(data.read(h.memory, a), access.read_byte(h.memory, a), b, present),
+            sq_perm_of_read(data.read(h.memory, a), access.executable(h.memory, a), b, present)⟩)
 }

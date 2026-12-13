@@ -15,6 +15,7 @@ import hol_prelude;
 import x86isa;
 import x86_64;
 import x86_64_fetch;
+import x86_64_data_read;
 import x86_sim_flags;
 import x86_sim;
 
@@ -140,8 +141,8 @@ theorem RrAlu::sq_executes<G, M, P, X>(self op: RrAlu, ops: SqX86Storage<G, M, P
 }
 
 // A register read through the generated 64-bit operand mask.
-theorem sq_read64<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>,
-    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, h, s), r: Gpr):
+theorem sq_read64<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s), r: Gpr):
     ops.get_reg(s.regs)(r.sq()).band(sq_size_mask(SqS64)) = read_gpr(r, h.gprs)
 {
     trans(BitVec::band_all_ones_r(64, ops.get_reg(s.regs)(r.sq())), agree.regs(r))
@@ -149,14 +150,14 @@ theorem sq_read64<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAc
 
 // One ALU operation on two registers, from bytes both decoders read as it.
 theorem RrAlu::simulated<Mh, G, M, P, X>(self op: RrAlu, d, src: Gpr, ops: SqX86Storage<G, M, P, X>,
-    laws: SqRegisterLaws<G, M, P, X>(ops), access: FetchAccess<Mh>, cpu: SqX86Cpu, u: SqEflags,
-    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, h, s),
+    laws: SqRegisterLaws<G, M, P, X>(ops), access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, cpu: SqX86Cpu, u: SqEflags,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s),
     first: BitVec(8), more: List<BitVec(8)>, extra: Nat, fits: extra + Succ(more.len()) = 15,
     fetched: FetchedFrom(access, h.memory, InstructionBytes(start := h.rip, bytes := Cons(first, more))),
     decodes: DecodedAt(InstructionBytes(start := h.rip, bytes := Cons(first, more)), decoded_rr(op.instruction(d, src))),
     sq_decodes: (tail: List<BitVec(8)>) → sq_decode(Cons(first, more).append(tail))
         = SqDecodedC(SqBinopC(op.sq(), SqS64, SqRmReg(d.sq()), SqRmReg(src.sq())), 3)):
-    SimulatedStep<Mh, G, M, P, X>(ops, access, cpu, u, InstructionBytes(start := h.rip, bytes := Cons(first, more)),
+    SimulatedStep<Mh, G, M, P, X>(ops, access, data, cpu, u, InstructionBytes(start := h.rip, bytes := Cons(first, more)),
         decoded_rr(op.instruction(d, src)), h, s)
 {
     let a = read_gpr(d, h.gprs);
@@ -165,10 +166,10 @@ theorem RrAlu::simulated<Mh, G, M, P, X>(self op: RrAlu, d, src: Gpr, ops: SqX86
     let c = s.flags.cf;
     let executes = trans(op.sq_executes(ops, cpu, u, d, src, 3, s),
         trans(cong_fn(λ (x: BitVec(64)) => SqNext(sq_register_next(ops, op.writes(), d, 3, s,
-                sq_binop_result(u, c, SqS64, op.sq(), x, gb))), sq_read64(ops, access, h, s, agree, d)),
+                sq_binop_result(u, c, SqS64, op.sq(), x, gb))), sq_read64(ops, access, data, h, s, agree, d)),
             cong_fn(λ (y: BitVec(64)) => SqNext(sq_register_next(ops, op.writes(), d, 3, s,
-                sq_binop_result(u, c, SqS64, op.sq(), a, y))), sq_read64(ops, access, h, s, agree, src))));
-    register_step_simulated(ops, laws, access, cpu, u, h, s, agree, first, more, extra, fits,
+                sq_binop_result(u, c, SqS64, op.sq(), a, y))), sq_read64(ops, access, data, h, s, agree, src))));
+    register_step_simulated(ops, laws, access, data, cpu, u, h, s, agree, first, more, extra, fits,
         decoded_rr(op.instruction(d, src)), fetched, decodes,
         op.reads(d, src, h.flags.defined), op.safe(d, src, h.gprs),
         op.writes(), d, op.result(a, b), op.flags(a, b), op.executes(d, src, h.gprs, h.flags),
@@ -179,22 +180,22 @@ theorem RrAlu::simulated<Mh, G, M, P, X>(self op: RrAlu, d, src: Gpr, ops: SqX86
 
 // MOV between registers: the source written to the destination, flags kept.
 theorem mov_rr_simulated<Mh, G, M, P, X>(d, src: Gpr, ops: SqX86Storage<G, M, P, X>,
-    laws: SqRegisterLaws<G, M, P, X>(ops), access: FetchAccess<Mh>, cpu: SqX86Cpu, u: SqEflags,
-    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, h, s),
+    laws: SqRegisterLaws<G, M, P, X>(ops), access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, cpu: SqX86Cpu, u: SqEflags,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s),
     first: BitVec(8), more: List<BitVec(8)>, extra: Nat, fits: extra + Succ(more.len()) = 15,
     fetched: FetchedFrom(access, h.memory, InstructionBytes(start := h.rip, bytes := Cons(first, more))),
     decodes: DecodedAt(InstructionBytes(start := h.rip, bytes := Cons(first, more)), decoded_rr(MovRR(d, src))),
     sq_decodes: (tail: List<BitVec(8)>) → sq_decode(Cons(first, more).append(tail))
         = SqDecodedC(SqMov(SqS64, SqRmReg(d.sq()), SqRmReg(src.sq())), 3)):
-    SimulatedStep<Mh, G, M, P, X>(ops, access, cpu, u, InstructionBytes(start := h.rip, bytes := Cons(first, more)),
+    SimulatedStep<Mh, G, M, P, X>(ops, access, data, cpu, u, InstructionBytes(start := h.rip, bytes := Cons(first, more)),
         decoded_rr(MovRR(d, src)), h, s)
 {
     let b = read_gpr(src, h.gprs);
     let executes: (sq_execute_with(ops, cpu, u, SqMov(SqS64, SqRmReg(d.sq()), SqRmReg(src.sq())), 3, s)
             = SqNext(sq_register_next(ops, True, d, 3, s, Pair(b, s.flags)))) =
         cong_fn(λ (y: BitVec(64)) => SqNext(sq_register_next(ops, True, d, 3, s, Pair(y, s.flags))),
-            sq_read64(ops, access, h, s, agree, src));
-    register_step_simulated(ops, laws, access, cpu, u, h, s, agree, first, more, extra, fits,
+            sq_read64(ops, access, data, h, s, agree, src));
+    register_step_simulated(ops, laws, access, data, cpu, u, h, s, agree, first, more, extra, fits,
         decoded_rr(MovRR(d, src)), fetched, decodes, refl, refl,
         True, d, b, h.flags, refl,
         SqMov(SqS64, SqRmReg(d.sq()), SqRmReg(src.sq())), sq_decodes,
@@ -342,49 +343,49 @@ theorem RrOpcode::decoded_at(self form: RrOpcode, rm, reg: Gpr, start: BitVec(64
 // states that agree again. Generic in the generated model's storage (given
 // its register laws), the CPU features, and the undefined-flag choice `u`.
 theorem rr_simulated<Mh, G, M, P, X>(form: RrOpcode, rm, reg: Gpr, ops: SqX86Storage<G, M, P, X>,
-    laws: SqRegisterLaws<G, M, P, X>(ops), access: FetchAccess<Mh>, cpu: SqX86Cpu, u: SqEflags,
-    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, h, s),
+    laws: SqRegisterLaws<G, M, P, X>(ops), access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, cpu: SqX86Cpu, u: SqEflags,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s),
     fetched: FetchedFrom(access, h.memory, InstructionBytes(start := h.rip, bytes := rr_bytes(rr_opcode_nat(form), rm, reg)))):
-    SimulatedStep<Mh, G, M, P, X>(ops, access, cpu, u,
+    SimulatedStep<Mh, G, M, P, X>(ops, access, data, cpu, u,
         InstructionBytes(start := h.rip, bytes := rr_bytes(rr_opcode_nat(form), rm, reg)),
         decoded_rr(rr_opcode_instruction(form, rm, reg)), h, s)
 {
     let first = rex_w_rr(rm, reg);
     match form {
-        AddRmReg => RrAlu::simulated(RrAdd, rm, reg, ops, laws, access, cpu, u, h, s, agree, first,
+        AddRmReg => RrAlu::simulated(RrAdd, rm, reg, ops, laws, access, data, cpu, u, h, s, agree, first,
             [BitVec::ofNat(1), modrm_rr(rm, reg)], 12, refl, fetched,
             AddRmReg.decoded_at(rm, reg, h.rip), λ tail => AddRmReg.sq_decodes(rm, reg, tail)),
-        AddRegRm => RrAlu::simulated(RrAdd, reg, rm, ops, laws, access, cpu, u, h, s, agree, first,
+        AddRegRm => RrAlu::simulated(RrAdd, reg, rm, ops, laws, access, data, cpu, u, h, s, agree, first,
             [BitVec::ofNat(3), modrm_rr(rm, reg)], 12, refl, fetched,
             AddRegRm.decoded_at(rm, reg, h.rip), λ tail => AddRegRm.sq_decodes(rm, reg, tail)),
-        SubRmReg => RrAlu::simulated(RrSub, rm, reg, ops, laws, access, cpu, u, h, s, agree, first,
+        SubRmReg => RrAlu::simulated(RrSub, rm, reg, ops, laws, access, data, cpu, u, h, s, agree, first,
             [BitVec::ofNat(0x29), modrm_rr(rm, reg)], 12, refl, fetched,
             SubRmReg.decoded_at(rm, reg, h.rip), λ tail => SubRmReg.sq_decodes(rm, reg, tail)),
-        SubRegRm => RrAlu::simulated(RrSub, reg, rm, ops, laws, access, cpu, u, h, s, agree, first,
+        SubRegRm => RrAlu::simulated(RrSub, reg, rm, ops, laws, access, data, cpu, u, h, s, agree, first,
             [BitVec::ofNat(0x2b), modrm_rr(rm, reg)], 12, refl, fetched,
             SubRegRm.decoded_at(rm, reg, h.rip), λ tail => SubRegRm.sq_decodes(rm, reg, tail)),
-        AndRmReg => RrAlu::simulated(RrAnd, rm, reg, ops, laws, access, cpu, u, h, s, agree, first,
+        AndRmReg => RrAlu::simulated(RrAnd, rm, reg, ops, laws, access, data, cpu, u, h, s, agree, first,
             [BitVec::ofNat(0x21), modrm_rr(rm, reg)], 12, refl, fetched,
             AndRmReg.decoded_at(rm, reg, h.rip), λ tail => AndRmReg.sq_decodes(rm, reg, tail)),
-        OrRmReg => RrAlu::simulated(RrOr, rm, reg, ops, laws, access, cpu, u, h, s, agree, first,
+        OrRmReg => RrAlu::simulated(RrOr, rm, reg, ops, laws, access, data, cpu, u, h, s, agree, first,
             [BitVec::ofNat(0x9), modrm_rr(rm, reg)], 12, refl, fetched,
             OrRmReg.decoded_at(rm, reg, h.rip), λ tail => OrRmReg.sq_decodes(rm, reg, tail)),
-        XorRmReg => RrAlu::simulated(RrXor, rm, reg, ops, laws, access, cpu, u, h, s, agree, first,
+        XorRmReg => RrAlu::simulated(RrXor, rm, reg, ops, laws, access, data, cpu, u, h, s, agree, first,
             [BitVec::ofNat(0x31), modrm_rr(rm, reg)], 12, refl, fetched,
             XorRmReg.decoded_at(rm, reg, h.rip), λ tail => XorRmReg.sq_decodes(rm, reg, tail)),
-        CmpRmReg => RrAlu::simulated(RrCmp, rm, reg, ops, laws, access, cpu, u, h, s, agree, first,
+        CmpRmReg => RrAlu::simulated(RrCmp, rm, reg, ops, laws, access, data, cpu, u, h, s, agree, first,
             [BitVec::ofNat(0x39), modrm_rr(rm, reg)], 12, refl, fetched,
             CmpRmReg.decoded_at(rm, reg, h.rip), λ tail => CmpRmReg.sq_decodes(rm, reg, tail)),
-        CmpRegRm => RrAlu::simulated(RrCmp, reg, rm, ops, laws, access, cpu, u, h, s, agree, first,
+        CmpRegRm => RrAlu::simulated(RrCmp, reg, rm, ops, laws, access, data, cpu, u, h, s, agree, first,
             [BitVec::ofNat(0x3b), modrm_rr(rm, reg)], 12, refl, fetched,
             CmpRegRm.decoded_at(rm, reg, h.rip), λ tail => CmpRegRm.sq_decodes(rm, reg, tail)),
-        TestRmReg => RrAlu::simulated(RrTest, rm, reg, ops, laws, access, cpu, u, h, s, agree, first,
+        TestRmReg => RrAlu::simulated(RrTest, rm, reg, ops, laws, access, data, cpu, u, h, s, agree, first,
             [BitVec::ofNat(0x85), modrm_rr(rm, reg)], 12, refl, fetched,
             TestRmReg.decoded_at(rm, reg, h.rip), λ tail => TestRmReg.sq_decodes(rm, reg, tail)),
-        MovRmReg => mov_rr_simulated(rm, reg, ops, laws, access, cpu, u, h, s, agree, first,
+        MovRmReg => mov_rr_simulated(rm, reg, ops, laws, access, data, cpu, u, h, s, agree, first,
             [BitVec::ofNat(0x89), modrm_rr(rm, reg)], 12, refl, fetched,
             MovRmReg.decoded_at(rm, reg, h.rip), λ tail => MovRmReg.sq_decodes(rm, reg, tail)),
-        MovRegRm => mov_rr_simulated(reg, rm, ops, laws, access, cpu, u, h, s, agree, first,
+        MovRegRm => mov_rr_simulated(reg, rm, ops, laws, access, data, cpu, u, h, s, agree, first,
             [BitVec::ofNat(0x8b), modrm_rr(rm, reg)], 12, refl, fetched,
             MovRegRm.decoded_at(rm, reg, h.rip), λ tail => MovRegRm.sq_decodes(rm, reg, tail)),
     }
@@ -392,35 +393,35 @@ theorem rr_simulated<Mh, G, M, P, X>(form: RrOpcode, rm, reg: Gpr, ops: SqX86Sto
 
 // The issue's statement: ADD r/m64, r64 (01 /r).
 theorem add_rr_simulated<Mh, G, M, P, X>(rm, reg: Gpr, ops: SqX86Storage<G, M, P, X>,
-    laws: SqRegisterLaws<G, M, P, X>(ops), access: FetchAccess<Mh>, cpu: SqX86Cpu, u: SqEflags,
-    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, h, s),
+    laws: SqRegisterLaws<G, M, P, X>(ops), access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, cpu: SqX86Cpu, u: SqEflags,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s),
     fetched: FetchedFrom(access, h.memory, InstructionBytes(start := h.rip, bytes := rr_bytes(1, rm, reg)))):
-    SimulatedStep<Mh, G, M, P, X>(ops, access, cpu, u, InstructionBytes(start := h.rip, bytes := rr_bytes(1, rm, reg)),
+    SimulatedStep<Mh, G, M, P, X>(ops, access, data, cpu, u, InstructionBytes(start := h.rip, bytes := rr_bytes(1, rm, reg)),
         decoded_rr(AddRR(rm, reg)), h, s)
 {
-    rr_simulated(AddRmReg, rm, reg, ops, laws, access, cpu, u, h, s, agree, fetched)
+    rr_simulated(AddRmReg, rm, reg, ops, laws, access, data, cpu, u, h, s, agree, fetched)
 }
 
 // The same on the generated model's own step (`sq_step_`, its functional
-// storage), from the generated state `sq_of_heather` builds: no hypothesis
-// left about the generated side.
-theorem rr_simulated_functional<Mh>(form: RrOpcode, rm, reg: Gpr, access: FetchAccess<Mh>,
-    cpu: SqX86Cpu, u: SqEflags, h: MachineState<Mh>, rest: SqFunctionalMachine(),
+// storage), from the generated state `sq_of_heather` builds: nothing left
+// to assume of the generated side but that Heather's two byte views agree.
+theorem rr_simulated_functional<Mh>(form: RrOpcode, rm, reg: Gpr, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>,
+    cpu: SqX86Cpu, u: SqEflags, h: MachineState<Mh>, rest: SqFunctionalMachine(), coherent: ViewsCoherent(access, data, h.memory),
     fetched: FetchedFrom(access, h.memory, InstructionBytes(start := h.rip, bytes := rr_bytes(rr_opcode_nat(form), rm, reg)))):
     SimulatedStep<Mh, BitVec(4) → BitVec(64), BitVec(64) → BitVec(8), BitVec(64) → SqPerm, BitVec(4) → BitVec(128)>(
-        sq_functional_storage, access, cpu, u,
+        sq_functional_storage, access, data, cpu, u,
         InstructionBytes(start := h.rip, bytes := rr_bytes(rr_opcode_nat(form), rm, reg)),
-        decoded_rr(rr_opcode_instruction(form, rm, reg)), h, sq_of_heather(access, h, rest))
+        decoded_rr(rr_opcode_instruction(form, rm, reg)), h, sq_of_heather(access, data, h, rest))
 {
-    rr_simulated(form, rm, reg, sq_functional_storage, sq_functional_register_laws(), access, cpu, u, h,
-        sq_of_heather(access, h, rest), sq_of_heather_agrees(access, h, rest), fetched)
+    rr_simulated(form, rm, reg, sq_functional_storage, sq_functional_register_laws(), access, data, cpu, u, h,
+        sq_of_heather(access, data, h, rest), sq_of_heather_agrees(access, data, h, rest, coherent), fetched)
 }
 
-theorem rr_step_functional<Mh>(form: RrOpcode, rm, reg: Gpr, access: FetchAccess<Mh>,
-    cpu: SqX86Cpu, u: SqEflags, h: MachineState<Mh>, rest: SqFunctionalMachine(),
+theorem rr_step_functional<Mh>(form: RrOpcode, rm, reg: Gpr, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>,
+    cpu: SqX86Cpu, u: SqEflags, h: MachineState<Mh>, rest: SqFunctionalMachine(), coherent: ViewsCoherent(access, data, h.memory),
     fetched: FetchedFrom(access, h.memory, InstructionBytes(start := h.rip, bytes := rr_bytes(rr_opcode_nat(form), rm, reg)))):
-    sq_step_(cpu, u, sq_of_heather(access, h, rest))
-        = SqNext(rr_simulated_functional(form, rm, reg, access, cpu, u, h, rest, fetched).next)
+    sq_step_(cpu, u, sq_of_heather(access, data, h, rest))
+        = SqNext(rr_simulated_functional(form, rm, reg, access, data, cpu, u, h, rest, coherent, fetched).next)
 {
-    rr_simulated_functional(form, rm, reg, access, cpu, u, h, rest, fetched).generated
+    rr_simulated_functional(form, rm, reg, access, data, cpu, u, h, rest, coherent, fetched).generated
 }

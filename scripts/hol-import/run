@@ -110,7 +110,9 @@ case $tier in
     for t in $(targets "$@"); do
       (cd "$repo" && "$HEATHER" check "$V/$(module "$t").hthr" --limits dev,cpu=900 -L lib -L "$here/heather" -L "$V" --cache)
       if [ "$t" = x86 ]; then
-        (cd "$repo" && "$HEATHER" check "$here/heather/x86_sim_rr.hthr" --limits dev,cpu=900 -L lib -L "$here/heather" -L "$V" --cache)
+        for f in x86_sim_rr x86_sim_runs; do
+          (cd "$repo" && "$HEATHER" check "$here/heather/$f.hthr" --limits dev,cpu=900 -L lib -L "$here/heather" -L "$V" --cache)
+        done
       fi
     done
     ;;

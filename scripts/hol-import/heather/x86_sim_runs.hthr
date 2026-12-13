@@ -1,0 +1,201 @@
+// The endpoint of the x86-64 simulation: every run of `MachineRuns` (the
+// step relation compiled programs are proved against, x86_64_stack) from a
+// state the generated model agrees with is a run of the generated model, to
+// a state that agrees again, for every undefined-flag oracle
+// (issues/x86-execute-rule-against-generated-step.md). Compiler theorems
+// that end in `MachineRuns` or `MachineSteps` transfer through it unchanged.
+//
+// What it rests on is one obligation per fetched form (`FormSimulated`),
+// collected by `machine_simulated_of_forms`: the match over `StepForm` is
+// where coverage is checked, so a form added to Heather without its
+// simulation does not check. SYSCALL is excluded by `MachineStep` itself;
+// the combined machine hands it to the Linux model.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import bitvec;
+import relation;
+import transition;
+import hol_prelude;
+import x86isa;
+import x86_64;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_step_forms;
+import x86_sim;
+
+// ---------------------------------------------------------------------------
+// Agreement looks only at the defined state.
+
+theorem keep_defined_respects(d1, d2, a, b, x: Bool, same_mask: d1 = d2,
+    same_value: keep_defined(d1, a, False) = keep_defined(d2, b, False), matches: keep_defined(d1, a, x) = x):
+    keep_defined(d2, b, x) = x
+{
+    (match d1 as λ e => e = d2 → keep_defined(e, a, False) = keep_defined(d2, b, False) → keep_defined(e, a, x) = x →
+        keep_defined(d2, b, x) = x {
+        True => match d2 {
+            True => λ _ (v: a = b) (m: a = x) => trans(sym(v), m),
+            False => λ no => absurd(no),
+        },
+        False => match d2 {
+            True => λ no => absurd(no),
+            False => λ _ _ _ => refl,
+        },
+    })(same_mask, same_value, matches)
+}
+
+theorem FlagsMatch::respects(f, g: Flags, x: SqEflags, same: f.erase() = g.erase(), matches: FlagsMatch(f, x)):
+    FlagsMatch(g, x)
+{
+    let mask: (f.defined = g.defined) = cong_fn(λ (e: Flags) => e.defined, same);
+    let field = λ (pick: Flags → Bool) (mpick: DefinedFlags → Bool) (xv: Bool)
+        (vsame: keep_defined(mpick(f.defined), pick(f), False) = keep_defined(mpick(g.defined), pick(g), False))
+        (m: keep_defined(mpick(f.defined), pick(f), xv) = xv) =>
+        keep_defined_respects(mpick(f.defined), mpick(g.defined), pick(f), pick(g), xv,
+            cong_fn(mpick, mask), vsame, m);
+    let fm = λ (pick: Flags → Bool) => cong_fn(pick, matches);
+    let fs = λ (pick: Flags → Bool) => cong_fn(pick, same);
+    Flags::fields_eq(g.defined,
+        field(λ e => e.cf, λ d => d.cf, x.cf, fs(λ e => e.cf), fm(λ e => e.cf)),
+        field(λ e => e.pf, λ d => d.pf, x.pf, fs(λ e => e.pf), fm(λ e => e.pf)),
+        field(λ e => e.af, λ d => d.af, x.af, fs(λ e => e.af), fm(λ e => e.af)),
+        field(λ e => e.zf, λ d => d.zf, x.zf, fs(λ e => e.zf), fm(λ e => e.zf)),
+        field(λ e => e.sf, λ d => d.sf, x.sf, fs(λ e => e.sf), fm(λ e => e.sf)),
+        field(λ e => e.of, λ d => d.of, x.of_, fs(λ e => e.of), fm(λ e => e.of)))
+}
+
+theorem SqAgree::respects<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>,
+    data: ByteReadAccess<Mh>, h, h2: MachineState<Mh>, s: SqX86Machine<G, M, P, X>,
+    agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s), same: SameDefinedState<Mh>(h, h2)):
+    SqAgree<Mh, G, M, P, X>(ops, access, data, h2, s)
+{
+    let memory = SameDefinedState::memory(same);
+    SqAgree(
+        regs := λ r => trans(agree.regs(r), cong_fn(λ (g: Gprs) => read_gpr(r, g), SameDefinedState::gprs(same))),
+        rip := trans(agree.rip, SameDefinedState::rip(same)),
+        flags := FlagsMatch::respects(h.flags, h2.flags, s.flags,
+            cong_fn(λ (state: MachineState<Mh>) => state.flags, same), agree.flags),
+        code := j(memory, λ m _ => sq_code_agrees(ops, access, m, s), agree.code),
+        reads := j(memory, λ m _ => sq_data_agrees(ops, data, m, s), agree.reads))
+}
+
+// ---------------------------------------------------------------------------
+// The generated model's runs: `n` steps, the oracle `us(i)` supplying the
+// undefined flags of the i-th.
+
+fn sq_run_from<G, M, P, X>(ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, first: SqX86Result<SqX86Machine<G, M, P, X>>,
+    rest: SqX86Machine<G, M, P, X> → SqX86Result<SqX86Machine<G, M, P, X>>) → SqX86Result<SqX86Machine<G, M, P, X>>
+{
+    match first { SqNext(t) => rest(t), SqFault(f) => SqFault(f) }
+}
+
+fn sq_run<G, M, P, X>(ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, n: Nat) →
+    (Nat → SqEflags) → SqX86Machine<G, M, P, X> → SqX86Result<SqX86Machine<G, M, P, X>>
+{
+    match n {
+        Zero => λ us s => SqNext(s),
+        Succ(_, ih) => λ us s => sq_run_from(ops, cpu, sq_step_with(ops, cpu, us(0), s), λ t => ih(λ i => us(Succ(i)), t)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The obligations.
+
+// From any generated state agreeing with `before`, at any oracle, the
+// generated step reaches a state agreeing with `after`.
+fn StepMatched<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, access: FetchAccess<Mh>,
+    data: ByteReadAccess<Mh>, before, after: MachineState<Mh>) → Type
+{
+    (s: SqX86Machine<G, M, P, X>) → SqAgree<Mh, G, M, P, X>(ops, access, data, before, s) → (u: SqEflags) →
+        Exists<SqX86Machine<G, M, P, X>>(λ next =>
+            sq_step_with(ops, cpu, u, s) = SqNext(next) ∧ SqAgree<Mh, G, M, P, X>(ops, access, data, after, next))
+}
+
+// Every step Heather's machine takes is matched.
+fn MachineSimulated<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, access: FetchAccess<Mh>,
+    data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>) → Type
+{
+    (before, after: MachineState<Mh>) → MachineStep(access, data, writes, before, after) →
+        StepMatched<Mh, G, M, P, X>(ops, cpu, access, data, before, after)
+}
+
+// One form's obligation: every step that fetches it is matched.
+fn FormSimulated<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, access: FetchAccess<Mh>,
+    data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>, form: StepForm) → Type
+{
+    (before, after: MachineState<Mh>) →
+        FetchedFrom(access, before.memory, InstructionBytes(before.rip, step_form_bytes(form))) →
+        MachineStep(access, data, writes, before, after) →
+        StepMatched<Mh, G, M, P, X>(ops, cpu, access, data, before, after)
+}
+
+theorem machine_simulated_of_forms<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu,
+    access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>,
+    forms: (form: StepForm) → Not(IsSyscall(form)) → FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, form)):
+    MachineSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes)
+{
+    λ before after step => {
+        let fetched = machine_step_form(access, data, writes, before, after, step);
+        forms(fetched.witness, fetched.proof.right, before, after, fetched.proof.left, step)
+    }
+}
+
+// A form's proof may produce its own Heather step: it matches whichever
+// step Heather took, since both reach the same defined state
+// (`step_respects_defined`) and agreement looks at nothing else.
+theorem step_matched_of_own<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu,
+    access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>,
+    before, after, own: MachineState<Mh>, step: MachineStep(access, data, writes, before, after),
+    own_step: MachineStep(access, data, writes, before, own),
+    s: SqX86Machine<G, M, P, X>, u: SqEflags, next: SqX86Machine<G, M, P, X>,
+    generated: sq_step_with(ops, cpu, u, s) = SqNext(next),
+    agree: SqAgree<Mh, G, M, P, X>(ops, access, data, own, next)):
+    Exists<SqX86Machine<G, M, P, X>>(λ n =>
+        sq_step_with(ops, cpu, u, s) = SqNext(n) ∧ SqAgree<Mh, G, M, P, X>(ops, access, data, after, n))
+{
+    Exists(next, ⟨generated, SqAgree::respects(ops, access, data, own, after, next, agree,
+        step_respects_defined(access, data, writes, before, before, own, after, refl, own_step, step))⟩)
+}
+
+// ---------------------------------------------------------------------------
+// The endpoint.
+
+theorem machine_runs_simulated<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu,
+    access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>,
+    simulated: MachineSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes), n: Nat):
+    (first, last: MachineState<Mh>) → MachineRuns(access, data, writes, n, first, last) →
+    (s: SqX86Machine<G, M, P, X>) → SqAgree<Mh, G, M, P, X>(ops, access, data, first, s) → (us: Nat → SqEflags) →
+    Exists<SqX86Machine<G, M, P, X>>(λ t =>
+        sq_run(ops, cpu, n, us, s) = SqNext(t) ∧ SqAgree<Mh, G, M, P, X>(ops, access, data, last, t))
+{
+    match n {
+        Zero => λ first last (run: first = last) s agree us =>
+            Exists(s, ⟨refl, rewrite(sym(run), agree)⟩),
+        Succ(k, ih) => λ first last run s agree us => {
+            let middle = run.witness;
+            let matched = simulated(first, middle, run.proof.left, s, agree, us(0));
+            let rest = ih(middle, last, run.proof.right, matched.witness, matched.proof.right, λ i => us(Succ(i)));
+            Exists(rest.witness, ⟨trans(cong_fn(λ (r: SqX86Result<SqX86Machine<G, M, P, X>>) =>
+                    sq_run_from(ops, cpu, r, λ t => sq_run(ops, cpu, k, λ i => us(Succ(i)), t)), matched.proof.left),
+                rest.proof.left), rest.proof.right⟩)
+        },
+    }
+}
+
+// The same for `MachineSteps`: some number of generated steps.
+theorem machine_steps_simulated<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu,
+    access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>,
+    simulated: MachineSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes),
+    first, last: MachineState<Mh>, steps: MachineSteps(access, data, writes, first, last),
+    s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, first, s), us: Nat → SqEflags):
+    Exists<Nat>(λ n => Exists<SqX86Machine<G, M, P, X>>(λ t =>
+        sq_run(ops, cpu, n, us, s) = SqNext(t) ∧ SqAgree<Mh, G, M, P, X>(ops, access, data, last, t)))
+{
+    Exists(steps.witness,
+        machine_runs_simulated(ops, cpu, access, data, writes, simulated, steps.witness, first, last, steps.proof, s, agree, us))
+}

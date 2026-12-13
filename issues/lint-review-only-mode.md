@@ -4,7 +4,7 @@ status: open
 labels: [tooling,lint,diagnostics,design,ergonomics]
 area: language
 created: 2026-08-22
-updated: 2026-08-22
+updated: 2026-12-13
 ---
 
 Some observations are valuable during an explicit request for review but are
@@ -47,3 +47,4 @@ Initial candidate customers are removable type annotations,
 - 2026-08-22: Filed after deciding that mechanically removable annotations
   can be useful review comments without being problems worth showing on every
   check.
+- 2026-12-13: Filed [[review-lint-suggestions-must-elaborate]]: `j-rewrite` and `redundant-cong-fn` fire on proofs where the replacement they suggest does not elaborate (seen in `scripts/hol-import/heather/x86_sim_runs.hthr`).

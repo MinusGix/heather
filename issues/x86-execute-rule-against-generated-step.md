@@ -5,7 +5,7 @@ labels: [native,x86,semantics]
 area: heather-in-heather
 milestone: [hih-program-logic]
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-13
 ---
 
 [[isa-model-platform-assumption]] item 3 and [[hol-generated-isa-models]]
@@ -117,3 +117,11 @@ proof recorded here, and the shape of `Agree` is settled with
   - **Cost.** Apart from decode, everything is small: each item is under 50 ms, and the whole ALU family's value, flag and execute agreement takes about 150 ms.
 
   The proofs are shaped for reuse. `sq_step_decoded` composes a generated step for any instruction of at most 15 bytes from a fetch and a decode equation. `register_step_simulated` covers any instruction that writes at most one register and sets the flags, given the value and `FlagsMatch` facts. That is the step-lemma layer of [[isa-model-platform-assumption]] item 4 for register effects: immediates, shifts, SETcc and CMOV need only their decode and value lemmas. The undefined-flag direction is the one this issue fixes: `after` takes its undefined flags from the generated step, so every generated step is one `Execute` allows.
+- 2026-12-13: The endpoint is stated and proved (`scripts/hol-import/heather/x86_sim_runs.hthr`, checked by `run check x86`). `machine_runs_simulated` says that every `MachineRuns` of `n` steps from `first` to `last` is a run of the generated model (`sq_run`, `n` calls of `sq_step_with`). The run starts from any generated state that agrees with `first`, uses any oracle for the undefined flags, and ends in a state that agrees with `last`. `machine_steps_simulated` is the same statement for `MachineSteps`. Both hold given `FormSimulated` for every step form except SYSCALL, which the Linux model handles. `machine_simulated_of_forms` reduces the whole machine to that per-form obligation through `machine_step_form`.
+
+  Agreement (`SqAgree`) ignores undefined flags (`SqAgree::respects`, via `step_respects_defined`), so a form's proof may build its own Heather step (`step_matched_of_own`).
+
+  Two findings changed the agreement:
+
+  - Heather reads memory through two independent views, the fetch view (`FetchAccess`) and the data view (`ByteReadAccess`). The generated model has a single memory. `SqAgree` therefore now carries `reads: sq_data_agrees`, and building a generated state from a Heather one (`sq_of_heather_agrees`) needs `ViewsCoherent`: where both views read a byte, they read the same one.
+  - The generated permissions enforce W^X: SqExecute is read and execute but not write, and SqWrite is read and write but not execute. So `sq_perm_of` marks bytes Heather can execute as non-writable, and Heather's stores will need `ByteWrites.writable` to exclude code.

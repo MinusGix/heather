@@ -58,7 +58,11 @@ tests/x86*Cases*Script.sml ──parse_cases.py──▶ cases.json ──gen_re
   decode both models agree on (`sq_step_decoded`), any instruction that
   writes at most one register (`register_step_simulated`), and every
   register-register form Heather encodes (`rr_simulated`)
-  (`issues/x86-execute-rule-against-generated-step.md`). They live here
+  (`issues/x86-execute-rule-against-generated-step.md`).
+  `x86_sim_runs.hthr` is where they lead: every run of Heather's machine
+  (`MachineRuns`, `MachineSteps`) is a run of the generated one from any
+  agreeing state (`machine_runs_simulated`), given that each step form but
+  SYSCALL is simulated (`FormSimulated`). They live here
   because nothing in `lib/` imports the generated models; `run check x86`
   checks them.
 
