@@ -1627,6 +1627,25 @@ impl Linarith<'_> {
             }),
             None => ClassField::of(self, cx, carrier).is_some(),
         };
+        let demand_field_instances = |carrier: &Type| -> bool {
+            let Some(key) = Carriers(self).carrier_of_ty(cx, carrier, span) else {
+                return false;
+            };
+            let carrier_leaf = key.key.rsplit("::").next().unwrap_or(&key.key);
+            let mut demanded = false;
+            for class in &classes {
+                let Some(class) = class.as_ref() else { continue };
+                if self.traits.instances_answering(class, Some(&key.key)).is_empty() {
+                    let class_leaf = class.rsplit("::").next().unwrap_or(class);
+                    if self.demand_with(|d, active, tac| {
+                        d.check_instances(active, class_leaf, Some(carrier_leaf), tac)
+                    }) {
+                        demanded = true;
+                    }
+                }
+            }
+            demanded
+        };
         // The carrier: the goal's, else the first written fact's, else the
         // first context fact's that is at a supported carrier. `Int` and
         // `Nat` go to `omega` with `ring`'s monomials as atoms (design §8);
@@ -1636,7 +1655,11 @@ impl Linarith<'_> {
         let context: Vec<(String, Type)> = local_facts(self, cx);
         let at_field = |ty: &Type| Reading::of(self, cx, ty, span).is_some_and(|r| supported(&r.stated().carrier));
         let integral = |ty: &Type| crate::omega_cert::integral_sides(self, cx, ty).is_some();
-        let route = if at_field(goal) {
+        let integral_written_override = integral(goal)
+            && !written_parts.is_empty()
+            && !written_parts.iter().any(|part| at_field(&part.3))
+            && written_parts.iter().all(|part| integral(&part.3));
+        let route = if at_field(goal) && !integral_written_override {
             false
         } else if integral(goal) {
             true
@@ -1648,7 +1671,24 @@ impl Linarith<'_> {
             facts.into_iter().find_map(|ty| if at_field(ty) { Some(false) } else { integral(ty).then_some(true) }).unwrap_or(false)
         };
         if route {
-            return self.linarith_integral(cx, &written_parts, &context, goal, lvl, span, nonlinear);
+            let res = self.linarith_integral(cx, &written_parts, &context, goal, lvl, span, nonlinear);
+            if res.is_err() {
+                // Only after the integral path fails (e.g. an out-of-order
+                // `Rat` lemma that needs `OrderedField<Rat>` rather than `Int`
+                // unfolding) demand any unvisited field/ring instances.
+                if let Some(r) = goal_reading.as_ref() {
+                    demand_field_instances(&r.stated().carrier);
+                } else {
+                    for ty in written_parts.iter().map(|part| &part.3).chain(context.iter().map(|(_, ty)| ty)) {
+                        if let Some(r) = Reading::of(self, cx, ty, span)
+                            && demand_field_instances(&r.stated().carrier)
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+            return res;
         }
         let carrier = goal_reading
             .as_ref()
@@ -1663,6 +1703,13 @@ impl Linarith<'_> {
                     .find(|(c, _)| supported(c))
             });
         let Some((carrier_ty, carrier_level)) = carrier else {
+            for ty in written_parts.iter().map(|part| &part.3).chain(context.iter().map(|(_, ty)| ty)) {
+                if let Some(r) = Reading::of(self, cx, ty, span)
+                    && demand_field_instances(&r.stated().carrier)
+                {
+                    break;
+                }
+            }
             return Err(err(format!(
                 "`linarith` proves `<`, `<=`, `≈` or `¬(a < b)` at an ordered field with `OrderedField` \
                  and `CommRingOfInt` instances, or any goal from contradictory facts there; the goal is `{shown_goal}`"
@@ -1670,6 +1717,7 @@ impl Linarith<'_> {
         };
         let carrier_shown = spell(&carrier_ty);
         if !supported(&carrier_ty) {
+            demand_field_instances(&carrier_ty);
             return Err(err(format!(
                 "`linarith` needs `OrderedField` and `CommRingOfInt` instances at `{carrier_shown}` (the order laws its \
                  certificate is checked against, and the carrier's numerals as coefficients)"

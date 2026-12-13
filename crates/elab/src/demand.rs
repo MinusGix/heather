@@ -341,10 +341,10 @@ impl DemandContext {
     }
 
     /// Check whether a name that missed both static symbols and `self.names`
-    /// matches a lazy `Prefixed` / `PrefixedRecord` hook or a pending
-    /// `Item::Generate` hook in `active_module`. Called *only* on `NotFound`
-    /// so already-committed imported names never prematurely fire `generate`.
-    pub(crate) fn check_lazy_name(
+    /// matches a targeted lazy `Prefixed` / `PrefixedRecord` hook (`f::*` /
+    /// `T::*`). Called on `NotFound` when the name is absent under `ANY_KIND`;
+    /// never fires catch-all `Item::Generate` hooks on speculative probes.
+    pub(crate) fn check_prefixed_name(
         &self,
         active_module: &str,
         name: &str,
@@ -358,6 +358,32 @@ impl DemandContext {
         };
         match self.lookup_in_index(in_mod, name, include_tactics) {
             LookupOutcome::NeedsPrefixed(ids) => self.require_unvisited(ids),
+            LookupOutcome::Found(_)
+            | LookupOutcome::Ambiguous(_)
+            | LookupOutcome::NeedsGenerators(_)
+            | LookupOutcome::NotFound => false,
+        }
+    }
+
+    /// Check whether a name that genuinely failed resolution (`name_miss`)
+    /// may be synthesized by a pending `Item::Generate` hook in scope.
+    /// Restricting `NeedsGenerators` to actual resolution failures keeps
+    /// speculative kind/value/member probes (e.g. `lookup_inductive("BitVec")`
+    /// while elaborating `record SInt`) from prematurely firing later
+    /// `generate` items that depend on the active declaration.
+    pub(crate) fn check_generators(
+        &self,
+        active_module: &str,
+        name: &str,
+        include_tactics: bool,
+    ) -> bool {
+        if self.pending.borrow().is_some() {
+            return true;
+        }
+        let Some(&in_mod) = self.index.by_name.get(active_module) else {
+            return false;
+        };
+        match self.lookup_in_index(in_mod, name, include_tactics) {
             LookupOutcome::NeedsGenerators(mods) => {
                 let mut gens = Vec::new();
                 for m in mods {
@@ -365,7 +391,10 @@ impl DemandContext {
                 }
                 self.require_unvisited(gens)
             }
-            LookupOutcome::Found(_) | LookupOutcome::Ambiguous(_) | LookupOutcome::NotFound => false,
+            LookupOutcome::Found(_)
+            | LookupOutcome::Ambiguous(_)
+            | LookupOutcome::NeedsPrefixed(_)
+            | LookupOutcome::NotFound => false,
         }
     }
 

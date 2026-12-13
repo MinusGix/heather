@@ -247,3 +247,26 @@ fn cross_file_declaration_cycle_reports_module_qualified_chain() {
         "expected cross-file cycle diagnostic naming `a::f` and `b::g`, got: {msg}"
     );
 }
+
+#[test]
+fn child_instance_demands_unvisited_ancestor_instance() {
+    // Regression for `rat.hthr`: when a child instance (`Child<T>`) is demanded
+    // out of order (or written above its parent `Base<T>`), `elab_instance` must
+    // demand the unvisited ancestor instance so fill-by-reference finds it.
+    ok(r#"
+class Base<A> {
+    base_val: A,
+}
+class Child<A> extends Base<A> {
+    child_val: A,
+}
+fn use_child(c: Child<Nat> := infer) -> Nat { c.base_val }
+instance Child<Nat> {
+    child_val := 2,
+}
+instance Base<Nat> {
+    base_val := 1,
+}
+theorem check_val(): use_child() = 1 { refl }
+"#);
+}

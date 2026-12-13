@@ -405,17 +405,18 @@ delivers standalone value:
 
 ### Stage 2 — Declaration/SCC demand-keyed caching + lazy umbrella replay *(done, 2026-12-13)*
 - Added `DeclRecord` (`crates/elab/src/decl_record.rs`), `module_relocate::collect_decl_dep_positions` / `relocate_decl_record_parts`, `module_image` decl-record & scope codecs, and `Elaborator::elab_cyclic_modules_cached` / `elab_modules_on_demand` / `replay_decl_record` / `replay_scc_records`.
-- Added `crates/cache/src/decl_cache.rs` (`PsiHashIndex` with `(global_key, binding_hash)` disambiguation, `DeclRecordCache` under `<cache_dir>/decl-records/`, `replay_exact_scc`, and `IncrementalDeclProvider` supporting both single-SCC incremental replay and multi-bundle lazy umbrella replay).
-- Wired `DeclRecordCache` into `heather check --cache` cyclic SCC elaboration: warm exact hits replay the full SCC with zero parsing/elaboration/kernel-checks, and editing a single theorem in a cyclic SCC replays unchanged items across all files in the SCC and elaborates only the edited declaration.
-- Implemented demand-only umbrella replay (`Elaborator::elab_modules_on_demand` + `IncrementalDeclProvider::from_bundles`), proven to materialize only demanded declarations from cached umbrellas without loading unused modules or unused items into Ψ (`decl_cache::tests::lazy_umbrella_replay_materializes_only_demanded_declarations`). Acyclic CLI `.hmi` replay stays fast and untouched; wiring CLI umbrella-miss lazy replay onto `elab_modules_on_demand` can follow cleanly without changing the record format.
+- Added `crates/cache/src/decl_cache.rs` (`PsiHashIndex` with `(global_key, binding_hash)` disambiguation, `DeclRecordCache` under `<cache_dir>/decl-records/`, per-module record bundles `mod-<hash>.hscc`, `replay_exact_scc`, and `IncrementalDeclProvider` supporting both single-SCC incremental replay and multi-bundle lazy umbrella replay).
+- Wired `DeclRecordCache` + hybrid acyclic-prefix `.hmi` replay into `heather check --cache` (`crates/cli/src/main.rs`), `daemon.rs`, and `world.rs`: warm exact hits replay the full SCC with zero parsing/elaboration/kernel-checks, and editing a single theorem in a cyclic SCC replays unchanged items across all files in the SCC and elaborates only the edited declaration.
+- Wired automatic **lazy ordinary umbrella replay** into `heather check --cache` (`ModuleImageCache::peek_clean_interface`, `semantic::probe_clean_closure`, `crates/cli/tests/lazy_umbrella.rs`), closing `issues/lazy-closure-module-loading.md`: editing a client of `import parser;` replays only 9 demanded declarations (16 kernel bindings) out of 29 ordinary + 21 tactic-only modules, and unchanged demand hits run in 77ms wall / 35ms CPU (vs 174ms / 139ms eager).
+- Dogfooded real cross-file cycles in `lib/std/analysis/real/real_fn.hthr` ↔ `closed_interval.hthr` (4-module cyclic SCC `[real_fn, sequence, supremum, closed_interval]`, proving `DerivOn::bounded_on_interval` and `DerivOn::mul_on_interval` using `UnifContOn::bounded`): warm exact replay in 0.24s (0 kernel-checked), incremental single-theorem edit replays 172/173 declarations across all 4 cyclic files.
 
-### Stage 3 — Parallel leaf theorem elaboration
-- After signatures, `fn`s, and `carries_data` theorems commit, elaborate
-  ordinary proposition `theorem` bodies in parallel across worker threads
-  cloning `Rc<CommittedWorld>` (building on `PreparedModule::elaborate_in` and
-  the deferred kernel gate), committing results in canonical order (§7.3).
-- Measure whether the signature/`fn` spine is still a bottleneck before
-  considering general parallel queries.
+### Stage 3 — Parallel leaf theorem elaboration *(done, 2026-12-13)*
+- Added `crates/elab/src/parallel_theorems.rs` (zero `unsafe`, compile-time `Send + Sync` verified on `CommittedWorld`, `DemandIndex`, `DeferredLeafTheorem`, `WorkerConfig`, `LeafTheoremOutcome`) and `Elaborator::set_theorem_workers` / `HEATHER_THEOREM_WORKERS` (`DEFAULT_THEOREM_WORKERS` = `DEFAULT_KERNEL_WORKERS`).
+- Three-phase execution across `elab_module_pass`, `check_module_pass`, and `elab_cyclic_modules_pass`:
+  1. **Phase A (Spine):** Elaborates signatures, `fn`s, inductives, registries, and `carries_data` / `evidence` / `csimp` theorems serially; for eligible ordinary proposition leaf theorems (`!sealing::carries_data`), commits their opaque signature (`body: None`) at their canonical Ψ slot without per-declaration CoW clones and enqueues their proof body.
+  2. **Phase B (Parallel):** Snapshots one frozen `Rc<CommittedWorld>` and checks all queued leaf proof bodies over `std::thread::scope` with O(1) `psi.prefix(job.abs)` + `psi_limit = Some(job.abs)` (preventing circular proofs by construction).
+  3. **Phase C (Canonical commit):** Re-propagates transitive axiom provenance, splices warnings/diagnostics/omega reports/name lookups/`DeltaEvent`s/`ItemSlice`s/`DeclRecord`s in strict canonical queue order, falling back to `serially()` on failure for exact error-recovery parity.
+- Verified bit-for-bit parity between width 1 and width 4 (`crates/elab/tests/parallel_theorems.rs`, `determinism::nat_suite_golden_hash`, `slice_replay::registry_layers_are_not_copied_per_declaration`).
 
 ---
 

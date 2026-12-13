@@ -3958,6 +3958,18 @@ impl ClassesMut<'_> {
                 continue;
             };
             let aindex = Classes(self).index_spelling(&anc_ref(a), &ainfo, d)?;
+            let aleaf = akey.rsplit("::").next().unwrap_or(&akey);
+            let carrier_leaf = head_key.rsplit("::").next().unwrap_or(head_key);
+            if self
+                .traits
+                .instance(&instance_key(&akey, head_key, &aindex))
+                .is_none()
+                && self.demand_with(|d, active, tac| {
+                    d.check_instances(active, aleaf, Some(carrier_leaf), tac)
+                })
+            {
+                return err("deferred for ancestor instance", span);
+            }
             let Some(inst) = self
                 .traits
                 .instance(&instance_key(&akey, head_key, &aindex))
@@ -4671,6 +4683,18 @@ impl Classes<'_> {
             let Some(ainfo) = self.traits.class(&akey).cloned() else { continue };
             if !ainfo.has_outs() || !ainfo.valparams.is_empty() || ainfo.is_kinded() || !a.path.is_empty() {
                 continue;
+            }
+            let aleaf = akey.rsplit("::").next().unwrap_or(&akey);
+            let carrier_leaf = head_key.rsplit("::").next().unwrap_or(head_key);
+            if self
+                .traits
+                .instance(&instance_key(&akey, head_key, ""))
+                .is_none()
+                && self.demand_with(|d, active, tac| {
+                    d.check_instances(active, aleaf, Some(carrier_leaf), tac)
+                })
+            {
+                return err("deferred for ancestor instance", d.class.span);
             }
             let Some(prev) = self.traits.instance(&instance_key(&akey, head_key, "")).cloned() else {
                 continue;

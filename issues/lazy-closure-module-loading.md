@@ -1,6 +1,6 @@
 ---
 title: Lazy / demand-driven replay of unused modules in facade and umbrella closures
-status: open
+status: closed
 labels: [infrastructure,caching,modules,perf]
 area: infrastructure
 milestone: [none]
@@ -54,13 +54,15 @@ imports without paying linear closure-replay time.
   building a separate module-level registry index twice. Warm-hit header-only
   skipping of ordinary deps (Tier A) remains an optional quick win ahead of
   Stage 2 if desired.
-- 2026-12-13: Progress (Stage 2 of [[package-order-independence]]) — implemented
-  `DeclRecord`, `Elaborator::elab_modules_on_demand`, and multi-bundle
-  `IncrementalDeclProvider::from_bundles` (`crates/elab/src/decl_record.rs`,
-  `crates/cache/src/decl_cache.rs`). Verified in
-  `decl_cache::tests::lazy_umbrella_replay_materializes_only_demanded_declarations`
-  that checking a client against a 4-module umbrella replays only the 2 demanded
-  declarations (zero unused leaf modules or declarations enter Ψ). Remaining
-  work to close this issue: wire acyclic umbrella-miss CLI/daemon paths onto
-  `elab_modules_on_demand` (and benchmark warm `import tactics;` / `import
-  parser;` clients).
+- 2026-12-13: Closed — wired automatic **lazy ordinary umbrella replay** into
+  `heather check --cache` (`ModuleImageCache::peek_clean_interface`,
+  `semantic::probe_clean_closure`, per-module `DeclRecordCache` bundles under
+  `<cache_dir>/decl-records/mod-<hash>.hscc`, `Elaborator::elab_modules_on_demand`,
+  and `crates/cli/tests/lazy_umbrella.rs`). Warm `.hmi` target hits keep the
+  fast deferred-tactic path untouched; edited/new clients importing a
+  re-exporting umbrella with clean upstream `.hmi` headers materialize only the
+  demanded declarations (e.g. a `parser` client calling `Cursor::start` replays
+  9 declarations / 16 bindings out of 29 ordinary + 21 tactic-only modules, and
+  re-checks in 77ms wall / 35ms CPU vs 174ms / 139ms eager). Edited or broken
+  upstream leaves miss their `.hmi` header check and fall back cleanly to
+  `SemanticSession`.

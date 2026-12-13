@@ -3075,6 +3075,9 @@ impl Elaborator {
     /// gets overridden when ambiguity is the real reason.
     fn name_miss(&self, name: &str, fallback: impl Into<String>, span: Span) -> ElabError {
         let res = self.resolve_name(name);
+        if matches!(res, NameRes::NotFound) {
+            self.demand_with(|d, active, tac| d.check_generators(active, name, tac));
+        }
         let mut msg = miss_msg(&res, name, fallback.into())
             .unwrap_or_else(|| format!("`{name}` cannot be used here"));
         // §8 of `docs/language/recursion/mutual-recursion-design.md`: a member whose run was

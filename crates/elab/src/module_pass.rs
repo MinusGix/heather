@@ -552,7 +552,12 @@ impl ModulePassMut<'_> {
                 }
                 match need {
                     DemandNeed::Items(targets) => {
-                        *out_of_order = true;
+                        if !*out_of_order {
+                            *out_of_order = true;
+                            if let Some(j) = self.pass.module_journal.borrow_mut().as_mut() {
+                                j.items.clear();
+                            }
+                        }
                         for target in targets {
                             if let Err(e) = self.elab_item_demand(
                                 module,
@@ -2594,7 +2599,12 @@ impl ModulePassMut<'_> {
                 }
                 match need {
                     DemandNeed::Items(targets) => {
-                        *out_of_order = true;
+                        if !*out_of_order {
+                            *out_of_order = true;
+                            if let Some(j) = self.pass.module_journal.borrow_mut().as_mut() {
+                                j.items.clear();
+                            }
+                        }
                         for target in targets {
                             self.check_item_demand(
                                 module,

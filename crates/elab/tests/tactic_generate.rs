@@ -102,3 +102,26 @@ fn names_are_checked() {
     let why = message(elaborator().elab_source(&src).expect_err("a bad name"));
     assert!(why.contains("`no good` is not a declaration's name"), "{why}");
 }
+
+/// Regression for `sint.hthr` / `rat.hthr`: a `record` whose field uses an
+/// imported type-valued `fn` (like `BitVec(n)`) probes `lookup_inductive`,
+/// which returns `NotFound` for a `Global`. Speculative kind-restricted misses
+/// must not prematurely fire later `generate` items that depend on the record.
+#[test]
+fn record_referencing_type_fn_does_not_prematurely_fire_generate() {
+    let mut elab = elaborator();
+    elab.elab_module_source(
+        "tyfn",
+        "import nat;\nfn Holder(n: Nat) → Type { Nat }\n",
+    )
+    .expect("tyfn");
+    let consumer = format!(
+        "{PRELUDE}import tyfn;
+         record Wrap(n: Nat) {{ val: Holder(n) }}
+         fn Wrap::Pred({{n: Nat}}, a: Wrap(n), b: Wrap(n)) → Type {{ a.val = b.val }}
+         fn noop(p: Expr) → Tac<List<Decl>> {{ Pure([]) }}
+         generate noop(Wrap::Pred);"
+    );
+    elab.elab_module_source("consumer", &consumer)
+        .unwrap_or_else(|err| panic!("consumer failed: {err}"));
+}

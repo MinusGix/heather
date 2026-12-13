@@ -72,15 +72,28 @@ name clash that prompted this without any ordering change.
   `check_module_pass`, carrier-specific operator/instance demand, and CLI
   `heather check` cyclic SCC fallback (preserving the acyclic `.hmi` fast path
   untouched).
-- 2026-12-13: Stage 2 — `DeclRecord` demand-keyed caching and lazy umbrella
-  replay (`crates/elab/src/decl_record.rs`, `crates/cache/src/decl_cache.rs`,
-  `Elaborator::elab_cyclic_modules_cached`, `Elaborator::elab_modules_on_demand`,
-  `Elaborator::replay_scc_records`). Wired into `heather check --cache` cyclic
-  SCC path: warm exact SCC replay does zero parsing/elaboration/kernel checks;
-  editing one theorem in a 3-file cyclic SCC replays 9/10 declarations across
-  all files and elaborates only the 1 edited item. Multi-bundle
-  `IncrementalDeclProvider::from_bundles` + `elab_modules_on_demand` replays
-  only demanded declarations from cached umbrellas without touching unused
-  modules or items. Next: `lib/std` cyclic dogfooding (`nat` ↔ `algebra`,
-  `ordered_field` ↔ `linarith for tactics`) and Stage 3 (parallel leaf theorem
-  checking over `Rc<CommittedWorld>`).
+- 2026-12-13: Stage 2 (`984b1df77`) — `DeclRecord` demand-keyed caching and
+  lazy umbrella replay (`crates/elab/src/decl_record.rs`,
+  `crates/cache/src/decl_cache.rs`, `Elaborator::elab_cyclic_modules_cached`,
+  `Elaborator::elab_modules_on_demand`, `Elaborator::replay_scc_records`).
+- 2026-12-13: Stage 3 + CLI lazy umbrella wiring + `lib/std` cyclic dogfooding:
+  - **Stage 3 (`crates/elab/src/parallel_theorems.rs`,
+    `crates/elab/tests/parallel_theorems.rs`):** three-phase parallel leaf
+    theorem elaboration over a frozen `Rc<CommittedWorld>` with O(1)
+    `psi.prefix(job.abs)`, canonical provenance/warning/delta/`DeclRecord`
+    commit, and bit-for-bit parity between width 1 and width 4 (`HEATHER_THEOREM_WORKERS`).
+  - **CLI lazy ordinary umbrella replay & `lib/std` cyclic dogfooding:**
+    automatic lazy umbrella replay in `heather check --cache`
+    (`crates/cli/tests/lazy_umbrella.rs`), hybrid acyclic-prefix `.hmi` +
+    cyclic `DeclRecordCache` in CLI/daemon/world, and real 4-module cyclic SCC
+    dogfooding in `lib/std/analysis/real/real_fn.hthr` ↔ `closed_interval.hthr`
+    (`DerivOn::bounded_on_interval` / `DerivOn::mul_on_interval`: warm exact
+    replay 0.24s, single-theorem edit replays 172/173 items across all 4 files).
+  - Fixed speculative kind-restricted `NotFound` probes (`lookup_inductive`)
+    prematurely firing `Item::Generate` hooks in `sint.hthr`/`rat.hthr` by
+    splitting targeted `check_prefixed_name` from `name_miss`-only
+    `check_generators`.
+  - Remaining follow-up (tracked separately in [[theory-modules-after-their-tactics]]):
+    extending `scripts/lib-closures` / flat `include_str!` test harnesses if
+    modules inside `common`'s closure (`nat`, `ordered_field`) ever adopt
+    cycles.

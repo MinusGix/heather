@@ -96,13 +96,45 @@ impl NameLookup<'_> {
                         NameRes::Found(module.to_string())
                     }
                     _ => {
-                        self.demand_with(|d, active, tac| d.check_lazy_name(active, name, tac));
+                        let truly_absent = kinds == names::ANY_KIND
+                            || matches!(
+                                self.names.resolve_kinds(
+                                    scopes.last().map(Rc::as_ref),
+                                    name,
+                                    names::ANY_KIND,
+                                    |m, ty, ctor| {
+                                        self.types
+                                            .inductive(&qkey(m, ty))
+                                            .is_some_and(|i| i.ctors.iter().any(|c| c.name == ctor))
+                                    },
+                                ),
+                                NameRes::NotFound
+                            );
+                        if truly_absent {
+                            self.demand_with(|d, active, tac| d.check_prefixed_name(active, name, tac));
+                        }
                         NameRes::NotFound
                     }
                 }
             }
             NameRes::NotFound => {
-                self.demand_with(|d, active, tac| d.check_lazy_name(active, name, tac));
+                let truly_absent = kinds == names::ANY_KIND
+                    || matches!(
+                        self.names.resolve_kinds(
+                            scopes.last().map(Rc::as_ref),
+                            name,
+                            names::ANY_KIND,
+                            |m, ty, ctor| {
+                                self.types
+                                    .inductive(&qkey(m, ty))
+                                    .is_some_and(|i| i.ctors.iter().any(|c| c.name == ctor))
+                            },
+                        ),
+                        NameRes::NotFound
+                    );
+                if truly_absent {
+                    self.demand_with(|d, active, tac| d.check_prefixed_name(active, name, tac));
+                }
                 NameRes::NotFound
             }
             NameRes::Found(module) => {

@@ -977,6 +977,12 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                 .or_else(heather_elab::kernel_workers_from_env)
                 .unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS),
         );
+        elab.set_theorem_workers(
+            heather_elab::theorem_workers_from_env()
+                .or(opts.kernel_workers)
+                .or_else(heather_elab::kernel_workers_from_env)
+                .unwrap_or(heather_elab::DEFAULT_THEOREM_WORKERS),
+        );
         // After the prelude, deliberately: the prelude is elaborated inside
         // `with_prelude` and is milliseconds, so it is hashed but never
         // cached (docs/infrastructure/cache-v1-design.md §4).
