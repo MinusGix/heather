@@ -1252,3 +1252,107 @@ fn prepare_parallel_spawns_and_commits_tactic_world_modules() {
 
     let _ = std::fs::remove_dir_all(cache);
 }
+
+/// Lever 2 (`issues/warm-replay-relocate-cost.md`): when multiple modules share
+/// the same spine and load the same off-spine module at the same `(MoveMap,
+/// new_base)`, the session reuses the cached relocated `ModuleDelta` instead
+/// of relocating it again, and produces bit-identical Ψ.
+#[test]
+fn moved_delta_cache_reuses_relocations_across_shared_diamond_branches() {
+    let cache = temp("moved-delta-cache");
+    let base = module("base", "fn base_val() -> Nat { 3 }\ntheorem base_ok(): base_val() = 3 { refl }\n");
+    let pad = module("pad", "import base;\nfn pad_val() -> Nat { base::base_val() }\n");
+    // Larger closure than `off`, so `spine` is the spine import of every downstream user.
+    let spine = module("spine", "import base;\nimport pad;\nfn spine_val() -> Nat { pad::pad_val() }\ntheorem spine_ok(): spine_val() = 3 { refl }\n");
+    let off = module("off", "import base;\nfn off_val() -> Nat { base::base_val() }\ntheorem off_ok(): off_val() = 3 { refl }\n");
+    let user_a = module("user_a", "import spine;\nimport off;\ntheorem ua(): spine::spine_val() = off::off_val() { refl }\n");
+    let user_b = module("user_b", "import spine;\nimport off;\ntheorem ub(): off::off_val() = spine::spine_val() { refl }\n");
+    let user_c = module("user_c", "import spine;\nimport off;\nfn uc() -> Nat { off::off_val() }\ntheorem uc_ok(): uc() = 3 { refl }\n");
+
+    // 1. Without process world: `user_a`, `user_b`, and `user_c` all build
+    //    `world_before` from `spine` and load `off` off-spine at the exact same
+    //    `(MoveMap, new_base)`. `off` is relocated once and reused twice.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        for m in [&base, &pad, &spine, &off] {
+            let out = session.check(&mut elab, m, LintProfile::Default);
+            assert!(out.errors.is_empty(), "{}: {:?}", m.name, out.errors);
+        }
+        assert_eq!(session.composition_relocations(), 0);
+        assert_eq!(session.moved_delta_hits(), 0);
+
+        let out_a = session.check(&mut elab, &user_a, LintProfile::Default);
+        assert!(out_a.errors.is_empty(), "user_a: {:?}", out_a.errors);
+        assert_eq!(session.composition_relocations(), 1, "first off-spine load relocates `off` once");
+        assert_eq!(session.moved_delta_hits(), 0);
+
+        let out_b = session.check(&mut elab, &user_b, LintProfile::Default);
+        assert!(out_b.errors.is_empty(), "user_b: {:?}", out_b.errors);
+        assert_eq!(session.composition_relocations(), 1, "second off-spine load reuses cached moved `off`");
+        assert_eq!(session.moved_delta_hits(), 1);
+
+        let out_c = session.check(&mut elab, &user_c, LintProfile::Default);
+        assert!(out_c.errors.is_empty(), "user_c: {:?}", out_c.errors);
+        assert_eq!(session.composition_relocations(), 1, "third off-spine load reuses cached moved `off`");
+        assert_eq!(session.moved_delta_hits(), 2);
+    }
+
+    // 2. With process world: warm replay + fresh leaf produces bit-identical Ψ
+    //    to an uncached elaboration of the same closure.
+    let mut cached_elab = Elaborator::with_prelude().unwrap();
+    let mut cached_session = SemanticSession::new(Some(cache.clone()));
+    for m in [&base, &pad, &spine, &off, &user_a, &user_b, &user_c] {
+        let out = cached_session.check(&mut cached_elab, m, LintProfile::Default);
+        assert!(out.errors.is_empty(), "cached {}: {:?}", m.name, out.errors);
+    }
+
+    let mut fresh_elab = Elaborator::with_prelude().unwrap();
+    let mut fresh_session = SemanticSession::new(None);
+    for m in [&base, &pad, &spine, &off, &user_a, &user_b, &user_c] {
+        let out = fresh_session.check(&mut fresh_elab, m, LintProfile::Default);
+        assert!(out.errors.is_empty(), "fresh {}: {:?}", m.name, out.errors);
+    }
+    assert_eq!(cached_elab.psi(), fresh_elab.psi(), "cached moved-delta replay must produce bit-identical Ψ");
+
+    let _ = std::fs::remove_dir_all(cache);
+}
+
+/// When `MoveMap` maps every non-empty module to its exact original start and
+/// the destination prefix has the same length (`new_base == old_base`), e.g.
+/// when an extra 0-binding reexport facade sits in `process`, `into_process`
+/// and `hit_into_process` take the O(1) `over_prefix` shortcut with zero
+/// relocations and preserve bit-identical Ψ.
+#[test]
+fn identity_move_shortcut_skips_relocation_over_empty_facades() {
+    let cache = temp("identity-move-shortcut");
+    let base = module("base", "fn base_val() -> Nat { 7 }\n");
+    let facade = module("facade", "export base::{base_val};\n");
+    let client = module("client", "import base;\ntheorem ok(): base::base_val() = 7 { refl }\n");
+
+    // Cold pass: `process` is `[base, facade]` while `client.canon.order` is `[base]`.
+    // `facade` adds 0 bindings, so `into_process` sees `in_place == false` yet
+    // `MoveMap::is_identity(new_base) == true` and avoids relocating `client`.
+    let mut cold_elab = Elaborator::with_prelude().unwrap();
+    let mut cold = SemanticSession::new(Some(cache.clone()));
+    for m in [&base, &facade, &client] {
+        let out = cold.check(&mut cold_elab, m, LintProfile::Default);
+        assert!(out.errors.is_empty(), "cold {}: {:?}", m.name, out.errors);
+    }
+    assert_eq!(cold.composition_relocations(), 0, "identity move over empty facade must not relocate");
+    assert!(cold.moved_delta_hits() >= 1, "expected identity-move shortcut hit");
+
+    // Warm pass: `hit_into_process` takes the same identity shortcut for `client`.
+    let mut warm_elab = Elaborator::with_prelude().unwrap();
+    let mut warm = SemanticSession::new(Some(cache.clone()));
+    for m in [&base, &facade, &client] {
+        let out = warm.check(&mut warm_elab, m, LintProfile::Default);
+        assert!(out.errors.is_empty(), "warm {}: {:?}", m.name, out.errors);
+        assert!(out.replayed, "warm {} should replay from cache", m.name);
+    }
+    assert_eq!(warm.composition_relocations(), 0, "warm hit_into_process identity move must not relocate");
+    assert!(warm.moved_delta_hits() >= 1, "expected warm identity-move shortcut hit");
+    assert_eq!(warm_elab.psi(), cold_elab.psi(), "identity-move shortcut must preserve bit-identical Ψ");
+
+    let _ = std::fs::remove_dir_all(cache);
+}

@@ -940,6 +940,18 @@ pub struct SemanticSession {
     stale_hits: usize,
     relocated: usize,
     replayed_items: usize,
+    /// Process-local cache of relocated module deltas keyed by source delta
+    /// identity, destination prefix length, and normalized `MoveMap`
+    /// (`issues/warm-replay-relocate-cost.md`, lever 2). Entries hold a
+    /// lightweight placeholder prefix and materialize onto a world via
+    /// `ModuleDelta::over_prefix`.
+    moved_deltas: HashMap<MovedDeltaKey, Arc<ModuleDelta>>,
+    /// World-composition relocations avoided via identity-map `over_prefix` or
+    /// a `moved_deltas` cache hit.
+    moved_delta_hits: usize,
+    /// World-composition relocations that ran `ModuleDelta::relocate` /
+    /// `relocate_lazy_sealed`.
+    composition_relocations: usize,
     /// Whether the caller's elaborator accumulates every module checked, in
     /// the caller's order (the default: a consumer reads the world it
     /// loaded). Without it the caller's elaborator only configures the
@@ -1075,6 +1087,9 @@ impl SemanticSession {
             stale_hits: 0,
             relocated: 0,
             replayed_items: 0,
+            moved_deltas: HashMap::new(),
+            moved_delta_hits: 0,
+            composition_relocations: 0,
             process_world: true,
             retain_hot: false,
             hot_previous: HashMap::new(),
@@ -1550,6 +1565,9 @@ impl SemanticSession {
             if let Some(f) = self.done.get_mut(&m) {
                 f.delta = None;
             }
+            if !self.process_world || self.process.iter().any(|(n, _)| n == &m) {
+                self.moved_deltas.retain(|k, _| k.module != m);
+            }
         }
         for m in drop_all {
             if let Some(f) = self.done.get_mut(&m) {
@@ -1561,6 +1579,7 @@ impl SemanticSession {
                     f.source = None;
                 }
             }
+            self.moved_deltas.retain(|k, _| k.module != m);
         }
     }
 
@@ -1706,6 +1725,9 @@ impl SemanticSession {
             .load_previous(&module.name, &dependencies, psi, self.freshness)
             .ok()??;
         let map = self.move_map(&canon.order, self.process.iter().map(|(n, _)| n.as_str()));
+        if map.is_identity(elab.psi().bindings.len()) {
+            return loaded.delta.over_prefix(elab.psi().clone());
+        }
         loaded
             .delta
             .relocate(RelocationTarget {
@@ -1747,6 +1769,18 @@ impl SemanticSession {
     /// over the session's modules.
     pub fn replayed_items(&self) -> usize {
         self.replayed_items
+    }
+
+    /// World-composition relocations avoided via identity-map `over_prefix` or
+    /// the process-local moved-delta cache.
+    pub fn moved_delta_hits(&self) -> usize {
+        self.moved_delta_hits
+    }
+
+    /// World-composition relocations that ran `ModuleDelta::relocate` /
+    /// `relocate_lazy_sealed`.
+    pub fn composition_relocations(&self) -> usize {
+        self.composition_relocations
     }
 
     /// Tactic-only modules whose checking was skipped via a 192-byte header
@@ -2929,15 +2963,21 @@ impl SemanticSession {
                 };
                 prev_canon.and_then(|(prev, prev_world)| {
                     let to_wide = self.move_map(&canon.order, wide.order.iter().map(String::as_str));
-                    stats::timed(stats::Timer::ImageRelocate, || {
-                        prev.relocate(RelocationTarget {
-                            dependency_psi: tactic_world.psi().clone(),
-                            dependencies: wide_dependencies.clone(),
-                            map: &mut |a| to_wide.at(a),
+                    let moved = if to_wide.is_identity(tactic_world.psi().bindings.len())
+                        && *prev.dependencies() == wide_dependencies
+                    {
+                        prev.over_prefix(tactic_world.psi().clone())
+                    } else {
+                        stats::timed(stats::Timer::ImageRelocate, || {
+                            prev.relocate(RelocationTarget {
+                                dependency_psi: tactic_world.psi().clone(),
+                                dependencies: wide_dependencies.clone(),
+                                map: &mut |a| to_wide.at(a),
+                            })
                         })
-                    })
-                    .ok()
-                    .map(|delta| (delta, prev_world))
+                        .ok()
+                    };
+                    moved.map(|delta| (delta, prev_world))
                 })
             } else {
                 None
@@ -3043,20 +3083,26 @@ impl SemanticSession {
         // Moved onto the module's own world: every binding a declaration
         // cites has its place there, or the module is refused.
         let map = self.move_map(&wide.order, canon.order.iter().map(String::as_str));
-        let moved = stats::timed(stats::Timer::ImageRelocate, || {
-            delta.relocate(RelocationTarget {
-                dependency_psi: world.psi().clone(),
-                dependencies: dependencies.clone(),
-                map: &mut |a| map.at(a),
+        let moved = if map.is_identity(world.psi().bindings.len()) && *delta.dependencies() == dependencies {
+            delta
+                .over_prefix(world.psi().clone())
+                .ok_or_else(|| format!("module `{}`'s world has another length", module.name))?
+        } else {
+            stats::timed(stats::Timer::ImageRelocate, || {
+                delta.relocate(RelocationTarget {
+                    dependency_psi: world.psi().clone(),
+                    dependencies: dependencies.clone(),
+                    map: &mut |a| map.at(a),
+                })
             })
-        })
-        .map_err(|e| {
-            format!(
-                "module `{}` cites a declaration that only its tactic-only imports reach ({e}): what a \
-                 declaration's term names must be in an ordinary import (issues/tactic-only-imports.md)",
-                module.name
-            )
-        })?;
+            .map_err(|e| {
+                format!(
+                    "module `{}` cites a declaration that only its tactic-only imports reach ({e}): what a \
+                     declaration's term names must be in an ordinary import (issues/tactic-only-imports.md)",
+                    module.name
+                )
+            })?
+        };
         stats::timed(stats::Timer::ImageRecheck, || world.replay_module_delta(&moved, &dependencies))
             .map_err(|e| placed(format!("replaying it over its own world: {e}")))?;
         if let Some(attempt) = audited {
@@ -3150,10 +3196,29 @@ impl SemanticSession {
         };
         let to_decode: Vec<(String, ModuleCacheKey, usize, usize)> = canon.order[start..]
             .iter()
-            .filter_map(|m| {
+            .enumerate()
+            .filter_map(|(offset, m)| {
+                let idx = start + offset;
                 let f = &self.done[m];
                 if f.delta.is_some() || f.state.is_some() {
                     return None;
+                }
+                if idx >= canon.spine && f.canon.order[..] != canon.order[..idx] {
+                    let new_base = self.world_len(&canon.order[..idx]);
+                    let map = self.move_map(&f.canon.order, canon.order[..idx].iter().map(String::as_str));
+                    if !map.is_identity(new_base) {
+                        let ck = MovedDeltaKey {
+                            module: m.clone(),
+                            key: f.key,
+                            identity: f.identity,
+                            content: f.content,
+                            new_base,
+                            map: map.normalized(),
+                        };
+                        if self.moved_deltas.contains_key(&ck) {
+                            return None;
+                        }
+                    }
                 }
                 let wlen = self.world_len(&f.canon.order);
                 Some((m.clone(), f.key, wlen, f.source_len))
@@ -3265,11 +3330,11 @@ impl SemanticSession {
         match stats::timed(stats::Timer::ImageDecode, || images.load(f.key, psi, f.source_len, self.freshness)) {
             Ok(Some(loaded)) => {
                 let delta = Arc::new(loaded.delta);
-                if self.retain_hot
-                    && let Some(f) = self.done.get_mut(name)
-                {
-                    f.delta = Some(Arc::clone(&delta));
+                if let Some(f) = self.done.get_mut(name) {
                     f.content = Some(loaded.content);
+                    if self.retain_hot {
+                        f.delta = Some(Arc::clone(&delta));
+                    }
                 }
                 Ok((delta, Some(loaded.content)))
             }
@@ -3315,40 +3380,89 @@ impl SemanticSession {
         Ok((Arc::new(delta), hit.map(|hit| hit.content)))
     }
 
+    const MOVED_DELTA_CACHE_CAP: usize = 256;
+
+    fn cache_moved_delta(&mut self, key: MovedDeltaKey, moved: &ModuleDelta, new_base: usize) {
+        if self.moved_deltas.len() >= Self::MOVED_DELTA_CACHE_CAP {
+            self.moved_deltas.clear();
+        }
+        if let Some(stripped) = moved.over_prefix(placeholder(new_base)) {
+            self.moved_deltas.insert(key, Arc::new(stripped));
+        }
+    }
+
     /// Move `name`'s canonical delta into `world`, whose modules are
     /// `before`, and replay it there (`docs/infrastructure/module-dag-design.md` §4).
     fn load_into(&mut self, world: &mut Elaborator, name: &str, before: &[String]) -> Result<(), String> {
-        let (delta, content) = self.canonical_delta(world, name)?;
-        let f = &self.done[name];
+        let (canon_order, key, identity, cached_content, opened) = {
+            let f = &self.done[name];
+            (Arc::clone(&f.canon.order), f.key, f.identity, f.content, f.opened_deps_count)
+        };
+        let canonical = canon_order[..] == *before;
+        let new_base = world.psi().bindings.len();
+        let map = (!canonical).then(|| self.move_map(&canon_order, before.iter().map(String::as_str)));
+        let identity_move = canonical || map.as_ref().is_some_and(|m| m.is_identity(new_base));
+        let lookup_key = (!identity_move).then(|| MovedDeltaKey {
+            module: name.to_string(),
+            key,
+            identity,
+            content: cached_content,
+            new_base,
+            map: map.as_ref().expect("non-canonical").normalized(),
+        });
+        let (moved, content, expected_deps) = if let Some(ck) = &lookup_key
+            && let Some(cached) = self.moved_deltas.get(ck)
+            && let Some(moved) = cached.over_prefix(world.psi().clone())
+        {
+            self.moved_delta_hits += 1;
+            let deps = cached.dependencies().clone();
+            (moved, cached_content, deps)
+        } else {
+            let (delta, content) = self.canonical_delta(world, name)?;
+            let deps = delta.dependencies().clone();
+            let moved = if identity_move {
+                if !canonical {
+                    self.moved_delta_hits += 1;
+                }
+                delta.over_prefix(world.psi().clone()).ok_or_else(|| format!("`{name}`'s world has another length"))?
+            } else {
+                let map = Arc::new(map.expect("non-canonical"));
+                self.composition_relocations += 1;
+                let moved = stats::timed(stats::Timer::ImageRelocate, || {
+                    let target = RelocationTarget {
+                        dependency_psi: world.psi().clone(),
+                        dependencies: deps.clone(),
+                        map: &mut |a| map.at(a),
+                    };
+                    if map.is_total() {
+                        let lazy = Arc::clone(&map);
+                        delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
+                    } else {
+                        delta.relocate(target)
+                    }
+                })
+                .map_err(|e| format!("moving `{name}`: {e}"))?;
+                let store_key = MovedDeltaKey {
+                    module: name.to_string(),
+                    key,
+                    identity,
+                    content,
+                    new_base,
+                    map: map.normalized(),
+                };
+                self.cache_moved_delta(store_key, &moved, new_base);
+                moved
+            };
+            (moved, content, deps)
+        };
         // A replay is vouched for whole over its own canonical world, and a
         // moved one over the pair of worlds the move is computed from (§13).
-        let canonical = f.canon.order[..] == *before;
-        let opened = delta.opened_dependencies_count();
         let replay = content.and_then(|c| match canonical {
             true => self.replay_key_for(before, &c, opened),
-            false => self.moved_replay_key_for(&f.canon.order, before.iter().map(String::as_str), &c, opened),
+            false => self.moved_replay_key_for(&canon_order, before.iter().map(String::as_str), &c, opened),
         });
-        let moved = if canonical {
-            delta.over_prefix(world.psi().clone()).ok_or_else(|| format!("`{name}`'s world has another length"))?
-        } else {
-            let map = Arc::new(self.move_map(&f.canon.order, before.iter().map(String::as_str)));
-            stats::timed(stats::Timer::ImageRelocate, || {
-                let target = RelocationTarget {
-                    dependency_psi: world.psi().clone(),
-                    dependencies: delta.dependencies().clone(),
-                    map: &mut |a| map.at(a),
-                };
-                if map.is_total() {
-                    let lazy = Arc::clone(&map);
-                    delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
-                } else {
-                    delta.relocate(target)
-                }
-            })
-            .map_err(|e| format!("moving `{name}`: {e}"))?
-        };
         stats::timed(stats::Timer::ImageRecheck, || {
-            world.replay_module_delta_keyed(&moved, delta.dependencies(), replay.as_ref())
+            world.replay_module_delta_keyed(&moved, &expected_deps, replay.as_ref())
         })
         .map_err(|e| format!("replaying `{name}`: {e}"))?;
         if self.freshness == ImageFreshness::Exact
@@ -3489,25 +3603,51 @@ impl SemanticSession {
 
     /// Move a canonical delta into the caller's world.
     fn into_process(&mut self, elab: &mut Elaborator, name: &str, delta: &ModuleDelta) -> Result<(), String> {
-        let order = self.done[name].canon.order.clone();
-        let replay = self.done[name]
-            .content
+        let (order, key, identity, content) = {
+            let f = &self.done[name];
+            (Arc::clone(&f.canon.order), f.key, f.identity, f.content)
+        };
+        let replay = content
             .map(|c| self.moved_replay_key(&order, self.process.iter().map(|(n, _)| n.as_str()), &c));
+        let new_base = elab.psi().bindings.len();
         let map = Arc::new(self.move_map(&order, self.process.iter().map(|(n, _)| n.as_str())));
-        let moved = stats::timed(stats::Timer::ImageRelocate, || {
-            let target = RelocationTarget {
-                dependency_psi: elab.psi().clone(),
-                dependencies: delta.dependencies().clone(),
-                map: &mut |a| map.at(a),
+        let moved = if map.is_identity(new_base) {
+            self.moved_delta_hits += 1;
+            delta.over_prefix(elab.psi().clone()).ok_or_else(|| format!("`{name}`'s world has another length"))?
+        } else {
+            let cache_key = MovedDeltaKey {
+                module: name.to_string(),
+                key,
+                identity,
+                content,
+                new_base,
+                map: map.normalized(),
             };
-            if map.is_total() {
-                let lazy = Arc::clone(&map);
-                delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
+            if let Some(cached) = self.moved_deltas.get(&cache_key)
+                && let Some(moved) = cached.over_prefix(elab.psi().clone())
+            {
+                self.moved_delta_hits += 1;
+                moved
             } else {
-                delta.relocate(target)
+                self.composition_relocations += 1;
+                let moved = stats::timed(stats::Timer::ImageRelocate, || {
+                    let target = RelocationTarget {
+                        dependency_psi: elab.psi().clone(),
+                        dependencies: delta.dependencies().clone(),
+                        map: &mut |a| map.at(a),
+                    };
+                    if map.is_total() {
+                        let lazy = Arc::clone(&map);
+                        delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
+                    } else {
+                        delta.relocate(target)
+                    }
+                })
+                .map_err(|e| format!("moving `{name}`: {e}"))?;
+                self.cache_moved_delta(cache_key, &moved, new_base);
+                moved
             }
-        })
-        .map_err(|e| format!("moving `{name}`: {e}"))?;
+        };
         stats::timed(stats::Timer::ImageRecheck, || {
             elab.replay_module_delta_keyed(&moved, delta.dependencies(), replay.as_ref())
         })
@@ -3559,29 +3699,50 @@ impl SemanticSession {
         let start = elab.psi().bindings.len();
         let replay = self.moved_replay_key(&canon.order, self.process.iter().map(|(n, _)| n.as_str()), &loaded.content);
         let map = Arc::new(self.move_map(&canon.order, self.process.iter().map(|(n, _)| n.as_str())));
-        let moved = stats::timed(stats::Timer::ImageRelocate, || {
-            let target = RelocationTarget {
-                dependency_psi: elab.psi().clone(),
-                dependencies: dependencies.clone(),
-                map: &mut |a| map.at(a),
+        let moved = if map.is_identity(start) {
+            self.moved_delta_hits += 1;
+            loaded.delta.over_prefix(elab.psi().clone())?
+        } else {
+            self.composition_relocations += 1;
+            let moved = stats::timed(stats::Timer::ImageRelocate, || {
+                let target = RelocationTarget {
+                    dependency_psi: elab.psi().clone(),
+                    dependencies: dependencies.clone(),
+                    map: &mut |a| map.at(a),
+                };
+                if map.is_total() {
+                    let lazy = Arc::clone(&map);
+                    loaded.delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
+                } else {
+                    loaded.delta.relocate(target)
+                }
+            })
+            .ok()?;
+            let cache_key = MovedDeltaKey {
+                module: module.name.clone(),
+                key,
+                identity: loaded.interface_hash,
+                content: Some(loaded.content),
+                new_base: start,
+                map: map.normalized(),
             };
-            if map.is_total() {
-                let lazy = Arc::clone(&map);
-                loaded.delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
-            } else {
-                loaded.delta.relocate(target)
-            }
-        })
-        .ok()?;
+            self.cache_moved_delta(cache_key, &moved, start);
+            moved
+        };
         stats::timed(stats::Timer::ImageRecheck, || elab.replay_module_delta_keyed(&moved, dependencies, Some(&replay)))
             .ok()?;
         self.hits += 1;
         let mut notices = Vec::new();
         self.note_stale(&module.name, loaded.stale, &mut notices);
-        // The canonical delta is not kept: the caller's world holds the moved
-        // copy, and a later elaboration that needs this module's canonical
-        // world decodes it again, or elaborates it again if the store has
-        // lost it by then.
+        // Keep the canonical delta when the session is retaining hot state or
+        // `expect_load` knows a pending module will need it off-spine (so a
+        // later `world_before` does not decode it from disk again); `finished_with`
+        // drops it as soon as those off-spine users finish.
+        let keep_delta = self.retain_hot
+            || self
+                .load
+                .as_ref()
+                .is_some_and(|l| l.off_spine_users.get(&module.name).is_some_and(|&n| n > 0));
         let opened_deps_count = loaded.delta.opened_dependencies_count();
         self.done.insert(
             module.name.clone(),
@@ -3596,7 +3757,7 @@ impl SemanticSession {
                 registry: Some(Arc::new(loaded.delta.registry_part())),
                 digest: OnceLock::new(),
                 hashes: None,
-                delta: None,
+                delta: keep_delta.then(|| Arc::new(loaded.delta)),
                 content: Some(loaded.content),
                 opened_deps_count,
                 verified_in_process: false,
@@ -4971,6 +5132,7 @@ impl Finished {
 }
 
 /// [`SemanticSession::move_map`]'s map: old position to new.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct MoveMap {
     base: usize,
     /// Per module of the old world, in order: its old range and its new
@@ -4989,8 +5151,42 @@ impl MoveMap {
     }
 
     fn is_total(&self) -> bool {
-        self.ranges.iter().all(|(_, _, new)| new.is_some())
+        self.ranges.iter().all(|&(start, end, new)| start == end || new.is_some())
     }
+
+    fn old_base(&self) -> usize {
+        self.ranges.last().map_or(self.base, |&(_, end, _)| end)
+    }
+
+    /// True when every binding position below `old_base` maps to itself and the
+    /// target prefix has the same length (`new_base == old_base`), so own
+    /// bindings also keep their positions and `ModuleDelta::over_prefix` is an
+    /// exact, zero-relocation identity.
+    fn is_identity(&self, new_base: usize) -> bool {
+        new_base == self.old_base()
+            && self.ranges.iter().all(|&(start, end, new)| start == end || new == Some(start))
+    }
+
+    /// Drop empty (`start == end`) ranges, which `at` never matches, so moves
+    /// differing only in 0-binding modules share one cache key.
+    fn normalized(&self) -> MoveMap {
+        MoveMap {
+            base: self.base,
+            ranges: self.ranges.iter().copied().filter(|&(s, e, _)| s < e).collect(),
+        }
+    }
+}
+
+/// Key for [`SemanticSession::moved_deltas`]: uniquely identifies a relocated
+/// `ModuleDelta` (up to `dependency_psi`, swapped in via `over_prefix`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct MovedDeltaKey {
+    module: String,
+    key: ModuleCacheKey,
+    identity: [u8; 32],
+    content: Option<[u8; 32]>,
+    new_base: usize,
+    map: MoveMap,
 }
 
 /// A prefix of `len` bindings that are nobody: what an image is decoded
@@ -5164,14 +5360,20 @@ impl PreparedModule {
             tactic_elab.set_gate(g.fork_for_worker().unwrap_or_else(|| Arc::clone(g)));
         }
         let prev_in_wide = previous.and_then(|prev| {
-            stats::timed(stats::Timer::ImageRelocate, || {
-                prev.relocate(RelocationTarget {
-                    dependency_psi: tactic_elab.psi().clone(),
-                    dependencies: tactic.wide_dependencies.clone(),
-                    map: &mut |a| tactic.canon_to_wide.at(a),
+            if tactic.canon_to_wide.is_identity(tactic_elab.psi().bindings.len())
+                && *prev.dependencies() == tactic.wide_dependencies
+            {
+                prev.over_prefix(tactic_elab.psi().clone())
+            } else {
+                stats::timed(stats::Timer::ImageRelocate, || {
+                    prev.relocate(RelocationTarget {
+                        dependency_psi: tactic_elab.psi().clone(),
+                        dependencies: tactic.wide_dependencies.clone(),
+                        map: &mut |a| tactic.canon_to_wide.at(a),
+                    })
                 })
-            })
-            .ok()
+                .ok()
+            }
         });
         let checked = match &prev_in_wide {
             Some(prev_delta) => tactic_elab
@@ -5193,26 +5395,40 @@ impl PreparedModule {
             Ok(ok) => ok,
             Err(errors) => return Err((errors, warnings)),
         };
-        let moved = stats::timed(stats::Timer::ImageRelocate, || {
-            delta.relocate(RelocationTarget {
-                dependency_psi: elab.psi().clone(),
-                dependencies: self.dependencies.clone(),
-                map: &mut |a| tactic.wide_to_canon.at(a),
+        let moved = if tactic.wide_to_canon.is_identity(elab.psi().bindings.len())
+            && *delta.dependencies() == self.dependencies
+        {
+            delta.over_prefix(elab.psi().clone()).ok_or_else(|| {
+                (
+                    vec![ElabError::Elab {
+                        msg: format!("module `{}`'s world has another length", self.module.name),
+                        span: heather_syntax::Span { start: 0, end: 0 },
+                    }],
+                    warnings.clone(),
+                )
+            })?
+        } else {
+            stats::timed(stats::Timer::ImageRelocate, || {
+                delta.relocate(RelocationTarget {
+                    dependency_psi: elab.psi().clone(),
+                    dependencies: self.dependencies.clone(),
+                    map: &mut |a| tactic.wide_to_canon.at(a),
+                })
             })
-        })
-        .map_err(|e| {
-            (
-                vec![ElabError::Elab {
-                    msg: format!(
-                        "module `{}` cites a declaration that only its tactic-only imports reach ({e}): what a \
-                         declaration's term names must be in an ordinary import (issues/tactic-only-imports.md)",
-                        self.module.name
-                    ),
-                    span: heather_syntax::Span { start: 0, end: 0 },
-                }],
-                warnings.clone(),
-            )
-        })?;
+            .map_err(|e| {
+                (
+                    vec![ElabError::Elab {
+                        msg: format!(
+                            "module `{}` cites a declaration that only its tactic-only imports reach ({e}): what a \
+                             declaration's term names must be in an ordinary import (issues/tactic-only-imports.md)",
+                            self.module.name
+                        ),
+                        span: heather_syntax::Span { start: 0, end: 0 },
+                    }],
+                    warnings.clone(),
+                )
+            })?
+        };
         stats::timed(stats::Timer::ImageRecheck, || {
             elab.replay_module_delta(&moved, &self.dependencies)
         })
