@@ -12,9 +12,16 @@ import owned;
 import eytzinger;
 import sparse_set;
 import swiss_table;
+import fenwick;
+import bit_tree;
+import indexed_heap;
 import eytzinger_native;
 import sparse_native;
 import swiss_native;
+import fenwick_native;
+import bit_tree_native;
+import robin_hood_native;
+import indexed_heap_native;
 
 // ---------------------------------------------------------------------------
 // 1. SparseSet: exact definitional identity with `lib/std/data/sparse_set.hthr`
@@ -98,4 +105,123 @@ fn swiss_flat_smoke_codes() → List<u64> {
 theorem swiss_flat_insert_get_remove_smoke():
     swiss_flat_smoke_codes() = [2, 2, 777, 888, 555, 2, 555, 888] {
     refl
+}
+
+// ---------------------------------------------------------------------------
+// 4. FenwickTree: concrete agreement with `lib/std/data/fenwick.hthr`
+
+fn fenwick8_native_buf() → List<u64> {
+    let t0: List<u64> = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let r1 = fenwick_native::fenwick_add(t0, 1, 3);
+    let r2 = fenwick_native::fenwick_add(r1.after, 2, 1);
+    let r3 = fenwick_native::fenwick_add(r2.after, 3, 4);
+    let r4 = fenwick_native::fenwick_add(r3.after, 5, 5);
+    let r5 = fenwick_native::fenwick_add(r4.after, 8, 9);
+    r5.after
+}
+
+fn fenwick8_std_model() → FenwickTree {
+    FenwickTree::new(8).add(0, 3).add(1, 1).add(2, 4).add(4, 5).add(7, 9)
+}
+
+theorem fenwick_native_prefix_sum_eq_std():
+    fenwick_native::fenwick_prefix_sum(fenwick8_native_buf(), 0).toNat() = fenwick8_std_model().prefix_sum(0) ∧
+    fenwick_native::fenwick_prefix_sum(fenwick8_native_buf(), 3).toNat() = fenwick8_std_model().prefix_sum(3) ∧
+    fenwick_native::fenwick_prefix_sum(fenwick8_native_buf(), 5).toNat() = fenwick8_std_model().prefix_sum(5) ∧
+    fenwick_native::fenwick_prefix_sum(fenwick8_native_buf(), 8).toNat() = fenwick8_std_model().prefix_sum(8) {
+    And(refl, And(refl, And(refl, refl)))
+}
+
+fn fenwick_native_lb_results() → List<u64> {
+    [
+        fenwick_native::fenwick_lower_bound(fenwick8_native_buf(), 0),
+        fenwick_native::fenwick_lower_bound(fenwick8_native_buf(), 1),
+        fenwick_native::fenwick_lower_bound(fenwick8_native_buf(), 4),
+        fenwick_native::fenwick_lower_bound(fenwick8_native_buf(), 9),
+        fenwick_native::fenwick_lower_bound(fenwick8_native_buf(), 22),
+        fenwick_native::fenwick_lower_bound(fenwick8_native_buf(), 23),
+    ]
+}
+
+theorem fenwick_native_lower_bound_smoke():
+    fenwick_native_lb_results() = [0, 1, 2, 5, 8, 9] {
+    refl
+}
+
+// ---------------------------------------------------------------------------
+// 5. BitTree: concrete agreement with `lib/std/data/bit_tree.hthr`
+
+fn bittree_zero_buf() → List<u64> {
+    List::replicate((0: u64), 65)
+}
+
+fn bittree_native_buf() → List<u64> {
+    let r1 = bit_tree_native::bittree_insert(bittree_zero_buf(), 5);
+    let r2 = bit_tree_native::bittree_insert(r1.after, 64);
+    let r3 = bit_tree_native::bittree_insert(r2.after, 130);
+    let r4 = bit_tree_native::bittree_insert(r3.after, 4095);
+    let r5 = bit_tree_native::bittree_remove(r4.after, 64);
+    r5.after
+}
+
+fn bittree_std_model() → BitTree {
+    BitTree::empty().insert(5).insert(64).insert(130).insert(4095).remove(64)
+}
+
+theorem bittree_native_next_prev_eq_std():
+    bit_tree_native::bittree_next_ge(bittree_native_buf(), 0) = 5 ∧
+    bit_tree_native::bittree_next_ge(bittree_native_buf(), 6) = 130 ∧
+    bit_tree_native::bittree_next_ge(bittree_native_buf(), 131) = 4095 ∧
+    bit_tree_native::bittree_prev_le(bittree_native_buf(), 4095) = 4095 ∧
+    bit_tree_native::bittree_prev_le(bittree_native_buf(), 129) = 5 ∧
+    bit_tree_native::bittree_prev_le(bittree_native_buf(), 4) = 4096 ∧
+    bittree_std_model().next_ge(6) = Some(130) ∧
+    bittree_std_model().prev_le(129) = Some(5) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl)))))))
+}
+
+// ---------------------------------------------------------------------------
+// 6. RobinHoodMap: concrete insert / overwrite / remove / early-exit smoke
+
+fn rh_smoke_results() → List<u64> {
+    let m0: List<u64> = List::replicate((0: u64), 8);
+    let kv0: List<u64> = List::replicate((0: u64), 16);
+    let r1 = robin_hood_native::rh_insert(m0, kv0, 0, 10, 100);
+    let r2 = robin_hood_native::rh_insert(r1.meta, r1.kv, r1.value, 20, 200);
+    let r3 = robin_hood_native::rh_insert(r2.meta, r2.kv, r2.value, 30, 300);
+    let r4 = robin_hood_native::rh_insert(r3.meta, r3.kv, r3.value, 20, 222);
+    let g1 = robin_hood_native::rh_get_or(r4.meta, r4.kv, 20, 999);
+    let g2 = robin_hood_native::rh_get_or(r4.meta, r4.kv, 99, 999);
+    let d1 = robin_hood_native::rh_remove(r4.meta, r4.kv, r4.value, 20);
+    let g3 = robin_hood_native::rh_get_or(d1.meta, d1.kv, 20, 999);
+    let g4 = robin_hood_native::rh_get_or(d1.meta, d1.kv, 30, 999);
+    [r1.value, r2.value, r3.value, r4.value, g1, g2, d1.value, g3, g4]
+}
+
+theorem rh_native_smoke():
+    rh_smoke_results() = [1, 2, 3, 3, 222, 999, 2, 999, 300] {
+    refl
+}
+
+// ---------------------------------------------------------------------------
+// 7. IndexedMinHeap: concrete Dijkstra trace agreement with `indexed_heap.hthr`
+
+fn iheap_native_trace() → List<u64> {
+    let b0: List<u64> = [0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4];
+    let r1 = indexed_heap_native::iheap_insert(b0, 4, 0, 0, 50);
+    let r2 = indexed_heap_native::iheap_insert(r1.after, 4, r1.value, 1, 20);
+    let r3 = indexed_heap_native::iheap_insert(r2.after, 4, r2.value, 2, 30);
+    let r4 = indexed_heap_native::iheap_decrease_key(r3.after, 4, r3.value, 0, 10);
+    let k1 = r4.after.nth(0).unwrap_or(99);
+    let p1 = r4.after.nth(4).unwrap_or(99);
+    let r5 = indexed_heap_native::iheap_pop_min(r4.after, 4, r3.value);
+    let k2 = r5.after.nth(0).unwrap_or(99);
+    let p2 = r5.after.nth(4).unwrap_or(99);
+    [r3.value, r4.value, k1, p1, r5.value, k2, p2]
+}
+
+theorem iheap_native_trace_eq_std():
+    iheap_native_trace() = [3, 1, 0, 10, 2, 1, 20] ∧
+    IndexedMinHeap::new(4).insert(0, 50).insert(1, 20).insert(2, 30).decrease_key(0, 10).peek_min_entry() = Pair(0, 10) {
+    And(refl, refl)
 }

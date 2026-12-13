@@ -24,3 +24,16 @@ lib/native/data/sparse_native.hthr	sparse_remove
 lib/native/data/swiss_native.hthr	swiss_flat_get_or
 lib/native/data/swiss_native.hthr	swiss_flat_insert
 lib/native/data/swiss_native.hthr	swiss_flat_remove
+lib/native/data/fenwick_native.hthr	fenwick_add
+lib/native/data/fenwick_native.hthr	fenwick_prefix_sum
+lib/native/data/fenwick_native.hthr	fenwick_lower_bound
+lib/native/data/bit_tree_native.hthr	bittree_insert
+lib/native/data/bit_tree_native.hthr	bittree_remove
+lib/native/data/bit_tree_native.hthr	bittree_next_ge
+lib/native/data/bit_tree_native.hthr	bittree_prev_le
+lib/native/data/robin_hood_native.hthr	rh_get_or
+lib/native/data/robin_hood_native.hthr	rh_insert
+lib/native/data/robin_hood_native.hthr	rh_remove
+lib/native/data/indexed_heap_native.hthr	iheap_insert
+lib/native/data/indexed_heap_native.hthr	iheap_decrease_key
+lib/native/data/indexed_heap_native.hthr	iheap_pop_min

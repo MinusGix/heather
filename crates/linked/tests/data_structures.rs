@@ -10,7 +10,7 @@
 //! operation streams.
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use heather_linked::owned;
 
@@ -224,5 +224,238 @@ fn swiss_table_matches_hash_map_randomized() {
         let got = owned::swiss_flat_get_or(&ctrl, &kv, k, 0);
         let expected = model.get(&k).copied().unwrap_or(0);
         assert_eq!(got, expected, "final check k={k:#x}");
+    }
+}
+
+#[test]
+fn fenwick_matches_reference_randomized() {
+    // Edge cases: empty / sentinel-only buffers never trap.
+    assert_eq!(owned::fenwick_add(&mut [], 1, 5), 0);
+    assert_eq!(owned::fenwick_add(&mut [0], 1, 5), 0);
+    assert_eq!(owned::fenwick_prefix_sum(&[], 5), 0);
+    assert_eq!(owned::fenwick_lower_bound(&[], 0), 0);
+    assert_eq!(owned::fenwick_lower_bound(&[], 1), 0);
+    assert_eq!(owned::fenwick_lower_bound(&[0], 1), 1);
+
+    let mut rng = Rng(0xfe9a_1c47);
+    for n in [1usize, 7, 8, 64, 255, 256] {
+        let mut bit = vec![0u64; n + 1];
+        let mut arr = vec![0u64; n + 1];
+        for _ in 0..2000 {
+            match rng.below(3) {
+                0 => {
+                    let idx = rng.below((n + 2) as u64); // includes 0 and n + 1 OOB
+                    let delta = rng.below(50);
+                    let ret = owned::fenwick_add(&mut bit, idx, delta);
+                    if idx >= 1 && (idx as usize) <= n {
+                        assert_eq!(ret, 1);
+                        arr[idx as usize] += delta;
+                    } else {
+                        assert_eq!(ret, 0);
+                    }
+                }
+                1 => {
+                    let idx = rng.below((n + 3) as u64);
+                    let got = owned::fenwick_prefix_sum(&bit, idx);
+                    let hi = (idx as usize).min(n);
+                    let expected: u64 = arr[1..=hi].iter().sum();
+                    assert_eq!(got, expected, "n={n} prefix_sum idx={idx}");
+                }
+                _ => {
+                    let total: u64 = arr[1..=n].iter().sum();
+                    let target = match rng.below(5) {
+                        0 => 0,
+                        1 => total,
+                        2 => total + 1,
+                        _ => rng.below(total + 5),
+                    };
+                    let got = owned::fenwick_lower_bound(&bit, target);
+                    let mut expected = (n + 1) as u64;
+                    if target == 0 {
+                        expected = 0;
+                    } else {
+                        let mut acc = 0u64;
+                        for k in 1..=n {
+                            acc += arr[k];
+                            if acc >= target {
+                                expected = k as u64;
+                                break;
+                            }
+                        }
+                    }
+                    assert_eq!(got, expected, "n={n} lower_bound target={target}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn bittree_matches_btreeset_randomized() {
+    // Short buffers and out-of-range keys never trap.
+    assert_eq!(owned::bittree_insert(&mut [], 0), 0);
+    assert_eq!(owned::bittree_remove(&mut [], 0), 0);
+    assert_eq!(owned::bittree_next_ge(&[], 0), 4096);
+    assert_eq!(owned::bittree_prev_le(&[], 0), 4096);
+
+    let mut buf = vec![0u64; 65];
+    let mut model = BTreeSet::<u64>::new();
+    let mut rng = Rng(0xb177_2ee5);
+
+    for step in 0..20_000u64 {
+        let x = match rng.below(12) {
+            0 => 0,
+            1 => 63,
+            2 => 64,
+            3 => 4095,
+            4 => 4096,
+            5 => 9999,
+            _ => rng.below(4096),
+        };
+        match rng.below(4) {
+            0 => {
+                let got = owned::bittree_insert(&mut buf, x);
+                let expected = if x < 4096 { u64::from(model.insert(x)) } else { 0 };
+                assert_eq!(got, expected, "step={step} insert x={x}");
+            }
+            1 => {
+                let got = owned::bittree_remove(&mut buf, x);
+                let expected = if x < 4096 { u64::from(model.remove(&x)) } else { 0 };
+                assert_eq!(got, expected, "step={step} remove x={x}");
+            }
+            2 => {
+                let got = owned::bittree_next_ge(&buf, x);
+                let expected = if x < 4096 {
+                    model.range(x..).next().copied().unwrap_or(4096)
+                } else {
+                    4096
+                };
+                assert_eq!(got, expected, "step={step} next_ge x={x}");
+            }
+            _ => {
+                let got = owned::bittree_prev_le(&buf, x);
+                let expected = model.range(..=x.min(4095)).next_back().copied().unwrap_or(4096);
+                assert_eq!(got, expected, "step={step} prev_le x={x}");
+            }
+        }
+    }
+}
+
+#[test]
+fn robin_hood_matches_hash_map_randomized() {
+    assert_eq!(owned::rh_get_or(&[], &[], 42, 999), 999);
+    assert_eq!(owned::rh_insert(&mut [], &mut [], 0, 42, 1), 0);
+    assert_eq!(owned::rh_remove(&mut [], &mut [], 0, 42), 0);
+
+    let mut rng = Rng(0x20b1_900d);
+    for cap in [1usize, 8, 64, 256] {
+        let mut meta = vec![0u64; cap];
+        let mut kv = vec![0u64; cap * 2];
+        let mut size = 0u64;
+        let mut model = HashMap::<u64, u64>::new();
+        let pool_len = (cap * 3 / 2).max(2);
+        let pool: Vec<u64> = (0..pool_len)
+            .map(|i| (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x55aa_1234)
+            .collect();
+
+        for step in 0..8_000u64 {
+            let k = pool[rng.below(pool.len() as u64) as usize];
+            match rng.below(3) {
+                0 => {
+                    let fb = 0xdead_0000 ^ step;
+                    let got = owned::rh_get_or(&meta, &kv, k, fb);
+                    let expected = model.get(&k).copied().unwrap_or(fb);
+                    assert_eq!(got, expected, "cap={cap} step={step} get k={k:#x}");
+                }
+                1 => {
+                    let v = step.wrapping_mul(31).wrapping_add(7);
+                    let next_size = owned::rh_insert(&mut meta, &mut kv, size, k, v);
+                    if model.contains_key(&k) {
+                        model.insert(k, v);
+                        assert_eq!(next_size, size, "cap={cap} step={step} overwrite size");
+                    } else if (size as usize) < cap {
+                        model.insert(k, v);
+                        assert_eq!(next_size, size + 1, "cap={cap} step={step} insert size");
+                    } else {
+                        assert_eq!(next_size, size, "cap={cap} step={step} full size");
+                    }
+                    size = next_size;
+                    assert_eq!(size as usize, model.len());
+                }
+                _ => {
+                    let next_size = owned::rh_remove(&mut meta, &mut kv, size, k);
+                    let existed = model.remove(&k).is_some();
+                    assert_eq!(next_size, if existed { size - 1 } else { size }, "cap={cap} step={step} remove");
+                    size = next_size;
+                    assert_eq!(size as usize, model.len());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn indexed_heap_matches_reference_randomized() {
+    assert_eq!(owned::iheap_insert(&mut [], 4, 0, 0, 10), 0);
+    assert_eq!(owned::iheap_decrease_key(&mut [], 4, 0, 0, 5), 0);
+    assert_eq!(owned::iheap_pop_min(&mut [], 4, 0), 0);
+
+    let mut rng = Rng(0x14ea_9001);
+    let cap = 128usize;
+    let mut buf = vec![0u64; cap * 3];
+    for p in &mut buf[2 * cap..3 * cap] {
+        *p = cap as u64;
+    }
+    let mut size = 0u64;
+    let mut model = HashMap::<u64, u64>::new();
+
+    for step in 0..15_000u64 {
+        if step % 3000 == 2999 {
+            // O(1) clear: reset `size = 0` with stale `pos`!
+            size = 0;
+            model.clear();
+        }
+        match rng.below(3) {
+            0 => {
+                let k = rng.below(cap as u64);
+                let prio = rng.below(10_000);
+                let next_size = owned::iheap_insert(&mut buf, cap as u64, size, k, prio);
+                if !model.contains_key(&k) {
+                    model.insert(k, prio);
+                    assert_eq!(next_size, size + 1, "step={step} insert fresh k={k}");
+                } else {
+                    assert_eq!(next_size, size, "step={step} insert dup k={k}");
+                }
+                size = next_size;
+            }
+            1 => {
+                let k = rng.below(cap as u64);
+                let new_prio = rng.below(10_000);
+                let changed = owned::iheap_decrease_key(&mut buf, cap as u64, size, k, new_prio);
+                let expected = match model.get(&k).copied() {
+                    Some(old) if new_prio < old => {
+                        model.insert(k, new_prio);
+                        1
+                    }
+                    _ => 0,
+                };
+                assert_eq!(changed, expected, "step={step} decrease k={k}");
+            }
+            _ => {
+                if size == 0 {
+                    assert!(model.is_empty());
+                    assert_eq!(owned::iheap_pop_min(&mut buf, cap as u64, 0), 0);
+                } else {
+                    let min_key = buf[0];
+                    let min_prio = buf[cap];
+                    let expected_min_prio = *model.values().min().unwrap();
+                    assert_eq!(min_prio, expected_min_prio, "step={step} min_prio");
+                    assert_eq!(model.get(&min_key).copied(), Some(min_prio), "step={step} min_key");
+                    model.remove(&min_key);
+                    size = owned::iheap_pop_min(&mut buf, cap as u64, size);
+                    assert_eq!(size as usize, model.len(), "step={step} pop size");
+                }
+            }
+        }
     }
 }

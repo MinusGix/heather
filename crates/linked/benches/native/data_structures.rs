@@ -26,6 +26,8 @@
 //! `fn(&mut [u64], &[u64]) -> u64` over the same buffer and stream, and add
 //! a [`Structure`] to [`structures`].
 
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, BinaryHeap};
 use std::hint::black_box;
 
 use heather_linked::cc::{CCNode, NONE as CC_NONE};
@@ -151,6 +153,52 @@ pub fn structures() -> Vec<Structure> {
                 Impl { name: "linked", what: "linked: swiss_flat_get_or, swiss_flat_insert, swiss_flat_remove", run: swiss_linked, symbols: &["swiss_flat_get_or", "swiss_flat_insert", "swiss_flat_remove"] },
             ],
             same_buffer: true,
+        },
+        Structure {
+            key: "fenwick",
+            title: "Fenwick Tree (BIT: add, prefix_sum, binary-lifting lower_bound)",
+            unit: "op",
+            workloads: fenwick_workloads,
+            impls: &[
+                Impl { name: "rust", what: "Rust, exact Fenwick Tree", run: fenwick_rust, symbols: &[] },
+                Impl { name: "linked", what: "linked: fenwick_add, fenwick_prefix_sum, fenwick_lower_bound", run: fenwick_linked, symbols: &["fenwick_add", "fenwick_prefix_sum", "fenwick_lower_bound"] },
+            ],
+            same_buffer: true,
+        },
+        Structure {
+            key: "bittree",
+            title: "64-ary BitTree (2-level L1 vEB-lite: insert/remove/next_ge/prev_le)",
+            unit: "op",
+            workloads: bittree_workloads,
+            impls: &[
+                Impl { name: "rust", what: "Rust, exact 65-word BitTree", run: bittree_rust, symbols: &[] },
+                Impl { name: "std", what: "Rust BTreeSet<u64>", run: bittree_std, symbols: &[] },
+                Impl { name: "linked", what: "linked: bittree_insert, bittree_remove, bittree_next_ge, bittree_prev_le", run: bittree_linked, symbols: &["bittree_insert", "bittree_remove", "bittree_next_ge", "bittree_prev_le"] },
+            ],
+            same_buffer: false,
+        },
+        Structure {
+            key: "robin_hood",
+            title: "Robin-Hood HashMap (early-exit + tombstone-free backward-shift)",
+            unit: "op",
+            workloads: robin_hood_workloads,
+            impls: &[
+                Impl { name: "rust", what: "Rust, exact Robin-Hood HashMap", run: robin_hood_rust, symbols: &[] },
+                Impl { name: "linked", what: "linked: rh_get_or, rh_insert, rh_remove", run: robin_hood_linked, symbols: &["rh_get_or", "rh_insert", "rh_remove"] },
+            ],
+            same_buffer: true,
+        },
+        Structure {
+            key: "indexed_heap",
+            title: "IndexedMinHeap (Briggs–Torczon addressable binary heap)",
+            unit: "op",
+            workloads: indexed_heap_workloads,
+            impls: &[
+                Impl { name: "rust", what: "Rust, exact IndexedMinHeap", run: indexed_heap_rust, symbols: &[] },
+                Impl { name: "std", what: "Rust BinaryHeap (lazy-deletion Dijkstra)", run: indexed_heap_std, symbols: &[] },
+                Impl { name: "linked", what: "linked: iheap_insert, iheap_decrease_key, iheap_pop_min", run: indexed_heap_linked, symbols: &["iheap_insert", "iheap_decrease_key", "iheap_pop_min"] },
+            ],
+            same_buffer: false,
         },
     ]
 }
@@ -1311,4 +1359,789 @@ pub fn count(id: &str) {
     };
     let mut buffer = case.workload.buffer.clone();
     black_box(ds_measured(case.imp.run, black_box(&mut buffer), &case.workload.buffer, black_box(&case.workload.ops)));
+}
+
+// ---------------------------------------------------------------------------
+// Fenwick Tree (Binary Indexed Tree)
+
+const FENWICK_ADD: u64 = 0;
+const FENWICK_SUM: u64 = 1;
+const FENWICK_LB: u64 = 2;
+
+fn fenwick_workloads() -> Vec<Workload> {
+    let mut out = Vec::new();
+    for n in [256usize, 4096, 65536] {
+        let mut rng = XorShift(0xfe9a_1c00 ^ n as u64);
+        // Mixed add + prefix_sum
+        let n_ops = 8192usize;
+        let mut mixed = Vec::with_capacity(n_ops * 3);
+        for _ in 0..n_ops {
+            if rng.below(3) == 0 {
+                mixed.extend([FENWICK_ADD, rng.below(n as u64) + 1, rng.below(32) + 1]);
+            } else {
+                mixed.extend([FENWICK_SUM, rng.below(n as u64) + 1, 0]);
+            }
+        }
+        out.push(Workload {
+            name: format!("mixed/{n}"),
+            buffer: vec![0u64; n + 1],
+            units: n_ops as u64,
+            ops: mixed,
+        });
+
+        // Pre-populated BIT + binary-lifting lower_bound queries
+        let mut init = vec![0u64; n + 1];
+        let mut total = 0u64;
+        for i in 1..=n {
+            let w = rng.below(16) + 1;
+            total += w;
+            let mut k = i;
+            while k <= n {
+                init[k] += w;
+                k += k & k.wrapping_neg();
+            }
+        }
+        let lb_ops_n = 8192usize;
+        let mut lb_ops = Vec::with_capacity(lb_ops_n * 3);
+        for _ in 0..lb_ops_n {
+            lb_ops.extend([FENWICK_LB, rng.below(total + 4), 0]);
+        }
+        out.push(Workload {
+            name: format!("lower_bound/{n}"),
+            buffer: init,
+            units: lb_ops_n as u64,
+            ops: lb_ops,
+        });
+    }
+    out
+}
+
+fn fenwick_rust(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let cap = buf.len() as u64;
+    let mut acc = 0u64;
+    for op in ops.chunks_exact(3) {
+        let ans = match op[0] {
+            FENWICK_ADD => {
+                let mut i = op[1];
+                let delta = op[2];
+                if i == 0 || i >= cap {
+                    0
+                } else {
+                    while i > 0 && i < cap {
+                        buf[i as usize] = buf[i as usize].wrapping_add(delta);
+                        let lb = i & i.wrapping_neg();
+                        i = if cap - i <= lb { 0 } else { i + lb };
+                    }
+                    1
+                }
+            }
+            FENWICK_SUM => {
+                let mut i = if op[1] < cap { op[1] } else if cap > 0 { cap - 1 } else { 0 };
+                let mut s = 0u64;
+                while i > 0 {
+                    s = s.wrapping_add(buf[i as usize]);
+                    i -= i & i.wrapping_neg();
+                }
+                s
+            }
+            _ => {
+                let target = op[1];
+                if target == 0 {
+                    0
+                } else if cap <= 1 {
+                    cap
+                } else {
+                    let n = cap - 1;
+                    let shift = 63 - n.leading_zeros() as u64;
+                    let mut step = 1u64 << shift;
+                    let mut pos = 0u64;
+                    let mut sum = 0u64;
+                    while step > 0 {
+                        let next = pos + step;
+                        if next < cap {
+                            let v = buf[next as usize];
+                            if v < target - sum {
+                                sum += v;
+                                pos = next;
+                            }
+                        }
+                        step >>= 1;
+                    }
+                    pos + 1
+                }
+            }
+        };
+        acc = mix(acc, ans);
+    }
+    acc
+}
+
+fn fenwick_linked(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let mut acc = 0u64;
+    for op in ops.chunks_exact(3) {
+        let ans = match op[0] {
+            FENWICK_ADD => owned::fenwick_add(buf, op[1], op[2]),
+            FENWICK_SUM => owned::fenwick_prefix_sum(buf, op[1]),
+            _ => owned::fenwick_lower_bound(buf, op[1]),
+        };
+        acc = mix(acc, ans);
+    }
+    acc
+}
+
+// ---------------------------------------------------------------------------
+// 64-ary BitTree (2-level L1 vEB-lite, universe [0, 4096))
+
+const BT_INS: u64 = 0;
+const BT_REM: u64 = 1;
+const BT_NEXT: u64 = 2;
+const BT_PREV: u64 = 3;
+
+fn bittree_workloads() -> Vec<Workload> {
+    let mut out = Vec::new();
+    let mut rng = XorShift(0xb177_2ee0);
+
+    // Sparse (~128 keys) predecessor/successor queries
+    let mut sparse_ops = Vec::with_capacity(2 * (128 + 8192));
+    for _ in 0..128 {
+        sparse_ops.extend([BT_INS, rng.below(4096)]);
+    }
+    for _ in 0..8192 {
+        let q = rng.below(4096);
+        sparse_ops.extend([if rng.below(2) == 0 { BT_NEXT } else { BT_PREV }, q]);
+    }
+    out.push(Workload {
+        name: "sparse/4096".to_string(),
+        buffer: vec![0u64; 65],
+        units: (sparse_ops.len() / 2) as u64,
+        ops: sparse_ops,
+    });
+
+    // Dense (~2048 keys) predecessor/successor queries
+    let mut dense_ops = Vec::with_capacity(2 * (2048 + 8192));
+    for i in 0..2048 {
+        dense_ops.extend([BT_INS, (i * 2) as u64]);
+    }
+    for _ in 0..8192 {
+        let q = rng.below(4096);
+        dense_ops.extend([if rng.below(2) == 0 { BT_NEXT } else { BT_PREV }, q]);
+    }
+    out.push(Workload {
+        name: "dense/4096".to_string(),
+        buffer: vec![0u64; 65],
+        units: (dense_ops.len() / 2) as u64,
+        ops: dense_ops,
+    });
+
+    // Mixed churn: insert / remove / next_ge / prev_le
+    let mut churn_ops = Vec::with_capacity(2 * 8192);
+    for _ in 0..8192 {
+        let kind = rng.below(4);
+        churn_ops.extend([kind, rng.below(4096)]);
+    }
+    out.push(Workload {
+        name: "churn/4096".to_string(),
+        buffer: vec![0u64; 65],
+        units: 8192,
+        ops: churn_ops,
+    });
+
+    out
+}
+
+fn bittree_rust(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let mut acc = 0u64;
+    for op in ops.chunks_exact(2) {
+        let x = op[1];
+        let ans = match op[0] {
+            BT_INS => {
+                if buf.len() < 65 || x >= 4096 {
+                    0
+                } else {
+                    let w = (x >> 6) as usize;
+                    let bit = 1u64 << (x & 63);
+                    let old = buf[w + 1];
+                    let new = old | bit;
+                    if new == old {
+                        0
+                    } else {
+                        buf[w + 1] = new;
+                        buf[0] |= 1u64 << w;
+                        1
+                    }
+                }
+            }
+            BT_REM => {
+                if buf.len() < 65 || x >= 4096 {
+                    0
+                } else {
+                    let w = (x >> 6) as usize;
+                    let bit = 1u64 << (x & 63);
+                    let old = buf[w + 1];
+                    if (old & bit) == 0 {
+                        0
+                    } else {
+                        let new = old & !bit;
+                        buf[w + 1] = new;
+                        if new == 0 {
+                            buf[0] &= !(1u64 << w);
+                        }
+                        1
+                    }
+                }
+            }
+            BT_NEXT => {
+                if buf.len() < 65 || x >= 4096 {
+                    4096
+                } else {
+                    let w = (x >> 6) as usize;
+                    let b = x & 63;
+                    let masked = buf[w + 1] & (u64::MAX << b);
+                    if masked != 0 {
+                        ((w as u64) << 6) + masked.trailing_zeros() as u64
+                    } else if w == 63 {
+                        4096
+                    } else {
+                        let sum_hi = buf[0] & (u64::MAX << (w + 1));
+                        if sum_hi == 0 {
+                            4096
+                        } else {
+                            let w2 = sum_hi.trailing_zeros() as usize;
+                            let leaf2 = buf[w2 + 1];
+                            if leaf2 == 0 { 4096 } else { ((w2 as u64) << 6) + leaf2.trailing_zeros() as u64 }
+                        }
+                    }
+                }
+            }
+            _ => {
+                if buf.len() < 65 {
+                    4096
+                } else {
+                    let xc = x.min(4095);
+                    let w = (xc >> 6) as usize;
+                    let b = xc & 63;
+                    let masked = buf[w + 1] & (u64::MAX >> (63 - b));
+                    if masked != 0 {
+                        ((w as u64) << 6) + (63 - masked.leading_zeros() as u64)
+                    } else if w == 0 {
+                        4096
+                    } else {
+                        let sum_lo = buf[0] & (u64::MAX >> (64 - w));
+                        if sum_lo == 0 {
+                            4096
+                        } else {
+                            let w2 = (63 - sum_lo.leading_zeros()) as usize;
+                            let leaf2 = buf[w2 + 1];
+                            if leaf2 == 0 { 4096 } else { ((w2 as u64) << 6) + (63 - leaf2.leading_zeros() as u64) }
+                        }
+                    }
+                }
+            }
+        };
+        acc = mix(acc, ans);
+    }
+    acc
+}
+
+fn bittree_std(_buf: &mut [u64], ops: &[u64]) -> u64 {
+    let mut set = BTreeSet::<u64>::new();
+    let mut acc = 0u64;
+    for op in ops.chunks_exact(2) {
+        let x = op[1];
+        let ans = match op[0] {
+            BT_INS => if x < 4096 { u64::from(set.insert(x)) } else { 0 },
+            BT_REM => if x < 4096 { u64::from(set.remove(&x)) } else { 0 },
+            BT_NEXT => if x < 4096 { set.range(x..).next().copied().unwrap_or(4096) } else { 4096 },
+            _ => set.range(..=x.min(4095)).next_back().copied().unwrap_or(4096),
+        };
+        acc = mix(acc, ans);
+    }
+    acc
+}
+
+fn bittree_linked(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let mut acc = 0u64;
+    for op in ops.chunks_exact(2) {
+        let ans = match op[0] {
+            BT_INS => owned::bittree_insert(buf, op[1]),
+            BT_REM => owned::bittree_remove(buf, op[1]),
+            BT_NEXT => owned::bittree_next_ge(buf, op[1]),
+            _ => owned::bittree_prev_le(buf, op[1]),
+        };
+        acc = mix(acc, ans);
+    }
+    acc
+}
+
+// ---------------------------------------------------------------------------
+// Robin-Hood HashMap (same workload shapes as `ds/swiss` for direct comparison)
+
+const RH_GET: u64 = 0;
+const RH_INS: u64 = 1;
+const RH_REM: u64 = 2;
+
+fn robin_hood_workloads() -> Vec<Workload> {
+    let mut out = Vec::new();
+    for cap in [256usize, 4096] {
+        let load = (cap * 3) / 4; // 75% load factor (same as ds/swiss)
+        let mut rng = XorShift(0x5377_6973_7354_626c ^ cap as u64);
+        let keys: Vec<u64> = (0..load).map(|i| (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x1234_5678).collect();
+
+        let mut hit_ops = Vec::with_capacity(3 * (load + 4 * cap));
+        for (i, &k) in keys.iter().enumerate() {
+            hit_ops.extend([RH_INS, k, (i as u64) + 1]);
+        }
+        for _ in 0..4 * cap {
+            let k = keys[rng.below(load as u64) as usize];
+            hit_ops.extend([RH_GET, k, 0]);
+        }
+        out.push(Workload {
+            name: format!("lookup_hit/{cap}"),
+            buffer: vec![0u64; cap * 3],
+            units: (hit_ops.len() / 3) as u64,
+            ops: hit_ops,
+        });
+
+        let mut miss_ops = Vec::with_capacity(3 * (load + 4 * cap));
+        for (i, &k) in keys.iter().enumerate() {
+            miss_ops.extend([RH_INS, k, (i as u64) + 1]);
+        }
+        for i in 0..4 * cap {
+            let k = ((i + load + 100) as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9) ^ 0xdead_beef;
+            miss_ops.extend([RH_GET, k, 0]);
+        }
+        out.push(Workload {
+            name: format!("lookup_miss/{cap}"),
+            buffer: vec![0u64; cap * 3],
+            units: (miss_ops.len() / 3) as u64,
+            ops: miss_ops,
+        });
+
+        let pool_sz = cap / 2;
+        let pool: Vec<u64> = (0..pool_sz).map(|i| (i as u64).wrapping_mul(0x94d0_49bb_1331_11eb) ^ 0xfeed_face).collect();
+        let mut churn_ops = Vec::with_capacity(3 * (pool_sz + 4 * cap));
+        for (i, &k) in pool.iter().enumerate() {
+            churn_ops.extend([RH_INS, k, (i as u64) + 1]);
+        }
+        for i in 0..4 * cap {
+            let k = pool[rng.below(pool_sz as u64) as usize];
+            let r = rng.below(10);
+            if r < 4 {
+                churn_ops.extend([RH_GET, k, 0]);
+            } else if r < 7 {
+                churn_ops.extend([RH_INS, k, (i as u64) + 10]);
+            } else {
+                churn_ops.extend([RH_REM, k, 0]);
+            }
+        }
+        out.push(Workload {
+            name: format!("churn/{cap}"),
+            buffer: vec![0u64; cap * 3],
+            units: (churn_ops.len() / 3) as u64,
+            ops: churn_ops,
+        });
+    }
+    out
+}
+
+#[inline(always)]
+fn rh_hash_slot(key: u64, mask: u64) -> u64 {
+    let hx = key.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    (hx ^ (hx >> 32)) & mask
+}
+
+fn robin_hood_rust(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let cap = buf.len() / 3;
+    let (meta, kv) = buf.split_at_mut(cap);
+    let cap_u = cap as u64;
+    let mask = cap_u - 1;
+    let mut size = 0u64;
+    let mut acc = 0u64;
+    for op in ops.chunks_exact(3) {
+        let key = op[1];
+        let val = op[2];
+        let ans = match op[0] {
+            RH_GET => {
+                let mut idx = rh_hash_slot(key, mask);
+                let mut tag = 1u64;
+                let mut res = val;
+                for _ in 0..cap {
+                    let occ = meta[idx as usize];
+                    if occ < tag {
+                        break;
+                    }
+                    if occ == tag && kv[(idx << 1) as usize] == key {
+                        res = kv[((idx << 1) + 1) as usize];
+                        break;
+                    }
+                    idx = (idx + 1) & mask;
+                    tag += 1;
+                }
+                res
+            }
+            RH_INS => {
+                let mut idx = rh_hash_slot(key, mask);
+                if size >= cap_u {
+                    let mut tag = 1u64;
+                    for _ in 0..cap {
+                        let occ = meta[idx as usize];
+                        if occ < tag {
+                            break;
+                        }
+                        if occ == tag && kv[(idx << 1) as usize] == key {
+                            kv[((idx << 1) + 1) as usize] = val;
+                            break;
+                        }
+                        idx = (idx + 1) & mask;
+                        tag += 1;
+                    }
+                    size
+                } else {
+                    let mut cur_k = key;
+                    let mut cur_v = val;
+                    let mut cur_tag = 1u64;
+                    let mut inserted = false;
+                    for _ in 0..cap {
+                        let occ = meta[idx as usize];
+                        if occ == 0 {
+                            meta[idx as usize] = cur_tag;
+                            kv[(idx << 1) as usize] = cur_k;
+                            kv[((idx << 1) + 1) as usize] = cur_v;
+                            size += 1;
+                            break;
+                        }
+                        if !inserted && occ == cur_tag && kv[(idx << 1) as usize] == cur_k {
+                            kv[((idx << 1) + 1) as usize] = cur_v;
+                            break;
+                        }
+                        if occ < cur_tag {
+                            let ok = kv[(idx << 1) as usize];
+                            let ov = kv[((idx << 1) + 1) as usize];
+                            meta[idx as usize] = cur_tag;
+                            kv[(idx << 1) as usize] = cur_k;
+                            kv[((idx << 1) + 1) as usize] = cur_v;
+                            cur_tag = occ;
+                            cur_k = ok;
+                            cur_v = ov;
+                            inserted = true;
+                        }
+                        idx = (idx + 1) & mask;
+                        cur_tag += 1;
+                    }
+                    size
+                }
+            }
+            _ => {
+                let mut idx = rh_hash_slot(key, mask);
+                let mut tag = 1u64;
+                let mut found = false;
+                for _ in 0..cap {
+                    let occ = meta[idx as usize];
+                    if occ < tag {
+                        break;
+                    }
+                    if occ == tag && kv[(idx << 1) as usize] == key {
+                        found = true;
+                        break;
+                    }
+                    idx = (idx + 1) & mask;
+                    tag += 1;
+                }
+                if found {
+                    for _ in 0..cap {
+                        let next = (idx + 1) & mask;
+                        let nt = meta[next as usize];
+                        if nt <= 1 {
+                            meta[idx as usize] = 0;
+                            break;
+                        }
+                        meta[idx as usize] = nt - 1;
+                        kv[(idx << 1) as usize] = kv[(next << 1) as usize];
+                        kv[((idx << 1) + 1) as usize] = kv[((next << 1) + 1) as usize];
+                        idx = next;
+                    }
+                    size = size.saturating_sub(1);
+                }
+                size
+            }
+        };
+        acc = mix(acc, ans);
+    }
+    acc
+}
+
+fn robin_hood_linked(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let cap = buf.len() / 3;
+    let (meta, kv) = buf.split_at_mut(cap);
+    let mut size = 0u64;
+    let mut acc = 0u64;
+    for op in ops.chunks_exact(3) {
+        let ans = match op[0] {
+            RH_GET => owned::rh_get_or(meta, kv, op[1], op[2]),
+            RH_INS => {
+                size = owned::rh_insert(meta, kv, size, op[1], op[2]);
+                size
+            }
+            _ => {
+                size = owned::rh_remove(meta, kv, size, op[1]);
+                size
+            }
+        };
+        acc = mix(acc, ans);
+    }
+    acc
+}
+
+// ---------------------------------------------------------------------------
+// IndexedMinHeap (Briggs–Torczon addressable binary min-heap)
+
+const IH_INS: u64 = 0;
+const IH_DEC: u64 = 1;
+const IH_POP: u64 = 2;
+
+fn iheap_empty_buffer(cap: usize) -> Vec<u64> {
+    let mut buf = vec![0u64; cap * 3];
+    for p in &mut buf[2 * cap..3 * cap] {
+        *p = cap as u64;
+    }
+    buf
+}
+
+fn indexed_heap_workloads() -> Vec<Workload> {
+    let mut out = Vec::new();
+    for cap in [256usize, 4096] {
+        let mut rng = XorShift(0x14ea_9000 ^ cap as u64);
+
+        // Dijkstra-style workload: insert all nodes with large unique priorities,
+        // perform 3*cap decrease_key relaxations, then drain via pop_min.
+        let mut dijk_ops = Vec::with_capacity(3 * (cap + 3 * cap + cap));
+        for k in 0..cap as u64 {
+            let p = ((rng.below(50_000) + 50_000) << 16) | k;
+            dijk_ops.extend([IH_INS, k, p]);
+        }
+        for _ in 0..3 * cap {
+            let k = rng.below(cap as u64);
+            let p = (rng.below(100_000) << 16) | k;
+            dijk_ops.extend([IH_DEC, k, p]);
+        }
+        for _ in 0..cap {
+            dijk_ops.extend([IH_POP, 0, 0]);
+        }
+        out.push(Workload {
+            name: format!("dijkstra/{cap}"),
+            buffer: iheap_empty_buffer(cap),
+            units: (dijk_ops.len() / 3) as u64,
+            ops: dijk_ops,
+        });
+
+        // Interleaved churn: insert / decrease_key / pop_min with unique priorities
+        let mut churn_ops = Vec::with_capacity(3 * (cap / 2 + 4 * cap));
+        for k in 0..(cap / 2) as u64 {
+            let p = ((rng.below(50_000) + 50_000) << 16) | k;
+            churn_ops.extend([IH_INS, k, p]);
+        }
+        for _ in 0..4 * cap {
+            let r = rng.below(10);
+            let k = rng.below(cap as u64);
+            if r < 3 {
+                let p = ((rng.below(50_000) + 50_000) << 16) | k;
+                churn_ops.extend([IH_INS, k, p]);
+            } else if r < 7 {
+                let p = (rng.below(100_000) << 16) | k;
+                churn_ops.extend([IH_DEC, k, p]);
+            } else {
+                churn_ops.extend([IH_POP, 0, 0]);
+            }
+        }
+        out.push(Workload {
+            name: format!("churn/{cap}"),
+            buffer: iheap_empty_buffer(cap),
+            units: (churn_ops.len() / 3) as u64,
+            ops: churn_ops,
+        });
+    }
+    out
+}
+
+fn indexed_heap_rust(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let cap = buf.len() / 3;
+    let two_cap = cap * 2;
+    let cap_u = cap as u64;
+    let mut size = 0usize;
+    let mut acc = 0u64;
+    for op in ops.chunks_exact(3) {
+        let ans = match op[0] {
+            IH_INS => {
+                let key = op[1] as usize;
+                let prio = op[2];
+                if key < cap && size < cap {
+                    let cur_pos = buf[two_cap + key] as usize;
+                    if !(cur_pos < size && buf[cur_pos] == key as u64) {
+                        let mut idx = size;
+                        while idx > 0 {
+                            let parent = (idx - 1) >> 1;
+                            let p_prio = buf[cap + parent];
+                            if prio >= p_prio {
+                                break;
+                            }
+                            let p_key = buf[parent] as usize;
+                            buf[idx] = p_key as u64;
+                            buf[cap + idx] = p_prio;
+                            buf[two_cap + p_key] = idx as u64;
+                            idx = parent;
+                        }
+                        buf[idx] = key as u64;
+                        buf[cap + idx] = prio;
+                        buf[two_cap + key] = idx as u64;
+                        size += 1;
+                    }
+                }
+                size as u64
+            }
+            IH_DEC => {
+                let key = op[1] as usize;
+                let new_prio = op[2];
+                let p = buf[two_cap + key] as usize;
+                if p < size && buf[p] == key as u64 && new_prio < buf[cap + p] {
+                    let mut idx = p;
+                    while idx > 0 {
+                        let parent = (idx - 1) >> 1;
+                        let p_prio = buf[cap + parent];
+                        if new_prio >= p_prio {
+                            break;
+                        }
+                        let p_key = buf[parent] as usize;
+                        buf[idx] = p_key as u64;
+                        buf[cap + idx] = p_prio;
+                        buf[two_cap + p_key] = idx as u64;
+                        idx = parent;
+                    }
+                    buf[idx] = key as u64;
+                    buf[cap + idx] = new_prio;
+                    buf[two_cap + key] = idx as u64;
+                    1
+                } else {
+                    0
+                }
+            }
+            _ => {
+                if size == 0 {
+                    0
+                } else {
+                    let min_key = buf[0];
+                    let last = size - 1;
+                    buf[two_cap + min_key as usize] = cap_u;
+                    if last > 0 {
+                        let lk = buf[last];
+                        let lp = buf[cap + last];
+                        let mut idx = 0usize;
+                        loop {
+                            let left = (idx << 1) + 1;
+                            if left >= last {
+                                break;
+                            }
+                            let mut best = left;
+                            let mut best_prio = buf[cap + left];
+                            let right = left + 1;
+                            if right < last && buf[cap + right] < best_prio {
+                                best = right;
+                                best_prio = buf[cap + right];
+                            }
+                            if best_prio >= lp {
+                                break;
+                            }
+                            let bk = buf[best];
+                            buf[idx] = bk;
+                            buf[cap + idx] = best_prio;
+                            buf[two_cap + bk as usize] = idx as u64;
+                            idx = best;
+                        }
+                        buf[idx] = lk;
+                        buf[cap + idx] = lp;
+                        buf[two_cap + lk as usize] = idx as u64;
+                    }
+                    size = last;
+                    min_key ^ (size as u64)
+                }
+            }
+        };
+        acc = mix(acc, ans);
+    }
+    acc
+}
+
+fn indexed_heap_std(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let cap = buf.len() / 3;
+    let mut cur_prio = vec![u64::MAX; cap];
+    let mut heap = BinaryHeap::<Reverse<(u64, u64)>>::with_capacity(cap * 2);
+    let mut size = 0u64;
+    let mut acc = 0u64;
+    for op in ops.chunks_exact(3) {
+        let ans = match op[0] {
+            IH_INS => {
+                let k = op[1] as usize;
+                let p = op[2];
+                if cur_prio[k] == u64::MAX {
+                    cur_prio[k] = p;
+                    heap.push(Reverse((p, op[1])));
+                    size += 1;
+                }
+                size
+            }
+            IH_DEC => {
+                let k = op[1] as usize;
+                let p = op[2];
+                if cur_prio[k] != u64::MAX && p < cur_prio[k] {
+                    cur_prio[k] = p;
+                    heap.push(Reverse((p, op[1])));
+                    1
+                } else {
+                    0
+                }
+            }
+            _ => {
+                if size == 0 {
+                    0
+                } else {
+                    let min_key = loop {
+                        let Reverse((p, k)) = heap.pop().unwrap();
+                        if cur_prio[k as usize] == p {
+                            cur_prio[k as usize] = u64::MAX;
+                            break k;
+                        }
+                    };
+                    size -= 1;
+                    min_key ^ size
+                }
+            }
+        };
+        acc = mix(acc, ans);
+    }
+    acc
+}
+
+fn indexed_heap_linked(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let cap = (buf.len() / 3) as u64;
+    let mut size = 0u64;
+    let mut acc = 0u64;
+    for op in ops.chunks_exact(3) {
+        let ans = match op[0] {
+            IH_INS => {
+                size = owned::iheap_insert(buf, cap, size, op[1], op[2]);
+                size
+            }
+            IH_DEC => owned::iheap_decrease_key(buf, cap, size, op[1], op[2]),
+            _ => {
+                if size == 0 {
+                    0
+                } else {
+                    let min_key = buf[0];
+                    size = owned::iheap_pop_min(buf, cap, size);
+                    min_key ^ size
+                }
+            }
+        };
+        acc = mix(acc, ans);
+    }
+    acc
 }
