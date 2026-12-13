@@ -802,3 +802,15 @@ theorem plan_indexed_word_lowers(): lookup_plan(3, 8, []).lower_planned().is_som
 theorem plan_scaled_dword(): folds(lookup_plan(2, 4, [])) = Some(1) { refl }
 theorem shared_offset(): folds(lookup_plan(3, 8, [Store(8, 64, 3, 4)])) = Some(1) { refl }
 theorem shared_shift(): folds(lookup_plan(3, 8, [Offset(5, 0, 2), Store(8, 64, 5, 4)])) = Some(0) { refl }
+
+// A pruned comparison can still be live under the same id in another
+// arm. The local continuation determines whether this bit needs a GPR.
+fn bit_places(later, escape: List<Nat>) → Option<List<Place>> {
+    let empty = reads_from([]);
+    let cx = PlanCx([], [], 0, 3, 0, empty, empty, reads_from(escape), True, True, reads_from([1]), reads_from([1]), [], None);
+    plan_instrs(cx, File::empty(), [Compute(Const(1, 1, 1))], reads_from(later)).map(λ (p: Plan) => p.places)
+}
+
+theorem dead_bit_folded(): bit_places([], []) = Some([Folded]) { refl }
+theorem live_bit_placed(): bit_places([1], []) = Some([Into(Rcx)]) { refl }
+theorem escaping_bit_placed(): bit_places([], [1]) = Some([Into(Rcx)]) { refl }
