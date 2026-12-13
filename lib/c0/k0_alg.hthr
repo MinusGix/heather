@@ -30,6 +30,7 @@ import k0_subst;
 import k0_lift;
 import k0_regularity;
 import k0_w_step;
+import k0_domain_eval;
 
 // ---------------------------------------------------------------------------
 // 1. Step-Indexed Algorithmic Judgments (`K0AlgValid`)
@@ -847,15 +848,14 @@ theorem k0_alg_valid_mono(env: List<Option<K0Decl>>, n1: Nat):
 
 // ---------------------------------------------------------------------------
 // 3. Extended Metatheory Interface (`K0AlgMeta`)
-//    These are hypotheses of the soundness theorem (9 remaining obligations:
-//    7 in `K0SoundnessMeta` plus `empty_inj` and `sempty_inj`). Regularity,
-//    sort validity, and W/Wf step formation and transport are derived from
-//    prefix well-formedness inside `k0_regularity` and `k0_w_step`.
+//    These are hypotheses of the soundness theorem (7 remaining obligations,
+//    all inside `K0SoundnessMeta`). Regularity, sort validity, W/Wf step
+//    formation/transport, and `empty_inj`/`sempty_inj` are derived from
+//    prefix well-formedness inside `k0_regularity`, `k0_w_step`, and
+//    `k0_domain_eval`.
 
 record K0AlgMeta(env: List<Option<K0Decl>>) {
     base: K0SoundnessMeta(env),
-    empty_inj: (ctx: List<K0Expr>) → (l1, l2: Nat) → K0DefEqTy(env, ctx, K0Empty(l1), K0Empty(l2)) → l1 = l2,
-    sempty_inj: (ctx: List<K0Expr>) → (l1, l2: Nat) → K0DefEqTy(env, ctx, K0SEmpty(l1), K0SEmpty(l2)) → l1 = l2,
 }
 
 record K0AlgMetaCore(env: List<Option<K0Decl>>) {
@@ -3676,7 +3676,7 @@ theorem k0_alg_check_env_sound_acc(
             have closed = k0_env_closed(env_acc, hwf.left);
             let bundle = K0AlgBundle(
                 K0AlgMetaCore(meta.base, k0_def_eq_regular_of_env_wf(env_acc, hwf.left), k0_sort_validity_env(env_acc, hwf.left)),
-                meta.empty_inj, meta.sempty_inj);
+                k0_def_eq_ty_empty_inj(env_acc, closed), k0_def_eq_ty_sempty_inj(env_acc, closed));
             have wf0 = k0_ctx_wf_nil(env_acc);
             have hty = k0_alg_infer_sort_sound_sf(env_acc, closed, bundle, Nil, d.ty, hchk.left.witness, wf0, hchk.left.proof);
             have hbody = k0_alg_check_sound(env_acc, closed, bundle, Nil, hchk.right.left.witness, d.ty, wf0,
@@ -3703,7 +3703,7 @@ theorem k0_alg_check_env_le3_sound_acc(
             have closed = k0_env_closed(env_acc, hwf.left.left);
             let bundle = K0AlgBundle(
                 K0AlgMetaCore(meta.base, k0_def_eq_regular_of_env_wf(env_acc, hwf.left.left), k0_sort_validity_env(env_acc, hwf.left.left)),
-                meta.empty_inj, meta.sempty_inj);
+                k0_def_eq_ty_empty_inj(env_acc, closed), k0_def_eq_ty_sempty_inj(env_acc, closed));
             have wf0 = k0_ctx_wf_nil(env_acc);
             have hty = k0_alg_infer_sort_sound_sf(env_acc, closed, bundle, Nil, d.ty, hchk.left.witness, wf0, hchk.left.proof);
             have hbody = k0_alg_check_sound(env_acc, closed, bundle, Nil, hchk.right.left.witness, d.ty, wf0,
