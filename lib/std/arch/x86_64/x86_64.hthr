@@ -5666,59 +5666,111 @@ theorem not_true({b: Bool}, holds: !b = True): b = False {
     (match b as λ x => !x = True → x = False { False => λ _ => refl, True => λ no => absurd(no) })(holds)
 }
 
-theorem erase_normal_commute<M>(instruction: Instruction, before: MachineState<M>,
-    reads: instruction.reads_defined(before.flags.defined) = True):
-    erase_undefined(execute_normal(decoded_canonical(instruction), before)) =
-    execute_normal(decoded_canonical(instruction), erase_undefined(before)) {
-    (match instruction as λ form => form.reads_defined(before.flags.defined) = True →
-        erase_undefined(execute_normal(decoded_canonical(form), before)) =
-        execute_normal(decoded_canonical(form), erase_undefined(before)) {
+theorem erase_register_alu32_low(op: Op32, d, s: Gpr32Low, gprs: Gprs, flags: Flags):
+    RegisterEffect(gprs := execute_register(Alu32Low(op, d, s), gprs, flags).gprs,
+        flags := execute_register(Alu32Low(op, d, s), gprs, flags).flags.erase()) =
+    execute_register(Alu32Low(op, d, s), gprs, flags.erase()) {
+    match op { _ => refl }
+}
+
+theorem erase_register_alu32_rex(op: Op32, d, s: Gpr, gprs: Gprs, flags: Flags):
+    RegisterEffect(gprs := execute_register(Alu32Rex(op, d, s), gprs, flags).gprs,
+        flags := execute_register(Alu32Rex(op, d, s), gprs, flags).flags.erase()) =
+    execute_register(Alu32Rex(op, d, s), gprs, flags.erase()) {
+    match op { _ => refl }
+}
+
+theorem erase_register_alu32_ri8(op: ImmOp, d: Reg32, immediate: BitVec(8), gprs: Gprs, flags: Flags):
+    RegisterEffect(gprs := execute_register(Alu32RI8(op, d, immediate), gprs, flags).gprs,
+        flags := execute_register(Alu32RI8(op, d, immediate), gprs, flags).flags.erase()) =
+    execute_register(Alu32RI8(op, d, immediate), gprs, flags.erase()) {
+    match op { _ => refl }
+}
+
+theorem erase_register_alu32_ri32(op: ImmOp, d: Reg32, immediate: BitVec(32), gprs: Gprs, flags: Flags):
+    RegisterEffect(gprs := execute_register(Alu32RI32(op, d, immediate), gprs, flags).gprs,
+        flags := execute_register(Alu32RI32(op, d, immediate), gprs, flags).flags.erase()) =
+    execute_register(Alu32RI32(op, d, immediate), gprs, flags.erase()) {
+    match op { _ => refl }
+}
+
+theorem erase_register_unary32(op: Unary32Op, d: Reg32, gprs: Gprs, flags: Flags):
+    RegisterEffect(gprs := execute_register(Unary32(op, d), gprs, flags).gprs,
+        flags := execute_register(Unary32(op, d), gprs, flags).flags.erase()) =
+    execute_register(Unary32(op, d), gprs, flags.erase()) {
+    match op { _ => refl }
+}
+
+theorem erase_register_byte8rr(op: Byte8Op, operands: Regs32, gprs: Gprs, flags: Flags):
+    RegisterEffect(gprs := execute_register(Byte8RR(op, operands), gprs, flags).gprs,
+        flags := execute_register(Byte8RR(op, operands), gprs, flags).flags.erase()) =
+    execute_register(Byte8RR(op, operands), gprs, flags.erase()) {
+    match op { _ => refl }
+}
+
+theorem erase_register_commute(instruction: Instruction, gprs: Gprs, flags: Flags,
+    reads: instruction.reads_defined(flags.defined) = True):
+    RegisterEffect(gprs := execute_register(instruction, gprs, flags).gprs,
+        flags := execute_register(instruction, gprs, flags).flags.erase()) =
+    execute_register(instruction, gprs, flags.erase()) {
+    (match instruction as λ form => form.reads_defined(flags.defined) = True →
+        RegisterEffect(gprs := execute_register(form, gprs, flags).gprs,
+            flags := execute_register(form, gprs, flags).flags.erase()) =
+        execute_register(form, gprs, flags.erase()) {
         MovRR(_, _) => λ _ => refl, MovRI(_, _) => λ _ => refl,
         AddRR(_, _) => λ _ => refl, SubRR(_, _) => λ _ => refl,
         AndRR(_, _) => λ _ => refl, OrRR(_, _) => λ _ => refl, XorRR(_, _) => λ _ => refl,
         CmpRR(_, _) => λ _ => refl,
-        SetBelow(d) => λ defined => cong_fn(λ (c: Bool) => MachineState<M>(write_low_byte(d, c, before.gprs),
-                before.flags.erase(), next_rip(before.rip, decoded_canonical(SetBelow(d)).length), before.memory),
-            sym(keep_defined_true(before.flags.cf, False, defined))),
-        SetLess(d) => λ defined => cong_fn(λ (c: Bool) => MachineState<M>(write_low_byte(d, c, before.gprs),
-                before.flags.erase(), next_rip(before.rip, decoded_canonical(SetLess(d)).length), before.memory),
-            sym(trans(cong_fn(λ (s: Bool) => s.xor(keep_defined(before.flags.defined.of, before.flags.of, False)),
-                    keep_defined_true(before.flags.sf, False, and_true_left(defined))),
-                cong_fn(λ (o: Bool) => before.flags.sf.xor(o),
-                    keep_defined_true(before.flags.of, False, and_true_right(defined)))))),
-        SetEqual(d) => λ defined => cong_fn(λ (c: Bool) => MachineState<M>(write_low_byte(d, c, before.gprs),
-                before.flags.erase(), next_rip(before.rip, decoded_canonical(SetEqual(d)).length), before.memory),
-            sym(keep_defined_true(before.flags.zf, False, defined))),
+        SetBelow(d) => λ defined => cong_fn(λ (c: Bool) => RegisterEffect(write_low_byte(d, c, gprs), flags.erase()),
+            sym(keep_defined_true(flags.cf, False, defined))),
+        SetLess(d) => λ defined => cong_fn(λ (c: Bool) => RegisterEffect(write_low_byte(d, c, gprs), flags.erase()),
+            sym(trans(cong_fn(λ (s: Bool) => s.xor(keep_defined(flags.defined.of, flags.of, False)),
+                    keep_defined_true(flags.sf, False, and_true_left(defined))),
+                cong_fn(λ (o: Bool) => flags.sf.xor(o),
+                    keep_defined_true(flags.of, False, and_true_right(defined)))))),
+        SetEqual(d) => λ defined => cong_fn(λ (c: Bool) => RegisterEffect(write_low_byte(d, c, gprs), flags.erase()),
+            sym(keep_defined_true(flags.zf, False, defined))),
         TestRR(_, _) => λ _ => refl, AddRI8(_, _) => λ _ => refl, AddRI32(_, _) => λ _ => refl,
         ShiftOne(_, _) => λ _ => refl,
-        ShiftImm(op, d, immediate) => λ _ => cong_fn(λ (f: Flags) => MachineState<M>(
-                write_gpr(d, op.by(read_gpr(d, before.gprs), shift_count(immediate)), before.gprs), f,
-                next_rip(before.rip, decoded_canonical(ShiftImm(op, d, immediate)).length), before.memory),
-            shift_imm_flags_erase(op, read_gpr(d, before.gprs), shift_count(immediate), before.flags)),
+        ShiftImm(op, d, immediate) => λ _ => cong_fn(λ (f: Flags) => RegisterEffect(
+                write_gpr(d, op.by(read_gpr(d, gprs), shift_count(immediate)), gprs), f),
+            shift_imm_flags_erase(op, read_gpr(d, gprs), shift_count(immediate), flags)),
         Bswap32(_) => λ _ => refl,
         CmpRI8(_, _) => λ _ => refl, CmpRI32(_, _) => λ _ => refl, MovRI32(_, _) => λ _ => refl,
         MovSelf32(_) => λ _ => refl,
-        RorRI32(d, immediate) => λ _ => cong_fn(λ (f: Flags) => MachineState<M>(
-                write_gpr(d, ror32_value(read_gpr(d, before.gprs), ror32_count(immediate)), before.gprs), f,
-                next_rip(before.rip, decoded_canonical(RorRI32(d, immediate)).length), before.memory),
-            ror32_flags_erase(ror32_value(read_gpr(d, before.gprs), ror32_count(immediate)), ror32_count(immediate), before.flags)),
+        RorRI32(d, immediate) => λ _ => cong_fn(λ (f: Flags) => RegisterEffect(
+                write_gpr(d, ror32_value(read_gpr(d, gprs), ror32_count(immediate)), gprs), f),
+            ror32_flags_erase(ror32_value(read_gpr(d, gprs), ror32_count(immediate)), ror32_count(immediate), flags)),
         ImulRR(_, _) => λ _ => refl, MulR(_) => λ _ => refl, DivR(_) => λ _ => refl, ShiftCl(_, _) => λ _ => refl,
         BitCount(_, _, _) => λ _ => refl,
         Endbr64 => λ _ => refl, Lea(_, _) => λ _ => refl,
-        Cmov(cc, d, s) => λ defined => cong_fn(λ (c: Bool) => MachineState<M>(
-                write_gpr(d, cmov_value(c, read_gpr(s, before.gprs), read_gpr(d, before.gprs)), before.gprs),
-                before.flags.erase(), next_rip(before.rip, decoded_canonical(Cmov(cc, d, s)).length), before.memory),
-            sym(cc_holds_erase(cc, before.flags, defined))),
-        Alu32Low(op, _, _) => λ _ => match op { _ => refl },
+        Cmov(cc, d, s) => λ defined => cong_fn(λ (c: Bool) => RegisterEffect(
+                write_gpr(d, cmov_value(c, read_gpr(s, gprs), read_gpr(d, gprs)), gprs), flags.erase()),
+            sym(cc_holds_erase(cc, flags, defined))),
+        Alu32Low(op, d, s) => λ _ => erase_register_alu32_low(op, d, s, gprs, flags),
         MovRI32Low(_, _) => λ _ => refl, TestRI32(_, _) => λ _ => refl, Test32RI(_, _) => λ _ => refl,
         TestRI8(_, _) => λ _ => refl, ExtendRex(_, _, _, _) => λ _ => refl, ExtendLow(_, _, _) => λ _ => refl,
         Movsxd(_, _) => λ _ => refl,
-        Alu32Rex(op, _, _) => λ _ => match op { _ => refl },
+        Alu32Rex(op, d, s) => λ _ => erase_register_alu32_rex(op, d, s, gprs, flags),
         Nop(_) => λ _ => refl,
-        Alu32RI8(op, _, _) => λ _ => match op { _ => refl }, Alu32RI32(op, _, _) => λ _ => match op { _ => refl },
-        Shift32(_, _, _) => λ _ => refl, Unary32(op, _) => λ _ => match op { _ => refl },
-        Byte8RR(op, _) => λ _ => match op { _ => refl }, CmpR8I(_, _) => λ _ => refl, Imul32RI(_, _) => λ _ => refl,
+        Alu32RI8(op, d, immediate) => λ _ => erase_register_alu32_ri8(op, d, immediate, gprs, flags),
+        Alu32RI32(op, d, immediate) => λ _ => erase_register_alu32_ri32(op, d, immediate, gprs, flags),
+        Shift32(_, _, _) => λ _ => refl,
+        Unary32(op, d) => λ _ => erase_register_unary32(op, d, gprs, flags),
+        Byte8RR(op, operands) => λ _ => erase_register_byte8rr(op, operands, gprs, flags),
+        CmpR8I(_, _) => λ _ => refl, Imul32RI(_, _) => λ _ => refl,
     })(reads)
+}
+
+theorem erase_normal_commute<M>(instruction: Instruction, before: MachineState<M>,
+    reads: instruction.reads_defined(before.flags.defined) = True):
+    erase_undefined(execute_normal(decoded_canonical(instruction), before)) =
+    execute_normal(decoded_canonical(instruction), erase_undefined(before)) {
+    cong_fn(λ (effect: RegisterEffect) =>
+        MachineState<M>(gprs := effect.gprs, flags := effect.flags,
+            rip := next_rip(before.rip, decoded_canonical(instruction).length),
+            memory := before.memory),
+        erase_register_commute(instruction, before.gprs, before.flags, reads))
 }
 
 theorem execute_normal_respects_defined<M>(instruction: Instruction, left, right: MachineState<M>,

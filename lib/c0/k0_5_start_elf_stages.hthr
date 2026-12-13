@@ -1512,6 +1512,507 @@ theorem arena_word_disj_diff<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, si
     }
 }
 
+theorem hstep_validate_leaf_loose_le<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}, {d: Nat},
+    rc: HRunCtx<M>(site, stack, d, 12, λ _ _ _ _ _ => logic::False),
+    arena_ptr: BitVec(64), nodes: List<K0ArenaNode>, i, vb0: Nat,
+    ab: ArenaBuf<M>(site, stack, arena_ptr, nodes.len()),
+    hvb_lt: vb0 < Nat::pow(2, 64), hvar_b: K0ArenaVarBounded(nodes, vb0),
+    nd: K0ArenaNode, hi_lt_n: i < nodes.len(), hnth_i: nodes.nth(i) = Some(nd),
+    h_s4: HEnv(), m4: M,
+    hraw_4: MemArenaRaw(site.data, m4, arena_ptr, nodes),
+    h0: h_s4(0) = arena_ptr, h5_eq: h_s4(5) = BitVec::ofNat(8 * i, n := 64),
+    h8: h_s4(8) = BitVec::ofNat(nd.tag, n := 64), h7_0: h_s4(7) = BitVec::ofNat(0, n := 64)):
+    HStepWrap(site, stack, d, 12, λ _ _ _ _ _ => logic::False, 5, process_leaf_node_h(),
+        h_s4, m4, LooseStepPost(site, stack, vb0, h_s4, m4)) {
+    let z64 = BitVec::ofNat(0, n := 64);
+    let hraw_i = hraw_4(i, nd, hnth_i);
+    have ev_eq0 = hexpr_eval_select_eq(site.data, 12, h_s4, m4, HVar(8), h_imm(0), h_imm(1), h_imm(0), 0, trivial,
+        BitVec::ofNat(nd.tag, n := 64), z64, BitVec::ofNat(1, n := 64), z64,
+        ⟨trivial, ⟨trivial, sym(h8)⟩⟩, ⟨trivial, refl⟩, ⟨trivial, refl⟩, ⟨trivial, refl⟩);
+    hw_if_p(rc, ev_eq0,
+        λ hnz0 => {
+            have ht0: (nd.tag = 0) =
+                (match BitVec::ofNat(nd.tag, n := 64).eq_bit(z64) as λ bb =>
+                    (BitVec::ofNat(nd.tag, n := 64).eq_bit(z64) = bb) →
+                    (is_zero_bits(64, (match bb { True => BitVec::ofNat(1, n := 64), False => z64 })) = False) → (nd.tag = 0) {
+                    True => λ ht _ => trans(sym(bv64_toNat_ofNat(nd.tag, hraw_i.left)),
+                        cong_fn<BitVec(64), Nat>(λ v => v.toNat(), bv64_eq_of_eq_bit_true(BitVec::ofNat(nd.tag, n := 64), z64, ht))),
+                    False => λ _ hb => false_elim(j(trans(sym(bv64_is_zero_0()), hb), λ c _ => match c as λ _ => Type { True => 0 = 0, False => logic::False }, refl)),
+                })(refl, hnz0);
+            have haux_vb: nd.aux + 1 <= vb0 = hvar_b(i, nd, hnth_i, ht0);
+            have eq_aux = trans(
+                cong_fn<BitVec(64), BitVec(64)>(λ a => a.add(h_s4(5).add(BitVec::ofNat(1, n := 64)).shift_left(3)), h0),
+                trans(cong_fn<BitVec(64), BitVec(64)>(λ b => arena_ptr.add(b.add(BitVec::ofNat(1, n := 64)).shift_left(3)), h5_eq),
+                    arena_index_addr_eq<M>(ab, i, 1, hi_lt_n, trivial)));
+            have ev_aux = hexpr_eval_index_load(site.data, 12, h_s4, m4, HVar(0), HBin(Add, HVar(5), h_imm(1)), 0, trivial,
+                h_s4(0), h_s4(5).add(BitVec::ofNat(1, n := 64)), BitVec::ofNat(nd.aux, n := 64),
+                ⟨trivial, ⟨trivial, refl⟩⟩,
+                hexpr_eval_bin(site.data, 12, h_s4, m4, Add, HVar(5), h_imm(1), 1, trivial, h_s4(5), BitVec::ofNat(1, n := 64),
+                    ⟨trivial, ⟨trivial, refl⟩⟩, ⟨trivial, refl⟩),
+                j(sym(eq_aux), λ a _ => a.toNat() + 8 <= Nat::pow(2, 47), arena_word_in_user<M>(ab, i, 1, hi_lt_n, trivial)),
+                j(sym(eq_aux), λ a _ => read_word(site.data, m4, a) = Some(BitVec::ofNat(nd.aux, n := 64)),
+                    hraw_i.right.right.right.right.right.right.right.left));
+            hw_set_seq_p(rc, trivial, ev_aux, λ m5 hp5 => {
+                let h5s = henv_set(h_s4, 10, BitVec::ofNat(nd.aux, n := 64));
+                have ev_ap1 = hexpr_eval_bin(site.data, 12, h5s, m5, Add, HVar(10), h_imm(1), 0, trivial,
+                    BitVec::ofNat(nd.aux, n := 64), BitVec::ofNat(1, n := 64),
+                    ⟨trivial, ⟨trivial, refl⟩⟩, ⟨trivial, refl⟩);
+                hw_set_seq_p(rc, trivial, ev_ap1, λ m6 hp6 => {
+                    let h6s = henv_set(h5s, 11, BitVec::ofNat(nd.aux, n := 64).add(BitVec::ofNat(1, n := 64)));
+                    have hp46 = heap_pres_trans(site, stack, StackDisj(stack), m4, m5, m6, hp5, hp6);
+                    have eq_ap1: (BitVec::ofNat(nd.aux, n := 64).add(BitVec::ofNat(1, n := 64)).toNat() = nd.aux + 1) =
+                        trans(cong_fn<BitVec(64), Nat>(λ v => v.toNat(), BitVec::ofNat_add(64, nd.aux, 1)),
+                            bv64_toNat_ofNat(nd.aux + 1, Nat::le_trans((nd.aux + 1) + 1, vb0 + 1, Nat::pow(2, 64),
+                                Nat::add_le_mono_r(1, nd.aux + 1, vb0, haux_vb), hvb_lt)));
+                    hw_if_p(rc, hexpr_eval_var(site.data, 12, h6s, m6, 11, 0, trivial, trivial, BitVec::ofNat(nd.aux, n := 64).add(BitVec::ofNat(1, n := 64)), refl),
+                        λ _ => hw_set_p(rc, trivial, hexpr_eval_var(site.data, 12, h6s, m6, 11, 0, trivial, trivial, BitVec::ofNat(nd.aux, n := 64).add(BitVec::ofNat(1, n := 64)), refl), λ m7 hp7 =>
+                            ⟨heap_pres_trans(site, stack, StackDisj(stack), m4, m6, m7, hp46, hp7),
+                             ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl,
+                                 λ _ => j(sym(eq_ap1), λ x _ => x <= vb0, haux_vb)⟩⟩⟩⟩⟩⟩⟩),
+                        λ _ => hw_set_imm_p(rc, trivial, λ m7 hp7 =>
+                            ⟨heap_pres_trans(site, stack, StackDisj(stack), m4, m6, m7, hp46, hp7),
+                             ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl,
+                                 λ hbad => false_elim(j(trans(sym(bv64_is_zero_1()), cong_fn<BitVec(64), Bool>(λ v => is_zero_bits(64, v), hbad)),
+                                     λ b _ => match b as λ _ => Type { False => 0 = 0, True => logic::False }, refl))⟩⟩⟩⟩⟩⟩⟩))
+                })
+            })
+        },
+        λ _ => hw_mono(rc.spec_weaken, trivial,
+            HStepWrap(⟨heap_pres_refl(site, stack, StackDisj(stack), m4),
+                ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, λ _ => j(sym(h7_0), λ v _ => v.toNat() <= vb0, trivial)⟩⟩⟩⟩⟩⟩⟩), f1 := 1))
+}
+
+theorem hstep_validate_internal_c2_loose_le<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}, {d: Nat},
+    rc: HRunCtx<M>(site, stack, d, 12, λ _ _ _ _ _ => logic::False),
+    arena_ptr: BitVec(64), nodes: List<K0ArenaNode>, i, vb0: Nat,
+    ab: ArenaBuf<M>(site, stack, arena_ptr, nodes.len()),
+    nd: K0ArenaNode, hi_lt_n: i < nodes.len(), ht40: nd.tag < 40,
+    hc: HEnv(), mc: M,
+    hc0: hc(0) = arena_ptr, hc3: hc(3) = BitVec::ofNat(i, n := 64),
+    hc5: hc(5) = BitVec::ofNat(8 * i, n := 64), hc8: hc(8) = BitVec::ofNat(nd.tag, n := 64),
+    hl_c: hc(4) = BitVec::ofNat(0, n := 64) → hc(7).toNat() <= vb0,
+    hrc2: read_word(site.data, mc, ArenaWordAddr(arena_ptr, i, 4)) = Some(BitVec::ofNat(nd.c2, n := 64)),
+    hdep_c: (j: Nat) → j < i → Exists<BitVec(64)>(λ wd => read_word(site.data, mc, ArenaWordAddr(arena_ptr, j, 6)) = Some(wd)),
+    hloo_c: ArenaLooseLePrefix(site.data, mc, arena_ptr, i, vb0)):
+    HStepWrap(site, stack, d, 12, λ _ _ _ _ _ => logic::False, 15,
+        guard_child_h(26, HSeq(set_b2_h(), check_child_h(4))),
+        hc, mc, LooseStepPost(site, stack, vb0, hc, mc)) {
+    let n = nodes.len();
+    hstep_guard_child_loose_le(rc, 26, vb0, 14, trivial, HSeq(set_b2_h(), check_child_h(4)), hc, mc, hl_c,
+        λ h4z => hw_seq(rc.spec_weaken, hstep_set_b2(rc, hc, mc, nd.tag, ht40, hc8),
+            λ h2a m2a p2a => hw_weak(rc.spec_weaken,
+                hstep_check_child_loose_le(rc, arena_ptr, nodes, i, vb0, 4, ab, h2a, m2a, hi_lt_n, trivial,
+                    trans(p2a.right.right.left, hc0), trans(p2a.right.right.right.right.right.left, hc3),
+                    trans(p2a.right.right.right.right.right.right.right.left, hc5),
+                    j(sym(p2a.right.right.right.right.right.right.right.right.right.left), λ v _ => v.toNat() <= vb0, hl_c(h4z)),
+                    Exists(BitVec::ofNat(nd.c2, n := 64), trans(arena_read_of_stack_pres(ab, p2a.left, i, 4, hi_lt_n, trivial), hrc2)),
+                    λ j hj => {
+                        let ex = hdep_c(j, hj);
+                        Exists(ex.witness, trans(arena_read_of_stack_pres(ab, p2a.left, j, 6, Nat::le_trans(j + 1, i, n, hj, Nat::le_trans(i, i + 1, n, Nat::le_add_l(i, 1), hi_lt_n)), trivial), ex.proof))
+                    },
+                    λ j hj => {
+                        let ex = hloo_c(j, hj);
+                        Exists(ex.witness, ⟨trans(arena_read_of_stack_pres(ab, p2a.left, j, 7, Nat::le_trans(j + 1, i, n, hj, Nat::le_trans(i, i + 1, n, Nat::le_add_l(i, 1), hi_lt_n)), trivial), ex.proof.left), ex.proof.right⟩)
+                    }),
+                λ h2b m2b p2b => ⟨heap_pres_trans(site, stack, StackDisj(stack), mc, m2a, m2b, p2a.left, p2b.left),
+                    ⟨trans(p2b.right.left, p2a.right.right.left), ⟨trans(p2b.right.right.left, p2a.right.right.right.left),
+                     ⟨trans(p2b.right.right.right.left, p2a.right.right.right.right.left), ⟨trans(p2b.right.right.right.right.left, p2a.right.right.right.right.right.left),
+                      ⟨trans(p2b.right.right.right.right.right.left, p2a.right.right.right.right.right.right.right.left),
+                       ⟨trans(p2b.right.right.right.right.right.right.left, p2a.right.right.right.right.right.right.right.right.right.right),
+                        p2b.right.right.right.right.right.right.right⟩⟩⟩⟩⟩⟩⟩, p2 := LooseStepPost(site, stack, vb0, hc, mc)),
+            f1 := 2, f2 := 11, mid := SetBPost(site, stack, k0_tag_b2(nd.tag), hc, mc)))
+}
+
+fn Set9ZeroPost<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    hd: HEnv(), md: M, h1: HEnv(), m1: M) → Type {
+    HeapPres(site, stack, StackDisj(stack), md, m1) ∧ (h1 = henv_set(hd, 9, BitVec::ofNat(0, n := 64)))
+}
+
+theorem hstep_validate_internal_c3_set9<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}, {d: Nat},
+    rc: HRunCtx<M>(site, stack, d, 12, λ _ _ _ _ _ => logic::False),
+    hd: HEnv(), md: M):
+    HStepWrap(site, stack, d, 12, λ _ _ _ _ _ => logic::False, 1,
+        HSet(9, h_imm(0)), hd, md, Set9ZeroPost(site, stack, hd, md)) {
+    hw_set_imm_p(rc, trivial, λ m1 hp1 => ⟨hp1, refl⟩)
+}
+
+theorem hstep_validate_internal_c3_body_loose_le<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}, {d: Nat},
+    rc: HRunCtx<M>(site, stack, d, 12, λ _ _ _ _ _ => logic::False),
+    arena_ptr: BitVec(64), nodes: List<K0ArenaNode>, i, vb0: Nat,
+    ab: ArenaBuf<M>(site, stack, arena_ptr, nodes.len()),
+    nd: K0ArenaNode, hi_lt_n: i < nodes.len(),
+    hd: HEnv(), md: M,
+    hd0: hd(0) = arena_ptr, hd3: hd(3) = BitVec::ofNat(i, n := 64),
+    hd5: hd(5) = BitVec::ofNat(8 * i, n := 64),
+    hd7: hd(7).toNat() <= vb0,
+    hrc3: read_word(site.data, md, ArenaWordAddr(arena_ptr, i, 5)) = Some(BitVec::ofNat(nd.c3, n := 64)),
+    hdep_d: (j: Nat) → j < i → Exists<BitVec(64)>(λ wd => read_word(site.data, md, ArenaWordAddr(arena_ptr, j, 6)) = Some(wd)),
+    hloo_d: ArenaLooseLePrefix(site.data, md, arena_ptr, i, vb0)):
+    HStepWrap(site, stack, d, 12, λ _ _ _ _ _ => logic::False, 13,
+        HSeq(HSet(9, h_imm(0)), check_child_h(5)),
+        hd, md, LooseStepPost(site, stack, vb0, hd, md)) {
+    let n = nodes.len();
+    let z64 = BitVec::ofNat(0, n := 64);
+    hw_seq(rc.spec_weaken,
+        hstep_validate_internal_c3_set9(rc, hd, md),
+        λ h3a m3a p3a => j(sym(p3a.right),
+            λ hs _ => HStepWrap(site, stack, d, 12, λ _ _ _ _ _ => logic::False, 11, check_child_h(5), hs, m3a, LooseStepPost(site, stack, vb0, hd, md)),
+            hw_weak(rc.spec_weaken,
+                hstep_check_child_loose_le(rc, arena_ptr, nodes, i, vb0, 5, ab, henv_set(hd, 9, z64), m3a, hi_lt_n, trivial,
+                    hd0, hd3, hd5, hd7,
+                    Exists(BitVec::ofNat(nd.c3, n := 64), trans(arena_read_of_stack_pres(ab, p3a.left, i, 5, hi_lt_n, trivial), hrc3)),
+                    λ j hj => {
+                        let ex = hdep_d(j, hj);
+                        Exists(ex.witness, trans(arena_read_of_stack_pres(ab, p3a.left, j, 6, Nat::le_trans(j + 1, i, n, hj, Nat::le_trans(i, i + 1, n, Nat::le_add_l(i, 1), hi_lt_n)), trivial), ex.proof))
+                    },
+                    λ j hj => {
+                        let ex = hloo_d(j, hj);
+                        Exists(ex.witness, ⟨trans(arena_read_of_stack_pres(ab, p3a.left, j, 7, Nat::le_trans(j + 1, i, n, hj, Nat::le_trans(i, i + 1, n, Nat::le_add_l(i, 1), hi_lt_n)), trivial), ex.proof.left), ex.proof.right⟩)
+                    }),
+                λ h3b m3b p3b => ⟨heap_pres_trans(site, stack, StackDisj(stack), md, m3a, m3b, p3a.left, p3b.left),
+                    ⟨p3b.right.left, ⟨p3b.right.right.left, ⟨p3b.right.right.right.left, ⟨p3b.right.right.right.right.left,
+                     ⟨p3b.right.right.right.right.right.left, ⟨p3b.right.right.right.right.right.right.left,
+                      p3b.right.right.right.right.right.right.right⟩⟩⟩⟩⟩⟩⟩, p2 := LooseStepPost(site, stack, vb0, hd, md))),
+        f1 := 1, f2 := 11, mid := Set9ZeroPost(site, stack, hd, md))
+}
+
+theorem hstep_validate_internal_c3_loose_le<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}, {d: Nat},
+    rc: HRunCtx<M>(site, stack, d, 12, λ _ _ _ _ _ => logic::False),
+    arena_ptr: BitVec(64), nodes: List<K0ArenaNode>, i, vb0: Nat,
+    ab: ArenaBuf<M>(site, stack, arena_ptr, nodes.len()),
+    nd: K0ArenaNode, hi_lt_n: i < nodes.len(),
+    hd: HEnv(), md: M,
+    hd0: hd(0) = arena_ptr, hd3: hd(3) = BitVec::ofNat(i, n := 64),
+    hd5: hd(5) = BitVec::ofNat(8 * i, n := 64),
+    hl_d: hd(4) = BitVec::ofNat(0, n := 64) → hd(7).toNat() <= vb0,
+    hrc3: read_word(site.data, md, ArenaWordAddr(arena_ptr, i, 5)) = Some(BitVec::ofNat(nd.c3, n := 64)),
+    hdep_d: (j: Nat) → j < i → Exists<BitVec(64)>(λ wd => read_word(site.data, md, ArenaWordAddr(arena_ptr, j, 6)) = Some(wd)),
+    hloo_d: ArenaLooseLePrefix(site.data, md, arena_ptr, i, vb0)):
+    HStepWrap(site, stack, d, 12, λ _ _ _ _ _ => logic::False, 14,
+        guard_child_h(34, HSeq(HSet(9, h_imm(0)), check_child_h(5))),
+        hd, md, LooseStepPost(site, stack, vb0, hd, md)) {
+    hstep_guard_child_loose_le(rc, 34, vb0, 13, trivial, HSeq(HSet(9, h_imm(0)), check_child_h(5)), hd, md, hl_d,
+        λ h4z => hstep_validate_internal_c3_body_loose_le(rc, arena_ptr, nodes, i, vb0, ab, nd, hi_lt_n,
+            hd, md, hd0, hd3, hd5, hl_d(h4z), hrc3, hdep_d, hloo_d))
+}
+
+theorem hstep_validate_internal_c23_loose_le<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}, {d: Nat},
+    rc: HRunCtx<M>(site, stack, d, 12, λ _ _ _ _ _ => logic::False),
+    arena_ptr: BitVec(64), nodes: List<K0ArenaNode>, i, vb0: Nat,
+    ab: ArenaBuf<M>(site, stack, arena_ptr, nodes.len()),
+    nd: K0ArenaNode, hi_lt_n: i < nodes.len(), ht40: nd.tag < 40,
+    hc: HEnv(), mc: M,
+    hc0: hc(0) = arena_ptr, hc3: hc(3) = BitVec::ofNat(i, n := 64),
+    hc5: hc(5) = BitVec::ofNat(8 * i, n := 64), hc8: hc(8) = BitVec::ofNat(nd.tag, n := 64),
+    hl_c: hc(4) = BitVec::ofNat(0, n := 64) → hc(7).toNat() <= vb0,
+    hrc2: read_word(site.data, mc, ArenaWordAddr(arena_ptr, i, 4)) = Some(BitVec::ofNat(nd.c2, n := 64)),
+    hrc3: read_word(site.data, mc, ArenaWordAddr(arena_ptr, i, 5)) = Some(BitVec::ofNat(nd.c3, n := 64)),
+    hdep_c: (j: Nat) → j < i → Exists<BitVec(64)>(λ wd => read_word(site.data, mc, ArenaWordAddr(arena_ptr, j, 6)) = Some(wd)),
+    hloo_c: ArenaLooseLePrefix(site.data, mc, arena_ptr, i, vb0)):
+    HStepWrap(site, stack, d, 12, λ _ _ _ _ _ => logic::False, 30,
+        HSeq(guard_child_h(26, HSeq(set_b2_h(), check_child_h(4))),
+            guard_child_h(34, HSeq(HSet(9, h_imm(0)), check_child_h(5)))),
+        hc, mc, LooseStepPost(site, stack, vb0, hc, mc)) {
+    let n = nodes.len();
+    hw_seq(rc.spec_weaken,
+        hstep_validate_internal_c2_loose_le(rc, arena_ptr, nodes, i, vb0, ab, nd, hi_lt_n, ht40,
+            hc, mc, hc0, hc3, hc5, hc8, hl_c, hrc2, hdep_c, hloo_c),
+        λ hd md pd => hw_weak(rc.spec_weaken,
+            hstep_validate_internal_c3_loose_le(rc, arena_ptr, nodes, i, vb0, ab, nd, hi_lt_n,
+                hd, md, trans(pd.right.left, hc0), trans(pd.right.right.right.right.left, hc3),
+                trans(pd.right.right.right.right.right.left, hc5),
+                pd.right.right.right.right.right.right.right,
+                trans(arena_read_of_stack_pres(ab, pd.left, i, 5, hi_lt_n, trivial), hrc3),
+                λ j hj => {
+                    let ex = hdep_c(j, hj);
+                    Exists(ex.witness, trans(arena_read_of_stack_pres(ab, pd.left, j, 6, Nat::le_trans(j + 1, i, n, hj, Nat::le_trans(i, i + 1, n, Nat::le_add_l(i, 1), hi_lt_n)), trivial), ex.proof))
+                },
+                λ j hj => {
+                    let ex = hloo_c(j, hj);
+                    Exists(ex.witness, ⟨trans(arena_read_of_stack_pres(ab, pd.left, j, 7, Nat::le_trans(j + 1, i, n, hj, Nat::le_trans(i, i + 1, n, Nat::le_add_l(i, 1), hi_lt_n)), trivial), ex.proof.left), ex.proof.right⟩)
+                }),
+            λ he me pe => ⟨heap_pres_trans(site, stack, StackDisj(stack), mc, md, me, pd.left, pe.left),
+                ⟨trans(pe.right.left, pd.right.left),
+                 ⟨trans(pe.right.right.left, pd.right.right.left),
+                  ⟨trans(pe.right.right.right.left, pd.right.right.right.left),
+                   ⟨trans(pe.right.right.right.right.left, pd.right.right.right.right.left),
+                    ⟨trans(pe.right.right.right.right.right.left, pd.right.right.right.right.right.left),
+                     ⟨trans(pe.right.right.right.right.right.right.left, pd.right.right.right.right.right.right.left),
+                      pe.right.right.right.right.right.right.right⟩⟩⟩⟩⟩⟩⟩, p2 := LooseStepPost(site, stack, vb0, hc, mc)),
+        f1 := 15, f2 := 14, mid := LooseStepPost(site, stack, vb0, hc, mc))
+}
+
+theorem hstep_validate_internal_loose_le<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}, {d: Nat},
+    rc: HRunCtx<M>(site, stack, d, 12, λ _ _ _ _ _ => logic::False),
+    arena_ptr: BitVec(64), nodes: List<K0ArenaNode>, i, vb0: Nat,
+    ab: ArenaBuf<M>(site, stack, arena_ptr, nodes.len()),
+    nd: K0ArenaNode, hi_lt_n: i < nodes.len(), hnth_i: nodes.nth(i) = Some(nd), ht40: nd.tag < 40,
+    h_s4: HEnv(), m4: M,
+    hraw_4: MemArenaRaw(site.data, m4, arena_ptr, nodes),
+    hdep_4: (j: Nat) → j < i → Exists<BitVec(64)>(λ wd => read_word(site.data, m4, ArenaWordAddr(arena_ptr, j, 6)) = Some(wd)),
+    hloo_4: ArenaLooseLePrefix(site.data, m4, arena_ptr, i, vb0),
+    h0: h_s4(0) = arena_ptr, h3: h_s4(3) = BitVec::ofNat(i, n := 64),
+    h5_eq: h_s4(5) = BitVec::ofNat(8 * i, n := 64),
+    h7_0: h_s4(7) = BitVec::ofNat(0, n := 64), h8: h_s4(8) = BitVec::ofNat(nd.tag, n := 64)):
+    HStepWrap(site, stack, d, 12, λ _ _ _ _ _ => logic::False, 67, process_internal_node_h(),
+        h_s4, m4, LooseStepPost(site, stack, vb0, h_s4, m4)) {
+    let n = nodes.len();
+    let r4 = hraw_4(i, nd, hnth_i).right.right.right.right.right.right;
+    have lift_b = λ (mm: M) (hp: HeapPres(site, stack, StackDisj(stack), m4, mm)) (hs: HEnv())
+        (hs0: hs(0) = arena_ptr) (hs3: hs(3) = BitVec::ofNat(i, n := 64)) (hs5: hs(5) = BitVec::ofNat(8 * i, n := 64))
+        (hs7: hs(7).toNat() <= vb0) (fo: Nat) (hfo: fo < 8)
+        (hrf: Exists<BitVec(64)>(λ w => read_word(site.data, m4, ArenaWordAddr(arena_ptr, i, fo)) = Some(w))) =>
+        hstep_check_child_loose_le(rc, arena_ptr, nodes, i, vb0, fo, ab, hs, mm, hi_lt_n, hfo,
+            hs0, hs3, hs5, hs7,
+            Exists(hrf.witness, trans(arena_read_of_stack_pres(ab, hp, i, fo, hi_lt_n, hfo), hrf.proof)),
+            λ j hj => {
+                let ex = hdep_4(j, hj);
+                Exists(ex.witness, trans(arena_read_of_stack_pres(ab, hp, j, 6, Nat::le_trans(j + 1, i, n, hj, Nat::le_trans(i, i + 1, n, Nat::le_add_l(i, 1), hi_lt_n)), trivial), ex.proof))
+            },
+            λ j hj => {
+                let ex = hloo_4(j, hj);
+                Exists(ex.witness, ⟨trans(arena_read_of_stack_pres(ab, hp, j, 7, Nat::le_trans(j + 1, i, n, hj, Nat::le_trans(i, i + 1, n, Nat::le_add_l(i, 1), hi_lt_n)), trivial), ex.proof.left), ex.proof.right⟩)
+            });
+    hw_seq(rc.spec_weaken, hstep_set_b0(rc, h_s4, m4, nd.tag, ht40, h8),
+        λ ha ma pa => hw_seq(rc.spec_weaken,
+            lift_b(ma, pa.left, ha, trans(pa.right.right.left, h0), trans(pa.right.right.right.right.right.left, h3),
+                trans(pa.right.right.right.right.right.right.right.left, h5_eq),
+                j(sym(trans(pa.right.right.right.right.right.right.right.right.right.left, h7_0)), λ v _ => v.toNat() <= vb0, trivial),
+                2, trivial, Exists(BitVec::ofNat(nd.c0, n := 64), r4.right.right.left)),
+            λ hb mb pb => {
+                have hp4b = heap_pres_trans(site, stack, StackDisj(stack), m4, ma, mb, pa.left, pb.left);
+                have hb0: (hb(0) = arena_ptr) = trans(pb.right.left, trans(pa.right.right.left, h0));
+                have hb3: (hb(3) = BitVec::ofNat(i, n := 64)) = trans(pb.right.right.right.right.left, trans(pa.right.right.right.right.right.left, h3));
+                have hb5: (hb(5) = BitVec::ofNat(8 * i, n := 64)) = trans(pb.right.right.right.right.right.left, trans(pa.right.right.right.right.right.right.right.left, h5_eq));
+                have hb8: (hb(8) = BitVec::ofNat(nd.tag, n := 64)) = trans(pb.right.right.right.right.right.right.left, trans(pa.right.right.right.right.right.right.right.right.right.right, h8));
+                hw_seq(rc.spec_weaken,
+                    hstep_guard_child_loose_le(rc, 14, vb0, 17, trivial, HSeq(set_b1_h(), check_child_h(3)), hb, mb,
+                        pb.right.right.right.right.right.right.right,
+                        λ h4z => hw_seq(rc.spec_weaken, hstep_set_b1(rc, hb, mb, nd.tag, ht40, hb8),
+                            λ h1a m1a p1a => hw_weak(rc.spec_weaken,
+                                lift_b(m1a, heap_pres_trans(site, stack, StackDisj(stack), m4, mb, m1a, hp4b, p1a.left), h1a,
+                                    trans(p1a.right.right.left, hb0), trans(p1a.right.right.right.right.right.left, hb3),
+                                    trans(p1a.right.right.right.right.right.right.right.left, hb5),
+                                    j(sym(p1a.right.right.right.right.right.right.right.right.right.left), λ v _ => v.toNat() <= vb0, pb.right.right.right.right.right.right.right(h4z)),
+                                    3, trivial, Exists(BitVec::ofNat(nd.c1, n := 64), r4.right.right.right.left)),
+                                λ h1b m1b p1b => ⟨heap_pres_trans(site, stack, StackDisj(stack), mb, m1a, m1b, p1a.left, p1b.left),
+                                    ⟨trans(p1b.right.left, p1a.right.right.left), ⟨trans(p1b.right.right.left, p1a.right.right.right.left),
+                                     ⟨trans(p1b.right.right.right.left, p1a.right.right.right.right.left), ⟨trans(p1b.right.right.right.right.left, p1a.right.right.right.right.right.left),
+                                      ⟨trans(p1b.right.right.right.right.right.left, p1a.right.right.right.right.right.right.right.left),
+                                       ⟨trans(p1b.right.right.right.right.right.right.left, p1a.right.right.right.right.right.right.right.right.right.right),
+                                        p1b.right.right.right.right.right.right.right⟩⟩⟩⟩⟩⟩⟩, p2 := LooseStepPost(site, stack, vb0, hb, mb)),
+                            f1 := 5, f2 := 11, mid := SetBPost(site, stack, k0_tag_b1(nd.tag), hb, mb))),
+                    λ hc mc pc => {
+                        have hp4c = heap_pres_trans(site, stack, StackDisj(stack), m4, mb, mc, hp4b, pc.left);
+                        have hc0: (hc(0) = arena_ptr) = trans(pc.right.left, hb0);
+                        have hc3: (hc(3) = BitVec::ofNat(i, n := 64)) = trans(pc.right.right.right.right.left, hb3);
+                        have hc5: (hc(5) = BitVec::ofNat(8 * i, n := 64)) = trans(pc.right.right.right.right.right.left, hb5);
+                        have hc8: (hc(8) = BitVec::ofNat(nd.tag, n := 64)) = trans(pc.right.right.right.right.right.right.left, hb8);
+                        hw_weak(rc.spec_weaken,
+                            hstep_validate_internal_c23_loose_le(rc, arena_ptr, nodes, i, vb0, ab, nd, hi_lt_n, ht40,
+                                hc, mc, hc0, hc3, hc5, hc8, pc.right.right.right.right.right.right.right,
+                                trans(arena_read_of_stack_pres(ab, hp4c, i, 4, hi_lt_n, trivial), r4.right.right.right.right.left),
+                                trans(arena_read_of_stack_pres(ab, hp4c, i, 5, hi_lt_n, trivial), r4.right.right.right.right.right),
+                                λ j hj => {
+                                    let ex = hdep_4(j, hj);
+                                    Exists(ex.witness, trans(arena_read_of_stack_pres(ab, hp4c, j, 6, Nat::le_trans(j + 1, i, n, hj, Nat::le_trans(i, i + 1, n, Nat::le_add_l(i, 1), hi_lt_n)), trivial), ex.proof))
+                                },
+                                λ j hj => {
+                                    let ex = hloo_4(j, hj);
+                                    Exists(ex.witness, ⟨trans(arena_read_of_stack_pres(ab, hp4c, j, 7, Nat::le_trans(j + 1, i, n, hj, Nat::le_trans(i, i + 1, n, Nat::le_add_l(i, 1), hi_lt_n)), trivial), ex.proof.left), ex.proof.right⟩)
+                                }),
+                            λ he me pe => ⟨heap_pres_trans(site, stack, StackDisj(stack), m4, mc, me, hp4c, pe.left),
+                                ⟨trans(pe.right.left, trans(pc.right.left, trans(pb.right.left, pa.right.right.left))),
+                                 ⟨trans(pe.right.right.left, trans(pc.right.right.left, trans(pb.right.right.left, pa.right.right.right.left))),
+                                  ⟨trans(pe.right.right.right.left, trans(pc.right.right.right.left, trans(pb.right.right.right.left, pa.right.right.right.right.left))),
+                                   ⟨trans(pe.right.right.right.right.left, trans(pc.right.right.right.right.left, trans(pb.right.right.right.right.left, pa.right.right.right.right.right.left))),
+                                    ⟨trans(pe.right.right.right.right.right.left, trans(pc.right.right.right.right.right.left, trans(pb.right.right.right.right.right.left, pa.right.right.right.right.right.right.right.left))),
+                                     ⟨trans(pe.right.right.right.right.right.right.left, trans(pc.right.right.right.right.right.right.left, trans(pb.right.right.right.right.right.right.left, pa.right.right.right.right.right.right.right.right.right.right))),
+                                      pe.right.right.right.right.right.right.right⟩⟩⟩⟩⟩⟩⟩, p2 := LooseStepPost(site, stack, vb0, h_s4, m4))
+                    }, f1 := 18, f2 := 30, mid := LooseStepPost(site, stack, vb0, hb, mb))
+            }, f1 := 11, f2 := 49, mid := LooseStepPost(site, stack, vb0, ha, ma)),
+        f1 := 5, f2 := 61, mid := SetBPost(site, stack, k0_tag_b0(nd.tag), h_s4, m4))
+}
+
+theorem hstep_validate_store_meta_loose_le<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}, {d: Nat},
+    rc: HRunCtx<M>(site, stack, d, 12, λ _ _ _ _ _ => logic::False),
+    arena_ptr: BitVec(64), nodes: List<K0ArenaNode>, max_depth, vb0, i, rem1: Nat,
+    ab: ArenaBuf<M>(site, stack, arena_ptr, nodes.len()),
+    hi_sum: i + Succ(rem1) = nodes.len(), hi_lt_n: i < nodes.len(),
+    h_c: HEnv(), m_c: M,
+    haw_c: ArenaWritable(stack, m_c, arena_ptr, nodes.len()),
+    hraw_c: MemArenaRaw(site.data, m_c, arena_ptr, nodes),
+    hdep_c: (j: Nat) → j < i → Exists<BitVec(64)>(λ wd => read_word(site.data, m_c, ArenaWordAddr(arena_ptr, j, 6)) = Some(wd)),
+    hloo_c: ArenaLooseLePrefix(site.data, m_c, arena_ptr, i, vb0),
+    hc0: h_c(0) = arena_ptr, hc1: h_c(1) = BitVec::ofNat(nodes.len(), n := 64),
+    hc2: h_c(2) = BitVec::ofNat(max_depth, n := 64), hc3: h_c(3) = BitVec::ofNat(i, n := 64),
+    hc5: h_c(5) = BitVec::ofNat(8 * i, n := 64),
+    hl_c: h_c(4) = BitVec::ofNat(0, n := 64) → h_c(7).toNat() <= vb0):
+    HStepWrap(site, stack, d, 12, λ _ _ _ _ _ => logic::False, 7,
+        HSeq(HIfNz(arena_eq(HVar(4), h_imm(0)), store_node_meta_h(), HNop),
+            HSet(3, HBin(Add, HVar(3), h_imm(1)))),
+        h_c, m_c,
+        λ h_end m_end => Exists<Nat>(λ k_next => (k_next <= rem1) ∧ ArenaLooseLeInv(site, stack, arena_ptr, nodes, max_depth, vb0, k_next, h_end, m_end))) {
+    let n = nodes.len();
+    let z64 = BitVec::ofNat(0, n := 64);
+    have ev_e0 = hexpr_eval_select_eq(site.data, 12, h_c, m_c, HVar(4), h_imm(0), h_imm(1), h_imm(0), 0, trivial,
+        h_c(4), z64, BitVec::ofNat(1, n := 64), z64,
+        ⟨trivial, ⟨trivial, refl⟩⟩, ⟨trivial, refl⟩, ⟨trivial, refl⟩, ⟨trivial, refl⟩);
+    let MidMeta: HEnv() → M → Type = λ h_m m_m =>
+        ArenaWritable(stack, m_m, arena_ptr, n) ∧
+        (MemArenaRaw(site.data, m_m, arena_ptr, nodes) ∧
+         ((h_m(0) = arena_ptr) ∧ ((h_m(1) = BitVec::ofNat(n, n := 64)) ∧ ((h_m(2) = BitVec::ofNat(max_depth, n := 64)) ∧
+          ((h_m(3) = BitVec::ofNat(i, n := 64)) ∧
+           ((h_m(4) = z64) →
+               ((j: Nat) → j < i + 1 → Exists<BitVec(64)>(λ wd => read_word(site.data, m_m, ArenaWordAddr(arena_ptr, j, 6)) = Some(wd))) ∧
+               ArenaLooseLePrefix(site.data, m_m, arena_ptr, i + 1, vb0)))))));
+    hw_seq(rc.spec_weaken,
+        hw_if_p(rc, ev_e0,
+            λ hnz_e => {
+                have hc4_0: (h_c(4) = z64) =
+                    (match h_c(4).eq_bit(z64) as λ bb => (h_c(4).eq_bit(z64) = bb) →
+                        (is_zero_bits(64, (match bb { True => BitVec::ofNat(1, n := 64), False => z64 })) = False) → (h_c(4) = z64) {
+                        True => λ ht _ => bv64_eq_of_eq_bit_true(h_c(4), z64, ht),
+                        False => λ _ hb => false_elim(j(trans(sym(bv64_is_zero_0()), hb), λ c _ => match c as λ _ => Type { True => 0 = 0, False => logic::False }, refl)),
+                    })(refl, hnz_e);
+                have hl7_le: h_c(7).toNat() <= vb0 = hl_c(hc4_0);
+                have eq_base = trans(
+                    cong_fn<BitVec(64), BitVec(64)>(λ a => a.add(h_c(5).shift_left(3)), hc0),
+                    trans(cong_fn<BitVec(64), BitVec(64)>(λ b => arena_ptr.add(b.shift_left(3)), hc5),
+                        arena_base_addr_eq<M>(ab, i, hi_lt_n)));
+                have ev_base = hexpr_eval_bin(site.data, 12, h_c, m_c, Add, HVar(0), HShiftImm(OpShl, HVar(5), BitVec::ofNat(3, n := 8)), 0, trivial,
+                    h_c(0), h_c(5).shift_left(3), ⟨trivial, ⟨trivial, refl⟩⟩,
+                    j(shift_count_3(), λ sc _ => HExprEval(site.data, 12, h_c, m_c, HShiftImm(OpShl, HVar(5), BitVec::ofNat(3, n := 8)), 1, h_c(5).shift_left(sc)),
+                        hexpr_eval_shift(site.data, 12, h_c, m_c, OpShl, HVar(5), BitVec::ofNat(3, n := 8), 1, trivial, h_c(5), ⟨trivial, ⟨trivial, refl⟩⟩)));
+                hw_set_seq_p(rc, trivial, ev_base, λ m_b hp_b => {
+                    let h_b = henv_set(h_c, 10, h_c(0).add(h_c(5).shift_left(3)));
+                    have haw_b = arena_writable_of_stack_pres(hp_b, haw_c);
+                    have hraw_b = mem_arena_raw_of_stack_pres(ab, hp_b, hraw_c);
+                    let a48 = ArenaWordAddr(arena_ptr, i, 6);
+                    let a56 = ArenaWordAddr(arena_ptr, i, 7);
+                    have eq_a48: (h_b(10).add(BitVec::ofNat(48, n := 64)) = a48) =
+                        cong_fn<BitVec(64), BitVec(64)>(λ x => x.add(BitVec::ofNat(48, n := 64)), eq_base);
+                    have eq_a56: (h_b(10).add(BitVec::ofNat(56, n := 64)) = a56) =
+                        cong_fn<BitVec(64), BitVec(64)>(λ x => x.add(BitVec::ofNat(56, n := 64)), eq_base);
+                    have ev_a48 = hexpr_eval_bin(site.data, 12, h_b, m_b, Add, HVar(10), h_imm(48), 0, trivial, h_b(10), BitVec::ofNat(48, n := 64), ⟨trivial, ⟨trivial, refl⟩⟩, ⟨trivial, refl⟩);
+                    have ev_a48_p = j(eq_a48, λ a _ => HExprEval(site.data, 12, h_b, m_b, HBin(Add, HVar(10), h_imm(48)), 0, a), ev_a48);
+                    let m_d = stack.writes.store(m_b, a48, word_bytes(h_b(6)));
+                    let m_l = stack.writes.store(m_d, a56, word_bytes(h_b(7)));
+                    have hw48: stack.writes.writable(m_b, a48, 8) = haw_b(i, hi_lt_n, 6, trivial);
+                    have hw56: stack.writes.writable(m_d, a56, 8) = rc.fh.writable_store_pres(m_b, a48, a56, h_b(6), 8, haw_b(i, hi_lt_n, 7, trivial));
+                    have ev_a56 = hexpr_eval_bin(site.data, 12, h_b, m_d, Add, HVar(10), h_imm(56), 0, trivial, h_b(10), BitVec::ofNat(56, n := 64), ⟨trivial, ⟨trivial, refl⟩⟩, ⟨trivial, refl⟩);
+                    have ev_a56_p = j(eq_a56, λ a _ => HExprEval(site.data, 12, h_b, m_d, HBin(Add, HVar(10), h_imm(56)), 0, a), ev_a56);
+                    have hdisj_code48 = arena_word_disj_code<M>(ab, i, 6, hi_lt_n, trivial);
+                    have hdisj_code56 = arena_word_disj_code<M>(ab, i, 7, hi_lt_n, trivial);
+                    have hstk48: StackAboveEq(stack, d, m_b, m_d) =
+                        λ off _ hroom => rc.fh.read_word_store_disjoint(m_b, a48, stack.at(off), h_b(6),
+                            span_disjoint_sym(stack.at(off).toNat(), 8, a48.toNat(), 8,
+                                flat_stack_slot_disjoint(site, stack, rc.fh, off, a48.toNat(), 8, hroom,
+                                    span_disjoint_sym(a48.toNat(), 8, stack.low.toNat(), stack.size, arena_word_disj_stack<M>(ab, i, 6, hi_lt_n, trivial)))));
+                    have hstk56: StackAboveEq(stack, d, m_d, m_l) =
+                        λ off _ hroom => rc.fh.read_word_store_disjoint(m_d, a56, stack.at(off), h_b(7),
+                            span_disjoint_sym(stack.at(off).toNat(), 8, a56.toNat(), 8,
+                                flat_stack_slot_disjoint(site, stack, rc.fh, off, a56.toNat(), 8, hroom,
+                                    span_disjoint_sym(a56.toNat(), 8, stack.low.toNat(), stack.size, arena_word_disj_stack<M>(ab, i, 7, hi_lt_n, trivial)))));
+                    have hraw_l: MemArenaRaw(site.data, m_l, arena_ptr, nodes) =
+                        λ j ndj hnj => {
+                            have hj_lt: j < n = nodes.nth_some_below(j, ndj, hnj);
+                            let p0 = hraw_b(j, ndj, hnj);
+                            let keep = λ (w: Nat) (hw6: w < 6) => {
+                                have hw8: w < 8 = Nat::le_trans(w + 1, 6, 8, hw6, trivial);
+                                trans(rc.fh.read_word_store_disjoint(m_d, a56, ArenaWordAddr(arena_ptr, j, w), h_b(7),
+                                        arena_word_disj_diff<M>(ab, i, 7, j, w, hi_lt_n, trivial, hj_lt, hw8, Inr(nat_ne_sym(w, 7, nat_ne_of_lt(w, 7, Nat::le_trans(w + 1, 6, 7, hw6, trivial)))))),
+                                    rc.fh.read_word_store_disjoint(m_b, a48, ArenaWordAddr(arena_ptr, j, w), h_b(6),
+                                        arena_word_disj_diff<M>(ab, i, 6, j, w, hi_lt_n, trivial, hj_lt, hw8, Inr(nat_ne_sym(w, 6, nat_ne_of_lt(w, 6, hw6))))))
+                            };
+                            ⟨p0.left, ⟨p0.right.left, ⟨p0.right.right.left, ⟨p0.right.right.right.left, ⟨p0.right.right.right.right.left, ⟨p0.right.right.right.right.right.left,
+                             ⟨trans(keep(0, trivial), p0.right.right.right.right.right.right.left),
+                              ⟨trans(keep(1, trivial), p0.right.right.right.right.right.right.right.left),
+                               ⟨trans(keep(2, trivial), p0.right.right.right.right.right.right.right.right.left),
+                                ⟨trans(keep(3, trivial), p0.right.right.right.right.right.right.right.right.right.left),
+                                 ⟨trans(keep(4, trivial), p0.right.right.right.right.right.right.right.right.right.right.left),
+                                  trans(keep(5, trivial), p0.right.right.right.right.right.right.right.right.right.right.right)⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩
+                        };
+                    have haw_l: ArenaWritable(stack, m_l, arena_ptr, n) =
+                        λ j hj w hw => rc.fh.writable_store_pres(m_d, a56, ArenaWordAddr(arena_ptr, j, w), h_b(7), 8,
+                            rc.fh.writable_store_pres(m_b, a48, ArenaWordAddr(arena_ptr, j, w), h_b(6), 8, haw_b(j, hj, w, hw)));
+                    have hdep_l: ((j: Nat) → j < i + 1 → Exists<BitVec(64)>(λ wd => read_word(site.data, m_l, ArenaWordAddr(arena_ptr, j, 6)) = Some(wd))) =
+                        λ j hj => match Nat::lt_or_ge(j, i) {
+                            Inl(hlt) => {
+                                let ex = hdep_c(j, hlt);
+                                have hj_lt: j < n = Nat::le_trans(j + 1, i, n, hlt, Nat::le_trans(i, i + 1, n, Nat::le_add_l(i, 1), hi_lt_n));
+                                Exists(ex.witness,
+                                    trans(rc.fh.read_word_store_disjoint(m_d, a56, ArenaWordAddr(arena_ptr, j, 6), h_b(7), arena_word_disj_diff<M>(ab, i, 7, j, 6, hi_lt_n, trivial, hj_lt, trivial, Inr(nat_ne_sym(6, 7, nat_ne_of_lt(6, 7, trivial))))),
+                                    trans(rc.fh.read_word_store_disjoint(m_b, a48, ArenaWordAddr(arena_ptr, j, 6), h_b(6), arena_word_disj_diff<M>(ab, i, 6, j, 6, hi_lt_n, trivial, hj_lt, trivial, Inl(nat_ne_sym(j, i, nat_ne_of_lt(j, i, hlt))))),
+                                    trans(arena_read_of_stack_pres(ab, hp_b, j, 6, hj_lt, trivial), ex.proof))))
+                            },
+                            Inr(hge) => {
+                                have heq: (j = i) = nat_le_antisymm(j, i, hj, hge);
+                                Exists(h_b(6),
+                                    j(sym(heq), λ jj _ => read_word(site.data, m_l, ArenaWordAddr(arena_ptr, jj, 6)) = Some(h_b(6)),
+                                        trans(rc.fh.read_word_store_disjoint(m_d, a56, a48, h_b(7), arena_word_disj_diff<M>(ab, i, 7, i, 6, hi_lt_n, trivial, hi_lt_n, trivial, Inr(nat_ne_sym(6, 7, nat_ne_of_lt(6, 7, trivial))))),
+                                            rc.fh.read_word_store_same(m_b, a48, h_b(6), hw48, arena_word_in_user<M>(ab, i, 6, hi_lt_n, trivial)))))
+                            },
+                        };
+                    have hloo_l: ArenaLooseLePrefix(site.data, m_l, arena_ptr, i + 1, vb0) =
+                        λ j hj => match Nat::lt_or_ge(j, i) {
+                            Inl(hlt) => {
+                                let ex = hloo_c(j, hlt);
+                                have hj_lt: j < n = Nat::le_trans(j + 1, i, n, hlt, Nat::le_trans(i, i + 1, n, Nat::le_add_l(i, 1), hi_lt_n));
+                                Exists(ex.witness,
+                                    ⟨trans(rc.fh.read_word_store_disjoint(m_d, a56, ArenaWordAddr(arena_ptr, j, 7), h_b(7), arena_word_disj_diff<M>(ab, i, 7, j, 7, hi_lt_n, trivial, hj_lt, trivial, Inl(nat_ne_sym(j, i, nat_ne_of_lt(j, i, hlt))))),
+                                     trans(rc.fh.read_word_store_disjoint(m_b, a48, ArenaWordAddr(arena_ptr, j, 7), h_b(6), arena_word_disj_diff<M>(ab, i, 6, j, 7, hi_lt_n, trivial, hj_lt, trivial, Inr(nat_ne_of_lt(6, 7, trivial)))),
+                                     trans(arena_read_of_stack_pres(ab, hp_b, j, 7, hj_lt, trivial), ex.proof.left))), ex.proof.right⟩)
+                            },
+                            Inr(hge) => {
+                                have heq: (j = i) = nat_le_antisymm(j, i, hj, hge);
+                                Exists(h_b(7),
+                                    ⟨j(sym(heq), λ jj _ => read_word(site.data, m_l, ArenaWordAddr(arena_ptr, jj, 7)) = Some(h_b(7)),
+                                        rc.fh.read_word_store_same(m_d, a56, h_b(7), hw56, arena_word_in_user<M>(ab, i, 7, hi_lt_n, trivial))), hl7_le⟩)
+                            },
+                        };
+                    hw_store_seq(ev_a48_p, hexpr_eval_var(site.data, 12, h_b, m_b, 6, 1, trivial, trivial, h_b(6), refl), hw48,
+                        λ hr => rc.fh.resident_store_disjoint(m_b, a48, h_b(6), hdisj_code48, hr), hstk48,
+                        hw_store(ev_a56_p, hexpr_eval_var(site.data, 12, h_b, m_d, 7, 1, trivial, trivial, h_b(7), refl), hw56,
+                            λ hr => rc.fh.resident_store_disjoint(m_d, a56, h_b(7), hdisj_code56, hr), hstk56,
+                            ⟨haw_l, ⟨hraw_l, ⟨hc0, ⟨hc1, ⟨hc2, ⟨hc3, λ _ => ⟨hdep_l, hloo_l⟩⟩⟩⟩⟩⟩⟩, post := MidMeta), f2 := 0)
+                }, f2 := 2)
+            },
+            λ hz_e => {
+                have hne: ((h_c(4) = z64) → logic::False) = λ he => {
+                    have ht: (h_c(4).eq_bit(z64) = True) = j(sym(he), λ x _ => x.eq_bit(z64) = True, c0_high_hoare::bv64_eq_bit_refl(z64));
+                    j(trans(sym(bv64_is_zero_1()), j(ht, λ b _ => is_zero_bits(64, match b { True => BitVec::ofNat(1, n := 64), False => z64 }) = True, hz_e)),
+                        λ c _ => match c as λ _ => Type { False => 0 = 0, True => logic::False }, refl)
+                };
+                hw_mono(rc.spec_weaken, trivial,
+                    HStepWrap(⟨haw_c, ⟨hraw_c, ⟨hc0, ⟨hc1, ⟨hc2, ⟨hc3, λ he => false_elim(hne(he))⟩⟩⟩⟩⟩⟩), f1 := 1)
+            }),
+        λ h_m m_m pm => {
+            have ev_ip1 = hexpr_eval_bin(site.data, 12, h_m, m_m, Add, HVar(3), h_imm(1), 0, trivial,
+                BitVec::ofNat(i, n := 64), BitVec::ofNat(1, n := 64),
+                ⟨trivial, ⟨trivial, sym(pm.right.right.right.right.right.left)⟩⟩, ⟨trivial, refl⟩);
+            hw_set_p(rc, trivial, ev_ip1, λ m_e hp_e => {
+                Exists(rem1, ⟨Nat::le_refl(rem1),
+                    ⟨arena_writable_of_stack_pres(hp_e, pm.left),
+                     ⟨mem_arena_raw_of_stack_pres(ab, hp_e, pm.right.left),
+                      ⟨pm.right.right.left, ⟨pm.right.right.right.left, ⟨pm.right.right.right.right.left,
+                       λ h4e => {
+                           let pr = pm.right.right.right.right.right.right(h4e);
+                           Exists(i + 1, ⟨BitVec::ofNat_add(64, i, 1),
+                               ⟨trans(Nat::add_succ_left(i, rem1), hi_sum),
+                                ⟨λ j hj => {
+                                     let ex = pr.left(j, hj);
+                                     Exists(ex.witness, trans(arena_read_of_stack_pres(ab, hp_e, j, 6, Nat::le_trans(j + 1, i + 1, n, hj, hi_lt_n), trivial), ex.proof))
+                                 },
+                                 λ j hj => {
+                                     let ex = pr.right(j, hj);
+                                     Exists(ex.witness, ⟨trans(arena_read_of_stack_pres(ab, hp_e, j, 7, Nat::le_trans(j + 1, i + 1, n, hj, hi_lt_n), trivial), ex.proof.left), ex.proof.right⟩)
+                                 }⟩⟩⟩)
+                       }⟩⟩⟩⟩⟩⟩)
+            })
+        }, f1 := 5, f2 := 1, mid := MidMeta)
+}
+
 theorem hstep_validate_one_loose_le<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)}, {d: Nat},
     rc: HRunCtx<M>(site, stack, d, 12, λ _ _ _ _ _ => logic::False),
     arena_ptr: BitVec(64), nodes: List<K0ArenaNode>, max_depth, vb0, rem1: Nat,
@@ -1576,7 +2077,6 @@ theorem hstep_validate_one_loose_le<M>({site: Site<M>}, {stack: Stack<M>(site.fe
                             let ex = hloo0(j, hj);
                             Exists(ex.witness, ⟨trans(arena_read_of_stack_pres(ab, hp14, j, 7, Nat::le_trans(j + 1, i, n, hj, Nat::le_trans(i, i + 1, n, Nat::le_add_l(i, 1), hi_lt_n)), trivial), ex.proof.left), ex.proof.right⟩)
                         };
-                    // Branch on `tag < 40`, then `tag < 10`:
                     let z64 = BitVec::ofNat(0, n := 64);
                     have ev_lt40 = hexpr_eval_select_lt(site.data, 12, h_s4, m4, HVar(8), h_imm(40), h_imm(1), h_imm(0), 0, trivial,
                         BitVec::ofNat(nd.tag, n := 64), BitVec::ofNat(40, n := 64), BitVec::ofNat(1, n := 64), z64,
@@ -1600,343 +2100,32 @@ theorem hstep_validate_one_loose_le<M>({site: Site<M>}, {stack: Stack<M>(site.fe
                                     ⟨trivial, ⟨trivial, refl⟩⟩, ⟨trivial, refl⟩, ⟨trivial, refl⟩, ⟨trivial, refl⟩);
                                 hw_mono(rc.spec_weaken, trivial,
                                 hw_if_p(rc, ev_lt10,
-                                    λ _ => {
-                                        // Leaf: `tag == 0` -> `acc_loose := aux + 1 <= vb0`; else `acc_loose = 0 <= vb0`
-                                        have ev_eq0 = hexpr_eval_select_eq(site.data, 12, h_s4, m4, HVar(8), h_imm(0), h_imm(1), h_imm(0), 0, trivial,
-                                            BitVec::ofNat(nd.tag, n := 64), z64, BitVec::ofNat(1, n := 64), z64,
-                                            ⟨trivial, ⟨trivial, refl⟩⟩, ⟨trivial, refl⟩, ⟨trivial, refl⟩, ⟨trivial, refl⟩);
-                                        hw_mono(rc.spec_weaken, trivial,
-                                        hw_if_p(rc, ev_eq0,
-                                            λ hnz0 => {
-                                                have ht0: (nd.tag = 0) =
-                                                    (match BitVec::ofNat(nd.tag, n := 64).eq_bit(z64) as λ bb =>
-                                                        (BitVec::ofNat(nd.tag, n := 64).eq_bit(z64) = bb) →
-                                                        (is_zero_bits(64, (match bb { True => BitVec::ofNat(1, n := 64), False => z64 })) = False) → (nd.tag = 0) {
-                                                        True => λ ht _ => trans(sym(bv64_toNat_ofNat(nd.tag, hraw_i.left)),
-                                                            cong_fn<BitVec(64), Nat>(λ v => v.toNat(), bv64_eq_of_eq_bit_true(BitVec::ofNat(nd.tag, n := 64), z64, ht))),
-                                                        False => λ _ hb => false_elim(j(trans(sym(bv64_is_zero_0()), hb), λ c _ => match c as λ _ => Type { True => 0 = 0, False => logic::False }, refl)),
-                                                    })(refl, hnz0);
-                                                have haux_vb: nd.aux + 1 <= vb0 = hvar_b(i, nd, hnth_i, ht0);
-                                                have eq_aux = trans(
-                                                    cong_fn<BitVec(64), BitVec(64)>(λ a => a.add(h_s4(5).add(BitVec::ofNat(1, n := 64)).shift_left(3)), h0),
-                                                    trans(cong_fn<BitVec(64), BitVec(64)>(λ b => arena_ptr.add(b.add(BitVec::ofNat(1, n := 64)).shift_left(3)), h5_eq),
-                                                        arena_index_addr_eq<M>(ab, i, 1, hi_lt_n, trivial)));
-                                                have ev_aux = hexpr_eval_index_load(site.data, 12, h_s4, m4, HVar(0), HBin(Add, HVar(5), h_imm(1)), 0, trivial,
-                                                    h_s4(0), h_s4(5).add(BitVec::ofNat(1, n := 64)), BitVec::ofNat(nd.aux, n := 64),
-                                                    ⟨trivial, ⟨trivial, refl⟩⟩,
-                                                    hexpr_eval_bin(site.data, 12, h_s4, m4, Add, HVar(5), h_imm(1), 1, trivial, h_s4(5), BitVec::ofNat(1, n := 64),
-                                                        ⟨trivial, ⟨trivial, refl⟩⟩, ⟨trivial, refl⟩),
-                                                    j(sym(eq_aux), λ a _ => a.toNat() + 8 <= Nat::pow(2, 47), arena_word_in_user<M>(ab, i, 1, hi_lt_n, trivial)),
-                                                    j(sym(eq_aux), λ a _ => read_word(site.data, m4, a) = Some(BitVec::ofNat(nd.aux, n := 64)),
-                                                        (hraw_4(i, nd, hnth_i)).right.right.right.right.right.right.right.left));
-                                                hw_set_seq_p(rc, trivial, ev_aux, λ m5 hp5 => {
-                                                    let h5s = henv_set(h_s4, 10, BitVec::ofNat(nd.aux, n := 64));
-                                                    have ev_ap1 = hexpr_eval_bin(site.data, 12, h5s, m5, Add, HVar(10), h_imm(1), 0, trivial,
-                                                        BitVec::ofNat(nd.aux, n := 64), BitVec::ofNat(1, n := 64),
-                                                        ⟨trivial, ⟨trivial, refl⟩⟩, ⟨trivial, refl⟩);
-                                                    hw_set_seq_p(rc, trivial, ev_ap1, λ m6 hp6 => {
-                                                        let h6s = henv_set(h5s, 11, BitVec::ofNat(nd.aux, n := 64).add(BitVec::ofNat(1, n := 64)));
-                                                        have hp46 = heap_pres_trans(site, stack, StackDisj(stack), m4, m5, m6, hp5, hp6);
-                                                        have eq_ap1: (BitVec::ofNat(nd.aux, n := 64).add(BitVec::ofNat(1, n := 64)).toNat() = nd.aux + 1) =
-                                                            trans(cong_fn<BitVec(64), Nat>(λ v => v.toNat(), BitVec::ofNat_add(64, nd.aux, 1)),
-                                                                bv64_toNat_ofNat(nd.aux + 1, Nat::le_trans((nd.aux + 1) + 1, vb0 + 1, Nat::pow(2, 64),
-                                                                    Nat::add_le_mono_r(1, nd.aux + 1, vb0, haux_vb), hvb_lt)));
-                                                        hw_if_p(rc, hexpr_eval_var(site.data, 12, h6s, m6, 11, 0, trivial, trivial, BitVec::ofNat(nd.aux, n := 64).add(BitVec::ofNat(1, n := 64)), refl),
-                                                            λ _ => hw_set_p(rc, trivial, hexpr_eval_var(site.data, 12, h6s, m6, 11, 0, trivial, trivial, BitVec::ofNat(nd.aux, n := 64).add(BitVec::ofNat(1, n := 64)), refl), λ m7 hp7 =>
-                                                                ⟨heap_pres_trans(site, stack, StackDisj(stack), m4, m6, m7, hp46, hp7),
-                                                                 ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl,
-                                                                     λ _ => j(sym(eq_ap1), λ x _ => x <= vb0, haux_vb)⟩⟩⟩⟩⟩⟩⟩),
-                                                            λ _ => hw_set_imm_p(rc, trivial, λ m7 hp7 =>
-                                                                ⟨heap_pres_trans(site, stack, StackDisj(stack), m4, m6, m7, hp46, hp7),
-                                                                 ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl,
-                                                                     λ hbad => false_elim(j(trans(sym(bv64_is_zero_1()), cong_fn<BitVec(64), Bool>(λ v => is_zero_bits(64, v), hbad)),
-                                                                         λ b _ => match b as λ _ => Type { False => 0 = 0, True => logic::False }, refl))⟩⟩⟩⟩⟩⟩⟩))
-                                                    })
-                                                })
-                                            },
-                                            λ _ => hw_mono(rc.spec_weaken, trivial,
-                                                HStepWrap(⟨heap_pres_refl(site, stack, StackDisj(stack), m4),
-                                                    ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, λ _ => trivial⟩⟩⟩⟩⟩⟩⟩), f1 := 1)), f1 := 5)
-                                    },
-                                    λ _ => {
-                                        // Internal node: `set_b0/check(2)`, guarded `set_b1/check(3)`, `set_b2/check(4)`, `set 0/check(5)`.
-                                        let r4 = hraw_4(i, nd, hnth_i).right.right.right.right.right.right;
-                                        have lift_b = λ (mm: M) (hp: HeapPres(site, stack, StackDisj(stack), m4, mm)) (hs: HEnv())
-                                            (hs0: hs(0) = arena_ptr) (hs3: hs(3) = BitVec::ofNat(i, n := 64)) (hs5: hs(5) = BitVec::ofNat(8 * i, n := 64))
-                                            (hs7: hs(7).toNat() <= vb0) (fo: Nat) (hfo: fo < 8)
-                                            (hrf: Exists<BitVec(64)>(λ w => read_word(site.data, m4, ArenaWordAddr(arena_ptr, i, fo)) = Some(w))) =>
-                                            hstep_check_child_loose_le(rc, arena_ptr, nodes, i, vb0, fo, ab, hs, mm, hi_lt_n, hfo,
-                                                hs0, hs3, hs5, hs7,
-                                                Exists(hrf.witness, trans(arena_read_of_stack_pres(ab, hp, i, fo, hi_lt_n, hfo), hrf.proof)),
-                                                λ j hj => {
-                                                    let ex = hdep_4(j, hj);
-                                                    Exists(ex.witness, trans(arena_read_of_stack_pres(ab, hp, j, 6, Nat::le_trans(j + 1, i, n, hj, Nat::le_trans(i, i + 1, n, Nat::le_add_l(i, 1), hi_lt_n)), trivial), ex.proof))
-                                                },
-                                                λ j hj => {
-                                                    let ex = hloo_4(j, hj);
-                                                    Exists(ex.witness, ⟨trans(arena_read_of_stack_pres(ab, hp, j, 7, Nat::le_trans(j + 1, i, n, hj, Nat::le_trans(i, i + 1, n, Nat::le_add_l(i, 1), hi_lt_n)), trivial), ex.proof.left), ex.proof.right⟩)
-                                                });
-                                        hw_mono(rc.spec_weaken, trivial,
-                                        hw_seq(rc.spec_weaken, hstep_set_b0(rc, h_s4, m4, nd.tag, ht40, refl),
-                                            λ ha ma pa => hw_seq(rc.spec_weaken,
-                                                lift_b(ma, pa.left, ha, trans(pa.right.right.left, h0), trans(pa.right.right.right.right.right.left, h3),
-                                                    trans(pa.right.right.right.right.right.right.right.left, h5_eq),
-                                                    j(sym(pa.right.right.right.right.right.right.right.right.right.left), λ v _ => v.toNat() <= vb0, trivial),
-                                                    2, trivial, Exists(BitVec::ofNat(nd.c0, n := 64), r4.right.right.left)),
-                                                λ hb mb pb => {
-                                                    have hp4b = heap_pres_trans(site, stack, StackDisj(stack), m4, ma, mb, pa.left, pb.left);
-                                                    have hb0: (hb(0) = arena_ptr) = trans(pb.right.left, trans(pa.right.right.left, h0));
-                                                    have hb3: (hb(3) = BitVec::ofNat(i, n := 64)) = trans(pb.right.right.right.right.left, trans(pa.right.right.right.right.right.left, h3));
-                                                    have hb5: (hb(5) = BitVec::ofNat(8 * i, n := 64)) = trans(pb.right.right.right.right.right.left, trans(pa.right.right.right.right.right.right.right.left, h5_eq));
-                                                    have hb8: (hb(8) = BitVec::ofNat(nd.tag, n := 64)) = trans(pb.right.right.right.right.right.right.left, pa.right.right.right.right.right.right.right.right.right.right);
-                                                    hw_seq(rc.spec_weaken,
-                                                        hstep_guard_child_loose_le(rc, 14, vb0, 17, trivial, HSeq(set_b1_h(), check_child_h(3)), hb, mb,
-                                                            pb.right.right.right.right.right.right.right,
-                                                            λ h4z => hw_seq(rc.spec_weaken, hstep_set_b1(rc, hb, mb, nd.tag, ht40, hb8),
-                                                                λ h1a m1a p1a => hw_weak(rc.spec_weaken,
-                                                                    lift_b(m1a, heap_pres_trans(site, stack, StackDisj(stack), m4, mb, m1a, hp4b, p1a.left), h1a,
-                                                                        trans(p1a.right.right.left, hb0), trans(p1a.right.right.right.right.right.left, hb3),
-                                                                        trans(p1a.right.right.right.right.right.right.right.left, hb5),
-                                                                        j(sym(p1a.right.right.right.right.right.right.right.right.right.left), λ v _ => v.toNat() <= vb0, pb.right.right.right.right.right.right.right(h4z)),
-                                                                        3, trivial, Exists(BitVec::ofNat(nd.c1, n := 64), r4.right.right.right.left)),
-                                                                    λ h1b m1b p1b => ⟨heap_pres_trans(site, stack, StackDisj(stack), mb, m1a, m1b, p1a.left, p1b.left),
-                                                                        ⟨trans(p1b.right.left, p1a.right.right.left), ⟨trans(p1b.right.right.left, p1a.right.right.right.left),
-                                                                         ⟨trans(p1b.right.right.right.left, p1a.right.right.right.right.left), ⟨trans(p1b.right.right.right.right.left, p1a.right.right.right.right.right.left),
-                                                                          ⟨trans(p1b.right.right.right.right.right.left, p1a.right.right.right.right.right.right.right.left),
-                                                                           ⟨trans(p1b.right.right.right.right.right.right.left, p1a.right.right.right.right.right.right.right.right.right.right),
-                                                                            p1b.right.right.right.right.right.right.right⟩⟩⟩⟩⟩⟩⟩, p2 := LooseStepPost(site, stack, vb0, hb, mb)),
-                                                                f1 := 5, f2 := 11, mid := SetBPost(site, stack, k0_tag_b1(nd.tag), hb, mb))),
-                                                        λ hc mc pc => {
-                                                            have hp4c = heap_pres_trans(site, stack, StackDisj(stack), m4, mb, mc, hp4b, pc.left);
-                                                            have hc0: (hc(0) = arena_ptr) = trans(pc.right.left, hb0);
-                                                            have hc3: (hc(3) = BitVec::ofNat(i, n := 64)) = trans(pc.right.right.right.right.left, hb3);
-                                                            have hc5: (hc(5) = BitVec::ofNat(8 * i, n := 64)) = trans(pc.right.right.right.right.right.left, hb5);
-                                                            have hc8: (hc(8) = BitVec::ofNat(nd.tag, n := 64)) = trans(pc.right.right.right.right.right.right.left, hb8);
-                                                            hw_seq(rc.spec_weaken,
-                                                                hstep_guard_child_loose_le(rc, 26, vb0, 14, trivial, HSeq(set_b2_h(), check_child_h(4)), hc, mc,
-                                                                    pc.right.right.right.right.right.right.right,
-                                                                    λ h4z => hw_seq(rc.spec_weaken, hstep_set_b2(rc, hc, mc, nd.tag, ht40, hc8),
-                                                                        λ h2a m2a p2a => hw_weak(rc.spec_weaken,
-                                                                            lift_b(m2a, heap_pres_trans(site, stack, StackDisj(stack), m4, mc, m2a, hp4c, p2a.left), h2a,
-                                                                                trans(p2a.right.right.left, hc0), trans(p2a.right.right.right.right.right.left, hc3),
-                                                                                trans(p2a.right.right.right.right.right.right.right.left, hc5),
-                                                                                j(sym(p2a.right.right.right.right.right.right.right.right.right.left), λ v _ => v.toNat() <= vb0, pc.right.right.right.right.right.right.right(h4z)),
-                                                                                4, trivial, Exists(BitVec::ofNat(nd.c2, n := 64), r4.right.right.right.right.left)),
-                                                                            λ h2b m2b p2b => ⟨heap_pres_trans(site, stack, StackDisj(stack), mc, m2a, m2b, p2a.left, p2b.left),
-                                                                                ⟨trans(p2b.right.left, p2a.right.right.left), ⟨trans(p2b.right.right.left, p2a.right.right.right.left),
-                                                                                 ⟨trans(p2b.right.right.right.left, p2a.right.right.right.right.left), ⟨trans(p2b.right.right.right.right.left, p2a.right.right.right.right.right.left),
-                                                                                  ⟨trans(p2b.right.right.right.right.right.left, p2a.right.right.right.right.right.right.right.left),
-                                                                                   ⟨trans(p2b.right.right.right.right.right.right.left, p2a.right.right.right.right.right.right.right.right.right.right),
-                                                                                    p2b.right.right.right.right.right.right.right⟩⟩⟩⟩⟩⟩⟩, p2 := LooseStepPost(site, stack, vb0, hc, mc)),
-                                                                        f1 := 2, f2 := 11, mid := SetBPost(site, stack, k0_tag_b2(nd.tag), hc, mc))),
-                                                                λ hd md pd => {
-                                                                    have hp4d = heap_pres_trans(site, stack, StackDisj(stack), m4, mc, md, hp4c, pd.left);
-                                                                    have hd0: (hd(0) = arena_ptr) = trans(pd.right.left, hc0);
-                                                                    have hd3: (hd(3) = BitVec::ofNat(i, n := 64)) = trans(pd.right.right.right.right.left, hc3);
-                                                                    have hd5: (hd(5) = BitVec::ofNat(8 * i, n := 64)) = trans(pd.right.right.right.right.right.left, hc5);
-                                                                    hw_weak(rc.spec_weaken,
-                                                                        hstep_guard_child_loose_le(rc, 34, vb0, 13, trivial, HSeq(HSet(9, h_imm(0)), check_child_h(5)), hd, md,
-                                                                            pd.right.right.right.right.right.right.right,
-                                                                            λ h4z => hw_set_imm_seq_p(rc, trivial, λ m3a hp3a =>
-                                                                                hw_weak(rc.spec_weaken,
-                                                                                    lift_b(m3a, heap_pres_trans(site, stack, StackDisj(stack), m4, md, m3a, hp4d, hp3a),
-                                                                                        henv_set(hd, 9, z64), hd0, hd3, hd5, pd.right.right.right.right.right.right.right(h4z),
-                                                                                        5, trivial, Exists(BitVec::ofNat(nd.c3, n := 64), r4.right.right.right.right.right)),
-                                                                                    λ h3b m3b p3b => ⟨heap_pres_trans(site, stack, StackDisj(stack), md, m3a, m3b, hp3a, p3b.left),
-                                                                                        ⟨p3b.right.left, ⟨p3b.right.right.left, ⟨p3b.right.right.right.left, ⟨p3b.right.right.right.right.left,
-                                                                                         ⟨p3b.right.right.right.right.right.left, ⟨p3b.right.right.right.right.right.right.left,
-                                                                                          p3b.right.right.right.right.right.right.right⟩⟩⟩⟩⟩⟩⟩, p2 := LooseStepPost(site, stack, vb0, hd, md)),
-                                                                                f2 := 11)),
-                                                                        λ he me pe => ⟨heap_pres_trans(site, stack, StackDisj(stack), m4, md, me, hp4d, pe.left),
-                                                                            ⟨trans(pe.right.left, trans(pd.right.left, trans(pc.right.left, trans(pb.right.left, pa.right.right.left)))),
-                                                                             ⟨trans(pe.right.right.left, trans(pd.right.right.left, trans(pc.right.right.left, trans(pb.right.right.left, pa.right.right.right.left)))),
-                                                                              ⟨trans(pe.right.right.right.left, trans(pd.right.right.right.left, trans(pc.right.right.right.left, trans(pb.right.right.right.left, pa.right.right.right.right.left)))),
-                                                                               ⟨trans(pe.right.right.right.right.left, trans(pd.right.right.right.right.left, trans(pc.right.right.right.right.left, trans(pb.right.right.right.right.left, pa.right.right.right.right.right.left)))),
-                                                                                ⟨trans(pe.right.right.right.right.right.left, trans(pd.right.right.right.right.right.left, trans(pc.right.right.right.right.right.left, trans(pb.right.right.right.right.right.left, pa.right.right.right.right.right.right.right.left)))),
-                                                                                 ⟨trans(pe.right.right.right.right.right.right.left, trans(pd.right.right.right.right.right.right.left, trans(pc.right.right.right.right.right.right.left, trans(pb.right.right.right.right.right.right.left, pa.right.right.right.right.right.right.right.right.right.right)))),
-                                                                                  pe.right.right.right.right.right.right.right⟩⟩⟩⟩⟩⟩⟩, p2 := LooseStepPost(site, stack, vb0, h_s4, m4))
-                                                                }, f1 := 15, f2 := 14, mid := LooseStepPost(site, stack, vb0, hc, mc))
-                                                        }, f1 := 18, f2 := 30, mid := LooseStepPost(site, stack, vb0, hb, mb))
-                                                }, f1 := 11, f2 := 49, mid := LooseStepPost(site, stack, vb0, ha, ma)),
-                                            f1 := 5, f2 := 61, mid := SetBPost(site, stack, k0_tag_b0(nd.tag), h_s4, m4)), f1 := 67)
-                                    }), f1 := 85)
+                                    λ _ => hw_mono(rc.spec_weaken, trivial,
+                                        hstep_validate_leaf_loose_le(rc, arena_ptr, nodes, i, vb0, ab, hvb_lt, hvar_b, nd, hi_lt_n, hnth_i, h_s4, m4, hraw_4, h0, h5_eq, refl, refl), f1 := 5),
+                                    λ _ => hw_mono(rc.spec_weaken, trivial,
+                                        hstep_validate_internal_loose_le(rc, arena_ptr, nodes, i, vb0, ab, nd, hi_lt_n, hnth_i, ht40, h_s4, m4, hraw_4, hdep_4, hloo_4, h0, h3, h5_eq, refl, refl), f1 := 67)), f1 := 85)
                             },
                             λ _ => hw_mono(rc.spec_weaken, trivial,
                                 hw_set_imm_p(rc, trivial, λ m5 hp5 =>
                                     ⟨hp5, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl,
                                         λ hbad => false_elim(j(trans(sym(bv64_is_zero_1()), cong_fn<BitVec(64), Bool>(λ v => is_zero_bits(64, v), hbad)),
                                             λ b _ => match b as λ _ => Type { False => 0 = 0, True => logic::False }, refl))⟩⟩⟩⟩⟩⟩⟩), f1 := 1));
-                    // Now run `HIfNz(err==0, store_meta, HNop); HSet(3, i+1)`!
                     hw_seq(rc.spec_weaken, h_branch,
                         λ h_c m_c pc => {
                             have hp1c = heap_pres_trans(site, stack, StackDisj(stack), m, m4, m_c, hp14, pc.left);
-                            have haw_c = arena_writable_of_stack_pres(hp1c, haw0);
-                            have hraw_c = mem_arena_raw_of_stack_pres(ab, hp1c, hraw0);
-                            have hc0: (h_c(0) = arena_ptr) = trans(pc.right.left, h0);
-                            have hc1: (h_c(1) = BitVec::ofNat(n, n := 64)) = trans(pc.right.right.left, h1);
-                            have hc2: (h_c(2) = BitVec::ofNat(max_depth, n := 64)) = trans(pc.right.right.right.left, h2);
-                            have hc3: (h_c(3) = BitVec::ofNat(i, n := 64)) = trans(pc.right.right.right.right.left, h3);
-                            have hc5: (h_c(5) = BitVec::ofNat(8 * i, n := 64)) = trans(pc.right.right.right.right.right.left, h5_eq);
-                            have ev_e0 = hexpr_eval_select_eq(site.data, 12, h_c, m_c, HVar(4), h_imm(0), h_imm(1), h_imm(0), 0, trivial,
-                                h_c(4), z64, BitVec::ofNat(1, n := 64), z64,
-                                ⟨trivial, ⟨trivial, refl⟩⟩, ⟨trivial, refl⟩, ⟨trivial, refl⟩, ⟨trivial, refl⟩);
-                            let PostStep: HEnv() → M → Type = λ h_e m_e =>
-                                Exists<Nat>(λ k_next => (k_next <= rem1) ∧ ArenaLooseLeInv(site, stack, arena_ptr, nodes, max_depth, vb0, k_next, h_e, m_e));
-                            let MidMeta: HEnv() → M → Type = λ h_m m_m =>
-                                ArenaWritable(stack, m_m, arena_ptr, n) ∧
-                                (MemArenaRaw(site.data, m_m, arena_ptr, nodes) ∧
-                                 ((h_m(0) = arena_ptr) ∧ ((h_m(1) = BitVec::ofNat(n, n := 64)) ∧ ((h_m(2) = BitVec::ofNat(max_depth, n := 64)) ∧
-                                  ((h_m(3) = BitVec::ofNat(i, n := 64)) ∧
-                                   ((h_m(4) = z64) →
-                                       ((j: Nat) → j < i + 1 → Exists<BitVec(64)>(λ wd => read_word(site.data, m_m, ArenaWordAddr(arena_ptr, j, 6)) = Some(wd))) ∧
-                                       ArenaLooseLePrefix(site.data, m_m, arena_ptr, i + 1, vb0)))))));
-                            hw_seq(rc.spec_weaken,
-                                hw_if_p(rc, ev_e0,
-                                    λ hnz_e => {
-                                        have hc4_0: (h_c(4) = z64) =
-                                            (match h_c(4).eq_bit(z64) as λ bb => (h_c(4).eq_bit(z64) = bb) →
-                                                (is_zero_bits(64, (match bb { True => BitVec::ofNat(1, n := 64), False => z64 })) = False) → (h_c(4) = z64) {
-                                                True => λ ht _ => bv64_eq_of_eq_bit_true(h_c(4), z64, ht),
-                                                False => λ _ hb => false_elim(j(trans(sym(bv64_is_zero_0()), hb), λ c _ => match c as λ _ => Type { True => 0 = 0, False => logic::False }, refl)),
-                                            })(refl, hnz_e);
-                                        have hl7_le: h_c(7).toNat() <= vb0 = pc.right.right.right.right.right.right.right(hc4_0);
-                                        have eq_base = trans(
-                                            cong_fn<BitVec(64), BitVec(64)>(λ a => a.add(h_c(5).shift_left(3)), hc0),
-                                            trans(cong_fn<BitVec(64), BitVec(64)>(λ b => arena_ptr.add(b.shift_left(3)), hc5),
-                                                arena_base_addr_eq<M>(ab, i, hi_lt_n)));
-                                        have ev_base = hexpr_eval_bin(site.data, 12, h_c, m_c, Add, HVar(0), HShiftImm(OpShl, HVar(5), BitVec::ofNat(3, n := 8)), 0, trivial,
-                                            h_c(0), h_c(5).shift_left(3), ⟨trivial, ⟨trivial, refl⟩⟩,
-                                            j(shift_count_3(), λ sc _ => HExprEval(site.data, 12, h_c, m_c, HShiftImm(OpShl, HVar(5), BitVec::ofNat(3, n := 8)), 1, h_c(5).shift_left(sc)),
-                                                hexpr_eval_shift(site.data, 12, h_c, m_c, OpShl, HVar(5), BitVec::ofNat(3, n := 8), 1, trivial, h_c(5), ⟨trivial, ⟨trivial, refl⟩⟩)));
-                                        hw_set_seq_p(rc, trivial, ev_base, λ m_b hp_b => {
-                                            let h_b = henv_set(h_c, 10, h_c(0).add(h_c(5).shift_left(3)));
-                                            have hp1b = heap_pres_trans(site, stack, StackDisj(stack), m, m_c, m_b, hp1c, hp_b);
-                                            have haw_b = arena_writable_of_stack_pres(hp_b, haw_c);
-                                            have hraw_b = mem_arena_raw_of_stack_pres(ab, hp_b, hraw_c);
-                                            let a48 = ArenaWordAddr(arena_ptr, i, 6);
-                                            let a56 = ArenaWordAddr(arena_ptr, i, 7);
-                                            have eq_a48: (h_b(10).add(BitVec::ofNat(48, n := 64)) = a48) =
-                                                cong_fn<BitVec(64), BitVec(64)>(λ x => x.add(BitVec::ofNat(48, n := 64)), eq_base);
-                                            have eq_a56: (h_b(10).add(BitVec::ofNat(56, n := 64)) = a56) =
-                                                cong_fn<BitVec(64), BitVec(64)>(λ x => x.add(BitVec::ofNat(56, n := 64)), eq_base);
-                                            have ev_a48 = hexpr_eval_bin(site.data, 12, h_b, m_b, Add, HVar(10), h_imm(48), 0, trivial, h_b(10), BitVec::ofNat(48, n := 64), ⟨trivial, ⟨trivial, refl⟩⟩, ⟨trivial, refl⟩);
-                                            have ev_a48_p = j(eq_a48, λ a _ => HExprEval(site.data, 12, h_b, m_b, HBin(Add, HVar(10), h_imm(48)), 0, a), ev_a48);
-                                            let m_d = stack.writes.store(m_b, a48, word_bytes(h_b(6)));
-                                            let m_l = stack.writes.store(m_d, a56, word_bytes(h_b(7)));
-                                            have hw48: stack.writes.writable(m_b, a48, 8) = haw_b(i, hi_lt_n, 6, trivial);
-                                            have hw56: stack.writes.writable(m_d, a56, 8) = rc.fh.writable_store_pres(m_b, a48, a56, h_b(6), 8, haw_b(i, hi_lt_n, 7, trivial));
-                                            have ev_a56 = hexpr_eval_bin(site.data, 12, h_b, m_d, Add, HVar(10), h_imm(56), 0, trivial, h_b(10), BitVec::ofNat(56, n := 64), ⟨trivial, ⟨trivial, refl⟩⟩, ⟨trivial, refl⟩);
-                                            have ev_a56_p = j(eq_a56, λ a _ => HExprEval(site.data, 12, h_b, m_d, HBin(Add, HVar(10), h_imm(56)), 0, a), ev_a56);
-                                            have hdisj_code48 = arena_word_disj_code<M>(ab, i, 6, hi_lt_n, trivial);
-                                            have hdisj_code56 = arena_word_disj_code<M>(ab, i, 7, hi_lt_n, trivial);
-                                            have hstk48: StackAboveEq(stack, d, m_b, m_d) =
-                                                λ off _ hroom => rc.fh.read_word_store_disjoint(m_b, a48, stack.at(off), h_b(6),
-                                                    span_disjoint_sym(stack.at(off).toNat(), 8, a48.toNat(), 8,
-                                                        flat_stack_slot_disjoint(site, stack, rc.fh, off, a48.toNat(), 8, hroom,
-                                                            span_disjoint_sym(a48.toNat(), 8, stack.low.toNat(), stack.size, arena_word_disj_stack<M>(ab, i, 6, hi_lt_n, trivial)))));
-                                            have hstk56: StackAboveEq(stack, d, m_d, m_l) =
-                                                λ off _ hroom => rc.fh.read_word_store_disjoint(m_d, a56, stack.at(off), h_b(7),
-                                                    span_disjoint_sym(stack.at(off).toNat(), 8, a56.toNat(), 8,
-                                                        flat_stack_slot_disjoint(site, stack, rc.fh, off, a56.toNat(), 8, hroom,
-                                                            span_disjoint_sym(a56.toNat(), 8, stack.low.toNat(), stack.size, arena_word_disj_stack<M>(ab, i, 7, hi_lt_n, trivial)))));
-                                            have hraw_l: MemArenaRaw(site.data, m_l, arena_ptr, nodes) =
-                                                λ j ndj hnj => {
-                                                    have hj_lt: j < n = nodes.nth_some_below(j, ndj, hnj);
-                                                    let p0 = hraw_b(j, ndj, hnj);
-                                                    let keep = λ (w: Nat) (hw6: w < 6) => {
-                                                        have hw8: w < 8 = Nat::le_trans(w + 1, 6, 8, hw6, trivial);
-                                                        trans(rc.fh.read_word_store_disjoint(m_d, a56, ArenaWordAddr(arena_ptr, j, w), h_b(7),
-                                                                arena_word_disj_diff<M>(ab, i, 7, j, w, hi_lt_n, trivial, hj_lt, hw8, Inr(nat_ne_sym(w, 7, nat_ne_of_lt(w, 7, Nat::le_trans(w + 1, 6, 7, hw6, trivial)))))),
-                                                            rc.fh.read_word_store_disjoint(m_b, a48, ArenaWordAddr(arena_ptr, j, w), h_b(6),
-                                                                arena_word_disj_diff<M>(ab, i, 6, j, w, hi_lt_n, trivial, hj_lt, hw8, Inr(nat_ne_sym(w, 6, nat_ne_of_lt(w, 6, hw6))))))
-                                                    };
-                                                    ⟨p0.left, ⟨p0.right.left, ⟨p0.right.right.left, ⟨p0.right.right.right.left, ⟨p0.right.right.right.right.left, ⟨p0.right.right.right.right.right.left,
-                                                     ⟨trans(keep(0, trivial), p0.right.right.right.right.right.right.left),
-                                                      ⟨trans(keep(1, trivial), p0.right.right.right.right.right.right.right.left),
-                                                       ⟨trans(keep(2, trivial), p0.right.right.right.right.right.right.right.right.left),
-                                                        ⟨trans(keep(3, trivial), p0.right.right.right.right.right.right.right.right.right.left),
-                                                         ⟨trans(keep(4, trivial), p0.right.right.right.right.right.right.right.right.right.right.left),
-                                                          trans(keep(5, trivial), p0.right.right.right.right.right.right.right.right.right.right.right)⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩
-                                                };
-                                            have haw_l: ArenaWritable(stack, m_l, arena_ptr, n) =
-                                                λ j hj w hw => rc.fh.writable_store_pres(m_d, a56, ArenaWordAddr(arena_ptr, j, w), h_b(7), 8,
-                                                    rc.fh.writable_store_pres(m_b, a48, ArenaWordAddr(arena_ptr, j, w), h_b(6), 8, haw_b(j, hj, w, hw)));
-                                            have hdep_l: ((j: Nat) → j < i + 1 → Exists<BitVec(64)>(λ wd => read_word(site.data, m_l, ArenaWordAddr(arena_ptr, j, 6)) = Some(wd))) =
-                                                λ j hj => match Nat::lt_or_ge(j, i) {
-                                                    Inl(hlt) => {
-                                                        let ex = hdep0(j, hlt);
-                                                        have hj_lt: j < n = Nat::le_trans(j + 1, i, n, hlt, Nat::le_trans(i, i + 1, n, Nat::le_add_l(i, 1), hi_lt_n));
-                                                        Exists(ex.witness,
-                                                            trans(rc.fh.read_word_store_disjoint(m_d, a56, ArenaWordAddr(arena_ptr, j, 6), h_b(7), arena_word_disj_diff<M>(ab, i, 7, j, 6, hi_lt_n, trivial, hj_lt, trivial, Inr(nat_ne_sym(6, 7, nat_ne_of_lt(6, 7, trivial))))),
-                                                            trans(rc.fh.read_word_store_disjoint(m_b, a48, ArenaWordAddr(arena_ptr, j, 6), h_b(6), arena_word_disj_diff<M>(ab, i, 6, j, 6, hi_lt_n, trivial, hj_lt, trivial, Inl(nat_ne_sym(j, i, nat_ne_of_lt(j, i, hlt))))),
-                                                            trans(arena_read_of_stack_pres(ab, hp1b, j, 6, hj_lt, trivial), ex.proof))))
-                                                    },
-                                                    Inr(hge) => {
-                                                        have heq: (j = i) = nat_le_antisymm(j, i, hj, hge);
-                                                        Exists(h_b(6),
-                                                            j(sym(heq), λ jj _ => read_word(site.data, m_l, ArenaWordAddr(arena_ptr, jj, 6)) = Some(h_b(6)),
-                                                                trans(rc.fh.read_word_store_disjoint(m_d, a56, a48, h_b(7), arena_word_disj_diff<M>(ab, i, 7, i, 6, hi_lt_n, trivial, hi_lt_n, trivial, Inr(nat_ne_sym(6, 7, nat_ne_of_lt(6, 7, trivial))))),
-                                                                    rc.fh.read_word_store_same(m_b, a48, h_b(6), hw48, arena_word_in_user<M>(ab, i, 6, hi_lt_n, trivial)))))
-                                                    },
-                                                };
-                                            have hloo_l: ArenaLooseLePrefix(site.data, m_l, arena_ptr, i + 1, vb0) =
-                                                λ j hj => match Nat::lt_or_ge(j, i) {
-                                                    Inl(hlt) => {
-                                                        let ex = hloo0(j, hlt);
-                                                        have hj_lt: j < n = Nat::le_trans(j + 1, i, n, hlt, Nat::le_trans(i, i + 1, n, Nat::le_add_l(i, 1), hi_lt_n));
-                                                        Exists(ex.witness,
-                                                            ⟨trans(rc.fh.read_word_store_disjoint(m_d, a56, ArenaWordAddr(arena_ptr, j, 7), h_b(7), arena_word_disj_diff<M>(ab, i, 7, j, 7, hi_lt_n, trivial, hj_lt, trivial, Inl(nat_ne_sym(j, i, nat_ne_of_lt(j, i, hlt))))),
-                                                             trans(rc.fh.read_word_store_disjoint(m_b, a48, ArenaWordAddr(arena_ptr, j, 7), h_b(6), arena_word_disj_diff<M>(ab, i, 6, j, 7, hi_lt_n, trivial, hj_lt, trivial, Inr(nat_ne_of_lt(6, 7, trivial)))),
-                                                             trans(arena_read_of_stack_pres(ab, hp1b, j, 7, hj_lt, trivial), ex.proof.left))), ex.proof.right⟩)
-                                                    },
-                                                    Inr(hge) => {
-                                                        have heq: (j = i) = nat_le_antisymm(j, i, hj, hge);
-                                                        Exists(h_b(7),
-                                                            ⟨j(sym(heq), λ jj _ => read_word(site.data, m_l, ArenaWordAddr(arena_ptr, jj, 7)) = Some(h_b(7)),
-                                                                rc.fh.read_word_store_same(m_d, a56, h_b(7), hw56, arena_word_in_user<M>(ab, i, 7, hi_lt_n, trivial))), hl7_le⟩)
-                                                    },
-                                                };
-                                            hw_store_seq(ev_a48_p, hexpr_eval_var(site.data, 12, h_b, m_b, 6, 1, trivial, trivial, h_b(6), refl), hw48,
-                                                λ hr => rc.fh.resident_store_disjoint(m_b, a48, h_b(6), hdisj_code48, hr), hstk48,
-                                                hw_store(ev_a56_p, hexpr_eval_var(site.data, 12, h_b, m_d, 7, 1, trivial, trivial, h_b(7), refl), hw56,
-                                                    λ hr => rc.fh.resident_store_disjoint(m_d, a56, h_b(7), hdisj_code56, hr), hstk56,
-                                                    ⟨haw_l, ⟨hraw_l, ⟨hc0, ⟨hc1, ⟨hc2, ⟨hc3, λ _ => ⟨hdep_l, hloo_l⟩⟩⟩⟩⟩⟩⟩, post := MidMeta), f2 := 0)
-                                        }, f2 := 2)
-                                    },
-                                    λ hz_e => {
-                                        have hne: ((h_c(4) = z64) → logic::False) = λ he => {
-                                            have ht: (h_c(4).eq_bit(z64) = True) = j(sym(he), λ x _ => x.eq_bit(z64) = True, c0_high_hoare::bv64_eq_bit_refl(z64));
-                                            j(trans(sym(bv64_is_zero_1()), j(ht, λ b _ => is_zero_bits(64, match b { True => BitVec::ofNat(1, n := 64), False => z64 }) = True, hz_e)),
-                                                λ c _ => match c as λ _ => Type { False => 0 = 0, True => logic::False }, refl)
-                                        };
-                                        hw_mono(rc.spec_weaken, trivial,
-                                            HStepWrap(⟨haw_c, ⟨hraw_c, ⟨hc0, ⟨hc1, ⟨hc2, ⟨hc3, λ he => false_elim(hne(he))⟩⟩⟩⟩⟩⟩), f1 := 1)
-                                    }),
-                                λ h_m m_m pm => {
-                                    have ev_ip1 = hexpr_eval_bin(site.data, 12, h_m, m_m, Add, HVar(3), h_imm(1), 0, trivial,
-                                        BitVec::ofNat(i, n := 64), BitVec::ofNat(1, n := 64),
-                                        ⟨trivial, ⟨trivial, sym(pm.right.right.right.right.right.left)⟩⟩, ⟨trivial, refl⟩);
-                                    hw_set_p(rc, trivial, ev_ip1, λ m_e hp_e => {
-                                        let h_e = henv_set(h_m, 3, BitVec::ofNat(i, n := 64).add(BitVec::ofNat(1, n := 64)));
-                                        Exists(rem1, ⟨Nat::le_refl(rem1),
-                                            ⟨arena_writable_of_stack_pres(hp_e, pm.left),
-                                             ⟨mem_arena_raw_of_stack_pres(ab, hp_e, pm.right.left),
-                                              ⟨pm.right.right.left, ⟨pm.right.right.right.left, ⟨pm.right.right.right.right.left,
-                                               λ h4e => {
-                                                   let pr = pm.right.right.right.right.right.right(h4e);
-                                                   Exists(i + 1, ⟨BitVec::ofNat_add(64, i, 1),
-                                                       ⟨trans(Nat::add_succ_left(i, rem1), hi_sum),
-                                                        ⟨λ j hj => {
-                                                             let ex = pr.left(j, hj);
-                                                             Exists(ex.witness, trans(arena_read_of_stack_pres(ab, hp_e, j, 6, Nat::le_trans(j + 1, i + 1, n, hj, hi_lt_n), trivial), ex.proof))
-                                                         },
-                                                         λ j hj => {
-                                                             let ex = pr.right(j, hj);
-                                                             Exists(ex.witness, ⟨trans(arena_read_of_stack_pres(ab, hp_e, j, 7, Nat::le_trans(j + 1, i + 1, n, hj, hi_lt_n), trivial), ex.proof.left), ex.proof.right⟩)
-                                                         }⟩⟩⟩)
-                                               }⟩⟩⟩⟩⟩⟩)
-                                    })
-                                }, f1 := 5, f2 := 1, mid := MidMeta)
+                            hstep_validate_store_meta_loose_le(rc, arena_ptr, nodes, max_depth, vb0, i, rem1, ab, hi_sum, hi_lt_n,
+                                h_c, m_c, arena_writable_of_stack_pres(hp1c, haw0), mem_arena_raw_of_stack_pres(ab, hp1c, hraw0),
+                                λ j hj => {
+                                    let ex = hdep0(j, hj);
+                                    Exists(ex.witness, trans(arena_read_of_stack_pres(ab, hp1c, j, 6, Nat::le_trans(j + 1, i, n, hj, Nat::le_trans(i, i + 1, n, Nat::le_add_l(i, 1), hi_lt_n)), trivial), ex.proof))
+                                },
+                                λ j hj => {
+                                    let ex = hloo0(j, hj);
+                                    Exists(ex.witness, ⟨trans(arena_read_of_stack_pres(ab, hp1c, j, 7, Nat::le_trans(j + 1, i, n, hj, Nat::le_trans(i, i + 1, n, Nat::le_add_l(i, 1), hi_lt_n)), trivial), ex.proof.left), ex.proof.right⟩)
+                                },
+                                trans(pc.right.left, h0), trans(pc.right.right.left, h1), trans(pc.right.right.right.left, h2),
+                                trans(pc.right.right.right.right.left, h3), trans(pc.right.right.right.right.right.left, h5_eq),
+                                pc.right.right.right.right.right.right.right)
                         }, f1 := 93, f2 := 7, mid := LooseStepPost(site, stack, vb0, h_s4, m4))
                 })
             })

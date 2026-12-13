@@ -794,25 +794,23 @@ fn bss_meta_nat() → Nat { 496 * bss_p20() + 384 }
 fn bss_fuel_nat() → Nat { (20 * 1000) * 1000 }
 fn bss_vb0() → Nat { Nat::pow(2, 50) }
 
-// The 14 base `NatLit` equalities connecting raw literals in `k0_5_elf.hthr`
-// (`k0_5_start_prog` / `k0_5_init_ctx`) to the factored O(log N) BSS addresses.
-// Passing this record to the K0-checkable theorem avoids unary peeling of large
-// `NatLit`s inside K0; `k0_5_elf_addr_eqs_refl` discharges all 14 by `refl`!
+// The 14 base address/capacity equalities connecting `k0_5_elf.hthr`'s factored
+// constants (`elf_*`) to `k0_5_elf_sound.hthr`'s `bss_*` constants (all `refl` in O(1) K0 fuel).
 record K05ElfAddrEqs {
-    eq_hdr: (0x500000: Nat) = bss_hdr_nat(),
-    eq_stdin: (0x1B000000: Nat) = bss_stdin_nat(),
-    eq_stdin_cap: (0x4000000: Nat) = bss_stdin_cap(),
-    eq_ctx: (0x1F000000: Nat) = bss_ctx_nat(),
-    eq_lctx: (0x1F001000: Nat) = bss_lctx_nat(),
-    eq_bodies: (0x1F020000: Nat) = bss_decl_bodies_nat(),
-    eq_tys: (0x1F0A0000: Nat) = bss_decl_tys_nat(),
-    eq_decls_in: (0x1F120000: Nat) = bss_decls_in_nat(),
-    eq_visited: (0x1F300000: Nat) = bss_visited_nat(),
-    eq_work: (0x1FA00000: Nat) = bss_work_nat(),
-    eq_arena_cap: (6900000: Nat) = bss_arena_cap(),
-    eq_decl_cap: (65536: Nat) = bss_decl_cap(),
-    eq_work_cap: (1400000: Nat) = bss_work_cap(),
-    eq_fuel: (20000000: Nat) = bss_fuel_nat(),
+    eq_hdr: elf_hdr() = bss_hdr_nat(),
+    eq_stdin: elf_stdin() = bss_stdin_nat(),
+    eq_stdin_cap: elf_stdin_cap() = bss_stdin_cap(),
+    eq_ctx: elf_ctx() = bss_ctx_nat(),
+    eq_lctx: elf_lctx() = bss_lctx_nat(),
+    eq_bodies: elf_decl_bodies() = bss_decl_bodies_nat(),
+    eq_tys: elf_decl_tys() = bss_decl_tys_nat(),
+    eq_decls_in: elf_decls_in() = bss_decls_in_nat(),
+    eq_visited: elf_visited() = bss_visited_nat(),
+    eq_work: elf_work() = bss_work_nat(),
+    eq_arena_cap: elf_arena_cap() = bss_arena_cap(),
+    eq_decl_cap: elf_decl_cap() = bss_decl_cap(),
+    eq_work_cap: elf_work_cap() = bss_work_cap(),
+    eq_fuel: elf_fuel() = bss_fuel_nat(),
 }
 
 theorem k0_5_elf_addr_eqs_refl(): K05ElfAddrEqs {
@@ -825,26 +823,13 @@ theorem k0_5_elf_addr_eqs_refl(): K05ElfAddrEqs {
     )
 }
 
-// O(k) K0-fast offset helper: `a + k = lit` proved via `Nat::add_comm(base, k)` so
-// K0 peels only the tiny offset `k` (never the large `NatLit` `base`)!
-theorem eq_lit_plus_k(base, target, k, lit: Nat, hb: base = target, hlit: k + base = lit):
-    lit = target + k {
-    trans(sym(hlit), trans(Nat::add_comm(k, base), cong_fn<Nat, Nat>(λ x => x + k, hb)))
-}
+theorem eqs_arena(eqs: K05ElfAddrEqs): elf_arena() = bss_arena_nat() { refl }
+theorem eqs_summary(eqs: K05ElfAddrEqs): elf_summary() = bss_summary_nat() { refl }
+theorem eqs_meta(eqs: K05ElfAddrEqs): elf_meta() = bss_meta_nat() { refl }
 
-theorem eqs_arena(eqs: K05ElfAddrEqs): (0x500028: Nat) = bss_arena_nat() {
-    eq_lit_plus_k(0x500000, bss_hdr_nat(), 40, 0x500028, eqs.eq_hdr, refl)
-}
-theorem eqs_summary(eqs: K05ElfAddrEqs): (0x1F000100: Nat) = bss_summary_nat() {
-    eq_lit_plus_k(0x1F000000, bss_ctx_nat(), 256, 0x1F000100, eqs.eq_ctx, refl)
-}
-theorem eqs_meta(eqs: K05ElfAddrEqs): (0x1F000180: Nat) = bss_meta_nat() {
-    eq_lit_plus_k(0x1F000000, bss_ctx_nat(), 384, 0x1F000180, eqs.eq_ctx, refl)
-}
-
-theorem eqs_wb_off(base, target, j, lit: Nat, hb: base = target, hlit: 8 * j + base = lit):
-    BitVec::ofNat(lit, n := 64) = WordBufAddr(BitVec::ofNat(target, n := 64), j) {
-    trans(cong_fn<Nat, BitVec(64)>(λ x => BitVec::ofNat(x, n := 64), eq_lit_plus_k(base, target, 8 * j, lit, hb, hlit)),
+theorem eqs_wb_off(base, target, j: Nat, hb: base = target):
+    BitVec::ofNat(base + 8 * j, n := 64) = WordBufAddr(BitVec::ofNat(target, n := 64), j) {
+    trans(cong_fn<Nat, BitVec(64)>(λ x => BitVec::ofNat(x + 8 * j, n := 64), hb),
         sym(BitVec::ofNat_add(64, target, 8 * j)))
 }
 
@@ -894,7 +879,7 @@ theorem bss_arena_le_stdin(): bss_arena_nat() + 64 * bss_arena_cap() <= bss_stdi
     have h40: 40 <= bss_p20() = Nat::le_trans(40, bss_p12(), bss_p20(),
         j(sym(bss_p12_eq()), λ x _ => 40 <= x, trivial), Nat::pow_le_pow_add(2, 12, trivial, 8));
     have h5a: bss_arena_nat() <= 6 * bss_p20() = {
-        have h1p: (bss_p20() = 1 * bss_p20()) = sym(Nat::add_comm(0, bss_p20()));
+        have h1p: (bss_p20() = 1 * bss_p20()) = sym(Nat::mul_left_one(bss_p20()));
         j(sym(bss_mul_add_r(5, 1, bss_p20())), λ y _ => bss_arena_nat() <= y,
             Nat::add_le_mono_l(5 * bss_p20(), 40, 1 * bss_p20(), j(h1p, λ z _ => 40 <= z, h40)))
     };
@@ -971,7 +956,9 @@ theorem bss_env_vb_fuel_lt64():
     // 1. `bss_lctx_cap() + 5 = 2 * 2^12 + 5 <= 2^14`.
     have hlctx14: bss_lctx_cap() + 5 <= Nat::pow(2, 14) = {
         have h12: (2 * bss_p12() = Nat::pow(2, 13)) =
-            trans(Nat::mul_comm(2, bss_p12()), sym(Nat::pow_two_succ_add(12)));
+            trans(Nat::mul_comm(2, bss_p12()),
+                trans(cong_fn<Nat, Nat>(λ x => x + bss_p12(), Nat::add_left_zero(bss_p12())),
+                    sym(Nat::pow_two_succ_add(12))));
         have h5: 5 <= Nat::pow(2, 13) =
             Nat::le_trans(5, bss_p12(), Nat::pow(2, 13), j(sym(bss_p12_eq()), λ x _ => 5 <= x, trivial),
                 Nat::pow_le_pow_add(2, 12, trivial, 1));
@@ -1128,92 +1115,190 @@ theorem bss_arena_writable<M>(io: LinuxIo<M>, stack: Stack<M>(io.fetch, io.data)
     }
 }
 
+theorem bss_arena_ab<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    h_stk: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), stack.low.toNat(), stack.size),
+    h_cod: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), site.origin.toNat(), prog_len(site.program))):
+    ArenaBuf<M>(site, stack, BitVec::ofNat(bss_arena_nat(), n := 64), bss_arena_cap()) {
+    ArenaBuf(
+        in_user := j(sym(bss_t0()), λ x _ => x + 64 * bss_arena_cap() <= Nat::pow(2, 47),
+            bss_le_pow30_user(bss_arena_nat() + 64 * bss_arena_cap(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), 517 * bss_p20(), Nat::pow(2, 30), bss_hi0(), bss_517_le_pow30()))),
+        disj_stack := j(sym(bss_t0()), λ x _ => SpanDisjoint(x, 64 * bss_arena_cap(), stack.low.toNat(), stack.size),
+            bss_sub_disj(5 * bss_p20(), 512 * bss_p20(), 517 * bss_p20(), bss_arena_nat(), 64 * bss_arena_cap(), stack.low.toNat(), stack.size, bss_lo0(), bss_hi0(), h_stk, bss_eq_hi())),
+        disj_code := j(sym(bss_t0()), λ x _ => SpanDisjoint(x, 64 * bss_arena_cap(), site.origin.toNat(), prog_len(site.program)),
+            bss_sub_disj(5 * bss_p20(), 512 * bss_p20(), 517 * bss_p20(), bss_arena_nat(), 64 * bss_arena_cap(), site.origin.toNat(), prog_len(site.program), bss_lo0(), bss_hi0(), h_cod, bss_eq_hi())))
+}
+
+// Transparent symbolic packers mirroring `k0_5_elf_sound::bss_pack_conv_layout` /
+// `bss_pack_env_layout`, so projections reduce definitionally to abstract pointers/caps
+// without triggering unary WHNF reduction of `BitVec::ofNat(bss_*_nat())` in K0!
+fn bss_pack_conv_fn<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    p0, p1, p3, p4, p5, p8: BitVec(64),
+    cap_a, cap_w, cap_d, cap_l: Nat,
+    ab0: ArenaBuf<M>(site, stack, p0, cap_a),
+    wb1: WordBuf<M>(site, stack, p1, 32),
+    wb3: WordBuf<M>(site, stack, p3, cap_l),
+    wb4: WordBuf<M>(site, stack, p4, cap_d),
+    wb5: WordBuf<M>(site, stack, p5, cap_d),
+    wb8: WordBuf<M>(site, stack, p8, cap_w),
+    h_lctx_ge: 4096 <= cap_l,
+    d_10: SpanDisjoint(p1.toNat(), 8 * 32, p0.toNat(), 64 * cap_a),
+    d_18: SpanDisjoint(p1.toNat(), 8 * 32, p8.toNat(), 8 * cap_w),
+    d_14: SpanDisjoint(p1.toNat(), 8 * 32, p4.toNat(), 8 * cap_d),
+    d_13: SpanDisjoint(p1.toNat(), 8 * 32, p3.toNat(), 8 * cap_l),
+    d_08: SpanDisjoint(p0.toNat(), 64 * cap_a, p8.toNat(), 8 * cap_w),
+    d_04: SpanDisjoint(p0.toNat(), 64 * cap_a, p4.toNat(), 8 * cap_d),
+    d_03: SpanDisjoint(p0.toNat(), 64 * cap_a, p3.toNat(), 8 * cap_l),
+    d_84: SpanDisjoint(p8.toNat(), 8 * cap_w, p4.toNat(), 8 * cap_d),
+    d_83: SpanDisjoint(p8.toNat(), 8 * cap_w, p3.toNat(), 8 * cap_l),
+    d_43: SpanDisjoint(p4.toNat(), 8 * cap_d, p3.toNat(), 8 * cap_l),
+    d_15: SpanDisjoint(p1.toNat(), 8 * 32, p5.toNat(), 8 * cap_d),
+    d_05: SpanDisjoint(p0.toNat(), 64 * cap_a, p5.toNat(), 8 * cap_d),
+    d_85: SpanDisjoint(p8.toNat(), 8 * cap_w, p5.toNat(), 8 * cap_d),
+    d_45: SpanDisjoint(p4.toNat(), 8 * cap_d, p5.toNat(), 8 * cap_d),
+    d_35: SpanDisjoint(p3.toNat(), 8 * cap_l, p5.toNat(), 8 * cap_d)) → K05ConvLayout<M>(site, stack) {
+    let core: K05CoreLayout<M>(site, stack) = K05CoreLayout(
+        ctx_ptr := p1, ctx_wb := wb1,
+        ctx_ro := λ k => if k0_nat_eqb(k, 11) { p5 } else { BitVec::ofNat(0, n := 64) },
+        arena_ptr := p0, arena_cap := cap_a, arena_ab := ab0,
+        work_ptr := p8, work_cap := cap_w, work_wb := wb8,
+        decl_bodies_ptr := p4, decl_cap := cap_d, decl_bodies_wb := wb4,
+        lctx_ptr := p3, lctx_cap := cap_l, lctx_wb := wb3,
+        disj_ctx_arena := d_10, disj_ctx_work := d_18, disj_ctx_decl := d_14, disj_ctx_lctx := d_13,
+        disj_arena_work := d_08, disj_arena_decl := d_04, disj_arena_lctx := d_03,
+        disj_work_decl := d_84, disj_work_lctx := d_83, disj_decl_lctx := d_43);
+    K05ConvLayout(
+        core := core, lctx_cap_ge := h_lctx_ge, decl_tys_ptr := p5, decl_tys_wb := wb5, ctx_ro11 := refl,
+        disj_dt := K05DeclTysDisj(
+            disj_ctx := d_15, disj_arena := d_05, disj_work := d_85, disj_bodies := d_45, disj_lctx := d_35))
+}
+
+fn bss_pack_env_fn<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
+    p0, p1, p2, p3, p4, p5, p6, p7, p8: BitVec(64),
+    cap_a, cap_w, cap_d, cap_l, cap_v: Nat,
+    ab0: ArenaBuf<M>(site, stack, p0, cap_a),
+    wb1: WordBuf<M>(site, stack, p1, 32),
+    wb2: WordBuf<M>(site, stack, p2, 5),
+    wb3: WordBuf<M>(site, stack, p3, cap_l),
+    wb4: WordBuf<M>(site, stack, p4, cap_d),
+    wb5: WordBuf<M>(site, stack, p5, cap_d),
+    wb6: WordBuf<M>(site, stack, p6, 3 * cap_d),
+    wb7: WordBuf<M>(site, stack, p7, cap_v),
+    wb8: WordBuf<M>(site, stack, p8, cap_w),
+    h_lctx_ge: 4096 <= cap_l,
+    d_10: SpanDisjoint(p1.toNat(), 8 * 32, p0.toNat(), 64 * cap_a),
+    d_18: SpanDisjoint(p1.toNat(), 8 * 32, p8.toNat(), 8 * cap_w),
+    d_14: SpanDisjoint(p1.toNat(), 8 * 32, p4.toNat(), 8 * cap_d),
+    d_13: SpanDisjoint(p1.toNat(), 8 * 32, p3.toNat(), 8 * cap_l),
+    d_08: SpanDisjoint(p0.toNat(), 64 * cap_a, p8.toNat(), 8 * cap_w),
+    d_04: SpanDisjoint(p0.toNat(), 64 * cap_a, p4.toNat(), 8 * cap_d),
+    d_03: SpanDisjoint(p0.toNat(), 64 * cap_a, p3.toNat(), 8 * cap_l),
+    d_84: SpanDisjoint(p8.toNat(), 8 * cap_w, p4.toNat(), 8 * cap_d),
+    d_83: SpanDisjoint(p8.toNat(), 8 * cap_w, p3.toNat(), 8 * cap_l),
+    d_43: SpanDisjoint(p4.toNat(), 8 * cap_d, p3.toNat(), 8 * cap_l),
+    d_15: SpanDisjoint(p1.toNat(), 8 * 32, p5.toNat(), 8 * cap_d),
+    d_05: SpanDisjoint(p0.toNat(), 64 * cap_a, p5.toNat(), 8 * cap_d),
+    d_85: SpanDisjoint(p8.toNat(), 8 * cap_w, p5.toNat(), 8 * cap_d),
+    d_45: SpanDisjoint(p4.toNat(), 8 * cap_d, p5.toNat(), 8 * cap_d),
+    d_35: SpanDisjoint(p3.toNat(), 8 * cap_l, p5.toNat(), 8 * cap_d),
+    d_16: SpanDisjoint(p1.toNat(), 8 * 32, p6.toNat(), 8 * (3 * cap_d)),
+    d_06: SpanDisjoint(p0.toNat(), 64 * cap_a, p6.toNat(), 8 * (3 * cap_d)),
+    d_86: SpanDisjoint(p8.toNat(), 8 * cap_w, p6.toNat(), 8 * (3 * cap_d)),
+    d_46: SpanDisjoint(p4.toNat(), 8 * cap_d, p6.toNat(), 8 * (3 * cap_d)),
+    d_36: SpanDisjoint(p3.toNat(), 8 * cap_l, p6.toNat(), 8 * (3 * cap_d)),
+    d_56: SpanDisjoint(p5.toNat(), 8 * cap_d, p6.toNat(), 8 * (3 * cap_d)),
+    d_17: SpanDisjoint(p1.toNat(), 8 * 32, p7.toNat(), 8 * cap_v),
+    d_07: SpanDisjoint(p0.toNat(), 64 * cap_a, p7.toNat(), 8 * cap_v),
+    d_87: SpanDisjoint(p8.toNat(), 8 * cap_w, p7.toNat(), 8 * cap_v),
+    d_47: SpanDisjoint(p4.toNat(), 8 * cap_d, p7.toNat(), 8 * cap_v),
+    d_37: SpanDisjoint(p3.toNat(), 8 * cap_l, p7.toNat(), 8 * cap_v),
+    d_57: SpanDisjoint(p5.toNat(), 8 * cap_d, p7.toNat(), 8 * cap_v),
+    d_12: SpanDisjoint(p1.toNat(), 8 * 32, p2.toNat(), 8 * 5),
+    d_02: SpanDisjoint(p0.toNat(), 64 * cap_a, p2.toNat(), 8 * 5),
+    d_82: SpanDisjoint(p8.toNat(), 8 * cap_w, p2.toNat(), 8 * 5),
+    d_42: SpanDisjoint(p4.toNat(), 8 * cap_d, p2.toNat(), 8 * 5),
+    d_32: SpanDisjoint(p3.toNat(), 8 * cap_l, p2.toNat(), 8 * 5),
+    d_52: SpanDisjoint(p5.toNat(), 8 * cap_d, p2.toNat(), 8 * 5),
+    d_67: SpanDisjoint(p6.toNat(), 8 * (3 * cap_d), p7.toNat(), 8 * cap_v),
+    d_62: SpanDisjoint(p6.toNat(), 8 * (3 * cap_d), p2.toNat(), 8 * 5),
+    d_72: SpanDisjoint(p7.toNat(), 8 * cap_v, p2.toNat(), 8 * 5)) → K05EnvLayout<M>(site, stack) {
+    let conv = bss_pack_conv_fn(site, stack, p0, p1, p3, p4, p5, p8, cap_a, cap_w, cap_d, cap_l,
+        ab0, wb1, wb3, wb4, wb5, wb8, h_lctx_ge,
+        d_10, d_18, d_14, d_13, d_08, d_04, d_03, d_84, d_83, d_43, d_15, d_05, d_85, d_45, d_35);
+    let ex: K05EnvExtra<M>(site, stack, cap_d) = K05EnvExtra(
+        decls_in_ptr := p6, decls_in_wb := wb6,
+        visited_ptr := p7, visited_cap := cap_v, visited_wb := wb7,
+        summary_ptr := p2, summary_wb := wb2);
+    let disj: K05EnvExtraDisj<M>(site, stack, conv, ex) = K05EnvExtraDisj(
+        disj_di := K05BufDisjConv(disj_ctx := d_16, disj_arena := d_06, disj_work := d_86, disj_bodies := d_46, disj_lctx := d_36, disj_tys := d_56),
+        disj_vis := K05BufDisjConv(disj_ctx := d_17, disj_arena := d_07, disj_work := d_87, disj_bodies := d_47, disj_lctx := d_37, disj_tys := d_57),
+        disj_sum := K05BufDisjConv(disj_ctx := d_12, disj_arena := d_02, disj_work := d_82, disj_bodies := d_42, disj_lctx := d_32, disj_tys := d_52),
+        disj_di_vis := d_67, disj_di_sum := d_62, disj_vis_sum := d_72);
+    K05EnvLayout(conv := conv, ex := ex, disj := disj)
+}
+
 // Transparent `K05EnvLayout` constructor for the 512 MiB ELF64 BSS: all address/capacity
 // projections reduce definitionally to `BitVec::ofNat(bss_*_nat())` / `bss_*_cap()`, while
 // every proof field calls opaque `theorem`s (`bss_mk_wb`, `bss_dl`, `bss_dr`) in O(1) K0 fuel.
 fn bss_elf_env_layout<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),
     h_stk: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), stack.low.toNat(), stack.size),
     h_cod: SpanDisjoint(5 * bss_p20(), 512 * bss_p20(), site.origin.toNat(), prog_len(site.program))) → K05EnvLayout<M>(site, stack) {
-    let p0 = BitVec::ofNat(bss_arena_nat(), n := 64);
-    let p1 = BitVec::ofNat(bss_ctx_nat(), n := 64);
-    let p2 = BitVec::ofNat(bss_summary_nat(), n := 64);
-    let p3 = BitVec::ofNat(bss_lctx_nat(), n := 64);
-    let p4 = BitVec::ofNat(bss_decl_bodies_nat(), n := 64);
-    let p5 = BitVec::ofNat(bss_decl_tys_nat(), n := 64);
-    let p6 = BitVec::ofNat(bss_decls_in_nat(), n := 64);
-    let p7 = BitVec::ofNat(bss_visited_nat(), n := 64);
-    let p8 = BitVec::ofNat(bss_work_nat(), n := 64);
-    let ab0: ArenaBuf<M>(site, stack, p0, bss_arena_cap()) = ArenaBuf(
-        in_user := j(sym(bss_t0()), λ x _ => x + 64 * bss_arena_cap() <= Nat::pow(2, 47),
-            bss_le_pow30_user(bss_arena_nat() + 64 * bss_arena_cap(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), 517 * bss_p20(), Nat::pow(2, 30), bss_hi0(), bss_517_le_pow30()))),
-        disj_stack := j(sym(bss_t0()), λ x _ => SpanDisjoint(x, 64 * bss_arena_cap(), stack.low.toNat(), stack.size),
-            bss_sub_disj(5 * bss_p20(), 512 * bss_p20(), 517 * bss_p20(), bss_arena_nat(), 64 * bss_arena_cap(), stack.low.toNat(), stack.size, bss_lo0(), bss_hi0(), h_stk, bss_eq_hi())),
-        disj_code := j(sym(bss_t0()), λ x _ => SpanDisjoint(x, 64 * bss_arena_cap(), site.origin.toNat(), prog_len(site.program)),
-            bss_sub_disj(5 * bss_p20(), 512 * bss_p20(), 517 * bss_p20(), bss_arena_nat(), 64 * bss_arena_cap(), site.origin.toNat(), prog_len(site.program), bss_lo0(), bss_hi0(), h_cod, bss_eq_hi())));
-    let core: K05CoreLayout<M>(site, stack) = K05CoreLayout(
-        ctx_ptr := p1,
-        ctx_wb := bss_mk_wb(site, stack, h_stk, h_cod, bss_ctx_nat(), 32, bss_t1(), bss_lo1(), bss_hi1()),
-        ctx_ro := λ k => if k0_nat_eqb(k, 11) { p5 } else { BitVec::ofNat(0, n := 64) },
-        arena_ptr := p0, arena_cap := bss_arena_cap(), arena_ab := ab0,
-        work_ptr := p8, work_cap := bss_work_cap(),
-        work_wb := bss_mk_wb(site, stack, h_stk, h_cod, bss_work_nat(), bss_work_cap(), bss_t8(), bss_lo8(), bss_work_end_le_517()),
-        decl_bodies_ptr := p4, decl_cap := bss_decl_cap(),
-        decl_bodies_wb := bss_mk_wb(site, stack, h_stk, h_cod, bss_decl_bodies_nat(), bss_decl_cap(), bss_t4(), bss_lo4(), bss_hi4()),
-        lctx_ptr := p3, lctx_cap := bss_lctx_cap(),
-        lctx_wb := bss_mk_wb(site, stack, h_stk, h_cod, bss_lctx_nat(), bss_lctx_cap(), bss_t3(), bss_lo3(), bss_hi3()),
-        disj_ctx_arena := bss_dr(bss_ctx_nat(), 8 * 32, bss_arena_nat(), 64 * bss_arena_cap(), bss_t1(), bss_t0(), bss_arena_le_ctx()),
-        disj_ctx_work := bss_dl(bss_ctx_nat(), 8 * 32, bss_work_nat(), 8 * bss_work_cap(), bss_t1(), bss_t8(), Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), bss_work_nat(), bss_ctx_le_summary(), bss_l28())),
-        disj_ctx_decl := bss_dl(bss_ctx_nat(), 8 * 32, bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_t1(), bss_t4(), Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), bss_decl_bodies_nat(), bss_ctx_le_summary(), bss_l24())),
-        disj_ctx_lctx := bss_dl(bss_ctx_nat(), 8 * 32, bss_lctx_nat(), 8 * bss_lctx_cap(), bss_t1(), bss_t3(), Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), bss_lctx_nat(), bss_ctx_le_summary(), bss_l23())),
-        disj_arena_work := bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_work_nat(), 8 * bss_work_cap(), bss_t0(), bss_t8(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_work_nat(), bss_arena_le_ctx(), bss_l18())),
-        disj_arena_decl := bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_t0(), bss_t4(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_decl_bodies_nat(), bss_arena_le_ctx(), bss_l14())),
-        disj_arena_lctx := bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_lctx_nat(), 8 * bss_lctx_cap(), bss_t0(), bss_t3(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_lctx_nat(), bss_arena_le_ctx(), bss_l13())),
-        disj_work_decl := bss_dr(bss_work_nat(), 8 * bss_work_cap(), bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_t8(), bss_t4(), Nat::le_trans(bss_decl_bodies_nat() + 8 * bss_decl_cap(), bss_decl_tys_nat(), bss_work_nat(), bss_bodies_le_tys(), bss_l58())),
-        disj_work_lctx := bss_dr(bss_work_nat(), 8 * bss_work_cap(), bss_lctx_nat(), 8 * bss_lctx_cap(), bss_t8(), bss_t3(), Nat::le_trans(bss_lctx_nat() + 8 * bss_lctx_cap(), bss_decl_bodies_nat(), bss_work_nat(), bss_lctx_le_bodies(), bss_l48())),
-        disj_decl_lctx := bss_dr(bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_lctx_nat(), 8 * bss_lctx_cap(), bss_t4(), bss_t3(), bss_lctx_le_bodies()));
-    let conv: K05ConvLayout<M>(site, stack) = K05ConvLayout(
-        core := core, lctx_cap_ge := bss_lctx_cap_ge(), decl_tys_ptr := p5,
-        decl_tys_wb := bss_mk_wb(site, stack, h_stk, h_cod, bss_decl_tys_nat(), bss_decl_cap(), bss_t5(), bss_lo5(), bss_hi5()),
-        ctx_ro11 := refl,
-        disj_dt := K05DeclTysDisj(
-            disj_ctx := bss_dl(bss_ctx_nat(), 8 * 32, bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_t1(), bss_t5(), Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), bss_decl_tys_nat(), bss_ctx_le_summary(), bss_l25())),
-            disj_arena := bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_t0(), bss_t5(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_decl_tys_nat(), bss_arena_le_ctx(), bss_l15())),
-            disj_work := bss_dr(bss_work_nat(), 8 * bss_work_cap(), bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_t8(), bss_t5(), Nat::le_trans(bss_decl_tys_nat() + 8 * bss_decl_cap(), bss_decls_in_nat(), bss_work_nat(), bss_tys_le_decls_in(), bss_l68())),
-            disj_bodies := bss_dl(bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_t4(), bss_t5(), bss_bodies_le_tys()),
-            disj_lctx := bss_dl(bss_lctx_nat(), 8 * bss_lctx_cap(), bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_t3(), bss_t5(), Nat::le_trans(bss_lctx_nat() + 8 * bss_lctx_cap(), bss_decl_bodies_nat(), bss_decl_tys_nat(), bss_lctx_le_bodies(), bss_l45()))));
-    let ex: K05EnvExtra<M>(site, stack, bss_decl_cap()) = K05EnvExtra(
-        decls_in_ptr := p6,
-        decls_in_wb := bss_mk_wb(site, stack, h_stk, h_cod, bss_decls_in_nat(), 3 * bss_decl_cap(), bss_t6(), bss_lo6(), bss_hi6()),
-        visited_ptr := p7, visited_cap := bss_visited_cap(),
-        visited_wb := bss_mk_wb(site, stack, h_stk, h_cod, bss_visited_nat(), bss_visited_cap(), bss_t7(), bss_lo7(), bss_hi7()),
-        summary_ptr := p2,
-        summary_wb := bss_mk_wb(site, stack, h_stk, h_cod, bss_summary_nat(), 5, bss_t2(), bss_lo2(), bss_hi2()));
-    let disj: K05EnvExtraDisj<M>(site, stack, conv, ex) = K05EnvExtraDisj(
-        disj_di := K05BufDisjConv(
-            disj_ctx := bss_dl(bss_ctx_nat(), 8 * 32, bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_t1(), bss_t6(), Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), bss_decls_in_nat(), bss_ctx_le_summary(), bss_l26())),
-            disj_arena := bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_t0(), bss_t6(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_decls_in_nat(), bss_arena_le_ctx(), bss_l16())),
-            disj_work := bss_dr(bss_work_nat(), 8 * bss_work_cap(), bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_t8(), bss_t6(), Nat::le_trans(bss_decls_in_nat() + 8 * (3 * bss_decl_cap()), bss_visited_nat(), bss_work_nat(), bss_decls_in_le_visited(), bss_l78())),
-            disj_bodies := bss_dl(bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_t4(), bss_t6(), Nat::le_trans(bss_decl_bodies_nat() + 8 * bss_decl_cap(), bss_decl_tys_nat(), bss_decls_in_nat(), bss_bodies_le_tys(), bss_l56())),
-            disj_lctx := bss_dl(bss_lctx_nat(), 8 * bss_lctx_cap(), bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_t3(), bss_t6(), Nat::le_trans(bss_lctx_nat() + 8 * bss_lctx_cap(), bss_decl_bodies_nat(), bss_decls_in_nat(), bss_lctx_le_bodies(), bss_l46())),
-            disj_tys := bss_dl(bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_t5(), bss_t6(), bss_tys_le_decls_in())),
-        disj_vis := K05BufDisjConv(
-            disj_ctx := bss_dl(bss_ctx_nat(), 8 * 32, bss_visited_nat(), 8 * bss_visited_cap(), bss_t1(), bss_t7(), Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), bss_visited_nat(), bss_ctx_le_summary(), bss_l27())),
-            disj_arena := bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_visited_nat(), 8 * bss_visited_cap(), bss_t0(), bss_t7(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_visited_nat(), bss_arena_le_ctx(), bss_l17())),
-            disj_work := bss_dr(bss_work_nat(), 8 * bss_work_cap(), bss_visited_nat(), 8 * bss_visited_cap(), bss_t8(), bss_t7(), bss_visited_le_work()),
-            disj_bodies := bss_dl(bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_visited_nat(), 8 * bss_visited_cap(), bss_t4(), bss_t7(), Nat::le_trans(bss_decl_bodies_nat() + 8 * bss_decl_cap(), bss_decl_tys_nat(), bss_visited_nat(), bss_bodies_le_tys(), bss_l57())),
-            disj_lctx := bss_dl(bss_lctx_nat(), 8 * bss_lctx_cap(), bss_visited_nat(), 8 * bss_visited_cap(), bss_t3(), bss_t7(), Nat::le_trans(bss_lctx_nat() + 8 * bss_lctx_cap(), bss_decl_bodies_nat(), bss_visited_nat(), bss_lctx_le_bodies(), bss_l47())),
-            disj_tys := bss_dl(bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_visited_nat(), 8 * bss_visited_cap(), bss_t5(), bss_t7(), Nat::le_trans(bss_decl_tys_nat() + 8 * bss_decl_cap(), bss_decls_in_nat(), bss_visited_nat(), bss_tys_le_decls_in(), bss_l67()))),
-        disj_sum := K05BufDisjConv(
-            disj_ctx := bss_dl(bss_ctx_nat(), 8 * 32, bss_summary_nat(), 8 * 5, bss_t1(), bss_t2(), bss_ctx_le_summary()),
-            disj_arena := bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_summary_nat(), 8 * 5, bss_t0(), bss_t2(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_summary_nat(), bss_arena_le_ctx(), bss_l12())),
-            disj_work := bss_dr(bss_work_nat(), 8 * bss_work_cap(), bss_summary_nat(), 8 * 5, bss_t8(), bss_t2(), Nat::le_trans(bss_summary_nat() + 8 * 5, bss_lctx_nat(), bss_work_nat(), bss_summary_le_lctx(), bss_l38())),
-            disj_bodies := bss_dr(bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_summary_nat(), 8 * 5, bss_t4(), bss_t2(), Nat::le_trans(bss_summary_nat() + 8 * 5, bss_lctx_nat(), bss_decl_bodies_nat(), bss_summary_le_lctx(), bss_l34())),
-            disj_lctx := bss_dr(bss_lctx_nat(), 8 * bss_lctx_cap(), bss_summary_nat(), 8 * 5, bss_t3(), bss_t2(), bss_summary_le_lctx()),
-            disj_tys := bss_dr(bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_summary_nat(), 8 * 5, bss_t5(), bss_t2(), Nat::le_trans(bss_summary_nat() + 8 * 5, bss_lctx_nat(), bss_decl_tys_nat(), bss_summary_le_lctx(), bss_l35()))),
-        disj_di_vis := bss_dl(bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_visited_nat(), 8 * bss_visited_cap(), bss_t6(), bss_t7(), bss_decls_in_le_visited()),
-        disj_di_sum := bss_dr(bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_summary_nat(), 8 * 5, bss_t6(), bss_t2(), Nat::le_trans(bss_summary_nat() + 8 * 5, bss_lctx_nat(), bss_decls_in_nat(), bss_summary_le_lctx(), bss_l36())),
-        disj_vis_sum := bss_dr(bss_visited_nat(), 8 * bss_visited_cap(), bss_summary_nat(), 8 * 5, bss_t7(), bss_t2(), Nat::le_trans(bss_summary_nat() + 8 * 5, bss_lctx_nat(), bss_visited_nat(), bss_summary_le_lctx(), bss_l37())));
-    K05EnvLayout(conv := conv, ex := ex, disj := disj)
+    bss_pack_env_fn(site, stack,
+        BitVec::ofNat(bss_arena_nat(), n := 64),
+        BitVec::ofNat(bss_ctx_nat(), n := 64),
+        BitVec::ofNat(bss_summary_nat(), n := 64),
+        BitVec::ofNat(bss_lctx_nat(), n := 64),
+        BitVec::ofNat(bss_decl_bodies_nat(), n := 64),
+        BitVec::ofNat(bss_decl_tys_nat(), n := 64),
+        BitVec::ofNat(bss_decls_in_nat(), n := 64),
+        BitVec::ofNat(bss_visited_nat(), n := 64),
+        BitVec::ofNat(bss_work_nat(), n := 64),
+        bss_arena_cap(), bss_work_cap(), bss_decl_cap(), bss_lctx_cap(), bss_visited_cap(),
+        bss_arena_ab(site, stack, h_stk, h_cod),
+        bss_mk_wb(site, stack, h_stk, h_cod, bss_ctx_nat(), 32, bss_t1(), bss_lo1(), bss_hi1()),
+        bss_mk_wb(site, stack, h_stk, h_cod, bss_summary_nat(), 5, bss_t2(), bss_lo2(), bss_hi2()),
+        bss_mk_wb(site, stack, h_stk, h_cod, bss_lctx_nat(), bss_lctx_cap(), bss_t3(), bss_lo3(), bss_hi3()),
+        bss_mk_wb(site, stack, h_stk, h_cod, bss_decl_bodies_nat(), bss_decl_cap(), bss_t4(), bss_lo4(), bss_hi4()),
+        bss_mk_wb(site, stack, h_stk, h_cod, bss_decl_tys_nat(), bss_decl_cap(), bss_t5(), bss_lo5(), bss_hi5()),
+        bss_mk_wb(site, stack, h_stk, h_cod, bss_decls_in_nat(), 3 * bss_decl_cap(), bss_t6(), bss_lo6(), bss_hi6()),
+        bss_mk_wb(site, stack, h_stk, h_cod, bss_visited_nat(), bss_visited_cap(), bss_t7(), bss_lo7(), bss_hi7()),
+        bss_mk_wb(site, stack, h_stk, h_cod, bss_work_nat(), bss_work_cap(), bss_t8(), bss_lo8(), bss_work_end_le_517()),
+        bss_lctx_cap_ge(),
+        bss_dr(bss_ctx_nat(), 8 * 32, bss_arena_nat(), 64 * bss_arena_cap(), bss_t1(), bss_t0(), bss_arena_le_ctx()),
+        bss_dl(bss_ctx_nat(), 8 * 32, bss_work_nat(), 8 * bss_work_cap(), bss_t1(), bss_t8(), Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), bss_work_nat(), bss_ctx_le_summary(), bss_l28())),
+        bss_dl(bss_ctx_nat(), 8 * 32, bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_t1(), bss_t4(), Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), bss_decl_bodies_nat(), bss_ctx_le_summary(), bss_l24())),
+        bss_dl(bss_ctx_nat(), 8 * 32, bss_lctx_nat(), 8 * bss_lctx_cap(), bss_t1(), bss_t3(), Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), bss_lctx_nat(), bss_ctx_le_summary(), bss_l23())),
+        bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_work_nat(), 8 * bss_work_cap(), bss_t0(), bss_t8(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_work_nat(), bss_arena_le_ctx(), bss_l18())),
+        bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_t0(), bss_t4(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_decl_bodies_nat(), bss_arena_le_ctx(), bss_l14())),
+        bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_lctx_nat(), 8 * bss_lctx_cap(), bss_t0(), bss_t3(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_lctx_nat(), bss_arena_le_ctx(), bss_l13())),
+        bss_dr(bss_work_nat(), 8 * bss_work_cap(), bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_t8(), bss_t4(), Nat::le_trans(bss_decl_bodies_nat() + 8 * bss_decl_cap(), bss_decl_tys_nat(), bss_work_nat(), bss_bodies_le_tys(), bss_l58())),
+        bss_dr(bss_work_nat(), 8 * bss_work_cap(), bss_lctx_nat(), 8 * bss_lctx_cap(), bss_t8(), bss_t3(), Nat::le_trans(bss_lctx_nat() + 8 * bss_lctx_cap(), bss_decl_bodies_nat(), bss_work_nat(), bss_lctx_le_bodies(), bss_l48())),
+        bss_dr(bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_lctx_nat(), 8 * bss_lctx_cap(), bss_t4(), bss_t3(), bss_lctx_le_bodies()),
+        bss_dl(bss_ctx_nat(), 8 * 32, bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_t1(), bss_t5(), Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), bss_decl_tys_nat(), bss_ctx_le_summary(), bss_l25())),
+        bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_t0(), bss_t5(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_decl_tys_nat(), bss_arena_le_ctx(), bss_l15())),
+        bss_dr(bss_work_nat(), 8 * bss_work_cap(), bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_t8(), bss_t5(), Nat::le_trans(bss_decl_tys_nat() + 8 * bss_decl_cap(), bss_decls_in_nat(), bss_work_nat(), bss_tys_le_decls_in(), bss_l68())),
+        bss_dl(bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_t4(), bss_t5(), bss_bodies_le_tys()),
+        bss_dl(bss_lctx_nat(), 8 * bss_lctx_cap(), bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_t3(), bss_t5(), Nat::le_trans(bss_lctx_nat() + 8 * bss_lctx_cap(), bss_decl_bodies_nat(), bss_decl_tys_nat(), bss_lctx_le_bodies(), bss_l45())),
+        bss_dl(bss_ctx_nat(), 8 * 32, bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_t1(), bss_t6(), Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), bss_decls_in_nat(), bss_ctx_le_summary(), bss_l26())),
+        bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_t0(), bss_t6(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_decls_in_nat(), bss_arena_le_ctx(), bss_l16())),
+        bss_dr(bss_work_nat(), 8 * bss_work_cap(), bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_t8(), bss_t6(), Nat::le_trans(bss_decls_in_nat() + 8 * (3 * bss_decl_cap()), bss_visited_nat(), bss_work_nat(), bss_decls_in_le_visited(), bss_l78())),
+        bss_dl(bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_t4(), bss_t6(), Nat::le_trans(bss_decl_bodies_nat() + 8 * bss_decl_cap(), bss_decl_tys_nat(), bss_decls_in_nat(), bss_bodies_le_tys(), bss_l56())),
+        bss_dl(bss_lctx_nat(), 8 * bss_lctx_cap(), bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_t3(), bss_t6(), Nat::le_trans(bss_lctx_nat() + 8 * bss_lctx_cap(), bss_decl_bodies_nat(), bss_decls_in_nat(), bss_lctx_le_bodies(), bss_l46())),
+        bss_dl(bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_t5(), bss_t6(), bss_tys_le_decls_in()),
+        bss_dl(bss_ctx_nat(), 8 * 32, bss_visited_nat(), 8 * bss_visited_cap(), bss_t1(), bss_t7(), Nat::le_trans(bss_ctx_nat() + 8 * 32, bss_summary_nat(), bss_visited_nat(), bss_ctx_le_summary(), bss_l27())),
+        bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_visited_nat(), 8 * bss_visited_cap(), bss_t0(), bss_t7(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_visited_nat(), bss_arena_le_ctx(), bss_l17())),
+        bss_dr(bss_work_nat(), 8 * bss_work_cap(), bss_visited_nat(), 8 * bss_visited_cap(), bss_t8(), bss_t7(), bss_visited_le_work()),
+        bss_dl(bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_visited_nat(), 8 * bss_visited_cap(), bss_t4(), bss_t7(), Nat::le_trans(bss_decl_bodies_nat() + 8 * bss_decl_cap(), bss_decl_tys_nat(), bss_visited_nat(), bss_bodies_le_tys(), bss_l57())),
+        bss_dl(bss_lctx_nat(), 8 * bss_lctx_cap(), bss_visited_nat(), 8 * bss_visited_cap(), bss_t3(), bss_t7(), Nat::le_trans(bss_lctx_nat() + 8 * bss_lctx_cap(), bss_decl_bodies_nat(), bss_visited_nat(), bss_lctx_le_bodies(), bss_l47())),
+        bss_dl(bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_visited_nat(), 8 * bss_visited_cap(), bss_t5(), bss_t7(), Nat::le_trans(bss_decl_tys_nat() + 8 * bss_decl_cap(), bss_decls_in_nat(), bss_visited_nat(), bss_tys_le_decls_in(), bss_l67())),
+        bss_dl(bss_ctx_nat(), 8 * 32, bss_summary_nat(), 8 * 5, bss_t1(), bss_t2(), bss_ctx_le_summary()),
+        bss_dl(bss_arena_nat(), 64 * bss_arena_cap(), bss_summary_nat(), 8 * 5, bss_t0(), bss_t2(), Nat::le_trans(bss_arena_nat() + 64 * bss_arena_cap(), bss_ctx_nat(), bss_summary_nat(), bss_arena_le_ctx(), bss_l12())),
+        bss_dr(bss_work_nat(), 8 * bss_work_cap(), bss_summary_nat(), 8 * 5, bss_t8(), bss_t2(), Nat::le_trans(bss_summary_nat() + 8 * 5, bss_lctx_nat(), bss_work_nat(), bss_summary_le_lctx(), bss_l38())),
+        bss_dr(bss_decl_bodies_nat(), 8 * bss_decl_cap(), bss_summary_nat(), 8 * 5, bss_t4(), bss_t2(), Nat::le_trans(bss_summary_nat() + 8 * 5, bss_lctx_nat(), bss_decl_bodies_nat(), bss_summary_le_lctx(), bss_l34())),
+        bss_dr(bss_lctx_nat(), 8 * bss_lctx_cap(), bss_summary_nat(), 8 * 5, bss_t3(), bss_t2(), bss_summary_le_lctx()),
+        bss_dr(bss_decl_tys_nat(), 8 * bss_decl_cap(), bss_summary_nat(), 8 * 5, bss_t5(), bss_t2(), Nat::le_trans(bss_summary_nat() + 8 * 5, bss_lctx_nat(), bss_decl_tys_nat(), bss_summary_le_lctx(), bss_l35())),
+        bss_dl(bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_visited_nat(), 8 * bss_visited_cap(), bss_t6(), bss_t7(), bss_decls_in_le_visited()),
+        bss_dr(bss_decls_in_nat(), 8 * (3 * bss_decl_cap()), bss_summary_nat(), 8 * 5, bss_t6(), bss_t2(), Nat::le_trans(bss_summary_nat() + 8 * 5, bss_lctx_nat(), bss_decls_in_nat(), bss_summary_le_lctx(), bss_l36())),
+        bss_dr(bss_visited_nat(), 8 * bss_visited_cap(), bss_summary_nat(), 8 * 5, bss_t7(), bss_t2(), Nat::le_trans(bss_summary_nat() + 8 * 5, bss_lctx_nat(), bss_visited_nat(), bss_summary_le_lctx(), bss_l37())))
 }
 
 theorem bss_env_writable<M>(io: LinuxIo<M>, stack: Stack<M>(io.fetch, io.data), origin: BitVec(64),
