@@ -14,13 +14,13 @@ import logic;
 import option;
 
 // add64: x + y, as the per-function certificate path lowers it.
-fn add64_code() → List<Instruction> { [MovRR(Rax, Rdi), AddRR(Rax, Rsi)] }
+fn add64_code() → List<Instruction> { [Lea(Rax, SibPlain(BRdi, Rsi, Times1))] }
 
 theorem add64_lowers(): add64_raw().lower_planned([Rdi, Rsi], [Rax]) = Some(add64_code()) {
     refl
 }
 
-theorem add64_bytes(): canonical_block_bytes(add64_code()).len() = 6 { refl }
+theorem add64_bytes(): canonical_block_bytes(add64_code()).len() = 4 { refl }
 
 theorem add64_computes<M>(values: Valuation(), s: MachineState<M>,
     left: values(64, 0) = read_gpr(Rdi, s.gprs),
@@ -35,7 +35,7 @@ theorem add64_computes<M>(values: Valuation(), s: MachineState<M>,
 
 // sum4: two independent additions and their join, in either schedule.
 fn sum4_code() → List<Instruction> {
-    [AddRR(Rdi, Rsi), AddRR(Rdx, Rcx), MovRR(Rax, Rdi), AddRR(Rax, Rdx)]
+    [AddRR(Rdi, Rsi), AddRR(Rdx, Rcx), Lea(Rax, SibPlain(BRdi, Rdx, Times1))]
 }
 
 theorem sum4_lowers():
@@ -70,8 +70,8 @@ fn mix_region() → Region {
 }
 
 fn mix_code() → List<Instruction> {
-    [AddRR(Rdi, Rsi), MovRI(Rax, BitVec::ofNat(81985529216486895)), MovRR(Rcx, Rdi),
-     AddRR(Rcx, Rax), MovRR(Rax, Rdi), XorRR(Rax, Rcx)]
+    [AddRR(Rdi, Rsi), MovRI(Rax, BitVec::ofNat(81985529216486895)),
+     Lea(Rcx, SibPlain(BRdi, Rax, Times1)), MovRR(Rax, Rdi), XorRR(Rax, Rcx)]
 }
 
 theorem mix_lowers(): mix_region().lower_planned([Rdi, Rsi], [Rax]) = Some(mix_code()) {
