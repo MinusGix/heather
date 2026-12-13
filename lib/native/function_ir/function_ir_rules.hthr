@@ -472,6 +472,34 @@ rule theorem swap_twice(w: u32): w.swap_bytes().resize(64).resize(32).swap_bytes
         trans(BitVec::swap_bytes_32(w.byte_swap(4)), BitVec::byte_swap_byte_swap(4, w)))
 }
 
+// Masking with a zero-extended word cannot observe any discarded bits.
+theorem masked_low(n: Nat): (extra: Nat) → (a: BitVec(extra + n)) → (b: BitVec(n)) →
+    a.truncate(n, extra).zero_extend(extra).band(b.zero_extend(extra)) = a.band(b.zero_extend(extra)) {
+    match n {
+        Zero => λ extra a b => trans(BitVec::band_zero_columns(extra), sym(BitVec::band_zero_r(extra, a))),
+        Succ(k, ih) => λ extra a b => BitVec::cons_bit_cong(extra + k, refl,
+            ih(extra, a.tail_bits(), b.tail_bits()), a := a.head_bit() && b.head_bit(), b := a.head_bit() && b.head_bit()),
+    }
+}
+
+theorem masked_resize(n, extra: Nat, a: BitVec(extra + n), b: BitVec(n)):
+    a.resize(n).resize(extra + n).band(b.resize(extra + n)) = a.band(b.resize(extra + n)) {
+    let eq: (a.resize(n).resize(extra + n) = a.truncate(n, extra).zero_extend(extra)) =
+        trans(BitVec::resize_zero_extend(n, extra, a.resize(n)), cong_fn(λ (x: BitVec(n)) => x.zero_extend(extra), BitVec::resize_truncate(n, extra, a)));
+    j(sym(BitVec::resize_zero_extend(n, extra, b)), λ x _ => a.resize(n).resize(extra + n).band(x) = a.band(x),
+        trans(cong_fn(λ (x: BitVec(extra + n)) => x.band(b.zero_extend(extra)), eq), masked_low(n, extra, a, b)))
+}
+
+rule theorem mask_after_narrow(a: u64, n, mask: Nat, width: n <= 64, fits: Succ(mask) <= Nat::pow(2, n)):
+    (a.resize(n).resize(64) & BitVec::ofNat(mask)) = (a & BitVec::ofNat(mask)) {
+    let b = BitVec::ofNat(mask, n := n);
+    let low: (b.resize(64) = BitVec::ofNat(mask)) =
+        cong_fn(λ (m: Nat) => BitVec::ofNat(m, n := 64), BitVec::toNat_ofNat(n, mask, fits));
+    j(low, λ x _ => a.resize(n).resize(64).band(x) = a.band(x),
+        (j(n.sub_add_cancel(64, width), λ w _ => (x: BitVec(w)) → x.resize(n).resize(w).band(b.resize(w)) = x.band(b.resize(w)),
+            λ x => masked_resize(n, 64 - n, x, b)))(a))
+}
+
 // The library's rules, each in its place: a plan's `Derive` steps index
 // the table by place, so a rule keeps its own and new ones are added at
 // the end.
@@ -539,6 +567,8 @@ fn library() → List<RuleEntry> {
         split_plain_entry,
         // 44
         swap_twice_entry,
+        // 45
+        mask_after_narrow_entry,
     ]
 }
 
@@ -554,7 +584,7 @@ fn rules() → List<Rule> { entries_rules(library()) }
 // decided). One is added here and nothing else is written for it.
 fn matchable() → List<Matchable> {
     [add_zero_entry.at(0), below_yes_entry.at(7), below_no_entry.at(8), narrow_back_entry.at(15), or_of_clear_entry.at(36), or_of_set_entry.at(37),
-        or_of_set_right_entry.at(38), swap_twice_entry.at(44)]
+        or_of_set_right_entry.at(38), swap_twice_entry.at(44), mask_after_narrow_entry.at(45)]
 }
 
 // The rules that give the range of the word a node writes, read the same
