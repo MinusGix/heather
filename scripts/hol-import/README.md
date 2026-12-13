@@ -70,8 +70,8 @@ tests/x86*Cases*Script.sml ──parse_cases.py──▶ cases.json ──gen_re
   its table entry alone (`StepForm::simulated_of_execute`).
   `x86_sim_effects.hthr` discharges `FormSimulated` family by family: any
   ordinary instruction that writes at most one register and sets the flags
-  through `ordinary_register_simulated`, so far the 64-bit
-  register-immediate and register-register ALU forms and MOV. They live here
+  through `ordinary_register_simulated`, so far every register-immediate
+  ALU form (64- and 32-bit), the register-register ALU forms and MOV. They live here
   because nothing in `lib/` imports the generated models; `run check x86`
   checks them.
 

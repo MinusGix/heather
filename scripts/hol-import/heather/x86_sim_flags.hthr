@@ -199,3 +199,89 @@ theorem Bool::parity8(b0, b1, b2, b3, b4, b5, b6, b7: Bool):
 theorem sq_flag_pf(r: BitVec(64)): sq_even_parity(r) = xor_bits(8, r.take_low(8, 56)).not() {
     Bool::parity8(r.bit_at(0), r.bit_at(1), r.bit_at(2), r.bit_at(3), r.bit_at(4), r.bit_at(5), r.bit_at(6), r.bit_at(7))
 }
+
+// ---------------------------------------------------------------------------
+// At 32 bits the generated model computes on zero-extended operands and
+// masks the result to the low half: each generated value is the 32-bit
+// operation zero-extended (`sq_masked_add32`, …, through the library's
+// zero-extension lemmas), and each flag of it is the 32-bit flag.
+
+theorem sq_mask32_split(): sq_size_mask(SqS32) = BitVec::all_ones(n := 32).zero_extend(32) { refl }
+theorem sq_masked_add32(a, b: BitVec(32)): a.zero_extend(32).add(b.zero_extend(32)).band(sq_size_mask(SqS32)) = a.add(b).zero_extend(32) {
+    rewrite sq_mask32_split();
+    BitVec::add_zero_extend_mask(32, 32, a, b)
+}
+theorem sq_masked_sub32(a, b: BitVec(32)): a.zero_extend(32).sub(b.zero_extend(32)).band(sq_size_mask(SqS32)) = a.sub(b).zero_extend(32) {
+    rewrite sq_mask32_split();
+    BitVec::sub_zero_extend_mask(32, 32, a, b)
+}
+theorem sq_masked_zext32(x: BitVec(32)): x.zero_extend(32).band(sq_size_mask(SqS32)) = x.zero_extend(32) {
+    rewrite sq_mask32_split(), BitVec::band_zero_extend(32, 32, x, BitVec::all_ones(n := 32)), BitVec::band_all_ones_r(32, x);
+}
+theorem sq_masked_and32(a, b: BitVec(32)): a.zero_extend(32).band(b.zero_extend(32)).band(sq_size_mask(SqS32)) = a.band(b).zero_extend(32) {
+    rewrite BitVec::band_zero_extend(32, 32, a, b);
+    sq_masked_zext32(a.band(b))
+}
+theorem sq_flag_lt32(x, y: BitVec(32)): x.zero_extend(32).unsigned_lt_bit(y.zero_extend(32)) = x.unsigned_lt_bit(y) {
+    BitVec::unsigned_lt_zero_extend(32, 32, x, y)
+}
+theorem sq_zero64_split(): (0: BitVec(64)) = BitVec::zero(n := 32).zero_extend(32) { refl }
+theorem sq_flag_zf32(x: BitVec(32)): x.zero_extend(32).eq_bit((0: BitVec(64))) = is_zero_bits(32, x) {
+    rewrite sq_zero64_split(), BitVec::eq_bit_zero_extend(32, 32, x, BitVec::zero());
+    BitVec::eq_zero_is_zero_bits(32, x)
+}
+theorem sq_flag_sf32(x: BitVec(32)): sq_sign_bit(SqS32, x.zero_extend(32)) = x.sign_bit() { refl }
+theorem sq_flag_pf32(x: BitVec(32)): sq_even_parity(x.zero_extend(32)) = xor_bits(8, x.take_low(8, 24)).not() {
+    Bool::parity8(x.bit_at(0), x.bit_at(1), x.bit_at(2), x.bit_at(3), x.bit_at(4), x.bit_at(5), x.bit_at(6), x.bit_at(7))
+}
+theorem sq_flag_af_add32(a, b: BitVec(32)):
+    a.zero_extend(32).bxor(b.zero_extend(32).bxor(a.add(b).zero_extend(32))).bit_at(4) = a.take_low(4, 28).carry_add_bit(b.take_low(4, 28)) {
+    trans(BitVec::xor_add_bits_bit(32, a, b, False, 4, omega), sym(BitVec::carry_bits_take_low(4, 28, a, b, False)))
+}
+theorem sq_flag_of_add32(a, b: BitVec(32)):
+    (sq_sign_bit(SqS32, a.zero_extend(32)).same(sq_sign_bit(SqS32, b.zero_extend(32)))
+        && !sq_sign_bit(SqS32, a.add(b).zero_extend(32)).same(sq_sign_bit(SqS32, a.zero_extend(32))))
+        = a.signed_overflow_add(b) {
+    Bool::overflow_shape(a.bit_at(31), b.bit_at(31), a.add(b).bit_at(31))
+}
+theorem sq_flag_cf_add32(a, b: BitVec(32)): a.add(b).unsigned_lt_bit(a) = a.carry_add_bit(b) {
+    let la = BitVec::toNat_lt_pow(32, a);
+    let lb = BitVec::toNat_lt_pow(32, b);
+    match c: a.carry_add_bit(b) {
+        True => {
+            let over: Nat::pow(2, 32) <= a.toNat() + b.toNat() = BitVec::carry_add_of_bit_true(32, a, b, c);
+            let p32: (Nat::pow(2, 32) = 4294967296) = refl;
+            let sum: (a.add(b).toNat() = (a.toNat() + b.toNat()).mod(4294967296)) =
+                trans(BitVec::toNat_add_mod(32, a, b), cong_fn(λ (m: Nat) => (a.toNat() + b.toNat()).mod(m), p32));
+            let below: a.add(b).toNat() < a.toNat() = omega;
+            a.add(b).unsigned_lt_bit_true(a, below)
+        },
+        False => {
+            let fits: a.toNat() + b.toNat() < Nat::pow(2, 32) =
+                if h: Nat::pow(2, 32) <= a.toNat() + b.toNat() {
+                    absurd(trans(sym(c), BitVec::carry_add_bit_of_carry(32, a, b, h)))
+                } else { omega };
+            let sum = BitVec::toNat_add_of_lt(32, a, b, fits);
+            let above: a.toNat() <= a.add(b).toNat() = omega;
+            a.add(b).unsigned_lt_bit_false(a, above)
+        },
+    }
+}
+theorem sq_flag_af_sub32(a, b: BitVec(32)):
+    a.zero_extend(32).bxor(b.zero_extend(32).bxor(a.sub(b).zero_extend(32))).bit_at(4) = a.take_low(4, 28).borrow_sub_bit(b.take_low(4, 28)) {
+    trans(BitVec::xor_sub_bits_bit(32, a, b, False, 4, omega), sym(BitVec::borrow_bits_take_low(4, 28, a, b, False)))
+}
+theorem sq_flag_of_sub32(a, b: BitVec(32)):
+    (!sq_sign_bit(SqS32, a.zero_extend(32)).same(sq_sign_bit(SqS32, b.zero_extend(32)))
+        && !sq_sign_bit(SqS32, a.sub(b).zero_extend(32)).same(sq_sign_bit(SqS32, a.zero_extend(32))))
+        = a.signed_overflow_sub(b) {
+    Bool::overflow_sub_shape(a.bit_at(31), b.bit_at(31), a.sub(b).bit_at(31))
+}
+theorem sq_masked_or32(a, b: BitVec(32)): a.zero_extend(32).bor(b.zero_extend(32)).band(sq_size_mask(SqS32)) = a.bor(b).zero_extend(32) {
+    rewrite BitVec::bor_zero_extend(32, 32, a, b);
+    sq_masked_zext32(a.bor(b))
+}
+theorem sq_masked_xor32(a, b: BitVec(32)): a.zero_extend(32).bxor(b.zero_extend(32)).band(sq_size_mask(SqS32)) = a.bxor(b).zero_extend(32) {
+    rewrite BitVec::bxor_zero_extend(32, 32, a, b);
+    sq_masked_zext32(a.bxor(b))
+}

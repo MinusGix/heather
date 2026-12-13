@@ -149,3 +149,16 @@ proof recorded here, and the shape of `Agree` is settled with
   They also state what the generated execution's size mask (`imm.band(sq_size_mask(sz))`) leaves at 8, 32 and 64 bits. At 32 bits that is `v.sign_extend(24).zero_extend(32)` for imm8 and `v.zero_extend(32)` for imm32. Each proof is a `refl` restatement into words `bv_decide` reads, then `bv_decide`. The whole set costs about 2.5 s, most of it `sq_imm64_value` (1.2 s) and `sq_imm32_value` (0.6 s). The bridge is needed because `bv_decide` reads neither `widen_bits`/`sresize` nor a byte list folded by recursion ([[bv-decide-widen-bits]]).
 
   The 32-bit displacements and branch offsets turned out to be the 32-bit immediate under other names (`rel32_bytes` and `imm32_list` are the same list by `refl`). So a per-family effect proof needs one `rewrite` for its immediate, not a value lemma of its own.
+- 2026-12-13: The register-immediate effects are proved (`scripts/hol-import/heather/x86_sim_effects.hthr`, checked by `run check x86`). `FormSimulated` now holds for every register-immediate ALU form:
+  - ADD, AND, OR, XOR and CMP with 8- and 32-bit immediates, and TEST with a 32-bit immediate, at 64 bits;
+  - `Alu32RI8`, `Alu32RI32` and `Test32RI` at 32 bits;
+  - MOV r64, imm64, and MOV r32, imm32 with and without REX.
+
+  The register-register family (`RrAlu`, `MovRR`) is carried to the endpoint as well. The whole module costs well under a second of item time; most items take tens of milliseconds.
+
+  How it is built:
+  - **One bridge for every ordinary register instruction.** `ordinary_register_simulated` takes a form's `RegisterMatched` parts at each agreeing state: Heather's effect, the generated execution, the value equation and `FlagsMatch`. It rebuilds Heather's step from the fetched bytes (`canonical_encoding_decodes`) and moves the agreement onto whichever step Heather took (`step_respects_defined`), so no form proof inspects Heather's step.
+  - **The 64-bit immediate forms reuse the register-register proofs.** They are `RrAlu`'s operations with the masked immediate as the right operand. Their value and flag proofs are `RrAlu::sq_value`/`sq_flags` unchanged, plus one masked-immediate lemma each.
+  - **At 32 bits the generated model computes on zero-extended operands and masks the result.** Each generated value is therefore the 32-bit operation zero-extended. The library's zero-extension lemmas (`add_zero_extend_mask`, `unsigned_lt_zero_extend`, `eq_bit_zero_extend`, …) prove this in milliseconds. `bv_decide` proves the same masked add or sub too, but its certificate costs 6 to 11 s of kernel time each. The 32-bit flags then follow from width-32 copies of the ripple, parity and overflow lemmas (`sq_flag_*32` in `x86_sim_flags.hthr`).
+
+  What remains for the register forms: shifts and rotates (`ShiftOne`, `ShiftImm`, `Shift32`, `RorRI32`), SETcc, CMOV, NOT/NEG, the 32-bit register-register ALU (`Alu32Rex`, `Alu32Low`, which `Alu32` should cover directly), extensions, LEA, IMUL/MUL/DIV and bit counts. Loads, stores, the stack and control flow need more than this bridge, since they touch memory or RIP.

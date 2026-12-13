@@ -9,10 +9,17 @@
 // fetched bytes and moved onto whichever step Heather took by
 // `step_respects_defined`, so the proof never inspects Heather's step.
 //
-// Families here: the 64-bit register-immediate ALU forms (ADD, AND, OR,
-// XOR, CMP, TEST with an 8- or 32-bit immediate), through the
-// register-register family's values and flags (`RrAlu`, x86_sim_rr) with
-// the immediate as the right operand; and MOV of an immediate.
+// Families here:
+// - the 64-bit register-immediate ALU forms (ADD, AND, OR, XOR, CMP, TEST
+//   with an 8- or 32-bit immediate), through the register-register family's
+//   values and flags (`RrAlu`, x86_sim_rr) with the immediate as the right
+//   operand;
+// - the register-register family itself, and MOV of a register;
+// - MOV of an immediate, at 64 and 32 bits;
+// - the 32-bit register-immediate forms (`Alu32RI8`, `Alu32RI32`,
+//   `Test32RI`), through `Alu32`: the generated operation at `SqS32` is the
+//   32-bit one on zero-extended operands (x86_sim_flags' `sq_masked_*32`
+//   and `sq_flag_*32`).
 import logic;
 import bool;
 import nat;
@@ -31,6 +38,7 @@ import x86_64_data_read;
 import x86_64_store;
 import x86_64_stack;
 import x86_64_step_forms;
+import x86_sim_flags;
 import x86_sim;
 import x86_sim_rr;
 import x86_sim_runs;
@@ -316,4 +324,164 @@ theorem mov_rr_form_simulated<Mh, G, M, P, X>(d, src: Gpr, ops: SqX86Storage<G, 
             executes := cong_fn(λ (y: BitVec(64)) => SqNext(sq_register_next(ops, True, d, 3, s, Pair(y, s.flags))),
                 sq_read64(ops, access, data, h, s, agree, src)),
             value := refl, flags := agree.flags))
+}
+
+// ---------------------------------------------------------------------------
+// The 32-bit register-immediate forms: the generated operation at `SqS32`
+// on the register's low half and the immediate, both zero-extended, its
+// result masked again by the 32-bit write.
+
+theorem sq_low32_masked(x: BitVec(64)): x.band(sq_size_mask(SqS32)) = low32(x).zero_extend(32) { by bv_decide() }
+
+// The generated result and flags for a given result `r`, at any size.
+fn sq_binop_sized(u: SqEflags, c: Bool, sz: SqSize, op: SqBinop, a: BitVec(64), b: BitVec(64), r: BitVec(64)) → Pair<BitVec(64), SqEflags> {
+    { let logic: Bool = ((op).same((SqOR: SqBinop)) || ((op).same((SqAND: SqBinop)) || ((op).same((SqXOR: SqBinop)) || (op).same((SqTEST: SqBinop))))); { let sub: Bool = ((op).same((SqSUB: SqBinop)) || ((op).same((SqSBB: SqBinop)) || (op).same((SqCMP: SqBinop)))); { let sa: Bool = sq_sign_bit(sz, a); { let sb: Bool = sq_sign_bit(sz, b); { let sr: Bool = sq_sign_bit(sz, r); Pair(r, SqEflags((if logic { False } else { (if (op).same((SqADC: SqBinop)) { ((r).unsigned_lt_bit(a) || (c && (r).eq_bit(a))) } else { (if (op).same((SqSBB: SqBinop)) { ((a).unsigned_lt_bit(b) || (c && (a).eq_bit(b))) } else { (if sub { (a).unsigned_lt_bit(b) } else { (r).unsigned_lt_bit(a) }: Bool) }: Bool) }: Bool) }: Bool), sq_even_parity(r), (if logic { (u).af } else { ((a).bxor((b).bxor(r))).bit_at((4: Nat)) }: Bool), (r).eq_bit((0: BitVec(64))), sr, (if logic { False } else { (if sub { ((!(sa).same(sb)) && (!(sr).same(sa))) } else { ((sa).same(sb) && (!(sr).same(sa))) }: Bool) }: Bool))) } } } } }
+}
+theorem sq_binop_sized_eq(u: SqEflags, c: Bool, sz: SqSize, op: SqBinop, a, b: BitVec(64)):
+    sq_binop_result(u, c, sz, op, a, b) = sq_binop_sized(u, c, sz, op, a, b, sq_raw_binop(c, op, a, b).band(sq_size_mask(sz)))
+{ match op { _ => refl } }
+
+inductive Alu32 { A32Add, A32Or, A32And, A32Sub, A32Xor, A32Cmp, A32Test }
+fn Alu32::sq(self op: Alu32) → SqBinop {
+    match op { A32Add => SqADD, A32Or => SqOR, A32And => SqAND, A32Sub => SqSUB, A32Xor => SqXOR, A32Cmp => SqCMP, A32Test => SqTEST }
+}
+fn Alu32::writes(self op: Alu32) → Bool { match op { A32Cmp => False, A32Test => False, _ => True } }
+fn Alu32::value(self op: Alu32, a, b: BitVec(32)) → BitVec(32) {
+    match op {
+        A32Add => a.add(b), A32Or => a.bor(b), A32And => a.band(b), A32Sub => a.sub(b),
+        A32Xor => a.bxor(b), A32Cmp => a.sub(b), A32Test => a.band(b),
+    }
+}
+fn Alu32::flags(self op: Alu32, a, b: BitVec(32)) → Flags {
+    match op {
+        A32Add => add_flags32(a, b), A32Or => logic_flags32(a.bor(b)), A32And => logic_flags32(a.band(b)),
+        A32Sub => sub_flags32(a, b), A32Xor => logic_flags32(a.bxor(b)), A32Cmp => sub_flags32(a, b),
+        A32Test => logic_flags32(a.band(b)),
+    }
+}
+
+theorem Alu32::sq_raw(self op: Alu32, c: Bool, a, b: BitVec(32)):
+    sq_raw_binop(c, op.sq(), a.zero_extend(32), b.zero_extend(32)).band(sq_size_mask(SqS32)) = op.value(a, b).zero_extend(32)
+{
+    match op {
+        A32Add => sq_masked_add32(a, b), A32Or => sq_masked_or32(a, b), A32And => sq_masked_and32(a, b), A32Sub => sq_masked_sub32(a, b),
+        A32Xor => sq_masked_xor32(a, b), A32Cmp => sq_masked_sub32(a, b), A32Test => sq_masked_and32(a, b),
+    }
+}
+
+theorem Alu32::sq_flags_raw(self op: Alu32, u: SqEflags, c: Bool, a, b: BitVec(32)):
+    FlagsMatch(op.flags(a, b), sq_binop_sized(u, c, SqS32, op.sq(), a.zero_extend(32), b.zero_extend(32), op.value(a, b).zero_extend(32)).snd)
+{
+    match op {
+        A32Add => Flags::fields_eq(DefinedFlags::all(), sym(trans(sq_flag_lt32(a.add(b), a), sq_flag_cf_add32(a, b))), sym(sq_flag_pf32(a.add(b))),
+            sym(sq_flag_af_add32(a, b)), sym(sq_flag_zf32(a.add(b))), sym(sq_flag_sf32(a.add(b))), sym(sq_flag_of_add32(a, b))),
+        A32Sub => Flags::fields_eq(DefinedFlags::all(), sym(sq_flag_lt32(a, b)), sym(sq_flag_pf32(a.sub(b))),
+            sym(sq_flag_af_sub32(a, b)), sym(sq_flag_zf32(a.sub(b))), sym(sq_flag_sf32(a.sub(b))), sym(sq_flag_of_sub32(a, b))),
+        A32Cmp => Flags::fields_eq(DefinedFlags::all(), sym(sq_flag_lt32(a, b)), sym(sq_flag_pf32(a.sub(b))),
+            sym(sq_flag_af_sub32(a, b)), sym(sq_flag_zf32(a.sub(b))), sym(sq_flag_sf32(a.sub(b))), sym(sq_flag_of_sub32(a, b))),
+        A32And => Flags::fields_eq(DefinedFlags::but_af(), refl, sym(sq_flag_pf32(a.band(b))), refl,
+            sym(sq_flag_zf32(a.band(b))), sym(sq_flag_sf32(a.band(b))), refl),
+        A32Or => Flags::fields_eq(DefinedFlags::but_af(), refl, sym(sq_flag_pf32(a.bor(b))), refl,
+            sym(sq_flag_zf32(a.bor(b))), sym(sq_flag_sf32(a.bor(b))), refl),
+        A32Xor => Flags::fields_eq(DefinedFlags::but_af(), refl, sym(sq_flag_pf32(a.bxor(b))), refl,
+            sym(sq_flag_zf32(a.bxor(b))), sym(sq_flag_sf32(a.bxor(b))), refl),
+        A32Test => Flags::fields_eq(DefinedFlags::but_af(), refl, sym(sq_flag_pf32(a.band(b))), refl,
+            sym(sq_flag_zf32(a.band(b))), sym(sq_flag_sf32(a.band(b))), refl),
+    }
+}
+
+theorem Alu32::sq_result(self op: Alu32, u: SqEflags, c: Bool, a, b: BitVec(32)):
+    sq_binop_result(u, c, SqS32, op.sq(), a.zero_extend(32), b.zero_extend(32))
+        = sq_binop_sized(u, c, SqS32, op.sq(), a.zero_extend(32), b.zero_extend(32), op.value(a, b).zero_extend(32))
+{
+    trans(sq_binop_sized_eq(u, c, SqS32, op.sq(), a.zero_extend(32), b.zero_extend(32)),
+        cong_fn(λ (r: BitVec(64)) => sq_binop_sized(u, c, SqS32, op.sq(), a.zero_extend(32), b.zero_extend(32), r), op.sq_raw(c, a, b)))
+}
+
+theorem alu32_imm_executes<G, M, P, X>(op: Alu32, ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, u: SqEflags,
+    d: Gpr, imm: BitVec(64), len: Nat, s: SqX86Machine<G, M, P, X>):
+    sq_execute_with(ops, cpu, u, SqBinopImm(op.sq(), SqS32, SqRmReg(d.sq()), imm), len, s)
+        = SqNext(sq_register_next(ops, op.writes(), d, len, s,
+            Pair(sq_binop_result(u, s.flags.cf, SqS32, op.sq(), ops.get_reg(s.regs)(d.sq()).band(sq_size_mask(SqS32)),
+                    imm.band(sq_size_mask(SqS32))).fst.band(sq_size_mask(SqS32)),
+                sq_binop_result(u, s.flags.cf, SqS32, op.sq(), ops.get_reg(s.regs)(d.sq()).band(sq_size_mask(SqS32)),
+                    imm.band(sq_size_mask(SqS32))).snd)))
+{
+    match op { _ => refl }
+}
+
+theorem alu32_imm_matched<Mh, G, M, P, X>(op: Alu32, instruction: Instruction, d: Gpr, imm: BitVec(64), b: BitVec(32),
+    masked: imm.band(sq_size_mask(SqS32)) = b.zero_extend(32),
+    effect: (g: Gprs) → (f: Flags) → execute_register(instruction, g, f)
+        = RegisterEffect(written_if(op.writes(), d, widen32(op.value(low32(read_gpr(d, g)), b)), g), op.flags(low32(read_gpr(d, g)), b)),
+    ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s), u: SqEflags):
+    RegisterMatched<G, M, P, X>(ops, cpu, u, instruction, SqBinopImm(op.sq(), SqS32, SqRmReg(d.sq()), imm), h.gprs, h.flags, s)
+{
+    let a = low32(read_gpr(d, h.gprs));
+    let c = s.flags.cf;
+    let len = canonical_bytes(instruction).len();
+    let gi = imm.band(sq_size_mask(SqS32));
+    let next = λ (q: Pair<BitVec(64), SqEflags>) =>
+        SqNext<SqX86Machine<G, M, P, X>>(sq_register_next(ops, op.writes(), d, len, s, Pair(q.fst.band(sq_size_mask(SqS32)), q.snd)));
+    let reg: (ops.get_reg(s.regs)(d.sq()).band(sq_size_mask(SqS32)) = a.zero_extend(32)) =
+        trans(cong_fn(λ (y: BitVec(64)) => y.band(sq_size_mask(SqS32)), agree.regs(d)), sq_low32_masked(read_gpr(d, h.gprs)));
+    let executes = trans(alu32_imm_executes(op, ops, cpu, u, d, imm, len, s),
+        trans(cong_fn(λ (x: BitVec(64)) => next(sq_binop_result(u, c, SqS32, op.sq(), x, gi)), reg),
+            trans(cong_fn(λ (y: BitVec(64)) => next(sq_binop_result(u, c, SqS32, op.sq(), a.zero_extend(32), y)), masked),
+                cong_fn(next, op.sq_result(u, c, a, b)))));
+    let p = sq_binop_sized(u, c, SqS32, op.sq(), a.zero_extend(32), b.zero_extend(32), op.value(a, b).zero_extend(32));
+    RegisterMatched(w := op.writes(), d := d, v := widen32(op.value(a, b)), hflags := op.flags(a, b),
+        p := Pair(p.fst.band(sq_size_mask(SqS32)), p.snd),
+        effect := effect(h.gprs, h.flags), executes := executes,
+        value := sq_masked_zext32(op.value(a, b)), flags := op.sq_flags_raw(u, c, a, b))
+}
+
+fn ImmOp::alu32(self op: ImmOp) → Alu32 {
+    match op { ImmAdd => A32Add, ImmOr => A32Or, ImmAnd => A32And, ImmSub => A32Sub, ImmXor => A32Xor, ImmCmp => A32Cmp }
+}
+
+theorem alu32_ri8_simulated<Mh, G, M, P, X>(op: ImmOp, d: Reg32, v: BitVec(8), ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(Alu32RI8(op, d, v))))
+{
+    match op {
+        _ => ordinary_register_simulated(Alu32RI8(op, d, v), SqBinopImm(op.alu32().sq(), SqS32, SqRmReg(d.gpr().sq()), sq_imm8(v)), refl,
+            ops, laws, cpu, access, data, writes, λ _ => refl, λ _ => refl,
+            λ h s agree u => alu32_imm_matched(op.alu32(), Alu32RI8(op, d, v), d.gpr(), sq_imm8(v), v.sign_extend(24),
+                sq_imm8_masked32(v), λ _ _ => refl, ops, cpu, access, data, h, s, agree, u)),
+    }
+}
+
+theorem alu32_ri32_simulated<Mh, G, M, P, X>(op: ImmOp, d: Reg32, v: BitVec(32), ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(Alu32RI32(op, d, v))))
+{
+    match op {
+        _ => ordinary_register_simulated(Alu32RI32(op, d, v), SqBinopImm(op.alu32().sq(), SqS32, SqRmReg(d.gpr().sq()), sq_imm32(v)), refl,
+            ops, laws, cpu, access, data, writes, λ _ => refl, λ _ => refl,
+            λ h s agree u => alu32_imm_matched(op.alu32(), Alu32RI32(op, d, v), d.gpr(), sq_imm32(v), v,
+                sq_imm32_masked32(v), λ _ _ => refl, ops, cpu, access, data, h, s, agree, u)),
+    }
+}
+
+theorem test32_ri_simulated<Mh, G, M, P, X>(l: Gpr, v: BitVec(32), ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(Test32RI(l, v))))
+{
+    ordinary_register_simulated(Test32RI(l, v), SqBinopImm(SqTEST, SqS32, SqRmReg(l.sq()), sq_imm32(v)), refl,
+        ops, laws, cpu, access, data, writes, λ _ => refl, λ _ => refl,
+        λ h s agree u => alu32_imm_matched(A32Test, Test32RI(l, v), l, sq_imm32(v), v,
+            sq_imm32_masked32(v), λ _ _ => refl, ops, cpu, access, data, h, s, agree, u))
+}
+
+theorem mov_ri32_low_simulated<Mh, G, M, P, X>(d: Gpr32Low, v: BitVec(32), ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(MovRI32Low(d, v))))
+{
+    ordinary_register_simulated(MovRI32Low(d, v), SqMovImm(SqS32, SqRmReg(d.gpr().sq()), sq_imm32(v)), refl,
+        ops, laws, cpu, access, data, writes, λ _ => refl, λ _ => refl,
+        λ h s agree u => mov_imm_matched(MovRI32Low(d, v), SqS32, d.gpr(), sq_imm32(v),
+            sq_imm32(v).band(sq_size_mask(SqS32)).band(BitVec::ofNat(4294967295)), v.zero_extend(32),
+            λ _ _ _ _ => refl, sq_imm32_written32(v), λ _ _ => refl, ops, cpu, access, data, h, s, agree, u))
 }
