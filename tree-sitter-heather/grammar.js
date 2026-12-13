@@ -111,16 +111,20 @@ module.exports = grammar({
     ),
 
     import_declaration: $ => seq(
-      'import', field('module', $.identifier),
+      'import', field('module', $._qualified_name),
       optional(seq('::', '{', commaSep1(field('name', $.identifier)), optional(','), '}')),
+      optional(seq('as', field('alias', $.identifier))),
       // `import grind for tactics;` (issues/tactic-only-imports.md).
       optional(seq('for', field('phase', $.identifier))),
       ';',
     ),
 
-    export_declaration: $ => seq(
-      'export', field('module', $.identifier),
-      '::', '{', commaSep1(field('name', $._qualified_name)), optional(','), '}', ';',
+    export_declaration: $ => choice(
+      seq('export', 'import', field('module', $._qualified_name), ';'),
+      seq(
+        'export', field('module', $._qualified_name),
+        '::', '{', commaSep1(field('name', $._qualified_name)), optional(','), '}', ';',
+      ),
     ),
 
     function_declaration: $ => seq(

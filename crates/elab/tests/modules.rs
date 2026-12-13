@@ -1044,5 +1044,16 @@ fn hierarchical_module_reexports_and_written_paths() {
         ("pkg/sub", sub),
         ("client", "theorem t(): pkg::sub::helper() = 7 { refl }"),
     ]);
+
+    // Surface-facing spellings (`qualified_global`, `axiom_report`) spell `::`,
+    // never the internal `/` separator.
+    let e = ok(&[
+        ("pkg/sub", "axiom base(n: Nat): n = n;\ntheorem wrapped(n: Nat): n = n { base(n) }"),
+        ("client", "import pkg::sub;\ntheorem use_it(n: Nat): n = n { sub::wrapped(n) }"),
+    ]);
+    assert_eq!(e.qualified_global("sub::wrapped").as_deref(), Some("pkg::sub::wrapped"));
+    let report = e.axiom_report("use_it").unwrap();
+    assert_eq!(report.axioms[0].axiom, "pkg::sub::base");
+    assert_eq!(report.axioms[0].path, ["client::use_it", "pkg::sub::wrapped", "pkg::sub::base"]);
 }
 

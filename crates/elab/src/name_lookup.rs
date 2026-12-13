@@ -162,12 +162,13 @@ impl NameLookup<'_> {
         // The module-qualified spelling, offered only when it reaches the
         // same declaration from here.
         let reach = split_qual(&key)
-            .map(|(module, _)| qkey(module, written))
+            .map(|(module, _)| qkey(&crate::names::surface_module_name(module), written))
             .filter(|spelling| self.key_of(spelling).as_deref() == Some(key.as_str()));
         let member = &selfref.written_name;
+        let shown = crate::names::display_key(&key);
         let hides = format!(
             "note: inside the member `{member}`, the bare name `{written}` is `{member}` itself \
-             (its self-reference), which hides the declaration `{key}`"
+             (its self-reference), which hides the declaration `{shown}`"
         );
         Some(match reach {
             Some(spelling) => format!("{hides}; write `{spelling}` to reach it"),
@@ -272,17 +273,22 @@ impl NameLookup<'_> {
         }
         match self.resolve_declared(name) {
             NameRes::NotFound | NameRes::NoSuchQualifier(_) | NameRes::Restricted(_) => Ok(Some(full)),
-            NameRes::Found(other) => Err(format!(
-                "`{name}` is ambiguous here: inside a member of `{owner}` it can name \
-                 `{owner}::{name}` (`{m}`) or `{name}` (`{other}`). Write `{owner}::{name}` \
-                 for the member, or qualify the other (`{other}::{name}`) \
-                 (docs/language/sections-design.md §6)"
-            )),
+            NameRes::Found(other) => {
+                let m_surf = crate::names::surface_module_name(&m);
+                let o_surf = crate::names::surface_module_name(&other);
+                Err(format!(
+                    "`{name}` is ambiguous here: inside a member of `{owner}` it can name \
+                     `{owner}::{name}` (`{m_surf}`) or `{name}` (`{o_surf}`). Write `{owner}::{name}` \
+                     for the member, or qualify the other (`{o_surf}::{name}`) \
+                     (docs/language/sections-design.md §6)"
+                ))
+            }
             NameRes::Ambiguous(origins) => Err(format!(
                 "`{name}` is ambiguous here: inside a member of `{owner}` it can name \
-                 `{owner}::{name}` (`{m}`), and it is also declared in {}. Qualify it \
+                 `{owner}::{name}` (`{}`), and it is also declared in {}. Qualify it \
                  (docs/language/sections-design.md §6)",
-                origins.iter().map(|o| format!("`{o}`")).collect::<Vec<_>>().join(" and ")
+                crate::names::surface_module_name(&m),
+                origins.iter().map(|o| format!("`{}`", crate::names::surface_module_name(o))).collect::<Vec<_>>().join(" and ")
             )),
         }
     }
@@ -648,11 +654,17 @@ impl NameLookup<'_> {
         self.lookup_global(name).is_some_and(|i| i.abs as usize == abs)
     }
 
-    /// The canonical qualified spelling of a global. Generated modules use
-    /// this rather than [`Elaborator::global_name_at`]'s deliberately presentation-
-    /// oriented base name when they refer across a module boundary.
+    /// The canonical qualified key of a global (using `/` inside hierarchical
+    /// module names, e.g. `"regex/dfa::Dfa::run"`). Internal registries key on
+    /// this; for user-facing or re-parsed Heather syntax, use
+    /// [`Self::global_surface_name_at`].
     pub(crate) fn global_qualified_name_at(&self, abs: usize) -> Option<String> {
         Some(self.names.global_name_at(abs as u32)?.to_string())
+    }
+
+    /// Surface-parseable qualified spelling of a global (`"regex::dfa::Dfa::run"`).
+    pub(crate) fn global_surface_name_at(&self, abs: usize) -> Option<String> {
+        Some(crate::names::display_key(self.names.global_name_at(abs as u32)?))
     }
 
     /// The **declared** name of the global at `abs`: its qualified key minus

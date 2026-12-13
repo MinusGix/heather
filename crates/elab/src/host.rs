@@ -3163,9 +3163,10 @@ impl Host<'_> {
             let Some(key) = self.names.global_name_at(abs as u32) else { continue };
             let Some((module, _)) = key.split_once("::") else { continue };
             if self.names.tactic_only(module) {
+                let shown = crate::names::display_key(key);
                 return err(
                     format!(
-                        "`by {}` returned a proof that cites `{key}`, which only a tactic-only import reaches \
+                        "`by {}` returned a proof that cites `{shown}`, which only a tactic-only import reaches \
                          (`import … for tactics;`): the proof is checked in this module's own world, so a \
                          declaration it cites must be in an ordinary import (issues/tactic-only-imports.md)",
                         tactic_name(tactic)
@@ -5267,13 +5268,15 @@ impl Host<'_> {
         }
         let root = &run.scopes[0].cx;
         if !root.names.iter_inner().any(|n| n == name) {
-            // A qualified key, as `name_of` spells one, denotes its
-            // declaration wherever its module is in the import closure, as
-            // for `Lookup`: a registered set of laws (a `SimpSet`) reaches a
-            // `by` through modules that need not import the lemma's.
-            let reached = crate::names::split_qual(name)
-                .filter(|(module, base)| self.names.reaches(module) && self.names.declares(module, base))
-                .and_then(|_| self.names.global(name))
+            // A qualified key, as `name_of` spells one (`regex::dfa::f` or
+            // canonical `regex/dfa::f`), denotes its declaration wherever its
+            // module is in the import closure, as for `Lookup`: a registered
+            // set of laws (a `SimpSet`) reaches a `by` through modules that
+            // need not import the lemma's.
+            let reached = self
+                .names
+                .split_reached_key(name, |_, _| false)
+                .and_then(|(module, base)| self.names.global(&crate::names::qkey(&module, base)))
                 .and_then(|info| self.raw_global_at(info.abs as usize));
             if let Some((term, ty, level)) = reached.or_else(|| self.raw_global(name)) {
                 let n = root.gamma.len() as u32;
@@ -5300,19 +5303,21 @@ impl Host<'_> {
         if !is_name(name) {
             return Err(format!("`{name}` is not a name"));
         }
-        // A qualified key, as `name_of` spells one, denotes its declaration
-        // wherever its module is in the import closure: a registered table
-        // (docs/metaprogramming/registered-values-design.md) reaches a `by` through the
-        // modules its client imports, which need not include the lemma's.
-        if let Some((module, base)) = crate::names::split_qual(name)
-            && self.names.reaches(module)
+        // A qualified key, as `name_of` spells one (`regex::dfa::f` or
+        // canonical `regex/dfa::f`), denotes its declaration wherever its
+        // module is in the import closure: a registered table
+        // (docs/metaprogramming/registered-values-design.md) reaches a `by`
+        // through the modules its client imports, which need not include the
+        // lemma's.
+        if let Some((module, base)) = self
+            .names
+            .split_reached_key(name, |m, b| self.types.inductive(&crate::names::qkey(m, b)).is_some())
         {
-            if let Some(ind) = self.types.inductive(name) {
+            let full = crate::names::qkey(&module, base);
+            if let Some(ind) = self.types.inductive(&full) {
                 return Ok(run.global_ref(GlobalKey::Type(ind.tag)));
             }
-            if self.names.declares(module, base)
-                && let Some(info) = self.names.global(name)
-            {
+            if let Some(info) = self.names.global(&full) {
                 return Ok(run.global_ref(GlobalKey::At(info.abs as usize)));
             }
         }

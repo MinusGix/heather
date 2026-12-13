@@ -3070,7 +3070,7 @@ impl Elaborator {
     /// A name as the current module resolves it, qualified: what a producer
     /// asks of a name an author wrote.
     pub fn qualified_global(&self, name: &str) -> Option<String> {
-        NameLookup(self).global_qualified_name_at(self.global_abs(name)?)
+        NameLookup(self).global_surface_name_at(self.global_abs(name)?)
     }
 
     /// The absolute Ψ index a `GlobalVar` *occurring in a term being

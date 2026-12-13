@@ -160,7 +160,9 @@ impl InterfaceDefs<'_> {
                 "`{}` is an interface definition of `{}`, so its body is withheld here at open \
                  arguments: cite {cite}, or declare the proof `unfolding {}` \
                  (docs/language/interface-definitions-design.md §4)",
-                info.name, info.module, info.name
+                info.name,
+                crate::names::surface_module_name(&info.module),
+                info.name
             ));
         }
         if lines.is_empty() {

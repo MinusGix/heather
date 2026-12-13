@@ -181,10 +181,10 @@ impl Registered<'_> {
             return Some(written.to_string());
         }
         if let Some(key) = NameLookup(self).key_of_kinds(written, &[crate::names::NameKind::Inductive]) {
-            return Some(key);
+            return Some(crate::names::display_key(&key));
         }
         let key = self.key_of(written)?;
         self.global_abs(&key)?;
-        Some(key)
+        Some(crate::names::display_key(&key))
     }
 }

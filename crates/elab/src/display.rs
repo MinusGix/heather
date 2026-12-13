@@ -2203,7 +2203,7 @@ impl Speller<'_> {
         // back to the qualified spelling exactly where the base one does not
         // come back here.
         if self.qualified && !NameLookup(self.el).base_name_resolves_to(&name, abs) {
-            name = NameLookup(self.el).global_qualified_name_at(abs)?;
+            name = NameLookup(self.el).global_surface_name_at(abs)?;
             // Nor the qualified one, from a module this one does not import:
             // a spelling that does not re-parse here declines like any
             // other unspellable node, and `omega` abstracts it.

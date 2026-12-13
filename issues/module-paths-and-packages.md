@@ -39,6 +39,8 @@ Design: `docs/language/module-paths-design.md`.
 - Bulk migration tracked in [[migrate-lib-to-module-paths]].
 - Packaged umbrella cost tracked in [[lazy-closure-module-loading]] and
   [[package-order-independence]].
+- Follow-up ergonomics and encapsulation tracked in
+  [[package-relative-imports]] and [[package-internal-visibility]].
 
 ## Log
 

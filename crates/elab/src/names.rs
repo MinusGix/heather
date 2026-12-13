@@ -706,6 +706,42 @@ impl Names {
         self.entries(name).any(|e| e.module == module)
     }
 
+    /// Split a qualified key — either canonical (`"regex/dfa::Regex::seq_same"`)
+    /// or surface (`"regex::dfa::Regex::seq_same"`) — into `(canonical_module,
+    /// base)` where `canonical_module` is reached by this scope and declares
+    /// `base` (or `accept` returns true for `qkey(&canon, base)`).
+    pub(crate) fn split_reached_key<'a>(
+        &self,
+        name: &'a str,
+        accept: impl Fn(&str, &str) -> bool,
+    ) -> Option<(String, &'a str)> {
+        if let Some((module, base)) = split_qual(name)
+            && self.reaches(module)
+            && (self.declares(module, base) || accept(module, base))
+        {
+            return Some((module.to_string(), base));
+        }
+        let bytes = name.as_bytes();
+        let mut splits = Vec::new();
+        let mut i = 0;
+        while i + 2 <= bytes.len() {
+            if bytes[i] == b':' && bytes[i + 1] == b':' {
+                splits.push(i);
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        for &at in splits.iter().rev() {
+            let canon = canonical_module_name(&name[..at]);
+            let base = &name[at + 2..];
+            if self.reaches(&canon) && (self.declares(&canon, base) || accept(&canon, base)) {
+                return Some((canon, base));
+            }
+        }
+        None
+    }
+
     /// Given a written name (bare, short-qualified, or multi-segment
     /// module-qualified like `"regex::dfa::Dfa::run"`) that resolved to origin
     /// `module` (`"regex/dfa"`), return the declared base name inside `module`
