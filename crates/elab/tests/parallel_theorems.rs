@@ -618,3 +618,105 @@ theorem tac_t6(n: Nat): add(n, 0) = add(0, n) {
     );
     assert_eq!(e4.psi(), e1.psi());
 }
+
+/// `Elaborator::clone()` preserves `theorem_workers` so cloned drivers
+/// (`SemanticSession`, `PreparedModule`, tactic worlds) keep Stage 3 parallel
+/// leaf theorem elaboration active instead of silently dropping to width 1.
+#[test]
+fn clone_preserves_theorem_workers() {
+    let e4 = elab_with(4);
+    assert_eq!(e4.theorem_workers(), 4);
+    let cloned = e4.clone();
+    assert_eq!(cloned.theorem_workers(), 4);
+
+    let e1 = elab_with(1);
+    assert_eq!(e1.theorem_workers(), 1);
+    assert_eq!(e1.clone().theorem_workers(), 1);
+}
+
+/// Speculative best-effort branch equations (`elab_branch_equations`) must gate
+/// inline so a kernel refusal on a generated companion equation rolls back
+/// locally instead of failing the module's parallel kernel pool and forcing
+/// a full serial replay that also disables Stage 3 parallel theorems.
+#[test]
+fn speculative_branch_equation_refusal_preserves_parallel_theorems() {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    use std::thread::ThreadId;
+    use std::time::{Duration, Instant};
+
+    use heather_elab::host::{Answer, NativeTactic, RExpr, Request, Step};
+
+    static SEEN_THREADS_BE: OnceLock<Mutex<HashSet<ThreadId>>> = OnceLock::new();
+
+    struct AssumeRecorder;
+    impl NativeTactic for AssumeRecorder {
+        fn start(&mut self) -> Result<Step, String> {
+            let set = SEEN_THREADS_BE.get_or_init(|| Mutex::new(HashSet::new()));
+            let tid = std::thread::current().id();
+            set.lock().unwrap().insert(tid);
+            let deadline = Instant::now() + Duration::from_millis(200);
+            while Instant::now() < deadline {
+                if set.lock().unwrap().len() >= 2 {
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            Ok(Step::Ask(Request::Goal))
+        }
+
+        fn resume(&mut self, answer: Answer) -> Result<Step, String> {
+            match answer {
+                Answer::Goal(g) => {
+                    let h = g
+                        .locals
+                        .iter()
+                        .find(|l| l.name == "h")
+                        .ok_or("no local hypothesis `h`")?
+                        .id;
+                    Ok(Step::Done(RExpr::Local(h)))
+                }
+                other => Err(format!("unexpected answer: {other:?}")),
+            }
+        }
+    }
+
+    let logic_src = include_str!("../../../lib/std/core/logic.hthr");
+    let bool_src = include_str!("../../../lib/std/core/bool.hthr");
+    let target_src = "\
+import logic;
+import bool;
+
+fn probe_fn(b: Bool) -> b.IsTrue() ∨ ¬(b.IsTrue()) {
+    match b.is_true_dec() {
+        Inl(h) => Inl(h),
+        Inr(no) => Inr(λ t => no(t)),
+    }
+}
+
+theorem par_1(n: Nat, h: n = n): n = n { by assume_be }
+theorem par_2(n: Nat, h: n = n): n = n { by assume_be }
+theorem par_3(n: Nat, h: n = n): n = n { by assume_be }
+theorem par_4(n: Nat, h: n = n): n = n { by assume_be }
+";
+
+    SEEN_THREADS_BE
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap()
+        .clear();
+
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    e.set_kernel_workers(4);
+    e.set_theorem_workers(4);
+    e.register_native_tactic("assume_be", || Box::new(AssumeRecorder));
+    e.elab_module_source("logic", logic_src).expect("logic");
+    e.elab_module_source("bool", bool_src).expect("bool");
+    let errs = e.check_module_source("be_par_test", target_src);
+    assert!(errs.is_empty(), "unexpected errors: {errs:?}");
+    let threads = SEEN_THREADS_BE.get().unwrap().lock().unwrap().len();
+    assert!(
+        threads >= 2,
+        "expected >= 2 worker threads (no serial replay from branch equation), saw {threads}"
+    );
+}

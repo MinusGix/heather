@@ -193,6 +193,10 @@ impl DeclarationsMut<'_> {
                     break;
                 }
             };
+            // Gate inline: branch equations are speculative best-effort
+            // companions whose kernel refusal must roll back this attempt
+            // rather than fail the module's deferred pool join.
+            let width = self.pass.kernel_pool.swap_width(1);
             let built = self.session_transaction(|me| {
                 for eq in &equations {
                     // A function that does not recur had its equations built
@@ -208,6 +212,7 @@ impl DeclarationsMut<'_> {
                 }
                 Ok(())
             });
+            self.pass.kernel_pool.swap_width(width);
             self.pass.warnings.borrow_mut().truncate(warn_mark);
             let read_results = equations.iter().any(|eq| eq.path.iter().any(|s| matches!(s.test, branch_equations::PathTest::Result { .. })));
             match built {
@@ -547,6 +552,10 @@ impl DeclarationsMut<'_> {
             }
         };
         let warn_mark = self.pass.warnings.borrow().len();
+        // Gate inline: a generated induction principle is best-effort and its
+        // kernel refusal must stay inside this transaction rather than abort
+        // the module's deferred pool.
+        let width = self.pass.kernel_pool.swap_width(1);
         let built = self.session_transaction(|me| {
             let r = if recursion == branch_equations::Recursion::Measure {
                 DeclarationsMut(me).elab_measure_decl_as(&principle, false)
@@ -559,6 +568,7 @@ impl DeclarationsMut<'_> {
             };
             r.map_err(|e| ElabError::Elab { msg: format!("the generated `{designed}` was refused ({e})"), span: principle.span })
         });
+        self.pass.kernel_pool.swap_width(width);
         self.pass.warnings.borrow_mut().truncate(warn_mark);
         self.designate_equations(&equations);
         match built {
@@ -1365,7 +1375,9 @@ impl DeclarationsMut<'_> {
         // bound as a fact (`xs.at(i)`).
         let run = |me: &mut Self, ranges: loops::Ranges| {
             let saved_methods = me.scope.loop_methods.as_ref().map(Vec::len);
+            let width = me.pass.kernel_pool.swap_width(1);
             let res = me.session_transaction(|me| DeclarationsMut(me).elab_loop_family(decl, ranges));
+            me.pass.kernel_pool.swap_width(width);
             if res.is_err()
                 && let (Some(methods), Some(len)) = (me.scope.loop_methods.as_mut(), saved_methods)
             {

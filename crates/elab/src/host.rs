@@ -7166,14 +7166,19 @@ impl HostMut<'_> {
                 let word_ranges = matches!(prefix.as_str(), "owned" | "runtime");
                 let elaborated = me.scoped(|s| &mut s.prefer_word_ranges, word_ranges, |me| match prefix == "owned" {
                     false => me.elab_decl(d),
-                    true => match me.scoped(|s| &mut s.let_redexes, true, |me| me.session_transaction(|me| me.elab_decl(d))) {
-                        Ok(()) => Ok(()),
-                        Err(e) => {
-                            if std::env::var_os("HEATHER_LET_REDEX_TRACE").is_some() {
-                                eprintln!("let-redex: `{label}` elaborated again with aliases: {}", e.message());
+                    true => {
+                        let width = me.pass.kernel_pool.swap_width(1);
+                        let tried = me.scoped(|s| &mut s.let_redexes, true, |me| me.session_transaction(|me| me.elab_decl(d)));
+                        me.pass.kernel_pool.swap_width(width);
+                        match tried {
+                            Ok(()) => Ok(()),
+                            Err(e) => {
+                                if std::env::var_os("HEATHER_LET_REDEX_TRACE").is_some() {
+                                    eprintln!("let-redex: `{label}` elaborated again with aliases: {}", e.message());
+                                }
+                                me.scope.loop_methods = Some(Vec::new());
+                                me.elab_decl(d)
                             }
-                            me.scope.loop_methods = Some(Vec::new());
-                            me.elab_decl(d)
                         }
                     },
                 });

@@ -337,7 +337,10 @@ impl Clone for ModulePass {
             // driver that wants a clone to run wide says so with
             // `set_kernel_workers` (`Elaborator::fork` does).
             kernel_pool: pool::KernelPool::inline(),
-            theorem_workers: 1,
+            // Plain width configuration (no threads spawned until Phase B has
+            // >= 2 queued leaf theorems), so cloned drivers (`SemanticSession`,
+            // `PreparedModule`) keep their configured parallel theorem width.
+            theorem_workers: self.theorem_workers,
             // Never inherited: the verdicts belong to the pass replaying them.
             kernel_replay: pool::ReplaySlot::default(),
             // Only the journal's lengths, which are what a rollback to this
