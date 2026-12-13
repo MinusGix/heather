@@ -1,0 +1,601 @@
+//! End-to-end CLI tests for Wave B1: unified demand-first `DeclRecord` cache
+//! (`docs/language/modules-and-demand-roadmap.md` Wave B1).
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NONCE: AtomicU64 = AtomicU64::new(0);
+
+fn scratch_dir(tag: &str) -> PathBuf {
+    let n = NONCE.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "heather-unified-demand-{tag}-{}-{n}-{nanos}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn run_check(cwd: &Path, cache_dir: &Path, extra: &[&str], file: &str) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_heather"));
+    cmd.current_dir(cwd).args([
+        "check",
+        "--no-daemon",
+        "--cache",
+        "--cache-dir",
+        cache_dir.to_str().unwrap(),
+    ]);
+    cmd.args(extra).arg(file);
+    cmd.output().expect("run heather check")
+}
+
+#[cfg(unix)]
+struct DaemonGuard {
+    root: PathBuf,
+    sock: PathBuf,
+}
+
+#[cfg(unix)]
+impl Drop for DaemonGuard {
+    fn drop(&mut self) {
+        let _ = Command::new(env!("CARGO_BIN_EXE_heather"))
+            .args(["daemon", "stop", "--socket", self.sock.to_str().unwrap()])
+            .output();
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+#[cfg(unix)]
+fn run_daemon_check(
+    cwd: &Path,
+    sock: &Path,
+    cache_dir: &Path,
+    extra: &[&str],
+    file: &str,
+) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_heather"));
+    cmd.current_dir(cwd).args([
+        "check",
+        "--daemon",
+        "--socket",
+        sock.to_str().unwrap(),
+        "--cache",
+        "--cache-dir",
+        cache_dir.to_str().unwrap(),
+    ]);
+    cmd.args(extra).arg(file);
+    cmd.output().expect("run heather check --daemon")
+}
+
+fn big_leaf_source() -> String {
+    let mut src = String::from(
+        "fn target_fn(n: Nat) -> Nat { Succ(n) }\n",
+    );
+    for k in 0..12 {
+        src.push_str(&format!(
+            "fn unused_fn_{k}(n: Nat) -> Nat {{ match n {{ Zero => {k}, Succ(m) => Succ(unused_fn_{k}(m)) }} }}\n\
+             theorem unused_thm_{k}(): unused_fn_{k}(1) = {} {{ refl }}\n",
+            k + 1
+        ));
+    }
+    src
+}
+
+#[test]
+fn direct_import_of_non_umbrella_leaf_replays_only_demand_cone() {
+    let root = scratch_dir("direct-leaf");
+    let cache = root.join("cache");
+
+    // 25-declaration leaf module with NO `export import` umbrella.
+    std::fs::write(root.join("big_leaf.hthr"), big_leaf_source()).unwrap();
+    std::fs::write(
+        root.join("client.hthr"),
+        "import big_leaf;\ntheorem use_one(): target_fn(5) = 6 { refl }\n",
+    )
+    .unwrap();
+
+    // 1. Pre-check `big_leaf.hthr` so its `.hmi` header is clean on disk.
+    let pre = run_check(&root, &cache, &[], "big_leaf.hthr");
+    assert_eq!(pre.status.code(), Some(0), "pre stderr: {}", String::from_utf8_lossy(&pre.stderr));
+
+    // 2. Brand-new client directly importing `big_leaf` engages demand-first
+    //    `DeclRecord` replay: only `target_fn` + `use_one` are materialized;
+    //    all 24 unused declarations in `big_leaf` stay absent from `--timings`.
+    let tsv1_path = root.join("c1.tsv");
+    let c1 = run_check(
+        &root,
+        &cache,
+        &["--timings", tsv1_path.to_str().unwrap()],
+        "client.hthr",
+    );
+    assert_eq!(c1.status.code(), Some(0), "c1 stderr: {}", String::from_utf8_lossy(&c1.stderr));
+    let c1_out = String::from_utf8_lossy(&c1.stdout);
+    assert!(
+        c1_out.contains("0 semantic modules replayed")
+            && c1_out.contains("1 declaration kernel-checked"),
+        "expected demand-first check on direct non-umbrella import, got: {c1_out}"
+    );
+    let tsv1 = std::fs::read_to_string(&tsv1_path).unwrap();
+    assert!(tsv1.contains("big_leaf\ttarget_fn"), "demanded `target_fn` expected:\n{tsv1}");
+    assert!(tsv1.contains("client\tuse_one"), "target `use_one` expected:\n{tsv1}");
+    for k in 0..12 {
+        assert!(
+            !tsv1.contains(&format!("unused_fn_{k}"))
+                && !tsv1.contains(&format!("unused_thm_{k}")),
+            "unused decl {k} must not enter elaboration:\n{tsv1}"
+        );
+    }
+
+    // 3. Edit `client.hthr` to add a second theorem: `target_fn` and `use_one`
+    //    replay directly from `DeclRecordCache`; only `use_two` elaborates.
+    std::fs::write(
+        root.join("client.hthr"),
+        "import big_leaf;\n\
+         theorem use_one(): target_fn(5) = 6 { refl }\n\
+         theorem use_two(): target_fn(8) = 9 { refl }\n",
+    )
+    .unwrap();
+    let tsv2_path = root.join("c2.tsv");
+    let c2 = run_check(
+        &root,
+        &cache,
+        &["--timings", tsv2_path.to_str().unwrap()],
+        "client.hthr",
+    );
+    assert_eq!(c2.status.code(), Some(0), "c2 stderr: {}", String::from_utf8_lossy(&c2.stderr));
+    let c2_out = String::from_utf8_lossy(&c2.stdout);
+    assert!(
+        c2_out.contains("1 declaration kernel-checked")
+            && c2_out.contains("0 semantic modules replayed")
+            && c2_out.contains("2 declarations replayed after an edit"),
+        "expected `target_fn` + `use_one` to replay from DeclRecordCache, got: {c2_out}"
+    );
+    let tsv2 = std::fs::read_to_string(&tsv2_path).unwrap();
+    assert!(tsv2.contains("client\tuse_two"), "new theorem expected:\n{tsv2}");
+    assert!(!tsv2.contains("big_leaf\ttarget_fn"), "`target_fn` should replay:\n{tsv2}");
+    assert!(!tsv2.contains("client\tuse_one"), "`use_one` should replay:\n{tsv2}");
+    assert!(!tsv2.contains("unused_fn_0"), "unused decls must stay absent:\n{tsv2}");
+
+    // 4. Unchanged re-check hits exact demand bundle with 0 kernel checks.
+    let exact = run_check(&root, &cache, &[], "client.hthr");
+    assert_eq!(exact.status.code(), Some(0), "exact stderr: {}", String::from_utf8_lossy(&exact.stderr));
+    let exact_out = String::from_utf8_lossy(&exact.stdout);
+    assert!(
+        exact_out.contains("0 declarations kernel-checked")
+            && exact_out.contains("1 semantic module replayed"),
+        "expected exact demand bundle hit, got: {exact_out}"
+    );
+
+    // 5. `--only` works seamlessly on `client.hthr` via its CleanModuleStamp.
+    let only = run_check(&root, &cache, &["--only", "use_two"], "client.hthr");
+    assert_eq!(only.status.code(), Some(0), "only stderr: {}", String::from_utf8_lossy(&only.stderr));
+    let only_out = String::from_utf8_lossy(&only.stdout);
+    assert!(
+        only_out.contains("client.hthr: ok (only) — 1 declaration elaborated for --only, 1 replayed"),
+        "expected --only demand-cone hit via CleanModuleStamp, got: {only_out}"
+    );
+
+    // 6. Downstream module `client2.hthr` importing `client` sees `client` as
+    //    verified clean via CleanModuleStamp and checks on demand.
+    std::fs::write(
+        root.join("client2.hthr"),
+        "import client;\ntheorem use_client(): use_one() = use_one() { refl }\n",
+    )
+    .unwrap();
+    let c3 = run_check(&root, &cache, &[], "client2.hthr");
+    assert_eq!(c3.status.code(), Some(0), "c3 stderr: {}", String::from_utf8_lossy(&c3.stderr));
+    let c3_out = String::from_utf8_lossy(&c3.stdout);
+    assert!(
+        c3_out.contains("1 declaration kernel-checked")
+            && c3_out.contains("0 semantic modules replayed")
+            && c3_out.contains("2 declarations replayed after an edit"),
+        "expected downstream `client2` to replay `target_fn` + `use_one` from DeclRecordCache, got: {c3_out}"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn daemon_direct_import_of_non_umbrella_leaf_replays_only_demand_cone() {
+    let root = scratch_dir("daemon-direct-leaf");
+    let sock = root.join("heather.sock");
+    let cache = root.join("cache");
+    let _guard = DaemonGuard {
+        root: root.clone(),
+        sock: sock.clone(),
+    };
+
+    std::fs::write(root.join("big_leaf.hthr"), big_leaf_source()).unwrap();
+    std::fs::write(
+        root.join("client.hthr"),
+        "import big_leaf;\ntheorem use_one(): target_fn(5) = 6 { refl }\n",
+    )
+    .unwrap();
+
+    // 1. Pre-check `big_leaf.hthr` through daemon.
+    let pre = run_daemon_check(&root, &sock, &cache, &[], "big_leaf.hthr");
+    assert_eq!(pre.status.code(), Some(0), "pre stderr: {}", String::from_utf8_lossy(&pre.stderr));
+
+    // 2. Brand-new client directly importing `big_leaf` checks on demand in daemon.
+    let tsv1_path = root.join("d1.tsv");
+    let c1 = run_daemon_check(
+        &root,
+        &sock,
+        &cache,
+        &["--timings", tsv1_path.to_str().unwrap()],
+        "client.hthr",
+    );
+    assert_eq!(c1.status.code(), Some(0), "c1 stderr: {}", String::from_utf8_lossy(&c1.stderr));
+    let c1_out = String::from_utf8_lossy(&c1.stdout);
+    assert!(
+        c1_out.contains("0 semantic modules replayed")
+            && c1_out.contains("1 declaration kernel-checked"),
+        "expected daemon demand-first replay on direct leaf import, got: {c1_out}"
+    );
+    let tsv1 = std::fs::read_to_string(&tsv1_path).unwrap();
+    assert!(tsv1.contains("big_leaf\ttarget_fn"), "demanded `target_fn` expected:\n{tsv1}");
+    assert!(!tsv1.contains("unused_fn_0"), "unused decls must stay absent:\n{tsv1}");
+    assert!(!tsv1.contains("unused_thm_11"), "unused decls must stay absent:\n{tsv1}");
+
+    // 3. Edit client in daemon -> replays `target_fn` + `use_one` from DeclRecordCache.
+    std::fs::write(
+        root.join("client.hthr"),
+        "import big_leaf;\n\
+         theorem use_one(): target_fn(5) = 6 { refl }\n\
+         theorem use_two(): target_fn(9) = 10 { refl }\n",
+    )
+    .unwrap();
+    let c2 = run_daemon_check(&root, &sock, &cache, &[], "client.hthr");
+    assert_eq!(c2.status.code(), Some(0), "c2 stderr: {}", String::from_utf8_lossy(&c2.stderr));
+    let c2_out = String::from_utf8_lossy(&c2.stdout);
+    assert!(
+        c2_out.contains("1 declaration kernel-checked")
+            && c2_out.contains("2 declarations replayed after an edit"),
+        "expected daemon to replay 2 decls from DeclRecordCache, got: {c2_out}"
+    );
+
+    // 4. Unchanged re-check in daemon hits exact demand bundle.
+    let exact = run_daemon_check(&root, &sock, &cache, &[], "client.hthr");
+    assert_eq!(exact.status.code(), Some(0), "exact stderr: {}", String::from_utf8_lossy(&exact.stderr));
+    let exact_out = String::from_utf8_lossy(&exact.stdout);
+    assert!(
+        exact_out.contains("0 declarations kernel-checked")
+            && exact_out.contains("1 semantic module replayed"),
+        "expected daemon exact demand hit, got: {exact_out}"
+    );
+}
+
+#[test]
+fn reordering_declarations_replays_all_with_zero_kernel_checks() {
+    let root = scratch_dir("reorder");
+    let cache = root.join("cache");
+
+    std::fs::write(root.join("base.hthr"), "fn inc(n: Nat) -> Nat { Succ(n) }\n").unwrap();
+    let decls: Vec<String> = (0..8)
+        .map(|k| {
+            format!(
+                "fn f_{k}(n: Nat) -> Nat {{ inc(n) }}\n\
+                 theorem t_{k}(): f_{k}({k}) = {} {{ refl }}\n",
+                k + 1
+            )
+        })
+        .collect();
+    let original = format!("import base;\n{}", decls.join(""));
+    std::fs::write(root.join("reorder.hthr"), &original).unwrap();
+
+    // 1. Pre-check `base.hthr`, then check `reorder.hthr` (captures DeclRecords).
+    let pre = run_check(&root, &cache, &[], "base.hthr");
+    assert_eq!(pre.status.code(), Some(0), "pre stderr: {}", String::from_utf8_lossy(&pre.stderr));
+    let first = run_check(&root, &cache, &[], "reorder.hthr");
+    assert_eq!(first.status.code(), Some(0), "first stderr: {}", String::from_utf8_lossy(&first.stderr));
+
+    // 2. Swap/reverse the declarations in `reorder.hthr` (putting theorems
+    //    before functions and reversing order completely!).
+    let mut swapped = String::from("import base;\n");
+    for k in (0..8).rev() {
+        swapped.push_str(&format!(
+            "theorem t_{k}(): f_{k}({k}) = {} {{ refl }}\n\
+             fn f_{k}(n: Nat) -> Nat {{ inc(n) }}\n",
+            k + 1
+        ));
+    }
+    std::fs::write(root.join("reorder.hthr"), &swapped).unwrap();
+
+    let tsv_path = root.join("reorder.tsv");
+    let reordered = run_check(
+        &root,
+        &cache,
+        &["--timings", tsv_path.to_str().unwrap()],
+        "reorder.hthr",
+    );
+    assert_eq!(
+        reordered.status.code(),
+        Some(0),
+        "reordered stderr: {}",
+        String::from_utf8_lossy(&reordered.stderr)
+    );
+    let out = String::from_utf8_lossy(&reordered.stdout);
+    // 1 demanded fn in `base` + 16 declarations in `reorder` = 17 replayed, 0 kernel-checked!
+    assert!(
+        out.contains("0 declarations kernel-checked")
+            && out.contains("17 declarations replayed after an edit"),
+        "expected 100% DeclRecord replay with 0 kernel checks after reordering, got: {out}"
+    );
+    let tsv = std::fs::read_to_string(&tsv_path).unwrap();
+    assert!(
+        !tsv.contains("reorder\t"),
+        "no declaration of `reorder` should be re-elaborated after pure reordering:\n{tsv}"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn middle_of_file_edit_replays_declarations_before_and_after_edit() {
+    let root = scratch_dir("mid-edit");
+    let cache = root.join("cache");
+
+    std::fs::write(root.join("base.hthr"), "fn inc(n: Nat) -> Nat { Succ(n) }\n").unwrap();
+
+    let build_src = |mid_decl: &str| {
+        let mut src = String::from("import base;\n");
+        for k in 0..9 {
+            src.push_str(&format!(
+                "theorem before_{k}(): inc({k}) = {} {{ refl }}\n",
+                k + 1
+            ));
+        }
+        src.push_str(&format!("{mid_decl}\n"));
+        for k in 10..20 {
+            src.push_str(&format!(
+                "theorem after_{k}(): inc({k}) = {} {{ refl }}\n",
+                k + 1
+            ));
+        }
+        src
+    };
+
+    std::fs::write(
+        root.join("twenty.hthr"),
+        build_src("theorem middle_thm(): inc(9) = 10 { refl }"),
+    )
+    .unwrap();
+    let pre = run_check(&root, &cache, &[], "base.hthr");
+    assert_eq!(pre.status.code(), Some(0), "pre stderr: {}", String::from_utf8_lossy(&pre.stderr));
+    let first = run_check(&root, &cache, &[], "twenty.hthr");
+    assert_eq!(first.status.code(), Some(0), "first stderr: {}", String::from_utf8_lossy(&first.stderr));
+
+    // Edit ONLY the 1 theorem in the middle of the 20-declaration file.
+    std::fs::write(
+        root.join("twenty.hthr"),
+        build_src("theorem middle_thm(): inc(99) = 100 { refl }"),
+    )
+    .unwrap();
+    let tsv_path = root.join("mid.tsv");
+    let edited = run_check(
+        &root,
+        &cache,
+        &["--timings", tsv_path.to_str().unwrap()],
+        "twenty.hthr",
+    );
+    assert_eq!(
+        edited.status.code(),
+        Some(0),
+        "edited stderr: {}",
+        String::from_utf8_lossy(&edited.stderr)
+    );
+    let out = String::from_utf8_lossy(&edited.stdout);
+    // 1 demanded `base::inc` + 9 before + 10 after = 20 replayed; only `middle_thm` (1) kernel-checked!
+    assert!(
+        out.contains("1 declaration kernel-checked")
+            && out.contains("20 declarations replayed after an edit"),
+        "expected 20 unchanged declarations (before AND after edit) to replay and 1 kernel-checked, got: {out}"
+    );
+    let tsv = std::fs::read_to_string(&tsv_path).unwrap();
+    assert!(tsv.contains("twenty\tmiddle_thm"), "edited `middle_thm` expected in timings:\n{tsv}");
+    for k in 0..9 {
+        assert!(
+            !tsv.contains(&format!("before_{k}")),
+            "`before_{k}` should replay without elaborating:\n{tsv}"
+        );
+    }
+    for k in 10..20 {
+        assert!(
+            !tsv.contains(&format!("after_{k}")),
+            "`after_{k}` (AFTER the edit!) should replay without elaborating:\n{tsv}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn proof_body_early_cutoff_across_modules_replays_downstream_with_zero_kernel_checks() {
+    let root = scratch_dir("proof-cutoff");
+    let cache = root.join("cache");
+
+    let mod_a_src = |zero_proof: &str, zero_branch: &str| {
+        format!(
+            "fn add_a(a: Nat, b: Nat) -> Nat {{\n\
+             \x20   match a {{ Zero => {zero_branch}, Succ(k) => Succ(add_a(k, b)) }}\n\
+             }}\n\
+             theorem add_a_zero(n: Nat): add_a(n, 0) = n {{\n\
+             \x20   match n {{\n\
+             \x20       Zero => {zero_proof},\n\
+             \x20       Succ(k) => Nat::cong_succ(add_a_zero(k)),\n\
+             \x20   }}\n\
+             }}\n\
+             fn unused_in_a() -> Nat {{ 77 }}\n"
+        )
+    };
+    std::fs::write(root.join("mod_a.hthr"), mod_a_src("refl", "b")).unwrap();
+    std::fs::write(
+        root.join("mod_b.hthr"),
+        "import mod_a;\n\
+         theorem b_one(n: Nat): add_a(n, 0) = n { add_a_zero(n) }\n\
+         theorem b_two(n: Nat): Succ(add_a(n, 0)) = Succ(n) { Nat::cong_succ(add_a_zero(n)) }\n",
+    )
+    .unwrap();
+
+    // 1. Check `mod_a` cold, then check `mod_b` (demand-first populates DeclRecords for both).
+    let a1 = run_check(&root, &cache, &[], "mod_a.hthr");
+    assert_eq!(a1.status.code(), Some(0), "a1 stderr: {}", String::from_utf8_lossy(&a1.stderr));
+    let b1 = run_check(&root, &cache, &[], "mod_b.hthr");
+    assert_eq!(b1.status.code(), Some(0), "b1 stderr: {}", String::from_utf8_lossy(&b1.stderr));
+
+    // 2. Edit ONLY `add_a_zero`'s proof body in `mod_a.hthr` to a distinct kernel
+    //    proof term (`sym(refl)` vs `refl`), keeping its statement identical!
+    std::fs::write(root.join("mod_a.hthr"), mod_a_src("sym(refl)", "b")).unwrap();
+    let a2 = run_check(&root, &cache, &[], "mod_a.hthr");
+    assert_eq!(a2.status.code(), Some(0), "a2 stderr: {}", String::from_utf8_lossy(&a2.stderr));
+    let a2_out = String::from_utf8_lossy(&a2.stdout);
+    assert!(
+        a2_out.contains("1 declaration kernel-checked"),
+        "only the edited theorem in `mod_a` should face the kernel, got: {a2_out}"
+    );
+
+    // 3. Re-check downstream `mod_b.hthr`: `mod_a::add_a`, `mod_b::b_one`, and
+    //    `mod_b::b_two` ALL replay from DeclRecordCache with 0 kernel checks
+    //    and 0 elaborations in `mod_a` or `mod_b`!
+    let tsv_path = root.join("b2.tsv");
+    let b2 = run_check(
+        &root,
+        &cache,
+        &["--timings", tsv_path.to_str().unwrap()],
+        "mod_b.hthr",
+    );
+    assert_eq!(b2.status.code(), Some(0), "b2 stderr: {}", String::from_utf8_lossy(&b2.stderr));
+    let b2_out = String::from_utf8_lossy(&b2.stdout);
+    let tsv = std::fs::read_to_string(&tsv_path).unwrap();
+    assert!(
+        b2_out.contains("0 declarations kernel-checked")
+            && b2_out.contains("3 declarations replayed after an edit"),
+        "expected proof-body early cutoff across modules with 0 kernel checks in `mod_b`, got: {b2_out}\ntsv:\n{tsv}"
+    );
+    assert!(
+        !tsv.contains("mod_b\t") && !tsv.contains("mod_a\t"),
+        "no declaration of `mod_a` or `mod_b` should be re-elaborated after proof-body edit in `mod_a`:\n{tsv}"
+    );
+
+    // 4. Negative control: editing the transparent body of `mod_a::add_a`
+    //    changes its PsiHashIndex hash and invalidates `mod_b` cleanly.
+    std::fs::write(
+        root.join("mod_a.hthr"),
+        "fn add_a(a: Nat, b: Nat) -> Nat {\n\
+             match a { Zero => Succ(b), Succ(k) => Succ(add_a(k, b)) }\n\
+         }\n\
+         theorem add_a_zero(n: Nat): add_a(n, 0) = Succ(n) {\n\
+             match n {\n\
+                 Zero => refl,\n\
+                 Succ(k) => Nat::cong_succ(add_a_zero(k)),\n\
+             }\n\
+         }\n\
+         fn unused_in_a() -> Nat { 77 }\n",
+    )
+    .unwrap();
+    let a3 = run_check(&root, &cache, &[], "mod_a.hthr");
+    assert_eq!(a3.status.code(), Some(0), "a3 stderr: {}", String::from_utf8_lossy(&a3.stderr));
+    let b3 = run_check(&root, &cache, &[], "mod_b.hthr");
+    assert_eq!(
+        b3.status.code(),
+        Some(1),
+        "transparent body change in `mod_a::add_a` must invalidate `mod_b`, stdout: {}",
+        String::from_utf8_lossy(&b3.stdout)
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn tactic_only_upstream_import_is_never_touched_under_demand_replay() {
+    let root = scratch_dir("tactic-decouple");
+    let cache = root.join("cache");
+
+    std::fs::write(
+        root.join("tac_helper.hthr"),
+        "fn tac_only_sentinel() -> Nat { 999 }\n\
+         theorem tac_only_thm(): tac_only_sentinel() = 999 { refl }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("mid.hthr"),
+        "import tac_helper for tactics;\n\
+         fn add_m(a: Nat, b: Nat) -> Nat {\n\
+             match a { Zero => b, Succ(k) => Succ(add_m(k, b)) }\n\
+         }\n\
+         theorem add_m_zero(n: Nat): add_m(n, 0) = n {\n\
+             match n { Zero => refl, Succ(k) => Nat::cong_succ(add_m_zero(k)) }\n\
+         }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("client.hthr"),
+        "import mid;\n\
+         theorem use_mid(n: Nat): add_m(n, 0) = n { add_m_zero(n) }\n",
+    )
+    .unwrap();
+
+    // 1. Pre-check `mid.hthr` cold -> caches `tac_helper` and `mid`.
+    let pre = run_check(&root, &cache, &[], "mid.hthr");
+    assert_eq!(pre.status.code(), Some(0), "pre stderr: {}", String::from_utf8_lossy(&pre.stderr));
+
+    // 2. Check `client.hthr` via demand-first replay: `tac_helper` is never touched.
+    let tsv1_path = root.join("tac1.tsv");
+    let c1 = run_check(
+        &root,
+        &cache,
+        &["--timings", tsv1_path.to_str().unwrap()],
+        "client.hthr",
+    );
+    assert_eq!(c1.status.code(), Some(0), "c1 stderr: {}", String::from_utf8_lossy(&c1.stderr));
+    let c1_out = String::from_utf8_lossy(&c1.stdout);
+    assert!(
+        c1_out.contains("(1 tactic-only skipped)")
+            && c1_out.contains("1 declaration kernel-checked"),
+        "expected tactic-only upstream to be skipped under demand replay, got: {c1_out}"
+    );
+    let tsv1 = std::fs::read_to_string(&tsv1_path).unwrap();
+    assert!(
+        !tsv1.contains("tac_helper\t"),
+        "tactic-only upstream `tac_helper` must never enter timings:\n{tsv1}"
+    );
+
+    // 3. Edit `client.hthr`: `add_m` + `add_m_zero` + `use_mid` replay from
+    //    `DeclRecordCache`, and `tac_helper` stays completely untouched.
+    std::fs::write(
+        root.join("client.hthr"),
+        "import mid;\n\
+         theorem use_mid(n: Nat): add_m(n, 0) = n { add_m_zero(n) }\n\
+         theorem use_mid_2(n: Nat): Succ(add_m(n, 0)) = Succ(n) { Nat::cong_succ(add_m_zero(n)) }\n",
+    )
+    .unwrap();
+    let tsv2_path = root.join("tac2.tsv");
+    let c2 = run_check(
+        &root,
+        &cache,
+        &["--timings", tsv2_path.to_str().unwrap()],
+        "client.hthr",
+    );
+    assert_eq!(c2.status.code(), Some(0), "c2 stderr: {}", String::from_utf8_lossy(&c2.stderr));
+    let c2_out = String::from_utf8_lossy(&c2.stdout);
+    let tsv2 = std::fs::read_to_string(&tsv2_path).unwrap();
+    assert!(
+        c2_out.contains("(1 tactic-only skipped)")
+            && c2_out.contains("1 declaration kernel-checked")
+            && c2_out.contains("3 declarations replayed after an edit"),
+        "expected 3 replayed decls and 1 tactic-only skipped, got: {c2_out}\ntsv:\n{tsv2}"
+    );
+    assert!(
+        !tsv2.contains("tac_helper\t"),
+        "tactic-only upstream `tac_helper` must never enter timings on edit:\n{tsv2}"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -1554,21 +1554,24 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
             })
             .map(|(i, _)| i)
             .collect();
-        // Lazy ordinary umbrella replay (`issues/lazy-closure-module-loading.md`,
-        // `docs/language/package-order-independence-design.md` §8): when every
-        // upstream module in an umbrella closure already has a clean `.hmi`
-        // header on disk and the target missed `.hmi` (e.g. an edited or fresh
-        // client of `words`, `parser`, `tactics`, or a user facade), elaborate
-        // ONLY the target and replay ONLY the upstream declarations it demands
-        // via `DeclRecordCache` + `elab_modules_on_demand`, leaving unused
-        // modules and unused declarations out of Ψ.
+        // Unified demand-first `DeclRecord` replay
+        // (`docs/language/modules-and-demand-roadmap.md` Wave B1): when every
+        // upstream module already has a verified clean `.hmi` or
+        // `DeclRecordCache` clean stamp and the target missed `.hmi` (new
+        // consumer, edited target with cached `DeclRecord`s, or umbrella
+        // client), elaborate ONLY the target and replay ONLY the upstream
+        // declarations it demands via `DeclRecordCache` +
+        // `elab_modules_on_demand`, leaving unused modules and unused
+        // declarations out of Ψ.
         if opts.cache
             && !opts.expectations
             && opts.only.is_none()
             && !opts.deny_axioms
+            && !opts.build_only
+            && opts.build_jobs.is_none()
             && !opts.all_warnings
             && !report_metrics
-            && let Some(plan) = heather_cli::semantic::plan_lazy_ordinary_umbrella(
+            && let Some(plan) = heather_cli::semantic::plan_demand_replay(
                 &opts.cache_dir,
                 opts.images,
                 &modules,
@@ -1608,8 +1611,8 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                 );
                 !errors.is_empty()
             };
-            let (modules_replayed, replayed_items) =
-                match heather_cli::semantic::run_lazy_ordinary_umbrella(
+            let (modules_replayed, replayed_items, deferred_tactic_modules) =
+                match heather_cli::semantic::run_demand_replay(
                     &mut elab,
                     &opts.cache_dir,
                     opts.images,
@@ -1622,6 +1625,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                         warnings,
                         modules_replayed,
                         replayed_items,
+                        deferred_tactic_modules,
                     } => {
                         for &i in &target_indices {
                             let m = &modules[i];
@@ -1631,7 +1635,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                                 failed = true;
                             }
                         }
-                        (modules_replayed, replayed_items)
+                        (modules_replayed, replayed_items, deferred_tactic_modules)
                     }
                     heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error } => {
                         let m = &modules[fail_pos];
@@ -1649,7 +1653,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                         }
                         root_ok = false;
                         failed = true;
-                        (0, 0)
+                        (0, 0, 0)
                     }
                 };
             let cache_counts = match (&cache, before) {
@@ -1662,7 +1666,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                         relocated: 0,
                         vouched_whole: n.replay_hits,
                         resident: 0,
-                        deferred_tactic_modules: 0,
+                        deferred_tactic_modules,
                     })
                 }
                 _ => None,

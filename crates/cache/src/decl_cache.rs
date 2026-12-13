@@ -23,15 +23,18 @@ use heather_elab::{
 
 use crate::merkle::{DigestMemo, Hash, PrefixSlot, materialize_slots};
 use crate::module_image::{
-    ImageFreshness, SemanticsIdentity, decode_warnings, encode_warnings,
+    ImageFreshness, ModuleCacheKey, SemanticsIdentity, decode_warnings, encode_warnings,
 };
 use crate::sha256::{Sha256, hex, sha256};
 
 const MAGIC: &[u8; 8] = b"HTHSCC\0\x01";
+const CLEAN_STAMP_MAGIC: &[u8; 8] = b"HTHCLN\0\x01";
+const CLEAN_STAMP_LEN: usize = 8 + 32 + 32 + 32 + 32;
 const DOMAIN_EXACT_KEY: &[u8] = b"heather/scc-exact-key/1\0";
 const DOMAIN_SCC_ID: &[u8] = b"heather/scc-id/1\0";
 const DOMAIN_WORLD_DIGEST: &[u8] = b"heather/scc-world-digest/1\0";
 const DOMAIN_MODULE_RECORDS: &[u8] = b"heather/decl-module-records/1\0";
+const DOMAIN_CLEAN_STAMP_INTERFACE: &[u8] = b"heather/decl-clean-stamp-interface/1\0";
 const MAX_CACHED_MODULE_RECORDS: usize = 4096;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -213,7 +216,7 @@ impl DeclRecordCache {
         }
     }
 
-    fn exact_path(&self, key: SccCacheKey) -> PathBuf {
+    pub fn exact_path(&self, key: SccCacheKey) -> PathBuf {
         self.dir.join(format!("{}.hscc", hex(&key.0)))
     }
 
@@ -226,6 +229,88 @@ impl DeclRecordCache {
         h.update(DOMAIN_MODULE_RECORDS);
         h.update(module.as_bytes());
         self.dir.join(format!("mod-{}.hscc", hex(&h.finish())))
+    }
+
+    fn clean_stamp_path(&self, key: ModuleCacheKey) -> PathBuf {
+        self.dir.join(format!("clean-{}.hsc", hex(&key.bytes())))
+    }
+
+    /// Deterministic clean interface hash for a module verified via
+    /// demand-first `DeclRecord` replay at `key`.
+    pub fn clean_stamp_interface(key: ModuleCacheKey) -> [u8; 32] {
+        let mut h = Sha256::new();
+        h.update(DOMAIN_CLEAN_STAMP_INTERFACE);
+        h.update(&key.bytes());
+        h.finish()
+    }
+
+    /// Persist a lightweight, checksummed clean-module stamp proving that the
+    /// module at `key` checked with zero errors and zero expected refusals.
+    pub fn save_clean_module_stamp(
+        &self,
+        key: ModuleCacheKey,
+        interface_hash: [u8; 32],
+    ) -> std::io::Result<()> {
+        let mut buf = [0u8; CLEAN_STAMP_LEN];
+        buf[0..8].copy_from_slice(CLEAN_STAMP_MAGIC);
+        buf[8..40].copy_from_slice(&key.bytes());
+        buf[40..72].copy_from_slice(&SemanticsIdentity::current().bytes());
+        buf[72..104].copy_from_slice(&interface_hash);
+        let checksum = sha256(&buf[0..104]);
+        buf[104..136].copy_from_slice(&checksum);
+        std::fs::create_dir_all(&self.dir)?;
+        write_atomic(&self.clean_stamp_path(key), &buf)
+    }
+
+    /// 136-byte header check returning the clean interface hash recorded for
+    /// `key` via demand-first `DeclRecord` replay when it matches `freshness`
+    /// and passes SHA-256 integrity verification.
+    pub fn peek_clean_module_interface(
+        &self,
+        key: ModuleCacheKey,
+        freshness: ImageFreshness,
+    ) -> Option<[u8; 32]> {
+        let bytes = std::fs::read(self.clean_stamp_path(key)).ok()?;
+        if bytes.len() != CLEAN_STAMP_LEN {
+            return None;
+        }
+        if &bytes[0..8] != CLEAN_STAMP_MAGIC || bytes[8..40] != key.bytes() {
+            return None;
+        }
+        if sha256(&bytes[0..104]) != bytes[104..136] {
+            return None;
+        }
+        if freshness == ImageFreshness::Exact
+            && bytes[40..72] != SemanticsIdentity::current().bytes()
+        {
+            return None;
+        }
+        let mut iface = [0u8; 32];
+        iface.copy_from_slice(&bytes[72..104]);
+        Some(iface)
+    }
+
+    /// Fast 40-byte header check: whether cached per-declaration records exist
+    /// for `module` matching `freshness` (without decoding the bundle body).
+    pub fn has_module_records(&self, module: &str, freshness: ImageFreshness) -> bool {
+        use std::io::Read as _;
+        let mut file = match std::fs::File::open(self.module_path(module)) {
+            Ok(f) => f,
+            Err(_) => return false,
+        };
+        let mut head = [0u8; 8 + 32];
+        if file.read_exact(&mut head).is_err() {
+            return false;
+        }
+        if &head[..8] != MAGIC {
+            return false;
+        }
+        if freshness == ImageFreshness::Exact
+            && head[8..40] != SemanticsIdentity::current().bytes()
+        {
+            return false;
+        }
+        true
     }
 
     /// Load an exact SCC bundle matching `key` and `freshness`.
@@ -998,6 +1083,61 @@ theorem unrelated_thm(): unrelated1() = 10 { refl }
         assert!(slice_matches_any_name("priv\0secret\0fn secret...", &skip_set));
         assert!(slice_matches_any_name("pkg\0even\nodd\0fn even...", &skip_set));
         assert!(!slice_matches_any_name("helper\0fn helper...", &skip_set));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clean_module_stamp_round_trips_and_rejects_corruption_and_stale() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("heather-clean-stamp-{nonce}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = DeclRecordCache::new(&dir);
+
+        let key = ModuleCacheKey::from_bytes([0x42u8; 32]);
+        let iface = DeclRecordCache::clean_stamp_interface(key);
+        assert_eq!(cache.peek_clean_module_interface(key, ImageFreshness::Exact), None);
+
+        cache
+            .save_clean_module_stamp(key, iface)
+            .expect("save clean stamp");
+        assert_eq!(
+            cache.peek_clean_module_interface(key, ImageFreshness::Exact),
+            Some(iface)
+        );
+        assert_eq!(
+            cache.peek_clean_module_interface(key, ImageFreshness::AcceptStale),
+            Some(iface)
+        );
+
+        // Wrong key misses cleanly.
+        let other = ModuleCacheKey::from_bytes([0x99u8; 32]);
+        assert_eq!(cache.peek_clean_module_interface(other, ImageFreshness::Exact), None);
+
+        // Simulated stale build: different SemanticsIdentity with valid checksum
+        // is rejected under Exact and accepted under AcceptStale.
+        let path = cache.clean_stamp_path(key);
+        let mut stale = std::fs::read(&path).unwrap();
+        stale[40] ^= 0xFF;
+        let new_sum = sha256(&stale[0..104]);
+        stale[104..136].copy_from_slice(&new_sum);
+        std::fs::write(&path, &stale).unwrap();
+        assert_eq!(cache.peek_clean_module_interface(key, ImageFreshness::Exact), None);
+        assert_eq!(
+            cache.peek_clean_module_interface(key, ImageFreshness::AcceptStale),
+            Some(iface)
+        );
+
+        // Bit-flip corruption fails checksum even under AcceptStale.
+        stale[75] ^= 0x01;
+        std::fs::write(&path, &stale).unwrap();
+        assert_eq!(
+            cache.peek_clean_module_interface(key, ImageFreshness::AcceptStale),
+            None
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

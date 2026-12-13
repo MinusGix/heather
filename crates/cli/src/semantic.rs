@@ -6391,17 +6391,57 @@ impl BuildPlan {
     }
 }
 
-/// Header-only `.hmi` probe over an acyclic closure (`modules` in topological
-/// order, dependencies before importers): returns each module's verified clean
-/// interface hash (zero refusals, matching `freshness`), or `None` if it or any
-/// dependency lacks such an image (`issues/lazy-closure-module-loading.md`).
-pub fn probe_clean_closure(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CleanSource {
+    Hmi([u8; 32]),
+    DeclCache([u8; 32]),
+}
+
+impl CleanSource {
+    fn hash(self) -> [u8; 32] {
+        match self {
+            CleanSource::Hmi(h) | CleanSource::DeclCache(h) => h,
+        }
+    }
+}
+
+struct CleanProbeEntry {
+    clean: Option<CleanSource>,
+    /// True when a `.hmi` file exists at the exact `ModuleCacheKey` path even
+    /// though `peek_clean_interface` rejected it (corrupt, refused, or stale).
+    unclean_hmi_present: bool,
+    /// True when a `.latest` previous-image pointer exists for this module over
+    /// its dependency world.
+    has_previous_hmi: bool,
+    canon_order: Arc<Vec<String>>,
+    wide_order: Option<Arc<Vec<String>>>,
+}
+
+fn latest_hmi_exists(
+    cache_dir: &std::path::Path,
+    module: &str,
+    dependencies: &ModuleDependencyIdentity,
+) -> bool {
+    let mut h = Sha256::new();
+    h.update(b"heather-module-latest-v1\0");
+    h.update(&(module.len() as u64).to_le_bytes());
+    h.update(module.as_bytes());
+    h.update(&(dependencies.ordered_interface_hashes().len() as u64).to_le_bytes());
+    for dependency in dependencies.ordered_interface_hashes() {
+        h.update(dependency);
+    }
+    let name = format!("{}.latest", heather_cache::sha256::hex(&h.finish()));
+    cache_dir.join("modules-v1").join(name).exists()
+}
+
+fn probe_clean_closure_detailed(
     cache_dir: &std::path::Path,
     freshness: ImageFreshness,
     modules: &[Module],
     lint_profiles: &[LintProfile],
-) -> Vec<Option<[u8; 32]>> {
+) -> Vec<CleanProbeEntry> {
     let images = ModuleImageCache::new(cache_dir.to_path_buf());
+    let dcache = heather_cache::decl_cache::DeclRecordCache::new(cache_dir);
     let at: HashMap<&str, usize> = modules
         .iter()
         .enumerate()
@@ -6410,7 +6450,7 @@ pub fn probe_clean_closure(
     let common_at = at.get(heather_elab::COMMON_MODULE).copied();
     let mut imports: Vec<Vec<String>> = Vec::with_capacity(modules.len());
     let mut canon: Vec<Canon> = Vec::with_capacity(modules.len());
-    let mut identity: Vec<Option<Hash32>> = vec![None; modules.len()];
+    let mut entries: Vec<CleanProbeEntry> = Vec::with_capacity(modules.len());
 
     for (i, m) in modules.iter().enumerate() {
         let common_earlier = common_at.is_some_and(|c| c < i);
@@ -6440,18 +6480,54 @@ pub fn probe_clean_closure(
             .order
             .iter()
             .chain(wide_slice.into_iter().flatten())
-            .all(|d| identity[at[d.as_str()]].is_some());
-        if known {
+            .all(|d| entries[at[d.as_str()]].clean.is_some());
+        let (clean, unclean_hmi_present, has_previous_hmi) = if known {
             let keyed = key_dependencies_over(&c.order, wide_slice, &|d| {
-                identity[at[d]].expect("known")
+                entries[at[d]].clean.expect("known").hash()
             });
             let key = ModuleCacheKey::for_source(&m.name, &m.src, &keyed, lint_profiles[i]);
-            identity[i] = images.peek_clean_interface(key, freshness);
-        }
+            let prev_hmi = latest_hmi_exists(cache_dir, &m.name, &keyed);
+            if let Some(h) = images.peek_clean_interface(key, freshness) {
+                (Some(CleanSource::Hmi(h)), false, prev_hmi)
+            } else if images.path(key).exists() {
+                (None, true, prev_hmi)
+            } else if let Some(h) = dcache.peek_clean_module_interface(key, freshness) {
+                (Some(CleanSource::DeclCache(h)), false, prev_hmi)
+            } else {
+                (None, false, prev_hmi)
+            }
+        } else {
+            (None, false, false)
+        };
         imports.push(written);
+        let canon_order = Arc::clone(&c.order);
         canon.push(c);
+        entries.push(CleanProbeEntry {
+            clean,
+            unclean_hmi_present,
+            has_previous_hmi,
+            canon_order,
+            wide_order: wide,
+        });
     }
-    identity
+    entries
+}
+
+/// Header-only probe over an acyclic closure (`modules` in topological order,
+/// dependencies before importers): returns each module's verified clean
+/// interface hash from either `.hmi` or `DeclRecordCache` clean stamps (zero
+/// refusals, matching `freshness`), or `None` if it or any dependency lacks
+/// such a verified artifact.
+pub fn probe_clean_closure(
+    cache_dir: &std::path::Path,
+    freshness: ImageFreshness,
+    modules: &[Module],
+    lint_profiles: &[LintProfile],
+) -> Vec<Option<[u8; 32]>> {
+    probe_clean_closure_detailed(cache_dir, freshness, modules, lint_profiles)
+        .into_iter()
+        .map(|e| e.clean.map(CleanSource::hash))
+        .collect()
 }
 
 /// [`heather_elab::gate::KernelGate`] wrapper for `heather check --only` that
@@ -6536,10 +6612,17 @@ impl heather_elab::gate::KernelGate for CountingExceptGate {
     }
 }
 
-/// Verified plan for automatic lazy ordinary umbrella replay
-/// (`issues/lazy-closure-module-loading.md`).
-pub struct LazyUmbrellaPlan {
+/// Verified plan for unified demand-first `DeclRecord` replay
+/// (`docs/language/modules-and-demand-roadmap.md` Wave B1).
+pub struct DemandReplayPlan {
     pub exact_key: heather_cache::decl_cache::SccCacheKey,
+    review: bool,
+    meaning_check: bool,
+    tactic_only_upstream: Vec<usize>,
+    probe_identities: Vec<Option<[u8; 32]>>,
+    probe_is_hmi: Vec<bool>,
+    canon_orders: Vec<Arc<Vec<String>>>,
+    wide_orders: Vec<Option<Arc<Vec<String>>>>,
 }
 
 /// Verified plan for `heather check --only` demand-cone checking.
@@ -6547,13 +6630,14 @@ pub struct DemandOnlyPlan {
     pub required_items: Vec<(usize, usize)>,
 }
 
-/// Result of a demand-driven check (lazy ordinary umbrella replay or
+/// Result of a demand-driven check (unified demand-first replay or
 /// demand-cone `--only`).
 pub enum DemandCheckOutcome {
     Ok {
         warnings: Vec<Vec<Warning>>,
         modules_replayed: usize,
         replayed_items: usize,
+        deferred_tactic_modules: usize,
     },
     Err {
         fail_pos: usize,
@@ -6561,10 +6645,12 @@ pub enum DemandCheckOutcome {
     },
 }
 
-/// Probe whether automatic lazy ordinary umbrella replay applies to `modules`
-/// (`target_indices` edited or fresh over a clean upstream umbrella closure).
+/// Probe whether unified demand-first `DeclRecord` replay applies to `modules`:
+/// all upstream modules already have verified clean `.hmi` headers or
+/// `DeclRecordCache` clean stamps, no target has a corrupt/unclean `.hmi` on
+/// disk, and the target is not already a warm whole-closure `.hmi` hit.
 #[allow(clippy::too_many_arguments)]
-pub fn plan_lazy_ordinary_umbrella(
+pub fn plan_demand_replay(
     cache_dir: &std::path::Path,
     freshness: ImageFreshness,
     modules: &[Module],
@@ -6573,13 +6659,40 @@ pub fn plan_lazy_ordinary_umbrella(
     target_indices: &[usize],
     review: bool,
     meaning_check: bool,
-) -> Option<LazyUmbrellaPlan> {
+) -> Option<DemandReplayPlan> {
     if target_indices.is_empty() {
         return None;
     }
     let upstream_indices: Vec<usize> = (0..modules.len())
         .filter(|i| !target_indices.contains(i))
         .collect();
+    let probe = probe_clean_closure_detailed(cache_dir, freshness, modules, lint_profiles);
+    let all_upstream_clean = upstream_indices.iter().all(|&i| probe[i].clean.is_some());
+    if !all_upstream_clean {
+        return None;
+    }
+    // Preserve `SemanticSession` diagnostics for corrupt/stale/refused `.hmi`
+    // files at an exact target key.
+    if target_indices.iter().any(|&i| probe[i].unclean_hmi_present) {
+        return None;
+    }
+    // Keep warm whole-closure `.hmi` hits on `SemanticSession` / daemon
+    // `HotCache` untouched.
+    let all_hmi_clean =
+        !review && probe.iter().all(|e| matches!(e.clean, Some(CleanSource::Hmi(_))));
+    if all_hmi_clean {
+        return None;
+    }
+
+    let dcache = heather_cache::decl_cache::DeclRecordCache::new(cache_dir);
+    let any_decl_clean = probe
+        .iter()
+        .any(|e| matches!(e.clean, Some(CleanSource::DeclCache(_))));
+    let any_target_has_records = target_indices
+        .iter()
+        .any(|&i| dcache.has_module_records(&modules[i].name, freshness));
+    let any_target_new_over_upstream = !upstream_indices.is_empty()
+        && target_indices.iter().any(|&i| !probe[i].has_previous_hmi);
     let has_ordinary_umbrella = upstream_indices.iter().any(|&i| {
         !tactic_only[i]
             && modules[i].name != heather_elab::COMMON_MODULE
@@ -6587,15 +6700,14 @@ pub fn plan_lazy_ordinary_umbrella(
                 .iter()
                 .any(|imp| imp.reexport)
     });
-    if !has_ordinary_umbrella {
+    if !any_decl_clean
+        && !any_target_has_records
+        && !any_target_new_over_upstream
+        && !has_ordinary_umbrella
+    {
         return None;
     }
-    let probe = probe_clean_closure(cache_dir, freshness, modules, lint_profiles);
-    let all_upstream_clean = upstream_indices.iter().all(|&i| probe[i].is_some());
-    let any_target_missed = review || target_indices.iter().any(|&i| probe[i].is_none());
-    if !all_upstream_clean || !any_target_missed {
-        return None;
-    }
+
     let mut up_hasher = Sha256::new();
     up_hasher.update(b"heather/lazy-umbrella-upstream/1\0");
     up_hasher.update(&(upstream_indices.len() as u64).to_le_bytes());
@@ -6603,7 +6715,7 @@ pub fn plan_lazy_ordinary_umbrella(
         let name = &modules[i].name;
         up_hasher.update(&(name.len() as u64).to_le_bytes());
         up_hasher.update(name.as_bytes());
-        up_hasher.update(&probe[i].expect("checked clean"));
+        up_hasher.update(&probe[i].clean.expect("checked clean").hash());
     }
     let upstream_digest = up_hasher.finish();
     let target_specs: Vec<(&str, &str, LintProfile)> = target_indices
@@ -6616,19 +6728,43 @@ pub fn plan_lazy_ordinary_umbrella(
         review,
         meaning_check,
     );
-    Some(LazyUmbrellaPlan { exact_key })
+    let tactic_only_upstream = upstream_indices
+        .iter()
+        .copied()
+        .filter(|&i| tactic_only[i])
+        .collect();
+    let probe_identities = probe
+        .iter()
+        .map(|e| e.clean.map(CleanSource::hash))
+        .collect();
+    let probe_is_hmi = probe
+        .iter()
+        .map(|e| matches!(e.clean, Some(CleanSource::Hmi(_))))
+        .collect();
+    let canon_orders = probe.iter().map(|e| Arc::clone(&e.canon_order)).collect();
+    let wide_orders = probe.iter().map(|e| e.wide_order.clone()).collect();
+    Some(DemandReplayPlan {
+        exact_key,
+        review,
+        meaning_check,
+        tactic_only_upstream,
+        probe_identities,
+        probe_is_hmi,
+        canon_orders,
+        wide_orders,
+    })
 }
 
-/// Execute automatic lazy ordinary umbrella replay using `DeclRecordCache` and
-/// [`Elaborator::elab_modules_on_demand`].
-pub fn run_lazy_ordinary_umbrella(
+/// Execute unified demand-first `DeclRecord` replay using `DeclRecordCache`
+/// and [`Elaborator::elab_modules_on_demand`].
+pub fn run_demand_replay(
     elab: &mut Elaborator,
     cache_dir: &std::path::Path,
     freshness: ImageFreshness,
     modules: &[Module],
     lint_profiles: &[LintProfile],
     target_indices: &[usize],
-    plan: &LazyUmbrellaPlan,
+    plan: &DemandReplayPlan,
 ) -> DemandCheckOutcome {
     let dcache = heather_cache::decl_cache::DeclRecordCache::new(cache_dir);
     let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
@@ -6636,16 +6772,30 @@ pub fn run_lazy_ordinary_umbrella(
         && let Ok(warnings) =
             heather_cache::decl_cache::replay_exact_scc(elab, &bundle, &mut psi_index)
     {
+        let demanded_mods: BTreeSet<&str> =
+            bundle.records.iter().map(|r| r.module.as_str()).collect();
+        let deferred_tactic_modules = plan
+            .tactic_only_upstream
+            .iter()
+            .filter(|&&i| !demanded_mods.contains(modules[i].name.as_str()))
+            .count();
         return DemandCheckOutcome::Ok {
             warnings,
             modules_replayed: target_indices.len(),
             replayed_items: 0,
+            deferred_tactic_modules,
         };
     }
 
+    // Under `--review` or `--meaning-check`, elaborate target declarations
+    // fresh so review-only lints and meaning checks always run on targets,
+    // while still replaying upstream dependencies from `DeclRecordCache`.
+    let skip_target_records = plan.review || plan.meaning_check;
     let loaded_bundles: Vec<heather_cache::decl_cache::LoadedSccBundle> = modules
         .iter()
-        .filter_map(|m| dcache.load_module_records(&m.name, freshness))
+        .enumerate()
+        .filter(|(i, _)| !(skip_target_records && target_indices.contains(i)))
+        .filter_map(|(_, m)| dcache.load_module_records(&m.name, freshness))
         .collect();
     let bundle_refs: Vec<&heather_cache::decl_cache::LoadedSccBundle> =
         loaded_bundles.iter().collect();
@@ -6674,10 +6824,55 @@ pub fn run_lazy_ordinary_umbrella(
                 .collect();
             let _ = dcache.save_exact(plan.exact_key, &outcome, elab, &mut psi_index);
             let _ = dcache.save_module_records(&outcome, &target_names, elab, &mut psi_index);
+            // Publish chained clean-module stamps for verified targets so
+            // subsequent `--only` probes and downstream importers immediately
+            // see them as verified clean without falling back to `.hmi`.
+            let at: HashMap<&str, usize> = modules
+                .iter()
+                .enumerate()
+                .map(|(i, m)| (m.name.as_str(), i))
+                .collect();
+            let mut identities = plan.probe_identities.clone();
+            let mut sorted_targets: Vec<usize> = target_indices.to_vec();
+            sorted_targets.sort_unstable();
+            sorted_targets.dedup();
+            for i in sorted_targets {
+                if plan.probe_is_hmi[i] {
+                    continue;
+                }
+                let wide_slice = plan.wide_orders[i].as_deref().map(Vec::as_slice);
+                let deps_known = plan.canon_orders[i]
+                    .iter()
+                    .chain(wide_slice.into_iter().flatten())
+                    .all(|d| identities[at[d.as_str()]].is_some());
+                if deps_known {
+                    let keyed = key_dependencies_over(&plan.canon_orders[i], wide_slice, &|d| {
+                        identities[at[d]].expect("deps known")
+                    });
+                    let key = ModuleCacheKey::for_source(
+                        &modules[i].name,
+                        &modules[i].src,
+                        &keyed,
+                        lint_profiles[i],
+                    );
+                    let iface =
+                        heather_cache::decl_cache::DeclRecordCache::clean_stamp_interface(key);
+                    let _ = dcache.save_clean_module_stamp(key, iface);
+                    identities[i] = Some(iface);
+                }
+            }
+            let demanded_mods: BTreeSet<&str> =
+                outcome.records.iter().map(|r| r.module.as_str()).collect();
+            let deferred_tactic_modules = plan
+                .tactic_only_upstream
+                .iter()
+                .filter(|&&i| !demanded_mods.contains(modules[i].name.as_str()))
+                .count();
             DemandCheckOutcome::Ok {
                 warnings: outcome.warnings,
                 modules_replayed: 0,
                 replayed_items: outcome.replayed_items,
+                deferred_tactic_modules,
             }
         }
         Err((fail_pos, error)) => {
@@ -6799,6 +6994,7 @@ pub fn run_demand_only(
                 warnings: outcome.warnings,
                 modules_replayed: 0,
                 replayed_items: outcome.replayed_items,
+                deferred_tactic_modules: 0,
             }
         }
         Err((fail_pos, error)) => {

@@ -497,6 +497,17 @@ fn parse_socket_opt(args: &[String]) -> Result<PathBuf, String> {
 
 /// Long-lived resident checking state shared by `heather daemon` and `heather watch`.
 ///
+/// Resident in-RAM cache entry for an exact demand-first `DeclRecord` replay
+/// hit in the daemon (avoids constructing an `Elaborator` or decoding `.hscc`
+/// on unchanged re-checks while validating the on-disk `.hscc` file stamp).
+#[derive(Clone)]
+struct HotDemandEntry {
+    warnings: Vec<Vec<heather_elab::Warning>>,
+    deferred_tactic_modules: usize,
+    exact_path: PathBuf,
+    exact_stamp: FileStamp,
+}
+
 /// Thread-safe (`Sync`): concurrent `heather check` clients in `heather daemon`
 /// run in parallel over shared immutable prelude state, `Arc<Cache>` stores,
 /// and snapshot-merged `HotCache`s.
@@ -514,6 +525,9 @@ pub struct ResidentState {
     /// cacheless): isolated `HotCache` so fresh `--cache-dir` runs always build
     /// into their own store and never borrow from another cache directory.
     hot_by_scope: Mutex<HashMap<Option<PathBuf>, HotCache>>,
+    /// Per `(canonical_cache_dir, exact_key)`: in-RAM exact demand-replay hits
+    /// so unchanged demand-checked targets serve with zero elaborator setup.
+    hot_demand: Mutex<HashMap<(PathBuf, [u8; 32]), HotDemandEntry>>,
     /// Cross-scope in-RAM delta cache (`SemanticsIdentity::current()`): avoids
     /// cold-elaborating shared library prefixes like `lib/std` across separate
     /// temporary `--cache-dir`s while still kernel-replaying and publishing
@@ -558,6 +572,7 @@ impl ResidentState {
             caches: Mutex::new(HashMap::new()),
             in_process_cache: Arc::new(Cache::in_process()),
             hot_by_scope: Mutex::new(HashMap::new()),
+            hot_demand: Mutex::new(HashMap::new()),
             shared_deltas,
             native_worlds: Mutex::new(crate::native::NativeWorldCache::with_limits(max_worlds, max_worlds)),
             native_base_lock: Mutex::new(()),
@@ -1519,17 +1534,20 @@ impl ResidentState {
                 .map(|(i, _)| i)
                 .collect();
 
-            // Lazy ordinary umbrella replay in the resident daemon: when the
-            // target missed RAM/disk `.hmi` but every upstream umbrella module
-            // already has a clean `.hmi` header on disk, elaborate ONLY the
-            // target and replay ONLY demanded declarations from `DeclRecordCache`.
+            // Unified demand-first `DeclRecord` replay in the resident daemon:
+            // when the target missed RAM/disk `.hmi` but every upstream module
+            // already has a verified clean `.hmi` or `DeclRecordCache` clean
+            // stamp on disk, elaborate ONLY the target and replay ONLY
+            // demanded declarations from `DeclRecordCache`.
             if total_done < n
                 && opts.cache
                 && !opts.expectations
                 && opts.only.is_none()
                 && !opts.deny_axioms
+                && !opts.build_only
+                && opts.build_jobs.is_none()
                 && !opts.all_warnings
-                && let Some(plan) = heather_cli::semantic::plan_lazy_ordinary_umbrella(
+                && let Some(plan) = heather_cli::semantic::plan_demand_replay(
                     &cache_dir,
                     opts.images,
                     modules,
@@ -1540,6 +1558,62 @@ impl ResidentState {
                     opts.meaning_check,
                 )
             {
+                let mut emit_target = |m: &loader::Module,
+                                       errors: Vec<heather_elab::ElabError>,
+                                       mut warns: Vec<heather_elab::Warning>| {
+                    let n_exp = expect::count(&m.src);
+                    let hint = (n_exp > 0 && !errors.is_empty()).then_some(n_exp);
+                    if !opts.review {
+                        warns.retain(|w| !w.lint.is_review_only());
+                    }
+                    let shown = display_path_in(&m.path, &root_path, path);
+                    report.module(&shown, &m.src, &errors, &warns, false, hint);
+                    !errors.is_empty()
+                };
+                // Fast zero-elaborator resident hit for an exact demand bundle
+                // already verified in this daemon process.
+                let demand_scope = cache_scope.clone().unwrap_or_else(|| cache_dir.clone());
+                let resident_demand = {
+                    let guard = self.hot_demand.lock().unwrap();
+                    guard
+                        .get(&(demand_scope.clone(), plan.exact_key.0))
+                        .filter(|e| e.exact_stamp.is_some() && file_stamp(&e.exact_path) == e.exact_stamp)
+                        .cloned()
+                };
+                if let Some(entry) = resident_demand {
+                    for &i in &target_indices {
+                        let m = &modules[i];
+                        let warns = entry.warnings.get(i).cloned().unwrap_or_default();
+                        if emit_target(m, Vec::new(), warns) {
+                            root_ok = false;
+                            failed = true;
+                        }
+                    }
+                    let resident = semantic.hot_hits() + target_indices.len();
+                    self.total_hot_hits.fetch_add(resident as u64, Ordering::Relaxed);
+                    self.fast_lane_hits.fetch_add(1, Ordering::Relaxed);
+                    let cache_counts = Some(crate::report::CacheCounts {
+                        kernel_checked: 0,
+                        from_cache: 0,
+                        modules_replayed: target_indices.len(),
+                        relocated: 0,
+                        vouched_whole: 0,
+                        resident,
+                        deferred_tactic_modules: entry.deferred_tactic_modules,
+                    });
+                    report.verdict(&crate::report::Verdict {
+                        path,
+                        ok: root_ok,
+                        only: false,
+                        forced_items: 0,
+                        replayed_items: 0,
+                        expected_refusals: 0,
+                        cache: cache_counts,
+                        stale_images: opts.images == ImageFreshness::AcceptStale,
+                        decls: Vec::new(),
+                    });
+                    continue;
+                }
                 let mut elab = self.prelude_image.elaborator();
                 elab.set_review_lints(opts.review);
                 elab.set_meaning_check(opts.meaning_check);
@@ -1558,20 +1632,8 @@ impl ResidentState {
                     c.begin_run();
                     elab.set_gate(Arc::clone(c) as Arc<dyn heather_elab::gate::KernelGate>);
                 }
-                let mut emit_target = |m: &loader::Module,
-                                       errors: Vec<heather_elab::ElabError>,
-                                       mut warns: Vec<heather_elab::Warning>| {
-                    let n_exp = expect::count(&m.src);
-                    let hint = (n_exp > 0 && !errors.is_empty()).then_some(n_exp);
-                    if !opts.review {
-                        warns.retain(|w| !w.lint.is_review_only());
-                    }
-                    let shown = display_path_in(&m.path, &root_path, path);
-                    report.module(&shown, &m.src, &errors, &warns, false, hint);
-                    !errors.is_empty()
-                };
-                let (modules_replayed, replayed_items) =
-                    match heather_cli::semantic::run_lazy_ordinary_umbrella(
+                let (modules_replayed, replayed_items, deferred_tactic_modules) =
+                    match heather_cli::semantic::run_demand_replay(
                         &mut elab,
                         &cache_dir,
                         opts.images,
@@ -1584,7 +1646,27 @@ impl ResidentState {
                             warnings,
                             modules_replayed,
                             replayed_items,
+                            deferred_tactic_modules,
                         } => {
+                            let exact_path =
+                                heather_cache::decl_cache::DeclRecordCache::new(&cache_dir)
+                                    .exact_path(plan.exact_key);
+                            let exact_stamp = file_stamp(&exact_path);
+                            if exact_stamp.is_some() {
+                                let mut guard = self.hot_demand.lock().unwrap();
+                                if guard.len() >= 512 {
+                                    guard.clear();
+                                }
+                                guard.insert(
+                                    (demand_scope, plan.exact_key.0),
+                                    HotDemandEntry {
+                                        warnings: warnings.clone(),
+                                        deferred_tactic_modules,
+                                        exact_path,
+                                        exact_stamp,
+                                    },
+                                );
+                            }
                             for &i in &target_indices {
                                 let m = &modules[i];
                                 let warns = warnings.get(i).cloned().unwrap_or_default();
@@ -1593,7 +1675,7 @@ impl ResidentState {
                                     failed = true;
                                 }
                             }
-                            (modules_replayed, replayed_items)
+                            (modules_replayed, replayed_items, deferred_tactic_modules)
                         }
                         heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error } => {
                             let m = &modules[fail_pos];
@@ -1605,7 +1687,7 @@ impl ResidentState {
                             }
                             root_ok = false;
                             failed = true;
-                            (0, 0)
+                            (0, 0, 0)
                         }
                     };
                 let cache_counts = match (&cache, before) {
@@ -1618,7 +1700,7 @@ impl ResidentState {
                             relocated: 0,
                             vouched_whole: n.replay_hits,
                             resident: 0,
-                            deferred_tactic_modules: 0,
+                            deferred_tactic_modules,
                         })
                     }
                     _ => None,
