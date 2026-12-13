@@ -305,14 +305,17 @@ impl DemandContext {
         }
     }
 
-    /// Check whether resolving `name` in `active_module` hits a **static**
-    /// unvisited declaration (or cycle). Called *before* consulting
-    /// `self.names` so a local declaration written later in the file still
-    /// takes precedence over an unlisted import of the same name.
+    /// Check whether resolving `name` in `active_module` (restricted to `kinds`
+    /// when non-empty) hits a **static** unvisited declaration (or cycle).
+    /// Called *before* consulting `self.names` so a local declaration written
+    /// later in the file still takes precedence over an unlisted import of the
+    /// same name, while kind-restricted probes (e.g. `lookup_inductive(name)`
+    /// on a function call) do not falsely demand unrelated symbol kinds.
     pub(crate) fn check_static_name(
         &self,
         active_module: &str,
         name: &str,
+        kinds: &[crate::names::NameKind],
         include_tactics: bool,
     ) -> bool {
         if self.pending.borrow().is_some() {
@@ -323,12 +326,37 @@ impl DemandContext {
         };
         let zero = Span { start: 0, end: 0 };
         let outcome = self.lookup_in_index(in_mod, name, include_tactics);
+        let matches_kinds = |sk: crate::demand_index::SymbolKind| -> bool {
+            if kinds.is_empty() {
+                return true;
+            }
+            use crate::demand_index::SymbolKind;
+            use crate::names::NameKind;
+            match sk {
+                SymbolKind::Fn => kinds.iter().any(|k| matches!(k, NameKind::Global | NameKind::Meta)),
+                SymbolKind::Theorem | SymbolKind::Axiom => {
+                    kinds.iter().any(|k| matches!(k, NameKind::Global))
+                }
+                SymbolKind::Inductive | SymbolKind::Class | SymbolKind::Datarepr => {
+                    kinds.iter().any(|k| matches!(k, NameKind::Inductive))
+                }
+                SymbolKind::Ctor => kinds.iter().any(|k| matches!(k, NameKind::Ctor)),
+                SymbolKind::Prefixed | SymbolKind::PrefixedRecord => true,
+            }
+        };
         match outcome {
-            LookupOutcome::Found(entry) => self.require_item(entry.origin.item, zero),
+            LookupOutcome::Found(entry) => {
+                if !matches_kinds(entry.origin.kind) {
+                    return false;
+                }
+                self.require_item(entry.origin.item, zero)
+            }
             LookupOutcome::Ambiguous(entries) => {
                 let mut unvisited = Vec::new();
                 for e in entries {
-                    if self.status(e.origin.item) == ItemStatus::Unvisited {
+                    if matches_kinds(e.origin.kind)
+                        && self.status(e.origin.item) == ItemStatus::Unvisited
+                    {
                         unvisited.push(e.origin.item);
                     }
                 }

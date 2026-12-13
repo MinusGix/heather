@@ -2755,10 +2755,13 @@ impl Inductives<'_> {
         let Some((name, _)) = named_head(head) else {
             return Ok(None);
         };
-        // Registry first, `shadowed` second: this guard sits on the checking
-        // path of every application that reached the constructor arms, and a
-        // miss in the name table is a hash lookup where the shadowing test is
-        // a walk of the context.
+        // A local binder or alias shadows any top-level type former and must
+        // never trigger an out-of-order demand for a same-named inductive.
+        if cx.names.iter_inner().any(|n| n == name)
+            || cx.aliases.iter_inner().any(|a| a.name == *name)
+        {
+            return Ok(None);
+        }
         let Some(ind) = self.lookup_inductive(name).cloned() else {
             return Ok(None);
         };

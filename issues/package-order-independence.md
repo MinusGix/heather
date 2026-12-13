@@ -1,6 +1,6 @@
 ---
 title: Order-independent declarations within a package
-status: open
+status: closed
 labels: [frontend,elaboration,modules,parallelism,caching,design]
 area: language
 created: 2026-09-22
@@ -97,3 +97,10 @@ name clash that prompted this without any ordering change.
     extending `scripts/lib-closures` / flat `include_str!` test harnesses if
     modules inside `common`'s closure (`nat`, `ordered_field`) ever adopt
     cycles.
+- 2026-12-13: Closed after Waves A–C landed (`docs/language/modules-and-demand-roadmap.md`):
+  unified demand-first `DeclRecordCache` + `CleanModuleStamp` + resident daemon
+  `hot_demand`, `--only` demand-cone checking, `scripts/lib-closures` &
+  `semantic_test_base` cyclic SCC support, scoped/non-transitive ambient
+  registries (`import M hiding instances/designations` + `priv`/`pkg`),
+  curated `std`/`data`/`analysis`/`locale` facades, and Stage 3 parallel leaf
+  theorem optimization.

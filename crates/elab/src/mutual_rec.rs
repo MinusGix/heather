@@ -225,6 +225,8 @@ fn callees(
         walk_with_types(e, &mut |x| match &x.kind {
             ExprKind::App { head, .. } => {
                 if let Some((n, _)) = named_head(head)
+                    && !d.params.iter().any(|p| p.name == n)
+                    && !d.tyvars.iter().any(|t| t.name == n)
                     && let Some(hits) = by_name.get(n)
                 {
                     for &b in hits {

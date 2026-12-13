@@ -316,3 +316,41 @@ theorem after_check(): wrap_seed() = 6 { refl }
     )
     .unwrap_or_else(|err| panic!("client of support::library cyclic slice failed: {err}"));
 }
+
+/// Regression for post-commit `check_recursion_meaning` (`--review` /
+/// `--meaning-check`) and `mutual_rec::callees` when a recursive `fn`'s
+/// parameter shadows a later top-level `fn` that calls it (as in
+/// `lib/std/tactic/tactic.hthr`'s `blocker_among` / `blocker`).
+#[test]
+fn review_recursion_meaning_with_param_shadowing_later_fn() {
+    let src = r#"
+fn step_among(n: Nat, step: Nat -> Nat) -> Nat {
+    match n {
+        Zero => step(0),
+        Succ(k) => step_among(k, step),
+    }
+}
+
+fn step(fuel: Nat) -> Nat {
+    match fuel {
+        Zero => 0,
+        Succ(f) => step_among(f, λ x => step(f)),
+    }
+}
+"#;
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    e.set_review_lints(true);
+    let errs = e.check_module_source("shadow_meaning", src);
+    assert!(
+        errs.is_empty(),
+        "review mode with parameter shadowing a later recursive fn must not report a false cycle: {errs:?}"
+    );
+
+    let mut e2 = Elaborator::with_prelude().expect("prelude");
+    e2.set_meaning_check(true);
+    let errs2 = e2.check_module_source("shadow_meaning_strict", src);
+    assert!(
+        errs2.is_empty(),
+        "meaning-check mode must not report a false cycle: {errs2:?}"
+    );
+}

@@ -79,7 +79,7 @@ impl NameLookup<'_> {
             self.record_import_reached_name(module, base, name);
             return NameRes::Found(module.to_string());
         }
-        if self.demand_with(|d, active, tac| d.check_static_name(active, name, tac)) {
+        if self.demand_with(|d, active, tac| d.check_static_name(active, name, kinds, tac)) {
             return NameRes::NotFound;
         }
         let res = self.names
