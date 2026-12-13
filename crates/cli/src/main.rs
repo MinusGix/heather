@@ -2446,7 +2446,11 @@ fn plan(opts: &Opts, files: &[String]) -> ExitCode {
 
 pub(crate) fn search_for_path(path: &Path, configured: &[PathBuf]) -> Vec<PathBuf> {
     let mut search = configured.to_vec();
-    if path.is_dir() && !same_search_dir(&search, path) {
+    // Never add a `<pkg>/` package subtree as a flat-stem Tier-2 search root:
+    // its files are submodules (`<pkg>::<stem>`), not top-level stems, and
+    // adding it would shadow top-level modules sharing a leaf stem (e.g.
+    // `regex/utf8.hthr` shadowing `lib/std/text/utf8.hthr`).
+    if path.is_dir() && !loader::in_package_tree(&path.join("_")) && !same_search_dir(&search, path) {
         search.push(path.to_path_buf());
     }
     search

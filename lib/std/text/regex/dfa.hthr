@@ -36,8 +36,8 @@ import relation;
 import relation_props;
 import algebra_rel;
 import algebra;
-import regex;
-import regex::language;
+import super;
+import super::language;
 import simp_laws;
 import simp;
 

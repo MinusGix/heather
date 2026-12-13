@@ -1249,6 +1249,33 @@ fn package_roots_resolve_submodules_avoid_squatting_and_cache_cleanly() {
         String::from_utf8_lossy(&direct.stderr),
     );
 
+    // `heather check <pkg_dir>` when `<pkg_dir>` holds a submodule sharing a
+    // leaf stem with a top-level module must not shadow the top-level module.
+    std::fs::write(
+        pkg_dir.join("uses_both.hthr"),
+        "import sub;\nimport super::sub as psub;\n\
+         theorem both_top(): sub::top_sub() = 9 { refl }\n\
+         theorem both_sib(): psub::sub_val() = 2 { refl }\n",
+    )
+    .unwrap();
+    let check_pkg_dir = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&root)
+        .args([
+            "check",
+            "--no-daemon",
+            "-L",
+            lib.to_str().unwrap(),
+            pkg_dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        check_pkg_dir.status.code(),
+        Some(0),
+        "check <pkg_dir> failed:\n{}",
+        String::from_utf8_lossy(&check_pkg_dir.stderr),
+    );
+
     // Writing a bare sibling import inside `pkg/` that has no top-level module
     // gets the helpful submodule diagnostic.
     std::fs::write(pkg_dir.join("bad.hthr"), "import deep;\nfn f() -> Nat { 0 }\n").unwrap();

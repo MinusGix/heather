@@ -34,9 +34,9 @@ import nat;
 import omega;
 import option;
 import list;
-import regex;
+import super;
 import algebra;
-import regex::language;
+import super::language;
 
 // ---------------------------------------------------------------------------
 // Digits without division. `Nat::div` counts its dividend down one at a

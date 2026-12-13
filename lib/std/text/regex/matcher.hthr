@@ -43,13 +43,13 @@ import owned_laws;
 import owned_spec;
 import spec_closed;
 import spec_auto;
-import regex;
-import regex::language;
-import regex::dfa;
-import regex::table::{Row, Table};
-import regex::native;
-import regex::longest;
-import regex::utf8;
+import super;
+import super::language;
+import super::dfa;
+import super::table::{Row, Table};
+import super::native;
+import super::longest;
+import super::utf8;
 
 // ---------------------------------------------------------------------------
 // The code.

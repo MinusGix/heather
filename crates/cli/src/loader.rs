@@ -895,8 +895,12 @@ impl Walk<'_> {
                 return Ok(p);
             }
         }
-        let mut hits: Vec<PathBuf> =
-            self.search.iter().map(|d| d.join(&file)).filter(|p| p.is_file()).collect();
+        let mut hits: Vec<PathBuf> = self
+            .search
+            .iter()
+            .map(|d| d.join(&file))
+            .filter(|p| p.is_file() && !in_package_tree(p))
+            .collect();
         if hits.is_empty() {
             if self.below_files.is_none() {
                 let (idx, dirs) = files_below(self.search).map_err(Unresolved::Refused)?;
@@ -1033,6 +1037,9 @@ fn files_below(search: &[PathBuf]) -> Result<(HashMap<String, Vec<PathBuf>>, Vec
     let mut index: HashMap<String, Vec<PathBuf>> = HashMap::new();
     let mut dirs: Vec<PathBuf> = Vec::new();
     for root in search {
+        if in_package_tree(&root.join("_")) {
+            continue;
+        }
         let (mut pending, _) = read_dir_entries(root)?;
         pending.reverse();
         while let Some(dir) = pending.pop() {

@@ -77,23 +77,23 @@ fn Regex::accepts(self r: Regex, s: String) → Bool {
 // for a character that would otherwise mean something. Every other
 // character stands for itself.
 
-record Parsed { re: Regex, rest: List<Nat> }
+priv record Parsed { re: Regex, rest: List<Nat> }
 
 // `(`, `)`, `*`, `+`, `?`, `[`, `\`, `]`, `|`.
-fn regex_special(c: Nat) → Bool {
+priv fn regex_special(c: Nat) → Bool {
     c.same(40) || c.same(41) || c.same(42) || c.same(43) || c.same(63)
         || c.same(91) || c.same(92) || c.same(93) || c.same(124)
 }
 
-fn regex_or(acc: Regex, r: Regex) → Regex { match acc { NoMatch => r, _ => Alt(acc, r) } }
+priv fn regex_or(acc: Regex, r: Regex) → Regex { match acc { NoMatch => r, _ => Alt(acc, r) } }
 
-fn regex_then(acc: Regex, r: Regex) → Regex { match acc { Eps => r, _ => Seq(acc, r) } }
+priv fn regex_then(acc: Regex, r: Regex) → Regex { match acc { Eps => r, _ => Seq(acc, r) } }
 
 // The rest of a class item after its first character `c`: `-e` makes it the
 // range `c ..= e`, unless `e` is the class's closing `]`.
-record ClassEnd { hi: Nat, rest: List<Nat> }
+priv record ClassEnd { hi: Nat, rest: List<Nat> }
 
-fn class_range_end(cs: List<Nat>) → Option<ClassEnd> {
+priv fn class_range_end(cs: List<Nat>) → Option<ClassEnd> {
     match cs {
         Nil => None,
         Cons(d, rest) => match d.same(45) {
@@ -107,7 +107,7 @@ fn class_range_end(cs: List<Nat>) → Option<ClassEnd> {
 }
 
 // A class's items up to its `]`, as one alternation.
-fn class_items(fuel: Nat, cs: List<Nat>, acc: Regex) → Option<Parsed> {
+priv fn class_items(fuel: Nat, cs: List<Nat>, acc: Regex) → Option<Parsed> {
     match fuel {
         Zero => None,
         Succ(f) => match cs {
@@ -124,7 +124,7 @@ fn class_items(fuel: Nat, cs: List<Nat>, acc: Regex) → Option<Parsed> {
 }
 
 // One atom; `sub` parses the alternation inside a parenthesis.
-fn regex_atom(sub: List<Nat> → Option<Parsed>, fuel: Nat, cs: List<Nat>) → Option<Parsed> {
+priv fn regex_atom(sub: List<Nat> → Option<Parsed>, fuel: Nat, cs: List<Nat>) → Option<Parsed> {
     match cs {
         Nil => None,
         Cons(c, rest) => match c.same(40) {
@@ -153,7 +153,7 @@ fn regex_atom(sub: List<Nat> → Option<Parsed>, fuel: Nat, cs: List<Nat>) → O
 }
 
 // The postfix operators after an atom.
-fn regex_postfix(fuel: Nat, p: Parsed) → Parsed {
+priv fn regex_postfix(fuel: Nat, p: Parsed) → Parsed {
     match fuel {
         Zero => p,
         Succ(f) => match p.rest {
@@ -173,12 +173,12 @@ fn regex_postfix(fuel: Nat, p: Parsed) → Parsed {
 }
 
 // Does a sequence end here: at the end, a `|` or a `)`?
-fn regex_seq_ends(cs: List<Nat>) → Bool {
+priv fn regex_seq_ends(cs: List<Nat>) → Bool {
     match cs { Nil => True, Cons(c, _) => c.same(124) || c.same(41) }
 }
 
 // Atoms with their postfix operators, joined, up to the sequence's end.
-fn regex_seq(sub: List<Nat> → Option<Parsed>, fuel: Nat, cs: List<Nat>, acc: Regex) → Option<Parsed> {
+priv fn regex_seq(sub: List<Nat> → Option<Parsed>, fuel: Nat, cs: List<Nat>, acc: Regex) → Option<Parsed> {
     match fuel {
         Zero => None,
         Succ(f) => match regex_seq_ends(cs) {
@@ -195,7 +195,7 @@ fn regex_seq(sub: List<Nat> → Option<Parsed>, fuel: Nat, cs: List<Nat>, acc: R
 }
 
 // The alternatives after the first, `| seq` at a time.
-fn regex_alts(sub: List<Nat> → Option<Parsed>, fuel: Nat, p: Parsed) → Option<Parsed> {
+priv fn regex_alts(sub: List<Nat> → Option<Parsed>, fuel: Nat, p: Parsed) → Option<Parsed> {
     match fuel {
         Zero => None,
         Succ(f) => match p.rest {
@@ -212,7 +212,7 @@ fn regex_alts(sub: List<Nat> → Option<Parsed>, fuel: Nat, p: Parsed) → Optio
 }
 
 // An alternation, with `fuel` bounding the nesting of parentheses.
-fn regex_alt(fuel: Nat, cs: List<Nat>) → Option<Parsed> {
+priv fn regex_alt(fuel: Nat, cs: List<Nat>) → Option<Parsed> {
     match fuel {
         Zero => None,
         Succ(f) => match regex_seq(λ ds => regex_alt(f, ds), f + 1, cs, Eps) {
@@ -243,8 +243,8 @@ fn Regex::parse(s: String) → Option<Regex> {
 // compiler for the language would read.
 
 // The type, its constructors and the meaning, as the generator's run sees
-// them.
-record RegexRefs {
+// them (shared with `regex::native` inside the `regex` package).
+pkg record RegexRefs {
     ty: Expr,
     no_match: Expr,
     eps: Expr,
@@ -255,17 +255,17 @@ record RegexRefs {
     accepts: Expr,
 }
 
-fn regex_found(name: String, c: Checked<GlobalRef>) → Tac<GlobalRef> {
+priv fn regex_found(name: String, c: Checked<GlobalRef>) → Tac<GlobalRef> {
     match c {
         Accepted(g) => pure(g),
         Refused(why) => fail("regex: `" ++ name ++ "` is not in scope (`import regex;`): " ++ why, []),
     }
 }
 
-fn regex_ref(name: String) → Tac<GlobalRef> { regex_found(name, <- lookup(name)) }
+priv fn regex_ref(name: String) → Tac<GlobalRef> { regex_found(name, <- lookup(name)) }
 
 // The constructor at position `i`, as a function of its fields.
-fn regex_ctor(cs: List<CtorInfo>, i: Nat) → Tac<Expr> {
+priv fn regex_ctor(cs: List<CtorInfo>, i: Nat) → Tac<Expr> {
     match cs.drop(i) {
         Nil => fail("regex: `Regex` has fewer constructors than the generator reads", []),
         Cons(c, _) => match c.ctor {
@@ -275,14 +275,14 @@ fn regex_ctor(cs: List<CtorInfo>, i: Nat) → Tac<Expr> {
     }
 }
 
-fn regex_shape(c: Checked<List<CtorInfo>>) → Tac<List<CtorInfo>> {
+priv fn regex_shape(c: Checked<List<CtorInfo>>) → Tac<List<CtorInfo>> {
     match c {
         Accepted(cs) => pure(cs),
         Refused(why) => fail("regex: " ++ why, []),
     }
 }
 
-fn regex_typed(c: Checked<Handle>) → Tac<Handle> {
+priv fn regex_typed(c: Checked<Handle>) → Tac<Handle> {
     match c {
         Accepted(h) => pure(h),
         Refused(why) => fail("regex: the meaning does not typecheck: " ++ why, []),
@@ -290,14 +290,14 @@ fn regex_typed(c: Checked<Handle>) → Tac<Handle> {
 }
 
 // The type `Regex`, read off the meaning's domain.
-fn regex_domain(v: Head) → Tac<Handle> {
+priv fn regex_domain(v: Head) → Tac<Handle> {
     match v {
         HPi(dom) => pure(dom),
         _ => fail("regex: `Regex::accepts` is not a function of a `Regex`", []),
     }
 }
 
-fn regex_refs() → Tac<RegexRefs> {
+pkg fn regex_refs() → Tac<RegexRefs> {
     let accepts <- regex_ref("Regex::accepts");
     let f <- regex_typed(<- infer(Global(accepts)));
     let h <- regex_domain(<- view(f));
@@ -312,7 +312,7 @@ fn regex_refs() → Tac<RegexRefs> {
 }
 
 // The term `r` as an `Expr`.
-fn Regex::expr(self r: Regex, k: RegexRefs) → Expr {
+priv fn Regex::expr(self r: Regex, k: RegexRefs) → Expr {
     match r {
         NoMatch => k.no_match,
         Eps => k.eps,
@@ -323,7 +323,7 @@ fn Regex::expr(self r: Regex, k: RegexRefs) → Expr {
     }
 }
 
-fn regex_decls(name: String, k: RegexRefs, r: Regex) → Tac<List<Decl>> {
+pkg fn regex_decls(name: String, k: RegexRefs, r: Regex) → Tac<List<Decl>> {
     let term = r.expr(k);
     let meaning = Expr::App(k.accepts, term);
     let ty <- regex_typed(<- infer(meaning));

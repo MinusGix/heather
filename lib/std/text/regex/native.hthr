@@ -54,10 +54,10 @@ import owned_laws;
 import owned_spec;
 import spec_closed;
 import spec_auto;
-import regex;
-import regex::language;
-import regex::dfa;
-import regex::table::{Row, Table};
+import super;
+import super::language;
+import super::dfa;
+import super::table::{Row, Table};
 
 // ---------------------------------------------------------------------------
 // The code.

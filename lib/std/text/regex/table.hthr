@@ -30,9 +30,9 @@ import relation;
 import relation_props;
 import algebra_rel;
 import algebra;
-import regex;
-import regex::language;
-import regex::dfa;
+import super;
+import super::language;
+import super::dfa;
 
 // ---------------------------------------------------------------------------
 // Classes of codes.
