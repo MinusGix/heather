@@ -286,6 +286,9 @@ fn levenshtein_minimum_and_native_byte_distances() {
     // rewrites in the certified loop, including the one inside distance.
     for name in ["scan", "distance"] {
         let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
+        // One proof of the word passes and rule replay, used by both schemas.
+        assert_eq!(cert.matches("owned_plans::replay_words(").count(), 1, "{name}");
+        assert_eq!(cert.matches("place_replay_one_of(").count(), 2, "{name}");
         for (slot, rule) in [(46, "xor_or_mask"), (47, "masked_add_carries")] {
             assert!(cert.contains(&format!("Edit::Rule({slot},")), "{name} did not use {rule}");
         }

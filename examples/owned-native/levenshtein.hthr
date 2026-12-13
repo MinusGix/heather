@@ -34,16 +34,13 @@ owned fn scan(t: List<u64>, text: List<u8>, m: u64) → u64 {
     for b in text {
         let eq = t.nth(b.as_u64().toNat()).unwrap_or(0);
         let xv = eq | neg;
-        let overlap = eq & pos;
-        let sum = overlap + pos;
-        let delta = sum.bxor(pos);
-        // keep is the complement of the incoming horizontal plus mask.
-        // A shift fills its low bit with zero. The optimizer can bypass
-        // delta here and recover mh from the addition's carry bits.
-        let keep = ((delta | (eq | pos)) & neg.complement()) << 1;
-        let mh = (pos & (delta | eq)) << 1;
-        pos := mh | (xv.complement() & keep);
-        neg := keep.complement() & xv;
+        let xh = ((eq & pos) + pos).bxor(pos) | eq;
+        // Write the column equations directly. The standard word pass
+        // can use the complement of ph across the two updates.
+        let ph = ((neg | (xh | pos).complement()) << 1) | 1;
+        let mh = (pos & xh) << 1;
+        pos := mh | (xv | ph).complement();
+        neg := ph & xv;
     }
     // Sum the final differences from D(0, n) = n. Heather shifts by
     // the width to zero, so m = 64 selects every bit and m = 0 none.
