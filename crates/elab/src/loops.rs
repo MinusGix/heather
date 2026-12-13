@@ -985,6 +985,7 @@ impl<'a> Lift<'a> {
             state_ty.clone()
         };
         self.parts.push(Part::Decl(Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind: DeclKind::Fn,
             is_meta: false,
             is_evidence: false,
@@ -1242,6 +1243,7 @@ impl Lift<'_> {
             again
         };
         self.parts.push(Part::Decl(Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind: DeclKind::Fn,
             is_meta: false,
             is_interface: false, is_spec: false, partial: None,
@@ -1393,6 +1395,7 @@ impl Lift<'_> {
         };
         let fields: Vec<String> = vars.iter().map(|v| v.to_string()).chain(facts.iter().map(|f| f.name.clone())).collect();
         self.parts.push(Part::State(InductiveDecl {
+            visibility: heather_syntax::Visibility::Public,
             name: state.clone(),
             params: self.decl.tyvars.iter().map(|t| t.name.clone()).collect(),
             valparams: valparams.iter().map(|(n, t)| param(n, t.clone(), span)).collect(),
@@ -1515,6 +1518,7 @@ impl Lift<'_> {
         params.extend(captures.iter().map(|(n, t)| param(n, t.clone(), span)));
         params.push(param("__loop_s", state_ty.clone(), span));
         self.parts.push(Part::Decl(Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind: DeclKind::Fn,
             is_meta: false,
             is_interface: false, is_spec: false,
@@ -1719,6 +1723,7 @@ impl Lift<'_> {
             span: at,
         };
         let decl = |kind: DeclKind, name: &str, params: Vec<Param>, result: Ty, body: Expr| Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind,
             is_meta: false,
             is_interface: false, is_spec: false,
@@ -2156,6 +2161,7 @@ impl Lift<'_> {
         let branch = self.tested(cond, Expr { kind: ExprKind::Block(Box::new(again)), span: body.span }, &done, span);
         let result = Ty { kind: TyKind::Named { name: heather_syntax::MUTATED_RECORD.into(), args: vec![r.ty.clone(), o_ty] }, span };
         self.parts.push(Part::Decl(Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind: DeclKind::Fn,
             is_meta: false,
             is_interface: false, is_spec: false,
@@ -2247,6 +2253,7 @@ impl Lift<'_> {
                 };
                 let proof = call(var(heather_syntax::INDUCT_CASES, span), vec![cases], span);
                 self.parts.push(Part::Decl(Decl {
+                    visibility: heather_syntax::Visibility::Public,
                     kind: DeclKind::Theorem,
                     is_meta: false,
                     is_interface: false, is_spec: false,
@@ -2292,6 +2299,7 @@ impl Lift<'_> {
                 let goals = Expr { kind: ExprKind::Block(Box::new(Block { stmts: vec![], result: Box::new(var(crate::tested::KNOWN_GENERATED, span)), ons: vec![], span })), span };
                 let proof = call(var(heather_syntax::INDUCT_ALL_GOALS, span), vec![at(span), goals], span);
                 self.parts.push(Part::Decl(Decl {
+                    visibility: heather_syntax::Visibility::Public,
                     kind: DeclKind::Theorem,
                     is_meta: false,
                     is_interface: false, is_spec: false,
@@ -2365,6 +2373,7 @@ impl Lift<'_> {
     /// `record f#State { v₁: T₁, … }`, the state of a loop with several locals.
     fn push_state(&mut self, state: &str, vars: &[&str], tys: &[Ty], span: Span) {
         self.parts.push(Part::State(InductiveDecl {
+            visibility: heather_syntax::Visibility::Public,
             name: state.to_string(),
             params: self.decl.tyvars.iter().map(|t| t.name.clone()).collect(),
             valparams: vec![],
@@ -2931,6 +2940,7 @@ impl Lift<'_> {
             false => Expr { kind: ExprKind::Dot { recv: Box::new(gap), name: "toNat".into(), tyargs: vec![], args: Some(vec![]), named: vec![] }, span },
         };
         self.parts.push(Part::Decl(Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind: DeclKind::Fn,
             is_meta: false,
             is_interface: false, is_spec: false,
@@ -3273,6 +3283,7 @@ pub(crate) fn lower(decl: &Decl, tys: &dyn BinderTys, ranges: Ranges, free: bool
     };
     let rhs = Expr { kind: ExprKind::Block(Box::new(body.clone())), span: body.span };
     let unfold = Decl {
+        visibility: heather_syntax::Visibility::Public,
         kind: DeclKind::Theorem,
         is_meta: false,
         is_evidence: false,

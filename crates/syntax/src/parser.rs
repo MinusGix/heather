@@ -154,6 +154,17 @@ pub fn parse_file(src: &str) -> Result<File, ParseError> {
 
 pub(crate) fn parse_tokens(toks: Vec<Tok>) -> Result<File, ParseError> {
     let mut p = Parser::over(toks);
+    let mut pkg_private = false;
+    if p.at_kw("pkg") && matches!(p.nth(1), TokKind::Ident(m) if m == "module") {
+        p.bump();
+        p.bump();
+        p.expect(&TokKind::Semi, "`;` after `pkg module`")?;
+        pkg_private = true;
+    } else if p.at_kw("priv") && matches!(p.nth(1), TokKind::Ident(m) if m == "module") {
+        return p.err(
+            "use `pkg module;` for a package-private submodule, or `priv` on individual declarations",
+        );
+    }
     let mut items = Vec::new();
     // Imports come first, all of them (docs/language/modules-design.md §3.1). The
     // position rule is enforced here rather than in the elaborator because it
@@ -174,7 +185,7 @@ pub(crate) fn parse_tokens(toks: Vec<Tok>) -> Result<File, ParseError> {
             items.push(item);
         }
     }
-    Ok(File { items, section_typarams: p.section_typarams })
+    Ok(File { pkg_private, items, section_typarams: p.section_typarams })
 }
 
 /// The imports a source opens with, read without lexing or parsing anything
@@ -187,15 +198,46 @@ pub(crate) fn parse_tokens(toks: Vec<Tok>) -> Result<File, ParseError> {
 /// `parse_file`'s to report. A source that does not parse therefore still has the imports it
 /// opens with.
 pub fn leading_imports(src: &str) -> Vec<ImportItem> {
-    // An import holds one `;`, its last token, so until the first other item
-    // a token opens an item exactly when it is the first or follows a `;`.
+    // Allow an optional `pkg module;` header before the leading imports
+    // (`issues/package-internal-visibility.md`), peeking only the first 3
+    // tokens so a file starting with `pkg fn …` stops immediately.
+    let mut header_toks = 0usize;
+    let mut saw_pkg = false;
+    let mut in_pkg_header = false;
     let mut opens_item = true;
     let toks = lex_while(src, |tok| {
+        if header_toks == 0 && matches!(&tok.kind, TokKind::Ident(k) if k == "pkg") {
+            header_toks = 1;
+            saw_pkg = true;
+            opens_item = false;
+            return true;
+        }
+        if header_toks == 1 && saw_pkg {
+            header_toks = 2;
+            if matches!(&tok.kind, TokKind::Ident(k) if k == "module") {
+                in_pkg_header = true;
+                return true;
+            }
+            return false;
+        }
+        if in_pkg_header {
+            in_pkg_header = false;
+            opens_item = matches!(tok.kind, TokKind::Semi);
+            return opens_item;
+        }
+        header_toks = 3;
         let goes_on = !opens_item || matches!(&tok.kind, TokKind::Ident(k) if k == "import" || k == "export");
         opens_item = matches!(tok.kind, TokKind::Semi);
         goes_on
     });
     let mut p = Parser::over(toks);
+    if p.at_kw("pkg") && matches!(p.nth(1), TokKind::Ident(m) if m == "module") {
+        p.bump();
+        p.bump();
+        if p.expect(&TokKind::Semi, "`;`").is_err() {
+            return Vec::new();
+        }
+    }
     let mut imports = Vec::new();
     while p.at_kw("import") || p.at_kw("export") {
         let Ok(import) = p.import() else { break };
@@ -1446,6 +1488,29 @@ impl Parser {
     /// telescope to each. The elaborator consequently sees exactly the same
     /// `Param` representation as a written `:= infer` or `requires` binder.
     fn items(&mut self) -> R<Vec<Item>> {
+        if self.at_kw("priv") || self.at_kw("pkg") {
+            let is_pkg = self.at_kw("pkg");
+            if matches!(self.nth(1), TokKind::Ident(m) if m == "module") {
+                return self.err(if is_pkg {
+                    "`pkg module;` must come at the top of the file, before imports and declarations"
+                } else {
+                    "use `pkg module;` for a package-private submodule, or `priv` on individual declarations"
+                });
+            }
+            let vspan = self.bump().span;
+            let vis = if is_pkg { Visibility::Package } else { Visibility::Private };
+            let kw = if is_pkg { "pkg" } else { "priv" };
+            let parsed = self.items_inner()?;
+            let single = parsed.len() == 1;
+            return parsed
+                .into_iter()
+                .map(|item| apply_visibility(item, vis, kw, vspan, single))
+                .collect();
+        }
+        self.items_inner()
+    }
+
+    fn items_inner(&mut self) -> R<Vec<Item>> {
         if self.at_kw("assuming") {
             self.assuming_items()
         } else if self.at_kw("section") {
@@ -1576,6 +1641,7 @@ impl Parser {
             }
         };
         Ok(Some(Decl {
+            visibility: d.visibility,
             kind: DeclKind::Theorem,
             is_meta: false,
             is_evidence: true,
@@ -2082,7 +2148,7 @@ impl Parser {
         if self.at_kw("record") {
             let record = self.record()?;
             let span = start.join(record.span);
-            return Ok(Item::PrefixedRecord(PrefixedRecordItem { generator, record, span }));
+            return Ok(Item::PrefixedRecord(PrefixedRecordItem { visibility: Visibility::Public, generator, record, span }));
         }
         if let TokKind::Ident(w) = self.peek()
             && matches!(w.as_str(), "inductive" | "codata" | "class" | "instance")
@@ -2133,7 +2199,7 @@ impl Parser {
             });
         }
         let span = start.join(decl.span);
-        Ok(Item::Prefixed(PrefixedItem { generator, decl, span }))
+        Ok(Item::Prefixed(PrefixedItem { visibility: Visibility::Public, generator, decl, span }))
     }
 
     /// `class C<A> extends P<A>, Q<A> { f: T, … }`
@@ -2206,7 +2272,7 @@ impl Parser {
             self.bump();
         }
         let end = self.expect(&TokKind::RBrace, "`}` (field list)")?;
-        Ok(ClassDecl { name, params, kinds, outs, valparams, extends, fields, spec_fields, span: start.join(end) })
+        Ok(ClassDecl { visibility: Visibility::Public, name, params, kinds, outs, valparams, extends, fields, spec_fields, span: start.join(end) })
     }
 
     /// `fn view(self a: A, b: B) → V` in a class body: the field
@@ -3167,6 +3233,7 @@ impl Parser {
             let zero = Expr { kind: ExprKind::Num(Numeral::ZERO), span: fspan };
             let stmt = op_call("<", OpFixity::Infix, vec![zero, project(&field)], fspan);
             self.record_facts.push(Decl {
+                visibility: Visibility::Public,
                 kind: DeclKind::Theorem,
                 is_meta: false,
                 is_evidence: true,
@@ -3188,6 +3255,7 @@ impl Parser {
         }
         let ctor = CtorDecl { name: name.clone(), fields, result: None, span };
         Ok(InductiveDecl {
+            visibility: Visibility::Public,
             name,
             params,
             valparams,
@@ -3484,6 +3552,7 @@ impl Parser {
         }
         let end = self.expect(&TokKind::RBrace, "`}` (constructor list)")?;
         Ok(InductiveDecl {
+            visibility: Visibility::Public,
             name,
             params,
             valparams,
@@ -4179,7 +4248,7 @@ impl Parser {
         crate::imperative::reject_residue(&body)?;
         let (tyvars, params) = self.splice_sections(&name, name_span, tyvars, params, leading, &result)?;
         let span = start.join(body.span);
-        Ok(Decl { kind, is_meta, is_evidence, is_csimp, is_interface, is_spec: false, partial: None, value: false, elaborates, name, tyvars, params, result, return_view, decreases, depth, unfolding, body, span })
+        Ok(Decl { visibility: Visibility::Public, kind, is_meta, is_evidence, is_csimp, is_interface, is_spec: false, partial: None, value: false, elaborates, name, tyvars, params, result, return_view, decreases, depth, unfolding, body, span })
     }
 
     /// `&{p1, p2}` or `&` before a `fn`'s result type, or a return tuple's
@@ -4359,6 +4428,7 @@ impl Parser {
         } else { body };
         let (tyvars, params) = self.splice_sections(&name, name_span, tyvars, params, leading, &result)?;
         Ok(Decl {
+            visibility: Visibility::Public,
             kind: DeclKind::Fn,
             is_meta: false,
             is_evidence: false,
@@ -12137,6 +12207,97 @@ mod tests {
         let formatted = crate::fmt::format_source(src);
         assert_eq!(formatted, src);
         assert_eq!(crate::fmt::format_source(&formatted), formatted);
+    }
+
+    #[test]
+    fn visibility_modifiers_and_pkg_module_parse_and_format() {
+        let src = "pkg module;\n\
+                   import foo::bar;\n\
+                   priv fn secret() -> Nat { 0 }\n\
+                   pkg theorem helper(): 0 = 0 { refl }\n\
+                   pkg record Hidden { x: Nat }\n\
+                   priv class Internal<A> { f: A -> A }\n\
+                   pkg section<A> {\n\
+                       fn shared(x: A) -> A { x }\n\
+                       priv fn tighter(x: A) -> A { x }\n\
+                   }\n";
+        let imps = leading_imports(src);
+        assert_eq!(imps.len(), 1);
+        assert_eq!(imps[0].module, "foo::bar");
+
+        let file = parse_file(src).expect("parse visibility");
+        assert!(file.pkg_private);
+        let vis: Vec<_> = file.items.iter().map(|i| i.visibility()).collect();
+        assert_eq!(vis, vec![
+            Visibility::Public,  // import
+            Visibility::Private, // priv fn secret
+            Visibility::Package, // pkg theorem helper
+            Visibility::Package, // pkg record Hidden
+            Visibility::Private, // priv class Internal
+            Visibility::Package, // pkg section -> shared
+            Visibility::Private, // pkg section -> priv fn tighter
+        ]);
+
+        // Leading `pkg fn` (not `pkg module;`) does not confuse `leading_imports`.
+        assert!(leading_imports("pkg fn f() -> Nat { 0 }\n").is_empty());
+
+        // Refused placements.
+        for bad in [
+            "priv module;\nfn f() -> Nat { 0 }",
+            "import a;\npkg module;\nfn f() -> Nat { 0 }",
+            "priv import a;\n",
+            "pkg instance Foo<Nat> { }",
+            "priv designation + at Nat := add",
+        ] {
+            assert!(parse_file(bad).is_err(), "expected parse error for: {bad}");
+        }
+
+        // Formatter keeps `pkg module;` and `priv`/`pkg` clean and idempotent.
+        let formatted = crate::fmt::format_source(src);
+        assert_eq!(crate::fmt::format_source(&formatted), formatted);
+    }
+}
+
+fn apply_visibility(item: Item, vis: Visibility, kw: &str, vspan: Span, widen_span: bool) -> R<Item> {
+    let pick = |cur: Visibility| if cur == Visibility::Public { vis } else { cur };
+    let join = |sp: Span| if widen_span { vspan.join(sp) } else { sp };
+    match item {
+        Item::Decl(mut d) => {
+            d.visibility = pick(d.visibility);
+            d.span = join(d.span);
+            Ok(Item::Decl(d))
+        }
+        Item::Inductive(mut i) => {
+            i.visibility = pick(i.visibility);
+            i.span = join(i.span);
+            Ok(Item::Inductive(i))
+        }
+        Item::Class(mut c) => {
+            c.visibility = pick(c.visibility);
+            c.span = join(c.span);
+            Ok(Item::Class(c))
+        }
+        Item::Prefixed(mut p) => {
+            let v = pick(p.visibility);
+            p.visibility = v;
+            p.decl.visibility = v;
+            p.span = join(p.span);
+            Ok(Item::Prefixed(p))
+        }
+        Item::PrefixedRecord(mut p) => {
+            let v = pick(p.visibility);
+            p.visibility = v;
+            p.record.visibility = v;
+            p.span = join(p.span);
+            Ok(Item::PrefixedRecord(p))
+        }
+        other => Err(ParseError {
+            msg: format!(
+                "`{kw}` applies to declarations (`fn`, `theorem`, `def`, `axiom`, `inductive`, \
+                 `codata`, `record`, `class`, `section`) — not to this item"
+            ),
+            span: vspan.join(other.span()),
+        }),
     }
 }
 

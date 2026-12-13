@@ -355,6 +355,7 @@ fn mentions(block: &Block, base: &str, full: &str) -> bool {
 
 fn theorem(decl: &Decl, name: String, lhs: Expr, rhs: Expr, span: Span) -> Decl {
     Decl {
+        visibility: heather_syntax::Visibility::Public,
         kind: DeclKind::Theorem,
         is_meta: false,
         is_evidence: false,

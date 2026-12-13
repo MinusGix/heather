@@ -292,6 +292,7 @@ fn record_of(
     };
     let tyvars: Vec<String> = d.tyvars.iter().filter(|a| mentioned(&a.name)).map(|a| a.name.clone()).collect();
     let record = InductiveDecl {
+        visibility: d.visibility,
         name: name.to_string(),
         params: tyvars.clone(),
         valparams: record_params,

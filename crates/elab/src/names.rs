@@ -20,7 +20,7 @@
 use std::collections::HashMap;
 use heather_kernel::rc::Rc;
 
-use heather_syntax::Decl;
+use heather_syntax::{Decl, Visibility};
 
 use super::ParamMeta;
 use crate::layered::{Layer, Layered, NameMap, NameSet, index_hash};
@@ -154,6 +154,52 @@ pub fn module_leaf(canonical: &str) -> &str {
     canonical.rsplit('/').next().unwrap_or(canonical)
 }
 
+/// The enclosing package root of a canonical module name (`"regex"` for both
+/// `"regex"` and `"regex/dfa"`, `"nat"` for `"nat"`).
+pub fn package_of(canonical: &str) -> &str {
+    canonical.split('/').next().unwrap_or(canonical)
+}
+
+/// Whether a declaration owned by `owner` with visibility `vis` may be
+/// referenced from `viewer`.
+pub(crate) fn vis_allows(vis: Visibility, owner: &str, viewer: &str) -> bool {
+    match vis {
+        Visibility::Public => true,
+        Visibility::Package => package_of(owner) == package_of(viewer),
+        Visibility::Private => owner == viewer,
+    }
+}
+
+/// User-facing diagnostic when a name is declared in an imported/reached module
+/// but inaccessible due to `priv` or `pkg` visibility.
+pub(crate) fn inaccessible_msg(name: &str, owner: &str, vis: Visibility, viewer: &str) -> String {
+    match vis {
+        Visibility::Private => format!(
+            "`{name}` is `priv` in `{}` and cannot be accessed from `{}`",
+            surface_module_name(owner),
+            surface_module_name(viewer),
+        ),
+        Visibility::Package => format!(
+            "`{name}` is `pkg`-private to package `{}` (declared in `{}`) and cannot be accessed from `{}`",
+            package_of(owner),
+            surface_module_name(owner),
+            surface_module_name(viewer),
+        ),
+        Visibility::Public => format!("`{name}` is inaccessible"),
+    }
+}
+
+/// User-facing diagnostic when an external module tries to import or reference
+/// a `pkg module;` submodule from outside its package.
+pub(crate) fn pkg_module_msg(target: &str, viewer: &str) -> String {
+    let pkg = package_of(target);
+    format!(
+        "module `{}` is `pkg`-private to package `{pkg}` and cannot be accessed from `{}` (import `{pkg}` instead)",
+        surface_module_name(target),
+        surface_module_name(viewer),
+    )
+}
+
 /// Format an internal qualified key (`"regex/dfa::Dfa::run"`) for user-facing
 /// diagnostics (`"regex::dfa::Dfa::run"`).
 pub fn display_key(key: &str) -> String {
@@ -190,6 +236,9 @@ impl ImportSpec {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Scope {
     pub module: String,
+    /// True when this module opens with `pkg module;` — external packages
+    /// cannot import it or reference it via written paths.
+    pub pkg_private: bool,
     pub imports: Vec<ImportSpec>,
     /// The modules the source's paths name without importing them
     /// (`fs::read`, docs/language/modules-design.md §3.8): in this module's
@@ -208,6 +257,7 @@ impl Scope {
     pub fn new(module: impl Into<String>) -> Self {
         Scope {
             module: module.into(),
+            pkg_private: false,
             imports: Vec::new(),
             paths: Vec::new(),
             tactics: Vec::new(),
@@ -247,6 +297,7 @@ struct NameEntry {
     /// Canonical declaration module; `module` may be a reexporting facade.
     origin: String,
     kind: NameKind,
+    vis: Visibility,
 }
 
 /// Name → every declaration of it, across all modules elaborated so far.
@@ -452,6 +503,7 @@ pub(crate) struct GlobalRegistration {
     pub(crate) params: Rc<Vec<ParamMeta>>,
     pub(crate) member_base: Option<String>,
     pub(crate) surface: Rc<LazyDecl>,
+    pub(crate) vis: Visibility,
 }
 
 /// The result of resolving one written name against one scope.
@@ -512,7 +564,7 @@ pub(crate) fn split_qual(name: &str) -> Option<(&str, &str)> {
 }
 
 impl NameIndex {
-    pub fn insert(&mut self, module: &str, name: &str, kind: NameKind) {
+    pub fn insert(&mut self, module: &str, name: &str, kind: NameKind, vis: Visibility) {
         self.by_name
             .entry(name.to_string())
             .or_default()
@@ -520,6 +572,7 @@ impl NameIndex {
                 module: module.to_string(),
                 origin: module.to_string(),
                 kind,
+                vis,
             });
     }
 
@@ -553,6 +606,10 @@ impl Names {
 
     pub(crate) fn has_module(&self, module: &str) -> bool {
         self.module_scope(module).is_some()
+    }
+
+    pub(crate) fn is_pkg_private_module(&self, module: &str) -> bool {
+        self.module_scope(module).is_some_and(|s| s.pkg_private)
     }
 
     /// Is `module` this file's own, or in its import closure: imported, or
@@ -685,14 +742,14 @@ impl Names {
         seen
     }
 
-    /// Every name `module` makes visible bare to an importer: its own
-    /// declarations and the names it reexports, sorted. What `export
+    /// Every public name `module` makes visible bare to an importer: its own
+    /// public declarations and the names it reexports, sorted. What `export
     /// import module;` reexports (docs/language/modules-design.md §3.7).
     pub(crate) fn visible_from(&self, module: &str) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for layer in self.tables.layers() {
             for (name, entries) in &layer.index.by_name {
-                if entries.iter().any(|e| e.module == module) {
+                if entries.iter().any(|e| e.module == module && e.vis == Visibility::Public) {
                     out.push(name.clone());
                 }
             }
@@ -766,11 +823,18 @@ impl Names {
         written.rsplit_once("::").map_or(written, |(_, b)| b)
     }
 
-    /// Original owner of a public name, including a transitive reexport.
+    /// Original owner of a name declared in or reexported by `module`.
     pub(crate) fn origin(&self, module: &str, name: &str) -> Option<&str> {
         note(name);
         self.tables.find(NAMES, name, |layer| layer.index.entries(name).iter()
             .find(|e| e.module == module).map(|e| e.origin.as_str()))
+    }
+
+    /// `(origin, visibility)` of `name` as declared in or reexported by `module`.
+    pub(crate) fn visibility_in(&self, module: &str, name: &str) -> Option<(&str, Visibility)> {
+        note(name);
+        self.tables.find(NAMES, name, |layer| layer.index.entries(name).iter()
+            .find(|e| e.module == module).map(|e| (e.origin.as_str(), e.vis)))
     }
 
     /// Replay must validate aliases against the already accepted dependency world.
@@ -779,7 +843,8 @@ impl Names {
         for import in &scope.imports {
             for name in &import.exported {
                 if import.module == scope.module { return false; }
-                let Some(origin) = self.origin(&import.module, name) else { return false; };
+                let Some((origin, vis)) = self.visibility_in(&import.module, name) else { return false; };
+                if vis != Visibility::Public { return false; }
                 if let Some(previous) = exported.insert(name, origin)
                     && previous != origin { return false; }
                 if let Some(previous) = self.origin(&scope.module, name)
@@ -824,9 +889,9 @@ impl Names {
         })
     }
 
-    pub(crate) fn insert_current(&mut self, name: &str, kind: NameKind) {
+    pub(crate) fn insert_current(&mut self, name: &str, kind: NameKind, vis: Visibility) {
         let current = self.tables.current_mut();
-        current.index.insert(&self.scope.module, name, kind);
+        current.index.insert(&self.scope.module, name, kind, vis);
         // A record declared in a type's namespace, `record Target::Held(…)`,
         // is reached through a receiver as a `fn Target::m` is
         // (issues/record-in-type-namespace.md). Read off the name, so a module
@@ -870,7 +935,12 @@ impl Names {
                         NameKind::Ctor => 2,
                         NameKind::Meta => 3,
                     };
-                    seen.push((e.module.clone(), e.origin.clone(), kind));
+                    let vis_bits = match e.vis {
+                        Visibility::Public => 0,
+                        Visibility::Package => 1,
+                        Visibility::Private => 2,
+                    };
+                    seen.push((e.module.clone(), e.origin.clone(), kind | (vis_bits << 4)));
                 }
             }
         }
@@ -982,13 +1052,14 @@ impl Names {
             params,
             member_base,
             surface,
+            vis,
         } = reg;
         debug_assert!(self.global(&key).is_none());
         debug_assert!(self.global_name_at(abs).is_none());
         let current = self.tables.current_mut();
         current
             .index
-            .insert(&self.scope.module, &name, NameKind::Global);
+            .insert(&self.scope.module, &name, NameKind::Global, vis);
         current.by_abs.insert(abs, key.clone());
         if let Some(base) = &member_base
             && params.iter().any(|p| p.searches_context())
@@ -1055,13 +1126,15 @@ fn resolve_kinds(
         return resolve_bare_kinds(names, scope, name, kinds);
     };
     let is_visible = |m: &str| {
-        m == scope.module
-            || scope.imports_module(m)
-            || m == PRELUDE_MODULE
-            || common_reaches(names, scope, m)
-            || closure_reaches(names, scope, m)
+        !(names.is_pkg_private_module(m) && package_of(m) != package_of(&scope.module))
+            && (m == scope.module
+                || scope.imports_module(m)
+                || m == PRELUDE_MODULE
+                || common_reaches(names, scope, m)
+                || closure_reaches(names, scope, m))
     };
     let mut saw_visible_module = false;
+    let mut restricted: Option<String> = None;
 
     // 1a. Multi-segment full module paths (`regex::dfa::Dfa::run`,
     // `c0::k0_5::conv::step`): test prefixes from longest to shortest so
@@ -1086,9 +1159,16 @@ fn resolve_kinds(
             let canon = canonical_module_name(prefix);
             if is_visible(&canon) {
                 saw_visible_module = true;
-                if let Some(origin) = names.origin(&canon, rest) {
+                if let Some((origin, vis)) = names.visibility_in(&canon, rest) {
+                    if !vis_allows(vis, origin, &scope.module) {
+                        return NameRes::Restricted(inaccessible_msg(name, origin, vis, &scope.module));
+                    }
                     return NameRes::Found(origin.to_string());
                 }
+            } else if names.is_pkg_private_module(&canon)
+                && package_of(&canon) != package_of(&scope.module)
+            {
+                restricted.get_or_insert_with(|| pkg_module_msg(&canon, &scope.module));
             }
         }
     }
@@ -1100,6 +1180,10 @@ fn resolve_kinds(
     let exact_visible = is_visible(qual);
     if exact_visible {
         short_mods.push(qual);
+    } else if names.is_pkg_private_module(qual)
+        && package_of(qual) != package_of(&scope.module)
+    {
+        restricted.get_or_insert_with(|| pkg_module_msg(qual, &scope.module));
     }
     for imp in &scope.imports {
         if imp.short_qualifier() == qual && !short_mods.contains(&imp.module.as_str()) {
@@ -1117,18 +1201,22 @@ fn resolve_kinds(
     if short_mods.len() == 1 {
         let m = short_mods[0];
         saw_visible_module = true;
-        if let Some(origin) = names.origin(m, base) {
-            // ... unless a visible module also declares the whole string as a
-            // member — `f::pos` of a function `f` named like the module `f`
-            // (issues/function-owned-members.md). A function shares a module's
-            // lower-case spelling, so the module path winning here would let the
-            // module growing a `pos` silently reinterpret a member reference. Two
-            // readings are an ambiguity, as everywhere else; the member's own
-            // module comes first so the advice's `m::f::pos` reaches it.
-            if let NameRes::Found(mm) = resolve_bare_kinds(names, scope, name, kinds) {
-                return NameRes::Ambiguous(vec![mm, m.to_string()]);
+        if let Some((origin, vis)) = names.visibility_in(m, base) {
+            if !vis_allows(vis, origin, &scope.module) {
+                restricted.get_or_insert_with(|| inaccessible_msg(name, origin, vis, &scope.module));
+            } else {
+                // ... unless a visible module also declares the whole string as a
+                // member — `f::pos` of a function `f` named like the module `f`
+                // (issues/function-owned-members.md). A function shares a module's
+                // lower-case spelling, so the module path winning here would let the
+                // module growing a `pos` silently reinterpret a member reference. Two
+                // readings are an ambiguity, as everywhere else; the member's own
+                // module comes first so the advice's `m::f::pos` reaches it.
+                if let NameRes::Found(mm) = resolve_bare_kinds(names, scope, name, kinds) {
+                    return NameRes::Ambiguous(vec![mm, m.to_string()]);
+                }
+                return NameRes::Found(origin.to_string());
             }
-            return NameRes::Found(origin.to_string());
         }
     } else if short_mods.len() > 1 {
         saw_visible_module = true;
@@ -1138,10 +1226,14 @@ fn resolve_kinds(
         // module gaining a name later cannot turn a hit into another hit).
         let mut distinct_origins: Vec<&str> = Vec::new();
         for &m in &short_mods {
-            if let Some(origin) = names.origin(m, base)
-                && !distinct_origins.contains(&origin)
-            {
-                distinct_origins.push(origin);
+            if let Some((origin, vis)) = names.visibility_in(m, base) {
+                if !vis_allows(vis, origin, &scope.module) {
+                    restricted.get_or_insert_with(|| inaccessible_msg(name, origin, vis, &scope.module));
+                    continue;
+                }
+                if !distinct_origins.contains(&origin) {
+                    distinct_origins.push(origin);
+                }
             }
         }
         if !distinct_origins.is_empty() {
@@ -1170,7 +1262,10 @@ fn resolve_kinds(
     match resolve_bare_kinds(names, scope, name, kinds) {
         NameRes::Found(m) => return NameRes::Found(m),
         NameRes::Ambiguous(origins) => return NameRes::Ambiguous(origins),
-        NameRes::NotFound | NameRes::NoSuchQualifier(_) | NameRes::Restricted(_) => {}
+        NameRes::Restricted(msg) => {
+            restricted.get_or_insert(msg);
+        }
+        NameRes::NotFound | NameRes::NoSuchQualifier(_) => {}
     }
     // `List::map` where `List` is visible only through a facade's export
     // (`common`'s `export list::{List}`): exporting a type exports the
@@ -1181,9 +1276,15 @@ fn resolve_kinds(
     // name as every other lookup does.
     if let Some(ref origin) = qual_origin
         && names.entries(qual).any(|e| e.origin == *origin && e.module != *origin && scope.imports_module(&e.module))
-        && names.entries(name).any(|e| e.module == *origin && e.origin == *origin && (kinds.is_empty() || kinds.contains(&e.kind)))
     {
-        return NameRes::Found(qual_origin.unwrap());
+        for e in names.entries(name) {
+            if e.module == *origin && e.origin == *origin && (kinds.is_empty() || kinds.contains(&e.kind)) {
+                if vis_allows(e.vis, &e.origin, &scope.module) {
+                    return NameRes::Found(origin.clone());
+                }
+                restricted.get_or_insert_with(|| inaccessible_msg(name, &e.origin, e.vis, &scope.module));
+            }
+        }
     }
     // `List::byte_within` where `List` is visible and the member is declared
     // in a module only the closure reaches (`rt`, imported by `runtime`): a
@@ -1201,6 +1302,10 @@ fn resolve_kinds(
                 && !extra.iter().any(|(o, _)| *o == e.origin)
                 && closure_reaches(names, scope, &e.module)
             {
+                if !vis_allows(e.vis, &e.origin, &scope.module) {
+                    restricted.get_or_insert_with(|| inaccessible_msg(name, &e.origin, e.vis, &scope.module));
+                    continue;
+                }
                 let pair = (e.origin.as_str(), e.module.as_str());
                 if first.is_none() {
                     first = Some(pair);
@@ -1219,6 +1324,9 @@ fn resolve_kinds(
                 return NameRes::Ambiguous(out);
             }
         }
+    }
+    if let Some(msg) = restricted {
+        return NameRes::Restricted(msg);
     }
     if saw_visible_module {
         return NameRes::NotFound;
@@ -1361,6 +1469,7 @@ fn resolve_bare_kinds(names: &Names, scope: &Scope, name: &str, kinds: &[NameKin
     let mut local_origin: Option<&str> = None;
     let mut hit_first: Option<(&str, &str)> = None;
     let mut hit_extra: Vec<(&str, &str)> = Vec::new();
+    let mut first_restricted: Option<(&str, Visibility)> = None;
 
     for e in names.entries(name) {
         if !kinds.is_empty() && !kinds.contains(&e.kind) {
@@ -1376,6 +1485,12 @@ fn resolve_bare_kinds(names: &Names, scope: &Scope, name: &str, kinds: &[NameKin
                     break;
                 }
             }
+        }
+        if !vis_allows(e.vis, &e.origin, &scope.module) {
+            if imported {
+                first_restricted.get_or_insert((e.origin.as_str(), e.vis));
+            }
+            continue;
         }
         if is_listed {
             let pair = (e.origin.as_str(), e.module.as_str());
@@ -1424,7 +1539,10 @@ fn resolve_bare_kinds(names: &Names, scope: &Scope, name: &str, kinds: &[NameKin
         return NameRes::Found(origin.to_string());
     }
     match hit_first {
-        None => NameRes::NotFound,
+        None => match first_restricted {
+            Some((origin, vis)) => NameRes::Restricted(inaccessible_msg(name, origin, vis, &scope.module)),
+            None => NameRes::NotFound,
+        },
         Some(first) if hit_extra.is_empty() => NameRes::Found(first.0.to_string()),
         Some(first) => {
             let mut out = Vec::with_capacity(1 + hit_extra.len());
@@ -1594,8 +1712,8 @@ mod layered_tests {
         for i in 0..64 {
             let module = format!("m{i}");
             names.enter_scope(Scope::new(&module));
-            names.insert_current("shared", NameKind::Global);
-            names.insert_current(&format!("only_{i}"), NameKind::Global);
+            names.insert_current("shared", NameKind::Global, Visibility::Public);
+            names.insert_current(&format!("only_{i}"), NameKind::Global, Visibility::Public);
         }
 
         let image = names.semantic_snapshot();
@@ -1610,7 +1728,7 @@ mod layered_tests {
         let mut suffix = image.clone();
         suffix.enter_scope(Scope::new("m63"));
         assert!(image.tables.shares_sealed_with(&suffix.tables));
-        suffix.insert_current("suffix", NameKind::Global);
+        suffix.insert_current("suffix", NameKind::Global, Visibility::Public);
         assert!(image.tables.shares_sealed_with(&suffix.tables));
         assert!(image.tables.current().is_empty());
         assert_eq!(suffix.tables.current().index.entries("suffix").len(), 1);

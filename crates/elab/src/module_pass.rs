@@ -100,7 +100,8 @@ impl ModulePassMut<'_> {
         plan: &ItemPlan,
     ) -> R<()> {
         self.pass.container_at.set(idx);
-        match item {
+        let prev_vis = self.pass.decl_visibility.replace(item.visibility());
+        let res = match item {
             Item::Decl(d) => match plan.in_group.get(&idx) {
                 Some(&g) if plan.groups[g][0] == idx => {
                     let members: Vec<&Decl> = plan.groups[g]
@@ -110,6 +111,10 @@ impl ModulePassMut<'_> {
                             _ => unreachable!("a group holds declarations"),
                         })
                         .collect();
+                    // Mutual groups can mix `priv`/`pkg`/`pub` members: clear
+                    // the ambient item visibility so each member uses its own
+                    // `decl.visibility`.
+                    self.pass.decl_visibility.set(heather_syntax::Visibility::Public);
                     match plan.kinds[g] {
                         GroupKind::Structural => {
                             self.session_transaction(|me| me.elab_structural_group(&members))
@@ -156,7 +161,9 @@ impl ModulePassMut<'_> {
             Item::Prefixed(p) => HostMut(self).elab_prefixed(p),
             Item::PrefixedRecord(p) => HostMut(self).elab_prefixed_record(p),
             Item::Import(_) => Ok(()),
-        }
+        };
+        self.pass.decl_visibility.set(prev_vis);
+        res
     }
 
     /// Run `f` with the kernel gate inline, restoring the configured width
@@ -302,6 +309,7 @@ impl ModulePassMut<'_> {
             .module_scope(module)
             .cloned()
             .unwrap_or_else(|| Scope::new(module));
+        scope.pkg_private |= file.pkg_private;
         let mut written: Vec<(String, bool)> = Vec::new();
         let mut written_tactics: Vec<String> = Vec::new();
         // §3.9: the names whole-module exports (`export import m;`) gave, as
@@ -323,6 +331,14 @@ impl ModulePassMut<'_> {
                         "unknown module `{}`: it is not in this run's import closure",
                         imp.module
                     ),
+                    imp.module_span,
+                );
+            }
+            if self.names.is_pkg_private_module(&imp_module)
+                && crate::names::package_of(&imp_module) != crate::names::package_of(module)
+            {
+                return err(
+                    crate::names::pkg_module_msg(&imp_module, module),
                     imp.module_span,
                 );
             }
@@ -382,6 +398,26 @@ impl ModulePassMut<'_> {
                 }
                 if !self.names.declares(&imp_module, n) {
                     return err(format!("`{}` declares no `{n}`", imp.module), *nspan);
+                }
+                if let Some((origin, vis)) = self.names.visibility_in(&imp_module, n) {
+                    if imp.reexport && vis != heather_syntax::Visibility::Public {
+                        let kw = vis.keyword().unwrap_or("priv");
+                        return err(
+                            format!(
+                                "cannot export `{n}` from `{}`: it is `{kw}`-private in `{}` \
+                                 (remove `{kw}` to make it part of the public API)",
+                                imp.module,
+                                surface_module_name(origin),
+                            ),
+                            *nspan,
+                        );
+                    }
+                    if !imp.reexport && !crate::names::vis_allows(vis, origin, module) {
+                        return err(
+                            crate::names::inaccessible_msg(n, origin, vis, module),
+                            *nspan,
+                        );
+                    }
                 }
                 if let Some(other) = scope
                     .imports
@@ -509,7 +545,9 @@ impl ModulePassMut<'_> {
                     break;
                 }
                 if canon != module && self.names.has_module(&canon) {
-                    if !scope.imports_module(&canon)
+                    if !(self.names.is_pkg_private_module(&canon)
+                        && crate::names::package_of(&canon) != crate::names::package_of(module))
+                        && !scope.imports_module(&canon)
                         // A path to a tactic-only import is read inside a `by`.
                         && !scope.tactics.contains(&canon)
                         && !scope.paths.contains(&canon)

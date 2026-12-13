@@ -253,7 +253,10 @@ Follow four rules of thumb:
   closure-wide member resolution (`v.lemma`, `T::lemma`, `modules-design.md` §3.7)
   rather than hunting internal submodules.
 - Internal submodules live under `<pkg>/` with short, prefix-free filenames
-  (`regex/dfa.hthr`, `c0/k0_5/conv/sound.hthr`, `ownership/placement/store_shape.hthr`).
+  (`regex/dfa.hthr`, `c0/k0_5/conv/sound.hthr`, `ownership/placement/store_shape.hthr`),
+  and may open with `pkg module;` (or mark individual items `pkg` / `priv`) so
+  external packages cannot bypass `<pkg>.hthr` to depend on internal helpers
+  (`docs/language/modules.md` §7.4).
 
 ### 5.2 Grouping Folders Stay Invisible
 

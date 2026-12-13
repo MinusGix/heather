@@ -7464,6 +7464,7 @@ impl HostMut<'_> {
             None => leaf_ty(n),
         };
         let decl = Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind: if m.theorem { DeclKind::Theorem } else { DeclKind::Fn },
             is_meta: false,
             is_evidence: false,

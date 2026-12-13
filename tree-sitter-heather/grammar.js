@@ -88,7 +88,10 @@ module.exports = grammar({
   ],
 
   rules: {
-    source_file: $ => repeat($._item),
+    source_file: $ => seq(optional($.module_header), repeat($._item)),
+
+    module_header: $ => seq('pkg', 'module', ';'),
+    visibility_modifier: $ => choice('priv', 'pkg'),
 
     _item: $ => choice(
       $.import_declaration,
@@ -128,6 +131,7 @@ module.exports = grammar({
     ),
 
     function_declaration: $ => seq(
+      optional(field('visibility', $.visibility_modifier)),
       // `partial fn`, `partial(E) fn`: a function that may not return
       // (docs/language/partial-functions-design.md §4).
       // `spec fn`: specification-only (docs/language/spec-functions-design.md).
@@ -155,6 +159,7 @@ module.exports = grammar({
     returned_view: $ => prec(PREC.PREFIX, seq('&', optional(seq('{', commaSep($._expression), '}')))),
 
     theorem_declaration: $ => seq(
+      optional(field('visibility', $.visibility_modifier)),
       optional(choice('evidence', 'csimp')), 'theorem', field('name', $._qualified_name),
       optional($.type_parameters), optional($.requires_clause),
       field('parameters', $.parameter_list),
@@ -163,6 +168,7 @@ module.exports = grammar({
     ),
 
     axiom_declaration: $ => seq(
+      optional(field('visibility', $.visibility_modifier)),
       'axiom', field('name', $._qualified_name),
       optional($.type_parameters), optional($.requires_clause),
       field('parameters', $.parameter_list),
@@ -170,6 +176,7 @@ module.exports = grammar({
     ),
 
     inductive_declaration: $ => seq(
+      optional(field('visibility', $.visibility_modifier)),
       choice('inductive', 'codata'), field('name', $.identifier), optional($.type_parameters),
       optional($.value_parameters), optional($.varies_clause),
       optional(seq(':', field('index', $._expression))),
@@ -177,6 +184,7 @@ module.exports = grammar({
     ),
 
     record_declaration: $ => seq(
+      optional(field('visibility', $.visibility_modifier)),
       'record', field('name', $._qualified_name), optional($.type_parameters),
       optional($.value_parameters), optional($.varies_clause),
       optional(seq('extends', commaSep1($.parent_record_reference))),
@@ -197,6 +205,7 @@ module.exports = grammar({
     varies_clause: $ => seq('varies', field('parameter', $.identifier)),
 
     class_declaration: $ => seq(
+      optional(field('visibility', $.visibility_modifier)),
       'class', field('name', $.identifier), optional($.type_parameters),
       optional($.value_parameters),
       optional(seq('extends', commaSep1($.parent_class_reference))),
@@ -234,6 +243,7 @@ module.exports = grammar({
     // (docs/metaprogramming/value-definitions-design.md §2). The annotation stops at `=`, as
     // a `let`'s does.
     value_declaration: $ => seq(
+      optional(field('visibility', $.visibility_modifier)),
       optional('spec'), 'def', field('name', $._qualified_name), optional($.type_parameters),
       optional(seq(':', field('type', $._annotation_type))), '=', field('value', $._expression), ';',
     ),
@@ -242,6 +252,7 @@ module.exports = grammar({
     // a declaration under a prefix generator
     // (docs/metaprogramming/value-definitions-design.md §3).
     prefixed_declaration: $ => seq(
+      optional(field('visibility', $.visibility_modifier)),
       field('generator', $.identifier), optional(field('arguments', $.argument_list)),
       field('declaration', choice($.function_declaration, $.theorem_declaration, $.value_declaration, $.record_declaration)),
     ),
@@ -257,6 +268,7 @@ module.exports = grammar({
     // `section<A: C>(x: A) { fn … theorem … }` — a head spliced into every
     // member's (docs/language/sections-design.md).
     section_declaration: $ => seq(
+      optional(field('visibility', $.visibility_modifier)),
       'section', optional($.type_parameters), optional($.requires_clause),
       optional(field('parameters', $.parameter_list)),
       field('body', seq('{', repeat(choice($.function_declaration, $.theorem_declaration, $.section_declaration)), '}')),

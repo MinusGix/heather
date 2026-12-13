@@ -279,6 +279,7 @@ fn replace_refl(e: Expr, leaf: &Expr) -> Expr {
 pub(crate) fn meaning_decl(decl: &Decl, proof: Expr) -> Decl {
     let span = decl.span;
     Decl {
+        visibility: heather_syntax::Visibility::Public,
         kind: DeclKind::Theorem,
         is_meta: false,
         is_evidence: false,

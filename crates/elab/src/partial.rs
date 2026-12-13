@@ -430,6 +430,7 @@ pub(crate) fn lower(decl: &Decl) -> R<Family> {
     };
     let tyargs: Vec<Ty> = decl.tyvars.iter().map(|t| named_ty(&t.name, vec![], span)).collect();
     let body_decl = Decl {
+        visibility: heather_syntax::Visibility::Public,
         kind: DeclKind::Fn,
         is_meta: false,
         is_evidence: false,
@@ -473,6 +474,7 @@ pub(crate) fn lower(decl: &Decl) -> R<Family> {
         Some(e) => cotree_ty(&b, e.clone(), span),
     };
     let wrapper = Decl {
+        visibility: heather_syntax::Visibility::Public,
         kind: DeclKind::Fn,
         is_meta: false,
         is_evidence: false,
@@ -508,6 +510,7 @@ pub(crate) fn lower(decl: &Decl) -> R<Family> {
         span,
     };
     let unfold = Decl {
+        visibility: heather_syntax::Visibility::Public,
         kind: DeclKind::Theorem,
         is_meta: false,
         is_evidence: false,

@@ -2151,6 +2151,7 @@ impl ClassesMut<'_> {
         }
         rec_valparams.extend(d.valparams.iter().cloned());
         let ind = InductiveDecl {
+            visibility: heather_syntax::Visibility::Public,
             name: d.name.clone(),
             params: rec_params,
             valparams: rec_valparams,
@@ -2968,6 +2969,7 @@ impl ClassesMut<'_> {
                     }
                 }
                 None => self.elab_class(&ClassDecl {
+                    visibility: heather_syntax::Visibility::Public,
                     name: name.clone(),
                     params: cparams.clone(),
                     kinds: vec![None; cparams.len()],
@@ -3646,6 +3648,7 @@ pub(crate) fn expand_instance_member(
     m: &Decl,
 ) -> Decl {
     Decl {
+        visibility: heather_syntax::Visibility::Public,
         kind: m.kind,
         is_meta: m.is_meta,
         is_evidence: m.is_evidence,
@@ -4804,6 +4807,7 @@ impl ClassesMut<'_> {
         span: Span,
     ) -> R<()> {
         let decl = Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind,
             is_meta: false,
             is_evidence: false,

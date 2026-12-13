@@ -603,6 +603,7 @@ fn whole_occurrence<'a>(
 fn members_decl(first: &str, heads: &[MemberHead]) -> InductiveDecl {
     let span = heads[0].decl.span;
     InductiveDecl {
+        visibility: heather_syntax::Visibility::Public,
         name: members_name(first),
         params: Vec::new(),
         valparams: Vec::new(),
@@ -736,6 +737,7 @@ fn family_decl(first: &str, heads: &[MemberHead]) -> R<(InductiveDecl, Vec<Membe
         span,
     };
     let decl = InductiveDecl {
+        visibility: heather_syntax::Visibility::Public,
         name: fam,
         params,
         valparams: Vec::new(),

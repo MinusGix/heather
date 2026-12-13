@@ -1406,3 +1406,67 @@ fn check_skips_tactic_only_modules_on_warm_cache_and_materializes_on_edit() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// CLI end-to-end check of `pkg module;`, `pkg`, and `priv` visibility across
+/// `<pkg>.hthr` + `<pkg>/` with `--cache` warm replay (`issues/package-internal-visibility.md`).
+#[test]
+fn check_enforces_pkg_and_priv_visibility_across_package_boundary() {
+    let root = std::env::temp_dir().join(format!("heather-pkg-vis-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let lib = root.join("lib");
+    let pkg_dir = lib.join("my_pkg");
+    let cache = root.join("cache");
+    std::fs::create_dir_all(&pkg_dir).unwrap();
+
+    std::fs::write(
+        pkg_dir.join("internal.hthr"),
+        "pkg module;\npriv fn secret() -> Nat { 2 }\npkg fn step(n: Nat) -> Nat { Succ(n) }\nfn api(n: Nat) -> Nat { step(n) }\nfn use_secret() -> Nat { secret() }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        lib.join("my_pkg.hthr"),
+        "export import my_pkg::internal;\ntheorem root_ok(): step(3) = 4 { refl }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("client.hthr"),
+        "import my_pkg;\ntheorem ok(): api(3) = 4 { refl }\ntheorem ok2(): use_secret() = 2 { refl }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("bad_client.hthr"),
+        "import my_pkg::internal;\nfn f() -> Nat { api(1) }\n",
+    )
+    .unwrap();
+
+    let run = |file: &str| {
+        Command::new(env!("CARGO_BIN_EXE_heather"))
+            .current_dir(&root)
+            .args([
+                "check",
+                "--no-daemon",
+                "--cache",
+                "--cache-dir",
+                cache.to_str().unwrap(),
+                "-L",
+                lib.to_str().unwrap(),
+                file,
+            ])
+            .output()
+            .expect("run heather")
+    };
+
+    // Cold and warm check of valid client succeed.
+    let c1 = run("client.hthr");
+    assert_eq!(c1.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&c1.stderr));
+    let c2 = run("client.hthr");
+    assert_eq!(c2.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&c2.stderr));
+
+    // External client trying to import `pkg module;` submodule is refused even on warm cache.
+    let bad = run("bad_client.hthr");
+    assert_ne!(bad.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&bad.stderr);
+    assert!(stderr.contains("`pkg`-private to package `my_pkg`"), "{stderr}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}

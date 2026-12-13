@@ -1057,3 +1057,137 @@ fn hierarchical_module_reexports_and_written_paths() {
     assert_eq!(report.axioms[0].path, ["client::use_it", "pkg::sub::wrapped", "pkg::sub::base"]);
 }
 
+/// Declaration-level (`priv`, `pkg`) and submodule-level (`pkg module;`)
+/// visibility (`issues/package-internal-visibility.md`):
+/// - `priv` is visible only in the declaring module;
+/// - `pkg` is visible across `<pkg>` and `<pkg>/*`, hidden outside `<pkg>`;
+/// - `pkg module;` forbids external imports and written paths while allowing
+///   `<pkg>` to re-export chosen public items through its facade;
+/// - neither `priv` nor `pkg` leaks into `export import`, closure members, or
+///   causes ambiguity with an external module's own names;
+/// - visibility survives `.hmi` delta replay and changes interface hashes.
+#[test]
+fn package_and_private_visibility_enforced_across_boundaries() {
+    let internal = "\
+        pkg module;\n\
+        priv fn secret() -> Nat { 2 }\n\
+        pkg fn shared_step(n: Nat) -> Nat { Succ(n) }\n\
+        record Boxed { n: Nat }\n\
+        fn Boxed::get(self b: Boxed) -> Nat { b.n }\n\
+        pkg fn Boxed::bump(self b: Boxed) -> Nat { Succ(b.n) }\n\
+        priv fn Boxed::hidden(self b: Boxed) -> Nat { b.n }\n\
+        fn make(n: Nat) -> Boxed { Boxed(shared_step(n)) }\n\
+        fn use_secret() -> Nat { secret() }\n\
+        priv fn collide() -> Nat { 99 }\n\
+        pkg fn pkg_collide() -> Nat { 88 }\n";
+
+    let sibling = "\
+        import pkg::internal::{shared_step};\n\
+        theorem t_pkg(): shared_step(3) = 4 { refl }\n\
+        theorem t_member(): make(1).bump() = 3 { refl }\n";
+
+    let facade = "\
+        export import pkg::internal;\n\
+        theorem t_root(): shared_step(4) = 5 { refl }\n";
+
+    // Inside the package: sibling and root see `pkg` items & `pkg` members,
+    // and `export import pkg::internal;` re-exports ONLY public items.
+    ok(&[
+        ("pkg/internal", internal),
+        ("pkg/sibling", sibling),
+        ("pkg", facade),
+        (
+            "client",
+            "import pkg;\n\
+             fn collide() -> Nat { 1 }\n\
+             fn pkg_collide() -> Nat { 2 }\n\
+             theorem t_pub(): make(3).get() = 4 { refl }\n\
+             theorem t_secret_unfolds(): use_secret() = 2 { refl }\n\
+             theorem t_no_ambig(): collide() = 1 { refl }\n\
+             theorem t_no_ambig2(): pkg_collide() = 2 { refl }\n",
+        ),
+    ]);
+
+    // `priv` is inaccessible even from a sibling in the same package (bare, qualified, listed, member).
+    for (label, bad_src, needle) in [
+        ("priv bare in sibling", "import pkg::internal;\nfn f() -> Nat { secret() }", "`priv`"),
+        ("priv qual in sibling", "import pkg::internal;\nfn f() -> Nat { internal::secret() }", "`priv`"),
+        ("priv listed in sibling", "import pkg::internal::{secret};\nfn f() -> Nat { 0 }", "`priv`"),
+        ("priv member in sibling", "import pkg::internal;\nfn f() -> Nat { make(1).hidden() }", "`priv`"),
+        ("priv export in root", "export pkg::internal::{secret};\n", "cannot export `secret`"),
+        ("pkg export in root", "export pkg::internal::{shared_step};\n", "cannot export `shared_step`"),
+    ] {
+        let err = run(&[("pkg/internal", internal), ("pkg/sibling", bad_src)])
+            .err()
+            .unwrap_or_else(|| panic!("{label}: expected failure"));
+        assert!(
+            err.contains(needle),
+            "{label}: expected `{needle}` in `{err}`"
+        );
+    }
+
+    // Outside the package: `pkg` items and `pkg` members are inaccessible,
+    // and `pkg module;` cannot be imported or reached via written path.
+    for (label, bad_src, needle) in [
+        ("pkg module direct import", "import pkg::internal;\nfn f() -> Nat { 0 }", "`pkg`-private to package `pkg`"),
+        ("pkg module written path", "fn f() -> Nat { pkg::internal::use_secret() }", "`pkg`-private to package `pkg`"),
+        ("pkg module qualified via facade closure", "import pkg;\nfn f() -> Nat { pkg::internal::use_secret() }", "`pkg`-private to package `pkg`"),
+        ("pkg member via facade", "import pkg;\nfn f() -> Nat { make(1).bump() }", "`pkg`-private to package `pkg`"),
+        ("pkg fn not reexported by export import", "import pkg;\nfn f() -> Nat { shared_step(1) }", "unbound name `shared_step`"),
+    ] {
+        let err = run(&[("pkg/internal", internal), ("pkg", facade), ("client", bad_src)])
+            .err()
+            .unwrap_or_else(|| panic!("{label}: expected failure"));
+        assert!(
+            err.contains(needle),
+            "{label}: expected `{needle}` in `{err}`"
+        );
+    }
+
+    // Non-`pkg module;` submodule with `pkg fn`: external clients CAN import the
+    // module for its public API, while `pkg fn` stays blocked (bare, qualified, listed).
+    let open_sub = "pkg fn helper() -> Nat { 7 }\nfn public_api() -> Nat { helper() }\n";
+    ok(&[
+        ("pkg/open", open_sub),
+        ("client", "import pkg::open;\ntheorem t(): public_api() = 7 { refl }\n"),
+    ]);
+    for (label, bad_src) in [
+        ("pkg bare outside", "import pkg::open;\nfn f() -> Nat { helper() }"),
+        ("pkg qual outside", "import pkg::open;\nfn f() -> Nat { open::helper() }"),
+        ("pkg full qual outside", "import pkg::open;\nfn f() -> Nat { pkg::open::helper() }"),
+        ("pkg listed outside", "import pkg::open::{helper};\nfn f() -> Nat { 0 }"),
+    ] {
+        let err = run(&[("pkg/open", open_sub), ("client", bad_src)])
+            .err()
+            .unwrap_or_else(|| panic!("{label}: expected failure"));
+        assert!(
+            err.contains("`pkg`-private to package `pkg`"),
+            "{label}: `{err}`"
+        );
+    }
+
+    // Visibility survives ModuleDelta image round-trip AND changes interface hash.
+    let mut e1 = Elaborator::with_prelude().unwrap();
+    let d_pub = e1.check_module_delta("pkg/m", "fn f() -> Nat { 1 }\n", Default::default()).unwrap();
+    let mut e2 = Elaborator::with_prelude().unwrap();
+    let d_priv = e2.check_module_delta("pkg/m", "priv fn f() -> Nat { 1 }\n", Default::default()).unwrap();
+    let mut e3 = Elaborator::with_prelude().unwrap();
+    let d_pkg_mod = e3.check_module_delta("pkg/m", "pkg module;\nfn f() -> Nat { 1 }\n", Default::default()).unwrap();
+    assert_ne!(d_pub.to_interface_bytes(), d_priv.to_interface_bytes());
+    assert_ne!(d_pub.to_interface_bytes(), d_pkg_mod.to_interface_bytes());
+
+    let (bytes, _) = d_priv.to_image();
+    let mut replayed = Elaborator::with_prelude().unwrap();
+    let decoded = heather_elab::ModuleDelta::from_image_bytes(
+        &bytes,
+        replayed.psi().clone(),
+        heather_elab::ModuleImageLimits::default(),
+    )
+    .unwrap();
+    replayed.replay_module_delta(&decoded, &Default::default()).unwrap();
+    let err_after_replay = replayed
+        .check_module_source("client", "import pkg::m;\nfn g() -> Nat { f() }\n");
+    let msgs: Vec<String> = err_after_replay.iter().map(|e| e.to_string()).collect();
+    assert!(msgs.iter().any(|m| m.contains("`priv`")), "{msgs:?}");
+}
+

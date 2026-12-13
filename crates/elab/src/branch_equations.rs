@@ -1053,6 +1053,7 @@ pub(crate) fn branch_equations(decl: &Decl, self_name: &str, reading: Reading, f
         out.push(BranchEquation {
             designed: designed_name(&decl.name, &names),
             decl: Decl {
+                visibility: heather_syntax::Visibility::Public,
                 kind: DeclKind::Theorem,
                 is_meta: false,
                 is_evidence: false,

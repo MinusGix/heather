@@ -124,6 +124,10 @@ pub(crate) struct ModulePass {
     /// route their equations take, for `f::induct` to be built from when a
     /// declaration first asks for it (crates/elab/src/function_induction.rs).
     pub(crate) recursions: RefCell<std::collections::HashMap<String, (Rc<heather_syntax::Decl>, crate::branch_equations::Recursion)>>,
+    /// Current top-level declaration visibility (`priv` / `pkg` / default public)
+    /// inherited by names and generated helpers committed while elaborating an
+    /// item (`issues/package-internal-visibility.md`).
+    pub(crate) decl_visibility: Cell<heather_syntax::Visibility>,
     /// Every theorem's proof, by absolute Ψ index, when an exporter asked
     /// for them ([`Elaborator::keep_proofs_for_export`](crate::Elaborator::keep_proofs_for_export)); `None` otherwise. Kept
     /// beside Ψ and never sealed: sealing would let conversion unseal the
@@ -151,6 +155,7 @@ impl ModulePass {
             pending_derived: RefCell::new(Vec::new()),
             unfold_refusals: RefCell::new(std::collections::HashMap::new()),
             recursions: RefCell::new(std::collections::HashMap::new()),
+            decl_visibility: Cell::new(heather_syntax::Visibility::Public),
             export_proofs: None,
         }
     }
@@ -190,6 +195,7 @@ impl ModulePass {
             pending_derived,
             unfold_refusals,
             recursions,
+            decl_visibility,
             export_proofs,
         } = snapshot;
         let live = self.module_journal.take();
@@ -205,6 +211,7 @@ impl ModulePass {
         self.pending_derived = pending_derived;
         self.unfold_refusals = unfold_refusals;
         self.recursions = recursions;
+        self.decl_visibility = decl_visibility;
         self.export_proofs = export_proofs;
     }
 }
@@ -246,6 +253,8 @@ impl ModulePass {
             // Written by the `decreases` walk, on `&mut` paths.
             unfold_refusals: _,
             recursions: _,
+            // Set by the item loop on `&mut` paths.
+            decl_visibility: _,
             // A plain field.
             export_proofs: _,
         } = self;
@@ -304,6 +313,7 @@ impl Clone for ModulePass {
             pending_derived: self.pending_derived.clone(),
             unfold_refusals: self.unfold_refusals.clone(),
             recursions: self.recursions.clone(),
+            decl_visibility: self.decl_visibility.clone(),
             export_proofs: self.export_proofs.clone(),
         }
     }

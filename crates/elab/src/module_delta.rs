@@ -357,7 +357,7 @@ impl std::error::Error for ModuleReplayError {}
 
 #[derive(Clone)]
 pub(crate) enum DeltaEvent {
-    Name { name: String, kind: NameKind },
+    Name { name: String, kind: NameKind, vis: heather_syntax::Visibility },
     Global {
         abs: u32,
         registration: GlobalRegistration,
@@ -554,11 +554,22 @@ impl std::ops::DerefMut for DeltasMut<'_> {
 
 impl DeltasMut<'_> {
     pub(crate) fn semantic_commit_name(&mut self, name: &str, kind: NameKind) {
+        let vis = self.pass.decl_visibility.get();
+        self.semantic_commit_name_vis(name, kind, vis);
+    }
+
+    pub(crate) fn semantic_commit_name_vis(
+        &mut self,
+        name: &str,
+        kind: NameKind,
+        vis: heather_syntax::Visibility,
+    ) {
         Deltas(self).record_module_event(|| DeltaEvent::Name {
             name: name.to_string(),
             kind,
+            vis,
         });
-        self.names.insert_current(name, kind);
+        self.names.insert_current(name, kind, vis);
     }
 
     pub(crate) fn semantic_commit_global(
@@ -1621,7 +1632,7 @@ impl DeltasMut<'_> {
 
     fn apply_module_event(&mut self, event: DeltaEvent) {
         match event {
-            DeltaEvent::Name { name, kind } => self.semantic_commit_name(&name, kind),
+            DeltaEvent::Name { name, kind, vis } => self.semantic_commit_name_vis(&name, kind, vis),
             DeltaEvent::Global { abs, registration, is_axiom, direct_dependencies } => {
                 self.semantic_commit_global(abs, registration, is_axiom, direct_dependencies);
             }

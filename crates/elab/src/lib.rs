@@ -2033,7 +2033,12 @@ fn slice_source(file: &heather_syntax::File, src: &str, idx: usize, plan: &ItemP
             src[sp.start..sp.end].to_string()
         }
     };
-    format!("{names}\0{text}")
+    let vis_tag = match file.items[idx].visibility() {
+        heather_syntax::Visibility::Public => "",
+        heather_syntax::Visibility::Package => "pkg\0",
+        heather_syntax::Visibility::Private => "priv\0",
+    };
+    format!("{vis_tag}{names}\0{text}")
 }
 
 /// The refusal of a declaration's own name used as a value. A declaration

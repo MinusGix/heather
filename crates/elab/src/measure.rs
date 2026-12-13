@@ -794,6 +794,7 @@ pub(crate) fn companion_ref(decl: &Decl, name: &str, span: Span) -> Expr {
 /// body with no `on`s unless `ons` says otherwise.
 fn companion(decl: &Decl, name: String, params: Vec<Param>, result: Ty, body: Block) -> Decl {
     Decl {
+        visibility: heather_syntax::Visibility::Public,
         kind: decl.kind,
         is_meta: false,
         is_evidence: false,
@@ -1419,6 +1420,7 @@ pub(crate) fn lower_group(
     };
     let product = nest_ty((0..n).map(|i| component(i, var(Z, span))).collect());
     let grp_decl = Decl {
+        visibility: heather_syntax::Visibility::Public,
         kind: DeclKind::Fn,
         is_meta: false,
         is_evidence: false,
@@ -1545,6 +1547,7 @@ pub(crate) fn lower_group(
         span,
     };
     let rec_decl = Decl {
+        visibility: heather_syntax::Visibility::Public,
         kind: DeclKind::Fn,
         is_meta: false,
         is_evidence: false,
@@ -2607,6 +2610,7 @@ impl<'a> Rewrite<'a> {
             Block { stmts: lets, ..body }
         };
         let decl = Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind: DeclKind::Theorem,
             is_meta: false,
             is_evidence: false,
@@ -2736,6 +2740,7 @@ impl<'a> Rewrite<'a> {
         lets.extend(search.stmts);
         let name = found_name(&self.decl.name, self.found.len() + 1);
         let decl = Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind: DeclKind::Theorem,
             is_meta: false,
             is_evidence: false,
@@ -5507,6 +5512,7 @@ pub(crate) fn companions(
         let unfold_proof = unfold.walk(&source, At::Anchor)?;
         let unfold_sites = std::mem::take(&mut unfold.rw.sites);
         let unfold_decl = Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind: DeclKind::Theorem,
             is_meta: false,
             is_evidence: false,
@@ -5611,6 +5617,7 @@ pub(crate) fn companions(
         span,
     ));
     let ext_decl = Decl {
+        visibility: heather_syntax::Visibility::Public,
         kind: DeclKind::Theorem,
         is_meta: false,
         is_evidence: false,
@@ -5794,6 +5801,7 @@ pub(crate) fn companions(
     irrel_params.push(param(H1, lt_ty(measure.clone(), var(Z, span), span), span));
     irrel_params.push(param(H2, lt_ty(measure.clone(), var(W, span), span), span));
     let irrel_decl = Decl {
+        visibility: heather_syntax::Visibility::Public,
         kind: DeclKind::Theorem,
         is_meta: false,
         is_evidence: false,
@@ -5838,6 +5846,7 @@ pub(crate) fn companions(
     let unfold_proof = unfold.walk(&source, At::Anchor)?;
     let unfold_sites = std::mem::take(&mut unfold.rw.sites);
     let unfold_decl = Decl {
+        visibility: heather_syntax::Visibility::Public,
         kind: DeclKind::Theorem,
         is_meta: false,
         is_evidence: false,
@@ -6063,6 +6072,7 @@ pub(crate) fn step_equations(decl: &Decl, name: &str) -> Result<Vec<Lowered>, St
         let steps = truth == yes_steps;
         out.push(Lowered {
             decl: Decl {
+                visibility: heather_syntax::Visibility::Public,
                 kind: DeclKind::Theorem,
                 is_meta: false,
                 is_evidence: false,

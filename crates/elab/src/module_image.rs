@@ -34,8 +34,8 @@ use crate::resolve::DerivedInst;
 use crate::slots::Slot;
 use crate::traits::{ClassInfo, CsimpRule, DesignationInfo, EvidenceRule, InstanceInfo};
 
-const MAGIC: &[u8; 8] = b"HTHMOD\0\x30";
-const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x28";
+const MAGIC: &[u8; 8] = b"HTHMOD\0\x31";
+const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x29";
 
 /// The two encodings' versions, image then interface: what a module cache
 /// key covers, so a bump of either is a clean miss for every reader rather
@@ -1914,7 +1914,25 @@ fn get_param(r: &mut Reader<'_>) -> Result<Param, ModuleImageDecodeError> {
     })
 }
 
+fn put_visibility(w: &mut Writer, vis: heather_syntax::Visibility) {
+    w.byte(match vis {
+        heather_syntax::Visibility::Public => 0,
+        heather_syntax::Visibility::Package => 1,
+        heather_syntax::Visibility::Private => 2,
+    });
+}
+
+fn get_visibility(r: &mut Reader<'_>) -> Result<heather_syntax::Visibility, ModuleImageDecodeError> {
+    match r.byte()? {
+        0 => Ok(heather_syntax::Visibility::Public),
+        1 => Ok(heather_syntax::Visibility::Package),
+        2 => Ok(heather_syntax::Visibility::Private),
+        tag => Err(ModuleImageDecodeError::InvalidTag { sort: "visibility", tag }),
+    }
+}
+
 fn put_decl(w: &mut Writer, decl: &Decl) {
+    put_visibility(w, decl.visibility);
     // A `def` is a `Fn` with the value flag, tagged 3: an image written
     // before `def` existed never holds the tag, so it still decodes.
     w.byte(match decl.kind {
@@ -1949,6 +1967,7 @@ fn put_decl(w: &mut Writer, decl: &Decl) {
 }
 
 fn get_decl(r: &mut Reader<'_>) -> Result<Decl, ModuleImageDecodeError> {
+    let visibility = get_visibility(r)?;
     let (kind, value) = match r.byte()? {
         0 => (DeclKind::Fn, false), 1 => (DeclKind::Theorem, false), 2 => (DeclKind::Axiom, false),
         3 => (DeclKind::Fn, true),
@@ -1985,13 +2004,14 @@ fn get_decl(r: &mut Reader<'_>) -> Result<Decl, ModuleImageDecodeError> {
     };
     let span = get_span(r)?;
     Ok(Decl {
-        kind, value, is_meta, is_evidence, is_csimp, is_interface, is_spec, partial: None, elaborates, name, tyvars,
+        visibility, kind, value, is_meta, is_evidence, is_csimp, is_interface, is_spec, partial: None, elaborates, name, tyvars,
         params, result, return_view, decreases, depth, unfolding, body, span,
     })
 }
 
 fn put_scope(w: &mut Writer, scope: &Scope) {
     w.string(&scope.module);
+    w.bool(scope.pkg_private);
     w.vec(&scope.imports, |w, import| {
         w.string(&import.module);
         w.option(import.alias.as_ref(), |w, alias| w.string(alias));
@@ -2006,6 +2026,7 @@ fn put_scope(w: &mut Writer, scope: &Scope) {
 fn get_scope(r: &mut Reader<'_>) -> Result<Scope, ModuleImageDecodeError> {
     Ok(Scope {
         module: r.string()?,
+        pkg_private: r.bool()?,
         imports: r.vec(|r| Ok(ImportSpec {
             module: r.string()?,
             alias: r.option(Reader::string)?,
@@ -2444,6 +2465,7 @@ impl<'a, 'b> DeclWalker<'a, 'b> {
     }
 
     fn decl(&mut self) -> Result<(String, bool, bool, Option<(usize, usize, u64)>), ModuleImageDecodeError> {
+        let _vis = get_visibility(self.r)?;
         let kind_tag = self.r.byte()?;
         let (is_theorem_or_axiom, is_theorem, value) = match kind_tag {
             0 => (false, false, false),
@@ -2580,12 +2602,14 @@ fn put_registration(w: &mut Writer, registration: &GlobalRegistration) {
     w.vec(&registration.params, put_param_meta);
     w.option(registration.member_base.as_ref(), |w, name| w.string(name));
     put_lazy_decl(w, &registration.surface);
+    put_visibility(w, registration.vis);
 }
 
 fn get_registration(r: &mut Reader<'_>) -> Result<GlobalRegistration, ModuleImageDecodeError> {
     Ok(GlobalRegistration {
         name: r.string()?, key: r.string()?, params: Rc::new(r.vec(get_param_meta)?),
         member_base: r.option(Reader::string)?, surface: Rc::new(get_lazy_decl(r)?),
+        vis: get_visibility(r)?,
     })
 }
 
@@ -2916,7 +2940,7 @@ pub(crate) fn relocate_events(
 
 fn put_event(w: &mut Writer, event: &DeltaEvent) {
     match event {
-        DeltaEvent::Name { name, kind } => { w.byte(0); w.string(name); put_name_kind(w, *kind); }
+        DeltaEvent::Name { name, kind, vis } => { w.byte(0); w.string(name); put_name_kind(w, *kind); put_visibility(w, *vis); }
         DeltaEvent::Global { abs, registration, is_axiom, direct_dependencies } => {
             w.byte(1); w.u32(*abs); put_registration(w, registration); w.bool(*is_axiom);
             if w.interface {
@@ -2990,7 +3014,7 @@ fn put_event(w: &mut Writer, event: &DeltaEvent) {
 
 fn get_event(r: &mut Reader<'_>) -> Result<DeltaEvent, ModuleImageDecodeError> {
     Ok(match r.byte()? {
-        0 => DeltaEvent::Name { name: r.string()?, kind: get_name_kind(r)? },
+        0 => DeltaEvent::Name { name: r.string()?, kind: get_name_kind(r)?, vis: get_visibility(r)? },
         1 => DeltaEvent::Global {
             abs: r.u32()?, registration: get_registration(r)?, is_axiom: r.bool()?,
             direct_dependencies: r.vec(Reader::string)?,

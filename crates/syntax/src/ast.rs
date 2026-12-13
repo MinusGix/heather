@@ -32,9 +32,39 @@ impl Span {
     }
 }
 
+/// Visibility of a top-level declaration (`issues/package-internal-visibility.md`).
+///
+/// Default is [`Visibility::Public`]. Privacy is enforced at name resolution,
+/// import/export checking, and closure-wide member lookup; kernel terms remain
+/// nameless (`GlobalRef`), so public functions may freely call private helpers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Visibility {
+    /// Visible everywhere the module is imported or reached (default).
+    #[default]
+    Public,
+    /// `pkg`: visible within the declaring module's package (`<pkg>.hthr` and
+    /// `<pkg>/...`), inaccessible from outside that package.
+    Package,
+    /// `priv`: visible only within the declaring module itself.
+    Private,
+}
+
+impl Visibility {
+    pub fn keyword(self) -> Option<&'static str> {
+        match self {
+            Self::Public => None,
+            Self::Package => Some("pkg"),
+            Self::Private => Some("priv"),
+        }
+    }
+}
+
 /// A source file: a sequence of items.
 #[derive(Debug, Clone)]
 pub struct File {
+    /// File began with `pkg module;` — submodule is private to its enclosing
+    /// package (`issues/package-internal-visibility.md`).
+    pub pkg_private: bool,
     pub items: Vec<Item>,
     /// The `<…>` list of each `section` head, as (the head's span, its first
     /// type parameter's, its last's). The parser splices those parameters
@@ -93,6 +123,7 @@ pub enum Item {
 /// generator, whose group must declare the name.
 #[derive(Debug, Clone)]
 pub struct PrefixedItem {
+    pub visibility: Visibility,
     pub generator: Expr,
     pub decl: Decl,
     pub span: Span,
@@ -104,6 +135,7 @@ pub struct PrefixedItem {
 /// written arguments, as for a prefixed `fn`.
 #[derive(Debug, Clone)]
 pub struct PrefixedRecordItem {
+    pub visibility: Visibility,
     pub generator: Expr,
     pub record: InductiveDecl,
     pub span: Span,
@@ -212,6 +244,24 @@ impl Item {
         }
     }
 
+    /// Declared visibility of this item (`Visibility::Public` for items that do
+    /// not carry a visibility modifier).
+    pub fn visibility(&self) -> Visibility {
+        match self {
+            Item::Decl(x) => x.visibility,
+            Item::Inductive(x) => x.visibility,
+            Item::Class(x) => x.visibility,
+            Item::Prefixed(x) => x.visibility,
+            Item::PrefixedRecord(x) => x.visibility,
+            Item::Instance(_)
+            | Item::Designation(_)
+            | Item::Datarepr(_)
+            | Item::Impl(_)
+            | Item::Import(_)
+            | Item::Generate(_) => Visibility::Public,
+        }
+    }
+
     /// The `fn`/`theorem` declaration, panicking otherwise. For tests and
     /// callers that have just constructed the item.
     pub fn into_decl(self) -> Decl {
@@ -306,6 +356,7 @@ pub struct DatareprField {
 /// registry entry and the `extends` discipline, not a second encoding.
 #[derive(Debug, Clone)]
 pub struct ClassDecl {
+    pub visibility: Visibility,
     pub name: String,
     pub params: Vec<String>,
     /// Parallel to [`Self::params`]: the **kind** a parameter is written at,
@@ -417,6 +468,7 @@ pub struct InstanceField {
 /// kernel types.
 #[derive(Debug, Clone)]
 pub struct InductiveDecl {
+    pub visibility: Visibility,
     pub name: String,
     /// Type-parameter names, in order.
     pub params: Vec<String>,
@@ -505,6 +557,7 @@ pub struct PartialSpec {
 /// `axiom name(params): T;` (an explicit, bodiless assumption).
 #[derive(Debug, Clone)]
 pub struct Decl {
+    pub visibility: Visibility,
     pub kind: DeclKind,
     /// `meta fn` — a layer-m declaration (docs/metaprogramming/in-language-map-design.md §3).
     /// Its parameters may be `Ctx`/`TyCode`/`Code` binders, its body is

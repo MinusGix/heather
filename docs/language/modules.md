@@ -51,7 +51,9 @@ or surface name. Consequently:
 
 - **One `.hthr` file = one module.** Every module segment must be a non-empty
   ASCII identifier (`[A-Za-z_][A-Za-z0-9_]*`, enforced in `loader::module_name`).
-  There is no in-file module header and no inline `mod { … }` nesting.
+  Module names come strictly from the file path — there is no inline `mod { … }`
+  nesting, and the only optional top-of-file header is `pkg module;` to mark a
+  submodule package-private ([§7.4](#74-visibility-priv-pkg-and-pkg-module)).
 - **Package roots (`<pkg>.hthr` beside `<pkg>/`) and hierarchical paths**
   (`docs/language/module-paths-design.md`):
   - A file `<pkg>.hthr` sitting beside a sibling directory `<pkg>/` defines a
@@ -100,8 +102,10 @@ via `Parser::import` (`crates/syntax/src/parser.rs`). Both `import` and
 
 **Syntactic rules and explicit refusals:**
 
-- **Imports must come first:** `parse_tokens` tracks `seen_decl` and refuses
-  any `import` or `export` appearing after the first non-import item.
+- **Imports must come first:** `parse_tokens` allows an optional leading
+  `pkg module;` header before any imports, then tracks `seen_decl` and refuses
+  any `import` or `export` appearing after the first non-import item. (`leading_imports`
+  also skips an optional leading `pkg module;` before scanning imports.)
 - **Not allowed in blocks/groups:** `import`/`export` are rejected inside
   `assuming { … }` and `section { … }` groups.
 - **No glob imports:** `import m::*;` is explicitly refused because `import m;`
@@ -286,21 +290,23 @@ Heather has two distinct implicit layers plus explicit user-imported umbrellas:
 indexed tables:
 
 - `module_scopes: NameMap<String, Scope>` — every checked module's saved `Scope`
-- `index: NameIndex` — `name -> Vec<NameEntry { module, origin, kind }>` where
-  `NameKind` is `Global | Inductive | Ctor | Meta`
+- `index: NameIndex` — `name -> Vec<NameEntry { module, origin, kind, vis }>` where
+  `NameKind` is `Global | Inductive | Ctor | Meta` and `vis: Visibility` is
+  `Public | Package | Private`
 - `globals: NameMap<String, GlobalInfo>` — keyed by `qkey(origin, name)` (`"module::name"`), holding Ψ position `abs: u32` and `params: Rc<Vec<ParamMeta>>`
 - `by_abs: NameMap<u32, String>` — reverse map from Ψ position to `"module::name"`
 - `member_bases: NameSet<String>` — fast-path set of member base names (including `<base>#searched` markers and records declared in a type namespace)
 - `surface_decls: NameMap<String, Rc<LazyDecl>>` — restatable surface signatures (and `is_spec` / `is_value_def` flags)
 
-`Scope` holds four fields:
+`Scope` holds five fields:
 
 ```rust
 struct Scope {
     module: String,
-    imports: Vec<ImportSpec>, // { module, listed: Vec<String>, exported: Vec<String> }
+    imports: Vec<ImportSpec>, // { module, alias, listed, exported }
     paths: Vec<String>,       // written-path modules (§3.8), qualified-only, not passed to importers
     tactics: Vec<String>,     // `import m for tactics;`, visible only inside `by`, not walked by importers
+    pkg_private: bool,        // `pkg module;`: only modules in the same top-level package may import or address it
 }
 ```
 
@@ -576,13 +582,51 @@ Heather's one built-in module-level abstraction boundary is `interface fn`:
   expose `f` locally (`scope.unfolded`), and mismatches touching a withheld
   definition append `withheld_note` pointing at its equations and `unfolding`.
 
-### 7.4 Visibility (`pub` / `priv`)
+### 7.4 Visibility (`priv`, `pkg`, and `pkg module;`)
 
-There is currently **no `priv`/`pub` visibility modifier**: every declaration
-in a module is public to importers. Because proofs are kernel-checked before
-registration and clients observe statements, privacy is strictly a namespace
-hygiene feature rather than a soundness requirement, intentionally left as a
-future flag seam on `NameEntry` (`modules-design.md` §6).
+Heather provides three visibility tiers as a surface namespace-hygiene layer
+(never a kernel soundness boundary — proofs remain kernel-checked and nominal
+identities remain at the declaring `origin`):
+
+- **Public (default, unmarked):** visible everywhere that imports or reaches the
+  module.
+- **`pkg <item>` (package-private):** visible only within the same top-level
+  package, where `package_of("regex") == package_of("regex/dfa") == "regex"`
+  (and a flat module `"foo"` is its own singleton package `"foo"`). Refused
+  across package boundaries (bare, qualified, listed `import`, `export`, and
+  member calls); never reexported by `export import` or `export m::{…}`.
+- **`priv <item>` (module-private):** visible only inside its declaring module.
+  Refused from any other module (including siblings in the same package); never
+  reexported.
+- **`pkg module;` (package-private submodule):** optional top-of-file header
+  (before any `import`/`export` or declaration). Prevents external packages from
+  importing (`import`, `export import`, `import … for tactics;`), auto-loading
+  via written paths, or directly addressing (`pkg::internal::…`) the module via
+  an enclosing package's closure. Siblings under `<pkg>/` and the package root
+  `<pkg>.hthr` can still import it and reexport its **public** declarations
+  (`export pkg::internal::{PublicType};` or `export import pkg::internal;`),
+  and external clients can still call public methods/members on those reexported
+  types.
+
+**Key properties:**
+
+- **Supported items:** `priv` and `pkg` are contextual modifiers accepted on
+  `fn`, `theorem`, `axiom`, `def`, `partial fn`, `meta fn`, `spec fn`,
+  `interface fn`, `evidence`, `csimp`, `inductive`, `codata`, `record`, `class`,
+  `section` (propagated to every item in the section), and prefixed
+  decls/records (propagated to generated `result_fact` / `record_facts`). They
+  are refused on `import`, `export`, `instance`, `designation`, `datarepr`,
+  `impl`, and `generate`.
+- **Zero false ambiguities:** inaccessible `priv`/`pkg` items are filtered out
+  before ambiguity checks, so an internal helper in an imported module can never
+  collide with a caller's own declaration or another visible import. A
+  visibility diagnostic is emitted only when no visible candidate matches (and
+  on member calls `x.hidden()` when no local binder or ambient function shares
+  the name).
+- **Early cutoff and slice replay:** `NameEntry.vis` is serialized in `HTHMOD`,
+  folded into `Names::observe` (for `WorldRecord` early cutoff), and prefixed
+  into `slice_source` so changing an item's visibility cleanly invalidates
+  downstream cutoffs and declaration-slice replay.
 
 ---
 
@@ -627,7 +671,7 @@ a `ModuleDelta`:
 **Replay (`replay_module_delta`):**
 
 1. Decodes bytes through the bounded manual codec (`crates/elab/src/module_image.rs`:
-   magic `HTHMOD\0\x2f`, interface magic `HTHIFC\0\x27`, hard `ModuleImageLimits`
+   magic `HTHMOD\0\x31`, interface magic `HTHIFC\0\x29`, hard `ModuleImageLimits`
    enforcing byte, node, sequence, string, and recursion-depth caps before
    allocation; images over budget are refused on publish).
 2. Verifies dependency prefix and `opened_dependencies` match the current world.
@@ -773,7 +817,7 @@ continuously audited by `HEATHER_RELOCATION_AUDIT` and `scripts/sentinel`.
 
 | Area | Current Status | Reference |
 | --- | --- | --- |
-| **Visibility (`priv`/`pub`)** | Not built; all declarations are public. Ready as a flag seam on `NameEntry`. | `docs/language/modules-design.md` §6 |
+| **Visibility (`priv` / `pkg` / `pkg module;`)** | Implemented: default-public, `priv` (module-private), `pkg` (package-private across `<pkg>` and `<pkg>/*`), and top-of-file `pkg module;` for internal submodules. | [§7.4](#74-visibility-priv-pkg-and-pkg-module), `issues/package-internal-visibility.md` |
 | **Hierarchical module paths** | Implemented (`<pkg>.hthr` + `<pkg>/`, `import a::b as c;`), piloted on `lib/std/text/regex`; bulk `lib/` migration tracked separately. | `docs/language/module-paths-design.md`, `issues/migrate-lib-to-module-paths.md` |
 | **Scoped policy keyword (`use`)** | Reserved, not parsed. Intended for scoped instances, notation packs, or meta-template selection (distinct from `import` for names). | `docs/language/modules-design.md` §8 |
 | **Parameterized modules / functors** | No dedicated functor syntax; intended to be layer-m generators producing code/declarations. | `docs/language/modules-design.md` §8 |

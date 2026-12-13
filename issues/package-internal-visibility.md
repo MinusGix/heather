@@ -1,6 +1,6 @@
 ---
 title: Package-scoped submodule visibility (internal modules under <pkg>/)
-status: open
+status: closed
 labels: [language,modules,design]
 area: language
 milestone: [none]
@@ -27,3 +27,7 @@ have no performance incentive to bypass the package facade.
 - **[[module-paths-and-packages]]** owns the `<pkg>.hthr` + `<pkg>/` boundary.
 - **[[lazy-closure-module-loading]]** makes importing the package facade cheap
   when only a slice of it is used.
+
+## Log
+
+- 2026-12-12: Landed `priv` (module-private), `pkg` (package-private across `<pkg>` and `<pkg>/*`), and top-of-file `pkg module;` visibility across `crates/syntax`, `tree-sitter-heather`, `crates/elab` (`NameEntry.vis`, `Scope.pkg_private`, resolution/reexport/member enforcement, `Names::observe` early-cutoff and `slice_source` invalidation, `HTHMOD\0\x31`/`HTHIFC\0\x29`), with unit and CLI integration tests (`crates/syntax`, `crates/elab/tests/modules.rs`, `crates/cli/tests/check.rs`). Documented in `docs/language/modules.md` §7.4.

@@ -525,11 +525,17 @@ impl Members<'_> {
             // of — a receiver that *did* find candidates and cannot choose is
             // not a receiver that found none.
             NameRes::Ambiguous(_) => return Err(self.name_miss(&qualified, String::new(), span)),
-            // A restricted name falls back exactly as a missing one does: the
-            // receiver's namespace is not where a generated member is
-            // reached, and the field route above already ran
-            // (docs/native/repr-access-spellings-design.md §3.2).
-            NameRes::NotFound | NameRes::NoSuchQualifier(_) | NameRes::Restricted(_) => {
+            // A restricted name falls back when an ambient function or local
+            // binder of the same name is in scope (so private/generated members
+            // never shadow caller names, docs/native/repr-access-spellings-design.md §3.2);
+            // otherwise surface the visibility/restriction diagnostic directly.
+            NameRes::Restricted(msg) => {
+                if cx.names.lookup(name).is_none() && matches!(self.resolve_name(name), NameRes::NotFound) {
+                    return err(msg, span);
+                }
+                return Ok(name.to_string());
+            }
+            NameRes::NotFound | NameRes::NoSuchQualifier(_) => {
                 return Ok(name.to_string());
             }
         }

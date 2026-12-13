@@ -2794,6 +2794,11 @@ impl DeclarationsMut<'_> {
                 params,
                 member_base: member.map(|(_, base)| base.to_string()),
                 surface: Rc::new(crate::module_image::LazyDecl::from_decl(surface)),
+                vis: if decl.visibility != heather_syntax::Visibility::Public {
+                    decl.visibility
+                } else {
+                    self.pass.decl_visibility.get()
+                },
             },
         })
     }

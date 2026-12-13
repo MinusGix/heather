@@ -828,6 +828,7 @@ impl MutualRec<'_> {
             span,
         };
         Ok(Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind: first.kind,
             is_meta: false,
             is_evidence: false,
@@ -1064,6 +1065,7 @@ fn mot_decl(g: &Group, level: u64) -> Decl {
         span,
     };
     Decl {
+        visibility: heather_syntax::Visibility::Public,
         kind: DeclKind::Fn,
         is_meta: false,
         is_evidence: false,
