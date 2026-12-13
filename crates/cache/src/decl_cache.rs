@@ -11,7 +11,7 @@
 //!   [`IncrementalDeclProvider`], replaying every unchanged item whose
 //!   Merkle dependency hashes and static name/registry fingerprint still match.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -461,6 +461,9 @@ pub struct IncrementalDeclProvider<'a> {
     index: BTreeMap<(String, String), (usize, usize)>,
     bundles: Vec<&'a LoadedSccBundle>,
     psi_index: &'a mut PsiHashIndex,
+    /// Per-module declaration names forced to elaborate fresh (never served
+    /// from cache), used by `heather check --only` demand-cone checking.
+    skip_names: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl<'a> IncrementalDeclProvider<'a> {
@@ -478,8 +481,29 @@ impl<'a> IncrementalDeclProvider<'a> {
                 index.insert((rec.module.clone(), rec.source.clone()), (b_idx, r_idx));
             }
         }
-        Self { index, bundles, psi_index }
+        Self {
+            index,
+            bundles,
+            psi_index,
+            skip_names: BTreeMap::new(),
+        }
     }
+
+    /// Force declarations matching `(module, name)` in `skip` to elaborate
+    /// fresh instead of replaying from cached [`DeclRecord`]s.
+    pub fn with_skip_names(mut self, skip: BTreeMap<String, BTreeSet<String>>) -> Self {
+        self.skip_names = skip;
+        self
+    }
+}
+
+fn slice_matches_any_name(source_slice: &str, names: &BTreeSet<String>) -> bool {
+    let rest = source_slice
+        .strip_prefix("pkg\0")
+        .or_else(|| source_slice.strip_prefix("priv\0"))
+        .unwrap_or(source_slice);
+    let names_part = rest.split('\0').next().unwrap_or("");
+    names_part.split('\n').any(|n| names.contains(n))
 }
 
 impl DeclReplayProvider for IncrementalDeclProvider<'_> {
@@ -489,6 +513,11 @@ impl DeclReplayProvider for IncrementalDeclProvider<'_> {
         module: &str,
         source_slice: &str,
     ) -> Option<(DeclRecord, BTreeMap<usize, usize>)> {
+        if let Some(names) = self.skip_names.get(module)
+            && slice_matches_any_name(source_slice, names)
+        {
+            return None;
+        }
         let &(b_idx, rec_idx) = self
             .index
             .get(&(module.to_string(), source_slice.to_string()))?;
@@ -902,6 +931,73 @@ theorem unused_thm_c(): get_c(MkC(3)) = 3 { refl }
         assert!(!committed_keys.iter().any(|k| k.starts_with("leaf_b::")));
         assert!(!committed_keys.iter().any(|k| k.starts_with("leaf_c::")));
         assert!(!committed_keys.contains(&"leaf_a::unused_a1"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn elab_items_on_demand_replays_deps_and_skips_forced_target() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("heather-item-demand-{nonce}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = DeclRecordCache::new(&dir);
+
+        let src = "\
+fn helper(n: Nat) -> Nat { Succ(n) }
+fn unrelated1() -> Nat { 10 }
+fn unrelated2() -> Nat { 20 }
+theorem target_thm(): helper(4) = 5 { refl }
+theorem unrelated_thm(): unrelated1() = 10 { refl }
+";
+        let specs = [("demo", src, LintProfile::Default)];
+
+        // 1. Cold demand-cone check of ONLY `target_thm` (item index 3):
+        //    materializes `helper` + `target_thm`, never touching unrelated items.
+        let mut elab1 = Elaborator::with_prelude().expect("prelude");
+        let mut psi1 = PsiHashIndex::new();
+        let out1 = elab1
+            .elab_items_on_demand(&specs, &[(0, 3)], None, true)
+            .unwrap_or_else(|(i, e)| panic!("cold item demand failed at {i}: {e}"));
+        assert_eq!(out1.elaborated_items, 2);
+        assert_eq!(out1.replayed_items, 0);
+        cache
+            .save_module_records(&out1, &[], &elab1, &mut psi1)
+            .expect("save module records");
+
+        // 2. Warm demand-cone check with `target_thm` skipped: `helper` replays
+        //    from DeclRecordCache while `target_thm` elaborates fresh!
+        let bundle = cache
+            .load_module_records("demo", ImageFreshness::Exact)
+            .expect("load demo records");
+        let mut skip = BTreeMap::new();
+        skip.insert("demo".to_string(), BTreeSet::from(["target_thm".to_string()]));
+        let mut elab2 = Elaborator::with_prelude().expect("prelude");
+        let mut psi2 = PsiHashIndex::new();
+        let mut prov = IncrementalDeclProvider::from_bundles(vec![&bundle], &mut psi2)
+            .with_skip_names(skip);
+        let out2 = elab2
+            .elab_items_on_demand(&specs, &[(0, 3)], Some(&mut prov), true)
+            .unwrap_or_else(|(i, e)| panic!("warm item demand failed at {i}: {e}"));
+        assert_eq!(out2.replayed_items, 1, "helper should replay");
+        assert_eq!(out2.elaborated_items, 1, "target_thm should elaborate fresh");
+
+        let committed_keys: Vec<&str> = (0..elab2.psi().bindings.len())
+            .filter_map(|p| elab2.global_key_at(p))
+            .collect();
+        assert!(committed_keys.contains(&"demo::helper"));
+        assert!(committed_keys.contains(&"demo::target_thm"));
+        assert!(!committed_keys.contains(&"demo::unrelated1"));
+        assert!(!committed_keys.contains(&"demo::unrelated_thm"));
+
+        // Verify visibility-tagged and mutual-group slice matching.
+        let skip_set = BTreeSet::from(["odd".to_string(), "secret".to_string()]);
+        assert!(slice_matches_any_name("even\nodd\0fn even...", &skip_set));
+        assert!(slice_matches_any_name("priv\0secret\0fn secret...", &skip_set));
+        assert!(slice_matches_any_name("pkg\0even\nodd\0fn even...", &skip_set));
+        assert!(!slice_matches_any_name("helper\0fn helper...", &skip_set));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

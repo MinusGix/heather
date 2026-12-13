@@ -6454,6 +6454,429 @@ pub fn probe_clean_closure(
     identity
 }
 
+/// [`heather_elab::gate::KernelGate`] wrapper for `heather check --only` that
+/// forces named declarations (and any `#`-suffixed auxiliary obligations they
+/// generate) through the real kernel on every run, swallows their `accepted`
+/// callback so the verdict store never learns they passed, and counts how many
+/// forced declarations actually hit the kernel gate.
+pub struct CountingExceptGate {
+    inner: Arc<dyn heather_elab::gate::KernelGate>,
+    names: BTreeSet<String>,
+    forced_checks: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl CountingExceptGate {
+    pub fn new(
+        inner: Arc<dyn heather_elab::gate::KernelGate>,
+        names: BTreeSet<String>,
+    ) -> (Self, Arc<std::sync::atomic::AtomicUsize>) {
+        let forced_checks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        (
+            Self {
+                inner,
+                names,
+                forced_checks: Arc::clone(&forced_checks),
+            },
+            forced_checks,
+        )
+    }
+
+    fn matches(&self, name: &str) -> bool {
+        self.names.contains(name)
+            || name
+                .split_once('#')
+                .is_some_and(|(stem, _)| self.names.contains(stem))
+    }
+}
+
+impl heather_elab::gate::KernelGate for CountingExceptGate {
+    fn admits(&self, psi: &GlobalCtx, item: &heather_elab::gate::GateItem<'_>) -> bool {
+        if self.matches(item.name) {
+            self.forced_checks
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return false;
+        }
+        self.inner.admits(psi, item)
+    }
+
+    fn accepted(
+        &self,
+        psi: &GlobalCtx,
+        item: &heather_elab::gate::GateItem<'_>,
+        unsealed: &[usize],
+    ) {
+        if !self.matches(item.name) {
+            self.inner.accepted(psi, item, unsealed);
+        }
+    }
+
+    fn assumption(&self, psi: &GlobalCtx, name: &str, binding: &GlobalBinding) {
+        self.inner.assumption(psi, name, binding);
+    }
+
+    fn abandon(&self, psi: &GlobalCtx) {
+        self.inner.abandon(psi);
+    }
+
+    fn admits_statement(&self, psi: &GlobalCtx, binding: &GlobalBinding) -> bool {
+        self.inner.admits_statement(psi, binding)
+    }
+
+    fn statement_accepted(&self, psi: &GlobalCtx, binding: &GlobalBinding, unsealed: &[usize]) {
+        self.inner.statement_accepted(psi, binding, unsealed);
+    }
+
+    fn fork_for_worker(&self) -> Option<Arc<dyn heather_elab::gate::KernelGate>> {
+        let inner = self.inner.fork_for_worker()?;
+        Some(Arc::new(Self {
+            inner,
+            names: self.names.clone(),
+            forced_checks: Arc::clone(&self.forced_checks),
+        }))
+    }
+}
+
+/// Verified plan for automatic lazy ordinary umbrella replay
+/// (`issues/lazy-closure-module-loading.md`).
+pub struct LazyUmbrellaPlan {
+    pub exact_key: heather_cache::decl_cache::SccCacheKey,
+}
+
+/// Verified plan for `heather check --only` demand-cone checking.
+pub struct DemandOnlyPlan {
+    pub required_items: Vec<(usize, usize)>,
+}
+
+/// Result of a demand-driven check (lazy ordinary umbrella replay or
+/// demand-cone `--only`).
+pub enum DemandCheckOutcome {
+    Ok {
+        warnings: Vec<Vec<Warning>>,
+        modules_replayed: usize,
+        replayed_items: usize,
+    },
+    Err {
+        fail_pos: usize,
+        error: ElabError,
+    },
+}
+
+/// Probe whether automatic lazy ordinary umbrella replay applies to `modules`
+/// (`target_indices` edited or fresh over a clean upstream umbrella closure).
+#[allow(clippy::too_many_arguments)]
+pub fn plan_lazy_ordinary_umbrella(
+    cache_dir: &std::path::Path,
+    freshness: ImageFreshness,
+    modules: &[Module],
+    lint_profiles: &[LintProfile],
+    tactic_only: &[bool],
+    target_indices: &[usize],
+    review: bool,
+    meaning_check: bool,
+) -> Option<LazyUmbrellaPlan> {
+    if target_indices.is_empty() {
+        return None;
+    }
+    let upstream_indices: Vec<usize> = (0..modules.len())
+        .filter(|i| !target_indices.contains(i))
+        .collect();
+    let has_ordinary_umbrella = upstream_indices.iter().any(|&i| {
+        !tactic_only[i]
+            && modules[i].name != heather_elab::COMMON_MODULE
+            && heather_syntax::leading_imports(&modules[i].src)
+                .iter()
+                .any(|imp| imp.reexport)
+    });
+    if !has_ordinary_umbrella {
+        return None;
+    }
+    let probe = probe_clean_closure(cache_dir, freshness, modules, lint_profiles);
+    let all_upstream_clean = upstream_indices.iter().all(|&i| probe[i].is_some());
+    let any_target_missed = review || target_indices.iter().any(|&i| probe[i].is_none());
+    if !all_upstream_clean || !any_target_missed {
+        return None;
+    }
+    let mut up_hasher = Sha256::new();
+    up_hasher.update(b"heather/lazy-umbrella-upstream/1\0");
+    up_hasher.update(&(upstream_indices.len() as u64).to_le_bytes());
+    for &i in &upstream_indices {
+        let name = &modules[i].name;
+        up_hasher.update(&(name.len() as u64).to_le_bytes());
+        up_hasher.update(name.as_bytes());
+        up_hasher.update(&probe[i].expect("checked clean"));
+    }
+    let upstream_digest = up_hasher.finish();
+    let target_specs: Vec<(&str, &str, LintProfile)> = target_indices
+        .iter()
+        .map(|&i| (modules[i].name.as_str(), modules[i].src.as_str(), lint_profiles[i]))
+        .collect();
+    let exact_key = heather_cache::decl_cache::SccCacheKey::compute(
+        &target_specs,
+        &upstream_digest,
+        review,
+        meaning_check,
+    );
+    Some(LazyUmbrellaPlan { exact_key })
+}
+
+/// Execute automatic lazy ordinary umbrella replay using `DeclRecordCache` and
+/// [`Elaborator::elab_modules_on_demand`].
+pub fn run_lazy_ordinary_umbrella(
+    elab: &mut Elaborator,
+    cache_dir: &std::path::Path,
+    freshness: ImageFreshness,
+    modules: &[Module],
+    lint_profiles: &[LintProfile],
+    target_indices: &[usize],
+    plan: &LazyUmbrellaPlan,
+) -> DemandCheckOutcome {
+    let dcache = heather_cache::decl_cache::DeclRecordCache::new(cache_dir);
+    let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
+    if let Some(bundle) = dcache.load_exact(plan.exact_key, freshness)
+        && let Ok(warnings) =
+            heather_cache::decl_cache::replay_exact_scc(elab, &bundle, &mut psi_index)
+    {
+        return DemandCheckOutcome::Ok {
+            warnings,
+            modules_replayed: target_indices.len(),
+            replayed_items: 0,
+        };
+    }
+
+    let loaded_bundles: Vec<heather_cache::decl_cache::LoadedSccBundle> = modules
+        .iter()
+        .filter_map(|m| dcache.load_module_records(&m.name, freshness))
+        .collect();
+    let bundle_refs: Vec<&heather_cache::decl_cache::LoadedSccBundle> =
+        loaded_bundles.iter().collect();
+    let all_specs: Vec<(&str, &str, LintProfile)> = modules
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.name.as_str(), m.src.as_str(), lint_profiles[i]))
+        .collect();
+    elab.reset_value_metrics();
+    let res = if bundle_refs.is_empty() {
+        elab.elab_modules_on_demand(&all_specs, target_indices, None, true)
+    } else {
+        let mut prov =
+            heather_cache::decl_cache::IncrementalDeclProvider::from_bundles(
+                bundle_refs,
+                &mut psi_index,
+            );
+        elab.elab_modules_on_demand(&all_specs, target_indices, Some(&mut prov), true)
+    };
+    match res {
+        Ok(outcome) => {
+            elab.take_omega_reports();
+            let target_names: Vec<&str> = target_indices
+                .iter()
+                .map(|&i| modules[i].name.as_str())
+                .collect();
+            let _ = dcache.save_exact(plan.exact_key, &outcome, elab, &mut psi_index);
+            let _ = dcache.save_module_records(&outcome, &target_names, elab, &mut psi_index);
+            DemandCheckOutcome::Ok {
+                warnings: outcome.warnings,
+                modules_replayed: 0,
+                replayed_items: outcome.replayed_items,
+            }
+        }
+        Err((fail_pos, error)) => {
+            elab.take_omega_reports();
+            elab.take_warnings();
+            DemandCheckOutcome::Err { fail_pos, error }
+        }
+    }
+}
+
+fn static_item_name(item: &heather_syntax::Item) -> Option<&str> {
+    match item {
+        heather_syntax::Item::Decl(d) => Some(d.name.as_str()),
+        heather_syntax::Item::Inductive(i) => Some(i.name.as_str()),
+        heather_syntax::Item::Prefixed(p) => Some(p.decl.name.as_str()),
+        _ => None,
+    }
+}
+
+/// Probe whether `heather check --only` demand-cone checking applies: every
+/// module in the closure already has a clean `.hmi` header on disk, every
+/// requested `--only` module is one of `target_indices`, and every requested
+/// `--only` declaration resolves cleanly to a top-level static AST item.
+pub fn plan_demand_only(
+    cache_dir: &std::path::Path,
+    freshness: ImageFreshness,
+    modules: &[Module],
+    lint_profiles: &[LintProfile],
+    target_indices: &[usize],
+    only: &BTreeMap<String, BTreeSet<String>>,
+) -> Option<DemandOnlyPlan> {
+    if only.is_empty() || target_indices.is_empty() {
+        return None;
+    }
+    // Only engage when every `--only` target module is a root target file so
+    // upstream-module `--only` probes keep `SemanticSession` slice-replay counts.
+    let mut only_mod_indices: Vec<(usize, &BTreeSet<String>)> = Vec::with_capacity(only.len());
+    for (mod_name, decl_names) in only {
+        let &mod_idx = target_indices
+            .iter()
+            .find(|&&i| modules[i].name == *mod_name)?;
+        only_mod_indices.push((mod_idx, decl_names));
+    }
+    // Every module in the closure (upstream + targets) must already have a
+    // clean `.hmi` header on disk; edited or unbuilt modules fall back to
+    // `SemanticSession` so `check/only-no-image`, `--only-fallback`, and
+    // broken-sibling detection stay exact (`docs/infrastructure/check-only-design.md`).
+    let probe = probe_clean_closure(cache_dir, freshness, modules, lint_profiles);
+    if !probe.iter().all(Option::is_some) {
+        return None;
+    }
+    let mut required_items: Vec<(usize, usize)> = Vec::new();
+    for (mod_idx, decl_names) in only_mod_indices {
+        let file = heather_syntax::parse_file(&modules[mod_idx].src).ok()?;
+        for decl_name in decl_names {
+            let item_idx = file
+                .items
+                .iter()
+                .position(|it| static_item_name(it) == Some(decl_name.as_str()))?;
+            required_items.push((mod_idx, item_idx));
+        }
+    }
+    required_items.sort_unstable();
+    required_items.dedup();
+    if required_items.is_empty() {
+        return None;
+    }
+    Some(DemandOnlyPlan { required_items })
+}
+
+/// Execute `heather check --only` demand-cone checking via
+/// [`Elaborator::elab_items_on_demand`] and `DeclRecordCache`.
+///
+/// The named `--only` declarations are always skipped by the replay provider
+/// so they elaborate fresh and face the kernel gate (`CountingExceptGate`),
+/// while all other demanded dependencies replay from `DeclRecordCache` when
+/// cached.
+pub fn run_demand_only(
+    elab: &mut Elaborator,
+    cache_dir: &std::path::Path,
+    freshness: ImageFreshness,
+    modules: &[Module],
+    lint_profiles: &[LintProfile],
+    only: &BTreeMap<String, BTreeSet<String>>,
+    plan: &DemandOnlyPlan,
+) -> DemandCheckOutcome {
+    let dcache = heather_cache::decl_cache::DeclRecordCache::new(cache_dir);
+    let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
+    let loaded_bundles: Vec<heather_cache::decl_cache::LoadedSccBundle> = modules
+        .iter()
+        .filter_map(|m| dcache.load_module_records(&m.name, freshness))
+        .collect();
+    let bundle_refs: Vec<&heather_cache::decl_cache::LoadedSccBundle> =
+        loaded_bundles.iter().collect();
+    let all_specs: Vec<(&str, &str, LintProfile)> = modules
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.name.as_str(), m.src.as_str(), lint_profiles[i]))
+        .collect();
+    elab.reset_value_metrics();
+    let res = if bundle_refs.is_empty() {
+        elab.elab_items_on_demand(&all_specs, &plan.required_items, None, true)
+    } else {
+        let mut prov =
+            heather_cache::decl_cache::IncrementalDeclProvider::from_bundles(
+                bundle_refs,
+                &mut psi_index,
+            )
+            .with_skip_names(only.clone());
+        elab.elab_items_on_demand(&all_specs, &plan.required_items, Some(&mut prov), true)
+    };
+    match res {
+        Ok(outcome) => {
+            elab.take_omega_reports();
+            // Merge into per-module DeclRecord stores (`replace_modules = &[]`)
+            // so records from other declarations in the same file stay cached.
+            let _ = dcache.save_module_records(&outcome, &[], elab, &mut psi_index);
+            DemandCheckOutcome::Ok {
+                warnings: outcome.warnings,
+                modules_replayed: 0,
+                replayed_items: outcome.replayed_items,
+            }
+        }
+        Err((fail_pos, error)) => {
+            elab.take_omega_reports();
+            elab.take_warnings();
+            DemandCheckOutcome::Err { fail_pos, error }
+        }
+    }
+}
+
+/// Build the per-declaration `(module::name, status)` list for a demand-cone
+/// `--only` verdict.
+pub fn demand_only_decls(
+    only: &BTreeMap<String, BTreeSet<String>>,
+    modules: &[Module],
+    outcome: &DemandCheckOutcome,
+) -> Vec<(String, &'static str)> {
+    match outcome {
+        DemandCheckOutcome::Ok { .. } => only
+            .iter()
+            .flat_map(|(m, names)| {
+                names
+                    .iter()
+                    .map(move |n| (format!("{m}::{n}"), OnlyStatus::Ok.as_str()))
+            })
+            .collect(),
+        DemandCheckOutcome::Err { fail_pos, error } => {
+            let fail_mod = modules.get(*fail_pos);
+            let err_name = fail_mod.and_then(|m| {
+                let items: Vec<(heather_syntax::Span, String)> =
+                    heather_syntax::parse_file(&m.src)
+                        .map(|f| {
+                            f.items
+                                .iter()
+                                .filter_map(|it| {
+                                    Some((item_span_of(it), static_item_name(it)?.to_string()))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                error_decl(error, &items)
+            });
+            let fail_mod_name = fail_mod.map(|m| m.name.as_str());
+            let err_name_ref = err_name.as_deref();
+            only.iter()
+                .flat_map(|(m, names)| {
+                    names.iter().map(move |n| {
+                        let st = if Some(m.as_str()) == fail_mod_name
+                            && err_name_ref == Some(n.as_str())
+                        {
+                            OnlyStatus::Failed
+                        } else {
+                            OnlyStatus::NotChecked
+                        };
+                        (format!("{m}::{n}"), st.as_str())
+                    })
+                })
+                .collect()
+        }
+    }
+}
+
+fn item_span_of(item: &heather_syntax::Item) -> heather_syntax::Span {
+    match item {
+        heather_syntax::Item::Decl(d) => d.span,
+        heather_syntax::Item::Inductive(i) => i.span,
+        heather_syntax::Item::Class(c) => c.span,
+        heather_syntax::Item::Instance(i) => i.span,
+        heather_syntax::Item::Designation(d) => d.span,
+        heather_syntax::Item::Datarepr(d) => d.span,
+        heather_syntax::Item::Impl(i) => i.span,
+        heather_syntax::Item::Import(i) => i.span,
+        heather_syntax::Item::Prefixed(p) => p.span,
+        heather_syntax::Item::PrefixedRecord(p) => p.span,
+        heather_syntax::Item::Generate(g) => g.span,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

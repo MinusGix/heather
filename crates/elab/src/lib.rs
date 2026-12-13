@@ -2831,7 +2831,12 @@ impl Elaborator {
         provider: Option<&mut dyn decl_record::DeclReplayProvider>,
         capture_records: bool,
     ) -> Result<decl_record::CyclicElabOutcome, (usize, ElabError)> {
-        self.elab_modules_on_demand_inner(modules, None, provider, capture_records)
+        self.elab_modules_on_demand_inner(
+            modules,
+            module_pass::DemandTargets::All,
+            provider,
+            capture_records,
+        )
     }
 
     /// Elaborate `required_modules` (indices into `modules`) on demand over
@@ -2848,7 +2853,25 @@ impl Elaborator {
     ) -> Result<decl_record::CyclicElabOutcome, (usize, ElabError)> {
         self.elab_modules_on_demand_inner(
             modules,
-            Some(required_modules),
+            module_pass::DemandTargets::Modules(required_modules),
+            provider,
+            capture_records,
+        )
+    }
+
+    /// Elaborate only the listed `(mod_idx, item_idx)` items (and their
+    /// transitive demand cones) over `modules`, replaying cached dependencies
+    /// via `provider` (`heather check --only` demand-cone checking).
+    pub fn elab_items_on_demand(
+        &mut self,
+        modules: &[(&str, &str, LintProfile)],
+        required_items: &[(usize, usize)],
+        provider: Option<&mut dyn decl_record::DeclReplayProvider>,
+        capture_records: bool,
+    ) -> Result<decl_record::CyclicElabOutcome, (usize, ElabError)> {
+        self.elab_modules_on_demand_inner(
+            modules,
+            module_pass::DemandTargets::Items(required_items),
             provider,
             capture_records,
         )
@@ -2857,7 +2880,7 @@ impl Elaborator {
     fn elab_modules_on_demand_inner(
         &mut self,
         modules: &[(&str, &str, LintProfile)],
-        required_modules: Option<&[usize]>,
+        targets: module_pass::DemandTargets<'_>,
         mut provider: Option<&mut dyn decl_record::DeclReplayProvider>,
         capture_records: bool,
     ) -> Result<decl_record::CyclicElabOutcome, (usize, ElabError)> {
@@ -2865,7 +2888,7 @@ impl Elaborator {
         if self.gate_is_inline() && self.theorem_workers() <= 1 {
             return ModulePassMut(self).elab_cyclic_modules_pass(
                 modules,
-                required_modules,
+                targets,
                 provider,
                 capture_records,
                 &mut deferred_failed,
@@ -2879,7 +2902,7 @@ impl Elaborator {
                 .map(|p| &mut **p as &mut dyn decl_record::DeclReplayProvider);
             ModulePassMut(self).elab_cyclic_modules_pass(
                 modules,
-                required_modules,
+                targets,
                 p_ref,
                 capture_records,
                 &mut deferred_failed,
@@ -2895,7 +2918,7 @@ impl Elaborator {
         ModulePassMut(self).serially(|me| {
             me.elab_cyclic_modules_pass(
                 modules,
-                required_modules,
+                targets,
                 p_ref,
                 capture_records,
                 &mut false,

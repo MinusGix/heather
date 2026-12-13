@@ -19,6 +19,19 @@ use crate::names::{ImportSpec, NameKind, Scope, canonical_module_name, qkey, sur
 use crate::resolve::ResolutionMut;
 use crate::traits::ClassesMut;
 
+/// Which items [`ModulePassMut::elab_cyclic_modules_pass`] drives as roots.
+#[derive(Clone, Copy)]
+pub(crate) enum DemandTargets<'a> {
+    /// Every item of every module in the slice.
+    All,
+    /// Every item of the listed module indices.
+    Modules(&'a [usize]),
+    /// Only the listed `(mod_idx, orig_item_idx)` targets (and their transitive
+    /// demand cones), where `orig_item_idx` indexes the parsed source file
+    /// before return-tuple expansion.
+    Items(&'a [(usize, usize)]),
+}
+
 /// A module pass's part of the elaborator: entering a module and elaborating its items in order.
 pub(crate) struct ModulePassMut<'e>(pub(crate) &'e mut Elaborator);
 
@@ -626,7 +639,7 @@ impl ModulePassMut<'_> {
     pub(crate) fn elab_cyclic_modules_pass(
         &mut self,
         modules: &[(&str, &str, LintProfile)],
-        required_modules: Option<&[usize]>,
+        targets: DemandTargets<'_>,
         mut provider: Option<&mut dyn crate::decl_record::DeclReplayProvider>,
         capture_records: bool,
         deferred_failed: &mut bool,
@@ -650,11 +663,29 @@ impl ModulePassMut<'_> {
         // Phase 1: parse all SCC files and expand return tuples.
         let mut canon_names: Vec<String> = Vec::with_capacity(k);
         let mut files: Vec<heather_syntax::File> = Vec::with_capacity(k);
+        let mut orig_to_expanded: Vec<Vec<usize>> = Vec::with_capacity(k);
         let mut scc_by_name: BTreeMap<String, usize> = BTreeMap::new();
         for (mod_idx, &(raw_name, src, _)) in modules.iter().enumerate() {
             let mut file = stats::timed(stats::Timer::Parse, || parse_file(src))
                 .map_err(|e| (mod_idx, ElabError::from(e)))?;
+            let orig_len = file.items.len();
             crate::return_tuples::expand(&mut file.items).map_err(|e| (mod_idx, e))?;
+            let mapping = if file.items.len() == orig_len {
+                (0..orig_len).collect()
+            } else {
+                file.items
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, it)| {
+                        if matches!(it, Item::Inductive(d) if d.name.contains("#ret")) {
+                            None
+                        } else {
+                            Some(i)
+                        }
+                    })
+                    .collect()
+            };
+            orig_to_expanded.push(mapping);
             let canon = canonical_module_name(raw_name);
             scc_by_name.insert(canon.clone(), mod_idx);
             canon_names.push(canon);
@@ -926,44 +957,55 @@ impl ModulePassMut<'_> {
         let mut deferred_leaves: Vec<crate::parallel_theorems::DeferredLeafTheorem> = Vec::new();
         let mut loop_res: Result<(), (usize, ElabError)> = Ok(());
 
-        let all_indices: Vec<usize>;
-        let drive_mods: &[usize] = match required_modules {
-            Some(req) => req,
-            None => {
-                all_indices = (0..k).collect();
-                &all_indices
-            }
+        let drive_items: Vec<ItemId> = match targets {
+            DemandTargets::All => (0..k)
+                .flat_map(|mod_idx| {
+                    (0..files[mod_idx].items.len())
+                        .map(move |item_idx| ItemId { module_idx: mod_idx, item_idx })
+                })
+                .collect(),
+            DemandTargets::Modules(req) => req
+                .iter()
+                .flat_map(|&mod_idx| {
+                    (0..files[mod_idx].items.len())
+                        .map(move |item_idx| ItemId { module_idx: mod_idx, item_idx })
+                })
+                .collect(),
+            DemandTargets::Items(req_items) => req_items
+                .iter()
+                .filter_map(|&(mod_idx, orig_idx)| {
+                    let expanded = *orig_to_expanded.get(mod_idx)?.get(orig_idx)?;
+                    Some(ItemId { module_idx: mod_idx, item_idx: expanded })
+                })
+                .collect(),
         };
 
-        'outer: for &mod_idx in drive_mods {
-            for item_idx in 0..files[mod_idx].items.len() {
-                let id = ItemId { module_idx: mod_idx, item_idx };
-                if let Err(e) = self.elab_item_demand_multi(
-                    id,
-                    &canon_names,
-                    &files,
-                    modules,
-                    &scopes,
-                    &plans,
-                    &container_decls_per_mod,
-                    &lint_sources,
-                    &reexporters_of,
-                    &demand_ctx,
-                    &mut provider,
-                    capture_records,
-                    &mut recorded_decls,
-                    &mut replayed_items,
-                    &mut elaborated_items,
-                    &mut per_mod_warnings,
-                    &mut deferred_leaves,
-                    deferred_failed,
-                ) {
-                    loop_res = Err(e);
-                    break 'outer;
-                }
-                if self.pass.kernel_pool.poll_failed() {
-                    break 'outer;
-                }
+        for id in drive_items {
+            if let Err(e) = self.elab_item_demand_multi(
+                id,
+                &canon_names,
+                &files,
+                modules,
+                &scopes,
+                &plans,
+                &container_decls_per_mod,
+                &lint_sources,
+                &reexporters_of,
+                &demand_ctx,
+                &mut provider,
+                capture_records,
+                &mut recorded_decls,
+                &mut replayed_items,
+                &mut elaborated_items,
+                &mut per_mod_warnings,
+                &mut deferred_leaves,
+                deferred_failed,
+            ) {
+                loop_res = Err(e);
+                break;
+            }
+            if self.pass.kernel_pool.poll_failed() {
+                break;
             }
         }
 

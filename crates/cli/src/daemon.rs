@@ -1364,7 +1364,8 @@ impl ResidentState {
                 .with_base(Arc::clone(&self.prelude_image), self.prelude_len, base_hashes)
                 .retain_hot()
                 .with_freshness(opts.images)
-                .with_only(only);
+                .with_only(only.clone())
+                .with_only_fallback(opts.only_fallback);
             if !opts.deny_axioms {
                 semantic = semantic.without_process_world();
             }
@@ -1377,6 +1378,8 @@ impl ResidentState {
 
             let mut forced_items = 0;
             let mut refusals_matched = 0;
+            let mut checked_whole: std::collections::BTreeSet<String> = Default::default();
+            let mut forced_kernel_checks: Option<Arc<std::sync::atomic::AtomicUsize>> = None;
 
             let lint_profiles: Vec<heather_elab::LintProfile> =
                 modules.iter().map(|m| m.lint_profile_with(stdlib_dir.as_deref())).collect();
@@ -1411,6 +1414,9 @@ impl ResidentState {
 
             let mut emit_outcome = |m: &loader::Module, outcome: heather_cli::semantic::ModuleOutcome, blocked: bool| {
                 for notice in &outcome.notices {
+                    if notice.kind == heather_cli::semantic::CacheNoticeKind::CheckedWhole {
+                        checked_whole.insert(notice.module.clone());
+                    }
                     report.cache_notice(notice);
                 }
                 forced_items += outcome.forced_items;
@@ -1484,11 +1490,6 @@ impl ResidentState {
                         ));
                         done_flags[i] = true;
                         total_done += 1;
-                        while next_emit < n && outcomes[next_emit].is_some() {
-                            let (o, blk) = outcomes[next_emit].take().unwrap();
-                            emit_outcome(&modules[next_emit], o, blk);
-                            next_emit += 1;
-                        }
                         continue;
                     }
                     if let Some(outcome) = semantic.try_resident_fast(
@@ -1504,13 +1505,256 @@ impl ResidentState {
                         outcomes[i] = Some((outcome, blocked));
                         done_flags[i] = true;
                         total_done += 1;
-                        while next_emit < n && outcomes[next_emit].is_some() {
-                            let (o, blk) = outcomes[next_emit].take().unwrap();
-                            emit_outcome(&modules[next_emit], o, blk);
-                            next_emit += 1;
-                        }
                     }
                 }
+            }
+
+            let target_indices: Vec<usize> = modules
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| {
+                    let canonical = m.path.canonicalize().unwrap_or_else(|_| m.path.clone());
+                    targets.contains(&canonical)
+                })
+                .map(|(i, _)| i)
+                .collect();
+
+            // Lazy ordinary umbrella replay in the resident daemon: when the
+            // target missed RAM/disk `.hmi` but every upstream umbrella module
+            // already has a clean `.hmi` header on disk, elaborate ONLY the
+            // target and replay ONLY demanded declarations from `DeclRecordCache`.
+            if total_done < n
+                && opts.cache
+                && !opts.expectations
+                && opts.only.is_none()
+                && !opts.deny_axioms
+                && !opts.all_warnings
+                && let Some(plan) = heather_cli::semantic::plan_lazy_ordinary_umbrella(
+                    &cache_dir,
+                    opts.images,
+                    modules,
+                    &lint_profiles,
+                    &tactic_only,
+                    &target_indices,
+                    opts.review,
+                    opts.meaning_check,
+                )
+            {
+                let mut elab = self.prelude_image.elaborator();
+                elab.set_review_lints(opts.review);
+                elab.set_meaning_check(opts.meaning_check);
+                elab.set_kernel_workers(
+                    opts.kernel_workers
+                        .or_else(heather_elab::kernel_workers_from_env)
+                        .unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS),
+                );
+                elab.set_theorem_workers(
+                    heather_elab::theorem_workers_from_env()
+                        .or(opts.kernel_workers)
+                        .or_else(heather_elab::kernel_workers_from_env)
+                        .unwrap_or(heather_elab::DEFAULT_THEOREM_WORKERS),
+                );
+                if let Some(c) = &cache {
+                    c.begin_run();
+                    elab.set_gate(Arc::clone(c) as Arc<dyn heather_elab::gate::KernelGate>);
+                }
+                let mut emit_target = |m: &loader::Module,
+                                       errors: Vec<heather_elab::ElabError>,
+                                       mut warns: Vec<heather_elab::Warning>| {
+                    let n_exp = expect::count(&m.src);
+                    let hint = (n_exp > 0 && !errors.is_empty()).then_some(n_exp);
+                    if !opts.review {
+                        warns.retain(|w| !w.lint.is_review_only());
+                    }
+                    let shown = display_path_in(&m.path, &root_path, path);
+                    report.module(&shown, &m.src, &errors, &warns, false, hint);
+                    !errors.is_empty()
+                };
+                let (modules_replayed, replayed_items) =
+                    match heather_cli::semantic::run_lazy_ordinary_umbrella(
+                        &mut elab,
+                        &cache_dir,
+                        opts.images,
+                        modules,
+                        &lint_profiles,
+                        &target_indices,
+                        &plan,
+                    ) {
+                        heather_cli::semantic::DemandCheckOutcome::Ok {
+                            warnings,
+                            modules_replayed,
+                            replayed_items,
+                        } => {
+                            for &i in &target_indices {
+                                let m = &modules[i];
+                                let warns = warnings.get(i).cloned().unwrap_or_default();
+                                if emit_target(m, Vec::new(), warns) {
+                                    root_ok = false;
+                                    failed = true;
+                                }
+                            }
+                            (modules_replayed, replayed_items)
+                        }
+                        heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error } => {
+                            let m = &modules[fail_pos];
+                            if target_indices.contains(&fail_pos) {
+                                emit_target(m, vec![error], Vec::new());
+                            } else {
+                                let shown = display_path_in(&m.path, &root_path, path);
+                                report.module(&shown, &m.src, &[error], &[], true, None);
+                            }
+                            root_ok = false;
+                            failed = true;
+                            (0, 0)
+                        }
+                    };
+                let cache_counts = match (&cache, before) {
+                    (Some(c), Some(before)) => {
+                        let n = c.counts().since(&before);
+                        Some(crate::report::CacheCounts {
+                            kernel_checked: n.checked,
+                            from_cache: n.hits,
+                            modules_replayed,
+                            relocated: 0,
+                            vouched_whole: n.replay_hits,
+                            resident: 0,
+                            deferred_tactic_modules: 0,
+                        })
+                    }
+                    _ => None,
+                };
+                report.verdict(&crate::report::Verdict {
+                    path,
+                    ok: root_ok,
+                    only: false,
+                    forced_items: 0,
+                    replayed_items,
+                    expected_refusals: 0,
+                    cache: cache_counts,
+                    stale_images: opts.images == ImageFreshness::AcceptStale,
+                    decls: Vec::new(),
+                });
+                continue;
+            }
+
+            // Demand-cone `--only` checking in the resident daemon.
+            if total_done < n
+                && opts.cache
+                && opts.only.is_some()
+                && !opts.expectations
+                && !opts.deny_axioms
+                && !opts.build_only
+                && opts.build_jobs.is_none()
+                && !opts.all_warnings
+                && !opts.fix
+                && !opts.meaning_check
+                && let Some(plan) = heather_cli::semantic::plan_demand_only(
+                    &cache_dir,
+                    opts.images,
+                    modules,
+                    &lint_profiles,
+                    &target_indices,
+                    &only,
+                )
+            {
+                let mut elab = self.prelude_image.elaborator();
+                elab.set_review_lints(opts.review);
+                elab.set_meaning_check(opts.meaning_check);
+                elab.set_kernel_workers(
+                    opts.kernel_workers
+                        .or_else(heather_elab::kernel_workers_from_env)
+                        .unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS),
+                );
+                elab.set_theorem_workers(
+                    heather_elab::theorem_workers_from_env()
+                        .or(opts.kernel_workers)
+                        .or_else(heather_elab::kernel_workers_from_env)
+                        .unwrap_or(heather_elab::DEFAULT_THEOREM_WORKERS),
+                );
+                if let Some(c) = &cache {
+                    c.begin_run();
+                    let store = Arc::clone(c) as Arc<dyn heather_elab::gate::KernelGate>;
+                    let except_names: std::collections::BTreeSet<String> =
+                        only.values().flatten().cloned().collect();
+                    let (gate, counter) =
+                        heather_cli::semantic::CountingExceptGate::new(store, except_names);
+                    elab.set_gate(Arc::new(gate));
+                    forced_kernel_checks = Some(counter);
+                }
+                let outcome = heather_cli::semantic::run_demand_only(
+                    &mut elab,
+                    &cache_dir,
+                    opts.images,
+                    modules,
+                    &lint_profiles,
+                    &only,
+                    &plan,
+                );
+                let decls = heather_cli::semantic::demand_only_decls(&only, modules, &outcome);
+                let forced_count = plan.required_items.len();
+                let replayed_items = match outcome {
+                    heather_cli::semantic::DemandCheckOutcome::Ok {
+                        warnings,
+                        replayed_items,
+                        ..
+                    } => {
+                        for &i in &target_indices {
+                            let m = &modules[i];
+                            let mut warns = warnings.get(i).cloned().unwrap_or_default();
+                            if !opts.review {
+                                warns.retain(|w| !w.lint.is_review_only());
+                            }
+                            let shown = display_path_in(&m.path, &root_path, path);
+                            report.module(&shown, &m.src, &[], &warns, false, None);
+                        }
+                        replayed_items
+                    }
+                    heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error } => {
+                        let m = &modules[fail_pos];
+                        let is_target = target_indices.contains(&fail_pos);
+                        let shown = display_path_in(&m.path, &root_path, path);
+                        report.module(&shown, &m.src, &[error], &[], !is_target, None);
+                        root_ok = false;
+                        failed = true;
+                        0
+                    }
+                };
+                let extra_checked = forced_kernel_checks
+                    .as_ref()
+                    .map_or(0, |a| a.load(Ordering::Relaxed));
+                let cache_counts = match (&cache, before) {
+                    (Some(c), Some(before)) => {
+                        let n = c.counts().since(&before);
+                        Some(crate::report::CacheCounts {
+                            kernel_checked: n.checked + extra_checked,
+                            from_cache: n.hits,
+                            modules_replayed: 0,
+                            relocated: 0,
+                            vouched_whole: n.replay_hits,
+                            resident: 0,
+                            deferred_tactic_modules: 0,
+                        })
+                    }
+                    _ => None,
+                };
+                report.verdict(&crate::report::Verdict {
+                    path,
+                    ok: root_ok,
+                    only: true,
+                    forced_items: forced_count,
+                    replayed_items,
+                    expected_refusals: 0,
+                    cache: cache_counts,
+                    stale_images: opts.images == ImageFreshness::AcceptStale,
+                    decls,
+                });
+                continue;
+            }
+
+            while next_emit < n && outcomes[next_emit].is_some() {
+                let (o, blk) = outcomes[next_emit].take().unwrap();
+                emit_outcome(&modules[next_emit], o, blk);
+                next_emit += 1;
             }
 
             let mut elab_opt: Option<Elaborator> = None;
@@ -1600,12 +1844,15 @@ impl ResidentState {
                 if let Some(c) = &cache {
                     c.begin_run();
                     let store = Arc::clone(c) as Arc<dyn heather_elab::gate::KernelGate>;
-                    let gate: Arc<dyn heather_elab::gate::KernelGate> = match &opts.only {
-                        Some(names) => Arc::new(heather_elab::gate::Except::new(
-                            store,
-                            names.iter().map(|n| n.rsplit("::").next().unwrap_or(n).to_string()).collect(),
-                        )),
-                        None => store,
+                    let gate: Arc<dyn heather_elab::gate::KernelGate> = if opts.only.is_some() {
+                        let except_names: std::collections::BTreeSet<String> =
+                            only.values().flatten().cloned().collect();
+                        let (g, counter) =
+                            heather_cli::semantic::CountingExceptGate::new(store, except_names);
+                        forced_kernel_checks = Some(counter);
+                        Arc::new(g)
+                    } else {
+                        store
                     };
                     elab.set_gate(gate);
                 }
@@ -1955,11 +2202,14 @@ impl ResidentState {
                 }
             }
 
+            let extra_checked = forced_kernel_checks
+                .as_ref()
+                .map_or(0, |a| a.load(Ordering::Relaxed));
             let cache_counts = match (&cache, before) {
                 (Some(c), Some(before)) => {
                     let n = c.counts().since(&before);
                     Some(crate::report::CacheCounts {
-                        kernel_checked: n.checked,
+                        kernel_checked: n.checked + extra_checked,
                         from_cache: n.hits,
                         modules_replayed: semantic.hits(),
                         relocated: semantic.relocated(),
@@ -1973,7 +2223,7 @@ impl ResidentState {
             report.verdict(&crate::report::Verdict {
                 path,
                 ok: root_ok,
-                only: opts.only.is_some(),
+                only: opts.only.is_some() && !only_modules.iter().all(|m| checked_whole.contains(m)),
                 forced_items,
                 replayed_items: semantic.replayed_items(),
                 expected_refusals: refusals_matched,
