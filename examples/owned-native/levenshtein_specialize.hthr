@@ -1,7 +1,6 @@
 // A call-site optimization of the real scan routine. This experiment
 // stops at the IR. compile-owned still emits the generic scan.
 import levenshtein;
-import loop_guards;
 import bytes_level_agree;
 import owned;
 import owned_plans;
@@ -55,17 +54,6 @@ fn remaining(n: Nat) → Option<Nat> {
 theorem full_table(): remaining(256) = Some(1) { refl }
 theorem short_table(): remaining(255) = Some(2) { refl }
 theorem wrong_site(): scanner().map(λ r => caller(255).specialize(actuals(), r, FixedWord(1, 256)).is_some()) = Some(False) { refl }
-
-// The guard fusion used in masks needs both implications. These guards
-// agree until an arm overwrites the index or the table length.
-fn pair_of_checks(yes, no: List<Instr>) → Body {
-    Guards([Compute(UnsignedLessThan(64, 3, 1, 2))], 3, yes, no,
-        [Compute(UnsignedLessThan(64, 4, 1, 2))], 4, [Store(8, 64, 5, 6)], [], Again([])).original()
-}
-
-theorem same_test(): fuse(pair_of_checks([], [])).is_some() = True { refl }
-theorem hit_overwrites_index(): fuse(pair_of_checks([Load(1, 64, 1, 5)], [])) = None { refl }
-theorem miss_changes_length(): fuse(pair_of_checks([], [Compute(Const(64, 2, 100))])) = None { refl }
 
 // Hold the rule table and learners fixed, and vary only the loop pass.
 // Count the actual branches after search and checked replay.

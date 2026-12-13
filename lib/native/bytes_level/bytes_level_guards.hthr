@@ -114,11 +114,17 @@ fn Guards::try_fuse(self g: Guards) → Option<LoopEdit(g.original())> {
     }
 }
 
+// As a default pass, duplicate at most two instructions (typically the
+// update and a comparison that replay can then discard). Bound the work
+// before running fact transfer. The proof above is independent of cost.
 fn fuse(body: Body) → Option<LoopEdit(body)> {
     match body {
         Seq(Leaf(before), Seq(Branch(first, Leaf(yes), Leaf(no)),
             Seq(Leaf(between), Seq(Branch(second, Leaf(hit), Leaf(miss)), tail)))) =>
-            Guards(before, first, yes, no, between, second, hit, miss, tail).try_fuse(),
+            match between {
+                Cons(_, Cons(_, Cons(_, _))) => None,
+                _ => Guards(before, first, yes, no, between, second, hit, miss, tail).try_fuse(),
+            },
         _ => None,
     }
 }

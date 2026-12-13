@@ -8,6 +8,7 @@ import bytes_level::{run};
 import bytes_level_agree::{View};
 import bytes_level_replay::{replay};
 import bytes_level_search;
+import bytes_level_guards;
 import function_ir_replay::{Rule};
 import function_ir_rules;
 import function_ir_rule::{RuleEntry};

@@ -1,0 +1,22 @@
+import bool;
+import nat;
+import list;
+import option;
+import bytes_level;
+import bytes_level_guards;
+import function_ir;
+
+// The guard fusion used in masks needs both implications. These guards
+// agree until an arm overwrites the index or the table length.
+fn pair_of_checks(yes, no: List<Instr>) → Body {
+    Guards([Compute(UnsignedLessThan(64, 3, 1, 2))], 3, yes, no,
+        [Compute(UnsignedLessThan(64, 4, 1, 2))], 4, [Store(8, 64, 5, 6)], [], Again([])).original()
+}
+
+theorem same_test(): fuse(pair_of_checks([], [])).is_some() = True { refl }
+theorem hit_overwrites_index(): fuse(pair_of_checks([Load(1, 64, 1, 5)], [])) = None { refl }
+theorem miss_changes_length(): fuse(pair_of_checks([], [Compute(Const(64, 2, 100))])) = None { refl }
+
+theorem long_middle_declined(): fuse(Guards([Compute(UnsignedLessThan(64, 3, 1, 2))], 3, [], [],
+    [Compute(Const(64, 7, 1)), Compute(Const(64, 8, 2)), Compute(UnsignedLessThan(64, 4, 1, 2))],
+    4, [Store(8, 64, 5, 6)], [], Again([])).original()) = None { refl }
