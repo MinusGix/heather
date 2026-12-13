@@ -18,7 +18,10 @@ record Row { op: String, lemma: String }
 
 fn rows(rs: List<Row> := registered(Row)) → List<Row> { rs }
 
+fn row_names(ns: List<String> := registered_names(Row)) → List<String> { ns }
+
 // A default is read where the call is: nothing is registered yet here.
+theorem no_names_yet(): row_names() = [] { refl }
 theorem none_yet(): rows() = [] { refl }
 
 register def row_b: Row = Row(name_of(Nat::add), name_of(Nat::add_le_mono_l));
@@ -26,6 +29,7 @@ register def row_b: Row = Row(name_of(Nat::add), name_of(Nat::add_le_mono_l));
 register def row_a: Row = Row(name_of(Nat), name_of(Succ));
 
 // In canonical (key) order, not declaration order.
+theorem ordered_names(): row_names() = ["registered_value_tests::row_a", "registered_value_tests::row_b"] { refl }
 theorem both(): rows() = [row_a, row_b] { refl }
 
 // The qualified key, which `Lookup` resolves wherever the module is in the
