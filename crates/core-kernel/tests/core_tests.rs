@@ -39,6 +39,48 @@ fn substitution_budget_is_bounded_even_with_large_step_limits() {
 }
 
 #[test]
+fn substitution_limit_exhaustion_blocks_dependents() {
+    use heather_core_kernel::check::check_env_with_subst_limit;
+
+    let decls = [
+        Decl {
+            name: "id_zero".into(),
+            ty: rc(Node::Id(nat(), zero(), zero())),
+            body: Some(app(lam(nat(), rc(Node::Refl(nat(), var(0)))), zero())),
+        },
+        Decl {
+            name: "copy".into(),
+            ty: rc(Node::Id(nat(), zero(), zero())),
+            body: Some(konst(0)),
+        },
+    ];
+    let cfg = CheckConfig::default();
+    assert_eq!(check_env(&decls, cfg).verified_count(), 2);
+    let report = check_env_with_subst_limit(&decls, cfg, 0);
+    assert!(matches!(report.statuses[0], DeclStatus::SkippedFuel));
+    assert_eq!(report.verified_count(), 0);
+}
+
+#[test]
+fn expose_blocked_eliminator_before_unfolding_its_result() {
+    // An older index selects a newer, expensive word. Both directions should
+    // meet at the folded definition, even with too little fuel to evaluate it.
+    let ty = pi(nat(), nat());
+    let word = (0..80).fold(lam(nat(), var(0)), |x, _| app(lam(ty.clone(), var(0)), x));
+    let decls = [
+        Decl { name: "index".into(), ty: nat(), body: Some(zero()) },
+        Decl { name: "word".into(), ty: ty.clone(), body: Some(word) },
+    ];
+    let report = check_env(&decls, CheckConfig::default());
+    assert_eq!(report.verified_count(), 2);
+    let lookup = rc(Node::ElimNat(ty.clone(), konst(1), var(0), konst(0)));
+    for (a, b) in [(&lookup, &konst(1)), (&konst(1), &lookup)] {
+        let eq = is_def_eq(&report.env, &mut Ctx::new(), a, b, &ty, &mut Budget::new(32));
+        assert!(eq.unwrap());
+    }
+}
+
+#[test]
 fn memoized_results_follow_the_global_environment() {
     let define = |body| {
         let decl = Decl { name: "T".into(), ty: rc(Node::Sort(0)), body: Some(body) };

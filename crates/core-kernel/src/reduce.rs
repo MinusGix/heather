@@ -32,11 +32,11 @@ pub struct Budget {
     pub depth: u32,
     pub max_depth: u32,
     revision: Option<std::rc::Rc<()>>,
-    /// Per-declaration WHNF memo table keyed by `(e.ptr_id(), unfold_delta)`.
-    /// Stores `(e, res)` to keep `e` alive for the declaration so its `Rc`
-    /// address can never be reused (ABA-free). Valid for a fixed `Env` because
-    /// `whnf` does not depend on `Ctx`.
-    whnf_memo: HashMap<(usize, bool), (Expr, Expr)>,
+    /// Structural equality also finds independently lifted copies of the same
+    /// term. Expr hashes are cached and collisions are checked by exact equality.
+    /// WHNF is independent of the local context, but not of the global revision.
+    whnf_memo: HashMap<(Expr, bool), Expr>,
+    memo_start: u64,
 }
 
 impl Budget {
@@ -52,6 +52,7 @@ impl Budget {
             max_depth,
             revision: None,
             whnf_memo: HashMap::new(),
+            memo_start: 0,
         }
     }
 
@@ -132,19 +133,21 @@ pub fn whnf(env: &Env, e: &Expr, unfold_delta: bool, budget: &mut Budget) -> Res
     if is_immediate_whnf(e, unfold_delta) {
         return Ok(e.clone());
     }
-    if env.sync_revision(&mut budget.revision) {
+    // Release old reduction graphs periodically. Counting visits as well as
+    // keys matters when a small number of entries retain very large results.
+    if env.sync_revision(&mut budget.revision)
+        || budget.whnf_memo.len() >= 16_384
+        || budget.memo_start.abs_diff(budget.subst_fuel) >= 1_000_000
+    {
         budget.whnf_memo.clear();
+        budget.memo_start = budget.subst_fuel;
     }
-    let key = (e.ptr_id(), unfold_delta);
-    if let Some((orig, cached)) = budget.whnf_memo.get(&key) {
-        if Expr::ptr_eq(orig, e) {
-            return Ok(cached.clone());
-        }
+    let key = (e.clone(), unfold_delta);
+    if let Some(cached) = budget.whnf_memo.get(&key) {
+        return Ok(cached.clone());
     }
     let res = budget.with_depth(|budget| whnf_inner(env, e, unfold_delta, budget))?;
-    if budget.whnf_memo.len() < 16_384 {
-        budget.whnf_memo.insert(key, (e.clone(), res.clone()));
-    }
+    budget.whnf_memo.insert(key, res.clone());
     Ok(res)
 }
 

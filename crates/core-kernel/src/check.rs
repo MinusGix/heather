@@ -225,7 +225,13 @@ pub fn infer(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Result<
     } else {
         budget.with_depth(|budget| infer_inner(env, ctx, e, budget))?
     };
-    if !is_atomic_leaf(e) && ctx.infer_memo.len() < 32_768 {
+    // On long proofs, release stale scopes and cache the current subterm.
+    if ctx.infer_memo.len() >= 8_192 {
+        ctx.infer_memo.clear();
+        ctx.lookup_memo.clear();
+        ctx.conv_ty_memo.clear();
+    }
+    if !is_atomic_leaf(e) {
         ctx.infer_memo.insert(memo_key, (e.clone(), ty.clone()));
     }
     Ok(ty)
@@ -1019,6 +1025,16 @@ fn is_atomic_leaf(e: &Expr) -> bool {
 /// of `Env`, with empty local context. Any declaration that hits `OutOfFuel`
 /// or fails type checking leaves its slot as `None` so nothing can depend on it.
 pub fn check_env(decls: &[Decl], config: CheckConfig) -> CheckReport {
+    check_env_with_subst_limit(decls, config, crate::reduce::MAX_SUBST_FUEL)
+}
+
+/// Explicit per-declaration substitution cap for resource-limited batch runs.
+/// Step fuel and the proportional limit on substitution visits still apply.
+pub fn check_env_with_subst_limit(
+    decls: &[Decl],
+    config: CheckConfig,
+    subst_limit: u64,
+) -> CheckReport {
     let mut env = Env::new();
     let mut statuses = Vec::with_capacity(decls.len());
     let mut fuel_used = Vec::with_capacity(decls.len());
@@ -1086,6 +1102,10 @@ pub fn check_env(decls: &[Decl], config: CheckConfig) -> CheckReport {
 
         let t0 = Instant::now();
         let mut budget = Budget::new(config.fuel_per_decl);
+        budget.subst_fuel = config
+            .fuel_per_decl
+            .saturating_mul(crate::reduce::SUBST_FUEL_PER_STEP)
+            .min(subst_limit);
         let init_subst = budget.subst_fuel;
         let mut ctx = Ctx::new();
         let verdict = infer_sort(&env, &mut ctx, &decl.ty, &mut budget).and_then(|_| {

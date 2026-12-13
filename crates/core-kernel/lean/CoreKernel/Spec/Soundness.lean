@@ -3135,7 +3135,7 @@ private theorem step_tryMeetLoop {env : Env} (M : SoundnessMeta env) {fuel' : Na
                 | none => exact sameOrEq_red M redA redB ihRec
                 | some ab => exact ⟨redA.trans ihRec.1, redB.trans ihRec.2⟩
         · simp only [hcab, Bool.false_eq_true, ↓reduceIte] at h
-          by_cases hgt : ca > cb
+          by_cases hgt : unfoldLeft a b ca cb = true
           · simp only [hgt, ↓reduceIte] at h
             cases hunf : unfoldHeadOnce env a with
             | none =>
@@ -3151,7 +3151,7 @@ private theorem step_tryMeetLoop {env : Env} (M : SoundnessMeta env) {fuel' : Na
               cases res with
               | none => exact sameOrEq_red M redA (.refl _) ihRec
               | some ab => exact ⟨redA.trans ihRec.1, ihRec.2⟩
-          · simp only [hgt, ↓reduceIte] at h
+          · rw [ite_eq_right hgt] at h
             cases hunf : unfoldHeadOnce env b with
             | none =>
               simp only [hunf] at h

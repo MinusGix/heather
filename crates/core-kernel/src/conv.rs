@@ -3,7 +3,7 @@
 //! Decides β/ι/δ conversion with:
 //! - η for `Pi`, `Sigma`, and `Unit`,
 //! - definitional proof irrelevance for `SEq`, `SEmpty`, and `Squash`,
-//! - simple δ-lazy same-head rendezvous (newer global unfolds first).
+//! - δ-lazy same-head comparison (unblock eliminations before η-expansion).
 
 use crate::check::{Ctx, Error, infer};
 use crate::expr::{Env, Expr, Node, app, fst, mk_fin, mk_nth, mk_vec, pi, rc, snd, var};
@@ -131,7 +131,7 @@ fn is_def_eq_inner(
         // Type-level terms (universe elements): delegate to type comparison.
         Node::Sort(_) => is_def_eq_ty(env, ctx, a, b, budget),
 
-        // Function η: chase newer defined heads for a same-head meet before
+        // Function η: chase defined heads for a same-head meet before
         // η-expanding into `a x ≈ b x` under `x : dom`.
         Node::Pi(dom, cod) => {
             let Some((a0, b0)) = try_meet_before_eta(env, ctx, a, b, budget)? else {
@@ -151,7 +151,7 @@ fn is_def_eq_inner(
             eq
         }
 
-        // Pair η: chase newer defined heads for a same-head meet before
+        // Pair η: chase defined heads for a same-head meet before
         // projecting (avoids quadratic expansion on neutral tuples/records),
         // then fall back to componentwise projections.
         Node::Sigma(fst_ty, snd_ty) => {
@@ -281,7 +281,19 @@ fn is_def_eq_inner(
     }
 }
 
-/// Before η-expanding `Pi` or `Sigma`, chase newer defined heads and attempt a
+/// Given a defined δ-head, does its value feed a projection or recursor?
+/// For example, reducing a lookup through a sequence of updates can reveal
+/// the very same word as the other side. Keep that word folded until then,
+/// even when its definition is newer than the lookup's index comparison.
+/// This only selects the next δ-step. Both sides still have to meet.
+fn under_eliminator(mut e: &Expr) -> bool {
+    while let Node::App(f, _) = &**e {
+        e = f;
+    }
+    !matches!(&**e, Node::Const(_))
+}
+
+/// Before η-expanding `Pi` or `Sigma`, chase defined heads and attempt a
 /// neutral structural meet so identical neutrals or wrappers of large record
 /// types (`MachineState`, nested `Sigma`) meet directly without projecting
 /// every field through η.
@@ -309,7 +321,7 @@ fn try_meet_before_eta(
                 a = whnf(env, &a_next, false, budget)?;
                 b = whnf(env, &b_next, false, budget)?;
             }
-            (Some(ca), Some(cb)) if ca > cb => {
+            (Some(ca), Some(cb)) if (under_eliminator(&a), ca) > (under_eliminator(&b), cb) => {
                 let a_next = unfold_head_once(env, &a).expect("delta_head was Some");
                 a = whnf(env, &a_next, false, budget)?;
             }

@@ -1,10 +1,11 @@
 import CoreKernel
+import CoreKernel.Parallel
 
 /-!
 Standalone Lean 4 `K0` CLI (`k0_lean`), mirroring Rust's `k0-check`.
 
 Usage:
-  k0_lean [--fuel N] [--max-level N] [--allow-axioms] [--strict] [--print-verified] <file.k0>
+  k0_lean [--fuel N] [--max-level N] [--allow-axioms] [--strict] [--parallel] [--print-verified] <file.k0>
 -/
 
 open CoreKernel
@@ -13,6 +14,7 @@ def main (args : List String) : IO UInt32 := do
   let mut fuel : Nat := 5_000_000
   let mut maxLevel : Option Level := none
   let mut allowAxioms : Bool := false
+  let mut parallel : Bool := false
   let mut strict : Bool := false
   let mut printVerified : Bool := false
   let mut path : Option String := none
@@ -34,12 +36,14 @@ def main (args : List String) : IO UInt32 := do
       rest := tl
     | "--allow-axioms" :: tl =>
       allowAxioms := true; rest := tl
+    | "--parallel" :: tl =>
+      parallel := true; rest := tl
     | "--strict" :: tl =>
       strict := true; rest := tl
     | "--print-verified" :: tl =>
       printVerified := true; rest := tl
     | "-h" :: _ | "--help" :: _ =>
-      IO.eprintln "usage: k0_lean [--fuel N] [--max-level N] [--allow-axioms] [--strict] [--print-verified] <file.k0>"
+      IO.eprintln "usage: k0_lean [--fuel N] [--max-level N] [--allow-axioms] [--strict] [--parallel] [--print-verified] <file.k0>"
       return 0
     | arg :: tl =>
       if arg.startsWith "-" then
@@ -57,7 +61,8 @@ def main (args : List String) : IO UInt32 := do
     | .ok d => pure d
     | .error err => IO.eprintln s!"k0_lean: decode `{filePath}`: {err}"; return 2
 
-  let report := checkEnv decls { fuelPerDecl := fuel, allowAxioms, maxLevel }
+  let cfg : CheckConfig := { fuelPerDecl := fuel, allowAxioms, maxLevel }
+  let report := if parallel then checkEnvParallel decls cfg else checkEnv decls cfg
   let mut verified : Nat := 0
   let mut axioms : Nat := 0
   let mut skippedFuel : Nat := 0

@@ -14,13 +14,15 @@ RUST_BIN="${K0_CHECK_BIN:-$ROOT/target/release/k0_check}"
 LEAN_BIN="${K0_LEAN_BIN:-$ROOT/crates/core-kernel/lean/.lake/build/bin/k0_lean}"
 
 RUST_FUEL=10000000
+RUST_FLAGS=()
+LEAN_FLAGS=()
 LEAN_FUEL=10000000
 EXTRA_FLAGS=(--strict --print-verified)
 FILES=()
 
 usage() {
   cat <<'EOF' >&2
-usage: scripts/k0-crosscheck [--fuel N] [--rust-fuel N] [--lean-fuel N] [--max-level N] [--allow-axioms] <file.k0> [more.k0 ...]
+usage: scripts/k0-crosscheck [--fuel N] [--rust-fuel N] [--rust-subst-limit N] [--lean-fuel N] [--lean-parallel] [--max-level N] [--allow-axioms] <file.k0> [more.k0 ...]
 
 Cross-checks each `.k0` certificate with both Rust `k0_check` and Lean 4 `k0_lean`
 and verifies exact declaration-by-declaration parity (`diff = 0`).
@@ -37,6 +39,14 @@ while [[ $# -gt 0 ]]; do
     --rust-fuel)
       RUST_FUEL="$2"
       shift 2
+      ;;
+    --rust-subst-limit)
+      RUST_FLAGS+=(--subst-limit "$2")
+      shift 2
+      ;;
+    --lean-parallel)
+      LEAN_FLAGS+=(--parallel)
+      shift
       ;;
     --lean-fuel)
       LEAN_FUEL="$2"
@@ -93,9 +103,9 @@ for cert in "${FILES[@]}"; do
   lean_ok="$TMPDIR/${base}.lean.ok"
 
   rust_rc=0
-  "$RUST_BIN" --fuel "$RUST_FUEL" "${EXTRA_FLAGS[@]}" "$cert" >"$rust_raw" || rust_rc=$?
+  "$RUST_BIN" "${RUST_FLAGS[@]}" --fuel "$RUST_FUEL" "${EXTRA_FLAGS[@]}" "$cert" >"$rust_raw" || rust_rc=$?
   lean_rc=0
-  "$LEAN_BIN" --fuel "$LEAN_FUEL" "${EXTRA_FLAGS[@]}" "$cert" >"$lean_raw" || lean_rc=$?
+  "$LEAN_BIN" "${LEAN_FLAGS[@]}" --fuel "$LEAN_FUEL" "${EXTRA_FLAGS[@]}" "$cert" >"$lean_raw" || lean_rc=$?
 
   grep '^ok	' "$rust_raw" >"$rust_ok" || true
   grep '^ok	' "$lean_raw" >"$lean_ok" || true
