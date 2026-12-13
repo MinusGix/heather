@@ -39,6 +39,10 @@ fn documents(root: &Path) -> Vec<PathBuf> {
 }
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+    // Nested checkouts document the CLI at their own revisions.
+    if dir.ends_with(".claude/worktrees") {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for e in entries.flatten() {
         let p = e.path();
