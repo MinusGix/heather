@@ -486,7 +486,7 @@ theorem wp_item_goes<M, V>(io: LinuxIo<M>, view: View<M, V>, sound: ViewSound<M,
                     let stored = sound.stores(v, state.memory, read_gpr(store.base, state.gprs), word_bytes(read_gpr(store.source, state.gprs)),
                         λ w => then(passed, t, w, after), holds, held);
                     let resident = j(sym(rip), λ a _ => CodeResident(io.fetch, state.memory, word_store_bytes(store), a), code(v, state.memory, holds));
-                    let steps = linux_steps_store(io, state, after, store_step(io.fetch, linux_writes(io), store, state, plain,
+                    let steps = linux_steps_store(io, state, after, store_step(io.fetch, io.data, linux_writes(io), store, state, plain,
                         FetchedFrom(resident_readable(io.fetch, state.memory, word_store_bytes(store), state.rip, resident)), stored.left));
                     wp_after(io, view, origin, tr, here + 3, then, goes, passed, t, stored.right.right.witness, state, after, cur, steps,
                         rip_advance(origin, state.rip, here, 3, rip), stored.right.right.proof.left, trace_of, valid, short, stored.right.right.proof.right)
@@ -513,7 +513,7 @@ theorem wp_item_goes<M, V>(io: LinuxIo<M>, view: View<M, V>, sound: ViewSound<M,
                     let stored = sound.stores(v, state.memory, read_gpr(store.base, state.gprs), [imm_byte0(read_gpr(store.source, state.gprs))],
                         λ w => then(passed, t, w, after), holds, held);
                     let resident = j(sym(rip), λ a _ => CodeResident(io.fetch, state.memory, byte_store_bytes(store), a), code(v, state.memory, holds));
-                    let steps = linux_steps_store(io, state, after, byte_store_step(io.fetch, linux_writes(io), store, state, plain,
+                    let steps = linux_steps_store(io, state, after, byte_store_step(io.fetch, io.data, linux_writes(io), store, state, plain,
                         FetchedFrom(resident_readable(io.fetch, state.memory, byte_store_bytes(store), state.rip, resident)), stored.left));
                     wp_after(io, view, origin, tr, here + 3, then, goes, passed, t, stored.right.right.witness, state, after, cur, steps,
                         rip_advance(origin, state.rip, here, 3, rip), stored.right.right.proof.left, trace_of, valid, short, stored.right.right.proof.right)

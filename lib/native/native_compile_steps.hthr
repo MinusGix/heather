@@ -124,7 +124,7 @@ theorem Site::moves_store<M>(self site: Site<M>, writes: ByteWrites<M>, fits: Fi
     λ s here resident holds => {
         let got = step(s, holds);
         let after = word_store_after(writes, store, s);
-        Exists(after, ⟨machine_steps_one(site.fetch, site.data, writes, s, after, Inr(Inl(store_step(site.fetch, writes, store, s, got.left,
+        Exists(after, ⟨machine_steps_one(site.fetch, site.data, writes, s, after, Inr(Inl(store_step(site.fetch, site.data, writes, store, s, got.left,
                 site.item_fetched(fits, s, resident, k, before, name, Store(store), at, here), got.right.left)))),
             ⟨site.rip_after(s, prog_len(before), 3, here), got.right.right⟩⟩)
     }
