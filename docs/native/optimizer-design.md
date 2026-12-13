@@ -1303,6 +1303,17 @@ excluding the start code and System V shim. Unrolling, changing the
 parameter registers or changing the sequence structure still falls back
 to ordinary emission.
 
+**Cost of matching.** A release `heather check --review --timings`
+comparison with the earlier matcher at `1ff8a1c0f` used the same
+independent copy of that revision’s `fill_body` on each side. The probes checked
+`recognize_fill(sample_body(w, 34), 34, fill_file()).get(trivial).width = w`
+by `refl` at each width, using the input file from the
+[routine tests](../../lib/_tests/native/bytes_level/bytes_level_routines_tests.hthr).
+The `scripts/timings` evaluator step counts rose from 20,670 to 20,877
+for 32 bits and from 20,458 to 20,925 for 64 bits. The probe rejecting
+`Leaf([])` with spare 0 fell from 159 to 128 steps. These counts include
+checking the probe theorem. They do not measure end-to-end compile time.
+
 ### 12.5 Proving one loop pass in Heather
 
 [LoopModel<C>](../../lib/native/bytes_level/bytes_level_refinement.hthr)
