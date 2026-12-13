@@ -61,7 +61,13 @@ impl World {
         let names = folders(dir)?;
         let units: Vec<Vec<PathBuf>> = names.iter().map(|f| unit_files(dir, f)).collect::<Result<_, _>>()?;
         let roots: Vec<&Path> = units.iter().flatten().map(PathBuf::as_path).collect();
-        let graph = loader::load_graph(&roots, search)?;
+        let graph = match loader::load_graph(&roots, search) {
+            Ok(g) => g,
+            Err(e) if e.code() == "load/import-cycle" => {
+                loader::load_cyclic_graph(&roots, search)?.graph
+            }
+            Err(e) => return Err(e),
+        };
         let shared: HashSet<usize> = graph.imports.iter().flatten().copied().collect();
         let index: HashMap<&Path, usize> =
             graph.modules.iter().enumerate().map(|(i, m)| (m.path.as_path(), i)).collect();

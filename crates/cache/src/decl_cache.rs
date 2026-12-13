@@ -31,6 +31,8 @@ const MAGIC: &[u8; 8] = b"HTHSCC\0\x01";
 const DOMAIN_EXACT_KEY: &[u8] = b"heather/scc-exact-key/1\0";
 const DOMAIN_SCC_ID: &[u8] = b"heather/scc-id/1\0";
 const DOMAIN_WORLD_DIGEST: &[u8] = b"heather/scc-world-digest/1\0";
+const DOMAIN_MODULE_RECORDS: &[u8] = b"heather/decl-module-records/1\0";
+const MAX_CACHED_MODULE_RECORDS: usize = 4096;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 /// One upstream Ψ position referenced by a [`DeclRecord`], paired with its
@@ -219,6 +221,13 @@ impl DeclRecordCache {
         self.dir.join(format!("latest-{}.hscc", hex(&scc_id.0)))
     }
 
+    fn module_path(&self, module: &str) -> PathBuf {
+        let mut h = Sha256::new();
+        h.update(DOMAIN_MODULE_RECORDS);
+        h.update(module.as_bytes());
+        self.dir.join(format!("mod-{}.hscc", hex(&h.finish())))
+    }
+
     /// Load an exact SCC bundle matching `key` and `freshness`.
     pub fn load_exact(
         &self,
@@ -257,19 +266,10 @@ impl DeclRecordCache {
         psi_index: &mut PsiHashIndex,
     ) -> std::io::Result<()> {
         psi_index.sync(elab);
-        let mut dep_slots: Vec<Vec<DepSlot>> = Vec::with_capacity(outcome.records.len());
-        for rec in &outcome.records {
-            let mut slots = Vec::with_capacity(rec.dep_positions.len());
-            for &old_abs in &rec.dep_positions {
-                let Some(hash) = psi_index.hash_at(old_abs) else {
-                    // Unhashable/poisoned dep: skip persisting this bundle cleanly.
-                    return Ok(());
-                };
-                let global_key = elab.global_key_at(old_abs).map(str::to_string);
-                slots.push(DepSlot { old_abs, global_key, hash });
-            }
-            dep_slots.push(slots);
-        }
+        let Some(dep_slots) = compute_dep_slots(&outcome.records, elab, psi_index) else {
+            // Unhashable/poisoned dep: skip persisting this bundle cleanly.
+            return Ok(());
+        };
 
         let bytes = match encode_bundle(
             SemanticsIdentity::current(),
@@ -286,6 +286,144 @@ impl DeclRecordCache {
         std::fs::create_dir_all(&self.dir)?;
         write_atomic(&self.exact_path(exact_key), &bytes)?;
         write_atomic(&self.latest_path(scc_id), &bytes)?;
+        Ok(())
+    }
+
+    /// Save an exact [`CyclicElabOutcome`] under `exact_key` only (used by lazy
+    /// ordinary umbrella replay so unchanged re-runs hit with zero parsing or
+    /// elaboration).
+    pub fn save_exact(
+        &self,
+        exact_key: SccCacheKey,
+        outcome: &CyclicElabOutcome,
+        elab: &Elaborator,
+        psi_index: &mut PsiHashIndex,
+    ) -> std::io::Result<()> {
+        psi_index.sync(elab);
+        let Some(dep_slots) = compute_dep_slots(&outcome.records, elab, psi_index) else {
+            return Ok(());
+        };
+        let Some(bytes) = encode_bundle(
+            SemanticsIdentity::current(),
+            &outcome.scopes,
+            &outcome.reexport_aliases,
+            &outcome.records,
+            &dep_slots,
+            self.limits,
+        ) else {
+            return Ok(());
+        };
+        std::fs::create_dir_all(&self.dir)?;
+        write_atomic(&self.exact_path(exact_key), &bytes)?;
+        Ok(())
+    }
+
+    /// Load previously cached per-declaration records for a single `module`
+    /// (for lazy umbrella replay via [`IncrementalDeclProvider::from_bundles`]).
+    pub fn load_module_records(
+        &self,
+        module: &str,
+        freshness: ImageFreshness,
+    ) -> Option<LoadedSccBundle> {
+        let bundle = self.load_file(&self.module_path(module))?;
+        if freshness == ImageFreshness::Exact && bundle.semantics != SemanticsIdentity::current() {
+            return None;
+        }
+        Some(bundle)
+    }
+
+    /// Persist per-module [`DeclRecord`]s captured during demand-driven
+    /// elaboration (`elab_modules_on_demand`).
+    ///
+    /// For modules in `replace_modules` (the checked targets), the stored
+    /// records are replaced with this run's records. For upstream modules,
+    /// newly demanded records are merged into the module's existing store by
+    /// `record.source` so other demanded items from earlier runs/clients remain
+    /// cached.
+    pub fn save_module_records(
+        &self,
+        outcome: &CyclicElabOutcome,
+        replace_modules: &[&str],
+        elab: &Elaborator,
+        psi_index: &mut PsiHashIndex,
+    ) -> std::io::Result<()> {
+        psi_index.sync(elab);
+        let mut by_mod: BTreeMap<&str, Vec<(DeclRecord, Vec<DepSlot>)>> = BTreeMap::new();
+        for rec in &outcome.records {
+            let mut slots = Vec::with_capacity(rec.dep_positions.len());
+            let mut ok = true;
+            for &old_abs in &rec.dep_positions {
+                let Some(hash) = psi_index.hash_at(old_abs) else {
+                    ok = false;
+                    break;
+                };
+                let global_key = elab.global_key_at(old_abs).map(str::to_string);
+                slots.push(DepSlot { old_abs, global_key, hash });
+            }
+            if ok {
+                by_mod
+                    .entry(rec.module.as_str())
+                    .or_default()
+                    .push((rec.clone(), slots));
+            }
+        }
+        if by_mod.is_empty() {
+            return Ok(());
+        }
+        std::fs::create_dir_all(&self.dir)?;
+        let cur_sem = SemanticsIdentity::current();
+        for (mod_name, incoming) in by_mod {
+            let path = self.module_path(mod_name);
+            let replace = replace_modules.contains(&mod_name);
+            let (records, dep_slots) = if replace {
+                let mut recs = Vec::with_capacity(incoming.len());
+                let mut slots = Vec::with_capacity(incoming.len());
+                for (r, s) in incoming {
+                    recs.push(r);
+                    slots.push(s);
+                }
+                (recs, slots)
+            } else {
+                let mut merged: BTreeMap<String, (DeclRecord, Vec<DepSlot>)> = BTreeMap::new();
+                if let Some(prev) = self.load_file(&path)
+                    && prev.semantics == cur_sem
+                {
+                    for (r, s) in prev.records.into_iter().zip(prev.dep_slots) {
+                        merged.insert(r.source.clone(), (r, s));
+                    }
+                }
+                let mut added_or_changed = false;
+                for (r, s) in incoming {
+                    let unchanged = merged.get(&r.source).is_some_and(|(old_r, old_s)| {
+                        old_r.static_fingerprint == r.static_fingerprint && old_s == &s
+                    });
+                    if !unchanged {
+                        added_or_changed = true;
+                        merged.insert(r.source.clone(), (r, s));
+                    }
+                }
+                if !added_or_changed && path.exists() {
+                    continue;
+                }
+                let mut recs = Vec::with_capacity(merged.len().min(MAX_CACHED_MODULE_RECORDS));
+                let mut slots = Vec::with_capacity(merged.len().min(MAX_CACHED_MODULE_RECORDS));
+                for (_, (r, s)) in merged.into_iter().take(MAX_CACHED_MODULE_RECORDS) {
+                    recs.push(r);
+                    slots.push(s);
+                }
+                (recs, slots)
+            };
+            if let Some(bytes) = encode_bundle(
+                cur_sem,
+                &[],
+                &[],
+                &records,
+                &dep_slots,
+                self.limits,
+            ) {
+                write_atomic(&path, &bytes)?;
+            }
+        }
         Ok(())
     }
 
@@ -370,6 +508,24 @@ impl DeclReplayProvider for IncrementalDeclProvider<'_> {
         }
         Some((rec.clone(), dep_map))
     }
+}
+
+fn compute_dep_slots(
+    records: &[DeclRecord],
+    elab: &Elaborator,
+    psi_index: &PsiHashIndex,
+) -> Option<Vec<Vec<DepSlot>>> {
+    let mut dep_slots: Vec<Vec<DepSlot>> = Vec::with_capacity(records.len());
+    for rec in records {
+        let mut slots = Vec::with_capacity(rec.dep_positions.len());
+        for &old_abs in &rec.dep_positions {
+            let hash = psi_index.hash_at(old_abs)?;
+            let global_key = elab.global_key_at(old_abs).map(str::to_string);
+            slots.push(DepSlot { old_abs, global_key, hash });
+        }
+        dep_slots.push(slots);
+    }
+    Some(dep_slots)
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {

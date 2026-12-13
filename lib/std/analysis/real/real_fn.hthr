@@ -37,11 +37,12 @@
 // mean value inequality (`|g| <= M` on a convex domain gives `L = M`,
 // `DerivOn::mvi`) chains these local steps, at the end of the file.
 //
-// The product and chain rules take bounds on the functions and derivatives
-// involved as hypotheses rather than deriving them: on an unbounded domain
-// they need not exist, and on a closed interval they are a separate theorem
-// (a uniformly continuous function on a closed interval is bounded,
-// `UnifContOn::bounded` in closed_interval.hthr).
+// The general product and chain rules take bounds on the functions and
+// derivatives involved as hypotheses rather than deriving them: on an unbounded
+// domain they need not exist. On a closed interval `[a, b]`, `closed_interval`'s
+// `UnifContOn::bounded` supplies those bounds automatically
+// (`DerivOn::bounded_on_interval`, `DerivOn::mul_on_interval` at the end of
+// this file).
 //
 // The bound lemmas at the top (`OrderedField::half_add`, `below_both`, `shrink`,
 // `LocatedAddGroup::abs_le_mul`, …) are facts about an ordered field and
@@ -64,6 +65,7 @@ import big_operator;
 import ring;
 import omega;
 import linarith;
+import closed_interval;
 
 section<K: OrderedField(≈, <, <=, +, *)> {
 
@@ -842,6 +844,33 @@ theorem DerivOn::const_of_zero(D: K → Type, f, g: K → K, hD: ConvexOn(D), hd
     let r = lip.right(x, y, w, dx, dy, OrderedField::abs_le_sq_succ(y + K.inv(x)));
     let rl: (K.inv(K.unit * w) <= f(y) + K.inv(f(x))) = r.left;
     linarith(rl, r.right)
+}
+
+// A differentiable function with a bounded derivative on a closed interval
+// `[a, b]` is bounded there (using `closed_interval`'s `UnifContOn::bounded`).
+theorem DerivOn::bounded_on_interval(a, b: K, ab: a <= b, f, g: K → K, M: K,
+    hd: DerivOn(λ (x: K) => Within(<=, a, x, b), f, g),
+    hb: BoundedOn(λ (x: K) => Within(<=, a, x, b), g, M)):
+    ∃ A: K, BoundedOn(λ (x: K) => Within(<=, a, x, b), f, A)
+{
+    UnifContOn::bounded(a, b, ab, f,
+        LipschitzOn::unif_cont(λ (x: K) => Within(<=, a, x, b), f, M,
+            DerivOn::lipschitz(λ (x: K) => Within(<=, a, x, b), f, g, M, ConvexOn::within(a, b), hd, hb)))
+}
+
+// The product rule on a closed interval `[a, b]`: only derivative bounds are
+// needed, since each factor's own bound follows from `DerivOn::bounded_on_interval`.
+theorem DerivOn::mul_on_interval(a, b: K, ab: a <= b, f, f1, g, g1: K → K, M, N: K,
+    hf: DerivOn(λ (x: K) => Within(<=, a, x, b), f, f1),
+    hg: DerivOn(λ (x: K) => Within(<=, a, x, b), g, g1),
+    bm: BoundedOn(λ (x: K) => Within(<=, a, x, b), f1, M),
+    bn: BoundedOn(λ (x: K) => Within(<=, a, x, b), g1, N)):
+    DerivOn(λ (x: K) => Within(<=, a, x, b), λ x => f(x) * g(x), λ x => f1(x) * g(x) + f(x) * g1(x))
+{
+    let bf = DerivOn::bounded_on_interval(a, b, ab, f, f1, M, hf, bm);
+    let bg = DerivOn::bounded_on_interval(a, b, ab, g, g1, N, hg, bn);
+    DerivOn::mul(λ (x: K) => Within(<=, a, x, b), f, f1, g, g1, bf.witness, bg.witness, M, N,
+        hf, hg, bf.proof, bg.proof, bm, bn)
 }
 
 }

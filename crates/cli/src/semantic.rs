@@ -6391,6 +6391,69 @@ impl BuildPlan {
     }
 }
 
+/// Header-only `.hmi` probe over an acyclic closure (`modules` in topological
+/// order, dependencies before importers): returns each module's verified clean
+/// interface hash (zero refusals, matching `freshness`), or `None` if it or any
+/// dependency lacks such an image (`issues/lazy-closure-module-loading.md`).
+pub fn probe_clean_closure(
+    cache_dir: &std::path::Path,
+    freshness: ImageFreshness,
+    modules: &[Module],
+    lint_profiles: &[LintProfile],
+) -> Vec<Option<[u8; 32]>> {
+    let images = ModuleImageCache::new(cache_dir.to_path_buf());
+    let at: HashMap<&str, usize> = modules
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.name.as_str(), i))
+        .collect();
+    let common_at = at.get(heather_elab::COMMON_MODULE).copied();
+    let mut imports: Vec<Vec<String>> = Vec::with_capacity(modules.len());
+    let mut canon: Vec<Canon> = Vec::with_capacity(modules.len());
+    let mut identity: Vec<Option<Hash32>> = vec![None; modules.len()];
+
+    for (i, m) in modules.iter().enumerate() {
+        let common_earlier = common_at.is_some_and(|c| c < i);
+        let (mut written, mut tactics) =
+            scan_module_imports_known(&m.name, &m.src, |d| at.get(d).is_some_and(|&j| j < i));
+        let common = heather_elab::COMMON_MODULE;
+        if common_earlier && m.name != common && !written.iter().any(|x| x == common) {
+            written.push(common.to_string());
+        }
+        written.retain(|d| at.get(d.as_str()).is_some_and(|&j| j < i));
+        written.sort();
+        written.dedup();
+        let c = canon_over(&written, &|d| &canon[at[d]].order, &|d| &imports[at[d]]);
+        tactics.retain(|d| at.get(d.as_str()).is_some_and(|&j| j < i));
+        tactics.sort();
+        tactics.dedup();
+        let wide = (!tactics.is_empty()).then(|| {
+            let mut all: Vec<String> = written.iter().chain(&tactics).cloned().collect();
+            all.sort();
+            all.dedup();
+            canon_over(&all, &|d| &canon[at[d]].order, &|d| &imports[at[d]]).order
+        });
+        let held: HashSet<&String> = c.order.iter().collect();
+        let wide = wide.filter(|w| w.iter().any(|d| !held.contains(d)));
+        let wide_slice = wide.as_deref().map(Vec::as_slice);
+        let known = c
+            .order
+            .iter()
+            .chain(wide_slice.into_iter().flatten())
+            .all(|d| identity[at[d.as_str()]].is_some());
+        if known {
+            let keyed = key_dependencies_over(&c.order, wide_slice, &|d| {
+                identity[at[d]].expect("known")
+            });
+            let key = ModuleCacheKey::for_source(&m.name, &m.src, &keyed, lint_profiles[i]);
+            identity[i] = images.peek_clean_interface(key, freshness);
+        }
+        imports.push(written);
+        canon.push(c);
+    }
+    identity
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

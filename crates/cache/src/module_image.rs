@@ -1179,6 +1179,24 @@ impl ModuleImageCache {
         Some(head[72..104].try_into().unwrap())
     }
 
+    /// 192-byte header-only check returning the image's recorded interface hash
+    /// only when it matches `freshness` and records zero expected refusals
+    /// (`issues/lazy-closure-module-loading.md`).
+    pub fn peek_clean_interface(&self, key: ModuleCacheKey, freshness: ImageFreshness) -> Option<[u8; 32]> {
+        let mut file = std::fs::File::open(self.path(key)).ok()?;
+        let mut head = [0u8; HEADER + 8];
+        file.read_exact(&mut head).ok()?;
+        if &head[..8] != MAGIC || head[8..40] != key.0 || head[HEADER..] != heather_elab::image_format()[..8] {
+            return None;
+        }
+        let current = head[40..72] == SemanticsIdentity::current().0;
+        let refusals = u64::from_le_bytes(head[128..136].try_into().unwrap());
+        if refusals > 0 || (!current && freshness == ImageFreshness::Exact) {
+            return None;
+        }
+        Some(head[72..104].try_into().unwrap())
+    }
+
     /// 192-byte header-only peek for an exact-build image: returns the fields
     /// needed to chain downstream cache keys and defer loading a tactic-only
     /// dependency without reading or hashing its semantic payload. Returns
