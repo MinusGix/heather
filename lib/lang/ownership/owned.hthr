@@ -2590,6 +2590,44 @@ fn inline_size_ok(b: Body) → Bool {
     }
 }
 
+// A literal at this call can make one arm of a leaf unreachable. Estimate
+// the surviving spine at the usual branch budget and cap the *unsimplified*
+// body at the straight-line budget. This is a cost hint only. Both arms
+// are reflected, and ordinary checked replay must justify removing either.
+fn last_literal(items: List<Item>, args: List<Var>, v: Var) → Option<Nat> {
+    match v {
+        Arg(i) => match args.nth(i) {
+            Some(Loc(Zero)) => match items {
+                Cons(IStmt(Lit(_, n)), _) => Some(n),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn inline_test_value(items: List<Item>, args: List<Var>, v: Var, local: Nat) → Option<Nat> {
+    match v { Loc(Zero) => Some(local), _ => last_literal(items, args, v) }
+}
+
+fn inline_at_literal(items: List<Item>, args: List<Var>, b: Body) → Bool {
+    match b {
+        Do(Lit(w, k), Join(t, yes, no, rest)) =>
+            match inline_test_value(items, args, t.lhs(), k) {
+                None => False,
+                Some(x) => match inline_test_value(items, args, t.rhs(), k) {
+                    None => False,
+                    Some(y) => {
+                        let branch: Body = match t.pred(w, Width::of_nat(w, x), Width::of_nat(w, y)) { True => yes, False => no };
+                        (2 + body_len(branch) + body_len(rest)).leb(14) && body_len(b).leb(20)
+                    },
+                },
+            },
+        _ => False,
+    }
+}
+
 fn param_inlinable(p: body::Param) → Bool {
     match p.mode {
         ByTake => is_word_shape(p.code),
@@ -2886,7 +2924,7 @@ fn try_inline_leaf(e: REnv, oe: OwnedEntry, arg_vars: List<Var>) → Option<Whol
         && oe.f.sig.params.len().same(arg_vars.len())
         && oe.f.sig.params.all_bit(param_inlinable)
         && results_inlinable(oe.f.sig.results)
-        && inline_size_ok(oe.f.body)
+        && (inline_size_ok(oe.f.body) || inline_at_literal(e.stmts, arg_vars, oe.f.body))
         && tail_inlinable(oe.f.body);
     match basic_ok {
         False => None,
