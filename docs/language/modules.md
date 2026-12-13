@@ -839,7 +839,7 @@ continuously audited by `HEATHER_RELOCATION_AUDIT` and `scripts/sentinel`.
 | **Hierarchical module paths** | Implemented (`<pkg>.hthr` + `<pkg>/`, `import a::b as c;`, relative `self::` / `super::` imports), piloted on `lib/std/text/regex`; bulk `lib/` migration tracked separately. | `docs/language/module-paths-design.md`, `issues/migrate-lib-to-module-paths.md`, `issues/package-relative-imports.md` |
 | **Scoped policy keyword (`use`)** | Reserved, not parsed. Intended for scoped instances, notation packs, or meta-template selection (distinct from `import` for names). | `docs/language/modules-design.md` §8 |
 | **Parameterized modules / functors** | No dedicated functor syntax; intended to be layer-m generators producing code/declarations. | `docs/language/modules-design.md` §8 |
-| **Package-internal order independence** | Proposed, not implemented. Modules remain a strict file-level DAG; intra-package cycles would require demand-driven signature/body queries. | `docs/language/package-order-independence-design.md` |
+| **Cross-file order independence** | Decided design (2026-12-13), not yet implemented. Modules currently remain a file-level DAG; Stage 1 adds demand-driven elaboration across cyclic imports, Stage 2 adds `DeclRecord` caching + lazy umbrella replay. | `docs/language/package-order-independence-design.md` |
 | **Lazy closure / tactic-only loading** | Tactic-only closures are deferred on warm cache hits via 192-byte `.hmi` header peeks and materialized on demand (`SemanticSession::try_defer_tactic_module`); ordinary written paths and umbrellas still replay their full closure on a cache miss. | `docs/language/modules-design.md` §3.8, §3.10, `issues/lazy-closure-module-loading.md` |
 | **Deep-pattern constructor classification** | Bare names in deep pattern columns lack expected-type evidence and can bind as variables on ambiguity. | `issues/deep-pattern-ctor-needs-column-type.md` |
 
@@ -863,7 +863,7 @@ continuously audited by `HEATHER_RELOCATION_AUDIT` and `scripts/sentinel`.
 - `docs/language/modules-design.md` — chronological design of imports, namespaces, reexports, `common`, closure visibility, written paths, umbrellas, and tactic-only imports
 - `docs/language/module-paths-design.md` — package roots (`<pkg>.hthr` + `<pkg>/`), multi-segment module paths, `as` aliases, and library organization guide
 - `docs/language/interface-definitions-design.md` — `interface fn` per-module withholding and unfolding equations
-- `docs/language/package-order-independence-design.md` — proposal for demand-driven intra-package order independence
+- `docs/language/package-order-independence-design.md` — decided design for demand-driven cross-file order independence, `DeclRecord` caching, and parallel leaf theorem checking
 - `docs/library/lib-layout-design.md` — folder organization of `lib/` under flat module stems
 - `docs/infrastructure/module-dag-design.md` — canonical closure worlds, hashed nominal tags, refusal images, `--build-jobs` workers, and whole-replay vouching
 - `docs/infrastructure/semantic-module-images-design.md` — committed-vs-transient split, `.hmi` identities, and replay trust boundary

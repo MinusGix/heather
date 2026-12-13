@@ -4,7 +4,7 @@ status: open
 labels: [frontend,elaboration,modules,parallelism,caching,design]
 area: language
 created: 2026-09-22
-updated: 2026-09-22
+updated: 2026-12-13
 ---
 
 Make declaration order irrelevant within a package, across files as well as
@@ -14,11 +14,32 @@ cannot state `instance Cmp<Nat>` beside the kit that fills it or use `List`,
 because `algebra` and `list` import `nat`. Import order is a known Lean pain
 point; the kernel-visible order should be discovered, not written.
 
-Design proposal: `docs/language/package-order-independence-design.md` (status:
-proposal). It owns the mechanism (demand-driven signature/body queries, cycle
-classification, canonical Ψ order, instance heads first, staged parallelism,
-declaration-keyed caching) and lists the open questions a design pass must
-settle before any implementation round.
+Design: `docs/language/package-order-independence-design.md` (status: decided
+design, 2026-12-13). Key decisions from the Stage 0 empirical audit of `lib/`
+and `crates/elab`:
+
+- **No artificial file-cycle boundary in the compiler**: any reachable files
+  may mutually import one another (`<pkg>.hthr` + `<pkg>/` remains orthogonal
+  for namespacing and `pkg` visibility); only declaration cycles are errors.
+- **Head-indexed ambient registries**: instead of a resolution-free Phase 1
+  (which `instance(k: Nat) Cmp<SInt(k + 1)>` breaks via `+ at Nat`), all
+  `DeltaEvent` registries are syntactically head-indexed and demanded through
+  the same query stack, alongside lazy expansion hooks for `generate` /
+  `Prefixed` / `PrefixedRecord`.
+- **Mutual recursion**: SCC-based groups with topological ordering of
+  same-measure call edges (no source-order rank tiebreak).
+- **Theorem leaves**: non-`sealing::carries_data` theorems bind `body: None`
+  and are guaranteed leaves, enabling Stage 3 parallel theorem elaboration over
+  `Rc<CommittedWorld>`.
+- **Unified caching (Stage 2)**: `DeclRecord` caching keyed on
+  `(canonical_id, source_hash, demanded_hashes)` supports cyclic files,
+  declaration-level invalidation, and lazy ordinary umbrella loading
+  ([[lazy-closure-module-loading]]).
+
+Staged rollout: Stage 1 (1a cycle-tolerant loader + visibility fixpoint +
+syntactic head index → 1b in-file demand engine → 1c cross-file cyclic
+elaboration + `lib/std` dogfooding) → Stage 2 (`DeclRecord` caching + lazy
+umbrella replay) → Stage 3 (parallel leaf theorem checking).
 
 ## What it assumes from elsewhere
 

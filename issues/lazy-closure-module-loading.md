@@ -5,7 +5,7 @@ labels: [infrastructure,caching,modules,perf]
 area: infrastructure
 milestone: [none]
 created: 2026-12-12
-updated: 2026-12-12
+updated: 2026-12-13
 ---
 
 Heather's module design encourages **packaged** consumption via facade and
@@ -46,3 +46,11 @@ imports without paying linear closure-replay time.
   skipped; `when_ergonomics_tests.hthr` skips 70 tactic-only modules). Remaining
   work here is demand-driven replay of unused modules/declarations in **ordinary**
   umbrella closures (`import words;`, `import tactics;`) when an importer misses.
+- 2026-12-13: Design decision — ordinary umbrella demand replay (Tier B) is
+  unified with Stage 2 of [[package-order-independence]]
+  (`docs/language/package-order-independence-design.md` §8): declaration/SCC
+  `DeclRecord` caching keyed on demanded hashes + head-indexed ambient
+  registries naturally loads only demanded declarations from umbrellas without
+  building a separate module-level registry index twice. Warm-hit header-only
+  skipping of ordinary deps (Tier A) remains an optional quick win ahead of
+  Stage 2 if desired.

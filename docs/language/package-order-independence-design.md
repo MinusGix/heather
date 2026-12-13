@@ -1,188 +1,440 @@
-# Order-independent declarations within a package
+# Order-independent declarations across files
 
-**Status: proposal (2026-09-22), not decided.** Written after the `std`
-namespacing refactor hit the import-order wall: `nat.hthr` cannot state
-`instance Cmp<Nat>` beside the kit that fills it, nor use `List`, because
-`algebra` and `list` import `nat`. Issue: `issues/package-order-independence.md`.
-The small, independent fix for the name clash that started the conversation is
-`issues/receiver-dispatch-coinciding-readings.md`; nothing here depends on it.
+**Status: decided design (2026-12-13).** Promoted from the 2026-09-22 proposal
+after the Stage 0 empirical audit of `lib/` and `crates/elab`. Issue:
+`issues/package-order-independence.md`. Related:
+`issues/lazy-closure-module-loading.md` (subsumed at declaration granularity in
+Stage 2), `issues/theory-modules-after-their-tactics.md`, and
+`docs/language/module-paths-design.md`.
 
-## 1. The goal, and the scope
+---
 
-Within a **package** (`lib/std` is one), neither the order of declarations in
-a file nor the order of files matters: any declaration may refer to any other,
-and imports are about **visibility and namespacing only**. Between packages the
-graph stays acyclic, as in Rust (items order-free inside a crate, crates a DAG).
+## 1. Goal and cycle scope
 
-In-file and cross-file order independence are **one design**: under the
-mechanism below, a package elaborates as one large file with namespaces. Doing
-in-file first and cross-file later would build the machinery twice.
+Neither the order of declarations within a file nor the order of files in an
+import graph should constrain how Heather code is organized:
 
-Non-goal: cyclic *packages*. Cycles between compilation units with separate
-interfaces are where GHC's `hs-boot` files and ML recursive modules went; the
-cycles worth having are between declarations.
+- **No artificial file-cycle boundary in the compiler.** Any files reachable
+  through `import` edges may mutually import one another; only **declaration**
+  cycles are checked and classified (§4).
+- **Folders / `<pkg>.hthr` are orthogonal to order.** Hierarchical package
+  roots (`<pkg>.hthr` + `<pkg>/`, `docs/language/module-paths-design.md`) own
+  namespacing, directory layout, and `pkg` visibility. They do **not** create
+  an order-independence boundary, because the real cycle pain in `lib/std`
+  lives *across* folders (`num/nat` ↔ `data/list` ↔ `algebra` ↔ `tactic`).
+- **Imports still decide visibility and reachability.** A file still writes
+  `import …` for what it can name, and the loader follows `import` edges from
+  the checked target — stopping at visited files instead of rejecting
+  back-edges. Checking a small client therefore never parses unrelated parts of
+  `lib/std` (e.g. `arch/`, `os/`, `machine/`, `analysis/`).
+- **Layering hygiene stays outside the typechecker.** Keeping `lib/std` free of
+  dependencies on `lib/http` or `lib/native` is already enforced by `-L` search
+  paths and library lints, without baking crate-cycle restrictions into the
+  elaborator.
 
-## 2. What already holds
+In-file and cross-file order independence are **one mechanism**: a reachable
+file graph elaborates as a single demand-driven declaration graph whose files
+provide lexical scopes and module paths.
 
-- **The kernel does not change.** Ψ stays one ordered telescope. Order
-  independence is a frontend property: the frontend discovers an order and
-  hands the kernel a telescope, each strongly connected component emitted as
-  a group, exactly as a mutual group is emitted today
-  (`docs/language/recursion/mutual-recursion-design.md` §2). The kernel stays un-fancy.
-- **Name meaning is already order-free.** `docs/language/modules-design.md` §4 never
-  lets import order shadow: a name visible from two places is ambiguous at
-  use. Widening visibility to the whole package therefore changes the reading
-  of no name that resolved before; at worst it turns a resolution into an
-  ambiguity error, which is the growth invariant working.
-- **Scheduling determinism has precedent.** The deferred kernel gate
-  (`docs/kernel/parallel-kernel-gate-design.md`) already reports and records in
-  submission order regardless of worker completion order. The same discipline
-  applies to Ψ order here (§6).
+---
 
-## 3. Why a syntactic sort is not enough
+## 2. Stage 0 empirical audit (`lib/` and `crates/elab`)
 
-Dependencies are **type-directed**. `n.le_dec(m)` resolves through the type of
-`n`; instance resolution, designations (`+ at Nat`), carrier-directed numerals
-and receiver dispatch all pick their target from inferred types. The set of
-declarations a body depends on is known only after it is elaborated.
+All six open questions from the 2026-09-22 proposal were checked against the
+repository (`5eac30e13`; `lib/std` is 294 files / 182,552 LOC):
 
-A syntactic over-approximation — every declaration any mention *could*
-resolve to — gives a sound order, but it fuses unrelated kits through shared
-member names (every `.le_dec` depends on every `le_dec`) into false SCCs.
-That costs the two things this is for: per-declaration caching and parallelism.
-It is acceptable only as a fallback, never the design.
+| Item kind across `lib/` (excl. `lib/_tests`) | Count |
+|---|---|
+| `theorem` (ordinary + `evidence` + `csimp`) | 19,144 |
+| `fn` (incl. `partial fn`, `meta fn`) | 16,387 |
+| `instance` | 461 (19 with ops / lambdas / class constraints in head) |
+| `data` / `struct` / `codata` / `interface` | 197 |
+| `evidence theorem` | 156 |
+| `runtime fn` (`Item::Prefixed`) | 133 |
+| `register def` | 129 |
+| `class` | 124 |
+| `designation` | 115 |
+| `decreases` clauses | 107 |
+| `generate` (`Item::Generate`) | 23 |
+| `meta fn` | 6 |
+| `datarepr` | 4 |
+| `laid record` (`Item::PrefixedRecord`) | 3 |
+| `csimp theorem` | 1 |
 
-The principled route is **demand-driven elaboration**: elaborating X asks for
-Y's signature, and Y's signature is elaborated then, if it is not yet.
-Dependencies are recorded as they are demanded; cycles are detected on the
-demand stack.
+Key findings that shaped the design:
 
-## 4. Two queries per declaration, and the cycles between them
+1. **Theorem bodies are already leaves (with one tracked exception).**
+   `crates/elab/src/declarations.rs` binds every `theorem` with `body: None` in
+   Ψ (completely opaque to δ). Only data-carrying theorems
+   (`sealing::carries_data(&lifted_psi, &stmt)` in `crates/elab/src/sealing.rs`,
+   e.g. `Decidable` or `Sigma` witnesses) keep a sealed proof opened on a stuck
+   elimination, and `carries_data` is a function of the **elaborated statement
+   alone**. Ordinary proposition theorems are therefore guaranteed leaves of
+   the demand graph.
+2. **Instance heads *do* use resolution in `lib/std`.** Nineteen instances use
+   operators, lambdas, or class constraints in their heads — notably
+   `instance(k: Nat) Cmp<SInt(k + 1)>` (`lib/std/bitvec/sint.hthr`) and
+   `instance(n: Nat) SubNat<Fin(n + 1)>` (`lib/std/num/bounded.hthr`), where
+   `k + 1` requires `designation + at Nat := Nat::add`. A blind "elaborate all
+   instance heads first with resolution disabled" phase would break `lib/std`.
+   Instead, registries are **syntactically head-indexed** and demanded through
+   the same query stack (§5).
+3. **Metaprogramming items (`generate`, `runtime fn`, `laid record`) emit
+   declarations dynamically.** `ast::Item` includes `Prefixed`,
+   `PrefixedRecord`, and `Generate` (159 items in `lib/`). Demand-driven name
+   resolution must include lazy expansion hooks for these items (§3).
+4. **`Elaborator` is already cleanly split for nested queries and workers.**
+   `crates/elab/src/lib.rs` separates `committed: Rc<CommittedWorld>` (CoW
+   shared state: Ψ, δΨ, `Names`, registries), `pass: ModulePass`,
+   `attempt: DeclAttempt` (scratch state for one declaration), and
+   `scope: DynamicScope` (§7).
+5. **All ambient registries form a small closed set.** Every registry effect in
+   Heather is an event in `DeltaEvent` (`crates/elab/src/module_delta.rs`), and
+   almost all are naturally head-indexed (§5).
+6. **`common` prelude cannot skip "its transitive closure" once `std` cycles.**
+   Today `lib/std/core/common.hthr` imports `ordered_field` and skips files in
+   `common`'s transitive closure to avoid file cycles. Once `nat`, `list`, and
+   `algebra` cycle, that closure would swallow half of `std`; §7 replaces it
+   with a simple self-only exclusion.
 
-Each declaration has a **signature** query (its type, universe parameters,
-registration as a name) and a **body** query (its definiens, elaborated and
-gated). Dependent types blur the line: a signature can need a body to compute
-(a type mentioning `n + 1` needs `add` to reduce), so a signature query may
-demand another declaration's body query.
+---
 
-The demand stack classifies every cycle:
+## 3. Name resolution fixpoint and generator hooks
 
-| cycle | meaning | outcome |
+Before any declaration elaborates, the loader collects the reachable file graph
+(following `import`, `export import`, `export M::{…}`, and qualified module
+paths, stopping at visited files instead of rejecting cycles) and parses each
+file into an AST.
+
+### 3.1 Static symbol table and monotone visibility fixpoint
+
+Each parsed file `F` yields an initial static export table:
+- `Decl` (`fn`, `theorem`, `axiom`, `register def`), `Inductive` (+ its
+  constructors and record fields), `Class`, `Datarepr`, `Prefixed` (its primary
+  stem `f`), and `PrefixedRecord` (its primary stem `T`), each tagged with its
+  `Visibility` (`pub` / `pkg` / `priv`).
+- Import/re-export directives (`import M`, `import M::{…}`, `export M::{…}`,
+  `export import M`, `import M for tactics`, relative `self::`/`super::`
+  resolved to canonical module names).
+
+Because Heather's `Names` regime (`docs/language/modules-design.md` §4) is
+**monotone and never shadows** (two distinct visible origins for one name is
+always an ambiguity error, never ordered shadowing), resolving `export import`
+and `export M::{…}` across cyclic files is a small, terminating least
+fixpoint over the file graph, completely independent of file traversal order.
+
+### 3.2 Lazy expansion hooks for `Prefixed`, `PrefixedRecord`, and `Generate`
+
+Static parsing covers ~99% of `lib/`. The three item forms that synthesize
+additional declarations are handled lazily on demand:
+
+- **`Item::Prefixed` (`runtime fn f`, `regex def r`) and `Item::PrefixedRecord`
+  (`laid record T`)**: register their primary stem (`f` / `T`) plus a **prefix
+  owner hook** (`f::*` / `T::*`, since companions live under `f::program`,
+  `f::ext`, `T::decode`, etc.). Looking up `f` or `f::…` demands expansion of
+  only that prefixed item; unrelated lookups in the same file never run it.
+- **`Item::Generate` (`generate g(args);`)**: registered as a **pending
+  generator hook** on its owning file `F`. Whenever a name lookup in `F` misses
+  `F`'s static symbols (or when `F` is expanded for an unqualified import,
+  `export import F`, or a registry query that has no static hit in `F` and `F`
+  still has pending `generate` items), the demand engine runs `F`'s pending
+  `generate` items (which demand `g` and `args` through the normal demand
+  stack), splices their emitted `Item`s into `F`'s symbol and registry-head
+  tables, and retries the lookup.
+
+Files without `generate` items (over 95% of `lib/`) pay zero generator
+overhead. A generator whose execution demands a name that only that same
+generator produces is caught as a cycle on the demand stack.
+
+---
+
+## 4. Queries, the demand stack, and cycle classification
+
+Elaboration is driven by **demand queries** over canonical item IDs `(module,
+item_id)`:
+
+- **`sig(D)`**: elaborate `D`'s type/signature (and universe parameters),
+  bind its name/type in `CommittedWorld`, and — for a `theorem` — record
+  `carries_data(&psi, &stmt)` from the elaborated statement.
+- **`body(D)`**: elaborate `D`'s definiens/proof, check it against the kernel
+  gate, and commit its body (for `fn`) or sealed proof (for a `carries_data`
+  `theorem`).
+- **`inductive_group(G)`**: elaborate an inductive or mutual inductive SCC
+  (parameters, constructors, recursor/elim lowering).
+- **`registry_item(R)`**: elaborate an `instance`, `designation`, `evidence`,
+  `register def`, `datarepr`, `impl`, or `csimp` item (splitting `instance`
+  into `inst_head(I)` and `inst_body(I)` so resolution only demands the head
+  to match, and the body only when the instance is selected or checked).
+- **`expand_gen(G)`**: run a `Generate` / `Prefixed` / `PrefixedRecord` item
+  and splice its synthesized declarations.
+
+Dependent types mean `sig(X)` may demand `body(Y)` when `X`'s type computes
+with `Y` (e.g., `Fin(n + 1)` demands `Nat::add`). Every active query sits on
+the **demand stack**, which classifies every cycle:
+
+| Cycle on demand stack | Meaning | Outcome |
 |---|---|---|
-| body(X) → sig(Y) → … → body(X)'s own sig only | ordinary forward reference | fine: sigs first, bodies after |
-| body(X) → body(Y) → body(X), via δ in a *checking* step | mutual recursion | a group: the existing lowering, §5 |
-| sig(X) → body(Y) → … → sig(X) | a type that needs its own definition | error, naming the chain |
-| sig(X) → sig(Y) → sig(X) | mutually dependent signatures | error for now (induction-recursion is out of scope) |
+| `body(X) → sig(Y) → …` touching `sig(X)` only | ordinary forward reference | valid: `sig` commits before `body` |
+| `body(X) → body(Y) → … → body(X)` (ordinary `fn`s) | mutual recursion | lower as one mutual group (§6) |
+| `inductive(A) → inductive(B) → … → inductive(A)` | mutual inductive family | lower as one mutual inductive group (§6) |
+| `sig(X) → … → sig(X)` (direct or via `body(Y)`) | cyclic type / signature | error naming the exact demand chain with spans |
+| `inst_head(I) → … → inst_head(I)` | cyclic instance head | error naming the demand chain with spans |
+| `expand_gen(G) → … → expand_gen(G)` | cyclic generator | error naming the demand chain with spans |
 
-The error rows need messages that print the demand chain with spans; that is
-the diagnostic cost of the feature, and it is paid once, here.
+**Theorem leaves:** Because an ordinary proposition `theorem` (`!carries_data`)
+binds `body: None` in Ψ, no `sig` or `body` query ever demands its proof body —
+referencing the theorem demands only `sig(T)`. Its `body(T)` query is queued as
+a top-level leaf obligation to be checked once its file is checked (and in
+Stage 3, in parallel). A data-carrying `theorem` (`carries_data`) has its body
+demanded only if a stuck elimination actually attempts to unseal it, or at
+top-level verification.
 
-Open question: whether any theorem body is ever demanded by another query
-(δ-unfolded during elaboration or checking). If none is, theorem bodies are
-**leaves** of the demand graph, which §7 relies on.
+---
 
-## 5. Mutual recursion loses its tiebreak
+## 5. Head-indexed ambient registries
 
-`docs/language/recursion/mutual-recursion-design.md` forms groups from **adjacency** and ranks
-same-measure calls by **declaration order** (§ "the rank is declaration order,
-first-declared highest"). Order independence removes both inputs:
+Every ambient registry event in Heather comes from `DeltaEvent`
+(`crates/elab/src/module_delta.rs` lines 359–431). Instead of elaborating all
+461 instances / 115 designations / 156 evidence rules upfront with resolution
+disabled (which §2 showed would break heads like `instance(k: Nat) Cmp<SInt(k
++ 1)>`), the parser builds a lightweight **syntactic registry head index** per
+file:
 
-- Groups become SCCs of body queries. Adjacency stops mattering.
-- The rank needs a new source. Candidates: an explicit rank annotation; the
-  topological order of same-measure edges, with a cycle among them an error
-  asking for a strictly decreasing measure; or keeping source order *within
-  one file* as a tiebreak — which reintroduces order sensitivity through the
-  back door and is probably wrong.
+| Registry item | Syntactic index key(s) | When demanded |
+|---|---|---|
+| `class C` | `C` | Name lookup for `C` or any `instance C<…>` |
+| `instance C<T>(…)` | `(C, head_of(T))` (with wildcard bucket for type vars / lambdas like `λ A => Result<A, E>`) | Instance resolution for class `C` at carrier `T` |
+| `designation op at T` | `(fixity, op, T)` (plus class bucket when `T` is a class, e.g. `<= at Cmp`) | Operator resolution for `(fixity, op)` at carrier `T` |
+| `evidence theorem` | Head predicate of return type (or wildcard bucket) | Evidence search for that predicate |
+| `register def x: T` | Head type `T` (e.g. `FrameRule`, `GrindRule`, `LoopPass`) | Tactic / host query for registry `T` |
+| `datarepr N for S` | Spec type head `S` and repr name `N` | Name lookup or datarepr lookup for `S` |
+| `impl f for Rp` | `(f, Rp)` | Cost-basis lookup for `(f, Rp)` |
+| `csimp theorem` | LHS function head | Untrusted evaluator (`crates/run`) only — never needed during elaboration |
+| `meta fn` / `tactic` | `(module, name)` and tactic `Slot` | Tactic / elaborator-slot invocation |
 
-This is the one existing design this proposal amends; decide it in the design
-pass, not the implementation.
+**Why this solves `Cmp<SInt(k + 1)>` cleanly:**
+1. Resolving `Cmp<SInt(8)>` queries the `(Cmp, SInt)` + `(Cmp, *)` buckets in
+   the current visibility closure and demands `inst_head` for
+   `instance(k: Nat) Cmp<SInt(k + 1)>`.
+2. Elaborating `k + 1` in that head resolves `(+ at Nat)`, which queries the
+   `(Infix, "+", Nat)` bucket and demands `designation + at Nat := Nat::add`
+   and `sig(Nat::add)` on the same demand stack.
+3. No cycle occurs, no unrelated instances are elaborated, and any genuine
+   instance-head cycle is caught directly on the demand stack.
 
-## 6. Instances, visibility, and the canonical Ψ order
+**Transitivity policy:** Initially, ambient registries keep today's scope rule
+(ordinary `import` exposes registries transitively across the import closure;
+`import … for tactics` does not leak registries into the ordinary world).
+Tightening registry isolation later is an independent visibility choice and
+does not affect the head-indexed demand mechanism.
 
-**Instance heads before bodies.** Resolution consults the registry, so every
-instance head (`Cmp<Nat>`, `Monoid<List<A>>(List::append)`) in the package
-must be registered before any query that resolves. Heads are therefore
-elaborated in a first phase and may not themselves need instance resolution —
-a mild restriction, to be checked against `lib/std` before it is written down.
-Instance *bodies* are ordinary body queries.
+---
 
-**Visibility.** Each file still has its own scope: what it imports decides
-what it can *name*, unqualified or qualified, exactly as today. What changes is
-that the importee's declarations no longer have to be elaborated first. An
-import between files in one package may form a cycle; between packages it may
-not.
+## 6. Mutual recursion without source order
 
-**Canonical Ψ order.** The emitted telescope is a deterministic function of
-the source, never of scheduling: topological order of the SCC DAG, ties broken
-by (file canonical path, source position). The kernel-visible order of a
-package is then stable across widths, runs and machines, which the verdict
-store and `--timings` diffs both need.
+Order independence removes the two source-order inputs currently read by
+`docs/language/recursion/mutual-recursion-design.md` and
+`docs/inductives/mutual-inductive-design.md`:
 
-## 7. Parallelism, staged
+1. **Group formation:** Adjacency stops mattering.
+   - **Mutual inductives** are SCCs of size > 1 in the inductive type/field
+     reference graph (within a file or across mutually importing files).
+   - **Mutual functions** (`decreases` groups and structural groups over a
+     mutual inductive family) are SCCs of size > 1 discovered on the body
+     demand stack (with a fast syntactic pre-check inside each file so obvious
+     groups lower cleanly without wasted tentative work).
+2. **Same-measure rank replaces vertical declaration order:**
+   Today `crates/elab/src/measure.rs` sets `rank = n - 1 - i` from source
+   order, allowing an earlier function to call a later one at an unchanged
+   measure. Under order independence:
+   - Extract the **same-measure call edges** inside the SCC (calls where the
+     callee's measure is not strictly smaller than the caller's, e.g.,
+     `parse_expr(ts) → parse_term(ts)`).
+   - Topologically sort the SCC along those same-measure edges: if `a` calls
+     `b` at the same measure, `a` gets strictly higher rank than `b`
+     (`rank(a) > rank(b)`).
+   - **Acyclic same-measure edges ⇒ valid rank assigned automatically** (zero
+     annotations, zero dependence on vertical order; ties broken deterministically
+     by canonical item key).
+   - **Cyclic same-measure edges ⇒ refusal** naming the exact cycle of
+     same-measure calls and asking for a strictly decreasing measure (no
+     vertical ordering could have made such a cycle terminate anyway).
 
-The declaration graph exposes far more parallelism than the file graph
-(Lean's critical path is its import DAG). The engineering bill is the
-elaborator: its state is one `&mut` session, so parallel queries need either a
-frozen committed prefix per worker or a sharded, query-keyed state.
+---
 
-Staged so each step is useful alone:
+## 7. `Elaborator` state, error recovery, canonical Ψ, and `common`
 
-1. **Serial demand-driven elaboration** — order independence, no new
-   parallelism. The existing deferred kernel gate keeps checking in parallel
-   behind it.
-2. **Parallel leaf bodies** — theorem bodies (if §4's open question comes back
-   "leaves") elaborated on workers over the committed signature world. In a
-   proof library that is most of the work; Coq's asynchronous proofs and
-   Lean 4's parallel proof elaboration are this step.
-3. **Parallel queries in general** — only if step 2's profile says the
-   signature spine is the bottleneck.
+### 7.1 Nested demand frames on `Elaborator`
 
-## 8. Caching
+`Elaborator` (`crates/elab/src/lib.rs`) already partitions its state cleanly:
+- `committed: Rc<CommittedWorld>` — monotonic committed Ψ, δΨ, `Names`,
+  registries (CoW `Rc`).
+- `attempt: DeclAttempt` — scratch state for one declaration.
+- `scope: DynamicScope` — dynamic-extent elaboration flags/context.
+- `pass: ModulePass` — kernel gate pool, delta journal, diagnostics.
 
-Semantic module images compose in loader order, keyed by an ordered vector of
-dependency interface hashes (`docs/infrastructure/semantic-module-images-design.md`). Cyclic
-files break "compose in loader order". The natural replacement is the
-declaration-level record the verdict store and slice replay already point at
-(`issues/declaration-slice-replay.md`): key each declaration's result on its
-own source and the interface hashes of what it **demanded** — the recorded
-dependency set, not the file's imports. An edit then invalidates the
-declarations that demanded what changed, not the files downstream of it.
+In serial demand-driven elaboration (Stage 1), fulfilling a recursive demand
+for item `Y` in module `M_Y` while elaborating `X` in `M_X`:
+1. Swaps out `(attempt, scope, active_module_scope)` onto a Rust stack frame
+   (installing a fresh `DeclAttempt`, default `DynamicScope`, and `M_Y`'s
+   visibility `Scope`).
+2. Elaborates `Y` transactionally into `committed` (rolling back `committed` on
+   failure via existing `Rc::clone` snapshot / `session_transaction`).
+3. Restores `X`'s `(attempt, scope, active_module_scope)` and returns `Y`'s
+   committed binding/status to `X`.
 
-Whether module images survive as a packaging of per-declaration results, or
-the image becomes per-SCC, is for the design pass.
+Because `committed` grows strictly monotonically (appending globals/inductives
+to Ψ never invalidates indices `X` has already resolved in Ψ), `X` continues
+seamlessly after `Y` commits.
 
-## 9. Prior work
+### 7.2 Error recovery via query poisoning
 
-From memory; verify before quoting.
+Each demand node holds a state machine:
+`Unvisited → Active(stack_depth) → Committed(result) | Poisoned(diag_id)`.
+
+- When a query fails, its transaction rolls back, its diagnostic is recorded
+  once, and its node transitions to `Poisoned(diag_id)`.
+- Any subsequent query demanding a `Poisoned` node receives a `Poisoned`
+  sentinel and aborts silently without emitting secondary "unknown name" or
+  spurious type-mismatch noise.
+- Independent declarations in the checked targets continue elaborating and
+  report their own diagnostics.
+
+### 7.3 Canonical Ψ order
+
+The kernel (`crates/kernel`) does not change: Ψ remains an ordered telescope.
+To keep Ψ positions, verdict keys, and `--timings` deterministic across
+schedules and worker counts:
+- Every checked target drives its own top-level items in deterministic
+  `(canonical_module_path, item_span.start)` order, and each demand query
+  visits its sub-demands deterministically.
+- For Stage 3 parallel leaf theorem checking, leaf theorems elaborate against
+  a frozen snapshot of `Rc<CommittedWorld>` (where Ψ is already fixed for all
+  signatures and definitions) and commit their opaque bindings / diagnostics in
+  canonical `(canonical_module_path, item_span.start)` order — the exact same
+  submission-order determinism discipline already used by the deferred kernel
+  gate (`docs/kernel/parallel-kernel-gate-design.md`).
+
+### 7.4 `prelude` and `common` prelude
+
+- **Built-in `prelude`** (`crates/elab/src/prelude.rs`) remains the fixed root
+  layer constructed before any Heather file.
+- **`common` prelude** (`lib/std/core/common.hthr`): Today the loader skips
+  auto-importing `common` into every file in `common`'s transitive import
+  closure solely to prevent file cycles. Under cycle-tolerant imports, that
+  closure would expand across `std`. Instead:
+  - Every file **except `common` itself** (and files compiled with
+    `--no-prelude`) implicitly imports `common`.
+  - Heather's existing `Names` rule (*a file's own declaration beats an
+    unlisted imported name*, and re-exporting a file's own declaration through
+    `common` resolves to the exact same canonical declaration) prevents
+    self-collisions inside `logic.hthr`, `bool.hthr`, `nat.hthr`, `list.hthr`,
+    etc.
+  - Any foundation file that intentionally wants a minimal bare namespace can
+    opt out explicitly if needed.
+
+---
+
+## 8. Unified caching and parallelism (subsuming #2 Tier B)
+
+Whole-file semantic images (`.hmi`) store one contiguous slice of Ψ keyed by an
+ordered vector of dependency interface hashes. Cyclic files interleave their
+declarations in Ψ (e.g. `Nat` → `List` → `Nat::to_digits` → `List::sum`), so a
+cyclic closure cannot be cached as one contiguous `.hmi` slice per file.
+
+The natural replacement unifies **order independence (#4)**, **incremental
+invalidation**, and **lazy umbrella loading (#2 Tier B,
+`issues/lazy-closure-module-loading.md`)**:
+
+- **Unit of caching: `DeclRecord` (one declaration or mutual SCC).**
+  - **Key:** `(canonical_item_id, normalized_item_source_hash,
+    sorted_demanded_hashes)` where `sorted_demanded_hashes` records the exact
+    signature/body/registry hashes demanded during that item's elaboration
+    (using the `direct_dependencies` + `Names` lookup recording already present
+    in `crates/elab`).
+  - **Payload:** Relocatable kernel bindings, sealed proof (if `carries_data`),
+    and the item's `DeltaEvent` slice — reusing the relocation and encoding
+    machinery already built in `crates/elab/src/module_relocate.rs` and
+    `crates/elab/src/module_image.rs`.
+- **Consequences:**
+  1. **Cyclic and acyclic files use one cache model.**
+  2. **True declaration-level invalidation:** Editing one theorem in a
+     2,500-line file (`nat.hthr`) invalidates only that theorem and items that
+     actually demanded it.
+  3. **Lazy ordinary umbrella replay for free:** Importing `import parser;`,
+     `import words;`, or `import tactics;` only decodes and relocates the
+     `DeclRecord`s actually demanded by the client (plus matching head-indexed
+     registries). Unused modules and declarations in the umbrella are never
+     replayed into Ψ.
+  4. **Zero regression during Stage 1:** Acyclic files keep using existing
+     `.hmi` module images throughout Stage 1 while the demand-driven elaborator
+     lands and stabilizes; Stage 2 introduces `DeclRecord` caching cleanly.
+
+---
+
+## 9. Staged implementation plan
+
+Each stage is self-contained, testable against the full library gate, and
+delivers standalone value:
+
+### Stage 0 — Empirical audit & decided design *(done, 2026-12-13)*
+- Audited `lib/` and `crates/elab` against all §10 open questions and promoted
+  this document from proposal to decided design.
+
+### Stage 1 — Serial demand-driven elaboration
+- **1a. Cycle-tolerant loader + visibility fixpoint + syntactic head index:**
+  - Allow `crates/cli/src/loader.rs` (and `scripts/lib-closures`) to load a
+    cyclic import graph (recording SCCs instead of erroring on back-edges).
+  - Build the static symbol table, monotone `Names` import/export fixpoint, and
+    syntactic registry head index (§3, §5).
+- **1b. Demand engine (in-file first, verified on full `lib/`):**
+  - Implement `sig`/`body`/registry/generator demand queries with `DeclAttempt`
+    + `DynamicScope` frame push/pop, demand-stack cycle diagnostics, and query
+    poisoning (§4, §7).
+  - Replace adjacency-based mutual grouping and source-order rank with
+    SCC-based grouping and topological same-measure ranking (§6); update
+    `crates/elab/tests/mutual_recursion.rs`.
+  - Verify full library gate passes identically (while acyclic `.hmi` caching
+    remains intact).
+- **1c. Cross-file cyclic elaboration + `lib/std` dogfooding:**
+  - Enable cross-file demand queries across cyclic file SCCs and update
+    `common` prelude injection (§7.4).
+  - Dogfood the two motivating stdlib cases end-to-end:
+    1. `nat` ↔ `list` / `algebra` (e.g., `instance Cmp<Nat>` beside `Nat`), and
+    2. `ordered_field` importing `linarith for tactics` (moving
+       `OrderedField::half` back from `real_fn.hthr`, closing or advancing
+       `issues/theory-modules-after-their-tactics.md`).
+
+### Stage 2 — Declaration/SCC demand-keyed caching + lazy umbrella replay
+- Introduce `DeclRecord` caching keyed by `(canonical_id, source_hash,
+  demanded_hashes)` on top of `module_relocate` + the verdict store (§8).
+- Support cyclic file closures natively in `--cache` and the resident daemon.
+- Eliminate eager replay of unused declarations/modules in ordinary umbrella
+  closures (`import parser;`, `import words;`, `import tactics;`), closing
+  `issues/lazy-closure-module-loading.md`.
+
+### Stage 3 — Parallel leaf theorem elaboration
+- After signatures, `fn`s, and `carries_data` theorems commit, elaborate
+  ordinary proposition `theorem` bodies in parallel across worker threads
+  cloning `Rc<CommittedWorld>` (building on `PreparedModule::elaborate_in` and
+  the deferred kernel gate), committing results in canonical order (§7.3).
+- Measure whether the signature/`fn` spine is still a bottleneck before
+  considering general parallel queries.
+
+---
+
+## 10. Prior work
 
 - **Rust**: order-free items and mutually referencing modules inside a crate,
-  acyclic crates. Name resolution is a fixpoint over imports before type
-  checking. The scope split proposed here.
-- **Olle Fredriksson's Sixten / Sixty, with the Rock library**: a dependently
-  typed language with query-based, incremental, parallel elaboration and
-  order-free top-level declarations. Closest in spirit; see his
-  "Query-based compiler architectures" (2020).
-- **Salsa / rust-analyzer**: the mature query model. It also serves the LSP,
-  which wants per-declaration invalidation anyway.
-- **Coq asynchronous proof processing** (Barras, Tankink, Tassi, ITP 2015) and
-  **Lean 4 parallel proof elaboration**: §7 step 2 on its own.
-- **Agda**: forward declarations and `interleaved mutual` blocks — a halfway
-  point that keeps the programmer responsible for order.
-- **Cautionary**: GHC `hs-boot` (cyclic modules through hand-written
-  interfaces) and ML recursive modules (a hard typing problem). Both make
-  cycles between *units* the feature.
-- **Unison**: content-addressed definitions, no files at all — the far end of
-  the same axis, useful for the caching story in §8.
-
-## 10. Open questions for the design pass
-
-1. Are theorem bodies leaves (§4)?
-2. The mutual-recursion rank (§5).
-3. Do all `lib/std` instance heads elaborate without resolution (§6)?
-4. Error recovery: a failed signature query poisons its dependents; today's
-   recovery discipline is "check against whatever landed", which needs a
-   demand-graph restatement.
-5. Where the elaborator's session state splits into per-query and shared
-   (§7), and what that costs the serial path.
-6. What happens to `with_prelude` and the prelude's implicit import: part of
-   the package graph, or its own package below `std`.
+  with a monotone fixpoint for import resolution before type checking.
+- **Sixten / Sixty (Olle Fredriksson, "Query-based compiler architectures",
+  2020)**: dependently typed language with query-based, incremental,
+  order-free top-level declarations.
+- **Salsa / rust-analyzer**: demand-driven query model with per-query
+  dependency recording and invalidation.
+- **Coq asynchronous proofs** (Barras, Tankink, Tassi, ITP 2015) and **Lean 4
+  parallel proof elaboration**: parallel checking of opaque proof bodies over a
+  committed signature world (Stage 3).
+- **Cautionary**: GHC `hs-boot` and ML recursive modules treat compiled
+  *module units* as the cycle boundary; keeping cycles at the *declaration*
+  level avoids hand-written boot interfaces altogether.
