@@ -565,7 +565,8 @@ theorem imul32_ri_decodes(operands: Regs32, v: BitVec(32), tail: List<BitVec(8)>
 // Memory operands. The decoder steers on the base and the index (a SIB base
 // of 101 under mod 00, an index of 100) and on the REX, never on the scale,
 // the displacement or the register in ModRM.reg: so the address is
-// enumerated with its scale left free, and the register is a register's bits.
+// enumerated with its scale left free, once (`MemAddress::modrm_reads`, below),
+// and the register is a register's bits.
 //
 // `sq_at` reads a 32-bit displacement out of what follows it, as the decoder
 // does (`sq_at_eq` drops the tail).
@@ -595,21 +596,175 @@ theorem MemAddress::sq_at_eq(self address: MemAddress, rest: List<BitVec(8)>): a
     match address { AtBase(_) => refl, AtLea(lea) => LeaAddress::sq_at_eq(lea, rest) }
 }
 
+// ---------------------------------------------------------------------------
+// The decoder, factored. Proving a memory form by computation from its
+// bytes runs the whole decoder once per address, so the cost is the product
+// of the addresses and everything else the form enumerates. Instead each
+// half is proved once: what an opcode does with whatever ModRM operand
+// follows it (`ModrmOp::rex_rest`, `ModrmOp::plain_rest`, `lea_opcode`, the
+// tail abstract), and what `sq_decode_modrm` reads from each address
+// (`MemAddress::modrm_reads`, only the base and index enumerated). A form
+// then rewrites with one and the other.
+//
+// The continuations (`sq_finish`, `lea_cont`, `modrm_then`, `imm_then`)
+// restate the generated decoder's own: each opcode lemma is `refl`, so a
+// regenerated decoder that changes one is caught there.
+
+fn sq_bits(r, x, b: Bool) → Pair<Bool, Pair<Bool, Pair<Bool, Pair<Bool, Option<SqSegment>>>>> {
+    Pair(r, Pair(x, Pair(b, Pair(False, None))))
+}
+
+fn sq_finish(p: Nat, decoded: SqDecoded<SqX86Instr>) → SqDecoded<SqX86Instr> {
+    match decoded {
+        SqDecodedC(i, n) => (if (((p + n)).leb((15: Nat)) && ((!False) || sq_lockable(i))) { SqDecodedC(i, (p + n)) } else { (SqRejected: SqDecoded<SqX86Instr>) }: SqDecoded<SqX86Instr>),
+        SqTruncated => (SqTruncated: SqDecoded<SqX86Instr>),
+        SqRejected => (SqRejected: SqDecoded<SqX86Instr>),
+    }
+}
+
+fn lea_cont(sz: SqSize, d: SqDecoded<Pair<BitVec(4), SqRm>>) → SqDecoded<SqX86Instr> {
+    (match d { SqDecodedC(v2, n) => { let reg: BitVec(4) = v2.fst; { let v7: SqRm = v2.snd; (match v7 { SqRmReg(v11) => sq_unmatched<Pair<BitVec(4), SqRm>, SqX86Instr>(SqDecodedC(Pair(reg, SqRmReg(v11)), n)), SqRmHigh(v12) => sq_unmatched<Pair<BitVec(4), SqRm>, SqX86Instr>(SqDecodedC(Pair(reg, SqRmHigh(v12)), n)), SqRmMem(a) => SqDecodedC(SqLea(sz, reg, a), ((1: Nat) + n)) }: SqDecoded<SqX86Instr>) } }, SqTruncated => sq_unmatched<Pair<BitVec(4), SqRm>, SqX86Instr>((SqTruncated: SqDecoded<Pair<BitVec(4), SqRm>>)), SqRejected => sq_unmatched<Pair<BitVec(4), SqRm>, SqX86Instr>((SqRejected: SqDecoded<Pair<BitVec(4), SqRm>>)) }: SqDecoded<SqX86Instr>)
+}
+
+// The generated decoder's arms that read a ModRM operand through
+// `sq_modrm_imm`, past an opcode of `extra` bytes.
+fn modrm_then(extra: Nat, d: SqDecoded<Pair<BitVec(4), Pair<SqRm, BitVec(64)>>>, f: BitVec(4) → SqRm → BitVec(64) → SqX86Instr)
+    → SqDecoded<SqX86Instr>
+{
+    match d { SqDecodedC(v, n) => SqDecodedC(f(v.fst, v.snd.fst, v.snd.snd), extra + n), SqTruncated => SqTruncated, SqRejected => SqRejected }
+}
+fn imm_then(d: SqDecoded<Pair<BitVec(4), SqRm>>, k: Nat, bytes: List<BitVec(8)>) → SqDecoded<Pair<BitVec(4), Pair<SqRm, BitVec(64)>>> {
+    match d {
+        SqDecodedC(v, n) => match sq_immediate(k, bytes.drop(n)) {
+            SqDecodedC(imm, m) => SqDecodedC(Pair(v.fst, Pair(v.snd, imm)), n + m), SqTruncated => SqTruncated, SqRejected => SqRejected,
+        },
+        SqTruncated => SqTruncated, SqRejected => SqRejected,
+    }
+}
+theorem sq_modrm_imm_split(bits: Pair<Bool, Pair<Bool, Pair<Bool, Pair<Bool, Option<SqSegment>>>>>, k: Nat, bytes: List<BitVec(8)>):
+    sq_modrm_imm(bits, k, bytes) = imm_then(sq_decode_modrm(bits, bytes), k, bytes)
+{ refl }
+
+inductive ModrmOp { OpMovx(sign: Bool, wide: Bool), OpCmpRm8, OpCmpImm8, OpLoad64, OpOr64 }
+
+fn ModrmOp::wide(self op: ModrmOp) → Bool { match op { OpMovx(_, wide) => wide, OpCmpRm8 => False, OpCmpImm8 => False, OpLoad64 => True, OpOr64 => True } }
+fn ModrmOp::opcode(self op: ModrmOp) → List<BitVec(8)> {
+    match op {
+        OpMovx(sign, _) => [BitVec::ofNat(0x0f), read_opcode(sign)], OpCmpRm8 => [BitVec::ofNat(0x38)], OpCmpImm8 => [BitVec::ofNat(0x80)],
+        OpLoad64 => [BitVec::ofNat(0x8b)], OpOr64 => [BitVec::ofNat(0x09)],
+    }
+}
+fn ModrmOp::extra(self op: ModrmOp) → Nat { match op { OpMovx(_, _) => 2, _ => 1 } }
+fn ModrmOp::imm(self op: ModrmOp) → Nat { match op { OpCmpImm8 => 1, _ => 0 } }
+// What the decoder builds from the ModRM register, the operand and the
+// immediate. Under a REX the register is a register, a byte register a low
+// byte (`sq_rex`); without one, codes 4 to 7 of a byte operand are AH to BH
+// (`sq_plain`, through the decoder's own `sq_sized`).
+fn ModrmOp::sq_rex(self op: ModrmOp, rex: BitVec(8), reg: BitVec(4), rm: SqRm, v: BitVec(64)) → SqX86Instr {
+    match op {
+        OpMovx(sign, wide) => SqMovx(sign, sq_width(wide), SqS8, reg, sq_sized(SqS8, rex, rm)),
+        OpCmpRm8 => SqBinopC(SqCMP, SqS8, sq_sized(SqS8, rex, rm), SqRmReg(reg)),
+        OpCmpImm8 => SqBinopImm(sq_alu(BitVec::widen_bits(3, 4, reg, False)), SqS8, sq_sized(SqS8, rex, rm), v),
+        OpLoad64 => SqMov(SqS64, SqRmReg(reg), sq_sized(SqS64, rex, rm)),
+        OpOr64 => SqBinopC(SqOR, SqS64, sq_sized(SqS64, rex, rm), SqRmReg(reg)),
+    }
+}
+fn ModrmOp::sq_plain(self op: ModrmOp, reg: BitVec(4), rm: SqRm, v: BitVec(64)) → SqX86Instr {
+    let none: BitVec(8) = BitVec::ofNat(0);
+    match op {
+        OpMovx(sign, wide) => SqMovx(sign, sq_width(wide), SqS8, reg, sq_sized(SqS8, none, rm)),
+        OpCmpRm8 => SqBinopC(SqCMP, SqS8, sq_sized(SqS8, none, rm), sq_sized(SqS8, none, SqRmReg(reg))),
+        OpCmpImm8 => SqBinopImm(sq_alu(BitVec::widen_bits(3, 4, reg, False)), SqS8, sq_sized(SqS8, none, rm), v),
+        OpLoad64 => SqMov(SqS64, SqRmReg(reg), sq_sized(SqS64, none, rm)),
+        OpOr64 => SqBinopC(SqOR, SqS64, sq_sized(SqS64, none, rm), SqRmReg(reg)),
+    }
+}
+
+// Each opcode once, whatever follows it.
+theorem ModrmOp::rex_rest(self op: ModrmOp, b, x, r: Bool, rest: List<BitVec(8)>):
+    sq_decode(Cons(byte_from_fields(b, x, r, op.wide(), False, False, True, False), op.opcode() ++ rest))
+        = sq_finish(1, modrm_then(op.extra(), sq_modrm_imm(sq_bits(r, x, b), op.imm(), rest), λ reg rm v => op.sq_rex(byte_from_fields(b, x, r, op.wide(), False, False, True, False), reg, rm, v)))
+{
+    match op {
+        OpMovx(sign, wide) => match sign { _ => match wide { _ => match b { _ => match x { _ => match r { _ => refl } } } } },
+        _ => match b { _ => match x { _ => match r { _ => refl } } },
+    }
+}
+// Without a REX: only the forms that need no REX.W.
+theorem ModrmOp::plain_rest(self op: ModrmOp, rest: List<BitVec(8)>):
+    match op.wide() {
+        False => sq_decode(op.opcode() ++ rest)
+            = sq_finish(0, modrm_then(op.extra(), sq_modrm_imm(sq_bits(False, False, False), op.imm(), rest), λ reg rm v => op.sq_plain(reg, rm, v))),
+        True => True,
+    }
+{
+    match op { OpMovx(sign, wide) => match wide { True => trivial, False => match sign { _ => refl } }, OpCmpRm8 => refl, OpCmpImm8 => refl, OpLoad64 => trivial, OpOr64 => trivial }
+}
+
+theorem lea_opcode(b, x, r: Bool, rest: List<BitVec(8)>):
+    sq_decode(Cons(byte_from_fields(b, x, r, True, False, False, True, False), Cons(BitVec::ofNat(0x8d), rest)))
+        = sq_finish(1, lea_cont(SqS64, sq_decode_modrm(sq_bits(r, x, b), rest)))
+{
+    match b { _ => match x { _ => match r { _ => refl } } }
+}
+
+// The operand, once per address shape: the ModRM reg field is any
+// register's bits, and only the base and index are enumerated.
+fn ModrmReads(address: MemAddress, r, r0, r1, r2: Bool, tail: List<BitVec(8)>) → Type {
+    sq_decode_modrm(sq_bits(r, address.index_ext(), address.base_ext()), mem_operand(r0, r1, r2, address) ++ tail)
+        = SqDecodedC(Pair(sq_gpr_of(r, r0, r1, r2), SqRmMem(address.sq_at(tail))), mem_operand(r0, r1, r2, address).len())
+}
+theorem modrm_at_base(base: PlainBase, r, r0, r1, r2: Bool, tail: List<BitVec(8)>): ModrmReads(AtBase(base), r, r0, r1, r2, tail) {
+    match base { _ => refl }
+}
+theorem modrm_sib_plain(base: SibBase, index: Gpr, scale: Scale, r, r0, r1, r2: Bool, tail: List<BitVec(8)>):
+    ModrmReads(AtLea(SibPlain(base, index, scale)), r, r0, r1, r2, tail)
+{ match base { _ => match index { _ => refl } } }
+theorem modrm_sib_disp8(base, index: Gpr, scale: Scale, d: BitVec(8), r, r0, r1, r2: Bool, tail: List<BitVec(8)>):
+    ModrmReads(AtLea(SibDisp8(base, index, scale, d)), r, r0, r1, r2, tail)
+{ match base { _ => match index { _ => refl } } }
+theorem modrm_sib_disp32(base, index: Gpr, scale: Scale, d: BitVec(32), r, r0, r1, r2: Bool, tail: List<BitVec(8)>):
+    ModrmReads(AtLea(SibDisp32(base, index, scale, d)), r, r0, r1, r2, tail)
+{ match base { _ => match index { _ => refl } } }
+theorem modrm_base_disp8(base: RmBase, d: BitVec(8), r, r0, r1, r2: Bool, tail: List<BitVec(8)>):
+    ModrmReads(AtLea(BaseDisp8(base, d)), r, r0, r1, r2, tail)
+{ match base { _ => refl } }
+theorem modrm_base_disp32(base: RmBase, d: BitVec(32), r, r0, r1, r2: Bool, tail: List<BitVec(8)>):
+    ModrmReads(AtLea(BaseDisp32(base, d)), r, r0, r1, r2, tail)
+{ match base { _ => refl } }
+
+theorem MemAddress::modrm_reads(self address: MemAddress, r, r0, r1, r2: Bool, tail: List<BitVec(8)>): ModrmReads(address, r, r0, r1, r2, tail) {
+    match address {
+        AtBase(base) => modrm_at_base(base, r, r0, r1, r2, tail),
+        AtLea(lea) => match lea {
+            SibPlain(base, index, scale) => modrm_sib_plain(base, index, scale, r, r0, r1, r2, tail),
+            SibDisp8(base, index, scale, d) => modrm_sib_disp8(base, index, scale, d, r, r0, r1, r2, tail),
+            SibDisp32(base, index, scale, d) => modrm_sib_disp32(base, index, scale, d, r, r0, r1, r2, tail),
+            BaseDisp8(base, d) => modrm_base_disp8(base, d, r, r0, r1, r2, tail),
+            BaseDisp32(base, d) => modrm_base_disp32(base, d, r, r0, r1, r2, tail),
+        },
+    }
+}
+
+// The same, with the REX bits named.
+theorem MemAddress::modrm_reads_at(self address: MemAddress, r, r0, r1, r2, x, b: Bool, hx: address.index_ext() = x, hb: address.base_ext() = b,
+    tail: List<BitVec(8)>):
+    sq_decode_modrm(sq_bits(r, x, b), mem_operand(r0, r1, r2, address) ++ tail)
+        = SqDecodedC(Pair(sq_gpr_of(r, r0, r1, r2), SqRmMem(address.sq_at(tail))), mem_operand(r0, r1, r2, address).len())
+{
+    rewrite sym(hx), sym(hb);
+    address.modrm_reads(r, r0, r1, r2, tail)
+}
+
 // LEA r64: REX.W, 8D, then the operand with the destination's bits in ModRM.reg.
 theorem lea_bits(reg_ext, reg0, reg1, reg2: Bool, address: LeaAddress, tail: List<BitVec(8)>):
     DecodesAs(Cons(byte_from_fields(AtLea(address).base_ext(), AtLea(address).index_ext(), reg_ext, True, False, False, True, False),
             Cons(BitVec::ofNat(0x8d), mem_operand(reg0, reg1, reg2, AtLea(address)))),
         tail, SqLea(SqS64, sq_gpr_of(reg_ext, reg0, reg1, reg2), address.sq_at(tail)))
 {
-    match reg_ext {
-        _ => match address {
-            SibPlain(base, index, _) => match base { _ => match index { _ => refl } },
-            SibDisp8(base, index, _, _) => match base { _ => match index { _ => refl } },
-            SibDisp32(base, index, _, _) => match base { _ => match index { _ => refl } },
-            BaseDisp8(base, _) => match base { _ => refl },
-            BaseDisp32(base, _) => match base { _ => refl },
-        },
-    }
+    rewrite lea_opcode(AtLea(address).base_ext(), AtLea(address).index_ext(), reg_ext, mem_operand(reg0, reg1, reg2, AtLea(address)) ++ tail);
+    rewrite AtLea(address).modrm_reads(reg_ext, reg0, reg1, reg2, tail);
+    match address { _ => refl }
 }
 
 theorem lea_decodes(d: Gpr, address: LeaAddress, tail: List<BitVec(8)>):
@@ -632,18 +787,23 @@ theorem byte_read_bits(sign, reg_ext, reg0, reg1, reg2: Bool, address: MemAddres
             Cons(BitVec::ofNat(0x0f), Cons(read_opcode(sign), mem_operand(reg0, reg1, reg2, address)))),
         tail, SqMovx(sign, SqS32, SqS8, sq_gpr_of(reg_ext, reg0, reg1, reg2), SqRmMem(address.sq_at(tail))))
 {
-    match sign {
-        _ => match reg_ext {
-            _ => match address {
-                AtBase(base) => match base { _ => refl },
-                AtLea(lea) => match lea {
-                    SibPlain(base, index, _) => match base { _ => match index { _ => refl } },
-                    SibDisp8(base, index, _, _) => match base { _ => match index { _ => refl } },
-                    SibDisp32(base, index, _, _) => match base { _ => match index { _ => refl } },
-                    BaseDisp8(base, _) => match base { _ => refl },
-                    BaseDisp32(base, _) => match base { _ => refl },
-                },
-            },
+    let op = OpMovx(sign, False);
+    let bytes = mem_operand(reg0, reg1, reg2, address) ++ tail;
+    match needs: reg_ext || address.needs_rex() {
+        True => {
+            rewrite op.rex_rest(address.base_ext(), address.index_ext(), reg_ext, bytes);
+            rewrite sq_modrm_imm_split(sq_bits(reg_ext, address.index_ext(), address.base_ext()), op.imm(), bytes);
+            rewrite address.modrm_reads(reg_ext, reg0, reg1, reg2, tail);
+            match address { AtBase(_) => refl, AtLea(lea) => match lea { _ => refl } }
+        },
+        False => {
+            let parts = reg_ext.or_false_parts(address.needs_rex(), needs);
+            let exts = address.base_ext().or_false_parts(address.index_ext(), parts.right);
+            rewrite parts.left;
+            rewrite op.plain_rest(bytes);
+            rewrite sq_modrm_imm_split(sq_bits(False, False, False), op.imm(), bytes);
+            rewrite address.modrm_reads_at(False, reg0, reg1, reg2, False, False, exts.right, exts.left, tail);
+            match address { AtBase(_) => refl, AtLea(lea) => match lea { _ => refl } }
         },
     }
 }
@@ -654,18 +814,11 @@ theorem compare_byte_rex_bits(reg_ext, reg0, reg1, reg2: Bool, address: MemAddre
     DecodesAs(Cons(mem_rex(reg_ext, address), Cons(BitVec::ofNat(0x38), mem_operand(reg0, reg1, reg2, address))),
         tail, SqBinopC(SqCMP, SqS8, SqRmMem(address.sq_at(tail)), SqRmReg(sq_gpr_of(reg_ext, reg0, reg1, reg2))))
 {
-    match reg_ext {
-        _ => match address {
-            AtBase(base) => match base { _ => refl },
-            AtLea(lea) => match lea {
-                SibPlain(base, index, _) => match base { _ => match index { _ => refl } },
-                SibDisp8(base, index, _, _) => match base { _ => match index { _ => refl } },
-                SibDisp32(base, index, _, _) => match base { _ => match index { _ => refl } },
-                BaseDisp8(base, _) => match base { _ => refl },
-                BaseDisp32(base, _) => match base { _ => refl },
-            },
-        },
-    }
+    let bytes = mem_operand(reg0, reg1, reg2, address) ++ tail;
+    rewrite OpCmpRm8.rex_rest(address.base_ext(), address.index_ext(), reg_ext, bytes);
+    rewrite sq_modrm_imm_split(sq_bits(reg_ext, address.index_ext(), address.base_ext()), 0, bytes);
+    rewrite address.modrm_reads(reg_ext, reg0, reg1, reg2, tail);
+    match address { AtBase(_) => refl, AtLea(lea) => match lea { _ => refl } }
 }
 
 // AL–BL, under whatever REX the address needs: without one the decoder asks
@@ -674,18 +827,21 @@ theorem compare_byte_low_bits(reg0, reg1: Bool, address: MemAddress, tail: List<
     DecodesAs(rex_if(address.needs_rex(), mem_rex(False, address), Cons(BitVec::ofNat(0x38), mem_operand(reg0, reg1, False, address))),
         tail, SqBinopC(SqCMP, SqS8, SqRmMem(address.sq_at(tail)), SqRmReg(sq_gpr_of(False, reg0, reg1, False))))
 {
-    match reg0 {
-        _ => match reg1 {
-            _ => match address {
-                AtBase(base) => match base { _ => refl },
-                AtLea(lea) => match lea {
-                    SibPlain(base, index, _) => match base { _ => match index { _ => refl } },
-                    SibDisp8(base, index, _, _) => match base { _ => match index { _ => refl } },
-                    SibDisp32(base, index, _, _) => match base { _ => match index { _ => refl } },
-                    BaseDisp8(base, _) => match base { _ => refl },
-                    BaseDisp32(base, _) => match base { _ => refl },
-                },
-            },
+    let bytes = mem_operand(reg0, reg1, False, address) ++ tail;
+    match needs: address.needs_rex() {
+        True => {
+            rewrite OpCmpRm8.rex_rest(address.base_ext(), address.index_ext(), False, bytes);
+            rewrite sq_modrm_imm_split(sq_bits(False, address.index_ext(), address.base_ext()), 0, bytes);
+            rewrite address.modrm_reads(False, reg0, reg1, False, tail);
+            match address { AtBase(_) => refl, AtLea(lea) => match lea { _ => refl } }
+        },
+        False => {
+            let exts = address.base_ext().or_false_parts(address.index_ext(), needs);
+            rewrite OpCmpRm8.plain_rest(bytes);
+            rewrite sq_modrm_imm_split(sq_bits(False, False, False), 0, bytes);
+            rewrite address.modrm_reads_at(False, reg0, reg1, False, False, False, exts.right, exts.left, tail);
+            // Without a REX the decoder asks whether the register is AH–BH.
+            match reg0 { _ => match reg1 { _ => match address { AtBase(_) => refl, AtLea(lea) => match lea { _ => refl } } } }
         },
     }
 }
@@ -695,14 +851,23 @@ theorem compare_byte_imm_bits(address: MemAddress, v: BitVec(8), tail: List<BitV
     DecodesAs(rex_if(address.needs_rex(), mem_rex(False, address), Cons(BitVec::ofNat(0x80), mem_operand(True, True, True, address) ++ [v])),
         tail, SqBinopImm(SqCMP, SqS8, SqRmMem(address.sq()), sq_imm8(v)))
 {
-    match address {
-        AtBase(base) => match base { _ => refl },
-        AtLea(lea) => match lea {
-            SibPlain(base, index, _) => match base { _ => match index { _ => refl } },
-            SibDisp8(base, index, _, _) => match base { _ => match index { _ => refl } },
-            SibDisp32(base, index, _, _) => match base { _ => match index { _ => refl } },
-            BaseDisp8(base, _) => match base { _ => refl },
-            BaseDisp32(base, _) => match base { _ => refl },
+    let mem = mem_operand(True, True, True, address);
+    let after = Cons(v, tail);
+    match needs: address.needs_rex() {
+        True => {
+            rewrite OpCmpImm8.rex_rest(address.base_ext(), address.index_ext(), False, (mem ++ [v]) ++ tail);
+            rewrite mem.append_assoc([v], tail);
+            rewrite sq_modrm_imm_split(sq_bits(False, address.index_ext(), address.base_ext()), 1, mem ++ after);
+            rewrite address.modrm_reads(False, True, True, True, after), address.sq_at_eq(after);
+            match address { AtBase(_) => refl, AtLea(lea) => match lea { _ => refl } }
+        },
+        False => {
+            let exts = address.base_ext().or_false_parts(address.index_ext(), needs);
+            rewrite OpCmpImm8.plain_rest((mem ++ [v]) ++ tail);
+            rewrite mem.append_assoc([v], tail);
+            rewrite sq_modrm_imm_split(sq_bits(False, False, False), 1, mem ++ after);
+            rewrite address.modrm_reads_at(False, True, True, True, False, False, exts.right, exts.left, after), address.sq_at_eq(after);
+            match address { AtBase(_) => refl, AtLea(lea) => match lea { _ => refl } }
         },
     }
 }
@@ -850,9 +1015,8 @@ theorem dword_store_decodes(store: DwordStore, tail: List<BitVec(8)>, plain: sto
 
 // ---------------------------------------------------------------------------
 // SIB operands `[base + index*scale]` with mod 00: the eight-byte and byte
-// loads and the OR into memory. Base and index steer the decoder (its
-// checks for base 101 and index 100), so both are enumerated; the other
-// register's bits are free.
+// loads and the OR into memory: the `SibPlain` address under their opcode,
+// through the factored decoder.
 
 inductive IndexedShape { IxWord, IxByte, IxOr }
 
@@ -875,16 +1039,36 @@ fn ix_bits(shape: IndexedShape, base: SibBase, index: SibIndex, reg_ext, reg0, r
                 gpr_bit0(index.gpr()), gpr_bit1(index.gpr()), gpr_bit2(index.gpr()), shape.scale().bit6(), shape.scale().bit7())]))
 }
 
-// One declaration a shape, so the gate checks them side by side.
 theorem ix_word_bits(base: SibBase, index: SibIndex, reg_ext, reg0, reg1, reg2: Bool, tail: List<BitVec(8)>):
     DecodesAs(ix_bits(IxWord, base, index, reg_ext, reg0, reg1, reg2), tail, IxWord.sq(base, index, sq_gpr_of(reg_ext, reg0, reg1, reg2)))
-{ match reg_ext { _ => match base { _ => match index { _ => refl } } } }
+{
+    let address = AtLea(SibPlain(base, index.gpr(), IxWord.scale()));
+    let bytes = mem_operand(reg0, reg1, reg2, address) ++ tail;
+    rewrite OpLoad64.rex_rest(gpr_extended(base.gpr()), gpr_extended(index.gpr()), reg_ext, bytes);
+    rewrite sq_modrm_imm_split(sq_bits(reg_ext, gpr_extended(index.gpr()), gpr_extended(base.gpr())), 0, bytes);
+    rewrite address.modrm_reads_at(reg_ext, reg0, reg1, reg2, gpr_extended(index.gpr()), gpr_extended(base.gpr()), refl, refl, tail);
+    refl
+}
 theorem ix_byte_bits(base: SibBase, index: SibIndex, reg_ext, reg0, reg1, reg2: Bool, tail: List<BitVec(8)>):
     DecodesAs(ix_bits(IxByte, base, index, reg_ext, reg0, reg1, reg2), tail, IxByte.sq(base, index, sq_gpr_of(reg_ext, reg0, reg1, reg2)))
-{ match reg_ext { _ => match base { _ => match index { _ => refl } } } }
+{
+    let address = AtLea(SibPlain(base, index.gpr(), IxByte.scale()));
+    let bytes = mem_operand(reg0, reg1, reg2, address) ++ tail;
+    rewrite OpMovx(False, True).rex_rest(gpr_extended(base.gpr()), gpr_extended(index.gpr()), reg_ext, bytes);
+    rewrite sq_modrm_imm_split(sq_bits(reg_ext, gpr_extended(index.gpr()), gpr_extended(base.gpr())), 0, bytes);
+    rewrite address.modrm_reads_at(reg_ext, reg0, reg1, reg2, gpr_extended(index.gpr()), gpr_extended(base.gpr()), refl, refl, tail);
+    refl
+}
 theorem ix_or_bits(base: SibBase, index: SibIndex, reg_ext, reg0, reg1, reg2: Bool, tail: List<BitVec(8)>):
     DecodesAs(ix_bits(IxOr, base, index, reg_ext, reg0, reg1, reg2), tail, IxOr.sq(base, index, sq_gpr_of(reg_ext, reg0, reg1, reg2)))
-{ match reg_ext { _ => match base { _ => match index { _ => refl } } } }
+{
+    let address = AtLea(SibPlain(base, index.gpr(), IxOr.scale()));
+    let bytes = mem_operand(reg0, reg1, reg2, address) ++ tail;
+    rewrite OpOr64.rex_rest(gpr_extended(base.gpr()), gpr_extended(index.gpr()), reg_ext, bytes);
+    rewrite sq_modrm_imm_split(sq_bits(reg_ext, gpr_extended(index.gpr()), gpr_extended(base.gpr())), 0, bytes);
+    rewrite address.modrm_reads_at(reg_ext, reg0, reg1, reg2, gpr_extended(index.gpr()), gpr_extended(base.gpr()), refl, refl, tail);
+    refl
+}
 
 theorem IndexedShape::sq_decodes(self shape: IndexedShape, base: SibBase, index: SibIndex, reg: Gpr, tail: List<BitVec(8)>):
     DecodesAs(ix_bits(shape, base, index, gpr_extended(reg), gpr_bit0(reg), gpr_bit1(reg), gpr_bit2(reg)), tail, shape.sq(base, index, reg.sq()))
