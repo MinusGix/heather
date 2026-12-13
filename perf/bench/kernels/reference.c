@@ -46,8 +46,8 @@ uint64_t c_scan_fixed(const uint64_t *table, uint64_t len, const uint8_t *s, uin
 }
 
 // Keep the original Myers scan above as a control. These two wrappers
-// give the compiler the new Heather source and the result of its two
-// word rewrites, respectively. Both accept short tables.
+// give the compiler the complemented mask alone and then the result
+// of both word rewrites as well. Both accept short tables.
 static inline uint64_t scan_keep(const uint64_t *table, uint64_t len, const uint8_t *s,
                                  uint64_t n, uint64_t m, int carry) {
     uint64_t up = UINT64_MAX, down = 0;

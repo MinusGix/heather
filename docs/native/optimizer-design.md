@@ -1200,16 +1200,72 @@ companion `xor_or_mask` bypasses a live XOR for one consumer. A policy
 that only considers rewrites deleting instructions would miss that win.
 
 The [larger saving](native-benchmarking.md#shortening-the-levenshtein-recurrence)
-still needs a source change. Given `ph = (t << 1) | 1`, try carrying
-`keep = (~t) << 1` instead. One consumer becomes `~xv & keep` and the
-other becomes `~keep & xv`. This requires a coordinated edit. A Heather
-pass could propose both expressions, establish `keep = ~ph`, then
-prove each live output equal under that fact. Keep the original if
-some other use still needs `ph` and the extra work outweighs the shorter
-chain. The [step proof](../../examples/owned-native/levenshtein_proof.hthr)
-shows the equality obligations without requiring any loop invariant.
-The current matcher needs the regrouped OR and the chosen polarity
-in the source. It does not search across these alternatives.
+needs a coordinated edit. The [standard mask pass](../../lib/native/bytes_level/bytes_level_polarity.hthr)
+recognizes a shifted mask and a consumer that inverts it. For arbitrary
+64-bit words the two programs below give the same `ph` and `result`.
+
+```text
+ph     = ((y | ~t) << 1) | 1      keep   = (t & ~y) << 1
+result = ~(v | ph)                  result = ~v & keep
+                                    ph     = ~keep
+```
+
+Use the zero supplied by the shift. Compute `~v` independently and
+recover `ph` only after combining the result. If `ph` is dead, ordinary
+replay can discard that last complement. The longer pattern recognizes
+a shared OR and the intervening shifted AND in the Myers equations.
+It regroups the ORs and leaves the second use available to the two
+word rules. Neither pattern assumes a valid edit-distance column.
+
+**Writing a word pass.** A [`WordPass`](../../lib/native/bytes_level/bytes_level_patch.hthr)
+takes the instructions at a candidate site and returns an optional
+`WordPatch`. A patch contains the original nodes, their replacement,
+lists of input and output ids, and a theorem about the two lists of
+equations. For example the short pattern registers through ordinary
+Heather functions. A client can use the same interface.
+
+```heather
+fn MaskUse::patch(self p: MaskUse) → WordPatch {
+    WordPatch(p.old(), p.new(), [p.t, p.y, p.v], [p.plus, p.result], MaskUse::same(p))
+}
+
+register def mask_polarity: WordPass = WordPass(choose_polarity);
+```
+
+The theorem assumes each list of equations holds in its own valuation.
+Given equal input words, it proves equal outputs. `MaskUse::same`
+substitutes the equations and applies two bit-vector identities proved
+with `bv_decide`. The framework discharges the remaining obligations.
+
+1. Compare every proposed original node with the actual prefix, including
+   operand ids, widths and constants. Refuse partial operations, memory
+   access, self reads and writes to previously mentioned ids. Independent
+   definitions may move past larger ids.
+2. Collect the views that surrounding code can read, including branch
+   conditions, loop turns and routine results. Check the unchanged code
+   against those views. Inputs must remain unwritten. Every written id
+   in either list must be dead outside the patch or a declared output
+   observed only at 64 bits.
+3. `WordPatch::sound` converts the equation theorem to `LeafSim`. The
+   frame proof uses the untouched inputs for both runs and preserves
+   every other observed word, all references, memory and I/O. The
+   existing body and routine simulations compose these edits with
+   control flow, loop passes and ordinary rule replay.
+
+The [owned pipeline](../../lib/lang/ownership/owned_plans.hthr) reads the
+registry in the client module. It merges leaves, runs loop passes, tries
+word patches and finally searches for ordinary edits. Staged certificates
+[share the check](owned-native-cli.md) for both schemas. Allocating
+programs and `--no-optimize` skip this stage.
+
+The current search tries the first matching window per leaf, in program
+order and then registry order. If a check fails, it keeps the routine as
+it stood after loop passes. It does not retry another match. The
+[tests](../../lib/_tests/native/bytes_level/bytes_level_patch_tests.hthr)
+cover escaping scratch values, wrong shifts and a registered pass
+that proposes its proof at the wrong site. Finding the same graph
+across unrelated instructions and comparing alternative schedules for
+register pressure remain open.
 
 ### 12.3 Loop invariants and call arguments
 

@@ -44,6 +44,8 @@ library's:
 | lowering | `Program::lower` | whether the table of stack room by routine settled; then the lowering's report (below) |
 | start | `Program::lower_started` (bytes_level_start.hthr) | the stack the entry needs against `--stack` |
 
+[Word passes](optimizer-design.md#choosing-a-mask-or-its-complement) can
+replace several pure word operations together after loop passes run.
 The optimizer sees `rule theorem` declarations and registered `Learner`
 values in the client's imports. Learners run during search. The certificate
 replays the selected edits against the same ordered rule table. See the
@@ -132,17 +134,19 @@ output.
 out of kernel fuel even when the compiler can readily compute its answer.
 The [certificate writer](../../crates/cli/src/owned/staged.rs) checks
 placement one routine at a time, except when the whole program has at
-most four short routines. For each routine longer than
-`staged::REPLAY_LIMIT` (96 instructions by `Body::size`, before
-optimization), it splits placement and replay further.
+most four routines and none requests a shared proof. The
+[probe](../../lib/lang/ownership/owned_plans.hthr) requests sharing when
+a routine exceeds `staged::REPLAY_LIMIT` (96 instructions by `Body::size`
+before optimization) or a word pass matches a window during optimization.
 
 1. The probe proposes an input to replay, `<p>_input_<k>`, with adjacent
-   leaves merged when requested. The kernel checks
+   leaves merged and registered loop passes applied when requested.
+   The kernel checks
    [`place_replay_input`](../../lib/lang/ownership/owned_optimized.hthr)
    against this literal separately at the executable and specification
    schemas. The check includes the loop stub and allocation decisions.
-2. One theorem `<p>_replay_<k>` checks that `replay_routine` on that
-   input, the registered rules and the proposed plan returns the exact
+2. One theorem `<p>_replay_<k>` checks that `replay_words` applies the
+   registered word patches when enabled and replays the plan to the exact
    optimized routine `<p>_r<k>`.
 3. `place_replay_one_of` combines each placement equality with the same
    replay theorem. Both schema checks must agree on the input for this

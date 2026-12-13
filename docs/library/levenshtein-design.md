@@ -141,10 +141,13 @@ import a collection just to reason about complement.
   Both apply to `scan` and to the loop in `distance`. The
   [measurements](../native/native-benchmarking.md#shortening-the-levenshtein-recurrence)
   separate the source change from each rewrite and track replay cost.
-- [ ] **Choose a mask's polarity across uses.** Try to recover the new
-  scan from the original equations. A [pass](../native/optimizer-design.md#choosing-a-mask-or-its-complement)
-  should account for both consumers, the length of the dependent chain,
-  register pressure and the cost of checking the plan.
+- [x] **Choose a mask's polarity across uses.** The [word pass](../native/optimizer-design.md#choosing-a-mask-or-its-complement)
+  recovers the fast loop from the direct equations. Both schemas share
+  the pass and replay proof. The source-level `scan_step` now takes `refl`.
+- [ ] **Recognize more schedules.** The current templates require adjacent
+  nodes in a fixed order. Try matching across independent instructions
+  and estimating the cost of an extra live word before taking a match.
+  Keep the checks for escaping scratch values and incompatible widths.
 
 ## How to judge a change
 

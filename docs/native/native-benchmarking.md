@@ -68,7 +68,7 @@ scheduling and other noise.
 | Workload | What one call includes | What to compare |
 |---|---|---|
 | Distance | Global byte distance for one of 128 independent pattern/text pairs. Myers builds its masks each time. Dimensions are pattern × text bytes. | C Myers uses the original equations. C carry spells out the optimized recurrence. Compare each with its one-row Wagner–Fischer version for algorithm choice. Empty text exposes setup. |
-| Scan | One pattern shared by 128 texts. Each implementation prepares its own table before timing. H rebuild repeats setup for each text. | Compare H rebuild with Heather on the same inputs. C scan, C keep and C carry accept short tables. They use the original equations, the new source and the optimized equations respectively. C fixed assumes all 256 entries exist, as in the [specialization experiment](../../examples/owned-native/levenshtein_specialize.hthr). |
+| Scan | One pattern shared by 128 texts. Each implementation prepares its own table before timing. H rebuild repeats setup for each text. | Compare H rebuild with Heather on the same inputs. C scan, C keep and C carry accept short tables. They use the direct equations, the complemented mask and the fully optimized equations respectively. C fixed assumes all 256 entries exist, as in the [specialization experiment](../../examples/owned-native/levenshtein_specialize.hthr). |
 | CRC32 | Seeded CRC-32/ISO-HDLC. Heather, no-opt and C table create the 256-word table every call. Reuse variants prepare it once and include both CRC inversions on every call. | Compare table construction and reuse separately. System zlib's `crc32_z` is a production comparison with its own algorithms and setup policy. |
 
 The [C peers](../../perf/bench/kernels/reference.c) compile separately
@@ -355,10 +355,11 @@ counter for all three versions. The Callgrind snapshot is unchanged.
 
 ### Shortening the Levenshtein recurrence
 
-Each byte needs the previous byte's `pos` and `neg`. The old loop
-computed a horizontal mask, shifted it and set its low bit. The
-[new loop](../../examples/owned-native/levenshtein.hthr) computes the
-complement, `keep`. The shift supplies the required low zero for free.
+Each byte needs the previous byte's `pos` and `neg`. The
+[direct loop](../../examples/owned-native/levenshtein.hthr) computes a
+horizontal mask, shifts it and sets its low bit. The
+[optimized loop](../../lib/native/bytes_level/bytes_level_polarity.hthr)
+computes the complement, `keep`. The shift supplies the required low zero for free.
 This also lets the complement of `xv` run in parallel with the addition.
 [`scan_step`](../../examples/owned-native/levenshtein_proof.hthr) proves
 the same two outputs for every input state and table.
@@ -375,7 +376,7 @@ then fire in both `scan` and `distance`. Write `overlap = eq & pos`,
   incoming carry at each bit, already in the right position.
 
 The longest arithmetic and logical path from `pos` back to `pos`
-drops from 12 operations to 8 in the source and 7 after rewriting.
+drops from 12 operations to 8 after the mask change and 7 after word rewriting.
 The final path is AND, LEA (addition), OR, AND, SHL, AND, OR. This
 counts dependencies, excluding moves and loads. Actual latency
 depends on the processor. The in-range loop actually grows from 30 instructions to 31.
@@ -385,8 +386,9 @@ registers outside the loop. GCC 14.2 keeps the XOR on the path to
 explicitly in `c_scan_carry` closes the gap on long texts.
 
 [Measurements](../../perf/bench/kernels/cloud-recurrence.tsv) are median
-ns per prepared scan on one AMD EPYC 9V74 core. “Source” includes the
-change of polarity and regrouping the ORs. Each single-rule column
+ns per prepared scan on one AMD EPYC 9V74 core. At `796481a0a` we made
+the first change by hand. “Source” includes the change of polarity
+and regrouping the ORs. Each single-rule column
 starts from that same source.
 
 | Pattern × text | Old | Source | Bypass only | Carries only | Heather (both) | C keep | C carry |
@@ -422,6 +424,56 @@ release checker at `796481a0a` took 128,705 and 181,133 evaluator steps
 for `levenshtein_scan_placed` respectively (+41%). The corresponding
 `_placed_spec` counts were 128,918 and 181,346. This measures checking
 the plan, excluding optimizer search, lowering and assembly.
+
+#### Recovering the fast loop automatically
+
+At `7a72bc80c`, `scan` once again uses the direct equations. The
+[standard word pass](optimizer-design.md#choosing-a-mask-or-its-complement)
+recovers the complemented mask. The two rules still fire independently.
+The source proof of `scan_step` reduces to `refl`. In the first automatic
+schedule the code recovered the positive mask immediately after the
+shift. Delaying that complement until after the OR producing the new
+`pos` restored the previous register allocation and instruction order.
+
+To compare with the hand-written source at `99931fe3b`, run
+`scripts/bench-native --kernels` at both revisions. Compare
+`opt_scan.s` and `opt_distance.s` after removing comment lines.
+Both comparisons give identical assembly, including the certified 274
+and 564 bytes respectively. The stack budget comments change because
+the original equations need fewer temporary ids. In the current report
+`no-opt` uses the direct equations. The independent distance comparison
+also includes earlier optimizer changes to table setup.
+
+**Cost of checking the optimization.** A [shared proof](owned-native-cli.md)
+checks the proposed merged input separately at the executable and
+specification schemas. The kernel then checks the word patches and
+the remaining plan once. Totals below count evaluator steps for the
+placement and replay theorems, including both input checks and their
+composition. They exclude search, lowering and assembly.
+
+| Source and certificate | Scan | Distance |
+|---|---:|---:|
+| Hand-written complement, separate proofs | 363,183 | 710,233 |
+| Direct equations, separate proofs | 545,161 | 892,207 |
+| Direct equations, shared proof | 369,805 | 706,771 |
+
+Sharing saves 32% of those steps for the scan and 21% for distance.
+Relative to hand-written polarity the scan costs 1.8% more and
+distance costs 0.5% less. The generated scan certificate grew from
+224,889 to 237,857 bytes with the extra input literal.
+
+To repeat the count, check all three certificates under the same
+release checker. For the hand-written version use the example at
+`99931fe3b`. For separate proofs on the direct version, disable the
+short-routine sharing decision in `stage_input` by replacing
+`large || input.body.propose(patches).changed` with `large` when
+generating the certificates. Keep the word pass enabled. For each
+variant force fresh checking by replacing the literal `True` in the
+certificate's `_merge` definition with `401.same(401)` using a distinct
+numeral for each file. Use `heather check --timings` and sum `eval_steps`
+of item rows for `_placed`, `_placed_spec`, `_input_eq_*`, `_replay_*`,
+`_place_one_*`, `_place_all_*` and their specification counterparts.
+The counts include the small identity test.
 
 ## What the table says
 

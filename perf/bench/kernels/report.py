@@ -47,9 +47,9 @@ def assembly_section(binary):
     if not binary.is_file() or not shutil.which("objdump"):
         return ""
     pairs = [
-        ("Scan · same source recurrence", "opt_scan", "c_scan_keep"),
+        ("Scan · explicit complemented mask", "opt_scan", "c_scan_keep"),
         ("Scan · explicit carry mask", "opt_scan", "c_scan_carry"),
-        ("Scan · original Myers", "opt_scan", "c_scan"),
+        ("Scan · same source recurrence", "opt_scan", "c_scan"),
         ("Scan · C assumes 256 entries", "opt_scan", "c_scan_fixed"),
         ("Build masks", "opt_masks", "c_masks"),
         ("Distance · original Myers", "opt_distance", "c_distance"),
@@ -81,7 +81,7 @@ Branches, calls and returns are highlighted. Scroll each listing independently.<
 
 titles = {
     "distance": ("Levenshtein · independent pairs", "Pattern × text length. Myers builds the masks on every call. C carry spells out the optimized recurrence. Row methods use Wagner–Fischer."),
-    "scan": ("Levenshtein · one pattern", "128 texts share one pattern. Only H rebuild pays for setup. C scan and C fixed use the original recurrence. C fixed assumes 256 entries. C keep follows the new source and C carry spells out the two rewrites."),
+    "scan": ("Levenshtein · one pattern", "128 texts share one pattern. Only H rebuild pays for setup. C scan and C fixed use the original recurrence. C fixed assumes 256 entries. C keep complements the mask explicitly. C carry also spells out the two word rules."),
     "crc32": ("CRC32 · seeded messages", "Heather, no-opt and C table rebuild on every call. Reuse skips preparation. zlib uses its own public API."),
 }
 samples = defaultdict(lambda: defaultdict(list))
