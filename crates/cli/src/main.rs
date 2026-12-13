@@ -70,16 +70,16 @@ mod web_bundle;
 /// `HEATHER_LEXER=linked` has every source cut into tokens by Heather's own
 /// scanner, compiled from `lib/lang/lexer/lexer_span.hthr` and linked into
 /// this binary, in place of the Rust lexer's own loop
-/// (`heather_syntax::lexer::install_scanner`, `issues/self-lexer-linked.md`).
-/// Off unless asked for. With it on, a token's value is still read by the
-/// Rust lexer from the token's bytes, and a source the scanner refuses is
-/// refused with the Rust lexer's message for the scanner's reason
-/// (`heather_syntax::lexer::ScanRefusal`), so every message is unchanged.
+/// (`issues/self-lexer-linked.md`). The linked literal reader decodes
+/// escapes. Other values and diagnostics still come from the Rust lexer.
 fn choose_lexer() {
     match std::env::var("HEATHER_LEXER").as_deref() {
         Ok("linked") => {
             #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
-            heather_syntax::lexer::install_scanner(heather_linked::scanner::token);
+            heather_syntax::lexer::ScannedLexer {
+                scan: heather_linked::scanner::token,
+                literal: Some(heather_linked::scanner::literal),
+            }.install();
             #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
             eprintln!("warning: HEATHER_LEXER=linked: the linked scanner is compiled for x86-64 Linux; using the Rust lexer");
         }

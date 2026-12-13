@@ -5,7 +5,7 @@ labels: [self-hosting,lexer]
 area: heather-in-heather
 milestone: [self-lexer]
 created: 2026-11-07
-updated: 2026-11-10
+updated: 2026-12-12
 ---
 
 The first slice of [[self-hosted-lexer]] that can start on master today:
@@ -75,3 +75,19 @@ refused).
   theorem against the Rust lexer is then stated once for the scanner and
   reused by the linked export, and nothing in the scanner's state needs a heap.
 - 2026-11-10: The scanner's half landed, as a deterministic automaton rather than a hand-written step: `lib/lang/lexer/lexer_scan.hthr` (states as words, longest match with the last accept remembered, `END` after the last byte, `>>` a shift only where `scan_begin` says) and `lib/lang/lexer/lexer_tokens.hthr` (`Scanned::of`, the loop as an evaluated function: kinds and spans, or the offset refused). What holds it to the Rust lexer is on the compiled side, where it is cheap: `crates/linked/tests/scanner.rs` compares the linked scanner with `heather_syntax::lex` on every Heather source in the repository, on every edge of the automaton, on generated strings and on mutated library lines. The evaluated specification is held to the linked scanner by `refl` probes the test writes (`scripts/lexer-probes`, `lib/_tests/lang/lexer`). Evaluation costs about 13k kernel steps per source byte (64-bit compares, bit by bit), so probes are short sources, not library lines; per-line theorems over `lib/` wait on a cheaper word compare or are simply the linked test's job. Still open from this issue's scope: the values (numerals, escapes) as Heather functions of a span, with the three refusals that are about a value (an exponent, a `\u{…}` scalar, an argument-slot index); line-locality, increasing spans and maximality as theorems. The differential test found one bug in the Rust lexer on the way: a malformed `\u{…}` followed by a multi-byte character sliced inside it and panicked.
+- 2026-12-12: [Escape values](../lib/lang/lexer/lexer_values.hthr) now have an executable
+  specification over zero-extended bytes after the backslash. `byte_escape`
+  and `unicode_escape` establish the value and exact suffix for any two
+  hex digits or any nonempty braced hex sequence. The latter compares the
+  checked word computation with unbounded arithmetic and `char::is_scalar`.
+  `unicode_escape_success` recovers the value, scalar proof and suffix
+  from a successful read. The linked step is in [[self-lexer-linked]].
+  [Token::literal](../lib/lang/lexer/lexer_literal.hthr) decodes whole
+  spans in Heather. Its recursion uses `read_escape_shorter`, which proves
+  progress for any successful read. For arbitrary spans,
+  `quoted_text_bytes` and `quoted_text_of_bytes` prove both directions
+  between a successful string read and its payload being the UTF-8
+  encoding of that string. The [examples](../lib/_tests/lang/lexer/lexer_literal_tests.hthr)
+  run from source through `Scanned::of` to all four quoted value types.
+  In the linked CLI, Rust still copies plain runs and encodes returned
+  scalars. Differential tests cover that loop.

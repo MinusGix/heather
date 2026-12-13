@@ -1562,11 +1562,12 @@ theorem File::preferred_add_keeps<M>(self file: File, values: Valuation(), desti
     })(refl)
 }
 
-// An immediate ADD cannot encode every known word. A materialized
-// constant can still take part in a register sum on either side.
+// A known full-width constant can already be in a register even when
+// no immediate encodes it. Keep every successful choice, and allow the
+// register lowering to discharge a refusal with its own proof.
 fn File::add(self file: File, destination: Gpr, output, left, right: Nat) → Option<Lowered> {
     match file.preferred_add(destination, output, left, right) {
-        Some(made) => Some(made),
+        Some(code) => Some(code),
         None => file.add_regs(destination, output, left, right),
     }
 }
@@ -1575,14 +1576,14 @@ theorem File::add_keeps<M>(self file: File, values: Valuation(), destination: Gp
     MayKeep<M>(values, file, OpAdd.Holds(values, output, left, right), file.add(destination, output, left, right))
 {
     let holds = OpAdd.Holds(values, output, left, right);
-    (match file.preferred_add(destination, output, left, right) as λ o =>
-        MayKeep<M>(values, file, holds, o) → MayKeep<M>(values, file, holds, match o {
-            Some(made) => Some(made),
+    match file.preferred_add(destination, output, left, right) as λ o => MayKeep<M>(values, file, holds, o) →
+        MayKeep<M>(values, file, holds, match o {
+            Some(code) => Some(code),
             None => file.add_regs(destination, output, left, right),
         }) {
-        Some(_) => λ good => good,
+        Some(_) => λ kept => kept,
         None => λ _ => file.add_regs_keeps<M>(values, destination, output, left, right),
-    })(file.preferred_add_keeps<M>(values, destination, output, left, right))
+    }(file.preferred_add_keeps<M>(values, destination, output, left, right))
 }
 
 // ---------------------------------------------------------------------------
