@@ -6,11 +6,15 @@
 // and runs out of memory on the 64-bit zero test), so they go through the
 // ripple structure: the carry into a column (`ripple_into`) is both what the
 // sum's bits XOR back to and what the low nibble's carry is.
+//
+// After them: the same identities at 32 bits, and the shift lemmas, the
+// bits through a shift by any count and the 32-bit shifts inside 64.
 import logic;
 import bool;
 import nat;
 import list;
 import bitvec;
+import bv_decide;
 import tactics;
 import hol_prelude;
 import x86isa;
@@ -284,4 +288,138 @@ theorem sq_masked_or32(a, b: BitVec(32)): a.zero_extend(32).bor(b.zero_extend(32
 theorem sq_masked_xor32(a, b: BitVec(32)): a.zero_extend(32).bxor(b.zero_extend(32)).band(sq_size_mask(SqS32)) = a.bxor(b).zero_extend(32) {
     rewrite BitVec::bxor_zero_extend(32, 32, a, b);
     sq_masked_zext32(a.bxor(b))
+}
+
+// ---------------------------------------------------------------------------
+// Shifts (x86_sim_effects' shift and rotate forms).
+//
+// Bits through the one-bit constructors (bit 0 is the head), then through a
+// shift by any count: right shifts move bit `i + j` to `i`, a left shift
+// moves bit `i` to `i + j`. The 64-bit shifts' carries read one bit this way.
+
+theorem BitVec::bit_at_snoc(m: Nat): (x: BitVec(m)) → (b: Bool) → (i: Nat) → i < m → x.snoc(b).bit_at(i) = x.bit_at(i) {
+    match m {
+        Zero => λ x b i lt => false_elim(lt),
+        Succ(_, ih) => λ x b i => match i {
+            Zero => λ _ => refl,
+            Succ(i2) => λ lt => ih(x.tail_bits(), b, i2, lt),
+        },
+    }
+}
+
+theorem BitVec::bit_at_init(k: Nat): (x: BitVec(k + 1)) → (i: Nat) → i < k → x.init().bit_at(i) = x.bit_at(i) {
+    match k {
+        Zero => λ x i lt => false_elim(lt),
+        Succ(_, ih) => λ x i => match i {
+            Zero => λ _ => refl,
+            Succ(i2) => λ lt => ih(x.tail_bits(), i2, lt),
+        },
+    }
+}
+
+theorem BitVec::bit_at_shift_right_one(m: Nat, x: BitVec(m + 1), i: Nat, lt: i < m):
+    x.shift_right_one().bit_at(i) = x.bit_at(i + 1)
+{
+    BitVec::bit_at_snoc(m, x.tail_bits(), False, i, lt)
+}
+
+theorem BitVec::bit_at_arithmetic_shift_right_one(m: Nat, x: BitVec(m + 1), i: Nat, lt: i < m):
+    x.arithmetic_shift_right_one().bit_at(i) = x.bit_at(i + 1)
+{
+    BitVec::bit_at_snoc(m, x.tail_bits(), x.sign_bit(), i, lt)
+}
+
+theorem BitVec::bit_at_shift_left_one(m: Nat, x: BitVec(m + 1), i: Nat, lt: i < m):
+    x.shift_left_one().bit_at(i + 1) = x.bit_at(i)
+{
+    BitVec::bit_at_init(m, x, i, lt)
+}
+
+// Shifting by `j` moves bit `i + j` to `i` (right) or `i` to `i + j` (left).
+theorem BitVec::bit_at_shift_right(m: Nat, x: BitVec(m + 1)): (j, i: Nat) → i + j <= m →
+    x.shift_right(j).bit_at(i) = x.bit_at(i + j)
+{
+    λ j => match j {
+        Zero => λ i _ => refl,
+        Succ(j2, ih) => λ i le => {
+            let lt: (i < m) = Nat::le_trans(i + 1, i + j2 + 1, m, i.le_add_l(j2), le);
+            let le2: (i + 1 + j2 <= m) = j(sym(i.add_succ_left(j2)), λ t _ => t <= m, le);
+            trans(BitVec::bit_at_shift_right_one(m, x.shift_right(j2), i, lt),
+                trans(ih(i + 1, le2), cong_fn(λ (t: Nat) => x.bit_at(t), i.add_succ_left(j2))))
+        },
+    }
+}
+
+theorem BitVec::bit_at_arithmetic_shift_right(m: Nat, x: BitVec(m + 1)): (j, i: Nat) → i + j <= m →
+    x.arithmetic_shift_right(j).bit_at(i) = x.bit_at(i + j)
+{
+    λ j => match j {
+        Zero => λ i _ => refl,
+        Succ(j2, ih) => λ i le => {
+            let lt: (i < m) = Nat::le_trans(i + 1, i + j2 + 1, m, i.le_add_l(j2), le);
+            let le2: (i + 1 + j2 <= m) = j(sym(i.add_succ_left(j2)), λ t _ => t <= m, le);
+            trans(BitVec::bit_at_arithmetic_shift_right_one(m, x.arithmetic_shift_right(j2), i, lt),
+                trans(ih(i + 1, le2), cong_fn(λ (t: Nat) => x.bit_at(t), i.add_succ_left(j2))))
+        },
+    }
+}
+
+theorem BitVec::bit_at_shift_left(m: Nat, x: BitVec(m + 1)): (j, i: Nat) → i + j <= m →
+    x.shift_left(j).bit_at(i + j) = x.bit_at(i)
+{
+    λ j => match j {
+        Zero => λ i _ => refl,
+        Succ(j2, ih) => λ i le =>
+            trans(BitVec::bit_at_shift_left_one(m, x.shift_left(j2), i + j2, le), ih(i, Nat::le_of_lt(i + j2, m, le))),
+    }
+}
+
+// At 32 bits inside 64: one-bit steps (`bv_decide`, or `refl` for SAR,
+// whose `arithmetic_shift_right` it does not read), then every count by
+// induction. A rotate is the shift pair, so it follows from these.
+theorem sq_shl32_step(z: BitVec(64)):
+    z.shift_left(1).band(4294967295) = z.band(4294967295).shift_left(1).band(4294967295) { by bv_decide() }
+theorem sq_shl32_zext_step(w: BitVec(32)):
+    w.zero_extend(32).shift_left(1).band(4294967295) = w.shift_left(1).zero_extend(32) { by bv_decide() }
+theorem sq_shr32_zext_step(w: BitVec(32)): w.zero_extend(32).shift_right(1) = w.shift_right(1).zero_extend(32) { by bv_decide() }
+theorem sq_sar32_sext_step(w: BitVec(32)):
+    w.sign_extend(32).arithmetic_shift_right_one() = w.arithmetic_shift_right_one().sign_extend(32) { refl }
+theorem sq_sext32_masked(w: BitVec(32)): w.sign_extend(32).band(4294967295) = w.zero_extend(32) { by bv_decide() }
+theorem sq_bor_masked(p, q: BitVec(64)): p.bor(q).band(4294967295) = p.band(4294967295).bor(q.band(4294967295)) { by bv_decide() }
+
+theorem sq_shl32(y: BitVec(32)): (k: Nat) → y.zero_extend(32).shift_left(k).band(4294967295) = y.shift_left(k).zero_extend(32) {
+    λ k => match k {
+        Zero => sq_masked_zext32(y),
+        Succ(k2, ih) => trans(sq_shl32_step(y.zero_extend(32).shift_left(k2)),
+            trans(cong_fn(λ (z: BitVec(64)) => z.shift_left_one().band(4294967295), ih), sq_shl32_zext_step(y.shift_left(k2)))),
+    }
+}
+
+theorem sq_shr32(y: BitVec(32)): (k: Nat) → y.zero_extend(32).shift_right(k) = y.shift_right(k).zero_extend(32) {
+    λ k => match k {
+        Zero => refl,
+        Succ(k2, ih) => trans(cong_fn(λ (z: BitVec(64)) => z.shift_right_one(), ih), sq_shr32_zext_step(y.shift_right(k2))),
+    }
+}
+
+theorem sq_sar32(y: BitVec(32)): (k: Nat) → y.sign_extend(32).arithmetic_shift_right(k) = y.arithmetic_shift_right(k).sign_extend(32) {
+    λ k => match k {
+        Zero => refl,
+        Succ(k2, ih) => trans(cong_fn(λ (z: BitVec(64)) => z.arithmetic_shift_right_one(), ih), sq_sar32_sext_step(y.arithmetic_shift_right(k2))),
+    }
+}
+
+theorem sq_sext32_spelled(y: BitVec(32)): sq_sign_extend(SqS32, y.zero_extend(32)) = y.sign_extend(32) { refl }
+theorem sq_low_mask6(): (63: BitVec(8)) = BitVec::low_mask(6, n := 8) { refl }
+theorem sq_count_mask6(b: BitVec(8)): b.band(63).toNat() = b.toNat().mod(64) { BitVec::toNat_band_low_mask(8, 6, b) }
+theorem sq_count_mask5(b: BitVec(8)): b.band(31).toNat() = b.toNat().mod(32) { BitVec::toNat_band_low_mask(8, 5, b) }
+theorem sq_cl_low6(w: BitVec(64)): w.truncate(8, 56).band(63).zero_extend(56) = w.band(63) { by bv_decide() }
+theorem sq_cl_count6(w: BitVec(64)): BitVec::widen_bits(8, 64, w, False).band(63).toNat() = w.toNat().mod(64) {
+    trans(sym(BitVec::toNat_zero_extend(8, 56, w.truncate(8, 56).band(63))),
+        trans(cong_fn(λ (z: BitVec(64)) => z.toNat(), sq_cl_low6(w)), BitVec::toNat_band_low_mask(64, 6, w)))
+}
+theorem sq_cl_low5(w: BitVec(64)): w.truncate(8, 56).band(31).zero_extend(56) = w.band(31) { by bv_decide() }
+theorem sq_cl_count5(w: BitVec(64)): BitVec::widen_bits(8, 64, w, False).band(31).toNat() = w.toNat().mod(32) {
+    trans(sym(BitVec::toNat_zero_extend(8, 56, w.truncate(8, 56).band(31))),
+        trans(cong_fn(λ (z: BitVec(64)) => z.toNat(), sq_cl_low5(w)), BitVec::toNat_band_low_mask(64, 5, w)))
 }

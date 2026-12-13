@@ -27,7 +27,14 @@
 // - SETcc and CMOV, through `sq_condition_holds`: a condition reads only
 //   flags its instruction requires defined, where the generated flags are
 //   Heather's, so the generated condition is Heather's; and NOT at 64 and
-//   32 bits and NEG at 32, the last as `Alu32`'s SUB from zero.
+//   32 bits and NEG at 32, the last as `Alu32`'s SUB from zero;
+// - the shifts and rotates (`ShiftOne`, `ShiftImm`, `ShiftCl`, `Shift32`,
+//   `RorRI32`): the generated result is restated with its count as a number
+//   (`sq_shift_at`, `sq_rol32_at`, `sq_ror32_at`), the count rewritten to
+//   Heather's and then cased on. A 64-bit shift's carry is one bit read
+//   through a shift by any count (x86_sim_flags' `bit_at_shift_*`); the
+//   32-bit values follow by induction on the count, and a rotate is the
+//   shift pair.
 import logic;
 import bool;
 import nat;
@@ -890,5 +897,437 @@ theorem unary32_simulated<Mh, G, M, P, X>(op: Unary32Op, d: Reg32, ops: SqX86Sto
                     effect := refl, executes := executes,
                     value := sq_masked_zext32(zero.sub(y)), flags := A32Sub.sq_flags_raw(u, False, zero, y))
             }),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shifts and rotates. The generated result is restated with its count as a
+// number (`sq_shift_at`, `sq_rol32_at`, `sq_ror32_at`, each equal to the
+// generated one by `refl`), so the count can be rewritten to Heather's and
+// then cased on: at zero the flags are kept, otherwise set.
+
+// The generated shift with its count as a number.
+fn sq_shift_value(sz: SqSize, op: SqShift, a: BitVec(64), c: Nat) → BitVec(64) {
+    (match op { SqSHL => a.shift_left(c), SqSHR => a.shift_right(c), SqSAR => sq_sign_extend(sz, a).arithmetic_shift_right(c) })
+        .band(sq_size_mask(sz))
+}
+
+fn sq_shift_cf(u: SqEflags, sz: SqSize, op: SqShift, a: BitVec(64), c: Nat) → Bool {
+    let n = 8 * sq_size_bytes(sz);
+    if op.same(SqSAR) { sq_sign_extend(sz, a).bit_at(c - 1) }
+    else { if n.leb(c) { u.cf } else { if op.same(SqSHL) { a.bit_at(n - c) } else { a.bit_at(c - 1) } } }
+}
+
+fn sq_shift_of(u: SqEflags, sz: SqSize, op: SqShift, a: BitVec(64), c: Nat) → Bool {
+    let n = 8 * sq_size_bytes(sz);
+    if !c.same(1) { u.of_ }
+    else { if op.same(SqSHL) { !sq_sign_bit(sz, a).same(a.bit_at(n - 2)) } else { if op.same(SqSHR) { sq_sign_bit(sz, a) } else { False } } }
+}
+
+fn sq_shift_at(u, f: SqEflags, sz: SqSize, op: SqShift, a: BitVec(64), c: Nat) → Pair<BitVec(64), SqEflags> {
+    let r = sq_shift_value(sz, op, a, c);
+    if c.same(0) { Pair(r, f) }
+    else { Pair(r, SqEflags(sq_shift_cf(u, sz, op, a, c), sq_even_parity(r), u.af, r.eq_bit((0: BitVec(64))), sq_sign_bit(sz, r),
+        sq_shift_of(u, sz, op, a, c))) }
+}
+
+theorem sq_shift_result_at(u, f: SqEflags, sz: SqSize, op: SqShift, a: BitVec(64), count: BitVec(8)):
+    sq_shift_result(u, f, sz, op, a, count)
+        = sq_shift_at(u, f, sz, op, a, count.band(if sz.same(SqS64) { (63: BitVec(8)) } else { (31: BitVec(8)) }).toNat())
+{
+    refl
+}
+
+theorem sq_shift_at_fst(u, f: SqEflags, sz: SqSize, op: SqShift, a: BitVec(64), c: Nat):
+    sq_shift_at(u, f, sz, op, a, c).fst = sq_shift_value(sz, op, a, c)
+{
+    match c { Zero => refl, Succ(_) => refl }
+}
+
+// The generated rotates at 32 bits, likewise.
+fn sq_rol32_value(a: BitVec(64), c: Nat) → BitVec(64) {
+    a.shift_left(c.mod(32)).bor(a.shift_right(32 - c.mod(32))).band(sq_size_mask(SqS32))
+}
+fn sq_ror32_value(a: BitVec(64), c: Nat) → BitVec(64) {
+    a.shift_right(c.mod(32)).bor(a.shift_left(32 - c.mod(32))).band(sq_size_mask(SqS32))
+}
+
+fn sq_rol32_at(u, f: SqEflags, a: BitVec(64), c: Nat) → Pair<BitVec(64), SqEflags> {
+    let r = sq_rol32_value(a, c);
+    if c.same(0) { Pair(r, f) }
+    else { Pair(r, f with { cf = r.bit_at(0), of_ = if !c.same(1) { u.of_ } else { !r.bit_at(31).same(r.bit_at(0)) } }) }
+}
+fn sq_ror32_at(u, f: SqEflags, a: BitVec(64), c: Nat) → Pair<BitVec(64), SqEflags> {
+    let r = sq_ror32_value(a, c);
+    if c.same(0) { Pair(r, f) }
+    else { Pair(r, f with { cf = r.bit_at(31), of_ = if !c.same(1) { u.of_ } else { !r.bit_at(31).same(r.bit_at(30)) } }) }
+}
+
+theorem sq_rol32_result_at(u, f: SqEflags, a: BitVec(64), count: BitVec(8)):
+    sq_rotate_result(u, f, SqROL, SqS32, a, count) = sq_rol32_at(u, f, a, count.band(31).toNat()) { refl }
+theorem sq_ror32_result_at(u, f: SqEflags, a: BitVec(64), count: BitVec(8)):
+    sq_rotate_result(u, f, SqROR, SqS32, a, count) = sq_ror32_at(u, f, a, count.band(31).toNat()) { refl }
+
+theorem sq_rol32_at_fst(u, f: SqEflags, a: BitVec(64), c: Nat): sq_rol32_at(u, f, a, c).fst = sq_rol32_value(a, c) {
+    match c { Zero => refl, Succ(_) => refl }
+}
+theorem sq_ror32_at_fst(u, f: SqEflags, a: BitVec(64), c: Nat): sq_ror32_at(u, f, a, c).fst = sq_ror32_value(a, c) {
+    match c { Zero => refl, Succ(_) => refl }
+}
+
+// ---------------------------------------------------------------------------
+// Values.
+
+theorem sq_shift_value64(op: ShiftOp, x: BitVec(64), k: Nat): sq_shift_value(SqS64, op.sq(), x, k) = op.by(x, k) {
+    match op {
+        OpShl => BitVec::band_all_ones_r(64, x.shift_left(k)),
+        OpShr => BitVec::band_all_ones_r(64, x.shift_right(k)),
+        OpSar => BitVec::band_all_ones_r(64, x.arithmetic_shift_right(k)),
+    }
+}
+
+theorem sq_shl32_value(y: BitVec(32), k: Nat): sq_shift_value(SqS32, SqSHL, y.zero_extend(32), k) = y.shift_left(k).zero_extend(32) {
+    sq_shl32(y, k)
+}
+theorem sq_shr32_masked(y: BitVec(32), k: Nat): y.zero_extend(32).shift_right(k).band(sq_size_mask(SqS32)) = y.shift_right(k).zero_extend(32) {
+    trans(cong_fn(λ (z: BitVec(64)) => z.band(sq_size_mask(SqS32)), sq_shr32(y, k)), sq_masked_zext32(y.shift_right(k)))
+}
+theorem sq_shr32_value(y: BitVec(32), k: Nat): sq_shift_value(SqS32, SqSHR, y.zero_extend(32), k) = y.shift_right(k).zero_extend(32) {
+    sq_shr32_masked(y, k)
+}
+theorem sq_sar32_value(y: BitVec(32), k: Nat):
+    sq_shift_value(SqS32, SqSAR, y.zero_extend(32), k) = y.arithmetic_shift_right(k).zero_extend(32)
+{
+    trans(cong_fn(λ (z: BitVec(64)) => z.band(4294967295), sq_sar32(y, k)), sq_sext32_masked(y.arithmetic_shift_right(k)))
+}
+
+theorem sq_rol32_zext(y: BitVec(32), t: Nat):
+    y.zero_extend(32).shift_left(t).bor(y.zero_extend(32).shift_right(32 - t)).band(sq_size_mask(SqS32)) = y.rotl(t).zero_extend(32)
+{
+    trans(sq_bor_masked(y.zero_extend(32).shift_left(t), y.zero_extend(32).shift_right(32 - t)),
+    trans(cong_fn(λ (z: BitVec(64)) => z.bor(y.zero_extend(32).shift_right(32 - t).band(4294967295)), sq_shl32(y, t)),
+    trans(cong_fn(λ (z: BitVec(64)) => y.shift_left(t).zero_extend(32).bor(z), sq_shr32_masked(y, 32 - t)),
+        BitVec::bor_zero_extend(32, 32, y.shift_left(t), y.shift_right(32 - t)))))
+}
+theorem sq_ror32_zext(y: BitVec(32), t: Nat):
+    y.zero_extend(32).shift_right(t).bor(y.zero_extend(32).shift_left(32 - t)).band(sq_size_mask(SqS32)) = y.rotr(t).zero_extend(32)
+{
+    trans(sq_bor_masked(y.zero_extend(32).shift_right(t), y.zero_extend(32).shift_left(32 - t)),
+    trans(cong_fn(λ (z: BitVec(64)) => z.bor(y.zero_extend(32).shift_left(32 - t).band(4294967295)), sq_shr32_masked(y, t)),
+    trans(cong_fn(λ (z: BitVec(64)) => y.shift_right(t).zero_extend(32).bor(z), sq_shl32(y, 32 - t)),
+        BitVec::bor_zero_extend(32, 32, y.shift_right(t), y.shift_left(32 - t)))))
+}
+
+// A count already below 32 is its own remainder.
+theorem sq_rol32_value_eq(y: BitVec(32), k: Nat, lt: k < 32): sq_rol32_value(y.zero_extend(32), k) = y.rotl(k).zero_extend(32) {
+    trans(sq_rol32_zext(y, k.mod(32)), cong_fn(λ (t: Nat) => y.rotl(t).zero_extend(32), Nat::mod_of_lt(k, 32, lt)))
+}
+theorem sq_ror32_value_eq(y: BitVec(32), k: Nat, lt: k < 32): sq_ror32_value(y.zero_extend(32), k) = y.rotr(k).zero_extend(32) {
+    trans(sq_ror32_zext(y, k.mod(32)), cong_fn(λ (t: Nat) => y.rotr(t).zero_extend(32), Nat::mod_of_lt(k, 32, lt)))
+}
+
+// ---------------------------------------------------------------------------
+// The carry and overflow of a 64-bit shift.
+
+theorem Bool::xor_comm(a, b: Bool): a.xor(b) = b.xor(a) { match a { _ => match b { _ => refl } } }
+
+theorem sq_shift_cf64(op: ShiftOp, u: SqEflags, x: BitVec(64), j: Nat, lt: j < 63):
+    sq_shift_cf(u, SqS64, op.sq(), x, j + 1) = op.carry(op.by(x, j))
+{
+    let inside: (64.leb(j + 1) = False) = Nat::leb_false(64, j + 1, lt);
+    let low: (x.bit_at(j - 0) = x.shift_right(j).bit_at(0)) =
+        trans(cong_fn(λ (t: Nat) => x.bit_at(t), Nat::sub_zero(j)),
+            sym(trans(BitVec::bit_at_shift_right(63, x, j, 0, j(Nat::add_comm(j, 0), λ t _ => t <= 63, Nat::le_of_lt(j, 63, lt))),
+                cong_fn(λ (t: Nat) => x.bit_at(t), Nat::add_comm(0, j)))));
+    match op {
+        OpShl => {
+            let back: ((63 - j) + j = 63) = Nat::sub_add_cancel(j, 63, Nat::le_of_lt(j, 63, lt));
+            let moved: (x.shift_left(j).bit_at(63) = x.bit_at(63 - j)) =
+                trans(cong_fn(λ (t: Nat) => x.shift_left(j).bit_at(t), sym(back)),
+                    BitVec::bit_at_shift_left(63, x, j, 63 - j, j(sym(back), λ t _ => t <= 63, Nat::le_refl(63))));
+            trans(cong_fn(λ (b: Bool) => if b { u.cf } else { x.bit_at(63 - j) }, inside),
+                trans(sym(moved), sym(BitVec::sign_bit_at(64, x.shift_left(j)))))
+        },
+        OpShr => trans(cong_fn(λ (b: Bool) => if b { u.cf } else { x.bit_at(j - 0) }, inside), low),
+        OpSar => {
+            let low_sar: (x.bit_at(j - 0) = x.arithmetic_shift_right(j).bit_at(0)) =
+                trans(cong_fn(λ (t: Nat) => x.bit_at(t), Nat::sub_zero(j)),
+                    sym(trans(BitVec::bit_at_arithmetic_shift_right(63, x, j, 0, j(Nat::add_comm(j, 0), λ t _ => t <= 63, Nat::le_of_lt(j, 63, lt))),
+                        cong_fn(λ (t: Nat) => x.bit_at(t), Nat::add_comm(0, j)))));
+            low_sar
+        },
+    }
+}
+
+theorem sq_shift_of_one(op: ShiftOp, u: SqEflags, x: BitVec(64)): sq_shift_of(u, SqS64, op.sq(), x, 1) = op.overflow(x) {
+    match op {
+        OpShl => {
+            let top: (x.shift_left_one().sign_bit() = x.bit_at(62)) =
+                trans(BitVec::sign_bit_at(64, x.shift_left_one()), BitVec::bit_at_shift_left_one(63, x, 62, trivial));
+            trans(Bool::not_same_xor(sq_sign_bit(SqS64, x), x.bit_at(62)),
+            trans(Bool::xor_comm(sq_sign_bit(SqS64, x), x.bit_at(62)),
+                trans(cong_fn(λ (b: Bool) => x.bit_at(62).xor(b), sq_flag_sf(x)),
+                    cong_fn(λ (b: Bool) => b.xor(x.sign_bit()), sym(top)))))
+        },
+        OpShr => sq_flag_sf(x),
+        OpSar => refl,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Counts: the generated count byte, masked, is Heather's count.
+
+fn sq_count_byte<G, M, P, X>(ops: SqX86Storage<G, M, P, X>, s: SqX86Machine<G, M, P, X>, count: Option<BitVec(8)>) → BitVec(8) {
+    match count { None => BitVec::widen_bits(8, 64, sq_read_reg(ops, s, (1: BitVec(4))), False), Some(c) => c }
+}
+
+theorem sq_imm_count64(v: BitVec(8)): sq_count8(v).band(63).toNat() = shift_count(v) {
+    trans(cong_fn(λ (b: BitVec(8)) => b.band(63).toNat(), sq_count8_value(v)), sq_count_mask6(v))
+}
+theorem sq_imm_count32(v: BitVec(8)): sq_count8(v).band(31).toNat() = ror32_count(v) {
+    trans(cong_fn(λ (b: BitVec(8)) => b.band(31).toNat(), sq_count8_value(v)), sq_count_mask5(v))
+}
+theorem sq_cl_count64<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s)):
+    sq_count_byte(ops, s, None).band(63).toNat() = cl_count(h.gprs)
+{
+    trans(cong_fn(λ (w: BitVec(64)) => BitVec::widen_bits(8, 64, w, False).band(63).toNat(), agree.regs(Rcx)),
+        sq_cl_count6(read_gpr(Rcx, h.gprs)))
+}
+theorem Count32::sq_count<Mh, G, M, P, X>(self count: Count32, ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>,
+    data: ByteReadAccess<Mh>, h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s)):
+    sq_count_byte(ops, s, count.sq()).band(31).toNat() = count.of(h.gprs)
+{
+    match count {
+        ByImm(i) => trans(cong_fn(λ (b: BitVec(8)) => b.band(31).toNat(), sq_count8_value(i)), sq_count_mask5(i)),
+        ByOne => refl,
+        ByCl => trans(cong_fn(λ (w: BitVec(64)) => BitVec::widen_bits(8, 64, w, False).band(31).toNat(), agree.regs(Rcx)),
+            sq_cl_count5(read_gpr(Rcx, h.gprs))),
+    }
+}
+theorem Count32::of_lt(self count: Count32, g: Gprs): count.of(g) < 32 {
+    match count { ByImm(i) => Nat::mod_lt(i.toNat(), 32), ByOne => trivial, ByCl => Nat::mod_lt(read_gpr(Rcx, g).toNat(), 32) }
+}
+
+// ---------------------------------------------------------------------------
+// Flags.
+
+// ROR by an immediate: kept at a masked count of zero; otherwise CF is the
+// result's bit 31, OF undefined and the rest kept.
+theorem sq_ror32_flags(u: SqEflags, y: BitVec(32), f: Flags, sf: SqEflags, m: FlagsMatch(f, sf)):
+    (k: Nat) → k < 32 → FlagsMatch(ror32_flags(y.rotr(k).zero_extend(32), k, f), sq_ror32_at(u, sf, y.zero_extend(32), k).snd)
+{
+    λ k => match k {
+        Zero => λ _ => m,
+        Succ(j) => λ lt => Flags::fields_eq(ror32_defines(j + 1, f.defined),
+            cong_fn(λ (z: BitVec(64)) => z.bit_at(31), sym(sq_ror32_value_eq(y, j + 1, lt))),
+            cong_fn(λ (g: Flags) => g.pf, m), cong_fn(λ (g: Flags) => g.af, m), cong_fn(λ (g: Flags) => g.zf, m),
+            cong_fn(λ (g: Flags) => g.sf, m), refl),
+    }
+}
+
+// By an immediate: kept at a masked count of zero; otherwise CF, PF, ZF and
+// SF are the generated ones, and AF and OF are undefined.
+theorem sq_shift_imm_flags(op: ShiftOp, u: SqEflags, x: BitVec(64), f: Flags, sf: SqEflags, m: FlagsMatch(f, sf)):
+    (k: Nat) → k < 64 → FlagsMatch(shift_imm_flags(op, x, k, f), sq_shift_at(u, sf, SqS64, op.sq(), x, k).snd)
+{
+    λ k => match k {
+        Zero => λ _ => m,
+        Succ(j) => λ lt => {
+            let r = op.apply(op.by(x, j));
+            let value: (sq_shift_value(SqS64, op.sq(), x, j + 1) = r) = trans(sq_shift_value64(op, x, j + 1), sym(op.by_succ(x, j)));
+            Flags::fields_eq(DefinedFlags::shifted(), sym(sq_shift_cf64(op, u, x, j, lt)),
+                trans(sym(sq_flag_pf(r)), cong_fn(sq_even_parity, sym(value))), refl,
+                trans(sym(sq_flag_zf(r)), cong_fn(λ (z: BitVec(64)) => z.eq_bit((0: BitVec(64))), sym(value))),
+                trans(sym(sq_flag_sf(r)), cong_fn(λ (z: BitVec(64)) => sq_sign_bit(SqS64, z), sym(value))), refl)
+        },
+    }
+}
+
+// A shift by one is one step (`by_succ` and `by_zero` hold by cases on
+// the operation, not by conversion).
+theorem ShiftOp::by_one(self op: ShiftOp, x: BitVec(64)): op.by(x, 1) = op.apply(x) {
+    trans(sym(op.by_succ(x, 0)), cong_fn(λ (z: BitVec(64)) => op.apply(z), op.by_zero(x)))
+}
+
+// By one: the same at a count of one, and OF defined.
+theorem sq_shift_one_flags(op: ShiftOp, u: SqEflags, x: BitVec(64), sf: SqEflags):
+    FlagsMatch(shift_flags(op, x, False), sq_shift_at(u, sf, SqS64, op.sq(), x, 1).snd)
+{
+    let r = op.apply(x);
+    let value: (sq_shift_value(SqS64, op.sq(), x, 1) = r) = trans(sq_shift_value64(op, x, 1), ShiftOp::by_one(op, x));
+    let carry: (sq_shift_cf(u, SqS64, op.sq(), x, 1) = op.carry(x)) =
+        trans(sq_shift_cf64(op, u, x, 0, trivial), cong_fn(λ (z: BitVec(64)) => op.carry(z), op.by_zero(x)));
+    Flags::fields_eq(DefinedFlags::but_af(), sym(carry),
+        trans(sym(sq_flag_pf(r)), cong_fn(sq_even_parity, sym(value))), refl,
+        trans(sym(sq_flag_zf(r)), cong_fn(λ (z: BitVec(64)) => z.eq_bit((0: BitVec(64))), sym(value))),
+        trans(sym(sq_flag_sf(r)), cong_fn(λ (z: BitVec(64)) => sq_sign_bit(SqS64, z), sym(value))), sym(sq_shift_of_one(op, u, x)))
+}
+
+// Where Heather leaves every flag undefined, any generated flags match.
+theorem sq_undefined_flags(sf: SqEflags): FlagsMatch(undefined_flags(), sf) { refl }
+
+// ---------------------------------------------------------------------------
+// The forms.
+
+theorem shift_one_simulated<Mh, G, M, P, X>(op: ShiftOp, d: Gpr, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(ShiftOne(op, d))))
+{
+    ordinary_register_simulated(ShiftOne(op, d), SqShiftC(op.sq(), SqS64, SqRmReg(d.sq()), Some(BitVec::ofNat(1))), refl,
+        ops, laws, cpu, access, data, writes,
+        λ h s agree _ u => {
+            let x = read_gpr(d, h.gprs);
+            let len = canonical_bytes(ShiftOne(op, d)).len();
+            RegisterMatched(w := True, d := d, v := op.apply(x), hflags := shift_flags(op, x, False),
+                p := sq_shift_at(u, s.flags, SqS64, op.sq(), x, 1), effect := refl,
+                executes := cong_fn(λ (a: BitVec(64)) => SqNext(sq_register_next(ops, True, d, len, s, sq_shift_at(u, s.flags, SqS64, op.sq(), a, 1))),
+                    sq_read64(ops, access, data, h, s, agree, d)),
+                value := trans(sq_shift_at_fst(u, s.flags, SqS64, op.sq(), x, 1), trans(sq_shift_value64(op, x, 1), ShiftOp::by_one(op, x))),
+                flags := sq_shift_one_flags(op, u, x, s.flags))
+        })
+}
+
+theorem shift_imm_simulated<Mh, G, M, P, X>(op: ShiftOp, d: Gpr, v: BitVec(8), ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(ShiftImm(op, d, v))))
+{
+    ordinary_register_simulated(ShiftImm(op, d, v), SqShiftC(op.sq(), SqS64, SqRmReg(d.sq()), Some(sq_count8(v))), refl,
+        ops, laws, cpu, access, data, writes,
+        λ h s agree _ u => {
+            let x = read_gpr(d, h.gprs);
+            let k = shift_count(v);
+            let len = canonical_bytes(ShiftImm(op, d, v)).len();
+            let next = λ (q: Pair<BitVec(64), SqEflags>) => SqNext(sq_register_next(ops, True, d, len, s, q));
+            let executes = trans(
+                cong_fn(λ (a: BitVec(64)) => next(sq_shift_at(u, s.flags, SqS64, op.sq(), a, sq_count8(v).band(63).toNat())),
+                    sq_read64(ops, access, data, h, s, agree, d)),
+                cong_fn(λ (c: Nat) => next(sq_shift_at(u, s.flags, SqS64, op.sq(), x, c)), sq_imm_count64(v)));
+            RegisterMatched(w := True, d := d, v := op.by(x, k), hflags := shift_imm_flags(op, x, k, h.flags),
+                p := sq_shift_at(u, s.flags, SqS64, op.sq(), x, k), effect := refl, executes := executes,
+                value := trans(sq_shift_at_fst(u, s.flags, SqS64, op.sq(), x, k), sq_shift_value64(op, x, k)),
+                flags := sq_shift_imm_flags(op, u, x, h.flags, s.flags, agree.flags, k, Nat::mod_lt(v.toNat(), 64)))
+        })
+}
+
+theorem shift_cl_simulated<Mh, G, M, P, X>(op: ShiftOp, d: Gpr, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(ShiftCl(op, d))))
+{
+    ordinary_register_simulated(ShiftCl(op, d), SqShiftC(op.sq(), SqS64, SqRmReg(d.sq()), None), refl,
+        ops, laws, cpu, access, data, writes,
+        λ h s agree _ u => {
+            let x = read_gpr(d, h.gprs);
+            let k = cl_count(h.gprs);
+            let len = canonical_bytes(ShiftCl(op, d)).len();
+            let next = λ (q: Pair<BitVec(64), SqEflags>) => SqNext(sq_register_next(ops, True, d, len, s, q));
+            let executes = trans(
+                cong_fn(λ (a: BitVec(64)) => next(sq_shift_at(u, s.flags, SqS64, op.sq(), a, sq_count_byte(ops, s, None).band(63).toNat())),
+                    sq_read64(ops, access, data, h, s, agree, d)),
+                cong_fn(λ (c: Nat) => next(sq_shift_at(u, s.flags, SqS64, op.sq(), x, c)), sq_cl_count64(ops, access, data, h, s, agree)));
+            RegisterMatched(w := True, d := d, v := op.by(x, k), hflags := undefined_flags(),
+                p := sq_shift_at(u, s.flags, SqS64, op.sq(), x, k), effect := refl, executes := executes,
+                value := trans(sq_shift_at_fst(u, s.flags, SqS64, op.sq(), x, k), sq_shift_value64(op, x, k)),
+                flags := sq_undefined_flags(sq_shift_at(u, s.flags, SqS64, op.sq(), x, k).snd))
+        })
+}
+
+theorem ror_ri32_simulated<Mh, G, M, P, X>(d: Gpr, v: BitVec(8), ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(RorRI32(d, v))))
+{
+    ordinary_register_simulated(RorRI32(d, v), SqRotateC(SqROR, SqS32, SqRmReg(d.sq()), Some(sq_count8(v))), refl,
+        ops, laws, cpu, access, data, writes,
+        λ h s agree _ u => {
+            let x = read_gpr(d, h.gprs);
+            let y = low32(x);
+            let k = ror32_count(v);
+            let lt: (k < 32) = Nat::mod_lt(v.toNat(), 32);
+            let len = canonical_bytes(RorRI32(d, v)).len();
+            let next = λ (q: Pair<BitVec(64), SqEflags>) =>
+                SqNext(sq_register_next(ops, True, d, len, s, Pair(q.fst.band(sq_size_mask(SqS32)), q.snd)));
+            let executes = trans(
+                cong_fn(λ (a: BitVec(64)) => next(sq_ror32_at(u, s.flags, a, sq_count8(v).band(31).toNat())),
+                    sq_read32(ops, access, data, h, s, agree, d)),
+                cong_fn(λ (c: Nat) => next(sq_ror32_at(u, s.flags, y.zero_extend(32), c)), sq_imm_count32(v)));
+            let q = sq_ror32_at(u, s.flags, y.zero_extend(32), k);
+            RegisterMatched(w := True, d := d, v := ror32_value(x, k), hflags := ror32_flags(ror32_value(x, k), k, h.flags),
+                p := Pair(q.fst.band(sq_size_mask(SqS32)), q.snd), effect := refl, executes := executes,
+                value := trans(cong_fn(λ (z: BitVec(64)) => z.band(sq_size_mask(SqS32)),
+                        trans(sq_ror32_at_fst(u, s.flags, y.zero_extend(32), k), sq_ror32_value_eq(y, k, lt))),
+                    sq_masked_zext32(y.rotr(k))),
+                flags := sq_ror32_flags(u, y, h.flags, s.flags, agree.flags, k, lt))
+        })
+}
+
+// SHL, SHR and SAR at 32 bits, through the generated shift and its value
+// at a zero-extended operand; every flag undefined.
+theorem shift32_by_simulated<Mh, G, M, P, X>(op: Rot32Op, sop: SqShift, d: Reg32, count: Count32,
+    read: FormEmitted(EmitOrdinary(Shift32(op, d, count))).sq() = Some(SqShiftC(sop, SqS32, SqRmReg(d.gpr().sq()), count.sq())),
+    value: (y: BitVec(32)) → (k: Nat) → sq_shift_value(SqS32, sop, y.zero_extend(32), k) = op.by(y, k).zero_extend(32),
+    ops: SqX86Storage<G, M, P, X>, laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu,
+    access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(Shift32(op, d, count))))
+{
+    ordinary_register_simulated(Shift32(op, d, count), SqShiftC(sop, SqS32, SqRmReg(d.gpr().sq()), count.sq()), read,
+        ops, laws, cpu, access, data, writes,
+        λ h s agree _ u => {
+            let r = d.gpr();
+            let y = low32(read_gpr(r, h.gprs));
+            let k = count.of(h.gprs);
+            let len = canonical_bytes(Shift32(op, d, count)).len();
+            let next = λ (q: Pair<BitVec(64), SqEflags>) =>
+                SqNext(sq_register_next(ops, True, r, len, s, Pair(q.fst.band(sq_size_mask(SqS32)), q.snd)));
+            let executes = trans(
+                cong_fn(λ (a: BitVec(64)) => next(sq_shift_at(u, s.flags, SqS32, sop, a, sq_count_byte(ops, s, count.sq()).band(31).toNat())),
+                    sq_read32(ops, access, data, h, s, agree, r)),
+                cong_fn(λ (c: Nat) => next(sq_shift_at(u, s.flags, SqS32, sop, y.zero_extend(32), c)),
+                    count.sq_count(ops, access, data, h, s, agree)));
+            let q = sq_shift_at(u, s.flags, SqS32, sop, y.zero_extend(32), k);
+            RegisterMatched(w := True, d := r, v := widen32(op.by(y, k)), hflags := undefined_flags(),
+                p := Pair(q.fst.band(sq_size_mask(SqS32)), q.snd), effect := refl, executes := executes,
+                value := trans(cong_fn(λ (z: BitVec(64)) => z.band(sq_size_mask(SqS32)),
+                        trans(sq_shift_at_fst(u, s.flags, SqS32, sop, y.zero_extend(32), k), value(y, k))),
+                    sq_masked_zext32(op.by(y, k))),
+                flags := sq_undefined_flags(q.snd))
+        })
+}
+
+theorem rol32_simulated<Mh, G, M, P, X>(d: Reg32, count: Count32, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(Shift32(Rol32, d, count))))
+{
+    ordinary_register_simulated(Shift32(Rol32, d, count), SqRotateC(SqROL, SqS32, SqRmReg(d.gpr().sq()), count.sq()), refl,
+        ops, laws, cpu, access, data, writes,
+        λ h s agree _ u => {
+            let r = d.gpr();
+            let y = low32(read_gpr(r, h.gprs));
+            let k = count.of(h.gprs);
+            let len = canonical_bytes(Shift32(Rol32, d, count)).len();
+            let next = λ (q: Pair<BitVec(64), SqEflags>) =>
+                SqNext(sq_register_next(ops, True, r, len, s, Pair(q.fst.band(sq_size_mask(SqS32)), q.snd)));
+            let executes = trans(
+                cong_fn(λ (a: BitVec(64)) => next(sq_rol32_at(u, s.flags, a, sq_count_byte(ops, s, count.sq()).band(31).toNat())),
+                    sq_read32(ops, access, data, h, s, agree, r)),
+                cong_fn(λ (c: Nat) => next(sq_rol32_at(u, s.flags, y.zero_extend(32), c)), count.sq_count(ops, access, data, h, s, agree)));
+            let q = sq_rol32_at(u, s.flags, y.zero_extend(32), k);
+            RegisterMatched(w := True, d := r, v := widen32(y.rotl(k)), hflags := undefined_flags(),
+                p := Pair(q.fst.band(sq_size_mask(SqS32)), q.snd), effect := refl, executes := executes,
+                value := trans(cong_fn(λ (z: BitVec(64)) => z.band(sq_size_mask(SqS32)),
+                        trans(sq_rol32_at_fst(u, s.flags, y.zero_extend(32), k), sq_rol32_value_eq(y, k, count.of_lt(h.gprs)))),
+                    sq_masked_zext32(y.rotl(k))),
+                flags := sq_undefined_flags(q.snd))
+        })
+}
+
+theorem shift32_simulated<Mh, G, M, P, X>(op: Rot32Op, d: Reg32, count: Count32, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(Shift32(op, d, count))))
+{
+    match op {
+        Rol32 => rol32_simulated(d, count, ops, laws, cpu, access, data, writes),
+        Shl32 => shift32_by_simulated(Shl32, SqSHL, d, count, refl, sq_shl32_value, ops, laws, cpu, access, data, writes),
+        Shr32 => shift32_by_simulated(Shr32, SqSHR, d, count, refl, sq_shr32_value, ops, laws, cpu, access, data, writes),
+        Sar32 => shift32_by_simulated(Sar32, SqSAR, d, count, refl, sq_sar32_value, ops, laws, cpu, access, data, writes),
     }
 }

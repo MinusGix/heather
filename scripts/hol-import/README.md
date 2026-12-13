@@ -72,7 +72,8 @@ tests/x86*Cases*Script.sml ──parse_cases.py──▶ cases.json ──gen_re
   ordinary instruction that writes at most one register and sets the flags
   through `ordinary_register_simulated`, so far every register-immediate
   and register-register ALU form at 64 and 32 bits, MOV between
-  registers or of an immediate, SETcc, CMOV, NOT and 32-bit NEG. They live here
+  registers or of an immediate, SETcc, CMOV, NOT, 32-bit NEG, and the
+  shifts and rotates. They live here
   because nothing in `lib/` imports the generated models; `run check x86`
   checks them.
 
