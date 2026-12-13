@@ -45,13 +45,13 @@ theorem fits_checked_index(base, len, i: u64, ok: window_fits(base, len, 16) = T
 theorem sum_lt_wraps(): ¬((base, len: u64) → base + len < 16 → base.toNat() + len.toNat() <= 16) {
     λ fits => omega(fits(0xffffffffffffffff, 2, trivial))
 }
-// expect-error: a sum of words wraps past 2^64
+// expect-error: may overflow 64 bits
 theorem sum_lt_refused(base, len: u64, sum: base + len < 16): base.toNat() + len.toNat() <= 16 { bv_omega }
 
 theorem sum_le_wraps(): ¬((base, len, limit: u64) → base + len <= limit → base.toNat() + len.toNat() <= limit.toNat()) {
     λ fits => omega(fits(0xffffffffffffffff, 2, 16, trivial))
 }
-// expect-error: a sum of words wraps past 2^64
+// expect-error: may overflow 64 bits
 theorem sum_le_refused(base, len, limit: u64, sum: base + len <= limit): base.toNat() + len.toNat() <= limit.toNat() { bv_omega }
 
 // One operand bounded is not enough: at `base = 1`, `len = 2^64 - 1` the
@@ -59,5 +59,5 @@ theorem sum_le_refused(base, len, limit: u64, sum: base + len <= limit): base.to
 theorem one_bounded_wraps(): ¬((base, len: u64) → base <= 16 → base + len <= 16 → base.toNat() + len.toNat() <= 16) {
     λ fits => omega(fits(1, 0xffffffffffffffff, trivial, trivial))
 }
-// expect-error: a sum of words wraps past 2^64
+// expect-error: may overflow 64 bits
 theorem one_bounded_refused(base, len: u64, b: base <= 16, sum: base + len <= 16): base.toNat() + len.toNat() <= 16 { bv_omega }

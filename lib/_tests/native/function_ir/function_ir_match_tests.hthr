@@ -177,3 +177,29 @@ theorem proposal_unplaced(): proposed_among([adds_zero()], [], Add(64, 7, 5, 6),
 // The next learner is asked where one proposes nothing that holds.
 theorem proposal_next(): proposed_among([Learner(λ _ _ => None), adds_zero()], library(), Add(64, 7, 5, 6),
     Walked(nat_map_set(no_nodes(), 6, Const(64, 6, 0)), no_ranges(), no_bits())) = Some(Matched(0, [64, 5, 7, 6], Move(64, 7, 5), [])) { refl }
+
+// One XOR still has a user, but the OR does not have to wait for it.
+// The second OR must set the bits of the very same word.
+fn or_words(mask: Nat) → Walked {
+    let first = nat_map_set(no_nodes(), 3, BitXor(32, 3, 0, 1));
+    Walked(nat_map_set(first, 4, BitOr(32, 4, 2, mask)), no_ranges(), no_bits())
+}
+
+theorem masked_xor_found(): matched_among(matchable(), BitOr(32, 5, 3, 4), or_words(1)) =
+    Some(Matched(46, [32, 0, 1, 2, 5, 3, 4], BitOr(32, 5, 0, 4), [])) { refl }
+theorem other_mask_refused(): matched_among(matchable(), BitOr(32, 5, 3, 4), or_words(0)) = None { refl }
+
+// The carry mask is already shifted. Reuse the delta and the masked
+// addend. Changing the shift or the input to the final AND breaks it.
+fn carry_words(base: Nat) → Walked {
+    let overlap = nat_map_set(no_nodes(), 2, BitAnd(64, 2, 0, 1));
+    let sum = nat_map_set(overlap, 3, Add(64, 3, 2, 1));
+    let delta = nat_map_set(sum, 4, BitXor(64, 4, 3, 1));
+    let joined = nat_map_set(delta, 5, BitOr(64, 5, 4, 0));
+    Walked(nat_map_set(joined, 6, BitAnd(64, 6, base, 5)), no_ranges(), no_bits())
+}
+
+theorem carry_found(): matched_among(matchable(), ShiftLeft(64, 7, 6, 1), carry_words(1)) =
+    Some(Matched(47, [64, 0, 1, 7, 6, 5, 4, 3, 2], BitXor(64, 7, 4, 2), [])) { refl }
+theorem carry_other_shift(): matched_among(matchable(), ShiftLeft(64, 7, 6, 2), carry_words(1)) = None { refl }
+theorem carry_other_input(): matched_among(matchable(), ShiftLeft(64, 7, 6, 1), carry_words(0)) = None { refl }

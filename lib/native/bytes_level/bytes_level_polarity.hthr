@@ -1,0 +1,250 @@
+// Choose the complement of a mask whose low bit is filled with one.
+// Recover its positive form for any other consumers. Reassociate the
+// ORs so that ordinary word rules can bypass a masked operand.
+import bool;
+import nat;
+import list;
+import logic;
+import option;
+import bitvec;
+import bv_decide;
+import bytes_level;
+import bytes_level_patch;
+import function_ir;
+import function_ir_eval;
+
+theorem keep_shift(d, e, x, y: u64):
+    (((d | (e | x)) & y.bxor(0xffffffffffffffff)) << 1).bxor(0xffffffffffffffff) =
+        (((y | ((d | e) | x).bxor(0xffffffffffffffff)) << 1) | 1) { by bv_decide() }
+
+theorem use_keep(v, k: u64):
+    (v.bxor(0xffffffffffffffff) & k) = (v | k.bxor(0xffffffffffffffff)).bxor(0xffffffffffffffff) { by bv_decide() }
+
+// The short form has no shared OR or intervening work. Given
+// ph = ((y | ~t) << 1) | 1, replace ~(v | ph) by ~v & keep.
+// Defer ~keep until the use of the positive mask. It may be dead.
+theorem keep_base(t, y: u64):
+    ((t & y.bxor(0xffffffffffffffff)) << 1).bxor(0xffffffffffffffff) =
+        (((y | t.bxor(0xffffffffffffffff)) << 1) | 1) { by bv_decide() }
+
+record MaskUse {
+    t: Nat,
+    y: Nat,
+    v: Nat,
+    ones: Nat,
+    inverse: Nat,
+    joined: Nat,
+    shifted: Nat,
+    low: Nat,
+    plus: Nat,
+    union_id: Nat,
+    full: Nat,
+    result: Nat,
+}
+
+fn MaskUse::old(self p: MaskUse) → List<Node> {
+    [Const(64, p.ones, 0xffffffffffffffff),
+     BitXor(64, p.inverse, p.t, p.ones),
+     BitOr(64, p.joined, p.y, p.inverse),
+     ShiftLeft(64, p.shifted, p.joined, 1),
+     Const(64, p.low, 1),
+     BitOr(64, p.plus, p.shifted, p.low),
+     BitOr(64, p.union_id, p.v, p.plus),
+     Const(64, p.full, 0xffffffffffffffff),
+     BitXor(64, p.result, p.union_id, p.full)]
+}
+
+fn MaskUse::new(self p: MaskUse) → List<Node> {
+    [Const(64, p.ones, 0xffffffffffffffff),
+     BitXor(64, p.inverse, p.y, p.ones),
+     BitAnd(64, p.joined, p.t, p.inverse),
+     ShiftLeft(64, p.shifted, p.joined, 1),
+     BitXor(64, p.union_id, p.v, p.ones),
+     BitAnd(64, p.result, p.union_id, p.shifted),
+     BitXor(64, p.plus, p.shifted, p.ones)]
+}
+
+theorem MaskUse::same(self p: MaskUse, a, b: Valuation(), old: NodesHold(a, p.old()), new: NodesHold(b, p.new()),
+    inputs: SameWords([p.t, p.y, p.v], a, b)): SameWords([p.plus, p.result], a, b) {
+    let ⟨t, y, v, _⟩ = inputs;
+    let ⟨ones, inv, joined, shifted, low, plus, union_eq, full, result, _⟩ = old;
+    let ⟨ones2, inv2, joined2, keep, other, result2, plus2, _⟩ = new;
+    let pos: (b(64, p.plus) = a(64, p.plus)) = {
+        rewrite plus2, keep, joined2, inv2, ones2, t, y, plus, shifted, joined, inv, ones, low;
+        keep_base(a(64, p.t), a(64, p.y))
+    };
+    let out: (b(64, p.result) = a(64, p.result)) = {
+        rewrite result2, other, v, result, union_eq, sym(pos), plus2, ones2, full;
+        use_keep(a(64, p.v), b(64, p.shifted))
+    };
+    ⟨pos, ⟨out, trivial⟩⟩
+}
+
+fn MaskUse::patch(self p: MaskUse) → WordPatch {
+    WordPatch(p.old(), p.new(), [p.t, p.y, p.v], [p.plus, p.result], MaskUse::same(p))
+}
+
+// The longer form also forms a shifted AND from one side of a
+// three-way OR. Keep that computation intact so the ordinary carry
+// rule can fold it. Restore the positive mask after combining results.
+record Polarity {
+    d: Nat,
+    e: Nat,
+    x: Nat,
+    y: Nat,
+    v: Nat,
+    pair: Nat,
+    mask: Nat,
+    ones: Nat,
+    inverse: Nat,
+    joined: Nat,
+    shifted: Nat,
+    low: Nat,
+    plus: Nat,
+    both: Nat,
+    minus: Nat,
+    union_id: Nat,
+    full: Nat,
+    result: Nat,
+    out: Nat,
+}
+
+fn Polarity::old(self p: Polarity) → List<Node> {
+    [BitOr(64, p.pair, p.d, p.e),
+     BitOr(64, p.mask, p.pair, p.x),
+     Const(64, p.ones, 0xffffffffffffffff),
+     BitXor(64, p.inverse, p.mask, p.ones),
+     BitOr(64, p.joined, p.y, p.inverse),
+     ShiftLeft(64, p.shifted, p.joined, 1),
+     Const(64, p.low, 1),
+     BitOr(64, p.plus, p.shifted, p.low),
+     BitAnd(64, p.both, p.x, p.pair),
+     ShiftLeft(64, p.minus, p.both, 1),
+     BitOr(64, p.union_id, p.v, p.plus),
+     Const(64, p.full, 0xffffffffffffffff),
+     BitXor(64, p.result, p.union_id, p.full),
+     BitOr(64, p.out, p.minus, p.result)]
+}
+
+fn Polarity::new(self p: Polarity) → List<Node> {
+    [BitOr(64, p.pair, p.d, p.e),
+     BitOr(64, p.mask, p.e, p.x),
+     BitOr(64, p.ones, p.d, p.mask),
+     Const(64, p.inverse, 0xffffffffffffffff),
+     BitXor(64, p.joined, p.y, p.inverse),
+     BitAnd(64, p.shifted, p.ones, p.joined),
+     ShiftLeft(64, p.low, p.shifted, 1),
+     BitAnd(64, p.both, p.x, p.pair),
+     ShiftLeft(64, p.minus, p.both, 1),
+     BitXor(64, p.union_id, p.v, p.inverse),
+     BitAnd(64, p.result, p.union_id, p.low),
+     BitOr(64, p.out, p.minus, p.result),
+     BitXor(64, p.plus, p.low, p.inverse)]
+}
+
+theorem Polarity::same(self p: Polarity, a, b: Valuation(), old: NodesHold(a, p.old()), new: NodesHold(b, p.new()),
+    inputs: SameWords([p.d, p.e, p.x, p.y, p.v], a, b)):
+    SameWords([p.plus, p.minus, p.result, p.out], a, b) {
+    let ⟨d, e, x, y, v, _⟩ = inputs;
+    let ⟨pair, mask, ones, inv, joined, shifted, low, plus, both, minus, union_eq, full, result, end1, _⟩ = old;
+    let ⟨pair2, mask2, combined, ones2, inv2, joined2, keep, both2, minus2, other, result2, end2, plus2, _⟩ = new;
+    let pos: (b(64, p.plus) = a(64, p.plus)) = {
+        rewrite plus2, keep, joined2, combined, mask2, inv2, ones2, d, e, x, y, plus, shifted, joined, inv, ones, mask, pair, low;
+        keep_shift(a(64, p.d), a(64, p.e), a(64, p.x), a(64, p.y))
+    };
+    let neg: (b(64, p.minus) = a(64, p.minus)) = {
+        rewrite minus2, both2, pair2, minus, both, pair, d, e, x;
+    };
+    let out: (b(64, p.result) = a(64, p.result)) = {
+        rewrite result2, other, v, result, union_eq, sym(pos), plus2, ones2, full;
+        use_keep(a(64, p.v), b(64, p.low))
+    };
+    let last: (b(64, p.out) = a(64, p.out)) = { rewrite end2, end1, neg, out; };
+    ⟨pos, ⟨neg, ⟨out, ⟨last, trivial⟩⟩⟩⟩
+}
+
+fn Polarity::patch(self p: Polarity) → WordPatch {
+    WordPatch(p.old(), p.new(), [p.d, p.e, p.x, p.y, p.v], [p.plus, p.minus, p.result, p.out], Polarity::same(p))
+}
+
+// Follow def-use edges so an unrelated instruction with the same
+// opcode need not hide the next use. Selection checks all widths and
+// operands, including the ids captured by this recognizer.
+fn capture_if(ok: Bool, arg: Nat := 0) → Option<Nat> { match ok { True => Some(arg), False => None } }
+
+fn WordCursor::literal(self c: WordCursor, value: Nat) → Option<WordHit> {
+    c.seek(λ n => match n { Const(_, _, v) => capture_if(v.same(value)), _ => None })
+}
+
+fn WordCursor::invert(self c: WordCursor, id, ones: Nat) → Option<WordHit> {
+    c.seek(λ n => match n { BitXor(_, _, a, b) => capture_if(a.same(id) && b.same(ones)), _ => None })
+}
+
+fn WordCursor::with_right(self c: WordCursor, id: Nat) → Option<WordHit> {
+    c.seek(λ n => match n { BitOr(_, _, a, b) => capture_if(b.same(id), arg := a), _ => None })
+}
+
+fn WordCursor::shift_one(self c: WordCursor, id: Nat) → Option<WordHit> {
+    c.seek(λ n => match n { ShiftLeft(_, _, a, k) => capture_if(a.same(id) && k.same(1)), _ => None })
+}
+
+record FilledMask { joined: WordHit, shifted: Nat, low: Nat, plus: WordHit }
+
+fn filled_mask(inv: WordHit) → Option<FilledMask> {
+    inv.next.with_right(inv.id).and_then(λ joined =>
+    joined.next.shift_one(joined.id).and_then(λ shifted =>
+    shifted.next.literal(1).and_then(λ low =>
+    low.next.seek(λ n => match n {
+        BitOr(_, _, a, b) => capture_if(a.same(shifted.id) && b.same(low.id)), _ => None,
+    }).map(λ plus => FilledMask(joined, shifted.id, low.id, plus)))))
+}
+
+record InvertedUnion { union_id: Nat, v: Nat, full: Nat, result: WordHit }
+
+fn WordCursor::inverted_union(self c: WordCursor, plus: Nat) → Option<InvertedUnion> {
+    c.with_right(plus).and_then(λ u =>
+    u.next.literal(0xffffffffffffffff).and_then(λ full =>
+    full.next.invert(u.id, full.id).map(λ result => InvertedUnion(u.id, u.arg, full.id, result))))
+}
+
+fn short_mask(c: WordCursor, ones: Nat) → Option<WordPatch> {
+    c.seek(λ n => match n { BitXor(_, _, t, b) => capture_if(b.same(ones), arg := t), _ => None }).and_then(λ inv =>
+    filled_mask(inv).and_then(λ m =>
+    m.plus.next.inverted_union(m.plus.id).map(λ u =>
+        MaskUse(inv.arg, m.joined.arg, u.v, ones, inv.id, m.joined.id, m.shifted, m.low, m.plus.id, u.union_id, u.full, u.result.id).patch())))
+}
+
+// The overlapping AND and shift share the first OR.
+record Overlap { both: Nat, minus: WordHit }
+
+fn WordCursor::overlap(self c: WordCursor, x, pair: Nat) → Option<Overlap> {
+    c.seek(λ n => match n {
+        BitAnd(_, _, a, b) => capture_if(a.same(x) && b.same(pair)), _ => None,
+    }).and_then(λ both => both.next.shift_one(both.id).map(λ minus => Overlap(both.id, minus)))
+}
+
+fn shared_mask(c: WordCursor, pair, d, e: Nat) → Option<WordPatch> {
+    c.seek(λ n => match n { BitOr(_, _, a, x) => capture_if(a.same(pair), arg := x), _ => None }).and_then(λ mask =>
+    mask.next.literal(0xffffffffffffffff).and_then(λ ones =>
+    ones.next.invert(mask.id, ones.id).and_then(λ inv =>
+    filled_mask(inv).and_then(λ m =>
+    m.plus.next.overlap(mask.arg, pair).and_then(λ o =>
+    o.minus.next.inverted_union(m.plus.id).and_then(λ u =>
+    u.result.next.seek(λ n => match n {
+        BitOr(_, _, a, b) => capture_if(a.same(o.minus.id) && b.same(u.result.id)), _ => None,
+    }).map(λ out => Polarity(d, e, mask.arg, m.joined.arg, u.v, pair, mask.id, ones.id, inv.id, m.joined.id,
+        m.shifted, m.low, m.plus.id, o.both, o.minus.id, u.union_id, u.full, u.result.id, out.id).patch())))))))
+}
+
+fn choose_polarity(xs: List<Instr>) → Option<WordPatch> {
+    match xs {
+        Cons(Compute(BitOr(_, pair, d, e)), rest) => shared_mask(WordCursor(rest, word_skip_budget), pair, d, e),
+        Cons(Compute(Const(_, ones, v)), rest) => match v.same(0xffffffffffffffff) {
+            True => short_mask(WordCursor(rest, word_skip_budget), ones),
+            False => None,
+        },
+        _ => None,
+    }
+}
+
+register def mask_polarity: WordPass = WordPass(choose_polarity);

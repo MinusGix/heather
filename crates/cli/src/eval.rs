@@ -19,6 +19,14 @@
 //! quoted. A value of any other type is read a layer at a time by its
 //! constructors (`heather_elab::show_global`): `R(f := 1, g := [C(2)])` as
 //! the declarations name them, with `--limit` counting the layers read.
+//!
+//! `--check` makes the printed value a checked one, for the types read by
+//! encoding: a third probe states `eval_read() = [the numbers read]` by
+//! `refl`, and the kernel decides it before anything is printed. What is
+//! left unchecked is the decoding of those numbers into text
+//! ([`Shape::show`]), and the encoders are injective by construction (each
+//! constructor its own tag), so a file written from the output, such as a
+//! table's layout linked into C, is the term's value.
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -35,11 +43,12 @@ use crate::native::{load_prefix_and_modules, resolve_in, NativeDaemonCtx};
 const IMPORTS: &[&str] = &["bool", "nat", "list", "option", "char", "string"];
 const VALUE_MODULE: &str = "heather_eval_value";
 const READ_MODULE: &str = "heather_eval_read";
+const CHECK_MODULE: &str = "heather_eval_check";
 /// Numbers read off the encoding before the read stops, by default: a
 /// string's character costs two.
 const DEFAULT_LIMIT: usize = 1 << 16;
 
-const USAGE: &str = "usage: heather eval <file.hthr> <term> [--type <type>] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--limit <n>] [--kernel-workers <n>]";
+const USAGE: &str = "usage: heather eval <file.hthr> <term> [--type <type>] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--limit <n>] [--check] [--kernel-workers <n>]";
 
 pub fn run(args: &[String]) -> ExitCode {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -100,7 +109,10 @@ fn eval_in(
     let mut limit = DEFAULT_LIMIT;
     let mut kernel_workers = None;
     let mut at_type = None;
-    let mut search = vec![resolve_in(cwd, Path::new("lib/std")), resolve_in(cwd, Path::new("lib"))];
+    let mut check = false;
+    // A workspace's `[paths] search` where there is one (`.heather/config.toml`).
+    let mut search = heather_cli::config::workspace_search(cwd)
+        .unwrap_or_else(|| vec![resolve_in(cwd, Path::new("lib/std")), resolve_in(cwd, Path::new("lib"))]);
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -109,6 +121,7 @@ fn eval_in(
             _ if arg.starts_with("--socket=") => {}
             "--cache" => { cache.get_or_insert_with(|| resolve_in(cwd, &heather_cache::default_dir())); }
             "--accept-stale-images" => freshness = ImageFreshness::AcceptStale,
+            "--check" => check = true,
             // The type the term is checked at, for a term that only checks
             // (a list literal, a numeral meant as another type).
             "--type" => at_type = Some(args.next().ok_or("--type needs a type")?.as_str()),
@@ -228,6 +241,10 @@ fn eval_in(
     // (`heather_elab::show_global`): slower, as each layer is a weak head
     // of its own, but it reads whatever the display can spell.
     let Some(shape) = spelled.as_deref().and_then(Shape::parse) else {
+        if check {
+            return Err(format!("error: `--check` reads `Nat`, `Bool`, `Char`, `String`, and `List` and `Option` of those; `{}` is {}",
+                term.trim(), spelled.as_deref().unwrap_or("of a type with no spelling")));
+        }
         label(spelled.as_deref().unwrap_or("(a type with no spelling)"));
         let (shown, cut) = heather_elab::show_global(&elab, &value, limit).map_err(|e| format!("evaluation: {e}"))?;
         let _ = writeln!(out, "{shown}");
@@ -247,9 +264,23 @@ fn eval_in(
     elab.elab_module_source(READ_MODULE, &read_text)
         .map_err(|e| format!("the encoder for `{spelled}` was refused (a defect of `heather eval`):\n{}", e.render(&read_text)))?;
 
-    label(&spelled);
+    if !check { label(&spelled); }
     let (numbers, cut) = function_ir_source::traced(&elab, "eval", || function_ir_source::with_reads(&elab, |reads| reads.numbers_up_to(&format!("{READ_MODULE}::eval_read"), limit)))
         .map_err(|e| format!("evaluation: {e}"))?;
+    if check {
+        if cut {
+            return Err(format!("error: `--check` needs the whole value, and the read was cut at {limit} encoded numbers: raise `--limit`"));
+        }
+        // The numbers as a literal, a line at a time so a long one stays
+        // readable in the probe's errors.
+        let literal = numbers.chunks(32).map(|c| c.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")).collect::<Vec<_>>().join(",\n    ");
+        let check_text = format!("import {READ_MODULE};\nimport list;\nimport nat;\n\
+            theorem eval_checked(): {READ_MODULE}::eval_read() = [\n    {literal}\n] {{ refl }}\n");
+        elab.elab_module_source(CHECK_MODULE, &check_text)
+            .map_err(|e| format!("error: the kernel did not accept `{}` as the value read:\n{}", term.trim(), e.render(&check_text)))?;
+        let _ = writeln!(err, "checked `{}` : {spelled} (the kernel decided by `refl` that its encoding is the numbers read; only their decoding into the text below is unchecked)",
+            term.trim());
+    }
     let mut numbers = numbers.into_iter();
     let shown = shape.show(&mut numbers, true).ok_or("the encoding did not read back (a defect of `heather eval`)")?;
     let _ = writeln!(out, "{shown}");

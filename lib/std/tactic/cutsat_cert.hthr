@@ -549,7 +549,7 @@ inductive CStep {
     SDvdFromEq(out: Nat, d: Nat, i_eq: Nat),
     SDvdTriv(out: Nat, d: Nat, p: CPoly),
     SDvdScale(out: Nat, m: Nat, i_dvd: Nat),
-    SDvdShrink(out: Nat, d_new: Nat, i_dvd: Nat),
+    SDvdShrink(out: Nat, d_new: Nat, q: Nat, i_dvd: Nat),
     SDvdCut(out: Nat, i_dvd: Nat, i_le: Nat),
     SDvdCutW(out: Nat, i_dvd: Nat, i_le: Nat, k: Int),
     SDvdEq0(out: Nat, i_dvd: Nat, i_le1: Nat, i_le2: Nat),
@@ -664,10 +664,10 @@ fn eval_step(db: NatMap<CAtom>, s: CStep) → Option<Pair<Nat, CAtom>> {
                 _ => None,
             },
         },
-        SDvdShrink(out, d_new, i_dvd) => match d_new {
+        SDvdShrink(out, d_new, q, i_dvd) => match d_new {
             Zero => None,
             Succ(dm) => match nat_map_get(db, i_dvd) {
-                Some(CDvd(d, p)) => match d.mod(Succ(dm)).same(0) {
+                Some(CDvd(d, p)) => match (Succ(dm) * q).same(d) {
                     True => Some(Pair(out, CDvd(Succ(dm), p))),
                     False => None,
                 },
@@ -1152,22 +1152,17 @@ theorem eval_step_sound(db: NatMap<CAtom>, env: Nat → Int, hdb: DBHolds(db, en
                 _ => absurd(hs),
             },
         },
-        SDvdShrink(o, d_new, i_dvd) => match d_new {
+        SDvdShrink(o, d_new, q, i_dvd) => match d_new {
             Zero => absurd(hs),
             Succ(dm) => match g1: nat_map_get(db, i_dvd) {
-                Some(CDvd(d, p)) => match hmod: d.mod(Succ(dm)).same(0) {
+                Some(CDvd(d, p)) => match hmul: (Succ(dm) * q).same(d) {
                     False => absurd(hs),
                     True => {
                         let h1 = hdb(i_dvd, CDvd(d, p), g1);
                         let peq = Option::some_inj(Pair(o, CDvd(Succ(dm), p)), Pair(out, a), hs);
                         let aeq: (CDvd(Succ(dm), p) = a) = cong_fn(λ (x: Pair<Nat, CAtom>) => x.snd, peq);
                         rewrite sym(aeq);
-                        let mz = Nat::same_sound(d.mod(Succ(dm)), 0, hmod);
-                        let q = d.div(Succ(dm));
-                        let deq: (d = Succ(dm) * q) =
-                            trans(sym(d.div_mul_add_mod(Succ(dm))),
-                                trans(cong_fn(λ r => q * Succ(dm) + r, mz),
-                                    q.mul_comm(Succ(dm))));
+                        let deq: (d = Succ(dm) * q) = sym(Nat::same_sound(Succ(dm) * q, d, hmul));
                         let w = h1.right.witness;
                         And(trivial, Exists(OfNat(q) * w,
                             trans(h1.right.proof,
@@ -2488,6 +2483,12 @@ theorem bool_or_true_of_l(a, b: Bool, h: a = True): (a || b) = True {
 theorem bool_or_true_of_r(a, b: Bool, h: b = True): (a || b) = True {
     match a { False => h, True => refl }
 }
+theorem bool_and_false_imp(a, b: Bool, k: (a = True) → b = False): (a && b) = False {
+    match ha: a { True => k(ha), False => refl }
+}
+theorem bool_or_true_imp(a, b: Bool, k: (a = False) → b = True): (a || b) = True {
+    match ha: a { True => refl, False => k(ha) }
+}
 theorem bool_not_is_true_of_false(b: Bool, h: b = False): ¬b.IsTrue() {
     λ ht => absurd(trans(sym(h), eq_true_of_is_true(b, ht)))
 }
@@ -2500,6 +2501,7 @@ theorem or_elim_goal<P, Q, G>(h: P ∨ Q, l: P → G, r: Q → G): G {
 theorem and_intro_goal<P, Q>(p: P, q: Q): P ∧ Q { And(p, q) }
 theorem or_inl_goal<P, Q>(p: P): P ∨ Q { Inl(p) }
 theorem or_inr_goal<P, Q>(q: Q): P ∨ Q { Inr(q) }
+theorem eq_sym<A>(x, y: A, h: x = y): y = x { sym(h) }
 theorem bv_word_of_nat_mod(n, x: Nat):
     bitvec_nat::word_of_nat(n, x).toNat() = x.mod(Nat::pow(2, n)) {
     rewrite(bitvec_nat::word_of_nat_eq_ofNat(n, x), BitVec::toNat_ofNat_mod(n, x))
@@ -2511,6 +2513,147 @@ theorem bv_toNat_ofNat_small(w, c: Nat, h: (c + 1).leb(Nat::pow(2, w)) = True):
 theorem bv_word_of_nat_small(w, c: Nat, h: (c + 1).leb(Nat::pow(2, w)) = True):
     bitvec_nat::word_of_nat(w, c).toNat() = c {
     rewrite(bitvec_nat::word_of_nat_eq_ofNat(w, c), BitVec::toNat_ofNat(w, c, (c + 1).le_of_leb(Nat::pow(2, w), h)))
+}
+
+// Stage 2 (`bv_omega` subsumption) bridge lemmas: `COrLe` disjunctions,
+// shift-left `bor`, symbolic-width `BitVec(w)`, and `udiv`/`urem`.
+theorem catom_nat_le_or_le(atoms: List<Int>, a, b, c, d: Nat, ea, eb, ec, ed: IExpr,
+    ha: ea.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(a),
+    hb: eb.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(b),
+    hc: ec.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(c),
+    hd: ed.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(d),
+    h: a <= b ∨ c <= d):
+    COrLe(ISub(ea, eb).to_poly(), ISub(ec, ed).to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    match h {
+        Inl(h1) => {
+            let hi: (OfNat(a) <= OfNat(b)) = h1;
+            Inl(catom_le(atoms, ea, eb, Int::le_respects(sym(ha), sym(hb), hi)))
+        },
+        Inr(h2) => {
+            let hi: (OfNat(c) <= OfNat(d)) = h2;
+            Inr(catom_le(atoms, ec, ed, Int::le_respects(sym(hc), sym(hd), hi)))
+        },
+    }
+}
+
+theorem catom_nat_le_or_lt(atoms: List<Int>, a, b, c, d: Nat, ea, eb, ec, ed: IExpr,
+    ha: ea.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(a),
+    hb: eb.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(b),
+    hc: ec.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(c),
+    hd: ed.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(d),
+    h: a <= b ∨ c < d):
+    COrLe(ISub(ea, eb).to_poly(), ISub(IAdd(ec, IConst(OfNat(1))), ed).to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    match h {
+        Inl(h1) => {
+            let hi: (OfNat(a) <= OfNat(b)) = h1;
+            Inl(catom_le(atoms, ea, eb, Int::le_respects(sym(ha), sym(hb), hi)))
+        },
+        Inr(h2) => {
+            let hi: (OfNat(c) + OfNat(1) <= OfNat(d)) = h2;
+            let hc1: (ec.eval(λ i => env_at(atoms, OfNat(0), i)) + OfNat(1) = OfNat(c) + OfNat(1)) =
+                Int::cong(λ x => x + OfNat(1), hc);
+            Inr(catom_le(atoms, IAdd(ec, IConst(OfNat(1))), ed, Int::le_respects(sym(hc1), sym(hd), hi)))
+        },
+    }
+}
+
+theorem catom_nat_le_or_ge_of_eq(atoms: List<Int>, a, b, c, d: Nat, ea, eb, ec, ed: IExpr,
+    ha: ea.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(a),
+    hb: eb.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(b),
+    hc: ec.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(c),
+    hd: ed.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(d),
+    h: a <= b ∨ c = d):
+    COrLe(ISub(ea, eb).to_poly(), ISub(ed, ec).to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    match h {
+        Inl(h1) => {
+            let hi: (OfNat(a) <= OfNat(b)) = h1;
+            Inl(catom_le(atoms, ea, eb, Int::le_respects(sym(ha), sym(hb), hi)))
+        },
+        Inr(heq) => {
+            let hi: (OfNat(d) <= OfNat(c)) = j(heq, λ t _ => t <= c, c.le_refl());
+            Inr(catom_le(atoms, ed, ec, Int::le_respects(sym(hd), sym(hc), hi)))
+        },
+    }
+}
+
+theorem catom_nat_lt_or_le_of_eq(atoms: List<Int>, a, b, c, d: Nat, ea, eb, ec, ed: IExpr,
+    ha: ea.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(a),
+    hb: eb.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(b),
+    hc: ec.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(c),
+    hd: ed.eval(λ i => env_at(atoms, OfNat(0), i)) = OfNat(d),
+    h: a < b ∨ c = d):
+    COrLe(ISub(IAdd(ea, IConst(OfNat(1))), eb).to_poly(), ISub(ec, ed).to_poly()).denote(λ i => env_at(atoms, OfNat(0), i)) {
+    match h {
+        Inl(h1) => {
+            let hi: (OfNat(a) + OfNat(1) <= OfNat(b)) = h1;
+            let ha1: (ea.eval(λ i => env_at(atoms, OfNat(0), i)) + OfNat(1) = OfNat(a) + OfNat(1)) =
+                Int::cong(λ x => x + OfNat(1), ha);
+            Inl(catom_le(atoms, IAdd(ea, IConst(OfNat(1))), eb, Int::le_respects(sym(ha1), sym(hb), hi)))
+        },
+        Inr(heq) => {
+            let hi: (OfNat(c) <= OfNat(d)) = j(heq, λ t _ => c <= t, c.le_refl());
+            Inr(catom_le(atoms, ec, ed, Int::le_respects(sym(hc), sym(hd), hi)))
+        },
+    }
+}
+
+theorem bv_shl_bor_or_comm(k, e: Nat, a, b: BitVec(e + k)):
+    Nat::pow(2, k) <= b.toNat() ∨ b.bor(a.shift_left(k)).toNat() = b.toNat() + a.shift_left(k).toNat() {
+    match BitVec::toNat_shift_left_bor_or(k, e, a, b) {
+        Inl(h) => Inl(h),
+        Inr(heq) => Inr(trans(@cong(λ (w: BitVec(e + k)) => w.toNat(), b.bor(a.shift_left(k)), a.shift_left(k).bor(b),
+            BitVec::bor_comm(e + k, b, a.shift_left(k))),
+            trans(heq, a.shift_left(k).toNat().add_comm(b.toNat())))),
+    }
+}
+
+theorem bv_sym_ofNat_or(w, c: Nat):
+    Nat::pow(2, w) <= c ∨ BitVec::ofNat(c, n := w).toNat() = c {
+    match c.lt_or_ge(Nat::pow(2, w)) {
+        Inl(lt) => Inr(BitVec::toNat_ofNat(w, c, lt)),
+        Inr(ge) => Inl(ge),
+    }
+}
+
+theorem bv_sym_word_of_nat_or(w, c: Nat):
+    Nat::pow(2, w) <= c ∨ bitvec_nat::word_of_nat(w, c).toNat() = c {
+    match bv_sym_ofNat_or(w, c) {
+        Inl(ge) => Inl(ge),
+        Inr(heq) => Inr(rewrite(bitvec_nat::word_of_nat_eq_ofNat(w, c), heq)),
+    }
+}
+
+theorem bv_sym_toNat_ofNat_zero(w: Nat): BitVec::ofNat(0, n := w).toNat() = 0 {
+    BitVec::toNat_ofNat(w, 0, Nat::pow_two_pos(w))
+}
+
+theorem bv_sym_toNat_word_of_nat_zero(w: Nat): bitvec_nat::word_of_nat(w, 0).toNat() = 0 {
+    rewrite(bitvec_nat::word_of_nat_eq_ofNat(w, 0), bv_sym_toNat_ofNat_zero(w))
+}
+
+theorem bv_sym_toNat_word_of_nat_le(w, c: Nat): bitvec_nat::word_of_nat(w, c).toNat() <= c {
+    rewrite(bitvec_nat::word_of_nat_eq_ofNat(w, c), BitVec::toNat_ofNat_le(w, c))
+}
+
+theorem bv_sym_add_le(w: Nat, a, b: BitVec(w)): a.add(b).toNat() <= a.toNat() + b.toNat() {
+    rewrite(BitVec::toNat_add_mod(w, a, b), nat_mod_le(a.toNat() + b.toNat(), Nat::pow(2, w)))
+}
+
+theorem bv_sym_add_or(w: Nat, a, b: BitVec(w)):
+    Nat::pow(2, w) <= a.toNat() + b.toNat() ∨ a.add(b).toNat() = a.toNat() + b.toNat() {
+    match (a.toNat() + b.toNat()).lt_or_ge(Nat::pow(2, w)) {
+        Inl(lt) => Inr(BitVec::toNat_add_of_lt(w, a, b, lt)),
+        Inr(ge) => Inl(ge),
+    }
+}
+
+theorem bv_sym_sub_or(w: Nat, a, b: BitVec(w)):
+    a.toNat() < b.toNat() ∨ a.sub(b).toNat() + b.toNat() = a.toNat() {
+    match a.toNat().lt_or_ge(b.toNat()) {
+        Inl(lt) => Inl(lt),
+        Inr(ge) => Inr(trans(Nat::cong(λ x => x + b.toNat(), bitvec_nat::toNat_sub(w, a, b, ge)),
+            Nat::sub_add_cancel(b.toNat(), a.toNat(), ge))),
+    }
 }
 
 // Syntax builders (so tactic code never needs constructor-as-term syntax).
@@ -2541,7 +2684,7 @@ fn mk_comb_dvd(out, d: Nat, c1: Int, i1: Nat, c2: Int, i2: Nat) → CStep { SCom
 fn mk_dvd_from_eq(out, d, i_eq: Nat) → CStep { SDvdFromEq(out, d, i_eq) }
 fn mk_dvd_triv(out, d: Nat, p: CPoly) → CStep { SDvdTriv(out, d, p) }
 fn mk_dvd_scale(out, m, i_dvd: Nat) → CStep { SDvdScale(out, m, i_dvd) }
-fn mk_dvd_shrink(out, d_new, i_dvd: Nat) → CStep { SDvdShrink(out, d_new, i_dvd) }
+fn mk_dvd_shrink(out, d_new, q, i_dvd: Nat) → CStep { SDvdShrink(out, d_new, q, i_dvd) }
 fn mk_dvd_cut(out, i_dvd, i_le: Nat) → CStep { SDvdCut(out, i_dvd, i_le) }
 fn mk_dvd_cut_w(out, i_dvd, i_le: Nat, k: Int) → CStep { SDvdCutW(out, i_dvd, i_le, k) }
 fn mk_dvd_eq0(out, i_dvd, i_le1, i_le2: Nat) → CStep { SDvdEq0(out, i_dvd, i_le1, i_le2) }

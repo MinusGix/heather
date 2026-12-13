@@ -18,6 +18,9 @@ path = "src/main.rs"
 # page's session, natively.
 [dev-dependencies]
 heather-web = { path = "../web" }
+# `tests/events.rs` reads the event stream and its schema; the version
+# `heather-lsp` already pins.
+serde_json = "=1.0.108"
 
 [dependencies]
 heather-kernel-lib = { path = "../kernel-lib" }

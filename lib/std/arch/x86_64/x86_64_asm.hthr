@@ -470,6 +470,10 @@ fn Instruction::numbers(self instruction: Instruction) → List<Nat> {
         SetLess(d) => [9, low_byte_gpr(d).index()],
         SetEqual(d) => [10, low_byte_gpr(d).index()],
         TestRR(l, r) => [11, l.index(), r.index()],
+        Alu32Rex(op, d, s) => match op { Mov32 => [33, d.index(), s.index()], _ => [26] },
+        Not64(d) => [30, d.index()],
+        LogicRI8(op, d, v) => [31, op.digit().index(), d.index(), v.toNat()],
+        LogicRI32(op, d, v) => [32, op.digit().index(), d.index(), v.toNat()],
         AddRI8(d, immediate) => [12, d.index(), immediate.toNat()],
         AddRI32(d, immediate) => [13, d.index(), immediate.toNat()],
         ShiftOne(op, d) => [14, match op { OpShl => 0, OpShr => 1, OpSar => 2 }, d.index()],
@@ -486,6 +490,7 @@ fn Instruction::numbers(self instruction: Instruction) → List<Nat> {
         DivR(s) => [25, s.index()],
         ShiftCl(op, d) => [24, match op { OpShl => 0, OpShr => 1, OpSar => 2 }, d.index()],
         BitCount(op, d, s) => [27, match op { CountTrailing => 0, CountLeading => 1, CountOnes => 2 }, d.index(), s.index()],
+        Lea(d, address) => match address { SibPlain(b, i, s) => [29, d.index(), b.gpr().index(), i.index(), s.shift()], _ => [26] },
         // The leaf-code forms (D2) are lifted from foreign objects, never
         // compiled: tag 26, which the compiler's reader refuses.
         _ => [26],

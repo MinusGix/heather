@@ -548,7 +548,7 @@ impl Tested<'_> {
                 tm: Rc::new(pf),
             });
         };
-        let payload = match crate::bv_omega::aliased_goal(self, cx, payload) {
+        let payload = match crate::omega_cert::aliased_goal(self, cx, payload) {
             Some(read) => Rc::new(read),
             None => Rc::clone(payload),
         };

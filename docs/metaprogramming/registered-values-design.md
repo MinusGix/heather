@@ -20,7 +20,7 @@ checks a name has to sit where the lemma is in scope. That is the registry
 the issue asks for: the table moves to the lemma's module, and the tactic
 reads the tables its client's world has.
 
-## 2. Three surface forms
+## 2. Four surface forms
 
 **`name_of(p)`** is a `String`: the qualified key of the global (or the
 inductive) `p` denotes where it is written. A name that resolves to nothing
@@ -55,6 +55,12 @@ module is in the current module's import closure, in canonical (global-key)
 order: the order does not depend on how imports are arranged. Each element
 is the global, cited by its key on the caller's behalf, as an evidence rule
 the search finds is.
+
+**`registered_names(T)`** returns a `List<String>` of the qualified
+global keys in exactly the same order and import scope. For example,
+the [owned optimizer report](../native/owned-native-cli.md#explaining-optimization)
+pairs `registered(WordPass)` with `registered_names(WordPass)` to
+label client passes without adding a name field to each pass.
 
 The intended use is a parameter default:
 

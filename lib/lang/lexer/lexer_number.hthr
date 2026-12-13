@@ -1,0 +1,52 @@
+// Typed values of scanned numeral tokens. Evaluate the same owned loop
+// used by the linked lexer, then read its limbs as an unbounded Nat.
+import logic;
+import bool;
+import nat;
+import int;
+import option;
+import list;
+import bitvec;
+import owned;
+import string;
+import utf8;
+import lexer_scan;
+import lexer_tokens;
+import lexer_numeral;
+
+inductive NumberLiteral {
+    Whole(value: Nat),
+    Suffixed(value: Nat, suffix: String),
+    Scaled(mant: Nat, exp: Int, hex: Bool),
+}
+
+fn limb_value(xs: List<u64>) → Nat {
+    match xs { Nil => 0, Cons(x, t) => x.toNat() + 0x100000000 * limb_value(t) }
+}
+
+fn numeral_buffer(span: List<u8>) → Mutated<List<u64>, u64> {
+    lex_numeral(List::replicate(0, 3 + (span.len() + 7).div(8)), span)
+}
+
+fn numeral_value(scaled: Bool, span: List<u8>) → Option<NumberLiteral> {
+    let result = numeral_buffer(span);
+    let out = result.after;
+    let end = result.value.toNat();
+    let suffix = out.nth(0).unwrap_or(0).toNat();
+    let value = limb_value(out.take(end).drop(3));
+    if result.value.eq_bit(0) { None }
+    else if scaled {
+        Some(NumberLiteral::Scaled(value, out.nth(2).unwrap_or(0).toInt(), out.nth(1).unwrap_or(0).eq_bit(16)))
+    } else if suffix.leb(span.len() - 1) {
+        utf8::decode(span.drop(suffix)).map(λ name => NumberLiteral::Suffixed(value, name))
+    } else {
+        Some(NumberLiteral::Whole(value))
+    }
+}
+
+fn Token::numeral(self token: Token, source: List<u8>) → Option<NumberLiteral> {
+    let scaled = token.kind.eq_bit(KIND_SCALED);
+    if token.kind.eq_bit(KIND_NUM) || scaled {
+        numeral_value(scaled, source.take(token.end).drop(token.start))
+    } else { None }
+}

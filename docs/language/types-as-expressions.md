@@ -281,7 +281,7 @@ half that matters**:
   `conv.rs`, not of this round, and it is why `Refines` is worth naming at all.
 - **The name does not survive a type error**, because there is nothing for it
   to survive *into*: a kernel rejection is `TypeError::NotConvertible` with no
-  types attached, rendered as "the kernel rejected `f`: NotConvertible" at the
+  types attached, rendered as "the kernel rejected `f` (NotConvertible): …" at the
   declaration's span. That is `issues/cli-check-diagnostics.md`'s standing
   complaint and predates this round entirely. Naming a statement shape makes
   it neither better nor worse.

@@ -1,6 +1,8 @@
 //! Core syntax of `K0`: one Russell-style `Expr` sort for layer-free Heather.
 
+use std::collections::HashSet;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::rc::Rc;
 
@@ -9,17 +11,128 @@ use crate::subst::{lift, node_loose_bvars};
 /// Closed universe level. `Sort(l) : Sort(l + 1)`, non-cumulative.
 pub type Level = u64;
 
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone)]
 struct ExprInner {
     node: Node,
     /// Strict upper bound on free de Bruijn indices (`0` means closed).
     loose_bvars: u32,
+    /// Precomputed structural 64-bit hash for O(1) negative reject and hashing.
+    hash: u64,
 }
 
-/// Shared expression node carrying an O(1) `loose_bvars` bound so `lift` and
-/// `subst_at` skip closed / untouched sub-DAGs in O(1) without descending.
-#[derive(Clone, PartialEq, Eq, Hash)]
+impl PartialEq for ExprInner {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.hash == other.hash && self.node == other.node
+    }
+}
+
+impl Eq for ExprInner {}
+
+impl Hash for ExprInner {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.hash.hash(state);
+    }
+}
+
+/// Shared expression node carrying an O(1) `loose_bvars` bound and structural hash.
+#[derive(Clone)]
 pub struct Expr(Rc<ExprInner>);
+
+impl PartialEq for Expr {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        if Rc::ptr_eq(&self.0, &other.0) {
+            return true;
+        }
+        if self.0.hash != other.0.hash {
+            return false;
+        }
+        let mut seen = HashSet::new();
+        expr_eq_dag(self, other, &mut seen)
+    }
+}
+
+fn expr_eq_dag(a: &Expr, b: &Expr, seen: &mut HashSet<(usize, usize)>) -> bool {
+    if Rc::ptr_eq(&a.0, &b.0) {
+        return true;
+    }
+    if a.0.hash != b.0.hash {
+        return false;
+    }
+    if !seen.insert((a.ptr_id(), b.ptr_id())) {
+        return true;
+    }
+    match (&**a, &**b) {
+        (Node::Var(i), Node::Var(j)) => i == j,
+        (Node::Const(c1), Node::Const(c2)) => c1 == c2,
+        (Node::Sort(l1), Node::Sort(l2))
+        | (Node::Unit(l1), Node::Unit(l2))
+        | (Node::Triv(l1), Node::Triv(l2))
+        | (Node::Empty(l1), Node::Empty(l2))
+        | (Node::SEmpty(l1), Node::SEmpty(l2))
+        | (Node::NatLit(l1), Node::NatLit(l2)) => l1 == l2,
+        (Node::Nat, Node::Nat) | (Node::Zero, Node::Zero) => true,
+        (Node::Fst(x1), Node::Fst(x2))
+        | (Node::Snd(x1), Node::Snd(x2))
+        | (Node::Succ(x1), Node::Succ(x2))
+        | (Node::Squash(x1), Node::Squash(x2))
+        | (Node::UnsquashEmpty(x1), Node::UnsquashEmpty(x2)) => expr_eq_dag(x1, x2, seen),
+        (Node::Pi(a1, b1), Node::Pi(a2, b2))
+        | (Node::Lam(a1, b1), Node::Lam(a2, b2))
+        | (Node::App(a1, b1), Node::App(a2, b2))
+        | (Node::Sigma(a1, b1), Node::Sigma(a2, b2))
+        | (Node::ElimEmpty(a1, b1), Node::ElimEmpty(a2, b2))
+        | (Node::Sum(a1, b1), Node::Sum(a2, b2))
+        | (Node::Refl(a1, b1), Node::Refl(a2, b2))
+        | (Node::SRefl(a1, b1), Node::SRefl(a2, b2))
+        | (Node::ElimSEmpty(a1, b1), Node::ElimSEmpty(a2, b2))
+        | (Node::MkSquash(a1, b1), Node::MkSquash(a2, b2))
+        | (Node::W(a1, b1), Node::W(a2, b2)) => {
+            expr_eq_dag(a1, a2, seen) && expr_eq_dag(b1, b2, seen)
+        }
+        (Node::Inl(a1, b1, c1), Node::Inl(a2, b2, c2))
+        | (Node::Inr(a1, b1, c1), Node::Inr(a2, b2, c2))
+        | (Node::Id(a1, b1, c1), Node::Id(a2, b2, c2))
+        | (Node::J(a1, b1, c1), Node::J(a2, b2, c2))
+        | (Node::SEq(a1, b1, c1), Node::SEq(a2, b2, c2))
+        | (Node::ElimSquash(a1, b1, c1), Node::ElimSquash(a2, b2, c2))
+        | (Node::ElimW(a1, b1, c1), Node::ElimW(a2, b2, c2))
+        | (Node::ElimWf(a1, b1, c1), Node::ElimWf(a2, b2, c2)) => {
+            expr_eq_dag(a1, a2, seen) && expr_eq_dag(b1, b2, seen) && expr_eq_dag(c1, c2, seen)
+        }
+        (Node::Pair(a1, b1, c1, d1), Node::Pair(a2, b2, c2, d2))
+        | (Node::Case(a1, b1, c1, d1), Node::Case(a2, b2, c2, d2))
+        | (Node::ElimNat(a1, b1, c1, d1), Node::ElimNat(a2, b2, c2, d2))
+        | (Node::Sup(a1, b1, c1, d1), Node::Sup(a2, b2, c2, d2)) => {
+            expr_eq_dag(a1, a2, seen)
+                && expr_eq_dag(b1, b2, seen)
+                && expr_eq_dag(c1, c2, seen)
+                && expr_eq_dag(d1, d2, seen)
+        }
+        (Node::Wf(l1, a1, b1), Node::Wf(l2, a2, b2)) => {
+            l1 == l2 && expr_eq_dag(a1, a2, seen) && expr_eq_dag(b1, b2, seen)
+        }
+        (Node::Supf(l1, a1, b1, c1, d1), Node::Supf(l2, a2, b2, c2, d2)) => {
+            l1 == l2
+                && expr_eq_dag(a1, a2, seen)
+                && expr_eq_dag(b1, b2, seen)
+                && expr_eq_dag(c1, c2, seen)
+                && expr_eq_dag(d1, d2, seen)
+        }
+        _ => false,
+    }
+}
+
+impl Eq for Expr {}
+
+impl Hash for Expr {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.hash.hash(state);
+    }
+}
 
 impl Deref for Expr {
     type Target = Node;
@@ -51,6 +164,12 @@ impl Expr {
     #[inline]
     pub fn loose_bvars(&self) -> u32 {
         self.0.loose_bvars
+    }
+
+    /// Precomputed 64-bit structural hash of this expression.
+    #[inline]
+    pub fn hash_u64(&self) -> u64 {
+        self.0.hash
     }
 }
 
@@ -175,12 +294,28 @@ pub struct Decl {
 /// rejected declarations stay `None` and can never be referenced.
 #[derive(Clone, Default)]
 pub struct Env {
-    pub slots: Vec<Option<Decl>>,
+    slots: Vec<Option<Decl>>,
+    // Caches pin this token, so a new environment cannot reuse its identity.
+    revision: Rc<()>,
 }
 
 impl Env {
     pub fn new() -> Self {
-        Self { slots: Vec::new() }
+        Self::default()
+    }
+
+    pub(crate) fn push(&mut self, decl: Option<Decl>) {
+        self.slots.push(decl);
+        self.revision = Rc::new(());
+    }
+
+    // Clones share the token only until their declarations diverge.
+    pub(crate) fn sync_revision(&self, cached: &mut Option<Rc<()>>) -> bool {
+        if cached.as_ref().is_some_and(|id| Rc::ptr_eq(id, &self.revision)) {
+            return false;
+        }
+        *cached = Some(self.revision.clone());
+        true
     }
 
     pub fn get(&self, id: u32) -> Option<&Decl> {
@@ -194,9 +329,91 @@ impl Env {
 
 // ---- Constructors ----
 
+#[inline]
+fn mix64(mut x: u64) -> u64 {
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+#[inline]
+fn h1(tag: u64, a: u64) -> u64 {
+    mix64(tag.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ a)
+}
+
+#[inline]
+fn h2(tag: u64, a: u64, b: u64) -> u64 {
+    h1(h1(tag, a), b)
+}
+
+#[inline]
+fn h3(tag: u64, a: u64, b: u64, c: u64) -> u64 {
+    h1(h2(tag, a, b), c)
+}
+
+#[inline]
+fn h4(tag: u64, a: u64, b: u64, c: u64, d: u64) -> u64 {
+    h1(h3(tag, a, b, c), d)
+}
+
+#[inline]
+fn h5(tag: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> u64 {
+    h1(h4(tag, a, b, c, d), e)
+}
+
+fn node_hash(node: &Node) -> u64 {
+    match node {
+        Node::Var(i) => h1(1, *i as u64),
+        Node::Const(id) => h1(2, *id as u64),
+        Node::Sort(l) => h1(3, *l),
+        Node::Pi(a, b) => h2(4, a.hash_u64(), b.hash_u64()),
+        Node::Lam(a, b) => h2(5, a.hash_u64(), b.hash_u64()),
+        Node::App(a, b) => h2(6, a.hash_u64(), b.hash_u64()),
+        Node::Sigma(a, b) => h2(7, a.hash_u64(), b.hash_u64()),
+        Node::Pair(a, b, c, d) => h4(8, a.hash_u64(), b.hash_u64(), c.hash_u64(), d.hash_u64()),
+        Node::Fst(a) => h1(9, a.hash_u64()),
+        Node::Snd(a) => h1(10, a.hash_u64()),
+        Node::Unit(l) => h1(11, *l),
+        Node::Triv(l) => h1(12, *l),
+        Node::Empty(l) => h1(13, *l),
+        Node::ElimEmpty(a, b) => h2(14, a.hash_u64(), b.hash_u64()),
+        Node::Sum(a, b) => h2(15, a.hash_u64(), b.hash_u64()),
+        Node::Inl(a, b, c) => h3(16, a.hash_u64(), b.hash_u64(), c.hash_u64()),
+        Node::Inr(a, b, c) => h3(17, a.hash_u64(), b.hash_u64(), c.hash_u64()),
+        Node::Case(a, b, c, d) => h4(18, a.hash_u64(), b.hash_u64(), c.hash_u64(), d.hash_u64()),
+        Node::Nat => mix64(19),
+        Node::Zero => mix64(20),
+        Node::NatLit(n) => h1(21, *n),
+        Node::Succ(a) => h1(22, a.hash_u64()),
+        Node::ElimNat(a, b, c, d) => h4(23, a.hash_u64(), b.hash_u64(), c.hash_u64(), d.hash_u64()),
+        Node::Id(a, b, c) => h3(24, a.hash_u64(), b.hash_u64(), c.hash_u64()),
+        Node::Refl(a, b) => h2(25, a.hash_u64(), b.hash_u64()),
+        Node::J(a, b, c) => h3(26, a.hash_u64(), b.hash_u64(), c.hash_u64()),
+        Node::SEq(a, b, c) => h3(27, a.hash_u64(), b.hash_u64(), c.hash_u64()),
+        Node::SRefl(a, b) => h2(28, a.hash_u64(), b.hash_u64()),
+        Node::SEmpty(l) => h1(29, *l),
+        Node::ElimSEmpty(a, b) => h2(30, a.hash_u64(), b.hash_u64()),
+        Node::Squash(a) => h1(31, a.hash_u64()),
+        Node::MkSquash(a, b) => h2(32, a.hash_u64(), b.hash_u64()),
+        Node::ElimSquash(a, b, c) => h3(33, a.hash_u64(), b.hash_u64(), c.hash_u64()),
+        Node::UnsquashEmpty(a) => h1(34, a.hash_u64()),
+        Node::W(a, b) => h2(35, a.hash_u64(), b.hash_u64()),
+        Node::Sup(a, b, c, d) => h4(36, a.hash_u64(), b.hash_u64(), c.hash_u64(), d.hash_u64()),
+        Node::ElimW(a, b, c) => h3(37, a.hash_u64(), b.hash_u64(), c.hash_u64()),
+        Node::Wf(l, a, b) => h3(38, *l, a.hash_u64(), b.hash_u64()),
+        Node::Supf(l, a, b, c, d) => {
+            h5(39, *l, a.hash_u64(), b.hash_u64(), c.hash_u64(), d.hash_u64())
+        }
+        Node::ElimWf(a, b, c) => h3(40, a.hash_u64(), b.hash_u64(), c.hash_u64()),
+    }
+}
+
 pub fn rc(node: Node) -> Expr {
     let loose_bvars = node_loose_bvars(&node);
-    Expr(Rc::new(ExprInner { node, loose_bvars }))
+    let hash = node_hash(&node);
+    Expr(Rc::new(ExprInner { node, loose_bvars, hash }))
 }
 
 pub fn var(i: u32) -> Expr {

@@ -1,0 +1,97 @@
+// Exercise the registered rule as a client, including the implicit probe
+// index that cannot be read from the scanner arguments alone.
+import logic;
+import nat;
+import list;
+import bitvec;
+import owned;
+import swiss_swar;
+import swiss_table;
+import triangular_probe;
+import solver_auto_path;
+import solver_contract for tactics;
+
+theorem scan_hit(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, len, emp, key, g, step: u64,
+    v: SwissValid(m, ctrl, slots, len, emp),
+    pos: g.toNat() = probe_group(m, swiss_h1(key), step.toNat()),
+    test: swiss_scan_group(slots, g, ctrl_at(ctrl, g.toNat()), swiss_h2(key) * 0x0101010101010101, key, ctrl.len_u64() << 3) < (ctrl.len_u64() << 3)):
+    FindSlotSpec(ctrl, slots, key, ctrl.len_u64() << 3,
+        swiss_scan_group(slots, g, ctrl_at(ctrl, g.toNat()), swiss_h2(key) * 0x0101010101010101, key, ctrl.len_u64() << 3))
+{
+    by outcome()
+}
+
+// expect-error: contract: missing premise
+theorem wrong_probe_key(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, len, emp, key, other, g, step: u64,
+    v: SwissValid(m, ctrl, slots, len, emp),
+    pos: g.toNat() = probe_group(m, swiss_h1(other), step.toNat()),
+    test: swiss_scan_group(slots, g, ctrl_at(ctrl, g.toNat()), swiss_h2(key) * 0x0101010101010101, key, ctrl.len_u64() << 3) < (ctrl.len_u64() << 3)):
+    FindSlotSpec(ctrl, slots, key, ctrl.len_u64() << 3,
+        swiss_scan_group(slots, g, ctrl_at(ctrl, g.toNat()), swiss_h2(key) * 0x0101010101010101, key, ctrl.len_u64() << 3))
+{
+    by outcome()
+}
+
+// expect-error: contract: call mismatch
+theorem wrong_scan_tag(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>, len, emp, key, other, g, step: u64,
+    v: SwissValid(m, ctrl, slots, len, emp),
+    pos: g.toNat() = probe_group(m, swiss_h1(key), step.toNat()),
+    test: swiss_scan_group(slots, g, ctrl_at(ctrl, g.toNat()), swiss_h2(other) * 0x0101010101010101, key, ctrl.len_u64() << 3) < (ctrl.len_u64() << 3)):
+    FindSlotSpec(ctrl, slots, key, ctrl.len_u64() << 3,
+        swiss_scan_group(slots, g, ctrl_at(ctrl, g.toNat()), swiss_h2(other) * 0x0101010101010101, key, ctrl.len_u64() << 3))
+{
+    by outcome()
+}
+
+// A valid candidate proves the first two guards, but does not establish
+// that an EMPTY lane may be consumed. Stop at the refusal check.
+// expect-error: auto_path: unresolved guard
+theorem missing_reserve(ctrl: List<u64>, slots: List<SwissEntry>, probe, emp, key, val: u64,
+    past: (ctrl.len_u64() << 3) <= probe,
+    candidate: probe - (ctrl.len_u64() << 3) < (ctrl.len_u64() << 3)):
+    swiss_commit_insert(ctrl, slots, probe, emp, key, val).value ≠ 3
+{
+    rewrite by auto_path(swiss_commit_insert(ctrl, slots, probe, emp, key, val));
+    λ e => absurd(e)
+}
+
+// The table geometry and sentinel belong to this particular control
+// array. Geometry for a different table cannot decide the first guard.
+// expect-error: auto_path: unresolved guard
+theorem wrong_geometry(m: Nat, ctrl, other: List<u64>, slots: List<SwissEntry>, key: u64,
+    geom: SwissGeom(m, other),
+    sentinel: swiss_find_slot(ctrl, slots, key) = ctrl.len_u64() << 3):
+    swiss_remove(ctrl, slots, key).value = 0
+{
+    rewrite by auto_path(swiss_remove(ctrl, slots, key));
+    refl
+}
+
+// Select the rule by the actual slot. The irrelevant index has no bound.
+fn slot_group(i: u64) → Nat { (i >> 3).toNat() }
+fn slot_lane(i: u64) → u64 { i & 7 }
+theorem group_only(i, j: u64, g, l, a, b: Nat, other: j.toNat() = 8 * a + b,
+    index: i.toNat() = 8 * g + l, small: l < 8): slot_group(i) = g
+{
+    by auto_path(slot_group(i))
+}
+theorem lane_only(i: u64, g, l: Nat, index: i.toNat() = 8 * g + l, small: l < 8):
+    slot_lane(i) = BitVec::ofNat(l)
+{
+    by auto_path(slot_lane(i))
+}
+
+// expect-error: auto_path: missing coordinate premise
+theorem missing_lane_bound(i: u64, g, l: Nat, index: i.toNat() = 8 * g + l, wrong: g < 8):
+    slot_group(i) = g
+{
+    by auto_path(slot_group(i))
+}
+
+// An equation and a bound for another slot leave this projection unchanged.
+// expect-error: the tactic returned a proof of
+theorem wrong_slot(i, j: u64, g, l: Nat, index: j.toNat() = 8 * g + l, small: l < 8):
+    slot_group(i) = g
+{
+    by auto_path(slot_group(i))
+}

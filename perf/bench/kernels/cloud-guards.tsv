@@ -1,0 +1,36 @@
+# Cloud Linux x86-64, 2026-12-12, taskset -c 2, kernel benchmark distance rows
+# cc (Debian 14.2.0-19) 14.2.0, -std=c11 -O3 -mpopcnt, AMD EPYC 9V74 80-Core Processor
+# Three rotations with the optimized pre-fusion distance from 2a6248a35
+# in the plain_distance slot and 6d830971a in opt_distance. Both have optimization enabled.
+# See docs/native/native-benchmarking.md, Fusing the mask table guards.
+workload	m	n	method	samples	p25_ns	median_ns	p75_ns
+distance	0	0	fused	15	31.123	32.577	34.271
+distance	0	0	separate	15	31.113	31.988	33.426
+distance	0	0	C Myers	15	24.088	25.021	25.811
+distance	0	0	Heather row	15	18.243	18.443	19.299
+distance	0	0	C row	15	3.129	3.365	3.558
+distance	64	0	fused	15	81.806	84.664	86.339
+distance	64	0	separate	15	98.801	100.622	101.614
+distance	64	0	C Myers	15	49.290	49.795	50.059
+distance	64	0	Heather row	15	67.193	69.108	71.596
+distance	64	0	C row	15	11.688	12.026	12.601
+distance	8	8	fused	15	57.819	58.127	59.118
+distance	8	8	separate	15	58.391	58.667	59.335
+distance	8	8	C Myers	15	47.932	48.917	50.824
+distance	8	8	Heather row	15	205.781	207.164	213.671
+distance	8	8	C row	15	67.940	68.516	74.154
+distance	16	32	fused	15	143.111	143.778	145.554
+distance	16	32	separate	15	145.267	145.411	147.458
+distance	16	32	C Myers	15	129.895	130.572	135.108
+distance	16	32	Heather row	15	2121.751	2160.392	2212.363
+distance	16	32	C row	15	482.792	485.898	493.307
+distance	64	64	fused	15	287.011	289.569	295.331
+distance	64	64	separate	15	301.894	302.640	304.237
+distance	64	64	C Myers	15	260.520	261.308	265.064
+distance	64	64	Heather row	15	16807.316	16866.000	17470.445
+distance	64	64	C row	15	5137.334	5248.646	5322.373
+distance	64	512	fused	15	1767.606	1775.002	1797.697
+distance	64	512	separate	15	1782.783	1798.601	1854.742
+distance	64	512	C Myers	15	1735.155	1738.726	1804.651
+distance	64	512	Heather row	15	144352.965	145123.867	146716.918
+distance	64	512	C row	15	40835.234	41101.844	42040.648

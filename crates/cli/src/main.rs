@@ -51,6 +51,7 @@ use heather_cli::{expect, loader, semantic::SemanticSession};
 
 mod color;
 mod daemon;
+mod env_cmd;
 mod eval;
 mod fix;
 mod fmt;
@@ -60,28 +61,28 @@ mod audit_obj;
 mod native;
 mod owned;
 mod probe;
+mod rails;
+mod report;
 mod sat;
+mod show;
 mod web_bundle;
-
-/// Where the standard library lives when nobody says otherwise
-/// (docs/language/modules-design.md §3.2). Defaulted only if it exists, so a run from
-/// a directory without one behaves exactly as it did before modules.
-const DEFAULT_LIB: &str = loader::STDLIB_DIR;
-const DEFAULT_LIB_ROOT: &str = "lib";
 
 /// `HEATHER_LEXER=linked` has every source cut into tokens by Heather's own
 /// scanner, compiled from `lib/lang/lexer/lexer_span.hthr` and linked into
 /// this binary, in place of the Rust lexer's own loop
-/// (`heather_syntax::lexer::install_scanner`, `issues/self-lexer-linked.md`).
-/// Off unless asked for. With it on, a token's value is still read by the
-/// Rust lexer from the token's bytes, and a source the scanner refuses is
-/// refused with the Rust lexer's message for the scanner's reason
-/// (`heather_syntax::lexer::ScanRefusal`), so every message is unchanged.
+/// (`issues/self-lexer-linked.md`). The linked literal reader decodes
+/// escapes. Heather also decodes numerals and checks slot indices. Rust
+/// constructs the tokens and formats diagnostics.
 fn choose_lexer() {
     match std::env::var("HEATHER_LEXER").as_deref() {
         Ok("linked") => {
             #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
-            heather_syntax::lexer::install_scanner(heather_linked::scanner::token);
+            heather_syntax::lexer::ScannedLexer {
+                scan: heather_linked::scanner::token,
+                literal: Some(heather_linked::scanner::literal),
+                numeral: Some(heather_linked::owned::lex_numeral),
+                slot: Some(heather_linked::owned::lex_slot),
+            }.install();
             #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
             eprintln!("warning: HEATHER_LEXER=linked: the linked scanner is compiled for x86-64 Linux; using the Rust lexer");
         }
@@ -156,23 +157,102 @@ fn one_malloc_arena() {}
 
 fn main() -> ExitCode {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    heather_cli::runs::set_typed(raw_args.clone());
+    rails::quiet_broken_pipe();
+    // The front door (`heather_cli::args`, docs/infrastructure/cli-design.md
+    // §4): the command line is checked against its command's declaration
+    // and handed on in one spelling, or refused here with a coded
+    // diagnostic, or answered (help, version). Everything after this reads
+    // the canonical line.
+    let mut raw_args = match heather_cli::args::front_door(&raw_args) {
+        Ok(heather_cli::args::Outcome::Run(line)) => line,
+        Ok(heather_cli::args::Outcome::Print { text, stdout, code }) => {
+            if stdout { print!("{text}") } else { eprint!("{text}") }
+            return ExitCode::from(code);
+        }
+        Err(refusal) => {
+            eprint!("{}", color::cli_error(&refusal.render(), color::stderr_enabled()));
+            return ExitCode::from(2);
+        }
+    };
+    // `heather x <task>`: the task, in place of this process, with none of
+    // a check's rails (the task sets its own) (`heather_cli::x`).
+    if raw_args.first().map(String::as_str) == Some("x") {
+        return run_task(&raw_args[1..]);
+    }
+    // `-Z` and `--trace` (and `HEATHER_TRACE`) become the variables they
+    // name, before anything reads one and while the process has one
+    // thread (`heather_cli::switches`).
+    if let Err(refusal) = heather_cli::switches::take(&mut raw_args) {
+        eprint!("{}", color::cli_error(&refusal.render(), color::stderr_enabled()));
+        return ExitCode::from(2);
+    }
     if let Some(code) = daemon::try_client_fast_path(&raw_args) {
         return code;
     }
-    one_malloc_arena();
     let mut args = raw_args;
-    if let Err(msg) = limits::choose(&mut args).and_then(|limits| limits.apply()) {
-        eprintln!("{}: {msg}", color::error_label(color::stderr_enabled()));
-        return ExitCode::from(2);
+    // The limits are set before `one_malloc_arena` executes this binary
+    // again: a limit survives `exec`, and the second process then finds
+    // `HEATHER_LIMITS_INHERITED` and applies no workspace default over them.
+    let cwd = std::env::current_dir().unwrap_or_default();
+    match limits::choose(&mut args, &cwd).and_then(|(limits, source)| limits.apply().map(|()| (limits, source))) {
+        Ok((limits, source)) => {
+            // `--limits off` is passed on too: a child of a run told to have
+            // no limits takes no workspace default either.
+            if matches!(source, limits::Source::Flag) || (matches!(source, limits::Source::Workspace(_)) && !limits.is_empty()) {
+                limits::mark_inherited();
+            }
+            limits::set_chosen(limits, source);
+        }
+        Err(msg) => {
+            eprintln!("{}: {msg}", color::error_label(color::stderr_enabled()));
+            return ExitCode::from(2);
+        }
+    }
+    one_malloc_arena();
+    for note in heather_cli::args::take_notes() {
+        eprintln!("{note}");
     }
     if let Err(msg) = choose_kernel_self_checks() {
         eprintln!("{}: {msg}", color::error_label(color::stderr_enabled()));
         return ExitCode::from(2);
     }
     choose_lexer();
-    let code = heather_elab::run_on_decode_stack(move || run(args));
+    // From here the process has a second thread: the rails' watcher
+    // (`rails.rs`), which reports a stop at a rail (exit 3) or an
+    // interrupt (130). A panic that reaches here is an internal error
+    // (exit 4), said as one.
+    rails::install(args.first().map_or("", String::as_str));
+    let code = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        heather_elab::run_on_decode_stack(move || run(args))
+    })) {
+        Ok(code) => code,
+        Err(payload) => return rails::panicked(payload.as_ref()),
+    };
     report_lexer();
     code
+}
+
+/// Runs task `args[0]` of the workspace with the rest of `args`, as
+/// `sh -c '<run> "$@"'`, replacing this process.
+fn run_task(args: &[String]) -> ExitCode {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let ws = heather_cli::config::discover(&cwd).ok().flatten();
+    let task = match heather_cli::x::find(ws.as_ref(), &args[0]) {
+        Ok(t) => t,
+        Err(refusal) => {
+            eprint!("{}", color::cli_error(&refusal.render(), color::stderr_enabled()));
+            return ExitCode::from(2);
+        }
+    };
+    let root = ws.as_ref().map(|w| w.root.clone()).unwrap_or_default();
+    let line = heather_cli::x::shell_line(task, &root);
+    let mut cmd = std::process::Command::new("sh");
+    cmd.arg("-c").arg(&line).arg(format!("heather x {}", task.name)).args(&args[1..]);
+    use std::os::unix::process::CommandExt;
+    let err = cmd.exec();
+    eprintln!("{}: could not run `{}`: {err}", color::error_label(color::stderr_enabled()), task.run);
+    ExitCode::from(2)
 }
 
 fn run(args: Vec<String>) -> ExitCode {
@@ -184,7 +264,19 @@ fn run(args: Vec<String>) -> ExitCode {
             Ok(_) => usage(),
             Err(msg) => {
                 eprintln!("{}: {msg}", color::error_label(stderr_color));
-                eprintln!("{USAGE}");
+                eprint!("{}", usage_text());
+                ExitCode::from(2)
+            }
+        },
+        Some((cmd, rest)) if cmd == "goals" => match parse_check_args(rest) {
+            Ok((mut opts, files)) if !files.is_empty() => {
+                opts.goals = true;
+                opts.argv[0] = "goals".into();
+                check(&opts, &files)
+            }
+            Ok(_) => usage(),
+            Err(msg) => {
+                eprintln!("{}: {msg}", color::error_label(stderr_color));
                 ExitCode::from(2)
             }
         },
@@ -193,7 +285,7 @@ fn run(args: Vec<String>) -> ExitCode {
             Ok(_) => usage(),
             Err(msg) => {
                 eprintln!("{}: {msg}", color::error_label(stderr_color));
-                eprintln!("{USAGE}");
+                eprint!("{}", usage_text());
                 ExitCode::from(2)
             }
         },
@@ -203,7 +295,7 @@ fn run(args: Vec<String>) -> ExitCode {
                 Ok(_) => usage(),
                 Err(msg) => {
                     eprintln!("{}: {msg}", color::error_label(stderr_color));
-                    eprintln!("{USAGE}");
+                    eprint!("{}", usage_text());
                     ExitCode::from(2)
                 }
             },
@@ -214,6 +306,9 @@ fn run(args: Vec<String>) -> ExitCode {
         Some((cmd, rest)) if cmd == "eval" => eval::run(rest),
         Some((cmd, rest)) if cmd == "fmt" => fmt::run(rest),
         Some((cmd, rest)) if cmd == "sat" => sat::run(rest),
+        Some((cmd, rest)) if cmd == "explain" => explain(rest),
+        Some((cmd, rest)) if cmd == "env" => env_cmd::run(rest),
+        Some((cmd, rest)) if cmd == "show" => show::run(rest),
         Some((cmd, rest)) if cmd == "compile-x86" => native::run(rest),
         Some((cmd, rest)) if cmd == "reflect" => native::reflect(rest),
         Some((cmd, rest)) if cmd == "warm-native" => native::warm(rest),
@@ -229,31 +324,14 @@ fn run(args: Vec<String>) -> ExitCode {
     }
 }
 
-pub(crate) const USAGE: &str = "usage: heather check [-L <dir>]... [--no-daemon | --daemon] [--socket <path>] [--cache] [--cache-dir <dir>] [--accept-stale-images] [--deny-axioms] [--review] [--fix] [--meaning-check] [--expectations] [--build-jobs <n> [--build-only] [--build-first <dir>]... [--build-times <file.tsv>]] [--unbuilt] [--world <dir>] [--timings <file.tsv>] [--kernel-workers <n>] <file-or-dir>...\n\
-                     \x20      heather daemon [--socket <path>] [--idle-secs <n>] | status [--socket <path>] | stop [--socket <path>]\n\
-                     \x20      heather watch [-L <dir>]... [--cache] [--cache-dir <dir>] [--review] [--meaning-check] [--expectations] [--deny-axioms] [--interval-ms <n>] <file-or-dir>...\n\
-                     \x20      heather obligations [-L <dir>]... [--cache] [--cache-dir <dir>] [--json] <file.hthr>...\n\
-                     \x20      heather axioms <target> [-L <dir>]... [--cache] [--cache-dir <dir>] [--json] <file-or-dir>...\n\
-                     \x20      heather eval <file.hthr> <term> [--type <type>] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--limit <n>] [--kernel-workers <n>]\n\
-                     \x20      heather fmt [--check] <file-or-dir>...\n\
-                     \x20      heather sat <file.cnf>\n\
-                     \x20      heather compile-x86 <file.hthr> <function> -o <output.s> [--symbol <name>] [--entry <module>::<function>]... [--stack <bytes>] [--explain-optimizer[=all]] [--support-dir <dir>] [-L <dir>]... [--cache-dir <dir>] [--accept-stale-images] [--timings <file.tsv>] [--kernel-workers <n>]\n\
-                     \x20      heather reflect <file.hthr> <function> -o <output.hthr> [--support-dir <dir>] [-L <dir>]... [--cache-dir <dir>] [--kernel-workers <n>]\n\
-                     \x20      heather warm-native <file.hthr>... (--cache-dir <dir> [--through <module> | --unbuilt] | --list) [--support-dir <dir>] [-L <dir>]... [--kernel-workers <n>]\n\
-                     \x20      heather write-elf <file.hthr> [<program>] -o <output> [-L <dir>]... [--cache-dir <dir>] [--accept-stale-images] [--world <dir>]\n\
-                     \x20      heather compile-owned <file.hthr> <function> [--elf <output>] [--asm <output.s>] [--symbol <name>] [--stack <bytes>] [--arg <value>]... [--report] [--run] [--no-certify] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--kernel-workers <n>]\n\
-                     \x20      heather linked-exports <generated dir> [--check | --rows | --owned-rows]\n\
-                     \x20      heather lift-obj <file.o> <symbol> [-o <output.hthr>] [--name <prefix>]\n\
-                     \x20      heather audit-obj <file.o | dir>... [--json | --tsv] [--proofs <dir>]... [--no-check] [--work <dir>] [--cache-dir <dir>] [--accept-stale-images]\n\
-                     \x20      heather export-k0 [-L <dir>]... [--cache] [--cache-dir <dir>] [-o <file.k0>] [--bin] [--emit-k0-5 <elf>] [--root <decl>]... [--check] [--strict] [--fuel <n>] [--allow-refused] <path>...\n\
-                     \x20      heather probe [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--min-lines <n>] [--max-depth <n>] [--timeout-ms <ms>] [--max-requests <n>] [--ladder <t1,t2,...>] [--only <decl>[,<decl>...]] [--json <file>] [--apply] <file-or-dir>...\n\
-                     \x20      heather web-bundle [-L <dir>]... [--cache-dir <dir>] -o <out-dir> <file-or-dir>...\n\
-                     \n\
-                     \x20      Every command also takes --limits <dev | off | memory=<size>,cpu=<seconds>,core=<size>> (or HEATHER_LIMITS):\n\
-                     \x20      resource limits for development runs, off unless asked for (`dev` is memory=8G,cpu=120,core=0).";
+/// The usage lines, written from the declarations (`heather_cli::args`):
+/// the hand-kept list this replaced had drifted from the parsers.
+pub(crate) fn usage_text() -> String {
+    heather_cli::args::help::overview()
+}
 
 fn usage() -> ExitCode {
-    eprintln!("{USAGE}");
+    eprint!("{}", usage_text());
     ExitCode::from(2)
 }
 
@@ -265,8 +343,12 @@ pub(crate) struct Opts {
     /// neither reads nor writes anything and behaves exactly as before.
     pub(crate) cache: bool,
     pub(crate) cache_dir: PathBuf,
-    /// `--json`: structured output for inspection subcommands.
+    /// `--json`: structured output for inspection subcommands; for `check`,
+    /// the same as `--format json`.
     pub(crate) json: bool,
+    /// `--format human|short|json`: how `check` prints its run
+    /// (`report.rs`). Never changes a verdict.
+    pub(crate) format: report::Format,
     /// Fail a check when any proved/computing declaration reaches a user
     /// axiom. The axiom declaration itself is an explicit policy input, not a
     /// violation until something depends on it.
@@ -341,6 +423,94 @@ pub(crate) struct Opts {
     /// on standard input, one after another in one session
     /// ([`build_worker`]). Not for a command line: the scheduler starts it.
     pub(crate) build_worker: bool,
+    /// `--max-output <size>`: print at most this many bytes of diagnostics;
+    /// the run's record keeps them all (`report.rs`, `heather_cli::runs`).
+    pub(crate) max_output: Option<usize>,
+    /// The command line after `heather` (`check …`), for the run's record.
+    pub(crate) argv: Vec<String>,
+    /// `heather goals`: the run prints its open goals (`report.rs`).
+    pub(crate) goals: bool,
+    /// `-e <source>` or `-`: the source, written to a file of its own.
+    pub(crate) scratch: Option<Arc<Scratch>>,
+    /// `--dry-run` and `--diff`, with `--fix`.
+    pub(crate) fix_dry_run: bool,
+    /// `--all-warnings`: print the warnings of imported modules too, not
+    /// only the targets' (`report.rs`).
+    pub(crate) all_warnings: bool,
+    /// `--only-fallback`, which declaration targets add: a module with no
+    /// stored image is checked whole rather than refused.
+    pub(crate) only_fallback: bool,
+    pub(crate) fix_diff: bool,
+    /// `--plan`: say what the check would do, and do nothing.
+    pub(crate) plan: bool,
+}
+
+/// The module `check -e` or `check -` checks (docs/infrastructure/cli-design.md
+/// §7.5): the source in a directory of its own, removed when the run ends,
+/// and shown under the name it was given by rather than its file's.
+pub(crate) struct Scratch {
+    pub(crate) dir: PathBuf,
+    pub(crate) file: String,
+    pub(crate) shown: &'static str,
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        // Shared by every copy of the options: the directory goes with the
+        // last.
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// The scratch module's stem: what `import` would call it, so not a name the
+/// library's search answers.
+const SCRATCH_MODULE: &str = "scratch_input";
+
+/// `-e <source>`, `-`, and the `--import`s they take, as the scratch module
+/// a run checks; `None` when the line has neither. The imports are written
+/// ahead of the source on its first line, so every later line keeps its
+/// number.
+fn scratch_source(source: Option<String>, stdin: bool, imports: &[String], files: &[String], opts: &Opts) -> Result<Option<Scratch>, String> {
+    let (src, shown) = match (source, stdin) {
+        (Some(_), true) => return Err("`-e` and `-` each give the source to check: pass one".into()),
+        (Some(src), false) => (src, "<-e>"),
+        (None, true) => {
+            let mut src = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut src).map_err(|e| format!("cannot read stdin: {e}"))?;
+            (src, "<stdin>")
+        }
+        (None, false) if imports.is_empty() => return Ok(None),
+        (None, false) => return Err("`--import` names what the source of `-e` or `-` imports: pass one of them".into()),
+    };
+    if !files.is_empty() {
+        return Err(format!("`{shown}` is checked on its own: drop the other targets ({})", files.join(", ")));
+    }
+    if opts.fix {
+        return Err(format!("`--fix` edits files, and `{shown}` is not one"));
+    }
+    if opts.only.is_some() {
+        return Err(format!("`--only` picks declarations of a file a check has seen before; `{shown}` is checked whole"));
+    }
+    if let Some(bad) = imports.iter().find(|m| !m.chars().all(|c| c.is_alphanumeric() || c == '_') || m.starts_with(|c: char| c.is_ascii_digit())) {
+        return Err(format!("`--import {bad}`: a module is named by its stem, such as `list`"));
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("heather-scratch-{}-{stamp}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot write {}: {e}", dir.display()))?;
+    let scratch = Scratch { file: dir.join(SCRATCH_MODULE).with_extension("hthr").display().to_string(), dir, shown };
+    let prefix: String = imports.iter().map(|m| format!("import {m}; ")).collect();
+    std::fs::write(&scratch.file, format!("{prefix}{src}")).map_err(|e| format!("cannot write {}: {e}", scratch.file))?;
+    Ok(Some(scratch))
+}
+
+/// How a run shows a module's path: under the name its source was given by
+/// for the scratch module, else as [`display_path`] reads it against the
+/// root it was named by.
+fn shown_path(opts: &Opts, module_path: &Path, root_arg: &str) -> String {
+    match &opts.scratch {
+        Some(s) if module_path == Path::new(&s.file) || Path::new(&s.file).canonicalize().is_ok_and(|c| c == module_path) => s.shown.to_string(),
+        _ => display_path(module_path, root_arg),
+    }
 }
 
 /// `-L <dir>` (repeatable) and the cache flags may appear before, after or
@@ -350,12 +520,19 @@ fn parse_check_args(args: &[String]) -> Result<(Opts, Vec<String>), String> {
     parse_check_args_in(args, Path::new("."))
 }
 
+/// A `--max-output` size, in bytes.
+fn output_size(text: &str) -> Result<usize, String> {
+    let n = heather_cli::config::parse_size(text).map_err(|e| format!("`--max-output`: {e}"))?;
+    Ok(usize::try_from(n).unwrap_or(usize::MAX))
+}
+
 pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, Vec<String>), String> {
     let mut opts = Opts {
         search: Vec::new(),
         cache: false,
         cache_dir: heather_cache::default_dir(),
         json: false,
+        format: report::Format::Human,
         deny_axioms: false,
         review: false,
         fix: false,
@@ -372,178 +549,152 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
         build_first: Vec::new(),
         unbuilt: false,
         build_worker: false,
+        max_output: None,
+        argv: std::iter::once("check".to_string()).chain(args.iter().cloned()).collect(),
+        goals: false,
+        scratch: None,
+        fix_dry_run: false,
+        all_warnings: false,
+        only_fallback: false,
+        fix_diff: false,
+        plan: false,
     };
+    // The words are read by the spec (`heather_cli::args`): `check`'s
+    // declaration says which flags exist and which take a value, in every
+    // spelling (`--x v`, `--x=v`, `-L<dir>`, an alias). What each one means
+    // is this loop's. The front door has already refused a bad line; this
+    // reading also serves lines that reach it another way (the daemon's
+    // forwarded requests, `watch`, `web-bundle`).
+    let matches = heather_cli::args::read(vec![&heather_cli::args::spec::CHECK], args).map_err(|e| e.message)?;
     let mut files = Vec::new();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if let Some(dir) = a.strip_prefix("-L") {
-            let dir = if dir.is_empty() {
-                it.next().ok_or("`-L` needs a directory")?.clone()
-            } else {
-                dir.to_string()
-            };
-            let p = PathBuf::from(&dir);
-            let p = if p.is_absolute() || cwd == Path::new(".") { p } else { cwd.join(p) };
-            opts.search.push(p);
-            continue;
-        }
-        if a == "--daemon" || a == "--no-daemon" {
-            continue;
-        }
-        if let Some(rest) = a.strip_prefix("--socket") {
-            if rest.is_empty() {
-                let _ = it.next().ok_or("`--socket` needs a path")?;
-            } else if !rest.starts_with('=') {
-                return Err(format!("unknown option `{a}`"));
-            }
-            continue;
-        }
-        if a == "--cache" {
-            opts.cache = true;
-            continue;
-        }
-        if a == "--json" {
-            opts.json = true;
-            continue;
-        }
-        if a == "--accept-stale-images" {
-            opts.cache = true;
-            opts.images = ImageFreshness::AcceptStale;
-            continue;
-        }
-        if let Some(rest) = a.strip_prefix("--kernel-workers") {
-            let spec = match rest.strip_prefix('=') {
-                Some(n) if !n.is_empty() => n.to_string(),
-                _ if rest.is_empty() => {
-                    it.next().ok_or("`--kernel-workers` needs a count")?.clone()
+    let mut format_given = false;
+    let mut source: Option<String> = None;
+    let mut stdin = false;
+    let mut imports: Vec<String> = Vec::new();
+    for item in &matches.items {
+        let (name, value) = match item {
+            heather_cli::args::Item::Positional(p) if p == "-" => {
+                if stdin {
+                    return Err("`-` reads stdin once: name it once".into());
                 }
-                _ => return Err(format!("unknown option `{a}`")),
-            };
-            let n: usize = spec
-                .parse()
-                .map_err(|_| "`--kernel-workers` needs a positive integer".to_string())?;
-            if n == 0 {
-                return Err("`--kernel-workers` needs a positive integer".into());
+                stdin = true;
+                continue;
             }
-            opts.kernel_workers = Some(n);
-            continue;
-        }
-        if a == "--deny-axioms" {
-            opts.deny_axioms = true;
-            continue;
-        }
-        if a == "--review" {
-            opts.review = true;
-            continue;
-        }
-        if a == "--fix" {
-            opts.fix = true;
-            continue;
-        }
-        if a == "--meaning-check" {
-            opts.meaning_check = true;
-            continue;
-        }
-        if let Some(rest) = a.strip_prefix("--world") {
-            let dir = match rest.strip_prefix('=') {
-                Some(d) if !d.is_empty() => d.to_string(),
-                _ if rest.is_empty() => it.next().ok_or("`--world` needs a directory")?.clone(),
-                _ => return Err(format!("unknown option `{a}`")),
-            };
-            opts.world = Some(PathBuf::from(dir));
-            continue;
-        }
-        if a == "--expectations" {
-            opts.expectations = true;
-            continue;
-        }
-        if let Some(rest) = a.strip_prefix("--build-jobs") {
-            let spec = match rest.strip_prefix('=') {
-                Some(n) if !n.is_empty() => n.to_string(),
-                _ if rest.is_empty() => it.next().ok_or("`--build-jobs` needs a count")?.clone(),
-                _ => return Err(format!("unknown option `{a}`")),
-            };
-            match spec.parse::<usize>() {
+            heather_cli::args::Item::Positional(p) => {
+                files.push(p.clone());
+                continue;
+            }
+            heather_cli::args::Item::DoubleDash => continue,
+            heather_cli::args::Item::Flag { flag, value } => (flag.name, value.as_deref().unwrap_or("")),
+        };
+        match name {
+            "-L" => {
+                let p = PathBuf::from(value);
+                let p = if p.is_absolute() || cwd == Path::new(".") { p } else { cwd.join(p) };
+                opts.search.push(p);
+            }
+            // The daemon's client reads these; the resource rail is the
+            // process's own (`limits.rs`).
+            "--daemon" | "--no-daemon" | "--socket" | "--limits" => {}
+            "--cache" => opts.cache = true,
+            "--json" => {
+                opts.json = true;
+                opts.format = report::Format::Json;
+                format_given = true;
+            }
+            "--format" => {
+                opts.format = report::Format::parse(value)?;
+                format_given = true;
+            }
+            "--max-output" => opts.max_output = Some(output_size(value)?),
+            "--accept-stale-images" => {
+                opts.cache = true;
+                opts.images = ImageFreshness::AcceptStale;
+            }
+            "--kernel-workers" => match value.parse::<usize>() {
+                Ok(n) if n > 0 => opts.kernel_workers = Some(n),
+                _ => return Err("`--kernel-workers` needs a positive integer".into()),
+            },
+            "--deny-axioms" => opts.deny_axioms = true,
+            "--review" => opts.review = true,
+            "--all-warnings" => opts.all_warnings = true,
+            "--only-fallback" => opts.only_fallback = true,
+            "--fix" => opts.fix = true,
+            "--dry-run" => opts.fix_dry_run = true,
+            "--plan" => opts.plan = true,
+            "--diff" => opts.fix_diff = true,
+            "--meaning-check" => opts.meaning_check = true,
+            "--world" => opts.world = Some(PathBuf::from(value)),
+            "--expectations" => opts.expectations = true,
+            "--build-jobs" => match value.parse::<usize>() {
                 Ok(n) if n > 0 => opts.build_jobs = Some(n),
                 _ => return Err("`--build-jobs` needs a positive integer".into()),
-            }
-            continue;
-        }
-        if a == "--build-only" {
-            opts.build_only = true;
-            continue;
-        }
-        if a == "--build-first" {
-            opts.build_first.push(PathBuf::from(it.next().ok_or("`--build-first` needs a directory")?));
-            continue;
-        }
-        if a == "--build-times" {
-            opts.build_times = Some(PathBuf::from(it.next().ok_or("`--build-times` needs a file")?));
-            continue;
-        }
-        if a == "--unbuilt" {
-            opts.unbuilt = true;
-            continue;
-        }
-        if a == "--build-worker" {
-            opts.build_worker = true;
-            continue;
-        }
-        if let Some(rest) = a.strip_prefix("--only") {
-            let spec = match rest.strip_prefix('=') {
-                Some(d) if !d.is_empty() => d.to_string(),
-                _ if rest.is_empty() => it.next().ok_or("`--only` needs a declaration name")?.clone(),
-                _ => return Err(format!("unknown option `{a}`")),
-            };
-            let names: Vec<String> = spec.split(',').map(str::trim).filter(|n| !n.is_empty()).map(String::from).collect();
-            if names.is_empty() {
-                return Err("`--only` needs a declaration name".into());
-            }
-            opts.only.get_or_insert_with(Vec::new).extend(names);
-            continue;
-        }
-        // `--item-timings` is the spelling the native commands grew
-        // first; it is the same flag and writes the same table.
-        if let Some(rest) = a.strip_prefix("--timings").or_else(|| a.strip_prefix("--item-timings"))
-        {
-            let spec = match rest.strip_prefix('=') {
-                Some(d) if !d.is_empty() => d.to_string(),
-                _ if rest.is_empty() => it.next().ok_or("`--timings` needs a file")?.clone(),
-                _ => return Err(format!("unknown option `{a}`")),
-            };
-            opts.timings = Some(stats::Dest::parse(&spec));
-            continue;
-        }
-        // `--cache-dir` implies `--cache`: naming a cache and not using it is
-        // never what anyone meant.
-        if let Some(rest) = a.strip_prefix("--cache-dir") {
-            let dir = match rest.strip_prefix('=') {
-                Some(d) if !d.is_empty() => d.to_string(),
-                _ if rest.is_empty() => {
-                    it.next().ok_or("`--cache-dir` needs a directory")?.clone()
+            },
+            "--build-only" => opts.build_only = true,
+            "--build-first" => opts.build_first.push(PathBuf::from(value)),
+            "--build-times" => opts.build_times = Some(PathBuf::from(value)),
+            "--unbuilt" => opts.unbuilt = true,
+            "--build-worker" => opts.build_worker = true,
+            "-e" => source = Some(value.to_string()),
+            "--import" => imports.extend(value.split(',').map(str::trim).filter(|m| !m.is_empty()).map(String::from)),
+            "--only" => {
+                let names: Vec<String> = value.split(',').map(str::trim).filter(|n| !n.is_empty()).map(String::from).collect();
+                if names.is_empty() {
+                    return Err("`--only` needs a declaration name".into());
                 }
-                _ => return Err(format!("unknown option `{a}`")),
-            };
-            opts.cache_dir = PathBuf::from(dir);
-            opts.cache = true;
-            continue;
+                opts.only.get_or_insert_with(Vec::new).extend(names);
+            }
+            // `--item-timings`, the spelling the native commands grew
+            // first, reaches here as `--timings`: the spec names it an alias.
+            "--timings" => opts.timings = Some(stats::Dest::parse(value)),
+            // `--cache-dir` implies `--cache`: naming a cache and not using it
+            // is never what anyone meant.
+            "--cache-dir" => {
+                opts.cache_dir = PathBuf::from(value);
+                opts.cache = true;
+            }
+            other => return Err(format!("unknown option `{other}`")),
         }
-        if a.starts_with('-') {
-            return Err(format!("unknown option `{a}`"));
-        }
-        files.push(a.clone());
     }
     // The standard library, then the rest of `lib/` (the native compiler,
     // certgen), as the native builder and the editor search: modules there
     // import each other across folders. The lint profile keys on `lib/std`
     // alone.
+    //
+    // Inside a workspace (`.heather/config.toml`, found from `cwd`) its
+    // `[paths] search` replaces that default, joined to the workspace's
+    // root, so a run means the same from any directory of the checkout; its
+    // `[defaults]` give `--kernel-workers` and `--format` where neither the
+    // line nor the environment does. The daemon reads the client's `cwd`
+    // here, so it finds the client's workspace.
+    let workspace = heather_cli::config::workspace(cwd);
     if opts.search.is_empty() {
-        for dir in [DEFAULT_LIB, DEFAULT_LIB_ROOT] {
-            let p = if cwd == Path::new(".") { PathBuf::from(dir) } else { cwd.join(dir) };
-            if p.is_dir() {
-                opts.search.push(p);
-            }
+        opts.search = heather_cli::config::default_search(cwd, workspace.as_ref());
+    }
+    if opts.kernel_workers.is_none() && std::env::var_os("HEATHER_KERNEL_WORKERS").is_none() {
+        opts.kernel_workers = workspace.as_ref().and_then(|w| w.defaults.kernel_workers);
+    }
+    if !format_given && !opts.fix {
+        let configured = workspace.as_ref().and_then(|w| w.defaults.format.clone())
+            .or_else(|| heather_cli::config::user().ok().flatten().and_then(|u| u.format));
+        if let Some(f) = configured {
+            opts.format = report::Format::parse(&f)?;
         }
+    }
+    if opts.max_output.is_none()
+        && let Some(m) = workspace.as_ref().and_then(|w| w.defaults.max_output.as_deref())
+    {
+        opts.max_output = Some(output_size(m)?);
+    }
+    if let Some(scratch) = scratch_source(source, stdin, &imports, &files, &opts)? {
+        files.push(scratch.file.clone());
+        opts.scratch = Some(Arc::new(scratch));
+    }
+    if (opts.fix_dry_run || opts.fix_diff) && !opts.fix {
+        return Err("`--dry-run` and `--diff` are for `--fix` (or `heather fix`)".into());
+    }
+    if opts.fix && opts.format != report::Format::Human {
+        return Err("`--fix` reports in the human format: drop `--format`".into());
     }
     if opts.build_jobs.is_some() && !opts.cache {
         return Err("`--build-jobs` builds module images: pass `--cache` (or `--cache-dir`)".into());
@@ -572,10 +723,19 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
     if opts.unbuilt {
         return unbuilt(opts, files);
     }
+    if opts.plan {
+        return plan(opts, files);
+    }
     let stderr_color = color::stderr_enabled();
     let (code, mut pending_fixes) = check_pass(opts, files);
     if !opts.fix || code != ExitCode::SUCCESS || pending_fixes.is_empty() {
+        if opts.fix && code == ExitCode::SUCCESS {
+            println!("fix: nothing to fix");
+        }
         return code;
+    }
+    if opts.fix_dry_run {
+        return fix_dry_run(opts, &pending_fixes);
     }
 
     const MAX_FIX_PASSES: usize = 6;
@@ -631,10 +791,7 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
         passes += 1;
         total_applied += pass_applied;
         last_skipped = pass_skipped;
-        let modified_files: Vec<String> = modified_this_pass
-            .iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
+        let modified_files: Vec<String> = modified_this_pass.iter().map(|p| relative_to_cwd(p)).collect();
         let (recheck, next_pending) = check_pass(&recheck_opts, &modified_files);
         if recheck != ExitCode::SUCCESS {
             for (file_path, orig_src) in &originals {
@@ -670,6 +827,12 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
         } else {
             String::new()
         };
+        if opts.fix_diff {
+            for (path, orig) in &originals {
+                let now = std::fs::read_to_string(path).unwrap_or_default();
+                print!("{}", heather_cli::diff::unified(orig, &now, &relative_to_cwd(path)));
+            }
+        }
         println!(
             "fix: applied {total_applied} fix{} in {} file{}{pass_note} (re-checked ok){deferred}",
             if total_applied == 1 { "" } else { "es" },
@@ -678,6 +841,66 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
         );
     }
     ExitCode::SUCCESS
+}
+
+/// `fix --dry-run`: what the first pass would write, file by file (as a
+/// diff under `--diff`), with nothing written. Later passes depend on the
+/// re-check of this one's text, so they are not forecast.
+fn fix_dry_run(opts: &Opts, pending: &PendingFixes) -> ExitCode {
+    let (mut fixes, mut files) = (0usize, 0usize);
+    for (path, (src, edits)) in pending {
+        match fix::apply_fixes(src, edits) {
+            Ok(applied) if applied.text != *src => {
+                fixes += applied.applied;
+                files += 1;
+                let shown = relative_to_cwd(path);
+                if opts.fix_diff {
+                    print!("{}", heather_cli::diff::unified(src, &applied.text, &shown));
+                } else {
+                    println!("fix: would apply {} fix{} to {shown}", applied.applied, if applied.applied == 1 { "" } else { "es" });
+                }
+            }
+            Ok(_) => {}
+            Err(msg) => {
+                eprintln!("{}: {}: {msg}", color::error_label(color::stderr_enabled()), path.display());
+                return ExitCode::from(1);
+            }
+        }
+    }
+    println!(
+        "fix: would apply {fixes} fix{} in {files} file{} (dry run: nothing written)",
+        if fixes == 1 { "" } else { "es" },
+        if files == 1 { "" } else { "s" },
+    );
+    ExitCode::SUCCESS
+}
+
+/// A path as the user would type it here.
+fn relative_to_cwd(path: &Path) -> String {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    canonical.strip_prefix(&cwd).map(|p| p.display().to_string()).unwrap_or_else(|_| path.display().to_string())
+}
+
+/// The run's record (`heather_cli::runs`), for a check a person or an agent
+/// asked for: not for `--build-jobs`' workers, nor for `--unbuilt`'s
+/// question, which the test runner asks many times a run.
+pub(crate) fn start_record(opts: &Opts, cwd: &Path) -> Option<heather_cli::runs::Record> {
+    if opts.build_worker || opts.unbuilt {
+        return None;
+    }
+    let timings = match &opts.timings {
+        Some(stats::Dest::File(path)) => Some(path.as_path()),
+        _ => None,
+    };
+    let here;
+    let cwd = if cwd == Path::new(".") {
+        here = std::env::current_dir().ok()?;
+        here.as_path()
+    } else {
+        cwd
+    };
+    heather_cli::runs::Record::start(cwd, &opts.argv, env_cmd::settings_json(cwd), timings)
 }
 
 fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
@@ -701,10 +924,26 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
     // roots have in common is checked once. Loading says out loud when it
     // threw an existing file away (a stale kernel, a corrupted file) — the
     // one thing a cache must never do is quietly do nothing.
+    let (mut stdout, mut stderr) = (std::io::stdout(), std::io::stderr());
+    let record = start_record(opts, Path::new("."));
+    rails::set_run(
+        match opts.format {
+            report::Format::Human => rails::FORMAT_HUMAN,
+            report::Format::Short => rails::FORMAT_SHORT,
+            report::Format::Json => rails::FORMAT_JSON,
+        },
+        record.as_ref().map(|r| (r.dir.clone(), r.id.clone())),
+    );
+    let mut report =
+        report::Reporter::new(opts.format, &mut stdout, &mut stderr, (stdout_color, stderr_color), "process")
+            .with_record(record)
+            .with_max_output(opts.max_output)
+            .with_all_warnings(opts.all_warnings)
+            .with_goals(opts.goals);
     let cache = opts.cache.then(|| {
         let (c, rejected) = Cache::open(opts.cache_dir.clone());
         if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
-            eprintln!("{msg}");
+            report.notice(&msg);
         }
         Arc::new(c)
     });
@@ -726,10 +965,8 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
         let mut elab = match Elaborator::with_prelude() {
             Ok(e) => e,
             Err(e) => {
-                eprintln!(
-                    "{}: the prelude failed to check: {e}",
-                    color::internal_error_label(stderr_color)
-                );
+                report.error("elab/internal", &format!("the prelude failed to check: {e}"));
+                report.end(2);
                 return (ExitCode::from(2), PendingFixes::new());
             }
         };
@@ -769,7 +1006,8 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
         let roots = match roots_for_path(root_path, &search) {
             Ok(roots) => roots,
             Err(msg) => {
-                eprintln!("{}: {msg}", color::error_label(stderr_color));
+                report.error(loader::load_code(&msg), &msg);
+                report.end(2);
                 return (ExitCode::from(2), PendingFixes::new());
             }
         };
@@ -786,7 +1024,8 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
         let graph = match loaded {
             Ok(g) => g,
             Err(e) => {
-                eprintln!("{}: {}", color::error_label(stderr_color), e.msg);
+                report.error(e.code(), &e.msg);
+                report.end(2);
                 return (ExitCode::from(2), PendingFixes::new());
             }
         };
@@ -818,9 +1057,11 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                 map.entry(module).or_default().insert(name);
                 map
             });
+        let only_modules: Vec<String> = only.keys().cloned().collect();
         let mut semantic = SemanticSession::new(opts.cache.then(|| opts.cache_dir.clone()))
             .with_freshness(opts.images)
             .with_only(only)
+            .with_only_fallback(opts.only_fallback)
             .with_force_fresh(
                 opts.review
                     .then(|| modules.last().map(|m| m.name.clone()))
@@ -835,6 +1076,11 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
         }
         let mut forced_items = 0;
         let mut refusals_matched = 0;
+        // Modules `--only` named that had no image to probe, checked whole
+        // instead (`--only-fallback`): a run in which every one was is a
+        // whole check, and its verdict says so.
+        let only_modules: Vec<String> = only_modules;
+        let mut checked_whole: std::collections::BTreeSet<String> = Default::default();
         // `HEATHER_VALUE_METRICS`: print the kernel's value-machine counters
         // per module (meaningful with the `value-metrics` feature; zeros
         // otherwise). Observational only — it cannot change a verdict.
@@ -889,7 +1135,10 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
             modules.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
         let mut emit_outcome = |m: &loader::Module, outcome: heather_cli::semantic::ModuleOutcome, blocked: bool| {
             for notice in &outcome.notices {
-                eprintln!("{notice}");
+                if notice.kind == heather_cli::semantic::CacheNoticeKind::CheckedWhole {
+                    checked_whole.insert(notice.module.clone());
+                }
+                report.cache_notice(notice);
             }
             forced_items += outcome.forced_items;
             // A module refused for its import's failure is not checked, and
@@ -924,9 +1173,10 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
             if !opts.review {
                 warns.retain(|w| !w.lint.is_review_only());
             }
+            let canonical = m.path.canonicalize().unwrap_or_else(|_| m.path.clone());
+            let target = target_paths.contains(&canonical);
             if opts.fix && errs.is_empty() {
-                let canonical = m.path.canonicalize().unwrap_or_else(|_| m.path.clone());
-                if target_paths.contains(&canonical) {
+                if target {
                     let fixes: Vec<heather_elab::LintFix> =
                         warns.iter().filter_map(|w| w.fix.clone()).collect();
                     if !fixes.is_empty() {
@@ -938,61 +1188,12 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                     }
                 }
             }
-            if !warns.is_empty() {
-                let shown = display_path(&m.path, path);
-                for w in &warns {
-                    eprint!(
-                        "{}",
-                        color::diagnostic(
-                            &w.render_snippet(&m.src, &shown),
-                            color::Severity::Warning,
-                            stderr_color,
-                        )
-                    );
-                    eprintln!();
-                }
-                let n = warns.len();
-                let count = format!("{n} warning{}", if n == 1 { "" } else { "s" });
-                eprintln!("{shown}: {}", color::warning_count(&count, stderr_color));
-            }
-            if errs.is_empty() {
-                return;
-            }
-            root_ok = false;
-            failed = true;
             // Rendered against the module's own source and its own path: an
             // error in an imported file is that file's error.
-            let shown = display_path(&m.path, path);
-            // One source span elaborated for several declarations reports its
-            // error once per declaration: a `section` head binder is spliced
-            // into every member (docs/language/sections-design.md §5.3), a class field's
-            // type into every projection. Identical renderings are shown once,
-            // with their count.
-            let mut distinct: Vec<(String, usize)> = Vec::new();
-            for e in &errs {
-                let text = e.render_snippet(&m.src, &shown);
-                match distinct.iter_mut().find(|(t, _)| *t == text) {
-                    Some((_, k)) => *k += 1,
-                    None => distinct.push((text, 1)),
-                }
-            }
-            for (i, (text, k)) in distinct.iter().enumerate() {
-                if i > 0 {
-                    eprintln!();
-                }
-                eprint!("{}", color::diagnostic(text, color::Severity::Error, stderr_color));
-                if *k > 1 {
-                    eprintln!("  = this error was reported {k} times at this span, once per declaration elaborating it");
-                }
-            }
-            let n = distinct.len();
-            let count = format!("{n} error{}", if n == 1 { "" } else { "s" });
-            eprintln!("\n{shown}: {}", color::error_count(&count, stderr_color));
-            if let Some(n) = hint {
-                eprintln!(
-                    "{shown}: {n} `// expect-error` directive{} here; `heather check --expectations` reads them",
-                    if n == 1 { "" } else { "s" },
-                );
+            report.module(&shown_path(opts, &m.path, path), &m.src, &errs, &warns, !target, hint);
+            if !errs.is_empty() {
+                root_ok = false;
+                failed = true;
             }
         };
 
@@ -1216,10 +1417,12 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
             if !unmet.is_empty() {
                 root_ok = false;
                 failed = true;
-                eprintln!(
-                    "{}: --only named {} that no module of the closure declares",
-                    color::error_label(stderr_color),
-                    unmet.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", "),
+                report.error(
+                    "check/only-unmet",
+                    &format!(
+                        "--only named {} that no module of the closure declares",
+                        unmet.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", "),
+                    ),
                 );
             }
         }
@@ -1228,81 +1431,57 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
             if !violations.is_empty() {
                 root_ok = false;
                 failed = true;
-                for report in violations {
-                    let names = report
+                for violation in violations {
+                    let names = violation
                         .axioms
                         .iter()
                         .map(|a| a.axiom.as_str())
                         .collect::<Vec<_>>()
                         .join(", ");
-                    eprintln!(
-                        "{}: `{}` depends on forbidden axiom{} {names}",
-                        color::error_label(stderr_color),
-                        report.target,
-                        if report.axioms.len() == 1 { "" } else { "s" },
+                    report.error(
+                        "check/forbidden-axiom",
+                        &format!(
+                            "`{}` depends on forbidden axiom{} {names}",
+                            violation.target,
+                            if violation.axioms.len() == 1 { "" } else { "s" },
+                        ),
                     );
                 }
             }
         }
-        // A green line that leaned on directives says how many refusals it
-        // matched, so it never reads like a file where everything checked.
-        let refusals = match refusals_matched {
-            0 => String::new(),
-            n => format!(", {n} expected refusal{} matched", if n == 1 { "" } else { "s" }),
+        let cache_counts = match (&cache, before) {
+            (Some(c), Some(before)) => {
+                let n = c.counts().since(&before);
+                Some(report::CacheCounts {
+                    kernel_checked: n.checked,
+                    from_cache: n.hits,
+                    modules_replayed: semantic.hits(),
+                    relocated: semantic.relocated(),
+                    vouched_whole: n.replay_hits,
+                    resident: 0,
+                })
+            }
+            _ => None,
         };
-        if root_ok && opts.only.is_some() {
-            // Reserved wording, like `(cache)`: a `--only` run never reads
-            // as a check of the module (`docs/infrastructure/check-only-design.md` §3).
-            println!(
-                "{path}: {} (only) — {} declaration{} elaborated for --only, {} replayed{refusals}",
-                color::success("ok", stdout_color),
-                forced_items,
-                if forced_items == 1 { "" } else { "s" },
-                semantic.replayed_items(),
-            );
-        } else if root_ok {
-            match (&cache, before) {
-                // The bare `ok` is reserved for a full check, so a green line
-                // from a cached run can never be mistaken for one — and a gate
-                // can mechanically demand the absence of `(cache)`.
-                (Some(c), Some(before)) => {
-                    let n = c.counts().since(&before);
-                    // Modules moved onto a changed world are replays too,
-                    // and said so only when there are any
-                    // (`docs/infrastructure/module-interface-cutoff-design.md`).
-                    let relocated = match semantic.relocated() {
-                        0 => String::new(),
-                        k => format!(" ({k} moved onto a changed dependency world)"),
-                    };
-                    // A replay a stored verdict vouched for whole asked
-                    // nothing about its declarations
-                    // (`docs/infrastructure/module-dag-design.md` §13).
-                    let relocated = match n.replay_hits {
-                        0 => relocated,
-                        k => format!("{relocated} ({k} vouched for whole)"),
-                    };
-                    println!(
-                        "{path}: {} (cache) — {} declaration{} kernel-checked, {} accepted \
-                         from cache, {} semantic module{} replayed{relocated}, {} declaration{} \
-                         replayed after an edit{refusals}",
-                        color::success("ok", stdout_color),
-                        n.checked,
-                        if n.checked == 1 { "" } else { "s" },
-                        n.hits,
-                        semantic.hits(),
-                        if semantic.hits() == 1 { "" } else { "s" },
-                        semantic.replayed_items(),
-                        if semantic.replayed_items() == 1 { "" } else { "s" },
-                    );
-                }
-                _ if refusals_matched > 0 => println!(
-                    "{path}: {} — {}",
-                    color::success("ok", stdout_color),
-                    &refusals[2..],
-                ),
-                _ => println!("{path}: {}", color::success("ok", stdout_color)),
-            }
-        }
+        let shown_root = match &opts.scratch {
+            Some(s) if s.file == *path => s.shown,
+            _ => path.as_str(),
+        };
+        report.verdict(&report::Verdict {
+            path: shown_root,
+            ok: root_ok,
+            only: opts.only.is_some() && !only_modules.iter().all(|m| checked_whole.contains(m)),
+            forced_items,
+            replayed_items: semantic.replayed_items(),
+            expected_refusals: refusals_matched,
+            cache: cache_counts,
+                stale_images: opts.images == ImageFreshness::AcceptStale,
+                decls: semantic
+                    .only_statuses()
+                    .into_iter()
+                    .map(|(module, name, status)| (format!("{module}::{name}"), status.as_str()))
+                    .collect(),
+            });
     }
     // Dumped before the cache is saved, and unconditionally: a run that ends
     // in diagnostics is exactly when attribution is consulted.
@@ -1310,7 +1489,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
     if let Some(dest) = &opts.timings
         && let Err(e) = stats::dump(dest, &stats::take_rows())
     {
-        eprintln!("timings: could not write: {e}");
+        report.notice(&format!("timings: could not write: {e}"));
     }
     if let Some(c) = &cache
         && let Err(e) = c.save()
@@ -1318,9 +1497,32 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
         // Not a check failure: the answer stands, only the next run pays for
         // it again. Loud anyway, since a cache that silently never persists
         // looks exactly like a cache that never helps.
-        eprintln!("cache: could not write {}: {e}", opts.cache_dir.display());
+        report.notice(&format!("cache: could not write {}: {e}", opts.cache_dir.display()));
     }
-    (ExitCode::from(if failed { 1 } else { 0 }), pending_fixes)
+    let code = if failed { 1 } else { 0 };
+    report.end(code);
+    (ExitCode::from(code), pending_fixes)
+}
+
+/// `heather explain [<code>]` (`heather_cli::explain`): a code's page, or
+/// every code; on stdout, as help is.
+fn explain(args: &[String]) -> ExitCode {
+    match args.first() {
+        None => {
+            print!("{}", heather_cli::explain::list());
+            ExitCode::SUCCESS
+        }
+        Some(code) => match heather_cli::explain::explain(code) {
+            Ok(page) => {
+                print!("{page}");
+                ExitCode::SUCCESS
+            }
+            Err(refusal) => {
+                eprint!("{}", color::cli_error(&refusal.render(), color::stderr_enabled()));
+                ExitCode::from(2)
+            }
+        },
+    }
 }
 
 /// Populate an elaborator for a read-only inspection command. These commands
@@ -2081,6 +2283,106 @@ fn unbuilt(opts: &Opts, files: &[String]) -> ExitCode {
         }
     }
     ExitCode::from(if missing.is_empty() { 0 } else { 1 })
+}
+
+/// `check --plan` (docs/infrastructure/cli-design.md §7.6): the modules
+/// the check would load, how many would replay from the store under this
+/// line's image policy and how many be elaborated (and how many the other
+/// policies would replay), the cost of the last recorded check of the same
+/// targets, and this run's CPU rail. Elaborates nothing; the numbers of an
+/// earlier run are an estimate, said as one.
+fn plan(opts: &Opts, files: &[String]) -> ExitCode {
+    use heather_cli::semantic::{BuildPlan, BuildState};
+    let stderr_color = color::stderr_enabled();
+    let mut modules: Vec<loader::Module> = Vec::new();
+    for path in files {
+        let root_path = Path::new(path);
+        let search = search_for_path(root_path, &opts.search);
+        let loaded = roots_for_path(root_path, &search).and_then(|roots| {
+            let refs = roots.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+            loader::load_many(&refs, &search).map_err(|e| e.msg)
+        });
+        match loaded {
+            Ok(ms) => {
+                for m in ms {
+                    if !modules.iter().any(|seen| seen.name == m.name) {
+                        modules.push(m);
+                    }
+                }
+            }
+            Err(msg) => {
+                eprintln!("{}: {msg}", color::error_label(stderr_color));
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let total = modules.len();
+    let replayed = |dir: &Path, freshness: ImageFreshness| {
+        let plan = BuildPlan::new(dir.to_path_buf(), freshness, modules.clone());
+        (0..total).filter(|&i| plan.state(i) == BuildState::Built).count()
+    };
+    let policy = match (opts.cache, opts.images) {
+        (false, _) => "no `--cache`: every module elaborated, every declaration kernel-checked",
+        (true, ImageFreshness::Exact) => "`--cache`: images this build wrote",
+        (true, ImageFreshness::AcceptStale) => "`--cache --accept-stale-images`: images of any build, kernel-rechecked",
+    };
+    let now = if opts.cache { replayed(&opts.cache_dir, opts.images) } else { 0 };
+    println!("plan: {total} module{} — {now} replayed, {} elaborated ({policy})", if total == 1 { "" } else { "s" }, total - now);
+    if opts.only.is_some() {
+        println!("      `--only`: the named declarations elaborate over their modules' last images; the rest replays");
+    }
+    // What the other policies would replay, from the same store.
+    let store = &opts.cache_dir;
+    if !opts.cache || opts.images == ImageFreshness::Exact {
+        let exact = replayed(store, ImageFreshness::Exact);
+        let stale = replayed(store, ImageFreshness::AcceptStale);
+        if !opts.cache && exact > 0 {
+            println!("help: `-P cached` replays {exact} of them from {}", store.display());
+        }
+        if stale > exact.max(now) {
+            println!("help: `-P inner` replays {stale} (stale images, kernel-rechecked)");
+        }
+    }
+    // The last recorded check of these targets.
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let mut wanted: Vec<String> = files.to_vec();
+    wanted.sort();
+    let last = heather_cli::runs::list(&cwd).ok().and_then(|all| {
+        all.into_iter().rev().find(|r| {
+            let mut paths = r.verdict_paths();
+            paths.sort();
+            paths.dedup();
+            // A run of a few declarations (`--only`) says nothing of a whole check's cost.
+            let argv = r.cmd_field("argv").map(|a| heather_cli::runs::elements(&a)).unwrap_or_default();
+            r.cmd_field("command").as_deref() == Some("check") && r.end.is_some() && paths == wanted
+                && !argv.iter().any(|a| heather_cli::runs::unquote(a).starts_with("--only"))
+        })
+    });
+    let rail = limits::chosen().and_then(|(l, source)| l.cpu.map(|cpu| (cpu, source)));
+    match &last {
+        Some(r) => {
+            let argv: Vec<String> = r.typed().iter().map(|a| heather_cli::args::shell_word(a)).collect();
+            let secs = |ms: u128| if ms < 1000 { format!("{:.2}", ms as f64 / 1000.0) } else { format!("{:.1}", ms as f64 / 1000.0) };
+            let cost = match (r.wall_ms(), r.cpu_ms()) {
+                (Some(w), Some(c)) => format!("{} s, {} CPU-s", secs(w), secs(c)),
+                (Some(w), None) => format!("{} s", secs(w)),
+                _ => "an unknown time".into(),
+            };
+            println!("last:  {} (`heather {}`) took {cost}, exit {}; an estimate, under that run's images",
+                r.id, argv.join(" "), r.exit().map_or("?".into(), |e| e.to_string()));
+            if let (Some((cpu, source)), Some(used)) = (rail, r.cpu_ms())
+                && used >= cpu as u128 * 1000 * 9 / 10
+            {
+                println!("note:  that is at or near this run's CPU rail ({cpu} CPU-s, {}): narrow the targets, \
+                          or raise it (`--limits dev,cpu={}`)", limits::describe_source(source), (used / 1000 * 2).max(cpu as u128 * 2));
+            }
+        }
+        None => println!("last:  no recorded check of these targets here"),
+    }
+    if let Some((cpu, source)) = rail {
+        println!("rail:  {cpu} CPU-s ({})", limits::describe_source(source));
+    }
+    ExitCode::SUCCESS
 }
 
 pub(crate) fn search_for_path(path: &Path, configured: &[PathBuf]) -> Vec<PathBuf> {

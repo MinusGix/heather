@@ -306,7 +306,7 @@ theorem put_at_x<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<B
 
 // A lending to read does not let it be called: the theorem asks that the
 // buffer it stores into is lent to be written.
-// expect-error(kernel): the kernel rejected `put_at_read_only`: NotConvertible
+// expect-error(kernel): the kernel rejected `put_at_read_only` (NotConvertible)
 theorem put_at_read_only<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64),
     stack: Stack<M>(fetch, data), addresses: List<BitVec(64)>, buffers: Buffers(), top: Nat,
     loan: Loan<M>(fetch, data, stack, top, Lending::reading([1], addresses, buffers).spans())):
@@ -647,7 +647,7 @@ theorem beside_stores<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: L
 
 // The control: under the lending to read the storer has no such theorem.
 // Its row asks for buffer 0, which that lending does not let be written.
-// expect-error(kernel): the kernel rejected `beside_stores_read_only`: NotConvertible
+// expect-error(kernel): the kernel rejected `beside_stores_read_only` (NotConvertible)
 theorem beside_stores_read_only<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64),
     stack: Stack<M>(fetch, data), addresses: List<BitVec(64)>, buffers: Buffers(), top: Nat,
     loan: Loan<M>(fetch, data, stack, top, Lending::reading([1, 1], addresses, buffers).spans()),
@@ -880,7 +880,7 @@ fn be_put_program() → Prog {
         .put(Block([CmpRR(Rdx, Rsi)])).put(Jcc(AE, 2))
         .put(Block([MovRR(Rax, Rdx), AddRI8(Rax, b(3))]))
         .put(Block([CmpRR(Rax, Rsi)])).put(Jcc(AE, 4))
-        .put(Block(List::append([MovRI32(Rax, BitVec::ofNat(1))], List::append(settle_code(Rcx, 32), [Bswap32(Rcx), MovRR(R8, Rdi), AddRR(R8, Rdx)]))))
+        .put(Block([MovRI32(Rax, BitVec::ofNat(1)), Alu32Rex(Mov32, Rcx, Rcx), Bswap32(Rcx), MovRR(R8, Rdi), AddRR(R8, Rdx)]))
         .put(asm_dword_store(DwordStore(R8, Rcx))).put(Jmp(5))
         .label(4).put(Block([MovRI32(Rax, BitVec::ofNat(0))]))
         .label(5).put(Jmp(3))

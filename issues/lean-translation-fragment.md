@@ -5,7 +5,7 @@ labels: [translation,metatheory,design,research]
 area: lean-in-heather
 milestone: [lean-fragment]
 created: 2026-10-20
-updated: 2026-10-20
+updated: 2026-12-10
 ---
 
 Owns the roadmap's `lean-fragment` milestone (`docs/roadmap.md`). Minus's
@@ -30,3 +30,4 @@ any code:
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[squashed-termination-evidence]] (`docs/kernel/axiom-provenance-design.md`).
+- 2026-12-10: Horizon 1 (`a6f8b0549`) landed the battle-tested layer-free specification + zero-axiom algorithmic soundness template (`lib/c0/k0_spec.hthr` + `lib/c0/k0_alg.hthr`, `613/613` strictly verified under `scripts/k0-crosscheck --max-level 3`, `diff = 0`) ready to replicate for formalizing `LeanTT` and certified `K0Spec <-> LeanTT` proof translation in Heather (see `docs/kernel/trust-and-bootstrap-status.md` §5).

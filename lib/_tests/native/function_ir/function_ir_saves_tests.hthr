@@ -92,7 +92,7 @@ fn leaf_places() → List<Place> { [Saving(1), Into(R12), Into(Rax)] }
 fn leaf_program() → Prog {
     Start
         .label(1).put(Block([frame_allocate(8)])).keeping(0, [R12])
-        .put(Block([MovRR(R12, Rdi), AddRR(R12, Rsi), MovRR(Rax, R12), AddRR(Rax, Rsi)]))
+        .put(Block([Lea(R12, SibPlain(BRdi, Rsi, Times1)), Lea(Rax, SibPlain(BR12, Rsi, Times1))]))
         .put(Block([])).kept_back(0, [R12]).put(Block([frame_free(8)])).put(Ret)
 }
 
@@ -134,7 +134,7 @@ theorem saved_place_plain(): lost().refused(0, [Saving(1), Into(Rax), Into(R12)]
 fn leaf_two_program() → Prog {
     Start
         .label(1).put(Block([frame_allocate(16)])).keeping(0, [R12, R13])
-        .put(Block([MovRR(R12, Rdi), AddRR(R12, Rsi), MovRR(Rax, R12), AddRR(Rax, Rsi)]))
+        .put(Block([Lea(R12, SibPlain(BRdi, Rsi, Times1)), Lea(Rax, SibPlain(BR12, Rsi, Times1))]))
         .put(Block([])).kept_back(0, [R12, R13]).put(Block([frame_free(16)])).put(Ret)
 }
 theorem leaf_two_lowers(): lower_program([twice_more()], [Saving(2), Into(R12), Into(Rax)]) = Some(leaf_two_program()) { refl }
@@ -189,7 +189,7 @@ fn pair_places() → List<Place> { [Into(Rax), Saving(1), Into(R12), Into(Rax)] 
 fn pair_program() → Prog {
     Start
         .label(1).put(Block([]))
-        .put(Block([MovRR(Rax, Rdi), AddRR(Rax, Rax)]))
+        .put(Block([Lea(Rax, SibPlain(BRdi, Rdi, Times1))]))
         .put(Block([])).put(Block([])).put(Ret)
         .label(2).put(Block([frame_allocate(72)])).keeping(8, [R12])
         .put(Block([MovRR(R12, Rsi)]))

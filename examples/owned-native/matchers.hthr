@@ -1,0 +1,89 @@
+// Regular expressions matched by one certified native routine
+// (lib/std/text/regex/regex_native.hthr, issues/regex-dfa-compiler.md).
+//
+// `regex_run` is compiled once: `heather compile-owned
+// lib/std/text/regex/regex_native.hthr regex_run --asm regex_run.s` writes
+//
+//     uint64_t regex_run(const uint64_t *classes, uint64_t classes_len,
+//                        const uint64_t *words, uint64_t words_len,
+//                        const uint8_t *s, uint64_t s_len);
+//
+// and an expression is its data: the two lists a checked table lays out
+// (`Table::classes`, `Table::flat`; as words, `class_words` and `words`).
+// Here are two expressions, each with its table checked by evaluation and
+// the theorem that the native code, given that table, answers 1 exactly on
+// the byte strings the expression denotes. `heather eval --check` prints
+// the lists a C program embeds (`hex::table().flat()`,
+// `hex::table().classes()`), the kernel having decided each is the term's;
+// `crates/cli/tests/native_owned.rs` does that, links the routine and
+// checks it against C matchers written by hand, and links `hex_run`,
+// `ident_run`, `hex_scan` and `ident_scan` the same way with no tables
+// passed.
+import logic;
+import bool;
+import nat;
+import omega;
+import list;
+import option;
+import bitvec;
+import bitvec_bounds;
+import owned;
+import regex;
+import regex_language;
+import regex_dfa;
+import regex_table;
+import regex_native;
+import regex_longest;
+import regex_utf8;
+import string;
+import utf8;
+import regex_utf8_string;
+import regex_matcher;
+
+// `native_matcher def` matches UTF-8 text: it declares the expression's
+// table over bytes (of `hex::term.utf8()`, lib/std/text/regex/regex_utf8.hthr),
+// its check, its size and the theorem about the native code at it
+// (`hex::native`), each by evaluation, and a self-contained matcher:
+// `hex_run(s)`, an `owned fn` whose two tables are constants laid out in
+// its compiled code, so a C caller passes only the bytes
+// (`uint64_t hex_run(const uint8_t *s, uint64_t s_len);`), and a scanner
+// `hex_scan(s)` reading the same constants: the longest prefix of `s` that
+// spells a match, 0 for none and its length plus one otherwise
+// (lib/std/text/regex/regex_matcher.hthr). An ASCII expression's table is
+// the same as over bytes; `word` reaches past ASCII.
+native_matcher def hex = "[0-9a-f]+";
+native_matcher def ident = "[a-z_][a-z0-9_]*";
+native_matcher def word = "[a-zé€]+";
+
+// What `hex::native` says, restated: given `hex`'s table, the native code
+// answers 1 exactly on the byte strings `[0-9a-f]+`'s translation denotes.
+theorem hex_native(s: List<u8>): regex_run(hex::table().class_words(), hex::table().words(), s) = 1 ↔ hex::term.utf8().Denotes(Regex::codes(s)) { hex::native(s) }
+
+// The table's run is the translation's matcher, on the bytes' codes.
+theorem ident_matches(s: List<u8>): regex_run(ident::table().class_words(), ident::table().words(), s) = (BitVec::ofNat(bit(ident::term.utf8().matches(Regex::codes(s)))): u64) {
+    ident::term.utf8().native_matches(ident::table(), ident::checked(), ident::fits(), s)
+}
+
+// The self-contained matcher, restated: it answers 1 exactly on the UTF-8
+// spellings of the strings `[a-z_][a-z0-9_]*` denotes.
+theorem ident_run_native(s: List<u8>): ident_run(s) = 1 ↔ ident::term.Utf8Of(Regex::codes(s)) { ident::run_native(s) }
+
+// The scanner, restated: for an input shorter than `2^64 - 2` bytes, an
+// answer `k + 1` names a prefix that spells a word `[a-zé€]+` denotes, and
+// no longer prefix does.
+theorem word_scan_names(s: List<u8>, short: s.len() + 2 < U64_MOD, k: Nat, e: word_scan(s).toNat() = k + 1): word::term.Utf8Of(Regex::codes(s).take(k)) {
+    word::scan_accepts(s, short, k, e)
+}
+
+theorem word_scan_longest(s: List<u8>, short: s.len() + 2 < U64_MOD, k: Nat, klen: k <= s.len(), den: word::term.Utf8Of(Regex::codes(s).take(k))):
+    k + 1 <= word_scan(s).toNat()
+{
+    word::scan_maximal(s, short, k, klen, den)
+}
+
+// The same matcher at a `String`: run on its UTF-8 encoding, `word_run`
+// answers 1 exactly when `[a-zé€]+` denotes the string's characters
+// (lib/std/text/regex/regex_utf8_string.hthr).
+theorem word_string(s: String): word_run(encode(s)) = 1 ↔ word::term.Denotes(Regex::char_codes(s.chars)) {
+    word::term.native_string(word_run, word::run_native, s)
+}

@@ -1,7 +1,10 @@
 /target
 # The declaration cache (docs/infrastructure/cache-v1-design.md): per-checkout build state,
 # and content-addressed, so there is nothing in it to share.
-/.heather
+.heather/*
+# …but a workspace's configuration is the repository's: the checkout's and
+# the CLI fixtures' (docs/infrastructure/cli-design.md §5.1).
+!.heather/config.toml
 
 # Locally downloaded research material and third-party source checkouts.
 # Provenance and reconstruction links belong in docs/, not the artifacts here.

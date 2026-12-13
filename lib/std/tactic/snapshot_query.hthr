@@ -1,0 +1,253 @@
+// Pure selection on a single snapshot. A checked miss permits the next
+// candidate. A refusal leaves the choice open for a deeper or live read.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import string;
+import tactic;
+import quotation;
+
+// A pure plan sequences checked reads just like a live tactic sequences
+// requests. Pass the first refusal through without losing its reason.
+fn Checked::and_then<A, B>(self c: Checked<A>, next: A → Checked<B>) → Checked<B> {
+    match c { Refused(why) => Refused(why), Accepted(a) => next(a) }
+}
+
+instance Bind<Checked> { bind := Checked::and_then }
+
+// The handle of a cut node is usable. Reading its head is a separate
+// operation so a missing node can never turn into Handle(0).
+fn SnapInfo::entry(self s: SnapInfo, i: Nat) → Checked<SNode> {
+    match s.nodes.nth(i) {
+        Some(n) => Accepted(n),
+        None => Refused("snapshot: invalid node"),
+    }
+}
+
+fn SnapInfo::inspect(self s: SnapInfo, i: Nat) → Checked<SNode> {
+    let n <- s.entry(i);
+    match n.head {
+        SCut => Refused("snapshot: node was cut"),
+        _ => Accepted(n),
+    }
+}
+
+record SnapQuery<A> { run: SnapInfo → Nat → Checked<Option<A>> }
+
+fn SnapQuery::at_node<A>(self q: SnapQuery<A>, s: SnapInfo, i: Nat) → Checked<Option<A>> {
+    (q.run)(s, i)
+}
+
+fn SnapQuery::at_goal<A>(self q: SnapQuery<A>, s: SnapInfo) → Checked<Option<A>> {
+    q.at_node(s, s.target)
+}
+
+fn SnapQuery::select<A, B>(self q: SnapQuery<A>, f: A → B) → SnapQuery<B> {
+    SnapQuery(λ s i => match <- q.at_node(s, i) {
+        None => Accepted(None),
+        Some(a) => Accepted(Some(f(a))),
+    })
+}
+
+fn SnapQuery::otherwise<A>(self q: SnapQuery<A>, other: SnapQuery<A>) → SnapQuery<A> {
+    SnapQuery(λ s i => match <- q.at_node(s, i) {
+        None => other.at_node(s, i),
+        Some(hit) => Accepted(Some(hit)),
+    })
+}
+
+fn QuotedPattern::query(self p: QuotedPattern) → SnapQuery<Captures> {
+    SnapQuery(λ s i => p.match_node(s, i))
+}
+
+fn inspect_node() → SnapQuery<SNode> {
+    SnapQuery(λ s i => {
+        let n <- s.inspect(i);
+        Accepted(Some(n))
+    })
+}
+
+fn global_call(g: GlobalRef) → SnapQuery<SNode> {
+    SnapQuery(λ s i => {
+        let n <- s.inspect(i);
+        match n.head {
+            SGlobal(r, _) => Accepted(match r.id.same(g.id) { True => Some(n), False => None }),
+            _ => Accepted(None),
+        }
+    })
+}
+
+// Field projections have a normalized name and the receiver as their
+// first argument whether the elaborator emitted a projection or inlined it.
+fn field_receiver(name: String) → SnapQuery<Handle> {
+    SnapQuery(λ s i => {
+        let n <- s.inspect(i);
+        match n.head {
+            SField(field) => match string_eq_dec(name, field) {
+                Inr(_) => Accepted(None),
+                Inl(_) => match n.args {
+                    Nil => Refused("snapshot: missing field receiver"),
+                    Cons(j, _) => {
+                        let receiver <- s.entry(j);
+                        Accepted(Some(receiver.handle))
+                    },
+                },
+            },
+            _ => Accepted(None),
+        }
+    })
+}
+
+// Traverse in explicit priority order. Even a partially successful
+// pattern cannot share its bindings with the next candidate.
+fn query_first<A, B>(xs: List<A>, test: A → Checked<Option<B>>) → Checked<Option<B>> {
+    match xs {
+        Nil => Accepted(None),
+        Cons(x, rest) => match <- test(x) {
+            None => query_first(rest, test),
+            Some(hit) => Accepted(Some(hit)),
+        },
+    }
+}
+
+fn query_all<A, B>(xs: List<A>, test: A → Checked<Option<B>>) → Checked<List<B>> {
+    match xs {
+        Nil => Accepted([]),
+        Cons(x, rest) => {
+            let here <- test(x);
+            let more <- query_all(rest, test);
+            Accepted(match here { Some(y) => Cons(y, more), None => more })
+        },
+    }
+}
+
+fn SnapQuery::at_local<A>(self q: SnapQuery<A>, s: SnapInfo, l: SnapLocal) → Checked<Option<Pair<LocalRef, A>>> {
+    match <- q.at_node(s, l.ty) {
+        Some(a) => Accepted(Some(Pair(l.local.ref, a))),
+        None => Accepted(None),
+    }
+}
+
+fn SnapQuery::first_local<A>(self q: SnapQuery<A>, s: SnapInfo) → Checked<Option<Pair<LocalRef, A>>> {
+    query_first(s.locals, λ l => q.at_local(s, l))
+}
+
+fn SnapQuery::all_locals<A>(self q: SnapQuery<A>, s: SnapInfo) → Checked<List<Pair<LocalRef, A>>> {
+    query_all(s.locals, λ l => q.at_local(s, l))
+}
+
+// A focused goal can have different locals from the outer tactic run.
+// Ask for those exact roots and keep their original ordering and references.
+fn snap_locals(s: SnapInfo, ls: List<LocalInfo>, ids: List<Nat>) → Checked<List<SnapLocal>> {
+    match ls {
+        Nil => match ids { Nil => Accepted([]), _ => Refused("snapshot: extra local roots") },
+        Cons(l, rest) => match ids {
+            Nil => Refused("snapshot: missing local root"),
+            Cons(i, more) => {
+                let n <- s.entry(i);
+                let xs <- snap_locals(s, rest, more);
+                Accepted(Cons(SnapLocal(LocalInfo(l.ref, l.name, n.handle), i), xs))
+            },
+        },
+    }
+}
+
+fn snapshot_for(g: GoalInfo, depth, budget: Nat) → Tac<Checked<SnapInfo>> {
+    match <- snapshot_at(g.target, g.locals.map(λ l => l.ty), depth, budget) {
+        Refused(why) => pure(Refused(why)),
+        Accepted(s) => pure(match snap_locals(s, g.locals, s.roots) {
+            Refused(why) => Refused(why),
+            Accepted(ls) => Accepted(SnapInfo(s.target, ls, [], s.nodes)),
+        }),
+    }
+}
+
+// Breadth first, so the first visit has the greatest remaining depth.
+// Each visible node is expanded at most once even on a shared path. The
+// caller chooses whether to follow hidden arguments and dictionaries.
+record Frontier { seen: List<Nat>, next_rev: List<Nat> }
+
+fn query_layer(s: SnapInfo, todo: List<Nat>, f: Frontier, hidden: Bool, test: Nat → SNode → Bool) → Checked<Option<Frontier>> {
+    match todo {
+        Nil => Accepted(Some(f)),
+        Cons(i, rest) => match f.seen.any_bit(λ j => i.same(j)) {
+            True => query_layer(s, rest, f, hidden, test),
+            False => match s.inspect(i) {
+                Refused(why) => Refused(why),
+                Accepted(n) => match test(i, n) {
+                    True => Accepted(None),
+                    False => {
+                        let children = match hidden { True => n.args ++ n.hidden, False => n.args };
+                        let more = Frontier(Cons(i, f.seen), children.rev() ++ f.next_rev);
+                        query_layer(s, rest, more, hidden, test)
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn query_layers(s: SnapInfo, depth: Nat, todo, seen: List<Nat>, hidden: Bool, test: Nat → SNode → Bool) → Checked<Bool> {
+    match query_layer(s, todo, Frontier(seen, []), hidden, test) {
+        Refused(why) => Refused(why),
+        Accepted(None) => Accepted(True),
+        Accepted(Some(f)) => match f.next_rev {
+            Nil => Accepted(False),
+            _ => match depth {
+                Zero => Accepted(False),
+                Succ(d) => query_layers(s, d, f.next_rev.rev(), f.seen, hidden, test),
+            },
+        },
+    }
+}
+
+fn SnapInfo::any_below(self s: SnapInfo, root, depth: Nat, test: Nat → SNode → Bool, hidden: Bool := False) → Checked<Bool> {
+    query_layers(s, depth, [root], [], hidden, test)
+}
+
+// Differences refer to the same graph. Keep both coordinates so that
+// later queries can check a receiver by identity without another snapshot.
+record ArgChange { position: Nat, old_node: Nat, new_node: Nat, before: Handle, after: Handle }
+
+fn compare_args(s: SnapInfo, xs, ys: List<Nat>, position: Nat) → Checked<List<ArgChange>> {
+    match xs {
+        Nil => match ys { Nil => Accepted([]), _ => Refused("snapshot: argument count differs") },
+        Cons(a, rest) => match ys {
+            Nil => Refused("snapshot: argument count differs"),
+            Cons(b, tail) => {
+                let old <- s.entry(a);
+                let new <- s.entry(b);
+                let more <- compare_args(s, rest, tail, position + 1);
+                Accepted(match a.same(b) {
+                    True => more,
+                    False => Cons(ArgChange(position, a, b, old.handle, new.handle), more),
+                })
+            },
+        },
+    }
+}
+
+fn SnapInfo::arg_changes(self s: SnapInfo, xs, ys: List<Nat>) → Checked<List<ArgChange>> {
+    compare_args(s, xs, ys, 0)
+}
+
+// Snapshot exactly the candidate types, including locals opened under
+// focus. Preserve priority even if the first match needs a live spine.
+fn QuotedPattern::scan_locals(self p: QuotedPattern, ls: List<LocalInfo>, depth, budget: Nat) → Tac<Option<Pair<LocalRef, Captures>>> {
+    match ls {
+        Nil => pure(None),
+        _ => match <- snapshot(ls.map(λ l => l.ty), depth, budget) {
+            Refused(_) => p.first_local(ls),
+            Accepted(s) => match snap_locals(s, ls, s.roots) {
+                Refused(why) => fail(why, []),
+                Accepted(locals) => match query_first(locals, λ l => p.query().at_local(s, l)) {
+                    Refused(_) => p.first_local(ls),
+                    Accepted(result) => pure(result),
+                },
+            },
+        },
+    }
+}

@@ -1,0 +1,145 @@
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import tactic;
+import proof_context;
+import quotation;
+
+// A pattern selects a lemma. Emitting and checking the application still
+// requires the old read at exactly this index.
+fn read_updated(old: Expr) → Tac<Expr> {
+    let g <- goal();
+    match <- match_pat(g.target, quote_pat(List::nth(List::update($xs, $i, $f), $i) = Some($f($x)))) {
+        None => fail("expected a read at the updated index", []),
+        Some(m) => {
+            let xs <- m.expr("xs");
+            let i <- m.expr("i");
+            let f <- m.expr("f");
+            let x <- m.expr("x");
+            let p <- quote_term(List::nth_update_here($xs, $i, $f, $x, $old));
+            exact(p)
+        },
+    }
+}
+
+theorem updated<A>(xs: List<A>, i: Nat, f: A → A, x: A, old: xs.nth(i) = Some(x)):
+    xs.update(i, f).nth(i) = Some(f(x)) { by read_updated(old) }
+
+// expect-error: expected a read at the updated index
+theorem other_index<A>(xs: List<A>, i, j: Nat, f: A → A, x: A, old: xs.nth(i) = Some(x)):
+    xs.update(i, f).nth(j) = Some(f(x)) { by read_updated(old) }
+
+// expect-error: expected a read at the updated index
+theorem other_function<A>(xs: List<A>, i: Nat, f, g: A → A, x: A, old: xs.nth(i) = Some(x)):
+    xs.update(i, f).nth(i) = Some(g(x)) { by read_updated(old) }
+
+fn dynamic_read() → Tac<Expr> {
+    let g <- goal();
+    match <- match_pat(g.target, quote_pat($read($write($xs, $i, $v), $i) = $v)) {
+        None => fail("the read and write do not agree", []),
+        Some(m) => {
+            let statement <- quote_term(m, $read($write($xs, $i, $v), $i) = $v);
+            let t <- as_type(statement).or_fail("read: ");
+            match <- defeq(Hd(t), Hd(g.target)) {
+                True => assumption(),
+                False => fail("the reconstructed read changed", []),
+            }
+        },
+    }
+}
+
+theorem dynamic(rd: Nat → Nat → Nat, wr: Nat → Nat → Nat → Nat, xs, i, v: Nat,
+    law: rd(wr(xs, i, v), i) = v): rd(wr(xs, i, v), i) = v { by dynamic_read() }
+
+// Open the binder first. Both captures and the proof using them stay
+// under this binder, even when the written name shadows an outer one.
+fn under_binder() → Tac<Expr> {
+    let g <- goal();
+    match <- match_pat(g.target, quote_pat($x = $x)) {
+        None => fail("not identical", []),
+        Some(m) => quote_term(m, @eq_rfl(_, $x)),
+    }
+}
+
+theorem scoped<A>(x: A): (y: A) → y = y { by intro_as("x", under_binder()) }
+
+// expect-error: not identical
+theorem distinct<A>(x: A): (y: A) → x = y { by intro_as("x", under_binder()) }
+
+theorem symmetry<A>(x, y: A, p: x = y): y = x { by quote_term(sym($p)) }
+
+fn explicit_type() → Tac<Expr> {
+    let g <- goal();
+    let p <- quote_pat(@List::nth($A, $xs, 0) = _);
+    let s <- snapshot([], 2, 32).or_fail("snapshot: ");
+    let _ <- match p.match_node(s, s.target) {
+        Refused(_) => pure(True),
+        Accepted(_) => fail("the explicit spine requires a live read", []),
+    };
+    match <- p.match_at(g.target) {
+        None => fail("expected an explicit element type", []),
+        Some(m) => {
+            let read <- quote_term(m, @List::nth($A, $xs, 0));
+            let _ <- infer(read).or_fail("invalid instantiation: ");
+            reflexivity()
+        },
+    }
+}
+
+theorem hidden<A>(xs: List<A>): xs.nth(0) = xs.nth(0) { by explicit_type() }
+
+// Once prepared, matching a snapshot is pure. Even when a budget cuts
+// the read, it stays distinguishable from a genuine mismatch.
+fn same_lookup() → Tac<Expr> {
+    let p <- quote_pat(List::nth($xs, $i) = List::nth($xs, $i));
+    let s <- snapshot([], 2, 32).or_fail("snapshot: ");
+    match p.match_node(s, s.target) {
+        Accepted(Some(m)) => quote_term(m, @eq_rfl(_, List::nth($xs, $i))),
+        Accepted(None) => fail("different reads", []),
+        Refused(why) => fail(why, []),
+    }
+}
+
+theorem cached(xs: List<Nat>, i: Nat): xs.nth(i) = xs.nth(i) {
+    by within_requests(5, same_lookup())
+}
+
+// expect-error: different reads
+theorem wrong_snapshot_index(xs: List<Nat>, i, j: Nat): xs.nth(i) = xs.nth(j) { by same_lookup() }
+
+fn cut_read() → Tac<Expr> {
+    let p <- quote_pat(List::nth(_, _) = _);
+    let s <- snapshot([], 0, 1).or_fail("snapshot: ");
+    match p.match_node(s, s.target) {
+        Refused(why) => fail(why, []),
+        _ => fail("the cut was lost", []),
+    }
+}
+
+// expect-error: snapshot was cut
+theorem cut(xs: List<Nat>): xs.nth(0) = xs.nth(0) { by cut_read() }
+
+// expect-error: names no global here
+fn unknown() → Tac<QuotedPattern> { quote_pat(missing_read($x)) }
+
+// expect-error: names no global here
+fn misspelled() → Tac<Expr> { quote_term(missing_proof) }
+
+// expect-error: a capture is
+fn bad_capture() → Tac<QuotedPattern> { quote_pat(${1}) }
+
+fn missing_capture_example() → Tac<Expr> {
+    let g <- goal();
+    match <- match_pat(g.target, quote_pat($x = _)) {
+        None => fail("expected equality", []),
+        Some(m) => quote_term(m, @eq_rfl(_, $missing)),
+    }
+}
+
+// expect-error: no capture named $missing
+theorem missing_capture(x: Nat): x = x { by missing_capture_example() }
+
+// expect-error: the tactic returned a proof of
+theorem wrong_proof<A>(x, y: A, p: x = y): x = y { by quote_term(sym($p)) }

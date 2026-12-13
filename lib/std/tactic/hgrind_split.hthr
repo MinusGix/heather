@@ -5909,7 +5909,7 @@ fn try_by_contra_for_squash(
                                     let hb = Hd(s.handle_of(b));
                                     run_bc([140, 75], 140, λ get => App(App(App(get(75), Blank), ha), hb), λ bc lr pf => App(App(App(App(bc, NatLit(w)), ha), hb), Lam(lr, pf)))
                                 },
-                                None => pure(None),
+                                _ => pure(None),
                             }),
                             None => pure(None),
                         },

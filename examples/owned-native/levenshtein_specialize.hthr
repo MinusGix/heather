@@ -1,0 +1,94 @@
+// A call-site optimization of the real scan routine. This experiment
+// stops at the IR. compile-owned still emits the generic scan.
+import levenshtein;
+import bytes_level_agree;
+import owned;
+import owned_plans;
+import owned_spec;
+import placement;
+import bytes_level;
+import bytes_level_replay;
+import bytes_level_search;
+import bytes_level_specialize;
+import function_ir;
+import function_ir_match;
+import function_ir_rule;
+import function_ir_rules;
+import bool;
+import list;
+import nat;
+import option;
+
+fn scanner() → Option<Routine> {
+    let ds = levenshtein::scan::schema;
+    let fs = owned::program_fns(levenshtein::scan::program);
+    place(spec_tys(ds), spec_strs(ds), λ _ => False, fs).and_then(λ (p: Program) => p.routines.nth(0).map(λ (r: Routine) => r.merged()))
+}
+
+// The caller's table length is word 5. The second parameter of scan
+// is word 1 in the fresh callee frame.
+fn actuals() → List<Typed> { [ref_id(4), word_id(5), ref_id(2), word_id(3), word_id(1)] }
+
+// This is the hypothesis a caller must supply. The fill and masks
+// calls can change memory but bind no results in the caller.
+fn caller(n: Nat) → Known { Known([Const(64, 5, n)], None).returned([]).returned([]) }
+
+fn specialize_scan(n: Nat, r: Routine) → Option<Specialized(caller(n), actuals(), r)> {
+    caller(n).specialize(actuals(), r, FixedWord(1, n))
+}
+
+fn count_branches(b: Body) → Nat {
+    match b {
+        Seq(first, rest) => count_branches(first) + count_branches(rest),
+        Branch(_, yes, no) => 1 + (count_branches(yes) + count_branches(no)),
+        Loop(_, _, inner, _) => count_branches(inner),
+        _ => 0,
+    }
+}
+
+fn remaining(n: Nat) → Option<Nat> {
+    scanner().and_then(λ (r: Routine) => specialize_scan(n, r).map(λ result => count_branches(result.routine.body)))
+}
+
+// The loop test stays. A full byte table needs no lookup fallback.
+theorem full_table(): remaining(256) = Some(1) { refl }
+theorem short_table(): remaining(255) = Some(2) { refl }
+theorem wrong_site(): scanner().map(λ r => caller(255).specialize(actuals(), r, FixedWord(1, 256)).is_some()) = Some(False) { refl }
+
+// Run the registered rule table and learners on the same input to
+// search and checked replay, isolating the loop pass from versioning.
+fn checked_branches(base: Program) → Option<Nat> {
+    let plans = plans_compact(search(registered(RuleEntry), base, learners := registered(Learner)));
+    replay(owned_rules(), base, plans).and_then(λ (q: Program) =>
+        q.routines.nth(0).map(λ r => count_branches(r.body)))
+}
+
+// Count branches on the single loop before the versioning pass.
+fn masks_branches(passes: List<LoopPass>) → Option<Nat> {
+    let p = owned::place_program(levenshtein::masks::schema, levenshtein::masks::program);
+    p.and_then(λ (q: Program) => checked_branches(q.merged_with(passes)))
+}
+
+theorem separate_guards(): masks_branches([]) = Some(3) { refl }
+theorem fused_guards(): masks_branches(registered(LoopPass)) = Some(2) { refl }
+
+// Before replay the entry length test selects between two copies
+// of the fused loop. Replay removes the fast arm's guard, leaving
+// four branches in the certificate checked by native_dropin.rs.
+fn versioned_masks() → Option<Nat> {
+    let p = owned::place_program(levenshtein::masks::schema, levenshtein::masks::program);
+    p.and_then(λ (q: Program) => owned_base(q, True).routines.nth(0).map(λ r => count_branches(r.body)))
+}
+
+theorem versioned_before_replay(): versioned_masks() = Some(5) { refl }
+
+// Resolve scan as routine 5 in the actual distance program. The same
+// specialization now also proves the numbered Call's entire execution,
+// including result binding, whenever the caller supplies the length fact.
+fn distance_at(n, f: Nat) → Option<Nat> {
+    let program = owned::place_program(levenshtein::distance::schema, levenshtein::distance::program);
+    program.and_then(λ (p: Program) => caller(n).direct(p.merged_with([]), f, actuals(), FixedWord(1, n)).map(λ call => count_branches(call.target.body)))
+}
+
+theorem resolved_scan(): distance_at(256, 5) = Some(1) { refl }
+theorem missing_routine(): distance_at(256, 7) = None { refl }

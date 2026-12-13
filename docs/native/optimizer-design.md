@@ -1,40 +1,38 @@
 # A proved optimizer: plans replayed, rules as theorems, proofs requested
 
-Status: design agreed by Minus 2026-11-14 ("Good design"); built parts are
-named in §9.
+Status: design agreed by Minus 2026-11-14 ("Good design"). See §9 for
+implementation history and [§12](#12-writing-passes-in-heather) for
+proposed pass interfaces and examples on the owned path.
 
-> **Current State & Consolidation onto `bytes_level` (updated 2026-12-10):**
-> The proved plan-replayer optimizer (`Refines(p, replay(p, plan))`), baseline
-> searcher (`search_accepted`), and registered **`rule theorem`** rewrite rules
-> (`registered(RuleEntry)`, lifted from `function_ir_replay::Rule` into
-> `bytes_level_replay.hthr` + `bytes_level_search.hthr`) are **built and wired
-> into `compile-owned` on by default** (constant folding + imm32 fold guard,
+> **Current state of `bytes_level` (2026-12-12)**
+> The proved plan replayer, baseline searcher (`search_accepted`) and
+> library rules run by default in `compile-owned`. [`owned_plans`](../../lib/lang/ownership/owned_plans.hthr)
+> runs [guard fusion](#126-registered-loop-passes) by default and
+> picks up the client's registered loop passes, rules and learners. See
+> [§12.1](#121-optimizations-as-refinement-tactics) for a checked example.
+> Current optimizations include
+> constant folding + imm32 fold guard,
 > narrow 1/2/4/8-byte forwarding, dead reloads, merged leaves, branch facts,
 > dead-branch pruning, CSE modulo known constants & copies, spilling coalescing,
 > plus `Body`-IR small-leaf inlining in `owned.hthr` giving ~2× native solver
-> speedups).
+> speedups.
 >
 > **Two complementary user-extensible rewrite layers:**
-> - **`rule theorem` (`registered(RuleEntry)` — live on `FunctionIR` and `bytes_level`):**
->   Proved expression/peephole identities over IR word operators (`x + 0 = x`,
->   `(a + b) - b = a`, shifts/masks, `within` range facts; e.g.,
->   `lib/native/function_ir/function_ir_identities.hthr`,
->   `lib/native/function_ir/function_ir_rules.hthr`). Checked by `replay_with_sound`
->   at zero TCB cost; future work extends `rule theorem` to richer multi-op
->   word idioms (`rotl`/`bswap`/bounds) and `Body`-level fusion before placement.
-> - **`csimp theorem` (planned — `issues/csimp-verified-computational-replacement.md`):**
->   Whole-function computational replacement (`f(x̄) = f_fast(x̄)`, e.g.
->   `List::rev_fast_eq_rev`) applied in $O(1)$ by `GlobalRef` in the bytecode
->   tactic VM / `#eval` and front of native lowering, so standard mathematical
->   definitions (`List::rev`, `Nat::pow`, `List::map`) keep clean definitional
->   proofs in the kernel while executing fast everywhere without dragging
->   pattern-matching or confluence hazards into the VM.
+> - **`rule theorem`** — both native paths read user registrations. The
+>   owned path uses [word identities](../../lib/native/function_ir/function_ir_identities.hthr)
+>   and [range facts](../../lib/native/function_ir/function_ir_rules.hthr)
+>   to rewrite instructions and decide branches. See
+>   [§12.2](#122-asking-for-a-local-fact) for the checked interface.
+> - **`csimp theorem`** — [whole-function replacement](../../issues/csimp-verified-computational-replacement.md)
+>   runs in the evaluator, including tactics and `heather eval`. The kernel
+>   still unfolds the mathematical definition. Conditional selection of a
+>   native implementation is a separate design question.
 >
 > **Remaining consolidation work on `bytes_level`:**
 > 1. Finish `translated_runs_as_old` and retire `FunctionIR`'s separate
 >    buffer/lowering half (keeping only its pure word-expression nodes inside
 >    `bytes_level::Compute` and reusing `function_ir_rule` algebraic theorems).
-> 2. Widen `bytes_level` optimizer moves (LICM / facts into loop bodies, shared
+> 2. Widen `bytes_level` optimizer moves (LICM / induction over ranges, shared
 >    exit arms / jump threading).
 > 3. After cutover, clean up `bytes_level`'s inherited multi-width `Valuation()`
 >    wart (`issues/bytes-level-single-width-locals.md`).
@@ -942,6 +940,8 @@ manual does).
 | `MOV r32, r32` onto itself (REX `89 /r`, the register in both ModRM fields, every register) | the settle of a 32-bit value: after a 32-bit sum, difference or left shift, and a word narrowed to 32 bits (`settle_code` at width 32), where it was `SHL r, 32; SHR r, 32` | `MovSelf32`, `mov_self32_value` (`x86_64.hthr`): the low half kept, the upper half cleared, no flag changed | SDM Vol. 1 §3.4.1.1 (a 32-bit result is zero-extended into its register) and Vol. 2B, MOV. Bytes of all 16 forms equal to `as`'s under `{rex}`. On the processor: 8 edge and 1,000,000 random operands with the flags preset two ways, flags read back unchanged |
 | `ROR r/m32, imm8` (REX `C1 /1 ib`, every register) | `RotateRight(32, …)`, a rotation of a 32-bit word by a count below 32 | `RorRI32`, `ror32_value`, `ror32_flags` (`x86_64.hthr`): the count masked to five bits, the low half rotated right and the upper half cleared (at a masked count of zero too); at a nonzero count CF is the result's bit 31, OF undefined (the manual defines it at a count of one only), SF, ZF, AF and PF kept; at zero no flag changes | SDM Vol. 2B, RCL/RCR/ROL/ROR (the five-bit mask, Flags Affected). Bytes of all 16 forms at count 7 equal to `as`'s (`as` writes `D1 /1` for a count of one, which the model does not use). On the processor: 8 edge operands at counts 0, 1, 7, 31, 32, 33 and 255, then 300,000 random operands at each, flags preset two ways: values, CF, the four kept flags, OF at a count of one, and the count-0 cases clearing the upper half and changing no flag |
 | `TZCNT r64, r64`, `LZCNT r64, r64`, `POPCNT r64, r64` (`F3 REX.W 0F BC/BD/B8 /r`, every destination and source) | `Apply(Ctz/Clz/Popcount, 64, …)` (`function_ir_operation`, a row of one instruction from wherever the operand is held), so `owned fn`'s `x.ctz()`, `x.clz()` and `x.popcount()` at every width (`Prim::nodes`: a marker bit at the width for a narrow `ctz`, the extension's zeros subtracted for a narrow `clz`) | `BitCount(op, d, s)`, `CountOp::value` (`x86_64.hthr`, decoded through the foreign path): `BitVec::ctz`, `clz` and `popcount` of the source (`bitvec_count.hthr`), total: 64, 64 and 0 at zero; all flags undefined (the model states none, as for `IMUL`) | SDM Vol. 2B, TZCNT, LZCNT and POPCNT (the F3 prefix; without it `0F BC`/`BD` are BSF/BSR, undefined at zero, which the decoder refuses). Bytes of all 768 forms equal to `as`'s. On the processor: 9 edge operands, all 64 single-bit words and 3,000,000 random ones (a third thinned to few set bits) against reference loops |
+| `NOT r64` (REX.W `F7 /2`) | XOR with an all-ones word | `Not64` complements the destination and preserves flags | All 16 registers matched GNU `as`. Checked 16 input words on RAX against the CPU with CF, PF, ZF, SF and OF initially clear. |
+| `OR/AND/XOR r64, imm8/imm32` (REX.W `83/81`, extensions 1/4/6 respectively) | a literal equal to a sign-extended byte or doubleword | `LogicRI8` and `LogicRI32` sign-extend, compute the word, set SF/ZF/PF from the result, clear CF/OF and leave AF undefined | 372 encodings matched GNU `as`, excluding the long RAX forms where it picks the accumulator opcode. Checked the result and five defined flags on RAX for 384 CPU cases including both signed limits of each immediate width. |
 
 The first three were added and first checked by the wide-access work
 (`lib/_tests/std/arch/x86_64/x86_64_wide_access_tests.hthr` states the
@@ -952,8 +952,15 @@ work (`lib/_tests/std/arch/x86_64/x86_64_narrow_forms_tests.hthr`).
 The three counts were added by the bit-scan work
 (`lib/_tests/std/arch/x86_64/x86_64_bit_count_tests.hthr`).
 
-An instruction added this way needs no item of its own in the assembler and
-nothing in the compiler's Rust. It is a piece (`Asm::piece`,
+The logical forms use ordinary instruction tags, with matching readers
+for native export and certificate replay. See the [encoding and flag
+tests](../../lib/_tests/std/arch/x86_64/x86_64_compare_immediate_tests.hthr).
+The selector tests sign extension before using an immediate. For
+example, 255 takes the long form because the short form would mean −1.
+A literal that fits neither form still uses a register.
+
+An alternative for instructions with their own execution proofs
+is a piece (`Asm::piece`,
 `x86_64_asm.hthr`): its bytes, their length, and a theorem for what a run
 over it does. `Asm::numbers` writes a piece as its bytes, and `compile-x86`
 states it back as the literal piece of those bytes. The literal is the
@@ -963,6 +970,115 @@ lemma measured the piece (`indexed_piece_literal`, `table_piece_literal` in
 `lib/_tests/std/arch/x86_64/x86_64_indexed_load_tests.hthr`). The first
 compile of SHA-256 with the word load failed for want of this: the reader
 refused the piece.
+
+### Folding an address without losing its proof
+
+[Placement](../../lib/native/bytes_level/bytes_level_plan.hthr) can defer
+a single-use shift followed by an offset. The register file records
+`Scaled`, an equation relating the shifted word to its source. When
+the base and source are still available, [lowering](../../lib/native/function_ir/function_ir_lower.hthr)
+can use one LEA at scale 2, 4 or 8. An unscaled sum can also use LEA
+when ADD would first need a copy. An in-place ADD stays short.
+If the destination already holds the constant in `constant + x` and
+`x` is in a register, `reuse_addend` keeps that register ADD.
+Commuting the sum to use an immediate would introduce a copy.
+
+**Indexed loads.** When only the next load reads an offset, the
+[planner](../../lib/native/bytes_level/bytes_level_plan.hthr) can defer
+that sum as a `SumOf` fact. [Lowering](../../lib/native/bytes_level/bytes_level_lower.hthr)
+requires an `IndexedAddress` proof that the available base and index
+registers compute the address of the original read.
+
+* A word read uses `[base + index*8]`. A `Scaled` fact justifies using
+  the source of a deferred shift as the index.
+* A byte read uses `movzx dst, byte ptr [base + index]`. The register
+  must hold the actual byte offset. A deferred shift alone cannot
+  supply that register.
+
+Both proofs use the original span and memory evidence. The CPU reads
+the address before writing the destination, so the destination can
+reuse either input. If either register is unavailable or the pair cannot
+be encoded without a displacement, the planner keeps the separate
+address calculation. In a leaf that permits spills, `Top::indexed_pair`
+tries both placements together after reloading the inputs. If the
+load would require a spill between them, the ordinary planner takes
+over. See the [word](native-benchmarking.md#reading-the-generated-assembly)
+and [byte](native-benchmarking.md#indexed-byte-loads) assembly comparisons.
+
+**Indexed read-modify-write.** The [register planner](../../lib/native/bytes_level/bytes_level_plan.hthr)
+can request a single `or [base + index*8], source` by marking eight
+placements folded. It first checks that the suffix and continuation
+need none of the intermediate values. The [checker](../../lib/native/bytes_level/bytes_level_update.hthr)
+reconstructs the prefix, including the moves that copy the loaded word
+and scaled index. Equality against this prefix rules out an intervening
+write or a different store address. The planner and checker operate at
+leaf entry and require at most 24 more instructions to keep the whole
+proof small. Longer leaves still use chunked lowering.
+
+The proof converts both heap witnesses to the same machine address and
+uses the original read and write evidence. The [x86 step](../../lib/std/arch/x86_64/x86_64_store.hthr)
+requires eight readable and writable bytes, advances RIP by four and
+sets the logical flags. The register file stays unchanged. Subsequent
+lowering must therefore work without the eliminated results. See
+[examples of refused matches](../../lib/_tests/native/bytes_level/bytes_level_update_tests.hthr)
+and the [measured effect](native-benchmarking.md#checked-loop-versioning-and-indexed-or).
+
+A separate [word rule](../../lib/native/function_ir/function_ir_rules.hthr),
+`mask_after_narrow`, removes the round trip through an unsigned
+`n`-bit word under AND when `n ≤ 64` and the mask is below `2^n`.
+At eight bits, 255 qualifies and 256 does not. This fact applies
+before instruction selection and is useful on any target.
+
+### Loop rotation
+
+A test at the head of a loop usually needs two branches per iteration.
+For a folded unsigned 64-bit comparison, [framed emission](../../lib/native/bytes_level/bytes_level_frame.hthr)
+can put the same test after the work. Compare these layouts for
+`while i < n`.
+
+```text
+ordinary                        rotated
+    move inputs to state            move inputs to state
+                                    jmp test
+test: cmp i, n                  work:
+      jae exit                      run body
+      run body                      move next state into place
+      move next state into place
+      jmp test                  test: cmp i, n
+                                      jb work
+exit: move outputs              exit: move outputs
+```
+
+The jump on entry is important. It handles zero iterations without
+touching the input. After each iteration, the state moves fall through
+to the comparison. The test reads the new state, including any register
+permutation. For a run of *n* iterations this saves *n − 1* dynamic
+branches. Empty input pays one extra jump. The
+[measurements](native-benchmarking.md#loop-rotation) separate the
+mask builder, prepared scan and CRC32 update.
+
+Heather chooses the layout in `choose_loop`. The guard must compare
+two words and branch on that exact result. The true arm must end in
+one `Again`, and the false arm must be a `Leave`. Interior branches
+may rejoin. Calls, nested loops and early exits use ordinary lowering.
+A `TableRead` with inline entries also keeps the staged layout because
+its proof cost grows with the table. Loads through a pointer can rotate.
+Rotation also needs a usable register assignment and a folded guard.
+The rotated pass is checked as one piece, so the current limit is 48
+instructions by `Body::size`. Larger loops keep the staged proof of
+their parts. This limit controls certificate work and can be revisited
+when the rotated arms can be staged separately.
+
+The two layouts share the [loop induction](../../lib/native/bytes_level/bytes_level_lower.hthr).
+A `LoopRoute` proves how control reaches the first test. For rotation,
+`latch_pass` proves that a taken conditional branch reaches the work
+and the work returns to the test with the next state. Counting the
+branch itself proves progress even if all the work folds away.
+The other path falls through to the output moves. Both short and near
+branches must [land on their labels](../../lib/std/arch/x86_64/x86_64_asm_runs.hthr)
+after layout. The check covers either sign of the displacement.
+This changes machine layout after optimizer replay, leaving source
+semantics and the word rules unchanged.
 
 ## 11. Where the ideas come from
 
@@ -978,3 +1094,1028 @@ refinement. The request, a compiler whose optimizations name the proposition
 they lack and take the programmer's theorem as the answer, is this design's
 own. Deciding a bounds test by a path of orders from the index to the
 length is ABCD (Bodik, Gupta and Sarkar), with the path kept as the proof.
+
+## 12. Writing passes in Heather
+
+Sections 12.1 through 12.6 have working examples. The later pass interfaces
+are **pseudocode sketches for discussion**. The examples use the
+structured [bytes-level IR](../../lib/native/bytes_level/bytes_level.hthr)
+that `owned fn` targets. A routine has a tree of sequences, branches,
+calls and loops. A leaf contains instructions. A loop passes values to
+its next iteration with `Again` and returns values with `Leave`. We can
+try these ideas without introducing a second control-flow graph.
+
+### 12.1 Optimizations as refinement tactics
+
+A tactic searches for evidence of a goal. An optimization searches for
+a new program and evidence that it refines the old one. The goal names
+the *input* program. A successful result keeps the output and its
+justification together. This gives ordinary functions a useful type to
+return, even when their choices are heuristic.
+
+The [checked example](../../examples/owned-native/refinement.hthr)
+uses the stronger contract required by the current owned pipeline.
+[`RunsSame`](../../lib/lang/ownership/owned_optimized.hthr) preserves
+the exact run at every fuel and the number of routines. This suffices
+for `Refines`. A future transformation that changes the number of loop
+iterations may only prove `Refines`. Using it in an owned certificate
+will need a corresponding composition theorem at the lowering boundary.
+
+```heather
+record Checked(p: Program) {
+    program: Program,
+    correct: RunsSame(p, program),
+}
+
+fn Checked::apply({p: Program}, self prev: Checked(p),
+    pass: (q: Program) → Checked(q)) → Checked(p) {
+    let next = pass(prev.program);
+    Checked(next.program, runs_same_trans(p, prev.program, next.program,
+        prev.correct, next.correct))
+}
+
+fn choose(p: Program, cost: Program → Nat) → Checked(p) {
+    let a = keep(p).apply(simplify);
+    let b = keep(p).apply(merge).apply(simplify);
+    if cost(b.program) < cost(a.program) { b } else { a }
+}
+```
+
+To run a particular pipeline, write `keep(p).apply(merge).apply(simplify)`.
+The caller owes no composition proof. Both branches of `choose` have
+type `Checked(p)`, so changing the cost function cannot break correctness.
+`choose_refines` proves that for every cost function. Comparing two full
+pipelines costs two searches. Do it selectively, for example at a hot
+loop where two placements are plausible.
+
+**Where proofs enter.** In the example, `establish(p, plans, entries)`
+returns `Option<Checked(p)>`. It calls `replay` and uses the successful
+equation to apply `replay_runs_same`. A failed attempt returns `None`.
+The caller can try another plan or keep the input. The example's
+`wrong_mask_refused` theorem tries the very same plan on a different
+mask and checks that replay refuses it.
+
+We can use the same shape for individual facts. For example, a proposed
+helper for moving a computation out of a loop could read
+
+```heather
+fn try_hoist(site, expr) {
+    let stable = establish(site, Invariant(expr))?;
+    let safe = establish(site, SafeToSpeculate(expr))?;
+    site.hoist(expr, stable, safe)
+}
+```
+
+Here `establish(site, goal)` would return optional evidence indexed by
+both the program point and the proposition. A fact learned under a
+branch stays scoped to that arm until a join proof justifies using it
+elsewhere. Helpers can first look in the context, ask a domain or use a
+bounded tactic. The signature of `hoist` exposes what must be proved.
+Reserve special syntax until ordinary functions, pattern matching and
+existing proof tactics show a concrete limitation.
+
+**What runs in the compiler.** The example explores the API. The CLI
+still evaluates search once and writes a compact plan. A learner's guess
+can become a `Rule` or a `Using` edit. The certificate checks
+that edit from the rule table and the facts at the site. It never needs
+to replay the learner's search or justify a profitability decision.
+Arbitrary proof-producing functions do not automatically get this
+representation. A new move needs a checked interpretation of its witness.
+The old [`Stage` combinators](../../lib/native/function_ir/function_ir_stage.hthr)
+are a useful precedent for composing these interpretations.
+
+### 12.2 Asking for a local fact
+
+The [bytes-level search](../../lib/native/bytes_level/bytes_level_search.hthr)
+now has a small working version of the per-site API. A site is the
+`Known` context at a point in the **original** run. A goal is a `Fact`.
+The optional result carries a proof and the rule instances used to get it.
+
+```heather
+record Established(k: Known, goal: Fact) {
+    steps: List<Inference>,
+    proof: (c: Config) → k.Holds(c) → goal.Holds(c.locals.words, Nil),
+}
+```
+
+For instance, after testing whether word 0 is below 256, with the result
+in bit 3, the [tests](../../lib/_tests/native/bytes_level/bytes_level_replay_tests.hthr)
+ask for a bound in the true arm.
+
+```heather
+tested().when(3, True).establish(Within(0, 0, 255))
+```
+
+Both endpoints are inclusive. Asking for 254 fails. To use a successful
+answer `e` at a configuration `c`, apply `e.proof(c, held)`. The caller
+must show that this site's facts hold at `c`. That premise is what keeps
+a fact learned under a branch local to the arm. Passes making many
+queries can share `Tables::of(entries, learners)` via `choices := tables`.
+
+**How search finds the steps.** `infer_bounds` walks the surviving
+equations in execution order. It uses the same [registered range and
+test rules](../../lib/native/function_ir/function_ir_rules.hthr) as the
+word matcher. A successful one-byte load supplies the equation saying
+that its 64-bit value equals its low byte widened again. The proof
+comes from the heap read and its length. A resize supplies an equation
+directly. In either case `within_narrow` gives the range [0, 255].
+
+A rule may consume earlier ranges. For example, `within_add` proves the
+sum of two such bytes lies in [0, 510] after checking for overflow.
+The [mask learner](../../examples/owned-native/own_ranges.hthr) reads
+that upper bound and proposes `mask_low` for a nine-bit mask. A backward
+walk over the reasons selects the two byte bounds and the addition,
+putting dependencies first and omitting unrelated facts. The resulting
+`Using(steps, rule, args)` is a rewrite with explicit premises.
+
+The same example registers `high_byte_range`, a theorem about `x >> 56`.
+The optimizer uses it twice in `high_byte_sum`, once for each operand.
+The library's addition rule and the learner then apply unchanged.
+Declaring the theorem without `rule` leaves the mask in place.
+
+**What replay trusts.** The [replayer](../../lib/native/bytes_level/bytes_level_replay.hthr)
+starts with the equations at the site, calls `Facts::derive` on each
+rule number and argument list, then checks the requested goals.
+`Facts::establish_sound` proves this check sufficient. Neither the
+learner's range map nor the decision to try the rewrite appears in the
+proof. Plain equation rewrites keep the short `Rule` path.
+
+A branch gets its **own** evidence. `PruneBy` must establish the exact
+condition bit from the original equations. For a byte below 256 the
+steps are `within_narrow`, `within_const`, then `below_yes`. This still
+works after dead code elimination drops the comparison. Upon replay its
+original equation remains available. `Known::selected_sound` proves
+that every run satisfying the context takes the chosen arm. A known
+literal bit still uses `Prune` without further derivations.
+
+**Cost and limits.** The search indexes rules by node kind. It builds
+ranges on demand for consumers and learners, skipping a comparison
+against a positive literal when the built-in rules have no way to bound
+the left operand. A write invalidates equations mentioning its target.
+At a join only common equations survive. The window holds 16 equations.
+While updating that window, replay looks for aliases among the eight
+most recent equations. Explicit `Reuse` edits can use all 16. This
+bounds the work spent on instructions that stay unchanged and keeps
+the [unrolled CRC32 routine](../../examples/owned-native/crc.hthr)
+within the kernel's conversion budget. It can miss a chain of copies
+that starts with an older alias.
+
+On the shared replay checks, evaluator work went from 1,877,137 steps
+at `ffedebdce` to 1,804,919 with these changes. To reproduce this
+comparison, use the old replay test file up to the stopping proof,
+omit `retest_other_kept` (the optimizer now proves that branch), and
+add the same unused `Option<Bool>` parameter to each remaining theorem
+to force a fresh check. With separate warm dependency caches,
+`heather check --timings` checked 74 declarations on each side. The
+totals sum `eval_steps` for the test module's item rows. They measure
+kernel work on those checks, including search and replay. Native
+execution and whole-compiler timings need separate measurements.
+
+#### Choosing a mask or its complement
+
+The [Myers scan](../../examples/owned-native/levenshtein.hthr) shows what
+a single `rule` can already express. A pattern can inspect several
+definitions while replacing just one destination with an operation on
+available values. For instance, `masked_add_carries` follows the shift
+back through an AND, OR, XOR and masked addition. It replaces the shift
+with one XOR. Ordinary liveness drops the unused AND and OR. The
+companion `xor_or_mask` bypasses a live XOR for one consumer. A policy
+that only considers rewrites deleting instructions would miss that win.
+
+The [larger saving](native-benchmarking.md#shortening-the-levenshtein-recurrence)
+needs a coordinated edit. The [standard mask pass](../../lib/native/bytes_level/bytes_level_polarity.hthr)
+recognizes a shifted mask and a consumer that inverts it. For arbitrary
+64-bit words the two programs below give the same `ph` and `result`.
+
+```text
+ph     = ((y | ~t) << 1) | 1      keep   = (t & ~y) << 1
+result = ~(v | ph)                  result = ~v & keep
+                                    ph     = ~keep
+```
+
+Use the zero supplied by the shift. Compute `~v` independently and
+recover `ph` only after combining the result. If `ph` is dead, ordinary
+replay can discard that last complement. The longer pattern recognizes
+a shared OR and the intervening shifted AND in the Myers equations.
+It regroups the ORs and leaves the second use available to the two
+word rules. Neither pattern assumes a valid edit-distance column.
+
+**Writing a word pass.** A [`WordPass`](../../lib/native/bytes_level/bytes_level_patch.hthr)
+takes the instructions at a candidate site and returns an optional
+`WordPatch`. A patch contains the original nodes, their replacement,
+lists of input and output ids, and a theorem about the two lists of
+equations. For example the short pattern registers through ordinary
+Heather functions. A client can use the same interface.
+
+```heather
+fn MaskUse::patch(self p: MaskUse) → WordPatch {
+    WordPatch(p.old(), p.new(), [p.t, p.y, p.v], [p.plus, p.result], MaskUse::same(p))
+}
+
+register def mask_polarity: WordPass = WordPass(choose_polarity);
+```
+
+The theorem assumes each list of equations holds in its own valuation.
+Given equal input words, it proves equal outputs. `MaskUse::same`
+substitutes the equations and applies two bit-vector identities proved
+with `bv_decide`. The framework discharges the remaining obligations.
+
+1. Compare every proposed original node with a selected instruction, including
+   operand ids, widths and constants. Refuse partial operations, memory
+   access, self reads and writes to previously mentioned ids. Independent
+   definitions may move past larger ids.
+2. Collect the views that surrounding code can read, including branch
+   conditions, loop turns and routine results. Check the unchanged code
+   against those views. Inputs must remain unwritten. Every written id
+   in either list must be dead outside the patch or a declared output
+   observed only at 64 bits.
+3. `WordPatch::sound` converts the equation theorem to `LeafSim`. The
+   frame proof uses the untouched inputs for both runs and preserves
+   every other observed word, all references, memory and I/O. The
+   existing body and routine simulations compose these edits with
+   control flow, loop passes and ordinary rule replay.
+
+The [owned pipeline](../../lib/lang/ownership/owned_plans.hthr) reads the
+registry in the client module. It merges leaves, runs loop passes, tries
+word patches and finally searches for ordinary edits. Staged certificates
+[share the check](owned-native-cli.md) for both schemas. Allocating
+programs and `--no-optimize` skip this stage.
+
+#### Matching across independent instructions
+
+The mask pass anchors at the first instruction and follows operand ids.
+For example, an independent OR can occur just before the OR that uses
+`ph`. The pass asks for the next OR with `ph` on the right.
+
+```heather
+fn WordCursor::with_right(self c: WordCursor, id: Nat) → Option<WordHit> {
+    c.seek(λ n => match n { BitOr(_, _, a, b) => capture_if(b.same(id), arg := a), _ => None })
+}
+```
+
+A hit gives the output id, the captured word id (zero if unused)
+and the cursor for the next search. The cursor carries one budget of
+eight skipped computations for the entire match. Search is greedy.
+If two identical constants both look suitable, it tries only the first.
+
+`select_words` checks the proposal independently, including the skip
+budget. It first proves that the skipped computations can follow the
+selected nodes in their original relative order. For each pair that
+changes order, it checks that the outputs differ and neither node
+reads the other's output.
+The checks use ids across all widths. Shared inputs are fine. Loads,
+stores, partial operations and the end of a leaf stop the search.
+
+`delay_step` proves that the move preserves every word at every width.
+The skipped computations still run, so their reads contribute to
+the live views. This catches a use of an earlier scratch value even
+when the move itself would be legal. A chain of skipped computations
+can use its own intermediate results.
+
+Here is a native probe. Insert it alongside the functions in
+[levenshtein.hthr](../../examples/owned-native/levenshtein.hthr).
+The independent computations `aux` and `other` are both needed for
+the answer. Moving them together after `next` exposes the whole mask
+update to the same pass as in `scan`.
+
+```heather
+owned fn step_probe(eq, pos, neg: u64) → u64 {
+    let xv = eq | neg;
+    let xh = ((eq & pos) + pos).bxor(pos) | eq;
+    let aux = eq + neg;
+    let ph = ((neg | (xh | pos).complement()) << 1) | 1;
+    let other = aux | eq;
+    let mh = (pos & xh) << 1;
+    let next = mh | (xv | ph).complement();
+    next.bxor(ph & xv).bxor(other)
+}
+```
+
+At `ccc378a14` the certificate contains both subsequent rules
+(`xor_or_mask` and `masked_add_carries`). With inputs 42, 123456 and 8
+the optimized and unoptimized native programs both returned 246996.
+
+#### Multiple windows in a leaf
+
+`plan_words` takes the first selected window in program order, breaking
+ties in registry order. It resumes at the untouched suffix. Each match
+consumes at least one original instruction. Empty patterns are ignored
+and replacement instructions never enter the search. Each window gets
+its own skip budget. This permits adjacent and separated matches, even
+when a later window reads a declared output of an earlier one.
+
+A `WordPlan` collects the views needed by the prefix, patch inputs,
+skipped code and remaining windows. Once the whole routine's views
+are known, `leaf_then` composes the proofs in program order. If the
+check fails, the optimizer filters out proposals that failed the frame
+or equation checks and retries once. It recomputes the views because
+retaining the original instructions can expose new reads. A second
+failure keeps the routine as it stood after loop passes.
+
+#### Choosing when to run the skipped computations
+
+`choose_order` can emit the skipped group before the replacement when
+`can_advance` checks independence against every **replacement** node.
+The previous check covered only the original instructions that the
+group crossed. For example, a skipped read of a declared output may
+legally follow the replacement but cannot precede its definition.
+`advance_group` proves that the two orders agree at every width.
+
+When both orders are legal, `word_pressure` walks backwards through
+each candidate from the observed writes. Each step removes the word
+defined there and adds distinct operands. The order with the smaller
+peak number of live words wins. A tie leaves the skipped group last.
+The estimate ignores immediate encodings, unrelated values live across
+the window and register constraints. Correctness is independent of
+the estimate, and a match with no skipped instructions bypasses it.
+
+The [proof tests](../../lib/_tests/native/bytes_level/bytes_level_patch_tests.hthr)
+cover budget exhaustion, overlapping reads and writes, rejected matches
+beside valid ones and both execution orders. The
+[native examples](../../examples/owned-native/word_scheduling.hthr)
+exercise a pair of Myers columns and a sum that frees a register.
+See the [measurements](native-benchmarking.md#multiple-windows-and-register-pressure).
+
+### 12.3 Loop invariants and call arguments
+
+Two questions about a boundary need different proofs.
+
+* **What survives in the caller?** A call or loop can change the heap
+  and bind output words. `Known::returned` discards stored-memory facts
+  and every equation mentioning a returned word, including equations
+  that read it. Other caller words keep their values. This works for
+  arbitrary callees, including recursive ones.
+* **What holds in a fresh frame?** `ArgumentFact::sent` checks one
+  equation about the *parameters* against the *actual arguments*. A
+  `FixedWord(x, n)` asks for a literal. `EqualWords(x, y)` asks whether
+  the two words have the same source after following copies and known
+  constants. Both operate at 64 bits, the width the boundary transfers.
+  `source_of_sound` accounts for parallel reads and the order of binding,
+  including the last write to a repeated destination.
+
+**Loops in compiled code.** The
+[simulation](../../lib/native/bytes_level/bytes_level_agree.hthr)
+accepts any predicate on the original pass's locals. `Enters` requires
+the predicate when the initial state binds successfully. `Preserves`
+requires it again after a completed pass whose final turn is `Again`.
+Induction on fuel then lets the optimizer assume the predicate on every
+pass, even when the optimized run differs on dead words. A `Leave`
+doesn't require another induction step.
+
+For example, [stack_fill_u64](../../lib/lang/ownership/owned_stack.hthr)
+compares its index against a saved length, then checks the store against
+the slice length. They arrive in different parameters with the same
+initial value. One is copied before the next iteration. The
+[replayer](../../lib/native/bytes_level/bytes_level_replay.hthr) proves
+the equality through that copy. Inside the true arm of the first test,
+the second comparison now has a known result. Ordinary pruning and dead
+code elimination remove the guard. The loop still handles a length of
+zero. The certified x86-64 code for `distance` shrank from 634 bytes
+at `d70e9ff61` to 627, excluding the start code and shim.
+[CRC32](../../examples/owned-native/crc.hthr) also loses a redundant
+fill guard. Its table builder carries the constant 256, so the branch
+fact `i < 256` proves a trip from 64 bits to 32 and back redundant.
+Together these changes take CRC32 from 820 to 810 bytes.
+
+In the disassembly, each fill iteration loses a compare, a conditional
+jump and a jump to the immediately following instruction. With the
+shim's 256 entries, the fill executes 768 fewer instructions per call.
+CRC32 also loses a `mov r8d, r8d` per table entry, for 1,024 fewer
+instructions across its two setup loops. These counts follow from the
+emitted instructions and trip counts. They do not measure elapsed time.
+
+The first implementation tries one equation per loop. Repeated inputs
+take priority over a constant carried unchanged. The checker walks the
+original body, invalidating writes and tracking copies without filling
+the fact window with unrelated arithmetic. It keeps the final arms
+separate. The IR reads the turn condition *after* the pass, so a lost
+condition requires checking both possible turns. A failed check gives
+an empty header. The [controls](../../lib/_tests/native/bytes_level/bytes_level_replay_tests.hthr)
+include a changed bound, a replaced condition, a clobbered call result
+and an attempted reuse of another caller's plan.
+
+**Specializing one call in Heather.** Given a caller context, actual
+arguments and a routine, the following ordinary function call asks for
+a version assuming that parameter 1 is 256.
+
+```heather
+site.specialize(args, routine, FixedWord(1, 256))
+```
+
+A successful [result](../../lib/native/bytes_level/bytes_level_specialize.hthr)
+carries a routine and a `SameCall` proof. Supply a configuration satisfying
+the site facts and the actual argument read. For any fuel and tables of
+calls that agree, the two routine calls have the same outcome, including
+the returned heap and I/O. The proof checks the argument transfer and
+replays a plan under that equation. The default planner makes one walk
+with all views live. This keeps the [scan example](../../examples/owned-native/levenshtein_specialize.hthr)
+within the kernel budget. A pass can instead supply a planner with
+`propose := λ tables old entry => routine_plan(tables.rules, tables, old, entry := entry)`
+to recompute liveness and clean up dead code.
+
+The example places the actual `scan` routine and supplies a caller
+length hypothesis. With 256 words the only branch left is the loop
+test. With 255 the fallback stays. Claiming 256 at the latter site
+fails. A whole-program pass still needs to justify the caller's length
+and route the call to that version. The stack length comes from the
+external shim, and the current owned certificate covers every routine
+at every argument list. The CLI therefore emits generic `scan`.
+Interval joins, multiple simultaneous hypotheses and induction on
+changing ranges are also open.
+
+#### From a local certificate to a specialized call
+
+In the current `distance` certificate, routine 0 receives three
+pointer/length pairs. The last pair is the scratch table. These are the
+calls in the placed body, with the IDs labeled by their roles.
+
+```text
+fill  (#1)   table, length, 0
+masks (#3)   table, length, pattern, m
+scan  (#5)   table, length, text, n, m   → score
+```
+
+A byte of text ranges from 0 to 255. At length 256 the lookup always
+succeeds. At length 255, a text byte of 255 must yield the default mask
+of zero. Consequently the useful fact is local to a particular call.
+The optimization changes which path implements the lookup. It leaves
+the memory safety obligations of the actual load in place.
+
+1. Establish the fact in the **caller**. Here the length is word 5.
+   The fill and update calls can change the heap, so forget store facts.
+   Neither binds any result words, so an existing equation about word 5
+   survives. The [example](../../examples/owned-native/levenshtein_specialize.hthr)
+   models this with `returned([])` twice.
+2. Transfer it by argument position. The second actual, word 5, binds
+   word 1 in the fresh scan frame. `FixedWord(1, 256)` asks for that
+   equation. Replay carries it through the loop header and combines it
+   with the unsigned byte bound to select the load arm. The iterator's
+   own end test stays.
+3. Resolve the routine number and prove dispatch. In the placed
+   `distance` program the example uses
+
+   ```heather
+   caller(n).direct(p.merged_with([]), 5, actuals(), FixedWord(1, n))
+   ```
+
+   The returned `DirectCall` contains the specialized target.
+   `DirectCall::run_eq` equates its execution with the numbered
+   `Body::Call` under the caller facts, including reading arguments
+   and binding results at every fuel. Recursive calls use the original
+   table at lower fuel. The example checks that index 5 at length 256
+   yields one branch and that missing index 7 yields no certificate.
+4. Install the target in the program. [RunsSame](../../lib/lang/ownership/owned_optimized.hthr)
+   currently preserves all routine indices and the routine count.
+   Appending a clone would require a relation on the original entry
+   points and a check that existing calls retain their meaning.
+
+**A case already used by the compiler.** For small leaf calls,
+[owned reflection](../../lib/lang/ownership/owned.hthr) can inline
+both arms and let checked replay eliminate a branch. The extra cost
+test recognizes a literal in the most recent caller local and a leaf
+starting with a literal and a conditional join. It allows up to 14
+nodes on the predicted path and 20 in the full body. The prediction
+only decides whether to inline. Replay still has to prove the branch
+choice. In the [test](../../lib/_tests/lang/ownership/owned_inline_tests.hthr),
+`il_mode(x, 0)` inlines while `il_mode(x, mode)` keeps its call.
+
+**Where the first fact comes from matters.** The [stack array](../../lib/lang/ownership/owned_stack.hthr)
+becomes a lent buffer. The System V shim loads 256 into R9, outside the
+certified body. That body currently handles every lending. A proposal
+to assume 256 simply because that immediate appears in the shim would
+leave the first proof obligation unsatisfied.
+
+**Loop versioning.** [The standard policy](../../lib/native/bytes_level/bytes_level_version.hthr)
+now versions small byte-indexed table update routines such as
+`levenshtein::masks`. It tests the incoming length for equality with
+256. Lengths below and above 256 take the existing generic path.
+The policy limits the size of the duplicated region and leaves the
+longer, read-only scan alone.
+
+`Version::sound` adds two scratch writes and branches to identical
+copies of the body. A check against every live view protects the
+routine's inputs and results. The ordinary replay then specializes
+the copies independently. `Known::arm` recovers an equation on the
+true arm of a 64-bit equality test against a constant. It checks the
+actual condition and the continued validity of both equations.
+Loop induction checks that the length survives every back edge,
+including the move that returns the borrowed table. The byte load and
+`below_yes` justify removing the fused guard on the fast path.
+`--explain-optimizer` shows the dispatch and those replay steps.
+
+**Materializing a known value.** Replay can know the result of a
+comparison even if its id is live in another arm. The planner checks
+the reads left on this path before allocating a register for that
+literal. The lowering already knows how to record a bit without
+emitting an instruction. For a loop parameter copied back to its own
+slot, search can instead keep the copy. Replay checks that its source
+is available. Register allocation can then keep the value in place.
+This [removes two moves](native-benchmarking.md#eliminating-the-two-constant-moves)
+from the fast builder while retaining the facts needed to prune the
+guard.
+
+A stronger solution is to certify the entry setup and carry its equation
+to the calls. This would benefit the scan and avoid duplicating the
+builder in the fixed-size entry.
+
+### 12.4 Lowering a counted fill
+
+The [fill lowering](../../lib/native/bytes_level/bytes_level_fill.hthr)
+is a first example of selecting a machine loop in Heather. It works for
+the optimized [owned stack helpers](../../lib/lang/ownership/owned_stack.hthr)
+and for [ordinary owned loops](../../lib/_tests/lang/ownership/owned_fill_tests.hthr)
+with the same operation sequence and input registers. For a 64-bit fill
+it selects
+
+```asm
+mov rax, rdx
+mov rcx, rsi
+rep stosq
+mov eax, 0
+```
+
+The destination already occupies RDI. For a 32-bit fill, `rep stosd`
+stores the low half of RAX. The zero in EAX is the conventional answer
+for a routine returning no words. Neither the fill value nor the length
+has to be constant.
+
+**Where the proof lives.** The [loop induction](#123-loop-invariants-and-call-arguments)
+first removes the store guard. The bytes-level loop still specifies each
+write and charges fuel at each back edge. Replacing that loop by a single
+heap update would have to explain the intermediate heaps and the exact
+prefix reached when fuel runs out. Instruction selection can keep this
+specification intact.
+
+1. `recognize_fill` produces a `FillMatch` with equality to the entire
+   routine body, including its answer, and evidence for each argument's
+   register. The recognizer samples fixed positions in a routine and
+   reconstructs its body using the observed local IDs and either order
+   of the two captured words. The equality check rejects changes to
+   the stride, stored operand, back edge or any other effect. See
+   the [negative tests](../../lib/_tests/native/bytes_level/bytes_level_routines_tests.hthr).
+2. `fill_complete` and `fill_prefix` turn the loop facts into a
+   `FillTrace`. At index `i` the address is `base + (i << shift)`
+   and the remaining count is `length - i`. The pass guard proves
+   that the index increment fits. Each trace entry supplies the precise
+   successful heap write, including its location and bytes.
+3. `stos_runs` consumes this trace. It proves writability and preserves
+   code, frame and memory injection at each step. The [machine model](../../lib/std/arch/x86_64/x86_64_store.hthr)
+   treats a nonempty repetition as one store with RDI advanced, RCX
+   decremented and RIP unchanged. At zero it advances RIP without
+   touching memory. These are semantic steps. Counting them cannot
+   predict hardware throughput. The forward direction assumes the
+   System V requirement that DF is clear. The modeled subset has no
+   instruction setting DF.
+4. `fill_emits` proves the returning case, including the zero answer.
+   `fill_emits_stop` proves the lower bound on steps for fuel exhaustion.
+   Both use the same `FillMatch`. Ordinary and [staged certificates](../../lib/native/bytes_level/bytes_level_staged.hthr)
+   check the same lowering. Rust prints the staged closing equation.
+
+This version retains the scalar plan to consume its placements and label
+numbers. That keeps later routines on the same plan and preserves refusal
+behavior. It also means compiler time still includes scalar planning.
+An explicit `while` changes the numbers of the loop locals. Binding the
+fill word to a local after reading the length reverses the order in
+which the loop captures those words. In both cases the 64-bit test
+program went from 47 to 23 certified bytes including its loop helper,
+excluding the start code and System V shim. Unrolling, changing the
+parameter registers or changing the sequence structure still falls back
+to ordinary emission.
+
+**Cost of matching.** A release `heather check --review --timings`
+comparison with the earlier matcher at `1ff8a1c0f` used the same
+independent copy of that revision’s `fill_body` on each side. The probes checked
+`recognize_fill(sample_body(w, 34), 34, fill_file()).get(trivial).width = w`
+by `refl` at each width, using the input file from the
+[routine tests](../../lib/_tests/native/bytes_level/bytes_level_routines_tests.hthr).
+The `scripts/timings` evaluator step counts rose from 20,670 to 20,877
+for 32 bits and from 20,458 to 20,925 for 64 bits. The probe rejecting
+`Leaf([])` with spare 0 fell from 159 to 128 steps. These counts include
+checking the probe theorem. They do not measure end-to-end compile time.
+
+### 12.5 Proving one loop pass in Heather
+
+[LoopModel<C>](../../lib/native/bytes_level/bytes_level_refinement.hthr)
+separates the proof of one pass from induction over fuel. Choose an
+ordinary Heather type `C` for the state and supply the actual loop
+parameters, pass facts and turn function. The other four fields say
+what you want to establish.
+
+| Field | Meaning |
+|---|---|
+| `words(c)` | The concrete words for the next pass, in parameter order |
+| `valid(c, a)` | The invariant at the loop head, with heap and I/O in `a` |
+| `step(c, a, d, b)` | The effect of taking a back edge from `c` to `d` |
+| `leave(c, a, out, b)` | The result words and effects on exit |
+
+For example, the [countdown proof](../../lib/_tests/native/bytes_level/bytes_level_refinement_tests.hthr)
+uses this model.
+
+```heather
+fn model(spans: Spans, blocks: Blocks, answers: RoutineAnswers()) → LoopModel<u64> {
+    LoopModel<u64>([word_id(0)], λ v a b => countdown().Holds(spans, blocks, v, answers, 0, a, b),
+        λ v => countdown().turn(v), λ n => [n], λ n a => True,
+        λ n a m b => m.toNat() < n.toNat(), λ n a out b => out = [0])
+}
+```
+
+The subtraction runs even at zero. Its wrapped result can never enter
+the next pass. `one_pass` proves `model(...).Refines()` by splitting on
+the actual branch. On a back edge it supplies the next state, proves
+its words match the turn, reestablishes the invariant and proves strict
+decrease. On exit it proves that the returned word is zero.
+
+Two ordinary theorem calls use that same proof.
+
+* `complete` takes a postcondition, a proof for leaving and a way to
+  extend a result back across one step. For countdown the returned
+  word stays zero across every preceding step.
+* `prefix` takes a postcondition indexed by fuel. Prove it at zero,
+  when the pass itself stops, and across one back edge. For countdown
+  the number of back edges cannot exceed the initial word. A loop
+  stopped at fuel `k` has already entered the first pass, so the bound
+  is `k + 1 <= initial.toNat()`. `Body::no_inner_stop` discharges the
+  middle obligation for passes built from leaves, sequences, branches
+  and turns. A call, exit or nested loop needs separate evidence.
+
+Only facts in the model can be used by these inductions. The countdown
+example makes no claim about preserving memory. The fill model needs
+the exact write and preservation of I/O, so its step includes both.
+`fill_refinement` packages the resulting complete and prefix traces as
+`FillRefinement`. That is the interface to the machine proof. A future
+recognizer for a different loop body could construct the same evidence
+and reuse the REP STOS proof. The following extension point works one
+level earlier, while the loop is still bytes-level IR.
+
+### 12.6 Registered loop passes
+
+[Guard fusion](../../lib/native/bytes_level/bytes_level_guards.hthr)
+is a standard pass. The [owned pipeline](../../lib/lang/ownership/owned_plans.hthr)
+imports it once for all clients. [Levenshtein](../../examples/owned-native/levenshtein.hthr)
+needs no optimizer imports. The registration uses the same interface
+as any additional pass supplied by a client.
+
+```heather
+register def fuse_guards: LoopPass = LoopPass::guarded(fuse);
+```
+
+`guarded` handles a loop shaped like `test; if bit { work } else { exit }`.
+It lifts an edit of `work` across the test and leaves the exit alone.
+The recognizer sees only the work it can replace.
+
+```heather
+fn fuse(body: Body) → Option<LoopEdit(body)> {
+    match body {
+        Seq(Leaf(before), Seq(Branch(first, Leaf(yes), Leaf(no)),
+            Seq(Leaf(between), Seq(Branch(second, Leaf(hit), Leaf(miss)), tail)))) =>
+            match between {
+                Cons(_, Cons(_, Cons(_, _))) => None,
+                _ => Guards(before, first, yes, no, between, second, hit, miss, tail).try_fuse(),
+            },
+        _ => None,
+    }
+}
+```
+
+**What has to be proved?** A [LoopEdit](../../lib/native/bytes_level/bytes_level_agree.hthr)
+contains a replacement and a `SamePass` proof indexed by the original and
+replacement bodies. For every starting configuration, block policy, call
+table and fuel, the two runs must be equal. This includes failure, I/O
+and every local. For every final valuation the turns must also be equal.
+Replacing `Again` by `Leave` would satisfy the first obligation alone.
+`Body::run_sim` combines these equalities with the existing simulation
+of merged leaves. The author proves one iteration. The library handles
+loop induction, surrounding control flow and the rest of the program.
+
+**Why two checks can become one.** In `masks`, the read and write each
+test whether the byte indexes the table. After the read, the usual join
+forgets which arm ran. Instead, `follows` takes the facts through each
+arm separately, including the intervening OR and second comparison.
+On the first arm it asks for a known true bit, on the other a known
+false bit. If both succeed, move the intervening instructions and the
+appropriate second arm into each first arm. Each path still executes
+its instructions in order. `after_leaf` covers failed instructions,
+and `Known::bit_head` justifies the choice on success. Word replay
+subsequently deletes the dead comparison and reuses the shifted index.
+The [tests](../../lib/_tests/native/bytes_level/bytes_level_guards_tests.hthr)
+also exercise a load overwriting the index and a miss changing the
+length. Either invalidation makes the pass decline.
+
+**Scheduling.** A general `LoopPass` receives inputs, parameters, the
+merged inner body and outputs. [Merging](../../lib/native/bytes_level/bytes_level_search.hthr)
+visits nested loops first. Each registered function gets one turn, in
+registry order, on the preceding result. Returning `None` leaves that
+result available to the next function. The [owned pipeline](../../lib/lang/ownership/owned_plans.hthr)
+reads the registry at the importing client. Search and both certificate
+schemas use those same passes before applying the word plan. Staged
+replay checks the transformed input before sharing the plan proof.
+`--no-optimize` and allocating programs skip this merge stage.
+
+This interface preserves the loop boundary and all locals. A pass
+that removes a live loop parameter, changes the number of back edges
+or selects new machine code needs a different refinement argument.
+The REP STOS selection above remains a separate lowering. Fusion copies
+the intervening leaf into each arm. The standard recognizer limits that
+leaf to two instructions before spending any work on fact transfer.
+This covers an update and a repeated comparison. The underlying proof
+works for longer leaves too. See the [runtime and
+replay measurements](native-benchmarking.md#fusing-the-mask-table-guards).
+
+### What does a library author write?
+
+Suppose a codec repeatedly masks small values. The author proves one
+word identity, writes a recognizer when matching needs help, and chooses
+where to run it. Adapted from the existing [mask learner](../../examples/x86-native/own_learner.hthr).
+
+```heather
+rule theorem mask_low(x: u64, k, hi: Nat,
+    small: x.within(0, hi), fits: hi < 2^k):
+    x & word(2^k - 1) = x { ... }
+
+register def remove_masks = on_compute(BitAnd, λ site => {
+    let (x, mask) = site.operands()
+    let k = low_mask_width(site.constant(mask)?)?
+    let bound = site.ask(UpperBound(x))?
+    site.apply(mask_low, x, k, bound)
+})
+
+def codec_pipeline = pipeline([
+    analyze(ranges),
+    walk([fold, combine, remove_masks, early_cse, memory]),
+    prune_branches,
+    dead_code,
+])
+```
+
+Here `?` declines a candidate when a request fails. `site.apply` builds a
+proposal with references to the evidence used. A learner can guess the
+wrong mask width. Replay must then refuse the replacement. A user who
+only adds a rule with directly matchable premises needs no recognizer.
+
+Today, importing a module enables its registered rules and learners in
+the default search. In this proposal, registration would make a strategy
+available by name. A pipeline would select and order strategies through
+the same interface for built-in and library passes. A codec could then
+run its recognizer only on the routines that need it.
+
+### Small edits in one walk
+
+[Search](../../lib/native/bytes_level/bytes_level_search.hthr) and
+[replay](../../lib/native/bytes_level/bytes_level_replay.hthr) already
+support the edits below. The callbacks and indexes are proposed conveniences.
+Give callbacks a view of the original program at the site. If a later
+pass needs the edited program, run it on the accepted result. Scope
+cached facts to that input and recompute invalidated facts on demand.
+
+```heather
+// InstCombine. Index matchers by the root operator.
+fn combine(site) {
+    for rule in site.rules_for(site.op) {
+        if let Some(args) = rule.match(site) {
+            site.try(Rule(rule, args))
+        }
+    }
+}
+
+// EarlyCSE. Only a dominating, still available value can be reused.
+fn early_cse(site) {
+    let key = (site.op, site.width, site.operand_versions())
+    let prior = site.available.get(key)?
+    if cheaper_to_copy(site) { site.try(Reuse(prior)) }
+}
+
+// Store-to-load forwarding and a deliberately narrow DSE.
+fn memory(site) {
+    match site.instr {
+        Load(..)  => site.try(Forward),
+        Store(..) => if site.next_memory_op_overwrites_here() {
+            site.try(DropStore)
+        },
+        _ => skip,
+    }
+}
+
+// DCE after rewriting. A word can be read at several widths.
+fn dead_code(routine) {
+    let live = demand_closure(routine.results, routine.body.roots())
+    for op in routine.computes() {
+        if !live.reads_any_view(op.output) { op.try(Drop) }
+    }
+}
+```
+
+The walk invalidates overwritten values and intersects availability at
+joins. Replay checks the actual operands and widths. The current
+`DropStore` checks a later store of the same width at the same place
+with only eligible word operations between. Extending this to two
+different references needs evidence about overlap. An unused result
+alone gives no permission to remove an effect.
+
+For speed, share the walk, index by opcode and stop trying edits at a
+site after one is accepted. Recompute liveness after edits that remove
+uses. The [fixed-point proof](../../lib/_tests/native/bytes_level/bytes_level_replay_tests.hthr)
+applies when the only changing input is the live views. Adding facts
+that change between rounds would require a stronger stopping test.
+
+### Conditional propagation and SimplifyCFG
+
+Consider `if zero_extend(b: u8) < 256 { use(b) } else { fallback() }`.
+The interesting artifact is a short explanation for the branch. A
+worklist deciding which values and paths to visit can stay in Heather.
+
+```heather
+// Search, in the style of sparse conditional constant propagation.
+fn visit(edge, incoming) {
+    let state = join_reachable(edge.target, incoming)
+    if !state.changed { return }
+    match edge.target {
+        Compute(op) => publish(op.output, ranges.transfer(op, state)),
+        Branch(c, yes, no) => match state.ask(Bit(c)) {
+            Known(bit, why) => {
+                propose(Prune(c, bit, why))
+                enqueue(arm(bit, yes, no), state.assume(c, bit))
+            },
+            Unknown => {
+                enqueue(yes, state.assume(c, True))
+                enqueue(no,  state.assume(c, False))
+            },
+        },
+        ...
+    }
+}
+
+// One possible replay trace for the comparison.
+r0 = within_narrow(b, 8)           // x = resize(b, 64), x in [0,255]
+r1 = within_const(256)             // n in [256,256]
+r2 = below_yes(x, n, r0, r1)      // x < n, after weakening n's upper bound
+Prune(condition, True, r2)
+```
+
+A proposal is final only after the relevant incoming paths have been
+accounted for. If a later edge widens a range, revisit dependent uses
+and withdraw stale proposals. At a join, replay needs evidence from
+every possible predecessor, including proof for any edge ruled out.
+The smallest interval containing 3 on one arm and 7 on the other is
+`[3,7]`. Taking either arm's constant would miscompile the program.
+
+One way to make information propagation reusable is to let an analysis
+provide a meaning and checked transfer operations ([domains, §9.1](optimizer-rules-design.md#91-domains-an-analysis-is-one-registered-thing)).
+For example, the range join above could be supplied entirely in Heather.
+
+```heather
+register def ranges = Domain {
+    holds = λ r x => r.lo <= x.toNat() ∧ x.toNat() <= r.hi,
+    join = λ a b => Range(min(a.lo, b.lo), max(a.hi, b.hi)),
+    join_sound = interval_hull_contains_either,
+    transfer = derive_from(range_rules),
+    ...
+}
+```
+
+Each transfer must preserve `holds`. For a wrapping addition, return an
+unknown range unless the bounds justify a tighter result. On a write,
+invalidate facts about the old value. A loop header needs the induction
+check below even if every individual word rule is sound.
+
+The [local checker](#122-asking-for-a-local-fact) handles the straight-line
+example above. The worklist and domain interface are proposals. In
+particular, propagating different bounds from two incoming arms through
+a join will require evidence covering both arms.
+
+### LICM, strength reduction and unrolling
+
+The interface changes for a pass that changes loop state. Give the
+author a way to describe a simulation (§6). Provide reusable moves for
+common simulations so most passes only choose where to use them.
+
+```heather
+fn licm(loop) {
+    for op in loop.computes_in_dependency_order() {
+        if op.pure_total() && loop.inputs_invariant(op) && worth_hoisting(op) {
+            loop.try(Hoist(op, fresh_parameter()))
+        }
+    }
+}
+
+fn strength_reduce(loop) {
+    let i = loop.induction_variable(start = 0, step = 1)?
+    let offset = loop.find_word_product(i, 8)?
+    loop.try(Carry(offset, init = 0, next = λ j => j + 8,
+                   relation = λ i j => j == 8 * i))
+}
+
+fn unroll_small(loop) {
+    if loop.small_enough() && budget.allows_copy(loop) {
+        loop.try(Unroll(2))
+    }
+}
+```
+
+- **Hoist.** Compute the value once before the loop and thread it
+  through every `Again`. Check availability on entry, operand stability
+  and fresh names. A load or a division with an unknown divisor could
+  fail on a path that never executed it. Start with total word operations.
+- **Carry.** Prove `j = 8*i` at entry and after every back edge in the
+  word's modular arithmetic. This says nothing about permission to
+  dereference a pointer. A shift may already be cheaper than another
+  live register, so let the cost model decline.
+- **Unroll.** A new iteration runs the old body once, immediately honors
+  `Leave`, and runs a second copy only on `Again` with its updated state.
+  Preserve effect order and early exits. Check odd trip counts and exits
+  from either copy. Current branch pruning explicitly excludes arms
+  containing loop turns. This move needs its own loop proof.
+
+[Section 12.3](#123-loop-invariants-and-call-arguments) already uses
+entry and back-edge checks to certify an equation without changing the
+loop. A richer search could use iteration or widening to propose ranges.
+
+### Specialization at a call site
+
+The [Levenshtein scan](../../examples/owned-native/levenshtein.hthr)
+is an example where even perfect local range analysis falls short.
+`distance` allocates 256 words. A standalone `scan` has a length
+argument and treats a missing table entry as zero. The
+[checked call example](#123-loop-invariants-and-call-arguments) covers
+an exact length. An inlining policy for a lower bound could look like this.
+
+```heather
+fn specialize_table(call) {
+    let len = call.length_of_argument(0)?
+    let full = call.ask(AtLeast(len, 256))?
+    if !budget.allows_inline(call) { return miss(CodeSize) }
+    call.try(InlineWithFacts(call.callee, [full]))
+}
+```
+
+Run propagation on the inlined copy. Transfer the proven length through
+the argument binding and into the loop, combine with the byte bound,
+then prune the lookup guard. Retain the public routine with its original
+behavior. If code growth is excessive, try one length test outside the
+loop with a fast and a generic body (§5). This is a natural place for a
+library author to choose a policy. The caller's evidence still has to
+reach each optimized use.
+
+### How much must a pass author prove?
+
+For existing edits the author writes only search. For a genuinely new
+move, let a Heather library supply a checker with a theorem, shared by
+any number of searches. One possible shape at program level is
+
+```heather
+record Move<W> {
+    check: (p: Program, witness: W) → Option<Program>,
+    sound: (p, q: Program) → (w: W) → check(p, w) = Some(q) → Refines(p, q),
+}
+
+register def unroll_move = Move(check_unroll, unroll_refines)
+```
+
+Here `W` might name just the routine, loop and factor. The checker builds
+the result itself. A library combinator should lift a local loop proof
+to the program theorem, so the author does not reprove the semantics of
+calls and I/O. Compose accepted stages with `refines_trans`. If a stage
+is refused or runs out of search fuel, keep the last checked program.
+A strategy can change without updating the proof of the move.
+
+### Reports and the first experiment
+
+[`--explain-optimizer`](owned-native-cli.md#explaining-optimization) now
+works on owned programs. The driver loads
+[`owned_explain`](../../lib/lang/ownership/owned_explain.hthr) on request
+and evaluates it in a separate fork. The module reads edits from the
+same plan literal used for certification, including on a cache hit.
+It uses the client's rule table and the
+[rule printer](../../lib/native/function_ir/function_ir_explain.hthr)
+to show each instance and the premises established along the way.
+
+Loop and word passes shape the input to replay. Their decisions are
+reconstructed from placement using the same registrations and checks,
+including the word pass retry. `registered_names(T)` labels those passes
+in registry order. Scheduling and explanations both call `pressure_peaks`.
+Ineligible windows appear only in `=all`. That mode also inspects the
+code left after replay for matching rules with unmet premises. Its facts
+come from walking that code, so it cannot say which unsuccessful paths
+search visited in an earlier round.
+
+A future report could also identify the missing fact at a particular
+call site, or distinguish a search budget from a failed replay. For
+example, the range of a byte index alone cannot establish a lookup
+guard without a lower bound on the table length. Such diagnostics
+should stay outside the proof and off the default compilation path.
+
+The following experiments would distinguish the design choices.
+
+1. [The owned client](../../examples/owned-native/own_optimizer.hthr)
+   now imports `sub_self` and a learner for `top_mask`.
+   [The integration test](../../crates/cli/tests/native_owned.rs)
+   compares code with and without them and checks the report for both
+   the successful rewrite and the wrong-mask control.
+2. [The range examples](../../examples/owned-native/README.md#checked-range-propagation)
+   cover the 256 and 255 controls, a load in a loop, a guarded mask and a
+   sum. Try sharing common derivations between two nearby consumers and
+   measure how much work the extra bookkeeping saves.
+3. Try the [Levenshtein and CRC32 table lookups](../library/levenshtein-design.md).
+   Record search steps, replay cost, emitted bytes and runtime separately.
+   Measure the default path with no user extensions too. That tells us
+   whether to invest next in better facts, cheaper scheduling or stronger
+   structural moves.

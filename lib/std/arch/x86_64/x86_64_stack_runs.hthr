@@ -161,13 +161,14 @@ theorem Site::moves_absurd<M>(self site: Site<M>, writes: ByteWrites<M>, from, t
 // A test and its JCC, near or short as a hint chose: machine steps to the
 // state falling through where the JCC is not taken, at the jump's target
 // where it is, the registers and memory as they were.
-theorem Site::test_by_steps<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()),
+// Keep the final step separate so the JCC can pay for a loop back edge.
+theorem Site::test_by_counted<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()),
     start: Prog, test: Test, else_name: Nat, short: Bool,
     test_k: Nat, test_at: asm_back(site.program, test_k) = start.tested(test),
     branch_k: Nat, branch_at: asm_back(site.program, branch_k) = start.branched_by(test, else_name, short),
     else_to: Nat, else_lands: JccLands(asm_labels(site.program), prog_len(start.tested(test)), short, test.cc(), else_name, else_to),
     s: MachineState<M>, here: s.rip = next_rip(site.origin, prog_len(start)), resident: site.Resident(s.memory)):
-    Exists<MachineState<M>>(λ v => MachineSteps(site.fetch, site.data, writes, s, v) ∧ (((v.gprs = s.gprs) ∧ (v.memory = s.memory)) ∧
+    Exists<MachineState<M>>(λ v => (Exists<MachineState<M>>(λ u => MachineSteps(site.fetch, site.data, writes, s, u) ∧ FetchedStep(site.fetch, site.data, u, v))) ∧ (((v.gprs = s.gprs) ∧ (v.memory = s.memory)) ∧
         ((test.taken(s.gprs) = False → v.rip = next_rip(site.origin, prog_len(start.branched_by(test, else_name, short)))) ∧
          (test.taken(s.gprs) = True → v.rip = next_rip(site.origin, else_to))))) {
     let instruction = test.instruction();
@@ -186,11 +187,26 @@ theorem Site::test_by_steps<M>(self site: Site<M>, writes: ByteWrites<M>, fits: 
     let jumped = site.jcc_item_steps(fits, branch_k, tested, 0, short, test.cc(), else_name, branch_at, else_to, else_lands, u, u_rip,
         j(sym(u_memory), λ memory _ => site.Resident(memory), resident), test.jcc_reads(s));
     let v = jcc_after(labels, prog_len(tested), short, test.cc(), else_name, u);
-    let entry = machine_steps_of_fetched(site.fetch, site.data, writes, s, v,
-        fetched_steps_trans(site.fetch, site.data, s, u, v, ran.left, fetched_steps_one(site.fetch, site.data, u, v, jumped.left)));
+    let entry = machine_steps_of_fetched(site.fetch, site.data, writes, s, u, ran.left);
     let v_gprs: (v.gprs = s.gprs) = trans(jcc_after_gprs(labels, prog_len(tested), short, test.cc(), else_name, u), stepped.left);
     let v_memory: (v.memory = s.memory) = trans(jcc_after_memory(labels, prog_len(tested), short, test.cc(), else_name, u), u_memory);
-    Exists(v, ⟨entry, ⟨⟨v_gprs, v_memory⟩, ⟨λ clear => jumped.right.left(trans(stepped.right, clear)), λ set => jumped.right.right(trans(stepped.right, set))⟩⟩⟩)
+    Exists(v, ⟨Exists(u, ⟨entry, jumped.left⟩), ⟨⟨v_gprs, v_memory⟩, ⟨λ clear => jumped.right.left(trans(stepped.right, clear)), λ set => jumped.right.right(trans(stepped.right, set))⟩⟩⟩)
+}
+
+theorem Site::test_by_steps<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()),
+    start: Prog, test: Test, else_name: Nat, short: Bool,
+    test_k: Nat, test_at: asm_back(site.program, test_k) = start.tested(test),
+    branch_k: Nat, branch_at: asm_back(site.program, branch_k) = start.branched_by(test, else_name, short),
+    else_to: Nat, else_lands: JccLands(asm_labels(site.program), prog_len(start.tested(test)), short, test.cc(), else_name, else_to),
+    s: MachineState<M>, here: s.rip = next_rip(site.origin, prog_len(start)), resident: site.Resident(s.memory)):
+    Exists<MachineState<M>>(λ v => MachineSteps(site.fetch, site.data, writes, s, v) ∧ (((v.gprs = s.gprs) ∧ (v.memory = s.memory)) ∧
+        ((test.taken(s.gprs) = False → v.rip = next_rip(site.origin, prog_len(start.branched_by(test, else_name, short)))) ∧
+         (test.taken(s.gprs) = True → v.rip = next_rip(site.origin, else_to))))) {
+    let h = site.test_by_counted(writes, fits, start, test, else_name, short, test_k, test_at, branch_k, branch_at, else_to, else_lands, s, here, resident);
+    let jump = h.proof.left;
+    Exists(h.witness, ⟨machine_steps_trans(site.fetch, site.data, writes, s, jump.witness, h.witness, jump.proof.left,
+        machine_steps_of_fetched(site.fetch, site.data, writes, jump.witness, h.witness,
+            fetched_steps_one(site.fetch, site.data, jump.witness, h.witness, jump.proof.right))), h.proof.right⟩)
 }
 
 // The same with the JCC near or short, as a hint chose.
@@ -235,7 +251,7 @@ theorem Site::moves_test_on<M>(self site: Site<M>, writes: ByteWrites<M>, fits: 
         λ (s: MachineState<M>) => pre(s.gprs, s.memory) ∧ test.taken(s.gprs) = False, post),
     no: site.Moves(writes, else_to, to, λ (s: MachineState<M>) => pre(s.gprs, s.memory) ∧ test.taken(s.gprs) = True, post)):
     site.Moves(writes, prog_len(start), to, λ (s: MachineState<M>) => pre(s.gprs, s.memory), post) {
-    site.moves_test_by(writes, fits, start, test, else_name, False, test_k, test_at, branch_k, branch_at, else_to, else_lands, to, pre, post, yes, no)
+    site.moves_test_by(writes, fits, start, test, else_name, False, test_k, test_at, branch_k, branch_at, else_to, Inl(else_lands), to, pre, post, yes, no)
 }
 
 // TEST of a register with itself and JE, each way to `to`: falling through
@@ -297,7 +313,7 @@ theorem Site::moves_branch_on<M>(self site: Site<M>, writes: ByteWrites<M>, fits
         λ (s: MachineState<M>) => pre(s.gprs, s.memory) ∧ test.taken(s.gprs) = True, λ (t: MachineState<M>) => post(t.gprs, t.memory))):
     site.Moves(writes, prog_len(start), prog_len(no_end), λ (s: MachineState<M>) => pre(s.gprs, s.memory), λ (t: MachineState<M>) => post(t.gprs, t.memory)) {
     site.moves_branch_by(writes, fits, start, test, else_name, join_name, False, False, yes_end, no_end, test_k, test_at, branch_k, branch_at,
-        jump_k, jump_at, else_lands, join_lands, pre, post, yes, no)
+        jump_k, jump_at, Inl(else_lands), join_lands, pre, post, yes, no)
 }
 
 theorem Site::moves_branch<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()),
@@ -846,7 +862,7 @@ theorem Site::moves_store_byte<M>(self site: Site<M>, writes: ByteWrites<M>, fit
     λ s here resident holds => {
         let got = step(s, holds, resident);
         let after = byte_store_after(writes, store, s);
-        Exists(after, ⟨machine_steps_one(site.fetch, site.data, writes, s, after, Inr(Inl(byte_store_step(site.fetch, writes, store, s, got.left,
+        Exists(after, ⟨machine_steps_one(site.fetch, site.data, writes, s, after, Inr(Inl(byte_store_step(site.fetch, site.data, writes, store, s, got.left,
                 site.item_fetched(fits, s, resident, k, before, name, StoreByte(store), at, here), got.right.left)))),
             ⟨site.rip_after(s, prog_len(before), 3, here), got.right.right⟩⟩)
     }
@@ -935,7 +951,7 @@ theorem Site::moves_dword_store<M>(self site: Site<M>, writes: ByteWrites<M>, fi
     λ s here resident holds => {
         let got = step(s, holds, resident);
         let after = dword_store_after(writes, store, s);
-        Exists(after, ⟨machine_steps_one(site.fetch, site.data, writes, s, after, Inr(Inl(dword_store_step(site.fetch, writes, store, s, got.left,
+        Exists(after, ⟨machine_steps_one(site.fetch, site.data, writes, s, after, Inr(Inl(dword_store_step(site.fetch, site.data, writes, store, s, got.left,
                 site.item_fetched(fits, s, resident, k, before, name, asm_dword_store(store), at, here), got.right.left)))),
             ⟨site.rip_after(s, prog_len(before), 3, here), got.right.right⟩⟩)
     }
@@ -959,7 +975,7 @@ theorem Site::moves_word_store<M>(self site: Site<M>, writes: ByteWrites<M>, fit
     λ s here resident holds => {
         let got = step(s, holds, resident);
         let after = word_store_after(writes, store, s);
-        Exists(after, ⟨machine_steps_one(site.fetch, site.data, writes, s, after, Inr(Inl(store_step(site.fetch, writes, store, s, got.left,
+        Exists(after, ⟨machine_steps_one(site.fetch, site.data, writes, s, after, Inr(Inl(store_step(site.fetch, site.data, writes, store, s, got.left,
                 site.item_fetched(fits, s, resident, k, before, name, asm_word_store(store), at, here), got.right.left)))),
             ⟨site.rip_after(s, prog_len(before), 3, here), got.right.right⟩⟩)
     }
@@ -2309,4 +2325,53 @@ theorem Site::returns_by<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site
                 λ r held => ⟨⟨cong_fn<Running<M, True>, MachineState<M>>(λ x => x.state, held.left), ⟨held.right.left, ⟨held.right.right.left,
                     ⟨held.right.right.right.left.left, held.right.right.right.right⟩⟩⟩⟩, trivial⟩,
                 λ t arrived => ⟨arrived.left, ⟨arrived.right.left.left, ⟨arrived.right.left.right.left, ⟨arrived.right.left.right.right, trivial⟩⟩⟩⟩)))
+}
+
+// One non-LOCKed OR into an indexed word. The ordinary machine step
+// reads and writes the same eight bytes. No register changes.
+fn asm_indexed_or(op: IndexedOr) → Asm { Asm::piece(op.bytes(), 4, refl) }
+
+theorem Site::moves_indexed_or<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()), k: Nat,
+    before: Prog, name: Nat, op: IndexedOr, at: asm_back(site.program, k) = At(before, name, asm_indexed_or(op)),
+    pre, post: MachineState<M> → Type,
+    step: (s: MachineState<M>) → pre(s) → site.Resident(s.memory) →
+        Exists<BitVec(64)>(λ old => (indexed_address(op.operand(), s.gprs).toNat() + 8 <= Nat::pow(2, 47)) ∧
+            ((read_word(site.data, s.memory, indexed_address(op.operand(), s.gprs)) = Some(old)) ∧
+             (writes.writable(s.memory, indexed_address(op.operand(), s.gprs), 8) ∧
+              (site.Resident(memory_store_after(writes, OrIndexed(op), s, old := old).memory) ∧
+               post(memory_store_after(writes, OrIndexed(op), s, old := old))))))):
+    site.Moves(writes, prog_len(before), prog_len(before) + 4, pre, post) {
+    λ s here resident holds => {
+        let ⟨old, bound, read, room, kept, done⟩ = step(s, holds, resident);
+        let after = memory_store_after(writes, OrIndexed(op), s, old := old);
+        let eq: (OrIndexed(op).old(site.data, s) = old) =
+            cong_fn(λ (o: Option<BitVec(64)>) => o.unwrap_or(0), read);
+        let one: StoreStep(site.fetch, site.data, writes, s, after) =
+            Exists(OrIndexed(op), ⟨refl, ⟨site.item_fetched(fits, s, resident, k, before, name, asm_indexed_or(op), at, here),
+                ⟨⟨bound, ⟨trans(read, cong_fn(λ (x: BitVec(64)) => Some(x), sym(eq))), room⟩⟩,
+                    cong_fn(λ (x: BitVec(64)) => memory_store_after(writes, OrIndexed(op), s, old := x), sym(eq))⟩⟩⟩);
+        Exists(after, ⟨machine_steps_one(site.fetch, site.data, writes, s, after, Inr(Inl(one))),
+            ⟨site.rip_after(s, prog_len(before), 4, here), ⟨kept, done⟩⟩⟩)
+    }
+}
+
+fn asm_indexed_byte_load(load: IndexedByteLoad) → Asm { Asm::piece(indexed_byte_load_bytes(load), 5, indexed_byte_load_length(load)) }
+
+theorem Site::moves_indexed_byte_load<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()), k: Nat,
+    before: Prog, name: Nat, load: IndexedByteLoad, at: asm_back(site.program, k) = At(before, name, asm_indexed_byte_load(load)),
+    pre, post: MachineState<M> → Type,
+    step: (s: MachineState<M>) → pre(s) → Exists<BitVec(8)>(λ byte =>
+        (indexed_byte_address(load, s.gprs).toNat() < Nat::pow(2, 47)) ∧
+        ((site.data.read(s.memory, indexed_byte_address(load, s.gprs)) = Some(byte)) ∧ post(indexed_byte_load_after(load, byte, s))))):
+    site.Moves(writes, prog_len(before), prog_len(before) + 5, pre, post) {
+    λ s here resident holds => {
+        let found = step(s, holds);
+        let after = indexed_byte_load_after(load, found.witness, s);
+        let one: FetchedStep(site.fetch, site.data, s, after) = Exists(EmitIndexedByteLoad(load),
+            ⟨site.item_fetched(fits, s, resident, k, before, name, asm_indexed_byte_load(load), at, here),
+             Exists(found.witness, IndexedByteLoadStep(canonical := BitVec::drop_low_zero_of_lt(47, 17, indexed_byte_address(load, s.gprs), found.proof.left),
+                present := found.proof.right.left, execution := refl))⟩);
+        Exists(after, ⟨machine_steps_of_fetched(site.fetch, site.data, writes, s, after, fetched_steps_one(site.fetch, site.data, s, after, one)),
+            ⟨site.rip_after(s, prog_len(before), 5, here), ⟨resident, found.proof.right.right⟩⟩⟩)
+    }
 }

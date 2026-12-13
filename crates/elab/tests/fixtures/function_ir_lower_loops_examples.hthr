@@ -133,7 +133,7 @@ fn gcd_placement() → List<Place> { [Into(Rax), Into(R8), Into(R9), Into(Rcx), 
 fn gcd_program() → Prog {
     Start
         .label(1).put(Block([]))
-        .put(Block([MovRR(Rax, Rdi), AddRR(Rax, Rsi)]))
+        .put(Block([Lea(Rax, SibPlain(BRdi, Rsi, Times1))]))
         .put(Block([MovRR(Rcx, Rax), MovRR(R8, Rdi), MovRR(R9, Rsi)]))
         .label(2).put(Block([TestRR(Rcx, Rcx)])).put(Jcc(E, 4))
         .put(Block([XorRR(R10, R10), CmpRR(R8, R9), SetEqual(R10b), XorRR(R11, R11), CmpRR(R9, R8), SetBelow(R11b)]))
@@ -191,7 +191,7 @@ fn scale_placement() → List<Place> { [Into(Rax), Into(R8), Into(Rcx), Into(Rdx
 fn scaled_program() → Prog {
     Start
         .label(1).put(Block([]))
-        .put(Block([MovRR(Rax, Rdi), AddRR(Rax, Rax)]))
+        .put(Block([Lea(Rax, SibPlain(BRdi, Rdi, Times1))]))
         .put(Block([])).put(Block([])).put(Ret)
         .label(2).put(Block([frame_allocate(64)]))
         .put(Block([MovRR(Rcx, Rsi), MovRR(R8, Rdi)]))

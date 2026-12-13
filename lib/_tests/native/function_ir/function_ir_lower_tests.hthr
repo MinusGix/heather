@@ -132,3 +132,35 @@ theorem compare_with_nothing_dying():
 theorem narrow_compare_takes_no_operand(): Equal(32, 2, 0, 1).overwritable() = [] { refl }
 // Arithmetic takes its first operand's register, not its second's.
 theorem add_overwrites_its_first(): Add(64, 2, 0, 1).overwritable() = [0] { refl }
+
+// A three-address sum needs no copy, and an in-place sum keeps its shorter ADD.
+theorem sum_fresh(): code_of(Add(64, 2, 0, 1).lower(Rax, two_words())) = [Lea(Rax, SibPlain(BRdi, Rsi, Times1))] { refl }
+theorem sum_over_right(): code_of(Add(64, 2, 0, 1).lower(Rsi, two_words())) = [AddRR(Rsi, Rdi)] { refl }
+
+fn scaled_file() → File { two_words().know(Scaled(2, 1, Times8)) }
+theorem scaled_over_index(): code_of(Add(64, 3, 0, 2).lower(Rsi, scaled_file())) = [Lea(Rsi, SibPlain(BRdi, Rsi, Times8))] { refl }
+theorem stale_index_refused(): Add(64, 3, 0, 2).lower(Rsi, scaled_file().write(Rsi, None)) = None { refl }
+theorem stack_index_refused(): Add(64, 3, 0, 2).lower(Rsi, in_rdi().write(Rsp, Some(Held(1, Word))).know(Scaled(2, 1, Times4))) = None { refl }
+theorem big_shift_refused(): ShiftLeft(64, 2, 1, 4).fold(two_words()) = None { refl }
+
+fn logic_file(value: Nat) → File { in_rdi().know(Constant(1, value)) }
+theorem complement_code(): code_of(BitXor(64, 2, 0, 1).lower(Rdi, logic_file(0xffffffffffffffff))) = [Not64(Rdi)] { refl }
+theorem set_low_bit_code(): code_of(BitOr(64, 2, 0, 1).lower(Rdi, logic_file(1))) = [LogicRI8(LogicOr, Rdi, BitVec::ofNat(1))] { refl }
+theorem mask_byte_code(): code_of(BitAnd(64, 2, 0, 1).lower(Rdi, logic_file(255))) = [LogicRI32(LogicAnd, Rdi, BitVec::ofNat(255))] { refl }
+theorem positive_ffffffff_refused(): BitXor(64, 2, 0, 1).lower(Rdi, logic_file(0xffffffff)) = None { refl }
+
+theorem copy_also_narrows(): code_of(Resize(64, 32, 2, 0).lower(R10, in_rdi())) = [Alu32Rex(Mov32, R10, Rdi)] { refl }
+theorem narrow_in_place(): code_of(Resize(64, 32, 2, 0).lower(Rdi, in_rdi())) = [Alu32Rex(Mov32, Rdi, Rdi)] { refl }
+
+// A materialized left literal already in the destination is usable as-is.
+theorem add_into_constant():
+    code_of(Add(64, 2, 0, 1).lower(Rdi, two_words().know(Constant(0, 32)))) = [AddRR(Rdi, Rsi)] { refl }
+
+// A wide mask cannot be a sign-extended imm32. Use its register if
+// present, and refuse the same sum if only the value is known.
+theorem add_wide_right():
+    code_of(Add(64, 2, 0, 1).lower(Rdi, two_words().know(Constant(1, 0x7f7f7f7f7f7f7f7f)))) = [AddRR(Rdi, Rsi)] { refl }
+theorem add_wide_left():
+    code_of(Add(64, 2, 1, 0).lower(Rdi, two_words().know(Constant(1, 0x7f7f7f7f7f7f7f7f)))) = [AddRR(Rdi, Rsi)] { refl }
+theorem add_wide_missing():
+    Add(64, 2, 0, 1).lower(Rdi, logic_file(0x7f7f7f7f7f7f7f7f)) = None { refl }

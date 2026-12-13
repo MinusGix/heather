@@ -749,10 +749,6 @@ pub(crate) struct Memos {
     /// `list::Nil`, `list::Cons`) for direct kernel [`Term`] emission in `omega`.
     /// Cleared on any Ψ rollback.
     pub(crate) omega_templates: RefCell<Option<Rc<crate::omega_term::OmegaTemplates>>>,
-    /// Cached closed templates (`bool::Bool`, `bool::True`, `bool::False`,
-    /// `logic::False`) for direct kernel [`Term`] emission in `bv_omega`.
-    /// Cleared on any Ψ rollback.
-    pub(crate) bv_templates: RefCell<Option<Rc<crate::bv_term::BvTemplates>>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -842,7 +838,6 @@ impl Memos {
             omega_memo,
             // Holds closed constructor templates referencing committed Ψ globals.
             omega_templates,
-            bv_templates,
         } = self;
         scope_memo.borrow_mut().clear();
         collection_memo.borrow_mut().clear();
@@ -852,7 +847,6 @@ impl Memos {
         canon_abs.borrow_mut().clear();
         omega_memo.borrow_mut().clear();
         omega_templates.borrow_mut().take();
-        bv_templates.borrow_mut().take();
     }
 }
 

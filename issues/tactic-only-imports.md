@@ -5,7 +5,7 @@ labels: [tactics,modules,design]
 area: language
 milestone: [tac-general]
 created: 2026-11-08
-updated: 2026-12-04
+updated: 2026-12-12
 ---
 
 A module that proves something `by grind()` has to `import grind`. The
@@ -77,3 +77,4 @@ module, and a negative control shows that a tactic-only name used outside a
   The done-when's `int` cannot be the site: `int` is in the common prelude's closure since `char`/`string` joined it (2026-11-08 log), and grind, like every module outside that closure, imports `common`, so `int → grind` is an import cycle (the issue's own **Cycles** rule; grind's closure holds `int`). Instead the library's ordinary grind importers that only use it in `by`s now import it for tactics: `round_real`, `parser_diagnostics`, `linux_world_co`, `native_structured_meaning` (and `tactic` too in the first two). Their clients' worlds lose grind, `nat_map`, `egraph`, `derive` (and `tactic` for the first two). Held by `lib/_tests/std/tactic/tactic_import_tests.hthr` (grind proofs through a tactic-only import, plus negative controls: a grind name outside `by` unbound bare and qualified, a `by` citing a grind declaration refused), `tactic_import_client_tests.hthr` (a client: the theorems, no grind name, no `by grind`), and `a_tactic_only_import_is_in_no_world_but_its_importers_elaboration` (crates/cli/tests/semantic.rs: the importer's and client's worlds hold no tactic module; an edit to it rebuilds the importer and replays the client).
 
   Not done: the process still loads/replays the tactic modules when the importer's image hits (the loader reads import lines before any image lookup).
+- 2026-12-12: A limitation shared with [[check-single-item-measurement]] surfaced while adding a tactic-only import. At 6a1feb1da, heather check --cache --only swiss_update_valid lib/std/data/swiss_table.hthr says no module declares the theorem even after a successful whole-file check. In crates/cli/src/semantic.rs, check_over_tactic_world deliberately skips slice replay and does not mark the requested names as met. This affects modules whose tactic imports extend the ordinary dependency closure. The CLI could explain the limitation or support selective elaboration over the extended closure.

@@ -234,5 +234,5 @@ theorem sum199(): Float::fma(sf(False, 8388608, 126, trivial), sf(False, 8388608
 theorem sum200(): Float::fma(sf(False, 8388608, 126, trivial), sf(False, 8388608, 126, trivial), sf(True, 1, 0, trivial), mode := TowardZero) = sf(False, 16777215, 125, trivial) { refl }
 
 // A negative control: one unit off is refused.
-// expect-error(kernel): the kernel rejected `sum_off_by_one`: NotConvertible
+// expect-error(kernel): the kernel rejected `sum_off_by_one` (NotConvertible)
 theorem sum_off_by_one(): Float::add(df(False, 4503599627370496, 1022, trivial), df(False, 1, 0, trivial), mode := TowardPos) = df(False, 4503599627370498, 1022, trivial) { refl }

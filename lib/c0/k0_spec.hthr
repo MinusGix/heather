@@ -741,10 +741,12 @@ inductive HasTypePairUnitStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0J
         h1: R(ctx, JHasType(p, K0Sigma(aT, bT)))),
     HTSnd(p: K0Expr, aT: K0Expr, bT: K0Expr, eq_e: e = K0Snd(p), eq_ty: ty = k0_subst(bT, K0Fst(p)),
         h1: R(ctx, JHasType(p, K0Sigma(aT, bT)))),
+    // Unlike Lean's UInt64 levels, Nat also contains values above the
+    // top sort. The primitive annotations must fit in a machine word.
     // Unit and Empty
-    HTUnit(l: Nat, eq_e: e = K0Unit(l), eq_ty: ty = K0Sort(l), wf: R(ctx, JCtxWF)),
-    HTTriv(l: Nat, eq_e: e = K0Triv(l), eq_ty: ty = K0Unit(l), wf: R(ctx, JCtxWF)),
-    HTEmpty(l: Nat, eq_e: e = K0Empty(l), eq_ty: ty = K0Sort(l), wf: R(ctx, JCtxWF)),
+    HTUnit(l: Nat, bound: l <= k0_max_level(), eq_e: e = K0Unit(l), eq_ty: ty = K0Sort(l), wf: R(ctx, JCtxWF)),
+    HTTriv(l: Nat, bound: l <= k0_max_level(), eq_e: e = K0Triv(l), eq_ty: ty = K0Unit(l), wf: R(ctx, JCtxWF)),
+    HTEmpty(l: Nat, bound: l <= k0_max_level(), eq_e: e = K0Empty(l), eq_ty: ty = K0Sort(l), wf: R(ctx, JCtxWF)),
     HTElimEmpty(m: K0Expr, s: K0Expr, ls: Nat, lm: Nat, eq_e: e = K0ElimEmpty(m, s), eq_ty: ty = k0_subst(m, s),
         h1: R(ctx, JHasType(s, K0Empty(ls))), h2: R(k0_ctx_push(ctx, K0Empty(ls)), JHasType(m, K0Sort(lm)))),
 }
@@ -795,7 +797,7 @@ inductive HasTypeIrrStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge 
         h1: R(ctx, JHasType(aTy, K0Sort(l))), h2: R(ctx, JHasType(lhs, aTy)), h3: R(ctx, JHasType(rhs, aTy))),
     HTSRefl(aTy: K0Expr, a: K0Expr, l: Nat, eq_e: e = K0SRefl(aTy, a), eq_ty: ty = K0SEq(aTy, a, a),
         h1: R(ctx, JHasType(aTy, K0Sort(l))), h2: R(ctx, JHasType(a, aTy))),
-    HTSEmpty(l: Nat, eq_e: e = K0SEmpty(l), eq_ty: ty = K0Sort(l), wf: R(ctx, JCtxWF)),
+    HTSEmpty(l: Nat, bound: l <= k0_max_level(), eq_e: e = K0SEmpty(l), eq_ty: ty = K0Sort(l), wf: R(ctx, JCtxWF)),
     HTElimSEmpty(m: K0Expr, s: K0Expr, ls: Nat, lm: Nat, eq_e: e = K0ElimSEmpty(m, s), eq_ty: ty = k0_subst(m, s),
         h1: R(ctx, JHasType(s, K0SEmpty(ls))), h2: R(k0_ctx_push(ctx, K0SEmpty(ls)), JHasType(m, K0Sort(lm)))),
     HTSquash(aTy: K0Expr, l: Nat, eq_e: e = K0Squash(aTy), eq_ty: ty = K0Sort(l),
@@ -1193,21 +1195,28 @@ fn K0IsType(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a: K0Expr) → Type {
 // ---------------------------------------------------------------------------
 // 3. Monotonicity & Step-Free Rule Constructors
 
-fn ctx_wf_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
+// Extending the environment must preserve every occupied slot. Only
+// HTConst and DEDelta inspect the environment in the step maps below.
+fn K0EnvExt(env, larger: List<Option<K0Decl>>) → Type {
+    (i: Nat) → (d: K0Decl) → k0_env_get(env, i) = Some(d) → k0_env_get(larger, i) = Some(d)
+}
+
+fn ctx_wf_step_map(env, larger: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
     f: (ctx: List<K0Expr>) → (j: K0Judge) → R1(ctx, j) → R2(ctx, j),
-    ctx: List<K0Expr>, s: CtxWFStep(env, R1, ctx)) → CtxWFStep(env, R2, ctx) {
+    ctx: List<K0Expr>, s: CtxWFStep(env, R1, ctx)) → CtxWFStep(larger, R2, ctx) {
     match s {
         CWNil(eq_ctx) => CWNil(eq_ctx),
         CWCons(base, a, l, eq_ctx, wf, ty_ok) => CWCons(base, a, l, eq_ctx, f(base, JCtxWF, wf), f(base, JHasType(a, K0Sort(l)), ty_ok)),
     }
 }
 
-fn has_type_base_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
+fn has_type_base_step_map(env, larger: List<Option<K0Decl>>, ext: K0EnvExt(env, larger),
+    R1, R2: List<K0Expr> → K0Judge → Type,
     f: (ctx: List<K0Expr>) → (j: K0Judge) → R1(ctx, j) → R2(ctx, j),
-    ctx: List<K0Expr>, e, ty: K0Expr, s: HasTypeBaseStep(env, R1, ctx, e, ty)) → HasTypeBaseStep(env, R2, ctx, e, ty) {
+    ctx: List<K0Expr>, e, ty: K0Expr, s: HasTypeBaseStep(env, R1, ctx, e, ty)) → HasTypeBaseStep(larger, R2, ctx, e, ty) {
     match s {
         HTVar(i, eq_e, wf, lk) => HTVar(i, eq_e, f(ctx, JCtxWF, wf), lk),
-        HTConst(id, d, eq_e, eq_ty, wf, get) => HTConst(id, d, eq_e, eq_ty, f(ctx, JCtxWF, wf), get),
+        HTConst(id, d, eq_e, eq_ty, wf, get) => HTConst(id, d, eq_e, eq_ty, f(ctx, JCtxWF, wf), ext(id, d, get)),
         HTSort(l, eq_e, eq_ty, wf, lt_max) => HTSort(l, eq_e, eq_ty, f(ctx, JCtxWF, wf), lt_max),
         HTPi(dom, cod, l1, l2, eq_e, eq_ty, h1, h2) => HTPi(dom, cod, l1, l2, eq_e, eq_ty,
             f(ctx, JHasType(dom, K0Sort(l1)), h1), f(k0_ctx_push(ctx, dom), JHasType(cod, K0Sort(l2)), h2)),
@@ -1218,9 +1227,9 @@ fn has_type_base_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0
     }
 }
 
-fn has_type_pair_unit_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
+fn has_type_pair_unit_step_map(env, larger: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
     f: (ctx: List<K0Expr>) → (j: K0Judge) → R1(ctx, j) → R2(ctx, j),
-    ctx: List<K0Expr>, e, ty: K0Expr, s: HasTypePairUnitStep(env, R1, ctx, e, ty)) → HasTypePairUnitStep(env, R2, ctx, e, ty) {
+    ctx: List<K0Expr>, e, ty: K0Expr, s: HasTypePairUnitStep(env, R1, ctx, e, ty)) → HasTypePairUnitStep(larger, R2, ctx, e, ty) {
     match s {
         HTSigma(a, b, l1, l2, eq_e, eq_ty, h1, h2) => HTSigma(a, b, l1, l2, eq_e, eq_ty,
             f(ctx, JHasType(a, K0Sort(l1)), h1), f(k0_ctx_push(ctx, a), JHasType(b, K0Sort(l2)), h2)),
@@ -1229,17 +1238,17 @@ fn has_type_pair_unit_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> �
             f(ctx, JHasType(d.x, d.aT), h3), f(ctx, JHasType(d.y, k0_subst(d.bT, d.x)), h4)),
         HTFst(p, aT, bT, eq_e, eq_ty, h1) => HTFst(p, aT, bT, eq_e, eq_ty, f(ctx, JHasType(p, K0Sigma(aT, bT)), h1)),
         HTSnd(p, aT, bT, eq_e, eq_ty, h1) => HTSnd(p, aT, bT, eq_e, eq_ty, f(ctx, JHasType(p, K0Sigma(aT, bT)), h1)),
-        HTUnit(l, eq_e, eq_ty, wf) => HTUnit(l, eq_e, eq_ty, f(ctx, JCtxWF, wf)),
-        HTTriv(l, eq_e, eq_ty, wf) => HTTriv(l, eq_e, eq_ty, f(ctx, JCtxWF, wf)),
-        HTEmpty(l, eq_e, eq_ty, wf) => HTEmpty(l, eq_e, eq_ty, f(ctx, JCtxWF, wf)),
+        HTUnit(l, bound, eq_e, eq_ty, wf) => HTUnit(l, bound, eq_e, eq_ty, f(ctx, JCtxWF, wf)),
+        HTTriv(l, bound, eq_e, eq_ty, wf) => HTTriv(l, bound, eq_e, eq_ty, f(ctx, JCtxWF, wf)),
+        HTEmpty(l, bound, eq_e, eq_ty, wf) => HTEmpty(l, bound, eq_e, eq_ty, f(ctx, JCtxWF, wf)),
         HTElimEmpty(m, sc, ls, lm, eq_e, eq_ty, h1, h2) => HTElimEmpty(m, sc, ls, lm, eq_e, eq_ty,
             f(ctx, JHasType(sc, K0Empty(ls)), h1), f(k0_ctx_push(ctx, K0Empty(ls)), JHasType(m, K0Sort(lm)), h2)),
     }
 }
 
-fn has_type_sum_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
+fn has_type_sum_step_map(env, larger: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
     f: (ctx: List<K0Expr>) → (j: K0Judge) → R1(ctx, j) → R2(ctx, j),
-    ctx: List<K0Expr>, e, ty: K0Expr, s: HasTypeSumStep(env, R1, ctx, e, ty)) → HasTypeSumStep(env, R2, ctx, e, ty) {
+    ctx: List<K0Expr>, e, ty: K0Expr, s: HasTypeSumStep(env, R1, ctx, e, ty)) → HasTypeSumStep(larger, R2, ctx, e, ty) {
     match s {
         HTSum(a, b, l1, l2, eq_e, eq_ty, h1, h2) => HTSum(a, b, l1, l2, eq_e, eq_ty,
             f(ctx, JHasType(a, K0Sort(l1)), h1), f(ctx, JHasType(b, K0Sort(l2)), h2)),
@@ -1255,9 +1264,9 @@ fn has_type_sum_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0J
     }
 }
 
-fn has_type_nat_id_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
+fn has_type_nat_id_step_map(env, larger: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
     f: (ctx: List<K0Expr>) → (j: K0Judge) → R1(ctx, j) → R2(ctx, j),
-    ctx: List<K0Expr>, e, ty: K0Expr, s: HasTypeNatIdStep(env, R1, ctx, e, ty)) → HasTypeNatIdStep(env, R2, ctx, e, ty) {
+    ctx: List<K0Expr>, e, ty: K0Expr, s: HasTypeNatIdStep(env, R1, ctx, e, ty)) → HasTypeNatIdStep(larger, R2, ctx, e, ty) {
     match s {
         HTNat(eq_e, eq_ty, wf) => HTNat(eq_e, eq_ty, f(ctx, JCtxWF, wf)),
         HTZero(eq_e, eq_ty, wf) => HTZero(eq_e, eq_ty, f(ctx, JCtxWF, wf)),
@@ -1279,15 +1288,15 @@ fn has_type_nat_id_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → 
     }
 }
 
-fn has_type_irr_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
+fn has_type_irr_step_map(env, larger: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
     f: (ctx: List<K0Expr>) → (j: K0Judge) → R1(ctx, j) → R2(ctx, j),
-    ctx: List<K0Expr>, e, ty: K0Expr, s: HasTypeIrrStep(env, R1, ctx, e, ty)) → HasTypeIrrStep(env, R2, ctx, e, ty) {
+    ctx: List<K0Expr>, e, ty: K0Expr, s: HasTypeIrrStep(env, R1, ctx, e, ty)) → HasTypeIrrStep(larger, R2, ctx, e, ty) {
     match s {
         HTSEq(aTy, lhs, rhs, l, eq_e, eq_ty, h1, h2, h3) => HTSEq(aTy, lhs, rhs, l, eq_e, eq_ty,
             f(ctx, JHasType(aTy, K0Sort(l)), h1), f(ctx, JHasType(lhs, aTy), h2), f(ctx, JHasType(rhs, aTy), h3)),
         HTSRefl(aTy, a, l, eq_e, eq_ty, h1, h2) => HTSRefl(aTy, a, l, eq_e, eq_ty,
             f(ctx, JHasType(aTy, K0Sort(l)), h1), f(ctx, JHasType(a, aTy), h2)),
-        HTSEmpty(l, eq_e, eq_ty, wf) => HTSEmpty(l, eq_e, eq_ty, f(ctx, JCtxWF, wf)),
+        HTSEmpty(l, bound, eq_e, eq_ty, wf) => HTSEmpty(l, bound, eq_e, eq_ty, f(ctx, JCtxWF, wf)),
         HTElimSEmpty(m, sc, ls, lm, eq_e, eq_ty, h1, h2) => HTElimSEmpty(m, sc, ls, lm, eq_e, eq_ty,
             f(ctx, JHasType(sc, K0SEmpty(ls)), h1), f(k0_ctx_push(ctx, K0SEmpty(ls)), JHasType(m, K0Sort(lm)), h2)),
         HTSquash(aTy, l, eq_e, eq_ty, h1) => HTSquash(aTy, l, eq_e, eq_ty, f(ctx, JHasType(aTy, K0Sort(l)), h1)),
@@ -1301,9 +1310,9 @@ fn has_type_irr_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0J
     }
 }
 
-fn has_type_tree_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
+fn has_type_tree_step_map(env, larger: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
     f: (ctx: List<K0Expr>) → (j: K0Judge) → R1(ctx, j) → R2(ctx, j),
-    ctx: List<K0Expr>, e, ty: K0Expr, s: HasTypeTreeStep(env, R1, ctx, e, ty)) → HasTypeTreeStep(env, R2, ctx, e, ty) {
+    ctx: List<K0Expr>, e, ty: K0Expr, s: HasTypeTreeStep(env, R1, ctx, e, ty)) → HasTypeTreeStep(larger, R2, ctx, e, ty) {
     match s {
         HTW(shape, pos, l1, l2, eq_e, eq_ty, h1, h2) => HTW(shape, pos, l1, l2, eq_e, eq_ty,
             f(ctx, JHasType(shape, K0Sort(l1)), h1), f(k0_ctx_push(ctx, shape), JHasType(pos, K0Sort(l2)), h2)),
@@ -1331,23 +1340,24 @@ fn has_type_tree_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0
     }
 }
 
-fn has_type_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
+fn has_type_step_map(env, larger: List<Option<K0Decl>>, ext: K0EnvExt(env, larger),
+    R1, R2: List<K0Expr> → K0Judge → Type,
     f: (ctx: List<K0Expr>) → (j: K0Judge) → R1(ctx, j) → R2(ctx, j),
-    ctx: List<K0Expr>, e, ty: K0Expr, s: HasTypeStep(env, R1, ctx, e, ty)) → HasTypeStep(env, R2, ctx, e, ty) {
+    ctx: List<K0Expr>, e, ty: K0Expr, s: HasTypeStep(env, R1, ctx, e, ty)) → HasTypeStep(larger, R2, ctx, e, ty) {
     match s {
-        HTBase(st) => HTBase(has_type_base_step_map(env, R1, R2, f, ctx, e, ty, st)),
-        HTPairUnit(st) => HTPairUnit(has_type_pair_unit_step_map(env, R1, R2, f, ctx, e, ty, st)),
-        HTSumGroup(st) => HTSumGroup(has_type_sum_step_map(env, R1, R2, f, ctx, e, ty, st)),
-        HTNatId(st) => HTNatId(has_type_nat_id_step_map(env, R1, R2, f, ctx, e, ty, st)),
-        HTIrr(st) => HTIrr(has_type_irr_step_map(env, R1, R2, f, ctx, e, ty, st)),
-        HTTree(st) => HTTree(has_type_tree_step_map(env, R1, R2, f, ctx, e, ty, st)),
+        HTBase(st) => HTBase(has_type_base_step_map(env, larger, ext, R1, R2, f, ctx, e, ty, st)),
+        HTPairUnit(st) => HTPairUnit(has_type_pair_unit_step_map(env, larger, R1, R2, f, ctx, e, ty, st)),
+        HTSumGroup(st) => HTSumGroup(has_type_sum_step_map(env, larger, R1, R2, f, ctx, e, ty, st)),
+        HTNatId(st) => HTNatId(has_type_nat_id_step_map(env, larger, R1, R2, f, ctx, e, ty, st)),
+        HTIrr(st) => HTIrr(has_type_irr_step_map(env, larger, R1, R2, f, ctx, e, ty, st)),
+        HTTree(st) => HTTree(has_type_tree_step_map(env, larger, R1, R2, f, ctx, e, ty, st)),
         HTConv(t1, h1, h2) => HTConv(t1, f(ctx, JHasType(e, t1), h1), f(ctx, JDefEqTy(t1, ty), h2)),
     }
 }
 
-fn def_eq_ty_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
+fn def_eq_ty_step_map(env, larger: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
     f: (ctx: List<K0Expr>) → (j: K0Judge) → R1(ctx, j) → R2(ctx, j),
-    ctx: List<K0Expr>, a, b: K0Expr, s: DefEqTyStep(env, R1, ctx, a, b)) → DefEqTyStep(env, R2, ctx, a, b) {
+    ctx: List<K0Expr>, a, b: K0Expr, s: DefEqTyStep(env, R1, ctx, a, b)) → DefEqTyStep(larger, R2, ctx, a, b) {
     match s {
         DETyOfSort(l, h1) => DETyOfSort(l, f(ctx, JDefEq(K0Sort(l), a, b), h1)),
         DETyTopSort(eq_a, eq_b, wf) => DETyTopSort(eq_a, eq_b, f(ctx, JCtxWF, wf)),
@@ -1360,24 +1370,25 @@ fn def_eq_ty_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judg
     }
 }
 
-fn def_eq_equiv_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
+fn def_eq_equiv_step_map(env, larger: List<Option<K0Decl>>, ext: K0EnvExt(env, larger),
+    R1, R2: List<K0Expr> → K0Judge → Type,
     f: (ctx: List<K0Expr>) → (j: K0Judge) → R1(ctx, j) → R2(ctx, j),
-    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqEquivStep(env, R1, ctx, ty, a, b)) → DefEqEquivStep(env, R2, ctx, ty, a, b) {
+    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqEquivStep(env, R1, ctx, ty, a, b)) → DefEqEquivStep(larger, R2, ctx, ty, a, b) {
     match s {
         DERefl(eq_ab, h1) => DERefl(eq_ab, f(ctx, JHasType(a, ty), h1)),
         DESymm(h1) => DESymm(f(ctx, JDefEq(ty, b, a), h1)),
         DETrans(mid, h1, h2) => DETrans(mid, f(ctx, JDefEq(ty, a, mid), h1), f(ctx, JDefEq(ty, mid, b), h2)),
         DEConv(t1, h1, h2) => DEConv(t1, f(ctx, JDefEq(t1, a, b), h1), f(ctx, JDefEqTy(t1, ty), h2)),
         DEDelta(id, d, eq_ty, eq_a, wf, get, body_eq, body_ok) => DEDelta(id, d, eq_ty, eq_a,
-            f(ctx, JCtxWF, wf), get, body_eq, f(Nil, JHasType(b, d.ty), body_ok)),
+            f(ctx, JCtxWF, wf), ext(id, d, get), body_eq, f(Nil, JHasType(b, d.ty), body_ok)),
         DEBetaApp(d, eq_ty, eq_a, eq_b, h1, h2, h3) => DEBetaApp(d, eq_ty, eq_a, eq_b,
             f(ctx, JHasType(d.dom, K0Sort(d.l1)), h1), f(k0_ctx_push(ctx, d.dom), JHasType(d.body, d.cod), h2), f(ctx, JHasType(d.arg, d.dom), h3)),
     }
 }
 
-fn def_eq_beta_nat_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
+fn def_eq_beta_nat_step_map(env, larger: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
     f: (ctx: List<K0Expr>) → (j: K0Judge) → R1(ctx, j) → R2(ctx, j),
-    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqBetaNatStep(env, R1, ctx, ty, a, b)) → DefEqBetaNatStep(env, R2, ctx, ty, a, b) {
+    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqBetaNatStep(env, R1, ctx, ty, a, b)) → DefEqBetaNatStep(larger, R2, ctx, ty, a, b) {
     match s {
         DEBetaFst(d, eq_ty, eq_a, eq_b, h1, h2, h3, h4) => DEBetaFst(d, eq_ty, eq_a, eq_b,
             f(ctx, JHasType(d.aT, K0Sort(d.l1)), h1), f(k0_ctx_push(ctx, d.aT), JHasType(d.bT, K0Sort(d.l2)), h2),
@@ -1402,9 +1413,9 @@ fn def_eq_beta_nat_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → 
     }
 }
 
-fn def_eq_iota_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
+fn def_eq_iota_step_map(env, larger: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
     f: (ctx: List<K0Expr>) → (j: K0Judge) → R1(ctx, j) → R2(ctx, j),
-    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqIotaStep(env, R1, ctx, ty, a, b)) → DefEqIotaStep(env, R2, ctx, ty, a, b) {
+    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqIotaStep(env, R1, ctx, ty, a, b)) → DefEqIotaStep(larger, R2, ctx, ty, a, b) {
     match s {
         DEIotaNatSucc(d, eq_ty, eq_a, eq_b, h1, h2, h3, h4) => DEIotaNatSucc(d, eq_ty, eq_a, eq_b,
             f(k0_ctx_push(ctx, K0Nat), JHasType(d.m, K0Sort(d.lm)), h1),
@@ -1450,9 +1461,9 @@ fn def_eq_iota_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Ju
     }
 }
 
-fn def_eq_eta_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
+fn def_eq_eta_step_map(env, larger: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
     f: (ctx: List<K0Expr>) → (j: K0Judge) → R1(ctx, j) → R2(ctx, j),
-    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqEtaStep(env, R1, ctx, ty, a, b)) → DefEqEtaStep(env, R2, ctx, ty, a, b) {
+    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqEtaStep(env, R1, ctx, ty, a, b)) → DefEqEtaStep(larger, R2, ctx, ty, a, b) {
     match s {
         DEUnitEta(l, eq_ty, h1, h2) => DEUnitEta(l, eq_ty, f(ctx, JHasType(a, K0Unit(l)), h1), f(ctx, JHasType(b, K0Unit(l)), h2)),
         DESEqIrr(eTy, x, y, eq_ty, h1, h2) => DESEqIrr(eTy, x, y, eq_ty, f(ctx, JHasType(a, K0SEq(eTy, x, y)), h1), f(ctx, JHasType(b, K0SEq(eTy, x, y)), h2)),
@@ -1468,9 +1479,9 @@ fn def_eq_eta_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Jud
     }
 }
 
-fn def_eq_cong_form_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
+fn def_eq_cong_form_step_map(env, larger: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
     f: (ctx: List<K0Expr>) → (j: K0Judge) → R1(ctx, j) → R2(ctx, j),
-    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqCongFormStep(env, R1, ctx, ty, a, b)) → DefEqCongFormStep(env, R2, ctx, ty, a, b) {
+    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqCongFormStep(env, R1, ctx, ty, a, b)) → DefEqCongFormStep(larger, R2, ctx, ty, a, b) {
     match s {
         DECongPi(d, eq_ty, eq_a, eq_b, h1, h2, h3) => DECongPi(d, eq_ty, eq_a, eq_b,
             f(ctx, JDefEq(K0Sort(d.l1), d.d1, d.d2), h1), f(k0_ctx_push(ctx, d.d1), JDefEq(K0Sort(d.l2), d.c1, d.c2), h2),
@@ -1495,9 +1506,9 @@ fn def_eq_cong_form_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> →
     }
 }
 
-fn def_eq_cong_proj_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
+fn def_eq_cong_proj_step_map(env, larger: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
     f: (ctx: List<K0Expr>) → (j: K0Judge) → R1(ctx, j) → R2(ctx, j),
-    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqCongProjStep(env, R1, ctx, ty, a, b)) → DefEqCongProjStep(env, R2, ctx, ty, a, b) {
+    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqCongProjStep(env, R1, ctx, ty, a, b)) → DefEqCongProjStep(larger, R2, ctx, ty, a, b) {
     match s {
         DECongApp(d, eq_ty, eq_a, eq_b, h1, h2, h3) => DECongApp(d, eq_ty, eq_a, eq_b,
             f(ctx, JDefEq(K0Pi(d.dom, d.cod), d.f1, d.f2), h1), f(ctx, JDefEq(d.dom, d.a1, d.a2), h2),
@@ -1525,9 +1536,9 @@ fn def_eq_cong_proj_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> →
     }
 }
 
-fn def_eq_cong_tree_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
+fn def_eq_cong_tree_step_map(env, larger: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
     f: (ctx: List<K0Expr>) → (j: K0Judge) → R1(ctx, j) → R2(ctx, j),
-    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqCongTreeStep(env, R1, ctx, ty, a, b)) → DefEqCongTreeStep(env, R2, ctx, ty, a, b) {
+    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqCongTreeStep(env, R1, ctx, ty, a, b)) → DefEqCongTreeStep(larger, R2, ctx, ty, a, b) {
     match s {
         DECongSup(d, eq_ty, eq_a, eq_b, h1, h2, h3, h4) =>
             DECongSup(d, eq_ty, eq_a, eq_b,
@@ -1557,9 +1568,9 @@ fn def_eq_cong_tree_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> →
     }
 }
 
-fn def_eq_cong_elim_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
+fn def_eq_cong_elim_step_map(env, larger: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
     f: (ctx: List<K0Expr>) → (j: K0Judge) → R1(ctx, j) → R2(ctx, j),
-    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqCongElimStep(env, R1, ctx, ty, a, b)) → DefEqCongElimStep(env, R2, ctx, ty, a, b) {
+    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqCongElimStep(env, R1, ctx, ty, a, b)) → DefEqCongElimStep(larger, R2, ctx, ty, a, b) {
     match s {
         DECongCase(d, eq_ty, eq_a, eq_b, h1, h2, h3, h4, h5, h6, h7) =>
             DECongCase(d, eq_ty, eq_a, eq_b,
@@ -1605,57 +1616,65 @@ fn def_eq_cong_elim_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> →
     }
 }
 
-fn def_eq_rule_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
+fn def_eq_rule_step_map(env, larger: List<Option<K0Decl>>, ext: K0EnvExt(env, larger),
+    R1, R2: List<K0Expr> → K0Judge → Type,
     f: (ctx: List<K0Expr>) → (j: K0Judge) → R1(ctx, j) → R2(ctx, j),
-    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqRuleStep(env, R1, ctx, ty, a, b)) → DefEqRuleStep(env, R2, ctx, ty, a, b) {
+    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqRuleStep(env, R1, ctx, ty, a, b)) → DefEqRuleStep(larger, R2, ctx, ty, a, b) {
     match s {
-        DEEquiv(st) => DEEquiv(def_eq_equiv_step_map(env, R1, R2, f, ctx, ty, a, b, st)),
-        DEBetaNat(st) => DEBetaNat(def_eq_beta_nat_step_map(env, R1, R2, f, ctx, ty, a, b, st)),
-        DEIota(st) => DEIota(def_eq_iota_step_map(env, R1, R2, f, ctx, ty, a, b, st)),
-        DEEta(st) => DEEta(def_eq_eta_step_map(env, R1, R2, f, ctx, ty, a, b, st)),
+        DEEquiv(st) => DEEquiv(def_eq_equiv_step_map(env, larger, ext, R1, R2, f, ctx, ty, a, b, st)),
+        DEBetaNat(st) => DEBetaNat(def_eq_beta_nat_step_map(env, larger, R1, R2, f, ctx, ty, a, b, st)),
+        DEIota(st) => DEIota(def_eq_iota_step_map(env, larger, R1, R2, f, ctx, ty, a, b, st)),
+        DEEta(st) => DEEta(def_eq_eta_step_map(env, larger, R1, R2, f, ctx, ty, a, b, st)),
     }
 }
 
-fn def_eq_cong_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
+fn def_eq_cong_step_map(env, larger: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
     f: (ctx: List<K0Expr>) → (j: K0Judge) → R1(ctx, j) → R2(ctx, j),
-    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqCongStep(env, R1, ctx, ty, a, b)) → DefEqCongStep(env, R2, ctx, ty, a, b) {
+    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqCongStep(env, R1, ctx, ty, a, b)) → DefEqCongStep(larger, R2, ctx, ty, a, b) {
     match s {
-        DECongForm(st) => DECongForm(def_eq_cong_form_step_map(env, R1, R2, f, ctx, ty, a, b, st)),
-        DECongProj(st) => DECongProj(def_eq_cong_proj_step_map(env, R1, R2, f, ctx, ty, a, b, st)),
-        DECongTree(st) => DECongTree(def_eq_cong_tree_step_map(env, R1, R2, f, ctx, ty, a, b, st)),
-        DECongElim(st) => DECongElim(def_eq_cong_elim_step_map(env, R1, R2, f, ctx, ty, a, b, st)),
+        DECongForm(st) => DECongForm(def_eq_cong_form_step_map(env, larger, R1, R2, f, ctx, ty, a, b, st)),
+        DECongProj(st) => DECongProj(def_eq_cong_proj_step_map(env, larger, R1, R2, f, ctx, ty, a, b, st)),
+        DECongTree(st) => DECongTree(def_eq_cong_tree_step_map(env, larger, R1, R2, f, ctx, ty, a, b, st)),
+        DECongElim(st) => DECongElim(def_eq_cong_elim_step_map(env, larger, R1, R2, f, ctx, ty, a, b, st)),
     }
 }
 
-fn def_eq_step_map(env: List<Option<K0Decl>>, R1, R2: List<K0Expr> → K0Judge → Type,
+fn def_eq_step_map(env, larger: List<Option<K0Decl>>, ext: K0EnvExt(env, larger),
+    R1, R2: List<K0Expr> → K0Judge → Type,
     f: (ctx: List<K0Expr>) → (j: K0Judge) → R1(ctx, j) → R2(ctx, j),
-    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqStep(env, R1, ctx, ty, a, b)) → DefEqStep(env, R2, ctx, ty, a, b) {
+    ctx: List<K0Expr>, ty, a, b: K0Expr, s: DefEqStep(env, R1, ctx, ty, a, b)) → DefEqStep(larger, R2, ctx, ty, a, b) {
     match s {
-        DERule(st) => DERule(def_eq_rule_step_map(env, R1, R2, f, ctx, ty, a, b, st)),
-        DECong(st) => DECong(def_eq_cong_step_map(env, R1, R2, f, ctx, ty, a, b, st)),
+        DERule(st) => DERule(def_eq_rule_step_map(env, larger, ext, R1, R2, f, ctx, ty, a, b, st)),
+        DECong(st) => DECong(def_eq_cong_step_map(env, larger, R1, R2, f, ctx, ty, a, b, st)),
     }
 }
 
 // Monotonicity of step-indexed validity (`m <= n -> K0Valid(m) -> K0Valid(n)`).
-theorem k0_valid_mono(env: List<Option<K0Decl>>, m: Nat):
+theorem k0_valid_mono_ext(env, larger: List<Option<K0Decl>>, ext: K0EnvExt(env, larger), m: Nat):
     (n: Nat) → m <= n → (ctx: List<K0Expr>) → (j: K0Judge) →
-    K0Valid(m, env, ctx, j) → K0Valid(n, env, ctx, j) {
+    K0Valid(m, env, ctx, j) → K0Valid(n, larger, ctx, j) {
     match m {
         Zero => λ _ _ _ _ v => false_elim(v),
         Succ(m1) => λ n hle ctx j v => match n {
             Zero => false_elim(hle),
             Succ(n1) => {
-                let ih: (c: List<K0Expr>) → (jj: K0Judge) → K0Valid(m1, env, c, jj) → K0Valid(n1, env, c, jj) =
-                    λ c jj vv => k0_valid_mono(env, m1, n1, hle, c, jj, vv);
+                let ih: (c: List<K0Expr>) → (jj: K0Judge) → K0Valid(m1, env, c, jj) → K0Valid(n1, larger, c, jj) =
+                    λ c jj vv => k0_valid_mono_ext(env, larger, ext, m1, n1, hle, c, jj, vv);
                 match j {
-                    JCtxWF => ctx_wf_step_map(env, K0Valid(m1, env), K0Valid(n1, env), ih, ctx, v),
-                    JHasType(e, ty) => has_type_step_map(env, K0Valid(m1, env), K0Valid(n1, env), ih, ctx, e, ty, v),
-                    JDefEqTy(a, b) => def_eq_ty_step_map(env, K0Valid(m1, env), K0Valid(n1, env), ih, ctx, a, b, v),
-                    JDefEq(ty, a, b) => def_eq_step_map(env, K0Valid(m1, env), K0Valid(n1, env), ih, ctx, ty, a, b, v),
+                    JCtxWF => ctx_wf_step_map(env, larger, K0Valid(m1, env), K0Valid(n1, larger), ih, ctx, v),
+                    JHasType(e, ty) => has_type_step_map(env, larger, ext, K0Valid(m1, env), K0Valid(n1, larger), ih, ctx, e, ty, v),
+                    JDefEqTy(a, b) => def_eq_ty_step_map(env, larger, K0Valid(m1, env), K0Valid(n1, larger), ih, ctx, a, b, v),
+                    JDefEq(ty, a, b) => def_eq_step_map(env, larger, ext, K0Valid(m1, env), K0Valid(n1, larger), ih, ctx, ty, a, b, v),
                 }
             },
         },
     }
+}
+
+theorem k0_valid_mono(env: List<Option<K0Decl>>, m: Nat):
+    (n: Nat) → m <= n → (ctx: List<K0Expr>) → (j: K0Judge) →
+    K0Valid(m, env, ctx, j) → K0Valid(n, env, ctx, j) {
+    k0_valid_mono_ext(env, env, λ _ _ get => get, m)
 }
 
 // Step-free smart constructors for the core declarative rules.

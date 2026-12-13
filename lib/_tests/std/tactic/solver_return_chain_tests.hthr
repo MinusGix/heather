@@ -1,0 +1,55 @@
+import logic;
+import nat;
+import bool;
+import bitvec;
+import solver_return_chain;
+
+fn classify(a, b, ignored: Bool) → u64 {
+    if a { 1 } else if ignored { 0 } else if b { 2 } else { 0 }
+}
+
+fn justified(a, b: Bool, value: u64) → Type {
+    if value.eq_bit(1) { a = True }
+    else if value.eq_bit(2) { b = True }
+    else { True }
+}
+
+theorem guards(a, b, c: Bool): justified(a, b, classify(a, b, c)) {
+    by return_chain([λ ha => ha, λ hb => hb])
+}
+
+theorem folded(b, c: Bool): justified(False, b, classify(False, b, c)) {
+    by return_chain([λ hb => hb])
+}
+
+theorem final_arm(a, b: Bool, ok: b = True): justified(a, b, if a { 1 } else { 2 }) {
+    by return_chain([λ ha => ha, ok])
+}
+
+// expect-error: return_chain: missing proof
+theorem missing(a, b, c: Bool): justified(a, b, classify(a, b, c)) {
+    by return_chain([λ ha => ha])
+}
+
+// expect-error: return_chain: unused proofs
+theorem extra(a, b, c: Bool): justified(a, b, classify(a, b, c)) {
+    by return_chain([λ ha => ha, λ hb => hb, λ h => h])
+}
+
+inductive Direction { Left, Right }
+fn from_side(x: Direction) → u64 { match x { Left => 1, Right => 2 } }
+// expect-error: return_chain: expected a plain Boolean decision
+theorem other(x: Direction, a, b: Bool): justified(a, b, from_side(x)) {
+    by return_chain([])
+}
+
+// expect-error: tactic request budget exceeded
+theorem limited(a, b, c: Bool): justified(a, b, classify(a, b, c)) {
+    by return_chain([], budget := 1)
+}
+
+// The proof for a branch must use the guard that led to that result.
+// expect-error: this has type `a = True`
+theorem swapped(a, b, c: Bool): justified(b, a, classify(a, b, c)) {
+    by return_chain([λ ha => ha, λ hb => hb])
+}

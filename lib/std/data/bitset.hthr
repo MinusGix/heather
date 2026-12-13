@@ -195,19 +195,25 @@ fn words_minus(a, b: List<u64>) → List<u64> {
     }
 }
 
+theorem bit_at_and_not(a, b: u64, k: Nat, h: k < 64):
+    (a & b.complement()).bit_at(k) = (a.bit_at(k) && !b.bit_at(k)) {
+    rewrite bit_at_band(64, a, b.complement(), k), bit_at_complement(64, b, k, h);
+    refl
+}
+
 theorem word_at_union_bit(a, b: List<u64>, idx, bit: Nat):
     word_at(words_union(a, b), idx).bit_at(bit) = (word_at(a, idx).bit_at(bit) || word_at(b, idx).bit_at(bit)) {
-    by auto_induct_with(["u64_zero_bit_at", "Bool::or_false_r", "bit_at_bor"], [])
+    by auto_induct_with(["u64_zero_bit_at", "Bool::or_false_r", "bit_at_bor"], [], fixed := [bit])
 }
 
 theorem word_at_inter_bit(a, b: List<u64>, idx, bit: Nat):
     word_at(words_inter(a, b), idx).bit_at(bit) = (word_at(a, idx).bit_at(bit) && word_at(b, idx).bit_at(bit)) {
-    by auto_induct_with(["u64_zero_bit_at", "Bool::and_false_r", "bit_at_band"], [])
+    by auto_induct_with(["u64_zero_bit_at", "Bool::and_false_r", "bit_at_band"], [], fixed := [bit])
 }
 
 theorem word_at_minus_bit(a, b: List<u64>, idx, bit: Nat, hb: bit < 64):
     word_at(words_minus(a, b), idx).bit_at(bit) = (word_at(a, idx).bit_at(bit) && !word_at(b, idx).bit_at(bit)) {
-    by auto_induct_with(["u64_zero_bit_at", "Bool::and_true_r", "bit_at_band", "bit_at_complement"], [])
+    by auto_induct_with(["u64_zero_bit_at", "Bool::and_true_r", "bit_at_and_not"], [], fixed := [bit])
 }
 
 // ---------------------------------------------------------------------------

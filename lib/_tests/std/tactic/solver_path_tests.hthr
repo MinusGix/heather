@@ -1,0 +1,250 @@
+// A single known path through a comparison tree, independent of SwissTable.
+import logic;
+import bool;
+import nat;
+import list;
+import pair;
+import solver_coordinate;
+import bitvec;
+import solver_path;
+import solver_auto_path;
+
+fn clip(x, lo, hi: u64) → u64 {
+    if x.unsigned_lt_bit(lo) { lo } else if hi.unsigned_lt_bit(x) { hi } else { x }
+}
+
+// The second test is irrelevant, even for reversed bounds.
+theorem below(x, lo, hi: u64, h: x < lo): clip(x, lo, hi) = lo {
+    let eq = by follow_path(clip(x, lo, hi), [h], budget := 32);
+    eq
+}
+
+theorem above(x, lo, hi: u64, a: lo <= x, b: hi < x): clip(x, lo, hi) = hi {
+    by follow_path(clip(x, lo, hi), [a, b], budget := 64)
+}
+
+theorem within_bounds(x, lo, hi: u64, a: lo <= x, b: x <= hi): clip(x, lo, hi) = x {
+    rewrite by follow_path(clip(x, lo, hi), [a, b]);
+    refl
+}
+
+fn select(b: Bool, x, y: Nat) → Nat { if b { x } else { y } }
+
+theorem select_index(b: Bool, x, y, i: Nat, h: b = True, pos: x = i): select(b, x, y) = i {
+    by follow_path(select(b, x, y), [h, pos])
+}
+
+// expect-error: path: bound does not decide guard
+theorem wrong_operand(x, lo, hi: u64, h: x < hi): clip(x, lo, hi) = lo {
+    by follow_path(clip(x, lo, hi), [h])
+}
+
+// expect-error: path: unresolved guard
+theorem missing_bound(x, lo, hi: u64, a: lo <= x): clip(x, lo, hi) = hi {
+    by follow_path(clip(x, lo, hi), [a])
+}
+
+// An equation about the discarded arm cannot change the result.
+// expect-error: path: unused equation
+theorem wrong_arm(b: Bool, x, y, i: Nat, h: b = True, pos: y = i): select(b, x, y) = i {
+    by follow_path(select(b, x, y), [h, pos])
+}
+
+// expect-error: tactic request budget exceeded
+theorem exhausted(x, lo, hi: u64, h: x < lo): clip(x, lo, hi) = lo {
+    by follow_path(clip(x, lo, hi), [h], budget := 1)
+}
+
+// The same tree with facts out of order and no explicit path.
+theorem auto_above(x, lo, hi: u64, second: hi < x, first: lo <= x): clip(x, lo, hi) = hi {
+    by auto_path(clip(x, lo, hi))
+}
+
+theorem auto_below(x, lo, hi: u64, first: x < lo, other: hi < x): clip(x, lo, hi) = lo {
+    by auto_path(clip(x, lo, hi))
+}
+
+theorem auto_select(b: Bool, x, y, i, j: Nat, h: b = True, other: y = j, pos: x = i): select(b, x, y) = i {
+    by auto_path(select(b, x, y))
+}
+
+// expect-error: auto_path: ambiguous guard
+theorem two_bounds(x, lo, hi: u64, first: x < lo, second: lo <= x): clip(x, lo, hi) = lo {
+    by auto_path(clip(x, lo, hi))
+}
+
+// expect-error: auto_path: unresolved guard
+theorem no_second(x, lo, hi: u64, first: lo <= x, wrong: hi < lo): clip(x, lo, hi) = x {
+    by auto_path(clip(x, lo, hi))
+}
+
+// The two equations describe the original arguments simultaneously.
+// Introducing x in place of y before changing x would rewrite it twice.
+fn pair_sum(x, y: Nat) → Nat { x + y }
+theorem dependencies(x, y, z: Nat, a: x = z, b: y = x): pair_sum(x, y) = z + x {
+    by auto_path(pair_sum(x, y))
+}
+theorem dependencies_reversed(x, y, z: Nat, b: y = x, a: x = z): pair_sum(x, y) = z + x {
+    by auto_path(pair_sum(x, y))
+}
+theorem paired(x, y, z: Nat, ab: y = x ∧ x = z): pair_sum(x, y) = z + x {
+    by auto_path(pair_sum(x, y))
+}
+
+// expect-error: auto_path: cyclic coordinates
+theorem cyclic(x, y: Nat, a: x = y, b: y = x): pair_sum(x, y) = y + x {
+    by auto_path(pair_sum(x, y))
+}
+
+// expect-error: auto_path: ambiguous coordinate
+theorem two_coords(x, y, z: Nat, a: x = y, b: x = z): pair_sum(x, y) = y + y {
+    by auto_path(pair_sum(x, y))
+}
+
+record Window(x, lo, hi: u64) { first: lo <= x, last: hi < x }
+register def window_path: PathSource = PathSource(name_of(Window));
+theorem via_window(x, lo, hi: u64, w: Window(x, lo, hi)): clip(x, lo, hi) = hi {
+    by auto_path(clip(x, lo, hi))
+}
+
+// expect-error: auto_path: unresolved guard
+theorem not_registered(x, lo, hi: u64, w: Window(x, lo, hi)): clip(x, lo, hi) = hi {
+    by auto_path(clip(x, lo, hi), sources := [])
+}
+
+// expect-error: auto_path: ambiguous guard
+theorem two_sources(x, lo, hi: u64, w: Window(x, lo, hi), other: x < lo): clip(x, lo, hi) = hi {
+    by auto_path(clip(x, lo, hi))
+}
+
+fn boundary(x, n: u64) → Nat { if x.unsigned_lt_bit(n) { 1 } else { 0 } }
+theorem sentinel(x, n: u64, at_end: x = n): boundary(x, n) = 0 {
+    by auto_path(boundary(x, n))
+}
+
+fn equal_words(x, y: u64) → Nat { if x.eq_bit(y) { 1 } else { 0 } }
+theorem same_words(x, y: u64, eq: x = y): equal_words(x, y) = 1 {
+    by auto_path(equal_words(x, y))
+}
+theorem different_words(x, y: u64, ne: x ≠ y): equal_words(x, y) = 0 {
+    by auto_path(equal_words(x, y))
+}
+
+// expect-error: tactic request budget exceeded
+theorem too_small(x, n: u64, ok: x < n): boundary(x, n) = 1 {
+    by auto_path(boundary(x, n), budget := 1)
+}
+
+// Match both operands from the snapshot before attempting a proof.
+theorem irrelevant_bounds(x, n, a, b, c, d: u64,
+    h1: x < a, h2: x < b, h3: x < c, h4: x < d,
+    h5: a <= n, h6: b <= n, h7: c <= n, h8: d <= n, ok: x < n):
+    boundary(x, n) = 1
+{
+    by auto_path(boundary(x, n), budget := 32)
+}
+
+// A different representation from the SwissTable slots. Neither the
+// record nor the projections need to be described in the registration.
+fn packed(p: Pair<Nat, Nat>) → Pair<Nat, Nat> { p }
+fn unpack_sum(p: Pair<Nat, Nat>) → Nat { p.fst + p.snd }
+fn unpack_left(p: Pair<Nat, Nat>) → Nat { p.fst }
+fn unpack_right(p: Pair<Nat, Nat>) → Nat { p.snd }
+theorem unpack_coordinates(p: Pair<Nat, Nat>, x, y: Nat, pos: packed(p) = Pair(x, y), small: y < 8):
+    p.fst = x ∧ p.snd = y
+{
+    let eq: (p = Pair(x, y)) = pos;
+    rewrite eq;
+    And(refl, refl)
+}
+
+register def unpack_rule: CoordinateRule = CoordinateRule(name_of(unpack_coordinates));
+
+theorem both_parts(p: Pair<Nat, Nat>, x, y: Nat, small: y < 8, pos: packed(p) = Pair(x, y)):
+    unpack_sum(p) = x + y
+{
+    by auto_path(unpack_sum(p))
+}
+
+theorem left_only(p: Pair<Nat, Nat>, x, y: Nat, pos: packed(p) = Pair(x, y), small: y < 8):
+    unpack_left(p) = x
+{
+    by auto_path(unpack_left(p))
+}
+
+theorem right_only(p: Pair<Nat, Nat>, x, y: Nat, pos: packed(p) = Pair(x, y), small: y < 8):
+    unpack_right(p) = y
+{
+    by auto_path(unpack_right(p))
+}
+
+// A matching equation on q needs no bound when only p is unpacked.
+theorem another_pair(p, q: Pair<Nat, Nat>, x, y, a, b: Nat,
+    unused: packed(q) = Pair(a, b), pos: packed(p) = Pair(x, y), small: y < 8):
+    unpack_sum(p) = x + y
+{
+    by auto_path(unpack_sum(p))
+}
+
+// expect-error: auto_path: missing coordinate premise
+theorem wrong_part_bound(p: Pair<Nat, Nat>, x, y: Nat, pos: packed(p) = Pair(x, y), wrong: x < 8):
+    unpack_sum(p) = x + y
+{
+    by auto_path(unpack_sum(p))
+}
+
+// expect-error: auto_path: ambiguous coordinate premise
+theorem two_part_bounds(p: Pair<Nat, Nat>, x, y: Nat, pos: packed(p) = Pair(x, y), a: y < 8, b: y < 8):
+    unpack_sum(p) = x + y
+{
+    by auto_path(unpack_sum(p))
+}
+
+// An explicit coordinate suffices even if the rule lacks a premise.
+theorem supplied_part(p: Pair<Nat, Nat>, x, y: Nat, pos: packed(p) = Pair(x, y), known: p.fst = x):
+    unpack_left(p) = x
+{
+    by auto_path(unpack_left(p))
+}
+
+// expect-error: auto_path: ambiguous coordinate
+theorem competing_rules(p: Pair<Nat, Nat>, x, y: Nat, pos: packed(p) = Pair(x, y), small: y < 8):
+    unpack_left(p) = x
+{
+    by auto_path(unpack_left(p), rules := [unpack_rule, unpack_rule])
+}
+
+// Later premises can use projections without escaping the opened scope.
+theorem two_inputs(p: Pair<Nat, Nat>, x, y: Nat, pos: packed(p) = Pair(x, y), a: x < 8, b: y < 8):
+    p.fst = x ∧ p.snd = y
+{
+    unpack_coordinates(p, x, y, pos, b)
+}
+theorem both_bounds(p: Pair<Nat, Nat>, x, y: Nat, pos: packed(p) = Pair(x, y), bounds: x < 8 ∧ y < 8):
+    unpack_sum(p) = x + y
+{
+    by auto_path(unpack_sum(p), rules := [CoordinateRule(name_of(two_inputs))])
+}
+
+// Compound guards follow only the comparisons evaluated on this path.
+fn in_window(x, lo, hi: u64) → Bool { if !x.unsigned_lt_bit(lo) && x.unsigned_lt_bit(hi) { True } else { False } }
+theorem in_range(x, lo, hi: u64, l: lo <= x, h: x < hi): in_window(x, lo, hi) = True {
+    by auto_path(in_window(x, lo, hi))
+}
+theorem too_low(x, lo, hi: u64, l: x < lo): in_window(x, lo, hi) = False {
+    by auto_path(in_window(x, lo, hi))
+}
+fn either(a, b: Bool) → Nat { if a || !b { 1 } else { 2 } }
+theorem short_or(a, b: Bool, ok: a = True): either(a, b) = 1 { by auto_path(either(a, b)) }
+theorem neither(a, b: Bool, no: a = False, ok: b = True): either(a, b) = 2 { by auto_path(either(a, b)) }
+// expect-error: auto_path: unresolved guard
+theorem unknown_right(a, b: Bool, no: a = False): either(a, b) = 2 { by auto_path(either(a, b)) }
+
+// Both comparisons can use a single equality regardless of which
+// operand in the code is the threshold.
+fn at_bound(n, limit: u64) → Nat {
+    if limit.unsigned_lt_bit(n) { 2 } else if n.eq_bit(limit) { 1 } else { 0 }
+}
+theorem forward_eq(n, limit: u64, eq: n = limit): at_bound(n, limit) = 1 { by auto_path(at_bound(n, limit)) }
+theorem backward_eq(n, limit: u64, eq: limit = n): at_bound(n, limit) = 1 { by auto_path(at_bound(n, limit)) }
+theorem prefer_direct(n, limit: u64, eq: n = limit, hi: n <= limit): at_bound(n, limit) = 1 { by auto_path(at_bound(n, limit)) }

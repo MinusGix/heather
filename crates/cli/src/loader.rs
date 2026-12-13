@@ -82,6 +82,42 @@ impl LoadError {
     fn at(msg: impl Into<String>, _path: &Path) -> Self {
         LoadError::new(msg)
     }
+
+    /// The error's diagnostic code (`docs/infrastructure/cli-design.md` §6.2).
+    pub fn code(&self) -> &'static str {
+        load_code(&self.msg)
+    }
+}
+
+/// The codes a run that cannot load its files reports, with what each means.
+pub const LOAD_CODES: &[(&str, &str)] = &[
+    ("load/unreadable", "a file or directory the run needs cannot be read"),
+    ("load/no-modules", "a directory named on the command line holds no `.hthr` files"),
+    ("load/module-not-found", "an `import` names a module no search directory holds"),
+    ("load/ambiguous-module", "an `import` names a module two search directories hold"),
+    ("load/duplicate-module", "two files of one closure have the same stem"),
+    ("load/bad-module-name", "a file whose stem is not an identifier, so it cannot be a module"),
+    ("load/import-cycle", "modules that import each other"),
+];
+
+/// The code of a loading failure, by its opening words; the messages are
+/// this module's own (and `roots_for_path`'s in `main.rs`).
+pub fn load_code(msg: &str) -> &'static str {
+    if msg.starts_with("import cycle") {
+        "load/import-cycle"
+    } else if msg.starts_with("two files claim the module name") {
+        "load/duplicate-module"
+    } else if msg.starts_with("cannot find module") {
+        "load/module-not-found"
+    } else if msg.contains("is in two search directories") {
+        "load/ambiguous-module"
+    } else if msg.contains("cannot be a module") || msg.contains("has no file name") {
+        "load/bad-module-name"
+    } else if msg.contains("contains no `.hthr` files") {
+        "load/no-modules"
+    } else {
+        "load/unreadable"
+    }
 }
 
 /// Load `root` and everything it imports, transitively.
@@ -779,6 +815,58 @@ impl Walk<'_> {
             ))),
         }
     }
+}
+
+/// The file `import <module>;` would load from outside any file: the
+/// search directories, then the directories below them, as [`Walk::resolve`]
+/// does (`heather check list`, docs/infrastructure/cli-design.md §4.2).
+pub fn find_module(module: &str, search: &[PathBuf]) -> Result<PathBuf, String> {
+    let none = HashMap::new();
+    let mut w = Walk {
+        search,
+        below_files: None,
+        below_dirs: Vec::new(),
+        overlays: &none,
+        provided: &[],
+        done: HashMap::new(),
+        scan_cache: HashMap::new(),
+        resident: None,
+        stack: Vec::new(),
+        out: Vec::new(),
+        imports: Vec::new(),
+        raw_imports: Vec::new(),
+        src_hashes: Vec::new(),
+        by_name: HashMap::new(),
+        common: None,
+    };
+    match w.resolve(module, Path::new("")) {
+        Ok(p) => Ok(p),
+        Err(Unresolved::Missing(e) | Unresolved::Refused(e)) => Err(e.msg),
+    }
+}
+
+/// Every module name the search directories (and those below them) answer,
+/// sorted, for a did-you-mean.
+pub fn module_names(search: &[PathBuf]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for dir in search {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.extension().is_some_and(|x| x == "hthr")
+                    && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
+                {
+                    names.push(stem.to_string());
+                }
+            }
+        }
+    }
+    if let Ok((below, _)) = files_below(search) {
+        names.extend(below.into_keys());
+    }
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// Why an import did not resolve. Only a `Missing` name may be left to a

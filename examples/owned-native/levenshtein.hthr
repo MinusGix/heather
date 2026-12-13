@@ -1,0 +1,60 @@
+// Myers global edit distance on bytes. The caller must supply a pattern of at most 64 bytes.
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import bitvec_count;
+import bitvec_resize;
+import loop;
+import owned;
+import owned_stack;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+
+// The zeroed table gains a one at position i in entry pattern[i].
+owned fn masks(t: &mut List<u64>, pattern: List<u8>) {
+    let mut bit: u64 = 1;
+    for b in pattern {
+        let k = b.as_u64();
+        let old = t.nth(k.toNat()).unwrap_or(0);
+        t[k.toNat()] := old | bit;
+        bit := bit << 1;
+    }
+}
+
+// Bit i of pos or neg means that extending the pattern prefix from i to
+// i+1 raises or lowers its distance by one. Each text byte advances all
+// positions at once. See packed_step in levenshtein_proof.hthr.
+owned fn scan(t: List<u64>, text: List<u8>, m: u64) → u64 {
+    let mut pos: u64 = 0xffffffffffffffff;
+    let mut neg: u64 = 0;
+    for b in text {
+        let eq = t.nth(b.as_u64().toNat()).unwrap_or(0);
+        let xv = eq | neg;
+        let xh = ((eq & pos) + pos).bxor(pos) | eq;
+        // Write the column equations directly. The standard word pass
+        // can use the complement of ph across the two updates.
+        let ph = ((neg | (xh | pos).complement()) << 1) | 1;
+        let mh = (pos & xh) << 1;
+        pos := mh | (xv | ph).complement();
+        neg := ph & xv;
+    }
+    // Sum the final differences from D(0, n) = n. Heather shifts by
+    // the width to zero, so m = 64 selects every bit and m = 0 none.
+    let mask: u64 = (1 << m.toNat()) - 1;
+    text.len_u64() + (pos & mask).popcount() - (neg & mask).popcount()
+}
+
+// The size proof is erased. Native callers must respect the same bound.
+owned fn distance(pattern, text: List<u8>, fits: pattern.len() <= 64) → u64 {
+    let mut t = List::on_stack(0u64, 256);
+    masks(&mut t, pattern);
+    scan(t, text, pattern.len_u64())
+}
+
+generate prove_spec_total("distance", distance::program);
+generate prove_spec_total("masks", masks::program);
+generate prove_spec_total("scan", scan::program);

@@ -1,0 +1,168 @@
+// Small, bounded queries on a proof context. Inspection never applies a
+// theorem or reduces a named predicate to decide what sort of fact it is.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import string;
+import tactic;
+
+// The result lives under the binders, in declaration order. Inspect it in
+// that scope. To use the theorem elsewhere apply its original proof term.
+record StatementView { binders: List<Opened>, result: Handle, head: Head }
+
+fn statement_view(limit: Nat, ty: Handle) → Tac<StatementView> {
+    let head <- view(ty);
+    match head {
+        HPi(_) => match limit {
+            Zero => fail("statement_view: binder limit", []),
+            Succ(d) => {
+                let o <- open(ty, "_").or_fail("statement_view: ");
+                let rest <- statement_view(d, o.body);
+                pure(StatementView(Cons(o, rest.binders), rest.result, rest.head))
+            },
+        },
+        _ => pure(StatementView([], ty, head)),
+    }
+}
+
+// The conclusion matcher works over types. Quoting a call on both
+// sides of an equation gives it a typed pattern, without invoking a
+// simplifier or searching for an equality proof.
+fn call_pattern(bs: List<Opened>, h: Handle) → Expr {
+    match bs {
+        Nil => Equation(Hd(h), Hd(h)),
+        Cons(b, rest) => Pi(b.local.ref, call_pattern(rest, h)),
+    }
+}
+
+record TypedProof { proof: Expr, ty: Handle }
+
+fn prepare_proofs(es: List<Expr>) → Tac<List<TypedProof>> {
+    match es {
+        Nil => pure([]),
+        Cons(e, rest) => {
+            let ty <- infer(e).or_fail("invalid proof: ");
+            let more <- prepare_proofs(rest);
+            pure(Cons(TypedProof(e, ty), more))
+        },
+    }
+}
+
+// Match first, then checkpoint only the application. A candidate with an
+// unproved premise cannot leave hole assignments for the next candidate.
+fn apply_matching(rules: List<TypedProof>, g: GoalInfo, premise: Tac<Expr>) → Tac<Option<Expr>> {
+    match rules {
+        Nil => pure(None),
+        Cons(r, rest) => match <- match_conclusion(r.ty, g.target) {
+            Refused(_) => apply_matching(rest, g, premise),
+            Accepted(slots) => match <- attempt(complete(apply_slots(slots, r.proof, r.ty, g.locals, premise, []))) {
+                Done(p) => pure(Some(p)),
+                Failed(_, _) => apply_matching(rest, g, premise),
+            },
+        },
+    }
+}
+
+// Count the actual requests emitted by a proof, independently of host speed.
+fn within_requests<A>(n: Nat, t: Tac<A>) → Tac<A> {
+    match t {
+        Pure(p) => pure(p),
+        Ask(r, k) => match n {
+            Zero => fail("tactic request budget exceeded", []),
+            Succ(m) => ask_then(r, λ x => within_requests(m, k(x))),
+        },
+    }
+}
+
+// Collect zero or more facts per candidate, preserving their priority.
+// For a yes/no query, stop inspecting candidates at the first match.
+fn collect_facts<A, B>(xs: List<A>, inspect: A → Tac<List<B>>) → Tac<List<B>> {
+    match xs {
+        Nil => pure([]),
+        Cons(x, rest) => {
+            let here <- inspect(x);
+            let more <- collect_facts(rest, inspect);
+            pure(here ++ more)
+        },
+    }
+}
+
+fn any_matches<A>(xs: List<A>, test: A → Tac<Bool>) → Tac<Bool> {
+    match xs {
+        Nil => pure(False),
+        Cons(x, rest) => match <- test(x) {
+            True => pure(True),
+            False => any_matches(rest, test),
+        },
+    }
+}
+
+// Introduce a bounded sequence of premises and give the leaf tactic just
+// the locals it acquired, newest first, independent of the outer context.
+fn under_inputs(limit: Nat, inputs: List<LocalInfo>, leaf: List<LocalInfo> → Tac<Expr>) → Tac<Expr> {
+    let g <- goal();
+    match <- view(g.target) {
+        HPi(_) => match limit {
+            Zero => fail("under_inputs: binder limit", []),
+            Succ(d) => {
+                let o <- open(g.target, "_").or_fail("under_inputs: ");
+                let p <- focus(GoalInfo(o.body, Cons(o.local, g.locals)), under_inputs(d, Cons(o.local, inputs), leaf));
+                pure(Lam(o.local.ref, p))
+            },
+        },
+        _ => leaf(inputs),
+    }
+}
+
+record RecordCtor { term: Expr, fields: List<FieldInfo> }
+
+fn record_ctor(w: Handle) → Tac<RecordCtor> {
+    match <- ctors(w) {
+        Accepted(Cons(ci, Nil)) => match ci.ctor {
+            Some(c) => pure(RecordCtor(Hd(c), ci.fields)),
+            None => fail("record_ctor: missing constructor", []),
+        },
+        _ => fail("record_ctor: expected a single constructor", []),
+    }
+}
+
+// The record type can live in an outer scope, while the field proofs
+// depend on later binders. Assemble the term in the caller's context.
+fn supply_fields(fs: List<FieldInfo>, ctor: Expr, locals: List<LocalInfo>, field: Tac<Expr>) → Tac<Expr> {
+    match fs {
+        Nil => pure(ctor),
+        Cons(f, rest) => match f.ty {
+            None => fail("supply_fields: dependent field", []),
+            Some(t) => {
+                let p <- focus(GoalInfo(t, locals), field);
+                supply_fields(rest, App(ctor, p), locals, field)
+            },
+        },
+    }
+}
+
+// Supply known witnesses in order. Opening the predicate at each actual
+// witness also handles a later witness whose type depends on an earlier one.
+fn with_witnesses(xs: List<Expr>, leaf: Tac<Expr>) → Tac<Expr> {
+    match xs {
+        Nil => leaf,
+        Cons(x, rest) => {
+            let g <- goal();
+            let w <- whnf(g.target).or_fail("with_witnesses: ");
+            match <- view(w) {
+                HGlobal(_, name, Cons(_, Cons(pred, Nil))) => match string_eq_dec(name, "Exists") {
+                    Inr(_) => fail("with_witnesses: expected an existential", []),
+                    Inl(_) => {
+                        let c <- record_ctor(w);
+                        let t <- as_type(App(Hd(pred), x)).or_fail("with_witnesses: ");
+                        let p <- focus(GoalInfo(t, g.locals), with_witnesses(rest, leaf));
+                        pure(App(App(c.term, x), p))
+                    },
+                },
+                _ => fail("with_witnesses: expected an existential", []),
+            }
+        },
+    }
+}

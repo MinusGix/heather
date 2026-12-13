@@ -1,7 +1,7 @@
 //! Minimal standalone `.k0` checker CLI (zero dependencies outside `std`).
 //!
 //! Usage:
-//!   k0-check [--fuel N] [--max-level N] [--allow-axioms] [--strict] [--print-verified] <file.k0>
+//!   k0-check [--fuel N] [--subst-limit N] [--max-level N] [--allow-axioms] [--strict] [--print-verified] <file.k0>
 
 #![forbid(unsafe_code)]
 
@@ -9,12 +9,13 @@ use std::env;
 use std::fs;
 use std::process;
 
-use heather_core_kernel::check::{CheckConfig, DeclStatus, check_env};
+use heather_core_kernel::check::{CheckConfig, DeclStatus, check_env_with_subst_limit};
 use heather_core_kernel::wire::{decode, encode_bin};
 
 fn main() {
     let mut args = env::args().skip(1);
     let mut fuel: u64 = 5_000_000;
+    let mut subst_limit = heather_core_kernel::reduce::MAX_SUBST_FUEL;
     let mut max_level: Option<u64> = None;
     let mut allow_axioms = false;
     let mut strict = false;
@@ -28,6 +29,10 @@ fn main() {
             "--fuel" => {
                 let v = args.next().unwrap_or_else(|| die("expected value after --fuel"));
                 fuel = v.parse().unwrap_or_else(|_| die("invalid integer for --fuel"));
+            }
+            "--subst-limit" => {
+                let v = args.next().unwrap_or_else(|| die("expected value after --subst-limit"));
+                subst_limit = v.parse().unwrap_or_else(|_| die("invalid integer for --subst-limit"));
             }
             "--max-level" => {
                 let v = args.next().unwrap_or_else(|| die("expected value after --max-level"));
@@ -48,7 +53,7 @@ fn main() {
             }
             "-h" | "--help" => {
                 eprintln!(
-                    "usage: k0-check [--fuel N] [--max-level N] [--allow-axioms] [--strict] [--print-verified] [--print-slow N] [--emit-bin <file.k0b>] <file.k0>"
+                    "usage: k0-check [--fuel N] [--subst-limit N] [--max-level N] [--allow-axioms] [--strict] [--print-verified] [--print-slow N] [--emit-bin <file.k0b>] <file.k0>"
                 );
                 return;
             }
@@ -73,13 +78,14 @@ fn main() {
         return;
     }
 
-    let report = check_env(
+    let report = check_env_with_subst_limit(
         &decls,
         CheckConfig {
             fuel_per_decl: fuel,
             allow_axioms,
             max_level,
         },
+        subst_limit,
     );
 
     let axioms = report
@@ -101,23 +107,28 @@ fn main() {
                 eprintln!("rejected\t{i}\t{}\t{err}", decls[i].name);
             }
             DeclStatus::SkippedFuel => {
-                eprintln!("skipped-fuel\t{i}\t{}\t(fuel>{fuel})", decls[i].name);
+                eprintln!(
+                    "skipped-fuel\t{i}\t{}\t(steps={} subst={})",
+                    decls[i].name, report.fuel_used[i], report.subst_used[i]
+                );
             }
             _ => {}
         }
     }
     if let Some(top_n) = print_slow {
-        let mut ranked: Vec<(u64, usize)> = report
+        let mut ranked: Vec<(u64, u64, usize)> = report
             .fuel_used
             .iter()
             .copied()
+            .zip(report.elapsed_us.iter().copied())
             .enumerate()
-            .filter(|(_, f)| *f > 0)
-            .map(|(i, f)| (f, i))
+            .filter(|(_, (f, us))| *f > 0 || *us > 0)
+            .map(|(i, (f, us))| (us, f, i))
             .collect();
-        ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        for (used, i) in ranked.into_iter().take(top_n) {
-            eprintln!("fuel\t{used}\t{i}\t{}", decls[i].name);
+        ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+        for (us, used, i) in ranked.into_iter().take(top_n) {
+            let su = report.subst_used[i];
+            eprintln!("slow\t{:.1}ms\tfuel={used}\tsubst={su}\t{i}\t{}", (us as f64) / 1000.0, decls[i].name);
         }
     }
 

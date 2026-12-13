@@ -43,9 +43,9 @@ theorem countdown_returns(): Returns<BitVec(64)>(Events::linux(), countdown(5).t
 theorem countdown_fuelled(): ITree::next(Events::linux(), countdown(3).tree([], 4)) = Exits(7) { refl }
 
 // The negative controls.
-// expect-error(kernel): the kernel rejected `countdown_wrong`: NotConvertible
+// expect-error(kernel): the kernel rejected `countdown_wrong` (NotConvertible)
 theorem countdown_wrong(): status_after(countdown(3), 20) = ORet(0) { refl }
-// expect-error(kernel): the kernel rejected `countdown_short`: NotConvertible
+// expect-error(kernel): the kernel rejected `countdown_short` (NotConvertible)
 theorem countdown_short(): status_after(countdown(3), 1) = ORet(7) { refl }
 
 // A loop whose again-bit is always set: no depth settles it. Every fuelled
@@ -69,7 +69,7 @@ fn calls_upto_after(left, d, n: Nat) → Obs<BitVec(64)>(Events::linux()) { CoTr
 theorem calls_refused(): calls_after(24, 20) = ORet(139) { refl }
 theorem calls_upto_refused(): calls_upto_after(24, 10, 20) = ORet(139) { refl }
 theorem calls_past_depth(): ¬Obs::Settled(Events::linux(), calls_upto_after(100, 2, 40)) { λ s => s }
-// expect-error(kernel): the kernel rejected `calls_refused_later`: NotConvertible
+// expect-error(kernel): the kernel rejected `calls_refused_later` (NotConvertible)
 theorem calls_refused_later(): calls_after(32, 20) = ORet(1) { refl }
 
 // A procedure that calls itself with its argument less one until it is
@@ -85,7 +85,7 @@ fn down(k: Nat) → Source {
 }
 theorem down_returns(): Returns<BitVec(64)>(Events::linux(), down(6).tree_co([], Charges::free(), 0), 7) { Returns(60, refl) }
 theorem down_upto_runs(): ¬Obs::Settled(Events::linux(), CoTree::after(Events::linux(), 200, down(6).tree_upto([], Charges::free(), 0, 4))) { λ s => s }
-// expect-error(kernel): the kernel rejected `down_returns_wrong`: NotConvertible
+// expect-error(kernel): the kernel rejected `down_returns_wrong` (NotConvertible)
 theorem down_returns_wrong(): Returns<BitVec(64)>(Events::linux(), down(6).tree_co([], Charges::free(), 0), 0) { Returns(60, refl) }
 
 // The bridge at a source, both ways, with no depth: the fuelled program at

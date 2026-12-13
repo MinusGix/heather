@@ -424,7 +424,7 @@ theorem linux_steps_of_fetched<M>(io: LinuxIo<M>, before, after: MachineState<M>
 }
 
 theorem linux_steps_store<M>(io: LinuxIo<M>, before, after: MachineState<M>,
-    stored: StoreStep(io.fetch, linux_writes(io), before, after)): LinuxSteps(io, before, after) {
+    stored: StoreStep(io.fetch, io.data, linux_writes(io), before, after)): LinuxSteps(io, before, after) {
     Star::one(λ s t => LinuxStep(io, s, t), before, after, Inr(Inl(stored)))
 }
 

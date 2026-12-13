@@ -465,17 +465,26 @@ Round 3's sets, without the checks (2026-11-11).
   infers each subterm's type, and takes every registered set that is the
   default of a type met (§3.1): by the global a `name_of` key denotes
   where the call is, or by name for a builtin. `extra := [h, …]` adds the
-  call's own laws, tried first; `defaults := False` leaves the type
-  defaults out; `by simp_with([S, …])` names sets (a defaulted parameter
-  has no positional slot, so the form that takes sets by position is its
-  own name).
+  call's own laws, tried first. `by simp_with([S, …])` names sets.
+  With `defaults := False` the tactic skips the type walk entirely and
+  uses only the laws and sets the caller supplies.
 - **The run** is the host's, asked for with `Simp(laws, goal)`
   (`docs/metaprogramming/host-elaboration-interface-design.md` §27): the chosen sets'
   lemmas resolved to terms, then the same driver as `simp_only`.
 - **The report** is the driver's, followed by one line per set used and
   the type that brought it (``tried the set `Nat::arith`: the default of
-  `Nat`, which the goal has a value of``), or the statement that no type in
-  the goal has a default.
+  `Nat`, which the goal has a value of``). An empty selection reports
+  whether the call disabled defaults or the walk found none.
+
+The type walk spends up to 256 visits per call. At a stuck `match` it
+queues the scrutinee, arguments applied to the match and arm bodies
+after the other pending terms. This keeps a large left-hand match from
+crowding out the right side. For example, in a Boolean comparison an arm
+containing `f(xs ++ Nil)` can bring in `List::shape` and simplify to
+`f(xs)` even when all the list values occur inside the match. The same
+rewrite works in the scrutinee and the arguments. If the host cannot
+expose the arms, the walk still visits the scrutinee. The host's rules
+for rewriting under a payload binder still apply (§14.1).
 
 Differences from §3 as proposed: sets are composed as a list at the call,
 not with `+`; `only := […]` is `simp_only`, the term form; a set has no

@@ -115,6 +115,12 @@ inductive Stmt {
     // as a number at `w` (`Dyn::cast`), the low bits where `w` is narrower
     // and the word zero-extended where it is wider.
     Cast(v: Var, w: Width),
+    // A read of a constant table (`T.nth(i).unwrap_or(d)` with `T` a closed
+    // list of `u64`s, under the reflector's bound test): the entry at the
+    // word `v`'s low `bits` bits, a `u64`, zero past the entries
+    // (`Dyn::table`). Placed as a narrowing and FunctionIR's `TableRead`,
+    // the entries laid out in the code (issues/rt-fixed-arrays-and-tables.md).
+    Table(v: Var, bits: Nat, entries: List<Nat>),
     // A view of a place, to read or to write: its value, written back by
     // the writes the reflector places after each statement that changes it
     // (§15.2's eager write-back).
@@ -418,6 +424,17 @@ fn Body::joined(tys: Nat → Type, c: Bool, ys, ns: List<Dyn(tys)>) → List<Dyn
 // word is `BitVec::resize`'s own definition (`ofNat(x.toNat())`).
 fn Dyn::cast(tys: Nat → Type, w: Width, d: Dyn(tys)) → Dyn(tys) { Dyn(SWord(w), Width::of_nat(w, Dyn::index(tys, d))) }
 
+// A constant table's entry: the one at the index's low `bits` bits (its
+// `bits`-bit truncation, as the placed `Resize` computes it), as a `u64`,
+// zero past the entries (FunctionIR's `table_entry`).
+fn Dyn::table_at(entries: List<Nat>, bits, i: Nat) → Nat {
+    match entries.nth(BitVec::ofNat(i, n := bits).toNat()) { None => 0, Some(entry) => entry }
+}
+
+fn Dyn::table(tys: Nat → Type, bits: Nat, entries: List<Nat>, d: Dyn(tys)) → Dyn(tys) {
+    Dyn(SWord(WBits(64)), Width::of_nat(WBits(64), Dyn::table_at(entries, bits, Dyn::index(tys, d))))
+}
+
 // ---------------------------------------------------------------------------
 // The meaning, in continuation form
 
@@ -430,6 +447,7 @@ fn Stmt::eval(self s: Stmt, R: Type, tys: Nat → Type, strs: Strs(tys), w: Call
         Back(p, v) => k(Env::set(tys, e, p.root, λ d => Dyn::write(tys, strs, Env::ixs(tys, e), p.steps, λ _ => Env::get(tys, e, v), d))),
         Len(p, wd) => k(Env::push(tys, e, Dyn(SWord(wd), Width::of_nat(wd, Dyn::len(tys, strs, p.val(tys, strs, e)))))),
         Cast(v, wd) => k(Env::push(tys, e, Dyn::cast(tys, wd, Env::get(tys, e, v)))),
+        Table(v, bits, es) => k(Env::push(tys, e, Dyn::table(tys, bits, es, Env::get(tys, e, v)))),
         View(p, _) => k(Env::push(tys, e, p.val(tys, strs, e))),
         Take(p) => k(Env::push(tys, e, p.val(tys, strs, e))),
         Fresh(c, n, v) => k(Env::push(tys, e, Dyn::fresh(tys, strs, c, Env::get(tys, e, n), Env::get(tys, e, v)))),
@@ -479,7 +497,7 @@ theorem Stmt::eval_is(self s: Stmt, R: Type, tys: Nat → Type, strs: Strs(tys),
     s.eval(R, tys, strs, w, e, k) = k(s.eval(Env(tys), tys, strs, w, e, λ x => x))
 {
     match s as λ x => x.eval(R, tys, strs, w, e, k) = k(x.eval(Env(tys), tys, strs, w, e, λ y => y)) {
-        Op(_, _, _) => refl, Lit(_, _) => refl, Read(_) => refl, Write(_, _) => refl, Back(_, _) => refl, Len(_, _) => refl, Cast(_, _) => refl, View(_, _) => refl,
+        Op(_, _, _) => refl, Lit(_, _) => refl, Read(_) => refl, Write(_, _) => refl, Back(_, _) => refl, Len(_, _) => refl, Cast(_, _) => refl, Table(_, _, _) => refl, View(_, _) => refl,
         Take(_) => refl, Fresh(_, _, _) => refl, Call(_, _, _) => refl, Death(_) => refl, Sys(_) => refl,
     }
 }

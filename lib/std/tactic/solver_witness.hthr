@@ -1,0 +1,236 @@
+// Infer all existential coordinates from one indexed fact. No enumeration
+// of locals of each witness type and no joining partial assignments.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import string;
+import tactic;
+import proof_context;
+import snapshot_query;
+import solver_laws;
+import solver_transition;
+import solver_write;
+
+record WitnessShape { binders: List<Opened>, body: Handle }
+
+fn witness_shape(limit: Nat, t: Handle, bs: List<Opened>) → Tac<WitnessShape> {
+    let w <- whnf_or(t);
+    let v <- view(w);
+    match called(v, "Exists") {
+        False => match bs {
+            Nil => fail("witness: expected an existential", []),
+            _ => pure(WitnessShape(bs, w)),
+        },
+        True => match limit {
+            Zero => fail("witness: binder limit", []),
+            Succ(d) => match head_args(v) {
+                Cons(_, Cons(pred, Nil)) => {
+                    let o <- open(pred, "w").or_fail("witness: ");
+                    let body <- as_type(Hd(o.body)).or_fail("witness: ");
+                    witness_shape(d, body, bs ++ [o])
+                },
+                _ => fail("witness: expected an existential predicate", []),
+            },
+        },
+    }
+}
+
+fn witness_tuple(slots: List<Option<Handle>>) → Option<List<Expr>> {
+    match slots {
+        Nil => Some([]),
+        Cons(x, rest) => match x {
+            None => None,
+            Some(h) => match witness_tuple(rest) {
+                None => None,
+                Some(xs) => Some(Cons(Hd(h), xs)),
+            },
+        },
+    }
+}
+
+// A field mentioning the new state can be indexed by evidence about
+// its predecessor. Substitute the receiver only in the selection pattern.
+// The proof still has to establish the original field at the new state.
+fn prior_pattern(t: Handle, arg: Handle, triggers: List<String>) → Tac<List<Handle>> {
+    match <- view(arg) {
+        HGlobal(r, _, Cons(before, _)) => match <- any_matches(triggers, λ name => match <- lookup(name) {
+            Accepted(g) => pure(g.id.same(r.id)),
+            Refused(_) => pure(False),
+        }) {
+            False => pure([]),
+            True => match <- abstract_over(t, Hd(arg)) {
+                Refused(_) => pure([]),
+                Accepted(m) => match <- as_type(App(Hd(m), Hd(before))) {
+                    Refused(_) => pure([]),
+                    Accepted(prior) => pure([prior]),
+                },
+            },
+        },
+        _ => pure([]),
+    }
+}
+
+fn match_witnesses(bs: List<Opened>, t: Handle, facts: List<LocalInfo>) → Tac<List<List<Expr>>> {
+    let pat <- as_type(miss_pattern(bs, t)).or_fail("witness: ");
+    collect_facts(facts, λ l => match <- match_conclusion(pat, l.ty) {
+        Refused(_) => pure([]),
+        Accepted(slots) => pure(match slots.len().same(bs.len()) as λ _ => List<List<Expr>> {
+            False => [],
+            True => match witness_tuple(slots) { Some(xs) => [xs], None => [] },
+        }),
+    })
+}
+
+fn witness_locals(s: SnapInfo, t: Handle) → Tac<List<LocalInfo>> {
+    let head <- view(t);
+    pure(query_all<SnapLocal, LocalInfo>(s.locals, λ l => {
+        let n <- s.inspect(l.ty);
+        Accepted(match head {
+            HGlobal(r, _, _) => match n.head {
+                SGlobal(q, _) => match q.id.same(r.id) { True => Some(l.local), False => None },
+                _ => None,
+            },
+            HEq(_, _) => match n.head { SEq => Some(l.local), _ => None },
+            _ => None,
+        })
+    })).or_fail("witness: ")
+}
+
+fn witness_candidates(s: SnapInfo, bs: List<Opened>, t: Handle) → Tac<List<List<Expr>>> {
+    let facts <- witness_locals(s, t);
+    match facts {
+        Nil => pure([]),
+        _ => match_witnesses(bs, t, facts),
+    }
+}
+
+// Match the record itself or one field. Only an explicitly registered
+// evidence type can expose one further level of fields as patterns.
+fn candidate_fields(t: Handle, inspect: Handle → Tac<List<List<Expr>>>) → Tac<List<List<Expr>>> {
+    match <- ctors(t) {
+        Accepted(Cons(c, Nil)) => collect_facts(c.fields, λ f => match f.ty {
+            None => pure([]),
+            Some(ty) => inspect(ty),
+        }),
+        _ => pure([]),
+    }
+}
+
+fn witness_anchor(s: SnapInfo, bs: List<Opened>, t: Handle, sources: List<EvidenceRule>) → Tac<List<List<Expr>>> {
+    let direct <- witness_candidates(s, bs, t);
+    match direct {
+        Cons(_, _) => pure(direct),
+        Nil => match <- view(t) {
+            HGlobal(r, _, _) => match <- any_matches(sources, λ rule => match <- lookup(rule.source) {
+                Accepted(ref) => pure(r.id.same(ref.id)),
+                Refused(_) => pure(False),
+            }) {
+                True => candidate_fields(t, λ ty => witness_candidates(s, bs, ty)),
+                False => pure([]),
+            },
+            _ => pure([]),
+        },
+    }
+}
+
+fn witness_at(s: SnapInfo, t: Handle, sources: List<EvidenceRule>) → Tac<List<List<Expr>>> {
+    let shape <- witness_shape(4, t, []);
+    let direct <- witness_candidates(s, shape.binders, shape.body);
+    match direct {
+        Cons(_, _) => pure(direct),
+        Nil => candidate_fields(shape.body, λ ty => witness_anchor(s, shape.binders, ty, sources)),
+    }
+}
+
+// Use the same head filter for checking a candidate as for finding it.
+// A matching index alone never supplies a proof of a field.
+fn witness_local(s: SnapInfo, fallback: Tac<Expr>) → Tac<Expr> {
+    let g <- goal();
+    let ls <- witness_locals(s, g.target);
+    match ls {
+        Nil => fallback,
+        _ => match <- attempt(assumption_among(g.target, ls, [])) {
+            Done(p) => pure(p),
+            Failed(_, _) => fallback,
+        },
+    }
+}
+
+fn witness_fill(fs: List<FieldInfo>, ctor: Expr, ls: List<LocalInfo>, field: Tac<Expr>) → Tac<Expr> {
+    match fs {
+        Nil => pure(ctor),
+        Cons(f, rest) => match <- attempt(supply_fields([f], ctor, ls, field)) {
+            Failed(msg, notes) => fail("witness: field `" ++ f.name ++ "`: " ++ msg, notes),
+            Done(next) => witness_fill(rest, next, ls, field),
+        },
+    }
+}
+
+fn witness_leaf(s: SnapInfo, field: Tac<Expr>) → Tac<Expr> {
+    let g <- goal();
+    let w <- whnf_or(g.target);
+    match <- view(w) {
+        HEq(_, _) => field,
+        _ => {
+            let c <- record_ctor(w);
+            witness_fill(c.fields, c.term, g.locals, witness_local(s, field))
+        },
+    }
+}
+
+fn try_witnesses(candidates: List<List<Expr>>, leaf: Tac<Expr>) → Tac<Expr> {
+    match candidates {
+        Nil => fail("witness: no fact determines all coordinates", []),
+        Cons(xs, rest) => match rest {
+            Nil => complete(with_witnesses(xs, leaf)),
+            _ => match <- attempt(complete(with_witnesses(xs, leaf))) {
+                Done(p) => pure(p),
+                Failed(_, _) => try_witnesses(rest, leaf),
+            },
+        },
+    }
+}
+
+fn prior_witnesses(g: GoalInfo, s: SnapInfo, triggers: List<String>) → Tac<List<List<Expr>>> {
+    let v <- view(g.target);
+    let priors <- collect_facts(head_args(v), λ arg => prior_pattern(g.target, arg, triggers));
+    collect_facts(priors, λ t => witness_at(s, t, []))
+}
+
+fn witness_with(field: Tac<Expr>, triggers: List<String> := [], sources: List<EvidenceRule> := [], budget: Nat := 1024) → Tac<Expr> {
+    within_requests(budget, {
+        let g <- goal();
+        let s <- snapshot_for(g, 1, 512).or_fail("witness: ");
+        match s.locals.find(λ l => l.ty.same(s.target)) {
+            Some(l) => pure(Local(l.local.ref)),
+            None => {
+                let direct <- witness_at(s, g.target, sources);
+                let leaf = witness_local(s, witness_leaf(s, field));
+                match direct {
+                    Nil => {
+                        let old <- prior_witnesses(g, s, triggers);
+                        try_witnesses(old, leaf)
+                    },
+                    _ => match <- attempt(try_witnesses(direct, leaf)) {
+                        Done(p) => pure(p),
+                        Failed(msg, notes) => match <- prior_witnesses(g, s, triggers) {
+                            Nil => fail(msg, notes),
+                            Cons(x, xs) => try_witnesses(Cons(x, xs), leaf),
+                        },
+                    },
+                }
+            },
+        }
+    })
+}
+
+fn witness(frames: List<FrameRule> := registered(FrameRule), derives: List<WriteRule> := registered(WriteRule),
+    sources: List<EvidenceRule> := registered(EvidenceRule), decisions: List<DecisionRule> := registered(DecisionRule),
+    budget: Nat := 1024) → Tac<Expr> {
+    let field: Tac<Expr> = first_of<Expr>([
+        preserve(rules := frames, derives := derives, sources := sources, decisions := decisions),
+        write_fact(rules := derives, frames := frames, sources := sources)]);
+    witness_with(field, triggers := derives.map(λ d => d.trigger) ++ frames.map(λ f => f.trigger), sources := sources, budget := budget)
+}

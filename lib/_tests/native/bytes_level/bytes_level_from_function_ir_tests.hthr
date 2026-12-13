@@ -228,7 +228,7 @@ fn adds() → List<Function> { [Function(parameters := [0, 1], body := leaf([Add
 
 fn adds_code() → Prog { match lower_program_roomed(adds(), [Into(Rax)], [], λ (_: Nat) => 0) { None => Start, Some(p) => p } }
 
-theorem adds_same(): compare_report(adds(), [], [Into(Rax)], adds_code()) = [5, 7] { refl }
+theorem adds_same(): compare_report(adds(), [], [Into(Rax)], adds_code()) = [5, 5] { refl }
 
 // A copy of the span's reference that nothing reads is dropped (the old
 // placement gives it its source's register, so the old code has no

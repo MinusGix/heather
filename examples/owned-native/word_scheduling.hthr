@@ -1,0 +1,37 @@
+// Native probes for the word matcher. See Matching across independent
+// instructions in docs/native/optimizer-design.md.
+import bool;
+import nat;
+import bitvec;
+import owned;
+
+// Two Myers columns with the same equality mask. The second update
+// reads the first one's results. Return a checksum of both final masks.
+owned fn step_twice(eq, pos, neg: u64) → u64 {
+    let xv = eq | neg;
+    let xh = ((eq & pos) + pos).bxor(pos) | eq;
+    let ph = ((neg | (xh | pos).complement()) << 1) | 1;
+    let mh = (pos & xh) << 1;
+    let p = mh | (xv | ph).complement();
+    let n = ph & xv;
+    let xv2 = eq | n;
+    let xh2 = ((eq & p) + p).bxor(p) | eq;
+    let ph2 = ((n | (xh2 | p).complement()) << 1) | 1;
+    let mh2 = (p & xh2) << 1;
+    let p2 = mh2 | (xv2 | ph2).complement();
+    p2.bxor(ph2 & xv2)
+}
+
+// Keep four intermediate values across the mask calculation. Both
+// inputs to sum die at the addition. Doing it first frees a register.
+owned fn pressure_mask(t, y, v, a, b: u64) → u64 {
+    let k = t + v;
+    let j = y + t;
+    let m = v + y;
+    let n = y.bxor(v);
+    let ph = ((y | t.complement()) << 1) | 1;
+    let sum = a + b;
+    let result = (v | ph).complement();
+    let other = result.bxor(ph & v).bxor(sum);
+    other + k.bxor(j) + m.bxor(n) + y
+}

@@ -1384,3 +1384,106 @@ theorem stage_cast(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: 
         })(hp)
     }
 }
+
+// A constant table read's code (`table_out`): the index narrowed to `bits`
+// at `next`, its entry at `next + 1`, everything older kept.
+record TableRan(blocks: Blocks, c: Config, bits: Nat, es: List<Nat>, src, next: Nat, ba: Nat, x: BitVec(ba)) {
+    l2: Locals,
+    run: run_instrs(blocks, [Compute(Resize(64, bits, next, src)), Compute(TableRead(64, next + 1, bits, next, es))], c) = Some(Config(l2, c.memory, c.io)),
+    agree: Locals::Agree(c.locals, l2, next),
+    word: l2.word(next + 1) = BitVec::ofNat(table_entry(es, x.resize(bits).toNat())),
+}
+
+theorem table_runs(blocks: Blocks, c: Config, bits: Nat, es: List<Nat>, src, next: Nat, fits: bits <= 64, ba: Nat, x: BitVec(ba), at: c.locals.word(src) = x.resize(64)):
+    TableRan(blocks, c, bits, es, src, next, ba, x)
+{
+    let ws = c.locals.words;
+    let v2 = λ (w: Nat) => BitVec::ofNat(ws(64, src).toNat(), n := w);
+    let w2 = Valuation::set(ws, next, v2);
+    let v3 = λ (w: Nat) => BitVec::ofNat(table_entry(es, w2(bits, next).toNat()), n := w);
+    let w3 = Valuation::set(w2, next + 1, v3);
+    let a2: Locals::Agree(c.locals, Locals(w2, c.locals.refs), next) = Locals::agree_set(c.locals, next, v2, next, Nat::le_refl(next));
+    let a3: Locals::Agree(Locals(w2, c.locals.refs), Locals(w3, c.locals.refs), next) =
+        Locals::agree_set(Locals(w2, c.locals.refs), next + 1, v3, next, Nat::le_succ_r(next, next, Nat::le_refl(next)));
+    let at3: (w3(64, next + 1) = BitVec::ofNat(table_entry(es, w2(bits, next).toNat()), n := 64)) = Valuation::set_here(w2, next + 1, v3, 64);
+    let at2: (w2(bits, next) = BitVec::ofNat(ws(64, src).toNat(), n := bits)) = Valuation::set_here(ws, next, v2, bits);
+    let low: (w2(bits, next) = x.resize(bits)) =
+        trans(at2, trans(cong_fn(λ (z: BitVec(64)) => z.resize(bits), at), BitVec::resize_narrowed(bits, 64, fits, x)));
+    TableRan(l2 := Locals(w3, c.locals.refs), run := refl,
+        agree := Locals::agree_trans(c.locals, Locals(w2, c.locals.refs), Locals(w3, c.locals.refs), next, a2, a3),
+        word := trans(at3, cong_fn(λ (z: BitVec(bits)) => BitVec::ofNat(table_entry(es, z.toNat()), n := 64), low)))
+}
+
+theorem table_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, v: Var, e: PEnv, next: Nat,
+    sv: PSlot, gv: e.get(v) = Some(sv), t: Typed, wt: sv.word() = Some(t), ba: Nat, cv: sv.code = SWord(WBits(ba)),
+    bits: Nat, es: List<Nat>, fits: bits <= 64):
+    LeafGoal(tys, strs, fns, call, blocks, Stmt::Table(v, bits, es), e, next, table_out(e, bits, es, t.id, next))
+{
+    λ act inj m c rel => {
+        let isv = var_word_is(tys, strs, inj, blocks, act, e, m, c, next, rel, v, sv, gv, t, wt);
+        let wsv = word_slot(tys, strs, inj, m.heap, sv, REnv::get(tys, m.env, v), c.locals, isv, t, wt);
+        let d = wsv.d;
+        let vv: (Mach::val(tys, strs, m, v) = Some(d)) = cong_fn(λ (q: level2::Value(tys)) => Value::get(tys, strs, m.heap, q, Nil), wsv.plain);
+        let dw = dyn_word_at(tys, ba, d.code, trans(wsv.code, cv), d.val);
+        let x = dw.witness;
+        let dx: (d = Dyn(SWord(WBits(ba)), x)) = dw.proof;
+        let reg: (c.locals.word(t.id) = x.resize(64)) = trans(wsv.word, cong_fn(λ (q: Dyn(tys)) => BitVec::ofNat(Dyn::index(tys, q), n := 64), dx));
+        let lt: (t.id < next) = slot_below(e, next, rel.below, v, sv, gv, t, word_mem(sv, t, wt));
+        let tr = table_runs(blocks, c, bits, es, t.id, next, fits, ba, x, reg);
+        let y: BitVec(64) = BitVec::ofNat(table_entry(es, x.resize(bits).toNat()));
+        let cell = Cell::plain(tys, Dyn::table(tys, bits, es, d));
+        let cd: (Dyn::table(tys, bits, es, d) = Dyn(SWord(WBits(64)), y)) = cong_fn(λ (q: Dyn(tys)) => Dyn::table(tys, bits, es, q), dx);
+        let low: (value_lower(tys, strs, inj, m.heap, Plain(Dyn::table(tys, bits, es, d))) = Some([x86_64_call_contract::Word(y.resize(64))])) =
+            trans(cong_fn(λ (q: Dyn(tys)) => value_lower(tys, strs, inj, m.heap, Plain(q)), cd), word_lowers(tys, strs, inj, m.heap, 64, 8, refl, y));
+        let rv: (read_values([word_id(next + 1)], tr.l2) = Some([x86_64_call_contract::Word(y.resize(64))])) =
+            cong_fn(λ (z: BitVec(64)) => Some([x86_64_call_contract::Word(z)]), trans(tr.word, sym(BitVec::resize_self(64, y))));
+        let slot = PSlot(SWord(WBits(64)), [word_id(next + 1)]);
+        let sh: SlotHolds(tys, strs, inj, m.heap, slot, cell, tr.l2) = λ _ =>
+            SlotIs(reads := trans(rv, sym(low)), lowers := j(sym(low), λ q _ => q.is_some() = True, refl),
+                coded := cong_fn(λ (q: Dyn(tys)) => Some(q.code), cd));
+        let below: (next + 1 < next + 2) = Nat::le_refl(next + 2);
+        let sb: ((t2: Typed) → Mem(t2, slot.ids) → t2.id < next + 2) = λ t2 mm => match mm {
+            Inl(eq) => j(sym(eq), λ z _ => z.id < next + 2, below), Inr(f) => false_elim(f) };
+        let past: (next <= next + 2) = Nat::le_succ_r(next, next + 1, Nat::le_succ_r(next, next, Nat::le_refl(next)));
+        let st = step_push(tys, strs, inj, blocks, act, e, m, c, next, rel, tr.l2, tr.agree, slot, cell, next + 2, past, sb, sh, refl, λ _ => refl);
+        Inr(Exists(Mach::push(tys, m, cell), ⟨λ k => cong_fn(λ (q: Option<Dyn(tys)>) => match q as λ _ => level2::Ran(tys) {
+                Some(z) => k(Mach::push(tys, m, Cell::plain(tys, Dyn::table(tys, bits, es, z)))), None => level2::Stuck }, vv),
+            Exists(Config(tr.l2, c.memory, c.io), ⟨tr.run, st⟩)⟩))
+    }
+}
+
+fn table_t3(e: PEnv, bits: Nat, es: List<Nat>, sv: PSlot, next: Nat) → Option<SOut> { match sv.word() { None => None, Some(t) => Some(table_out(e, bits, es, t.id, next)) } }
+fn table_t2(e: PEnv, bits: Nat, es: List<Nat>, wa: Width, sv: PSlot, next: Nat) → Option<SOut> { match wa.size() { None => None, Some(_) => table_t3(e, bits, es, sv, next) } }
+fn table_t1(e: PEnv, bits: Nat, es: List<Nat>, sv: PSlot, next: Nat) → Option<SOut> {
+    match sv.code { SNamed(_) => None, SWord(wa) => table_t2(e, bits, es, wa, sv, next) }
+}
+
+theorem stage_table(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks):
+    StageTable(tys, strs, fns, prim, how, call, blocks)
+{
+    λ v bits es e next o hp => {
+        let G = LeafGoal(tys, strs, fns, call, blocks, Stmt::Table(v, bits, es), e, next, o);
+        (match gv: e.get(v) as λ q => (match q as λ _ => Option<SOut> { None => None, Some(sv) => e.table(bits, es, sv, next) }) = Some(o) → G {
+            None => λ never => absurd(never),
+            Some(sv) => (match hb: bits.leb(64) as λ q => (match q as λ _ => Option<SOut> { False => None, True => table_t1(e, bits, es, sv, next) }) = Some(o) → G {
+                False => λ never => absurd(never),
+                True => (match cv: sv.code as λ q => (match q as λ _ => Option<SOut> { SNamed(_) => None, SWord(wa) => table_t2(e, bits, es, wa, sv, next) }) = Some(o) → G {
+                    SNamed(_) => λ never => absurd(never),
+                    SWord(wa) => (match hza: wa.size() as λ q => (match q as λ _ => Option<SOut> { None => None, Some(_) => table_t3(e, bits, es, sv, next) }) = Some(o) → G {
+                        None => λ never => absurd(never),
+                        Some(sa) => (match wt: sv.word() as λ q => (match q as λ _ => Option<SOut> { None => None, Some(t) => Some(table_out(e, bits, es, t.id, next)) }) = Some(o) → G {
+                            None => λ never => absurd(never),
+                            Some(t) => λ oe => {
+                                let sca = Width::size_cases(wa, sa, hza);
+                                let ca: (sv.code = SWord(WBits(sca.witness))) = trans(cv, cong_fn(λ (x: Width) => SWord(x), sca.proof.left));
+                                let fits: (bits <= 64) = Nat::leb_sound(bits, 64, j(sym(hb), λ q _ => q.IsTrue(), trivial));
+                                let g = table_goal(tys, strs, fns, call, blocks, v, e, next, sv, gv, t, wt, sca.witness, ca, bits, es, fits);
+                                j(Option::some_inj(table_out(e, bits, es, t.id, next), o, oe), λ o2 _ => LeafGoal(tys, strs, fns, call, blocks, Stmt::Table(v, bits, es), e, next, o2), g)
+                            },
+                        }),
+                    }),
+                }),
+            }),
+        })(hp)
+    }
+}

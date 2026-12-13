@@ -1,0 +1,77 @@
+// One learner can use a bound from a resize, arithmetic, or a branch.
+// It need not know which rules proved that bound.
+import logic;
+import bool;
+import nat;
+import nat_map;
+import list;
+import option;
+import pair;
+import bitvec;
+import bitvec_nat;
+import bitvec_shift_nat;
+import bitvec_count;
+import bitvec_resize;
+import function_ir_match;
+import function_ir_replay;
+import function_ir_rule;
+import list_words;
+import loop;
+import owned;
+
+rule theorem mask_low(x: u64, k, high: Nat, small: x.within(0, high), fits: Succ(high) <= Nat::pow(2, k)):
+    x & BitVec::ofNat(Nat::pow(2, k) - 1) = x
+{
+    let below: (x.toNat() < Nat::pow(2, k)) = Nat::le_trans(Succ(x.toNat()), Succ(high), Nat::pow(2, k), small.right, fits);
+    rewrite sym(BitVec::low_mask_eq_ofNat(64, k));
+    BitVec::band_low_mask_of_lt(64, k, x, below)
+}
+
+// Guess the mask width. The rule also checks that all its low bits are set.
+register def low_mask: Learner = Learner(λ had at => match at {
+    BitAnd(_, o, x, c) => nat_map_get(had.made, c).and_then(λ made => match made {
+        Const(_, _, mask) => Some(Proposed(mask_low_entry, [x, Nat::bit_length_in(64, mask), range_known(had.range, x).high, o, c])),
+        _ => None,
+    }),
+    _ => None,
+});
+
+owned fn byte_mask(x: u64) → u64 { x.as_u8().as_u64() & 255 }
+owned fn sum_mask(x, y: u64) → u64 { (x.as_u8().as_u64() + y.as_u8().as_u64()) & 511 }
+owned fn sum_low_byte(x, y: u64) → u64 { (x.as_u8().as_u64() + y.as_u8().as_u64()) & 255 }
+
+owned fn guarded_mask(x: u64) → u64 {
+    if x < 256 { x & 255 } else { x & 127 }
+}
+
+// Widening a byte takes no instruction. The range comes from the load.
+owned fn masked_sum(text: List<u8>) → u64 {
+    let mut sum: u64 = 0;
+    for b in text {
+        sum := sum + (b.as_u64() & 255);
+    }
+    sum
+}
+
+// The comparison and the fallback can both go. With a limit of 255
+// the value 255 still reaches the fallback.
+owned fn below_256(x: u64) → u64 {
+    if x.as_u8().as_u64() < 256 { 1 } else { 2 }
+}
+
+owned fn below_255(x: u64) → u64 {
+    if x.as_u8().as_u64() < 255 { 1 } else { 2 }
+}
+
+// A client can also teach the optimizer a new source of bounds.
+// The ordinary addition rule and the same mask learner can consume it.
+rule theorem high_byte_range(x: u64): (x >> 56).within(0, 255) {
+    let bound: (x.toNat() < Nat::pow(2, 56) * 256) = BitVec::toNat_lt_pow(64, x);
+    let small: ((x >> 56).toNat() < 256) = {
+        rewrite BitVec::toNat_shift_right(64, x, 56);
+        Nat::div_lt_of_lt_mul(x.toNat(), Nat::pow(2, 56), 256, bound)
+    };
+    ⟨trivial, small⟩
+}
+
+owned fn high_byte_sum(x, y: u64) → u64 { ((x >> 56) + (y >> 56)) & 511 }

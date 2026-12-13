@@ -93,8 +93,8 @@ theorem rotate_of_a_word_refused(): RotateRight(32, 1, 0, 6).lower(Rax, word_in_
 theorem add32_code(): code_of(Add(32, 2, 0, 1).lower(Rdi, narrow_pair())) = [AddRR(Rdi, Rsi), MovSelf32(Rdi)] { refl }
 theorem left_shift32_code(): code_of(ShiftLeft(32, 2, 0, 3).lower(Rdi, narrow_in_rdi())) =
     [ShiftImm(OpShl, Rdi, BitVec::ofNat(3)), MovSelf32(Rdi)] { refl }
-// A word narrowed to 32 bits is the same move.
-theorem narrow_word_code(): code_of(Resize(64, 32, 1, 0).lower(Rdi, word_in_rdi())) = [MovSelf32(Rdi)] { refl }
+// Narrowing copies the low 32 bits directly, here into the same register.
+theorem narrow_word_code(): code_of(Resize(64, 32, 1, 0).lower(Rdi, word_in_rdi())) = [Alu32Rex(Mov32, Rdi, Rdi)] { refl }
 // At another width the settle is still the shift pair.
 theorem add16_code(): code_of(Add(16, 2, 0, 1).lower(Rdi, File::empty().write(Rdi, Some(Held(0, Narrow(16)))).write(Rsi, Some(Held(1, Narrow(16)))))) =
     [AddRR(Rdi, Rsi), ShiftImm(OpShl, Rdi, BitVec::ofNat(48)), ShiftImm(OpShr, Rdi, BitVec::ofNat(48))] { refl }

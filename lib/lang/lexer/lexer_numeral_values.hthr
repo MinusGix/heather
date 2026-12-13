@@ -1,0 +1,378 @@
+import logic;
+import nat;
+import int;
+import bool;
+import option;
+import list;
+import list_words;
+import pair;
+import bitvec;
+import bitvec_nat;
+import bitvec_resize;
+import bitvec_shift_nat;
+import bitvec_omega;
+import omega;
+import loop;
+import solver_auto_path;
+import lexer_numeral;
+import lexer_number;
+import owned;
+import ring;
+
+// The exact base-2^32 carry equation, for every limb and every radix
+// the scanner admits. No machine multiplication wraps.
+theorem numeral_wide_exact(x, r, c: u64, limb: x < 0x100000000, radix: r <= 16, carry: c < 16):
+    numeral_wide(x, r, c).toNat() = x.toNat() * r.toNat() + c.toNat() {
+    let p = Nat::mul_le_mono(x.toNat(), 0xffffffff, r.toNat(), 16, bv_omega, radix);
+    let eq = BitVec::toNat_mul_of_lt(64, x, r, omega);
+    let add = BitVec::toNat_add_of_lt(64, x * r, c, omega);
+    rewrite(eq, in := add)
+}
+
+theorem numeral_carry(x, r, c: u64, limb: x < 0x100000000, radix: r <= 16, carry: c < 16):
+    (numeral_wide(x, r, c) >> 32).toNat() * 0x100000000 + (numeral_wide(x, r, c) & 0xffffffff).toNat() = x.toNat() * r.toNat() + c.toNat()
+    ∧ (numeral_wide(x, r, c) >> 32) < 16 ∧ (numeral_wide(x, r, c) & 0xffffffff) < 0x100000000 {
+    let w = numeral_wide(x, r, c);
+    let exact = numeral_wide_exact(x, r, c, limb, radix, carry);
+    let div = BitVec::toNat_shift_right(64, w, 32);
+    let rem = BitVec::toNat_band_low_mask(64, 32, w);
+    let parts: ((w >> 32).toNat() * 0x100000000 + (w & 0xffffffff).toNat() = w.toNat()) = {
+        rewrite div, rem; w.toNat().div_mul_add_mod(0x100000000)
+    };
+    let p = Nat::mul_le_mono(x.toNat(), 0xffffffff, r.toNat(), 16, bv_omega, radix);
+    let bound = BitVec::toNat_band_ofNat_le(64, w, 0xffffffff);
+    ⟨trans(parts, exact), ⟨omega, omega⟩⟩
+}
+
+// The checked word step agrees with appending a decimal digit until
+// the first overflow, which remains observable for every longer input.
+theorem exponent_fits(n, d: u64, digit: d < 10, fits: n.toNat() * 10 + d.toNat() < 0x80000000):
+    exponent_step(n, d).toNat() = n.toNat() * 10 + d.toNat() {
+    let small: (n < 0x80000000) = bv_omega;
+    let ok: (n * 10 + d < 0x80000000) = bv_omega;
+    rewrite by auto_path(exponent_step(n, d)); bv_omega
+}
+
+theorem exponent_overflow(n, d: u64, digit: d < 10, big: 0x80000000 <= n.toNat() * 10 + d.toNat()):
+    exponent_step(n, d) = 0x80000000 {
+    match n.toNat().le_dec(0x7fffffff) {
+        Inl(lo) => {
+            let small: (n < 0x80000000) = lo;
+            let over: (0x80000000 <= n * 10 + d) = bv_omega;
+            by auto_path(exponent_step(n, d))
+        },
+        Inr(hi) => { let large: (0x80000000 <= n) = omega; by auto_path(exponent_step(n, d)) },
+    }
+}
+fn exponent_byte(n, b: u64) → u64 {
+    if !b.eq_bit(95) { exponent_step(n, b - 48) } else { n }
+}
+theorem exponent_run_step(xs: List<u8>, n, i: u64, h: i < xs.len_u64()):
+    numeral_exponent::run(xs, n, i) =
+        numeral_exponent::run(xs, exponent_byte(n, xs.nth(i.toNat()).unwrap_or(0).as_u64()), i + 1) {
+    rewrite numeral_exponent::run_unfold(xs, n, i), i.unsigned_lt_bit_true(xs.len_u64(), h);
+    refl
+}
+theorem exponent_run_stop(xs: List<u8>, n, i: u64, h: xs.len_u64() <= i):
+    numeral_exponent::run(xs, n, i) = n {
+    rewrite numeral_exponent::run_unfold(xs, n, i), i.unsigned_lt_bit_false(xs.len_u64(), h);
+    refl
+}
+
+// A decimal fold in Nat, with separators erased. Only the byte alphabet
+// matters to this proof. The scanner enforces where separators can occur.
+fn exponent_digits(xs: List<u8>) → Type {
+    match xs {
+        Nil => True,
+        Cons(b, t) => (b.as_u64() = 95 ∨ (48 <= b.as_u64() ∧ b.as_u64() < 58)) ∧ exponent_digits(t),
+    }
+}
+
+fn exponent_value(xs: List<u8>, a: Nat) → Nat {
+    match xs {
+        Nil => a,
+        Cons(b, t) => exponent_value(t, if b.as_u64().eq_bit(95) { a } else { a * 10 + (b.as_u64().toNat() - 48) }),
+    }
+}
+
+fn ExponentAt(n: u64, a: Nat) → Type {
+    (n < 0x80000000 ∧ n.toNat() = a) ∨ (n = 0x80000000 ∧ 0x80000000 <= a)
+}
+
+theorem exponent_next(n, b: u64, a: Nat, inv: ExponentAt(n, a), valid: b = 95 ∨ (48 <= b ∧ b < 58)):
+    ExponentAt(exponent_byte(n, b), if b.eq_bit(95) { a } else { a * 10 + (b.toNat() - 48) }) {
+    match valid {
+        Inl(sep) => { rewrite sep; inv },
+        Inr(range) => {
+            let ⟨lo, hi⟩ = range;
+            let digit: (b - 48 < 10) = bv_omega;
+            let val: ((b - 48).toNat() = b.toNat() - 48) = bv_omega;
+            let no = BitVec::eq_bit_of_ne(64, b, 95, bv_omega);
+            let step: (exponent_byte(n, b) = exponent_step(n, b - 48)) = by auto_path(exponent_byte(n, b));
+            rewrite step, no;
+            match inv {
+                Inl(ok) => {
+                    let ⟨small, eq⟩ = ok;
+                    match (n.toNat() * 10 + (b - 48).toNat() + 1).le_dec(0x80000000) {
+                        Inl(fits) => {
+                            let exact = exponent_fits(n, b - 48, digit, fits);
+                            Inl(And(omega, omega))
+                        },
+                        Inr(big) => Inr(And(exponent_overflow(n, b - 48, digit, omega), omega)),
+                    }
+                },
+                Inr(bad) => {
+                    let ⟨full, over⟩ = bad;
+                    Inr(And(exponent_overflow(n, b - 48, digit, bv_omega), omega))
+                },
+            }
+        },
+    }
+}
+
+theorem exponent_loop(xs, rest: List<u8>, fits: xs.len() < Nat::pow(2, 64)):
+    (i, n: u64) → (a: Nat) → xs.drop(i.toNat()) = rest → exponent_digits(rest) → ExponentAt(n, a) →
+        ExponentAt(numeral_exponent::run(xs, n, i), exponent_value(rest, a)) {
+    let len = xs.len_u64_toNat(fits);
+    match rest {
+        Nil => λ i n a at _ inv => {
+            let gone: (0 = xs.len() - i.toNat()) = rewrite(at, in := xs.len_drop(i.toNat()));
+            rewrite exponent_run_stop(xs, n, i, omega);
+            inv
+        },
+        Cons(b, t) => λ i n a at valid inv => {
+            let left: (t.len() + 1 = xs.len() - i.toNat()) = rewrite(at, in := xs.len_drop(i.toNat()));
+            let inside: (i < xs.len_u64()) = omega;
+            let head: (xs.nth(i.toNat()) = Some(b)) = rewrite(at, in := xs.nth_drop(i.toNat()));
+            let next: ((i + 1).toNat() = i.toNat() + 1) = bv_omega;
+            let tail: (xs.drop((i + 1).toNat()) = t) = {
+                rewrite next, xs.drop_succ(i.toNat()), at; t.drop_zero()
+            };
+            rewrite exponent_run_step(xs, n, i, inside), head;
+            exponent_loop(xs, t, fits, i + 1, exponent_byte(n, b.as_u64()),
+                if b.as_u64().eq_bit(95) { a } else { a * 10 + (b.as_u64().toNat() - 48) },
+                tail, valid.right, exponent_next(n, b.as_u64(), a, inv, valid.left))
+        },
+    }
+}
+
+theorem exponent_agrees(xs: List<u8>, start: u64, fits: xs.len() < Nat::pow(2, 64),
+    digits: exponent_digits(xs.drop(start.toNat()))):
+    ExponentAt(numeral_exponent(xs, start), exponent_value(xs.drop(start.toNat()), 0)) {
+    exponent_loop(xs, xs.drop(start.toNat()), fits, start, 0, 0, refl, digits, Inl(And(bv_omega, refl)))
+}
+
+// A digit extends a whole little-endian mantissa. Separate the arithmetic
+// from the buffer traversal, so the former has no indices or frame facts.
+fn limb_digits(xs: List<u64>) → Type {
+    match xs { Nil => True, Cons(x, t) => x < 0x100000000 ∧ limb_digits(t) }
+}
+
+fn carry_digits(xs: List<u64>, r, c: u64) → numeral_push::State {
+    match xs {
+        Nil => numeral_push::State([], c),
+        Cons(x, t) => {
+            let w = numeral_wide(x, r, c);
+            let more = carry_digits(t, r, w >> 32);
+            numeral_push::State(Cons(w & 0xffffffff, more.out), more.carry)
+        },
+    }
+}
+
+fn carried_value(xs: List<u64>, c: u64) → Nat {
+    match xs { Nil => c.toNat(), Cons(x, t) => x.toNat() + 0x100000000 * carried_value(t, c) }
+}
+
+theorem carry_join(x, t, y, more, r, c, next: Nat,
+    low: next * 0x100000000 + y = x * r + c, high: more = t * r + next):
+    y + 0x100000000 * more = (x + 0x100000000 * t) * r + c {
+    let eq: (y + 0x100000000 * (t * r + next) = (next * 0x100000000 + y) + (0x100000000 * t) * r) = ring;
+    rewrite high, eq, low; ring
+}
+
+theorem carry_exact(xs: List<u64>, r: u64, radix: r <= 16, valid: limb_digits(xs)):
+    (c: u64) → c < 16 →
+        carried_value(carry_digits(xs, r, c).out, carry_digits(xs, r, c).carry) = limb_value(xs) * r.toNat() + c.toNat() {
+    match xs {
+        Nil => λ c _ => { rewrite Nat::mul_left_zero(r.toNat()); sym(Nat::add_left_zero(c.toNat())) },
+        Cons(x, t) => λ c small => {
+            let w = numeral_wide(x, r, c);
+            let more = carry_digits(t, r, w >> 32);
+            let ⟨low, fits, _⟩ = numeral_carry(x, r, c, valid.left, radix, small);
+            carry_join(x.toNat(), limb_value(t), (w & 0xffffffff).toNat(), carried_value(more.out, more.carry),
+                r.toNat(), c.toNat(), (w >> 32).toNat(), low, carry_exact(t, r, radix, valid.right, w >> 32, fits))
+        },
+    }
+}
+theorem push_step(end, r: u64, xs: List<u64>, c, i: u64, h: i < end):
+    numeral_push::run(end, r, xs, c, i) =
+    numeral_push::run(end, r,
+        xs.put(i.toNat(), numeral_wide(xs.nth(i.toNat()).unwrap_or(0), r, c) & 0xffffffff),
+        numeral_wide(xs.nth(i.toNat()).unwrap_or(0), r, c) >> 32, i + 1) {
+    rewrite numeral_push::run_unfold(end, r, xs, c, i), i.unsigned_lt_bit_true(end, h);
+    refl
+}
+theorem push_done(end, r: u64, xs: List<u64>, c: u64):
+    numeral_push::run(end, r, xs, c, end) = numeral_push::State(xs, c) {
+    rewrite numeral_push::run_unfold(end, r, xs, c, end), end.unsigned_lt_bit_false(end, Nat::le_refl(end.toNat()));
+    refl
+}
+
+theorem limb_write(pre, tail: List<u64>, x, y: u64):
+    (pre ++ Cons(x, tail)).put(pre.len(), y) = pre ++ Cons(y, tail) {
+    match pre {
+        Nil => refl,
+        Cons(a, rest) => List::cong_cons(a, limb_write(rest, tail, x, y)),
+    }
+}
+
+fn buffered(pre, post: List<u64>, s: numeral_push::State) → numeral_push::State {
+    numeral_push::State(pre ++ (s.out ++ post), s.carry)
+}
+
+theorem push_loop(xs, post: List<u64>, end, r: u64):
+    (pre: List<u64>) → (i, c: u64) → i.toNat() = pre.len() → end.toNat() = i.toNat() + xs.len() →
+        numeral_push::run(end, r, pre ++ (xs ++ post), c, i) = buffered(pre, post, carry_digits(xs, r, c)) {
+    match xs {
+        Nil => λ pre i c pos stop => {
+            let eq: (i = end) = bv_omega;
+            rewrite eq; push_done(end, r, pre ++ post, c)
+        },
+        Cons(x, t) => λ pre i c pos stop => {
+            let w = numeral_wide(x, r, c);
+            let tail = t ++ post;
+            let head: ((pre ++ Cons(x, tail)).nth(i.toNat()) = Some(x)) = {
+                rewrite pos, pre.nth_append_ge(Cons(x, tail), pre.len(), Nat::le_refl(pre.len())), Nat::sub_self(pre.len()); refl
+            };
+            let set = limb_write(pre, tail, x, w & 0xffffffff);
+            let next: ((i + 1).toNat() = i.toNat() + 1) = bv_omega;
+            let pre2 = pre ++ [w & 0xffffffff];
+            let len = pre.len_append([w & 0xffffffff]);
+            let loop = push_loop(t, post, end, r, pre2, i + 1, w >> 32, omega, omega);
+            rewrite push_step(end, r, pre ++ Cons(x, tail), c, i, bv_omega), head;
+            rewrite pos, set;
+            rewrite sym(pre.append_assoc([w & 0xffffffff], tail));
+            rewrite loop;
+            let more = carry_digits(t, r, w >> 32);
+            cong_fn(λ (ys: List<u64>) => numeral_push::State(ys, more.carry),
+                pre.append_assoc([w & 0xffffffff], more.out ++ post))
+        },
+    }
+}
+
+// The final carry occupies a spare slot only if it is nonzero.
+fn spill(s: numeral_push::State, end: u64) → Mutated<List<u64>, u64> {
+    if (0: u64).unsigned_lt_bit(s.carry) { Mutated(s.out.put(end.toNat(), s.carry), end + 1) }
+    else { Mutated(s.out, end) }
+}
+
+theorem push_by_run(xs: List<u64>, end, r, c: u64):
+    numeral_push(xs, end, r, c) = spill(numeral_push::run(end, r, xs, c, 3), end) { refl }
+
+theorem carry_length(xs: List<u64>, r: u64):
+    (c: u64) → carry_digits(xs, r, c).out.len() = xs.len() {
+    match xs {
+        Nil => λ _ => refl,
+        Cons(x, t) => λ c => Nat::cong_succ(carry_length(t, r, numeral_wide(x, r, c) >> 32)),
+    }
+}
+
+theorem carried_zero(xs: List<u64>): carried_value(xs, 0) = limb_value(xs) {
+    match xs {
+        Nil => refl,
+        Cons(_, t) => cong(carried_zero(t)),
+    }
+}
+
+theorem carried_extra(xs: List<u64>, c: u64): carried_value(xs, c) = limb_value(xs ++ [c]) {
+    match xs {
+        Nil => refl,
+        Cons(x, t) => cong_fn(λ (n: Nat) => x.toNat() + 0x100000000 * n, carried_extra(t, c)),
+    }
+}
+
+fn pushed_value(result: Mutated<List<u64>, u64>) → Nat {
+    limb_value(result.after.take(result.value.toNat()).drop(3))
+}
+
+theorem read_limbs(a, b, h: u64, xs, tail: List<u64>, end: u64, size: end.toNat() = xs.len() + 3):
+    pushed_value(Mutated([a, b, h] ++ (xs ++ tail), end)) = limb_value(xs) {
+    let take: (([a, b, h] ++ (xs ++ tail)).take(end.toNat()) = [a, b, h] ++ xs) = {
+        rewrite size, sym([a, b, h].append_assoc(xs, tail));
+        ([a, b, h] ++ xs).take_append_len(tail)
+    };
+    let drop: (([a, b, h] ++ xs).drop(3) = xs) = xs.drop_zero();
+    let result: (limb_value(([a, b, h] ++ (xs ++ tail)).take(end.toNat()).drop(3)) = limb_value(xs)) = {
+        rewrite take, drop; refl
+    };
+    result
+}
+
+theorem spill_nonzero(bytes: List<u64>, c, end: u64, more: 0 < c):
+    spill(numeral_push::State(bytes, c), end) = Mutated(bytes.put(end.toNat(), c), end + 1) {
+    let yes = BitVec::unsigned_lt_bit_true(0, c, more);
+    by auto_path(spill(numeral_push::State(bytes, c), end))
+}
+
+theorem spill_value(a, b, h, spare: u64, xs, tail: List<u64>, end, c: u64, size: end.toNat() = xs.len() + 3, room: end < 0xffffffffffffffff):
+    pushed_value(spill(buffered([a, b, h], Cons(spare, tail), numeral_push::State(xs, c)), end)) = carried_value(xs, c) {
+    let bytes = [a, b, h] ++ (xs ++ Cons(spare, tail));
+    match c.toNat().le_dec(0) {
+        Inl(zero) => {
+            let eq: (c = 0) = bv_omega;
+            rewrite eq, carried_zero(xs);
+            read_limbs(a, b, h, xs, Cons(spare, tail), end, size)
+        },
+        Inr(live) => {
+            let more: (0 < c) = omega;
+            let step: (spill(buffered([a, b, h], Cons(spare, tail), numeral_push::State(xs, c)), end) =
+                Mutated(bytes.put(end.toNat(), c), end + 1)) = spill_nonzero(bytes, c, end, more);
+            let pre = [a, b, h] ++ xs;
+            let sz: (end.toNat() = pre.len()) = size;
+            let put: (bytes.put(end.toNat(), c) = [a, b, h] ++ ((xs ++ [c]) ++ tail)) = {
+                let at: (bytes = pre ++ Cons(spare, tail)) = sym([a, b, h].append_assoc(xs, Cons(spare, tail)));
+                rewrite at, sz, limb_write(pre, tail, spare, c), [a, b, h].append_assoc(xs, Cons(c, tail)), xs.append_assoc([c], tail);
+                refl
+            };
+            let len = xs.len_append([c]);
+            let count: ((end + 1).toNat() = (xs ++ [c]).len() + 3) = bv_omega;
+            rewrite step, put, carried_extra(xs, c);
+            read_limbs(a, b, h, xs ++ [c], tail, end + 1, count)
+        },
+    }
+}
+
+// A complete multiply-add on a buffer with a three-word header,
+// any number of valid limbs and one slot available to grow.
+theorem numeral_push_exact(a, b, h, spare: u64, xs, tail: List<u64>, end, r, c: u64,
+    size: end.toNat() = xs.len() + 3, room: end < 0xffffffffffffffff,
+    valid: limb_digits(xs), radix: r <= 16, digit: c < 16):
+    pushed_value(numeral_push([a, b, h] ++ (xs ++ Cons(spare, tail)), end, r, c)) =
+        limb_value(xs) * r.toNat() + c.toNat() {
+    let loop = push_loop(xs, Cons(spare, tail), end, r, [a, b, h], 3, c, refl, omega);
+    let s = carry_digits(xs, r, c);
+    let len = carry_length(xs, r, c);
+    rewrite push_by_run([a, b, h] ++ (xs ++ Cons(spare, tail)), end, r, c), loop;
+    trans(spill_value(a, b, h, spare, s.out, tail, end, s.carry, omega, room), carry_exact(xs, r, radix, valid, c, digit))
+}
+
+// Reading the first branch of the prefix decision needs no knowledge
+// about the second byte when the numeral starts with a nonzero digit.
+theorem decimal_without_prefix(first, second: u64, nonzero: first ≠ 48):
+    numeral_radix(first, second) = 10 { by auto_path(numeral_radix(first, second)) }
+
+// Read the kernel-checked verdict backwards. On the accepted branch,
+// shifting the point will use exactly the written exponent magnitude.
+theorem exponent_success(xs: List<u8>, start: u64, fits: xs.len() < Nat::pow(2, 64),
+    digits: exponent_digits(xs.drop(start.toNat())),
+    accepted: numeral_exponent(xs, start).unsigned_lt_bit(0x80000000) = True):
+    numeral_exponent(xs, start).toNat() = exponent_value(xs.drop(start.toNat()), 0) ∧
+        exponent_value(xs.drop(start.toNat()), 0) < 0x80000000 {
+    match exponent_agrees(xs, start, fits, digits) {
+        Inl(ok) => { let ⟨small, exact⟩ = ok; And(exact, omega) },
+        Inr(bad) => {
+            let over = rewrite(bad.left, in := accepted);
+            absurd(over)
+        },
+    }
+}

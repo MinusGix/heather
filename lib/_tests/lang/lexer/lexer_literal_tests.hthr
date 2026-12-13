@@ -1,0 +1,33 @@
+// From source text through the scanner to a typed literal value.
+import logic;
+import bool;
+import list;
+import bitvec;
+import byte;
+import option;
+import char;
+import string;
+import utf8;
+import lexer_tokens;
+import lexer_literal;
+
+fn first_literal(text: String) → Option<Literal> {
+    let source = utf8::encode(text);
+    match Scanned::of(source) {
+        Tokens(Cons(t, _)) => t.literal(source),
+        _ => None,
+    }
+}
+
+theorem mixed_literal():
+    first_literal("  \"a\\u{3bb}z\\n🐝\" + x") = Some(Literal::Text("aλz\n🐝")) { refl }
+theorem quoted_char():
+    first_literal("'\\u{1f600}'") = Some(Literal::Character('😀')) { refl }
+theorem quoted_bytes():
+    first_literal("b\"\\xFFz\\0\"") = Some(Literal::Bytes([255, 122, 0])) { refl }
+theorem quoted_byte_char():
+    first_literal("b'\\xFf'") = Some(Literal::ByteChar(255)) { refl }
+theorem lone_surrogate(): first_literal("\"\\u{DFFF}\"") = None { refl }
+theorem empty_text(): first_literal("\"\"") = Some(Literal::Text("")) { refl }
+theorem many_chars(): first_literal("'ab'") = None { refl }
+theorem name_is_not_a_literal(): first_literal("name") = None { refl }

@@ -12,9 +12,9 @@
 //   lowered as this ADD), and is as long as the copy.
 // - A known constant subtracted is the ADD of its negation: `a - 1` is as
 //   long as `a + 1`, its constant folded, and `1 - a` folds its constant
-//   too (the left operand is moved into the destination). Control: `a & 1`
-//   keeps its constant in a register (`AND` reads its right operand from
-//   one), and `a - b` runs from two registers.
+//   too (the left operand is moved into the destination). `a & 1` folds
+//   its constant too. The unsigned mask 0xffffffff needs a register,
+//   since sign extension from 32 bits would set the high half.
 // - A loop counting up by one writes its count in place: its pass is as
 //   long as the one whose next count is written straight into the state's
 //   register.
@@ -73,7 +73,11 @@ theorem add_zero_free(): code_len(add_zero()) = code_len(ident()) { refl }
 theorem dec_as_inc(): code_len(dec()) = code_len(inc()) { refl }
 theorem dec_folds(): folds(Program([dec()])) = Some(1) { refl }
 theorem one_less_folds(): folds(Program([one_less()])) = Some(1) { refl }
-theorem low_bit_kept(): folds(Program([low_bit()])) = Some(0) { refl }
+theorem low_bit_folds(): folds(Program([low_bit()])) = Some(1) { refl }
+
+fn low_half() → Routine { one_word(Leaf([Compute(Const(64, 1, 0xffffffff)), Compute(BitAnd(64, 2, 0, 1))]), 2) }
+theorem low_half_kept(): folds(Program([low_half()])) = Some(0) { refl }
+theorem low_half_runs(): agrees(Program([low_half()]), 0, [0x100000007]) = True { refl }
 
 // ---------------------------------------------------------------------------
 // A loop counting to its bound: the state (i, n), the pass `i + 1` then

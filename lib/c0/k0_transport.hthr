@@ -1,0 +1,81 @@
+// Transport beneath the binders of eliminators.
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import k0_spec;
+import k0_exec;
+import k0_batch;
+import k0_lift;
+import k0_scope;
+import k0_weaken;
+import k0_substitution;
+
+theorem k0_weaken_eq(env: List<Option<K0Decl>>, closed: K0EnvClosed(env),
+    ctx: List<K0Expr>, x, ty, a, b: K0Expr, wf: K0CtxWF(env, k0_ctx_push(ctx, x)), eq: K0DefEq(env, ctx, ty, a, b)):
+    K0DefEq(env, k0_ctx_push(ctx, x), k0_lift(ty, 1, 0), k0_lift(a, 1, 0), k0_lift(b, 1, 0)) {
+    Exists(wf.witness + eq.witness, k0_weaken_at(env, closed, x, wf.witness, eq.witness, ctx, JDefEq(ty, a, b), eq.proof, 0, wf.proof))
+}
+
+theorem k0_weaken_eq_ty(env: List<Option<K0Decl>>, closed: K0EnvClosed(env),
+    ctx: List<K0Expr>, x, a, b: K0Expr, wf: K0CtxWF(env, k0_ctx_push(ctx, x)), eq: K0DefEqTy(env, ctx, a, b)):
+    K0DefEqTy(env, k0_ctx_push(ctx, x), k0_lift(a, 1, 0), k0_lift(b, 1, 0)) {
+    Exists(wf.witness + eq.witness, k0_weaken_at(env, closed, x, wf.witness, eq.witness, ctx, JDefEqTy(a, b), eq.proof, 0, wf.proof))
+}
+
+theorem k0_weaken_eq_under(env: List<Option<K0Decl>>, closed: K0EnvClosed(env),
+    ctx: List<K0Expr>, x, dom, a, b: K0Expr, wf: K0CtxWF(env, k0_ctx_push(ctx, x)),
+    eq: K0DefEqTy(env, k0_ctx_push(ctx, dom), a, b)):
+    K0DefEqTy(env, k0_ctx_push(k0_ctx_push(ctx, x), k0_lift(dom, 1, 0)), k0_lift(a, 1, 1), k0_lift(b, 1, 1)) {
+    Exists(wf.witness + eq.witness,
+        k0_weaken_at(env, closed, x, wf.witness, eq.witness, k0_ctx_push(ctx, dom), JDefEqTy(a, b), eq.proof, 1, wf.proof))
+}
+
+// Change the induction hypothesis, then specialize the weakened motive
+// equality to the same successor on both sides.
+theorem k0_elim_nat_step_conv(env: List<Option<K0Decl>>, closed: K0EnvClosed(env),
+    ctx: List<K0Expr>, m1, m2, st: K0Expr, wn: K0CtxWF(env, k0_ctx_push(ctx, K0Nat)),
+    ws: K0CtxWF(env, k0_ctx_push(k0_ctx_push(ctx, K0Nat), m2)),
+    eq: K0DefEqTy(env, k0_ctx_push(ctx, K0Nat), m1, m2),
+    h: K0HasType(env, k0_ctx_push(k0_ctx_push(ctx, K0Nat), m1), st, k0_subst(k0_lift(m1, 2, 1), K0Succ(K0Var(1))))):
+    K0HasType(env, k0_ctx_push(k0_ctx_push(ctx, K0Nat), m2), st, k0_subst(k0_lift(m2, 2, 1), K0Succ(K0Var(1)))) {
+    let cn = k0_ctx_push(ctx, K0Nat);
+    let cs = k0_ctx_push(cn, m2);
+    let x = K0Succ(K0Var(1));
+    have h1 = k0_weaken_eq_under(env, closed, ctx, K0Nat, K0Nat, m1, m2, wn, eq);
+    have h2 = k0_weaken_eq_under(env, closed, cn, m2, K0Nat, k0_lift(m1, 1, 1), k0_lift(m2, 1, 1), ws, h1);
+    have hm: K0DefEqTy(env, k0_ctx_push(cs, K0Nat), k0_lift(m1, 2, 1), k0_lift(m2, 2, 1)) =
+        rewrite(sym(k0_lift_twice(m1, 1)), sym(k0_lift_twice(m2, 1)), h2);
+    have hx = k0_has_type_succ(env, cs, K0Var(1), k0_has_type_var(env, cs, 1, K0Nat, ws, refl));
+    have he = k0_subst_def_eq_ty(env, closed, cs, K0Nat, k0_lift(m1, 2, 1), k0_lift(m2, 2, 1), x, hm, hx);
+    let t = k0_subst(k0_lift(m1, 2, 1), x);
+    k0_has_type_conv(env, cs, st, t, k0_subst(k0_lift(m2, 2, 1), x),
+        k0_ctx_conv_has_type(env, closed, cn, m1, m2, st, t, ws, eq, h), he)
+}
+
+theorem k0_eta_cancel_under(e: K0Expr):
+    k0_subst_at(k0_lift(e, 1, 2), K0Var(0), 1) = e {
+    let sub = sa_var(K0Var(0), 0);
+    trans(k0_subst_at_eq_traverse(k0_lift(e, 1, 2), K0Var(0), 0, 1),
+        trans(cong_fn<K0Expr, K0Expr>(λ x => k0_traverse(sub, x, 1), k0_lift_eq_traverse(e, 1, 1, 1)),
+            trans(k0_traverse_comp(sub, lift_var(1, 1), λ _ i => K0Var(i), k0_eta_cancel_var, e, 1),
+                k0_traverse_id(λ _ i => K0Var(i), λ _ _ => refl, e, 1))))
+}
+
+// In a J motive, change the endpoint while keeping its identity binder.
+// The identity binder itself is converted separately.
+theorem k0_ctx_conv_under(env: List<Option<K0Decl>>, closed: K0EnvClosed(env),
+    ctx: List<K0Expr>, a, b, dom, e, ty: K0Expr, wf: K0CtxWF(env, k0_ctx_push(ctx, b)),
+    eq: K0DefEqTy(env, ctx, a, b), h: K0HasType(env, k0_ctx_push(k0_ctx_push(ctx, a), dom), e, ty)):
+    K0HasType(env, k0_ctx_push(k0_ctx_push(ctx, b), dom), e, ty) {
+    let src = k0_ctx_push(k0_ctx_push(ctx, a), dom);
+    let dst = k0_ctx_push(ctx, b);
+    let n = wf.witness + h.witness;
+    have hv = k0_ctx_conv_var(env, closed, ctx, a, b, wf, eq);
+    have hw = k0_weaken_at(env, closed, b, wf.witness, h.witness, src, JHasType(e, ty), h.proof, 2, wf.proof);
+    have p = k0_substitution_at(env, closed, K0Var(0), hv.witness, n, k0_insert(b, 2, src),
+        JHasType(k0_lift(e, 1, 2), k0_lift(ty, 1, 2)), hw, 1, hv.proof);
+    rewrite(sym(k0_eta_cancel(dom)), sym(k0_eta_cancel_under(e)), sym(k0_eta_cancel_under(ty)),
+        Exists(k0_sub_bound(hv.witness, n), p.left))
+}

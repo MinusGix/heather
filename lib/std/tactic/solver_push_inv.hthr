@@ -25,6 +25,12 @@ import string;
 import tactic;
 import derive;
 import solver_laws;
+import solver_frame;
+import proof_context;
+import quotation;
+import snapshot_query;
+import solver_transition;
+import solver_write;
 import solver_mem;
 import hgrind_core;
 import hgrind_split;
@@ -430,16 +436,9 @@ fn project_expr_fields(fuel: Nat, e: Expr, ty: Handle, acc: List<Expr>) → Tac<
 }
 
 fn pi_ends_in_eq_local(fuel: Nat, ty: Handle) → Tac<Bool> {
-    match fuel {
-        Zero => pure(False),
-        Succ(f) => view(ty).bind(λ v => match v {
-            HEq(_, _) => pure(True),
-            HPi(_) => open(ty, "x").bind(λ oc => match oc {
-                Refused(_) => pure(False),
-                Accepted(op) => pi_ends_in_eq_local(f, op.body),
-            }),
-            _ => pure(False),
-        }),
+    match <- attempt(statement_view(fuel, ty)) {
+        Done(stmt) => pure(match stmt.head { HEq(_, _) => True, _ => False }),
+        Failed(_, _) => pure(False),
     }
 }
 
@@ -1327,7 +1326,6 @@ fn SpiCfg::with_split_depth(self cfg: SpiCfg, sd: Nat) → SpiCfg {
     SpiCfg(cfg.lemmas, sd, cfg.frames, cfg.rules, cfg.lenses, cfg.under)
 }
 
-record Diff { lhs: Handle, rhs: Handle, proof: Expr }
 record EqFact { proof: Expr, lhs: Handle, rhs: Handle }
 
 fn collect_local_eqs(ls: List<LocalInfo>, acc: List<EqFact>) → Tac<List<EqFact>> {
@@ -1375,62 +1373,6 @@ fn hgrind_equation(cfg: SpiCfg, hints: List<Expr>, a, b: Handle) → Tac<Option<
     }))
 }
 
-fn diff_args(ps, qs: List<Handle>, eq_fn: Handle → Handle → Tac<Option<Expr>>, go: Handle → Handle → Tac<Option<Diff>>) → Tac<Option<Diff>> {
-    match ps {
-        Nil => pure(None),
-        Cons(p, prest) => match qs {
-            Nil => pure(None),
-            Cons(q, qrest) => defeq_clean(Hd(p), Hd(q)).bind(λ same => match same {
-                True => diff_args(prest, qrest, eq_fn, go),
-                False => eq_fn(p, q).bind(λ pf => match pf {
-                    Some(e) => pure(Some(Diff(p, q, e))),
-                    None => go(p, q).bind(λ inner => match inner {
-                        Some(d) => pure(Some(d)),
-                        None => diff_args(prest, qrest, eq_fn, go),
-                    }),
-                }),
-            }),
-        },
-    }
-}
-
-fn diff_at(fuel: Nat, p, q: Handle, eq_fn: Handle → Handle → Tac<Option<Expr>>) → Tac<Option<Diff>> {
-    match fuel {
-        Zero => pure(None),
-        Succ(f) => {
-            let go = λ (a: Handle) (b: Handle) => diff_at(f, a, b, eq_fn);
-            view(p).bind(λ vp => view(q).bind(λ vq => match vp {
-                HGlobal(r, _, ps) => match vq {
-                    HGlobal(r2, _, qs) => match r.id.same(r2.id) && ps.len().same(qs.len()) {
-                        True => diff_args(ps, qs, eq_fn, go),
-                        False => pure(None),
-                    },
-                    _ => pure(None),
-                },
-                HField(o, nm, ps) => match vq {
-                    HField(o2, nm2, qs) => match str_same(nm, nm2) && ps.len().same(qs.len()) {
-                        True => diff_args(Cons(o, ps), Cons(o2, qs), eq_fn, go),
-                        False => pure(None),
-                    },
-                    _ => pure(None),
-                },
-                HLocal(x, ps) => match vq {
-                    HLocal(x2, qs) => match x.id.same(x2.id) && ps.len().same(qs.len()) {
-                        True => diff_args(ps, qs, eq_fn, go),
-                        False => pure(None),
-                    },
-                    _ => pure(None),
-                },
-                HEq(a, b) => match vq {
-                    HEq(c, d) => diff_args([a, b], [c, d], eq_fn, go),
-                    _ => pure(None),
-                },
-                _ => pure(None),
-            }))
-        },
-    }
-}
-
 fn is_fits_handle(h: Handle) → Tac<Bool> {
     view(h).bind(λ v => match v {
         HGlobal(_, name, _) => pure(str_same(name, "Nat::fits") || str_same(name, "BitVec::fits") || str_same(name, "fits")),
@@ -1462,26 +1404,8 @@ fn unfold_to_order_or_eq(fuel: Nat, h: Handle) → Tac<Option<Handle>> {
 }
 
 fn transport_into_eq(fuel: Nat, e: Expr, src: Handle, eq_fn: Handle → Handle → Tac<Option<Expr>>) → Tac<Expr> {
-    goal().bind(λ g => defeq_clean(Hd(src), Hd(g.target)).bind(λ same => match same {
-        True => pure(e),
-        False => match fuel {
-            Zero => fail("transport: the statements still differ", []),
-            Succ(f) => diff_at(8, g.target, src, eq_fn).bind(λ dc => match dc {
-                None => fail("transport: no difference proved equal", []),
-                Some(d) => abstract_over(g.target, Hd(d.lhs)).bind(λ mc => match mc {
-                    Refused(why) => fail("transport: " ++ why, []),
-                    Accepted(motive) => as_type(App(Hd(motive), Hd(d.rhs))).bind(λ tc => match tc {
-                        Refused(why) => fail("transport: " ++ why, []),
-                        Accepted(t2) => lookup_opt("logic::eq_subst_l").bind(λ lo => match lo {
-                            None => fail("transport: `logic::eq_subst_l` is not in scope", []),
-                            Some(lem) => focus(GoalInfo(t2, g.locals), transport_into_eq(f, e, src, eq_fn)).bind(λ p2 =>
-                                pure(App(App(App(App(App(App(Global(lem), Blank), Blank), Blank), Hd(motive)), d.proof), p2))),
-                        }),
-                    }),
-                }),
-            }),
-        },
-    }))
+    transport_by(fuel, e, src, TransportRule(λ p q => defeq_clean(Hd(p), Hd(q)), eq_fn,
+        fail("transport: no difference proved equal", [])))
 }
 
 fn transport_into(fuel: Nat, e: Expr, src: Handle, cfg: SpiCfg, hints: List<Expr>) → Tac<Expr> {
@@ -2216,6 +2140,18 @@ fn prove_spi_branches(bs: List<Branch>, locals: List<LocalInfo>, reopen: Nat, ba
     }
 }
 
+// A case's payload can be a field alias rather than a local binder.
+// Project its hypotheses under the branch scope, exactly as for local records.
+fn spi_or_fields(flds: List<Expr>, hints: List<Expr>) → Tac<List<Expr>> {
+    match flds {
+        Cons(e, Nil) => match <- infer(e) {
+            Accepted(ty) => project_expr_fields(6, e, ty, Cons(e, hints)),
+            Refused(_) => pure(Cons(e, hints)),
+        },
+        _ => pure(flds ++ hints),
+    }
+}
+
 fn pre_invert_and_push(
     inv_fuel: Nat,
     cfg: SpiCfg,
@@ -2241,7 +2177,8 @@ fn pre_invert_and_push(
                         Accepted(sp) => prove_spi_branches(sp.branches, g2.locals, 0, u_h2, λ u2 flds =>
                             goal().bind(λ gb => attempt(try_false_hint(gb.target, flds)).bind(λ fo => match fo {
                                 Done(p) => pure(p),
-                                Failed(_, _) => pre_invert_and_push(f, cfg.with_under(u2), flds ++ hints, unp2, injected, tried_splits, cont),
+                                Failed(_, _) => spi_or_fields(flds, hints).bind(λ hs =>
+                                    pre_invert_and_push(f, cfg.with_under(u2), hs, unp2, injected, tried_splits, cont)),
                             })), 0).bind(λ bo => match bo.all {
                             True => close(sp.id, bo.proofs).bind(λ cl => match cl {
                                 Refused(w) => fail("push_inv: close after Or split: " ++ w, bo.notes),
@@ -2466,56 +2403,29 @@ fn extract_coll_facts(ls: List<LocalInfo>, acc: List<Expr>) → Tac<List<Expr>> 
 }
 
 fn try_close_coll_mem_goal(hints: List<Expr>, target: Handle) → Tac<Option<Expr>> {
-    view(target).bind(λ v => match v {
-        HGlobal(_, name, args) => match spi_name_is(name, "Mem", "List::Mem", "list::Mem") {
-            False => pure(None),
-            True => match args {
-                Cons(_, Cons(xs_h, Nil)) => view(xs_h).bind(λ xv => match xv {
-                    HGlobal(_, xname, _) => match spi_name_is(xname, "append", "List::append", "list::List::append") {
-                        False => pure(None),
-                        True => {
-                            let sub_mem = first_of<Expr>([complete(assumption()), complete(try_hints(hints))]);
-                            lookup_opt("List::mem_append_l").bind(λ ol => lookup_opt("List::mem_append_r").bind(λ or_ =>
-                                attempt(first_of<Expr>([
-                                    match ol { Some(gl) => complete(apply(Global(gl), sub_mem)), None => fail("no", []) },
-                                    match or_ { Some(gr) => complete(apply(Global(gr), sub_mem)), None => fail("no", []) },
-                                ])).bind(λ res => match res {
-                                    Done(p) => pure(Some(p)),
-                                    Failed(_, _) => pure(None),
-                                })))
-                        },
-                    },
-                    _ => pure(None),
-                }),
-                _ => pure(None),
-            },
+    match <- match_pat(target, quote_pat(Mem(_, List::append(_, _)))) {
+        None => pure(None),
+        Some(_) => {
+            let premise = first_of<Expr>([complete(assumption()), complete(try_hints(hints))]);
+            match <- attempt(first_of<Expr>([
+                quote_term(List::mem_append_l).bind(λ f => complete(apply(f, premise))),
+                quote_term(List::mem_append_r).bind(λ f => complete(apply(f, premise))),
+            ])) {
+                Done(p) => pure(Some(p)),
+                Failed(_, _) => pure(None),
+            }
         },
-        _ => pure(None),
-    })
+    }
 }
 
 fn find_mem_append_local(ls: List<LocalInfo>) → Tac<Option<Pair<LocalRef, Expr>>> {
-    match ls {
-        Nil => pure(None),
-        Cons(h, rest) => view(h.ty).bind(λ v => match v {
-            HGlobal(_, name, args) => match spi_name_is(name, "Mem", "List::Mem", "list::Mem") {
-                False => find_mem_append_local(rest),
-                True => match args {
-                    Cons(a_h, Cons(xs_h, Nil)) => view(xs_h).bind(λ xv => match xv {
-                        HGlobal(_, xname, Cons(l_h, Cons(r_h, Nil))) => match spi_name_is(xname, "append", "List::append", "list::List::append") {
-                            False => find_mem_append_local(rest),
-                            True => lookup_opt("List::mem_append").bind(λ og => match og {
-                                Some(g) => pure(Some(Pair(h.ref, App(App(App(App(App(Global(g), Blank), Hd(l_h)), Hd(r_h)), Hd(a_h)), Local(h.ref))))),
-                                None => find_mem_append_local(rest),
-                            }),
-                        },
-                        _ => find_mem_append_local(rest),
-                    }),
-                    _ => find_mem_append_local(rest),
-                },
-            },
-            _ => find_mem_append_local(rest),
-        }),
+    let pat <- quote_pat(Mem($a, List::append($xs, $ys)));
+    match <- pat.scan_locals(ls, 1, 256) {
+        None => pure(None),
+        Some(Pair(h, m)) => {
+            let p <- quote_term(m, List::mem_append($xs, $ys, $a, ${Local(h)}));
+            pure(Some(Pair(h, p)))
+        },
     }
 }
 
@@ -2890,8 +2800,14 @@ fn cs_grind_with_depth(
 // `push_inv()`: push an invariant record/conjunction across a step using
 // `hgrind` + `solver_mem` and the rules registered where it is called.
 fn push_inv(frames: List<FrameRule> := registered(FrameRule), rules: List<GrindRule> := registered(GrindRule),
-            lenses: List<LensRule> := registered(LensRule)) → Tac<Expr> {
-    cs_grind_with_depth([], [], 3, frames, rules, lenses)
+            lenses: List<LensRule> := registered(LensRule), derives: List<WriteRule> := registered(WriteRule),
+            sources: List<EvidenceRule> := registered(EvidenceRule), decisions: List<DecisionRule> := registered(DecisionRule)) → Tac<Expr> {
+    // Try one local transition before decomposing the whole goal. Keep
+    // cs_grind's entry point independent of this additional inspection.
+    match <- attempt(preserve(rules := frames, derives := derives, sources := sources, decisions := decisions)) {
+        Done(p) => pure(p),
+        Failed(_, _) => cs_grind_with_depth([], [], 3, frames, rules, lenses),
+    }
 }
 
 // `cs_grind_with(names, hints)`: run `push_inv` + `hgrind` + `solver_mem` with

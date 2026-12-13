@@ -658,6 +658,30 @@ theorem bs_cast_binds(e: PEnv, w: Width, sv: PSlot, next: Nat, sok: SlotOk(e, ne
     }
 }
 
+// A constant table read (`PEnv::table`): one `u64` slot at `next + 1`,
+// two ids spent.
+record TableBinds(e: PEnv, next: Nat, o: SOut) {
+    env: o.env = e.push(PSlot(SWord(WBits(64)), [word_id(next + 1)])),
+    grows: next <= o.next,
+}
+
+theorem bs_table_binds(e: PEnv, bits: Nat, es: List<Nat>, sv: PSlot, next: Nat, o: SOut, g: e.table(bits, es, sv, next) = Some(o)): TableBinds(e, next, o) {
+    match hb: bits.leb(64) {
+        False => absurd(g),
+        True => match hc: sv.code {
+            SNamed(_) => absurd(g),
+            SWord(wa) => match hza: wa.size() {
+                None => absurd(g),
+                Some(_) => match hw: sv.word() {
+                    None => absurd(g),
+                    Some(t) => j(Option::some_inj(table_out(e, bits, es, t.id, next), o, g), λ x _ => TableBinds(e, next, x),
+                        TableBinds(env := refl, grows := omega())),
+                },
+            },
+        },
+    }
+}
+
 theorem bs_place_ok(tys: Nat → Type, cx: PCx(tys), st: Stmt, e: PEnv, next: Nat, o: SOut, g: st.place(tys, cx, e, next) = Some(o)): PlaceOk(e, next, o) {
     let strs = cx.strs;
     match hs: st {
@@ -684,6 +708,13 @@ theorem bs_place_ok(tys: Nat → Type, cx: PCx(tys), st: Stmt, e: PEnv, next: Na
                 PlaceOk(grows := cb.grows, from := j(sym(cb.env), λ x _ => EnvFrom(e, next, x),
                     bs_from_push(e, next, e, bs_from_self(e, next), PSlot(SWord(w), [word_id(cb.id)]),
                         λ t m => match m { Inl(q) => j(sym(q), λ y _ => Okid(e, next, y.id), cb.ok), Inr(f) => false_elim(f) })))
+            },
+        },
+        Stmt::Table(v, bits, es) => match hg: e.get(v) {
+            None => absurd(g),
+            Some(sv) => {
+                let tb = bs_table_binds(e, bits, es, sv, next, o, g);
+                PlaceOk(grows := tb.grows, from := j(sym(tb.env), λ x _ => EnvFrom(e, next, x), bs_push_slot(e, next, next + 1, SWord(WBits(64)), bs_le_succ(next))))
             },
         },
         Stmt::Read(p) => bs_read_place(tys, strs, e, p, next, o, g),
@@ -2118,6 +2149,7 @@ theorem bs_do_step(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: 
         Stmt::Back(p, v) => bs_leaf_res(tys, strs, fns, call, calls, blocks, act, Stmt::Back(p, v), m, c, next, o.code, o.env, o.next, inj, fb, st.back(p, v, e, next, o, hp, act, inj, m, c, rel)),
         Stmt::Len(p, w) => bs_leaf_res(tys, strs, fns, call, calls, blocks, act, Stmt::Len(p, w), m, c, next, o.code, o.env, o.next, inj, fb, st.len(p, w, e, next, o, hp, act, inj, m, c, rel)),
         Stmt::Cast(v, w) => bs_leaf_res(tys, strs, fns, call, calls, blocks, act, Stmt::Cast(v, w), m, c, next, o.code, o.env, o.next, inj, fb, st.cast(v, w, e, next, o, hp, act, inj, m, c, rel)),
+        Stmt::Table(v, bits, es) => bs_leaf_res(tys, strs, fns, call, calls, blocks, act, Stmt::Table(v, bits, es), m, c, next, o.code, o.env, o.next, inj, fb, st.table(v, bits, es, e, next, o, hp, act, inj, m, c, rel)),
         View(p, md) => bs_leaf_res(tys, strs, fns, call, calls, blocks, act, View(p, md), m, c, next, o.code, o.env, o.next, inj, fb, st.view(p, md, e, next, o, hp, act, inj, m, c, rel)),
         Take(p) => bs_leaf_res(tys, strs, fns, call, calls, blocks, act, Take(p), m, c, next, o.code, o.env, o.next, inj, fb, st.take(p, e, next, o, hp, act, inj, m, c, rel)),
         Stmt::Fresh(cd, n, v) => bs_fresh_res(tys, strs, fns, call, calls, blocks, act, Stmt::Fresh(cd, n, v), m, c, next, o.code, o.env, o.next, inj, fb,
@@ -2289,6 +2321,13 @@ theorem bs_shape_place(tys: Nat → Type, cx: PCx(tys), sig: Sig, st: Stmt, e: P
             Some(sv) => {
                 let cb = bs_cast_binds(e, w, sv, next, bs_slot_get(e, next, v, sv, hg), o, g);
                 j(sym(cb.env), λ x _ => ArgShape(tys, strs, sig, x), bs_shape_push(tys, strs, sig, e, a, PSlot(SWord(w), [word_id(cb.id)])))
+            },
+        },
+        Stmt::Table(v, bits, es) => match hg: e.get(v) {
+            None => absurd(g),
+            Some(sv) => {
+                let tb = bs_table_binds(e, bits, es, sv, next, o, g);
+                j(sym(tb.env), λ x _ => ArgShape(tys, strs, sig, x), bs_shape_push(tys, strs, sig, e, a, PSlot(SWord(WBits(64)), [word_id(next + 1)])))
             },
         },
         Stmt::Read(p) => bs_shape_read(tys, strs, sig, e, a, p, next, o, g),

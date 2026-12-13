@@ -1,6 +1,6 @@
 //! Checked names and registered values (docs/metaprogramming/registered-values-design.md).
 //!
-//! Three surface forms let a tactic's tables live beside the lemmas they
+//! Four surface forms let a tactic's tables live beside the lemmas they
 //! name, where every name is checked, instead of as strings in the tactic:
 //!
 //! - `name_of(p)` is the string a name lookup at a `by` resolves back to the
@@ -13,6 +13,9 @@
 //!   current world, in canonical (global-name) order. As a parameter default
 //!   (`rows: List<T> := registered(T)`) it is read where the call is, so a
 //!   tactic's `by` sees the rows of the modules its client imports.
+//! - `registered_names(T)` lists their qualified names in the same order.
+
+mod tactic_quote;
 
 use heather_syntax::ast::{Block, Expr, ExprKind, Stmt, Ty, TyKind};
 
@@ -89,20 +92,21 @@ impl Elaborator {
 }
 
 impl Registered<'_> {
-    /// `name_of(p)` and `registered(T)`, rewritten to the expressions they
-    /// stand for: a string literal, and a list literal of the registered
-    /// globals at their written type. `None` for anything else, and where a
-    /// local or a global of the form's own name hides it.
+    /// Rewrite name queries, registration queries and tactic quotations
+    /// at the use site. Ordinary local and global bindings take priority.
     pub(crate) fn registry_rewrite(&self, cx: &Cx, e: &Expr) -> R<Option<Expr>> {
         let ExprKind::App { head, args, named, explicit: false, goal_oriented: false } = &e.kind else {
             return Ok(None);
         };
         let ExprKind::Var(form) = &head.kind else { return Ok(None) };
-        if form != "name_of" && form != "registered" {
+        if !matches!(form.as_str(), "name_of" | "registered" | "registered_names" | "quote_pat" | "quote_term") {
             return Ok(None);
         }
         if self.shadowed(cx, form) {
             return Ok(None);
+        }
+        if matches!(form.as_str(), "quote_pat" | "quote_term") {
+            return self.tactic_quote(cx, form, args, named.is_empty(), e.span).map(Some);
         }
         let ([arg], true) = (args.as_slice(), named.is_empty()) else {
             return err(format!("`{form}` takes one name: `{form}(…)`"), e.span);
@@ -120,10 +124,11 @@ impl Registered<'_> {
         }
         let Some(key) = NameLookup(self).key_of_kinds(written, &[crate::names::NameKind::Inductive]) else {
             return err(
-                format!("`registered({written})`: `{written}` names no record or inductive type here"),
+                format!("`{form}({written})`: `{written}` names no record or inductive type here"),
                 arg.span,
             );
         };
+        let names_only = form == "registered_names";
         let items: Vec<Expr> = self
             .traits
             .registered(&key)
@@ -133,14 +138,17 @@ impl Registered<'_> {
             .filter(|global| {
                 crate::names::split_qual(global).is_some_and(|(module, _)| self.names.reaches(module))
             })
-            .map(|global| Expr { kind: ExprKind::Var(global.clone()), span })
+            .map(|global| Expr {
+                kind: if names_only { ExprKind::Str(global.clone()) } else { ExprKind::Var(global.clone()) },
+                span,
+            })
             .collect();
         // `{ let registered: List<T> = [x, …]; registered }`: the list at its
         // element type, which the literal alone does not fix when it is empty.
         let list_ty = Ty {
             kind: TyKind::Named {
                 name: "List".into(),
-                args: vec![Ty { kind: TyKind::Named { name: written.clone(), args: Vec::new() }, span: arg.span }],
+                args: vec![Ty { kind: TyKind::Named { name: if names_only { "String".into() } else { written.clone() }, args: Vec::new() }, span: arg.span }],
             },
             span,
         };

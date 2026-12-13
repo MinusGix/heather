@@ -34,6 +34,16 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
         .map_err(|e| e.msg)
         .expect("load k0_alg closure");
 
+    let regularity_modules = loader::load(&root.join("lib/c0/k0_regularity.hthr"), &search_dirs)
+        .map_err(|e| e.msg)
+        .expect("load declarative regularity lemmas");
+    let level_modules = loader::load(&root.join("lib/c0/k0_primitive_levels.hthr"), &search_dirs)
+        .map_err(|e| e.msg)
+        .expect("load primitive level regressions");
+    let batch_modules = loader::load(&root.join("lib/c0/k0_batch.hthr"), &search_dirs)
+        .map_err(|e| e.msg)
+        .expect("load k0_batch closure");
+
     let decl_cache = heather_cache::shared_store(&root, heather_cache::DECL_CACHE);
     let (cache, _) = heather_cache::Cache::open(decl_cache);
     let cache = Arc::new(cache);
@@ -44,6 +54,9 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
         .iter()
         .chain(parse_sound_modules.iter())
         .chain(alg_modules.iter())
+        .chain(regularity_modules.iter())
+        .chain(level_modules.iter())
+        .chain(batch_modules.iter())
     {
         if loaded.insert(m.name.clone()) {
             e.elab_module_source(&m.name, &m.src)
@@ -90,6 +103,13 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
         "k0_spec::k0_valid_mono",
         "k0_spec::k0_strict_env_wf_le3_push_def",
         "k0_spec::k0_spec_id_nat_typed",
+        // Endpoint typing for three groups of declarative equality rules.
+        "k0_regularity::k0_reg_equiv",
+        "k0_regularity::k0_reg_eta",
+        "k0_regularity::k0_reg_beta_nat",
+        // The maximum level is legal on primitives, but it has no successor sort.
+        "k0_primitive_levels::k0_top_primitives",
+        "k0_primitive_levels::k0_primitive_overflow",
         // lib/c0/k0_5_sound.hthr
         "k0_5_sound::k0_5_arena_sound",
         "k0_5_sound::k0_5_arena_decls_decode",
@@ -120,9 +140,12 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
         "k0_5_elf::k0_5_elf_fits",
         "k0_5_elf::k0_5_elf_file_fits_1m",
         "k0_5_elf::k0_5_elf_exit_contract",
+        // Prefix transport also covers bodies, beyond the closedness needed by weakening.
+        "k0_scope::k0_env_well_typed",
         // lib/c0/k0_alg.hthr (algorithmic-to-declarative K0 metatheory)
         "k0_alg::k0_alg_check_env_sound",
         "k0_alg::k0_alg_check_env_le3_sound",
+        "k0_batch::k0_reduces_beta_many",
     ];
 
     let root_strings: Vec<String> = all_roots.iter().map(|s| (*s).to_string()).collect();

@@ -19,7 +19,7 @@ theorem enclose_contract(x: CReal, n: Nat): x.enclose(n).HasReal(x) { x.enclose_
 // the terms are read far enough out that 2^-n is under half the gap of
 // 1/72, and not at index 5.
 theorem ninth_lt_eighth(): ninth() < CReal::ofRat(Rat(1, 8)) { CReal::lt_of_enclose(ninth(), CReal::ofRat(Rat(1, 8)), 10, refl) }
-// expect-error(kernel): the kernel rejected `ninth_lt_eighth_near`: NotConvertible
+// expect-error(kernel): the kernel rejected `ninth_lt_eighth_near` (NotConvertible)
 theorem ninth_lt_eighth_near(): ninth() < CReal::ofRat(Rat(1, 8)) { CReal::lt_of_enclose(ninth(), CReal::ofRat(Rat(1, 8)), 5, refl) }
 
 // The checker: rational leaves are exact, real leaves enclosed from their
@@ -28,7 +28,7 @@ theorem two_thirds_lt_one(): third() + third() < CReal::ofRat(1) {
     RealExpr::lt_of_search(RAdd(RReal(third()), RReal(third())), RRat(1), 6, 16, 1, And(trivial, trivial), trivial, refl)
 }
 theorem refined(): ninth() < CReal::ofRat(Rat(1, 8)) { RealExpr::lt_of_search(RReal(ninth()), RRat(Rat(1, 8)), 5, 16, 6, trivial, trivial, refl) }
-// expect-error(kernel): the kernel rejected `unrefined`: NotConvertible
+// expect-error(kernel): the kernel rejected `unrefined` (NotConvertible)
 theorem unrefined(): ninth() < CReal::ofRat(Rat(1, 8)) { RealExpr::lt_of_search(RReal(ninth()), RRat(Rat(1, 8)), 5, 16, 2, trivial, trivial, refl) }
 
 // Arithmetic over real leaves: (1 + 1/100)^100 < 3 with the step a real.
@@ -42,7 +42,7 @@ theorem le_neg_mul(): -(third() * CReal::ofRat(2)) <= CReal::ofRat(Rat(-1, 2)) {
 
 // The negative control: enclosures never decide an equality, so `x <= x` for
 // a real leaf is refused at every index although it is true.
-// expect-error(kernel): the kernel rejected `third_le_third`: NotConvertible
+// expect-error(kernel): the kernel rejected `third_le_third` (NotConvertible)
 theorem third_le_third(): third() <= third() { RealExpr::le_of_search(RReal(third()), RReal(third()), 10, 16, 4, trivial, trivial, refl) }
 
 // Containment at `CReal` through each operation, at open arguments.
@@ -68,7 +68,7 @@ theorem inv_neg_twelfth(): (-twelfth()).inv(h := neg_twelfth_apart()) < CReal::o
 }
 // Read at index 3 the twelfth's enclosure holds zero: no apartness, and the
 // reciprocal is the whole line.
-// expect-error(kernel): the kernel rejected `apart_near`: NotConvertible
+// expect-error(kernel): the kernel rejected `apart_near` (NotConvertible)
 theorem apart_near(): twelfth().Apart(0) { RealExpr::apart_of_search(twelfth_tree(), RRat(0), 3, 16, 1, And(trivial, trivial), trivial, refl) }
 theorem whole_near(): RInv(twelfth_tree(), twelfth(), twelfth_apart()).enclose(3, 16) = Whole { refl }
 theorem plain_wf(): RAdd(RReal(third()), RPow(RRat(2), 3)).Wf() { RealExpr::wf_plain(RAdd(RReal(third()), RPow(RRat(2), 3)), refl) }

@@ -1,6 +1,6 @@
 # Tactics Architecture (Heather vs Rust)
 
-Last updated: **2026-12-05**.
+Last updated **2026-12-12**.
 
 For *how to use* tactics when writing proofs, read [`docs/proof-guide.md`](../proof-guide.md).
 This page maps the **implementation architecture** across `lib/std/tactic/`
@@ -28,6 +28,9 @@ that the kernel checks against the goal.
 
 | Tactic / Family | Heather (`lib/std/tactic/`) | Rust Fast-Path (`crates/elab/src/`) | Key Design Doc |
 |---|---|---|---|
+| **Scoped tactic quotation** | `quotation` matches scoped handles and snapshots | `registered/tactic_quote.rs` lowers `quote_pat` and `quote_term` | [Syntax and examples](compositional-automation.md#scoped-tactic-quotation) |
+| **Pure snapshot planning** | `snapshot_query`, `solver_transition` | `host.rs` supplies scoped snapshots and calls the linked `snapshot_order` traversal | [Planning from one snapshot](compositional-automation.md#planning-from-one-snapshot) |
+| **Local invariant preservation** | `proof_context`, `solver_transition`, `solver_frame`, `solver_push_inv` | Existing tactic request protocol | [Compositional automation](compositional-automation.md) |
 | **Blackboard & `cs_grind` / `induct_grind`** | `blackboard.hthr` + 10 micro-solvers (`solver_adt`, `solver_bool`, `solver_bv`, `solver_coll`, `solver_induct`, `solver_inj`, `solver_laws`, `solver_lens`, `solver_mem`, `solver_push_inv`, `solver_rules`, `solver_seq`) | `blackboard.rs` (`Congruence` native E-graph + rewrite/split fast path), `function_induction.rs` | `blackboard-solvers-design.md`, `functional-induction-design.md` |
 | **Congruence & E-matching (`grind`)** | `grind.hthr` (~3.3k LOC; `EGraph::add_den`/`ematch_at` zero-axiom proved) | `blackboard.rs` | `grind-design.md` |
 | **Reflection & Batched Snapshot (`reflect_kit`, `bool_taut`)** | `tactic.hthr` (`Snapshot`), `reflect_kit.hthr` (`AtomTable`, `Decider`, `reflect_close`), `bool_taut.hthr` | `host.rs` (`SnapBuild::intern`) | `tactic-reflection-and-snapshot-design.md` |

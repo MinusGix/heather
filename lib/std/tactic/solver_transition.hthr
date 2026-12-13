@@ -1,0 +1,496 @@
+// Infer transport evidence from one old instance of the target invariant.
+// The planner reads the context. The executor in solver_frame checks every
+// proposed use against the field or side condition it must actually prove.
+import logic;
+import nat;
+import bool;
+import list;
+import option;
+import string;
+import tactic;
+import derive;
+import proof_context;
+import pair;
+import snapshot_query;
+import solver_frame;
+import solver_laws;
+import solver_write;
+
+// Plans contain scoped references and coordinates only. The executor
+// opens dependent statements and builds proof expressions after selection.
+inductive EvidenceStep { OpenRule, ProjectFields, HitFact, Exclude(also_hit: Bool) }
+record LocalStep { fact: LocalInfo, step: EvidenceStep }
+record WriteStep { change: ArgChange, trigger: GlobalRef }
+record TransitionPlan { source: LocalRef, changes: List<ArgChange>, evidence: List<LocalStep>, writes: List<WriteStep> }
+
+fn mentions_after(s: SnapInfo, depth, root: Nat, changes: List<ArgChange>) → Checked<Bool> {
+    s.any_below(root, depth, λ i n => changes.any_bit(λ c => match c.new_node.same(i) {
+        True => True,
+        False => match n.head {
+            SLocal(x) => match s.entry(c.new_node) {
+                Accepted(node) => match node.head {
+                    SLocal(y) => x.id.same(y.id),
+                    _ => False,
+                },
+                Refused(_) => False,
+            },
+            _ => False,
+        },
+    }))
+}
+
+fn plan_ground(s: SnapInfo, l: SnapLocal, changes: List<ArgChange>, fields, exclusion: Bool) → Checked<Option<LocalStep>> {
+    let depth = match fields { True => 4, False => 3 };
+    let hit <- mentions_after(s, depth, l.ty, changes);
+    match exclusion {
+        True => Accepted(Some(LocalStep(l.local, Exclude(hit)))),
+        False => Accepted(match hit {
+            False => None,
+            True => Some(LocalStep(l.local, match fields { True => ProjectFields, False => HitFact })),
+        }),
+    }
+}
+
+fn plan_local(s: SnapInfo, l: SnapLocal, changes: List<ArgChange>) → Checked<Option<LocalStep>> {
+    let n <- s.inspect(l.ty);
+    match n.head {
+        SPi => Accepted(Some(LocalStep(l.local, OpenRule))),
+        SGlobal(_, name) => {
+            let fields = match string_eq_dec(name, "And") { Inl(_) => True, Inr(_) => False };
+            let exclusion = match string_eq_dec(name, "Not") { Inl(_) => True, Inr(_) => False };
+            plan_ground(s, l, changes, fields, exclusion)
+        },
+        SEq => plan_ground(s, l, changes, False, False),
+        _ => Accepted(None),
+    }
+}
+
+// The write's receiver must be the old argument in this very snapshot.
+fn plan_write(s: SnapInfo, c: ArgChange) → Checked<Option<WriteStep>> {
+    let n <- s.inspect(c.new_node);
+    match n.head {
+        SGlobal(r, _) => match n.args {
+            Cons(i, _) => Accepted(match i.same(c.old_node) { True => Some(WriteStep(c, r)), False => None }),
+            _ => Accepted(None),
+        },
+        _ => Accepted(None),
+    }
+}
+
+fn plan_transition(s: SnapInfo) → Checked<TransitionPlan> {
+    let target <- s.inspect(s.target);
+    match target.head {
+        SGlobal(r, _) => match <- global_call(r).all_locals(s) {
+            Nil => Refused("no prior invariant of this type"),
+            Cons(Pair(ref, prior), Nil) => {
+                let cs <- s.arg_changes(prior.args, target.args);
+                let fs <- query_all(s.locals, λ l => plan_local(s, l, cs));
+                let ws <- query_all(cs, λ c => plan_write(s, c));
+                Accepted(TransitionPlan(ref, cs, fs, ws))
+            },
+            _ => Refused("ambiguous prior invariant, use frame_rebuild with an explicit source"),
+        },
+        _ => Refused("expected a named invariant"),
+    }
+}
+
+// Follow a read's receiver through a projection such as slot_at(xs, i).key.
+// Match function-valued parameters by their local head at an application.
+fn observes(fuel: Nat, t, state: Handle) → Tac<Bool> {
+    match <- defeq(Hd(t), Hd(state)) {
+        True => pure(True),
+        False => match fuel {
+            Zero => pure(False),
+            Succ(d) => {
+                let v <- view(t);
+                match v {
+                    HLocal(x, _) => match <- view(state) {
+                        HLocal(y, Nil) => pure(x.id.same(y.id)),
+                        _ => pure(False),
+                    },
+                    _ => match head_args(v) {
+                        Nil => pure(False),
+                        Cons(a, _) => observes(d, a, state),
+                    },
+                }
+            },
+        },
+    }
+}
+
+fn observes_change(c: ArgChange, a, b: Handle) → Tac<Bool> {
+    match <- observes(3, a, c.after) {
+        True => observes(3, b, c.before),
+        False => match <- observes(3, b, c.after) {
+            True => observes(3, a, c.before),
+            False => pure(False),
+        },
+    }
+}
+
+fn bridges(changes: List<ArgChange>, a, b: Handle) → Tac<Bool> {
+    any_matches(changes, λ c => observes_change(c, a, b))
+}
+
+// A rule can supply an exact field even if it is also useful on a hit.
+// The classes below select candidates. No class bypasses type checking.
+inductive FactRole { ReadLaw(stmt: StatementView), Guard(excludes_hit: Bool), AtWrite, Exclusion, WholeField, Decision(width: Nat) }
+record TransitionFact { rule: TypedProof, role: FactRole }
+
+fn called(h: Head, name: String) → Bool {
+    match h {
+        HGlobal(_, n, _) => match string_eq_dec(n, name) { Inl(_) => True, Inr(_) => False },
+        _ => False,
+    }
+}
+
+// A one-way rule either rules out a hit or links two observations of
+// the changed state. Other conclusions are available for the hit itself.
+fn classify_implication(changes: List<ArgChange>, stmt: StatementView) → Tac<FactRole> {
+    match called(stmt.head, "False") {
+        True => pure(Guard(True)),
+        False => match stmt.binders.rev() {
+            Nil => pure(AtWrite),
+            Cons(b, _) => match b.dependent {
+                True => pure(AtWrite),
+                False => match <- bridges(changes, b.local.ty, stmt.result) {
+                    True => pure(Guard(False)),
+                    False => pure(AtWrite),
+                },
+            },
+        },
+    }
+}
+
+fn classify_rule(changes: List<ArgChange>, stmt: StatementView) → Tac<FactRole> {
+    match stmt.head {
+        HEq(a, b) => match <- bridges(changes, a, b) {
+            True => pure(ReadLaw(stmt)),
+            False => pure(AtWrite),
+        },
+        HGlobal(_, _, Cons(_, Cons(_, Nil))) => match called(stmt.head, "Or") {
+            True => pure(Decision(stmt.binders.len())),
+            False => classify_implication(changes, stmt),
+        },
+        _ => classify_implication(changes, stmt),
+    }
+}
+
+fn run_local(step: LocalStep, changes: List<ArgChange>) → Tac<List<TransitionFact>> {
+    let p = TypedProof(Local(step.fact.ref), step.fact.ty);
+    match step.step {
+        OpenRule => match <- attempt(statement_view(12, p.ty)) {
+            Failed(_, _) => pure([]),
+            Done(stmt) => {
+                let role <- classify_rule(changes, stmt);
+                pure([TransitionFact(p, role)])
+            },
+        },
+        ProjectFields => match <- fields(p.proof) {
+            Refused(_) => pure([]),
+            Accepted(fs) => {
+                let ps <- prepare_proofs(fs.fields.map(λ f => Hd(f.term)));
+                pure(ps.map(λ q => TransitionFact(q, WholeField)))
+            },
+        },
+        HitFact => pure([TransitionFact(p, AtWrite)]),
+        Exclude(hit) => pure(Cons(TransitionFact(p, Exclusion), match hit { True => [TransitionFact(p, AtWrite)], False => [] })),
+    }
+}
+
+fn facts_for(fs: List<TransitionFact>, keep: FactRole → Bool) → List<TypedProof> {
+    fs.filter(λ f => keep(f.role)).map(λ f => f.rule)
+}
+
+fn write_head(ty: Handle, quantified: Bool) → Tac<Head> {
+    match quantified {
+        False => view(ty),
+        True => match <- attempt(statement_view(8, ty)) {
+            Failed(_, _) => pure(HOther),
+            Done(stmt) => pure(stmt.head),
+        },
+    }
+}
+
+// Specialize registered laws at the write's actual arguments, including
+// implicit type parameters. Observation transport can also use a law
+// with remaining read indices and premises at the witness being moved.
+fn write_equation(name: String, args: List<Expr>, change: ArgChange, quantified: Bool := False) → Tac<List<TypedProof>> {
+    match <- lookup(name) {
+        Refused(_) => pure([]),
+        Accepted(r) => {
+            let p = apps(Global(r), args);
+            match <- infer(p) {
+                Refused(_) => pure([]),
+                Accepted(ty) => {
+                    let head <- write_head(ty, quantified);
+                    match head {
+                        HEq(a, b) => match <- observes_change(change, a, b) {
+                            True => pure([TypedProof(p, ty)]),
+                            False => pure([]),
+                        },
+                        _ => pure([]),
+                    }
+                },
+            }
+        },
+    }
+}
+
+fn write_names(rules: List<FrameRule>, trigger: GlobalRef, names: List<String>) → Tac<List<String>> {
+    match rules {
+        Nil => pure(names),
+        Cons(r, rest) => {
+            let ref <- lookup(r.trigger);
+            let extra <- match ref as λ _ => Tac<List<String>> {
+                Refused(_) => pure([]),
+                Accepted(g) => match g.id.same(trigger.id) { True => pure(r.lemmas), False => pure([]) },
+            };
+            let fresh = extra.filter(λ n => !(names.member(n, λ a b => match string_eq_dec(a, b) { Inl(_) => True, Inr(_) => False })));
+            write_names(rest, trigger, names ++ fresh)
+        },
+    }
+}
+
+fn registered_reads(w: WriteStep, rules: List<FrameRule>, quantified: Bool := False) → Tac<List<TypedProof>> {
+    let names <- write_names(rules, w.trigger, []);
+    match names {
+        Nil => pure([]),
+        _ => {
+            let sp <- spine(w.change.after).or_fail("frame_auto: ");
+            let args = sp.args.map(λ x => Hd(x.arg));
+            match quantified {
+                False => collect_facts(names, λ name => write_equation(name, args, w.change)),
+                True => {
+                    // A monomorphic observation of a generic write can omit
+                    // the type parameters present on the write's full spine.
+                    let v <- view(w.change.after);
+                    let visible = head_args(v).map(λ h => Hd(h));
+                    collect_facts(names, λ name => {
+                        let found <- write_equation(name, args, w.change, quantified := True);
+                        match found {
+                            Cons(_, _) => pure(found),
+                            Nil => match visible.len().same(args.len()) {
+                                True => pure([]),
+                                False => write_equation(name, visible, w.change, quantified := True),
+                            },
+                        }
+                    })
+                },
+            }
+        },
+    }
+}
+
+// A disjunction matters only if its miss discharges an actual premise
+// of a selected read law at that law's bound coordinates.
+fn covers_read(dec: Expr, width: Nat, stmt: StatementView) → Tac<Bool> {
+    let args = stmt.binders.take(width).map(λ b => Local(b.local.ref));
+    match <- infer(apps(dec, args)) {
+        Refused(_) => pure(False),
+        Accepted(t) => match <- view(t) {
+            HGlobal(_, _, Cons(_, Cons(miss, Nil))) => any_matches(stmt.binders.drop(width), λ b => defeq(Hd(b.local.ty), Hd(miss))),
+            _ => pure(False),
+        },
+    }
+}
+
+// The first width binders of a read are its coordinates. Match a
+// decision's negative branch to one of the remaining premises, then
+// abstract exactly those coordinates to recover the decision function.
+record DecisionRule { decider: String, width: Nat }
+register def nat_index: DecisionRule = DecisionRule(name_of(Nat::eq_dec), 1);
+
+fn miss_pattern(bs: List<Opened>, miss: Handle) → Expr {
+    match bs {
+        Nil => Hd(miss),
+        Cons(b, rest) => Pi(b.local.ref, miss_pattern(rest, miss)),
+    }
+}
+
+fn fixed_prefix(slots: List<Option<Handle>>, e: Expr) → Option<Expr> {
+    match slots {
+        Nil => Some(e),
+        Cons(x, more) => match x { None => None, Some(h) => fixed_prefix(more, App(e, Hd(h))) },
+    }
+}
+
+fn close_indices(bs: List<Opened>, body: Expr) → Expr {
+    match bs {
+        Nil => body,
+        Cons(b, rest) => Lam(b.local.ref, close_indices(rest, body)),
+    }
+}
+
+fn infer_split(rule: DecisionRule, pat: Handle, dec: Expr, stmt: StatementView) → Tac<List<TransitionFact>> {
+    let coords = stmt.binders.take(rule.width);
+    let premises = stmt.binders.drop(rule.width);
+    // Nothing bound between the coordinates and the miss may escape
+    // into the decision. This also rejects a one-index split on a grid.
+    match coords.any_bit(λ b => !b.dependent) || premises.any_bit(λ b => b.dependent) {
+        True => pure([]),
+        False => collect_facts(premises, λ b => match <- match_conclusion(pat, b.local.ty) {
+            Refused(_) => pure([]),
+            Accepted(slots) => match fixed_prefix(slots, dec) {
+                None => pure([]),
+                Some(p) => {
+                    let f = close_indices(coords, p);
+                    match <- infer(f) {
+                        Refused(_) => pure([]),
+                        Accepted(ty) => pure([TransitionFact(TypedProof(f, ty), Decision(rule.width))]),
+                    }
+                },
+            },
+        }),
+    }
+}
+
+fn read_decisions(rule: DecisionRule, reads: List<TransitionFact>) → Tac<List<TransitionFact>> {
+    let r <- lookup(rule.decider).or_fail("index decision: ");
+    let ty <- infer(Global(r)).or_fail("index decision: ");
+    let stmt <- statement_view(12, ty);
+    match stmt.head {
+        HGlobal(_, _, Cons(_, Cons(miss, Nil))) => match called(stmt.head, "Or") {
+            False => fail("index decision: expected a disjunction", []),
+            True => {
+                let pat <- as_type(miss_pattern(stmt.binders, miss)).or_fail("index decision: ");
+                collect_facts(reads, λ read => match read.role {
+                    ReadLaw(s) => infer_split(rule, pat, Global(r), s),
+                    _ => pure([]),
+                })
+            },
+        },
+        _ => fail("index decision: expected a two-way split", []),
+    }
+}
+
+// Multiple observations can see the same write. Share its decision.
+// Distinct inferred splits leave ordinary transport available.
+fn inferred_write(rules: List<DecisionRule>, reads: List<TransitionFact>, hits, exclusions: List<TypedProof>, order: FrameOrder) → Tac<Option<FrameWrite>> {
+    let guarded = reads.filter(λ f => match f.role {
+        ReadLaw(s) => s.binders.any_bit(λ b => !b.dependent),
+        _ => False,
+    });
+    match guarded {
+        Nil => pure(None),
+        _ => {
+            let ds <- collect_facts(rules, λ rule => match rule.width {
+                Zero => pure([]),
+                Succ(_) => read_decisions(rule, guarded),
+            });
+            match ds {
+                Nil => pure(None),
+                Cons(d, rest) => match <- any_matches(rest, λ e => {
+                    let same <- defeq(Hd(d.rule.ty), Hd(e.rule.ty));
+                    pure(!same)
+                }) {
+                    True => pure(None),
+                    False => pure(match d.role {
+                        Decision(width) => Some(FrameWrite(d.rule.proof, width, hits, exclusions, order := order)),
+                        _ => None,
+                    }),
+                },
+            }
+        },
+    }
+}
+
+fn write_for(f: TransitionFact, reads: List<TransitionFact>, hits, exclusions: List<TypedProof>) → Tac<List<FrameWrite>> {
+    match f.role {
+        Decision(n) => match <- any_matches(reads, λ r => match r.role {
+            ReadLaw(stmt) => covers_read(f.rule.proof, n, stmt),
+            _ => pure(False),
+        }) {
+            True => pure([FrameWrite(f.rule.proof, n, hits, exclusions)]),
+            False => pure([]),
+        },
+        _ => pure([]),
+    }
+}
+
+// Match only the write portion of the theorem first. The remaining
+// read indices and their premises belong to the field being transported.
+fn derived_reads(w: WriteStep, rules: List<WriteRule>, projected: List<TypedProof>) → Tac<List<TransitionFact>> {
+    let ps <- write_reads(rules, w.trigger, w.change.after, projected);
+    collect_facts(ps, λ p => {
+        let stmt <- statement_view(12, p.ty);
+        match <- classify_rule([w.change], stmt) {
+            ReadLaw(r) => pure([TransitionFact(p, ReadLaw(r))]),
+            _ => pure([]),
+        }
+    })
+}
+
+// Shared read families are classified once per goal, even if several
+// arguments changed. Other projections remain available as premises.
+fn shared_reads(projected: List<TypedProof>, changes: List<ArgChange>) → Tac<List<TransitionFact>> {
+    collect_facts(projected, λ p => match <- attempt(statement_view(12, p.ty)) {
+        Failed(_, _) => pure([]),
+        Done(stmt) => match stmt.head {
+            HEq(a, b) => match <- bridges(changes, a, b) {
+                True => pure([TransitionFact(p, ReadLaw(stmt))]),
+                False => pure([]),
+            },
+            _ => pure([]),
+        },
+    })
+}
+
+// Extra field proofs share the chosen old record and its scoped evidence.
+// Keep the default independent of any particular arithmetic solver.
+fn no_extra_fields(source: LocalRef, facts: List<TypedProof>) → Tac<List<TypedProof>> { pure([]) }
+
+fn execute_transition(tr: TransitionPlan, rules: List<FrameRule>, derives: List<WriteRule> := registered(WriteRule),
+    projected: List<TypedProof> := [], decisions: List<DecisionRule> := registered(DecisionRule),
+    derive_fields: LocalRef → List<TypedProof> → Tac<List<TypedProof>> := no_extra_fields) → Tac<Expr> {
+    let fs <- collect_facts(tr.evidence, λ step => run_local(step, tr.changes));
+    let shared <- shared_reads(projected, tr.changes);
+    let derived <- collect_facts(tr.writes, λ w => derived_reads(w, derives, projected));
+    let eqs <- collect_facts(tr.writes, λ w => registered_reads(w, rules));
+    let guards = facts_for(fs, λ r => match r { Guard(_) => True, _ => False });
+    let hits = facts_for(fs, λ r => match r { AtWrite => True, _ => False });
+    let extra <- derive_fields(tr.source, projected);
+    let fields = facts_for(fs, λ r => match r { WholeField => True, _ => False }) ++ extra;
+    let reads = fs.filter(λ f => match f.role { ReadLaw(_) => True, _ => False }) ++ shared ++ derived;
+    let exclusions = facts_for(fs, λ r => match r { Exclusion => True, _ => False });
+    // A record can package the hit proof alongside its miss law. Give
+    // explicit locals priority, then check projections at the hit site.
+    let at_write = hits ++ projected;
+    let writes <- collect_facts(fs, λ f => write_for(f, reads, at_write, exclusions));
+    let hints = FrameHints(reads.map(λ f => f.rule) ++ eqs, guards, []);
+    match writes {
+        Nil => {
+            // An unconditional read or a guard eliminating a hit can
+            // make a split unnecessary even when we can synthesize it.
+            let direct = fs.any_bit(λ f => match f.role { Guard(miss) => miss, _ => False }) ||
+                reads.any_bit(λ f => match f.role { ReadLaw(s) => !s.binders.any_bit(λ b => !b.dependent), _ => False });
+            let order = match direct { True => ReadFirst, False => SplitFirst };
+            let inferred <- inferred_write(decisions, reads, at_write, exclusions, order);
+            rebuild_fields(Local(tr.source), fields ++ hits, hints, inferred, True)
+        },
+        Cons(w, Nil) => rebuild_fields(Local(tr.source), fields ++ hits, hints, Some(w), True),
+        _ => fail("frame_auto: ambiguous index decision, use frame_rebuild", []),
+    }
+}
+
+fn frame_auto(rules: List<FrameRule> := registered(FrameRule), derives: List<WriteRule> := registered(WriteRule),
+    sources: List<EvidenceRule> := registered(EvidenceRule), decisions: List<DecisionRule> := registered(DecisionRule),
+    derive_fields: LocalRef → List<TypedProof> → Tac<List<TypedProof>> := no_extra_fields) → Tac<Expr> {
+    let g <- goal();
+    let s <- snapshot_for(g, 6, 512).or_fail("frame_auto: ");
+    match plan_transition(s) {
+        Refused(why) => fail("frame_auto: " ++ why, []),
+        Accepted(plan) => {
+            let projected <- evidence_fields(s, sources);
+            execute_transition(plan, rules, derives := derives, projected := projected, decisions := decisions, derive_fields := derive_fields)
+        },
+    }
+}
+
+// For proof defaults, keep the first failing field and stop at a fixed
+// request budget. The caller can always supply the proof explicitly.
+fn preserve(rules: List<FrameRule> := registered(FrameRule), budget: Nat := 4096, derives: List<WriteRule> := registered(WriteRule),
+    sources: List<EvidenceRule> := registered(EvidenceRule), decisions: List<DecisionRule> := registered(DecisionRule),
+    derive_fields: LocalRef → List<TypedProof> → Tac<List<TypedProof>> := no_extra_fields) → Tac<Expr> {
+    within_requests(budget, frame_auto(rules := rules, derives := derives, sources := sources, decisions := decisions, derive_fields := derive_fields))
+}

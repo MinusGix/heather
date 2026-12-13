@@ -41,6 +41,7 @@ use heather_cli::owned_image::{self as image, Arg, Harness, Layout, Lowered, Mod
 use heather_cli::loader;
 use heather_elab::{function_ir_source, Elaborator, LintProfile};
 
+use crate::native::verified::{Explain, spelled_text};
 use crate::native::{answers::ElfAnswers, load_prefix_and_modules, resolve_in, NativeDaemonCtx};
 
 #[path = "owned/staged.rs"]
@@ -62,7 +63,7 @@ const DEFAULT_BUDGET: u64 = 1 << 20;
 /// (issues/owned-io-fresh-buffers.md, Stage 5).
 const DEFAULT_ARENA: u64 = 1 << 20;
 
-const USAGE: &str = "usage: heather compile-owned <file.hthr> <function> [--elf <output>] [--asm <output.s>] [--symbol <name>] [--stack <bytes>] [--arena <bytes>] [--arg <value>]... [--report] [--run] [--no-certify] [--no-optimize] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--kernel-workers <n>]";
+const USAGE: &str = "usage: heather compile-owned <file.hthr> <function> [--elf <output>] [--asm <output.s>] [--symbol <name>] [--stack <bytes>] [--arena <bytes>] [--arg <value>]... [--report] [--run] [--no-certify] [--no-optimize] [--explain-optimizer[=all]] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--kernel-workers <n>]";
 
 pub fn run(args: &[String]) -> ExitCode {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -144,6 +145,7 @@ struct Options {
     run: bool,
     certify: bool,
     optimize: bool,
+    explain: Explain,
     search: Vec<PathBuf>,
     cache: Option<PathBuf>,
     freshness: ImageFreshness,
@@ -165,7 +167,10 @@ fn options_in(cwd: &Path, args: &[String]) -> Result<Options, String> {
         run: false,
         certify: true,
         optimize: true,
-        search: vec![resolve_in(cwd, Path::new("lib/std")), resolve_in(cwd, Path::new("lib"))],
+        explain: Explain::No,
+        // A workspace's `[paths] search` where there is one (`.heather/config.toml`).
+        search: heather_cli::config::workspace_search(cwd)
+            .unwrap_or_else(|| vec![resolve_in(cwd, Path::new("lib/std")), resolve_in(cwd, Path::new("lib"))]),
         cache: None,
         freshness: ImageFreshness::Exact,
         kernel_workers: None,
@@ -187,6 +192,9 @@ fn options_in(cwd: &Path, args: &[String]) -> Result<Options, String> {
             "--run" => o.run = true,
             "--no-certify" => o.certify = false,
             "--no-optimize" => o.optimize = false,
+            "--explain-optimizer" => o.explain = Explain::Used,
+            "--explain-optimizer=all" => o.explain = Explain::All,
+            s if s.starts_with("--explain-optimizer=") => return Err("use --explain-optimizer or --explain-optimizer=all".into()),
             "--cache" => { o.cache.get_or_insert_with(|| resolve_in(cwd, &heather_cache::default_dir())); }
             "--accept-stale-images" => o.freshness = ImageFreshness::AcceptStale,
             "-L" => { let dir = resolve_in(cwd, Path::new(&value()?)); if !o.search.contains(&dir) { o.search.push(dir); } }
@@ -234,6 +242,7 @@ fn cached_owned_reads(
     let bytes = answers.get("oc_bytes")?.to_vec();
     let places = places_literal(answers.get("oc_places")?).ok()?;
     let routines = staged::routines(answers.get("oc_routines")?).ok()?;
+    let inputs = staged::replay_inputs(answers.get("oc_inputs")?, routines.len()).ok()?;
     let emits = staged::emits(answers.get("oc_emits")?, routines.len()).ok()?;
     let cyclic = match layout.get(2) {
         Some(&1) => {
@@ -251,7 +260,7 @@ fn cached_owned_reads(
     let callees = staged::lists(answers.get("oc_callees")?).ok()?;
     let frames = answers.get("oc_frames")?.to_vec();
     let plans = plans_literal(answers.get("oc_plans")?).ok()?;
-    let staging = staged::Staging { routines, emits, parts, cyclic, places: places.clone(), callees, frames };
+    let staging = staged::Staging { routines, inputs, emits, parts, cyclic, places: places.clone(), callees, frames };
     let (lowered, params, results) = lowered_of(layout, kinds, shapes, bytes, budget, names).ok()?;
     let stack = answers.get("oc_stack").map(|s| s.to_vec()).unwrap_or_default();
     Some((has_program, has_pres, (lowered, params, results, places, staging, plans, stack)))
@@ -266,10 +275,14 @@ fn compile_in(
     err: &mut dyn std::io::Write,
 ) -> Result<(), String> {
     let o = options_in(cwd, args)?;
-    if vouched_only && (!o.certify || o.cache.is_none()) {
+    // Rendering the explanation needs the client's registrations, even
+    // when a cached certificate can be accepted without loading the world.
+    let explaining = o.explain != Explain::No && o.optimize;
+    if vouched_only && (!o.certify || o.cache.is_none() || explaining) {
         return Err(crate::native::FAST_LANE_MISS.into());
     }
-    let imports: Vec<&str> = IMPORTS.iter().chain(if o.certify { CERT_IMPORTS } else { &[] }).copied().collect();
+    let mut imports: Vec<&str> = IMPORTS.iter().chain(if o.certify { CERT_IMPORTS } else { &[] }).copied().collect();
+    if explaining { imports.push("owned_explain"); }
     let (sources, source_hashes, base_len) = match daemon {
         Some(d) => {
             let mut scan = d.scan_cache.lock().unwrap();
@@ -484,6 +497,8 @@ fn compile_in(
                     }
                     let raw_routines = take(&mut pos, "oc_routines")?;
                     let routines = staged::routines(&raw_routines)?;
+                    let raw_inputs = take(&mut pos, "oc_inputs")?;
+                    let inputs = staged::replay_inputs(&raw_inputs, routines.len())?;
                     let raw_emits = take(&mut pos, "oc_emits")?;
                     let emits = staged::emits(&raw_emits, routines.len())?;
                     let raw_parts = take(&mut pos, "oc_parts")?;
@@ -502,7 +517,7 @@ fn compile_in(
                         }
                         _ => (None, None),
                     };
-                    let staging = staged::Staging { routines, emits, parts, cyclic, places: places.clone(), callees, frames: frames.clone() };
+                    let staging = staged::Staging { routines, inputs, emits, parts, cyclic, places: places.clone(), callees, frames: frames.clone() };
                     let (lowered, params, results) = lowered_of(&layout, &kinds, &shapes, bytes.clone(), o.budget, &names)?;
                     answers.record("has_program", vec![u64::from(has_program)]);
                     answers.record("oc_layout", layout);
@@ -511,6 +526,7 @@ fn compile_in(
                     answers.record("oc_bytes", bytes);
                     answers.record("oc_places", raw_places);
                     answers.record("oc_routines", raw_routines);
+                    answers.record("oc_inputs", raw_inputs);
                     answers.record("oc_emits", raw_emits);
                     answers.record("oc_parts", raw_parts);
                     answers.record("oc_callees", raw_callees);
@@ -623,7 +639,6 @@ fn compile_in(
             (defs, lowered, params, results, stack, signature, certificate_text, vouchers.map(|v| v.0), vouched)
             }
         };
-    let _ = &defs;
     // The stack arrays: the entry's last parameters, which no caller passes.
     let arrays = stack_arrays(&params, &stack)?;
     let mut params = params;
@@ -632,6 +647,14 @@ fn compile_in(
     let _ = writeln!(out, "`{}` ({}): placed as {routines} routine{}, planned and lowered: {} bytes of code, the start code {} bytes after it (stack budget {})",
         o.function, root.name, if routines == 1 { "" } else { "s" }, lowered.program_len, lowered.start().len(), o.budget);
     let _ = writeln!(out, "signature: {signature}");
+    if explaining {
+        load_world(&mut world, err)?;
+        let report = optimizer_report(&mut world.as_ref().unwrap().fork(), &defs, o.explain == Explain::All)?;
+        let _ = writeln!(out, "optimizer for `{}`", o.function);
+        let _ = writeln!(out, "{}", report.trim_end());
+    } else if o.explain != Explain::No {
+        let _ = writeln!(out, "optimizer disabled by --no-optimize");
+    }
 
     // What the outputs need, settled before anything is written: the `.s`
     // file's symbol and C declaration, the ELF's arguments.
@@ -839,6 +862,19 @@ fn needs_report(stage: &[u64]) -> bool {
     }
 }
 
+/// Read the actual plan literal, including on a cache hit. The report
+/// runs in a separate fork and is never included in the certificate.
+fn optimizer_report(elab: &mut Elaborator, defs: &Defs<'_>, all: bool) -> Result<String, String> {
+    let mut text = defs.head("oce", &["owned_explain"]);
+    let detail = if all { "True" } else { "False" };
+    text.push_str(&format!("fn oce_report() → List<Nat> {{ owned_explain::explanation(owned::place_program(oce_ds(), oce_fs()), oce_plans(), {detail}) }}\n"));
+    elab.elab_module_source("heather_owned_explain", &text).map_err(|e| e.render(&text))?;
+    function_ir_source::with_reads(elab, |reads| {
+        let numbers = reads.numbers("heather_owned_explain::oce_report").map_err(|e| format!("reading the optimizer report: {e}"))?;
+        spelled_text(&numbers).ok_or_else(|| "the optimizer report did not read back".to_string())
+    })
+}
+
 /// `Program::lower_planned_refusal` (bytes_level_refusal.hthr) of the placed
 /// program, and the refused routine's body as the report names its ids,
 /// read on the untrusted evaluator.
@@ -1042,6 +1078,17 @@ fn oc_place_codes(ps: List<function_ir_lower::Place>) → List<Nat> { match ps {
 // The staged certificate's reads (crates/cli/src/owned/staged.rs): every
 // shared quantity (`nr`, `cyclic`, `guards`, `rooms`) passed in instead of
 // recomputed per routine.
+fn oc_replay_inputs(placed: Option<bytes_level::Program>) → List<Nat> {
+    match placed {
+        None => Nil,
+        Some(p) => p.routines.foldr(λ (r: bytes_level::Routine) (acc: List<Nat>) =>
+            match owned_plans::stage_input(r, oc_merge(), !r.body.size().leb(REPLAY_LIMIT)) {
+                None => Cons(0, acc),
+                Some(input) => shared(input.spelled(), λ ns => oc_pack(ns, acc)),
+            }, Nil),
+    }
+}
+
 fn oc_routines_of(rs: List<bytes_level::Routine>) → List<Nat> {
     rs.foldr(λ (r: bytes_level::Routine) (acc: List<Nat>) => { let s = r.spelled(); Cons(s.len(), s) ++ acc }, Nil)
 }
@@ -1233,7 +1280,7 @@ fn oc_emit_fast(q: bytes_level::Program, nr: Nat, cyclic: Bool, guards: List<Lis
     })
 }
 
-fn oc_finish_fast(ds: List<owned::TypeDesc>, fs: List<body::Func>, q: bytes_level::Program, plans: List<bytes_level_replay::RoutinePlan>,
+fn oc_finish_fast(placed: Option<bytes_level::Program>, ds: List<owned::TypeDesc>, fs: List<body::Func>, q: bytes_level::Program, plans: List<bytes_level_replay::RoutinePlan>,
     nr: Nat, cyclic: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, init_names: Nat, fast: OcFast) → List<Nat> {
     shared(λ (name: Nat) => (nat_map_get(fast.scan.labels, name)).unwrap_or(0), λ lbls =>
     shared(lbls(1), λ entry_off =>
@@ -1266,7 +1313,7 @@ fn oc_finish_fast(ds: List<owned::TypeDesc>, fs: List<body::Func>, q: bytes_leve
                                 oc_pack(guards.foldr(λ (gs: List<Nat>) (acc: List<Nat>) => Cons(gs.len(), gs) ++ acc, Nil),
                                     oc_pack(rooms_rounds(q.routines, guards, nr + 1), Nil))))),
                     };
-                    oc_pack(routines, oc_pack(emits, oc_pack(parts_out, oc_pack(callees_out, oc_pack(frames_out, cyc_tail)))))
+                    oc_pack(routines, oc_pack(oc_replay_inputs(placed), oc_pack(emits, oc_pack(parts_out, oc_pack(callees_out, oc_pack(frames_out, cyc_tail))))))
                 },
             };
             Cons(0, Cons(0, oc_pack(layout, oc_pack(kinds, oc_pack(params, oc_pack(bytes, oc_pack(places, oc_pack(plans_read, tail))))))))
@@ -1325,13 +1372,13 @@ fn oc_bundle() → List<Nat> {
                                 Some(near) =>
                                     shared(short_pairs(near.prog, nr, init_names), λ pairs =>
                                     match pairs.is_empty() {
-                                        True => match near.ok { True => oc_finish_fast(ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, near), False => [3, oc_bool(settled), 0] },
+                                        True => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, near), False => [3, oc_bool(settled), 0] },
                                         False => match oc_emit_fast(q, nr, cyclic, guards, rooms, placed_parts(parts, pairs, 0), init_names) {
                                             Some(sh) => match sh.ok {
-                                                True => oc_finish_fast(ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, sh),
-                                                False => match near.ok { True => oc_finish_fast(ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, near), False => [3, oc_bool(settled), 0] },
+                                                True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, sh),
+                                                False => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, near), False => [3, oc_bool(settled), 0] },
                                             },
-                                            None => match near.ok { True => oc_finish_fast(ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, near), False => [3, oc_bool(settled), 0] },
+                                            None => match near.ok { True => oc_finish_fast(r_opt, ds, fs, q, plans, nr, cyclic, guards, rooms, init_names, near), False => [3, oc_bool(settled), 0] },
                                         },
                                     }),
                             }),
@@ -1341,7 +1388,7 @@ fn oc_bundle() → List<Nat> {
     }))))
 }
 "#);
-        text.replace("PART_LIMIT", &staged::PART.to_string())
+        text.replace("PART_LIMIT", &staged::PART.to_string()).replace("REPLAY_LIMIT", &staged::REPLAY_LIMIT.to_string())
     }
 
     /// The certificate: what the bytes are, and the lowering's theorems at
@@ -1405,7 +1452,7 @@ theorem {p}_tracks<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List
     lower_program_tracks<M>({p}_q(), {p}_ps(), {p}_started().program, {p}_lowers(), fetch, data, last, origin, stack, top, spans, blocks)
 }}
 "#));
-        if n <= 4 {
+        if staging.compact_placement() {
             text.push_str(&format!(r#"
 theorem {p}_checks_spec(): spec_checks_below(spec_tys({p}_ds()), spec_strs({p}_ds()), funcs_at({p}_pf()), spec_quiet({p}_pf()), {p}_pf().len()) = True {{ refl }}
 
@@ -1419,9 +1466,7 @@ theorem {p}_placed_spec(): owned_plans::placed_replayed(place(spec_tys({p}_ds())
             }
             text.push_str(&format!("theorem {p}_checks_spec(): spec_checks_below(spec_tys({p}_ds()), spec_strs({p}_ds()), funcs_at({p}_pf()), spec_quiet({p}_pf()), {p}_pf().len()) = True {{ {p}_cks_{n}() }}\n"));
             text.push_str(&format!("\nfn {p}_spec_cx() → PCx(spec_tys({p}_ds())) {{ place_cx(spec_tys({p}_ds()), spec_strs({p}_ds()), λ _ => False, {p}_pf()) }}\n"));
-            for k in 0..n {
-                text.push_str(&format!("theorem {p}_spec_place_one_{k}(): place_replay_one(spec_tys({p}_ds()), {p}_spec_cx(), {p}_merge(), func_at({p}_pf(), {k}), replay_plan_at({p}_plans(), {k})) = Some({p}_r{k}()) {{ refl }}\n"));
-            }
+            staging.placement_proofs(&mut text, p, true);
             text.push_str(&format!("theorem {p}_spec_place_all_{n}(): PlaceReplayAll(spec_tys({p}_ds()), {p}_spec_cx(), {p}_merge(), {p}_pf().drop({n}), {p}_plans().drop({n}), {p}_rs_{n}()) {{\n    place_replay_tail_nil(spec_tys({p}_ds()), {p}_spec_cx(), {p}_merge(), {p}_pf(), {p}_plans(), {n}, refl, refl)\n}}\n"));
             for k in (0..n).rev() {
                 text.push_str(&format!("theorem {p}_spec_place_all_{k}(): PlaceReplayAll(spec_tys({p}_ds()), {p}_spec_cx(), {p}_merge(), {p}_pf().drop({k}), {p}_plans().drop({k}), {p}_rs_{k}()) {{\n    place_replay_tail_step(spec_tys({p}_ds()), {p}_spec_cx(), {p}_merge(), {p}_pf(), {p}_plans(), {k}, {p}_r{k}(), {p}_rs_{}(), refl, refl, {p}_spec_place_one_{k}(), {p}_spec_place_all_{}())\n}}\n", k + 1, k + 1));
@@ -1569,6 +1614,20 @@ fn places_literal(codes: &[u64]) -> Result<Vec<String>, String> {
 /// The probe's optimizer plan (`oc_plans_read`, owned_plans::plans_numbers)
 /// as the certificate's literal.
 fn plans_literal(codes: &[u64]) -> Result<String, String> {
+    fn instance(next: &mut impl FnMut() -> Result<u64, String>) -> Result<String, String> {
+        let k = next()?;
+        let n = next()?;
+        let args = (0..n).map(|_| next().map(|a| a.to_string())).collect::<Result<Vec<_>, String>>()?;
+        Ok(format!("{k}, [{}]", args.join(", ")))
+    }
+
+    fn inferences(next: &mut impl FnMut() -> Result<u64, String>) -> Result<String, String> {
+        let mut steps = Vec::new();
+        for _ in 0..next()? {
+            steps.push(format!("bytes_level_replay::Inference({})", instance(next)?));
+        }
+        Ok(format!("[{}]", steps.join(", ")))
+    }
     let bad = || format!("the optimizer's plan does not read back at {codes:?} (a defect of `compile-owned`)");
     let mut it = codes.iter().copied();
     let mut next = || it.next().ok_or_else(bad);
@@ -1598,17 +1657,20 @@ fn plans_literal(codes: &[u64]) -> Result<String, String> {
                 es.push(match next()? {
                     0 => "Edit::Keep".to_string(),
                     1 => "Edit::Drop".to_string(),
-                    2 => {
-                        let k = next()?;
-                        let n = next()?;
-                        let args = (0..n).map(|_| next().map(|a| a.to_string())).collect::<Result<Vec<_>, String>>()?;
-                        format!("Edit::Rule({k}, [{}])", args.join(", "))
-                    }
+                    2 => format!("Edit::Rule({})", instance(&mut next)?),
                     3 => "Edit::Forward".to_string(),
                     4 => "Edit::DropStore".to_string(),
                     5 => "Edit::Fold".to_string(),
                     6 => "Edit::Prune".to_string(),
                     7 => format!("Edit::Reuse({})", next()?),
+                    8 => {
+                        let rewrite = instance(&mut next)?;
+                        format!("Edit::Using({}, {rewrite})", inferences(&mut next)?)
+                    }
+                    9 => {
+                        let bit = match next()? { 0 => "False", 1 => "True", _ => return Err(bad()) };
+                        format!("Edit::PruneBy(bytes_level_replay::Decision({bit}, {}))", inferences(&mut next)?)
+                    }
                     _ => return Err(bad()),
                 });
             }
@@ -1737,7 +1799,7 @@ fn place_report(numbers: &[u64], names: &Option<Vec<String>>) -> Option<String> 
 fn place_fault(reason: u64, a: u64, b: u64, c: u64, function: &dyn Fn(u64) -> String, f: u64, names: &Option<Vec<String>>) -> String {
     let kind = |k: u64| match k {
         1 => "an arithmetic statement", 2 => "a literal", 3 => "a read", 4 => "a write", 5 => "a write-back", 6 => "a length", 7 => "a view",
-        8 => "a take", 9 => "an allocation", 10 => "a call", 11 => "a release", 13 => "a width conversion", _ => "a world statement",
+        8 => "a take", 9 => "an allocation", 10 => "a call", 11 => "a release", 13 => "a width conversion", 14 => "a table read", _ => "a world statement",
     };
     let param = |i: u64| match (f, names.as_ref().and_then(|ns| ns.get(i as usize))) {
         (0, Some(name)) => format!("parameter `{name}`"),
@@ -1809,6 +1871,7 @@ fn place_why(why: &[u64], names: &Option<Vec<String>>) -> Option<String> {
             10 => "steps through a place that is not laid out (an index that is not a word variable, or a part its type does not have)".into(),
             11 => format!("makes a value with no layout at the bytes level{}", if c == 0 { " (a `Nat`)" } else { "" }),
             13 => format!("converts a word to a {} word: placed widths are 8, 16, 32 and 64 bits", width(c)),
+            14 => format!("reads a constant table indexed by {c} bits: placed tables take at most 64"),
             _ => "is outside the fragment".into(),
         }),
         _ => format!("in {at}, its body has a shape the walk does not follow"),

@@ -1,0 +1,122 @@
+// Evidence can be shared between independent defaults, including in
+// both directions of a quantified observation. Nothing inspects names.
+import logic;
+import nat;
+import solver_write;
+import solver_transition;
+import solver_observation;
+
+record Bounded(f: Nat → Nat) { small: (i: Nat) → f(i) < 8 }
+record Reads(f, g: Nat → Nat) { same: (i: Nat) → f(i) = g(i) }
+register def shared: EvidenceRule = EvidenceRule(name_of(Reads));
+
+record Seen(f: Nat → Nat, i: Nat) { value: f(i) = 3 }
+record Step(f, g: Nat → Nat) {
+    valid: Bounded(g) := by preserve(),
+    unchanged: (i: Nat) → (Seen(f, i) ↔ Seen(g, i)) := by preserve_iff(),
+}
+
+theorem shared_step(f, g: Nat → Nat, old: Bounded(f), h: Reads(f, g)): Step(f, g) { Step() }
+
+// expect-error: field `small`
+theorem wrong_state(f, g, h: Nat → Nat, old: Bounded(f), noise: Reads(h, g)): Step(f, g) { Step() }
+
+// expect-error: field `small`
+theorem disabled(f, g: Nat → Nat, old: Bounded(f), h: Reads(f, g)): Bounded(g) {
+    by preserve(sources := [])
+}
+
+theorem infer_index(f, g: Nat → Nat, old: Bounded(f), at: Nat, small: g(at) < 8,
+    keep: (i: Nat) → i ≠ at → g(i) = f(i)): Bounded(g) { by preserve() }
+
+// expect-error: field `small`
+theorem missing_hit(f, g: Nat → Nat, old: Bounded(f), at: Nat,
+    keep: (i: Nat) → i ≠ at → g(i) = f(i)): Bounded(g) { by preserve() }
+
+fn at_pair(i, j, a, b: Nat) → (i = a ∧ j = b) ∨ ((i = a ∧ j = b) → False) {
+    match i.eq_dec(a) {
+        Inl(x) => match j.eq_dec(b) {
+            Inl(y) => Inl(And(x, y)),
+            Inr(n) => Inr(λ p => n(p.right)),
+        },
+        Inr(n) => Inr(λ p => n(p.left)),
+    }
+}
+
+register def pairs: DecisionRule = DecisionRule(name_of(at_pair), 2);
+
+record Grid(f: Nat → Nat → Nat) { small: (i, j: Nat) → j < 8 → f(i, j) < 8 }
+
+theorem two_indices(f, g: Nat → Nat → Nat, old: Grid(f), a, b: Nat, small: g(a, b) < 8,
+    keep: (i, j: Nat) → j < 8 → ((i = a ∧ j = b) → False) → g(i, j) = f(i, j)):
+    Grid(g) { by preserve() }
+
+// A read condition alone cannot prove the case at a different location.
+// expect-error: field `small`
+theorem wrong_lane(f, g: Nat → Nat → Nat, old: Grid(f), a, b, c: Nat, small: g(a, c) < 8,
+    keep: (i, j: Nat) → j < 8 → ((i = a ∧ j = b) → False) → g(i, j) = f(i, j)):
+    Grid(g) { by preserve() }
+
+// expect-error: field `small`
+theorem no_split(f, g: Nat → Nat, old: Bounded(f), at: Nat, small: g(at) < 8,
+    keep: (i: Nat) → i ≠ at → g(i) = f(i)): Bounded(g) { by preserve(decisions := []) }
+
+// Different inferred positions require an explicit choice.
+// expect-error: field `small`
+theorem competing(f, g: Nat → Nat, old: Bounded(f), a, b: Nat, small: g(a) < 8,
+    first: (i: Nat) → i ≠ a → g(i) = f(i), second: (i: Nat) → i ≠ b → g(i) = f(i)):
+    Bounded(g) { by preserve() }
+
+theorem preferred(f, g: Nat → Nat, old: Bounded(f), a, b: Nat, small: g(a) < 8,
+    first: (i: Nat) → i ≠ a → g(i) = f(i), second: (i: Nat) → i ≠ b → g(i) = f(i),
+    choose: (i: Nat) → i = a ∨ i ≠ a): Bounded(g) { by preserve() }
+
+// Direct fields can discharge a write theorem's premises. Discovery
+// stops at the registered boundary even when another record is nested.
+record Limit(n: Nat) { bound: n < 8 }
+record Wrapper(n: Nat) { child: Limit(n) }
+register def limits: EvidenceRule = EvidenceRule(name_of(Limit));
+register def wrappers: EvidenceRule = EvidenceRule(name_of(Wrapper));
+
+fn store(n: Nat) → Nat { n }
+theorem store_bound(n: Nat, h: n < 8): store(n) < 8 { h }
+register def store_facts: WriteRule = WriteRule(name_of(store), [], facts := [name_of(store_bound)]);
+
+theorem from_field(n: Nat, h: Limit(n)): store(n) < 8 { by write_fact() }
+
+// expect-error: no applicable write theorem
+theorem nested(n: Nat, h: Wrapper(n)): store(n) < 8 { by write_fact() }
+
+// expect-error: no applicable write theorem
+theorem wrong_bound(n, m: Nat, h: Limit(m)): store(n) < 8 { by write_fact() }
+
+// A guard consumes an equation from each record. Both orientations of
+// transport must still be justified.
+record Found(f: Nat → Nat, key, i: Nat) { here: f(i) = key }
+spec fn Member(f: Nat → Nat, key: Nat) → Type { ∃ i: Nat, Found(f, key, i) }
+theorem other(f: Nat → Nat, key, a: Nat, at: f(a) = key, k: Nat, ne: k ≠ key,
+    i: Nat, hit: f(i) = k): i ≠ a {
+    λ eq => ne(trans(sym(hit), { rewrite eq; at }))
+}
+
+register def found_facts: EvidenceRule = EvidenceRule(name_of(Found));
+register def member_guard: ObservationRule = ObservationRule(name_of(Member), [name_of(other)]);
+
+theorem guards(f, g: Nat → Nat, a, key: Nat, before: Found(f, key, a), after: Found(g, key, a),
+    keep: (i: Nat) → i ≠ a → g(i) = f(i)):
+    (k: Nat) → k ≠ key → (Member(g, k) ↔ Member(f, k)) { by preserve_iff() }
+
+// expect-error: field `here`
+theorem wrong_guard(f, g: Nat → Nat, a, b, key: Nat, before: Found(f, key, b), after: Found(g, key, a),
+    keep: (i: Nat) → i ≠ a → g(i) = f(i)):
+    (k: Nat) → k ≠ key → (Member(g, k) ↔ Member(f, k)) { by preserve_iff() }
+
+// Both sides of a write can come from one proof object.
+record Edited(f, g: Nat → Nat, a: Nat) {
+    hit: g(a) < 8,
+    miss: (i: Nat) → i ≠ a → g(i) = f(i),
+}
+register def edits: EvidenceRule = EvidenceRule(name_of(Edited));
+
+theorem edit(f, g: Nat → Nat, old: Bounded(f), a: Nat, changed: Edited(f, g, a)):
+    Bounded(g) { by preserve(budget := 300) }

@@ -309,7 +309,7 @@ fn cs_model_notes(k: CutRefs, s: SnapInfo, xs: List<AtomEntry>, i: Nat, m: List<
 //   161 = bv_of_nat (non-literal)
 //   163 = bv_shl
 fn cs_is_bv_wrap_ref(id: Nat) → Bool {
-    id.same(162) || id.same(154) || id.same(155) || id.same(148) || id.same(149) || id.same(161) || id.same(163)
+    id.same(162) || id.same(154) || id.same(155) || id.same(148) || id.same(149) || id.same(161) || id.same(163) || id.same(171)
 }
 
 fn cs_refs_have_bv_wrap(refs: List<Nat>) → Bool {
@@ -362,7 +362,7 @@ fn cs_classify_wrap_atoms(
                     False => {
                         let is_unsigned = hd.is(k.bv.bv_add) || hd.is(k.bv.bv_ripple_add) ||
                             hd.is(k.bv.bv_mul) || hd.is(k.bv.bv_shl) ||
-                            (hd.is(k.bv.bv_of_nat) && !cs_is_const_atom(k, s, a));
+                            ((hd.is(k.bv.bv_of_nat) || hd.is(k.bv.bv_word_of_nat)) && !cs_is_const_atom(k, s, a));
                         match is_unsigned {
                             True => cs_classify_wrap_atoms(k, s, rest, idx + 1, Cons(idx, u_acc), s_acc, nat_add_uniq(a.bv_width, w_acc)),
                             False => cs_classify_wrap_atoms(k, s, rest, idx + 1, u_acc, s_acc, w_acc),
@@ -461,6 +461,45 @@ fn cs_check_int_relaxation(n_vars: Nat, relaxed_rows: List<Row>) → Tac<CsRelax
     })
 }
 
+fn cs_eval_poly_in_model(p: CPoly, m: List<Pair<Nat, Int>>) → Int {
+    p.eval(λ v => eval_model_lookup(m, v))
+}
+
+fn cs_wrap_culprit(hs: List<HypEntry>, m: List<Pair<Nat, Int>>, w_str: String) → String {
+    match hs {
+        Nil => "",
+        Cons(h, rest) => match cs_hyp_is_bv_wrap_dvd(h) {
+            False => cs_wrap_culprit(rest, m, w_str),
+            True => match h.atom {
+                CDvd(_, p) => match cs_eval_poly_in_model(p, m).same(OfNat(0)) {
+                    True => cs_wrap_culprit(rest, m, w_str),
+                    False => match nat_in(h.need_refs, 154) || nat_in(h.need_refs, 155) {
+                        True => "; subtraction may borrow",
+                        False => match nat_in(h.need_refs, 161) || nat_in(h.need_refs, 171) {
+                            True => "; value does not fit " ++ w_str ++ " bits",
+                            False => "; arithmetic may overflow " ++ w_str ++ " bits",
+                        },
+                    },
+                },
+                _ => cs_wrap_culprit(rest, m, w_str),
+            },
+        },
+    }
+}
+
+fn cs_hyps_have_wrapped_lit(hs: List<HypEntry>) → Bool {
+    match hs {
+        Nil => False,
+        Cons(h, rest) => match h.atom {
+            CEq(_) => match nat_in(h.need_refs, 161) || nat_in(h.need_refs, 171) {
+                True => True,
+                False => cs_hyps_have_wrapped_lit(rest),
+            },
+            _ => cs_hyps_have_wrapped_lit(rest),
+        },
+    }
+}
+
 fn cs_diagnose_sat(
     k: CutRefs,
     s: SnapInfo,
@@ -471,9 +510,17 @@ fn cs_diagnose_sat(
     let witness = cs_format_model(k, s, atoms_fwd, m);
     let mnotes = cs_model_notes(k, s, atoms_fwd, 0, m);
     match cs_hyps_have_bv_wrap(hyps_fwd) {
-        False => {
-            let msg = "cutsat: satisfiable (counterexample: " ++ witness ++ ")";
-            pure(Pair(msg, Cons(Tried("cutsat counterexample", witness), mnotes)))
+        False => match cs_hyps_have_wrapped_lit(hyps_fwd) {
+            True => {
+                let winfo = cs_classify_wrap_atoms(k, s, atoms_fwd, 0, [], [], []);
+                let w_str = cs_format_widths(winfo.widths);
+                let msg = "cutsat: satisfiable — value does not fit " ++ w_str ++ " bits (counterexample: " ++ witness ++ ")";
+                pure(Pair(msg, Cons(Tried("cutsat counterexample", witness), mnotes)))
+            },
+            False => {
+                let msg = "cutsat: satisfiable (counterexample: " ++ witness ++ ")";
+                pure(Pair(msg, Cons(Tried("cutsat counterexample", witness), mnotes)))
+            },
         },
         True => {
             let winfo = cs_classify_wrap_atoms(k, s, atoms_fwd, 0, [], [], []);
@@ -482,8 +529,9 @@ fn cs_diagnose_sat(
             let w_str = cs_format_widths(winfo.widths);
             cs_check_int_relaxation(atoms_fwd.len(), relaxed).bind(λ rres => match rres {
                 CsRelaxUnsat => {
-                    let msg = "cutsat: satisfiable — goal holds over integers (ℤ) but fails in BitVec(" ++ w_str ++ ") due to modular overflow/wraparound (witness: " ++ witness ++ ")";
-                    let dnote = Tried("cutsat differential (ℤ vs BitVec(" ++ w_str ++ "))", "holds over ℤ, fails in BitVec(" ++ w_str ++ ") due to modular overflow/wraparound; witness: " ++ witness);
+                    let culprit = cs_wrap_culprit(hyps_fwd, m, w_str);
+                    let msg = "cutsat: satisfiable — goal holds over integers (ℤ) but fails in BitVec(" ++ w_str ++ ") due to modular overflow/wraparound" ++ culprit ++ " (witness: " ++ witness ++ ")";
+                    let dnote = Tried("cutsat differential (ℤ vs BitVec(" ++ w_str ++ "))", "holds over ℤ, fails in BitVec(" ++ w_str ++ ") due to modular overflow/wraparound" ++ culprit ++ "; witness: " ++ witness);
                     pure(Pair(msg, Cons(dnote, mnotes)))
                 },
                 CsRelaxSat(m_z) => {

@@ -228,7 +228,7 @@ Run as `(ulimit -v 4194304 -t 30; target/release/heather check <file>)` per
 | `a = (b = c)` in a parameter type | parse error: expected `)`, found Eq |
 | `lookup(j, n)` | parse error: expected `(`, found Comma |
 | `let refl = n; refl` | error: `refl` needs an `=` expected type |
-| `let Type = n; Type` | error: the kernel rejected `f`: LevelMismatch |
+| `let Type = n; Type` | error: the kernel rejected `f` (LevelMismatch): … |
 | `let fun = n; fun` | parse error: a lambda needs at least one binder |
 | `add(match, calc)` | parse error: expected an expression |
 | `let j = n; n` (bound, never used) | **ok** — the trap is at the *use* |

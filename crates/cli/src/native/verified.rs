@@ -888,7 +888,7 @@ struct Optimized {
 /// The text of a spelling (`lib/native/function_ir/function_ir_spelled.hthr`):
 /// a number is an ASCII character's code, or the mark and after it a number
 /// written here in decimal. `None` for anything else.
-fn spelled_text(spelling: &[u64]) -> Option<String> {
+pub(crate) fn spelled_text(spelling: &[u64]) -> Option<String> {
     const MARK: u64 = 256;
     let mut text = String::with_capacity(spelling.len() * 2);
     let mut numbers = spelling.iter();
@@ -953,7 +953,7 @@ const STORES_MOST: usize = 8;
 /// What `--explain-optimizer` asks for: nothing, the rules used, or also
 /// the rules not applied where their nodes fit (`=all`).
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Explain { No, Used, All }
+pub(crate) enum Explain { No, Used, All }
 
 fn optimize(elab: &Elaborator, answers: &Answers, prefix: &str, probe: &str, imports: &str, definitions: &str, m: usize, roots: &[usize], explain: Explain, out: &mut dyn std::io::Write) -> Result<Optimized, String> {
     let mut fork = Reading::new(elab, answers);
@@ -2472,6 +2472,21 @@ pub(crate) fn read_items_with(numbers: &[u64], word: &dyn Fn(u32, u64) -> String
                         24 => {
                             let op = *["OpShl", "OpShr", "OpSar"].get(take()? as usize).ok_or_else(bad)?;
                             format!("ShiftCl({op}, {})", gpr(take()?)?)
+                        }
+                        33 => format!("Alu32Rex(Mov32, {}, {})", gpr(take()?)?, gpr(take()?)?),
+                        30 => format!("Not64({})", gpr(take()?)?),
+                        tag @ (31 | 32) => {
+                            let op = match take()? { 1 => "LogicOr", 4 => "LogicAnd", 6 => "LogicXor", _ => return Err(bad()) };
+                            let bits = if tag == 31 { 8 } else { 32 };
+                            format!("LogicRI{bits}({op}, {}, {})", gpr(take()?)?, word(bits, take()?))
+                        }
+                        29 => {
+                            let d = gpr(take()?)?;
+                            let b = gpr(take()?)?;
+                            let i = gpr(take()?)?;
+                            let scale = *["Times1", "Times2", "Times4", "Times8"].get(take()? as usize).ok_or_else(bad)?;
+                            if matches!(b, "Rbp" | "R13") { return Err(bad()); }
+                            format!("Lea({d}, SibPlain(B{b}, {i}, {scale}))")
                         }
                         27 => {
                             let op = *["CountTrailing", "CountLeading", "CountOnes"].get(take()? as usize).ok_or_else(bad)?;
