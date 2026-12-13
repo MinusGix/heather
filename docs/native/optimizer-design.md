@@ -991,6 +991,24 @@ a different scale or a clobbered index cannot reuse this proof.
 The [assembly comparison](native-benchmarking.md#reading-the-generated-assembly)
 shows both the folded scan and a CRC32 lookup that still needs a LEA.
 
+**Indexed read-modify-write.** The [register planner](../../lib/native/bytes_level/bytes_level_plan.hthr)
+can request a single `or [base + index*8], source` by marking eight
+placements folded. It first checks that the suffix and continuation
+need none of the intermediate values. The [checker](../../lib/native/bytes_level/bytes_level_update.hthr)
+reconstructs the prefix, including the moves that copy the loaded word
+and scaled index. Equality against this prefix rules out an intervening
+write or a different store address. The planner and checker operate at
+leaf entry and require at most 24 more instructions to keep the whole
+proof small. Longer leaves still use chunked lowering.
+
+The proof converts both heap witnesses to the same machine address and
+uses the original read and write evidence. The [x86 step](../../lib/std/arch/x86_64/x86_64_store.hthr)
+requires eight readable and writable bytes, advances RIP by four and
+sets the logical flags. The register file stays unchanged. Subsequent
+lowering must therefore work without the eliminated results. See
+[examples of refused matches](../../lib/_tests/native/bytes_level/bytes_level_update_tests.hthr)
+and the [measured effect](native-benchmarking.md#checked-loop-versioning-and-indexed-or).
+
 A separate [word rule](../../lib/native/function_ir/function_ir_rules.hthr),
 `mask_after_narrow`, removes the round trip through an unsigned
 `n`-bit word under AND when `n ≤ 64` and the mask is below `2^n`.

@@ -568,6 +568,86 @@ operations to six at the cost of more instructions. On prepared 64 × 512
 scans the pooled medians were 1201 ns originally and 1245 ns factored.
 There was no consistent win, so keep the current recurrence.
 
+#### Checked loop versioning and indexed OR
+
+The first two changes above now run in the shared Heather optimizer and
+lowering. Neither requires a change to the Levenshtein implementation.
+
+* [Versioning](../../lib/native/bytes_level/bytes_level_version.hthr)
+  splits a small byte-indexed update loop at routine entry. The proof
+  checks that two scratch ids are dead and starts both arms with the
+  same body. Replay learns that the table length equals 256 in the
+  true arm. The loop must preserve that fact before replay can remove
+  the per-byte guard. Other lengths keep the checked loop. The cost
+  policy leaves the larger read-only scan alone.
+* [Indexed OR](../../lib/native/bytes_level/bytes_level_update.hthr)
+  recognizes a 64-bit load, OR and store at the start of a short leaf.
+  The planner checks that all seven intermediate values die there.
+  The lowering checks the eight instructions, both address calculations
+  and the available registers. Its proof uses the original read and write
+  permissions at the same address. No general alias analysis is needed.
+  Both builder arms use the instruction. The scan is unchanged.
+
+For a 256-entry table the builder now runs this loop. The length test
+and fallback are outside it.
+
+```asm
+loop:
+    cmp   r9, rcx
+    jae   done
+    lea   r10, [rdx+r9]
+    movzx r10, byte ptr [r10]
+    mov   r11d, 1
+    or    qword ptr [rdi+r10*8], r8
+    shl   r8, 1
+    add   r9, 1
+    mov   esi, 256
+    jmp   loop
+```
+
+Each indexed OR replaces 20 bytes with four. The certified body of
+`distance` grew from 564 to 641 bytes with versioning and fell to 609
+with both changes. The next two opportunities in this loop are deleting
+the unused `r11d` definition and preserving the known length in `rsi`
+across the back edge. An indexed byte load could also absorb the LEA.
+
+The table reports median ns per **fresh distance**, including fill,
+mask construction and scan. The 64 × 0 row isolates setup and call
+overhead. Each variant used the same inputs and passed the row oracle.
+
+| Pattern × text | Before | Version only | Indexed OR only | Both | C carry |
+|---|---:|---:|---:|---:|---:|
+| 0 × 0 | 33.0 | 33.3 | 33.0 | 32.1 | 25.3 |
+| 64 × 0 | 96.5 | 87.5 | 87.8 | 75.5 | 60.0 |
+| 8 × 8 | 62.7 | 60.3 | 59.2 | 60.4 | 50.7 |
+| 16 × 32 | 122.1 | 119.3 | 113.7 | 113.3 | 104.6 |
+| 64 × 64 | 229.9 | 225.7 | 221.3 | 216.0 | 203.8 |
+| 64 × 512 | 1193.9 | 1175.3 | 1192.9 | 1167.5 | 1153.6 |
+
+Together these cut 64 × 0 time by 21.7% and 64 × 64 by 6.0%.
+The short pattern cases vary across runs. For long texts the unchanged
+scan dominates, so take small differences there as noise.
+
+To repeat the comparison, use `opt_distance` at `43cb8dc78`, at
+`0effae90b`, and at `fbb3ec6fb` with indexed OR enabled. For the indexed-only variant
+make `Routine::byte_version` return `None` and regenerate the certificate.
+Give the four functions distinct symbols and time them alongside the
+C carry variant in the [kernels driver](../../perf/bench/kernels/bench.c).
+Use the sizes above, 128 pairs and three rotations per run. These are
+pooled medians from five runs pinned to CPU 2 on the EPYC 9V74, giving
+75 samples per method and size. The C code used `cc -O3 -mpopcnt`.
+
+**Checking cost.** With versioning, the two schemas initially checked
+the builder independently. The same placement and replay count as above
+rose from 702,153 steps before versioning to 935,221. Sharing the
+builder proof through `stage_input` brought it to 785,086 (16.1% fewer
+than separate checks, 11.8% above the earlier baseline). The two input
+checks cost 59,852 and 60,113 steps and the shared replay cost 143,749.
+The distance certificate grew from 500,719 to 506,444 bytes with
+sharing. The generated program bytes stayed identical. To compare the
+last two counts, use the procedure above with and without the
+`version_input` probe in `stage_input`.
+
 ## What the table says
 
 **SHA-256 compression, ns per block**, the minimum of the samples, at

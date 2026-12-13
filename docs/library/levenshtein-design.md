@@ -132,10 +132,18 @@ import a collection just to reason about complement.
   the loop could supply the hypothesis while keeping a fallback.
   Keep standalone `scan` valid for short tables. Even `Table` only
   specifies the observed bits. An empty pattern satisfies it with an
-  empty table. The 564-byte version still checks the scan lookup.
+  empty table. The scan still checks each lookup.
+- [x] **Version the builder.** A length test at entry lets the 256-word
+  arm remove the table check inside the loop. The generic arm still
+  supports other lengths. Both schemas share one replay of the builder.
 - [x] **Instruction selection.** The [scan](../native/native-benchmarking.md#reading-the-generated-assembly)
-  now uses indexed word loads and NOT. Look for further opportunities
-  in the read-modify-write sequence in `masks`.
+  now uses indexed word loads and NOT. Both arms of `masks` now use
+  [indexed OR](../native/native-benchmarking.md#checked-loop-versioning-and-indexed-or).
+  The two changes together cut 64 × 64 time by 6% on the reference CPU.
+- [ ] **Remove leftover setup instructions.** The fast loop loads 1 into
+  an unused register and restores 256 every iteration. Track liveness
+  after pruning a branch and preserve known constants on the back edge.
+  Then try folding the byte address into MOVZX.
 - [x] **Shorter recurrence.** Two [standard rules](../../lib/native/function_ir/function_ir_rules.hthr)
   bypass a masked XOR and recover incoming carries from an addition.
   Both apply to `scan` and to the loop in `distance`. The
