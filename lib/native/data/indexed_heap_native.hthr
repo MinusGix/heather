@@ -1,0 +1,185 @@
+// Certified native x86-64 Briggs–Torczon Indexed Binary Min-Heap
+// (`IndexedMinHeap`) kernels over a single contiguous flat buffer
+// `buf: List<u64>` of length `>= 3 * cap`, compiled via
+// `heather compile-owned` (`crates/linked/generated/OWNED.tsv`).
+//
+// Flat buffer layout (0-indexed binary min-heap, `cap <= 0x10000000`):
+//   - `buf[0 .. cap]`         = `heap_keys[0..size]` (key at heap slot `i`)
+//   - `buf[cap .. 2 * cap]`   = `heap_prios[0..size]` (priority at heap slot `i`,
+//     kept adjacent to `heap_keys` for cache-local sift comparisons and O(1)
+//     direct `min_prio = buf[cap]` reads)
+//   - `buf[2 * cap .. 3 * cap]` = `pos[0..cap]` (Briggs–Torczon back-index:
+//     `pos[k] = i` with `0 <= i < size` and `heap_keys[i] == k` if present,
+//     or `cap` / stale if absent; initialized to `cap`).
+//
+// Functional equivalence with `lib/std/data/indexed_heap.hthr` is tested in
+// `lib/_tests/native/data_native_equiv_tests.hthr`.
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_omega;
+import loop;
+import owned;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+import list_words;
+
+// O(log n) insert of fresh `(key, prio)`:
+//   - Returns `size` unchanged if the buffer/capacity guard fails,
+//     `!(key < cap)`, `!(size < cap)`, or `key` is already present.
+//   - Otherwise inserts `(key, prio)` at slot `size`, sifts up in place,
+//     maintains `pos`, and returns `size + 1`.
+owned fn iheap_insert(buf: &mut List<u64>, cap: u64, size: u64, key: u64, prio: u64) → u64 {
+    let len: u64 = buf.len_u64();
+    if cap == 0 || 0x10000000 < cap || len < cap + cap + cap || !(key < cap) || !(size < cap) {
+        size
+    } else {
+        let two_cap: u64 = cap + cap;
+        let cur_pos: u64 = buf.nth((two_cap + key).toNat()).unwrap_or(cap);
+        if cur_pos < size && buf.nth(cur_pos.toNat()).unwrap_or(cap) == key {
+            size
+        } else {
+            let mut idx: u64 = size;
+            let mut fuel: u64 = 64;
+            while 0 < fuel decreases fuel.toNat() {
+                if idx == 0 {
+                    break;
+                }
+                let parent: u64 = (idx - 1) >> 1;
+                let p_prio: u64 = buf.nth((cap + parent).toNat()).unwrap_or(0);
+                if !(prio < p_prio) {
+                    break;
+                }
+                let p_key: u64 = buf.nth(parent.toNat()).unwrap_or(cap);
+                buf[idx.toNat()] := p_key;
+                buf[(cap + idx).toNat()] := p_prio;
+                if p_key < cap {
+                    buf[(two_cap + p_key).toNat()] := idx;
+                }
+                idx := parent;
+                fuel := fuel - 1;
+            }
+            buf[idx.toNat()] := key;
+            buf[(cap + idx).toNat()] := prio;
+            buf[(two_cap + key).toNat()] := idx;
+            size + 1
+        }
+    }
+}
+
+// O(log n) priority decrease for an existing `key`:
+//   - Returns `1` if `key` is present with `new_prio < old_prio` (updates
+//     priority and sifts up in place, maintaining `pos`).
+//   - Returns `0` otherwise (invalid guard, absent key, or `!(new_prio < old_prio)`).
+owned fn iheap_decrease_key(buf: &mut List<u64>, cap: u64, size: u64, key: u64, new_prio: u64) → u64 {
+    let len: u64 = buf.len_u64();
+    if cap == 0 || 0x10000000 < cap || len < cap + cap + cap || !(key < cap) || cap < size {
+        0
+    } else {
+        let two_cap: u64 = cap + cap;
+        let p: u64 = buf.nth((two_cap + key).toNat()).unwrap_or(cap);
+        if !(p < size) || buf.nth(p.toNat()).unwrap_or(cap) != key {
+            0
+        } else {
+            let old_prio: u64 = buf.nth((cap + p).toNat()).unwrap_or(0);
+            if !(new_prio < old_prio) {
+                0
+            } else {
+                let mut idx: u64 = p;
+                let mut fuel: u64 = 64;
+                while 0 < fuel decreases fuel.toNat() {
+                    if idx == 0 {
+                        break;
+                    }
+                    let parent: u64 = (idx - 1) >> 1;
+                    let p_prio: u64 = buf.nth((cap + parent).toNat()).unwrap_or(0);
+                    if !(new_prio < p_prio) {
+                        break;
+                    }
+                    let p_key: u64 = buf.nth(parent.toNat()).unwrap_or(cap);
+                    buf[idx.toNat()] := p_key;
+                    buf[(cap + idx).toNat()] := p_prio;
+                    if p_key < cap {
+                        buf[(two_cap + p_key).toNat()] := idx;
+                    }
+                    idx := parent;
+                    fuel := fuel - 1;
+                }
+                buf[idx.toNat()] := key;
+                buf[(cap + idx).toNat()] := new_prio;
+                buf[(two_cap + key).toNat()] := idx;
+                1
+            }
+        }
+    }
+}
+
+// O(log n) pop minimum:
+//   - Caller reads `min_key = buf[0]` and `min_prio = buf[cap]` before calling.
+//   - Returns `size` unchanged if invalid guard, `size == 0`, or `cap < size`.
+//   - Otherwise marks `pos[root_key] := cap`, moves slot `size - 1` into root
+//     and sifts down over `last = size - 1` (tie-breaking to left child), and
+//     returns `last`.
+owned fn iheap_pop_min(buf: &mut List<u64>, cap: u64, size: u64) → u64 {
+    let len: u64 = buf.len_u64();
+    if cap == 0 || 0x10000000 < cap || len < cap + cap + cap || size == 0 || cap < size {
+        size
+    } else {
+        let two_cap: u64 = cap + cap;
+        let root_key: u64 = buf.nth(0).unwrap_or(cap);
+        let last: u64 = size - 1;
+        if root_key < cap {
+            buf[(two_cap + root_key).toNat()] := cap;
+        }
+        if last == 0 {
+            0
+        } else {
+            let lk: u64 = buf.nth(last.toNat()).unwrap_or(cap);
+            let lp: u64 = buf.nth((cap + last).toNat()).unwrap_or(0);
+            let mut idx: u64 = 0;
+            let mut fuel: u64 = 64;
+            while 0 < fuel decreases fuel.toNat() {
+                let left: u64 = (idx << 1) + 1;
+                if !(left < last) {
+                    break;
+                }
+                let mut best: u64 = left;
+                let mut best_prio: u64 = buf.nth((cap + left).toNat()).unwrap_or(0);
+                let right: u64 = left + 1;
+                if right < last {
+                    let right_prio: u64 = buf.nth((cap + right).toNat()).unwrap_or(0);
+                    if right_prio < best_prio {
+                        best := right;
+                        best_prio := right_prio;
+                    }
+                }
+                if !(best_prio < lp) {
+                    break;
+                }
+                let bk: u64 = buf.nth(best.toNat()).unwrap_or(cap);
+                buf[idx.toNat()] := bk;
+                buf[(cap + idx).toNat()] := best_prio;
+                if bk < cap {
+                    buf[(two_cap + bk).toNat()] := idx;
+                }
+                idx := best;
+                fuel := fuel - 1;
+            }
+            buf[idx.toNat()] := lk;
+            buf[(cap + idx).toNat()] := lp;
+            if lk < cap {
+                buf[(two_cap + lk).toNat()] := idx;
+            }
+            last
+        }
+    }
+}
+
+generate prove_spec_total("iheap_insert", iheap_insert::program);
+generate prove_spec_total("iheap_decrease_key", iheap_decrease_key::program);
+generate prove_spec_total("iheap_pop_min", iheap_pop_min::program);

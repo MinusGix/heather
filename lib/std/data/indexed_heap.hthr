@@ -1731,6 +1731,12 @@ fn IndexedMinHeap::lookup(self h: IndexedMinHeap, k: Nat) → Option<Nat> {
     if h.has(k) { Some(at0(h.prio, k)) } else { None }
 }
 
+fn IndexedMinHeap::get(self h: IndexedMinHeap, k: Nat) → Option<Nat> {
+    h.lookup(k)
+}
+
+theorem IndexedMinHeap::get_eq_lookup(h: IndexedMinHeap, k: Nat): h.get(k) = h.lookup(k) { refl }
+
 fn iheap_at_bit(h: IndexedMinHeap, k: Nat, b: Bool, e: h.has(k) = b) → When<Nat, h.Has(k)> {
     match b as λ c => h.has(k) = c → When<Nat, h.Has(k)> {
         True => λ et => Present(at0(h.prio, k), (IndexedMinHeap::has_reflects(h, k)).left(et)),
@@ -1788,6 +1794,75 @@ theorem IndexedMinHeap::lookup_congr(h1, h2: IndexedMinHeap, k: Nat,
                 sym(IndexedMinHeap::lookup_none_of_not_has(h2, k, nhk2)))
         },
     }
+}
+
+theorem IndexedMinHeap::get_some_of_has(h: IndexedMinHeap, k: Nat, hk: h.Has(k)):
+    h.get(k) = Some(at0(h.prio, k)) {
+    IndexedMinHeap::lookup_some_of_has(h, k, hk)
+}
+
+theorem IndexedMinHeap::get_none_of_not_has(h: IndexedMinHeap, k: Nat, nhk: ¬h.Has(k)):
+    h.get(k) = None {
+    IndexedMinHeap::lookup_none_of_not_has(h, k, nhk)
+}
+
+theorem IndexedMinHeap::get_congr(h1, h2: IndexedMinHeap, k: Nat,
+    same_has: h1.Has(k) ↔ h2.Has(k),
+    same_prio: h1.Has(k) → at0(h1.prio, k) = at0(h2.prio, k)):
+    h1.get(k) = h2.get(k) {
+    IndexedMinHeap::lookup_congr(h1, h2, k, same_has, same_prio)
+}
+
+theorem IndexedMinHeap::has_of_lookup_some(h: IndexedMinHeap, k, p: Nat, e: h.lookup(k) = Some(p)):
+    h.Has(k) {
+    match IndexedMinHeap::has_dec(h, k) {
+        Inl(hk) => hk,
+        Inr(nhk) => Option::none_ne_some(p, trans(sym(IndexedMinHeap::lookup_none_of_not_has(h, k, nhk)), e), h.Has(k)),
+    }
+}
+
+theorem IndexedMinHeap::has_of_get_some(h: IndexedMinHeap, k, p: Nat, e: h.get(k) = Some(p)):
+    h.Has(k) {
+    IndexedMinHeap::has_of_lookup_some(h, k, p, e)
+}
+
+theorem IndexedMinHeap::at_eq_of_lookup_some(h: IndexedMinHeap, k, p: Nat,
+    ok: ∥h.Has(k)∥, e: h.lookup(k) = Some(p)):
+    h.at(k).val(holds := ok) = p {
+    let hk = IndexedMinHeap::has_of_lookup_some(h, k, p, e);
+    let eq_some = trans(sym(IndexedMinHeap::lookup_some_of_has(h, k, hk)), e);
+    let eq_p = Option::some_inj(at0(h.prio, k), p, eq_some);
+    trans(IndexedMinHeap::at_val(h, k, ok), eq_p)
+}
+
+theorem IndexedMinHeap::at_eq_of_get_some(h: IndexedMinHeap, k, p: Nat,
+    ok: ∥h.Has(k)∥, e: h.get(k) = Some(p)):
+    h.at(k).val(holds := ok) = p {
+    IndexedMinHeap::at_eq_of_lookup_some(h, k, p, ok, e)
+}
+
+theorem IndexedMinHeap::lt_cap_of_lookup_some(h: IndexedMinHeap, k, p: Nat, e: h.lookup(k) = Some(p)):
+    k < h.cap() {
+    (IndexedMinHeap::has_of_lookup_some(h, k, p, e)).left
+}
+
+theorem IndexedMinHeap::lt_cap_of_get_some(h: IndexedMinHeap, k, p: Nat, e: h.get(k) = Some(p)):
+    k < h.cap() {
+    IndexedMinHeap::lt_cap_of_lookup_some(h, k, p, e)
+}
+
+theorem IndexedMinHeap::lookup_none_of_empty(h: IndexedMinHeap, k: Nat, emp: h.len() = 0):
+    h.lookup(k) = None {
+    IndexedMinHeap::lookup_none_of_not_has(h, k, λ hk => {
+        let _lt = hk.right.left;
+        let _e: (h.size = 0) = emp;
+        omega
+    })
+}
+
+theorem IndexedMinHeap::get_none_of_empty(h: IndexedMinHeap, k: Nat, emp: h.len() = 0):
+    h.get(k) = None {
+    IndexedMinHeap::lookup_none_of_empty(h, k, emp)
 }
 
 // O(1) minimum queries (gated on `∥0 < h.len()∥`).
@@ -1866,6 +1941,38 @@ fn IndexedMinHeap::insert(self h: IndexedMinHeap, k, p: Nat,
     iheap_insert_bit(h, k, p, in_cap, h.has(k), refl)
 }
 
+// O(log n) `upsert_min`: inserts `(k, p)` if absent; if present with `p < cur`,
+// runs O(log n) `decrease_key(k, p)`; otherwise leaves `h` unchanged.
+fn iheap_upsert_min_present(h: IndexedMinHeap, k, p: Nat, hk: h.Has(k),
+    b_lt: Bool, e_lt: (p + 1).leb(at0(h.prio, k)) = b_lt) → IndexedMinHeap {
+    match b_lt as λ c => (p + 1).leb(at0(h.prio, k)) = c → IndexedMinHeap {
+        True => λ hlt => {
+            let sq_hk: ∥h.Has(k)∥ = squash(hk);
+            let _p_lt: (p < at0(h.prio, k)) = (p + 1).le_of_leb(at0(h.prio, k), hlt);
+            let le_at: (p <= h.at(k).val(holds := sq_hk)) =
+                j(sym(IndexedMinHeap::at_val(h, k, sq_hk)), λ v0 _ => p <= v0, { omega });
+            h.decrease_key(k, p, has_k := sq_hk, le := squash(le_at))
+        },
+        False => λ _ => h,
+    }(e_lt)
+}
+
+fn iheap_upsert_min_bit(h: IndexedMinHeap, k, p: Nat, lt_cap: ∥k < h.cap()∥,
+    b: Bool, e: h.has(k) = b) → IndexedMinHeap {
+    match b as λ c => h.has(k) = c → IndexedMinHeap {
+        False => λ _ => h.insert(k, p, in_cap := lt_cap),
+        True => λ et => {
+            let hk: h.Has(k) = (IndexedMinHeap::has_reflects(h, k)).left(et);
+            iheap_upsert_min_present(h, k, p, hk, (p + 1).leb(at0(h.prio, k)), refl)
+        },
+    }(e)
+}
+
+fn IndexedMinHeap::upsert_min(self h: IndexedMinHeap, k, p: Nat,
+    lt_cap: ∥k < h.cap()∥ := known) → IndexedMinHeap {
+    iheap_upsert_min_bit(h, k, p, lt_cap, h.has(k), refl)
+}
+
 // O(log n) `remove_key`: no-op if absent; otherwise swap with last + restore heap order.
 fn iheap_remove_bit(h: IndexedMinHeap, k: Nat, b: Bool, e: h.has(k) = b) → IndexedMinHeap {
     match b as λ c => h.has(k) = c → IndexedMinHeap {
@@ -1904,6 +2011,10 @@ theorem IndexedMinHeap::not_has_new(cap, k: Nat): ¬IndexedMinHeap::new(cap).Has
 
 theorem IndexedMinHeap::new_lookup(cap, k: Nat): IndexedMinHeap::new(cap).lookup(k) = None {
     IndexedMinHeap::lookup_none_of_not_has(IndexedMinHeap::new(cap), k, IndexedMinHeap::not_has_new(cap, k))
+}
+
+theorem IndexedMinHeap::get_empty(cap, k: Nat): IndexedMinHeap::new(cap).get(k) = None {
+    IndexedMinHeap::new_lookup(cap, k)
 }
 
 theorem IndexedMinHeap::clear_len(h: IndexedMinHeap): h.clear().len() = 0 { refl }
@@ -2340,6 +2451,178 @@ theorem IndexedMinHeap::pop_min_lookup_other(h: IndexedMinHeap, ne: ∥0 < h.len
     IndexedMinHeap::remove_key_lookup_other(h, h.peek_min_key(ne := ne), k, k_ne)
 }
 
+// --- `upsert_min` ---
+
+record UpsertMinSpec(h: IndexedMinHeap, k, p: Nat, res: IndexedMinHeap) {
+    cap_eq: res.cap() = h.cap(),
+    has_iff: (k2: Nat) → (res.Has(k2) ↔ k2 = k ∨ h.Has(k2)),
+    get_same_absent: ¬h.Has(k) → res.get(k) = Some(p),
+    get_same_present_lt: (cur: Nat) → h.get(k) = Some(cur) → p < cur → res.get(k) = Some(p),
+    get_same_present_ge: (cur: Nat) → h.get(k) = Some(cur) → cur <= p → res.get(k) = Some(cur),
+    get_other: (k2: Nat) → k2 ≠ k → res.get(k2) = h.get(k2),
+    len_absent: ¬h.Has(k) → res.len() = h.len() + 1,
+    len_present: h.Has(k) → res.len() = h.len(),
+}
+
+theorem iheap_upsert_min_present_spec(h: IndexedMinHeap, k, p: Nat, hk: h.Has(k),
+    b_lt: Bool, e_lt: (p + 1).leb(at0(h.prio, k)) = b_lt):
+    UpsertMinSpec(h, k, p, iheap_upsert_min_present(h, k, p, hk, b_lt, e_lt)) {
+    match b_lt as λ c => (e: (p + 1).leb(at0(h.prio, k)) = c) →
+        UpsertMinSpec(h, k, p, iheap_upsert_min_present(h, k, p, hk, c, e)) {
+        True => λ hlt => {
+            let sq_hk: ∥h.Has(k)∥ = squash(hk);
+            let p_lt: (p < at0(h.prio, k)) = (p + 1).le_of_leb(at0(h.prio, k), hlt);
+            let le_at: (p <= h.at(k).val(holds := sq_hk)) =
+                j(sym(IndexedMinHeap::at_val(h, k, sq_hk)), λ v0 _ => p <= v0, { omega });
+            let sq_le = squash(le_at);
+            UpsertMinSpec(
+                cap_eq := IndexedMinHeap::decrease_key_cap(h, k, p, sq_hk, sq_le),
+                has_iff := λ k2 => {
+                    let iff_dec = IndexedMinHeap::decrease_key_has_iff(h, k, p, sq_hk, sq_le, k2);
+                    Iff(
+                        mp := λ h2 => Inr(iff_dec.mp(h2)),
+                        mpr := λ d => match d {
+                            Inl(eq) => iff_dec.mpr(j(sym(eq), λ x _ => h.Has(x), hk)),
+                            Inr(h2) => iff_dec.mpr(h2),
+                        })
+                },
+                get_same_absent := λ nh => false_elim(nh(hk)),
+                get_same_present_lt := λ _ _ _ => IndexedMinHeap::decrease_key_lookup_same(h, k, p, sq_hk, sq_le),
+                get_same_present_ge := λ cur eg hge => {
+                    let eq_cur: (at0(h.prio, k) = cur) =
+                        Option::some_inj(at0(h.prio, k), cur, trans(sym(IndexedMinHeap::get_some_of_has(h, k, hk)), eg));
+                    false_elim({ omega })
+                },
+                get_other := λ k2 ne => IndexedMinHeap::decrease_key_lookup_other(h, k, k2, p, sq_hk, sq_le, ne),
+                len_absent := λ nh => false_elim(nh(hk)),
+                len_present := λ _ => IndexedMinHeap::decrease_key_len(h, k, p, sq_hk, sq_le),
+            )
+        },
+        False => λ hge_b => {
+            let nlt: ¬(p + 1 <= at0(h.prio, k)) = (p + 1).not_le_of_leb(at0(h.prio, k), hge_b);
+            UpsertMinSpec(
+                cap_eq := refl,
+                has_iff := λ k2 => Iff(
+                    mp := λ h2 => Inr(h2),
+                    mpr := λ d => match d {
+                        Inl(eq) => j(sym(eq), λ x _ => h.Has(x), hk),
+                        Inr(h2) => h2,
+                    }),
+                get_same_absent := λ nh => false_elim(nh(hk)),
+                get_same_present_lt := λ cur eg hlt => {
+                    let eq_cur: (at0(h.prio, k) = cur) =
+                        Option::some_inj(at0(h.prio, k), cur, trans(sym(IndexedMinHeap::get_some_of_has(h, k, hk)), eg));
+                    false_elim({ omega })
+                },
+                get_same_present_ge := λ _ eg _ => eg,
+                get_other := λ _ _ => refl,
+                len_absent := λ nh => false_elim(nh(hk)),
+                len_present := λ _ => refl,
+            )
+        },
+    }(e_lt)
+}
+
+theorem iheap_upsert_min_bit_spec(h: IndexedMinHeap, k, p: Nat, lt_cap: ∥k < h.cap()∥,
+    b: Bool, e: h.has(k) = b):
+    UpsertMinSpec(h, k, p, iheap_upsert_min_bit(h, k, p, lt_cap, b, e)) {
+    match b as λ c => (e: h.has(k) = c) →
+        UpsertMinSpec(h, k, p, iheap_upsert_min_bit(h, k, p, lt_cap, c, e)) {
+        False => λ ef => {
+            let absent: ¬h.Has(k) = (IndexedMinHeap::has_reflects(h, k)).right(ef);
+            UpsertMinSpec(
+                cap_eq := IndexedMinHeap::insert_cap(h, k, p, lt_cap),
+                has_iff := λ k2 => match k2.eq_dec(k) {
+                    Inl(eq) => Iff(
+                        mp := λ _ => Inl(eq),
+                        mpr := λ _ => j(sym(eq), λ x _ => h.insert(k, p, in_cap := lt_cap).Has(x),
+                            IndexedMinHeap::insert_has_same(h, k, p, lt_cap))),
+                    Inr(ne) => {
+                        let oth = IndexedMinHeap::insert_has_other(h, k, k2, p, lt_cap, ne);
+                        Iff(
+                            mp := λ h2 => Inr(oth.mp(h2)),
+                            mpr := λ d => match d {
+                                Inl(eq) => false_elim(ne(eq)),
+                                Inr(h2) => oth.mpr(h2),
+                            })
+                    },
+                },
+                get_same_absent := λ _ => IndexedMinHeap::insert_lookup_same(h, k, p, lt_cap),
+                get_same_present_lt := λ cur eg _ => false_elim(absent(IndexedMinHeap::has_of_get_some(h, k, cur, eg))),
+                get_same_present_ge := λ cur eg _ => false_elim(absent(IndexedMinHeap::has_of_get_some(h, k, cur, eg))),
+                get_other := λ k2 ne => IndexedMinHeap::insert_lookup_other(h, k, k2, p, lt_cap, ne),
+                len_absent := λ nh => IndexedMinHeap::insert_len_fresh(h, k, p, lt_cap, nh),
+                len_present := λ hk => false_elim(absent(hk)),
+            )
+        },
+        True => λ et => {
+            let hk: h.Has(k) = (IndexedMinHeap::has_reflects(h, k)).left(et);
+            iheap_upsert_min_present_spec(h, k, p, hk, (p + 1).leb(at0(h.prio, k)), refl)
+        },
+    }(e)
+}
+
+theorem IndexedMinHeap::upsert_min_cap(h: IndexedMinHeap, k, p: Nat, lt_cap: ∥k < h.cap()∥):
+    h.upsert_min(k, p, lt_cap := lt_cap).cap() = h.cap() {
+    iheap_upsert_min_bit_spec(h, k, p, lt_cap, h.has(k), refl).cap_eq
+}
+
+theorem IndexedMinHeap::upsert_min_has_iff(h: IndexedMinHeap, k, p: Nat,
+    lt_cap: ∥k < h.cap()∥, k2: Nat):
+    h.upsert_min(k, p, lt_cap := lt_cap).Has(k2) ↔ k2 = k ∨ h.Has(k2) {
+    iheap_upsert_min_bit_spec(h, k, p, lt_cap, h.has(k), refl).has_iff(k2)
+}
+
+theorem IndexedMinHeap::upsert_min_get_same_absent(h: IndexedMinHeap, k, p: Nat,
+    lt_cap: ∥k < h.cap()∥, nh: ¬h.Has(k)):
+    h.upsert_min(k, p, lt_cap := lt_cap).get(k) = Some(p) {
+    iheap_upsert_min_bit_spec(h, k, p, lt_cap, h.has(k), refl).get_same_absent(nh)
+}
+
+theorem IndexedMinHeap::upsert_min_get_same_present_lt(h: IndexedMinHeap, k, p, cur: Nat,
+    lt_cap: ∥k < h.cap()∥, eg: h.get(k) = Some(cur), hlt: p < cur):
+    h.upsert_min(k, p, lt_cap := lt_cap).get(k) = Some(p) {
+    iheap_upsert_min_bit_spec(h, k, p, lt_cap, h.has(k), refl).get_same_present_lt(cur, eg, hlt)
+}
+
+theorem IndexedMinHeap::upsert_min_get_same_present_ge(h: IndexedMinHeap, k, p, cur: Nat,
+    lt_cap: ∥k < h.cap()∥, eg: h.get(k) = Some(cur), hge: cur <= p):
+    h.upsert_min(k, p, lt_cap := lt_cap).get(k) = Some(cur) {
+    iheap_upsert_min_bit_spec(h, k, p, lt_cap, h.has(k), refl).get_same_present_ge(cur, eg, hge)
+}
+
+theorem IndexedMinHeap::upsert_min_get_other(h: IndexedMinHeap, k, k2, p: Nat,
+    lt_cap: ∥k < h.cap()∥, ne: k2 ≠ k):
+    h.upsert_min(k, p, lt_cap := lt_cap).get(k2) = h.get(k2) {
+    iheap_upsert_min_bit_spec(h, k, p, lt_cap, h.has(k), refl).get_other(k2, ne)
+}
+
+theorem IndexedMinHeap::upsert_min_len_absent(h: IndexedMinHeap, k, p: Nat,
+    lt_cap: ∥k < h.cap()∥, nh: ¬h.Has(k)):
+    h.upsert_min(k, p, lt_cap := lt_cap).len() = h.len() + 1 {
+    iheap_upsert_min_bit_spec(h, k, p, lt_cap, h.has(k), refl).len_absent(nh)
+}
+
+theorem IndexedMinHeap::upsert_min_len_present(h: IndexedMinHeap, k, p: Nat,
+    lt_cap: ∥k < h.cap()∥, hk: h.Has(k)):
+    h.upsert_min(k, p, lt_cap := lt_cap).len() = h.len() {
+    iheap_upsert_min_bit_spec(h, k, p, lt_cap, h.has(k), refl).len_present(hk)
+}
+
+theorem IndexedMinHeap::upsert_min_len_le(h: IndexedMinHeap, k, p: Nat, lt_cap: ∥k < h.cap()∥):
+    h.upsert_min(k, p, lt_cap := lt_cap).len() <= h.len() + 1 {
+    match IndexedMinHeap::has_dec(h, k) {
+        Inl(hk) => {
+            let e = IndexedMinHeap::upsert_min_len_present(h, k, p, lt_cap, hk);
+            omega
+        },
+        Inr(nh) => {
+            let e = IndexedMinHeap::upsert_min_len_absent(h, k, p, lt_cap, nh);
+            omega
+        },
+    }
+}
+
 // ===========================================================================
 // 10. `collection_api` instances, `View<IndexedMinHeap, MapModel<Nat, Nat>>`,
 //     and `GrindRule`s
@@ -2506,4 +2789,19 @@ register def indexed_heap_pop_min_rules: GrindRule = grind_rule(name_of(IndexedM
     name_of(IndexedMinHeap::pop_min_cap),
     name_of(IndexedMinHeap::pop_min_lookup_same),
     name_of(IndexedMinHeap::pop_min_lookup_other),
+]);
+
+register def indexed_heap_get_rules: GrindRule = grind_rule(name_of(IndexedMinHeap::get), Rewrite, [
+    name_of(IndexedMinHeap::get_eq_lookup),
+    name_of(IndexedMinHeap::get_empty),
+]);
+
+register def indexed_heap_upsert_min_rules: GrindRule = grind_rule(name_of(IndexedMinHeap::upsert_min), Rewrite, [
+    name_of(IndexedMinHeap::upsert_min_cap),
+    name_of(IndexedMinHeap::upsert_min_get_same_absent),
+    name_of(IndexedMinHeap::upsert_min_get_same_present_lt),
+    name_of(IndexedMinHeap::upsert_min_get_same_present_ge),
+    name_of(IndexedMinHeap::upsert_min_get_other),
+    name_of(IndexedMinHeap::upsert_min_len_absent),
+    name_of(IndexedMinHeap::upsert_min_len_present),
 ]);

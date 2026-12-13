@@ -1687,6 +1687,10 @@ fn SegTree::lookup<A>({op: A → A → A}, self t: SegTree<A>(op), i: Nat) → O
     t.root.lookup(i)
 }
 
+fn SegTree::get<A>({op: A → A → A}, self t: SegTree<A>(op), i: Nat) → Option<A> {
+    t.lookup(i)
+}
+
 theorem SegTree::len_eq_to_list_len<A>({op: A → A → A}, self t: SegTree<A>(op)):
     t.len() = t.to_list().len() {
     sym(SegNode::to_list_len(t.root, op, t.ok))
@@ -1862,6 +1866,45 @@ theorem SegTree::lookup_update_same<A>({op: A → A → A}, self t: SegTree<A>(o
 theorem SegTree::lookup_update_other<A>({op: A → A → A}, self t: SegTree<A>(op), i, j: Nat, v: A, ne: j ≠ i):
     t.update(i, v).lookup(j) = t.lookup(j) {
     t.lookup_modify_other(i, j, λ _ => v, ne)
+}
+
+theorem SegTree::get_eq_lookup<A>({op: A → A → A}, self t: SegTree<A>(op), i: Nat):
+    t.get(i) = t.lookup(i) { refl }
+
+theorem SegTree::get_eq_nth<A>({op: A → A → A}, self t: SegTree<A>(op), i: Nat):
+    t.get(i) = t.to_list().nth(i) {
+    t.lookup_eq_nth(i)
+}
+
+theorem SegTree::get_empty<A>(op: A → A → A, i: Nat): SegTree::empty(op).get(i) = None { refl }
+
+theorem SegTree::get_from_list<A>(op: A → A → A, xs: List<A>, i: Nat):
+    SegTree::from_list(op, xs).get(i) = xs.nth(i) {
+    trans(
+        SegTree::from_list(op, xs).lookup_eq_nth(i),
+        cong_fn<List<A>, Option<A>>(λ ys => ys.nth(i), SegTree::to_list_from_list(op, xs)),
+    )
+}
+
+theorem SegTree::get_modify_same<A>({op: A → A → A}, self t: SegTree<A>(op), i: Nat, f: A → A,
+    x: A, hx: t.get(i) = Some(x)):
+    t.modify(i, f).get(i) = Some(f(x)) {
+    t.lookup_modify_same(i, f, x, hx)
+}
+
+theorem SegTree::get_modify_other<A>({op: A → A → A}, self t: SegTree<A>(op), i, j: Nat, f: A → A, ne: j ≠ i):
+    t.modify(i, f).get(j) = t.get(j) {
+    t.lookup_modify_other(i, j, f, ne)
+}
+
+theorem SegTree::get_update_same<A>({op: A → A → A}, self t: SegTree<A>(op), i: Nat, v: A, lt: i < t.len()):
+    t.update(i, v).get(i) = Some(v) {
+    t.lookup_update_same(i, v, lt)
+}
+
+theorem SegTree::get_update_other<A>({op: A → A → A}, self t: SegTree<A>(op), i, j: Nat, v: A, ne: j ≠ i):
+    t.update(i, v).get(j) = t.get(j) {
+    t.lookup_update_other(i, j, v, ne)
 }
 
 theorem SegTree::some_seq_at_eq_lookup<A>({op: A → A → A}, self t: SegTree<A>(op), i: Nat,
@@ -2267,6 +2310,7 @@ instance<A>(op: A → A → A) View<SegTree<A>(op), List<A>> {
 register def seg_tree_from_list_rules: GrindRule = grind_rule(name_of(SegTree::from_list), Rewrite, [
     name_of(SegTree::len_from_list),
     name_of(SegTree::to_list_from_list),
+    name_of(SegTree::get_from_list),
     name_of(SegTree::query_all_from_list),
     name_of(SegTree::query_from_list),
 ]);
@@ -2282,6 +2326,8 @@ register def seg_tree_modify_rules: GrindRule = grind_rule(name_of(SegTree::modi
     name_of(SegTree::to_list_modify),
     name_of(SegTree::lookup_modify_same),
     name_of(SegTree::lookup_modify_other),
+    name_of(SegTree::get_modify_same),
+    name_of(SegTree::get_modify_other),
     name_of(SegTree::query_modify_before),
     name_of(SegTree::query_modify_after),
 ]);
@@ -2292,6 +2338,8 @@ register def seg_tree_update_rules: GrindRule = grind_rule(name_of(SegTree::upda
     name_of(SegTree::to_list_update),
     name_of(SegTree::lookup_update_same),
     name_of(SegTree::lookup_update_other),
+    name_of(SegTree::get_update_same),
+    name_of(SegTree::get_update_other),
     name_of(SegTree::query_update_before),
     name_of(SegTree::query_update_after),
 ]);

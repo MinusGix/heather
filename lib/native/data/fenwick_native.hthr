@@ -1,0 +1,107 @@
+// Certified native x86-64 Fenwick Tree (Binary Indexed Tree) kernels over
+// 1-indexed `tree: List<u64>` of length `cap = n + 1` (`tree[0]` unused,
+// `tree[1..=n]` holds BIT slots), compiled via `heather compile-owned`
+// (`crates/linked/generated/OWNED.tsv`).
+//
+// Functional equivalence with the verified `lib/std/data/fenwick.hthr`
+// kernels is proved in `lib/_tests/native/data_native_equiv_tests.hthr`.
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_omega;
+import loop;
+import owned;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+import list_words;
+
+// O(log n) 1-indexed point update (`1 <= idx < cap`): adds `delta` to all BIT
+// ancestors covering `idx`. Returns `1` if `1 <= idx < cap` (updated), `0` otherwise.
+owned fn fenwick_add(tree: &mut List<u64>, idx: u64, delta: u64) → u64 {
+    let cap: u64 = tree.len_u64();
+    if idx == 0 || !(idx < cap) {
+        0
+    } else {
+        let mut i: u64 = idx;
+        let mut fuel: u64 = 64;
+        while 0 < fuel decreases fuel.toNat() {
+            if i == 0 {
+                break;
+            }
+            tree[i.toNat()] := tree.nth(i.toNat()).unwrap_or(0) + delta;
+            let lb: u64 = i & (0 - i);
+            i := if cap - i <= lb { 0 } else { i + lb };
+            fuel := fuel - 1;
+        }
+        1
+    }
+}
+
+// O(log n) 1-indexed prefix sum over `1..=min(idx, cap - 1)`.
+owned fn fenwick_prefix_sum(tree: List<u64>, idx: u64) → u64 {
+    let cap: u64 = tree.len_u64();
+    let mut i: u64 = if idx < cap {
+        idx
+    } else if 0 < cap {
+        cap - 1
+    } else {
+        0
+    };
+    let mut acc: u64 = 0;
+    let mut fuel: u64 = 64;
+    while 0 < fuel decreases fuel.toNat() {
+        if i == 0 {
+            break;
+        }
+        acc := acc + tree.nth(i.toNat()).unwrap_or(0);
+        let lb: u64 = i & (0 - i);
+        i := i - lb;
+        fuel := fuel - 1;
+    }
+    acc
+}
+
+// O(log n) binary-lifting prefix search:
+//   - returns `0` when `target == 0`,
+//   - returns the smallest 1-indexed `k` (`1 <= k < cap`) with
+//     `prefix_sum(k) >= target`, or `cap` (`n + 1`) if total sum `< target`
+//     (or `cap <= 1`).
+owned fn fenwick_lower_bound(tree: List<u64>, target: u64) → u64 {
+    if target == 0 {
+        0
+    } else {
+        let cap: u64 = tree.len_u64();
+        if cap <= 1 {
+            cap
+        } else {
+            let n: u64 = cap - 1;
+            let shift: u64 = 63 - n.clz();
+            let mut step: u64 = (1: u64) << shift.toNat();
+            let mut pos: u64 = 0;
+            let mut acc: u64 = 0;
+            let mut fuel: u64 = shift + 1;
+            while 0 < fuel decreases fuel.toNat() {
+                let next: u64 = pos + step;
+                if next < cap {
+                    let v: u64 = tree.nth(next.toNat()).unwrap_or(0);
+                    if v < target - acc {
+                        acc := acc + v;
+                        pos := next;
+                    }
+                }
+                step := step >> 1;
+                fuel := fuel - 1;
+            }
+            pos + 1
+        }
+    }
+}
+
+generate prove_spec_total("fenwick_add", fenwick_add::program);
+generate prove_spec_total("fenwick_prefix_sum", fenwick_prefix_sum::program);
+generate prove_spec_total("fenwick_lower_bound", fenwick_lower_bound::program);

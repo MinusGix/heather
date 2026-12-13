@@ -231,3 +231,38 @@ theorem patricia_ordered_map_min_le_max(m: PatriciaMap<Nat>, lo, hi: Pair<u64, N
     lo.fst.toNat() <= hi.fst.toNat() {
     generic_ordered_map_min_le_max(m, lo, hi, hmin := hmin, hmax := hmax)
 }
+
+// Standardized `.get(...)` & `.has(...)` API checks
+theorem patricia_get_eq_lookup_test(m: PatriciaMap<Nat>, k: u64):
+    m.get(k) = m.lookup(k) {
+    PatriciaMap::get_eq_lookup(m, k)
+}
+
+theorem patricia_get_empty_test(k: u64): PatriciaMap::empty<Nat>().get(k) = None {
+    PatriciaMap::get_empty(k)
+}
+
+theorem patricia_get_spot_hit(): sample_map().get(42) = Some(20) { refl }
+theorem patricia_get_spot_miss(): sample_map().get(999) = None { refl }
+theorem patricia_has_spot_hit(): sample_map().has(42) = True { refl }
+theorem patricia_has_spot_miss(): sample_map().has(999) = False { refl }
+
+theorem patricia_grind_get_set_same(m: PatriciaMap<Nat>, k: u64, v: Nat):
+    m.set(k, v).get(k) = Some(v) {
+    by cs_grind()
+}
+
+theorem patricia_grind_get_set_other(m: PatriciaMap<Nat>, k1, k2: u64, v1, v2: Nat, ne: k1 ≠ k2):
+    m.set(k1, v1).set(k2, v2).get(k1) = Some(v1) {
+    by cs_grind()
+}
+
+theorem patricia_grind_get_remove_same(m: PatriciaMap<Nat>, k: u64, v: Nat):
+    m.set(k, v).remove(k).get(k) = None {
+    by cs_grind()
+}
+
+theorem patricia_grind_get_remove_other(m: PatriciaMap<Nat>, k1, k2: u64, v1: Nat, ne: k1 ≠ k2):
+    m.set(k1, v1).remove(k2).get(k1) = Some(v1) {
+    by cs_grind()
+}

@@ -16,6 +16,7 @@
 import logic;
 import bool;
 import nat;
+import omega;
 import option;
 import list;
 import bitvec;
@@ -235,8 +236,22 @@ fn BitSet::Has(self s: BitSet, x: Nat) → Type {
     s.has(x) = True
 }
 
+fn BitSet::has_dec(self s: BitSet, x: Nat) → s.Has(x) ∨ ¬s.Has(x) {
+    match b: s.has(x) {
+        True => Inl(b),
+        False => Inr(λ h => absurd(trans(sym(b), h))),
+    }
+}
+
 fn BitSet::Mem(x: Nat, s: BitSet) → Type {
     s.Has(x)
+}
+
+fn BitSet::count_lt(self s: BitSet, bound: Nat) → Nat {
+    match bound {
+        Zero => 0,
+        Succ(m) => s.count_lt(m) + (if s.has(m) { 1 } else { 0 }),
+    }
 }
 
 fn BitSet::insert(self s: BitSet, x: Nat) → BitSet {
@@ -372,6 +387,170 @@ theorem BitSet::has_minus(a, b: BitSet, x: Nat): a.minus(b).has(x) = (a.has(x) &
 }
 
 // ---------------------------------------------------------------------------
+// Bounded cardinality (`count_lt`) laws
+
+theorem BitSet::count_lt_zero(s: BitSet): s.count_lt(0) = 0 { refl }
+
+theorem BitSet::count_lt_empty(bound: Nat): BitSet::empty().count_lt(bound) = 0 {
+    match bound {
+        Zero => refl,
+        Succ(m) => {
+            let step: (BitSet::empty().count_lt(m + 1) = BitSet::empty().count_lt(m) + (if BitSet::empty().has(m) { 1 } else { 0 })) = refl;
+            let ih = BitSet::count_lt_empty(m);
+            let hf: (BitSet::empty().has(m) = False) = BitSet::has_empty(m);
+            let bit: ((if BitSet::empty().has(m) { 1 } else { 0 }) = 0) =
+                j(sym(hf), λ b _ => (if b { 1 } else { 0 }) = 0, refl);
+            omega
+        },
+    }
+}
+
+theorem BitSet::count_lt_le_bound(s: BitSet, bound: Nat): s.count_lt(bound) <= bound {
+    match bound {
+        Zero => Nat::nonneg(0),
+        Succ(m) => {
+            let step: (s.count_lt(m + 1) = s.count_lt(m) + (if s.has(m) { 1 } else { 0 })) = refl;
+            let ih = BitSet::count_lt_le_bound(s, m);
+            let bit: ((if s.has(m) { 1 } else { 0 }) <= 1) = match s.has(m) {
+                True => { omega },
+                False => { omega },
+            };
+            omega
+        },
+    }
+}
+
+theorem BitSet::count_lt_congr(s1, s2: BitSet, bound: Nat,
+    same: (x: Nat) → x < bound → s1.has(x) = s2.has(x)):
+    s1.count_lt(bound) = s2.count_lt(bound) {
+    match bound {
+        Zero => refl,
+        Succ(m) => {
+            let ih = BitSet::count_lt_congr(s1, s2, m, λ x hx => same(x, { omega }));
+            let bm: ((if s1.has(m) { 1 } else { 0 }) = (if s2.has(m) { 1 } else { 0 })) =
+                cong_fn(λ b => if b { 1 } else { 0 }, same(m, { omega }));
+            cong_args(Nat::add, ih, bm)
+        },
+    }
+}
+
+theorem BitSet::count_lt_insert_fresh(s: BitSet, x, bound: Nat, hx: x < bound, nh: ¬s.Has(x)):
+    s.insert(x).count_lt(bound) = s.count_lt(bound) + 1 {
+    match bound {
+        Zero => false_elim({ omega }),
+        Succ(m) => {
+            let step_new: (s.insert(x).count_lt(m + 1) = s.insert(x).count_lt(m) + (if s.insert(x).has(m) { 1 } else { 0 })) = refl;
+            let step_old: (s.count_lt(m + 1) = s.count_lt(m) + (if s.has(m) { 1 } else { 0 })) = refl;
+            match x.eq_dec(m) {
+                Inl(eq) => {
+                    let prefix_eq = BitSet::count_lt_congr(s.insert(x), s, m,
+                        λ y hy => BitSet::has_insert_other(s, y, x, λ e => { omega }));
+                    let h_new: (s.insert(x).has(m) = True) =
+                        j(eq, λ z _ => s.insert(x).has(z) = True, BitSet::has_insert_same(s, x));
+                    let h_old: (s.has(m) = False) = match b: s.has(m) {
+                        False => refl,
+                        True => false_elim(nh(j(sym(eq), λ z _ => s.has(z) = True, b))),
+                    };
+                    let b_new: ((if s.insert(x).has(m) { 1 } else { 0 }) = 1) =
+                        j(sym(h_new), λ b _ => (if b { 1 } else { 0 }) = 1, refl);
+                    let b_old: ((if s.has(m) { 1 } else { 0 }) = 0) =
+                        j(sym(h_old), λ b _ => (if b { 1 } else { 0 }) = 0, refl);
+                    omega
+                },
+                Inr(ne) => {
+                    let ih = BitSet::count_lt_insert_fresh(s, x, m, { omega }, nh);
+                    let hm: (s.insert(x).has(m) = s.has(m)) =
+                        BitSet::has_insert_other(s, m, x, λ e => ne(sym(e)));
+                    let bm: ((if s.insert(x).has(m) { 1 } else { 0 }) = (if s.has(m) { 1 } else { 0 })) =
+                        cong_fn(λ b => if b { 1 } else { 0 }, hm);
+                    omega
+                },
+            }
+        },
+    }
+}
+
+theorem BitSet::count_lt_insert_present(s: BitSet, x, bound: Nat, h: s.Has(x)):
+    s.insert(x).count_lt(bound) = s.count_lt(bound) {
+    BitSet::count_lt_congr(s.insert(x), s, bound, λ y _ => match y.eq_dec(x) {
+        Inl(eq) => {
+            rewrite eq;
+            trans(BitSet::has_insert_same(s, x), sym(h))
+        },
+        Inr(ne) => BitSet::has_insert_other(s, y, x, ne),
+    })
+}
+
+theorem BitSet::count_lt_insert_ge(s: BitSet, x, bound: Nat, hge: bound <= x):
+    s.insert(x).count_lt(bound) = s.count_lt(bound) {
+    BitSet::count_lt_congr(s.insert(x), s, bound,
+        λ y hy => BitSet::has_insert_other(s, y, x, λ e => { omega }))
+}
+
+theorem BitSet::count_lt_remove_present(s: BitSet, x, bound: Nat, hx: x < bound, h: s.Has(x)):
+    s.remove(x).count_lt(bound) + 1 = s.count_lt(bound) {
+    match bound {
+        Zero => false_elim({ omega }),
+        Succ(m) => {
+            let step_new: (s.remove(x).count_lt(m + 1) = s.remove(x).count_lt(m) + (if s.remove(x).has(m) { 1 } else { 0 })) = refl;
+            let step_old: (s.count_lt(m + 1) = s.count_lt(m) + (if s.has(m) { 1 } else { 0 })) = refl;
+            match x.eq_dec(m) {
+                Inl(eq) => {
+                    let prefix_eq = BitSet::count_lt_congr(s.remove(x), s, m,
+                        λ y hy => BitSet::has_remove_other(s, y, x, λ e => { omega }));
+                    let h_new: (s.remove(x).has(m) = False) =
+                        j(eq, λ z _ => s.remove(x).has(z) = False, BitSet::has_remove_same(s, x));
+                    let h_old: (s.has(m) = True) = j(eq, λ z _ => s.has(z) = True, h);
+                    let b_new: ((if s.remove(x).has(m) { 1 } else { 0 }) = 0) =
+                        j(sym(h_new), λ b _ => (if b { 1 } else { 0 }) = 0, refl);
+                    let b_old: ((if s.has(m) { 1 } else { 0 }) = 1) =
+                        j(sym(h_old), λ b _ => (if b { 1 } else { 0 }) = 1, refl);
+                    omega
+                },
+                Inr(ne) => {
+                    let ih = BitSet::count_lt_remove_present(s, x, m, { omega }, h);
+                    let hm: (s.remove(x).has(m) = s.has(m)) =
+                        BitSet::has_remove_other(s, m, x, λ e => ne(sym(e)));
+                    let bm: ((if s.remove(x).has(m) { 1 } else { 0 }) = (if s.has(m) { 1 } else { 0 })) =
+                        cong_fn(λ b => if b { 1 } else { 0 }, hm);
+                    omega
+                },
+            }
+        },
+    }
+}
+
+theorem BitSet::count_lt_mono(s1, s2: BitSet, bound: Nat,
+    h: (x: Nat) → x < bound → s1.Has(x) → s2.Has(x)):
+    s1.count_lt(bound) <= s2.count_lt(bound) {
+    match bound {
+        Zero => Nat::nonneg(0),
+        Succ(m) => {
+            let step1: (s1.count_lt(m + 1) = s1.count_lt(m) + (if s1.has(m) { 1 } else { 0 })) = refl;
+            let step2: (s2.count_lt(m + 1) = s2.count_lt(m) + (if s2.has(m) { 1 } else { 0 })) = refl;
+            let ih = BitSet::count_lt_mono(s1, s2, m, λ x hx hx1 => h(x, { omega }, hx1));
+            let bit_le: ((if s1.has(m) { 1 } else { 0 }) <= (if s2.has(m) { 1 } else { 0 })) =
+                match b1: s1.has(m) {
+                    False => {
+                        let z1: ((if s1.has(m) { 1 } else { 0 }) = 0) =
+                            j(sym(b1), λ b _ => (if b { 1 } else { 0 }) = 0, refl);
+                        omega
+                    },
+                    True => {
+                        let b2: (s2.has(m) = True) = h(m, { omega }, b1);
+                        let o1: ((if s1.has(m) { 1 } else { 0 }) = 1) =
+                            j(sym(b1), λ b _ => (if b { 1 } else { 0 }) = 1, refl);
+                        let o2: ((if s2.has(m) { 1 } else { 0 }) = 1) =
+                            j(sym(b2), λ b _ => (if b { 1 } else { 0 }) = 1, refl);
+                        omega
+                    },
+                };
+            omega
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
 // `dec_set` instances (enabling Heather's `sets` tactic on `BitSet`!)
 
 instance DecSet<BitSet, Nat> {
@@ -438,4 +617,13 @@ register def bitset_rules: GrindRule = grind_rule(name_of(BitSet::has), Rewrite,
     name_of(BitSet::has_union),
     name_of(BitSet::has_inter),
     name_of(BitSet::has_minus),
+]);
+
+register def bitset_count_lt_rules: GrindRule = grind_rule(name_of(BitSet::count_lt), Rewrite, [
+    name_of(BitSet::count_lt_zero),
+    name_of(BitSet::count_lt_empty),
+    name_of(BitSet::count_lt_insert_fresh),
+    name_of(BitSet::count_lt_insert_present),
+    name_of(BitSet::count_lt_insert_ge),
+    name_of(BitSet::count_lt_remove_present),
 ]);

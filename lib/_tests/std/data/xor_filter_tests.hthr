@@ -1,0 +1,374 @@
+// End-to-end tests for the 100% Pure-Heather Verified 3-Partition Xor8 Filter
+// (`lib/std/data/xor_filter.hthr`) and its certified native x86-64 query kernel
+// (`lib/native/data/xor_filter_native.hthr`):
+// - Concrete pure-Heather builds on empty, singleton, duplicate, 4-key, 8-key,
+//   and 12-key (`block_len = 8`) sets verifying zero false negatives and clean
+//   rejection of non-member keys
+// - Invalid `block_len` rejection (`0`, non-power-of-two, overflow bound)
+// - Decidable peel-stack checker (`check_peel_stack`) and `build_from_stack`
+// - Symbolic theorems exercising `xor_backsub_sound`, `XorFilter::build_sound`,
+//   `XorFilter::no_false_negatives`, `XorFilter::build_auto_no_false_negatives`,
+//   and registered `GrindRule`s
+// - 1-line universal equivalence between native `xor8_has` and `XorFilter::contains`
+//   plus end-to-end native zero-false-negatives soundness.
+
+import logic;
+import bool;
+import nat;
+import option;
+import pair;
+import list;
+import list_words;
+import bitvec;
+import xor_filter;
+import xor_filter_native;
+import tactics for tactics;
+
+// ---------------------------------------------------------------------------
+// 1. Helpers for concrete option-filter inspection
+
+fn built_ok(opt: Option<XorFilter>) → Bool {
+    match opt {
+        None => False,
+        Some(_) => True,
+    }
+}
+
+fn built_all_present(opt: Option<XorFilter>, xs: List<u64>) → Bool {
+    match opt {
+        None => False,
+        Some(f) => xs.all_bit(λ x => f.contains(x)),
+    }
+}
+
+fn built_all_absent(opt: Option<XorFilter>, xs: List<u64>) → Bool {
+    match opt {
+        None => False,
+        Some(f) => xs.all_bit(λ x => !f.contains(x)),
+    }
+}
+
+fn built_size(opt: Option<XorFilter>) → Nat {
+    match opt {
+        None => 0,
+        Some(f) => f.size_bytes(),
+    }
+}
+
+fn built_native_matches(opt: Option<XorFilter>, xs: List<u64>) → Bool {
+    match opt {
+        None => False,
+        Some(f) => xs.all_bit(λ x =>
+            xor_filter_native::xor8_has(f.fps, f.block_len, f.seed, x) == (if f.contains(x) { 1 } else { 0 }),
+        ),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Invalid `block_len` guards
+
+theorem build_rejects_zero_block(): built_ok(XorFilter::build(0, 0, [1])) = False { refl }
+
+theorem build_rejects_non_pow2(): built_ok(XorFilter::build(0, 3, [1])) = False { refl }
+
+theorem build_rejects_too_large(): built_ok(XorFilter::build(0, 0x20000000, [1])) = False { refl }
+
+// ---------------------------------------------------------------------------
+// 3. Concrete pure-Heather builds: [], [42], duplicates, 4, 8, and 12 keys
+
+// 3a. Empty set `[]` (`block_len = 1`, `seed = 1`, 3 bytes total)
+fn filter_empty() → Option<XorFilter> { XorFilter::build(1, 1, []) }
+
+theorem empty_built(): built_ok(filter_empty()) = True { refl }
+theorem empty_size(): built_size(filter_empty()) = 3 { refl }
+theorem empty_rejects_nonmembers(): built_all_absent(filter_empty(), [0, 1, 42, 99999]) = True { refl }
+
+// 3b. Singleton `[42]` (`block_len = 2`, `seed = 1`, 6 bytes total)
+fn keys_single() → List<u64> { [42] }
+fn filter_single() → Option<XorFilter> { XorFilter::build(1, 2, keys_single()) }
+
+theorem single_built(): built_ok(filter_single()) = True { refl }
+theorem single_size(): built_size(filter_single()) = 6 { refl }
+theorem single_has_42(): built_all_present(filter_single(), keys_single()) = True { refl }
+theorem single_rejects_nonmembers(): built_all_absent(filter_single(), [0, 1, 41, 43, 1000]) = True { refl }
+theorem single_native_matches(): built_native_matches(filter_single(), [0, 42, 43, 1000]) = True { refl }
+
+// 3c. Duplicate keys `[42, 42, 99, 42]` (deduplicated cleanly before peeling)
+fn keys_dups() → List<u64> { [42, 42, 99, 42] }
+fn filter_dups() → Option<XorFilter> { XorFilter::build(0, 4, keys_dups()) }
+
+theorem dups_built(): built_ok(filter_dups()) = True { refl }
+theorem dups_all_present(): built_all_present(filter_dups(), keys_dups()) = True { refl }
+theorem dups_rejects_nonmembers(): built_all_absent(filter_dups(), [0, 1, 7, 100]) = True { refl }
+
+// 3d. 4 keys (`block_len = 4`, 12 bytes total)
+fn keys_4() → List<u64> { [10, 20, 30, 40] }
+fn filter_4() → Option<XorFilter> { XorFilter::build(0, 4, keys_4()) }
+
+theorem filter4_built(): built_ok(filter_4()) = True { refl }
+theorem filter4_size(): built_size(filter_4()) = 12 { refl }
+theorem filter4_all_present(): built_all_present(filter_4(), keys_4()) = True { refl }
+theorem filter4_rejects_nonmembers(): built_all_absent(filter_4(), [0, 5, 15, 25, 35, 999]) = True { refl }
+theorem filter4_native_matches(): built_native_matches(filter_4(), [10, 20, 30, 40, 5, 999]) = True { refl }
+
+// 3e. 8 keys (`block_len = 8`, 24 bytes total)
+fn keys_8() → List<u64> { [1, 2, 3, 4, 5, 6, 7, 8] }
+fn filter_8() → Option<XorFilter> { XorFilter::build(0, 8, keys_8()) }
+
+theorem filter8_built(): built_ok(filter_8()) = True { refl }
+theorem filter8_size(): built_size(filter_8()) = 24 { refl }
+theorem filter8_all_present(): built_all_present(filter_8(), keys_8()) = True { refl }
+theorem filter8_rejects_nonmembers(): built_all_absent(filter_8(), [0, 9, 10, 100, 1000, 12345]) = True { refl }
+theorem filter8_native_matches(): built_native_matches(filter_8(), [1, 4, 8, 0, 9, 12345]) = True { refl }
+
+// 3f. 12 keys with `block_len = 8` (24 bytes total; 50% load factor across 3 blocks of 8)
+fn keys_12() → List<u64> { [101, 202, 303, 404, 505, 606, 707, 808, 909, 1010, 1111, 1212] }
+fn filter_12() → Option<XorFilter> { XorFilter::build_auto(8, keys_12(), 8) }
+
+theorem all_bit_of_forall<A>(xs: List<A>, p: A → Bool):
+    ((x: A) → Mem(x, xs) → p(x) = True) → xs.all_bit(p) = True
+{
+    match xs {
+        Nil => λ _ => refl,
+        Cons(h, t) => λ hall => {
+            let hh = hall(h, Inl(refl));
+            let ht = all_bit_of_forall(t, p, λ x mx => hall(x, Inr(mx)));
+            rewrite hh, ht;
+            refl
+        },
+    }
+}
+
+theorem built_all_present_of_build_auto(
+    block_len: u64,
+    keys: List<u64>,
+    max_seeds: Nat,
+    hok: built_ok(XorFilter::build_auto(block_len, keys, max_seeds)) = True,
+):
+    built_all_present(XorFilter::build_auto(block_len, keys, max_seeds), keys) = True
+{
+    match hb: XorFilter::build_auto(block_len, keys, max_seeds) {
+        None => subst(hok, refl),
+        Some(f) => all_bit_of_forall(
+            keys,
+            λ x => f.contains(x),
+            λ x mx => XorFilter::build_auto_sound(block_len, keys, max_seeds, f, hb, x, mx),
+        ),
+    }
+}
+
+theorem filter12_built(): built_ok(filter_12()) = True { refl }
+theorem filter12_size(): built_size(filter_12()) = 24 { refl }
+theorem filter12_all_present(): built_all_present(filter_12(), keys_12()) = True {
+    built_all_present_of_build_auto(8, keys_12(), 8, filter12_built())
+}
+theorem filter12_rejects_0(): built_all_absent(filter_12(), [0]) = True { refl }
+theorem filter12_rejects_500(): built_all_absent(filter_12(), [500]) = True { refl }
+theorem filter12_rejects_99999(): built_all_absent(filter_12(), [99999]) = True { refl }
+
+// 3g. Decidable peel-stack checker & `build_from_stack`
+theorem peel_stack_4_checked():
+    match xor8_peel(4, 0, keys_4()) {
+        None => False,
+        Some(st) => check_peel_stack(4, 0, keys_4(), st) && built_ok(XorFilter::build_from_stack(0, 4, keys_4(), st)),
+    } = True
+{
+    refl
+}
+
+// ---------------------------------------------------------------------------
+// 4. Symbolic soundness, zero-false-negatives, & `GrindRule` checks
+
+theorem sym_u8_cancel_grind(fp, b1, b2: u8):
+    (fp.bxor(b1).bxor(b2)).bxor(b1).bxor(b2) = fp
+{
+    by cs_grind()
+}
+
+theorem sym_slots_distinct_check(block_len, seed, x: u64, v: ValidBlockLen(block_len)):
+    xor8_s0(block_len, seed, x) ≠ xor8_s1(block_len, seed, x) ∧
+    xor8_s0(block_len, seed, x) ≠ xor8_s2(block_len, seed, x) ∧
+    xor8_s1(block_len, seed, x) ≠ xor8_s2(block_len, seed, x)
+{
+    xor8_slots_distinct(block_len, seed, x, v)
+}
+
+theorem sym_build_sound_ex(
+    seed, block_len: u64,
+    keys: List<u64>,
+    f: XorFilter,
+    hb: XorFilter::build(seed, block_len, keys) = Some(f),
+    x: u64,
+    mx: Mem(x, keys),
+):
+    f.contains(x) = True
+{
+    XorFilter::build_sound(seed, block_len, keys, f, hb, x, mx)
+}
+
+theorem sym_no_false_negatives_ex(
+    seed, block_len: u64,
+    keys: List<u64>,
+    f: XorFilter,
+    hb: XorFilter::build(seed, block_len, keys) = Some(f),
+    x: u64,
+    hmiss: f.contains(x) = False,
+):
+    ¬Mem(x, keys)
+{
+    XorFilter::no_false_negatives(seed, block_len, keys, f, hb, x, hmiss)
+}
+
+theorem sym_build_auto_no_false_negatives_ex(
+    block_len: u64,
+    keys: List<u64>,
+    max_seeds: Nat,
+    f: XorFilter,
+    hb: XorFilter::build_auto(block_len, keys, max_seeds) = Some(f),
+    x: u64,
+    hmiss: f.contains(x) = False,
+):
+    ¬Mem(x, keys)
+{
+    XorFilter::build_auto_no_false_negatives(block_len, keys, max_seeds, f, hb, x, hmiss)
+}
+
+// ---------------------------------------------------------------------------
+// 5. Universal equivalence between native `xor8_has` and `XorFilter::contains`
+
+// 1-line universal equivalence: for EVERY valid `XorFilter` and EVERY `x: u64`,
+// the certified native x86-64 query kernel `xor8_has` returns `1` iff
+// `f.contains(x) = True`, else `0`.
+theorem xor8_has_equiv_filter(f: XorFilter, x: u64):
+    xor_filter_native::xor8_has(f.fps, f.block_len, f.seed, x) = (if f.contains(x) { 1 } else { 0 })
+{
+    rewrite f.guard_false(); refl
+}
+
+theorem filter12_native_matches():
+    built_native_matches(filter_12(), [101, 606, 1212, 0, 500, 99999]) = True
+{
+    match hb: filter_12() {
+        None => {
+            let hfalse: (False = True) = trans(sym(cong_fn(built_ok, hb)), filter12_built());
+            subst(hfalse, refl)
+        },
+        Some(f) => all_bit_of_forall<u64>(
+            [101, 606, 1212, 0, 500, 99999],
+            λ x => xor_filter_native::xor8_has(f.fps, f.block_len, f.seed, x) == (if f.contains(x) { 1 } else { 0 }),
+            λ x _ => {
+                rewrite xor8_has_equiv_filter(f, x);
+                BitVec::eq_bit_self(64, if f.contains(x) { 1 } else { 0 })
+            },
+        ),
+    }
+}
+
+// General universal equivalence for arbitrary raw buffers passing the guard.
+theorem xor8_has_equiv_query(
+    fps: List<u8>,
+    block_len, seed, x: u64,
+    hok: (block_len == 0 || 0x10000000 < block_len || (block_len & (block_len - 1)) != 0 ||
+        fps.len_u64() < block_len + block_len + block_len) = False,
+):
+    xor_filter_native::xor8_has(fps, block_len, seed, x) = (if xor8_query(fps, block_len, seed, x) { 1 } else { 0 })
+{
+    rewrite hok; refl
+}
+
+// End-to-end native zero-false-negatives theorem: whenever the compiled x86-64
+// kernel `xor8_has` returns `0` on a built filter, `x` is guaranteed absent.
+theorem xor8_has_no_false_negatives(
+    seed, block_len: u64,
+    keys: List<u64>,
+    f: XorFilter,
+    hb: XorFilter::build(seed, block_len, keys) = Some(f),
+    x: u64,
+    hzero: xor_filter_native::xor8_has(f.fps, f.block_len, f.seed, x) = 0,
+):
+    ¬Mem(x, keys)
+{
+    let heq = trans(sym(xor8_has_equiv_filter(f, x)), hzero);
+    let hmiss: (f.contains(x) = False) = match hc: f.contains(x) {
+        False => refl,
+        True => {
+            let h10: ((1: u64) = 0) =
+                trans(sym(cong_fn(λ (b: Bool) => if b { (1: u64) } else { (0: u64) }, hc)), heq);
+            let hbit: (False = True) = BitVec::eq_bit_of_eq(64, 1, 0, h10);
+            subst(hbit, refl)
+        },
+    };
+    XorFilter::no_false_negatives(seed, block_len, keys, f, hb, x, hmiss)
+}
+
+theorem xor8_has_auto_no_false_negatives(
+    block_len: u64,
+    keys: List<u64>,
+    max_seeds: Nat,
+    f: XorFilter,
+    hb: XorFilter::build_auto(block_len, keys, max_seeds) = Some(f),
+    x: u64,
+    hzero: xor_filter_native::xor8_has(f.fps, f.block_len, f.seed, x) = 0,
+):
+    ¬Mem(x, keys)
+{
+    let heq = trans(sym(xor8_has_equiv_filter(f, x)), hzero);
+    let hmiss: (f.contains(x) = False) = match hc: f.contains(x) {
+        False => refl,
+        True => {
+            let h10: ((1: u64) = 0) =
+                trans(sym(cong_fn(λ (b: Bool) => if b { (1: u64) } else { (0: u64) }, hc)), heq);
+            let hbit: (False = True) = BitVec::eq_bit_of_eq(64, 1, 0, h10);
+            subst(hbit, refl)
+        },
+    };
+    XorFilter::build_auto_no_false_negatives(block_len, keys, max_seeds, f, hb, x, hmiss)
+}
+
+// ---------------------------------------------------------------------------
+// Standardized `.has(...)` API + `cs_grind` rules
+
+theorem xor_has_eq_contains_test(f: XorFilter, x: u64):
+    f.has(x) = f.contains(x) {
+    XorFilter::has_eq_contains(f, x)
+}
+
+theorem xor_grind_has_build_sound(
+    seed, block_len: u64,
+    keys: List<u64>,
+    f: XorFilter,
+    hb: XorFilter::build(seed, block_len, keys) = Some(f),
+    x: u64,
+    mx: Mem(x, keys),
+):
+    f.has(x) = True
+{
+    by cs_grind()
+}
+
+theorem xor_grind_has_build_auto_sound(
+    block_len: u64,
+    keys: List<u64>,
+    max_seeds: Nat,
+    f: XorFilter,
+    hb: XorFilter::build_auto(block_len, keys, max_seeds) = Some(f),
+    x: u64,
+    mx: Mem(x, keys),
+):
+    f.has(x) = True
+{
+    by cs_grind()
+}
+
+theorem xor_has_no_false_negatives_test(
+    seed, block_len: u64,
+    keys: List<u64>,
+    f: XorFilter,
+    hb: XorFilter::build(seed, block_len, keys) = Some(f),
+    x: u64,
+    hmiss: f.has(x) = False,
+):
+    ¬Mem(x, keys)
+{
+    XorFilter::has_no_false_negatives(seed, block_len, keys, f, hb, x, hmiss)
+}

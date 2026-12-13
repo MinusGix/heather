@@ -2786,6 +2786,10 @@ fn RobinHoodMap::lookup<V>(self m: RobinHoodMap<V>, k: Nat) → Option<V> {
     rh_lookup(m.capacity, m.slots, k)
 }
 
+fn RobinHoodMap::get<V>(self m: RobinHoodMap<V>, k: Nat) → Option<V> {
+    m.lookup(k)
+}
+
 fn RobinHoodMap::Has<V>(self m: RobinHoodMap<V>, k: Nat) → Type {
     m.lookup(k).IsSome()
 }
@@ -2795,6 +2799,10 @@ fn RobinHoodMap::contains<V>(self m: RobinHoodMap<V>, k: Nat) → Bool {
         None => False,
         Some(_) => True,
     }
+}
+
+fn RobinHoodMap::has<V>(self m: RobinHoodMap<V>, k: Nat) → Bool {
+    m.contains(k)
 }
 
 fn RobinHoodMap::at<V>(self m: RobinHoodMap<V>, k: Nat) → When<V, m.Has(k)> {
@@ -2951,6 +2959,33 @@ theorem RobinHoodMap::contains_reflects<V>(m: RobinHoodMap<V>, k: Nat):
     }
 }
 
+theorem RobinHoodMap::get_eq_lookup<V>(m: RobinHoodMap<V>, k: Nat):
+    m.get(k) = m.lookup(k) { refl }
+
+theorem RobinHoodMap::has_eq_contains<V>(m: RobinHoodMap<V>, k: Nat):
+    m.has(k) = m.contains(k) { refl }
+
+theorem RobinHoodMap::has_reflects<V>(m: RobinHoodMap<V>, k: Nat):
+    Reflects(m.Has(k), m.has(k)) {
+    RobinHoodMap::contains_reflects(m, k)
+}
+
+theorem RobinHoodMap::get_new<V>(cap, k: Nat): RobinHoodMap::new<V>(cap).get(k) = None {
+    RobinHoodMap::lookup_new<V>(cap, k)
+}
+
+theorem RobinHoodMap::has_new<V>(cap, k: Nat): RobinHoodMap::new<V>(cap).has(k) = False {
+    cong_fn<Option<V>, Bool>(λ o => match o { None => False, Some(_) => True }, RobinHoodMap::lookup_new<V>(cap, k))
+}
+
+theorem RobinHoodMap::get_clear<V>(m: RobinHoodMap<V>, k: Nat): m.clear().get(k) = None {
+    RobinHoodMap::lookup_clear(m, k)
+}
+
+theorem RobinHoodMap::has_clear<V>(m: RobinHoodMap<V>, k: Nat): m.clear().has(k) = False {
+    RobinHoodMap::has_new<V>(m.capacity, k)
+}
+
 theorem RobinHoodMap::at_option<V>(m: RobinHoodMap<V>, k: Nat):
     m.at(k).option() = m.lookup(k) {
     match m.lookup(k) as λ o => When::from_option(o).option() = o {
@@ -2979,6 +3014,32 @@ theorem RobinHoodMap::lookup_set_other<V>(m: RobinHoodMap<V>, k, k2: Nat, v: V,
     let inv = rh_inv_unsquash(m.capacity, m.size, m.slots, m.ok);
     let rm = room.recover_with(dec_or(opt_is_some_dec(m.lookup(k)), (m.size + 1).le_dec(m.capacity)));
     rh_insert_spec(m.capacity, m.size, m.slots, k, v, inv, rm).lookup_other(k2, ne)
+}
+
+theorem RobinHoodMap::get_opt_set_same<V>(m: RobinHoodMap<V>, k: Nat, v: V,
+    room: ∥m.Has(k) ∨ m.len() < m.cap()∥):
+    m.set(k, v, room := room).get(k) = Some(v) {
+    RobinHoodMap::lookup_set_same(m, k, v, room)
+}
+
+theorem RobinHoodMap::get_opt_set_other<V>(m: RobinHoodMap<V>, k, k2: Nat, v: V,
+    room: ∥m.Has(k) ∨ m.len() < m.cap()∥, ne: k2 ≠ k):
+    m.set(k, v, room := room).get(k2) = m.get(k2) {
+    RobinHoodMap::lookup_set_other(m, k, k2, v, room, ne)
+}
+
+theorem RobinHoodMap::has_set_same_bool<V>(m: RobinHoodMap<V>, k: Nat, v: V,
+    room: ∥m.Has(k) ∨ m.len() < m.cap()∥):
+    m.set(k, v, room := room).has(k) = True {
+    cong_fn<Option<V>, Bool>(λ o => match o { None => False, Some(_) => True },
+        RobinHoodMap::lookup_set_same(m, k, v, room))
+}
+
+theorem RobinHoodMap::has_set_other_bool<V>(m: RobinHoodMap<V>, k, k2: Nat, v: V,
+    room: ∥m.Has(k) ∨ m.len() < m.cap()∥, ne: k2 ≠ k):
+    m.set(k, v, room := room).has(k2) = m.has(k2) {
+    cong_fn<Option<V>, Bool>(λ o => match o { None => False, Some(_) => True },
+        RobinHoodMap::lookup_set_other(m, k, k2, v, room, ne))
 }
 
 theorem RobinHoodMap::has_set_same<V>(m: RobinHoodMap<V>, k: Nat, v: V,
@@ -3053,6 +3114,28 @@ theorem RobinHoodMap::lookup_remove_other<V>(m: RobinHoodMap<V>, k, k2: Nat, ne:
     m.remove(k).lookup(k2) = m.lookup(k2) {
     let inv = rh_inv_unsquash(m.capacity, m.size, m.slots, m.ok);
     rh_remove_spec(m.capacity, m.size, m.slots, k, inv).lookup_other(k2, ne)
+}
+
+theorem RobinHoodMap::get_remove_same<V>(m: RobinHoodMap<V>, k: Nat):
+    m.remove(k).get(k) = None {
+    RobinHoodMap::lookup_remove_same(m, k)
+}
+
+theorem RobinHoodMap::get_opt_remove_other<V>(m: RobinHoodMap<V>, k, k2: Nat, ne: k2 ≠ k):
+    m.remove(k).get(k2) = m.get(k2) {
+    RobinHoodMap::lookup_remove_other(m, k, k2, ne)
+}
+
+theorem RobinHoodMap::has_remove_same_bool<V>(m: RobinHoodMap<V>, k: Nat):
+    m.remove(k).has(k) = False {
+    cong_fn<Option<V>, Bool>(λ o => match o { None => False, Some(_) => True },
+        RobinHoodMap::lookup_remove_same(m, k))
+}
+
+theorem RobinHoodMap::has_remove_other_bool<V>(m: RobinHoodMap<V>, k, k2: Nat, ne: k2 ≠ k):
+    m.remove(k).has(k2) = m.has(k2) {
+    cong_fn<Option<V>, Bool>(λ o => match o { None => False, Some(_) => True },
+        RobinHoodMap::lookup_remove_other(m, k, k2, ne))
 }
 
 theorem RobinHoodMap::not_has_remove_same<V>(m: RobinHoodMap<V>, k: Nat):
@@ -3241,18 +3324,26 @@ register def robin_hood_new_rules: GrindRule = grind_rule(name_of(RobinHoodMap::
     name_of(RobinHoodMap::len_new),
     name_of(RobinHoodMap::cap_new),
     name_of(RobinHoodMap::lookup_new),
+    name_of(RobinHoodMap::get_new),
+    name_of(RobinHoodMap::has_new),
 ]);
 
 register def robin_hood_clear_rules: GrindRule = grind_rule(name_of(RobinHoodMap::clear), Rewrite, [
     name_of(RobinHoodMap::len_clear),
     name_of(RobinHoodMap::cap_clear),
     name_of(RobinHoodMap::lookup_clear),
+    name_of(RobinHoodMap::get_clear),
+    name_of(RobinHoodMap::has_clear),
 ]);
 
 register def robin_hood_set_rules: GrindRule = grind_rule(name_of(RobinHoodMap::set), Rewrite, [
     name_of(RobinHoodMap::cap_set),
     name_of(RobinHoodMap::lookup_set_same),
     name_of(RobinHoodMap::lookup_set_other),
+    name_of(RobinHoodMap::get_opt_set_same),
+    name_of(RobinHoodMap::get_opt_set_other),
+    name_of(RobinHoodMap::has_set_same_bool),
+    name_of(RobinHoodMap::has_set_other_bool),
     name_of(RobinHoodMap::get_set_same),
     name_of(RobinHoodMap::get_set_other),
     name_of(RobinHoodMap::len_set_fresh),
@@ -3263,6 +3354,10 @@ register def robin_hood_remove_rules: GrindRule = grind_rule(name_of(RobinHoodMa
     name_of(RobinHoodMap::cap_remove),
     name_of(RobinHoodMap::lookup_remove_same),
     name_of(RobinHoodMap::lookup_remove_other),
+    name_of(RobinHoodMap::get_remove_same),
+    name_of(RobinHoodMap::get_opt_remove_other),
+    name_of(RobinHoodMap::has_remove_same_bool),
+    name_of(RobinHoodMap::has_remove_other_bool),
     name_of(RobinHoodMap::get_remove_other),
     name_of(RobinHoodMap::len_remove_present),
     name_of(RobinHoodMap::len_remove_absent),

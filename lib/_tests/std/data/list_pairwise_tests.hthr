@@ -1,0 +1,71 @@
+// Tests for `List::Pairwise` in `lib/std/data/list.hthr`.
+// Tests, not library: nothing outside lib/_tests imports this module.
+import list;
+import nat;
+import bool;
+import option;
+import logic;
+
+// `Pairwise` on concrete lists
+theorem test_pairwise_nil(): (Nil<Nat>).Pairwise(λ a b => a < b) {
+    List::pairwise_nil(λ a b => a < b)
+}
+
+theorem test_pairwise_strict_concrete(): [1, 3, 5].Pairwise(λ a b => a < b) {
+    List::pairwise_cons(λ a b => a < b, 1, [3, 5],
+        λ y m => match m {
+            Inl(e) => j(sym(e), λ z _ => 1 < z, trivial),
+            Inr(Inl(e)) => j(sym(e), λ z _ => 1 < z, trivial),
+            Inr(Inr(bad)) => false_elim(bad),
+        },
+        List::pairwise_cons(λ a b => a < b, 3, [5],
+            λ y m => match m {
+                Inl(e) => j(sym(e), λ z _ => 3 < z, trivial),
+                Inr(bad) => false_elim(bad),
+            },
+            List::pairwise_cons(λ a b => a < b, 5, Nil<Nat>,
+                λ _ m => false_elim(m),
+                List::pairwise_nil(λ a b => a < b))))
+}
+
+// `pairwise_nth`, `pairwise_mono`, `pairwise_nodup`, `pairwise_mem_ne`, `pairwise_sym_mem_ne`
+theorem test_pairwise_nth<A>(xs: List<A>, R: A → A → Type, pw: xs.Pairwise(R),
+    i, j: Nat, lt: i < j, a, b: A, ha: xs.nth(i) = Some(a), hb: xs.nth(j) = Some(b)): R(a, b) {
+    xs.pairwise_nth(R, pw, i, j, lt, a, b, ha, hb)
+}
+
+theorem test_pairwise_mono<A>(xs: List<A>, R, S: A → A → Type,
+    imp: (a, b: A) → R(a, b) → S(a, b), pw: xs.Pairwise(R)): xs.Pairwise(S) {
+    xs.pairwise_mono(R, S, imp, pw)
+}
+
+theorem test_pairwise_nodup_nat(): [1, 3, 5].NoDup() {
+    [1, 3, 5].pairwise_nodup(λ a b => a < b, λ a h => Nat::lt_irrefl(a, h), test_pairwise_strict_concrete())
+}
+
+theorem test_pairwise_mem_ne_open<A>(xs: List<A>, R: A → A → Type, pw: xs.Pairwise(R),
+    a, b: A, ma: Mem(a, xs), mb: Mem(b, xs), ne: a ≠ b): R(a, b) ∨ R(b, a) {
+    xs.pairwise_mem_ne(R, pw, a, b, ma, mb, ne)
+}
+
+theorem test_pairwise_sym_mem_ne_open<A>(xs: List<A>, R: A → A → Type,
+    sym_r: (a, b: A) → R(a, b) → R(b, a), pw: xs.Pairwise(R),
+    a, b: A, ma: Mem(a, xs), mb: Mem(b, xs), ne: a ≠ b): R(a, b) {
+    xs.pairwise_sym_mem_ne(R, sym_r, pw, a, b, ma, mb, ne)
+}
+
+theorem test_pairwise_append_open<A>(xs, ys: List<A>, R: A → A → Type,
+    px: xs.Pairwise(R), py: ys.Pairwise(R),
+    cross: (a, b: A) → Mem(a, xs) → Mem(b, ys) → R(a, b)): (xs ++ ys).Pairwise(R) {
+    xs.pairwise_append(ys, R, px, py, cross)
+}
+
+theorem test_pairwise_filter_open<A>(xs: List<A>, R: A → A → Type, p: A → Bool,
+    pw: xs.Pairwise(R)): xs.filter(p).Pairwise(R) {
+    xs.pairwise_filter(R, p, pw)
+}
+
+theorem test_pairwise_map_open<A, B>(xs: List<A>, f: A → B, R: A → A → Type, S: B → B → Type,
+    lift: (a, b: A) → R(a, b) → S(f(a), f(b)), pw: xs.Pairwise(R)): xs.map(f).Pairwise(S) {
+    xs.pairwise_map(f, R, S, lift, pw)
+}

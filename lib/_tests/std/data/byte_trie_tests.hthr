@@ -308,3 +308,47 @@ theorem symbolic_lcp_bounds(t: ByteTrie<Nat>, s: List<u8>, n, m: Nat, v: Nat,
         ByteTrie::longest_prefix_maximal(t, s, n, v, h, m, hm, has_m),
         (ByteTrie::longest_prefix_sound(t, s, n, v, h)).left)
 }
+
+// ---------------------------------------------------------------------------
+// 9. Standardized `.get(...)` & `.has(...)` API + `cs_grind` rules
+
+theorem trie_get_eq_lookup_test(t: ByteTrie<Nat>, k: List<u8>):
+    t.get(k) = t.lookup(k) {
+    ByteTrie::get_eq_lookup(t, k)
+}
+
+theorem trie_get_empty_test(k: List<u8>): (ByteTrie::empty<Nat>()).get(k) = None {
+    ByteTrie::get_empty(k)
+}
+
+theorem trie_get_has_spot():
+    (ByteTrie::empty<Nat>()).set([1, 2], 12).get([1, 2]) = Some(12) ∧
+    (ByteTrie::empty<Nat>()).set([1, 2], 12).has([1, 2]) = True ∧
+    (ByteTrie::empty<Nat>()).set([1, 2], 12).has([1, 3]) = False {
+    And(refl, And(refl, refl))
+}
+
+theorem trie_grind_get_set_same(t: ByteTrie<Nat>, k: List<u8>, v: Nat):
+    t.set(k, v).get(k) = Some(v) {
+    by cs_grind()
+}
+
+theorem trie_grind_get_set_other(t: ByteTrie<Nat>, k1, k2: List<u8>, v1, v2: Nat, ne: k1 ≠ k2):
+    t.set(k1, v1).set(k2, v2).get(k1) = Some(v1) {
+    by cs_grind()
+}
+
+theorem trie_grind_get_remove_same(t: ByteTrie<Nat>, k: List<u8>, v: Nat):
+    t.set(k, v).remove(k).get(k) = None {
+    by cs_grind()
+}
+
+theorem trie_grind_get_remove_other(t: ByteTrie<Nat>, k1, k2: List<u8>, v1: Nat, ne: k1 ≠ k2):
+    t.set(k1, v1).remove(k2).get(k1) = Some(v1) {
+    by cs_grind()
+}
+
+theorem trie_grind_get_subtrie(t: ByteTrie<Nat>, pref, sfx: List<u8>, v: Nat):
+    t.set(pref ++ sfx, v).subtrie(pref).get(sfx) = Some(v) {
+    by cs_grind()
+}

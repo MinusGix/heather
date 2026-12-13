@@ -1,0 +1,176 @@
+// Certified native x86-64 BitTree (2-level 64-ary bitmask tree, universe
+// `[0, 4096)`) kernels over a flat 65-word L1-resident buffer (`buf: List<u64>`
+// of length `>= 65`, 520 bytes total), compiled via `heather compile-owned`
+// (`crates/linked/generated/OWNED.tsv`).
+//
+// Layout:
+//   - `buf[0]` = `summary: u64` (bit `w` is 1 iff `buf[w + 1] != 0`, `0 <= w < 64`)
+//   - `buf[w + 1]` = leaf word `w` (bit `b` is key `64 * w + b`, `0 <= b < 64`).
+//
+// Functional equivalence with the verified `lib/std/data/bit_tree.hthr`
+// kernels is proved in `lib/_tests/native/data_native_equiv_tests.hthr`.
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_omega;
+import loop;
+import owned;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+import list_words;
+
+// O(1) insert into flat 65-word BitTree buffer:
+//   0 = already present, out-of-range (`x >= 4096`), or short buffer (`len < 65`)
+//   1 = newly inserted (updates leaf word and sets summary bit)
+owned fn bittree_insert(buf: &mut List<u64>, x: u64) → u64 {
+    if buf.len_u64() < 65 || !(x < 4096) {
+        0
+    } else {
+        let w: u64 = x >> 6;
+        let b: u64 = x & 63;
+        let bit: u64 = (1: u64) << b.toNat();
+        let leaf_idx: u64 = w + 1;
+        let old_leaf: u64 = buf.nth(leaf_idx.toNat()).unwrap_or(0);
+        let new_leaf: u64 = old_leaf | bit;
+        if new_leaf == old_leaf {
+            0
+        } else {
+            buf[leaf_idx.toNat()] := new_leaf;
+            let old_sum: u64 = buf.nth(0).unwrap_or(0);
+            buf[0] := old_sum | ((1: u64) << w.toNat());
+            1
+        }
+    }
+}
+
+// O(1) remove from flat 65-word BitTree buffer:
+//   0 = absent, out-of-range (`x >= 4096`), or short buffer (`len < 65`)
+//   1 = removed (updates leaf word and clears summary bit if leaf becomes zero)
+owned fn bittree_remove(buf: &mut List<u64>, x: u64) → u64 {
+    if buf.len_u64() < 65 || !(x < 4096) {
+        0
+    } else {
+        let w: u64 = x >> 6;
+        let b: u64 = x & 63;
+        let bit: u64 = (1: u64) << b.toNat();
+        let leaf_idx: u64 = w + 1;
+        let old_leaf: u64 = buf.nth(leaf_idx.toNat()).unwrap_or(0);
+        if (old_leaf & bit) == 0 {
+            0
+        } else {
+            let new_leaf: u64 = old_leaf & bit.complement();
+            buf[leaf_idx.toNat()] := new_leaf;
+            if new_leaf == 0 {
+                let old_sum: u64 = buf.nth(0).unwrap_or(0);
+                buf[0] := old_sum & ((1: u64) << w.toNat()).complement();
+                1
+            } else {
+                1
+            }
+        }
+    }
+}
+
+// O(1) successor query: returns smallest `y >= x` present in `buf` (`0 <= y < 4096`),
+// or `4096` if none (or `x >= 4096` or `buf.len() < 65`).
+owned fn bittree_next_ge(buf: List<u64>, x: u64) → u64 {
+    if buf.len_u64() < 65 || !(x < 4096) {
+        4096
+    } else {
+        let w: u64 = x >> 6;
+        let b: u64 = x & 63;
+        let leaf: u64 = buf.nth((w + 1).toNat()).unwrap_or(0);
+        let masked: u64 = leaf & ((0xFFFFFFFFFFFFFFFF: u64) << b.toNat());
+        if masked != 0 {
+            (w << 6) + masked.ctz()
+        } else if w == 63 {
+            4096
+        } else {
+            let sum: u64 = buf.nth(0).unwrap_or(0);
+            let sum_hi: u64 = sum & ((0xFFFFFFFFFFFFFFFF: u64) << (w + 1).toNat());
+            if sum_hi == 0 {
+                4096
+            } else {
+                let w2: u64 = sum_hi.ctz();
+                let leaf2: u64 = buf.nth((w2 + 1).toNat()).unwrap_or(0);
+                if leaf2 == 0 {
+                    4096
+                } else {
+                    (w2 << 6) + leaf2.ctz()
+                }
+            }
+        }
+    }
+}
+
+// O(1) predecessor query: returns largest `y <= x` present in `buf` (`0 <= y < 4096`),
+// or `4096` if none (or `buf.len() < 65`).
+owned fn bittree_prev_le(buf: List<u64>, x: u64) → u64 {
+    if buf.len_u64() < 65 {
+        4096
+    } else {
+        let xc: u64 = if x < 4096 { x } else { 4095 };
+        let w: u64 = xc >> 6;
+        let b: u64 = xc & 63;
+        let leaf: u64 = buf.nth((w + 1).toNat()).unwrap_or(0);
+        let sh: u64 = 63 - b;
+        let masked: u64 = leaf & ((0xFFFFFFFFFFFFFFFF: u64) >> sh.toNat());
+        if masked != 0 {
+            (w << 6) + (63 - masked.clz())
+        } else if w == 0 {
+            4096
+        } else {
+            let sum: u64 = buf.nth(0).unwrap_or(0);
+            let sh2: u64 = 64 - w;
+            let sum_lo: u64 = sum & ((0xFFFFFFFFFFFFFFFF: u64) >> sh2.toNat());
+            if sum_lo == 0 {
+                4096
+            } else {
+                let w2: u64 = 63 - sum_lo.clz();
+                let leaf2: u64 = buf.nth((w2 + 1).toNat()).unwrap_or(0);
+                if leaf2 == 0 {
+                    4096
+                } else {
+                    (w2 << 6) + (63 - leaf2.clz())
+                }
+            }
+        }
+    }
+}
+
+theorem bittree_insert_pres_total():
+    SpecTotal(spec_tys(bittree_insert::schema), spec_strs(bittree_insert::schema), owned::program_fns([bittree_insert::ir]), spec_dflt(bittree_insert::schema))
+{
+    let fs = owned::program_fns([bittree_insert::ir]);
+    let rs = auto_infer_ranks(fs);
+    auto_spec_total(bittree_insert::schema, fs, rs, refl, refl, refl)
+}
+
+theorem bittree_remove_pres_total():
+    SpecTotal(spec_tys(bittree_remove::schema), spec_strs(bittree_remove::schema), owned::program_fns([bittree_remove::ir]), spec_dflt(bittree_remove::schema))
+{
+    let fs = owned::program_fns([bittree_remove::ir]);
+    let rs = auto_infer_ranks(fs);
+    auto_spec_total(bittree_remove::schema, fs, rs, refl, refl, refl)
+}
+
+theorem bittree_next_ge_pres_total():
+    SpecTotal(spec_tys(bittree_next_ge::schema), spec_strs(bittree_next_ge::schema), owned::program_fns([bittree_next_ge::ir]), spec_dflt(bittree_next_ge::schema))
+{
+    let fs = owned::program_fns([bittree_next_ge::ir]);
+    let rs = auto_infer_ranks(fs);
+    auto_spec_total(bittree_next_ge::schema, fs, rs, refl, refl, refl)
+}
+
+theorem bittree_prev_le_pres_total():
+    SpecTotal(spec_tys(bittree_prev_le::schema), spec_strs(bittree_prev_le::schema), owned::program_fns([bittree_prev_le::ir]), spec_dflt(bittree_prev_le::schema))
+{
+    let fs = owned::program_fns([bittree_prev_le::ir]);
+    let rs = auto_infer_ranks(fs);
+    auto_spec_total(bittree_prev_le::schema, fs, rs, refl, refl, refl)
+}
