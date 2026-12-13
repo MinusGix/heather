@@ -353,6 +353,13 @@ Prefer these over hand-written `j` motives:
   (or `f_reflects` by name), under `all_bit`'s λ too (`a.same(b) = True` →
   `a = b`); names go to witnesses and leftover parts in order
   (docs/tactics/goal-combinators.md, `invert h`).
+- **Keep inputs alongside checked outputs.** Import `list_annotate` and
+  use `xs.annotate(read)` for a reader `A → Option<B>`. For a successful
+  pass, `xs.annotate_success(read, ys, h)` gives the input list back in
+  order and proves the read at any member of `ys`. In the other direction,
+  use `ys.annotate_complete(read, all)`. One refusal suffices for
+  `xs.annotate_refused(read, x, bad, member)`. See the
+  [whole-source lexer](../lib/lang/lexer/lexer_payload.hthr).
 - **`split_all; all_goals { tactic }`:** splits nested `if`/`match` blockers in
   both goal **and** hypotheses, closing contradictory arms.
 - **`induct f(x̄)`:** functional induction along any structural or `decreases`
@@ -415,9 +422,12 @@ Prefer these over hand-written `j` motives:
 - **Known paths.** With `import solver_auto_path;`, use
   `rewrite by auto_path(call);` after exposing the relevant contract facts.
   For `a.unsigned_lt_bit(b)` supply `a < b`, `b <= a` or `a = b`. For
-  `a.eq_bit(b)` supply `a = b` or `a ≠ b`. Other tests need a Boolean
-  equation. The tactic orders coordinate equations, including pairs in
-  a conjunction. To expose a record's immediate fields, use
+  `a.eq_bit(b)` supply `a = b` or `a ≠ b`. Either comparison can use
+  `b = a` if there is no direct evidence. The selector follows `!`,
+  `&&` and `||` left to right. It stops when the left operand decides
+  the guard. Other tests need a Boolean equation. The tactic orders
+  coordinate equations, including pairs in a conjunction. To expose a
+  record's immediate fields, use
   `register def src: PathSource = PathSource(name_of(MyRecord));`.
   If several facts match, pick one explicitly with `import solver_path;`
   and `rewrite by follow_path(call, [hit, index]);`.

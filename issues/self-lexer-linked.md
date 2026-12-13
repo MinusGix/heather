@@ -6,7 +6,7 @@ area: heather-in-heather
 milestone: [self-lexer,nh-library]
 blocked-by: [heather-lexer-evaluated, native-library-exports-design]
 created: 2026-11-10
-updated: 2026-12-12
+updated: 2026-12-13
 ---
 
 Stage L3 of `docs/native/native-lexer-crypto-roadmap.md` §3: Heather's scanner,
@@ -78,3 +78,21 @@ checked-in artifact to `lib/lang/lexer.hthr`.
   The formal [value proofs](../lib/lang/lexer/lexer_values.hthr) are tracked
   under [[heather-lexer-evaluated]]. Names, holes, slots and numerical
   payloads still use the Rust reader.
+- 2026-12-13: [lex_numeral](../lib/lang/lexer/lexer_numeral.hthr) now reads whole,
+  width-suffixed and scaled numerals from scanner-validated spans under
+  `-Z lexer=linked`. It folds digits into little-endian 32-bit limbs,
+  checks the signed exponent's magnitude before adjusting for the point
+  and reports the first exponent digit on overflow. Rust pairs limbs for
+  `heather_numeral`, slices the width suffix and formats diagnostics.
+  [The differential tests](../crates/linked/tests/scanner.rs) cover boundary
+  sizes, carries, very long literals and exact error spans. The arithmetic
+  proofs live under [[heather-lexer-evaluated]]. Identifiers, holes and
+  argument slots remain on the Rust value path.
+- 2026-12-13: [lex_slot](../lib/lang/lexer/lexer_slot.hthr) supplies the linked CLI's
+  argument-slot index and exclusive overflow end. Rust distinguishes bare
+  `·` from explicit zero by the scanner's span and translates relative
+  offsets into source diagnostics. [Differential checks](../crates/linked/tests/scanner.rs)
+  cover adjacency, maximum index, long zero prefixes, overflow before more
+  digits, multibyte prefixes and recovery. See [[heather-lexer-evaluated]]
+  for composition and [[spec-total-constant-stride]] for the byte loop.
+  Identifiers and holes still use the Rust value reader on this path.

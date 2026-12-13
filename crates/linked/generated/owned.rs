@@ -30,6 +30,8 @@ linked!("cc_solve.s");
 linked!("cutsat_solve.s");
 linked!("snapshot_order.s");
 linked!("lex_escape_step.s");
+linked!("lex_numeral.s");
+linked!("lex_slot.s");
 
 // Each function as its code takes it: a sequence its address and its element
 // count. `unsafe`, because the certificate holds only where those are a
@@ -53,6 +55,20 @@ mod raw {
     }
     unsafe extern "sysv64" {
         pub unsafe fn lex_escape_step(state: u64, b: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn lex_numeral(out: *mut u64, out_len: u64, text: *const u8, text_len: u64) -> u64;
+    }
+    /// `lex_slot`'s two answer words, in RAX and RDX as System V returns a
+    /// structure of two words.
+    #[allow(non_camel_case_types)]
+    #[repr(C)]
+    pub struct lex_slot_answer {
+        pub first: u64,
+        pub second: u64,
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn lex_slot(text: *const u8, text_len: u64) -> lex_slot_answer;
     }
 }
 
@@ -202,4 +218,55 @@ pub fn lex_escape_step(state: u64, b: u64) -> u64 {
     //   the program has no guarded call (refused here otherwise), so it never
     //   exits the process. The room is the platform's to give.
     unsafe { raw::lex_escape_step(state, b) }
+}
+
+/// `owned fn lex_numeral` of `lib/lang/lexer/lexer_numeral.hthr`. STACK: 2152 bytes.
+pub fn lex_numeral(out: &mut [u64], text: &[u8]) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `out`, `text`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `out` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::lex_numeral(out.as_mut_ptr(), out.len() as u64, text.as_ptr(), text.len() as u64) }
+}
+
+/// `owned fn lex_slot` of `lib/lang/lexer/lexer_slot.hthr`. STACK: 504 bytes.
+pub fn lex_slot(text: &[u8]) -> (u64, u64) {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `text`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    let answer = unsafe { raw::lex_slot(text.as_ptr(), text.len() as u64) };
+    // A narrow answer comes back zero above its width: the cast
+    // keeps every bit.
+    (answer.first as u64, answer.second as u64)
 }

@@ -16,3 +16,5 @@ lib/native/solver/cc_native.hthr	cc_solve
 lib/native/solver/cutsat_native.hthr	cutsat_solve
 lib/native/solver/snapshot_native.hthr	snapshot_order
 lib/lang/lexer/lexer_escape.hthr	lex_escape_step
+lib/lang/lexer/lexer_numeral.hthr	lex_numeral
+lib/lang/lexer/lexer_slot.hthr	lex_slot

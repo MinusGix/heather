@@ -1,0 +1,40 @@
+// One scanner-validated argument slot. The middle dot is C2 B7 and
+// subscript digits are E2 82 80..89. Read only the digit's final byte.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import bitvec_resize;
+import loop;
+import owned;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+
+// A zero error end means success, including u64::MAX. On overflow
+// return the exclusive byte end of the first digit that does not fit.
+// Skip the two common UTF-8 prefix bytes of each subscript.
+owned fn lex_slot(text: List<u8>) → (index: u64, error_end: u64) {
+    let mut n: u64 = 0;
+    let mut bad: u64 = 0;
+    let mut skip: u64 = 2;
+    for i in 2..text.len_u64() {
+        if 0 < skip {
+            skip := skip - 1;
+        } else {
+            let digit = text.nth(i.toNat()).unwrap_or(0).as_u64() - 128;
+            if 1844674407370955161 < n || (n == 1844674407370955161 && 5 < digit) {
+                bad := i + 1;
+                break;
+            }
+            n := n * 10 + digit;
+            skip := 2;
+        }
+    }
+    (n, bad)
+}
+
+generate prove_spec_total("lex_slot", lex_slot::program);
