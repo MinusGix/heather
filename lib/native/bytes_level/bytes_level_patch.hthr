@@ -208,14 +208,159 @@ theorem evaluates(xs: List<Node>, blocks: Blocks, ok: words_ok(xs) = True, c: Co
     computes_run(xs, blocks, h.left, Bool::and_true_parts(nodes_total(xs), single_assignment(xs), h.right).left, c)
 }
 
-theorem WordPatch::sound(self p: WordPatch, l: Live, ok: p.accepts(l) = True,
-    x: words_ok(p.before) = True, y: words_ok(p.after) = True): LeafSim(l, computes(p.before), computes(p.after)) {
+// A skipped computation moves to the right across the remaining pattern.
+// Check ids, irrespective of width. The two computations may share inputs.
+fn Node::apart(self a, b: Node) → Bool {
+    missing(node_output(a).id, b.mentions()) && missing(node_output(b).id, a.reads())
+}
+
+theorem apart_value(a, b: Node, v: Valuation(), pure: b.pure() = True, away: missing(node_output(a).id, b.reads()) = True):
+    (w: Nat) → b.value(a.step(v))(w) = b.value(v)(w) {
+    λ w => b.value_reads(v, a.step(v), w, pure, λ u id mem =>
+        Valuation::set_other(v, node_output(a).id, a.value(v), u, id, λ eq =>
+            absent_mem(node_output(a).id, b.reads(), missing_absent(node_output(a).id, b.reads(), Bool::is_true_of_eq(away)), id, mem, sym(eq))))
+}
+
+theorem apart_steps(a, b: Node, v: Valuation(), pa: a.pure() = True, pb: b.pure() = True, apart: a.apart(b) = True):
+    Valuation::Same(b.step(a.step(v)), a.step(b.step(v))) {
+    let i = node_output(a).id;
+    let k = node_output(b).id;
+    let h = Bool::and_true_parts(missing(i, b.mentions()), missing(k, a.reads()), apart);
+    let diff = absent_mem(i, b.mentions(), missing_absent(i, b.mentions(), Bool::is_true_of_eq(h.left)), k, Inl(refl));
+    let no = Bool::and_true_parts(!i.same(k), missing(i, b.reads()), h.left);
+    λ w id => match id.eq_dec(i) {
+        Inl(e) => match id.eq_dec(k) {
+            Inl(f) => false_elim(diff(trans(sym(e), f))),
+            Inr(_) => trans(apart_value(b, a, v, pa, h.right, w), sym(j(sym(e), λ q _ => a.step(v)(w, q) = a.value(v)(w), Valuation::set_here(v, i, a.value(v), w)))),
+        },
+        Inr(ni) => match id.eq_dec(k) {
+            Inl(_) => sym(apart_value(a, b, v, pb, no.right, w)),
+            Inr(_) => sym(Valuation::set_other(v, i, a.value(v), w, id, ni)),
+        },
+    }
+}
+
+fn can_delay(n: Node, ns: List<Node>) → Bool {
+    match ns {
+        Nil => True,
+        Cons(k, rest) => k.pure() && (n.apart(k) && can_delay(n, rest)),
+    }
+}
+
+theorem delay_step(n: Node, ns: List<Node>, pure: n.pure() = True): can_delay(n, ns) = True → (v: Valuation()) →
+    Valuation::Same(eval_nodes(ns, n.step(v)), n.step(eval_nodes(ns, v))) {
+    match ns {
+        Nil => λ _ _ _ _ => refl,
+        Cons(k, rest) => λ ok v => {
+            let h = Bool::and_true_parts(k.pure(), n.apart(k) && can_delay(n, rest), ok);
+            let both = Bool::and_true_parts(n.apart(k), can_delay(n, rest), h.right);
+            let one = eval_nodes_same(rest, k.step(n.step(v)), n.step(k.step(v)), apart_steps(n, k, v, pure, h.left, both.left));
+            let more = delay_step(n, rest, pure, both.right, k.step(v));
+            λ w id => trans(more(w, id), one(w, id))
+        },
+    }
+}
+
+// The original order agrees at every width with running the selected
+// nodes first, then the skipped nodes in their original relative order.
+record Schedule(core: List<Node>) {
+    original: List<Node>,
+    skipped: List<Node>,
+    same: (v: Valuation()) → Valuation::Same(eval_nodes(original, v), eval_nodes(skipped, eval_nodes(core, v))),
+}
+
+fn Schedule::take({core: List<Node>}, self s: Schedule(core), n: Node) → Schedule(Cons(n, core)) {
+    Schedule(Cons(n, s.original), s.skipped, λ v => s.same(n.step(v)))
+}
+
+fn Schedule::delay({core: List<Node>}, self s: Schedule(core), n: Node, pure: n.pure() = True, ok: can_delay(n, core) = True) → Schedule(core) {
+    Schedule(Cons(n, s.original), Cons(n, s.skipped), λ v => {
+        let later = eval_nodes_same(s.skipped, eval_nodes(core, n.step(v)), n.step(eval_nodes(core, v)), delay_step(n, core, pure, ok, v));
+        λ w id => trans(later(w, id), s.same(n.step(v), w, id))
+    })
+}
+
+record Selection(xs: List<Instr>, core: List<Node>) {
+    schedule: Schedule(core),
+    rest: List<Instr>,
+    found: xs = computes(schedule.original) ++ rest,
+}
+
+// Search is untrusted. Re-read each node, checking widths, constants
+// and repeated operands. Spend the same bounded skip budget across
+// the whole match and never cross an effect or a partial operation.
+fn select_words(xs: List<Instr>, core: List<Node>, budget: Nat) → Option<Selection(xs, core)> {
+    match xs {
+        Nil => match core { Nil => Some(Selection(Schedule([], [], λ _ _ _ => refl), [], refl)), _ => None },
+        Cons(x, rest) => match core {
+            Nil => Some(Selection(Schedule([], [], λ _ _ _ => refl), Cons(x, rest), refl)),
+            Cons(k, more) => match x {
+                Compute(n) => match eq: n.same(k) {
+                    True => match select_words(rest, more, budget) {
+                        None => None,
+                        Some(t) => Some(Selection(t.schedule.take(k), t.rest,
+                            eq2(λ (a: Node) (b: List<Instr>) => Cons(Compute(a), b), n.same_sound(k, eq), t.found))),
+                    },
+                    False => match budget {
+                        Zero => None,
+                        Succ(fuel) => match ok: n.pure() && (n.total() && can_delay(n, Cons(k, more))) {
+                            False => None,
+                            True => match select_words(rest, Cons(k, more), fuel) {
+                                None => None,
+                                Some(t) => {
+                                    let h = Bool::and_true_parts(n.pure(), n.total() && can_delay(n, Cons(k, more)), ok);
+                                    let delay = Bool::and_true_parts(n.total(), can_delay(n, Cons(k, more)), h.right);
+                                    Some(Selection(t.schedule.delay(n, h.left, delay.right), t.rest,
+                                        cong_fn(λ (ys: List<Instr>) => Cons(Compute(n), ys), t.found)))
+                                },
+                            },
+                        },
+                    },
+                },
+                _ => None,
+            },
+        },
+    }
+}
+
+fn Schedule::allowed({core: List<Node>}, self s: Schedule(core), l: Live) → Bool {
+    (nodes_pure(s.original) && nodes_total(s.original)) &&
+        ((nodes_pure(s.skipped) && nodes_total(s.skipped)) && instrs_closed(computes(s.skipped), l))
+}
+
+// Compare the core runs using the patch proof. Then execute the skipped
+// nodes with their ordinary live-view obligations. Their reads are part
+// of the frame, so they cannot silently consume a changed scratch word.
+theorem WordPatch::sound(self p: WordPatch, s: Schedule(p.before), l: Live, ok: p.accepts(l) = True,
+    x: words_ok(p.before) = True, y: words_ok(p.after) = True, allowed: s.allowed(l) = True):
+    LeafSim(l, computes(s.original), computes(p.after) ++ computes(s.skipped)) {
+    let safe = nodes_pure(s.skipped) && nodes_total(s.skipped);
+    let closed = instrs_closed(computes(s.skipped), l);
+    let h = Bool::and_true_parts(nodes_pure(s.original) && nodes_total(s.original), safe && closed, allowed);
+    let old = Bool::and_true_parts(nodes_pure(s.original), nodes_total(s.original), h.left);
+    let tail = Bool::and_true_parts(safe, closed, h.right);
+    let extra = Bool::and_true_parts(nodes_pure(s.skipped), nodes_total(s.skipped), tail.left);
     λ blocks a b agree => {
-        let same: ConfigAgree(l, evaluated(p.before, a), evaluated(p.after, b)) = ConfigAgree(
+        let u = evaluated(p.before, a);
+        let v = evaluated(p.after, b);
+        let core: ConfigAgree(l, u, v) = ConfigAgree(
             LocalsAgree(p.frame(l, a.locals, b.locals, agree.locals, ok, evaluated_holds(p.before, a.locals.words, x),
                 evaluated_holds(p.after, b.locals.words, y)), agree.locals.refs), agree.memory, agree.io);
-        rewrite evaluates(p.before, blocks, x, a), evaluates(p.after, blocks, y, b);
-        same
+        let done: Related<Config>(config_agree(l), Some(evaluated(s.skipped, u)), Some(evaluated(s.skipped, v))) = {
+            rewrite sym(computes_run(s.skipped, blocks, extra.left, extra.right, u)), sym(computes_run(s.skipped, blocks, extra.left, extra.right, v));
+            run_instrs_agrees(l, blocks, computes(s.skipped), tail.right, u, v, core)
+        };
+        let applied: ConfigAgree(l, evaluated(s.skipped, u), evaluated(s.skipped, v)) = done;
+        let same: ConfigAgree(l, evaluated(s.original, a), evaluated(s.skipped, v)) = ConfigAgree(
+            LocalsAgree(λ w id has => trans(applied.locals.words(w, id, has), s.same(a.locals.words, w, id)), applied.locals.refs),
+            applied.memory, applied.io);
+        rewrite computes_run(s.original, blocks, old.left, old.right, a), run_instrs_append(blocks, computes(p.after), computes(s.skipped), b),
+            evaluates(p.after, blocks, y, b);
+        let finish: Related<Config>(config_agree(l), Some(evaluated(s.original, a)), run_instrs(blocks, computes(s.skipped), v)) = {
+            rewrite computes_run(s.skipped, blocks, extra.left, extra.right, v);
+            same
+        };
+        finish
     }
 }
 
@@ -224,22 +369,28 @@ theorem WordPatch::sound(self p: WordPatch, l: Live, ok: p.accepts(l) = True,
 // widths, constants and repeated operands, before using its theorem.
 record WordPass { recognize: List<Instr> → Option<WordPatch> }
 
-record Window(xs: List<Instr>) {
-    left: List<Instr>,
-    patch: WordPatch,
-    right: List<Instr>,
-    found: xs = left ++ (computes(patch.before) ++ right),
-}
+// Total number of extra computations accepted in one proposal.
+def word_skip_budget: Nat = 8;
 
-fn starts_with(ns: List<Node>, xs: List<Instr>) → Option<Exists<List<Instr>>(λ tail => xs = computes(ns) ++ tail)> {
-    match ns {
-        Nil => Some(Exists(xs, refl)),
-        Cons(n, more) => match xs {
-            Cons(Compute(k), rest) => match eq: k.same(n) {
-                False => None,
-                True => match starts_with(more, rest) {
-                    None => None,
-                    Some(t) => Some(Exists(t.witness, eq2(λ (a: Node) (b: List<Instr>) => Cons(Compute(a), b), k.same_sound(n, eq), t.proof))),
+// Bounded, greedy search for passes that capture operand ids. The
+// first instruction anchors the match. Each subsequent step supplies a
+// predicate and can capture an extra word (for example an OR operand).
+// Selection independently rechecks the whole proposed subsequence.
+record WordCursor { rest: List<Instr>, budget: Nat }
+record WordHit { id: Nat, arg: Nat, next: WordCursor }
+
+fn seek_word(xs: List<Instr>, budget: Nat, capture: Node → Option<Nat>) → Option<WordHit> {
+    match xs {
+        Nil => None,
+        Cons(x, rest) => match x {
+            Compute(n) => match capture(n) {
+                Some(arg) => Some(WordHit(node_output(n).id, arg, WordCursor(rest, budget))),
+                None => match budget {
+                    Zero => None,
+                    Succ(fuel) => match n.pure() && n.total() {
+                        False => None,
+                        True => seek_word(rest, fuel, capture),
+                    },
                 },
             },
             _ => None,
@@ -247,14 +398,26 @@ fn starts_with(ns: List<Node>, xs: List<Instr>) → Option<Exists<List<Instr>>(�
     }
 }
 
+fn WordCursor::seek(self c: WordCursor, capture: Node → Option<Nat>) → Option<WordHit> {
+    seek_word(c.rest, c.budget, capture)
+}
+
+record Window(xs: List<Instr>) {
+    left: List<Instr>,
+    patch: WordPatch,
+    schedule: Schedule(patch.before),
+    right: List<Instr>,
+    found: xs = left ++ (computes(schedule.original) ++ right),
+}
+
 fn try_words(passes: List<WordPass>, xs: List<Instr>) → Option<Window(xs)> {
     match passes {
         Nil => None,
         Cons(pass, more) => match pass.recognize(xs) {
             None => try_words(more, xs),
-            Some(p) => match starts_with(p.before, xs) {
+            Some(p) => match select_words(xs, p.before, word_skip_budget) {
                 None => try_words(more, xs),
-                Some(t) => Some(Window([], p, t.witness, t.proof)),
+                Some(t) => Some(Window([], p, t.schedule, t.rest, t.found)),
             },
         },
     }
@@ -267,7 +430,7 @@ fn window(passes: List<WordPass>, xs: List<Instr>) → Option<Window(xs)> {
             Some(w) => Some(w),
             None => match window(passes, rest) {
                 None => None,
-                Some(w) => Some(Window(Cons(x, w.left), w.patch, w.right, cong_fn(λ (ys: List<Instr>) => Cons(x, ys), w.found))),
+                Some(w) => Some(Window(Cons(x, w.left), w.patch, w.schedule, w.right, cong_fn(λ (ys: List<Instr>) => Cons(x, ys), w.found))),
             },
         },
     }
@@ -312,8 +475,11 @@ fn propose_leaf(passes: List<WordPass>, xs: List<Instr>) → Proposal(Leaf(xs)) 
         }),
         Some(w) => {
             let p = w.patch;
-            let next = w.left ++ (computes(p.after) ++ w.right);
-            Proposal(True, patch_reads(w.left) ++ (p.inputs.map(λ (i: Nat) => View(64, i)) ++ patch_reads(w.right)), λ l =>
+            let s = w.schedule;
+            let extra = computes(s.skipped);
+            let replacement = computes(p.after) ++ extra;
+            let next = w.left ++ (replacement ++ w.right);
+            Proposal(True, patch_reads(w.left) ++ (p.inputs.map(λ (i: Nat) => View(64, i)) ++ (patch_reads(extra) ++ patch_reads(w.right))), λ l =>
                 match ok: p.accepts(l) {
                     False => None,
                     True => match x: words_ok(p.before) {
@@ -324,11 +490,15 @@ fn propose_leaf(passes: List<WordPass>, xs: List<Instr>) → Proposal(Leaf(xs)) 
                                 False => None,
                                 True => match b: instrs_closed(w.right, l) {
                                     False => None,
-                                    True => {
-                                        let proof = leaf_then(l, w.left, w.left, computes(p.before) ++ w.right, computes(p.after) ++ w.right,
-                                            leaf_sim_same(l, w.left, a), leaf_then(l, computes(p.before), computes(p.after), w.right, w.right,
-                                                p.sound(l, ok, x, y), leaf_sim_same(l, w.right, b)));
-                                        Some(BodyEdit(Leaf(next), Exists(next, ⟨refl, j(sym(w.found), λ old _ => LeafSim(l, old, next), proof)⟩)))
+                                    True => match c: s.allowed(l) {
+                                        False => None,
+                                        True => {
+                                            let original = computes(s.original);
+                                            let proof = leaf_then(l, w.left, w.left, original ++ w.right, replacement ++ w.right,
+                                                leaf_sim_same(l, w.left, a), leaf_then(l, original, replacement, w.right, w.right,
+                                                    p.sound(s, l, ok, x, y, c), leaf_sim_same(l, w.right, b)));
+                                            Some(BodyEdit(Leaf(next), Exists(next, ⟨refl, j(sym(w.found), λ old _ => LeafSim(l, old, next), proof)⟩)))
+                                        },
                                     },
                                 },
                             },

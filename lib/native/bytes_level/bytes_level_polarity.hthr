@@ -167,32 +167,81 @@ fn Polarity::patch(self p: Polarity) → WordPatch {
     WordPatch(p.old(), p.new(), [p.d, p.e, p.x, p.y, p.v], [p.plus, p.minus, p.result, p.out], Polarity::same(p))
 }
 
-// The overlapping AND and shift share the first OR. Keep this second
-// use available for ordinary rules. The checker tests the entire graph,
-// so recognition only needs to extract names and a cheap discriminator.
+// Follow def-use edges so an unrelated instruction with the same
+// opcode need not hide the next use. Selection checks all widths and
+// operands, including the ids captured by this recognizer.
+fn capture_if(ok: Bool, arg: Nat := 0) → Option<Nat> { match ok { True => Some(arg), False => None } }
+
+fn WordCursor::literal(self c: WordCursor, value: Nat) → Option<WordHit> {
+    c.seek(λ n => match n { Const(_, _, v) => capture_if(v.same(value)), _ => None })
+}
+
+fn WordCursor::invert(self c: WordCursor, id, ones: Nat) → Option<WordHit> {
+    c.seek(λ n => match n { BitXor(_, _, a, b) => capture_if(a.same(id) && b.same(ones)), _ => None })
+}
+
+fn WordCursor::with_right(self c: WordCursor, id: Nat) → Option<WordHit> {
+    c.seek(λ n => match n { BitOr(_, _, a, b) => capture_if(b.same(id), arg := a), _ => None })
+}
+
+fn WordCursor::shift_one(self c: WordCursor, id: Nat) → Option<WordHit> {
+    c.seek(λ n => match n { ShiftLeft(_, _, a, k) => capture_if(a.same(id) && k.same(1)), _ => None })
+}
+
+record FilledMask { joined: WordHit, shifted: Nat, low: Nat, plus: WordHit }
+
+fn filled_mask(inv: WordHit) → Option<FilledMask> {
+    inv.next.with_right(inv.id).and_then(λ joined =>
+    joined.next.shift_one(joined.id).and_then(λ shifted =>
+    shifted.next.literal(1).and_then(λ low =>
+    low.next.seek(λ n => match n {
+        BitOr(_, _, a, b) => capture_if(a.same(shifted.id) && b.same(low.id)), _ => None,
+    }).map(λ plus => FilledMask(joined, shifted.id, low.id, plus)))))
+}
+
+record InvertedUnion { union_id: Nat, v: Nat, full: Nat, result: WordHit }
+
+fn WordCursor::inverted_union(self c: WordCursor, plus: Nat) → Option<InvertedUnion> {
+    c.with_right(plus).and_then(λ u =>
+    u.next.literal(0xffffffffffffffff).and_then(λ full =>
+    full.next.invert(u.id, full.id).map(λ result => InvertedUnion(u.id, u.arg, full.id, result))))
+}
+
+fn short_mask(c: WordCursor, ones: Nat) → Option<WordPatch> {
+    c.seek(λ n => match n { BitXor(_, _, t, b) => capture_if(b.same(ones), arg := t), _ => None }).and_then(λ inv =>
+    filled_mask(inv).and_then(λ m =>
+    m.plus.next.inverted_union(m.plus.id).map(λ u =>
+        MaskUse(inv.arg, m.joined.arg, u.v, ones, inv.id, m.joined.id, m.shifted, m.low, m.plus.id, u.union_id, u.full, u.result.id).patch())))
+}
+
+// The overlapping AND and shift share the first OR.
+record Overlap { both: Nat, minus: WordHit }
+
+fn WordCursor::overlap(self c: WordCursor, x, pair: Nat) → Option<Overlap> {
+    c.seek(λ n => match n {
+        BitAnd(_, _, a, b) => capture_if(a.same(x) && b.same(pair)), _ => None,
+    }).and_then(λ both => both.next.shift_one(both.id).map(λ minus => Overlap(both.id, minus)))
+}
+
+fn shared_mask(c: WordCursor, pair, d, e: Nat) → Option<WordPatch> {
+    c.seek(λ n => match n { BitOr(_, _, a, x) => capture_if(a.same(pair), arg := x), _ => None }).and_then(λ mask =>
+    mask.next.literal(0xffffffffffffffff).and_then(λ ones =>
+    ones.next.invert(mask.id, ones.id).and_then(λ inv =>
+    filled_mask(inv).and_then(λ m =>
+    m.plus.next.overlap(mask.arg, pair).and_then(λ o =>
+    o.minus.next.inverted_union(m.plus.id).and_then(λ u =>
+    u.result.next.seek(λ n => match n {
+        BitOr(_, _, a, b) => capture_if(a.same(o.minus.id) && b.same(u.result.id)), _ => None,
+    }).map(λ out => Polarity(d, e, mask.arg, m.joined.arg, u.v, pair, mask.id, ones.id, inv.id, m.joined.id,
+        m.shifted, m.low, m.plus.id, o.both, o.minus.id, u.union_id, u.full, u.result.id, out.id).patch())))))))
+}
+
 fn choose_polarity(xs: List<Instr>) → Option<WordPatch> {
     match xs {
-        Cons(Compute(BitOr(_, pair, d, e)), Cons(Compute(BitOr(_, mask, _, x)), tail)) => match tail {
-            Cons(Compute(Const(_, ones, _)), Cons(Compute(BitXor(_, inv, _, _)), Cons(Compute(BitOr(_, joined, y, _)), rest))) => match rest {
-                Cons(Compute(ShiftLeft(_, shifted, _, _)), Cons(Compute(Const(_, low, _)), Cons(Compute(BitOr(_, plus, _, _)), more))) => match more {
-                    Cons(Compute(BitAnd(_, both, _, _)), Cons(Compute(ShiftLeft(_, minus, _, _)), Cons(Compute(BitOr(_, u, v, _)), last))) => match last {
-                        Cons(Compute(Const(_, full, _)), Cons(Compute(BitXor(_, result, _, _)), Cons(Compute(BitOr(_, out, _, _)), _))) =>
-                            Some(Polarity(d, e, x, y, v, pair, mask, ones, inv, joined, shifted, low, plus, both, minus, u, full, result, out).patch()),
-                        _ => None,
-                    },
-                    _ => None,
-                },
-                _ => None,
-            },
-            _ => None,
-        },
-        Cons(Compute(Const(_, ones, _)), Cons(Compute(BitXor(_, inv, t, _)), Cons(Compute(BitOr(_, joined, y, _)), rest))) => match rest {
-            Cons(Compute(ShiftLeft(_, shifted, _, _)), Cons(Compute(Const(_, low, _)), Cons(Compute(BitOr(_, plus, _, _)), more))) => match more {
-                Cons(Compute(BitOr(_, u, v, _)), Cons(Compute(Const(_, full, _)), Cons(Compute(BitXor(_, result, _, _)), _))) =>
-                    Some(MaskUse(t, y, v, ones, inv, joined, shifted, low, plus, u, full, result).patch()),
-                _ => None,
-            },
-            _ => None,
+        Cons(Compute(BitOr(_, pair, d, e)), rest) => shared_mask(WordCursor(rest, word_skip_budget), pair, d, e),
+        Cons(Compute(Const(_, ones, v)), rest) => match v.same(0xffffffffffffffff) {
+            True => short_mask(WordCursor(rest, word_skip_budget), ones),
+            False => None,
         },
         _ => None,
     }

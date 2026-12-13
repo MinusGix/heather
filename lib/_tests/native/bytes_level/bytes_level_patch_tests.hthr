@@ -58,3 +58,52 @@ theorem check_site(): owned_base(Program([block([BitAnd(64, 11, 0, 1)])]), True)
 theorem share_small_patch(): stage_input(block(simple().old()), True, False) = Some(block(simple().old())) { refl }
 theorem skip_small_miss(): stage_input(block([]), True, False) = None { refl }
 theorem skip_disabled_patch(): stage_input(block(simple().old()), False, False) = None { refl }
+
+// Two independent gaps in the short form. Both share inputs with the
+// patch. The second uses the first and has the opcode being sought.
+fn interleave(ns: List<Node>, at: Nat, extra: List<Node>) → List<Node> {
+    ns.take(at) ++ (extra ++ ns.drop(at))
+}
+
+fn observed(ns: List<Node>) → Routine {
+    Routine([], Leaf(computes(ns)), [Typed(8, WordKind), Typed(11, WordKind), Typed(14, WordKind)])
+}
+
+theorem delayed_chain(): observed(interleave(interleave(simple().old(), 6, [BitOr(64, 14, 13, 2)]), 1, [Add(64, 13, 0, 1)]))
+    .patched([mask_polarity]) = observed(simple().new() ++ [Add(64, 13, 0, 1), BitOr(64, 14, 13, 2)]) { refl }
+
+fn shared() → Polarity { Polarity(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18) }
+fn shared_block(ns: List<Node>) → Routine {
+    Routine([], Leaf(computes(ns)), [Typed(12, WordKind), Typed(14, WordKind), Typed(17, WordKind), Typed(18, WordKind), Typed(20, WordKind)])
+}
+
+theorem shared_gaps(): shared_block(interleave(interleave(shared().old(), 9, [ShiftLeft(64, 20, 19, 1)]), 1, [BitOr(64, 19, 0, 2)]))
+    .patched([mask_polarity]) = shared_block(shared().new() ++ [BitOr(64, 19, 0, 2), ShiftLeft(64, 20, 19, 1)]) { refl }
+
+// No read, write or output dependence may be reversed, even at a
+// different width. A read of an earlier scratch would escape the patch.
+fn gap(n: Node) → Routine { block(interleave(simple().old(), 3, [n])) }
+theorem reads_later_write(): gap(BitAnd(32, 13, 6, 2)).try_words([mask_polarity]) = None { refl }
+theorem writes_later_read(): gap(Const(64, 2, 7)).try_words([mask_polarity]) = None { refl }
+theorem writes_later_write(): gap(Const(64, 11, 7)).try_words([mask_polarity]) = None { refl }
+theorem reads_earlier_scratch(): gap(Add(64, 13, 4, 2)).try_words([mask_polarity]) = None { refl }
+theorem no_division_gap(): gap(Apply(UDiv, 64, 13, 0, 1)).try_words([mask_polarity]) = None { refl }
+theorem no_read_gap(): gap(BufferLoad(13, 0, 1)).try_words([mask_polarity]) = None { refl }
+theorem no_store_gap(): window([mask_polarity], computes(simple().old().take(3)) ++
+    Cons(Store(8, 64, 15, 1), computes(simple().old().drop(3)))) = None { refl }
+
+// Passes that always propose the patch still go through selection.
+// Neither effects nor an over-budget gap can bypass the checker.
+fn fillers() → List<Node> {
+    [Const(64, 20, 2), Const(64, 21, 2), Const(64, 22, 2), Const(64, 23, 2),
+     Const(64, 24, 2), Const(64, 25, 2), Const(64, 26, 2), Const(64, 27, 2)]
+}
+theorem at_budget(): block(interleave(simple().old(), 4, fillers())).patched([mask_polarity]) =
+    block(simple().new() ++ fillers()) { refl }
+fn too_many() → List<Instr> {
+    computes(interleave(interleave(simple().old(), 6, fillers()), 2, [Const(64, 28, 2)]))
+}
+theorem over_budget_search(): choose_polarity(too_many()) = None { refl }
+theorem over_budget_check(): try_words([off_target], too_many()) = None { refl }
+theorem unchecked_division_refused(): gap(Apply(UDiv, 64, 13, 0, 1)).try_words([off_target]) = None { refl }
+theorem unchecked_read_refused(): gap(BufferLoad(13, 0, 1)).try_words([off_target]) = None { refl }
