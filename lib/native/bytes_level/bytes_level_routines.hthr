@@ -1249,7 +1249,13 @@ theorem Instr::emit_grows(self instr: Instr, saves: Nat, prog: Prog, file: File,
                 None => trivial,
                 Some(destination) => match file.find(Held(place, Word)) {
                     None => match bytes.eq_dec(8) {
-                        Inr(_) => trivial,
+                        Inr(_) => match bytes.eq_dec(1) {
+                            Inr(_) => trivial,
+                            Inl(_) => match file.indexed_byte_at(place) {
+                                None => trivial,
+                                Some(addr) => prog.within_then(0, asm_indexed_byte_load(IndexedByteLoad(destination, addr.base, addr.index))),
+                            },
+                        },
                         Inl(_) => match file.indexed_at(place) {
                             None => trivial,
                             Some(addr) => prog.within_then(0, asm_indexed_load(IndexedWordLoad(destination, addr.base, addr.index))),

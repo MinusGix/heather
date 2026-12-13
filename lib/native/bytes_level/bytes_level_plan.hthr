@@ -580,15 +580,19 @@ fn plan_scale(cx: PlanCx, file: File, i: Instr, id: Nat, rest: List<Instr>, k: R
     }
 }
 
-// The address can disappear as well when the only consumer is an
-// eight-byte read and the folded index has exactly the scale it needs.
+// Defer an address used only by the next load. The lowering checks
+// the available registers and scale at the requested access width.
 fn plan_indexed(cx: PlanCx, file: File, i: Instr, id: Nat, rest: List<Instr>, k: Reads()) → Option<Plan> {
     match rest {
-        Cons(Load(bytes, _, _, place), tail) => match cx.fold && (bytes.same(8) && (place.same(id) && !reads_has(plan_after(k, plan_instrs_reads(tail)), id))) {
+        Cons(Load(bytes, _, _, place), tail) => match cx.fold && (bytes.same(1) || bytes.same(8)) &&
+            place.same(id) && !reads_has(plan_after(k, plan_instrs_reads(tail)), id) {
             False => None,
             True => match emit_instrs(cx.saves, Start, file, [i], [Folded], 0) {
                 None => None,
-                Some(out) => out.file.indexed_at(id).map(λ _ => Plan([Folded], out.file)),
+                Some(out) => match bytes.same(1) {
+                    True => out.file.indexed_byte_at(id).map(λ _ => Plan([Folded], out.file)),
+                    False => out.file.indexed_at(id).map(λ _ => Plan([Folded], out.file)),
+                },
             },
         },
         _ => None,

@@ -814,3 +814,23 @@ fn bit_places(later, escape: List<Nat>) → Option<List<Place>> {
 theorem dead_bit_folded(): bit_places([], []) = Some([Folded]) { refl }
 theorem live_bit_placed(): bit_places([1], []) = Some([Into(Rcx)]) { refl }
 theorem escaping_bit_placed(): bit_places([], [1]) = Some([Into(Rcx)]) { refl }
+
+// Only a single-use, unscaled byte address can disappear into MOVZX.
+fn byte_lookup(tail: List<Instr>) → Program {
+    Program([Routine([ref_id(0), word_id(1)], Leaf([Offset(2, 0, 1), Load(1, 64, 3, 2)] ++ tail), [word_id(3)])])
+}
+
+theorem plan_indexed_byte(): folds(byte_lookup([])) = Some(1) { refl }
+theorem plan_indexed_byte_lowers(): byte_lookup([]).lower_planned().is_some() = True { refl }
+theorem live_byte_address(): folds(byte_lookup([Store(1, 64, 2, 3)])) = Some(0) { refl }
+theorem scaled_byte_offset(): folds(lookup_plan(3, 1, [])) = Some(1) { refl }
+
+// A known sum alone cannot justify the addressing mode.
+fn byte_address_in(base, index: Gpr) → Bool {
+    File::empty().write(base, Some(Held(0, Word))).write(index, Some(Held(1, Word)))
+        .know(SumOf(2, 0, 1)).indexed_byte_at(2).is_some()
+}
+theorem byte_sum_r12_index(): byte_address_in(Rdi, R12) = True { refl }
+theorem byte_sum_needs_displacement(): byte_address_in(R13, Rcx) = False { refl }
+theorem byte_sum_no_stack_index(): byte_address_in(Rdi, Rsp) = False { refl }
+theorem byte_sum_lost_base(): byte_address_in(Rdi, Rdi) = False { refl }

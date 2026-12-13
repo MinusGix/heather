@@ -489,19 +489,23 @@ theorem load_word_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_ou
 // A folded address becomes a memory operand only when its operands
 // are both still present. The instruction itself reads them before
 // writing its destination, so either input can be reused.
-record WordAddress(file: File, place: Nat) {
+fn scaled_offset(scale: Scale, x: BitVec(64)) → BitVec(64) {
+    match scale { Times1 => x, _ => x.shift_left(scale.shift()) }
+}
+
+record IndexedAddress(file: File, place: Nat, scale: Scale) {
     base: SibBase,
     index: SibIndex,
-    reads: (v: Valuation()) → (g: Gprs) → file.Represents(v, g) → (d: Gpr) →
-        v(64, place) = indexed_address(IndexedWordLoad(d, base, index), g),
+    reads: (v: Valuation()) → (g: Gprs) → file.Represents(v, g) →
+        v(64, place) = read_gpr(base.gpr(), g).add(scaled_offset(scale, read_gpr(index.gpr(), g))),
 }
 
 theorem sib_index_reads(r: Gpr): r.sib_index().All(λ (i: SibIndex) => r = i.gpr()) {
     match r { Rsp => trivial, _ => refl }
 }
 
-fn File::word_address(self file: File, place, base, source: Nat,
-    sum: (v: Valuation()) → KnownHold(v, file.known) → v(64, place) = v(64, base).add(v(64, source).shift_left(3))) → Option<WordAddress(file, place)> {
+fn File::indexed_address_of(self file: File, place, base, source: Nat, scale: Scale,
+    sum: (v: Valuation()) → KnownHold(v, file.known) → v(64, place) = v(64, base).add(scaled_offset(scale, v(64, source)))) → Option<IndexedAddress(file, place, scale)> {
     match file.find(Held(base, Word)) {
         None => None,
         Some(a) => match enc: a.register.sib_base() {
@@ -510,8 +514,8 @@ fn File::word_address(self file: File, place, base, source: Nat,
                 None => None,
                 Some(x) => match idx: x.register.sib_index() {
                     None => None,
-                    Some(i) => Some(WordAddress(b, i, λ v g rep d => trans(sum(v, rep.right),
-                        rewrite_both(λ (l: BitVec(64)) (r: BitVec(64)) => l.add(r.shift_left(3)),
+                    Some(i) => Some(IndexedAddress(b, i, λ v g rep => trans(sum(v, rep.right),
+                        rewrite_both(λ (l: BitVec(64)) (r: BitVec(64)) => l.add(scaled_offset(scale, r)),
                             trans(a.at.rep(v, g, rep), cong_fn(λ (r: Gpr) => read_gpr(r, g),
                                 a.register.sib_base().all_some(λ (sb: SibBase) => a.register = sb.gpr(), b, enc, sib_base_reads(a.register)))),
                             trans(x.at.rep(v, g, rep), cong_fn(λ (r: Gpr) => read_gpr(r, g),
@@ -522,14 +526,14 @@ fn File::word_address(self file: File, place, base, source: Nat,
     }
 }
 
-fn File::indexed_at(self file: File, place: Nat) → Option<WordAddress(file, place)> {
-    (match file.known as λ ks => ((v: Valuation()) → KnownHold(v, file.known) → KnownHold(v, ks)) → Option<WordAddress(file, place)> {
+fn File::indexed_at(self file: File, place: Nat) → Option<IndexedAddress(file, place, Times8)> {
+    (match file.known as λ ks => ((v: Valuation()) → KnownHold(v, file.known) → KnownHold(v, ks)) → Option<IndexedAddress(file, place, Times8)> {
         Cons(SumOf(id, base, amount), Cons(Scaled(other, source, Times8), _)) => λ get =>
             match address: id.same(place) {
                 False => None,
                 True => match index: other.same(amount) {
                     False => None,
-                    True => file.word_address(place, base, source, λ v h =>
+                    True => file.indexed_address_of(place, base, source, Times8, λ v h =>
                         trans(j(id.same_sound(place, address), λ n _ => v(64, n) = v(64, base).add(v(64, amount)), get(v, h).left),
                             cong_fn(λ (x: BitVec(64)) => v(64, base).add(x),
                                 j(other.same_sound(amount, index), λ n _ => v(64, n) = v(64, source).shift_left(3), get(v, h).right.left)))),
@@ -539,9 +543,54 @@ fn File::indexed_at(self file: File, place: Nat) → Option<WordAddress(file, pl
     })(λ _ h => h)
 }
 
+// A byte uses the actual offset register. A deferred shift without
+// that register cannot be silently interpreted as an unscaled index.
+fn File::indexed_byte_at(self file: File, place: Nat) → Option<IndexedAddress(file, place, Times1)> {
+    (match file.known as λ ks => ((v: Valuation()) → KnownHold(v, file.known) → KnownHold(v, ks)) → Option<IndexedAddress(file, place, Times1)> {
+        Cons(SumOf(id, base, amount), _) => λ get => match address: id.same(place) {
+            False => None,
+            True => file.indexed_address_of(place, base, amount, Times1, λ v h =>
+                j(id.same_sound(place, address), λ n _ => v(64, n) = v(64, base).add(v(64, amount)), get(v, h).left)),
+        },
+        _ => λ _ => None,
+    })(λ _ h => h)
+}
+
+theorem load_indexed_byte_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+    spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog,
+    file: File, view, output, place: Nat, destination: Gpr, addr: IndexedAddress(file, place, Times1),
+    apart: destination.apart(body_kept(saves)).IsTrue(), placement: List<Place>, names: Nat, heap: Heap):
+    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 1, view, output, place), heap, heap,
+        Emitted(At(prog, 0, asm_indexed_byte_load(IndexedByteLoad(destination, addr.base, addr.index))), file.write(destination, Some(Held(output, view_kind(view)))), placement, names)) {
+    let load = IndexedByteLoad(destination, addr.base, addr.index);
+    let out_file = file.write(destination, Some(Held(output, view_kind(view))));
+    let facts = Loads(spans, values, heap, 1, view, output, place);
+    ⟨prog.within_then(0, asm_indexed_byte_load(load)),
+     λ within => site.moves_indexed_byte_load(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, load, within.proof,
+        HeapPre<M>(saves, stack, spans, values, d, s0, file, facts, heap),
+        λ (t: MachineState<M>) => out_file.Represents(values, t.gprs) ∧ stack.TrailedBy(saves, spans, heap_in<M>(site.data, spans), d, s0, heap, t),
+        λ s held => {
+            let loads = held.left.right;
+            let loc = loads.witness;
+            let bytes = loads.proof.right.witness;
+            let read = loads.proof.right.proof.left;
+            let inj: Injected<M>(site.data, spans, heap, s.memory) = held.right.right.right;
+            let got = inj.byte_read(loc, bytes, read);
+            let at = trans(sym(addr.reads(values, s.gprs, held.left.left)), loads.proof.left);
+            let low = loan.below(loc, 1, got.left);
+            let byte = byte_at(bytes, 0);
+            Exists(byte, ⟨j(sym(at), λ x _ => x.toNat() < Nat::pow(2, 47), omega(low)),
+                ⟨j(sym(at), λ x _ => site.data.read(s.memory, x) = Some(byte), got.right),
+                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, view_kind(view), byte.zero_extend(56),
+                    apart, s, s.flags, next_rip(s.rip, 5), held.left.left, held.right,
+                    j(word_of_one(bytes, heap.read_bytes_len(loc, 1, bytes, read)), λ x _ => Held(output, view_kind(view)).Rep(values, x),
+                        loads.proof.right.proof.right))⟩⟩)
+        })⟩
+}
+
 theorem load_indexed_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog,
-    file: File, view, output, place: Nat, destination: Gpr, addr: WordAddress(file, place),
+    file: File, view, output, place: Nat, destination: Gpr, addr: IndexedAddress(file, place, Times8),
     apart: destination.apart(body_kept(saves)).IsTrue(), placement: List<Place>, names: Nat, heap: Heap):
     EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 8, view, output, place), heap, heap,
         Emitted(At(prog, 0, asm_indexed_load(IndexedWordLoad(destination, addr.base, addr.index))), file.write(destination, Some(Held(output, view_kind(view)))), placement, names)) {
@@ -559,7 +608,7 @@ theorem load_indexed_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid
             let read = loads.proof.right.proof.left;
             let inj: Injected<M>(site.data, spans, heap, s.memory) = held.right.right.right;
             let got = inj.word_read(loc, bytes, read);
-            let at = trans(sym(addr.reads(values, s.gprs, held.left.left, destination)), loads.proof.left);
+            let at = trans(sym(addr.reads(values, s.gprs, held.left.left)), loads.proof.left);
             let word = word_of_bytes(bytes);
             Exists(word, ⟨j(sym(at), λ x _ => x.toNat() + 8 <= Nat::pow(2, 47), loan.below(loc, 8, got.left)),
                 ⟨j(sym(at), λ x _ => read_word(site.data, s.memory, x) = Some(word), got.right),
@@ -1051,7 +1100,14 @@ fn emit_load_at(saves: Nat, prog: Prog, file: File, view, output, place, bytes: 
             None => None,
             Some(destination) => match file.find(Held(place, Word)) {
                 None => match bytes.eq_dec(8) {
-                    Inr(_) => None,
+                    Inr(_) => match bytes.eq_dec(1) {
+                        Inr(_) => None,
+                        Inl(_) => match file.indexed_byte_at(place) {
+                            None => None,
+                            Some(addr) => Some(Emitted(At(prog, 0, asm_indexed_byte_load(IndexedByteLoad(destination, addr.base, addr.index))),
+                                file.write(destination, Some(Held(output, view_kind(view)))), later, names)),
+                        },
+                    },
                     Inl(_) => match file.indexed_at(place) {
                         None => None,
                         Some(addr) => Some(Emitted(At(prog, 0, asm_indexed_load(IndexedWordLoad(destination, addr.base, addr.index))),
@@ -1075,7 +1131,18 @@ theorem emit_load_at_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid
             None => trivial,
             Some(destination) => match file.find(Held(place, Word)) {
                 None => match bytes.eq_dec(8) {
-                    Inr(_) => trivial,
+                    Inr(_) => match bytes.eq_dec(1) {
+                        Inr(_) => trivial,
+                        Inl(e) => match file.indexed_byte_at(place) {
+                            None => trivial,
+                            Some(addr) => j(sym(e), λ n _ => EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file,
+                                Loads(spans, values, heap, n, view, output, place), heap, heap,
+                                Emitted(At(prog, 0, asm_indexed_byte_load(IndexedByteLoad(destination, addr.base, addr.index))),
+                                    file.write(destination, Some(Held(output, view_kind(view)))), later, names)),
+                                load_indexed_byte_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file,
+                                    view, output, place, destination, addr, p.destination_apart(saves, destination, named), later, names, heap)),
+                        },
+                    },
                     Inl(e) => match file.indexed_at(place) {
                         None => trivial,
                         Some(addr) => j(sym(e), λ n _ => EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file,
