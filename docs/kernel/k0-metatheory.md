@@ -7,8 +7,9 @@ still need a proof of
 (p : List<Option<K0Decl>>) → K0StrictEnvWF(p) → K0AlgMeta(p)
 ```
 
-There are **14 remaining obligations**, down from 71. Count the individual
-lemmas inside the records, including `core.base`, once each. They vary
+There are **9 remaining obligations**, down from 71 (14 → 9 after full
+regularity, sort validity, and W/Wf step formation and transport). Count the
+individual lemmas inside the records, including `base`, once each. They vary
 greatly in difficulty. In particular, the five structural injectivity
 lemmas may take more work than all the inversion lemmas combined.
 
@@ -156,57 +157,49 @@ accept the maximum primitive level, rule out a successor sort there,
 and exclude all four oversized annotations even through conversion.
 They do not assume any metatheory fields.
 
-### Regularity in progress
+### Full regularity, sort validity, and W/Wf step lemmas
 
-[Endpoint typing](../../lib/c0/k0_regularity.hthr#L50) now covers
-the equivalence group (including delta and application beta), the
-[eta and irrelevance group](../../lib/c0/k0_regularity.hthr#L82), and
-[projection beta and Nat literals](../../lib/c0/k0_regularity.hthr#L260).
-The equivalence group takes an induction hypothesis at the previous
-derivation depth. Second projection and literal elimination use
-[congruence with explicit typings](../../lib/c0/k0_regularity.hthr#L97)
-so they need no recursive call on a newly constructed equality.
+The fifth pass removed five more fields, from 14 to 9 (`def_eq_reg`,
+`elim_w_step_wf`, `elim_wf_step_wf`, `elim_w_step_conv`, `elim_wf_step_conv`),
+retiring `K0AlgMetaConv2` and `K0AlgMetaWf` completely.
 
-For example, if `p = (x, y)` at a dependent pair type, the projection
-rule gives `snd p : B[fst p]`. The computation rule needs both `snd p`
-and `y` at `B[x]`. [Transport the projection](../../lib/c0/k0_regularity.hthr#L118)
-along `fst p ≡ x` using the typings of the first projection and `x`.
-This avoids invoking regularity on another beta proof at the same depth.
-Full `def_eq_reg` remains a field.
-
-The outstanding [sort validity](../../lib/c0/k0_subst_cong.hthr#L220)
-premise asks for `IsType(Sort(l))` given `e : Sort(l)`. Closedness alone
-cannot supply this. A closed declaration could assign a constant an
-oversized sort. Use well-formed prefixes to bound declaration types and
-carry that bound through context lookup and substitution. Allow the
-maximum sort as a result type. The [input level predicate](../../lib/c0/k0_spec.hthr#L342)
-uses a strict inequality for a sort appearing as a term.
+| Former requirement | Heather proof |
+| --- | --- |
+| `def_eq_reg` | [Sort validity](../../lib/c0/k0_sort_valid.hthr) bounds all universe level annotations from `K0EnvWF` (`k0_sort_validity_of_env_wf`, `k0_empty_bound_of_env_wf`). [Regularity](../../lib/c0/k0_regularity.hthr) completes all eight `DefEq` rule groups (adding iota and the four congruence groups) and combines them by derivation depth into `k0_def_eq_regular_of_env_wf`. |
+| `elim_w_step_wf`, `elim_wf_step_wf` | [W/Wf step formation](../../lib/c0/k0_w_step.hthr#L1670) derives typing for `k0_mk_vec`, `k0_mk_fin`, and `k0_mk_nth` and proves step context and target formation from `K0EnvClosed` alone. |
+| `elim_w_step_conv`, `elim_wf_step_conv` | [W/Wf step transport](../../lib/c0/k0_w_step.hthr#L1792) proves congruence for `k0_mk_vec`, `k0_mk_fin`, and `k0_mk_nth` and transports step typings using `K0EnvClosed`, `K0DefEqRegular`, and `K0TypeUniqueness`. |
 
 ## Remaining fields and Lean proof sites
 
-The field names below follow the [Heather record](../../lib/c0/k0_alg.hthr#L906).
+The field names below follow the [Heather record](../../lib/c0/k0_alg.hthr#L855).
 The Lean links identify relevant arguments, including proofs local to checker
 branches. Those branches sometimes have more premises available than the
 corresponding Heather field.
 
 | Record | Fields | Lean proof site |
 | --- | --- | --- |
-| [core.base](../../lib/c0/k0_exec.hthr#L804) | `pi_inj`, `sum_inj`, `id_inj`, `w_inj`, `wf_inj` | [Fundamental](../../crates/core-kernel/lean/CoreKernel/Spec/Fundamental.lean#L10108) · `defEqTy_*_inj` and [`wfInjFull`](../../crates/core-kernel/lean/CoreKernel/Spec/Soundness.lean#L1193) for possibly different levels |
-| core.base | `type_uniqueness`, `reduces_to_def_eq` | [`typeUniqueness`](../../crates/core-kernel/lean/CoreKernel/Spec/Soundness.lean#L912), [`step_to_defEq`](../../crates/core-kernel/lean/CoreKernel/Spec/Soundness.lean#L1536) and `reduces_to_defEq` |
-| [core](../../lib/c0/k0_alg.hthr#L851) | `def_eq_reg` | [`defEq_reg`](../../crates/core-kernel/lean/CoreKernel/Spec/Metatheory.lean#L2997) |
-| [conv1](../../lib/c0/k0_alg.hthr#L856) | `empty_inj`, `sempty_inj` | [DomainModel](../../crates/core-kernel/lean/CoreKernel/Spec/DomainModel.lean#L9153) · `defEqTy_empty_inj`, `defEqTy_sEmpty_inj` |
-| [conv2](../../lib/c0/k0_alg.hthr#L861) | `elim_w_step_conv`, `elim_wf_step_conv` | [`step_eqNeutral`](../../crates/core-kernel/lean/CoreKernel/Spec/Soundness.lean#L3952) · W and Wf |
-| [wf](../../lib/c0/k0_alg.hthr#L884) | `elim_w_step_wf`, `elim_wf_step_wf` | [`step_infer`](../../crates/core-kernel/lean/CoreKernel/Spec/Soundness.lean#L4872) · W and Wf |
+| [base](../../lib/c0/k0_exec.hthr#L804) | `pi_inj`, `sum_inj`, `id_inj`, `w_inj`, `wf_inj` | [Fundamental](../../crates/core-kernel/lean/CoreKernel/Spec/Fundamental.lean#L10108) · `defEqTy_*_inj` and [`wfInjFull`](../../crates/core-kernel/lean/CoreKernel/Spec/Soundness.lean#L1193) for possibly different levels |
+| base | `type_uniqueness`, `reduces_to_def_eq` | [`typeUniqueness`](../../crates/core-kernel/lean/CoreKernel/Spec/Soundness.lean#L912), [`step_to_defEq`](../../crates/core-kernel/lean/CoreKernel/Spec/Soundness.lean#L1536) and `reduces_to_defEq` |
+| [K0AlgMeta](../../lib/c0/k0_alg.hthr#L855) | `empty_inj`, `sempty_inj` | [DomainModel](../../crates/core-kernel/lean/CoreKernel/Spec/DomainModel.lean#L9153) · `defEqTy_empty_inj`, `defEqTy_sEmpty_inj` |
 
 ## Suggested proof order
 
-1. **Finish regularity.** Prove validity of used sort indices independently of uniqueness. Complete the iota and structural congruence groups, then combine the eight groups by induction on derivation depth.
-2. **Finish W and Wf formation and transport.** The finite case also needs typing for the derived vector indexing operation.
-3. **Develop injectivity.** Empty levels need closedness. Structural injectivity needs a stronger argument in Lean, via the fundamental theorem. Port the dependencies used by uniqueness and reduction even if some auxiliary results, such as Sigma injectivity, no longer appear in the outer record.
-4. **Prove uniqueness and typed reduction.** Use a raw typing inversion that records syntactic equality or conversion. Avoid calling `k0_typing_inv` in a proof of uniqueness because its initial validity proof already uses uniqueness. Prove the head rules and congruences, then close under transitivity using regularity.
-5. **Remove the premise.** Build the witness from each strict prefix, specialize both environment theorems and their ELF corollaries, then repeat the [seven-root replay](trust-and-bootstrap-status.md#independent-replay-of-k05).
+1. **Develop injectivity (`empty_inj`, `sempty_inj`, `pi/sum/id/w/wf_inj`).** Empty levels need closedness. Structural injectivity needs a stronger argument in Lean, via the fundamental theorem (noting intensional Heather lacks `funext`, so either a setoid Scott `D_∞` or a level-stratified logical relation is needed).
+2. **Prove uniqueness and typed reduction.** Use a raw typing inversion that records syntactic equality or conversion. Avoid calling `k0_typing_inv` in a proof of uniqueness because its initial validity proof already uses uniqueness. Prove the head rules and congruences, then close under transitivity using regularity.
+3. **Remove the premise.** Build the witness from each strict prefix, specialize both environment theorems and their ELF corollaries, then repeat the [seven-root replay](trust-and-bootstrap-status.md#independent-replay-of-k05).
 
 ## Focused replay
+
+After the 14 → 9 reduction, Rust and Lean independently verified all exports in
+strict mode at level 3 with zero axioms, zero skips, zero rejections, and
+`diff = 0`:
+
+| Roots | Wire bytes | Rust and Lean each | SHA-256 |
+| --- | ---: | ---: | --- |
+| Full regularity & sort validity (`k0_def_eq_regular`, `k0_sort_validity`) | 5,423,230 | 689/689 | `cb631562c961c32c8e242450a3bfe78d20e022b9274b06ffed9ca4100f77f029` |
+| W & Wf step formation/transport (`k0_elim_{w,wf}_step_{wf,conv}`) | 5,276,981 | 661/661 | `34f6c1db6e5d7eaec65c265424bba12e09767e852b3378bc63d23b11357b5b4e` |
+| Both environment theorems (`k0_alg_check_env_sound`, `k0_alg_check_env_le3_sound`) | 8,386,676 | 1,134/1,134 | `d6ceeae5e4cfa96f4f81769951a9ce82982e573d4891638c569614848250ed8e` |
+| Full 7-root K0.5 machine-code closure (`scripts/k0-5-verify`) | 52,851,743 | 5,207/5,207 | `4fde847633c7aa127ed437f9316131f117cf20c8093dedf4b9a8c9842b777a82` |
 
 Rust and Lean independently checked four overlapping exports in strict
 mode at level 3. Each verified list matches every declaration in its input.

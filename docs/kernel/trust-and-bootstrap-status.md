@@ -1,6 +1,6 @@
 # Heather Trust, Bootstrap, and Roadmap Status
 
-**Snapshot date** 2026-12-12. See [independent replay](#independent-replay-of-k05) for the scope of the K0.5 claims.
+**Snapshot date** 2026-12-13. See [independent replay](#independent-replay-of-k05) for the scope of the K0.5 claims.
 **Companion docs:** [`core-kernel-bootstrap-design.md`](core-kernel-bootstrap-design.md) (detailed design log), [`type-theory-ledger.md`](type-theory-ledger.md) (kernel rules), [`../research-tree-map.md`](../research-tree-map.md) (cross-repo capabilities), [`../native/architecture.md`](../native/architecture.md) (native compiler), [`../tactics/architecture.md`](../tactics/architecture.md) (tactics).
 
 This document takes a candid, end-to-end inventory of **what we actually have today in each area**, **every remaining gap in the Trusted Computing Base (TCB)**, and **the concrete work required to close those gaps and reach Heather's end goals**.
@@ -22,30 +22,18 @@ Heather now has **two distinct verification worlds** that have not yet been full
    - **Standalone K0.5 ELF and its machine-code contracts**
      - **178,243 B** zero-libc static Linux ELF64 checker (512 MiB demand-paged BSS, emitted in-process by `heather export-k0 --emit-k0-5`) with `k0_5_parse` wired directly into `_start` — natively parses and checks human-readable `.k0` text certificates on stdin with **zero Rust `.k0b` encoder in the TCB**.
      - **Verified `.k0` text parser (`k0_5_parse.hthr` + `k0_5_parse_helpers_sound.hthr` + `k0_5_parse_sound.hthr`):** `k0_5_parse_machine_sound` strictly verified in `k0_5_sweep` under `K0 --max-level 3` (0 axioms).
-     - The [algorithmic soundness theorems](../../lib/c0/k0_alg.hthr#L3757) take a `K0AlgMeta` witness for every well-formed prefix. The level-3 theorem also takes a bound on the input levels. Rust and Lean independently checked all 881 declarations after the [metatheory reduction](k0-metatheory.md) from 71 to 14 obligations.
-     - [Machine-code proofs](../../lib/c0/k0_5_elf_sound.hthr#L1221) establish a calling contract for `LBL_CHECK_ENV` on the assembled program. The [replay procedure](#independent-replay-of-k05) lists exactly which claims are included.
-   - **Trust boundary.** The unconditional Lean soundness and bounded consistency proofs concern Lean’s `checkEnv`. They do not automatically supply the Heather `K0AlgMeta` argument or prove an operating-system trace for the standalone ELF.
+     - The [algorithmic soundness theorems](../../lib/c0/k0_alg.hthr) take a `K0AlgMeta` witness for every well-formed prefix. The level-3 theorem also takes a bound on the input levels. Rust and Lean independently checked all **1,134/1,134** declarations after the [metatheory reduction](k0-metatheory.md) from 71 → 9 obligations (full regularity, sort validity, and W/Wf step formation/transport proved).
+     - [Machine-code proofs](../../lib/c0/k0_5_elf_sound.hthr#L1221) establish a calling contract for `LBL_CHECK_ENV` on the assembled program, and [start-driver proofs](../../lib/c0/k0_5_start_sound.hthr) compose the Linux `_start` strict `.k0` text path (`SYS_read` loop → `"k0 1"` → `parse` → `arena` → mode 4 → `check_env` → `SYS_write` → `SYS_exit(0)`) directly over `linux_x86_64_io` / `LinuxRun` (zero Heather axioms, `5,795` decls exported with `0` refused). The [replay procedure](#independent-replay-of-k05) lists exactly which claims are included.
+   - **Trust boundary.** The unconditional Lean soundness and bounded consistency proofs concern Lean’s `checkEnv`. They do not automatically supply the Heather 9-obligation `K0AlgMeta` argument.
 
 ### Independent replay of K0.5
 
-**Seven-root snapshot from 2026-12-12.** This run precedes the reduction
-of `K0AlgMeta` and the [primitive level bounds](k0-metatheory.md#primitive-level-bounds). The [subsequent focused replay](k0-metatheory.md#focused-replay)
-covers the updated algorithmic soundness proofs. The standalone ELF verified
-163/163 declarations for the level regressions, 540/540 for substitution
-congruence, 532/532 for three regularity groups and 867/881 for algorithmic
-soundness. Heather checked the revised machine
-proof using the word bound from the arena. The Rust and Lean replay of the
-seven machine-code roots below applies to the earlier snapshot.
+**Seven-root snapshot from 2026-12-13 (post primitive-level bounds & 14 → 9 `K0AlgMeta` reduction).**
+Rust K0 and Lean 4 independently verified **5,207 of 5,207** declarations across the seven roots in [scripts/k0-5-verify](../../scripts/k0-5-verify) in strict mode with `--max-level 3`, zero axioms, zero skips, zero rejections, and `diff = 0` (`52,851,743` bytes, SHA-256 `4fde847633c7aa127ed437f9316131f117cf20c8093dedf4b9a8c9842b777a82`; Lean parallel replay ~36 minutes).
 
-Rust K0 and Lean 4.36.0 independently verified
-**4,721 of 4,721** declarations. Their indexed declaration names matched
-exactly. The seven roots below exported without refusals. Both checkers
-ran in strict mode with `--max-level 3`, zero axioms, zero skips and zero
-rejections.
+The new end-to-end `_start` driver theorems (`k0_5_start_sound::k0_5_start_strict_sound` / `k0_5_start_strict_sound_le3`) check with `--deny-axioms` and export cleanly (`5,795` decls, `0` refused, `0` rejected); 13 declarations (2 pre-existing in `x86_64` + 11 unary-address / lift helpers in `k0_5_start_*`) still exceed the 10M/128M K0 fuel cap before adding them to the strict Lean cross-check.
 
-The SHA-256 digest of the 47,340,155-byte certificate was
-`35c87663cf8ec3bb23decbe328c7231533d7ceba80b743312448a72e4c56c8fc`.
-This identifies a particular export. Proof terms can vary between builds.
+*Previous snapshot (2026-12-12, pre-metatheory reduction):* Rust K0 and Lean 4.36.0 verified **4,721 of 4,721** declarations (`47,340,155` bytes, SHA-256 `35c87663cf8ec3bb23decbe328c7231533d7ceba80b743312448a72e4c56c8fc`).
 
 Run [`scripts/k0-5-verify`](../../scripts/k0-5-verify) with the Rust toolchain
 and the repository’s pinned Lean toolchain. It builds the exporter and both
@@ -249,9 +237,8 @@ The standalone checker already accepts text certificates. Its input and arena
 limits are distinct from the host checkers’ resource budgets. Three tasks
 remain for this goal.
 
-1. Construct the `K0AlgMeta` witness for well-formed prefixes in Heather. The [remaining 14 obligations](k0-metatheory.md#remaining-fields-and-lean-proof-sites) include regularity, injectivity and W and Wf step formation and conversion.
-2. Connect the Linux read, setup, call and exit paths to the stage contracts,
-   including the preconditions on buffers and the input certificate.
+1. Construct the `K0AlgMeta` witness for well-formed prefixes in Heather. The [remaining 9 obligations](k0-metatheory.md#remaining-fields-and-lean-proof-sites) are injectivity (`empty_inj`, `sempty_inj`, `pi/sum/id/w/wf_inj`), `type_uniqueness`, and `reduces_to_def_eq`.
+2. Trim K0 fuel on the 13 skipped-fuel declarations in [k0_5_start_sound.hthr](../../lib/c0/k0_5_start_sound.hthr) (and discharge `hdom` from parser postconditions) so the end-to-end `_start` syscall trace enters strict Rust+Lean replay alongside the 7 existing roots.
 3. Verify the proposed [native WHNF cache](../../issues/k0-5-whnf-conv-cache-and-fuel.md)
    and measure the arena and fuel needed for the ELF to check its own proofs.
 
