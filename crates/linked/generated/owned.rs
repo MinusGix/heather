@@ -57,6 +57,13 @@ linked!("segtree_min_set.s");
 linked!("segtree_min_query.s");
 linked!("stree_lower_bound.s");
 linked!("stree_has.s");
+linked!("xor8_has.s");
+linked!("slotmap_insert.s");
+linked!("slotmap_get_or.s");
+linked!("slotmap_remove.s");
+linked!("ring_push.s");
+linked!("ring_pop_or.s");
+linked!("ring_peek_or.s");
 
 // Each function as its code takes it: a sequence its address and its element
 // count. `unsafe`, because the certificate holds only where those are a
@@ -161,6 +168,27 @@ mod raw {
     }
     unsafe extern "sysv64" {
         pub unsafe fn stree_has(buf: *const u64, buf_len: u64, x: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn xor8_has(fps: *const u8, fps_len: u64, block_len: u64, seed: u64, x: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn slotmap_insert(buf: *mut u64, buf_len: u64, cap: u64, val: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn slotmap_get_or(buf: *const u64, buf_len: u64, cap: u64, handle: u64, fallback: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn slotmap_remove(buf: *mut u64, buf_len: u64, cap: u64, handle: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn ring_push(buf: *mut u64, buf_len: u64, cap: u64, val: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn ring_pop_or(buf: *mut u64, buf_len: u64, cap: u64, fallback: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn ring_peek_or(buf: *const u64, buf_len: u64, cap: u64, idx: u64, fallback: u64) -> u64;
     }
 }
 
@@ -960,4 +988,174 @@ pub fn stree_has(buf: &[u64], x: u64) -> u64 {
     //   the program has no guarded call (refused here otherwise), so it never
     //   exits the process. The room is the platform's to give.
     unsafe { raw::stree_has(buf.as_ptr(), buf.len() as u64, x) }
+}
+
+/// `owned fn xor8_has` of `lib/native/data/xor_filter_native.hthr`. STACK: 704 bytes.
+pub fn xor8_has(fps: &[u8], block_len: u64, seed: u64, x: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `fps`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::xor8_has(fps.as_ptr(), fps.len() as u64, block_len, seed, x) }
+}
+
+/// `owned fn slotmap_insert` of `lib/native/data/slot_map_native.hthr`. STACK: 1168 bytes.
+pub fn slotmap_insert(buf: &mut [u64], cap: u64, val: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `buf` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::slotmap_insert(buf.as_mut_ptr(), buf.len() as u64, cap, val) }
+}
+
+/// `owned fn slotmap_get_or` of `lib/native/data/slot_map_native.hthr`. STACK: 472 bytes.
+pub fn slotmap_get_or(buf: &[u64], cap: u64, handle: u64, fallback: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::slotmap_get_or(buf.as_ptr(), buf.len() as u64, cap, handle, fallback) }
+}
+
+/// `owned fn slotmap_remove` of `lib/native/data/slot_map_native.hthr`. STACK: 760 bytes.
+pub fn slotmap_remove(buf: &mut [u64], cap: u64, handle: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `buf` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::slotmap_remove(buf.as_mut_ptr(), buf.len() as u64, cap, handle) }
+}
+
+/// `owned fn ring_push` of `lib/native/data/ring_buffer_native.hthr`. STACK: 656 bytes.
+pub fn ring_push(buf: &mut [u64], cap: u64, val: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `buf` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::ring_push(buf.as_mut_ptr(), buf.len() as u64, cap, val) }
+}
+
+/// `owned fn ring_pop_or` of `lib/native/data/ring_buffer_native.hthr`. STACK: 744 bytes.
+pub fn ring_pop_or(buf: &mut [u64], cap: u64, fallback: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `buf` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::ring_pop_or(buf.as_mut_ptr(), buf.len() as u64, cap, fallback) }
+}
+
+/// `owned fn ring_peek_or` of `lib/native/data/ring_buffer_native.hthr`. STACK: 544 bytes.
+pub fn ring_peek_or(buf: &[u64], cap: u64, idx: u64, fallback: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::ring_peek_or(buf.as_ptr(), buf.len() as u64, cap, idx, fallback) }
 }

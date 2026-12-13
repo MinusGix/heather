@@ -10,7 +10,7 @@
 //! operation streams.
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use heather_linked::owned;
 
@@ -568,6 +568,214 @@ fn static_btree_matches_partition_point_randomized() {
             }
             let has = owned::stree_has(&buf, x);
             assert_eq!(has, u64::from(sorted.binary_search(&x).is_ok()), "has n={n} x={x}");
+        }
+    }
+}
+
+#[inline(always)]
+fn xor8_mix(seed: u64, x: u64) -> u64 {
+    let a = x.wrapping_add(seed).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let b = (a ^ (a >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    b ^ (b >> 27)
+}
+
+#[inline(always)]
+fn xor8_slots_fp(block_len: usize, seed: u64, x: u64) -> (usize, usize, usize, u8) {
+    let mask = (block_len - 1) as u64;
+    let h = xor8_mix(seed, x);
+    let h0 = (h & mask) as usize;
+    let h1 = block_len + (((h >> 16) & mask) as usize);
+    let h2 = 2 * block_len + (((h >> 32) & mask) as usize);
+    let fp = ((h >> 48) & 0xff) as u8;
+    (h0, h1, h2, fp)
+}
+
+fn build_xor8(keys: &[u64], block_len: usize) -> (u64, Vec<u8>) {
+    let total = 3 * block_len;
+    for seed in 0..64u64 {
+        let mut deg = vec![0u32; total];
+        let mut xork = vec![0u64; total];
+        for &k in keys {
+            let (h0, h1, h2, _) = xor8_slots_fp(block_len, seed, k);
+            deg[h0] += 1;
+            xork[h0] ^= k;
+            deg[h1] += 1;
+            xork[h1] ^= k;
+            deg[h2] += 1;
+            xork[h2] ^= k;
+        }
+        let mut queue: Vec<usize> = (0..total).filter(|&s| deg[s] == 1).collect();
+        let mut stack: Vec<(u64, usize)> = Vec::with_capacity(keys.len());
+        let mut head = 0usize;
+        while head < queue.len() {
+            let s = queue[head];
+            head += 1;
+            if deg[s] != 1 {
+                continue;
+            }
+            let k = xork[s];
+            stack.push((k, s));
+            let (h0, h1, h2, _) = xor8_slots_fp(block_len, seed, k);
+            for slot in [h0, h1, h2] {
+                deg[slot] -= 1;
+                xork[slot] ^= k;
+                if deg[slot] == 1 {
+                    queue.push(slot);
+                }
+            }
+        }
+        if stack.len() == keys.len() {
+            let mut fps = vec![0u8; total];
+            for &(k, s) in stack.iter().rev() {
+                let (h0, h1, h2, fp) = xor8_slots_fp(block_len, seed, k);
+                fps[s] = 0;
+                fps[s] = fp ^ fps[h0] ^ fps[h1] ^ fps[h2];
+            }
+            return (seed, fps);
+        }
+    }
+    panic!("build_xor8 failed to peel for n={} block_len={block_len}", keys.len());
+}
+
+#[test]
+fn xor8_filter_zero_false_negatives_and_low_fp_rate() {
+    // Invalid guards never trap.
+    assert_eq!(owned::xor8_has(&[], 0, 0, 42), 0);
+    assert_eq!(owned::xor8_has(&[0; 9], 3, 0, 42), 0); // non-power-of-two
+    assert_eq!(owned::xor8_has(&[0; 11], 4, 0, 42), 0); // short buffer
+
+    let mut rng = Rng(0x2028_f117);
+    for (n, block_len) in [(64usize, 32usize), (1000, 512), (10_000, 8192)] {
+        let mut keys = Vec::with_capacity(n);
+        let mut seen = HashSet::with_capacity(n);
+        while keys.len() < n {
+            let k = rng.next();
+            if seen.insert(k) {
+                keys.push(k);
+            }
+        }
+        let (seed, fps) = build_xor8(&keys, block_len);
+        // Zero false negatives across all inserted keys.
+        for &k in &keys {
+            assert_eq!(owned::xor8_has(&fps, block_len as u64, seed, k), 1, "false negative n={n} k={k:#x}");
+        }
+        // Check empirical false-positive rate on 10,000 non-member keys (expected ~0.39%).
+        let mut fps_hit = 0usize;
+        let mut checked = 0usize;
+        while checked < 10_000 {
+            let q = rng.next();
+            if !seen.contains(&q) {
+                let got = owned::xor8_has(&fps, block_len as u64, seed, q);
+                let (h0, h1, h2, fp) = xor8_slots_fp(block_len, seed, q);
+                let expected = u64::from((fps[h0] ^ fps[h1] ^ fps[h2]) == fp);
+                assert_eq!(got, expected, "xor8 mismatch q={q:#x}");
+                if got == 1 {
+                    fps_hit += 1;
+                }
+                checked += 1;
+            }
+        }
+        assert!(fps_hit < 100, "unexpectedly high FP rate: {fps_hit}/10000 for n={n}");
+    }
+}
+
+#[test]
+fn slotmap_aba_safe_and_matches_reference_randomized() {
+    assert_eq!(owned::slotmap_insert(&mut [], 4, 10), u64::MAX);
+    assert_eq!(owned::slotmap_get_or(&[], 4, 0, 999), 999);
+    assert_eq!(owned::slotmap_remove(&mut [], 4, 0), 0);
+
+    let cap = 128usize;
+    let mut buf = vec![0u64; 2 * cap + 2];
+    buf[2 * cap + 1] = cap as u64; // empty free list
+
+    let mut live: Vec<u64> = Vec::new();
+    let mut stale: Vec<u64> = Vec::new();
+    let mut model = HashMap::<u64, u64>::new();
+    let mut rng = Rng(0x5107_9a90);
+
+    for step in 0..15_000u64 {
+        match rng.below(4) {
+            0 => {
+                let v = step.wrapping_mul(29).wrapping_add(3);
+                let h = owned::slotmap_insert(&mut buf, cap as u64, v);
+                if model.len() == cap {
+                    assert_eq!(h, u64::MAX, "step={step} expected full sentinel");
+                } else {
+                    assert_ne!(h, u64::MAX, "step={step} unexpected full");
+                    assert!(model.insert(h, v).is_none(), "step={step} duplicate handle {h:#x}");
+                    live.push(h);
+                }
+            }
+            1 => {
+                if !live.is_empty() {
+                    let i = rng.below(live.len() as u64) as usize;
+                    let h = live[i];
+                    let fb = 0xbad0_0000 ^ step;
+                    assert_eq!(owned::slotmap_get_or(&buf, cap as u64, h, fb), model[&h]);
+                }
+            }
+            2 => {
+                if !live.is_empty() {
+                    let i = rng.below(live.len() as u64) as usize;
+                    let h = live.swap_remove(i);
+                    assert_eq!(owned::slotmap_remove(&mut buf, cap as u64, h), 1);
+                    assert_eq!(owned::slotmap_remove(&mut buf, cap as u64, h), 0); // double remove rejected
+                    model.remove(&h);
+                    stale.push(h);
+                    if stale.len() > 256 {
+                        stale.swap_remove(0);
+                    }
+                }
+            }
+            _ => {
+                if !stale.is_empty() {
+                    let h = stale[rng.below(stale.len() as u64) as usize];
+                    let fb = 0xdead_0000 ^ step;
+                    assert_eq!(owned::slotmap_get_or(&buf, cap as u64, h, fb), fb, "ABA leak for stale {h:#x}");
+                    assert_eq!(owned::slotmap_remove(&mut buf, cap as u64, h), 0, "ABA remove for stale {h:#x}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ring_buffer_matches_vecdeque_randomized() {
+    assert_eq!(owned::ring_push(&mut [], 4, 1), 0);
+    assert_eq!(owned::ring_pop_or(&mut [], 4, 99), 99);
+    assert_eq!(owned::ring_peek_or(&[], 4, 0, 99), 99);
+
+    let mut rng = Rng(0x2196_b0ff);
+    for cap in [4usize, 16, 256] {
+        let mut buf = vec![0u64; cap + 2];
+        let mut model = VecDeque::<u64>::with_capacity(cap);
+        for step in 0..8_000u64 {
+            match rng.below(3) {
+                0 => {
+                    let v = step.wrapping_mul(13).wrapping_add(1);
+                    let got = owned::ring_push(&mut buf, cap as u64, v);
+                    if model.len() < cap {
+                        assert_eq!(got, 1, "cap={cap} step={step}");
+                        model.push_back(v);
+                    } else {
+                        assert_eq!(got, 0, "cap={cap} step={step}");
+                    }
+                }
+                1 => {
+                    let fb = 0xfeed_0000 ^ step;
+                    let got = owned::ring_pop_or(&mut buf, cap as u64, fb);
+                    let expected = model.pop_front().unwrap_or(fb);
+                    assert_eq!(got, expected, "cap={cap} step={step} pop");
+                }
+                _ => {
+                    let idx = rng.below((model.len() + 2) as u64);
+                    let fb = 0xbeef_0000 ^ step;
+                    let got = owned::ring_peek_or(&buf, cap as u64, idx, fb);
+                    let expected = model.get(idx as usize).copied().unwrap_or(fb);
+                    assert_eq!(got, expected, "cap={cap} step={step} peek idx={idx}");
+                }
+            }
         }
     }
 }

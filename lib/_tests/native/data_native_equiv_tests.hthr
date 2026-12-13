@@ -25,6 +25,8 @@ import robin_hood_native;
 import indexed_heap_native;
 import segtree_native;
 import static_btree_native;
+import slot_map_native;
+import ring_buffer_native;
 
 // ---------------------------------------------------------------------------
 // 1. SparseSet: exact definitional identity with `lib/std/data/sparse_set.hthr`
@@ -275,4 +277,47 @@ theorem stree_native_eq_std_smoke():
     static_btree_native::stree_has(stree8_buf(), 50) = static_btree::stree_has(stree8_buf(), 50) ∧
     static_btree_native::stree_has(stree8_buf(), 55) = static_btree::stree_has(stree8_buf(), 55) {
     And(refl, And(refl, And(refl, And(refl, And(refl, refl)))))
+}
+
+// ---------------------------------------------------------------------------
+// 10. Generational ABA-Safe SlotMap: insert / get / remove / ABA rejection
+
+fn slotmap_native_smoke_vals() → List<u64> {
+    let b0: List<u64> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 4];
+    let r1 = slot_map_native::slotmap_insert(b0, 4, 111);
+    let r2 = slot_map_native::slotmap_insert(r1.after, 4, 222);
+    let g1 = slot_map_native::slotmap_get_or(r2.after, 4, r1.value, 999);
+    let d1 = slot_map_native::slotmap_remove(r2.after, 4, r1.value);
+    let g_stale = slot_map_native::slotmap_get_or(d1.after, 4, r1.value, 999);
+    let r3 = slot_map_native::slotmap_insert(d1.after, 4, 333);
+    let g_aba = slot_map_native::slotmap_get_or(r3.after, 4, r1.value, 999);
+    let g_new = slot_map_native::slotmap_get_or(r3.after, 4, r3.value, 999);
+    [g1, d1.value, g_stale, g_aba, g_new]
+}
+
+theorem slotmap_native_smoke():
+    slotmap_native_smoke_vals() = [111, 1, 999, 999, 333] {
+    refl
+}
+
+// ---------------------------------------------------------------------------
+// 11. Power-of-two circular RingBuffer: push / wrap-around / pop / peek
+
+fn ring_native_smoke_vals() → List<u64> {
+    let b0: List<u64> = [0, 0, 0, 0, 0, 0];
+    let p1 = ring_buffer_native::ring_push(b0, 4, 10);
+    let p2 = ring_buffer_native::ring_push(p1.after, 4, 20);
+    let p3 = ring_buffer_native::ring_push(p2.after, 4, 30);
+    let pop1 = ring_buffer_native::ring_pop_or(p3.after, 4, 999);
+    let p4 = ring_buffer_native::ring_push(pop1.after, 4, 40);
+    let p5 = ring_buffer_native::ring_push(p4.after, 4, 50);
+    let full = ring_buffer_native::ring_push(p5.after, 4, 60);
+    let pk0 = ring_buffer_native::ring_peek_or(full.after, 4, 0, 999);
+    let pk3 = ring_buffer_native::ring_peek_or(full.after, 4, 3, 999);
+    [pop1.value, full.value, pk0, pk3]
+}
+
+theorem ring_native_smoke():
+    ring_native_smoke_vals() = [10, 0, 20, 50] {
+    refl
 }

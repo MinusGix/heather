@@ -43,3 +43,10 @@ lib/native/data/segtree_native.hthr	segtree_min_set
 lib/native/data/segtree_native.hthr	segtree_min_query
 lib/native/data/static_btree_native.hthr	stree_lower_bound
 lib/native/data/static_btree_native.hthr	stree_has
+lib/native/data/xor_filter_native.hthr	xor8_has
+lib/native/data/slot_map_native.hthr	slotmap_insert
+lib/native/data/slot_map_native.hthr	slotmap_get_or
+lib/native/data/slot_map_native.hthr	slotmap_remove
+lib/native/data/ring_buffer_native.hthr	ring_push
+lib/native/data/ring_buffer_native.hthr	ring_pop_or
+lib/native/data/ring_buffer_native.hthr	ring_peek_or

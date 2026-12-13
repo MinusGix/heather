@@ -27,7 +27,7 @@
 //! a [`Structure`] to [`structures`].
 
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, BinaryHeap};
+use std::collections::{BTreeSet, BinaryHeap, HashSet, VecDeque};
 use std::hint::black_box;
 
 use heather_linked::cc::{CCNode, NONE as CC_NONE};
@@ -222,6 +222,40 @@ pub fn structures() -> Vec<Structure> {
                 Impl { name: "linked", what: "linked: stree_lower_bound", run: stree_linked, symbols: &["stree_lower_bound"] },
             ],
             same_buffer: true,
+        },
+        Structure {
+            key: "xor_filter",
+            title: "3-Partition Xor8 Filter (branchless 3-read static membership rejector)",
+            unit: "op",
+            workloads: xor_filter_workloads,
+            impls: &[
+                Impl { name: "rust", what: "Rust, exact 3-partition Xor8 query", run: xor_filter_rust, symbols: &[] },
+                Impl { name: "linked", what: "linked: xor8_has", run: xor_filter_linked, symbols: &["xor8_has"] },
+            ],
+            same_buffer: true,
+        },
+        Structure {
+            key: "slot_map",
+            title: "Generational ABA-Safe SlotMap (intrusive free list)",
+            unit: "op",
+            workloads: slot_map_workloads,
+            impls: &[
+                Impl { name: "rust", what: "Rust, exact generational SlotMap", run: slot_map_rust, symbols: &[] },
+                Impl { name: "linked", what: "linked: slotmap_insert, slotmap_get_or, slotmap_remove", run: slot_map_linked, symbols: &["slotmap_insert", "slotmap_get_or", "slotmap_remove"] },
+            ],
+            same_buffer: true,
+        },
+        Structure {
+            key: "ring_buffer",
+            title: "Power-of-Two Circular RingBuffer (FIFO push/pop + O(1) peek)",
+            unit: "op",
+            workloads: ring_buffer_workloads,
+            impls: &[
+                Impl { name: "rust", what: "Rust, exact circular RingBuffer", run: ring_buffer_rust, symbols: &[] },
+                Impl { name: "std", what: "Rust VecDeque<u64>", run: ring_buffer_std, symbols: &[] },
+                Impl { name: "linked", what: "linked: ring_push, ring_pop_or, ring_peek_or", run: ring_buffer_linked, symbols: &["ring_push", "ring_pop_or", "ring_peek_or"] },
+            ],
+            same_buffer: false,
         },
     ]
 }
@@ -2465,6 +2499,431 @@ fn stree_linked(buf: &mut [u64], ops: &[u64]) -> u64 {
         let pos = owned::stree_lower_bound(stree, x) as usize;
         let val = if pos < n { stree[pos] } else { u64::MAX };
         acc = mix(acc, val);
+    }
+    acc
+}
+
+// ---------------------------------------------------------------------------
+// 3-Partition Xor8 Filter (branchless static membership rejector)
+
+#[inline(always)]
+fn xor8_mix_bench(seed: u64, x: u64) -> u64 {
+    let a = x.wrapping_add(seed).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let b = (a ^ (a >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    b ^ (b >> 27)
+}
+
+#[inline(always)]
+fn xor8_slots_fp_bench(block_len: usize, seed: u64, x: u64) -> (usize, usize, usize, u8) {
+    let mask = (block_len - 1) as u64;
+    let h = xor8_mix_bench(seed, x);
+    let h0 = (h & mask) as usize;
+    let h1 = block_len + (((h >> 16) & mask) as usize);
+    let h2 = 2 * block_len + (((h >> 32) & mask) as usize);
+    let fp = ((h >> 48) & 0xff) as u8;
+    (h0, h1, h2, fp)
+}
+
+fn xor8_build_bench(keys: &[u64], block_len: usize) -> (u64, Vec<u8>) {
+    let total = 3 * block_len;
+    for seed in 0..64u64 {
+        let mut deg = vec![0u32; total];
+        let mut xork = vec![0u64; total];
+        for &k in keys {
+            let (h0, h1, h2, _) = xor8_slots_fp_bench(block_len, seed, k);
+            deg[h0] += 1;
+            xork[h0] ^= k;
+            deg[h1] += 1;
+            xork[h1] ^= k;
+            deg[h2] += 1;
+            xork[h2] ^= k;
+        }
+        let mut queue: Vec<usize> = (0..total).filter(|&s| deg[s] == 1).collect();
+        let mut stack: Vec<(u64, usize)> = Vec::with_capacity(keys.len());
+        let mut head = 0usize;
+        while head < queue.len() {
+            let s = queue[head];
+            head += 1;
+            if deg[s] != 1 {
+                continue;
+            }
+            let k = xork[s];
+            stack.push((k, s));
+            let (h0, h1, h2, _) = xor8_slots_fp_bench(block_len, seed, k);
+            for slot in [h0, h1, h2] {
+                deg[slot] -= 1;
+                xork[slot] ^= k;
+                if deg[slot] == 1 {
+                    queue.push(slot);
+                }
+            }
+        }
+        if stack.len() == keys.len() {
+            let mut fps = vec![0u8; total];
+            for &(k, s) in stack.iter().rev() {
+                let (h0, h1, h2, fp) = xor8_slots_fp_bench(block_len, seed, k);
+                fps[s] = 0;
+                fps[s] = fp ^ fps[h0] ^ fps[h1] ^ fps[h2];
+            }
+            return (seed, fps);
+        }
+    }
+    panic!("xor8_build_bench failed for n={}", keys.len());
+}
+
+fn xor8_pack_buffer(block_len: usize, seed: u64, fps: &[u8]) -> Vec<u64> {
+    let mut buf = Vec::with_capacity(2 + (fps.len() + 7) / 8);
+    buf.push(block_len as u64);
+    buf.push(seed);
+    for chunk in fps.chunks(8) {
+        let mut bytes = [0u8; 8];
+        bytes[..chunk.len()].copy_from_slice(chunk);
+        buf.push(u64::from_le_bytes(bytes));
+    }
+    buf
+}
+
+fn xor8_unpack_fps(buf: &[u64], block_len: usize) -> Vec<u8> {
+    let total = 3 * block_len;
+    let mut fps = Vec::with_capacity(total + 8);
+    for &w in &buf[2..] {
+        fps.extend_from_slice(&w.to_le_bytes());
+    }
+    fps.truncate(total);
+    fps
+}
+
+fn xor_filter_workloads() -> Vec<Workload> {
+    let mut out = Vec::new();
+    for (n, block_len) in [(1024usize, 512usize), (32_768, 16_384)] {
+        let mut rng = XorShift(0x2028_f100 ^ n as u64);
+        let mut keys = Vec::with_capacity(n);
+        let mut seen = HashSet::with_capacity(n);
+        while keys.len() < n {
+            let k = rng.next();
+            if seen.insert(k) {
+                keys.push(k);
+            }
+        }
+        let (seed, fps) = xor8_build_bench(&keys, block_len);
+        let buffer = xor8_pack_buffer(block_len, seed, &fps);
+        let n_queries = 32_768usize;
+
+        let mut hit_ops = Vec::with_capacity(n_queries);
+        for _ in 0..n_queries {
+            hit_ops.push(keys[rng.below(n as u64) as usize]);
+        }
+        out.push(Workload {
+            name: format!("hit/{n}"),
+            buffer: buffer.clone(),
+            units: n_queries as u64,
+            ops: hit_ops,
+        });
+
+        let mut miss_ops = Vec::with_capacity(n_queries);
+        for _ in 0..n_queries {
+            miss_ops.push(rng.next() ^ 0xa5a5_5a5a_1234_5678);
+        }
+        out.push(Workload {
+            name: format!("miss/{n}"),
+            buffer,
+            units: n_queries as u64,
+            ops: miss_ops,
+        });
+    }
+    out
+}
+
+fn xor_filter_rust(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let block_len = buf[0] as usize;
+    let seed = buf[1];
+    let fps = xor8_unpack_fps(buf, block_len);
+    let mut acc = 0u64;
+    for &x in ops {
+        let (h0, h1, h2, fp) = xor8_slots_fp_bench(block_len, seed, x);
+        let ans = u64::from((fps[h0] ^ fps[h1] ^ fps[h2]) == fp);
+        acc = mix(acc, ans);
+    }
+    acc
+}
+
+fn xor_filter_linked(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let block_len = buf[0];
+    let seed = buf[1];
+    let fps = xor8_unpack_fps(buf, block_len as usize);
+    let mut acc = 0u64;
+    for &x in ops {
+        let ans = owned::xor8_has(&fps, block_len, seed, x);
+        acc = mix(acc, ans);
+    }
+    acc
+}
+
+// ---------------------------------------------------------------------------
+// Generational ABA-Safe SlotMap
+
+const SM_INS: u64 = 0;
+const SM_GET: u64 = 1;
+const SM_REM: u64 = 2;
+
+fn slot_map_empty_buffer(cap: usize) -> Vec<u64> {
+    let mut buf = vec![0u64; 2 * cap + 2];
+    buf[2 * cap + 1] = cap as u64;
+    buf
+}
+
+fn slot_map_workloads() -> Vec<Workload> {
+    let mut out = Vec::new();
+    for cap in [256usize, 4096] {
+        let mut rng = XorShift(0x5107_9a00 ^ cap as u64);
+        // Simulate generation evolution offline so ops encode exact handles for deterministic replay.
+        let mut gens = vec![0u64; cap];
+        let mut free_stack = Vec::<usize>::new();
+        let mut bump = 0usize;
+        let mut live = Vec::<(usize, u64)>::new();
+        let mut stale = Vec::<u64>::new();
+
+        let n_ops = 4 * cap;
+        let mut ops = Vec::with_capacity(3 * (cap / 2 + n_ops));
+        for i in 0..cap / 2 {
+            let slot = bump;
+            bump += 1;
+            let h = (gens[slot] << 32) | (slot as u64);
+            live.push((slot, h));
+            ops.extend([SM_INS, (i as u64) + 1, 0]);
+        }
+        for i in 0..n_ops {
+            let r = rng.below(10);
+            if r < 3 && (bump < cap || !free_stack.is_empty()) {
+                let slot = free_stack.pop().unwrap_or_else(|| {
+                    let s = bump;
+                    bump += 1;
+                    s
+                });
+                let h = (gens[slot] << 32) | (slot as u64);
+                live.push((slot, h));
+                ops.extend([SM_INS, (i as u64) + 100, 0]);
+            } else if r < 6 && !live.is_empty() {
+                let idx = rng.below(live.len() as u64) as usize;
+                let (slot, h) = live.swap_remove(idx);
+                gens[slot] = (gens[slot] + 1) & 0x7fff_ffff;
+                free_stack.push(slot);
+                stale.push(h);
+                if stale.len() > 64 {
+                    stale.swap_remove(0);
+                }
+                ops.extend([SM_REM, h, 0]);
+            } else if !live.is_empty() && (stale.is_empty() || rng.below(4) != 0) {
+                let (_, h) = live[rng.below(live.len() as u64) as usize];
+                ops.extend([SM_GET, h, 0]);
+            } else if !stale.is_empty() {
+                let h = stale[rng.below(stale.len() as u64) as usize];
+                ops.extend([SM_GET, h, 999]);
+            }
+        }
+        out.push(Workload {
+            name: format!("churn/{cap}"),
+            buffer: slot_map_empty_buffer(cap),
+            units: (ops.len() / 3) as u64,
+            ops,
+        });
+    }
+    out
+}
+
+fn slot_map_rust(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let cap = (buf.len() - 2) / 2;
+    let two_cap = 2 * cap;
+    let cap_u = cap as u64;
+    let mut acc = 0u64;
+    for op in ops.chunks_exact(3) {
+        let ans = match op[0] {
+            SM_INS => {
+                let free_head = buf[two_cap + 1] as usize;
+                if free_head < cap {
+                    let next_free = buf[cap + free_head];
+                    buf[two_cap + 1] = next_free;
+                    let g = buf[free_head] >> 1;
+                    buf[free_head] = (g << 1) | 1;
+                    buf[cap + free_head] = op[1];
+                    (g << 32) | (free_head as u64)
+                } else {
+                    let bump = buf[two_cap] as usize;
+                    if bump < cap {
+                        buf[two_cap] = (bump + 1) as u64;
+                        let g = buf[bump] >> 1;
+                        buf[bump] = (g << 1) | 1;
+                        buf[cap + bump] = op[1];
+                        (g << 32) | (bump as u64)
+                    } else {
+                        u64::MAX
+                    }
+                }
+            }
+            SM_GET => {
+                let handle = op[1];
+                let slot = (handle & 0xffff_ffff) as usize;
+                let g = handle >> 32;
+                if slot < cap && buf[slot] == ((g << 1) | 1) {
+                    buf[cap + slot]
+                } else {
+                    op[2]
+                }
+            }
+            _ => {
+                let handle = op[1];
+                let slot = (handle & 0xffff_ffff) as usize;
+                let g = handle >> 32;
+                if slot < cap && buf[slot] == ((g << 1) | 1) {
+                    let next_gen = (g + 1) & 0x7fff_ffff;
+                    buf[slot] = next_gen << 1;
+                    let old_head = buf[two_cap + 1];
+                    buf[cap + slot] = old_head;
+                    buf[two_cap + 1] = slot as u64;
+                    let _ = cap_u;
+                    1
+                } else {
+                    0
+                }
+            }
+        };
+        acc = mix(acc, ans);
+    }
+    acc
+}
+
+fn slot_map_linked(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let cap = ((buf.len() - 2) / 2) as u64;
+    let mut acc = 0u64;
+    for op in ops.chunks_exact(3) {
+        let ans = match op[0] {
+            SM_INS => owned::slotmap_insert(buf, cap, op[1]),
+            SM_GET => owned::slotmap_get_or(buf, cap, op[1], op[2]),
+            _ => owned::slotmap_remove(buf, cap, op[1]),
+        };
+        acc = mix(acc, ans);
+    }
+    acc
+}
+
+// ---------------------------------------------------------------------------
+// Power-of-Two Circular RingBuffer
+
+const RB_PUSH: u64 = 0;
+const RB_POP: u64 = 1;
+const RB_PEEK: u64 = 2;
+
+fn ring_buffer_workloads() -> Vec<Workload> {
+    let mut out = Vec::new();
+    for cap in [256usize, 4096] {
+        let mut rng = XorShift(0x2196_b000 ^ cap as u64);
+        let n_ops = 8192usize;
+        let mut ops = Vec::with_capacity(2 * n_ops);
+        let mut cur_len = 0usize;
+        for i in 0..n_ops {
+            let r = rng.below(10);
+            if r < 4 {
+                ops.extend([RB_PUSH, (i as u64) + 1]);
+                if cur_len < cap {
+                    cur_len += 1;
+                }
+            } else if r < 8 {
+                ops.extend([RB_POP, 0]);
+                if cur_len > 0 {
+                    cur_len -= 1;
+                }
+            } else {
+                let idx = if cur_len > 0 { rng.below(cur_len as u64) } else { 0 };
+                ops.extend([RB_PEEK, idx]);
+            }
+        }
+        out.push(Workload {
+            name: format!("mixed/{cap}"),
+            buffer: vec![0u64; cap + 2],
+            units: n_ops as u64,
+            ops,
+        });
+    }
+    out
+}
+
+fn ring_buffer_rust(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let cap = buf.len() - 2;
+    let mask = cap - 1;
+    let mut acc = 0u64;
+    for op in ops.chunks_exact(2) {
+        let ans = match op[0] {
+            RB_PUSH => {
+                let len = buf[cap + 1] as usize;
+                if len < cap {
+                    let head = buf[cap] as usize;
+                    buf[(head + len) & mask] = op[1];
+                    buf[cap + 1] = (len + 1) as u64;
+                    1
+                } else {
+                    0
+                }
+            }
+            RB_POP => {
+                let len = buf[cap + 1] as usize;
+                if len > 0 {
+                    let head = (buf[cap] as usize) & mask;
+                    let v = buf[head];
+                    buf[cap] = ((head + 1) & mask) as u64;
+                    buf[cap + 1] = (len - 1) as u64;
+                    v
+                } else {
+                    op[1]
+                }
+            }
+            _ => {
+                let len = buf[cap + 1] as usize;
+                let idx = op[1] as usize;
+                if idx < len {
+                    let head = buf[cap] as usize;
+                    buf[(head + idx) & mask]
+                } else {
+                    0
+                }
+            }
+        };
+        acc = mix(acc, ans);
+    }
+    acc
+}
+
+fn ring_buffer_std(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let cap = buf.len() - 2;
+    let mut q = VecDeque::<u64>::with_capacity(cap);
+    let mut acc = 0u64;
+    for op in ops.chunks_exact(2) {
+        let ans = match op[0] {
+            RB_PUSH => {
+                if q.len() < cap {
+                    q.push_back(op[1]);
+                    1
+                } else {
+                    0
+                }
+            }
+            RB_POP => q.pop_front().unwrap_or(op[1]),
+            _ => q.get(op[1] as usize).copied().unwrap_or(0),
+        };
+        acc = mix(acc, ans);
+    }
+    acc
+}
+
+fn ring_buffer_linked(buf: &mut [u64], ops: &[u64]) -> u64 {
+    let cap = (buf.len() - 2) as u64;
+    let mut acc = 0u64;
+    for op in ops.chunks_exact(2) {
+        let ans = match op[0] {
+            RB_PUSH => owned::ring_push(buf, cap, op[1]),
+            RB_POP => owned::ring_pop_or(buf, cap, op[1]),
+            _ => owned::ring_peek_or(buf, cap, op[1], 0),
+        };
+        acc = mix(acc, ans);
     }
     acc
 }

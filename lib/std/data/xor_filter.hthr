@@ -1,0 +1,1519 @@
+// Verified 100% Pure-Heather 3-Partition Xor8 Filter
+// (Graf & Lemire, "Xor Filters: Faster and Smaller Than Bloom and Cuckoo Filters",
+//  ACM JEA 2020; see `docs/surveys/verified-high-perf-data-structures-survey.md` §1.5).
+//
+// Representation:
+//   - Power-of-two block length `block_len: u64` with `0 < block_len <= 0x10000000`,
+//     mask `mask = block_len - 1`, so `3 * block_len` never overflows `u64`.
+//   - Fingerprint array `fps: List<u8>` of length `3 * block_len`, partitioned into
+//     three disjoint equal-sized blocks:
+//       - Block 0: `[0, block_len)`
+//       - Block 1: `[block_len, 2 * block_len)`
+//       - Block 2: `[2 * block_len, 3 * block_len)`
+//   - Deterministic 64-bit mixing hash `xor8_mix(seed, x)` (bit-for-bit identical
+//     to the certified native x86-64 query kernel `xor_filter_native::xor8_has`):
+//       a = (x + seed) * 0x9e3779b97f4a7c15
+//       b = (a ^ (a >> 30)) * 0xbf58476d1ce4e5b9
+//       h = b ^ (b >> 27)
+//   - Unconditionally pairwise-distinct slot indices `h0, h1, h2` and 8-bit
+//     fingerprint `fp = ((h >> 48) & 0xFF).as_u8()`.
+//   - Branchless query: `fps[h0] ^ fps[h1] ^ fps[h2] == fp`.
+//
+// Construction & Zero-Axiom Deterministic Soundness:
+//   - Pure-Heather hypergraph peeling (`xor8_peel`) produces a peel stack
+//     satisfying `PeelStackOk(block_len, seed, keys, stack)`.
+//   - Back-substitution (`xor8_backsub`) assigns each peeled slot `s` to
+//     `fp(k) ^ fps[other1] ^ fps[other2]`.
+//   - Flagship theorems (`xor_backsub_sound`, `XorFilter::build_sound`,
+//     `XorFilter::no_false_negatives`, `XorFilter::build_auto_no_false_negatives`)
+//     establish zero false negatives deterministically with zero axioms.
+
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import pair;
+import list;
+import list_words;
+import bitvec;
+import bitvec_bounds;
+import bitvec_nat;
+import bitvec_resize;
+import bitvec_omega;
+import world;
+import solver_laws;
+import tactics for tactics;
+
+// ===========================================================================
+// 1. `u8` XOR algebra & cancellation laws
+
+theorem u8_bxor_comm(a, b: u8): a.bxor(b) = b.bxor(a) {
+    BitVec::bxor_comm(8, a, b)
+}
+
+theorem u8_bxor_assoc(a, b, c: u8): a.bxor(b).bxor(c) = a.bxor(b.bxor(c)) {
+    BitVec::bxor_assoc(8, a, b, c)
+}
+
+theorem u8_bxor_self(a: u8): a.bxor(a) = 0 {
+    BitVec::xor_self(8, a)
+}
+
+theorem u8_bxor_zero_r(a: u8): a.bxor(0) = a {
+    BitVec::bxor_zero_r(8, a)
+}
+
+theorem u8_bxor_zero_l(a: u8): (0: u8).bxor(a) = a {
+    trans(u8_bxor_comm(0, a), u8_bxor_zero_r(a))
+}
+
+theorem u8_bxor_solve_0(fp, b1, b2: u8):
+    (fp.bxor(b1).bxor(b2)).bxor(b1).bxor(b2) = fp
+{
+    calc {
+        (fp.bxor(b1).bxor(b2)).bxor(b1).bxor(b2)
+            = (fp.bxor(b1).bxor(b2)).bxor(b1.bxor(b2)) := u8_bxor_assoc(fp.bxor(b1).bxor(b2), b1, b2),
+            = (fp.bxor(b1.bxor(b2))).bxor(b1.bxor(b2)) := cong_fn(λ (v: u8) => v.bxor(b1.bxor(b2)), u8_bxor_assoc(fp, b1, b2)),
+            = fp.bxor((b1.bxor(b2)).bxor(b1.bxor(b2))) := u8_bxor_assoc(fp, b1.bxor(b2), b1.bxor(b2)),
+            = fp.bxor(0) := cong_fn(λ (v: u8) => fp.bxor(v), u8_bxor_self(b1.bxor(b2))),
+            = fp := u8_bxor_zero_r(fp),
+    }
+}
+
+theorem u8_bxor_solve_1(fp, b0, b2: u8):
+    b0.bxor(fp.bxor(b0).bxor(b2)).bxor(b2) = fp
+{
+    calc {
+        b0.bxor(fp.bxor(b0).bxor(b2)).bxor(b2)
+            = (fp.bxor(b0).bxor(b2)).bxor(b0).bxor(b2) := cong_fn(λ (v: u8) => v.bxor(b2), u8_bxor_comm(b0, fp.bxor(b0).bxor(b2))),
+            = fp := u8_bxor_solve_0(fp, b0, b2),
+    }
+}
+
+theorem u8_bxor_solve_2(fp, b0, b1: u8):
+    b0.bxor(b1).bxor(fp.bxor(b0).bxor(b1)) = fp
+{
+    calc {
+        b0.bxor(b1).bxor(fp.bxor(b0).bxor(b1))
+            = (fp.bxor(b0).bxor(b1)).bxor(b0.bxor(b1)) := u8_bxor_comm(b0.bxor(b1), fp.bxor(b0).bxor(b1)),
+            = (fp.bxor(b0.bxor(b1))).bxor(b0.bxor(b1)) := cong_fn(λ (v: u8) => v.bxor(b0.bxor(b1)), u8_bxor_assoc(fp, b0, b1)),
+            = fp.bxor((b0.bxor(b1)).bxor(b0.bxor(b1))) := u8_bxor_assoc(fp, b0.bxor(b1), b0.bxor(b1)),
+            = fp.bxor(0) := cong_fn(λ (v: u8) => fp.bxor(v), u8_bxor_self(b0.bxor(b1))),
+            = fp := u8_bxor_zero_r(fp),
+    }
+}
+
+register def u8_bxor_rules: GrindRule = grind_rule(name_of(BitVec::bxor), Rewrite, [
+    name_of(u8_bxor_self),
+    name_of(u8_bxor_zero_r),
+    name_of(u8_bxor_zero_l),
+    name_of(u8_bxor_solve_0),
+    name_of(u8_bxor_solve_1),
+    name_of(u8_bxor_solve_2),
+]);
+
+// ===========================================================================
+// 2. Hash, 3-partition slot geometry, & unconditional pairwise distinctness
+
+fn xor8_mix(seed, x: u64) → u64 {
+    let a: u64 = (x + seed) * 0x9e3779b97f4a7c15;
+    let b: u64 = a.bxor(a >> 30) * 0xbf58476d1ce4e5b9;
+    b.bxor(b >> 27)
+}
+
+fn xor8_h0(block_len, seed, x: u64) → u64 {
+    xor8_mix(seed, x) & (block_len - 1)
+}
+
+fn xor8_h1(block_len, seed, x: u64) → u64 {
+    block_len + ((xor8_mix(seed, x) >> 16) & (block_len - 1))
+}
+
+fn xor8_h2(block_len, seed, x: u64) → u64 {
+    block_len + block_len + ((xor8_mix(seed, x) >> 32) & (block_len - 1))
+}
+
+fn xor8_fp(seed, x: u64) → u8 {
+    ((xor8_mix(seed, x) >> 48) & 0xFF).as_u8()
+}
+
+fn xor8_s0(block_len, seed, x: u64) → Nat { xor8_h0(block_len, seed, x).toNat() }
+fn xor8_s1(block_len, seed, x: u64) → Nat { xor8_h1(block_len, seed, x).toNat() }
+fn xor8_s2(block_len, seed, x: u64) → Nat { xor8_h2(block_len, seed, x).toNat() }
+
+// Valid power-of-two block length (`0 < block_len <= 0x10000000`, so
+// `3 * block_len <= 0x30000000 < 2^64` never overflows).
+fn xor8_valid_block_len_bit(block_len: u64) → Bool {
+    !(block_len == 0) && !(0x10000000 < block_len) && (block_len & (block_len - 1)) == 0
+}
+
+fn ValidBlockLen(block_len: u64) → Type {
+    0 < block_len.toNat() ∧ block_len.toNat() <= 0x10000000 ∧ (block_len & (block_len - 1)) = 0
+}
+
+theorem bool_and_elim_l(a, b: Bool, h: (a && b) = True): a = True {
+    match a { False => subst(h, refl), True => refl }
+}
+
+theorem bool_and_elim_r(a, b: Bool, h: (a && b) = True): b = True {
+    match a { False => subst(h, refl), True => h }
+}
+
+theorem xor8_valid_block_len_sound(block_len: u64, h: xor8_valid_block_len_bit(block_len) = True):
+    ValidBlockLen(block_len)
+{
+    let h12: ((!(block_len == 0) && !(0x10000000 < block_len)) = True) =
+        bool_and_elim_l(!(block_len == 0) && !(0x10000000 < block_len), (block_len & (block_len - 1)) == 0, h);
+    let h3: (((block_len & (block_len - 1)) == 0) = True) =
+        bool_and_elim_r(!(block_len == 0) && !(0x10000000 < block_len), (block_len & (block_len - 1)) == 0, h);
+    let h1: ((!(block_len == 0)) = True) =
+        bool_and_elim_l(!(block_len == 0), !(0x10000000 < block_len), h12);
+    let h2: ((!(0x10000000 < block_len)) = True) =
+        bool_and_elim_r(!(block_len == 0), !(0x10000000 < block_len), h12);
+    let hpos: 0 < block_len.toNat() = bv_omega;
+    let hle: block_len.toNat() <= 0x10000000 = bv_omega;
+    let hpow: ((block_len & (block_len - 1)) = 0) = BitVec::eq_of_eq_bit(64, block_len & (block_len - 1), 0, h3);
+    And(hpos, And(hle, hpow))
+}
+
+theorem xor8_valid_block_len_complete(block_len: u64, v: ValidBlockLen(block_len)):
+    xor8_valid_block_len_bit(block_len) = True
+{
+    let ⟨hpos, hle, hpow⟩ = v;
+    let h1: ((!(block_len == 0)) = True) = bv_omega;
+    let h2: ((!(0x10000000 < block_len)) = True) = bv_omega;
+    let h3: (((block_len & (block_len - 1)) == 0) = True) =
+        BitVec::eq_bit_of_eq(64, block_len & (block_len - 1), 0, hpow);
+    rewrite h1, h2, h3;
+    refl
+}
+
+theorem xor8_mask_toNat(block_len: u64, v: ValidBlockLen(block_len)):
+    (block_len - 1).toNat() = block_len.toNat() - 1
+{
+    let ⟨hpos, _, _⟩ = v;
+    bv_omega
+}
+
+theorem xor8_band_mask_lt(block_len, w: u64, v: ValidBlockLen(block_len)):
+    (w & (block_len - 1)).toNat() < block_len.toNat()
+{
+    let ⟨hpos, _, _⟩ = v;
+    let hle = BitVec::toNat_band_le_right(64, w, block_len - 1);
+    let hm = xor8_mask_toNat(block_len, v);
+    omega(hpos, hle, hm)
+}
+
+theorem xor8_h0_lt(block_len, seed, x: u64, v: ValidBlockLen(block_len)):
+    xor8_s0(block_len, seed, x) < block_len.toNat()
+{
+    xor8_band_mask_lt(block_len, xor8_mix(seed, x), v)
+}
+
+theorem xor8_h1_bounds(block_len, seed, x: u64, v: ValidBlockLen(block_len)):
+    block_len.toNat() <= xor8_s1(block_len, seed, x) ∧ xor8_s1(block_len, seed, x) < 2 * block_len.toNat()
+{
+    let ⟨hpos, hle, _⟩ = v;
+    let off_lt = xor8_band_mask_lt(block_len, xor8_mix(seed, x) >> 16, v);
+    let sum_eq: (xor8_s1(block_len, seed, x) =
+        block_len.toNat() + ((xor8_mix(seed, x) >> 16) & (block_len - 1)).toNat()) =
+        bv_omega;
+    And(omega(sum_eq), omega(sum_eq, off_lt))
+}
+
+theorem xor8_h2_bounds(block_len, seed, x: u64, v: ValidBlockLen(block_len)):
+    2 * block_len.toNat() <= xor8_s2(block_len, seed, x) ∧ xor8_s2(block_len, seed, x) < 3 * block_len.toNat()
+{
+    let ⟨hpos, hle, _⟩ = v;
+    let off_lt = xor8_band_mask_lt(block_len, xor8_mix(seed, x) >> 32, v);
+    let dbl_eq: ((block_len + block_len).toNat() = block_len.toNat() + block_len.toNat()) =
+        bv_omega;
+    let sum_eq: (xor8_s2(block_len, seed, x) =
+        (block_len + block_len).toNat() + ((xor8_mix(seed, x) >> 32) & (block_len - 1)).toNat()) =
+        bv_omega;
+    And(omega(dbl_eq, sum_eq), omega(dbl_eq, sum_eq, off_lt))
+}
+
+// Unconditional pairwise distinctness of the 3 partition slots.
+theorem xor8_slots_distinct(block_len, seed, x: u64, v: ValidBlockLen(block_len)):
+    xor8_s0(block_len, seed, x) ≠ xor8_s1(block_len, seed, x) ∧
+    xor8_s0(block_len, seed, x) ≠ xor8_s2(block_len, seed, x) ∧
+    xor8_s1(block_len, seed, x) ≠ xor8_s2(block_len, seed, x)
+{
+    let h0 = xor8_h0_lt(block_len, seed, x, v);
+    let ⟨h1_lo, h1_hi⟩ = xor8_h1_bounds(block_len, seed, x, v);
+    let ⟨h2_lo, _⟩ = xor8_h2_bounds(block_len, seed, x, v);
+    And(omega(h0, h1_lo), And(omega(h0, h1_lo, h1_hi, h2_lo), omega(h1_hi, h2_lo)))
+}
+
+theorem xor8_slots_in_bounds(block_len, seed, x: u64, v: ValidBlockLen(block_len)):
+    xor8_s0(block_len, seed, x) < 3 * block_len.toNat() ∧
+    xor8_s1(block_len, seed, x) < 3 * block_len.toNat() ∧
+    xor8_s2(block_len, seed, x) < 3 * block_len.toNat()
+{
+    let h0 = xor8_h0_lt(block_len, seed, x, v);
+    let ⟨_, h1_hi⟩ = xor8_h1_bounds(block_len, seed, x, v);
+    let ⟨_, h2_hi⟩ = xor8_h2_bounds(block_len, seed, x, v);
+    And(omega(h0), And(omega(h1_hi), h2_hi))
+}
+
+// ===========================================================================
+// 3. Query function & disjoint-update frame lemma
+
+fn xor8_query_at(fps: List<u8>, block_len, h: u64) → Bool {
+    let mask: u64 = block_len - 1;
+    let h0 = (h & mask).toNat();
+    let h1 = (block_len + ((h >> 16) & mask)).toNat();
+    let h2 = (block_len + block_len + ((h >> 32) & mask)).toNat();
+    let b0: u8 = fps.nth(h0).unwrap_or(0);
+    let b1: u8 = fps.nth(h1).unwrap_or(0);
+    let b2: u8 = fps.nth(h2).unwrap_or(0);
+    b0.bxor(b1).bxor(b2) == ((h >> 48) & 0xFF).as_u8()
+}
+
+fn xor8_query(fps: List<u8>, block_len, seed, x: u64) → Bool {
+    xor8_query_at(fps, block_len, xor8_mix(seed, x))
+}
+
+theorem xor8_query_at_update_disjoint(
+    fps: List<u8>,
+    block_len, h: u64,
+    s: Nat,
+    val: u8,
+    ne0: s ≠ (h & (block_len - 1)).toNat(),
+    ne1: s ≠ (block_len + ((h >> 16) & (block_len - 1))).toNat(),
+    ne2: s ≠ (block_len + block_len + ((h >> 32) & (block_len - 1))).toNat(),
+):
+    xor8_query_at(fps.update(s, λ _ => val), block_len, h) = xor8_query_at(fps, block_len, h)
+{
+    let r0 = fps.nth_update_other(s, λ _ => val, (h & (block_len - 1)).toNat(), λ e => ne0(sym(e)));
+    let r1 = fps.nth_update_other(s, λ _ => val, (block_len + ((h >> 16) & (block_len - 1))).toNat(), λ e => ne1(sym(e)));
+    let r2 = fps.nth_update_other(s, λ _ => val, (block_len + block_len + ((h >> 32) & (block_len - 1))).toNat(), λ e => ne2(sym(e)));
+    rewrite r0, r1, r2;
+    refl
+}
+
+theorem xor8_query_update_disjoint(
+    fps: List<u8>,
+    block_len, seed, x: u64,
+    s: Nat,
+    val: u8,
+    ne0: s ≠ xor8_s0(block_len, seed, x),
+    ne1: s ≠ xor8_s1(block_len, seed, x),
+    ne2: s ≠ xor8_s2(block_len, seed, x),
+):
+    xor8_query(fps.update(s, λ _ => val), block_len, seed, x) = xor8_query(fps, block_len, seed, x)
+{
+    xor8_query_at_update_disjoint(fps, block_len, xor8_mix(seed, x), s, val, ne0, ne1, ne2)
+}
+
+// ===========================================================================
+// 4. `PeelStackOk`, decidable checker, & deterministic back-substitution proof
+
+fn SlotOfKey(block_len, seed, k: u64, s: Nat) → Type {
+    s = xor8_s0(block_len, seed, k) ∨ s = xor8_s1(block_len, seed, k) ∨ s = xor8_s2(block_len, seed, k)
+}
+
+fn SlotDisjointFrom(block_len, seed: u64, s: Nat, k: u64) → Type {
+    s ≠ xor8_s0(block_len, seed, k) ∧ s ≠ xor8_s1(block_len, seed, k) ∧ s ≠ xor8_s2(block_len, seed, k)
+}
+
+// Inductive validity of a peel stack: head `Pair(k, s)` assigns slot `s` of `k`,
+// and `s` is never touched by any key appearing later in `rest`.
+fn PeelStackValid(block_len, seed: u64, stack: List<Pair<u64, Nat>>) → Type {
+    match stack {
+        Nil => True,
+        Cons(item, rest) => match item {
+            Pair(k, s) =>
+                SlotOfKey(block_len, seed, k, s) ∧
+                ((y: u64) → (sy: Nat) → Mem(Pair(y, sy), rest) → SlotDisjointFrom(block_len, seed, s, y)) ∧
+                PeelStackValid(block_len, seed, rest),
+        },
+    }
+}
+
+fn PeelStackCovers(keys: List<u64>, stack: List<Pair<u64, Nat>>) → Type {
+    (x: u64) → Mem(x, keys) → ∃ s: Nat, Mem(Pair(x, s), stack)
+}
+
+fn PeelStackOk(block_len, seed: u64, keys: List<u64>, stack: List<Pair<u64, Nat>>) → Type {
+    PeelStackCovers(keys, stack) ∧ PeelStackValid(block_len, seed, stack)
+}
+
+// Decidable checker for `PeelStackOk` (supports externally-supplied stacks too).
+fn slot_of_key_bit(block_len, seed, k: u64, s: Nat) → Bool {
+    s.same(xor8_s0(block_len, seed, k)) ||
+    s.same(xor8_s1(block_len, seed, k)) ||
+    s.same(xor8_s2(block_len, seed, k))
+}
+
+fn check_peel_valid(block_len, seed: u64, stack: List<Pair<u64, Nat>>) → Bool {
+    match stack {
+        Nil => True,
+        Cons(item, rest) => match item {
+            Pair(k, s) =>
+                slot_of_key_bit(block_len, seed, k, s) &&
+                rest.all_bit(λ p => match p { Pair(y, _) => !slot_of_key_bit(block_len, seed, y, s) }) &&
+                check_peel_valid(block_len, seed, rest),
+        },
+    }
+}
+
+fn check_peel_covers(keys: List<u64>, stack: List<Pair<u64, Nat>>) → Bool {
+    keys.all_bit(λ x => stack.any_bit(λ p => match p { Pair(y, _) => x == y }))
+}
+
+fn check_peel_stack(block_len, seed: u64, keys: List<u64>, stack: List<Pair<u64, Nat>>) → Bool {
+    check_peel_covers(keys, stack) && check_peel_valid(block_len, seed, stack)
+}
+
+theorem slot_of_key_bit_sound(block_len, seed, k: u64, s: Nat, h: slot_of_key_bit(block_len, seed, k, s) = True):
+    SlotOfKey(block_len, seed, k, s)
+{
+    match h0: s.same(xor8_s0(block_len, seed, k)) {
+        True => Inl(s.same_sound(xor8_s0(block_len, seed, k), h0)),
+        False => match h1: s.same(xor8_s1(block_len, seed, k)) {
+            True => Inr(Inl(s.same_sound(xor8_s1(block_len, seed, k), h1))),
+            False => match h2: s.same(xor8_s2(block_len, seed, k)) {
+                True => Inr(Inr(s.same_sound(xor8_s2(block_len, seed, k), h2))),
+                False => {
+                    let hf: False = by grind_with([h, h0, h1, h2]);
+                    false_elim(hf)
+                },
+            },
+        },
+    }
+}
+
+theorem slot_of_key_bit_false_sound(block_len, seed, k: u64, s: Nat, h: (!slot_of_key_bit(block_len, seed, k, s)) = True):
+    SlotDisjointFrom(block_len, seed, s, k)
+{
+    let hf: (slot_of_key_bit(block_len, seed, k, s) = False) =
+        match hb: slot_of_key_bit(block_len, seed, k, s) {
+            False => refl,
+            True => {
+                let clash: False = by grind_with([h, hb]);
+                false_elim(clash)
+            },
+        };
+    let ne0: s ≠ xor8_s0(block_len, seed, k) = λ eq => {
+        let ht: (s.same(xor8_s0(block_len, seed, k)) = True) = { rewrite eq; xor8_s0(block_len, seed, k).same_self() };
+        let clash: False = by grind_with([hf, ht]);
+        clash
+    };
+    let ne1: s ≠ xor8_s1(block_len, seed, k) = λ eq => {
+        let ht: (s.same(xor8_s1(block_len, seed, k)) = True) = { rewrite eq; xor8_s1(block_len, seed, k).same_self() };
+        let clash: False = by grind_with([hf, ht]);
+        clash
+    };
+    let ne2: s ≠ xor8_s2(block_len, seed, k) = λ eq => {
+        let ht: (s.same(xor8_s2(block_len, seed, k)) = True) = { rewrite eq; xor8_s2(block_len, seed, k).same_self() };
+        let clash: False = by grind_with([hf, ht]);
+        clash
+    };
+    And(ne0, And(ne1, ne2))
+}
+
+theorem check_peel_valid_sound(block_len, seed: u64, stack: List<Pair<u64, Nat>>):
+    check_peel_valid(block_len, seed, stack) = True → PeelStackValid(block_len, seed, stack)
+{
+    match stack {
+        Nil => λ _ => trivial,
+        Cons(item, rest) => match item {
+            Pair(k, s) => λ h => {
+                let h12 = bool_and_elim_l(
+                    slot_of_key_bit(block_len, seed, k, s) &&
+                    rest.all_bit(λ p => match p { Pair(y, _) => !slot_of_key_bit(block_len, seed, y, s) }),
+                    check_peel_valid(block_len, seed, rest),
+                    h,
+                );
+                let hrest = bool_and_elim_r(
+                    slot_of_key_bit(block_len, seed, k, s) &&
+                    rest.all_bit(λ p => match p { Pair(y, _) => !slot_of_key_bit(block_len, seed, y, s) }),
+                    check_peel_valid(block_len, seed, rest),
+                    h,
+                );
+                let hslot = bool_and_elim_l(
+                    slot_of_key_bit(block_len, seed, k, s),
+                    rest.all_bit(λ p => match p { Pair(y, _) => !slot_of_key_bit(block_len, seed, y, s) }),
+                    h12,
+                );
+                let hall = bool_and_elim_r(
+                    slot_of_key_bit(block_len, seed, k, s),
+                    rest.all_bit(λ p => match p { Pair(y, _) => !slot_of_key_bit(block_len, seed, y, s) }),
+                    h12,
+                );
+                let hdisj: (y: u64) → (sy: Nat) → Mem(Pair(y, sy), rest) → SlotDisjointFrom(block_len, seed, s, y) =
+                    λ y sy mem_y => {
+                        let hy = rest.all_bit_sound(
+                            λ p => match p { Pair(y0, _) => !slot_of_key_bit(block_len, seed, y0, s) },
+                            hall,
+                            Pair(y, sy),
+                            mem_y,
+                        );
+                        slot_of_key_bit_false_sound(block_len, seed, y, s, hy)
+                    };
+                And(
+                    slot_of_key_bit_sound(block_len, seed, k, s, hslot),
+                    And(hdisj, check_peel_valid_sound(block_len, seed, rest, hrest)),
+                )
+            },
+        },
+    }
+}
+
+theorem check_peel_covers_sound(keys: List<u64>, stack: List<Pair<u64, Nat>>, h: check_peel_covers(keys, stack) = True):
+    PeelStackCovers(keys, stack)
+{
+    λ x mx => {
+        let hany = keys.all_bit_sound(
+            λ x0 => stack.any_bit(λ p => match p { Pair(y, _) => x0 == y }),
+            h,
+            x,
+            mx,
+        );
+        let ⟨p, mp, hp⟩ = stack.any_bit_sound(λ q => match q { Pair(y, _) => x == y }, hany);
+        match heq: p {
+            Pair(y, s) => {
+                let mp2: Mem(Pair(y, s), stack) = { rewrite sym(heq); mp };
+                let hp2: ((x == y) = True) = { rewrite sym(heq); hp };
+                let eq: (x = y) = BitVec::eq_of_eq_bit(64, x, y, hp2);
+                let mp3: Mem(Pair(x, s), stack) = j(sym(eq), λ z _ => Mem(Pair(z, s), stack), mp2);
+                Exists(s, mp3)
+            },
+        }
+    }
+}
+
+theorem check_peel_stack_sound(
+    block_len, seed: u64,
+    keys: List<u64>,
+    stack: List<Pair<u64, Nat>>,
+    h: check_peel_stack(block_len, seed, keys, stack) = True,
+):
+    PeelStackOk(block_len, seed, keys, stack)
+{
+    let hc = bool_and_elim_l(check_peel_covers(keys, stack), check_peel_valid(block_len, seed, stack), h);
+    let hv = bool_and_elim_r(check_peel_covers(keys, stack), check_peel_valid(block_len, seed, stack), h);
+    And(check_peel_covers_sound(keys, stack, hc), check_peel_valid_sound(block_len, seed, stack, hv))
+}
+
+fn xor8_backsub_val(fps: List<u8>, block_len, h: u64, s: Nat) → u8 {
+    let mask: u64 = block_len - 1;
+    let s0 = (h & mask).toNat();
+    let s1 = (block_len + ((h >> 16) & mask)).toNat();
+    let s2 = (block_len + block_len + ((h >> 32) & mask)).toNat();
+    let fp = ((h >> 48) & 0xFF).as_u8();
+    if s.same(s0) {
+        fp.bxor(fps.nth(s1).unwrap_or(0)).bxor(fps.nth(s2).unwrap_or(0))
+    } else if s.same(s1) {
+        fp.bxor(fps.nth(s0).unwrap_or(0)).bxor(fps.nth(s2).unwrap_or(0))
+    } else {
+        fp.bxor(fps.nth(s0).unwrap_or(0)).bxor(fps.nth(s1).unwrap_or(0))
+    }
+}
+
+// Back-substitution: recursively fills `rest` (last-peeled first), then assigns
+// `fps[s] := fp(k) ^ fps[other1] ^ fps[other2]` so `k`'s query passes without
+// disturbing any key in `rest`.
+fn xor8_backsub(block_len, seed: u64, stack: List<Pair<u64, Nat>>) → List<u8> {
+    match stack {
+        Nil => List::replicate((0: u8), 3 * block_len.toNat()),
+        Cons(item, rest) => match item {
+            Pair(k, s) => {
+                let fps = xor8_backsub(block_len, seed, rest);
+                let val = xor8_backsub_val(fps, block_len, xor8_mix(seed, k), s);
+                fps.update(s, λ _ => val)
+            },
+        },
+    }
+}
+
+theorem xor8_backsub_len(block_len, seed: u64, stack: List<Pair<u64, Nat>>):
+    xor8_backsub(block_len, seed, stack).len() = 3 * block_len.toNat()
+{
+    match stack {
+        Nil => List::len_replicate((0: u8), 3 * block_len.toNat()),
+        Cons(item, rest) => match item {
+            Pair(k, s) => {
+                let fps = xor8_backsub(block_len, seed, rest);
+                let val = xor8_backsub_val(fps, block_len, xor8_mix(seed, k), s);
+                trans(fps.len_update(s, λ _ => val), xor8_backsub_len(block_len, seed, rest))
+            },
+        },
+    }
+}
+
+theorem nat_same_of_ne(a, b: Nat, ne: a ≠ b): a.same(b) = False {
+    match h: a.same(b) {
+        False => refl,
+        True => false_elim(ne(a.same_sound(b, h))),
+    }
+}
+
+theorem nth_update_unwrap_here(xs: List<u8>, s: Nat, val: u8, lt: s < xs.len()):
+    xs.update(s, λ _ => val).nth(s).unwrap_or(0) = val
+{
+    let ⟨old, hold⟩ = xs.nth_present(s, lt);
+    let hupd = xs.nth_update_here(s, λ _ => val, old, hold);
+    rewrite hupd;
+    refl
+}
+
+theorem xor8_backsub_head_ok(
+    fps: List<u8>,
+    block_len, seed, k: u64,
+    s: Nat,
+    v: ValidBlockLen(block_len),
+    hlen: fps.len() = 3 * block_len.toNat(),
+    hs: SlotOfKey(block_len, seed, k, s),
+):
+    xor8_query(
+        fps.update(
+            s,
+            λ _ => if s.same(xor8_s0(block_len, seed, k)) {
+                xor8_fp(seed, k).bxor(fps.nth(xor8_s1(block_len, seed, k)).unwrap_or(0)).bxor(fps.nth(xor8_s2(block_len, seed, k)).unwrap_or(0))
+            } else if s.same(xor8_s1(block_len, seed, k)) {
+                xor8_fp(seed, k).bxor(fps.nth(xor8_s0(block_len, seed, k)).unwrap_or(0)).bxor(fps.nth(xor8_s2(block_len, seed, k)).unwrap_or(0))
+            } else {
+                xor8_fp(seed, k).bxor(fps.nth(xor8_s0(block_len, seed, k)).unwrap_or(0)).bxor(fps.nth(xor8_s1(block_len, seed, k)).unwrap_or(0))
+            },
+        ),
+        block_len,
+        seed,
+        k,
+    ) = True
+{
+    let s0 = xor8_s0(block_len, seed, k);
+    let s1 = xor8_s1(block_len, seed, k);
+    let s2 = xor8_s2(block_len, seed, k);
+    let fp = xor8_fp(seed, k);
+    let b0: u8 = fps.nth(s0).unwrap_or(0);
+    let b1: u8 = fps.nth(s1).unwrap_or(0);
+    let b2: u8 = fps.nth(s2).unwrap_or(0);
+    let ⟨ne01, ne02, ne12⟩ = xor8_slots_distinct(block_len, seed, k, v);
+    let ⟨lt0, lt1, lt2⟩ = xor8_slots_in_bounds(block_len, seed, k, v);
+    let val: u8 = if s.same(s0) {
+        fp.bxor(b1).bxor(b2)
+    } else if s.same(s1) {
+        fp.bxor(b0).bxor(b2)
+    } else {
+        fp.bxor(b0).bxor(b1)
+    };
+    let fps1 = fps.update(s, λ _ => val);
+    match hs {
+        Inl(eq0) => {
+            let hsame0: (s.same(s0) = True) = { rewrite eq0; s0.same_self() };
+            let hval: (val = fp.bxor(b1).bxor(b2)) = { rewrite hsame0; refl };
+            let slt: s < fps.len() = omega(eq0, lt0, hlen);
+            let r0: (fps1.nth(s0).unwrap_or(0) = val) =
+                trans(cong_fn(λ (idx: Nat) => fps1.nth(idx).unwrap_or(0), sym(eq0)), nth_update_unwrap_here(fps, s, val, slt));
+            let r1: (fps1.nth(s1) = fps.nth(s1)) = fps.nth_update_other(s, λ _ => val, s1, λ e => ne01(trans(sym(eq0), sym(e))));
+            let r2: (fps1.nth(s2) = fps.nth(s2)) = fps.nth_update_other(s, λ _ => val, s2, λ e => ne02(trans(sym(eq0), sym(e))));
+            let hxor: (fps1.nth(s0).unwrap_or(0).bxor(fps1.nth(s1).unwrap_or(0)).bxor(fps1.nth(s2).unwrap_or(0)) = fp) = {
+                rewrite r0, r1, r2, hval;
+                u8_bxor_solve_0(fp, b1, b2)
+            };
+            trans(cong_fn(λ (v0: u8) => v0 == fp, hxor), BitVec::eq_bit_self(8, fp))
+        },
+        Inr(Inl(eq1)) => {
+            let hsame0: (s.same(s0) = False) = nat_same_of_ne(s, s0, λ e => ne01(trans(sym(e), eq1)));
+            let hsame1: (s.same(s1) = True) = { rewrite eq1; s1.same_self() };
+            let hval: (val = fp.bxor(b0).bxor(b2)) = { rewrite hsame0, hsame1; refl };
+            let slt: s < fps.len() = omega(eq1, lt1, hlen);
+            let r0: (fps1.nth(s0) = fps.nth(s0)) = fps.nth_update_other(s, λ _ => val, s0, λ e => ne01(trans(e, eq1)));
+            let r1: (fps1.nth(s1).unwrap_or(0) = val) =
+                trans(cong_fn(λ (idx: Nat) => fps1.nth(idx).unwrap_or(0), sym(eq1)), nth_update_unwrap_here(fps, s, val, slt));
+            let r2: (fps1.nth(s2) = fps.nth(s2)) = fps.nth_update_other(s, λ _ => val, s2, λ e => ne12(trans(sym(eq1), sym(e))));
+            let hxor: (fps1.nth(s0).unwrap_or(0).bxor(fps1.nth(s1).unwrap_or(0)).bxor(fps1.nth(s2).unwrap_or(0)) = fp) = {
+                rewrite r0, r1, r2, hval;
+                u8_bxor_solve_1(fp, b0, b2)
+            };
+            trans(cong_fn(λ (v0: u8) => v0 == fp, hxor), BitVec::eq_bit_self(8, fp))
+        },
+        Inr(Inr(eq2)) => {
+            let hsame0: (s.same(s0) = False) = nat_same_of_ne(s, s0, λ e => ne02(trans(sym(e), eq2)));
+            let hsame1: (s.same(s1) = False) = nat_same_of_ne(s, s1, λ e => ne12(trans(sym(e), eq2)));
+            let hval: (val = fp.bxor(b0).bxor(b1)) = { rewrite hsame0, hsame1; refl };
+            let slt: s < fps.len() = omega(eq2, lt2, hlen);
+            let r0: (fps1.nth(s0) = fps.nth(s0)) = fps.nth_update_other(s, λ _ => val, s0, λ e => ne02(trans(e, eq2)));
+            let r1: (fps1.nth(s1) = fps.nth(s1)) = fps.nth_update_other(s, λ _ => val, s1, λ e => ne12(trans(e, eq2)));
+            let r2: (fps1.nth(s2).unwrap_or(0) = val) =
+                trans(cong_fn(λ (idx: Nat) => fps1.nth(idx).unwrap_or(0), sym(eq2)), nth_update_unwrap_here(fps, s, val, slt));
+            let hxor: (fps1.nth(s0).unwrap_or(0).bxor(fps1.nth(s1).unwrap_or(0)).bxor(fps1.nth(s2).unwrap_or(0)) = fp) = {
+                rewrite r0, r1, r2, hval;
+                u8_bxor_solve_2(fp, b0, b1)
+            };
+            trans(cong_fn(λ (v0: u8) => v0 == fp, hxor), BitVec::eq_bit_self(8, fp))
+        },
+    }
+}
+
+theorem xor8_backsub_sound_stack(
+    block_len, seed: u64,
+    stack: List<Pair<u64, Nat>>,
+    v: ValidBlockLen(block_len),
+):
+    PeelStackValid(block_len, seed, stack) →
+    (y: u64) → (sy: Nat) → Mem(Pair(y, sy), stack) →
+    xor8_query(xor8_backsub(block_len, seed, stack), block_len, seed, y) = True
+{
+    match stack {
+        Nil => λ _ y sy mem => false_elim(mem),
+        Cons(item, rest) => match item {
+            Pair(k, s) => λ pv y sy mem => {
+                let ⟨hslot, hdisj, pv_rest⟩ = pv;
+                let fps = xor8_backsub(block_len, seed, rest);
+                let hlen = xor8_backsub_len(block_len, seed, rest);
+                match mem {
+                    Inl(eq_pair) => {
+                        let eq_key: (y = k) = cong_fn(λ (p: Pair<u64, Nat>) => match p { Pair(a, _) => a }, eq_pair);
+                        rewrite eq_key;
+                        xor8_backsub_head_ok(fps, block_len, seed, k, s, v, hlen, hslot)
+                    },
+                    Inr(mem_rest) => {
+                        let ⟨ne0, ne1, ne2⟩ = hdisj(y, sy, mem_rest);
+                        let s0 = xor8_s0(block_len, seed, k);
+                        let s1 = xor8_s1(block_len, seed, k);
+                        let s2 = xor8_s2(block_len, seed, k);
+                        let fp = xor8_fp(seed, k);
+                        let val: u8 = if s.same(s0) {
+                            fp.bxor(fps.nth(s1).unwrap_or(0)).bxor(fps.nth(s2).unwrap_or(0))
+                        } else if s.same(s1) {
+                            fp.bxor(fps.nth(s0).unwrap_or(0)).bxor(fps.nth(s2).unwrap_or(0))
+                        } else {
+                            fp.bxor(fps.nth(s0).unwrap_or(0)).bxor(fps.nth(s1).unwrap_or(0))
+                        };
+                        let hframe = xor8_query_update_disjoint(fps, block_len, seed, y, s, val, ne0, ne1, ne2);
+                        let hih = xor8_backsub_sound_stack(block_len, seed, rest, v, pv_rest, y, sy, mem_rest);
+                        trans(hframe, hih)
+                    },
+                }
+            },
+        },
+    }
+}
+
+// Flagship deterministic soundness theorem: back-substitution on any valid
+// peel stack satisfies every key in `keys` with zero false negatives.
+theorem xor_backsub_sound(
+    block_len, seed: u64,
+    keys: List<u64>,
+    stack: List<Pair<u64, Nat>>,
+    v: ValidBlockLen(block_len),
+    ok: PeelStackOk(block_len, seed, keys, stack),
+    x: u64,
+    mx: Mem(x, keys),
+):
+    xor8_query(xor8_backsub(block_len, seed, stack), block_len, seed, x) = True
+{
+    let ⟨hcovers, hvalid⟩ = ok;
+    let ⟨s, ms⟩ = hcovers(x, mx);
+    xor8_backsub_sound_stack(block_len, seed, stack, v, hvalid, x, s, ms)
+}
+
+// ===========================================================================
+// 5. 100% Pure-Heather deduplication & hypergraph peeling builder
+
+fn list_has_u64(xs: List<u64>, k: u64) → Bool {
+    xs.any_bit(λ y => k == y)
+}
+
+theorem list_has_u64_sound(xs: List<u64>, k: u64, h: list_has_u64(xs, k) = True): Mem(k, xs) {
+    let ⟨y, my, hy⟩ = xs.any_bit_sound(λ z => k == z, h);
+    let eq: (k = y) = BitVec::eq_of_eq_bit(64, k, y, hy);
+    rewrite eq;
+    my
+}
+
+fn dedup_u64(keys: List<u64>) → List<u64> {
+    match keys {
+        Nil => Nil,
+        Cons(k, rest) => {
+            let d = dedup_u64(rest);
+            if list_has_u64(d, k) { d } else { Cons(k, d) }
+        },
+    }
+}
+
+theorem mem_dedup_u64(keys: List<u64>, x: u64): Mem(x, keys) → Mem(x, dedup_u64(keys)) {
+    match keys {
+        Nil => λ mx => false_elim(mx),
+        Cons(k, rest) => λ mx => {
+            let d = dedup_u64(rest);
+            match hhas: list_has_u64(d, k) {
+                True => match mx {
+                    Inl(eq) => {
+                        rewrite eq;
+                        list_has_u64_sound(d, k, hhas)
+                    },
+                    Inr(mr) => mem_dedup_u64(rest, x, mr),
+                },
+                False => match mx {
+                    Inl(eq) => Inl(eq),
+                    Inr(mr) => Inr(mem_dedup_u64(rest, x, mr)),
+                },
+            }
+        },
+    }
+}
+
+// Precomputed 3-slot entry so `xor8_mix` runs once per key before peeling.
+record XorEntry {
+    key: u64,
+    s0: Nat,
+    s1: Nat,
+    s2: Nat,
+}
+
+fn make_entry_at(block_len, k, h: u64) → XorEntry {
+    let mask: u64 = block_len - 1;
+    XorEntry(
+        k,
+        (h & mask).toNat(),
+        (block_len + ((h >> 16) & mask)).toNat(),
+        (block_len + block_len + ((h >> 32) & mask)).toNat(),
+    )
+}
+
+fn make_entry(block_len, seed, k: u64) → XorEntry {
+    make_entry_at(block_len, k, xor8_mix(seed, k))
+}
+
+fn make_entries(block_len, seed: u64, keys: List<u64>) → List<XorEntry> {
+    keys.map(λ k => make_entry(block_len, seed, k))
+}
+
+fn EntriesMatch(block_len, seed: u64, entries: List<XorEntry>) → Type {
+    (e: XorEntry) → Mem(e, entries) →
+        e.s0 = xor8_s0(block_len, seed, e.key) ∧
+        e.s1 = xor8_s1(block_len, seed, e.key) ∧
+        e.s2 = xor8_s2(block_len, seed, e.key)
+}
+
+theorem make_entries_match(block_len, seed: u64, keys: List<u64>):
+    EntriesMatch(block_len, seed, make_entries(block_len, seed, keys))
+{
+    λ e me => {
+        let ⟨k, _, eq⟩ = keys.mem_map_inv(λ x => make_entry(block_len, seed, x), e, me);
+        rewrite sym(eq);
+        And(refl, And(refl, refl))
+    }
+}
+
+theorem make_entries_covers(block_len, seed: u64, keys: List<u64>, x: u64, mx: Mem(x, keys)):
+    ∃ e: XorEntry, Mem(e, make_entries(block_len, seed, keys)) ∧ e.key = x
+{
+    Exists(make_entry(block_len, seed, x), And(keys.mem_map(x, λ k => make_entry(block_len, seed, k), mx), refl))
+}
+
+fn entry_hits_slot(e: XorEntry, s: Nat) → Bool {
+    e.s0.same(s) || e.s1.same(s) || e.s2.same(s)
+}
+
+theorem entry_not_hits_sound(e: XorEntry, s: Nat, h: (!entry_hits_slot(e, s)) = True):
+    s ≠ e.s0 ∧ s ≠ e.s1 ∧ s ≠ e.s2
+{
+    let hf: (entry_hits_slot(e, s) = False) =
+        match hb: entry_hits_slot(e, s) {
+            False => refl,
+            True => {
+                let clash: False = by grind_with([h, hb]);
+                false_elim(clash)
+            },
+        };
+    let ne0: s ≠ e.s0 = λ eq => {
+        let ht: (e.s0.same(s) = True) = { rewrite eq; e.s0.same_self() };
+        let clash: False = by grind_with([hf, ht]);
+        clash
+    };
+    let ne1: s ≠ e.s1 = λ eq => {
+        let ht: (e.s1.same(s) = True) = { rewrite eq; e.s1.same_self() };
+        let clash: False = by grind_with([hf, ht]);
+        clash
+    };
+    let ne2: s ≠ e.s2 = λ eq => {
+        let ht: (e.s2.same(s) = True) = { rewrite eq; e.s2.same_self() };
+        let clash: False = by grind_with([hf, ht]);
+        clash
+    };
+    And(ne0, And(ne1, ne2))
+}
+
+fn slot_free_in(entries: List<XorEntry>, s: Nat) → Bool {
+    entries.all_bit(λ y => !entry_hits_slot(y, s))
+}
+
+// Single peeling step: find any entry `e` in `rem` having a slot `s` unused by
+// all other entries `seen ++ tail`, and return `(Pair(e.key, s), seen ++ tail)`.
+fn peel_step_go(seen, rem: List<XorEntry>) → Option<Pair<Pair<u64, Nat>, List<XorEntry>>> {
+    match rem {
+        Nil => None,
+        Cons(e, tail) => {
+            let rest = seen ++ tail;
+            if slot_free_in(rest, e.s0) {
+                Some(Pair(Pair(e.key, e.s0), rest))
+            } else if slot_free_in(rest, e.s1) {
+                Some(Pair(Pair(e.key, e.s1), rest))
+            } else if slot_free_in(rest, e.s2) {
+                Some(Pair(Pair(e.key, e.s2), rest))
+            } else {
+                peel_step_go(Cons(e, seen), tail)
+            }
+        },
+    }
+}
+
+record PeelStepSpec(pool: List<XorEntry>, k: u64, s: Nat, rest: List<XorEntry>) {
+    picked: ∃ e: XorEntry, Mem(e, pool) ∧ e.key = k ∧ (s = e.s0 ∨ s = e.s1 ∨ s = e.s2),
+    rest_sub: (y: XorEntry) → Mem(y, rest) → Mem(y, pool),
+    rest_disj: (y: XorEntry) → Mem(y, rest) → (s ≠ y.s0 ∧ s ≠ y.s1 ∧ s ≠ y.s2),
+    pool_cover: (y: XorEntry) → Mem(y, pool) → (y.key = k ∨ Mem(y, rest)),
+}
+
+theorem peel_step_go_spec(
+    seen, rem: List<XorEntry>,
+    k: u64,
+    s: Nat,
+    rest: List<XorEntry>,
+):
+    peel_step_go(seen, rem) = Some(Pair(Pair(k, s), rest)) →
+    PeelStepSpec(seen ++ rem, k, s, rest)
+{
+    match rem {
+        Nil => λ h => subst(h, PeelStepSpec(
+            Exists(XorEntry(k, s, s, s), And(subst(h, False), And(refl, Inl(refl)))),
+            λ _ my => my,
+            λ _ my => subst(h, And(λ _ => subst(h, False), And(λ _ => subst(h, False), λ _ => subst(h, False)))),
+            λ _ my => Inr(my),
+        )),
+        Cons(e, tail) => λ h => {
+            let after = seen ++ tail;
+            match h0: slot_free_in(after, e.s0) {
+                True => {
+                    let heq: (Some(Pair(Pair(e.key, e.s0), after)) = Some(Pair(Pair(k, s), rest))) = h;
+                    let eq_k: (e.key = k) = cong_fn(λ (o: Option<Pair<Pair<u64, Nat>, List<XorEntry>>>) =>
+                        match o { None => k, Some(Pair(Pair(a, _), _)) => a }, heq);
+                    let eq_s: (e.s0 = s) = cong_fn(λ (o: Option<Pair<Pair<u64, Nat>, List<XorEntry>>>) =>
+                        match o { None => s, Some(Pair(Pair(_, b), _)) => b }, heq);
+                    let eq_r: (after = rest) = cong_fn(λ (o: Option<Pair<Pair<u64, Nat>, List<XorEntry>>>) =>
+                        match o { None => rest, Some(Pair(_, r)) => r }, heq);
+                    let me_pool: Mem(e, seen ++ Cons(e, tail)) = seen.mem_append_r(Cons(e, tail), e, Inl(refl));
+                    PeelStepSpec(
+                        Exists(e, And(me_pool, And(eq_k, Inl(sym(eq_s))))),
+                        λ y my => {
+                            let mya: Mem(y, after) = { rewrite eq_r; my };
+                            match seen.mem_append(tail, y, mya) {
+                                Inl(ms) => seen.mem_append_l(Cons(e, tail), y, ms),
+                                Inr(mt) => seen.mem_append_r(Cons(e, tail), y, Inr(mt)),
+                            }
+                        },
+                        λ y my => {
+                            let mya: Mem(y, after) = { rewrite eq_r; my };
+                            let hnh = after.all_bit_sound(λ z => !entry_hits_slot(z, e.s0), h0, y, mya);
+                            rewrite sym(eq_s);
+                            entry_not_hits_sound(y, e.s0, hnh)
+                        },
+                        λ y my => match seen.mem_append(Cons(e, tail), y, my) {
+                            Inl(ms) => Inr({ rewrite sym(eq_r); seen.mem_append_l(tail, y, ms) }),
+                            Inr(mc) => match mc {
+                                Inl(ey) => Inl(trans(cong_fn(λ (z: XorEntry) => z.key, ey), eq_k)),
+                                Inr(mt) => Inr({ rewrite sym(eq_r); seen.mem_append_r(tail, y, mt) }),
+                            },
+                        },
+                    )
+                },
+                False => match h1: slot_free_in(after, e.s1) {
+                    True => {
+                        let heq: (Some(Pair(Pair(e.key, e.s1), after)) = Some(Pair(Pair(k, s), rest))) = h;
+                        let eq_k: (e.key = k) = cong_fn(λ (o: Option<Pair<Pair<u64, Nat>, List<XorEntry>>>) =>
+                            match o { None => k, Some(Pair(Pair(a, _), _)) => a }, heq);
+                        let eq_s: (e.s1 = s) = cong_fn(λ (o: Option<Pair<Pair<u64, Nat>, List<XorEntry>>>) =>
+                            match o { None => s, Some(Pair(Pair(_, b), _)) => b }, heq);
+                        let eq_r: (after = rest) = cong_fn(λ (o: Option<Pair<Pair<u64, Nat>, List<XorEntry>>>) =>
+                            match o { None => rest, Some(Pair(_, r)) => r }, heq);
+                        let me_pool: Mem(e, seen ++ Cons(e, tail)) = seen.mem_append_r(Cons(e, tail), e, Inl(refl));
+                        PeelStepSpec(
+                            Exists(e, And(me_pool, And(eq_k, Inr(Inl(sym(eq_s)))))),
+                            λ y my => {
+                                let mya: Mem(y, after) = { rewrite eq_r; my };
+                                match seen.mem_append(tail, y, mya) {
+                                    Inl(ms) => seen.mem_append_l(Cons(e, tail), y, ms),
+                                    Inr(mt) => seen.mem_append_r(Cons(e, tail), y, Inr(mt)),
+                                }
+                            },
+                            λ y my => {
+                                let mya: Mem(y, after) = { rewrite eq_r; my };
+                                let hnh = after.all_bit_sound(λ z => !entry_hits_slot(z, e.s1), h1, y, mya);
+                                rewrite sym(eq_s);
+                                entry_not_hits_sound(y, e.s1, hnh)
+                            },
+                            λ y my => match seen.mem_append(Cons(e, tail), y, my) {
+                                Inl(ms) => Inr({ rewrite sym(eq_r); seen.mem_append_l(tail, y, ms) }),
+                                Inr(mc) => match mc {
+                                    Inl(ey) => Inl(trans(cong_fn(λ (z: XorEntry) => z.key, ey), eq_k)),
+                                    Inr(mt) => Inr({ rewrite sym(eq_r); seen.mem_append_r(tail, y, mt) }),
+                                },
+                            },
+                        )
+                    },
+                    False => match h2: slot_free_in(after, e.s2) {
+                        True => {
+                            let heq: (Some(Pair(Pair(e.key, e.s2), after)) = Some(Pair(Pair(k, s), rest))) = h;
+                            let eq_k: (e.key = k) = cong_fn(λ (o: Option<Pair<Pair<u64, Nat>, List<XorEntry>>>) =>
+                                match o { None => k, Some(Pair(Pair(a, _), _)) => a }, heq);
+                            let eq_s: (e.s2 = s) = cong_fn(λ (o: Option<Pair<Pair<u64, Nat>, List<XorEntry>>>) =>
+                                match o { None => s, Some(Pair(Pair(_, b), _)) => b }, heq);
+                            let eq_r: (after = rest) = cong_fn(λ (o: Option<Pair<Pair<u64, Nat>, List<XorEntry>>>) =>
+                                match o { None => rest, Some(Pair(_, r)) => r }, heq);
+                            let me_pool: Mem(e, seen ++ Cons(e, tail)) = seen.mem_append_r(Cons(e, tail), e, Inl(refl));
+                            PeelStepSpec(
+                                Exists(e, And(me_pool, And(eq_k, Inr(Inr(sym(eq_s)))))),
+                                λ y my => {
+                                    let mya: Mem(y, after) = { rewrite eq_r; my };
+                                    match seen.mem_append(tail, y, mya) {
+                                        Inl(ms) => seen.mem_append_l(Cons(e, tail), y, ms),
+                                        Inr(mt) => seen.mem_append_r(Cons(e, tail), y, Inr(mt)),
+                                    }
+                                },
+                                λ y my => {
+                                    let mya: Mem(y, after) = { rewrite eq_r; my };
+                                    let hnh = after.all_bit_sound(λ z => !entry_hits_slot(z, e.s2), h2, y, mya);
+                                    rewrite sym(eq_s);
+                                    entry_not_hits_sound(y, e.s2, hnh)
+                                },
+                                λ y my => match seen.mem_append(Cons(e, tail), y, my) {
+                                    Inl(ms) => Inr({ rewrite sym(eq_r); seen.mem_append_l(tail, y, ms) }),
+                                    Inr(mc) => match mc {
+                                        Inl(ey) => Inl(trans(cong_fn(λ (z: XorEntry) => z.key, ey), eq_k)),
+                                        Inr(mt) => Inr({ rewrite sym(eq_r); seen.mem_append_r(tail, y, mt) }),
+                                    },
+                                },
+                            )
+                        },
+                        False => {
+                            let hrec: (peel_step_go(Cons(e, seen), tail) = Some(Pair(Pair(k, s), rest))) = h;
+                            let sp = peel_step_go_spec(Cons(e, seen), tail, k, s, rest, hrec);
+                            let move_to_pool: (z: XorEntry) → Mem(z, Cons(e, seen) ++ tail) → Mem(z, seen ++ Cons(e, tail)) =
+                                λ z mz => match mz {
+                                    Inl(ez) => seen.mem_append_r(Cons(e, tail), z, Inl(ez)),
+                                    Inr(mr) => match seen.mem_append(tail, z, mr) {
+                                        Inl(ms) => seen.mem_append_l(Cons(e, tail), z, ms),
+                                        Inr(mt) => seen.mem_append_r(Cons(e, tail), z, Inr(mt)),
+                                    },
+                                };
+                            let move_from_pool: (z: XorEntry) → Mem(z, seen ++ Cons(e, tail)) → Mem(z, Cons(e, seen) ++ tail) =
+                                λ z mz => match seen.mem_append(Cons(e, tail), z, mz) {
+                                    Inl(ms) => Inr(seen.mem_append_l(tail, z, ms)),
+                                    Inr(mc) => match mc {
+                                        Inl(ez) => Inl(ez),
+                                        Inr(mt) => Inr(seen.mem_append_r(tail, z, mt)),
+                                    },
+                                };
+                            let ⟨ep, mep, hpk, hps⟩ = sp.picked;
+                            PeelStepSpec(
+                                Exists(ep, And(move_to_pool(ep, mep), And(hpk, hps))),
+                                λ y my => move_to_pool(y, sp.rest_sub(y, my)),
+                                sp.rest_disj,
+                                λ y my => sp.pool_cover(y, move_from_pool(y, my)),
+                            )
+                        },
+                    },
+                },
+            }
+        },
+    }
+}
+
+// Structural-fuel peeling loop: returns stack in exact `PeelStackValid` order
+// (first peeled at head; `xor8_backsub` assigns tail-first, head-last).
+fn peel_loop(fuel: Nat, entries: List<XorEntry>) → Option<List<Pair<u64, Nat>>> {
+    match entries {
+        Nil => Some(Nil),
+        Cons(_, _) => match fuel {
+            Zero => None,
+            Succ(m) => match peel_step_go(Nil, entries) {
+                None => None,
+                Some(Pair(item, rest)) => match peel_loop(m, rest) {
+                    None => None,
+                    Some(stack_rest) => Some(Cons(item, stack_rest)),
+                },
+            },
+        },
+    }
+}
+
+record PeelLoopSpec(block_len, seed: u64, entries: List<XorEntry>, stack: List<Pair<u64, Nat>>) {
+    valid: PeelStackValid(block_len, seed, stack),
+    covers: (e: XorEntry) → Mem(e, entries) → ∃ s: Nat, Mem(Pair(e.key, s), stack),
+    from_entries: (y: u64) → (sy: Nat) → Mem(Pair(y, sy), stack) → ∃ e: XorEntry, Mem(e, entries) ∧ e.key = y,
+}
+
+theorem peel_loop_sound(fuel: Nat, block_len, seed: u64):
+    (entries: List<XorEntry>) →
+    (stack: List<Pair<u64, Nat>>) →
+    EntriesMatch(block_len, seed, entries) →
+    peel_loop(fuel, entries) = Some(stack) →
+    PeelLoopSpec(block_len, seed, entries, stack)
+{
+    match fuel {
+        Zero => λ entries stack _ h => match entries {
+            Nil => {
+                let eq: (Nil<Pair<u64, Nat>> = stack) = cong_fn(λ (o: Option<List<Pair<u64, Nat>>>) =>
+                    match o { None => stack, Some(st) => st }, h);
+                rewrite sym(eq);
+                PeelLoopSpec(
+                    trivial,
+                    λ _ me => false_elim(me),
+                    λ _ _ ms => false_elim(ms),
+                )
+            },
+            Cons(_, _) => subst(h, PeelLoopSpec(trivial, λ _ me => false_elim(me), λ _ _ ms => false_elim(ms))),
+        },
+        Succ(m) => λ entries stack em h => match entries {
+            Nil => {
+                let eq: (Nil<Pair<u64, Nat>> = stack) = cong_fn(λ (o: Option<List<Pair<u64, Nat>>>) =>
+                    match o { None => stack, Some(st) => st }, h);
+                rewrite sym(eq);
+                PeelLoopSpec(
+                    trivial,
+                    λ _ me => false_elim(me),
+                    λ _ _ ms => false_elim(ms),
+                )
+            },
+            Cons(e0, es) => match hstep: peel_step_go(Nil, Cons(e0, es)) {
+                None => subst(h, PeelLoopSpec(trivial, λ _ me => false_elim(me), λ _ _ ms => false_elim(ms))),
+                Some(Pair(Pair(k, s), rest)) => match hrec: peel_loop(m, rest) {
+                    None => subst(h, PeelLoopSpec(trivial, λ _ me => false_elim(me), λ _ _ ms => false_elim(ms))),
+                    Some(st) => {
+                        let eq_st: (Cons(Pair(k, s), st) = stack) =
+                            cong_fn(λ (o: Option<List<Pair<u64, Nat>>>) =>
+                                match o { None => stack, Some(x) => x }, h);
+                        let sp = peel_step_go_spec(Nil, Cons(e0, es), k, s, rest, hstep);
+                        let em_rest: EntriesMatch(block_len, seed, rest) =
+                            λ y my => em(y, sp.rest_sub(y, my));
+                        let ih = peel_loop_sound(m, block_len, seed, rest, st, em_rest, hrec);
+                        let ⟨ep, mep, hpk, hps⟩ = sp.picked;
+                        let ⟨es0, es1, es2⟩ = em(ep, mep);
+                        let hslot: SlotOfKey(block_len, seed, k, s) = match hps {
+                            Inl(e_s0) => Inl({ rewrite sym(hpk); trans(e_s0, es0) }),
+                            Inr(Inl(e_s1)) => Inr(Inl({ rewrite sym(hpk); trans(e_s1, es1) })),
+                            Inr(Inr(e_s2)) => Inr(Inr({ rewrite sym(hpk); trans(e_s2, es2) })),
+                        };
+                        let hdisj: (y: u64) → (sy: Nat) → Mem(Pair(y, sy), st) → SlotDisjointFrom(block_len, seed, s, y) =
+                            λ y sy msy => {
+                                let ⟨ey, mey, hey⟩ = ih.from_entries(y, sy, msy);
+                                let ⟨d0, d1, d2⟩ = sp.rest_disj(ey, mey);
+                                let ⟨ys0, ys1, ys2⟩ = em_rest(ey, mey);
+                                And(
+                                    λ eq => d0(trans(eq, trans(cong_fn(λ (z: u64) => xor8_s0(block_len, seed, z), sym(hey)), sym(ys0)))),
+                                    And(
+                                        λ eq => d1(trans(eq, trans(cong_fn(λ (z: u64) => xor8_s1(block_len, seed, z), sym(hey)), sym(ys1)))),
+                                        λ eq => d2(trans(eq, trans(cong_fn(λ (z: u64) => xor8_s2(block_len, seed, z), sym(hey)), sym(ys2)))),
+                                    ),
+                                )
+                            };
+                        rewrite sym(eq_st);
+                        PeelLoopSpec(
+                            And(hslot, And(hdisj, ih.valid)),
+                            λ e me => match sp.pool_cover(e, me) {
+                                Inl(eq_ek) => Exists(s, Inl({ rewrite eq_ek; refl })),
+                                Inr(mer) => {
+                                    let ⟨s2, ms2⟩ = ih.covers(e, mer);
+                                    Exists(s2, Inr(ms2))
+                                },
+                            },
+                            λ y sy msy => match msy {
+                                Inl(eq_p) => {
+                                    let eq_yk: (y = k) = cong_fn(λ (p: Pair<u64, Nat>) => match p { Pair(a, _) => a }, eq_p);
+                                    Exists(ep, And(mep, trans(hpk, sym(eq_yk))))
+                                },
+                                Inr(mst) => {
+                                    let ⟨ey, mey, hey⟩ = ih.from_entries(y, sy, mst);
+                                    Exists(ey, And(sp.rest_sub(ey, mey), hey))
+                                },
+                            },
+                        )
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn xor8_peel(block_len, seed: u64, keys: List<u64>) → Option<List<Pair<u64, Nat>>> {
+    let uniq = dedup_u64(keys);
+    let entries = make_entries(block_len, seed, uniq);
+    peel_loop(entries.len(), entries)
+}
+
+theorem xor8_peel_sound(
+    block_len, seed: u64,
+    keys: List<u64>,
+    stack: List<Pair<u64, Nat>>,
+    h: xor8_peel(block_len, seed, keys) = Some(stack),
+):
+    PeelStackOk(block_len, seed, keys, stack)
+{
+    let uniq = dedup_u64(keys);
+    let entries = make_entries(block_len, seed, uniq);
+    let sp = peel_loop_sound(entries.len(), block_len, seed, entries, stack, make_entries_match(block_len, seed, uniq), h);
+    let hcovers: PeelStackCovers(keys, stack) = λ x mx => {
+        let mu = mem_dedup_u64(keys, x, mx);
+        let ⟨e, me, hek⟩ = make_entries_covers(block_len, seed, uniq, x, mu);
+        let ⟨s, ms⟩ = sp.covers(e, me);
+        let ms2: Mem(Pair(x, s), stack) = j(hek, λ z _ => Mem(Pair(z, s), stack), ms);
+        Exists(s, ms2)
+    };
+    And(hcovers, sp.valid)
+}
+
+// ===========================================================================
+// 6. Public `XorFilter` record, builders, & zero-false-negative theorems
+
+record XorFilter {
+    fps: List<u8>,
+    block_len: u64,
+    seed: u64,
+    valid_len: ∥ValidBlockLen(block_len)∥,
+    fps_sized: ∥fps.len() = 3 * block_len.toNat()∥,
+}
+
+fn XorFilter::contains(self f: XorFilter, x: u64) → Bool {
+    xor8_query(f.fps, f.block_len, f.seed, x)
+}
+
+fn XorFilter::size_bytes(self f: XorFilter) → Nat {
+    f.fps.len()
+}
+
+fn when_bool<A>(b: Bool, on_true: b = True → A, on_false: A) → A {
+    match h: b {
+        False => on_false,
+        True => on_true(h),
+    }
+}
+
+theorem when_bool_false<A>(b: Bool, on_true: b = True → A, on_false: A, hb: b = False):
+    when_bool(b, on_true, on_false) = on_false
+{
+    match b {
+        False => refl,
+        True => subst(hb, refl),
+    }
+}
+
+theorem when_bool_true<A>(
+    b: Bool,
+    on_true: b = True → A,
+    on_false: A,
+    irrel: (p, q: b = True) → on_true(p) = on_true(q),
+    hb: b = True,
+):
+    when_bool(b, on_true, on_false) = on_true(hb)
+{
+    match b {
+        False => subst(hb, refl),
+        True => irrel(refl, hb),
+    }
+}
+
+// Build a 3-partition Xor8 filter at a fixed `(seed, block_len)`.
+// Returns `None` if `block_len` is invalid or peeling finds a 2-core cycle at `seed`.
+fn XorFilter::build(seed, block_len: u64, keys: List<u64>) → Option<XorFilter> {
+    when_bool(
+        xor8_valid_block_len_bit(block_len),
+        λ hv => match xor8_peel(block_len, seed, keys) {
+            None => None,
+            Some(stack) => {
+                let fps = xor8_backsub(block_len, seed, stack);
+                Some(XorFilter(
+                    fps,
+                    block_len,
+                    seed,
+                    squash(xor8_valid_block_len_sound(block_len, hv)),
+                    squash(xor8_backsub_len(block_len, seed, stack)),
+                ))
+            },
+        },
+        None,
+    )
+}
+
+// Try consecutive seeds `seed, seed + 1, ...` for up to `remaining` attempts.
+fn XorFilter::build_from(seed, block_len: u64, keys: List<u64>, remaining: Nat) → Option<XorFilter> {
+    match remaining {
+        Zero => None,
+        Succ(m) => match XorFilter::build(seed, block_len, keys) {
+            Some(f) => Some(f),
+            None => XorFilter::build_from(seed + 1, block_len, keys, m),
+        },
+    }
+}
+
+// Automatic seed search (`0, 1, ..., max_seeds - 1`).
+fn XorFilter::build_auto(block_len: u64, keys: List<u64>, max_seeds: Nat) → Option<XorFilter> {
+    XorFilter::build_from(0, block_len, keys, max_seeds)
+}
+
+// Build directly from an externally-supplied peel stack, verified by `check_peel_stack`.
+fn XorFilter::build_from_stack(
+    seed, block_len: u64,
+    keys: List<u64>,
+    stack: List<Pair<u64, Nat>>,
+) → Option<XorFilter> {
+    when_bool(
+        xor8_valid_block_len_bit(block_len),
+        λ hv => when_bool(
+            check_peel_stack(block_len, seed, keys, stack),
+            λ _ => {
+                let fps = xor8_backsub(block_len, seed, stack);
+                Some(XorFilter(
+                    fps,
+                    block_len,
+                    seed,
+                    squash(xor8_valid_block_len_sound(block_len, hv)),
+                    squash(xor8_backsub_len(block_len, seed, stack)),
+                ))
+            },
+            None,
+        ),
+        None,
+    )
+}
+
+// Headline Zero-False-Negative Soundness Theorems
+
+theorem XorFilter::build_sound(
+    seed, block_len: u64,
+    keys: List<u64>,
+    f: XorFilter,
+    hb: XorFilter::build(seed, block_len, keys) = Some(f),
+    x: u64,
+    mx: Mem(x, keys),
+):
+    f.contains(x) = True
+{
+    let on_t = λ (hv: xor8_valid_block_len_bit(block_len) = True) =>
+        match xor8_peel(block_len, seed, keys) {
+            None => None<XorFilter>,
+            Some(stack) => Some(XorFilter(
+                xor8_backsub(block_len, seed, stack),
+                block_len,
+                seed,
+                squash(xor8_valid_block_len_sound(block_len, hv)),
+                squash(xor8_backsub_len(block_len, seed, stack)),
+            )),
+        };
+    match hv: xor8_valid_block_len_bit(block_len) {
+        False => {
+            let hnone: (None<XorFilter> = Some(f)) =
+                trans(sym(when_bool_false(xor8_valid_block_len_bit(block_len), on_t, None, hv)), hb);
+            subst(hnone, refl)
+        },
+        True => {
+            let ht: (on_t(hv) = Some(f)) =
+                trans(sym(when_bool_true(xor8_valid_block_len_bit(block_len), on_t, None, λ _ _ => refl, hv)), hb);
+            let finish = λ (o: Option<List<Pair<u64, Nat>>>) => match o {
+                None => None<XorFilter>,
+                Some(stack) => Some(XorFilter(
+                    xor8_backsub(block_len, seed, stack),
+                    block_len,
+                    seed,
+                    squash(xor8_valid_block_len_sound(block_len, hv)),
+                    squash(xor8_backsub_len(block_len, seed, stack)),
+                )),
+            };
+            match hp: xor8_peel(block_len, seed, keys) {
+                None => {
+                    let hnone: (None<XorFilter> = Some(f)) = trans(sym(cong_fn(finish, hp)), ht);
+                    subst(hnone, refl)
+                },
+                Some(stack) => {
+                    let v = xor8_valid_block_len_sound(block_len, hv);
+                    let ok = xor8_peel_sound(block_len, seed, keys, stack, hp);
+                    let built = XorFilter(
+                        xor8_backsub(block_len, seed, stack),
+                        block_len,
+                        seed,
+                        squash(v),
+                        squash(xor8_backsub_len(block_len, seed, stack)),
+                    );
+                    let hsome: (Some(built) = Some(f)) = trans(sym(cong_fn(finish, hp)), ht);
+                    let eq_f: (built = f) = cong_fn(λ (o: Option<XorFilter>) => match o { None => f, Some(z) => z }, hsome);
+                    rewrite sym(eq_f);
+                    xor_backsub_sound(block_len, seed, keys, stack, v, ok, x, mx)
+                },
+            }
+        },
+    }
+}
+
+theorem XorFilter::no_false_negatives(
+    seed, block_len: u64,
+    keys: List<u64>,
+    f: XorFilter,
+    hb: XorFilter::build(seed, block_len, keys) = Some(f),
+    x: u64,
+    hmiss: f.contains(x) = False,
+):
+    ¬Mem(x, keys)
+{
+    λ mx => {
+        let hhit = XorFilter::build_sound(seed, block_len, keys, f, hb, x, mx);
+        let clash: (True = False) = trans(sym(hhit), hmiss);
+        subst(clash, False)
+    }
+}
+
+theorem XorFilter::build_from_sound(
+    remaining: Nat,
+    seed, block_len: u64,
+    keys: List<u64>,
+    f: XorFilter,
+):
+    XorFilter::build_from(seed, block_len, keys, remaining) = Some(f) →
+    (x: u64) → Mem(x, keys) → f.contains(x) = True
+{
+    match remaining {
+        Zero => λ hb _ _ => subst(hb, refl),
+        Succ(m) => λ hb x mx => match htry: XorFilter::build(seed, block_len, keys) {
+            Some(f0) => {
+                let eq_f: (f0 = f) = cong_fn(λ (o: Option<XorFilter>) => match o { None => f, Some(z) => z }, hb);
+                rewrite sym(eq_f);
+                XorFilter::build_sound(seed, block_len, keys, f0, htry, x, mx)
+            },
+            None => XorFilter::build_from_sound(m, seed + 1, block_len, keys, f, hb, x, mx),
+        },
+    }
+}
+
+theorem XorFilter::build_auto_sound(
+    block_len: u64,
+    keys: List<u64>,
+    max_seeds: Nat,
+    f: XorFilter,
+    hb: XorFilter::build_auto(block_len, keys, max_seeds) = Some(f),
+    x: u64,
+    mx: Mem(x, keys),
+):
+    f.contains(x) = True
+{
+    XorFilter::build_from_sound(max_seeds, 0, block_len, keys, f, hb, x, mx)
+}
+
+theorem XorFilter::build_auto_no_false_negatives(
+    block_len: u64,
+    keys: List<u64>,
+    max_seeds: Nat,
+    f: XorFilter,
+    hb: XorFilter::build_auto(block_len, keys, max_seeds) = Some(f),
+    x: u64,
+    hmiss: f.contains(x) = False,
+):
+    ¬Mem(x, keys)
+{
+    λ mx => {
+        let hhit = XorFilter::build_auto_sound(block_len, keys, max_seeds, f, hb, x, mx);
+        let clash: (True = False) = trans(sym(hhit), hmiss);
+        subst(clash, False)
+    }
+}
+
+theorem XorFilter::build_from_stack_sound(
+    seed, block_len: u64,
+    keys: List<u64>,
+    stack: List<Pair<u64, Nat>>,
+    f: XorFilter,
+    hb: XorFilter::build_from_stack(seed, block_len, keys, stack) = Some(f),
+    x: u64,
+    mx: Mem(x, keys),
+):
+    f.contains(x) = True
+{
+    let on_v = λ (hv: xor8_valid_block_len_bit(block_len) = True) =>
+        when_bool(
+            check_peel_stack(block_len, seed, keys, stack),
+            λ _ => Some(XorFilter(
+                xor8_backsub(block_len, seed, stack),
+                block_len,
+                seed,
+                squash(xor8_valid_block_len_sound(block_len, hv)),
+                squash(xor8_backsub_len(block_len, seed, stack)),
+            )),
+            None<XorFilter>,
+        );
+    match hv: xor8_valid_block_len_bit(block_len) {
+        False => {
+            let hnone: (None<XorFilter> = Some(f)) =
+                trans(sym(when_bool_false(xor8_valid_block_len_bit(block_len), on_v, None, hv)), hb);
+            subst(hnone, refl)
+        },
+        True => {
+            let ht1: (on_v(hv) = Some(f)) =
+                trans(sym(when_bool_true(xor8_valid_block_len_bit(block_len), on_v, None, λ _ _ => refl, hv)), hb);
+            let on_c = λ (_: check_peel_stack(block_len, seed, keys, stack) = True) =>
+                Some(XorFilter(
+                    xor8_backsub(block_len, seed, stack),
+                    block_len,
+                    seed,
+                    squash(xor8_valid_block_len_sound(block_len, hv)),
+                    squash(xor8_backsub_len(block_len, seed, stack)),
+                ));
+            match hc: check_peel_stack(block_len, seed, keys, stack) {
+                False => {
+                    let hnone: (None<XorFilter> = Some(f)) =
+                        trans(sym(when_bool_false(check_peel_stack(block_len, seed, keys, stack), on_c, None, hc)), ht1);
+                    subst(hnone, refl)
+                },
+                True => {
+                    let ht2: (on_c(hc) = Some(f)) =
+                        trans(sym(when_bool_true(check_peel_stack(block_len, seed, keys, stack), on_c, None, λ _ _ => refl, hc)), ht1);
+                    let v = xor8_valid_block_len_sound(block_len, hv);
+                    let ok = check_peel_stack_sound(block_len, seed, keys, stack, hc);
+                    let built = XorFilter(
+                        xor8_backsub(block_len, seed, stack),
+                        block_len,
+                        seed,
+                        squash(v),
+                        squash(xor8_backsub_len(block_len, seed, stack)),
+                    );
+                    let eq_f: (built = f) = cong_fn(λ (o: Option<XorFilter>) => match o { None => f, Some(z) => z }, ht2);
+                    rewrite sym(eq_f);
+                    xor_backsub_sound(block_len, seed, keys, stack, v, ok, x, mx)
+                },
+            }
+        },
+    }
+}
+
+// Bridge lemma for the native x86-64 query kernel (`xor_filter_native::xor8_has`):
+// every valid `XorFilter` passes all four guard checks of `xor8_has`.
+theorem XorFilter::guard_false(self f: XorFilter):
+    (f.block_len == 0 || 0x10000000 < f.block_len || (f.block_len & (f.block_len - 1)) != 0 ||
+        f.fps.len_u64() < f.block_len + f.block_len + f.block_len) = False
+{
+    within Squash::recover {
+        let v <- f.valid_len;
+        let hlen <- f.fps_sized;
+        let ⟨hpos, hle, hpow⟩ = v;
+        let g1: ((f.block_len == 0) = False) = bv_omega;
+        let g2: ((0x10000000 < f.block_len) = False) = bv_omega;
+        let g3_eq: (((f.block_len & (f.block_len - 1)) == 0) = True) =
+            BitVec::eq_bit_of_eq(64, f.block_len & (f.block_len - 1), 0, hpow);
+        let g3: (((f.block_len & (f.block_len - 1)) != 0) = False) = { rewrite g3_eq; refl };
+        let hfits: f.fps.len() < Nat::pow(2, 64) = omega(hle, hlen);
+        let hlen_u64: (f.fps.len_u64().toNat() = f.fps.len()) = f.fps.len_u64_toNat(hfits);
+        let g4: ((f.fps.len_u64() < f.block_len + f.block_len + f.block_len) = False) =
+            bv_omega;
+        rewrite g1, g2, g3, g4;
+        refl
+    }
+}
+
+register def xor_filter_rules: GrindRule = grind_rule(name_of(XorFilter::contains), Rewrite, [
+    name_of(XorFilter::build_sound),
+    name_of(XorFilter::build_auto_sound),
+    name_of(XorFilter::build_from_stack_sound),
+]);
