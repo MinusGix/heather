@@ -51,3 +51,25 @@ theorem write_counts<A: DecEq>(a: A, xs: List<A>, i: Nat, x, v: A, at: xs.nth(i)
 theorem write_not_perm(): ¬Perm<Nat>([1, 2], [1, 2].update(0, λ _ => 5)) {
     λ p => Nat::succ_ne_zero(0, List::perm_occurrences(1, [1, 2], [1, 2].update(0, λ _ => 5), p))
 }
+
+// ---------------------------------------------------------------------------
+// `perm_nodup`, `perm_filter`, and `perm_pairwise_sym`.
+
+theorem test_perm_nodup<A>(xs, ys: List<A>, p: Perm(xs, ys), d: xs.NoDup()): ys.NoDup() {
+    xs.perm_nodup(ys, p, d)
+}
+
+theorem test_perm_filter<A>(xs, ys: List<A>, f: A → Bool, p: Perm(xs, ys)):
+    Perm(xs.filter(f), ys.filter(f)) {
+    xs.perm_filter(f, ys, p)
+}
+
+theorem test_perm_filter_concrete():
+    Perm<Nat>([3, 1, 2].filter(λ n => nat::Nat::leb(2, n)), [1, 2, 3].filter(λ n => nat::Nat::leb(2, n))) {
+    List::perm_filter<Nat>([3, 1, 2], λ n => nat::Nat::leb(2, n), [1, 2, 3], rotate())
+}
+
+theorem test_perm_pairwise_sym<A>(xs, ys: List<A>, R: A → A → Type,
+    sym_r: (a, b: A) → R(a, b) → R(b, a), p: Perm(xs, ys), pw: xs.Pairwise(R)): ys.Pairwise(R) {
+    xs.perm_pairwise_sym(R, sym_r, ys, p, pw)
+}

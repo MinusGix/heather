@@ -117,228 +117,24 @@ theorem sort_live_ranges_perm(ranges: List<LiveRange>):
 }
 
 // ===========================================================================
-// 2. General List Helpers (`Pairwise`, `Perm` preservation of `NoDup`/`filter`)
+// 2. General List Helpers (built on `std::data::list` and `std::data::perm`)
 
-fn List::Pairwise<A>(self xs: List<A>, R: A → A → Type) → Type {
-    match xs {
-        Nil => True,
-        Cons(h, t) => ((y: A) → Mem(y, t) → R(h, y)) ∧ t.Pairwise(R),
-    }
-}
-
-theorem List::pairwise_nth<A>(
-    self xs: List<A>,
+theorem pairwise_sym_nth<A>(
+    xs: List<A>,
     R: A → A → Type,
     sym_r: (x, y: A) → R(x, y) → R(y, x),
-):
-    xs.Pairwise(R) →
-    (i, j: Nat) → (a, b: A) → i ≠ j → xs.nth(i) = Some(a) → xs.nth(j) = Some(b) → R(a, b)
-{
-    match xs {
-        Nil => λ _ i _ a _ _ hi _ => match i {
-            Zero => subst(hi, known),
-            Succ(_) => subst(hi, known),
-        },
-        Cons(h, t) => λ hp i j a b hij hi hj => match i {
-            Zero => match j {
-                Zero => false_elim(hij(refl)),
-                Succ(j2) => {
-                    let ea: (h = a) = subst(hi, refl);
-                    let mb: Mem(b, t) = t.nth_mem(j2, b, hj);
-                    rewrite(ea, in := hp.left(b, mb))
-                },
-            },
-            Succ(i2) => match j {
-                Zero => {
-                    let eb: (h = b) = subst(hj, refl);
-                    let ma: Mem(a, t) = t.nth_mem(i2, a, hi);
-                    sym_r(b, a, rewrite(eb, in := hp.left(a, ma)))
-                },
-                Succ(j2) => {
-                    let ne2: (i2 ≠ j2) = λ eq => hij(Nat::cong_succ(eq));
-                    t.pairwise_nth(R, sym_r, hp.right, i2, j2, a, b, ne2, hi, hj)
-                },
-            },
-        },
-    }
-}
-
-theorem List::pairwise_mem_ne<A>(
-    self xs: List<A>,
-    R: A → A → Type,
-    sym_r: (x, y: A) → R(x, y) → R(y, x),
-):
-    xs.Pairwise(R) →
-    (a, b: A) → Mem(a, xs) → Mem(b, xs) → a ≠ b → R(a, b)
-{
-    match xs {
-        Nil => λ _ _ _ ma _ _ => false_elim(ma),
-        Cons(_, t) => λ hp a b ma mb ne => match ma {
-            Inl(ea) => match mb {
-                Inl(eb) => false_elim(ne(trans(ea, sym(eb)))),
-                Inr(mbt) => rewrite(sym(ea), in := hp.left(b, mbt)),
-            },
-            Inr(mat) => match mb {
-                Inl(eb) => sym_r(b, a, rewrite(sym(eb), in := hp.left(a, mat))),
-                Inr(mbt) => t.pairwise_mem_ne(R, sym_r, hp.right, a, b, mat, mbt, ne),
-            },
-        },
-    }
-}
-
-theorem List::pairwise_mono<A>(
-    self xs: List<A>,
-    R, S: A → A → Type,
-    imp: (x, y: A) → R(x, y) → S(x, y),
-): xs.Pairwise(R) → xs.Pairwise(S) {
-    match xs {
-        Nil => λ _ => trivial,
-        Cons(h, t) => λ hp => And(
-            λ y my => imp(h, y, hp.left(y, my)),
-            t.pairwise_mono(R, S, imp, hp.right)),
-    }
-}
-
-theorem picks_nodup_back<A>(x: A, ys: List<A>):
-    (rest: List<A>) → Picks(x, ys, rest) → ¬Mem(x, rest) → rest.NoDup() → ys.NoDup()
-{
-    match ys {
-        Nil => λ rest pk _ _ => false_elim(pk),
-        Cons(y, t) => λ rest => match rest {
-            Nil => λ pk _ _ => match pk {
-                Inl(hd) => subst(hd.right, And(λ m => false_elim(m), trivial)),
-                Inr(no) => false_elim(no),
-            },
-            Cons(_, rs) => λ pk nx dr => match pk {
-                Inl(hd) => {
-                    let nx2: ¬Mem(y, t) = rewrite(hd.left, in := rewrite(sym(hd.right), in := nx));
-                    let dt: t.NoDup() = rewrite(sym(hd.right), in := dr);
-                    And(nx2, dt)
-                },
-                Inr(later) => {
-                    let nx_rs: ¬Mem(x, rs) = λ m => nx(Inr(m));
-                    let dt: t.NoDup() = picks_nodup_back(x, t, rs, later.right, nx_rs, dr.right);
-                    let ny_t: ¬Mem(y, t) = λ my => match t.picks_mem_split(x, y, rs, later.right, my) {
-                        Inl(eyx) => nx(Inl(trans(sym(eyx), later.left))),
-                        Inr(myrs) => dr.left(rewrite(later.left, in := myrs)),
-                    };
-                    And(ny_t, dt)
-                },
-            },
-        },
-    }
-}
-
-theorem perm_nodup<A>(xs: List<A>): (ys: List<A>) → Perm(xs, ys) → xs.NoDup() → ys.NoDup() {
-    match xs {
-        Nil => λ ys hp _ => match ys {
-            Nil => trivial,
-            Cons(_, _) => false_elim(hp),
-        },
-        Cons(h, t) => λ ys hp hd => match hp {
-            Exists(rest, w) => {
-                let drest: rest.NoDup() = perm_nodup(t, rest, w.right, hd.right);
-                let nh: ¬Mem(h, rest) = λ mh =>
-                    hd.left(rest.perm_mem(h, t, t.perm_sym(rest, w.right), mh));
-                picks_nodup_back(h, ys, rest, w.left, nh, drest)
-            },
-        },
-    }
-}
-
-theorem picks_filter_true<A>(p: A → Bool, x: A, hx: p(x) = True, ys: List<A>):
-    (rest: List<A>) → Picks(x, ys, rest) → Picks(x, ys.filter(p), rest.filter(p))
-{
-    match ys {
-        Nil => λ rest pk => false_elim(pk),
-        Cons(y, t) => λ rest => match rest {
-            Nil => λ pk => match pk {
-                Inl(hd) => {
-                    let py: (p(y) = True) = rewrite(hd.left, in := hx);
-                    rewrite(hd.right, hd.left,
-                        j(sym(py), λ b _ => Picks(y, match b { True => [y], False => Nil }, Nil),
-                            Nil.picks_head(y)))
-                },
-                Inr(no) => false_elim(no),
-            },
-            Cons(r, rs) => λ pk => match pk {
-                Inl(hd) => {
-                    let py: (p(y) = True) = rewrite(hd.left, in := hx);
-                    let ftail: (t.filter(p) = Cons(r, rs).filter(p)) = cong_fn(λ l => l.filter(p), hd.right);
-                    rewrite(sym(ftail), hd.left,
-                        j(sym(py),
-                            λ b _ => Picks(y, match b { True => Cons(y, t.filter(p)), False => t.filter(p) }, t.filter(p)),
-                            t.filter(p).picks_head(y)))
-                },
-                Inr(later) => {
-                    let ih = picks_filter_true(p, x, hx, t, rs, later.right);
-                    rewrite sym(later.left);
-                    match hpy: p(y) {
-                        True => Inr(And(refl, ih)),
-                        False => ih,
-                    }
-                },
-            },
-        },
-    }
-}
-
-theorem picks_filter_false<A>(p: A → Bool, x: A, hx: p(x) = False, ys: List<A>):
-    (rest: List<A>) → Picks(x, ys, rest) → ys.filter(p) = rest.filter(p)
-{
-    match ys {
-        Nil => λ rest pk => false_elim(pk),
-        Cons(y, t) => λ rest => match rest {
-            Nil => λ pk => match pk {
-                Inl(hd) => {
-                    let py: (p(y) = False) = rewrite(hd.left, in := hx);
-                    let ftail: (t.filter(p) = Nil) = cong_fn(λ l => l.filter(p), hd.right);
-                    trans(
-                        j(sym(py), λ b _ => (match b { True => Cons(y, t.filter(p)), False => t.filter(p) }) = t.filter(p), refl),
-                        ftail)
-                },
-                Inr(no) => false_elim(no),
-            },
-            Cons(r, rs) => λ pk => match pk {
-                Inl(hd) => {
-                    let py: (p(y) = False) = rewrite(hd.left, in := hx);
-                    let ftail: (t.filter(p) = Cons(r, rs).filter(p)) = cong_fn(λ l => l.filter(p), hd.right);
-                    trans(
-                        j(sym(py), λ b _ => (match b { True => Cons(y, t.filter(p)), False => t.filter(p) }) = t.filter(p), refl),
-                        ftail)
-                },
-                Inr(later) => {
-                    let ih = picks_filter_false(p, x, hx, t, rs, later.right);
-                    rewrite sym(later.left);
-                    match hpy: p(y) {
-                        True => List::cons_eq(t.filter(p), rs.filter(p), y, y, refl, ih),
-                        False => ih,
-                    }
-                },
-            },
-        },
-    }
-}
-
-theorem perm_filter<A>(p: A → Bool, xs: List<A>):
-    (ys: List<A>) → Perm(xs, ys) → Perm(xs.filter(p), ys.filter(p))
-{
-    match xs {
-        Nil => λ ys hp => match ys {
-            Nil => trivial,
-            Cons(_, _) => false_elim(hp),
-        },
-        Cons(h, t) => λ ys hp => match hp {
-            Exists(rest, w) => {
-                let ih = perm_filter(p, t, rest, w.right);
-                match hph: p(h) {
-                    True => Exists(rest.filter(p), And(picks_filter_true(p, h, hph, ys, rest, w.left), ih)),
-                    False => {
-                        let eq_yr: (ys.filter(p) = rest.filter(p)) = picks_filter_false(p, h, hph, ys, rest, w.left);
-                        rewrite(eq_yr, ih)
-                    },
-                }
-            },
+    hp: xs.Pairwise(R),
+    i, j: Nat,
+    a, b: A,
+    hij: i ≠ j,
+    hi: xs.nth(i) = Some(a),
+    hj: xs.nth(j) = Some(b),
+): R(a, b) {
+    match Nat::le_dec(i + 1, j) {
+        Inl(hlt) => xs.pairwise_nth(R, hp, i, j, hlt, a, b, hi, hj),
+        Inr(hnlt) => {
+            let hgt: (j < i) = { omega };
+            sym_r(b, a, xs.pairwise_nth(R, hp, j, i, hgt, b, a, hj, hi))
         },
     }
 }
@@ -1330,7 +1126,7 @@ theorem regalloc_distinct_vregs(k: Nat, ranges: List<LiveRange>, hd: DistinctVRe
         ranges.map(λ lr => lr.vreg),
         regalloc(k, ranges).map(λ e => e.range).map(λ lr => lr.vreg),
     ) = ranges.perm_map(λ lr => lr.vreg, regalloc(k, ranges).map(λ e => e.range), regalloc_perm_ranges(k, ranges));
-    perm_nodup(ranges.map(λ lr => lr.vreg), regalloc(k, ranges).map(λ e => e.range).map(λ lr => lr.vreg), hp, hd)
+    (ranges.map(λ lr => lr.vreg)).perm_nodup(regalloc(k, ranges).map(λ e => e.range).map(λ lr => lr.vreg), hp, hd)
 }
 
 // ===========================================================================
@@ -1442,7 +1238,7 @@ theorem scan_inv_perm_active(
         free_lt_k := inv.free_lt_k,
         active_lt_k := λ p mp => inv.active_lt_k(p, active2.perm_mem(p, st.active, hp_sym, mp)),
         done_lt_k := inv.done_lt_k,
-        active_nodup := perm_nodup(st.active.map(pair_reg), active2.map(pair_reg), hp_regs, inv.active_nodup),
+        active_nodup := (st.active.map(pair_reg)).perm_nodup(active2.map(pair_reg), hp_regs, inv.active_nodup),
         free_disjoint := λ r mr mact =>
             inv.free_disjoint(r, mr, active2.map(pair_reg).perm_mem(r, st.active.map(pair_reg), hp_regs_sym, mact)),
         cover_k := λ r lt => match inv.cover_k(r, lt) {
@@ -2019,11 +1815,13 @@ theorem regalloc_no_interference(
     ha: a.loc = Reg(r),
     hb: b.loc = Reg(r),
 ): ¬a.range.iv.overlaps(b.range.iv) {
-    regalloc(k, ranges).pairwise_nth(
+    let h = pairwise_sym_nth(
+        regalloc(k, ranges),
         RegDisjoint,
         reg_disjoint_sym,
         (regalloc_final_inv(k, hk, ranges)).out_no_conflict,
-        i, j, a, b, hij, hi, hj)(r, ha, hb)
+        i, j, a, b, hij, hi, hj);
+    h(r, ha, hb)
 }
 
 // **Flagship Theorem 3 (distinct-vreg form):** Distinct virtual registers assigned
@@ -2042,7 +1840,7 @@ theorem regalloc_no_interference_vreg(
     hb: b.loc = Reg(r),
 ): ¬a.range.iv.overlaps(b.range.iv) {
     let hab: (a ≠ b) = λ eq => hne(cong_fn(λ e => e.range.vreg, eq));
-    regalloc(k, ranges).pairwise_mem_ne(
+    regalloc(k, ranges).pairwise_sym_mem_ne(
         RegDisjoint,
         reg_disjoint_sym,
         (regalloc_final_inv(k, hk, ranges)).out_no_conflict,
@@ -2063,11 +1861,13 @@ theorem regalloc_distinct_spills(
     ha: a.loc = Spill(s1),
     hb: b.loc = Spill(s2),
 ): s1 ≠ s2 {
-    regalloc(k, ranges).pairwise_nth(
+    let h = pairwise_sym_nth(
+        regalloc(k, ranges),
         SpillDisjoint,
         spill_disjoint_sym,
         (regalloc_final_inv(k, hk, ranges)).out_distinct_spills,
-        i, j, a, b, hij, hi, hj)(s1, s2, ha, hb)
+        i, j, a, b, hij, hi, hj);
+    h(s1, s2, ha, hb)
 }
 
 // **Flagship Theorem 4 (distinct-vreg form):** Distinct virtual registers never
@@ -2086,7 +1886,7 @@ theorem regalloc_distinct_spills_vreg(
     hb: b.loc = Spill(s2),
 ): s1 ≠ s2 {
     let hab: (a ≠ b) = λ eq => hne(cong_fn(λ e => e.range.vreg, eq));
-    regalloc(k, ranges).pairwise_mem_ne(
+    regalloc(k, ranges).pairwise_sym_mem_ne(
         SpillDisjoint,
         spill_disjoint_sym,
         (regalloc_final_inv(k, hk, ranges)).out_distinct_spills,
@@ -2252,8 +2052,8 @@ theorem scan_loop_no_spills(
                     let press_le: (live_count_at(all, cur.iv.lo) <= k) = hp_le(cur, m_cur_all);
 
                     let q: LiveRange → Bool = λ lr => lr.iv.contains_point_bool(cur.iv.lo);
-                    let p_flt = perm_filter(
-                        q, all,
+                    let p_flt = all.perm_filter(
+                        q,
                         (exp.done.map(entry_range) ++ exp.still_active.map(pair_range)) ++ Cons(cur, more),
                         hperm_exp);
                     let eq_flt_len: (
@@ -2437,7 +2237,8 @@ theorem verify_reg_with_interval_tree_sound(
     hb: b.loc = Reg(r),
 ): ¬a.range.iv.overlaps(b.range.iv) {
     let ⟨_, hpw⟩ = verify_reg_go_sound(allocs, r, IntervalTree::empty(), hv);
-    allocs.pairwise_nth(RegDisjointAt(r), reg_disjoint_at_sym(r), hpw, i, j, a, b, hij, hi, hj)(ha, hb)
+    let h = pairwise_sym_nth(allocs, RegDisjointAt(r), reg_disjoint_at_sym(r), hpw, i, j, a, b, hij, hi, hj);
+    h(ha, hb)
 }
 
 theorem verify_reg_go_complete(allocs: List<AllocEntry>, r: Nat):
