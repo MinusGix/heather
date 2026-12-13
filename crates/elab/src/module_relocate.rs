@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use heather_kernel::rc::Rc;
 
-use heather_kernel::subst::{GlobalReindexer, ReindexConstMiss};
+use heather_kernel::subst::{GlobalPositionCollector, GlobalReindexer, ReindexConstMiss};
 use heather_kernel::term::{GlobalBinding, GlobalCtx, GlobalRef, LocalVar, SealedProof, Term, Type};
 
 use crate::gendefs::{SpineCodes, TyCodeFn, WfSlots};
@@ -448,16 +448,27 @@ impl ModuleDelta {
     /// proofs. What a relocation must find a counterpart for, and the only
     /// part of the old world a later relocation needs to know about.
     pub fn dependency_references(&self) -> Result<BTreeSet<usize>, RelocationRefusal> {
-        let mut refs = BTreeSet::new();
-        self.relocate(RelocationTarget {
-            dependency_psi: self.dependency_psi.clone(),
-            dependencies: self.dependencies.clone(),
-            map: &mut |a| {
-                refs.insert(a);
-                Some(a)
-            },
-        })?;
-        Ok(refs)
+        let old_base = self.dependency_psi.bindings.len();
+        let mut col = GlobalPositionCollector::new();
+        for (i, b) in self.extension.iter().enumerate() {
+            col.collect_binding(old_base + i, b).map_err(|_| NO_COUNTERPART)?;
+        }
+        for (i, proof) in self.sealed.iter().chain(&self.export_proofs) {
+            col.collect_tm_rc(old_base + *i, proof.term()).map_err(|_| NO_COUNTERPART)?;
+        }
+        for (a, proof) in &self.opened_dependencies {
+            col.insert_position(*a);
+            col.collect_tm_rc(*a, proof.term()).map_err(|_| NO_COUNTERPART)?;
+        }
+        for slice in &self.items {
+            for &a in slice.unsealed.iter().chain(&slice.glued) {
+                col.insert_position(a);
+            }
+        }
+        for e in &self.events {
+            collect_event_positions(&mut col, old_base, e)?;
+        }
+        Ok(col.into_positions_below(old_base))
     }
 
     /// The module's contribution a dependent observes through the
@@ -684,9 +695,72 @@ pub(crate) struct RelocatedDeclParts {
     pub(crate) events: Vec<DeltaEvent>,
 }
 
+/// Collect every Ψ position referenced by a single [`DeltaEvent`] into `col`
+/// without rebuilding or cloning any kernel payload (`GlobalPositionCollector`).
+fn collect_event_positions<'a>(
+    col: &mut GlobalPositionCollector<'a>,
+    old_base: usize,
+    e: &'a DeltaEvent,
+) -> Result<(), RelocationRefusal> {
+    match e {
+        DeltaEvent::Global { abs, .. } | DeltaEvent::GenDef { abs, .. } => {
+            if (*abs as usize) < old_base {
+                return Err(RelocationRefusal("a registration names a position below the module"));
+            }
+        }
+        DeltaEvent::GenTyCode { inline, .. } => {
+            col.collect_closed_ty_rc(inline).map_err(|_| NOT_CLOSED)?;
+        }
+        DeltaEvent::GenTyCodeFn { entry, .. } => {
+            col.collect_closed_ty_rc(&entry.template).map_err(|_| NOT_CLOSED)?;
+            col.collect_closed_ty_rc(&entry.stmt).map_err(|_| NOT_CLOSED)?;
+        }
+        DeltaEvent::GenSpineCodes { codes, .. } => {
+            for (ty, _) in codes.ctors.iter().chain(&codes.nodes) {
+                col.collect_closed_ty_rc(ty).map_err(|_| NOT_CLOSED)?;
+            }
+        }
+        DeltaEvent::GenWfSlots { slots, .. } => {
+            col.collect_closed_ty_rc(&slots.shape).map_err(|_| NOT_CLOSED)?;
+            col.collect_closed_ty_rc(&slots.shape_decoded).map_err(|_| NOT_CLOSED)?;
+            col.collect_closed_tm_rc(&slots.arity).map_err(|_| NOT_CLOSED)?;
+        }
+        DeltaEvent::Derived(info) => {
+            if (info.abs as usize) < old_base {
+                return Err(RelocationRefusal("a registration names a position below the module"));
+            }
+            col.collect_closed_ty(&info.ty).map_err(|_| NOT_CLOSED)?;
+        }
+        DeltaEvent::Meta { definition, .. } => {
+            let p = definition.psi_len as usize;
+            if p < old_base {
+                return Err(RelocationRefusal("a payload is scoped below the module"));
+            }
+            col.collect_tm_rc(p, &definition.term).map_err(|_| NO_COUNTERPART)?;
+            col.collect_ty_rc(p, &definition.stmt).map_err(|_| NO_COUNTERPART)?;
+        }
+        DeltaEvent::Name { .. }
+        | DeltaEvent::GenFamLevels { .. }
+        | DeltaEvent::Inductive { .. }
+        | DeltaEvent::Class { .. }
+        | DeltaEvent::Instance { .. }
+        | DeltaEvent::Designation { .. }
+        | DeltaEvent::Evidence(_)
+        | DeltaEvent::Registered { .. }
+        | DeltaEvent::Csimp(_)
+        | DeltaEvent::Interface { .. }
+        | DeltaEvent::Repr { .. }
+        | DeltaEvent::Impl { .. }
+        | DeltaEvent::Access { .. }
+        | DeltaEvent::InternalAccess { .. } => {}
+    }
+    Ok(())
+}
+
 /// Exhaustively collect every upstream Ψ position `< base_psi_len` referenced
-/// by one declaration's bindings, sealed proofs, opened dependency proofs, or
-/// logical `DeltaEvent`s, by driving [`Mover`] over every payload.
+/// by one declaration's bindings, sealed proofs, opened dependency proofs,
+/// glued interface dependencies, or logical `DeltaEvent`s using the
+/// zero-allocation [`GlobalPositionCollector`].
 pub(crate) fn collect_decl_dep_positions(
     base_psi_len: usize,
     extension: &[GlobalBinding],
@@ -695,38 +769,24 @@ pub(crate) fn collect_decl_dep_positions(
     glued_deps: &[usize],
     events: &[DeltaEvent],
 ) -> Vec<usize> {
-    let mut deps: BTreeSet<usize> = BTreeSet::new();
+    let mut col = GlobalPositionCollector::new();
     for &a in glued_deps {
-        if a < base_psi_len {
-            deps.insert(a);
-        }
+        col.insert_position(a);
     }
-    let mut record = |a: usize| {
-        if a < base_psi_len {
-            deps.insert(a);
-        }
-        Some(a)
-    };
-    let mut m = Mover {
-        old_base: base_psi_len,
-        new_base: base_psi_len,
-        map: &mut record,
-        reindexer: GlobalReindexer::new(),
-    };
     for (i, b) in extension.iter().enumerate() {
-        let _ = m.binding(base_psi_len + i, b);
+        let _ = col.collect_binding(base_psi_len + i, b);
     }
     for (i, proof) in sealed {
-        let _ = m.tm_rc(base_psi_len + *i, proof.term());
+        let _ = col.collect_tm_rc(base_psi_len + *i, proof.term());
     }
     for (a, proof) in opened_deps {
-        let _ = m.abs(*a);
-        let _ = m.dependency_tm_rc(*a, proof.term());
+        col.insert_position(*a);
+        let _ = col.collect_tm_rc(*a, proof.term());
     }
     for e in events {
-        let _ = m.event(e);
+        let _ = collect_event_positions(&mut col, base_psi_len, e);
     }
-    deps.into_iter().collect()
+    col.into_positions_below(base_psi_len).into_iter().collect()
 }
 
 /// Relocate one [`crate::decl_record::DeclRecord`]'s bindings, sealed proofs,

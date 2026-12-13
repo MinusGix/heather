@@ -6808,9 +6808,10 @@ impl heather_elab::gate::KernelGate for CountingExceptGate {
         psi: &GlobalCtx,
         item: &heather_elab::gate::GateItem<'_>,
         unsealed: &[usize],
+        glued: &[usize],
     ) {
         if !self.matches(item.name) {
-            self.inner.accepted(psi, item, unsealed);
+            self.inner.accepted(psi, item, unsealed, glued);
         }
     }
 
