@@ -179,6 +179,7 @@ owned fn scratch_read(t, y, v: u64) → u64 {
 fn owned_optimizer_explains_levenshtein() {
     let out = compiled_in("examples/owned-native/levenshtein.hthr", "distance", &["--explain-optimizer=all"]);
     assert!(out.contains("bytes_level_guards::fuse_guards  applied"), "{out}");
+    assert!(out.contains("versioned on t1 == 256") && out.contains("by below_yes"), "{out}");
     assert!(out.contains("bytes_level_polarity::mask_polarity"), "{out}");
     assert!(out.contains("by masked_add_carries"), "{out}");
 }

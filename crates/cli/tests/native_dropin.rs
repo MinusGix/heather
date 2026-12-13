@@ -278,10 +278,11 @@ fn levenshtein_minimum_and_native_byte_distances() {
         "void masks(uint64_t *t, uint64_t t_len, const uint8_t *pattern, uint64_t pattern_len);");
     let scan = object(&dir, "examples/owned-native/levenshtein.hthr", "scan",
         "uint64_t scan(const uint64_t *t, uint64_t t_len, const uint8_t *text, uint64_t text_len, uint64_t m);");
-    // The registered pass fuses the lookup and update guards. Standalone
-    // masks still needs the loop test and one short-table fallback.
+    // One dispatch and two loop tests. Only the fallback still needs
+    // the fused table guard. The fast arm must justify pruning it.
     let cert = std::fs::read_to_string(dir.join("masks_certificate.hthr")).unwrap();
-    assert_eq!(cert.matches("bytes_level::Branch(").count(), 2);
+    assert_eq!(cert.matches("bytes_level::Branch(").count(), 4);
+    assert_eq!(cert.matches("Edit::PruneBy(").count(), 1);
     // Stable library slots (function_ir_rules::library). Require both
     // rewrites in the certified loop, including the one inside distance.
     for name in ["scan", "distance"] {

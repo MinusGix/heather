@@ -1,0 +1,146 @@
+// Loop versioning at routine entry. Both arms start out identical.
+// The ordinary replayer must justify every difference between them.
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import bitvec;
+import bytes_level;
+import bytes_level_agree::{View};
+import bytes_level_renames::{RanRelated};
+import bytes_level_replay;
+import bytes_level_patch;
+import bytes_level_search;
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+
+record Version { input: Nat, value: Nat, literal: Nat, test: Nat }
+
+fn Version::wrap(self v: Version, body: Body) → Body {
+    Seq(Leaf([Compute(Const(64, v.literal, v.value)), Compute(Equal(64, v.test, v.input, v.literal))]),
+        Branch(v.test, body, body))
+}
+
+theorem add_scratch(l: Live, n: Node, a, b: Config, agree: ConfigAgree(l, a, b), dead: l.dead(node_output(n).id) = True):
+    ConfigAgree(l, a, computed(n, b)) {
+    let out = node_output(n).id;
+    ConfigAgree(locals := LocalsAgree(words := λ w id has => match id.eq_dec(out) {
+        Inl(e) => absurd(trans(sym(l.dead_has(out, w, dead)), j(e, λ x _ => l.has(w, x) = True, has))),
+        Inr(_) => agree.locals.words(w, id, has),
+    }, refs := agree.locals.refs), memory := agree.memory, io := agree.io)
+}
+
+theorem Version::sound(self v: Version, r: Routine, e: RoutineEdit(r), lit: e.live.dead(v.literal) = True, test: e.live.dead(v.test) = True):
+    r.Sim(Routine(r.parameters, v.wrap(e.body), r.results)) {
+    let run = r.body.runs_alike(e.live, e.body, e.proof);
+    Exists(e.live, Exists(v.wrap(e.body), ⟨refl, ⟨e.covered, λ blocks calls calls2 alike fuel a b agree => {
+        let n = Const(64, v.literal, v.value);
+        let m = Equal(64, v.test, v.input, v.literal);
+        let next = computed(m, computed(n, b));
+        let h = add_scratch(e.live, m, a, computed(n, b), add_scratch(e.live, n, a, b, agree, lit), test);
+        let same = run(blocks, calls, calls2, alike, fuel, a, next, h);
+        let answer = e.body.run(blocks, calls2, fuel, next);
+        match next.locals.words(1, v.test).head_bit() as λ bit => RanRelated<Config>(config_agree(e.live),
+            r.body.run(blocks, calls, fuel, a), match bit { True => answer, False => answer }) {
+            True => same,
+            False => same,
+        }
+    }⟩⟩))
+}
+
+record Versioned(r: Routine) { version: Version, target: Routine, proof: r.Sim(target) }
+
+// A policy chooses the input and literal. Recheck the entire frame,
+// including results, before writing either temporary.
+fn Routine::try_version(self r: Routine, v: Version) → Option<Versioned(r)> {
+    let p = r.body.propose([]);
+    let live = Live::indexed(word_views(r.results) ++ p.needs);
+    match r.checked_words(p, live) {
+        None => None,
+        Some(e) => match lit: e.live.dead(v.literal) {
+            False => None,
+            True => match test: e.live.dead(v.test) {
+                False => None,
+                True => Some(Versioned(v, Routine(r.parameters, v.wrap(e.body), r.results), v.sound(r, e, lit, test))),
+            },
+        },
+    }
+}
+
+// Cost policy for byte-indexed table updates. Only duplicate a small
+// single-loop routine. A separate scan with a long recurrence is better
+// left alone. Candidate recognition contributes no proof.
+fn writes_word(xs: List<Instr>) → Bool {
+    match xs {
+        Nil => False,
+        Cons(i, rest) => match i { Store(_, _, _, _) => True, _ => writes_word(rest) },
+    }
+}
+
+fn byte_limit(xs: List<Instr>, bit: Nat) → Option<Nat> {
+    match xs {
+        Cons(Offset(_, _, _), Cons(Load(bytes, _, id, _), Cons(Compute(UnsignedLessThan(width, out, index, limit)), Nil))) =>
+            (bytes.same(1) && width.same(64) && id.same(index) && out.same(bit)).then(Some(limit)),
+        _ => None,
+    }
+}
+
+fn update_limit(body: Body) → Option<Nat> {
+    match body {
+        Seq(Leaf(xs), Seq(Branch(bit, Leaf(hit), Leaf(miss)), Seq(Leaf(step), Again(_)))) =>
+            match (hit.len() + miss.len() + step.len()).leb(24) && writes_word(hit) {
+                True => byte_limit(xs, bit),
+                False => None,
+            },
+        _ => None,
+    }
+}
+
+fn version_input(body: Body) → Option<Nat> {
+    match body {
+        Seq(Leaf(pre), Seq(Loop(inputs, ps, Seq(Leaf(head), Branch(_, step, Leave(_))), _), Leaf(post))) =>
+            match (pre.len() + head.len() + post.len()).leb(10) {
+                False => None,
+                True => update_limit(step).and_then(λ id => source_of(ps, inputs, id, None)),
+            },
+        _ => None,
+    }
+}
+
+// Loop parameters have their own scope. Reserve ids beyond every
+// binding of the enclosing straight-line routine, even unused results.
+fn above_bindings(vs: List<Typed>) → Nat {
+    match vs { Nil => 0, Cons(v, rest) => (v.id + 1).max(above_bindings(rest)) }
+}
+
+fn Routine::byte_version(self r: Routine) → Option<Versioned(r)> {
+    version_input(r.body).and_then(λ id => match has_kind(r.parameters, id, WordKind) {
+        False => None,
+        True => r.body.check(λ _ => None, r.parameters).and_then(λ vs => {
+            let tmp = above_bindings(vs);
+            r.try_version(Version(id, 256, tmp, tmp + 1))
+        }),
+    })
+}
+
+fn Routine::versioned(self r: Routine) → Routine {
+    match r.byte_version() { None => r, Some(v) => v.target }
+}
+
+theorem Routine::versioned_sim(self r: Routine): r.Sim(r.versioned()) {
+    match r.byte_version() as λ o => r.Sim(match o { None => r, Some(v) => v.target }) {
+        None => replay_routines_sound([], [r], routines_kept([r]), [r], replay_routines_kept([], [r])).left,
+        Some(v) => v.proof,
+    }
+}
+
+fn prepared_routines(rs: List<Routine>, patches: List<WordPass>) → List<Routine> {
+    match rs { Nil => [], Cons(r, rest) => Cons(r.patched(patches).versioned(), prepared_routines(rest, patches)) }
+}
+
+theorem versioned_sim_all(rs: List<Routine>, patches: List<WordPass>):
+    RoutinesSim(patched_routines(rs, patches), prepared_routines(rs, patches)) {
+    match rs { Nil => trivial, Cons(r, rest) => ⟨r.patched(patches).versioned_sim(), versioned_sim_all(rest, patches)⟩ }
+}

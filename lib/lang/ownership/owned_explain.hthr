@@ -12,6 +12,7 @@ import bytes_level_agree;
 import bytes_level_replay;
 import bytes_level_search;
 import bytes_level_patch;
+import bytes_level_version;
 import function_ir;
 import function_ir_eval;
 import function_ir_state;
@@ -331,6 +332,14 @@ fn rule_misses(r: Routine, merge: Bool, plan: RoutinePlan, reg: Registry) → Li
     }
 }
 
+fn version_line(r: Routine, reg: Registry) → List<Nat> {
+    match r.patched(reg.words).byte_version() {
+        None => [],
+        Some(v) => text("  loop  versioned on t") ++ number(v.version.input) ++ text(" == ") ++
+            number(v.version.value) ++ line("  generic fallback retained"),
+    }
+}
+
 fn routine_reports(rs: List<Routine>, plans: List<RoutinePlan>, reg: Registry, allocates: Bool, k: Nat) → List<Nat> {
     match rs {
         Nil => [],
@@ -340,7 +349,7 @@ fn routine_reports(rs: List<Routine>, plans: List<RoutinePlan>, reg: Registry, a
                 let base = match allocates { True => r, False => r.merged_with(reg.loops) };
                 let changes = match allocates {
                     True => [],
-                    False => r.body.loop_report(reg) ++ base.word_lines(reg),
+                    False => r.body.loop_report(reg) ++ base.word_lines(reg) ++ version_line(base, reg),
                 };
                 let lines = changes ++ replay_lines(reg.choices.placed, plan.leaves, 0);
                 text("routine ") ++ number(k) ++ [10] ++ (match lines {

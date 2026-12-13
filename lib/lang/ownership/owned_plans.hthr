@@ -10,6 +10,7 @@ import bytes_level_agree::{View};
 import bytes_level_replay::{replay};
 import bytes_level_search;
 import bytes_level_patch;
+import bytes_level_version;
 import bytes_level_guards;
 import bytes_level_polarity;
 import function_ir_replay::{Rule};
@@ -43,7 +44,7 @@ fn stage_input(r: Routine, merge, large: Bool, passes: List<LoopPass> := registe
 
 fn replay_words(r: Routine, merge: Bool, plan: RoutinePlan, patches: List<WordPass> := registered(WordPass),
     table: List<Rule> := rules_with(registered(RuleEntry))) → Option<Routine> {
-    replay_routine(table, match merge { True => r.patched(patches), False => r }, plan)
+    replay_routine(table, match merge { True => r.patched(patches).versioned(), False => r }, plan)
 }
 
 // The program the plan is for: the placed one, its runs of leaves merged
@@ -51,7 +52,7 @@ fn replay_words(r: Routine, merge: Bool, plan: RoutinePlan, patches: List<WordPa
 // lowering (`Program::lower_arena`) refuses an allocating program merged
 // (issues/bytes-level-passes.md).
 fn owned_base(q: Program, merge: Bool, passes: List<LoopPass> := registered(LoopPass), patches: List<WordPass> := registered(WordPass)) → Program {
-    match merge { True => match q.allocates() { True => q, False => Program(patched_routines(routines_merged_with(q.routines, passes), patches)) }, False => q }
+    match merge { True => match q.allocates() { True => q, False => Program(prepared_routines(routines_merged_with(q.routines, passes), patches)) }, False => q }
 }
 
 // The placed program (merged where `merge`) replayed at `plans`, where both

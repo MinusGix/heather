@@ -1502,14 +1502,27 @@ certified body. That body currently handles every lending. A proposal
 to assume 256 simply because that immediate appears in the shim would
 leave the first proof obligation unsatisfied.
 
-A useful intermediate experiment is **loop versioning**. At the entry
-to `scan`, test the length once and choose between the specialized loop
-and the generic loop. This gives the fast path its own checked fact,
-keeps the old routine number and works for a short table. It costs a
-branch per call and a second copy of the loop. A stronger solution is
-to certify the entry setup and carry its equation to the calls. That
-would also benefit `masks` and avoid duplicating the scan in the
-fixed-size entry. Neither experiment has been enabled in generated code.
+**Loop versioning.** [The standard policy](../../lib/native/bytes_level/bytes_level_version.hthr)
+now versions small byte-indexed table update routines such as
+`levenshtein::masks`. It tests the incoming length for equality with
+256. Lengths below and above 256 take the existing generic path.
+The policy limits the size of the duplicated region and leaves the
+longer, read-only scan alone.
+
+`Version::sound` adds two scratch writes and branches to identical
+copies of the body. A check against every live view protects the
+routine's inputs and results. The ordinary replay then specializes
+the copies independently. `Known::arm` recovers an equation on the
+true arm of a 64-bit equality test against a constant. It checks the
+actual condition and the continued validity of both equations.
+Loop induction checks that the length survives every back edge,
+including the move that returns the borrowed table. The byte load and
+`below_yes` justify removing the fused guard on the fast path.
+`--explain-optimizer` shows the dispatch and those replay steps.
+
+A stronger solution is to certify the entry setup and carry its equation
+to the calls. This would benefit the scan and avoid duplicating the
+builder in the fixed-size entry.
 
 ### 12.4 Lowering a counted fill
 
