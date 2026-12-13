@@ -145,11 +145,12 @@ assembly files were identical, including standalone `scan` and all CRCs.
 
 For a [direct comparison](../../perf/bench/kernels/cloud-guards.tsv),
 run the kernel driver with **both** Heather distance methods optimized.
-Save `opt_distance.s` from the build without `import loop_guards;` in
-`levenshtein.hthr`, rename its symbol to `plain_distance`, and link it
-in place of `plain_distance.s` in the second build. The usual no-opt
-slot then measures the previous optimized version. These are median
-ns per call over three rotations on core 2 of the same EPYC.
+Save `opt_distance.s` from `2a6248a35`, rename its symbol to
+`plain_distance`, and link it in place of `plain_distance.s` in the
+`6d830971a` build. The usual no-opt slot then measures the previous
+optimized version. Guard fusion is now standard, so removing an example
+import no longer disables it. These are median ns per call over three
+rotations on core 2 of the same EPYC.
 
 | Pattern × text | Separate guards | Fused | C Myers |
 |---|---:|---:|---:|
@@ -182,6 +183,92 @@ steps and `fused_guards` took 698,364. These counts cover only the
 named proofs. A missed match is cheap here. On a
 hit, fusion visits each path to establish the second bit and replay
 visits the combined instructions again.
+
+### Reading the generated assembly
+
+Open **Compare Heather and C assembly** in `report.html`. If GNU
+`objdump` is available, the report shows both sides of each comparison
+from the same executable, including Heather's System V entry shims.
+To inspect just the prepared scan in a terminal, run
+
+```sh
+for name in opt_scan c_scan c_scan_fixed; do
+    objdump -d -M intel --no-show-raw-insn --disassemble="$name" target/bench-native/kernels/bench
+done
+```
+
+At `0f43c6811` with GCC 14.2, `-O3 -mpopcnt`, these are counts along
+one successful, in-range iteration. Follow the loop back to its head,
+counting branches and skipping the out-of-range path. Exclude setup,
+exit and alignment padding. A memory operation may do several things
+in one instruction. These counts alone cannot predict throughput.
+
+| Loop | Heather | C with length argument | C with known 256 entries |
+|---|---:|---:|---:|
+| Pattern byte in `masks` | 18 | 9 | 7 inside `c_distance` |
+| Text byte in `scan` | 36 | 26 | 25 in `c_scan_fixed` |
+| Input byte in `crc_update` | 24 | 10 | 9 inside `c_crc32` |
+
+**Scan.** Heather uses R10 as the index, RDX as the text base and RDI
+as the mask table. Here is the lookup part of `opt_scan`, with branch
+targets named.
+
+```asm
+mov    r11, rdx
+add    r11, r10
+movzx  r11, BYTE PTR [r11]
+cmp    r11, rsi
+jae    miss
+shl    r11, 3
+add    r11, rdi
+mov    r11, QWORD PTR [r11]
+jmp    step
+miss:
+mov    r11d, 0
+step:
+```
+
+GCC's general `c_scan` advances a pointer and uses scaled addressing.
+Its in-range path falls straight into the Myers step.
+
+```asm
+movzx  eax, BYTE PTR [rdx]
+cmp    rax, r9
+jae    miss
+mov    rbx, QWORD PTR [rdi+rax*8]
+```
+
+With the table size fixed, `c_scan_fixed` starts each iteration with
+
+```asm
+movzx  eax, BYTE PTR [rdx]
+add    rdx, 1
+mov    rdi, QWORD PTR [r10+rax*8]
+```
+
+[Specialization](optimizer-design.md#from-a-local-certificate-to-a-specialized-call)
+can justify eliminating the guard. Folding addresses helps both versions.
+The recurrence itself stays in registers on both sides. Heather twice
+loads an all-ones immediate with `movabs` and XORs to complement a word.
+GCC uses `not` and forms `(x << 1) | 1` with `lea rdi, [rdi+rdi+1]`.
+A machine rewrite needs to account for the different effects on flags.
+
+**Setup.** Both versions of `distance` use `rep stosq`. Heather's
+certified caller saves six registers around the fill and five around
+`masks`, with matching reloads. That's 22 stack accesses before the
+scan. GCC inlines all three helpers. In the mask loop, Heather shares
+the bounds check and shift but forms the address twice. GCC updates the
+slot directly with `or QWORD PTR [rdx+rax*8], rsi`. Combining that
+load and store requires evidence about the address and intervening
+memory effects. C's `UINT64_C(1) << i` relies on the benchmark
+pattern bound. Heather's rolling bit has defined behavior even past bit 63.
+
+**CRC32.** Heather narrows values with 32-bit self-moves and uses a
+register for 255. GCC's `c_crc_update` extracts the low byte with
+`movzx esi, sil` and uses `xor eax, DWORD PTR [rdi+rsi*4]`. Proving
+which writes already zero the high half would remove redundant moves.
+The table builder is a separate target. GCC vectorizes initialization
+inside `c_crc32`, while the data-dependent update remains scalar.
 
 ## What the table says
 

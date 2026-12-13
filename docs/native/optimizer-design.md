@@ -7,7 +7,8 @@ proposed pass interfaces and examples on the owned path.
 > **Current state of `bytes_level` (2026-12-12)**
 > The proved plan replayer, baseline searcher (`search_accepted`) and
 > library rules run by default in `compile-owned`. [`owned_plans`](../../lib/lang/ownership/owned_plans.hthr)
-> picks up the client's registered rules and learners. See
+> runs [guard fusion](#126-registered-loop-passes) by default and
+> picks up the client's registered loop passes, rules and learners. See
 > [§12.1](#121-optimizations-as-refinement-tactics) for a checked example.
 > Current optimizations include
 > constant folding + imm32 fold guard,
@@ -1239,6 +1240,58 @@ at every argument list. The CLI therefore emits generic `scan`.
 Interval joins, multiple simultaneous hypotheses and induction on
 changing ranges are also open.
 
+#### From a local certificate to a specialized call
+
+In the current `distance` certificate, routine 0 receives three
+pointer/length pairs. The last pair is the scratch table. These are the
+calls in the placed body, with the IDs labeled by their roles.
+
+```text
+fill  (#1)   table, length, 0
+masks (#3)   table, length, pattern, m
+scan  (#5)   table, length, text, n, m   → score
+```
+
+A byte of text ranges from 0 to 255. At length 256 the lookup always
+succeeds. At length 255, a text byte of 255 must yield the default mask
+of zero. Consequently the useful fact is local to a particular call.
+The optimization changes which path implements the lookup. It leaves
+the memory safety obligations of the actual load in place.
+
+1. Establish the fact in the **caller**. Here the length is word 5.
+   The fill and update calls can change the heap, so forget store facts.
+   Neither binds any result words, so an existing equation about word 5
+   survives. The [example](../../examples/owned-native/levenshtein_specialize.hthr)
+   models this with `returned([])` twice.
+2. Transfer it by argument position. The second actual, word 5, binds
+   word 1 in the fresh scan frame. `FixedWord(1, 256)` asks for that
+   equation. Replay carries it through the loop header and combines it
+   with the unsigned byte bound to select the load arm. The iterator's
+   own end test stays.
+3. Justify dispatch. `SameCall` compares calls to the two routine
+   **values**. A `Call` instruction names a routine **number**.
+   A redirection must prove the selected number resolves to that
+   implementation on every path, including recursive calls at lower
+   fuel. [RunsSame](../../lib/lang/ownership/owned_optimized.hthr)
+   currently preserves all routine indices and the routine count.
+   Appending a clone would require a relation on the original entry
+   points and a check that existing calls retain their meaning.
+
+**Where the first fact comes from matters.** The [stack array](../../lib/lang/ownership/owned_stack.hthr)
+becomes a lent buffer. The System V shim loads 256 into R9, outside the
+certified body. That body currently handles every lending. A proposal
+to assume 256 simply because that immediate appears in the shim would
+leave the first proof obligation unsatisfied.
+
+A useful intermediate experiment is **loop versioning**. At the entry
+to `scan`, test the length once and choose between the specialized loop
+and the generic loop. This gives the fast path its own checked fact,
+keeps the old routine number and works for a short table. It costs a
+branch per call and a second copy of the loop. A stronger solution is
+to certify the entry setup and carry its equation to the calls. That
+would also benefit `masks` and avoid duplicating the scan in the
+fixed-size entry. Neither experiment has been enabled in generated code.
+
 ### 12.4 Lowering a counted fill
 
 The [fill lowering](../../lib/native/bytes_level/bytes_level_fill.hthr)
@@ -1370,9 +1423,11 @@ level earlier, while the loop is still bytes-level IR.
 
 ### 12.6 Registered loop passes
 
-The [Levenshtein client](../../examples/owned-native/levenshtein.hthr)
-imports [loop_guards](../../examples/owned-native/loop_guards.hthr).
-Its registration is ordinary Heather.
+[Guard fusion](../../lib/native/bytes_level/bytes_level_guards.hthr)
+is a standard pass. The [owned pipeline](../../lib/lang/ownership/owned_plans.hthr)
+imports it once for all clients. [Levenshtein](../../examples/owned-native/levenshtein.hthr)
+needs no optimizer imports. The registration uses the same interface
+as any additional pass supplied by a client.
 
 ```heather
 register def fuse_guards: LoopPass = LoopPass::guarded(fuse);
@@ -1387,7 +1442,10 @@ fn fuse(body: Body) → Option<LoopEdit(body)> {
     match body {
         Seq(Leaf(before), Seq(Branch(first, Leaf(yes), Leaf(no)),
             Seq(Leaf(between), Seq(Branch(second, Leaf(hit), Leaf(miss)), tail)))) =>
-            Guards(before, first, yes, no, between, second, hit, miss, tail).try_fuse(),
+            match between {
+                Cons(_, Cons(_, Cons(_, _))) => None,
+                _ => Guards(before, first, yes, no, between, second, hit, miss, tail).try_fuse(),
+            },
         _ => None,
     }
 }
@@ -1413,7 +1471,7 @@ appropriate second arm into each first arm. Each path still executes
 its instructions in order. `after_leaf` covers failed instructions,
 and `Known::bit_head` justifies the choice on success. Word replay
 subsequently deletes the dead comparison and reuses the shifted index.
-The [tests](../../examples/owned-native/levenshtein_specialize.hthr)
+The [tests](../../lib/_tests/native/bytes_level/bytes_level_guards_tests.hthr)
 also exercise a load overwriting the index and a miss changing the
 length. Either invalidation makes the pass decline.
 
@@ -1430,9 +1488,11 @@ replay checks the transformed input before sharing the plan proof.
 This interface preserves the loop boundary and all locals. A pass
 that removes a live loop parameter, changes the number of back edges
 or selects new machine code needs a different refinement argument.
-The REP STOS selection above remains a separate lowering. Fusion can
-duplicate the intervening code, so a more general policy should price
-that duplication before proposing the edit. See the [runtime and
+The REP STOS selection above remains a separate lowering. Fusion copies
+the intervening leaf into each arm. The standard recognizer limits that
+leaf to two instructions before spending any work on fact transfer.
+This covers an update and a repeated comparison. The underlying proof
+works for longer leaves too. See the [runtime and
 replay measurements](native-benchmarking.md#fusing-the-mask-table-guards).
 
 ### What does a library author write?

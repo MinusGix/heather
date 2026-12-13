@@ -246,13 +246,14 @@ See [how the proofs work](../../docs/native/optimizer-design.md#122-asking-for-a
 Run [`scripts/bench-native --kernels`](../../docs/native/native-benchmarking.md#levenshtein-and-crc32)
 to compare both optimizer modes with C Myers, including repeated patterns.
 The command also benchmarks CRC32 against C and system zlib and writes a
-standalone HTML report.
+standalone HTML report. With GNU `objdump` installed the report includes
+side-by-side assembly. See the [loop comparison](../../docs/native/native-benchmarking.md#reading-the-generated-assembly).
 
 The [Levenshtein tracker](../../docs/library/levenshtein-design.md) covers
 library candidates, proof friction and optimizer experiments.
 
-[Loop guard fusion](loop_guards.hthr) is a registered Heather pass.
-Importing it lets the load and store in `masks` share a bounds check.
+[Loop guard fusion](../../lib/native/bytes_level/bytes_level_guards.hthr)
+runs by default. It lets the load and store in `masks` share a bounds check.
 Run the check below to compare the same input with and without the
 pass (`fused_guards` and `separate_guards`). See the [proof interface](../../docs/native/optimizer-design.md#126-registered-loop-passes)
 and [timings](../../docs/native/native-benchmarking.md#fusing-the-mask-table-guards).

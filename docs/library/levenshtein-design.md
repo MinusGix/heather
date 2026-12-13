@@ -128,11 +128,15 @@ import a collection just to reason about complement.
 - [x] **Specialize a single call.** The [IR example](../../examples/owned-native/levenshtein_specialize.hthr)
   proves the lookup fallback in `scan` can go under a caller hypothesis
   of 256 words. A 255-word table keeps the fallback.
-- [ ] **Use the specialization inside `distance`.** Prove the caller has
-  the length supplied by the shim, then redirect that call or inline it.
+- [ ] **Use the specialization inside `distance`.** [Track the length](../native/optimizer-design.md#from-a-local-certificate-to-a-specialized-call)
+  supplied by the shim and prove dispatch. A single length test before
+  the loop could supply the hypothesis while keeping a fallback.
   Keep standalone `scan` valid for short tables. Even `Table` only
   specifies the observed bits. An empty pattern satisfies it with an
   empty table. The 595-byte version still checks the scan lookup.
+- [ ] **Scaled addressing.** The [assembly comparison](../native/native-benchmarking.md#reading-the-generated-assembly)
+  shows separate shifts and adds on both lookup paths. Fold offsets
+  into indexed loads and stores, then consider a memory OR in `masks`.
 - [ ] **Instruction selection.** The scan materializes all ones and XORs
   twice per byte. [`BitVec::bxor_all_ones`](../../lib/std/bitvec/bitvec.hthr)
   gives the value identity. Try a proved 64-bit NOT lowering and account
