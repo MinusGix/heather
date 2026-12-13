@@ -269,10 +269,7 @@ fn decide_pick<P: Decide, A>(x, y: A) → A { or_pick(P.dec, x, y) }
 // proofs are interchangeable, and still use it. A `fn` so that it unfolds:
 // at a decided `P` it computes to the decision's own proof.
 fn Squash::recover<P: Decide>(q: ∥P∥) → P {
-    match P.dec {
-        Inl(p) => p,
-        Inr(no) => false_elim(unsquash_empty(squash_map(q, no))),
-    }
+    q.recover_with(P.dec)
 }
 
 // A squashed condition decides as the condition does, so a function's
