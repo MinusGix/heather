@@ -280,7 +280,16 @@ tests. Across both theorems, four lists containing 14 entries disappear.
 1. Match the current guard against Boolean equations and compare both
    operands of word tests in a shared snapshot. A strict bound, reversed
    non-strict bound or equality can decide unsigned less-than. Equality
-   and disequality decide word equality. Reject competing matches.
+   and disequality decide word equality. If there is no direct match,
+   either word comparison also accepts equality in the opposite direction.
+   The [slot reader](../../lib/lang/lexer/lexer_slot_values.hthr) uses
+   `n = limit` to decide both `limit < n` and `n == limit` at the final
+   decimal digit. Reject competing matches at the chosen priority.
+   If the entire guard lacks a fact, descend up to eight levels into
+   `!`, `&&` and `||` in evaluation order. A false left conjunct or a
+   true left disjunct finishes the guard immediately. An unknown left
+   operand leaves it unresolved. The [numeral reader](../../lib/lang/lexer/lexer_numeral_values.hthr)
+   uses this to skip separators while folding exponent digits.
 2. Once no direct guard matches, collect coordinate equations whose
    left sides occur in the remaining expression. Order them as simultaneous
    substitutions. Given `y = x` and `x = z`, rewrite the original `x`

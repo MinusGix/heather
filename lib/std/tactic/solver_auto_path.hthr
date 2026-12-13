@@ -108,7 +108,7 @@ fn path_verdict(sc: Handle, p: Expr) → Tac<PathFact> {
 // The rule and both operands are fixed before constructing any proof.
 // A comparison inspects only two visible arguments, including for a
 // reversed non-strict bound. Never run conversion on unrelated calls.
-inductive PathReason { Below, Past, AtLimit, SameWord, DifferentWord }
+inductive PathReason { Below, Past, AtLimit, SameWord, DifferentWord, ReverseLimit, ReverseWord }
 
 fn path_reason(s: SnapInfo, i, a, b: Nat, lt: Bool, ctx: PathContext) → Checked<Option<PathReason>> {
     let n <- s.inspect(i);
@@ -116,7 +116,13 @@ fn path_reason(s: SnapInfo, i, a, b: Nat, lt: Bool, ctx: PathContext) → Checke
         Cons(x, Cons(y, Nil)) => {
             let same = x.same(a) && y.same(b);
             match n.head {
-                SEq => Accepted(match same { True => Some(match lt { True => AtLimit, False => SameWord }), False => None }),
+                SEq => Accepted(match same {
+                    True => Some(match lt { True => AtLimit, False => SameWord }),
+                    False => match x.same(b) && y.same(a) {
+                        True => Some(match lt { True => ReverseLimit, False => ReverseWord }),
+                        False => None,
+                    },
+                }),
                 SGlobal(r, _) => match lt && same && r.id.same(ctx.lt.id) {
                     True => Accepted(Some(Below)),
                     False => Accepted(match lt && x.same(b) && y.same(a) && r.id.same(ctx.le.id) {
@@ -155,12 +161,17 @@ fn comparison_facts(sc: Handle, ctx: PathContext, lt: Bool, a, b: Expr) → Tac<
                 let reason <- path_reason(s, p.snd, x, y, lt, ctx);
                 Accepted(match reason { None => None, Some(r) => Some(Pair(p.fst.proof, r)) })
             })).or_fail("auto_path: ");
-            collect_facts(choices, λ choice => {
+            // Use a reversed equality only in the absence of direct evidence.
+            let direct = choices.filter(λ p => match p.snd { ReverseLimit => False, ReverseWord => False, _ => True });
+            let selected = match direct { Nil => choices, Cons(_, _) => direct };
+            collect_facts(selected, λ choice => {
                 let e = choice.fst;
                 let proof <- match choice.snd as λ _ => Tac<Expr> {
                     Below => quote_term(BitVec::unsigned_lt_bit_true($a, $b, $e)),
                     Past => quote_term(BitVec::unsigned_lt_bit_false($a, $b, $e)),
                     AtLimit => quote_term(path_at_limit($a, $b, $e)),
+                    ReverseLimit => quote_term(path_at_limit($a, $b, sym($e))),
+                    ReverseWord => quote_term(BitVec::eq_bit_of_eq(_, $a, $b, sym($e))),
                     SameWord => quote_term(BitVec::eq_bit_of_eq(_, $a, $b, $e)),
                     DifferentWord => quote_term(BitVec::eq_bit_of_ne(_, $a, $b, $e)),
                 };
@@ -205,6 +216,82 @@ fn path_guard(sc: Handle, ctx: PathContext, aliases: Bool) → Tac<Option<PathFa
             At(Hd(sc), Tried("guard", "multiple matches")),
             At(e.proof, Tried("first", "matches")), At(f.proof, Tried("second", "matches")),
         ]),
+    }
+}
+
+// Reconstruct a compound verdict from the comparisons on the path.
+// A deciding left operand needs no facts about the right operand.
+def path_true: Bool = True;
+theorem path_and_stop(a, b: Bool, h: a = False): (a && b) = False { rewrite h; refl }
+theorem path_or_stop(a, b: Bool, h: a = True): (a || b) = True { rewrite h; refl }
+theorem path_and_take(a, b, v: Bool, h: a = True, k: b = v): (a && b) = v { rewrite h; k }
+theorem path_or_take(a, b, v: Bool, h: a = False, k: b = v): (a || b) = v { rewrite h; k }
+theorem path_not_yes(a: Bool, h: a = False): !a = True { rewrite h; refl }
+theorem path_not_no(a: Bool, h: a = True): !a = False { rewrite h; refl }
+
+fn path_binary(sc: Handle, m: Captures, both: Bool, decide: Handle → Tac<Option<PathFact>>) → Tac<Option<PathFact>> {
+    let x <- m.get("a");
+    let y <- m.get("b");
+    match <- decide(x) {
+        None => pure(None),
+        Some(e) => {
+            let yes <- defeq(Hd(e.rhs), <- quote_term(path_true));
+            let a = Hd(x);
+            let b = Hd(y);
+            match both.xor(yes) {
+                True => {
+                    let p <- match both as λ _ => Tac<Expr> {
+                        True => quote_term(path_and_stop($a, $b, ${e.proof})),
+                        False => quote_term(path_or_stop($a, $b, ${e.proof})),
+                    };
+                    pure(Some(<- path_verdict(sc, p)))
+                },
+                False => match <- decide(y) {
+                    None => pure(None),
+                    Some(f) => {
+                        let p <- match both as λ _ => Tac<Expr> {
+                            True => quote_term(path_and_take($a, $b, ${Hd(f.rhs)}, ${e.proof}, ${f.proof})),
+                            False => quote_term(path_or_take($a, $b, ${Hd(f.rhs)}, ${e.proof}, ${f.proof})),
+                        };
+                        pure(Some(<- path_verdict(sc, p)))
+                    },
+                },
+            }
+        },
+    }
+}
+
+// Prefer a fact about the whole test. Descend only into its written
+// Boolean structure, never unfolding a predicate or guessing an arm.
+fn path_tree(fuel: Nat, sc: Handle, ctx: PathContext) → Tac<Option<PathFact>> {
+    match <- path_guard(sc, ctx, False) {
+        Some(e) => pure(Some(e)),
+        None => match fuel {
+            Zero => pure(None),
+            Succ(n) => match <- match_pat(sc, quote_pat(Bool::not($a))) {
+                Some(m) => {
+                    let a <- m.get("a");
+                    match <- path_tree(n, a, ctx) {
+                        None => pure(None),
+                        Some(e) => {
+                            let yes <- defeq(Hd(e.rhs), <- quote_term(path_true));
+                            let p <- match yes as λ _ => Tac<Expr> {
+                                True => quote_term(path_not_no(${Hd(a)}, ${e.proof})),
+                                False => quote_term(path_not_yes(${Hd(a)}, ${e.proof})),
+                            };
+                            pure(Some(<- path_verdict(sc, p)))
+                        },
+                    }
+                },
+                None => match <- match_pat(sc, quote_pat(Bool::and($a, $b))) {
+                    Some(m) => path_binary(sc, m, True, λ t => path_tree(n, t, ctx)),
+                    None => match <- match_pat(sc, quote_pat(Bool::or($a, $b))) {
+                        Some(m) => path_binary(sc, m, False, λ t => path_tree(n, t, ctx)),
+                        None => pure(None),
+                    },
+                },
+            },
+        },
     }
 }
 
@@ -301,7 +388,7 @@ fn auto_steps(fuel: Nat, h: Handle, ctx: PathContext) → Tac<Expr> {
         Succ(n) => {
             let v <- view(h);
             let guard <- match v as λ _ => Tac<Option<PathFact>> {
-                HMatch(sc) => path_guard(sc, ctx, False),
+                HMatch(sc) => path_tree(8, sc, ctx),
                 _ => pure(None),
             };
             match guard {

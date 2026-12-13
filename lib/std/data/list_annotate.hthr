@@ -1,0 +1,78 @@
+// Attach checked values while keeping each input. A successful pass can
+// be read backwards at any member, or reconstructed from local facts.
+import logic;
+import option;
+import list;
+import pair;
+
+fn List::annotate<A, B>(self xs: List<A>, read: A → Option<B>) → Option<List<Pair<A, B>>> {
+    xs.traverse(λ x => read(x).map(λ y => Pair(x, y)))
+}
+
+fn List::annotations<A, B>(self ys: List<Pair<A, B>>, read: A → Option<B>) → Type {
+    (p: Pair<A, B>) → Mem(p, ys) → read(p.fst) = Some(p.snd)
+}
+
+theorem List::annotate_cons<A, B>(x: A, xs: List<A>, read: A → Option<B>):
+    Cons(x, xs).annotate(read) =
+        read(x).and_then(λ y => xs.annotate(read).and_then(λ tail => Some(Cons(Pair(x, y), tail)))) {
+    match h: read(x) {
+        None => { rewrite h; refl },
+        Some(_) => { rewrite h; refl },
+    }
+}
+
+theorem List::annotate_success<A, B>(self xs: List<A>, read: A → Option<B>):
+    (ys: List<Pair<A, B>>) → xs.annotate(read) = Some(ys) →
+        xs = ys.map(λ p => p.fst) ∧ ys.annotations(read) {
+    match xs {
+        Nil => λ ys h => {
+            let e: (Some<List<Pair<A, B>>>(Nil) = Some(ys)) = h;
+            invert e;
+            And(refl, λ p m => false_elim(m))
+        },
+        Cons(x, t) => λ ys h => {
+            let step = rewrite(annotate_cons(x, t, read), in := h);
+            invert step as y, first, tail, rest;
+            let ⟨same, all⟩ = t.annotate_success(read, tail, rest);
+            And(cong_fn(λ l => Cons(x, l), same), λ p m => match m {
+                Inl(eq) => { rewrite eq; first },
+                Inr(later) => all(p, later),
+            })
+        },
+    }
+}
+
+theorem List::annotate_complete<A, B>(self ys: List<Pair<A, B>>, read: A → Option<B>):
+    ys.annotations(read) → ys.map(λ p => p.fst).annotate(read) = Some(ys) {
+    match ys {
+        Nil => λ _ => refl,
+        Cons(p, t) => match p {
+            Pair(x, y) => λ facts => {
+                let head: (read(x) = Some(y)) = facts(Pair(x, y), Inl(refl));
+                let tail = t.annotate_complete(read, λ v m => facts(v, Inr(m)));
+                rewrite annotate_cons(x, t.map(λ v => v.fst), read), head, tail;
+                refl
+            },
+        },
+    }
+}
+
+// A single refused input rules out a successful pass regardless of
+// the values of its neighbours.
+theorem List::annotate_refused<A, B>(self xs: List<A>, read: A → Option<B>, x: A, bad: read(x) = None):
+    Mem(x, xs) → xs.annotate(read) = None {
+    match xs {
+        Nil => λ m => false_elim(m),
+        Cons(h, t) => λ m => {
+            rewrite annotate_cons(h, t, read);
+            match m {
+                Inl(eq) => { let fail = rewrite(eq, in := bad); rewrite fail; refl },
+                Inr(rest) => {
+                    rewrite t.annotate_refused(read, x, bad, rest);
+                    match read(h) { None => refl, Some(_) => refl }
+                },
+            }
+        },
+    }
+}

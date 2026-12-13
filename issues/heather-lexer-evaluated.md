@@ -5,7 +5,7 @@ labels: [self-hosting,lexer]
 area: heather-in-heather
 milestone: [self-lexer]
 created: 2026-11-07
-updated: 2026-12-12
+updated: 2026-12-13
 ---
 
 The first slice of [[self-hosted-lexer]] that can start on master today:
@@ -91,3 +91,36 @@ refused).
   run from source through `Scanned::of` to all four quoted value types.
   In the linked CLI, Rust still copies plain runs and encodes returned
   scalars. Differential tests cover that loop.
+- 2026-12-13: [Token::numeral](../lib/lang/lexer/lexer_number.hthr) evaluates the same
+  owned reader used by [[self-lexer-linked]]. The [source examples](../lib/_tests/lang/lexer/lexer_number_tests.hthr)
+  cover every radix, separator and suffix handling, projections, signed
+  scales, values past 64 and 128 bits, and exponent overflow.
+  [The arithmetic proofs](../lib/lang/lexer/lexer_numeral_values.hthr) show
+  that `numeral_push` computes exact multiply-add across an arbitrary
+  valid limb buffer with one spare slot. On decimal digits and separators,
+  `exponent_agrees` relates the actual bounded loop to an unbounded Nat
+  fold, including overflow. The scanner supplies token shape. The proof
+  does not yet compose these invariants across the outer token loop.
+- 2026-12-13: [lex_slot](../lib/lang/lexer/lexer_slot.hthr) reads adjacent Unicode
+  subscripts from the scanner's span. Its two words preserve the entire
+  index range and locate the first overflowing digit. The
+  [proof](../lib/lang/lexer/lexer_slot_values.hthr) groups three byte steps
+  and checks the resulting loop against a decimal fold in Nat.
+  [lex_values](../lib/lang/lexer/lexer_payload.hthr) now pairs every token
+  including EOF with a typed payload. `lex_values_iff` splits success into
+  the original scan and a local read for every pair, in both directions.
+  [Composition proofs](../lib/lang/lexer/lexer_composition.hthr) specialize
+  this to slots, names, strings and scaled numerals. The slot proofs assume
+  the scanned subscript spelling and a length that fits a machine word.
+  [Mixed sources](../lib/_tests/lang/lexer/lexer_payload_tests.hthr)
+  exercise the complete path. The pure interface collapses refusals to
+  `None`. Recovering the first diagnostic and proving scanner spelling
+  invariants for arbitrary input remain open.
+- 2026-12-13: [slot_at](../lib/lang/lexer/lexer_slot_source.hthr) starts from the bytes at
+  an arbitrary cursor, for any previous token kind. For a well-formed slot
+  and a suffix that does not start with a subscript, it proves both the
+  longest cut (including the untouched suffix) and the payload computed by
+  the decimal specification. This includes suffixes sharing one or two UTF-8
+  prefix bytes with a subscript. `slot_source` covers a whole input consisting
+  of one slot, through EOF or refusal. The reverse direction, recovering a
+  well-formed spelling from an arbitrary slot cut, is still open.

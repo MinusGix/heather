@@ -328,6 +328,14 @@ fn unexpected_error(src: &str, start: usize) -> LexError {
     refused(format!("unexpected character {ch:?}"), start, start + ch.len_utf8())
 }
 
+fn slot_error(start: usize, end: usize) -> LexError {
+    refused("argument-slot index is out of range".into(), start, end)
+}
+
+fn exponent_error(src: &str, start: usize, digits: usize, end: usize) -> LexError {
+    refused(format!("the exponent of `{}` is out of range", &src[start..end]), digits, end)
+}
+
 /// One numeral starting at `start` (an ASCII digit). Returns the value and
 /// the byte offset just past the numeral.
 ///
@@ -435,10 +443,7 @@ fn lex_numeral(src: &str, start: usize) -> Result<(Lexed, usize), LexError> {
             i += 1;
         }
         if exp > i64::from(i32::MAX) {
-            return Err(LexError {
-                msg: format!("the exponent of `{}` is out of range", &src[start..i]),
-                span: Span { start: exp_start, end: i },
-            });
+            return Err(exponent_error(src, start, exp_start, i));
         }
         if negative {
             exp = -exp;
@@ -981,21 +986,30 @@ pub const SCAN_COMMENT: u64 = ScanKind::Comment.code();
 /// byte literals as arbitrary bytes. A refusal asks for the Rust diagnostic.
 pub type ReadLiteral = fn(&str, u64) -> Option<Vec<u8>>;
 
+/// Decode a scanner-validated numeral into the caller's scratch space.
+/// See `lex_numeral` in lib/lang/lexer/lexer_numeral.hthr for the layout.
+pub type ReadNumeral = fn(&mut [u64], &[u8]) -> u64;
+
+/// Index and first overflowing digit's exclusive byte end (zero on success).
+pub type ReadSlot = fn(&[u8]) -> (u64, u64);
+
 #[derive(Clone, Copy)]
 pub struct ScannedLexer {
     pub scan: Scan,
     pub literal: Option<ReadLiteral>,
+    pub numeral: Option<ReadNumeral>,
+    pub slot: Option<ReadSlot>,
 }
 
 static SCANNER: std::sync::OnceLock<ScannedLexer> = std::sync::OnceLock::new();
 
 impl ScannedLexer {
-    /// Select both parts together, before the first source is read.
+    /// Select the scanner and its readers together, before the first source is read.
     pub fn install(self) {
         let _ = SCANNER.set(self);
     }
 
-    /// As [`lex_scanned`], using this reader for quoted values.
+    /// As [`lex_scanned`], using the installed value readers.
     pub fn lex(self, src: &str) -> (Result<Vec<Tok>, LexError>, bool) {
         let mut toks = Vec::new();
         let (answer, scanned) = lex_into_scanned(self, src, &mut toks, |_| true);
@@ -1016,7 +1030,7 @@ impl ScannedLexer {
 /// From here on [`lex`] and [`lex_while`] cut their source with `scan`, as
 /// [`lex_scanned`] does. The first call to this or [`ScannedLexer::install`] wins.
 pub fn install_scanner(scan: Scan) {
-    ScannedLexer { scan, literal: None }.install();
+    ScannedLexer { scan, literal: None, numeral: None, slot: None }.install();
 }
 
 /// Whether a scanner is installed.
@@ -1046,12 +1060,12 @@ pub fn scanner_counts() -> (u64, u64) {
 /// knows, the whole answer is this lexer's own. The flag says which
 /// happened: `true` where the answer was the scanner's.
 pub fn lex_scanned(scan: Scan, src: &str) -> (Result<Vec<Tok>, LexError>, bool) {
-    ScannedLexer { scan, literal: None }.lex(src)
+    ScannedLexer { scan, literal: None, numeral: None, slot: None }.lex(src)
 }
 
 /// [`lex_while`] with `scan`, as [`lex_scanned`] is [`lex`] with it.
 pub fn lex_while_scanned(scan: Scan, src: &str, keep: impl FnMut(&Tok) -> bool) -> Vec<Tok> {
-    ScannedLexer { scan, literal: None }.lex_while(src, keep)
+    ScannedLexer { scan, literal: None, numeral: None, slot: None }.lex_while(src, keep)
 }
 
 /// The code a scanner gives a token of this kind: its [`ScanKind`]'s.
@@ -1101,6 +1115,41 @@ macro_rules! spelled_tok_kinds {
 }
 spelled_kinds!(spelled_tok_kinds);
 
+/// Repack the certified reader's little-endian 32-bit limbs in pairs.
+/// Each byte contributes at most four bits. The common case needs no heap.
+fn scanned_numeral(
+    src: &str, start: usize, end: usize, scaled: bool, read: ReadNumeral,
+) -> Result<TokKind, Option<LexError>> {
+    let token = &src[start..end];
+    let words = 3 + token.len().div_ceil(8);
+    let mut local = [0u64; 8];
+    let mut large;
+    let out = if words <= local.len() { &mut local[..] } else {
+        large = vec![0; words];
+        &mut large[..]
+    };
+    let used = read(out, token.as_bytes()) as usize;
+    let at = out[0] as usize;
+    if used == 0 {
+        return Err((scaled && at < token.len()).then(|| exponent_error(src, start, start + at, end)));
+    }
+    let limbs = out.get(3..used).ok_or(None)?;
+    let mant = match limbs {
+        [] => return Err(None),
+        [lo] => Numeral::from_u64(*lo),
+        [lo, hi] => Numeral::from_u64(lo | (hi << 32)),
+        _ => Numeral::from_limbs(limbs.chunks(2).map(|pair| {
+            pair[0] | (pair.get(1).copied().unwrap_or(0) << 32)
+        }).collect()),
+    };
+    match (scaled, token.get(at..).ok_or(None)?) {
+        (false, "") => Ok(TokKind::Num(mant)),
+        (false, name) => Ok(TokKind::SuffixedNum(mant, name.to_owned())),
+        (true, "") => Ok(TokKind::Scaled(ScaledLit { mant, exp: out[2] as i64, hex: out[1] == 16 })),
+        (true, _) => Err(None),
+    }
+}
+
 /// The token the scanner cut at `start..end` with kind `code`, its value
 /// read from those bytes alone. `Err(Some(_))` is a value this lexer
 /// refuses, its refusal where it stands in the source; `Err(None)` is
@@ -1110,7 +1159,7 @@ fn scanned_token(
     start: usize,
     end: usize,
     code: u64,
-    literal: Option<ReadLiteral>,
+    lexer: ScannedLexer,
     alone: &mut Vec<Tok>,
 ) -> Result<TokKind, Option<LexError>> {
     // `>` and `>>` are told apart by what stands before them, which a span
@@ -1132,10 +1181,26 @@ fn scanned_token(
     {
         return Ok(sk.spelled_tok());
     }
-    let quoted = ScanKind::of_code(code).filter(|k| {
+    let kind = ScanKind::of_code(code);
+    if let (Some(ScanKind::Num | ScanKind::Scaled), Some(read)) = (kind, lexer.numeral) {
+        return scanned_numeral(src, start, end, kind == Some(ScanKind::Scaled), read);
+    }
+    if let (Some(ScanKind::ArgSlot), Some(read)) = (kind, lexer.slot) {
+        let digits = slice.strip_prefix('·').ok_or(None)?;
+        if digits.is_empty() {
+            return Ok(TokKind::ArgSlot(None));
+        }
+        let (index, bad) = read(slice.as_bytes());
+        if bad != 0 {
+            let stop = usize::try_from(bad).map_err(|_| None)?;
+            return Err(slice.get(..stop).map(|_| slot_error(start, start + stop)));
+        }
+        return Ok(TokKind::ArgSlot(Some(index)));
+    }
+    let quoted = kind.filter(|k| {
         matches!(k, ScanKind::Char | ScanKind::Str | ScanKind::ByteStr | ScanKind::ByteChar)
     });
-    if let (Some(kind), Some(read)) = (quoted, literal)
+    if let (Some(kind), Some(read)) = (quoted, lexer.literal)
         && let Some(value) = read(slice, code)
     {
         return Ok(match kind {
@@ -1157,7 +1222,7 @@ fn scanned_token(
     }
     // A reader that refused a valid literal disagreed with the oracle.
     // Report a fallback rather than counting a Rust value as a linked one.
-    if quoted.is_some() && literal.is_some() {
+    if quoted.is_some() && lexer.literal.is_some() {
         return Err(None);
     }
     let [tok, _eof] = alone.as_slice() else { return Err(None) };
@@ -1183,7 +1248,7 @@ fn lex_into_scanned(lexer: ScannedLexer, src: &str, toks: &mut Vec<Tok>, mut kee
                 if code == SCAN_SPACE || code == SCAN_COMMENT {
                     Ok((code, end, None))
                 } else {
-                    scanned_token(src, start, end, code, lexer.literal, &mut alone).map(|kind| (code, end, Some(kind)))
+                    scanned_token(src, start, end, code, lexer, &mut alone).map(|kind| (code, end, Some(kind)))
                 }
             }
             Ok(_) => Err(None),
@@ -1403,10 +1468,7 @@ fn lex_into_rust(src: &str, toks: &mut Vec<Tok>, mut keep: impl FnMut(&Tok) -> b
                 index = index
                     .checked_mul(10)
                     .and_then(|n| n.checked_add(digit))
-                    .ok_or_else(|| LexError {
-                        msg: "argument-slot index is out of range".into(),
-                        span: Span { start, end: i + ch.len_utf8() },
-                    })?;
+                    .ok_or_else(|| slot_error(start, i + ch.len_utf8()))?;
                 i += ch.len_utf8();
             }
             emit!(Tok {

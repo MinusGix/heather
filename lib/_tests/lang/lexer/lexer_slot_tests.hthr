@@ -1,0 +1,35 @@
+import logic;
+import nat;
+import list;
+import bitvec;
+import string;
+import utf8;
+import lexer_slot;
+import bool;
+import option;
+import pair;
+import lexer_scan;
+import lexer_tokens;
+import lexer_payload;
+import lexer_slot_source;
+
+theorem slot_twelve(): lex_slot(utf8::encode("·₁₂")).index = 12 { refl }
+
+// The twentieth digit overflows. Later digits do not extend the span
+// or change the prefix index preserved in the first answer word.
+theorem slot_first_bad_end():
+    lex_slot(utf8::encode("·₁₈₄₄₆₇₄₄₀₇₃₇₀₉₅₅₁₆₁₆₀")).error_end = 62 ∧
+    lex_slot(utf8::encode("·₁₈₄₄₆₇₄₄₀₇₃₇₀₉₅₅₁₆₁₆₀")).index = 1844674407370955161 { And(refl, refl) }
+
+// One byte of lookahead shared with a subscript, and two bytes.
+// Neither the previous token kind nor the leading name affects the cut.
+theorem arrow_boundary(): slot_boundary(utf8::encode("→")) { λ _ h => absurd(h) }
+theorem euro_boundary(): slot_boundary(utf8::encode("€")) { λ _ _ => trivial }
+
+theorem slot_inside_expression(previous: u64):
+    Accepted::longest(scan_begin(previous), utf8::encode("·₁→x"), 1, Cut::Refusal(REFUSED_UNEXPECTED, 1)) =
+        slot_cut(6, utf8::encode("→x")) ∧
+    Token(KIND_ARG_SLOT, 1, 6).payload(utf8::encode("a·₁→x")) = Some(Payload::Slot(Some(1))) {
+    slot_at(utf8::encode("a·₁→x"), [129], utf8::encode("→x"), 1, previous, refl,
+        And(And(trivial, trivial), trivial), λ _ h => absurd(h), trivial)
+}
