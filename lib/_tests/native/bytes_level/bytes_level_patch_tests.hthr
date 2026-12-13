@@ -1,0 +1,60 @@
+import bool;
+import nat;
+import list;
+import option;
+import logic;
+import bytes_level;
+import bytes_level_agree;
+import bytes_level_replay;
+import bytes_level_patch;
+import bytes_level_polarity;
+import function_ir;
+import function_ir_operation;
+import owned_plans;
+
+// No addition, carry chain or loop. Both polarities are used at
+// the boundary, and a prefix and suffix must survive unchanged.
+fn simple() → MaskUse { MaskUse(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11) }
+fn block(ns: List<Node>) → Routine {
+    Routine([], Leaf(Cons(Compute(Const(64, 0, 6)), computes(ns) ++ [Compute(BitAnd(64, 12, 8, 2))])),
+        [Typed(11, WordKind), Typed(12, WordKind)])
+}
+
+theorem mask_both_uses(): block(simple().old()).patched([mask_polarity]) = block(simple().new()) { refl }
+
+theorem disabled(): owned_base(Program([block(simple().old())]), False) = Program([block(simple().old())]) { refl }
+theorem enabled(): owned_base(Program([block(simple().old())]), True) = Program([block(simple().new())]) { refl }
+theorem no_registry(): owned_base(Program([block(simple().old())]), True, patches := []) = Program([block(simple().old())]) { refl }
+
+// The recognizer deliberately leaves most of the matching to replay.
+fn changed_mask(shift: Node) → List<Instr> {
+    computes([Const(64, 3, 0xffffffffffffffff), BitXor(64, 4, 0, 3), BitOr(64, 5, 1, 4), shift] ++ simple().old().drop(4))
+}
+
+theorem wrong_shift(): window([mask_polarity], changed_mask(ShiftLeft(64, 6, 5, 2))) = None { refl }
+theorem wrong_width(): window([mask_polarity], changed_mask(ShiftLeft(32, 6, 5, 1))) = None { refl }
+theorem wrong_input(): window([mask_polarity], changed_mask(ShiftLeft(64, 6, 1, 1))) = None { refl }
+
+// An output seen at a different width or a scratch word escaping into
+// the rest of the routine must prevent the edit.
+fn with_use(body: Body) → Routine { Routine([], Seq(Leaf(computes(simple().old())), body), []) }
+theorem live_scratch(): with_use(Leaf([Store(8, 64, 15, 6)])).try_words([mask_polarity]) = None { refl }
+theorem narrow_use(): with_use(Leaf([Store(4, 32, 15, 11)])).try_words([mask_polarity]) = None { refl }
+theorem loop_carried(): Routine([], Loop([], [], Seq(Leaf(computes(simple().old())), Again([Typed(6, WordKind)])), []), [])
+    .try_words([mask_polarity]) = None { refl }
+
+theorem overwritten_input(): block(MaskUse(0, 1, 6, 3, 4, 5, 6, 7, 8, 9, 10, 11).old()).try_words([mask_polarity]) = None { refl }
+theorem clobbered_result(): words_ok([Const(64, 3, 5), BitOr(64, 4, 2, 3), Const(64, 3, 9)]) = False { refl }
+theorem self_read(): words_ok([BitOr(64, 4, 4, 2)]) = False { refl }
+theorem partial(): words_ok([Apply(UDiv, 64, 2, 0, 1)]) = False { refl }
+theorem reads_memory(): words_ok([BufferLoad(2, 0, 1)]) = False { refl }
+
+// A user pass may choose the wrong site. A valid proof about its own
+// equations does not let the pass replace a different instruction.
+register def off_target: WordPass = WordPass(λ _ => Some(simple().patch()));
+theorem check_site(): owned_base(Program([block([BitAnd(64, 11, 0, 1)])]), True) =
+    Program([block([BitAnd(64, 11, 0, 1)])]) { refl }
+
+theorem share_small_patch(): stage_input(block(simple().old()), True, False) = Some(block(simple().old())) { refl }
+theorem skip_small_miss(): stage_input(block([]), True, False) = None { refl }
+theorem skip_disabled_patch(): stage_input(block(simple().old()), False, False) = None { refl }

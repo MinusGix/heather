@@ -21,7 +21,7 @@ theorem kept_runs_same(p: Program): RunsSame(p, Program(p.routines)) {
     replay_runs_same(owned_rules(), p, Program(p.routines), routines_kept(p.routines), kept_replays(p))
 }
 
-// Merging the leaves keeps every node: the merged program runs as the
+// Merging and applying the registered passes preserves the runs of the
 // placed one, whatever the plan after it.
 theorem merged_runs_same(p: Program): RunsSame(p, owned_base(p, True)) { base_runs_same(p, True) }
 

@@ -36,7 +36,7 @@ const STRETCH: usize = 32;
 pub(super) const PART: usize = 24;
 
 /// Beyond this many instructions, stage placement separately from replay.
-/// Keep the extra input literal out of the usual short certificates.
+/// Heather can also request sharing for a shorter word patch.
 pub(super) const REPLAY_LIMIT: usize = 96;
 
 /// What the probe read of each routine's emission: its items (name, item
@@ -439,7 +439,7 @@ impl Staging {
         self.routines.len() <= 4 && self.inputs.iter().all(Option::is_none)
     }
 
-    /// For a large routine the kernel checks that each placement gives
+    /// For a shared routine the kernel checks that each placement gives
     /// the same input, then uses one common replay equality. A wrong input
     /// or replay fails in the corresponding equality.
     pub(super) fn placement_proofs(&self, text: &mut String, p: &str, spec: bool) {
@@ -453,7 +453,7 @@ impl Staging {
             let plan = format!("replay_plan_at({p}_plans(), {k})");
             let proof = if input.is_some() {
                 if !spec {
-                    text.push_str(&format!("theorem {p}_replay_{k}(): replay_routine(owned_plans::owned_rules(), {p}_input_{k}(), {plan}) = Some({p}_r{k}()) {{ refl }}\n"));
+                    text.push_str(&format!("theorem {p}_replay_{k}(): owned_plans::replay_words({p}_input_{k}(), {p}_merge(), {plan}) = Some({p}_r{k}()) {{ refl }}\n"));
                 }
                 text.push_str(&format!("theorem {prefix}_input_eq_{k}(): place_replay_input({arguments}) = Some({p}_input_{k}()) {{ refl }}\n"));
                 format!("place_replay_one_of({arguments}, {plan}, {p}_input_{k}(), {p}_r{k}(), {prefix}_input_eq_{k}(), {p}_replay_{k}())")

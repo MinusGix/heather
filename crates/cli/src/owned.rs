@@ -1052,9 +1052,9 @@ fn oc_replay_inputs(placed: Option<bytes_level::Program>) → List<Nat> {
     match placed {
         None => Nil,
         Some(p) => p.routines.foldr(λ (r: bytes_level::Routine) (acc: List<Nat>) =>
-            match r.body.size().leb(REPLAY_LIMIT) {
-                True => Cons(0, acc),
-                False => shared((match oc_merge() { True => owned_plans::owned_merged(r), False => r }).spelled(), λ ns => oc_pack(ns, acc)),
+            match owned_plans::stage_input(r, oc_merge(), !r.body.size().leb(REPLAY_LIMIT)) {
+                None => Cons(0, acc),
+                Some(input) => shared(input.spelled(), λ ns => oc_pack(ns, acc)),
             }, Nil),
     }
 }
