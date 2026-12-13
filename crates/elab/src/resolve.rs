@@ -784,28 +784,68 @@ impl Resolution<'_> {
         // same-named local class redirect search away from the goal's actual
         // class; use the declaration identity carried by the tag instead.
         let ckey = crate::names::qkey(&ind.scope.module, &ind.name);
-        if self.traits.has_class(&ckey) {
-            let carrier_leaf = prefer.map(|p| p.rsplit("::").next().unwrap_or(p));
-            if self.demand_with(|d, active| d.check_instances(active, &ind.name, carrier_leaf)) {
-                return None;
-            }
-        } else {
-            if self.demand_with(|d, active| d.check_evidence(active, Some(&ind.name))) {
-                return None;
-            }
+        if !self.traits.has_class(&ckey) {
             if !self.traits.evidence_rules(&ckey).is_empty() {
-                return self.resolve_proposition(cx, goal, lvl, span, depth, tr);
+                if let Some(t) = self.resolve_proposition(cx, goal, lvl, span, depth, tr) {
+                    return Some(t);
+                }
             }
-            tr.push(line(
-                depth,
-                "no-class",
-                format!(
-                    "`{}` is a record, not a class, so it has no instances",
-                    ind.name
-                ),
-            ));
+            if self.demand_with(|d, active, tac| d.check_evidence(active, Some(&ind.name), tac)) {
+                return None;
+            }
+            if self.traits.evidence_rules(&ckey).is_empty() {
+                tr.push(line(
+                    depth,
+                    "no-class",
+                    format!(
+                        "`{}` is a record, not a class, so it has no instances",
+                        ind.name
+                    ),
+                ));
+            }
             return None;
         }
+        let demand_instances_for_goal = || {
+            if self.pass.demand.is_none() {
+                return;
+            }
+            let clean_leaf = |key: &str| -> Option<String> {
+                let leaf = key.rsplit("::").next().unwrap_or(key);
+                let leaf = leaf.split('#').next().unwrap_or(leaf);
+                leaf.starts_with(|c: char| c.is_ascii_uppercase())
+                    .then(|| leaf.to_string())
+            };
+            let carrier_leaf: Option<String> = prefer
+                .and_then(clean_leaf)
+                .or_else(|| {
+                    let Type::El { tm, .. } = spelled else {
+                        return None;
+                    };
+                    let mut args = Vec::new();
+                    let mut head = tm.as_ref();
+                    while let Some((fun, arg)) = crate::spelling::app_of(head) {
+                        args.push(&**arg);
+                        head = fun;
+                    }
+                    args.reverse();
+                    let mut arg0 = *args.first()?;
+                    while let Some((fun, _)) = crate::spelling::app_of(arg0) {
+                        arg0 = fun;
+                    }
+                    if matches!(arg0, Term::TmNat) {
+                        return Some("Nat".to_string());
+                    }
+                    let Term::GlobalTm { var, .. } = arg0 else {
+                        return None;
+                    };
+                    let abs = self.global_abs_of(*var)?;
+                    let gname = self.names.global_name_at(abs as u32)?;
+                    clean_leaf(gname)
+                });
+            self.demand_with(|d, active, tac| {
+                d.check_instances(active, &ind.name, carrier_leaf.as_deref(), tac)
+            });
+        };
         // Candidates in a *stated* order — sorted by canonical name, never
         // declaration order and never `HashMap` order (design §3.1) — with
         // the instances keyed at the goal carrier's own head first, when the
@@ -818,6 +858,7 @@ impl Resolution<'_> {
             if let Some(t) = self.join_parents(cx, &ind, &ckey, spelled, goal, lvl, prefer, span, depth, tr) {
                 return Some(t);
             }
+            demand_instances_for_goal();
             tr.push(line(
                 depth,
                 "no-instance",
@@ -906,7 +947,11 @@ impl Resolution<'_> {
             self.attempt.direct_dependencies.borrow_mut().rollback(dependency_mark);
             self.attempt.check_notes.borrow_mut().truncate(notes_mark);
         }
-        self.join_parents(cx, &ind, &ckey, spelled, goal, lvl, prefer, span, depth, tr)
+        if let Some(t) = self.join_parents(cx, &ind, &ckey, spelled, goal, lvl, prefer, span, depth, tr) {
+            return Some(t);
+        }
+        demand_instances_for_goal();
+        None
     }
 
     /// Step 2b: a **merged** class — the one a declaration's constraints
@@ -1111,7 +1156,7 @@ impl Resolution<'_> {
             }
         }
         let pred_leaf = relation.rsplit("::").next().unwrap_or(&relation);
-        if self.demand_with(|d, active| d.check_evidence(active, Some(pred_leaf))) {
+        if self.demand_with(|d, active, tac| d.check_evidence(active, Some(pred_leaf), tac)) {
             return None;
         }
         // A relation no rule is about at all may be a *computed* proposition

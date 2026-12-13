@@ -1020,9 +1020,181 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
         // (`docs/infrastructure/module-dag-design.md`), so the closure is all a check loads:
         // `--world` no longer changes what a module means or how its image is
         // keyed, and is accepted for the callers that still pass it.
+        //
+        // Fast path: strict acyclic load keeps `.hmi` replay and parallel
+        // module workers untouched. On `load/import-cycle`, fall back to
+        // cycle-tolerant SCC elaboration (`docs/language/package-order-independence-design.md`
+        // §9 Stage 1c).
         let loaded = loader::load_graph(&root_refs, &search);
         let graph = match loaded {
             Ok(g) => g,
+            Err(e) if e.code() == "load/import-cycle" => {
+                let cyclic = match loader::load_cyclic_graph(&root_refs, &search) {
+                    Ok(cg) => cg,
+                    Err(e2) => {
+                        report.error(e2.code(), &e2.msg);
+                        report.end(2);
+                        return (ExitCode::from(2), PendingFixes::new());
+                    }
+                };
+                let stdlib_dir = Path::new(loader::STDLIB_DIR).canonicalize().ok();
+                let lint_profiles: Vec<heather_elab::LintProfile> = cyclic
+                    .graph
+                    .modules
+                    .iter()
+                    .map(|m| m.lint_profile_with(stdlib_dir.as_deref()))
+                    .collect();
+                let mut root_ok = true;
+                let mut refusals_matched = 0usize;
+                let mut mod_failed = vec![false; cyclic.graph.modules.len()];
+
+                let mut emit_cyclic_module = |m: &loader::Module,
+                                              errors: Vec<heather_elab::ElabError>,
+                                              mut warns: Vec<heather_elab::Warning>| {
+                    let mut hint = None;
+                    let errs = if opts.expectations {
+                        let verdict = expect::judge(&m.src, errors);
+                        refusals_matched += verdict.matched;
+                        verdict.errors
+                    } else {
+                        let n = expect::count(&m.src);
+                        if n > 0 && !errors.is_empty() {
+                            hint = Some(n);
+                        }
+                        errors
+                    };
+                    if !opts.review {
+                        warns.retain(|w| !w.lint.is_review_only());
+                    }
+                    let canonical = m.path.canonicalize().unwrap_or_else(|_| m.path.clone());
+                    let target = target_paths.contains(&canonical);
+                    if opts.fix && errs.is_empty() && target {
+                        let fixes: Vec<heather_elab::LintFix> =
+                            warns.iter().filter_map(|w| w.fix.clone()).collect();
+                        if !fixes.is_empty() {
+                            pending_fixes
+                                .entry(m.path.clone())
+                                .or_insert_with(|| (m.src.clone(), Vec::new()))
+                                .1
+                                .extend(fixes);
+                        }
+                    }
+                    report.module(
+                        &shown_path(opts, &m.path, path),
+                        &m.src,
+                        &errs,
+                        &warns,
+                        !target,
+                        hint,
+                    );
+                    !errs.is_empty()
+                };
+
+                for scc in &cyclic.sccs {
+                    let blocked = scc.iter().any(|&i| {
+                        cyclic.graph.imports[i]
+                            .iter()
+                            .any(|&d| !scc.contains(&d) && mod_failed[d])
+                    });
+                    if blocked {
+                        for &i in scc {
+                            mod_failed[i] = true;
+                        }
+                        root_ok = false;
+                        failed = true;
+                        continue;
+                    }
+                    if scc.len() == 1 {
+                        let i = scc[0];
+                        let m = &cyclic.graph.modules[i];
+                        elab.set_lint_profile(lint_profiles[i]);
+                        elab.reset_value_metrics();
+                        let errors = elab.check_module_source(&m.name, &m.src);
+                        elab.take_omega_reports();
+                        let warns = elab.take_warnings();
+                        if emit_cyclic_module(m, errors, warns) {
+                            mod_failed[i] = true;
+                            root_ok = false;
+                            failed = true;
+                        }
+                    } else {
+                        let specs: Vec<(&str, &str, heather_elab::LintProfile)> = scc
+                            .iter()
+                            .map(|&i| {
+                                let m = &cyclic.graph.modules[i];
+                                (m.name.as_str(), m.src.as_str(), lint_profiles[i])
+                            })
+                            .collect();
+                        elab.reset_value_metrics();
+                        match elab.elab_cyclic_modules_with_profiles(&specs) {
+                            Ok(per_mod_warns) => {
+                                elab.take_omega_reports();
+                                for (pos, &i) in scc.iter().enumerate() {
+                                    let m = &cyclic.graph.modules[i];
+                                    let warns = per_mod_warns.get(pos).cloned().unwrap_or_default();
+                                    if emit_cyclic_module(m, Vec::new(), warns) {
+                                        mod_failed[i] = true;
+                                        root_ok = false;
+                                        failed = true;
+                                    }
+                                }
+                            }
+                            Err((fail_pos, err)) => {
+                                elab.take_omega_reports();
+                                elab.take_warnings();
+                                let fail_idx = scc[fail_pos];
+                                let m = &cyclic.graph.modules[fail_idx];
+                                if emit_cyclic_module(m, vec![err], Vec::new()) {
+                                    root_ok = false;
+                                    failed = true;
+                                }
+                                for &i in scc {
+                                    mod_failed[i] = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if root_ok && opts.deny_axioms {
+                    let violations = elab.axiom_violations();
+                    if !violations.is_empty() {
+                        root_ok = false;
+                        failed = true;
+                        for violation in violations {
+                            let names = violation
+                                .axioms
+                                .iter()
+                                .map(|a| a.axiom.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            report.error(
+                                "check/forbidden-axiom",
+                                &format!(
+                                    "`{}` depends on forbidden axiom{} {names}",
+                                    violation.target,
+                                    if violation.axioms.len() == 1 { "" } else { "s" },
+                                ),
+                            );
+                        }
+                    }
+                }
+                let shown_root = match &opts.scratch {
+                    Some(s) if s.file == *path => s.shown,
+                    _ => path.as_str(),
+                };
+                report.verdict(&report::Verdict {
+                    path: shown_root,
+                    ok: root_ok,
+                    only: false,
+                    forced_items: 0,
+                    replayed_items: 0,
+                    expected_refusals: refusals_matched,
+                    cache: None,
+                    stale_images: opts.images == ImageFreshness::AcceptStale,
+                    decls: Vec::new(),
+                });
+                continue;
+            }
             Err(e) => {
                 report.error(e.code(), &e.msg);
                 report.end(2);

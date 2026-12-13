@@ -15,13 +15,13 @@
 //! returns (even on `Ok`), the driver rolls back, fulfills the demand, and
 //! retries. On already-ordered files, no `DemandNeed` ever fires (0 restarts).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use heather_kernel::rc::Rc;
 use heather_syntax::ast::{File, OpFixity};
 use heather_syntax::Span;
 
-use crate::demand_index::{DemandIndex, ItemId, LookupOutcome};
+use crate::demand_index::{DemandIndex, ItemId, LookupOutcome, SymbolKind};
 use crate::diagnostics::ElabError;
 
 /// Lifecycle state of one AST item in the demand driver.
@@ -52,9 +52,34 @@ pub(crate) struct DemandContext {
     /// Active demand frames: `(member_items, display_label, span)`.
     stack: RefCell<Vec<(Vec<ItemId>, String, Span)>>,
     pending: RefCell<Option<DemandNeed>>,
+    /// Non-zero while speculative non-mandatory lookups (e.g. receiver
+    /// class-dispatch ambiguity checks when a direct member reading already
+    /// exists) should read only already-committed items without triggering
+    /// new demands.
+    paused: Cell<usize>,
+}
+
+/// RAII guard returned by [`DemandContext::pause`].
+pub(crate) struct DemandPause<'a>(&'a DemandContext);
+
+impl Drop for DemandPause<'_> {
+    fn drop(&mut self) {
+        self.0.paused.set(self.0.paused.get().saturating_sub(1));
+    }
 }
 
 impl DemandContext {
+    /// Temporarily suppress recording new demands while probing optional
+    /// candidates. Restored automatically when the returned guard drops.
+    pub(crate) fn pause(&self) -> DemandPause<'_> {
+        self.paused.set(self.paused.get() + 1);
+        DemandPause(self)
+    }
+
+    pub(crate) fn is_paused(&self) -> bool {
+        self.paused.get() > 0
+    }
+
     /// Construct a demand context for a single module file (`Stage 1b`).
     pub(crate) fn for_file(module: &str, file: &File) -> Rc<Self> {
         let index = DemandIndex::build_for_file(module, file);
@@ -64,6 +89,22 @@ impl DemandContext {
             statuses: RefCell::new(statuses),
             stack: RefCell::new(Vec::new()),
             pending: RefCell::new(None),
+            paused: Cell::new(0),
+        })
+    }
+
+    /// Construct a demand context for a multi-file cyclic SCC (`Stage 1c`).
+    pub(crate) fn for_modules(index: DemandIndex, item_counts: &[usize]) -> Rc<Self> {
+        let statuses = item_counts
+            .iter()
+            .map(|&n| vec![ItemStatus::Unvisited; n])
+            .collect();
+        Rc::new(Self {
+            index,
+            statuses: RefCell::new(statuses),
+            stack: RefCell::new(Vec::new()),
+            pending: RefCell::new(None),
+            paused: Cell::new(0),
         })
     }
 
@@ -144,6 +185,9 @@ impl DemandContext {
     /// Record a demand for `id` if it is `Unvisited` or forms a cycle with an
     /// outer `Active` frame. Returns `true` if a demand was recorded.
     fn require_item(&self, id: ItemId, span: Span) -> bool {
+        if self.is_paused() {
+            return false;
+        }
         if self.pending.borrow().is_some() {
             return true;
         }
@@ -170,6 +214,9 @@ impl DemandContext {
     /// `Committed`, and `Poisoned` — appropriate for ambient registry buckets
     /// where an active instance/evidence rule may query its own class).
     fn require_unvisited(&self, ids: Vec<ItemId>) -> bool {
+        if self.is_paused() {
+            return false;
+        }
         if self.pending.borrow().is_some() {
             return true;
         }
@@ -189,7 +236,12 @@ impl DemandContext {
     /// unvisited declaration (or cycle). Called *before* consulting
     /// `self.names` so a local declaration written later in the file still
     /// takes precedence over an unlisted import of the same name.
-    pub(crate) fn check_static_name(&self, active_module: &str, name: &str) -> bool {
+    pub(crate) fn check_static_name(
+        &self,
+        active_module: &str,
+        name: &str,
+        include_tactics: bool,
+    ) -> bool {
         if self.pending.borrow().is_some() {
             return true;
         }
@@ -197,7 +249,7 @@ impl DemandContext {
             return false;
         };
         let zero = Span { start: 0, end: 0 };
-        let outcome = self.lookup_in_index(in_mod, name);
+        let outcome = self.lookup_in_index(in_mod, name, include_tactics);
         match outcome {
             LookupOutcome::Found(entry) => self.require_item(entry.origin.item, zero),
             LookupOutcome::Ambiguous(entries) => {
@@ -219,14 +271,19 @@ impl DemandContext {
     /// matches a lazy `Prefixed` / `PrefixedRecord` hook or a pending
     /// `Item::Generate` hook in `active_module`. Called *only* on `NotFound`
     /// so already-committed imported names never prematurely fire `generate`.
-    pub(crate) fn check_lazy_name(&self, active_module: &str, name: &str) -> bool {
+    pub(crate) fn check_lazy_name(
+        &self,
+        active_module: &str,
+        name: &str,
+        include_tactics: bool,
+    ) -> bool {
         if self.pending.borrow().is_some() {
             return true;
         }
         let Some(&in_mod) = self.index.by_name.get(active_module) else {
             return false;
         };
-        match self.lookup_in_index(in_mod, name) {
+        match self.lookup_in_index(in_mod, name, include_tactics) {
             LookupOutcome::NeedsPrefixed(ids) => self.require_unvisited(ids),
             LookupOutcome::NeedsGenerators(mods) => {
                 let mut gens = Vec::new();
@@ -239,35 +296,90 @@ impl DemandContext {
         }
     }
 
-    fn lookup_in_index(&self, in_mod: usize, name: &str) -> LookupOutcome {
-        if let Some((left, right)) = name.split_once("::") {
-            let bare = self.index.resolve_bare(in_mod, name);
-            match bare {
-                LookupOutcome::NotFound => self.index.resolve_qualified(in_mod, left, right),
-                other => other,
-            }
-        } else {
-            self.index.resolve_bare(in_mod, name)
+    fn lookup_in_index(
+        &self,
+        in_mod: usize,
+        name: &str,
+        include_tactics: bool,
+    ) -> LookupOutcome {
+        let bare = self.index.resolve_bare_in_mode(in_mod, name, include_tactics);
+        if !matches!(bare, LookupOutcome::NotFound) || !name.contains("::") {
+            return bare;
         }
+        // Try module-qualified splits longest module prefix first so both
+        // `pkg::sub::foo` (`pkg/sub` + `foo`) and `a::T::m` (`a` + `T::m`) work.
+        let mut split_at = name.len();
+        while let Some(pos) = name[..split_at].rfind("::") {
+            let qual = &name[..pos];
+            let sym = &name[pos + 2..];
+            let res = self.index.resolve_qualified_in_mode(in_mod, qual, sym, include_tactics);
+            if !matches!(res, LookupOutcome::NotFound) {
+                return res;
+            }
+            split_at = pos;
+        }
+        // Type-qualified constructor (`Option::None`) or closure/facade member
+        // (`List::map`): if the type prefix resolves to an unvisited inductive,
+        // demand the inductive; otherwise check closure-visible `T::m` members.
+        if let Some((ty_name, _)) = name.split_once("::") {
+            if let LookupOutcome::Found(entry) =
+                self.index.resolve_bare_in_mode(in_mod, ty_name, include_tactics)
+                && entry.origin.kind == SymbolKind::Inductive
+                && self.status(entry.origin.item) == ItemStatus::Unvisited
+            {
+                return LookupOutcome::Found(entry);
+            }
+            let closure_member = self.index.resolve_closure_member(in_mod, name, include_tactics);
+            if !matches!(closure_member, LookupOutcome::NotFound) {
+                return closure_member;
+            }
+        }
+        LookupOutcome::NotFound
     }
 
     /// True if any module in `active_module`'s closure declares a member
     /// `T::base` (so `member_head` should not short-circuit on unelaborated
     /// forward-declared methods).
-    pub(crate) fn has_member_base(&self, active_module: &str, base: &str) -> bool {
+    pub(crate) fn has_member_base(
+        &self,
+        active_module: &str,
+        base: &str,
+        include_tactics: bool,
+    ) -> bool {
         let Some(&in_mod) = self.index.by_name.get(active_module) else {
             return false;
         };
-        self.index.has_member_base(in_mod, base)
+        self.index.has_member_base_in_mode(in_mod, base, include_tactics)
     }
 
-    /// Check whether operator resolution for `(fixity, symbol)` in
-    /// `active_module` has unelaborated `designation` items in scope.
+    /// Non-demanding check: true if any module in `active_module`'s closure
+    /// declares a `designation` for `(fixity, symbol)`.
+    pub(crate) fn has_designation_for(
+        &self,
+        active_module: &str,
+        fixity: OpFixity,
+        symbol: &str,
+        include_tactics: bool,
+    ) -> bool {
+        let Some(&in_mod) = self.index.by_name.get(active_module) else {
+            return false;
+        };
+        self.index
+            .has_designation_for_in_mode(in_mod, fixity, symbol, include_tactics)
+    }
+
+    /// Check whether operator resolution for `(fixity, symbol)` at optional
+    /// concrete carrier/class leaf `carrier` in `active_module` has
+    /// unelaborated `designation` items in scope. When `carrier` is `Some(c)`,
+    /// only designations targeting `c` (or wildcard) are demanded, avoiding
+    /// false cycles when `T::op` uses `op` on a different already-defined carrier.
     pub(crate) fn check_designations(
         &self,
         active_module: &str,
         fixity: OpFixity,
         symbol: &str,
+        carrier: Option<&str>,
+        include_tactics: bool,
     ) -> bool {
         if self.pending.borrow().is_some() {
             return true;
@@ -275,7 +387,21 @@ impl DemandContext {
         let Some(&in_mod) = self.index.by_name.get(active_module) else {
             return false;
         };
-        let ids = self.index.designations_for_symbol(in_mod, fixity, symbol);
+        let ids = match carrier {
+            Some(c) => self.index.designation_candidates_in_mode(
+                in_mod,
+                fixity,
+                symbol,
+                Some(c),
+                include_tactics,
+            ),
+            None => self.index.designations_for_symbol_in_mode(
+                in_mod,
+                fixity,
+                symbol,
+                include_tactics,
+            ),
+        };
         self.require_unvisited(ids)
     }
 
@@ -286,6 +412,7 @@ impl DemandContext {
         active_module: &str,
         class_leaf: &str,
         carrier: Option<&str>,
+        include_tactics: bool,
     ) -> bool {
         if self.pending.borrow().is_some() {
             return true;
@@ -293,33 +420,49 @@ impl DemandContext {
         let Some(&in_mod) = self.index.by_name.get(active_module) else {
             return false;
         };
-        let ids = self.index.instance_candidates(in_mod, class_leaf, carrier);
+        let ids = self
+            .index
+            .instance_candidates_in_mode(in_mod, class_leaf, carrier, include_tactics);
         self.require_unvisited(ids)
     }
 
     /// Check whether evidence search for `pred_leaf` in `active_module` has
     /// unelaborated `evidence theorem` items in scope.
-    pub(crate) fn check_evidence(&self, active_module: &str, pred_leaf: Option<&str>) -> bool {
+    pub(crate) fn check_evidence(
+        &self,
+        active_module: &str,
+        pred_leaf: Option<&str>,
+        include_tactics: bool,
+    ) -> bool {
         if self.pending.borrow().is_some() {
             return true;
         }
         let Some(&in_mod) = self.index.by_name.get(active_module) else {
             return false;
         };
-        let ids = self.index.evidence_candidates(in_mod, pred_leaf);
+        let ids = self
+            .index
+            .evidence_candidates_in_mode(in_mod, pred_leaf, include_tactics);
         self.require_unvisited(ids)
     }
 
     /// Check whether `registered(T)` in `active_module` has unelaborated
     /// `register def` items in scope.
-    pub(crate) fn check_registered(&self, active_module: &str, ty_leaf: Option<&str>) -> bool {
+    pub(crate) fn check_registered(
+        &self,
+        active_module: &str,
+        ty_leaf: Option<&str>,
+        include_tactics: bool,
+    ) -> bool {
         if self.pending.borrow().is_some() {
             return true;
         }
         let Some(&in_mod) = self.index.by_name.get(active_module) else {
             return false;
         };
-        let ids = self.index.registered_candidates(in_mod, ty_leaf);
+        let ids = self
+            .index
+            .registered_candidates_in_mode(in_mod, ty_leaf, include_tactics);
         self.require_unvisited(ids)
     }
 }

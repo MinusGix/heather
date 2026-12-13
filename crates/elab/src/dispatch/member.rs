@@ -450,7 +450,7 @@ impl Members<'_> {
         span: Span,
     ) -> R<String> {
         if !self.names.has_member_base(name)
-            && !self.demand_with(|d, active| d.has_member_base(active, name))
+            && !self.demand_with(|d, active, tac| d.has_member_base(active, name, tac))
         {
             return Ok(name.to_string());
         }

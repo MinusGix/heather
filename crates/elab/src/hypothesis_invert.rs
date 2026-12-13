@@ -286,7 +286,7 @@ fn registered(elab: &Elaborator, cx: &Cx, span: Span) -> Vec<Entry> {
         return Vec::new();
     };
     let ty_leaf = key.rsplit("::").next().unwrap_or(&key);
-    elab.demand_with(|d, active| d.check_registered(active, Some(ty_leaf)));
+    elab.demand_with(|d, active, tac| d.check_registered(active, Some(ty_leaf), tac));
     let globals: Vec<String> = elab
         .traits
         .registered(&key)

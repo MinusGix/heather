@@ -106,3 +106,144 @@ fn b(n: Nat) -> Nat { a(n) }
         "expected cycle diagnostic naming both `a` and `b`, got: {msg}"
     );
 }
+
+#[test]
+fn cyclic_three_modules_types_functions_and_instances() {
+    let m_nat = r#"
+import m_list;
+import m_algebra;
+inductive MNat { MZero, MSucc(MNat) }
+fn mnat_is_zero(n: MNat) -> Nat {
+    match n { MZero => 1, MSucc(_) => 0 }
+}
+instance MCmp<MNat> {
+    is_base := mnat_is_zero
+}
+theorem empty_is_zero(): mnat_is_zero(mlist_len(MNil)) = 1 { refl }
+"#;
+    let m_list = r#"
+import m_nat;
+import m_algebra;
+inductive MList { MNil, MCons(MNat, MList) }
+fn mlist_len(xs: MList) -> MNat {
+    match xs { MNil => MZero, MCons(_, t) => MSucc(mlist_len(t)) }
+}
+theorem check_cmp_from_list(): check_base<MNat>(MZero) = 1 { refl }
+"#;
+    let m_algebra = r#"
+import m_nat;
+class MCmp<A> { is_base: A -> Nat }
+fn check_base<A>(x: A, c: MCmp<A> := infer) -> Nat { c.is_base(x) }
+theorem zero_base(): check_base<MNat>(MZero) = 1 { refl }
+"#;
+
+    // Order 1: [m_nat, m_list, m_algebra]
+    let mut e1 = Elaborator::with_prelude().expect("prelude");
+    e1.elab_cyclic_modules(&[("m_nat", m_nat), ("m_list", m_list), ("m_algebra", m_algebra)])
+        .unwrap_or_else(|(i, err)| panic!("order 1 failed at mod {i}: {err}"));
+
+    // Order 2: reversed [m_algebra, m_list, m_nat]
+    let mut e2 = Elaborator::with_prelude().expect("prelude");
+    e2.elab_cyclic_modules(&[("m_algebra", m_algebra), ("m_list", m_list), ("m_nat", m_nat)])
+        .unwrap_or_else(|(i, err)| panic!("order 2 failed at mod {i}: {err}"));
+}
+
+#[test]
+fn cyclic_tactic_only_import_stays_isolated() {
+    let mut e = crate::support::semantic_test_base(&[
+        ("logic", include_str!("../../../lib/std/core/logic.hthr")),
+        ("bool", include_str!("../../../lib/std/core/bool.hthr")),
+        ("nat", include_str!("../../../lib/std/num/nat.hthr")),
+        ("option", include_str!("../../../lib/std/core/option.hthr")),
+        ("pair", include_str!("../../../lib/std/core/pair.hthr")),
+        ("list", include_str!("../../../lib/std/data/list.hthr")),
+        ("char", include_str!("../../../lib/std/text/char.hthr")),
+        ("string", include_str!("../../../lib/std/text/string.hthr")),
+        ("tactic", include_str!("../../../lib/std/tactic/tactic.hthr")),
+    ]);
+
+    let m_nat = r#"
+import logic;
+import m_omega for tactics;
+theorem z_eq(): MNat::MZero = MNat::MZero { by m_solve() }
+inductive MNat { MZero, MSucc(MNat) }
+"#;
+    let m_omega = r#"
+import tactic;
+import m_nat;
+fn touch_mnat(n: MNat) -> MNat { n }
+fn m_solve() -> Tac<Expr> {
+    let _ = touch_mnat(MNat::MZero);
+    reflexivity()
+}
+"#;
+
+    e.elab_cyclic_modules(&[("m_nat", m_nat), ("m_omega", m_omega)])
+        .unwrap_or_else(|(i, err)| panic!("cyclic tactic import failed at mod {i}: {err}"));
+
+    // Downstream client importing `m_nat` sees `MNat` and `z_eq`, but NOT `m_omega`'s `touch_mnat`.
+    e.elab_module_source(
+        "m_client",
+        "import m_nat;\ntheorem ok(): MNat::MZero = MNat::MZero { z_eq() }\n",
+    )
+    .unwrap_or_else(|err| panic!("downstream client failed: {err}"));
+
+    let leak = e.elab_module_source(
+        "m_leak",
+        "import m_nat;\nfn bad(n: MNat) -> MNat { touch_mnat(n) }\n",
+    );
+    assert!(
+        leak.is_err(),
+        "expected `m_omega`'s `touch_mnat` NOT to leak through `m_nat`'s tactic-only import"
+    );
+}
+
+#[test]
+fn cyclic_reexports_and_external_upstream_dependency() {
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    e.elab_module_source("base", "fn base_val() -> Nat { 7 }\n")
+        .expect("base");
+
+    let mod_a = r#"
+export import base;
+export import b;
+inductive Wrap { MkWrap(Nat) }
+fn from_a() -> Nat { from_b(MkWrap(base_val())) }
+"#;
+    let mod_b = r#"
+export import a;
+fn from_b(w: Wrap) -> Nat {
+    match w { MkWrap(n) => n }
+}
+"#;
+    e.elab_cyclic_modules(&[("a", mod_a), ("b", mod_b)])
+        .unwrap_or_else(|(i, err)| panic!("cyclic reexports failed at mod {i}: {err}"));
+
+    // Downstream client imports only `a`, yet gets `base_val`, `Wrap`, `from_a`, and `from_b`.
+    e.elab_module_source(
+        "client",
+        r#"
+import a;
+theorem check_all(): from_a() = base_val() { refl }
+theorem check_reexport(): from_b(MkWrap(base_val())) = 7 { refl }
+"#,
+    )
+    .unwrap_or_else(|err| panic!("client of cyclic reexports failed: {err}"));
+}
+
+#[test]
+fn cross_file_declaration_cycle_reports_module_qualified_chain() {
+    let a = "import b;\nfn f(n: Nat) -> Nat { g(n) }\n";
+    let b = "import a;\nfn g(n: Nat) -> Nat { f(n) }\n";
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    let Err((_, err)) = e.elab_cyclic_modules(&[("a", a), ("b", b)]) else {
+        panic!("expected cross-file declaration cycle error");
+    };
+    let msg = format!("{err}");
+    assert!(
+        msg.contains("cyclic dependency between declarations")
+            && msg.contains("`a::f`")
+            && msg.contains("`b::g`"),
+        "expected cross-file cycle diagnostic naming `a::f` and `b::g`, got: {msg}"
+    );
+}

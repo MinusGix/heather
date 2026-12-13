@@ -34,7 +34,7 @@ use crate::names::{
     canonical_module_name, module_leaf, package_of, pkg_module_msg,
     resolve_relative_module_name, surface_module_name, vis_allows,
 };
-use crate::{COMMON_MODULE, PRELUDE_MODULE, R, err};
+use crate::{COMMON_MODULE, PRELUDE_MODULE, R};
 
 /// Canonical reference to one top-level AST item in a multi-file closure.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -133,6 +133,14 @@ pub struct ModuleIndex {
     pub listed_disambigs: BTreeMap<String, (usize, Span)>,
     /// Local short qualifier (leaf segment or `as` alias) -> target module index.
     pub short_qualifiers: BTreeMap<String, usize>,
+    /// Short qualifiers (leaf segment) for `import … for tactics;` targets.
+    pub tactic_short_qualifiers: BTreeMap<String, usize>,
+    /// Short qualifiers / aliases bound to already-committed external modules
+    /// (outside this SCC), so they are not misread as in-SCC module names.
+    pub external_qualifiers: BTreeSet<String>,
+    /// Names explicitly listed (`import ext::{name}`) from external modules
+    /// outside this SCC, so standing disambiguation yields to `self.names`.
+    pub external_listed: BTreeSet<String>,
     /// `Prefixed` / `PrefixedRecord` items keyed by their primary stem (for
     /// companion lookups `stem::…`).
     pub prefix_hooks: BTreeMap<String, Vec<ItemId>>,
@@ -228,6 +236,9 @@ impl DemandIndex {
                 imports: Vec::new(),
                 listed_disambigs: BTreeMap::new(),
                 short_qualifiers: BTreeMap::new(),
+                tactic_short_qualifiers: BTreeMap::new(),
+                external_qualifiers: BTreeSet::new(),
+                external_listed: BTreeSet::new(),
                 prefix_hooks,
                 generators,
                 member_bases,
@@ -251,6 +262,19 @@ impl DemandIndex {
         files: &[(&str, &File)],
         implicit_imports: &[Vec<usize>],
     ) -> R<Self> {
+        Self::build_with_external(files, implicit_imports, |_| false).map_err(|(_, e)| e)
+    }
+
+    /// Like [`Self::build`], except imports targeting modules outside `files`
+    /// for which `has_external(canonical_name)` is `true` are accepted as
+    /// already-committed external dependencies (used for cyclic multi-file SCCs
+    /// whose upstream dependencies are already in `CommittedWorld`).
+    /// On error, returns `(module_idx, err)` identifying the offending file.
+    pub fn build_with_external(
+        files: &[(&str, &File)],
+        implicit_imports: &[Vec<usize>],
+        has_external: impl Fn(&str) -> bool,
+    ) -> Result<Self, (usize, ElabError)> {
         let n = files.len();
         let mut by_name: BTreeMap<String, usize> = BTreeMap::new();
         let mut canon_names: Vec<String> = Vec::with_capacity(n);
@@ -296,6 +320,9 @@ impl DemandIndex {
                 imports: Vec::new(),
                 listed_disambigs: BTreeMap::new(),
                 short_qualifiers: BTreeMap::new(),
+                tactic_short_qualifiers: BTreeMap::new(),
+                external_qualifiers: BTreeSet::new(),
+                external_listed: BTreeSet::new(),
                 prefix_hooks,
                 generators,
                 member_bases,
@@ -304,22 +331,28 @@ impl DemandIndex {
             });
         }
 
+        let mut has_external_reexport = vec![false; n];
+
         // Phase 2: validate and resolve all import/export statements.
         for (mod_idx, (_, file)) in files.iter().enumerate() {
             let cur_name = canon_names[mod_idx].clone();
+            let mod_err = |msg: String, span: Span| Err((mod_idx, ElabError::Elab { msg, span }));
             let mut seen_ordinary: Vec<(usize, bool, bool)> = Vec::new();
             let mut seen_tactics: Vec<usize> = Vec::new();
             let mut resolved_imports: Vec<ResolvedImport> = Vec::new();
             let mut listed_disambigs: BTreeMap<String, (usize, Span)> = BTreeMap::new();
             let mut short_qualifiers: BTreeMap<String, usize> = BTreeMap::new();
+            let mut tactic_short_qualifiers: BTreeMap<String, usize> = BTreeMap::new();
+            let mut external_qualifiers: BTreeSet<String> = BTreeSet::new();
+            let mut external_listed: BTreeSet<String> = BTreeSet::new();
             let mut explicit_aliases: BTreeMap<String, (usize, Span)> = BTreeMap::new();
 
             for item in &file.items {
                 let Item::Import(imp) = item else { continue };
                 let imp_mod = resolve_relative_module_name(&cur_name, &imp.module)
-                    .map_err(|msg| ElabError::Elab { msg, span: imp.module_span })?;
+                    .map_err(|msg| (mod_idx, ElabError::Elab { msg, span: imp.module_span }))?;
                 if imp_mod == cur_name {
-                    return err(
+                    return mod_err(
                         format!(
                             "a module cannot import itself (`{}`)",
                             surface_module_name(&cur_name)
@@ -329,7 +362,7 @@ impl DemandIndex {
                 }
                 if imp_mod == PRELUDE_MODULE {
                     if imp.tactic {
-                        return err(
+                        return mod_err(
                             format!(
                                 "`{}` is every module's already: a tactic-only import of it adds nothing",
                                 imp.module
@@ -340,7 +373,25 @@ impl DemandIndex {
                     continue;
                 }
                 let Some(&target) = by_name.get(&imp_mod) else {
-                    return err(
+                    if has_external(&imp_mod) {
+                        if !imp.tactic {
+                            if imp.reexport {
+                                has_external_reexport[mod_idx] = true;
+                            }
+                            if let Some((alias_name, _)) = &imp.alias {
+                                external_qualifiers.insert(alias_name.clone());
+                            } else {
+                                external_qualifiers.insert(module_leaf(&imp_mod).to_string());
+                            }
+                            if !imp.reexport {
+                                for (name, _) in &imp.listed {
+                                    external_listed.insert(name.clone());
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    return mod_err(
                         format!(
                             "unknown module `{}`: it is not in this run's import closure",
                             imp.module
@@ -349,11 +400,11 @@ impl DemandIndex {
                     );
                 };
                 if modules[target].pkg_private && package_of(&imp_mod) != package_of(&cur_name) {
-                    return err(pkg_module_msg(&imp_mod, &cur_name), imp.module_span);
+                    return mod_err(pkg_module_msg(&imp_mod, &cur_name), imp.module_span);
                 }
                 if imp.tactic {
                     if imp_mod == COMMON_MODULE {
-                        return err(
+                        return mod_err(
                             format!(
                                 "`{}` is every module's already: a tactic-only import of it adds nothing",
                                 imp.module
@@ -368,7 +419,7 @@ impl DemandIndex {
                                     == Some(imp_mod.as_str()))
                         })
                     {
-                        return err(
+                        return mod_err(
                             format!(
                                 "`{}` is imported both for tactics and as an ordinary import: keep one",
                                 imp.module
@@ -377,22 +428,24 @@ impl DemandIndex {
                         );
                     }
                     if seen_tactics.contains(&target) {
-                        return err(format!("`{}` is imported twice", imp.module), imp.span);
+                        return mod_err(format!("`{}` is imported twice", imp.module), imp.span);
                     }
                     seen_tactics.push(target);
+                    let leaf = module_leaf(&imp_mod).to_string();
+                    tactic_short_qualifiers.entry(leaf).or_insert(target);
                 } else {
                     if seen_ordinary
                         .iter()
                         .any(|(t, r, w)| *t == target && *r == imp.reexport && *w == imp.whole)
                     {
-                        return err(format!("`{}` is imported twice", imp.module), imp.span);
+                        return mod_err(format!("`{}` is imported twice", imp.module), imp.span);
                     }
                     seen_ordinary.push((target, imp.reexport, imp.whole));
                     if let Some((alias_name, alias_span)) = &imp.alias {
                         if let Some((other, _)) = explicit_aliases.get(alias_name)
                             && *other != target
                         {
-                            return err(
+                            return mod_err(
                                 format!(
                                     "qualifier alias `{alias_name}` is bound by two imports (`{}` and `{}`)",
                                     surface_module_name(&canon_names[*other]),
@@ -412,7 +465,7 @@ impl DemandIndex {
                             if let Some((prev_mod, _)) = listed_disambigs.get(name)
                                 && *prev_mod != target
                             {
-                                return err(
+                                return mod_err(
                                     format!(
                                         "`{name}` is listed in imports from both `{}` and `{}`",
                                         surface_module_name(&canon_names[*prev_mod]),
@@ -442,6 +495,9 @@ impl DemandIndex {
             modules[mod_idx].imports = resolved_imports;
             modules[mod_idx].listed_disambigs = listed_disambigs;
             modules[mod_idx].short_qualifiers = short_qualifiers;
+            modules[mod_idx].tactic_short_qualifiers = tactic_short_qualifiers;
+            modules[mod_idx].external_qualifiers = external_qualifiers;
+            modules[mod_idx].external_listed = external_listed;
         }
 
         // Phase 3: compute transitive ordinary and tactic closures.
@@ -565,10 +621,32 @@ impl DemandIndex {
             modules[mod_idx].exported = exported;
         }
 
+        // Propagate `has_external_reexport` along in-SCC re-export edges so
+        // Phase 5 defers checking names that may come from an external re-export.
+        let mut ext_changed = true;
+        while ext_changed {
+            ext_changed = false;
+            for mod_idx in 0..n {
+                if has_external_reexport[mod_idx] {
+                    continue;
+                }
+                if modules[mod_idx]
+                    .imports
+                    .iter()
+                    .any(|imp| imp.reexport && has_external_reexport[imp.target])
+                {
+                    has_external_reexport[mod_idx] = true;
+                    ext_changed = true;
+                }
+            }
+        }
+
         // Phase 5: validate explicit listed imports/re-exports when the target
-        // module has no pending generators or matching prefix hooks.
+        // module has no pending generators, matching prefix hooks, or external
+        // re-exports (external re-exports are validated against `Names`).
         for mod_idx in 0..n {
             let cur_name = &canon_names[mod_idx];
+            let mod_err = |msg: String, span: Span| Err((mod_idx, ElabError::Elab { msg, span }));
             for imp in &modules[mod_idx].imports {
                 if imp.tactic || imp.whole {
                     continue;
@@ -579,7 +657,7 @@ impl DemandIndex {
                         Some(entry) => {
                             if imp.reexport && entry.vis != Visibility::Public {
                                 let kw = entry.vis.keyword().unwrap_or("priv");
-                                return err(
+                                return mod_err(
                                     format!(
                                         "cannot export `{name}` from `{}`: it is `{kw}`-private in `{}` \
                                          (remove `{kw}` to make it part of the public API)",
@@ -593,7 +671,7 @@ impl DemandIndex {
                                 && !vis_allows(entry.vis, &entry.origin.origin_module, cur_name)
                             {
                                 let kw = entry.vis.keyword().unwrap_or("priv");
-                                return err(
+                                return mod_err(
                                     format!(
                                         "`{name}` is `{kw}`-private to `{}` and cannot be imported by `{}`",
                                         surface_module_name(&entry.origin.origin_module),
@@ -604,13 +682,16 @@ impl DemandIndex {
                             }
                         }
                         None => {
-                            // If `src` has unexpanded generators or a matching
-                            // prefix hook (e.g. `f::program`), defer checking
-                            // until generator expansion in Stage 1b.
-                            if !src.generators.is_empty() || matching_prefix_hooks(src, name).is_some() {
+                            // If `src` has unexpanded generators, a matching
+                            // prefix hook (e.g. `f::program`), or external
+                            // re-exports, defer checking.
+                            if !src.generators.is_empty()
+                                || matching_prefix_hooks(src, name).is_some()
+                                || has_external_reexport[imp.target]
+                            {
                                 continue;
                             }
-                            return err(
+                            return mod_err(
                                 format!(
                                     "`{}` declares no `{name}`",
                                     surface_module_name(&imp.target_name)
@@ -637,6 +718,17 @@ impl DemandIndex {
     /// 4. On static miss, report any matching `Prefixed` hooks or pending
     ///    `Generate` modules in scope.
     pub fn resolve_bare(&self, in_mod: usize, name: &str) -> LookupOutcome {
+        self.resolve_bare_in_mode(in_mod, name, false)
+    }
+
+    /// Like [`Self::resolve_bare`], optionally including `import … for tactics;`
+    /// targets when resolving inside a `by` tactic block.
+    pub fn resolve_bare_in_mode(
+        &self,
+        in_mod: usize,
+        name: &str,
+        include_tactics: bool,
+    ) -> LookupOutcome {
         let m = &self.modules[in_mod];
 
         // 1. Local declaration beats unlisted imports.
@@ -648,8 +740,11 @@ impl DemandIndex {
         if let Some(&(target, _)) = m.listed_disambigs.get(name) {
             return self.resolve_in_module(in_mod, target, name);
         }
+        if m.external_listed.contains(name) {
+            return LookupOutcome::NotFound;
+        }
 
-        // 3. Unlisted ordinary imports.
+        // 3. Unlisted ordinary imports (plus tactic imports inside `by`).
         let mut found: BTreeMap<SymbolOrigin, SymbolEntry> = BTreeMap::new();
         let mut prefix_hits: Vec<ItemId> = Vec::new();
         let mut gen_mods: Vec<usize> = Vec::new();
@@ -663,7 +758,7 @@ impl DemandIndex {
 
         let mut seen_targets: BTreeSet<usize> = BTreeSet::new();
         for imp in &m.imports {
-            if imp.tactic || !seen_targets.insert(imp.target) {
+            if (imp.tactic && !include_tactics) || !seen_targets.insert(imp.target) {
                 continue;
             }
             let target = &self.modules[imp.target];
@@ -704,12 +799,33 @@ impl DemandIndex {
     /// where `qual` may be a canonical/surface module path, a relative
     /// `self`/`super` path, or a direct import's leaf/alias qualifier.
     pub fn resolve_qualified(&self, in_mod: usize, qual: &str, name: &str) -> LookupOutcome {
+        self.resolve_qualified_in_mode(in_mod, qual, name, false)
+    }
+
+    /// Like [`Self::resolve_qualified`], optionally matching tactic-only
+    /// import qualifiers when inside a `by` block.
+    pub fn resolve_qualified_in_mode(
+        &self,
+        in_mod: usize,
+        qual: &str,
+        name: &str,
+        include_tactics: bool,
+    ) -> LookupOutcome {
         let m = &self.modules[in_mod];
         let target_idx = if !qual.contains("::") && !qual.contains('/') && qual != "self" && qual != "super" {
             m.short_qualifiers
                 .get(qual)
                 .copied()
-                .or_else(|| self.by_name.get(qual).copied())
+                .or_else(|| {
+                    include_tactics
+                        .then(|| m.tactic_short_qualifiers.get(qual).copied())
+                        .flatten()
+                })
+                .or_else(|| {
+                    (!m.external_qualifiers.contains(qual))
+                        .then(|| self.by_name.get(qual).copied())
+                        .flatten()
+                })
         } else if qual == "self" {
             Some(in_mod)
         } else {
@@ -734,6 +850,15 @@ impl DemandIndex {
         {
             return LookupOutcome::Found(entry.clone());
         }
+        // Module-qualified type constructor (`m::Option::None`): resolving `Option`
+        // demands the inductive declaration that introduces `None`.
+        if let Some((ty_name, _)) = name.split_once("::")
+            && let Some(entry) = target.exported.get(ty_name)
+            && entry.origin.kind == SymbolKind::Inductive
+            && vis_allows(entry.vis, &entry.origin.origin_module, &caller.name)
+        {
+            return LookupOutcome::Found(entry.clone());
+        }
         if let Some(hooks) = matching_prefix_hooks(target, name) {
             return LookupOutcome::NeedsPrefixed(hooks);
         }
@@ -743,13 +868,51 @@ impl DemandIndex {
         LookupOutcome::NotFound
     }
 
-    /// True if any module in `in_mod`'s ordinary closure declares a member
+    /// Resolve a member `T::m` via closure-visible modules when `T::m` is not
+    /// directly imported (facade-exported types or closure members, matching
+    /// `names.rs` §3.7).
+    pub fn resolve_closure_member(
+        &self,
+        in_mod: usize,
+        full_name: &str,
+        include_tactics: bool,
+    ) -> LookupOutcome {
+        let caller = &self.modules[in_mod];
+        let mut found: BTreeMap<SymbolOrigin, SymbolEntry> = BTreeMap::new();
+        for (mod_idx, m) in self.modules.iter().enumerate() {
+            if !self.closure_contains(in_mod, mod_idx, include_tactics) {
+                continue;
+            }
+            if let Some(entry) = m.local.get(full_name)
+                && vis_allows(entry.vis, &entry.origin.origin_module, &caller.name)
+            {
+                found.entry(entry.origin.clone()).or_insert_with(|| entry.clone());
+            }
+        }
+        match found.len() {
+            1 => LookupOutcome::Found(found.into_values().next().expect("len 1")),
+            n if n > 1 => LookupOutcome::Ambiguous(found.into_values().collect()),
+            _ => LookupOutcome::NotFound,
+        }
+    }
+
+    fn closure_contains(&self, in_mod: usize, target: usize, include_tactics: bool) -> bool {
+        self.modules[in_mod].ordinary_closure.contains(&target)
+            || (include_tactics && self.modules[in_mod].tactic_closure.contains(&target))
+    }
+
+    /// True if any module in `in_mod`'s visibility closure declares a member
     /// (`T::base`) with suffix `base` (or has an unexpanded `generate` item).
     pub fn has_member_base(&self, in_mod: usize, base: &str) -> bool {
-        self.modules[in_mod].ordinary_closure.iter().any(|&m| {
-            self.modules[m].member_bases.contains(base)
-                || !self.modules[m].generators.is_empty()
-        })
+        self.has_member_base_in_mode(in_mod, base, false)
+    }
+
+    pub fn has_member_base_in_mode(&self, in_mod: usize, base: &str, include_tactics: bool) -> bool {
+        let check = |&m: &usize| {
+            self.modules[m].member_bases.contains(base) || !self.modules[m].generators.is_empty()
+        };
+        self.modules[in_mod].ordinary_closure.iter().any(check)
+            || (include_tactics && self.modules[in_mod].tactic_closure.iter().any(check))
     }
 
     /// Candidate `instance` items in `in_mod`'s ordinary visibility closure
@@ -762,21 +925,42 @@ impl DemandIndex {
         class_leaf: &str,
         carrier: Option<&str>,
     ) -> Vec<ItemId> {
-        let closure = &self.modules[in_mod].ordinary_closure;
+        self.instance_candidates_in_mode(in_mod, class_leaf, carrier, false)
+    }
+
+    pub fn instance_candidates_in_mode(
+        &self,
+        in_mod: usize,
+        class_leaf: &str,
+        carrier: Option<&str>,
+        include_tactics: bool,
+    ) -> Vec<ItemId> {
         let mut out = Vec::new();
         if let Some(c) = carrier {
             let key = (class_leaf.to_string(), HeadKey::Named(c.to_string()));
             if let Some(ids) = self.registries.instances.get(&key) {
-                out.extend(ids.iter().copied().filter(|id| closure.contains(&id.module_idx)));
+                out.extend(
+                    ids.iter()
+                        .copied()
+                        .filter(|id| self.closure_contains(in_mod, id.module_idx, include_tactics)),
+                );
             }
             let wild = (class_leaf.to_string(), HeadKey::Wildcard);
             if let Some(ids) = self.registries.instances.get(&wild) {
-                out.extend(ids.iter().copied().filter(|id| closure.contains(&id.module_idx)));
+                out.extend(
+                    ids.iter()
+                        .copied()
+                        .filter(|id| self.closure_contains(in_mod, id.module_idx, include_tactics)),
+                );
             }
         } else {
             for ((cls, _), ids) in &self.registries.instances {
                 if cls == class_leaf {
-                    out.extend(ids.iter().copied().filter(|id| closure.contains(&id.module_idx)));
+                    out.extend(
+                        ids.iter()
+                            .copied()
+                            .filter(|id| self.closure_contains(in_mod, id.module_idx, include_tactics)),
+                    );
                 }
             }
         }
@@ -794,12 +978,25 @@ impl DemandIndex {
         fixity: OpFixity,
         symbol: &str,
     ) -> Vec<ItemId> {
-        let closure = &self.modules[in_mod].ordinary_closure;
+        self.designations_for_symbol_in_mode(in_mod, fixity, symbol, false)
+    }
+
+    pub fn designations_for_symbol_in_mode(
+        &self,
+        in_mod: usize,
+        fixity: OpFixity,
+        symbol: &str,
+        include_tactics: bool,
+    ) -> Vec<ItemId> {
         let fk = fixity_key(fixity);
         let mut out = Vec::new();
         for ((f, sym, _), ids) in &self.registries.designations {
             if *f == fk && sym == symbol {
-                out.extend(ids.iter().copied().filter(|id| closure.contains(&id.module_idx)));
+                out.extend(
+                    ids.iter()
+                        .copied()
+                        .filter(|id| self.closure_contains(in_mod, id.module_idx, include_tactics)),
+                );
             }
         }
         out.sort();
@@ -816,46 +1013,101 @@ impl DemandIndex {
         symbol: &str,
         carrier: Option<&str>,
     ) -> Vec<ItemId> {
-        let closure = &self.modules[in_mod].ordinary_closure;
+        self.designation_candidates_in_mode(in_mod, fixity, symbol, carrier, false)
+    }
+
+    pub fn designation_candidates_in_mode(
+        &self,
+        in_mod: usize,
+        fixity: OpFixity,
+        symbol: &str,
+        carrier: Option<&str>,
+        include_tactics: bool,
+    ) -> Vec<ItemId> {
         let mut out = Vec::new();
         let fk = fixity_key(fixity);
         if let Some(c) = carrier {
             let key = (fk, symbol.to_string(), HeadKey::Named(c.to_string()));
             if let Some(ids) = self.registries.designations.get(&key) {
-                out.extend(ids.iter().copied().filter(|id| closure.contains(&id.module_idx)));
+                out.extend(
+                    ids.iter()
+                        .copied()
+                        .filter(|id| self.closure_contains(in_mod, id.module_idx, include_tactics)),
+                );
             }
         }
         let wild = (fk, symbol.to_string(), HeadKey::Wildcard);
         if let Some(ids) = self.registries.designations.get(&wild) {
-            out.extend(ids.iter().copied().filter(|id| closure.contains(&id.module_idx)));
+            out.extend(
+                ids.iter()
+                    .copied()
+                    .filter(|id| self.closure_contains(in_mod, id.module_idx, include_tactics)),
+            );
         }
         out.sort();
         out.dedup();
         out
     }
 
+    /// True if any module in `in_mod`'s visibility closure declares a
+    /// `designation` for `(fixity, symbol)` (non-demanding probe).
+    pub fn has_designation_for_in_mode(
+        &self,
+        in_mod: usize,
+        fixity: OpFixity,
+        symbol: &str,
+        include_tactics: bool,
+    ) -> bool {
+        let fk = fixity_key(fixity);
+        self.registries.designations.iter().any(|((f, sym, _), ids)| {
+            *f == fk
+                && sym == symbol
+                && ids
+                    .iter()
+                    .any(|id| self.closure_contains(in_mod, id.module_idx, include_tactics))
+        })
+    }
+
     /// Candidate `evidence theorem` items in `in_mod`'s ordinary visibility
     /// closure for conclusion predicate head `pred`.
     pub fn evidence_candidates(&self, in_mod: usize, pred: Option<&str>) -> Vec<ItemId> {
-        self.head_candidates(in_mod, &self.registries.evidence, pred)
+        self.head_candidates(in_mod, &self.registries.evidence, pred, false)
+    }
+
+    pub fn evidence_candidates_in_mode(
+        &self,
+        in_mod: usize,
+        pred: Option<&str>,
+        include_tactics: bool,
+    ) -> Vec<ItemId> {
+        self.head_candidates(in_mod, &self.registries.evidence, pred, include_tactics)
     }
 
     /// Candidate `register def` items in `in_mod`'s ordinary visibility
     /// closure for registered value type head `ty_name`.
     pub fn registered_candidates(&self, in_mod: usize, ty_name: Option<&str>) -> Vec<ItemId> {
-        self.head_candidates(in_mod, &self.registries.registered, ty_name)
+        self.head_candidates(in_mod, &self.registries.registered, ty_name, false)
+    }
+
+    pub fn registered_candidates_in_mode(
+        &self,
+        in_mod: usize,
+        ty_name: Option<&str>,
+        include_tactics: bool,
+    ) -> Vec<ItemId> {
+        self.head_candidates(in_mod, &self.registries.registered, ty_name, include_tactics)
     }
 
     /// Candidate `datarepr` items in `in_mod`'s ordinary visibility closure
     /// for spec type head `spec_head`.
     pub fn datarepr_candidates(&self, in_mod: usize, spec_head: Option<&str>) -> Vec<ItemId> {
-        self.head_candidates(in_mod, &self.registries.datareprs, spec_head)
+        self.head_candidates(in_mod, &self.registries.datareprs, spec_head, false)
     }
 
     /// Candidate `csimp theorem` items in `in_mod`'s ordinary visibility
     /// closure for LHS function/method head `fn_head`.
     pub fn csimp_candidates(&self, in_mod: usize, fn_head: Option<&str>) -> Vec<ItemId> {
-        self.head_candidates(in_mod, &self.registries.cimps, fn_head)
+        self.head_candidates(in_mod, &self.registries.cimps, fn_head, false)
     }
 
     /// Candidate `impl op for repr` items in `in_mod`'s ordinary visibility
@@ -895,16 +1147,24 @@ impl DemandIndex {
         in_mod: usize,
         table: &BTreeMap<HeadKey, Vec<ItemId>>,
         head: Option<&str>,
+        include_tactics: bool,
     ) -> Vec<ItemId> {
-        let closure = &self.modules[in_mod].ordinary_closure;
         let mut out = Vec::new();
         if let Some(h) = head {
             if let Some(ids) = table.get(&HeadKey::Named(h.to_string())) {
-                out.extend(ids.iter().copied().filter(|id| closure.contains(&id.module_idx)));
+                out.extend(
+                    ids.iter()
+                        .copied()
+                        .filter(|id| self.closure_contains(in_mod, id.module_idx, include_tactics)),
+                );
             }
         }
         if let Some(ids) = table.get(&HeadKey::Wildcard) {
-            out.extend(ids.iter().copied().filter(|id| closure.contains(&id.module_idx)));
+            out.extend(
+                ids.iter()
+                    .copied()
+                    .filter(|id| self.closure_contains(in_mod, id.module_idx, include_tactics)),
+            );
         }
         out.sort();
         out.dedup();

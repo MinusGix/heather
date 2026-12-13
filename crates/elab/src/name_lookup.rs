@@ -71,7 +71,7 @@ impl NameLookup<'_> {
         {
             return NameRes::Found(module.to_string());
         }
-        if self.demand_with(|d, active| d.check_static_name(active, name)) {
+        if self.demand_with(|d, active, tac| d.check_static_name(active, name, tac)) {
             return NameRes::NotFound;
         }
         let res = self.names
@@ -96,13 +96,13 @@ impl NameLookup<'_> {
                         NameRes::Found(module.to_string())
                     }
                     _ => {
-                        self.demand_with(|d, active| d.check_lazy_name(active, name));
+                        self.demand_with(|d, active, tac| d.check_lazy_name(active, name, tac));
                         NameRes::NotFound
                     }
                 }
             }
             NameRes::NotFound => {
-                self.demand_with(|d, active| d.check_lazy_name(active, name));
+                self.demand_with(|d, active, tac| d.check_lazy_name(active, name, tac));
                 NameRes::NotFound
             }
             other => other,

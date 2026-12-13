@@ -2734,6 +2734,48 @@ impl Elaborator {
         ModulePassMut(self).serially(|me| me.elab_module_pass(module, src, &mut false))
     }
 
+    /// Elaborate a mutually-importing SCC of `(module_name, src)` modules
+    /// together with cross-file order-independent demand resolution
+    /// (`docs/language/package-order-independence-design.md` §4, §9 Stage 1c).
+    ///
+    /// Upstream modules outside the SCC must already be elaborated in `self`.
+    /// On error, returns `(module_idx, err)` identifying the failing file.
+    pub fn elab_cyclic_modules(
+        &mut self,
+        modules: &[(&str, &str)],
+    ) -> Result<(), (usize, ElabError)> {
+        let profile = self.policy.lint_profile;
+        let specs: Vec<(&str, &str, LintProfile)> =
+            modules.iter().map(|&(m, s)| (m, s, profile)).collect();
+        let per_mod_warnings = self.elab_cyclic_modules_with_profiles(&specs)?;
+        let mut all = self.pass.warnings.borrow_mut();
+        for ws in per_mod_warnings {
+            all.extend(ws);
+        }
+        Ok(())
+    }
+
+    /// Like [`Self::elab_cyclic_modules`], taking a per-module [`LintProfile`]
+    /// and returning per-module warnings (each with spans into that module's
+    /// source).
+    pub fn elab_cyclic_modules_with_profiles(
+        &mut self,
+        modules: &[(&str, &str, LintProfile)],
+    ) -> Result<Vec<Vec<Warning>>, (usize, ElabError)> {
+        let mut deferred_failed = false;
+        if self.gate_is_inline() {
+            return ModulePassMut(self).elab_cyclic_modules_pass(modules, &mut deferred_failed);
+        }
+        self.pass.kernel_replay.clear();
+        let mark = self.module_pass_checkpoint();
+        let parallel = ModulePassMut(self).elab_cyclic_modules_pass(modules, &mut deferred_failed);
+        if !deferred_failed {
+            return parallel;
+        }
+        self.restore_module_pass(mark);
+        ModulePassMut(self).serially(|me| me.elab_cyclic_modules_pass(modules, &mut false))
+    }
+
     // -- name resolution (docs/language/modules-design.md §4) -------------------------
 
     /// Resolve a written name to the module that declares it, by the §4
@@ -3320,21 +3362,38 @@ impl Elaborator {
     // -- types --------------------------------------------------------------
 
     /// Consult the active demand context (if any) with the currently active
-    /// resolution module name (`crates/elab/src/demand.rs`).
+    /// resolution module name and whether we are inside a `by` tactic scope
+    /// (`crates/elab/src/demand.rs`).
     #[inline]
     pub(crate) fn demand_with(
         &self,
-        f: impl FnOnce(&crate::demand::DemandContext, &str) -> bool,
+        f: impl FnOnce(&crate::demand::DemandContext, &str, bool) -> bool,
     ) -> bool {
         let Some(d) = &self.pass.demand else {
             return false;
         };
+        if d.is_paused() {
+            return false;
+        }
         let scopes = self.scope.resolution_scopes.borrow();
-        let active = scopes
-            .last()
-            .map(|s| s.module.as_str())
-            .unwrap_or_else(|| self.names.module());
-        f(d, active)
+        let (active, in_tactic_scope) = match scopes.last() {
+            Some(s) => {
+                let is_tactic = s.tactics.is_empty()
+                    && self
+                        .names
+                        .module_scope(&s.module)
+                        .is_some_and(|ms| !ms.tactics.is_empty());
+                (s.module.as_str(), is_tactic)
+            }
+            None => (self.names.module(), false),
+        };
+        f(d, active, in_tactic_scope)
+    }
+
+    /// Temporarily pause demand recording during speculative checks that have
+    /// an existing direct reading.
+    pub(crate) fn pause_demand(&self) -> Option<crate::demand::DemandPause<'_>> {
+        self.pass.demand.as_deref().map(|d| d.pause())
     }
 
     fn elab_ty(&self, cx: &Cx, ty: &Ty) -> R<(Type, Level)> {

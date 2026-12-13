@@ -381,29 +381,27 @@ delivers standalone value:
 - Audited `lib/` and `crates/elab` against all §10 open questions and promoted
   this document from proposal to decided design.
 
-### Stage 1 — Serial demand-driven elaboration
-- **1a. Cycle-tolerant loader + visibility fixpoint + syntactic head index:**
-  - Allow `crates/cli/src/loader.rs` (and `scripts/lib-closures`) to load a
-    cyclic import graph (recording SCCs instead of erroring on back-edges).
-  - Build the static symbol table, monotone `Names` import/export fixpoint, and
-    syntactic registry head index (§3, §5).
-- **1b. Demand engine (in-file first, verified on full `lib/`):**
-  - Implement `sig`/`body`/registry/generator demand queries with `DeclAttempt`
-    + `DynamicScope` frame push/pop, demand-stack cycle diagnostics, and query
-    poisoning (§4, §7).
-  - Replace adjacency-based mutual grouping and source-order rank with
-    SCC-based grouping and topological same-measure ranking (§6); update
+### Stage 1 — Serial demand-driven elaboration *(1a, 1b, 1c done, 2026-12-13)*
+- **1a. Cycle-tolerant loader + visibility fixpoint + syntactic head index** *(done)*:
+  - Added `crates/cli/src/loader.rs::load_cyclic_graph` with Tarjan SCCs.
+  - Built `crates/elab/src/demand_index.rs` static symbol tables, monotone
+    `Names` import/export fixpoint, and syntactic `RegistryHeadIndex` (§3, §5).
+- **1b. Demand engine (in-file first, verified on full `lib/`)** *(done)*:
+  - Implemented `crates/elab/src/demand.rs` demand queries, demand-stack cycle
+    diagnostics, and query poisoning (§4, §7), wired into `elab_module_pass`
+    and `check_module_pass`.
+  - Replaced adjacency-based mutual grouping and source-order rank with
+    SCC-based grouping and topological same-measure ranking (§6); updated
     `crates/elab/tests/mutual_recursion.rs`.
-  - Verify full library gate passes identically (while acyclic `.hmi` caching
-    remains intact).
-- **1c. Cross-file cyclic elaboration + `lib/std` dogfooding:**
-  - Enable cross-file demand queries across cyclic file SCCs and update
-    `common` prelude injection (§7.4).
-  - Dogfood the two motivating stdlib cases end-to-end:
-    1. `nat` ↔ `list` / `algebra` (e.g., `instance Cmp<Nat>` beside `Nat`), and
-    2. `ordered_field` importing `linarith for tactics` (moving
-       `OrderedField::half` back from `real_fn.hthr`, closing or advancing
-       `issues/theory-modules-after-their-tactics.md`).
+- **1c. Cross-file cyclic elaboration & CLI integration** *(done)*:
+  - Implemented `Elaborator::elab_cyclic_modules` /
+    `elab_cyclic_modules_with_profiles` across cyclic SCCs (with tactic-scoped
+    demand queries, cross-file re-export publication, and per-module warning/error
+    attribution) and wired cycle-tolerant SCC fallback into `heather check`
+    while keeping the acyclic `.hmi` fast path untouched.
+  - Deferred `lib/std` cyclic dogfooding (`nat` ↔ `list`/`algebra`,
+    `ordered_field` ↔ `linarith for tactics`) until Stage 2 lands `DeclRecord`
+    caching so warm `lib/std` `.hmi` replay stays fast throughout.
 
 ### Stage 2 — Declaration/SCC demand-keyed caching + lazy umbrella replay
 - Introduce `DeclRecord` caching keyed by `(canonical_id, source_hash,

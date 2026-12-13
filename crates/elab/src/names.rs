@@ -779,6 +779,67 @@ impl Names {
         self.scope = scope;
     }
 
+    /// Register a module's `Scope` in `module_scopes` and publish any re-export
+    /// aliases from already-committed modules, without changing `self.scope` or
+    /// sealing layers (used to pre-register all members of a cyclic SCC before
+    /// interleaving item elaboration across them).
+    pub(crate) fn register_module_scope(&mut self, scope: Scope) {
+        if self.module_scope(&scope.module) != Some(&scope) {
+            self.tables
+                .current_mut()
+                .module_scopes
+                .insert(scope.module.clone(), scope.clone());
+            self.common = std::sync::OnceLock::new();
+            self.closure = ClosureCell::default();
+        }
+        for import in &scope.imports {
+            for name in &import.exported {
+                self.publish_reexport_alias(&scope.module, &import.module, name);
+            }
+        }
+    }
+
+    /// Switch the active elaboration scope to an already-registered SCC module
+    /// without sealing the SCC's shared delta layer.
+    pub(crate) fn switch_scope(&mut self, scope: Scope) {
+        self.scope = scope;
+    }
+
+    /// Seal the current delta layer explicitly (e.g. before/after a cyclic SCC).
+    pub(crate) fn finish_layer(&mut self) {
+        self.seal_current();
+    }
+
+    /// Publish visibility aliases under `facade_mod` for `name` as exported by
+    /// `from_mod`. Safe to call repeatedly (idempotent per `(facade, origin, kind)`).
+    pub(crate) fn publish_reexport_alias(
+        &mut self,
+        facade_mod: &str,
+        from_mod: &str,
+        name: &str,
+    ) {
+        let entries: Vec<_> = self
+            .entries(name)
+            .filter(|e| e.module == from_mod)
+            .cloned()
+            .collect();
+        for mut entry in entries {
+            if self.entries(name).any(|e| {
+                e.module == facade_mod && e.origin == entry.origin && e.kind == entry.kind
+            }) {
+                continue;
+            }
+            entry.module = facade_mod.to_string();
+            self.tables
+                .current_mut()
+                .index
+                .by_name
+                .entry(name.to_string())
+                .or_default()
+                .push(entry);
+        }
+    }
+
     /// Freeze the current module delta and start an empty suffix layer without
     /// copying any declaration-sized table.
     pub(crate) fn semantic_snapshot(&self) -> Self {

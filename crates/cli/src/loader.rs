@@ -945,13 +945,6 @@ impl Walk<'_> {
     fn common_prelude(&mut self) -> Result<Option<(PathBuf, std::collections::HashSet<String>)>, LoadError> {
         if self.common.is_none() {
             let found = match self.resolve(heather_elab::COMMON_MODULE, Path::new("")) {
-                Ok(path) if self.allow_cycles => {
-                    // Under cycle-tolerant loading (`package-order-independence-design.md` §7.4),
-                    // `common` skips only itself rather than its entire transitive closure.
-                    let mut self_only = std::collections::HashSet::new();
-                    self_only.insert(heather_elab::COMMON_MODULE.to_string());
-                    Some((path, self_only))
-                }
                 Ok(path) => {
                     let mut inner = Walk {
                         search: self.search,
@@ -970,7 +963,7 @@ impl Walk<'_> {
                         by_name: HashMap::new(),
                         // Inside the prelude's own closure nothing imports it.
                         common: Some(None),
-                        allow_cycles: false,
+                        allow_cycles: self.allow_cycles,
                     };
                     let res = inner.visit(&path);
                     self.below_files = inner.below_files;
@@ -1408,17 +1401,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("common.hthr"), "export core_a::{a_fn};\n").unwrap();
-        std::fs::write(dir.join("core_a.hthr"), "fn a_fn() → Nat { 1 }\n").unwrap();
+        std::fs::write(dir.join("core_a.hthr"), "import core_b;\nfn a_fn() → Nat { 1 }\n").unwrap();
+        std::fs::write(dir.join("core_b.hthr"), "import core_a;\nfn b_fn() → Nat { 2 }\n").unwrap();
         std::fs::write(dir.join("user.hthr"), "fn u() → Nat { a_fn() }\n").unwrap();
 
         let cg = load_cyclic_graph(&[dir.join("user.hthr").as_path()], &[dir.clone()])
             .map_err(|e| e.msg)
             .unwrap();
         let idx = |n: &str| cg.graph.modules.iter().position(|m| m.name == n).unwrap();
-        // Under cycle-tolerant loading, `core_a` also auto-imports `common`,
-        // while `common` skips only itself.
+        // Modules inside `common`'s closure (even cyclic ones like `core_a ↔ core_b`)
+        // do not spuriously pull `common` into their SCC, while `user` outside
+        // `common`'s closure still gets `common` injected.
         assert!(!cg.graph.imports[idx("common")].contains(&idx("common")));
-        assert!(cg.graph.imports[idx("core_a")].contains(&idx("common")));
+        assert!(!cg.graph.imports[idx("core_a")].contains(&idx("common")));
+        assert!(!cg.graph.imports[idx("core_b")].contains(&idx("common")));
         assert!(cg.graph.imports[idx("user")].contains(&idx("common")));
 
         let _ = std::fs::remove_dir_all(&dir);

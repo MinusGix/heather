@@ -233,12 +233,12 @@ fn a_root_checks_its_imports_and_reports_only_itself() {
 }
 
 #[test]
-fn an_import_cycle_is_an_error_that_prints_the_cycle() {
+fn a_file_import_cycle_without_declaration_cycle_checks_ok() {
+    // `cyc_a.hthr` and `cyc_b.hthr` mutually import one another with no
+    // declaration dependency cycle (`package-order-independence-design.md` §1).
     let out = heather(&["check", "cyc_a.hthr"]);
-    assert_eq!(out.status.code(), Some(2));
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("import cycle"), "{err}");
-    assert!(err.contains("cyc_a -> cyc_b -> cyc_a"), "the cycle itself must be printed: {err}");
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "cyc_a.hthr: ok\n");
 }
 
 #[test]
@@ -1132,14 +1132,14 @@ fn a_short_run_is_one_line_per_diagnostic_and_target() {
 
 #[test]
 fn a_load_failure_is_a_coded_diagnostic_in_every_format() {
-    let out = heather(&["check", "--format", "json", "cyc_a.hthr"]);
+    let out = heather(&["check", "--format", "json", "uses_shared.hthr"]);
     assert_eq!(out.status.code(), Some(2));
     let events = events(&out);
-    assert!(events[0].contains("\"code\":\"load/import-cycle\""), "{}", events[0]);
+    assert!(events[0].contains("\"code\":\"load/module-not-found\""), "{}", events[0]);
     assert!(events.last().unwrap().contains("\"exit\":2"));
-    let human = heather(&["check", "cyc_a.hthr"]);
+    let human = heather(&["check", "uses_shared.hthr"]);
     let err = String::from_utf8_lossy(&human.stderr);
-    assert!(err.starts_with("error[load/import-cycle]: import cycle: "), "{err}");
+    assert!(err.starts_with("error[load/module-not-found]: cannot find module `shared`"), "{err}");
 }
 
 #[test]
@@ -1596,6 +1596,99 @@ fn check_resolves_self_and_super_relative_imports_in_package_trees() {
     assert_eq!(bad.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&bad.stderr);
     assert!(stderr.contains("load/bad-module-name") && stderr.contains("cannot use `super`"), "{stderr}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cyclic_modules_and_upside_down_files_check_and_declaration_cycles_fail() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("heather-stage1c-{nonce}"));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+
+    // 1. Single acyclic file with upside-down forward references.
+    std::fs::write(
+        root.join("upside_down.hthr"),
+        "theorem t(): use_box(MkBox(3)) = 3 { refl }\n\
+         fn use_box(b: Box) -> Nat { b.get() }\n\
+         fn Box::get(self b: Box) -> Nat { match b { MkBox(v) => v } }\n\
+         inductive Box { MkBox(v: Nat) }\n",
+    )
+    .unwrap();
+
+    // 2. Working 3-module cyclic SCC + downstream client.
+    std::fs::write(
+        root.join("m_nat.hthr"),
+        "import m_list;\nimport m_algebra;\n\
+         inductive MNat { MZero, MSucc(MNat) }\n\
+         fn mnat_is_zero(n: MNat) -> Nat { match n { MZero => 1, MSucc(_) => 0 } }\n\
+         instance MCmp<MNat> { is_base := mnat_is_zero }\n\
+         theorem empty_is_zero(): mnat_is_zero(mlist_len(MNil)) = 1 { refl }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("m_list.hthr"),
+        "import m_nat;\nimport m_algebra;\n\
+         inductive MList { MNil, MCons(MNat, MList) }\n\
+         fn mlist_len(xs: MList) -> MNat { match xs { MNil => MZero, MCons(_, t) => MSucc(mlist_len(t)) } }\n\
+         theorem check_from_list(): check_base<MNat>(MZero) = 1 { refl }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("m_algebra.hthr"),
+        "import m_nat;\n\
+         class MCmp<A> { is_base: A -> Nat }\n\
+         fn check_base<A>(x: A, c: MCmp<A> := infer) -> Nat { c.is_base(x) }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("client.hthr"),
+        "import m_nat;\nimport m_list;\n\
+         theorem ok(): mnat_is_zero(mlist_len(MNil)) = 1 { refl }\n",
+    )
+    .unwrap();
+
+    // 3. True cross-file declaration cycle (`bad_a::f -> bad_b::g -> bad_a::f`).
+    std::fs::write(
+        root.join("bad_a.hthr"),
+        "import bad_b;\nfn f(n: Nat) -> Nat { g(n) }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("bad_b.hthr"),
+        "import bad_a;\nfn g(n: Nat) -> Nat { f(n) }\n",
+    )
+    .unwrap();
+
+    let run = |file: &str| {
+        Command::new(env!("CARGO_BIN_EXE_heather"))
+            .current_dir(&root)
+            .args(["check", "--no-daemon", file])
+            .output()
+            .expect("run heather")
+    };
+
+    let up = run("upside_down.hthr");
+    assert_eq!(up.status.code(), Some(0), "upside_down stderr: {}", String::from_utf8_lossy(&up.stderr));
+    assert_eq!(String::from_utf8_lossy(&up.stdout), "upside_down.hthr: ok\n");
+
+    let cyc = run("client.hthr");
+    assert_eq!(cyc.status.code(), Some(0), "client stderr: {}", String::from_utf8_lossy(&cyc.stderr));
+    assert_eq!(String::from_utf8_lossy(&cyc.stdout), "client.hthr: ok\n");
+
+    let bad = run("bad_a.hthr");
+    assert_eq!(bad.status.code(), Some(1), "bad_a stdout: {}", String::from_utf8_lossy(&bad.stdout));
+    let stderr = String::from_utf8_lossy(&bad.stderr);
+    assert!(
+        stderr.contains("cyclic dependency between declarations")
+            && stderr.contains("`bad_a::f`")
+            && stderr.contains("`bad_b::g`"),
+        "expected cross-file declaration cycle diagnostic, got:\n{stderr}"
+    );
 
     let _ = std::fs::remove_dir_all(&root);
 }

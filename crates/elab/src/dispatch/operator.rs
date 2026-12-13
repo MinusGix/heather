@@ -143,8 +143,9 @@ impl Operators<'_> {
         //    one, search for an inference-capable anchor under operator
         //    notation: `-(1 + a)` has the same anchor as `1 + a`.
         let mut uncovered_carrier = None;
-        self.demand_with(|d, active| d.check_designations(active, fixity, sym));
-        if self.traits.has_designation_for(fixity, sym) {
+        let has_desig = self.traits.has_designation_for(fixity, sym)
+            || self.demand_with(|d, active, tac| d.has_designation_for(active, fixity, sym, tac));
+        if has_desig {
             // A collection literal on the left has no carrier of its own
             // to propose either: `[BitVec::zero()] ++ xs` is `xs`'s `++`
             // (issues/surface-gaps-from-sha256-proof.md item 4).
@@ -156,7 +157,16 @@ impl Operators<'_> {
             let expected_for_numeral = if flexible_left {
                 expected
                     .and_then(|t| Carriers(self).carrier_of_ty(cx, t, span))
-                    .filter(|h| self.designated(sym, fixity, &h.key).is_some())
+                    .filter(|h| {
+                        if self.designated(sym, fixity, &h.key).is_some() {
+                            return true;
+                        }
+                        let leaf = h.key.rsplit("::").next().unwrap_or(&h.key);
+                        self.demand_with(|d, active, tac| {
+                            d.check_designations(active, fixity, sym, Some(leaf), tac)
+                        });
+                        false
+                    })
                     .map(|h| (h, Elaborator::FROM_EXPECTED))
             } else {
                 None
@@ -172,7 +182,16 @@ impl Operators<'_> {
                     }))
                     .find_map(|arg| {
                         self.op_carrier_head(cx, sym, fixity, std::slice::from_ref(arg), span)
-                            .filter(|h| self.designated(sym, fixity, &h.key).is_some())
+                            .filter(|h| {
+                                if self.designated(sym, fixity, &h.key).is_some() {
+                                    return true;
+                                }
+                                let leaf = h.key.rsplit("::").next().unwrap_or(&h.key);
+                                self.demand_with(|d, active, tac| {
+                                    d.check_designations(active, fixity, sym, Some(leaf), tac)
+                                });
+                                false
+                            })
                     })
                     .map(|h| (h, "the carrier of its first non-numeral operand"))
             } else {
@@ -184,10 +203,14 @@ impl Operators<'_> {
             if flexible_left
                 && expected_for_numeral.is_none()
                 && sibling_for_numeral.is_none()
-                && let Some(op) = self.designated_at_scope_class(cx, sym, fixity)
                 && expected.is_some_and(|t| Carriers(self).is_local_carrier(cx, t, span))
             {
-                return Ok(op);
+                if let Some(op) = self.designated_at_scope_class(cx, sym, fixity) {
+                    return Ok(op);
+                }
+                self.demand_with(|d, active, tac| {
+                    d.check_designations(active, fixity, sym, None, tac)
+                });
             }
             let probed = if let Some(from_expected) = expected_for_numeral {
                 Some(from_expected)
@@ -213,18 +236,25 @@ impl Operators<'_> {
                     }
                     return Ok(op);
                 }
+                let leaf = head.key.rsplit("::").next().unwrap_or(&head.key);
+                self.demand_with(|d, active, tac| {
+                    d.check_designations(active, fixity, sym, Some(leaf), tac)
+                });
                 uncovered_carrier = Some((head, from));
-            } else if !args.is_empty()
-                && let Some(op) = self.designated_at_scope_class(cx, sym, fixity)
-            {
-                // 2b. No nominal carrier — the operand is at a section's type
-                //     parameter — so the designation is the one at the class
-                //     of a dictionary in scope (`designation postfix ⁻¹ at
-                //     OrderedField := OrderedField::inv`). The operation is
-                //     emitted bare like any designated one, so its own
-                //     dictionary is resolved at the operand's carrier
-                //     (docs/library/division-design.md §6).
-                return Ok(op);
+            } else if !args.is_empty() {
+                if let Some(op) = self.designated_at_scope_class(cx, sym, fixity) {
+                    // 2b. No nominal carrier — the operand is at a section's type
+                    //     parameter — so the designation is the one at the class
+                    //     of a dictionary in scope (`designation postfix ⁻¹ at
+                    //     OrderedField := OrderedField::inv`). The operation is
+                    //     emitted bare like any designated one, so its own
+                    //     dictionary is resolved at the operand's carrier
+                    //     (docs/library/division-design.md §6).
+                    return Ok(op);
+                }
+                self.demand_with(|d, active, tac| {
+                    d.check_designations(active, fixity, sym, None, tac)
+                });
             }
         }
         // 3. The symbol's fallback name, resolved as it always was. `&&`,
@@ -477,8 +507,11 @@ impl Operators<'_> {
         expected: Option<&Type>,
         span: Span,
     ) -> bool {
-        self.demand_with(|d, active| d.check_designations(active, OpFixity::Infix, sym));
-        if !self.traits.has_designation_for(OpFixity::Infix, sym) {
+        let has_desig = self.traits.has_designation_for(OpFixity::Infix, sym)
+            || self.demand_with(|d, active, tac| {
+                d.has_designation_for(active, OpFixity::Infix, sym, tac)
+            });
+        if !has_desig {
             return false;
         }
         // A shift's count is not at the carrier (`x << 2`).

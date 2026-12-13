@@ -106,6 +106,18 @@ impl DeclarationsMut<'_> {
     /// `designate` says so: a recursion's principle (`function_induction`)
     /// is elaborated from them first, and spells them by their minted names.
     fn elab_branch_equations(&mut self, decl: &Decl, recursion: branch_equations::Recursion, designate: bool) -> Option<Vec<branch_equations::BranchEquation>> {
+        // Branch equations run *after* `decl` has already committed to
+        // `CommittedWorld` and are optional best-effort companions (never an
+        // error). Suspend active demand recording here so probing for helpers
+        // such as `bool::Bool::convoy_true` inside `bool.hthr` cannot trigger
+        // a post-commit demand restart or a false cycle back into `decl`.
+        let saved_demand = self.pass.demand.take();
+        let out = self.elab_branch_equations_inner(decl, recursion, designate);
+        self.pass.demand = saved_demand;
+        out
+    }
+
+    fn elab_branch_equations_inner(&mut self, decl: &Decl, recursion: branch_equations::Recursion, designate: bool) -> Option<Vec<branch_equations::BranchEquation>> {
         // The equations spell what they are proved from by qualified name,
         // which a module reaches through its import closure
         // (issues/branch-equations-silent-without-logic.md); one that does
