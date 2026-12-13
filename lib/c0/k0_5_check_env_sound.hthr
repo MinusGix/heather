@@ -1235,7 +1235,9 @@ theorem hstep_deps_push_child<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, s
                 have he_eq = heval_hc_eq(trivial, ⟨trivial, ⟨trivial, sym(h2_8)⟩⟩, ⟨trivial, ⟨trivial, sym(h2_5)⟩⟩,
                     data := site.data, locals := 9, slot := 0, henv := h2_, m := m2,
                     a := HVar(8), b := HVar(5), va := ex_v.witness, vb := ep);
-                hw_if(rc.spec_weaken, he_eq,
+                // The branch needs nine steps. Use monotonicity for the caller's
+                // tenth step so conversion need not execute the whole command.
+                hw_mono(rc.spec_weaken, trivial, hw_if(rc.spec_weaken, he_eq,
                     λ _ => hw_nop_rc(rc, hpost(h2_, m2, sp, o2, ws2,
                         j(sym(hu2_eq), λ x _ => sp + 2 * x <= sp + 2 * count_unvis(site.data, m, EL.ex.visited_ptr, ep, nodes0.len()),
                             Nat::le_refl(sp + 2 * count_unvis(site.data, m, EL.ex.visited_ptr, ep, nodes0.len()))),
@@ -1261,7 +1263,8 @@ theorem hstep_deps_push_child<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, s
                                         j(hu2_eq, λ x _ => sp3 + 2 * count_unvis(site.data, m3, EL.ex.visited_ptr, ep, nodes0.len()) + 1 <= sp + 2 * x, hm3)),
                                     trans(h3_oth(0, refl), h2_0), trans(h3_oth(2, refl), h2_2), h3_3,
                                     trans(h3_oth(4, refl), h2_4), trans(h3_oth(5, refl), h2_5)))
-                    }, ft := 1, fe := 7)
+                    }, ft := 1, fe := 7), f1 := 9, f2 := 10,
+                    callee_spec := deps_callee_spec<M>(site, stack, EL.conv.core))
             }, f2 := 9)
         }, dst := 7, field := cf, nid_e := HVar(4), f2 := 11)
 }

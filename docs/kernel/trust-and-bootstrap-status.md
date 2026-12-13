@@ -1,6 +1,6 @@
 # Heather Trust, Bootstrap, and Roadmap Status
 
-**Snapshot date:** 2026-12-10 (`master`: Horizon 1 Gaps A1 & A2 CLOSED — `k0_5_parse` wired into `k0_5_elf` `_start` + `k0_5_parse_machine_sound`, full `c0_high` port & machine-code soundness for `k0_5_{arena,core,conv,check,check_env}`, zero-axiom `k0_alg` metatheory, and end-to-end `k0_5_elf_sound` / `k0_5_elf_binary_complete` on `k0_5_elf_prog()`)  
+**Snapshot date** 2026-12-12. See [independent replay](#independent-replay-of-k05) for the scope of the K0.5 claims.
 **Companion docs:** [`core-kernel-bootstrap-design.md`](core-kernel-bootstrap-design.md) (detailed design log), [`type-theory-ledger.md`](type-theory-ledger.md) (kernel rules), [`../research-tree-map.md`](../research-tree-map.md) (cross-repo capabilities), [`../native/architecture.md`](../native/architecture.md) (native compiler), [`../tactics/architecture.md`](../tactics/architecture.md) (tactics).
 
 This document takes a candid, end-to-end inventory of **what we actually have today in each area**, **every remaining gap in the Trusted Computing Base (TCB)**, and **the concrete work required to close those gaps and reach Heather's end goals**.
@@ -19,12 +19,69 @@ Heather now has **two distinct verification worlds** that have not yet been full
 2. **The Minimal Bootstrap & Independent-Trust Stack (`K0` + Lean 4 + `C0`/`c0_high` + `K0.5`)**
    - **Independent tiny checker `K0`** (`crates/core-kernel`, **3.7k LOC** `#![forbid(unsafe_code)]`, zero runtime deps) and an independent **Lean 4 twin `k0_lean`** (`crates/core-kernel/lean`, **1.6k LOC** executable checker + **44.0k LOC** machine-checked metatheory, zero `sorry`, zero Mathlib, zero custom axioms) proving unconditional soundness (`checkEnv_sound`) and bounded-universe logical consistency (`Consistency.lean`, `ZFSet.{4}`).
    - **Verified bootstrap compiler `C0` → `c0_ir` → `c0_func` → `c0_high`** (`lib/c0/`, **10.7k LOC**), now supporting **0..4-arg callees**, **`locals <= 2^20`** (32-bit `disp32` stack slots), and **byte loads/stores** (`CLoadByte`/`CStoreByte`, `HLoad8`/`HStore8`), whose compiler soundness proofs (`compile_prog_sound`, `compile_cmd_sound`, `compile_fcmd_sound`, `compile_c0_fn_returns`, `compile_sysv_fn_returns`, `compile_hexpr_sound`, `compile_hcmd_sound`, `compile_hfn_callee`, `compile_hsysv_returns`, `demo_ergo_returns`) are **strictly verified by both Rust `k0_check` and Lean 4 `k0_lean --max-level 3` (`2,081/2,081`, `diff = 0`, zero axioms)**.
-   - **Standalone bare-metal native type checker `K0.5` + end-to-end machine-code soundness (`lib/c0/k0_5_*.hthr`, `lib/c0/k0_spec.hthr`, `lib/c0/k0_alg.hthr`, `lib/c0/k0_5_elf_sound.hthr`):**
+   - **Standalone K0.5 ELF and its machine-code contracts**
      - **178,243 B** zero-libc static Linux ELF64 checker (512 MiB demand-paged BSS, emitted in-process by `heather export-k0 --emit-k0-5`) with `k0_5_parse` wired directly into `_start` — natively parses and checks human-readable `.k0` text certificates on stdin with **zero Rust `.k0b` encoder in the TCB**.
      - **Verified `.k0` text parser (`k0_5_parse.hthr` + `k0_5_parse_helpers_sound.hthr` + `k0_5_parse_sound.hthr`):** `k0_5_parse_machine_sound` strictly verified in `k0_5_sweep` under `K0 --max-level 3` (0 axioms).
-     - **Zero-axiom algorithmic-to-declarative `K0` metatheory (`lib/c0/k0_alg.hthr`):** `k0_alg_check_env_sound` and `k0_alg_check_env_le3_sound` prove `K0AlgCheckEnv(Nil, decls) → K0StrictEnvWF / K0StrictEnvWFLe3`, strictly verified by **both Rust `k0_check` and Lean 4 `k0_lean --max-level 3` (`613/613`, `diff = 0`, 0 axioms)**.
-     - **End-to-end machine-code soundness on `k0_5_elf_prog()` (`lib/c0/k0_5_{arena,core,conv,check,check_env,elf}_sound.hthr`):** All checker modules ported to `c0_high`, proved sound compositionally via `c0_high_hoare.hthr`, and composed on the actual assembled `k0_5_elf_prog()` into `k0_5_elf_check_env_callee`, `k0_5_elf_sound`, `k0_5_elf_sound_le3`, and `k0_5_elf_binary_complete` (**0 Heather axioms**, 0 warnings, 0 `export-k0` refusals across the full **4,289-decl** cone). The ELF code/BSS/memory bridge (`k0_5_elf_bss_layout`, `k0_5_elf_pa_{core,conv,chk}`, `mem_decls_match_to_decls_in`) is strictly verified by **both Rust `k0_check` and Lean 4 `k0_lean --max-level 3` (`1,554/1,554`, `diff = 0`, 0 axioms)**.
-   - **Trust status (CRITICAL DISTINCTION):** `K0` (via `k0_lean --max-level 3`) is **unconditionally proved sound and consistent in Lean 4**. Horizon 1 Gaps A1, A2, and A3 are now **closed**: `k0_5_elf` natively reads `.k0` text (no Rust `.k0b` encoder), and `k0_5_elf_binary_complete` proves zero-axiom end-to-end x86-64 machine-code soundness on `k0_5_elf_prog()` → `K0StrictEnvWFLe3`. Remaining engineering polish before 100% single-pass `k0_lean` self-check of the full 4,289-decl cone is trimming K0 fuel on ~15 large `c0_high_hoare` proofs in `k0_5_core_sound` / `k0_5_check_env_sound` (0 axioms, 0 refused, 0 rejected) and closing the `_start` Linux syscall driver glue around the 3 proved stages (`parse` → `arena` → `check_env`).
+     - The [algorithmic soundness theorems](../../lib/c0/k0_alg.hthr#L3757) take a `K0AlgMeta` witness for every well-formed prefix. The level-3 theorem also takes a bound on the input levels. Rust and Lean independently checked all 881 declarations after the [metatheory reduction](k0-metatheory.md) from 71 to 14 obligations.
+     - [Machine-code proofs](../../lib/c0/k0_5_elf_sound.hthr#L1221) establish a calling contract for `LBL_CHECK_ENV` on the assembled program. The [replay procedure](#independent-replay-of-k05) lists exactly which claims are included.
+   - **Trust boundary.** The unconditional Lean soundness and bounded consistency proofs concern Lean’s `checkEnv`. They do not automatically supply the Heather `K0AlgMeta` argument or prove an operating-system trace for the standalone ELF.
+
+### Independent replay of K0.5
+
+**Seven-root snapshot from 2026-12-12.** This run precedes the reduction
+of `K0AlgMeta` and the [primitive level bounds](k0-metatheory.md#primitive-level-bounds). The [subsequent focused replay](k0-metatheory.md#focused-replay)
+covers the updated algorithmic soundness proofs. The standalone ELF verified
+163/163 declarations for the level regressions, 540/540 for substitution
+congruence, 532/532 for three regularity groups and 867/881 for algorithmic
+soundness. Heather checked the revised machine
+proof using the word bound from the arena. The Rust and Lean replay of the
+seven machine-code roots below applies to the earlier snapshot.
+
+Rust K0 and Lean 4.36.0 independently verified
+**4,721 of 4,721** declarations. Their indexed declaration names matched
+exactly. The seven roots below exported without refusals. Both checkers
+ran in strict mode with `--max-level 3`, zero axioms, zero skips and zero
+rejections.
+
+The SHA-256 digest of the 47,340,155-byte certificate was
+`35c87663cf8ec3bb23decbe328c7231533d7ceba80b743312448a72e4c56c8fc`.
+This identifies a particular export. Proof terms can vary between builds.
+
+Run [`scripts/k0-5-verify`](../../scripts/k0-5-verify) with the Rust toolchain
+and the repository’s pinned Lean toolchain. It builds the exporter and both
+checkers, exports the shared certificate and compares their reports. Even
+a skip caused solely by a dependency fails the run. Allow time for a long
+CPU-bound job. The full Lean replay took about 32 minutes on this machine.
+
+Rust meters substitution visits separately from reduction steps. A repeat
+on the same bytes passed with 10 million steps and 128 million substitution
+visits per declaration, the settings now in the script. The largest observed
+substitution count was 115,681,400 in `hstep_whnf_iter`. The default cap for
+other Rust runs remains 32 million.
+
+Lean walks shared terms as trees. The script allows three billion steps
+per declaration and uses the [parallel checker](../../crates/core-kernel/lean/CoreKernel/Parallel.lean).
+Each job runs the ordinary declaration check against the proposed prefix.
+If a job fails, the checker discards speculative results after it and resumes
+serially from the actual result. `checkEnvParallel_eq` proves equality to
+the serial report, including for invalid input.
+
+Read the [ELF proofs](../../lib/c0/k0_5_elf_sound.hthr) as separate claims.
+
+| Root | What a successful replay establishes |
+|---|---|
+| `k0_5_elf_binary_complete` | The program fits, the checker callee has its specified behavior with the concrete BSS layout, and the exit block sets up a Linux exit request. |
+| `k0_5_elf_sound`, `k0_5_elf_sound_le3` | Given the layout, initial state, stack space and strict mode, a successful summary yields `K0AlgCheckEnv`. The declarative conclusion requires [`K0AlgMeta`](../../lib/c0/k0_alg.hthr#L906). The bounded version assumes `K0DeclsLevelsLe3`. |
+| `k0_5_parse_machine_sound`, `k0_5_arena_machine_sound` | The parser and arena routines satisfy their individual machine-code contracts. |
+| `mem_arena_match_to_raw`, `mem_decls_match_to_decls_in` | The memory representations used at stage boundaries agree under the stated hypotheses. |
+
+These roots do not compose the Linux `_start` read loop, calls, output and
+exit into a single theorem about stdin. Running the emitted ELF on its own
+certificate is a separate experiment. The Lean axiom audit of
+`checkEnvParallel_eq`, `checkEnv_sound` and `checkEnv_le3_consistent` on 2026-12-12 listed
+`propext`, `Classical.choice` and `Quot.sound` only. Zero Heather axioms
+means that every exported declaration has a checked body. Theorems may
+still have explicit premises.
 
 ### Trust-Level Snapshot Across Areas
 
@@ -32,9 +89,9 @@ Heather now has **two distinct verification worlds** that have not yet been full
 |---|---|---|---|---|---|
 | **`K0` Rust Checker** | `crates/core-kernel/src/` | 3.7k | Exact Rust↔Lean empirical parity (`diff = 0`) + unit/negative tests | Human audit + `k0-crosscheck` | Not itself formally verified (optional once `k0_lean` or verified `K0.5` checks the cert) |
 | **`K0` Lean Checker & Metatheory** | `crates/core-kernel/lean/` | 1.7k checker + 53.7k proofs | Unconditional `checkEnv_sound` → `Declarative`; unconditional `checkEnv_le3_consistent` / `checkEnv_le3_no_empty` / `checkEnv_le3_no_sEmpty` (`--max-level 3`, `ZFSet.{4}`); `NatLit`/`sEq` conservativity | **Lean 4 kernel** (0 `sorry`, 0 custom axioms, 0 Mathlib) | Wire parser soundness (`Wire.lean`) |
-| **`Ψ → K0` Exporter** | `crates/cli/src/export_k0.rs` | 1.1k | Untrusted producer for soundness; emits `.k0` / `.k0b` / `k0_5` ELF | Tested on `std`, `kernel_model`, `c0/*`, `k0_5/*` | Refuses `IWf`, `M`/codata, `ULam`/`UApp`, modal DeLaM; `.k0b` encoder is in `K0.5`'s TCB until `K0.5` parses `.k0` text |
+| **`Ψ → K0` Exporter** | `crates/cli/src/export_k0.rs` | 1.1k | Untrusted producer for soundness; emits `.k0` / `.k0b` / `k0_5` ELF | Tested on `std`, `kernel_model`, `c0/*`, `k0_5/*` | Refuses `IWf`, `M`/codata, `ULam`/`UApp`, modal DeLaM; `.k0` text bypasses the legacy encoder |
 | **`C0` Bootstrap Compiler Stack** | `lib/c0/c0*.hthr` | 10.7k | End-to-end `Site::Returns` for `c0`, `c0_ir` (+`CLoadByte`/`CStoreByte`), `c0_func` (`locals <= 2^20`), `c0_high` (`HLoad8`/`HStore8`, `0..4`-arg `compile_hfn_callee`/`compile_hsysv_returns`, `demo_ergo_returns`) | **`K0` + Lean 4 `k0_lean --max-level 3` (`2,081/2,081`, `diff = 0`, 0 axioms)** | Recursive callee-to-callee calls (fuel-indexed) if needed for recursive `K0.5` helpers |
-| **`K0Spec`, `k0_alg`, `k0_5_*_sound`, & `K0.5` ELF64** | `lib/c0/k0_*.hthr` | 30k+ → 178 KB ELF | `K0Spec` + `k0_alg` (`613/613` `diff=0`), `k0_5_parse_machine_sound`, `k0_5_{arena,core,conv,check,check_env}_sound`, `k0_5_elf_sound` / `k0_5_elf_sound_le3` / `k0_5_elf_binary_complete` on `k0_5_elf_prog()` (`0` axioms, `4,289` decls `0` refused; ELF bridge `1,554/1,554` `diff=0`) | **Heather `Ψ` (0 axioms) + `K0` & Lean 4 `k0_lean --max-level 3` (`diff = 0`) + bare-metal `./k0_5` on `.k0` text** | Trim K0 fuel on ~15 large `c0_high_hoare` proofs in `k0_5_{core,check_env}_sound` for single-pass `k0_lean` check of all 4,289 decls; `_start` Linux syscall glue |
+| **K0.5 ELF** | `lib/c0/k0_*.hthr` | 178 KB ELF | Parser, arena, checker and exit contracts | [Replay scope](#independent-replay-of-k05) | Instantiate the metatheory interface and connect the full Linux driver trace |
 | **Full Heather Kernel `Ψ`** | `crates/kernel/src/` | 43.3k | `lib/kernel_model/` models slices of semantics; runtime self-checks | Human audit + Rust tests | No machine-checked soundness proof for the 43.3k-LOC Rust implementation or full DeLaM metatheory |
 | **x86-64 & Linux Model** | `lib/std/arch/x86_64/`, `lib/std/os/linux/` | 21.2k+ | 120+ x86-64 encodings tested vs GNU `as` + live CPU; `Site::Returns`/`Finishes`; ELF64 header | Heather `Ψ` (subset in `K0` + Lean 4) | Physical ISA/kernel boundary (inherent TCB), plus remaining GCC ISA forms (mem-ALU, `ADC`/`SBB`, SIMD) |
 | **Optimizing Native Stack (`bytes_level`)** | `lib/native/bytes_level/`, `lib/lang/ownership/` | ~148k+ (with `lib/native/`) | Zero-axiom `EndToEnd`, `EndToEndArena`, `replay_with_sound`, `SparseSet`/`SwissTable`, `lift-obj`/`audit-obj` | **Heather `Ψ` only** (not yet `K0`/`k0_lean`) | Export/verify `bytes_level` closure in `K0`/`K1` so optimizing compiler doesn't trust 43k LOC Rust |
@@ -59,7 +116,7 @@ Heather now has **two distinct verification worlds** that have not yet been full
     - `Confluence.lean`, `Reduction.lean`, `DeBruijn.lean`: Church–Rosser confluence and de Bruijn algebra.
     - `DomainModel.lean` + `Fundamental.lean` + `Inversion.lean` + `Metatheory.lean`: Scott `D_∞` domain model proving injectivity of type constructors, subject reduction, and typing inversion without normalization.
     - `NatLitConservativity.lean` & `SEqConservativity.lean`: syntactic desugaring / conservativity proofs (`NatLit` desugars to unary `Zero`/`Succ`; `sEq` is conservative).
-    - `Soundness.lean`: **unconditional end-to-end soundness** (`checkEnv_sound`, `checkEnv_wellTyped`, `checkDecl_desugar_sound`) — ZERO hypotheses, ZERO axioms!
+    - `Soundness.lean`: **unconditional end-to-end soundness** (`checkEnv_sound`, `checkEnv_wellTyped`, `checkDecl_desugar_sound`) — no custom axioms.
     - `Consistency.lean`: self-contained Aczel `ZFSet.{4}` set-theoretic model with 4 cumulative universes `U0 ∈ U1 ∈ U2 ∈ U3` proving `empty_uninhabited`, `sEmpty_uninhabited`, `nat_zero_ne_succ`, and `sort_levels_distinct` (`l ≤ 2`, enclosed in `sort 3`) for the bounded-universe fragment `HasTypeLe`/`DefEqLe`.
     - `CheckConsistency.lean`: **unconditional end-to-end executable-checker consistency** (`checkEnv_le3_consistent`, `checkEnv_le3_no_empty`, `checkEnv_le3_no_sEmpty`, `checkEnv_le3_no_closed_empty_term`) proving directly via a Tarski-universe `ZFSet.{4}` semantic typing model that no environment accepted by `checkEnv` under `--max-level 3` (with `allowAxioms = false`) can inhabit `Empty l` or `SEmpty l` — ZERO `sorry`, ZERO custom axioms (only Lean's standard `[propext, Classical.choice, Quot.sound]`).
 - **Automated parity (`scripts/k0-crosscheck`):** Runs both `k0_check` and `k0_lean` with `--strict --print-verified` (and optional `--max-level N`) and asserts byte-for-byte identical verified declaration lists (`diff = 0`).
@@ -87,9 +144,26 @@ Built in clean, strictly `K0` + Lean 4 verified layers:
 
 ### 2.4 `K0.5` Standalone Native ELF64 Checker (`lib/c0/k0_5_*.hthr`)
 
-- **Architecture:** 232 B 3-PHDR static Linux ELF64 header (1 MiB RX at `0x400000`, 512 MiB demand-paged BSS at `0x500000..0x20500000`) + 1,727 B `_start` driver + 26 native functions across `k0_5_arena` (2,846 B), `k0_5_core` (21,923 B), `k0_5_conv` (37,284 B), and `k0_5_check` (28,094 B) = **92,106 B total**, zero libc, zero dynamic linker.
-- **Empirical self-verification:** Verified 17 real `.k0b` certificates (**15,743/15,743** decls, 0 axioms, 0 rejected) including self-checking its own 45,410-node, 1,052-decl `k0_5_elf.k0b` in 1.84s, plus 4 negative soundness controls.
-- **Exact current proof scope:** `k0_5_elf.hthr` proves `FillsFit`, exact assembled code length, `< 1 MiB` RX fit, ELF header length/entry bytes, and terminal `SYS_exit` register setup (`k0_5_elf_exit_contract`). `k0_5_arena.hthr` and `k0_5_whnf.hthr` prove `Site::Returns` parameterized by `FCmdStep` (not yet connected to a semantic `K0Spec`).
+The [standalone checker](../../lib/c0/k0_5_elf.hthr) is a 178,243-byte static
+Linux x86-64 executable. It reads text from stdin into a 64 MiB buffer,
+uses a 512 MiB demand-paged BSS region and writes five 64-bit counters.
+In order, they count verified declarations, accepted axioms, fuel skips,
+dependency skips and rejections. A successful check requires the last four
+counters to be zero, with the verified count matching the input. The [stage contracts](#independent-replay-of-k05) explain which
+parts of this behavior have machine-code proofs.
+
+In a native smoke test the emitted ELF accepted the 244-declaration
+[kernel model](kernel-model-design.md#replaying-the-model-in-k0) and all
+1,423 declarations for the header, entry bytes, layout, size bound and
+exit contract. A three-declaration negative control gave exit code 20 and
+`[1, 0, 0, 1, 1]`. It rejected an ill-typed body, skipped its dependent and
+accepted an independent declaration. These are execution results for the
+emitted binary. They do not prove the Linux driver trace.
+
+On the full 4,721-declaration certificate the ELF returned exit 21 and
+`[4213, 0, 49, 459, 0]`. Its [fixed fuel allowance](../../lib/c0/k0_5_elf.hthr#L269)
+leaves 49 proofs and 459 dependent declarations unchecked. The
+[native self-check](../../issues/k0-5-whnf-conv-cache-and-fuel.md) remains open.
 
 ### 2.5 Main Heather Ecosystem (`Ψ`, `bytes_level`, `lift-obj`, Tactics, Data Structures)
 
@@ -105,12 +179,12 @@ Every remaining gap between "what we have today" and "maximum realistic mathemat
 
 ### Tier A — True Formal Proof Gaps (Closable by Proof Engineering)
 
-1. **Gap A1 (CLOSED on `master`): Functional Soundness Proof for `K0.5` Machine Code**
-   - *Closed (`lib/c0/k0_spec.hthr`, `lib/c0/k0_alg.hthr`, `lib/c0/c0_high_hoare.hthr`, `lib/c0/k0_5_{arena,core,conv,check,check_env,elf}_sound.hthr`):*
-     - Complete 1-to-1 layer-free Heather formalization of `CoreKernel/Spec/Declarative.lean` (`lib/c0/k0_spec.hthr`) and pure zero-axiom algorithmic-to-declarative metatheory (`lib/c0/k0_alg.hthr`: `k0_alg_check_env_sound`, `k0_alg_check_env_le3_sound`, strictly verified by **both Rust `k0_check` and Lean 4 `k0_lean --max-level 3` (`613/613`, `diff = 0`, 0 axioms)**).
+1. **Gap A1. Functional soundness of K0.5 machine code**
+   - The following stage proofs are available.
+     - Layer-free Heather formalization of `CoreKernel/Spec/Declarative.lean` (`lib/c0/k0_spec.hthr`) with explicit primitive level bounds and algorithmic-to-declarative soundness under `K0AlgMeta` (`lib/c0/k0_alg.hthr`: `k0_alg_check_env_sound`, `k0_alg_check_env_le3_sound`, strictly verified by **both Rust `k0_check` and Lean 4 `k0_lean --max-level 3` (`881/881`, `diff = 0`, 0 axioms)**).
      - All four checker modules (`k0_5_arena`, `k0_5_core`, `k0_5_conv`, `k0_5_check`) ported cleanly into `c0_high` and proved machine-code sound via `c0_high_hoare.hthr` against `k0_alg` (`k0_5_arena_machine_sound`, `k0_5_core_sound`, `k0_5_conv_sound`, `k0_5_check_helpers_sound`, `k0_5_check_hi_sound`, `k0_5_check_sound`, `k0_5_check_env_sound`).
-     - Composed directly on the actual assembled `k0_5_elf_prog()` in `lib/c0/k0_5_elf_sound.hthr` (`k0_5_elf_check_env_callee`, `k0_5_elf_sound`, `k0_5_elf_sound_le3`, `k0_5_elf_binary_complete` — **0 Heather axioms**, **4,289/4,289** decls exported with **0 refused**). Code/BSS/memory bridge (`k0_5_elf_bss_layout`, `k0_5_elf_pa_{core,conv,chk}`, `mem_decls_match_to_decls_in`) strictly verified by **both Rust `k0_check` and Lean 4 `k0_lean --max-level 3` (`1,554/1,554`, `diff = 0`, 0 axioms)**.
-   - *Remaining polish (fuel / OS boundary):* Factor ~15 large `c0_high_hoare` proofs in `k0_5_{core,check_env}_sound` to stay under `K0`'s 20M fuel cap (currently 0 axioms, 0 refused, 0 rejected), and optionally model the `_start` Linux syscall glue calling the three proved stages (`parse` → `arena` → `check_env`).
+     - The [ELF package](../../lib/c0/k0_5_elf_sound.hthr) specializes the checker callee to the assembled program. Separate lemmas cover the code and BSS layout, memory representations and exit block.
+   - See [independent replay](#independent-replay-of-k05) for the explicit hypotheses and remaining driver obligations.
 
 2. **Gap A2 (CLOSED on `master`): Binary `.k0b` Encoder Removed from `./k0_5` TCB**
    - *Closed (`lib/c0/k0_5_parse.hthr`, `lib/c0/k0_5_parse_helpers_sound.hthr`, `lib/c0/k0_5_parse_sound.hthr`, `lib/c0/k0_5_elf.hthr`):*
@@ -171,19 +245,15 @@ Every remaining gap between "what we have today" and "maximum realistic mathemat
 ### Horizon 1 — Zero-Gap Verified Native `K0` Bootstrap (`K0.5` → `K1`)
 *Goal: A standalone zero-libc x86-64 ELF64 binary whose **functional type-checking soundness** is formally proved in `K0` + Lean 4, accepting human-readable `.k0` files directly, and self-verifying its own soundness proof.*
 
-1. **Quick TCB Tightening (High Leverage, Small Scope):**
-   - Add `--max-level 3` to `CoreKernel/Check.lean` and prove the 1-line bridge `checkEnv_le3_sound → HasTypeLe → empty_uninhabited` in Lean 4 (closes **Gap A3** completely!).
-   - Raise `K0.5`'s stdin BSS buffer from 2 MiB → 64 MiB so `./k0_5` can check `c0_high.k0b` (8.3 MiB) and larger certificates immediately (partial **Gap A2/A5**).
-   - Add a verified text `.k0` parser directly inside `K0.5` (closes **Gap A2** — kills Rust `encode_bin` from the TCB!).
-2. **Finish `c0_high` Ergonomics for Full Systems Proofs:**
-   - Generalize `compile_hfn2_callee` / `compile_hsysv2_returns` to `0/1/2/3/4`-arg callees (or a single parametric `n_args ≤ 4` theorem).
-   - Support `locals > 16` (32-bit `disp32` stack offsets when `k ≥ 16`), byte loads/stores (`HLoad8`/`HStore8` for `.k0` text parsing), and callee-to-callee calls / recursion.
-   - Add small verified struct-field offset helpers so `ctx`/arena manipulation reads cleanly without raw byte offsets.
-3. **Formalize `K0Spec` in Layer-Free Heather & Prove `K0.5` Sound (Closes Gap A1):**
-   - Port `Declarative.lean`'s small inductive `K0Spec` (`HasType`, `DefEq`, `EnvWF`) into `lib/c0/k0_spec.hthr` (checked by `K0` + `k0_lean`).
-   - Re-express `K0.5` (`arena`, `core`, `conv`, `check`) cleanly in `c0_high`, proving each function refines `K0Spec` (using `compile_hfn_callee` compositionally so each of the ~20 helpers has a local spec!).
-   - Compose via `compile_hsysv_returns` into **`k0_5_elf_sound`**: *"If the emitted 92+ KB ELF64 binary exits with status 0 on input bytes `bs`, then `decode_k0(bs)` is well-formed in `K0Spec`."*
-   - **Milestone — True Bootstrapped Trust Closure:** Run `k0_lean` AND `./k0_5` itself on `k0_5_elf_sound.k0`!
+The standalone checker already accepts text certificates. Its input and arena
+limits are distinct from the host checkers’ resource budgets. Three tasks
+remain for this goal.
+
+1. Construct the `K0AlgMeta` witness for well-formed prefixes in Heather. The [remaining 14 obligations](k0-metatheory.md#remaining-fields-and-lean-proof-sites) include regularity, injectivity and W and Wf step formation and conversion.
+2. Connect the Linux read, setup, call and exit paths to the stage contracts,
+   including the preconditions on buffers and the input certificate.
+3. Verify the proposed [native WHNF cache](../../issues/k0-5-whnf-conv-cache-and-fuel.md)
+   and measure the arena and fuel needed for the ELF to check its own proofs.
 
 ### Horizon 2 — Independent Verification of the Optimizing Compiler (`bytes_level`) & Production Libraries
 *Goal: Every zero-axiom `owned fn` / `bytes_level` / `SparseSet` / `SwissTable` / drop-in `.o` proof is independently re-checkable by `K0`/`K1` + `k0_lean` + verified `./k0_5`.*
@@ -213,8 +283,8 @@ Every remaining gap between "what we have today" and "maximum realistic mathemat
 
 ## 5. Recommended Next 3 Concrete Moves
 
-With `K0` Horizon 1 **complete** (`Gaps A1, A2, A3` closed, `Gap A4` audited, `k0_5_elf` natively parsing `.k0` text, and zero-axiom `k0_5_elf_sound` / `k0_5_elf_binary_complete` proved on `k0_5_elf_prog()`), the highest-leverage next moves are:
+The native checker now parses text certificates directly. The following work separates certificate replay from the remaining proof obligations.
 
-1. **Trim `K0` Fuel on the ~15 High-Fuel `c0_high_hoare` Proofs + Speed Up `K0.5` WHNF (Gap A5):** Factor the remaining ~15 high-fuel decls in `k0_5_{core,check_env}_sound` under `K0`'s 20M fuel cap so all 4,289 decls of `k0_5_elf_binary_complete` pass single-pass `k0-crosscheck --max-level 3`, and add WHNF/conversion memoization to `K0.5` so bare-metal `./k0_5` checks 4,000+ decl proofs in seconds.
+1. **Reduce verification costs (Gap A5).** The Rust and Lean replay budgets are independent of the fuel built into the standalone ELF. Reduce large proof terms and prove a WHNF cache correct for K0.5 before relying on a native self-check.
 2. **Verify `bytes_level_whole` Under `K0` (Closes Gap A4 for Optimizing Compiler):** Refactor the ~16 high-fuel decls in `bytes_level_whole` (0 `IWf`/modal refusals!) so the optimizing native compiler verifies under `K0` + Lean 4 `k0_lean --max-level 3`.
 3. **Formalize `LeanTT` in Layer-Free Heather + Proved `K0 ↔ LeanTT` Transfer (Horizon 2 / Independent Verifier):** Using the exact `k0_spec.hthr` + `k0_alg.hthr` pattern (strictly `K0`-verified under `k0-crosscheck --max-level 3`), formalize Lean's core type theory (`LeanTT`) in Heather and prove translation soundness between `K0Spec` and `LeanTT`.

@@ -11,8 +11,7 @@
 //   - Labels 19, 18 (`whnf_w_step`, `whnf_full`): unconditional `K0Reduces(env, e_in, e_out)`
 //   - Label 20 (`lctx_lookup`): exact `k0_lift(lctx[i], i + 1, 0)` or `~0`
 //
-// Zero `IWf`, zero `M`, zero axioms — strictly K0-verified under Rust `k0_check`,
-// Lean 4 `k0_lean --max-level 3`, and bare-metal `./k0_5`.
+// The independent replay in scripts/k0-5-verify includes these callees.
 
 import c0;
 import c0_ir;
@@ -1437,6 +1436,21 @@ fn core_step_out_trans<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.dat
         err_mono := λ h => out1.err_mono(out2.err_mono(h)),
         fuel_le := Nat::le_trans(out2.fuel1, out1.fuel1, sn0.fuel, out2.fuel_le, out1.fuel_le),
         sfuel_le := Nat::le_trans(out2.s_fuel1, out1.s_fuel1, sn0.s_fuel, out2.sfuel_le, out1.sfuel_le),
+    )
+}
+
+fn core_step_out_pre_stack<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
+    L: K05CoreLayout<M>(site, stack), env: List<Option<K0Decl>>, lctx: List<K0Expr>,
+    {m0, m1, m2: M}, sn: CoreSnap,
+    hp01: HeapPres(site, stack, StackDisj(stack), m0, m1),
+    out12: K05CoreStepOut<M>(site, stack, L, env, lctx, m1, sn.nodes, sn.looses, sn.vb, sn.err, sn.fuel, sn.depth, sn.max_depth, sn.s_fuel, m2)) →
+    K05CoreStepOut<M>(site, stack, L, env, lctx, m0, sn.nodes, sn.looses, sn.vb, sn.err, sn.fuel, sn.depth, sn.max_depth, sn.s_fuel, m2) {
+    K05CoreStepOut(
+        extra := out12.extra, looses1 := out12.looses1, vb1 := out12.vb1, err1 := out12.err1,
+        fuel1 := out12.fuel1, depth1 := out12.depth1, s_fuel1 := out12.s_fuel1, st1 := out12.st1,
+        hp := heap_pres_trans(site, stack, CoreWriteDisj<M>(L), m0, m1, m2, core_pres_of_stack(L, hp01), out12.hp),
+        lo_pres := out12.lo_pres, vb_ge := out12.vb_ge, err_mono := out12.err_mono,
+        fuel_le := out12.fuel_le, sfuel_le := out12.sfuel_le,
     )
 }
 
@@ -7250,7 +7264,12 @@ theorem hstep_sl_push<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data
         };
         Nat::le_trans((base + 8) + 1, (Nat::pow(2, 47) + 8) + 1, Nat::pow(2, 64),
             Nat::add_le_mono_r(1, base + 8, Nat::pow(2, 47) + 8, Nat::le_trans(base + 8, L.work_cap + 8, Nat::pow(2, 47) + 8, hle_c8, Nat::add_le_mono_r(8, L.work_cap, Nat::pow(2, 47), hle47))),
-            trivial)
+            Nat::le_trans((Nat::pow(2, 47) + 8) + 1, Nat::pow(2, 48), Nat::pow(2, 64),
+                j(sym(Nat::pow_two_succ_add(47)), λ y _ => (Nat::pow(2, 47) + 8) + 1 <= y,
+                    j(sym(Nat::add_assoc(Nat::pow(2, 47), 8, 1)), λ x _ => x <= Nat::pow(2, 47) + Nat::pow(2, 47),
+                        Nat::add_le_mono_l(Nat::pow(2, 47), 8 + 1, Nat::pow(2, 47),
+                            Nat::le_trans(8 + 1, Nat::pow(2, 4), Nat::pow(2, 47), trivial, Nat::pow_le_pow_add(2, 4, trivial, 43))))),
+                Nat::pow_le_pow_add(2, 48, trivial, 16)))
     };
     have hev_b8: HExprEval(site.data, 16, henv, m, HBin(Add, HVar(6), h_imm(8)), 1, BitVec::ofNat(base + 8)) =
         j(BitVec::ofNat_add(64, base, 8), λ v _ => HExprEval(site.data, 16, henv, m, HBin(Add, HVar(6), h_imm(8)), 1, v),
@@ -10274,7 +10293,7 @@ theorem hstep_subst_lift_body<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, s
                                                 j(sym(pp.right.right.right.right.left), λ s _ => SLFrameOk(sn0, mode_in, param_in, d_in, val_e, sn0.nodes ++ out_i.extra, s, fr0),
                                                     SLFrameOk(
                                                         nid_lt := nid0_lt, nth_nd := ex_nd0.proof, dec_in := dec0,
-                                                        stage_le4 := trivial, depth_lt64 := Nat::le_trans(d_in + 1, Nat::pow(2, 63), Nat::pow(2, 64), din_lt, trivial),
+                                                        stage_le4 := trivial, depth_lt64 := Nat::le_trans(d_in + 1, Nat::pow(2, 63), Nat::pow(2, 64), din_lt, Nat::pow_le_pow_add(2, 63, trivial, 1)),
                                                         param_lt64 := param_lt, target_eq := htarget0,
                                                         mode_inv := match R.mode_ok {
                                                             Inl(p1) => Inl(⟨p1.left, j(sym(p1.left), λ m_ _ => sl_mode1_ok(sn0, m_, param_in, d_in, sn0.s_fuel, param_in), refl)⟩),
@@ -10869,6 +10888,9 @@ theorem hw_whnf_w_ctx26<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.da
 }
 
 // `whnf_w_elimw_h()` (fuel 45): `ElimW(m, st, Sup(s, p, a, f)) -> k0_elimw_rhs(m, st, p, a, f)`
+// Both W branches leave slot zero untouched. Use the original h0 at each
+// lookup. Comparing successive updated environments forces K0 to compare
+// the two functions at every earlier update before reading slot zero.
 theorem hstep_whnf_w_elimw<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
     L: K05CoreLayout<M>(site, stack), {env: List<Option<K0Decl>>}, {lctx: List<K0Expr>},
     {r, d: Nat},
@@ -10924,17 +10946,17 @@ theorem hstep_whnf_w_elimw<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site
             hw_core_load_arena_seq(L, rc, st1, d48, trivial, trivial, h1_0, ⟨trivial, ⟨trivial, sym(h1_1)⟩⟩, nth_cur, Inl(trivial),
                 λ m2 hp2 st2 => {
                     let h_2 = henv_set(h_1, 5, BitVec::ofNat(nd_cur.c1));
-                    have h2_0: (h_2(0) = L.ctx_ptr) = h1_0; have h2_2: (h_2(2) = BitVec::ofNat(s_id)) = h1_2;
+                    have h2_0: (h_2(0) = L.ctx_ptr) = h0; have h2_2: (h_2(2) = BitVec::ofNat(s_id)) = h1_2;
                     // 3. L6 = load_arena(L2, 3) (pos)
                     hw_core_load_arena_seq(L, rc, st2, d48, trivial, trivial, h2_0, ⟨trivial, ⟨trivial, sym(h2_2)⟩⟩, nth_s, Inl(trivial),
                         λ m3 hp3 st3 => {
                             let h_3 = henv_set(h_2, 6, BitVec::ofNat(nd_s.c1));
-                            have h3_0: (h_3(0) = L.ctx_ptr) = h2_0; have h3_2: (h_3(2) = BitVec::ofNat(s_id)) = h2_2;
+                            have h3_0: (h_3(0) = L.ctx_ptr) = h0; have h3_2: (h_3(2) = BitVec::ofNat(s_id)) = h2_2;
                             // 4. L7 = load_arena(L2, 4) (a)
                             hw_core_load_arena_seq(L, rc, st3, d48, trivial, trivial, h3_0, ⟨trivial, ⟨trivial, sym(h3_2)⟩⟩, nth_s, Inl(trivial),
                                 λ m4 hp4 st4 => {
                                     let h_4 = henv_set(h_3, 7, BitVec::ofNat(nd_s.c2));
-                                    have h4_0: (h_4(0) = L.ctx_ptr) = h3_0; have h4_2: (h_4(2) = BitVec::ofNat(s_id)) = h3_2;
+                                    have h4_0: (h_4(0) = L.ctx_ptr) = h0; have h4_2: (h_4(2) = BitVec::ofNat(s_id)) = h3_2;
                                     have hp04 = heap_pres_trans(site, stack, StackDisj(stack), m0, m3, m4,
                                         heap_pres_trans(site, stack, StackDisj(stack), m0, m2, m3,
                                             heap_pres_trans(site, stack, StackDisj(stack), m0, m1, m2,
@@ -10945,15 +10967,8 @@ theorem hstep_whnf_w_elimw<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site
                                         λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩,
                                         λ m5 out5 r_dom hvb5 hfu5 hdp5 hr_dom5 hdec_dom5 => {
                                             let h_5 = henv_set(h_4, 6, BitVec::ofNat(r_dom));
-                                            have h5_0: (h_5(0) = L.ctx_ptr) = h4_0; have h5_2: (h_5(2) = BitVec::ofNat(s_id)) = h4_2;
-                                            let out05: K05CoreStepOut<M>(site, stack, L, env, lctx, m0, sn.nodes, sn.looses, sn.vb, sn.err, sn.fuel, sn.depth, sn.max_depth, sn.s_fuel, m5) =
-                                                K05CoreStepOut(
-                                                    extra := out5.extra, looses1 := out5.looses1, vb1 := out5.vb1, err1 := out5.err1,
-                                                    fuel1 := out5.fuel1, depth1 := out5.depth1, s_fuel1 := out5.s_fuel1, st1 := out5.st1,
-                                                    hp := heap_pres_trans(site, stack, CoreWriteDisj<M>(L), m0, m4, m5, core_pres_of_stack(L, hp04), out5.hp),
-                                                    lo_pres := out5.lo_pres, vb_ge := out5.vb_ge, err_mono := out5.err_mono,
-                                                    fuel_le := out5.fuel_le, sfuel_le := out5.sfuel_le,
-                                                );
+                                            have h5_0: (h_5(0) = L.ctx_ptr) = h0; have h5_2: (h_5(2) = BitVec::ofNat(s_id)) = h4_2;
+                                            let out05 = core_step_out_pre_stack(L, env, lctx, sn, hp04, out5);
                                             let a5: CoreStepAcc<M>(site, stack, L, env, lctx, m0, sn, m5) =
                                                 CoreStepAcc(out := out05, vb_con := hvb5, fu_eq := hfu5, dp_eq := hdp5);
                                             let sn5 = snap_of_out(L, env, lctx, sn, a5.out);
@@ -10962,7 +10977,7 @@ theorem hstep_whnf_w_elimw<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site
                                                 trans(sn.nodes.nth_append_lt(a5.out.extra, s_id, s_lt), nth_s), Inl(trivial),
                                                 λ m6 hp6 _ => {
                                                     let h_6 = henv_set(h_5, 8, BitVec::ofNat(nd_s.c3));
-                                                    have h6_0: (h_6(0) = L.ctx_ptr) = h5_0;
+                                                    have h6_0: (h_6(0) = L.ctx_ptr) = h0;
                                                     let a6 = core_acc_of_stack(L, sn, a5, hp6);
                                                     let sn6 = snap_of_out(L, env, lctx, sn, a6.out);
                                                     // 7. L9 = lift(L4, 1, 1) (`m_up`)
@@ -10973,7 +10988,7 @@ theorem hstep_whnf_w_elimw<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site
                                                         λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                                                         λ m7 out7 r_mup hvb7 hfu7 hdp7 hr_mup7 hdec_mup7 => {
                                                             let h_7 = henv_set(h_6, 9, BitVec::ofNat(r_mup));
-                                                            have h7_0: (h_7(0) = L.ctx_ptr) = h6_0;
+                                                            have h7_0: (h_7(0) = L.ctx_ptr) = h0;
                                                             let a7 = core_acc_trans(L, sn, a6, out7, hvb7, hfu7, hdp7);
                                                             let sn7 = snap_of_out(L, env, lctx, sn, a7.out);
                                                             have hr_mup_7: r_mup < sn7.nodes.len() = j(sn.nodes.append_assoc(a6.out.extra, out7.extra), λ ns _ => r_mup < ns.len(), hr_mup7);
@@ -10989,7 +11004,7 @@ theorem hstep_whnf_w_elimw<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site
                                                                 λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                                                                 λ m8 out8 r_stup hvb8 hfu8 hdp8 hr_stup8 hdec_stup8 => {
                                                                     let h_8 = henv_set(h_7, 10, BitVec::ofNat(r_stup));
-                                                                    have h8_0: (h_8(0) = L.ctx_ptr) = h7_0;
+                                                                    have h8_0: (h_8(0) = L.ctx_ptr) = h0;
                                                                     let a8 = core_acc_trans(L, sn, a7, out8, hvb8, hfu8, hdp8);
                                                                     let sn8 = snap_of_out(L, env, lctx, sn, a8.out);
                                                                     have hr_stup_8: r_stup < sn8.nodes.len() = j(sn.nodes.append_assoc(a7.out.extra, out8.extra), λ ns _ => r_stup < ns.len(), hr_stup8);
@@ -11007,7 +11022,7 @@ theorem hstep_whnf_w_elimw<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site
                                                                         λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                                                                         λ m9 out9 r_fup hvb9 hfu9 hdp9 hr_fup9 hdec_fup9 => {
                                                                             let h_9 = henv_set(h_8, 11, BitVec::ofNat(r_fup));
-                                                                            have h9_0: (h_9(0) = L.ctx_ptr) = h8_0;
+                                                                            have h9_0: (h_9(0) = L.ctx_ptr) = h0;
                                                                             let a9 = core_acc_trans(L, sn, a8, out9, hvb9, hfu9, hdp9);
                                                                             let sn9 = snap_of_out(L, env, lctx, sn, a9.out);
                                                                             have hr_fup_9: r_fup < sn9.nodes.len() = j(sn.nodes.append_assoc(a8.out.extra, out9.extra), λ ns _ => r_fup < ns.len(), hr_fup9);
@@ -11027,7 +11042,7 @@ theorem hstep_whnf_w_elimw<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site
                                                                                 λ _ _ => ⟨trivial, refl⟩,
                                                                                 λ m10 out10 r_v0 hvb10 hfu10 hdp10 hsf10 hr_v0 hok10 => {
                                                                                     let h_10 = henv_set(h_9, 12, BitVec::ofNat(r_v0));
-                                                                                    have h10_0: (h_10(0) = L.ctx_ptr) = h9_0;
+                                                                                    have h10_0: (h_10(0) = L.ctx_ptr) = h0;
                                                                                     let a10 = core_acc_of_alloc(L, sn, a9, out10, hvb10, hfu10, hdp10, hsf10);
                                                                                     let sn10 = snap_of_out(L, env, lctx, sn, a10.out);
                                                                                     have hr_v0_10: r_v0 < sn10.nodes.len() = j(sn.nodes.append_assoc(a9.out.extra, out10.extra), λ ns _ => r_v0 < ns.len(), hr_v0);
@@ -11049,7 +11064,7 @@ theorem hstep_whnf_w_elimw<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site
                                                                                         ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩,
                                                                                         λ m11 out11 r_app hvb11 hfu11 hdp11 hsf11 hr_app hok11 => {
                                                                                             let h_11 = henv_set(h_10, 12, BitVec::ofNat(r_app));
-                                                                                            have h11_0: (h_11(0) = L.ctx_ptr) = h10_0;
+                                                                                            have h11_0: (h_11(0) = L.ctx_ptr) = h0;
                                                                                             let a11 = core_acc_of_alloc(L, sn, a10, out11, hvb11, hfu11, hdp11, hsf11);
                                                                                             let sn11 = snap_of_out(L, env, lctx, sn, a11.out);
                                                                                             have hr_app_11: r_app < sn11.nodes.len() = j(sn.nodes.append_assoc(a10.out.extra, out11.extra), λ ns _ => r_app < ns.len(), hr_app);
@@ -11071,7 +11086,7 @@ theorem hstep_whnf_w_elimw<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site
                                                                                                 ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩,
                                                                                                 λ m12 out12 r_ihb hvb12 hfu12 hdp12 hsf12 hr_ihb hok12 => {
                                                                                                     let h_12 = henv_set(h_11, 12, BitVec::ofNat(r_ihb));
-                                                                                                    have h12_0: (h_12(0) = L.ctx_ptr) = h11_0;
+                                                                                                    have h12_0: (h_12(0) = L.ctx_ptr) = h0;
                                                                                                     let a12 = core_acc_of_alloc(L, sn, a11, out12, hvb12, hfu12, hdp12, hsf12);
                                                                                                     let sn12 = snap_of_out(L, env, lctx, sn, a12.out);
                                                                                                     have hr_ihb_12: r_ihb < sn12.nodes.len() = j(sn.nodes.append_assoc(a11.out.extra, out12.extra), λ ns _ => r_ihb < ns.len(), hr_ihb);
@@ -11089,7 +11104,7 @@ theorem hstep_whnf_w_elimw<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site
                                                                                                         ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩,
                                                                                                         λ m13 out13 r_ih hvb13 hfu13 hdp13 hsf13 hr_ih hok13 => {
                                                                                                             let h_13 = henv_set(h_12, 12, BitVec::ofNat(r_ih));
-                                                                                                            have h13_0: (h_13(0) = L.ctx_ptr) = h12_0;
+                                                                                                            have h13_0: (h_13(0) = L.ctx_ptr) = h0;
                                                                                                             let a13 = core_acc_of_alloc(L, sn, a12, out13, hvb13, hfu13, hdp13, hsf13);
                                                                                                             let sn13 = snap_of_out(L, env, lctx, sn, a13.out);
                                                                                                             have hr_ih_13: r_ih < sn13.nodes.len() = j(sn.nodes.append_assoc(a12.out.extra, out13.extra), λ ns _ => r_ih < ns.len(), hr_ih);
@@ -11111,7 +11126,7 @@ theorem hstep_whnf_w_elimw<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site
                                                                                                                 λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩,
                                                                                                                 λ m14 out14 r_res hvb14 hfu14 hdp14 hr_res hdec_res => {
                                                                                                                     let h_14 = henv_set(h_13, 15, BitVec::ofNat(r_res));
-                                                                                                                    have h14_0: (h_14(0) = L.ctx_ptr) = h13_0;
+                                                                                                                    have h14_0: (h_14(0) = L.ctx_ptr) = h0;
                                                                                                                     let a14 = core_acc_trans(L, sn, a13, out14, hvb14, hfu14, hdp14);
                                                                                                                     have hr_res_14: r_res < (sn.nodes ++ a14.out.extra).len() = j(sn.nodes.append_assoc(a13.out.extra, out14.extra), λ ns _ => r_res < ns.len(), hr_res);
                                                                                                                     // 15. `ctx[26] = 1`
@@ -11202,19 +11217,19 @@ theorem hstep_whnf_w_elimwf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
             hw_core_load_arena_seq(L, rc, st1, d48, trivial, trivial, h1_0, ⟨trivial, ⟨trivial, sym(h1_1)⟩⟩, nth_cur, Inl(trivial),
                 λ m2 hp2 st2 => {
                     let h_2 = henv_set(h_1, 5, BitVec::ofNat(nd_cur.c1));
-                    have h2_0: (h_2(0) = L.ctx_ptr) = h1_0; have h2_2: (h_2(2) = BitVec::ofNat(s_id)) = h1_2;
+                    have h2_0: (h_2(0) = L.ctx_ptr) = h0; have h2_2: (h_2(2) = BitVec::ofNat(s_id)) = h1_2;
                     hw_core_load_arena_seq(L, rc, st2, d48, trivial, trivial, h2_0, ⟨trivial, ⟨trivial, sym(h2_2)⟩⟩, nth_s, Inl(trivial),
                         λ m3 hp3 st3 => {
                             let h_3 = henv_set(h_2, 6, BitVec::ofNat(nd_s.aux));
-                            have h3_0: (h_3(0) = L.ctx_ptr) = h2_0; have h3_2: (h_3(2) = BitVec::ofNat(s_id)) = h2_2;
+                            have h3_0: (h_3(0) = L.ctx_ptr) = h0; have h3_2: (h_3(2) = BitVec::ofNat(s_id)) = h2_2;
                             hw_core_load_arena_seq(L, rc, st3, d48, trivial, trivial, h3_0, ⟨trivial, ⟨trivial, sym(h3_2)⟩⟩, nth_s, Inl(trivial),
                                 λ m4 hp4 st4 => {
                                     let h_4 = henv_set(h_3, 7, BitVec::ofNat(nd_s.c0));
-                                    have h4_0: (h_4(0) = L.ctx_ptr) = h3_0; have h4_2: (h_4(2) = BitVec::ofNat(s_id)) = h3_2;
+                                    have h4_0: (h_4(0) = L.ctx_ptr) = h0; have h4_2: (h_4(2) = BitVec::ofNat(s_id)) = h3_2;
                                     hw_core_load_arena_seq(L, rc, st4, d48, trivial, trivial, h4_0, ⟨trivial, ⟨trivial, sym(h4_2)⟩⟩, nth_s, Inl(trivial),
                                         λ m5 hp5 st5 => {
                                             let h_5 = henv_set(h_4, 8, BitVec::ofNat(nd_s.c1));
-                                            have h5_0: (h_5(0) = L.ctx_ptr) = h4_0; have h5_2: (h_5(2) = BitVec::ofNat(s_id)) = h4_2;
+                                            have h5_0: (h_5(0) = L.ctx_ptr) = h0; have h5_2: (h_5(2) = BitVec::ofNat(s_id)) = h4_2;
                                             have hp05 = heap_pres_trans(site, stack, StackDisj(stack), m0, m4, m5,
                                                 heap_pres_trans(site, stack, StackDisj(stack), m0, m3, m4,
                                                     heap_pres_trans(site, stack, StackDisj(stack), m0, m2, m3,
@@ -11231,15 +11246,8 @@ theorem hstep_whnf_w_elimwf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
                                                 λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩,
                                                 λ m6 out6 r_wf hvb6 hfu6 hdp6 hsf6 hr_wf6 hok6 => {
                                                     let h_6 = henv_set(h_5, 9, BitVec::ofNat(r_wf));
-                                                    have h6_0: (h_6(0) = L.ctx_ptr) = h5_0; have h6_2: (h_6(2) = BitVec::ofNat(s_id)) = h5_2;
-                                                    let out06: K05CoreStepOut<M>(site, stack, L, env, lctx, m0, sn.nodes, sn.looses, sn.vb, sn.err, sn.fuel, sn.depth, sn.max_depth, sn.s_fuel, m6) =
-                                                        K05CoreStepOut(
-                                                            extra := out6.extra, looses1 := out6.looses1, vb1 := out6.vb1, err1 := out6.err1,
-                                                            fuel1 := out6.fuel1, depth1 := out6.depth1, s_fuel1 := out6.s_fuel1, st1 := out6.st1,
-                                                            hp := heap_pres_trans(site, stack, CoreWriteDisj<M>(L), m0, m5, m6, core_pres_of_stack(L, hp05), out6.hp),
-                                                            lo_pres := out6.lo_pres, vb_ge := out6.vb_ge, err_mono := out6.err_mono,
-                                                            fuel_le := out6.fuel_le, sfuel_le := out6.sfuel_le,
-                                                        );
+                                                    have h6_0: (h_6(0) = L.ctx_ptr) = h0; have h6_2: (h_6(2) = BitVec::ofNat(s_id)) = h5_2;
+                                                    let out06 = core_step_out_pre_stack(L, env, lctx, sn, hp05, out6);
                                                     let a6: CoreStepAcc<M>(site, stack, L, env, lctx, m0, sn, m6) =
                                                         CoreStepAcc(out := out06,
                                                             vb_con := j(sym(hvb6), λ v _ => v + 5 * out6.s_fuel1 <= sn.vb + 5 * sn.s_fuel,
@@ -11253,14 +11261,14 @@ theorem hstep_whnf_w_elimwf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
                                                         trans(sn.nodes.nth_append_lt(a6.out.extra, s_id, s_lt), nth_s), Inl(trivial),
                                                         λ m7 hp7 _ => {
                                                             let h_7 = henv_set(h_6, 10, BitVec::ofNat(nd_s.c2));
-                                                            have h7_0: (h_7(0) = L.ctx_ptr) = h6_0; have h7_2: (h_7(2) = BitVec::ofNat(s_id)) = h6_2;
+                                                            have h7_0: (h_7(0) = L.ctx_ptr) = h0; have h7_2: (h_7(2) = BitVec::ofNat(s_id)) = h6_2;
                                                             let a7 = core_acc_of_stack(L, sn, a6, hp7);
                                                             // 8. L11 = load_arena(L2, 5) (`cs`)
                                                             hw_core_load_arena_seq(L, rc, a7.out.st1, d48, trivial, trivial, h7_0, ⟨trivial, ⟨trivial, sym(h7_2)⟩⟩,
                                                                 trans(sn.nodes.nth_append_lt(a7.out.extra, s_id, s_lt), nth_s), Inl(trivial),
                                                                 λ m8 hp8 _ => {
                                                                     let h_8 = henv_set(h_7, 11, BitVec::ofNat(nd_s.c3));
-                                                                    have h8_0: (h_8(0) = L.ctx_ptr) = h7_0;
+                                                                    have h8_0: (h_8(0) = L.ctx_ptr) = h0;
                                                                     let a8 = core_acc_of_stack(L, sn, a7, hp8);
                                                                     let sn8 = snap_of_out(L, env, lctx, sn, a8.out);
                                                                     // 9. L12 = subst0(L8, L10) (`n_a`)
@@ -11273,7 +11281,7 @@ theorem hstep_whnf_w_elimwf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
                                                                         λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩,
                                                                         λ m9 out9 r_na hvb9 hfu9 hdp9 hr_na9 hdec_na9 => {
                                                                             let h_9 = henv_set(h_8, 12, BitVec::ofNat(r_na));
-                                                                            have h9_0: (h_9(0) = L.ctx_ptr) = h8_0;
+                                                                            have h9_0: (h_9(0) = L.ctx_ptr) = h0;
                                                                             let a9 = core_acc_trans(L, sn, a8, out9, hvb9, hfu9, hdp9);
                                                                             let sn9 = snap_of_out(L, env, lctx, sn, a9.out);
                                                                             have hr_na_9: r_na < sn9.nodes.len() = j(sn.nodes.append_assoc(a8.out.extra, out9.extra), λ ns _ => r_na < ns.len(), hr_na9);
@@ -11288,7 +11296,7 @@ theorem hstep_whnf_w_elimwf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
                                                                                 ⟨trivial, ⟨trivial, refl⟩⟩,
                                                                                 λ m10 out10 r_dom hvb10 hfu10 hdp10 hsf10 hr_dom10 hdec_dom10 => {
                                                                                     let h_10 = henv_set(h_9, 13, BitVec::ofNat(r_dom));
-                                                                                    have h10_0: (h_10(0) = L.ctx_ptr) = h9_0;
+                                                                                    have h10_0: (h_10(0) = L.ctx_ptr) = h0;
                                                                                     let a10 = core_acc_of_alloc(L, sn, a9, out10, hvb10, hfu10, hdp10, hsf10);
                                                                                     let sn10 = snap_of_out(L, env, lctx, sn, a10.out);
                                                                                     have hr_dom_10: r_dom < sn10.nodes.len() = j(sn.nodes.append_assoc(a9.out.extra, out10.extra), λ ns _ => r_dom < ns.len(), hr_dom10);
@@ -11306,7 +11314,7 @@ theorem hstep_whnf_w_elimwf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
                                                                                         λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                                                                                         λ m11 out11 r_wfup hvb11 hfu11 hdp11 hr_wfup11 hdec_wfup11 => {
                                                                                             let h_11 = henv_set(h_10, 7, BitVec::ofNat(r_wfup));
-                                                                                            have h11_0: (h_11(0) = L.ctx_ptr) = h10_0;
+                                                                                            have h11_0: (h_11(0) = L.ctx_ptr) = h0;
                                                                                             let a11 = core_acc_trans(L, sn, a10, out11, hvb11, hfu11, hdp11);
                                                                                             let sn11 = snap_of_out(L, env, lctx, sn, a11.out);
                                                                                             have hr_wfup_11: r_wfup < sn11.nodes.len() = j(sn.nodes.append_assoc(a10.out.extra, out11.extra), λ ns _ => r_wfup < ns.len(), hr_wfup11);
@@ -11324,7 +11332,7 @@ theorem hstep_whnf_w_elimwf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
                                                                                                 λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                                                                                                 λ m12 out12 r_naup hvb12 hfu12 hdp12 hr_naup12 hdec_naup12 => {
                                                                                                     let h_12 = henv_set(h_11, 8, BitVec::ofNat(r_naup));
-                                                                                                    have h12_0: (h_12(0) = L.ctx_ptr) = h11_0;
+                                                                                                    have h12_0: (h_12(0) = L.ctx_ptr) = h0;
                                                                                                     let a12 = core_acc_trans(L, sn, a11, out12, hvb12, hfu12, hdp12);
                                                                                                     let sn12 = snap_of_out(L, env, lctx, sn, a12.out);
                                                                                                     have hr_naup_12: r_naup < sn12.nodes.len() = j(sn.nodes.append_assoc(a11.out.extra, out12.extra), λ ns _ => r_naup < ns.len(), hr_naup12);
@@ -11343,7 +11351,7 @@ theorem hstep_whnf_w_elimwf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
                                                                                                         λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                                                                                                         λ m13 out13 r_csup hvb13 hfu13 hdp13 hr_csup13 hdec_csup13 => {
                                                                                                             let h_13 = henv_set(h_12, 9, BitVec::ofNat(r_csup));
-                                                                                                            have h13_0: (h_13(0) = L.ctx_ptr) = h12_0;
+                                                                                                            have h13_0: (h_13(0) = L.ctx_ptr) = h0;
                                                                                                             let a13 = core_acc_trans(L, sn, a12, out13, hvb13, hfu13, hdp13);
                                                                                                             let sn13 = snap_of_out(L, env, lctx, sn, a13.out);
                                                                                                             have hr_csup_13: r_csup < sn13.nodes.len() = j(sn.nodes.append_assoc(a12.out.extra, out13.extra), λ ns _ => r_csup < ns.len(), hr_csup13);
@@ -11363,7 +11371,7 @@ theorem hstep_whnf_w_elimwf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
                                                                                                                 λ _ _ => ⟨trivial, refl⟩,
                                                                                                                 λ m14 out14 r_v0 hvb14 hfu14 hdp14 hsf14 hr_v0 hok14 => {
                                                                                                                     let h_14 = henv_set(h_13, 14, BitVec::ofNat(r_v0));
-                                                                                                                    have h14_0: (h_14(0) = L.ctx_ptr) = h13_0;
+                                                                                                                    have h14_0: (h_14(0) = L.ctx_ptr) = h0;
                                                                                                                     let a14 = core_acc_of_alloc(L, sn, a13, out14, hvb14, hfu14, hdp14, hsf14);
                                                                                                                     let sn14 = snap_of_out(L, env, lctx, sn, a14.out);
                                                                                                                     have hr_v0_14: r_v0 < sn14.nodes.len() = j(sn.nodes.append_assoc(a13.out.extra, out14.extra), λ ns _ => r_v0 < ns.len(), hr_v0);
@@ -11394,7 +11402,7 @@ theorem hstep_whnf_w_elimwf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
                                                                                                                         λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩,
                                                                                                                         λ m15 out15 r_ch hvb15 hfu15 hdp15 hr_ch15 hdec_ch15 => {
                                                                                                                             let h_15 = henv_set(h_14, 12, BitVec::ofNat(r_ch));
-                                                                                                                            have h15_0: (h_15(0) = L.ctx_ptr) = h14_0;
+                                                                                                                            have h15_0: (h_15(0) = L.ctx_ptr) = h0;
                                                                                                                             let a15 = core_acc_trans(L, sn, a14, out15, hvb15, hfu15, hdp15);
                                                                                                                             let sn15 = snap_of_out(L, env, lctx, sn, a15.out);
                                                                                                                             have hr_ch_15: r_ch < sn15.nodes.len() = j(sn.nodes.append_assoc(a14.out.extra, out15.extra), λ ns _ => r_ch < ns.len(), hr_ch15);
@@ -11416,7 +11424,7 @@ theorem hstep_whnf_w_elimwf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
                                                                                                                                 λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                                                                                                                                 λ m16 out16 r_mup hvb16 hfu16 hdp16 hr_mup16 hdec_mup16 => {
                                                                                                                                     let h_16 = henv_set(h_15, 7, BitVec::ofNat(r_mup));
-                                                                                                                                    have h16_0: (h_16(0) = L.ctx_ptr) = h15_0;
+                                                                                                                                    have h16_0: (h_16(0) = L.ctx_ptr) = h0;
                                                                                                                                     let a16 = core_acc_trans(L, sn, a15, out16, hvb16, hfu16, hdp16);
                                                                                                                                     let sn16 = snap_of_out(L, env, lctx, sn, a16.out);
                                                                                                                                     have hr_mup_16: r_mup < sn16.nodes.len() = j(sn.nodes.append_assoc(a15.out.extra, out16.extra), λ ns _ => r_mup < ns.len(), hr_mup16);
@@ -11434,7 +11442,7 @@ theorem hstep_whnf_w_elimwf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
                                                                                                                                         λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, refl⟩, λ _ _ => ⟨trivial, refl⟩,
                                                                                                                                         λ m17 out17 r_stup hvb17 hfu17 hdp17 hr_stup17 hdec_stup17 => {
                                                                                                                                             let h_17 = henv_set(h_16, 8, BitVec::ofNat(r_stup));
-                                                                                                                                            have h17_0: (h_17(0) = L.ctx_ptr) = h16_0;
+                                                                                                                                            have h17_0: (h_17(0) = L.ctx_ptr) = h0;
                                                                                                                                             let a17 = core_acc_trans(L, sn, a16, out17, hvb17, hfu17, hdp17);
                                                                                                                                             let sn17 = snap_of_out(L, env, lctx, sn, a17.out);
                                                                                                                                             have hr_stup_17: r_stup < sn17.nodes.len() = j(sn.nodes.append_assoc(a16.out.extra, out17.extra), λ ns _ => r_stup < ns.len(), hr_stup17);
@@ -11453,7 +11461,7 @@ theorem hstep_whnf_w_elimwf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
                                                                                                                                                 ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩,
                                                                                                                                                 λ m18 out18 r_ihb hvb18 hfu18 hdp18 hsf18 hr_ihb hok18 => {
                                                                                                                                                     let h_18 = henv_set(h_17, 12, BitVec::ofNat(r_ihb));
-                                                                                                                                                    have h18_0: (h_18(0) = L.ctx_ptr) = h17_0;
+                                                                                                                                                    have h18_0: (h_18(0) = L.ctx_ptr) = h0;
                                                                                                                                                     let a18 = core_acc_of_alloc(L, sn, a17, out18, hvb18, hfu18, hdp18, hsf18);
                                                                                                                                                     let sn18 = snap_of_out(L, env, lctx, sn, a18.out);
                                                                                                                                                     have hr_ihb_18: r_ihb < sn18.nodes.len() = j(sn.nodes.append_assoc(a17.out.extra, out18.extra), λ ns _ => r_ihb < ns.len(), hr_ihb);
@@ -11470,7 +11478,7 @@ theorem hstep_whnf_w_elimwf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
                                                                                                                                                         ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩,
                                                                                                                                                         λ m19 out19 r_ih hvb19 hfu19 hdp19 hsf19 hr_ih hok19 => {
                                                                                                                                                             let h_19 = henv_set(h_18, 12, BitVec::ofNat(r_ih));
-                                                                                                                                                            have h19_0: (h_19(0) = L.ctx_ptr) = h18_0;
+                                                                                                                                                            have h19_0: (h_19(0) = L.ctx_ptr) = h0;
                                                                                                                                                             let a19 = core_acc_of_alloc(L, sn, a18, out19, hvb19, hfu19, hdp19, hsf19);
                                                                                                                                                             let sn19 = snap_of_out(L, env, lctx, sn, a19.out);
                                                                                                                                                             have hr_ih_19: r_ih < sn19.nodes.len() = j(sn.nodes.append_assoc(a18.out.extra, out19.extra), λ ns _ => r_ih < ns.len(), hr_ih);
@@ -11492,7 +11500,7 @@ theorem hstep_whnf_w_elimwf<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
                                                                                                                                                                 λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩, λ _ _ => ⟨trivial, ⟨trivial, refl⟩⟩,
                                                                                                                                                                 λ m20 out20 r_res hvb20 hfu20 hdp20 hr_res hdec_res => {
                                                                                                                                                                     let h_20 = henv_set(h_19, 15, BitVec::ofNat(r_res));
-                                                                                                                                                                    have h20_0: (h_20(0) = L.ctx_ptr) = h19_0;
+                                                                                                                                                                    have h20_0: (h_20(0) = L.ctx_ptr) = h0;
                                                                                                                                                                     let a20 = core_acc_trans(L, sn, a19, out20, hvb20, hfu20, hdp20);
                                                                                                                                                                     have hr_res_20: r_res < (sn.nodes ++ a20.out.extra).len() = j(sn.nodes.append_assoc(a19.out.extra, out20.extra), λ ns _ => r_res < ns.len(), hr_res);
                                                                                                                                                                     // 21. `ctx[26] = 1`
@@ -11607,14 +11615,7 @@ theorem hstep_whnf_w_stuck<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site
                                         λ m4 out4 rid hvb4 hfu4 hdp4 hsf4 hrid4 hok4 => {
                                             let h_4 = henv_set(h_3, 15, BitVec::ofNat(rid));
                                             have h4_0: (h_4(0) = L.ctx_ptr) = h3_0;
-                                            let out04: K05CoreStepOut<M>(site, stack, L, env, lctx, m0, sn.nodes, sn.looses, sn.vb, sn.err, sn.fuel, sn.depth, sn.max_depth, sn.s_fuel, m4) =
-                                                K05CoreStepOut(
-                                                    extra := out4.extra, looses1 := out4.looses1, vb1 := out4.vb1, err1 := out4.err1,
-                                                    fuel1 := out4.fuel1, depth1 := out4.depth1, s_fuel1 := out4.s_fuel1, st1 := out4.st1,
-                                                    hp := heap_pres_trans(site, stack, CoreWriteDisj<M>(L), m0, m3, m4, core_pres_of_stack(L, hp03), out4.hp),
-                                                    lo_pres := out4.lo_pres, vb_ge := out4.vb_ge, err_mono := out4.err_mono,
-                                                    fuel_le := out4.fuel_le, sfuel_le := out4.sfuel_le,
-                                                );
+                                            let out04 = core_step_out_pre_stack(L, env, lctx, sn, hp03, out4);
                                             let a4: CoreStepAcc<M>(site, stack, L, env, lctx, m0, sn, m4) =
                                                 CoreStepAcc(out := out04,
                                                     vb_con := j(sym(hvb4), λ v _ => v + 5 * out4.s_fuel1 <= sn.vb + 5 * sn.s_fuel,
@@ -12053,14 +12054,7 @@ theorem hstep_whnf_app_proj<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, sit
                         let h_2 = henv_set(h_1, 6, BitVec::ofNat(s_id));
                         have h2_0: (h_2(0) = L.ctx_ptr) = h1_0; have h2_1: (h_2(1) = BitVec::ofNat(cur_id)) = h1_1;
                         have h2_2: (h_2(2) = BitVec::ofNat(unfold)) = h1_2; have h2_4: (h_2(4) = BitVec::ofNat(nd_cur.tag)) = h1_4;
-                        let out02: K05CoreStepOut<M>(site, stack, L, env, lctx, m, sn.nodes, sn.looses, sn.vb, sn.err, sn.fuel, sn.depth, sn.max_depth, sn.s_fuel, m2) =
-                            K05CoreStepOut(
-                                extra := out2.extra, looses1 := out2.looses1, vb1 := out2.vb1, err1 := out2.err1,
-                                fuel1 := out2.fuel1, depth1 := out2.depth1, s_fuel1 := out2.s_fuel1, st1 := out2.st1,
-                                hp := heap_pres_trans(site, stack, CoreWriteDisj<M>(L), m, m1, m2, core_pres_of_stack(L, hp1), out2.hp),
-                                lo_pres := out2.lo_pres, vb_ge := out2.vb_ge, err_mono := out2.err_mono,
-                                fuel_le := out2.fuel_le, sfuel_le := out2.sfuel_le,
-                            );
+                        let out02 = core_step_out_pre_stack(L, env, lctx, sn, hp1, out2);
                         let sn2 = snap_of_out(L, env, lctx, sn, out02);
                         have hdp2: (out02.err1 = 0 → out02.depth1 = sn.depth) = λ he => (hred2(he)).left;
                         have hev_e0 = heval_hc_eq(trivial,
@@ -12815,14 +12809,7 @@ theorem hstep_whnf_case_elimnat<M>({site: Site<M>}, {stack: Stack<M>(site.fetch,
                         let h_2 = henv_set(h_1, 6, BitVec::ofNat(s_id));
                         have h2_0: (h_2(0) = L.ctx_ptr) = h1_0; have h2_1: (h_2(1) = BitVec::ofNat(cur_id)) = h1_1;
                         have h2_2: (h_2(2) = BitVec::ofNat(unfold)) = h1_2; have h2_4: (h_2(4) = BitVec::ofNat(nd_cur.tag)) = h1_4;
-                        let out02: K05CoreStepOut<M>(site, stack, L, env, lctx, m, sn.nodes, sn.looses, sn.vb, sn.err, sn.fuel, sn.depth, sn.max_depth, sn.s_fuel, m2) =
-                            K05CoreStepOut(
-                                extra := out2.extra, looses1 := out2.looses1, vb1 := out2.vb1, err1 := out2.err1,
-                                fuel1 := out2.fuel1, depth1 := out2.depth1, s_fuel1 := out2.s_fuel1, st1 := out2.st1,
-                                hp := heap_pres_trans(site, stack, CoreWriteDisj<M>(L), m, m1, m2, core_pres_of_stack(L, hp1), out2.hp),
-                                lo_pres := out2.lo_pres, vb_ge := out2.vb_ge, err_mono := out2.err_mono,
-                                fuel_le := out2.fuel_le, sfuel_le := out2.sfuel_le,
-                            );
+                        let out02 = core_step_out_pre_stack(L, env, lctx, sn, hp1, out2);
                         let sn2 = snap_of_out(L, env, lctx, sn, out02);
                         have hdp2: (out02.err1 = 0 → out02.depth1 = sn.depth) = λ he => (hred2(he)).left;
                         have hev_e0 = heval_hc_eq(trivial,
@@ -13098,14 +13085,7 @@ theorem hstep_whnf_j_sq_w<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.
                         let h_2 = henv_set(h_1, 6, BitVec::ofNat(s_id));
                         have h2_0: (h_2(0) = L.ctx_ptr) = h1_0; have h2_1: (h_2(1) = BitVec::ofNat(cur_id)) = h1_1;
                         have h2_2: (h_2(2) = BitVec::ofNat(unfold)) = h1_2; have h2_4: (h_2(4) = BitVec::ofNat(nd_cur.tag)) = h1_4;
-                        let out02: K05CoreStepOut<M>(site, stack, L, env, lctx, m, sn.nodes, sn.looses, sn.vb, sn.err, sn.fuel, sn.depth, sn.max_depth, sn.s_fuel, m2) =
-                            K05CoreStepOut(
-                                extra := out2.extra, looses1 := out2.looses1, vb1 := out2.vb1, err1 := out2.err1,
-                                fuel1 := out2.fuel1, depth1 := out2.depth1, s_fuel1 := out2.s_fuel1, st1 := out2.st1,
-                                hp := heap_pres_trans(site, stack, CoreWriteDisj<M>(L), m, m1, m2, core_pres_of_stack(L, hp1), out2.hp),
-                                lo_pres := out2.lo_pres, vb_ge := out2.vb_ge, err_mono := out2.err_mono,
-                                fuel_le := out2.fuel_le, sfuel_le := out2.sfuel_le,
-                            );
+                        let out02 = core_step_out_pre_stack(L, env, lctx, sn, hp1, out2);
                         let sn2 = snap_of_out(L, env, lctx, sn, out02);
                         have hdp2: (out02.err1 = 0 → out02.depth1 = sn.depth) = λ he => (hred2(he)).left;
                         have hev_e0 = heval_hc_eq(trivial,
@@ -14221,21 +14201,6 @@ theorem d_sub_room<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, stack:
     ((d_call - 8) - 8 * locs) + 8 * locs <= stack.size {
     have eq_i: (((d_call - 8) - 8 * locs) + 8 * locs = d_call - 8) = Nat::sub_add_cancel(8 * locs, d_call - 8, h_fl);
     j(sym(eq_i), λ x _ => x <= stack.size, Nat::le_trans(d_call - 8, d_call, stack.size, Nat::sub_le(d_call, 8), d_le))
-}
-
-fn core_step_out_pre_stack<M>({site: Site<M>}, {stack: Stack<M>(site.fetch, site.data)},
-    L: K05CoreLayout<M>(site, stack), env: List<Option<K0Decl>>, lctx: List<K0Expr>,
-    {m0, m1, m2: M}, sn: CoreSnap,
-    hp01: HeapPres(site, stack, StackDisj(stack), m0, m1),
-    out12: K05CoreStepOut<M>(site, stack, L, env, lctx, m1, sn.nodes, sn.looses, sn.vb, sn.err, sn.fuel, sn.depth, sn.max_depth, sn.s_fuel, m2)) →
-    K05CoreStepOut<M>(site, stack, L, env, lctx, m0, sn.nodes, sn.looses, sn.vb, sn.err, sn.fuel, sn.depth, sn.max_depth, sn.s_fuel, m2) {
-    K05CoreStepOut(
-        extra := out12.extra, looses1 := out12.looses1, vb1 := out12.vb1, err1 := out12.err1,
-        fuel1 := out12.fuel1, depth1 := out12.depth1, s_fuel1 := out12.s_fuel1, st1 := out12.st1,
-        hp := heap_pres_trans(site, stack, CoreWriteDisj<M>(L), m0, m1, m2, core_pres_of_stack(L, hp01), out12.hp),
-        lo_pres := out12.lo_pres, vb_ge := out12.vb_ge, err_mono := out12.err_mono,
-        fuel_le := out12.fuel_le, sfuel_le := out12.sfuel_le,
-    )
 }
 
 fn core_spec_le<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data),

@@ -621,6 +621,57 @@ theorem k0_subst_many_nil(e: K0Expr, depth: Nat): k0_subst_many(e, [], depth) = 
         }, e, depth)
 }
 
+// A singleton batch cancels a single lift, including under binders.
+theorem k0_subst_lift_cancel(e, v: K0Expr): k0_subst(k0_lift(e, 1, 0), v) = e {
+    let lifted = k0_lift(e, 1, 0);
+    trans(sym(k0_subst_many_nil(k0_subst(lifted, v), 0)),
+        trans(k0_subst_many_snoc(lifted, [], v, 0), k0_subst_many_lift_cancel(e, [v], 0)))
+}
+
+// Eta expansion inserts a fresh variable just beyond the current binder.
+// Variables through depth d stay put (index d is replaced by itself).
+// Larger indices are lifted once and then decremented by substitution.
+theorem k0_eta_cancel_var(d, i: Nat):
+    k0_traverse(sa_var(K0Var(0), 0), lift_var(1, 1, d, i), d) = K0Var(i) {
+    let sub = sa_var(K0Var(0), 0);
+    match Nat::lt_or_ge(i, d + 1) {
+        Inl(h) => {
+            have hi: i <= d = Nat::le_of_add_le_add_r(1, i, d, h);
+            have hsub: (sub(d, i) = K0Var(i)) =
+                match k0_nat_eqb(i, d) as λ b => (k0_nat_eqb(i, d) = b) →
+                    ((if b { k0_lift(K0Var(0), d, 0) } else { if k0_nat_ltb(d, i) { K0Var(i - 1) } else { K0Var(i) } }) = K0Var(i)) {
+                    True => λ eq => trans(k0_lift_eq_traverse(K0Var(0), d, 0, 0),
+                        cong_fn<Nat, K0Expr>(K0Var, trans(Nat::add_comm(0, d), sym(k0_batch_eq_of_eqb(i, d, eq))))),
+                    False => λ _ => j(sym(k0_nat_ltb_false_of_le(d, i, hi)),
+                        λ b _ => ((if b { K0Var(i - 1) } else { K0Var(i) }) = K0Var(i)), refl),
+                }(refl);
+            j(sym(k0_nat_ltb_true_of_lt(i, d + 1, h)),
+                λ b _ => (k0_traverse(sub, if b { K0Var(i) } else { K0Var(i + 1) }, d) = K0Var(i)), hsub)
+        },
+        Inr(h) => {
+            have lt: d < i + 1 = Nat::le_trans(d + 1, i, i + 1, h, Nat::le_add_l(i, 1));
+            have hsub: (sub(d, i + 1) = K0Var(i)) =
+                match k0_nat_eqb(i + 1, d) as λ b => (k0_nat_eqb(i + 1, d) = b) →
+                    ((if b { k0_lift(K0Var(0), d, 0) } else { if k0_nat_ltb(d, i + 1) { K0Var((i + 1) - 1) } else { K0Var(i + 1) } }) = K0Var(i)) {
+                    True => λ eq => false_elim(Nat::lt_irrefl(d, j(k0_batch_eq_of_eqb(i + 1, d, eq), λ x _ => (d < x), lt))),
+                    False => λ _ => j(sym(k0_nat_ltb_true_of_lt(d, i + 1, lt)),
+                        λ b _ => ((if b { K0Var((i + 1) - 1) } else { K0Var(i + 1) }) = K0Var(i)),
+                        cong_fn<Nat, K0Expr>(K0Var, Nat::add_sub_cancel(i, 1))),
+                }(refl);
+            j(sym(k0_nat_ltb_false_of_le(i, d + 1, h)),
+                λ b _ => (k0_traverse(sub, if b { K0Var(i) } else { K0Var(i + 1) }, d) = K0Var(i)), hsub)
+        },
+    }
+}
+
+theorem k0_eta_cancel(e: K0Expr): k0_subst(k0_lift(e, 1, 1), K0Var(0)) = e {
+    let sub = sa_var(K0Var(0), 0);
+    trans(k0_subst_at_eq_traverse(k0_lift(e, 1, 1), K0Var(0), 0, 0),
+        trans(cong_fn<K0Expr, K0Expr>(λ x => k0_traverse(sub, x, 0), k0_lift_eq_traverse(e, 1, 1, 0)),
+            trans(k0_traverse_comp(sub, lift_var(1, 1), λ _ i => K0Var(i), k0_eta_cancel_var, e, 0),
+                k0_traverse_id(λ _ i => K0Var(i), λ _ _ => refl, e, 0))))
+}
+
 // Application and lambda spines.
 fn k0_apps(head: K0Expr, args: List<K0Expr>) → K0Expr {
     match args {

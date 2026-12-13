@@ -1,0 +1,289 @@
+// Local regularity lemmas for the declarative equality rules. These
+// reconstruct both endpoints without invoking the algorithmic checker.
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import k0_spec;
+import k0_exec;
+import k0_batch;
+import k0_lift;
+import k0_scope;
+import k0_weaken;
+import k0_inversion;
+import k0_subst;
+import k0_substitution;
+import k0_subst_cong;
+
+fn K0Endpoints(env: List<Option<K0Decl>>, ctx: List<K0Expr>, t, a, b: K0Expr) → Type {
+    K0HasType(env, ctx, a, t) ∧ K0HasType(env, ctx, b, t)
+}
+
+theorem k0_endpoints(env: List<Option<K0Decl>>, ctx: List<K0Expr>, t, a, b, ty, x, y: K0Expr,
+    et: t = ty, ea: a = x, eb: b = y, hx: K0HasType(env, ctx, x, ty), hy: K0HasType(env, ctx, y, ty)):
+    K0Endpoints(env, ctx, t, a, b) {
+    j(sym(et), λ u _ => K0Endpoints(env, ctx, u, a, b),
+        ⟨j(sym(ea), λ z _ => K0HasType(env, ctx, z, ty), hx), j(sym(eb), λ z _ => K0HasType(env, ctx, z, ty), hy)⟩)
+}
+
+// Delta supplies an empty-context typing. Extend it one binder at a time,
+// using closedness of both the declaration type and its body.
+theorem k0_closed_in_ctx(env: List<Option<K0Decl>>, closed: K0EnvClosed(env),
+    e, t: K0Expr, he: k0_loose_bvars(e) = 0, ht: k0_loose_bvars(t) = 0, h: K0HasType(env, Nil, e, t), n: Nat):
+    (ctx: List<K0Expr>) → K0Valid(n, env, ctx, JCtxWF) → K0HasType(env, ctx, e, t) {
+    match n {
+        Zero => λ _ p => false_elim(p),
+        Succ(k) => λ ctx p => match p {
+            CWNil(eq) => j(sym(eq), λ c _ => K0HasType(env, c, e, t), h),
+            CWCons(base, d, _, eq, wf, _) => {
+                have prev = k0_closed_in_ctx(env, closed, e, t, he, ht, h, k, base, wf);
+                have w = j(eq, λ c _ => K0CtxWF(env, c), Exists(Succ(k), p));
+                have hw = k0_weaken_has_type(env, closed, base, d, e, t, prev, w);
+                j(sym(eq), λ c _ => K0HasType(env, c, e, t),
+                    rewrite(sym(k0_lift_closed(e, 0, he)), sym(k0_lift_closed(t, 0, ht)), hw))
+            },
+        },
+    }
+}
+
+theorem k0_reg_equiv(env: List<Option<K0Decl>>, closed: K0EnvClosed(env),
+    ctx: List<K0Expr>, t, a, b: K0Expr, n: Nat,
+    ih: (u, x, y: K0Expr) → K0Valid(n, env, ctx, JDefEq(u, x, y)) → K0Endpoints(env, ctx, u, x, y),
+    step: DefEqEquivStep(env, K0Valid(n, env), ctx, t, a, b)): K0Endpoints(env, ctx, t, a, b) {
+    match step {
+        DERefl(eq, h) => ⟨Exists(n, h), j(eq, λ x _ => K0HasType(env, ctx, x, t), Exists(n, h))⟩,
+        DESymm(h) => {
+            have p = ih(t, b, a, h);
+            ⟨p.right, p.left⟩
+        },
+        DETrans(mid, h1, h2) => ⟨ih(t, a, mid, h1).left, ih(t, mid, b, h2).right⟩,
+        DEConv(u, h, eq) => {
+            have p = ih(u, a, b, h);
+            ⟨k0_has_type_conv(env, ctx, a, u, t, p.left, Exists(n, eq)),
+             k0_has_type_conv(env, ctx, b, u, t, p.right, Exists(n, eq))⟩
+        },
+        DEDelta(i, d, et, ea, wf, get, body, ok) => {
+            have p = closed(i, d, get);
+            k0_endpoints(env, ctx, t, a, b, d.ty, K0Const(i), b, et, ea, refl,
+                k0_has_type_const(env, ctx, i, d, Exists(n, wf), get),
+                k0_closed_in_ctx(env, closed, b, d.ty, p.right(b, body), p.left, Exists(n, ok), n, ctx, wf))
+        },
+        DEBetaApp(d, et, ea, eb, hd, he, hx) => {
+            let f = K0Lam(d.dom, d.body);
+            have hf = k0_has_type_lam(env, ctx, d.dom, d.body, d.cod, d.l1, Exists(n, hd), Exists(n, he));
+            k0_endpoints(env, ctx, t, a, b, k0_subst(d.cod, d.arg), K0App(f, d.arg), k0_subst(d.body, d.arg), et, ea, eb,
+                k0_has_type_app(env, ctx, f, d.arg, d.dom, d.cod, hf, Exists(n, hx)),
+                k0_subst_has_type(env, closed, ctx, d.dom, d.body, d.cod, d.arg, Exists(n, he), Exists(n, hx)))
+        },
+    }
+}
+
+theorem k0_reg_eta(env: List<Option<K0Decl>>, ctx: List<K0Expr>, t, a, b: K0Expr, n: Nat,
+    step: DefEqEtaStep(env, K0Valid(n, env), ctx, t, a, b)): K0Endpoints(env, ctx, t, a, b) {
+    match step {
+        DEUnitEta(_, et, ha, hb) => j(sym(et), λ u _ => K0Endpoints(env, ctx, u, a, b), ⟨Exists(n, ha), Exists(n, hb)⟩),
+        DESEqIrr(_, _, _, et, ha, hb) => j(sym(et), λ u _ => K0Endpoints(env, ctx, u, a, b), ⟨Exists(n, ha), Exists(n, hb)⟩),
+        DESEmptyIrr(_, et, ha, hb) => j(sym(et), λ u _ => K0Endpoints(env, ctx, u, a, b), ⟨Exists(n, ha), Exists(n, hb)⟩),
+        DESquashIrr(_, et, ha, hb) => j(sym(et), λ u _ => K0Endpoints(env, ctx, u, a, b), ⟨Exists(n, ha), Exists(n, hb)⟩),
+        DEPiEta(_, _, _, et, _, ha, hb, _) => j(sym(et), λ u _ => K0Endpoints(env, ctx, u, a, b), ⟨Exists(n, ha), Exists(n, hb)⟩),
+        DESigmaEta(_, _, _, _, et, _, _, ha, hb, _, _) => j(sym(et), λ u _ => K0Endpoints(env, ctx, u, a, b), ⟨Exists(n, ha), Exists(n, hb)⟩),
+    }
+}
+
+// For a sorted family, application congruence needs only validity of the
+// result sort. In particular it does not need the regularity of its input
+// equality, which could be as deep as the rule currently being checked.
+theorem k0_regular_family(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), valid: K0SortValidity(env),
+    ctx: List<K0Expr>, d, m, x, y: K0Expr, l: Nat, hm: K0HasType(env, k0_ctx_push(ctx, d), m, K0Sort(l)),
+    hx: K0HasType(env, ctx, x, d), hy: K0HasType(env, ctx, y, d), eq: K0DefEq(env, ctx, d, x, y)):
+    K0DefEqTy(env, ctx, k0_subst(m, x), k0_subst(m, y)) {
+    have h = k0_subst_has_type(env, closed, ctx, d, m, K0Sort(l), x, hm, hx);
+    k0_def_eq_ty_of_sort(env, ctx, l, k0_subst(m, x), k0_subst(m, y),
+        k0_subst_val_cong(env, ctx, d, m, K0Sort(l), x, y, hx, hy, eq, hm, valid(ctx, k0_subst(m, x), l, h)))
+}
+
+theorem k0_pair_fst(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a, b, p: K0Expr,
+    hp: K0HasType(env, ctx, p, K0Sigma(a, b))): K0HasType(env, ctx, K0Fst(p), a) {
+    Exists(Succ(hp.witness), HTPairUnit(HTFst(p, a, b, refl, refl, hp.proof)))
+}
+
+theorem k0_pair_snd(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a, b, p: K0Expr,
+    hp: K0HasType(env, ctx, p, K0Sigma(a, b))): K0HasType(env, ctx, K0Snd(p), k0_subst(b, K0Fst(p))) {
+    Exists(Succ(hp.witness), HTPairUnit(HTSnd(p, a, b, refl, refl, hp.proof)))
+}
+
+// The second projection initially has a type indexed by the first
+// projection. Transport along its beta equality to the stored index.
+theorem k0_snd_at_index(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), valid: K0SortValidity(env),
+    ctx: List<K0Expr>, a, b, p, x: K0Expr, l: Nat,
+    hb: K0HasType(env, k0_ctx_push(ctx, a), b, K0Sort(l)), hp: K0HasType(env, ctx, p, K0Sigma(a, b)),
+    hx: K0HasType(env, ctx, x, a), eq: K0DefEq(env, ctx, a, K0Fst(p), x)):
+    K0HasType(env, ctx, K0Snd(p), k0_subst(b, x)) {
+    have hf = k0_pair_fst(env, ctx, a, b, p, hp);
+    k0_has_type_conv(env, ctx, K0Snd(p), k0_subst(b, K0Fst(p)), k0_subst(b, x),
+        k0_pair_snd(env, ctx, a, b, p, hp), k0_regular_family(env, closed, valid, ctx, a, b, K0Fst(p), x, l, hb, hf, hx, eq))
+}
+
+theorem k0_reg_pair(env: List<Option<K0Decl>>,
+    ctx: List<K0Expr>, d: K0PairData, n: Nat,
+    ha: K0Valid(n, env, ctx, JHasType(d.aT, K0Sort(d.l1))),
+    hb: K0Valid(n, env, k0_ctx_push(ctx, d.aT), JHasType(d.bT, K0Sort(d.l2))),
+    hx: K0Valid(n, env, ctx, JHasType(d.x, d.aT)), hy: K0Valid(n, env, ctx, JHasType(d.y, k0_subst(d.bT, d.x)))):
+    K0HasType(env, ctx, K0Pair(d.aT, d.bT, d.x, d.y), K0Sigma(d.aT, d.bT)) {
+    Exists(Succ(n), HTPairUnit(HTPair(d, refl, refl, ha, hb, hx, hy)))
+}
+
+theorem k0_reg_beta_fst(env: List<Option<K0Decl>>,
+    ctx: List<K0Expr>, d: K0PairData, n: Nat,
+    ha: K0Valid(n, env, ctx, JHasType(d.aT, K0Sort(d.l1))),
+    hb: K0Valid(n, env, k0_ctx_push(ctx, d.aT), JHasType(d.bT, K0Sort(d.l2))),
+    hx: K0Valid(n, env, ctx, JHasType(d.x, d.aT)), hy: K0Valid(n, env, ctx, JHasType(d.y, k0_subst(d.bT, d.x)))):
+    K0DefEq(env, ctx, d.aT, K0Fst(K0Pair(d.aT, d.bT, d.x, d.y)), d.x) {
+    Exists(Succ(n), DERule(DEBetaNat(DEBetaFst(d, refl, refl, refl, ha, hb, hx, hy))))
+}
+
+theorem k0_reg_snd(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), valid: K0SortValidity(env),
+    ctx: List<K0Expr>, d: K0PairData, n: Nat,
+    ha: K0Valid(n, env, ctx, JHasType(d.aT, K0Sort(d.l1))),
+    hb: K0Valid(n, env, k0_ctx_push(ctx, d.aT), JHasType(d.bT, K0Sort(d.l2))),
+    hx: K0Valid(n, env, ctx, JHasType(d.x, d.aT)), hy: K0Valid(n, env, ctx, JHasType(d.y, k0_subst(d.bT, d.x)))):
+    K0HasType(env, ctx, K0Snd(K0Pair(d.aT, d.bT, d.x, d.y)), k0_subst(d.bT, d.x)) {
+    let p = K0Pair(d.aT, d.bT, d.x, d.y);
+    have hp = k0_reg_pair(env, ctx, d, n, ha, hb, hx, hy);
+    have eq = k0_reg_beta_fst(env, ctx, d, n, ha, hb, hx, hy);
+    k0_snd_at_index(env, closed, valid, ctx, d.aT, d.bT, p, d.x, d.l2, Exists(n, hb), hp, Exists(n, hx), eq)
+}
+
+// Substituting the predecessor and recursive result into the step
+// specializes the motive to the successor of the predecessor.
+theorem k0_nat_step_subst(m, x, y: K0Expr):
+    k0_subst2(k0_subst(k0_lift(m, 2, 1), K0Succ(K0Var(1))), x, y) = k0_subst(m, K0Succ(x)) {
+    let a = k0_lift(m, 1, 1);
+    let b = K0Succ(k0_lift(x, 1, 0));
+    have drop: (k0_subst_at(k0_lift(m, 2, 1), x, 2) = a) =
+        trans(cong_fn<K0Expr, K0Expr>(λ e => k0_subst_at(e, x, 2), sym(k0_lift_twice(m, 1))),
+            trans(k0_sa_lift(a, x, 1, 1, 1, Nat::le_refl(1)),
+                cong_fn<K0Expr, K0Expr>(λ e => k0_lift(e, 1, 1), k0_sa_cancel(m, x, 1))));
+    have first = trans(k0_sa_subst(k0_lift(m, 2, 1), K0Succ(K0Var(1)), x, 1),
+        cong_fn<K0Expr, K0Expr>(λ e => k0_subst(e, b), drop));
+    trans(cong_fn<K0Expr, K0Expr>(λ e => k0_subst(e, y), first),
+        trans(k0_sa_subst(a, b, y, 0),
+            k0_cong2(k0_subst, k0_subst_at(a, y, 1), m, k0_subst(b, y), K0Succ(x),
+                k0_sa_cancel(m, y, 1), cong_fn<K0Expr, K0Expr>(K0Succ, k0_subst_lift_cancel(x, y)))))
+}
+
+theorem k0_reg_nat_step(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), ctx: List<K0Expr>, m, st, x, y: K0Expr,
+    h: K0HasType(env, k0_ctx_push(k0_ctx_push(ctx, K0Nat), m), st, k0_subst(k0_lift(m, 2, 1), K0Succ(K0Var(1)))),
+    hx: K0HasType(env, ctx, x, K0Nat), hy: K0HasType(env, ctx, y, k0_subst(m, x))):
+    K0HasType(env, ctx, k0_subst2(st, x, y), k0_subst(m, K0Succ(x))) {
+    let src = k0_ctx_push(k0_ctx_push(ctx, K0Nat), m);
+    let t = k0_subst(k0_lift(m, 2, 1), K0Succ(K0Var(1)));
+    have hs = k0_subst_has_type_at(env, closed, src, x, hx.witness, 1, hx.proof, st, t, h);
+    j(k0_nat_step_subst(m, x, y), λ u _ => K0HasType(env, ctx, k0_subst2(st, x, y), u),
+        k0_subst_has_type(env, closed, ctx, k0_subst(m, x), k0_subst_at(st, x, 1), k0_subst_at(t, x, 1), y, hs, hy))
+}
+
+theorem k0_reg_nat_lit(env: List<Option<K0Decl>>, ctx: List<K0Expr>, n: Nat, wf: K0CtxWF(env, ctx)):
+    K0HasType(env, ctx, K0NatLit(n), K0Nat) {
+    Exists(Succ(wf.witness), HTNatId(HTNatLit(n, refl, refl, wf.proof)))
+}
+
+theorem k0_reg_pred(env: List<Option<K0Decl>>, ctx: List<K0Expr>, n: Nat, wf: K0CtxWF(env, ctx)):
+    K0HasType(env, ctx, k0_nat_lit_pred(n), K0Nat) {
+    match k0_nat_eqb(n, 1) as λ b => K0HasType(env, ctx, if b { K0Zero } else { K0NatLit(n - 1) }, K0Nat) {
+        True => k0_has_type_zero(env, ctx, wf),
+        False => k0_reg_nat_lit(env, ctx, n - 1, wf),
+    }
+}
+
+theorem k0_reg_nat_elim(env: List<Option<K0Decl>>, ctx: List<K0Expr>, d: K0ElimNatData, n: Nat,
+    hm: K0Valid(n, env, k0_ctx_push(ctx, K0Nat), JHasType(d.m, K0Sort(d.lm))),
+    hb: K0Valid(n, env, ctx, JHasType(d.base, k0_subst(d.m, K0Zero))),
+    ht: K0Valid(n, env, k0_ctx_push(k0_ctx_push(ctx, K0Nat), d.m), JHasType(d.st, k0_subst(k0_lift(d.m, 2, 1), K0Succ(K0Var(1))))),
+    x: K0Expr, hx: K0HasType(env, ctx, x, K0Nat)):
+    K0HasType(env, ctx, K0ElimNat(d.m, d.base, d.st, x), k0_subst(d.m, x)) {
+    let k = n.max(hx.witness);
+    have le = Nat::le_max_l(n, hx.witness);
+    Exists(k + 1, HTNatId(HTElimNat(K0ElimNatData(d.m, d.base, d.st, x, d.lm, d.n), refl, refl,
+        k0_valid_mono(env, n, k, le, k0_ctx_push(ctx, K0Nat), JHasType(d.m, K0Sort(d.lm)), hm),
+        k0_valid_mono(env, n, k, le, ctx, JHasType(d.base, k0_subst(d.m, K0Zero)), hb),
+        k0_valid_mono(env, n, k, le, k0_ctx_push(k0_ctx_push(ctx, K0Nat), d.m),
+            JHasType(d.st, k0_subst(k0_lift(d.m, 2, 1), K0Succ(K0Var(1)))), ht),
+        k0_valid_mono(env, hx.witness, k, Nat::le_max_r(n, hx.witness), ctx, JHasType(x, K0Nat), hx.proof))))
+}
+
+theorem k0_reg_iota_lit_zero(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), valid: K0SortValidity(env),
+    ctx: List<K0Expr>, t, a, b: K0Expr, n: Nat, d: K0ElimNatData,
+    hm: K0Valid(n, env, k0_ctx_push(ctx, K0Nat), JHasType(d.m, K0Sort(d.lm))),
+    hb: K0Valid(n, env, ctx, JHasType(d.base, k0_subst(d.m, K0Zero))),
+    hs: K0Valid(n, env, k0_ctx_push(k0_ctx_push(ctx, K0Nat), d.m), JHasType(d.st, k0_subst(k0_lift(d.m, 2, 1), K0Succ(K0Var(1))))),
+    et: t = k0_subst(d.m, K0NatLit(0)), ea: a = K0ElimNat(d.m, d.base, d.st, K0NatLit(0)), eb: b = d.base): K0Endpoints(env, ctx, t, a, b) {
+    let y = K0NatLit(0);
+    have wf = k0_ctx_wf_of_has_type(env, ctx, d.base, k0_subst(d.m, K0Zero), Exists(n, hb));
+    have hy = k0_reg_nat_lit(env, ctx, 0, wf);
+    have eq: K0DefEq(env, ctx, K0Nat, y, K0Zero) = Exists(Succ(wf.witness), DERule(DEBetaNat(DENatLitZero(refl, refl, refl, wf.proof))));
+    have conv = k0_regular_family(env, closed, valid, ctx, K0Nat, d.m, K0Zero, y, d.lm, Exists(n, hm),
+        k0_has_type_zero(env, ctx, wf), hy, k0_def_eq_symm(env, ctx, K0Nat, y, K0Zero, eq));
+    k0_endpoints(env, ctx, t, a, b, k0_subst(d.m, y), K0ElimNat(d.m, d.base, d.st, y), d.base, et, ea, eb,
+        k0_reg_nat_elim(env, ctx, d, n, hm, hb, hs, y, hy),
+        k0_has_type_conv(env, ctx, d.base, k0_subst(d.m, K0Zero), k0_subst(d.m, y), Exists(n, hb), conv))
+}
+
+theorem k0_reg_iota_lit_succ(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), valid: K0SortValidity(env),
+    ctx: List<K0Expr>, t, a, b: K0Expr, n: Nat, d: K0ElimNatData, nz: 0 < d.n,
+    hm: K0Valid(n, env, k0_ctx_push(ctx, K0Nat), JHasType(d.m, K0Sort(d.lm))),
+    hb: K0Valid(n, env, ctx, JHasType(d.base, k0_subst(d.m, K0Zero))),
+    hs: K0Valid(n, env, k0_ctx_push(k0_ctx_push(ctx, K0Nat), d.m), JHasType(d.st, k0_subst(k0_lift(d.m, 2, 1), K0Succ(K0Var(1))))),
+    et: t = k0_subst(d.m, K0NatLit(d.n)), ea: a = K0ElimNat(d.m, d.base, d.st, K0NatLit(d.n)),
+    eb: b = k0_subst2(d.st, k0_nat_lit_pred(d.n), K0ElimNat(d.m, d.base, d.st, k0_nat_lit_pred(d.n)))): K0Endpoints(env, ctx, t, a, b) {
+    let x = k0_nat_lit_pred(d.n);
+    let y = K0NatLit(d.n);
+    let z = K0ElimNat(d.m, d.base, d.st, x);
+    let r = k0_subst2(d.st, x, z);
+    have wf = k0_ctx_wf_of_has_type(env, ctx, d.base, k0_subst(d.m, K0Zero), Exists(n, hb));
+    have hx = k0_reg_pred(env, ctx, d.n, wf);
+    have hy = k0_reg_nat_lit(env, ctx, d.n, wf);
+    have hz = k0_reg_nat_elim(env, ctx, d, n, hm, hb, hs, x, hx);
+    have hr = k0_reg_nat_step(env, closed, ctx, d.m, d.st, x, z, Exists(n, hs), hx, hz);
+    have eq: K0DefEq(env, ctx, K0Nat, y, K0Succ(x)) =
+        Exists(Succ(wf.witness), DERule(DEBetaNat(DENatLitSucc(d.n, nz, refl, refl, refl, wf.proof))));
+    have conv = k0_regular_family(env, closed, valid, ctx, K0Nat, d.m, K0Succ(x), y, d.lm, Exists(n, hm),
+        k0_has_type_succ(env, ctx, x, hx), hy, k0_def_eq_symm(env, ctx, K0Nat, y, K0Succ(x), eq));
+    k0_endpoints(env, ctx, t, a, b, k0_subst(d.m, y), K0ElimNat(d.m, d.base, d.st, y), r, et, ea, eb,
+        k0_reg_nat_elim(env, ctx, d, n, hm, hb, hs, y, hy),
+        k0_has_type_conv(env, ctx, r, k0_subst(d.m, K0Succ(x)), k0_subst(d.m, y), hr, conv))
+}
+
+// Both literal rules change the index of the motive. The conversion
+// runs from the constructor form back to the literal.
+theorem k0_reg_beta_nat(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), valid: K0SortValidity(env),
+    ctx: List<K0Expr>, t, a, b: K0Expr, n: Nat,
+    step: DefEqBetaNatStep(env, K0Valid(n, env), ctx, t, a, b)): K0Endpoints(env, ctx, t, a, b) {
+    match step {
+        DEBetaFst(d, et, ea, eb, h1, h2, h3, h4) => {
+            let p = K0Pair(d.aT, d.bT, d.x, d.y);
+            have hp = k0_reg_pair(env, ctx, d, n, h1, h2, h3, h4);
+            k0_endpoints(env, ctx, t, a, b, d.aT, K0Fst(p), d.x, et, ea, eb,
+                k0_pair_fst(env, ctx, d.aT, d.bT, p, hp), Exists(n, h3))
+        },
+        DEBetaSnd(d, et, ea, eb, h1, h2, h3, h4) =>
+            k0_endpoints(env, ctx, t, a, b, k0_subst(d.bT, d.x), K0Snd(K0Pair(d.aT, d.bT, d.x, d.y)), d.y, et, ea, eb,
+                k0_reg_snd(env, closed, valid, ctx, d, n, h1, h2, h3, h4), Exists(n, h4)),
+        DENatLitZero(et, ea, eb, wf) =>
+            k0_endpoints(env, ctx, t, a, b, K0Nat, K0NatLit(0), K0Zero, et, ea, eb,
+                k0_reg_nat_lit(env, ctx, 0, Exists(n, wf)), k0_has_type_zero(env, ctx, Exists(n, wf))),
+        DENatLitSucc(i, _, et, ea, eb, wf) =>
+            k0_endpoints(env, ctx, t, a, b, K0Nat, K0NatLit(i), K0Succ(k0_nat_lit_pred(i)), et, ea, eb,
+                k0_reg_nat_lit(env, ctx, i, Exists(n, wf)), k0_has_type_succ(env, ctx, k0_nat_lit_pred(i), k0_reg_pred(env, ctx, i, Exists(n, wf)))),
+        DEIotaNatZero(d, et, ea, eb, hm, hb, hs) => {
+            have wf = k0_ctx_wf_of_has_type(env, ctx, d.base, k0_subst(d.m, K0Zero), Exists(n, hb));
+            k0_endpoints(env, ctx, t, a, b, k0_subst(d.m, K0Zero), K0ElimNat(d.m, d.base, d.st, K0Zero), d.base, et, ea, eb,
+                k0_reg_nat_elim(env, ctx, d, n, hm, hb, hs, K0Zero, k0_has_type_zero(env, ctx, wf)), Exists(n, hb))
+        },
+        DEIotaNatLitZero(d, et, ea, eb, hm, hb, hs) =>
+            k0_reg_iota_lit_zero(env, closed, valid, ctx, t, a, b, n, d, hm, hb, hs, et, ea, eb),
+        DEIotaNatLitSucc(d, nz, et, ea, eb, hm, hb, hs) =>
+            k0_reg_iota_lit_succ(env, closed, valid, ctx, t, a, b, n, d, nz, hm, hb, hs, et, ea, eb),
+    }
+}

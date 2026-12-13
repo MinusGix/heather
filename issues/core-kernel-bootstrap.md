@@ -5,7 +5,7 @@ labels: [kernel,metatheory,design]
 area: kernel
 milestone: [none]
 created: 2026-12-05
-updated: 2026-12-10
+updated: 2026-12-12
 ---
 
 ## Log
@@ -58,3 +58,7 @@ updated: 2026-12-10
   - Pure zero-axiom algorithmic-to-declarative metatheory `lib/c0/k0_alg.hthr` (`613/613` Rust↔Lean `diff = 0` under `--max-level 3`).
   - All checker modules (`k0_5_{arena,core,conv,check,check_env}`) ported to `c0_high`, proved sound via `c0_high_hoare`, and composed on `k0_5_elf_prog()` in `lib/c0/k0_5_elf_sound.hthr` (`k0_5_elf_sound`, `k0_5_elf_sound_le3`, `k0_5_elf_binary_complete`: `no axioms`, `4,289/4,289` exported with `0` refused; ELF code/BSS/memory bridge `1,554/1,554` Rust↔Lean `diff = 0`).
   - Follow-up issues filed: [[k0-lazy-delta-and-head-congruence]], [[k0-5-whnf-conv-cache-and-fuel]], [[k0-5-check-env-cold-cache-and-start-syscall]], [[c0-high-hoare-vcgen-tactic]], [[k0-bytes-level-whole-verification]].
+- 2026-12-12: Removed both substitution congruence fields and `supf_cs_conv`, leaving 14. [Local regularity proofs](../docs/kernel/k0-metatheory.md#regularity-in-progress) cover three of the eight rule groups. Fixed a model mismatch in which `Unit(max + 1)` could be typed at an invalid sort. The four affected primitive typing and inference rules now consume word bounds. The machine proof derives them from the arena. [Strict replay](../docs/kernel/k0-metatheory.md#focused-replay) checked all four focused exports in Rust and Lean. The original seven-root replay predates the level fix.
+- 2026-12-12: Typed substitution, context conversion and five applications removed eight more fields from `K0AlgMeta`, leaving 17. The [strict level-3 replays](../docs/kernel/k0-metatheory.md#focused-replay) agreed in Rust and Lean on 491/491 structural and 850/850 algorithmic declarations. The native checker verified 491/491 and 836/850 on the same inputs.
+- 2026-12-12: Proved prefix transport, declaration closedness and weakening at arbitrary depth in Heather. Removed weakening and four branch formation requirements from `K0AlgMeta`, leaving 25. The [strict level-3 replays](../docs/kernel/k0-metatheory.md#focused-replay) agreed in Rust and Lean on all 432 structural and 777 algorithmic declarations. The closures overlap.
+- 2026-12-12: Reduced the Heather `K0AlgMeta` premise from 71 to 30 fields. The [proof inventory](../docs/kernel/k0-metatheory.md) maps the remaining fields to Lean. Both independent checkers accepted the two revised algorithmic environment roots and their dependencies (690/690, strict level 3, identical lists). The earlier seven-root replay covers the preceding machine-code proof snapshot.

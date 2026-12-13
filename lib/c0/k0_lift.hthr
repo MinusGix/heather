@@ -1,0 +1,254 @@
+// Algebra for inserting one binder at an arbitrary cutoff. A traversal
+// square reduces each commutation law to a calculation on variables.
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import k0_spec;
+import k0_exec;
+import k0_batch;
+
+theorem k0_traverse_square(f, g, r, s: Nat → Nat → K0Expr,
+    h: (d, i: Nat) → k0_traverse(f, g(d, i), d) = k0_traverse(r, s(d, i), d), e: K0Expr):
+    k0_traverse(f, k0_traverse(g, e, 0), 0) = k0_traverse(r, k0_traverse(s, e, 0), 0) {
+    let both = λ (d: Nat) (i: Nat) => k0_traverse(r, s(d, i), d);
+    trans(k0_traverse_comp(f, g, both, h, e, 0), sym(k0_traverse_comp(r, s, both, λ _ _ => refl, e, 0)))
+}
+
+theorem k0_lift_traverse(e: K0Expr, k, c: Nat):
+    k0_lift(e, k, c) = k0_traverse(lift_var(k, c), e, 0) {
+    trans(cong_fn<Nat, K0Expr>(λ x => k0_lift(e, k, x), sym(Nat::add_left_zero(c))), k0_lift_eq_traverse(e, k, c, 0))
+}
+
+theorem k0_lift_var_lt(k, c, d, i: Nat, h: i < d + c): lift_var(k, c, d, i) = K0Var(i) {
+    j(sym(k0_nat_ltb_true_of_lt(i, d + c, h)), λ b _ => ((if b { K0Var(i) } else { K0Var(i + k) }) = K0Var(i)), refl)
+}
+
+theorem k0_lift_var_ge(k, c, d, i: Nat, h: d + c <= i): lift_var(k, c, d, i) = K0Var(i + k) {
+    j(sym(k0_nat_ltb_false_of_le(i, d + c, h)), λ b _ => ((if b { K0Var(i) } else { K0Var(i + k) }) = K0Var(i + k)), refl)
+}
+
+theorem k0_lift_comm_var(b, a, c: Nat, ac: a <= c, d, i: Nat):
+    k0_traverse(lift_var(1, c + b), lift_var(b, a, d, i), d) =
+    k0_traverse(lift_var(b, a), lift_var(1, c, d, i), d) {
+    let f = λ (e: K0Expr) => k0_traverse(lift_var(1, c + b), e, d);
+    let g = λ (e: K0Expr) => k0_traverse(lift_var(b, a), e, d);
+    have le = Nat::add_le_mono_l(d, a, c, ac);
+    match Nat::lt_or_ge(i, d + a) {
+        Inl(lt) => {
+            have ic = Nat::lt_of_lt_of_le(i, d + a, d + c, lt, le);
+            have ib = Nat::lt_of_lt_of_le(i, d + c, d + (c + b), ic, Nat::add_le_mono_l(d, c, c + b, Nat::le_add_l(c, b)));
+            trans(trans(cong_fn<K0Expr, K0Expr>(f, k0_lift_var_lt(b, a, d, i, lt)), k0_lift_var_lt(1, c + b, d, i, ib)),
+                sym(trans(cong_fn<K0Expr, K0Expr>(g, k0_lift_var_lt(1, c, d, i, ic)), k0_lift_var_lt(b, a, d, i, lt))))
+        },
+        Inr(ge) => {
+            have sh = cong_fn<K0Expr, K0Expr>(f, k0_lift_var_ge(b, a, d, i, ge));
+            match Nat::lt_or_ge(i, d + c) {
+                Inl(lt) => {
+                    have ib: i + b < d + (c + b) =
+                        j(Nat::add_assoc(d, c, b), λ x _ => i + b < x,
+                            j(Nat::add_comm(1, b), λ x _ => i + x <= (d + c) + b,
+                                j(Nat::add_assoc(i, 1, b), λ x _ => x <= (d + c) + b,
+                                    Nat::add_le_mono_r(b, i + 1, d + c, lt))));
+                    trans(trans(sh, k0_lift_var_lt(1, c + b, d, i + b, ib)),
+                        sym(trans(cong_fn<K0Expr, K0Expr>(g, k0_lift_var_lt(1, c, d, i, lt)), k0_lift_var_ge(b, a, d, i, ge))))
+                },
+                Inr(gc) => {
+                    have ib: d + (c + b) <= i + b =
+                        j(Nat::add_assoc(d, c, b), λ x _ => x <= i + b, Nat::add_le_mono_r(b, d + c, i, gc));
+                    have comm = trans(Nat::add_assoc(i, b, 1),
+                        trans(cong_fn<Nat, Nat>(λ x => i + x, Nat::add_comm(b, 1)), sym(Nat::add_assoc(i, 1, b))));
+                    trans(trans(sh, k0_lift_var_ge(1, c + b, d, i + b, ib)),
+                        trans(cong_fn<Nat, K0Expr>(K0Var, comm),
+                            sym(trans(cong_fn<K0Expr, K0Expr>(g, k0_lift_var_ge(1, c, d, i, gc)),
+                                k0_lift_var_ge(b, a, d, i + 1, Nat::le_succ_r(d + a, i, ge))))))
+                },
+            }
+        },
+    }
+}
+
+theorem k0_lift_comm(e: K0Expr, b, a, c: Nat, ac: a <= c):
+    k0_lift(k0_lift(e, b, a), 1, c + b) = k0_lift(k0_lift(e, 1, c), b, a) {
+    have lhs = trans(k0_lift_traverse(k0_lift(e, b, a), 1, c + b),
+        cong_fn<K0Expr, K0Expr>(λ x => k0_traverse(lift_var(1, c + b), x, 0), k0_lift_traverse(e, b, a)));
+    have rhs = trans(k0_lift_traverse(k0_lift(e, 1, c), b, a),
+        cong_fn<K0Expr, K0Expr>(λ x => k0_traverse(lift_var(b, a), x, 0), k0_lift_traverse(e, 1, c)));
+    trans(lhs, trans(k0_traverse_square(lift_var(1, c + b), lift_var(b, a), lift_var(b, a), lift_var(1, c),
+        k0_lift_comm_var(b, a, c, ac), e), sym(rhs)))
+}
+
+theorem k0_sa_lt(v: K0Expr, s, d, i: Nat, h: i < d + s): sa_var(v, s, d, i) = K0Var(i) {
+    let t = d + s;
+    j(sym(k0_nat_eqb_false_of_lt(i, t, h)),
+        λ b _ => ((if b { k0_lift(v, t, 0) } else { if k0_nat_ltb(t, i) { K0Var(i - 1) } else { K0Var(i) } }) = K0Var(i)),
+        j(sym(k0_nat_ltb_false_of_le(t, i, Nat::le_trans(i, i + 1, t, Nat::le_add_l(i, 1), h))),
+            λ b _ => ((if b { K0Var(i - 1) } else { K0Var(i) }) = K0Var(i)), refl))
+}
+
+theorem k0_sa_eq(v: K0Expr, s, d: Nat): sa_var(v, s, d, d + s) = k0_lift(v, d + s, 0) {
+    let t = d + s;
+    j(sym(k0_batch_eqb_refl(t)),
+        λ b _ => ((if b { k0_lift(v, t, 0) } else { if k0_nat_ltb(t, t) { K0Var(t - 1) } else { K0Var(t) } }) = k0_lift(v, t, 0)), refl)
+}
+
+theorem k0_sa_gt(v: K0Expr, s, d, i: Nat, h: d + s < i): sa_var(v, s, d, i) = K0Var(i - 1) {
+    let t = d + s;
+    have ne: (k0_nat_eqb(i, t) = False) =
+        match k0_nat_eqb(i, t) as λ b => (k0_nat_eqb(i, t) = b) → b = False {
+            True => λ eq => false_elim(Nat::lt_irrefl(t, j(k0_batch_eq_of_eqb(i, t, eq), λ x _ => t < x, h))),
+            False => λ _ => refl,
+        }(refl);
+    j(sym(ne), λ b _ => ((if b { k0_lift(v, t, 0) } else { if k0_nat_ltb(t, i) { K0Var(i - 1) } else { K0Var(i) } }) = K0Var(i - 1)),
+        j(sym(k0_nat_ltb_true_of_lt(t, i, h)), λ b _ => ((if b { K0Var(i - 1) } else { K0Var(i) }) = K0Var(i - 1)), refl))
+}
+
+// The substitution target lies below the inserted binder. At equality
+// the two lifts of the replacement commute. Above the target the index
+// decreases, so the insertion cutoff decreases by one as well.
+theorem k0_lift_subst_var(v: K0Expr, c, s, d, i: Nat):
+    k0_traverse(lift_var(1, c + s), sa_var(v, s, d, i), d) =
+    k0_traverse(sa_var(k0_lift(v, 1, c), s), lift_var(1, c + s + 1, d, i), d) {
+    let t = d + s;
+    let u = d + (c + s);
+    let w = k0_lift(v, 1, c);
+    let f = λ (e: K0Expr) => k0_traverse(lift_var(1, c + s), e, d);
+    let g = λ (e: K0Expr) => k0_traverse(sa_var(w, s), e, d);
+    have le: t <= u = Nat::add_le_mono_l(d, s, c + s, Nat::le_add_r(c, s));
+    match Nat::lt_or_ge(i, t) {
+        Inl(lt) => {
+            have iu = Nat::lt_of_lt_of_le(i, t, u, lt, le);
+            trans(trans(cong_fn<K0Expr, K0Expr>(f, k0_sa_lt(v, s, d, i, lt)), k0_lift_var_lt(1, c + s, d, i, iu)),
+                sym(trans(cong_fn<K0Expr, K0Expr>(g, k0_lift_var_lt(1, c + s + 1, d, i, Nat::le_succ_r(i + 1, u, iu))),
+                    k0_sa_lt(w, s, d, i, lt))))
+        },
+        Inr(ge) => match Nat::lt_or_ge(t, i) {
+            Inr(le_i) => {
+                have eq = Nat::le_antisym(t, i, ge, le_i);
+                have comm: (k0_lift(k0_lift(v, t, 0), 1, u) = k0_lift(w, t, 0)) =
+                    j(Nat::add_left_comm(c, d, s), λ x _ => k0_lift(k0_lift(v, t, 0), 1, x) = k0_lift(w, t, 0),
+                        k0_lift_comm(v, t, 0, c, trivial));
+                have first = trans(cong_fn<K0Expr, K0Expr>(f, k0_sa_eq(v, s, d)),
+                    trans(sym(k0_lift_eq_traverse(k0_lift(v, t, 0), 1, c + s, d)), comm));
+                have second = trans(cong_fn<K0Expr, K0Expr>(g, k0_lift_var_lt(1, c + s + 1, d, t, le)), k0_sa_eq(w, s, d));
+                j(eq, λ x _ => f(sa_var(v, s, d, x)) = g(lift_var(1, c + s + 1, d, x)), trans(first, sym(second)))
+            },
+            Inl(gt) => {
+                have sh = cong_fn<K0Expr, K0Expr>(f, k0_sa_gt(v, s, d, i, gt));
+                have pred = Nat::sub_add_cancel(1, i, Nat::le_trans(1, t + 1, i, trivial, gt));
+                match Nat::lt_or_ge(i, u + 1) {
+                    Inl(h) => {
+                        have lt: i - 1 < u = j(sym(pred), λ x _ => x <= u, Nat::le_of_add_le_add_r(1, i, u, h));
+                        trans(trans(sh, k0_lift_var_lt(1, c + s, d, i - 1, lt)),
+                            sym(trans(cong_fn<K0Expr, K0Expr>(g, k0_lift_var_lt(1, c + s + 1, d, i, h)), k0_sa_gt(w, s, d, i, gt))))
+                    },
+                    Inr(h) => {
+                        have lo = Nat::le_of_add_le_add_r(1, u, i - 1, j(sym(pred), λ x _ => u + 1 <= x, h));
+                        have left = trans(trans(sh, k0_lift_var_ge(1, c + s, d, i - 1, lo)), cong_fn<Nat, K0Expr>(K0Var, pred));
+                        have right = trans(cong_fn<K0Expr, K0Expr>(g, k0_lift_var_ge(1, c + s + 1, d, i, h)),
+                            k0_sa_gt(w, s, d, i + 1, Nat::le_succ_r(t + 1, i, gt)));
+                        trans(left, sym(trans(right, cong_fn<Nat, K0Expr>(K0Var, Nat::add_sub_cancel(i, 1)))))
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem k0_sa_traverse(e, v: K0Expr, s: Nat):
+    k0_subst_at(e, v, s) = k0_traverse(sa_var(v, s), e, 0) {
+    trans(cong_fn<Nat, K0Expr>(λ x => k0_subst_at(e, v, x), sym(Nat::add_left_zero(s))), k0_subst_at_eq_traverse(e, v, s, 0))
+}
+
+theorem k0_lift_subst_at(e, v: K0Expr, c, s: Nat):
+    k0_lift(k0_subst_at(e, v, s), 1, c + s) =
+    k0_subst_at(k0_lift(e, 1, c + s + 1), k0_lift(v, 1, c), s) {
+    let w = k0_lift(v, 1, c);
+    have lhs = trans(k0_lift_traverse(k0_subst_at(e, v, s), 1, c + s),
+        cong_fn<K0Expr, K0Expr>(λ x => k0_traverse(lift_var(1, c + s), x, 0), k0_sa_traverse(e, v, s)));
+    have rhs = trans(k0_sa_traverse(k0_lift(e, 1, c + s + 1), w, s),
+        cong_fn<K0Expr, K0Expr>(λ x => k0_traverse(sa_var(w, s), x, 0), k0_lift_traverse(e, 1, c + s + 1)));
+    trans(lhs, trans(k0_traverse_square(lift_var(1, c + s), sa_var(v, s), sa_var(w, s), lift_var(1, c + s + 1),
+        k0_lift_subst_var(v, c, s), e), sym(rhs)))
+}
+
+theorem k0_lift_subst2(e, a, b: K0Expr, c: Nat):
+    k0_lift(k0_subst2(e, a, b), 1, c) = k0_subst2(k0_lift(e, 1, c + 2), k0_lift(a, 1, c), k0_lift(b, 1, c)) {
+    trans(k0_lift_subst_at(k0_subst_at(e, a, 1), b, c, 0),
+        cong_fn<K0Expr, K0Expr>(λ x => k0_subst(x, k0_lift(b, 1, c)), k0_lift_subst_at(e, a, c, 1)))
+}
+
+theorem k0_lift_subst3(e, a, b, z: K0Expr, c: Nat):
+    k0_lift(k0_subst3(e, a, b, z), 1, c) =
+    k0_subst3(k0_lift(e, 1, c + 3), k0_lift(a, 1, c), k0_lift(b, 1, c), k0_lift(z, 1, c)) {
+    trans(k0_lift_subst2(k0_subst_at(e, a, 2), b, z, c),
+        cong_fn<K0Expr, K0Expr>(λ x => k0_subst2(x, k0_lift(b, 1, c), k0_lift(z, 1, c)), k0_lift_subst_at(e, a, c, 2)))
+}
+
+// The derived Wf operations introduce local binders of their own.
+theorem k0_lift_vec(l: Nat, e, n: K0Expr, c: Nat):
+    k0_lift(k0_mk_vec(l, e, n), 1, c) = k0_mk_vec(l, k0_lift(e, 1, c), k0_lift(n, 1, c)) {
+    cong_fn<K0Expr, K0Expr>(λ x => K0ElimNat(K0Sort(l), K0Unit(l), K0Sigma(x, K0Var(1)), k0_lift(n, 1, c)),
+        k0_lift_comm(e, 2, 0, c, trivial))
+}
+
+theorem k0_lift_nth(l: Nat, e, n, cs, i: K0Expr, c: Nat):
+    k0_lift(k0_mk_nth(l, e, n, cs, i), 1, c) =
+    k0_mk_nth(l, k0_lift(e, 1, c), k0_lift(n, 1, c), k0_lift(cs, 1, c), k0_lift(i, 1, c)) {
+    let v = k0_lift(e, 1, c);
+    let mot = λ (x: K0Expr) (y: K0Expr) => K0Pi(x, K0Pi(k0_mk_fin(K0Var(1)), y));
+    let base = λ (x: K0Expr) (y: K0Expr) => K0Lam(x, K0Lam(k0_mk_fin(K0Zero), K0ElimEmpty(y, K0Var(0))));
+    let step = λ (x: K0Expr) (y: K0Expr) => K0Lam(x, K0Lam(k0_mk_fin(K0Succ(K0Var(2))),
+        K0Case(y, K0Fst(K0Var(2)), K0App(K0App(K0Var(3), K0Snd(K0Var(2))), K0Var(0)), K0Var(0))));
+    let build = λ (m: K0Expr) (b: K0Expr) (st: K0Expr) => K0App(K0App(K0ElimNat(m, b, st, k0_lift(n, 1, c)),
+        k0_lift(cs, 1, c)), k0_lift(i, 1, c));
+    let a1 = k0_mk_vec(l, k0_lift(e, 1, 0), K0Var(0));
+    let a2 = k0_mk_vec(l, k0_lift(e, 2, 0), K0Succ(K0Var(1)));
+    let a3 = k0_lift(k0_lift(e, 3, 0), 1, c + 3);
+    let a5 = k0_lift(k0_lift(e, 5, 0), 1, c + 5);
+    let b1 = k0_mk_vec(l, k0_lift(v, 1, 0), K0Var(0));
+    let b2 = k0_mk_vec(l, k0_lift(v, 2, 0), K0Succ(K0Var(1)));
+    have h1 = trans(k0_lift_vec(l, k0_lift(e, 1, 0), K0Var(0), c + 1),
+        cong_fn<K0Expr, K0Expr>(λ x => k0_mk_vec(l, x, K0Var(0)), k0_lift_comm(e, 1, 0, c, trivial)));
+    have h2 = trans(k0_lift_vec(l, k0_lift(e, 2, 0), K0Succ(K0Var(1)), c + 2),
+        cong_fn<K0Expr, K0Expr>(λ x => k0_mk_vec(l, x, K0Succ(K0Var(1))), k0_lift_comm(e, 2, 0, c, trivial)));
+    have h3 = k0_lift_comm(e, 3, 0, c, trivial);
+    k0_cong3(build,
+        mot(k0_lift(a1, 1, c + 1), a3), mot(b1, k0_lift(v, 3, 0)),
+        base(k0_lift(k0_mk_vec(l, e, K0Zero), 1, c), a3), base(k0_mk_vec(l, v, K0Zero), k0_lift(v, 3, 0)),
+        step(k0_lift(a2, 1, c + 2), a5), step(b2, k0_lift(v, 5, 0)),
+        k0_cong2(mot, k0_lift(a1, 1, c + 1), b1, a3, k0_lift(v, 3, 0), h1, h3),
+        k0_cong2(base, k0_lift(k0_mk_vec(l, e, K0Zero), 1, c), k0_mk_vec(l, v, K0Zero), a3, k0_lift(v, 3, 0),
+            k0_lift_vec(l, e, K0Zero, c), h3),
+        k0_cong2(step, k0_lift(a2, 1, c + 2), b2, a5, k0_lift(v, 5, 0), h2, k0_lift_comm(e, 5, 0, c, trivial)))
+}
+
+theorem k0_lift_pred(n, c: Nat): k0_lift(k0_nat_lit_pred(n), 1, c) = k0_nat_lit_pred(n) {
+    match k0_nat_eqb(n, 1) as λ b => k0_lift(if b { K0Zero } else { K0NatLit(n - 1) }, 1, c) =
+        (if b { K0Zero } else { K0NatLit(n - 1) }) {
+        True => refl,
+        False => refl,
+    }
+}
+
+theorem k0_lift_subst(e, v: K0Expr, c: Nat):
+    k0_lift(k0_subst(e, v), 1, c) = k0_subst(k0_lift(e, 1, c + 1), k0_lift(v, 1, c)) {
+    k0_lift_subst_at(e, v, c, 0)
+}
+
+// Successive extensions of the same context below c binders.
+theorem k0_lift_twice(e: K0Expr, c: Nat):
+    k0_lift(k0_lift(e, 1, c), 1, c) = k0_lift(e, 2, c) {
+    let f = lift_var(1, c);
+    have hv: ((d, i: Nat) → k0_traverse(f, f(d, i), d) = lift_var(2, c, d, i)) = λ d i =>
+        match Nat::lt_or_ge(i, d + c) {
+            Inl(lt) => trans(cong_fn<K0Expr, K0Expr>(λ a => k0_traverse(f, a, d), k0_lift_var_lt(1, c, d, i, lt)),
+                trans(k0_lift_var_lt(1, c, d, i, lt), sym(k0_lift_var_lt(2, c, d, i, lt)))),
+            Inr(ge) => trans(cong_fn<K0Expr, K0Expr>(λ a => k0_traverse(f, a, d), k0_lift_var_ge(1, c, d, i, ge)),
+                trans(k0_lift_var_ge(1, c, d, i + 1, Nat::le_succ_r(d + c, i, ge)), sym(k0_lift_var_ge(2, c, d, i, ge)))),
+        };
+    trans(k0_lift_traverse(k0_lift(e, 1, c), 1, c),
+        trans(cong_fn<K0Expr, K0Expr>(λ a => k0_traverse(f, a, 0), k0_lift_traverse(e, 1, c)),
+            trans(k0_traverse_comp(f, f, lift_var(2, c), hv, e, 0), sym(k0_lift_traverse(e, 2, c)))))
+}
