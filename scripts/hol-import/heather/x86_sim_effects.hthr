@@ -1,0 +1,319 @@
+// Per-family effects (issues/x86-execute-rule-against-generated-step.md):
+// each form's `FormSimulated`, the obligation `machine_runs_simulated`
+// (x86_sim_runs) leaves, from the decode census (x86_sim_decode) and the
+// form's value and flag facts.
+//
+// An ordinary instruction that writes at most one register and sets the
+// flags needs only its `RegisterMatched` parts at each agreeing state
+// (`ordinary_register_simulated`). Its Heather step is rebuilt from the
+// fetched bytes and moved onto whichever step Heather took by
+// `step_respects_defined`, so the proof never inspects Heather's step.
+//
+// Families here: the 64-bit register-immediate ALU forms (ADD, AND, OR,
+// XOR, CMP, TEST with an 8- or 32-bit immediate), through the
+// register-register family's values and flags (`RrAlu`, x86_sim_rr) with
+// the immediate as the right operand; and MOV of an immediate.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import pair;
+import bitvec;
+import bv_decide;
+import relation;
+import hol_prelude;
+import x86isa;
+import x86_64;
+import x86_64_fetch;
+import x86_64_fetched_code;
+import x86_64_data_read;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_step_forms;
+import x86_sim;
+import x86_sim_rr;
+import x86_sim_runs;
+import x86_sim_decode;
+
+// ---------------------------------------------------------------------------
+// The bridge for ordinary register instructions.
+
+// From one Heather register file and flags `g`, `f` and one generated state
+// `s`: Heather's effect writes `v` to `d` (if `w`) and sets `hflags`; the
+// generated execution of `i` writes `p.fst` and sets `p.snd`; the values
+// agree and the flags match.
+record RegisterMatched<G, M, P, X>(ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, u: SqEflags,
+    instruction: Instruction, i: SqX86Instr, g: Gprs, f: Flags, s: SqX86Machine<G, M, P, X>)
+{
+    w: Bool,
+    d: Gpr,
+    v: BitVec(64),
+    hflags: Flags,
+    p: Pair<BitVec(64), SqEflags>,
+    effect: execute_register(instruction, g, f) = RegisterEffect(written_if(w, d, v, g), hflags),
+    executes: sq_execute_with(ops, cpu, u, i, canonical_bytes(instruction).len(), s)
+        = SqNext(sq_register_next(ops, w, d, canonical_bytes(instruction).len(), s, p)),
+    value: p.fst = v,
+    flags: FlagsMatch(hflags, p.snd),
+}
+
+theorem ordinary_register_simulated<Mh, G, M, P, X>(instruction: Instruction, i: SqX86Instr,
+    read: FormEmitted(EmitOrdinary(instruction)).sq() = Some(i),
+    ops: SqX86Storage<G, M, P, X>, laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu,
+    access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>,
+    reads: (defined: DefinedFlags) → instruction.reads_defined(defined) = True,
+    safe: (g: Gprs) → instruction.faults(g) = False,
+    matched: (h: MachineState<Mh>) → (s: SqX86Machine<G, M, P, X>) → SqAgree<Mh, G, M, P, X>(ops, access, data, h, s) →
+        (u: SqEflags) → RegisterMatched<G, M, P, X>(ops, cpu, u, instruction, i, h.gprs, h.flags, s)):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(instruction)))
+{
+    FormEmitted(EmitOrdinary(instruction)).simulated_of_execute(i, read, ops, cpu, access, data, writes,
+        λ before after fetched step s agree u => {
+            let m = matched(before, s, agree, u);
+            let len = canonical_bytes(instruction).len();
+            let decoded = decoded_canonical(instruction);
+            let other = m.p.snd.with_defined(m.hflags.defined);
+            let own = MachineState<Mh>(gprs := written_if(m.w, m.d, m.v, before.gprs), flags := other,
+                rip := next_rip(before.rip, decoded.length), memory := before.memory);
+            let normal = execute_normal(decoded, before);
+            let filled: (fill_undefined(normal, other) = own) =
+                trans(cong_fn(λ (e: RegisterEffect) => MachineState<Mh>(gprs := e.gprs, flags := e.flags.fill(other),
+                        rip := next_rip(before.rip, decoded.length), memory := before.memory), m.effect),
+                    cong_fn(λ (fl: Flags) => MachineState<Mh>(gprs := written_if(m.w, m.d, m.v, before.gprs), flags := fl,
+                        rip := next_rip(before.rip, decoded.length), memory := before.memory), m.flags));
+            let outcome: ExecuteOutcome(instruction.faults(before.gprs), normal, Returned(own)) =
+                j(sym(safe(before.gprs)), λ fault _ => ExecuteOutcome(fault, normal, Returned(own)),
+                    Exists(other, cong_fn(λ (state: MachineState<Mh>) => Returned<MachineState<Mh>, Exception>(state), sym(filled))));
+            let own_step: MachineStep(access, data, writes, before, own) =
+                Inl(Exists(EmitOrdinary(instruction),
+                    ⟨fetched, ⟨refl, ⟨canonical_encoding_decodes(before.rip, instruction), ⟨reads(before.flags.defined), outcome⟩⟩⟩⟩));
+            let next = sq_register_next(ops, m.w, m.d, len, s, m.p);
+            let own_agree: SqAgree<Mh, G, M, P, X>(ops, access, data, own, next) = SqAgree(
+                regs := λ r => trans(sq_regs_after(ops, laws, access, data, before, s, agree, m.w, m.d, m.p.fst, r),
+                    cong_fn(λ (x: BitVec(64)) => read_gpr(r, written_if(m.w, m.d, x, before.gprs)), m.value)),
+                rip := trans(sq_rip_after(s.rip, before.rip, agree.rip, len),
+                    cong_fn(λ (n: Nat) => next_rip(before.rip, n), canonical_bytes_length(instruction))),
+                flags := other.fill_self(),
+                code := agree.code,
+                reads := agree.reads);
+            Exists(next, ⟨m.executes, SqAgree::respects(ops, access, data, own, after, next, own_agree,
+                step_respects_defined(access, data, writes, before, before, own, after, refl, own_step, step))⟩)
+        })
+}
+
+// ---------------------------------------------------------------------------
+// The 64-bit register-immediate ALU forms: the register-register family's
+// operation with the immediate, masked to 64 bits, as its right operand.
+
+theorem binop_imm_executes<G, M, P, X>(op: RrAlu, ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, u: SqEflags,
+    d: Gpr, imm: BitVec(64), len: Nat, s: SqX86Machine<G, M, P, X>):
+    sq_execute_with(ops, cpu, u, SqBinopImm(op.sq(), SqS64, SqRmReg(d.sq()), imm), len, s)
+        = SqNext(sq_register_next(ops, op.writes(), d, len, s,
+            sq_binop_result(u, s.flags.cf, SqS64, op.sq(),
+                ops.get_reg(s.regs)(d.sq()).band(sq_size_mask(SqS64)), imm.band(sq_size_mask(SqS64)))))
+{
+    match op { _ => refl }
+}
+
+theorem binop_imm_matched<Mh, G, M, P, X>(op: RrAlu, instruction: Instruction, d: Gpr, imm, b: BitVec(64),
+    masked: imm.band(sq_size_mask(SqS64)) = b,
+    effect: (g: Gprs) → (f: Flags) → execute_register(instruction, g, f)
+        = RegisterEffect(written_if(op.writes(), d, op.result(read_gpr(d, g), b), g), op.flags(read_gpr(d, g), b)),
+    ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s), u: SqEflags):
+    RegisterMatched<G, M, P, X>(ops, cpu, u, instruction, SqBinopImm(op.sq(), SqS64, SqRmReg(d.sq()), imm), h.gprs, h.flags, s)
+{
+    let a = read_gpr(d, h.gprs);
+    let c = s.flags.cf;
+    let len = canonical_bytes(instruction).len();
+    let gi = imm.band(sq_size_mask(SqS64));
+    let executes = trans(binop_imm_executes(op, ops, cpu, u, d, imm, len, s),
+        trans(cong_fn(λ (x: BitVec(64)) => SqNext(sq_register_next(ops, op.writes(), d, len, s,
+                sq_binop_result(u, c, SqS64, op.sq(), x, gi))), sq_read64(ops, access, data, h, s, agree, d)),
+            cong_fn(λ (y: BitVec(64)) => SqNext(sq_register_next(ops, op.writes(), d, len, s,
+                sq_binop_result(u, c, SqS64, op.sq(), a, y))), masked)));
+    RegisterMatched(w := op.writes(), d := d, v := op.result(a, b), hflags := op.flags(a, b),
+        p := sq_binop_result(u, c, SqS64, op.sq(), a, b),
+        effect := effect(h.gprs, h.flags), executes := executes,
+        value := op.sq_value(u, c, a, b), flags := op.sq_flags(u, c, a, b))
+}
+
+fn LogicOp::rr(self op: LogicOp) → RrAlu { match op { LogicAnd => RrAnd, LogicOr => RrOr, LogicXor => RrXor } }
+
+theorem add_ri8_simulated<Mh, G, M, P, X>(d: Gpr, v: BitVec(8), ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(AddRI8(d, v))))
+{
+    ordinary_register_simulated(AddRI8(d, v), SqBinopImm(SqADD, SqS64, SqRmReg(d.sq()), sq_imm8(v)), refl,
+        ops, laws, cpu, access, data, writes, λ _ => refl, λ _ => refl,
+        λ h s agree u => binop_imm_matched(RrAdd, AddRI8(d, v), d, sq_imm8(v), v.sign_extend(56), sq_imm8_masked64(v),
+            λ _ _ => refl, ops, cpu, access, data, h, s, agree, u))
+}
+
+theorem add_ri32_simulated<Mh, G, M, P, X>(d: Gpr, v: BitVec(32), ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(AddRI32(d, v))))
+{
+    ordinary_register_simulated(AddRI32(d, v), SqBinopImm(SqADD, SqS64, SqRmReg(d.sq()), sq_imm32(v)), refl,
+        ops, laws, cpu, access, data, writes, λ _ => refl, λ _ => refl,
+        λ h s agree u => binop_imm_matched(RrAdd, AddRI32(d, v), d, sq_imm32(v), v.sign_extend(32), sq_imm32_masked64(v),
+            λ _ _ => refl, ops, cpu, access, data, h, s, agree, u))
+}
+
+theorem cmp_ri8_simulated<Mh, G, M, P, X>(l: Gpr, v: BitVec(8), ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(CmpRI8(l, v))))
+{
+    ordinary_register_simulated(CmpRI8(l, v), SqBinopImm(SqCMP, SqS64, SqRmReg(l.sq()), sq_imm8(v)), refl,
+        ops, laws, cpu, access, data, writes, λ _ => refl, λ _ => refl,
+        λ h s agree u => binop_imm_matched(RrCmp, CmpRI8(l, v), l, sq_imm8(v), v.sign_extend(56), sq_imm8_masked64(v),
+            λ _ _ => refl, ops, cpu, access, data, h, s, agree, u))
+}
+
+theorem cmp_ri32_simulated<Mh, G, M, P, X>(l: Gpr, v: BitVec(32), ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(CmpRI32(l, v))))
+{
+    ordinary_register_simulated(CmpRI32(l, v), SqBinopImm(SqCMP, SqS64, SqRmReg(l.sq()), sq_imm32(v)), refl,
+        ops, laws, cpu, access, data, writes, λ _ => refl, λ _ => refl,
+        λ h s agree u => binop_imm_matched(RrCmp, CmpRI32(l, v), l, sq_imm32(v), v.sign_extend(32), sq_imm32_masked64(v),
+            λ _ _ => refl, ops, cpu, access, data, h, s, agree, u))
+}
+
+theorem test_ri32_simulated<Mh, G, M, P, X>(l: Gpr, v: BitVec(32), ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(TestRI32(l, v))))
+{
+    ordinary_register_simulated(TestRI32(l, v), SqBinopImm(SqTEST, SqS64, SqRmReg(l.sq()), sq_imm32(v)), refl,
+        ops, laws, cpu, access, data, writes, λ _ => refl, λ _ => refl,
+        λ h s agree u => binop_imm_matched(RrTest, TestRI32(l, v), l, sq_imm32(v), v.sign_extend(32), sq_imm32_masked64(v),
+            λ _ _ => refl, ops, cpu, access, data, h, s, agree, u))
+}
+
+// AND, OR and XOR: each operation in turn, so that its `RrAlu` and its
+// generated operation are constructors.
+theorem logic_ri8_simulated<Mh, G, M, P, X>(op: LogicOp, d: Gpr, v: BitVec(8), ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(LogicRI8(op, d, v))))
+{
+    match op {
+        _ => ordinary_register_simulated(LogicRI8(op, d, v), SqBinopImm(op.rr().sq(), SqS64, SqRmReg(d.sq()), sq_imm8(v)), refl,
+            ops, laws, cpu, access, data, writes, λ _ => refl, λ _ => refl,
+            λ h s agree u => binop_imm_matched(op.rr(), LogicRI8(op, d, v), d, sq_imm8(v), v.sign_extend(56), sq_imm8_masked64(v),
+                λ _ _ => refl, ops, cpu, access, data, h, s, agree, u)),
+    }
+}
+
+theorem logic_ri32_simulated<Mh, G, M, P, X>(op: LogicOp, d: Gpr, v: BitVec(32), ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(LogicRI32(op, d, v))))
+{
+    match op {
+        _ => ordinary_register_simulated(LogicRI32(op, d, v), SqBinopImm(op.rr().sq(), SqS64, SqRmReg(d.sq()), sq_imm32(v)), refl,
+            ops, laws, cpu, access, data, writes, λ _ => refl, λ _ => refl,
+            λ h s agree u => binop_imm_matched(op.rr(), LogicRI32(op, d, v), d, sq_imm32(v), v.sign_extend(32), sq_imm32_masked64(v),
+                λ _ _ => refl, ops, cpu, access, data, h, s, agree, u)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// MOV of an immediate: the masked immediate written, the flags kept. At 32
+// bits the generated write masks it again, as a 32-bit write clears the
+// upper half.
+
+theorem sq_imm32_written32(v: BitVec(32)):
+    sq_imm32(v).band(sq_size_mask(SqS32)).band(BitVec::ofNat(4294967295)) = v.zero_extend(32)
+{
+    rewrite sq_imm32_masked32(v);
+    by bv_decide()
+}
+
+theorem mov_imm_matched<Mh, G, M, P, X>(instruction: Instruction, size: SqSize, d: Gpr, imm, written, v: BitVec(64),
+    executes: (ops: SqX86Storage<G, M, P, X>) → (cpu: SqX86Cpu) → (u: SqEflags) → (s: SqX86Machine<G, M, P, X>) →
+        sq_execute_with(ops, cpu, u, SqMovImm(size, SqRmReg(d.sq()), imm), canonical_bytes(instruction).len(), s)
+            = SqNext(sq_register_next(ops, True, d, canonical_bytes(instruction).len(), s, Pair(written, s.flags))),
+    value: written = v,
+    effect: (g: Gprs) → (f: Flags) → execute_register(instruction, g, f) = RegisterEffect(written_if(True, d, v, g), f),
+    ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s), u: SqEflags):
+    RegisterMatched<G, M, P, X>(ops, cpu, u, instruction, SqMovImm(size, SqRmReg(d.sq()), imm), h.gprs, h.flags, s)
+{
+    RegisterMatched(w := True, d := d, v := v, hflags := h.flags, p := Pair(written, s.flags),
+        effect := effect(h.gprs, h.flags), executes := executes(ops, cpu, u, s), value := value, flags := agree.flags)
+}
+
+theorem mov_ri_simulated<Mh, G, M, P, X>(d: Gpr, v: BitVec(64), ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(MovRI(d, v))))
+{
+    ordinary_register_simulated(MovRI(d, v), SqMovImm(SqS64, SqRmReg(d.sq()), sq_imm64(v)), refl,
+        ops, laws, cpu, access, data, writes, λ _ => refl, λ _ => refl,
+        λ h s agree u => mov_imm_matched(MovRI(d, v), SqS64, d, sq_imm64(v), sq_imm64(v).band(sq_size_mask(SqS64)), v,
+            λ _ _ _ _ => refl, sq_imm64_masked64(v), λ _ _ => refl, ops, cpu, access, data, h, s, agree, u))
+}
+
+theorem mov_ri32_simulated<Mh, G, M, P, X>(d: Gpr, v: BitVec(32), ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(MovRI32(d, v))))
+{
+    ordinary_register_simulated(MovRI32(d, v), SqMovImm(SqS32, SqRmReg(d.sq()), sq_imm32(v)), refl,
+        ops, laws, cpu, access, data, writes, λ _ => refl, λ _ => refl,
+        λ h s agree u => mov_imm_matched(MovRI32(d, v), SqS32, d, sq_imm32(v),
+            sq_imm32(v).band(sq_size_mask(SqS32)).band(BitVec::ofNat(4294967295)), v.zero_extend(32),
+            λ _ _ _ _ => refl, sq_imm32_written32(v), λ _ _ => refl, ops, cpu, access, data, h, s, agree, u))
+}
+
+// ---------------------------------------------------------------------------
+// The register-register forms (x86_sim_rr's family) at the endpoint.
+
+theorem RrAlu::sq_read(self op: RrAlu, d, src: Gpr):
+    FormEmitted(EmitOrdinary(op.instruction(d, src))).sq() = Some(SqBinopC(op.sq(), SqS64, SqRmReg(d.sq()), SqRmReg(src.sq())))
+{
+    match op { _ => refl }
+}
+
+theorem RrAlu::matched<Mh, G, M, P, X>(self op: RrAlu, d, src: Gpr,
+    ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s), u: SqEflags):
+    RegisterMatched<G, M, P, X>(ops, cpu, u, op.instruction(d, src), SqBinopC(op.sq(), SqS64, SqRmReg(d.sq()), SqRmReg(src.sq())),
+        h.gprs, h.flags, s)
+{
+    let a = read_gpr(d, h.gprs);
+    let b = read_gpr(src, h.gprs);
+    let gb = ops.get_reg(s.regs)(src.sq()).band(sq_size_mask(SqS64));
+    let c = s.flags.cf;
+    let len = canonical_bytes(op.instruction(d, src)).len();
+    let executes = trans(op.sq_executes(ops, cpu, u, d, src, len, s),
+        trans(cong_fn(λ (x: BitVec(64)) => SqNext(sq_register_next(ops, op.writes(), d, len, s,
+                sq_binop_result(u, c, SqS64, op.sq(), x, gb))), sq_read64(ops, access, data, h, s, agree, d)),
+            cong_fn(λ (y: BitVec(64)) => SqNext(sq_register_next(ops, op.writes(), d, len, s,
+                sq_binop_result(u, c, SqS64, op.sq(), a, y))), sq_read64(ops, access, data, h, s, agree, src))));
+    RegisterMatched(w := op.writes(), d := d, v := op.result(a, b), hflags := op.flags(a, b),
+        p := sq_binop_result(u, c, SqS64, op.sq(), a, b),
+        effect := op.executes(d, src, h.gprs, h.flags), executes := executes,
+        value := op.sq_value(u, c, a, b), flags := op.sq_flags(u, c, a, b))
+}
+
+theorem RrAlu::form_simulated<Mh, G, M, P, X>(self op: RrAlu, d, src: Gpr, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(op.instruction(d, src))))
+{
+    ordinary_register_simulated(op.instruction(d, src), SqBinopC(op.sq(), SqS64, SqRmReg(d.sq()), SqRmReg(src.sq())),
+        op.sq_read(d, src), ops, laws, cpu, access, data, writes,
+        λ defined => op.reads(d, src, defined), λ g => op.safe(d, src, g),
+        λ h s agree u => op.matched(d, src, ops, cpu, access, data, h, s, agree, u))
+}
+
+theorem mov_rr_form_simulated<Mh, G, M, P, X>(d, src: Gpr, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(MovRR(d, src))))
+{
+    ordinary_register_simulated(MovRR(d, src), SqMov(SqS64, SqRmReg(d.sq()), SqRmReg(src.sq())), refl,
+        ops, laws, cpu, access, data, writes, λ _ => refl, λ _ => refl,
+        λ h s agree u => RegisterMatched(w := True, d := d, v := read_gpr(src, h.gprs), hflags := h.flags,
+            p := Pair(read_gpr(src, h.gprs), s.flags), effect := refl,
+            executes := cong_fn(λ (y: BitVec(64)) => SqNext(sq_register_next(ops, True, d, 3, s, Pair(y, s.flags))),
+                sq_read64(ops, access, data, h, s, agree, src)),
+            value := refl, flags := agree.flags))
+}

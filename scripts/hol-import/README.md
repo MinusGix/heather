@@ -67,7 +67,11 @@ tests/x86*Cases*Script.sml ──parse_cases.py──▶ cases.json ──gen_re
   reads each form as, proved for every form at every register, immediate
   and following bytes (`StepForm::sq_decodes`), and the bridge that leaves
   a form's `FormSimulated` as a statement about the generated execution of
-  its table entry alone (`StepForm::simulated_of_execute`). They live here
+  its table entry alone (`StepForm::simulated_of_execute`).
+  `x86_sim_effects.hthr` discharges `FormSimulated` family by family: any
+  ordinary instruction that writes at most one register and sets the flags
+  through `ordinary_register_simulated`, so far the 64-bit
+  register-immediate and register-register ALU forms and MOV. They live here
   because nothing in `lib/` imports the generated models; `run check x86`
   checks them.
 
