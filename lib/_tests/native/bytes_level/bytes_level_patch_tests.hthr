@@ -107,3 +107,34 @@ theorem over_budget_search(): choose_polarity(too_many()) = None { refl }
 theorem over_budget_check(): try_words([off_target], too_many()) = None { refl }
 theorem unchecked_division_refused(): gap(Apply(UDiv, 64, 13, 0, 1)).try_words([off_target]) = None { refl }
 theorem unchecked_read_refused(): gap(BufferLoad(13, 0, 1)).try_words([off_target]) = None { refl }
+
+// Successive windows use only the original suffix. The second mask
+// reads a declared result of the first. A store must stay between them.
+fn second(t: Nat) → MaskUse { MaskUse(t, 1, 2, 13, 14, 15, 16, 17, 18, 19, 20, 21) }
+fn pair_block(a, b: List<Node>, results: List<Typed>) → Routine {
+    Routine([], Leaf(computes(a) ++ Cons(Store(8, 64, 30, 8), computes(b))), results)
+}
+fn both_results() → List<Typed> { [Typed(11, WordKind), Typed(21, WordKind)] }
+theorem two_windows(): pair_block(simple().old(), second(11).old(), both_results()).patched([mask_polarity]) =
+    pair_block(simple().new(), second(11).new(), both_results()) { refl }
+theorem adjacent_windows(): block(simple().old() ++ second(0).old()).patched([mask_polarity]) =
+    block(simple().new() ++ second(0).new()) { refl }
+theorem later_reads_scratch(): pair_block(simple().old(), second(4).old(), both_results()).patched([mask_polarity]) =
+    pair_block(simple().old(), second(4).new(), both_results()) { refl }
+theorem earlier_survives(): pair_block(simple().old(), second(11).old(), [Typed(14, WordKind)]).patched([mask_polarity]) =
+    pair_block(simple().new(), second(11).old(), [Typed(14, WordKind)]) { refl }
+
+fn empty_pass() → WordPass { WordPass(λ _ => Some(WordPatch([], [], [], [], λ _ _ _ _ _ => trivial))) }
+theorem empty_cannot_mask_real_pass(): block(simple().old()).patched([empty_pass(), mask_polarity]) =
+    block(simple().new()) { refl }
+theorem empty_only(): block(simple().old()).try_words([empty_pass()]) = None { refl }
+
+// More than two windows, with independently scheduled gaps in the
+// first and last. An unobserved intermediate output may feed the next.
+fn third() → MaskUse { MaskUse(21, 1, 2, 23, 24, 25, 26, 27, 28, 29, 30, 31) }
+fn three(ns: List<Node>) → Routine {
+    Routine([], Leaf(computes(ns)), [Typed(31, WordKind), Typed(32, WordKind), Typed(33, WordKind)])
+}
+theorem three_windows(): three(interleave(simple().old(), 6, [Move(64, 32, 1)]) ++
+    (second(11).old() ++ interleave(third().old(), 2, [Move(64, 33, 2)]))).patched([mask_polarity]) =
+    three(simple().new() ++ ([Move(64, 32, 1)] ++ (second(11).new() ++ (third().new() ++ [Move(64, 33, 2)])))) { refl }
