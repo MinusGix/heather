@@ -484,6 +484,42 @@ of item rows for `_placed`, `_placed_spec`, `_input_eq_*`, `_replay_*`,
 `_place_one_*`, `_place_all_*` and their specification counterparts.
 The counts include the small identity test.
 
+#### Multiple windows and register pressure
+
+At `d6965135c`, the [two native examples](../../examples/owned-native/word_scheduling.hthr)
+exercise the [standard scheduler](optimizer-design.md#multiple-windows-in-a-leaf).
+`step_twice` repeats the Myers update with the same equality mask. Both
+`xor_or_mask` and `masked_add_carries` fire twice in a single replay
+proof. Its certified body is 123 bytes, compared with 129 bytes with
+`--no-optimize`.
+
+`pressure_mask` keeps four values across a mask computation. At
+`c9fcf4218` the independent sum followed the mask. The plan chose
+`Saving(3)`, saving R12, R13 and R14 in a 24-byte frame. At `2481ca1e7`
+the sum runs first, freeing R8 for the complement of `y`. The body
+fits in caller-saved registers. Removing three saves, three restores
+and two stack adjustments cuts the certified body from 111 to 73 bytes.
+The outer C wrapper stays the same.
+
+To reproduce the comparison, use the same example source at both
+revisions and inspect the certified region of each object.
+
+```sh
+target/release/heather native owned examples/owned-native/word_scheduling.hthr pressure_mask --asm /tmp/pressure.s
+cc -c /tmp/pressure.s -o /tmp/pressure.o
+objdump -M intel -d /tmp/pressure.o
+```
+
+The original `scan` and `distance` still produce identical assembly
+apart from comments. Rechecking the same certificates with the same
+release checker and the counting procedure above gave the following
+placement and replay totals.
+
+| Matcher | Scan | Distance |
+|---|---:|---:|
+| One window per leaf (`6ed6f3c86`) | 378,319 | 715,515 |
+| Multiple windows and scheduling (`2481ca1e7`) | 364,501 | 702,153 |
+
 ## What the table says
 
 **SHA-256 compression, ns per block**, the minimum of the samples, at

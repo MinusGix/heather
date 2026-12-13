@@ -1276,17 +1276,18 @@ eight skipped computations for the entire match. Search is greedy.
 If two identical constants both look suitable, it tries only the first.
 
 `select_words` checks the proposal independently, including the skip
-budget. It moves each skipped computation to the end of the replacement,
-preserving their relative order. For each remaining original node it
-checks that neither reads the other's output and their outputs differ.
+budget. It first proves that the skipped computations can follow the
+selected nodes in their original relative order. For each pair that
+changes order, it checks that the outputs differ and neither node
+reads the other's output.
 The checks use ids across all widths. Shared inputs are fine. Loads,
 stores, partial operations and the end of a leaf stop the search.
 
 `delay_step` proves that the move preserves every word at every width.
-The skipped computations still run after the replacement, so their
-reads contribute to the live views. This catches a use of an earlier
-scratch value even when the move itself would be legal. A chain of
-skipped computations can use its own intermediate results.
+The skipped computations still run, so their reads contribute to
+the live views. This catches a use of an earlier scratch value even
+when the move itself would be legal. A chain of skipped computations
+can use its own intermediate results.
 
 Here is a native probe. Insert it alongside the functions in
 [levenshtein.hthr](../../examples/owned-native/levenshtein.hthr).
@@ -1311,14 +1312,46 @@ At `ccc378a14` the certificate contains both subsequent rules
 (`xor_or_mask` and `masked_add_carries`). With inputs 42, 123456 and 8
 the optimized and unoptimized native programs both returned 246996.
 
-The search tries the first selected window per leaf in program order
-and then registry order. If the subsequent frame check fails, the
-routine keeps its form after loop passes. The
-[tests](../../lib/_tests/native/bytes_level/bytes_level_patch_tests.hthr)
-exercise both mask patterns, conflicting reads and writes, effects,
-budget exhaustion and a pass that proposes a patch at the wrong site.
-Choosing between moving work earlier or later to reduce register
-pressure remains open.
+#### Multiple windows in a leaf
+
+`plan_words` takes the first selected window in program order, breaking
+ties in registry order. It resumes at the untouched suffix. Each match
+consumes at least one original instruction. Empty patterns are ignored
+and replacement instructions never enter the search. Each window gets
+its own skip budget. This permits adjacent and separated matches, even
+when a later window reads a declared output of an earlier one.
+
+A `WordPlan` collects the views needed by the prefix, patch inputs,
+skipped code and remaining windows. Once the whole routine's views
+are known, `leaf_then` composes the proofs in program order. If the
+check fails, the optimizer filters out proposals that failed the frame
+or equation checks and retries once. It recomputes the views because
+retaining the original instructions can expose new reads. A second
+failure keeps the routine as it stood after loop passes.
+
+#### Choosing when to run the skipped computations
+
+`choose_order` can emit the skipped group before the replacement when
+`can_advance` checks independence against every **replacement** node.
+The previous check covered only the original instructions that the
+group crossed. For example, a skipped read of a declared output may
+legally follow the replacement but cannot precede its definition.
+`advance_group` proves that the two orders agree at every width.
+
+When both orders are legal, `word_pressure` walks backwards through
+each candidate from the observed writes. Each step removes the word
+defined there and adds distinct operands. The order with the smaller
+peak number of live words wins. A tie leaves the skipped group last.
+The estimate ignores immediate encodings, unrelated values live across
+the window and register constraints. Correctness is independent of
+the estimate, and a match with no skipped instructions bypasses it.
+
+The [proof tests](../../lib/_tests/native/bytes_level/bytes_level_patch_tests.hthr)
+cover budget exhaustion, overlapping reads and writes, rejected matches
+beside valid ones and both execution orders. The
+[native examples](../../examples/owned-native/word_scheduling.hthr)
+exercise a pair of Myers columns and a sum that frees a register.
+See the [measurements](native-benchmarking.md#multiple-windows-and-register-pressure).
 
 ### 12.3 Loop invariants and call arguments
 

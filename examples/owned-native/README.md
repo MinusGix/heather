@@ -360,6 +360,17 @@ then let one use skip an XOR and recover the carry bits with another XOR.
 The [benchmark](../../docs/native/native-benchmarking.md#shortening-the-levenshtein-recurrence)
 isolates the three changes and measures the cost of checking them.
 
+[`word_scheduling.hthr`](word_scheduling.hthr) isolates two optimizer
+decisions. `step_twice` applies both word rules twice in one straight-line
+function. `pressure_mask` adds two independent inputs early enough to
+release a register and avoid a stack frame. See the
+[assembly comparison](../../docs/native/native-benchmarking.md#multiple-windows-and-register-pressure).
+
+```sh
+heather native owned examples/owned-native/word_scheduling.hthr step_twice --report --run --arg 42 --arg 123456 --arg 8
+heather native owned examples/owned-native/word_scheduling.hthr pressure_mask --report --run --arg 42 --arg 123456 --arg 8 --arg 10 --arg 17
+```
+
 [The single-row implementation](levenshtein_row.hthr) is a separate
 executable comparison. It gets the same compilation checks and differential
 tests. The minimum-cost theorem covers Myers. The native certificates
