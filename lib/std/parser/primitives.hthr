@@ -7,9 +7,9 @@ import result;
 import option;
 import int;
 import omega;
-import parser_core::{Cursor, rest, Success, Failure, Reply, Parser, initial_rest};
-import parser_contracts::{Bound, Consumes, Post, Sound, Certified, certify_at, CompleteSpec};
-import parser_combinators::{pure_at, map_at, bind_at, before};
+import super::core::{Cursor, rest, Success, Failure, Reply, Parser, initial_rest};
+import super::contracts::{Bound, Consumes, Post, Sound, Certified, certify_at, CompleteSpec};
+import super::combinators::{pure_at, map_at, bind_at, before};
 
 // Fail retryably at begin with the supplied expected-token codes.
 fn fail_at<T, A>(source: List<T>, begin: Cursor<T>(source), expected: List<Nat>) → Reply<T, A>(source, begin) {

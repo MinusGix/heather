@@ -7,9 +7,9 @@ import result;
 import option;
 import int;
 import omega;
-import parser_core::{Cursor, rest, Reply, Parser, drop_length_strict};
-import parser_contracts::{Consumes, bound_on_success, consumes_zero};
-import parser_combinators::{pure_at, map_at, map, rebase, bind_at, bind, bind_consumes};
+import super::core::{Cursor, rest, Reply, Parser, drop_length_strict};
+import super::contracts::{Consumes, bound_on_success, consumes_zero};
+import super::combinators::{pure_at, map_at, map, rebase, bind_at, bind, bind_consumes};
 
 // Repeat from begin, stopping at retryable failure and propagating committed failure.
 // The one-token minimum supplies the decreasing measure for every recursive step.

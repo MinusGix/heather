@@ -59,7 +59,7 @@ impl World {
     /// alone: adding a module nothing imports leaves it unchanged.
     pub fn of(dir: &Path, search: &[PathBuf]) -> Result<World, LoadError> {
         let names = folders(dir)?;
-        let units: Vec<Vec<PathBuf>> = names.iter().map(|f| files_below(f)).collect::<Result<_, _>>()?;
+        let units: Vec<Vec<PathBuf>> = names.iter().map(|f| unit_files(dir, f)).collect::<Result<_, _>>()?;
         let roots: Vec<&Path> = units.iter().flatten().map(PathBuf::as_path).collect();
         let graph = loader::load_graph(&roots, search)?;
         let shared: HashSet<usize> = graph.imports.iter().flatten().copied().collect();
@@ -129,17 +129,28 @@ fn post_order(imports: &[Vec<usize>], m: usize, seen: &mut HashSet<usize>, out: 
     out.push(m);
 }
 
-/// The folders of the library under `dir`: a directory that holds `.hthr`
-/// files directly is one folder, its subdirectories included; a directory
-/// that holds only directories is split into them. Hidden directories are
+/// True when `file` is a package root (`<pkg>.hthr`) paired with one of the
+/// sibling directories in `dirs` (`<pkg>/`).
+fn is_package_root_for(file: &Path, dirs: &[PathBuf]) -> bool {
+    let Some(stem) = file.file_stem() else { return false };
+    dirs.iter().any(|d| d.file_name() == Some(stem))
+}
+
+/// The folders of the library under `dir`: a directory that holds non-package
+/// `.hthr` files directly (or is itself a package directory paired with a
+/// sibling `<dir>.hthr` inside `dir`) is one folder, its subdirectories
+/// included; a container directory holding only subdirectories and package
+/// roots for those subdirectories is split into them. Hidden directories are
 /// skipped, as the loader skips them. In name order.
 pub fn folders(dir: &Path) -> Result<Vec<PathBuf>, LoadError> {
     let mut out = Vec::new();
     let mut pending = vec![dir.to_path_buf()];
     while let Some(d) = pending.pop() {
         let (files, dirs) = entries(&d)?;
-        if !files.is_empty() || dirs.is_empty() {
-            if !files.is_empty() {
+        let is_pkg_dir = d != dir && d.with_extension("hthr").is_file();
+        let has_loose = files.iter().any(|f| !is_package_root_for(f, &dirs));
+        if is_pkg_dir || has_loose || dirs.is_empty() {
+            if is_pkg_dir || !files.is_empty() {
                 out.push(d);
             }
             continue;
@@ -147,6 +158,21 @@ pub fn folders(dir: &Path) -> Result<Vec<PathBuf>, LoadError> {
         pending.extend(dirs.into_iter().rev());
     }
     out.sort();
+    Ok(out)
+}
+
+/// Every `.hthr` file belonging to a unit returned by [`folders`]: its files
+/// below `unit`, plus its sibling `<unit>.hthr` package root when `unit` sits
+/// strictly inside `root`.
+fn unit_files(root: &Path, unit: &Path) -> Result<Vec<PathBuf>, LoadError> {
+    let mut out = files_below(unit)?;
+    if unit != root {
+        let pkg_root = unit.with_extension("hthr");
+        if pkg_root.is_file() {
+            out.push(pkg_root);
+            out.sort();
+        }
+    }
     Ok(out)
 }
 

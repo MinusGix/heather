@@ -22,11 +22,15 @@ piloted on `lib/std/text/regex`, migrate the remaining multi-file subsystems in
 - `lib/c0/` (38 files, 92.5k LOC; `c0_*`, `k0_5_*` -> `c0::*`, `c0::k0_5::*`)
 - `lib/native/bytes_level/` (26 files; `bytes_level_*` -> `bytes_level::*`)
 - `lib/native/function_ir/` (47 files; `function_ir_*` -> `function_ir::*`)
-- `lib/std/parser/` (`parser.hthr` beside `parser/{core,combinators,...}.hthr`)
 - `lib/std/bitvec/` (`bitvec.hthr` beside `bitvec/{bounds,bytes,div,order,ring,...}.hthr`)
 - `lib/std/num/float/` (currently squats `round`, `error`, `arith`, `literal`)
-- `lib/kernel_model/` (`kernel_model.hthr` beside `kernel_model/{reduction,runs,whnf}.hthr`)
 - `lib/std/tactic/` subfamilies (`hgrind_*`, `cutsat_*`, `solver_*`)
+
+## Migrated
+
+- `lib/std/text/regex` (`regex.hthr` + `regex/{language,dfa,table,longest,native,utf8,utf8_string,matcher}.hthr`, dogfooding `priv`/`pkg` and `super::`)
+- `lib/std/parser` (`parser.hthr` + `parser/{core,contracts,diagnostics,combinators,primitives,recursion,repetition}.hthr`, using `export self::*` and `import super::*`)
+- `lib/kernel_model` (`kernel_model.hthr` + `kernel_model/{reduction,runs,whnf}.hthr`, using `export import self::*` and `import super::*`)
 
 ## What it assumes from elsewhere
 

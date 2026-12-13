@@ -7,9 +7,9 @@ import result;
 import option;
 import int;
 import omega;
-import parser_core::{Cursor, rest, Success, Reply, Parser, drop_length_strict};
-import parser_contracts::{Consumes, bound_on_success};
-import parser_combinators::{rebase};
+import super::core::{Cursor, rest, Success, Reply, Parser, drop_length_strict};
+import super::contracts::{Consumes, bound_on_success};
+import super::combinators::{rebase};
 
 // The recursive capability is only callable at a strictly later cursor.
 // Its proof is translated once to the measure used by the well-founded lowering.

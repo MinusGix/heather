@@ -10,8 +10,8 @@ import omega;
 import string;
 import tactic for tactics;
 import grind for tactics;
-import parser_core::{Cursor, Failure, Reply, Parser, observe};
-import parser_contracts::{Bound, Consumes};
+import super::core::{Cursor, Failure, Reply, Parser, observe};
+import super::contracts::{Bound, Consumes};
 
 // Mark a diagnostic committed while keeping its position and expectations.
 fn committed<T>(source: List<T>, error: Failure<T>(source)) → Failure<T>(source) {

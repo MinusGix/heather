@@ -32,9 +32,9 @@ fn deferred_parser_map_reports_the_selected_callee_and_rough_types() {
     // Selecting the visible parser `map` explicitly exercises the deferred
     // path. Result's type-owned member now wins for the original r.map form.
     let source = r#"
-        import parser_core; import parser_combinators; import list; import result;
+        import parser::core; import parser::combinators; import list; import result;
         fn map<T,A,B>(self p: Parser<T,A>, f: A -> B) -> Parser<T,B> {
-            parser_combinators::map(p,f)
+            combinators::map(p,f)
         }
         fn lookahead_at<T,A>(source: List<T>, begin: Cursor<T>(source),
             r: Reply<T,A>(source,begin)) -> Reply<T,A>(source,begin) {
@@ -56,9 +56,9 @@ fn deferred_parser_map_reports_the_selected_callee_and_rough_types() {
         "r.and_then(λ s => pure_at(source,begin,s.value))",
     ] {
         let source = format!(r#"
-            import parser_core; import parser_combinators; import list; import result;
+            import parser::core; import parser::combinators; import list; import result;
             fn map<T,A,B>(self p: Parser<T,A>, f: A -> B) -> Parser<T,B> {{
-                parser_combinators::map(p,f)
+                combinators::map(p,f)
             }}
             fn lookahead_at<T,A>(source: List<T>, begin: Cursor<T>(source),
                 r: Reply<T,A>(source,begin)) -> Reply<T,A>(source,begin) {{ {call} }}

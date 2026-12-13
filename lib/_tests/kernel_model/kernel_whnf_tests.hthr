@@ -4,7 +4,7 @@
 // forever, and the negative controls. Tests, not library: nothing outside
 // lib/_tests imports this module (docs/test-value-audit.md §4.5).
 import logic; import bool; import nat; import option; import itree; import itree_trace; import coitree; import coitree_eutt;
-import coitree_rec; import kernel_reduction; import kernel_runs; import kernel_whnf;
+import coitree_rec; import kernel_model;
 
 // `add`'s step, `λ k ih. Succ(ih)`, as in kernel_reduction_tests.
 fn add_step() → Tm { Lam(Lam(NSucc(Bv(0)))) }

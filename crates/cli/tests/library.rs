@@ -63,8 +63,9 @@ fn canonical_name(p: &Path) -> String {
 /// The modules a Heather source imports, read off its `import`/`export` lines.
 /// The loader parses for real; a lint over every file in the repository only
 /// needs the names, and reading them textually also finds the imports inside
-/// the Rust tests' source strings.
-fn imports(src: &str) -> BTreeSet<String> {
+/// the Rust tests' source strings. When `current_mod` is given (a `.hthr`
+/// file), relative `self::` / `super::` paths resolve against it.
+fn imports_in(src: &str, current_mod: Option<&str>) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for kw in ["import ", "export "] {
         let mut rest = src;
@@ -77,11 +78,27 @@ fn imports(src: &str) -> BTreeSet<String> {
             let raw: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == ':').collect();
             let trimmed = raw.trim_end_matches(':');
             if !trimmed.is_empty() && trimmed != "import" {
-                out.insert(heather_elab::canonical_module_name(trimmed));
+                let is_rel = trimmed == "self"
+                    || trimmed.starts_with("self::")
+                    || trimmed == "super"
+                    || trimmed.starts_with("super::");
+                if is_rel {
+                    if let Some(cur) = current_mod {
+                        if let Ok(resolved) = heather_elab::resolve_relative_module_name(cur, trimmed) {
+                            out.insert(resolved);
+                        }
+                    }
+                } else {
+                    out.insert(heather_elab::canonical_module_name(trimmed));
+                }
             }
         }
     }
     out
+}
+
+fn imports(src: &str) -> BTreeSet<String> {
+    imports_in(src, None)
 }
 
 /// Every file that may import a library module, with what it imports:
@@ -125,6 +142,13 @@ fn every_library_module_is_reached() {
     let mut lib = Vec::new();
     hthr_files(&root.join("lib"), &mut lib);
     let files = importers();
+    let parsed: Vec<BTreeSet<String>> = files
+        .iter()
+        .map(|(path, src)| {
+            let cur = path.extension().is_some_and(|x| x == "hthr").then(|| canonical_name(path));
+            imports_in(src, cur.as_deref())
+        })
+        .collect();
     let mut orphans = Vec::new();
     for module in &lib {
         if module.starts_with(root.join(TESTS_DIR)) {
@@ -135,8 +159,8 @@ fn every_library_module_is_reached() {
             continue;
         }
         let file_name = format!("/{name}.hthr");
-        let reached = files.iter().any(|(path, src)| {
-            path != module && (imports(src).contains(&name) || (path.extension().is_some_and(|x| x == "rs") && src.contains(&file_name)))
+        let reached = files.iter().zip(&parsed).any(|((path, src), imps)| {
+            path != module && (imps.contains(&name) || (path.extension().is_some_and(|x| x == "rs") && src.contains(&file_name)))
         });
         if !reached {
             orphans.push(module.strip_prefix(&root).unwrap_or(module).display().to_string());
@@ -172,7 +196,8 @@ fn nothing_outside_lib_tests_imports_a_test_module() {
         if path.starts_with(&tests_root) {
             continue;
         }
-        for name in imports(&src) {
+        let cur = path.extension().is_some_and(|x| x == "hthr").then(|| canonical_name(&path));
+        for name in imports_in(&src, cur.as_deref()) {
             if names.contains_key(&name) {
                 leaks.push(format!("{} imports {name}", path.strip_prefix(&root).unwrap_or(&path).display()));
             }
@@ -187,6 +212,11 @@ fn imports_are_read_by_name() {
     let src = "import nat;\nimport logic::{False};\n// reimport x;\nfn f() -> Nat { 0 }\n";
     let got: Vec<String> = imports(src).into_iter().collect();
     assert_eq!(got, ["logic", "nat"]);
+    let rel = "export import self::whnf;\nimport super::core;\nimport super;\n";
+    let got_root: Vec<String> = imports_in(rel, Some("kernel_model")).into_iter().collect();
+    assert_eq!(got_root, ["kernel_model/whnf"]);
+    let got_sub: Vec<String> = imports_in(rel, Some("pkg/sub")).into_iter().collect();
+    assert_eq!(got_sub, ["pkg", "pkg/core", "pkg/sub/whnf"]);
 }
 
 /// The folders the gate checks, one `heather check` each: every folder of
@@ -215,7 +245,7 @@ fn gate_folders() -> Vec<PathBuf> {
     for dir in split {
         let loose: Vec<PathBuf> = std::fs::read_dir(root.join(dir)).expect("read lib")
             .map(|e| e.expect("entry").path())
-            .filter(|p| p.extension().is_some_and(|x| x == "hthr"))
+            .filter(|p| p.extension().is_some_and(|x| x == "hthr") && !p.with_extension("").is_dir())
             .collect();
         assert!(loose.is_empty(), "modules directly in {dir}: {loose:?}; give them a folder");
     }
@@ -224,6 +254,21 @@ fn gate_folders() -> Vec<PathBuf> {
         folders.extend(dirs(&root.join(dir)).into_iter().filter(|p| !split.iter().any(|s| p.ends_with(s))));
     }
     folders.into_iter().map(|p| p.strip_prefix(&root).expect("under the root").to_path_buf()).collect()
+}
+
+/// Package roots (`lib/std/parser.hthr`, `lib/kernel_model.hthr`) beside their
+/// sibling package folders do not collapse container directories (`lib/`,
+/// `lib/std/`) in either [`gate_folders`] or [`heather_cli::world::folders`].
+#[test]
+fn gate_folders_and_world_cover_package_roots() {
+    let folders = gate_folders();
+    assert!(folders.iter().any(|f| f == Path::new("lib/std/parser")));
+    assert!(folders.iter().any(|f| f == Path::new("lib/kernel_model")));
+    let root = root();
+    let world_folders = heather_cli::world::folders(&root.join("lib")).unwrap_or_else(|e| panic!("world folders: {}", e.msg));
+    assert!(world_folders.iter().any(|f| f == &root.join("lib/std/parser")));
+    assert!(world_folders.iter().any(|f| f == &root.join("lib/kernel_model")));
+    assert!(!world_folders.iter().any(|f| f == &root.join("lib") || f == &root.join("lib/std")));
 }
 
 /// Every module under `lib/` checks, `lib/_tests` included, in two steps
@@ -314,6 +359,11 @@ fn every_library_module_checks() {
                 let mut cmd = Command::new(env!("CARGO_BIN_EXE_heather"));
                 cmd.arg("check");
                 images_flags(&mut cmd);
+                let pkg_root = folder.with_extension("hthr");
+                let has_pkg_root = root.join(&pkg_root).is_file();
+                if has_pkg_root {
+                    cmd.arg(&pkg_root);
+                }
                 cmd.arg(&folder);
                 let out = cmd.output().expect("run heather check");
                 let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -321,7 +371,8 @@ fn every_library_module_checks() {
                 // Printed with `--nocapture` and in a failure's log.
                 eprintln!("gate folder\t{}\t{begun:.1}\t{:.1}", folder.display(), started.elapsed().as_secs_f64());
                 let ok_line = format!("{}: ok", folder.display());
-                if !out.status.success() || !text.contains(&ok_line) {
+                let pkg_ok = !has_pkg_root || text.contains(&format!("{}: ok", pkg_root.display()));
+                if !out.status.success() || !text.contains(&ok_line) || !pkg_ok {
                     failures.lock().expect("failures").push(format!("== {} ({})\n{text}", folder.display(), out.status));
                 }
             });

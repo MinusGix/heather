@@ -14,8 +14,8 @@ import itree_trace;
 import coitree;
 import coitree_eutt;
 import coitree_rec;
-import kernel_reduction;
-import kernel_runs;
+import super::reduction;
+import super::runs;
 
 // What a call promises: the value is a reduct of the argument.
 fn Tm::Evaluates(d: Tm, v: Tm) → Type { d.Reduces(v) }

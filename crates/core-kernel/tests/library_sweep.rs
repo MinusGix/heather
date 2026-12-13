@@ -140,14 +140,14 @@ fn k0_checks_std_list_closure() {
 #[test]
 fn k0_checks_kernel_model_pruned() {
     let roots = [
-        "kernel_reduction::Tm::whnf_inst",
-        "kernel_reduction::Tm::whnf_inst_settled",
-        "kernel_runs::Tm::fold_affine",
-        "kernel_runs::Tm::fold_affine_peeled",
-        "kernel_runs::Tm::fold_sync",
+        "kernel_model/reduction::Tm::whnf_inst",
+        "kernel_model/reduction::Tm::whnf_inst_settled",
+        "kernel_model/runs::Tm::fold_affine",
+        "kernel_model/runs::Tm::fold_affine_peeled",
+        "kernel_model/runs::Tm::fold_sync",
     ];
     sweep_file(
-        "lib/kernel_model/kernel_runs.hthr",
+        "lib/kernel_model/runs.hthr",
         "kernel_model",
         5_000_000,
         Some(&roots),

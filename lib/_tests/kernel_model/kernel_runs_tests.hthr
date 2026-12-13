@@ -2,7 +2,7 @@
 // kernel's own example steps, and the run-fold theorems applied to them at
 // open runs and tails. Tests, not library: nothing outside lib/_tests
 // imports this module (docs/test-value-audit.md §4.5).
-import logic; import bool; import nat; import option; import kernel_reduction; import kernel_runs;
+import logic; import bool; import nat; import option; import kernel_model::reduction; import kernel_model::runs;
 
 // `add`'s step, `λ k ih. Succ(ih)`: the successor algebra.
 fn add_step() → Tm { Lam(Lam(NSucc(Bv(0)))) }

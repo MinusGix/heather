@@ -105,7 +105,7 @@ fn std_list_closure_exports() {
 #[test]
 fn kernel_model_exports() {
     let root = repo_root().join("lib");
-    let modules = loader::load(&root.join("kernel_model/kernel_runs.hthr"), &[root.join("std")])
+    let modules = loader::load(&root.join("kernel_model/runs.hthr"), &[root.join("std")])
         .map_err(|e| e.msg)
         .expect("load");
     let e = elab_for_export(&modules);
@@ -124,7 +124,7 @@ fn kernel_model_exports() {
     let kernel = print_kernel(&decls);
     let holes: Vec<&str> = kernel.lines().filter(|l| l.starts_with("x\t")).collect();
     assert!(holes.is_empty(), "skipped by the kernel route:\n{}", holes.join("\n"));
-    for lemma in ["kernel_reduction::Tm::whnf_inst", "kernel_runs::Tm::fold_affine", "kernel_runs::Tm::fold_affine_peeled", "kernel_runs::Tm::fold_sync"] {
+    for lemma in ["kernel_model/reduction::Tm::whnf_inst", "kernel_model/runs::Tm::fold_affine", "kernel_model/runs::Tm::fold_affine_peeled", "kernel_model/runs::Tm::fold_sync"] {
         assert!(decls.iter().any(|d| d.name.as_deref() == Some(lemma)), "{lemma} is exported");
     }
     if let Some(dir) = std::env::var_os("HEATHER_EXPORT_OUT") {

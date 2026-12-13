@@ -250,10 +250,12 @@ def kept_roots():
     return set(KEPT.findall(body))
 
 
-def gate_imports(src):
+def gate_imports(src, current_mod=None):
     """The gate's `imports`: every `import PATH` or `export PATH::{` not glued
     to a word before it, comments and Rust strings included (a test's source
-    strings import too). Normalized to canonical `/` form."""
+    strings import too). Normalized to canonical `/` form; when `current_mod`
+    is given (a `.hthr` file), relative `self::` / `super::` paths resolve
+    against it."""
     out = set()
     for kw in ("import ", "export "):
         i = src.find(kw)
@@ -266,7 +268,17 @@ def gate_imports(src):
                     k += 1
                 raw = src[j:k].rstrip(":")
                 if raw and raw != "import":
-                    out.add(canon_mod(raw))
+                    if current_mod is not None and (
+                        raw == "self"
+                        or raw.startswith("self::")
+                        or raw == "super"
+                        or raw.startswith("super::")
+                    ):
+                        resolved = resolve_rel(current_mod, raw)
+                        if resolved:
+                            out.add(resolved)
+                    else:
+                        out.add(canon_mod(raw))
             i = src.find(kw, j)
     return out
 
@@ -298,7 +310,8 @@ def orphans(lib):
     files = gate_importers()
     imported = {}
     for path, src in files:
-        for name in gate_imports(src):
+        current_mod = module_name_of(path) if path.suffix == ".hthr" else None
+        for name in gate_imports(src, current_mod):
             imported.setdefault(name, set()).add(path)
     rust = [(path, src) for path, src in files if path.suffix == ".rs"]
     out = []

@@ -175,7 +175,7 @@ def gate_folder(path):
         depth = 4 if parts[2] == "std" else 3
     else:
         depth = 3 if parts[1] == "std" else 2
-    return str(Path(*parts[:depth]))
+    return str(Path(*parts[:depth])).removesuffix(".hthr")
 
 
 def gate_order(folder):

@@ -19,7 +19,7 @@ import logic;
 import bool;
 import nat;
 import option;
-import kernel_reduction;
+import super::reduction;
 
 // ---------------------------------------------------------------------------
 // One step of reduction.
