@@ -143,8 +143,28 @@ The kernel remains the authority on each proof.
 T1 through T10 are implemented. The [proof defaults](#proof-defaults) use
 the planning layer at selected declarations. The [algorithm benchmarks](algorithm-proofs.md)
 measure six complete proofs. The SwissTable loops discover scan contracts
-from guards. In the reverse direction, [`follow_path`](algorithm-proofs.md#following-a-known-path)
-uses a contract's bounds and equations to select the arms of a later call.
+from guards. In the reverse direction, [`auto_path`](algorithm-proofs.md#automatic-path-evidence)
+reads the guards of a later call, selects evidence from local facts and
+registered records, then orders the coordinate equations. A registered
+[coordinate theorem](algorithm-proofs.md#deriving-coordinates) can supply
+missing equations from the prior contract and the same `EvidenceRule`
+records used by write tactics. Both kinds of equations use the checked
+rewrite step shared with the explicit `follow_path` tactic.
+For a result with several unknown fields,
+[`elementary()`](algorithm-proofs.md#scheduling-elementary-proofs) first
+plans the constructor applications in a common scope. It can share a
+split between nonadjacent fields and finish independent fields separately.
+The insertion and removal proofs use this alongside write and preservation
+defaults. [Consumer premises](algorithm-proofs.md#inferring-premises) provide
+another source of goals for the same scheduler. `premises` supplies
+reusable proof arguments and `discharge` supplies the applied results.
+A `preserve` default can pass its chosen old record and projected facts
+to a field solver via `derive_fields`. [Counter updates](algorithm-proofs.md#inferring-counter-updates)
+use this to infer arithmetic obligations from corresponding fields and
+one change equation per observation. The resulting proofs join the usual
+field replacements before frame transport. When a write and its counters
+depend on the same guard, [prepare their inputs together](algorithm-proofs.md#sharing-a-write-decision).
+The field solver reuses proven steps and schedules the remaining counters.
 
 | Wave | Useful increment | Acceptance test |
 |---|---|---|
@@ -470,8 +490,9 @@ theorem mark_put(xs: List<PairCell>, i, k, x: Nat, inside: i + 1 < xs.len(),
 register def marks: WriteRule = WriteRule(name_of(List::put), [name_of(mark_put)]);
 ```
 
-The [write solver](../../lib/std/tactic/solver_write.hthr) uses this
-registration in two ways.
+The [write solver](../../lib/std/tactic/solver_write.hthr) and
+[elementary solver](../../lib/std/tactic/solver_elementary.hthr) share
+the registration.
 
 - **Transport a family of reads.** Put the write on the left of an
   equation, along the first argument of the observation or under a
@@ -493,6 +514,11 @@ registration in two ways.
   It uses locals and registered record fields. A failed application
   rolls back before the next candidate. The default budget is 512 requests. Use
   `rules := []` or `frames := []` to select the registries independently.
+- **Prepare a write.** Add consumers to `prepare := [...]` to opt them
+  into `write_inputs(after)`. The planner matches the write in a conclusion
+  argument, specializes its data and collects missing premises up to the
+  first unresolved dependent binder. Optional `targets` join those premises
+  in a single call to the decision scheduler.
 
 In [SwissTable](../../lib/std/data/swiss_table.hthr), the theorem
 statements describe both the flat index `8 * g + l` and the nested

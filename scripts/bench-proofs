@@ -5,6 +5,7 @@ scripts/bench-proofs                    # source only, no compiler needed
 scripts/bench-proofs --measure          # also check and profile each proof
 scripts/bench-proofs --measure --loops  # only profile the probe loops and helpers
 scripts/bench-proofs --measure --paths  # commit, its helpers and transfer to remove
+scripts/bench-proofs --measure --validity  # insertion and removal validity
 """
 import argparse
 import csv
@@ -31,7 +32,9 @@ CASES = [
 LOOP_HELPERS = [(SWISS, "ProbeScan"), (SWISS, "probe_scan_spec"), (SWISS, "scan_contract"),
                 (LOOP, "extend_prefix")]
 PATH_HELPERS = [(SWISS, "FreshCommit"), (SWISS, "FreshCommit::remaining"), (SWISS, "fresh_commit"),
-                ("lib/std/tactic/solver_path.hthr", "path_step")]
+                (SWISS, "candidate_path"), (SWISS, "fresh_path"), (SWISS, "geometry_path"), (SWISS, "slot_coordinates"),
+                ("lib/std/tactic/solver_path.hthr", "path_step"),
+                ("lib/std/tactic/solver_auto_path.hthr", "path_at_limit")]
 TRANSFER = (SWISS, "swiss_remove_spec")
 
 
@@ -96,6 +99,13 @@ def score():
     if prior != signature:
         sys.exit(f"{name}: transfer statement changed")
     print(f"Transfer: {name} {len(base)} -> {len(body)} lines")
+    # Track removal of manual path descriptions even when a single
+    # rewrite stays a single line. Count only the two consumer bodies.
+    paths = " ".join(proof(new[SWISS], "swiss_commit_insert_spec")[1] + body)
+    automatic, ordered = (len(re.findall(rf"\b{op}\s*\(", paths)) for op in ("auto_path", "follow_path"))
+    explicit = len(re.findall(r"\bslot_div8_mod8\s*\(", paths))
+    print(f"Commit and removal: {automatic} automatic paths, {ordered} ordered paths, "
+          f"{explicit} explicit slot decompositions")
     # Include all new declarations, signatures and registrations, even if
     # someone forgets to add a helper to the profiling list.
     delta = {path: len(code(new[path])) - len(code(old[path])) for path in old}
@@ -158,9 +168,10 @@ if __name__ == "__main__":
     subset = parser.add_mutually_exclusive_group()
     subset.add_argument("--loops", action="store_true", help="restrict measurement to the two loops and their helpers")
     subset.add_argument("--paths", action="store_true", help="restrict measurement to commit, its helpers and removal")
+    subset.add_argument("--validity", action="store_true", help="restrict measurement to insert/remove validity")
     args = parser.parse_args()
-    if (args.loops or args.paths) and not args.measure:
-        parser.error("--loops and --paths require --measure")
+    if (args.loops or args.paths or args.validity) and not args.measure:
+        parser.error("--loops, --paths and --validity require --measure")
     os.chdir(ROOT)
     score()
     if args.measure:
@@ -169,5 +180,7 @@ if __name__ == "__main__":
             measure(cases[:2] + LOOP_HELPERS)
         elif args.paths:
             measure([(SWISS, "swiss_commit_insert_spec")] + PATH_HELPERS + [TRANSFER])
+        elif args.validity:
+            measure(cases[3:5])
         else:
             measure(cases + LOOP_HELPERS + PATH_HELPERS + [TRANSFER])

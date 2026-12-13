@@ -20,11 +20,11 @@ for development. They do not gate CI.
 |---|---:|---:|---:|---|
 | `swiss_find_slot_run_spec` | 63 | 31 | 10 | Interpret scan outcomes, extend a visited prefix |
 | `swiss_probe_insert_run_spec` | 83 | 36 | 15 | Preserve a candidate and two independent prefixes |
-| `swiss_commit_insert_spec` | 85 | 30 | 15 | Evaluate guards from a prior call's postcondition |
-| `swiss_insert_fresh_valid` | 69 | 69 | 15 | Compose writes, observations, membership and counters |
-| `swiss_remove_present_valid` | 85 | 85 | 15 | Preserve the probe invariant across conditional deletion |
+| `swiss_commit_insert_spec` | 85 | 27 | 15 | Evaluate guards from a prior call's postcondition |
+| `swiss_insert_fresh_valid` | 69 | 35 | 15 | Compose writes, observations, membership and counters |
+| `swiss_remove_present_valid` | 85 | 38 | 15 | Preserve the probe invariant across conditional deletion |
 | [`bsearch_fuel_spec`](../../lib/std/data/sorted_vec.hthr) | 41 | 41 | 10 | Transfer to a shrinking interval and sortedness |
-| **Body lines** | **426** | **292** | **80** | |
+| **Body lines** | **426** | **208** | **80** | |
 
 The original estimate of roughly 440 lines included some signatures and
 comments. Count nonblank code lines inside each outer pair of braces.
@@ -38,12 +38,20 @@ The first pass extracted a scan contract and a prefix lemma. The second
 pass added discovery of that contract on each path. Together they save 79 body
 lines and add 38 SwissTable lines (including the import and registration)
 and 8 general loop lines. The [commit proof](#following-a-known-path)
-saves another 55 body lines and adds 29 SwissTable lines including the
-import. A separate transfer to `swiss_remove_spec` saves 11 lines outside
-the six proofs. **Net saving is 70 code lines** across the three benchmark
-modules, 59 before the transfer. General tactics, the host API and tests
-are outside that count. The script charges every change outside the six
-bodies in those files, including unrelated edits.
+saves another 58 body lines and adds 29 SwissTable lines including the
+import. [Automatic evidence selection](#automatic-path-evidence) adds three
+registrations. [Coordinate derivation](#deriving-coordinates) adds an
+import and a registration. The transfer to `swiss_remove_spec` saves 17
+lines outside the six proofs. [Elementary reasoning](#scheduling-elementary-proofs)
+saves 61 more lines at the cost of one import. [Inferring premises](#inferring-premises)
+saved ten more body lines and added ten lines of counting laws.
+[Inferring counter updates](#inferring-counter-updates) removes those laws
+and saves another eleven body lines. [Sharing a write decision](#sharing-a-write-decision)
+adds one body line and two lines of registration and defaults.
+**Net saving is 152 code lines** across the three benchmark modules, 135 before counting
+the transfer. General tactics,
+the host API and tests are outside that count. The script charges every
+change outside the six bodies in those files, including unrelated edits.
 A useful milestone should halve the combined source cost including new
 domain-specific machinery.
 
@@ -54,6 +62,7 @@ scripts/bench-proofs
 cargo build --release -p heather-cli
 scripts/bench-proofs --measure --loops
 scripts/bench-proofs --measure --paths
+scripts/bench-proofs --measure --validity
 scripts/bench-proofs --measure
 ```
 
@@ -89,8 +98,9 @@ Both loops still have four induction arms. The manual proofs had zero
 profiled requests. Discovery uses 340 for lookup and 330 for insertion.
 In each loop there are zero additional splits and six restores, one per
 matched premise. That extra work buys inference at all six call sites.
-Fresh insertion and removal retain their T10 counts of 6,658 and
-3,249 requests with six and zero splits respectively.
+At this stage fresh insertion and removal validity used 6,656 and 3,245 requests
+with six and zero splits respectively. Sharing the snapshot scope for
+record projections saved two and four goal queries.
 
 Read declaration body, kernel gate and total times separately. Use
 evaluation steps as a work counter. Charge shared declarations once
@@ -197,9 +207,9 @@ of absence and a witness for the selected group's first available lane.
 Absence rules out the first disjunct of `room`, so at least two empty
 slots remain.
 
-The [path tactic](../../lib/std/tactic/solver_path.hthr) takes that evidence
-in order and returns one equation for the entire call. The proof uses it
-directly under `rewrite`. These are the two paths in different branches.
+The explicit [path tactic](../../lib/std/tactic/solver_path.hthr) takes
+evidence in order and returns one equation for the entire call. At
+`d04d65404` the two branches supplied these lists under `rewrite`.
 
 ```heather
 rewrite by follow_path(call, [hit, index]);
@@ -221,10 +231,9 @@ rewrite by follow_path(call, [past, va.lt_cap, index, dm.left, dm.right, code.wr
 The fresh path uses `fresh_commit` to classify the old byte once. Both
 codes permit writing and increase length. Only EMPTY decreases the
 reserve. The SWAR theorem fixes the implicit mask and byte, and both
-cases share one call to `swiss_insert_fresh_valid`. We still supply the
-ordered evidence explicitly. There is no search over permutations.
+cases share one call to `swiss_insert_fresh_valid`.
 
-| Declaration | Steps before (`a5b206967`) | Steps now | Requests now |
+| Declaration | Steps before (`a5b206967`) | Ordered steps | Ordered requests |
 |---|---:|---:|---:|
 | `swiss_commit_insert_spec` | 8,957,339 | 185,695 | 101 |
 | `FreshCommit` and `FreshCommit::remaining` | — | 36 | 0 |
@@ -243,6 +252,479 @@ cover a second comparison tree, wrong operands, unused equations and budgets.
 the tactic stops at the write guard. On a concrete full table, inserting a
 fresh key returns code 3 with both arrays unchanged.
 
+## Automatic path evidence
+
+Each branch now names only the call. The two insertion branches use
+the first line below and the two removal branches use the second.
+
+```heather
+rewrite by auto_path(call);
+rewrite by auto_path(swiss_remove(ctrl, slots, key));
+```
+
+The [selector](../../lib/std/tactic/solver_auto_path.hthr) reads local
+facts, pairs of equations and immediate fields of opted-in records.
+For example, this registration exposes the candidate's capacity bound.
+
+```heather
+register def candidate_path: PathSource = PathSource(name_of(ValidAvailSlot));
+```
+
+`FreshCommit` supplies the write decision and `SwissGeom` supplies the
+nonzero group count. The removal miss already says the returned slot
+equals capacity, which decides the strict comparison directly. These
+facts eliminate four local bindings in removal. At this stage insertion
+still took 30 lines. Its author no longer orders proofs around the program's
+tests. Across both theorems, four lists containing 14 entries disappear.
+
+1. Match the current guard against Boolean equations and compare both
+   operands of word tests in a shared snapshot. A strict bound, reversed
+   non-strict bound or equality can decide unsigned less-than. Equality
+   and disequality decide word equality. Reject competing matches.
+2. Once no direct guard matches, collect coordinate equations whose
+   left sides occur in the remaining expression. Order them as simultaneous
+   substitutions. Given `y = x` and `x = z`, rewrite the original `x`
+   first so the result of rewriting `x + y` is `z + x`. Dependencies
+   include witness types. This puts the flat index ahead of the group
+   and lane in insertion. Reject duplicate left sides and cycles.
+3. Check each rewrite with the same `path_advance` as `follow_path`.
+   Resume guard selection. Only try definitional equality for aliases
+   once the coordinates are in place, to avoid unfolding the packed
+   byte test prematurely. An unresolved guard still fails.
+
+The default budget is 256 requests, 16 driver iterations and one batch
+of up to eight coordinates. There is no search over orders or branches.
+The generic tests reverse the input order, exercise competing records
+and fit eight irrelevant bounds plus the decisive bound into 32 requests.
+The SwissTable tests withhold the reserve proof or supply geometry for a
+different table. Both must fail at the unsupported guard.
+
+| Declaration | Ordered steps | Automatic steps | Ordered requests | Automatic requests |
+|---|---:|---:|---:|---:|
+| `swiss_commit_insert_spec` | 185,695 | 160,275 | 101 | 150 |
+| `FreshCommit`, its projection and `fresh_commit` | 36,311 | 36,311 | 0 | 0 |
+| `candidate_path` and `fresh_path` | — | 15,439 | 0 | 0 |
+| `swiss_remove_spec` | 118,545 | 45,356 | 219 | 284 |
+| `geometry_path` and `path_at_limit` | — | 6,679 | 0 | 0 |
+| **Both, including helpers** | **340,551** | **264,060** | **320** | **434** |
+
+Both versions take zero tactic splits and zero restores. Discovery adds
+requests for inspection and dependency checks. Most of the reduction in
+evaluation steps comes from removal, where the proof can use the sentinel
+equation directly. At this stage the two validity theorems called from these paths
+cost 3,990,441 and 2,033,222 steps respectively.
+
+## Deriving coordinates
+
+The probe returns a flat slot. The program shifts and masks that word to
+read a group and a lane. The contract gives the same position as
+`slot.toNat() = 8 * g + lane`. One theorem already connects those
+representations. Register it once for both consumers.
+
+```heather
+import solver_coordinate::{CoordinateRule};
+register def slot_coordinates: CoordinateRule = CoordinateRule(name_of(slot_div8_mod8));
+```
+
+The [coordinate tactic](../../lib/std/tactic/solver_coordinate.hthr)
+reads the theorem's first equation premise as a pattern. Matching it
+against a local equation must determine every earlier parameter.
+Specializing the conclusion reveals two candidate rewrites.
+
+```heather
+(slot >> 3).toNat() = g ∧ (slot & 7) = BitVec::ofNat(lane)
+```
+
+For each left side, skip an already supplied equation and check whether
+the remaining program actually uses that expression. This matters on the
+insertion hit, which uses only the flat index. It also avoids requiring
+the lane bound for an unrelated slot. If either output is needed, solve
+the theorem's remaining premises in order. Insertion supplies `lane < 8`
+through the conjunction from `swar_match_avail_ctz_lane`. Removal supplies
+it through `HasKeyAt.lane_lt`, already registered for write evidence.
+An exact local takes precedence over projected evidence. A missing premise
+or competing matches at the selected priority stop the tactic.
+
+Project the needed equations from one application and include them in
+the same dependency ordering as explicit equations. Derived equations
+never trigger another rule. The tactic accepts up to eleven parameters
+before the equation and four premises after it. Tests also exercise
+ordinary pair projections, either output in isolation, a wrong slot,
+a wrong bound and competing registrations.
+
+| Declaration | Steps with supplied coordinates | Steps with derived coordinates | Requests before | Requests after |
+|---|---:|---:|---:|---:|
+| `swiss_commit_insert_spec` | 160,275 | 158,888 | 150 | 214 |
+| `swiss_remove_spec` | 45,356 | 45,888 | 284 | 351 |
+| Existing helpers and registrations | 58,429 | 58,429 | 0 | 0 |
+| `slot_coordinates` | — | 7,212 | 0 | 0 |
+| **Evaluation steps and requests** | **264,060** | **270,417** | **434** | **565** |
+
+Insertion went from 30 to 27 lines and removal from 21 to 19. Neither
+body calls `slot_div8_mod8` explicitly. The two bodies together use 855
+fewer evaluation steps. Charging the registration once adds 6,357 steps
+overall (2.4%). Both proofs still use zero tactic splits and restores.
+
+## Elementary proof operations
+
+**What changes if we keep the mathematical lemmas fixed and change the
+order of proof operations?** This study used temporary copies of
+`swiss_insert_fresh_valid` and `swiss_remove_present_valid`. The control is the version
+before [automatic scheduling](#scheduling-elementary-proofs). The experiments used
+the release CLI, one kernel worker, `--deny-axioms` and a warm cache.
+Each complete proof and each added helper was measured separately with
+`--only` and `--timings`, checking that exactly one declaration elaborated.
+The control copies reproduced the evaluation steps and requests of the
+original declarations.
+
+### What the source does
+
+The rows partition the two original bodies. Count code lines including inner braces
+and local type annotations as in the scoreboard. The names identify the
+start of each region in the original proofs.
+
+| Fresh insertion | Lines | Work |
+|---|---:|---|
+| `ng` through `cw` | 14 | Name expressions, project lengths, bound indices, establish facts about the hash and write |
+| `old_b` through `written` | 7 | Split availability, compare literal bytes, rule out FULL, read back the key |
+| `len2_eq` | 11 | Exclude overflow, classify two bytes, combine a count equation with the old invariant |
+| `emp2_pair` | 20 | Split the same availability proof, apply the corresponding update, construct two arithmetic results |
+| `emp_mono` and `tag_here` | 6 | Exclude a new empty lane, substitute the two write equations |
+| `probe_here` | 9 | Use probe injectivity and the old prefix to exclude earlier empty groups |
+| `valid_ctrl` and result | 2 | Apply a validity lemma and invoke three proof defaults |
+| **Total** | **69** | |
+
+| Present removal | Lines | Work |
+|---|---:|---|
+| `ng` through `ctrl2` | 13 | Project evidence, construct membership, name expressions |
+| `tag_ff` through `tag_ge_80` | 12 | Split one Boolean three times, reduce literals, choose sum constructors |
+| `cw` through `len1_nat` | 8 | Classify bytes, project a delta, prove length positive before subtracting |
+| `next_len_eq` and `len2_eq` | 7 | Split the same Boolean, rewrite, add equalities |
+| `next_emp` through `emp2_pair` | 25 | Exclude overflow, split it again, propagate the tag equality, construct two arithmetic results |
+| `emp_mono` | 8 | Derive a nonzero mask by contradiction, then use the lane theorem |
+| `vacant` through `valid_ctrl` | 3 | Establish local write facts |
+| `RemoveResultSpec` | 9 | Transport a witness backwards, use uniqueness, finish the length implications and invoke defaults |
+| **Total** | **85** | |
+
+### Separate proof size from checking work
+
+| Trial | Insert lines | Remove lines | Insert steps | Remove steps | Extra helper steps | Total steps | Requests |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Control | 69 | 85 | 3,990,441 | 2,033,222 | 0 | 6,023,663 | 9,901 |
+| Change two arithmetic calls | 69 | 85 | 1,689,986 | 636,393 | 0 | 2,326,379 | 9,347 |
+| Share decisions, construct results by hand | 65 | 65 | 3,991,551 | 2,106,615 | 0 | 6,098,166 | 9,762 |
+| Share decisions, restrict context and use elementary arithmetic | 65 | 63 | 1,682,393 | 735,438 | 581 | 2,418,412 | 9,792 |
+
+Two `bv_omega` invocations account for a **61.4%** reduction when
+replaced in isolation. Insertion already has `0x80 <= old_b` when it
+must refute `old_b < 0x80`. Changing the body of `old_not_full` to
+`λ _ => omega` suffices. Removal already has `old_b < 0x80`. To refute
+equality, first put it in the same representation as the inequality.
+
+```heather
+let be_old = byte_is_empty_of_ne(old_b, λ e => {
+    let eq = cong_fn(λ (b: u64) => b.toNat(), e);
+    omega
+});
+```
+
+Just replacing every `bv_omega` with `omega` failed in both proofs.
+As a control, applying the order implications directly via
+`Nat::lt_irrefl`, `Nat::lt_of_lt_of_le` and `Nat::ne_of_lt` cost 2,320,675
+steps including two small lemmas. These counts measure evaluation work,
+not elapsed time. The small change in request count misses most of it.
+
+Sharing decisions saves source even when it costs more to check. On
+insertion, match `h_avail` once to prove the conjunction below. Substitute
+the byte literal **before** comparing it. In the EMPTY arm the last two
+fields are already `h_emp_upd.left(e)`. In the DELETED arm rewrite by
+`h_emp_upd.right(d)` and use `And(refl, v.empties_pos)`.
+
+```heather
+0x80 <= old_b ∧ new_empties.toNat() + byte_is_empty(old_b) = empties_u.toNat() ∧
+    0 < new_empties.toNat()
+```
+
+On removal, move the proof of non-wrapping addition (`e1_nat`) before
+the split. Collect five results controlled by the same Boolean. Keep the
+table and the proof of its invariant out of the leaf tactic's local list.
+This four-line experiment helper is charged separately in the last row.
+
+```heather
+fn bare(t: Tac<Expr>) → Tac<Expr> {
+    let g <- goal();
+    focus(GoalInfo(g.target, []), t)
+}
+
+let facts: ((tag & 0xff) = tag ∧ ValidCtrlByte(tag & 0xff) ∧ 0x80 <= tag ∧
+    remove_next_len(len_u, code) = len_u - 1 ∧
+    next_emp.toNat() = empties_u.toNat() + byte_is_empty(tag)) =
+    by cases_on(emp.eq_bit(0), bare(cs_grind_with([], [e1_nat])));
+```
+
+The branch reasoning uses one tactical case split and 1,041 requests.
+The table count equations are consumed after the split. Both full proofs
+still need the original mathematical facts, including overflow bounds,
+probe injectivity, the mask-to-lane theorem and key uniqueness. Neither
+proof needs an explicit `bv_omega` in this variant. The two bodies shrink
+from 154 to 128 lines, or 132 including the helper.
+
+### What should split first?
+
+Three smaller controls isolate effects that are easy to conflate.
+
+* **Branch and reduce.** For a symbolic Boolean `b`, use the tag and code
+  above with `b` in place of `emp.eq_bit(0)`. Test the first four goals
+  separately and use `byte_is_empty(tag) = (if code.eq_bit(2) { 1 } else { 0 })`
+  as the fifth. `cs_grind()` solved four, missing validity.
+  `cases_on(b, cs_grind())` solved all five. The fifth fell from 505,036
+  evaluation steps to 2,515.
+* **Limit the context.** Put those five small goals together just after
+  `ctrl2` in the removal context. Direct `cs_grind()` hit the 10,000
+  request cap. Splitting on `emp.eq_bit(0)` first took 9,686 requests.
+  With the same split and `bare(cs_grind())` it took 738. This control
+  needs no overflow premise. The final proof above does.
+* **Separate independent decisions.** Conjoin six equations of the form
+  `(t & 0xff) = t` where each `t` chooses one of two small `u64` literals.
+  With six different Boolean parameters, `split_all(reflexivity())` hit
+  10,000 requests. `split_step(32, reflexivity())` constructed the
+  conjunction first, took six case splits and finished in 392 requests.
+  With one Boolean shared by all six equations the two orders took 354
+  and 392 requests respectively. Splitting once paid off only for the
+  shared decision in this comparison.
+
+A separate `heather probe` run tried `refl,omega,bv_omega,simp,grind,cs_grind`
+on the originals (minimum two lines, depth three, 4,000 ms and 8,000
+requests per attempt). It reported only two direct replacements saving
+seven lines. Seventeen other targets hit a budget in at least one attempt.
+These overlap with each other. They give no lower bound on the amount of
+mathematics required. A [scope error under cases](../../issues/grind-inside-cases-scope.md)
+also affects the composition of `cases_on` with `grind()`.
+
+## Scheduling elementary proofs
+
+The [Heather implementation](../../lib/std/tactic/solver_elementary.hthr)
+uses no table-specific rules. It keeps the field types of a conjunction
+or nondependent record in one scope. A snapshot indexes the visible
+Boolean tests in those types. For each field, reduce constant matches
+and pick the first unresolved test, visiting a scrutinee before the
+conditional that uses it. Put all fields with the same test into a
+temporary conjunction. Split once for that conjunction, solve its arms
+recursively, then project the proofs back into their original positions.
+Fields without a test go directly to the leaf solver.
+
+In the first [removal](../../lib/std/data/swiss_table.hthr) trial, the programmer stated
+the five results together. The tactic discovers that the code, tag and
+next empty count all depend on one decision. It reduces the second
+comparison on the resulting code, constructs a proof of the appropriate
+disjunct of `ValidCtrlByte` and uses the existing non-wrapping addition
+equation. The programmer still supplies the bound that proves that equation.
+
+In insertion, the decision is a local disjunction. The tactic recognizes
+a pair of implications whose premises unfold to equations about the same
+operand in the goal. It needs one matching disjunction in the same order.
+It splits that evidence, substitutes the selected equation, then uses
+the matching implication. The old positivity bound comes from
+`elementary(hints := [v.empties_pos])`. Dropping that fact in the
+[small example](../../lib/_tests/std/tactic/solver_elementary_tests.hthr)
+leaves `0 < z` as the unsolved obligation. This first version handles
+one such evidence split at the root. It rejects competing sources.
+
+| Complete proof | Lines before → after | Compact characters | Evaluation steps | Requests | Splits | Restores |
+|---|---:|---:|---:|---:|---:|---:|
+| Fresh insertion | 69 → 42 | 2,347 → 1,991 | 3,990,441 → 2,052,416 | 6,656 → 6,391 | 6 → 8 | 145 → 147 |
+| Present removal | 85 → 51 | 2,916 → 2,116 | 2,033,222 → 1,391,490 | 3,245 → 3,569 | 0 → 2 | 37 → 57 |
+
+The two proofs together take 3,443,906 evaluation steps, down 42.8%.
+The arithmetic-only control above still takes fewer steps. Requests rose
+by 59 across both proofs. A profile shows two executions at each main
+`elementary` call site during elaboration, each making one split. The six
+other insertion splits are in `preserve()`. The old manual case analyses
+were outside the tactic request counter.
+
+| Checked scheduling test | Splits | Requests | Restores |
+|---|---:|---:|---:|
+| Six independent Boolean choices | 6 | 171 | 0 |
+| Six equations sharing a Boolean | 1 | 178 | 0 |
+| Two interleaved pairs and an independent bound in a record | 2 | 120 | 0 |
+| Two local alternatives with paired implications | 1 | 99 | 0 |
+
+The tests check split counts on the request stream. Both six-field
+proofs have a 250-request ceiling. These examples measure independent
+fields. Several independent tests within a single indivisible relation
+can still multiply the branches. The driver limits decision depth to
+eight and defaults to 3,000 requests. The arithmetic backend still sees
+the ambient context.
+
+## Inferring premises
+
+The [two entry points](../../lib/std/tactic/solver_elementary.hthr) work
+without an expected type. Pass the consumers partially applied to their
+data. The planner reads the remaining nondependent arguments, schedules
+the resulting claims together, and stops at the next dependent argument.
+`premises` returns the proofs in order. `discharge` applies each consumer
+to its proofs and returns the results in order. A single result is returned
+directly. Multiple results form a right-nested conjunction.
+
+An earlier removal proof used the following two consumers for the mask equation, the lower
+bound on the tag and validity of the masked byte. The last theorem still
+expects a group and an in-bounds proof for that group. Its dependent
+group parameter ends the list of premises.
+
+```heather
+let validate = valid_ctrl_put_byte(ctrl, g0, l0, tag, v.valid_ctrl, g0_lt_ctrl, l0_lt);
+let ⟨tag_ff, tag_ge_80, tag_valid⟩ = by premises([vacant_after_write(ctrl, g0, l0, tag, g0_lt_ctrl, l0_lt), validate]);
+```
+
+This supplies the inputs of the `CtrlWrite` defaults. In the first
+version, two counting laws also acted as consumers. They took a change
+equation, the prior invariant and a new stored value. One required a step
+equation and the other also required positivity. The
+[next version](#inferring-counter-updates) recovers those obligations
+directly from the invariant.
+
+Equations in `using` rewrite the inferred requirements before scheduling.
+The resulting proof transports back to the original requirements. After
+a split, the arithmetic solver may treat a reducible expression as an
+unrelated atom. On failure, the tactic can use an explicit equation in
+`hints` whose left side converts to an operand or its immediate argument.
+This connects the subtraction theorem to the selected return code.
+The caller still proves the bounds for word subtraction and addition.
+
+| Declaration | Body lines | Compact characters | Evaluation steps | Requests | Splits | Restores |
+|---|---:|---:|---:|---:|---:|---:|
+| Fresh insertion | 42 → 39 | 1,991 → 1,854 | 2,052,416 → 1,903,422 | 6,391 → 6,393 | 8 → 8 | 147 → 147 |
+| Present removal | 51 → 44 | 2,116 → 1,984 | 1,391,490 → 1,554,905 | 3,569 → 3,808 | 2 → 3 | 57 → 78 |
+| `count_after` and `positive_count_after` | 10 including signatures | 409 | 79 | 0 | 0 | 0 |
+
+Including the helpers, evaluation steps rose from 3,443,906 to 3,458,406
+(0.42%) and requests from 9,960 to 10,201. The two bodies save 269
+compact characters. Including the helpers costs 140 more characters
+than the previous version. The two phases of removal
+each split once per execution. The elaborator ran the first phase twice.
+The six benchmark statements and executable code remain unchanged.
+The write record now spells the old byte as `ctrl_byte_at(ctrl, g, l)`,
+the same observation used in slot predicates. This is definitionally
+equal to the former expanded spelling.
+
+[Independent tests](../../lib/_tests/std/tactic/solver_elementary_tests.hthr)
+check sharing across consumers, separate decisions, residual dependent
+functions and a local disjunction. A missing argument, false premise,
+invalid rewrite or exhausted budget must fail. Large groups can still
+stress elaboration, as recorded in the [resource issue](../../issues/consumer-proof-resources.md).
+
+## Inferring counter updates
+
+The result record opts into arithmetic when it asks for preservation.
+For example, the default for insertion supplies two byte classification
+laws. The theorem body ends in `InsertResultSpec()`.
+
+```heather
+by preserve(derive_fields := balances(laws := [
+    name_of(byte_is_empty_of_ne), name_of(byte_is_full_of_lt)]))
+```
+
+Consider an old field `n = before` and its new type `actual = after`.
+The [planner](../../lib/std/tactic/solver_elementary.hthr) compares
+the corresponding fields and looks for one equation
+
+```text
+after + lost = before + gained
+```
+
+in local evidence or projections from a registered record. It looks
+through one level of conjunctions, which exposes both equations in
+`CtrlWrite.counts`. The two observations must match structurally.
+The invariant can put the stored value on either side. The change
+equation can also be reversed. The summands must be in the order
+shown. Conflicting matches fail unless the equality is already supplied.
+
+This leaves the smaller goal `actual + lost = n + gained`. Local equations
+and the supplied laws can simplify the two contributions. A law must
+match the contribution and its premises must already be in scope.
+Conversions on stored values, such as the checked word subtraction
+equation, can be used after a split. The scheduler groups all the steps
+with lower bounds on the new stored values, using the prior bounds as
+hints. It proves positivity independently. Equality of counts alone would
+permit a zero count. Finally, congruence on the prior field and cancellation
+of `lost` give the original target. The kernel checks the constructed
+terms. The whole computation shares the request budget of `preserve`.
+
+[Tests](../../lib/_tests/std/tactic/solver_elementary_tests.hthr) use
+ordinary natural numbers. A conditional update and its bound need one
+split, while two independent updates need two. Wrong increments,
+ambiguous changes, missing conditions and false lower bounds are rejected.
+
+| Declaration | Body lines | Compact characters | Evaluation steps | Requests | Splits | Restores |
+|---|---:|---:|---:|---:|---:|---:|
+| Fresh insertion | 39 → 35 | 1,854 → 1,565 | 1,903,422 → 1,739,614 | 6,393 → 6,300 | 8 → 8 | 147 → 149 |
+| Present removal | 44 → 37 | 1,984 → 1,650 | 1,554,905 → 1,948,142 | 3,808 → 4,024 | 3 → 4 | 78 → 87 |
+| Two counter laws | 10 → 0 | 409 → 0 | 79 → 0 | 0 | 0 | 0 |
+
+The two proofs and their former helpers fell from 93 to 72 lines.
+The scoreboard also counts the cost of the changes to the result
+defaults. The pair cost 3,687,756 evaluation steps, up 6.6%
+from 3,458,406. Requests rose from 10,201 to 10,324. Insertion got
+cheaper. Removal proved the public size guarantee separately and split
+once more on the same decision. It still named two consumers explicitly.
+
+## Sharing a write decision
+
+Removal chooses EMPTY or DELETED once. The write needs three facts
+about that tag before it can supply the change equations. The new
+invariant and public size guarantee then need consequences of the same
+choice. We can prove the two stored-value equations alongside the tag
+facts if we know the old length is positive before constructing the
+write. An occupied lane gives this bound directly. Apply the count law
+to a hypothetical write of EMPTY at that lane. The old full count is
+one plus a natural number, regardless of the tag the program selects.
+
+The `List::put` registration opts in two consumers with
+`prepare := [name_of(vacant_after_write), name_of(valid_ctrl_put_byte)]`.
+The [removal proof](../../lib/std/data/swiss_table.hthr) supplies the
+write and the two equations that mention the return code.
+
+```heather
+have effects = by write_inputs(ctrl2,
+    targets := [remove_next_len(len_u, code).toNat() + 1 = len_u.toNat(),
+        remove_next_emp(empties_u, code).toNat() = empties_u.toNat() + byte_is_empty(tag)],
+    hints := [v.valid_ctrl, e1_nat, len1_nat]);
+let ⟨tag_ff, tag_ge_80, tag_valid, len_step, emp_step⟩ = effects;
+```
+
+`write_inputs` matches the write in each registered consumer's
+conclusion. It skips unrelated consumers, fills the matched arguments
+and stops at the first unresolved dependent argument. Exact local or
+hint matches supply existing premises. The remaining premises in
+registration and argument order, followed by the explicit targets, go
+to one scheduler under a 1,500-request budget. The `have` binding keeps
+the proof opaque so later projections share the work.
+
+`balances` simplifies the contributions and checks for local proofs of
+the resulting steps. It limits conversion checks to equations on the
+same left operand, allowing an outer addition such as `actual + 0`.
+For the empty count, the step and old positive bound suffice to prove
+positivity by arithmetic. Only unsolved obligations need scheduling.
+The [tests](../../lib/_tests/std/tactic/solver_elementary_tests.hthr)
+check that an independent counter still gets its own split and that
+preserving a prepared update needs zero additional splits.
+
+One ambiguity remains. If both the stored step and the observation
+change are written as sums on both sides, each can look like a change
+equation for the same field. The planner refuses this case. When the
+gain is zero, spelling the stored step as `actual + lost = prior` avoids
+the ambiguity. Conversion supplies the trailing `+ 0` when needed.
+
+| Declaration | Body lines | Compact characters | Evaluation steps | Requests | Splits | Restores |
+|---|---:|---:|---:|---:|---:|---:|
+| Fresh insertion | 35 → 35 | 1,565 → 1,565 | 1,739,614 → 1,752,134 | 6,300 → 6,304 | 8 → 8 | 149 → 151 |
+| Present removal | 37 → 38 | 1,650 → 1,726 | 1,948,142 → 960,863 | 4,024 → 3,666 | 4 → 1 | 87 → 70 |
+
+The pair fell from 3,687,756 to 2,712,997 evaluation steps (26.4%)
+and from 10,324 to 9,970 requests. Insertion pays a small cost to
+check for reuse. Removal still spells out the two equations so the
+scheduler can see them before it constructs the write.
+
 ## Next experiments
 
 A successful driver should eventually allow a proof as short as
@@ -258,11 +740,10 @@ A successful driver should eventually allow a proof as short as
    extend quantified prefixes and use local arithmetic on the remaining
    bounds. Keep the candidate update abstract. The target is four outer
    paths per probe loop regardless of nested candidate decisions.
-3. **Select path evidence on demand.** Use the current guard to query
-   the prior contract for a unique supporting bound. A remaining
-   coordinate equation may require another fact first. Track those
-   dependencies explicitly, and stop on ambiguity or a missing reserve
-   proof. Measure against the two ordered lists above.
+3. **Infer the return equations.** Use the result fields and the type
+   of the write's count law to predict the steps needed by preservation
+   before constructing the write. Remove both explicit targets while
+   retaining one split and measuring the cost of the extra inference.
 4. **Test transfer.** Keep binary search as an independent case. Moving
    a bound by half an interval needs sorted monotonicity. The same
    driver should accept that theorem and re-establish the remaining

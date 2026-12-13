@@ -379,12 +379,57 @@ Prefer these over hand-written `j` motives:
   result of `f_spec`. Use `by outcome()` for the field that consumes the
   test, or `by contract_at(h)` to select a particular guard. See the
   [worked example](tactics/algorithm-proofs.md#discovering-a-contract-from-a-guard).
-- **Known paths.** With `import solver_path;`, use
-  `rewrite by follow_path(call, [hit, index]);` to evaluate a call along
-  the given facts. Supply `a < b` or `b <= a` for `a.unsigned_lt_bit(b)`,
-  a guard equation for other tests, or an equation for a coordinate.
-  Order matters. An unresolved outer test or unused equation fails.
-  See [commit insertion](tactics/algorithm-proofs.md#following-a-known-path).
+- **Several elementary conclusions.** With `import solver_elementary::{elementary};`,
+  use `by elementary()` for a conjunction or record of nondependent fields.
+  For example, `(if b { 2 } else { 3 }) < 4 ∧ 1 < (if b { 2 } else { 3 })`
+  takes one split. Interleave fields freely. The tactic groups by the
+  Boolean test and reconstructs the original order. It can also use a
+  local `P ∨ Q` and `(P → A) ∧ (Q → B)` when `P` and `Q` unfold to equations
+  on the same operand in the goal. Supply missing bounds with
+  `by elementary(hints := [v.empties_pos])`. The default budget is 3,000
+  requests. See the [examples and limits](tactics/algorithm-proofs.md#scheduling-elementary-proofs).
+- **Infer what a lemma needs.** With `import solver_elementary::{premises, discharge};`,
+  pass a list of partially applied lemmas. For `f(x)` of type
+  `P → Q → R`, use `let ⟨p, q⟩ = by premises([f(x)]);` to keep the
+  inputs or `let r = by discharge([f(x)]);` to get the result. Both
+  schedule all the inputs together. Supply data arguments up front.
+  Inference stops at a dependent parameter, leaving the rest callable.
+  Use `using := [eq]` for an initial rewrite and `hints := [bound]` for
+  branch facts. See the [worked examples](tactics/algorithm-proofs.md#inferring-premises).
+- **Share a write decision.** List the lemmas that need the write in
+  `prepare := [name_of(lemma)]` on its `WriteRule`. Import `write_inputs`
+  from `solver_elementary`. Use
+  `have effects = by write_inputs(after, targets := [step], hints := [prior]);`
+  to prove the missing premises and a related equation together.
+  Destructure the result in registration and argument order, followed by
+  the targets. Exact local and hint matches are omitted. Use `have` to keep
+  the shared proof opaque. See [SwissTable removal](tactics/algorithm-proofs.md#sharing-a-write-decision).
+- **Counter fields.** Import `balances` from `solver_elementary` and
+  `preserve` from `solver_transition`. Use
+  `by preserve(derive_fields := balances())` when a record relates a stored
+  value to a natural-number observation and a local equation gives
+  `after + lost = before + gained`. This also proves lower bounds on
+  the updated value. For contributions such as `weight(x)`, supply
+  `balances(laws := [name_of(unit_weight)])` and the law's premises
+  in the context. See [counter updates](tactics/algorithm-proofs.md#inferring-counter-updates).
+- **Known paths.** With `import solver_auto_path;`, use
+  `rewrite by auto_path(call);` after exposing the relevant contract facts.
+  For `a.unsigned_lt_bit(b)` supply `a < b`, `b <= a` or `a = b`. For
+  `a.eq_bit(b)` supply `a = b` or `a ≠ b`. Other tests need a Boolean
+  equation. The tactic orders coordinate equations, including pairs in
+  a conjunction. To expose a record's immediate fields, use
+  `register def src: PathSource = PathSource(name_of(MyRecord));`.
+  If several facts match, pick one explicitly with `import solver_path;`
+  and `rewrite by follow_path(call, [hit, index]);`.
+  See [insertion and removal](tactics/algorithm-proofs.md#automatic-path-evidence).
+- **Derived coordinates.** With `import solver_coordinate;`, add
+  `register def split_rule: CoordinateRule = CoordinateRule(name_of(split_spec));`.
+  Write `split_spec` so its first equation premise determines all earlier
+  parameters and its result is a conjunction of two equations. `auto_path`
+  checks which outputs occur before looking for any further premises
+  in locals, conjunctions or records registered with `EvidenceRule`.
+  Use `rules := []` to disable derivation for a call. See
+  [the SwissTable example](tactics/algorithm-proofs.md#deriving-coordinates).
 - **Visited prefixes.** With `import loop;`, use `extend_prefix(inc, prev, here)`
   for `(i: Nat) → i < next → P(i)` given `inc: next = n + 1`,
   `prev: (i: Nat) → i < n → P(i)` and `here: P(n)`. The

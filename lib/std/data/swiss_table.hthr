@@ -30,13 +30,15 @@ import when;
 import world;
 import solver_laws;
 import solver_push_inv for tactics;
+import solver_elementary::{elementary, write_inputs, balances};
 // Clients constructing a result can also omit its preservation proof.
 import solver_transition::{DecisionRule, preserve};
 import solver_write::{EvidenceRule, WriteRule, write_fact};
 import solver_witness::{witness};
 import solver_observation::{ObservationRule, preserve_iff};
 import solver_frame for tactics;
-import solver_path::{follow_path};
+import solver_coordinate::{CoordinateRule};
+import solver_auto_path::{PathSource, auto_path};
 import solver_contract::{ContractRule, contract, outcome};
 import triangular_probe;
 import swiss_swar;
@@ -1304,7 +1306,7 @@ theorem swiss_has_iff_of_maps_iff(ctrl1, ctrl2: List<u64>, slots1, slots2: List<
 record InsertResultSpec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     key, val: u64, ctrl2: List<u64>, slots2: List<SwissEntry>, len2, emp2: u64)
 {
-    valid: SwissValid(m, ctrl2, slots2, len2, emp2) := by preserve(),
+    valid: SwissValid(m, ctrl2, slots2, len2, emp2) := by preserve(derive_fields := balances(laws := [name_of(byte_is_empty_of_ne), name_of(byte_is_full_of_lt)])),
     maps_key: SwissMaps(ctrl2, slots2, key, val) := by witness(),
     maps_other: (k2, v2: u64) → k2 ≠ key → (SwissMaps(ctrl2, slots2, k2, v2) ↔ SwissMaps(ctrl, slots, k2, v2)) := by preserve_iff(),
 }
@@ -1409,7 +1411,8 @@ theorem key_at_write(ctrl: List<u64>, slots: List<SwissEntry>, g, l: Nat, key, w
 register def swiss_put_facts: WriteRule = WriteRule(name_of(List::put), [
     name_of(slot_key_preserved), name_of(slot_at_put_other_lane),
 ], facts := [name_of(ctrl_count_delta), name_of(ctrl_byte_at_put_same), name_of(slot_key_written), name_of(slot_value_written),
-    name_of(vacant_after_write), name_of(ctrl_byte_at_put_other), name_of(key_at_write)]);
+    name_of(vacant_after_write), name_of(ctrl_byte_at_put_other), name_of(key_at_write)],
+    prepare := [name_of(vacant_after_write), name_of(valid_ctrl_put_byte)]);
 
 // Keep the write-first argument order for callers specializing this
 // law explicitly. The shared defaults below use the original theorem.
@@ -1424,8 +1427,8 @@ record CtrlWrite(ctrl, after: List<u64>, g, l: Nat, tag: u64) {
     here: ctrl_byte_at(after, g, l) = tag := by write_fact(),
     other: (i, j: Nat) → j < 8 → ((i = g ∧ j = l) → False) →
         ctrl_byte_at(after, i, j) = ctrl_byte_at(ctrl, i, j) := by write_fact(),
-    counts: (list_count_full(after) + byte_is_full(ctrl_byte(ctrl_at(ctrl, g), l)) = list_count_full(ctrl) + byte_is_full(tag)) ∧
-        (list_count_empty(after) + byte_is_empty(ctrl_byte(ctrl_at(ctrl, g), l)) = list_count_empty(ctrl) + byte_is_empty(tag)) := by write_fact(),
+    counts: (list_count_full(after) + byte_is_full(ctrl_byte_at(ctrl, g, l)) = list_count_full(ctrl) + byte_is_full(tag)) ∧
+        (list_count_empty(after) + byte_is_empty(ctrl_byte_at(ctrl, g, l)) = list_count_empty(ctrl) + byte_is_empty(tag)) := by write_fact(),
 }
 
 // The two preservation defaults share the same control read. The key
@@ -1484,59 +1487,25 @@ theorem swiss_insert_fresh_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
     let ng = Nat::pow(2, m);
     let ga = probe_group(m, swiss_h1(key), sa);
     let ga_lt_ng: (ga < ng) = probe_group_lt(m, swiss_h1(key), sa);
-    let ga_lt_ctrl: (ga < ctrl.len()) = { let cl = v.ctrl_len; omega };
+    let ga_lt_ctrl: (ga < ctrl.len()) = omega(v.ctrl_len);
     let idx0 = 8 * ga + la;
-    let idx0_lt: (idx0 < slots.len()) = { let sl = v.slots_len; omega };
+    let idx0_lt: (idx0 < slots.len()) = omega(v.slots_len);
     let h2 = swiss_h2(key);
     let h2_lt: (h2 < 0x80) = swiss_h2_lt_80(key);
     let h2_ff: ((h2 & 0xff) = h2) = swiss_h2_mask_ff(key);
     let aw = ctrl_at(ctrl, ga);
-    let aw2 = set_ctrl_byte(aw, BitVec::ofNat(la), h2);
-    let ctrl2 = ctrl.put(ga, aw2);
+    let ctrl2 = ctrl.put(ga, set_ctrl_byte(aw, BitVec::ofNat(la), h2));
     let slots2 = slots.put(idx0, SwissEntry(key, val));
     let cw: CtrlWrite(ctrl, ctrl2, ga, la, h2) = CtrlWrite();
-    let old_b = ctrl_byte(aw, la);
-    let old_ge_80: (0x80 <= old_b) = match h_avail {
-        Inl(e) => { let eq: (old_b = 0x80) = e; bv_omega },
-        Inr(d) => { let eq: (old_b = 0xfe) = d; bv_omega },
-    };
-    let old_not_full: (¬SlotFull(ctrl, ga, la)) = λ _ => bv_omega;
+    let old_b = ctrl_byte_at(ctrl, ga, la);
+    let ne: (h2 ≠ 0x80) = by elementary();
+    let bf_old = byte_is_full_of_ge(old_b, by elementary());
+    let old_not_full: (¬SlotFull(ctrl, ga, la)) = λ h => omega(byte_is_full_of_lt(old_b, h));
     let written: (slot_at(slots2, idx0).key = key) = by write_fact();
-    let len2_eq: ((len_u + 1).toNat() = list_count_full(ctrl2)) = {
-        let fl: (16 * ng < U64_MOD) = v.fits;
-        let len_le_cap = swiss_valid_counts_le(m, ctrl, slots, len_u, empties_u);
-        let u64_eq = U64_MOD_pow();
-        let len1_nat = BitVec::toNat_add_of_lt(64, len_u, 1, { omega });
-        let delta = cw.counts.left;
-        let bf_old = byte_is_full_of_ge(old_b, old_ge_80);
-        let bf_new = byte_is_full_of_lt(h2, h2_lt);
-        let leq = v.len_eq;
-        omega
-    };
-    let emp2_pair: (new_empties.toNat() = list_count_empty(ctrl2) ∧ 0 < new_empties.toNat()) = {
-        let delta = cw.counts.right;
-        let be_new = byte_is_empty_of_ne(h2, λ _ => bv_omega);
-        let eeq = v.empties_eq;
-        let epos = v.empties_pos;
-        match h_avail {
-            Inl(e80) => {
-                let be_old = byte_is_empty_of_eq(old_b, e80);
-                let up = h_emp_upd.left(e80);
-                let u1 = up.left;
-                And({ omega }, up.right)
-            },
-            Inr(efe) => {
-                let eq: (old_b = 0xfe) = efe;
-                let be_old = byte_is_empty_of_ne(old_b, λ _ => bv_omega);
-                let eq_en = cong_fn(λ (x: u64) => x.toNat(), h_emp_upd.right(efe));
-                And({ omega }, { omega })
-            },
-        }
-    };
-    let emp_mono = group_empty_before_write(ctrl, ctrl2, ga, la, cw.other, λ e => {
-        let eq: (h2 = 0x80) = trans(sym(cw.here), e);
-        false_elim({ bv_omega })
-    });
+    let len1_nat = BitVec::toNat_add_of_lt(64, len_u, 1,
+        omega(v.fits, U64_MOD_pow(), swiss_valid_counts_le(m, ctrl, slots, len_u, empties_u)));
+    let emp_mono = group_empty_before_write(ctrl, ctrl2, ga, la, cw.other,
+        λ e => false_elim(ne(trans(sym(cw.here), e))));
     let tag_here: (ctrl_byte_at(ctrl2, ga, la) = swiss_h2(slot_at(slots2, idx0).key)) =
         { rewrite cw.here, written; refl };
     let probe_here: ((step, s: Nat) → step < ng → probe_group(m, swiss_h1(slot_at(slots2, idx0).key), step) = ga →
@@ -1598,6 +1567,13 @@ theorem fresh_commit({mask, byte: u64}, len, emp: u64, room: 1 < emp.toNat(),
     }
 }
 
+register def slot_coordinates: CoordinateRule = CoordinateRule(name_of(slot_div8_mod8));
+
+// Only the immediate fields of these records can supply path evidence.
+register def candidate_path: PathSource = PathSource(name_of(ValidAvailSlot));
+register def fresh_path: PathSource = PathSource(name_of(FreshCommit));
+register def geometry_path: PathSource = PathSource(name_of(SwissGeom));
+
 // Combined `swiss_commit_insert` specification when paired with `swiss_probe_insert`.
 theorem swiss_commit_insert_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     len_u, empties_u, key, val: u64,
@@ -1608,14 +1584,12 @@ theorem swiss_commit_insert_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
         swiss_commit_insert(ctrl, slots, swiss_probe_insert(ctrl, slots, key), empties_u, key, val).slots,
         swiss_commit_insert(ctrl, slots, swiss_probe_insert(ctrl, slots, key), empties_u, key, val).value)
 {
-    let cap = ctrl.len_u64() << 3;
-    let probe = swiss_probe_insert(ctrl, slots, key);
-    let call = swiss_commit_insert(ctrl, slots, probe, empties_u, key, val);
+    let call = swiss_commit_insert(ctrl, slots, swiss_probe_insert(ctrl, slots, key), empties_u, key, val);
     let sp = swiss_probe_insert_spec(m, ctrl, slots, len_u, empties_u, key, v);
     match sp.cases {
         Inl(hit) => {
             let ⟨g, l, index, hk⟩ = sp.on_hit(hit);
-            rewrite by follow_path(call, [hit, index]);
+            rewrite by auto_path(call);
             CommitInsertSpec(swiss_update_valid(m, ctrl, slots, len_u, empties_u, key, val, g, l, v, hk),
                 λ _ => refl, λ nm => false_elim(nm(Exists(g, Exists(l, hk)))))
         },
@@ -1627,11 +1601,8 @@ theorem swiss_commit_insert_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry
             let l = (swar_match_avail(w).ctz() >> 3).toNat();
             let vw = v.valid_ctrl(g, { rewrite v.ctrl_len; probe_group_lt(m, swiss_h1(key), s) });
             let lane = swar_match_avail_ctz_lane(w, vw, nz);
-            let dm = slot_div8_mod8(probe - cap, g, l, index, lane.left);
             let code = fresh_commit(len_u, empties_u, or_resolve(or_swap(room), nm), swar_low_avail_is_empty_iff(w, vw, nz));
-            // Substitute the flat index before introducing the group and lane,
-            // whose witnesses depend on that index.
-            rewrite by follow_path(call, [past, va.lt_cap, index, dm.left, dm.right, code.writes]);
+            rewrite by auto_path(call);
             let len1_nat = BitVec::toNat_add_of_lt(64, len_u, 1,
                 omega(v.fits, U64_MOD_pow(), swiss_valid_counts_le(m, ctrl, slots, len_u, empties_u)));
             let fresh = swiss_insert_fresh_valid(m, ctrl, slots, len_u, empties_u, key, val, s, l,
@@ -1651,7 +1622,8 @@ record RemoveResultSpec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
     len_u, empties_u, key: u64, ctrl2: List<u64>, code: u64)
 {
     valid: SwissValid(m, ctrl2, slots,
-        remove_next_len(len_u, code), remove_next_emp(empties_u, code)) := by preserve(),
+        remove_next_len(len_u, code), remove_next_emp(empties_u, code)) := by preserve(derive_fields := balances(laws := [
+            name_of(byte_is_empty_of_ne), name_of(byte_is_full_of_ge), name_of(byte_is_full_of_lt)])),
     not_has_key: ¬SwissHas(ctrl2, slots, key),
     maps_other: (k2, v2: u64) → k2 ≠ key → (SwissMaps(ctrl2, slots, k2, v2) ↔ SwissMaps(ctrl, slots, k2, v2)) := by preserve_iff(),
     len_present: SwissHas(ctrl, slots, key) → remove_next_len(len_u, code).toNat() + 1 = len_u.toNat(),
@@ -1676,80 +1648,34 @@ theorem swiss_remove_present_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEnt
             if !(swar_match_empty(ctrl_at(ctrl, g0)).eq_bit(0)) { 0x80 } else { 0xfe })),
         if !(swar_match_empty(ctrl_at(ctrl, g0)).eq_bit(0)) { 2 } else { 1 })
 {
-    let ng = Nat::pow(2, m);
     let g0_lt_ctrl = hk0.group_lt;
     let l0_lt = hk0.lane_lt;
-    let f0 = hk0.full;
-    let k0_eq = hk0.key_eq;
-    let has_k: SwissHas(ctrl, slots, key) = Exists(g0, Exists(l0, hk0));
     let w = ctrl_at(ctrl, g0);
-    let vw = v.valid_ctrl(g0, g0_lt_ctrl);
     let emp = swar_match_empty(w);
     let tag: u64 = if !(emp.eq_bit(0)) { 0x80 } else { 0xfe };
     let code: u64 = if !(emp.eq_bit(0)) { 2 } else { 1 };
     let w2 = set_ctrl_byte(w, BitVec::ofNat(l0), tag);
     let ctrl2 = ctrl.put(g0, w2);
-    let tag_ff: ((tag & 0xff) = tag) = match emp.eq_bit(0) { True => refl, False => refl };
-    let tag_valid: ValidCtrlByte(tag & 0xff) = {
-        rewrite tag_ff;
-        match emp.eq_bit(0) {
-            True => Inr(Inr(refl)),
-            False => Inr(Inl(refl)),
-        }
-    };
-    let tag_ge_80: (0x80 <= tag) = match emp.eq_bit(0) {
-        True => { omega },
-        False => { omega },
-    };
-    let cw: CtrlWrite(ctrl, ctrl2, g0, l0, tag) = CtrlWrite();
-    // Exact `len` and `empties` updates:
-    let old_b = ctrl_byte(w, l0);
-    let bf_old = byte_is_full_of_lt(old_b, f0);
-    let bf_new = byte_is_full_of_ge(tag, tag_ge_80);
-    let be_old = byte_is_empty_of_ne(old_b, λ _ => bv_omega);
-    let full_delta = cw.counts.left;
-    let len_pos: (0 < len_u.toNat()) = { let leq = v.len_eq; omega };
-    let len1_nat = toNat_sub(64, len_u, 1, len_pos);
-    let next_len_eq: (remove_next_len(len_u, code) = len_u - 1) =
-        match emp.eq_bit(0) { True => refl, False => refl };
-    let len2_eq: (remove_next_len(len_u, code).toNat() = list_count_full(ctrl2)) = {
-        rewrite next_len_eq;
-        let leq = v.len_eq;
-        omega
-    };
-    let next_emp = if code.eq_bit(2) { empties_u + 1 } else { empties_u };
-    let emp_le_cap = swiss_valid_counts_le(m, ctrl, slots, len_u, empties_u);
-    let emp2_pair: (next_emp.toNat() = list_count_empty(ctrl2) ∧ 0 < next_emp.toNat()) = {
-        let fl: (16 * ng < U64_MOD) = v.fits;
-        let u64_eq = U64_MOD_pow();
-        let delta = cw.counts.right;
-        let eeq = v.empties_eq;
-        let epos = v.empties_pos;
-        let e1_nat = BitVec::toNat_add_of_lt(64, empties_u, 1, { omega });
-        match c: emp.eq_bit(0) {
-            True => {
-                let tag_fe: (tag = 0xfe) = cong_fn(λ (b: Bool) => if !b { (0x80: u64) } else { 0xfe }, c);
-                let be_new: (byte_is_empty(tag) = 0) = cong_fn(byte_is_empty, tag_fe);
-                let p1: (empties_u.toNat() = list_count_empty(ctrl2)) = { omega };
-                And(p1, v.empties_pos)
-            },
-            False => {
-                let tag_80: (tag = 0x80) = cong_fn(λ (b: Bool) => if !b { (0x80: u64) } else { 0xfe }, c);
-                let be_new: (byte_is_empty(tag) = 1) = cong_fn(byte_is_empty, tag_80);
-                let p1: ((empties_u + 1).toNat() = list_count_empty(ctrl2)) = { omega };
-                let p2: (0 < (empties_u + 1).toNat()) = { omega };
-                And(p1, p2)
-            },
-        }
-    };
+    let e1_nat = BitVec::toNat_add_of_lt(64, empties_u, 1,
+        omega(v.fits, U64_MOD_pow(), swiss_valid_counts_le(m, ctrl, slots, len_u, empties_u)));
+    let old_b = ctrl_byte_at(ctrl, g0, l0);
+    let f0: (old_b < 0x80) = hk0.full;
+    let ne: (old_b ≠ 0x80) = by elementary();
+    // A full lane already contributes one, independently of which tag
+    // is chosen. Clearing it to EMPTY witnesses the lower bound.
+    let pos: (0 < len_u.toNat()) = omega(v.len_eq, byte_is_full_of_lt(old_b, f0),
+        ctrl_count_delta(ctrl, g0, l0, 0x80, g0_lt_ctrl, l0_lt, refl).left);
+    let len1_nat = toNat_sub(64, len_u, 1, pos);
+    have effects = by write_inputs(ctrl2,
+        targets := [remove_next_len(len_u, code).toNat() + 1 = len_u.toNat(),
+            remove_next_emp(empties_u, code).toNat() = empties_u.toNat() + byte_is_empty(tag)],
+        hints := [v.valid_ctrl, e1_nat, len1_nat]);
+    let ⟨tag_ff, tag_ge_80, tag_valid, len_step, emp_step⟩ = effects;
+    have cw: CtrlWrite(ctrl, ctrl2, g0, l0, tag) = CtrlWrite();
     // Deletion writes an empty byte only if this group already had one.
     let emp_mono = group_empty_before_write(ctrl, ctrl2, g0, l0, cw.other, λ e80 => {
-        let emp_nz: (emp ≠ 0) = λ z => {
-            let tag_fe: (tag = 0xfe) = cong_fn(λ (x: u64) => if !(x.eq_bit(0)) { (0x80: u64) } else { 0xfe }, z);
-            let bad: ((0xfe: u64) = 0x80) = trans(sym(tag_fe), trans(sym(cw.here), e80));
-            bv_omega
-        };
-        swar_match_empty_has_lane(w, vw, emp_nz)
+        let deleted: (emp = 0 → tag ≠ 0x80) = by elementary();
+        swar_match_empty_has_lane(w, v.valid_ctrl(g0, g0_lt_ctrl), λ z => deleted(z, trans(sym(cw.here), e80)))
     });
     let vacant: (¬SlotFull(ctrl2, g0, l0)) = by write_fact();
     let away = other_lane_of_full(ctrl2, g0, l0, vacant);
@@ -1758,10 +1684,10 @@ theorem swiss_remove_present_valid(m: Nat, ctrl: List<u64>, slots: List<SwissEnt
         not_has_key := λ h => {
             let ⟨g, l, hk⟩ = h;
             let old: HasKeyAt(ctrl, slots, g, l, key) = by frame_from(hk, [ctrl.len_put(g0, w2), cw.other], via := [away]);
-            away(g, l, hk.full, v.no_dup(g, l, g0, l0, old.group_lt, old.lane_lt, g0_lt_ctrl, l0_lt, old.full, f0, trans(old.key_eq, sym(k0_eq))))
+            away(g, l, hk.full, v.no_dup(g, l, g0, l0, old.group_lt, old.lane_lt, g0_lt_ctrl, l0_lt, old.full, f0, trans(old.key_eq, sym(hk0.key_eq))))
         },
-        len_present := λ _ => { rewrite next_len_eq; omega },
-        len_absent := λ nm => false_elim(nm(has_k)),
+        len_present := λ _ => len_step,
+        len_absent := λ nm => false_elim(nm(Exists(g0, Exists(l0, hk0)))),
     )
 }
 
@@ -1772,16 +1698,11 @@ theorem swiss_remove_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
         swiss_remove(ctrl, slots, key).after, swiss_remove(ctrl, slots, key).value)
 {
     let geom = swiss_valid_geom(m, ctrl, slots, len_u, empties_u);
-    let ng_u = ctrl.len_u64();
-    let cap = ng_u << 3;
-    let ng_ne = BitVec::eq_bit_of_ne(64, ng_u, 0, geom.ng_nz);
-    let slot = swiss_find_slot(ctrl, slots, key);
     let sp = swiss_find_slot_spec(m, ctrl, slots, len_u, empties_u, key, v);
     match sp.bound {
         Inl(eq_cap) => {
             let nm = sp.on_miss(eq_cap);
-            let ge: (cap <= slot) = { rewrite eq_cap; Nat::le_refl(cap.toNat()) };
-            rewrite by follow_path(swiss_remove(ctrl, slots, key), [ng_ne, ge]);
+            rewrite by auto_path(swiss_remove(ctrl, slots, key));
             RemoveResultSpec(
                 valid := v,
                 not_has_key := nm,
@@ -1791,8 +1712,7 @@ theorem swiss_remove_spec(m: Nat, ctrl: List<u64>, slots: List<SwissEntry>,
         },
         Inr(lt_cap) => {
             let ⟨g0, l0, slot_n, hk0⟩ = sp.on_hit(lt_cap);
-            let dm = slot_div8_mod8(slot, g0, l0, slot_n, hk0.lane_lt);
-            rewrite by follow_path(swiss_remove(ctrl, slots, key), [ng_ne, lt_cap, dm.left, dm.right]);
+            rewrite by auto_path(swiss_remove(ctrl, slots, key));
             swiss_remove_present_valid(m, ctrl, slots, len_u, empties_u, key, g0, l0, v, hk0)
         },
     }
