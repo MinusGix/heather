@@ -1,0 +1,361 @@
+// Comprehensive verification & evaluation tests for `BitTree`
+// (64-ary Bitmask Tree / Flat van Emde Boas Lite, universe `[0, 4096)`):
+//   - Concrete boundary evaluation across words (0, 1, 63, 64, 65, 127, 128, 255, 4095, 4096)
+//   - `min`, `max`, `next_ge` (same-word, exact, cross-word, miss),
+//     `prev_le` (same-word, exact, cross-word, miss, x >= 4096)
+//   - `pop_min`, `pop_max`, summary clearing on last-bit removal
+//   - Word-parallel `union`, `inter`, `diff` (including word-zeroing summary recomputation)
+//   - `count`, sorted ascending `to_list`, `from_list`
+//   - Generic `collection_api` dispatch (`Member`, `HasKey`, `Emptiness`, `HasEmpty`,
+//     `Clear`, `Len`, `Cap`, `SetRemove`)
+//   - `dec_set` Boolean set algebra via `by sets()`
+//   - Symbolic `by cs_grind()` theorems via registered `GrindRule` packs
+
+import logic;
+import bool;
+import nat;
+import option;
+import pair;
+import list;
+import bitvec;
+import dec_set;
+import set_solve;
+import set_ops;
+import set_tactic;
+import solver_laws;
+import collection_api;
+import bit_tree;
+import tactics for tactics;
+
+// ---------------------------------------------------------------------------
+// 1. Concrete word-boundary dataset & membership
+
+def bt_bounds: BitTree =
+    BitTree::empty()
+        .insert(0)
+        .insert(1)
+        .insert(63)
+        .insert(64)
+        .insert(65)
+        .insert(127)
+        .insert(128)
+        .insert(255)
+        .insert(4095)
+        .insert(4096); // out of range: ignored!
+
+theorem bt_bounds_count(): bt_bounds.count() = 9 { refl }
+theorem bt_bounds_not_empty(): bt_bounds.is_empty() = False { refl }
+theorem bt_empty_is_empty(): BitTree::empty().is_empty() = True { refl }
+theorem bt_empty_count(): BitTree::empty().count() = 0 { refl }
+theorem bt_clear_is_empty(): bt_bounds.clear().is_empty() = True { refl }
+theorem bt_clear_count(): bt_bounds.clear().count() = 0 { refl }
+
+theorem bt_contains_0(): bt_bounds.contains(0) = True { refl }
+theorem bt_contains_1(): bt_bounds.contains(1) = True { refl }
+theorem bt_contains_2(): bt_bounds.contains(2) = False { refl }
+theorem bt_contains_63(): bt_bounds.contains(63) = True { refl }
+theorem bt_contains_64(): bt_bounds.contains(64) = True { refl }
+theorem bt_contains_65(): bt_bounds.contains(65) = True { refl }
+theorem bt_contains_127(): bt_bounds.contains(127) = True { refl }
+theorem bt_contains_128(): bt_bounds.contains(128) = True { refl }
+theorem bt_contains_255(): bt_bounds.contains(255) = True { refl }
+theorem bt_contains_4095(): bt_bounds.contains(4095) = True { refl }
+theorem bt_not_contains_4096(): bt_bounds.contains(4096) = False { refl }
+theorem bt_not_contains_5000(): bt_bounds.contains(5000) = False { refl }
+
+// Duplicate insert does not change count.
+theorem bt_dup_insert_count(): bt_bounds.insert(64).count() = 9 { refl }
+
+// Removing the sole key in a word clears its summary bit and empties the tree when last.
+def bt_single: BitTree = BitTree::empty().insert(128);
+theorem bt_single_min(): bt_single.min() = Some(128) { refl }
+theorem bt_single_max(): bt_single.max() = Some(128) { refl }
+theorem bt_single_remove_empty(): bt_single.remove(128).is_empty() = True { refl }
+theorem bt_single_remove_min(): bt_single.remove(128).min() = None { refl }
+theorem bt_single_remove_max(): bt_single.remove(128).max() = None { refl }
+theorem bt_single_remove_count(): bt_single.remove(128).count() = 0 { refl }
+
+// Removing 4095 leaves max at 255 across the 60-word gap!
+theorem bt_remove_4095_max(): bt_bounds.remove(4095).max() = Some(255) { refl }
+theorem bt_remove_0_min(): bt_bounds.remove(0).min() = Some(1) { refl }
+
+// ---------------------------------------------------------------------------
+// 2. O(1) ordered queries: `min`, `max`, `next_ge`, `prev_le`
+
+theorem bt_empty_min(): BitTree::empty().min() = None { refl }
+theorem bt_empty_max(): BitTree::empty().max() = None { refl }
+theorem bt_bounds_min(): bt_bounds.min() = Some(0) { refl }
+theorem bt_bounds_max(): bt_bounds.max() = Some(4095) { refl }
+
+// `next_ge`: exact hit, same-word hit, cross-word hit, miss.
+theorem bt_next_ge_exact_0(): bt_bounds.next_ge(0) = Some(0) { refl }
+theorem bt_next_ge_same_word(): bt_bounds.next_ge(2) = Some(63) { refl }
+theorem bt_next_ge_exact_63(): bt_bounds.next_ge(63) = Some(63) { refl }
+theorem bt_next_ge_exact_64(): bt_bounds.next_ge(64) = Some(64) { refl }
+theorem bt_next_ge_same_word_2(): bt_bounds.next_ge(66) = Some(127) { refl }
+theorem bt_next_ge_cross_word(): bt_bounds.next_ge(129) = Some(255) { refl }
+theorem bt_next_ge_cross_many_words(): bt_bounds.next_ge(256) = Some(4095) { refl }
+theorem bt_next_ge_exact_4095(): bt_bounds.next_ge(4095) = Some(4095) { refl }
+theorem bt_next_ge_miss_4096(): bt_bounds.next_ge(4096) = None { refl }
+theorem bt_next_ge_miss_after_max(): bt_bounds.remove(4095).next_ge(256) = None { refl }
+theorem bt_next_ge_empty(): BitTree::empty().next_ge(0) = None { refl }
+
+// Cross-word jump from end of word 0 to word 1 (63 -> 64 when 63 removed).
+theorem bt_next_ge_word0_to_word1(): bt_bounds.remove(63).next_ge(2) = Some(64) { refl }
+
+// `prev_le`: exact hit, same-word hit, cross-word hit, miss, x >= 4096.
+theorem bt_prev_le_exact_0(): bt_bounds.prev_le(0) = Some(0) { refl }
+theorem bt_prev_le_same_word(): bt_bounds.prev_le(62) = Some(1) { refl }
+theorem bt_prev_le_exact_63(): bt_bounds.prev_le(63) = Some(63) { refl }
+theorem bt_prev_le_exact_64(): bt_bounds.prev_le(64) = Some(64) { refl }
+theorem bt_prev_le_same_word_2(): bt_bounds.prev_le(126) = Some(65) { refl }
+theorem bt_prev_le_cross_word(): bt_bounds.prev_le(254) = Some(128) { refl }
+theorem bt_prev_le_cross_many_words(): bt_bounds.prev_le(4094) = Some(255) { refl }
+theorem bt_prev_le_exact_4095(): bt_bounds.prev_le(4095) = Some(4095) { refl }
+theorem bt_prev_le_oob_4096(): bt_bounds.prev_le(4096) = Some(4095) { refl }
+theorem bt_prev_le_oob_9999(): bt_bounds.prev_le(9999) = Some(4095) { refl }
+theorem bt_prev_le_oob_smaller_max(): bt_bounds.remove(4095).prev_le(4096) = Some(255) { refl }
+theorem bt_prev_le_empty(): BitTree::empty().prev_le(100) = None { refl }
+theorem bt_prev_le_empty_oob(): BitTree::empty().prev_le(5000) = None { refl }
+
+// Miss below minimum (including at word 0 when min is in word 1).
+def bt_high: BitTree = BitTree::empty().insert(64).insert(130);
+theorem bt_prev_le_miss_below_min(): bt_high.prev_le(63) = None { refl }
+theorem bt_prev_le_miss_zero(): bt_high.prev_le(0) = None { refl }
+theorem bt_prev_le_cross_word_high(): bt_high.prev_le(129) = Some(64) { refl }
+
+// ---------------------------------------------------------------------------
+// 3. `pop_min` & `pop_max`
+
+theorem bt_pop_min_empty(): BitTree::empty().pop_min() = None { refl }
+theorem bt_pop_max_empty(): BitTree::empty().pop_max() = None { refl }
+
+def bt_pop_demo: BitTree = BitTree::empty().insert(5).insert(64).insert(200);
+
+theorem bt_pop_min_seq():
+    match bt_pop_demo.pop_min() {
+        None => False,
+        Some(p1) => match p1.snd.pop_min() {
+            None => False,
+            Some(p2) => match p2.snd.pop_min() {
+                None => False,
+                Some(p3) => p1.fst.same(5) && p2.fst.same(64) && p3.fst.same(200) && p3.snd.is_empty(),
+            },
+        },
+    } = True
+{
+    refl
+}
+
+theorem bt_pop_max_seq():
+    match bt_pop_demo.pop_max() {
+        None => False,
+        Some(p1) => match p1.snd.pop_max() {
+            None => False,
+            Some(p2) => match p2.snd.pop_max() {
+                None => False,
+                Some(p3) => p1.fst.same(200) && p2.fst.same(64) && p3.fst.same(5) && p3.snd.is_empty(),
+            },
+        },
+    } = True
+{
+    refl
+}
+
+// ---------------------------------------------------------------------------
+// 4. Word-parallel `union`, `inter`, `diff` (including word-zeroing summary tests)
+
+def bt_a: BitTree = BitTree::empty().insert(3).insert(64).insert(130).insert(200);
+def bt_b: BitTree = BitTree::empty().insert(5).insert(64).insert(200).insert(300);
+
+theorem bt_union_list(): bt_a.union(bt_b).to_list() = [3, 5, 64, 130, 200, 300] { refl }
+theorem bt_union_count(): bt_a.union(bt_b).count() = 6 { refl }
+theorem bt_union_min(): bt_a.union(bt_b).min() = Some(3) { refl }
+theorem bt_union_max(): bt_a.union(bt_b).max() = Some(300) { refl }
+
+// `inter` zeroes word 0 (3 vs 5) -> min jumps straight to 64!
+theorem bt_inter_list(): bt_a.inter(bt_b).to_list() = [64, 200] { refl }
+theorem bt_inter_count(): bt_a.inter(bt_b).count() = 2 { refl }
+theorem bt_inter_min(): bt_a.inter(bt_b).min() = Some(64) { refl }
+theorem bt_inter_max(): bt_a.inter(bt_b).max() = Some(200) { refl }
+
+// Disjoint intersection zeroes all words -> `is_empty() = True`, `min() = None`.
+def bt_disjoint_a: BitTree = BitTree::empty().insert(1).insert(65);
+def bt_disjoint_b: BitTree = BitTree::empty().insert(2).insert(66);
+theorem bt_inter_disjoint_empty(): bt_disjoint_a.inter(bt_disjoint_b).is_empty() = True { refl }
+theorem bt_inter_disjoint_min(): bt_disjoint_a.inter(bt_disjoint_b).min() = None { refl }
+
+// `diff` zeroes word 1 (64 removed) and word 3 (200 removed) -> leaves [3, 130]!
+theorem bt_diff_list(): bt_a.diff(bt_b).to_list() = [3, 130] { refl }
+theorem bt_diff_count(): bt_a.diff(bt_b).count() = 2 { refl }
+theorem bt_diff_min(): bt_a.diff(bt_b).min() = Some(3) { refl }
+theorem bt_diff_max(): bt_a.diff(bt_b).max() = Some(130) { refl }
+theorem bt_diff_next_ge_4(): bt_a.diff(bt_b).next_ge(4) = Some(130) { refl }
+theorem bt_diff_self_empty(): bt_a.diff(bt_a).is_empty() = True { refl }
+
+// ---------------------------------------------------------------------------
+// 5. `to_list` & `from_list`
+
+theorem bt_bounds_to_list():
+    bt_bounds.to_list() = [0, 1, 63, 64, 65, 127, 128, 255, 4095]
+{
+    refl
+}
+
+// `from_list` deduplicates, sorts, and drops keys >= 4096.
+def bt_from: BitTree = BitTree::from_list([255, 64, 4096, 1, 64, 0, 5000, 127, 1]);
+
+theorem bt_from_to_list(): bt_from.to_list() = [0, 1, 64, 127, 255] { refl }
+theorem bt_from_count(): bt_from.count() = 5 { refl }
+
+// ---------------------------------------------------------------------------
+// 6. Generic `collection_api` dispatch
+
+fn generic_len<C>(c: C, L: Len<C> := infer) → Nat { c.len() }
+fn generic_cap<C>(c: C, Cp: Cap<C> := infer) → Nat { c.cap() }
+fn generic_clear<C>(c: C, Cl: Clear<C> := infer) → C { c.clear() }
+fn generic_remove<C, E>(c: C, e: E, R: SetRemove<C, E> := infer) → C { c.remove(e) }
+
+theorem bt_generic_len_cap():
+    generic_len(bt_bounds) = 9 ∧ generic_cap(bt_bounds) = 4096
+{
+    And(refl, refl)
+}
+
+theorem generic_clear_empty<C>(c: C, Cl: Clear<C> := infer): Cl.IsEmpty(c.clear()) {
+    Cl.clear_is_empty(c)
+}
+
+theorem generic_has_empty<C>(E: HasEmpty<C> := infer): E.IsEmpty(E.empty) {
+    E.empty_is_empty
+}
+
+theorem generic_len_le_cap<C>(c: C, Cp: Cap<C> := infer): c.len() <= c.cap() {
+    Cp.len_le_cap(c)
+}
+
+theorem generic_remove_same<C, E>(c: C, e: E, R: SetRemove<C, E> := infer): ¬R.Mem(c.remove(e), e) {
+    R.not_mem_remove_same(c, e)
+}
+
+theorem generic_remove_other<C, E>(c: C, e, e2: E, ne: e2 ≠ e, R: SetRemove<C, E> := infer):
+    R.Mem(c.remove(e), e2) ↔ R.Mem(c, e2)
+{
+    R.mem_remove_other(c, e, e2, ne)
+}
+
+theorem bt_generic_clear_empty(t: BitTree, x: Nat): ¬generic_clear(t).Mem(x) {
+    let h = generic_clear_empty(t);
+    h(x)
+}
+
+theorem bt_generic_has_empty(x: Nat): ¬BitTree::empty().Mem(x) {
+    let h = generic_has_empty<BitTree>();
+    h(x)
+}
+
+theorem bt_generic_len_le_cap(t: BitTree): t.len() <= t.cap() {
+    generic_len_le_cap(t)
+}
+
+theorem bt_generic_remove_same(t: BitTree, x: Nat): ¬generic_remove(t, x).Mem(x) {
+    generic_remove_same(t, x)
+}
+
+theorem bt_generic_remove_other(t: BitTree, x, y: Nat, ne: y ≠ x):
+    generic_remove(t, x).Mem(y) ↔ t.Mem(y)
+{
+    generic_remove_other(t, x, y, ne)
+}
+
+// ---------------------------------------------------------------------------
+// 7. `dec_set` + Heather's `sets` tactic on `BitTree` algebra
+
+theorem bt_sets_union_comm(x: Nat, a, b: BitTree, h: BitTree::In(x, a.union(b))):
+    BitTree::In(x, b.union(a))
+{
+    by sets()
+}
+
+theorem bt_sets_inter_comm(x: Nat, a, b: BitTree, h: BitTree::In(x, a.inter(b))):
+    BitTree::In(x, b.inter(a))
+{
+    by sets()
+}
+
+theorem bt_sets_distrib(x: Nat, a, b, c: BitTree, h: BitTree::In(x, a.inter(b.union(c)))):
+    BitTree::In(x, a.inter(b).union(a.inter(c)))
+{
+    by sets()
+}
+
+theorem bt_sets_demorgan_diff(x: Nat, a, b, c: BitTree, h: BitTree::In(x, a.diff(b.union(c)))):
+    BitTree::In(x, a.diff(b).inter(a.diff(c)))
+{
+    by sets()
+}
+
+theorem bt_sets_absorption(x: Nat, a, b: BitTree, h: BitTree::In(x, a.union(a.inter(b)))):
+    BitTree::In(x, a)
+{
+    by sets()
+}
+
+theorem bt_sets_diff_disjoint(x: Nat, a, b: BitTree, h1: BitTree::In(x, a.diff(b)), h2: BitTree::In(x, b)):
+    False
+{
+    by sets()
+}
+
+// ---------------------------------------------------------------------------
+// 8. Symbolic `by cs_grind()` theorems via registered `GrindRule` packs
+
+theorem bt_grind_insert_same(t: BitTree, x: Nat, hx: x < 4096):
+    t.insert(x).contains(x) = True
+{
+    by cs_grind()
+}
+
+theorem bt_grind_remove_same(t: BitTree, x: Nat):
+    t.remove(x).contains(x) = False
+{
+    by cs_grind()
+}
+
+theorem bt_grind_clear_count(t: BitTree): t.clear().count() = 0 {
+    by cs_grind()
+}
+
+theorem bt_grind_clear_is_empty(t: BitTree): t.clear().is_empty() = True {
+    by cs_grind()
+}
+
+theorem bt_grind_count_insert_fresh(t: BitTree, x: Nat, hx: x < 4096, nm: ¬t.Mem(x)):
+    t.insert(x).count() = t.count() + 1
+{
+    by cs_grind()
+}
+
+theorem bt_grind_count_remove_present(t: BitTree, x: Nat, m: t.Mem(x)):
+    t.remove(x).count() + 1 = t.count()
+{
+    by cs_grind()
+}
+
+// Symbolic ordered-query sanity: `min <= max` whenever both exist, and `next_ge(0) = min`!
+theorem bt_symbolic_min_le_max(t: BitTree, lo, hi: Nat, hlo: t.min() = Some(lo), hhi: t.max() = Some(hi)):
+    lo <= hi
+{
+    let ⟨mlo, _⟩ = BitTree::min_some(t, lo, hlo);
+    let ⟨_, hmax⟩ = BitTree::max_some(t, hi, hhi);
+    hmax(lo, mlo)
+}
+
+theorem bt_symbolic_next_ge_le_prev_le(t: BitTree, x, lo, hi: Nat,
+    hlo: t.prev_le(x) = Some(lo), hhi: t.next_ge(x) = Some(hi)):
+    lo <= hi
+{
+    let ⟨_, lo_le_x, _⟩ = BitTree::prev_le_some(t, x, lo, hlo);
+    let ⟨_, x_le_hi, _⟩ = BitTree::next_ge_some(t, x, hi, hhi);
+    omega(lo_le_x, x_le_hi)
+}
