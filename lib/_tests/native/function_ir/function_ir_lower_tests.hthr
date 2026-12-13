@@ -142,3 +142,12 @@ theorem scaled_over_index(): code_of(Add(64, 3, 0, 2).lower(Rsi, scaled_file()))
 theorem stale_index_refused(): Add(64, 3, 0, 2).lower(Rsi, scaled_file().write(Rsi, None)) = None { refl }
 theorem stack_index_refused(): Add(64, 3, 0, 2).lower(Rsi, in_rdi().write(Rsp, Some(Held(1, Word))).know(Scaled(2, 1, Times4))) = None { refl }
 theorem big_shift_refused(): ShiftLeft(64, 2, 1, 4).fold(two_words()) = None { refl }
+
+fn logic_file(value: Nat) → File { in_rdi().know(Constant(1, value)) }
+theorem complement_code(): code_of(BitXor(64, 2, 0, 1).lower(Rdi, logic_file(0xffffffffffffffff))) = [Not64(Rdi)] { refl }
+theorem set_low_bit_code(): code_of(BitOr(64, 2, 0, 1).lower(Rdi, logic_file(1))) = [LogicRI8(LogicOr, Rdi, BitVec::ofNat(1))] { refl }
+theorem mask_byte_code(): code_of(BitAnd(64, 2, 0, 1).lower(Rdi, logic_file(255))) = [LogicRI32(LogicAnd, Rdi, BitVec::ofNat(255))] { refl }
+theorem positive_ffffffff_refused(): BitXor(64, 2, 0, 1).lower(Rdi, logic_file(0xffffffff)) = None { refl }
+
+theorem copy_also_narrows(): code_of(Resize(64, 32, 2, 0).lower(R10, in_rdi())) = [Alu32Rex(Mov32, R10, Rdi)] { refl }
+theorem narrow_in_place(): code_of(Resize(64, 32, 2, 0).lower(Rdi, in_rdi())) = [Alu32Rex(Mov32, Rdi, Rdi)] { refl }

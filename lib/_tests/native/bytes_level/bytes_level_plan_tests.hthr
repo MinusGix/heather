@@ -751,6 +751,24 @@ fn nested_pass_places() → List<Place> {
     ]
 }
 
-theorem nested_pass_planned(): nested_pass_program().plan() = Some(nested_pass_places()) { refl }
+// Separate the successful first ladder from projecting its places.
+// Keeping the routine abstract avoids normalizing the entire walk twice.
+theorem planned_loop(r: Routine, ps: List<Place>, unguarded: Program([r]).guards() = False, loops: r.body.loops() = True,
+    planned: plan_ladder(r, 1, [Pair(6, True), Pair(6, False)], True) = Some(RoutinePlan([], ps))):
+    Program([r]).plan() = Some(ps) {
+    let picked: (r.plan(1, 6) = Some(RoutinePlan([], ps))) =
+        j(sym(loops), λ has _ => ((match has as λ _ => Option<RoutinePlan> {
+            True => match plan_ladder(r, 1, [Pair(6, True), Pair(6, False)], True) { Some(rp) => Some(rp), None => r.plan_registers(1, 6) },
+            False => r.plan_registers(1, 6),
+        }) = Some(RoutinePlan([], ps))),
+            j(sym(planned), λ tried _ => ((match tried as λ _ => Option<RoutinePlan> { Some(rp) => Some(rp), None => r.plan_registers(1, 6) }) = Some(RoutinePlan([], ps))), refl));
+    j(sym(unguarded), λ guard _ =>
+        plan_routines([r], 1, match guard { True => 5, False => 6 }).map(λ (rs: List<RoutinePlan>) => placed_parts(rs, [], 0)) = Some(ps),
+        j(sym(picked), λ choice _ => ((match choice as λ _ => Option<List<RoutinePlan>> { None => None, Some(rp) => Some([rp]) }).map(λ (rs: List<RoutinePlan>) => placed_parts(rs, [], 0)) = Some(ps)), cong_fn(λ (xs: List<Place>) => Some(xs), ps.append_nil())))
+}
+
+theorem nested_pass_planned(): nested_pass_program().plan() = Some(nested_pass_places()) {
+    planned_loop(join_routine(nested_yes()), nested_pass_places(), refl, refl, refl)
+}
 theorem nested_pass_means(): meant(nested_pass_program(), 0, [3, 10]) = Some(137) { refl }
 theorem nested_pass_runs(): ran(nested_pass_program().lower(nested_pass_places()), 0, [3, 10]) = Some(137) { refl }

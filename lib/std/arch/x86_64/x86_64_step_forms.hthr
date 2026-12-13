@@ -101,7 +101,7 @@ fn decode_digit_form(opcode: BitVec(8), rm, reg: Gpr) → Option<StepForm> {
         Inr(_) => match opcode.eq_dec(BitVec::ofNat(0xf7)) {
             Inl(_) => match reg.same(Rsp) {
                 True => emitted_form(MulR(rm)),
-                False => match reg.same(Rsi) { True => emitted_form(DivR(rm)), False => None },
+                False => match reg.same(Rsi) { True => emitted_form(DivR(rm)), False => match reg.same(Rdx) { True => emitted_form(Not64(rm)), False => None } },
             },
             Inr(_) => decode_rr_form(opcode, rm, reg),
         },
@@ -118,7 +118,7 @@ fn decode_register_form(opcode: BitVec(8), rm, reg: Gpr, rest: List<BitVec(8)>) 
             Nil => None,
             Cons(b0, _) => match reg.same(Rdi) {
                 True => emitted_form(CmpRI8(rm, b0)),
-                False => emitted_form(AddRI8(rm, b0)),
+                False => match logic_digit(reg) { Some(op) => emitted_form(LogicRI8(op, rm, b0)), None => emitted_form(AddRI8(rm, b0)) },
             },
         },
         Inr(_) => match opcode.eq_dec(BitVec::ofNat(0x81)) {
@@ -148,7 +148,7 @@ fn decode_register_form(opcode: BitVec(8), rm, reg: Gpr, rest: List<BitVec(8)>) 
                             Nil => None,
                             Cons(b3, _) => match reg.same(Rdi) {
                                 True => emitted_form(CmpRI32(rm, imm32_from_bytes(b0, b1, b2, b3))),
-                                False => emitted_form(AddRI32(rm, imm32_from_bytes(b0, b1, b2, b3))),
+                                False => match logic_digit(reg) { Some(op) => emitted_form(LogicRI32(op, rm, imm32_from_bytes(b0, b1, b2, b3))), None => emitted_form(AddRI32(rm, imm32_from_bytes(b0, b1, b2, b3))) },
                             },
                         },
                     },
@@ -771,6 +771,12 @@ theorem ordinary_form_complete(instruction: Instruction, rest: List<BitVec(8)>):
         SetLess(destination) => set_less_form_complete(destination, rest),
         SetEqual(destination) => set_equal_form_complete(destination, rest),
         TestRR(a, b) => rr_form_back(λ x y => TestRR(x, y), a, b),
+        Not64(d) => cong_fn(λ (r: Gpr) => emitted_form(Not64(r)), rm_of_fields(d, Rdx, True, True)),
+        LogicRI8(op, d, v) => match op { _ => match d { _ => refl } },
+        LogicRI32(op, d, v) => trans(
+            match op as λ o => decode_step_form(canonical_bytes(LogicRI32(o, d, v)) ++ rest) = emitted_form(LogicRI32(o, d, imm32_read(v))) {
+                _ => match d { _ => refl },
+            }, cong_fn(λ (n: BitVec(32)) => emitted_form(LogicRI32(op, d, n)), imm32_bytes_roundtrip(v))),
         AddRI8(destination, immediate) =>
             cong_fn(λ (d: Gpr) => emitted_form(AddRI8(d, immediate)), rm_of_fields(destination, Rax, True, True)),
         AddRI32(destination, immediate) =>

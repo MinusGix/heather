@@ -197,9 +197,8 @@ fn plan_after(k: Reads(), ids: List<Nat>) → Reads() { reads_add(k, ids) }
 // the left operand of `SUB`, `AND`, `OR` and `XOR` (moved into the
 // destination: `File::place`) and the right of a comparison
 // (`File::cmp_right`) take a known constant, as does the right operand of
-// a 64-bit `SUB` (added negated: `File::sub`); the right operand of `AND`,
-// `OR` and `XOR` is read from a register (`File::binary`), and so
-// is a comparison's left (a folded comparison's test, `File::compare_test`).
+// a 64-bit `SUB` (added negated: `File::sub`); logical operations also take
+// a sign-extended immediate. A comparison needs its left register (a folded comparison's test, `File::compare_test`).
 // A narrow node's operands, and anything else's, are taken as hard.
 fn wide_or(width: Nat, hard, all: List<Nat>) → List<Nat> { match width.same(64) { True => hard, False => all } }
 
@@ -209,9 +208,9 @@ fn node_hard(node: Node) → List<Nat> {
         Move(_, _, _) => Nil,
         Add(width, _, left, right) => wide_or(width, Nil, [left, right]),
         Sub(width, _, left, right) => wide_or(width, Nil, [left, right]),
-        BitAnd(width, _, left, right) => wide_or(width, [right], [left, right]),
-        BitOr(width, _, left, right) => wide_or(width, [right], [left, right]),
-        BitXor(width, _, left, right) => wide_or(width, [right], [left, right]),
+        BitAnd(width, _, left, right) => wide_or(width, Nil, [left, right]),
+        BitOr(width, _, left, right) => wide_or(width, Nil, [left, right]),
+        BitXor(width, _, left, right) => wide_or(width, Nil, [left, right]),
         ShiftLeft(width, _, value, amount) => wide_or(width, Nil, [value, amount]),
         LogicalShiftRight(width, _, value, amount) => wide_or(width, Nil, [value, amount]),
         ArithmeticShiftRight(_, _, _, _) => Nil,

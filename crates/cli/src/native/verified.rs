@@ -2473,6 +2473,13 @@ pub(crate) fn read_items_with(numbers: &[u64], word: &dyn Fn(u32, u64) -> String
                             let op = *["OpShl", "OpShr", "OpSar"].get(take()? as usize).ok_or_else(bad)?;
                             format!("ShiftCl({op}, {})", gpr(take()?)?)
                         }
+                        33 => format!("Alu32Rex(Mov32, {}, {})", gpr(take()?)?, gpr(take()?)?),
+                        30 => format!("Not64({})", gpr(take()?)?),
+                        tag @ (31 | 32) => {
+                            let op = match take()? { 1 => "LogicOr", 4 => "LogicAnd", 6 => "LogicXor", _ => return Err(bad()) };
+                            let bits = if tag == 31 { 8 } else { 32 };
+                            format!("LogicRI{bits}({op}, {}, {})", gpr(take()?)?, word(bits, take()?))
+                        }
                         29 => {
                             let d = gpr(take()?)?;
                             let b = gpr(take()?)?;

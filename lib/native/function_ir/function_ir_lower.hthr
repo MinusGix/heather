@@ -1386,53 +1386,6 @@ theorem File::sub_keeps<M>(self file: File, values: Valuation(), destination: Gp
     }
 }
 
-// An ADD: a register operand to a known constant takes the immediate form
-// (either side, as ADD commutes); otherwise both from registers.
-fn File::add_plain(self file: File, destination: Gpr, output, left, right: Nat) → Option<Lowered> {
-    match file.find(Held(right, Word)) {
-        Some(_) => file.binary(OpAdd, destination, output, left, right),
-        None => match known_value(file.known, right) {
-            Some(value) => file.add_known(destination, output, left, value),
-            None => match known_value(file.known, left) {
-                Some(value) => file.add_known(destination, output, right, value),
-                None => None,
-            },
-        },
-    }
-}
-
-theorem File::add_plain_keeps<M>(self file: File, values: Valuation(), destination: Gpr, output, left, right: Nat):
-    MayKeep<M>(values, file, OpAdd.Holds(values, output, left, right), file.add_plain(destination, output, left, right))
-{
-    let holds = OpAdd.Holds(values, output, left, right);
-    match file.find(Held(right, Word)) {
-        Some(_) => file.binary_keeps<M>(values, OpAdd, destination, output, left, right),
-        None => (match known_value(file.known, right) as λ o => known_value(file.known, right) = o →
-            MayKeep<M>(values, file, holds, match o {
-                Some(value) => file.add_known(destination, output, left, value),
-                None => match known_value(file.known, left) {
-                    Some(value) => file.add_known(destination, output, right, value),
-                    None => None,
-                },
-            }) {
-            Some(value) => λ known => keeps_given<M>(values, file, AddsKnown(values, output, left, value), holds,
-                file.add_known(destination, output, left, value),
-                λ gprs represents sum => trans(sum, j(known_value_holds(values, right, value, file.known, known, represents.right),
-                    λ c _ => values(64, left).add(values(64, right)) = values(64, left).add(c), refl)),
-                file.add_known_keeps<M>(values, destination, output, left, value)),
-            None => λ _ => match known: known_value(file.known, left) {
-                Some(value) => keeps_given<M>(values, file, AddsKnown(values, output, right, value), holds,
-                    file.add_known(destination, output, right, value),
-                    λ gprs represents sum => trans(sum, trans(BitVec::add_comm(64, values(64, left), values(64, right)),
-                        j(known_value_holds(values, left, value, file.known, known, represents.right),
-                            λ c _ => values(64, right).add(values(64, left)) = values(64, right).add(c), refl))),
-                    file.add_known_keeps<M>(values, destination, output, right, value)),
-                None => trivial,
-            },
-        })(refl),
-    }
-}
-
 // An index is usable only while its source is still in a register. The
 // shifted value can have no register at all. The check is repeated at
 // use, so even a placement which overwrites the source cannot miscompile.
@@ -1512,12 +1465,46 @@ fn SumAddress::prefer({file: File}, {left, right: Nat}, self a: SumAddress(file,
     match a.scale { Times1 => !(d.same(a.base.gpr()) || d.same(a.index)), _ => True }
 }
 
-fn File::add(self file: File, destination: Gpr, output, left, right: Nat) → Option<Lowered> {
-    match file.sum_address(left, right) {
-        None => file.add_plain(destination, output, left, right),
+// Avoid searching the file for both registers when a coalesced
+// operation already has one operand in place. A folded index is the
+// exception: the shift itself has no register.
+fn File::lea_candidate(self file: File, d: Gpr, left, right: Nat) → Option<SumAddress(file, left, right)> {
+    let in_place: Bool = match file.at(d) { Some(h) => h.id.same(left) || h.id.same(right), None => False };
+    let scaled: Bool = match file.known { Cons(Scaled(id, _, _), _) => id.same(right), _ => False };
+    match in_place && !scaled { True => None, False => file.sum_address(left, right) }
+}
+
+fn File::add_regs(self file: File, destination: Gpr, output, left, right: Nat) → Option<Lowered> {
+    match file.lea_candidate(destination, left, right) {
+        None => file.binary(OpAdd, destination, output, left, right),
         Some(a) => match a.prefer(destination) {
-            False => file.add_plain(destination, output, left, right),
+            False => file.binary(OpAdd, destination, output, left, right),
             True => Some(Lowered([Lea(destination, SibPlain(a.base, a.index, a.scale))], file.write(destination, Some(Held(output, Word))))),
+        },
+    }
+}
+
+theorem File::add_regs_keeps<M>(self file: File, values: Valuation(), destination: Gpr, output, left, right: Nat):
+    MayKeep<M>(values, file, OpAdd.Holds(values, output, left, right), file.add_regs(destination, output, left, right))
+{
+    match file.lea_candidate(destination, left, right) {
+        None => file.binary_keeps<M>(values, OpAdd, destination, output, left, right),
+        Some(a) => match a.prefer(destination) {
+            False => file.binary_keeps<M>(values, OpAdd, destination, output, left, right),
+            True => λ s rep sum => file.represents_write(values, s.gprs, destination, Some(Held(output, Word)),
+                lea_value(SibPlain(a.base, a.index, a.scale), s.gprs), rep, trans(sum, a.reads(values, s.gprs, rep))),
+        },
+    }
+}
+
+// An ADD: a register operand to a known constant takes the immediate form
+// (either side, as ADD commutes); otherwise both from registers.
+fn File::add(self file: File, destination: Gpr, output, left, right: Nat) → Option<Lowered> {
+    match known_value(file.known, right) {
+        Some(value) => file.add_known(destination, output, left, value),
+        None => match known_value(file.known, left) {
+            Some(value) => file.add_known(destination, output, right, value),
+            None => file.add_regs(destination, output, left, right),
         },
     }
 }
@@ -1525,14 +1512,30 @@ fn File::add(self file: File, destination: Gpr, output, left, right: Nat) → Op
 theorem File::add_keeps<M>(self file: File, values: Valuation(), destination: Gpr, output, left, right: Nat):
     MayKeep<M>(values, file, OpAdd.Holds(values, output, left, right), file.add(destination, output, left, right))
 {
-    match file.sum_address(left, right) {
-        None => file.add_plain_keeps<M>(values, destination, output, left, right),
-        Some(a) => match a.prefer(destination) {
-            False => file.add_plain_keeps<M>(values, destination, output, left, right),
-            True => λ s rep sum => file.represents_write(values, s.gprs, destination, Some(Held(output, Word)),
-                lea_value(SibPlain(a.base, a.index, a.scale), s.gprs), rep, trans(sum, a.reads(values, s.gprs, rep))),
+    let holds = OpAdd.Holds(values, output, left, right);
+    (match known_value(file.known, right) as λ o => known_value(file.known, right) = o →
+        MayKeep<M>(values, file, holds, match o {
+            Some(value) => file.add_known(destination, output, left, value),
+            None => match known_value(file.known, left) {
+                Some(value) => file.add_known(destination, output, right, value),
+                None => file.add_regs(destination, output, left, right),
+            },
+        }) {
+        Some(value) => λ known => keeps_given<M>(values, file, AddsKnown(values, output, left, value), holds,
+            file.add_known(destination, output, left, value),
+            λ gprs represents sum => trans(sum, j(known_value_holds(values, right, value, file.known, known, represents.right),
+                λ c _ => values(64, left).add(values(64, right)) = values(64, left).add(c), refl)),
+            file.add_known_keeps<M>(values, destination, output, left, value)),
+        None => λ _ => match known: known_value(file.known, left) {
+            Some(value) => keeps_given<M>(values, file, AddsKnown(values, output, right, value), holds,
+                file.add_known(destination, output, right, value),
+                λ gprs represents sum => trans(sum, trans(BitVec::add_comm(64, values(64, left), values(64, right)),
+                    j(known_value_holds(values, left, value, file.known, known, represents.right),
+                        λ c _ => values(64, right).add(values(64, left)) = values(64, right).add(c), refl))),
+                file.add_known_keeps<M>(values, destination, output, right, value)),
+            None => file.add_regs_keeps<M>(values, destination, output, left, right),
         },
-    }
+    })(refl)
 }
 
 // ---------------------------------------------------------------------------
@@ -2301,6 +2304,85 @@ theorem File::reshaped_keeps<M>(self file: File, values: Valuation(), code: List
     })(file.place_keeps<M>(values, Held(value, from), destination))
 }
 
+// A CMP right operand already knows how to check sign extension. Reuse
+// that evidence here, leaving register/register choices to the allocator.
+inductive LogicLiteral { ShortLogic(bits: BitVec(8)), LongLogic(bits: BitVec(32)) }
+
+fn LogicLiteral::word(self imm: LogicLiteral) → BitVec(64) {
+    match imm { ShortLogic(v) => v.sign_extend(56), LongLogic(v) => v.sign_extend(32) }
+}
+
+record LogicAt(file: File, id: Nat) {
+    imm: LogicLiteral,
+    rep: (values: Valuation()) → (g: Gprs) → file.Represents(values, g) → values(64, id) = imm.word(),
+}
+
+fn File::logical_operand(self file: File, id: Nat) → Option<LogicAt(file, id)> {
+    match file.cmp_right(id) {
+        None => None,
+        Some(arg) => (match arg.right as λ r => ((v: Valuation()) → (g: Gprs) → file.Represents(v, g) → v(64, id) = r.read(g)) →
+            Option<LogicAt(file, id)> {
+            RightRegister(_) => λ _ => None,
+            RightImm8(x) => λ rep => Some(LogicAt(ShortLogic(x), rep)),
+            RightImm32(x) => λ rep => Some(LogicAt(LongLogic(x), rep)),
+        })(arg.rep),
+    }
+}
+
+fn LogicOp::binary(self op: LogicOp) → BinaryOp { match op { LogicAnd => OpAnd, LogicOr => OpOr, LogicXor => OpXor } }
+
+fn LogicOp::immediate(self op: LogicOp, d: Gpr, imm: LogicLiteral) → Instruction {
+    match imm {
+        ShortLogic(x) => match op {
+            LogicXor => match x.eq_bit(BitVec::all_ones()) { True => Not64(d), False => LogicRI8(LogicXor, d, x) },
+            _ => LogicRI8(op, d, x),
+        },
+        LongLogic(x) => LogicRI32(op, d, x),
+    }
+}
+
+theorem LogicOp::immediate_runs<M>(self op: LogicOp, d: Gpr, imm: LogicLiteral):
+    InPlace<M>([op.immediate(d, imm)], d, λ a => op.binary().apply(a, imm.word()))
+{
+    match imm {
+        LongLogic(_) => match op { _ => λ s q => refl },
+        ShortLogic(x) => match op {
+            LogicAnd => λ s q => refl,
+            LogicOr => λ s q => refl,
+            LogicXor => (match x.eq_bit(BitVec::all_ones()) as λ b => x.eq_bit(BitVec::all_ones()) = b →
+                InPlace<M>([match b { True => Not64(d), False => LogicRI8(LogicXor, d, x) }], d, λ a => a.bxor(x.sign_extend(56))) {
+                False => λ _ s q => refl,
+                True => λ ones => in_place_same<M>([Not64(d)], d, λ a => a.complement(), λ a => a.bxor(x.sign_extend(56)),
+                    λ a => sym(trans(cong_fn(λ (b: BitVec(8)) => a.bxor(b.sign_extend(56)), BitVec::eq_of_eq_bit(8, x, BitVec::all_ones(), ones)),
+                        BitVec::bxor_all_ones(64, a))), λ s q => refl),
+            })(refl),
+        },
+    }
+}
+
+fn File::logical(self file: File, op: LogicOp, d: Gpr, output, left, right: Nat) → Option<Lowered> {
+    match file.logical_operand(right) {
+        None => file.binary(op.binary(), d, output, left, right),
+        Some(arg) => file.reshaped([op.immediate(d, arg.imm)], Word, Word, d, output, left),
+    }
+}
+
+theorem File::logical_keeps<M>(self file: File, values: Valuation(), op: LogicOp, d: Gpr, output, left, right: Nat):
+    MayKeep<M>(values, file, op.binary().Holds(values, output, left, right), file.logical(op, d, output, left, right))
+{
+    match file.logical_operand(right) {
+        None => file.binary_keeps<M>(values, op.binary(), d, output, left, right),
+        Some(arg) => {
+            let code: List<Instruction> = [op.immediate(d, arg.imm)];
+            let f = λ (a: BitVec(64)) => op.binary().apply(a, arg.imm.word());
+            keeps_given<M>(values, file, Reshapes(values, Word, Word, output, left, f), op.binary().Holds(values, output, left, right),
+                file.reshaped(code, Word, Word, d, output, left),
+                λ g rep holds x here => binary_written(values, op.binary(), output, left, right, x, arg.imm.word(), holds, here, arg.rep(values, g, rep)),
+                file.reshaped_keeps<M>(values, code, f, Word, Word, d, output, left, op.immediate_runs<M>(d, arg.imm)))
+        },
+    }
+}
+
 // One step, then another from the file the first leaves.
 fn then_step(first: Option<Lowered>, next: File → Option<Lowered>) → Option<Lowered> {
     match first { None => None, Some(step) => step.then_option(next(step.file)) }
@@ -2828,11 +2910,33 @@ theorem File::resize_to_word_keeps<M>(self file: File, values: Valuation(), from
             λ holds => λ a (rep: values(from, source).resize(64) = a) => trans(holds, rep)))
 }
 
+// MOV r32, r32 clears the high half while copying. The register read
+// must precede the write, including when the placement aliases them.
+fn File::copy_low32(self file: File, d: Gpr, output, source: Nat) → Option<Lowered> {
+    match file.find(Held(source, Word)) {
+        None => file.narrowed(Word, 32, d, output, source),
+        Some(src) => Some(Lowered([Alu32Rex(Mov32, d, src.register)], file.write(d, Some(Held(output, Narrow(32)))))),
+    }
+}
+
+theorem File::copy_low32_keeps<M>(self file: File, values: Valuation(), d: Gpr, output, source: Nat):
+    MayKeep<M>(values, file, Resized(values, 64, 32, output, source), file.copy_low32(d, output, source))
+{
+    match file.find(Held(source, Word)) {
+        None => file.narrowed_keeps<M>(values, Word, 64, 32, d, output, source, Nat::leb_sound(32, 64, trivial),
+            λ holds a (rep: values(64, source) = a) => j(rep, λ u _ => u.resize(32) = values(32, output), sym(holds))),
+        Some(src) => λ s rep holds => file.represents_write(values, s.gprs, d, Some(Held(output, Narrow(32))),
+            mov_self32_value(read_gpr(src.register, s.gprs)), rep,
+            trans(cong_fn(λ (x: BitVec(32)) => x.resize(64), holds),
+                trans(sym(mov_self32_resize(values(64, source))), cong_fn(mov_self32_value, src.at.rep(values, s.gprs, rep))))),
+    }
+}
+
 // To a narrow width `to`, at most 64: from a word, from a bit, from a
 // narrower width and from a wider one.
 fn File::resize_to_narrow(self file: File, from, to: Nat, destination: Gpr, output, source: Nat) → Option<Lowered> {
     at_width(64, from, from.eq_dec(64),
-        file.narrowed(Word, to, destination, output, source),
+        at_width(32, to, to.eq_dec(32), file.copy_low32(destination, output, source), file.narrowed(Word, to, destination, output, source)),
         at_width(1, from, from.eq_dec(1),
             when_fits(1, to, Nat::le_dec(1, to),
                 file.retagged(Bit, Narrow(to), destination, output, source), None),
@@ -2848,16 +2952,19 @@ theorem File::resize_to_narrow_keeps<M>(self file: File, values: Valuation(), fr
 {
     let widened = λ (c: BitVec(to)) => c.resize(64);
     at_width_keeps<M>(values, file, 64, from, λ w => Resized(values, w, to, output, source), from.eq_dec(64),
-        file.narrowed(Word, to, destination, output, source),
+        at_width(32, to, to.eq_dec(32), file.copy_low32(destination, output, source), file.narrowed(Word, to, destination, output, source)),
         at_width(1, from, from.eq_dec(1),
             when_fits(1, to, Nat::le_dec(1, to),
                 file.retagged(Bit, Narrow(to), destination, output, source), None),
             when_fits(from, to, from.le_dec(to),
                 file.retagged(Narrow(from), Narrow(to), destination, output, source),
                 file.narrowed(Narrow(from), to, destination, output, source))),
-        file.narrowed_keeps<M>(values, Word, 64, to, destination, output, source, high,
-            λ holds => λ a (rep: values(64, source) = a) =>
-                j(rep, λ u _ => u.resize(to) = values(to, output), sym(holds))),
+        at_width_keeps<M>(values, file, 32, to, λ w => Resized(values, 64, w, output, source), to.eq_dec(32),
+            file.copy_low32(destination, output, source), file.narrowed(Word, to, destination, output, source),
+            file.copy_low32_keeps<M>(values, destination, output, source),
+            file.narrowed_keeps<M>(values, Word, 64, to, destination, output, source, high,
+                λ holds => λ a (rep: values(64, source) = a) =>
+                    j(rep, λ u _ => u.resize(to) = values(to, output), sym(holds)))),
         at_width_keeps<M>(values, file, 1, from, λ w => Resized(values, w, to, output, source), from.eq_dec(1),
             when_fits(1, to, Nat::le_dec(1, to),
                 file.retagged(Bit, Narrow(to), destination, output, source), None),
@@ -3346,13 +3453,13 @@ fn Node::lower(self node: Node, destination: Gpr, file: File) → Option<Lowered
             file.sub(destination, output, left, right), None,
             file.narrow_binary(OpSub, width, destination, output, left, right)),
         BitAnd(width, output, left, right) => by_width(width, width.eq_dec(64), width.eq_dec(1),
-            file.binary(OpAnd, destination, output, left, right), file.bits(OpAnd, destination, output, left, right),
+            file.logical(LogicAnd, destination, output, left, right), file.bits(OpAnd, destination, output, left, right),
             file.narrow_binary(OpAnd, width, destination, output, left, right)),
         BitOr(width, output, left, right) => by_width(width, width.eq_dec(64), width.eq_dec(1),
-            file.binary(OpOr, destination, output, left, right), file.bits(OpOr, destination, output, left, right),
+            file.logical(LogicOr, destination, output, left, right), file.bits(OpOr, destination, output, left, right),
             file.narrow_binary(OpOr, width, destination, output, left, right)),
         BitXor(width, output, left, right) => by_width(width, width.eq_dec(64), width.eq_dec(1),
-            file.binary(OpXor, destination, output, left, right), file.bits(OpXor, destination, output, left, right),
+            file.logical(LogicXor, destination, output, left, right), file.bits(OpXor, destination, output, left, right),
             file.narrow_binary(OpXor, width, destination, output, left, right)),
         ShiftLeft(width, output, value, amount) => by_width(width, width.eq_dec(64), width.eq_dec(1),
             file.shift(OpShl, destination, output, value, amount), None,
@@ -3423,23 +3530,23 @@ theorem Node::lower_keeps<M>(self node: Node, values: Valuation(), destination: 
             λ high => file.narrow_binary_keeps<M>(values, OpSub, width, destination, output, left, right, high)),
         BitAnd(width, output, left, right) => by_width_keeps<M>(values, file, width,
             λ w => NodeHolds(values, BitAnd(w, output, left, right)), width.eq_dec(64), width.eq_dec(1),
-            file.binary(OpAnd, destination, output, left, right), file.bits(OpAnd, destination, output, left, right),
+            file.logical(LogicAnd, destination, output, left, right), file.bits(OpAnd, destination, output, left, right),
             file.narrow_binary(OpAnd, width, destination, output, left, right),
-            file.binary_keeps<M>(values, OpAnd, destination, output, left, right),
+            file.logical_keeps<M>(values, LogicAnd, destination, output, left, right),
             file.bits_keeps<M>(values, OpAnd, destination, output, left, right),
             λ high => file.narrow_binary_keeps<M>(values, OpAnd, width, destination, output, left, right, high)),
         BitOr(width, output, left, right) => by_width_keeps<M>(values, file, width,
             λ w => NodeHolds(values, BitOr(w, output, left, right)), width.eq_dec(64), width.eq_dec(1),
-            file.binary(OpOr, destination, output, left, right), file.bits(OpOr, destination, output, left, right),
+            file.logical(LogicOr, destination, output, left, right), file.bits(OpOr, destination, output, left, right),
             file.narrow_binary(OpOr, width, destination, output, left, right),
-            file.binary_keeps<M>(values, OpOr, destination, output, left, right),
+            file.logical_keeps<M>(values, LogicOr, destination, output, left, right),
             file.bits_keeps<M>(values, OpOr, destination, output, left, right),
             λ high => file.narrow_binary_keeps<M>(values, OpOr, width, destination, output, left, right, high)),
         BitXor(width, output, left, right) => by_width_keeps<M>(values, file, width,
             λ w => NodeHolds(values, BitXor(w, output, left, right)), width.eq_dec(64), width.eq_dec(1),
-            file.binary(OpXor, destination, output, left, right), file.bits(OpXor, destination, output, left, right),
+            file.logical(LogicXor, destination, output, left, right), file.bits(OpXor, destination, output, left, right),
             file.narrow_binary(OpXor, width, destination, output, left, right),
-            file.binary_keeps<M>(values, OpXor, destination, output, left, right),
+            file.logical_keeps<M>(values, LogicXor, destination, output, left, right),
             file.bits_keeps<M>(values, OpXor, destination, output, left, right),
             λ high => file.narrow_binary_keeps<M>(values, OpXor, width, destination, output, left, right, high)),
         ShiftLeft(width, output, value, amount) => by_width_keeps<M>(values, file, width,
