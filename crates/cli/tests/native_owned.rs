@@ -110,6 +110,31 @@ fn owned_large_routine_shares_replay_between_schemas() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+// The scheduler must compose both updates under one replay proof. In
+// the second probe, delaying the independent sum needs Saving(3).
+#[test]
+fn owned_word_windows_compose_and_release_registers() {
+    let dir = scratch("word-windows");
+    let file = "examples/owned-native/word_scheduling.hthr";
+    let probe = |name: &str, args: &[&str], answer: u64| {
+        let elf = dir.join(name);
+        let mut flags = vec!["--elf", elf.to_str().unwrap(), "--report", "--run"];
+        for arg in args { flags.extend(["--arg", arg]); }
+        let stdout = compiled_in(file, name, &flags);
+        assert!(stdout.contains(&format!("ran: answer [{answer}]")), "{stdout}");
+        let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
+        assert_eq!(cert.matches("owned_plans::replay_words(").count(), 1, "{name}");
+        cert
+    };
+    let twice = probe("step_twice", &["42", "123456", "8"], 493986);
+    for slot in [46, 47] {
+        assert_eq!(twice.matches(&format!("Edit::Rule({slot},")).count(), 2, "rule {slot}");
+    }
+    let pressure = probe("pressure_mask", &["42", "123456", "8", "10", "17"], 247007);
+    assert!(!pressure.contains("Saving("), "expected the mask to fit in caller-saved registers");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 // Entered through the certified start code, each kernel exits with its
 // answer's low byte; the certificate it was checked against is written
 // beside it, states what the run relies on, and rechecks on its own.
