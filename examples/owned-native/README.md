@@ -251,6 +251,12 @@ standalone HTML report.
 The [Levenshtein tracker](../../docs/library/levenshtein-design.md) covers
 library candidates, proof friction and optimizer experiments.
 
+[Loop guard fusion](loop_guards.hthr) is a registered Heather pass.
+Importing it lets the load and store in `masks` share a bounds check.
+Run the check below to compare the same input with and without the
+pass (`fused_guards` and `separate_guards`). See the [proof interface](../../docs/native/optimizer-design.md#126-registered-loop-passes)
+and [timings](../../docs/native/native-benchmarking.md#fusing-the-mask-table-guards).
+
 The [specialization example](levenshtein_specialize.hthr) runs a checked
 Heather pass on the placed `scan` routine. Compare a table of 256 words
 with one of 255. Only the shorter table needs the fallback. This is a

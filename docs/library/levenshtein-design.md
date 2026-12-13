@@ -118,6 +118,13 @@ import a collection just to reason about complement.
   [loop refinement](../native/optimizer-design.md#125-proving-one-loop-pass-in-heather)
   handles renamed locals and either capture order for the value and
   length. Alternate input registers and unrolled loops remain open.
+- [x] **Fuse the lookup and update guards in `masks`.** A [registered loop pass](../native/optimizer-design.md#126-registered-loop-passes)
+  proves that both comparisons pick the same arm, even with a short
+  table. This cuts certified `masks` from 96 to 88 bytes and `distance`
+  from 603 to 595. [Setup is faster](../native/native-benchmarking.md#fusing-the-mask-table-guards).
+  Compiler work increased on a match. Try sharing the facts used for
+  fusion with word replay, and tracking liveness per arm so the unused
+  OR in the out-of-range arm also disappears.
 - [x] **Specialize a single call.** The [IR example](../../examples/owned-native/levenshtein_specialize.hthr)
   proves the lookup fallback in `scan` can go under a caller hypothesis
   of 256 words. A 255-word table keeps the fallback.
@@ -125,7 +132,7 @@ import a collection just to reason about complement.
   the length supplied by the shim, then redirect that call or inline it.
   Keep standalone `scan` valid for short tables. Even `Table` only
   specifies the observed bits. An empty pattern satisfies it with an
-  empty table. The 603-byte measurement still includes generic lookups.
+  empty table. The 595-byte version still checks the scan lookup.
 - [ ] **Instruction selection.** The scan materializes all ones and XORs
   twice per byte. [`BitVec::bxor_all_ones`](../../lib/std/bitvec/bitvec.hthr)
   gives the value identity. Try a proved 64-bit NOT lowering and account

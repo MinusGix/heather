@@ -134,6 +134,55 @@ Two experiments still look useful.
   about ten times as long as zlib. Investigate processing several bytes
   per step and combining independent CRCs over the same polynomial.
 
+### Fusing the mask table guards
+
+The [registered pass](optimizer-design.md#126-registered-loop-passes)
+changes the code that builds a pattern's masks. On an in-range byte the
+compiled loop loses one comparison, its conditional jump, a jump to the
+old join and a repeated left shift. The certified body shrank from 96 to
+88 bytes for `masks` and from 603 to 595 for `distance`. The other 11
+assembly files were identical, including standalone `scan` and all CRCs.
+
+For a [direct comparison](../../perf/bench/kernels/cloud-guards.tsv),
+run the kernel driver with **both** Heather distance methods optimized.
+Save `opt_distance.s` from the build without `import loop_guards;` in
+`levenshtein.hthr`, rename its symbol to `plain_distance`, and link it
+in place of `plain_distance.s` in the second build. The usual no-opt
+slot then measures the previous optimized version. These are median
+ns per call over three rotations on core 2 of the same EPYC.
+
+| Pattern × text | Separate guards | Fused | C Myers |
+|---|---:|---:|---:|
+| 0×0 | 32.0 | 32.6 | 25.0 |
+| 64×0 | 100.6 | 84.7 | 49.8 |
+| 8×8 | 58.7 | 58.1 | 48.9 |
+| 16×32 | 145.4 | 143.8 | 130.6 |
+| 64×64 | 302.6 | 289.6 | 261.3 |
+| 64×512 | 1798.6 | 1775.0 | 1738.7 |
+
+Setup for a 64-byte pattern fell by about 16%. At 64×64 the middle
+halves of samples were 301.9–304.2 and 287.0–295.3 ns. At 64×512
+they overlap. Prepared scans skip the changed code altogether.
+
+**Compiler cost.** Checking the generated certificates with release
+`heather check --review --timings` and inspecting `scripts/timings`
+with `--columns steps` gave these evaluator counts. Each `_placed`
+theorem checks placement and replay of a literal plan.
+
+| Theorem | Separate guards | Fused pass enabled |
+|---|---:|---:|
+| `levenshtein_masks_placed` | 62,881 | 92,515 |
+| `levenshtein_masks_placed_spec` | 63,150 | 92,778 |
+| `levenshtein_scan_placed` | 125,184 | 125,381 |
+| `levenshtein_scan_placed_spec` | 125,405 | 125,596 |
+
+The [two branch-count probes](../../examples/owned-native/levenshtein_specialize.hthr)
+include plan search as well. Checking `separate_guards` took 590,994
+steps and `fused_guards` took 698,364. These counts cover only the
+named proofs. A missed match is cheap here. On a
+hit, fusion visits each path to establish the second bit and replay
+visits the combined instructions again.
+
 ## What the table says
 
 **SHA-256 compression, ns per block**, the minimum of the samples, at

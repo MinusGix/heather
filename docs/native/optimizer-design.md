@@ -978,7 +978,7 @@ length is ABCD (Bodik, Gupta and Sarkar), with the path kept as the proof.
 
 ## 12. Writing passes in Heather
 
-Sections 12.1 through 12.3 have working examples. The later pass interfaces
+Sections 12.1 through 12.6 have working examples. The later pass interfaces
 are **pseudocode sketches for discussion**. The examples use the
 structured [bytes-level IR](../../lib/native/bytes_level/bytes_level.hthr)
 that `owned fn` targets. A routine has a tree of sequences, branches,
@@ -1365,8 +1365,75 @@ the exact write and preservation of I/O, so its step includes both.
 `fill_refinement` packages the resulting complete and prefix traces as
 `FillRefinement`. That is the interface to the machine proof. A future
 recognizer for a different loop body could construct the same evidence
-and reuse the REP STOS proof. Registering arbitrary loop transformations
-from a client module is still open.
+and reuse the REP STOS proof. The following extension point works one
+level earlier, while the loop is still bytes-level IR.
+
+### 12.6 Registered loop passes
+
+The [Levenshtein client](../../examples/owned-native/levenshtein.hthr)
+imports [loop_guards](../../examples/owned-native/loop_guards.hthr).
+Its registration is ordinary Heather.
+
+```heather
+register def fuse_guards: LoopPass = LoopPass::guarded(fuse);
+```
+
+`guarded` handles a loop shaped like `test; if bit { work } else { exit }`.
+It lifts an edit of `work` across the test and leaves the exit alone.
+The recognizer sees only the work it can replace.
+
+```heather
+fn fuse(body: Body) → Option<LoopEdit(body)> {
+    match body {
+        Seq(Leaf(before), Seq(Branch(first, Leaf(yes), Leaf(no)),
+            Seq(Leaf(between), Seq(Branch(second, Leaf(hit), Leaf(miss)), tail)))) =>
+            Guards(before, first, yes, no, between, second, hit, miss, tail).try_fuse(),
+        _ => None,
+    }
+}
+```
+
+**What has to be proved?** A [LoopEdit](../../lib/native/bytes_level/bytes_level_agree.hthr)
+contains a replacement and a `SamePass` proof indexed by the original and
+replacement bodies. For every starting configuration, block policy, call
+table and fuel, the two runs must be equal. This includes failure, I/O
+and every local. For every final valuation the turns must also be equal.
+Replacing `Again` by `Leave` would satisfy the first obligation alone.
+`Body::run_sim` combines these equalities with the existing simulation
+of merged leaves. The author proves one iteration. The library handles
+loop induction, surrounding control flow and the rest of the program.
+
+**Why two checks can become one.** In `masks`, the read and write each
+test whether the byte indexes the table. After the read, the usual join
+forgets which arm ran. Instead, `follows` takes the facts through each
+arm separately, including the intervening OR and second comparison.
+On the first arm it asks for a known true bit, on the other a known
+false bit. If both succeed, move the intervening instructions and the
+appropriate second arm into each first arm. Each path still executes
+its instructions in order. `after_leaf` covers failed instructions,
+and `Known::bit_head` justifies the choice on success. Word replay
+subsequently deletes the dead comparison and reuses the shifted index.
+The [tests](../../examples/owned-native/levenshtein_specialize.hthr)
+also exercise a load overwriting the index and a miss changing the
+length. Either invalidation makes the pass decline.
+
+**Scheduling.** A general `LoopPass` receives inputs, parameters, the
+merged inner body and outputs. [Merging](../../lib/native/bytes_level/bytes_level_search.hthr)
+visits nested loops first. Each registered function gets one turn, in
+registry order, on the preceding result. Returning `None` leaves that
+result available to the next function. The [owned pipeline](../../lib/lang/ownership/owned_plans.hthr)
+reads the registry at the importing client. Search and both certificate
+schemas use those same passes before applying the word plan. Staged
+replay checks the transformed input before sharing the plan proof.
+`--no-optimize` and allocating programs skip this merge stage.
+
+This interface preserves the loop boundary and all locals. A pass
+that removes a live loop parameter, changes the number of back edges
+or selects new machine code needs a different refinement argument.
+The REP STOS selection above remains a separate lowering. Fusion can
+duplicate the intervening code, so a more general policy should price
+that duplication before proposing the edit. See the [runtime and
+replay measurements](native-benchmarking.md#fusing-the-mask-table-guards).
 
 ### What does a library author write?
 
