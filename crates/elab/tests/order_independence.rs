@@ -270,3 +270,49 @@ instance Base<Nat> {
 theorem check_val(): use_child() = 1 { refl }
 "#);
 }
+
+#[test]
+fn semantic_test_base_and_library_handle_cyclic_module_slices() {
+    let base = "fn seed() -> Nat { 5 }\n";
+    let left = r#"
+import cyc_base;
+import cyc_right;
+inductive PairWrap { MkWrap(n: Nat) }
+fn wrap_seed() -> Nat { unwrap_add(MkWrap(seed())) }
+"#;
+    let right = r#"
+import cyc_left;
+fn unwrap_add(w: PairWrap) -> Nat {
+    match w { MkWrap(n) => Succ(n) }
+}
+theorem right_check(): wrap_seed() = 6 { refl }
+"#;
+    let after = r#"
+import cyc_left;
+theorem after_check(): wrap_seed() = 6 { refl }
+"#;
+
+    // Flat slice with acyclic prefix + cyclic SCC + downstream module works
+    // directly through `support::semantic_test_base` (with `.hmi` prefix +
+    // `elab_cyclic_modules` for the SCC).
+    let modules = &[
+        ("cyc_base", base),
+        ("cyc_right", right),
+        ("cyc_left", left),
+        ("cyc_after", after),
+    ];
+    let mut e1 = crate::support::semantic_test_base(modules);
+    e1.elab_module_source(
+        "cyc_client",
+        "import cyc_left;\nimport cyc_right;\nimport cyc_after;\ntheorem ok(): wrap_seed() = 6 { after_check() }\ntheorem ok2(): wrap_seed() = 6 { right_check() }\n",
+    )
+    .unwrap_or_else(|err| panic!("client of semantic_test_base cyclic slice failed: {err}"));
+
+    // `support::library` handles the same cyclic slice directly too.
+    let mut e2 = crate::support::library(modules);
+    e2.elab_module_source(
+        "cyc_client_lib",
+        "import cyc_left;\nimport cyc_after;\ntheorem ok(): wrap_seed() = 6 { after_check() }\n",
+    )
+    .unwrap_or_else(|err| panic!("client of support::library cyclic slice failed: {err}"));
+}

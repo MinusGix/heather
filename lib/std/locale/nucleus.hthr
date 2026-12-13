@@ -71,19 +71,3 @@ theorem Nucleus::closure_same<A: Type<1> + Preorder1(le)>(le: A → A → Type, 
 {
     And(A.le_trans(x, c(x), c(c(x)), n.infl(x), n.infl(c(x))), A.le_refl(c(x)))
 }
-
-// ---------------------------------------------------------------------------
-// Double negation.
-
-// `¬¬` is a nucleus on the truth values, and its sublocale is the Boolean
-// one: the smallest dense sublocale of the point.
-fn Omega::dn(p: Omega) → Omega { Omega(¬¬p.holds) }
-
-fn Omega::dn_nucleus() → Nucleus<Omega>(Omega::Le, Omega::meet, Omega::dn) {
-    Nucleus(
-        λ p q (h: p.holds → q.holds) (np: ¬¬p.holds) (nq: ¬q.holds) => np(λ (x: p.holds) => nq(h(x))),
-        λ p (x: p.holds) (n: ¬p.holds) => n(x),
-        λ p (nnnn: ¬¬¬¬p.holds) (n: ¬p.holds) => nnnn(λ (k: ¬¬p.holds) => k(n)),
-        λ p q (h: ¬¬p.holds ∧ ¬¬q.holds) (n: ¬(p.holds ∧ q.holds)) =>
-            h.left(λ (x: p.holds) => h.right(λ (y: q.holds) => n(And(x, y)))))
-}
