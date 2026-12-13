@@ -197,31 +197,35 @@ for name in opt_scan c_scan c_scan_fixed; do
 done
 ```
 
-At `0f43c6811` with GCC 14.2, `-O3 -mpopcnt`, these are counts along
+Comparing `545c052b5` and `ae6155631` with GCC 14.2 and
+`-O3 -mpopcnt`, these are counts along
 one successful, in-range iteration. Follow the loop back to its head,
 counting branches and skipping the out-of-range path. Exclude setup,
 exit and alignment padding. A memory operation may do several things
 in one instruction. These counts alone cannot predict throughput.
 
-| Loop | Heather | C with length argument | C with known 256 entries |
-|---|---:|---:|---:|
-| Pattern byte in `masks` | 18 | 9 | 7 inside `c_distance` |
-| Text byte in `scan` | 36 | 26 | 25 in `c_scan_fixed` |
-| Input byte in `crc_update` | 24 | 10 | 9 inside `c_crc32` |
+| Loop | Heather before | Heather after | C with length argument | C with known 256 entries |
+|---|---:|---:|---:|---:|
+| Pattern byte in `masks` | 18 | 16 | 9 | 7 inside `c_distance` |
+| Text byte in `scan` | 36 | 30 | 26 | 25 in `c_scan_fixed` |
+| Input byte in `crc_update` | 24 | 18 | 10 | 9 inside `c_crc32` |
+
+Certified code shrank from 595 to 541 bytes for `distance`, 301 to
+251 for `scan`, 98 to 82 for `crc_update` and 785 to 651 for `crc32`. Both optimizer modes
+use the new x86 instruction selection. In particular, `--no-optimize`
+now produces the same scan bytes. Use the earlier revision to measure
+the change to lowering.
 
 **Scan.** Heather uses R10 as the index, RDX as the text base and RDI
 as the mask table. Here is the lookup part of `opt_scan`, with branch
 targets named.
 
 ```asm
-mov    r11, rdx
-add    r11, r10
+lea    r11, [rdx+r10*1]
 movzx  r11, BYTE PTR [r11]
 cmp    r11, rsi
 jae    miss
-shl    r11, 3
-add    r11, rdi
-mov    r11, QWORD PTR [r11]
+mov    r11, QWORD PTR [rdi+r11*8]
 jmp    step
 miss:
 mov    r11d, 0
@@ -247,11 +251,12 @@ mov    rdi, QWORD PTR [r10+rax*8]
 ```
 
 [Specialization](optimizer-design.md#from-a-local-certificate-to-a-specialized-call)
-can justify eliminating the guard. Folding addresses helps both versions.
-The recurrence itself stays in registers on both sides. Heather twice
-loads an all-ones immediate with `movabs` and XORs to complement a word.
-GCC uses `not` and forms `(x << 1) | 1` with `lea rdi, [rdi+rdi+1]`.
-A machine rewrite needs to account for the different effects on flags.
+can justify eliminating the guard. The new indexed load works even
+with the generic guard in place. It requires the original base and
+index to be available at the load, a checked scale of eight and a
+64-bit read. The text byte still takes a separate address calculation.
+Both recurrences stay in registers and use `not` twice. Heather emits
+`shl r9, 1` and `or r9, 1` where GCC uses `lea rdi, [rdi+rdi+1]`.
 
 **Setup.** Both versions of `distance` use `rep stosq`. Heather's
 certified caller saves six registers around the fill and five around
@@ -263,12 +268,89 @@ load and store requires evidence about the address and intervening
 memory effects. C's `UINT64_C(1) << i` relies on the benchmark
 pattern bound. Heather's rolling bit has defined behavior even past bit 63.
 
-**CRC32.** Heather narrows values with 32-bit self-moves and uses a
-register for 255. GCC's `c_crc_update` extracts the low byte with
-`movzx esi, sil` and uses `xor eax, DWORD PTR [rdi+rsi*4]`. Proving
-which writes already zero the high half would remove redundant moves.
-The table builder is a separate target. GCC vectorizes initialization
-inside `c_crc32`, while the data-dependent update remains scalar.
+**CRC32.** A [standard rule](../../lib/native/function_ir/function_ir_rules.hthr)
+removes a narrowing and widening under a mask that fits the narrower
+width. The selector uses the immediate directly. The in-range path
+through `opt_crc_update` now includes
+
+```asm
+xor    r10, r8
+and    r10, 0xff
+shr    r8, 8
+mov    r11d, r8d
+cmp    r10, rsi
+jae    miss
+lea    r10, [rdi+r10*4]
+mov    r10d, DWORD PTR [r10]
+jmp    step
+```
+
+At `step`, Heather XORs the loaded word into R11 and copies its low
+half into R10D. GCC's `c_crc_update` extracts the low byte with
+`movzx esi, sil` and uses `xor eax, DWORD PTR [rdi+rsi*4]`.
+A checked 32-bit indexed load would remove the separate LEA.
+Combining the read with XOR would also need a proof of the arithmetic
+and flag effects. GCC vectorizes table initialization inside `c_crc32`,
+while the data-dependent update remains scalar.
+
+### Measuring instruction selection
+
+For a [paired measurement](../../perf/bench/kernels/cloud-selection.tsv)
+use the kernel harness with optimized code in **both** slots. Take the
+six `opt_*.s` files for distance, masks, scan, crc32, crc_table and
+crc_update from `545c052b5`, change their symbol prefixes to `plain_`
+throughout and substitute them for the corresponding `plain_*.s` files
+in the [link command](../../perf/bench/kernels/run.sh) at `ae6155631`.
+The `no-opt` and `no-opt reuse` slots now measure the earlier optimized
+code. The harness verifies the answers before each run.
+
+These are median ns per call on one EPYC core, pooling four runs of
+three rotations each. Each distance or scan method has 60 samples
+and each CRC method has 84. C uses the corresponding general table
+routine for the prepared measurements.
+
+| Operation | Before | After | C |
+|---|---:|---:|---:|
+| Distance, 64 × 0 | 86.1 | 91.5 | 51.7 |
+| Distance, 64 × 64 | 295.8 | 302.4 | 274.1 |
+| Distance, 64 × 512 | 1793.5 | 1794.2 | 1762.6 |
+| Prepared scan, 64 × 512 | 1749.1 | 1756.7 | 1727.5 |
+| CRC32, build table and process 64 bytes | 1712.4 | 1327.3 | 1520.0 |
+| CRC32, reuse table for 64 bytes | 145.3 | 126.7 | 122.9 |
+| CRC32, reuse table for 65,536 bytes | 167915.9 | 148875.9 | 148822.3 |
+
+CRC32 saves 22% on the 64-byte call including setup and 11% on the
+long update alone. This comparison is with scalar table code. System
+zlib took 16,102 ns for 65,536 bytes. The Levenshtein interquartile
+ranges overlap, with higher setup and short-distance medians. There
+is no clear speedup there. The prepared scan spends most of its time
+on a chain of operations depending on the previous iteration. A useful
+next experiment is to shorten that chain and measure it separately
+from table setup.
+
+**Replay cost.** At `5e118d493`, the release checker took 92,558
+evaluator steps on `levenshtein_masks_placed` and 125,395 on
+`levenshtein_scan_placed`. The corresponding `_placed_spec` counts
+were 92,821 and 125,610. These are all within 0.05% of the fused
+guard measurements above. To force fresh checks with library caching
+enabled, the timing probes passed the literal plans through an extra
+zero-argument function returning the original plans. Its cost is
+included. These counts exclude search, lowering and the rest of the
+certificate.
+
+**Checking the shared selector on SHA-256.** If a left constant
+already occupies the destination register, commuting the sum to use
+an immediate can introduce a copy. This happens in `sha256_compress`
+when adding 32 to an offset. `5e118d493` keeps the register ADD in
+that case. It produces the same Levenshtein and CRC32 benchmark
+executable as `ae6155631`, byte for byte.
+
+With Callgrind unavailable, a local check single-stepped one compression
+on the benchmark's 64-byte message and initialized 328-byte context.
+Counting instruction addresses from `sha256_compress_program` through
+the end of the export gave 49,785 at `545c052b5`, 50,377 with the
+extra copies and 49,465 after the fix. These figures use the same
+counter for all three versions. The Callgrind snapshot is unchanged.
 
 ## What the table says
 

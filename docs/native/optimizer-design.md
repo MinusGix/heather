@@ -940,6 +940,8 @@ manual does).
 | `MOV r32, r32` onto itself (REX `89 /r`, the register in both ModRM fields, every register) | the settle of a 32-bit value: after a 32-bit sum, difference or left shift, and a word narrowed to 32 bits (`settle_code` at width 32), where it was `SHL r, 32; SHR r, 32` | `MovSelf32`, `mov_self32_value` (`x86_64.hthr`): the low half kept, the upper half cleared, no flag changed | SDM Vol. 1 §3.4.1.1 (a 32-bit result is zero-extended into its register) and Vol. 2B, MOV. Bytes of all 16 forms equal to `as`'s under `{rex}`. On the processor: 8 edge and 1,000,000 random operands with the flags preset two ways, flags read back unchanged |
 | `ROR r/m32, imm8` (REX `C1 /1 ib`, every register) | `RotateRight(32, …)`, a rotation of a 32-bit word by a count below 32 | `RorRI32`, `ror32_value`, `ror32_flags` (`x86_64.hthr`): the count masked to five bits, the low half rotated right and the upper half cleared (at a masked count of zero too); at a nonzero count CF is the result's bit 31, OF undefined (the manual defines it at a count of one only), SF, ZF, AF and PF kept; at zero no flag changes | SDM Vol. 2B, RCL/RCR/ROL/ROR (the five-bit mask, Flags Affected). Bytes of all 16 forms at count 7 equal to `as`'s (`as` writes `D1 /1` for a count of one, which the model does not use). On the processor: 8 edge operands at counts 0, 1, 7, 31, 32, 33 and 255, then 300,000 random operands at each, flags preset two ways: values, CF, the four kept flags, OF at a count of one, and the count-0 cases clearing the upper half and changing no flag |
 | `TZCNT r64, r64`, `LZCNT r64, r64`, `POPCNT r64, r64` (`F3 REX.W 0F BC/BD/B8 /r`, every destination and source) | `Apply(Ctz/Clz/Popcount, 64, …)` (`function_ir_operation`, a row of one instruction from wherever the operand is held), so `owned fn`'s `x.ctz()`, `x.clz()` and `x.popcount()` at every width (`Prim::nodes`: a marker bit at the width for a narrow `ctz`, the extension's zeros subtracted for a narrow `clz`) | `BitCount(op, d, s)`, `CountOp::value` (`x86_64.hthr`, decoded through the foreign path): `BitVec::ctz`, `clz` and `popcount` of the source (`bitvec_count.hthr`), total: 64, 64 and 0 at zero; all flags undefined (the model states none, as for `IMUL`) | SDM Vol. 2B, TZCNT, LZCNT and POPCNT (the F3 prefix; without it `0F BC`/`BD` are BSF/BSR, undefined at zero, which the decoder refuses). Bytes of all 768 forms equal to `as`'s. On the processor: 9 edge operands, all 64 single-bit words and 3,000,000 random ones (a third thinned to few set bits) against reference loops |
+| `NOT r64` (REX.W `F7 /2`) | XOR with an all-ones word | `Not64` complements the destination and preserves flags | All 16 registers matched GNU `as`. Checked 16 input words on RAX against the CPU with CF, PF, ZF, SF and OF initially clear. |
+| `OR/AND/XOR r64, imm8/imm32` (REX.W `83/81`, extensions 1/4/6 respectively) | a literal equal to a sign-extended byte or doubleword | `LogicRI8` and `LogicRI32` sign-extend, compute the word, set SF/ZF/PF from the result, clear CF/OF and leave AF undefined | 372 encodings matched GNU `as`, excluding the long RAX forms where it picks the accumulator opcode. Checked the result and five defined flags on RAX for 384 CPU cases including both signed limits of each immediate width. |
 
 The first three were added and first checked by the wide-access work
 (`lib/_tests/std/arch/x86_64/x86_64_wide_access_tests.hthr` states the
@@ -950,8 +952,15 @@ work (`lib/_tests/std/arch/x86_64/x86_64_narrow_forms_tests.hthr`).
 The three counts were added by the bit-scan work
 (`lib/_tests/std/arch/x86_64/x86_64_bit_count_tests.hthr`).
 
-An instruction added this way needs no item of its own in the assembler and
-nothing in the compiler's Rust. It is a piece (`Asm::piece`,
+The logical forms use ordinary instruction tags, with matching readers
+for native export and certificate replay. See the [encoding and flag
+tests](../../lib/_tests/std/arch/x86_64/x86_64_compare_immediate_tests.hthr).
+The selector tests sign extension before using an immediate. For
+example, 255 takes the long form because the short form would mean −1.
+A literal that fits neither form still uses a register.
+
+An alternative for instructions with their own execution proofs
+is a piece (`Asm::piece`,
 `x86_64_asm.hthr`): its bytes, their length, and a theorem for what a run
 over it does. `Asm::numbers` writes a piece as its bytes, and `compile-x86`
 states it back as the literal piece of those bytes. The literal is the
@@ -961,6 +970,32 @@ lemma measured the piece (`indexed_piece_literal`, `table_piece_literal` in
 `lib/_tests/std/arch/x86_64/x86_64_indexed_load_tests.hthr`). The first
 compile of SHA-256 with the word load failed for want of this: the reader
 refused the piece.
+
+### Folding an address without losing its proof
+
+[Placement](../../lib/native/bytes_level/bytes_level_plan.hthr) can defer
+a single-use shift followed by an offset. The register file records
+`Scaled`, an equation relating the shifted word to its source. When
+the base and source are still available, [lowering](../../lib/native/function_ir/function_ir_lower.hthr)
+can use one LEA at scale 2, 4 or 8. An unscaled sum can also use LEA
+when ADD would first need a copy. An in-place ADD stays short.
+If the destination already holds the constant in `constant + x` and
+`x` is in a register, `reuse_addend` keeps that register ADD.
+Commuting the sum to use an immediate would introduce a copy.
+
+For a following 64-bit read, a deferred `SumOf` and the checked scale
+of eight let the load use the address directly. Replay checks that
+the registers still hold both inputs. The indexed load uses the same
+span and memory evidence as the original access. A different width,
+a different scale or a clobbered index cannot reuse this proof.
+The [assembly comparison](native-benchmarking.md#reading-the-generated-assembly)
+shows both the folded scan and a CRC32 lookup that still needs a LEA.
+
+A separate [word rule](../../lib/native/function_ir/function_ir_rules.hthr),
+`mask_after_narrow`, removes the round trip through an unsigned
+`n`-bit word under AND when `n ≤ 64` and the mask is below `2^n`.
+At eight bits, 255 qualifies and 256 does not. This fact applies
+before instruction selection and is useful on any target.
 
 ## 11. Where the ideas come from
 
@@ -1268,14 +1303,33 @@ the memory safety obligations of the actual load in place.
    equation. Replay carries it through the loop header and combines it
    with the unsigned byte bound to select the load arm. The iterator's
    own end test stays.
-3. Justify dispatch. `SameCall` compares calls to the two routine
-   **values**. A `Call` instruction names a routine **number**.
-   A redirection must prove the selected number resolves to that
-   implementation on every path, including recursive calls at lower
-   fuel. [RunsSame](../../lib/lang/ownership/owned_optimized.hthr)
+3. Resolve the routine number and prove dispatch. In the placed
+   `distance` program the example uses
+
+   ```heather
+   caller(n).direct(p.merged_with([]), 5, actuals(), FixedWord(1, n))
+   ```
+
+   The returned `DirectCall` contains the specialized target.
+   `DirectCall::run_eq` equates its execution with the numbered
+   `Body::Call` under the caller facts, including reading arguments
+   and binding results at every fuel. Recursive calls use the original
+   table at lower fuel. The example checks that index 5 at length 256
+   yields one branch and that missing index 7 yields no certificate.
+4. Install the target in the program. [RunsSame](../../lib/lang/ownership/owned_optimized.hthr)
    currently preserves all routine indices and the routine count.
    Appending a clone would require a relation on the original entry
    points and a check that existing calls retain their meaning.
+
+**A case already used by the compiler.** For small leaf calls,
+[owned reflection](../../lib/lang/ownership/owned.hthr) can inline
+both arms and let checked replay eliminate a branch. The extra cost
+test recognizes a literal in the most recent caller local and a leaf
+starting with a literal and a conditional join. It allows up to 14
+nodes on the predicted path and 20 in the full body. The prediction
+only decides whether to inline. Replay still has to prove the branch
+choice. In the [test](../../lib/_tests/lang/ownership/owned_inline_tests.hthr),
+`il_mode(x, 0)` inlines while `il_mode(x, mode)` keeps its call.
 
 **Where the first fact comes from matters.** The [stack array](../../lib/lang/ownership/owned_stack.hthr)
 becomes a lent buffer. The System V shim loads 256 into R9, outside the
