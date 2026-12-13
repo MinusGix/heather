@@ -178,6 +178,7 @@ pub mod counterexample;
 mod context;
 mod spine;
 mod defaults;
+pub mod demand_index;
 mod datarepr;
 pub mod codes;
 mod diagnostics;

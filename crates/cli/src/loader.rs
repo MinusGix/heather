@@ -173,6 +173,7 @@ pub fn load_providing_cached(
         src_hashes: Vec::new(),
         by_name: HashMap::new(),
         common: None,
+        allow_cycles: false,
     };
     w.visit(root)?;
     let hashes = if w.src_hashes.len() == w.out.len() {
@@ -214,6 +215,7 @@ pub fn load_extra_then_cached(
         src_hashes: Vec::new(),
         by_name: HashMap::new(),
         common: None,
+        allow_cycles: false,
     };
     for module in extra {
         match w.resolve(module, &from) {
@@ -300,6 +302,119 @@ pub struct Graph {
     /// Per module, the raw leading imports + written path roots scanned from
     /// source (excluding `prelude`), avoiding redundant source scans in callers.
     pub raw_imports: Vec<Vec<String>>,
+}
+
+/// A cycle-tolerant module import graph paired with its strongly connected
+/// components in topological order (`docs/language/package-order-independence-design.md`
+/// §1, §9 Stage 1a).
+#[derive(Clone)]
+pub struct CyclicGraph {
+    pub graph: Graph,
+    /// Strongly connected components of `graph`, dependencies before
+    /// dependents. Each SCC holds indices into `graph.modules` sorted
+    /// canonically by module name. An acyclic graph produces one 1-element
+    /// SCC per module.
+    pub sccs: Vec<Vec<usize>>,
+}
+
+impl CyclicGraph {
+    /// True if any strongly connected component has more than one module (or a
+    /// module has a self-edge).
+    pub fn has_cycles(&self) -> bool {
+        self.sccs.iter().any(|c| c.len() > 1)
+            || self.graph.imports.iter().enumerate().any(|(i, deps)| deps.contains(&i))
+    }
+}
+
+/// Compute strongly connected components of a directed dependency graph
+/// (`edges[u]` lists the dependencies of `u`) via Tarjan's algorithm,
+/// returning SCCs in topological order (dependencies first, dependents after).
+/// Each SCC's member indices are sorted canonically by `(names[i], i)`.
+pub fn tarjan_sccs(node_count: usize, edges: &[Vec<usize>], names: &[&str]) -> Vec<Vec<usize>> {
+    struct State<'a> {
+        edges: &'a [Vec<usize>],
+        names: &'a [&'a str],
+        next_index: usize,
+        index: Vec<Option<usize>>,
+        lowlink: Vec<usize>,
+        on_stack: Vec<bool>,
+        stack: Vec<usize>,
+        sccs: Vec<Vec<usize>>,
+    }
+
+    fn strongconnect(v: usize, st: &mut State<'_>) {
+        st.index[v] = Some(st.next_index);
+        st.lowlink[v] = st.next_index;
+        st.next_index += 1;
+        st.stack.push(v);
+        st.on_stack[v] = true;
+
+        for &w in &st.edges[v] {
+            if st.index[w].is_none() {
+                strongconnect(w, st);
+                st.lowlink[v] = st.lowlink[v].min(st.lowlink[w]);
+            } else if st.on_stack[w] {
+                st.lowlink[v] = st.lowlink[v].min(st.index[w].expect("indexed"));
+            }
+        }
+
+        if st.lowlink[v] == st.index[v].expect("indexed") {
+            let mut scc = Vec::new();
+            while let Some(w) = st.stack.pop() {
+                st.on_stack[w] = false;
+                scc.push(w);
+                if w == v {
+                    break;
+                }
+            }
+            scc.sort_by(|&a, &b| st.names[a].cmp(st.names[b]).then_with(|| a.cmp(&b)));
+            st.sccs.push(scc);
+        }
+    }
+
+    let mut st = State {
+        edges,
+        names,
+        next_index: 0,
+        index: vec![None; node_count],
+        lowlink: vec![0; node_count],
+        on_stack: vec![false; node_count],
+        stack: Vec::new(),
+        sccs: Vec::new(),
+    };
+    for v in 0..node_count {
+        if st.index[v].is_none() {
+            strongconnect(v, &mut st);
+        }
+    }
+    st.sccs
+}
+
+/// Load `roots` and their transitive import closure, allowing file-level
+/// import cycles and returning the strongly connected components in
+/// topological order (`docs/language/package-order-independence-design.md` §1).
+pub fn load_cyclic_graph(roots: &[&Path], search: &[PathBuf]) -> Result<CyclicGraph, LoadError> {
+    load_cyclic_graph_with_overlays(roots, search, &HashMap::new())
+}
+
+/// [`load_cyclic_graph`] with optional in-memory source overlays (keyed by
+/// canonical path).
+pub fn load_cyclic_graph_with_overlays(
+    roots: &[&Path],
+    search: &[PathBuf],
+    overlays: &HashMap<PathBuf, String>,
+) -> Result<CyclicGraph, LoadError> {
+    let w = load_many_inner_mode(roots, search, overlays, true)?;
+    let at: HashMap<&str, usize> =
+        w.out.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
+    let imports: Vec<Vec<usize>> =
+        w.imports.iter().map(|names| names.iter().map(|n| at[n.as_str()]).collect()).collect();
+    let names: Vec<&str> = w.out.iter().map(|m| m.name.as_str()).collect();
+    let sccs = tarjan_sccs(w.out.len(), &imports, &names);
+    Ok(CyclicGraph {
+        graph: Graph { modules: w.out, imports, raw_imports: w.raw_imports },
+        sccs,
+    })
 }
 
 /// Persistent in-memory cache of scanned source files and resolved import
@@ -422,6 +537,7 @@ pub fn load_graph_cached(
         src_hashes: Vec::new(),
         by_name: HashMap::new(),
         common: None,
+        allow_cycles: false,
     };
     for root in roots {
         w.visit(root)?;
@@ -467,6 +583,15 @@ fn load_many_inner<'a>(
     search: &'a [PathBuf],
     overlays: &'a HashMap<PathBuf, String>,
 ) -> Result<Walk<'a>, LoadError> {
+    load_many_inner_mode(roots, search, overlays, false)
+}
+
+fn load_many_inner_mode<'a>(
+    roots: &[&Path],
+    search: &'a [PathBuf],
+    overlays: &'a HashMap<PathBuf, String>,
+    allow_cycles: bool,
+) -> Result<Walk<'a>, LoadError> {
     let mut w = Walk {
         search,
         below_files: None,
@@ -483,6 +608,7 @@ fn load_many_inner<'a>(
         src_hashes: Vec::new(),
         by_name: HashMap::new(),
         common: None,
+        allow_cycles,
     };
     for root in roots {
         w.visit(root)?;
@@ -529,6 +655,10 @@ struct Walk<'a> {
     /// when no search directory holds it. Every module outside the closure
     /// imports it implicitly (issues/std-prelude-facade.md).
     common: Option<Option<(PathBuf, std::collections::HashSet<String>)>>,
+    /// When true, back-edges in the import graph are recorded without failing,
+    /// allowing strongly connected components of mutually importing files
+    /// (`docs/language/package-order-independence-design.md` §1).
+    allow_cycles: bool,
 }
 
 impl Walk<'_> {
@@ -540,6 +670,9 @@ impl Walk<'_> {
             return Ok(());
         }
         if let Some(i) = self.stack.iter().position(|(p, _)| *p == canon) {
+            if self.allow_cycles {
+                return Ok(());
+            }
             let mut cycle: Vec<&str> =
                 self.stack[i..].iter().map(|(_, n)| n.as_str()).collect();
             let head = cycle[0].to_string();
@@ -562,6 +695,9 @@ impl Walk<'_> {
                 ),
                 path,
             ));
+        }
+        if self.allow_cycles {
+            self.by_name.insert(name.clone(), canon.clone());
         }
         let src = match self.overlays.get(&canon) {
             Some(src) => src.clone(),
@@ -646,9 +782,11 @@ impl Walk<'_> {
                         break;
                     }
                     // A path naming a module that imports this one is a function's
-                    // or a type's (`nat::rec` read in a module `nat` imports): no cycle.
+                    // or a type's (`nat::rec` read in a module `nat` imports): no cycle
+                    // when strict DAG loading is active. Under cycle-tolerant loading,
+                    // qualified references participate in cyclic closures too.
                     if let Ok(path) = self.resolve(&canon_mod, &canon) {
-                        if !self.reaches(&path, &canon) {
+                        if self.allow_cycles || !self.reaches(&path, &canon) {
                             if !raw_imports.contains(&canon_mod) {
                                 raw_imports.push(canon_mod.clone());
                             }
@@ -677,7 +815,23 @@ impl Walk<'_> {
         self.by_name.insert(name.clone(), canon.clone());
         self.done.insert(canon.clone(), name.clone());
         self.out.push(Module { name, path: canon, src });
-        self.imports.push(imports.into_iter().map(|(_, dep)| self.done[&dep.canonicalize().expect("visited")].clone()).collect());
+        let dep_names: Vec<String> = imports
+            .into_iter()
+            .map(|(dep_name, dep)| {
+                let dep_canon = dep.canonicalize().expect("visited");
+                self.done
+                    .get(&dep_canon)
+                    .cloned()
+                    .or_else(|| {
+                        self.stack
+                            .iter()
+                            .find(|(p, _)| *p == dep_canon)
+                            .map(|(_, n)| n.clone())
+                    })
+                    .unwrap_or(dep_name)
+            })
+            .collect();
+        self.imports.push(dep_names);
         self.raw_imports.push(raw_imports);
         if self.resident.is_some() {
             self.src_hashes.push(src_hash);
@@ -791,6 +945,13 @@ impl Walk<'_> {
     fn common_prelude(&mut self) -> Result<Option<(PathBuf, std::collections::HashSet<String>)>, LoadError> {
         if self.common.is_none() {
             let found = match self.resolve(heather_elab::COMMON_MODULE, Path::new("")) {
+                Ok(path) if self.allow_cycles => {
+                    // Under cycle-tolerant loading (`package-order-independence-design.md` §7.4),
+                    // `common` skips only itself rather than its entire transitive closure.
+                    let mut self_only = std::collections::HashSet::new();
+                    self_only.insert(heather_elab::COMMON_MODULE.to_string());
+                    Some((path, self_only))
+                }
                 Ok(path) => {
                     let mut inner = Walk {
                         search: self.search,
@@ -809,6 +970,7 @@ impl Walk<'_> {
                         by_name: HashMap::new(),
                         // Inside the prelude's own closure nothing imports it.
                         common: Some(None),
+                        allow_cycles: false,
                     };
                     let res = inner.visit(&path);
                     self.below_files = inner.below_files;
@@ -987,6 +1149,7 @@ pub fn find_module(module: &str, search: &[PathBuf]) -> Result<PathBuf, String> 
         src_hashes: Vec::new(),
         by_name: HashMap::new(),
         common: None,
+        allow_cycles: false,
     };
     match w.resolve(module, Path::new("")) {
         Ok(p) => Ok(p),
@@ -1199,6 +1362,64 @@ mod tests {
             assert_ne!(*h, [0u8; 32], "module `{}` got placeholder zero hash", m.name);
             assert_eq!(*h, heather_cache::sha256::sha256(m.src.as_bytes()));
         }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_cyclic_graph_computes_topological_sccs() {
+        let dir = std::env::temp_dir().join(format!("heather-loader-cyclic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // c -> a <-> b -> d
+        std::fs::write(dir.join("d.hthr"), "fn d_fn() → Nat { 0 }\n").unwrap();
+        std::fs::write(dir.join("a.hthr"), "import b;\nfn a_fn() → Nat { 1 }\n").unwrap();
+        std::fs::write(dir.join("b.hthr"), "import a;\nimport d;\nfn b_fn() → Nat { 2 }\n").unwrap();
+        std::fs::write(dir.join("c.hthr"), "import a;\nfn c_fn() → Nat { 3 }\n").unwrap();
+
+        // Strict loader still refuses the cycle.
+        let strict = load(&dir.join("c.hthr"), &[dir.clone()]);
+        assert!(strict.is_err());
+
+        // Cycle-tolerant loader accepts it and orders SCCs: [d], [a, b], [c].
+        let cg = load_cyclic_graph(&[dir.join("c.hthr").as_path()], &[dir.clone()])
+            .map_err(|e| e.msg)
+            .unwrap();
+        assert!(cg.has_cycles());
+        let scc_names: Vec<Vec<&str>> = cg
+            .sccs
+            .iter()
+            .map(|c| c.iter().map(|&i| cg.graph.modules[i].name.as_str()).collect())
+            .collect();
+        assert_eq!(scc_names, vec![vec!["d"], vec!["a", "b"], vec!["c"]]);
+
+        // Both directions of the a <-> b cycle are recorded in `graph.imports`.
+        let idx = |n: &str| cg.graph.modules.iter().position(|m| m.name == n).unwrap();
+        assert!(cg.graph.imports[idx("a")].contains(&idx("b")));
+        assert!(cg.graph.imports[idx("b")].contains(&idx("a")));
+        assert!(cg.graph.imports[idx("b")].contains(&idx("d")));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_cyclic_graph_handles_common_prelude_and_acyclic_closures() {
+        let dir = std::env::temp_dir().join(format!("heather-loader-cyclic-common-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("common.hthr"), "export core_a::{a_fn};\n").unwrap();
+        std::fs::write(dir.join("core_a.hthr"), "fn a_fn() → Nat { 1 }\n").unwrap();
+        std::fs::write(dir.join("user.hthr"), "fn u() → Nat { a_fn() }\n").unwrap();
+
+        let cg = load_cyclic_graph(&[dir.join("user.hthr").as_path()], &[dir.clone()])
+            .map_err(|e| e.msg)
+            .unwrap();
+        let idx = |n: &str| cg.graph.modules.iter().position(|m| m.name == n).unwrap();
+        // Under cycle-tolerant loading, `core_a` also auto-imports `common`,
+        // while `common` skips only itself.
+        assert!(!cg.graph.imports[idx("common")].contains(&idx("common")));
+        assert!(cg.graph.imports[idx("core_a")].contains(&idx("common")));
+        assert!(cg.graph.imports[idx("user")].contains(&idx("common")));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
