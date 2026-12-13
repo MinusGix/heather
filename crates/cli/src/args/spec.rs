@@ -707,6 +707,17 @@ pub static EVAL_LIMIT: Flag = Flag {
     help: "print at most n nodes of the value (default 65536); what was cut is said (not `--limits`, the resource rails)",
 };
 
+pub static EVAL_CHECK: Flag = Flag {
+    name: "--check",
+    aliases: &[],
+    arity: Arity::Switch,
+    repeat: false,
+    group: Group::Output,
+    effect: Effect::Action,
+    daemon: Daemon::Forward,
+    help: "print the value only once the kernel decides by `refl` that it is the term's (types read by encoding; a cut read is refused)",
+};
+
 pub static EVAL: Command = Command {
     name: "eval",
     section: Section::Check,
@@ -718,7 +729,7 @@ pub static EVAL: Command = Command {
     min: 2,
     max: Some(2),
     min_unless: &[],
-    flags: &[&EVAL_TYPE, &EVAL_LIMIT, &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
+    flags: &[&EVAL_TYPE, &EVAL_LIMIT, &EVAL_CHECK, &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
     subcommands: &[],
     double_dash: true,
     examples: &["heather eval lib/std/data/list.hthr 'Cons(1, Nil<Nat>).len()'", "heather eval lib/std/num/nat.hthr --type Int -- -1"],

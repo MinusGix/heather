@@ -1,0 +1,70 @@
+// Self-contained native matchers (`native_matcher def`,
+// lib/std/text/regex/regex_matcher.hthr): the table's lists are constants
+// and `name_run` and `name_scan` read them, laid out in their compiled code.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import bitvec;
+import bitvec_bounds;
+import owned;
+import regex;
+import regex_language;
+import regex_dfa;
+import regex_table;
+import regex_native;
+import regex_longest;
+import regex_utf8;
+import regex_matcher;
+
+native_matcher def hexm = "[0-9a-f]+";
+
+// The matcher by evaluation: a hit, a miss, and the empty string.
+theorem hexm_hit(): hexm_run([0x61, 0x30]) = 1 { refl }
+theorem hexm_miss(): hexm_run([0x61, 0x67]) = 0 { refl }
+theorem hexm_empty(): hexm_run([]) = 0 { refl }
+
+// What the generator states, restated at its expression.
+theorem hexm_native(s: List<u8>): hexm_run(s) = 1 ↔ hexm::term.Utf8Of(Regex::codes(s)) { hexm::run_native(s) }
+
+theorem hexm_checked(): owned::check_prog_ok(hexm_run::schema, hexm_run::program, [True, True]) = True { hexm_run::checked }
+theorem hexm_placed(): owned::place_prog_ok(hexm_run::schema, hexm_run::program) = True { hexm_run::placed }
+
+// The scanner by evaluation: the longest hex prefix of "a0!" is "a0" (2
+// bytes, answered as 3), of "!" none, of "" none (the empty prefix is not
+// in `[0-9a-f]+`), and of "a0" all of it.
+theorem hexm_scan_prefix(): hexm_scan([0x61, 0x30, 0x21]) = 3 { refl }
+theorem hexm_scan_none(): hexm_scan([0x21, 0x61]) = 0 { refl }
+theorem hexm_scan_empty(): hexm_scan([]) = 0 { refl }
+theorem hexm_scan_whole(): hexm_scan([0x61, 0x30]) = 3 { refl }
+
+// The generator's scan theorems, restated: the answer is the DFA's longest
+// prefix, the prefix it names is hex, and no longer hex prefix exists.
+theorem hexm_scan_longest(s: List<u8>, short: s.len() + 2 < U64_MOD): hexm_scan(s).toNat() = Dfa::longest(Table::dfa(hexm::table()), Regex::codes(s)) {
+    hexm::scan_longest(s, short)
+}
+
+theorem hexm_scan_names(s: List<u8>, short: s.len() + 2 < U64_MOD, k: Nat, e: hexm_scan(s).toNat() = k + 1): hexm::term.Utf8Of(Regex::codes(s).take(k)) {
+    hexm::scan_accepts(s, short, k, e)
+}
+
+theorem hexm_scan_bounds(s: List<u8>, short: s.len() + 2 < U64_MOD, k: Nat, klen: k <= s.len(), den: hexm::term.Utf8Of(Regex::codes(s).take(k))): k + 1 <= hexm_scan(s).toNat() {
+    hexm::scan_maximal(s, short, k, klen, den)
+}
+
+theorem hexm_scan_checked(): owned::check_prog_ok(hexm_scan::schema, hexm_scan::program, [True, True]) = True { hexm_scan::checked }
+theorem hexm_scan_placed(): owned::place_prog_ok(hexm_scan::schema, hexm_scan::program) = True { hexm_scan::placed }
+
+// UTF-8: letters, `é` (two bytes) and `€` (three). A whole spelling
+// matches; a truncated one does not, and the scanner stops before it.
+native_matcher def word8 = "[a-zé€]+";
+
+theorem word8_hit(): word8_run([0x61, 0xC3, 0xA9, 0xE2, 0x82, 0xAC]) = 1 { refl }
+theorem word8_cut(): word8_run([0x61, 0xC3]) = 0 { refl }
+theorem word8_latin1(): word8_run([0x61, 0xE9]) = 0 { refl }
+theorem word8_scan_whole(): word8_scan([0x61, 0xC3, 0xA9, 0x21]) = 4 { refl }
+theorem word8_scan_cut(): word8_scan([0x61, 0xE2, 0x82]) = 2 { refl }
+
+theorem word8_native(s: List<u8>): word8_run(s) = 1 ↔ word8::term.Utf8Of(Regex::codes(s)) { word8::run_native(s) }
+theorem word8_scan_checked(): owned::check_prog_ok(word8_scan::schema, word8_scan::program, [True, True]) = True { word8_scan::checked }

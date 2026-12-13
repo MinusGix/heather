@@ -427,6 +427,18 @@ theorem cast_coded(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
     coded_pushed(tys, s, nx.st, e, Dyn::cast(tys, w, Env::get(tys, e, v)), cd, pt)
 }
 
+theorem table_coded(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, v: Var, bits: Nat, es: List<Nat>,
+    s: CSt, nx: checker::Next, e: Env(tys), cd: CodedAll(tys, s, e),
+    hv: (Table(v, bits, es)).verdict(tys, strs, sigs, prim, mo, s) = Some(nx)):
+    StmtCoded(tys, s, nx.st, e, Env::push(tys, e, Dyn::table(tys, bits, es, Env::get(tys, e, v))))
+{
+    have pt = optp_get(s.read_var(tys, strs, v).map(λ g => checker::Next(s.push(CVar(SWord(WBits(64)), KPlain)), g.rs)), λ t => Pushed(s, SWord(WBits(64)), t),
+        optp_map(s.read_var(tys, strs, v), λ g => checker::Next(s.push(CVar(SWord(WBits(64)), KPlain)), g.rs), λ t => Pushed(s, SWord(WBits(64)), t),
+            λ _ _ => pushed_of(s, s, same_refl(s), CVar(SWord(WBits(64)), KPlain))),
+        nx, hv);
+    coded_pushed(tys, s, nx.st, e, Dyn::table(tys, bits, es, Env::get(tys, e, v)), cd, pt)
+}
+
 theorem fresh_coded(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, c: Shape, n, v: Var,
     s: CSt, nx: checker::Next, e: Env(tys), cd: CodedAll(tys, s, e),
     cok: (Fresh(c, n, v)).code_ok(tys, strs, sigs, s) = True,
@@ -1206,6 +1218,7 @@ theorem stmt_coded(tys: Nat → Type, p: Prog(tys), pc: Prog::Coded(tys, p), mo:
         Back(pl, v) => λ c h => back_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, pl, v, s, nx, e, cd, c, h),
         Len(pl, w) => λ _ h => len_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, pl, w, s, nx, e, cd, h),
         Cast(v, w) => λ _ h => cast_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, v, w, s, nx, e, cd, h),
+        Table(v, bits, es) => λ _ h => table_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, v, bits, es, s, nx, e, cd, h),
         View(pl, md) => λ _ h => view_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, pl, md, s, nx, e, cd, h),
         Take(pl) => λ _ h => take_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, pl, s, nx, e, cd, h),
         Fresh(c0, n, v) => λ c h => fresh_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, c0, n, v, s, nx, e, cd, c, h),

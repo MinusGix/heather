@@ -934,6 +934,27 @@ fn PEnv::cast(self e: PEnv, w: Width, sv: PSlot, next: Nat) → Option<SOut> {
     }
 }
 
+// A constant table read (`Stmt::Table`): the index's 64-bit view narrowed
+// to the table's `bits` (`Resize(64, bits)`), then FunctionIR's `TableRead`
+// of the entries at it, a `u64`. At most 64 bits, so the narrowing is the
+// index's low bits.
+fn table_out(e: PEnv, bits: Nat, es: List<Nat>, src, next: Nat) → SOut {
+    SOut(leaf([Compute(Resize(64, bits, next, src)), Compute(TableRead(64, next + 1, bits, next, es))]), e.push(PSlot(SWord(WBits(64)), [word_id(next + 1)])), next + 2)
+}
+
+fn PEnv::table(self e: PEnv, bits: Nat, es: List<Nat>, sv: PSlot, next: Nat) → Option<SOut> {
+    match bits.leb(64) {
+        False => None,
+        True => match sv.code {
+            SNamed(_) => None,
+            SWord(wa) => match wa.size() {
+                None => None,
+                Some(_) => match sv.word() { None => None, Some(t) => Some(table_out(e, bits, es, t.id, next)) },
+            },
+        },
+    }
+}
+
 fn Routine::inline(self r: Routine, passed, rets: List<Typed>, next: Nat) → Option<Pair<bytes_level::Body, Nat>> {
     inline_body(r.parameters, r.body, r.results, passed, rets, next)
 }
@@ -983,6 +1004,7 @@ fn Stmt::place(self st: Stmt, tys: Nat → Type, cx: PCx(tys), e: PEnv, next: Na
             },
         },
         Stmt::Cast(v, w) => match e.get(v) { None => None, Some(sv) => e.cast(w, sv, next) },
+        Stmt::Table(v, bits, es) => match e.get(v) { None => None, Some(sv) => e.table(bits, es, sv, next) },
         View(p, _) => match e.locate(tys, strs, p, next) {
             None => None,
             Some(at) => match Shape::layout(tys, strs, at.code) {

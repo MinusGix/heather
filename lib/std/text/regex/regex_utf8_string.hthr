@@ -1,0 +1,354 @@
+// UTF-8 matching stated over `String` (issues/regex-dfa-compiler.md).
+//
+// `regex_utf8.hthr` spells a scalar value's bytes with digits
+// (`Regex::utf8_bytes`); the standard library encodes a `Char` as bit
+// vectors under UTF-8's headers (`utf8::encode_char`). They are the same
+// bytes (`Regex::encode_char_bytes`), so a matcher built from `r.utf8()`,
+// run on a string's encoding, answers whether `r` denotes the string
+// (`Regex::utf8_string`): the native matchers' theorems, which speak of
+// byte lists, then speak of `String`s too.
+//
+// - **Bytes as numbers.** A header byte's value is its header plus its
+//   payload (`cont_value`, …: `BitVec::toNat_concat` at literal headers),
+//   and a vector is its low six bits plus 64 times the rest (`split6`), so
+//   each of `encode_1` … `encode_4` is a digit spelling with the digits
+//   read off the payload's pieces; `Regex::digits_of` says those are the
+//   digits `Regex::digits` finds.
+// - **Strings.** A string's encoding is the concatenated spelling of its
+//   characters' codes, which are scalar values (`Regex::scalar_of`). Going
+//   back, a spelling of scalar values is the encoding of the string with
+//   those codes, and the encoding is injective (`utf8::encode_injective`),
+//   so the string a match spells is the one it was run on.
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import bitvec;
+import bitvec_concat;
+import char;
+import string;
+import utf8;
+import regex;
+import regex_language;
+import regex_utf8;
+
+// A byte list's values.
+fn Regex::byte_values(bs: List<BitVec(8)>) → List<Nat> { bs.map(λ (b: BitVec(8)) => b.toNat()) }
+
+// ---------------------------------------------------------------------------
+// Bytes as numbers
+
+theorem Regex::ascii_value(q: BitVec(7)): ascii_byte(q).toNat() = q.toNat() {
+    let e: (ascii_byte(q).toNat() = q.toNat() + 0) = BitVec::toNat_concat(7, 1, q, BitVec::from_bits([False]));
+    omega(e)
+}
+
+theorem Regex::lead2_value(q: BitVec(5)): lead2_byte(q).toNat() = 0xC0 + q.toNat() {
+    let e: (lead2_byte(q).toNat() = q.toNat() + 192) = BitVec::toNat_concat(5, 3, q, BitVec::from_bits([False, True, True]));
+    omega(e)
+}
+
+theorem Regex::lead3_value(q: BitVec(4)): lead3_byte(q).toNat() = 0xE0 + q.toNat() {
+    let e: (lead3_byte(q).toNat() = q.toNat() + 224) = BitVec::toNat_concat(4, 4, q, BitVec::from_bits([False, True, True, True]));
+    omega(e)
+}
+
+theorem Regex::lead4_value(q: BitVec(3)): lead4_byte(q).toNat() = 0xF0 + q.toNat() {
+    let e: (lead4_byte(q).toNat() = q.toNat() + 240) = BitVec::toNat_concat(3, 5, q, BitVec::from_bits([False, True, True, True, True]));
+    omega(e)
+}
+
+theorem Regex::cont_value(q: BitVec(6)): cont_byte(q).toNat() = 0x80 + q.toNat() {
+    let e: (cont_byte(q).toNat() = q.toNat() + 128) = BitVec::toNat_concat(6, 2, q, BitVec::from_bits([False, True]));
+    omega(e)
+}
+
+// A vector is its low six bits and 64 times the rest.
+theorem Regex::split6(m: Nat, p: BitVec(m + 6)): p.toNat() = p.take_low(6, m).toNat() + 64 * p.drop_low(6, m).toNat() {
+    let joined: (p.take_low(6, m).concat(p.drop_low(6, m)).toNat() = p.toNat()) = cong(BitVec::concat_split(6, m, p));
+    let value = BitVec::toNat_concat(6, m, p.take_low(6, m), p.drop_low(6, m));
+    let x = p.drop_low(6, m).toNat();
+    let d0: (x.doubled(0) = x) = refl;
+    let d1: (x.doubled(1) = x.doubled(0) + x.doubled(0)) = x.doubled_succ(0);
+    let d2: (x.doubled(2) = x.doubled(1) + x.doubled(1)) = x.doubled_succ(1);
+    let d3: (x.doubled(3) = x.doubled(2) + x.doubled(2)) = x.doubled_succ(2);
+    let d4: (x.doubled(4) = x.doubled(3) + x.doubled(3)) = x.doubled_succ(3);
+    let d5: (x.doubled(5) = x.doubled(4) + x.doubled(4)) = x.doubled_succ(4);
+    let d6: (x.doubled(6) = x.doubled(5) + x.doubled(5)) = x.doubled_succ(5);
+    omega
+}
+
+theorem Regex::low6(m: Nat, p: BitVec(m + 6)): p.take_low(6, m).toNat() < 64 { BitVec::toNat_lt_pow(6, p.take_low(6, m)) }
+
+// `Regex::digits` at digits it is given.
+theorem Regex::digits_of(off, j, q, r: Nat, hq: q < 128, hr: r < Nat::pow(64, j + 1)):
+    Regex::digits(off, j + 1, q * Nat::pow(64, j + 1) + r) = Cons(off + q, Regex::digits(128, j, r))
+{
+    let p = Nat::pow(64, j + 1);
+    let mono: ((q + 1) * p <= 128 * p) = p.mul_le_mono_r(q + 1, 128, omega(hq));
+    let s: ((q + 1) * p = p + q * p) = q.mul_succ_left(p);
+    let at = Regex::digits_at(off, j, q * p + r, q, Regex::block_of(q, r, p, hr), omega(mono, s, hr));
+    let m: (q * p + r - q * p = r) = omega;
+    rewrite(at, m, refl)
+}
+
+// ---------------------------------------------------------------------------
+// Each length's encoding is its digit spelling
+
+theorem Regex::encode_1_bytes(c: Nat, h: c <= 0x7F): Regex::byte_values(encode_1(c)) = Regex::digits(0, 0, c) {
+    let p: BitVec(7) = BitVec::ofNat(c);
+    let pc: (p.toNat() = c) = BitVec::toNat_ofNat(7, c, omega(h));
+    let u: (Regex::byte_values(encode_1(c)) = [ascii_byte(p).toNat()]) = refl;
+    let v: (Regex::byte_values(encode_1(c)) = [c]) = rewrite(u, Regex::ascii_value(p), pc, refl);
+    let z: (0 + c = c) = omega;
+    rewrite(v, z, refl)
+}
+
+theorem Regex::encode_2_bytes(c: Nat, h1: 0x80 <= c, h2: c <= 0x7FF): Regex::byte_values(encode_2(c)) = Regex::digits(0xC0, 1, c) {
+    let p: BitVec(11) = BitVec::ofNat(c);
+    let pc: (p.toNat() = c) = BitVec::toNat_ofNat(11, c, omega(h2));
+    let t = p.take_low(6, 5).toNat();
+    let d = p.drop_low(6, 5).toNat();
+    let s = Regex::split6(5, p);
+    let tb = Regex::low6(5, p);
+    let u: (Regex::byte_values(encode_2(c)) = [lead2_byte(p.drop_low(6, 5)).toNat(), cont_byte(p.take_low(6, 5)).toNat()]) = refl;
+    let left: (Regex::byte_values(encode_2(c)) = [0xC0 + d, 0x80 + t]) =
+        rewrite(u, Regex::lead2_value(p.drop_low(6, 5)), Regex::cont_value(p.take_low(6, 5)), refl);
+    let ce: (c = d * 64 + t) = omega(pc, s);
+    let right: (Regex::digits(0xC0, 1, d * 64 + t) = [0xC0 + d, 0x80 + t]) = Regex::digits_of(0xC0, 0, d, t, omega(pc, s, h2), tb);
+    let at: (Regex::digits(0xC0, 1, c) = Regex::digits(0xC0, 1, d * 64 + t)) = cong(ce);
+    trans(left, sym(trans(at, right)))
+}
+
+theorem Regex::encode_3_bytes(c: Nat, h1: 0x800 <= c, h2: c <= 0xFFFF): Regex::byte_values(encode_3(c)) = Regex::digits(0xE0, 2, c) {
+    let p: BitVec(16) = BitVec::ofNat(c);
+    let pc: (p.toNat() = c) = BitVec::toNat_ofNat(16, c, omega(h2));
+    let upper = p.drop_low(6, 10);
+    let t0 = p.take_low(6, 10).toNat();
+    let t1 = upper.take_low(6, 4).toNat();
+    let d = upper.drop_low(6, 4).toNat();
+    let s0 = Regex::split6(10, p);
+    let s1 = Regex::split6(4, upper);
+    let b0 = Regex::low6(10, p);
+    let b1 = Regex::low6(4, upper);
+    let u: (Regex::byte_values(encode_3(c)) = [lead3_byte(upper.drop_low(6, 4)).toNat(), cont_byte(upper.take_low(6, 4)).toNat(),
+        cont_byte(p.take_low(6, 10)).toNat()]) = refl;
+    let left: (Regex::byte_values(encode_3(c)) = [0xE0 + d, 0x80 + t1, 0x80 + t0]) =
+        rewrite(u, Regex::lead3_value(upper.drop_low(6, 4)), Regex::cont_value(upper.take_low(6, 4)), Regex::cont_value(p.take_low(6, 10)), refl);
+    let ce: (c = d * 4096 + (t1 * 64 + t0)) = omega(pc, s0, s1);
+    let low: (t1 * 64 + t0 < 4096) = omega(b0, b1);
+    let inner: (Regex::digits(128, 1, t1 * 64 + t0) = [0x80 + t1, 0x80 + t0]) = Regex::digits_of(128, 0, t1, t0, omega(b1), b0);
+    let top: (Regex::digits(0xE0, 2, d * 4096 + (t1 * 64 + t0)) = Cons(0xE0 + d, Regex::digits(128, 1, t1 * 64 + t0))) =
+        Regex::digits_of(0xE0, 1, d, t1 * 64 + t0, omega(pc, s0, s1, h2), low);
+    let rest: (Cons(0xE0 + d, Regex::digits(128, 1, t1 * 64 + t0)) = [0xE0 + d, 0x80 + t1, 0x80 + t0]) =
+        cong_fn(λ (x: List<Nat>) => Cons(0xE0 + d, x), inner);
+    let at: (Regex::digits(0xE0, 2, c) = Regex::digits(0xE0, 2, d * 4096 + (t1 * 64 + t0))) = cong(ce);
+    trans(left, sym(trans(at, trans(top, rest))))
+}
+
+theorem Regex::encode_4_bytes(c: Nat, h1: 0x10000 <= c, h2: c <= 0x10FFFF): Regex::byte_values(encode_4(c)) = Regex::digits(0xF0, 3, c) {
+    let p: BitVec(21) = BitVec::ofNat(c);
+    let pc: (p.toNat() = c) = BitVec::toNat_ofNat(21, c, omega(h2));
+    let upper = p.drop_low(6, 15);
+    let upper2 = upper.drop_low(6, 9);
+    let t0 = p.take_low(6, 15).toNat();
+    let t1 = upper.take_low(6, 9).toNat();
+    let t2 = upper2.take_low(6, 3).toNat();
+    let d = upper2.drop_low(6, 3).toNat();
+    let s0 = Regex::split6(15, p);
+    let s1 = Regex::split6(9, upper);
+    let s2 = Regex::split6(3, upper2);
+    let b0 = Regex::low6(15, p);
+    let b1 = Regex::low6(9, upper);
+    let b2 = Regex::low6(3, upper2);
+    let u: (Regex::byte_values(encode_4(c)) = [lead4_byte(upper2.drop_low(6, 3)).toNat(), cont_byte(upper2.take_low(6, 3)).toNat(),
+        cont_byte(upper.take_low(6, 9)).toNat(), cont_byte(p.take_low(6, 15)).toNat()]) = refl;
+    let left: (Regex::byte_values(encode_4(c)) = [0xF0 + d, 0x80 + t2, 0x80 + t1, 0x80 + t0]) =
+        rewrite(u, Regex::lead4_value(upper2.drop_low(6, 3)), Regex::cont_value(upper2.take_low(6, 3)), Regex::cont_value(upper.take_low(6, 9)),
+            Regex::cont_value(p.take_low(6, 15)), refl);
+    let ce: (c = d * 262144 + (t2 * 4096 + (t1 * 64 + t0))) = omega(pc, s0, s1, s2);
+    let low1: (t1 * 64 + t0 < 4096) = omega(b0, b1);
+    let low2: (t2 * 4096 + (t1 * 64 + t0) < 262144) = omega(b0, b1, b2);
+    let in1: (Regex::digits(128, 1, t1 * 64 + t0) = [0x80 + t1, 0x80 + t0]) = Regex::digits_of(128, 0, t1, t0, omega(b1), b0);
+    let in2: (Regex::digits(128, 2, t2 * 4096 + (t1 * 64 + t0)) = Cons(0x80 + t2, Regex::digits(128, 1, t1 * 64 + t0))) =
+        Regex::digits_of(128, 1, t2, t1 * 64 + t0, omega(b2), low1);
+    let r2: (Cons(0x80 + t2, Regex::digits(128, 1, t1 * 64 + t0)) = [0x80 + t2, 0x80 + t1, 0x80 + t0]) =
+        cong_fn(λ (x: List<Nat>) => Cons(0x80 + t2, x), in1);
+    let top: (Regex::digits(0xF0, 3, d * 262144 + (t2 * 4096 + (t1 * 64 + t0))) = Cons(0xF0 + d, Regex::digits(128, 2, t2 * 4096 + (t1 * 64 + t0)))) =
+        Regex::digits_of(0xF0, 2, d, t2 * 4096 + (t1 * 64 + t0), omega(pc, s0, s1, s2, h2), low2);
+    let rest: (Cons(0xF0 + d, Regex::digits(128, 2, t2 * 4096 + (t1 * 64 + t0))) = [0xF0 + d, 0x80 + t2, 0x80 + t1, 0x80 + t0]) =
+        cong_fn(λ (x: List<Nat>) => Cons(0xF0 + d, x), trans(in2, r2));
+    let at: (Regex::digits(0xF0, 3, c) = Regex::digits(0xF0, 3, d * 262144 + (t2 * 4096 + (t1 * 64 + t0)))) = cong(ce);
+    trans(left, sym(trans(at, trans(top, rest))))
+}
+
+// ---------------------------------------------------------------------------
+// Characters
+
+// `Char`'s witness and `Regex::Scalar` say the same.
+theorem Regex::scalar_of(a: Nat, h: scalar(a)): Regex::Scalar(a) {
+    let u: (scalar(a) = ((a + 1).leb(0x110000) && (Nat::leb(0xD800, a) && (a + 1).leb(0xE000)).not()).IsTrue()) = refl;
+    let h0: ((a + 1).leb(0x110000) && (Nat::leb(0xD800, a) && (a + 1).leb(0xE000)).not()).IsTrue() = rewrite(u, in := h);
+    match e1: (a + 1).leb(0x110000) {
+        False => false_elim(rewrite(e1, in := h0)),
+        True => match e2: Nat::leb(0xD800, a) {
+            False => Inl(omega(e2)),
+            True => match e3: (a + 1).leb(0xE000) {
+                True => false_elim(rewrite(e1, e2, e3, in := h0)),
+                False => Inr(⟨omega(e3), omega(e1)⟩),
+            },
+        },
+    }
+}
+
+theorem Regex::scalar_to(a: Nat, h: Regex::Scalar(a)): scalar(a) {
+    let u: (scalar(a) = ((a + 1).leb(0x110000) && (Nat::leb(0xD800, a) && (a + 1).leb(0xE000)).not()).IsTrue()) = refl;
+    match h {
+        Inl(lo) => rewrite(u, (a + 1).leb_true(0x110000, omega(lo)), Nat::leb_false(0xD800, a, omega(lo)), trivial),
+        Inr(hi) => rewrite(u, (a + 1).leb_true(0x110000, omega(hi.right)), Nat::leb_true(0xD800, a, omega(hi.left)),
+            (a + 1).leb_false(0xE000, omega(hi.left)), trivial),
+    }
+}
+
+// A character's encoding by its width's case.
+theorem Regex::by_width(c: Char, w: Width, bs: List<BitVec(8)>, out: List<Nat>, hw: width_of(c.code) = w, hv: encode_width(w, c.code) = bs,
+    hb: Regex::byte_values(bs) = out): Regex::byte_values(encode_char(c)) = out {
+    let l: (encode_char(c) = bs) = trans(cong(hw), hv);
+    trans(cong_fn(Regex::byte_values, l), hb)
+}
+
+// A character's encoding is its code's digit spelling.
+theorem Regex::encode_char_bytes(c: Char): Regex::byte_values(encode_char(c)) = Regex::utf8_bytes(c.code) {
+    let a = c.code;
+    let top: (a <= 0x10FFFF) = match Regex::scalar_of(a, c.valid) { Inl(x) => omega(x), Inr(y) => y.right };
+    match a.lt_or_ge(0x80) {
+        Inl(h1) => {
+            let w = width_of_bounds(W1, a, (a + 1).leb_complete(0x80, omega(h1)));
+            let v: (encode_width(W1, a) = encode_1(a)) = refl;
+            Regex::by_width(c, W1, encode_1(a), Regex::utf8_bytes(a), w, v, trans(Regex::encode_1_bytes(a, omega(h1)), sym(Regex::bytes_1(a, omega(h1)))))
+        },
+        Inr(g1) => match a.lt_or_ge(0x800) {
+            Inl(h2) => {
+                let w = width_of_bounds(W2, a, ⟨Nat::leb_complete(0x80, a, g1), (a + 1).leb_complete(0x800, omega(h2))⟩);
+                let v: (encode_width(W2, a) = encode_2(a)) = refl;
+                Regex::by_width(c, W2, encode_2(a), Regex::utf8_bytes(a), w, v, trans(Regex::encode_2_bytes(a, g1, omega(h2)), sym(Regex::bytes_2(a, g1, omega(h2)))))
+            },
+            Inr(g2) => match a.lt_or_ge(0x10000) {
+                Inl(h3) => {
+                    let w = width_of_bounds(W3, a, ⟨Nat::leb_complete(0x800, a, g2), (a + 1).leb_complete(0x10000, omega(h3))⟩);
+                    let v: (encode_width(W3, a) = encode_3(a)) = refl;
+                    Regex::by_width(c, W3, encode_3(a), Regex::utf8_bytes(a), w, v, trans(Regex::encode_3_bytes(a, g2, omega(h3)), sym(Regex::bytes_3(a, g2, omega(h3)))))
+                },
+                Inr(g3) => {
+                    let w = width_of_bounds(W4, a, Nat::leb_complete(0x10000, a, g3));
+                    let v: (encode_width(W4, a) = encode_4(a)) = refl;
+                    Regex::by_width(c, W4, encode_4(a), Regex::utf8_bytes(a), w, v, trans(Regex::encode_4_bytes(a, g3, top), sym(Regex::bytes_4(a, g3))))
+                },
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Strings
+
+// The characters' codes.
+fn Regex::char_codes(cs: List<Char>) → List<Nat> { cs.map(λ (c: Char) => c.code) }
+
+theorem Regex::all_scalar_chars(cs: List<Char>): Regex::AllScalar(Regex::char_codes(cs)) {
+    match cs {
+        Nil => trivial,
+        Cons(c, t) => ⟨Regex::scalar_of(c.code, c.valid), Regex::all_scalar_chars(t)⟩,
+    }
+}
+
+// A string's encoding is its codes spelled one after another.
+theorem Regex::encode_chars_bytes(cs: List<Char>): Regex::byte_values(encode_chars(cs)) = Regex::utf8_all(Regex::char_codes(cs)) {
+    match cs {
+        Nil => refl,
+        Cons(c, t) => {
+            let apart: (Regex::byte_values(encode_char(c) ++ encode_chars(t)) = Regex::byte_values(encode_char(c)) ++ Regex::byte_values(encode_chars(t))) =
+                List::map_append(encode_char(c), encode_chars(t), λ (b: BitVec(8)) => b.toNat());
+            rewrite(apart, Regex::encode_char_bytes(c), Regex::encode_chars_bytes(t), refl)
+        },
+    }
+}
+
+theorem Regex::byte_values_inj(xs: List<BitVec(8)>): (ys: List<BitVec(8)>) → Regex::byte_values(xs) = Regex::byte_values(ys) → xs = ys {
+    match xs {
+        Nil => λ ys => match ys {
+            Nil => λ _ => refl,
+            Cons(y, u) => λ h => false_elim(List::nil_ne_cons(Regex::byte_values(u), y.toNat(), h)),
+        },
+        Cons(x, t) => λ ys => match ys as λ l => Regex::byte_values(Cons(x, t)) = Regex::byte_values(l) → Cons(x, t) = l {
+            Nil => λ h => false_elim(List::cons_ne_nil(Regex::byte_values(t), x.toNat(), h)),
+            Cons(y, u) => λ h => {
+                let parts = List::cons_inj(x.toNat(), y.toNat(), Regex::byte_values(t), Regex::byte_values(u), h);
+                rewrite(BitVec::toNat_inj(8, parts.left), Regex::byte_values_inj(t, u, parts.right), refl)
+            },
+        },
+    }
+}
+
+// The characters with the given scalar values.
+fn Regex::chars_of(cs: List<Nat>) → Regex::AllScalar(cs) → List<Char> {
+    match cs {
+        Nil => λ _ => Nil,
+        Cons(c, t) => λ a => Cons(Char(c, Regex::scalar_to(c, a.left)), Regex::chars_of(t, a.right)),
+    }
+}
+
+theorem Regex::codes_of(cs: List<Nat>): (all: Regex::AllScalar(cs)) → Regex::char_codes(Regex::chars_of(cs, all)) = cs {
+    match cs {
+        Nil => λ _ => refl,
+        Cons(c, t) => λ a => cong_fn(λ (x: List<Nat>) => Cons(c, x), Regex::codes_of(t, a.right)),
+    }
+}
+
+// Spellings of scalar values are encodings of strings, and only of one.
+theorem Regex::spelled_codes(s: String, cs: List<Nat>, all: Regex::AllScalar(cs), same: Regex::byte_values(encode(s)) = Regex::utf8_all(cs)):
+    cs = Regex::char_codes(s.chars)
+{
+    let t = String(Regex::chars_of(cs, all));
+    let mine: (Regex::byte_values(encode(t)) = Regex::utf8_all(cs)) =
+        trans(Regex::encode_chars_bytes(Regex::chars_of(cs, all)), cong_fn(Regex::utf8_all, Regex::codes_of(cs, all)));
+    let st: (s = t) = encode_injective(s, t, Regex::byte_values_inj(encode(s), encode(t), trans(same, sym(mine))));
+    let back: (Regex::char_codes(t.chars) = cs) = Regex::codes_of(cs, all);
+    trans(sym(back), cong(sym(st)))
+}
+
+// A string's encoding is a UTF-8 spelling of what `r` denotes exactly when
+// `r` denotes the string.
+theorem Regex::utf8_of_string(self r: Regex, s: String): r.Utf8Of(Regex::byte_values(encode(s))) ↔ r.Denotes(Regex::char_codes(s.chars)) {
+    Iff(
+        mp := λ h => match h {
+            Exists(cs, p) => rewrite(sym(Regex::spelled_codes(s, cs, p.left.left, p.left.right)), p.right),
+        },
+        mpr := λ d => {
+            let w: Exists<List<Nat>>(λ cs => (Regex::AllScalar(cs) ∧ (Regex::byte_values(encode(s)) = Regex::utf8_all(cs))) ∧ r.Denotes(cs)) =
+                Exists(Regex::char_codes(s.chars), ⟨⟨Regex::all_scalar_chars(s.chars), Regex::encode_chars_bytes(s.chars)⟩, d⟩);
+            w
+        })
+}
+
+// The byte expression, run on a string's encoding, answers whether `r`
+// denotes the string.
+theorem Regex::utf8_string(self r: Regex, s: String): r.utf8().Denotes(Regex::byte_values(encode(s))) ↔ r.Denotes(Regex::char_codes(s.chars)) {
+    let a = r.utf8_denotes(Regex::byte_values(encode(s)));
+    let b = r.utf8_of_string(s);
+    Iff(mp := λ h => b.mp(a.mp(h)), mpr := λ h => a.mpr(b.mpr(h)))
+}
+
+// A native matcher's theorem (`name::run_native`, regex_matcher.hthr) at a
+// string: run on its encoding, the matcher answers 1 exactly when `r`
+// denotes the string.
+theorem Regex::native_string(self r: Regex, run: List<BitVec(8)> → BitVec(64),
+    native: (bs: List<BitVec(8)>) → ((run(bs) = BitVec::ofNat(1)) ↔ r.Utf8Of(Regex::byte_values(bs))), s: String):
+    (run(encode(s)) = BitVec::ofNat(1)) ↔ r.Denotes(Regex::char_codes(s.chars))
+{
+    let a = native(encode(s));
+    let b = r.utf8_of_string(s);
+    Iff(mp := λ h => b.mp(a.mp(h)), mpr := λ h => a.mpr(b.mpr(h)))
+}

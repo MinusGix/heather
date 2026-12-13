@@ -127,6 +127,65 @@ heather compile-owned examples/owned-native/crc.hthr crc32 --run --arg 0 --arg '
 # ran: exit status 38   (0x26, the low byte of 0xCBF43926, the standard check value)
 ```
 
+`matchers.hthr` is regular expressions matched by one routine:
+`regex_run` (lib/std/text/regex/regex_native.hthr) walks a checked table's
+layout over the bytes, an add and two loads a byte, and is compiled once;
+an expression is its data, the two word lists `Table::class_words` and
+`Table::words`. `Regex::native_accepts` proves, for every checked table
+that fits, that it answers 1 exactly on the byte strings the expression
+denotes; `matchers.hthr` declares `[0-9a-f]+` and `[a-z_][a-z0-9_]*` by
+`native_regex def`, which publishes each table with that theorem at it, the
+table written out as a literal and its check proved one row per theorem
+(its size by evaluation).
+`crates/cli/tests/native_owned.rs` links the `.s` from C with the layouts
+`heather eval --check` prints and checks it against C matchers written by
+hand. With `--check` the kernel decides by `refl`, before anything is
+printed, that the term's value is the list read, so a file written from
+the output is the checked table's layout (only the printing of numbers is
+outside the proof):
+
+```sh
+heather compile-owned lib/std/text/regex/regex_native.hthr regex_run --asm regex_run.s
+# C: uint64_t regex_run(const uint64_t *classes, uint64_t classes_len, const uint64_t *words, uint64_t words_len, const uint8_t *s, uint64_t s_len);
+heather eval examples/owned-native/matchers.hthr 'hex::table().flat()' --check
+# [0, 6, 12, 6, 12, 6, 0, 6, 6, 6, 6, 6, 1, 6, 12, 6, 12, 6, 0, 18, 18, 18, 18, 18]
+```
+
+The same two expressions are declared by `native_matcher def`, which also
+writes each table's two lists as constants and an `owned fn hex_run(s)`
+that walks them; `T.nth(i).unwrap_or(d)` on a constant list compiles to a
+table laid out in the code (`Stmt::Table`), so the routine is
+self-contained, and `hex::run_native` says it answers 1 exactly on the
+strings the expression denotes:
+
+```sh
+heather compile-owned examples/owned-native/matchers.hthr hex_run --asm hex_run.s
+# C: uint64_t hex_run(const uint8_t *s, uint64_t s_len);
+```
+
+`native_matcher def` matches UTF-8 text: its table is of the expression's
+translation to bytes (`lib/std/text/regex/regex_utf8.hthr`), which matches
+exactly the UTF-8 spellings of what the expression matches, so `word =
+"[a-zé€]+"` takes `é` and `€` as the two- and three-byte sequences they are,
+with nothing decoded at run time. Those spellings are the standard
+encoder's bytes (`lib/std/text/regex/regex_utf8_string.hthr`), so
+`word_string` states the matcher on a `String`: run on its UTF-8 encoding,
+`word_run` answers 1 exactly when `[a-zé€]+` matches the string.
+`native_owned.rs` checks `word_run` and `word_scan` against a strict C
+decoder.
+
+`native_matcher def` also declares `owned fn hex_scan(s)`, a scanner over
+the same constants (`lib/std/text/regex/regex_matcher.hthr`): it answers
+the longest prefix of `s` the expression denotes, 0 for none and its
+length plus one otherwise, the step a tokenizer takes per token.
+`hex::scan_accepts` says the prefix it names spells a match and
+`hex::scan_maximal` that no longer prefix does:
+
+```sh
+heather compile-owned examples/owned-native/matchers.hthr hex_scan --asm hex_scan.s
+# C: uint64_t hex_scan(const uint8_t *s, uint64_t s_len);
+```
+
 `mode1.hthr` and `mode1_loop.hthr` are Mode 1 of the same design (stages D3
 and D3-loops): a specification, an `owned fn` meeting it, and the lemma a
 foreign object's proof meets it through. `crates/cli/tests/native_lift_obj.rs`

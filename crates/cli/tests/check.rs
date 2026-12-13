@@ -1050,7 +1050,15 @@ fn events(out: &Output) -> Vec<String> {
 
 #[test]
 fn a_json_run_is_a_stream_of_events_ending_in_its_exit_code() {
-    let out = heather(&["check", "--format", "json", "bad.hthr"]);
+    // Served by this process, whatever daemon the suite runs: the end
+    // event names which.
+    let out = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"))
+        .args(["check", "--format", "json", "bad.hthr"])
+        .env_remove("HEATHER_DAEMON_SOCKET")
+        .env("HEATHER_NO_DAEMON", "1")
+        .output()
+        .expect("run heather");
     assert_eq!(out.status.code(), Some(1), "the format never changes the exit code");
     assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
     let events = events(&out);

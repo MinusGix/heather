@@ -944,6 +944,7 @@ fn step_stmt(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, my_rk: R
             Cons(_, _) => None,
         },
         Cast(_, w) => Some(aenv_push(ae, SWord(w), None)),
+        Table(_, _, _) => Some(aenv_push(ae, SWord(WBits(64)), None)),
         Fresh(_, _, _) => None,
         Call(g, args, n) => match Succ(g).leb(fs.len()) {
             False => None,
@@ -3075,6 +3076,9 @@ theorem step_stmt_ok(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind>, 
         Cast(v, wd) => λ h =>
             j(Option::some_inj(aenv_push(ae, SWord(wd), None), ae2, h), λ a0 _ => EnvOk(ds, a0, Env::push(tys, e, Dyn::cast(tys, wd, Env::get(tys, e, v))), orig, uo),
                 aenv_push_ok(ds, ae, e, orig, uo, ok, Dyn::cast(tys, wd, Env::get(tys, e, v)), SWord(wd), None, refl, sc_zero_small(), trivial)),
+        Table(v, bits, es) => λ h =>
+            j(Option::some_inj(aenv_push(ae, SWord(WBits(64)), None), ae2, h), λ a0 _ => EnvOk(ds, a0, Env::push(tys, e, Dyn::table(tys, bits, es, Env::get(tys, e, v))), orig, uo),
+                aenv_push_ok(ds, ae, e, orig, uo, ok, Dyn::table(tys, bits, es, Env::get(tys, e, v)), SWord(WBits(64)), None, refl, sc_zero_small(), trivial)),
         Fresh(_, _, _) => λ no => absurd(no),
         Call(g, args, n) => match hg: Succ(g).leb(fs.len()) as λ bg =>
             (match bg {
@@ -4007,7 +4011,7 @@ theorem step_stmt_calls_ok(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankK
             },
         },
         Op(_, _, _) => λ _ => refl, Lit(_, _) => λ _ => refl, Read(_) => λ _ => refl, Write(_, _) => λ _ => refl, Back(_, _) => λ _ => refl,
-        Len(_, _) => λ _ => refl, Cast(_, _) => λ _ => refl, View(_, _) => λ _ => refl, Take(_) => λ _ => refl, Fresh(_, _, _) => λ _ => refl,
+        Len(_, _) => λ _ => refl, Cast(_, _) => λ _ => refl, Table(_, _, _) => λ _ => refl, View(_, _) => λ _ => refl, Take(_) => λ _ => refl, Fresh(_, _, _) => λ _ => refl,
         Death(_) => λ _ => refl, Sys(_) => λ _ => refl,
     }(hs)
 }
@@ -4282,7 +4286,7 @@ theorem check_body_owes(ds: List<TypeDesc>, fs: List<Func>, ranks: List<RankKind
                             } {
                             Call(_, _, _) => λ hc => hc,
                             Op(_, _, _) => λ _ => trivial, Lit(_, _) => λ _ => trivial, Read(_) => λ _ => trivial, Write(_, _) => λ _ => trivial,
-                            Back(_, _) => λ _ => trivial, Len(_, _) => λ _ => trivial, Cast(_, _) => λ _ => trivial, View(_, _) => λ _ => trivial,
+                            Back(_, _) => λ _ => trivial, Len(_, _) => λ _ => trivial, Cast(_, _) => λ _ => trivial, Table(_, _, _) => λ _ => trivial, View(_, _) => λ _ => trivial,
                             Take(_) => λ _ => trivial, Fresh(_, _, _) => λ _ => trivial, Death(_) => λ _ => trivial, Sys(_) => λ _ => trivial,
                         }(sc_l(hw));
                     check_residuals_sound(ds, fs, ranks, me, w, Pr, need, orig, hsm_orig, hpre, ae, e, ok, ct, hct, here, sc_l(h1),

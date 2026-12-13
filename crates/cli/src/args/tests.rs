@@ -401,7 +401,10 @@ fn a_group_alone_or_with_an_unknown_command_lists_its_commands() {
 
 #[test]
 fn build_and_run_are_compile_owned_with_emit_spelled_out() {
-    let f = "tests/fixtures/good.hthr";
+    // The fixtures by absolute path: the suite runs test binaries from the
+    // repository's root, not this crate's.
+    let d = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+    let f = format!("{d}/good.hthr");
     assert_eq!(run(&format!("build {f}::double")), words(&format!("compile-owned {f} double --elf double")));
     assert_eq!(
         run(&format!("build {f}::double --emit asm,elf -o out/d")),
@@ -416,15 +419,18 @@ fn build_and_run_are_compile_owned_with_emit_spelled_out() {
         run(&format!("run {f}::double --no-certify -- 3 4")),
         words(&format!("compile-owned {f} double --run --no-certify --arg 3 --arg 4"))
     );
-    // A module name goes through the search path like an import.
-    assert_eq!(run("build -L tests/fixtures good::double"), words(&format!("compile-owned {f} double --elf double -L tests/fixtures")));
+    // A module name goes through the search path like an import; the file
+    // it finds is shown from the current directory when it is under it.
+    let cwd = std::env::current_dir().unwrap();
+    let shown = std::path::Path::new(&f).strip_prefix(&cwd).map(|p| p.display().to_string()).unwrap_or_else(|_| f.clone());
+    assert_eq!(run(&format!("build -L {d} good::double")), words(&format!("compile-owned {shown} double --elf double -L {d}")));
 
     // `run` writes nothing, so it has no `--emit`: the refusal names `build`.
     let e = refuse(&format!("run {f}::double --emit asm"));
     assert_eq!(e.code, "cli/unknown-flag");
     assert!(e.helps.iter().any(|h| h.contains("`heather build`")), "{e:?}");
     assert_eq!(refuse(&format!("build {f}::double --emit pdf")).code, "cli/bad-value");
-    assert_eq!(refuse("build tests/fixtures/nosuch.hthr::f").code, "cli/unknown-target");
+    assert_eq!(refuse(&format!("build {d}/nosuch.hthr::f")).code, "cli/unknown-target");
     assert_eq!(refuse("build good").code, "cli/unknown-target");
 }
 
