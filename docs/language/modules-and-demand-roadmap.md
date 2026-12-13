@@ -54,20 +54,28 @@ throwaway work.
 
 ---
 
-## Wave E / Backlog — Documented Follow-Up Enhancements
+## Wave E — Core Language Usability, Scoped Instances & Mutual Unfolding *(done, 2026-12-13)*
 
-Tracked here for future sessions (ordered loosely by independence and impact; all build cleanly on Waves A–D without architectural rework):
+| # | Item | Goal & Results | Tracking / Code | Status |
+|---|---|---|---|---|
+| **E-Core-1 (`#4`)** | **Mutual-recursion unfolding equations (`group-unfolding-equations`)** | Implemented `measure::companions_group` + `GroupCompanionRefusal` in `crates/elab/src/measure.rs` and wired into `elab_measure_group` (`crates/elab/src/declarations.rs`): emits per-member `g_i#ext`, tuple-level bound irrelevance `f#grp_rec#irrel` (returning right-nested `pair::Pair` of component equalities proved by `Nat` induction + case split, no `funext`/`Pair::ext`), per-member `g_i_unfold` / `g_i::unfold`, and per-arm branch equations for N-member mutual `decreases` groups (including same-measure rank-ordered groups, polymorphic, qualified, non-tail `let`, and labeled `decreasing`), with graceful refusal reporting on unsupported bodies. Verified with 14 new tests in `crates/elab/tests/group_unfolding.rs` and `docs/showcase/calc_parser.hthr`. | `issues/group-unfolding-equations.md` (closed), `docs/language/recursion/mutual-recursion-design.md` §6, `crates/elab/src/measure.rs`, `crates/elab/src/declarations.rs`, `crates/elab/tests/group_unfolding.rs` | Done |
+| **E-Core-2 (`#2` / E4)** | **Leaky class/feature import boundaries** | Qualified free globals/types in `ClassInfo.valparams`, own fields, `qualified_parent`, canonical ancestor synthesis, and `shared_ancestor_agreements` (`crates/elab/src/traits.rs`) so superclass names resolve in the class's declaring scope (removed dead workaround `import order;` in `lib/std/algebra/ordered_sign.hthr`); qualified `while` lowering (`loop::Loop`, `loop::Pass`, `loop::Again`/`Done`, `bool::decide_bit` in `declarations.rs`/`loops.rs`); improved `'a'` at `BitVec(8)` diagnostic to name `CharLiteral<BitVec(8)>` + `import byte;` (`literals.rs`); fixed `solver_class_ref` (`dispatch/dictionary.rs`) + `blocked_solver_error` (`lib.rs`) for `∑`/`MonoidRel::range`. Verified in `crates/elab/tests/class_parent_and_feature_imports.rs`. | `issues/class-parent-names-resolve-in-client-scope.md` (closed), `issues/literal-classes-need-importing.md` (closed), `issues/feature-implicit-module-dependencies.md`, `crates/elab/src/traits.rs`, `crates/elab/src/loops.rs`, `crates/elab/src/literals.rs`, `crates/elab/tests/class_parent_and_feature_imports.rs` | Done |
+| **E-Core-3 (`#3` / E5)** | **Scoped instance installation & scoped registry polish** | Implemented module-scoped `use instance <path>;` (non-transitive, most-recent wins, child-to-parent upcast, journaled via `DeltaEvent::UseInstance` + `DemandIndex::use_instances`) and block-scoped `let instance …;` (`m = e`, `m: C<T> = e`, `_ = e`, `C<T> = e`, shorthand `expr;`, preserving ordinary `let instance = e;` / `let instance: T = e;`), bypassing `DerivedInst` and per-decl resolution memoization when active. Extended `import M hiding …;` with `hiding evidence` and per-class `hiding instances::<Class>` / `hiding instances::{C1, C2}` (including diamond override), and updated `heather explain-import` (human + JSON) to report `hidden_registries`. Verified in `crates/elab/tests/scoped_registries.rs` and `crates/cli/src/explain_import.rs`. | `issues/scoped-instance-installation.md` (closed), `docs/language/modules-design.md` §3.11, `crates/syntax/src/parser.rs`, `crates/elab/src/resolve.rs`, `crates/elab/src/statements.rs`, `crates/elab/src/names.rs`, `crates/elab/tests/scoped_registries.rs`, `crates/cli/src/explain_import.rs` | Done |
+
+---
+
+## Wave F / Backlog — Remaining Documented Follow-Up Enhancements
+
+Tracked here for future sessions (ordered loosely by independence and impact; all build cleanly on Waves A–E without architectural rework):
 
 | # | Item | Scope & Notes | Tracking |
 |---|---|---|---|
-| **E1** | **Dogfood `Lint::UnusedImport` (`--fix`) across `lib/`** | Run `heather check --review --fix` across `lib/std/` and `lib/_tests/` to prune redundant core imports now covered by `common.hthr`, curated facades (`std`/`data`/`analysis`/`locale`), and D3 (`pair::Pair` for mutual `decreases`). | `crates/elab/src/import_usage.rs`, `issues/lint-unused-imports.md` |
-| **E2** | **Stage 3 per-theorem serial retry** | For the 3 rare stdlib modules where a single leaf theorem returns `NeedsSerialFallback` (`creal::CReal::bishop_of_same`, `algebra::mconcat_single`, `bounded::NatArith::eq_iff_nat`), retry only that theorem serially after Phase B instead of discarding the whole module's parallel proof work. | `crates/elab/src/parallel_theorems.rs` |
-| **E3** | **Test-suite prefix reuse via `DeclRecordCache`** | Reuse warmed `DeclRecord` prefixes across integration tests (`crates/elab/tests/support/mod.rs` / `crates/cli/tests/`) instead of re-elaborating the stdlib/prelude prefix per test case. | `issues/integration-test-prefix-reelaboration.md` |
-| **E4** | **Class parent resolution in declaring scope** | Resolve superclass / parent class names in the class's declaring module scope rather than requiring clients to import every transitive parent class's module into bare scope. | `issues/class-parent-names-resolve-in-client-scope.md` |
-| **E5** | **Scoped registry polish** | Extend Wave C2 (`import M hiding instances/designations`) with `hiding evidence`, per-class hiding (`import M hiding instances::<Class>`), and `heather explain-import` reporting hidden/selected ambient registry provenance. | `docs/language/modules-design.md` §3.11, `crates/elab/src/names.rs`, `crates/cli/src/explain_import.rs` |
-| **E6** | **Type-owned namespaces & expected-type member resolution** | Allow constructors, methods, and associated lemmas to resolve from the expected type's namespace without polluting bare scope or requiring redundant imports. | `issues/type-owned-namespaces.md` |
-| **E7** | **Optional `common`-closure tactic cycles** | Now that `scripts/lib-closures` and `semantic_test_base` support Tarjan SCCs (Wave B2), optionally let `ordered_field ↔ linarith` and `nat ↔ omega` invoke tactics directly where proofs benefit. | `issues/theory-modules-after-their-tactics.md` |
-| **E8** | **Quiet-window `lib/` folder migration** | Move legacy flat files in `lib/std/` (and `lib/native/`, `lib/c0/`) into hierarchical package directories (`<pkg>.hthr` + `<pkg>/`) during a quiet merge window when sibling branches (`perf-obj`, etc.) are landed. | `issues/migrate-lib-to-module-paths.md`, `docs/language/module-paths-design.md` |
+| **F1** | **Dogfood `Lint::UnusedImport` (`--fix`) across `lib/`** | Run `heather check --review --fix` across `lib/std/` and `lib/_tests/` to prune redundant core imports now covered by `common.hthr`, curated facades (`std`/`data`/`analysis`/`locale`), and D3 (`pair::Pair` for mutual `decreases`). | `crates/elab/src/import_usage.rs`, `issues/lint-unused-imports.md` |
+| **F2** | **Stage 3 per-theorem serial retry** | For the 3 rare stdlib modules where a single leaf theorem returns `NeedsSerialFallback` (`creal::CReal::bishop_of_same`, `algebra::mconcat_single`, `bounded::NatArith::eq_iff_nat`), retry only that theorem serially after Phase B instead of discarding the whole module's parallel proof work. | `crates/elab/src/parallel_theorems.rs` |
+| **F3** | **Test-suite prefix reuse via `DeclRecordCache`** | Reuse warmed `DeclRecord` prefixes across integration tests (`crates/elab/tests/support/mod.rs` / `crates/cli/tests/`) instead of re-elaborating the stdlib/prelude prefix per test case. | `issues/integration-test-prefix-reelaboration.md` |
+| **F4** | **Type-owned namespaces & expected-type member resolution** | Allow constructors, methods, and associated lemmas to resolve from the expected type's namespace without polluting bare scope or requiring redundant imports. | `issues/type-owned-namespaces.md` |
+| **F5** | **Optional `common`-closure tactic cycles** | Now that `scripts/lib-closures` and `semantic_test_base` support Tarjan SCCs (Wave B2), optionally let `ordered_field ↔ linarith` and `nat ↔ omega` invoke tactics directly where proofs benefit. | `issues/theory-modules-after-their-tactics.md` |
+| **F6** | **Quiet-window `lib/` folder migration** | Move legacy flat files in `lib/std/` (and `lib/native/`, `lib/c0/`) into hierarchical package directories (`<pkg>.hthr` + `<pkg>/`) during a quiet merge window when sibling branches (`perf-obj`, etc.) are landed. | `issues/migrate-lib-to-module-paths.md`, `docs/language/module-paths-design.md` |
 
 ---
 
@@ -78,18 +86,20 @@ Wave A:  [A1 Library Gate + Stage 3 Bench]   [A2 --only Demand Cone + Daemon Laz
                         │                                          │                                           │
                         └──────────────────────────┬───────────────┘                                           │
                                                    ▼                                                           ▼
-Wave B:                          [B1 Unified Demand-First DeclRecord Cache]                         [E1 Unused-Import Sweep]
+Wave B:                          [B1 Unified Demand-First DeclRecord Cache]                         [F1 Unused-Import Sweep]
                                                    │
                           ┌────────────────────────┼────────────────────────┐
                           ▼                        ▼                        ▼
-                 [B2 lib-closures SCCs]   [C1 std-prelude-facade]   [C2 Scoped Registries] ──▶ [E5 Scoped Registry Polish]
+                 [B2 lib-closures SCCs]   [C1 std-prelude-facade]   [C2 Scoped Registries] ──▶ [Wave E: Scoped Instances + Registry Polish]
                           │
                           ▼
-                 [B3 Stdlib Cycle Cleanups] ──▶ [E7 Optional common-closure tactic cycles]
+                 [B3 Stdlib Cycle Cleanups] ──▶ [F5 Optional common-closure tactic cycles]
                                                                             │
-Wave C:                                                              [C3 Whole-Library Parallel Proof Saturation] ──▶ [E2 Per-Theorem Serial Retry]
+Wave C:                                                              [C3 Whole-Library Parallel Proof Saturation] ──▶ [F2 Per-Theorem Serial Retry]
                                                                             │
 Wave D:                 [D1 Warm Relocate Reuse]   [D2 Interface Body Early Cutoff]   [D3 Implicit Feature Deps]
                                                                             │
-Wave E (independent):   [E3 Test Prefix Reuse]   [E4 Class Parent Scope]   [E6 Type-Owned Namespaces]   [E8 Quiet-Window lib/ Migration]
+Wave E (done):          [Mutual Unfolding Eqns]   [Class Parent / Feature Boundaries]   [use/let instance + hiding evidence/Class]
+                                                                            │
+Wave F (backlog):       [F3 Test Prefix Reuse]   [F4 Type-Owned Namespaces]   [F6 Quiet-Window lib/ Migration]
 ```
