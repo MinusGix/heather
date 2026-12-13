@@ -155,3 +155,12 @@ theorem narrow_in_place(): code_of(Resize(64, 32, 2, 0).lower(Rdi, in_rdi())) = 
 // A materialized left literal already in the destination is usable as-is.
 theorem add_into_constant():
     code_of(Add(64, 2, 0, 1).lower(Rdi, two_words().know(Constant(0, 32)))) = [AddRR(Rdi, Rsi)] { refl }
+
+// A wide mask cannot be a sign-extended imm32. Use its register if
+// present, and refuse the same sum if only the value is known.
+theorem add_wide_right():
+    code_of(Add(64, 2, 0, 1).lower(Rdi, two_words().know(Constant(1, 0x7f7f7f7f7f7f7f7f)))) = [AddRR(Rdi, Rsi)] { refl }
+theorem add_wide_left():
+    code_of(Add(64, 2, 1, 0).lower(Rdi, two_words().know(Constant(1, 0x7f7f7f7f7f7f7f7f)))) = [AddRR(Rdi, Rsi)] { refl }
+theorem add_wide_missing():
+    Add(64, 2, 0, 1).lower(Rdi, logic_file(0x7f7f7f7f7f7f7f7f)) = None { refl }

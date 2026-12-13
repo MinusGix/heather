@@ -1514,7 +1514,7 @@ fn File::reuse_addend(self file: File, destination: Gpr, left, right: Nat) → B
 
 // An ADD: a register operand to a known constant takes the immediate form
 // (either side, as ADD commutes); otherwise both from registers.
-fn File::add(self file: File, destination: Gpr, output, left, right: Nat) → Option<Lowered> {
+fn File::preferred_add(self file: File, destination: Gpr, output, left, right: Nat) → Option<Lowered> {
     match known_value(file.known, right) {
         Some(value) => file.add_known(destination, output, left, value),
         None => match known_value(file.known, left) {
@@ -1527,8 +1527,8 @@ fn File::add(self file: File, destination: Gpr, output, left, right: Nat) → Op
     }
 }
 
-theorem File::add_keeps<M>(self file: File, values: Valuation(), destination: Gpr, output, left, right: Nat):
-    MayKeep<M>(values, file, OpAdd.Holds(values, output, left, right), file.add(destination, output, left, right))
+theorem File::preferred_add_keeps<M>(self file: File, values: Valuation(), destination: Gpr, output, left, right: Nat):
+    MayKeep<M>(values, file, OpAdd.Holds(values, output, left, right), file.preferred_add(destination, output, left, right))
 {
     let holds = OpAdd.Holds(values, output, left, right);
     (match known_value(file.known, right) as λ o => known_value(file.known, right) = o →
@@ -1560,6 +1560,29 @@ theorem File::add_keeps<M>(self file: File, values: Valuation(), destination: Gp
             None => file.add_regs_keeps<M>(values, destination, output, left, right),
         },
     })(refl)
+}
+
+// An immediate ADD cannot encode every known word. A materialized
+// constant can still take part in a register sum on either side.
+fn File::add(self file: File, destination: Gpr, output, left, right: Nat) → Option<Lowered> {
+    match file.preferred_add(destination, output, left, right) {
+        Some(made) => Some(made),
+        None => file.add_regs(destination, output, left, right),
+    }
+}
+
+theorem File::add_keeps<M>(self file: File, values: Valuation(), destination: Gpr, output, left, right: Nat):
+    MayKeep<M>(values, file, OpAdd.Holds(values, output, left, right), file.add(destination, output, left, right))
+{
+    let holds = OpAdd.Holds(values, output, left, right);
+    (match file.preferred_add(destination, output, left, right) as λ o =>
+        MayKeep<M>(values, file, holds, o) → MayKeep<M>(values, file, holds, match o {
+            Some(made) => Some(made),
+            None => file.add_regs(destination, output, left, right),
+        }) {
+        Some(_) => λ good => good,
+        None => λ _ => file.add_regs_keeps<M>(values, destination, output, left, right),
+    })(file.preferred_add_keeps<M>(values, destination, output, left, right))
 }
 
 // ---------------------------------------------------------------------------
