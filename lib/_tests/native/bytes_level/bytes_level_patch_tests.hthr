@@ -138,3 +138,20 @@ fn three(ns: List<Node>) → Routine {
 theorem three_windows(): three(interleave(simple().old(), 6, [Move(64, 32, 1)]) ++
     (second(11).old() ++ interleave(third().old(), 2, [Move(64, 33, 2)]))).patched([mask_polarity]) =
     three(simple().new() ++ ([Move(64, 32, 1)] ++ (second(11).new() ++ (third().new() ++ [Move(64, 33, 2)])))) { refl }
+
+// Consuming two otherwise unused operands before the mask keeps only
+// their sum live across it. A single move gives no such benefit.
+fn independent_sum() → Node { Add(64, 14, 12, 13) }
+theorem lower_peak_early(): observed(interleave(simple().old(), 6, [independent_sum()])).patched([mask_polarity]) =
+    observed(Cons(independent_sum(), simple().new())) { refl }
+theorem peak_late(): word_pressure(simple().new() ++ [independent_sum()], WordPressure([8, 11, 14], 3)).peak = 6 { refl }
+theorem peak_early(): word_pressure(Cons(independent_sum(), simple().new()), WordPressure([8, 11, 14], 3)).peak = 5 { refl }
+theorem tie_stays_late(): observed(interleave(simple().old(), 6, [Move(64, 14, 13)])).patched([mask_polarity]) =
+    observed(simple().new() ++ [Move(64, 14, 13)]) { refl }
+
+// A skipped use of an earlier *output* is legal after the replacement,
+// but must not move before its definition even if the cost model prefers it.
+fn reads_plus() → Node { Add(64, 14, 8, 13) }
+theorem cannot_advance(): can_advance([reads_plus()], simple().new()) = False { refl }
+theorem stays_after_plus(): observed(interleave(simple().old(), 6, [reads_plus()])).patched([mask_polarity]) =
+    observed(simple().new() ++ [reads_plus()]) { refl }
