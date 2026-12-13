@@ -1132,30 +1132,37 @@ def checkDecl (env : Env) (d : Decl) (fuel : Nat) : Except Error Unit :=
       | .error err => .error err
       | .ok _ => .ok ()
 
-/-- Single step of `checkEnv`: inspect dependencies and check declaration `d`
-    against the verified prefix `env`. -/
-def checkEnvStep (cfg : CheckConfig) (env : Env) (statuses : Array DeclStatus) (d : Decl) :
-    Env × Array DeclStatus :=
+/-- Compute the environment slot and status for declaration `d` against the
+    verified prefix `env`, without touching the status array. -/
+abbrev checkDeclStatus (cfg : CheckConfig) (env : Env) (d : Decl) :
+    Option Decl × DeclStatus :=
   let idx := env.slots.size
   let refs := declRefs d
   let (outOfScope, badDeps) := scanRefs env idx refs 0 #[]
   match outOfScope with
-  | some r => (env.push none, statuses.push (.rejected (.unknownConst r)))
+  | some r => (none, .rejected (.unknownConst r))
   | none =>
     if !badDeps.isEmpty then
-      (env.push none, statuses.push (.skippedDependsOn badDeps))
+      (none, .skippedDependsOn badDeps)
     else if d.body.isNone && !cfg.allowAxioms then
-      (env.push none, statuses.push (.rejected (.axiomDisallowed d.name)))
+      (none, .rejected (.axiomDisallowed d.name))
     else if !declAllowedByMaxLevel cfg d then
-      (env.push none, statuses.push (.rejected .levelOverflow))
+      (none, .rejected .levelOverflow)
     else
       match checkDecl env d cfg.fuelPerDecl with
       | .ok () =>
-        (env.push (some d), statuses.push (if d.body.isSome then .verified else .axiom_))
+        (some d, if d.body.isSome then .verified else .axiom_)
       | .error .outOfFuel =>
-        (env.push none, statuses.push .skippedFuel)
+        (none, .skippedFuel)
       | .error err =>
-        (env.push none, statuses.push (.rejected err))
+        (none, .rejected err)
+
+/-- Single step of `checkEnv`: inspect dependencies and check declaration `d`
+    against the verified prefix `env`. -/
+def checkEnvStep (cfg : CheckConfig) (env : Env) (statuses : Array DeclStatus) (d : Decl) :
+    Env × Array DeclStatus :=
+  let (slot, st) := checkDeclStatus cfg env d
+  (env.push slot, statuses.push st)
 
 /-- Tail-recursive declaration checker over `decls[idx..]`. -/
 def checkEnvLoop (decls : Array Decl) (cfg : CheckConfig) (idx : Nat)
