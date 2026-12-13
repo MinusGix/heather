@@ -1,0 +1,422 @@
+// Replace a straight-line group of word operations. A proof about
+// equations suffices. The checker takes care of the frame, aliases,
+// live widths and the two runs, including any code around the group.
+import bytes_level::{run};
+import bytes_level_agree::{View};
+import bytes_level_replay::{replay};
+import bytes_level_search;
+import bytes_memory;
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+import function_ir_replay;
+import x86_64_memory_contract;
+import list;
+import bool;
+import logic;
+import nat;
+import option;
+
+fn SameWords(ids: List<Nat>, a, b: Valuation()) → Type {
+    match ids {
+        Nil => True,
+        Cons(id, rest) => (b(64, id) = a(64, id)) ∧ SameWords(rest, a, b),
+    }
+}
+
+record WordPatch {
+    before: List<Node>,
+    after: List<Node>,
+    inputs: List<Nat>,
+    outputs: List<Nat>,
+    prove: (a, b: Valuation()) → NodesHold(a, before) → NodesHold(b, after) → SameWords(inputs, a, b) → SameWords(outputs, a, b),
+}
+
+fn word_in(id: Nat, ids: List<Nat>) → Bool {
+    match ids { Nil => False, Cons(x, rest) => id.same(x) || word_in(id, rest) }
+}
+
+theorem same_word(ids: List<Nat>, a, b: Valuation(), id: Nat): SameWords(ids, a, b) → word_in(id, ids) = True → b(64, id) = a(64, id) {
+    match ids {
+        Nil => λ _ no => absurd(no),
+        Cons(x, rest) => λ same h => match Bool::or_true_parts(id.same(x), word_in(id, rest), h) {
+            Inl(e) => j(sym(id.same_sound(x, e)), λ i _ => b(64, i) = a(64, i), same.left),
+            Inr(more) => same_word(rest, a, b, id, same.right, more),
+        },
+    }
+}
+
+fn inputs_ok(live: Live, writes, inputs: List<Nat>) → Bool {
+    match inputs {
+        Nil => True,
+        Cons(x, rest) => live.has(64, x) && (missing(x, writes) && inputs_ok(live, writes, rest)),
+    }
+}
+
+fn outputs_ok(live: Live, outputs, writes: List<Nat>) → Bool {
+    match writes {
+        Nil => True,
+        Cons(x, rest) => (live.dead(x) || (live.only_at(x, 64) && word_in(x, outputs))) && outputs_ok(live, outputs, rest),
+    }
+}
+
+theorem input_words(live: Live, xs, ys: List<Node>, a, b: Locals, agree: LocalsAgree(live, a, b), ids: List<Nat>):
+    inputs_ok(live, nodes_writes(xs), ids) = True → inputs_ok(live, nodes_writes(ys), ids) = True →
+    SameWords(ids, eval_nodes(xs, a.words), eval_nodes(ys, b.words)) {
+    match ids {
+        Nil => λ _ _ => trivial,
+        Cons(x, rest) => λ hx hy => {
+            let parts_of = λ (ws: List<Nat>) (ok: inputs_ok(live, ws, Cons(x, rest)) = True) => {
+                let h = Bool::and_true_parts(live.has(64, x), missing(x, ws) && inputs_ok(live, ws, rest), ok);
+                And(h.left, Bool::and_true_parts(missing(x, ws), inputs_ok(live, ws, rest), h.right))
+            };
+            let p = parts_of(nodes_writes(xs), hx);
+            let q = parts_of(nodes_writes(ys), hy);
+            ⟨trans(eval_nodes_frame(ys, [], b.words, 64, x, missing_absent(x, nodes_writes(ys), Bool::is_true_of_eq(q.right.left))),
+                trans(agree.words(64, x, p.left), sym(eval_nodes_frame(xs, [], a.words, 64, x, missing_absent(x, nodes_writes(xs), Bool::is_true_of_eq(p.right.left)))))),
+                input_words(live, xs, ys, a, b, agree, rest, p.right.right, q.right.right)⟩
+        },
+    }
+}
+
+theorem outside_or_output(live: Live, outputs: List<Nat>, w, id: Nat, has: live.has(w, id) = True, writes: List<Nat>):
+    outputs_ok(live, outputs, writes) = True → absent(id, writes).IsTrue() ∨ ((w = 64) ∧ (word_in(id, outputs) = True)) {
+    match writes {
+        Nil => λ _ => Inl(trivial),
+        Cons(x, rest) => λ ok => {
+            let parts = Bool::and_true_parts(live.dead(x) || (live.only_at(x, 64) && word_in(x, outputs)), outputs_ok(live, outputs, rest), ok);
+            match id.eq_dec(x) as λ _ => absent(id, Cons(x, rest)).IsTrue() ∨ ((w = 64) ∧ (word_in(id, outputs) = True)) {
+                Inl(e) => {
+                    let read = j(e, λ i _ => live.has(w, i) = True, has);
+                    match Bool::or_true_parts(live.dead(x), live.only_at(x, 64) && word_in(x, outputs), parts.left) {
+                        Inl(dead) => absurd(trans(sym(read), live.dead_has(x, w, dead))),
+                        Inr(out) => {
+                            let p = Bool::and_true_parts(live.only_at(x, 64), word_in(x, outputs), out);
+                            Inr(⟨live.only_at_has(x, 64, w, p.left, read), j(sym(e), λ i _ => word_in(i, outputs) = True, p.right)⟩)
+                        },
+                    }
+                },
+                Inr(ne) => match outside_or_output(live, outputs, w, id, has, rest, parts.right) {
+                    Inr(out) => Inr(out),
+                    Inl(no) => Inl(Bool::is_true_and_intro(id.differs(x), absent(id, rest), id.differs_of_ne(x, ne), no)),
+                },
+            }
+        },
+    }
+}
+
+fn WordPatch::accepts(self p: WordPatch, l: Live) → Bool {
+    inputs_ok(l, nodes_writes(p.before), p.inputs) && (inputs_ok(l, nodes_writes(p.after), p.inputs) &&
+        (outputs_ok(l, p.outputs, nodes_writes(p.before)) && outputs_ok(l, p.outputs, nodes_writes(p.after))))
+}
+
+theorem WordPatch::frame(self p: WordPatch, l: Live, a, b: Locals, agree: LocalsAgree(l, a, b), ok: p.accepts(l) = True,
+    x: NodesHold(eval_nodes(p.before, a.words), p.before), y: NodesHold(eval_nodes(p.after, b.words), p.after),
+    w, id: Nat, has: l.has(w, id) = True):
+    eval_nodes(p.after, b.words)(w, id) = eval_nodes(p.before, a.words)(w, id) {
+    let xs = nodes_writes(p.before);
+    let ys = nodes_writes(p.after);
+    let both = outputs_ok(l, p.outputs, xs) && outputs_ok(l, p.outputs, ys);
+    let i = Bool::and_true_parts(inputs_ok(l, xs, p.inputs), inputs_ok(l, ys, p.inputs) && both, ok);
+    let k = Bool::and_true_parts(inputs_ok(l, ys, p.inputs), both, i.right);
+    let o = Bool::and_true_parts(outputs_ok(l, p.outputs, xs), outputs_ok(l, p.outputs, ys), k.right);
+    let v = eval_nodes(p.before, a.words);
+    let u = eval_nodes(p.after, b.words);
+    let outputs = p.prove(v, u, x, y, input_words(l, p.before, p.after, a, b, agree, p.inputs, i.left, k.left));
+    let result = λ (h: (w = 64) ∧ (word_in(id, p.outputs) = True)) =>
+        j(sym(h.left), λ n _ => u(n, id) = v(n, id), same_word(p.outputs, v, u, id, outputs, h.right));
+    match outside_or_output(l, p.outputs, w, id, has, xs, o.left) {
+        Inr(out) => result(out),
+        Inl(old) => match outside_or_output(l, p.outputs, w, id, has, ys, o.right) {
+            Inr(out) => result(out),
+            Inl(new) => trans(eval_nodes_frame(p.after, [], b.words, w, id, new),
+                trans(agree.words(w, id, has), sym(eval_nodes_frame(p.before, [], a.words, w, id, old)))),
+        },
+    }
+}
+
+// Patches can reschedule a definition past higher numbered ones.
+// Check just the short window, comparing ids with Nat::same so that
+// the cost does not grow with the ids of the containing routine.
+fn separate_ids(xs, ys: List<Nat>) → Bool {
+    match ys { Nil => True, Cons(y, rest) => missing(y, xs) && separate_ids(xs, rest) }
+}
+
+theorem separate_sound(xs, ys: List<Nat>): separate_ids(xs, ys).IsTrue() → disjoint(xs, ys).IsTrue() {
+    match ys {
+        Nil => λ _ => trivial,
+        Cons(y, rest) => λ h => {
+            let both = Bool::is_true_and(missing(y, xs), separate_ids(xs, rest), h);
+            Bool::is_true_and_intro(absent(y, xs), disjoint(xs, rest), missing_absent(y, xs, both.left), separate_sound(xs, rest, both.right))
+        },
+    }
+}
+
+fn single_assignment(xs: List<Node>) → Bool {
+    match xs {
+        Nil => True,
+        Cons(n, rest) => missing(node_output(n).id, n.reads()) &&
+            (separate_ids(nodes_writes(rest), n.mentions()) && single_assignment(rest)),
+    }
+}
+
+theorem single_assignment_sound(xs: List<Node>): single_assignment(xs).IsTrue() → nodes_evaluable(xs).IsTrue() {
+    match xs {
+        Nil => λ _ => trivial,
+        Cons(n, rest) => λ h => {
+            let writes = nodes_writes(rest);
+            let fresh = missing(node_output(n).id, n.reads());
+            let parts = Bool::is_true_and(fresh, separate_ids(writes, n.mentions()) && single_assignment(rest), h);
+            let tail = Bool::is_true_and(separate_ids(writes, n.mentions()), single_assignment(rest), parts.right);
+            Bool::is_true_and_intro(absent(node_output(n).id, n.reads()), disjoint(writes, n.mentions()) && nodes_evaluable(rest),
+                missing_absent(node_output(n).id, n.reads(), parts.left),
+                Bool::is_true_and_intro(disjoint(writes, n.mentions()), nodes_evaluable(rest),
+                    separate_sound(writes, n.mentions(), tail.left), single_assignment_sound(rest, tail.right)))
+        },
+    }
+}
+
+fn words_ok(xs: List<Node>) → Bool { nodes_pure(xs) && (nodes_total(xs) && single_assignment(xs)) }
+
+theorem evaluated_holds(xs: List<Node>, v: Valuation(), ok: words_ok(xs) = True): NodesHold(eval_nodes(xs, v), xs) {
+    let h = Bool::and_true_parts(nodes_pure(xs), nodes_total(xs) && single_assignment(xs), ok);
+    let p = Bool::and_true_parts(nodes_total(xs), single_assignment(xs), h.right);
+    eval_nodes_holds(xs, [], single_assignment_sound(xs, Bool::is_true_of_eq(p.right)), v, eval_nodes(xs, v), λ _ _ _ => refl,
+        nodes_total_defined(xs, [], Bool::is_true_of_eq(p.left), v))
+}
+
+fn evaluated(xs: List<Node>, c: Config) → Config {
+    Config(Locals(eval_nodes(xs, c.locals.words), c.locals.refs), c.memory, c.io)
+}
+
+theorem computes_run(xs: List<Node>, blocks: Blocks): nodes_pure(xs) = True → nodes_total(xs) = True → (c: Config) →
+    run_instrs(blocks, computes(xs), c) = Some(evaluated(xs, c)) {
+    match xs {
+        Nil => λ _ _ _ => refl,
+        Cons(n, rest) => λ pure total c => {
+            let p = Bool::and_true_parts(n.pure(), nodes_pure(rest), pure);
+            let t = Bool::and_true_parts(n.total(), nodes_total(rest), total);
+            j(sym(compute_step(n, blocks, c, p.left, t.left)), λ o _ => o.and_then(λ (d: Config) => run_instrs(blocks, computes(rest), d)) = Some(evaluated(Cons(n, rest), c)),
+                computes_run(rest, blocks, p.right, t.right, computed(n, c)))
+        },
+    }
+}
+
+theorem evaluates(xs: List<Node>, blocks: Blocks, ok: words_ok(xs) = True, c: Config):
+    run_instrs(blocks, computes(xs), c) = Some(evaluated(xs, c)) {
+    let h = Bool::and_true_parts(nodes_pure(xs), nodes_total(xs) && single_assignment(xs), ok);
+    computes_run(xs, blocks, h.left, Bool::and_true_parts(nodes_total(xs), single_assignment(xs), h.right).left, c)
+}
+
+theorem WordPatch::sound(self p: WordPatch, l: Live, ok: p.accepts(l) = True,
+    x: words_ok(p.before) = True, y: words_ok(p.after) = True): LeafSim(l, computes(p.before), computes(p.after)) {
+    λ blocks a b agree => {
+        let same: ConfigAgree(l, evaluated(p.before, a), evaluated(p.after, b)) = ConfigAgree(
+            LocalsAgree(p.frame(l, a.locals, b.locals, agree.locals, ok, evaluated_holds(p.before, a.locals.words, x),
+                evaluated_holds(p.after, b.locals.words, y)), agree.locals.refs), agree.memory, agree.io);
+        rewrite evaluates(p.before, blocks, x, a), evaluates(p.after, blocks, y, b);
+        same
+    }
+}
+
+// A recognizer can propose a patch at any instruction. It need not
+// prove it matched the input. Check the actual prefix, including all
+// widths, constants and repeated operands, before using its theorem.
+record WordPass { recognize: List<Instr> → Option<WordPatch> }
+
+record Window(xs: List<Instr>) {
+    left: List<Instr>,
+    patch: WordPatch,
+    right: List<Instr>,
+    found: xs = left ++ (computes(patch.before) ++ right),
+}
+
+fn starts_with(ns: List<Node>, xs: List<Instr>) → Option<Exists<List<Instr>>(λ tail => xs = computes(ns) ++ tail)> {
+    match ns {
+        Nil => Some(Exists(xs, refl)),
+        Cons(n, more) => match xs {
+            Cons(Compute(k), rest) => match eq: k.same(n) {
+                False => None,
+                True => match starts_with(more, rest) {
+                    None => None,
+                    Some(t) => Some(Exists(t.witness, eq2(λ (a: Node) (b: List<Instr>) => Cons(Compute(a), b), k.same_sound(n, eq), t.proof))),
+                },
+            },
+            _ => None,
+        },
+    }
+}
+
+fn try_words(passes: List<WordPass>, xs: List<Instr>) → Option<Window(xs)> {
+    match passes {
+        Nil => None,
+        Cons(pass, more) => match pass.recognize(xs) {
+            None => try_words(more, xs),
+            Some(p) => match starts_with(p.before, xs) {
+                None => try_words(more, xs),
+                Some(t) => Some(Window([], p, t.witness, t.proof)),
+            },
+        },
+    }
+}
+
+fn window(passes: List<WordPass>, xs: List<Instr>) → Option<Window(xs)> {
+    match xs {
+        Nil => None,
+        Cons(x, rest) => match try_words(passes, Cons(x, rest)) {
+            Some(w) => Some(w),
+            None => match window(passes, rest) {
+                None => None,
+                Some(w) => Some(Window(Cons(x, w.left), w.patch, w.right, cong_fn(λ (ys: List<Instr>) => Cons(x, ys), w.found))),
+            },
+        },
+    }
+}
+
+theorem leaf_then(l: Live, a, b, c, d: List<Instr>, first: LeafSim(l, a, b), next: LeafSim(l, c, d)): LeafSim(l, a ++ c, b ++ d) {
+    λ blocks x y agree => {
+        rewrite run_instrs_append(blocks, a, c, x), run_instrs_append(blocks, b, d, y);
+        related_then(config_agree(l), config_agree(l), first(blocks, x, y, agree), λ u v h => next(blocks, u, v, h))
+    }
+}
+
+record BodyEdit(old: Body, l: Live) {
+    body: Body,
+    sound: old.Sim(l, body),
+}
+
+// Only compute liveness and check the proposed edits if a recognizer
+// found something. Views internal to the patch may change. A use of
+// one outside the patch puts it back in the live set.
+record Proposal(old: Body) {
+    changed: Bool,
+    needs: List<View>,
+    check: (l: Live) → Option<BodyEdit(old, l)>,
+}
+
+fn patch_reads(xs: List<Instr>) → List<View> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => x.demands() ++ match x {
+            Compute(n) => node_demands(n, node_output(n).width) ++ patch_reads(rest),
+            _ => patch_reads(rest),
+        },
+    }
+}
+
+fn propose_leaf(passes: List<WordPass>, xs: List<Instr>) → Proposal(Leaf(xs)) {
+    match window(passes, xs) {
+        None => Proposal(False, patch_reads(xs), λ l => match c: instrs_closed(xs, l) {
+            False => None,
+            True => Some(BodyEdit(Leaf(xs), Exists(xs, ⟨refl, leaf_sim_same(l, xs, c)⟩))),
+        }),
+        Some(w) => {
+            let p = w.patch;
+            let next = w.left ++ (computes(p.after) ++ w.right);
+            Proposal(True, patch_reads(w.left) ++ (p.inputs.map(λ (i: Nat) => View(64, i)) ++ patch_reads(w.right)), λ l =>
+                match ok: p.accepts(l) {
+                    False => None,
+                    True => match x: words_ok(p.before) {
+                        False => None,
+                        True => match y: words_ok(p.after) {
+                            False => None,
+                            True => match a: instrs_closed(w.left, l) {
+                                False => None,
+                                True => match b: instrs_closed(w.right, l) {
+                                    False => None,
+                                    True => {
+                                        let proof = leaf_then(l, w.left, w.left, computes(p.before) ++ w.right, computes(p.after) ++ w.right,
+                                            leaf_sim_same(l, w.left, a), leaf_then(l, computes(p.before), computes(p.after), w.right, w.right,
+                                                p.sound(l, ok, x, y), leaf_sim_same(l, w.right, b)));
+                                        Some(BodyEdit(Leaf(next), Exists(next, ⟨refl, j(sym(w.found), λ old _ => LeafSim(l, old, next), proof)⟩)))
+                                    },
+                                },
+                            },
+                        },
+                    },
+                })
+        },
+    }
+}
+
+fn Body::propose(self old: Body, passes: List<WordPass>) → Proposal(old) {
+    match old {
+        Leaf(xs) => propose_leaf(passes, xs),
+        Seq(first, rest) => {
+            let a = first.propose(passes);
+            let b = rest.propose(passes);
+            Proposal(a.changed || b.changed, a.needs ++ b.needs, λ l =>
+                a.check(l).and_then(λ u => b.check(l).map(λ v => BodyEdit(Seq(u.body, v.body),
+                    Exists(u.body, Exists(v.body, ⟨Inl(refl), ⟨u.sound, v.sound⟩⟩))))))
+        },
+        Branch(bit, yes, no) => {
+            let a = yes.propose(passes);
+            let b = no.propose(passes);
+            Proposal(a.changed || b.changed, Cons(View(1, bit), a.needs ++ b.needs), λ l => match h: l.has(1, bit) {
+                False => None,
+                True => a.check(l).and_then(λ u => b.check(l).map(λ v => BodyEdit(Branch(bit, u.body, v.body),
+                    Exists(u.body, Exists(v.body, ⟨refl, ⟨h, ⟨u.sound, v.sound⟩⟩⟩))))),
+            })
+        },
+        Loop(inputs, parameters, inner, outputs) => {
+            let a = inner.propose(passes);
+            Proposal(a.changed, word_views(inputs) ++ (inner.turn_views() ++ a.needs), λ l => match i: l.covers(word_views(inputs)) {
+                False => None,
+                True => match t: l.covers(inner.turn_views()) {
+                    False => None,
+                    True => a.check(l).map(λ v => BodyEdit(Loop(inputs, parameters, v.body, outputs),
+                        Exists(v.body, ⟨refl, ⟨i, ⟨t, Exists(v.body, ⟨v.sound, v.body.unchanged().proof⟩)⟩⟩⟩))),
+                },
+            })
+        },
+        Call(f, args, results) => Proposal(False, word_views(args), λ l => match h: l.covers(word_views(args)) {
+            False => None, True => Some(BodyEdit(Call(f, args, results), ⟨refl, h⟩)),
+        }),
+        Sys(call) => Proposal(False, call.demands(), λ l => match h: l.covers(call.demands()) {
+            False => None, True => Some(BodyEdit(Sys(call), ⟨refl, h⟩)),
+        }),
+        Exit(status) => Proposal(False, [View(64, status)], λ l => match h: l.has(64, status) {
+            False => None, True => Some(BodyEdit(Exit(status), ⟨refl, h⟩)),
+        }),
+        Again(args) => Proposal(False, [], λ _ => Some(BodyEdit(Again(args), refl))),
+        Leave(done) => Proposal(False, [], λ _ => Some(BodyEdit(Leave(done), refl))),
+    }
+}
+
+record RoutineEdit(r: Routine) { body: Body, live: Live, covered: live.covers(word_views(r.results)) = True, proof: r.body.Sim(live, body) }
+
+fn Routine::try_words(self r: Routine, passes: List<WordPass>) → Option<RoutineEdit(r)> {
+    let p = r.body.propose(passes);
+    match p.changed {
+        False => None,
+        True => {
+            let l = Live::indexed(word_views(r.results) ++ p.needs);
+            match c: l.covers(word_views(r.results)) {
+                False => None,
+                True => p.check(l).map(λ v => RoutineEdit(v.body, l, c, v.sound)),
+            }
+        },
+    }
+}
+
+fn Routine::patched(self r: Routine, passes: List<WordPass>) → Routine {
+    match r.try_words(passes) {
+        None => r,
+        Some(e) => Routine(r.parameters, e.body, r.results),
+    }
+}
+
+fn patched_routines(rs: List<Routine>, passes: List<WordPass>) → List<Routine> {
+    match rs { Nil => Nil, Cons(r, rest) => Cons(r.patched(passes), patched_routines(rest, passes)) }
+}
+
+theorem Routine::patched_sim(self r: Routine, passes: List<WordPass>): r.Sim(r.patched(passes)) {
+    match r.try_words(passes) as λ x => r.Sim(match x { None => r, Some(e) => Routine(r.parameters, e.body, r.results) }) {
+        None => replay_routines_sound([], [r], routines_kept([r]), [r], replay_routines_kept([], [r])).left,
+        Some(e) => Exists(e.live, Exists(e.body, ⟨refl, ⟨e.covered, r.body.runs_alike(e.live, e.body, e.proof)⟩⟩)),
+    }
+}
+
+theorem patched_sim_all(rs: List<Routine>, passes: List<WordPass>): RoutinesSim(rs, patched_routines(rs, passes)) {
+    match rs { Nil => trivial, Cons(r, rest) => ⟨r.patched_sim(passes), patched_sim_all(rest, passes)⟩ }
+}
