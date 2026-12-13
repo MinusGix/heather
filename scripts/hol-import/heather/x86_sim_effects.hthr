@@ -34,7 +34,11 @@
 //   Heather's and then cased on. A 64-bit shift's carry is one bit read
 //   through a shift by any count (x86_sim_flags' `bit_at_shift_*`); the
 //   32-bit values follow by induction on the count, and a rotate is the
-//   shift pair.
+//   shift pair;
+// - the extensions (`ExtendRex`, `ExtendLow`, `Movsxd`), through one core
+//   over the generated MOVX (`movx_simulated`) given Heather's source and
+//   the generated read of it, a legacy high byte (AH to BH) included; and
+//   LEA, by the address shape (`sq_lea_address`).
 import logic;
 import bool;
 import nat;
@@ -1330,4 +1334,256 @@ theorem shift32_simulated<Mh, G, M, P, X>(op: Rot32Op, d: Reg32, count: Count32,
         Shr32 => shift32_by_simulated(Shr32, SqSHR, d, count, refl, sq_shr32_value, ops, laws, cpu, access, data, writes),
         Sar32 => shift32_by_simulated(Sar32, SqSAR, d, count, refl, sq_sar32_value, ops, laws, cpu, access, data, writes),
     }
+}
+
+// ---------------------------------------------------------------------------
+// Extensions (MOVZX, MOVSX, MOVSXD): the generated MOVX reads its source at
+// its width, extends it, masks to the destination's and writes; the flags
+// are kept.
+
+fn sq_movx_value(signed: Bool, dsz, ssz: SqSize, v: BitVec(64)) → BitVec(64) {
+    (if signed { sq_sign_extend(ssz, v) } else { v }).band(sq_size_mask(dsz))
+}
+
+// The generated MOVX once its source read is known.
+theorem sq_movx_reads<G, M, P, X>(ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, u: SqEflags, signed: Bool, dsz, ssz: SqSize,
+    d: Gpr, src: SqRm, len: Nat, s: SqX86Machine<G, M, P, X>, v: BitVec(64), reads: sq_read_operand(ops, ssz, s, len, src) = Some(v)):
+    sq_execute_with(ops, cpu, u, SqMovx(signed, dsz, ssz, d.sq(), src), len, s)
+        = SqNext(sq_register_next(ops, True, d, len, s,
+            Pair(sq_merge_reg(dsz, ops.get_reg(s.regs)(d.sq()), sq_movx_value(signed, dsz, ssz, v)), s.flags)))
+{
+    cong_fn(λ (o: Option<BitVec(64)>) => match o {
+        None => SqFault(SqLoad),
+        Some(w) => SqNext(sq_register_next(ops, True, d, len, s,
+            Pair(sq_merge_reg(dsz, ops.get_reg(s.regs)(d.sq()), sq_movx_value(signed, dsz, ssz, w)), s.flags))),
+    }, reads)
+}
+
+// The values, each spelled as `bv_decide` reads it (`sq_sign_extend` at 8,
+// 16 and 32 bits is the truncation sign-extended, by conversion).
+theorem sq_zext8_64(x: BitVec(64)): x.band(255).band(18446744073709551615) = x.truncate(8, 56).zero_extend(56) { by bv_decide() }
+theorem sq_zext8_32(x: BitVec(64)): x.band(255).band(4294967295).band(4294967295) = x.truncate(8, 56).zero_extend(56) { by bv_decide() }
+theorem sq_zext16_64(x: BitVec(64)): x.band(65535).band(18446744073709551615) = x.truncate(16, 48).zero_extend(48) { by bv_decide() }
+theorem sq_zext16_32(x: BitVec(64)): x.band(65535).band(4294967295).band(4294967295) = x.truncate(16, 48).zero_extend(48) { by bv_decide() }
+theorem sq_sext8_64(x: BitVec(64)):
+    x.band(255).truncate(8, 56).sign_extend(56).band(18446744073709551615) = x.truncate(8, 56).sign_extend(56) { by bv_decide() }
+theorem sq_sext8_32(x: BitVec(64)):
+    x.band(255).truncate(8, 56).sign_extend(56).band(4294967295).band(4294967295) = x.truncate(8, 56).sign_extend(24).zero_extend(32)
+{
+    by bv_decide()
+}
+theorem sq_sext16_64(x: BitVec(64)):
+    x.band(65535).truncate(16, 48).sign_extend(48).band(18446744073709551615) = x.truncate(16, 48).sign_extend(48) { by bv_decide() }
+theorem sq_sext16_32(x: BitVec(64)):
+    x.band(65535).truncate(16, 48).sign_extend(48).band(4294967295).band(4294967295) = x.truncate(16, 48).sign_extend(16).zero_extend(32)
+{
+    by bv_decide()
+}
+theorem sq_sext32_64(x: BitVec(64)):
+    x.band(4294967295).truncate(32, 32).sign_extend(32).band(18446744073709551615) = x.truncate(32, 32).sign_extend(32) { by bv_decide() }
+
+theorem sq_extend_value(kind: ExtendKind, wide: Bool, o, x: BitVec(64)):
+    sq_merge_reg(sq_width(wide), o, sq_movx_value(kind.signs(), sq_width(wide), kind.width(), x.band(sq_size_mask(kind.width()))))
+        = extend_value(kind, wide, x)
+{
+    match kind {
+        ZeroByte => match wide { True => sq_zext8_64(x), False => sq_zext8_32(x) },
+        ZeroWord => match wide { True => sq_zext16_64(x), False => sq_zext16_32(x) },
+        SignByte => match wide { True => sq_sext8_64(x), False => sq_sext8_32(x) },
+        SignWord => match wide { True => sq_sext16_64(x), False => sq_sext16_32(x) },
+    }
+}
+
+theorem sq_movsxd_value(o, x: BitVec(64)):
+    sq_merge_reg(SqS64, o, sq_movx_value(True, SqS64, SqS32, x.band(sq_size_mask(SqS32)))) = low32(x).sign_extend(32)
+{
+    sq_sext32_64(x)
+}
+
+// A legacy high byte (AH, CH, DH, BH): the generated read shifts the
+// register right by 8 and masks; Heather's source is the byte zero-extended.
+theorem sq_high_byte(x: BitVec(64)): x.shift_right(8).band(255) = x.drop_low(8, 56).truncate(8, 48).zero_extend(56).band(255) {
+    by bv_decide()
+}
+
+// One core for every extension: Heather writes `value` of its source, and
+// the generated read of `src` is that source masked to `ssz`.
+theorem movx_simulated<Mh, G, M, P, X>(instruction: Instruction, signed: Bool, dsz, ssz: SqSize, d: Gpr, src: SqRm,
+    read: FormEmitted(EmitOrdinary(instruction)).sq() = Some(SqMovx(signed, dsz, ssz, d.sq(), src)),
+    source: Gprs → BitVec(64), value: BitVec(64) → BitVec(64),
+    effect: (g: Gprs) → (f: Flags) → execute_register(instruction, g, f) = RegisterEffect(written_if(True, d, value(source(g)), g), f),
+    values: (o, x: BitVec(64)) → sq_merge_reg(dsz, o, sq_movx_value(signed, dsz, ssz, x.band(sq_size_mask(ssz)))) = value(x),
+    ops: SqX86Storage<G, M, P, X>, laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu,
+    access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>,
+    reads: (h: MachineState<Mh>) → (s: SqX86Machine<G, M, P, X>) → SqAgree<Mh, G, M, P, X>(ops, access, data, h, s) →
+        sq_read_operand(ops, ssz, s, canonical_bytes(instruction).len(), src) = Some(source(h.gprs).band(sq_size_mask(ssz)))):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(instruction)))
+{
+    ordinary_register_simulated(instruction, SqMovx(signed, dsz, ssz, d.sq(), src), read,
+        ops, laws, cpu, access, data, writes,
+        λ h s agree _ u => {
+            let x = source(h.gprs);
+            let o = ops.get_reg(s.regs)(d.sq());
+            RegisterMatched(w := True, d := d, v := value(x), hflags := h.flags,
+                p := Pair(sq_merge_reg(dsz, o, sq_movx_value(signed, dsz, ssz, x.band(sq_size_mask(ssz)))), s.flags),
+                effect := effect(h.gprs, h.flags),
+                executes := sq_movx_reads(ops, cpu, u, signed, dsz, ssz, d, src, canonical_bytes(instruction).len(), s,
+                    x.band(sq_size_mask(ssz)), reads(h, s, agree)),
+                value := values(o, x), flags := agree.flags)
+        })
+}
+
+// A register source, read at any width.
+theorem sq_reads_reg<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>,
+    sz: SqSize, len: Nat, r: Gpr, h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s)):
+    sq_read_operand(ops, sz, s, len, SqRmReg(r.sq())) = Some(read_gpr(r, h.gprs).band(sq_size_mask(sz)))
+{
+    cong_fn(λ (y: BitVec(64)) => Some(y.band(sq_size_mask(sz))), agree.regs(r))
+}
+
+// A legacy high byte of `r`.
+theorem sq_reads_high<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>,
+    len: Nat, r: Gpr, i: BitVec(2), index: BitVec::widen_bits(4, 2, i, False) = r.sq(),
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s)):
+    sq_read_operand(ops, SqS8, s, len, SqRmHigh(i)) = Some(high8(read_gpr(r, h.gprs)).zero_extend(56).band(255))
+{
+    let x = read_gpr(r, h.gprs);
+    trans(cong_fn(λ (y: BitVec(64)) => Some(y.shift_right(8).band(255)),
+            trans(cong_fn(λ (b: BitVec(4)) => ops.get_reg(s.regs)(b), index), agree.regs(r))),
+        cong_fn(λ (y: BitVec(64)) => Some(y), sq_high_byte(x)))
+}
+
+theorem extend_rex_simulated<Mh, G, M, P, X>(kind: ExtendKind, wide: Bool, d, src: Gpr, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(ExtendRex(kind, wide, d, src))))
+{
+    movx_simulated(ExtendRex(kind, wide, d, src), kind.signs(), sq_width(wide), kind.width(), d, SqRmReg(src.sq()), refl,
+        λ g => read_gpr(src, g), λ x => extend_value(kind, wide, x), λ _ _ => refl,
+        λ o x => sq_extend_value(kind, wide, o, x), ops, laws, cpu, access, data, writes,
+        λ h s agree => sq_reads_reg(ops, access, data, kind.width(), canonical_bytes(ExtendRex(kind, wide, d, src)).len(), src, h, s, agree))
+}
+
+theorem movsxd_simulated<Mh, G, M, P, X>(d, src: Gpr, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(Movsxd(d, src))))
+{
+    movx_simulated(Movsxd(d, src), True, SqS64, SqS32, d, SqRmReg(src.sq()), refl,
+        λ g => read_gpr(src, g), λ x => low32(x).sign_extend(32), λ _ _ => refl,
+        sq_movsxd_value, ops, laws, cpu, access, data, writes,
+        λ h s agree => sq_reads_reg(ops, access, data, SqS32, canonical_bytes(Movsxd(d, src)).len(), src, h, s, agree))
+}
+
+// Without a REX the byte sources EAX to EBX are AL to BL, and ESP to EDI
+// are AH to BH (`legacy_source`).
+theorem sq_reads_legacy<Mh, G, M, P, X>(kind: ExtendKind, src: Gpr32Low, ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>,
+    data: ByteReadAccess<Mh>, len: Nat, h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s)):
+    sq_read_operand(ops, kind.width(), s, len, kind.low_source(src))
+        = Some(legacy_source(kind, src, h.gprs).band(sq_size_mask(kind.width())))
+{
+    let byte: (sq_read_operand(ops, SqS8, s, len, src.sq_byte()) = Some(legacy_source(ZeroByte, src, h.gprs).band(255))) = match src {
+        Eax => sq_reads_reg(ops, access, data, SqS8, len, Rax, h, s, agree),
+        Ecx => sq_reads_reg(ops, access, data, SqS8, len, Rcx, h, s, agree),
+        Edx => sq_reads_reg(ops, access, data, SqS8, len, Rdx, h, s, agree),
+        Ebx => sq_reads_reg(ops, access, data, SqS8, len, Rbx, h, s, agree),
+        Esp => sq_reads_high(ops, access, data, len, Rax, BitVec::ofNat(0), refl, h, s, agree),
+        Ebp => sq_reads_high(ops, access, data, len, Rcx, BitVec::ofNat(1), refl, h, s, agree),
+        Esi => sq_reads_high(ops, access, data, len, Rdx, BitVec::ofNat(2), refl, h, s, agree),
+        Edi => sq_reads_high(ops, access, data, len, Rbx, BitVec::ofNat(3), refl, h, s, agree),
+    };
+    match kind {
+        ZeroByte => byte,
+        SignByte => byte,
+        ZeroWord => sq_reads_reg(ops, access, data, SqS16, len, src.gpr(), h, s, agree),
+        SignWord => sq_reads_reg(ops, access, data, SqS16, len, src.gpr(), h, s, agree),
+    }
+}
+
+theorem extend_low_simulated<Mh, G, M, P, X>(kind: ExtendKind, d, src: Gpr32Low, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(ExtendLow(kind, d, src))))
+{
+    movx_simulated(ExtendLow(kind, d, src), kind.signs(), SqS32, kind.width(), d.gpr(), kind.low_source(src), refl,
+        λ g => legacy_source(kind, src, g), λ x => extend_value(kind, False, x), λ _ _ => refl,
+        λ o x => sq_extend_value(kind, False, o, x), ops, laws, cpu, access, data, writes,
+        λ h s agree => sq_reads_legacy(kind, src, ops, access, data, canonical_bytes(ExtendLow(kind, d, src)).len(), h, s, agree))
+}
+
+// ---------------------------------------------------------------------------
+// LEA: the generated address `base + index << scale + displacement`, with
+// zero for an absent index, written whole; the flags are kept.
+
+// The generated index term.
+fn sq_index_value<G, M, P, X>(ops: SqX86Storage<G, M, P, X>, s: SqX86Machine<G, M, P, X>, index: Option<BitVec(4)>,
+    scale: BitVec(2)) → BitVec(64)
+{
+    match index { None => (0: BitVec(64)), Some(i) => sq_read_reg(ops, s, i).shift_left(scale.toNat()) }
+}
+
+theorem Scale::sq_shift(self scale: Scale): scale.sq().toNat() = scale.shift() { match scale { _ => refl } }
+
+// RSP as an index is no index, in both.
+theorem sq_lea_index<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s),
+    index: Gpr, scale: Scale):
+    sq_index_value(ops, s, sq_index(index), scale.sq()) = lea_index(index, scale, h.gprs)
+{
+    let step = λ (r: Gpr) => trans(cong_fn(λ (y: BitVec(64)) => y.shift_left(scale.sq().toNat()), agree.regs(r)),
+        cong_fn(λ (n: Nat) => read_gpr(r, h.gprs).shift_left(n), scale.sq_shift()));
+    match index {
+        Rax => step(Rax), Rcx => step(Rcx), Rdx => step(Rdx), Rbx => step(Rbx), Rsp => refl, Rbp => step(Rbp),
+        Rsi => step(Rsi), Rdi => step(Rdi), R8 => step(R8), R9 => step(R9), R10 => step(R10), R11 => step(R11),
+        R12 => step(R12), R13 => step(R13), R14 => step(R14), R15 => step(R15),
+    }
+}
+
+theorem sq_lea_address<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>,
+    h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s),
+    len: Nat, address: LeaAddress):
+    sq_address_of(ops, s, len, sq_address_offset(address.sq())) = lea_value(address, h.gprs)
+{
+    let g = h.gprs;
+    match address {
+        SibPlain(base, index, scale) => {
+            let ix = sq_index_value(ops, s, sq_index(index), scale.sq());
+            trans(BitVec::add_zero(64, ops.get_reg(s.regs)(base.gpr().sq()).add(ix)),
+                trans(cong_fn(λ (y: BitVec(64)) => y.add(ix), agree.regs(base.gpr())),
+                    cong_fn(λ (z: BitVec(64)) => read_gpr(base.gpr(), g).add(z), sq_lea_index(ops, access, data, h, s, agree, index, scale))))
+        },
+        SibDisp8(base, index, scale, d) => {
+            let ix = sq_index_value(ops, s, sq_index(index), scale.sq());
+            trans(cong_fn(λ (y: BitVec(64)) => y.add(ix).add(d.sign_extend(56)), agree.regs(base)),
+                cong_fn(λ (z: BitVec(64)) => read_gpr(base, g).add(z).add(d.sign_extend(56)),
+                    sq_lea_index(ops, access, data, h, s, agree, index, scale)))
+        },
+        SibDisp32(base, index, scale, d) => {
+            let ix = sq_index_value(ops, s, sq_index(index), scale.sq());
+            trans(cong_fn(λ (y: BitVec(64)) => y.add(ix).add(sq_disp32(d)), agree.regs(base)),
+            trans(cong_fn(λ (z: BitVec(64)) => read_gpr(base, g).add(z).add(sq_disp32(d)),
+                    sq_lea_index(ops, access, data, h, s, agree, index, scale)),
+                cong_fn(λ (z: BitVec(64)) => read_gpr(base, g).add(lea_index(index, scale, g)).add(z), sq_disp32_value(d))))
+        },
+        BaseDisp8(base, d) =>
+            cong_fn(λ (y: BitVec(64)) => y.add(d.sign_extend(56)),
+                trans(BitVec::add_zero(64, ops.get_reg(s.regs)(base.gpr().sq())), agree.regs(base.gpr()))),
+        BaseDisp32(base, d) =>
+            trans(cong_fn(λ (y: BitVec(64)) => y.add(sq_disp32(d)),
+                    trans(BitVec::add_zero(64, ops.get_reg(s.regs)(base.gpr().sq())), agree.regs(base.gpr()))),
+                cong_fn(λ (z: BitVec(64)) => read_gpr(base.gpr(), g).add(z), sq_disp32_value(d))),
+    }
+}
+
+theorem lea_simulated<Mh, G, M, P, X>(d: Gpr, address: LeaAddress, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(Lea(d, address))))
+{
+    ordinary_register_simulated(Lea(d, address), SqLea(SqS64, d.sq(), address.sq()), refl,
+        ops, laws, cpu, access, data, writes,
+        λ h s agree _ u => {
+            let len = canonical_bytes(Lea(d, address)).len();
+            let a = sq_address_of(ops, s, len, sq_address_offset(address.sq()));
+            RegisterMatched(w := True, d := d, v := lea_value(address, h.gprs), hflags := h.flags,
+                p := Pair(a.band(sq_size_mask(SqS64)), s.flags), effect := refl, executes := refl,
+                value := trans(BitVec::band_all_ones_r(64, a), sq_lea_address(ops, access, data, h, s, agree, len, address)),
+                flags := agree.flags)
+        })
 }
