@@ -282,6 +282,14 @@ fn levenshtein_minimum_and_native_byte_distances() {
     // masks still needs the loop test and one short-table fallback.
     let cert = std::fs::read_to_string(dir.join("masks_certificate.hthr")).unwrap();
     assert_eq!(cert.matches("bytes_level::Branch(").count(), 2);
+    // Stable library slots (function_ir_rules::library). Require both
+    // rewrites in the certified loop, including the one inside distance.
+    for name in ["scan", "distance"] {
+        let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
+        for (slot, rule) in [(46, "xor_or_mask"), (47, "masked_add_carries")] {
+            assert!(cert.contains(&format!("Edit::Rule({slot},")), "{name} did not use {rule}");
+        }
+    }
     for name in ["distance", "row_distance", "masks", "scan"] {
         let assembly = std::fs::read_to_string(dir.join(format!("{name}.s"))).unwrap();
         assert!(assembly.contains("precondition: closed"), "{assembly}");

@@ -129,6 +129,20 @@ static void short_tables(void) {
             fprintf(stderr, "wrong mask update at table length %u\n", n);
             exit(1);
         }
+
+        // Unrepresented pattern bytes cannot match anything. Use a
+        // sentinel absent from the text for the independent row oracle.
+        // Poison the backing slots to catch a lookup past the given end.
+        const uint8_t text[] = {0, 255, 254, 1, 0, 255, 1};
+        uint8_t visible[sizeof pattern];
+        for (unsigned i = 0; i < sizeof pattern; ++i)
+            visible[i] = pattern[i] < n ? pattern[i] : 42;
+        for (unsigned k = n; k < 256; ++k) got[k] = UINT64_MAX;
+        if (scan(got, n, text, sizeof text, sizeof pattern) !=
+            reference(visible, sizeof visible, text, sizeof text)) {
+            fprintf(stderr, "wrong scan at table length %u\n", n);
+            exit(1);
+        }
     }
 }
 

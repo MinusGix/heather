@@ -9,6 +9,7 @@ import list;
 import list_words;
 import bitvec;
 import bitvec_count;
+import bv_decide;
 import bitvec_resize;
 import bitvec_nat;
 import bitvec_shift_nat;
@@ -114,6 +115,33 @@ section(pattern: List<u8>, prev: Nat → Nat, b: u8, e, x, y: u64,
 fn lookup(t: List<u64>, b: u8) → u64 { t.nth(b.as_u64().toNat()).unwrap_or(0) }
 fn Table(t: List<u64>, pattern: List<u8>) → Type { (b: u8) → EqBits(pattern, b, lookup(t, b)) }
 
+// Prove the change of polarity without opening the carry-producing
+// addition. The shift puts a zero exactly where hp inserts a one.
+theorem keep_is_complement(d, e, x, y: u64):
+    ((d | (e | x)) & y.complement()) << 1 = (((y | ((d | e) | x).complement()) << 1) | 1).complement() {
+    by bv_decide()
+}
+
+theorem plus_from_keep(v, h: u64): (v.complement() & h.complement()) = (v | h).complement() {
+    by bv_decide()
+}
+
+// Relate one actual owned step to the original column equations, for
+// arbitrary masks and state, even before assuming a valid table.
+theorem scan_step(t: List<u64>, b: u8, s: scan::State):
+    scan::step(t, s, b) = scan::State(vp(lookup(t, b), s.pos, s.neg), vn(lookup(t, b), s.pos, s.neg)) {
+    let e = lookup(t, b);
+    let x = s.pos;
+    let y = s.neg;
+    let d = ((e & x) + x).bxor(x);
+    let v = e | y;
+    let h = hp(e, x, y);
+    let mk = λ (k: u64) => scan::State(hn(e, x) | (v.complement() & k), k.complement() & v);
+    trans(cong_fn(mk, keep_is_complement(d, e, x, y)), {
+        rewrite plus_from_keep(v, h), BitVec::complement_complement(64, h);
+    })
+}
+
 theorem packed_fold(t: List<u64>, pattern, text: List<u8>, fits: pattern.len() <= 64, tab: Table(t, pattern)):
     (prev: Nat → Nat) → (s: scan::State) → Packed(pattern.len(), prev, s.pos, s.neg) →
     Packed(pattern.len(), text.foldl(advance(pattern), prev),
@@ -122,7 +150,8 @@ theorem packed_fold(t: List<u64>, pattern, text: List<u8>, fits: pattern.len() <
     match text {
         Nil => λ _ _ old => old,
         Cons(b, rest) => λ prev s old => packed_fold(t, pattern, rest, fits, tab, advance(pattern, prev, b), scan::step(t, s, b),
-            packed_step(pattern, prev, b, lookup(t, b), s.pos, s.neg, fits, tab(b), old)),
+            j(sym(scan_step(t, b, s)), λ next _ => Packed(pattern.len(), advance(pattern, prev, b), next.pos, next.neg),
+                packed_step(pattern, prev, b, lookup(t, b), s.pos, s.neg, fits, tab(b), old))),
     }
 }
 
