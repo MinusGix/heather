@@ -767,8 +767,24 @@ theorem planned_loop(r: Routine, ps: List<Place>, unguarded: Program([r]).guards
         j(sym(picked), λ choice _ => ((match choice as λ _ => Option<List<RoutinePlan>> { None => None, Some(rp) => Some([rp]) }).map(λ (rs: List<RoutinePlan>) => placed_parts(rs, [], 0)) = Some(ps)), cong_fn(λ (xs: List<Place>) => Some(xs), ps.append_nil())))
 }
 
+// Check the unsuccessful folded attempt and the successful plain
+// attempt separately so each walk has its own proof budget.
+theorem nested_folded(): join_routine(nested_yes()).plan_with(1, 6, True, True) = None { refl }
+theorem nested_plain(): join_routine(nested_yes()).plan_with(1, 6, False, True) = Some(RoutinePlan([], nested_pass_places())) { refl }
+
+theorem nested_ladder(r: Routine, p: RoutinePlan, folded: r.plan_with(1, 6, True, True) = None, plain: r.plan_with(1, 6, False, True) = Some(p)):
+    plan_ladder(r, 1, [Pair(6, True), Pair(6, False)], True) = Some(p) {
+    j(sym(folded), λ first _ => ((match first as λ _ => Option<RoutinePlan> {
+        Some(rp) => Some(rp), None => plan_ladder(r, 1, [Pair(6, False)], True),
+    }) = Some(p)),
+        j(sym(plain), λ second _ => ((match second as λ _ => Option<RoutinePlan> {
+            Some(rp) => Some(rp), None => None,
+        }) = Some(p)), refl))
+}
+
 theorem nested_pass_planned(): nested_pass_program().plan() = Some(nested_pass_places()) {
-    planned_loop(join_routine(nested_yes()), nested_pass_places(), refl, refl, refl)
+    planned_loop(join_routine(nested_yes()), nested_pass_places(), refl, refl,
+        nested_ladder(join_routine(nested_yes()), RoutinePlan([], nested_pass_places()), nested_folded(), nested_plain()))
 }
 theorem nested_pass_means(): meant(nested_pass_program(), 0, [3, 10]) = Some(137) { refl }
 theorem nested_pass_runs(): ran(nested_pass_program().lower(nested_pass_places()), 0, [3, 10]) = Some(137) { refl }
