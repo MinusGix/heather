@@ -596,7 +596,8 @@ fn {prefix}_rows(rows: List<List<Bool>>, counts: List<Nat>, f, functions: Nat) �
     match functions {{ Zero => [], Succ(k) => {prefix}_row(marks_row(rows, f), 0, lent_count(counts, f)) ++ {prefix}_rows(rows, counts, Succ(f), k) }}
 }}\n")
     } else { String::new() };
-    let text = format!("import {owner};\nimport runtime;\nimport rt;\nimport nat;\nimport list;\nimport function_ir;\n{imports}
+    let owner_surface = heather_elab::surface_module_name(owner);
+    let text = format!("import {owner_surface};\nimport runtime;\nimport rt;\nimport nat;\nimport list;\nimport function_ir;\n{imports}
 {rows}fn {prefix}_shape() → List<Nat> {{ Cons({source}::program.len(), Cons({source}::rt.params.len(), {counts}{marks})) }}
 fn {prefix}_outs() → List<Nat> {{ {source}::program.map(λ (f: Function) => f.also.len()) }}
 fn {prefix}_field_widths() → List<Nat> {{ match {source}::rt.result {{
@@ -775,7 +776,8 @@ pub(super) fn runtime_entries(elab: &Elaborator, prefix: &str, owner: &str, sour
             stores into no span (issues/linked-program-entries-limits.md)"));
     }
     let probe = format!("{prefix}_entries");
-    let text = format!("import {owner};\nimport runtime;\nimport list;\n
+    let owner_surface = heather_elab::surface_module_name(owner);
+    let text = format!("import {owner_surface};\nimport runtime;\nimport list;\n
 fn {prefix}_names() → List<Nat> {{ {source}::names }}
 fn {prefix}_taken() → List<Nat> {{ {source}::arities }}\n");
     let mut fork = elab.fork();
@@ -2266,7 +2268,7 @@ pub(super) fn owner_imports(program: &function_ir_source::ReflectedProgram) -> S
     let mut owners: Vec<&str> = program.functions.iter().filter_map(|function| function.source_name.rsplit_once("::").map(|(owner, _)| owner)).collect();
     owners.sort();
     owners.dedup();
-    owners.iter().map(|owner| format!("import {owner};\n")).collect()
+    owners.iter().map(|owner| format!("import {};\n", heather_elab::surface_module_name(owner))).collect()
 }
 
 /// The program's definitions: each function `{prefix}_fn{k}()`, the lists `{prefix}_first_{k}()` and `{prefix}_program()`.

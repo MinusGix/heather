@@ -301,7 +301,9 @@ pub(super) fn write_in(
         None => loader::load_extra_then_cached(&source, &search, IMPORTS, None).map_err(|e| e.msg)?,
     };
     let canonical = source.canonicalize().map_err(|e| format!("{}: {e}", source.display()))?;
-    let root = sources.iter().find(|m| m.path == canonical).ok_or("the source is not in its own closure")?.name.clone();
+    let root = heather_elab::surface_module_name(
+        &sources.iter().find(|m| m.path == canonical).ok_or("the source is not in its own closure")?.name,
+    );
 
     let (cache_scope, verdicts): (Option<PathBuf>, Option<Arc<heather_cache::Cache>>) = match (&cache, daemon) {
         (Some(dir), Some(d)) => {

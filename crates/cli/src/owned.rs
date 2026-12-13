@@ -328,7 +328,9 @@ fn compile_in(
         .map(|(m, &h)| (m.name.clone(), h))
         .collect();
 
-    let f = format!("{}::{}", root.name, o.function);
+    let root_surface = heather_elab::surface_module_name(&root.name);
+    let f_key = format!("{}::{}", root.name, o.function);
+    let f = format!("{root_surface}::{}", o.function);
     let names = source_params(&root.src, o.function.rsplit("::").next().unwrap());
     let mut answers = ElfAnswers::new_owned(
         o.cache.as_deref(),
@@ -336,7 +338,7 @@ fn compile_in(
         &if o.optimize { o.function.clone() } else { format!("{}\0no-optimize", o.function) },
         o.budget,
     );
-    let prefix = format!("{}_{}", root.name, o.function.replace("::", "_"));
+    let prefix = format!("{}_{}", root.name.replace('/', "_"), o.function.replace("::", "_"));
     let recheck = o.search.iter().map(|d| format!("-L {} ", d.display())).collect::<String>()
         + &format!("-L {}", o.source.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new(".")).display());
     let cert_module_name = format!("{prefix}_certificate");
@@ -389,7 +391,7 @@ fn compile_in(
             {
                 let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
                 let defs = Defs {
-                    root: &root.name,
+                    root: &root_surface,
                     schema: format!("{f}::schema"),
                     program,
                     budget: o.budget,
@@ -421,7 +423,7 @@ fn compile_in(
                 load_world(&mut world, err)?;
                 let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
                 let defs = Defs {
-                    root: &root.name,
+                    root: &root_surface,
                     schema: format!("{f}::schema"),
                     program,
                     budget: o.budget,
@@ -442,22 +444,22 @@ fn compile_in(
                 // loops, else its one function. Short-circuit absent names in
                 // O(1) via `has_global` before forking the elaborator to type-check
                 // the expected signature.
-                let names_it = |ty: &str, term: &str| {
-                    if !elab.has_global(term) {
+                let names_it = |ty: &str, suffix: &str| {
+                    if !elab.has_global(&format!("{f_key}{suffix}")) {
                         return false;
                     }
                     let mut fork = elab.fork();
-                    fork.elab_module_source("heather_owned_exists", &format!("import {};\nimport owned;\nfn e() → {ty} {{ {term} }}\n", root.name)).is_ok()
+                    fork.elab_module_source("heather_owned_exists", &format!("import {root_surface};\nimport owned;\nfn e() → {ty} {{ {f}{suffix} }}\n")).is_ok()
                 };
-                if !names_it("List<owned::TypeDesc>", &format!("{f}::schema")) {
-                    return Err(format!("`{}` is not an `owned fn` of `{}`: there is no `{f}::schema` (an `owned fn` the ownership check refused publishes nothing; `heather check` names why)",
-                        o.function, root.name));
+                if !names_it("List<owned::TypeDesc>", "::schema") {
+                    return Err(format!("`{}` is not an `owned fn` of `{root_surface}`: there is no `{f}::schema` (an `owned fn` the ownership check refused publishes nothing; `heather check` names why)",
+                        o.function));
                 }
-                let has_program = names_it("List<body::Func>", &format!("{f}::program"));
+                let has_program = names_it("List<body::Func>", "::program");
                 // Its stack arrays (owned_stack.hthr), published only where it has some.
-                let has_stack = names_it("List<Nat>", &format!("{f}::stack"));
+                let has_stack = names_it("List<Nat>", "::stack");
                 let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
-                let mut defs = Defs { root: &root.name, schema: format!("{f}::schema"), program, budget: o.budget, places: None, staging: None, pres: None,
+                let mut defs = Defs { root: &root_surface, schema: format!("{f}::schema"), program, budget: o.budget, places: None, staging: None, pres: None,
                     plans: None, optimize: o.optimize, arena: image::arena_code(o.arena), allocates: false, certify: o.certify };
 
                 let probe = defs.probe();
@@ -465,7 +467,7 @@ fn compile_in(
                 probe_elab.elab_module_source(PROBE, &probe).map_err(|e| format!("the probe for `{f}` was refused (a defect of `compile-owned`):\n{}", e.render(&probe)))?;
                 let read = |reads: &function_ir_source::Reads<'_, '_>, name: &str| reads.numbers(&format!("{PROBE}::{name}")).map_err(|e| format!("reading `{name}`: {e}"));
                 let read_out = function_ir_source::with_reads(&probe_elab, |reads| -> Result<_, String> {
-                    let stack = if has_stack { reads.numbers(&format!("{f}::stack")).map_err(|e| format!("reading `{f}::stack`: {e}"))? } else { Vec::new() };
+                    let stack = if has_stack { reads.numbers(&format!("{f_key}::stack")).map_err(|e| format!("reading `{f}::stack`: {e}"))? } else { Vec::new() };
                     answers.record("oc_stack", stack.clone());
                     let bundle = read(reads, "oc_bundle")?;
                     if bundle.first() != Some(&0) { return Ok(Err(bundle)); }
@@ -613,14 +615,15 @@ fn compile_in(
                     None => {
                         load_world(&mut world, err)?;
                         let elab = world.as_mut().unwrap();
+                        let key_name = format!("{f_key}_pres_total");
                         let name = format!("{f}_pres_total");
-                        let b = if !elab.has_global(&name) {
+                        let b = if !elab.has_global(&key_name) {
                             false
                         } else {
                             let mut fork = elab.fork();
-                            fork.elab_module_source("heather_owned_pres", &format!("import {};\nimport owned;\nimport owned_spec;\nimport spec_closed;\n\
+                            fork.elab_module_source("heather_owned_pres", &format!("import {root_surface};\nimport owned;\nimport owned_spec;\nimport spec_closed;\n\
                                 theorem e(): SpecTotal(spec_tys({f}::schema), spec_strs({f}::schema), owned::program_fns({}), spec_dflt({f}::schema)) {{ {name}() }}\n",
-                                root.name, defs.program)).is_ok()
+                                defs.program)).is_ok()
                         };
                         answers.record("has_pres", vec![u64::from(b)]);
                         b
@@ -644,8 +647,8 @@ fn compile_in(
     let mut params = params;
     for (k, p) in params.iter_mut().rev().take(stack.len()).rev().enumerate() { p.name = format!("stack{k}"); }
     let routines = lowered.labels.len();
-    let _ = writeln!(out, "`{}` ({}): placed as {routines} routine{}, planned and lowered: {} bytes of code, the start code {} bytes after it (stack budget {})",
-        o.function, root.name, if routines == 1 { "" } else { "s" }, lowered.program_len, lowered.start().len(), o.budget);
+    let _ = writeln!(out, "`{}` ({root_surface}): placed as {routines} routine{}, planned and lowered: {} bytes of code, the start code {} bytes after it (stack budget {})",
+        o.function, if routines == 1 { "" } else { "s" }, lowered.program_len, lowered.start().len(), o.budget);
     let _ = writeln!(out, "signature: {signature}");
     if explaining {
         load_world(&mut world, err)?;
