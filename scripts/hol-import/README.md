@@ -75,7 +75,8 @@ tests/x86*Cases*Script.sml ──parse_cases.py──▶ cases.json ──gen_re
   form at 64 and 32 bits, MOV between registers or of an immediate, SETcc,
   CMOV, NOT, 32-bit NEG, the shifts and rotates, the extensions, LEA,
   IMUL, MUL, DIV and the bit counts (their values are in
-  `x86_sim_arith.hthr`). They live here
+  `x86_sim_arith.hthr`), the 8-bit CMP and TEST, NOP, ENDBR64 and BSWAP32:
+  every ordinary instruction (`ordinary_simulated`). They live here
   because nothing in `lib/` imports the generated models; `run check x86`
   checks them.
 

@@ -7,8 +7,9 @@
 // ripple structure: the carry into a column (`ripple_into`) is both what the
 // sum's bits XOR back to and what the low nibble's carry is.
 //
-// After them: the same identities at 32 bits, and the shift lemmas, the
-// bits through a shift by any count and the 32-bit shifts inside 64.
+// After them: the same identities at 32 bits, those 8-bit CMP and TEST
+// need at 8, and the shift lemmas, the bits through a shift by any count
+// and the 32-bit shifts inside 64.
 import logic;
 import bool;
 import nat;
@@ -288,6 +289,45 @@ theorem sq_masked_or32(a, b: BitVec(32)): a.zero_extend(32).bor(b.zero_extend(32
 theorem sq_masked_xor32(a, b: BitVec(32)): a.zero_extend(32).bxor(b.zero_extend(32)).band(sq_size_mask(SqS32)) = a.bxor(b).zero_extend(32) {
     rewrite BitVec::bxor_zero_extend(32, 32, a, b);
     sq_masked_zext32(a.bxor(b))
+}
+
+// ---------------------------------------------------------------------------
+// At 8 bits, as at 32: the generated model computes on zero-extended bytes
+// and masks the result to the low byte.
+
+theorem sq_mask8_split(): sq_size_mask(SqS8) = BitVec::all_ones(n := 8).zero_extend(56) { refl }
+theorem sq_masked_sub8(a, b: BitVec(8)): a.zero_extend(56).sub(b.zero_extend(56)).band(sq_size_mask(SqS8)) = a.sub(b).zero_extend(56) {
+    rewrite sq_mask8_split();
+    BitVec::sub_zero_extend_mask(8, 56, a, b)
+}
+theorem sq_masked_zext8(x: BitVec(8)): x.zero_extend(56).band(sq_size_mask(SqS8)) = x.zero_extend(56) {
+    rewrite sq_mask8_split(), BitVec::band_zero_extend(8, 56, x, BitVec::all_ones(n := 8)), BitVec::band_all_ones_r(8, x);
+}
+theorem sq_masked_and8(a, b: BitVec(8)): a.zero_extend(56).band(b.zero_extend(56)).band(sq_size_mask(SqS8)) = a.band(b).zero_extend(56) {
+    rewrite BitVec::band_zero_extend(8, 56, a, b);
+    sq_masked_zext8(a.band(b))
+}
+theorem sq_flag_lt8(x, y: BitVec(8)): x.zero_extend(56).unsigned_lt_bit(y.zero_extend(56)) = x.unsigned_lt_bit(y) {
+    BitVec::unsigned_lt_zero_extend(8, 56, x, y)
+}
+theorem sq_zero64_split8(): (0: BitVec(64)) = BitVec::zero(n := 8).zero_extend(56) { refl }
+theorem sq_flag_zf8(x: BitVec(8)): x.zero_extend(56).eq_bit((0: BitVec(64))) = is_zero_bits(8, x) {
+    rewrite sq_zero64_split8(), BitVec::eq_bit_zero_extend(8, 56, x, BitVec::zero());
+    BitVec::eq_zero_is_zero_bits(8, x)
+}
+theorem sq_flag_sf8(x: BitVec(8)): sq_sign_bit(SqS8, x.zero_extend(56)) = x.sign_bit() { refl }
+theorem sq_flag_pf8(x: BitVec(8)): sq_even_parity(x.zero_extend(56)) = xor_bits(8, x).not() {
+    Bool::parity8(x.bit_at(0), x.bit_at(1), x.bit_at(2), x.bit_at(3), x.bit_at(4), x.bit_at(5), x.bit_at(6), x.bit_at(7))
+}
+theorem sq_flag_af_sub8(a, b: BitVec(8)):
+    a.zero_extend(56).bxor(b.zero_extend(56).bxor(a.sub(b).zero_extend(56))).bit_at(4) = a.take_low(4, 4).borrow_sub_bit(b.take_low(4, 4)) {
+    trans(BitVec::xor_sub_bits_bit(8, a, b, False, 4, omega), sym(BitVec::borrow_bits_take_low(4, 4, a, b, False)))
+}
+theorem sq_flag_of_sub8(a, b: BitVec(8)):
+    (!sq_sign_bit(SqS8, a.zero_extend(56)).same(sq_sign_bit(SqS8, b.zero_extend(56)))
+        && !sq_sign_bit(SqS8, a.sub(b).zero_extend(56)).same(sq_sign_bit(SqS8, a.zero_extend(56))))
+        = a.signed_overflow_sub(b) {
+    Bool::overflow_sub_shape(a.bit_at(7), b.bit_at(7), a.sub(b).bit_at(7))
 }
 
 // ---------------------------------------------------------------------------

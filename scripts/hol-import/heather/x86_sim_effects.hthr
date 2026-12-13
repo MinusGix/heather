@@ -46,7 +46,10 @@
 //   and POPCNT (`BitCount`), through x86_sim_arith's values. MUL and DIV
 //   write two registers; DIV's proof uses that Heather's step did not
 //   fault, so RDX is below the divisor and the generated divide does not
-//   fault either.
+//   fault either;
+// - the 8-bit CMP and TEST (`TestRI8`, `CmpR8I`, `Byte8RR`), flags only, on
+//   bytes the generated model reads zero-extended, AH to BH included
+//   (`Reg32::sq_reads_byte`); NOP, ENDBR64 and BSWAP32.
 import logic;
 import bool;
 import nat;
@@ -1805,4 +1808,273 @@ theorem div_r_simulated<Mh, G, M, P, X>(src: Gpr, ops: SqX86Storage<G, M, P, X>,
                     Rdx, r, div_remainder(th, tl, td), same_r, t),
                 flags := sq_undefined_flags(u))
         })
+}
+
+// ---------------------------------------------------------------------------
+// The 8-bit CMP and TEST (`TestRI8`, `Byte8RR`, `CmpR8I`): flags only, of
+// two bytes read zero-extended.
+
+fn Byte8Op::value(self op: Byte8Op, a, b: BitVec(8)) → BitVec(8) { match op { Cmp8 => a.sub(b), Test8 => a.band(b) } }
+
+theorem Byte8Op::sq_writes(self op: Byte8Op): sq_writes_result(op.sq()) = False { match op { _ => refl } }
+
+theorem Byte8Op::sq_raw(self op: Byte8Op, c: Bool, a, b: BitVec(8)):
+    sq_raw_binop(c, op.sq(), a.zero_extend(56), b.zero_extend(56)).band(sq_size_mask(SqS8)) = op.value(a, b).zero_extend(56)
+{
+    match op { Cmp8 => sq_masked_sub8(a, b), Test8 => sq_masked_and8(a, b) }
+}
+
+theorem Byte8Op::sq_result(self op: Byte8Op, u: SqEflags, c: Bool, a, b: BitVec(8)):
+    sq_binop_result(u, c, SqS8, op.sq(), a.zero_extend(56), b.zero_extend(56))
+        = sq_binop_sized(u, c, SqS8, op.sq(), a.zero_extend(56), b.zero_extend(56), op.value(a, b).zero_extend(56))
+{
+    trans(sq_binop_sized_eq(u, c, SqS8, op.sq(), a.zero_extend(56), b.zero_extend(56)),
+        cong_fn(λ (r: BitVec(64)) => sq_binop_sized(u, c, SqS8, op.sq(), a.zero_extend(56), b.zero_extend(56), r),
+            op.sq_raw(c, a, b)))
+}
+
+theorem Byte8Op::sq_flags(self op: Byte8Op, u: SqEflags, c: Bool, a, b: BitVec(8)):
+    FlagsMatch(op.flags(a, b), sq_binop_result(u, c, SqS8, op.sq(), a.zero_extend(56), b.zero_extend(56)).snd)
+{
+    let raw: FlagsMatch(op.flags(a, b), sq_binop_sized(u, c, SqS8, op.sq(), a.zero_extend(56), b.zero_extend(56), op.value(a, b).zero_extend(56)).snd) =
+        match op {
+            Cmp8 => Flags::fields_eq(DefinedFlags::all(), sym(sq_flag_lt8(a, b)), sym(sq_flag_pf8(a.sub(b))),
+                sym(sq_flag_af_sub8(a, b)), sym(sq_flag_zf8(a.sub(b))), sym(sq_flag_sf8(a.sub(b))), sym(sq_flag_of_sub8(a, b))),
+            Test8 => Flags::fields_eq(DefinedFlags::but_af(), refl, sym(sq_flag_pf8(a.band(b))), refl,
+                sym(sq_flag_zf8(a.band(b))), sym(sq_flag_sf8(a.band(b))), refl),
+        };
+    j(sym(op.sq_result(u, c, a, b)), λ p _ => FlagsMatch(op.flags(a, b), p.snd), raw)
+}
+
+theorem sq_low8_masked(x: BitVec(64)): x.band(sq_size_mask(SqS8)) = low8(x).zero_extend(56) { by bv_decide() }
+theorem sq_zext8_band255(b: BitVec(8)): b.zero_extend(56).band(255) = b.zero_extend(56) { by bv_decide() }
+
+// A byte operand's generated read is Heather's byte, zero-extended: the low
+// byte of a register, or without a REX AH to BH for codes 100 to 111.
+theorem Reg32::sq_reads_byte<Mh, G, M, P, X>(self r: Reg32, ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>,
+    data: ByteReadAccess<Mh>, len: Nat, h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>, agree: SqAgree<Mh, G, M, P, X>(ops, access, data, h, s)):
+    sq_read_operand(ops, SqS8, s, len, r.sq_byte()) = Some(r.byte(h.gprs).zero_extend(56))
+{
+    let low = λ (q: Gpr) => trans(sq_reads_reg(ops, access, data, SqS8, len, q, h, s, agree),
+        cong_fn(λ (y: BitVec(64)) => Some(y), sq_low8_masked(read_gpr(q, h.gprs))));
+    let high = λ (q: Gpr) (i: BitVec(2)) (index: BitVec::widen_bits(4, 2, i, False) = q.sq()) =>
+        trans(sq_reads_high(ops, access, data, len, q, i, index, h, s, agree),
+            cong_fn(λ (y: BitVec(64)) => Some(y), sq_zext8_band255(high8(read_gpr(q, h.gprs)))));
+    match r {
+        R32Rex(full) => low(full),
+        R32Low(l) => match l {
+            Eax => low(Rax), Ecx => low(Rcx), Edx => low(Rdx), Ebx => low(Rbx),
+            Esp => high(Rax, BitVec::ofNat(0), refl), Ebp => high(Rcx, BitVec::ofNat(1), refl),
+            Esi => high(Rdx, BitVec::ofNat(2), refl), Edi => high(Rbx, BitVec::ofNat(3), refl),
+        },
+    }
+}
+
+// The generated continuation of an 8-bit CMP or TEST once both operands
+// are read: flags only.
+fn sq_byte8_after<G, M, P, X>(op: Byte8Op, ops: SqX86Storage<G, M, P, X>, u: SqEflags, len: Nat, s: SqX86Machine<G, M, P, X>,
+    dst: SqRm, w: Bool, x, y: BitVec(64)) → SqX86Result<SqX86Machine<G, M, P, X>>
+{
+    let p = sq_binop_result(u, s.flags.cf, SqS8, op.sq(), x, y);
+    sq_next_rip(len, if w { sq_write_operand(ops, SqS8, s with { flags = p.snd }, len, dst, p.fst) } else { SqNext(s with { flags = p.snd }) })
+}
+
+theorem byte8_imm_matched<Mh, G, M, P, X>(op: Byte8Op, instruction: Instruction, dst: SqRm, imm: BitVec(64), a, b: BitVec(8),
+    ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, u: SqEflags, h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>,
+    reads: sq_read_operand(ops, SqS8, s, canonical_bytes(instruction).len(), dst) = Some(a.zero_extend(56)),
+    masked: imm.band(sq_size_mask(SqS8)) = b.zero_extend(56),
+    effect: execute_register(instruction, h.gprs, h.flags) = RegisterEffect(h.gprs, op.flags(a, b))):
+    RegisterMatched<G, M, P, X>(ops, cpu, u, instruction, SqBinopImm(op.sq(), SqS8, dst, imm), h.gprs, h.flags, s)
+{
+    let len = canonical_bytes(instruction).len();
+    let p = sq_binop_result(u, s.flags.cf, SqS8, op.sq(), a.zero_extend(56), b.zero_extend(56));
+    let after = λ (w: Bool) (x: BitVec(64)) (y: BitVec(64)) => sq_byte8_after(op, ops, u, len, s, dst, w, x, y);
+    let executes: (sq_execute_with(ops, cpu, u, SqBinopImm(op.sq(), SqS8, dst, imm), len, s) = SqNext(sq_register_next(ops, False, Rax, len, s, p))) =
+        trans(cong_fn(λ (o: Option<BitVec(64)>) => (match o { None => SqFault(SqLoad), Some(x) => after(sq_writes_result(op.sq()), x, imm.band(sq_size_mask(SqS8))) }: SqX86Result<SqX86Machine<G, M, P, X>>), reads),
+            trans(cong_fn(λ (y: BitVec(64)) => after(sq_writes_result(op.sq()), a.zero_extend(56), y), masked),
+                cong_fn(λ (w: Bool) => after(w, a.zero_extend(56), b.zero_extend(56)), op.sq_writes())));
+    RegisterMatched(w := False, d := Rax, v := p.fst, hflags := op.flags(a, b), p := p, effect := effect, executes := executes,
+        value := refl, flags := op.sq_flags(u, s.flags.cf, a, b))
+}
+
+theorem byte8_rr_matched<Mh, G, M, P, X>(op: Byte8Op, instruction: Instruction, dst, src: SqRm, a, b: BitVec(8),
+    ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, u: SqEflags, h: MachineState<Mh>, s: SqX86Machine<G, M, P, X>,
+    reads_dst: sq_read_operand(ops, SqS8, s, canonical_bytes(instruction).len(), dst) = Some(a.zero_extend(56)),
+    reads_src: sq_read_operand(ops, SqS8, s, canonical_bytes(instruction).len(), src) = Some(b.zero_extend(56)),
+    effect: execute_register(instruction, h.gprs, h.flags) = RegisterEffect(h.gprs, op.flags(a, b))):
+    RegisterMatched<G, M, P, X>(ops, cpu, u, instruction, SqBinopC(op.sq(), SqS8, dst, src), h.gprs, h.flags, s)
+{
+    let len = canonical_bytes(instruction).len();
+    let p = sq_binop_result(u, s.flags.cf, SqS8, op.sq(), a.zero_extend(56), b.zero_extend(56));
+    let after = λ (w: Bool) (x: BitVec(64)) (y: BitVec(64)) => sq_byte8_after(op, ops, u, len, s, dst, w, x, y);
+    let executes: (sq_execute_with(ops, cpu, u, SqBinopC(op.sq(), SqS8, dst, src), len, s) = SqNext(sq_register_next(ops, False, Rax, len, s, p))) =
+        trans(cong_fn(λ (o: Option<BitVec(64)>) => (match o {
+                    None => SqFault(SqLoad),
+                    Some(x) => (match sq_read_operand(ops, SqS8, s, len, src) {
+                        None => SqFault(SqLoad), Some(y) => after(sq_writes_result(op.sq()), x, y),
+                    }: SqX86Result<SqX86Machine<G, M, P, X>>),
+                }: SqX86Result<SqX86Machine<G, M, P, X>>), reads_dst),
+            trans(cong_fn(λ (o: Option<BitVec(64)>) => (match o {
+                        None => SqFault(SqLoad), Some(y) => after(sq_writes_result(op.sq()), a.zero_extend(56), y),
+                    }: SqX86Result<SqX86Machine<G, M, P, X>>), reads_src),
+                cong_fn(λ (w: Bool) => after(w, a.zero_extend(56), b.zero_extend(56)), op.sq_writes())));
+    RegisterMatched(w := False, d := Rax, v := p.fst, hflags := op.flags(a, b), p := p, effect := effect, executes := executes,
+        value := refl, flags := op.sq_flags(u, s.flags.cf, a, b))
+}
+
+theorem test_ri8_simulated<Mh, G, M, P, X>(l: LowByteGpr, v: BitVec(8), ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(TestRI8(l, v))))
+{
+    let r = low_byte_gpr(l);
+    ordinary_register_simulated(TestRI8(l, v), SqBinopImm(SqTEST, SqS8, SqRmReg(r.sq()), sq_imm8(v)), refl,
+        ops, laws, cpu, access, data, writes,
+        λ h s agree _ u => byte8_imm_matched(Test8, TestRI8(l, v), SqRmReg(r.sq()), sq_imm8(v), low8(read_gpr(r, h.gprs)), v,
+            ops, cpu, u, h, s,
+            trans(sq_reads_reg(ops, access, data, SqS8, canonical_bytes(TestRI8(l, v)).len(), r, h, s, agree),
+                cong_fn(λ (y: BitVec(64)) => Some(y), sq_low8_masked(read_gpr(r, h.gprs)))),
+            sq_imm8_masked8(v), refl))
+}
+
+theorem cmp_r8i_simulated<Mh, G, M, P, X>(l: Reg32, v: BitVec(8), ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(CmpR8I(l, v))))
+{
+    ordinary_register_simulated(CmpR8I(l, v), SqBinopImm(SqCMP, SqS8, l.sq_byte(), sq_imm8(v)), refl,
+        ops, laws, cpu, access, data, writes,
+        λ h s agree _ u => byte8_imm_matched(Cmp8, CmpR8I(l, v), l.sq_byte(), sq_imm8(v), l.byte(h.gprs), v, ops, cpu, u, h, s,
+            l.sq_reads_byte(ops, access, data, canonical_bytes(CmpR8I(l, v)).len(), h, s, agree), sq_imm8_masked8(v), refl))
+}
+
+theorem byte8_rr_simulated<Mh, G, M, P, X>(op: Byte8Op, operands: Regs32, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(Byte8RR(op, operands))))
+{
+    let len = canonical_bytes(Byte8RR(op, operands)).len();
+    ordinary_register_simulated(Byte8RR(op, operands), SqBinopC(op.sq(), SqS8, operands.rm().sq_byte(), operands.reg().sq_byte()), refl,
+        ops, laws, cpu, access, data, writes,
+        λ h s agree _ u => byte8_rr_matched(op, Byte8RR(op, operands), operands.rm().sq_byte(), operands.reg().sq_byte(),
+            operands.rm().byte(h.gprs), operands.reg().byte(h.gprs), ops, cpu, u, h, s,
+            operands.rm().sq_reads_byte(ops, access, data, len, h, s, agree),
+            operands.reg().sq_reads_byte(ops, access, data, len, h, s, agree), refl))
+}
+
+// ---------------------------------------------------------------------------
+// NOP and ENDBR64 change nothing but RIP; BSWAP32 reverses the low four
+// bytes and clears the upper half, the flags kept.
+
+theorem nop_simulated<Mh, G, M, P, X>(instruction: Instruction, read: FormEmitted(EmitOrdinary(instruction)).sq() = Some(SqNop),
+    effect: (g: Gprs) → (f: Flags) → execute_register(instruction, g, f) = RegisterEffect(g, f),
+    ops: SqX86Storage<G, M, P, X>, laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu,
+    access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(instruction)))
+{
+    ordinary_register_simulated(instruction, SqNop, read, ops, laws, cpu, access, data, writes,
+        λ h s agree _ u => RegisterMatched(w := False, d := Rax, v := BitVec::zero(), hflags := h.flags,
+            p := Pair(BitVec::zero(), s.flags), effect := effect(h.gprs, h.flags), executes := refl, value := refl, flags := agree.flags))
+}
+
+theorem nop_form_simulated<Mh, G, M, P, X>(n: NopForm, ops: SqX86Storage<G, M, P, X>, laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu,
+    access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(Nop(n))))
+{
+    nop_simulated(Nop(n), refl, λ _ _ => refl, ops, laws, cpu, access, data, writes)
+}
+
+theorem endbr64_simulated<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu,
+    access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(Endbr64)))
+{
+    nop_simulated(Endbr64, refl, λ _ _ => refl, ops, laws, cpu, access, data, writes)
+}
+
+// The generated swap of four bytes, merged at 32 bits, against Heather's,
+// both spelled in words `bv_decide` reads.
+theorem sq_bswap32_spelled(x: BitVec(64)):
+    x.shift_right(8).shift_right(8).shift_right(8).truncate(8, 56).zero_extend(56)
+        .bor(x.shift_right(8).shift_right(8).truncate(8, 56).zero_extend(56)
+            .bor(x.shift_right(8).truncate(8, 56).zero_extend(56)
+                .bor(x.truncate(8, 56).zero_extend(56).bor((0: BitVec(64)).shift_left(8)).shift_left(8)).shift_left(8)).shift_left(8))
+        .band(4294967295)
+    = x.drop_low(8, 56).drop_low(8, 48).drop_low(8, 40).truncate(8, 32).concat(x.drop_low(8, 56).drop_low(8, 48).truncate(8, 40)
+        .concat(x.drop_low(8, 56).truncate(8, 48).concat(x.truncate(8, 56).concat((0: BitVec(32))))))
+{
+    by bv_decide()
+}
+
+theorem sq_bswap32(x: BitVec(64)): sq_byte_swap(4, x).band(4294967295) = bswap32_value(x) { sq_bswap32_spelled(x) }
+
+theorem bswap32_simulated<Mh, G, M, P, X>(d: Gpr, ops: SqX86Storage<G, M, P, X>, laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu,
+    access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(Bswap32(d))))
+{
+    ordinary_register_simulated(Bswap32(d), SqBswap(SqS32, d.sq()), refl, ops, laws, cpu, access, data, writes,
+        λ h s agree _ u => {
+            let x = ops.get_reg(s.regs)(d.sq());
+            RegisterMatched(w := True, d := d, v := bswap32_value(read_gpr(d, h.gprs)), hflags := h.flags,
+                p := Pair(sq_merge_reg(SqS32, x, sq_byte_swap(4, x)), s.flags), effect := refl, executes := refl,
+                value := trans(sq_bswap32(x), cong_fn(λ (y: BitVec(64)) => bswap32_value(y), agree.regs(d))), flags := agree.flags)
+        })
+}
+
+// ---------------------------------------------------------------------------
+// Every ordinary instruction, the census's whole register part
+// (`Instruction::sq`), is simulated.
+
+theorem ordinary_simulated<Mh, G, M, P, X>(instruction: Instruction, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(instruction)))
+{
+    match instruction {
+        MovRR(d, s) => mov_rr_form_simulated(d, s, ops, laws, cpu, access, data, writes),
+        MovRI(d, v) => mov_ri_simulated(d, v, ops, laws, cpu, access, data, writes),
+        AddRR(d, s) => RrAlu::form_simulated(RrAdd, d, s, ops, laws, cpu, access, data, writes),
+        SubRR(d, s) => RrAlu::form_simulated(RrSub, d, s, ops, laws, cpu, access, data, writes),
+        AndRR(d, s) => RrAlu::form_simulated(RrAnd, d, s, ops, laws, cpu, access, data, writes),
+        OrRR(d, s) => RrAlu::form_simulated(RrOr, d, s, ops, laws, cpu, access, data, writes),
+        XorRR(d, s) => RrAlu::form_simulated(RrXor, d, s, ops, laws, cpu, access, data, writes),
+        CmpRR(l, r) => RrAlu::form_simulated(RrCmp, l, r, ops, laws, cpu, access, data, writes),
+        SetBelow(d) => set_below_simulated(d, ops, laws, cpu, access, data, writes),
+        SetLess(d) => set_less_simulated(d, ops, laws, cpu, access, data, writes),
+        SetEqual(d) => set_equal_simulated(d, ops, laws, cpu, access, data, writes),
+        TestRR(l, r) => RrAlu::form_simulated(RrTest, l, r, ops, laws, cpu, access, data, writes),
+        Not64(d) => not64_simulated(d, ops, laws, cpu, access, data, writes),
+        LogicRI8(op, d, v) => logic_ri8_simulated(op, d, v, ops, laws, cpu, access, data, writes),
+        LogicRI32(op, d, v) => logic_ri32_simulated(op, d, v, ops, laws, cpu, access, data, writes),
+        AddRI8(d, v) => add_ri8_simulated(d, v, ops, laws, cpu, access, data, writes),
+        AddRI32(d, v) => add_ri32_simulated(d, v, ops, laws, cpu, access, data, writes),
+        ShiftOne(op, d) => shift_one_simulated(op, d, ops, laws, cpu, access, data, writes),
+        ShiftImm(op, d, v) => shift_imm_simulated(op, d, v, ops, laws, cpu, access, data, writes),
+        Bswap32(d) => bswap32_simulated(d, ops, laws, cpu, access, data, writes),
+        CmpRI8(l, v) => cmp_ri8_simulated(l, v, ops, laws, cpu, access, data, writes),
+        CmpRI32(l, v) => cmp_ri32_simulated(l, v, ops, laws, cpu, access, data, writes),
+        MovRI32(d, v) => mov_ri32_simulated(d, v, ops, laws, cpu, access, data, writes),
+        MovSelf32(d) => mov_self32_simulated(d, ops, laws, cpu, access, data, writes),
+        RorRI32(d, v) => ror_ri32_simulated(d, v, ops, laws, cpu, access, data, writes),
+        ImulRR(d, s) => imul_rr_simulated(d, s, ops, laws, cpu, access, data, writes),
+        MulR(s) => mul_r_simulated(s, ops, laws, cpu, access, data, writes),
+        DivR(s) => div_r_simulated(s, ops, laws, cpu, access, data, writes),
+        ShiftCl(op, d) => shift_cl_simulated(op, d, ops, laws, cpu, access, data, writes),
+        BitCount(op, d, s) => bit_count_simulated(op, d, s, ops, laws, cpu, access, data, writes),
+        Endbr64 => endbr64_simulated(ops, laws, cpu, access, data, writes),
+        Lea(d, address) => lea_simulated(d, address, ops, laws, cpu, access, data, writes),
+        Cmov(cc, d, s) => cmov_simulated(cc, d, s, ops, laws, cpu, access, data, writes),
+        Alu32Low(op, d, s) => alu32_low_simulated(op, d, s, ops, laws, cpu, access, data, writes),
+        MovRI32Low(d, v) => mov_ri32_low_simulated(d, v, ops, laws, cpu, access, data, writes),
+        TestRI32(l, v) => test_ri32_simulated(l, v, ops, laws, cpu, access, data, writes),
+        Test32RI(l, v) => test32_ri_simulated(l, v, ops, laws, cpu, access, data, writes),
+        TestRI8(l, v) => test_ri8_simulated(l, v, ops, laws, cpu, access, data, writes),
+        ExtendRex(kind, wide, d, s) => extend_rex_simulated(kind, wide, d, s, ops, laws, cpu, access, data, writes),
+        ExtendLow(kind, d, s) => extend_low_simulated(kind, d, s, ops, laws, cpu, access, data, writes),
+        Movsxd(d, s) => movsxd_simulated(d, s, ops, laws, cpu, access, data, writes),
+        Alu32Rex(op, d, s) => alu32_rex_simulated(op, d, s, ops, laws, cpu, access, data, writes),
+        Nop(n) => nop_form_simulated(n, ops, laws, cpu, access, data, writes),
+        Alu32RI8(op, d, v) => alu32_ri8_simulated(op, d, v, ops, laws, cpu, access, data, writes),
+        Alu32RI32(op, d, v) => alu32_ri32_simulated(op, d, v, ops, laws, cpu, access, data, writes),
+        Shift32(op, d, count) => shift32_simulated(op, d, count, ops, laws, cpu, access, data, writes),
+        Unary32(op, d) => unary32_simulated(op, d, ops, laws, cpu, access, data, writes),
+        Byte8RR(op, operands) => byte8_rr_simulated(op, operands, ops, laws, cpu, access, data, writes),
+        CmpR8I(l, v) => cmp_r8i_simulated(l, v, ops, laws, cpu, access, data, writes),
+        Imul32RI(operands, v) => imul32_ri_simulated(operands, v, ops, laws, cpu, access, data, writes),
+    }
 }
