@@ -934,3 +934,87 @@ fn lazy_tactic_only_deferral_and_demand_materialization() {
 
     let _ = std::fs::remove_dir_all(cache);
 }
+
+/// Declaration-slice replay and `--only` work on modules with `import … for tactics;`:
+/// unchanged declarations replay from the previous `canon` image relocated onto
+/// `wide`, while editing a tactic-only dependency invalidates the tactic-keyed
+/// `.latest` pointer so every declaration re-elaborates over the new tactic world.
+#[test]
+fn tactic_world_slice_replay_and_only_and_tactic_edit_invalidation() {
+    let cache = temp("tactic-slice-replay");
+    let ord_base = module("ord_base", "fn base_val() -> Nat { 7 }\n");
+    let t_helper_v1 = module("t_helper", "fn tac_v() -> Nat { 1 }\n");
+    let t_helper_v2 = module("t_helper", "fn tac_v() -> Nat { 2 }\nfn extra_tac() -> Nat { 3 }\n");
+    let user_v1 = module(
+        "user",
+        "import ord_base;\n\
+         import t_helper for tactics;\n\
+         theorem t1(): base_val() = 7 { refl }\n\
+         theorem t2(): 2 = 2 { refl }\n\
+         theorem t3(): 3 = 3 { refl }\n",
+    );
+    let user_v2 = module(
+        "user",
+        "import ord_base;\n\
+         import t_helper for tactics;\n\
+         theorem t1(): base_val() = 7 { refl }\n\
+         theorem t2(): 2 = 2 { refl }\n\
+         theorem t3(): 4 = 4 { refl }\n",
+    );
+
+    // 1. Cold check builds and caches `user_v1`.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        for m in [&ord_base, &t_helper_v1, &user_v1] {
+            let out = session.check(&mut elab, m, LintProfile::Default);
+            assert!(out.errors.is_empty(), "{}: {:?}", m.name, out.errors);
+        }
+        assert_eq!(session.replayed_items(), 0);
+    }
+
+    // 2. Edit only `t3`: `t1` and `t2` slice-replay over `wide`, while `t3` elaborates.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.check(&mut elab, &ord_base, LintProfile::Default).errors.is_empty());
+        assert!(session.try_defer_tactic_module(&t_helper_v1, LintProfile::Default, None, None));
+        let out = session.check(&mut elab, &user_v2, LintProfile::Default);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(!out.replayed);
+        assert_eq!(out.replayed_items, 4, "2 imports + t1 + t2 should slice-replay");
+        assert_eq!(session.replayed_items(), 4);
+    }
+
+    // 3. `--only t2` on `user_v2`: replays 2 imports + `t1` + `t3`, forces `t2`, does not publish.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut only = std::collections::BTreeMap::new();
+        only.insert("user".to_string(), ["t2".to_string()].into_iter().collect());
+        let mut session = SemanticSession::new(Some(cache.clone()))
+            .without_process_world()
+            .with_only(only);
+        assert!(session.check(&mut elab, &ord_base, LintProfile::Default).errors.is_empty());
+        assert!(session.try_defer_tactic_module(&t_helper_v1, LintProfile::Default, None, None));
+        let out = session.check(&mut elab, &user_v2, LintProfile::Default);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert_eq!(out.replayed_items, 4, "2 imports + t1 + t3 should replay under --only t2");
+        assert_eq!(out.forced_items, 1, "t2 should be forced");
+        assert!(session.only_unmet().is_empty());
+    }
+
+    // 4. Edit `t_helper` (`t_helper_v2`): tactic-keyed `.latest` misses so `user_v2`
+    //    elaborates all 3 declarations fresh (0 replayed_items).
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.check(&mut elab, &ord_base, LintProfile::Default).errors.is_empty());
+        assert!(session.check(&mut elab, &t_helper_v2, LintProfile::Default).errors.is_empty());
+        let out = session.check(&mut elab, &user_v2, LintProfile::Default);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(!out.replayed);
+        assert_eq!(out.replayed_items, 0, "edited tactic module must invalidate slice replay");
+    }
+
+    let _ = std::fs::remove_dir_all(cache);
+}

@@ -783,6 +783,28 @@ impl ModuleImageCache {
         }
     }
 
+    /// Write a `.latest` pointer for `module` keyed by `dependencies` (used
+    /// when a module's cache key depends on extra tactic-only modules beyond
+    /// its canonical `delta.dependencies()`, so slice replay and `--only` only
+    /// reuse a previous image built over the exact same tactic world).
+    pub fn publish_latest(
+        &self,
+        module: &str,
+        dependencies: &ModuleDependencyIdentity,
+        key: ModuleCacheKey,
+    ) -> Result<(), ModuleCacheError> {
+        std::fs::create_dir_all(&self.dir)?;
+        let latest = self.latest_path(module, dependencies);
+        let temp_latest = temporary_sibling(&latest);
+        if let Err(error) = std::fs::write(&temp_latest, key.0)
+            .and_then(|()| std::fs::rename(&temp_latest, &latest))
+        {
+            let _ = std::fs::remove_file(&temp_latest);
+            return Err(error.into());
+        }
+        Ok(())
+    }
+
     /// The newest image of `module` over `dependencies`, under the same
     /// freshness policy as [`Self::load`]; `None` when no image was ever
     /// published for that world or the pointer's target is gone. Its

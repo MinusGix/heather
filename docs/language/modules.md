@@ -496,9 +496,17 @@ closures or pollute user scopes:
      only the required deferred modules in topological order before building
      `wide` (recovering automatically if a tactic `.hmi` was corrupted on disk,
      and keeping tactic-only modules out of `process_world`).
-5. **Remaining limitations:** modules with tactic-only imports skip slice replay
-   and stale relocation and are checked serially; source files of tactic-only
-   closures are still scanned by the loader to hash source changes.
+5. **Declaration-slice replay and `--only`:** on a cache miss (or `--only`)
+   with unchanged tactic dependencies, `check_over_tactic_world` looks up the
+   module's previous `canon` image keyed by its combined `canon + wide`
+   dependency identity (`publish_latest`), relocates that previous delta onto
+   `wide`, and replays unchanged declarations without re-running their `by`
+   tactics. Any edit to a tactic-only dependency changes the combined key and
+   invalidates slice replay so all declarations re-elaborate over the new tactic
+   world.
+6. **Remaining limitations:** modules with tactic-only imports skip stale
+   relocation and are checked serially; source files of tactic-only closures are
+   still scanned by the loader on `--no-daemon` runs to hash source changes.
 
 ---
 

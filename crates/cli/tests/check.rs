@@ -1382,7 +1382,21 @@ fn check_skips_tactic_only_modules_on_warm_cache_and_materializes_on_edit() {
         String::from_utf8_lossy(&user_edit.stderr)
     );
     let user_edit_out = String::from_utf8_lossy(&user_edit.stdout);
-    assert!(!user_edit_out.contains("tactic-only skipped"), "{user_edit_out}");
+    assert!(
+        !user_edit_out.contains("tactic-only skipped")
+            && user_edit_out.contains("1 declaration kernel-checked")
+            && user_edit_out.contains("2 declarations replayed after an edit"),
+        "{user_edit_out}"
+    );
+
+    // 5b. `--only user::extra` replays the import + `one` and elaborates only `extra`.
+    let only = run(&["--only", "user::extra"]);
+    assert_eq!(only.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&only.stderr));
+    let only_out = String::from_utf8_lossy(&only.stdout);
+    assert!(
+        only_out.contains("1 declaration elaborated for --only, 2 replayed"),
+        "{only_out}"
+    );
 
     // 6. Warm again after `user.hthr` is cached: both tactic-only modules skipped again.
     let warm2 = run(&[]);
