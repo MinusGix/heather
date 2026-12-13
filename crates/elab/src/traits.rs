@@ -1080,37 +1080,6 @@ fn same_parent_fiber(a: &ClassRef, b: &ClassRef) -> bool {
         && a.index.iter().zip(&b.index).all(|(x, y)| same_index_arg(x, y))
 }
 
-/// The names an index argument mentions where a global could stand: a
-/// variable, an applied head, and a type's head. Enough for what an index is
-/// (an operation, a relation, `RelId<A>`); a binder-carrying form adds none.
-fn free_names_expr(e: &Expr, out: &mut Vec<String>) {
-    match &e.kind {
-        ExprKind::Var(n) => out.push(n.clone()),
-        ExprKind::App { head, args, .. } => {
-            free_names_expr(head, out);
-            for a in args {
-                free_names_expr(a, out);
-            }
-        }
-        ExprKind::TyApp { head, args } => {
-            free_names_expr(head, out);
-            for t in args {
-                free_names_ty(t, out);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn free_names_ty(t: &Ty, out: &mut Vec<String>) {
-    if let TyKind::Named { name, args } = &t.kind {
-        out.push(name.clone());
-        for a in args {
-            free_names_ty(a, out);
-        }
-    }
-}
-
 /// Two `extends` index arguments name one value: the same index parameter, or
 /// the same computed index spelled alike (`RelId<A>` reached through `Monoid`
 /// and again through `CommMonoidRel`). Syntactic, as the registry key is.
@@ -2317,6 +2286,7 @@ impl ClassesMut<'_> {
                 owner.push(Some(from));
             }
         }
+        let inherited_count = fields.len();
         for f in &d.fields {
             if let Some(prev) = fields.iter().position(|g| g.name == f.name) {
                 let from = owner[prev].clone().unwrap_or_default();
@@ -2385,13 +2355,40 @@ impl ClassesMut<'_> {
             span: d.span,
         };
         self.elab_inductive(&ind)?;
+        // Qualify free globals and types in `valparams` and own `fields` against
+        // this class's declaring scope so descendants and clients that do not
+        // import the referenced modules can still inherit or expand this class
+        // (issues/class-parent-names-resolve-in-client-scope.md).
+        let mut bound: Vec<String> = d.params.clone();
+        let mut info_valparams: Vec<Param> = Vec::with_capacity(d.valparams.len());
+        for vp in &d.valparams {
+            let mut qvp = vp.clone();
+            qvp.ty = Classes(self).qualify_ty_in_scope(&bound, &vp.ty);
+            bound.push(vp.name.clone());
+            info_valparams.push(qvp);
+        }
+        let mut info_fields: Vec<FieldDecl> = Vec::with_capacity(fields.len());
+        for (idx, f) in fields.into_iter().enumerate() {
+            let qf = if idx >= inherited_count {
+                FieldDecl {
+                    ty: Classes(self).qualify_ty_in_scope(&bound, &f.ty),
+                    ..f
+                }
+            } else {
+                f
+            };
+            if let Some(name) = &qf.name {
+                bound.push(name.clone());
+            }
+            info_fields.push(qf);
+        }
         let info = ClassInfo {
             name: d.name.clone(),
             params: d.params.clone(),
             kinds,
             outs: if d.outs.len() == d.params.len() { d.outs.clone() } else { vec![false; d.params.len()] },
-            valparams: d.valparams.clone(),
-            fields,
+            valparams: info_valparams,
+            fields: info_fields,
             ancestors,
             owner,
             spec_fields,
@@ -2761,32 +2758,58 @@ impl Classes<'_> {
         Ok((info, rename))
     }
 
-    /// `parent` with its class name, and every global its index arguments
-    /// name, replaced by the declaration key it resolves to here. The
-    /// child's own parameters are left as written: instantiation substitutes
-    /// them. A name that does not resolve is left for the ordinary refusal.
+    /// `parent` with its class name, and every global its type and index
+    /// arguments name, replaced by the declaration key it resolves to here.
+    /// The child's own parameters are left as written: instantiation
+    /// substitutes them. A name that does not resolve is left for the ordinary
+    /// refusal.
     fn qualified_parent(&self, d: &ClassDecl, parent: &ClassRef) -> ClassRef {
-        let own = |n: &str| d.params.iter().any(|p| p == n) || d.valparams.iter().any(|p| p.name == n);
-        let mut names = Vec::new();
-        for e in &parent.index {
-            free_names_expr(e, &mut names);
-        }
-        let mut m = Ren::new();
-        for n in names {
-            if own(&n) {
-                continue;
-            }
-            if let Some(k) = self.key_of(&n) {
-                m.insert(n, k);
-            }
-        }
+        let mut bound: Vec<String> = d.params.clone();
+        bound.extend(d.valparams.iter().map(|p| p.name.clone()));
         ClassRef {
             name: self.key_of(&parent.name).unwrap_or_else(|| parent.name.clone()),
-            args: parent.args.clone(),
-            index: parent.index.iter().map(|e| rename_expr(&m, e)).collect(),
+            args: parent.args.iter().map(|t| self.qualify_ty_in_scope(&bound, t)).collect(),
+            index: parent.index.iter().map(|e| self.qualify_expr_in_scope(&bound, e)).collect(),
             path: parent.path.clone(),
             span: parent.span,
         }
+    }
+
+    fn qualify_ren(&self, names: Vec<String>, bound: &[String]) -> Ren {
+        let mut m = Ren::new();
+        for n in names {
+            if bound.iter().any(|b| b == &n) || m.names.contains_key(&n) {
+                continue;
+            }
+            if let Some(k) = self.key_of(&n)
+                && k != n
+            {
+                m.insert(n, k);
+            }
+        }
+        m
+    }
+
+    fn qualify_ty_in_scope(&self, bound: &[String], t: &Ty) -> Ty {
+        let m = self.qualify_ren(free_names_of_ty(t), bound);
+        if m.names.is_empty() {
+            return t.clone();
+        }
+        let mark = m.bind(bound.iter().cloned());
+        let out = rename_ty(&m, t);
+        m.unbind(mark);
+        out
+    }
+
+    fn qualify_expr_in_scope(&self, bound: &[String], e: &Expr) -> Expr {
+        let m = self.qualify_ren(free_names_of_expr(e), bound);
+        if m.names.is_empty() {
+            return e.clone();
+        }
+        let mark = m.bind(bound.iter().cloned());
+        let out = rename_expr(&m, e);
+        m.unbind(mark);
+        out
     }
 
     /// The diagnostic for a name in class position that is not a class. A
@@ -4548,8 +4571,8 @@ impl ClassesMut<'_> {
                 let Some(root_ref) = Classes(self).class_ref_of_ty(&root_field.ty) else {
                     return err("internal: tagged parent field is not a class", span);
                 };
+                let is_direct = a.path.len() == 1 && same_parent_fiber(&root_ref, &a);
                 let root_ref = anc_ref(&root_ref);
-                let is_direct = same_parent_fiber(&root_ref, &aref);
                 let root_ty = heather_syntax::class_ty(
                     root_ref.name,
                     root_ref.args,
@@ -4608,7 +4631,7 @@ impl ClassesMut<'_> {
             }
             let mut alit = span_expr(
                 ExprKind::RecordLit {
-                    name: ainfo.name.clone(),
+                    name: a.name.clone(),
                     tyargs: if ainfo.valparams.is_empty() && !ainfo.is_kinded() {
                         aargs.clone()
                     } else {
@@ -4736,7 +4759,7 @@ impl Classes<'_> {
                 }
             }
             let own = ClassRef {
-                name: tinfo.name.clone(),
+                name: tref.name.clone(),
                 args: tinfo
                     .params
                     .iter()

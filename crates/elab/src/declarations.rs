@@ -1426,10 +1426,12 @@ impl DeclarationsMut<'_> {
         let free = self.scope.loop_methods.is_none();
         let family = loops::lower(decl, self.0, ranges, free, self.scope.let_redexes)?;
         // A `while` is spelled with the library's loop combinator, which
-        // the module has to import (`Pass` alone would be refused as a
-        // name that takes no type arguments, which says nothing).
+        // the module reaches through `loop::Loop` / `loop::Pass` (qualified so
+        // `loop` only needs to be in the import closure and a client's own
+        // `Pass` cannot shadow or fool the check).
         if let Some((span, _)) = family.decreases.first()
-            && !matches!(NameLookup(self).resolve_declared("Pass"), NameRes::Found(_))
+            && !(matches!(NameLookup(self).resolve_declared("loop::Loop"), NameRes::Found(_))
+                && matches!(NameLookup(self).resolve_declared("loop::Pass"), NameRes::Found(_)))
         {
             return Err(ElabError::Elab {
                 msg: "a `while` is a loop of the library's combinator (`Loop`, `Pass`): this module needs `import loop;`".into(),

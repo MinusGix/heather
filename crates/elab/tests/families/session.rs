@@ -51,3 +51,5 @@ mod import_lint;
 mod scoped_registries;
 #[path = "../feature_implicit_deps.rs"]
 mod feature_implicit_deps;
+#[path = "../class_parent_and_feature_imports.rs"]
+mod class_parent_and_feature_imports;

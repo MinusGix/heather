@@ -25,7 +25,6 @@ import nat;
 import int;
 import relation;
 import relation_props;
-import order;
 import algebra_rel;
 import semiring;
 import ordered_field;

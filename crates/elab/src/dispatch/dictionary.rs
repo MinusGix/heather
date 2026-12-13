@@ -191,8 +191,11 @@ impl Dictionaries<'_> {
         if let Some(found) = read(self) {
             return Some(found);
         }
-        let (module, _) = crate::names::split_qual(callee)?;
-        self.with_module_scope(module, read).ok().flatten()
+        let module = self
+            .key_of(callee)
+            .and_then(|k| crate::names::split_qual(&k).map(|(m, _)| m.to_string()))
+            .or_else(|| crate::names::split_qual(callee).map(|(m, _)| m.to_string()))?;
+        self.with_module_scope(&module, read).ok().flatten()
     }
 
     pub(crate) fn fill_index_from_scope(

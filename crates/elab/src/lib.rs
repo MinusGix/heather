@@ -1972,6 +1972,18 @@ impl application::ImplicitApplicationElab for Elaborator {
             .map(|written| traits::render_goal_symbols(written, params))
             .unwrap_or_else(|| ("a solver parameter".to_string(), false));
         if symbolic {
+            if name == "MonoidRel::range" || name.ends_with("::MonoidRel::range") {
+                return ElabError::Elab {
+                    msg: format!(
+                        "cannot resolve `{goal}` for this `∑`/`∏` big operator (`{name}`): \
+                         no `≈` designation or `{goal}` instance is in scope for the summand's \
+                         carrier (for `Nat`/`Int`, `import semiring;` supplies `designation ≈` \
+                         and `CommSemiring`/`MonoidRel`). Otherwise bring a `{goal}` constraint \
+                         into scope or pass the indices explicitly with `@{name}(…)`"
+                    ),
+                    span,
+                };
+            }
             return ElabError::Elab {
                 msg: format!(
                     "cannot infer the implicit arguments needed for `{goal}` in `{name}` \
