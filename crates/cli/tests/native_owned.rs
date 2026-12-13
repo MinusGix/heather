@@ -9,7 +9,7 @@
 //! real standard output; one of them allocates its own buffer out of the
 //! arena its ELF reserves (examples/owned-native/fresh.hthr). One routine
 //! matches every checked regular expression's table
-//! (lib/std/text/regex/regex_native.hthr, examples/owned-native/matchers.hthr);
+//! (lib/std/text/regex/native.hthr, examples/owned-native/matchers.hthr);
 //! a self-contained matcher carries its own table in its code.
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 use std::path::{Path, PathBuf};
@@ -25,7 +25,7 @@ const SWAR_TABLE: &str = "examples/owned-native/swar_table.hthr";
 const RECORDS: &str = "examples/owned-native/records.hthr";
 const FRESH: &str = "examples/owned-native/fresh.hthr";
 const ERASED: &str = "examples/owned-native/erased.hthr";
-const REGEX_NATIVE: &str = "lib/std/text/regex/regex_native.hthr";
+const REGEX_NATIVE: &str = "lib/std/text/regex/native.hthr";
 const MATCHERS: &str = "examples/owned-native/matchers.hthr";
 
 fn root() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../..") }
@@ -711,7 +711,7 @@ int main(void) {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-// One routine for every regular expression (lib/std/text/regex/regex_native.hthr):
+// One routine for every regular expression (lib/std/text/regex/native.hthr):
 // `regex_run` compiled to a `.s` file with its precondition closed, linked
 // from C with the layouts of two checked tables that `heather eval --check`
 // prints, the kernel having decided each printed list is the layout

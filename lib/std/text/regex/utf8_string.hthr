@@ -31,8 +31,8 @@ import char;
 import string;
 import utf8;
 import regex;
-import regex_language;
-import regex_utf8;
+import regex::language;
+import regex::utf8;
 
 // A byte list's values.
 fn Regex::byte_values(bs: List<BitVec(8)>) → List<Nat> { bs.map(λ (b: BitVec(8)) => b.toNat()) }

@@ -131,7 +131,7 @@ heather compile-owned examples/owned-native/crc.hthr crc32 --run --arg 0 --arg '
 ```
 
 `matchers.hthr` is regular expressions matched by one routine:
-`regex_run` (lib/std/text/regex/regex_native.hthr) walks a checked table's
+`regex_run` (lib/std/text/regex/native.hthr) walks a checked table's
 layout over the bytes, an add and two loads a byte, and is compiled once;
 an expression is its data, the two word lists `Table::class_words` and
 `Table::words`. `Regex::native_accepts` proves, for every checked table
@@ -148,7 +148,7 @@ the output is the checked table's layout (only the printing of numbers is
 outside the proof):
 
 ```sh
-heather compile-owned lib/std/text/regex/regex_native.hthr regex_run --asm regex_run.s
+heather compile-owned lib/std/text/regex/native.hthr regex_run --asm regex_run.s
 # C: uint64_t regex_run(const uint64_t *classes, uint64_t classes_len, const uint64_t *words, uint64_t words_len, const uint8_t *s, uint64_t s_len);
 heather eval examples/owned-native/matchers.hthr 'hex::table().flat()' --check
 # [0, 6, 12, 6, 12, 6, 0, 6, 6, 6, 6, 6, 1, 6, 12, 6, 12, 6, 0, 18, 18, 18, 18, 18]
@@ -167,18 +167,18 @@ heather compile-owned examples/owned-native/matchers.hthr hex_run --asm hex_run.
 ```
 
 `native_matcher def` matches UTF-8 text: its table is of the expression's
-translation to bytes (`lib/std/text/regex/regex_utf8.hthr`), which matches
+translation to bytes (`lib/std/text/regex/utf8.hthr`), which matches
 exactly the UTF-8 spellings of what the expression matches, so `word =
 "[a-zé€]+"` takes `é` and `€` as the two- and three-byte sequences they are,
 with nothing decoded at run time. Those spellings are the standard
-encoder's bytes (`lib/std/text/regex/regex_utf8_string.hthr`), so
+encoder's bytes (`lib/std/text/regex/utf8_string.hthr`), so
 `word_string` states the matcher on a `String`: run on its UTF-8 encoding,
 `word_run` answers 1 exactly when `[a-zé€]+` matches the string.
 `native_owned.rs` checks `word_run` and `word_scan` against a strict C
 decoder.
 
 `native_matcher def` also declares `owned fn hex_scan(s)`, a scanner over
-the same constants (`lib/std/text/regex/regex_matcher.hthr`): it answers
+the same constants (`lib/std/text/regex/matcher.hthr`): it answers
 the longest prefix of `s` the expression denotes, 0 for none and its
 length plus one otherwise, the step a tokenizer takes per token.
 `hex::scan_accepts` says the prefix it names spells a match and

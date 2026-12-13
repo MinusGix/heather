@@ -55,9 +55,9 @@ import owned_spec;
 import spec_closed;
 import spec_auto;
 import regex;
-import regex_language;
-import regex_dfa;
-import regex_table::{Row, Table};
+import regex::language;
+import regex::dfa;
+import regex::table::{Row, Table};
 
 // ---------------------------------------------------------------------------
 // The code.

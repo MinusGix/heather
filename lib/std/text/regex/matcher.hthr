@@ -44,12 +44,12 @@ import owned_spec;
 import spec_closed;
 import spec_auto;
 import regex;
-import regex_language;
-import regex_dfa;
-import regex_table::{Row, Table};
-import regex_native;
-import regex_longest;
-import regex_utf8;
+import regex::language;
+import regex::dfa;
+import regex::table::{Row, Table};
+import regex::native;
+import regex::longest;
+import regex::utf8;
 
 // ---------------------------------------------------------------------------
 // The code.

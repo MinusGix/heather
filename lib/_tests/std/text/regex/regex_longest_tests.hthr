@@ -6,11 +6,11 @@ import list;
 import option;
 import bitvec;
 import regex;
-import regex_language;
-import regex_dfa;
-import regex_table;
-import regex_native;
-import regex_longest;
+import regex::language;
+import regex::dfa;
+import regex::table;
+import regex::native;
+import regex::longest;
 
 native_regex def hexl = "[0-9a-f]+";
 native_regex def kw = "if|iff|in";

@@ -2750,14 +2750,33 @@ impl SemanticSession {
         let refusing = self.images_usable && self.expectations && crate::expect::count(&module.src) > 0;
         let checked: Result<(ModuleDelta, usize, usize, usize), Vec<ElabError>> = if let Some(force_set) = force.clone() {
             if let Some(prev) = &prev_in_wide {
-                tactic_world
+                match tactic_world
                     .check_module_delta_only(&module.name, &module.src, wide_dependencies, prev, force_set)
-                    .map(|(delta, report, met)| {
+                {
+                    Ok((delta, report, met)) => {
                         self.only_met.extend(met.into_iter().map(|n| format!("{}::{n}", module.name)));
-                        (delta, 0, report.replayed, report.forced)
-                    })
+                        Ok((delta, 0, report.replayed, report.forced))
+                    }
+                    Err(refused) => {
+                        self.only_met.extend(refused.met.into_iter().map(|n| format!("{}::{n}", module.name)));
+                        Err(refused.errors)
+                    }
+                }
+            } else if self.only_fallback
+                && self.images.as_ref().and_then(|imgs| imgs.refusal(&module.name, &keyed)).is_none()
+            {
+                self.only_met.extend(force_set.iter().map(|n| format!("{}::{n}", module.name)));
+                let names: Vec<String> = force_set.iter().map(|n| format!("`{n}`")).collect();
+                notices.push(CacheNotice {
+                    module: module.name.clone(),
+                    kind: CacheNoticeKind::CheckedWhole,
+                    error: names.join(", "),
+                });
+                tactic_world
+                    .check_module_delta(&module.name, &module.src, wide_dependencies)
+                    .map(|delta| (delta, 0, 0, 0))
             } else {
-                let refusal = self.images.as_ref().and_then(|imgs| imgs.refusal(&module.name, &dependencies));
+                let refusal = self.images.as_ref().and_then(|imgs| imgs.refusal(&module.name, &keyed));
                 Err(vec![ElabError::Elab {
                     msg: NoPreviousImage { module: module.name.clone(), refusal }.to_string(),
                     span: heather_syntax::Span { start: 0, end: 0 },
@@ -2833,7 +2852,8 @@ impl SemanticSession {
         })?;
         stats::timed(stats::Timer::ImageRecheck, || world.replay_module_delta(&moved, &dependencies))
             .map_err(|e| placed(format!("replaying it over its own world: {e}")))?;
-        if self.images_usable && force.is_none() && refusals > 0 {
+        let publish = force.is_none() || prev_in_wide.is_none();
+        if self.images_usable && publish && refusals > 0 {
             let images = self.images.as_ref().expect("usable images have a cache");
             match stats::timed(stats::Timer::ImagePublish, || {
                 images.publish_refused(*key, &moved, &warnings, SemanticsIdentity::current(), None, refusals)
@@ -2845,7 +2865,7 @@ impl SemanticSession {
                     notices.push(CacheNotice { module: module.name.clone(), kind: CacheNoticeKind::PublishFailed, error: error.to_string() });
                 }
             }
-        } else if self.images_usable && force.is_none() {
+        } else if self.images_usable && publish {
             let images = self.images.as_ref().expect("usable images have a cache");
             match stats::timed(stats::Timer::ImagePublish, || {
                 images.publish_world_with_content(*key, &moved, &warnings, SemanticsIdentity::current(), None)
