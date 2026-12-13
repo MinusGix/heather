@@ -149,6 +149,20 @@ fn program_bytes(assembly: &str) -> Vec<u8> {
         .collect()
 }
 
+// The compact byte loops jump over their first MOVZX to the guard.
+// Check both displacements, including that JB takes us back to MOVZX.
+fn rotated_byte_loops(bytes: &[u8]) -> Vec<&[u8]> {
+    bytes.windows(7).enumerate().filter_map(|(i, b)| {
+        if b[0] != 0xeb || b[1] > 127 || b[2] & 0xf8 != 0x48 || b[3..5] != [0x0f, 0xb6] { return None; }
+        let start = i + 2;
+        let guard = start + b[1] as usize;
+        let end = guard + 5;
+        let test = bytes.get(guard..end)?;
+        (test[0] & 0xf8 == 0x48 && test[1] == 0x39 && test[2] & 0xc0 == 0xc0 && test[3] == 0x72 &&
+            end.checked_add_signed(test[4] as i8 as isize) == Some(start)).then(|| &bytes[start..end])
+    }).collect()
+}
+
 fn has_stos(assembly: &str, wide: bool) -> bool {
     let bytes = program_bytes(assembly);
     let opcode: &[u8] = if wide { &[0xf3, 0x48, 0xab] } else { &[0xf3, 0xab] };
@@ -215,6 +229,7 @@ fn crc32_with_a_stack_table_links_behind_zlibs_signature() {
     // carves it from its own frame.
     let assembly = std::fs::read_to_string(dir.join("crc32.s")).unwrap();
     assert!(has_stos(&assembly, false), "{assembly}");
+    assert_eq!(rotated_byte_loops(&program_bytes(&assembly)).len(), 1);
     assert!(assembly.contains("sub rsp, 1024") && assembly.contains("stack arrays"), "{assembly}");
     let client = dir.join("client.c");
     std::fs::write(&client, r#"
@@ -324,13 +339,12 @@ fn levenshtein_minimum_and_native_byte_distances() {
             (b[0] & 0xf8 == 0x48 && b[1] == 0x09 && b[2] & 0xc7 == 4 && b[3] & 0xc0 == 0xc0).then_some(i)
         ).collect::<Vec<_>>();
         assert_eq!(updates.len(), if matches!(name, "masks" | "distance") { 2 } else { 0 }, "{name}");
-        if let [fast, fallback] = updates[..] {
-            // Find the short back edge over the first OR. The initial
-            // bit and table-length dispatch outside the loop are fine.
-            let body = bytes[..fallback].windows(2).enumerate().skip(fast + 4).find_map(|(i, b)| {
-                let start = (i + 2).checked_add_signed(b[1] as i8 as isize)?;
-                (b[0] == 0xeb && start <= fast).then(|| &bytes[start..i])
-            }).expect("fast mask loop back edge");
+        let loops = rotated_byte_loops(&bytes);
+        if name != "row_distance" { assert_eq!(loops.len(), indexed, "{name}"); }
+        if let [fast, _] = updates[..] {
+            let body = loops[0];
+            assert_eq!(body.len(), 21, "{name}: {body:02x?}");
+            assert_eq!(&body[5..9], &bytes[fast..fast + 4]);
             // MOV r32, imm32 uses B8+r, optionally preceded by REX.
             assert!(!body.windows(5).any(|b| b[0] & 0xf8 == 0xb8 &&
                 (b[1..] == 1u32.to_le_bytes() || b[1..] == 256u32.to_le_bytes())), "{name}: {body:02x?}");
