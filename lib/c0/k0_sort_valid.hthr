@@ -1,0 +1,1090 @@
+// Universe-level upper bounds and sort validity for declarative judgments.
+// Every level annotation appearing in a well-typed term or type in a
+// well-formed environment is bounded by k0_max_level(). In particular,
+// any sort appearing as a type is itself a valid type (K0SortValidity),
+// and any Empty(l) appearing as a type has l <= k0_max_level().
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import k0_spec;
+import k0_scope;
+import k0_inversion;
+import k0_subst_cong;
+
+fn k0_max_lvl(e: K0Expr) → Nat {
+    match e {
+        K0Sort(l) => l,
+        K0Unit(l) => l,
+        K0Triv(l) => l,
+        K0Empty(l) => l,
+        K0SEmpty(l) => l,
+        K0Var(_) => 0,
+        K0Const(_) => 0,
+        K0Nat => 0,
+        K0Zero => 0,
+        K0NatLit(_) => 0,
+        K0Fst(a) => k0_max_lvl(a),
+        K0Snd(a) => k0_max_lvl(a),
+        K0Succ(a) => k0_max_lvl(a),
+        K0Squash(a) => k0_max_lvl(a),
+        K0UnsquashEmpty(a) => k0_max_lvl(a),
+        K0Pi(a, b) => k0_max_lvl(a).max(k0_max_lvl(b)),
+        K0Lam(a, b) => k0_max_lvl(a).max(k0_max_lvl(b)),
+        K0App(a, b) => k0_max_lvl(a).max(k0_max_lvl(b)),
+        K0Sigma(a, b) => k0_max_lvl(a).max(k0_max_lvl(b)),
+        K0ElimEmpty(a, b) => k0_max_lvl(a).max(k0_max_lvl(b)),
+        K0Sum(a, b) => k0_max_lvl(a).max(k0_max_lvl(b)),
+        K0Refl(a, b) => k0_max_lvl(a).max(k0_max_lvl(b)),
+        K0SRefl(a, b) => k0_max_lvl(a).max(k0_max_lvl(b)),
+        K0ElimSEmpty(a, b) => k0_max_lvl(a).max(k0_max_lvl(b)),
+        K0MkSquash(a, b) => k0_max_lvl(a).max(k0_max_lvl(b)),
+        K0W(a, b) => k0_max_lvl(a).max(k0_max_lvl(b)),
+        K0Wf(l, a, b) => l.max(k0_max_lvl(a)).max(k0_max_lvl(b)),
+        K0Inl(a, b, c) => k0_max_lvl(a).max(k0_max_lvl(b)).max(k0_max_lvl(c)),
+        K0Inr(a, b, c) => k0_max_lvl(a).max(k0_max_lvl(b)).max(k0_max_lvl(c)),
+        K0Id(a, b, c) => k0_max_lvl(a).max(k0_max_lvl(b)).max(k0_max_lvl(c)),
+        K0J(a, b, c) => k0_max_lvl(a).max(k0_max_lvl(b)).max(k0_max_lvl(c)),
+        K0SEq(a, b, c) => k0_max_lvl(a).max(k0_max_lvl(b)).max(k0_max_lvl(c)),
+        K0ElimSquash(a, b, c) => k0_max_lvl(a).max(k0_max_lvl(b)).max(k0_max_lvl(c)),
+        K0ElimW(a, b, c) => k0_max_lvl(a).max(k0_max_lvl(b)).max(k0_max_lvl(c)),
+        K0ElimWf(a, b, c) => k0_max_lvl(a).max(k0_max_lvl(b)).max(k0_max_lvl(c)),
+        K0Pair(a, b, c, d) => k0_max_lvl(a).max(k0_max_lvl(b)).max(k0_max_lvl(c)).max(k0_max_lvl(d)),
+        K0Case(a, b, c, d) => k0_max_lvl(a).max(k0_max_lvl(b)).max(k0_max_lvl(c)).max(k0_max_lvl(d)),
+        K0ElimNat(a, b, c, d) => k0_max_lvl(a).max(k0_max_lvl(b)).max(k0_max_lvl(c)).max(k0_max_lvl(d)),
+        K0Sup(a, b, c, d) => k0_max_lvl(a).max(k0_max_lvl(b)).max(k0_max_lvl(c)).max(k0_max_lvl(d)),
+        K0Supf(l, a, b, c, d) => l.max(k0_max_lvl(a)).max(k0_max_lvl(b)).max(k0_max_lvl(c)).max(k0_max_lvl(d)),
+    }
+}
+
+theorem k0_max5_le(a, b, c, d, e, n: Nat,
+    ha: a <= n, hb: b <= n, hc: c <= n, hd: d <= n, he: e <= n):
+    a.max(b).max(c).max(d).max(e) <= n {
+    Nat::max_le(a.max(b).max(c).max(d), e, n, k0_scope_max4(a, b, c, d, n, ha, hb, hc, hd), he)
+}
+
+theorem k0_le_max2_l(a, b, n: Nat, h: a.max(b) <= n): a <= n {
+    Nat::le_trans(a, a.max(b), n, Nat::le_max_l(a, b), h)
+}
+
+theorem k0_le_max2_r(a, b, n: Nat, h: a.max(b) <= n): b <= n {
+    Nat::le_trans(b, a.max(b), n, Nat::le_max_r(a, b), h)
+}
+
+theorem k0_le_max3_1(a, b, c, n: Nat, h: a.max(b).max(c) <= n): a <= n {
+    k0_le_max2_l(a, b, n, k0_le_max2_l(a.max(b), c, n, h))
+}
+
+theorem k0_le_max3_2(a, b, c, n: Nat, h: a.max(b).max(c) <= n): b <= n {
+    k0_le_max2_r(a, b, n, k0_le_max2_l(a.max(b), c, n, h))
+}
+
+theorem k0_le_max3_3(a, b, c, n: Nat, h: a.max(b).max(c) <= n): c <= n {
+    k0_le_max2_r(a.max(b), c, n, h)
+}
+
+theorem k0_le_max4_1(a, b, c, d, n: Nat, h: a.max(b).max(c).max(d) <= n): a <= n {
+    k0_le_max3_1(a, b, c, n, k0_le_max2_l(a.max(b).max(c), d, n, h))
+}
+
+theorem k0_le_max4_2(a, b, c, d, n: Nat, h: a.max(b).max(c).max(d) <= n): b <= n {
+    k0_le_max3_2(a, b, c, n, k0_le_max2_l(a.max(b).max(c), d, n, h))
+}
+
+theorem k0_le_max4_3(a, b, c, d, n: Nat, h: a.max(b).max(c).max(d) <= n): c <= n {
+    k0_le_max3_3(a, b, c, n, k0_le_max2_l(a.max(b).max(c), d, n, h))
+}
+
+theorem k0_le_max4_4(a, b, c, d, n: Nat, h: a.max(b).max(c).max(d) <= n): d <= n {
+    k0_le_max2_r(a.max(b).max(c), d, n, h)
+}
+
+theorem k0_le_max5_1(a, b, c, d, e, n: Nat, h: a.max(b).max(c).max(d).max(e) <= n): a <= n {
+    k0_le_max4_1(a, b, c, d, n, k0_le_max2_l(a.max(b).max(c).max(d), e, n, h))
+}
+
+theorem k0_le_max5_2(a, b, c, d, e, n: Nat, h: a.max(b).max(c).max(d).max(e) <= n): b <= n {
+    k0_le_max4_2(a, b, c, d, n, k0_le_max2_l(a.max(b).max(c).max(d), e, n, h))
+}
+
+theorem k0_le_max5_3(a, b, c, d, e, n: Nat, h: a.max(b).max(c).max(d).max(e) <= n): c <= n {
+    k0_le_max4_3(a, b, c, d, n, k0_le_max2_l(a.max(b).max(c).max(d), e, n, h))
+}
+
+theorem k0_le_max5_4(a, b, c, d, e, n: Nat, h: a.max(b).max(c).max(d).max(e) <= n): d <= n {
+    k0_le_max4_4(a, b, c, d, n, k0_le_max2_l(a.max(b).max(c).max(d), e, n, h))
+}
+
+theorem k0_le_max5_5(a, b, c, d, e, n: Nat, h: a.max(b).max(c).max(d).max(e) <= n): e <= n {
+    k0_le_max2_r(a.max(b).max(c).max(d), e, n, h)
+}
+
+theorem k0_cong_max2(a1, a2, b1, b2: Nat, ha: a1 = a2, hb: b1 = b2): a1.max(b1) = a2.max(b2) {
+    trans(cong_fn<Nat, Nat>(λ x => x.max(b1), ha), cong_fn<Nat, Nat>(λ y => a2.max(y), hb))
+}
+
+theorem k0_cong_max3(a1, a2, b1, b2, c1, c2: Nat, ha: a1 = a2, hb: b1 = b2, hc: c1 = c2):
+    a1.max(b1).max(c1) = a2.max(b2).max(c2) {
+    k0_cong_max2(a1.max(b1), a2.max(b2), c1, c2, k0_cong_max2(a1, a2, b1, b2, ha, hb), hc)
+}
+
+theorem k0_cong_max4(a1, a2, b1, b2, c1, c2, d1, d2: Nat,
+    ha: a1 = a2, hb: b1 = b2, hc: c1 = c2, hd: d1 = d2):
+    a1.max(b1).max(c1).max(d1) = a2.max(b2).max(c2).max(d2) {
+    k0_cong_max2(a1.max(b1).max(c1), a2.max(b2).max(c2), d1, d2, k0_cong_max3(a1, a2, b1, b2, c1, c2, ha, hb, hc), hd)
+}
+
+theorem k0_cong_max5(a1, a2, b1, b2, c1, c2, d1, d2, e1, e2: Nat,
+    ha: a1 = a2, hb: b1 = b2, hc: c1 = c2, hd: d1 = d2, he: e1 = e2):
+    a1.max(b1).max(c1).max(d1).max(e1) = a2.max(b2).max(c2).max(d2).max(e2) {
+    k0_cong_max2(a1.max(b1).max(c1).max(d1), a2.max(b2).max(c2).max(d2), e1, e2,
+        k0_cong_max4(a1, a2, b1, b2, c1, c2, d1, d2, ha, hb, hc, hd), he)
+}
+
+theorem k0_max_lvl_lift_aux(e: K0Expr, by_: Nat):
+    (cut: Nat) → k0_max_lvl(k0_lift_aux(e, by_, cut)) = k0_max_lvl(e) {
+    match e {
+        K0Var(i) => λ cut => match cut.leb(i) as λ b => k0_max_lvl(if b { K0Var(i + by_) } else { K0Var(i) }) = 0 {
+            True => refl,
+            False => refl,
+        },
+        K0Const(_) => λ _ => refl,
+        K0Sort(_) => λ _ => refl,
+        K0Unit(_) => λ _ => refl,
+        K0Triv(_) => λ _ => refl,
+        K0Empty(_) => λ _ => refl,
+        K0Nat => λ _ => refl,
+        K0Zero => λ _ => refl,
+        K0NatLit(_) => λ _ => refl,
+        K0SEmpty(_) => λ _ => refl,
+        K0Fst(a) => λ cut => k0_max_lvl_lift_aux(a, by_, cut),
+        K0Snd(a) => λ cut => k0_max_lvl_lift_aux(a, by_, cut),
+        K0Succ(a) => λ cut => k0_max_lvl_lift_aux(a, by_, cut),
+        K0Squash(a) => λ cut => k0_max_lvl_lift_aux(a, by_, cut),
+        K0UnsquashEmpty(a) => λ cut => k0_max_lvl_lift_aux(a, by_, cut),
+        K0Pi(a, b) => λ cut => k0_cong_max2(k0_max_lvl(k0_lift_aux(a, by_, cut)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut + 1)), k0_max_lvl(b),
+            k0_max_lvl_lift_aux(a, by_, cut), k0_max_lvl_lift_aux(b, by_, cut + 1)),
+        K0Lam(a, b) => λ cut => k0_cong_max2(k0_max_lvl(k0_lift_aux(a, by_, cut)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut + 1)), k0_max_lvl(b),
+            k0_max_lvl_lift_aux(a, by_, cut), k0_max_lvl_lift_aux(b, by_, cut + 1)),
+        K0App(a, b) => λ cut => k0_cong_max2(k0_max_lvl(k0_lift_aux(a, by_, cut)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut)), k0_max_lvl(b),
+            k0_max_lvl_lift_aux(a, by_, cut), k0_max_lvl_lift_aux(b, by_, cut)),
+        K0Sigma(a, b) => λ cut => k0_cong_max2(k0_max_lvl(k0_lift_aux(a, by_, cut)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut + 1)), k0_max_lvl(b),
+            k0_max_lvl_lift_aux(a, by_, cut), k0_max_lvl_lift_aux(b, by_, cut + 1)),
+        K0ElimEmpty(a, b) => λ cut => k0_cong_max2(k0_max_lvl(k0_lift_aux(a, by_, cut + 1)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut)), k0_max_lvl(b),
+            k0_max_lvl_lift_aux(a, by_, cut + 1), k0_max_lvl_lift_aux(b, by_, cut)),
+        K0Sum(a, b) => λ cut => k0_cong_max2(k0_max_lvl(k0_lift_aux(a, by_, cut)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut)), k0_max_lvl(b),
+            k0_max_lvl_lift_aux(a, by_, cut), k0_max_lvl_lift_aux(b, by_, cut)),
+        K0Refl(a, b) => λ cut => k0_cong_max2(k0_max_lvl(k0_lift_aux(a, by_, cut)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut)), k0_max_lvl(b),
+            k0_max_lvl_lift_aux(a, by_, cut), k0_max_lvl_lift_aux(b, by_, cut)),
+        K0SRefl(a, b) => λ cut => k0_cong_max2(k0_max_lvl(k0_lift_aux(a, by_, cut)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut)), k0_max_lvl(b),
+            k0_max_lvl_lift_aux(a, by_, cut), k0_max_lvl_lift_aux(b, by_, cut)),
+        K0ElimSEmpty(a, b) => λ cut => k0_cong_max2(k0_max_lvl(k0_lift_aux(a, by_, cut + 1)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut)), k0_max_lvl(b),
+            k0_max_lvl_lift_aux(a, by_, cut + 1), k0_max_lvl_lift_aux(b, by_, cut)),
+        K0MkSquash(a, b) => λ cut => k0_cong_max2(k0_max_lvl(k0_lift_aux(a, by_, cut)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut)), k0_max_lvl(b),
+            k0_max_lvl_lift_aux(a, by_, cut), k0_max_lvl_lift_aux(b, by_, cut)),
+        K0W(a, b) => λ cut => k0_cong_max2(k0_max_lvl(k0_lift_aux(a, by_, cut)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut + 1)), k0_max_lvl(b),
+            k0_max_lvl_lift_aux(a, by_, cut), k0_max_lvl_lift_aux(b, by_, cut + 1)),
+        K0Wf(l, a, b) => λ cut => k0_cong_max3(l, l, k0_max_lvl(k0_lift_aux(a, by_, cut)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut + 1)), k0_max_lvl(b),
+            refl, k0_max_lvl_lift_aux(a, by_, cut), k0_max_lvl_lift_aux(b, by_, cut + 1)),
+        K0Inl(a, b, c) => λ cut => k0_cong_max3(k0_max_lvl(k0_lift_aux(a, by_, cut)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut)), k0_max_lvl(b),
+            k0_max_lvl(k0_lift_aux(c, by_, cut)), k0_max_lvl(c),
+            k0_max_lvl_lift_aux(a, by_, cut), k0_max_lvl_lift_aux(b, by_, cut), k0_max_lvl_lift_aux(c, by_, cut)),
+        K0Inr(a, b, c) => λ cut => k0_cong_max3(k0_max_lvl(k0_lift_aux(a, by_, cut)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut)), k0_max_lvl(b),
+            k0_max_lvl(k0_lift_aux(c, by_, cut)), k0_max_lvl(c),
+            k0_max_lvl_lift_aux(a, by_, cut), k0_max_lvl_lift_aux(b, by_, cut), k0_max_lvl_lift_aux(c, by_, cut)),
+        K0Id(a, b, c) => λ cut => k0_cong_max3(k0_max_lvl(k0_lift_aux(a, by_, cut)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut)), k0_max_lvl(b),
+            k0_max_lvl(k0_lift_aux(c, by_, cut)), k0_max_lvl(c),
+            k0_max_lvl_lift_aux(a, by_, cut), k0_max_lvl_lift_aux(b, by_, cut), k0_max_lvl_lift_aux(c, by_, cut)),
+        K0J(a, b, c) => λ cut => k0_cong_max3(k0_max_lvl(k0_lift_aux(a, by_, cut + 2)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut)), k0_max_lvl(b),
+            k0_max_lvl(k0_lift_aux(c, by_, cut)), k0_max_lvl(c),
+            k0_max_lvl_lift_aux(a, by_, cut + 2), k0_max_lvl_lift_aux(b, by_, cut), k0_max_lvl_lift_aux(c, by_, cut)),
+        K0SEq(a, b, c) => λ cut => k0_cong_max3(k0_max_lvl(k0_lift_aux(a, by_, cut)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut)), k0_max_lvl(b),
+            k0_max_lvl(k0_lift_aux(c, by_, cut)), k0_max_lvl(c),
+            k0_max_lvl_lift_aux(a, by_, cut), k0_max_lvl_lift_aux(b, by_, cut), k0_max_lvl_lift_aux(c, by_, cut)),
+        K0ElimSquash(a, b, c) => λ cut => k0_cong_max3(k0_max_lvl(k0_lift_aux(a, by_, cut + 1)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut + 1)), k0_max_lvl(b),
+            k0_max_lvl(k0_lift_aux(c, by_, cut)), k0_max_lvl(c),
+            k0_max_lvl_lift_aux(a, by_, cut + 1), k0_max_lvl_lift_aux(b, by_, cut + 1), k0_max_lvl_lift_aux(c, by_, cut)),
+        K0ElimW(a, b, c) => λ cut => k0_cong_max3(k0_max_lvl(k0_lift_aux(a, by_, cut + 1)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut + 3)), k0_max_lvl(b),
+            k0_max_lvl(k0_lift_aux(c, by_, cut)), k0_max_lvl(c),
+            k0_max_lvl_lift_aux(a, by_, cut + 1), k0_max_lvl_lift_aux(b, by_, cut + 3), k0_max_lvl_lift_aux(c, by_, cut)),
+        K0ElimWf(a, b, c) => λ cut => k0_cong_max3(k0_max_lvl(k0_lift_aux(a, by_, cut + 1)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut + 3)), k0_max_lvl(b),
+            k0_max_lvl(k0_lift_aux(c, by_, cut)), k0_max_lvl(c),
+            k0_max_lvl_lift_aux(a, by_, cut + 1), k0_max_lvl_lift_aux(b, by_, cut + 3), k0_max_lvl_lift_aux(c, by_, cut)),
+        K0Pair(a, b, c, d) => λ cut => k0_cong_max4(k0_max_lvl(k0_lift_aux(a, by_, cut)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut + 1)), k0_max_lvl(b),
+            k0_max_lvl(k0_lift_aux(c, by_, cut)), k0_max_lvl(c),
+            k0_max_lvl(k0_lift_aux(d, by_, cut)), k0_max_lvl(d),
+            k0_max_lvl_lift_aux(a, by_, cut), k0_max_lvl_lift_aux(b, by_, cut + 1),
+            k0_max_lvl_lift_aux(c, by_, cut), k0_max_lvl_lift_aux(d, by_, cut)),
+        K0Case(a, b, c, d) => λ cut => k0_cong_max4(k0_max_lvl(k0_lift_aux(a, by_, cut + 1)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut + 1)), k0_max_lvl(b),
+            k0_max_lvl(k0_lift_aux(c, by_, cut + 1)), k0_max_lvl(c),
+            k0_max_lvl(k0_lift_aux(d, by_, cut)), k0_max_lvl(d),
+            k0_max_lvl_lift_aux(a, by_, cut + 1), k0_max_lvl_lift_aux(b, by_, cut + 1),
+            k0_max_lvl_lift_aux(c, by_, cut + 1), k0_max_lvl_lift_aux(d, by_, cut)),
+        K0ElimNat(a, b, c, d) => λ cut => k0_cong_max4(k0_max_lvl(k0_lift_aux(a, by_, cut + 1)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut)), k0_max_lvl(b),
+            k0_max_lvl(k0_lift_aux(c, by_, cut + 2)), k0_max_lvl(c),
+            k0_max_lvl(k0_lift_aux(d, by_, cut)), k0_max_lvl(d),
+            k0_max_lvl_lift_aux(a, by_, cut + 1), k0_max_lvl_lift_aux(b, by_, cut),
+            k0_max_lvl_lift_aux(c, by_, cut + 2), k0_max_lvl_lift_aux(d, by_, cut)),
+        K0Sup(a, b, c, d) => λ cut => k0_cong_max4(k0_max_lvl(k0_lift_aux(a, by_, cut)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut + 1)), k0_max_lvl(b),
+            k0_max_lvl(k0_lift_aux(c, by_, cut)), k0_max_lvl(c),
+            k0_max_lvl(k0_lift_aux(d, by_, cut)), k0_max_lvl(d),
+            k0_max_lvl_lift_aux(a, by_, cut), k0_max_lvl_lift_aux(b, by_, cut + 1),
+            k0_max_lvl_lift_aux(c, by_, cut), k0_max_lvl_lift_aux(d, by_, cut)),
+        K0Supf(l, a, b, c, d) => λ cut => k0_cong_max5(l, l, k0_max_lvl(k0_lift_aux(a, by_, cut)), k0_max_lvl(a),
+            k0_max_lvl(k0_lift_aux(b, by_, cut + 1)), k0_max_lvl(b),
+            k0_max_lvl(k0_lift_aux(c, by_, cut)), k0_max_lvl(c),
+            k0_max_lvl(k0_lift_aux(d, by_, cut)), k0_max_lvl(d),
+            refl, k0_max_lvl_lift_aux(a, by_, cut), k0_max_lvl_lift_aux(b, by_, cut + 1),
+            k0_max_lvl_lift_aux(c, by_, cut), k0_max_lvl_lift_aux(d, by_, cut)),
+    }
+}
+
+theorem k0_max_lvl_lift(e: K0Expr, by_, cut: Nat):
+    k0_max_lvl(k0_lift(e, by_, cut)) = k0_max_lvl(e) {
+    match by_ {
+        Zero => refl,
+        Succ(k) => k0_max_lvl_lift_aux(e, Succ(k), cut),
+    }
+}
+
+theorem k0_max_lvl_subst_at(e, v: K0Expr, m: Nat, hv: k0_max_lvl(v) <= m):
+    (d: Nat) → k0_max_lvl(e) <= m → k0_max_lvl(k0_subst_at(e, v, d)) <= m {
+    match e {
+        K0Var(i) => λ d _ => match k0_nat_eqb(i, d) as λ b =>
+            k0_max_lvl(if b { k0_lift(v, d, 0) } else { if k0_nat_ltb(d, i) { K0Var(i - 1) } else { K0Var(i) } }) <= m {
+            True => j(sym(k0_max_lvl_lift(v, d, 0)), λ x _ => x <= m, hv),
+            False => match k0_nat_ltb(d, i) as λ b2 => k0_max_lvl(if b2 { K0Var(i - 1) } else { K0Var(i) }) <= m {
+                True => trivial,
+                False => trivial,
+            },
+        },
+        K0Const(_) => λ _ h => h,
+        K0Sort(_) => λ _ h => h,
+        K0Unit(_) => λ _ h => h,
+        K0Triv(_) => λ _ h => h,
+        K0Empty(_) => λ _ h => h,
+        K0Nat => λ _ h => h,
+        K0Zero => λ _ h => h,
+        K0NatLit(_) => λ _ h => h,
+        K0SEmpty(_) => λ _ h => h,
+        K0Fst(a) => λ d h => k0_max_lvl_subst_at(a, v, m, hv, d, h),
+        K0Snd(a) => λ d h => k0_max_lvl_subst_at(a, v, m, hv, d, h),
+        K0Succ(a) => λ d h => k0_max_lvl_subst_at(a, v, m, hv, d, h),
+        K0Squash(a) => λ d h => k0_max_lvl_subst_at(a, v, m, hv, d, h),
+        K0UnsquashEmpty(a) => λ d h => k0_max_lvl_subst_at(a, v, m, hv, d, h),
+        K0Pi(a, b) => λ d h => k0_scope_max2(k0_max_lvl(k0_subst_at(a, v, d)), k0_max_lvl(k0_subst_at(b, v, d + 1)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, d, k0_le_max2_l(k0_max_lvl(a), k0_max_lvl(b), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, d + 1, k0_le_max2_r(k0_max_lvl(a), k0_max_lvl(b), m, h))),
+        K0Lam(a, b) => λ d h => k0_scope_max2(k0_max_lvl(k0_subst_at(a, v, d)), k0_max_lvl(k0_subst_at(b, v, d + 1)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, d, k0_le_max2_l(k0_max_lvl(a), k0_max_lvl(b), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, d + 1, k0_le_max2_r(k0_max_lvl(a), k0_max_lvl(b), m, h))),
+        K0App(a, b) => λ d h => k0_scope_max2(k0_max_lvl(k0_subst_at(a, v, d)), k0_max_lvl(k0_subst_at(b, v, d)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, d, k0_le_max2_l(k0_max_lvl(a), k0_max_lvl(b), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, d, k0_le_max2_r(k0_max_lvl(a), k0_max_lvl(b), m, h))),
+        K0Sigma(a, b) => λ d h => k0_scope_max2(k0_max_lvl(k0_subst_at(a, v, d)), k0_max_lvl(k0_subst_at(b, v, d + 1)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, d, k0_le_max2_l(k0_max_lvl(a), k0_max_lvl(b), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, d + 1, k0_le_max2_r(k0_max_lvl(a), k0_max_lvl(b), m, h))),
+        K0ElimEmpty(a, b) => λ d h => k0_scope_max2(k0_max_lvl(k0_subst_at(a, v, d + 1)), k0_max_lvl(k0_subst_at(b, v, d)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, d + 1, k0_le_max2_l(k0_max_lvl(a), k0_max_lvl(b), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, d, k0_le_max2_r(k0_max_lvl(a), k0_max_lvl(b), m, h))),
+        K0Sum(a, b) => λ d h => k0_scope_max2(k0_max_lvl(k0_subst_at(a, v, d)), k0_max_lvl(k0_subst_at(b, v, d)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, d, k0_le_max2_l(k0_max_lvl(a), k0_max_lvl(b), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, d, k0_le_max2_r(k0_max_lvl(a), k0_max_lvl(b), m, h))),
+        K0Refl(a, b) => λ d h => k0_scope_max2(k0_max_lvl(k0_subst_at(a, v, d)), k0_max_lvl(k0_subst_at(b, v, d)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, d, k0_le_max2_l(k0_max_lvl(a), k0_max_lvl(b), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, d, k0_le_max2_r(k0_max_lvl(a), k0_max_lvl(b), m, h))),
+        K0SRefl(a, b) => λ d h => k0_scope_max2(k0_max_lvl(k0_subst_at(a, v, d)), k0_max_lvl(k0_subst_at(b, v, d)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, d, k0_le_max2_l(k0_max_lvl(a), k0_max_lvl(b), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, d, k0_le_max2_r(k0_max_lvl(a), k0_max_lvl(b), m, h))),
+        K0ElimSEmpty(a, b) => λ d h => k0_scope_max2(k0_max_lvl(k0_subst_at(a, v, d + 1)), k0_max_lvl(k0_subst_at(b, v, d)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, d + 1, k0_le_max2_l(k0_max_lvl(a), k0_max_lvl(b), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, d, k0_le_max2_r(k0_max_lvl(a), k0_max_lvl(b), m, h))),
+        K0MkSquash(a, b) => λ d h => k0_scope_max2(k0_max_lvl(k0_subst_at(a, v, d)), k0_max_lvl(k0_subst_at(b, v, d)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, d, k0_le_max2_l(k0_max_lvl(a), k0_max_lvl(b), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, d, k0_le_max2_r(k0_max_lvl(a), k0_max_lvl(b), m, h))),
+        K0W(a, b) => λ d h => k0_scope_max2(k0_max_lvl(k0_subst_at(a, v, d)), k0_max_lvl(k0_subst_at(b, v, d + 1)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, d, k0_le_max2_l(k0_max_lvl(a), k0_max_lvl(b), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, d + 1, k0_le_max2_r(k0_max_lvl(a), k0_max_lvl(b), m, h))),
+        K0Wf(l, a, b) => λ d h => k0_scope_max3(l, k0_max_lvl(k0_subst_at(a, v, d)), k0_max_lvl(k0_subst_at(b, v, d + 1)), m,
+            k0_le_max3_1(l, k0_max_lvl(a), k0_max_lvl(b), m, h),
+            k0_max_lvl_subst_at(a, v, m, hv, d, k0_le_max3_2(l, k0_max_lvl(a), k0_max_lvl(b), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, d + 1, k0_le_max3_3(l, k0_max_lvl(a), k0_max_lvl(b), m, h))),
+        K0Inl(a, b, c) => λ d h => k0_scope_max3(k0_max_lvl(k0_subst_at(a, v, d)), k0_max_lvl(k0_subst_at(b, v, d)),
+            k0_max_lvl(k0_subst_at(c, v, d)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, d, k0_le_max3_1(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, d, k0_le_max3_2(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h)),
+            k0_max_lvl_subst_at(c, v, m, hv, d, k0_le_max3_3(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h))),
+        K0Inr(a, b, c) => λ d h => k0_scope_max3(k0_max_lvl(k0_subst_at(a, v, d)), k0_max_lvl(k0_subst_at(b, v, d)),
+            k0_max_lvl(k0_subst_at(c, v, d)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, d, k0_le_max3_1(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, d, k0_le_max3_2(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h)),
+            k0_max_lvl_subst_at(c, v, m, hv, d, k0_le_max3_3(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h))),
+        K0Id(a, b, c) => λ d h => k0_scope_max3(k0_max_lvl(k0_subst_at(a, v, d)), k0_max_lvl(k0_subst_at(b, v, d)),
+            k0_max_lvl(k0_subst_at(c, v, d)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, d, k0_le_max3_1(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, d, k0_le_max3_2(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h)),
+            k0_max_lvl_subst_at(c, v, m, hv, d, k0_le_max3_3(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h))),
+        K0J(a, b, c) => λ d h => k0_scope_max3(k0_max_lvl(k0_subst_at(a, v, d + 2)), k0_max_lvl(k0_subst_at(b, v, d)),
+            k0_max_lvl(k0_subst_at(c, v, d)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, d + 2, k0_le_max3_1(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, d, k0_le_max3_2(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h)),
+            k0_max_lvl_subst_at(c, v, m, hv, d, k0_le_max3_3(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h))),
+        K0SEq(a, b, c) => λ d h => k0_scope_max3(k0_max_lvl(k0_subst_at(a, v, d)), k0_max_lvl(k0_subst_at(b, v, d)),
+            k0_max_lvl(k0_subst_at(c, v, d)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, d, k0_le_max3_1(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, d, k0_le_max3_2(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h)),
+            k0_max_lvl_subst_at(c, v, m, hv, d, k0_le_max3_3(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h))),
+        K0ElimSquash(a, b, c) => λ d h => k0_scope_max3(k0_max_lvl(k0_subst_at(a, v, d + 1)), k0_max_lvl(k0_subst_at(b, v, d + 1)),
+            k0_max_lvl(k0_subst_at(c, v, d)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, d + 1, k0_le_max3_1(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, d + 1, k0_le_max3_2(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h)),
+            k0_max_lvl_subst_at(c, v, m, hv, d, k0_le_max3_3(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h))),
+        K0ElimW(a, b, c) => λ d h => k0_scope_max3(k0_max_lvl(k0_subst_at(a, v, d + 1)), k0_max_lvl(k0_subst_at(b, v, d + 3)),
+            k0_max_lvl(k0_subst_at(c, v, d)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, d + 1, k0_le_max3_1(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, d + 3, k0_le_max3_2(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h)),
+            k0_max_lvl_subst_at(c, v, m, hv, d, k0_le_max3_3(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h))),
+        K0ElimWf(a, b, c) => λ d h => k0_scope_max3(k0_max_lvl(k0_subst_at(a, v, d + 1)), k0_max_lvl(k0_subst_at(b, v, d + 3)),
+            k0_max_lvl(k0_subst_at(c, v, d)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, d + 1, k0_le_max3_1(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, d + 3, k0_le_max3_2(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h)),
+            k0_max_lvl_subst_at(c, v, m, hv, d, k0_le_max3_3(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), m, h))),
+        K0Pair(a, b, c, d_) => λ dep h => k0_scope_max4(k0_max_lvl(k0_subst_at(a, v, dep)), k0_max_lvl(k0_subst_at(b, v, dep + 1)),
+            k0_max_lvl(k0_subst_at(c, v, dep)), k0_max_lvl(k0_subst_at(d_, v, dep)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, dep, k0_le_max4_1(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, dep + 1, k0_le_max4_2(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h)),
+            k0_max_lvl_subst_at(c, v, m, hv, dep, k0_le_max4_3(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h)),
+            k0_max_lvl_subst_at(d_, v, m, hv, dep, k0_le_max4_4(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h))),
+        K0Case(a, b, c, d_) => λ dep h => k0_scope_max4(k0_max_lvl(k0_subst_at(a, v, dep + 1)), k0_max_lvl(k0_subst_at(b, v, dep + 1)),
+            k0_max_lvl(k0_subst_at(c, v, dep + 1)), k0_max_lvl(k0_subst_at(d_, v, dep)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, dep + 1, k0_le_max4_1(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, dep + 1, k0_le_max4_2(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h)),
+            k0_max_lvl_subst_at(c, v, m, hv, dep + 1, k0_le_max4_3(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h)),
+            k0_max_lvl_subst_at(d_, v, m, hv, dep, k0_le_max4_4(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h))),
+        K0ElimNat(a, b, c, d_) => λ dep h => k0_scope_max4(k0_max_lvl(k0_subst_at(a, v, dep + 1)), k0_max_lvl(k0_subst_at(b, v, dep)),
+            k0_max_lvl(k0_subst_at(c, v, dep + 2)), k0_max_lvl(k0_subst_at(d_, v, dep)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, dep + 1, k0_le_max4_1(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, dep, k0_le_max4_2(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h)),
+            k0_max_lvl_subst_at(c, v, m, hv, dep + 2, k0_le_max4_3(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h)),
+            k0_max_lvl_subst_at(d_, v, m, hv, dep, k0_le_max4_4(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h))),
+        K0Sup(a, b, c, d_) => λ dep h => k0_scope_max4(k0_max_lvl(k0_subst_at(a, v, dep)), k0_max_lvl(k0_subst_at(b, v, dep + 1)),
+            k0_max_lvl(k0_subst_at(c, v, dep)), k0_max_lvl(k0_subst_at(d_, v, dep)), m,
+            k0_max_lvl_subst_at(a, v, m, hv, dep, k0_le_max4_1(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, dep + 1, k0_le_max4_2(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h)),
+            k0_max_lvl_subst_at(c, v, m, hv, dep, k0_le_max4_3(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h)),
+            k0_max_lvl_subst_at(d_, v, m, hv, dep, k0_le_max4_4(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h))),
+        K0Supf(l, a, b, c, d_) => λ dep h => k0_max5_le(l, k0_max_lvl(k0_subst_at(a, v, dep)), k0_max_lvl(k0_subst_at(b, v, dep + 1)),
+            k0_max_lvl(k0_subst_at(c, v, dep)), k0_max_lvl(k0_subst_at(d_, v, dep)), m,
+            k0_le_max5_1(l, k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h),
+            k0_max_lvl_subst_at(a, v, m, hv, dep, k0_le_max5_2(l, k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h)),
+            k0_max_lvl_subst_at(b, v, m, hv, dep + 1, k0_le_max5_3(l, k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h)),
+            k0_max_lvl_subst_at(c, v, m, hv, dep, k0_le_max5_4(l, k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h)),
+            k0_max_lvl_subst_at(d_, v, m, hv, dep, k0_le_max5_5(l, k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(c), k0_max_lvl(d_), m, h))),
+    }
+}
+
+theorem k0_max_lvl_subst(e, v: K0Expr, m: Nat, he: k0_max_lvl(e) <= m, hv: k0_max_lvl(v) <= m):
+    k0_max_lvl(k0_subst(e, v)) <= m {
+    k0_max_lvl_subst_at(e, v, m, hv, 0, he)
+}
+
+theorem k0_max_lvl_subst2(e, v1, v0: K0Expr, m: Nat,
+    he: k0_max_lvl(e) <= m, h1: k0_max_lvl(v1) <= m, h0: k0_max_lvl(v0) <= m):
+    k0_max_lvl(k0_subst2(e, v1, v0)) <= m {
+    k0_max_lvl_subst(k0_subst_at(e, v1, 1), v0, m, k0_max_lvl_subst_at(e, v1, m, h1, 1, he), h0)
+}
+
+theorem k0_max_lvl_subst3(e, v2, v1, v0: K0Expr, m: Nat,
+    he: k0_max_lvl(e) <= m, h2: k0_max_lvl(v2) <= m, h1: k0_max_lvl(v1) <= m, h0: k0_max_lvl(v0) <= m):
+    k0_max_lvl(k0_subst3(e, v2, v1, v0)) <= m {
+    k0_max_lvl_subst2(k0_subst_at(e, v2, 2), v1, v0, m, k0_max_lvl_subst_at(e, v2, m, h2, 2, he), h1, h0)
+}
+
+theorem k0_max_lvl_pred(n: Nat): k0_max_lvl(k0_nat_lit_pred(n)) = 0 {
+    match k0_nat_eqb(n, 1) as λ b => k0_max_lvl(if b { K0Zero } else { K0NatLit(n - 1) }) = 0 {
+        True => refl,
+        False => refl,
+    }
+}
+
+theorem k0_max_lvl_fin(len: K0Expr, m: Nat, h: k0_max_lvl(len) <= m):
+    k0_max_lvl(k0_mk_fin(len)) <= m {
+    k0_scope_max4(0, 0, 0, k0_max_lvl(len), m, trivial, trivial, trivial, h)
+}
+
+theorem k0_max_lvl_vec(l: Nat, e, n: K0Expr, m: Nat,
+    hl: l <= m, he: k0_max_lvl(e) <= m, hn: k0_max_lvl(n) <= m):
+    k0_max_lvl(k0_mk_vec(l, e, n)) <= m {
+    have hlift: k0_max_lvl(k0_lift(e, 2, 0)) <= m = j(sym(k0_max_lvl_lift(e, 2, 0)), λ x _ => x <= m, he);
+    k0_scope_max4(l, l, k0_max_lvl(k0_lift(e, 2, 0)).max(0), k0_max_lvl(n), m,
+        hl, hl, k0_scope_max2(k0_max_lvl(k0_lift(e, 2, 0)), 0, m, hlift, trivial), hn)
+}
+
+theorem k0_max_lvl_nth(l: Nat, e, n, cs, i: K0Expr, m: Nat,
+    hl: l <= m, he: k0_max_lvl(e) <= m, hn: k0_max_lvl(n) <= m,
+    hcs: k0_max_lvl(cs) <= m, hi: k0_max_lvl(i) <= m):
+    k0_max_lvl(k0_mk_nth(l, e, n, cs, i)) <= m {
+    have he1: k0_max_lvl(k0_lift(e, 1, 0)) <= m = j(sym(k0_max_lvl_lift(e, 1, 0)), λ x _ => x <= m, he);
+    have he2: k0_max_lvl(k0_lift(e, 2, 0)) <= m = j(sym(k0_max_lvl_lift(e, 2, 0)), λ x _ => x <= m, he);
+    have he3: k0_max_lvl(k0_lift(e, 3, 0)) <= m = j(sym(k0_max_lvl_lift(e, 3, 0)), λ x _ => x <= m, he);
+    have he5: k0_max_lvl(k0_lift(e, 5, 0)) <= m = j(sym(k0_max_lvl_lift(e, 5, 0)), λ x _ => x <= m, he);
+    let mot = K0Pi(k0_mk_vec(l, k0_lift(e, 1, 0), K0Var(0)), K0Pi(k0_mk_fin(K0Var(1)), k0_lift(e, 3, 0)));
+    let base = K0Lam(k0_mk_vec(l, e, K0Zero), K0Lam(k0_mk_fin(K0Zero), K0ElimEmpty(k0_lift(e, 3, 0), K0Var(0))));
+    let step = K0Lam(k0_mk_vec(l, k0_lift(e, 2, 0), K0Succ(K0Var(1))),
+        K0Lam(k0_mk_fin(K0Succ(K0Var(2))),
+            K0Case(k0_lift(e, 5, 0), K0Fst(K0Var(2)), K0App(K0App(K0Var(3), K0Snd(K0Var(2))), K0Var(0)), K0Var(0))));
+    have hmot: k0_max_lvl(mot) <= m = k0_scope_max2(
+        k0_max_lvl(k0_mk_vec(l, k0_lift(e, 1, 0), K0Var(0))),
+        k0_max_lvl(K0Pi(k0_mk_fin(K0Var(1)), k0_lift(e, 3, 0))), m,
+        k0_max_lvl_vec(l, k0_lift(e, 1, 0), K0Var(0), m, hl, he1, trivial),
+        k0_scope_max2(k0_max_lvl(k0_mk_fin(K0Var(1))), k0_max_lvl(k0_lift(e, 3, 0)), m,
+            k0_max_lvl_fin(K0Var(1), m, trivial), he3));
+    have hbase: k0_max_lvl(base) <= m = k0_scope_max2(
+        k0_max_lvl(k0_mk_vec(l, e, K0Zero)),
+        k0_max_lvl(K0Lam(k0_mk_fin(K0Zero), K0ElimEmpty(k0_lift(e, 3, 0), K0Var(0)))), m,
+        k0_max_lvl_vec(l, e, K0Zero, m, hl, he, trivial),
+        k0_scope_max2(k0_max_lvl(k0_mk_fin(K0Zero)), k0_max_lvl(K0ElimEmpty(k0_lift(e, 3, 0), K0Var(0))), m,
+            k0_max_lvl_fin(K0Zero, m, trivial),
+            k0_scope_max2(k0_max_lvl(k0_lift(e, 3, 0)), 0, m, he3, trivial)));
+    have hstep: k0_max_lvl(step) <= m = k0_scope_max2(
+        k0_max_lvl(k0_mk_vec(l, k0_lift(e, 2, 0), K0Succ(K0Var(1)))),
+        k0_max_lvl(K0Lam(k0_mk_fin(K0Succ(K0Var(2))),
+            K0Case(k0_lift(e, 5, 0), K0Fst(K0Var(2)), K0App(K0App(K0Var(3), K0Snd(K0Var(2))), K0Var(0)), K0Var(0)))), m,
+        k0_max_lvl_vec(l, k0_lift(e, 2, 0), K0Succ(K0Var(1)), m, hl, he2, trivial),
+        k0_scope_max2(k0_max_lvl(k0_mk_fin(K0Succ(K0Var(2)))),
+            k0_max_lvl(K0Case(k0_lift(e, 5, 0), K0Fst(K0Var(2)), K0App(K0App(K0Var(3), K0Snd(K0Var(2))), K0Var(0)), K0Var(0))), m,
+            k0_max_lvl_fin(K0Succ(K0Var(2)), m, trivial),
+            k0_scope_max4(k0_max_lvl(k0_lift(e, 5, 0)), 0, 0, 0, m, he5, trivial, trivial, trivial)));
+    have helim: k0_max_lvl(K0ElimNat(mot, base, step, n)) <= m =
+        k0_scope_max4(k0_max_lvl(mot), k0_max_lvl(base), k0_max_lvl(step), k0_max_lvl(n), m, hmot, hbase, hstep, hn);
+    k0_scope_max2(k0_max_lvl(K0App(K0ElimNat(mot, base, step, n), cs)), k0_max_lvl(i), m,
+        k0_scope_max2(k0_max_lvl(K0ElimNat(mot, base, step, n)), k0_max_lvl(cs), m, helim, hcs), hi)
+}
+
+fn K0LvlOk(e: K0Expr) → Type { k0_max_lvl(e) <= k0_max_level() }
+
+fn K0CtxLvlOk(ctx: List<K0Expr>) → Type {
+    (i: Nat) → (ty: K0Expr) → k0_ctx_lookup(ctx, i) = Some(ty) → K0LvlOk(ty)
+}
+
+fn K0EnvLvlOk(env: List<Option<K0Decl>>) → Type {
+    (i: Nat) → (d: K0Decl) → k0_env_get(env, i) = Some(d) → K0LvlOk(d.ty)
+}
+
+fn K0LvlBound(ctx: List<K0Expr>, q: K0Judge) → Type {
+    match q {
+        JCtxWF => K0CtxLvlOk(ctx),
+        JHasType(e, ty) => K0LvlOk(e) ∧ K0LvlOk(ty),
+        JDefEqTy(a, b) => K0LvlOk(a) ∧ K0LvlOk(b),
+        JDefEq(_, a, b) => K0LvlOk(a) ∧ K0LvlOk(b),
+    }
+}
+
+theorem k0_lvl_cast(e, x: K0Expr, eq: e = x, h: K0LvlOk(x)): K0LvlOk(e) {
+    j(sym(eq), λ z _ => K0LvlOk(z), h)
+}
+
+theorem k0_lvl_lift(e: K0Expr, by_, cut: Nat, h: K0LvlOk(e)): K0LvlOk(k0_lift(e, by_, cut)) {
+    j(sym(k0_max_lvl_lift(e, by_, cut)), λ x _ => x <= k0_max_level(), h)
+}
+
+theorem k0_lvl_ctx_wf(env: List<Option<K0Decl>>, ctx: List<K0Expr>,
+    step: CtxWFStep(env, K0LvlBound, ctx)): K0CtxLvlOk(ctx) {
+    match step {
+        CWNil(eq) => j(sym(eq), λ c _ => K0CtxLvlOk(c),
+            λ _ ty lk => false_elim(Option::none_ne_some(ty, lk, False))),
+        CWCons(base, a, _, eq, wf, ty_ok) => j(sym(eq), λ c _ => K0CtxLvlOk(c),
+            λ i => match i {
+                Zero => λ ty lk => k0_lvl_cast(ty, k0_lift(a, 1, 0), sym(Option::some_inj(k0_lift(a, 1, 0), ty, lk)),
+                    k0_lvl_lift(a, 1, 0, ty_ok.left)),
+                Succ(jx) => λ ty lk => match k0_ctx_lookup(base, jx) as λ o =>
+                    (k0_ctx_lookup(base, jx) = o) →
+                    ((match o { None => None, Some(t) => Some(k0_lift(t, 1, 0)) }) = Some(ty)) → K0LvlOk(ty) {
+                    None => λ _ bad => false_elim(Option::none_ne_some(ty, bad, False)),
+                    Some(t) => λ got eq_t => k0_lvl_cast(ty, k0_lift(t, 1, 0),
+                        sym(Option::some_inj(k0_lift(t, 1, 0), ty, eq_t)), k0_lvl_lift(t, 1, 0, wf(jx, t, got))),
+                }(refl, lk),
+            }),
+    }
+}
+
+theorem k0_lvl_ht_base(env: List<Option<K0Decl>>, env_ok: K0EnvLvlOk(env),
+    ctx: List<K0Expr>, e, ty: K0Expr, step: HasTypeBaseStep(env, K0LvlBound, ctx, e, ty)):
+    K0LvlOk(e) ∧ K0LvlOk(ty) {
+    let m = k0_max_level();
+    match step {
+        HTVar(i, eq_e, wf, lk) => ⟨k0_lvl_cast(e, K0Var(i), eq_e, trivial), wf(i, ty, lk)⟩,
+        HTConst(id, d, eq_e, eq_ty, _, get) =>
+            ⟨k0_lvl_cast(e, K0Const(id), eq_e, trivial), k0_lvl_cast(ty, d.ty, eq_ty, env_ok(id, d, get))⟩,
+        HTSort(l, eq_e, eq_ty, _, lt_max) =>
+            ⟨k0_lvl_cast(e, K0Sort(l), eq_e, Nat::le_of_lt(l, m, lt_max)),
+             k0_lvl_cast(ty, K0Sort(l + 1), eq_ty, lt_max)⟩,
+        HTPi(dom, cod, l1, l2, eq_e, eq_ty, h1, h2) =>
+            ⟨k0_lvl_cast(e, K0Pi(dom, cod), eq_e, k0_scope_max2(k0_max_lvl(dom), k0_max_lvl(cod), m, h1.left, h2.left)),
+             k0_lvl_cast(ty, K0Sort(l1.max(l2)), eq_ty, k0_scope_max2(l1, l2, m, h1.right, h2.right))⟩,
+        HTLam(dom, body, cod, _, eq_e, eq_ty, h1, h2) =>
+            ⟨k0_lvl_cast(e, K0Lam(dom, body), eq_e, k0_scope_max2(k0_max_lvl(dom), k0_max_lvl(body), m, h1.left, h2.left)),
+             k0_lvl_cast(ty, K0Pi(dom, cod), eq_ty, k0_scope_max2(k0_max_lvl(dom), k0_max_lvl(cod), m, h1.left, h2.right))⟩,
+        HTApp(fun_, arg, dom, cod, eq_e, eq_ty, h1, h2) =>
+            ⟨k0_lvl_cast(e, K0App(fun_, arg), eq_e, k0_scope_max2(k0_max_lvl(fun_), k0_max_lvl(arg), m, h1.left, h2.left)),
+             k0_lvl_cast(ty, k0_subst(cod, arg), eq_ty,
+                k0_max_lvl_subst(cod, arg, m, k0_le_max2_r(k0_max_lvl(dom), k0_max_lvl(cod), m, h1.right), h2.left))⟩,
+    }
+}
+
+theorem k0_lvl_ht_pair_unit(env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, ty: K0Expr,
+    step: HasTypePairUnitStep(env, K0LvlBound, ctx, e, ty)): K0LvlOk(e) ∧ K0LvlOk(ty) {
+    let m = k0_max_level();
+    match step {
+        HTSigma(a, b, l1, l2, eq_e, eq_ty, h1, h2) =>
+            ⟨k0_lvl_cast(e, K0Sigma(a, b), eq_e, k0_scope_max2(k0_max_lvl(a), k0_max_lvl(b), m, h1.left, h2.left)),
+             k0_lvl_cast(ty, K0Sort(l1.max(l2)), eq_ty, k0_scope_max2(l1, l2, m, h1.right, h2.right))⟩,
+        HTPair(d, eq_e, eq_ty, h1, h2, h3, h4) =>
+            ⟨k0_lvl_cast(e, K0Pair(d.aT, d.bT, d.x, d.y), eq_e,
+                k0_scope_max4(k0_max_lvl(d.aT), k0_max_lvl(d.bT), k0_max_lvl(d.x), k0_max_lvl(d.y), m, h1.left, h2.left, h3.left, h4.left)),
+             k0_lvl_cast(ty, K0Sigma(d.aT, d.bT), eq_ty, k0_scope_max2(k0_max_lvl(d.aT), k0_max_lvl(d.bT), m, h1.left, h2.left))⟩,
+        HTFst(p, aT, bT, eq_e, eq_ty, h1) =>
+            ⟨k0_lvl_cast(e, K0Fst(p), eq_e, h1.left),
+             k0_lvl_cast(ty, aT, eq_ty, k0_le_max2_l(k0_max_lvl(aT), k0_max_lvl(bT), m, h1.right))⟩,
+        HTSnd(p, aT, bT, eq_e, eq_ty, h1) =>
+            ⟨k0_lvl_cast(e, K0Snd(p), eq_e, h1.left),
+             k0_lvl_cast(ty, k0_subst(bT, K0Fst(p)), eq_ty,
+                k0_max_lvl_subst(bT, K0Fst(p), m, k0_le_max2_r(k0_max_lvl(aT), k0_max_lvl(bT), m, h1.right), h1.left))⟩,
+        HTUnit(l, bound, eq_e, eq_ty, _) => ⟨k0_lvl_cast(e, K0Unit(l), eq_e, bound), k0_lvl_cast(ty, K0Sort(l), eq_ty, bound)⟩,
+        HTTriv(l, bound, eq_e, eq_ty, _) => ⟨k0_lvl_cast(e, K0Triv(l), eq_e, bound), k0_lvl_cast(ty, K0Unit(l), eq_ty, bound)⟩,
+        HTEmpty(l, bound, eq_e, eq_ty, _) => ⟨k0_lvl_cast(e, K0Empty(l), eq_e, bound), k0_lvl_cast(ty, K0Sort(l), eq_ty, bound)⟩,
+        HTElimEmpty(mot, s, _, _, eq_e, eq_ty, h1, h2) =>
+            ⟨k0_lvl_cast(e, K0ElimEmpty(mot, s), eq_e, k0_scope_max2(k0_max_lvl(mot), k0_max_lvl(s), m, h2.left, h1.left)),
+             k0_lvl_cast(ty, k0_subst(mot, s), eq_ty, k0_max_lvl_subst(mot, s, m, h2.left, h1.left))⟩,
+    }
+}
+
+theorem k0_lvl_ht_sum(env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, ty: K0Expr,
+    step: HasTypeSumStep(env, K0LvlBound, ctx, e, ty)): K0LvlOk(e) ∧ K0LvlOk(ty) {
+    let m = k0_max_level();
+    match step {
+        HTSum(a, b, l1, l2, eq_e, eq_ty, h1, h2) =>
+            ⟨k0_lvl_cast(e, K0Sum(a, b), eq_e, k0_scope_max2(k0_max_lvl(a), k0_max_lvl(b), m, h1.left, h2.left)),
+             k0_lvl_cast(ty, K0Sort(l1.max(l2)), eq_ty, k0_scope_max2(l1, l2, m, h1.right, h2.right))⟩,
+        HTInl(a, b, x, _, _, eq_e, eq_ty, h1, h2, h3) =>
+            ⟨k0_lvl_cast(e, K0Inl(a, b, x), eq_e, k0_scope_max3(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(x), m, h1.left, h2.left, h3.left)),
+             k0_lvl_cast(ty, K0Sum(a, b), eq_ty, k0_scope_max2(k0_max_lvl(a), k0_max_lvl(b), m, h1.left, h2.left))⟩,
+        HTInr(a, b, y, _, _, eq_e, eq_ty, h1, h2, h3) =>
+            ⟨k0_lvl_cast(e, K0Inr(a, b, y), eq_e, k0_scope_max3(k0_max_lvl(a), k0_max_lvl(b), k0_max_lvl(y), m, h1.left, h2.left, h3.left)),
+             k0_lvl_cast(ty, K0Sum(a, b), eq_ty, k0_scope_max2(k0_max_lvl(a), k0_max_lvl(b), m, h1.left, h2.left))⟩,
+        HTCase(d, eq_e, eq_ty, h1, h2, h3, h4) =>
+            ⟨k0_lvl_cast(e, K0Case(d.m, d.cl, d.cr, d.s), eq_e,
+                k0_scope_max4(k0_max_lvl(d.m), k0_max_lvl(d.cl), k0_max_lvl(d.cr), k0_max_lvl(d.s), m, h2.left, h3.left, h4.left, h1.left)),
+             k0_lvl_cast(ty, k0_subst(d.m, d.s), eq_ty, k0_max_lvl_subst(d.m, d.s, m, h2.left, h1.left))⟩,
+    }
+}
+
+theorem k0_lvl_ht_nat_id(env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, ty: K0Expr,
+    step: HasTypeNatIdStep(env, K0LvlBound, ctx, e, ty)): K0LvlOk(e) ∧ K0LvlOk(ty) {
+    let m = k0_max_level();
+    match step {
+        HTNat(eq_e, eq_ty, _) => ⟨k0_lvl_cast(e, K0Nat, eq_e, trivial), k0_lvl_cast(ty, K0Sort(0), eq_ty, trivial)⟩,
+        HTZero(eq_e, eq_ty, _) => ⟨k0_lvl_cast(e, K0Zero, eq_e, trivial), k0_lvl_cast(ty, K0Nat, eq_ty, trivial)⟩,
+        HTNatLit(n, eq_e, eq_ty, _) => ⟨k0_lvl_cast(e, K0NatLit(n), eq_e, trivial), k0_lvl_cast(ty, K0Nat, eq_ty, trivial)⟩,
+        HTSucc(n, eq_e, eq_ty, h1) => ⟨k0_lvl_cast(e, K0Succ(n), eq_e, h1.left), k0_lvl_cast(ty, K0Nat, eq_ty, trivial)⟩,
+        HTElimNat(d, eq_e, eq_ty, h1, h2, h3, h4) =>
+            ⟨k0_lvl_cast(e, K0ElimNat(d.m, d.base, d.st, d.s), eq_e,
+                k0_scope_max4(k0_max_lvl(d.m), k0_max_lvl(d.base), k0_max_lvl(d.st), k0_max_lvl(d.s), m, h1.left, h2.left, h3.left, h4.left)),
+             k0_lvl_cast(ty, k0_subst(d.m, d.s), eq_ty, k0_max_lvl_subst(d.m, d.s, m, h1.left, h4.left))⟩,
+        HTId(aTy, lhs, rhs, l, eq_e, eq_ty, h1, h2, h3) =>
+            ⟨k0_lvl_cast(e, K0Id(aTy, lhs, rhs), eq_e, k0_scope_max3(k0_max_lvl(aTy), k0_max_lvl(lhs), k0_max_lvl(rhs), m, h1.left, h2.left, h3.left)),
+             k0_lvl_cast(ty, K0Sort(l), eq_ty, h1.right)⟩,
+        HTRefl(aTy, a, _, eq_e, eq_ty, h1, h2) =>
+            ⟨k0_lvl_cast(e, K0Refl(aTy, a), eq_e, k0_scope_max2(k0_max_lvl(aTy), k0_max_lvl(a), m, h1.left, h2.left)),
+             k0_lvl_cast(ty, K0Id(aTy, a, a), eq_ty, k0_scope_max3(k0_max_lvl(aTy), k0_max_lvl(a), k0_max_lvl(a), m, h1.left, h2.left, h2.left))⟩,
+        HTJ(d, eq_e, eq_ty, h1, h2, h3) =>
+            ⟨k0_lvl_cast(e, K0J(d.m, d.base, d.eq), eq_e, k0_scope_max3(k0_max_lvl(d.m), k0_max_lvl(d.base), k0_max_lvl(d.eq), m, h2.left, h3.left, h1.left)),
+             k0_lvl_cast(ty, k0_subst2(d.m, d.rhs, d.eq), eq_ty,
+                k0_max_lvl_subst2(d.m, d.rhs, d.eq, m, h2.left,
+                    k0_le_max3_3(k0_max_lvl(d.aTy), k0_max_lvl(d.lhs), k0_max_lvl(d.rhs), m, h1.right), h1.left))⟩,
+    }
+}
+
+theorem k0_lvl_ht_irr(env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, ty: K0Expr,
+    step: HasTypeIrrStep(env, K0LvlBound, ctx, e, ty)): K0LvlOk(e) ∧ K0LvlOk(ty) {
+    let m = k0_max_level();
+    match step {
+        HTSEq(aTy, lhs, rhs, l, eq_e, eq_ty, h1, h2, h3) =>
+            ⟨k0_lvl_cast(e, K0SEq(aTy, lhs, rhs), eq_e, k0_scope_max3(k0_max_lvl(aTy), k0_max_lvl(lhs), k0_max_lvl(rhs), m, h1.left, h2.left, h3.left)),
+             k0_lvl_cast(ty, K0Sort(l), eq_ty, h1.right)⟩,
+        HTSRefl(aTy, a, _, eq_e, eq_ty, h1, h2) =>
+            ⟨k0_lvl_cast(e, K0SRefl(aTy, a), eq_e, k0_scope_max2(k0_max_lvl(aTy), k0_max_lvl(a), m, h1.left, h2.left)),
+             k0_lvl_cast(ty, K0SEq(aTy, a, a), eq_ty, k0_scope_max3(k0_max_lvl(aTy), k0_max_lvl(a), k0_max_lvl(a), m, h1.left, h2.left, h2.left))⟩,
+        HTSEmpty(l, bound, eq_e, eq_ty, _) => ⟨k0_lvl_cast(e, K0SEmpty(l), eq_e, bound), k0_lvl_cast(ty, K0Sort(l), eq_ty, bound)⟩,
+        HTElimSEmpty(mot, s, _, _, eq_e, eq_ty, h1, h2) =>
+            ⟨k0_lvl_cast(e, K0ElimSEmpty(mot, s), eq_e, k0_scope_max2(k0_max_lvl(mot), k0_max_lvl(s), m, h2.left, h1.left)),
+             k0_lvl_cast(ty, k0_subst(mot, s), eq_ty, k0_max_lvl_subst(mot, s, m, h2.left, h1.left))⟩,
+        HTSquash(aTy, l, eq_e, eq_ty, h1) =>
+            ⟨k0_lvl_cast(e, K0Squash(aTy), eq_e, h1.left), k0_lvl_cast(ty, K0Sort(l), eq_ty, h1.right)⟩,
+        HTMkSquash(aTy, a, _, eq_e, eq_ty, h1, h2) =>
+            ⟨k0_lvl_cast(e, K0MkSquash(aTy, a), eq_e, k0_scope_max2(k0_max_lvl(aTy), k0_max_lvl(a), m, h1.left, h2.left)),
+             k0_lvl_cast(ty, K0Squash(aTy), eq_ty, h1.left)⟩,
+        HTElimSquash(d, eq_e, eq_ty, h1, h2, h3) =>
+            ⟨k0_lvl_cast(e, K0ElimSquash(d.m, d.c, d.s), eq_e, k0_scope_max3(k0_max_lvl(d.m), k0_max_lvl(d.c), k0_max_lvl(d.s), m, h2.left, h3.left, h1.left)),
+             k0_lvl_cast(ty, K0Squash(k0_subst(d.m, d.s)), eq_ty, k0_max_lvl_subst(d.m, d.s, m, h2.left, h1.left))⟩,
+        HTUnsquashEmpty(s, l, eq_e, eq_ty, h1) =>
+            ⟨k0_lvl_cast(e, K0UnsquashEmpty(s), eq_e, h1.left), k0_lvl_cast(ty, K0Empty(l), eq_ty, h1.right)⟩,
+    }
+}
+
+theorem k0_lvl_ht_tree(env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, ty: K0Expr,
+    step: HasTypeTreeStep(env, K0LvlBound, ctx, e, ty)): K0LvlOk(e) ∧ K0LvlOk(ty) {
+    let m = k0_max_level();
+    match step {
+        HTW(shape, pos, l1, l2, eq_e, eq_ty, h1, h2) =>
+            ⟨k0_lvl_cast(e, K0W(shape, pos), eq_e, k0_scope_max2(k0_max_lvl(shape), k0_max_lvl(pos), m, h1.left, h2.left)),
+             k0_lvl_cast(ty, K0Sort(l1.max(l2)), eq_ty, k0_scope_max2(l1, l2, m, h1.right, h2.right))⟩,
+        HTSup(d, eq_e, eq_ty, h1, h2, h3, h4) =>
+            ⟨k0_lvl_cast(e, K0Sup(d.shape, d.pos, d.x, d.f), eq_e,
+                k0_scope_max4(k0_max_lvl(d.shape), k0_max_lvl(d.pos), k0_max_lvl(d.x), k0_max_lvl(d.f), m, h1.left, h2.left, h3.left, h4.left)),
+             k0_lvl_cast(ty, K0W(d.shape, d.pos), eq_ty, k0_scope_max2(k0_max_lvl(d.shape), k0_max_lvl(d.pos), m, h1.left, h2.left))⟩,
+        HTElimW(d, eq_e, eq_ty, h1, h2, h3) =>
+            ⟨k0_lvl_cast(e, K0ElimW(d.m, d.st, d.s), eq_e, k0_scope_max3(k0_max_lvl(d.m), k0_max_lvl(d.st), k0_max_lvl(d.s), m, h2.left, h3.left, h1.left)),
+             k0_lvl_cast(ty, k0_subst(d.m, d.s), eq_ty, k0_max_lvl_subst(d.m, d.s, m, h2.left, h1.left))⟩,
+        HTWf(l, shape, arity, eq_e, eq_ty, lt_max, h1, h2) => {
+            have hl: l <= m = Nat::le_of_lt(l, m, lt_max);
+            ⟨k0_lvl_cast(e, K0Wf(l, shape, arity), eq_e, k0_scope_max3(l, k0_max_lvl(shape), k0_max_lvl(arity), m, hl, h1.left, h2.left)),
+             k0_lvl_cast(ty, K0Sort(l), eq_ty, hl)⟩
+        },
+        HTSupf(d, eq_e, eq_ty, lt_max, h1, h2, h3, h4) => {
+            have hl: d.l <= m = Nat::le_of_lt(d.l, m, lt_max);
+            ⟨k0_lvl_cast(e, K0Supf(d.l, d.shape, d.arity, d.x, d.cs), eq_e,
+                k0_max5_le(d.l, k0_max_lvl(d.shape), k0_max_lvl(d.arity), k0_max_lvl(d.x), k0_max_lvl(d.cs), m, hl, h1.left, h2.left, h3.left, h4.left)),
+             k0_lvl_cast(ty, K0Wf(d.l, d.shape, d.arity), eq_ty, k0_scope_max3(d.l, k0_max_lvl(d.shape), k0_max_lvl(d.arity), m, hl, h1.left, h2.left))⟩
+        },
+        HTElimWf(d, eq_e, eq_ty, h1, h2, h3) =>
+            ⟨k0_lvl_cast(e, K0ElimWf(d.m, d.st, d.s), eq_e, k0_scope_max3(k0_max_lvl(d.m), k0_max_lvl(d.st), k0_max_lvl(d.s), m, h2.left, h3.left, h1.left)),
+             k0_lvl_cast(ty, k0_subst(d.m, d.s), eq_ty, k0_max_lvl_subst(d.m, d.s, m, h2.left, h1.left))⟩,
+    }
+}
+
+theorem k0_lvl_ht(env: List<Option<K0Decl>>, env_ok: K0EnvLvlOk(env),
+    ctx: List<K0Expr>, e, ty: K0Expr, step: HasTypeStep(env, K0LvlBound, ctx, e, ty)):
+    K0LvlOk(e) ∧ K0LvlOk(ty) {
+    match step {
+        HTBase(s) => k0_lvl_ht_base(env, env_ok, ctx, e, ty, s),
+        HTPairUnit(s) => k0_lvl_ht_pair_unit(env, ctx, e, ty, s),
+        HTSumGroup(s) => k0_lvl_ht_sum(env, ctx, e, ty, s),
+        HTNatId(s) => k0_lvl_ht_nat_id(env, ctx, e, ty, s),
+        HTIrr(s) => k0_lvl_ht_irr(env, ctx, e, ty, s),
+        HTTree(s) => k0_lvl_ht_tree(env, ctx, e, ty, s),
+        HTConv(_, h1, h2) => ⟨h1.left, h2.right⟩,
+    }
+}
+
+theorem k0_lvl_def_eq_ty(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a, b: K0Expr,
+    step: DefEqTyStep(env, K0LvlBound, ctx, a, b)): K0LvlOk(a) ∧ K0LvlOk(b) {
+    let m = k0_max_level();
+    match step {
+        DETyOfSort(_, h1) => h1,
+        DETyTopSort(ea, eb, _) =>
+            ⟨k0_lvl_cast(a, K0Sort(m), ea, Nat::le_refl(m)), k0_lvl_cast(b, K0Sort(m), eb, Nat::le_refl(m))⟩,
+        DETyTopPi(_, d1, d2, c1, c2, ea, eb, h1, h2, _) =>
+            ⟨k0_lvl_cast(a, K0Pi(d1, c1), ea, k0_scope_max2(k0_max_lvl(d1), k0_max_lvl(c1), m, h1.left, h2.left)),
+             k0_lvl_cast(b, K0Pi(d2, c2), eb, k0_scope_max2(k0_max_lvl(d2), k0_max_lvl(c2), m, h1.right, h2.right))⟩,
+        DETySymm(h1) => ⟨h1.right, h1.left⟩,
+        DETyTrans(_, h1, h2) => ⟨h1.left, h2.right⟩,
+    }
+}
+
+theorem k0_lvl_de_equiv(env: List<Option<K0Decl>>, ctx: List<K0Expr>, ty, a, b: K0Expr,
+    step: DefEqEquivStep(env, K0LvlBound, ctx, ty, a, b)): K0LvlOk(a) ∧ K0LvlOk(b) {
+    let m = k0_max_level();
+    match step {
+        DERefl(eq_ab, h1) => ⟨h1.left, j(eq_ab, λ x _ => K0LvlOk(x), h1.left)⟩,
+        DESymm(h1) => ⟨h1.right, h1.left⟩,
+        DETrans(_, h1, h2) => ⟨h1.left, h2.right⟩,
+        DEConv(_, h1, _) => h1,
+        DEDelta(id, _, _, ea, _, _, _, body_ok) => ⟨k0_lvl_cast(a, K0Const(id), ea, trivial), body_ok.left⟩,
+        DEBetaApp(d, _, ea, eb, h1, h2, h3) =>
+            ⟨k0_lvl_cast(a, K0App(K0Lam(d.dom, d.body), d.arg), ea,
+                k0_scope_max2(k0_max_lvl(K0Lam(d.dom, d.body)), k0_max_lvl(d.arg), m,
+                    k0_scope_max2(k0_max_lvl(d.dom), k0_max_lvl(d.body), m, h1.left, h2.left), h3.left)),
+             k0_lvl_cast(b, k0_subst(d.body, d.arg), eb, k0_max_lvl_subst(d.body, d.arg, m, h2.left, h3.left))⟩,
+    }
+}
+
+theorem k0_lvl_de_beta_nat(env: List<Option<K0Decl>>, ctx: List<K0Expr>, ty, a, b: K0Expr,
+    step: DefEqBetaNatStep(env, K0LvlBound, ctx, ty, a, b)): K0LvlOk(a) ∧ K0LvlOk(b) {
+    let m = k0_max_level();
+    match step {
+        DEBetaFst(d, _, ea, eb, h1, h2, h3, h4) =>
+            ⟨k0_lvl_cast(a, K0Fst(K0Pair(d.aT, d.bT, d.x, d.y)), ea,
+                k0_scope_max4(k0_max_lvl(d.aT), k0_max_lvl(d.bT), k0_max_lvl(d.x), k0_max_lvl(d.y), m, h1.left, h2.left, h3.left, h4.left)),
+             k0_lvl_cast(b, d.x, eb, h3.left)⟩,
+        DEBetaSnd(d, _, ea, eb, h1, h2, h3, h4) =>
+            ⟨k0_lvl_cast(a, K0Snd(K0Pair(d.aT, d.bT, d.x, d.y)), ea,
+                k0_scope_max4(k0_max_lvl(d.aT), k0_max_lvl(d.bT), k0_max_lvl(d.x), k0_max_lvl(d.y), m, h1.left, h2.left, h3.left, h4.left)),
+             k0_lvl_cast(b, d.y, eb, h4.left)⟩,
+        DENatLitZero(_, ea, eb, _) =>
+            ⟨k0_lvl_cast(a, K0NatLit(0), ea, trivial), k0_lvl_cast(b, K0Zero, eb, trivial)⟩,
+        DENatLitSucc(n, _, _, ea, eb, _) =>
+            ⟨k0_lvl_cast(a, K0NatLit(n), ea, trivial),
+             k0_lvl_cast(b, K0Succ(k0_nat_lit_pred(n)), eb, j(sym(k0_max_lvl_pred(n)), λ x _ => x <= m, trivial))⟩,
+        DEIotaNatZero(d, _, ea, eb, h1, h2, h3) =>
+            ⟨k0_lvl_cast(a, K0ElimNat(d.m, d.base, d.st, K0Zero), ea,
+                k0_scope_max4(k0_max_lvl(d.m), k0_max_lvl(d.base), k0_max_lvl(d.st), 0, m, h1.left, h2.left, h3.left, trivial)),
+             k0_lvl_cast(b, d.base, eb, h2.left)⟩,
+        DEIotaNatLitZero(d, _, ea, eb, h1, h2, h3) =>
+            ⟨k0_lvl_cast(a, K0ElimNat(d.m, d.base, d.st, K0NatLit(0)), ea,
+                k0_scope_max4(k0_max_lvl(d.m), k0_max_lvl(d.base), k0_max_lvl(d.st), 0, m, h1.left, h2.left, h3.left, trivial)),
+             k0_lvl_cast(b, d.base, eb, h2.left)⟩,
+        DEIotaNatLitSucc(d, _, _, ea, eb, h1, h2, h3) => {
+            have hp: K0LvlOk(k0_nat_lit_pred(d.n)) = j(sym(k0_max_lvl_pred(d.n)), λ x _ => x <= m, trivial);
+            have helim: K0LvlOk(K0ElimNat(d.m, d.base, d.st, k0_nat_lit_pred(d.n))) =
+                k0_scope_max4(k0_max_lvl(d.m), k0_max_lvl(d.base), k0_max_lvl(d.st), k0_max_lvl(k0_nat_lit_pred(d.n)), m,
+                    h1.left, h2.left, h3.left, hp);
+            ⟨k0_lvl_cast(a, K0ElimNat(d.m, d.base, d.st, K0NatLit(d.n)), ea,
+                k0_scope_max4(k0_max_lvl(d.m), k0_max_lvl(d.base), k0_max_lvl(d.st), 0, m, h1.left, h2.left, h3.left, trivial)),
+             k0_lvl_cast(b, k0_subst2(d.st, k0_nat_lit_pred(d.n), K0ElimNat(d.m, d.base, d.st, k0_nat_lit_pred(d.n))), eb,
+                k0_max_lvl_subst2(d.st, k0_nat_lit_pred(d.n), K0ElimNat(d.m, d.base, d.st, k0_nat_lit_pred(d.n)), m, h3.left, hp, helim))⟩
+        },
+    }
+}
+
+theorem k0_lvl_de_iota(env: List<Option<K0Decl>>, ctx: List<K0Expr>, ty, a, b: K0Expr,
+    step: DefEqIotaStep(env, K0LvlBound, ctx, ty, a, b)): K0LvlOk(a) ∧ K0LvlOk(b) {
+    let m = k0_max_level();
+    match step {
+        DEIotaNatSucc(d, _, ea, eb, h1, h2, h3, h4) => {
+            have helim: K0LvlOk(K0ElimNat(d.m, d.base, d.st, d.s)) =
+                k0_scope_max4(k0_max_lvl(d.m), k0_max_lvl(d.base), k0_max_lvl(d.st), k0_max_lvl(d.s), m,
+                    h1.left, h2.left, h3.left, h4.left);
+            ⟨k0_lvl_cast(a, K0ElimNat(d.m, d.base, d.st, K0Succ(d.s)), ea, helim),
+             k0_lvl_cast(b, k0_subst2(d.st, d.s, K0ElimNat(d.m, d.base, d.st, d.s)), eb,
+                k0_max_lvl_subst2(d.st, d.s, K0ElimNat(d.m, d.base, d.st, d.s), m, h3.left, h4.left, helim))⟩
+        },
+        DEIotaCaseInl(d, _, ea, eb, h1, h2, h3, h4, h5, h6) =>
+            ⟨k0_lvl_cast(a, K0Case(d.m, d.cl, d.cr, K0Inl(d.lTy, d.rTy, d.s)), ea,
+                k0_scope_max4(k0_max_lvl(d.m), k0_max_lvl(d.cl), k0_max_lvl(d.cr),
+                    k0_max_lvl(K0Inl(d.lTy, d.rTy, d.s)), m, h4.left, h5.left, h6.left,
+                    k0_scope_max3(k0_max_lvl(d.lTy), k0_max_lvl(d.rTy), k0_max_lvl(d.s), m, h1.left, h2.left, h3.left))),
+             k0_lvl_cast(b, k0_subst(d.cl, d.s), eb, k0_max_lvl_subst(d.cl, d.s, m, h5.left, h3.left))⟩,
+        DEIotaCaseInr(d, _, ea, eb, h1, h2, h3, h4, h5, h6) =>
+            ⟨k0_lvl_cast(a, K0Case(d.m, d.cl, d.cr, K0Inr(d.lTy, d.rTy, d.s)), ea,
+                k0_scope_max4(k0_max_lvl(d.m), k0_max_lvl(d.cl), k0_max_lvl(d.cr),
+                    k0_max_lvl(K0Inr(d.lTy, d.rTy, d.s)), m, h4.left, h5.left, h6.left,
+                    k0_scope_max3(k0_max_lvl(d.lTy), k0_max_lvl(d.rTy), k0_max_lvl(d.s), m, h1.left, h2.left, h3.left))),
+             k0_lvl_cast(b, k0_subst(d.cr, d.s), eb, k0_max_lvl_subst(d.cr, d.s, m, h6.left, h3.left))⟩,
+        DEIotaJ(d, _, ea, eb, h1, h2, h3, h4) =>
+            ⟨k0_lvl_cast(a, K0J(d.m, d.base, K0Refl(d.aTy, d.lhs)), ea,
+                k0_scope_max3(k0_max_lvl(d.m), k0_max_lvl(d.base), k0_max_lvl(K0Refl(d.aTy, d.lhs)), m,
+                    h3.left, h4.left, k0_scope_max2(k0_max_lvl(d.aTy), k0_max_lvl(d.lhs), m, h1.left, h2.left))),
+             k0_lvl_cast(b, d.base, eb, h4.left)⟩,
+        DEIotaUnsquashEmpty(x, l, _, ea, eb, h1) =>
+            ⟨k0_lvl_cast(a, K0UnsquashEmpty(K0MkSquash(K0Empty(l), x)), ea,
+                k0_scope_max2(l, k0_max_lvl(x), m, h1.right, h1.left)),
+             k0_lvl_cast(b, x, eb, h1.left)⟩,
+        DEIotaW(d, _, ea, eb, h1, h2, h3, h4, h5, h6) => {
+            let ih = K0Lam(k0_subst(d.pos, d.x),
+                K0ElimW(k0_lift(d.m, 1, 1), k0_lift(d.st, 1, 3), K0App(k0_lift(d.f, 1, 0), K0Var(0))));
+            have hsup: K0LvlOk(K0Sup(d.shape, d.pos, d.x, d.f)) =
+                k0_scope_max4(k0_max_lvl(d.shape), k0_max_lvl(d.pos), k0_max_lvl(d.x), k0_max_lvl(d.f), m,
+                    h1.left, h2.left, h3.left, h4.left);
+            have hih: K0LvlOk(ih) = k0_scope_max2(k0_max_lvl(k0_subst(d.pos, d.x)),
+                k0_max_lvl(K0ElimW(k0_lift(d.m, 1, 1), k0_lift(d.st, 1, 3), K0App(k0_lift(d.f, 1, 0), K0Var(0)))), m,
+                k0_max_lvl_subst(d.pos, d.x, m, h2.left, h3.left),
+                k0_scope_max3(k0_max_lvl(k0_lift(d.m, 1, 1)), k0_max_lvl(k0_lift(d.st, 1, 3)),
+                    k0_max_lvl(K0App(k0_lift(d.f, 1, 0), K0Var(0))), m,
+                    k0_lvl_lift(d.m, 1, 1, h5.left), k0_lvl_lift(d.st, 1, 3, h6.left),
+                    k0_scope_max2(k0_max_lvl(k0_lift(d.f, 1, 0)), 0, m, k0_lvl_lift(d.f, 1, 0, h4.left), trivial)));
+            ⟨k0_lvl_cast(a, K0ElimW(d.m, d.st, K0Sup(d.shape, d.pos, d.x, d.f)), ea,
+                k0_scope_max3(k0_max_lvl(d.m), k0_max_lvl(d.st), k0_max_lvl(K0Sup(d.shape, d.pos, d.x, d.f)), m,
+                    h5.left, h6.left, hsup)),
+             k0_lvl_cast(b, k0_subst3(d.st, d.x, d.f, ih), eb,
+                k0_max_lvl_subst3(d.st, d.x, d.f, ih, m, h6.left, h3.left, h4.left, hih))⟩
+        },
+        DEIotaWf(d, lt_max, _, ea, eb, h1, h2, h3, h4, h5, h6) => {
+            have hl: d.l <= m = Nat::le_of_lt(d.l, m, lt_max);
+            let wfTy = K0Wf(d.l, d.shape, d.arity);
+            let nA = k0_subst(d.arity, d.x);
+            let child = k0_mk_nth(d.l, k0_lift(wfTy, 1, 0), k0_lift(nA, 1, 0), k0_lift(d.cs, 1, 0), K0Var(0));
+            let ih = K0Lam(k0_mk_fin(nA), K0ElimWf(k0_lift(d.m, 1, 1), k0_lift(d.st, 1, 3), child));
+            have hwf: K0LvlOk(wfTy) = k0_scope_max3(d.l, k0_max_lvl(d.shape), k0_max_lvl(d.arity), m, hl, h1.left, h2.left);
+            have hnA: K0LvlOk(nA) = k0_max_lvl_subst(d.arity, d.x, m, h2.left, h3.left);
+            have hchild: K0LvlOk(child) = k0_max_lvl_nth(d.l, k0_lift(wfTy, 1, 0), k0_lift(nA, 1, 0), k0_lift(d.cs, 1, 0), K0Var(0), m,
+                hl, k0_lvl_lift(wfTy, 1, 0, hwf), k0_lvl_lift(nA, 1, 0, hnA), k0_lvl_lift(d.cs, 1, 0, h4.left), trivial);
+            have hih: K0LvlOk(ih) = k0_scope_max2(k0_max_lvl(k0_mk_fin(nA)),
+                k0_max_lvl(K0ElimWf(k0_lift(d.m, 1, 1), k0_lift(d.st, 1, 3), child)), m,
+                k0_max_lvl_fin(nA, m, hnA),
+                k0_scope_max3(k0_max_lvl(k0_lift(d.m, 1, 1)), k0_max_lvl(k0_lift(d.st, 1, 3)), k0_max_lvl(child), m,
+                    k0_lvl_lift(d.m, 1, 1, h5.left), k0_lvl_lift(d.st, 1, 3, h6.left), hchild));
+            have hsupf: K0LvlOk(K0Supf(d.l, d.shape, d.arity, d.x, d.cs)) =
+                k0_max5_le(d.l, k0_max_lvl(d.shape), k0_max_lvl(d.arity), k0_max_lvl(d.x), k0_max_lvl(d.cs), m,
+                    hl, h1.left, h2.left, h3.left, h4.left);
+            ⟨k0_lvl_cast(a, K0ElimWf(d.m, d.st, K0Supf(d.l, d.shape, d.arity, d.x, d.cs)), ea,
+                k0_scope_max3(k0_max_lvl(d.m), k0_max_lvl(d.st), k0_max_lvl(K0Supf(d.l, d.shape, d.arity, d.x, d.cs)), m,
+                    h5.left, h6.left, hsupf)),
+             k0_lvl_cast(b, k0_subst3(d.st, d.x, d.cs, ih), eb,
+                k0_max_lvl_subst3(d.st, d.x, d.cs, ih, m, h6.left, h3.left, h4.left, hih))⟩
+        },
+    }
+}
+
+theorem k0_lvl_de_eta(env: List<Option<K0Decl>>, ctx: List<K0Expr>, ty, a, b: K0Expr,
+    step: DefEqEtaStep(env, K0LvlBound, ctx, ty, a, b)): K0LvlOk(a) ∧ K0LvlOk(b) {
+    match step {
+        DEUnitEta(_, _, h1, h2) => ⟨h1.left, h2.left⟩,
+        DESEqIrr(_, _, _, _, h1, h2) => ⟨h1.left, h2.left⟩,
+        DESEmptyIrr(_, _, h1, h2) => ⟨h1.left, h2.left⟩,
+        DESquashIrr(_, _, h1, h2) => ⟨h1.left, h2.left⟩,
+        DEPiEta(_, _, _, _, _, h2, h3, _) => ⟨h2.left, h3.left⟩,
+        DESigmaEta(_, _, _, _, _, _, _, h3, h4, _, _) => ⟨h3.left, h4.left⟩,
+    }
+}
+
+theorem k0_lvl_de_cong_form(env: List<Option<K0Decl>>, ctx: List<K0Expr>, ty, a, b: K0Expr,
+    step: DefEqCongFormStep(env, K0LvlBound, ctx, ty, a, b)): K0LvlOk(a) ∧ K0LvlOk(b) {
+    let m = k0_max_level();
+    match step {
+        DECongPi(d, _, ea, eb, h1, h2, _) =>
+            ⟨k0_lvl_cast(a, K0Pi(d.d1, d.c1), ea, k0_scope_max2(k0_max_lvl(d.d1), k0_max_lvl(d.c1), m, h1.left, h2.left)),
+             k0_lvl_cast(b, K0Pi(d.d2, d.c2), eb, k0_scope_max2(k0_max_lvl(d.d2), k0_max_lvl(d.c2), m, h1.right, h2.right))⟩,
+        DECongSigma(d, _, ea, eb, h1, h2, _) =>
+            ⟨k0_lvl_cast(a, K0Sigma(d.d1, d.c1), ea, k0_scope_max2(k0_max_lvl(d.d1), k0_max_lvl(d.c1), m, h1.left, h2.left)),
+             k0_lvl_cast(b, K0Sigma(d.d2, d.c2), eb, k0_scope_max2(k0_max_lvl(d.d2), k0_max_lvl(d.c2), m, h1.right, h2.right))⟩,
+        DECongW(d, _, ea, eb, h1, h2, _) =>
+            ⟨k0_lvl_cast(a, K0W(d.d1, d.c1), ea, k0_scope_max2(k0_max_lvl(d.d1), k0_max_lvl(d.c1), m, h1.left, h2.left)),
+             k0_lvl_cast(b, K0W(d.d2, d.c2), eb, k0_scope_max2(k0_max_lvl(d.d2), k0_max_lvl(d.c2), m, h1.right, h2.right))⟩,
+        DECongSum(d, _, ea, eb, h1, h2) =>
+            ⟨k0_lvl_cast(a, K0Sum(d.d1, d.c1), ea, k0_scope_max2(k0_max_lvl(d.d1), k0_max_lvl(d.c1), m, h1.left, h2.left)),
+             k0_lvl_cast(b, K0Sum(d.d2, d.c2), eb, k0_scope_max2(k0_max_lvl(d.d2), k0_max_lvl(d.c2), m, h1.right, h2.right))⟩,
+        DECongId(d, _, ea, eb, h1, h2, h3) =>
+            ⟨k0_lvl_cast(a, K0Id(d.t1, d.l1, d.r1), ea, k0_scope_max3(k0_max_lvl(d.t1), k0_max_lvl(d.l1), k0_max_lvl(d.r1), m, h1.left, h2.left, h3.left)),
+             k0_lvl_cast(b, K0Id(d.t2, d.l2, d.r2), eb, k0_scope_max3(k0_max_lvl(d.t2), k0_max_lvl(d.l2), k0_max_lvl(d.r2), m, h1.right, h2.right, h3.right))⟩,
+        DECongSEq(d, _, ea, eb, h1, h2, h3) =>
+            ⟨k0_lvl_cast(a, K0SEq(d.t1, d.l1, d.r1), ea, k0_scope_max3(k0_max_lvl(d.t1), k0_max_lvl(d.l1), k0_max_lvl(d.r1), m, h1.left, h2.left, h3.left)),
+             k0_lvl_cast(b, K0SEq(d.t2, d.l2, d.r2), eb, k0_scope_max3(k0_max_lvl(d.t2), k0_max_lvl(d.l2), k0_max_lvl(d.r2), m, h1.right, h2.right, h3.right))⟩,
+        DECongSquash(t1, t2, _, _, ea, eb, h1) =>
+            ⟨k0_lvl_cast(a, K0Squash(t1), ea, h1.left), k0_lvl_cast(b, K0Squash(t2), eb, h1.right)⟩,
+        DECongWf(d, lt_max, _, ea, eb, h1, h2, _) => {
+            have hl: d.l1 <= m = Nat::le_of_lt(d.l1, m, lt_max);
+            ⟨k0_lvl_cast(a, K0Wf(d.l1, d.d1, d.c1), ea, k0_scope_max3(d.l1, k0_max_lvl(d.d1), k0_max_lvl(d.c1), m, hl, h1.left, h2.left)),
+             k0_lvl_cast(b, K0Wf(d.l1, d.d2, d.c2), eb, k0_scope_max3(d.l1, k0_max_lvl(d.d2), k0_max_lvl(d.c2), m, hl, h1.right, h2.right))⟩
+        },
+    }
+}
+
+theorem k0_lvl_de_cong_proj(env: List<Option<K0Decl>>, ctx: List<K0Expr>, ty, a, b: K0Expr,
+    step: DefEqCongProjStep(env, K0LvlBound, ctx, ty, a, b)): K0LvlOk(a) ∧ K0LvlOk(b) {
+    let m = k0_max_level();
+    match step {
+        DECongApp(d, _, ea, eb, h1, h2, _) =>
+            ⟨k0_lvl_cast(a, K0App(d.f1, d.a1), ea, k0_scope_max2(k0_max_lvl(d.f1), k0_max_lvl(d.a1), m, h1.left, h2.left)),
+             k0_lvl_cast(b, K0App(d.f2, d.a2), eb, k0_scope_max2(k0_max_lvl(d.f2), k0_max_lvl(d.a2), m, h1.right, h2.right))⟩,
+        DECongFst(p1, p2, _, _, _, ea, eb, h1) =>
+            ⟨k0_lvl_cast(a, K0Fst(p1), ea, h1.left), k0_lvl_cast(b, K0Fst(p2), eb, h1.right)⟩,
+        DECongSnd(p1, p2, _, _, _, ea, eb, h1, _) =>
+            ⟨k0_lvl_cast(a, K0Snd(p1), ea, h1.left), k0_lvl_cast(b, K0Snd(p2), eb, h1.right)⟩,
+        DECongSucc(x, y, _, ea, eb, h1) =>
+            ⟨k0_lvl_cast(a, K0Succ(x), ea, h1.left), k0_lvl_cast(b, K0Succ(y), eb, h1.right)⟩,
+        DECongInl(d, _, ea, eb, _, h2, h3) =>
+            ⟨k0_lvl_cast(a, K0Inl(d.a1, d.b1, d.x1), ea, h2.left), k0_lvl_cast(b, K0Inl(d.a2, d.b2, d.x2), eb, h3.left)⟩,
+        DECongInr(d, _, ea, eb, _, h2, h3) =>
+            ⟨k0_lvl_cast(a, K0Inr(d.a1, d.b1, d.x1), ea, h2.left), k0_lvl_cast(b, K0Inr(d.a2, d.b2, d.x2), eb, h3.left)⟩,
+        DECongRefl(d, _, ea, eb, _, h2, h3) =>
+            ⟨k0_lvl_cast(a, K0Refl(d.a1, d.x1), ea, h2.left), k0_lvl_cast(b, K0Refl(d.a2, d.x2), eb, h3.left)⟩,
+    }
+}
+
+theorem k0_lvl_de_cong_tree(env: List<Option<K0Decl>>, ctx: List<K0Expr>, ty, a, b: K0Expr,
+    step: DefEqCongTreeStep(env, K0LvlBound, ctx, ty, a, b)): K0LvlOk(a) ∧ K0LvlOk(b) {
+    let m = k0_max_level();
+    match step {
+        DECongSup(d, _, ea, eb, _, _, h3, h4) =>
+            ⟨k0_lvl_cast(a, K0Sup(d.s1, d.p1, d.a1, d.f1), ea, h3.left),
+             k0_lvl_cast(b, K0Sup(d.s2, d.p2, d.a2, d.f2), eb, h4.left)⟩,
+        DECongSupf(d, _, ea, eb, _, _, h3, h4) =>
+            ⟨k0_lvl_cast(a, K0Supf(d.l, d.s1, d.n1, d.a1, d.cs1), ea, h3.left),
+             k0_lvl_cast(b, K0Supf(d.l, d.s2, d.n2, d.a2, d.cs2), eb, h4.left)⟩,
+        DECongElimEmpty(d, _, ea, eb, h1, h2, _) =>
+            ⟨k0_lvl_cast(a, K0ElimEmpty(d.m1, d.s1), ea, k0_scope_max2(k0_max_lvl(d.m1), k0_max_lvl(d.s1), m, h2.left, h1.left)),
+             k0_lvl_cast(b, K0ElimEmpty(d.m2, d.s2), eb, k0_scope_max2(k0_max_lvl(d.m2), k0_max_lvl(d.s2), m, h2.right, h1.right))⟩,
+        DECongElimSEmpty(d, _, ea, eb, h1, h2, h3, _) =>
+            ⟨k0_lvl_cast(a, K0ElimSEmpty(d.m1, d.s1), ea, k0_scope_max2(k0_max_lvl(d.m1), k0_max_lvl(d.s1), m, h3.left, h1.left)),
+             k0_lvl_cast(b, K0ElimSEmpty(d.m2, d.s2), eb, k0_scope_max2(k0_max_lvl(d.m2), k0_max_lvl(d.s2), m, h3.right, h2.left))⟩,
+        DECongUnsquashEmpty(s1, s2, _, _, ea, eb, h1, h2) =>
+            ⟨k0_lvl_cast(a, K0UnsquashEmpty(s1), ea, h1.left), k0_lvl_cast(b, K0UnsquashEmpty(s2), eb, h2.left)⟩,
+    }
+}
+
+theorem k0_lvl_de_cong_elim(env: List<Option<K0Decl>>, ctx: List<K0Expr>, ty, a, b: K0Expr,
+    step: DefEqCongElimStep(env, K0LvlBound, ctx, ty, a, b)): K0LvlOk(a) ∧ K0LvlOk(b) {
+    let m = k0_max_level();
+    match step {
+        DECongCase(d, _, ea, eb, _, _, h3, h4, h5, h6, h7) =>
+            ⟨k0_lvl_cast(a, K0Case(d.m1, d.cl1, d.cr1, d.s1), ea,
+                k0_scope_max4(k0_max_lvl(d.m1), k0_max_lvl(d.cl1), k0_max_lvl(d.cr1), k0_max_lvl(d.s1), m, h4.left, h5.left, h6.left, h3.left)),
+             k0_lvl_cast(b, K0Case(d.m2, d.cl2, d.cr2, d.s2), eb, h7.left)⟩,
+        DECongElimNat(d, _, ea, eb, h1, h2, h3, h4, h5) =>
+            ⟨k0_lvl_cast(a, K0ElimNat(d.m1, d.b1, d.st1, d.s1), ea,
+                k0_scope_max4(k0_max_lvl(d.m1), k0_max_lvl(d.b1), k0_max_lvl(d.st1), k0_max_lvl(d.s1), m, h2.left, h3.left, h4.left, h1.left)),
+             k0_lvl_cast(b, K0ElimNat(d.m2, d.b2, d.st2, d.s2), eb, h5.left)⟩,
+        DECongJ(d, _, ea, eb, _, _, h3, h4, h5, h6) =>
+            ⟨k0_lvl_cast(a, K0J(d.m1, d.c1, d.eq1), ea, k0_scope_max3(k0_max_lvl(d.m1), k0_max_lvl(d.c1), k0_max_lvl(d.eq1), m, h4.left, h5.left, h3.left)),
+             k0_lvl_cast(b, K0J(d.m2, d.c2, d.eq2), eb, h6.left)⟩,
+        DECongElimW(d, _, ea, eb, _, _, h3, h4, h5, h6) =>
+            ⟨k0_lvl_cast(a, K0ElimW(d.m1, d.st1, d.s1), ea, k0_scope_max3(k0_max_lvl(d.m1), k0_max_lvl(d.st1), k0_max_lvl(d.s1), m, h4.left, h5.left, h3.left)),
+             k0_lvl_cast(b, K0ElimW(d.m2, d.st2, d.s2), eb, h6.left)⟩,
+        DECongElimWf(d, _, _, ea, eb, _, _, h3, h4, h5, h6) =>
+            ⟨k0_lvl_cast(a, K0ElimWf(d.m1, d.st1, d.s1), ea, k0_scope_max3(k0_max_lvl(d.m1), k0_max_lvl(d.st1), k0_max_lvl(d.s1), m, h4.left, h5.left, h3.left)),
+             k0_lvl_cast(b, K0ElimWf(d.m2, d.st2, d.s2), eb, h6.left)⟩,
+    }
+}
+
+theorem k0_lvl_def_eq(env: List<Option<K0Decl>>, ctx: List<K0Expr>, ty, a, b: K0Expr,
+    step: DefEqStep(env, K0LvlBound, ctx, ty, a, b)): K0LvlOk(a) ∧ K0LvlOk(b) {
+    match step {
+        DERule(s) => match s {
+            DEEquiv(t) => k0_lvl_de_equiv(env, ctx, ty, a, b, t),
+            DEBetaNat(t) => k0_lvl_de_beta_nat(env, ctx, ty, a, b, t),
+            DEIota(t) => k0_lvl_de_iota(env, ctx, ty, a, b, t),
+            DEEta(t) => k0_lvl_de_eta(env, ctx, ty, a, b, t),
+        },
+        DECong(s) => match s {
+            DECongForm(t) => k0_lvl_de_cong_form(env, ctx, ty, a, b, t),
+            DECongProj(t) => k0_lvl_de_cong_proj(env, ctx, ty, a, b, t),
+            DECongTree(t) => k0_lvl_de_cong_tree(env, ctx, ty, a, b, t),
+            DECongElim(t) => k0_lvl_de_cong_elim(env, ctx, ty, a, b, t),
+        },
+    }
+}
+
+theorem k0_lvl_bound_at(env: List<Option<K0Decl>>, env_ok: K0EnvLvlOk(env), n: Nat):
+    (ctx: List<K0Expr>) → (q: K0Judge) → K0Valid(n, env, ctx, q) → K0LvlBound(ctx, q) {
+    match n {
+        Zero => λ _ _ h => false_elim(h),
+        Succ(k) => λ ctx q => {
+            let src = K0Valid(k, env);
+            have ih = k0_lvl_bound_at(env, env_ok, k);
+            match q as λ jj => K0Valid(Succ(k), env, ctx, jj) → K0LvlBound(ctx, jj) {
+                JCtxWF => λ h => k0_lvl_ctx_wf(env, ctx, ctx_wf_step_map(env, env, src, K0LvlBound, ih, ctx, h)),
+                JHasType(e, ty) => λ h => k0_lvl_ht(env, env_ok, ctx, e, ty,
+                    has_type_step_map(env, env, λ _ _ get => get, src, K0LvlBound, ih, ctx, e, ty, h)),
+                JDefEqTy(a, b) => λ h => k0_lvl_def_eq_ty(env, ctx, a, b,
+                    def_eq_ty_step_map(env, env, src, K0LvlBound, ih, ctx, a, b, h)),
+                JDefEq(ty, a, b) => λ h => k0_lvl_def_eq(env, ctx, ty, a, b,
+                    def_eq_step_map(env, env, λ _ _ get => get, src, K0LvlBound, ih, ctx, ty, a, b, h)),
+            }
+        },
+    }
+}
+
+theorem k0_take_nth_lt<A>(xs: List<A>):
+    (n, i: Nat) → (x: A) → (xs.take(n)).nth(i) = Some(x) → i < n {
+    match xs {
+        Nil => λ n => match n {
+            Zero => λ i x h => match i {
+                Zero => false_elim(Option::none_ne_some(x, h, False)),
+                Succ(_) => false_elim(Option::none_ne_some(x, h, False)),
+            },
+            Succ(_) => λ i x h => match i {
+                Zero => false_elim(Option::none_ne_some(x, h, False)),
+                Succ(_) => false_elim(Option::none_ne_some(x, h, False)),
+            },
+        },
+        Cons(_, rest) => λ n => match n {
+            Zero => λ i x h => match i {
+                Zero => false_elim(Option::none_ne_some(x, h, False)),
+                Succ(_) => false_elim(Option::none_ne_some(x, h, False)),
+            },
+            Succ(m) => λ i => match i {
+                Zero => λ _ _ => trivial,
+                Succ(jx) => λ x h => k0_take_nth_lt(rest, m, jx, x, h),
+            },
+        },
+    }
+}
+
+theorem k0_env_get_take_lt(env: List<Option<K0Decl>>, n, i: Nat, d: K0Decl,
+    get: k0_env_get(env.take(n), i) = Some(d)): i < n {
+    match (env.take(n)).nth(i) as λ o => ((env.take(n)).nth(i) = o) →
+        ((match o { None => None, Some(slot) => slot }) = Some(d)) → i < n {
+        None => λ _ bad => false_elim(Option::none_ne_some(d, bad, False)),
+        Some(slot) => λ eq _ => k0_take_nth_lt(env, n, i, slot, eq),
+    }(refl, get)
+}
+
+// Strong induction on the declaration index: each slot's type is typed
+// in its strictly shorter prefix, where all accessible slots already
+// satisfy the level bound.
+theorem k0_env_lvl_ok_lt(env: List<Option<K0Decl>>, wf: K0EnvWF(env), k: Nat):
+    (i: Nat) → i < k → (d: K0Decl) → k0_env_get(env, i) = Some(d) → K0LvlOk(d.ty) {
+    match k {
+        Zero => λ _ lt _ _ => false_elim(lt),
+        Succ(m) => λ i lt d get => {
+            have p = wf(i, d, get).left;
+            have prefix_ok: K0EnvLvlOk(env.take(i)) = λ jx d0 get0 => {
+                have ji: jx < i = k0_env_get_take_lt(env, i, jx, d0, get0);
+                have jm: jx < m = Nat::lt_of_lt_of_le(jx, i, m, ji, lt);
+                k0_env_lvl_ok_lt(env, wf, m, jx, jm, d0, k0_env_take_ext(env, i, jx, d0, get0))
+            };
+            k0_lvl_bound_at(env.take(i), prefix_ok, p.proof.witness, Nil, JHasType(d.ty, K0Sort(p.witness)), p.proof.proof).left
+        },
+    }
+}
+
+theorem k0_env_lvl_ok(env: List<Option<K0Decl>>, wf: K0EnvWF(env)): K0EnvLvlOk(env) {
+    λ i d get => k0_env_lvl_ok_lt(env, wf, i + 1, i, Nat::le_refl(i + 1), d, get)
+}
+
+theorem k0_has_type_lvl_ok(env: List<Option<K0Decl>>, wf: K0EnvWF(env),
+    ctx: List<K0Expr>, e, ty: K0Expr, h: K0HasType(env, ctx, e, ty)): K0LvlOk(e) ∧ K0LvlOk(ty) {
+    k0_lvl_bound_at(env, k0_env_lvl_ok(env, wf), h.witness, ctx, JHasType(e, ty), h.proof)
+}
+
+theorem k0_is_type_sort_of_le(env: List<Option<K0Decl>>, ctx: List<K0Expr>, l: Nat,
+    wf: K0CtxWF(env, ctx), le: l <= k0_max_level()): K0IsType(env, ctx, K0Sort(l)) {
+    match Nat::lt_or_ge(l, k0_max_level()) {
+        Inl(lt) => k0_is_type_of_has_type(env, ctx, K0Sort(l), l + 1, k0_has_type_sort(env, ctx, l, wf, lt)),
+        Inr(ge) => j(sym(Nat::le_antisym(l, k0_max_level(), le, ge)),
+            λ x _ => K0IsType(env, ctx, K0Sort(x)), k0_def_eq_ty_top_sort(env, ctx, wf)),
+    }
+}
+
+theorem k0_sort_validity_of_env_wf(env: List<Option<K0Decl>>, wf: K0EnvWF(env)): K0SortValidity(env) {
+    λ ctx e l h => k0_is_type_sort_of_le(env, ctx, l, k0_ctx_wf_of_has_type(env, ctx, e, K0Sort(l), h),
+        k0_has_type_lvl_ok(env, wf, ctx, e, K0Sort(l), h).right)
+}
+
+fn K0EmptyBound(env: List<Option<K0Decl>>) → Type {
+    (ctx: List<K0Expr>) → (x: K0Expr) → (l: Nat) → K0HasType(env, ctx, x, K0Empty(l)) → l <= k0_max_level()
+}
+
+theorem k0_empty_bound_of_env_wf(env: List<Option<K0Decl>>, wf: K0EnvWF(env)): K0EmptyBound(env) {
+    λ ctx x l h => k0_has_type_lvl_ok(env, wf, ctx, x, K0Empty(l), h).right
+}
+
+theorem k0_sort_validity_strict(env: List<Option<K0Decl>>, hwf: K0StrictEnvWF(env)): K0SortValidity(env) {
+    k0_sort_validity_of_env_wf(env, hwf.left)
+}
