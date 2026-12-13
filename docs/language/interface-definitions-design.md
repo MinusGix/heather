@@ -225,20 +225,22 @@ and since the gate withholds too (§3) it is the gate's observation set as
 well: a body edit can change a client's acceptance only through a closed
 call, which glues and is recorded.
 
-**Measured (2026-11-02): the boundary is not used yet.** A two-module
-probe: `dependency` declares `interface fn twice` by a match on `Nat`, and
-`consumer` proves `twice(Succ(k)) = Succ(Succ(twice(k)))` by citing
-`twice_unfold_Succ`. Editing an unrelated plain `fn` in `dependency`
-replays the consumer's theorem (`1 declaration replayed after an edit`).
-Editing `twice`'s `Zero` arm, which leaves the cited equation's statement
-unchanged, re-elaborates and re-gates the consumer (`0 declarations
-replayed`). The slice replay counts the consumer as observing `twice`'s
-binding, body included, because the statement mentions `twice`. Using the
-boundary means counting a withheld global by its type alone unless the
-gluing record says it was glued; that is
-`issues/interface-body-early-cutoff.md`. An edit that changes an arm
-changes that arm's equation's statement, so clients citing it are
-re-checked either way, as they should be.
+**Implemented (2026-12-13, `issues/interface-body-early-cutoff.md` closed):**
+`heather_kernel::withheld::Recording` / `withheld::observe` now records every
+glued `interface fn` (and every explicit `unfolding` target) across serial
+elaboration, `KernelPool` workers, Stage 3 parallel leaf theorems, and
+verdict-store hits (`heather-withheld-check-noglue` vs
+`heather-withheld-check`) into `ItemSlice::glued` and `DeclRecord::glued_deps`.
+In `heather-cache`, `PsiHashIndex` maintains both full Merkle hashes and
+interface-opaque Merkle hashes (`materialize_opaque_slots` under
+`DOMAIN_INTERFACE_OPAQUE`, counting `interface fn` bindings by type alone so
+upstream theorems whose statements mention `twice` also keep stable hashes):
+client `DepSlot`s use opaque hashes unless the binding is same-module or in
+`glued_deps`. Editing `twice`'s `Zero` arm now replays open consumers citing
+`twice_unfold_Succ`, while invalidating and re-checking closed `refl` proofs
+(direct or through transparent helpers) and `unfolding twice` proofs. An edit
+that changes an arm still changes that arm's equation's statement, so clients
+citing it are re-checked either way, as they should be.
 
 ## 9. Decisions
 

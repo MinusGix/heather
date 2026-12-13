@@ -16,7 +16,7 @@
 
 use std::cell::Cell;
 
-use crate::recording::{self, Frames, Recording};
+use crate::recording::{self, Frames};
 use crate::reduce::Defs;
 use crate::term::GlobalVar;
 
@@ -38,9 +38,34 @@ pub(crate) fn count() -> u64 {
 /// `f` that is caught further out still closes this recording
 /// ([`Recording`]), as `crate::unseal`'s does.
 pub fn record<T>(f: impl FnOnce() -> T) -> (T, Vec<usize>) {
-    let recording = Recording::start(&FRAMES);
+    let recording = Recording::start();
     let out = f();
     (out, recording.finish())
+}
+
+/// [`record`] as a guard, for a span that is not one closure: everything
+/// glued on this thread between [`Recording::start`] and
+/// [`Recording::finish`]. Dropping it unfinished (a panic unwinding through
+/// the span) still closes it, so a later recording does not inherit it.
+pub struct Recording(recording::Recording);
+
+impl Recording {
+    pub fn start() -> Recording {
+        Recording(recording::Recording::start(&FRAMES))
+    }
+
+    /// Close the recording and return what it saw, which also reaches every
+    /// recording it is nested in.
+    pub fn finish(self) -> Vec<usize> {
+        self.0.finish()
+    }
+}
+
+/// Report, to whatever is recording on this thread, withheld-definition
+/// unfoldings observed elsewhere (a worker thread, a cached verdict that
+/// glued withheld bodies, or an explicit `unfolding` clause).
+pub fn observe(glued: &[usize]) {
+    recording::note(&FRAMES, glued.iter().copied());
 }
 
 /// Note that the withheld definition `var` of `defs`' world was unfolded.
@@ -72,6 +97,17 @@ mod tests {
         });
         assert_eq!(outer, vec![1, 3, 5]);
         // Nothing is left open.
+        FRAMES.with(|frames| assert!(frames.borrow().is_empty()));
+    }
+
+    #[test]
+    fn recording_guard_and_observe_nest_cleanly() {
+        let outer = Recording::start();
+        observe(&[9, 3]);
+        let inner = Recording::start();
+        observe(&[5, 3]);
+        assert_eq!(inner.finish(), vec![3, 5]);
+        assert_eq!(outer.finish(), vec![3, 5, 9]);
         FRAMES.with(|frames| assert!(frames.borrow().is_empty()));
     }
 }

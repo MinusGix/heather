@@ -21,13 +21,13 @@ use heather_elab::{
     encode_decl_records, encode_scopes, image_format,
 };
 
-use crate::merkle::{DigestMemo, Hash, PrefixSlot, materialize_slots};
+use crate::merkle::{DigestMemo, Hash, PrefixSlot, materialize_opaque_slots, materialize_slots};
 use crate::module_image::{
     ImageFreshness, ModuleCacheKey, SemanticsIdentity, decode_warnings, encode_warnings,
 };
 use crate::sha256::{Sha256, hex, sha256};
 
-const MAGIC: &[u8; 8] = b"HTHSCC\0\x01";
+const MAGIC: &[u8; 8] = b"HTHSCC\0\x02";
 const CLEAN_STAMP_MAGIC: &[u8; 8] = b"HTHCLN\0\x01";
 const CLEAN_STAMP_LEN: usize = 8 + 32 + 32 + 32 + 32;
 const DOMAIN_EXACT_KEY: &[u8] = b"heather/scc-exact-key/1\0";
@@ -39,21 +39,32 @@ const MAX_CACHED_MODULE_RECORDS: usize = 4096;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 /// One upstream Ψ position referenced by a [`DeclRecord`], paired with its
-/// canonical global key (when named) and its Merkle binding interface hash.
+/// canonical global key (when named), its Merkle binding hash, and whether
+/// the declaration observed its body (`observe_body = true` uses full Merkle
+/// hashes; `observe_body = false` uses withheld-interface-opaque Merkle hashes
+/// so edits to another module's `interface fn` body keep the hash unchanged).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DepSlot {
     pub old_abs: usize,
     pub global_key: Option<String>,
     pub hash: Hash,
+    pub observe_body: bool,
 }
 
-/// Incremental Merkle binding hash index over an [`Elaborator`]'s live Ψ.
+/// Incremental Merkle binding hash index over an [`Elaborator`]'s live Ψ,
+/// tracking both full hashes (including `interface fn` bodies) and
+/// interface-opaque hashes (counting `interface fn` bindings by type alone,
+/// `issues/interface-body-early-cutoff.md`).
 #[derive(Default)]
 pub struct PsiHashIndex {
     slots: Vec<PrefixSlot>,
     memo: DigestMemo,
     by_hash: BTreeMap<Hash, usize>,
     by_key_and_hash: BTreeMap<(String, Hash), usize>,
+    opaque_slots: Vec<PrefixSlot>,
+    opaque_memo: DigestMemo,
+    by_opaque_hash: BTreeMap<Hash, usize>,
+    by_key_and_opaque_hash: BTreeMap<(String, Hash), usize>,
 }
 
 impl PsiHashIndex {
@@ -61,8 +72,9 @@ impl PsiHashIndex {
         Self::default()
     }
 
-    /// Incrementally materialize Merkle hashes for any bindings added to
-    /// `elab.psi()` since the last sync, and index them for relocation lookup.
+    /// Incrementally materialize full and interface-opaque Merkle hashes for
+    /// any bindings added to `elab.psi()` since the last sync, and index them
+    /// for relocation lookup.
     pub fn sync(&mut self, elab: &Elaborator) {
         let len = elab.psi().bindings.len();
         if self.slots.len() > len {
@@ -70,45 +82,81 @@ impl PsiHashIndex {
             self.slots.clear();
             self.by_hash.clear();
             self.by_key_and_hash.clear();
+            self.opaque_slots.clear();
+            self.by_opaque_hash.clear();
+            self.by_key_and_opaque_hash.clear();
         }
         let start = self.slots.len();
         if start == len {
             return;
         }
         self.slots.resize(len, PrefixSlot::Uncomputed);
+        self.opaque_slots.resize(len, PrefixSlot::Uncomputed);
         let seeds: Vec<usize> = (start..len).collect();
         materialize_slots(
             elab.psi(),
             &mut self.slots,
-            seeds,
+            seeds.clone(),
             &mut self.memo,
             &|at| elab.is_assumption_at(at),
         );
+        materialize_opaque_slots(
+            elab.psi(),
+            &mut self.opaque_slots,
+            seeds,
+            &mut self.opaque_memo,
+            &|at| elab.is_assumption_at(at),
+            &|at| elab.interface_module_at(at).is_some(),
+        );
         for pos in start..len {
+            let key = elab.global_key_at(pos);
             if let Some(h) = self.slots[pos].to_option() {
                 self.by_hash.entry(h).or_insert(pos);
-                if let Some(key) = elab.global_key_at(pos) {
+                if let Some(k) = key {
                     self.by_key_and_hash
-                        .entry((key.to_string(), h))
+                        .entry((k.to_string(), h))
+                        .or_insert(pos);
+                }
+            }
+            if let Some(h) = self.opaque_slots[pos].to_option() {
+                self.by_opaque_hash.entry(h).or_insert(pos);
+                if let Some(k) = key {
+                    self.by_key_and_opaque_hash
+                        .entry((k.to_string(), h))
                         .or_insert(pos);
                 }
             }
         }
     }
 
-    /// Merkle interface hash of Ψ binding at `pos`, if materialized and non-poisoned.
+    /// Full Merkle interface hash of Ψ binding at `pos`, if materialized and non-poisoned.
     pub fn hash_at(&self, pos: usize) -> Option<Hash> {
         self.slots.get(pos).copied().and_then(PrefixSlot::to_option)
     }
 
+    /// Interface-opaque Merkle hash of Ψ binding at `pos` (counting `interface fn`
+    /// bindings by signature alone, without their bodies).
+    pub fn opaque_hash_at(&self, pos: usize) -> Option<Hash> {
+        self.opaque_slots.get(pos).copied().and_then(PrefixSlot::to_option)
+    }
+
     /// Find the Ψ position in the current world matching `slot`.
     pub fn find_counterpart(&self, slot: &DepSlot) -> Option<usize> {
-        if let Some(key) = &slot.global_key
-            && let Some(&pos) = self.by_key_and_hash.get(&(key.clone(), slot.hash))
-        {
-            return Some(pos);
+        if slot.observe_body {
+            if let Some(key) = &slot.global_key
+                && let Some(&pos) = self.by_key_and_hash.get(&(key.clone(), slot.hash))
+            {
+                return Some(pos);
+            }
+            self.by_hash.get(&slot.hash).copied()
+        } else {
+            if let Some(key) = &slot.global_key
+                && let Some(&pos) = self.by_key_and_opaque_hash.get(&(key.clone(), slot.hash))
+            {
+                return Some(pos);
+            }
+            self.by_opaque_hash.get(&slot.hash).copied()
         }
-        self.by_hash.get(&slot.hash).copied()
     }
 
     /// Deterministic digest of all binding hashes currently in `elab.psi()`
@@ -435,22 +483,13 @@ impl DeclRecordCache {
         psi_index.sync(elab);
         let mut by_mod: BTreeMap<&str, Vec<(DeclRecord, Vec<DepSlot>)>> = BTreeMap::new();
         for rec in &outcome.records {
-            let mut slots = Vec::with_capacity(rec.dep_positions.len());
-            let mut ok = true;
-            for &old_abs in &rec.dep_positions {
-                let Some(hash) = psi_index.hash_at(old_abs) else {
-                    ok = false;
-                    break;
-                };
-                let global_key = elab.global_key_at(old_abs).map(str::to_string);
-                slots.push(DepSlot { old_abs, global_key, hash });
-            }
-            if ok {
-                by_mod
-                    .entry(rec.module.as_str())
-                    .or_default()
-                    .push((rec.clone(), slots));
-            }
+            let Some(slots) = compute_dep_slots_one(rec, elab, psi_index) else {
+                continue;
+            };
+            by_mod
+                .entry(rec.module.as_str())
+                .or_default()
+                .push((rec.clone(), slots));
         }
         if by_mod.is_empty() {
             return Ok(());
@@ -624,6 +663,26 @@ impl DeclReplayProvider for IncrementalDeclProvider<'_> {
     }
 }
 
+fn compute_dep_slots_one(
+    rec: &DeclRecord,
+    elab: &Elaborator,
+    psi_index: &PsiHashIndex,
+) -> Option<Vec<DepSlot>> {
+    let mut slots = Vec::with_capacity(rec.dep_positions.len());
+    for &old_abs in &rec.dep_positions {
+        let same_module = elab.global_module_at(old_abs) == Some(rec.module.as_str());
+        let observe_body = same_module || rec.glued_deps.binary_search(&old_abs).is_ok();
+        let hash = if observe_body {
+            psi_index.hash_at(old_abs)?
+        } else {
+            psi_index.opaque_hash_at(old_abs)?
+        };
+        let global_key = elab.global_key_at(old_abs).map(str::to_string);
+        slots.push(DepSlot { old_abs, global_key, hash, observe_body });
+    }
+    Some(slots)
+}
+
 fn compute_dep_slots(
     records: &[DeclRecord],
     elab: &Elaborator,
@@ -631,13 +690,7 @@ fn compute_dep_slots(
 ) -> Option<Vec<Vec<DepSlot>>> {
     let mut dep_slots: Vec<Vec<DepSlot>> = Vec::with_capacity(records.len());
     for rec in records {
-        let mut slots = Vec::with_capacity(rec.dep_positions.len());
-        for &old_abs in &rec.dep_positions {
-            let hash = psi_index.hash_at(old_abs)?;
-            let global_key = elab.global_key_at(old_abs).map(str::to_string);
-            slots.push(DepSlot { old_abs, global_key, hash });
-        }
-        dep_slots.push(slots);
+        dep_slots.push(compute_dep_slots_one(rec, elab, psi_index)?);
     }
     Some(dep_slots)
 }
@@ -697,6 +750,7 @@ fn encode_bundle(
                 None => out.push(0),
             }
             out.extend_from_slice(&s.hash);
+            out.push(u8::from(s.observe_body));
         }
     }
 
@@ -780,7 +834,12 @@ fn decode_bundle(bytes: &[u8], limits: ModuleImageLimits) -> Option<LoadedSccBun
                 _ => return None,
             };
             let hash: [u8; 32] = take(&mut at, 32)?.try_into().ok()?;
-            slots.push(DepSlot { old_abs, global_key, hash });
+            let observe_body = match take(&mut at, 1)?[0] {
+                0 => false,
+                1 => true,
+                _ => return None,
+            };
+            slots.push(DepSlot { old_abs, global_key, hash, observe_body });
         }
         dep_slots.push(slots);
     }
@@ -1137,6 +1196,288 @@ theorem unrelated_thm(): unrelated1() = 10 { refl }
         assert_eq!(
             cache.peek_clean_module_interface(key, ImageFreshness::AcceptStale),
             None
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `docs/language/interface-definitions-design.md` §8 & `issues/interface-body-early-cutoff.md`:
+    /// editing an `interface fn`'s `Zero` arm replays a client theorem citing
+    /// `twice_unfold_Succ` (never glued `twice`), while re-checking both a
+    /// closed `refl` that glued `twice` and a theorem declared `unfolding twice`.
+    #[test]
+    fn interface_body_early_cutoff_replays_open_consumer_and_rechecks_glued_and_unfolding() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("heather-iface-cutoff-{nonce}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = DeclRecordCache::new(&dir);
+
+        let dep_v1 = "\
+fn zero_alt() -> Nat { Zero }
+interface fn twice(n: Nat) -> Nat {
+    match n {
+        Zero => Zero,
+        Succ(k) => Succ(Succ(twice(k))),
+    }
+}
+fn unrelated(n: Nat) -> Nat { n }
+";
+        let consumer_src = "\
+import dep;
+
+theorem step(k: Nat): twice(Succ(k)) = Succ(Succ(twice(k))) {
+    twice_unfold_Succ(k)
+}
+
+theorem closed_zero(): twice(0) = 0 {
+    refl
+}
+
+theorem unfolded_step(k: Nat): twice(Succ(k)) = Succ(Succ(twice(k))) unfolding twice {
+    refl
+}
+";
+
+        // 1. Cold check: capture records for `dep` and `consumer`.
+        let mut elab1 = Elaborator::with_prelude().expect("prelude");
+        let mut psi1 = PsiHashIndex::new();
+        let specs_v1 = [
+            ("dep", dep_v1, LintProfile::Default),
+            ("consumer", consumer_src, LintProfile::Default),
+        ];
+        let out1 = elab1
+            .elab_modules_on_demand(&specs_v1, &[0, 1], None, true)
+            .unwrap_or_else(|(i, e)| panic!("cold check failed at {i}: {e}"));
+        assert_eq!(out1.replayed_items, 0);
+        // Verify `glued_deps` recorded for `closed_zero` and `unfolded_step`,
+        // and empty for `step`.
+        let step_rec = out1
+            .records
+            .iter()
+            .find(|r| r.module == "consumer" && r.item_name == "step")
+            .expect("step record");
+        let closed_rec = out1
+            .records
+            .iter()
+            .find(|r| r.module == "consumer" && r.item_name == "closed_zero")
+            .expect("closed_zero record");
+        let unfolded_rec = out1
+            .records
+            .iter()
+            .find(|r| r.module == "consumer" && r.item_name == "unfolded_step")
+            .expect("unfolded_step record");
+        assert!(
+            step_rec.glued_deps.is_empty(),
+            "open consumer `step` must not glue `twice`, got {:?}",
+            step_rec.glued_deps
+        );
+        assert!(
+            !closed_rec.glued_deps.is_empty(),
+            "closed `refl` consumer `closed_zero` must record glued `twice`"
+        );
+        assert!(
+            !unfolded_rec.glued_deps.is_empty(),
+            "`unfolding twice` consumer must record `twice` as body-observed"
+        );
+        cache
+            .save_module_records(&out1, &["dep", "consumer"], &elab1, &mut psi1)
+            .expect("save records");
+
+        let dep_bundle = cache
+            .load_module_records("dep", ImageFreshness::Exact)
+            .expect("load dep bundle");
+        let cons_bundle = cache
+            .load_module_records("consumer", ImageFreshness::Exact)
+            .expect("load consumer bundle");
+
+        // 2. Edit `twice`'s `Zero` arm to call `zero_alt()` — kernel body AST
+        //    changes (so `full_hash(twice)` changes), while `twice(0)` still
+        //    reduces to `0` and `twice_unfold_Succ`'s statement is unchanged.
+        //    `step` MUST replay (alongside `dep::zero_alt` + `dep::unrelated`),
+        //    while `closed_zero` and `unfolded_step` MUST be re-elaborated & re-gated!
+        let dep_v2 = "\
+fn zero_alt() -> Nat { Zero }
+interface fn twice(n: Nat) -> Nat {
+    match n {
+        Zero => zero_alt(),
+        Succ(k) => Succ(Succ(twice(k))),
+    }
+}
+fn unrelated(n: Nat) -> Nat { n }
+";
+        let specs_v2 = [
+            ("dep", dep_v2, LintProfile::Default),
+            ("consumer", consumer_src, LintProfile::Default),
+        ];
+        let mut elab2 = Elaborator::with_prelude().expect("prelude");
+        let mut psi2 = PsiHashIndex::new();
+        let mut prov2 =
+            IncrementalDeclProvider::from_bundles(vec![&dep_bundle, &cons_bundle], &mut psi2);
+        let out2 = elab2
+            .elab_modules_on_demand(&specs_v2, &[0, 1], Some(&mut prov2), true)
+            .unwrap_or_else(|(i, e)| panic!("v2 check failed at {i}: {e}"));
+        // `dep::zero_alt` + `dep::unrelated` + `consumer::step` replay (3 items);
+        // `dep::twice`, `consumer::closed_zero`, and `consumer::unfolded_step`
+        // re-elaborate (3 items).
+        assert_eq!(
+            out2.replayed_items, 3,
+            "expected dep::zero_alt + dep::unrelated + consumer::step to replay, got replayed={} elaborated={}",
+            out2.replayed_items, out2.elaborated_items
+        );
+        assert_eq!(
+            out2.elaborated_items, 3,
+            "expected dep::twice + consumer::closed_zero + consumer::unfolded_step to re-elaborate, got {}",
+            out2.elaborated_items
+        );
+
+        // 3. Edit `twice`'s `Zero` arm so `twice(0) = Succ(Zero)` (breaks `closed_zero`):
+        //    `closed_zero` MUST be re-checked and REFUSED (never falsely replayed!).
+        let dep_v3 = "\
+fn zero_alt() -> Nat { Zero }
+interface fn twice(n: Nat) -> Nat {
+    match n {
+        Zero => Succ(Zero),
+        Succ(k) => Succ(Succ(twice(k))),
+    }
+}
+fn unrelated(n: Nat) -> Nat { n }
+";
+        let specs_v3 = [
+            ("dep", dep_v3, LintProfile::Default),
+            ("consumer", consumer_src, LintProfile::Default),
+        ];
+        let mut elab3 = Elaborator::with_prelude().expect("prelude");
+        let mut psi3 = PsiHashIndex::new();
+        let mut prov3 =
+            IncrementalDeclProvider::from_bundles(vec![&dep_bundle, &cons_bundle], &mut psi3);
+        let res3 = elab3.elab_modules_on_demand(&specs_v3, &[0, 1], Some(&mut prov3), false);
+        assert!(
+            res3.is_err(),
+            "closed_zero MUST be re-checked and refused when twice's Zero arm changes to Succ(Zero)"
+        );
+
+        // 4. And if `consumer` contains ONLY `step`, editing `twice`'s Zero arm
+        //    to `Succ(Zero)` STILL replays `step` cleanly!
+        let consumer_open_only = "\
+import dep;
+
+theorem step(k: Nat): twice(Succ(k)) = Succ(Succ(twice(k))) {
+    twice_unfold_Succ(k)
+}
+";
+        let specs_v4 = [
+            ("dep", dep_v3, LintProfile::Default),
+            ("consumer", consumer_open_only, LintProfile::Default),
+        ];
+        let mut elab4 = Elaborator::with_prelude().expect("prelude");
+        let mut psi4 = PsiHashIndex::new();
+        let mut prov4 =
+            IncrementalDeclProvider::from_bundles(vec![&dep_bundle, &cons_bundle], &mut psi4);
+        let out4 = elab4
+            .elab_modules_on_demand(&specs_v4, &[0, 1], Some(&mut prov4), false)
+            .unwrap_or_else(|(i, e)| panic!("open-only consumer failed at {i}: {e}"));
+        assert_eq!(
+            out4.replayed_items, 3,
+            "expected dep::zero_alt + dep::unrelated + consumer::step to replay even when Zero arm returns Succ(Zero)"
+        );
+        assert_eq!(out4.elaborated_items, 1, "only dep::twice should re-elaborate");
+
+        // 5. Verdict-store hit + transitive helper gluing soundness:
+        //    - `wrap(n)` is a plain `fn` in `dep` calling `twice(n)`.
+        //    - `closed_wrap` proves `wrap(0) = 0` by `refl` (never names `twice`
+        //      directly in its syntax, yet glues `twice` transitively!).
+        //    - Run once with a real verdict-store `Cache`, then re-elaborate
+        //      `closed_wrap` (hitting `Cache::admits`!) and save records again.
+        //    - Editing `twice`'s `Zero` arm to `Succ(Zero)` MUST still invalidate
+        //      and refuse `closed_wrap` (verdict-store hit preserved gluing!).
+        let dep_wrap_v1 = "\
+interface fn twice(n: Nat) -> Nat {
+    match n {
+        Zero => Zero,
+        Succ(k) => Succ(Succ(twice(k))),
+    }
+}
+fn wrap(n: Nat) -> Nat { twice(n) }
+";
+        let dep_wrap_v2 = "\
+interface fn twice(n: Nat) -> Nat {
+    match n {
+        Zero => Succ(Zero),
+        Succ(k) => Succ(Succ(twice(k))),
+    }
+}
+fn wrap(n: Nat) -> Nat { twice(n) }
+";
+        let cons_wrap = "\
+import dep;
+theorem closed_wrap(): wrap(0) = 0 { refl }
+";
+        let verdict_dir = dir.join("verdicts");
+        let gate = std::sync::Arc::new(crate::Cache::open(verdict_dir).0);
+        let mut elab_w1 = Elaborator::with_prelude().expect("prelude");
+        elab_w1.set_gate(gate.clone());
+        let specs_w1 = [
+            ("dep", dep_wrap_v1, LintProfile::Default),
+            ("consumer", cons_wrap, LintProfile::Default),
+        ];
+        let out_w1 = elab_w1
+            .elab_modules_on_demand(&specs_w1, &[0, 1], None, true)
+            .unwrap_or_else(|(i, e)| panic!("wrap cold failed at {i}: {e}"));
+        let cw1 = out_w1
+            .records
+            .iter()
+            .find(|r| r.module == "consumer" && r.item_name == "closed_wrap")
+            .expect("closed_wrap record");
+        assert!(
+            !cw1.glued_deps.is_empty(),
+            "transitive gluing through plain helper `wrap` must be recorded in glued_deps"
+        );
+
+        // Second fresh run against the SAME verdict store (no DeclRecord replay):
+        // `closed_wrap` hits `Cache::admits` without running the kernel, yet must
+        // STILL record `glued_deps` via `withheld::observe` on the glued verdict hit!
+        let mut elab_w2 = Elaborator::with_prelude().expect("prelude");
+        elab_w2.set_gate(gate.clone());
+        let mut psi_w2 = PsiHashIndex::new();
+        let out_w2 = elab_w2
+            .elab_modules_on_demand(&specs_w1, &[0, 1], None, true)
+            .unwrap_or_else(|(i, e)| panic!("wrap warm-verdict failed at {i}: {e}"));
+        let cw2 = out_w2
+            .records
+            .iter()
+            .find(|r| r.module == "consumer" && r.item_name == "closed_wrap")
+            .expect("closed_wrap record after verdict hit");
+        assert!(
+            !cw2.glued_deps.is_empty(),
+            "Cache::admits hit on a glued verdict must preserve glued_deps"
+        );
+        let cache_w = DeclRecordCache::new(&dir.join("wrap-decls"));
+        cache_w
+            .save_module_records(&out_w2, &["dep", "consumer"], &elab_w2, &mut psi_w2)
+            .expect("save wrap records");
+        let dep_wb = cache_w
+            .load_module_records("dep", ImageFreshness::Exact)
+            .expect("load dep wrap bundle");
+        let cons_wb = cache_w
+            .load_module_records("consumer", ImageFreshness::Exact)
+            .expect("load consumer wrap bundle");
+
+        let specs_w2 = [
+            ("dep", dep_wrap_v2, LintProfile::Default),
+            ("consumer", cons_wrap, LintProfile::Default),
+        ];
+        let mut elab_w3 = Elaborator::with_prelude().expect("prelude");
+        elab_w3.set_gate(gate);
+        let mut psi_w3 = PsiHashIndex::new();
+        let mut prov_w3 =
+            IncrementalDeclProvider::from_bundles(vec![&dep_wb, &cons_wb], &mut psi_w3);
+        let res_w3 = elab_w3.elab_modules_on_demand(&specs_w2, &[0, 1], Some(&mut prov_w3), false);
+        assert!(
+            res_w3.is_err(),
+            "closed_wrap MUST be invalidated and refused when twice's Zero arm changes even after a verdict-store hit"
         );
 
         let _ = std::fs::remove_dir_all(&dir);

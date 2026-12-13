@@ -34,9 +34,9 @@ use crate::resolve::DerivedInst;
 use crate::slots::Slot;
 use crate::traits::{ClassInfo, CsimpRule, DesignationInfo, EvidenceRule, InstanceInfo};
 
-const MAGIC: &[u8; 8] = b"HTHMOD\0\x32";
+const MAGIC: &[u8; 8] = b"HTHMOD\0\x33";
 const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x2a";
-const DECL_RECORDS_MAGIC: &[u8; 8] = b"HTHDCL\0\x02";
+const DECL_RECORDS_MAGIC: &[u8; 8] = b"HTHDCL\0\x03";
 const SCOPES_MAGIC: &[u8; 8] = b"HTHSCP\0\x02";
 
 /// The two encodings' versions, image then interface: what a module cache
@@ -3332,6 +3332,7 @@ pub fn encode_decl_records(records: &[crate::decl_record::DeclRecord]) -> Vec<u8
         w.vec(&rec.extension, put_binding);
         w.vec(&rec.sealed, put_sealed);
         w.vec(&rec.opened_deps, put_sealed);
+        w.vec(&rec.glued_deps, |w, p| w.usize(*p));
         w.vec(&rec.events, put_event);
         w.len(rec.static_fingerprint.len());
         w.bytes.extend_from_slice(&rec.static_fingerprint);
@@ -3372,6 +3373,7 @@ fn decode_decl_records_here(
         let extension = r.vec(get_binding)?;
         let sealed = r.vec(get_sealed)?;
         let opened_deps = r.vec(get_sealed)?;
+        let glued_deps = r.vec(Reader::usize)?;
         let events = r.vec(get_event)?;
         let fp_len = r.len()?;
         let static_fingerprint = r.take(fp_len)?.to_vec();
@@ -3385,6 +3387,7 @@ fn decode_decl_records_here(
             extension,
             sealed,
             opened_deps,
+            glued_deps,
             events,
             static_fingerprint,
             warnings: Vec::new(),
@@ -3836,6 +3839,7 @@ fn put_slice(w: &mut Writer, slice: &crate::module_delta::ItemSlice) {
         w.usize(range.end);
     }
     w.vec(&slice.unsealed, |w, at| w.usize(*at));
+    w.vec(&slice.glued, |w, at| w.usize(*at));
 }
 
 fn get_slice(r: &mut Reader<'_>) -> Result<crate::module_delta::ItemSlice, ModuleImageDecodeError> {
@@ -3851,7 +3855,8 @@ fn get_slice(r: &mut Reader<'_>) -> Result<crate::module_delta::ItemSlice, Modul
     }
     let [psi, events, warnings] = ranges;
     let unsealed = r.vec(|r| r.usize())?;
-    Ok(crate::module_delta::ItemSlice { source, start, psi, events, warnings, unsealed })
+    let glued = r.vec(|r| r.usize())?;
+    Ok(crate::module_delta::ItemSlice { source, start, psi, events, warnings, unsealed, glued })
 }
 
 /// The stack one nesting level of decoding stands on, at most. `node` is the

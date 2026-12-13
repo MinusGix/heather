@@ -204,6 +204,22 @@ impl InterfaceDefs<'_> {
             .collect()
     }
 
+    /// Record explicit `unfolding` targets in the active withheld-observation
+    /// frame (`heather_kernel::withheld::observe`) so early cutoff treats
+    /// their bodies as observed by this declaration.
+    pub(crate) fn observe_unfolded(&self, keys: &[String]) {
+        if keys.is_empty() {
+            return;
+        }
+        let abs: Vec<usize> = keys
+            .iter()
+            .filter_map(|k| self.names.global(k).map(|g| g.abs as usize))
+            .collect();
+        if !abs.is_empty() {
+            heather_kernel::withheld::observe(&abs);
+        }
+    }
+
     /// The refusals of `docs/language/interface-definitions-design.md` §1 that need
     /// the elaborator: a `def` (the parser lets `interface def` through as
     /// no syntax of its own, so the flag on a value is refused here) and a

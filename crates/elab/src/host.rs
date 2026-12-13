@@ -3117,6 +3117,14 @@ impl Host<'_> {
     /// would rival the client's own members.
     pub(crate) fn protocol_abs(&self, name: &str) -> Option<usize> {
         let key = format!("tactic::{name}");
+        // Under demand-first checking (`elab_modules_on_demand`), `tactic`
+        // may be reachable through an imported tactic library without having
+        // elaborated `tactic::{name}` yet.
+        if self.demand_with(|d, active, tac| {
+            d.check_static_name(active, &key, crate::names::ANY_KIND, tac)
+        }) {
+            return None;
+        }
         let abs = self.global_abs(&key).or_else(|| {
             (self.names.reaches("tactic") && self.names.declares("tactic", name))
                 .then(|| self.names.global(&key).map(|info| info.abs as usize))

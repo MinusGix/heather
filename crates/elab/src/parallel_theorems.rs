@@ -120,6 +120,8 @@ pub(crate) struct DeferredLeafTheorem {
     pub(crate) record_idx: Option<usize>,
     /// Sealed proofs opened while checking the statement in Phase A.
     pub(crate) stmt_unsealed: Vec<usize>,
+    /// Withheld `interface fn` bodies observed while checking the statement in Phase A.
+    pub(crate) stmt_glued: Vec<usize>,
     /// O(1) `Shared` snapshots of ambient registries at `world_before` (`abs`).
     /// None of these mutate on deferred `theorem` commits, so cloning their
     /// `Shared` handles is a refcount bump in Phase A and guarantees workers
@@ -196,6 +198,7 @@ pub(crate) enum LeafTheoremStatus {
         info: Vec<InfoItem>,
         emission_findings: Vec<EmissionFinding>,
         unsealed: Vec<usize>,
+        glued: Vec<usize>,
         import_usage: crate::import_usage::ImportUsage,
     },
     Failed(ElabError),
@@ -369,8 +372,8 @@ impl ParallelTheoremsMut<'_> {
         self.pass.omega_failure_reports.borrow_mut().truncate(stmt_omega_fail_mark);
         self.pass.pending_derived.borrow_mut().clear();
 
-        let (pending, stmt_unsealed) = match res {
-            Ok(Some(pair)) => pair,
+        let (pending, stmt_unsealed, stmt_glued) = match res {
+            Ok(Some(triple)) => triple,
             Ok(None) => {
                 self.pass.decl_visibility.set(prev_vis);
                 return StmtDeferOutcome::NotDeferrable;
@@ -446,6 +449,7 @@ impl ParallelTheoremsMut<'_> {
             slice_idx: None,
             record_idx: None,
             stmt_unsealed,
+            stmt_glued,
             traits,
             representations,
             meta_programs,
@@ -457,9 +461,10 @@ impl ParallelTheoremsMut<'_> {
     /// Returns `Ok(Some((PendingDecl, stmt_unsealed)))` if `decl` is a pure
     /// non-`carries_data` leaf theorem, `Ok(None)` if it should run serially,
     /// or `Err(e)` if the statement itself is ill-typed or hit a demand.
-    fn check_leaf_theorem_stmt(&mut self, decl: &Decl) -> R<Option<(PendingDecl, Vec<usize>)>> {
+    fn check_leaf_theorem_stmt(&mut self, decl: &Decl) -> R<Option<(PendingDecl, Vec<usize>, Vec<usize>)>> {
         if !decl.unfolding.is_empty() {
             let keys = InterfaceDefs(self).unfolding_keys(decl)?;
+            InterfaceDefs(self).observe_unfolded(&keys);
             let mut inner = decl.clone();
             inner.unfolding.clear();
             self.scope.unfolded.extend(keys.iter().cloned());
@@ -480,7 +485,7 @@ impl ParallelTheoremsMut<'_> {
         res
     }
 
-    fn check_leaf_theorem_stmt_inner(&mut self, decl: &Decl) -> R<Option<(PendingDecl, Vec<usize>)>> {
+    fn check_leaf_theorem_stmt_inner(&mut self, decl: &Decl) -> R<Option<(PendingDecl, Vec<usize>, Vec<usize>)>> {
         let zero = Span { start: 0, end: 0 };
         let empty_body = || heather_syntax::Block {
             stmts: Vec::new(),
@@ -800,6 +805,7 @@ impl ParallelTheoremsMut<'_> {
         };
         let empty = LocalCtx::nil();
         let recording = heather_kernel::unseal::Recording::start();
+        let glued_recording = heather_kernel::withheld::Recording::start();
         stats::time_kernel(|| self.kernel_check_type(check_psi, Layer::Prog, &empty, &stmt, &stmt_lvl))
             .map_err(|e| {
                 Refusals(self).kernel_refusal(
@@ -815,6 +821,7 @@ impl ParallelTheoremsMut<'_> {
                 )
             })?;
         let stmt_unsealed = recording.finish();
+        let stmt_glued = glued_recording.finish();
 
         let default_scope = Rc::new(self.names.scope().clone());
         let params = Rc::new(
@@ -877,7 +884,7 @@ impl ParallelTheoremsMut<'_> {
                 },
             },
         };
-        Ok(Some((pending, stmt_unsealed)))
+        Ok(Some((pending, stmt_unsealed, stmt_glued)))
     }
 }
 
@@ -958,6 +965,7 @@ fn check_worker_leaf_decl(worker: &mut Elaborator, decl: &Decl) -> R<PendingDecl
     worker.scoped(|s| &mut s.member_owner, owner, |me| {
         if !decl.unfolding.is_empty() {
             let keys = InterfaceDefs(me).unfolding_keys(decl)?;
+            InterfaceDefs(me).observe_unfolded(&keys);
             let mut inner = decl.clone();
             inner.unfolding.clear();
             me.scope.unfolded.extend(keys.iter().cloned());
@@ -1000,6 +1008,7 @@ fn run_one_leaf_theorem(
             .then(|| stats::collect_worker_start(true));
         let item_scope = stats::scope(stats::ScopeKind::Item, &job.module, &job.name);
         let unsealing = heather_kernel::unseal::Recording::start();
+        let gluing = heather_kernel::withheld::Recording::start();
         let res = {
             let _checked_item = crate::counterexample::CheckedItem::enter(decl);
             check_worker_leaf_decl(&mut worker, decl)
@@ -1013,6 +1022,7 @@ fn run_one_leaf_theorem(
             .is_some_and(|d| d.has_pending());
         let has_pending_derived = !worker.pass.pending_derived.borrow().is_empty();
         let unsealed_body = unsealing.finish();
+        let glued_body = gluing.finish();
         let omega_failure_reports =
             std::mem::take(&mut *worker.pass.omega_failure_reports.borrow_mut());
 
@@ -1052,6 +1062,10 @@ fn run_one_leaf_theorem(
                         unsealed.extend(unsealed_body);
                         unsealed.sort_unstable();
                         unsealed.dedup();
+                        let mut glued = job.stmt_glued.clone();
+                        glued.extend(glued_body);
+                        glued.sort_unstable();
+                        glued.dedup();
                         let import_usage =
                             std::mem::take(&mut *worker.pass.import_usage.borrow_mut());
                         LeafTheoremStatus::Ok {
@@ -1061,6 +1075,7 @@ fn run_one_leaf_theorem(
                             info,
                             emission_findings,
                             unsealed,
+                            glued,
                             import_usage,
                         }
                     }
@@ -1339,6 +1354,7 @@ pub(crate) fn commit_single_file_outcomes(
     let mut info_ins: Vec<(usize, Vec<InfoItem>)> = Vec::with_capacity(jobs.len());
     let mut emission_ins: Vec<(usize, Vec<EmissionFinding>)> = Vec::with_capacity(jobs.len());
     let mut unsealed_by_slice: Vec<(usize, Vec<usize>)> = Vec::new();
+    let mut glued_by_slice: Vec<(usize, Vec<usize>)> = Vec::new();
     let mut direct_by_event: Vec<(usize, Vec<String>)> = Vec::new();
 
     for (job, outcome) in jobs.iter().zip(outcomes) {
@@ -1356,6 +1372,7 @@ pub(crate) fn commit_single_file_outcomes(
             info,
             emission_findings,
             unsealed,
+            glued,
             import_usage,
         } = outcome.status
         {
@@ -1364,10 +1381,13 @@ pub(crate) fn commit_single_file_outcomes(
             if let Some(ev_idx) = job.event_idx {
                 direct_by_event.push((ev_idx, direct_dependencies));
             }
-            if let Some(slice_idx) = job.slice_idx
-                && !unsealed.is_empty()
-            {
-                unsealed_by_slice.push((slice_idx, unsealed));
+            if let Some(slice_idx) = job.slice_idx {
+                if !unsealed.is_empty() {
+                    unsealed_by_slice.push((slice_idx, unsealed));
+                }
+                if !glued.is_empty() {
+                    glued_by_slice.push((slice_idx, glued));
+                }
             }
             warn_ins.push((job.warn_slot, warnings));
             omega_ins.push((job.omega_slot, omega_reports));
@@ -1414,6 +1434,13 @@ pub(crate) fn commit_single_file_outcomes(
                 slice.unsealed.dedup();
             }
         }
+        for (slice_idx, glued) in glued_by_slice {
+            if let Some(slice) = journal.items.get_mut(slice_idx) {
+                slice.glued.extend(glued);
+                slice.glued.sort_unstable();
+                slice.glued.dedup();
+            }
+        }
         // Shift `ItemSlice.warnings` ranges cleanly when any deferred theorem
         // emitted warnings.
         let any_warns = warn_counts.iter().any(|&(_, n)| n > 0);
@@ -1458,7 +1485,8 @@ pub(crate) fn commit_cyclic_outcomes(
     let mut info_ins: Vec<(usize, Vec<InfoItem>)> = Vec::with_capacity(jobs.len());
     let mut emission_ins: Vec<(usize, Vec<EmissionFinding>)> = Vec::with_capacity(jobs.len());
     let mut direct_by_event: Vec<(usize, Vec<String>)> = Vec::new();
-    let mut record_patches: Vec<(usize, Vec<String>, Vec<Warning>, Vec<usize>)> = Vec::new();
+    let mut record_patches: Vec<(usize, Vec<String>, Vec<Warning>, Vec<usize>, Vec<usize>)> =
+        Vec::new();
 
     for (job, outcome) in jobs.iter().zip(outcomes) {
         if let Some(lookups) = outcome.name_lookups.as_ref() {
@@ -1475,6 +1503,7 @@ pub(crate) fn commit_cyclic_outcomes(
             info,
             emission_findings,
             unsealed,
+            glued,
             import_usage: _,
         } = outcome.status
         {
@@ -1483,7 +1512,7 @@ pub(crate) fn commit_cyclic_outcomes(
                 direct_by_event.push((ev_idx, direct_dependencies.clone()));
             }
             if let Some(rec_idx) = job.record_idx {
-                record_patches.push((rec_idx, direct_dependencies, warnings.clone(), unsealed));
+                record_patches.push((rec_idx, direct_dependencies, warnings.clone(), unsealed, glued));
             }
             warn_ins_per_mod[job.mod_idx].push((job.warn_slot, warnings));
             omega_ins.push((job.omega_slot, omega_reports));
@@ -1523,7 +1552,7 @@ pub(crate) fn commit_cyclic_outcomes(
         }
     }
 
-    for (rec_idx, direct, warnings, unsealed) in record_patches {
+    for (rec_idx, direct, warnings, unsealed, glued) in record_patches {
         if let Some(rec) = recorded_decls.get_mut(rec_idx) {
             for ev in &mut rec.events {
                 if let DeltaEvent::Global {
@@ -1545,13 +1574,22 @@ pub(crate) fn commit_cyclic_outcomes(
                     changed = true;
                 }
             }
+            for pos in glued {
+                if pos < rec.base_psi_len && !rec.glued_deps.contains(&pos) {
+                    rec.glued_deps.push(pos);
+                    changed = true;
+                }
+            }
             if changed {
                 rec.opened_deps.sort_by_key(|(p, _)| *p);
+                rec.glued_deps.sort_unstable();
+                rec.glued_deps.dedup();
                 rec.dep_positions = crate::module_relocate::collect_decl_dep_positions(
                     rec.base_psi_len,
                     &rec.extension,
                     &rec.sealed,
                     &rec.opened_deps,
+                    &rec.glued_deps,
                     &rec.events,
                 );
             }

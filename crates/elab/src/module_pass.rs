@@ -354,6 +354,7 @@ impl ModulePassMut<'_> {
                     let forced = DeltasMut(self).slice_forced(&slice_names(file, idx, plan));
                     let slice_mark = Deltas(self).slice_begin();
                     let unsealing = heather_kernel::unseal::Recording::start();
+                    let gluing = heather_kernel::withheld::Recording::start();
                     if !forced
                         && DeltasMut(self).try_replay_slice(
                             idx,
@@ -369,6 +370,7 @@ impl ModulePassMut<'_> {
                                 span.start,
                                 true,
                                 unsealing.finish(),
+                                gluing.finish(),
                             );
                         }
                     } else if let Some(mark) = slice_mark {
@@ -379,6 +381,7 @@ impl ModulePassMut<'_> {
                             span.start,
                             false,
                             unsealing.finish(),
+                            gluing.finish(),
                         );
                     }
                 }
@@ -408,6 +411,7 @@ impl ModulePassMut<'_> {
         if !*out_of_order && !forced {
             let slice_mark = Deltas(self).slice_begin();
             let unsealing = heather_kernel::unseal::Recording::start();
+            let gluing = heather_kernel::withheld::Recording::start();
             if DeltasMut(self).try_replay_slice(
                 rep,
                 &slice_source,
@@ -421,6 +425,7 @@ impl ModulePassMut<'_> {
                         slice_start,
                         true,
                         unsealing.finish(),
+                        gluing.finish(),
                     );
                 }
                 demand_ctx.mark_committed(&members);
@@ -470,6 +475,7 @@ impl ModulePassMut<'_> {
             // Every sealed proof the item opens, here or in its kernel
             // checks, is charged to its slice (`issues/theorem-witness-unfolding.md`).
             let unsealing = heather_kernel::unseal::Recording::start();
+            let gluing = heather_kernel::withheld::Recording::start();
             let warn_mark = self.pass.warnings.borrow().len();
             let omega_mark = self.pass.omega_reports.borrow().len();
             let mut deferred_outcome = None;
@@ -498,6 +504,7 @@ impl ModulePassMut<'_> {
                         }
                         drop(_item_scope);
                         let unsealed_phase_a = unsealing.finish();
+                        let glued_phase_a = gluing.finish();
                         if let Some(mark) = slice_mark {
                             DeltasMut(self).slice_elaborated();
                             DeltasMut(self).slice_end(
@@ -506,6 +513,7 @@ impl ModulePassMut<'_> {
                                 slice_start,
                                 false,
                                 unsealed_phase_a,
+                                glued_phase_a,
                             );
                             job.slice_idx = self
                                 .pass
@@ -623,6 +631,7 @@ impl ModulePassMut<'_> {
                     slice_start,
                     false,
                     unsealing.finish(),
+                    gluing.finish(),
                 );
             }
             demand_ctx.pop_active(&members, ItemStatus::Committed);
@@ -1136,6 +1145,33 @@ impl ModulePassMut<'_> {
                                 &rec.extension,
                                 &rec.sealed,
                                 &rec.opened_deps,
+                                &rec.glued_deps,
+                                &rec.events,
+                            );
+                        }
+                    }
+                }
+                for (queued_at, glued) in journal.deferred_glued {
+                    if let Some(rec) = recorded_decls.iter_mut().find(|r| {
+                        queued_at >= r.base_psi_len
+                            && queued_at < r.base_psi_len + r.extension.len()
+                    }) {
+                        let mut changed = false;
+                        for pos in glued {
+                            if pos < rec.base_psi_len && !rec.glued_deps.contains(&pos) {
+                                rec.glued_deps.push(pos);
+                                changed = true;
+                            }
+                        }
+                        if changed {
+                            rec.glued_deps.sort_unstable();
+                            rec.glued_deps.dedup();
+                            rec.dep_positions = crate::module_relocate::collect_decl_dep_positions(
+                                rec.base_psi_len,
+                                &rec.extension,
+                                &rec.sealed,
+                                &rec.opened_deps,
+                                &rec.glued_deps,
                                 &rec.events,
                             );
                         }
@@ -1638,6 +1674,11 @@ impl ModulePassMut<'_> {
                                 Some((new_a, heather_kernel::rc::Rc::clone(proof)))
                             })
                             .collect();
+                        let glued_deps: Vec<_> = cached
+                            .glued_deps
+                            .iter()
+                            .filter_map(|old_a| dep_map.get(old_a).copied())
+                            .collect();
                         let events = self
                             .pass
                             .module_journal
@@ -1656,6 +1697,7 @@ impl ModulePassMut<'_> {
                             extension,
                             sealed,
                             opened_deps,
+                            glued_deps,
                             events,
                             static_fp,
                             replayed_warns,
@@ -1709,6 +1751,7 @@ impl ModulePassMut<'_> {
                 .as_ref()
                 .map_or(0, |j| j.events.len());
             let unsealing = capture_records.then(heather_kernel::unseal::Recording::start);
+            let gluing = capture_records.then(heather_kernel::withheld::Recording::start);
             let mut deferred_outcome = None;
             if crate::parallel_theorems::can_defer_leaf_theorems(self)
                 && crate::parallel_theorems::is_leaf_theorem_item(item, rep, plan)
@@ -1739,6 +1782,7 @@ impl ModulePassMut<'_> {
                         *elaborated_items += 1;
                         if capture_records {
                             let unsealed = unsealing.map(|u| u.finish()).unwrap_or_default();
+                            let glued_deps = gluing.map(|g| g.finish()).unwrap_or_default();
                             let extension: Vec<_> = (psi_mark..self.psi.bindings.len())
                                 .map(|p| self.psi.bindings[p].clone())
                                 .collect();
@@ -1778,12 +1822,18 @@ impl ModulePassMut<'_> {
                                 extension,
                                 sealed,
                                 opened_deps,
+                                glued_deps,
                                 events,
                                 static_fp,
                                 Vec::new(),
                             ));
-                        } else if let Some(u) = unsealing {
-                            let _ = u.finish();
+                        } else {
+                            if let Some(u) = unsealing {
+                                let _ = u.finish();
+                            }
+                            if let Some(g) = gluing {
+                                let _ = g.finish();
+                            }
                         }
                         for &member_id in &members {
                             if let Some(reexps) = reexporters_of.get(&member_id) {
@@ -1902,6 +1952,7 @@ impl ModulePassMut<'_> {
 
             if capture_records {
                 let unsealed = unsealing.map(|u| u.finish()).unwrap_or_default();
+                let glued_deps = gluing.map(|g| g.finish()).unwrap_or_default();
                 let extension: Vec<_> = (psi_mark..self.psi.bindings.len())
                             .map(|p| self.psi.bindings[p].clone())
                             .collect();
@@ -1939,6 +1990,7 @@ impl ModulePassMut<'_> {
                     extension,
                     sealed,
                     opened_deps,
+                    glued_deps,
                     events,
                     static_fp,
                     new_warns,
@@ -2446,6 +2498,7 @@ impl ModulePassMut<'_> {
                     let forced = DeltasMut(self).slice_forced(&slice_names(file, idx, plan));
                     let slice_mark = Deltas(self).slice_begin();
                     let unsealing = heather_kernel::unseal::Recording::start();
+                    let gluing = heather_kernel::withheld::Recording::start();
                     if !forced
                         && DeltasMut(self).try_replay_slice(
                             idx,
@@ -2461,6 +2514,7 @@ impl ModulePassMut<'_> {
                                 span.start,
                                 true,
                                 unsealing.finish(),
+                                gluing.finish(),
                             );
                         }
                     } else if let Some(mark) = slice_mark {
@@ -2471,6 +2525,7 @@ impl ModulePassMut<'_> {
                             span.start,
                             false,
                             unsealing.finish(),
+                            gluing.finish(),
                         );
                     }
                 }
@@ -2510,6 +2565,7 @@ impl ModulePassMut<'_> {
         if !*out_of_order && !forced {
             let slice_mark = Deltas(self).slice_begin();
             let unsealing = heather_kernel::unseal::Recording::start();
+            let gluing = heather_kernel::withheld::Recording::start();
             if DeltasMut(self).try_replay_slice(
                 rep,
                 &slice_source,
@@ -2523,6 +2579,7 @@ impl ModulePassMut<'_> {
                         slice_start,
                         true,
                         unsealing.finish(),
+                        gluing.finish(),
                     );
                 }
                 *order_seq += 1;
@@ -2562,6 +2619,7 @@ impl ModulePassMut<'_> {
             }
             let slice_mark = (!*out_of_order).then(|| Deltas(self).slice_begin()).flatten();
             let unsealing = heather_kernel::unseal::Recording::start();
+            let gluing = heather_kernel::withheld::Recording::start();
             let mut deferred_outcome = None;
             if crate::parallel_theorems::can_defer_leaf_theorems(self)
                 && crate::parallel_theorems::is_leaf_theorem_item(item, rep, plan)
@@ -2590,6 +2648,7 @@ impl ModulePassMut<'_> {
                         }
                         drop(item_scope);
                         let unsealed_phase_a = unsealing.finish();
+                        let glued_phase_a = gluing.finish();
                         if let Some(mark) = slice_mark {
                             DeltasMut(self).slice_elaborated();
                             DeltasMut(self).slice_end(
@@ -2598,6 +2657,7 @@ impl ModulePassMut<'_> {
                                 slice_start,
                                 false,
                                 unsealed_phase_a,
+                                glued_phase_a,
                             );
                             job.slice_idx = self
                                 .pass
@@ -2713,6 +2773,7 @@ impl ModulePassMut<'_> {
                     slice_start,
                     false,
                     unsealing.finish(),
+                    gluing.finish(),
                 );
             }
             *order_seq += 1;
@@ -2839,13 +2900,14 @@ impl Elaborator {
         let slice_start = lint::item_span(item).start;
         let slice_mark = Deltas(self).slice_begin();
         let unsealing = heather_kernel::unseal::Recording::start();
+        let gluing = heather_kernel::withheld::Recording::start();
 
         if allow_replay
             && let Some(src_slice) = slice_src.as_deref()
             && DeltasMut(self).try_replay_slice(idx, src_slice, slice_start, item_is_inert(item, idx, &pm.plan))
         {
             if let Some(mark) = slice_mark {
-                DeltasMut(self).slice_end(mark, src_slice.to_string(), slice_start, true, unsealing.finish());
+                DeltasMut(self).slice_end(mark, src_slice.to_string(), slice_start, true, unsealing.finish(), gluing.finish());
             }
             return (Ok(()), std::time::Duration::ZERO, true);
         }
@@ -2866,7 +2928,7 @@ impl Elaborator {
             ResolutionMut(self).mint_pending();
             if let (Some(mark), Some(src_slice)) = (slice_mark, slice_src) {
                 DeltasMut(self).slice_elaborated();
-                DeltasMut(self).slice_end(mark, src_slice, slice_start, false, unsealing.finish());
+                DeltasMut(self).slice_end(mark, src_slice, slice_start, false, unsealing.finish(), gluing.finish());
             }
         }
         (r, elapsed, false)

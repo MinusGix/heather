@@ -48,6 +48,12 @@ pub struct DeclRecord {
     /// Dependency sealed proofs opened during this item's elaboration (by
     /// absolute Ψ position `< base_psi_len`, ascending).
     pub opened_deps: Vec<(usize, Rc<SealedProof>)>,
+    /// Upstream withheld `interface fn` Ψ positions (`< base_psi_len`,
+    /// ascending) whose bodies were observed by this item — either via closed
+    /// gluing (`heather_kernel::withheld`) or an explicit `unfolding` clause.
+    /// Any other-module `interface fn` not in this set was observed by its
+    /// type alone (`issues/interface-body-early-cutoff.md`).
+    pub glued_deps: Vec<usize>,
     /// Logical `DeltaEvent`s emitted by this item.
     pub(crate) events: Vec<DeltaEvent>,
     /// Deterministic fingerprint of the item's entry `Scope`, static symbol
@@ -110,15 +116,20 @@ impl DeclRecord {
         extension: Vec<GlobalBinding>,
         sealed: Vec<(usize, Rc<SealedProof>)>,
         opened_deps: Vec<(usize, Rc<SealedProof>)>,
+        mut glued_deps: Vec<usize>,
         events: Vec<DeltaEvent>,
         static_fingerprint: Vec<u8>,
         warnings: Vec<Warning>,
     ) -> Self {
+        glued_deps.retain(|&p| p < base_psi_len);
+        glued_deps.sort_unstable();
+        glued_deps.dedup();
         let dep_positions = module_relocate::collect_decl_dep_positions(
             base_psi_len,
             &extension,
             &sealed,
             &opened_deps,
+            &glued_deps,
             &events,
         );
         Self {
@@ -131,6 +142,7 @@ impl DeclRecord {
             extension,
             sealed,
             opened_deps,
+            glued_deps,
             events,
             static_fingerprint,
             warnings,

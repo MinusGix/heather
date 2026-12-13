@@ -101,6 +101,10 @@ pub struct ItemSlice {
     /// absolute Ψ index, ascending (`heather_kernel::unseal`). The item's
     /// slice replays only while every one of them is unchanged.
     pub unsealed: Vec<usize>,
+    /// Withheld `interface fn` bodies observed while elaborating and checking
+    /// this item — via closed gluing (`heather_kernel::withheld`) or an
+    /// explicit `unfolding` clause (`issues/interface-body-early-cutoff.md`).
+    pub glued: Vec<usize>,
 }
 
 impl ItemSlice {
@@ -445,6 +449,8 @@ pub(crate) struct ModuleJournal {
     /// the Ψ length each was queued at, charged to their items' slices when
     /// the delta is built (a join may come after the item's slice closed).
     pub(crate) deferred_unseals: Vec<(usize, Vec<usize>)>,
+    /// Withheld `interface fn` bodies glued by kernel checks on the pool.
+    pub(crate) deferred_glued: Vec<(usize, Vec<usize>)>,
 }
 
 impl ModuleJournal {
@@ -456,6 +462,7 @@ impl ModuleJournal {
             items: Vec::new(),
             scope_at_entry: None,
             deferred_unseals: Vec::new(),
+            deferred_glued: Vec::new(),
         }
     }
 
@@ -841,6 +848,14 @@ impl Deltas<'_> {
                 slice.unsealed.dedup();
             }
         }
+        for (at, glued) in journal.deferred_glued {
+            let k = items.iter().rposition(|slice| base + slice.psi.start <= at);
+            if let Some(slice) = k.and_then(|k| items.get_mut(k)) {
+                slice.glued.extend(glued);
+                slice.glued.sort_unstable();
+                slice.glued.dedup();
+            }
+        }
         let opened: std::collections::BTreeSet<usize> =
             items.iter().flat_map(|slice| slice.unsealed.iter().copied()).filter(|i| *i < base).collect();
         let opened_dependencies = opened
@@ -1054,17 +1069,22 @@ impl DeltasMut<'_> {
         start: usize,
         replayed: bool,
         unsealed: Vec<usize>,
+        glued: Vec<usize>,
     ) {
         let Some(begun) = Deltas(self).slice_begin() else { return };
         let mut unsealed = unsealed;
+        let mut glued = glued;
         if replayed {
             // A replayed slice computed with what its first elaboration
-            // opened, whatever its recheck opened now.
+            // opened/glued, whatever its recheck opened now.
             let index = self.pass.module_journal.borrow().as_ref().map_or(0, |j| j.items.len());
             if let Some(old) = self.pass.slice_plan.as_ref().and_then(|p| p.previous.items.get(index)) {
                 unsealed.extend(old.unsealed.iter().copied());
                 unsealed.sort_unstable();
                 unsealed.dedup();
+                glued.extend(old.glued.iter().copied());
+                glued.sort_unstable();
+                glued.dedup();
             }
         }
         let slice = ItemSlice {
@@ -1074,6 +1094,7 @@ impl DeltasMut<'_> {
             events: mark.events..begun.events,
             warnings: mark.warnings..begun.warnings,
             unsealed,
+            glued,
         };
         let index = {
             let mut journal = self.pass.module_journal.borrow_mut();
@@ -1209,6 +1230,7 @@ impl DeltasMut<'_> {
                 events: mark.events..mark.events,
                 warnings: mark.warnings..mark.warnings,
                 unsealed: Vec::new(),
+                glued: Vec::new(),
             });
             Some(journal.items.len() - 1)
         });
@@ -1533,10 +1555,12 @@ impl DeltasMut<'_> {
                 }
                 if let Some(item) = &body {
                     if inline {
-                        let (verdict, unsealed) = heather_kernel::unseal::record(|| {
-                            typing::check_term(
-                                &prefix, 0, item.layer, item.ctx, item.body, item.ty, item.level, self.policy.fuel,
-                            )
+                        let ((verdict, unsealed), glued) = heather_kernel::withheld::record(|| {
+                            heather_kernel::unseal::record(|| {
+                                typing::check_term(
+                                    &prefix, 0, item.layer, item.ctx, item.body, item.ty, item.level, self.policy.fuel,
+                                )
+                            })
                         });
                         if let Err(e) = verdict {
                             statement = Err(ModuleReplayError::Kernel(e));
@@ -1544,7 +1568,7 @@ impl DeltasMut<'_> {
                         }
                         *clean &= unsealed.is_empty();
                         if let Some(g) = &gate {
-                            g.accepted(&prefix, item, &unsealed);
+                            g.accepted(&prefix, item, &unsealed, &glued);
                         }
                     } else {
                         // Its seals are known only at the join.
@@ -1562,6 +1586,7 @@ impl DeltasMut<'_> {
                             lands_in_psi: true,
                             fuel: self.0.policy.fuel,
                             unsealed: Vec::new(),
+                            glued: Vec::new(),
                             unseal_target: prefix.bindings.len(),
                             row: None,
                         });
@@ -1624,6 +1649,7 @@ impl DeltasMut<'_> {
                                 lands_in_psi: item.lands_in_psi,
                             },
                             &outcome.unsealed,
+                            &outcome.glued,
                         );
                     }
                 }

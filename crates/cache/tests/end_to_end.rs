@@ -766,7 +766,7 @@ fn an_abandoned_question_does_not_answer_for_a_different_declaration() {
     assert!(!cache.admits(&psi, &item(body_a)), "an empty store admits nothing");
     assert_eq!(cache.counts().hashed, 1);
     // The same declaration, accepted: answered from the open question.
-    cache.accepted(&psi, &item(body_a), &[]);
+    cache.accepted(&psi, &item(body_a), &[], &[]);
     assert_eq!(cache.counts().hashed, 1, "accepted must not render again");
     // A theorem's verdict is two entries: its check key, and its statement's
     // (the same for both bodies here, which share a statement).
@@ -781,7 +781,7 @@ fn an_abandoned_question_does_not_answer_for_a_different_declaration() {
     cache.abandon(&psi);
     assert!(!cache.admits(&psi, &item(body_b)));
     assert_eq!(cache.counts().hashed, 2, "after abandon the new declaration is rendered afresh");
-    cache.accepted(&psi, &item(body_b), &[]);
+    cache.accepted(&psi, &item(body_b), &[], &[]);
     let key_b = cache.keys();
     assert_eq!(key_b.len(), 2);
     assert_ne!(key_a, key_b, "the two bodies must not share a check key");
@@ -797,7 +797,7 @@ fn an_abandoned_question_does_not_answer_for_a_different_declaration() {
     assert!(!cache.admits(&psi, &item(body_a)));
     assert!(!cache.admits(&psi, &other(body_b)));
     assert_eq!(cache.counts().hashed, 2);
-    cache.accepted(&psi, &other(body_b), &[]);
+    cache.accepted(&psi, &other(body_b), &[], &[]);
     assert_eq!(cache.keys(), key_b, "the check key is content-addressed; the name is metadata");
     // `helper`'s question is dead: asking again renders again.
     assert!(!cache.admits(&psi, &item(body_a)));
@@ -1176,7 +1176,7 @@ fn an_abandoned_question_does_not_describe_what_lands_in_its_place() {
             cache.abandon(&nothing);
         }
         assert!(!cache.admits(&landed, &item("dependent", reads)));
-        cache.accepted(&landed, &item("dependent", reads), &[]);
+        cache.accepted(&landed, &item("dependent", reads), &[], &[]);
         let keys = cache.keys();
         assert_eq!(keys.len(), 1);
         keys

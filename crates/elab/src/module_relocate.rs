@@ -404,6 +404,11 @@ impl ModuleDelta {
                     .iter()
                     .map(|a| m.abs(*a).ok_or(NO_COUNTERPART))
                     .collect::<Result<Vec<_>, _>>()?;
+                slice.glued = slice
+                    .glued
+                    .iter()
+                    .map(|a| m.abs(*a).ok_or(NO_COUNTERPART))
+                    .collect::<Result<Vec<_>, _>>()?;
                 Ok(slice)
             })
             .collect::<Result<Vec<_>, RelocationRefusal>>()?;
@@ -687,9 +692,15 @@ pub(crate) fn collect_decl_dep_positions(
     extension: &[GlobalBinding],
     sealed: &[(usize, Rc<SealedProof>)],
     opened_deps: &[(usize, Rc<SealedProof>)],
+    glued_deps: &[usize],
     events: &[DeltaEvent],
 ) -> Vec<usize> {
     let mut deps: BTreeSet<usize> = BTreeSet::new();
+    for &a in glued_deps {
+        if a < base_psi_len {
+            deps.insert(a);
+        }
+    }
     let mut record = |a: usize| {
         if a < base_psi_len {
             deps.insert(a);

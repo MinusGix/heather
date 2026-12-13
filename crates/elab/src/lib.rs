@@ -2438,6 +2438,7 @@ impl Elaborator {
                         lands_in_psi: item.lands_in_psi,
                     },
                     &outcome.unsealed,
+                    &outcome.glued,
                 );
             }
         }
@@ -2445,13 +2446,16 @@ impl Elaborator {
         None
     }
 
-    /// Charge the sealed proofs the pool's checks opened to the items that
-    /// queued them, once the module's slices are built
-    /// (`ModuleJournal::deferred_unseals`).
+    /// Charge the sealed proofs opened and withheld interface definitions glued
+    /// by the pool's checks to the items that queued them, once the module's
+    /// slices are built (`ModuleJournal::deferred_unseals` / `deferred_glued`).
     fn charge_deferred_unseals(&self, outcomes: &[pool::Outcome]) {
         if let Some(journal) = self.pass.module_journal.borrow_mut().as_mut() {
             for outcome in outcomes.iter().filter(|o| !o.unsealed.is_empty()) {
                 journal.deferred_unseals.push((outcome.item.unseal_target, outcome.unsealed.clone()));
+            }
+            for outcome in outcomes.iter().filter(|o| !o.glued.is_empty()) {
+                journal.deferred_glued.push((outcome.item.unseal_target, outcome.glued.clone()));
             }
         }
     }
@@ -2459,6 +2463,7 @@ impl Elaborator {
     /// Queue one proof obligation, or run it here when the pool is inline.
     /// The statement has already been checked and the binding is about to be
     /// (or has just been) committed.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn defer_kernel_term(
         &mut self,
         name: &str,
@@ -2471,6 +2476,7 @@ impl Elaborator {
         layer: Layer,
         lands_in_psi: bool,
         unsealed: Vec<usize>,
+        glued: Vec<usize>,
     ) {
         stats::count(stats::Counter::DeclsGated);
         self.pass.kernel_pool.submit(pool::Deferred {
@@ -2486,6 +2492,7 @@ impl Elaborator {
             lands_in_psi,
             fuel: self.policy.fuel,
             unsealed,
+            glued,
             unseal_target: self.psi.bindings.len(),
             row: stats::current_item(),
         });
@@ -3312,6 +3319,21 @@ impl Elaborator {
     pub(crate) fn global_name_at(&self, abs: usize) -> Option<String> {
         let key = self.names.global_name_at(abs as u32)?;
         Some(key.rsplit("::").next().unwrap_or(key).to_string())
+    }
+
+    /// If the binding at absolute Ψ position `abs` is a registered
+    /// `interface fn`, return the canonical name of the module that declared
+    /// it (`issues/interface-body-early-cutoff.md`).
+    pub fn interface_module_at(&self, abs: usize) -> Option<&str> {
+        let key = self.names.global_name_at(abs as u32)?;
+        self.interfaces.get(key).map(|info| info.module.as_str())
+    }
+
+    /// The canonical module name that declared the binding at absolute Ψ
+    /// position `abs`, if named.
+    pub fn global_module_at(&self, abs: usize) -> Option<&str> {
+        let key = self.names.global_name_at(abs as u32)?;
+        key.split_once("::").map(|(m, _)| m)
     }
 
     /// A name as the current module resolves it, qualified: what a producer

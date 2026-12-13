@@ -2754,14 +2754,16 @@ impl ResolutionMut<'_> {
         // Whatever sealed proofs the statement or the body open are part of
         // what the verdict is about (`KernelGate::accepted`).
         let recording = heather_kernel::unseal::Recording::start();
+        let glued_recording = heather_kernel::withheld::Recording::start();
         let passes = stats::time_kernel(|| {
             typing::check_type(&self.psi, 0, Layer::Prog, &empty, ty, lvl, self.policy.fuel).is_ok()
                 && typing::check_term(&self.psi, 0, Layer::Code, &empty, body, ty, lvl, self.policy.fuel).is_ok()
         });
         let unsealed = recording.finish();
+        let glued = glued_recording.finish();
         if let Some(g) = &gate {
             match passes {
-                true => g.accepted(&self.psi, &item, &unsealed),
+                true => g.accepted(&self.psi, &item, &unsealed, &glued),
                 false => g.abandon(&self.psi),
             }
         }

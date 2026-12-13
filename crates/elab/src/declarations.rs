@@ -813,6 +813,7 @@ impl DeclarationsMut<'_> {
         // definitions, its gate included (docs/language/interface-definitions-design.md §4).
         if !decl.unfolding.is_empty() {
             let keys = InterfaceDefs(self).unfolding_keys(decl)?;
+            InterfaceDefs(self).observe_unfolded(&keys);
             let mut inner = decl.clone();
             inner.unfolding.clear();
             self.scope.unfolded.extend(keys.iter().cloned());
@@ -3012,6 +3013,7 @@ impl DeclarationsMut<'_> {
         // Whatever sealed proofs the statement or the body open are part of
         // what the verdict is about (`KernelGate::accepted`).
         let recording = heather_kernel::unseal::Recording::start();
+        let glued_recording = heather_kernel::withheld::Recording::start();
         // The statement is checked here, synchronously, whatever the pool is
         // doing: every dependent needs it, and it is the cheap half
         // (`docs/kernel/parallel-kernel-gate-design.md` §2).
@@ -3031,8 +3033,9 @@ impl DeclarationsMut<'_> {
                 InterfaceDefs(self).withheld_note(refusal, psi, ty, Some(body))
             })?;
             let unsealed = recording.finish();
+            let glued = glued_recording.finish();
             if let Some(g) = self.policy.gate.as_ref() {
-                g.accepted(psi, &item, &unsealed);
+                g.accepted(psi, &item, &unsealed, &glued);
             }
         } else {
             // Queued against the Ψ the binding is about to extend;
@@ -3052,6 +3055,7 @@ impl DeclarationsMut<'_> {
                 lands_in_psi: true,
                 fuel: self.0.policy.fuel,
                 unsealed: recording.finish(),
+                glued: glued_recording.finish(),
                 unseal_target: self.0.psi.bindings.len(),
                 row: stats::current_item(),
             });
