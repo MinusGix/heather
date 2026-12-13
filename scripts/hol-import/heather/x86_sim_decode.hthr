@@ -1,0 +1,1271 @@
+// The decode census (issues/x86-execute-rule-against-generated-step.md):
+// what the generated decoder (`sq_decode`, vendor/sequent-isa/x86isa.hthr)
+// reads each of Heather's step forms as, and the theorem that it does, at
+// every register, every immediate and whatever bytes follow. The table
+// (`StepForm::sq`) is the translation every per-form simulation proof
+// starts from; the theorems are kernel computation, one per form family,
+// gathered by `StepForm::sq_decodes`. At the end, the bridge to the
+// endpoint (x86_sim_runs): `StepForm::simulated_of_execute` leaves a form's
+// `FormSimulated` as a statement about the generated execution of its table
+// entry alone.
+//
+// Immediates are spelled as the generated decoder reads the bytes Heather
+// writes (`sq_imm8`, `sq_imm32`, `sq_imm64`, `sq_count8`): which number that
+// is, in Heather's terms, is the value layer's question, not this one.
+//
+// Two things keep the computation small. A register's three low bits never
+// steer the generated decoder once its REX bits are known, so the
+// two-register forms are proved over register bits (`RrShape`), with only
+// the REX bits enumerated, and carried back to `Gpr` by `Gpr::sq_of_bits`.
+// And the decoder reads an immediate out of the byte stream, `take(k)` of
+// what follows the opcode, so each theorem first states it that way and then
+// drops the tail (`sq_imm32_take`): the kernel compares the two spellings by
+// computation only where they agree syntactically.
+import logic;
+import bool;
+import nat;
+import omega;
+import list;
+import option;
+import pair;
+import bitvec;
+import hol_prelude;
+import x86isa;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_memory_operand;
+import x86_64_fetched_code;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_step_forms;
+import relation;
+import transition;
+import x86_sim;
+import x86_sim_runs;
+
+// The generated decoder reads `bytes`, whatever follows them, as `instruction`,
+// all of `bytes` and nothing more.
+fn DecodesAs(bytes: List<BitVec(8)>, tail: List<BitVec(8)>, instruction: SqX86Instr) → Type {
+    sq_decode(bytes.append(tail)) = SqDecodedC(instruction, bytes.len())
+}
+
+// ---------------------------------------------------------------------------
+// Registers, as the generated decoder numbers them.
+
+// A register from its REX extension bit and its three ModRM bits.
+fn sq_gpr_of(ext, b0, b1, b2: Bool) → BitVec(4) { sq_reg_num(ext, BitVec::from_bits([b0, b1, b2])) }
+
+theorem Gpr::sq_of_bits(self r: Gpr): sq_gpr_of(gpr_extended(r), gpr_bit0(r), gpr_bit1(r), gpr_bit2(r)) = r.sq() {
+    match r { _ => refl }
+}
+
+// EAX–EDI are encoded without a REX: their extension bit is clear.
+theorem Gpr32Low::sq_of_bits(self r: Gpr32Low):
+    sq_gpr_of(False, gpr_bit0(r.gpr()), gpr_bit1(r.gpr()), gpr_bit2(r.gpr())) = r.gpr().sq()
+{
+    match r { _ => refl }
+}
+
+// A byte register named without a REX: codes 100 to 111 are AH, CH, DH and BH.
+fn Gpr32Low::sq_byte(self r: Gpr32Low) → SqRm {
+    match r {
+        Eax => SqRmReg(Rax.sq()), Ecx => SqRmReg(Rcx.sq()), Edx => SqRmReg(Rdx.sq()), Ebx => SqRmReg(Rbx.sq()),
+        Esp => SqRmHigh(BitVec::ofNat(0)), Ebp => SqRmHigh(BitVec::ofNat(1)),
+        Esi => SqRmHigh(BitVec::ofNat(2)), Edi => SqRmHigh(BitVec::ofNat(3)),
+    }
+}
+fn Reg32::sq_byte(self r: Reg32) → SqRm { match r { R32Low(low) => low.sq_byte(), R32Rex(full) => SqRmReg(full.sq()) } }
+fn Reg32::sq(self r: Reg32) → SqRm { SqRmReg(r.gpr().sq()) }
+
+fn ConditionCode::sq(self cc: ConditionCode) → BitVec(4) {
+    match cc {
+        O => BitVec::ofNat(0), NO => BitVec::ofNat(1), B => BitVec::ofNat(2), AE => BitVec::ofNat(3),
+        E => BitVec::ofNat(4), NE => BitVec::ofNat(5), BE => BitVec::ofNat(6), A => BitVec::ofNat(7),
+        S => BitVec::ofNat(8), NS => BitVec::ofNat(9), P => BitVec::ofNat(10), NP => BitVec::ofNat(11),
+        L => BitVec::ofNat(12), GE => BitVec::ofNat(13), LE => BitVec::ofNat(14), G => BitVec::ofNat(15),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Immediates, as the generated decoder reads Heather's bytes of them.
+
+fn sq_le_imm(k: Nat, bytes: List<BitVec(8)>) → BitVec(64) { sq_imm_value(k, sq_le_word(bytes)) }
+fn imm64_list(immediate: BitVec(64)) → List<BitVec(8)> {
+    [imm_byte0(immediate), imm_byte1(immediate), imm_byte2(immediate), imm_byte3(immediate),
+        imm_byte4(immediate), imm_byte5(immediate), imm_byte6(immediate), imm_byte7(immediate)]
+}
+
+fn sq_imm8(immediate: BitVec(8)) → BitVec(64) { sq_le_imm(1, [immediate]) }
+fn sq_imm32(immediate: BitVec(32)) → BitVec(64) { sq_le_imm(4, imm32_list(immediate)) }
+fn sq_imm64(immediate: BitVec(64)) → BitVec(64) { sq_le_imm(8, imm64_list(immediate)) }
+// A shift or rotate count: the byte read as an immediate, cut back to eight bits.
+fn sq_count8(immediate: BitVec(8)) → BitVec(8) { BitVec::widen_bits(8, 64, sq_imm8(immediate), False) }
+
+// `take` cases on the list before the count, so it stops at the tail only
+// once the tail is a constructor.
+theorem imm32_list_take(immediate: BitVec(32), tail: List<BitVec(8)>): imm32_list(immediate).append(tail).take(4) = imm32_list(immediate) {
+    match tail { _ => refl }
+}
+theorem imm64_list_take(immediate: BitVec(64), tail: List<BitVec(8)>): imm64_list(immediate).append(tail).take(8) = imm64_list(immediate) {
+    match tail { _ => refl }
+}
+theorem sq_imm32_take(immediate: BitVec(32), tail: List<BitVec(8)>):
+    sq_le_imm(4, imm32_list(immediate).append(tail).take(4)) = sq_imm32(immediate)
+{
+    rewrite imm32_list_take(immediate, tail);
+}
+theorem sq_imm64_take(immediate: BitVec(64), tail: List<BitVec(8)>):
+    sq_le_imm(8, imm64_list(immediate).append(tail).take(8)) = sq_imm64(immediate)
+{
+    rewrite imm64_list_take(immediate, tail);
+}
+
+// A 32-bit displacement: read as a word, sign-extended from 32 bits.
+fn sq_disp32_of(bytes: List<BitVec(8)>) → BitVec(64) { BitVec::widen_bits(32, 64, sq_le_word(bytes), False).sresize(64) }
+fn sq_disp32(displacement: BitVec(32)) → BitVec(64) { sq_disp32_of(imm32_list(displacement)) }
+
+theorem sq_disp32_take(displacement: BitVec(32), tail: List<BitVec(8)>):
+    sq_disp32_of(imm32_list(displacement).append(tail).take(4)) = sq_disp32(displacement)
+{
+    rewrite imm32_list_take(displacement, tail);
+}
+
+// Branch and call displacements, and the stack's far offsets, are written by
+// `rel32_bytes`: the same bytes as `imm32_list`, spelled apart.
+fn sq_rel32(displacement: BitVec(32)) → BitVec(64) { sq_le_imm(4, rel32_bytes(displacement)) }
+fn sq_rel_disp32(displacement: BitVec(32)) → BitVec(64) { sq_disp32_of(rel32_bytes(displacement)) }
+
+theorem rel32_bytes_take(displacement: BitVec(32), tail: List<BitVec(8)>): rel32_bytes(displacement).append(tail).take(4) = rel32_bytes(displacement) {
+    match tail { _ => refl }
+}
+theorem sq_rel32_take(displacement: BitVec(32), tail: List<BitVec(8)>):
+    sq_le_imm(4, rel32_bytes(displacement).append(tail).take(4)) = sq_rel32(displacement)
+{
+    rewrite rel32_bytes_take(displacement, tail);
+}
+theorem sq_rel_disp32_take(displacement: BitVec(32), tail: List<BitVec(8)>):
+    sq_disp32_of(rel32_bytes(displacement).append(tail).take(4)) = sq_rel_disp32(displacement)
+{
+    rewrite rel32_bytes_take(displacement, tail);
+}
+
+// ---------------------------------------------------------------------------
+// The translation table: what the generated decoder reads each instruction as.
+
+// SIB scale bits, and an index, which SIB's 100 omits.
+fn Scale::sq(self scale: Scale) → BitVec(2) { BitVec::from_bits([scale.bit6(), scale.bit7()]) }
+fn sq_index(index: Gpr) → Option<BitVec(4)> { match index { Rsp => None, _ => Some(index.sq()) } }
+
+fn LeaAddress::sq(self address: LeaAddress) → SqAddress {
+    match address {
+        SibPlain(base, index, scale) => SqMem(Some(base.gpr().sq()), sq_index(index), scale.sq(), BitVec::ofNat(0)),
+        SibDisp8(base, index, scale, d) => SqMem(Some(base.sq()), sq_index(index), scale.sq(), d.sresize(64)),
+        SibDisp32(base, index, scale, d) => SqMem(Some(base.sq()), sq_index(index), scale.sq(), sq_disp32(d)),
+        BaseDisp8(base, d) => SqMem(Some(base.gpr().sq()), None, BitVec::ofNat(0), d.sresize(64)),
+        BaseDisp32(base, d) => SqMem(Some(base.gpr().sq()), None, BitVec::ofNat(0), sq_disp32(d)),
+    }
+}
+
+fn ShiftOp::sq(self op: ShiftOp) → SqShift { match op { OpShl => SqSHL, OpShr => SqSHR, OpSar => SqSAR } }
+fn LogicOp::sq(self op: LogicOp) → SqBinop { match op { LogicAnd => SqAND, LogicOr => SqOR, LogicXor => SqXOR } }
+fn ImmOp::sq(self op: ImmOp) → SqBinop {
+    match op { ImmAdd => SqADD, ImmOr => SqOR, ImmAnd => SqAND, ImmSub => SqSUB, ImmXor => SqXOR, ImmCmp => SqCMP }
+}
+fn CountOp::sq(self op: CountOp) → SqBitcount { match op { CountTrailing => SqTZCNT, CountLeading => SqLZCNT, CountOnes => SqPOPCNT } }
+fn Byte8Op::sq(self op: Byte8Op) → SqBinop { match op { Cmp8 => SqCMP, Test8 => SqTEST } }
+fn Count32::sq(self count: Count32) → Option<BitVec(8)> {
+    match count { ByImm(immediate) => Some(sq_count8(immediate)), ByOne => Some(BitVec::ofNat(1)), ByCl => None }
+}
+
+// Whether an extension signs, and the width it reads.
+fn ExtendKind::signs(self kind: ExtendKind) → Bool { match kind { ZeroByte => False, ZeroWord => False, SignByte => True, SignWord => True } }
+fn ExtendKind::width(self kind: ExtendKind) → SqSize { match kind { ZeroByte => SqS8, ZeroWord => SqS16, SignByte => SqS8, SignWord => SqS16 } }
+fn ExtendKind::low_source(self kind: ExtendKind, source: Gpr32Low) → SqRm {
+    match kind { ZeroByte => source.sq_byte(), ZeroWord => SqRmReg(source.gpr().sq()), SignByte => source.sq_byte(), SignWord => SqRmReg(source.gpr().sq()) }
+}
+fn sq_width(wide: Bool) → SqSize { match wide { True => SqS64, False => SqS32 } }
+
+// The 32-bit register-register operations; MOV is its own instruction.
+fn sq_alu32(op: Op32, destination, source: SqRm) → SqX86Instr {
+    match op {
+        Mov32 => SqMov(SqS32, destination, source), Add32 => SqBinopC(SqADD, SqS32, destination, source),
+        Sub32 => SqBinopC(SqSUB, SqS32, destination, source), And32 => SqBinopC(SqAND, SqS32, destination, source),
+        Or32 => SqBinopC(SqOR, SqS32, destination, source), Xor32 => SqBinopC(SqXOR, SqS32, destination, source),
+        Cmp32 => SqBinopC(SqCMP, SqS32, destination, source), Test32 => SqBinopC(SqTEST, SqS32, destination, source),
+    }
+}
+fn sq_rot32(op: Rot32Op, destination: SqRm, count: Option<BitVec(8)>) → SqX86Instr {
+    match op {
+        Rol32 => SqRotateC(SqROL, SqS32, destination, count), Shl32 => SqShiftC(SqSHL, SqS32, destination, count),
+        Shr32 => SqShiftC(SqSHR, SqS32, destination, count), Sar32 => SqShiftC(SqSAR, SqS32, destination, count),
+    }
+}
+
+fn Instruction::sq(self instruction: Instruction) → SqX86Instr {
+    match instruction {
+        MovRR(d, s) => SqMov(SqS64, SqRmReg(d.sq()), SqRmReg(s.sq())),
+        MovRI(d, v) => SqMovImm(SqS64, SqRmReg(d.sq()), sq_imm64(v)),
+        AddRR(d, s) => SqBinopC(SqADD, SqS64, SqRmReg(d.sq()), SqRmReg(s.sq())),
+        SubRR(d, s) => SqBinopC(SqSUB, SqS64, SqRmReg(d.sq()), SqRmReg(s.sq())),
+        AndRR(d, s) => SqBinopC(SqAND, SqS64, SqRmReg(d.sq()), SqRmReg(s.sq())),
+        OrRR(d, s) => SqBinopC(SqOR, SqS64, SqRmReg(d.sq()), SqRmReg(s.sq())),
+        XorRR(d, s) => SqBinopC(SqXOR, SqS64, SqRmReg(d.sq()), SqRmReg(s.sq())),
+        CmpRR(l, r) => SqBinopC(SqCMP, SqS64, SqRmReg(l.sq()), SqRmReg(r.sq())),
+        SetBelow(d) => SqSetcc(B.sq(), SqRmReg(low_byte_gpr(d).sq())),
+        SetLess(d) => SqSetcc(L.sq(), SqRmReg(low_byte_gpr(d).sq())),
+        SetEqual(d) => SqSetcc(E.sq(), SqRmReg(low_byte_gpr(d).sq())),
+        TestRR(l, r) => SqBinopC(SqTEST, SqS64, SqRmReg(l.sq()), SqRmReg(r.sq())),
+        Not64(d) => SqNot(SqS64, SqRmReg(d.sq())),
+        LogicRI8(op, d, v) => SqBinopImm(op.sq(), SqS64, SqRmReg(d.sq()), sq_imm8(v)),
+        LogicRI32(op, d, v) => SqBinopImm(op.sq(), SqS64, SqRmReg(d.sq()), sq_imm32(v)),
+        AddRI8(d, v) => SqBinopImm(SqADD, SqS64, SqRmReg(d.sq()), sq_imm8(v)),
+        AddRI32(d, v) => SqBinopImm(SqADD, SqS64, SqRmReg(d.sq()), sq_imm32(v)),
+        ShiftOne(op, d) => SqShiftC(op.sq(), SqS64, SqRmReg(d.sq()), Some(BitVec::ofNat(1))),
+        ShiftImm(op, d, v) => SqShiftC(op.sq(), SqS64, SqRmReg(d.sq()), Some(sq_count8(v))),
+        Bswap32(d) => SqBswap(SqS32, d.sq()),
+        CmpRI8(l, v) => SqBinopImm(SqCMP, SqS64, SqRmReg(l.sq()), sq_imm8(v)),
+        CmpRI32(l, v) => SqBinopImm(SqCMP, SqS64, SqRmReg(l.sq()), sq_imm32(v)),
+        MovRI32(d, v) => SqMovImm(SqS32, SqRmReg(d.sq()), sq_imm32(v)),
+        MovSelf32(d) => SqMov(SqS32, SqRmReg(d.sq()), SqRmReg(d.sq())),
+        RorRI32(d, v) => SqRotateC(SqROR, SqS32, SqRmReg(d.sq()), Some(sq_count8(v))),
+        ImulRR(d, s) => SqImul(SqS64, d.sq(), SqRmReg(s.sq()), None),
+        MulR(s) => SqMulWide(False, SqS64, SqRmReg(s.sq())),
+        DivR(s) => SqDiv(False, SqS64, SqRmReg(s.sq())),
+        ShiftCl(op, d) => SqShiftC(op.sq(), SqS64, SqRmReg(d.sq()), None),
+        BitCount(op, d, s) => SqBitCount(op.sq(), SqS64, d.sq(), SqRmReg(s.sq())),
+        Endbr64 => SqNop,
+        Lea(d, address) => SqLea(SqS64, d.sq(), address.sq()),
+        Cmov(cc, d, s) => SqCmov(cc.sq(), SqS64, d.sq(), SqRmReg(s.sq())),
+        Alu32Low(op, d, s) => sq_alu32(op, SqRmReg(d.gpr().sq()), SqRmReg(s.gpr().sq())),
+        MovRI32Low(d, v) => SqMovImm(SqS32, SqRmReg(d.gpr().sq()), sq_imm32(v)),
+        TestRI32(l, v) => SqBinopImm(SqTEST, SqS64, SqRmReg(l.sq()), sq_imm32(v)),
+        Test32RI(l, v) => SqBinopImm(SqTEST, SqS32, SqRmReg(l.sq()), sq_imm32(v)),
+        TestRI8(l, v) => SqBinopImm(SqTEST, SqS8, SqRmReg(low_byte_gpr(l).sq()), sq_imm8(v)),
+        ExtendRex(kind, wide, d, s) => SqMovx(kind.signs(), sq_width(wide), kind.width(), d.sq(), SqRmReg(s.sq())),
+        ExtendLow(kind, d, s) => SqMovx(kind.signs(), SqS32, kind.width(), d.gpr().sq(), kind.low_source(s)),
+        Movsxd(d, s) => SqMovx(True, SqS64, SqS32, d.sq(), SqRmReg(s.sq())),
+        Alu32Rex(op, d, s) => sq_alu32(op, SqRmReg(d.sq()), SqRmReg(s.sq())),
+        Nop(_) => SqNop,
+        Alu32RI8(op, d, v) => SqBinopImm(op.sq(), SqS32, d.sq(), sq_imm8(v)),
+        Alu32RI32(op, d, v) => SqBinopImm(op.sq(), SqS32, d.sq(), sq_imm32(v)),
+        Shift32(op, d, count) => sq_rot32(op, d.sq(), count.sq()),
+        Unary32(op, d) => match op { Not32 => SqNot(SqS32, d.sq()), Neg32 => SqNeg(SqS32, d.sq()) },
+        Byte8RR(op, operands) => SqBinopC(op.sq(), SqS8, operands.rm().sq_byte(), operands.reg().sq_byte()),
+        CmpR8I(l, v) => SqBinopImm(SqCMP, SqS8, l.sq_byte(), sq_imm8(v)),
+        Imul32RI(operands, v) => SqImul(SqS32, operands.reg().gpr().sq(), operands.rm().sq(), Some(sq_imm32(v))),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The two-register forms, over register bits. Each is [F3] REX op… ModRM
+// with both registers in the ModRM, r/m first; only the REX bits steer the
+// decoder, so only they are enumerated.
+
+inductive RrShape {
+    RrMov, RrAdd, RrSub, RrAnd, RrOr, RrXor, RrCmp, RrTest,
+    RrMovsxd, RrImul, RrCmov(cc: ConditionCode), RrBitCount(op: CountOp),
+    RrExtend(kind: ExtendKind, wide: Bool),
+    // Without REX.W: the 32-bit operations (MOV as 89 /r), MOV as 8B /r, and
+    // the byte operations, whose REX makes every register a low byte.
+    RrAlu32(op: Op32), RrMov32Load, RrByte8(op: Byte8Op),
+}
+
+fn RrShape::prefix(self shape: RrShape) → List<BitVec(8)> { match shape { RrBitCount(_) => [BitVec::ofNat(0xf3)], _ => Nil } }
+fn RrShape::wide(self shape: RrShape) → Bool {
+    match shape { RrExtend(_, wide) => wide, RrAlu32(_) => False, RrMov32Load => False, RrByte8(_) => False, _ => True }
+}
+fn RrShape::opcode(self shape: RrShape) → List<BitVec(8)> {
+    match shape {
+        RrMov => [BitVec::ofNat(0x89)], RrAdd => [BitVec::ofNat(0x01)], RrSub => [BitVec::ofNat(0x29)],
+        RrAnd => [BitVec::ofNat(0x21)], RrOr => [BitVec::ofNat(0x09)], RrXor => [BitVec::ofNat(0x31)],
+        RrCmp => [BitVec::ofNat(0x39)], RrTest => [BitVec::ofNat(0x85)], RrMovsxd => [BitVec::ofNat(0x63)],
+        RrImul => [BitVec::ofNat(0x0f), BitVec::ofNat(0xaf)], RrCmov(cc) => [BitVec::ofNat(0x0f), cmov_opcode(cc)],
+        RrBitCount(op) => [BitVec::ofNat(0x0f), op.opcode()], RrExtend(kind, _) => [BitVec::ofNat(0x0f), kind.opcode()],
+        RrAlu32(op) => [op.opcode()], RrMov32Load => [BitVec::ofNat(0x8b)], RrByte8(op) => [op.opcode()],
+    }
+}
+// What the generated decoder reads, given the r/m and reg registers.
+fn RrShape::sq(self shape: RrShape, rm, reg: BitVec(4)) → SqX86Instr {
+    match shape {
+        RrMov => SqMov(SqS64, SqRmReg(rm), SqRmReg(reg)), RrAdd => SqBinopC(SqADD, SqS64, SqRmReg(rm), SqRmReg(reg)),
+        RrSub => SqBinopC(SqSUB, SqS64, SqRmReg(rm), SqRmReg(reg)), RrAnd => SqBinopC(SqAND, SqS64, SqRmReg(rm), SqRmReg(reg)),
+        RrOr => SqBinopC(SqOR, SqS64, SqRmReg(rm), SqRmReg(reg)), RrXor => SqBinopC(SqXOR, SqS64, SqRmReg(rm), SqRmReg(reg)),
+        RrCmp => SqBinopC(SqCMP, SqS64, SqRmReg(rm), SqRmReg(reg)), RrTest => SqBinopC(SqTEST, SqS64, SqRmReg(rm), SqRmReg(reg)),
+        RrMovsxd => SqMovx(True, SqS64, SqS32, reg, SqRmReg(rm)), RrImul => SqImul(SqS64, reg, SqRmReg(rm), None),
+        RrCmov(cc) => SqCmov(cc.sq(), SqS64, reg, SqRmReg(rm)), RrBitCount(op) => SqBitCount(op.sq(), SqS64, reg, SqRmReg(rm)),
+        RrExtend(kind, wide) => SqMovx(kind.signs(), sq_width(wide), kind.width(), reg, SqRmReg(rm)),
+        RrAlu32(op) => sq_alu32(op, SqRmReg(rm), SqRmReg(reg)), RrMov32Load => SqMov(SqS32, SqRmReg(reg), SqRmReg(rm)),
+        RrByte8(op) => SqBinopC(op.sq(), SqS8, SqRmReg(rm), SqRmReg(reg)),
+    }
+}
+
+fn rr_bits(shape: RrShape, rm_ext, rm0, rm1, rm2, reg_ext, reg0, reg1, reg2: Bool) → List<BitVec(8)> {
+    shape.prefix().append(Cons(byte_from_fields(rm_ext, False, reg_ext, shape.wide(), False, False, True, False),
+        shape.opcode().append([byte_from_fields(rm0, rm1, rm2, reg0, reg1, reg2, True, True)])))
+}
+fn rr_gprs(shape: RrShape, rm, reg: Gpr) → List<BitVec(8)> {
+    rr_bits(shape, gpr_extended(rm), gpr_bit0(rm), gpr_bit1(rm), gpr_bit2(rm), gpr_extended(reg), gpr_bit0(reg), gpr_bit1(reg), gpr_bit2(reg))
+}
+
+theorem RrShape::sq_decodes_bits(self shape: RrShape, rm_ext, rm0, rm1, rm2, reg_ext, reg0, reg1, reg2: Bool, tail: List<BitVec(8)>):
+    sq_decode(rr_bits(shape, rm_ext, rm0, rm1, rm2, reg_ext, reg0, reg1, reg2).append(tail))
+        = SqDecodedC(shape.sq(sq_gpr_of(rm_ext, rm0, rm1, rm2), sq_gpr_of(reg_ext, reg0, reg1, reg2)),
+            rr_bits(shape, rm_ext, rm0, rm1, rm2, reg_ext, reg0, reg1, reg2).len())
+{
+    match shape {
+        RrCmov(cc) => match cc { _ => match rm_ext { _ => match reg_ext { _ => refl } } },
+        RrBitCount(op) => match op { _ => match rm_ext { _ => match reg_ext { _ => refl } } },
+        RrExtend(kind, wide) => match kind { _ => match wide { _ => match rm_ext { _ => match reg_ext { _ => refl } } } },
+        RrAlu32(op) => match op { _ => match rm_ext { _ => match reg_ext { _ => refl } } },
+        RrByte8(op) => match op { _ => match rm_ext { _ => match reg_ext { _ => refl } } },
+        _ => match rm_ext { _ => match reg_ext { _ => refl } },
+    }
+}
+
+theorem RrShape::sq_decodes(self shape: RrShape, rm, reg: Gpr, tail: List<BitVec(8)>):
+    DecodesAs(rr_gprs(shape, rm, reg), tail, shape.sq(rm.sq(), reg.sq()))
+{
+    rewrite sym(Gpr::sq_of_bits(rm)), sym(Gpr::sq_of_bits(reg));
+    shape.sq_decodes_bits(gpr_extended(rm), gpr_bit0(rm), gpr_bit1(rm), gpr_bit2(rm),
+        gpr_extended(reg), gpr_bit0(reg), gpr_bit1(reg), gpr_bit2(reg), tail)
+}
+
+// ---------------------------------------------------------------------------
+// The 32-bit forms without REX: every register bit is free.
+
+theorem alu32_low_bits(op: Op32, rm0, rm1, rm2, reg0, reg1, reg2: Bool, tail: List<BitVec(8)>):
+    DecodesAs([op.opcode(), byte_from_fields(rm0, rm1, rm2, reg0, reg1, reg2, True, True)], tail,
+        sq_alu32(op, SqRmReg(sq_gpr_of(False, rm0, rm1, rm2)), SqRmReg(sq_gpr_of(False, reg0, reg1, reg2))))
+{
+    match op { _ => refl }
+}
+
+theorem alu32_low_decodes(op: Op32, d, s: Gpr32Low, tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(Alu32Low(op, d, s)), tail, sq_alu32(op, SqRmReg(d.gpr().sq()), SqRmReg(s.gpr().sq())))
+{
+    rewrite sym(Gpr32Low::sq_of_bits(d)), sym(Gpr32Low::sq_of_bits(s));
+    alu32_low_bits(op, gpr_bit0(d.gpr()), gpr_bit1(d.gpr()), gpr_bit2(d.gpr()), gpr_bit0(s.gpr()), gpr_bit1(s.gpr()), gpr_bit2(s.gpr()), tail)
+}
+
+// A byte source names AH–BH at codes 100 to 111, so it is enumerated.
+theorem extend_low_bits(kind: ExtendKind, s: Gpr32Low, reg0, reg1, reg2: Bool, tail: List<BitVec(8)>):
+    DecodesAs([BitVec::ofNat(0x0f), kind.opcode(), byte_from_fields(gpr_bit0(s.gpr()), gpr_bit1(s.gpr()), gpr_bit2(s.gpr()), reg0, reg1, reg2, True, True)],
+        tail, SqMovx(kind.signs(), SqS32, kind.width(), sq_gpr_of(False, reg0, reg1, reg2), kind.low_source(s)))
+{
+    match kind { _ => match s { _ => refl } }
+}
+
+theorem extend_low_decodes(kind: ExtendKind, d, s: Gpr32Low, tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(ExtendLow(kind, d, s)), tail, SqMovx(kind.signs(), SqS32, kind.width(), d.gpr().sq(), kind.low_source(s)))
+{
+    rewrite sym(Gpr32Low::sq_of_bits(d));
+    extend_low_bits(kind, s, gpr_bit0(d.gpr()), gpr_bit1(d.gpr()), gpr_bit2(d.gpr()), tail)
+}
+
+// ---------------------------------------------------------------------------
+// The forms of one register, or of two that must be enumerated: each case
+// is one computation.
+
+theorem mov_ri_decodes(d: Gpr, v: BitVec(64), tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(MovRI(d, v)), tail, SqMovImm(SqS64, SqRmReg(d.sq()), sq_imm64(v)))
+{
+    rewrite sym(sq_imm64_take(v, tail));
+    match d { _ => refl }
+}
+
+theorem setcc_decodes(cc: ConditionCode, d: LowByteGpr, tail: List<BitVec(8)>):
+    match cc {
+        B => DecodesAs(canonical_bytes(SetBelow(d)), tail, SqSetcc(B.sq(), SqRmReg(low_byte_gpr(d).sq()))),
+        L => DecodesAs(canonical_bytes(SetLess(d)), tail, SqSetcc(L.sq(), SqRmReg(low_byte_gpr(d).sq()))),
+        E => DecodesAs(canonical_bytes(SetEqual(d)), tail, SqSetcc(E.sq(), SqRmReg(low_byte_gpr(d).sq()))),
+        _ => True,
+    }
+{
+    match cc { B => match d { _ => refl }, L => match d { _ => refl }, E => match d { _ => refl }, _ => trivial }
+}
+
+theorem not64_decodes(d: Gpr, tail: List<BitVec(8)>): DecodesAs(canonical_bytes(Not64(d)), tail, SqNot(SqS64, SqRmReg(d.sq()))) {
+    match d { _ => refl }
+}
+
+theorem logic_ri8_decodes(op: LogicOp, d: Gpr, v: BitVec(8), tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(LogicRI8(op, d, v)), tail, SqBinopImm(op.sq(), SqS64, SqRmReg(d.sq()), sq_imm8(v)))
+{
+    match op { _ => match d { _ => refl } }
+}
+
+theorem logic_ri32_decodes(op: LogicOp, d: Gpr, v: BitVec(32), tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(LogicRI32(op, d, v)), tail, SqBinopImm(op.sq(), SqS64, SqRmReg(d.sq()), sq_imm32(v)))
+{
+    rewrite sym(sq_imm32_take(v, tail));
+    match op { _ => match d { _ => refl } }
+}
+
+theorem add_ri8_decodes(d: Gpr, v: BitVec(8), tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(AddRI8(d, v)), tail, SqBinopImm(SqADD, SqS64, SqRmReg(d.sq()), sq_imm8(v)))
+{
+    match d { _ => refl }
+}
+
+theorem add_ri32_decodes(d: Gpr, v: BitVec(32), tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(AddRI32(d, v)), tail, SqBinopImm(SqADD, SqS64, SqRmReg(d.sq()), sq_imm32(v)))
+{
+    rewrite sym(sq_imm32_take(v, tail));
+    match d { _ => refl }
+}
+
+theorem shift_one_decodes(op: ShiftOp, d: Gpr, tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(ShiftOne(op, d)), tail, SqShiftC(op.sq(), SqS64, SqRmReg(d.sq()), Some(BitVec::ofNat(1))))
+{
+    match op { _ => match d { _ => refl } }
+}
+
+theorem shift_imm_decodes(op: ShiftOp, d: Gpr, v: BitVec(8), tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(ShiftImm(op, d, v)), tail, SqShiftC(op.sq(), SqS64, SqRmReg(d.sq()), Some(sq_count8(v))))
+{
+    match op { _ => match d { _ => refl } }
+}
+
+theorem bswap32_decodes(d: Gpr, tail: List<BitVec(8)>): DecodesAs(canonical_bytes(Bswap32(d)), tail, SqBswap(SqS32, d.sq())) {
+    match d { _ => refl }
+}
+
+theorem cmp_ri8_decodes(l: Gpr, v: BitVec(8), tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(CmpRI8(l, v)), tail, SqBinopImm(SqCMP, SqS64, SqRmReg(l.sq()), sq_imm8(v)))
+{
+    match l { _ => refl }
+}
+
+theorem cmp_ri32_decodes(l: Gpr, v: BitVec(32), tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(CmpRI32(l, v)), tail, SqBinopImm(SqCMP, SqS64, SqRmReg(l.sq()), sq_imm32(v)))
+{
+    rewrite sym(sq_imm32_take(v, tail));
+    match l { _ => refl }
+}
+
+theorem mov_ri32_decodes(d: Gpr, v: BitVec(32), tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(MovRI32(d, v)), tail, SqMovImm(SqS32, SqRmReg(d.sq()), sq_imm32(v)))
+{
+    rewrite sym(sq_imm32_take(v, tail));
+    match d { _ => refl }
+}
+
+theorem mov_self32_decodes(d: Gpr, tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(MovSelf32(d)), tail, SqMov(SqS32, SqRmReg(d.sq()), SqRmReg(d.sq())))
+{
+    match d { _ => refl }
+}
+
+theorem ror_ri32_decodes(d: Gpr, v: BitVec(8), tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(RorRI32(d, v)), tail, SqRotateC(SqROR, SqS32, SqRmReg(d.sq()), Some(sq_count8(v))))
+{
+    match d { _ => refl }
+}
+
+theorem mul_decodes(s: Gpr, tail: List<BitVec(8)>): DecodesAs(canonical_bytes(MulR(s)), tail, SqMulWide(False, SqS64, SqRmReg(s.sq()))) {
+    match s { _ => refl }
+}
+
+theorem div_decodes(s: Gpr, tail: List<BitVec(8)>): DecodesAs(canonical_bytes(DivR(s)), tail, SqDiv(False, SqS64, SqRmReg(s.sq()))) {
+    match s { _ => refl }
+}
+
+theorem shift_cl_decodes(op: ShiftOp, d: Gpr, tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(ShiftCl(op, d)), tail, SqShiftC(op.sq(), SqS64, SqRmReg(d.sq()), None))
+{
+    match op { _ => match d { _ => refl } }
+}
+
+theorem mov_ri32_low_decodes(d: Gpr32Low, v: BitVec(32), tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(MovRI32Low(d, v)), tail, SqMovImm(SqS32, SqRmReg(d.gpr().sq()), sq_imm32(v)))
+{
+    rewrite sym(sq_imm32_take(v, tail));
+    match d { _ => refl }
+}
+
+theorem test_ri32_decodes(l: Gpr, v: BitVec(32), tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(TestRI32(l, v)), tail, SqBinopImm(SqTEST, SqS64, SqRmReg(l.sq()), sq_imm32(v)))
+{
+    rewrite sym(sq_imm32_take(v, tail));
+    match l { _ => refl }
+}
+
+theorem test32_ri_decodes(l: Gpr, v: BitVec(32), tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(Test32RI(l, v)), tail, SqBinopImm(SqTEST, SqS32, SqRmReg(l.sq()), sq_imm32(v)))
+{
+    rewrite sym(sq_imm32_take(v, tail));
+    match l { _ => refl }
+}
+
+theorem test_ri8_decodes(l: LowByteGpr, v: BitVec(8), tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(TestRI8(l, v)), tail, SqBinopImm(SqTEST, SqS8, SqRmReg(low_byte_gpr(l).sq()), sq_imm8(v)))
+{
+    match l { _ => refl }
+}
+
+// MOV r32, r32 under a REX is 8B /r when both registers are one, so the pair
+// is enumerated.
+theorem alu32_rex_mov_decodes(d, s: Gpr, tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(Alu32Rex(Mov32, d, s)), tail, SqMov(SqS32, SqRmReg(d.sq()), SqRmReg(s.sq())))
+{
+    match d { _ => match s { _ => refl } }
+}
+
+theorem nop_decodes(form: NopForm, tail: List<BitVec(8)>): DecodesAs(canonical_bytes(Nop(form)), tail, SqNop) {
+    match form { _ => refl }
+}
+
+theorem alu32_ri8_decodes(op: ImmOp, d: Reg32, v: BitVec(8), tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(Alu32RI8(op, d, v)), tail, SqBinopImm(op.sq(), SqS32, d.sq(), sq_imm8(v)))
+{
+    match op { _ => match d { R32Low(r) => match r { _ => refl }, R32Rex(r) => match r { _ => refl } } }
+}
+
+theorem alu32_ri32_decodes(op: ImmOp, d: Reg32, v: BitVec(32), tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(Alu32RI32(op, d, v)), tail, SqBinopImm(op.sq(), SqS32, d.sq(), sq_imm32(v)))
+{
+    rewrite sym(sq_imm32_take(v, tail));
+    match op { _ => match d { R32Low(r) => match r { _ => refl }, R32Rex(r) => match r { _ => refl } } }
+}
+
+theorem shift32_decodes(op: Rot32Op, d: Reg32, count: Count32, tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(Shift32(op, d, count)), tail, sq_rot32(op, d.sq(), count.sq()))
+{
+    match op { _ => match count { _ => match d { R32Low(r) => match r { _ => refl }, R32Rex(r) => match r { _ => refl } } } }
+}
+
+theorem unary32_decodes(op: Unary32Op, d: Reg32, tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(Unary32(op, d)), tail, match op { Not32 => SqNot(SqS32, d.sq()), Neg32 => SqNeg(SqS32, d.sq()) })
+{
+    match op { _ => match d { R32Low(r) => match r { _ => refl }, R32Rex(r) => match r { _ => refl } } }
+}
+
+theorem byte8_low_decodes(op: Byte8Op, rm, reg: Gpr32Low, tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(Byte8RR(op, R32LowPair(rm, reg))), tail, SqBinopC(op.sq(), SqS8, rm.sq_byte(), reg.sq_byte()))
+{
+    match op { _ => match rm { _ => match reg { _ => refl } } }
+}
+
+theorem cmp_r8i_decodes(l: Reg32, v: BitVec(8), tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(CmpR8I(l, v)), tail, SqBinopImm(SqCMP, SqS8, l.sq_byte(), sq_imm8(v)))
+{
+    match l { R32Low(r) => match r { _ => refl }, R32Rex(r) => match r { _ => refl } }
+}
+
+theorem imul32_ri_decodes(operands: Regs32, v: BitVec(32), tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(Imul32RI(operands, v)), tail, SqImul(SqS32, operands.reg().gpr().sq(), operands.rm().sq(), Some(sq_imm32(v))))
+{
+    rewrite sym(sq_imm32_take(v, tail));
+    match operands { R32LowPair(a, b) => match a { _ => match b { _ => refl } }, R32RexPair(a, b) => match a { _ => match b { _ => refl } } }
+}
+
+// ---------------------------------------------------------------------------
+// Memory operands. The decoder steers on the base and the index (a SIB base
+// of 101 under mod 00, an index of 100) and on the REX, never on the scale,
+// the displacement or the register in ModRM.reg: so the address is
+// enumerated with its scale left free, and the register is a register's bits.
+//
+// `sq_at` reads a 32-bit displacement out of what follows it, as the decoder
+// does (`sq_at_eq` drops the tail).
+
+fn LeaAddress::sq_at(self address: LeaAddress, rest: List<BitVec(8)>) → SqAddress {
+    match address {
+        SibDisp32(base, index, scale, d) => SqMem(Some(base.sq()), sq_index(index), scale.sq(), sq_disp32_of(imm32_list(d).append(rest).take(4))),
+        BaseDisp32(base, d) => SqMem(Some(base.gpr().sq()), None, BitVec::ofNat(0), sq_disp32_of(imm32_list(d).append(rest).take(4))),
+        _ => address.sq(),
+    }
+}
+theorem LeaAddress::sq_at_eq(self address: LeaAddress, rest: List<BitVec(8)>): address.sq_at(rest) = address.sq() {
+    match address {
+        SibDisp32(_, _, _, d) => { rewrite sq_disp32_take(d, rest); },
+        BaseDisp32(_, d) => { rewrite sq_disp32_take(d, rest); },
+        SibPlain(_, _, _) => refl, SibDisp8(_, _, _, _) => refl, BaseDisp8(_, _) => refl,
+    }
+}
+
+fn MemAddress::sq(self address: MemAddress) → SqAddress {
+    match address { AtBase(base) => SqMem(Some(base.gpr().sq()), None, BitVec::ofNat(0), BitVec::ofNat(0)), AtLea(lea) => lea.sq() }
+}
+fn MemAddress::sq_at(self address: MemAddress, rest: List<BitVec(8)>) → SqAddress {
+    match address { AtBase(base) => SqMem(Some(base.gpr().sq()), None, BitVec::ofNat(0), BitVec::ofNat(0)), AtLea(lea) => LeaAddress::sq_at(lea, rest) }
+}
+theorem MemAddress::sq_at_eq(self address: MemAddress, rest: List<BitVec(8)>): address.sq_at(rest) = address.sq() {
+    match address { AtBase(_) => refl, AtLea(lea) => LeaAddress::sq_at_eq(lea, rest) }
+}
+
+// LEA r64: REX.W, 8D, then the operand with the destination's bits in ModRM.reg.
+theorem lea_bits(reg_ext, reg0, reg1, reg2: Bool, address: LeaAddress, tail: List<BitVec(8)>):
+    DecodesAs(Cons(byte_from_fields(AtLea(address).base_ext(), AtLea(address).index_ext(), reg_ext, True, False, False, True, False),
+            Cons(BitVec::ofNat(0x8d), mem_operand(reg0, reg1, reg2, AtLea(address)))),
+        tail, SqLea(SqS64, sq_gpr_of(reg_ext, reg0, reg1, reg2), address.sq_at(tail)))
+{
+    match reg_ext {
+        _ => match address {
+            SibPlain(base, index, _) => match base { _ => match index { _ => refl } },
+            SibDisp8(base, index, _, _) => match base { _ => match index { _ => refl } },
+            SibDisp32(base, index, _, _) => match base { _ => match index { _ => refl } },
+            BaseDisp8(base, _) => match base { _ => refl },
+            BaseDisp32(base, _) => match base { _ => refl },
+        },
+    }
+}
+
+theorem lea_decodes(d: Gpr, address: LeaAddress, tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(Lea(d, address)), tail, SqLea(SqS64, d.sq(), address.sq()))
+{
+    rewrite sym(Gpr::sq_of_bits(d)), sym(address.sq_at_eq(tail));
+    match address {
+        SibPlain(base, index, scale) => lea_bits(gpr_extended(d), gpr_bit0(d), gpr_bit1(d), gpr_bit2(d), SibPlain(base, index, scale), tail),
+        SibDisp8(base, index, scale, v) => lea_bits(gpr_extended(d), gpr_bit0(d), gpr_bit1(d), gpr_bit2(d), SibDisp8(base, index, scale, v), tail),
+        SibDisp32(base, index, scale, v) => lea_bits(gpr_extended(d), gpr_bit0(d), gpr_bit1(d), gpr_bit2(d), SibDisp32(base, index, scale, v), tail),
+        BaseDisp8(base, v) => lea_bits(gpr_extended(d), gpr_bit0(d), gpr_bit1(d), gpr_bit2(d), BaseDisp8(base, v), tail),
+        BaseDisp32(base, v) => lea_bits(gpr_extended(d), gpr_bit0(d), gpr_bit1(d), gpr_bit2(d), BaseDisp32(base, v), tail),
+    }
+}
+
+// The byte forms (x86_64_memory_operand). MOVZX and MOVSX r32 take any
+// register under the REX they need.
+theorem byte_read_bits(sign, reg_ext, reg0, reg1, reg2: Bool, address: MemAddress, tail: List<BitVec(8)>):
+    DecodesAs(rex_if(reg_ext || address.needs_rex(), mem_rex(reg_ext, address),
+            Cons(BitVec::ofNat(0x0f), Cons(read_opcode(sign), mem_operand(reg0, reg1, reg2, address)))),
+        tail, SqMovx(sign, SqS32, SqS8, sq_gpr_of(reg_ext, reg0, reg1, reg2), SqRmMem(address.sq_at(tail))))
+{
+    match sign {
+        _ => match reg_ext {
+            _ => match address {
+                AtBase(base) => match base { _ => refl },
+                AtLea(lea) => match lea {
+                    SibPlain(base, index, _) => match base { _ => match index { _ => refl } },
+                    SibDisp8(base, index, _, _) => match base { _ => match index { _ => refl } },
+                    SibDisp32(base, index, _, _) => match base { _ => match index { _ => refl } },
+                    BaseDisp8(base, _) => match base { _ => refl },
+                    BaseDisp32(base, _) => match base { _ => refl },
+                },
+            },
+        },
+    }
+}
+
+// CMP byte [address], r8 with a REX, which every register but AL–BL needs
+// and an extended address writes: the register is any low byte.
+theorem compare_byte_rex_bits(reg_ext, reg0, reg1, reg2: Bool, address: MemAddress, tail: List<BitVec(8)>):
+    DecodesAs(Cons(mem_rex(reg_ext, address), Cons(BitVec::ofNat(0x38), mem_operand(reg0, reg1, reg2, address))),
+        tail, SqBinopC(SqCMP, SqS8, SqRmMem(address.sq_at(tail)), SqRmReg(sq_gpr_of(reg_ext, reg0, reg1, reg2))))
+{
+    match reg_ext {
+        _ => match address {
+            AtBase(base) => match base { _ => refl },
+            AtLea(lea) => match lea {
+                SibPlain(base, index, _) => match base { _ => match index { _ => refl } },
+                SibDisp8(base, index, _, _) => match base { _ => match index { _ => refl } },
+                SibDisp32(base, index, _, _) => match base { _ => match index { _ => refl } },
+                BaseDisp8(base, _) => match base { _ => refl },
+                BaseDisp32(base, _) => match base { _ => refl },
+            },
+        },
+    }
+}
+
+// AL–BL, under whatever REX the address needs: without one the decoder asks
+// whether the register is AH–BH, so its two low bits are enumerated.
+theorem compare_byte_low_bits(reg0, reg1: Bool, address: MemAddress, tail: List<BitVec(8)>):
+    DecodesAs(rex_if(address.needs_rex(), mem_rex(False, address), Cons(BitVec::ofNat(0x38), mem_operand(reg0, reg1, False, address))),
+        tail, SqBinopC(SqCMP, SqS8, SqRmMem(address.sq_at(tail)), SqRmReg(sq_gpr_of(False, reg0, reg1, False))))
+{
+    match reg0 {
+        _ => match reg1 {
+            _ => match address {
+                AtBase(base) => match base { _ => refl },
+                AtLea(lea) => match lea {
+                    SibPlain(base, index, _) => match base { _ => match index { _ => refl } },
+                    SibDisp8(base, index, _, _) => match base { _ => match index { _ => refl } },
+                    SibDisp32(base, index, _, _) => match base { _ => match index { _ => refl } },
+                    BaseDisp8(base, _) => match base { _ => refl },
+                    BaseDisp32(base, _) => match base { _ => refl },
+                },
+            },
+        },
+    }
+}
+
+// CMP byte [address], imm8: the immediate follows the address.
+theorem compare_byte_imm_bits(address: MemAddress, v: BitVec(8), tail: List<BitVec(8)>):
+    DecodesAs(rex_if(address.needs_rex(), mem_rex(False, address), Cons(BitVec::ofNat(0x80), mem_operand(True, True, True, address) ++ [v])),
+        tail, SqBinopImm(SqCMP, SqS8, SqRmMem(address.sq()), sq_imm8(v)))
+{
+    match address {
+        AtBase(base) => match base { _ => refl },
+        AtLea(lea) => match lea {
+            SibPlain(base, index, _) => match base { _ => match index { _ => refl } },
+            SibDisp8(base, index, _, _) => match base { _ => match index { _ => refl } },
+            SibDisp32(base, index, _, _) => match base { _ => match index { _ => refl } },
+            BaseDisp8(base, _) => match base { _ => refl },
+            BaseDisp32(base, _) => match base { _ => refl },
+        },
+    }
+}
+
+fn MemoryForm::sq(self form: MemoryForm) → SqX86Instr {
+    match form {
+        ByteRead(sign, d, address) => SqMovx(sign, SqS32, SqS8, d.sq(), SqRmMem(address.sq())),
+        CompareByteReg(address, right) => SqBinopC(SqCMP, SqS8, SqRmMem(address.sq()), SqRmReg(low_byte_gpr(right).sq())),
+        CompareByteImm(address, v) => SqBinopImm(SqCMP, SqS8, SqRmMem(address.sq()), sq_imm8(v)),
+    }
+}
+
+theorem byte_read_decodes(sign: Bool, d: Gpr, address: MemAddress, tail: List<BitVec(8)>):
+    DecodesAs(ByteRead(sign, d, address).bytes(), tail, SqMovx(sign, SqS32, SqS8, d.sq(), SqRmMem(address.sq())))
+{
+    rewrite sym(Gpr::sq_of_bits(d)), sym(address.sq_at_eq(tail));
+    byte_read_bits(sign, gpr_extended(d), gpr_bit0(d), gpr_bit1(d), gpr_bit2(d), address, tail)
+}
+
+theorem compare_byte_reg_decodes(address: MemAddress, right: LowByteGpr, tail: List<BitVec(8)>):
+    DecodesAs(CompareByteReg(address, right).bytes(), tail, SqBinopC(SqCMP, SqS8, SqRmMem(address.sq()), SqRmReg(low_byte_gpr(right).sq())))
+{
+    rewrite sym(address.sq_at_eq(tail));
+    match right {
+        Al => compare_byte_low_bits(False, False, address, tail), Cl => compare_byte_low_bits(True, False, address, tail),
+        Dl => compare_byte_low_bits(False, True, address, tail), Bl => compare_byte_low_bits(True, True, address, tail),
+        Bpl => compare_byte_rex_bits(False, True, False, True, address, tail),
+        Sil => compare_byte_rex_bits(False, False, True, True, address, tail),
+        Dil => compare_byte_rex_bits(False, True, True, True, address, tail),
+        R8b => compare_byte_rex_bits(True, False, False, False, address, tail),
+        R9b => compare_byte_rex_bits(True, True, False, False, address, tail),
+        R10b => compare_byte_rex_bits(True, False, True, False, address, tail),
+        R11b => compare_byte_rex_bits(True, True, True, False, address, tail),
+        R12b => compare_byte_rex_bits(True, False, False, True, address, tail),
+        R13b => compare_byte_rex_bits(True, True, False, True, address, tail),
+        R14b => compare_byte_rex_bits(True, False, True, True, address, tail),
+        R15b => compare_byte_rex_bits(True, True, True, True, address, tail),
+    }
+}
+
+theorem MemoryForm::sq_decodes(self form: MemoryForm, tail: List<BitVec(8)>): DecodesAs(form.bytes(), tail, form.sq()) {
+    match form {
+        ByteRead(sign, d, address) => byte_read_decodes(sign, d, address, tail),
+        CompareByteReg(address, right) => compare_byte_reg_decodes(address, right, tail),
+        CompareByteImm(address, v) => compare_byte_imm_bits(address, v, tail),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Loads and stores through one base register, the other register's bits in
+// ModRM.reg. A load's base may be any register (RSP and R12 by a SIB, RBP and
+// R13 by a zero disp8); a store's is plain (`store_base_plain`), as
+// `MemoryStore::encodable` asks: the generated decoder reads those other
+// bases' ModRM as a SIB or a displacement.
+
+fn sq_base_address(base: Gpr) → SqAddress { SqMem(Some(base.sq()), None, BitVec::ofNat(0), BitVec::ofNat(0)) }
+
+inductive LoadShape { LoadByte, LoadWord, LoadDword }
+
+fn LoadShape::wide(self shape: LoadShape) → Bool { match shape { LoadByte => True, LoadWord => True, LoadDword => False } }
+fn LoadShape::opcode(self shape: LoadShape) → List<BitVec(8)> {
+    match shape { LoadByte => [BitVec::ofNat(0x0f), BitVec::ofNat(0xb6)], LoadWord => [BitVec::ofNat(0x8b)], LoadDword => [BitVec::ofNat(0x8b)] }
+}
+fn LoadShape::sq(self shape: LoadShape, base: Gpr, reg: BitVec(4)) → SqX86Instr {
+    match shape {
+        LoadByte => SqMovx(False, SqS64, SqS8, reg, SqRmMem(sq_base_address(base))),
+        LoadWord => SqMov(SqS64, SqRmReg(reg), SqRmMem(sq_base_address(base))),
+        LoadDword => SqMov(SqS32, SqRmReg(reg), SqRmMem(sq_base_address(base))),
+    }
+}
+fn load_bits(shape: LoadShape, base: Gpr, reg_ext, reg0, reg1, reg2: Bool) → List<BitVec(8)> {
+    List::append<BitVec(8)>(
+        Cons(byte_from_fields(gpr_extended(base), False, reg_ext, shape.wide(), False, False, True, False),
+            shape.opcode().append([byte_from_fields(gpr_bit0(base), gpr_bit1(base), gpr_bit2(base), reg0, reg1, reg2,
+                byte_load_displaced(base), False)])),
+        List::append<BitVec(8)>(match byte_load_sib(base) { True => [BitVec::ofNat(0x24)], False => [] },
+            match byte_load_displaced(base) { True => [BitVec::ofNat(0)], False => [] }))
+}
+
+theorem LoadShape::sq_decodes_bits(self shape: LoadShape, base: Gpr, reg_ext, reg0, reg1, reg2: Bool, tail: List<BitVec(8)>):
+    DecodesAs(load_bits(shape, base, reg_ext, reg0, reg1, reg2), tail, shape.sq(base, sq_gpr_of(reg_ext, reg0, reg1, reg2)))
+{
+    match shape { _ => match reg_ext { _ => match base { _ => refl } } }
+}
+
+theorem LoadShape::sq_decodes(self shape: LoadShape, base, reg: Gpr, tail: List<BitVec(8)>):
+    DecodesAs(load_bits(shape, base, gpr_extended(reg), gpr_bit0(reg), gpr_bit1(reg), gpr_bit2(reg)), tail, shape.sq(base, reg.sq()))
+{
+    rewrite sym(Gpr::sq_of_bits(reg));
+    shape.sq_decodes_bits(base, gpr_extended(reg), gpr_bit0(reg), gpr_bit1(reg), gpr_bit2(reg), tail)
+}
+
+inductive StoreShape { StoreWordAt, StoreByteAt, StoreDwordAt }
+
+fn StoreShape::wide(self shape: StoreShape) → Bool { match shape { StoreWordAt => True, StoreByteAt => False, StoreDwordAt => False } }
+fn StoreShape::opcode(self shape: StoreShape) → BitVec(8) {
+    match shape { StoreWordAt => BitVec::ofNat(0x89), StoreByteAt => BitVec::ofNat(0x88), StoreDwordAt => BitVec::ofNat(0x89) }
+}
+fn StoreShape::sq(self shape: StoreShape, base: Gpr, reg: BitVec(4)) → SqX86Instr {
+    match shape {
+        StoreWordAt => SqMov(SqS64, SqRmMem(sq_base_address(base)), SqRmReg(reg)),
+        StoreByteAt => SqMov(SqS8, SqRmMem(sq_base_address(base)), SqRmReg(reg)),
+        StoreDwordAt => SqMov(SqS32, SqRmMem(sq_base_address(base)), SqRmReg(reg)),
+    }
+}
+fn store_bits(shape: StoreShape, base: Gpr, reg_ext, reg0, reg1, reg2: Bool) → List<BitVec(8)> {
+    [byte_from_fields(gpr_extended(base), False, reg_ext, shape.wide(), False, False, True, False), shape.opcode(),
+     byte_from_fields(gpr_bit0(base), gpr_bit1(base), gpr_bit2(base), reg0, reg1, reg2, False, False)]
+}
+
+theorem StoreShape::sq_decodes_bits(self shape: StoreShape, base: Gpr, reg_ext, reg0, reg1, reg2: Bool, tail: List<BitVec(8)>,
+    plain: store_base_plain(base) = True):
+    DecodesAs(store_bits(shape, base, reg_ext, reg0, reg1, reg2), tail, shape.sq(base, sq_gpr_of(reg_ext, reg0, reg1, reg2)))
+{
+    match shape { _ => match reg_ext { _ => match base {
+        Rsp => absurd(plain), Rbp => absurd(plain), R12 => absurd(plain), R13 => absurd(plain), _ => refl,
+    } } }
+}
+
+theorem StoreShape::sq_decodes(self shape: StoreShape, base, reg: Gpr, tail: List<BitVec(8)>, plain: store_base_plain(base) = True):
+    DecodesAs(store_bits(shape, base, gpr_extended(reg), gpr_bit0(reg), gpr_bit1(reg), gpr_bit2(reg)), tail, shape.sq(base, reg.sq()))
+{
+    rewrite sym(Gpr::sq_of_bits(reg));
+    shape.sq_decodes_bits(base, gpr_extended(reg), gpr_bit0(reg), gpr_bit1(reg), gpr_bit2(reg), tail, plain)
+}
+
+theorem byte_load_decodes(load: ByteLoad, tail: List<BitVec(8)>):
+    DecodesAs(byte_load_bytes(load), tail, LoadByte.sq(load.base, load.destination.sq()))
+{ LoadByte.sq_decodes(load.base, load.destination, tail) }
+theorem word_load_decodes(load: WordLoad, tail: List<BitVec(8)>):
+    DecodesAs(word_load_bytes(load), tail, LoadWord.sq(load.base, load.destination.sq()))
+{ LoadWord.sq_decodes(load.base, load.destination, tail) }
+theorem dword_load_decodes(load: DwordLoad, tail: List<BitVec(8)>):
+    DecodesAs(dword_load_bytes(load), tail, LoadDword.sq(load.base, load.destination.sq()))
+{ LoadDword.sq_decodes(load.base, load.destination, tail) }
+theorem word_store_decodes(store: WordStore, tail: List<BitVec(8)>, plain: store_base_plain(store.base) = True):
+    DecodesAs(word_store_bytes(store), tail, StoreWordAt.sq(store.base, store.source.sq()))
+{ StoreWordAt.sq_decodes(store.base, store.source, tail, plain) }
+theorem byte_store_decodes(store: ByteStore, tail: List<BitVec(8)>, plain: store_base_plain(store.base) = True):
+    DecodesAs(byte_store_bytes(store), tail, StoreByteAt.sq(store.base, store.source.sq()))
+{ StoreByteAt.sq_decodes(store.base, store.source, tail, plain) }
+theorem dword_store_decodes(store: DwordStore, tail: List<BitVec(8)>, plain: store_base_plain(store.base) = True):
+    DecodesAs(dword_store_bytes(store), tail, StoreDwordAt.sq(store.base, store.source.sq()))
+{ StoreDwordAt.sq_decodes(store.base, store.source, tail, plain) }
+
+// ---------------------------------------------------------------------------
+// SIB operands `[base + index*scale]` with mod 00: the eight-byte and byte
+// loads and the OR into memory. Base and index steer the decoder (its
+// checks for base 101 and index 100), so both are enumerated; the other
+// register's bits are free.
+
+inductive IndexedShape { IxWord, IxByte, IxOr }
+
+fn IndexedShape::scale(self shape: IndexedShape) → Scale { match shape { IxWord => Times8, IxByte => Times1, IxOr => Times8 } }
+fn IndexedShape::opcode(self shape: IndexedShape) → List<BitVec(8)> {
+    match shape { IxWord => [BitVec::ofNat(0x8b)], IxByte => [BitVec::ofNat(0x0f), BitVec::ofNat(0xb6)], IxOr => [BitVec::ofNat(0x09)] }
+}
+fn IndexedShape::sq(self shape: IndexedShape, base: SibBase, index: SibIndex, reg: BitVec(4)) → SqX86Instr {
+    let address = SqRmMem(SibPlain(base, index.gpr(), shape.scale()).sq());
+    match shape {
+        IxWord => SqMov(SqS64, SqRmReg(reg), address),
+        IxByte => SqMovx(False, SqS64, SqS8, reg, address),
+        IxOr => SqBinopC(SqOR, SqS64, address, SqRmReg(reg)),
+    }
+}
+fn ix_bits(shape: IndexedShape, base: SibBase, index: SibIndex, reg_ext, reg0, reg1, reg2: Bool) → List<BitVec(8)> {
+    Cons(byte_from_fields(gpr_extended(base.gpr()), gpr_extended(index.gpr()), reg_ext, True, False, False, True, False),
+        shape.opcode().append([byte_from_fields(False, False, True, reg0, reg1, reg2, False, False),
+            byte_from_fields(gpr_bit0(base.gpr()), gpr_bit1(base.gpr()), gpr_bit2(base.gpr()),
+                gpr_bit0(index.gpr()), gpr_bit1(index.gpr()), gpr_bit2(index.gpr()), shape.scale().bit6(), shape.scale().bit7())]))
+}
+
+// One declaration a shape, so the gate checks them side by side.
+theorem ix_word_bits(base: SibBase, index: SibIndex, reg_ext, reg0, reg1, reg2: Bool, tail: List<BitVec(8)>):
+    DecodesAs(ix_bits(IxWord, base, index, reg_ext, reg0, reg1, reg2), tail, IxWord.sq(base, index, sq_gpr_of(reg_ext, reg0, reg1, reg2)))
+{ match reg_ext { _ => match base { _ => match index { _ => refl } } } }
+theorem ix_byte_bits(base: SibBase, index: SibIndex, reg_ext, reg0, reg1, reg2: Bool, tail: List<BitVec(8)>):
+    DecodesAs(ix_bits(IxByte, base, index, reg_ext, reg0, reg1, reg2), tail, IxByte.sq(base, index, sq_gpr_of(reg_ext, reg0, reg1, reg2)))
+{ match reg_ext { _ => match base { _ => match index { _ => refl } } } }
+theorem ix_or_bits(base: SibBase, index: SibIndex, reg_ext, reg0, reg1, reg2: Bool, tail: List<BitVec(8)>):
+    DecodesAs(ix_bits(IxOr, base, index, reg_ext, reg0, reg1, reg2), tail, IxOr.sq(base, index, sq_gpr_of(reg_ext, reg0, reg1, reg2)))
+{ match reg_ext { _ => match base { _ => match index { _ => refl } } } }
+
+theorem IndexedShape::sq_decodes(self shape: IndexedShape, base: SibBase, index: SibIndex, reg: Gpr, tail: List<BitVec(8)>):
+    DecodesAs(ix_bits(shape, base, index, gpr_extended(reg), gpr_bit0(reg), gpr_bit1(reg), gpr_bit2(reg)), tail, shape.sq(base, index, reg.sq()))
+{
+    rewrite sym(Gpr::sq_of_bits(reg));
+    match shape {
+        IxWord => ix_word_bits(base, index, gpr_extended(reg), gpr_bit0(reg), gpr_bit1(reg), gpr_bit2(reg), tail),
+        IxByte => ix_byte_bits(base, index, gpr_extended(reg), gpr_bit0(reg), gpr_bit1(reg), gpr_bit2(reg), tail),
+        IxOr => ix_or_bits(base, index, gpr_extended(reg), gpr_bit0(reg), gpr_bit1(reg), gpr_bit2(reg), tail),
+    }
+}
+
+theorem indexed_word_load_decodes(load: IndexedWordLoad, tail: List<BitVec(8)>):
+    DecodesAs(indexed_word_load_bytes(load), tail, IxWord.sq(load.base, load.index, load.destination.sq()))
+{ IxWord.sq_decodes(load.base, load.index, load.destination, tail) }
+theorem indexed_byte_load_decodes(load: IndexedByteLoad, tail: List<BitVec(8)>):
+    DecodesAs(indexed_byte_load_bytes(load), tail, IxByte.sq(load.base, load.index, load.destination.sq()))
+{ IxByte.sq_decodes(load.base, load.index, load.destination, tail) }
+theorem indexed_or_decodes(op: IndexedOr, tail: List<BitVec(8)>):
+    DecodesAs(op.bytes(), tail, IxOr.sq(op.base, op.index, op.source.sq()))
+{ IxOr.sq_decodes(op.base, op.index, op.source, tail) }
+
+// ---------------------------------------------------------------------------
+// RIP-relative LEA, the RSP-relative stack slots, and control.
+
+fn lea_rip_bits(reg_ext, reg0, reg1, reg2: Bool, displacement: BitVec(32)) → List<BitVec(8)> {
+    Cons(byte_from_fields(False, False, reg_ext, True, False, False, True, False), Cons(BitVec::ofNat(0x8d),
+        Cons(byte_from_fields(True, False, True, reg0, reg1, reg2, False, False), rel32_bytes(displacement))))
+}
+theorem lea_rip_bits_decode(reg_ext, reg0, reg1, reg2: Bool, displacement: BitVec(32), tail: List<BitVec(8)>):
+    DecodesAs(lea_rip_bits(reg_ext, reg0, reg1, reg2, displacement), tail,
+        SqLea(SqS64, sq_gpr_of(reg_ext, reg0, reg1, reg2), SqRipRel(sq_disp32_of(rel32_bytes(displacement).append(tail).take(4)))))
+{ match reg_ext { _ => refl } }
+theorem lea_rip_decodes(lea: LeaRip, tail: List<BitVec(8)>):
+    DecodesAs(lea_rip_bytes(lea), tail, SqLea(SqS64, lea.destination.sq(), SqRipRel(sq_rel_disp32(lea.displacement))))
+{
+    rewrite sym(Gpr::sq_of_bits(lea.destination)), sym(sq_rel_disp32_take(lea.displacement, tail));
+    lea_rip_bits_decode(gpr_extended(lea.destination), gpr_bit0(lea.destination), gpr_bit1(lea.destination), gpr_bit2(lea.destination),
+        lea.displacement, tail)
+}
+
+fn sq_stack_address(displacement: BitVec(64)) → SqAddress { SqMem(Some(Rsp.sq()), None, BitVec::ofNat(0), displacement) }
+fn sq_stack_move(spill: Bool, reg: BitVec(4), displacement: BitVec(64)) → SqX86Instr {
+    match spill {
+        True => SqMov(SqS64, SqRmMem(sq_stack_address(displacement)), SqRmReg(reg)),
+        False => SqMov(SqS64, SqRmReg(reg), SqRmMem(sq_stack_address(displacement))),
+    }
+}
+fn stack_opcode(spill: Bool) → Nat { match spill { True => 0x89, False => 0x8b } }
+fn stack_bits(spill, reg_ext, reg0, reg1, reg2: Bool, offset: BitVec(8)) → List<BitVec(8)> {
+    [byte_from_fields(False, False, reg_ext, True, False, False, True, False), BitVec::ofNat(stack_opcode(spill)),
+     byte_from_fields(False, False, True, reg0, reg1, reg2, True, False), BitVec::ofNat(0x24), offset]
+}
+fn stack_far_bits(spill, reg_ext, reg0, reg1, reg2: Bool, offset: BitVec(32)) → List<BitVec(8)> {
+    Cons(byte_from_fields(False, False, reg_ext, True, False, False, True, False), Cons(BitVec::ofNat(stack_opcode(spill)),
+        Cons(byte_from_fields(False, False, True, reg0, reg1, reg2, False, True), Cons(BitVec::ofNat(0x24), rel32_bytes(offset)))))
+}
+theorem stack_bits_decode(spill, reg_ext, reg0, reg1, reg2: Bool, offset: BitVec(8), tail: List<BitVec(8)>):
+    DecodesAs(stack_bits(spill, reg_ext, reg0, reg1, reg2, offset), tail, sq_stack_move(spill, sq_gpr_of(reg_ext, reg0, reg1, reg2), offset.sresize(64)))
+{ match spill { _ => match reg_ext { _ => refl } } }
+theorem stack_far_bits_decode(spill, reg_ext, reg0, reg1, reg2: Bool, offset: BitVec(32), tail: List<BitVec(8)>):
+    DecodesAs(stack_far_bits(spill, reg_ext, reg0, reg1, reg2, offset), tail,
+        sq_stack_move(spill, sq_gpr_of(reg_ext, reg0, reg1, reg2), sq_disp32_of(rel32_bytes(offset).append(tail).take(4))))
+{ match spill { _ => match reg_ext { _ => refl } } }
+
+fn StackForm::sq(self form: StackForm) → SqX86Instr {
+    match form {
+        SpillWord(store) => sq_stack_move(True, store.source.sq(), store.offset.sresize(64)),
+        ReloadWord(load) => sq_stack_move(False, load.destination.sq(), load.offset.sresize(64)),
+        SpillFar(store) => sq_stack_move(True, store.source.sq(), sq_rel_disp32(store.offset)),
+        ReloadFar(load) => sq_stack_move(False, load.destination.sq(), sq_rel_disp32(load.offset)),
+        CallNear(displacement) => SqCall(sq_rel32(displacement)),
+        ReturnNear => SqRet(BitVec::ofNat(0)),
+    }
+}
+
+theorem stack_word_decodes(spill: Bool, register: Gpr, offset: BitVec(8), tail: List<BitVec(8)>):
+    DecodesAs(stack_operand_bytes(stack_opcode(spill), register, offset), tail, sq_stack_move(spill, register.sq(), offset.sresize(64)))
+{
+    rewrite sym(Gpr::sq_of_bits(register));
+    stack_bits_decode(spill, gpr_extended(register), gpr_bit0(register), gpr_bit1(register), gpr_bit2(register), offset, tail)
+}
+theorem stack_far_decodes(spill: Bool, register: Gpr, offset: BitVec(32), tail: List<BitVec(8)>):
+    DecodesAs(stack_far_bytes(stack_opcode(spill), register, offset), tail, sq_stack_move(spill, register.sq(), sq_rel_disp32(offset)))
+{
+    rewrite sym(Gpr::sq_of_bits(register)), sym(sq_rel_disp32_take(offset, tail));
+    stack_far_bits_decode(spill, gpr_extended(register), gpr_bit0(register), gpr_bit1(register), gpr_bit2(register), offset, tail)
+}
+theorem call_near_decodes(displacement: BitVec(32), tail: List<BitVec(8)>):
+    DecodesAs(Cons(BitVec::ofNat(0xe8), rel32_bytes(displacement)), tail, SqCall(sq_rel32(displacement)))
+{ rewrite sym(sq_rel32_take(displacement, tail)); refl }
+
+theorem StackForm::sq_decodes(self form: StackForm, tail: List<BitVec(8)>): DecodesAs(form.bytes(), tail, form.sq()) {
+    match form {
+        SpillWord(store) => stack_word_decodes(True, store.source, store.offset, tail),
+        ReloadWord(load) => stack_word_decodes(False, load.destination, load.offset, tail),
+        SpillFar(store) => stack_far_decodes(True, store.source, store.offset, tail),
+        ReloadFar(load) => stack_far_decodes(False, load.destination, load.offset, tail),
+        CallNear(displacement) => call_near_decodes(displacement, tail),
+        ReturnNear => refl,
+    }
+}
+
+fn ShortControl::sq(self control: ShortControl) → SqX86Instr {
+    match control { JumpIf(cc, displacement) => SqJcc(cc.sq(), sq_imm8(displacement)), Jump(displacement) => SqJmp(sq_imm8(displacement)) }
+}
+theorem ShortControl::sq_decodes(self control: ShortControl, tail: List<BitVec(8)>): DecodesAs(short_control_bytes(control), tail, control.sq()) {
+    match control { JumpIf(cc, _) => match cc { _ => refl }, Jump(_) => refl }
+}
+fn NearControl::sq(self control: NearControl) → SqX86Instr {
+    match control { JumpIfNear(cc, displacement) => SqJcc(cc.sq(), sq_rel32(displacement)), JumpNear(displacement) => SqJmp(sq_rel32(displacement)) }
+}
+theorem jump_if_near_decodes(cc: ConditionCode, displacement: BitVec(32), tail: List<BitVec(8)>):
+    DecodesAs(near_control_bytes(JumpIfNear(cc, displacement)), tail, SqJcc(cc.sq(), sq_rel32(displacement)))
+{ rewrite sym(sq_rel32_take(displacement, tail)); match cc { _ => refl } }
+theorem jump_near_decodes(displacement: BitVec(32), tail: List<BitVec(8)>):
+    DecodesAs(near_control_bytes(JumpNear(displacement)), tail, SqJmp(sq_rel32(displacement)))
+{ rewrite sym(sq_rel32_take(displacement, tail)); refl }
+theorem NearControl::sq_decodes(self control: NearControl, tail: List<BitVec(8)>): DecodesAs(near_control_bytes(control), tail, control.sq()) {
+    match control { JumpIfNear(cc, displacement) => jump_if_near_decodes(cc, displacement, tail), JumpNear(displacement) => jump_near_decodes(displacement, tail) }
+}
+
+// ---------------------------------------------------------------------------
+// Every instruction form, by the leaves above.
+
+theorem Instruction::sq_decodes(self instruction: Instruction, tail: List<BitVec(8)>):
+    DecodesAs(canonical_bytes(instruction), tail, instruction.sq())
+{
+    match instruction {
+        MovRR(d, s) => RrMov.sq_decodes(d, s, tail),
+        MovRI(d, v) => mov_ri_decodes(d, v, tail),
+        AddRR(d, s) => RrAdd.sq_decodes(d, s, tail),
+        SubRR(d, s) => RrSub.sq_decodes(d, s, tail),
+        AndRR(d, s) => RrAnd.sq_decodes(d, s, tail),
+        OrRR(d, s) => RrOr.sq_decodes(d, s, tail),
+        XorRR(d, s) => RrXor.sq_decodes(d, s, tail),
+        CmpRR(l, r) => RrCmp.sq_decodes(l, r, tail),
+        SetBelow(d) => setcc_decodes(B, d, tail),
+        SetLess(d) => setcc_decodes(L, d, tail),
+        SetEqual(d) => setcc_decodes(E, d, tail),
+        TestRR(l, r) => RrTest.sq_decodes(l, r, tail),
+        Not64(d) => not64_decodes(d, tail),
+        LogicRI8(op, d, v) => logic_ri8_decodes(op, d, v, tail),
+        LogicRI32(op, d, v) => logic_ri32_decodes(op, d, v, tail),
+        AddRI8(d, v) => add_ri8_decodes(d, v, tail),
+        AddRI32(d, v) => add_ri32_decodes(d, v, tail),
+        ShiftOne(op, d) => shift_one_decodes(op, d, tail),
+        ShiftImm(op, d, v) => shift_imm_decodes(op, d, v, tail),
+        Bswap32(d) => bswap32_decodes(d, tail),
+        CmpRI8(l, v) => cmp_ri8_decodes(l, v, tail),
+        CmpRI32(l, v) => cmp_ri32_decodes(l, v, tail),
+        MovRI32(d, v) => mov_ri32_decodes(d, v, tail),
+        MovSelf32(d) => mov_self32_decodes(d, tail),
+        RorRI32(d, v) => ror_ri32_decodes(d, v, tail),
+        ImulRR(d, s) => RrImul.sq_decodes(s, d, tail),
+        MulR(s) => mul_decodes(s, tail),
+        DivR(s) => div_decodes(s, tail),
+        ShiftCl(op, d) => shift_cl_decodes(op, d, tail),
+        BitCount(op, d, s) => RrBitCount(op).sq_decodes(s, d, tail),
+        Endbr64 => refl,
+        Lea(d, address) => lea_decodes(d, address, tail),
+        Cmov(cc, d, s) => RrCmov(cc).sq_decodes(s, d, tail),
+        Alu32Low(op, d, s) => alu32_low_decodes(op, d, s, tail),
+        MovRI32Low(d, v) => mov_ri32_low_decodes(d, v, tail),
+        TestRI32(l, v) => test_ri32_decodes(l, v, tail),
+        Test32RI(l, v) => test32_ri_decodes(l, v, tail),
+        TestRI8(l, v) => test_ri8_decodes(l, v, tail),
+        ExtendRex(kind, wide, d, s) => RrExtend(kind, wide).sq_decodes(s, d, tail),
+        ExtendLow(kind, d, s) => extend_low_decodes(kind, d, s, tail),
+        Movsxd(d, s) => RrMovsxd.sq_decodes(s, d, tail),
+        Alu32Rex(op, d, s) => match op {
+            Mov32 => alu32_rex_mov_decodes(d, s, tail),
+            Add32 => RrAlu32(Add32).sq_decodes(d, s, tail),
+            Sub32 => RrAlu32(Sub32).sq_decodes(d, s, tail),
+            And32 => RrAlu32(And32).sq_decodes(d, s, tail),
+            Or32 => RrAlu32(Or32).sq_decodes(d, s, tail),
+            Xor32 => RrAlu32(Xor32).sq_decodes(d, s, tail),
+            Cmp32 => RrAlu32(Cmp32).sq_decodes(d, s, tail),
+            Test32 => RrAlu32(Test32).sq_decodes(d, s, tail),
+        },
+        Nop(form) => nop_decodes(form, tail),
+        Alu32RI8(op, d, v) => alu32_ri8_decodes(op, d, v, tail),
+        Alu32RI32(op, d, v) => alu32_ri32_decodes(op, d, v, tail),
+        Shift32(op, d, count) => shift32_decodes(op, d, count, tail),
+        Unary32(op, d) => unary32_decodes(op, d, tail),
+        Byte8RR(op, operands) => match operands {
+            R32LowPair(rm, reg) => byte8_low_decodes(op, rm, reg, tail),
+            R32RexPair(rm, reg) => RrByte8(op).sq_decodes(rm, reg, tail),
+        },
+        CmpR8I(l, v) => cmp_r8i_decodes(l, v, tail),
+        Imul32RI(operands, v) => imul32_ri_decodes(operands, v, tail),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Every step form. SYSCALL is not in the generated model's decoder, and a
+// store through RSP, RBP, R12 or R13 is not `MemoryStore::encodable`: those
+// read as `None`, and every other form decodes as its table entry.
+
+fn EmittedInstruction::sq(self emitted: EmittedInstruction) → SqX86Instr {
+    match emitted {
+        EmitOrdinary(instruction) => instruction.sq(),
+        EmitLoad(load) => LoadByte.sq(load.base, load.destination.sq()),
+        EmitWordLoad(load) => LoadWord.sq(load.base, load.destination.sq()),
+        EmitLeaRip(lea) => SqLea(SqS64, lea.destination.sq(), SqRipRel(sq_rel_disp32(lea.displacement))),
+        EmitIndexedWordLoad(load) => IxWord.sq(load.base, load.index, load.destination.sq()),
+        EmitIndexedByteLoad(load) => IxByte.sq(load.base, load.index, load.destination.sq()),
+        EmitDwordLoad(load) => LoadDword.sq(load.base, load.destination.sq()),
+        EmitShort(control) => control.sq(),
+        EmitNear(control) => control.sq(),
+        EmitMemory(form) => form.sq(),
+    }
+}
+
+theorem EmittedInstruction::sq_decodes(self emitted: EmittedInstruction, tail: List<BitVec(8)>):
+    DecodesAs(emitted_bytes(emitted), tail, emitted.sq())
+{
+    match emitted {
+        EmitOrdinary(instruction) => instruction.sq_decodes(tail),
+        EmitLoad(load) => byte_load_decodes(load, tail),
+        EmitWordLoad(load) => word_load_decodes(load, tail),
+        EmitLeaRip(lea) => lea_rip_decodes(lea, tail),
+        EmitIndexedWordLoad(load) => indexed_word_load_decodes(load, tail),
+        EmitIndexedByteLoad(load) => indexed_byte_load_decodes(load, tail),
+        EmitDwordLoad(load) => dword_load_decodes(load, tail),
+        EmitShort(control) => control.sq_decodes(tail),
+        EmitNear(control) => control.sq_decodes(tail),
+        EmitMemory(form) => form.sq_decodes(tail),
+    }
+}
+
+fn StosWidth::sq(self width: StosWidth) → SqSize { match width { StosD => SqS32, StosQ => SqS64 } }
+
+// The table for an encodable store.
+fn MemoryStore::sq(self store: MemoryStore) → SqX86Instr {
+    match store {
+        OrIndexed(op) => IxOr.sq(op.base, op.index, op.source.sq()),
+        StoreWord(word) => StoreWordAt.sq(word.base, word.source.sq()),
+        StoreByte(byte) => StoreByteAt.sq(byte.base, byte.source.sq()),
+        StoreDword(dword) => StoreDwordAt.sq(dword.base, dword.source.sq()),
+        RepStos(width) => SqStringOp(SqSTOS, width.sq(), SqRepE, False, None),
+    }
+}
+
+theorem MemoryStore::sq_decodes(self store: MemoryStore, tail: List<BitVec(8)>, encodable: store.encodable() = True):
+    DecodesAs(memory_store_bytes(store), tail, store.sq())
+{
+    match store {
+        OrIndexed(op) => indexed_or_decodes(op, tail),
+        StoreWord(word) => word_store_decodes(word, tail, encodable),
+        StoreByte(byte) => byte_store_decodes(byte, tail, encodable),
+        StoreDword(dword) => dword_store_decodes(dword, tail, encodable),
+        RepStos(width) => match width { _ => refl },
+    }
+}
+
+fn StepForm::sq(self form: StepForm) → Option<SqX86Instr> {
+    match form {
+        FormEmitted(emitted) => Some(emitted.sq()),
+        FormStore(store) => match store.encodable() { True => Some(store.sq()), False => None },
+        FormSyscall => None,
+        FormStack(stack) => Some(stack.sq()),
+    }
+}
+
+// The census: every form the generated model reads decodes, from its
+// canonical bytes and whatever follows them, as its table entry.
+theorem StepForm::sq_decodes(self form: StepForm, instruction: SqX86Instr, tail: List<BitVec(8)>, read: form.sq() = Some(instruction)):
+    DecodesAs(step_form_bytes(form), tail, instruction)
+{
+    match form {
+        FormEmitted(emitted) => { cases read; emitted.sq_decodes(tail) },
+        FormStore(store) => match encodable: store.encodable() {
+            True => { cases read; store.sq_decodes(tail, encodable) },
+            False => absurd(read),
+        },
+        FormSyscall => absurd(read),
+        FormStack(stack) => { cases read; stack.sq_decodes(tail) },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Every form fits the generated model's fifteen-byte fetch.
+
+theorem rex_if_fits(needs: Bool, rex: BitVec(8), body: List<BitVec(8)>, n: Nat, small: body.len() <= n):
+    rex_if(needs, rex, body).len() <= Succ(n)
+{
+    match needs { True => omega(small), False => omega(small) }
+}
+
+theorem MemoryForm::body_fits(self form: MemoryForm): form.body().len() <= 14 {
+    match form {
+        ByteRead(_, _, address) => match address { AtBase(_) => trivial, AtLea(lea) => match lea { _ => trivial } },
+        CompareByteReg(address, _) => match address { AtBase(_) => trivial, AtLea(lea) => match lea { _ => trivial } },
+        CompareByteImm(address, _) => match address { AtBase(_) => trivial, AtLea(lea) => match lea { _ => trivial } },
+    }
+}
+
+theorem load_bits_fits(shape: LoadShape, base: Gpr, reg_ext, reg0, reg1, reg2: Bool):
+    load_bits(shape, base, reg_ext, reg0, reg1, reg2).len() <= 15
+{
+    match shape { _ => match base { _ => trivial } }
+}
+
+theorem StepForm::fits(self form: StepForm): step_form_bytes(form).len() <= 15 {
+    match form {
+        FormEmitted(emitted) => match emitted {
+            EmitOrdinary(instruction) => { rewrite canonical_bytes_length(instruction); canonical_length_valid(instruction).right },
+            EmitLoad(load) => load_bits_fits(LoadByte, load.base, gpr_extended(load.destination),
+                gpr_bit0(load.destination), gpr_bit1(load.destination), gpr_bit2(load.destination)),
+            EmitWordLoad(load) => load_bits_fits(LoadWord, load.base, gpr_extended(load.destination),
+                gpr_bit0(load.destination), gpr_bit1(load.destination), gpr_bit2(load.destination)),
+            EmitLeaRip(_) => trivial,
+            EmitIndexedWordLoad(_) => trivial,
+            EmitIndexedByteLoad(_) => trivial,
+            EmitDwordLoad(load) => load_bits_fits(LoadDword, load.base, gpr_extended(load.destination),
+                gpr_bit0(load.destination), gpr_bit1(load.destination), gpr_bit2(load.destination)),
+            EmitShort(control) => match control { _ => trivial },
+            EmitNear(control) => match control { _ => trivial },
+            EmitMemory(form) => rex_if_fits(form.needs(), form.rex(), form.body(), 14, form.body_fits()),
+        },
+        FormStore(store) => match store { RepStos(width) => match width { _ => trivial }, _ => trivial },
+        FormSyscall => trivial,
+        FormStack(stack) => match stack { _ => trivial },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The bridge: from a state whose code agrees with Heather's, where Heather
+// can fetch a form at RIP, the generated step is the generated execution of
+// the form's table entry. A form's simulation is then a statement about
+// `sq_execute_with` alone.
+
+theorem sq_step_of_decodes<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>,
+    memory: Mh, cpu: SqX86Cpu, u: SqEflags, s: SqX86Machine<G, M, P, X>, agree: sq_code_agrees(ops, access, memory, s),
+    instruction: SqX86Instr, bytes: List<BitVec(8)>, fits: bytes.len() <= 15,
+    reads: ReadableBytes(access, memory, bytes, s.rip), decodes: (tail: List<BitVec(8)>) → DecodesAs(bytes, tail, instruction)):
+    sq_step_with(ops, cpu, u, s) = sq_execute_with(ops, cpu, u, instruction, bytes.len(), s)
+{
+    match bytes {
+        Nil => absurd(decodes(Nil)),
+        Cons(first, more) => sq_step_decoded(ops, access, memory, cpu, u, s, agree, first, more, 15 - Succ(more.len()),
+            omega(fits), reads, instruction, Succ(more.len()), decodes),
+    }
+}
+
+theorem StepForm::sq_step<Mh, G, M, P, X>(self form: StepForm, instruction: SqX86Instr, read: form.sq() = Some(instruction),
+    ops: SqX86Storage<G, M, P, X>, access: FetchAccess<Mh>, memory: Mh, cpu: SqX86Cpu, u: SqEflags,
+    s: SqX86Machine<G, M, P, X>, agree: sq_code_agrees(ops, access, memory, s),
+    reads: ReadableBytes(access, memory, step_form_bytes(form), s.rip)):
+    sq_step_with(ops, cpu, u, s) = sq_execute_with(ops, cpu, u, instruction, step_form_bytes(form).len(), s)
+{
+    sq_step_of_decodes(ops, access, memory, cpu, u, s, agree, instruction, step_form_bytes(form), form.fits(), reads,
+        λ tail => form.sq_decodes(instruction, tail, read))
+}
+
+// What is left of a form's obligation once it is decoded: its table entry,
+// executed by the generated model from any agreeing state, reaches a state
+// agreeing with Heather's.
+fn ExecuteMatched<Mh, G, M, P, X>(ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, access: FetchAccess<Mh>,
+    data: ByteReadAccess<Mh>, instruction: SqX86Instr, length: Nat, before, after: MachineState<Mh>) → Type
+{
+    (s: SqX86Machine<G, M, P, X>) → SqAgree<Mh, G, M, P, X>(ops, access, data, before, s) → (u: SqEflags) →
+        Exists<SqX86Machine<G, M, P, X>>(λ next =>
+            sq_execute_with(ops, cpu, u, instruction, length, s) = SqNext(next) ∧ SqAgree<Mh, G, M, P, X>(ops, access, data, after, next))
+}
+
+theorem StepForm::simulated_of_execute<Mh, G, M, P, X>(self form: StepForm, instruction: SqX86Instr,
+    read: form.sq() = Some(instruction), ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, access: FetchAccess<Mh>,
+    data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>,
+    execute: (before, after: MachineState<Mh>) →
+        FetchedFrom(access, before.memory, InstructionBytes(before.rip, step_form_bytes(form))) →
+        MachineStep(access, data, writes, before, after) →
+        ExecuteMatched<Mh, G, M, P, X>(ops, cpu, access, data, instruction, step_form_bytes(form).len(), before, after)):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, form)
+{
+    λ before after fetched step s agree u => {
+        let matched = execute(before, after, fetched, step, s, agree, u);
+        let reads: ReadableBytes(access, before.memory, step_form_bytes(form), s.rip) =
+            j(sym(agree.rip), λ x _ => ReadableBytes(access, before.memory, step_form_bytes(form), x), fetched.reads);
+        let stepped = form.sq_step(instruction, read, ops, access, before.memory, cpu, u, s, agree.code, reads);
+        Exists(matched.witness, And(trans(stepped, matched.proof.left), matched.proof.right))
+    }
+}

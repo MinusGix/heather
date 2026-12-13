@@ -62,7 +62,12 @@ tests/x86*Cases*Script.sml ──parse_cases.py──▶ cases.json ──gen_re
   `x86_sim_runs.hthr` is where they lead: every run of Heather's machine
   (`MachineRuns`, `MachineSteps`) is a run of the generated one from any
   agreeing state (`machine_runs_simulated`), given that each step form but
-  SYSCALL is simulated (`FormSimulated`). They live here
+  SYSCALL is simulated (`FormSimulated`). `x86_sim_decode.hthr` is the
+  decode census: a table (`StepForm::sq`) of what the generated decoder
+  reads each form as, proved for every form at every register, immediate
+  and following bytes (`StepForm::sq_decodes`), and the bridge that leaves
+  a form's `FormSimulated` as a statement about the generated execution of
+  its table entry alone (`StepForm::simulated_of_execute`). They live here
   because nothing in `lib/` imports the generated models; `run check x86`
   checks them.
 
