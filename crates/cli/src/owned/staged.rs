@@ -1028,7 +1028,7 @@ impl Gen<'_> {
                 let inner_slots = format!("frame_room({m}.frame, {slots})");
                 let (tp, pass, _) = self.framed(&ni, inner, sp, &xi, &inner_slots, None, Some(&e))?;
                 let opened = format!("input_file(word_ports(typed_ids({outputs})), ({os}).registers)");
-                let proof = format!("Body::emit_by_loop_of({inputs}, {parameters}, {ni}(), {outputs}, {c}, {}, {m}, {moves}.get_some(trivial), {tk}, \
+                let proof = format!("Body::emit_by_loop_of({inputs}, {parameters}, {ni}(), {outputs}, {c}, {}, {m}, {moves}.get_some(trivial), refl, {tk}, \
                     {taken}.get_some(trivial), {os}, {outs}.get_some(trivial), {en}, {entry}.get_some(trivial), {pass}, {tp}(), {opened}.get(trivial), \
                     {opened}.get_some(trivial))", args(x));
                 let out = format!("FEmitted({}, {f})", self.emitted(s));
