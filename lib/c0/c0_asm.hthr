@@ -147,7 +147,7 @@ theorem site_runs_c0_if_nz<M>(site: Site<M>, fits: FillsFit(site.program, no_fil
         let u_res: site.Resident(u.memory) = j(sym(ran.right.right), λ m _ => site.Resident(m), resident);
         let stepped = test.steps<M>(s);
         let jstep = site.jcc_item_steps(fits, branch_k, tested, 0, True, E, else_name, branch_at,
-            prog_len(yes_end) + 2, else_lands, u, u_rip, u_res, test.jcc_reads(s));
+            prog_len(yes_end) + 2, Inl(else_lands), u, u_rip, u_res, test.jcc_reads(s));
         let v = jcc_after(asm_labels(site.program), prog_len(tested), True, E, else_name, u);
         let entry = fetched_steps_trans(site.fetch, site.data, s, u, v, ran.left,
             fetched_steps_one(site.fetch, site.data, u, v, jstep.left));
@@ -404,7 +404,7 @@ theorem site_c0_while_exit<M>(site: Site<M>, fits: FillsFit(site.program, no_fil
         let u_res: site.Resident(u.memory) = j(sym(ran.right.right), λ m _ => site.Resident(m), resident);
         let stepped = test.steps<M>(s);
         let jstep = site.jcc_item_steps(fits, branch_k, tested, 0, True, E, exit_name, branch_at,
-            exit_off, exit_lands, u, u_rip, u_res, test.jcc_reads(s));
+            exit_off, Inl(exit_lands), u, u_rip, u_res, test.jcc_reads(s));
         let v = jcc_after(asm_labels(site.program), prog_len(tested), True, E, exit_name, u);
         let entry = fetched_steps_trans(site.fetch, site.data, s, u, v, ran.left,
             fetched_steps_one(site.fetch, site.data, u, v, jstep.left));
@@ -453,7 +453,7 @@ theorem site_c0_while_enter<M>(site: Site<M>, fits: FillsFit(site.program, no_fi
         let u_res: site.Resident(u.memory) = j(sym(ran.right.right), λ m _ => site.Resident(m), resident);
         let stepped = test.steps<M>(s);
         let jstep = site.jcc_item_steps(fits, branch_k, tested, 0, True, E, exit_name, branch_at,
-            exit_off, exit_lands, u, u_rip, u_res, test.jcc_reads(s));
+            exit_off, Inl(exit_lands), u, u_rip, u_res, test.jcc_reads(s));
         let v = jcc_after(asm_labels(site.program), prog_len(tested), True, E, exit_name, u);
         let entry = fetched_steps_trans(site.fetch, site.data, s, u, v, ran.left,
             fetched_steps_one(site.fetch, site.data, u, v, jstep.left));

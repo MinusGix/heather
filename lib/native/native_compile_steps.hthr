@@ -53,10 +53,10 @@ fn LinuxIo::site<M>(self io: LinuxIo<M>, program: Prog, origin: BitVec(64)) → 
 theorem Prog::lands_jcc(self p: Prog, laid: p.laid_out().IsTrue(), k: Nat, before: Prog, name: Nat, cc: ConditionCode, n: Nat,
     at: asm_back(p, k) = At(before, name, Jcc(cc, Succ(n))), label_k: Nat, label: Prog, item: Asm,
     label_at: asm_back(p, label_k) = At(label, Succ(n), item)):
-    JumpsForward(prog_len(before), 6, asm_jump_of(asm_labels(p), prog_len(before), Jcc(cc, Succ(n))), prog_len(label)) {
+    RelativeLands(prog_len(before), 6, asm_jump_of(asm_labels(p), prog_len(before), Jcc(cc, Succ(n))), prog_len(label)) {
     let lands = jcc_lands(asm_labels(p), k, p, before, name, cc, Succ(n), p.laid_out_lands(laid), at);
     j(label_target(label_k, p, label, n, item, p.laid_out_unique(laid), label_at),
-        λ to _ => JumpsForward(prog_len(before), 6, asm_jump_of(asm_labels(p), prog_len(before), Jcc(cc, Succ(n))), to), lands)
+        λ to _ => RelativeLands(prog_len(before), 6, asm_jump_of(asm_labels(p), prog_len(before), Jcc(cc, Succ(n))), to), lands)
 }
 
 // A JMP to label `Succ(n)`, ahead or behind.
@@ -167,7 +167,7 @@ theorem LinuxIo::goes_after<M>(self io: LinuxIo<M>, program: Prog, origin: BitVe
 // A JCC that lands ahead, each way to what goes from there.
 theorem LinuxIo::goes_jcc<M>(self io: LinuxIo<M>, program: Prog, origin: BitVec(64), fits: FillsFit(program, no_fills()), k: Nat,
     before: Prog, name: Nat, cc: ConditionCode, target: Nat, at: asm_back(program, k) = At(before, name, Jcc(cc, target)),
-    landing: Nat, lands: JumpsForward(prog_len(before), 6, asm_jump_of(asm_labels(program), prog_len(before), Jcc(cc, target)), landing),
+    landing: Nat, lands: RelativeLands(prog_len(before), 6, asm_jump_of(asm_labels(program), prog_len(before), Jcc(cc, target)), landing),
     t: ITree<BitVec(64)>(Events::linux()), pre: Gprs → Flags → M → Type,
     taken: io.site(program, origin).Goes(io, landing, t,
         λ (u: MachineState<M>) => pre(u.gprs, u.flags, u.memory) ∧ condition_holds(cc, u.flags) = True),
@@ -187,7 +187,7 @@ theorem LinuxIo::goes_jcc<M>(self io: LinuxIo<M>, program: Prog, origin: BitVec(
                 True => taken(u,
                     trans(near_if_taken_rip(cc, displacement, s, yes),
                         trans(cong_fn<BitVec(64), BitVec(64)>(λ address => near_branch_target(address, 6, displacement), here),
-                            jumps_forward(origin, prog_len(before), 6, displacement, landing, lands))),
+                            relative_lands_target(origin, prog_len(before), 6, displacement, landing, lands))),
                     resident, ⟨holds.left, yes⟩),
                 False => fall(u, trans(near_if_not_taken_rip(cc, displacement, s, yes), site.rip_after(s, prog_len(before), 6, here)),
                     resident, ⟨holds.left, yes⟩),

@@ -262,7 +262,8 @@ theorem LabelTable::item_lands_by(self t: LabelTable, whole: Prog, here: Nat, it
     match item {
         Jcc(cc, target) => match target {
             Zero => λ _ no => false_elim(no),
-            Succ(k) => λ lands has => j(sym(at(k, has)), λ x _ => asm_item_lands(λ _ => x, here, 6, Jcc(cc, k + 1), x).IsTrue(), lands),
+            Succ(k) => λ lands has => j(sym(at(k, has)), λ x _ =>
+                (asm_item_lands(λ _ => x, here, 6, Jcc(cc, k + 1), x) || asm_item_lands_back(λ _ => x, here, 6, Jcc(cc, k + 1), x)).IsTrue(), lands),
         },
         Jmp(target) => match target {
             Zero => λ _ no => false_elim(no),
@@ -276,7 +277,8 @@ theorem LabelTable::item_lands_by(self t: LabelTable, whole: Prog, here: Nat, it
         },
         JccShort(cc, target) => match target {
             Zero => λ _ no => false_elim(no),
-            Succ(k) => λ lands has => j(sym(at(k, has)), λ x _ => asm_short_lands(λ _ => x, here, JccShort(cc, k + 1), x).IsTrue(), lands),
+            Succ(k) => λ lands has => j(sym(at(k, has)), λ x _ =>
+                (asm_short_lands(λ _ => x, here, JccShort(cc, k + 1), x) || asm_short_lands_back(λ _ => x, here, JccShort(cc, k + 1), x)).IsTrue(), lands),
         },
         JmpShort(target) => match target {
             Zero => λ _ no => false_elim(no),

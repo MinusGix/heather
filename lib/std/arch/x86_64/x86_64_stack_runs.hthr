@@ -251,7 +251,7 @@ theorem Site::moves_test_on<M>(self site: Site<M>, writes: ByteWrites<M>, fits: 
         λ (s: MachineState<M>) => pre(s.gprs, s.memory) ∧ test.taken(s.gprs) = False, post),
     no: site.Moves(writes, else_to, to, λ (s: MachineState<M>) => pre(s.gprs, s.memory) ∧ test.taken(s.gprs) = True, post)):
     site.Moves(writes, prog_len(start), to, λ (s: MachineState<M>) => pre(s.gprs, s.memory), post) {
-    site.moves_test_by(writes, fits, start, test, else_name, False, test_k, test_at, branch_k, branch_at, else_to, else_lands, to, pre, post, yes, no)
+    site.moves_test_by(writes, fits, start, test, else_name, False, test_k, test_at, branch_k, branch_at, else_to, Inl(else_lands), to, pre, post, yes, no)
 }
 
 // TEST of a register with itself and JE, each way to `to`: falling through
@@ -313,7 +313,7 @@ theorem Site::moves_branch_on<M>(self site: Site<M>, writes: ByteWrites<M>, fits
         λ (s: MachineState<M>) => pre(s.gprs, s.memory) ∧ test.taken(s.gprs) = True, λ (t: MachineState<M>) => post(t.gprs, t.memory))):
     site.Moves(writes, prog_len(start), prog_len(no_end), λ (s: MachineState<M>) => pre(s.gprs, s.memory), λ (t: MachineState<M>) => post(t.gprs, t.memory)) {
     site.moves_branch_by(writes, fits, start, test, else_name, join_name, False, False, yes_end, no_end, test_k, test_at, branch_k, branch_at,
-        jump_k, jump_at, else_lands, join_lands, pre, post, yes, no)
+        jump_k, jump_at, Inl(else_lands), join_lands, pre, post, yes, no)
 }
 
 theorem Site::moves_branch<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()),
