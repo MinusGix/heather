@@ -132,3 +132,13 @@ theorem compare_with_nothing_dying():
 theorem narrow_compare_takes_no_operand(): Equal(32, 2, 0, 1).overwritable() = [] { refl }
 // Arithmetic takes its first operand's register, not its second's.
 theorem add_overwrites_its_first(): Add(64, 2, 0, 1).overwritable() = [0] { refl }
+
+// A three-address sum needs no copy, and an in-place sum keeps its shorter ADD.
+theorem sum_fresh(): code_of(Add(64, 2, 0, 1).lower(Rax, two_words())) = [Lea(Rax, SibPlain(BRdi, Rsi, Times1))] { refl }
+theorem sum_over_right(): code_of(Add(64, 2, 0, 1).lower(Rsi, two_words())) = [AddRR(Rsi, Rdi)] { refl }
+
+fn scaled_file() → File { two_words().know(Scaled(2, 1, Times8)) }
+theorem scaled_over_index(): code_of(Add(64, 3, 0, 2).lower(Rsi, scaled_file())) = [Lea(Rsi, SibPlain(BRdi, Rsi, Times8))] { refl }
+theorem stale_index_refused(): Add(64, 3, 0, 2).lower(Rsi, scaled_file().write(Rsi, None)) = None { refl }
+theorem stack_index_refused(): Add(64, 3, 0, 2).lower(Rsi, in_rdi().write(Rsp, Some(Held(1, Word))).know(Scaled(2, 1, Times4))) = None { refl }
+theorem big_shift_refused(): ShiftLeft(64, 2, 1, 4).fold(two_words()) = None { refl }

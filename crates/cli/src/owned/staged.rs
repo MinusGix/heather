@@ -331,6 +331,12 @@ fn file(r: &mut Reader<'_>) -> Result<String, String> {
             }
             2 => format!("function_ir_lower::Truth({})", r.next()?),
             3 => format!("function_ir_lower::Falsity({})", r.next()?),
+            5 => {
+                let id = r.next()?;
+                let source = r.next()?;
+                let scale = match r.next()? { 0 => "Times1", 1 => "Times2", 2 => "Times4", 3 => "Times8", _ => return Err(bad("scale")) };
+                format!("function_ir_lower::Scaled({id}, {source}, x86_64::{scale})")
+            }
             4 => format!("function_ir_lower::Offset({}, {}, {})", r.next()?, r.next()?, r.next()?),
             _ => return Err(bad("file")),
         });

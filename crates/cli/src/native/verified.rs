@@ -2473,6 +2473,14 @@ pub(crate) fn read_items_with(numbers: &[u64], word: &dyn Fn(u32, u64) -> String
                             let op = *["OpShl", "OpShr", "OpSar"].get(take()? as usize).ok_or_else(bad)?;
                             format!("ShiftCl({op}, {})", gpr(take()?)?)
                         }
+                        29 => {
+                            let d = gpr(take()?)?;
+                            let b = gpr(take()?)?;
+                            let i = gpr(take()?)?;
+                            let scale = *["Times1", "Times2", "Times4", "Times8"].get(take()? as usize).ok_or_else(bad)?;
+                            if matches!(b, "Rbp" | "R13") { return Err(bad()); }
+                            format!("Lea({d}, SibPlain(B{b}, {i}, {scale}))")
+                        }
                         27 => {
                             let op = *["CountTrailing", "CountLeading", "CountOnes"].get(take()? as usize).ok_or_else(bad)?;
                             format!("BitCount({op}, {}, {})", gpr(take()?)?, gpr(take()?)?)

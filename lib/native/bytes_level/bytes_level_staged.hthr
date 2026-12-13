@@ -38,6 +38,7 @@ import function_ir;
 import function_ir_lower;
 import function_ir_lower_structured;
 import function_ir_lower_calls;
+import x86_64;
 import x86_64_asm;
 import x86_64_asm_runs;
 import bool;
@@ -349,6 +350,7 @@ fn Known::spelled(self known: Known) → List<Nat> {
         Constant(id, value) => [0, id, value],
         Compared(id, op, left, right) => [1, id, match op { Below => 0, Less => 1, Same => 2 }, left, right],
         Truth(id) => [2, id],
+        Scaled(id, source, scale) => [5, id, source, scale.shift()],
         Falsity(id) => [3, id],
         Offset(id, base, value) => [4, id, base, value],
     }

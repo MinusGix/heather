@@ -1319,6 +1319,17 @@ fn assemble_prog_numbers(nums: &[u64]) -> Result<Vec<u8>, String> {
                             let s = take_u8(&mut i)?;
                             out.extend_from_slice(&[0xf3, rex_w(s, d), 0x0f, op, modrm(3, d, s)]);
                         }
+                        29 => {
+                            let d = take_u8(&mut i)?;
+                            let base = take_u8(&mut i)?;
+                            let index = take_u8(&mut i)?;
+                            let shift = take_u8(&mut i)?;
+                            if d >= 16 || base >= 16 || base & 7 == 5 || index >= 16 || shift > 3 {
+                                return Err("invalid LEA operand".to_string());
+                            }
+                            let rex = rex_w(base, d) | ((index >> 3) << 1);
+                            out.extend_from_slice(&[rex, 0x8d, modrm(0, d, 4), modrm(shift, index, base)]);
+                        }
                         28 => {
                             // Cmov(cc, d, s): REX.W 0F 40+cc /r
                             let cc = take_u8(&mut i)?;

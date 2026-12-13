@@ -558,6 +558,29 @@ fn plan_value(cx: PlanCx, file: File, i: Instr, id: Nat, after: Reads(), last: B
     }
 }
 
+// Fold only a single-use shift feeding the very next address. The
+// simulated lowering checks both the encoding and source availability.
+fn plan_scale(cx: PlanCx, file: File, i: Instr, id: Nat, rest: List<Instr>, k: Reads()) → Option<Plan> {
+    match rest {
+        Nil => None,
+        Cons(next, tail) => match next {
+            Offset(_, base, index) => match cx.fold && (index.same(id) && !reads_has(plan_after(k, plan_instrs_reads(tail)), id)) {
+                False => None,
+                True => match emit_instrs(cx.saves, Start, file, [i], [Folded], 0) {
+                    None => None,
+                    Some(out) => out.file.sum_address(base, index).map(λ _ => Plan([Folded], out.file)),
+                },
+            },
+            _ => None,
+        },
+    }
+}
+
+fn plan_next(cx: PlanCx, file: File, i: Instr, id: Nat, after: Reads(), rest: List<Instr>, k: Reads()) → Option<Plan> {
+    let scale: Option<Plan> = match i { Compute(node) => match node { ShiftLeft(_, _, _, _) => plan_scale(cx, file, i, id, rest, k), _ => None }, _ => None };
+    match scale { Some(p) => Some(p), None => plan_value(cx, file, i, id, after, rest.is_empty()) }
+}
+
 // A leaf's nodes, `k` read after the leaf. A store's place is read but not
 // used.
 fn plan_instrs(cx: PlanCx, file: File, is: List<Instr>, k: Reads()) → Option<Plan> {
@@ -567,7 +590,7 @@ fn plan_instrs(cx: PlanCx, file: File, is: List<Instr>, k: Reads()) → Option<P
             let after = plan_after(k, plan_instrs_reads(rest));
             let step: Option<Plan> = match i.binds() {
                 None => emit_instrs(cx.saves, Start, file, [i], [Into(Rax)], 0).map(λ (out: Emitted) => Plan([Into(Rax)], out.file)),
-                Some(t) => plan_value(cx, file, i, t.id, after, rest.is_empty()),
+                Some(t) => plan_next(cx, file, i, t.id, after, rest, k),
             };
             match step { None => None, Some(p) => plan_then(p, plan_instrs(cx, p.file, rest, k)) }
         },
