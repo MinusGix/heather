@@ -318,7 +318,8 @@ impl ModulePassMut<'_> {
         let mut clashed: Vec<String> = Vec::new();
         for item in &file.items {
             let Item::Import(imp) = item else { continue };
-            let imp_module = canonical_module_name(&imp.module);
+            let imp_module = crate::names::resolve_relative_module_name(module, &imp.module)
+                .map_err(|msg| ElabError::Elab { msg, span: imp.module_span })?;
             if imp_module == module {
                 return err(
                     format!("a module cannot import itself (`{}`)", surface_module_name(module)),
@@ -349,7 +350,11 @@ impl ModulePassMut<'_> {
                 if imp_module == PRELUDE_MODULE || imp_module == COMMON_MODULE {
                     return err(format!("`{}` is every module's already: a tactic-only import of it adds nothing", imp.module), imp.span);
                 }
-                if file.items.iter().any(|i| matches!(i, Item::Import(o) if !o.tactic && canonical_module_name(&o.module) == imp_module)) {
+                if file.items.iter().any(|i| {
+                    matches!(i, Item::Import(o) if !o.tactic
+                        && crate::names::resolve_relative_module_name(module, &o.module).ok().as_deref()
+                            == Some(imp_module.as_str()))
+                }) {
                     return err(
                         format!("`{}` is imported both for tactics and as an ordinary import: keep one", imp.module),
                         imp.span,
@@ -540,21 +545,26 @@ impl ModulePassMut<'_> {
         for raw_path in heather_syntax::written_paths(src) {
             let mut candidate: &str = &raw_path;
             loop {
-                let canon = canonical_module_name(candidate);
-                if !canon.contains('/') && scope.imports.iter().any(|i| i.short_qualifier() == canon) {
-                    break;
-                }
-                if canon != module && self.names.has_module(&canon) {
-                    if !(self.names.is_pkg_private_module(&canon)
-                        && crate::names::package_of(&canon) != crate::names::package_of(module))
-                        && !scope.imports_module(&canon)
-                        // A path to a tactic-only import is read inside a `by`.
-                        && !scope.tactics.contains(&canon)
-                        && !scope.paths.contains(&canon)
+                if let Some(canon) = crate::names::resolve_relative_prefix(module, candidate) {
+                    if !candidate.contains("::")
+                        && candidate != "self"
+                        && candidate != "super"
+                        && scope.imports.iter().any(|i| i.short_qualifier() == canon)
                     {
-                        scope.paths.push(canon);
+                        break;
                     }
-                    break;
+                    if canon != module && self.names.has_module(&canon) {
+                        if !(self.names.is_pkg_private_module(&canon)
+                            && crate::names::package_of(&canon) != crate::names::package_of(module))
+                            && !scope.imports_module(&canon)
+                            // A path to a tactic-only import is read inside a `by`.
+                            && !scope.tactics.contains(&canon)
+                            && !scope.paths.contains(&canon)
+                        {
+                            scope.paths.push(canon);
+                        }
+                        break;
+                    }
                 }
                 match candidate.rsplit_once("::") {
                     Some((shorter, _)) => candidate = shorter,

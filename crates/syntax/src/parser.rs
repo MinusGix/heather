@@ -2902,6 +2902,34 @@ impl Parser {
                 span: module_span,
             });
         }
+        // Validate relative path segments (`self::` / `super::`,
+        // issues/package-relative-imports.md): `self` cannot stand alone and
+        // neither `self` nor `super` may appear after an ordinary segment or
+        // after `self::`.
+        if module == "self" {
+            return Err(ParseError {
+                msg: "a module cannot import `self`: to import a child submodule, write `import self::<sub>;`".into(),
+                span: module_span,
+            });
+        }
+        {
+            let segs: Vec<&str> = module.split("::").collect();
+            let tail_start = if segs[0] == "self" {
+                1
+            } else if segs[0] == "super" {
+                segs.iter().take_while(|&&s| s == "super").count()
+            } else {
+                0
+            };
+            if let Some(&bad) = segs[tail_start..].iter().find(|&&s| s == "self" || s == "super") {
+                return Err(ParseError {
+                    msg: format!(
+                        "relative segment `{bad}` is only allowed at the start of a module path (`{module}`)"
+                    ),
+                    span: module_span,
+                });
+            }
+        }
         let mut listed = Vec::new();
         if matches!(self.peek(), TokKind::ColonColon) {
             self.bump();
@@ -12255,6 +12283,47 @@ mod tests {
         // Formatter keeps `pkg module;` and `priv`/`pkg` clean and idempotent.
         let formatted = crate::fmt::format_source(src);
         assert_eq!(crate::fmt::format_source(&formatted), formatted);
+    }
+
+    #[test]
+    fn relative_import_paths_parse_and_validate() {
+        let src = "\
+import self::sub;
+import super;
+import super::sib as s;
+import super::super::asm::{emit};
+export import self::sub;
+export super::sib::{T};
+import super::tactics for tactics;
+fn f() -> Nat { 0 }
+";
+        let file = parse_file(src).expect("valid relative imports parse");
+        let imps = leading_imports(src);
+        let mods: Vec<&str> = imps.iter().map(|i| i.module.as_str()).collect();
+        assert_eq!(
+            mods,
+            vec![
+                "self::sub",
+                "super",
+                "super::sib",
+                "super::super::asm",
+                "self::sub",
+                "super::sib",
+                "super::tactics",
+            ]
+        );
+        assert_eq!(imps.len(), file.items.len() - 1);
+
+        for bad in [
+            "import self;\n",
+            "import a::super;\n",
+            "import a::self::b;\n",
+            "import self::super;\n",
+            "import super::self;\n",
+            "import super::a::super;\n",
+        ] {
+            assert!(parse_file(bad).is_err(), "expected parse error for: {bad}");
+        }
     }
 }
 

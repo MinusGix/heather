@@ -1191,3 +1191,38 @@ fn package_and_private_visibility_enforced_across_boundaries() {
     assert!(msgs.iter().any(|m| m.contains("`priv`")), "{msgs:?}");
 }
 
+#[test]
+fn relative_self_and_super_imports_and_qualified_paths_resolve() {
+    // Deep package hierarchy: `pkg` -> `pkg/a` -> `pkg/a/b`, plus sibling `pkg/a/sib`, `pkg/util`.
+    ok(&[
+        ("pkg/util", "fn u() -> Nat { 10 }\n"),
+        ("pkg/a/sib", "fn s() -> Nat { 2 }\n"),
+        ("pkg/a/b", "import super::sib;\nimport super::super::util as u_mod;\nfn b_val() -> Nat { Succ(sib::s()) }\nfn b_util() -> Nat { u_mod::u() }\nfn local_x() -> Nat { 4 }\ntheorem self_qual(): self::local_x() = 4 { refl }\ntheorem super_sib_qual(): super::sib::s() = 2 { refl }\n"),
+        ("pkg/a", "export import self::b;\nfn a_val() -> Nat { b_val() }\n"),
+        ("pkg/a/child", "import super;\ntheorem from_parent(): a::a_val() = 3 { refl }\ntheorem via_super_qual(): super::a_val() = 3 { refl }\n"),
+        ("pkg", "export import self::a;\nexport self::util::{u};\ntheorem root_ok(): a_val() = 3 { refl }\ntheorem root_self_qual(): self::a::a_val() = 3 { refl }\n"),
+        ("client", "import pkg;\ntheorem c1(): a_val() = 3 { refl }\ntheorem c2(): u() = 10 { refl }\n"),
+    ]);
+
+    // `super` from a top-level module is refused.
+    let err_top = run(&[("pkg", "import super;\nfn f() -> Nat { 0 }\n")]).err().unwrap();
+    assert!(err_top.contains("cannot use `super` from top-level module"), "{err_top}");
+
+    // Too many `super::` segments above package root is refused.
+    let err_deep = run(&[
+        ("pkg/a", "import super::super::util;\nfn f() -> Nat { 0 }\n"),
+    ])
+    .err()
+    .unwrap();
+    assert!(err_deep.contains("too many `super::` segments above package root `pkg`"), "{err_deep}");
+
+    // Duplicate detection recognizes canonical equivalence between full and relative imports.
+    let err_dup = run(&[
+        ("pkg/sib", "fn s() -> Nat { 1 }\n"),
+        ("pkg/cur", "import pkg::sib;\nimport super::sib;\nfn f() -> Nat { 0 }\n"),
+    ])
+    .err()
+    .unwrap();
+    assert!(err_dup.contains("imported twice"), "{err_dup}");
+}
+

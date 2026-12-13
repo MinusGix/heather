@@ -1,6 +1,6 @@
 ---
 title: Relative imports (self:: / super::) inside deep package trees
-status: open
+status: closed
 labels: [syntax,modules,ergonomics]
 area: language
 milestone: [none]
@@ -27,3 +27,7 @@ and `enter_module`.
 
 - **[[module-paths-and-packages]]** owns `<pkg>.hthr` + `<pkg>/` package roots
   and canonical `/` module identities.
+
+## Log
+
+- 2026-12-13: Landed `self::` and `super` / `super::…` relative module paths across `crates/syntax` (`Parser::import` validation), `crates/elab` (`resolve_relative_module_name` / `resolve_relative_prefix` in `names.rs` and `module_pass.rs`, supporting imports, exports, tactic-only imports, written paths, and qualified references), `crates/cli` (`loader.rs`, `semantic.rs`, `native.rs`), and `scripts/lib-closures`, with unit and end-to-end CLI tests.

@@ -80,6 +80,33 @@ def canon_mod(name):
     return name.replace("::", "/")
 
 
+def resolve_rel(current, written):
+    """Mirror `heather_elab::resolve_relative_module_name`."""
+    cur = canon_mod(current)
+    segs = [s for part in written.split("::") for s in part.split("/")]
+    if not segs:
+        return ""
+    if segs[0] == "self":
+        if len(segs) == 1:
+            return None
+        return cur + "/" + "/".join(segs[1:])
+    if segs[0] == "super":
+        ups = 0
+        while ups < len(segs) and segs[ups] == "super":
+            ups += 1
+        cur_segs = cur.split("/")
+        if ups >= len(cur_segs):
+            return None
+        return "/".join(cur_segs[: len(cur_segs) - ups] + segs[ups:])
+    return canon_mod(written)
+
+
+def resolve_rel_prefix(current, prefix):
+    if prefix == "self":
+        return canon_mod(current)
+    return resolve_rel(current, prefix)
+
+
 def module_name_of(path):
     """Mirror `crates/cli/src/loader.rs::module_name`: `<pkg>/<sub…>/<stem>`
     when inside a `<pkg>/` subtree with sibling `<pkg>.hthr`, else `<stem>`."""
@@ -134,9 +161,9 @@ class Library:
             bound_quals = set()
             for a, alias, b in IMPORT.findall(clean):
                 mod = a or b
-                if mod == PRELUDE:
+                c = resolve_rel(name, mod)
+                if not c or c == PRELUDE:
                     continue
-                c = canon_mod(mod)
                 im.append(c)
                 if a:
                     bound_quals.add(alias or c.rsplit("/", 1)[-1])
@@ -152,12 +179,19 @@ class Library:
                     else:
                         break
                 while prefix:
-                    cand = "/".join(prefix)
-                    if cand == name or cand == PRELUDE or cand in im or ("/" not in cand and cand in bound_quals):
-                        break
-                    if len(self.where.get(cand, [])) == 1:
-                        im.append(cand)
-                        break
+                    raw_cand = "::".join(prefix)
+                    cand = resolve_rel_prefix(name, raw_cand)
+                    if cand is not None:
+                        if (
+                            cand == name
+                            or cand == PRELUDE
+                            or cand in im
+                            or ("::" not in raw_cand and raw_cand not in ("self", "super") and cand in bound_quals)
+                        ):
+                            break
+                        if len(self.where.get(cand, [])) == 1:
+                            im.append(cand)
+                            break
                     prefix.pop()
             self.imports_of[name] = im
         return self.imports_of[name]

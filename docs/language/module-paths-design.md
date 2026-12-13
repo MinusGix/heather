@@ -134,6 +134,11 @@ import regex::dfa::{Dfa} as rdfa;
 export regex::dfa::{Dfa, Dfa::run};
 export import regex::dfa;
 import tactic::grind for tactics;
+// Relative paths inside package subtrees (`issues/package-relative-imports.md`):
+export import self::dfa;
+import super;
+import super::helpers;
+import super::super::asm;
 ```
 
 Rules enforced by `Parser::import`:

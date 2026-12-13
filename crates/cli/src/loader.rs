@@ -111,7 +111,13 @@ pub fn load_code(msg: &str) -> &'static str {
         "load/module-not-found"
     } else if msg.contains("is in two search directories") {
         "load/ambiguous-module"
-    } else if msg.contains("cannot be a module") || msg.contains("has no file name") {
+    } else if msg.contains("cannot be a module")
+        || msg.contains("has no file name")
+        || msg.contains("cannot use `super`")
+        || msg.contains("too many `super::`")
+        || msg.contains("relative segment")
+        || msg.contains("cannot import `self`")
+    {
         "load/bad-module-name"
     } else if msg.contains("contains no `.hthr` files") {
         "load/no-modules"
@@ -307,34 +313,20 @@ pub struct ResidentScanCache {
 
 #[derive(Clone, Default, PartialEq, Eq)]
 struct ScannedSource {
-    leading: Vec<String>,
-    /// Short qualifiers bound by leading non-tactic imports (explicit `as`
-    /// alias or leaf segment): a single-segment written path matching one of
-    /// these names the imported module, never an unrelated top-level module
-    /// (`docs/language/module-paths-design.md` §4.2).
-    bound_quals: Vec<String>,
+    /// `(raw_module, alias, tactic)` for each leading import, kept relative so
+    /// [`Walk::visit`] / [`Walk::reaches`] resolve `self::` / `super::`
+    /// against the file's canonical module name.
+    leading: Vec<(String, Option<String>, bool)>,
     written: Vec<String>,
 }
 
 fn scan_source(src: &str) -> ScannedSource {
-    let mut leading = Vec::new();
-    let mut bound_quals = Vec::new();
-    for imp in heather_syntax::leading_imports(src) {
-        let canon = heather_elab::canonical_module_name(&imp.module);
-        if !imp.tactic {
-            let short = imp
-                .alias
-                .as_ref()
-                .map(|(a, _)| a.as_str())
-                .unwrap_or_else(|| heather_elab::module_leaf(&canon));
-            if !bound_quals.iter().any(|q| q == short) {
-                bound_quals.push(short.to_string());
-            }
-        }
-        leading.push(canon);
-    }
+    let leading = heather_syntax::leading_imports(src)
+        .into_iter()
+        .map(|imp| (imp.module, imp.alias.map(|(a, _)| a), imp.tactic))
+        .collect();
     let written = heather_syntax::written_paths(src);
-    ScannedSource { leading, bound_quals, written }
+    ScannedSource { leading, written }
 }
 
 struct CachedSource {
@@ -606,17 +598,25 @@ impl Walk<'_> {
             self.scan_cache.insert(canon.clone(), s.clone());
             (s, [0u8; 32])
         };
-        let ScannedSource { leading, bound_quals, written: written_all } = scan;
-        let mut raw_imports: Vec<String> = leading
-            .iter()
-            .filter(|m| m.as_str() != heather_elab::PRELUDE_MODULE)
-            .cloned()
-            .collect();
+        let ScannedSource { leading, written: written_all } = scan;
+        let mut raw_imports: Vec<String> = Vec::new();
+        let mut bound_quals: Vec<String> = Vec::new();
         let mut imports: Vec<(String, PathBuf)> = Vec::new();
-        for module in leading {
+        for (raw_mod, alias, tactic) in leading {
+            let module = heather_elab::resolve_relative_module_name(&name, &raw_mod)
+                .map_err(|msg| LoadError::at(msg, path))?;
+            if !tactic {
+                let short = alias
+                    .as_deref()
+                    .unwrap_or_else(|| heather_elab::module_leaf(&module));
+                if !bound_quals.iter().any(|q| q == short) {
+                    bound_quals.push(short.to_string());
+                }
+            }
             if module == heather_elab::PRELUDE_MODULE {
                 continue;
             }
+            raw_imports.push(module.clone());
             match self.resolve(&module, &canon) {
                 Ok(path) => imports.push((module, path)),
                 Err(Unresolved::Missing(_)) if self.provided.contains(&module.as_str()) => {}
@@ -624,9 +624,9 @@ impl Walk<'_> {
             }
         }
         let common = self.common_prelude()?;
-        // The paths it writes (`fs::read`, `regex::dfa::accepts`): each that
-        // names a module is loaded for it without an import, visible qualified
-        // only (docs/language/modules-design.md §3.8, module-paths-design.md §3).
+        // The paths it writes (`fs::read`, `regex::dfa::accepts`, `super::dfa::run`):
+        // each that names a module is loaded for it without an import, visible
+        // qualified only (docs/language/modules-design.md §3.8, module-paths-design.md §3).
         // Probe prefixes longest-first so `regex::dfa::accepts` picks `regex/dfa`
         // over `regex`, while `m::f::pos` falls back to `m`. A single-segment
         // candidate already bound as a direct import's short qualifier (leaf or
@@ -634,24 +634,28 @@ impl Walk<'_> {
         for written in written_all {
             let mut candidate: &str = &written;
             loop {
-                let canon_mod = heather_elab::canonical_module_name(candidate);
-                if canon_mod == name
-                    || canon_mod == heather_elab::PRELUDE_MODULE
-                    || imports.iter().any(|(m, _)| *m == canon_mod)
-                    || (!canon_mod.contains('/') && bound_quals.iter().any(|q| q == &canon_mod))
-                {
-                    break;
-                }
-                // A path naming a module that imports this one is a function's
-                // or a type's (`nat::rec` read in a module `nat` imports): no cycle.
-                if let Ok(path) = self.resolve(&canon_mod, &canon) {
-                    if !self.reaches(&path, &canon) {
-                        if !raw_imports.contains(&canon_mod) {
-                            raw_imports.push(canon_mod.clone());
-                        }
-                        imports.push((canon_mod, path));
+                if let Some(canon_mod) = heather_elab::resolve_relative_prefix(&name, candidate) {
+                    if canon_mod == name
+                        || canon_mod == heather_elab::PRELUDE_MODULE
+                        || imports.iter().any(|(m, _)| *m == canon_mod)
+                        || (!candidate.contains("::")
+                            && candidate != "self"
+                            && candidate != "super"
+                            && bound_quals.iter().any(|q| q == &canon_mod))
+                    {
+                        break;
                     }
-                    break;
+                    // A path naming a module that imports this one is a function's
+                    // or a type's (`nat::rec` read in a module `nat` imports): no cycle.
+                    if let Ok(path) = self.resolve(&canon_mod, &canon) {
+                        if !self.reaches(&path, &canon) {
+                            if !raw_imports.contains(&canon_mod) {
+                                raw_imports.push(canon_mod.clone());
+                            }
+                            imports.push((canon_mod, path));
+                        }
+                        break;
+                    }
                 }
                 match candidate.rsplit_once("::") {
                     Some((shorter, _)) => candidate = shorter,
@@ -730,9 +734,21 @@ impl Walk<'_> {
                     s
                 }
             };
-            let ScannedSource { leading, bound_quals, written: written_all } = scan;
+            let ScannedSource { leading, written: written_all } = scan;
             let name = module_name(&canon).unwrap_or_default();
-            for dep in leading {
+            let mut bound_quals: Vec<String> = Vec::new();
+            for (raw_dep, alias, tactic) in leading {
+                let Ok(dep) = heather_elab::resolve_relative_module_name(&name, &raw_dep) else {
+                    continue;
+                };
+                if !tactic {
+                    let short = alias
+                        .as_deref()
+                        .unwrap_or_else(|| heather_elab::module_leaf(&dep));
+                    if !bound_quals.iter().any(|q| q == short) {
+                        bound_quals.push(short.to_string());
+                    }
+                }
                 if let Ok(dep) = self.resolve(&dep, &canon) {
                     todo.push(dep);
                 }
@@ -740,16 +756,20 @@ impl Walk<'_> {
             for written in written_all {
                 let mut candidate: &str = &written;
                 loop {
-                    let canon_mod = heather_elab::canonical_module_name(candidate);
-                    if canon_mod == name
-                        || canon_mod == heather_elab::PRELUDE_MODULE
-                        || (!canon_mod.contains('/') && bound_quals.iter().any(|q| q == &canon_mod))
-                    {
-                        break;
-                    }
-                    if let Ok(dep) = self.resolve(&canon_mod, &canon) {
-                        todo.push(dep);
-                        break;
+                    if let Some(canon_mod) = heather_elab::resolve_relative_prefix(&name, candidate) {
+                        if canon_mod == name
+                            || canon_mod == heather_elab::PRELUDE_MODULE
+                            || (!candidate.contains("::")
+                                && candidate != "self"
+                                && candidate != "super"
+                                && bound_quals.iter().any(|q| q == &canon_mod))
+                        {
+                            break;
+                        }
+                        if let Ok(dep) = self.resolve(&canon_mod, &canon) {
+                            todo.push(dep);
+                            break;
+                        }
                     }
                     match candidate.rsplit_once("::") {
                         Some((shorter, _)) => candidate = shorter,
@@ -1116,11 +1136,11 @@ pub fn module_name(path: &Path) -> Result<String, LoadError> {
         .file_stem()
         .and_then(|s| s.to_str())
         .ok_or_else(|| LoadError::new(format!("`{}` has no file name", path.display())))?;
-    if !is_valid_ident(stem) {
+    if !is_valid_ident(stem) || stem == "self" || stem == "super" {
         return Err(LoadError::at(
             format!(
                 "`{}` cannot be a module: a module is named by its file stem, which \
-                 must be an identifier",
+                 must be an identifier other than `self` or `super`",
                 path.display()
             ),
             path,

@@ -137,6 +137,84 @@ pub fn canonical_module_name(surface: &str) -> String {
     }
 }
 
+/// Resolve a possibly-relative module path (`self::sub`, `super`, `super::sib`,
+/// `super::super::a`) against `current_module`, returning its canonical `/`
+/// module name (`issues/package-relative-imports.md`).
+///
+/// Non-relative paths normalize via [`canonical_module_name`]. Misplaced
+/// `self`/`super` segments, bare `self`, or `super` climbing past the package
+/// root return an explanatory error.
+pub fn resolve_relative_module_name(current_module: &str, written: &str) -> Result<String, String> {
+    let canon_cur = canonical_module_name(current_module);
+    let segs: Vec<&str> = written.split("::").flat_map(|s| s.split('/')).collect();
+    if segs.is_empty() {
+        return Ok(String::new());
+    }
+    if segs[0] == "self" {
+        if segs.len() == 1 {
+            return Err(
+                "a module cannot import `self`: to import a child submodule, write `import self::<sub>;`"
+                    .to_string(),
+            );
+        }
+        if let Some(&bad) = segs[1..].iter().find(|&&s| s == "self" || s == "super") {
+            return Err(format!(
+                "relative segment `{bad}` is only allowed at the start of a module path (`{written}`)"
+            ));
+        }
+        let mut out = canon_cur;
+        for seg in &segs[1..] {
+            out.push('/');
+            out.push_str(seg);
+        }
+        return Ok(out);
+    }
+    if segs[0] == "super" {
+        let ups = segs.iter().take_while(|&&s| s == "super").count();
+        let tail = &segs[ups..];
+        if let Some(&bad) = tail.iter().find(|&&s| s == "self" || s == "super") {
+            return Err(format!(
+                "relative segment `{bad}` is only allowed at the start of a module path (`{written}`)"
+            ));
+        }
+        let cur_segs: Vec<&str> = canon_cur.split('/').collect();
+        if ups >= cur_segs.len() {
+            if cur_segs.len() == 1 {
+                return Err(format!(
+                    "cannot use `super` from top-level module `{}`: there is no enclosing package",
+                    surface_module_name(&canon_cur),
+                ));
+            }
+            return Err(format!(
+                "cannot resolve `{written}` from `{}`: too many `super::` segments above package root `{}`",
+                surface_module_name(&canon_cur),
+                cur_segs[0],
+            ));
+        }
+        let mut parts: Vec<&str> = cur_segs[..cur_segs.len() - ups].to_vec();
+        parts.extend_from_slice(tail);
+        return Ok(parts.join("/"));
+    }
+    if let Some(&bad) = segs[1..].iter().find(|&&s| s == "self" || s == "super") {
+        return Err(format!(
+            "relative segment `{bad}` is only allowed at the start of a module path (`{written}`)"
+        ));
+    }
+    Ok(canonical_module_name(written))
+}
+
+/// Resolve a module-path prefix appearing in a qualified expression/written
+/// path (`self::x`, `self::sub::x`, `super::x`, `super::sib::x`) against
+/// `current_module`. Unlike [`resolve_relative_module_name`], bare `"self"`
+/// resolves to `current_module` itself so `self::decl` qualifies a local
+/// declaration; invalid relative prefixes return `None`.
+pub fn resolve_relative_prefix(current_module: &str, written_prefix: &str) -> Option<String> {
+    if written_prefix == "self" {
+        return Some(canonical_module_name(current_module));
+    }
+    resolve_relative_module_name(current_module, written_prefix).ok()
+}
+
 /// Convert a canonical internal module name (`"regex/dfa"`) into its surface
 /// spelling (`"regex::dfa"`).
 pub fn surface_module_name(canonical: &str) -> String {
@@ -790,7 +868,9 @@ impl Names {
             }
         }
         for &at in splits.iter().rev() {
-            let canon = canonical_module_name(&name[..at]);
+            let Some(canon) = resolve_relative_prefix(&self.scope.module, &name[..at]) else {
+                continue;
+            };
             let base = &name[at + 2..];
             if self.reaches(&canon) && (self.declares(&canon, base) || accept(&canon, base)) {
                 return Some((canon, base));
@@ -1156,7 +1236,9 @@ fn resolve_kinds(
         for &at in splits[1..].iter().rev() {
             let prefix = &name[..at];
             let rest = &name[at + 2..];
-            let canon = canonical_module_name(prefix);
+            let Some(canon) = resolve_relative_prefix(&scope.module, prefix) else {
+                continue;
+            };
             if is_visible(&canon) {
                 saw_visible_module = true;
                 if let Some((origin, vis)) = names.visibility_in(&canon, rest) {
@@ -1173,17 +1255,22 @@ fn resolve_kinds(
         }
     }
 
-    // 1b. Single-segment module path (`nat::add`, internal canonical
-    // `regex/dfa::Dfa::run`) or direct-import short qualifier (leaf segment
-    // `dfa::Dfa::run`, or explicit `as` alias `rdfa::Dfa::run`).
+    // 1b. Single-segment module path (`nat::add`, `self::x`, `super::x`,
+    // internal canonical `regex/dfa::Dfa::run`) or direct-import short
+    // qualifier (leaf segment `dfa::Dfa::run`, or explicit `as` alias
+    // `rdfa::Dfa::run`).
+    let rel_qual = (qual == "self" || qual == "super")
+        .then(|| resolve_relative_prefix(&scope.module, qual))
+        .flatten();
+    let qual_target: &str = rel_qual.as_deref().unwrap_or(qual);
     let mut short_mods: Vec<&str> = Vec::new();
-    let exact_visible = is_visible(qual);
+    let exact_visible = is_visible(qual_target);
     if exact_visible {
-        short_mods.push(qual);
-    } else if names.is_pkg_private_module(qual)
-        && package_of(qual) != package_of(&scope.module)
+        short_mods.push(qual_target);
+    } else if names.is_pkg_private_module(qual_target)
+        && package_of(qual_target) != package_of(&scope.module)
     {
-        restricted.get_or_insert_with(|| pkg_module_msg(qual, &scope.module));
+        restricted.get_or_insert_with(|| pkg_module_msg(qual_target, &scope.module));
     }
     for imp in &scope.imports {
         if imp.short_qualifier() == qual && !short_mods.contains(&imp.module.as_str()) {

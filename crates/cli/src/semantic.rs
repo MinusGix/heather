@@ -2325,7 +2325,7 @@ impl SemanticSession {
     ) -> ParallelPlan {
         let has_tactics = match self.scanned_imports.get(&module.name) {
             Some((len, _, t)) if *len == module.src.len() => !t.is_empty(),
-            _ => !tactic_imports(&module.src).is_empty(),
+            _ => !tactic_imports_of(&module.name, &module.src).is_empty(),
         };
         if self.process_world
             || !self.only.is_empty()
@@ -2562,7 +2562,7 @@ impl SemanticSession {
     /// session has finished, sorted. A tactic-only import is no edge of the
     /// import graph its importers' worlds are built from.
     fn split_tactics(&self, module: &Module, imports: &mut Vec<String>) -> Vec<String> {
-        self.split_tactics_from(tactic_imports(&module.src), imports)
+        self.split_tactics_from(tactic_imports_of(&module.name, &module.src), imports)
     }
 
     fn split_tactics_from(&self, tactics: Vec<String>, imports: &mut Vec<String>) -> Vec<String> {
@@ -5489,7 +5489,9 @@ fn scan_module_imports_known(
     let mut tactics = Vec::new();
     let mut bound_quals = Vec::new();
     for imp in heather_syntax::leading_imports(src) {
-        let canon = heather_elab::canonical_module_name(&imp.module);
+        let Ok(canon) = heather_elab::resolve_relative_module_name(name, &imp.module) else {
+            continue;
+        };
         if imp.tactic {
             tactics.push(canon);
         } else {
@@ -5509,18 +5511,22 @@ fn scan_module_imports_known(
     for raw in heather_syntax::written_paths(src) {
         let mut candidate: &str = &raw;
         loop {
-            let canon = heather_elab::canonical_module_name(candidate);
-            if canon == name
-                || canon == heather_elab::PRELUDE_MODULE
-                || imports.contains(&canon)
-                || tactics.contains(&canon)
-                || (!canon.contains('/') && bound_quals.iter().any(|q| q == &canon))
-            {
-                break;
-            }
-            if known(&canon) {
-                imports.push(canon);
-                break;
+            if let Some(canon) = heather_elab::resolve_relative_prefix(name, candidate) {
+                if canon == name
+                    || canon == heather_elab::PRELUDE_MODULE
+                    || imports.contains(&canon)
+                    || tactics.contains(&canon)
+                    || (!candidate.contains("::")
+                        && candidate != "self"
+                        && candidate != "super"
+                        && bound_quals.iter().any(|q| q == &canon))
+                {
+                    break;
+                }
+                if known(&canon) {
+                    imports.push(canon);
+                    break;
+                }
             }
             match candidate.rsplit_once("::") {
                 Some((shorter, _)) => candidate = shorter,
@@ -5536,7 +5542,9 @@ fn scan_module_imports(name: &str, src: &str) -> (Vec<String>, Vec<String>) {
     let mut tactics = Vec::new();
     let mut bound_quals = Vec::new();
     for imp in heather_syntax::leading_imports(src) {
-        let canon = heather_elab::canonical_module_name(&imp.module);
+        let Ok(canon) = heather_elab::resolve_relative_module_name(name, &imp.module) else {
+            continue;
+        };
         if imp.tactic {
             tactics.push(canon);
         } else {
@@ -5556,16 +5564,21 @@ fn scan_module_imports(name: &str, src: &str) -> (Vec<String>, Vec<String>) {
     for raw in heather_syntax::written_paths(src) {
         let mut candidate: &str = &raw;
         loop {
-            let canon = heather_elab::canonical_module_name(candidate);
-            if !canon.contains('/') && bound_quals.iter().any(|q| q == &canon) {
-                break;
-            }
-            if canon != name
-                && canon != heather_elab::PRELUDE_MODULE
-                && !imports.contains(&canon)
-                && !tactics.contains(&canon)
-            {
-                imports.push(canon);
+            if let Some(canon) = heather_elab::resolve_relative_prefix(name, candidate) {
+                if !candidate.contains("::")
+                    && candidate != "self"
+                    && candidate != "super"
+                    && bound_quals.iter().any(|q| q == &canon)
+                {
+                    break;
+                }
+                if canon != name
+                    && canon != heather_elab::PRELUDE_MODULE
+                    && !imports.contains(&canon)
+                    && !tactics.contains(&canon)
+                {
+                    imports.push(canon);
+                }
             }
             match candidate.rsplit_once("::") {
                 Some((shorter, _)) => candidate = shorter,
@@ -5613,6 +5626,16 @@ pub fn tactic_imports(src: &str) -> Vec<String> {
         .collect()
 }
 
+/// [`tactic_imports`] resolved against `module` so relative `self::` /
+/// `super::` tactic-only imports normalize to their canonical module names.
+pub fn tactic_imports_of(module: &str, src: &str) -> Vec<String> {
+    heather_syntax::leading_imports(src)
+        .into_iter()
+        .filter(|imp| imp.tactic)
+        .filter_map(|imp| heather_elab::resolve_relative_module_name(module, &imp.module).ok())
+        .collect()
+}
+
 /// Classify which modules in a topologically ordered load are reached **solely**
 /// via `import … for tactics;` edges from the roots (`is_root`).
 ///
@@ -5637,7 +5660,7 @@ pub fn tactic_only_mask(
         }
     }
     while let Some(i) = stack.pop() {
-        let tactics = tactic_imports(&modules[i].src);
+        let tactics = tactic_imports_of(&modules[i].name, &modules[i].src);
         for d in &imports[i] {
             if tactics.contains(d) {
                 continue;

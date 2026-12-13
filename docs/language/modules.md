@@ -110,9 +110,17 @@ via `Parser::import` (`crates/syntax/src/parser.rs`). Both `import` and
   `assuming { … }` and `section { … }` groups.
 - **No glob imports:** `import m::*;` is explicitly refused because `import m;`
   already exposes `m`'s names unqualified under ambiguity-at-use.
-- **Lowercase path segments:** a multi-segment path containing an uppercase
-  segment (`import option::Option;`) is refused at parse time with a hint to
-  write `import option::{Option};`.
+- **Lowercase path segments and relative prefixes:** a multi-segment path
+  containing an uppercase segment (`import option::Option;`) is refused at parse
+  time with a hint to write `import option::{Option};`. Inside package trees
+  (`<pkg>.hthr` + `<pkg>/`), module paths may open with `self::` (child
+  submodules of the current module, e.g. `export import self::dfa;`) or one or
+  more leading `super` segments (`import super;` for the parent module,
+  `import super::helpers;` for a sibling, `import super::super::asm;`), staying
+  within the package root (`issues/package-relative-imports.md`). Relative
+  prefixes also resolve in qualified written paths (`super::helpers::foo`,
+  `self::local_fn`). Bare `import self;`, misplaced `self`/`super` segments,
+  and climbing past the package root are refused.
 
 ### 3.2 Body-Free Import and Path Scanning
 
@@ -818,7 +826,7 @@ continuously audited by `HEATHER_RELOCATION_AUDIT` and `scripts/sentinel`.
 | Area | Current Status | Reference |
 | --- | --- | --- |
 | **Visibility (`priv` / `pkg` / `pkg module;`)** | Implemented: default-public, `priv` (module-private), `pkg` (package-private across `<pkg>` and `<pkg>/*`), and top-of-file `pkg module;` for internal submodules. | [§7.4](#74-visibility-priv-pkg-and-pkg-module), `issues/package-internal-visibility.md` |
-| **Hierarchical module paths** | Implemented (`<pkg>.hthr` + `<pkg>/`, `import a::b as c;`), piloted on `lib/std/text/regex`; bulk `lib/` migration tracked separately. | `docs/language/module-paths-design.md`, `issues/migrate-lib-to-module-paths.md` |
+| **Hierarchical module paths** | Implemented (`<pkg>.hthr` + `<pkg>/`, `import a::b as c;`, relative `self::` / `super::` imports), piloted on `lib/std/text/regex`; bulk `lib/` migration tracked separately. | `docs/language/module-paths-design.md`, `issues/migrate-lib-to-module-paths.md`, `issues/package-relative-imports.md` |
 | **Scoped policy keyword (`use`)** | Reserved, not parsed. Intended for scoped instances, notation packs, or meta-template selection (distinct from `import` for names). | `docs/language/modules-design.md` §8 |
 | **Parameterized modules / functors** | No dedicated functor syntax; intended to be layer-m generators producing code/declarations. | `docs/language/modules-design.md` §8 |
 | **Package-internal order independence** | Proposed, not implemented. Modules remain a strict file-level DAG; intra-package cycles would require demand-driven signature/body queries. | `docs/language/package-order-independence-design.md` |

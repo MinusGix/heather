@@ -1470,3 +1470,105 @@ fn check_enforces_pkg_and_priv_visibility_across_package_boundary() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// CLI end-to-end check of `self::` / `super::` relative imports (including
+/// multi-level `super::super::`, `import super;`, `export import self::…`,
+/// `import super::… for tactics;`, and relative written paths) with `--cache`
+/// cold→warm replay (`issues/package-relative-imports.md`).
+#[test]
+fn check_resolves_self_and_super_relative_imports_in_package_trees() {
+    let root = std::env::temp_dir().join(format!("heather-rel-imp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let lib = root.join("lib");
+    let sub_dir = lib.join("my_pkg").join("k0");
+    let deep_dir = sub_dir.join("conv");
+    let cache = root.join("cache");
+    std::fs::create_dir_all(&deep_dir).unwrap();
+
+    // Package tree:
+    //   lib/my_pkg.hthr                      -> "my_pkg"
+    //   lib/my_pkg/tac.hthr                  -> "my_pkg/tac" (tactic-only dep)
+    //   lib/my_pkg/k0.hthr                   -> "my_pkg/k0"
+    //   lib/my_pkg/k0/shared.hthr            -> "my_pkg/k0/shared"
+    //   lib/my_pkg/k0/conv.hthr              -> "my_pkg/k0/conv"
+    //   lib/my_pkg/k0/conv/helpers.hthr      -> "my_pkg/k0/conv/helpers"
+    //   lib/my_pkg/k0/conv/sound.hthr        -> "my_pkg/k0/conv/sound"
+    std::fs::write(lib.join("my_pkg").join("tac.hthr"), "fn tac_val() -> Nat { 9 }\n").unwrap();
+    std::fs::write(sub_dir.join("shared.hthr"), "fn shared_val() -> Nat { 2 }\n").unwrap();
+    std::fs::write(deep_dir.join("helpers.hthr"), "pkg module;\nfn help_val() -> Nat { 5 }\n").unwrap();
+    std::fs::write(
+        deep_dir.join("sound.hthr"),
+        "import super::helpers;\n\
+         import super::super::shared;\n\
+         import super::super::super::tac for tactics;\n\
+         fn sound_val() -> Nat { help_val() }\n\
+         theorem t_rel(): shared::shared_val() = 2 { refl }\n\
+         theorem t_written(): super::helpers::help_val() = 5 { refl }\n\
+         theorem t_self(): self::sound_val() = 5 { refl }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sub_dir.join("conv.hthr"),
+        "export import self::sound;\nfn conv_top() -> Nat { 7 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        deep_dir.join("child.hthr"),
+        "import super;\ntheorem t_parent(): conv::conv_top() = 7 { refl }\n\
+         theorem t_super_written(): super::conv_top() = 7 { refl }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        lib.join("my_pkg").join("k0.hthr"),
+        "export import self::conv;\nexport import self::conv::child;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        lib.join("my_pkg.hthr"),
+        "export import self::k0;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("client.hthr"),
+        "import my_pkg;\ntheorem ok(): sound_val() = 5 { refl }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("bad_super.hthr"),
+        "import super;\nfn f() -> Nat { 0 }\n",
+    )
+    .unwrap();
+
+    let run = |file: &str| {
+        Command::new(env!("CARGO_BIN_EXE_heather"))
+            .current_dir(&root)
+            .args([
+                "check",
+                "--no-daemon",
+                "--cache",
+                "--cache-dir",
+                cache.to_str().unwrap(),
+                "-L",
+                lib.to_str().unwrap(),
+                file,
+            ])
+            .output()
+            .expect("run heather")
+    };
+
+    // Cold and warm check succeed, and warm skips `my_pkg/tac` (relative tactic-only import!).
+    let c1 = run("client.hthr");
+    assert_eq!(c1.status.code(), Some(0), "cold stderr: {}", String::from_utf8_lossy(&c1.stderr));
+    let c2 = run("client.hthr");
+    assert_eq!(c2.status.code(), Some(0), "warm stderr: {}", String::from_utf8_lossy(&c2.stderr));
+    let warm_out = String::from_utf8_lossy(&c2.stdout);
+    assert!(warm_out.contains("(1 tactic-only skipped)"), "{warm_out}");
+
+    // `import super;` from a top-level file fails cleanly with `load/bad-module-name`.
+    let bad = run("bad_super.hthr");
+    assert_eq!(bad.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&bad.stderr);
+    assert!(stderr.contains("load/bad-module-name") && stderr.contains("cannot use `super`"), "{stderr}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -428,7 +428,7 @@ fn parallel_warm_modules(
     let mut imports_of: Vec<Vec<String>> = Vec::with_capacity(n);
     for (i, (m, _, _)) in modules.iter().enumerate() {
         let mut imps = heather_cli::semantic::module_imports(&m.name, &m.src, common_at.is_some_and(|c| c < i));
-        for t in heather_cli::semantic::tactic_imports(&m.src) {
+        for t in heather_cli::semantic::tactic_imports_of(&m.name, &m.src) {
             if !imps.contains(&t) {
                 imps.push(t);
             }
