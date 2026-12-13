@@ -1292,3 +1292,103 @@ fn package_roots_resolve_submodules_avoid_squatting_and_cache_cleanly() {
 
     std::fs::remove_dir_all(&root).ok();
 }
+
+/// `heather check --cache` skips tactic-only modules via a 192-byte header peek
+/// on warm hits (including `--deny-axioms` and when only a downstream client is
+/// edited), and materializes them on demand when the tactic importer itself
+/// misses the cache (`issues/lazy-closure-module-loading.md`).
+#[test]
+fn check_skips_tactic_only_modules_on_warm_cache_and_materializes_on_edit() {
+    let root = std::env::temp_dir().join(format!("heather-lazy-tactics-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let cache = root.join("cache");
+    std::fs::create_dir_all(&root).unwrap();
+
+    std::fs::write(root.join("t_dep.hthr"), "fn dep_val() -> Nat { 5 }\n").unwrap();
+    std::fs::write(root.join("t_mid.hthr"), "import t_dep;\nfn mid_val() -> Nat { dep_val() }\n").unwrap();
+    std::fs::write(
+        root.join("user.hthr"),
+        "import t_mid for tactics;\ntheorem one(): 1 = 1 { refl }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("client.hthr"),
+        "import user;\ntheorem use_one(): one() = one() { refl }\n",
+    )
+    .unwrap();
+
+    let run = |extra: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_heather"));
+        cmd.current_dir(&root).args([
+            "check",
+            "--no-daemon",
+            "--cache",
+            "--cache-dir",
+            cache.to_str().unwrap(),
+        ]);
+        cmd.args(extra).arg("client.hthr");
+        cmd.output().expect("run heather")
+    };
+
+    // 1. Cold run checks all 4 modules.
+    let cold = run(&[]);
+    assert_eq!(cold.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&cold.stderr));
+    let cold_out = String::from_utf8_lossy(&cold.stdout);
+    assert!(!cold_out.contains("tactic-only skipped"), "{cold_out}");
+
+    // 2. Warm run skips both `t_dep` and `t_mid`.
+    let warm = run(&[]);
+    assert_eq!(warm.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&warm.stderr));
+    let warm_out = String::from_utf8_lossy(&warm.stdout);
+    assert!(
+        warm_out.contains("2 semantic modules replayed") && warm_out.contains("(2 tactic-only skipped)"),
+        "{warm_out}"
+    );
+
+    // 3. Warm `--deny-axioms` run also skips both tactic-only modules.
+    let deny = run(&["--deny-axioms"]);
+    assert_eq!(deny.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&deny.stderr));
+    let deny_out = String::from_utf8_lossy(&deny.stdout);
+    assert!(deny_out.contains("(2 tactic-only skipped)"), "{deny_out}");
+
+    // 4. Editing `client.hthr` alone still hits `user.hthr` and keeps both
+    //    tactic-only modules skipped.
+    std::fs::write(
+        root.join("client.hthr"),
+        "import user;\ntheorem use_one(): one() = one() { refl }\ntheorem use_two(): 2 = 2 { refl }\n",
+    )
+    .unwrap();
+    let client_edit = run(&[]);
+    assert_eq!(
+        client_edit.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&client_edit.stderr)
+    );
+    let client_edit_out = String::from_utf8_lossy(&client_edit.stdout);
+    assert!(client_edit_out.contains("(2 tactic-only skipped)"), "{client_edit_out}");
+
+    // 5. Editing `user.hthr` forces demand materialization of `t_dep` and `t_mid`.
+    std::fs::write(
+        root.join("user.hthr"),
+        "import t_mid for tactics;\ntheorem one(): 1 = 1 { refl }\ntheorem extra(): 3 = 3 { refl }\n",
+    )
+    .unwrap();
+    let user_edit = run(&[]);
+    assert_eq!(
+        user_edit.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&user_edit.stderr)
+    );
+    let user_edit_out = String::from_utf8_lossy(&user_edit.stdout);
+    assert!(!user_edit_out.contains("tactic-only skipped"), "{user_edit_out}");
+
+    // 6. Warm again after `user.hthr` is cached: both tactic-only modules skipped again.
+    let warm2 = run(&[]);
+    assert_eq!(warm2.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&warm2.stderr));
+    let warm2_out = String::from_utf8_lossy(&warm2.stdout);
+    assert!(warm2_out.contains("(2 tactic-only skipped)"), "{warm2_out}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}

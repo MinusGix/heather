@@ -808,3 +808,129 @@ fn a_tactic_only_import_is_in_no_world_but_its_importers_elaboration() {
 
     let _ = std::fs::remove_dir_all(cache);
 }
+
+/// Header-only deferral of tactic-only modules (`issues/lazy-closure-module-loading.md`):
+/// on warm cache hits, tactic-only modules are deferred via a 192-byte `.hmi`
+/// header peek (zero decode, zero replay, zero process-world pollution). On a
+/// cache miss, they are materialized on demand — including recovering cleanly
+/// from a corrupted `.hmi` payload on disk.
+#[test]
+fn lazy_tactic_only_deferral_and_demand_materialization() {
+    let cache = temp("lazy-tactic-deferral");
+    let t_dep_src = "fn dep_val() -> Nat { 5 }\n";
+    let t_mid_src = "import t_dep;\nfn mid_val() -> Nat { dep_val() }\n";
+    let user_src = "import t_mid for tactics;\ntheorem one(): 1 = 1 { refl }\n";
+    let user_edited = "import t_mid for tactics;\ntheorem one(): 1 = 1 { refl }\ntheorem two(): 2 = 2 { refl }\n";
+    let client_src = "import user;\ntheorem use_one(): one() = one() { refl }\n";
+
+    let t_dep = module("t_dep", t_dep_src);
+    let t_mid = module("t_mid", t_mid_src);
+    let user = module("user", user_src);
+    let client = module("client", client_src);
+
+    // 1. Cold run: build and cache all 4 modules.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        for m in [&t_dep, &t_mid, &user, &client] {
+            let out = session.check(&mut elab, m, LintProfile::Default);
+            assert!(out.errors.is_empty(), "{}: {:?}", m.name, out.errors);
+        }
+        assert_eq!(session.deferred_tactic_modules(), 0);
+    }
+
+    // 2. Warm run: defer `t_dep` and `t_mid`, replay `user` and `client` cleanly.
+    //    `t_dep` and `t_mid` stay deferred (zero semantic replay / decode).
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.try_defer_tactic_module(&t_dep, LintProfile::Default, None, None));
+        assert!(session.try_defer_tactic_module(&t_mid, LintProfile::Default, None, None));
+        let u = session.check(&mut elab, &user, LintProfile::Default);
+        let c = session.check(&mut elab, &client, LintProfile::Default);
+        assert!(u.errors.is_empty() && u.replayed, "{:?}", u.errors);
+        assert!(c.errors.is_empty() && c.replayed, "{:?}", c.errors);
+        assert_eq!(session.deferred_tactic_modules(), 2);
+        assert_eq!(session.hits(), 2);
+    }
+
+    // 3. Warm run WITH process_world (like `--deny-axioms`): deferred tactic modules
+    //    stay deferred and never enter `elab`'s process world.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone()));
+        assert!(session.try_defer_tactic_module(&t_dep, LintProfile::Default, None, None));
+        assert!(session.try_defer_tactic_module(&t_mid, LintProfile::Default, None, None));
+        let u = session.check(&mut elab, &user, LintProfile::Default);
+        let c = session.check(&mut elab, &client, LintProfile::Default);
+        assert!(u.errors.is_empty() && u.replayed, "{:?}", u.errors);
+        assert!(c.errors.is_empty() && c.replayed, "{:?}", c.errors);
+        assert_eq!(session.deferred_tactic_modules(), 2);
+        assert!(elab.qualified_global("t_dep::dep_val").is_none());
+        assert!(elab.qualified_global("user::one").is_some());
+    }
+
+    // 4. Edit `user`: cache miss automatically materializes `t_dep` and `t_mid`
+    //    on demand, elaborates `user` over `wide`, and succeeds.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.try_defer_tactic_module(&t_dep, LintProfile::Default, None, None));
+        assert!(session.try_defer_tactic_module(&t_mid, LintProfile::Default, None, None));
+        let u = session.check(&mut elab, &module("user", user_edited), LintProfile::Default);
+        assert!(u.errors.is_empty() && !u.replayed, "{:?}", u.errors);
+        assert_eq!(session.deferred_tactic_modules(), 0);
+    }
+
+    // 5. Corrupt a tactic module's `.hmi` payload (leaving the 192-byte header
+    //    intact): warm hit of `user` still replays over `canon`; a miss of `user`
+    //    detects corruption during demand materialization and rebuilds cleanly.
+    let hmi_files: Vec<std::path::PathBuf> = std::fs::read_dir(cache.join("modules-v1"))
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("hmi"))
+        .collect();
+    let mut corrupted = 0;
+    for path in &hmi_files {
+        let mut bytes = std::fs::read(path).unwrap();
+        // Flip a byte in the semantic payload of `t_dep`/`t_mid` (keep header intact)
+        // by checking whether the decoded module name isn't `user` or `client`.
+        if bytes.len() > 260 && bytes.windows(5).any(|w| w == b"t_dep") {
+            let last = bytes.len() - 1;
+            bytes[last] ^= 0xff;
+            std::fs::write(path, &bytes).unwrap();
+            corrupted += 1;
+        }
+    }
+    assert!(corrupted >= 1, "expected at least one t_dep .hmi file");
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.try_defer_tactic_module(&t_dep, LintProfile::Default, None, None));
+        assert!(session.try_defer_tactic_module(&t_mid, LintProfile::Default, None, None));
+        let u = session.check(
+            &mut elab,
+            &module("user", "import t_mid for tactics;\ntheorem three(): 3 = 3 { refl }\n"),
+            LintProfile::Default,
+        );
+        assert!(u.errors.is_empty(), "corrupt tactic image should rebuild cleanly: {:?}", u.errors);
+        assert_eq!(session.deferred_tactic_modules(), 0);
+    }
+
+    // 6. Defense in depth: if an ordinary importer depends on a deferred module,
+    //    it is materialized automatically before keying/replaying.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.try_defer_tactic_module(&t_dep, LintProfile::Default, None, None));
+        let ord = session.check(
+            &mut elab,
+            &module("ord_user", "import t_dep;\ntheorem use_dep(): dep_val() = 5 { refl }\n"),
+            LintProfile::Default,
+        );
+        assert!(ord.errors.is_empty(), "{:?}", ord.errors);
+        assert_eq!(session.deferred_tactic_modules(), 0);
+    }
+
+    let _ = std::fs::remove_dir_all(cache);
+}

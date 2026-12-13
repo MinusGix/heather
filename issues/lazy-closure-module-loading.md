@@ -31,3 +31,18 @@ imports without paying linear closure-replay time.
   and facade organization.
 - **[[package-order-independence]]** owns declaration-level demand graphs if
   fine-grained demand-driven replay is unified with package order independence.
+
+## Log
+
+- 2026-12-12: Progress — added **lazy tactic-only module loading** (`ModuleImageCache::peek_header`,
+  `SemanticSession::tactic_only_mask`, `try_defer_tactic_module`, and
+  `materialize_deferred` across CLI serial/parallel, `--deny-axioms`, and the
+  resident daemon). Modules reached solely via `import … for tactics;` are
+  deferred via a 192-byte exact-build `.hmi` header peek on warm hits (zero
+  full-file read/SHA-256, zero verdict-gate lookup, zero warning decode, zero
+  `HotCache`/`process_world` load) and materialized on demand on a cache miss
+  (e.g. `parser_diagnostics.hthr --deny-axioms` dropped from 521ms / 3,598
+  replayed declarations to 100ms / 89 declarations with 21 tactic-only modules
+  skipped; `when_ergonomics_tests.hthr` skips 70 tactic-only modules). Remaining
+  work here is demand-driven replay of unused modules/declarations in **ordinary**
+  umbrella closures (`import words;`, `import tactics;`) when an importer misses.

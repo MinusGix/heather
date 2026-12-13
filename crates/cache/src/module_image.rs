@@ -356,6 +356,17 @@ pub struct VouchedModule {
     pub refusals: usize,
 }
 
+/// 192-byte header peek of an exact-build cached module image, without reading
+/// or hashing the semantic payload. Used to defer tactic-only dependencies on
+/// warm cache hits and materialize them only if a cache miss needs their world.
+pub struct ImageHeader {
+    pub interface_hash: [u8; 32],
+    pub binding_count: usize,
+    pub opened_deps_count: usize,
+    pub refusals: usize,
+    pub content: [u8; 32],
+}
+
 #[derive(Debug)]
 pub enum ModuleCacheError {
     Io(std::io::Error),
@@ -1106,6 +1117,43 @@ impl ModuleImageCache {
             return None;
         }
         Some(head[72..104].try_into().unwrap())
+    }
+
+    /// 192-byte header-only peek for an exact-build image: returns the fields
+    /// needed to chain downstream cache keys and defer loading a tactic-only
+    /// dependency without reading or hashing its semantic payload. Returns
+    /// `None` when no exact-build image exists at `key`, when its format magic
+    /// does not match this build, or when it records expected refusals and
+    /// `allow_refusals` is false.
+    pub fn peek_header(&self, key: ModuleCacheKey, allow_refusals: bool) -> Option<ImageHeader> {
+        let mut file = std::fs::File::open(self.path(key)).ok()?;
+        let mut head = [0u8; HEADER + 8];
+        file.read_exact(&mut head).ok()?;
+        if &head[..8] != MAGIC
+            || head[8..40] != key.0
+            || head[40..72] != SemanticsIdentity::current().0
+            || head[HEADER..] != heather_elab::image_format()[..8]
+        {
+            return None;
+        }
+        let refusals = usize::try_from(u64::from_le_bytes(head[128..136].try_into().unwrap())).ok()?;
+        if refusals > 0 && !allow_refusals {
+            return None;
+        }
+        let binding_count = usize::try_from(u64::from_le_bytes(head[136..144].try_into().unwrap())).ok()?;
+        let opened_deps_count = usize::try_from(u64::from_le_bytes(head[144..152].try_into().unwrap())).ok()?;
+        let mut interface_hash = [0u8; 32];
+        interface_hash.copy_from_slice(&head[72..104]);
+        let mut content = [0u8; 32];
+        content.copy_from_slice(&head[152..184]);
+        let _ = file.set_modified(std::time::SystemTime::now());
+        Some(ImageHeader {
+            interface_hash,
+            binding_count,
+            opened_deps_count,
+            refusals,
+            content,
+        })
     }
 
     /// Whether another process is building `key` now: no image yet, and its

@@ -86,6 +86,8 @@ pub(crate) struct CacheCounts {
     pub vouched_whole: usize,
     /// Modules the daemon answered from memory.
     pub resident: usize,
+    /// Tactic-only modules skipped via header peek.
+    pub deferred_tactic_modules: usize,
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {
@@ -137,6 +139,9 @@ impl Verdict<'_> {
                 if c.resident > 0 {
                     extra.push_str(&format!(" ({} resident)", c.resident));
                 }
+                if c.deferred_tactic_modules > 0 {
+                    extra.push_str(&format!(" ({} tactic-only skipped)", c.deferred_tactic_modules));
+                }
                 format!(
                     " — {} kernel-checked, {} accepted from cache, {} replayed{extra}, {} replayed after an edit{refusals}",
                     plural(c.kernel_checked, "declaration", "declarations"),
@@ -163,6 +168,7 @@ impl Verdict<'_> {
                 ("relocated", json::number(c.relocated)),
                 ("vouched_whole", json::number(c.vouched_whole)),
                 ("resident", json::number(c.resident)),
+                ("deferred_tactic_modules", json::number(c.deferred_tactic_modules)),
             ]),
         };
         json::object(&[
@@ -1052,6 +1058,7 @@ mod tests {
             relocated: 0,
             vouched_whole: 1,
             resident: 0,
+            deferred_tactic_modules: 0,
         }));
         assert_eq!(
             v.human_line(false),

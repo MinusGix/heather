@@ -480,9 +480,25 @@ closures or pollute user scopes:
      instance) fails relocation as a safety net behind `run_by_at`.
    - The resulting image is published over `canon`, so downstream importers
      never see `m` in their worlds or interfaces.
-4. **Current limitations:** modules with tactic-only imports skip slice replay
-   and stale relocation and are checked serially; and the loader still loads
-   (or replays) the tactic modules upfront before cache lookup.
+4. **Lazy tactic-only header deferral (`SemanticSession::try_defer_tactic_module`,
+   `materialize_deferred`, `tactic_only_mask`):**
+   - Modules reachable **solely** through `import … for tactics;` edges from the
+     target roots are deferred via a 192-byte exact-build `.hmi` header peek
+     (`ModuleImageCache::peek_header`) rather than full-file read/SHA-256,
+     verdict-gate check, warning decode, `HotCache` entry, or `process_world`
+     loading (including under `--deny-axioms` and in the daemon's
+     zero-elaborator resident sweep).
+   - On a warm cache hit of the importer (or any downstream client, even when
+     the client itself is edited), deferred tactic-only modules are never
+     decoded or replayed (reported as `(<k> tactic-only skipped)` in the cache
+     summary line).
+   - On a cache miss of the importer, `materialize_deferred` checks and replays
+     only the required deferred modules in topological order before building
+     `wide` (recovering automatically if a tactic `.hmi` was corrupted on disk,
+     and keeping tactic-only modules out of `process_world`).
+5. **Remaining limitations:** modules with tactic-only imports skip slice replay
+   and stale relocation and are checked serially; source files of tactic-only
+   closures are still scanned by the loader to hash source changes.
 
 ---
 
@@ -754,7 +770,7 @@ continuously audited by `HEATHER_RELOCATION_AUDIT` and `scripts/sentinel`.
 | **Scoped policy keyword (`use`)** | Reserved, not parsed. Intended for scoped instances, notation packs, or meta-template selection (distinct from `import` for names). | `docs/language/modules-design.md` §8 |
 | **Parameterized modules / functors** | No dedicated functor syntax; intended to be layer-m generators producing code/declarations. | `docs/language/modules-design.md` §8 |
 | **Package-internal order independence** | Proposed, not implemented. Modules remain a strict file-level DAG; intra-package cycles would require demand-driven signature/body queries. | `docs/language/package-order-independence-design.md` |
-| **Lazy closure / tactic-only loading** | Written paths and umbrellas replay their entire closure eagerly; tactic-only imports are still loaded by the loader even on cache hits. | `docs/language/modules-design.md` §3.8, §3.10 |
+| **Lazy closure / tactic-only loading** | Tactic-only closures are deferred on warm cache hits via 192-byte `.hmi` header peeks and materialized on demand (`SemanticSession::try_defer_tactic_module`); ordinary written paths and umbrellas still replay their full closure on a cache miss. | `docs/language/modules-design.md` §3.8, §3.10, `issues/lazy-closure-module-loading.md` |
 | **Deep-pattern constructor classification** | Bare names in deep pattern columns lack expected-type evidence and can bind as variables on ambiguity. | `issues/deep-pattern-ctor-needs-column-type.md` |
 
 ---

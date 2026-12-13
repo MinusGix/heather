@@ -1050,7 +1050,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                 map.entry(module).or_default().insert(name);
                 map
             });
-        let only_modules: Vec<String> = only.keys().cloned().collect();
+        let only_modules: std::collections::HashSet<String> = only.keys().cloned().collect();
         let mut semantic = SemanticSession::new(opts.cache.then(|| opts.cache_dir.clone()))
             .with_freshness(opts.images)
             .with_only(only)
@@ -1072,7 +1072,6 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
         // Modules `--only` named that had no image to probe, checked whole
         // instead (`--only-fallback`): a run in which every one was is a
         // whole check, and its verdict says so.
-        let only_modules: Vec<String> = only_modules;
         let mut checked_whole: std::collections::BTreeSet<String> = Default::default();
         // `HEATHER_VALUE_METRICS`: print the kernel's value-machine counters
         // per module (meaningful with the `value-metrics` feature; zeros
@@ -1124,6 +1123,12 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
         // What each module still to come needs, so a finished module's world
         // goes once nothing left imports it (`docs/infrastructure/module-dag-design.md` §8).
         semantic.expect_load(modules.iter().zip(&imports).map(|(m, i)| (m.name.as_str(), i.as_slice())));
+        let tactic_only = heather_cli::semantic::tactic_only_mask(&modules, &imports, |i, m| {
+            let canonical = m.path.canonicalize().unwrap_or_else(|_| m.path.clone());
+            target_paths.contains(&canonical)
+                || only_modules.contains(&m.name)
+                || (opts.review && i + 1 == modules.len())
+        });
         let position: std::collections::HashMap<&str, usize> =
             modules.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
         let mut emit_outcome = |m: &loader::Module, outcome: heather_cli::semantic::ModuleOutcome, blocked: bool| {
@@ -1268,6 +1273,40 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                             0
                         };
                         let i = ready_queue.swap_remove(pick_pos);
+                        if tactic_only[i]
+                            && semantic.try_defer_tactic_module(
+                                &modules[i],
+                                lint_profiles[i],
+                                Some(&imports[i]),
+                                None,
+                            )
+                        {
+                            outcomes[i] = Some((
+                                heather_cli::semantic::ModuleOutcome {
+                                    errors: Vec::new(),
+                                    warnings: Vec::new(),
+                                    replayed: false,
+                                    replayed_items: 0,
+                                    forced_items: 0,
+                                    expected_refusals: 0,
+                                    notices: Vec::new(),
+                                },
+                                false,
+                            ));
+                            total_done += 1;
+                            for &d in &dependents[i] {
+                                remaining_deps[d] -= 1;
+                                if remaining_deps[d] == 0 {
+                                    ready_queue.push(d);
+                                }
+                            }
+                            while next_emit < n && outcomes[next_emit].is_some() {
+                                let (out, blk) = outcomes[next_emit].take().unwrap();
+                                emit_outcome(&modules[next_emit], out, blk);
+                                next_emit += 1;
+                            }
+                            continue;
+                        }
                         let wave = (in_flight + ready_queue.len() + 1).min(max_module_workers);
                         let worker_kw = (total_budget / wave).max(1);
                         match semantic.prepare_parallel(
@@ -1387,6 +1426,11 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                 let i = pending.remove(pick);
                 checked[i] = true;
                 let m = &modules[i];
+                if tactic_only[i]
+                    && semantic.try_defer_tactic_module(m, lint_profiles[i], Some(&imports[i]), None)
+                {
+                    continue;
+                }
                 elab.reset_value_metrics();
                 let outcome = semantic.check_with_imports(&mut elab, m, lint_profiles[i], Some(&imports[i]));
                 if report_metrics {
@@ -1452,6 +1496,7 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                     relocated: semantic.relocated(),
                     vouched_whole: n.replay_hits,
                     resident: 0,
+                    deferred_tactic_modules: semantic.deferred_tactic_modules(),
                 })
             }
             _ => None,
@@ -1468,13 +1513,13 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
             replayed_items: semantic.replayed_items(),
             expected_refusals: refusals_matched,
             cache: cache_counts,
-                stale_images: opts.images == ImageFreshness::AcceptStale,
-                decls: semantic
-                    .only_statuses()
-                    .into_iter()
-                    .map(|(module, name, status)| (format!("{module}::{name}"), status.as_str()))
-                    .collect(),
-            });
+            stale_images: opts.images == ImageFreshness::AcceptStale,
+            decls: semantic
+                .only_statuses()
+                .into_iter()
+                .map(|(module, name, status)| (format!("{module}::{name}"), status.as_str()))
+                .collect(),
+        });
     }
     // Dumped before the cache is saved, and unconditionally: a run that ends
     // in diagnostics is exactly when attribution is consulted.

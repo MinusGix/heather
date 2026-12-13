@@ -970,6 +970,7 @@ impl ResidentState {
                     map
                 });
 
+            let only_modules: HashSet<String> = only.keys().cloned().collect();
             let base_hashes = self.prelude_hashes.lock().unwrap().clone();
             let mut semantic = SemanticSession::new(opts.cache.then(|| cache_dir.clone()))
                 .with_base(Arc::clone(&self.prelude_image), self.prelude_len, base_hashes)
@@ -1013,6 +1014,12 @@ impl ResidentState {
                 .collect();
             let position: HashMap<&str, usize> =
                 modules.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
+            let tactic_only = heather_cli::semantic::tactic_only_mask(modules, &imports, |i, m| {
+                let canonical = m.path.canonicalize().unwrap_or_else(|_| m.path.clone());
+                targets.contains(&canonical)
+                    || only_modules.contains(&m.name)
+                    || (opts.review && i + 1 == modules.len())
+            });
 
             let mut emit_outcome = |m: &loader::Module, outcome: heather_cli::semantic::ModuleOutcome, blocked: bool| {
                 for notice in &outcome.notices {
@@ -1065,6 +1072,35 @@ impl ResidentState {
                         .iter()
                         .all(|d| position.get(d.as_str()).is_none_or(|&j| done_flags[j]));
                     if !deps_done {
+                        continue;
+                    }
+                    if tactic_only[i]
+                        && semantic.try_defer_tactic_module(
+                            &modules[i],
+                            lint_profiles[i],
+                            Some(&imports[i]),
+                            Some(&src_hashes[i]),
+                        )
+                    {
+                        outcomes[i] = Some((
+                            heather_cli::semantic::ModuleOutcome {
+                                errors: Vec::new(),
+                                warnings: Vec::new(),
+                                replayed: false,
+                                replayed_items: 0,
+                                forced_items: 0,
+                                expected_refusals: 0,
+                                notices: Vec::new(),
+                            },
+                            false,
+                        ));
+                        done_flags[i] = true;
+                        total_done += 1;
+                        while next_emit < n && outcomes[next_emit].is_some() {
+                            let (o, blk) = outcomes[next_emit].take().unwrap();
+                            emit_outcome(&modules[next_emit], o, blk);
+                            next_emit += 1;
+                        }
                         continue;
                     }
                     if let Some(outcome) = semantic.try_resident_fast(
@@ -1260,6 +1296,41 @@ impl ResidentState {
                                     0
                                 };
                                 let i = ready_queue.swap_remove(pick_pos);
+                                if tactic_only[i]
+                                    && semantic.try_defer_tactic_module(
+                                        &modules[i],
+                                        lint_profiles[i],
+                                        Some(&imports[i]),
+                                        Some(&src_hashes[i]),
+                                    )
+                                {
+                                    outcomes[i] = Some((
+                                        heather_cli::semantic::ModuleOutcome {
+                                            errors: Vec::new(),
+                                            warnings: Vec::new(),
+                                            replayed: false,
+                                            replayed_items: 0,
+                                            forced_items: 0,
+                                            expected_refusals: 0,
+                                            notices: Vec::new(),
+                                        },
+                                        false,
+                                    ));
+                                    done_flags[i] = true;
+                                    total_done += 1;
+                                    for &d in &dependents[i] {
+                                        remaining_deps[d] -= 1;
+                                        if remaining_deps[d] == 0 {
+                                            ready_queue.push(d);
+                                        }
+                                    }
+                                    while next_emit < n && outcomes[next_emit].is_some() {
+                                        let (o, blk) = outcomes[next_emit].take().unwrap();
+                                        emit_outcome(&modules[next_emit], o, blk);
+                                        next_emit += 1;
+                                    }
+                                    continue;
+                                }
                                 let wave = (in_flight + ready_queue.len() + 1).min(max_module_workers);
                                 let worker_kw = (total_budget / wave).max(1);
                                 match semantic.prepare_parallel_resident(
@@ -1368,6 +1439,34 @@ impl ResidentState {
                             continue;
                         }
                         let m = &modules[i];
+                        if tactic_only[i]
+                            && semantic.try_defer_tactic_module(
+                                m,
+                                lint_profiles[i],
+                                Some(&imports[i]),
+                                Some(&src_hashes[i]),
+                            )
+                        {
+                            outcomes[i] = Some((
+                                heather_cli::semantic::ModuleOutcome {
+                                    errors: Vec::new(),
+                                    warnings: Vec::new(),
+                                    replayed: false,
+                                    replayed_items: 0,
+                                    forced_items: 0,
+                                    expected_refusals: 0,
+                                    notices: Vec::new(),
+                                },
+                                false,
+                            ));
+                            done_flags[i] = true;
+                            while next_emit < n && outcomes[next_emit].is_some() {
+                                let (o, blk) = outcomes[next_emit].take().unwrap();
+                                emit_outcome(&modules[next_emit], o, blk);
+                                next_emit += 1;
+                            }
+                            continue;
+                        }
                         let outcome = semantic.check_resident(
                             &mut elab,
                             m,
@@ -1478,6 +1577,7 @@ impl ResidentState {
                         relocated: semantic.relocated(),
                         vouched_whole: n.replay_hits,
                         resident: semantic.hot_hits(),
+                        deferred_tactic_modules: semantic.deferred_tactic_modules(),
                     })
                 }
                 _ => None,
