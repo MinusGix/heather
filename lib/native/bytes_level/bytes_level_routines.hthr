@@ -1249,7 +1249,13 @@ theorem Instr::emit_grows(self instr: Instr, saves: Nat, prog: Prog, file: File,
                 None => trivial,
                 Some(destination) => match file.find(Held(place, Word)) {
                     None => match bytes.eq_dec(8) {
-                        Inr(_) => trivial,
+                        Inr(_) => match bytes.eq_dec(1) {
+                            Inr(_) => trivial,
+                            Inl(_) => match file.indexed_byte_at(place) {
+                                None => trivial,
+                                Some(addr) => prog.within_then(0, asm_indexed_byte_load(IndexedByteLoad(destination, addr.base, addr.index))),
+                            },
+                        },
                         Inl(_) => match file.indexed_at(place) {
                             None => trivial,
                             Some(addr) => prog.within_then(0, asm_indexed_load(IndexedWordLoad(destination, addr.base, addr.index))),
@@ -1612,6 +1618,113 @@ theorem emit_leaf_grows(g: CallGuards, saves, slots: Nat, instrs: List<Instr>, p
     }
 }
 
+theorem Body::latch_grows(self body: Body, saves, slots: Nat, short: List<Nat>): (prog: Prog) → (file: File) →
+    (frame: List<Option<Nat>>) → (placement: List<Place>) → (names: Nat) → (ends: Option<PassEnds>) →
+    FramedGrows(prog, body.emit_latch(saves, slots, short, prog, file, frame, placement, names, ends)) {
+    match body {
+        Leaf(instrs) => λ prog file frame placement names ends => match ends as λ o => FramedGrows(prog, match o {
+                None => emit_leaf_by(CallGuards::none(), saves, slots, prog, file, frame, instrs, placement, names),
+                Some(_) => None,
+            }) {
+            None => emit_leaf_grows(CallGuards::none(), saves, slots, instrs, prog, file, frame, placement, names),
+            Some(_) => trivial,
+        },
+        Seq(first, rest) => λ prog file frame placement names ends =>
+            (match first.emit_latch(saves, slots, short, prog, file, frame, placement, names, None) as λ o => FramedGrows(prog, o) →
+                FramedGrows(prog, match o {
+                    None => None,
+                    Some(done) => rest.emit_latch(saves, slots, short, done.emitted.prog, done.emitted.file, done.frame,
+                        done.emitted.placement, done.emitted.names, ends),
+                }) {
+                None => λ _ => trivial,
+                Some(done) => λ w => (match rest.emit_latch(saves, slots, short, done.emitted.prog, done.emitted.file, done.frame,
+                    done.emitted.placement, done.emitted.names, ends) as λ o => FramedGrows(done.emitted.prog, o) → FramedGrows(prog, o) {
+                    None => λ _ => trivial,
+                    Some(_) => λ w2 => Prog::within_trans(w, w2),
+                })(rest.latch_grows(saves, slots, short, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement,
+                    done.emitted.names, ends)),
+            })(first.latch_grows(saves, slots, short, prog, file, frame, placement, names, None)),
+        Branch(condition, yes, no) => λ prog file frame placement names ends =>
+            match ends as λ o => FramedGrows(prog, Body::Branch(condition, yes, no).emit_latch(saves, slots, short, prog, file, frame, placement, names, o)) {
+                Some(_) => trivial,
+                None => after_moves_grows(saves, slots, prog, file, frame, placement,
+                    λ (moved: Moved) => emit_branch_by(
+                        λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => yes.emit_latch(saves, slots, short, p, f, moved.frame, pl, nm, None),
+                        λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => no.emit_latch(saves, slots, short, p, f, moved.frame, pl, nm, None),
+                        moved.prog, moved.file, condition, moved.placement, names, short),
+                    λ moved => emit_branch_by_grows(
+                        λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => yes.emit_latch(saves, slots, short, p, f, moved.frame, pl, nm, None),
+                        λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => no.emit_latch(saves, slots, short, p, f, moved.frame, pl, nm, None),
+                        λ p f pl nm => yes.latch_grows(saves, slots, short, p, f, moved.frame, pl, nm, None),
+                        λ p f pl nm => no.latch_grows(saves, slots, short, p, f, moved.frame, pl, nm, None),
+                        moved.prog, moved.file, condition, moved.placement, names, short)),
+            },
+        Again(done) => λ prog file frame placement names ends => match ends as λ o => FramedGrows(prog, match o {
+                None => None,
+                Some(e) => match frame_moves(saves, slots, prog, file, frame, placement) {
+                    None => None,
+                    Some(moved) => match leaf_marked(moved.placement) {
+                        None => None,
+                        Some(rest) => framed_as(emit_turn_by(saves, moved.prog, moved.file, done, e.outs, e.out, e.last, rest, names, short), moved.frame),
+                    },
+                },
+            }) {
+            None => trivial,
+            Some(e) => after_moves_grows(saves, slots, prog, file, frame, placement,
+                λ (moved: Moved) => match leaf_marked(moved.placement) {
+                    None => None,
+                    Some(rest) => framed_as(emit_turn_by(saves, moved.prog, moved.file, done, e.outs, e.out, e.last, rest, names, short), moved.frame),
+                },
+                λ moved => match leaf_marked(moved.placement) as λ r => FramedGrows(moved.prog, match r {
+                        None => None,
+                        Some(rest) => framed_as(emit_turn_by(saves, moved.prog, moved.file, done, e.outs, e.out, e.last, rest, names, short), moved.frame),
+                    }) {
+                    None => trivial,
+                    Some(rest) => framed_as_grows(moved.prog, emit_turn_by(saves, moved.prog, moved.file, done, e.outs, e.out, e.last, rest, names, short), moved.frame,
+                        emit_turn_by_grows(saves, moved.prog, moved.file, done, e.outs, e.out, e.last, rest, names, short)),
+                }),
+        },
+        _ => λ prog file frame placement names ends => trivial,
+    }
+}
+
+theorem Body::falling_grows(self body: Body, saves, slots: Nat, short: List<Nat>, prog: Prog, file: File, placement: List<Place>, names: Nat,
+    registers: List<Gpr>, target: Nat, out: Emitted,
+    ok: body.falling(saves, slots, short, prog, file, placement, names, registers, target) = Some(out)): prog.Within(out.prog) {
+    let ends = Some(latch_ends(registers, target));
+    j(ok, λ o _ => Grows(prog, o), fe_emitted_grows(prog, body.emit_latch(saves, slots, short, prog, file, [], placement, names, ends),
+        body.latch_grows(saves, slots, short, prog, file, [], placement, names, ends)))
+}
+
+theorem Rotation::grows({saves, slots: Nat}, {prog: Prog}, {file: File}, {inputs, parameters: List<Typed>}, {inner: Body}, {outputs: List<Typed>},
+    {names: Nat}, {short: List<Nat>}, self r: Rotation(saves, slots, prog, file, inputs, parameters, inner, outputs, names, short)):
+    prog.Within(r.emitted().prog) {
+    let setup = At(prog, 0, Block(r.entry.code));
+    let start = latch_entry(setup, names, short);
+    let file0 = r.entry.head.know(r.guard.known());
+    let test = latch_test(r.work.prog, names, r.tested.test, short);
+    let yes = r.guard.work.falling_grows(saves, slots, short, start, file0.know(Truth(r.guard.bit)), r.places, names + 4, r.state,
+        names + 1, r.work, r.ran);
+    let no = Body::Again(r.guard.done).falling_grows(saves, slots, short, test, file0.know(Falsity(r.guard.bit)), r.work.placement,
+        r.work.names, r.outs, names + 3, r.exit, r.left);
+    let prefix: prog.Within(start) = Exists(3, refl);
+    let cmp: r.work.prog.Within(test) = Exists(4, refl);
+    prog.within_step(r.exit.prog, names + 3, Block([]), Prog::within_trans(prefix, Prog::within_trans(yes, Prog::within_trans(cmp, no))))
+}
+
+theorem choose_loop_ext(pass_a, pass_b: Prog → File → List<Place> → PassEnds → Option<Emitted>, slots: Nat, inner: Body,
+    saves: Nat, prog: Prog, file: File, inputs, parameters, outputs: List<Typed>, placement: List<Place>, names: Nat, short: List<Nat>,
+    same: emit_loop_by(pass_a, saves, prog, file, inputs, parameters, outputs, placement, names, short) =
+        emit_loop_by(pass_b, saves, prog, file, inputs, parameters, outputs, placement, names, short)):
+    choose_loop(pass_a, slots, inner, saves, prog, file, inputs, parameters, outputs, placement, names, short) =
+        choose_loop(pass_b, slots, inner, saves, prog, file, inputs, parameters, outputs, placement, names, short) {
+    match rotated_loop(saves, slots, prog, file, inputs, parameters, inner, outputs, placement, names, short) as λ pick =>
+        (match pick as λ _ => Option<Emitted> { Some(r) => Some(r.emitted()), None => emit_loop_by(pass_a, saves, prog, file, inputs, parameters, outputs, placement, names, short) }) =
+        (match pick as λ _ => Option<Emitted> { Some(r) => Some(r.emitted()), None => emit_loop_by(pass_b, saves, prog, file, inputs, parameters, outputs, placement, names, short) }) {
+        Some(_) => refl, None => same,
+    }
+}
+
 theorem Body::emit_in_grows(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat): (prog: Prog) → (file: File) →
     (frame: List<Option<Nat>>) → (placement: List<Place>) → (names: Nat) → (ends: Option<PassEnds>) →
     FramedGrows(prog, body.emit_in(g, saves, slots, short, bound, spare, prog, file, frame, placement, names, ends)) {
@@ -1735,27 +1848,28 @@ theorem Body::emit_in_grows(self body: Body, g: CallGuards, saves, slots: Nat, s
                 Some(_) => None,
                 None => match frame_moves(saves, slots, prog, file, frame, placement) {
                     None => None,
-                    Some(moved) => framed_as(emit_loop_by(
+                    Some(moved) => framed_as(choose_loop(
                         λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) =>
-                            fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))),
-                        saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short), moved.frame),
+                            fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))), frame_room(moved.frame, slots), inner, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short), moved.frame),
                 },
             }) {
             Some(_) => trivial,
             None => after_moves_grows(saves, slots, prog, file, frame, placement,
-                λ (moved: Moved) => framed_as(emit_loop_by(
+                λ (moved: Moved) => framed_as(choose_loop(
                     λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) =>
-                        fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))),
-                    saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short), moved.frame),
-                λ moved => framed_as_grows(moved.prog, emit_loop_by(
+                        fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))), frame_room(moved.frame, slots), inner, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short), moved.frame),
+                λ moved => framed_as_grows(moved.prog, choose_loop(
                     λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) =>
-                        fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))),
-                    saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short), moved.frame,
-                    emit_loop_by_grows(λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) =>
+                        fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))), frame_room(moved.frame, slots), inner, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short), moved.frame,
+                    choose_loop_ok(λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) =>
                             fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))),
-                        λ p f pl e => fe_emitted_grows(p, inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4,
-                            Some(e)), inner.emit_in_grows(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))),
-                        saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short))),
+                        frame_room(moved.frame, slots), inner, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short,
+                        λ o => Grows(moved.prog, o), λ r => r.grows(),
+                        emit_loop_by_grows(λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) =>
+                                fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))),
+                            λ p f pl e => fe_emitted_grows(p, inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4,
+                                Some(e)), inner.emit_in_grows(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))),
+                            saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short)))),
         },
         Again(next) => λ prog file frame placement names ends => match ends as λ o => FramedGrows(prog, match o {
                 None => None,
@@ -2127,28 +2241,30 @@ theorem Body::emit_in_plain(self body: Body, g: CallGuards, plain: g.at = [], qu
                 Some(_) => None,
                 None => match frame_moves(saves, slots, prog, file, frame, placement) {
                     None => None,
-                    Some(moved) => framed_as(emit_loop_by(λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) => fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))), saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short),
+                    Some(moved) => framed_as(choose_loop(λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) => fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))), frame_room(moved.frame, slots), inner, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short),
                         moved.frame),
                 },
             }) = (match o as λ _ => Option<FEmitted> {
                 Some(_) => None,
                 None => match frame_moves(saves, slots, prog, file, frame, placement) {
                     None => None,
-                    Some(moved) => framed_as(emit_loop_by(λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) => fe_emitted(inner.emit_in(CallGuards::none(), saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))), saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short),
+                    Some(moved) => framed_as(choose_loop(λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) => fe_emitted(inner.emit_in(CallGuards::none(), saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))), frame_room(moved.frame, slots), inner, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short),
                         moved.frame),
                 },
             }) {
             Some(_) => refl,
             None => after_moves_ext(saves, slots, prog, file, frame, placement,
-                λ (moved: Moved) => framed_as(emit_loop_by(λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) => fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))), saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short),
+                λ (moved: Moved) => framed_as(choose_loop(λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) => fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))), frame_room(moved.frame, slots), inner, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short),
                     moved.frame),
-                λ (moved: Moved) => framed_as(emit_loop_by(λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) => fe_emitted(inner.emit_in(CallGuards::none(), saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))), saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short),
+                λ (moved: Moved) => framed_as(choose_loop(λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) => fe_emitted(inner.emit_in(CallGuards::none(), saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))), frame_room(moved.frame, slots), inner, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short),
                     moved.frame),
                 λ moved => cong_fn<Option<Emitted>, Option<FEmitted>>(λ o => framed_as(o, moved.frame),
-                    emit_loop_by_ext(λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) => fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))), λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) => fe_emitted(inner.emit_in(CallGuards::none(), saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))),
-                        λ p f pl e => cong_fn<Option<FEmitted>, Option<Emitted>>(λ o => fe_emitted(o),
-                            inner.emit_in_plain(g, plain, quiet, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))),
-                        saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short))),
+                    choose_loop_ext(λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) => fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))), λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) => fe_emitted(inner.emit_in(CallGuards::none(), saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))),
+                        frame_room(moved.frame, slots), inner, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short,
+                        emit_loop_by_ext(λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) => fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))), λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) => fe_emitted(inner.emit_in(CallGuards::none(), saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))),
+                            λ p f pl e => cong_fn<Option<FEmitted>, Option<Emitted>>(λ o => fe_emitted(o),
+                                inner.emit_in_plain(g, plain, quiet, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))),
+                            saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short)))),
         },
         Again(_) => λ saves slots short bound spare prog file frame placement names ends => refl,
         Leave(_) => λ saves slots short bound spare prog file frame placement names ends => refl,

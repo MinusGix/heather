@@ -580,15 +580,19 @@ fn plan_scale(cx: PlanCx, file: File, i: Instr, id: Nat, rest: List<Instr>, k: R
     }
 }
 
-// The address can disappear as well when the only consumer is an
-// eight-byte read and the folded index has exactly the scale it needs.
+// Defer an address used only by the next load. The lowering checks
+// the available registers and scale at the requested access width.
 fn plan_indexed(cx: PlanCx, file: File, i: Instr, id: Nat, rest: List<Instr>, k: Reads()) → Option<Plan> {
     match rest {
-        Cons(Load(bytes, _, _, place), tail) => match cx.fold && (bytes.same(8) && (place.same(id) && !reads_has(plan_after(k, plan_instrs_reads(tail)), id))) {
+        Cons(Load(bytes, _, _, place), tail) => match cx.fold && (bytes.same(1) || bytes.same(8)) &&
+            place.same(id) && !reads_has(plan_after(k, plan_instrs_reads(tail)), id) {
             False => None,
             True => match emit_instrs(cx.saves, Start, file, [i], [Folded], 0) {
                 None => None,
-                Some(out) => out.file.indexed_at(id).map(λ _ => Plan([Folded], out.file)),
+                Some(out) => match bytes.same(1) {
+                    True => out.file.indexed_byte_at(id).map(λ _ => Plan([Folded], out.file)),
+                    False => out.file.indexed_at(id).map(λ _ => Plan([Folded], out.file)),
+                },
             },
         },
         _ => None,
@@ -1096,6 +1100,30 @@ fn leaf_afters(is: List<Instr>, k: Reads()) → List<Reads()> {
     }
 }
 
+// After reloading the offset inputs, try the address and its load
+// together. This keeps a spill or reload from separating the pair.
+// Check actual liveness for the address, but a load destination may
+// overwrite a register already backed by the frame.
+fn Top::indexed_pair(self st: Top, cx: PlanCx, i: Instr, rest: List<Instr>, later: List<Reads()>) → Option<Top> {
+    match i {
+        Offset(id, _, _) => match rest {
+            Cons(Load(bytes, view, output, place), tail) => match later {
+                Nil => None,
+                Cons(live, _) => {
+                    let load: Instr = Load(bytes, view, output, place);
+                    match plan_indexed(cx, st.file, i, id, [load], live) {
+                        None => None,
+                        Some(p) => plan_then(p, plan_value(cx, p.file, load, output, unframed(live, st.frame), tail.is_empty()))
+                            .map(λ (q: Plan) => st.then(q)),
+                    }
+                },
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 // A top-level leaf, `afters` read after each node: before each node, what
 // it reads back from the frame.
 fn top_instrs(cx: PlanCx, st: Top, is: List<Instr>, afters: List<Reads()>) → Option<Top> {
@@ -1111,7 +1139,13 @@ fn top_instrs(cx: PlanCx, st: Top, is: List<Instr>, afters: List<Reads()>) → O
                     // which no other register or slot holds, stored first.
                     Some(ready) => match ready.save_clobbered(cx.saves, instr_row_writes(i), after) {
                         None => None,
-                        Some(saved) => match saved.value(cx, i, after, rest.is_empty(), reads, rest) { None => None, Some(done) => top_instrs(cx, done, rest, later) },
+                        Some(saved) => match saved.indexed_pair(cx, i, rest, later) {
+                            Some(pair) => match rest { Nil => None, Cons(_, tail) => top_instrs(cx, pair, tail, later.drop(1)) },
+                            None => match saved.value(cx, i, after, rest.is_empty(), reads, rest) {
+                                None => None,
+                                Some(done) => top_instrs(cx, done, rest, later),
+                            },
+                        },
                     },
                 }),
         },

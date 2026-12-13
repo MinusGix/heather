@@ -578,6 +578,30 @@ theorem swap_twice(): agrees(swap_program(), 0, [2, 10, 3]) = True { refl }
 
 theorem swap_thrice(): agrees(swap_program(), 0, [3, 10, 3]) = True { refl }
 
+// Test before the first iteration, then after each parallel shuffle.
+// Rotating this loop must preserve both the unsigned guard and the
+// swap on its way back. The exit returns the current first word.
+fn counted_swap() → Program {
+    Program([Routine(ids_from(0, 4),
+        Loop(ids_from(0, 4), ids_from(10, 4),
+            Seq(Leaf([Compute(UnsignedLessThan(64, 14, 10, 11))]),
+                Branch(14, Seq(Leaf([Compute(Const(64, 15, 1)), Compute(Add(64, 16, 10, 15))]),
+                    Again([word_id(16), word_id(11), word_id(13), word_id(12)])),
+                    Leave([word_id(12)]))),
+            [word_id(20)]),
+        [word_id(20)])])
+}
+
+theorem counted_swap_valid(): counted_swap().valid() = True { refl }
+
+theorem counted_swap_empty(): ran_short(counted_swap(), 0, [0, 0, 17, 23]) = Some(17) { refl }
+
+theorem counted_swap_unsigned(): ran_short(counted_swap(), 0, [18446744073709551615, 1, 17, 23]) = Some(17) { refl }
+
+theorem counted_swap_once(): ran_short(counted_swap(), 0, [0, 1, 17, 23]) = Some(23) { refl }
+
+theorem counted_swap_twice(): ran_planned(counted_swap(), 0, [0, 2, 17, 23]) = Some(17) { refl }
+
 // `two(a, b)` answers `(a + b, a)`; `flip(a, b)` answers them swapped.
 fn two() → Routine { Routine([word_id(0), word_id(1)], Leaf([Compute(Add(64, 2, 0, 1))]), [word_id(2), word_id(0)]) }
 
@@ -737,7 +761,15 @@ fn nested_yes() → Body {
 fn nested_pass_program() → Program { Program([join_routine(nested_yes())]) }
 
 theorem join_pass_valid(): join_pass_program().valid() = True { refl }
-theorem join_pass_agrees(): agrees(join_pass_program(), 0, [3, 10]) = True { refl }
+// Give the meaning and the whole planner ladder separate proof budgets.
+theorem join_pass_means(): meant(join_pass_program(), 0, [3, 10]) = Some(207) { refl }
+theorem join_pass_runs(): ran_planned(join_pass_program(), 0, [3, 10]) = Some(207) { refl }
+theorem join_pass_agrees(): agrees(join_pass_program(), 0, [3, 10]) = True {
+    j(sym(join_pass_means()), λ m _ => (match m {
+        None => False,
+        Some(n) => match ran_planned(join_pass_program(), 0, [3, 10]) { None => False, Some(r) => n.same(r) },
+    }) = True, j(sym(join_pass_runs()), λ o _ => (match o { None => False, Some(r) => 207.same(r) }) = True, refl))
+}
 theorem nested_pass_valid(): nested_pass_program().valid() = True { refl }
 // Its plan, in registers alone, staged (the planner's ladder and the run
 // together pass a probe's budget): planned, then lowered at that plan and
@@ -814,3 +846,37 @@ fn bit_places(later, escape: List<Nat>) → Option<List<Place>> {
 theorem dead_bit_folded(): bit_places([], []) = Some([Folded]) { refl }
 theorem live_bit_placed(): bit_places([1], []) = Some([Into(Rcx)]) { refl }
 theorem escaping_bit_placed(): bit_places([], [1]) = Some([Into(Rcx)]) { refl }
+
+// Only a single-use, unscaled byte address can disappear into MOVZX.
+fn byte_lookup(tail: List<Instr>) → Program {
+    Program([Routine([ref_id(0), word_id(1)], Leaf([Offset(2, 0, 1), Load(1, 64, 3, 2)] ++ tail), [word_id(3)])])
+}
+
+theorem plan_indexed_byte(): folds(byte_lookup([])) = Some(1) { refl }
+theorem plan_indexed_byte_lowers(): byte_lookup([]).lower_planned().is_some() = True { refl }
+theorem live_byte_address(): folds(byte_lookup([Store(1, 64, 2, 3)])) = Some(0) { refl }
+theorem scaled_byte_offset(): folds(lookup_plan(3, 1, [])) = Some(1) { refl }
+
+// A known sum alone cannot justify the addressing mode.
+fn byte_address_in(base, index: Gpr) → Bool {
+    File::empty().write(base, Some(Held(0, Word))).write(index, Some(Held(1, Word)))
+        .know(SumOf(2, 0, 1)).indexed_byte_at(2).is_some()
+}
+theorem byte_sum_r12_index(): byte_address_in(Rdi, R12) = True { refl }
+theorem byte_sum_needs_displacement(): byte_address_in(R13, Rcx) = False { refl }
+theorem byte_sum_no_stack_index(): byte_address_in(Rdi, Rsp) = False { refl }
+theorem byte_sum_lost_base(): byte_address_in(Rdi, Rdi) = False { refl }
+
+// The spilling walk reloads the index from slot zero before trying
+// the pair. A use after this leaf must still keep the address live.
+fn framed_byte_folds(later: List<Nat>) → Option<Nat> {
+    let empty = reads_from([]);
+    let cx = PlanCx([], [], 0, 4, 0, empty, empty, empty, True, True, empty, empty, [], None);
+    let file = File::empty().write(Rdi, Some(Held(0, Word)));
+    let body: List<Instr> = [Offset(2, 0, 1), Load(1, 64, 3, 2)];
+    top_instrs(cx, Top([], file, [Some(1)]), body, leaf_afters(body, reads_from(later))).map(λ (p: Top) =>
+        p.places.filter(λ (q: Place) => match q { Folded => True, _ => False }).len())
+}
+
+theorem framed_byte_single_use(): framed_byte_folds([]) = Some(1) { refl }
+theorem framed_byte_live_out(): framed_byte_folds([2]) = Some(0) { refl }

@@ -37,6 +37,8 @@ import bytes_level;
 import bytes_level_lower;
 import bytes_level_update;
 import bytes_level_fill;
+import bytes_level_refinement;
+import transition;
 import bytes_level_alloc;
 import x86_64_memory_contract;
 import x86_64_call_contract;
@@ -955,6 +957,234 @@ fn leaf_marked(placement: List<Place>) → Option<List<Place>> {
     }
 }
 
+// A local arm ending in one Again. Its final moves fall through
+// to the test, so use the ordinary Leave contract with the loop
+// state as outputs. Interior branches rejoin as usual.
+fn latch_turn(turn: Option<Turn>) → Option<Turn> {
+    match turn { None => None, Some(t) => Some(Turn(False, t.ids)) }
+}
+
+fn Body::emit_latch(self body: Body, saves, slots: Nat, short: List<Nat>, prog: Prog, file: File,
+    frame: List<Option<Nat>>, placement: List<Place>, names: Nat, ends: Option<PassEnds>) → Option<FEmitted> {
+    match body {
+        Leaf(instrs) => match ends {
+            None => emit_leaf_by(CallGuards::none(), saves, slots, prog, file, frame, instrs, placement, names),
+            Some(_) => None,
+        },
+        Seq(first, rest) => match first.emit_latch(saves, slots, short, prog, file, frame, placement, names, None) {
+            None => None,
+            Some(done) => rest.emit_latch(saves, slots, short, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement,
+                done.emitted.names, ends),
+        },
+        Branch(condition, yes, no) => match ends {
+            Some(_) => None,
+            None => match frame_moves(saves, slots, prog, file, frame, placement) {
+                None => None,
+                Some(moved) => emit_branch_by(
+                    λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => yes.emit_latch(saves, slots, short, p, f, moved.frame, pl, nm, None),
+                    λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => no.emit_latch(saves, slots, short, p, f, moved.frame, pl, nm, None),
+                    moved.prog, moved.file, condition, moved.placement, names, short),
+            },
+        },
+        Again(done) => match ends {
+            None => None,
+            Some(e) => match frame_moves(saves, slots, prog, file, frame, placement) {
+                None => None,
+                Some(moved) => match leaf_marked(moved.placement) {
+                    None => None,
+                    Some(rest) => framed_as(emit_turn_by(saves, moved.prog, moved.file, done, e.outs, e.out, e.last, rest, names, short), moved.frame),
+                },
+            },
+        },
+        _ => None,
+    }
+}
+
+// Instructions in a body, a branch or loop counting one more.
+fn Body::size(self body: Body) → Nat {
+    match body {
+        Leaf(instrs) => instrs.len(),
+        Seq(first, rest) => first.size() + rest.size(),
+        Branch(_, yes, no) => 1 + (yes.size() + no.size()),
+        Loop(_, _, inner, _) => 1 + inner.size(),
+        _ => 1,
+    }
+}
+
+// Rotate a folded unsigned word comparison with one continuation.
+// The taken branch enters the work. On the other path the ordinary
+// output moves follow the test.
+record LoopGuard { bit: Nat, index: Nat, limit: Nat, work: Body, done: List<Typed> }
+
+fn LoopGuard::pass(self g: LoopGuard) → Body {
+    Seq(Leaf([Compute(UnsignedLessThan(64, g.bit, g.index, g.limit))]), Branch(g.bit, g.work, Leave(g.done)))
+}
+
+fn LoopGuard::known(self g: LoopGuard) → Known { Compared(g.bit, function_ir_lower::Below, g.index, g.limit) }
+
+fn Body::back_ids(self body: Body) → Option<List<Typed>> {
+    match body { Seq(_, rest) => rest.back_ids(), Again(next) => Some(next), _ => None }
+}
+
+theorem Body::back_turn(self body: Body, v: Valuation(), next: List<Typed>):
+    body.back_ids() = Some(next) → body.turn(v) = Some(Turn(True, next)) {
+    match body {
+        Seq(_, rest) => rest.back_turn(v, next),
+        Again(ids) => λ h => cong_fn(λ (xs: List<Typed>) => Some(Turn(True, xs)), Option::some_inj(ids, next, h)),
+        _ => λ never => absurd(never),
+    }
+}
+
+fn latch_entry(setup: Prog, names: Nat, short: List<Nat>) → Prog {
+    At(At(setup, 0, jmp_item(shorts(short, names + 1), names + 1)), names + 2, Block([]))
+}
+
+fn latch_ends(registers: List<Gpr>, target: Nat) → PassEnds { PassEnds([], registers, 0, target, True) }
+
+fn Body::falling(self body: Body, saves, slots: Nat, short: List<Nat>, prog: Prog, file: File, placement: List<Place>, names: Nat,
+    registers: List<Gpr>, target: Nat) → Option<Emitted> {
+    fe_emitted(body.emit_latch(saves, slots, short, prog, file, [], placement, names, Some(latch_ends(registers, target))))
+}
+
+fn latch_test(work: Prog, names: Nat, test: Test, short: List<Nat>) → Prog {
+    plain_head(work, [], names).branched_by(test.negated(), names + 2, shorts(short, names + 2))
+}
+
+record Rotation(saves, slots: Nat, prog: Prog, file: File, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>,
+    names: Nat, short: List<Nat>) {
+    guard: LoopGuard,
+    shape: inner = guard.pass(),
+    local: inner.local_pass() = True,
+    next: List<Typed>,
+    back: guard.work.back_ids() = Some(next),
+    state: List<Gpr>,
+    outs: List<Gpr>,
+    entry: PlainEntry,
+    entered: file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), state) = Some(entry),
+    tested: Tested(entry.head.know(guard.known()), guard.bit),
+    places: List<Place>,
+    work: Emitted,
+    ran: guard.work.falling(saves, slots, short, latch_entry(At(prog, 0, Block(entry.code)), names, short),
+        entry.head.know(guard.known()).know(Truth(guard.bit)), places, names + 4, state, names + 1) = Some(work),
+    exit: Emitted,
+    left: Body::Again(guard.done).falling(saves, slots, short, latch_test(work.prog, names, tested.test, short),
+        entry.head.know(guard.known()).know(Falsity(guard.bit)), work.placement, work.names, outs, names + 3) = Some(exit),
+    result: File,
+    result_ok: input_file(word_ports(typed_ids(outputs)), outs) = Some(result),
+}
+
+// Inspect just the guard. Its width and the tested bit must agree,
+// without comparing the body or any literal tables inside it.
+record LoopShape(inner: Body) {
+    guard: LoopGuard,
+    shape: inner = guard.pass(),
+}
+
+fn loop_shape(inner: Body) → Option<LoopShape(inner)> {
+    match shape: inner {
+        Seq(Leaf(Cons(Compute(UnsignedLessThan(width, bit, index, limit)), Nil)), Branch(condition, work, Leave(done))) =>
+            match width.eq_dec(64) {
+                Inr(_) => None,
+                Inl(w) => match condition.eq_dec(bit) {
+                    Inr(_) => None,
+                    Inl(c) => Some(LoopShape(LoopGuard(bit, index, limit, work, done), trans(shape,
+                        cong_fn(λ n => Body::Seq(Leaf([Compute(UnsignedLessThan(n, bit, index, limit))]), Branch(condition, work, Leave(done))), w)
+                        .trans(cong_fn(λ n => Body::Seq(Leaf([Compute(UnsignedLessThan(64, bit, index, limit))]), Branch(n, work, Leave(done))), c))))),
+                },
+            },
+        _ => None,
+    }
+}
+
+// An inline table is a single IR instruction but its entries all
+// participate in the proof. Keep such loops on the staged path.
+fn Body::rotation_candidate(self body: Body) → Bool {
+    match body {
+        Leaf(instrs) => !instrs.any_bit(λ (i: Instr) => match i { Compute(TableRead(_, _, _, _, _)) => True, _ => False }),
+        Seq(a, b) => a.rotation_candidate() && b.rotation_candidate(),
+        Branch(_, yes, no) => yes.rotation_candidate() && no.rotation_candidate(),
+        Again(_) => True,
+        _ => False,
+    }
+}
+
+fn rotated_loop(saves, slots: Nat, prog: Prog, file: File, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>,
+    placement: List<Place>, names: Nat, short: List<Nat>) → Option<Rotation(saves, slots, prog, file, inputs, parameters, inner, outputs, names, short)> {
+    match loop_shape(inner) {
+        None => None,
+        Some(picked) => {
+            let guard = picked.guard;
+            let bit = guard.bit;
+            // Rotated passes certify in one piece. Keep larger loops
+            // on the path that stages the pass one part at a time.
+            match inner.size().leb(48) && guard.work.rotation_candidate() {
+                False => None,
+                True => match local: inner.local_pass() {
+                    False => None,
+                    True => match back: guard.work.back_ids() {
+                        None => None,
+                        Some(next) => match state_registers(placement, typed_ids(parameters).len()) {
+                            None => None,
+                            Some(state) => match state_registers(state.rest, typed_ids(outputs).len()) {
+                                None => None,
+                                Some(outs) => match leaf_marked(outs.rest) {
+                                    None => None,
+                                    Some(places) => match entered: file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), state.registers) {
+                                        None => None,
+                                        Some(entry) => match entry.head.know(guard.known()).branch_test(bit) {
+                                            None => None,
+                                            Some(tested) => match ran: guard.work.falling(saves, slots, short,
+                                                latch_entry(At(prog, 0, Block(entry.code)), names, short), entry.head.know(guard.known()).know(Truth(bit)),
+                                                places, names + 4, state.registers, names + 1) {
+                                                None => None,
+                                                Some(arm) => match left: Body::Again(guard.done).falling(saves, slots, short,
+                                                    latch_test(arm.prog, names, tested.test, short), entry.head.know(guard.known()).know(Falsity(bit)),
+                                                    arm.placement, arm.names, outs.registers, names + 3) {
+                                                    None => None,
+                                                    Some(exit) => match result_ok: input_file(word_ports(typed_ids(outputs)), outs.registers) {
+                                                        None => None,
+                                                        Some(result) => Some(Rotation(guard, picked.shape, local, next, back, state.registers, outs.registers,
+                                                            entry, entered, tested, places, arm, ran, exit, left, result, result_ok)),
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            }
+        },
+    }
+}
+
+fn Rotation::emitted({saves, slots: Nat}, {prog: Prog}, {file: File}, {inputs, parameters: List<Typed>}, {inner: Body}, {outputs: List<Typed>},
+    {names: Nat}, {short: List<Nat>}, self r: Rotation(saves, slots, prog, file, inputs, parameters, inner, outputs, names, short)) → Emitted {
+    Emitted(At(r.exit.prog, names + 3, Block([])), r.result, r.exit.placement, r.exit.names)
+}
+
+fn choose_loop(pass_of: Prog → File → List<Place> → PassEnds → Option<Emitted>, slots: Nat, inner: Body,
+    saves: Nat, prog: Prog, file: File, inputs, parameters, outputs: List<Typed>, placement: List<Place>, names: Nat, short: List<Nat>) → Option<Emitted> {
+    match rotated_loop(saves, slots, prog, file, inputs, parameters, inner, outputs, placement, names, short) {
+        Some(r) => Some(r.emitted()),
+        None => emit_loop_by(pass_of, saves, prog, file, inputs, parameters, outputs, placement, names, short),
+    }
+}
+
+theorem choose_loop_ok(pass_of: Prog → File → List<Place> → PassEnds → Option<Emitted>, slots: Nat, inner: Body,
+    saves: Nat, prog: Prog, file: File, inputs, parameters, outputs: List<Typed>, placement: List<Place>, names: Nat, short: List<Nat>,
+    good: Option<Emitted> → Type,
+    rotated: (r: Rotation(saves, slots, prog, file, inputs, parameters, inner, outputs, names, short)) → good(Some(r.emitted())),
+    ordinary: good(emit_loop_by(pass_of, saves, prog, file, inputs, parameters, outputs, placement, names, short))):
+    good(choose_loop(pass_of, slots, inner, saves, prog, file, inputs, parameters, outputs, placement, names, short)) {
+    match rotated_loop(saves, slots, prog, file, inputs, parameters, inner, outputs, placement, names, short) as λ pick =>
+        good(match pick { Some(r) => Some(r.emitted()), None => emit_loop_by(pass_of, saves, prog, file, inputs, parameters, outputs, placement, names, short) }) {
+        Some(r) => rotated(r), None => ordinary,
+    }
+}
+
 // A region's code at its frame of `slots` words, the map `frame` before
 // (the section's head says where the moves go); `short` names the labels
 // whose jumps take their short form. `ends` is where a loop's pass ends,
@@ -1005,10 +1235,9 @@ fn Body::emit_in(self body: Body, g: CallGuards, saves, slots: Nat, short: List<
             Some(_) => None,
             None => match frame_moves(saves, slots, prog, file, frame, placement) {
                 None => None,
-                Some(moved) => framed_as(emit_loop_by(
+                Some(moved) => framed_as(choose_loop(
                     λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) =>
-                        fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))),
-                    saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short), moved.frame),
+                        fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))), frame_room(moved.frame, slots), inner, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short), moved.frame),
             },
         },
         Sys(call) => match ends {
@@ -2138,6 +2367,315 @@ theorem pass_branch_by_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Na
     }
 }
 
+// Loop rotation. The arm that used to jump back now falls through
+// to its guard. The same pass induction covers both layouts.
+
+theorem Body::latch_emits<M>(self body: Body, saves, slots: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+    stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks,
+    lent: blocks.Lent(spans), answers: RoutineAnswers(), grows: AnswersExtend(answers), c: Ceiling<M>, spare, d: Nat, s0: MachineState<M>,
+    rsp: read_gpr(Rsp, s0.gprs) = stack.at(d), fits: d + 8 * slots <= top, short: List<Nat>):
+    (values: Valuation()) → (prog: Prog) → (file: File) →
+    (frame: List<Option<Nat>>) → (placement: List<Place>) → (names: Nat) → (ends: Option<PassEnds>) → (before, after: Now) →
+    MayEmitIn<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file, body.Holds(spans, blocks, values, answers, spare, before, after), before,
+        frame, after, latch_turn(body.turn(values)), ends, body.emit_latch(saves, slots, short, prog, file, frame, placement, names, ends)) {
+    match body {
+        Leaf(instrs) => λ values prog file frame placement names ends before after =>
+            match ends as λ o => MayEmitIn<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file,
+                Body::Leaf(instrs).Holds(spans, blocks, values, answers, spare, before, after), before, frame, after, None, o,
+                Body::Leaf(instrs).emit_latch(saves, slots, short, prog, file, frame, placement, names, o)) {
+                None => emit_leaf_emits<M>(CallGuards::none(), saves, site, laid, stack, top, spans, loan, blocks, lent, c, trivial, values, answers, spare, d, slots, s0, rsp,
+                    fits, instrs, prog, file, frame, placement, names, before, after),
+                Some(_) => trivial,
+            },
+        Seq(first, rest) => λ values prog file frame placement names ends before after =>
+            (match first.emit_latch(saves, slots, short, prog, file, frame, placement, names, None) as λ o =>
+                ((mid: Now) → MayEmitFramed<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file,
+                    first.Holds(spans, blocks, values, answers, spare, before, mid), before, frame, mid, o)) →
+                MayEmitIn<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file,
+                    Body::Seq(first, rest).Holds(spans, blocks, values, answers, spare, before, after), before, frame, after, latch_turn(rest.turn(values)), ends,
+                    match o {
+                        None => None,
+                        Some(done) => rest.emit_latch(saves, slots, short, done.emitted.prog, done.emitted.file, done.frame,
+                            done.emitted.placement, done.emitted.names, ends),
+                    }) {
+                None => λ _ => trivial,
+                Some(done) => λ first_emits => (match ends as λ o =>
+                    ((mid: Now) → MayEmitIn<M>(saves, site, stack, spans, c, values, d, slots, s0, done.emitted.prog, done.emitted.file,
+                        rest.Holds(spans, blocks, values, answers, spare, mid, after), mid, done.frame, after, latch_turn(rest.turn(values)), o,
+                        rest.emit_latch(saves, slots, short, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement,
+                            done.emitted.names, o))) →
+                    MayEmitIn<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file,
+                        Body::Seq(first, rest).Holds(spans, blocks, values, answers, spare, before, after), before, frame, after, latch_turn(rest.turn(values)), o,
+                        rest.emit_latch(saves, slots, short, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement,
+                            done.emitted.names, o)) {
+                    None => λ rest_emits => may_emit_framed_seq<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file,
+                        λ (mid: Now) => first.Holds(spans, blocks, values, answers, spare, before, mid),
+                        λ (mid: Now) => rest.Holds(spans, blocks, values, answers, spare, mid, after), before, after, frame, done.frame, done.emitted,
+                        λ mid h => rest.holds_extends(spans, blocks, answers, grows, spare, values, mid, after, h), λ mid => first_emits(mid),
+                        rest.emit_latch(saves, slots, short, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement,
+                            done.emitted.names, None), rest_emits),
+                    Some(e) => λ rest_emits => may_pass_framed_seq<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file,
+                        λ (mid: Now) => first.Holds(spans, blocks, values, answers, spare, before, mid),
+                        λ (mid: Now) => rest.Holds(spans, blocks, values, answers, spare, mid, after), before, after, frame, done.frame, done.emitted,
+                        λ mid h => rest.holds_extends(spans, blocks, answers, grows, spare, values, mid, after, h), λ mid => first_emits(mid), e,
+                        latch_turn(rest.turn(values)),
+                        rest.emit_latch(saves, slots, short, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement,
+                            done.emitted.names, Some(e)), rest_emits),
+                })(λ mid => Body::latch_emits<M>(rest, saves, slots, site, laid, stack, top, spans, loan, blocks, lent,
+                    answers, grows, c, spare, d, s0, rsp, fits, short, values, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement, done.emitted.names, ends,
+                    mid, after)),
+            })(λ mid => Body::latch_emits<M>(first, saves, slots, site, laid, stack, top, spans, loan, blocks, lent,
+                    answers, grows, c, spare, d, s0, rsp, fits, short, values, prog, file, frame, placement, names, None, before, mid)),
+        Branch(condition, yes, no) => λ values prog file frame placement names ends before after =>
+            match ends as λ o => MayEmitIn<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file,
+                Body::Branch(condition, yes, no).Holds(spans, blocks, values, answers, spare, before, after), before, frame, after,
+                latch_turn(Body::Branch(condition, yes, no).turn(values)), o,
+                Body::Branch(condition, yes, no).emit_latch(saves, slots, short, prog, file, frame, placement, names, o)) {
+                None => may_emit_after_moves<M>(saves, site, laid, stack, top, spans, loan, c, values, d, slots, s0, rsp, fits, prog, file, frame, placement,
+                    Body::Branch(condition, yes, no).Holds(spans, blocks, values, answers, spare, before, after), before, after,
+                    λ (moved: Moved) => emit_branch_by(
+                        λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => yes.emit_latch(saves, slots, short, p, f, moved.frame, pl, nm, None),
+                        λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => no.emit_latch(saves, slots, short, p, f, moved.frame, pl, nm, None),
+                        moved.prog, moved.file, condition, moved.placement, names, short),
+                    λ moved => branch_by_emits<M>(saves, site, laid, stack, spans, c, blocks, values, answers, spare, d, slots, s0,
+                        λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => yes.emit_latch(saves, slots, short, p, f, moved.frame, pl, nm, None),
+                        λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => no.emit_latch(saves, slots, short, p, f, moved.frame, pl, nm, None),
+                        moved.prog, moved.file, moved.frame, condition, yes, no, moved.placement, names, short, before, after,
+                        λ p f pl nm => Body::latch_emits<M>(yes, saves, slots, site, laid, stack, top, spans, loan, blocks, lent,
+                    answers, grows, c, spare, d, s0, rsp, fits, short, values, p, f, moved.frame, pl, nm, None, before, after),
+                        λ p f pl nm => Body::latch_emits<M>(no, saves, slots, site, laid, stack, top, spans, loan, blocks, lent,
+                    answers, grows, c, spare, d, s0, rsp, fits, short, values, p, f, moved.frame, pl, nm, None, before, after))),
+                Some(_) => trivial,
+            },
+        Again(done) => λ values prog file frame placement names ends before after =>
+            match ends as λ o => MayEmitIn<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file, after = before, before, frame, after,
+                Some(Turn(False, done)), o, Body::Again(done).emit_latch(saves, slots, short, prog, file, frame, placement, names, o)) {
+                None => trivial,
+                Some(e) => may_pass_after_moves<M>(saves, site, laid, stack, top, spans, loan, c, values, d, slots, s0, rsp, fits, prog, file, frame,
+                    placement, after = before, before, e, Some(Turn(False, done)), after,
+                    λ (moved: Moved) => match leaf_marked(moved.placement) {
+                        None => None,
+                        Some(rest) => framed_as(emit_turn_by(saves, moved.prog, moved.file, done, e.outs, e.out, e.last, rest, names, short), moved.frame),
+                    },
+                    λ moved => match leaf_marked(moved.placement) as λ o => MayEmitPassFramed<M>(saves, site, stack, spans, c, values, d, slots, s0,
+                        moved.prog, moved.file, after = before, before, moved.frame, e, Some(Turn(False, done)), after, match o {
+                            None => None,
+                            Some(rest) => framed_as(emit_turn_by(saves, moved.prog, moved.file, done, e.outs, e.out, e.last, rest, names, short), moved.frame),
+                        }) {
+                        None => trivial,
+                        Some(rest) => leave_emits<M>(saves, site, laid, stack, spans, c, values, d, slots, s0, moved.prog, moved.file, before, moved.frame, done,
+                            e, rest, names, short, after),
+                    }),
+            },
+        _ => λ values prog file frame placement names ends before after => trivial,
+    }
+}
+
+// Both targets are checked against the final label map. In particular,
+// the initial jump lands at the comparison even when the body is empty.
+theorem latch_route<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), writes: ByteWrites<M>, setup: Prog, names: Nat,
+    short: List<Nat>, work: Prog, inc: latch_entry(setup, names, short).Within(work)):
+    LoopRoute<M>(site, writes, setup, names) {
+    let sh = shorts(short, names + 1);
+    let to = At(setup, 0, jmp_item(sh, names + 1));
+    let prefix: setup.Within(latch_entry(setup, names, short)) = Exists(2, refl);
+    LoopRoute(work, [], setup.within_step(work, 0, Block([]), Prog::within_trans(prefix, inc)),
+        λ within pre => {
+            let p = site.program;
+            let at: to.Within(p) = Prog::within_trans(to.within_then(names + 2, Block([])),
+                Prog::within_trans(inc, Prog::within_trans(Exists(2, refl), within)));
+            let lands = j(label_target(within.witness, p, At(work, 0, Block([])), names, Block([]), p.laid_out_unique(laid), within.proof),
+                λ dst _ => JmpLands(asm_labels(p), prog_len(setup), sh, names + 1, dst),
+                jmp_item_lands(asm_labels(p), at.witness, p, setup, 0, sh, names + 1, p.laid_out_lands(laid), at.proof));
+            site.moves_jump_item(writes, p.laid_out_fits(laid), at.witness, setup, 0, sh, names + 1, at.proof, prog_len(At(work, 0, Block([]))), lands, pre)
+        })
+}
+
+theorem Body::falling_emits<M>(self body: Body, saves, slots: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+    stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks,
+    lent: blocks.Lent(spans), answers: RoutineAnswers(), grows: AnswersExtend(answers), c: Ceiling<M>, spare, d: Nat, s0: MachineState<M>,
+    rsp: read_gpr(Rsp, s0.gprs) = stack.at(d), fits: d + 8 * slots <= top, short: List<Nat>, v: Valuation(), before, after: Now,
+    prog: Prog, file: File, placement: List<Place>, names: Nat, registers: List<Gpr>, target: Nat, out: Emitted,
+    ok: body.falling(saves, slots, short, prog, file, placement, names, registers, target) = Some(out)):
+    EmitsPass<M>(saves, site, stack, spans, c, v, d + 8 * slots, s0, prog, file, body.Holds(spans, blocks, v, answers, spare, before, after),
+        before, latch_ends(registers, target), latch_turn(body.turn(v)), after, out) {
+    let e = latch_ends(registers, target);
+    let facts = body.Holds(spans, blocks, v, answers, spare, before, after);
+    let pass = body.emit_latch(saves, slots, short, prog, file, [], placement, names, Some(e));
+    let t = latch_turn(body.turn(v));
+    j(ok, λ o _ => MayEmitPass<M>(saves, site, stack, spans, c, v, d + 8 * slots, s0, prog, file, facts, before, e, t, after, o),
+        framed_pass_now<M>(saves, site, stack, spans, c, v, d, slots, s0, prog, file, facts, before, e, t, after, pass,
+            body.latch_emits(saves, slots, site, laid, stack, top, spans, loan, blocks, lent, answers, grows, c, spare, d, s0, rsp, fits, short,
+                v, prog, file, [], placement, names, Some(e), before, after)))
+}
+
+// Count the conditional branch itself. The arm can fall through to
+// the test with no instructions at all and still make progress.
+theorem Site::latch_step<M>(self site: Site<M>, writes: ByteWrites<M>, kernel: Kernel<M, Io>, goal: Running<M, Io> → Type,
+    calls, least: Nat, le: least <= 1, r: Running<M, Io>, u, v: MachineState<M>,
+    prefix: MachineSteps(site.fetch, site.data, writes, r.state, u), jump: FetchedStep(site.fetch, site.data, u, v),
+    rest: site.Performs(writes, kernel, goal, calls, 0, Running(v, r.io))):
+    site.Performs(writes, kernel, goal, calls, least, r) {
+    let esc: Running<M, Io> → Type = λ (_: Running<M, Io>) => False;
+    let one = StarN::one<MachineState<M>>(λ a b => MachineStep(site.fetch, site.data, writes, a, b), u, v, Inl(jump));
+    site.performs_after(writes, kernel, goal, calls, least, r, u, prefix,
+        site.performs_or_less(writes, kernel, goal, esc, calls, 1, least, le, Running(u, r.io),
+            site.performs_or_prefix(writes, kernel, goal, esc, calls, 0, 1, Running(u, r.io), v, one, rest)))
+}
+
+theorem LoopGuard::picked(self g: LoopGuard, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), spare: Nat, v: Valuation(), before, after: Now,
+    h: g.pass().Holds(spans, blocks, v, answers, spare, before, after)):
+    g.known().Holds(v) ∧ Branch(g.bit, g.work, Leave(g.done)).Holds(spans, blocks, v, answers, spare, before, after) {
+    let test = h.proof.left.left;
+    let same: (h.witness = before) = trans(cong_fn(λ (x: Heap) => Now(x, h.witness.io), trans(test.left.proof.right, test.left.proof.left.right)),
+        cong_fn(λ (io: Io) => Now(before.heap, io), test.right));
+    ⟨test.left.proof.left.left, j(same, λ x _ => Branch(g.bit, g.work, Leave(g.done)).Holds(spans, blocks, v, answers, spare, x, after), h.proof.left.right)⟩
+}
+
+theorem latch_pass<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), spans: Spans,
+    c: Ceiling<M>, blocks: Blocks, answers: RoutineAnswers(), spare: Nat, v: Valuation(), w: Nat, s0: MachineState<M>, before, after: Now,
+    setup: Prog, names: Nat, short: List<Nat>, head: File, state, outs: List<Gpr>, g: LoopGuard, next: List<Typed>,
+    back: g.work.back_ids() = Some(next), tested: Tested(head.know(g.known()), g.bit), work, exit: Emitted,
+    yes: EmitsPass<M>(saves, site, stack, spans, c, v, w, s0, latch_entry(setup, names, short), head.know(g.known()).know(Truth(g.bit)),
+        g.work.Holds(spans, blocks, v, answers, spare, before, after), before, latch_ends(state, names + 1), Some(Turn(False, next)), after, work),
+    no: EmitsPass<M>(saves, site, stack, spans, c, v, w, s0, latch_test(work.prog, names, tested.test, short), head.know(g.known()).know(Falsity(g.bit)),
+        after = before, before, latch_ends(outs, names + 3), Some(Turn(False, g.done)), after, exit)):
+    EmitsPass<M>(saves, site, stack, spans, c, v, w, s0, plain_head(work.prog, [], names), head,
+        g.pass().Holds(spans, blocks, v, answers, spare, before, after), before, PassEnds(state, outs, names + 1, names + 3, True), g.pass().turn(v),
+        after, exit) {
+    let test = tested.test.negated();
+    let sh = shorts(short, names + 2);
+    let start = plain_head(work.prog, [], names);
+    let entry = latch_entry(setup, names, short);
+    let jumped = At(setup, 0, jmp_item(shorts(short, names + 1), names + 1));
+    let branch = start.branched_by(test, names + 2, sh);
+    let p = site.program;
+    let kernel = site.ceiling(stack, c);
+    let end = PassEnds(state, outs, names + 1, names + 3, True);
+    let goal = λ (t: Option<Turn>) => PassGoal<M>(saves, site, stack, spans, w, s0, end, v, t, after);
+    let to_branch: start.Within(branch) = Exists(2, refl);
+    ⟨Prog::within_trans(to_branch, no.left), λ within last r here resident held => {
+        let branch_in = Prog::within_trans(no.left, within);
+        let cmp_in = start.tested(test).within_before(0, jcc_item(sh, test.cc(), names + 2), p, branch_in);
+        let start_in = Prog::within_trans(to_branch, branch_in);
+        let work_in: work.prog.Within(p) = Prog::within_trans(Exists(2, refl), start_in);
+        let entry_in = Prog::within_trans(yes.left, work_in);
+        let unique = p.laid_out_unique(laid);
+        let lands = j(label_target(entry_in.witness, p, jumped, names + 1, Block([]), unique, entry_in.proof),
+            λ to _ => JccLands(asm_labels(p), prog_len(start.tested(test)), sh, test.cc(), names + 2, to),
+            jcc_item_lands(asm_labels(p), branch_in.witness, p, start.tested(test), 0, sh, test.cc(), names + 2, p.laid_out_lands(laid), branch_in.proof));
+        let h = site.test_by_counted(stack.writes, p.laid_out_fits(laid), start, test, names + 2, sh, cmp_in.witness, cmp_in.proof,
+            branch_in.witness, branch_in.proof, prog_len(entry), lands, r.state, here, resident);
+        let edge = h.proof.left;
+        let m = h.witness;
+        let same = h.proof.right.left;
+        let dest = h.proof.right.right;
+        let res = j(sym(same.right), λ mem _ => site.Resident(mem), resident);
+        let picked = g.picked(spans, blocks, answers, spare, v, before, after, held.left.left.right.left);
+        let known = head.represents_know(v, r.state.gprs, g.known(), held.left.left.left, picked.left);
+        let at_test = j(sym(same.left), λ regs _ => head.know(g.known()).Represents(v, regs), known);
+        let kept = j(sym(same.left), λ regs _ => Kept(body_kept(saves), s0.gprs, regs), held.left.right.left);
+        let trail = j(sym(same.right), λ mem _ => stack.TrailBy(spans, now_in<M>(site.data, spans), w, s0.memory, before, mem), held.left.right.right);
+        let selected = trans(tested.test.negated_taken(r.state.gprs), trans(cong_fn(λ (b: Bool) => !b,
+            tested.selects(v, r.state.gprs, known)), Bool::not_not(v(1, g.bit).head_bit())));
+        let h_at = label_target(start_in.witness, p, At(work.prog, 0, Block([])), names, Block([]), unique, start_in.proof);
+        let choice = λ (b: Bool) => match b { True => g.work.turn(v), False => Some(Turn(False, g.done)) };
+        let claim = λ (t: Option<Turn>) => site.Performs(stack.writes, kernel, goal(t), c.count(), turn_steps(t), r);
+        (match bit: v(1, g.bit).head_bit() as λ b => (match b as λ _ => Type {
+            True => g.work.Holds(spans, blocks, v, answers, spare, before, after), False => after = before,
+        }) → claim(choice(b)) {
+            True => λ facts => j(sym(g.work.back_turn(v, next, back)), λ t _ => claim(t),
+                site.latch_step(stack.writes, kernel, goal(Some(Turn(True, next))), c.count(), 1, trivial, r, edge.witness, m, edge.proof.left,
+                    edge.proof.right, yes.right(work_in, λ _ => h_at, Running(m, r.io), dest.right(trans(selected, bit)), res,
+                        ⟨⟨⟨head.know(g.known()).represents_know(v, m.gprs, Truth(g.bit), at_test, bit), ⟨facts, held.left.left.right.right⟩⟩,
+                            ⟨kept, trail⟩⟩, held.right⟩))),
+            False => λ facts => site.latch_step(stack.writes, kernel, goal(Some(Turn(False, g.done))), c.count(), 0, trivial, r, edge.witness, m,
+                edge.proof.left, edge.proof.right, no.right(within, last, Running(m, r.io), dest.left(trans(selected, bit)), res,
+                    ⟨⟨⟨head.know(g.known()).represents_know(v, m.gprs, Falsity(g.bit), at_test, bit), ⟨facts, held.left.left.right.right⟩⟩,
+                        ⟨kept, trail⟩⟩, held.right⟩)),
+        })(picked.right)
+    }⟩
+}
+
+theorem Rotation::arms<M>({saves, slots: Nat}, {prog: Prog}, {file: File}, {inputs, parameters: List<Typed>}, {inner: Body}, {outputs: List<Typed>},
+    {names: Nat}, {short: List<Nat>}, self r: Rotation(saves, slots, prog, file, inputs, parameters, inner, outputs, names, short),
+    site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), answers: RoutineAnswers(),
+    grows: AnswersExtend(answers), c: Ceiling<M>, spare, d: Nat, s0: MachineState<M>, rsp: read_gpr(Rsp, s0.gprs) = stack.at(d),
+    fits: d + 8 * slots <= top, v: Valuation(), before, after: Now):
+    latch_entry(At(prog, 0, Block(r.entry.code)), names, short).Within(r.work.prog) ∧
+    EmitsPass<M>(saves, site, stack, spans, c, v, d + 8 * slots, s0, plain_head(r.work.prog, [], names), r.entry.head,
+        inner.Holds(spans, blocks, v, answers, spare, before, after), before, PassEnds(r.state, r.outs, names + 1, names + 3, True),
+        inner.turn(v), after, r.exit) {
+    let g = r.guard;
+    let setup = At(prog, 0, Block(r.entry.code));
+    let start = latch_entry(setup, names, short);
+    let file0 = r.entry.head.know(g.known());
+    let e = latch_ends(r.state, names + 1);
+    let yes = g.work.falling_emits(saves, slots, site, laid, stack, top, spans, loan, blocks, lent, answers, grows, c, spare, d, s0,
+        rsp, fits, short, v, before, after, start, file0.know(Truth(g.bit)), r.places, names + 4, r.state, names + 1, r.work, r.ran);
+    let no = Body::Again(g.done).falling_emits(saves, slots, site, laid, stack, top, spans, loan, blocks, lent, answers, grows, c, spare, d, s0,
+        rsp, fits, short, v, before, after, latch_test(r.work.prog, names, r.tested.test, short), file0.know(Falsity(g.bit)),
+        r.work.placement, r.work.names, r.outs, names + 3, r.exit, r.left);
+    let fall = j(g.work.back_turn(v, r.next, r.back), λ t _ => EmitsPass<M>(saves, site, stack, spans, c, v, d + 8 * slots, s0, start,
+        file0.know(Truth(g.bit)), g.work.Holds(spans, blocks, v, answers, spare, before, after), before, e, latch_turn(t), after, r.work), yes);
+    ⟨yes.left, j(sym(r.shape), λ b _ => EmitsPass<M>(saves, site, stack, spans, c, v, d + 8 * slots, s0, plain_head(r.work.prog, [], names),
+        r.entry.head, b.Holds(spans, blocks, v, answers, spare, before, after), before, PassEnds(r.state, r.outs, names + 1, names + 3, True),
+        b.turn(v), after, r.exit), latch_pass<M>(saves, site, laid, stack, spans, c, blocks, answers, spare, v, d + 8 * slots, s0,
+            before, after, setup, names, short, r.entry.head, r.state, r.outs, g, r.next, r.back, r.tested, r.work, r.exit, fall, no))⟩
+}
+
+theorem Rotation::rotated_emits<M>({saves, slots: Nat}, {prog: Prog}, {file: File}, {inputs, parameters: List<Typed>}, {inner: Body}, {outputs: List<Typed>},
+    {names: Nat}, {short: List<Nat>}, self r: Rotation(saves, slots, prog, file, inputs, parameters, inner, outputs, names, short),
+    site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), answers: RoutineAnswers(),
+    grows: AnswersExtend(answers), c: Ceiling<M>, spare, d: Nat, s0: MachineState<M>, rsp: read_gpr(Rsp, s0.gprs) = stack.at(d),
+    fits: d + 8 * slots <= top,
+    values: Valuation(), before, after: Now):
+    EmitsNow<M>(saves, site, stack, spans, c, values, d + 8 * slots, s0, prog, file,
+        Body::Loop(inputs, parameters, inner, outputs).Holds(spans, blocks, values, answers, spare, before, after), before, after, r.emitted()) {
+    let Pass = λ (v: Valuation()) (a: Now) (b: Now) => inner.Holds(spans, blocks, v, answers, spare, a, b);
+    let ends = λ (v: Valuation()) => inner.turn(v);
+    let entry = j(r.entered, λ o _ => MayPlainEntry<M>(saves, values, file, typed_ids(inputs), typed_ids(parameters), r.state, o),
+        plain_entry_sound<M>(saves, values, file, typed_ids(inputs), typed_ids(parameters), r.state));
+    let arms = λ (v: Valuation()) (a: Now) (b: Now) => r.arms(site, laid, stack, top, spans, loan, blocks, lent, answers, grows,
+        c, spare, d, s0, rsp, fits, v, a, b);
+    let route = latch_route(site, laid, stack.writes, At(prog, 0, Block(r.entry.code)), names, short, r.work.prog, arms(values, before, before).left);
+    bytes_level_lower::loop_emits<M>(saves, site, laid, stack, spans, c, Pass, ends, values, d + 8 * slots, s0, prog, file, inputs, parameters,
+        outputs, names, r.state, r.outs, r.entry, entry.left, entry.right, route, r.exit, λ v a b => arms(v, a, b).right, r.result,
+        λ g args => j(r.result_ok, λ o _ => o.All(λ (f: File) => f.Represents(values, g)),
+            input_file_represents(values, g, word_ports(typed_ids(outputs)), r.outs, args_ports(values, typed_ids(outputs), r.outs, g, args))),
+        before, after, λ v a b h => inner.holds_extends(spans, blocks, answers, grows, spare, v, a, b, h))
+}
+
+theorem Rotation::rotated_stops<M>({saves, slots: Nat}, {prog: Prog}, {file: File}, {inputs, parameters: List<Typed>}, {inner: Body}, {outputs: List<Typed>},
+    {names: Nat}, {short: List<Nat>}, self r: Rotation(saves, slots, prog, file, inputs, parameters, inner, outputs, names, short),
+    site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), answers: RoutineAnswers(),
+    grows: AnswersExtend(answers), goes: RoutineStops(), x: Stop, going: GoesExtend(x, goes), esc: Running<M, Io> → Type,
+    spare, d: Nat, s0: MachineState<M>, rsp: read_gpr(Rsp, s0.gprs) = stack.at(d),
+    fits: d + 8 * slots <= top,
+    values: Valuation(), before: Now, cap, fuel: Nat, capped: fuel <= cap):
+    StopsHeap<M>(x, esc, saves, site, stack, spans, values, d + 8 * slots, s0, prog, file,
+        Body::Loop(inputs, parameters, inner, outputs).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before),
+        before, x.least(fuel), r.emitted()) {
+    let c = x.ceiling(esc);
+    let Pass = λ (v: Valuation()) (a: Now) (b: Now) => inner.Holds(spans, blocks, v, answers, spare, a, b);
+    let ends = λ (v: Valuation()) => inner.turn(v);
+    let entry = j(r.entered, λ o _ => MayPlainEntry<M>(saves, values, file, typed_ids(inputs), typed_ids(parameters), r.state, o),
+        plain_entry_sound<M>(saves, values, file, typed_ids(inputs), typed_ids(parameters), r.state));
+    let arms = λ (v: Valuation()) (a: Now) (b: Now) => r.arms(site, laid, stack, top, spans, loan, blocks, lent, answers, grows,
+        c, spare, d, s0, rsp, fits, v, a, b);
+    let route = latch_route(site, laid, stack.writes, At(prog, 0, Block(r.entry.code)), names, short, r.work.prog, arms(values, before, before).left);
+    let stopped = λ (v: Valuation()) (k: Nat) (a: Now) => inner.Stops(spans, blocks, v, answers, goes, x, spare, k, a);
+    bytes_level_lower::loop_stops<M>(x, esc, saves, site, laid, stack, spans, Pass, stopped, ends, values, d + 8 * slots, s0, prog, file, inputs, parameters,
+        names, r.state, r.outs, r.entry, entry.left, entry.right, route, r.exit, λ v a b => arms(v, a, b).right, cap,
+        λ v k _ a => ⟨arms(v, a, a).right.left, λ _ _ _ _ h => false_elim(
+            inner.no_inner_stop(spans, blocks, v, answers, goes, x, spare, k, a, r.local, h.left.left.right))⟩,
+        λ v a b h => inner.holds_extends(spans, blocks, answers, grows, spare, v, a, b, h),
+        λ v k a h => inner.stops_extends(spans, blocks, answers, grows, goes, x, going, spare, v, k, a, h), r.result, before, fuel, capped)
+}
+
 // A region's code meets its meaning at the ceiling `c`, at its frame of
 // `slots` words from `s0` (`EmitsFramed`), for every heap and world before
 // and after: its calls against their callees' claims (`callees`, each
@@ -2294,10 +2832,9 @@ theorem Body::emit_in_emits<M>(self body: Body, g: CallGuards, saves, slots: Nat
                 Body::Loop(inputs, parameters, inner, outputs).emit_in(g, saves, slots, short, bound, spare, prog, file, frame, placement, names, o)) {
                 None => may_emit_after_moves<M>(saves, site, laid, stack, top, spans, loan, c, values, d, slots, s0, frame_at_start.left, stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start), prog, file, frame, placement,
                     Body::Loop(inputs, parameters, inner, outputs).Holds(spans, blocks, values, answers, spare, before, after), before, after,
-                    λ (moved: Moved) => framed_as(emit_loop_by(
+                    λ (moved: Moved) => framed_as(choose_loop(
                         λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) =>
-                            fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))),
-                        saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short), moved.frame),
+                            fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))), frame_room(moved.frame, slots), inner, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short), moved.frame),
                     λ moved => {
                         let room_x = frame_room(moved.frame, slots);
                         let below: (room_x <= slots) = frame_room_le(slots, moved.frame);
@@ -2305,19 +2842,26 @@ theorem Body::emit_in_emits<M>(self body: Body, g: CallGuards, saves, slots: Nat
                             fe_emitted(inner.emit_in(g, saves, room_x, short, bound, spare, p, f, [], pl, names + 4, Some(e)));
                         may_emit_lifted<M>(saves, site, stack, top, spans, loan, c, values, d, slots, s0, stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start), moved.prog, moved.file,
                             Body::Loop(inputs, parameters, inner, outputs).Holds(spans, blocks, values, answers, spare, before, after), before, after,
-                            moved.frame, emit_loop_by(pass_of, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short),
+                            moved.frame, choose_loop(pass_of, room_x, inner, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short),
                             λ s kept => {
                                 let inner_frame = stack.body_frame_at(saves, top, avail, d, slots, s0, frame_at_start, room_x, below, s, kept);
                                 let inner_floor = λ (fl: floored.IsTrue()) (gp: Gprs) (k: Kept(body_kept(saves), s.gprs, gp)) =>
                                     floor(fl, gp, kept_trans(body_kept(saves), s0.gprs, s.gprs, gp, kept, k));
-                                loop_by_emits<M>(saves, site, laid, stack, spans, c, blocks, answers, grows, values, spare, d + 8 * room_x, s, short, pass_of,
-                                    inputs, parameters, inner, outputs, moved.prog, moved.file, moved.placement, names, before, after,
-                                    λ start head rest e v from to => framed_pass_now<M>(saves, site, stack, spans, c, v, d, room_x, s, start, head,
-                                        inner.Holds(spans, blocks, v, answers, spare, from, to), from, e, inner.turn(v), to,
-                                        inner.emit_in(g, saves, room_x, short, bound, spare, start, head, [], rest, names + 4, Some(e)),
-                                        Body::emit_in_emits<M>(inner, g, saves, room_x, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep,
-                                            deep_avail, answers, grows, floored, spends, callees, c, spare, d, s, inner_frame, inner_floor, guarding, stopping,
-                                            spent, carries, arena, short, shallow, deeply, v, start, head, [], rest, names + 4, Some(e), from, to)))
+                                choose_loop_ok(pass_of, room_x, inner, saves, moved.prog, moved.file, inputs, parameters, outputs,
+                                    moved.placement, names, short,
+                                    λ o => MayEmitNow<M>(saves, site, stack, spans, c, values, d + 8 * room_x, s, moved.prog, moved.file,
+                                        Body::Loop(inputs, parameters, inner, outputs).Holds(spans, blocks, values, answers, spare, before, after),
+                                        before, after, o),
+                                    λ r => r.rotated_emits(site, laid, stack, top, spans, loan, blocks, lent, answers, grows, c, spare, d, s,
+                                        inner_frame.left, stack.body_frame_fits(top, avail, d, room_x, s, inner_frame), values, before, after),
+                                    loop_by_emits<M>(saves, site, laid, stack, spans, c, blocks, answers, grows, values, spare, d + 8 * room_x, s, short, pass_of,
+                                        inputs, parameters, inner, outputs, moved.prog, moved.file, moved.placement, names, before, after,
+                                        λ start head rest e v from to => framed_pass_now<M>(saves, site, stack, spans, c, v, d, room_x, s, start, head,
+                                            inner.Holds(spans, blocks, v, answers, spare, from, to), from, e, inner.turn(v), to,
+                                            inner.emit_in(g, saves, room_x, short, bound, spare, start, head, [], rest, names + 4, Some(e)),
+                                            Body::emit_in_emits<M>(inner, g, saves, room_x, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep,
+                                                deep_avail, answers, grows, floored, spends, callees, c, spare, d, s, inner_frame, inner_floor, guarding, stopping,
+                                                spent, carries, arena, short, shallow, deeply, v, start, head, [], rest, names + 4, Some(e), from, to))))
                             })
                     }),
                 Some(_) => trivial,
@@ -2576,10 +3120,9 @@ theorem Body::emit_in_stops<M>(self body: Body, x: Stop, esc: Running<M, Io> →
                 None => may_stop_after_moves<M>(x, esc, saves, site, laid, stack, top, spans, loan, values, d, slots, s0, frame_at_start.left, stack.body_frame_fits(top, avail, d, slots, s0, frame_at_start), prog, file, frame,
                     placement, Body::Loop(inputs, parameters, inner, outputs).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before,
                     x.least(fuel),
-                    λ (moved: Moved) => framed_as(emit_loop_by(
+                    λ (moved: Moved) => framed_as(choose_loop(
                         λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) =>
-                            fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))),
-                        saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short), moved.frame),
+                            fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))), frame_room(moved.frame, slots), inner, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short), moved.frame),
                     λ moved => {
                         let room_x = frame_room(moved.frame, slots);
                         let below: (room_x <= slots) = frame_room_le(slots, moved.frame);
@@ -2588,27 +3131,35 @@ theorem Body::emit_in_stops<M>(self body: Body, x: Stop, esc: Running<M, Io> →
                         may_stop_lifted<M>(x, esc, saves, site, stack, spans, values, d, slots, s0, moved.prog, moved.file,
                             Body::Loop(inputs, parameters, inner, outputs).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before,
                             moved.frame, x.least(fuel),
-                            emit_loop_by(pass_of, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short),
+                            choose_loop(pass_of, room_x, inner, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short),
                             λ s kept => {
                                 let inner_frame = stack.body_frame_at(saves, top, avail, d, slots, s0, frame_at_start, room_x, below, s, kept);
                                 let inner_floor = λ (fl: floored.IsTrue()) (gp: Gprs) (k: Kept(body_kept(saves), s.gprs, gp)) =>
                                     floor(fl, gp, kept_trans(body_kept(saves), s0.gprs, s.gprs, gp, kept, k));
-                                loop_by_stops<M>(x, esc, saves, site, laid, stack, spans, blocks, answers, grows, goes, going, values, spare, d + 8 * room_x, s,
-                                    short, pass_of, inputs, parameters, inner, outputs, moved.prog, moved.file, moved.placement, names, before, cap, fuel,
-                                    capped,
-                                    λ start head rest e v from to => framed_pass_now<M>(saves, site, stack, spans, c, v, d, room_x, s, start, head,
-                                        inner.Holds(spans, blocks, v, answers, spare, from, to), from, e, inner.turn(v), to,
-                                        inner.emit_in(g, saves, room_x, short, bound, spare, start, head, [], rest, names + 4, Some(e)),
-                                        Body::emit_in_emits<M>(inner, g, saves, room_x, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep,
-                                            deep_avail, answers, grows, floored, spends, callees, c, spare, d, s, inner_frame, inner_floor, guarding, stopping,
-                                            spent, carries, arena, short, shallow, deeply, v, start, head, [], rest, names + 4, Some(e), from, to)),
-                                    λ start head rest e v k le from => framed_stops_heap<M>(x, esc, saves, site, stack, spans, v, d, room_x, s, start, head,
-                                        inner.Stops(spans, blocks, v, answers, goes, x, spare, k, from), from, x.least(k),
-                                        inner.emit_in(g, saves, room_x, short, bound, spare, start, head, [], rest, names + 4, Some(e)),
-                                        Body::emit_in_stops<M>(inner, x, esc, g, saves, room_x, site, laid, stack, top, spans, loan, blocks, lent, bound, avail,
-                                            deep, deep_avail, answers, grows, goes, going, floored, spends, callees, callee_least, callees_stop, cap, covered,
-                                            spare, d, s, inner_frame, inner_floor, guarding, stopping, spent, spent_stop, carries, arena, short, shallow,
-                                            deeply, v, start, head, [], rest, names + 4, Some(e), k, le, from)))
+                                choose_loop_ok(pass_of, room_x, inner, saves, moved.prog, moved.file, inputs, parameters, outputs,
+                                    moved.placement, names, short,
+                                    λ o => MayStopHeap<M>(x, esc, saves, site, stack, spans, values, d + 8 * room_x, s, moved.prog, moved.file,
+                                        Body::Loop(inputs, parameters, inner, outputs).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before),
+                                        before, x.least(fuel), o),
+                                    λ r => r.rotated_stops(site, laid, stack, top, spans, loan, blocks, lent, answers, grows, goes, x, going, esc,
+                                        spare, d, s, inner_frame.left, stack.body_frame_fits(top, avail, d, room_x, s, inner_frame), values, before,
+                                        cap, fuel, capped),
+                                    loop_by_stops<M>(x, esc, saves, site, laid, stack, spans, blocks, answers, grows, goes, going, values, spare, d + 8 * room_x, s,
+                                        short, pass_of, inputs, parameters, inner, outputs, moved.prog, moved.file, moved.placement, names, before, cap, fuel,
+                                        capped,
+                                        λ start head rest e v from to => framed_pass_now<M>(saves, site, stack, spans, c, v, d, room_x, s, start, head,
+                                            inner.Holds(spans, blocks, v, answers, spare, from, to), from, e, inner.turn(v), to,
+                                            inner.emit_in(g, saves, room_x, short, bound, spare, start, head, [], rest, names + 4, Some(e)),
+                                            Body::emit_in_emits<M>(inner, g, saves, room_x, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep,
+                                                deep_avail, answers, grows, floored, spends, callees, c, spare, d, s, inner_frame, inner_floor, guarding, stopping,
+                                                spent, carries, arena, short, shallow, deeply, v, start, head, [], rest, names + 4, Some(e), from, to)),
+                                        λ start head rest e v k le from => framed_stops_heap<M>(x, esc, saves, site, stack, spans, v, d, room_x, s, start, head,
+                                            inner.Stops(spans, blocks, v, answers, goes, x, spare, k, from), from, x.least(k),
+                                            inner.emit_in(g, saves, room_x, short, bound, spare, start, head, [], rest, names + 4, Some(e)),
+                                            Body::emit_in_stops<M>(inner, x, esc, g, saves, room_x, site, laid, stack, top, spans, loan, blocks, lent, bound, avail,
+                                                deep, deep_avail, answers, grows, goes, going, floored, spends, callees, callee_least, callees_stop, cap, covered,
+                                                spare, d, s, inner_frame, inner_floor, guarding, stopping, spent, spent_stop, carries, arena, short, shallow,
+                                                deeply, v, start, head, [], rest, names + 4, Some(e), k, le, from))))
                             })
                     }),
                 Some(_) => trivial,

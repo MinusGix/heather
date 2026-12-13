@@ -142,9 +142,14 @@ import a collection just to reason about complement.
   The two changes together cut 64 × 64 time by 6% on the reference CPU.
 - [x] **Remove leftover setup instructions.** Local liveness and keeping
   the loop-carried copy remove [two immediate moves](../native/native-benchmarking.md#eliminating-the-two-constant-moves)
-  per pattern byte. The fast loop is now eight instructions.
-- [ ] **Fold the byte address into MOVZX.** Both loops still use a
-  separate LEA to index the input bytes.
+  per pattern byte. This took the fast loop from ten instructions to eight.
+- [x] **Fold the byte address into MOVZX.** [Indexed byte loads](../native/native-benchmarking.md#indexed-byte-loads)
+  remove one LEA per input byte in both builder arms and the scan.
+  This took the fast builder loop to seven instructions over 23 bytes.
+- [x] **Rotate the loop.** [Verified lowering](../native/optimizer-design.md#loop-rotation)
+  jumps to the test on entry and uses a backward conditional branch.
+  The fast builder now repeats six instructions over 21 bytes. The
+  [timings](../native/native-benchmarking.md#loop-rotation) depend on alignment.
 - [x] **Shorter recurrence.** Two [standard rules](../../lib/native/function_ir/function_ir_rules.hthr)
   bypass a masked XOR and recover incoming carries from an addition.
   Both apply to `scan` and to the loop in `distance`. The

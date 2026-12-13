@@ -983,13 +983,27 @@ If the destination already holds the constant in `constant + x` and
 `x` is in a register, `reuse_addend` keeps that register ADD.
 Commuting the sum to use an immediate would introduce a copy.
 
-For a following 64-bit read, a deferred `SumOf` and the checked scale
-of eight let the load use the address directly. Replay checks that
-the registers still hold both inputs. The indexed load uses the same
-span and memory evidence as the original access. A different width,
-a different scale or a clobbered index cannot reuse this proof.
-The [assembly comparison](native-benchmarking.md#reading-the-generated-assembly)
-shows both the folded scan and a CRC32 lookup that still needs a LEA.
+**Indexed loads.** When only the next load reads an offset, the
+[planner](../../lib/native/bytes_level/bytes_level_plan.hthr) can defer
+that sum as a `SumOf` fact. [Lowering](../../lib/native/bytes_level/bytes_level_lower.hthr)
+requires an `IndexedAddress` proof that the available base and index
+registers compute the address of the original read.
+
+* A word read uses `[base + index*8]`. A `Scaled` fact justifies using
+  the source of a deferred shift as the index.
+* A byte read uses `movzx dst, byte ptr [base + index]`. The register
+  must hold the actual byte offset. A deferred shift alone cannot
+  supply that register.
+
+Both proofs use the original span and memory evidence. The CPU reads
+the address before writing the destination, so the destination can
+reuse either input. If either register is unavailable or the pair cannot
+be encoded without a displacement, the planner keeps the separate
+address calculation. In a leaf that permits spills, `Top::indexed_pair`
+tries both placements together after reloading the inputs. If the
+load would require a spill between them, the ordinary planner takes
+over. See the [word](native-benchmarking.md#reading-the-generated-assembly)
+and [byte](native-benchmarking.md#indexed-byte-loads) assembly comparisons.
 
 **Indexed read-modify-write.** The [register planner](../../lib/native/bytes_level/bytes_level_plan.hthr)
 can request a single `or [base + index*8], source` by marking eight
@@ -1014,6 +1028,57 @@ A separate [word rule](../../lib/native/function_ir/function_ir_rules.hthr),
 `n`-bit word under AND when `n ≤ 64` and the mask is below `2^n`.
 At eight bits, 255 qualifies and 256 does not. This fact applies
 before instruction selection and is useful on any target.
+
+### Loop rotation
+
+A test at the head of a loop usually needs two branches per iteration.
+For a folded unsigned 64-bit comparison, [framed emission](../../lib/native/bytes_level/bytes_level_frame.hthr)
+can put the same test after the work. Compare these layouts for
+`while i < n`.
+
+```text
+ordinary                        rotated
+    move inputs to state            move inputs to state
+                                    jmp test
+test: cmp i, n                  work:
+      jae exit                      run body
+      run body                      move next state into place
+      move next state into place
+      jmp test                  test: cmp i, n
+                                      jb work
+exit: move outputs              exit: move outputs
+```
+
+The jump on entry is important. It handles zero iterations without
+touching the input. After each iteration, the state moves fall through
+to the comparison. The test reads the new state, including any register
+permutation. For a run of *n* iterations this saves *n − 1* dynamic
+branches. Empty input pays one extra jump. The
+[measurements](native-benchmarking.md#loop-rotation) separate the
+mask builder, prepared scan and CRC32 update.
+
+Heather chooses the layout in `choose_loop`. The guard must compare
+two words and branch on that exact result. The true arm must end in
+one `Again`, and the false arm must be a `Leave`. Interior branches
+may rejoin. Calls, nested loops and early exits use ordinary lowering.
+A `TableRead` with inline entries also keeps the staged layout because
+its proof cost grows with the table. Loads through a pointer can rotate.
+Rotation also needs a usable register assignment and a folded guard.
+The rotated pass is checked as one piece, so the current limit is 48
+instructions by `Body::size`. Larger loops keep the staged proof of
+their parts. This limit controls certificate work and can be revisited
+when the rotated arms can be staged separately.
+
+The two layouts share the [loop induction](../../lib/native/bytes_level/bytes_level_lower.hthr).
+A `LoopRoute` proves how control reaches the first test. For rotation,
+`latch_pass` proves that a taken conditional branch reaches the work
+and the work returns to the test with the next state. Counting the
+branch itself proves progress even if all the work folds away.
+The other path falls through to the output moves. Both short and near
+branches must [land on their labels](../../lib/std/arch/x86_64/x86_64_asm_runs.hthr)
+after layout. The check covers either sign of the displacement.
+This changes machine layout after optimizer replay, leaving source
+semantics and the word rules unchanged.
 
 ## 11. Where the ideas come from
 

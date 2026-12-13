@@ -442,6 +442,14 @@ Prefer these over hand-written `j` motives:
   inside it. The default request budget is 2048. See the
   [examples](../lib/_tests/std/tactic/solver_returns_tests.hthr) and
   [scanner transitions](../lib/lang/lexer/lexer_slot_states.hthr).
+- **Guard evidence for returned values.** With `import solver_return_chain;`,
+  use `by return_chain([λ h => …, λ h => …])` for a type-valued
+  `P(args, call)`. Supply a function for each relevant `if` or `else if`
+  in source order. Its argument proves that guard equals `True`. Constant
+  decisions and results where the postcondition reduces to `True` consume
+  no handler. A remaining final result takes an ordinary proof. The
+  [numeral example](tactics/algorithm-proofs.md#building-spellings-from-guards)
+  builds a grammar witness in each handler.
 - **Derived coordinates.** With `import solver_coordinate;`, add
   `register def split_rule: CoordinateRule = CoordinateRule(name_of(split_spec));`.
   Write `split_spec` so its first equation premise determines all earlier

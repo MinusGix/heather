@@ -1,0 +1,113 @@
+// Prove P(args, call) by giving a function for each guarded return.
+// Each function receives the actual guard equation. A return whose
+// postcondition reduces to True needs no argument. Unfolding a call or
+// selecting a constant guard does not spend an entry in the list.
+import logic;
+import bool;
+import list;
+import nat;
+import option;
+import tactic;
+import proof_context;
+import solver_auto_path;
+import quotation;
+import solver_returns;
+
+theorem guarded_return<A>(p: A → Type, test: Bool, yes, no: A, hit: test = True → p(yes), miss: p(no)):
+    p(if test { yes } else { no }) {
+    match e: test { True => hit(e), False => miss }
+}
+
+def return_false: Bool = False;
+theorem return_unit(): True { trivial }
+theorem return_ignore(b: Bool): b = True → True { λ _ => trivial }
+
+record ReturnMotive { predicate: Handle, unit: Handle }
+
+fn ReturnMotive::vacuous(self m: ReturnMotive, h: Handle) → Tac<Bool> {
+    defeq(App(Hd(m.predicate), Hd(h)), Hd(m.unit))
+}
+
+// A final result may itself be an application (including an overloaded
+// numeral). Check a supplied proof before expanding that implementation.
+fn ReturnMotive::finish(self m: ReturnMotive, h: Handle, rules: List<Expr>) → Tac<Option<Expr>> {
+    match rules {
+        Cons(last, Nil) => match <- infer(last) {
+            Accepted(ty) => match <- defeq(Hd(ty), App(Hd(m.predicate), Hd(h))) {
+                True => pure(Some(last)),
+                False => pure(None),
+            },
+            Refused(_) => pure(None),
+        },
+        _ => pure(None),
+    }
+}
+
+// The branches are visited in source order, following only the else
+// spine. A handler for a nested then branch proves that branch in full.
+fn return_chain_go(fuel: Nat, m: ReturnMotive, h: Handle, rules: List<Expr>) → Tac<Expr> {
+    match fuel {
+        Zero => fail("return_chain: depth limit", []),
+        Succ(n) => match <- m.vacuous(h) {
+            True => match rules {
+                Nil => quote_term(return_unit()),
+                _ => fail("return_chain: unused proofs", []),
+            },
+            False => match <- view(h) {
+                HGlobal(_, _, Cons(_, _)) => match <- m.finish(h, rules) {
+                    Some(done) => pure(done),
+                    None => {
+                        let body <- unfold(h).or_fail("return_chain: ");
+                        return_chain_go(n, m, body, rules)
+                    },
+                },
+                HMatch(sc) => {
+                    let branch <- return_decision(h, sc, "return_chain: ");
+                    let yes = branch.yes;
+                    let no = branch.no;
+                    let test = Hd(sc);
+                    match <- defeq(test, <- quote_term(path_true)) {
+                        True => return_chain_go(n, m, yes, rules),
+                        False => match <- defeq(test, <- quote_term(return_false)) {
+                            True => return_chain_go(n, m, no, rules),
+                            False => {
+                                let handlers <- match <- m.vacuous(yes) as λ _ => Tac<List<Expr>> {
+                                    True => quote_term(return_ignore($test)).bind(λ skip => pure(Cons(skip, rules))),
+                                    False => pure(rules),
+                                };
+                                match handlers {
+                                    Nil => fail("return_chain: missing proof", [At(Hd(yes), Tried("return", "needs evidence"))]),
+                                    Cons(hit, more) => {
+                                        let rest <- return_chain_go(n, m, no, more);
+                                        quote_term(guarded_return(${Hd(m.predicate)}, $test, ${Hd(yes)}, ${Hd(no)}, $hit, $rest))
+                                    },
+                                }
+                            },
+                        },
+                    }
+                },
+                _ => match rules {
+                    Cons(last, Nil) => pure(last),
+                    _ => fail("return_chain: expected one final proof", [At(Hd(h), Tried("end", "unresolved result"))]),
+                },
+            },
+        },
+    }
+}
+
+fn return_chain(rules: List<Expr>, budget: Nat := 2048) → Tac<Expr> {
+    within_requests(budget, {
+        let g <- goal();
+        match <- view(g.target) {
+            HGlobal(_, _, args) => match args.last() {
+                Some(h) => {
+                    let p <- abstract_over(g.target, Hd(h)).or_fail("return_chain: ");
+                    let unit <- infer(<- quote_term(return_unit())).or_fail("return_chain: ");
+                    return_chain_go(64, ReturnMotive(p, unit), h, rules)
+                },
+                None => fail("return_chain: missing argument", []),
+            },
+            _ => fail("return_chain: expected an applied predicate", []),
+        }
+    })
+}

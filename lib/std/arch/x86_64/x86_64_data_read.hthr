@@ -1,6 +1,6 @@
-// Normal-path MOVZX r64, byte [base], and MOV r64, [base].
+// Normal-path byte and word loads from a base or an indexed address.
 // Intel SDM Vol. 2B, MOVZX: REX.W + 0F B6 /r. The canonical subset uses
-// zero displacement, no index/segment override, and low canonical addresses.
+// zero displacement, no segment override, and low canonical addresses.
 // A Some result grants an actual byte read; absent/denied accesses have no
 // normal step. This is neither a page-table model nor an instruction fetch.
 import x86_64;
@@ -405,4 +405,75 @@ theorem word_load_preserves<M>(load: WordLoad, word: BitVec(64), before: Machine
         cong_fn<Bool, BitVec(64)>(λ same => match same {
             False => read_gpr(register, before.gprs), True => word,
         }, distinct))
+}
+
+// MOVZX r64, byte [base + index] (REX.W 0F B6 /r, mod 00, scale one).
+// Both inputs come from the pre-state, including when the destination
+// is also the index or base.
+record IndexedByteLoad { destination: Gpr, base: SibBase, index: SibIndex }
+
+fn indexed_byte_load_bytes(load: IndexedByteLoad) → List<BitVec(8)> {
+    let base = load.base.gpr();
+    let index = load.index.gpr();
+    [rex_w_bxr(base, index, load.destination), BitVec::ofNat(0x0f), BitVec::ofNat(0xb6),
+        modrm_sib(load.destination, False, False), sib_byte(base, index, Times1)]
+}
+theorem indexed_byte_load_length(load: IndexedByteLoad): indexed_byte_load_bytes(load).len() = 5 { refl }
+
+fn indexed_byte_address(load: IndexedByteLoad, gprs: Gprs) → BitVec(64) {
+    read_gpr(load.base.gpr(), gprs).add(read_gpr(load.index.gpr(), gprs))
+}
+
+fn indexed_byte_load_after<M>(load: IndexedByteLoad, byte: BitVec(8), before: MachineState<M>) → MachineState<M> {
+    MachineState(gprs := write_gpr(load.destination, byte.zero_extend(56), before.gprs),
+        flags := before.flags, rip := next_rip(before.rip, 5), memory := before.memory)
+}
+record IndexedByteLoadStep<M>(access: ByteReadAccess<M>, load: IndexedByteLoad, byte: BitVec(8),
+    before, after: MachineState<M>) {
+    canonical: indexed_byte_address(load, before.gprs).drop_low(47, 17) = BitVec::zero(),
+    present: access.read(before.memory, indexed_byte_address(load, before.gprs)) = Some(byte),
+    execution: after = indexed_byte_load_after(load, byte, before),
+}
+
+theorem indexed_byte_load_same<M>(access: ByteReadAccess<M>, load: IndexedByteLoad,
+    before, first, second: MachineState<M>, left, right: BitVec(8),
+    left_step: IndexedByteLoadStep<M>(access, load, left, before, first),
+    right_step: IndexedByteLoadStep<M>(access, load, right, before, second)):
+    first = second {
+    let byte = Option::some_inj(left, right,
+        trans(sym(left_step.present), right_step.present));
+    trans(left_step.execution,
+        trans(cong_fn(λ value => indexed_byte_load_after(load, value, before), byte),
+            sym(right_step.execution)))
+}
+
+evidence theorem indexed_byte_load_after_respects_defined<M>({load: IndexedByteLoad}, {byte: BitVec(8)}):
+    PreservesRelation(SameDefinedState<M>, SameDefinedState<M>, indexed_byte_load_after<M>(load, byte)) {
+    same_defined_respects(indexed_byte_load_after<M>(load, byte), λ state => refl)
+}
+
+theorem indexed_byte_load_respects_defined<M>(access: ByteReadAccess<M>, load: IndexedByteLoad,
+    before_left, before_right, after_left, after_right: MachineState<M>,
+    left_byte, right_byte: BitVec(8), before_same: SameDefinedState<M>(before_left, before_right),
+    left: IndexedByteLoadStep<M>(access, load, left_byte, before_left, after_left),
+    right: IndexedByteLoadStep<M>(access, load, right_byte, before_right, after_right)):
+    SameDefinedState<M>(after_left, after_right) {
+    let address = cong_fn(λ (gprs: Gprs) => indexed_byte_address(load, gprs), SameDefinedState::gprs(before_same));
+    let read_same = trans(
+        cong_fn(λ (memory: M) => access.read(memory, indexed_byte_address(load, before_left.gprs)), SameDefinedState::memory(before_same)),
+        cong_fn(λ (at: BitVec(64)) => access.read(before_right.memory, at), address));
+    let byte = Option::some_inj(left_byte, right_byte,
+        trans(sym(left.present), trans(read_same, right.present)));
+    calc {
+        after_left ≈ indexed_byte_load_after(load, left_byte, before_left) := SameDefinedState::of_equal(left.execution),
+        ≈ indexed_byte_load_after(load, left_byte, before_right) := rel_cong(before_same),
+        ≈ indexed_byte_load_after(load, right_byte, before_right) :=
+            SameDefinedState::of_equal(cong_fn(λ value => indexed_byte_load_after(load, value, before_right), byte)),
+        ≈ after_right := SameDefinedState::of_equal(sym(right.execution)),
+    }
+}
+
+theorem indexed_byte_load_result<M>(load: IndexedByteLoad, byte: BitVec(8), before: MachineState<M>):
+    read_gpr(load.destination, indexed_byte_load_after(load, byte, before).gprs) = byte.zero_extend(56) {
+    read_gpr_after_write(load.destination, byte.zero_extend(56), before.gprs)
 }

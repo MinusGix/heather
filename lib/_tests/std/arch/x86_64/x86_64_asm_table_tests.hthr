@@ -2,6 +2,7 @@
 // with a backward and a forward jump, its table as `write-elf` writes one
 // (comparisons on literals), the pass whole and a stretch at a time, and
 // tables that misplace a label refused.
+import x86_64;
 import x86_64_asm;
 import list;
 import x86_64_asm_runs;
@@ -50,3 +51,9 @@ theorem prog_bytes_onto(): asm_code_ending_onto(no_fills(), table().labels(), pr
 theorem prog_last_bytes(): asm_code_after(no_fills(), asm_labels(prog()), prog(), 2) = asm_code_ending(no_fills(), table().labels(), prog(), 2, 14) {
     table().piece_by(prog(), 14, prog_checked(), prog(), 4, 14, 2, prog_checked(), trivial)
 }
+
+// The displacement is relative to the end of the instruction. The
+// most negative short branch reaches exactly 128 bytes back.
+theorem jcc_back_limit(): item_lands(λ _ => 0, 126, JccShort(B, 1)) = True { refl }
+theorem jcc_back_too_far(): item_lands(λ _ => 0, 127, JccShort(B, 1)) = False { refl }
+theorem jcc_back_near(): item_lands(λ _ => 0, 127, Jcc(B, 1)) = True { refl }

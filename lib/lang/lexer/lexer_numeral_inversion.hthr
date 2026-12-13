@@ -1,0 +1,56 @@
+// From token membership alone recover a grammatical spelling. There is
+// no assumption on the bytes before or after the numeral.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import bitvec;
+import bitvec_resize;
+import bitvec_omega;
+import lexer_scan;
+import lexer_tokens;
+import lexer_inversion;
+import lexer_spelling;
+import lexer_numeral_spelling;
+import lexer_numeral_states;
+import lexer_numeral_prefix;
+import lexer_numeral_steps;
+
+theorem numeral_first(previous: u64, b: u8): number_at([b], scan_step(scan_begin(previous), b.as_u64())) {
+    match scan_begin_cases(previous) {
+        Inl(normal) => { rewrite normal; first_cases(START, b) },
+        Inr(shift) => { rewrite shift; first_cases(START_SHIFT, b) },
+    }
+}
+
+theorem numeral_cut_inverse(input: List<u8>, at, stop: Nat, rest: List<u8>, previous, kind: u64,
+    hit: Accepted::longest(scan_begin(previous), input, at, Cut::Refusal(REFUSED_UNEXPECTED, at)) =
+        Cut::Found(Accepted(kind, stop, rest))):
+    spelling_at(input, at, numeral_form, Accepted(kind, stop, rest)) {
+    let all = longest_spelling(input, at, scan_begin(previous), number_at, numeral_form,
+        numeral_first(previous), number_step, number_accept);
+    rewrite(hit, in := all)
+}
+
+theorem numeral_spelling(source: List<u8>, ts: List<Token>, t: Token,
+    scan: Scanned::of(source) = Scanned::Tokens(ts), member: Mem(t, ts), real: t.kind ≠ KIND_EOF):
+    numeral_form(t.kind, source.take(t.end).drop(t.start).rev()) {
+    let ⟨_, _, previous, hit⟩ = token_cut(source, ts, t, scan, member, real);
+    spelling_slice(source, t, numeral_form,
+        numeral_cut_inverse(source.drop(t.start), t.start, t.end, source.drop(t.end), previous, t.kind, hit))
+}
+
+theorem integer_spelling(source: List<u8>, ts: List<Token>, at, stop: Nat,
+    scan: Scanned::of(source) = Scanned::Tokens(ts), member: Mem(Token(KIND_NUM, at, stop), ts)):
+    ∃ n: IntegerSpelling, source.take(stop).drop(at) = n.bytes() {
+    let ⟨n, eq⟩ = numeral_spelling(source, ts, Token(KIND_NUM, at, stop), scan, member, bv_omega);
+    Exists(n, trans(sym(source.take(stop).drop(at).rev_involutive()), cong(sym(eq))))
+}
+
+theorem scaled_spelling(source: List<u8>, ts: List<Token>, at, stop: Nat,
+    scan: Scanned::of(source) = Scanned::Tokens(ts), member: Mem(Token(KIND_SCALED, at, stop), ts)):
+    ∃ n: ScaledSpelling, source.take(stop).drop(at) = n.bytes() {
+    let ⟨n, eq⟩ = numeral_spelling(source, ts, Token(KIND_SCALED, at, stop), scan, member, bv_omega);
+    Exists(n, trans(sym(source.take(stop).drop(at).rev_involutive()), cong(sym(eq))))
+}
