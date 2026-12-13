@@ -1,0 +1,427 @@
+// End-to-end tests for verified Okasaki Skew Binary Random-Access List
+// (`SkewList<V>`):
+//   - Concrete skew-binary carry boundaries: sizes 0, 1, 2, 3, 4, 5, 6, 7, 8,
+//     9, 15, 16 (verifying `[1, 1] -> [3]`, `[1, 1, 3] -> [3, 3] -> [7]`,
+//     `[7, 7] -> [15]`, `[1, 15]`)
+//   - `uncons` and `tail` splitting trees back down across boundaries
+//   - `lookup` / `seq_at` / `seq_get` across multiple spine trees and subtrees
+//   - `update` / `seq_put` preserving weights and updating target indices
+//   - `drop` skipping whole trees and descending mid-tree (left & right halves)
+//   - `map`, `foldr`, `foldl`, `from_list` / `to_list`, persistence
+//   - Generic `collection_api` (`Len`, `HasKey`, `Member`, `Emptiness`,
+//     `HasEmpty`, `Clear`, `SeqRead`, `SeqPut`, `QueuePop`) and `View`
+//   - Symbolic `by cs_grind()` and algebraic law proofs.
+
+import logic;
+import bool;
+import nat;
+import option;
+import pair;
+import list;
+import when;
+import solver_laws;
+import collection_api;
+import view;
+import skew_list;
+import solver_push_inv for tactics;
+
+// ---------------------------------------------------------------------------
+// 1. Concrete skew-binary carry boundaries: sizes 0..9, 15, 16
+
+def sl0: SkewList<Nat> = SkewList::empty<Nat>();
+def sl1: SkewList<Nat> = sl0.cons(10);
+def sl2: SkewList<Nat> = sl1.cons(20);
+def sl3: SkewList<Nat> = sl2.cons(30);
+def sl4: SkewList<Nat> = sl3.cons(40);
+def sl5: SkewList<Nat> = sl4.cons(50);
+def sl6: SkewList<Nat> = sl5.cons(60);
+def sl7: SkewList<Nat> = sl6.cons(70);
+def sl8: SkewList<Nat> = sl7.cons(80);
+def sl9: SkewList<Nat> = sl8.cons(90);
+
+def sl15: SkewList<Nat> =
+    SkewList::from_list([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+def sl16: SkewList<Nat> = sl15.cons(0);
+
+// Exact skew-binary spine weights at every carry boundary!
+theorem sl_weights_0_to_9():
+    (sl0.weights() = Nil) ∧
+    (sl1.weights() = [1]) ∧
+    (sl2.weights() = [1, 1]) ∧
+    (sl3.weights() = [3]) ∧
+    (sl4.weights() = [1, 3]) ∧
+    (sl5.weights() = [1, 1, 3]) ∧
+    (sl6.weights() = [3, 3]) ∧
+    (sl7.weights() = [7]) ∧
+    (sl8.weights() = [1, 7]) ∧
+    (sl9.weights() = [1, 1, 7]) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl)))))))))
+}
+
+theorem sl_weights_15_16():
+    (sl15.weights() = [15]) ∧ (sl16.weights() = [1, 15]) {
+    And(refl, refl)
+}
+
+theorem sl_lens_and_empty():
+    (sl0.len() = 0) ∧ (sl0.is_empty() = True) ∧
+    (sl1.len() = 1) ∧ (sl1.is_empty() = False) ∧
+    (sl3.len() = 3) ∧ (sl7.len() = 7) ∧ (sl9.len() = 9) ∧
+    (sl15.len() = 15) ∧ (sl16.len() = 16) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl))))))))
+}
+
+theorem sl_to_list_boundaries():
+    (sl0.to_list() = Nil) ∧
+    (sl1.to_list() = [10]) ∧
+    (sl3.to_list() = [30, 20, 10]) ∧
+    (sl7.to_list() = [70, 60, 50, 40, 30, 20, 10]) ∧
+    (sl9.to_list() = [90, 80, 70, 60, 50, 40, 30, 20, 10]) ∧
+    (sl15.to_list() = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]) ∧
+    (sl16.to_list() = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl))))))
+}
+
+theorem sl_singleton_eval():
+    (SkewList::singleton(42).len() = 1) ∧
+    (SkewList::singleton(42).weights() = [1]) ∧
+    (SkewList::singleton(42).head() = Some(42)) ∧
+    (SkewList::singleton(42).to_list() = [42]) {
+    And(refl, And(refl, And(refl, refl)))
+}
+
+// ---------------------------------------------------------------------------
+// 2. `head`, `tail`, and `uncons` splitting back down across carry boundaries
+
+theorem sl_head_eval():
+    (sl0.head() = None) ∧
+    (sl1.head() = Some(10)) ∧
+    (sl7.head() = Some(70)) ∧
+    (sl15.head() = Some(1)) ∧
+    (sl16.head() = Some(0)) {
+    And(refl, And(refl, And(refl, And(refl, refl))))
+}
+
+// Splitting [7] -> [3, 3] -> [1, 1, 3] -> [1, 3] -> [3] -> [1, 1] -> [1] -> []
+def sl7_t1: SkewList<Nat> = sl7.tail();
+def sl7_t2: SkewList<Nat> = sl7_t1.tail();
+def sl7_t3: SkewList<Nat> = sl7_t2.tail();
+def sl7_t4: SkewList<Nat> = sl7_t3.tail();
+def sl7_t5: SkewList<Nat> = sl7_t4.tail();
+def sl7_t6: SkewList<Nat> = sl7_t5.tail();
+def sl7_t7: SkewList<Nat> = sl7_t6.tail();
+
+theorem sl7_split_weights():
+    (sl7.weights() = [7]) ∧
+    (sl7_t1.weights() = [3, 3]) ∧
+    (sl7_t2.weights() = [1, 1, 3]) ∧
+    (sl7_t3.weights() = [1, 3]) ∧
+    (sl7_t4.weights() = [3]) ∧
+    (sl7_t5.weights() = [1, 1]) ∧
+    (sl7_t6.weights() = [1]) ∧
+    (sl7_t7.weights() = Nil) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl)))))))
+}
+
+theorem sl7_split_to_list():
+    (sl7_t1.to_list() = [60, 50, 40, 30, 20, 10]) ∧
+    (sl7_t2.to_list() = [50, 40, 30, 20, 10]) ∧
+    (sl7_t3.to_list() = [40, 30, 20, 10]) ∧
+    (sl7_t4.to_list() = [30, 20, 10]) ∧
+    (sl7_t5.to_list() = [20, 10]) ∧
+    (sl7_t6.to_list() = [10]) ∧
+    (sl7_t7.to_list() = Nil) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl))))))
+}
+
+// Splitting [1, 15] -> [15] -> [7, 7] -> [3, 3, 7]
+theorem sl16_uncons_split():
+    (sl16.tail().weights() = [15]) ∧
+    (sl16.tail().tail().weights() = [7, 7]) ∧
+    (sl16.tail().tail().tail().weights() = [3, 3, 7]) ∧
+    (sl16.tail().tail().head() = Some(2)) ∧
+    (sl16.tail().tail().tail().head() = Some(3)) {
+    And(refl, And(refl, And(refl, And(refl, refl))))
+}
+
+theorem sl_uncons_eval():
+    (sl0.uncons() = None) ∧
+    (sl7.uncons().map(λ p => p.fst) = Some(70)) ∧
+    (sl7.uncons().map(λ p => p.snd.weights()) = Some([3, 3])) ∧
+    (sl7.uncons().map(λ p => p.snd.to_list()) = Some([60, 50, 40, 30, 20, 10])) {
+    And(refl, And(refl, And(refl, refl)))
+}
+
+// ---------------------------------------------------------------------------
+// 3. `lookup`, `seq_at`, `seq_get`, `update`, and `seq_put`
+
+theorem sl9_lookup_all():
+    (sl9.lookup(0) = Some(90)) ∧
+    (sl9.lookup(1) = Some(80)) ∧
+    (sl9.lookup(2) = Some(70)) ∧
+    (sl9.lookup(3) = Some(60)) ∧
+    (sl9.lookup(4) = Some(50)) ∧
+    (sl9.lookup(5) = Some(40)) ∧
+    (sl9.lookup(6) = Some(30)) ∧
+    (sl9.lookup(7) = Some(20)) ∧
+    (sl9.lookup(8) = Some(10)) ∧
+    (sl9.lookup(9) = None) ∧
+    (sl9.lookup(100) = None) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl))))))))))
+}
+
+theorem sl16_seq_at_and_seq_get():
+    (sl16.seq_at(0, inside := squash(trivial)) = 0) ∧
+    (sl16.seq_at(1, inside := squash(trivial)) = 1) ∧
+    (sl16.seq_at(4, inside := squash(trivial)) = 4) ∧
+    (sl16.seq_at(8, inside := squash(trivial)) = 8) ∧
+    (sl16.seq_at(12, inside := squash(trivial)) = 12) ∧
+    (sl16.seq_at(15, inside := squash(trivial)) = 15) ∧
+    (seq_get(sl16, 7, inside := squash(trivial)) = 7) ∧
+    (seq_get(sl16, 14, inside := squash(trivial)) = 14) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl)))))))
+}
+
+def sl9_u0: SkewList<Nat> = sl9.update(0, 999);
+def sl9_u1: SkewList<Nat> = sl9.update(1, 888);
+def sl9_u2: SkewList<Nat> = sl9.update(2, 777);
+def sl9_u5: SkewList<Nat> = sl9.update(5, 444);
+def sl9_u8: SkewList<Nat> = sl9.update(8, 111);
+def sl9_uoob: SkewList<Nat> = sl9.update(9, 555);
+def sl9_put4: SkewList<Nat> = sl9.seq_put(4, 505, inside := squash(trivial));
+
+theorem sl9_update_eval():
+    (sl9_u0.to_list() = [999, 80, 70, 60, 50, 40, 30, 20, 10]) ∧
+    (sl9_u1.to_list() = [90, 888, 70, 60, 50, 40, 30, 20, 10]) ∧
+    (sl9_u2.to_list() = [90, 80, 777, 60, 50, 40, 30, 20, 10]) ∧
+    (sl9_u5.to_list() = [90, 80, 70, 60, 50, 444, 30, 20, 10]) ∧
+    (sl9_u8.to_list() = [90, 80, 70, 60, 50, 40, 30, 20, 111]) ∧
+    (sl9_uoob.to_list() = sl9.to_list()) ∧
+    (sl9_put4.to_list() = [90, 80, 70, 60, 505, 40, 30, 20, 10]) ∧
+    (sl9_u5.weights() = [1, 1, 7]) ∧
+    (sl9.lookup(5) = Some(40)) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl))))))))
+}
+
+// ---------------------------------------------------------------------------
+// 4. `drop` across multiple trees and mid-tree (left & right subtrees)
+
+theorem sl9_drop_eval():
+    (sl9.drop(0).to_list() = [90, 80, 70, 60, 50, 40, 30, 20, 10]) ∧
+    (sl9.drop(1).to_list() = [80, 70, 60, 50, 40, 30, 20, 10]) ∧
+    (sl9.drop(2).to_list() = [70, 60, 50, 40, 30, 20, 10]) ∧
+    (sl9.drop(3).to_list() = [60, 50, 40, 30, 20, 10]) ∧
+    (sl9.drop(4).to_list() = [50, 40, 30, 20, 10]) ∧
+    (sl9.drop(5).to_list() = [40, 30, 20, 10]) ∧
+    (sl9.drop(6).to_list() = [30, 20, 10]) ∧
+    (sl9.drop(7).to_list() = [20, 10]) ∧
+    (sl9.drop(8).to_list() = [10]) ∧
+    (sl9.drop(9).to_list() = Nil) ∧
+    (sl9.drop(25).to_list() = Nil) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl))))))))))
+}
+
+theorem sl9_drop_weights_valid():
+    (sl9.drop(0).weights() = [1, 1, 7]) ∧
+    (sl9.drop(1).weights() = [1, 7]) ∧
+    (sl9.drop(2).weights() = [7]) ∧
+    (sl9.drop(3).weights() = [3, 3]) ∧
+    (sl9.drop(4).weights() = [1, 1, 3]) ∧
+    (sl9.drop(5).weights() = [1, 3]) ∧
+    (sl9.drop(6).weights() = [3]) ∧
+    (sl9.drop(7).weights() = [1, 1]) ∧
+    (sl9.drop(8).weights() = [1]) ∧
+    (sl9.drop(9).weights() = Nil) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl)))))))))
+}
+
+theorem sl16_drop_mid_tree():
+    (sl16.drop(1).weights() = [15]) ∧
+    (sl16.drop(2).weights() = [7, 7]) ∧
+    (sl16.drop(9).weights() = [7]) ∧
+    (sl16.drop(10).weights() = [3, 3]) ∧
+    (sl16.drop(10).to_list() = [10, 11, 12, 13, 14, 15]) ∧
+    (sl16.drop(13).to_list() = [13, 14, 15]) ∧
+    (sl16.drop(13).weights() = [3]) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl))))))
+}
+
+// ---------------------------------------------------------------------------
+// 5. `map`, `foldr`, `foldl`, `from_list` / `to_list`
+
+theorem sl_map_eval():
+    (sl5.map(λ x => x + 1).to_list() = [51, 41, 31, 21, 11]) ∧
+    (sl5.map(λ x => x + 1).weights() = [1, 1, 3]) ∧
+    (sl5.map(λ x => x + 1).len() = 5) {
+    And(refl, And(refl, refl))
+}
+
+theorem sl_fold_eval():
+    (sl5.foldr(λ x acc => x + acc, 0) = 150) ∧
+    (sl5.foldl(λ acc x => acc + x, 0) = 150) ∧
+    (sl5.foldr(λ x acc => Cons(x, acc), Nil<Nat>) = [50, 40, 30, 20, 10]) ∧
+    (sl5.foldl(λ acc x => Cons(x, acc), Nil<Nat>) = [10, 20, 30, 40, 50]) {
+    And(refl, And(refl, And(refl, refl)))
+}
+
+theorem sl_from_list_roundtrip_eval():
+    (SkewList::from_list(Nil<Nat>).to_list() = Nil) ∧
+    (SkewList::from_list<Nat>([7]).to_list() = [7]) ∧
+    (SkewList::from_list(sl9.to_list()).to_list() = sl9.to_list()) ∧
+    (SkewList::from_list(sl16.to_list()).to_list() = sl16.to_list()) {
+    And(refl, And(refl, And(refl, refl)))
+}
+
+// ---------------------------------------------------------------------------
+// 6. Generic `collection_api` helpers & `View<SkewList<V>, List<V>>`
+
+fn generic_put<C, V>(c: C, i: Nat, v: V, P: SeqPut<C, V> := infer, inside: ∥i < c.len()∥ := known) → C {
+    c.put(i, v, inside)
+}
+
+fn generic_pop_front<C, V>(c: C, Q: QueuePop<C, V> := infer, ne: ∥0 < c.len()∥ := known) → C {
+    c.pop_front(ne)
+}
+
+theorem generic_clear_empty<C>(c: C, Cl: Clear<C> := infer): Cl.IsEmpty(c.clear()) {
+    Cl.clear_is_empty(c)
+}
+
+theorem generic_put_at_same<C, V>(c: C, i: Nat, v: V, P: SeqPut<C, V> := infer,
+    inside: ∥i < c.len()∥ := known, h: ∥i < generic_put(c, i, v, P := P, inside := inside).len()∥ := known):
+    P.seq_at(generic_put(c, i, v, P := P, inside := inside), i, h) = v {
+    P.at_put_same(c, i, v, inside, h)
+}
+
+theorem sl_collection_api_eval():
+    (queue_front(sl9, ne := squash(trivial)) = 90) ∧
+    (seq_get(generic_put(sl9, 3, 606, inside := squash(trivial)), 3, inside := squash(trivial)) = 606) ∧
+    (seq_get(generic_put(sl9, 3, 606, inside := squash(trivial)), 2, inside := squash(trivial)) = 70) ∧
+    (queue_front(generic_pop_front(sl9, ne := squash(trivial)), ne := squash(trivial)) = 80) {
+    And(refl, And(refl, And(refl, refl)))
+}
+
+theorem sl_generic_clear(s: SkewList<Nat>): s.clear().len() = 0 {
+    generic_clear_empty(s)
+}
+
+theorem sl_generic_seq_put_law(s: SkewList<Nat>, i, v: Nat,
+    inside: ∥i < s.len()∥, h: ∥i < generic_put(s, i, v, inside := inside).len()∥):
+    generic_put(s, i, v, inside := inside).seq_at(i, inside := h) = v {
+    generic_put_at_same(s, i, v, inside := inside, h := h)
+}
+
+theorem sl_view_cons_and_drop(s: SkewList<Nat>, v: Nat, k: Nat):
+    (s.cons(v).view() = Cons(v, s.view())) ∧ (s.drop(k).view() = s.view().drop(k)) {
+    And(SkewList::to_list_cons(v, s), SkewList::to_list_drop(s, k))
+}
+
+// ---------------------------------------------------------------------------
+// 7. Symbolic `by cs_grind()` and algebraic law proofs
+
+theorem sl_grind_len_cons_twice(s: SkewList<Nat>, a, b: Nat):
+    s.cons(a).cons(b).len() = s.len() + 2 {
+    by cs_grind()
+}
+
+theorem sl_grind_len_cons_pop_front(s: SkewList<Nat>, a, b: Nat,
+    ne: ∥0 < s.cons(a).cons(b).len()∥):
+    s.cons(a).cons(b).pop_front(ne := ne).len() = s.len() + 1 {
+    by cs_grind()
+}
+
+theorem sl_grind_head_cons(s: SkewList<Nat>, v: Nat):
+    s.cons(v).head() = Some(v) {
+    by cs_grind()
+}
+
+theorem sl_grind_tail_cons(s: SkewList<Nat>, v: Nat):
+    s.cons(v).tail() = s {
+    by cs_grind()
+}
+
+theorem sl_grind_uncons_cons(s: SkewList<Nat>, v: Nat):
+    s.cons(v).uncons() = Some(Pair(v, s)) {
+    by cs_grind()
+}
+
+theorem sl_grind_lookup_cons(s: SkewList<Nat>, a, b: Nat):
+    s.cons(a).cons(b).lookup(0 + 1) = Some(a) {
+    by cs_grind()
+}
+
+theorem sl_grind_lookup_cons_succ(s: SkewList<Nat>, a: Nat, i: Nat):
+    s.cons(a).lookup(i + 1) = s.lookup(i) {
+    by cs_grind()
+}
+
+theorem sl_grind_at_cons_zero(s: SkewList<Nat>, v: Nat, h: ∥0 < s.cons(v).len()∥):
+    s.cons(v).seq_at(0, inside := h) = v {
+    by cs_grind()
+}
+
+theorem sl_grind_update_same(s: SkewList<Nat>, i, v: Nat, lt: i < s.len()):
+    s.update(i, v).lookup(i) = Some(v) {
+    by cs_grind()
+}
+
+theorem sl_grind_update_other(s: SkewList<Nat>, i, j, v: Nat, ne: j ≠ i):
+    s.update(i, v).lookup(j) = s.lookup(j) {
+    by cs_grind()
+}
+
+theorem sl_grind_seq_put_same(s: SkewList<Nat>, i, v: Nat,
+    inside: ∥i < s.len()∥, h: ∥i < s.seq_put(i, v, inside := inside).len()∥):
+    s.seq_put(i, v, inside := inside).seq_at(i, inside := h) = v {
+    by cs_grind()
+}
+
+theorem sl_grind_drop_len(s: SkewList<Nat>, a, b: Nat):
+    s.cons(a).cons(b).drop(2).len() = s.len() {
+    by cs_grind()
+}
+
+theorem sl_grind_drop_lookup(s: SkewList<Nat>, k, i: Nat):
+    s.drop(k).lookup(i) = s.lookup(k + i) {
+    by cs_grind()
+}
+
+theorem sl_grind_map_len(s: SkewList<Nat>, f: Nat → Nat, v: Nat):
+    s.cons(v).map(f).len() = s.len() + 1 {
+    by cs_grind()
+}
+
+theorem sl_grind_clear_len(s: SkewList<Nat>):
+    s.clear().len() = 0 {
+    by cs_grind()
+}
+
+theorem sl_grind_to_list_from_list(xs: List<Nat>):
+    SkewList::from_list(xs).to_list() = xs {
+    by cs_grind()
+}
+
+// Algebraic round-trip & composition laws
+theorem sl_from_list_to_list_roundtrip<V>(s: SkewList<V>):
+    SkewList::from_list(s.to_list()).to_list() = s.to_list() {
+    SkewList::to_list_from_list(s.to_list())
+}
+
+theorem sl_cons_drop_one_to_list<V>(v: V, s: SkewList<V>):
+    s.cons(v).drop(1).to_list() = s.to_list() {
+    trans(
+        SkewList::to_list_drop(s.cons(v), 1),
+        trans(
+            cong_fn<List<V>, List<V>>(λ xs => xs.drop(1), SkewList::to_list_cons(v, s)),
+            s.to_list().drop_zero(),
+        ),
+    )
+}
+
+theorem sl_update_map_lookup<V, W>(s: SkewList<V>, f: V → W, i: Nat, v: V, lt: i < s.len()):
+    s.update(i, v).map(f).lookup(i) = Some(f(v)) {
+    trans(
+        SkewList::lookup_map(s.update(i, v), f, i),
+        cong_fn<Option<V>, Option<W>>(λ o => o.map(f), SkewList::lookup_update_same(s, i, v, lt)),
+    )
+}
