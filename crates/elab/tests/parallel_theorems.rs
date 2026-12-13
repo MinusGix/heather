@@ -720,3 +720,98 @@ theorem par_4(n: Nat, h: n = n): n = n { by assume_be }
         "expected >= 2 worker threads (no serial replay from branch equation), saw {threads}"
     );
 }
+
+/// Stage 3 workers snapshot `traits` / `representations` / `meta_programs` /
+/// `interfaces` at `world_before` (`job.abs`) via O(1) `Shared` clones so
+/// later `instance` / `designation` declarations in the same file cannot leak
+/// into earlier deferred leaf theorems and cause false ambiguity or fallback.
+#[test]
+fn registry_snapshots_prevent_future_instance_and_designation_leakage() {
+    let src = "\
+class Tag<A> {
+    tag_val: A -> Nat,
+}
+
+instance Tag<Nat> {
+    tag_val := λ n => n,
+}
+
+fn tag_of<A: Tag>(x: A) -> Nat { A.tag_val(x) }
+
+theorem early_1(n: Nat): tag_of(n) = n { refl }
+theorem early_2(n: Nat): tag_of(Succ(n)) = Succ(n) { refl }
+theorem early_3(): tag_of(0) = 0 { refl }
+theorem early_4(): tag_of(2) = 2 { refl }
+
+inductive BoxNat { MkBox(v: Nat) }
+
+instance Tag<BoxNat> {
+    tag_val := λ b => match b { MkBox(v) => v },
+}
+
+theorem late_1(n: Nat): tag_of(MkBox(n)) = n { refl }
+theorem late_2(): tag_of(MkBox(3)) = 3 { refl }
+";
+
+    let mut e1 = elab_with(1);
+    e1.elab_module_source("reg_iso", src).expect("serial");
+
+    let mut e4 = elab_with(4);
+    e4.elab_module_source("reg_iso", src).expect("parallel");
+
+    assert_eq!(e4.psi(), e1.psi());
+    assert_eq!(psi_hash(e4.psi()), psi_hash(e1.psi()));
+}
+
+/// LPT (longest-body-first) scheduling and early abort on non-Ok outcomes
+/// preserve exact canonical Ψ, warnings, and error ordering vs serial width 1.
+#[test]
+fn lpt_schedule_and_early_abort_match_serial_canonically() {
+    let ok_src = format!(
+        "{NAT_SUITE}\n\
+         theorem tiny_1(): add(0, 1) = 1 {{ refl }}\n\
+         theorem tiny_2(): add(0, 2) = 2 {{ refl }}\n\
+         theorem large_end_1(a, b, c: Nat): add(add(a, b), add(c, 0)) = add(a, add(b, c)) {{\n\
+             let step1 = add_assoc(a, b, add(c, 0));\n\
+             let step2 = @Nat::cong_succ(add(c, 0), c, add_zero(c));\n\
+             let unused_end = step2;\n\
+             trans(step1, j(add_zero(c), λ z _ => add(a, add(b, add(c, 0))) = add(a, add(b, z)), refl))\n\
+         }}\n\
+         theorem large_end_2(a, b: Nat): add(add(a, 0), add(b, 0)) = add(a, b) {{\n\
+             j(add_zero(a), λ x _ => add(add(a, 0), add(b, 0)) = add(x, b),\n\
+                 j(add_zero(b), λ y _ => add(add(a, 0), add(b, 0)) = add(add(a, 0), y), refl))\n\
+         }}\n"
+    );
+
+    let mut e1 = elab_with(1);
+    e1.elab_module_source("lpt_ok", &ok_src).expect("serial");
+    let w1 = warnings_summary(&mut e1);
+
+    let mut e4 = elab_with(4);
+    e4.elab_module_source("lpt_ok", &ok_src).expect("parallel");
+    let w4 = warnings_summary(&mut e4);
+
+    assert_eq!(e4.psi(), e1.psi());
+    assert_eq!(w4, w1);
+
+    let bad_src = "\
+theorem ok_1(): 0 = 0 { refl }
+theorem bad_first(): 0 = 1 { refl }
+theorem ok_2(): 1 = 1 { refl }
+theorem bad_second(): 2 = 3 { refl }
+";
+    let mut c1 = elab_with(1);
+    let errs1: Vec<_> = c1
+        .check_module_source("lpt_bad", bad_src)
+        .into_iter()
+        .map(|e| e.to_string())
+        .collect();
+    let mut c4 = elab_with(4);
+    let errs4: Vec<_> = c4
+        .check_module_source("lpt_bad", bad_src)
+        .into_iter()
+        .map(|e| e.to_string())
+        .collect();
+    assert_eq!(errs4, errs1);
+    assert_eq!(errs1.len(), 2);
+}

@@ -1966,6 +1966,7 @@ impl ResidentState {
 
                 if max_module_workers > 1 {
                     let total_budget = elab.kernel_workers().max(1);
+                    let total_thm_budget = elab.theorem_workers().max(1);
                     let mut remaining_deps = vec![0usize; n];
                     let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n];
                     for i in 0..n {
@@ -2050,6 +2051,7 @@ impl ResidentState {
                                 }
                                 let wave = (in_flight + ready_queue.len() + 1).min(max_module_workers);
                                 let worker_kw = (total_budget / wave).max(1);
+                                let worker_tw = (total_thm_budget / wave).max(1);
                                 match semantic.prepare_parallel_resident(
                                     &mut elab,
                                     i,
@@ -2103,6 +2105,7 @@ impl ResidentState {
                                         }
                                     }
                                     heather_cli::semantic::ParallelPlan::Spawn(prepared) => {
+                                        let prepared = prepared.with_theorem_workers(worker_tw);
                                         let tx = tx.clone();
                                         std::thread::Builder::new()
                                             .name("module-worker".into())

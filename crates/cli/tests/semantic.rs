@@ -1134,7 +1134,7 @@ fn prepare_parallel_spawns_and_commits_tactic_world_modules() {
             Some(&["ord".into(), "t_helper".into()]),
             1,
         ) {
-            heather_cli::semantic::ParallelPlan::Spawn(p) => p,
+            heather_cli::semantic::ParallelPlan::Spawn(p) => p.with_theorem_workers(2),
             heather_cli::semantic::ParallelPlan::Done(_) => panic!("expected Spawn on cold run, got Done"),
             heather_cli::semantic::ParallelPlan::Serial => panic!("expected Spawn for tactic module, got Serial"),
         };

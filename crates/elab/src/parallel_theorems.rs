@@ -28,7 +28,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use heather_kernel::layer::Layer;
 use heather_kernel::level::Level;
@@ -120,6 +120,15 @@ pub(crate) struct DeferredLeafTheorem {
     pub(crate) record_idx: Option<usize>,
     /// Sealed proofs opened while checking the statement in Phase A.
     pub(crate) stmt_unsealed: Vec<usize>,
+    /// O(1) `Shared` snapshots of ambient registries at `world_before` (`abs`).
+    /// None of these mutate on deferred `theorem` commits, so cloning their
+    /// `Shared` handles is a refcount bump in Phase A and guarantees workers
+    /// never observe future `instance`, `designation`, `datarepr`, `evidence`,
+    /// `register`, or `interface` declarations committed later in Phase A.
+    pub(crate) traits: Shared<crate::traits::Traits>,
+    pub(crate) representations: Shared<crate::Representations>,
+    pub(crate) meta_programs: Shared<crate::MetaPrograms>,
+    pub(crate) interfaces: Shared<crate::interfaces::Interfaces>,
 }
 
 /// Read-only policy & environment snapshot shared across all Phase B workers.
@@ -397,6 +406,10 @@ impl ParallelTheoremsMut<'_> {
             .map_or(0, |v| v.borrow().len());
 
         let abs = self.psi.bindings.len() as u32;
+        let traits = self.traits.clone();
+        let representations = self.representations.clone();
+        let meta_programs = self.meta_programs.clone();
+        let interfaces = self.interfaces.clone();
         let expected_binding = pending.binding.clone();
         let event_idx = self
             .pass
@@ -433,6 +446,10 @@ impl ParallelTheoremsMut<'_> {
             slice_idx: None,
             record_idx: None,
             stmt_unsealed,
+            traits,
+            representations,
+            meta_programs,
+            interfaces,
         })
     }
 
@@ -464,14 +481,45 @@ impl ParallelTheoremsMut<'_> {
     }
 
     fn check_leaf_theorem_stmt_inner(&mut self, decl: &Decl) -> R<Option<(PendingDecl, Vec<usize>)>> {
-        let surface_orig = decl.clone();
+        let zero = Span { start: 0, end: 0 };
+        let empty_body = || heather_syntax::Block {
+            stmts: Vec::new(),
+            result: Box::new(heather_syntax::Expr {
+                kind: heather_syntax::ExprKind::Hole(None),
+                span: zero,
+            }),
+            ons: Vec::new(),
+            span: zero,
+        };
+        let surface_orig = Decl {
+            visibility: decl.visibility,
+            kind: decl.kind,
+            is_meta: decl.is_meta,
+            is_evidence: decl.is_evidence,
+            is_csimp: decl.is_csimp,
+            is_interface: decl.is_interface,
+            is_spec: decl.is_spec,
+            value: decl.value,
+            name: decl.name.clone(),
+            tyvars: decl.tyvars.clone(),
+            params: decl.params.clone(),
+            result: decl.result.clone(),
+            return_view: decl.return_view.clone(),
+            decreases: decl.decreases.clone(),
+            depth: decl.depth.clone(),
+            partial: decl.partial.clone(),
+            unfolding: decl.unfolding.clone(),
+            elaborates: decl.elaborates.clone(),
+            body: empty_body(),
+            span: decl.span,
+        };
         let expanded;
         let (decl, ambiguous, symbols) = match Classes(self).expand_constraints(decl)? {
             None => (decl, Vec::new(), Vec::new()),
             Some(x) => {
                 expanded = Decl {
                     params: x.params,
-                    ..decl.clone()
+                    ..surface_orig.clone()
                 };
                 (&expanded, x.ambiguous, x.symbols)
             }
@@ -808,17 +856,7 @@ impl ParallelTheoremsMut<'_> {
             level: stmt_lvl,
             body: None,
         };
-        let mut surface = surface_orig;
-        let zero = Span { start: 0, end: 0 };
-        surface.body = heather_syntax::Block {
-            stmts: Vec::new(),
-            result: Box::new(heather_syntax::Expr {
-                kind: heather_syntax::ExprKind::Hole(None),
-                span: zero,
-            }),
-            ons: Vec::new(),
-            span: zero,
-        };
+        let surface = surface_orig;
         let pending = PendingDecl {
             aux: Vec::new(),
             binding,
@@ -895,6 +933,10 @@ fn build_worker_elaborator(
     let mut committed = (**frozen_world).clone();
     committed.psi = prefix_psi.clone();
     committed.delta_psi = prefix_psi;
+    committed.traits = job.traits.clone();
+    committed.representations = job.representations.clone();
+    committed.meta_programs = job.meta_programs.clone();
+    committed.interfaces = job.interfaces.clone();
     if committed.names.module() != job.module {
         committed.names.switch_scope(job.scope.clone());
     }
@@ -1105,13 +1147,34 @@ pub(crate) fn run_leaf_theorems_parallel<'a>(
             .collect();
     }
 
+    // Longest-Processing-Time-First (LPT) work-stealing schedule: start heavy
+    // end-of-file proofs first while shorter lemmas fill the tail across
+    // sibling workers. Outcomes are still indexed by canonical job index `i`.
+    let mut schedule: Vec<usize> = (0..jobs.len()).collect();
+    schedule.sort_by(|&a, &b| {
+        let len_a = match items[a] {
+            Item::Decl(d) => d.body.span.end.saturating_sub(d.body.span.start),
+            _ => 0,
+        };
+        let len_b = match items[b] {
+            Item::Decl(d) => d.body.span.end.saturating_sub(d.body.span.start),
+            _ => 0,
+        };
+        len_b.cmp(&len_a).then_with(|| a.cmp(&b))
+    });
+    let schedule_ref: &[usize] = &schedule;
     let next_idx = AtomicUsize::new(0);
+    // Any non-Ok outcome triggers a serial replay in the caller; stop claiming
+    // remaining queued jobs immediately so workers do not waste CPU on work
+    // that will be discarded.
+    let abort = AtomicBool::new(false);
     let mut all_chunks: Vec<Vec<(usize, LeafTheoremOutcome)>> = Vec::with_capacity(pool_size);
 
     std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(pool_size - 1);
         for tid in 1..pool_size {
             let next_ref = &next_idx;
+            let abort_ref = &abort;
             let builder = std::thread::Builder::new()
                 .name(format!("heather-thm-{tid}"))
                 .stack_size(heather_kernel::reduce::NATIVE_STACK_BYTES);
@@ -1121,10 +1184,14 @@ pub(crate) fn run_leaf_theorems_parallel<'a>(
                 // the theorems it claims, sharing the underlying verdict store.
                 let worker_gate = cfg.gate.as_ref().and_then(|g| g.fork_for_worker());
                 loop {
-                    let i = next_ref.fetch_add(1, Ordering::Relaxed);
-                    if i >= jobs.len() {
+                    if abort_ref.load(Ordering::Relaxed) {
                         break;
                     }
+                    let k = next_ref.fetch_add(1, Ordering::Relaxed);
+                    if k >= schedule_ref.len() {
+                        break;
+                    }
+                    let i = schedule_ref[k];
                     let outcome = run_one_leaf_theorem(
                         frozen_world,
                         &jobs[i],
@@ -1133,6 +1200,9 @@ pub(crate) fn run_leaf_theorems_parallel<'a>(
                         cfg,
                         worker_gate.clone(),
                     );
+                    if !matches!(outcome.status, LeafTheoremStatus::Ok { .. }) {
+                        abort_ref.store(true, Ordering::Relaxed);
+                    }
                     local.push((i, outcome));
                 }
                 crate::clear_probe_caches();
@@ -1148,10 +1218,14 @@ pub(crate) fn run_leaf_theorems_parallel<'a>(
         let mut main_local = Vec::new();
         let main_gate = cfg.gate.as_ref().and_then(|g| g.fork_for_worker());
         loop {
-            let i = next_idx.fetch_add(1, Ordering::Relaxed);
-            if i >= jobs.len() {
+            if abort.load(Ordering::Relaxed) {
                 break;
             }
+            let k = next_idx.fetch_add(1, Ordering::Relaxed);
+            if k >= schedule_ref.len() {
+                break;
+            }
+            let i = schedule_ref[k];
             let outcome = run_one_leaf_theorem(
                 frozen_world,
                 &jobs[i],
@@ -1160,6 +1234,9 @@ pub(crate) fn run_leaf_theorems_parallel<'a>(
                 cfg,
                 main_gate.clone(),
             );
+            if !matches!(outcome.status, LeafTheoremStatus::Ok { .. }) {
+                abort.store(true, Ordering::Relaxed);
+            }
             main_local.push((i, outcome));
         }
         all_chunks.push(main_local);
@@ -1171,6 +1248,7 @@ pub(crate) fn run_leaf_theorems_parallel<'a>(
         }
     });
 
+    let aborted = abort.load(Ordering::Relaxed);
     let mut ordered: Vec<Option<LeafTheoremOutcome>> = (0..jobs.len()).map(|_| None).collect();
     for chunk in all_chunks {
         for (i, outcome) in chunk {
@@ -1180,8 +1258,12 @@ pub(crate) fn run_leaf_theorems_parallel<'a>(
     ordered
         .into_iter()
         .map(|o| {
-            o.unwrap_or(LeafTheoremOutcome {
-                status: LeafTheoremStatus::Panicked,
+            o.unwrap_or_else(|| LeafTheoremOutcome {
+                status: if aborted {
+                    LeafTheoremStatus::NeedsSerialFallback
+                } else {
+                    LeafTheoremStatus::Panicked
+                },
                 omega_failure_reports: Vec::new(),
                 name_lookups: None,
                 thread_stats: None,

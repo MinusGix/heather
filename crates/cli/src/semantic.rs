@@ -2531,6 +2531,7 @@ impl SemanticSession {
             meaning_check: elab.meaning_check(),
             force_fresh,
             kernel_workers: worker_kernel_workers,
+            theorem_workers: elab.theorem_workers(),
             gate: elab.gate(),
             expectations: self.expectations,
             imports,
@@ -5032,6 +5033,7 @@ pub struct PreparedModule {
     meaning_check: bool,
     force_fresh: bool,
     kernel_workers: usize,
+    theorem_workers: usize,
     gate: Option<Arc<dyn heather_elab::gate::KernelGate>>,
     expectations: bool,
     imports: Vec<String>,
@@ -5115,6 +5117,14 @@ fn replay_key_for_deps(
 }
 
 impl PreparedModule {
+    /// Override the Stage 3 leaf theorem worker count for this module worker
+    /// (used by module-level schedulers to divide the theorem-worker budget
+    /// across concurrent modules in the current wave).
+    pub fn with_theorem_workers(mut self, workers: usize) -> Self {
+        self.theorem_workers = workers.max(1);
+        self
+    }
+
     /// Elaborate `self.module` either directly in `elab` (`canon`) or over
     /// `self.tactic`'s wider world followed by relocation + replay onto `elab`.
     #[allow(clippy::type_complexity)]
@@ -5148,6 +5158,7 @@ impl PreparedModule {
         tactic_elab.set_review_lints(self.review_lints);
         tactic_elab.set_meaning_check(self.meaning_check);
         tactic_elab.set_kernel_workers(self.kernel_workers);
+        tactic_elab.set_theorem_workers(self.theorem_workers);
         tactic_elab.set_lint_profile(self.lint_profile);
         if let Some(g) = &self.gate {
             tactic_elab.set_gate(g.fork_for_worker().unwrap_or_else(|| Arc::clone(g)));
@@ -5233,6 +5244,7 @@ impl PreparedModule {
             elab.set_review_lints(self.review_lints);
             elab.set_meaning_check(self.meaning_check);
             elab.set_kernel_workers(self.kernel_workers);
+            elab.set_theorem_workers(self.theorem_workers);
             elab.set_lint_profile(self.lint_profile);
             if let Some(g) = &self.gate {
                 elab.set_gate(g.fork_for_worker().unwrap_or_else(|| Arc::clone(g)));
