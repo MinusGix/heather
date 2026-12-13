@@ -1552,6 +1552,13 @@ impl DeclarationsMut<'_> {
                 measure.span,
             );
         }
+        self.record_import_feature(
+            "nat",
+            &format!(
+                "`decreases` on `{}`: termination obligations use `nat::Nat::Lt` and `nat::Nat::le_trans`",
+                decl.name
+            ),
+        );
         // `omega`'s certificates name `omega::` and `int::` lemmas, so the
         // default closer is available only where both modules are imported;
         // otherwise every obligation is an ordinary unsolved goal, reported
@@ -1559,6 +1566,22 @@ impl DeclarationsMut<'_> {
         let omega_available = ["omega::nat_le_of_not_not_le", "int::Int::negsucc_lt_ofnat"]
             .iter()
             .all(|n| matches!(NameLookup(self).resolve_declared(n), NameRes::Found(_)));
+        if omega_available {
+            self.record_import_feature(
+                "omega",
+                &format!(
+                    "`decreases` on `{}`: default measure obligations are stated over `omega`",
+                    decl.name
+                ),
+            );
+            self.record_import_feature(
+                "int",
+                &format!(
+                    "`decreases` on `{}`: default `omega` measure obligations require `int`",
+                    decl.name
+                ),
+            );
+        }
         self.check_measure_is_nat(decl, &measure)?;
         // A member recurses under its **base** name, as `SelfRef` does.
         let self_name = decl.name.rsplit("::").next().unwrap_or(&decl.name).to_string();
@@ -1887,6 +1910,17 @@ impl DeclarationsMut<'_> {
                 span,
             );
         }
+        let group_names: String = members
+            .iter()
+            .map(|d| d.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.record_import_feature(
+            "nat",
+            &format!(
+                "mutual `decreases` group {{{group_names}}}: termination obligations use `nat::Nat::Lt` and `nat::Nat::le_trans`"
+            ),
+        );
         // §3: the group's motive is a nested `Pair`, and its members are
         // reached by `.fst`/`.snd`.
         if self.lookup_inductive("Pair").is_none() {
@@ -1897,9 +1931,29 @@ impl DeclarationsMut<'_> {
                 span,
             );
         }
+        self.record_import_feature(
+            "pair",
+            &format!(
+                "mutual `decreases` group {{{group_names}}}: shared recursion motive is a nested `Pair`"
+            ),
+        );
         let omega_available = ["omega::nat_le_of_not_not_le", "int::Int::negsucc_lt_ofnat"]
             .iter()
             .all(|n| matches!(NameLookup(self).resolve_declared(n), NameRes::Found(_)));
+        if omega_available {
+            self.record_import_feature(
+                "omega",
+                &format!(
+                    "mutual `decreases` group {{{group_names}}}: flattened-measure obligations are stated over `omega`"
+                ),
+            );
+            self.record_import_feature(
+                "int",
+                &format!(
+                    "mutual `decreases` group {{{group_names}}}: flattened-measure `omega` obligations require `int`"
+                ),
+            );
+        }
         let family = measure::lower_group(&gm, omega_available, self.0)?;
         for part in &family.obligations {
             self.elab_decl_one(&part.decl, Some(&part.obligations))?;

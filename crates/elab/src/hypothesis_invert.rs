@@ -292,6 +292,7 @@ fn registered(elab: &Elaborator, cx: &Cx, span: Span) -> Vec<Entry> {
         .registered(&key)
         .iter()
         .filter(|global| crate::names::split_qual(global).is_some_and(|(module, _)| elab.names.reaches(module)))
+        .inspect(|global| elab.record_import_registered(global, &key))
         .cloned()
         .collect();
     let mut out = Vec::new();

@@ -187,6 +187,7 @@ pub(crate) enum LeafTheoremStatus {
         info: Vec<InfoItem>,
         emission_findings: Vec<EmissionFinding>,
         unsealed: Vec<usize>,
+        import_usage: crate::import_usage::ImportUsage,
     },
     Failed(ElabError),
     /// The proof body hit an unfulfilled forward demand, wanted to mint a new
@@ -1009,6 +1010,8 @@ fn run_one_leaf_theorem(
                         unsealed.extend(unsealed_body);
                         unsealed.sort_unstable();
                         unsealed.dedup();
+                        let import_usage =
+                            std::mem::take(&mut *worker.pass.import_usage.borrow_mut());
                         LeafTheoremStatus::Ok {
                             direct_dependencies,
                             warnings,
@@ -1016,6 +1019,7 @@ fn run_one_leaf_theorem(
                             info,
                             emission_findings,
                             unsealed,
+                            import_usage,
                         }
                     }
                 }
@@ -1270,8 +1274,10 @@ pub(crate) fn commit_single_file_outcomes(
             info,
             emission_findings,
             unsealed,
+            import_usage,
         } = outcome.status
         {
+            elab.pass.import_usage.borrow_mut().merge(&import_usage);
             prov_updates.insert(job.abs, direct_dependencies.clone());
             if let Some(ev_idx) = job.event_idx {
                 direct_by_event.push((ev_idx, direct_dependencies));
@@ -1387,6 +1393,7 @@ pub(crate) fn commit_cyclic_outcomes(
             info,
             emission_findings,
             unsealed,
+            import_usage: _,
         } = outcome.status
         {
             prov_updates.insert(job.abs, direct_dependencies.clone());

@@ -234,6 +234,10 @@ pub(crate) struct Traits {
     /// kept sorted by `(global, parameterized, index)`.
     instances_by_class: crate::layered::NameMap<String, Vec<(String, String, bool, String)>>,
     designations: HashMap<DesigKey, DesignationInfo>,
+    /// Canonical module that declared each designation (populated at commit
+    /// time for both fresh elaboration and module-image replay without changing
+    /// the binary image format).
+    designation_owners: HashMap<DesigKey, String>,
     /// Derived index: `op` -> `(carrier_key, fixity, symbol)`, sorted by
     /// `(fixity as u8, symbol)`.
     designations_by_op: crate::layered::NameMap<String, Vec<(String, OpFixity, String)>>,
@@ -444,6 +448,14 @@ impl Traits {
 
     pub(crate) fn designation(&self, key: &DesigKey) -> Option<&DesignationInfo> {
         self.designations.get(key)
+    }
+
+    pub(crate) fn record_designation_owner(&mut self, key: &DesigKey, owner: &str) {
+        self.designation_owners.insert(key.clone(), owner.to_string());
+    }
+
+    pub(crate) fn designation_owner(&self, key: &DesigKey) -> Option<&str> {
+        self.designation_owners.get(key).map(String::as_str)
     }
 
     pub(crate) fn commit_evidence(&mut self, rule: EvidenceRule) {

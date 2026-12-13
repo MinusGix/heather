@@ -140,6 +140,7 @@ impl Registered<'_> {
             .filter(|global| {
                 crate::names::split_qual(global).is_some_and(|(module, _)| self.names.reaches(module))
             })
+            .inspect(|global| self.record_import_registered(global, &key))
             .map(|global| Expr {
                 kind: if names_only { ExprKind::Str(global.clone()) } else { ExprKind::Var(global.clone()) },
                 span,

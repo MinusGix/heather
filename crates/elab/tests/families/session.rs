@@ -45,3 +45,5 @@ mod csimp;
 mod order_independence;
 #[path = "../parallel_theorems.rs"]
 mod parallel_theorems;
+#[path = "../import_lint.rs"]
+mod import_lint;

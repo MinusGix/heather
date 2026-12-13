@@ -231,8 +231,10 @@ mod tested;
 mod lgg;
 mod solution_check;
 mod lint;
+pub mod import_usage;
 mod lifetimes;
 mod literals;
+pub use import_usage::{ImportEntryExplanation, ImportExplanation, ImportUseReason};
 pub use lint::{Lint, LintProfile};
 mod matching;
 mod measure;
@@ -2776,17 +2778,48 @@ impl Elaborator {
     /// the same declaration, with the same notes, over the same Ψ.
     pub fn elab_module_source(&mut self, module: &str, src: &str) -> R<()> {
         let mut deferred_failed = false;
+        self.pass.import_usage.borrow_mut().reset();
         if self.gate_is_inline() && self.theorem_workers() <= 1 {
-            return ModulePassMut(self).elab_module_pass(module, src, &mut deferred_failed);
+            let res = ModulePassMut(self).elab_module_pass(module, src, &mut deferred_failed);
+            if res.is_ok() {
+                crate::import_usage::finalize_module_imports(self, module, src);
+            }
+            return res;
         }
         self.pass.kernel_replay.clear();
         let mark = self.module_pass_checkpoint();
         let parallel = ModulePassMut(self).elab_module_pass(module, src, &mut deferred_failed);
         if !deferred_failed {
+            if parallel.is_ok() {
+                crate::import_usage::finalize_module_imports(self, module, src);
+            }
             return parallel;
         }
         self.restore_module_pass(mark);
-        ModulePassMut(self).serially(|me| me.elab_module_pass(module, src, &mut false))
+        self.pass.import_usage.borrow_mut().reset();
+        let res = ModulePassMut(self).serially(|me| me.elab_module_pass(module, src, &mut false));
+        if res.is_ok() {
+            crate::import_usage::finalize_module_imports(self, module, src);
+        }
+        res
+    }
+
+    /// Elaborate `src` as `module` and return the forward reading of its
+    /// semantic import-contribution table (`issues/explain-why-an-import-is-needed.md`).
+    pub fn explain_module_imports(
+        &mut self,
+        module: &str,
+        src: &str,
+    ) -> R<ImportExplanation> {
+        self.elab_module_source(module, src)?;
+        Ok(crate::import_usage::explain_module_imports(self, module, src))
+    }
+
+    /// Read the semantic import-contribution table captured by the most recent
+    /// successful [`Self::elab_module_source`] or [`Self::check_module_source`]
+    /// pass without re-elaborating.
+    pub fn last_import_explanation(&self, module: &str, src: &str) -> ImportExplanation {
+        crate::import_usage::explain_module_imports(self, module, src)
     }
 
     /// Elaborate a mutually-importing SCC of `(module_name, src)` modules
@@ -3178,7 +3211,12 @@ impl Elaborator {
     /// broken reports that and checks nothing: there is no recovery point
     /// before the scope exists.
     pub fn check_module_source(&mut self, module: &str, src: &str) -> Vec<ElabError> {
-        ModulePassMut(self).check_module_source_inner(module, src)
+        self.pass.import_usage.borrow_mut().reset();
+        let errs = ModulePassMut(self).check_module_source_inner(module, src);
+        if errs.is_empty() {
+            crate::import_usage::finalize_module_imports(self, module, src);
+        }
+        errs
     }
 
     /// The canonical derived instances minted so far, in mint order

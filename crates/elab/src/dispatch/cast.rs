@@ -203,6 +203,17 @@ impl Casts<'_> {
             };
         }
         let path = self.cast_path(cx, &from.key, &to.key, (&from.written, &to.written), span)?;
+        let cast_class = Self::cast_class_key();
+        let mut cur_src = from.key.as_str();
+        for (map, target) in &path {
+            if let Some(info) = self
+                .traits
+                .instance(&crate::traits::instance_key(&cast_class, cur_src, map))
+            {
+                self.record_import_instance(&info.global, &cast_class);
+            }
+            cur_src = target.as_str();
+        }
         Ok(path.into_iter().fold(operand.clone(), |inner, (map, _)| Expr {
             kind: ExprKind::App {
                 head: Box::new(Expr { kind: ExprKind::Var(map), span }),

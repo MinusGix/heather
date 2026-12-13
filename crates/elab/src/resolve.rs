@@ -264,6 +264,7 @@ pub(crate) struct SearchMark {
     warnings: usize,
     omega_reports: usize,
     omega_failures: usize,
+    import_usage: usize,
 }
 
 impl SearchMark {
@@ -275,6 +276,7 @@ impl SearchMark {
             warnings: e.pass.warnings.borrow().len(),
             omega_reports: e.pass.omega_reports.borrow().len(),
             omega_failures: e.pass.omega_failure_reports.borrow().len(),
+            import_usage: e.pass.import_usage.borrow().len(),
         }
     }
 
@@ -285,6 +287,7 @@ impl SearchMark {
         e.pass.warnings.borrow_mut().truncate(self.warnings);
         e.pass.omega_reports.borrow_mut().truncate(self.omega_reports);
         e.pass.omega_failure_reports.borrow_mut().truncate(self.omega_failures);
+        e.pass.import_usage.borrow_mut().truncate(self.import_usage);
     }
 }
 
@@ -882,6 +885,7 @@ impl Resolution<'_> {
             // a rejected candidate is search state rather than part of the
             // winning term. Only the accepted branch may publish its edges.
             let dependency_mark = self.attempt.direct_dependencies.borrow().mark();
+            let import_mark = self.pass.import_usage.borrow().len();
             // Likewise its checking mismatches: a candidate built at the goal
             // records one wherever it is not of the goal type, and that is
             // the search answering "no", not a site the gate could later
@@ -912,6 +916,7 @@ impl Resolution<'_> {
             self.scope.resolve_depth.set(depth);
             match built {
                 Ok(t) if self.checks_at(cx, &t, goal, lvl) => {
+                    self.record_import_instance(&g, &ckey);
                     // Only a *derivation* is canonicalized. A declared
                     // instance's value is already one global reached by name,
                     // and minting a second one for it would duplicate the very
@@ -945,6 +950,7 @@ impl Resolution<'_> {
                 Err(e) => tr.push(line(depth + 1, "rejected", e.message())),
             }
             self.attempt.direct_dependencies.borrow_mut().rollback(dependency_mark);
+            self.pass.import_usage.borrow_mut().truncate(import_mark);
             self.attempt.check_notes.borrow_mut().truncate(notes_mark);
         }
         if let Some(t) = self.join_parents(cx, &ind, &ckey, spelled, goal, lvl, prefer, span, depth, tr) {
@@ -1238,7 +1244,10 @@ impl Resolution<'_> {
             });
             self.scope.resolve_depth.set(depth);
             match built {
-                Ok(t) if self.checks_at(cx, &t, goal, lvl) => return Some(t),
+                Ok(t) if self.checks_at(cx, &t, goal, lvl) => {
+                    self.record_import_evidence(&g, &relation);
+                    return Some(t);
+                }
                 Ok(_) => tr.push(line(
                     depth + 1,
                     "rejected",
@@ -1875,8 +1884,16 @@ impl Resolution<'_> {
         }
         if !deps.is_empty() {
             let mut dd = self.attempt.direct_dependencies.borrow_mut();
-            for d in deps {
-                dd.insert(d);
+            for d in &deps {
+                dd.insert(d.clone());
+            }
+            drop(dd);
+            for d in &deps {
+                if let Some((_, ckey)) = class_info {
+                    self.record_import_instance(d, ckey);
+                } else {
+                    self.record_import_evidence(d, "");
+                }
             }
         }
         if !pending.is_empty() {
@@ -2196,6 +2213,21 @@ impl Resolution<'_> {
         })
     }
 
+    fn record_derived_import_usage(&self, d: &DerivedInst, goal: &Type) {
+        let class_key = self
+            .tag_of(goal)
+            .map(|ind| crate::names::qkey(&ind.scope.module, &ind.name))
+            .unwrap_or_default();
+        self.record_import_instance(&d.name, &class_key);
+        if let Some((_, body)) = NameLookup(self).global_body_at(d.abs as usize) {
+            for abs in heather_kernel::subst::global_positions_tm(&body, d.abs as usize) {
+                if let Some(g) = self.names.global_name_at(abs as u32) {
+                    self.record_import_instance(g, &class_key);
+                }
+            }
+        }
+    }
+
     fn derived_hit(
         &self,
         cx: &Cx,
@@ -2214,6 +2246,7 @@ impl Resolution<'_> {
                     && !self.types_manifestly_disjoint(&d.ty, goal_head, goal_tag)
             })
             .find(|d| self.derived_conv(cx, &d.ty, goal, &d.level))?;
+        self.record_derived_import_usage(d, goal);
         Some(self.derived_ref(d.abs))
     }
 
@@ -2235,6 +2268,7 @@ impl Resolution<'_> {
                     && !self.types_manifestly_disjoint(&d.ty, spelled_head, spelled_tag)
             })
             .find(|d| self.derived_conv(cx, &d.ty, spelled, &d.level))?;
+        self.record_derived_import_usage(d, spelled);
         Some(self.derived_ref(d.abs))
     }
 

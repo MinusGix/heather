@@ -231,6 +231,10 @@ impl Operators<'_> {
                 // that sees two `List`s asks about the one its operand
                 // actually has, and the other module's `++` is not consulted.
                 if let Some(op) = self.designated(sym, fixity, &head.key) {
+                    let owner = self
+                        .traits
+                        .designation_owner(&traits::designation_key(fixity, sym, &head.key));
+                    self.record_import_designation(owner, sym, &head.key, &op);
                     if from == Elaborator::FROM_OPERAND {
                         self.warn_numeral_default(cx, sym, fixity, args, &op, span);
                     }
@@ -583,6 +587,10 @@ impl Operators<'_> {
             let ckey = crate::names::qkey(&ind.scope.module, &ind.name);
             let Some(class) = self.traits.class(&ckey) else { continue };
             if let Some(op) = self.designated(sym, fixity, &ckey) {
+                let owner = self
+                    .traits
+                    .designation_owner(&traits::designation_key(fixity, sym, &ckey));
+                self.record_import_designation(owner, sym, &ckey, &op);
                 return Some(op);
             }
             let inherited = class
@@ -590,9 +598,16 @@ impl Operators<'_> {
                 .iter()
                 .filter(|a| a.path.is_empty())
                 .filter_map(|a| self.key_of(&a.name))
-                .find_map(|akey| self.designated(sym, fixity, &akey));
-            if inherited.is_some() {
-                return inherited;
+                .find_map(|akey| {
+                    let op = self.designated(sym, fixity, &akey)?;
+                    Some((akey, op))
+                });
+            if let Some((akey, op)) = inherited {
+                let owner = self
+                    .traits
+                    .designation_owner(&traits::designation_key(fixity, sym, &akey));
+                self.record_import_designation(owner, sym, &akey, &op);
+                return Some(op);
             }
         }
         None

@@ -1443,6 +1443,7 @@ pub(crate) fn encode_warnings(
             Lint::RedundantCongFn => 17,
             Lint::RedundantEqCombinator => 18,
             Lint::RedundantMatchConvoy => 19,
+            Lint::UnusedImport => 20,
         });
         put_warning_string(out, &warning.msg, limits)?;
         put_span(out, warning.span);
@@ -1505,6 +1506,7 @@ pub(crate) fn decode_warnings(
             17 => Lint::RedundantCongFn,
             18 => Lint::RedundantEqCombinator,
             19 => Lint::RedundantMatchConvoy,
+            20 => Lint::UnusedImport,
             _ => return Err(ModuleCacheError::Corrupt("module warning has an invalid lint tag")),
         };
         let msg = reader.string()?;

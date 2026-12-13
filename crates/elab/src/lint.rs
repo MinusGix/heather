@@ -86,6 +86,9 @@ pub enum Lint {
     /// directly as a plain `match` (or `match h: e` for `refl`) without an
     /// explicit motive. Review-mode only (`heather check --review`).
     RedundantMatchConvoy,
+    /// An `import` (or selected name in `import m::{…}`) that makes no semantic
+    /// contribution to the module (`issues/lint-unused-imports.md`).
+    UnusedImport,
 }
 
 impl Lint {
@@ -111,6 +114,7 @@ impl Lint {
         Self::RedundantCongFn,
         Self::RedundantEqCombinator,
         Self::RedundantMatchConvoy,
+        Self::UnusedImport,
     ];
 
     /// Stable kebab-case name for diagnostics, tests, and future allow/deny
@@ -136,6 +140,7 @@ impl Lint {
             Self::RedundantCongFn => "redundant-cong-fn",
             Self::RedundantEqCombinator => "redundant-eq-combinator",
             Self::RedundantMatchConvoy => "redundant-match-convoy",
+            Self::UnusedImport => "unused-import",
         }
     }
 

@@ -94,6 +94,7 @@ pub(crate) struct ModulePassCheckpoint {
     warnings: usize,
     omega_reports: usize,
     omega_failure_reports: usize,
+    import_usage: usize,
     rows: crate::stats::RowsMark,
 }
 
@@ -111,6 +112,7 @@ impl Elaborator {
             warnings: self.pass.warnings.borrow().len(),
             omega_reports: self.pass.omega_reports.borrow().len(),
             omega_failure_reports: self.pass.omega_failure_reports.borrow().len(),
+            import_usage: self.pass.import_usage.borrow().len(),
             rows: crate::stats::rows_mark(),
         }
     }
@@ -131,6 +133,7 @@ impl Elaborator {
         self.pass.omega_failure_reports
             .borrow_mut()
             .truncate(mark.omega_failure_reports);
+        self.pass.import_usage.borrow_mut().truncate(mark.import_usage);
         self.pass.pending_derived.borrow_mut().clear();
         self.pass.container_decls.borrow_mut().clear();
         self.scope.instance_scope.clear();
@@ -154,6 +157,7 @@ impl Elaborator {
         self.pass.omega_failure_reports
             .borrow_mut()
             .truncate(mark.omega_failure_reports);
+        self.pass.import_usage.borrow_mut().truncate(mark.import_usage);
         self.pass.pending_derived.borrow_mut().clear();
         self.attempt = crate::attempt::DeclAttempt::default();
         self.scope = crate::lifetimes::DynamicScope::default();

@@ -23,7 +23,6 @@ use crate::slots::Slot;
 use crate::traits::{ClassInfo, CsimpRule, DesignationInfo, EvidenceRule, InstanceInfo, InstKey};
 use crate::{pool, stats, ElabError, Elaborator, R};
 use crate::module_image::same_proof;
-use crate::module_pass::ModulePassMut;
 
 /// Ordered dependency-interface identities supplied by the module loader.
 /// The digest algorithm lives outside the elaborator; these stable bytes are
@@ -232,7 +231,10 @@ impl ModuleDelta {
             }
             at = slice.warnings.end;
         }
-        if !self.items.is_empty() && at != warnings.len() {
+        if !self.items.is_empty()
+            && at != warnings.len()
+            && !warnings[at..].iter().all(|w| w.lint == crate::lint::Lint::UnusedImport)
+        {
             return Err("slices do not cover the warnings");
         }
         self.warnings = warnings;
@@ -691,6 +693,8 @@ impl DeltasMut<'_> {
             key: key.clone(),
             info: info.clone(),
         });
+        let owner = self.names.module().to_string();
+        self.traits.record_designation_owner(&key, &owner);
         self.traits.commit_designation(key, info);
     }
 
@@ -1302,7 +1306,7 @@ impl Elaborator {
         let base_len = dependency_psi.bindings.len();
         *self.pass.module_journal.borrow_mut() =
             Some(ModuleJournal::new(base_len, self.pass.warnings.borrow().len()));
-        let errs = ModulePassMut(self).check_module_source_inner(module, src);
+        let errs = self.check_module_source(module, src);
         let journal = self
             .pass.module_journal
             .borrow_mut()
@@ -1334,7 +1338,7 @@ impl Elaborator {
         let base_len = dependency_psi.bindings.len();
         *self.pass.module_journal.borrow_mut() =
             Some(ModuleJournal::new(base_len, self.pass.warnings.borrow().len()));
-        let errs = ModulePassMut(self).check_module_source_inner(module, src);
+        let errs = self.check_module_source(module, src);
         let journal = self
             .pass.module_journal
             .borrow_mut()

@@ -339,7 +339,7 @@ impl Dictionaries<'_> {
             }
         }
         // 2. The registry: the instances whose conclusion the inputs select.
-        let mut found: Option<(Type, Vec<Sol>)> = None;
+        let mut found: Option<(String, Type, Vec<Sol>)> = None;
         for (g, _, _) in self.traits.candidates(&key, None) {
             let Some(answer) = AppUnify(self).conclusion_against_partial(cx, &g, dom, n, sols, span) else {
                 continue;
@@ -348,13 +348,14 @@ impl Dictionaries<'_> {
                 continue;
             };
             match &found {
-                None => found = Some((answer, trial)),
-                Some((prev, _)) if self.conv_types(cx, prev, &answer, dom_level) => {}
+                None => found = Some((g, answer, trial)),
+                Some((_, prev, _)) if self.conv_types(cx, prev, &answer, dom_level) => {}
                 Some(_) => return false,
             }
         }
         match found {
-            Some((_, trial)) if changed(&trial, sols) => {
+            Some((g, _, trial)) if changed(&trial, sols) => {
+                self.record_import_instance(&g, &key);
                 sols.clone_from_slice(&trial);
                 true
             }
