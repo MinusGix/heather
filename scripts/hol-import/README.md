@@ -69,11 +69,13 @@ tests/x86*Cases*Script.sml ──parse_cases.py──▶ cases.json ──gen_re
   a form's `FormSimulated` as a statement about the generated execution of
   its table entry alone (`StepForm::simulated_of_execute`).
   `x86_sim_effects.hthr` discharges `FormSimulated` family by family: any
-  ordinary instruction that writes at most one register and sets the flags
-  through `ordinary_register_simulated`, so far every register-immediate
-  and register-register ALU form at 64 and 32 bits, MOV between
-  registers or of an immediate, SETcc, CMOV, NOT, 32-bit NEG, the shifts
-  and rotates, the extensions and LEA. They live here
+  ordinary instruction that writes registers and sets the flags through
+  `ordinary_effect_simulated` (`ordinary_register_simulated` for at most
+  one write), so far every register-immediate and register-register ALU
+  form at 64 and 32 bits, MOV between registers or of an immediate, SETcc,
+  CMOV, NOT, 32-bit NEG, the shifts and rotates, the extensions, LEA,
+  IMUL, MUL, DIV and the bit counts (their values are in
+  `x86_sim_arith.hthr`). They live here
   because nothing in `lib/` imports the generated models; `run check x86`
   checks them.
 

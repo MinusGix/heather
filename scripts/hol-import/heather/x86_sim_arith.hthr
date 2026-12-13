@@ -1,0 +1,321 @@
+// The arithmetic values behind the x86-64 simulation's multiply, divide and
+// bit-count forms (x86_sim_effects; issues/x86-execute-rule-against-generated-step.md):
+// each value the generated model computes is the one Heather's
+// `execute_register` writes.
+//
+// - MUL: the generated 128-bit product of the zero-extended operands, its
+//   low and high halves, are `mul_low` and `mul_high` (`sq_mul_low`,
+//   `sq_mul_high`): the product fits 128 bits, so it is the number's
+//   `ofNat` (`sq_mul_product`), whose high half is its top 64 bits.
+// - DIV: where RDX is below the divisor, the generated unsigned divide
+//   neither faults nor overflows, and returns `div_quotient` and
+//   `div_remainder` (`sq_div_fits`).
+// - TZCNT, LZCNT, POPCNT: the generated recursions read a word's bits from
+//   the top down (from the bottom up for the trailing zeros, by shifting),
+//   the library's peel bit zero off the word. Both are counts over a bit
+//   function (`bits_ones`, `bits_low_zeros`, `bits_high_zeros`), the
+//   generated ones by their own recursion, the library's by peeling bit
+//   zero off the function (`bits_ones_peel`, `bits_length_peel`).
+// - IMUL with a 32-bit immediate: the low half of the 64-bit product of two
+//   zero-extended 32-bit words is their 32-bit product (`sq_imul32_low`).
+//
+// `bv_decide` reaches none of these: it does not read `widen_bits`, runs
+// out of its conversion budget on the 128-bit shift, and the counts are not
+// bitvector operations.
+import logic;
+import bool;
+import nat;
+import list;
+import pair;
+import option;
+import bitvec;
+import bitvec_nat;
+import bitvec_resize;
+import bitvec_shift_nat;
+import bitvec_count;
+import omega;
+import hol_prelude;
+import x86isa;
+import x86_64;
+import x86_sim_flags;
+
+// ---------------------------------------------------------------------------
+// MUL. Widened, a word is zero-extended; narrowed, a 128-bit word is
+// truncated (by conversion).
+
+theorem sq_wide_zext(a: BitVec(64)): BitVec::widen_bits(128, 64, a, False) = a.zero_extend(64) {
+    BitVec::widen_bits_concat(False, 64, 64, a)
+}
+
+// The top half of a number below 2^128, shifted down or dropped to.
+theorem sq_drop_ofNat(v: Nat): BitVec::ofNat(v, n := 128).drop_low(64, 64) = BitVec::ofNat(v.shr(64), n := 64) { refl }
+
+theorem sq_high_ofNat(v: Nat, fits: v < Nat::pow(2, 128)):
+    BitVec::ofNat(v, n := 128).shift_right(64).truncate(64, 64) = BitVec::ofNat(v, n := 128).drop_low(64, 64)
+{
+    let y = BitVec::ofNat(v, n := 128).shift_right(64);
+    trans(sym(BitVec::resize_truncate(64, 64, y)),
+        trans(cong_fn(λ (k: Nat) => BitVec::ofNat(k, n := 64),
+                trans(BitVec::toNat_shift_right_shr(128, BitVec::ofNat(v, n := 128), 64),
+                    cong_fn(λ (k: Nat) => k.shr(64), BitVec::toNat_ofNat(128, v, fits)))),
+            sym(sq_drop_ofNat(v))))
+}
+
+// The product of two 64-bit words fits 128 bits.
+theorem sq_mul_fits(a, b: BitVec(64)): a.toNat() * b.toNat() < Nat::pow(2, 128) {
+    let p = Nat::pow(2, 64);
+    let le = Nat::mul_le_mono(a.toNat(), p - 1, b.toNat(), p - 1,
+        omega(BitVec::toNat_lt_pow(64, a)), omega(BitVec::toNat_lt_pow(64, b)));
+    (a.toNat() * b.toNat() + 1).le_trans((p - 1) * (p - 1) + 1, Nat::pow(2, 128), le, trivial)
+}
+
+theorem sq_wide_toNat(a: BitVec(64)): BitVec::widen_bits(128, 64, a, False).toNat() = a.toNat() {
+    trans(cong_fn(λ (z: BitVec(128)) => z.toNat(), sq_wide_zext(a)), BitVec::toNat_zero_extend(64, 64, a))
+}
+
+theorem sq_wide_resize(a: BitVec(64)): BitVec::widen_bits(128, 64, a, False) = a.resize(128) {
+    trans(sq_wide_zext(a), sym(BitVec::resize_zero_extend(64, 64, a)))
+}
+
+theorem sq_mul_product(a, b: BitVec(64)):
+    BitVec::widen_bits(128, 64, a, False).mul(BitVec::widen_bits(128, 64, b, False)) = BitVec::ofNat(a.toNat() * b.toNat(), n := 128)
+{
+    let wa = BitVec::widen_bits(128, 64, a, False);
+    let wb = BitVec::widen_bits(128, 64, b, False);
+    let prod: (wa.toNat() * wb.toNat() = a.toNat() * b.toNat()) =
+        trans(cong_fn(λ (k: Nat) => k * wb.toNat(), sq_wide_toNat(a)), cong_fn(λ (k: Nat) => a.toNat() * k, sq_wide_toNat(b)));
+    let fits = sq_mul_fits(a, b);
+    BitVec::toNat_inj(128, trans(BitVec::toNat_mul_of_lt(128, wa, wb, j(sym(prod), λ k _ => k < Nat::pow(2, 128), fits)),
+        trans(prod, sym(BitVec::toNat_ofNat(128, a.toNat() * b.toNat(), fits)))))
+}
+
+// MUL's halves: the low and the high 64 bits of the 128-bit product.
+theorem sq_mul_low(a, b: BitVec(64)):
+    BitVec::widen_bits(64, 128, BitVec::widen_bits(128, 64, a, False).mul(BitVec::widen_bits(128, 64, b, False)), False) = mul_low(a, b)
+{
+    let wb = BitVec::widen_bits(128, 64, b, False);
+    trans(sym(BitVec::resize_truncate(64, 64, BitVec::widen_bits(128, 64, a, False).mul(wb))),
+        trans(cong_fn(λ (z: BitVec(128)) => z.mul(wb).resize(64), sq_wide_resize(a)),
+            trans(cong_fn(λ (z: BitVec(128)) => a.resize(128).mul(z).resize(64), sq_wide_resize(b)),
+                BitVec::resize_mul(64, 128, trivial, a, b))))
+}
+
+theorem sq_mul_high(a, b: BitVec(64)):
+    BitVec::widen_bits(64, 128, BitVec::widen_bits(128, 64, a, False).mul(BitVec::widen_bits(128, 64, b, False)).shift_right(64), False) = mul_high(a, b)
+{
+    trans(cong_fn(λ (z: BitVec(128)) => z.shift_right(64).truncate(64, 64), sq_mul_product(a, b)),
+        sq_high_ofNat(a.toNat() * b.toNat(), sq_mul_fits(a, b)))
+}
+
+// ---------------------------------------------------------------------------
+// DIV: the generated unsigned 64-bit result once the masks are gone (they
+// are all ones), as a chain over the dividend and the divisor.
+
+fn sq_div_chain(a, b: Nat) → Option<Pair<BitVec(64), BitVec(64)>> {
+    if b.same(0) { None } else {
+        if Nat::pow(2, 64).leb(a.div(b)) { None } else { Some(Pair(BitVec::ofNat(a.div(b)), BitVec::ofNat(a.mod(b)))) }
+    }
+}
+
+theorem sq_diresult_chain(hi, lo, d: BitVec(64)):
+    sq_diresult(False, SqS64, hi, lo, d) = sq_div_chain(div_dividend(hi, lo), d.toNat())
+{
+    let m = sq_size_mask(SqS64);
+    trans(cong_fn(λ (x: BitVec(64)) => sq_div_chain(x.toNat() * Nat::pow(2, 64) + lo.band(m).toNat(), d.band(m).toNat()), BitVec::band_all_ones_r(64, hi)),
+        trans(cong_fn(λ (x: BitVec(64)) => sq_div_chain(hi.toNat() * Nat::pow(2, 64) + x.toNat(), d.band(m).toNat()), BitVec::band_all_ones_r(64, lo)),
+            cong_fn(λ (x: BitVec(64)) => sq_div_chain(div_dividend(hi, lo), x.toNat()), BitVec::band_all_ones_r(64, d))))
+}
+
+theorem sq_nonzero_same(k: Nat): (b: Nat) → k < b → b.same(0) = False {
+    λ b => match b { Zero => λ h => false_elim(h), Succ(_) => λ _ => refl }
+}
+
+theorem sq_div_chain_fits(a, b: Nat, nonzero: b.same(0) = False, small: Nat::pow(2, 64).leb(a.div(b)) = False):
+    sq_div_chain(a, b) = Some(Pair(BitVec::ofNat(a.div(b)), BitVec::ofNat(a.mod(b))))
+{
+    rewrite nonzero, small;
+}
+
+// Where the high half is below the divisor, the divisor is not zero and the
+// dividend is below the divisor times 2^64, so the quotient fits 64 bits.
+theorem sq_div_fits(hi, lo, d: BitVec(64), below: hi.toNat() < d.toNat()):
+    sq_diresult(False, SqS64, hi, lo, d) = Some(Pair(div_quotient(hi, lo, d), div_remainder(hi, lo, d)))
+{
+    let a = div_dividend(hi, lo);
+    let b = d.toNat();
+    let lo_lt: (lo.toNat() < 18446744073709551616) = BitVec::toNat_lt_pow(64, lo);
+    let under: (hi.toNat() * 18446744073709551616 + lo.toNat() < b * 18446744073709551616) = omega(below, lo_lt);
+    let small = Nat::pow(2, 64).leb_false(a.div(b), a.div_lt_of_lt_mul(b, Nat::pow(2, 64), under));
+    let positive: (1 <= b) = omega(below);
+    trans(sq_diresult_chain(hi, lo, d),
+        trans(sq_div_chain_fits(a, b, sq_nonzero_same(hi.toNat(), b, below), small),
+            trans(cong_fn(λ (k: Nat) => Some(Pair(BitVec::ofNat(k, n := 64), BitVec::ofNat(a.mod(b), n := 64))), sym(a.ldiv_div(b, d_pos := positive))),
+                cong_fn(λ (k: Nat) => Some(Pair(div_quotient(hi, lo, d), BitVec::ofNat(k, n := 64))), sym(a.ldiv_mod(b, d_pos := positive))))))
+}
+
+// ---------------------------------------------------------------------------
+// The bit counts
+
+// The counts over the low `k` bits of a bit function `f`, in the generated
+// recursions' order: set bits and leading zeros from the top bit down, the
+// trailing zeros from bit zero up, and the bit length (one past the highest
+// set bit) from the top.
+fn bits_ones(k: Nat, f: Nat → Bool) → Nat {
+    match k { Zero => 0, Succ(j) => (if f(j) { 1 } else { 0 }) + bits_ones(j, f) }
+}
+
+fn bits_high_zeros(k: Nat, f: Nat → Bool) → Nat {
+    match k { Zero => 0, Succ(j) => if f(j) { 0 } else { Succ(bits_high_zeros(j, f)) } }
+}
+
+fn bits_low_zeros(k: Nat, f: Nat → Bool) → Nat {
+    match k { Zero => 0, Succ(j) => if f(0) { 0 } else { Succ(bits_low_zeros(j, λ i => f(i + 1))) } }
+}
+
+fn bits_length(k: Nat, f: Nat → Bool) → Nat {
+    match k { Zero => 0, Succ(j) => if f(j) { j + 1 } else { bits_length(j, f) } }
+}
+
+// The generated recursions are these at a word's bits.
+theorem sq_count_bits_ones(k: Nat): (w: BitVec(64)) → sq_count_bits(k, w) = bits_ones(k, λ i => w.bit_at(i)) {
+    match k {
+        Zero => λ w => refl,
+        Succ(j, ih) => λ w => cong_fn(λ (c: Nat) => (if w.bit_at(j) { 1 } else { 0 }) + c, ih(w)),
+    }
+}
+
+theorem sq_leading_zeros_bits(k: Nat): (w: BitVec(64)) → sq_leading_zeros(k, w) = bits_high_zeros(k, λ i => w.bit_at(i)) {
+    match k {
+        Zero => λ w => refl,
+        Succ(j, ih) => λ w => cong_fn(λ (c: Nat) => if w.bit_at(j) { 0 } else { Succ(c) }, ih(w)),
+    }
+}
+
+theorem bits_low_zeros_cong(k: Nat): (f, g: Nat → Bool) → ((i: Nat) → i < k → f(i) = g(i)) → bits_low_zeros(k, f) = bits_low_zeros(k, g) {
+    match k {
+        Zero => λ f g same => refl,
+        Succ(j, ih) => λ f g same =>
+            trans(cong_fn(λ (b: Bool) => if b { 0 } else { Succ(bits_low_zeros(j, λ i => f(i + 1))) }, same(0, trivial)),
+                cong_fn(λ (c: Nat) => if g(0) { 0 } else { Succ(c) },
+                    ih(λ i => f(i + 1), λ i => g(i + 1), λ i lt => same(i + 1, lt)))),
+    }
+}
+
+theorem sq_trailing_zeros_bits(k: Nat): (w: BitVec(64)) → k <= 64 → sq_trailing_zeros(k, w) = bits_low_zeros(k, λ i => w.bit_at(i)) {
+    match k {
+        Zero => λ w fits => refl,
+        Succ(j, ih) => λ w fits => {
+            let shifted = trans(ih(w.shift_right(1), omega(fits)),
+                bits_low_zeros_cong(j, λ i => w.shift_right(1).bit_at(i), λ i => w.bit_at(i + 1),
+                    λ i lt => BitVec::bit_at_shift_right(63, w, 1, i, omega(lt, fits))));
+            cong_fn(λ (c: Nat) => if w.bit_at(0) { 0 } else { Succ(c) }, shifted)
+        },
+    }
+}
+
+// The library's counts are these at a word's bits: each peels bit zero
+// (`head_bit`) off the word, which these reach by peeling it off the
+// function.
+theorem bits_ones_zero_add(b: Bool): (if b { 1 } else { 0 }) + 0 = 0 + Nat::of_bit(b) { match b { True => refl, False => refl } }
+
+theorem bits_ones_peel(k: Nat): (f: Nat → Bool) → bits_ones(k + 1, f) = bits_ones(k, λ i => f(i + 1)) + Nat::of_bit(f(0)) {
+    match k {
+        Zero => λ f => bits_ones_zero_add(f(0)),
+        Succ(j, ih) => λ f => {
+            let c = if f(j + 1) { 1 } else { 0 };
+            trans(cong_fn(λ (t: Nat) => c + t, ih(f)),
+                sym(Nat::add_assoc(c, bits_ones(j, λ i => f(i + 1)), Nat::of_bit(f(0)))))
+        },
+    }
+}
+
+theorem bits_ones_count(n: Nat): (x: BitVec(n)) → x.count_ones() = bits_ones(n, λ i => x.bit_at(i)) {
+    match n {
+        Zero => λ x => refl,
+        Succ(m, ih) => λ x => trans(cong_fn(λ (c: Nat) => c + Nat::of_bit(x.head_bit()), ih(x.tail_bits())),
+            sym(bits_ones_peel(m, λ i => x.bit_at(i)))),
+    }
+}
+
+theorem bits_low_zeros_count(n: Nat): (x: BitVec(n)) → x.trailing_zeros() = bits_low_zeros(n, λ i => x.bit_at(i)) {
+    match n {
+        Zero => λ x => refl,
+        Succ(_, ih) => λ x => cong_fn(λ (c: Nat) => match x.head_bit() { True => 0, False => c + 1 }, ih(x.tail_bits())),
+    }
+}
+
+theorem bits_length_step(b: Bool, k, a, l, o: Nat, ih: a = match l { Zero => o, Succ(j) => j + 1 + 1 }):
+    (if b { k + 1 + 1 } else { a }) = match (if b { k + 1 } else { l }) { Zero => o, Succ(j) => j + 1 + 1 }
+{
+    match b { True => refl, False => ih }
+}
+
+theorem bits_length_one(b: Bool): (if b { 0 + 1 } else { 0 }) = Nat::of_bit(b) { match b { True => refl, False => refl } }
+
+theorem bits_length_peel(k: Nat): (f: Nat → Bool) →
+    bits_length(k + 1, f) = match bits_length(k, λ i => f(i + 1)) { Zero => Nat::of_bit(f(0)), Succ(j) => j + 1 + 1 }
+{
+    match k {
+        Zero => λ f => bits_length_one(f(0)),
+        Succ(j, ih) => λ f => bits_length_step(f(j + 1), j, bits_length(j + 1, f), bits_length(j, λ i => f(i + 1)), Nat::of_bit(f(0)), ih(f)),
+    }
+}
+
+theorem bits_length_count(n: Nat): (x: BitVec(n)) → x.bit_length() = bits_length(n, λ i => x.bit_at(i)) {
+    match n {
+        Zero => λ x => refl,
+        Succ(m, ih) => λ x => trans(
+            cong_fn(λ (l: Nat) => match l { Zero => Nat::of_bit(x.head_bit()), Succ(j) => j + 1 + 1 }, ih(x.tail_bits())),
+            sym(bits_length_peel(m, λ i => x.bit_at(i)))),
+    }
+}
+
+theorem bits_length_le_step(b: Bool, j, l: Nat, le: l <= j): (if b { j + 1 } else { l }) <= j + 1 {
+    match b { True => Nat::le_refl(j + 1), False => omega(le) }
+}
+
+theorem bits_length_le(f: Nat → Bool, k: Nat): bits_length(k, f) <= k {
+    match k {
+        Zero => trivial,
+        Succ(j, ih) => bits_length_le_step(f(j), j, bits_length(j, f), ih),
+    }
+}
+
+theorem bits_high_zeros_step(b: Bool, j, z, l: Nat, ih: z = j - l, le: l <= j):
+    (if b { 0 } else { Succ(z) }) = (j + 1) - (if b { j + 1 } else { l })
+{
+    match b { True => sym(Nat::sub_self(j + 1)), False => omega(ih, le) }
+}
+
+theorem bits_high_zeros_length(f: Nat → Bool, k: Nat): bits_high_zeros(k, f) = k - bits_length(k, f) {
+    match k {
+        Zero => refl,
+        Succ(j, ih) => bits_high_zeros_step(f(j), j, bits_high_zeros(j, f), bits_length(j, f), ih, bits_length_le(f, j)),
+    }
+}
+
+theorem bits_high_zeros_count(n: Nat, x: BitVec(n)): x.leading_zeros() = bits_high_zeros(n, λ i => x.bit_at(i)) {
+    trans(cong_fn(λ (l: Nat) => n - l, bits_length_count(n, x)), sym(bits_high_zeros_length(λ i => x.bit_at(i), n)))
+}
+
+// TZCNT, LZCNT and POPCNT at 64 bits.
+theorem sq_trailing_zeros_eq(w: BitVec(64)): sq_trailing_zeros(64, w) = w.trailing_zeros() {
+    trans(sq_trailing_zeros_bits(64, w, Nat::le_refl(64)), sym(bits_low_zeros_count(64, w)))
+}
+theorem sq_leading_zeros_eq(w: BitVec(64)): sq_leading_zeros(64, w) = w.leading_zeros() {
+    trans(sq_leading_zeros_bits(64, w), sym(bits_high_zeros_count(64, w)))
+}
+theorem sq_count_bits_eq(w: BitVec(64)): sq_count_bits(64, w) = w.count_ones() {
+    trans(sq_count_bits_ones(64, w), sym(bits_ones_count(64, w)))
+}
+
+// ---------------------------------------------------------------------------
+// IMUL with a 32-bit immediate: the low half of the product of zero-extended
+// words.
+
+theorem sq_imul32_low(v, y: BitVec(32)): low32(v.zero_extend(32).mul(y.zero_extend(32))) = y.mul(v) {
+    trans(sym(BitVec::resize_truncate(32, 32, v.zero_extend(32).mul(y.zero_extend(32)))),
+        trans(cong_fn(λ (z: BitVec(64)) => z.mul(y.zero_extend(32)).resize(32), sym(BitVec::resize_zero_extend(32, 32, v))),
+            trans(cong_fn(λ (z: BitVec(64)) => v.resize(64).mul(z).resize(32), sym(BitVec::resize_zero_extend(32, 32, y))),
+                trans(BitVec::resize_mul(32, 64, trivial, v, y), BitVec::mul_comm(32, v, y)))))
+}

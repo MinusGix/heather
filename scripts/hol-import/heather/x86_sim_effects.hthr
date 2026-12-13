@@ -3,14 +3,17 @@
 // (x86_sim_runs) leaves, from the decode census (x86_sim_decode) and the
 // form's value and flag facts.
 //
-// An ordinary instruction that writes at most one register and sets the
-// flags needs only its `RegisterMatched` parts at each agreeing state
-// (`ordinary_register_simulated`). Its Heather step is rebuilt from the
+// An ordinary instruction that writes registers and sets the flags needs
+// only its `EffectMatched` parts at each agreeing state: Heather's register
+// file and the generated one after it agree register by register, and the
+// flags match (`ordinary_effect_simulated`); for at most one write, the
+// written value is all there is to it (`RegisterMatched`,
+// `ordinary_register_simulated`). The Heather step is rebuilt from the
 // fetched bytes and moved onto whichever step Heather took by
 // `step_respects_defined`. What Heather's step does show, that the
 // instruction did not fault and found the flags it reads defined, the
 // bridge reads off that step (`ordinary_step_execute`,
-// `ordinary_step_safe`) and hands the latter to the form's proof.
+// `ordinary_step_safe`) and hands both to the form's proof.
 //
 // Families here:
 // - the 64-bit register-immediate ALU forms (ADD, AND, OR, XOR, CMP, TEST
@@ -38,7 +41,12 @@
 // - the extensions (`ExtendRex`, `ExtendLow`, `Movsxd`), through one core
 //   over the generated MOVX (`movx_simulated`) given Heather's source and
 //   the generated read of it, a legacy high byte (AH to BH) included; and
-//   LEA, by the address shape (`sq_lea_address`).
+//   LEA, by the address shape (`sq_lea_address`);
+// - IMUL (`ImulRR`, `Imul32RI`), MUL and DIV of RDX:RAX, and TZCNT, LZCNT
+//   and POPCNT (`BitCount`), through x86_sim_arith's values. MUL and DIV
+//   write two registers; DIV's proof uses that Heather's step did not
+//   fault, so RDX is below the divisor and the generated divide does not
+//   fault either.
 import logic;
 import bool;
 import nat;
@@ -62,6 +70,7 @@ import x86_sim;
 import x86_sim_rr;
 import x86_sim_runs;
 import x86_sim_decode;
+import x86_sim_arith;
 
 // ---------------------------------------------------------------------------
 // The bridge for ordinary register instructions.
@@ -124,6 +133,75 @@ theorem ordinary_step_safe<Mh>(instruction: Instruction, before, after: MachineS
     })(taken.right)
 }
 
+// The general shape: from one Heather register file and flags `g`, `f` and
+// one generated state `s`, Heather's effect leaves registers `gprs` and
+// flags `hflags`; the generated execution of `i` leaves registers `regs`
+// and flags `sflags`; the register files agree register by register and
+// the flags match. `RegisterMatched` is the case of at most one write; MUL
+// and DIV write two.
+fn sq_effect_next<G, M, P, X>(len: Nat, s: SqX86Machine<G, M, P, X>, regs: G, flags: SqEflags) → SqX86Machine<G, M, P, X> {
+    s with { regs = regs, flags = flags, rip = s.rip.add(BitVec::ofNat(len)) }
+}
+
+record EffectMatched<G, M, P, X>(ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu, u: SqEflags,
+    instruction: Instruction, i: SqX86Instr, g: Gprs, f: Flags, s: SqX86Machine<G, M, P, X>)
+{
+    gprs: Gprs,
+    regs: G,
+    hflags: Flags,
+    sflags: SqEflags,
+    effect: execute_register(instruction, g, f) = RegisterEffect(gprs, hflags),
+    executes: sq_execute_with(ops, cpu, u, i, canonical_bytes(instruction).len(), s)
+        = SqNext(sq_effect_next(canonical_bytes(instruction).len(), s, regs, sflags)),
+    agree: (r: Gpr) → ops.get_reg(regs)(r.sq()) = read_gpr(r, gprs),
+    flags: FlagsMatch(hflags, sflags),
+}
+
+theorem ordinary_effect_simulated<Mh, G, M, P, X>(instruction: Instruction, i: SqX86Instr,
+    read: FormEmitted(EmitOrdinary(instruction)).sq() = Some(i),
+    ops: SqX86Storage<G, M, P, X>, cpu: SqX86Cpu,
+    access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>,
+    matched: (h: MachineState<Mh>) → (s: SqX86Machine<G, M, P, X>) → SqAgree<Mh, G, M, P, X>(ops, access, data, h, s) →
+        instruction.reads_defined(h.flags.defined) = True → instruction.faults(h.gprs) = False →
+        (u: SqEflags) → EffectMatched<G, M, P, X>(ops, cpu, u, instruction, i, h.gprs, h.flags, s)):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(instruction)))
+{
+    FormEmitted(EmitOrdinary(instruction)).simulated_of_execute(i, read, ops, cpu, access, data, writes,
+        λ before after fetched step s agree u => {
+            let taken = ordinary_step_execute(access, data, writes, instruction, before, after, fetched, step);
+            let reads = taken.left;
+            let safe = ordinary_step_safe(instruction, before, after, taken);
+            let m = matched(before, s, agree, reads, safe, u);
+            let len = canonical_bytes(instruction).len();
+            let decoded = decoded_canonical(instruction);
+            let other = m.sflags.with_defined(m.hflags.defined);
+            let own = MachineState<Mh>(gprs := m.gprs, flags := other,
+                rip := next_rip(before.rip, decoded.length), memory := before.memory);
+            let normal = execute_normal(decoded, before);
+            let filled: (fill_undefined(normal, other) = own) =
+                trans(cong_fn(λ (e: RegisterEffect) => MachineState<Mh>(gprs := e.gprs, flags := e.flags.fill(other),
+                        rip := next_rip(before.rip, decoded.length), memory := before.memory), m.effect),
+                    cong_fn(λ (fl: Flags) => MachineState<Mh>(gprs := m.gprs, flags := fl,
+                        rip := next_rip(before.rip, decoded.length), memory := before.memory), m.flags));
+            let outcome: ExecuteOutcome(instruction.faults(before.gprs), normal, Returned(own)) =
+                j(sym(safe), λ fault _ => ExecuteOutcome(fault, normal, Returned(own)),
+                    Exists(other, cong_fn(λ (state: MachineState<Mh>) => Returned<MachineState<Mh>, Exception>(state), sym(filled))));
+            let own_step: MachineStep(access, data, writes, before, own) =
+                Inl(Exists(EmitOrdinary(instruction),
+                    ⟨fetched, ⟨refl, ⟨canonical_encoding_decodes(before.rip, instruction), ⟨reads, outcome⟩⟩⟩⟩));
+            let next = sq_effect_next(len, s, m.regs, m.sflags);
+            let own_agree: SqAgree<Mh, G, M, P, X>(ops, access, data, own, next) = SqAgree(
+                regs := m.agree,
+                rip := trans(sq_rip_after(s.rip, before.rip, agree.rip, len),
+                    cong_fn(λ (n: Nat) => next_rip(before.rip, n), canonical_bytes_length(instruction))),
+                flags := other.fill_self(),
+                code := agree.code,
+                reads := agree.reads);
+            Exists(next, ⟨m.executes, SqAgree::respects(ops, access, data, own, after, next, own_agree,
+                step_respects_defined(access, data, writes, before, before, own, after, refl, own_step, step))⟩)
+        })
+}
+
 theorem ordinary_register_simulated<Mh, G, M, P, X>(instruction: Instruction, i: SqX86Instr,
     read: FormEmitted(EmitOrdinary(instruction)).sq() = Some(i),
     ops: SqX86Storage<G, M, P, X>, laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu,
@@ -133,41 +211,35 @@ theorem ordinary_register_simulated<Mh, G, M, P, X>(instruction: Instruction, i:
         (u: SqEflags) → RegisterMatched<G, M, P, X>(ops, cpu, u, instruction, i, h.gprs, h.flags, s)):
     FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(instruction)))
 {
-    FormEmitted(EmitOrdinary(instruction)).simulated_of_execute(i, read, ops, cpu, access, data, writes,
-        λ before after fetched step s agree u => {
-            let taken = ordinary_step_execute(access, data, writes, instruction, before, after, fetched, step);
-            let reads = taken.left;
-            let safe = ordinary_step_safe(instruction, before, after, taken);
-            let m = matched(before, s, agree, reads, u);
-            let len = canonical_bytes(instruction).len();
-            let decoded = decoded_canonical(instruction);
-            let other = m.p.snd.with_defined(m.hflags.defined);
-            let own = MachineState<Mh>(gprs := written_if(m.w, m.d, m.v, before.gprs), flags := other,
-                rip := next_rip(before.rip, decoded.length), memory := before.memory);
-            let normal = execute_normal(decoded, before);
-            let filled: (fill_undefined(normal, other) = own) =
-                trans(cong_fn(λ (e: RegisterEffect) => MachineState<Mh>(gprs := e.gprs, flags := e.flags.fill(other),
-                        rip := next_rip(before.rip, decoded.length), memory := before.memory), m.effect),
-                    cong_fn(λ (fl: Flags) => MachineState<Mh>(gprs := written_if(m.w, m.d, m.v, before.gprs), flags := fl,
-                        rip := next_rip(before.rip, decoded.length), memory := before.memory), m.flags));
-            let outcome: ExecuteOutcome(instruction.faults(before.gprs), normal, Returned(own)) =
-                j(sym(safe), λ fault _ => ExecuteOutcome(fault, normal, Returned(own)),
-                    Exists(other, cong_fn(λ (state: MachineState<Mh>) => Returned<MachineState<Mh>, Exception>(state), sym(filled))));
-            let own_step: MachineStep(access, data, writes, before, own) =
-                Inl(Exists(EmitOrdinary(instruction),
-                    ⟨fetched, ⟨refl, ⟨canonical_encoding_decodes(before.rip, instruction), ⟨reads, outcome⟩⟩⟩⟩));
-            let next = sq_register_next(ops, m.w, m.d, len, s, m.p);
-            let own_agree: SqAgree<Mh, G, M, P, X>(ops, access, data, own, next) = SqAgree(
-                regs := λ r => trans(sq_regs_after(ops, laws, access, data, before, s, agree, m.w, m.d, m.p.fst, r),
-                    cong_fn(λ (x: BitVec(64)) => read_gpr(r, written_if(m.w, m.d, x, before.gprs)), m.value)),
-                rip := trans(sq_rip_after(s.rip, before.rip, agree.rip, len),
-                    cong_fn(λ (n: Nat) => next_rip(before.rip, n), canonical_bytes_length(instruction))),
-                flags := other.fill_self(),
-                code := agree.code,
-                reads := agree.reads);
-            Exists(next, ⟨m.executes, SqAgree::respects(ops, access, data, own, after, next, own_agree,
-                step_respects_defined(access, data, writes, before, before, own, after, refl, own_step, step))⟩)
+    ordinary_effect_simulated(instruction, i, read, ops, cpu, access, data, writes,
+        λ h s agree reads _ u => {
+            let m = matched(h, s, agree, reads, u);
+            EffectMatched(gprs := written_if(m.w, m.d, m.v, h.gprs), regs := sq_put_if(ops, m.w, m.d, m.p.fst, s.regs),
+                hflags := m.hflags, sflags := m.p.snd, effect := m.effect, executes := m.executes,
+                agree := λ r => trans(sq_regs_after(ops, laws, access, data, h, s, agree, m.w, m.d, m.p.fst, r),
+                    cong_fn(λ (x: BitVec(64)) => read_gpr(r, written_if(m.w, m.d, x, h.gprs)), m.value)),
+                flags := m.flags)
         })
+}
+
+// Two writes, the second over the first, each by a generated value equal to
+// Heather's.
+theorem sq_regs_written<G, M, P, X>(ops: SqX86Storage<G, M, P, X>, laws: SqRegisterLaws<G, M, P, X>(ops),
+    regs: G, g: Gprs, agree: (r: Gpr) → ops.get_reg(regs)(r.sq()) = read_gpr(r, g), d: Gpr, v, w: BitVec(64), same: v = w, r: Gpr):
+    ops.get_reg(ops.put_reg(d.sq())(v)(regs))(r.sq()) = read_gpr(r, write_gpr(d, w, g))
+{
+    trans(sq_read_after_write(ops, laws, regs, d, r, v),
+        trans(cong_fn(λ (x: BitVec(64)) => d.written(r, v, x), agree(r)),
+            trans(sym(read_gpr_write(d, r, v, g)), cong_fn(λ (x: BitVec(64)) => read_gpr(r, write_gpr(d, x, g)), same))))
+}
+
+theorem sq_regs_written2<G, M, P, X>(ops: SqX86Storage<G, M, P, X>, laws: SqRegisterLaws<G, M, P, X>(ops),
+    regs: G, g: Gprs, agree: (r: Gpr) → ops.get_reg(regs)(r.sq()) = read_gpr(r, g),
+    d1: Gpr, v1, w1: BitVec(64), same1: v1 = w1, d2: Gpr, v2, w2: BitVec(64), same2: v2 = w2, r: Gpr):
+    ops.get_reg(ops.put_reg(d2.sq())(v2)(ops.put_reg(d1.sq())(v1)(regs)))(r.sq()) = read_gpr(r, write_gpr(d2, w2, write_gpr(d1, w1, g)))
+{
+    sq_regs_written(ops, laws, ops.put_reg(d1.sq())(v1)(regs), write_gpr(d1, w1, g),
+        λ q => sq_regs_written(ops, laws, regs, g, agree, d1, v1, w1, same1, q), d2, v2, w2, same2, r)
 }
 
 // ---------------------------------------------------------------------------
@@ -1585,5 +1657,152 @@ theorem lea_simulated<Mh, G, M, P, X>(d: Gpr, address: LeaAddress, ops: SqX86Sto
                 p := Pair(a.band(sq_size_mask(SqS64)), s.flags), effect := refl, executes := refl,
                 value := trans(BitVec::band_all_ones_r(64, a), sq_lea_address(ops, access, data, h, s, agree, len, address)),
                 flags := agree.flags)
+        })
+}
+
+// ---------------------------------------------------------------------------
+// Multiply, divide and the bit counts. Their flags are undefined in
+// Heather, so any generated flags match (`sq_undefined_flags`).
+
+theorem imul_rr_simulated<Mh, G, M, P, X>(d, src: Gpr, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(ImulRR(d, src))))
+{
+    ordinary_register_simulated(ImulRR(d, src), SqImul(SqS64, d.sq(), SqRmReg(src.sq()), None), refl,
+        ops, laws, cpu, access, data, writes,
+        λ h s agree _ u => {
+            let m = sq_size_mask(SqS64);
+            let a = ops.get_reg(s.regs)(d.sq()).band(m);
+            let b = ops.get_reg(s.regs)(src.sq()).band(m);
+            let p = sq_imul_result(u, SqS64, a, b);
+            RegisterMatched(w := True, d := d, v := read_gpr(d, h.gprs).mul(read_gpr(src, h.gprs)), hflags := undefined_flags(),
+                p := p, effect := refl, executes := refl,
+                value := trans(BitVec::band_all_ones_r(64, a.mul(b)),
+                    trans(cong_fn(λ (x: BitVec(64)) => x.mul(b), sq_read64(ops, access, data, h, s, agree, d)),
+                        cong_fn(λ (y: BitVec(64)) => read_gpr(d, h.gprs).mul(y), sq_read64(ops, access, data, h, s, agree, src)))),
+                flags := sq_undefined_flags(p.snd))
+        })
+}
+
+theorem imul32_ri_simulated<Mh, G, M, P, X>(operands: Regs32, v: BitVec(32), ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(Imul32RI(operands, v))))
+{
+    let d = operands.reg().gpr();
+    let src = operands.rm().gpr();
+    ordinary_register_simulated(Imul32RI(operands, v), SqImul(SqS32, d.sq(), operands.rm().sq(), Some(sq_imm32(v))), refl,
+        ops, laws, cpu, access, data, writes,
+        λ h s agree _ u => {
+            let m = sq_size_mask(SqS32);
+            let a = sq_imm32(v).band(m);
+            let b = ops.get_reg(s.regs)(src.sq()).band(m);
+            let r = sq_imul_result(u, SqS32, a, b);
+            let y = low32(read_gpr(src, h.gprs));
+            RegisterMatched(w := True, d := d, v := widen32(y.mul(v)), hflags := undefined_flags(),
+                p := Pair(sq_merge_reg(SqS32, ops.get_reg(s.regs)(d.sq()), r.fst), r.snd), effect := refl, executes := refl,
+                value := trans(cong_fn(λ (z: BitVec(64)) => z.band(BitVec::ofNat(4294967295)), sq_low32_masked(a.mul(b))),
+                    trans(sq_masked_zext32(low32(a.mul(b))),
+                        cong_fn(λ (z: BitVec(32)) => z.zero_extend(32),
+                            trans(cong_fn(λ (x: BitVec(64)) => low32(x.mul(b)), sq_imm32_masked32(v)),
+                                trans(cong_fn(λ (x: BitVec(64)) => low32(v.zero_extend(32).mul(x)), sq_read32(ops, access, data, h, s, agree, src)),
+                                    sq_imul32_low(v, y)))))),
+                flags := sq_undefined_flags(r.snd))
+        })
+}
+
+// TZCNT, LZCNT and POPCNT: each generated count is the library's.
+theorem CountOp::sq_value(self op: CountOp, u: SqEflags, x: BitVec(64)): sq_bit_count_result(u, op.sq(), 64, x).fst = op.value(x) {
+    match op {
+        CountTrailing => cong_fn(λ (k: Nat) => BitVec::ofNat(k, n := 64), sq_trailing_zeros_eq(x)),
+        CountLeading => cong_fn(λ (k: Nat) => BitVec::ofNat(k, n := 64), sq_leading_zeros_eq(x)),
+        CountOnes => cong_fn(λ (k: Nat) => BitVec::ofNat(k, n := 64), sq_count_bits_eq(x)),
+    }
+}
+
+theorem bit_count_simulated<Mh, G, M, P, X>(op: CountOp, d, src: Gpr, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(BitCount(op, d, src))))
+{
+    ordinary_register_simulated(BitCount(op, d, src), SqBitCount(op.sq(), SqS64, d.sq(), SqRmReg(src.sq())), refl,
+        ops, laws, cpu, access, data, writes,
+        λ h s agree _ u => {
+            let a = ops.get_reg(s.regs)(src.sq()).band(sq_size_mask(SqS64));
+            let p = sq_bit_count_result(u, op.sq(), 64, a);
+            RegisterMatched(w := True, d := d, v := op.value(read_gpr(src, h.gprs)), hflags := undefined_flags(),
+                p := p, effect := refl, executes := refl,
+                value := trans(op.sq_value(u, a), cong_fn(λ (x: BitVec(64)) => op.value(x), sq_read64(ops, access, data, h, s, agree, src))),
+                flags := sq_undefined_flags(p.snd))
+        })
+}
+
+// MUL writes RAX, then RDX over it: the product's low and high halves.
+theorem mul_r_simulated<Mh, G, M, P, X>(src: Gpr, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(MulR(src))))
+{
+    ordinary_effect_simulated(MulR(src), SqMulWide(False, SqS64, SqRmReg(src.sq())), refl,
+        ops, cpu, access, data, writes,
+        λ h s agree _ _ u => {
+            let m = sq_size_mask(SqS64);
+            let x = ops.get_reg(s.regs)(Rax.sq()).band(m);
+            let y = ops.get_reg(s.regs)(src.sq()).band(m);
+            let a = read_gpr(Rax, h.gprs);
+            let b = read_gpr(src, h.gprs);
+            let wide = sq_mul_wide(u, False, SqS64, x, y);
+            let product = BitVec::widen_bits(128, 64, x, False).mul(BitVec::widen_bits(128, 64, y, False));
+            let ex = sq_read64(ops, access, data, h, s, agree, Rax);
+            let ey = sq_read64(ops, access, data, h, s, agree, src);
+            let low: (wide.snd.fst = mul_low(a, b)) =
+                trans(BitVec::band_all_ones_r(64, BitVec::widen_bits(64, 128, product, False)),
+                    trans(sq_mul_low(x, y), trans(cong_fn(λ (z: BitVec(64)) => mul_low(z, y), ex), cong_fn(λ (z: BitVec(64)) => mul_low(a, z), ey))));
+            let high: (wide.fst = mul_high(a, b)) =
+                trans(BitVec::band_all_ones_r(64, BitVec::widen_bits(64, 128, product.shift_right(64), False)),
+                    trans(sq_mul_high(x, y), trans(cong_fn(λ (z: BitVec(64)) => mul_high(z, y), ex), cong_fn(λ (z: BitVec(64)) => mul_high(a, z), ey))));
+            EffectMatched(gprs := write_gpr(Rdx, mul_high(a, b), write_gpr(Rax, mul_low(a, b), h.gprs)),
+                regs := ops.put_reg(Rdx.sq())(wide.fst)(ops.put_reg(Rax.sq())(wide.snd.fst)(s.regs)),
+                hflags := undefined_flags(), sflags := wide.snd.snd, effect := refl, executes := refl,
+                agree := λ r => sq_regs_written2(ops, laws, s.regs, h.gprs, agree.regs, Rax, wide.snd.fst, mul_low(a, b), low,
+                    Rdx, wide.fst, mul_high(a, b), high, r),
+                flags := sq_undefined_flags(wide.snd.snd))
+        })
+}
+
+// DIV writes the quotient to RAX, then the remainder to RDX. Heather's step
+// did not fault, so RDX is below the divisor (`div_faults`), where the
+// generated divide does not fault either (`sq_div_fits`).
+theorem div_r_simulated<Mh, G, M, P, X>(src: Gpr, ops: SqX86Storage<G, M, P, X>,
+    laws: SqRegisterLaws<G, M, P, X>(ops), cpu: SqX86Cpu, access: FetchAccess<Mh>, data: ByteReadAccess<Mh>, writes: ByteWrites<Mh>):
+    FormSimulated<Mh, G, M, P, X>(ops, cpu, access, data, writes, FormEmitted(EmitOrdinary(DivR(src))))
+{
+    ordinary_effect_simulated(DivR(src), SqDiv(False, SqS64, SqRmReg(src.sq())), refl,
+        ops, cpu, access, data, writes,
+        λ h s agree _ safe u => {
+            let len = canonical_bytes(DivR(src)).len();
+            let hi = ops.get_reg(s.regs)(Rdx.sq());
+            let lo = ops.get_reg(s.regs)(Rax.sq());
+            let d = ops.get_reg(s.regs)(src.sq()).band(sq_size_mask(SqS64));
+            let th = read_gpr(Rdx, h.gprs);
+            let tl = read_gpr(Rax, h.gprs);
+            let td = read_gpr(src, h.gprs);
+            let eh = agree.regs(Rdx);
+            let el = agree.regs(Rax);
+            let ed = sq_read64(ops, access, data, h, s, agree, src);
+            let below_h: (th.toNat() < td.toNat()) = th.toNat().lt_of_not_le(td.toNat(), td.toNat().not_le_of_leb(th.toNat(), safe));
+            let below: (hi.toNat() < d.toNat()) =
+                j(sym(ed), λ z _ => hi.toNat() < z.toNat(), j(sym(eh), λ z _ => z.toNat() < td.toNat(), below_h));
+            let q = div_quotient(hi, lo, d);
+            let r = div_remainder(hi, lo, d);
+            let same_q: (q = div_quotient(th, tl, td)) = { rewrite eh, el, ed; };
+            let same_r: (r = div_remainder(th, tl, td)) = { rewrite eh, el, ed; };
+            EffectMatched(gprs := write_gpr(Rdx, div_remainder(th, tl, td), write_gpr(Rax, div_quotient(th, tl, td), h.gprs)),
+                regs := ops.put_reg(Rdx.sq())(r)(ops.put_reg(Rax.sq())(q)(s.regs)),
+                hflags := undefined_flags(), sflags := u, effect := refl,
+                executes := cong_fn(λ (o: Option<Pair<BitVec(64), BitVec(64)>>) => (match o {
+                        None => SqFault(SqDivide),
+                        Some(v) => SqNext(sq_effect_next(len, s, ops.put_reg(Rdx.sq())(v.snd)(ops.put_reg(Rax.sq())(v.fst)(s.regs)), u)),
+                    }: SqX86Result<SqX86Machine<G, M, P, X>>), sq_div_fits(hi, lo, d, below)),
+                agree := λ t => sq_regs_written2(ops, laws, s.regs, h.gprs, agree.regs, Rax, q, div_quotient(th, tl, td), same_q,
+                    Rdx, r, div_remainder(th, tl, td), same_r, t),
+                flags := sq_undefined_flags(u))
         })
 }
