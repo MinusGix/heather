@@ -591,7 +591,14 @@ pub(crate) fn grp_rec_name(name: &str) -> String {
     format!("{name}#grp_rec")
 }
 
-/// One member of the recursion the walk may call: its self-name, the
+/// `f#grp_rec#irrel` — bound irrelevance for a mutual group's shared eliminator,
+/// returning a right-nested `pair::Pair` of the N component equalities (§6).
+pub(crate) fn grp_irrel_name(name: &str) -> String {
+    format!("{name}#grp_rec#irrel")
+}
+
+/// One member of the recursion the walk may call: its self-name, its full
+/// declaration name (qualified for members such as `List::ev2`), the
 /// parameters a call has to saturate, the measure a call's obligation is
 /// stated at — both as written (`raw`) and scaled by §4's rank flattening —
 /// and the projection of the shared induction hypothesis that reaches it.
@@ -600,6 +607,7 @@ pub(crate) fn grp_rec_name(name: &str) -> String {
 /// below then spells what Part A spelled.
 struct Sibling {
     name: String,
+    full_name: String,
     params: Vec<Param>,
     result: Ty,
     raw: Expr,
@@ -830,6 +838,7 @@ pub(crate) fn block(result: Expr, span: Span) -> Block {
 fn solo(decl: &Decl, name: &str, measure: &Expr) -> [Sibling; 1] {
     [Sibling {
         name: name.to_string(),
+        full_name: decl.name.clone(),
         params: decl.params.clone(),
         result: decl.result.clone(),
         raw: measure.clone(),
@@ -837,6 +846,37 @@ fn solo(decl: &Decl, name: &str, measure: &Expr) -> [Sibling; 1] {
         proj: None,
         rank: 0,
     }]
+}
+
+/// `recv`, or `recv.snd…​.fst` (field projection without arguments) where a
+/// component is reached through a right-nested `pair::Pair` (§3/§6).
+fn project_field(recv: Expr, proj: Option<(usize, &'static str)>, span: Span) -> Expr {
+    let Some((snds, last)) = proj else {
+        return recv;
+    };
+    let mut r = recv;
+    for _ in 0..snds {
+        r = Expr {
+            kind: ExprKind::Dot {
+                recv: Box::new(r),
+                name: "snd".into(),
+                tyargs: Vec::new(),
+                args: None,
+                named: Vec::new(),
+            },
+            span,
+        };
+    }
+    Expr {
+        kind: ExprKind::Dot {
+            recv: Box::new(r),
+            name: last.to_string(),
+            tyargs: Vec::new(),
+            args: None,
+            named: Vec::new(),
+        },
+        span,
+    }
 }
 
 /// `recv(args…)`, or `recv.snd…​.fst(args…)` where the member is reached
@@ -1374,6 +1414,74 @@ fn topological_same_measure_ranks(members: &[GroupMember<'_>]) -> Vec<usize> {
     ranks
 }
 
+/// Build the [`Sibling`] table for a mutual group: ranks from
+/// [`topological_same_measure_ranks`], scaled measures `e_i * N + r_i`, and
+/// right-nested `pair::Pair` projections (§3/§4). Shared between
+/// [`lower_group`] and [`companions_group`] so both agree on every projection
+/// and scaled measure.
+fn group_siblings(members: &[GroupMember<'_>]) -> Vec<Sibling> {
+    let n = members.len();
+    let ranks = topological_same_measure_ranks(members);
+    members
+        .iter()
+        .enumerate()
+        .map(|(i, m)| Sibling {
+            name: m.self_name.clone(),
+            full_name: m.decl.name.clone(),
+            params: m.decl.params.clone(),
+            result: m.decl.result.clone(),
+            raw: m.measure.clone(),
+            measure: scaled(&m.measure, n, ranks[i]),
+            // `.snd` down to this component, then `.fst` — except the last,
+            // which *is* the innermost `.snd` (§3).
+            proj: Some(if i + 1 == n {
+                (n - 2, "snd")
+            } else {
+                (i, "fst")
+            }),
+            rank: ranks[i],
+        })
+        .collect()
+}
+
+/// Right-nested `pair::Pair<A, pair::Pair<B, C>>` type (§3/§6).
+fn nest_ty(mut parts: Vec<Ty>, span: Span) -> Ty {
+    let mut out = parts.pop().expect("a group has members");
+    while let Some(t) = parts.pop() {
+        out = Ty {
+            kind: TyKind::Named {
+                name: "pair::Pair".into(),
+                args: vec![t, out],
+            },
+            span,
+        };
+    }
+    out
+}
+
+/// Right-nested `pair::Pair(a, pair::Pair(b, c))` expression (§3/§6).
+fn nest_expr(mut parts: Vec<Expr>, span: Span) -> Expr {
+    let mut out = parts.pop().expect("a group has members");
+    while let Some(e) = parts.pop() {
+        out = app(var("pair::Pair", span), vec![e, out], span);
+    }
+    out
+}
+
+/// Remove `#decreasing:<label>` pseudo-arguments from a surface expression so
+/// it can appear in an unfolding theorem's statement (which carries no
+/// `decreases` clause).
+pub(crate) fn strip_decreasing_labels(e: &Expr) -> Expr {
+    let mut out = e.clone();
+    crate::alpha::walk_expr_mut(&mut out, &mut |x| {
+        if let ExprKind::App { named, .. } = &mut x.kind {
+            named.retain(|a| !a.name.starts_with("#decreasing:"));
+        }
+        false
+    });
+    out
+}
+
 /// Lower a mutual group of N > 1 `decreases` declarations into the
 /// one recursion of `docs/language/recursion/mutual-recursion-design.md` §3: the lifted
 /// obligations, the product motive `f#grp`, one `g#body` per member, the
@@ -1398,28 +1506,9 @@ pub(crate) fn lower_group(
     // declaration order. Ties break by index so already-ordered groups keep
     // identical ranks; a genuine same-measure cycle falls back to index order
     // so the cycle's back-edge fails cleanly with `m < m`.
-    let ranks = topological_same_measure_ranks(members);
     // §4's arithmetic is `Nat::scaled_lt`/`Nat::scaled_le`, so `omega` is only
     // the default closer of a site nobody discharges, as in Part A.
-    let sibs: Vec<Sibling> = members
-        .iter()
-        .enumerate()
-        .map(|(i, m)| Sibling {
-            name: m.self_name.clone(),
-            params: m.decl.params.clone(),
-            result: m.decl.result.clone(),
-            raw: m.measure.clone(),
-            measure: scaled(&m.measure, n, ranks[i]),
-            // `.snd` down to this component, then `.fst` — except the last,
-            // which *is* the innermost `.snd` (§3).
-            proj: Some(if i + 1 == n {
-                (n - 2, "snd")
-            } else {
-                (i, "fst")
-            }),
-            rank: ranks[i],
-        })
-        .collect();
+    let sibs = group_siblings(members);
 
     // Every member's body rewritten against the shared ih, in declaration
     // order, and the obligations each one raises.
@@ -1514,26 +1603,8 @@ pub(crate) fn lower_group(
     };
     // `pair::Pair(a, pair::Pair(b, c))` / `pair::Pair<A, pair::Pair<B, C>>` —
     // the product is nested right, so member i's projection is `.snd`×i then `.fst` (§3).
-    let nest_ty = |mut parts: Vec<Ty>| {
-        let mut out = parts.pop().expect("a group has members");
-        while let Some(t) = parts.pop() {
-            out = Ty {
-                kind: TyKind::Named {
-                    name: "pair::Pair".into(),
-                    args: vec![t, out],
-                },
-                span,
-            };
-        }
-        out
-    };
-    let nest = |mut parts: Vec<Expr>| {
-        let mut out = parts.pop().expect("a group has members");
-        while let Some(e) = parts.pop() {
-            out = app(var("pair::Pair", span), vec![e, out], span);
-        }
-        out
-    };
+    let nest_ty = |parts: Vec<Ty>| nest_ty(parts, span);
+    let nest = |parts: Vec<Expr>| nest_expr(parts, span);
 
     // `f#grp(__dec_z) -> Type`, the product of the members' own motives.
     let component = |i: usize, bound: Expr| {
@@ -4033,6 +4104,12 @@ pub(crate) fn ext_name(name: &str) -> String {
     format!("{name}#ext")
 }
 
+/// `__dec_hg_i` — the `i`-th member's extensionality hypothesis in a mutual
+/// group's `g#ext` (`docs/language/recursion/mutual-recursion-design.md` §6).
+fn hg_name(i: usize) -> String {
+    format!("{HG}_{i}")
+}
+
 /// `f#irrel` — the recursor does not depend on which bound it was given.
 pub(crate) fn irrel_name(name: &str) -> String {
     format!("{name}#irrel")
@@ -4159,6 +4236,10 @@ struct Respell<'a> {
     /// it: substituted into what the body spells before `sigma` (§3: `let`
     /// is zeta-transparent), unless a binder after it shadows it.
     let_env: Vec<(String, Expr, usize)>,
+    /// Name of the group's first member (which keys `f#grp`, `f#grp_rec`,
+    /// `f#grp_rec#irrel`), or `None` for a singleton (which uses `f#rec`,
+    /// `f#irrel`).
+    group_head: Option<&'a str>,
 }
 
 impl Respell<'_> {
@@ -4245,6 +4326,22 @@ impl Respell<'_> {
             args.push(hyp.clone());
             return app(self.cref(&body_name(&self.decl.name)), args, span);
         }
+        if self.mode == Mode::Unfold
+            && let Some(first) = self.group_head
+        {
+            let mut proj_args = self.args(ext);
+            proj_args.push(hyp.clone());
+            return project(
+                app(
+                    self.cref(&grp_rec_name(first)),
+                    vec![succ(self.measure_at(ext), span)],
+                    span,
+                ),
+                self.rw.members[self.rw.caller].proj,
+                proj_args,
+                span,
+            );
+        }
         let mut args = match self.mode {
             Mode::Ext => vec![var(A, span), var(G1, span)],
             Mode::Unfold => vec![succ(self.measure_at(ext), span)],
@@ -4321,12 +4418,19 @@ impl Respell<'_> {
             Mode::Ext if right => (var(B, span), var(G2, span)),
             Mode::Ext => (var(A, span), var(G1, span)),
             // The recursor at the bound, applied to nothing more: every use
-            // of `__dec_ih` in the rewritten body is a call, so this is
-            // `f#rec(e, ȳ, p)` at each, with no λ to annotate.
-            Mode::Unfold => (
-                self.rw.measure.clone(),
-                app(self.cref(&rec_name(&self.decl.name)), vec![self.rw.measure.clone()], span),
-            ),
+            // of `__dec_ih` in the rewritten body is a call (or, for a group,
+            // a projection of the shared product), so this is `f#rec(e, ȳ, p)`
+            // or `f#grp_rec(e).<proj_j>(ȳ, p)` at each, with no λ to annotate.
+            Mode::Unfold => {
+                let rec = match self.group_head {
+                    Some(first) => grp_rec_name(first),
+                    None => rec_name(&self.decl.name),
+                };
+                (
+                    self.rw.measure.clone(),
+                    app(self.cref(&rec), vec![self.rw.measure.clone()], span),
+                )
+            }
         };
         subst(rewritten, &[(K, &k), (IH, &ih), (H, hyp)], &mut Vec::new())
     }
@@ -4394,19 +4498,28 @@ impl Respell<'_> {
     }
 
     fn has_self_call(&self, e: &Expr) -> bool {
-        let mut found = false;
-        crate::surface::walk_expr(e, &mut |x| {
-            if let ExprKind::App { head, .. } = &x.kind {
-                let callee = match &head.kind {
-                    ExprKind::TyApp { head, .. } => &head.kind,
-                    other => other,
-                };
-                if matches!(callee, ExprKind::Var(n) if n == self.rw.name) {
-                    found = true;
-                }
-            }
-        });
-        found
+        self.rw.calls_member(e)
+    }
+
+    /// Qualify member self-names to their full declaration names and strip
+    /// `#decreasing:` labels for `Mode::Unfold`'s right-hand side.
+    fn qualify_rhs(&self, e: &Expr) -> Expr {
+        let e = strip_decreasing_labels(e);
+        let qual_vars: Vec<(String, Expr)> = self
+            .rw
+            .members
+            .iter()
+            .filter(|m| m.full_name != m.name)
+            .map(|m| (m.name.clone(), var(&m.full_name, self.span)))
+            .collect();
+        if qual_vars.is_empty() {
+            return e;
+        }
+        let map: Vec<(&str, &Expr)> = qual_vars
+            .iter()
+            .map(|(k, v)| (k.as_str(), v))
+            .collect();
+        subst(&e, &map, &mut Vec::new())
     }
 
     /// A block's `let`s substituted into its result (§3: `let` is
@@ -4646,15 +4759,28 @@ impl Respell<'_> {
                 explicit,
                 ..
             } => {
-                if !named.is_empty() {
-                    return Err("named arguments around a recursive call".into());
-                }
                 let callee = match &head.kind {
                     ExprKind::TyApp { head, .. } => &head.kind,
                     other => other,
                 };
-                if matches!(callee, ExprKind::Var(n) if n == self.rw.name) {
-                    return self.leaf(args, *explicit);
+                let target = match callee {
+                    ExprKind::Var(n) if !self.rw.scope.iter().any(|b| b.name == *n) => {
+                        self.rw.members.iter().position(|m| m.name == *n)
+                    }
+                    _ => None,
+                };
+                if let Some(target) = target {
+                    if named.iter().any(|a| !a.name.starts_with("#decreasing:")) {
+                        return Err("named arguments around a recursive call".into());
+                    }
+                    let label = named
+                        .iter()
+                        .find(|a| a.name.starts_with("#decreasing:"))
+                        .map(|a| a.name.as_str());
+                    return self.leaf(target, args, *explicit, label);
+                }
+                if !named.is_empty() {
+                    return Err("named arguments around a recursive call".into());
                 }
                 if self.has_self_call(head) {
                     return Err("a recursive call in a callee position".into());
@@ -5216,7 +5342,10 @@ impl Respell<'_> {
                 .iter()
                 .map(|a| rebind(&self.sigma_apply(&self.instantiate(&a.body, &hyp_r, true))))
                 .collect(),
-            Mode::Unfold => arms.iter().map(|a| self.sigma_apply(&a.body)).collect(),
+            Mode::Unfold => arms
+                .iter()
+                .map(|a| self.sigma_apply(&self.qualify_rhs(&a.body)))
+                .collect(),
         };
         let s = self.fresh("s");
         let q = self.fresh("q");
@@ -5259,7 +5388,11 @@ impl Respell<'_> {
                 self.rw.scope.push(Binder::new(h.to_string(), ty, None));
             }
             let saved_lets = std::mem::take(&mut self.lets);
-            let saved_anchors = self.anchors.replace((rebind(&ra.body), a.body.clone()));
+            let rhs_anchor = match self.mode {
+                Mode::Ext => a.body.clone(),
+                Mode::Unfold => self.qualify_rhs(&a.body),
+            };
+            let saved_anchors = self.anchors.replace((rebind(&ra.body), rhs_anchor));
             let inner = self.walk(&a.body, At::Anchor);
             self.anchors = saved_anchors;
             let stmts = std::mem::replace(&mut self.lets, saved_lets);
@@ -5309,14 +5442,20 @@ impl Respell<'_> {
         })
     }
 
-    /// A self-call site: the leaf of the congruence (§3's table). Both sides
-    /// need the *same* obligation proof, so it is bound once (§4).
-    fn leaf(&mut self, args: &[Expr], explicit: bool) -> Result<Triple, String> {
+    /// A self- or sibling-call site: the leaf of the congruence (§3's table).
+    /// Both sides need the *same* obligation proof, so it is bound once (§4).
+    fn leaf(&mut self, target: usize, args: &[Expr], explicit: bool, label: Option<&str>) -> Result<Triple, String> {
         let span = self.span;
-        if args.len() != self.rw.params.len() {
+        let to_params = self.rw.members[target].params.clone();
+        let to_measure = self.rw.members[target].measure.clone();
+        let to_raw = self.rw.members[target].raw.clone();
+        let to_rank = self.rw.members[target].rank;
+        let to_proj = self.rw.members[target].proj;
+        let to_full_name = self.rw.members[target].full_name.clone();
+        if args.len() != to_params.len() {
             return Err("an unsaturated recursive call".into());
         }
-        if !explicit && self.rw.params.iter().any(|p| p.implicit) {
+        if !explicit && to_params.iter().any(|p| p.implicit) {
             return Err("a recursive call that does not pass its implicit parameters".into());
         }
         for a in args {
@@ -5324,25 +5463,35 @@ impl Respell<'_> {
                 return Err("a recursive call inside another recursive call's arguments".into());
             }
         }
-        let typed = typed_arguments(&self.rw.params.iter().copied().collect::<Vec<_>>(), args);
-        let map: Vec<(&str, &Expr)> = self
-            .rw
-            .params
+        let tparam_refs: Vec<&Param> = to_params.iter().collect();
+        let typed = typed_arguments(&tparam_refs, args);
+        let map: Vec<(&str, &Expr)> = to_params
             .iter()
             .map(|p| p.name.as_str())
             .zip(&typed)
             .collect();
-        // `e[ȳ]` — built from the *unsubstituted* measure, then pushed through
-        // the enclosing arms' patterns, so it reads as the rewritten body's
-        // own copy does.
-        let at_args = self.sigma_apply(&subst(self.rw.measure, &map, &mut Vec::new()));
+        // `e_j[ȳ]` — built from the callee's *unsubstituted* (scaled, for a
+        // group) measure, then pushed through the enclosing arms' patterns, so
+        // it reads as the rewritten body's own copy does.
+        let at_args_raw = subst(&to_measure, &map, &mut Vec::new());
+        let at_args = self.sigma_apply(&at_args_raw);
+        let clean = (self.rw.members.len() > 1).then(|| {
+            let raw_args = subst(&to_raw, &map, &mut Vec::new());
+            let caller_rank = self.rw.members[self.rw.caller].rank;
+            Clean {
+                args: raw_args,
+                strict: to_rank >= caller_rank,
+                ranks: (to_rank, caller_rank),
+                hint: None,
+            }
+        });
         // The obligation is the site's lifted `f#obl_N` (§4), so the term
         // below and the body's are the same one — which is what an
         // `omega`-defaulted obligation needs, `omega` being a function of its
         // context and not of the goal alone.
         let mut acc = self
             .rw
-            .obligation(&subst(self.rw.measure, &map, &mut Vec::new()), None, span, None);
+            .obligation(&at_args_raw, clean, span, label);
         if !self.rw.obls.last().is_some_and(Option::is_some) {
             return Err(
                 "a recursive call whose obligation cannot be lifted into a declaration \
@@ -5457,42 +5606,76 @@ impl Respell<'_> {
                 let mut p = ys.clone();
                 p.push(q1);
                 p.push(q2);
+                let hg = match self.group_head {
+                    Some(_) => var(&hg_name(target), span),
+                    None => var(HG, span),
+                };
                 Ok(Triple {
-                    lhs: app(var(G1, span), l, span),
-                    rhs: app(var(G2, span), r, span),
-                    proof: app(var(HG, span), p, span),
+                    lhs: project(var(G1, span), to_proj, l, span),
+                    rhs: project(var(G2, span), to_proj, r, span),
+                    proof: app(hg, p, span),
                 })
             }
             Mode::Unfold => {
                 let q = trans(m.clone(), self.hyps[0].clone());
-                let mut l = vec![m.clone()];
-                l.extend(ys.iter().cloned());
-                l.push(q.clone());
-                let mut irrel = vec![m.clone(), succ(at_args.clone(), span)];
-                irrel.extend(ys.iter().cloned());
-                irrel.push(q);
-                irrel.push(app(
-                    var("nat::Nat::lt_succ_self", span),
-                    vec![at_args.clone()],
-                    span,
-                ));
                 // The right-hand side is the call **as written** (§5).
-                let mut rhs_args = ys;
-                let head = self.cref(&self.decl.name);
-                Ok(Triple {
-                    lhs: app(self.cref(&rec_name(&self.decl.name)), l, span),
-                    rhs: Expr {
-                        kind: ExprKind::App {
-                            head: Box::new(head),
-                            args: std::mem::take(&mut rhs_args),
-                            named: Vec::new(),
-                            explicit,
-                            goal_oriented: false,
-                        },
-                        span,
+                let rhs = Expr {
+                    kind: ExprKind::App {
+                        head: Box::new(self.cref(&to_full_name)),
+                        args: ys.clone(),
+                        named: Vec::new(),
+                        explicit,
+                        goal_oriented: false,
                     },
-                    proof: app(self.cref(&irrel_name(&self.decl.name)), irrel, span),
-                })
+                    span,
+                };
+                if let Some(first) = self.group_head {
+                    let mut l = ys.clone();
+                    l.push(q.clone());
+                    let mut irrel = ys;
+                    irrel.push(q);
+                    irrel.push(app(
+                        var("nat::Nat::lt_succ_self", span),
+                        vec![at_args.clone()],
+                        span,
+                    ));
+                    Ok(Triple {
+                        lhs: project(
+                            app(self.cref(&grp_rec_name(first)), vec![m.clone()], span),
+                            to_proj,
+                            l,
+                            span,
+                        ),
+                        rhs,
+                        proof: project(
+                            app(
+                                self.cref(&grp_irrel_name(first)),
+                                vec![m, succ(at_args, span)],
+                                span,
+                            ),
+                            to_proj,
+                            irrel,
+                            span,
+                        ),
+                    })
+                } else {
+                    let mut l = vec![m.clone()];
+                    l.extend(ys.iter().cloned());
+                    l.push(q.clone());
+                    let mut irrel = vec![m.clone(), succ(at_args.clone(), span)];
+                    irrel.extend(ys.iter().cloned());
+                    irrel.push(q);
+                    irrel.push(app(
+                        var("nat::Nat::lt_succ_self", span),
+                        vec![at_args.clone()],
+                        span,
+                    ));
+                    Ok(Triple {
+                        lhs: app(self.cref(&rec_name(&self.decl.name)), l, span),
+                        rhs,
+                        proof: app(self.cref(&irrel_name(&self.decl.name)), irrel, span),
+                    })
+                }
             }
         }
     }
@@ -5548,11 +5731,11 @@ pub(crate) fn companions(
     // right-hand side is read outside it, so the self-calls there are
     // qualified — the same declaration, spelled the way a reader must spell it.
     let qualified = var(&decl.name, span);
-    let rhs_source = if decl.name == name {
+    let rhs_source = strip_decreasing_labels(&if decl.name == name {
         source.clone()
     } else {
         subst(&source, &[(name, &qualified)], &mut Vec::new())
-    };
+    });
     let solo = solo(decl, name, measure);
     let fresh = || Rewrite {
         decl,
@@ -5608,6 +5791,7 @@ pub(crate) fn companions(
         span,
         anchors: None,
         let_env: Vec::new(),
+        group_head: None,
     };
     let ext_proof = ext.walk(&source, At::Anchor)?;
     let ext_sites = std::mem::take(&mut ext.rw.sites);
@@ -5638,6 +5822,7 @@ pub(crate) fn companions(
             span,
             anchors: None,
             let_env: Vec::new(),
+            group_head: None,
         };
         let unfold_proof = unfold.walk(&source, At::Anchor)?;
         let unfold_sites = std::mem::take(&mut unfold.rw.sites);
@@ -5972,6 +6157,7 @@ pub(crate) fn companions(
         span,
         anchors: None,
         let_env: Vec::new(),
+        group_head: None,
     };
     let unfold_proof = unfold.walk(&source, At::Anchor)?;
     let unfold_sites = std::mem::take(&mut unfold.rw.sites);
@@ -6024,6 +6210,565 @@ pub(crate) fn companions(
             },
         },
     ])
+}
+
+/// Refusal of [`companions_group`]: the offending member index (when one
+/// member's body is outside the companion walk's fragment) and the reason.
+pub(crate) struct GroupCompanionRefusal {
+    pub(crate) member: Option<usize>,
+    pub(crate) reason: String,
+}
+
+/// The unfolding companions for a mutual `decreases` group
+/// (`docs/language/recursion/mutual-recursion-design.md` §6):
+///
+/// 1. `g_i#ext` for every member `i`: extensionality of `g_i#body` in the
+///    shared product induction hypothesis `f#grp(k)`, taking `N` per-component
+///    extensionality hypotheses `__dec_hg_0, …, __dec_hg_{N-1}`.
+/// 2. `f#grp_rec#irrel`: bound irrelevance for `f#grp_rec`, returning a
+///    right-nested `pair::Pair` of the `N` component equalities, proved by
+///    `Nat` induction on the first bound and case split on the second — no
+///    `funext` or `pair_ext` needed.
+/// 3. `g_i_unfold` for every member `i`: `theorem g_i_unfold(x̄_i): g_i(x̄_i) = body_i`.
+///
+/// `Err(refusal)` is best-effort refusal, not an error on the group itself:
+/// the group checks as usual, and every member records a clear reason in
+/// `unfold_refusals`.
+pub(crate) fn companions_group(
+    members: &[GroupMember<'_>],
+    omega_available: bool,
+    tys: &dyn BinderTys,
+    lifted: &[Lowered],
+) -> Result<Vec<Lowered>, GroupCompanionRefusal> {
+    let n = members.len();
+    debug_assert!(n > 1, "a singleton uses `companions`");
+    let first = members[0].decl;
+    let span = members[0].measure.span;
+    for (i, m) in members.iter().enumerate() {
+        if m.decl.kind != DeclKind::Fn {
+            return Err(GroupCompanionRefusal {
+                member: Some(i),
+                reason: "a `theorem`, whose value nothing rewrites with".into(),
+            });
+        }
+        if !liftable(m.decl) {
+            return Err(GroupCompanionRefusal {
+                member: Some(i),
+                reason: "an `on` clause naming a statement rather than an obligation".into(),
+            });
+        }
+    }
+    let sibs = group_siblings(members);
+    let grp = grp_name(&first.name);
+    let grp_rec = grp_rec_name(&first.name);
+    let grp_irrel = grp_irrel_name(&first.name);
+    let grp_at = |e: Expr| of_expr(app(companion_ref(first, &grp, span), vec![e], span));
+    let nat = Ty {
+        kind: TyKind::Nat,
+        span,
+    };
+
+    // Qualify every member whose base name differs from its full declaration
+    // name (e.g. `List::ev2` calling `od2(t)`) for every member's RHS source.
+    let qual_vars: Vec<(String, Expr)> = members
+        .iter()
+        .filter(|m| m.decl.name != m.self_name)
+        .map(|m| (m.self_name.clone(), var(&m.decl.name, span)))
+        .collect();
+    let qual_map: Vec<(&str, &Expr)> = qual_vars
+        .iter()
+        .map(|(k, v)| (k.as_str(), v))
+        .collect();
+
+    let sources: Vec<Expr> = members
+        .iter()
+        .map(|m| {
+            if m.decl.body.stmts.is_empty() {
+                (*m.decl.body.result).clone()
+            } else {
+                Expr {
+                    kind: ExprKind::Block(Box::new(Block {
+                        stmts: m.decl.body.stmts.clone(),
+                        result: m.decl.body.result.clone(),
+                        ons: Vec::new(),
+                        span: m.decl.body.span,
+                    })),
+                    span: m.decl.body.span,
+                }
+            }
+        })
+        .collect();
+    let rhs_sources: Vec<Expr> = sources
+        .iter()
+        .map(|src| {
+            let stripped = strip_decreasing_labels(src);
+            if qual_map.is_empty() {
+                stripped
+            } else {
+                subst(&stripped, &qual_map, &mut Vec::new())
+            }
+        })
+        .collect();
+
+    // Shared `hg_j` hypothesis types for all `g_i#ext` declarations:
+    // `(ȳ_j) -> (__dec_p1: Lt(m_j, __dec_a)) -> (__dec_q1: Lt(m_j, __dec_b)) ->
+    //      __dec_g1.<proj_j>(ȳ_j, __dec_p1) = __dec_g2.<proj_j>(ȳ_j, __dec_q1)`
+    let hg_params: Vec<Param> = (0..n)
+        .map(|j| {
+            let j_params = value_params(members[j].decl);
+            let j_vars: Vec<Expr> = j_params.iter().map(|p| var(&p.name, span)).collect();
+            let mut l_args = j_vars.clone();
+            l_args.push(var("__dec_p1", span));
+            let mut r_args = j_vars;
+            r_args.push(var("__dec_q1", span));
+            let ty = pi_over(
+                &j_params,
+                pi(
+                    vec![
+                        ("__dec_p1", lt_ty(sibs[j].measure.clone(), var(A, span), span)),
+                        ("__dec_q1", lt_ty(sibs[j].measure.clone(), var(B, span), span)),
+                    ],
+                    eq_ty(
+                        project(var(G1, span), sibs[j].proj, l_args, span),
+                        project(var(G2, span), sibs[j].proj, r_args, span),
+                        span,
+                    ),
+                    span,
+                ),
+                span,
+            );
+            param(&hg_name(j), ty, span)
+        })
+        .collect();
+
+    // -- 1. `g_i#ext` for each member `i` -------------------------------------
+    let mut ext_decls: Vec<Lowered> = Vec::with_capacity(n);
+    let mut companion_ons_per_member: Vec<Vec<OnStmt>> = Vec::with_capacity(n);
+    for (i, m) in members.iter().enumerate() {
+        let params = value_params(m.decl);
+        let refs: Vec<&Param> = m.decl.params.iter().collect();
+        let arg_vars: Vec<Expr> = params.iter().map(|p| var(&p.name, span)).collect();
+        let rw = Rewrite {
+            decl: m.decl,
+            name: &m.self_name,
+            params: &refs,
+            measure: &sibs[i].measure,
+            ons: &m.decl.body.ons,
+            omega_available,
+            tys,
+            lift: true,
+            members: &sibs,
+            caller: i,
+            next: 1,
+            eqs: 0,
+            refinements: Vec::new(),
+            scrut_aliases: Vec::new(),
+            auto_eqs: AutoEqs::Off,
+            auto_n: 0,
+            scope: scope_of(m.decl),
+            sites: Vec::new(),
+            obls: Vec::new(),
+            found_only: false,
+            found: Vec::new(),
+            found_values: Vec::new(),
+            known: lifted,
+            error: None,
+        };
+        let mut ext = Respell {
+            rw,
+            mode: Mode::Ext,
+            decl: m.decl,
+            source: &sources[i],
+            sigma: Vec::new(),
+            hyps: vec![var(H1, span), var(H2, span)],
+            lets: Vec::new(),
+            fresh: 0,
+            span,
+            anchors: None,
+            let_env: Vec::new(),
+            group_head: Some(&first.name),
+        };
+        let ext_proof = ext
+            .walk(&sources[i], At::Anchor)
+            .map_err(|reason| GroupCompanionRefusal {
+                member: Some(i),
+                reason,
+            })?;
+        let ext_sites = std::mem::take(&mut ext.rw.sites);
+        let moved: Vec<&str> = ext_sites.iter().map(|(_, h, ..)| h.as_str()).collect();
+        let companion_ons = remaining_ons(&m.decl.body.ons, &moved);
+        let ext_body = Block {
+            stmts: std::mem::take(&mut ext.lets),
+            result: Box::new(ext_proof.proof),
+            ons: companion_ons.clone(),
+            span: m.decl.body.span,
+        };
+        companion_ons_per_member.push(companion_ons);
+
+        let body_at = |k: &str, g: &str, h: &str| {
+            let mut args = vec![var(k, span), var(g, span)];
+            args.extend(arg_vars.iter().cloned());
+            args.push(var(h, span));
+            app(
+                companion_ref(m.decl, &body_name(&m.decl.name), span),
+                args,
+                span,
+            )
+        };
+        let mut ext_params = vec![
+            param(A, nat.clone(), span),
+            param(B, nat.clone(), span),
+            param(G1, grp_at(var(A, span)), span),
+            param(G2, grp_at(var(B, span)), span),
+        ];
+        ext_params.extend(hg_params.iter().cloned());
+        ext_params.extend(params.iter().cloned());
+        ext_params.push(param(
+            H1,
+            lt_ty(sibs[i].measure.clone(), succ(var(A, span), span), span),
+            span,
+        ));
+        ext_params.push(param(
+            H2,
+            lt_ty(sibs[i].measure.clone(), succ(var(B, span), span), span),
+            span,
+        ));
+        let ext_decl = Decl {
+            visibility: heather_syntax::Visibility::Public,
+            kind: DeclKind::Theorem,
+            is_meta: false,
+            is_evidence: false,
+            is_csimp: false,
+            is_interface: false,
+            is_spec: false,
+            partial: None,
+            value: false,
+            elaborates: None,
+            name: ext_name(&m.decl.name),
+            tyvars: m.decl.tyvars.clone(),
+            params: ext_params,
+            result: eq_ty(body_at(A, G1, H1), body_at(B, G2, H2), span),
+            return_view: None,
+            decreases: None,
+            depth: None,
+            unfolding: Vec::new(),
+            body: ext_body,
+            span: m.decl.span,
+        };
+        ext_decls.push(Lowered {
+            decl: ext_decl,
+            obligations: Obligations { sites: ext_sites },
+        });
+    }
+
+    // -- 2. `f#grp_rec#irrel` -------------------------------------------------
+    // Component `i`'s bound-irrelevance type at bounds `(z, w)`:
+    // `(x̄_i) -> (h1: Lt(m_i, z)) -> (h2: Lt(m_i, w)) ->
+    //      f#grp_rec(z).<proj_i>(x̄_i, h1) = f#grp_rec(w).<proj_i>(x̄_i, h2)`
+    let comp_eq = |i: usize, z: Expr, w: Expr| {
+        let m_params = value_params(members[i].decl);
+        let m_vars: Vec<Expr> = m_params.iter().map(|p| var(&p.name, span)).collect();
+        let mut l_args = m_vars.clone();
+        l_args.push(var(H1, span));
+        let mut r_args = m_vars;
+        r_args.push(var(H2, span));
+        pi_over(
+            &m_params,
+            pi(
+                vec![
+                    (H1, lt_ty(sibs[i].measure.clone(), z.clone(), span)),
+                    (H2, lt_ty(sibs[i].measure.clone(), w.clone(), span)),
+                ],
+                eq_ty(
+                    project(
+                        app(companion_ref(first, &grp_rec, span), vec![z], span),
+                        sibs[i].proj,
+                        l_args,
+                        span,
+                    ),
+                    project(
+                        app(companion_ref(first, &grp_rec, span), vec![w], span),
+                        sibs[i].proj,
+                        r_args,
+                        span,
+                    ),
+                    span,
+                ),
+                span,
+            ),
+            span,
+        )
+    };
+    let tuple_eq = |z: Expr, w: Expr| {
+        nest_ty(
+            (0..n).map(|i| comp_eq(i, z.clone(), w.clone())).collect(),
+            span,
+        )
+    };
+    let outer_motive = |z: Expr| pi(vec![(W, nat.clone())], tuple_eq(z, var(W, span)), span);
+    let inner_motive = |w: Expr| tuple_eq(succ(var(K, span), span), w);
+    let absurd = |h: &str| Expr {
+        kind: ExprKind::Match {
+            form: MatchForm::Match,
+            generated: true,
+            scrut: Box::new(var(h, span)),
+            eqbind: None,
+            motive: None,
+            arms: Vec::new(),
+            test: None,
+        },
+        span,
+    };
+    let pat = |x: &str| Pat::Var {
+        name: x.to_string(),
+        span,
+    };
+    let lam_at_eq = |i: usize, body: Expr| {
+        let mut binders: Vec<&str> = members[i]
+            .decl
+            .params
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect();
+        binders.push(H1);
+        binders.push(H2);
+        lam(&binders, body, span)
+    };
+    let ihz = "__dec_ihz";
+    let ihw = "__dec_ihw";
+    let l = "__dec_l";
+    let ext_call = |i: usize| {
+        let mut args = vec![
+            var(K, span),
+            var(l, span),
+            app(companion_ref(first, &grp_rec, span), vec![var(K, span)], span),
+            app(companion_ref(first, &grp_rec, span), vec![var(l, span)], span),
+        ];
+        for j in 0..n {
+            args.push(project_field(var(ihw, span), sibs[j].proj, span));
+        }
+        args.extend(members[i].decl.params.iter().map(|p| var(&p.name, span)));
+        args.push(var(H1, span));
+        args.push(var(H2, span));
+        app(
+            companion_ref(first, &ext_name(&members[i].decl.name), span),
+            args,
+            span,
+        )
+    };
+    let succ_succ_body = Expr {
+        kind: ExprKind::Block(Box::new(Block {
+            stmts: vec![Stmt::Let {
+                name: ihw.into(),
+                ty: None,
+                expr: app(var(ihz, span), vec![var(l, span)], span),
+                span,
+                opaque: false,
+            }],
+            result: Box::new(nest_expr(
+                (0..n).map(|i| lam_at_eq(i, ext_call(i))).collect(),
+                span,
+            )),
+            ons: Vec::new(),
+            span,
+        })),
+        span,
+    };
+    let inner = Expr {
+        kind: ExprKind::Match {
+            form: MatchForm::Match,
+            generated: true,
+            scrut: Box::new(var(W, span)),
+            eqbind: None,
+            motive: Some(Box::new(lam(
+                &["__dec_ww"],
+                ty_lit(inner_motive(var("__dec_ww", span)), span),
+                span,
+            ))),
+            arms: vec![
+                Arm {
+                    ctor: "Zero".into(),
+                    default: false,
+                    binders: Vec::new(),
+                    body: nest_expr((0..n).map(|i| lam_at_eq(i, absurd(H2))).collect(), span),
+                    span,
+                },
+                Arm {
+                    ctor: "Succ".into(),
+                    default: false,
+                    binders: vec![pat(l)],
+                    body: succ_succ_body,
+                    span,
+                },
+            ],
+            test: None,
+        },
+        span,
+    };
+    let irrel_elim = Expr {
+        kind: ExprKind::Match {
+            form: MatchForm::Match,
+            generated: true,
+            scrut: Box::new(var(Z, span)),
+            eqbind: None,
+            motive: Some(Box::new(lam(
+                &["__dec_zz"],
+                ty_lit(outer_motive(var("__dec_zz", span)), span),
+                span,
+            ))),
+            arms: vec![
+                Arm {
+                    ctor: "Zero".into(),
+                    default: false,
+                    binders: Vec::new(),
+                    body: lam(
+                        &[W],
+                        nest_expr((0..n).map(|i| lam_at_eq(i, absurd(H1))).collect(), span),
+                        span,
+                    ),
+                    span,
+                },
+                Arm {
+                    ctor: "Succ".into(),
+                    default: false,
+                    binders: vec![pat(K), pat(ihz)],
+                    body: lam(&[W], inner, span),
+                    span,
+                },
+            ],
+            test: None,
+        },
+        span,
+    };
+    let irrel_decl = Decl {
+        visibility: heather_syntax::Visibility::Public,
+        kind: DeclKind::Theorem,
+        is_meta: false,
+        is_evidence: false,
+        is_csimp: false,
+        is_interface: false,
+        is_spec: false,
+        partial: None,
+        value: false,
+        elaborates: None,
+        name: grp_irrel,
+        tyvars: first.tyvars.clone(),
+        params: vec![param(Z, nat.clone(), span), param(W, nat, span)],
+        result: tuple_eq(var(Z, span), var(W, span)),
+        return_view: None,
+        decreases: None,
+        depth: None,
+        unfolding: Vec::new(),
+        body: block(app(irrel_elim, vec![var(W, span)], span), first.body.span),
+        span: first.span,
+    };
+
+    // -- 3. `g_i_unfold` for each member `i` ----------------------------------
+    let mut unfold_decls: Vec<Lowered> = Vec::with_capacity(n);
+    for (i, m) in members.iter().enumerate() {
+        let refs: Vec<&Param> = m.decl.params.iter().collect();
+        let rw = Rewrite {
+            decl: m.decl,
+            name: &m.self_name,
+            params: &refs,
+            measure: &sibs[i].measure,
+            ons: &m.decl.body.ons,
+            omega_available,
+            tys,
+            lift: true,
+            members: &sibs,
+            caller: i,
+            next: 1,
+            eqs: 0,
+            refinements: Vec::new(),
+            scrut_aliases: Vec::new(),
+            auto_eqs: AutoEqs::Off,
+            auto_n: 0,
+            scope: scope_of(m.decl),
+            sites: Vec::new(),
+            obls: Vec::new(),
+            found_only: false,
+            found: Vec::new(),
+            found_values: Vec::new(),
+            known: lifted,
+            error: None,
+        };
+        let mut unfold = Respell {
+            rw,
+            mode: Mode::Unfold,
+            decl: m.decl,
+            source: &rhs_sources[i],
+            sigma: Vec::new(),
+            hyps: vec![app(
+                var("nat::Nat::lt_succ_self", span),
+                vec![sibs[i].measure.clone()],
+                span,
+            )],
+            lets: Vec::new(),
+            fresh: 0,
+            span,
+            anchors: None,
+            let_env: Vec::new(),
+            group_head: Some(&first.name),
+        };
+        let unfold_proof = unfold
+            .walk(&sources[i], At::Anchor)
+            .map_err(|reason| GroupCompanionRefusal {
+                member: Some(i),
+                reason,
+            })?;
+        let unfold_sites = std::mem::take(&mut unfold.rw.sites);
+        let explicit = m.decl.params.iter().any(|p| p.implicit);
+        let lhs_call = Expr {
+            kind: ExprKind::App {
+                head: Box::new(companion_ref(m.decl, &m.decl.name, span)),
+                args: m.decl.params.iter().map(|p| var(&p.name, span)).collect(),
+                named: Vec::new(),
+                explicit,
+                goal_oriented: false,
+            },
+            span,
+        };
+        let unfold_decl = Decl {
+            visibility: heather_syntax::Visibility::Public,
+            kind: DeclKind::Theorem,
+            is_meta: false,
+            is_evidence: false,
+            is_csimp: false,
+            is_interface: false,
+            is_spec: false,
+            partial: None,
+            value: false,
+            elaborates: None,
+            name: unfold_name(&m.decl.name),
+            tyvars: m.decl.tyvars.clone(),
+            params: m.decl.params.clone(),
+            result: eq_ty(lhs_call, rhs_sources[i].clone(), span),
+            return_view: None,
+            decreases: None,
+            depth: None,
+            unfolding: Vec::new(),
+            body: Block {
+                stmts: std::mem::take(&mut unfold.lets),
+                result: Box::new(unfold_proof.proof),
+                ons: companion_ons_per_member[i].clone(),
+                span: m.decl.body.span,
+            },
+            span: m.decl.span,
+        };
+        unfold_decls.push(Lowered {
+            decl: unfold_decl,
+            obligations: Obligations { sites: unfold_sites },
+        });
+    }
+
+    let mut out = ext_decls;
+    out.push(Lowered {
+        decl: irrel_decl,
+        obligations: Obligations { sites: Vec::new() },
+    });
+    out.extend(unfold_decls);
+    Ok(out)
 }
 
 // -- the step equations -------------------------------------------------------

@@ -41,6 +41,8 @@ mod match_equation_nesting;
 mod module_delta_omega_bench;
 #[path = "../mutual_recursion.rs"]
 mod mutual_recursion;
+#[path = "../group_unfolding.rs"]
+mod group_unfolding;
 #[path = "../termination_measures.rs"]
 mod termination_measures;
 #[path = "../recursion_meaning.rs"]

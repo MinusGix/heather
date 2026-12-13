@@ -392,20 +392,27 @@ fn b1(xs: List<Nat>) -> Nat decreases xs.len() {
     );
 }
 
-/// §6: the unfolding companions do not extend to a group this round, and the
-/// refusal is recorded on each member's `f_unfold` — so a citation reports the
-/// reason and the section, not an unknown name.
+/// §6: a group whose bodies are in the companion walk's fragment gets genuine
+/// unfolding equations (`ev_unfold`/`od_unfold`); a group with a body outside
+/// the fragment (such as a recursive call under a `λ`) still checks cleanly
+/// and records the refusal on every member's `f_unfold` rather than reporting
+/// an unknown name.
 #[test]
-fn citing_a_members_unfolding_equation_reports_the_deferral() {
-    let msg = elab_err(r#"
+fn citing_a_members_unfolding_equation_works_or_reports_refusal() {
+    ok(r#"
 fn ev(n: Nat) -> Nat decreases n { match n { Zero => 1, Succ(k) => od(k) } }
 fn od(n: Nat) -> Nat decreases n { match n { Zero => 0, Succ(k) => ev(k) } }
 theorem cite(k: Nat): ev(Succ(k)) = od(k) { ev_unfold(Succ(k)) }
 "#);
+    let msg = elab_err(r#"
+fn apply0(f: Nat -> Nat) -> Nat { f(0) }
+fn bad1(n: Nat) -> Nat decreases n { match n { Zero => 0, Succ(k) => apply0(λ x => bad2(k)) } }
+fn bad2(n: Nat) -> Nat decreases n { match n { Zero => 1, Succ(k) => bad1(k) } }
+theorem cite(k: Nat): bad1(Succ(k)) = apply0(λ x => bad2(k)) { bad1_unfold(Succ(k)) }
+"#);
     assert!(
-        msg.contains("no unfolding equation for `ev`")
-            && msg.contains("member of a mutual `decreases` group")
-            && msg.contains("docs/language/recursion/mutual-recursion-design.md §6"),
+        msg.contains("no unfolding equation for `bad1`")
+            && msg.contains("under a `λ`"),
         "{msg}"
     );
     assert!(

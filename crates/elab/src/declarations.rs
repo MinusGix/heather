@@ -1967,25 +1967,112 @@ impl DeclarationsMut<'_> {
                 ),
             );
         }
-        let family = measure::lower_group(&gm, omega_available, self.0)?;
+        let family = {
+            let tys = crate::measure_context::CachedMeasureContext::new(self.0);
+            measure::lower_group(&gm, omega_available, &tys)?
+        };
         for part in &family.obligations {
             self.elab_decl_one(&part.decl, Some(&part.obligations))?;
         }
         for part in &family.decls {
             self.elab_decl_one(&part.decl, Some(&part.obligations))?;
         }
-        // §6: the unfolding companions do not extend to a group this round.
-        // Each member records the refusal on its own `f_unfold`, so a citation
-        // reports the reason rather than an unknown name.
-        for d in members {
-            self.pass.unfold_refusals.borrow_mut().insert(
-                measure::unfold_name(&d.name),
-                format!(
-                    "`{}` is a member of a mutual `decreases` group, whose unfolding \
-                     equations are deferred (docs/language/recursion/mutual-recursion-design.md §6)",
-                    base_name(&d.name)
-                ),
-            );
+        // §6: attempt the group's unfolding companions (`g_i#ext`,
+        // `f#grp_rec#irrel`, `g_i_unfold`). Best-effort and untrusted like
+        // singleton companions: a walk decline or kernel refusal rolls back
+        // only the companion attempt and records a clear reason on each
+        // member's `g_i_unfold`, leaving the checked group intact.
+        let record_refusal = |this: &mut Self, d: &Decl, why: String| {
+            let unfold = measure::unfold_name(&d.name);
+            let mut refusals = this.pass.unfold_refusals.borrow_mut();
+            refusals.insert(unfold.clone(), why.clone());
+            if d.kind == DeclKind::Fn {
+                let branch_why = format!("its unfolding `{unfold}` was not built: {why}");
+                for name in branch_equations::head_names(d) {
+                    refusals.entry(name).or_insert_with(|| branch_why.clone());
+                }
+            }
+        };
+        let comp_res = {
+            let tys = crate::measure_context::CachedMeasureContext::new(self.0);
+            measure::companions_group(&gm, omega_available, &tys, &family.obligations)
+        };
+        match comp_res {
+            Err(refusal) => {
+                for (i, d) in members.iter().enumerate() {
+                    let why = match refusal.member {
+                        Some(offender) if offender != i => format!(
+                            "sibling `{}` in the mutual group has no unfolding companion: {}",
+                            base_name(&members[offender].name),
+                            refusal.reason
+                        ),
+                        _ => refusal.reason.clone(),
+                    };
+                    record_refusal(self, d, why);
+                }
+            }
+            Ok(parts) => {
+                let warn_mark = self.pass.warnings.borrow().len();
+                let saved_demand = self.pass.demand.take();
+                // Gate inline: group unfolding companions are speculative
+                // best-effort theorems whose kernel refusal must stay inside
+                // this transaction rather than abort the module's deferred
+                // pool join.
+                let width = self.pass.kernel_pool.swap_width(1);
+                let built = self.session_transaction(|me| {
+                    for part in &parts {
+                        me.elab_decl_one(&part.decl, Some(&part.obligations)).map_err(|e| {
+                            ElabError::Elab {
+                                msg: format!("the generated `{}` was refused ({e})", part.decl.name),
+                                span: part.decl.span,
+                            }
+                        })?;
+                    }
+                    Ok(())
+                });
+                self.pass.kernel_pool.swap_width(width);
+                self.pass.demand = saved_demand;
+                match built {
+                    Err(e) => {
+                        self.pass.warnings.borrow_mut().truncate(warn_mark);
+                        let why = e.to_string();
+                        for d in members {
+                            record_refusal(self, d, why.clone());
+                        }
+                    }
+                    Ok(()) => {
+                        let qual_vars: Vec<(String, heather_syntax::Expr)> = gm
+                            .iter()
+                            .filter(|m| m.decl.name != m.self_name)
+                            .map(|m| (m.self_name.clone(), measure::var(&m.decl.name, span)))
+                            .collect();
+                        let qual_map: Vec<(&str, &heather_syntax::Expr)> = qual_vars
+                            .iter()
+                            .map(|(k, v)| (k.as_str(), v))
+                            .collect();
+                        for d in members {
+                            self.designate_access(&format!("{}::ext", d.name), &measure::ext_name(&d.name));
+                            if d.kind == DeclKind::Fn {
+                                let mut branch_decl = (*d).clone();
+                                let body_expr = heather_syntax::Expr {
+                                    kind: heather_syntax::ExprKind::Block(Box::new(branch_decl.body.clone())),
+                                    span: branch_decl.body.span,
+                                };
+                                let stripped = measure::strip_decreasing_labels(&body_expr);
+                                let qualified = if qual_map.is_empty() {
+                                    stripped
+                                } else {
+                                    measure::subst(&stripped, &qual_map, &mut Vec::new())
+                                };
+                                if let heather_syntax::ExprKind::Block(b) = qualified.kind {
+                                    branch_decl.body = *b;
+                                }
+                                self.elab_branch_equations(&branch_decl, branch_equations::Recursion::Measure, true);
+                            }
+                        }
+                    }
+                }
+            }
         }
         Ok(())
     }
