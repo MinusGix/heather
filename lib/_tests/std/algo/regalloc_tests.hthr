@@ -1,0 +1,387 @@
+// End-to-end verification & evaluation tests for the Verified Poletto–Sarkar
+// Linear-Scan Register Allocator (`lib/std/algo/regalloc.hthr`):
+//   1. Concrete `refl` evaluations:
+//      - 4 intervals with `k = 2` reusing expired registers (zero spills,
+//        independently accepted by `IntervalTree` verifier)
+//      - 4 intervals with `k = 2` where 3 overlap simultaneously, triggering
+//        longest-endpoint eviction so the long-lived range spills while two
+//        shorter ranges share the freed register
+//      - Cur-longest spill case (cur spills instead of evicting shorter actives)
+//      - Closed-interval touching endpoints `[0, 3]` & `[3, 6]` (must NOT share
+//        a register) vs disjoint `[0, 3]` & `[4, 6]` (DO reuse `Reg(0)`)
+//      - Negative test: `IntervalTree` verifier rejects overlapping assignments
+//      - `k = 0`: every interval spilled to distinct slots `0, 1, 2`
+//      - Empty input `[]` and unsorted input order
+//   2. Symbolic instantiations of all 6 flagship theorems (zero axioms!).
+
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import perm;
+import bit_tree;
+import interval_tree;
+import regalloc;
+
+// ===========================================================================
+// 1. Test Helpers
+
+fn mk_lr(v, lo, hi: Nat, ok: lo <= hi := omega) → LiveRange {
+    LiveRange(v, Interval::mk(lo, hi, ok := ok))
+}
+
+fn lookup_vreg(allocs: List<AllocEntry>, v: Nat) → Option<RegLoc> {
+    match allocs {
+        Nil => None,
+        Cons(e, rest) =>
+            if e.range.vreg.same(v) {
+                Some(e.loc)
+            } else {
+                lookup_vreg(rest, v)
+            },
+    }
+}
+
+fn count_spills(allocs: List<AllocEntry>) → Nat {
+    match allocs {
+        Nil => 0,
+        Cons(e, rest) => match e.loc {
+            Reg(_) => count_spills(rest),
+            Spill(_) => 1 + count_spills(rest),
+        },
+    }
+}
+
+fn count_regs(allocs: List<AllocEntry>) → Nat {
+    match allocs {
+        Nil => 0,
+        Cons(e, rest) => match e.loc {
+            Reg(_) => 1 + count_regs(rest),
+            Spill(_) => count_regs(rest),
+        },
+    }
+}
+
+// ===========================================================================
+// 2. Concrete Test 1: Register Reuse After Expiry (`k = 2`, 4 intervals, 0 spills)
+
+def ex_reuse: List<LiveRange> = [
+    mk_lr(0, 0, 3),
+    mk_lr(1, 1, 5),
+    mk_lr(2, 4, 7),
+    mk_lr(3, 6, 9),
+];
+
+def out_reuse: List<AllocEntry> = regalloc(2, ex_reuse);
+
+theorem reuse_len(): out_reuse.len() = 4 { refl }
+theorem reuse_zero_spills(): count_spills(out_reuse) = 0 { refl }
+theorem reuse_all_regs(): count_regs(out_reuse) = 4 { refl }
+theorem reuse_v0(): lookup_vreg(out_reuse, 0) = Some(Reg(0)) { refl }
+theorem reuse_v1(): lookup_vreg(out_reuse, 1) = Some(Reg(1)) { refl }
+theorem reuse_v2(): lookup_vreg(out_reuse, 2) = Some(Reg(0)) { refl }
+theorem reuse_v3(): lookup_vreg(out_reuse, 3) = Some(Reg(1)) { refl }
+theorem reuse_verify_r0(): verify_reg_with_interval_tree(out_reuse, 0) = True { refl }
+theorem reuse_verify_r1(): verify_reg_with_interval_tree(out_reuse, 1) = True { refl }
+
+// ===========================================================================
+// 3. Concrete Test 2: Longest-Endpoint Eviction (`k = 2`, 3 simultaneous live)
+
+// `v0 = [0, 10]` overlaps `v1 = [1, 4]` and `v2 = [2, 5]`. When `v2` arrives,
+// Poletto–Sarkar evicts the longest-endpoint active range `v0` (`hi = 10 > 5`)
+// to `Spill(0)` and gives `Reg(0)` to `v2`, allowing `v3 = [6, 8]` to reuse
+// `Reg(0)` after `v1` and `v2` expire.
+def ex_evict: List<LiveRange> = [
+    mk_lr(0, 0, 10),
+    mk_lr(1, 1, 4),
+    mk_lr(2, 2, 5),
+    mk_lr(3, 6, 8),
+];
+
+def out_evict: List<AllocEntry> = regalloc(2, ex_evict);
+
+theorem evict_len(): out_evict.len() = 4 { refl }
+theorem evict_one_spill(): count_spills(out_evict) = 1 { refl }
+theorem evict_three_regs(): count_regs(out_evict) = 3 { refl }
+theorem evict_v0_spilled(): lookup_vreg(out_evict, 0) = Some(Spill(0)) { refl }
+theorem evict_v1_r1(): lookup_vreg(out_evict, 1) = Some(Reg(1)) { refl }
+theorem evict_v2_r0(): lookup_vreg(out_evict, 2) = Some(Reg(0)) { refl }
+theorem evict_v3_reuses_r0(): lookup_vreg(out_evict, 3) = Some(Reg(0)) { refl }
+theorem evict_verify_r0(): verify_reg_with_interval_tree(out_evict, 0) = True { refl }
+theorem evict_verify_r1(): verify_reg_with_interval_tree(out_evict, 1) = True { refl }
+
+// When the incoming interval itself has the longest endpoint, it spills directly
+// without disturbing the two shorter active ranges.
+def ex_spill_cur: List<LiveRange> = [
+    mk_lr(0, 0, 4),
+    mk_lr(1, 1, 5),
+    mk_lr(2, 2, 10),
+];
+
+def out_spill_cur: List<AllocEntry> = regalloc(2, ex_spill_cur);
+
+theorem spill_cur_v0(): lookup_vreg(out_spill_cur, 0) = Some(Reg(0)) { refl }
+theorem spill_cur_v1(): lookup_vreg(out_spill_cur, 1) = Some(Reg(1)) { refl }
+theorem spill_cur_v2(): lookup_vreg(out_spill_cur, 2) = Some(Spill(0)) { refl }
+theorem spill_cur_verify_r0(): verify_reg_with_interval_tree(out_spill_cur, 0) = True { refl }
+theorem spill_cur_verify_r1(): verify_reg_with_interval_tree(out_spill_cur, 1) = True { refl }
+
+// ===========================================================================
+// 4. Concrete Test 3: Closed-Interval Touching vs Disjoint Endpoints
+
+def ex_touching: List<LiveRange> = [
+    mk_lr(0, 0, 3),
+    mk_lr(1, 3, 6),
+];
+
+def ex_disjoint: List<LiveRange> = [
+    mk_lr(0, 0, 3),
+    mk_lr(1, 4, 6),
+];
+
+// Touching `[0, 3]` and `[3, 6]` overlap at point 3 -> MUST get distinct registers!
+def out_touching_k2: List<AllocEntry> = regalloc(2, ex_touching);
+theorem touching_k2_v0(): lookup_vreg(out_touching_k2, 0) = Some(Reg(0)) { refl }
+theorem touching_k2_v1(): lookup_vreg(out_touching_k2, 1) = Some(Reg(1)) { refl }
+theorem touching_k2_verify_r0(): verify_reg_with_interval_tree(out_touching_k2, 0) = True { refl }
+theorem touching_k2_verify_r1(): verify_reg_with_interval_tree(out_touching_k2, 1) = True { refl }
+
+// With only `k = 1`, touching `[0, 3]` and `[3, 6]` force a spill.
+def out_touching_k1: List<AllocEntry> = regalloc(1, ex_touching);
+theorem touching_k1_v0(): lookup_vreg(out_touching_k1, 0) = Some(Reg(0)) { refl }
+theorem touching_k1_v1(): lookup_vreg(out_touching_k1, 1) = Some(Spill(0)) { refl }
+theorem touching_k1_spills(): count_spills(out_touching_k1) = 1 { refl }
+
+// Disjoint `[0, 3]` and `[4, 6]` with `k = 1` cleanly reuse `Reg(0)` with 0 spills!
+def out_disjoint_k1: List<AllocEntry> = regalloc(1, ex_disjoint);
+theorem disjoint_k1_v0(): lookup_vreg(out_disjoint_k1, 0) = Some(Reg(0)) { refl }
+theorem disjoint_k1_v1(): lookup_vreg(out_disjoint_k1, 1) = Some(Reg(0)) { refl }
+theorem disjoint_k1_zero_spills(): count_spills(out_disjoint_k1) = 0 { refl }
+theorem disjoint_k1_verify_r0(): verify_reg_with_interval_tree(out_disjoint_k1, 0) = True { refl }
+
+// Negative test: `IntervalTree` verifier catches an illegal touching assignment!
+def bogus_touching: List<AllocEntry> = [
+    AllocEntry(mk_lr(0, 0, 3), Reg(0)),
+    AllocEntry(mk_lr(1, 3, 6), Reg(0)),
+];
+theorem bogus_touching_rejected(): verify_reg_with_interval_tree(bogus_touching, 0) = False { refl }
+
+// ===========================================================================
+// 5. Concrete Test 4: `k = 0` (All Spilled to Distinct Slots)
+
+def ex_k0: List<LiveRange> = [
+    mk_lr(10, 0, 2),
+    mk_lr(20, 1, 5),
+    mk_lr(30, 6, 8),
+];
+
+def out_k0: List<AllocEntry> = regalloc(0, ex_k0);
+
+theorem k0_len(): out_k0.len() = 3 { refl }
+theorem k0_zero_regs(): count_regs(out_k0) = 0 { refl }
+theorem k0_all_spills(): count_spills(out_k0) = 3 { refl }
+theorem k0_v10(): lookup_vreg(out_k0, 10) = Some(Spill(0)) { refl }
+theorem k0_v20(): lookup_vreg(out_k0, 20) = Some(Spill(1)) { refl }
+theorem k0_v30(): lookup_vreg(out_k0, 30) = Some(Spill(2)) { refl }
+
+// ===========================================================================
+// 6. Concrete Test 5: Empty Input & Unsorted Input Order
+
+theorem empty_input(): regalloc(2, Nil) = Nil { refl }
+theorem empty_input_verify(): verify_reg_with_interval_tree(regalloc(2, Nil), 0) = True { refl }
+
+// Unsorted permutation of `ex_reuse`.
+def ex_reuse_unsorted: List<LiveRange> = [
+    mk_lr(3, 6, 9),
+    mk_lr(1, 1, 5),
+    mk_lr(2, 4, 7),
+    mk_lr(0, 0, 3),
+];
+
+def out_reuse_unsorted: List<AllocEntry> = regalloc(2, ex_reuse_unsorted);
+
+theorem unsorted_reuse_zero_spills(): count_spills(out_reuse_unsorted) = 0 { refl }
+theorem unsorted_reuse_v0(): lookup_vreg(out_reuse_unsorted, 0) = Some(Reg(0)) { refl }
+theorem unsorted_reuse_v1(): lookup_vreg(out_reuse_unsorted, 1) = Some(Reg(1)) { refl }
+theorem unsorted_reuse_v2(): lookup_vreg(out_reuse_unsorted, 2) = Some(Reg(0)) { refl }
+theorem unsorted_reuse_v3(): lookup_vreg(out_reuse_unsorted, 3) = Some(Reg(1)) { refl }
+theorem unsorted_reuse_verify_r0(): verify_reg_with_interval_tree(out_reuse_unsorted, 0) = True { refl }
+theorem unsorted_reuse_verify_r1(): verify_reg_with_interval_tree(out_reuse_unsorted, 1) = True { refl }
+
+// Unsorted permutation of `ex_evict`.
+def ex_evict_unsorted: List<LiveRange> = [
+    mk_lr(3, 6, 8),
+    mk_lr(2, 2, 5),
+    mk_lr(0, 0, 10),
+    mk_lr(1, 1, 4),
+];
+
+def out_evict_unsorted: List<AllocEntry> = regalloc(2, ex_evict_unsorted);
+
+theorem unsorted_evict_v0(): lookup_vreg(out_evict_unsorted, 0) = Some(Spill(0)) { refl }
+theorem unsorted_evict_v1(): lookup_vreg(out_evict_unsorted, 1) = Some(Reg(1)) { refl }
+theorem unsorted_evict_v2(): lookup_vreg(out_evict_unsorted, 2) = Some(Reg(0)) { refl }
+theorem unsorted_evict_v3(): lookup_vreg(out_evict_unsorted, 3) = Some(Reg(0)) { refl }
+theorem unsorted_evict_verify_r0(): verify_reg_with_interval_tree(out_evict_unsorted, 0) = True { refl }
+
+// ===========================================================================
+// 7. Symbolic Instantiations of All 6 Flagship Theorems
+
+// Theorem 1: 1-to-1 permutation coverage (plus length & distinct-vreg preservation).
+theorem sym_perm_and_len(k: Nat, ranges: List<LiveRange>):
+    Perm(ranges, regalloc(k, ranges).map(λ e => e.range)) ∧ regalloc(k, ranges).len() = ranges.len()
+{
+    let hp = regalloc_perm_ranges(k, ranges);
+    let hlen_map: (ranges.len() = regalloc(k, ranges).map(λ e => e.range).len()) =
+        ranges.perm_len(regalloc(k, ranges).map(λ e => e.range), hp);
+    let hlen_out: (regalloc(k, ranges).map(λ e => e.range).len() = regalloc(k, ranges).len()) =
+        regalloc(k, ranges).len_map(λ e => e.range);
+    And(hp, trans(sym(hlen_out), sym(hlen_map)))
+}
+
+theorem sym_distinct_vregs(k: Nat, ranges: List<LiveRange>, hd: DistinctVRegs(ranges)):
+    DistinctVRegs(regalloc(k, ranges).map(λ e => e.range))
+{
+    regalloc_distinct_vregs(k, ranges, hd)
+}
+
+// Theorem 2: Physical register bounds (`r < k` for any `k <= 4096`).
+theorem sym_reg_lt_k(
+    k: Nat,
+    hk: k <= BIT_TREE_CAP,
+    ranges: List<LiveRange>,
+    e: AllocEntry,
+    r: Nat,
+    hm: Mem(e, regalloc(k, ranges)),
+    hl: e.loc = Reg(r),
+): r < k {
+    regalloc_reg_lt_k(k, hk, ranges, e, r, hm, hl)
+}
+
+// Theorem 3: Zero physical register interference (both position & vreg forms).
+theorem sym_no_interference_pos(
+    k: Nat,
+    hk: k <= BIT_TREE_CAP,
+    ranges: List<LiveRange>,
+    i, j: Nat,
+    a, b: AllocEntry,
+    r: Nat,
+    hij: i ≠ j,
+    hi: regalloc(k, ranges).nth(i) = Some(a),
+    hj: regalloc(k, ranges).nth(j) = Some(b),
+    ha: a.loc = Reg(r),
+    hb: b.loc = Reg(r),
+): ¬a.range.iv.overlaps(b.range.iv) {
+    regalloc_no_interference(k, hk, ranges, i, j, a, b, r, hij, hi, hj, ha, hb)
+}
+
+theorem sym_no_interference_vreg(
+    k: Nat,
+    hk: k <= BIT_TREE_CAP,
+    ranges: List<LiveRange>,
+    hd: DistinctVRegs(ranges),
+    a, b: AllocEntry,
+    r: Nat,
+    hma: Mem(a, regalloc(k, ranges)),
+    hmb: Mem(b, regalloc(k, ranges)),
+    hne: a.range.vreg ≠ b.range.vreg,
+    ha: a.loc = Reg(r),
+    hb: b.loc = Reg(r),
+): ¬a.range.iv.overlaps(b.range.iv) {
+    regalloc_no_interference_vreg(k, hk, ranges, hd, a, b, r, hma, hmb, hne, ha, hb)
+}
+
+// Theorem 4: Zero spill-slot conflicts (both position & vreg forms).
+theorem sym_distinct_spills_pos(
+    k: Nat,
+    hk: k <= BIT_TREE_CAP,
+    ranges: List<LiveRange>,
+    i, j: Nat,
+    a, b: AllocEntry,
+    s1, s2: Nat,
+    hij: i ≠ j,
+    hi: regalloc(k, ranges).nth(i) = Some(a),
+    hj: regalloc(k, ranges).nth(j) = Some(b),
+    ha: a.loc = Spill(s1),
+    hb: b.loc = Spill(s2),
+): s1 ≠ s2 {
+    regalloc_distinct_spills(k, hk, ranges, i, j, a, b, s1, s2, hij, hi, hj, ha, hb)
+}
+
+theorem sym_distinct_spills_vreg(
+    k: Nat,
+    hk: k <= BIT_TREE_CAP,
+    ranges: List<LiveRange>,
+    hd: DistinctVRegs(ranges),
+    a, b: AllocEntry,
+    s1, s2: Nat,
+    hma: Mem(a, regalloc(k, ranges)),
+    hmb: Mem(b, regalloc(k, ranges)),
+    hne: a.range.vreg ≠ b.range.vreg,
+    ha: a.loc = Spill(s1),
+    hb: b.loc = Spill(s2),
+): s1 ≠ s2 {
+    regalloc_distinct_spills_vreg(k, hk, ranges, hd, a, b, s1, s2, hma, hmb, hne, ha, hb)
+}
+
+// Theorem 5: Zero-spill guarantee under max live pressure `<= k`.
+theorem sym_zero_spills_of_pressure_le_k(
+    k: Nat,
+    hk: k <= BIT_TREE_CAP,
+    ranges: List<LiveRange>,
+    hp: MaxPressureLe(ranges, k),
+    e: AllocEntry,
+    hm: Mem(e, regalloc(k, ranges)),
+): Exists<Nat>(λ r => e.loc = Reg(r)) {
+    regalloc_zero_spills_of_pressure_le_k(k, hk, ranges, hp, e, hm)
+}
+
+// Concrete instantiation of Theorem 5 on `ex_reuse` (max pressure = 2 <= 2).
+theorem ex_reuse_pressure_le_2(): MaxPressureLe(ex_reuse, 2) {
+    λ lr m => match m {
+        Inl(e0) => { rewrite e0; omega },
+        Inr(m1) => match m1 {
+            Inl(e1) => { rewrite e1; omega },
+            Inr(m2) => match m2 {
+                Inl(e2) => { rewrite e2; omega },
+                Inr(m3) => match m3 {
+                    Inl(e3) => { rewrite e3; omega },
+                    Inr(no) => false_elim(no),
+                },
+            },
+        },
+    }
+}
+
+theorem ex_reuse_zero_spills_by_theorem5(e: AllocEntry, hm: Mem(e, out_reuse)):
+    Exists<Nat>(λ r => e.loc = Reg(r))
+{
+    regalloc_zero_spills_of_pressure_le_k(2, { omega }, ex_reuse, ex_reuse_pressure_le_2(), e, hm)
+}
+
+// Theorem 6: `IntervalTree` independent verifier soundness & completeness.
+theorem sym_interval_tree_verifier_sound(
+    allocs: List<AllocEntry>,
+    r: Nat,
+    hv: verify_reg_with_interval_tree(allocs, r) = True,
+    i, j: Nat,
+    a, b: AllocEntry,
+    hij: i ≠ j,
+    hi: allocs.nth(i) = Some(a),
+    hj: allocs.nth(j) = Some(b),
+    ha: a.loc = Reg(r),
+    hb: b.loc = Reg(r),
+): ¬a.range.iv.overlaps(b.range.iv) {
+    verify_reg_with_interval_tree_sound(allocs, r, hv, i, j, a, b, hij, hi, hj, ha, hb)
+}
+
+theorem sym_regalloc_passes_interval_tree_verifier(
+    k: Nat,
+    hk: k <= BIT_TREE_CAP,
+    ranges: List<LiveRange>,
+    r: Nat,
+): verify_reg_with_interval_tree(regalloc(k, ranges), r) = True {
+    regalloc_passes_interval_tree_verifier(k, hk, ranges, r)
+}
