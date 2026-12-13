@@ -18,8 +18,10 @@
 //! specification's (`scan_tokens_records`); [`tokens_by_records`] reads
 //! them back. Nothing in this file decides anything the automaton does not.
 //!
-//! # A scanner, not a lexer
+//! # Token values
 //!
+//! [`literal`] decodes quoted values using the compiled Heather escape
+//! machine. It runs only after [`token`] has delimited the literal.
 //! A [`Token`] is a kind and a span. What the Rust lexer's tokens also hold
 //! (a numeral's value, a string with its escapes resolved) is a function of
 //! the span, computed apart (`docs/native/native-lexer-crypto-roadmap.md` §3), and
@@ -34,6 +36,49 @@
 
 use crate::constants::{REFUSAL_AT_BITS, TOKEN_END_BITS};
 use crate::exports;
+
+/// Read an already delimited string, character, byte string or byte character.
+/// Copy plain runs verbatim. After a backslash the compiled Heather machine
+/// consumes exactly one escape. A refusal goes back to the diagnostic path.
+pub fn literal(token: &str, code: u64) -> Option<Vec<u8>> {
+    let (bytes, quote) = match Kind::of_code(code)? {
+        Kind::Char => (false, b'\''),
+        Kind::Str => (false, b'"'),
+        Kind::ByteChar => (true, b'\''),
+        Kind::ByteStr => (true, b'"'),
+        _ => return None,
+    };
+    let spelling = if bytes { token.strip_prefix('b')? } else { token };
+    let mut rest = spelling.as_bytes().strip_prefix(&[quote])?.strip_suffix(&[quote])?;
+    let mut out = Vec::with_capacity(rest.len());
+    while !rest.is_empty() {
+        let n = rest.iter().position(|&b| b == b'\\' || b == quote || b == b'\n' || (bytes && !b.is_ascii()))
+            .unwrap_or(rest.len());
+        out.extend_from_slice(&rest[..n]);
+        rest = &rest[n..];
+        if rest.is_empty() {
+            break;
+        }
+        rest = rest.strip_prefix(b"\\")?;
+        let mut state = u64::from(bytes);
+        loop {
+            let (&b, tail) = rest.split_first()?;
+            rest = tail;
+            state = crate::owned::lex_escape_step(state, u64::from(b));
+            if state > u64::from(char::MAX) + 1 {
+                continue;
+            }
+            if bytes {
+                out.push(u8::try_from(state).ok()?);
+            } else {
+                let c = char::from_u32(state as u32)?;
+                out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+            }
+            break;
+        }
+    }
+    Some(out)
+}
 
 /// What [`step`] is given after the last byte, and for any word that is not
 /// a byte: every state stops or refuses on it.

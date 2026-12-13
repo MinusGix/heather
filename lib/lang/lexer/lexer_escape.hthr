@@ -1,0 +1,66 @@
+// Value of an escape after the backslash, one input byte per step.
+// Start at 0 for text or 1 for bytes. Stop at the first answer <=
+// 0x110000 (a scalar/byte or 0x110000 for failure). Larger answers
+// are continuations. End of input with a continuation is a refusal.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import owned;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+
+// Non-digits map to 16, outside the digit alphabet.
+owned fn escape_digit(b: u64) → u64 {
+    if b - 48 < 10 { b - 48 }
+    else if b - 65 < 6 { b - 55 }
+    else if b - 97 < 6 { b - 87 }
+    else { 16 }
+}
+
+owned fn escape_start(mode, b: u64) → u64 {
+    if b == 110 { 10 }
+    else if b == 116 { 9 }
+    else if b == 114 { 13 }
+    else if b == 48 { 0 }
+    else if b == 92 || b == 39 || b == 34 { b }
+    else if mode == 1 && b == 120 { 0x110001 }
+    else if mode == 0 && b == 117 { 0x110002 }
+    else { 0x110000 }
+}
+
+// An unfinished Unicode value n is 0x200000 + n. Check before
+// multiplying so even an arbitrarily long run of zeros is exact.
+owned fn escape_extend(n, b: u64) → u64 {
+    let d = escape_digit(b);
+    if n < 0x11000 && d < 16 { 0x200000 + n * 16 + d }
+    else { 0x110000 }
+}
+
+owned fn escape_finish(n: u64) → u64 {
+    if n < 0xd800 { n }
+    else if n < 0xe000 { 0x110000 }
+    else if n < 0x110000 { n }
+    else { 0x110000 }
+}
+
+owned fn lex_escape_step(state, b: u64) → u64 {
+    if state < 2 { escape_start(state, b) }
+    else if state == 0x110001 {
+        let d = escape_digit(b);
+        if d < 16 { 0x110010 + d } else { 0x110000 }
+    } else if state == 0x110002 {
+        if b == 123 { 0x110003 } else { 0x110000 }
+    } else if state == 0x110003 { escape_extend(0, b) }
+    else if state - 0x110010 < 16 {
+        let d = escape_digit(b);
+        if d < 16 { (state - 0x110010) * 16 + d } else { 0x110000 }
+    } else if state < 0x200000 { 0x110000 }
+    else if b == 125 { escape_finish(state - 0x200000) }
+    else { escape_extend(state - 0x200000, b) }
+}
+
+generate prove_spec_total("lex_escape_step", lex_escape_step::program);

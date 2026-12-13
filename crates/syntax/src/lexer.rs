@@ -977,13 +977,46 @@ pub const SCAN_SPACE: u64 = ScanKind::Space.code();
 /// The code [`Scan`] gives a comment.
 pub const SCAN_COMMENT: u64 = ScanKind::Comment.code();
 
-static SCANNER: std::sync::OnceLock<Scan> = std::sync::OnceLock::new();
+/// An optional reader of a whole quoted token. Text comes back as UTF-8,
+/// byte literals as arbitrary bytes. A refusal asks for the Rust diagnostic.
+pub type ReadLiteral = fn(&str, u64) -> Option<Vec<u8>>;
+
+#[derive(Clone, Copy)]
+pub struct ScannedLexer {
+    pub scan: Scan,
+    pub literal: Option<ReadLiteral>,
+}
+
+static SCANNER: std::sync::OnceLock<ScannedLexer> = std::sync::OnceLock::new();
+
+impl ScannedLexer {
+    /// Select both parts together, before the first source is read.
+    pub fn install(self) {
+        let _ = SCANNER.set(self);
+    }
+
+    /// As [`lex_scanned`], using this reader for quoted values.
+    pub fn lex(self, src: &str) -> (Result<Vec<Tok>, LexError>, bool) {
+        let mut toks = Vec::new();
+        let (answer, scanned) = lex_into_scanned(self, src, &mut toks, |_| true);
+        (answer.map(|()| toks), scanned)
+    }
+
+    /// As [`lex_while`], sharing the same token reader as [`Self::lex`].
+    pub fn lex_while(self, src: &str, keep: impl FnMut(&Tok) -> bool) -> Vec<Tok> {
+        let mut toks = Vec::new();
+        if let (Err(stopped), _) = lex_into_scanned(self, src, &mut toks, keep) {
+            let at = stopped.span.start;
+            toks.push(Tok { kind: TokKind::Eof, span: Span { start: at, end: at } });
+        }
+        toks
+    }
+}
 
 /// From here on [`lex`] and [`lex_while`] cut their source with `scan`, as
-/// [`lex_scanned`] does. The first call wins; the `heather` binary makes it
-/// once, before anything is read, when `HEATHER_LEXER=linked`.
+/// [`lex_scanned`] does. The first call to this or [`ScannedLexer::install`] wins.
 pub fn install_scanner(scan: Scan) {
-    let _ = SCANNER.set(scan);
+    ScannedLexer { scan, literal: None }.install();
 }
 
 /// Whether a scanner is installed.
@@ -1013,19 +1046,12 @@ pub fn scanner_counts() -> (u64, u64) {
 /// knows, the whole answer is this lexer's own. The flag says which
 /// happened: `true` where the answer was the scanner's.
 pub fn lex_scanned(scan: Scan, src: &str) -> (Result<Vec<Tok>, LexError>, bool) {
-    let mut toks = Vec::new();
-    let (answer, scanned) = lex_into_scanned(scan, src, &mut toks, |_| true);
-    (answer.map(|()| toks), scanned)
+    ScannedLexer { scan, literal: None }.lex(src)
 }
 
 /// [`lex_while`] with `scan`, as [`lex_scanned`] is [`lex`] with it.
 pub fn lex_while_scanned(scan: Scan, src: &str, keep: impl FnMut(&Tok) -> bool) -> Vec<Tok> {
-    let mut toks = Vec::new();
-    if let (Err(stopped), _) = lex_into_scanned(scan, src, &mut toks, keep) {
-        let at = stopped.span.start;
-        toks.push(Tok { kind: TokKind::Eof, span: Span { start: at, end: at } });
-    }
-    toks
+    ScannedLexer { scan, literal: None }.lex_while(src, keep)
 }
 
 /// The code a scanner gives a token of this kind: its [`ScanKind`]'s.
@@ -1084,6 +1110,7 @@ fn scanned_token(
     start: usize,
     end: usize,
     code: u64,
+    literal: Option<ReadLiteral>,
     alone: &mut Vec<Tok>,
 ) -> Result<TokKind, Option<LexError>> {
     // `>` and `>>` are told apart by what stands before them, which a span
@@ -1105,10 +1132,33 @@ fn scanned_token(
     {
         return Ok(sk.spelled_tok());
     }
+    let quoted = ScanKind::of_code(code).filter(|k| {
+        matches!(k, ScanKind::Char | ScanKind::Str | ScanKind::ByteStr | ScanKind::ByteChar)
+    });
+    if let (Some(kind), Some(read)) = (quoted, literal)
+        && let Some(value) = read(slice, code)
+    {
+        return Ok(match kind {
+            ScanKind::Str => TokKind::Str(String::from_utf8(value).map_err(|_| None)?),
+            ScanKind::Char => {
+                let mut chars = std::str::from_utf8(&value).map_err(|_| None)?.chars();
+                let (Some(c), None) = (chars.next(), chars.next()) else { return Err(None) };
+                TokKind::Char(c)
+            }
+            ScanKind::ByteStr => TokKind::ByteStr(value),
+            ScanKind::ByteChar if value.len() == 1 => TokKind::ByteChar(value[0]),
+            _ => return Err(None),
+        });
+    }
     alone.clear();
     if let Err(error) = lex_into_rust(slice, alone, |_| true) {
         let span = Span { start: error.span.start + start, end: error.span.end + start };
         return Err((span.end <= end).then_some(LexError { msg: error.msg, span }));
+    }
+    // A reader that refused a valid literal disagreed with the oracle.
+    // Report a fallback rather than counting a Rust value as a linked one.
+    if quoted.is_some() && literal.is_some() {
+        return Err(None);
     }
     let [tok, _eof] = alone.as_slice() else { return Err(None) };
     let whole = tok.span.start == 0 && tok.span.end == end - start;
@@ -1121,19 +1171,19 @@ fn scanned_token(
 /// [`lex_into`] by a scanner, and whether the answer is the scanner's:
 /// where it is not, the answer is [`lex_into_rust`]'s, begun again, with
 /// `keep` not asked a second time about the tokens it has kept.
-fn lex_into_scanned(scan: Scan, src: &str, toks: &mut Vec<Tok>, mut keep: impl FnMut(&Tok) -> bool) -> (Result<(), LexError>, bool) {
+fn lex_into_scanned(lexer: ScannedLexer, src: &str, toks: &mut Vec<Tok>, mut keep: impl FnMut(&Tok) -> bool) -> (Result<(), LexError>, bool) {
     let bytes = src.as_bytes();
     let base = toks.len();
     let (mut at, mut previous) = (0, 0);
     let mut alone = Vec::with_capacity(2);
     while at < bytes.len() {
         let start = at;
-        let cut = match scan(bytes, start, previous) {
+        let cut = match (lexer.scan)(bytes, start, previous) {
             Ok((code, end)) if end > start && end <= bytes.len() && src.is_char_boundary(end) => {
                 if code == SCAN_SPACE || code == SCAN_COMMENT {
                     Ok((code, end, None))
                 } else {
-                    scanned_token(src, start, end, code, &mut alone).map(|kind| (code, end, Some(kind)))
+                    scanned_token(src, start, end, code, lexer.literal, &mut alone).map(|kind| (code, end, Some(kind)))
                 }
             }
             Ok(_) => Err(None),

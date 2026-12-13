@@ -6,7 +6,7 @@ area: heather-in-heather
 milestone: [self-lexer,nh-library]
 blocked-by: [heather-lexer-evaluated, native-library-exports-design]
 created: 2026-11-10
-updated: 2026-11-14
+updated: 2026-12-12
 ---
 
 Stage L3 of `docs/native/native-lexer-crypto-roadmap.md` §3: Heather's scanner,
@@ -69,3 +69,12 @@ checked-in artifact to `lib/lang/lexer.hthr`.
 - 2026-11-12: Filed from the switch: [[lex-while-eof-position-by-kind]].
 - 2026-11-12: The binary now links what it generates, which a merge conflict in `generated/` turns into a build that cannot repair itself: [[linked-assembly-bootstrap]] has the recovery (restore a complete file, build, `scripts/linked`).
 - 2026-11-14: A refusal is the scanner's now ([[linked-scanner-refusals-and-token-loop]]): `scan_token` answers a reason and the offset refused at, the automaton naming the reason on the edge that refuses, and `lex_scanned` words it with the Rust lexer's own message builders (`ScanRefusal`) instead of lexing the file again. A value the span's reading refuses is the answer too. The Scope's "Rust re-lexes the file with its own lexer for the message" is retired.
+- 2026-12-12: Under `-Z lexer=linked`, [the linked reader](../crates/linked/src/scanner.rs)
+  copies plain runs and calls the certified [Heather escape machine](../lib/lang/lexer/lexer_escape.hthr)
+  for text and byte literals, including character literals. Successful
+  quoted values skip the second Rust lex. Rust still checks character counts,
+  constructs tokens and supplies diagnostics on refusal. The scanner tests
+  compare values, spans, messages and early stops against `lex_rust`.
+  The formal [value proofs](../lib/lang/lexer/lexer_values.hthr) are tracked
+  under [[heather-lexer-evaluated]]. Names, holes, slots and numerical
+  payloads still use the Rust reader.
