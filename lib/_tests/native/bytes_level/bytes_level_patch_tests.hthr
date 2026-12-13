@@ -11,6 +11,9 @@ import bytes_level_polarity;
 import function_ir;
 import function_ir_operation;
 import owned_plans;
+import string;
+import owned_explain;
+import function_ir_rules::{Tables};
 
 // No addition, carry chain or loop. Both polarities are used at
 // the boundary, and a prefix and suffix must survive unchanged.
@@ -155,3 +158,20 @@ fn reads_plus() → Node { Add(64, 14, 8, 13) }
 theorem cannot_advance(): can_advance([reads_plus()], simple().new()) = False { refl }
 theorem stays_after_plus(): observed(interleave(simple().old(), 6, [reads_plus()])).patched([mask_polarity]) =
     observed(simple().new() ++ [reads_plus()]) { refl }
+
+// A pass that proposes the wrong site still has a name. Only a
+// detailed report describes a failed proposal, including the reason.
+theorem explain_budget(): word_site(too_many(), [off_target], ["probe"], 0, 2, True).rejected =
+    text("  word  probe  at ") ++ number(2) ++ line("  rejected: skip budget exhausted") { refl }
+theorem quiet_budget(): word_site(too_many(), [off_target], ["probe"], 0, 2, False).rejected = [] { refl }
+theorem explain_dependency(): selection_reason(computes(interleave(simple().old(), 3, [Const(64, 11, 7)])),
+    simple().old(), word_skip_budget) = "dependency prevents delaying instruction" { refl }
+theorem explain_division(): selection_reason(computes(interleave(simple().old(), 3, [Apply(UDiv, 64, 13, 0, 1)])),
+    simple().old(), word_skip_budget) = "cannot cross effect or partial computation" { refl }
+
+// Only the second window survives the retry. Naming both as applied
+// would count a proposal that the checked program never used.
+theorem explain_retry(): pair_block(simple().old(), second(4).old(), both_results()).word_lines(
+    Registry([], [mask_polarity], PassNames([], ["probe"]), Tables::of([], []), True)) =
+    text("  word  probe  at ") ++ number(0) ++ text("  rejected: live scratch t") ++ number(4) ++ [10] ++
+    text("  word  probe  at ") ++ number(10) ++ text("  applied  ") ++ number(9) ++ text(" -> ") ++ number(7) ++ line(" nodes") { refl }

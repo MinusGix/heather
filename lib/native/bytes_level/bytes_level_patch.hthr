@@ -413,14 +413,20 @@ fn word_pressure(ns: List<Node>, end: WordPressure) → WordPressure {
     }
 }
 
-fn prefer_early(l: Live, core, skipped: List<Node>) → Bool {
+record PressurePeaks { late: Nat, early: Nat }
+
+fn PressurePeaks::earlier(self p: PressurePeaks) → Bool { !p.late.leb(p.early) }
+
+fn pressure_peaks(l: Live, core, skipped: List<Node>) → PressurePeaks {
     let writes = nodes_writes(core) ++ nodes_writes(skipped);
     let seen = add_words([], writes.filter(λ id => !l.dead(id)));
     let end = WordPressure(seen, seen.len());
     let late = word_pressure(core, word_pressure(skipped, end));
     let early = word_pressure(skipped, word_pressure(core, end));
-    !late.peak.leb(early.peak)
+    PressurePeaks(late.peak, early.peak)
 }
+
+fn prefer_early(l: Live, core, skipped: List<Node>) → Bool { pressure_peaks(l, core, skipped).earlier() }
 
 fn choose_order(l: Live, core, skipped: List<Node>) → WordOrder(core, skipped) {
     let late = late_order(core, skipped);
@@ -513,18 +519,22 @@ record Window(xs: List<Instr>) {
     found: xs = left ++ (computes(schedule.original) ++ right),
 }
 
+fn select_patch(xs: List<Instr>, p: WordPatch) → Option<Window(xs)> {
+    match p.before {
+        Nil => None,
+        Cons(_, _) => match select_words(xs, p.before, word_skip_budget) {
+            None => None,
+            Some(t) => Some(Window([], p, t.schedule, t.rest, t.found)),
+        },
+    }
+}
+
 fn try_words(passes: List<WordPass>, xs: List<Instr>) → Option<Window(xs)> {
     match passes {
         Nil => None,
-        Cons(pass, more) => match pass.recognize(xs) {
+        Cons(pass, more) => match pass.recognize(xs).and_then(λ p => select_patch(xs, p)) {
             None => try_words(more, xs),
-            Some(p) => match p.before {
-                Nil => try_words(more, xs),
-                Cons(_, _) => match select_words(xs, p.before, word_skip_budget) {
-                    None => try_words(more, xs),
-                    Some(t) => Some(Window([], p, t.schedule, t.rest, t.found)),
-                },
-            },
+            Some(w) => Some(w),
         },
     }
 }
