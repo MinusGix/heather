@@ -39,6 +39,7 @@ import function_ir_fresh;
 import function_ir_operation;
 import function_ir_replay;
 import function_ir_rule;
+import function_ir_match;
 import function_ir_rules;
 import function_ir_state;
 import linux_calls;
@@ -761,7 +762,7 @@ theorem facts_have_norm_holds(values: Valuation(), all: List<Node>, target: Node
 fn reuse_find_at(scan, all: List<Node>, target: Node, out: Nat) → Option<Nat> {
     match scan {
         Nil => None,
-        Cons(f, rest) => match !node_output(f).id.same(out) && f.norm(all).same(target.with_output(node_output(f).id)) {
+        Cons(f, rest) => match f.kind().same(target.kind()) && (!node_output(f).id.same(out) && f.norm(all).same(target.with_output(node_output(f).id))) {
             True => Some(node_output(f).id),
             False => reuse_find_at(rest, all, target, out),
         },
