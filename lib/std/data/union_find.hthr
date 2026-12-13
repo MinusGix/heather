@@ -1,0 +1,1555 @@
+// Verified Disjoint-Set Forest / Union-Find (`UnionFind`) with union-by-rank
+// and full single-pass path compression.
+//
+// Representation:
+//   - `n: Nat` — number of elements `{0, ..., n - 1}`,
+//   - `parent: List<Nat>` — parent pointers of length `n` (a root satisfies
+//     `parent[i] = i`),
+//   - `rank: List<Nat>` — upper-bound tree ranks of length `n`,
+//   - `comps: Nat` — exact count of connected components (roots in `0..n`),
+//   - `ok: ∥UfValid(n, parent, rank, comps)∥` — squashed structural invariant.
+//
+// Strict rank ascent (`parent[i] = i ∨ rank[i] < rank[parent[i]]`) guarantees
+// acyclicity and gives an elementary termination measure `list_max(rank) - rank[x]`
+// for both pure `find` and single-pass full path compression `find_compress`,
+// while yielding authentic union-by-rank + path compression.
+//
+// `UfValid` is constructively decidable (`uf_valid_dec`), so `UnionFind::valid`
+// unpacks `ok` via `Squash::recover_with` with zero axioms.
+
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import pair;
+import list;
+import world;
+import solver_laws;
+import collection_api::{Len, HasKey, Emptiness, HasEmpty};
+
+// ===========================================================================
+// 1. Total `Nat`-list indexing, updates, maximum, and initialization helpers
+
+// Total read with 0 fallback out of bounds.
+fn at0(xs: List<Nat>, i: Nat) → Nat {
+    xs.nth(i).unwrap_or(0)
+}
+
+// Functional point update at index `i`.
+fn set_at(xs: List<Nat>, i, v: Nat) → List<Nat> {
+    xs.update(i, λ _ => v)
+}
+
+// Maximum element of a `List<Nat>` (0 for `Nil`).
+fn list_max(xs: List<Nat>) → Nat {
+    match xs {
+        Nil => 0,
+        Cons(h, t) => h.max(list_max(t)),
+    }
+}
+
+theorem at0_le_list_max(xs: List<Nat>): (i: Nat) → at0(xs, i) <= list_max(xs) {
+    match xs {
+        Nil => λ _ => Nat::nonneg(0),
+        Cons(h, t) => λ i => match i {
+            Zero => h.le_max_l(list_max(t)),
+            Succ(k) => Nat::le_trans(at0(t, k), list_max(t), h.max(list_max(t)), at0_le_list_max(t, k), h.le_max_r(list_max(t))),
+        },
+    }
+}
+
+theorem len_set_at(xs: List<Nat>, i, v: Nat): set_at(xs, i, v).len() = xs.len() {
+    xs.len_update(i, λ _ => v)
+}
+
+theorem at0_set_at_same(xs: List<Nat>, i, v: Nat, hi: i < xs.len()): at0(set_at(xs, i, v), i) = v {
+    let p = xs.nth_present(i, hi);
+    let u = xs.nth_update_here(i, λ _ => v, p.witness, p.proof);
+    set_at(xs, i, v).nth(i).unwrap_or_some(v, 0, u)
+}
+
+theorem at0_set_at_other(xs: List<Nat>, i, v, k: Nat, ne: k ≠ i): at0(set_at(xs, i, v), k) = at0(xs, k) {
+    cong_fn(λ (o: Option<Nat>) => o.unwrap_or(0), xs.nth_update_other(i, λ _ => v, k, ne))
+}
+
+theorem at0_snoc_lt(xs: List<Nat>, v, i: Nat, hi: i < xs.len()): at0(xs ++ [v], i) = at0(xs, i) {
+    cong_fn(λ (o: Option<Nat>) => o.unwrap_or(0), xs.nth_append_lt([v], i, hi))
+}
+
+theorem at0_snoc_last(xs: List<Nat>, v: Nat): at0(xs ++ [v], xs.len()) = v {
+    let e = xs.nth_append_ge([v], xs.len(), xs.len().le_refl());
+    let e2: ((xs ++ [v]).nth(xs.len()) = Some(v)) = j(xs.len().sub_self(), λ k _ => (xs ++ [v]).nth(xs.len()) = [v].nth(k), e);
+    (xs ++ [v]).nth(xs.len()).unwrap_or_some(v, 0, e2)
+}
+
+theorem nth_count_from(a, n: Nat): (i: Nat) → i < n → List::count_from(a, n).nth(i) = Some(a + i) {
+    match n {
+        Zero => λ i hi => false_elim({ omega }),
+        Succ(m) => λ i => match i {
+            Zero => λ _ => refl,
+            Succ(k) => λ hi => {
+                let ih = nth_count_from(a + 1, m, k, { omega });
+                let eq: ((a + 1) + k = a + (k + 1)) = { omega };
+                trans(ih, cong_fn(λ x => Some(x), eq))
+            },
+        },
+    }
+}
+
+theorem at0_count_from_zero(n, i: Nat, hi: i < n): at0(List::count_from(0, n), i) = i {
+    let h = nth_count_from(0, n, i, hi);
+    let h2: (List::count_from(0, n).nth(i) = Some(i)) = trans(h, cong_fn(λ x => Some(x), i.add_left_zero()));
+    List::count_from(0, n).nth(i).unwrap_or_some(i, 0, h2)
+}
+
+theorem at0_replicate(v, n, i: Nat, hi: i < n): at0(List::replicate(v, n), i) = v {
+    List::replicate(v, n).nth(i).unwrap_or_some(v, 0, List::nth_replicate(v, n, i, hi))
+}
+
+// ===========================================================================
+// 2. Exact root counting (`count_roots_below`)
+
+fn root_bit(parent: List<Nat>, i: Nat) → Nat {
+    if at0(parent, i).same(i) { 1 } else { 0 }
+}
+
+theorem root_bit_eq_one(parent: List<Nat>, i: Nat, eq: at0(parent, i) = i): root_bit(parent, i) = 1 {
+    let h: (at0(parent, i).same(i) = True) = j(sym(eq), λ x _ => x.same(i) = True, i.same_self());
+    j(sym(h), λ b _ => (if b { 1 } else { 0 }) = 1, refl)
+}
+
+theorem root_bit_eq_zero(parent: List<Nat>, i: Nat, ne: at0(parent, i) ≠ i): root_bit(parent, i) = 0 {
+    let h: (at0(parent, i).same(i) = False) = match b: at0(parent, i).same(i) {
+        True => false_elim(ne(at0(parent, i).same_sound(i, b))),
+        False => refl,
+    };
+    j(sym(h), λ b _ => (if b { 1 } else { 0 }) = 0, refl)
+}
+
+theorem root_bit_congr(p1, p2: List<Nat>, i: Nat, h: at0(p1, i) = i ↔ at0(p2, i) = i):
+    root_bit(p1, i) = root_bit(p2, i) {
+    match at0(p1, i).eq_dec(i) {
+        Inl(e1) => trans(root_bit_eq_one(p1, i, e1), sym(root_bit_eq_one(p2, i, h.mp(e1)))),
+        Inr(n1) => trans(root_bit_eq_zero(p1, i, n1), sym(root_bit_eq_zero(p2, i, λ e2 => n1(h.mpr(e2))))),
+    }
+}
+
+// Number of roots `i < k` (where `parent[i] = i`).
+fn count_roots_below(parent: List<Nat>, k: Nat) → Nat {
+    match k {
+        Zero => 0,
+        Succ(m) => count_roots_below(parent, m) + root_bit(parent, m),
+    }
+}
+
+theorem count_roots_below_le(parent: List<Nat>, k: Nat): count_roots_below(parent, k) <= k {
+    match k {
+        Zero => Nat::nonneg(0),
+        Succ(m) => {
+            let ih = count_roots_below_le(parent, m);
+            let rb: (root_bit(parent, m) <= 1) = match at0(parent, m).same(m) {
+                True => { omega },
+                False => { omega },
+            };
+            omega
+        },
+    }
+}
+
+theorem count_roots_below_congr(p1, p2: List<Nat>, k: Nat,
+    same: (i: Nat) → i < k → (at0(p1, i) = i ↔ at0(p2, i) = i)):
+    count_roots_below(p1, k) = count_roots_below(p2, k) {
+    match k {
+        Zero => refl,
+        Succ(m) => {
+            let ih = count_roots_below_congr(p1, p2, m, λ i hi => same(i, { omega }));
+            let rb = root_bit_congr(p1, p2, m, same(m, { omega }));
+            cong_args(Nat::add, ih, rb)
+        },
+    }
+}
+
+theorem count_roots_below_id(parent: List<Nat>, k: Nat,
+    all_id: (i: Nat) → i < k → at0(parent, i) = i):
+    count_roots_below(parent, k) = k {
+    match k {
+        Zero => refl,
+        Succ(m) => {
+            let ih = count_roots_below_id(parent, m, λ i hi => all_id(i, { omega }));
+            let rb = root_bit_eq_one(parent, m, all_id(m, { omega }));
+            omega
+        },
+    }
+}
+
+theorem count_roots_below_drop_root(parent: List<Nat>, k, lo, hi: Nat,
+    lo_lt_len: lo < parent.len(), lo_lt_k: lo < k,
+    was_root: at0(parent, lo) = lo, ne: hi ≠ lo):
+    count_roots_below(set_at(parent, lo, hi), k) + 1 = count_roots_below(parent, k) {
+    match k {
+        Zero => false_elim({ omega }),
+        Succ(m) => match lo.eq_dec(m) {
+            Inl(eq_m) => {
+                let prefix_eq = count_roots_below_congr(set_at(parent, lo, hi), parent, m, λ i hi_m => {
+                    let i_ne_lo: (i ≠ lo) = λ e => { omega };
+                    let e = at0_set_at_other(parent, lo, hi, i, i_ne_lo);
+                    Iff(mp := λ p => trans(sym(e), p), mpr := λ p => trans(e, p))
+                });
+                let old_one = root_bit_eq_one(parent, m, j(eq_m, λ x _ => at0(parent, x) = x, was_root));
+                let at_m: (at0(set_at(parent, lo, hi), m) = hi) =
+                    j(eq_m, λ x _ => at0(set_at(parent, lo, hi), x) = hi, at0_set_at_same(parent, lo, hi, lo_lt_len));
+                let new_zero = root_bit_eq_zero(set_at(parent, lo, hi), m, λ e => ne(trans(sym(at_m), trans(e, sym(eq_m)))));
+                omega
+            },
+            Inr(ne_m) => {
+                let ih = count_roots_below_drop_root(parent, m, lo, hi, lo_lt_len, { omega }, was_root, ne);
+                let m_ne_lo: (m ≠ lo) = λ e => ne_m(sym(e));
+                let at_m = at0_set_at_other(parent, lo, hi, m, m_ne_lo);
+                let rb = root_bit_congr(set_at(parent, lo, hi), parent, m,
+                    Iff(mp := λ p => trans(sym(at_m), p), mpr := λ p => trans(at_m, p)));
+                omega
+            },
+        },
+    }
+}
+
+theorem count_roots_below_snoc_root(parent: List<Nat>, n: Nat, len_eq: parent.len() = n):
+    count_roots_below(parent ++ [n], n + 1) = count_roots_below(parent, n) + 1 {
+    let prefix_eq = count_roots_below_congr(parent ++ [n], parent, n, λ i hi => {
+        let e = at0_snoc_lt(parent, n, i, j(sym(len_eq), λ l _ => i < l, hi));
+        Iff(mp := λ p => trans(sym(e), p), mpr := λ p => trans(e, p))
+    });
+    let last_eq: (at0(parent ++ [n], n) = n) = j(len_eq, λ l _ => at0(parent ++ [n], l) = n, at0_snoc_last(parent, n));
+    let rb = root_bit_eq_one(parent ++ [n], n, last_eq);
+    cong_args(Nat::add, prefix_eq, rb)
+}
+
+// ===========================================================================
+// 3. Structural invariant `UfValid` and constructive decidability
+
+record UfValid(n: Nat, parent, rank: List<Nat>, comps: Nat) {
+    parent_len: parent.len() = n,
+    rank_len: rank.len() = n,
+    in_bounds: (i: Nat) → i < n → at0(parent, i) < n,
+    rank_asc: (i: Nat) → i < n → at0(parent, i) = i ∨ at0(rank, i) < at0(rank, at0(parent, i)),
+    comps_eq: comps = count_roots_below(parent, n),
+}
+
+// Bounded universal quantifier decider on `0..k`.
+fn dec_forall_lt(P: Nat → Type, decP: (i: Nat) → P(i) ∨ ¬P(i), k: Nat) →
+    ((i: Nat) → i < k → P(i)) ∨ ¬((i: Nat) → i < k → P(i)) {
+    match k {
+        Zero => Inl(λ i hi => false_elim({ omega })),
+        Succ(m) => match dec_forall_lt(P, decP, m) {
+            Inr(no_m) => Inr(λ all => no_m(λ i hi => all(i, { omega }))),
+            Inl(yes_m) => match decP(m) {
+                Inr(no_last) => Inr(λ all => no_last(all(m, { omega }))),
+                Inl(yes_last) => Inl(λ i hi => match i.eq_dec(m) {
+                    Inl(eq) => j(sym(eq), λ x _ => P(x), yes_last),
+                    Inr(ne) => yes_m(i, { omega }),
+                }),
+            },
+        },
+    }
+}
+
+fn uf_valid_dec(n: Nat, parent, rank: List<Nat>, comps: Nat) →
+    UfValid(n, parent, rank, comps) ∨ ¬UfValid(n, parent, rank, comps) {
+    match parent.len().eq_dec(n) {
+        Inr(no_pl) => Inr(λ v => no_pl(v.parent_len)),
+        Inl(pl) => match rank.len().eq_dec(n) {
+            Inr(no_rl) => Inr(λ v => no_rl(v.rank_len)),
+            Inl(rl) => match dec_forall_lt(λ i => at0(parent, i) < n,
+                λ i => Nat::le_dec(at0(parent, i) + 1, n), n) {
+                Inr(no_ib) => Inr(λ v => no_ib(v.in_bounds)),
+                Inl(ib) => match dec_forall_lt(
+                    λ i => at0(parent, i) = i ∨ at0(rank, i) < at0(rank, at0(parent, i)),
+                    λ i => match at0(parent, i).eq_dec(i) {
+                        Inl(eq) => Inl(Inl(eq)),
+                        Inr(ne) => match Nat::le_dec(at0(rank, i) + 1, at0(rank, at0(parent, i))) {
+                            Inl(lt) => Inl(Inr(lt)),
+                            Inr(nlt) => Inr(λ d => match d { Inl(e) => ne(e), Inr(l) => nlt(l) }),
+                        },
+                    }, n) {
+                    Inr(no_ra) => Inr(λ v => no_ra(v.rank_asc)),
+                    Inl(ra) => match comps.eq_dec(count_roots_below(parent, n)) {
+                        Inr(no_ce) => Inr(λ v => no_ce(v.comps_eq)),
+                        Inl(ce) => Inl(UfValid(
+                            parent_len := pl,
+                            rank_len := rl,
+                            in_bounds := ib,
+                            rank_asc := ra,
+                            comps_eq := ce,
+                        )),
+                    },
+                },
+            },
+        },
+    }
+}
+
+// ===========================================================================
+// 4. Pure canonical root query (`uf_root`) and core forest lemmas
+
+fn uf_step_ok(n: Nat, parent, rank: List<Nat>, x: Nat) → Bool {
+    let p = at0(parent, x);
+    let rx = at0(rank, x);
+    let rp = at0(rank, p);
+    (p + 1).leb(n) && (rx + 1).leb(rp) && rp.leb(list_max(rank))
+}
+
+theorem uf_step_ok_parts(n: Nat, parent, rank: List<Nat>, x: Nat,
+    h: uf_step_ok(n, parent, rank, x) = True):
+    at0(parent, x) < n ∧ at0(rank, x) < at0(rank, at0(parent, x)) ∧ at0(rank, at0(parent, x)) <= list_max(rank) {
+    let p = at0(parent, x);
+    let rx = at0(rank, x);
+    let rp = at0(rank, p);
+    let b1 = (p + 1).leb(n);
+    let b2 = (rx + 1).leb(rp);
+    let b3 = rp.leb(list_max(rank));
+    let e12: ((b1 && b2) = True) = match b12: b1 && b2 {
+        True => refl,
+        False => absurd(j(b12, λ c _ => (c && b3) = True, h)),
+    };
+    let eb3: (b3 = True) = j(e12, λ c _ => (c && b3) = True, h);
+    let eb1: (b1 = True) = match c1: b1 {
+        True => refl,
+        False => absurd(j(c1, λ c _ => (c && b2) = True, e12)),
+    };
+    let eb2: (b2 = True) = j(eb1, λ c _ => (c && b2) = True, e12);
+    And((p + 1).le_of_leb(n, eb1), And((rx + 1).le_of_leb(rp, eb2), rp.le_of_leb(list_max(rank), eb3)))
+}
+
+theorem uf_step_ok_intro(n: Nat, parent, rank: List<Nat>, x: Nat,
+    hp: at0(parent, x) < n, hlt: at0(rank, x) < at0(rank, at0(parent, x))):
+    uf_step_ok(n, parent, rank, x) = True {
+    let p = at0(parent, x);
+    let rx = at0(rank, x);
+    let rp = at0(rank, p);
+    let b1: ((p + 1).leb(n) = True) = (p + 1).leb_true(n, hp);
+    let b2: ((rx + 1).leb(rp) = True) = (rx + 1).leb_true(rp, hlt);
+    let b3: (rp.leb(list_max(rank)) = True) = rp.leb_true(list_max(rank), at0_le_list_max(rank, p));
+    j(sym(b1), λ c1 _ => ((c1 && (rx + 1).leb(rp)) && rp.leb(list_max(rank))) = True,
+        j(sym(b2), λ c2 _ => ((True && c2) && rp.leb(list_max(rank))) = True,
+            j(sym(b3), λ c3 _ => ((True && True) && c3) = True, refl)))
+}
+
+theorem uf_step_ok_false_of_fixed(n: Nat, parent, rank: List<Nat>, x: Nat,
+    fixed: at0(parent, x) = x):
+    uf_step_ok(n, parent, rank, x) = False {
+    match b: uf_step_ok(n, parent, rank, x) {
+        False => refl,
+        True => {
+            let parts = uf_step_ok_parts(n, parent, rank, x, b);
+            let lt: (at0(rank, x) < at0(rank, x)) = j(fixed, λ y _ => at0(rank, x) < at0(rank, y), parts.right.left);
+            false_elim({ omega })
+        },
+    }
+}
+
+theorem uf_step_ok_false_implies_fixed(n: Nat, parent, rank: List<Nat>, comps, x: Nat,
+    v: UfValid(n, parent, rank, comps), hx: x < n,
+    hf: uf_step_ok(n, parent, rank, x) = False):
+    at0(parent, x) = x {
+    match v.rank_asc(x, hx) {
+        Inl(eq) => eq,
+        Inr(lt) => {
+            let ht = uf_step_ok_intro(n, parent, rank, x, v.in_bounds(x, hx), lt);
+            absurd(trans(sym(ht), hf))
+        },
+    }
+}
+
+// Climb strictly ascending ranks to the canonical root.
+fn uf_root(n: Nat, parent, rank: List<Nat>, x: Nat) → Nat
+    decreases list_max(rank) - at0(rank, x)
+{
+    match h: uf_step_ok(n, parent, rank, x) {
+        True => {
+            let _dec: list_max(rank) - at0(rank, at0(parent, x)) < list_max(rank) - at0(rank, x) = {
+                let parts = uf_step_ok_parts(n, parent, rank, x, h);
+                let _lt = parts.right.left;
+                let _le = parts.right.right;
+                omega
+            };
+            uf_root(n, parent, rank, at0(parent, x))
+        },
+        False => x,
+    }
+}
+
+theorem uf_root_step(n: Nat, parent, rank: List<Nat>, x: Nat,
+    hp: at0(parent, x) < n, hlt: at0(rank, x) < at0(rank, at0(parent, x))):
+    uf_root(n, parent, rank, x) = uf_root(n, parent, rank, at0(parent, x)) {
+    uf_root::True(n, parent, rank, x, uf_step_ok_intro(n, parent, rank, x, hp, hlt))
+}
+
+theorem uf_root_fixed(n: Nat, parent, rank: List<Nat>, x: Nat, fixed: at0(parent, x) = x):
+    uf_root(n, parent, rank, x) = x {
+    uf_root::False(n, parent, rank, x, uf_step_ok_false_of_fixed(n, parent, rank, x, fixed))
+}
+
+theorem uf_root_spec(n: Nat, parent, rank: List<Nat>, comps, x: Nat,
+    v: UfValid(n, parent, rank, comps), hx: x < n):
+    uf_root(n, parent, rank, x) < n
+    ∧ at0(parent, uf_root(n, parent, rank, x)) = uf_root(n, parent, rank, x)
+    ∧ at0(rank, x) <= at0(rank, uf_root(n, parent, rank, x)) {
+    induct uf_root(n, parent, rank, x) {
+        True => {
+            let parts = uf_step_ok_parts(n, parent, rank, x, h);
+            let res = ih(v, parts.left);
+            let _lt = parts.right.left;
+            let _le = res.right.right;
+            And(res.left, And(res.right.left, { omega }))
+        },
+        False => {
+            let fixed = uf_step_ok_false_implies_fixed(n, parent, rank, comps, x, v, hx, h);
+            And(hx, And(fixed, at0(rank, x).le_refl()))
+        },
+    }
+}
+
+theorem uf_root_idempotent(n: Nat, parent, rank: List<Nat>, comps, x: Nat,
+    v: UfValid(n, parent, rank, comps), hx: x < n):
+    uf_root(n, parent, rank, uf_root(n, parent, rank, x)) = uf_root(n, parent, rank, x) {
+    let sp = uf_root_spec(n, parent, rank, comps, x, v, hx);
+    uf_root_fixed(n, parent, rank, uf_root(n, parent, rank, x), sp.right.left)
+}
+
+// ===========================================================================
+// 5. Single-pass full path compression (`uf_compress`)
+
+// Redirect a non-root `x` directly to its root `r`, preserving `UfValid`,
+// every node's root status, and `uf_root` for every `y < n`.
+theorem redirect_valid(n: Nat, parent, rank: List<Nat>, comps, x, r: Nat,
+    v: UfValid(n, parent, rank, comps), hx: x < n, hr: r < n,
+    non_root: at0(parent, x) ≠ x, rk_lt: at0(rank, x) < at0(rank, r)):
+    UfValid(n, set_at(parent, x, r), rank, comps)
+    ∧ ((i: Nat) → i < n → (at0(set_at(parent, x, r), i) = i ↔ at0(parent, i) = i)) {
+    let x_lt_len: (x < parent.len()) = j(sym(v.parent_len), λ l _ => x < l, hx);
+    let r_ne_x: (r ≠ x) = λ e => {
+        let lt: (at0(rank, x) < at0(rank, x)) = j(e, λ y _ => at0(rank, x) < at0(rank, y), rk_lt);
+        omega
+    };
+    let same_roots: ((i: Nat) → i < n → (at0(set_at(parent, x, r), i) = i ↔ at0(parent, i) = i)) =
+        λ i hi => match i.eq_dec(x) {
+            Inl(eq) => {
+                let at_i: (at0(set_at(parent, x, r), i) = r) =
+                    j(sym(eq), λ y _ => at0(set_at(parent, x, r), y) = r, at0_set_at_same(parent, x, r, x_lt_len));
+                Iff(
+                    mp := λ e => false_elim(r_ne_x(trans(sym(at_i), trans(e, eq)))),
+                    mpr := λ e => false_elim(non_root(j(eq, λ y _ => at0(parent, y) = y, e))),
+                )
+            },
+            Inr(ne) => {
+                let e = at0_set_at_other(parent, x, r, i, ne);
+                Iff(mp := λ p => trans(sym(e), p), mpr := λ p => trans(e, p))
+            },
+        };
+    let p_len: (set_at(parent, x, r).len() = n) = trans(len_set_at(parent, x, r), v.parent_len);
+    let ib: ((i: Nat) → i < n → at0(set_at(parent, x, r), i) < n) =
+        λ i hi => match i.eq_dec(x) {
+            Inl(eq) => j(sym(eq), λ y _ => at0(set_at(parent, x, r), y) < n,
+                j(sym(at0_set_at_same(parent, x, r, x_lt_len)), λ z _ => z < n, hr)),
+            Inr(ne) => j(sym(at0_set_at_other(parent, x, r, i, ne)), λ z _ => z < n, v.in_bounds(i, hi)),
+        };
+    let ra: ((i: Nat) → i < n → at0(set_at(parent, x, r), i) = i ∨ at0(rank, i) < at0(rank, at0(set_at(parent, x, r), i))) =
+        λ i hi => match i.eq_dec(x) {
+            Inl(eq) => {
+                let at_i: (at0(set_at(parent, x, r), i) = r) =
+                    j(sym(eq), λ y _ => at0(set_at(parent, x, r), y) = r, at0_set_at_same(parent, x, r, x_lt_len));
+                let lt_i: (at0(rank, i) < at0(rank, r)) = j(sym(eq), λ y _ => at0(rank, y) < at0(rank, r), rk_lt);
+                Inr(j(sym(at_i), λ z _ => at0(rank, i) < at0(rank, z), lt_i))
+            },
+            Inr(ne) => {
+                let e = at0_set_at_other(parent, x, r, i, ne);
+                j(sym(e), λ z _ => z = i ∨ at0(rank, i) < at0(rank, z), v.rank_asc(i, hi))
+            },
+        };
+    let ce: (comps = count_roots_below(set_at(parent, x, r), n)) =
+        trans(v.comps_eq, sym(count_roots_below_congr(set_at(parent, x, r), parent, n, same_roots)));
+    And(UfValid(parent_len := p_len, rank_len := v.rank_len, in_bounds := ib, rank_asc := ra, comps_eq := ce), same_roots)
+}
+
+theorem redirect_root(n: Nat, parent, rank: List<Nat>, comps, x, r: Nat,
+    v: UfValid(n, parent, rank, comps), hx: x < n, hr: r < n,
+    r_fixed: at0(parent, r) = r, rk_lt: at0(rank, x) < at0(rank, r),
+    x_root: uf_root(n, parent, rank, x) = r, y: Nat, hy: y < n):
+    uf_root(n, set_at(parent, x, r), rank, y) = uf_root(n, parent, rank, y) {
+    let x_lt_len: (x < parent.len()) = j(sym(v.parent_len), λ l _ => x < l, hx);
+    let r_ne_x: (r ≠ x) = λ e => {
+        let lt: (at0(rank, x) < at0(rank, x)) = j(e, λ z _ => at0(rank, x) < at0(rank, z), rk_lt);
+        omega
+    };
+    let r_still_fixed: (at0(set_at(parent, x, r), r) = r) =
+        trans(at0_set_at_other(parent, x, r, r, r_ne_x), r_fixed);
+    let r_root_new: (uf_root(n, set_at(parent, x, r), rank, r) = r) =
+        uf_root_fixed(n, set_at(parent, x, r), rank, r, r_still_fixed);
+    induct uf_root(n, parent, rank, y) {
+        True => {
+            let parts = uf_step_ok_parts(n, parent, rank, y, h);
+            match y.eq_dec(x) {
+                Inl(eq) => {
+                    let at_y: (at0(set_at(parent, x, r), y) = r) =
+                        j(sym(eq), λ z _ => at0(set_at(parent, x, r), z) = r, at0_set_at_same(parent, x, r, x_lt_len));
+                    let lt_y: (at0(rank, y) < at0(rank, at0(set_at(parent, x, r), y))) =
+                        j(sym(at_y), λ z _ => at0(rank, y) < at0(rank, z),
+                            j(sym(eq), λ z _ => at0(rank, z) < at0(rank, r), rk_lt));
+                    let hp_y: (at0(set_at(parent, x, r), y) < n) = j(sym(at_y), λ z _ => z < n, hr);
+                    let s1 = uf_root_step(n, set_at(parent, x, r), rank, y, hp_y, lt_y);
+                    let s2: (uf_root(n, set_at(parent, x, r), rank, y) = r) =
+                        trans(s1, trans(cong_fn(λ z => uf_root(n, set_at(parent, x, r), rank, z), at_y), r_root_new));
+                    let old_y: (uf_root(n, parent, rank, y) = r) =
+                        j(sym(eq), λ z _ => uf_root(n, parent, rank, z) = r, x_root);
+                    let old_step: (uf_root(n, parent, rank, y) = uf_root(n, parent, rank, at0(parent, y))) =
+                        uf_root::True(n, parent, rank, y, h);
+                    trans(s2, trans(sym(old_y), old_step))
+                },
+                Inr(ne) => {
+                    let at_y = at0_set_at_other(parent, x, r, y, ne);
+                    let hp_y: (at0(set_at(parent, x, r), y) < n) = j(sym(at_y), λ z _ => z < n, parts.left);
+                    let lt_y: (at0(rank, y) < at0(rank, at0(set_at(parent, x, r), y))) =
+                        j(sym(at_y), λ z _ => at0(rank, y) < at0(rank, z), parts.right.left);
+                    let s1 = uf_root_step(n, set_at(parent, x, r), rank, y, hp_y, lt_y);
+                    trans(s1, trans(cong_fn(λ z => uf_root(n, set_at(parent, x, r), rank, z), at_y), ih(parts.left)))
+                },
+            }
+        },
+        False => {
+            let y_fixed = uf_step_ok_false_implies_fixed(n, parent, rank, comps, y, v, hy, h);
+            match y.eq_dec(x) {
+                Inl(eq) => {
+                    let x_fixed: (at0(parent, x) = x) = j(eq, λ z _ => at0(parent, z) = z, y_fixed);
+                    let xr: (x = r) = trans(sym(uf_root_fixed(n, parent, rank, x, x_fixed)), x_root);
+                    false_elim(r_ne_x(sym(xr)))
+                },
+                Inr(ne) => {
+                    let y_still_fixed: (at0(set_at(parent, x, r), y) = y) =
+                        trans(at0_set_at_other(parent, x, r, y, ne), y_fixed);
+                    uf_root_fixed(n, set_at(parent, x, r), rank, y, y_still_fixed)
+                },
+            }
+        },
+    }
+}
+
+// Single-pass full path compression: returns `(compressed_parent, root)`.
+fn uf_compress(n: Nat, parent, rank: List<Nat>, x: Nat) → Pair<List<Nat>, Nat>
+    decreases list_max(rank) - at0(rank, x)
+{
+    match h: uf_step_ok(n, parent, rank, x) {
+        True => {
+            let _dec: list_max(rank) - at0(rank, at0(parent, x)) < list_max(rank) - at0(rank, x) = {
+                let parts = uf_step_ok_parts(n, parent, rank, x, h);
+                let _lt = parts.right.left;
+                let _le = parts.right.right;
+                omega
+            };
+            let res = uf_compress(n, parent, rank, at0(parent, x));
+            Pair(set_at(res.fst, x, res.snd), res.snd)
+        },
+        False => Pair(parent, x),
+    }
+}
+
+record CompressSpec(n: Nat, parent, rank: List<Nat>, comps, x: Nat, res: Pair<List<Nat>, Nat>) {
+    valid: UfValid(n, res.fst, rank, comps),
+    root_eq: res.snd = uf_root(n, parent, rank, x),
+    same_roots: (i: Nat) → i < n → (at0(res.fst, i) = i ↔ at0(parent, i) = i),
+    preserves_root: (y: Nat) → y < n → uf_root(n, res.fst, rank, y) = uf_root(n, parent, rank, y),
+    direct: at0(res.fst, x) = res.snd,
+}
+
+theorem uf_compress_spec(n: Nat, parent, rank: List<Nat>, comps, x: Nat,
+    v: UfValid(n, parent, rank, comps), hx: x < n):
+    CompressSpec(n, parent, rank, comps, x, uf_compress(n, parent, rank, x))
+    decreases list_max(rank) - at0(rank, x)
+{
+    match h: uf_step_ok(n, parent, rank, x) {
+        True => {
+            let parts = uf_step_ok_parts(n, parent, rank, x, h);
+            let p = at0(parent, x);
+            let hp = parts.left;
+            let hlt = parts.right.left;
+            let _dec: list_max(rank) - at0(rank, p) < list_max(rank) - at0(rank, x) = {
+                let _le = parts.right.right;
+                omega
+            };
+            let sub = uf_compress_spec(n, parent, rank, comps, p, v, hp);
+            let res = uf_compress(n, parent, rank, p);
+            let r = res.snd;
+            let step_eq: (uf_root(n, parent, rank, x) = uf_root(n, parent, rank, p)) = uf_root::True(n, parent, rank, x, h);
+            let r_eq_x: (r = uf_root(n, parent, rank, x)) = trans(sub.root_eq, sym(step_eq));
+            let sp_p = uf_root_spec(n, parent, rank, comps, p, v, hp);
+            let hr: (r < n) = j(sym(sub.root_eq), λ z _ => z < n, sp_p.left);
+            let r_fixed_old: (at0(parent, r) = r) = j(sym(sub.root_eq), λ z _ => at0(parent, z) = z, sp_p.right.left);
+            let r_fixed_sub: (at0(res.fst, r) = r) = (sub.same_roots(r, hr)).mpr(r_fixed_old);
+            let rk_p_le_r: (at0(rank, p) <= at0(rank, r)) = j(sym(sub.root_eq), λ z _ => at0(rank, p) <= at0(rank, z), sp_p.right.right);
+            let rk_x_lt_r: (at0(rank, x) < at0(rank, r)) = { omega };
+            let x_non_root_old: (at0(parent, x) ≠ x) = λ e => {
+                let lt: (at0(rank, x) < at0(rank, x)) = j(e, λ z _ => at0(rank, x) < at0(rank, z), hlt);
+                omega
+            };
+            let x_non_root_sub: (at0(res.fst, x) ≠ x) = λ e => x_non_root_old((sub.same_roots(x, hx)).mp(e));
+            let red = redirect_valid(n, res.fst, rank, comps, x, r, sub.valid, hx, hr, x_non_root_sub, rk_x_lt_r);
+            let x_root_sub: (uf_root(n, res.fst, rank, x) = r) = trans(sub.preserves_root(x, hx), sym(r_eq_x));
+            let x_lt_sub_len: (x < res.fst.len()) = j(sym(sub.valid.parent_len), λ l _ => x < l, hx);
+            let sp: CompressSpec(n, parent, rank, comps, x, Pair(set_at(res.fst, x, r), r)) = CompressSpec(
+                valid := red.left,
+                root_eq := r_eq_x,
+                same_roots := λ i hi => iff_trans(red.right(i, hi), sub.same_roots(i, hi)),
+                preserves_root := λ y hy => trans(
+                    redirect_root(n, res.fst, rank, comps, x, r, sub.valid, hx, hr, r_fixed_sub, rk_x_lt_r, x_root_sub, y, hy),
+                    sub.preserves_root(y, hy)),
+                direct := at0_set_at_same(res.fst, x, r, x_lt_sub_len),
+            );
+            j(sym(uf_compress::True(n, parent, rank, x, h)), λ pr _ => CompressSpec(n, parent, rank, comps, x, pr), sp)
+        },
+        False => {
+            let fixed = uf_step_ok_false_implies_fixed(n, parent, rank, comps, x, v, hx, h);
+            let rx: (uf_root(n, parent, rank, x) = x) = uf_root::False(n, parent, rank, x, h);
+            let sp: CompressSpec(n, parent, rank, comps, x, Pair(parent, x)) = CompressSpec(
+                valid := v,
+                root_eq := sym(rx),
+                same_roots := λ _ _ => iff_refl(),
+                preserves_root := λ _ _ => refl,
+                direct := fixed,
+            );
+            j(sym(uf_compress::False(n, parent, rank, x, h)), λ pr _ => CompressSpec(n, parent, rank, comps, x, pr), sp)
+        },
+    }
+}
+
+// ===========================================================================
+// 6. Union-by-rank linking (`UfState`, `uf_link`) and exact equivalence closure
+
+record UfState {
+    parent: List<Nat>,
+    rank: List<Nat>,
+    comps: Nat,
+}
+
+fn uf_link(parent, rank: List<Nat>, comps, ra, rb: Nat) → UfState {
+    if ra.same(rb) {
+        UfState(parent, rank, comps)
+    } else {
+        let rka = at0(rank, ra);
+        let rkb = at0(rank, rb);
+        if (rka + 1).leb(rkb) {
+            UfState(set_at(parent, ra, rb), rank, comps - 1)
+        } else {
+            if (rkb + 1).leb(rka) {
+                UfState(set_at(parent, rb, ra), rank, comps - 1)
+            } else {
+                UfState(set_at(parent, ra, rb), set_at(rank, rb, rkb + 1), comps - 1)
+            }
+        }
+    }
+}
+
+// Linking a lower-rank root `lo` under a higher-rank root `hi` (rank unchanged).
+theorem link_lt_valid(n: Nat, parent, rank: List<Nat>, comps, lo, hi: Nat,
+    v: UfValid(n, parent, rank, comps), hlo: lo < n, hhi: hi < n,
+    lo_fixed: at0(parent, lo) = lo, rk_lt: at0(rank, lo) < at0(rank, hi)):
+    UfValid(n, set_at(parent, lo, hi), rank, comps - 1) ∧ (comps - 1) + 1 = comps {
+    let lo_lt_len: (lo < parent.len()) = j(sym(v.parent_len), λ l _ => lo < l, hlo);
+    let hi_ne_lo: (hi ≠ lo) = λ e => {
+        let lt: (at0(rank, lo) < at0(rank, lo)) = j(e, λ z _ => at0(rank, lo) < at0(rank, z), rk_lt);
+        omega
+    };
+    let drop = count_roots_below_drop_root(parent, n, lo, hi, lo_lt_len, hlo, lo_fixed, hi_ne_lo);
+    let c_eq: (comps - 1 = count_roots_below(set_at(parent, lo, hi), n)) = { let _ce = v.comps_eq; omega };
+    let c_sub: ((comps - 1) + 1 = comps) = { let _ce = v.comps_eq; omega };
+    let p_len: (set_at(parent, lo, hi).len() = n) = trans(len_set_at(parent, lo, hi), v.parent_len);
+    let ib: ((i: Nat) → i < n → at0(set_at(parent, lo, hi), i) < n) =
+        λ i hi_i => match i.eq_dec(lo) {
+            Inl(eq) => j(sym(eq), λ z _ => at0(set_at(parent, lo, hi), z) < n,
+                j(sym(at0_set_at_same(parent, lo, hi, lo_lt_len)), λ w _ => w < n, hhi)),
+            Inr(ne) => j(sym(at0_set_at_other(parent, lo, hi, i, ne)), λ w _ => w < n, v.in_bounds(i, hi_i)),
+        };
+    let ra: ((i: Nat) → i < n → at0(set_at(parent, lo, hi), i) = i ∨ at0(rank, i) < at0(rank, at0(set_at(parent, lo, hi), i))) =
+        λ i hi_i => match i.eq_dec(lo) {
+            Inl(eq) => {
+                let at_i: (at0(set_at(parent, lo, hi), i) = hi) =
+                    j(sym(eq), λ z _ => at0(set_at(parent, lo, hi), z) = hi, at0_set_at_same(parent, lo, hi, lo_lt_len));
+                let lt_i: (at0(rank, i) < at0(rank, hi)) = j(sym(eq), λ z _ => at0(rank, z) < at0(rank, hi), rk_lt);
+                Inr(j(sym(at_i), λ w _ => at0(rank, i) < at0(rank, w), lt_i))
+            },
+            Inr(ne) => {
+                let e = at0_set_at_other(parent, lo, hi, i, ne);
+                j(sym(e), λ w _ => w = i ∨ at0(rank, i) < at0(rank, w), v.rank_asc(i, hi_i))
+            },
+        };
+    And(UfValid(parent_len := p_len, rank_len := v.rank_len, in_bounds := ib, rank_asc := ra, comps_eq := c_eq), c_sub)
+}
+
+// Linking an equal-rank root `lo` under distinct root `hi` and incrementing `rank[hi]`.
+theorem link_eq_valid(n: Nat, parent, rank: List<Nat>, comps, lo, hi: Nat,
+    v: UfValid(n, parent, rank, comps), hlo: lo < n, hhi: hi < n, lo_ne_hi: lo ≠ hi,
+    lo_fixed: at0(parent, lo) = lo, hi_fixed: at0(parent, hi) = hi,
+    rk_eq: at0(rank, lo) = at0(rank, hi)):
+    UfValid(n, set_at(parent, lo, hi), set_at(rank, hi, at0(rank, hi) + 1), comps - 1) ∧ (comps - 1) + 1 = comps {
+    let lo_lt_plen: (lo < parent.len()) = j(sym(v.parent_len), λ l _ => lo < l, hlo);
+    let hi_lt_rlen: (hi < rank.len()) = j(sym(v.rank_len), λ l _ => hi < l, hhi);
+    let hi_ne_lo: (hi ≠ lo) = λ e => lo_ne_hi(sym(e));
+    let drop = count_roots_below_drop_root(parent, n, lo, hi, lo_lt_plen, hlo, lo_fixed, hi_ne_lo);
+    let c_eq: (comps - 1 = count_roots_below(set_at(parent, lo, hi), n)) = { let _ce = v.comps_eq; omega };
+    let c_sub: ((comps - 1) + 1 = comps) = { let _ce = v.comps_eq; omega };
+    let p2 = set_at(parent, lo, hi);
+    let r2 = set_at(rank, hi, at0(rank, hi) + 1);
+    let p_len: (p2.len() = n) = trans(len_set_at(parent, lo, hi), v.parent_len);
+    let r_len: (r2.len() = n) = trans(len_set_at(rank, hi, at0(rank, hi) + 1), v.rank_len);
+    let r2_hi: (at0(r2, hi) = at0(rank, hi) + 1) = at0_set_at_same(rank, hi, at0(rank, hi) + 1, hi_lt_rlen);
+    let ib: ((i: Nat) → i < n → at0(p2, i) < n) =
+        λ i hi_i => match i.eq_dec(lo) {
+            Inl(eq) => j(sym(eq), λ z _ => at0(p2, z) < n,
+                j(sym(at0_set_at_same(parent, lo, hi, lo_lt_plen)), λ w _ => w < n, hhi)),
+            Inr(ne) => j(sym(at0_set_at_other(parent, lo, hi, i, ne)), λ w _ => w < n, v.in_bounds(i, hi_i)),
+        };
+    let ra: ((i: Nat) → i < n → at0(p2, i) = i ∨ at0(r2, i) < at0(r2, at0(p2, i))) =
+        λ i hi_i => match i.eq_dec(lo) {
+            Inl(eq) => {
+                let at_i: (at0(p2, i) = hi) =
+                    j(sym(eq), λ z _ => at0(p2, z) = hi, at0_set_at_same(parent, lo, hi, lo_lt_plen));
+                let r2_lo: (at0(r2, lo) = at0(rank, lo)) = at0_set_at_other(rank, hi, at0(rank, hi) + 1, lo, lo_ne_hi);
+                let r2_i: (at0(r2, i) = at0(rank, hi)) =
+                    j(sym(eq), λ z _ => at0(r2, z) = at0(rank, hi), trans(r2_lo, rk_eq));
+                let lt_i: (at0(r2, i) < at0(r2, hi)) = { omega };
+                Inr(j(sym(at_i), λ w _ => at0(r2, i) < at0(r2, w), lt_i))
+            },
+            Inr(ne_lo) => {
+                let p_same: (at0(p2, i) = at0(parent, i)) = at0_set_at_other(parent, lo, hi, i, ne_lo);
+                match i.eq_dec(hi) {
+                    Inl(eq_hi) => {
+                        let fixed_i: (at0(parent, i) = i) = j(sym(eq_hi), λ z _ => at0(parent, z) = z, hi_fixed);
+                        Inl(trans(p_same, fixed_i))
+                    },
+                    Inr(ne_hi) => {
+                        let r2_i: (at0(r2, i) = at0(rank, i)) = at0_set_at_other(rank, hi, at0(rank, hi) + 1, i, ne_hi);
+                        match v.rank_asc(i, hi_i) {
+                            Inl(eq) => Inl(trans(p_same, eq)),
+                            Inr(lt) => {
+                                let p_old = at0(parent, i);
+                                let rk_p_le: (at0(rank, p_old) <= at0(r2, p_old)) = match p_old.eq_dec(hi) {
+                                    Inl(ep) => {
+                                        let e = j(sym(ep), λ z _ => at0(r2, z) = at0(rank, z) + 1, r2_hi);
+                                        omega
+                                    },
+                                    Inr(nep) => {
+                                        let e = at0_set_at_other(rank, hi, at0(rank, hi) + 1, p_old, nep);
+                                        omega
+                                    },
+                                };
+                                let lt_new: (at0(r2, i) < at0(r2, p_old)) = { omega };
+                                Inr(j(sym(p_same), λ w _ => at0(r2, i) < at0(r2, w), lt_new))
+                            },
+                        }
+                    },
+                }
+            },
+        };
+    And(UfValid(parent_len := p_len, rank_len := r_len, in_bounds := ib, rank_asc := ra, comps_eq := c_eq), c_sub)
+}
+
+// Unified root-update theorem for linking distinct roots `lo -> hi` under ANY valid `rank2`.
+theorem link_one_root(n: Nat, parent, rank, rank2: List<Nat>, comps, comps2, lo, hi: Nat,
+    v: UfValid(n, parent, rank, comps), v2: UfValid(n, set_at(parent, lo, hi), rank2, comps2),
+    hlo: lo < n, hhi: hi < n, lo_ne_hi: lo ≠ hi,
+    lo_fixed: at0(parent, lo) = lo, hi_fixed: at0(parent, hi) = hi,
+    y: Nat, hy: y < n):
+    (uf_root(n, parent, rank, y) = lo → uf_root(n, set_at(parent, lo, hi), rank2, y) = hi)
+    ∧ (uf_root(n, parent, rank, y) ≠ lo → uf_root(n, set_at(parent, lo, hi), rank2, y) = uf_root(n, parent, rank, y)) {
+    let p2 = set_at(parent, lo, hi);
+    let lo_lt_len: (lo < parent.len()) = j(sym(v.parent_len), λ l _ => lo < l, hlo);
+    let hi_ne_lo: (hi ≠ lo) = λ e => lo_ne_hi(sym(e));
+    let p2_lo: (at0(p2, lo) = hi) = at0_set_at_same(parent, lo, hi, lo_lt_len);
+    let p2_hi: (at0(p2, hi) = hi) = trans(at0_set_at_other(parent, lo, hi, hi, hi_ne_lo), hi_fixed);
+    let hi_root2: (uf_root(n, p2, rank2, hi) = hi) = uf_root_fixed(n, p2, rank2, hi, p2_hi);
+    let lo_rk2: (at0(rank2, lo) < at0(rank2, at0(p2, lo))) = match v2.rank_asc(lo, hlo) {
+        Inl(e) => false_elim(lo_ne_hi(trans(sym(e), p2_lo))),
+        Inr(lt) => lt,
+    };
+    let lo_root2: (uf_root(n, p2, rank2, lo) = hi) =
+        trans(uf_root_step(n, p2, rank2, lo, j(sym(p2_lo), λ w _ => w < n, hhi), lo_rk2),
+            trans(cong_fn(λ w => uf_root(n, p2, rank2, w), p2_lo), hi_root2));
+    induct uf_root(n, parent, rank, y) {
+        True => {
+            let parts = uf_step_ok_parts(n, parent, rank, y, h);
+            let py = at0(parent, y);
+            let py_ne_y: (py ≠ y) = λ e => {
+                let lt: (at0(rank, y) < at0(rank, y)) = j(e, λ z _ => at0(rank, y) < at0(rank, z), parts.right.left);
+                omega
+            };
+            let y_ne_lo: (y ≠ lo) = λ e => py_ne_y(j(sym(e), λ z _ => at0(parent, z) = z, lo_fixed));
+            let p2_y: (at0(p2, y) = py) = at0_set_at_other(parent, lo, hi, y, y_ne_lo);
+            let rk2_lt: (at0(rank2, y) < at0(rank2, at0(p2, y))) = match v2.rank_asc(y, hy) {
+                Inl(e) => false_elim(py_ne_y(trans(sym(p2_y), e))),
+                Inr(lt) => lt,
+            };
+            let step2: (uf_root(n, p2, rank2, y) = uf_root(n, p2, rank2, py)) =
+                trans(uf_root_step(n, p2, rank2, y, j(sym(p2_y), λ w _ => w < n, parts.left), rk2_lt),
+                    cong_fn(λ w => uf_root(n, p2, rank2, w), p2_y));
+            let sub = ih(parts.left);
+            And(λ eq => trans(step2, sub.left(eq)), λ ne => trans(step2, sub.right(ne)))
+        },
+        False => {
+            let y_fixed = uf_step_ok_false_implies_fixed(n, parent, rank, comps, y, v, hy, h);
+            match y.eq_dec(lo) {
+                Inl(eq) => And(
+                    λ _ => j(sym(eq), λ z _ => uf_root(n, p2, rank2, z) = hi, lo_root2),
+                    λ ne => false_elim(ne(eq)),
+                ),
+                Inr(ne) => {
+                    let p2_y: (at0(p2, y) = y) = trans(at0_set_at_other(parent, lo, hi, y, ne), y_fixed);
+                    let y_root2: (uf_root(n, p2, rank2, y) = y) = uf_root_fixed(n, p2, rank2, y, p2_y);
+                    And(λ eq => false_elim(ne(eq)), λ _ => y_root2)
+                },
+            }
+        },
+    }
+}
+
+// Pure algebraic helper: equivalence closure under merging `{lo, hi}`.
+theorem merge_roots_iff(rx, ry, rx2, ry2, lo, hi: Nat,
+    lo_ne_hi: lo ≠ hi,
+    hx_lo: rx = lo → rx2 = hi, hx_other: rx ≠ lo → rx2 = rx,
+    hy_lo: ry = lo → ry2 = hi, hy_other: ry ≠ lo → ry2 = ry):
+    rx2 = ry2 ↔ (rx = ry) ∨ (rx = lo ∧ ry = hi) ∨ (rx = hi ∧ ry = lo) {
+    let mp: (rx2 = ry2 → (rx = ry) ∨ (rx = lo ∧ ry = hi) ∨ (rx = hi ∧ ry = lo)) = λ eq =>
+        match rx.eq_dec(lo) {
+            Inl(xlo) => match ry.eq_dec(lo) {
+                Inl(ylo) => Inl(trans(xlo, sym(ylo))),
+                Inr(ynlo) => {
+                    let yhi: (ry = hi) = trans(sym(hy_other(ynlo)), trans(sym(eq), hx_lo(xlo)));
+                    Inr(Inl(And(xlo, yhi)))
+                },
+            },
+            Inr(xnlo) => match ry.eq_dec(lo) {
+                Inl(ylo) => {
+                    let xhi: (rx = hi) = trans(sym(hx_other(xnlo)), trans(eq, hy_lo(ylo)));
+                    Inr(Inr(And(xhi, ylo)))
+                },
+                Inr(ynlo) => Inl(trans(sym(hx_other(xnlo)), trans(eq, hy_other(ynlo)))),
+            },
+        };
+    let mpr: (((rx = ry) ∨ (rx = lo ∧ ry = hi) ∨ (rx = hi ∧ ry = lo)) → rx2 = ry2) = λ d =>
+        match d {
+            Inl(e) => match rx.eq_dec(lo) {
+                Inl(xlo) => trans(hx_lo(xlo), sym(hy_lo(trans(sym(e), xlo)))),
+                Inr(xnlo) => trans(hx_other(xnlo), trans(e, sym(hy_other(λ ylo => xnlo(trans(e, ylo)))))),
+            },
+            Inr(d2) => match d2 {
+                Inl(p) => trans(hx_lo(p.left), sym(trans(hy_other(λ ylo => lo_ne_hi(trans(sym(ylo), p.right))), p.right))),
+                Inr(p) => trans(trans(hx_other(λ xlo => lo_ne_hi(trans(sym(xlo), p.left))), p.left), sym(hy_lo(p.right))),
+            },
+        };
+    Iff(mp := mp, mpr := mpr)
+}
+
+record LinkSpec(n: Nat, parent, rank: List<Nat>, comps, ra, rb: Nat, st: UfState) {
+    valid: UfValid(n, st.parent, st.rank, st.comps),
+    comps_same: ra = rb → st.comps = comps,
+    comps_diff: ra ≠ rb → st.comps + 1 = comps,
+    root_iff: (x, y: Nat) → x < n → y < n →
+        (uf_root(n, st.parent, st.rank, x) = uf_root(n, st.parent, st.rank, y) ↔
+            uf_root(n, parent, rank, x) = uf_root(n, parent, rank, y)
+            ∨ (uf_root(n, parent, rank, x) = ra ∧ uf_root(n, parent, rank, y) = rb)
+            ∨ (uf_root(n, parent, rank, x) = rb ∧ uf_root(n, parent, rank, y) = ra)),
+}
+
+theorem bool_cases<P>(b: Bool, t: (b = True) → P, f: (b = False) → P): P {
+    match b as λ c => (b = c) → P {
+        True => t,
+        False => f,
+    }(refl)
+}
+
+theorem uf_link_eval(parent, rank: List<Nat>, comps, ra, rb: Nat,
+    c0, c1, c2: Bool,
+    h0: ra.same(rb) = c0,
+    h1: (at0(rank, ra) + 1).leb(at0(rank, rb)) = c1,
+    h2: (at0(rank, rb) + 1).leb(at0(rank, ra)) = c2):
+    uf_link(parent, rank, comps, ra, rb) =
+        (if c0 { UfState(parent, rank, comps) }
+        else { if c1 { UfState(set_at(parent, ra, rb), rank, comps - 1) }
+        else { if c2 { UfState(set_at(parent, rb, ra), rank, comps - 1) }
+        else { UfState(set_at(parent, ra, rb), set_at(rank, rb, at0(rank, rb) + 1), comps - 1) } } }) {
+    j(h0, λ b0 _ => uf_link(parent, rank, comps, ra, rb) =
+        (if b0 { UfState(parent, rank, comps) }
+        else { if c1 { UfState(set_at(parent, ra, rb), rank, comps - 1) }
+        else { if c2 { UfState(set_at(parent, rb, ra), rank, comps - 1) }
+        else { UfState(set_at(parent, ra, rb), set_at(rank, rb, at0(rank, rb) + 1), comps - 1) } } }),
+    j(h1, λ b1 _ => uf_link(parent, rank, comps, ra, rb) =
+        (if ra.same(rb) { UfState(parent, rank, comps) }
+        else { if b1 { UfState(set_at(parent, ra, rb), rank, comps - 1) }
+        else { if c2 { UfState(set_at(parent, rb, ra), rank, comps - 1) }
+        else { UfState(set_at(parent, ra, rb), set_at(rank, rb, at0(rank, rb) + 1), comps - 1) } } }),
+    j(h2, λ b2 _ => uf_link(parent, rank, comps, ra, rb) =
+        (if ra.same(rb) { UfState(parent, rank, comps) }
+        else { if (at0(rank, ra) + 1).leb(at0(rank, rb)) { UfState(set_at(parent, ra, rb), rank, comps - 1) }
+        else { if b2 { UfState(set_at(parent, rb, ra), rank, comps - 1) }
+        else { UfState(set_at(parent, ra, rb), set_at(rank, rb, at0(rank, rb) + 1), comps - 1) } } }),
+        refl)))
+}
+
+theorem uf_link_spec(n: Nat, parent, rank: List<Nat>, comps, ra, rb: Nat,
+    v: UfValid(n, parent, rank, comps), hra: ra < n, hrb: rb < n,
+    ra_fixed: at0(parent, ra) = ra, rb_fixed: at0(parent, rb) = rb):
+    LinkSpec(n, parent, rank, comps, ra, rb, uf_link(parent, rank, comps, ra, rb)) {
+    let rka = at0(rank, ra);
+    let rkb = at0(rank, rb);
+    bool_cases(ra.same(rb),
+        λ b0 => {
+            let eq: (ra = rb) = ra.same_sound(rb, b0);
+            let st_eq: (uf_link(parent, rank, comps, ra, rb) = UfState(parent, rank, comps)) =
+                uf_link_eval(parent, rank, comps, ra, rb, True, (rka + 1).leb(rkb), (rkb + 1).leb(rka), b0, refl, refl);
+            let sp: LinkSpec(n, parent, rank, comps, ra, rb, UfState(parent, rank, comps)) = LinkSpec(
+                valid := v,
+                comps_same := λ _ => refl,
+                comps_diff := λ ne => false_elim(ne(eq)),
+                root_iff := λ x y _ _ => Iff(
+                    mp := λ e => Inl(e),
+                    mpr := λ d => match d {
+                        Inl(e) => e,
+                        Inr(d2) => match d2 {
+                            Inl(p) => trans(p.left, trans(eq, sym(p.right))),
+                            Inr(p) => trans(p.left, trans(sym(eq), sym(p.right))),
+                        },
+                    }),
+            );
+            j(sym(st_eq), λ s _ => LinkSpec(n, parent, rank, comps, ra, rb, s), sp)
+        },
+        λ b0 => {
+            let ne: (ra ≠ rb) = ra.ne_of_same(rb, b0);
+            bool_cases((rka + 1).leb(rkb),
+                λ b1 => {
+                    let lt: (rka < rkb) = (rka + 1).le_of_leb(rkb, b1);
+                    let st_eq: (uf_link(parent, rank, comps, ra, rb) = UfState(set_at(parent, ra, rb), rank, comps - 1)) =
+                        uf_link_eval(parent, rank, comps, ra, rb, False, True, (rkb + 1).leb(rka), b0, b1, refl);
+                    let lv = link_lt_valid(n, parent, rank, comps, ra, rb, v, hra, hrb, ra_fixed, lt);
+                    let sp: LinkSpec(n, parent, rank, comps, ra, rb, UfState(set_at(parent, ra, rb), rank, comps - 1)) = LinkSpec(
+                        valid := lv.left,
+                        comps_same := λ e => false_elim(ne(e)),
+                        comps_diff := λ _ => lv.right,
+                        root_iff := λ x y hx hy => {
+                            let lx = link_one_root(n, parent, rank, rank, comps, comps - 1, ra, rb, v, lv.left, hra, hrb, ne, ra_fixed, rb_fixed, x, hx);
+                            let ly = link_one_root(n, parent, rank, rank, comps, comps - 1, ra, rb, v, lv.left, hra, hrb, ne, ra_fixed, rb_fixed, y, hy);
+                            merge_roots_iff(
+                                uf_root(n, parent, rank, x), uf_root(n, parent, rank, y),
+                                uf_root(n, set_at(parent, ra, rb), rank, x), uf_root(n, set_at(parent, ra, rb), rank, y),
+                                ra, rb, ne, lx.left, lx.right, ly.left, ly.right)
+                        },
+                    );
+                    j(sym(st_eq), λ s _ => LinkSpec(n, parent, rank, comps, ra, rb, s), sp)
+                },
+                λ b1 => bool_cases((rkb + 1).leb(rka),
+                    λ b2 => {
+                        let lt: (rkb < rka) = (rkb + 1).le_of_leb(rka, b2);
+                        let rb_ne_ra: (rb ≠ ra) = λ e => ne(sym(e));
+                        let st_eq: (uf_link(parent, rank, comps, ra, rb) = UfState(set_at(parent, rb, ra), rank, comps - 1)) =
+                            uf_link_eval(parent, rank, comps, ra, rb, False, False, True, b0, b1, b2);
+                        let lv = link_lt_valid(n, parent, rank, comps, rb, ra, v, hrb, hra, rb_fixed, lt);
+                        let sp: LinkSpec(n, parent, rank, comps, ra, rb, UfState(set_at(parent, rb, ra), rank, comps - 1)) = LinkSpec(
+                            valid := lv.left,
+                            comps_same := λ e => false_elim(ne(e)),
+                            comps_diff := λ _ => lv.right,
+                            root_iff := λ x y hx hy => {
+                                let lx = link_one_root(n, parent, rank, rank, comps, comps - 1, rb, ra, v, lv.left, hrb, hra, rb_ne_ra, rb_fixed, ra_fixed, x, hx);
+                                let ly = link_one_root(n, parent, rank, rank, comps, comps - 1, rb, ra, v, lv.left, hrb, hra, rb_ne_ra, rb_fixed, ra_fixed, y, hy);
+                                let m = merge_roots_iff(
+                                    uf_root(n, parent, rank, x), uf_root(n, parent, rank, y),
+                                    uf_root(n, set_at(parent, rb, ra), rank, x), uf_root(n, set_at(parent, rb, ra), rank, y),
+                                    rb, ra, rb_ne_ra, lx.left, lx.right, ly.left, ly.right);
+                                iff_trans(m, Iff(
+                                    mp := λ d => match d { Inl(e) => Inl(e), Inr(d2) => match d2 { Inl(p) => Inr(Inr(p)), Inr(p) => Inr(Inl(p)) } },
+                                    mpr := λ d => match d { Inl(e) => Inl(e), Inr(d2) => match d2 { Inl(p) => Inr(Inr(p)), Inr(p) => Inr(Inl(p)) } }))
+                            },
+                        );
+                        j(sym(st_eq), λ s _ => LinkSpec(n, parent, rank, comps, ra, rb, s), sp)
+                    },
+                    λ b2 => {
+                        let n1: ¬(rka < rkb) = (rka + 1).not_le_of_leb(rkb, b1);
+                        let n2: ¬(rkb < rka) = (rkb + 1).not_le_of_leb(rka, b2);
+                        let rk_eq: (rka = rkb) = { omega };
+                        let r2 = set_at(rank, rb, rkb + 1);
+                        let st_eq: (uf_link(parent, rank, comps, ra, rb) = UfState(set_at(parent, ra, rb), r2, comps - 1)) =
+                            uf_link_eval(parent, rank, comps, ra, rb, False, False, False, b0, b1, b2);
+                        let lv = link_eq_valid(n, parent, rank, comps, ra, rb, v, hra, hrb, ne, ra_fixed, rb_fixed, rk_eq);
+                        let sp: LinkSpec(n, parent, rank, comps, ra, rb, UfState(set_at(parent, ra, rb), r2, comps - 1)) = LinkSpec(
+                            valid := lv.left,
+                            comps_same := λ e => false_elim(ne(e)),
+                            comps_diff := λ _ => lv.right,
+                            root_iff := λ x y hx hy => {
+                                let lx = link_one_root(n, parent, rank, r2, comps, comps - 1, ra, rb, v, lv.left, hra, hrb, ne, ra_fixed, rb_fixed, x, hx);
+                                let ly = link_one_root(n, parent, rank, r2, comps, comps - 1, ra, rb, v, lv.left, hra, hrb, ne, ra_fixed, rb_fixed, y, hy);
+                                merge_roots_iff(
+                                    uf_root(n, parent, rank, x), uf_root(n, parent, rank, y),
+                                    uf_root(n, set_at(parent, ra, rb), r2, x), uf_root(n, set_at(parent, ra, rb), r2, y),
+                                    ra, rb, ne, lx.left, lx.right, ly.left, ly.right)
+                            },
+                        );
+                        j(sym(st_eq), λ s _ => LinkSpec(n, parent, rank, comps, ra, rb, s), sp)
+                    }))
+        })
+}
+
+// ===========================================================================
+// 7. Dynamic element growth (`push`) helpers
+
+theorem uf_push_valid(n: Nat, parent, rank: List<Nat>, comps: Nat,
+    v: UfValid(n, parent, rank, comps)):
+    UfValid(n + 1, parent ++ [n], rank ++ [0], comps + 1) {
+    let p_len: ((parent ++ [n]).len() = n + 1) = trans(parent.len_append([n]), cong_fn(λ l => l + 1, v.parent_len));
+    let r_len: ((rank ++ [0]).len() = n + 1) = trans(rank.len_append([0]), cong_fn(λ l => l + 1, v.rank_len));
+    let last_p: (at0(parent ++ [n], n) = n) = j(v.parent_len, λ l _ => at0(parent ++ [n], l) = n, at0_snoc_last(parent, n));
+    let ib: ((i: Nat) → i < n + 1 → at0(parent ++ [n], i) < n + 1) = λ i hi =>
+        match i.eq_dec(n) {
+            Inl(eq) => {
+                let e: (at0(parent ++ [n], i) = n) = j(sym(eq), λ z _ => at0(parent ++ [n], z) = n, last_p);
+                omega
+            },
+            Inr(ne) => {
+                let i_lt_n: (i < n) = { omega };
+                let e = at0_snoc_lt(parent, n, i, j(sym(v.parent_len), λ l _ => i < l, i_lt_n));
+                let _b = v.in_bounds(i, i_lt_n);
+                omega
+            },
+        };
+    let ra: ((i: Nat) → i < n + 1 → at0(parent ++ [n], i) = i ∨ at0(rank ++ [0], i) < at0(rank ++ [0], at0(parent ++ [n], i))) =
+        λ i hi => match i.eq_dec(n) {
+            Inl(eq) => Inl(j(sym(eq), λ z _ => at0(parent ++ [n], z) = z, last_p)),
+            Inr(ne) => {
+                let i_lt_n: (i < n) = { omega };
+                let ep = at0_snoc_lt(parent, n, i, j(sym(v.parent_len), λ l _ => i < l, i_lt_n));
+                let er = at0_snoc_lt(rank, 0, i, j(sym(v.rank_len), λ l _ => i < l, i_lt_n));
+                let pb = v.in_bounds(i, i_lt_n);
+                let erp = at0_snoc_lt(rank, 0, at0(parent, i), j(sym(v.rank_len), λ l _ => at0(parent, i) < l, pb));
+                match v.rank_asc(i, i_lt_n) {
+                    Inl(eq) => Inl(trans(ep, eq)),
+                    Inr(lt) => {
+                        let lt2: (at0(rank ++ [0], i) < at0(rank ++ [0], at0(parent, i))) = { omega };
+                        Inr(j(sym(ep), λ w _ => at0(rank ++ [0], i) < at0(rank ++ [0], w), lt2))
+                    },
+                }
+            },
+        };
+    let ce: (comps + 1 = count_roots_below(parent ++ [n], n + 1)) =
+        trans(cong_fn(λ k => k + 1, v.comps_eq), sym(count_roots_below_snoc_root(parent, n, v.parent_len)));
+    UfValid(parent_len := p_len, rank_len := r_len, in_bounds := ib, rank_asc := ra, comps_eq := ce)
+}
+
+theorem uf_push_root_old(n: Nat, parent, rank: List<Nat>, comps: Nat,
+    v: UfValid(n, parent, rank, comps), y: Nat, hy: y < n):
+    uf_root(n + 1, parent ++ [n], rank ++ [0], y) = uf_root(n, parent, rank, y) {
+    induct uf_root(n, parent, rank, y) {
+        True => {
+            let parts = uf_step_ok_parts(n, parent, rank, y, h);
+            let py = at0(parent, y);
+            let ep = at0_snoc_lt(parent, n, y, j(sym(v.parent_len), λ l _ => y < l, hy));
+            let er = at0_snoc_lt(rank, 0, y, j(sym(v.rank_len), λ l _ => y < l, hy));
+            let erp = at0_snoc_lt(rank, 0, py, j(sym(v.rank_len), λ l _ => py < l, parts.left));
+            let hp2: (at0(parent ++ [n], y) < n + 1) = { let _b = parts.left; omega };
+            let lt2: (at0(rank ++ [0], y) < at0(rank ++ [0], at0(parent ++ [n], y))) = {
+                let _lt = parts.right.left;
+                let lt_py: (at0(rank ++ [0], y) < at0(rank ++ [0], py)) = { omega };
+                j(sym(ep), λ w _ => at0(rank ++ [0], y) < at0(rank ++ [0], w), lt_py)
+            };
+            let s1 = uf_root_step(n + 1, parent ++ [n], rank ++ [0], y, hp2, lt2);
+            trans(s1, trans(cong_fn(λ w => uf_root(n + 1, parent ++ [n], rank ++ [0], w), ep), ih(parts.left)))
+        },
+        False => {
+            let fixed = uf_step_ok_false_implies_fixed(n, parent, rank, comps, y, v, hy, h);
+            let ep = at0_snoc_lt(parent, n, y, j(sym(v.parent_len), λ l _ => y < l, hy));
+            uf_root_fixed(n + 1, parent ++ [n], rank ++ [0], y, trans(ep, fixed))
+        },
+    }
+}
+
+theorem uf_push_root_fresh(n: Nat, parent, rank: List<Nat>, comps: Nat,
+    v: UfValid(n, parent, rank, comps)):
+    uf_root(n + 1, parent ++ [n], rank ++ [0], n) = n {
+    let last_p: (at0(parent ++ [n], n) = n) = j(v.parent_len, λ l _ => at0(parent ++ [n], l) = n, at0_snoc_last(parent, n));
+    uf_root_fixed(n + 1, parent ++ [n], rank ++ [0], n, last_p)
+}
+
+// ===========================================================================
+// 8. Verified `UnionFind` record and core operations
+
+record UnionFind {
+    n: Nat,
+    parent: List<Nat>,
+    rank: List<Nat>,
+    comps: Nat,
+    ok: ∥UfValid(n, parent, rank, comps)∥,
+}
+
+fn UnionFind::valid(self uf: UnionFind) → UfValid(uf.n, uf.parent, uf.rank, uf.comps) {
+    uf.ok.recover_with(uf_valid_dec(uf.n, uf.parent, uf.rank, uf.comps))
+}
+
+fn UnionFind::new(n: Nat) → UnionFind {
+    let parent = List::count_from(0, n);
+    let rank = List::replicate(0, n);
+    UnionFind(n, parent, rank, n, squash(UfValid(
+        parent_len := List::len_count_from(0, n),
+        rank_len := List::len_replicate(0, n),
+        in_bounds := λ i hi => j(sym(at0_count_from_zero(n, i, hi)), λ x _ => x < n, hi),
+        rank_asc := λ i hi => Inl(at0_count_from_zero(n, i, hi)),
+        comps_eq := sym(count_roots_below_id(parent, n, λ i hi => at0_count_from_zero(n, i, hi))),
+    )))
+}
+
+fn UnionFind::empty() → UnionFind {
+    UnionFind::new(0)
+}
+
+fn UnionFind::len(self uf: UnionFind) → Nat {
+    uf.n
+}
+
+fn UnionFind::components(self uf: UnionFind) → Nat {
+    uf.comps
+}
+
+// Pure canonical root query (no mutation, proof-irrelevant in `inside`).
+fn UnionFind::find(self uf: UnionFind, x: Nat, inside: ∥x < uf.len()∥ := known) → Nat {
+    let _ = inside;
+    uf_root(uf.n, uf.parent, uf.rank, x)
+}
+
+// Single-pass full path-compressing find: returns `(compressed_uf, root)`.
+fn UnionFind::find_compress(self uf: UnionFind, x: Nat, inside: ∥x < uf.len()∥ := known) → Pair<UnionFind, Nat> {
+    let res = uf_compress(uf.n, uf.parent, uf.rank, x);
+    let uf2 = UnionFind(uf.n, res.fst, uf.rank, uf.comps, {
+        let v <- uf.ok;
+        let hx <- inside;
+        squash(uf_compress_spec(uf.n, uf.parent, uf.rank, uf.comps, x, v, hx).valid)
+    });
+    Pair(uf2, res.snd)
+}
+
+// Semantic equivalence relation induced by the forest.
+fn UnionFind::Equiv(self uf: UnionFind, a, b: Nat) → Type {
+    a < uf.n ∧ b < uf.n ∧ uf_root(uf.n, uf.parent, uf.rank, a) = uf_root(uf.n, uf.parent, uf.rank, b)
+}
+
+// Boolean connectivity decision reflecting `Equiv`.
+fn UnionFind::connected(self uf: UnionFind, a, b: Nat,
+    ha: ∥a < uf.len()∥ := known, hb: ∥b < uf.len()∥ := known) → Bool {
+    uf.find(a, inside := ha).same(uf.find(b, inside := hb))
+}
+
+// Union-by-rank with full path compression on both operands.
+fn UnionFind::union(self uf: UnionFind, a, b: Nat,
+    ha: ∥a < uf.len()∥ := known, hb: ∥b < uf.len()∥ := known) → UnionFind {
+    let p1 = uf_compress(uf.n, uf.parent, uf.rank, a);
+    let p2 = uf_compress(uf.n, p1.fst, uf.rank, b);
+    let st = uf_link(p2.fst, uf.rank, uf.comps, p1.snd, p2.snd);
+    UnionFind(uf.n, st.parent, st.rank, st.comps, {
+        let v <- uf.ok;
+        let h_a <- ha;
+        let h_b <- hb;
+        let c1 = uf_compress_spec(uf.n, uf.parent, uf.rank, uf.comps, a, v, h_a);
+        let c2 = uf_compress_spec(uf.n, p1.fst, uf.rank, uf.comps, b, c1.valid, h_b);
+        let spa = uf_root_spec(uf.n, uf.parent, uf.rank, uf.comps, a, v, h_a);
+        let spb = uf_root_spec(uf.n, p1.fst, uf.rank, uf.comps, b, c1.valid, h_b);
+        let hra: (p1.snd < uf.n) = j(sym(c1.root_eq), λ z _ => z < uf.n, spa.left);
+        let hrb: (p2.snd < uf.n) = j(sym(c2.root_eq), λ z _ => z < uf.n, spb.left);
+        let ra_f0: (at0(uf.parent, p1.snd) = p1.snd) = j(sym(c1.root_eq), λ z _ => at0(uf.parent, z) = z, spa.right.left);
+        let ra_f1: (at0(p1.fst, p1.snd) = p1.snd) = (c1.same_roots(p1.snd, hra)).mpr(ra_f0);
+        let ra_f2: (at0(p2.fst, p1.snd) = p1.snd) = (c2.same_roots(p1.snd, hra)).mpr(ra_f1);
+        let rb_f1: (at0(p1.fst, p2.snd) = p2.snd) = j(sym(c2.root_eq), λ z _ => at0(p1.fst, z) = z, spb.right.left);
+        let rb_f2: (at0(p2.fst, p2.snd) = p2.snd) = (c2.same_roots(p2.snd, hrb)).mpr(rb_f1);
+        squash(uf_link_spec(uf.n, p2.fst, uf.rank, uf.comps, p1.snd, p2.snd, c2.valid, hra, hrb, ra_f2, rb_f2).valid)
+    })
+}
+
+// Dynamic `make_set`: appends fresh singleton `uf.n` and returns `(uf', uf.n)`.
+fn UnionFind::push(self uf: UnionFind) → Pair<UnionFind, Nat> {
+    let uf2 = UnionFind(uf.n + 1, uf.parent ++ [uf.n], uf.rank ++ [0], uf.comps + 1, {
+        let v <- uf.ok;
+        squash(uf_push_valid(uf.n, uf.parent, uf.rank, uf.comps, v))
+    });
+    Pair(uf2, uf.n)
+}
+
+// ===========================================================================
+// 9. Equivalence-relation & complete specification theorems
+
+theorem UnionFind::components_le_len(uf: UnionFind): uf.components() <= uf.len() {
+    let v = uf.valid();
+    j(sym(v.comps_eq), λ k _ => k <= uf.n, count_roots_below_le(uf.parent, uf.n))
+}
+
+theorem UnionFind::equiv_refl(uf: UnionFind, a: Nat, ha: a < uf.len()): uf.Equiv(a, a) {
+    And(ha, And(ha, refl))
+}
+
+theorem UnionFind::equiv_sym(uf: UnionFind, a, b: Nat, h: uf.Equiv(a, b)): uf.Equiv(b, a) {
+    And(h.right.left, And(h.left, sym(h.right.right)))
+}
+
+theorem UnionFind::equiv_trans(uf: UnionFind, a, b, c: Nat,
+    h1: uf.Equiv(a, b), h2: uf.Equiv(b, c)): uf.Equiv(a, c) {
+    And(h1.left, And(h2.right.left, trans(h1.right.right, h2.right.right)))
+}
+
+theorem UnionFind::find_lt(uf: UnionFind, x: Nat, inside: ∥x < uf.len()∥):
+    uf.find(x, inside := inside) < uf.len() {
+    let v = uf.valid();
+    let hx: (x < uf.n) = inside.recover_with(Nat::le_dec(x + 1, uf.n));
+    uf_root_spec(uf.n, uf.parent, uf.rank, uf.comps, x, v, hx).left
+}
+
+theorem UnionFind::find_is_root(uf: UnionFind, x: Nat, inside: ∥x < uf.len()∥):
+    at0(uf.parent, uf.find(x, inside := inside)) = uf.find(x, inside := inside) {
+    let v = uf.valid();
+    let hx: (x < uf.n) = inside.recover_with(Nat::le_dec(x + 1, uf.n));
+    uf_root_spec(uf.n, uf.parent, uf.rank, uf.comps, x, v, hx).right.left
+}
+
+theorem UnionFind::find_idempotent(uf: UnionFind, x: Nat, inside: ∥x < uf.len()∥,
+    r_in: ∥uf.find(x, inside := inside) < uf.len()∥):
+    uf.find(uf.find(x, inside := inside), inside := r_in) = uf.find(x, inside := inside) {
+    let v = uf.valid();
+    let hx: (x < uf.n) = inside.recover_with(Nat::le_dec(x + 1, uf.n));
+    uf_root_idempotent(uf.n, uf.parent, uf.rank, uf.comps, x, v, hx)
+}
+
+theorem UnionFind::find_eq_iff_equiv(uf: UnionFind, a, b: Nat,
+    ha: ∥a < uf.len()∥, hb: ∥b < uf.len()∥):
+    uf.find(a, inside := ha) = uf.find(b, inside := hb) ↔ uf.Equiv(a, b) {
+    let h_a: (a < uf.n) = ha.recover_with(Nat::le_dec(a + 1, uf.n));
+    let h_b: (b < uf.n) = hb.recover_with(Nat::le_dec(b + 1, uf.n));
+    Iff(mp := λ eq => And(h_a, And(h_b, eq)), mpr := λ e => e.right.right)
+}
+
+theorem UnionFind::connected_reflects(uf: UnionFind, a, b: Nat,
+    ha: ∥a < uf.len()∥, hb: ∥b < uf.len()∥):
+    Reflects(uf.Equiv(a, b), uf.connected(a, b, ha := ha, hb := hb)) {
+    let h_a: (a < uf.n) = ha.recover_with(Nat::le_dec(a + 1, uf.n));
+    let h_b: (b < uf.n) = hb.recover_with(Nat::le_dec(b + 1, uf.n));
+    let ra = uf.find(a, inside := ha);
+    let rb = uf.find(b, inside := hb);
+    And(
+        λ ht => And(h_a, And(h_b, ra.same_sound(rb, ht))),
+        λ hf => λ eqv => ra.ne_of_same(rb, hf, eqv.right.right),
+    )
+}
+
+// --- `new` / `empty` specifications ---
+
+theorem UnionFind::empty_len(): UnionFind::empty().len() = 0 { refl }
+theorem UnionFind::empty_components(): UnionFind::empty().components() = 0 { refl }
+
+theorem UnionFind::new_len(n: Nat): UnionFind::new(n).len() = n { refl }
+theorem UnionFind::new_components(n: Nat): UnionFind::new(n).components() = n { refl }
+
+theorem UnionFind::new_find(n, x: Nat, inside: ∥x < UnionFind::new(n).len()∥):
+    UnionFind::new(n).find(x, inside := inside) = x {
+    let hx: (x < n) = inside.recover_with(Nat::le_dec(x + 1, n));
+    uf_root_fixed(n, List::count_from(0, n), List::replicate(0, n), x, at0_count_from_zero(n, x, hx))
+}
+
+theorem UnionFind::new_equiv_iff(n, a, b: Nat, ha: a < n, hb: b < n):
+    UnionFind::new(n).Equiv(a, b) ↔ a = b {
+    let fa = UnionFind::new_find(n, a, squash(ha));
+    let fb = UnionFind::new_find(n, b, squash(hb));
+    Iff(
+        mp := λ e => trans(sym(fa), trans(e.right.right, fb)),
+        mpr := λ eq => And(ha, And(hb, trans(fa, trans(eq, sym(fb))))),
+    )
+}
+
+// --- `find_compress` specifications ---
+
+theorem UnionFind::find_compress_len(uf: UnionFind, x: Nat, inside: ∥x < uf.len()∥):
+    uf.find_compress(x, inside := inside).fst.len() = uf.len() { refl }
+
+theorem UnionFind::find_compress_components(uf: UnionFind, x: Nat, inside: ∥x < uf.len()∥):
+    uf.find_compress(x, inside := inside).fst.components() = uf.components() { refl }
+
+theorem UnionFind::find_compress_root(uf: UnionFind, x: Nat, inside: ∥x < uf.len()∥):
+    uf.find_compress(x, inside := inside).snd = uf.find(x, inside := inside) {
+    let v = uf.valid();
+    let hx: (x < uf.n) = inside.recover_with(Nat::le_dec(x + 1, uf.n));
+    uf_compress_spec(uf.n, uf.parent, uf.rank, uf.comps, x, v, hx).root_eq
+}
+
+theorem UnionFind::find_compress_direct(uf: UnionFind, x: Nat, inside: ∥x < uf.len()∥):
+    at0(uf.find_compress(x, inside := inside).fst.parent, x) = uf.find(x, inside := inside) {
+    let v = uf.valid();
+    let hx: (x < uf.n) = inside.recover_with(Nat::le_dec(x + 1, uf.n));
+    let sp = uf_compress_spec(uf.n, uf.parent, uf.rank, uf.comps, x, v, hx);
+    trans(sp.direct, sp.root_eq)
+}
+
+theorem UnionFind::find_compress_find(uf: UnionFind, x, y: Nat,
+    hx: ∥x < uf.len()∥,
+    hy1: ∥y < uf.find_compress(x, inside := hx).fst.len()∥,
+    hy2: ∥y < uf.len()∥):
+    uf.find_compress(x, inside := hx).fst.find(y, inside := hy1) = uf.find(y, inside := hy2) {
+    let v = uf.valid();
+    let h_x: (x < uf.n) = hx.recover_with(Nat::le_dec(x + 1, uf.n));
+    let h_y: (y < uf.n) = hy2.recover_with(Nat::le_dec(y + 1, uf.n));
+    uf_compress_spec(uf.n, uf.parent, uf.rank, uf.comps, x, v, h_x).preserves_root(y, h_y)
+}
+
+theorem UnionFind::find_compress_equiv_iff(uf: UnionFind, x: Nat, inside: ∥x < uf.len()∥, a, b: Nat):
+    uf.find_compress(x, inside := inside).fst.Equiv(a, b) ↔ uf.Equiv(a, b) {
+    let v = uf.valid();
+    let hx: (x < uf.n) = inside.recover_with(Nat::le_dec(x + 1, uf.n));
+    let sp = uf_compress_spec(uf.n, uf.parent, uf.rank, uf.comps, x, v, hx);
+    Iff(
+        mp := λ e => And(e.left, And(e.right.left,
+            trans(sym(sp.preserves_root(a, e.left)), trans(e.right.right, sp.preserves_root(b, e.right.left))))),
+        mpr := λ e => And(e.left, And(e.right.left,
+            trans(sp.preserves_root(a, e.left), trans(e.right.right, sym(sp.preserves_root(b, e.right.left)))))),
+    )
+}
+
+// --- `union` specifications ---
+
+theorem UnionFind::union_len(uf: UnionFind, a, b: Nat,
+    ha: ∥a < uf.len()∥, hb: ∥b < uf.len()∥):
+    uf.union(a, b, ha := ha, hb := hb).len() = uf.len() { refl }
+
+theorem UnionFind::union_equiv_iff(uf: UnionFind, a, b: Nat,
+    ha: ∥a < uf.len()∥, hb: ∥b < uf.len()∥, x, y: Nat):
+    uf.union(a, b, ha := ha, hb := hb).Equiv(x, y) ↔
+        uf.Equiv(x, y) ∨ (uf.Equiv(x, a) ∧ uf.Equiv(y, b)) ∨ (uf.Equiv(x, b) ∧ uf.Equiv(y, a)) {
+    let v = uf.valid();
+    let h_a: (a < uf.n) = ha.recover_with(Nat::le_dec(a + 1, uf.n));
+    let h_b: (b < uf.n) = hb.recover_with(Nat::le_dec(b + 1, uf.n));
+    let p1 = uf_compress(uf.n, uf.parent, uf.rank, a);
+    let p2 = uf_compress(uf.n, p1.fst, uf.rank, b);
+    let c1 = uf_compress_spec(uf.n, uf.parent, uf.rank, uf.comps, a, v, h_a);
+    let c2 = uf_compress_spec(uf.n, p1.fst, uf.rank, uf.comps, b, c1.valid, h_b);
+    let spa = uf_root_spec(uf.n, uf.parent, uf.rank, uf.comps, a, v, h_a);
+    let spb = uf_root_spec(uf.n, p1.fst, uf.rank, uf.comps, b, c1.valid, h_b);
+    let hra: (p1.snd < uf.n) = j(sym(c1.root_eq), λ z _ => z < uf.n, spa.left);
+    let hrb: (p2.snd < uf.n) = j(sym(c2.root_eq), λ z _ => z < uf.n, spb.left);
+    let ra_f0: (at0(uf.parent, p1.snd) = p1.snd) = j(sym(c1.root_eq), λ z _ => at0(uf.parent, z) = z, spa.right.left);
+    let ra_f2: (at0(p2.fst, p1.snd) = p1.snd) = (c2.same_roots(p1.snd, hra)).mpr((c1.same_roots(p1.snd, hra)).mpr(ra_f0));
+    let rb_f2: (at0(p2.fst, p2.snd) = p2.snd) = (c2.same_roots(p2.snd, hrb)).mpr(j(sym(c2.root_eq), λ z _ => at0(p1.fst, z) = z, spb.right.left));
+    let ls = uf_link_spec(uf.n, p2.fst, uf.rank, uf.comps, p1.snd, p2.snd, c2.valid, hra, hrb, ra_f2, rb_f2);
+    let ra_orig: (p1.snd = uf_root(uf.n, uf.parent, uf.rank, a)) = c1.root_eq;
+    let rb_orig: (p2.snd = uf_root(uf.n, uf.parent, uf.rank, b)) = trans(c2.root_eq, c1.preserves_root(b, h_b));
+    let p2_root: ((z: Nat) → z < uf.n → uf_root(uf.n, p2.fst, uf.rank, z) = uf_root(uf.n, uf.parent, uf.rank, z)) =
+        λ z hz => trans(c2.preserves_root(z, hz), c1.preserves_root(z, hz));
+    Iff(
+        mp := λ e => {
+            let hx = e.left;
+            let hy = e.right.left;
+            let rx = p2_root(x, hx);
+            let ry = p2_root(y, hy);
+            match (ls.root_iff(x, y, hx, hy)).mp(e.right.right) {
+                Inl(eq) => Inl(And(hx, And(hy, trans(sym(rx), trans(eq, ry))))),
+                Inr(d2) => match d2 {
+                    Inl(p) => Inr(Inl(And(
+                        And(hx, And(h_a, trans(sym(rx), trans(p.left, ra_orig)))),
+                        And(hy, And(h_b, trans(sym(ry), trans(p.right, rb_orig)))),
+                    ))),
+                    Inr(p) => Inr(Inr(And(
+                        And(hx, And(h_b, trans(sym(rx), trans(p.left, rb_orig)))),
+                        And(hy, And(h_a, trans(sym(ry), trans(p.right, ra_orig)))),
+                    ))),
+                },
+            }
+        },
+        mpr := λ d => match d {
+            Inl(e) => {
+                let hx = e.left;
+                let hy = e.right.left;
+                let rx = p2_root(x, hx);
+                let ry = p2_root(y, hy);
+                And(hx, And(hy, (ls.root_iff(x, y, hx, hy)).mpr(Inl(trans(rx, trans(e.right.right, sym(ry)))))))
+            },
+            Inr(d2) => match d2 {
+                Inl(p) => {
+                    let hx = p.left.left;
+                    let hy = p.right.left;
+                    let rx = p2_root(x, hx);
+                    let ry = p2_root(y, hy);
+                    And(hx, And(hy, (ls.root_iff(x, y, hx, hy)).mpr(Inr(Inl(And(
+                        trans(rx, trans(p.left.right.right, sym(ra_orig))),
+                        trans(ry, trans(p.right.right.right, sym(rb_orig))),
+                    ))))))
+                },
+                Inr(p) => {
+                    let hx = p.left.left;
+                    let hy = p.right.left;
+                    let rx = p2_root(x, hx);
+                    let ry = p2_root(y, hy);
+                    And(hx, And(hy, (ls.root_iff(x, y, hx, hy)).mpr(Inr(Inr(And(
+                        trans(rx, trans(p.left.right.right, sym(rb_orig))),
+                        trans(ry, trans(p.right.right.right, sym(ra_orig))),
+                    ))))))
+                },
+            },
+        },
+    )
+}
+
+theorem UnionFind::union_equiv_same(uf: UnionFind, a, b: Nat,
+    ha: ∥a < uf.len()∥, hb: ∥b < uf.len()∥):
+    uf.union(a, b, ha := ha, hb := hb).Equiv(a, b) {
+    let h_a: (a < uf.n) = ha.recover_with(Nat::le_dec(a + 1, uf.n));
+    let h_b: (b < uf.n) = hb.recover_with(Nat::le_dec(b + 1, uf.n));
+    (UnionFind::union_equiv_iff(uf, a, b, ha, hb, a, b)).mpr(
+        Inr(Inl(And(UnionFind::equiv_refl(uf, a, h_a), UnionFind::equiv_refl(uf, b, h_b)))))
+}
+
+theorem UnionFind::union_components_same(uf: UnionFind, a, b: Nat,
+    ha: ∥a < uf.len()∥, hb: ∥b < uf.len()∥, eqv: uf.Equiv(a, b)):
+    uf.union(a, b, ha := ha, hb := hb).components() = uf.components() {
+    let v = uf.valid();
+    let h_a = eqv.left;
+    let h_b = eqv.right.left;
+    let p1 = uf_compress(uf.n, uf.parent, uf.rank, a);
+    let p2 = uf_compress(uf.n, p1.fst, uf.rank, b);
+    let c1 = uf_compress_spec(uf.n, uf.parent, uf.rank, uf.comps, a, v, h_a);
+    let c2 = uf_compress_spec(uf.n, p1.fst, uf.rank, uf.comps, b, c1.valid, h_b);
+    let spa = uf_root_spec(uf.n, uf.parent, uf.rank, uf.comps, a, v, h_a);
+    let spb = uf_root_spec(uf.n, p1.fst, uf.rank, uf.comps, b, c1.valid, h_b);
+    let hra: (p1.snd < uf.n) = j(sym(c1.root_eq), λ z _ => z < uf.n, spa.left);
+    let hrb: (p2.snd < uf.n) = j(sym(c2.root_eq), λ z _ => z < uf.n, spb.left);
+    let ra_f0: (at0(uf.parent, p1.snd) = p1.snd) = j(sym(c1.root_eq), λ z _ => at0(uf.parent, z) = z, spa.right.left);
+    let ra_f2: (at0(p2.fst, p1.snd) = p1.snd) = (c2.same_roots(p1.snd, hra)).mpr((c1.same_roots(p1.snd, hra)).mpr(ra_f0));
+    let rb_f2: (at0(p2.fst, p2.snd) = p2.snd) = (c2.same_roots(p2.snd, hrb)).mpr(j(sym(c2.root_eq), λ z _ => at0(p1.fst, z) = z, spb.right.left));
+    let ls = uf_link_spec(uf.n, p2.fst, uf.rank, uf.comps, p1.snd, p2.snd, c2.valid, hra, hrb, ra_f2, rb_f2);
+    let rb_orig: (p2.snd = uf_root(uf.n, uf.parent, uf.rank, b)) = trans(c2.root_eq, c1.preserves_root(b, h_b));
+    ls.comps_same(trans(c1.root_eq, trans(eqv.right.right, sym(rb_orig))))
+}
+
+theorem UnionFind::union_components_diff(uf: UnionFind, a, b: Nat,
+    ha: ∥a < uf.len()∥, hb: ∥b < uf.len()∥, neqv: ¬uf.Equiv(a, b)):
+    uf.union(a, b, ha := ha, hb := hb).components() + 1 = uf.components() {
+    let v = uf.valid();
+    let h_a: (a < uf.n) = ha.recover_with(Nat::le_dec(a + 1, uf.n));
+    let h_b: (b < uf.n) = hb.recover_with(Nat::le_dec(b + 1, uf.n));
+    let p1 = uf_compress(uf.n, uf.parent, uf.rank, a);
+    let p2 = uf_compress(uf.n, p1.fst, uf.rank, b);
+    let c1 = uf_compress_spec(uf.n, uf.parent, uf.rank, uf.comps, a, v, h_a);
+    let c2 = uf_compress_spec(uf.n, p1.fst, uf.rank, uf.comps, b, c1.valid, h_b);
+    let spa = uf_root_spec(uf.n, uf.parent, uf.rank, uf.comps, a, v, h_a);
+    let spb = uf_root_spec(uf.n, p1.fst, uf.rank, uf.comps, b, c1.valid, h_b);
+    let hra: (p1.snd < uf.n) = j(sym(c1.root_eq), λ z _ => z < uf.n, spa.left);
+    let hrb: (p2.snd < uf.n) = j(sym(c2.root_eq), λ z _ => z < uf.n, spb.left);
+    let ra_f0: (at0(uf.parent, p1.snd) = p1.snd) = j(sym(c1.root_eq), λ z _ => at0(uf.parent, z) = z, spa.right.left);
+    let ra_f2: (at0(p2.fst, p1.snd) = p1.snd) = (c2.same_roots(p1.snd, hra)).mpr((c1.same_roots(p1.snd, hra)).mpr(ra_f0));
+    let rb_f2: (at0(p2.fst, p2.snd) = p2.snd) = (c2.same_roots(p2.snd, hrb)).mpr(j(sym(c2.root_eq), λ z _ => at0(p1.fst, z) = z, spb.right.left));
+    let ls = uf_link_spec(uf.n, p2.fst, uf.rank, uf.comps, p1.snd, p2.snd, c2.valid, hra, hrb, ra_f2, rb_f2);
+    let rb_orig: (p2.snd = uf_root(uf.n, uf.parent, uf.rank, b)) = trans(c2.root_eq, c1.preserves_root(b, h_b));
+    let ne: (p1.snd ≠ p2.snd) = λ eq => neqv(And(h_a, And(h_b, trans(sym(c1.root_eq), trans(eq, rb_orig)))));
+    ls.comps_diff(ne)
+}
+
+theorem UnionFind::union_components_diff_sub(uf: UnionFind, a, b: Nat,
+    ha: ∥a < uf.len()∥, hb: ∥b < uf.len()∥, neqv: ¬uf.Equiv(a, b)):
+    uf.union(a, b, ha := ha, hb := hb).components() = uf.components() - 1 {
+    let h = UnionFind::union_components_diff(uf, a, b, ha, hb, neqv);
+    omega
+}
+
+// --- `push` specifications ---
+
+theorem UnionFind::push_len(uf: UnionFind): uf.push().fst.len() = uf.len() + 1 { refl }
+theorem UnionFind::push_components(uf: UnionFind): uf.push().fst.components() = uf.components() + 1 { refl }
+theorem UnionFind::push_id(uf: UnionFind): uf.push().snd = uf.len() { refl }
+
+theorem UnionFind::push_find_old(uf: UnionFind, x: Nat,
+    h1: ∥x < uf.push().fst.len()∥, h2: ∥x < uf.len()∥):
+    uf.push().fst.find(x, inside := h1) = uf.find(x, inside := h2) {
+    let v = uf.valid();
+    let hx: (x < uf.n) = h2.recover_with(Nat::le_dec(x + 1, uf.n));
+    uf_push_root_old(uf.n, uf.parent, uf.rank, uf.comps, v, x, hx)
+}
+
+theorem UnionFind::push_find_fresh(uf: UnionFind, h: ∥uf.push().snd < uf.push().fst.len()∥):
+    uf.push().fst.find(uf.push().snd, inside := h) = uf.push().snd {
+    let v = uf.valid();
+    uf_push_root_fresh(uf.n, uf.parent, uf.rank, uf.comps, v)
+}
+
+theorem UnionFind::push_equiv_old(uf: UnionFind, a, b: Nat, ha: a < uf.len(), hb: b < uf.len()):
+    uf.push().fst.Equiv(a, b) ↔ uf.Equiv(a, b) {
+    let v = uf.valid();
+    let ra = uf_push_root_old(uf.n, uf.parent, uf.rank, uf.comps, v, a, ha);
+    let rb = uf_push_root_old(uf.n, uf.parent, uf.rank, uf.comps, v, b, hb);
+    Iff(
+        mp := λ e => And(ha, And(hb, trans(sym(ra), trans(e.right.right, rb)))),
+        mpr := λ e => And({ omega }, And({ omega }, trans(ra, trans(e.right.right, sym(rb))))),
+    )
+}
+
+theorem UnionFind::push_equiv_fresh(uf: UnionFind, x: Nat):
+    uf.push().fst.Equiv(uf.push().snd, x) ↔ x = uf.push().snd {
+    let v = uf.valid();
+    let rf = uf_push_root_fresh(uf.n, uf.parent, uf.rank, uf.comps, v);
+    Iff(
+        mp := λ e => match x.eq_dec(uf.n) {
+            Inl(eq) => eq,
+            Inr(ne) => {
+                let hx: (x < uf.n) = { let _h = e.right.left; omega };
+                let rx_old = uf_push_root_old(uf.n, uf.parent, uf.rank, uf.comps, v, x, hx);
+                let spx = uf_root_spec(uf.n, uf.parent, uf.rank, uf.comps, x, v, hx);
+                let n_eq_rx: (uf.n = uf_root(uf.n, uf.parent, uf.rank, x)) = trans(sym(rf), trans(e.right.right, rx_old));
+                let _lt = spx.left;
+                false_elim({ omega })
+            },
+        },
+        mpr := λ eq => j(sym(eq), λ z _ => uf.push().fst.Equiv(uf.n, z),
+            UnionFind::equiv_refl(uf.push().fst, uf.n, { omega })),
+    )
+}
+
+// ===========================================================================
+// 10. `collection_api` instances and `cs_grind` rewrite rules
+
+instance Len<UnionFind> {
+    len := UnionFind::len,
+}
+
+instance HasKey<UnionFind, Nat> {
+    Has := λ uf x => x < uf.len(),
+}
+
+instance Emptiness<UnionFind> {
+    IsEmpty := λ uf => uf.len() = 0,
+}
+
+instance HasEmpty<UnionFind> {
+    IsEmpty := λ uf => uf.len() = 0,
+    empty := UnionFind::empty(),
+    empty_is_empty := refl,
+}
+
+register def union_find_new_rules: GrindRule = grind_rule(name_of(UnionFind::new), Rewrite, [
+    name_of(UnionFind::new_len),
+    name_of(UnionFind::new_components),
+    name_of(UnionFind::new_find),
+]);
+
+register def union_find_find_compress_rules: GrindRule = grind_rule(name_of(UnionFind::find_compress), Rewrite, [
+    name_of(UnionFind::find_compress_root),
+    name_of(UnionFind::find_compress_len),
+    name_of(UnionFind::find_compress_components),
+    name_of(UnionFind::find_compress_find),
+]);
+
+register def union_find_union_rules: GrindRule = grind_rule(name_of(UnionFind::union), Rewrite, [
+    name_of(UnionFind::union_len),
+    name_of(UnionFind::union_components_same),
+    name_of(UnionFind::union_components_diff),
+    name_of(UnionFind::union_components_diff_sub),
+]);
+
+register def union_find_push_rules: GrindRule = grind_rule(name_of(UnionFind::push), Rewrite, [
+    name_of(UnionFind::push_len),
+    name_of(UnionFind::push_components),
+    name_of(UnionFind::push_id),
+    name_of(UnionFind::push_find_old),
+    name_of(UnionFind::push_find_fresh),
+]);
