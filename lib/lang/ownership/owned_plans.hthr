@@ -29,7 +29,7 @@ fn owned_rules(entries: List<RuleEntry> := registered(RuleEntry)) → List<Rule>
 
 fn owned_merged(r: Routine, passes: List<LoopPass> := registered(LoopPass)) → Routine { r.merged_with(passes) }
 
-// Share both the word passes and replay when a short routine has
+// Share versioning, word passes and replay when a short routine has
 // a candidate too. The probe only chooses where to split the proof.
 fn stage_input(r: Routine, merge, large: Bool, passes: List<LoopPass> := registered(LoopPass),
     patches: List<WordPass> := registered(WordPass)) → Option<Routine> {
@@ -37,7 +37,7 @@ fn stage_input(r: Routine, merge, large: Bool, passes: List<LoopPass> := registe
         False => large.then(Some(r)),
         True => {
             let input = owned_merged(r, passes := passes);
-            (large || input.body.propose(patches).changed).then(Some(input))
+            (large || version_input(input.body).is_some() || input.body.propose(patches).changed).then(Some(input))
         },
     }
 }

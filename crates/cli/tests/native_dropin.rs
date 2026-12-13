@@ -285,15 +285,23 @@ fn levenshtein_minimum_and_native_byte_distances() {
     // One dispatch and two loop tests. Only the fallback still needs
     // the fused table guard. The fast arm must justify pruning it.
     let cert = std::fs::read_to_string(dir.join("masks_certificate.hthr")).unwrap();
-    assert_eq!(cert.matches("bytes_level::Branch(").count(), 4);
+    let branches = |prefix: &str| cert.lines().filter(|line|
+        line.starts_with(prefix) && line.contains("bytes_level::Branch(")
+    ).count();
+    assert_eq!(branches("fn levenshtein_masks_input_k"), 2);
+    assert_eq!(branches("fn levenshtein_masks_k"), 4);
     assert_eq!(cert.matches("Edit::PruneBy(").count(), 1);
+    // Both schemas use one replay per optimized loop, including the
+    // versioned builder when it appears inside distance.
+    for (name, shared) in [("masks", 1), ("scan", 1), ("distance", 2)] {
+        let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
+        assert_eq!(cert.matches("owned_plans::replay_words(").count(), shared, "{name}");
+        assert_eq!(cert.matches("place_replay_one_of(").count(), 2 * shared, "{name}");
+    }
     // Stable library slots (function_ir_rules::library). Require both
     // rewrites in the certified loop, including the one inside distance.
     for name in ["scan", "distance"] {
         let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
-        // One proof of the word passes and rule replay, used by both schemas.
-        assert_eq!(cert.matches("owned_plans::replay_words(").count(), 1, "{name}");
-        assert_eq!(cert.matches("place_replay_one_of(").count(), 2, "{name}");
         for (slot, rule) in [(46, "xor_or_mask"), (47, "masked_add_carries")] {
             assert!(cert.contains(&format!("Edit::Rule({slot},")), "{name} did not use {rule}");
         }
