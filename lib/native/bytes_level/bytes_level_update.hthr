@@ -1,0 +1,168 @@
+// A checked selection for a word-sized indexed load, OR and store.
+import bytes_memory;
+import bytes_level;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir;
+import function_ir_state;
+import function_ir_lower;
+import function_ir_lower_structured;
+import function_ir_lower_reads;
+import function_ir_lower_calls;
+import x86_64;
+import x86_64_data_read;
+import x86_64_layout;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack_runs;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import omega;
+import bytes_level_lower;
+import function_ir_operation;
+import derive;
+generate decidable_eq(Operation);
+generate decidable_eq(Node);
+generate decidable_eq(Instr);
+
+record UpdateIds {
+    base: Nat, index: Nat, source: Nat,
+    scale: Nat, ptr: Nat, loaded: Nat, copy: Nat, word: Nat, again: Nat, target: Nat,
+}
+
+fn UpdateIds::prefix(self u: UpdateIds, tail: List<Instr>) → List<Instr> {
+    [Compute(ShiftLeft(64, u.scale, u.index, 3)), Offset(u.ptr, u.base, u.scale), Load(8, 64, u.loaded, u.ptr),
+        Compute(Move(64, u.copy, u.loaded)), Compute(BitOr(64, u.word, u.copy, u.source)), Compute(Move(64, u.again, u.scale)),
+        Offset(u.target, u.base, u.again), Store(8, 64, u.target, u.word)] ++ tail
+}
+
+fn UpdateIds::addr(self u: UpdateIds, v: Valuation()) → BitVec(64) { v(64, u.base).add(v(64, u.index).shift_left(3)) }
+
+fn UpdateIds::Facts(self u: UpdateIds, spans: Spans, blocks: Blocks, v: Valuation(), before, after: Heap) → Type {
+    Loads(spans, v, before, 8, 64, u.loaded, u.ptr) ∧
+        (Stores(spans, v, blocks, before, after, 8, 64, u.target, u.word) ∧
+            ((v(64, u.ptr) = u.addr(v)) ∧ ((v(64, u.target) = u.addr(v)) ∧ (v(64, u.word) = (v(64, u.loaded) | v(64, u.source))))))
+}
+
+theorem UpdateIds::split(self u: UpdateIds, spans: Spans, blocks: Blocks, v: Valuation(), tail: List<Instr>, before, after: Heap,
+    h: InstrsHold(spans, blocks, v, u.prefix(tail), before, after)):
+    Exists<Heap>(λ mid => u.Facts(spans, blocks, v, before, mid) ∧ InstrsHold(spans, blocks, v, tail, mid, after)) {
+    let ⟨h1, scale, t1⟩ = h;
+    let ⟨h2, ptr, t2⟩ = t1;
+    let ⟨h3, load, t3⟩ = t2;
+    let ⟨h4, copy, t4⟩ = t3;
+    let ⟨h5, word, t5⟩ = t4;
+    let ⟨h6, again, t6⟩ = t5;
+    let ⟨h7, target, t7⟩ = t6;
+    let ⟨mid, stored, more⟩ = t7;
+    let same = trans(ptr.right, scale.right);
+    let unchanged = trans(target.right, trans(again.right, trans(word.right, trans(copy.right, trans(load.right, same)))));
+    let add = λ (w: BitVec(64)) => v(64, u.base).add(w);
+    let a = trans(offset_adds(spans, v, u.ptr, u.base, u.scale, ptr.left), cong_fn(add, scale.left));
+    let b = trans(offset_adds(spans, v, u.target, u.base, u.again, target.left), cong_fn(add, trans(again.left, scale.left)));
+    let result = trans(word.left, cong_fn(λ (w: BitVec(64)) => w | v(64, u.source), copy.left));
+    Exists(mid, ⟨⟨j(same, λ x _ => Loads(spans, v, x, 8, 64, u.loaded, u.ptr), load.left),
+        ⟨j(unchanged, λ x _ => Stores(spans, v, blocks, x, mid, 8, 64, u.target, u.word), stored), ⟨a, ⟨b, result⟩⟩⟩⟩, more⟩)
+}
+
+record UpdateMatch(xs: List<Instr>, file: File) {
+    ids: UpdateIds,
+    tail: List<Instr>,
+    shape: xs = ids.prefix(tail),
+    op: IndexedOr,
+    reads: (v: Valuation()) → (g: Gprs) → file.Represents(v, g) →
+        (indexed_address(op.operand(), g) = ids.addr(v)) ∧ (v(64, ids.source) = read_gpr(op.source, g)),
+}
+
+fn update_match(xs: List<Instr>, file: File, u: UpdateIds, tail: List<Instr>) → Option<UpdateMatch(xs, file)> {
+    match xs.eq_dec(u.prefix(tail)) {
+        Inr(_) => None,
+        Inl(shape) => match file.find(Held(u.source, Word)) {
+            None => None,
+            Some(src) => match file.find(Held(u.base, Word)) {
+                None => None,
+                Some(a) => match enc: a.register.sib_base() {
+                    None => None,
+                    Some(b) => match file.find(Held(u.index, Word)) {
+                        None => None,
+                        Some(x) => match idx: x.register.sib_index() {
+                            None => None,
+                            Some(i) => Some(UpdateMatch(u, tail, shape, IndexedOr(src.register, b, i), λ v g rep =>
+                                ⟨sym(rewrite_both(λ (l: BitVec(64)) (r: BitVec(64)) => l.add(r.shift_left(3)),
+                                    trans(a.at.rep(v, g, rep), cong_fn(λ (r: Gpr) => read_gpr(r, g),
+                                        a.register.sib_base().all_some(λ (sb: SibBase) => a.register = sb.gpr(), b, enc, sib_base_reads(a.register)))),
+                                    trans(x.at.rep(v, g, rep), cong_fn(λ (r: Gpr) => read_gpr(r, g),
+                                        x.register.sib_index().all_some(λ (si: SibIndex) => x.register = si.gpr(), i, idx, sib_index_reads(x.register)))))),
+                                    src.at.rep(v, g, rep)⟩)),
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+// Capture is only a hint. Equality above checks both complete address
+// chains, every use, the widths and the absence of intervening effects.
+fn indexed_update(xs: List<Instr>, file: File) → Option<UpdateMatch(xs, file)> {
+    match xs {
+        Cons(Compute(ShiftLeft(_, scale, index, _)), Cons(Offset(ptr, base, _), Cons(Load(_, _, loaded, _),
+            Cons(Compute(Move(_, copy, _)), Cons(Compute(BitOr(_, word, _, source)), Cons(Compute(Move(_, again, _)),
+            Cons(Offset(target, _, _), Cons(Store(_, _, _, _), tail)))))))) =>
+            // Keep the equality check and the resulting whole-leaf proof
+            // bounded. Larger leaves retain the ordinary chunked lowering.
+            match tail.drop(24) {
+                Nil => update_match(xs, file, UpdateIds(base, index, source, scale, ptr, loaded, copy, word, again, target), tail),
+                Cons(_, _) => None,
+            },
+        _ => None,
+    }
+}
+
+// The load and the store have independent heap witnesses. Their machine
+// addresses coincide by the two offset equations. The normal read and
+// write contracts still supply the bounds, permissions and resident code.
+theorem update_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+    spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), values: Valuation(), d: Nat,
+    s0: MachineState<M>, prog: Prog, file: File, xs: List<Instr>, m: UpdateMatch(xs, file), placement: List<Place>, names: Nat, heap, after: Heap):
+    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, m.ids.Facts(spans, blocks, values, heap, after), heap, after,
+        Emitted(At(prog, 0, asm_indexed_or(m.op)), file, placement, names)) {
+    let op = m.op;
+    let u = m.ids;
+    let facts = u.Facts(spans, blocks, values, heap, after);
+    ⟨prog.within_then(0, asm_indexed_or(op)),
+     λ within => site.moves_indexed_or(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, op, within.proof,
+        HeapPre<M>(saves, stack, spans, values, d, s0, file, facts, heap),
+        λ (t: MachineState<M>) => file.Represents(values, t.gprs) ∧ stack.TrailedBy(saves, spans, heap_in<M>(site.data, spans), d, s0, after, t),
+        λ s held resident => {
+            let ⟨loads, stores, src, dst, result⟩ = held.left.right;
+            let operands = m.reads(values, s.gprs, held.left.left);
+            let loc = loads.witness;
+            let bytes = loads.proof.right.witness;
+            let inj: Injected<M>(site.data, spans, heap, s.memory) = held.right.right.right;
+            let got = inj.word_read(loc, bytes, loads.proof.right.proof.left);
+            let from = trans(operands.left, trans(sym(src), loads.proof.left));
+            let to = trans(operands.left, trans(sym(dst), stores.proof.left));
+            let old = word_of_bytes(bytes);
+            let word: (view_word(values, 64, u.word) = (old | read_gpr(op.source, s.gprs))) =
+                trans(result, rewrite_both(λ (l: BitVec(64)) (r: BitVec(64)) => l | r, loads.proof.right.proof.right, operands.right));
+            let rip = next_rip(s.rip, 4);
+            let flags = logic_flags(old | read_gpr(op.source, s.gprs));
+            let goal = λ (x: BitVec(64)) (w: BitVec(64)) => stack.writes.writable(s.memory, x, 8) ∧
+                (site.Resident(stack.writes.store(s.memory, x, low_bytes(8, w))) ∧
+                    (file.Represents(values, s.gprs) ∧ stack.TrailedBy(saves, spans, heap_in<M>(site.data, spans), d, s0, after,
+                        MachineState(s.gprs, flags, rip, stack.writes.store(s.memory, x, low_bytes(8, w))))));
+            let left = stored_leaves<M>(saves, site, stack, top, spans, loan, blocks, lent, values, d, s0, heap, after, stores.witness,
+                low_bytes(8, view_word(values, 64, u.word)), omega(), stores.proof.right, s, resident, held.right, flags, rip);
+            let done: goal(stores.witness.address(spans), view_word(values, 64, u.word)) = ⟨left.left, ⟨left.right.left, ⟨held.left.left, left.right.right⟩⟩⟩;
+            Exists(old, ⟨j(sym(from), λ x _ => x.toNat() + 8 <= Nat::pow(2, 47), loan.below(loc, 8, got.left)),
+                ⟨j(sym(from), λ x _ => read_word(site.data, s.memory, x) = Some(old), got.right),
+                    j(word, λ w _ => goal(indexed_address(op.operand(), s.gprs), w), j(sym(to), λ x _ => goal(x, view_word(values, 64, u.word)), done))⟩⟩)
+        })⟩
+}

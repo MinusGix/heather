@@ -475,7 +475,10 @@ fn Body::staged_in(self body: Body, g: CallGuards, saves, slots: Nat, short: Lis
                         mid.emitted.names, ends, limit)),
             },
             Leaf(instrs) => match ends {
-                None => staged_leaf(instrs.len(), instrs, saves, slots, prog, file, frame, placement, names, limit),
+                None => match selected_update(instrs, file, placement).is_some() {
+                    True => whole,
+                    False => staged_leaf(instrs.len(), instrs, saves, slots, prog, file, frame, placement, names, limit),
+                },
                 Some(_) => whole,
             },
             Branch(condition, yes, no) => match frame_moves(saves, slots, prog, file, frame, placement) {

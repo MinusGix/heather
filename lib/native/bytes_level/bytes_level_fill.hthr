@@ -45,11 +45,9 @@ import tactic;
 import derive;
 import transition;
 import function_ir_operation;
-generate decidable_eq(Operation);
-generate decidable_eq(Node);
+import bytes_level_update;
 generate decidable_eq(ValueKind);
 generate decidable_eq(Typed);
-generate decidable_eq(Instr);
 generate decidable_eq(SysCall);
 generate decidable_eq(Body);
 

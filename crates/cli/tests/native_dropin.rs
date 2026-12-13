@@ -143,10 +143,14 @@ int main(void) {
 
 // Look only at the certified .byte stream. A REP in the shim would not
 // exercise the lowering proof, and the instruction can cross a line.
-fn has_stos(assembly: &str, wide: bool) -> bool {
-    let bytes = assembly.lines().filter_map(|line| line.trim().strip_prefix(".byte "))
+fn program_bytes(assembly: &str) -> Vec<u8> {
+    assembly.lines().filter_map(|line| line.trim().strip_prefix(".byte "))
         .flat_map(|line| line.split(',').map(|b| u8::from_str_radix(b.trim().trim_start_matches("0x"), 16).unwrap()))
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+fn has_stos(assembly: &str, wide: bool) -> bool {
+    let bytes = program_bytes(assembly);
     let opcode: &[u8] = if wide { &[0xf3, 0x48, 0xab] } else { &[0xf3, 0xab] };
     bytes.windows(opcode.len()).any(|window| window == opcode)
 }
@@ -298,6 +302,12 @@ fn levenshtein_minimum_and_native_byte_distances() {
         let assembly = std::fs::read_to_string(dir.join(format!("{name}.s"))).unwrap();
         assert!(assembly.contains("precondition: closed"), "{assembly}");
         assert_eq!(has_stos(&assembly, true), matches!(name, "distance" | "row_distance"), "{name}");
+        // REX.W 09 /r with mod 00, SIB and scale eight. Expect one in
+        // each builder arm, independent of register allocation.
+        let updates = program_bytes(&assembly).windows(4).filter(|b|
+            b[0] & 0xf8 == 0x48 && b[1] == 0x09 && b[2] & 0xc7 == 4 && b[3] & 0xc0 == 0xc0
+        ).count();
+        assert_eq!(updates, if matches!(name, "masks" | "distance") { 2 } else { 0 }, "{name}");
     }
     if std::is_x86_feature_detected!("popcnt") {
         let binary = dir.join("client");

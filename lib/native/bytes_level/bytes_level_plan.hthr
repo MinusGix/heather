@@ -107,6 +107,7 @@ import pair;
 import nat_map;
 import bytes_level;
 import bytes_level_lower;
+import bytes_level_update;
 import bytes_level_frame;
 import bytes_level_scope;
 import bytes_level_routines;
@@ -615,6 +616,23 @@ fn plan_instrs(cx: PlanCx, file: File, is: List<Instr>, k: Reads()) → Option<P
     }
 }
 
+// The update writes memory only. Keep the incoming file and plan the
+// suffix afresh. Any use of a temporary makes ordinary lowering preferable.
+fn UpdateIds::dead(self u: UpdateIds, live: Reads()) → Bool {
+    !(reads_has(live, u.scale) || reads_has(live, u.ptr) || reads_has(live, u.loaded) || reads_has(live, u.copy) ||
+        reads_has(live, u.word) || reads_has(live, u.again) || reads_has(live, u.target))
+}
+
+fn plan_update(cx: PlanCx, file: File, is: List<Instr>, k: Reads()) → Option<Plan> {
+    match indexed_update(is, file) {
+        None => None,
+        Some(m) => match m.ids.dead(plan_after(k, plan_instrs_reads(m.tail))) {
+            False => None,
+            True => plan_then(Plan([Folded, Folded, Folded, Folded, Folded, Folded, Folded, Folded], file), plan_instrs(cx, file, m.tail, k)),
+        },
+    }
+}
+
 // A loop's state registers: each input's own register where it is free,
 // else a register holding no input, RAX last (a store in the pass wants it
 // free). A parameter read after a call in the pass (`past`) takes a
@@ -747,7 +765,7 @@ fn plan_call(cx: PlanCx, file: File, callee: Nat, arguments, results: List<Typed
 // A body's places from `file`, `k` read after it, in `Body::emit`'s order.
 fn plan_body(cx: PlanCx, file: File, b: Body, k: Reads()) → Option<Plan> {
     match b {
-        Leaf(is) => plan_instrs(cx, file, is, k),
+        Leaf(is) => match plan_update(cx, file, is, k) { Some(p) => Some(p), None => plan_instrs(cx, file, is, k) },
         Seq(first, rest) => match plan_body(cx.crossing(cross_before(cx.calls, k, rest, False), cross_before(cx.sys, k, rest, True)).plain_part(), file,
                 first, plan_after(k, plan_reads(rest))) {
             None => None,
@@ -1321,7 +1339,10 @@ fn top_loop(cx: PlanCx, walk: PlanCx → Top → Option<Top>, st: Top, inputs, p
 // A body's places at the top level, `k` read after it.
 fn plan_top(cx: PlanCx, st: Top, b: Body, k: Reads()) → Option<Top> {
     match b {
-        Leaf(is) => top_instrs(cx, st, is, leaf_afters(is, k)),
+        Leaf(is) => match plan_update(cx, st.file, is, k) {
+            Some(p) => Some(st.then(p)),
+            None => top_instrs(cx, st, is, leaf_afters(is, k)),
+        },
         Seq(first, rest) => match plan_top(cx.crossing(cross_before(cx.calls, k, rest, False), cross_before(cx.sys, k, rest, True)).plain_part(), st, first,
                 plan_after(k, plan_reads(rest))) {
             None => None,
