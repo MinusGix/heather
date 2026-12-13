@@ -362,13 +362,13 @@ theorem BitVec::pow2_toNat_eq(n: Nat):
 theorem bool_and_elim(a, b: Bool, h: (a && b) = True): a = True ∧ b = True {
     match a as λ x => (x && b) = True → x = True ∧ b = True {
         True => λ hb => And(refl, hb),
-        False => λ hf => false_elim(absurd(hf)),
+        False => λ hf => absurd(hf),
     }(h)
 }
 
 theorem bool_not_true_elim(a: Bool, h: (!a) = True): a = False {
     match a as λ x => (!x) = True → x = False {
-        True => λ hf => false_elim(absurd(hf)),
+        True => λ hf => absurd(hf),
         False => λ _ => refl,
     }(h)
 }
@@ -427,7 +427,7 @@ theorem pow2_low_or_eq_low_mask(m: u64, pm: is_pow2(m) = True):
               BitVec::toNat_low_mask(64, b, { omega(pos, le) }));
     let band_comm: (((m - 1) & m) = (m & (m - 1))) = by bv_decide();
     let band_z: (((m - 1) & m).toNat() = 0) =
-        trans(cong_fn(λ (w: u64) => w.toNat(), trans(band_comm, hz)), refl);
+        cong_fn(λ (w: u64) => w.toNat(), trans(band_comm, hz));
     let bor_eq = BitVec::toNat_bor_add_band(64, m - 1, m);
     let lm_nat = BitVec::toNat_low_mask(64, m.bit_length(), le);
     let p_succ: (Nat::pow(2, m.bit_length()) = 2 * Nat::pow(2, b)) = {
@@ -470,7 +470,7 @@ theorem pow2_mod_split(k, m: u64, pm: is_pow2(m) = True):
     let ⟨dist, disj⟩ = band_bor_distrib_disjoint(k, m - 1, m, hz);
     let bor_sum = BitVec::toNat_bor_add_band(64, k & (m - 1), k & m);
     let disj_nat: (((k & (m - 1)) & (k & m)).toNat() = 0) =
-        trans(cong_fn(λ (w: u64) => w.toNat(), disj), refl);
+        cong_fn(λ (w: u64) => w.toNat(), disj);
     let lhs_eq: ((k & ((m - 1) | m)).toNat() = k.toNat().mod(Nat::pow(2, m.bit_length()))) =
         trans(cong_fn(λ (w: u64) => (k & w).toNat(), pow2_low_or_eq_low_mask(m, pm)),
               BitVec::toNat_band_low_mask(64, m.bit_length(), k));
@@ -551,7 +551,7 @@ theorem pow2_lt_of_band_not_sub1_zero(m, m0: u64,
     let sub_eq = pow2_sub1_eq_low_mask(m0, pm0);
     let h_lm: ((m & BitVec::low_mask(b0).complement()).toNat() = 0) =
         trans(cong_fn(λ (w: u64) => (m & w.complement()).toNat(), sym(sub_eq)),
-              trans(cong_fn(λ (w: u64) => w.toNat(), h), refl));
+              cong_fn(λ (w: u64) => w.toNat(), h));
     let comp_nat = BitVec::toNat_band_complement_low_mask(64, b0, m);
     let _ = pow2_pos(b0);
     let ml = m.toNat().mod_lt(Nat::pow(2, b0));
@@ -712,7 +712,7 @@ theorem highest_bit_eq_zero(x: u64, hz: highest_bit_u64(x) = 0): x = 0 {
             let bl_pos: (0 < x.bit_length()) = match Nat::eq_dec(x.bit_length(), 0) {
                 Inl(z) => {
                     let xz = BitVec::eq_zero_of_bit_length(64, x, z);
-                    false_elim(absurd(trans(sym(c), trans(cong_fn(λ (w: u64) => w.eq_bit(0), xz), BitVec::eq_bit_self(64, 0)))))
+                    absurd(trans(sym(c), trans(cong_fn(λ (w: u64) => w.eq_bit(0), xz), BitVec::eq_bit_self(64, 0))))
                 },
                 Inr(ne) => { omega(ne) },
             };
@@ -844,7 +844,7 @@ theorem branching_bit_sym(p1, p2: u64):
 
 theorem branching_bit_self(p: u64):
     branching_bit(p, p) = 0 {
-    trans(cong_fn(highest_bit_u64, bxor_self(p)), refl)
+    cong_fn(highest_bit_u64, bxor_self(p))
 }
 
 theorem eq_of_branching_bit_zero(p1, p2: u64, h: branching_bit(p1, p2) = 0):
@@ -1028,7 +1028,7 @@ theorem patricia_left_lt_right(k1, k2, m: u64,
     let sp1 = pow2_mod_split(k1, m, pm);
     let sp2 = pow2_mod_split(k2, m, pm);
     let h1_z: ((k1 & m).toNat() = 0) =
-        trans(cong_fn(λ (w: u64) => w.toNat(), BitVec::eq_of_eq_bit(64, k1 & m, 0, z1)), refl);
+        cong_fn(λ (w: u64) => w.toNat(), BitVec::eq_of_eq_bit(64, k1 & m, 0, z1));
     let h2_m: ((k2 & m).toNat() = m.toNat()) =
         cong_fn(λ (w: u64) => w.toNat(), pow2_band_eq_of_zero_bit_false(k2, m, pm, z2));
     let _ = p_pos;
@@ -1082,4 +1082,80 @@ theorem u64_eq_of_not_lt(a, b: u64,
     let le1 = a.ge_of_unsigned_lt_bit_false(b, h1);
     let le2 = b.ge_of_unsigned_lt_bit_false(a, h2);
     BitVec::toNat_inj(64, { omega(le1, le2) })
+}
+
+theorem nat_mul_lt_step(a, b, s: Nat, lt: a < b): a * s + s <= b * s {
+    let step = Nat::mul_le_mono(a + 1, b, s, s, lt, Nat::le_refl(s));
+    let eq = Nat::mul_succ_left(a, s);
+    omega(step, eq)
+}
+
+// Prefix-vs-key ordering for big-endian `split_lt` / `split_gt`:
+// If `x` has prefix `p` above `m` (canonical `mask_bits(p, m) = p`) and `k` has a
+// different prefix above `m`, then `p < k` holds iff `x < k` (and `k < p` iff `k < x`).
+theorem patricia_prefix_order_split(p, m, x, k: u64,
+    pm: is_pow2(m) = True,
+    cp: mask_bits(p, m) = p,
+    mx: mask_bits(x, m) = p,
+    ne: mask_bits(k, m) ≠ p):
+    (p.unsigned_lt_bit(k) = True → x.unsigned_lt_bit(k) = True) ∧
+    (p.unsigned_lt_bit(k) = False → k.unsigned_lt_bit(x) = True) {
+    let s = Nat::pow(2, m.bit_length());
+    let _ = pow2_pos(m.bit_length());
+    let tx = toNat_mask_bits_pow2(x, m, pm);
+    let tk = toNat_mask_bits_pow2(k, m, pm);
+    let dx = toNat_mask_bits_pow2_div(x, m, pm);
+    let dk = toNat_mask_bits_pow2_div(k, m, pm);
+    let mx_nat: ((mask_bits(x, m)).toNat() = p.toNat()) = cong_fn(λ (w: u64) => w.toNat(), mx);
+    let p_div: (p.toNat() = x.toNat().div(s) * s) = trans(sym(mx_nat), dx);
+    let mk_ne_nat: ((mask_bits(k, m)).toNat() ≠ p.toNat()) = λ eq => ne(BitVec::toNat_inj(64, eq));
+    let q_ne: (k.toNat().div(s) ≠ x.toNat().div(s)) = λ eq =>
+        mk_ne_nat(trans(dk, trans(cong_fn(λ q => q * s, eq), sym(p_div))));
+    let x_mod_lt = x.toNat().mod_lt(s);
+    let x_mod_le = x.toNat().mod_le(s);
+    let k_mod_lt = k.toNat().mod_lt(s);
+    let k_mod_le = k.toNat().mod_le(s);
+    let x_decomp: (x.toNat() = p.toNat() + x.toNat().mod(s)) = { omega(tx, mx_nat, x_mod_le) };
+    let k_decomp: (k.toNat() = (mask_bits(k, m)).toNat() + k.toNat().mod(s)) = { omega(tk, k_mod_le) };
+    let qx = x.toNat().div(s);
+    let qk = k.toNat().div(s);
+    let cmp_div: (qx < qk → p.toNat() + s <= (mask_bits(k, m)).toNat()) = λ lt => {
+        let step = nat_mul_lt_step(qx, qk, s, lt);
+        omega(step, p_div, dk)
+    };
+    let cmp_div_rev: (qk < qx → (mask_bits(k, m)).toNat() + s <= p.toNat()) = λ lt => {
+        let step = nat_mul_lt_step(qk, qx, s, lt);
+        omega(step, p_div, dk)
+    };
+    let _ = cp;
+    And(
+        λ plt => {
+            let plt_nat = p.lt_of_unsigned_lt_bit(k, plt);
+            let qlt: (qx < qk) = match Nat::le_dec(qx + 1, qk) {
+                Inl(h) => h,
+                Inr(nh) => {
+                    let qk_lt: (qk < qx) = { omega(nh, q_ne) };
+                    let ge = cmp_div_rev(qk_lt);
+                    let ff: False = omega(ge, k_decomp, k_mod_lt, plt_nat);
+                    false_elim(ff)
+                },
+            };
+            let le = cmp_div(qlt);
+            x.unsigned_lt_bit_true(k, { omega(le, x_decomp, x_mod_lt, k_decomp) })
+        },
+        λ pge => {
+            let pge_nat = p.ge_of_unsigned_lt_bit_false(k, pge);
+            let qk_lt: (qk < qx) = match Nat::le_dec(qk + 1, qx) {
+                Inl(h) => h,
+                Inr(nh) => {
+                    let qx_lt: (qx < qk) = { omega(nh, q_ne) };
+                    let le = cmp_div(qx_lt);
+                    let ff: False = omega(le, k_decomp, pge_nat);
+                    false_elim(ff)
+                },
+            };
+            let ge = cmp_div_rev(qk_lt);
+            k.unsigned_lt_bit_true(x, { omega(ge, k_decomp, k_mod_lt, x_decomp) })
+        },
+    )
 }

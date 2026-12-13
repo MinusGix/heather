@@ -255,6 +255,25 @@ class OrderedSeq<C, out E> extends SeqRead<C, E> {
         (h: ∥i < len(c)∥) → Le(x, seq_at(c, i, h)),
 }
 
+// Ordered associative map with minimum/maximum entry queries (PatriciaMap, BST, B-Tree).
+class OrderedMap<C, out K, out V> extends Lookup<C, K, V> {
+    Le: K → K → Type,
+    min_entry: C → Option<Pair<K, V>>,
+    max_entry: C → Option<Pair<K, V>>,
+    min_entry_has: (m: C) → (kv: Pair<K, V>) → min_entry(m) = Some(kv) → Has(m, kv.fst),
+    min_entry_val: (m: C) → (kv: Pair<K, V>) → (h: min_entry(m) = Some(kv)) →
+        (ok: ∥Has(m, kv.fst)∥) → at(m, kv.fst).val(holds := ok) = kv.snd,
+    min_entry_le: (m: C) → (kv: Pair<K, V>) → min_entry(m) = Some(kv) →
+        (k: K) → Has(m, k) → Le(kv.fst, k),
+    min_entry_none: (m: C) → min_entry(m) = None → (k: K) → ¬Has(m, k),
+    max_entry_has: (m: C) → (kv: Pair<K, V>) → max_entry(m) = Some(kv) → Has(m, kv.fst),
+    max_entry_val: (m: C) → (kv: Pair<K, V>) → (h: max_entry(m) = Some(kv)) →
+        (ok: ∥Has(m, kv.fst)∥) → at(m, kv.fst).val(holds := ok) = kv.snd,
+    max_entry_ge: (m: C) → (kv: Pair<K, V>) → max_entry(m) = Some(kv) →
+        (k: K) → Has(m, k) → Le(k, kv.fst),
+    max_entry_none: (m: C) → max_entry(m) = None → (k: K) → ¬Has(m, k),
+}
+
 // Keyless min-priority queue (MinHeap / BinaryHeap): NO `HasKey` / `Lookup`.
 class MinQueue<C, out E> extends Member<C, E>, Len<C> {
     Le: E → E → Type,

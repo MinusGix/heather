@@ -169,3 +169,65 @@ theorem patricia_grind_remove_same(m: PatriciaMap<Nat>, k: u64, v: Nat):
     m.set(k, v).remove(k).lookup(k) = None {
     by cs_grind()
 }
+
+// ---------------------------------------------------------------------------
+// 7. `is_empty`, `alter`/`modify`, `split_lt`/`split_gt`, `fold`/`to_list`/`keys`,
+//    `from_list`, `disjoint`, `is_subset_of`, and generic `OrderedMap`
+
+theorem sample_not_empty(): sample_map().is_empty() = False { refl }
+theorem empty_is_empty_bit(): (PatriciaMap::empty<Nat>()).is_empty() = True { refl }
+
+theorem sample_alter_insert():
+    sample_map().alter(9, λ _ => Some(90)).lookup(9) = Some(90) { refl }
+theorem sample_alter_delete():
+    sample_map().alter(42, λ _ => None).lookup(42) = None { refl }
+theorem sample_modify_hit():
+    sample_map().modify(42, λ v => v + 5).lookup(42) = Some(25) { refl }
+theorem sample_modify_miss():
+    sample_map().modify(7, λ v => v + 5).lookup(7) = None { refl }
+
+// Big-endian `split_lt` / `split_gt` / `split` across bit-63 boundary
+theorem sample_split_lt_msb_len(): sample_map().split_lt(0x8000000000000000).len() = 2 { refl }
+theorem sample_split_lt_msb_42(): sample_map().split_lt(0x8000000000000000).lookup(42) = Some(20) { refl }
+theorem sample_split_lt_msb_drop(): sample_map().split_lt(0x8000000000000000).lookup(0x8000000000000000) = None { refl }
+theorem sample_split_gt_msb_len(): sample_map().split_gt(0x8000000000000000).len() = 1 { refl }
+theorem sample_split_gt_msb_max(): sample_map().split_gt(0x8000000000000000).lookup(0xFFFFFFFFFFFFFFFF) = Some(40) { refl }
+theorem sample_split_gt_msb_drop(): sample_map().split_gt(0x8000000000000000).lookup(42) = None { refl }
+
+// Ascending `fold`, `to_list`, `keys`, and `from_list` round-trip
+theorem sample_fold_sum(): sample_map().fold(0, λ acc _ v => acc + v) = 100 { refl }
+theorem sample_to_list_ascending():
+    sample_map().to_list() = [Pair(0, 10), Pair(42, 20), Pair(0x8000000000000000, 30), Pair(0xFFFFFFFFFFFFFFFF, 40)] {
+    refl
+}
+theorem sample_keys_ascending():
+    sample_map().keys() = [0, 42, 0x8000000000000000, 0xFFFFFFFFFFFFFFFF] {
+    refl
+}
+theorem sample_from_list_roundtrip_symbolic(m: PatriciaMap<Nat>):
+    (PatriciaMap::from_list(m.to_list())).view() ≈ m.view() {
+    PatriciaMap::from_list_to_list(m)
+}
+
+// `disjoint` & `is_subset_of`
+theorem split_sides_disjoint():
+    (sample_map().split_lt(0x8000000000000000)).disjoint(sample_map().split_gt(0x8000000000000000)) = True {
+    refl
+}
+theorem sample_not_disjoint_other(): sample_map().disjoint(other_map()) = False { refl }
+theorem diff_subset_sample(): diff_map().is_subset_of(sample_map()) = True { refl }
+theorem other_not_subset_sample(): other_map().is_subset_of(sample_map()) = False { refl }
+
+// Generic `OrderedMap` theorem exercised on `PatriciaMap<Nat>`
+theorem generic_ordered_map_min_le_max<C, K, V>(m: C, lo, hi: Pair<K, V>,
+    O: OrderedMap<C, K, V> := infer,
+    hmin: O.min_entry(m) = Some(lo), hmax: O.max_entry(m) = Some(hi)):
+    O.Le(lo.fst, hi.fst) {
+    O.min_entry_le(m, lo, hmin, hi.fst, O.max_entry_has(m, hi, hmax))
+}
+
+theorem patricia_ordered_map_min_le_max(m: PatriciaMap<Nat>, lo, hi: Pair<u64, Nat>,
+    hmin: m.min_entry() = Some(lo), hmax: m.max_entry() = Some(hi)):
+    lo.fst.toNat() <= hi.fst.toNat() {
+    generic_ordered_map_min_le_max(m, lo, hi, hmin := hmin, hmax := hmax)
+}
