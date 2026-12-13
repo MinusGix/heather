@@ -100,7 +100,7 @@ fn one_saved() → List<Place> { [Into(Rax), Spilling(4), Into(Rax)] }
 fn one_saved_program() → Prog {
     Start
         .label(1).put(Block([]))
-        .put(Block([MovRR(Rax, Rdi), AddRR(Rax, Rax)]))
+        .put(Block([Lea(Rax, SibPlain(BRdi, Rdi, Times1))]))
         .put(Block([])).put(Block([])).put(Ret)
         .label(2).put(Block([frame_allocate(64)]))
         .saving([Rsi]).put(Block([])).put(Block([])).put(CallTo(1)).put(Block([])).restoring([Rsi])
@@ -120,7 +120,7 @@ theorem one_saved_calls<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last:
 fn all_saved_program() → Prog {
     Start
         .label(1).put(Block([]))
-        .put(Block([MovRR(Rax, Rdi), AddRR(Rax, Rax)]))
+        .put(Block([Lea(Rax, SibPlain(BRdi, Rdi, Times1))]))
         .put(Block([])).put(Block([])).put(Ret)
         .label(2).put(Block([frame_allocate(64)]))
         .saving(saved_registers()).put(Block([])).put(Block([])).put(CallTo(1)).put(Block([])).restoring(saved_registers())
@@ -145,7 +145,7 @@ theorem planner_saves_the_live(): add_double().plan() = [CallSlots(1), Spilling(
 fn one_slot_program() → Prog {
     Start
         .label(1).put(Block([]))
-        .put(Block([MovRR(Rax, Rdi), AddRR(Rax, Rax)]))
+        .put(Block([Lea(Rax, SibPlain(BRdi, Rdi, Times1))]))
         .put(Block([])).put(Block([])).put(Ret)
         .label(2).put(Block([frame_allocate(8)]))
         .saving([Rsi]).put(Block([])).put(Block([])).put(CallTo(1)).put(Block([])).restoring([Rsi])
