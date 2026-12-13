@@ -436,15 +436,21 @@ fn shared_reads(projected: List<TypedProof>, changes: List<ArgChange>) → Tac<L
     })
 }
 
+// Extra field proofs share the chosen old record and its scoped evidence.
+// Keep the default independent of any particular arithmetic solver.
+fn no_extra_fields(source: LocalRef, facts: List<TypedProof>) → Tac<List<TypedProof>> { pure([]) }
+
 fn execute_transition(tr: TransitionPlan, rules: List<FrameRule>, derives: List<WriteRule> := registered(WriteRule),
-    projected: List<TypedProof> := [], decisions: List<DecisionRule> := registered(DecisionRule)) → Tac<Expr> {
+    projected: List<TypedProof> := [], decisions: List<DecisionRule> := registered(DecisionRule),
+    derive_fields: LocalRef → List<TypedProof> → Tac<List<TypedProof>> := no_extra_fields) → Tac<Expr> {
     let fs <- collect_facts(tr.evidence, λ step => run_local(step, tr.changes));
     let shared <- shared_reads(projected, tr.changes);
     let derived <- collect_facts(tr.writes, λ w => derived_reads(w, derives, projected));
     let eqs <- collect_facts(tr.writes, λ w => registered_reads(w, rules));
     let guards = facts_for(fs, λ r => match r { Guard(_) => True, _ => False });
     let hits = facts_for(fs, λ r => match r { AtWrite => True, _ => False });
-    let fields = facts_for(fs, λ r => match r { WholeField => True, _ => False });
+    let extra <- derive_fields(tr.source, projected);
+    let fields = facts_for(fs, λ r => match r { WholeField => True, _ => False }) ++ extra;
     let reads = fs.filter(λ f => match f.role { ReadLaw(_) => True, _ => False }) ++ shared ++ derived;
     let exclusions = facts_for(fs, λ r => match r { Exclusion => True, _ => False });
     // A record can package the hit proof alongside its miss law. Give
@@ -468,14 +474,15 @@ fn execute_transition(tr: TransitionPlan, rules: List<FrameRule>, derives: List<
 }
 
 fn frame_auto(rules: List<FrameRule> := registered(FrameRule), derives: List<WriteRule> := registered(WriteRule),
-    sources: List<EvidenceRule> := registered(EvidenceRule), decisions: List<DecisionRule> := registered(DecisionRule)) → Tac<Expr> {
+    sources: List<EvidenceRule> := registered(EvidenceRule), decisions: List<DecisionRule> := registered(DecisionRule),
+    derive_fields: LocalRef → List<TypedProof> → Tac<List<TypedProof>> := no_extra_fields) → Tac<Expr> {
     let g <- goal();
     let s <- snapshot_for(g, 6, 512).or_fail("frame_auto: ");
     match plan_transition(s) {
         Refused(why) => fail("frame_auto: " ++ why, []),
         Accepted(plan) => {
             let projected <- evidence_fields(s, sources);
-            execute_transition(plan, rules, derives := derives, projected := projected, decisions := decisions)
+            execute_transition(plan, rules, derives := derives, projected := projected, decisions := decisions, derive_fields := derive_fields)
         },
     }
 }
@@ -483,6 +490,7 @@ fn frame_auto(rules: List<FrameRule> := registered(FrameRule), derives: List<Wri
 // For proof defaults, keep the first failing field and stop at a fixed
 // request budget. The caller can always supply the proof explicitly.
 fn preserve(rules: List<FrameRule> := registered(FrameRule), budget: Nat := 4096, derives: List<WriteRule> := registered(WriteRule),
-    sources: List<EvidenceRule> := registered(EvidenceRule), decisions: List<DecisionRule> := registered(DecisionRule)) → Tac<Expr> {
-    within_requests(budget, frame_auto(rules := rules, derives := derives, sources := sources, decisions := decisions))
+    sources: List<EvidenceRule> := registered(EvidenceRule), decisions: List<DecisionRule> := registered(DecisionRule),
+    derive_fields: LocalRef → List<TypedProof> → Tac<List<TypedProof>> := no_extra_fields) → Tac<Expr> {
+    within_requests(budget, frame_auto(rules := rules, derives := derives, sources := sources, decisions := decisions, derive_fields := derive_fields))
 }

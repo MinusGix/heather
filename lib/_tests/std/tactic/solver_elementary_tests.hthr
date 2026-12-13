@@ -1,0 +1,268 @@
+// Assert the scheduling decisions as well as checking the returned proof.
+import logic;
+import nat;
+import bool;
+import list;
+import pair;
+import bitvec;
+import tactic;
+import solver_elementary;
+import solver_transition;
+import solver_write::{WriteRule};
+import omega;
+
+fn counted(n: Nat, t: Tac<Expr>) → Tac<Expr> {
+    match t {
+        Pure(p) => match n {
+            Zero => pure(p),
+            Succ(_) => fail("missing split", []),
+        },
+        Ask(r, k) => {
+            let branching = match r { Cases(_, _) => True, Branches(_, _) => True, _ => False };
+            match Pair(branching, n) {
+                Pair(True, Zero) => fail("extra split", []),
+                Pair(True, Succ(m)) => ask_then(r, λ x => counted(m, k(x))),
+                _ => ask_then(r, λ x => counted(n, k(x))),
+            }
+        },
+    }
+}
+
+theorem independent(a, b, c, d, e, f: Bool):
+    ((if a { (1: u64) } else { 2 }) & 0xff) = (if a { (1: u64) } else { 2 }) ∧
+    ((if b { (2: u64) } else { 3 }) & 0xff) = (if b { (2: u64) } else { 3 }) ∧
+    ((if c { (3: u64) } else { 4 }) & 0xff) = (if c { (3: u64) } else { 4 }) ∧
+    ((if d { (4: u64) } else { 5 }) & 0xff) = (if d { (4: u64) } else { 5 }) ∧
+    ((if e { (5: u64) } else { 6 }) & 0xff) = (if e { (5: u64) } else { 6 }) ∧
+    ((if f { (6: u64) } else { 7 }) & 0xff) = (if f { (6: u64) } else { 7 }) {
+    by counted(6, elementary(budget := 250))
+}
+
+theorem shared(a: Bool):
+    ((if a { (1: u64) } else { 2 }) & 0xff) = (if a { (1: u64) } else { 2 }) ∧
+    ((if a { (2: u64) } else { 3 }) & 0xff) = (if a { (2: u64) } else { 3 }) ∧
+    ((if a { (3: u64) } else { 4 }) & 0xff) = (if a { (3: u64) } else { 4 }) ∧
+    ((if a { (4: u64) } else { 5 }) & 0xff) = (if a { (4: u64) } else { 5 }) ∧
+    ((if a { (5: u64) } else { 6 }) & 0xff) = (if a { (5: u64) } else { 6 }) ∧
+    ((if a { (6: u64) } else { 7 }) & 0xff) = (if a { (6: u64) } else { 7 }) {
+    by counted(1, elementary(budget := 250))
+}
+
+record Interleaved(a, b, n: Nat) {
+    left: a < 6,
+    right: b < 7,
+    direct: n < n + 1,
+    left_again: 1 < a,
+    right_again: 2 < b,
+}
+
+theorem mixed(a, b: Bool, n: Nat): Interleaved(if a { 2 } else { 5 }, if b { 3 } else { 6 }, n) {
+    by counted(2, elementary())
+}
+
+theorem changed(x, y, z: Nat, options: x = 1 ∨ x = 2,
+    rules: (x = 1 → y = z + 1 ∧ 0 < y) ∧ (x = 2 → y = z), pos: 0 < z):
+    x < 3 ∧ y + x = z + 2 ∧ 0 < y {
+    by counted(1, elementary())
+}
+
+theorem word_ne(x: u64, small: x < 9): x ≠ 9 { by elementary() }
+
+theorem constant_word(x: u64): x = 0 → (if x.eq_bit(0) { (9: u64) } else { 1 }) ≠ 1 {
+    by counted(0, elementary())
+}
+
+// expect-error: elementary: unsolved obligation
+theorem missing(x, y, z: Nat, options: x = 1 ∨ x = 2,
+    rules: (x = 1 → y = z + 1 ∧ 0 < y) ∧ (x = 2 → y = z)):
+    x < 3 ∧ y + x = z + 2 ∧ 0 < y {
+    by elementary()
+}
+
+// expect-error: elementary: unsolved obligation
+theorem wrong_arm(a: Bool): (if a { 1 } else { 2 }) = 1 { by elementary() }
+
+// expect-error: tactic request budget exceeded
+theorem exhausted(a: Bool): (if a { 1 } else { 2 }) < 3 { by elementary(budget := 1) }
+
+theorem skip_constant(b: Bool):
+    (if (3: u64).eq_bit(3) { 2 } else { 5 }) + (if b { 1 } else { 2 }) < 5 {
+    by counted(1, elementary())
+}
+
+theorem same_sides(b: Bool): (if b { 1 } else { 2 }) = (if b { 1 } else { 2 }) {
+    by counted(0, elementary())
+}
+
+// expect-error: elementary: ambiguous alternatives
+theorem competing(x, y: Nat, h: x = 1 ∨ x = 2, k: x = 1 ∨ x = 2,
+    rules: (x = 1 → y = 2) ∧ (x = 2 → y = 1)): x + y = 3 {
+    by elementary()
+}
+
+// A consumer contributes all its nondependent premises. The next
+// dependent argument and the rest of the conclusion stay callable.
+theorem range(n: Nat, small: n < 8, pos: 0 < n): n < 8 ∧ 0 < n { And(small, pos) }
+theorem lower(n: Nat, h: 1 < n, i: Nat, bound: i < n): 1 < n { h }
+
+theorem inferred_inputs(a: Bool): 1 < (if a { 2 } else { 3 }) {
+    let n = if a { 2 } else { 3 };
+    let ⟨small, pos, large⟩ = by counted(1, premises([range(n), lower(n)]));
+    lower(n, large, 0, pos)
+}
+
+theorem applied_inputs(a: Bool): (if a { 2 } else { 3 }) < 8 ∧ 1 < (if a { 2 } else { 3 }) {
+    let n = if a { 2 } else { 3 };
+    let ⟨bounds, get⟩ = by counted(1, discharge([range(n), lower(n)]));
+    And(bounds.left, get(0, bounds.right))
+}
+
+theorem different_inputs(a, b: Bool):
+    (if a { 2 } else { 3 }) < 8 ∧ 0 < (if b { 4 } else { 6 }) {
+    let ⟨p, q⟩ = by counted(2, discharge([range(if a { 2 } else { 3 }), range(if b { 4 } else { 6 })]));
+    And(p.left, q.right)
+}
+
+theorem local_update(x, y, z: Nat, options: x = 1 ∨ x = 2,
+    rules: (x = 1 → y = 3) ∧ (x = 2 → y = 4), eq: z = x):
+    (z < 8 ∧ 0 < z) ∧ (y < 8 ∧ 0 < y) {
+    by counted(1, discharge([range(z), range(y)], using := [eq]))
+}
+
+// expect-error: elementary: unsolved obligation
+theorem missing_input(b: Bool): 0 < (if b { 1 } else { 0 }) {
+    let h = by discharge([range(if b { 1 } else { 0 })]);
+    h.right
+}
+
+// expect-error: premises: expected a specialized theorem
+theorem missing_argument(n: Nat): n < 8 ∧ 0 < n { by discharge([range]) }
+
+// expect-error: premises: expected an equation
+theorem non_eq(n: Nat, h: n < 8): n < 8 ∧ 0 < n { by discharge([range(n)], using := [h]) }
+
+// expect-error: tactic request budget exceeded
+theorem inputs_budget(n: Nat): n < 8 ∧ 0 < n { by discharge([range(n)], budget := 2) }
+
+fn selected(n: Nat, b: Bool) → Nat { if b { n } else { 0 } }
+
+theorem needs_successor(n, m: Nat, h: n + 1 = m): n + 1 = m { h }
+
+theorem converted_operand(x, y: Nat, h: x = y):
+    selected(x, True) + 1 = y + 1 {
+    by discharge([needs_successor(selected(x, True), y + 1)], hints := [h])
+}
+
+// expect-error: premises: no consumers
+theorem empty_plan(x: Nat): x = x { by premises([]) }
+
+// An independent invariant with no write registration or byte operations.
+record Totals(n, x: Nat) {
+    accurate: n = x,
+    positive: 0 < n,
+}
+
+theorem increment(n, x, y: Nat, h: Totals(n, x), d: y + 0 = x + 1): Totals(n + 1, y) {
+    by counted(0, preserve(derive_fields := balances()))
+}
+
+theorem conditional(n, x, y: Nat, h: Totals(n, x), b: Bool, d: y + 0 = x + (if b { 1 } else { 0 })):
+    Totals(if b { n + 1 } else { n }, y) {
+    by counted(1, preserve(derive_fields := balances()))
+}
+
+// expect-error: elementary: unsolved obligation
+theorem incorrect(n, x, y: Nat, h: Totals(n, x), d: y + 0 = x + 1): Totals(n + 2, y) {
+    by preserve(derive_fields := balances())
+}
+
+// expect-error: elementary: unsolved obligation
+theorem missing_bound(n, x, y: Nat, h: Totals(n + 1, x), d: y + 1 = x + 0): Totals(n, y) {
+    by preserve(derive_fields := balances())
+}
+
+fn weight(n: Nat) → Nat { n + 1 }
+
+theorem unit_weight(n: Nat, h: n = 0): weight(n) = 1 { rewrite h; refl }
+
+theorem contribution(n, x, y, z: Nat, h: Totals(n, x), d: y + 0 = x + weight(z), hz: z = 0): Totals(n + 1, y) {
+    by preserve(derive_fields := balances(laws := [name_of(unit_weight)]))
+}
+
+record Reading(n, x: Nat) { consistent: x = n }
+
+theorem reverse_change(n, x, y: Nat, h: Reading(n, x), d: x + 1 = y + 0, unrelated: y + 1 = n + 2):
+    Reading(n + 1, y) {
+    by preserve(derive_fields := balances())
+}
+
+// expect-error: balance: ambiguous change equations
+theorem conflicting(n, x, y: Nat, h: Totals(n, x), d: y + 0 = x + 1, e: x + 2 = y + 1):
+    Totals(n + 1, y) {
+    by preserve(derive_fields := balances())
+}
+
+// expect-error: elementary: unsolved obligation
+theorem absent_condition(n, x, y, z: Nat, h: Totals(n, x), d: y + 0 = x + weight(z)): Totals(n + 1, y) {
+    by preserve(derive_fields := balances(laws := [name_of(unit_weight)]))
+}
+
+theorem explicit_field(n, x, y: Nat, h: Reading(n, x), done: y = n + 1, d: y + 0 = x + 1, e: x + 2 = y + 1):
+    Reading(n + 1, y) {
+    by counted(0, preserve(derive_fields := balances()))
+}
+
+record TwoTotals(n, m, x, y: Nat) { first: n = x, second: m = y }
+
+theorem independent_totals(a, b: Bool, n, m, x, y, u, v: Nat, h: TwoTotals(n, m, x, y),
+    d: (u + 0 = x + (if a { 1 } else { 0 })) ∧ (v + 0 = y + (if b { 1 } else { 0 }))):
+    TwoTotals(if a { n + 1 } else { n }, if b { m + 1 } else { m }, u, v) {
+    by counted(2, preserve(derive_fields := balances()))
+}
+
+// Two consumers of one write need facts about the same decision.
+// Neither theorem is named at the proof site.
+fn update(x, n: Nat) → Nat { x + n }
+
+theorem update_small(x, n: Nat, pre: 0 < x, bound: n < 4): update(x, n) < x + 4 {
+    let eq: (update(x, n) = x + n) = refl; omega
+}
+
+theorem update_positive(x, n: Nat, pos: 0 < n, k: Nat, hk: k < x): k < update(x, n) {
+    let eq: (update(x, n) = x + n) = refl; omega
+}
+
+register def updates: WriteRule = WriteRule(name_of(update), [],
+    prepare := [name_of(update_small), name_of(update_positive)]);
+
+theorem shared_update(n, x, y: Nat, b: Bool, old: Totals(n, x), pre: 0 < x,
+    delta: y + 0 = x + (if b { 1 } else { 2 })):
+    Totals(if b { n + 1 } else { n + 2 }, y) ∧ update(x, if b { 1 } else { 2 }) < x + 4 {
+    let k = if b { 1 } else { 2 };
+    have shared = by counted(1, write_inputs(update(x, k),
+        targets := [(if b { n + 1 } else { n + 2 }) = n + k]));
+    let ⟨bound, pos, step⟩ = shared;
+    And(by counted(0, preserve(derive_fields := balances())), update_small(x, k, pre, bound))
+}
+
+// expect-error: elementary: unsolved obligation
+theorem bad_update(x: Nat, pre: 0 < x, b: Bool): 0 < x {
+    have shared = by write_inputs(update(x, if b { 0 } else { 2 }));
+    pre
+}
+
+// expect-error: write_inputs: no obligations
+theorem wrong_write(x: Nat): x = x { by write_inputs(selected(x, True)) }
+
+// expect-error: tactic request budget exceeded
+theorem limit_write(x: Nat): x = x { by write_inputs(update(x, 1), budget := 1) }
+
+// An unrelated change still gets its own split. Reusing one goal should
+// survive a miss on the next one, including when the new value is a sum.
+theorem partial_update(a, b: Bool, n, m, x, y, u, v: Nat, h: TwoTotals(n, m, x, y),
+    d: (u + 0 = x + (if a { 1 } else { 0 })) ∧ (v + 0 = y + (if b { 1 } else { 0 }))):
+    TwoTotals(n + (if a { 1 } else { 0 }), if b { m + 1 } else { m }, u, v) {
+    let k = if a { 1 } else { 0 };
+    have step: (n + k = n + k) = refl;
+    by counted(1, preserve(derive_fields := balances()))
+}

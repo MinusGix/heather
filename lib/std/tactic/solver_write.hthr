@@ -11,7 +11,9 @@ import proof_context;
 import snapshot_query;
 import solver_laws;
 
-record WriteRule { trigger: String, reads: List<String>, facts: List<String> := [] }
+// `prepare` lists consumers whose nondependent inputs should be
+// scheduled together at a matching concrete write.
+record WriteRule { trigger: String, reads: List<String>, facts: List<String> := [], prepare: List<String> := [] }
 
 // A record opts its direct fields into local evidence discovery. Select
 // sources by global identity in the original goal snapshot. Keep the
