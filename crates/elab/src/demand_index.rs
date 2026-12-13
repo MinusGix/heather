@@ -94,6 +94,7 @@ pub struct ResolvedImport {
     pub tactic: bool,
     pub hide_instances: bool,
     pub hide_designations: bool,
+    pub hide_evidence: bool,
     pub alias: Option<String>,
     pub listed: Vec<(String, Span)>,
     pub module_span: Span,
@@ -168,6 +169,13 @@ pub struct ModuleIndex {
     pub designation_closure: BTreeSet<usize>,
     /// Tactic-scope modules whose ambient designations are visible.
     pub tactic_designation_closure: BTreeSet<usize>,
+    /// Modules whose ambient `evidence theorem` rules are visible in this module
+    /// (respecting `import M hiding evidence;`).
+    pub evidence_closure: BTreeSet<usize>,
+    /// Tactic-scope modules whose ambient `evidence theorem` rules are visible.
+    pub tactic_evidence_closure: BTreeSet<usize>,
+    /// Module-scoped `use instance` declarations in this module, in source order.
+    pub use_instances: Vec<ItemId>,
 }
 
 /// Syntactic head index over all ambient registries in the closure (§5).
@@ -217,6 +225,7 @@ impl DemandIndex {
         let mut local: BTreeMap<String, SymbolEntry> = BTreeMap::new();
         let mut prefix_hooks: BTreeMap<String, Vec<ItemId>> = BTreeMap::new();
         let mut generators: Vec<ItemId> = Vec::new();
+        let mut use_instances: Vec<ItemId> = Vec::new();
         let mut member_bases: BTreeSet<String> = BTreeSet::new();
         let mut registries = RegistryHeadIndex::default();
         let mut inductive_ctors: BTreeMap<ItemId, Vec<String>> = BTreeMap::new();
@@ -230,6 +239,7 @@ impl DemandIndex {
                 &mut local,
                 &mut prefix_hooks,
                 &mut generators,
+                &mut use_instances,
                 &mut member_bases,
                 &mut registries,
                 &mut inductive_ctors,
@@ -261,8 +271,11 @@ impl DemandIndex {
                 tactic_closure: BTreeSet::new(),
                 instance_closure: ordinary_closure.clone(),
                 tactic_instance_closure: BTreeSet::new(),
-                designation_closure: ordinary_closure,
+                designation_closure: ordinary_closure.clone(),
                 tactic_designation_closure: BTreeSet::new(),
+                evidence_closure: ordinary_closure,
+                tactic_evidence_closure: BTreeSet::new(),
+                use_instances,
             }],
             by_name,
             registries,
@@ -313,6 +326,7 @@ impl DemandIndex {
             let mut local: BTreeMap<String, SymbolEntry> = BTreeMap::new();
             let mut prefix_hooks: BTreeMap<String, Vec<ItemId>> = BTreeMap::new();
             let mut generators: Vec<ItemId> = Vec::new();
+            let mut use_instances: Vec<ItemId> = Vec::new();
             let mut member_bases: BTreeSet<String> = BTreeSet::new();
 
             for (item_idx, item) in file.items.iter().enumerate() {
@@ -324,6 +338,7 @@ impl DemandIndex {
                     &mut local,
                     &mut prefix_hooks,
                     &mut generators,
+                    &mut use_instances,
                     &mut member_bases,
                     &mut registries,
                     &mut inductive_ctors,
@@ -351,6 +366,9 @@ impl DemandIndex {
                 tactic_instance_closure: BTreeSet::new(),
                 designation_closure: BTreeSet::new(),
                 tactic_designation_closure: BTreeSet::new(),
+                evidence_closure: BTreeSet::new(),
+                tactic_evidence_closure: BTreeSet::new(),
+                use_instances,
             });
         }
 
@@ -510,6 +528,7 @@ impl DemandIndex {
                     tactic: imp.tactic,
                     hide_instances: imp.hidden_registries.instances,
                     hide_designations: imp.hidden_registries.designations,
+                    hide_evidence: imp.hidden_registries.evidence,
                     alias: imp.alias.as_ref().map(|(a, _)| a.clone()),
                     listed: imp.listed.clone(),
                     module_span: imp.module_span,
@@ -533,6 +552,9 @@ impl DemandIndex {
             let desig_cl = compute_registry_closure(mod_idx, &modules, implicit_imports, |i| {
                 i.hide_designations
             });
+            let ev_cl = compute_registry_closure(mod_idx, &modules, implicit_imports, |i| {
+                i.hide_evidence
+            });
             let hidden_inst: BTreeSet<usize> = modules[mod_idx]
                 .imports
                 .iter()
@@ -545,9 +567,16 @@ impl DemandIndex {
                 .filter(|i| !i.tactic && i.hide_designations)
                 .map(|i| i.target)
                 .collect();
+            let hidden_ev: BTreeSet<usize> = modules[mod_idx]
+                .imports
+                .iter()
+                .filter(|i| !i.tactic && i.hide_evidence)
+                .map(|i| i.target)
+                .collect();
             let mut tac = BTreeSet::new();
             let mut tac_inst = BTreeSet::new();
             let mut tac_desig = BTreeSet::new();
+            let mut tac_ev = BTreeSet::new();
             for imp in &modules[mod_idx].imports {
                 if imp.tactic {
                     let sub = compute_ordinary_closure(imp.target, &modules, implicit_imports);
@@ -572,6 +601,16 @@ impl DemandIndex {
                             tac_desig.insert(m);
                         }
                     }
+                    for m in compute_registry_closure(
+                        imp.target,
+                        &modules,
+                        implicit_imports,
+                        |i| i.hide_evidence,
+                    ) {
+                        if !hidden_ev.contains(&m) {
+                            tac_ev.insert(m);
+                        }
+                    }
                 }
             }
             modules[mod_idx].ordinary_closure = ord;
@@ -580,6 +619,8 @@ impl DemandIndex {
             modules[mod_idx].tactic_instance_closure = tac_inst;
             modules[mod_idx].designation_closure = desig_cl;
             modules[mod_idx].tactic_designation_closure = tac_desig;
+            modules[mod_idx].evidence_closure = ev_cl;
+            modules[mod_idx].tactic_evidence_closure = tac_ev;
         }
 
         // Phase 4: monotone least fixpoint for module exports (`export M::{…}`
@@ -1040,6 +1081,7 @@ impl DemandIndex {
         include_tactics: bool,
     ) -> Vec<ItemId> {
         let mut out = Vec::new();
+        out.extend(self.modules[in_mod].use_instances.iter().copied());
         if let Some(c) = carrier {
             let key = (class_leaf.to_string(), HeadKey::Named(c.to_string()));
             if let Some(ids) = self.registries.instances.get(&key) {
@@ -1175,7 +1217,7 @@ impl DemandIndex {
     /// Candidate `evidence theorem` items in `in_mod`'s ordinary visibility
     /// closure for conclusion predicate head `pred`.
     pub fn evidence_candidates(&self, in_mod: usize, pred: Option<&str>) -> Vec<ItemId> {
-        self.head_candidates(in_mod, &self.registries.evidence, pred, false)
+        self.evidence_candidates_in_mode(in_mod, pred, false)
     }
 
     pub fn evidence_candidates_in_mode(
@@ -1184,7 +1226,22 @@ impl DemandIndex {
         pred: Option<&str>,
         include_tactics: bool,
     ) -> Vec<ItemId> {
-        self.head_candidates(in_mod, &self.registries.evidence, pred, include_tactics)
+        let ev_visible = |m: usize| {
+            self.modules[in_mod].evidence_closure.contains(&m)
+                || (include_tactics && self.modules[in_mod].tactic_evidence_closure.contains(&m))
+        };
+        let mut out = Vec::new();
+        if let Some(h) = pred {
+            if let Some(ids) = self.registries.evidence.get(&HeadKey::Named(h.to_string())) {
+                out.extend(ids.iter().copied().filter(|id| ev_visible(id.module_idx)));
+            }
+        }
+        if let Some(ids) = self.registries.evidence.get(&HeadKey::Wildcard) {
+            out.extend(ids.iter().copied().filter(|id| ev_visible(id.module_idx)));
+        }
+        out.sort();
+        out.dedup();
+        out
     }
 
     /// Candidate `register def` items in `in_mod`'s ordinary visibility
@@ -1490,6 +1547,7 @@ fn index_item(
     local: &mut BTreeMap<String, SymbolEntry>,
     prefix_hooks: &mut BTreeMap<String, Vec<ItemId>>,
     generators: &mut Vec<ItemId>,
+    use_instances: &mut Vec<ItemId>,
     member_bases: &mut BTreeSet<String>,
     registries: &mut RegistryHeadIndex,
     inductive_ctors: &mut BTreeMap<ItemId, Vec<String>>,
@@ -1617,6 +1675,9 @@ fn index_item(
         }
         Item::Generate(_) => {
             generators.push(id);
+        }
+        Item::UseInstance(_) => {
+            use_instances.push(id);
         }
         Item::Import(_) => {}
     }

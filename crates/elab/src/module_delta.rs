@@ -399,6 +399,9 @@ pub(crate) enum DeltaEvent {
     Inductive { module: String, info: Rc<Inductive> },
     Class { key: String, info: ClassInfo },
     Instance { key: InstKey, info: InstanceInfo },
+    /// Module-scoped instance installation (`use instance path;`,
+    /// `issues/scoped-instance-installation.md`). Strictly local to `module`.
+    UseInstance { module: String, class_key: String, global: String },
     Designation {
         key: (OpFixity, String, String),
         info: DesignationInfo,
@@ -689,6 +692,20 @@ impl DeltasMut<'_> {
             info: info.clone(),
         });
         self.traits.commit_instance(key, info);
+    }
+
+    pub(crate) fn semantic_commit_use_instance(
+        &mut self,
+        module: String,
+        class_key: String,
+        global: String,
+    ) {
+        Deltas(self).record_module_event(|| DeltaEvent::UseInstance {
+            module: module.clone(),
+            class_key: class_key.clone(),
+            global: global.clone(),
+        });
+        self.traits.commit_use_instance(module, class_key, global);
     }
 
     pub(crate) fn semantic_commit_designation(
@@ -1682,6 +1699,9 @@ impl DeltasMut<'_> {
             }
             DeltaEvent::Class { key, info } => self.semantic_commit_class(key, info),
             DeltaEvent::Instance { key, info } => self.semantic_commit_instance(key, info),
+            DeltaEvent::UseInstance { module, class_key, global } => {
+                self.semantic_commit_use_instance(module, class_key, global);
+            }
             DeltaEvent::Designation { key, info } => self.semantic_commit_designation(key, info),
             DeltaEvent::Derived(info) => self.semantic_commit_derived(info),
             DeltaEvent::Evidence(rule) => self.semantic_commit_evidence(rule),
@@ -1733,7 +1753,7 @@ impl Deltas<'_> {
             DeltaEvent::Class { key, .. } if self.traits.has_class(key) => Some("class"),
             DeltaEvent::Instance { key, info }
                 if self.traits.has_conflicting_instance(key, info, |owner, vis| {
-                    self.instance_visible_in_active_scope(owner, vis)
+                    self.instance_visible_in_active_scope_for_class(owner, vis, &key.0)
                 }) => Some("instance"),
             DeltaEvent::Designation { key, .. }
                 if self.traits.has_conflicting_designation(key, self.names.module(), |owner, vis| {
@@ -1852,6 +1872,7 @@ mod tests {
             "self.types.gdefs_mut().insert_fam_levels(",
             "self.traits.commit_class(",
             "self.traits.commit_instance(",
+            "self.traits.commit_use_instance(",
             "self.traits.commit_designation(",
             "self.traits.commit_derived(",
             "self.traits.commit_csimp(",

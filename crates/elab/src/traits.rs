@@ -288,6 +288,11 @@ pub(crate) struct Traits {
     /// qualified key (`src`) to its proved-equal replacement (`dst`). Acyclic
     /// by construction.
     csimp: HashMap<String, CsimpRule>,
+    /// Module-scoped instance installations (`use instance name;`,
+    /// `issues/scoped-instance-installation.md`): maps `module` -> ordered list
+    /// of `(class_key, global_key)` installed in that module. Strictly
+    /// non-transitive: only consulted while elaborating `module` itself.
+    used_instances: HashMap<String, Vec<(String, String)>>,
 }
 
 /// One `csimp theorem`: replaces `src` with `dst` in the untrusted evaluator
@@ -628,6 +633,20 @@ impl Traits {
     /// The rules about `relation`, in canonical order.
     pub(crate) fn evidence_rules(&self, relation: &str) -> &[EvidenceRule] {
         self.evidence.get(relation).map_or(&[], Vec::as_slice)
+    }
+
+    /// Record a module-scoped `use instance` installation (`module` -> `(class_key, global)`).
+    pub(crate) fn commit_use_instance(&mut self, module: String, class_key: String, global: String) {
+        let entry = self.used_instances.entry(module).or_default();
+        // Move to the end if re-installed so the most recent installation wins.
+        entry.retain(|(c, g)| !(c == &class_key && g == &global));
+        entry.push((class_key, global));
+    }
+
+    /// Module-scoped `use instance` entries installed in `module`, in
+    /// installation order (callers consult in reverse so later overrides earlier).
+    pub(crate) fn used_instances(&self, module: &str) -> &[(String, String)] {
+        self.used_instances.get(module).map_or(&[], Vec::as_slice)
     }
 
     pub(crate) fn commit_registered(&mut self, ty: String, global: String) {
@@ -3689,9 +3708,39 @@ impl Elaborator {
         self.names.designation_visible_in(scope, owner, vis)
     }
 
-    pub(crate) fn visible_instance(&self, key: &InstKey) -> Option<&InstanceInfo> {
+    pub(crate) fn instance_visible_in_active_scope_for_class(
+        &self,
+        owner: &str,
+        vis: Visibility,
+        class_key: &str,
+    ) -> bool {
+        let scopes = self.scope.resolution_scopes.borrow();
+        let scope = scopes.last().map_or(self.names.scope(), |s| &**s);
+        self.names
+            .instance_visible_in_for_class(scope, owner, vis, class_key)
+    }
+
+    pub(crate) fn evidence_visible_in_active_scope(&self, owner: &str) -> bool {
+        let scopes = self.scope.resolution_scopes.borrow();
+        let scope = scopes.last().map_or(self.names.scope(), |s| &**s);
+        self.names.evidence_visible_in(scope, owner)
+    }
+
+    pub(crate) fn visible_evidence_rules(&self, relation: &str) -> Vec<&EvidenceRule> {
         self.traits
-            .instance_visible(key, |owner, vis| self.instance_visible_in_active_scope(owner, vis))
+            .evidence_rules(relation)
+            .iter()
+            .filter(|r| {
+                let owner = r.global.split_once("::").map_or("", |(m, _)| m);
+                self.evidence_visible_in_active_scope(owner)
+            })
+            .collect()
+    }
+
+    pub(crate) fn visible_instance(&self, key: &InstKey) -> Option<&InstanceInfo> {
+        self.traits.instance_visible(key, |owner, vis| {
+            self.instance_visible_in_active_scope_for_class(owner, vis, &key.0)
+        })
     }
 
     pub(crate) fn visible_candidates(
@@ -3700,13 +3749,13 @@ impl Elaborator {
         prefer: Option<&str>,
     ) -> Vec<(String, String, bool, String)> {
         self.traits.candidates_visible(class_key, prefer, |owner, vis| {
-            self.instance_visible_in_active_scope(owner, vis)
+            self.instance_visible_in_active_scope_for_class(owner, vis, class_key)
         })
     }
 
     pub(crate) fn visible_instances_of_class(&self, class_key: &str) -> Vec<(String, String)> {
         self.traits.instances_of_class_visible(class_key, |owner, vis| {
-            self.instance_visible_in_active_scope(owner, vis)
+            self.instance_visible_in_active_scope_for_class(owner, vis, class_key)
         })
     }
 

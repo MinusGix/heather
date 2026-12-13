@@ -324,9 +324,15 @@ pub(crate) struct ImportSpec {
     /// `import m hiding instances;`: suppress ambient instances from `m`
     /// (and from transitive dependencies only reached through hiding edges).
     pub hide_instances: bool,
+    /// `import m hiding instances::ClassName;` / `instances::{C1, C2}`:
+    /// suppress ambient instances of the listed classes from `m`.
+    pub hide_instance_classes: Vec<String>,
     /// `import m hiding designations;`: suppress ambient operator designations
     /// from `m` (and from transitive dependencies only reached through hiding edges).
     pub hide_designations: bool,
+    /// `import m hiding evidence;`: suppress ambient `evidence theorem` rules
+    /// from `m` (and from transitive dependencies only reached through hiding edges).
+    pub hide_evidence: bool,
 }
 
 impl ImportSpec {
@@ -385,7 +391,9 @@ impl Scope {
                     listed: Vec::new(),
                     exported: Vec::new(),
                     hide_instances: false,
+                    hide_instance_classes: Vec::new(),
                     hide_designations: false,
+                    hide_evidence: false,
                 });
             }
         }
@@ -512,17 +520,66 @@ pub(crate) struct Names {
     registry_vis: RegistryVisCell,
 }
 
-/// Cached per-scope visible module sets for ambient instances and designations.
+/// Cached per-scope visible module sets for ambient instances, designations,
+/// and evidence rules, plus per-class instance hiding sets.
 struct RegistryVisibility {
     visible_instances: std::collections::BTreeSet<String>,
+    /// For each class filter written in a `hiding instances::<Class>` clause
+    /// on any direct import of this scope, the set of modules whose instances
+    /// of that class remain visible.
+    visible_instances_by_class: Vec<(String, std::collections::BTreeSet<String>)>,
     visible_designations: std::collections::BTreeSet<String>,
+    visible_evidence: std::collections::BTreeSet<String>,
+}
+
+/// Does a class filter written in `hiding instances::<filter>` match `class_key`
+/// (e.g. `"algebra::Monoid"` or `"std/algebra::Monoid"`)?
+pub(crate) fn class_filter_matches(filter: &str, class_key: &str) -> bool {
+    if filter == class_key {
+        return true;
+    }
+    if let Some((fmod, fname)) = filter.rsplit_once("::") {
+        let canon = format!("{}::{fname}", canonical_module_name(fmod));
+        if canon == class_key {
+            return true;
+        }
+        // Also allow matching by leaf module name (`algebra::Monoid` vs `std/algebra::Monoid`).
+        if let Some((cmod, cname)) = class_key.rsplit_once("::")
+            && cname == fname
+            && module_leaf(cmod) == fmod
+        {
+            return true;
+        }
+        false
+    } else {
+        class_key.rsplit("::").next() == Some(filter)
+    }
 }
 
 impl RegistryVisibility {
     fn compute(names: &Names, scope: &Scope) -> Self {
+        let mut class_filters: Vec<String> = Vec::new();
+        for imp in &scope.imports {
+            for cls in &imp.hide_instance_classes {
+                if !class_filters.contains(cls) {
+                    class_filters.push(cls.clone());
+                }
+            }
+        }
+        let visible_instances_by_class = class_filters
+            .into_iter()
+            .map(|cls| {
+                let set = Self::walk(names, scope, |i| {
+                    i.hide_instances || i.hide_instance_classes.iter().any(|c| c == &cls)
+                });
+                (cls, set)
+            })
+            .collect();
         RegistryVisibility {
             visible_instances: Self::walk(names, scope, |i| i.hide_instances),
+            visible_instances_by_class,
             visible_designations: Self::walk(names, scope, |i| i.hide_designations),
+            visible_evidence: Self::walk(names, scope, |i| i.hide_evidence),
         }
     }
 
@@ -824,6 +881,33 @@ impl Names {
         self.registry_visibility_for(scope).visible_instances.contains(owner)
     }
 
+    /// Like [`Self::instance_visible_in`], also respecting per-class hiding
+    /// (`import M hiding instances::<Class>;`).
+    pub(crate) fn instance_visible_in_for_class(
+        &self,
+        scope: &Scope,
+        owner: &str,
+        vis: Visibility,
+        class_key: &str,
+    ) -> bool {
+        if owner == scope.module {
+            return true;
+        }
+        if !vis_allows(vis, owner, &scope.module) {
+            return false;
+        }
+        let rv = self.registry_visibility_for(scope);
+        if !rv.visible_instances.contains(owner) {
+            return false;
+        }
+        for (filter, visible) in &rv.visible_instances_by_class {
+            if class_filter_matches(filter, class_key) && !visible.contains(owner) {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Whether an operator designation declared in `owner` with visibility `vis`
     /// is visible in `scope` (respecting `priv`/`pkg` and `import M hiding designations;`).
     pub(crate) fn designation_visible_in(
@@ -839,6 +923,15 @@ impl Names {
             return false;
         }
         self.registry_visibility_for(scope).visible_designations.contains(owner)
+    }
+
+    /// Whether an `evidence theorem` declared in `owner` is visible in `scope`
+    /// (respecting `import M hiding evidence;`).
+    pub(crate) fn evidence_visible_in(&self, scope: &Scope, owner: &str) -> bool {
+        if owner == scope.module {
+            return true;
+        }
+        self.registry_visibility_for(scope).visible_evidence.contains(owner)
     }
 
     /// Is `module` this file's own, or in its import closure: imported, or
@@ -1957,7 +2050,9 @@ mod layered_tests {
                     listed: Vec::new(),
                     exported: Vec::new(),
                     hide_instances: false,
+                    hide_instance_classes: Vec::new(),
                     hide_designations: false,
+                    hide_evidence: false,
                 })
                 .collect(),
             paths: Vec::new(),

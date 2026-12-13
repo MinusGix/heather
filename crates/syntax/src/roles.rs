@@ -667,7 +667,7 @@ impl<'a> Walk<'a> {
                 self.datarepr_body(&d.body);
             }
             Item::Impl(i) => self.datarepr_body(&i.body),
-            Item::Import(_) => {}
+            Item::Import(_) | Item::UseInstance(_) => {}
         }
     }
 

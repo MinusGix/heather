@@ -38,15 +38,15 @@ fn hiding(instances: Nat, designations: Nat) -> Nat { Succ(instances) }
     assert_eq!(imps.len(), 6);
     assert_eq!(
         imps[0].hidden_registries,
-        HiddenRegistries { instances: true, designations: false }
+        HiddenRegistries { instances: true, ..HiddenRegistries::default() }
     );
     assert_eq!(
         imps[1].hidden_registries,
-        HiddenRegistries { instances: false, designations: true }
+        HiddenRegistries { designations: true, ..HiddenRegistries::default() }
     );
     assert_eq!(
         imps[2].hidden_registries,
-        HiddenRegistries { instances: true, designations: true }
+        HiddenRegistries { instances: true, designations: true, ..HiddenRegistries::default() }
     );
     assert_eq!(imps[3].listed.len(), 2);
     assert!(imps[3].hidden_registries.instances && !imps[3].hidden_registries.designations);
@@ -666,4 +666,318 @@ theorem ok(): plus(b_val(), render(Foo(x := 1))) = 44 { refl }
         unused_warnings.is_empty(),
         "expected no UnusedImport warnings for `import a hiding instances;`, got: {unused_warnings:?}"
     );
+}
+
+#[test]
+fn use_instance_module_scoped_shadowing_upcast_and_replay() {
+    let base = format!(
+        "{PLUS_HELPER}\n\
+         class Show<A> {{ show: A -> Nat }}\n\
+         class Rich<A> extends Show<A> {{ bonus: A -> Nat }}\n\
+         record Foo {{ x: Nat }}\n\
+         record Wrap<A> {{ inner: A }}\n\
+         fn render<A>(a: A, s: Show<A> := infer) -> Nat {{ s.show(a) }}\n\
+         instance Show<Foo> {{\n\
+             fn show(f: Foo) -> Nat {{ plus(f.x, 10) }}\n\
+         }}\n\
+         instance <A> Show<Wrap<A>> requires s: Show<A> {{\n\
+             fn show(w: Wrap<A>) -> Nat {{ plus(s.show(w.inner), 1) }}\n\
+         }}\n\
+         def alt_show: Show<Foo> = Show(show := fun (f: Foo) => plus(f.x, 200));\n\
+         def alt_show_2: Show<Foo> = Show(show := fun (f: Foo) => plus(f.x, 300));\n\
+         def rich_foo: Rich<Foo> = Rich(show := fun (f: Foo) => plus(f.x, 400), bonus := fun (f: Foo) => f.x);\n\
+         def not_a_class: Nat = 42;\n"
+    );
+
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    e.elab_module_source("base", &base).expect("base");
+
+    // Prime `DerivedInst` cache for `Show<Wrap<Foo>>` with the ambient instance (10 + 1).
+    e.elab_module_source(
+        "primer",
+        "import base;\n\
+         theorem ambient_wrap(): render(Wrap(inner := Foo(x := 5))) = 16 { refl }\n",
+    )
+    .expect("primer uses ambient Show<Foo>");
+
+    // 1. `use instance` shadows ambient instance AND overrides parameterized `DerivedInst` lookup!
+    let mod_using = "\
+import base;
+use instance alt_show;
+theorem uses_alt(): render(Foo(x := 5)) = 205 { refl }
+theorem uses_alt_wrapped(): render(Wrap(inner := Foo(x := 5))) = 206 { refl }
+fn exported_render(f: Foo) -> Nat { render(f) }
+";
+    let id = ModuleDependencyIdentity::default();
+    let delta = e
+        .elab_module_delta("mod_using", mod_using, id.clone())
+        .expect("use instance shadows ambient and parameterized subgoal");
+
+    // 2. Non-transitivity: downstream module importing `mod_using` still gets the ambient instance!
+    e.elab_module_source(
+        "downstream",
+        "import base;\nimport mod_using;\n\
+         theorem still_ambient(): render(Foo(x := 5)) = 15 { refl }\n\
+         theorem callee_kept_alt(): exported_render(Foo(x := 5)) = 205 { refl }\n",
+    )
+    .expect("use instance is strictly module-scoped and non-transitive");
+
+    // 3. Most-recent `use instance` wins cleanly (no ambiguity).
+    e.elab_module_source(
+        "most_recent",
+        "import base;\n\
+         use instance alt_show;\n\
+         use instance alt_show_2;\n\
+         theorem latest_wins(): render(Foo(x := 5)) = 305 { refl }\n",
+    )
+    .expect("most recent use instance wins");
+
+    // 4. Child-to-parent upcast from `use instance`.
+    e.elab_module_source(
+        "upcast_use",
+        "import base;\n\
+         use instance rich_foo;\n\
+         theorem upcast_wins(): render(Foo(x := 5)) = 405 { refl }\n",
+    )
+    .expect("use instance upcasts from child class Rich to parent Show");
+
+    // 5. Non-class declaration refused with helpful error.
+    let bad = e
+        .elab_module_source("bad_use", "import base;\nuse instance not_a_class;\n")
+        .expect_err("non-class declaration in use instance must be refused");
+    assert!(
+        format!("{bad}").contains("class dictionary"),
+        "expected class dictionary error, got: {bad}"
+    );
+
+    // 6. Semantic image round-trip preserves `DeltaEvent::UseInstance` cleanly.
+    let bytes = delta.to_image_bytes();
+    let mut fresh = Elaborator::with_prelude().expect("fresh prelude");
+    fresh.elab_module_source("base", &base).expect("fresh base");
+    fresh
+        .elab_module_source(
+            "primer",
+            "import base;\ntheorem ambient_wrap(): render(Wrap(inner := Foo(x := 5))) = 16 { refl }\n",
+        )
+        .expect("fresh primer");
+    let decoded =
+        ModuleDelta::from_image_bytes(&bytes, fresh.psi().clone(), ModuleImageLimits::default())
+            .expect("decode delta with UseInstance");
+    fresh
+        .replay_module_delta(&decoded, &id)
+        .expect("replay delta with UseInstance");
+    fresh
+        .elab_module_source(
+            "after_replay",
+            "import base;\nimport mod_using;\n\
+             theorem ok(): exported_render(Foo(x := 2)) = 202 { refl }\n\
+             theorem ambient(): render(Foo(x := 2)) = 12 { refl }\n",
+        )
+        .expect("replayed UseInstance module stays non-transitive");
+}
+
+#[test]
+fn let_instance_block_scoped_forms_shadowing_and_contextual_binding() {
+    let base = format!(
+        "{PLUS_HELPER}\n\
+         class Show<A> {{ show: A -> Nat }}\n\
+         class Rich<A> extends Show<A> {{ bonus: A -> Nat }}\n\
+         record Foo {{ x: Nat }}\n\
+         record Wrap<A> {{ inner: A }}\n\
+         fn render<A>(a: A, s: Show<A> := infer) -> Nat {{ s.show(a) }}\n\
+         instance Show<Foo> {{\n\
+             fn show(f: Foo) -> Nat {{ plus(f.x, 10) }}\n\
+         }}\n\
+         instance <A> Show<Wrap<A>> requires s: Show<A> {{\n\
+             fn show(w: Wrap<A>) -> Nat {{ plus(s.show(w.inner), 1) }}\n\
+         }}\n\
+         def alt1: Show<Foo> = Show(show := fun (f: Foo) => plus(f.x, 50));\n\
+         def alt2: Show<Foo> = Show(show := fun (f: Foo) => plus(f.x, 80));\n\
+         def rich: Rich<Foo> = Rich(show := fun (f: Foo) => plus(f.x, 90), bonus := fun (f: Foo) => f.x);\n"
+    );
+
+    let client = r#"
+import base;
+use instance alt1;
+
+fn check_forms(f: Foo) -> Nat {
+    let before = render(f);
+    let named = {
+        let instance m = alt2;
+        plus(render(f), m.show(f))
+    };
+    let typed_named = {
+        let instance m: Show<Foo> = alt2;
+        render(f)
+    };
+    let wildcard = {
+        let instance _ = alt2;
+        render(f)
+    };
+    let anon_typed = {
+        let instance Show<Foo> = alt2;
+        render(f)
+    };
+    let shorthand = {
+        let instance alt2;
+        render(Wrap(inner := f))
+    };
+    let upcasted = {
+        let instance rich;
+        render(f)
+    };
+    // Contextual `let instance = ...` and `let instance: T = ...` stay plain bindings!
+    let plain_untyped = {
+        let instance = 3;
+        instance
+    };
+    let plain_typed = {
+        let instance: Nat = 4;
+        instance
+    };
+    // After inner blocks, module-level `use instance alt1` is active again.
+    let after = render(f);
+    plus(
+        plus(plus(before, named), plus(typed_named, wildcard)),
+        plus(plus(anon_typed, shorthand), plus(upcasted, plus(plain_untyped, plus(plain_typed, after)))),
+    )
+}
+
+// For f = Foo(x := 1):
+// before=51, named=81+81=162, typed_named=81, wildcard=81, anon_typed=81,
+// shorthand=82, upcasted=91, plain_untyped=3, plain_typed=4, after=51
+// total = 51 + 162 + 81 + 81 + 81 + 82 + 91 + 3 + 4 + 51 = 687
+theorem forms_work(): check_forms(Foo(x := 1)) = 687 { refl }
+"#;
+
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    e.elab_module_source("base", &base).expect("base");
+    e.elab_module_source("client", client)
+        .expect("all let instance forms and plain `let instance` bindings elaborate");
+
+    // Non-class RHS in `let instance` is refused clearly.
+    let bad = e
+        .elab_module_source(
+            "bad_let_inst",
+            "import base;\nfn f() -> Nat { let instance x = 5; x }\n",
+        )
+        .expect_err("non-class let instance must be refused");
+    assert!(
+        format!("{bad}").contains("`let instance` requires a class dictionary"),
+        "expected let instance class error, got: {bad}"
+    );
+}
+
+#[test]
+fn hiding_evidence_and_per_class_instances() {
+    let base = format!(
+        "{PLUS_HELPER}\n\
+         class Show<A> {{ show: A -> Nat }}\n\
+         class Tag<A> {{ tag: A -> Nat }}\n\
+         record Foo {{ x: Nat }}\n\
+         inductive Good(n: Nat) {{ IsGood(eq: n = n) }}\n\
+         fn render<A>(a: A, s: Show<A> := infer) -> Nat {{ s.show(a) }}\n\
+         fn tagged<A>(a: A, t: Tag<A> := infer) -> Nat {{ t.tag(a) }}\n\
+         fn need_good(n: Nat, g: Good(n) := infer) -> Nat {{ n }}\n"
+    );
+    let m1 = r#"
+import base;
+instance Show<Foo> {
+    fn show(f: Foo) -> Nat { plus(f.x, 10) }
+}
+instance Tag<Foo> {
+    fn tag(f: Foo) -> Nat { plus(f.x, 20) }
+}
+evidence theorem good_all({n: Nat}): Good(n) { IsGood(refl) }
+"#;
+    let m2 = r#"
+import base;
+instance Show<Foo> {
+    fn show(f: Foo) -> Nat { plus(f.x, 99) }
+}
+"#;
+    let wrap = r#"
+import base;
+import m1;
+fn wrap_v() -> Nat { 1 }
+"#;
+
+    // Parser checks for per-class hiding and evidence hiding.
+    let src = "\
+import m1 hiding instances::Show;
+import m2 hiding instances::{Show, Tag};
+import m3 hiding (instances::Show, designations, evidence);
+import m4 hiding evidence;
+";
+    let parsed = parse_file(src).expect("per-class and evidence hiding parse");
+    assert_eq!(parsed.items.len(), 4);
+    let imps = leading_imports(src);
+    assert_eq!(imps[0].hidden_registries.hidden_classes, vec!["Show".to_string()]);
+    assert!(!imps[0].hidden_registries.instances);
+    assert_eq!(
+        imps[1].hidden_registries.hidden_classes,
+        vec!["Show".to_string(), "Tag".to_string()]
+    );
+    assert!(imps[2].hidden_registries.designations && imps[2].hidden_registries.evidence);
+    assert_eq!(imps[2].hidden_registries.hidden_classes, vec!["Show".to_string()]);
+    assert!(imps[3].hidden_registries.evidence && !imps[3].hidden_registries.instances);
+
+    // Mixing `instances` and `instances::Show` is refused.
+    let mix_err = parse_file("import m1 hiding (instances, instances::Show);")
+        .expect_err("mixing instances and instances::Class must be refused");
+    assert!(mix_err.msg.contains("cannot combine"));
+
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    e.elab_module_source("base", &base).expect("base");
+    e.elab_module_source("m1", m1).expect("m1");
+    e.elab_module_source("m2", m2).expect("m2");
+    e.elab_module_source("wrap", wrap).expect("wrap");
+
+    // 1. Per-class hiding: hide ONLY `Show` from `m1` -> `Tag<Foo>` from `m1` stays visible,
+    //    `Show<Foo>` from `m2` wins cleanly!
+    let per_class_src = "\
+import base;
+import m1 hiding instances::Show;
+import m2;
+theorem ok_show(): render(Foo(x := 1)) = 100 { refl }
+theorem ok_tag(): tagged(Foo(x := 1)) = 21 { refl }
+theorem ok_ev(): need_good(5) = 5 { refl }
+";
+    e.elab_module_source("per_class_ok", per_class_src)
+        .expect("per-class hiding hides Show while keeping Tag and evidence");
+
+    // 4. `last_import_explanation` exposes `hidden_registries` cleanly.
+    let exp = e.last_import_explanation("per_class_ok", per_class_src);
+    let m1_entry = exp
+        .imports
+        .iter()
+        .find(|i| i.module == "m1")
+        .expect("m1 import entry");
+    assert_eq!(m1_entry.hidden_registries, vec!["instances::Show".to_string()]);
+    assert!(m1_entry.required);
+
+    // 2. Diamond override for per-class hiding (`wrap` imports `m1`, client hides `instances::Show` on `m1`).
+    e.elab_module_source(
+        "per_class_diamond",
+        "import base;\nimport wrap;\nimport m1 hiding instances::Show;\nimport m2;\n\
+         theorem ok_show(): render(Foo(x := 1)) = 100 { refl }\n\
+         theorem ok_tag(): tagged(Foo(x := 1)) = 21 { refl }\n",
+    )
+    .expect("diamond override works for per-class hiding");
+
+    // 3. `hiding evidence` suppresses `good_all` while keeping `Show<Foo>` and `Tag<Foo>` visible.
+    e.elab_module_source(
+        "hide_ev_ok",
+        "import base;\nimport m1 hiding evidence;\n\
+         theorem ok_show(): render(Foo(x := 1)) = 11 { refl }\n\
+         theorem ok_tag(): tagged(Foo(x := 1)) = 21 { refl }\n",
+    )
+    .expect("hiding evidence keeps instances visible");
+
+    e.elab_module_source(
+        "hide_ev_blocked",
+        "import base;\nimport m1 hiding evidence;\n\
+         fn bad() -> Nat { need_good(5) }\n",
+    )
+    .expect_err("evidence theorem from m1 must be suppressed by `hiding evidence`");
 }

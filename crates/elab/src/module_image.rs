@@ -34,10 +34,10 @@ use crate::resolve::DerivedInst;
 use crate::slots::Slot;
 use crate::traits::{ClassInfo, CsimpRule, DesignationInfo, EvidenceRule, InstanceInfo};
 
-const MAGIC: &[u8; 8] = b"HTHMOD\0\x33";
-const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x2a";
-const DECL_RECORDS_MAGIC: &[u8; 8] = b"HTHDCL\0\x03";
-const SCOPES_MAGIC: &[u8; 8] = b"HTHSCP\0\x02";
+const MAGIC: &[u8; 8] = b"HTHMOD\0\x34";
+const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x2b";
+const DECL_RECORDS_MAGIC: &[u8; 8] = b"HTHDCL\0\x04";
+const SCOPES_MAGIC: &[u8; 8] = b"HTHSCP\0\x03";
 
 /// The two encodings' versions, image then interface: what a module cache
 /// key covers, so a bump of either is a clean miss for every reader rather
@@ -2020,7 +2020,9 @@ fn put_scope(w: &mut Writer, scope: &Scope) {
         w.vec(&import.listed, |w, name| w.string(name));
         w.vec(&import.exported, |w, name| w.string(name));
         w.bool(import.hide_instances);
+        w.vec(&import.hide_instance_classes, |w, c| w.string(c));
         w.bool(import.hide_designations);
+        w.bool(import.hide_evidence);
     });
     // Apart from `imports`: a client never reads them
     // (issues/tactic-only-imports.md).
@@ -2037,7 +2039,9 @@ fn get_scope(r: &mut Reader<'_>) -> Result<Scope, ModuleImageDecodeError> {
             listed: r.vec(Reader::string)?,
             exported: r.vec(Reader::string)?,
             hide_instances: r.bool()?,
+            hide_instance_classes: r.vec(Reader::string)?,
             hide_designations: r.bool()?,
+            hide_evidence: r.bool()?,
         }))?,
         // A module's written paths are its own (§3.8): not stored.
         paths: Vec::new(),
@@ -2981,6 +2985,9 @@ fn put_event(w: &mut Writer, event: &DeltaEvent) {
         DeltaEvent::Instance { key, info } => {
             w.byte(8); w.string(&key.0); w.string(&key.1); w.string(&key.2); put_instance(w, info);
         }
+        DeltaEvent::UseInstance { module, class_key, global } => {
+            w.byte(22); w.string(module); w.string(class_key); w.string(global);
+        }
         DeltaEvent::Designation { key, info } => {
             w.byte(9); put_fixity(w, key.0); w.string(&key.1); w.string(&key.2); put_designation(w, info);
         }
@@ -3041,6 +3048,9 @@ fn get_event(r: &mut Reader<'_>) -> Result<DeltaEvent, ModuleImageDecodeError> {
         7 => DeltaEvent::Class { key: r.string()?, info: get_class(r)? },
         8 => DeltaEvent::Instance {
             key: (r.string()?, r.string()?, r.string()?), info: get_instance(r)?,
+        },
+        22 => DeltaEvent::UseInstance {
+            module: r.string()?, class_key: r.string()?, global: r.string()?,
         },
         9 => DeltaEvent::Designation {
             key: (get_fixity(r)?, r.string()?, r.string()?), info: get_designation(r)?,
@@ -3228,6 +3238,9 @@ fn validate_delta(delta: &ModuleDelta) -> Result<(), ModuleImageDecodeError> {
             }
             DeltaEvent::Instance { key, .. } if !instances.insert(key.clone()) => {
                 return Err(ModuleImageDecodeError::InvalidStructure("duplicate instance registration"));
+            }
+            DeltaEvent::UseInstance { module, .. } if module != &delta.module => {
+                return Err(ModuleImageDecodeError::InvalidStructure("use instance belongs to another module"));
             }
             DeltaEvent::Designation { key, .. } if !designations.insert(key.clone()) => {
                 return Err(ModuleImageDecodeError::InvalidStructure("duplicate designation registration"));

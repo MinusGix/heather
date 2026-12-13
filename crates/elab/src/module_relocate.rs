@@ -278,6 +278,7 @@ impl Mover<'_> {
             | DeltaEvent::Inductive { .. }
             | DeltaEvent::Class { .. }
             | DeltaEvent::Instance { .. }
+            | DeltaEvent::UseInstance { .. }
             | DeltaEvent::Designation { .. }
             | DeltaEvent::Evidence(_)
             | DeltaEvent::Registered { .. }
@@ -744,6 +745,7 @@ fn collect_event_positions<'a>(
         | DeltaEvent::Inductive { .. }
         | DeltaEvent::Class { .. }
         | DeltaEvent::Instance { .. }
+        | DeltaEvent::UseInstance { .. }
         | DeltaEvent::Designation { .. }
         | DeltaEvent::Evidence(_)
         | DeltaEvent::Registered { .. }

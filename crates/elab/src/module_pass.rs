@@ -174,10 +174,101 @@ impl ModulePassMut<'_> {
             Item::Generate(g) => HostMut(self).elab_generate(g),
             Item::Prefixed(p) => HostMut(self).elab_prefixed(p),
             Item::PrefixedRecord(p) => HostMut(self).elab_prefixed_record(p),
+            Item::UseInstance(u) => self.elab_use_instance(u),
             Item::Import(_) => Ok(()),
         };
         self.pass.decl_visibility.set(prev_vis);
         res
+    }
+
+    /// Elaborate a module-scoped `use instance path;` declaration
+    /// (`issues/scoped-instance-installation.md`): resolves `path` to a
+    /// global declaration, checks that its conclusion is a registered class
+    /// dictionary type, and records it for this module only (non-transitively).
+    fn elab_use_instance(&mut self, item: &heather_syntax::UseInstanceItem) -> R<()> {
+        let Some(key) = NameLookup(self).key_of_kinds(&item.target, &[NameKind::Global]) else {
+            return err(
+                format!(
+                    "unknown declaration `{}` in `use instance`",
+                    item.target
+                ),
+                item.target_span,
+            );
+        };
+        let Some(info) = self.names.global(&key) else {
+            return err(
+                format!(
+                    "`{}` is not a value or function declaration in `use instance`",
+                    item.target
+                ),
+                item.target_span,
+            );
+        };
+        let abs = info.abs as usize;
+        let Some(heather_kernel::term::GlobalBinding::Tm { ty, .. }) = self.psi.bindings.get(abs) else {
+            return err(
+                format!(
+                    "`{}` is not a term declaration in `use instance`",
+                    item.target
+                ),
+                item.target_span,
+            );
+        };
+        let mut cur: &heather_kernel::term::Type = ty;
+        let mut binders = 0usize;
+        loop {
+            match cur {
+                heather_kernel::term::Type::UPi { body, .. }
+                | heather_kernel::term::Type::TyPi { body, .. }
+                | heather_kernel::term::Type::CtxPi { body, .. } => {
+                    binders += 1;
+                    cur = body;
+                }
+                heather_kernel::term::Type::Pi { cod, .. } => {
+                    binders += 1;
+                    cur = cod;
+                }
+                _ => break,
+            }
+        }
+        let delta = self.psi.bindings.len().saturating_sub(abs) as u32;
+        let conclusion_here = cur.shift_global(delta);
+        let unspelled = self.unspell_here(&conclusion_here);
+        let target = unspelled.as_ref().unwrap_or(&conclusion_here);
+        let ind = self.tag_of(target).or_else(|| {
+            if binders == 0 {
+                self.whnf(&crate::context::Cx::empty(), target, item.target_span).ok().and_then(|w| {
+                    let u = self.unspell_here(&w);
+                    self.tag_of(u.as_ref().unwrap_or(&w))
+                })
+            } else {
+                None
+            }
+        });
+        let Some(ind) = ind else {
+            return err(
+                format!(
+                    "`use instance {}` requires a declaration returning a class dictionary \
+                     (issues/scoped-instance-installation.md)",
+                    item.target
+                ),
+                item.span,
+            );
+        };
+        let class_key = crate::names::qkey(&ind.scope.module, &ind.name);
+        if !self.traits.has_class(&class_key) {
+            return err(
+                format!(
+                    "`use instance {}` returns `{}`, which is not a registered class \
+                     (issues/scoped-instance-installation.md)",
+                    item.target, ind.name
+                ),
+                item.span,
+            );
+        }
+        let module = self.names.module().to_string();
+        DeltasMut(self).semantic_commit_use_instance(module, class_key, key);
+        Ok(())
     }
 
     /// Run `f` with the kernel gate inline, restoring the configured width
@@ -1465,7 +1556,13 @@ impl ModulePassMut<'_> {
                     existing.listed.extend(listed);
                     existing.exported.extend(exported);
                     existing.hide_instances |= imp.hidden_registries.instances;
+                    for cls in &imp.hidden_registries.hidden_classes {
+                        if !existing.hide_instance_classes.contains(cls) {
+                            existing.hide_instance_classes.push(cls.clone());
+                        }
+                    }
                     existing.hide_designations |= imp.hidden_registries.designations;
+                    existing.hide_evidence |= imp.hidden_registries.evidence;
                 }
                 None => scope.imports.push(ImportSpec {
                     module: imp_module,
@@ -1473,7 +1570,9 @@ impl ModulePassMut<'_> {
                     listed,
                     exported,
                     hide_instances: imp.hidden_registries.instances,
+                    hide_instance_classes: imp.hidden_registries.hidden_classes.clone(),
                     hide_designations: imp.hidden_registries.designations,
+                    hide_evidence: imp.hidden_registries.evidence,
                 }),
             }
         }
@@ -1488,7 +1587,9 @@ impl ModulePassMut<'_> {
                 listed: Vec::new(),
                 exported: Vec::new(),
                 hide_instances: false,
+                hide_instance_classes: Vec::new(),
                 hide_designations: false,
+                hide_evidence: false,
             });
         }
         scope.paths.extend(written_paths.iter().cloned());
@@ -2244,7 +2345,13 @@ impl ModulePassMut<'_> {
                     existing.listed.extend(listed);
                     existing.exported.extend(exported);
                     existing.hide_instances |= imp.hidden_registries.instances;
+                    for cls in &imp.hidden_registries.hidden_classes {
+                        if !existing.hide_instance_classes.contains(cls) {
+                            existing.hide_instance_classes.push(cls.clone());
+                        }
+                    }
                     existing.hide_designations |= imp.hidden_registries.designations;
+                    existing.hide_evidence |= imp.hidden_registries.evidence;
                 }
                 None => scope.imports.push(ImportSpec {
                     module: imp_module,
@@ -2252,7 +2359,9 @@ impl ModulePassMut<'_> {
                     listed,
                     exported,
                     hide_instances: imp.hidden_registries.instances,
+                    hide_instance_classes: imp.hidden_registries.hidden_classes.clone(),
                     hide_designations: imp.hidden_registries.designations,
+                    hide_evidence: imp.hidden_registries.evidence,
                 }),
             }
         }
@@ -2270,7 +2379,9 @@ impl ModulePassMut<'_> {
                 listed: Vec::new(),
                 exported: Vec::new(),
                 hide_instances: false,
+                hide_instance_classes: Vec::new(),
                 hide_designations: false,
+                hide_evidence: false,
             });
         }
         // The modules its paths name (`fs::read`, `regex::dfa::accepts`) without

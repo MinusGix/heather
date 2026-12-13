@@ -93,6 +93,9 @@ fn format_entry_human(out: &mut String, entry: &ImportEntryExplanation) {
     } else if entry.reexport {
         header.push_str(" (re-export)");
     }
+    if !entry.hidden_registries.is_empty() {
+        let _ = write!(header, " (hiding {})", entry.hidden_registries.join(", "));
+    }
     let status = if entry.required { "required" } else { "unused" };
     let _ = writeln!(out, "{header}: {status}");
 
@@ -276,6 +279,11 @@ pub fn format_json(
             "      \"unused_listed\": [{}],",
             entry.unused_listed.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(", "),
         );
+        let _ = writeln!(
+            out,
+            "      \"hidden_registries\": [{}],",
+            entry.hidden_registries.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(", "),
+        );
         out.push_str("      \"reasons\": [");
         if !entry.reasons.is_empty() {
             out.push('\n');
@@ -453,6 +461,7 @@ mod tests {
                     span: Span { start: 0, end: 13 },
                     used_listed: Vec::new(),
                     unused_listed: Vec::new(),
+                    hidden_registries: Vec::new(),
                     reasons: vec![ImportUseReason::Feature {
                         origin: "omega".into(),
                         detail: "mutual `decreases` group {checked_expr, checked_factor, checked_atom}: flattened-measure obligations are stated over `omega`".into(),
@@ -469,6 +478,7 @@ mod tests {
                     span: Span { start: 14, end: 32 },
                     used_listed: Vec::new(),
                     unused_listed: Vec::new(),
+                    hidden_registries: Vec::new(),
                     reasons: Vec::new(),
                 },
                 ImportEntryExplanation {
@@ -481,6 +491,7 @@ mod tests {
                     span: Span { start: 33, end: 56 },
                     used_listed: vec!["used_fn".into()],
                     unused_listed: vec!["dead_fn".into()],
+                    hidden_registries: Vec::new(),
                     reasons: vec![
                         ImportUseReason::Name {
                             name: "used_fn".into(),
@@ -496,6 +507,44 @@ mod tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn format_human_and_json_report_hidden_registries() {
+        let exp = ImportExplanation {
+            module: "client".into(),
+            imports: vec![ImportEntryExplanation {
+                module: "m1".into(),
+                written: "m1".into(),
+                alias: None,
+                tactic_only: false,
+                reexport: false,
+                required: true,
+                span: Span { start: 0, end: 36 },
+                used_listed: Vec::new(),
+                unused_listed: Vec::new(),
+                hidden_registries: vec!["instances::Show".into(), "evidence".into()],
+                reasons: vec![ImportUseReason::Feature {
+                    origin: "m1".into(),
+                    detail: "hides ambient instances::Show, evidence".into(),
+                    in_tactic: false,
+                }],
+            }],
+        };
+        let human = format_human(&exp, None).expect("human");
+        assert!(
+            human.contains("m1 (hiding instances::Show, evidence): required"),
+            "{human}"
+        );
+        assert!(
+            human.contains("hides ambient instances::Show, evidence"),
+            "{human}"
+        );
+        let json = format_json(&exp, None).expect("json");
+        assert!(
+            json.contains("\"hidden_registries\": [\"instances::Show\", \"evidence\"]"),
+            "{json}"
+        );
     }
 
     #[test]

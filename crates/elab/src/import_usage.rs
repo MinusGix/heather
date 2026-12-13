@@ -491,6 +491,10 @@ pub struct ImportEntryExplanation {
     pub used_listed: Vec<String>,
     /// Selected names in `import m::{…}` that were not used, in written order.
     pub unused_listed: Vec<String>,
+    /// Registry kinds suppressed by an explicit `hiding …` clause on this
+    /// import (e.g. `"instances"`, `"instances::Monoid"`, `"designations"`,
+    /// `"evidence"`).
+    pub hidden_registries: Vec<String>,
     /// Deterministic, deduplicated semantic reasons this import is needed.
     pub reasons: Vec<ImportUseReason>,
 }
@@ -1217,21 +1221,14 @@ fn analyze_module_imports(
             // An explicit `hiding` clause actively suppresses ambient
             // registries from this module (even in diamonds), so removing the
             // import would change elaboration.
-            let detail = match (
-                w.item.hidden_registries.instances,
-                w.item.hidden_registries.designations,
-            ) {
-                (true, true) => "hides ambient instances and designations",
-                (true, false) => "hides ambient instances",
-                (false, true) => "hides ambient designations",
-                (false, false) => unreachable!(),
-            };
+            let labels = hidden_registry_labels(&w.item.hidden_registries);
+            let detail = format!("hides ambient {}", labels.join(", "));
             direct_reasons
                 .entry((w.target.clone(), false))
                 .or_default()
                 .insert(ImportUseReason::Feature {
                     origin: w.target.clone(),
-                    detail: detail.to_string(),
+                    detail,
                     in_tactic: false,
                 });
             required_ordinary.insert(w.target.clone());
@@ -1390,6 +1387,7 @@ fn analyze_module_imports(
                 span: imp.span,
                 used_listed: imp.listed.iter().map(|(n, _)| n.clone()).collect(),
                 unused_listed: Vec::new(),
+                hidden_registries: hidden_registry_labels(&imp.hidden_registries),
                 reasons: reasons.into_iter().collect(),
             });
             continue;
@@ -1498,6 +1496,7 @@ fn analyze_module_imports(
             span: imp.span,
             used_listed,
             unused_listed,
+            hidden_registries: hidden_registry_labels(&imp.hidden_registries),
             reasons,
         });
     }
@@ -1509,6 +1508,24 @@ fn analyze_module_imports(
         },
         warnings,
     )
+}
+
+fn hidden_registry_labels(h: &heather_syntax::HiddenRegistries) -> Vec<String> {
+    let mut out = Vec::new();
+    if h.instances {
+        out.push("instances".to_string());
+    } else {
+        for cls in &h.hidden_classes {
+            out.push(format!("instances::{cls}"));
+        }
+    }
+    if h.designations {
+        out.push("designations".to_string());
+    }
+    if h.evidence {
+        out.push("evidence".to_string());
+    }
+    out
 }
 
 fn has_comment(src: &str, start: usize, end: usize) -> bool {

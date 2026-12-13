@@ -1221,6 +1221,33 @@ impl statements::StatementElab for Elaborator {
         )
     }
 
+    fn validate_scoped_instance_type(&self, cx: &Cx, ty: &Type, span: Span) -> R<()> {
+        let ind = {
+            let unspelled = self.unspell_here(ty);
+            let target = unspelled.as_ref().unwrap_or(ty);
+            self.tag_of(target).or_else(|| {
+                self.whnf(cx, target, span).ok().and_then(|w| {
+                    let u = self.unspell_here(&w);
+                    self.tag_of(u.as_ref().unwrap_or(&w))
+                })
+            })
+        };
+        let is_class = ind.is_some_and(|ind| {
+            self.traits.has_class(&crate::names::qkey(&ind.scope.module, &ind.name))
+        });
+        if !is_class {
+            let shown = self.display_type(cx, ty);
+            return err(
+                format!(
+                    "`let instance` requires a class dictionary, got `{shown}` \
+                     (issues/scoped-instance-installation.md)"
+                ),
+                span,
+            );
+        }
+        Ok(())
+    }
+
     fn record_for_destructuring(
         &self,
         cx: &Cx,
@@ -2089,6 +2116,7 @@ fn item_timing_name(item: &Item) -> String {
             format!("impl {} for {}", implementation.op, implementation.repr)
         }
         Item::Import(import) => format!("import {}", import.module),
+        Item::UseInstance(use_inst) => format!("use instance {}", use_inst.target),
         Item::Generate(g) => format!("generate {}", host::tactic_name(&g.generator)),
         Item::Prefixed(p) => p.decl.name.clone(),
         Item::PrefixedRecord(p) => format!("record {}", p.record.name),

@@ -7296,6 +7296,7 @@ fn item_span_of(item: &heather_syntax::Item) -> heather_syntax::Span {
         heather_syntax::Item::Datarepr(d) => d.span,
         heather_syntax::Item::Impl(i) => i.span,
         heather_syntax::Item::Import(i) => i.span,
+        heather_syntax::Item::UseInstance(u) => u.span,
         heather_syntax::Item::Prefixed(p) => p.span,
         heather_syntax::Item::PrefixedRecord(p) => p.span,
         heather_syntax::Item::Generate(g) => g.span,

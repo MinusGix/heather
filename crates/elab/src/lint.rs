@@ -849,7 +849,7 @@ pub(crate) fn check_item(item: &Item, source: &Source<'_>) -> Vec<Finding> {
             expr(&p.generator, source, &mut out);
             inductive(&p.record, source, &mut out);
         }
-        Item::Import(_) => {}
+        Item::Import(_) | Item::UseInstance(_) => {}
     }
     out
 }
@@ -903,6 +903,7 @@ fn block(b: &Block, source: &Source<'_>, out: &mut Vec<Finding>) {
                 if let Some(t) = ann {
                     ty(t, source, out);
                 }
+                let value = heather_syntax::unwrap_let_instance(value).unwrap_or(value);
                 expr(value, source, out);
             }
             Stmt::LetRecord { expr: value, .. } | Stmt::LetCode { expr: value, .. } => {
@@ -2451,7 +2452,7 @@ fn find_expr_in_item_any<'a>(item: &'a Item, pred: impl Fn(&Expr) -> bool + Copy
         }
         Item::PrefixedRecord(p) => find_expr(&p.generator, pred)
             .or_else(|| find_expr_in_inductive(&p.record, pred)),
-        Item::Import(_) => None,
+        Item::Import(_) | Item::UseInstance(_) => None,
     }
 }
 

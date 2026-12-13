@@ -524,7 +524,8 @@ impl Resolution<'_> {
             self.traits.has_class(&k).then_some((ind, k))
         });
         let can_memo = !self.under_quotation()
-            && matches!(cx.gamma.base, heather_kernel::term::CtxBase::Nil);
+            && matches!(cx.gamma.base, heather_kernel::term::CtxBase::Nil)
+            && cx.scoped_instances.is_empty();
         let in_tactic = self.scope.ring_depth.get() > 0
             || self.scope.omega_depth.get() > 0
             || self.is_in_tactic_import_scope();
@@ -613,25 +614,52 @@ impl Resolution<'_> {
         goal_head: Option<u8>,
         goal_tag: Option<u32>,
     ) -> Option<Term> {
-        // 0. The canonical table (design §8). Checked before the scope only
-        //    because a hit is a *reference to the very value* the registry
-        //    route would rebuild: it cannot shadow anything, since a local of
-        //    the goal type would have been minted from nothing.
-        if let Some(t) = self.derived_hit(cx, goal, prefer, goal_head, goal_tag) {
-            return Some(t);
-        }
-        // A merged class's assembly is minted at its applied spelling (step
-        // 2b), which the inline lowering does not convert to within the
-        // table's lookup fuel.
-        if was_spelled && self.tag_of(goal).is_some_and(|i| i.name.contains('+')) {
-            if let Some(t) = self.joined_hit(cx, spelled, prefer) {
+        let active_module = {
+            let scopes = self.scope.resolution_scopes.borrow();
+            scopes
+                .last()
+                .map_or_else(|| self.names.scope().module.clone(), |s| s.module.clone())
+        };
+        let has_scoped_instances = !cx.scoped_instances.is_empty()
+            || !self.traits.used_instances(&active_module).is_empty();
+
+        // 0. The canonical table (design §8). Skipped whenever a block `let instance`
+        //    or module `use instance` is active so scoped installations always
+        //    shadow cached derivations (even inside parameterized subgoals).
+        if !has_scoped_instances {
+            if let Some(t) = self.derived_hit(cx, goal, prefer, goal_head, goal_tag) {
                 return Some(t);
+            }
+            // A merged class's assembly is minted at its applied spelling (step
+            // 2b), which the inline lowering does not convert to within the
+            // table's lookup fuel.
+            if was_spelled && self.tag_of(goal).is_some_and(|i| i.name.contains('+')) {
+                if let Some(t) = self.joined_hit(cx, spelled, prefer) {
+                    return Some(t);
+                }
             }
         }
 
-        // 1. Ascending scopes: locals innermost-first, then `let` aliases.
+        // 1. Ascending scopes: block `let instance` installations first, then
+        //    locals innermost-first, then `let` aliases.
         //    "An explicit value in scope always wins over derivation" is this
         //    step returning before step 2 runs (design §3).
+        for a in cx.scoped_instances.iter_inner() {
+            if a.level != *lvl || self.types_manifestly_disjoint(&a.ty, goal_head, goal_tag) {
+                continue;
+            }
+            let by = (cx.names.len() - a.depth) as u32;
+            let ty = a.ty.shift_local(by);
+            if self.conv_here(cx, &ty, goal, &a.level) {
+                let label = if a.name.starts_with('#') {
+                    "anonymous (a `let instance`)".to_string()
+                } else {
+                    format!("{} (a `let instance`)", a.name)
+                };
+                tr.push(line(depth, "local", label));
+                return Some((*a.term).shift_local(by));
+            }
+        }
         for pos in (0..cx.names.len()).rev() {
             let entry = &cx.gamma.entries[pos];
             if entry.level != *lvl
@@ -790,7 +818,7 @@ impl Resolution<'_> {
         // class; use the declaration identity carried by the tag instead.
         let ckey = crate::names::qkey(&ind.scope.module, &ind.name);
         if !self.traits.has_class(&ckey) {
-            if !self.traits.evidence_rules(&ckey).is_empty() {
+            if !self.visible_evidence_rules(&ckey).is_empty() {
                 if let Some(t) = self.resolve_proposition(cx, goal, lvl, span, depth, tr) {
                     return Some(t);
                 }
@@ -798,7 +826,7 @@ impl Resolution<'_> {
             if self.demand_with(|d, active, tac| d.check_evidence(active, Some(&ind.name), tac)) {
                 return None;
             }
-            if self.traits.evidence_rules(&ckey).is_empty() {
+            if self.visible_evidence_rules(&ckey).is_empty() {
                 tr.push(line(
                     depth,
                     "no-class",
@@ -809,6 +837,63 @@ impl Resolution<'_> {
                 ));
             }
             return None;
+        }
+        // 1.5. Module-scoped `use instance` installations (non-transitive;
+        //      most recently installed wins and shadows the ambient registry).
+        let used = self.traits.used_instances(&active_module).to_vec();
+        if !used.is_empty() {
+            for (inst_ckey, g) in used.iter().rev() {
+                if inst_ckey == &ckey {
+                    let dep_m = self.attempt.direct_dependencies.borrow().mark();
+                    let imp_m = self.pass.import_usage.borrow().len();
+                    let note_m = self.attempt.check_notes.borrow().len();
+                    if !AppUnify(self).conclusion_clashes(cx, g, goal, span) {
+                        self.scope.resolve_depth.set(depth + 1);
+                        let built = self.build_candidate(cx, g, goal, lvl, span);
+                        self.scope.resolve_depth.set(depth);
+                        if let Ok(t) = built
+                            && self.checks_at(cx, &t, goal, lvl)
+                        {
+                            tr.push(line(
+                                depth,
+                                "scoped instance",
+                                format!("{} (from `use instance`)", crate::names::display_key(g)),
+                            ));
+                            self.record_import_instance(g, &ckey);
+                            return Some(t);
+                        }
+                    }
+                    self.attempt.direct_dependencies.borrow_mut().rollback(dep_m);
+                    self.pass.import_usage.borrow_mut().truncate(imp_m);
+                    self.attempt.check_notes.borrow_mut().truncate(note_m);
+                } else if let Some(info) = self.names.global(g)
+                    && info.params.is_empty()
+                    && let Some(heather_kernel::term::GlobalBinding::Tm { ty, level: inst_lvl, .. }) =
+                        self.psi.bindings.get(info.abs as usize)
+                {
+                    let Some(var) = self.goal_psi().reference(info.abs as usize) else {
+                        continue;
+                    };
+                    let shifted_ty = ty.shift_global(var.rescope());
+                    if !self.is_descendant_class_ty(&shifted_ty, &ind.name, &ckey) {
+                        continue;
+                    }
+                    let t = Term::GlobalTm { var, subst: LocalSubst::id(&cx.gamma) };
+                    if let Some(u) = self.upcast_from(cx, &ind, &ckey, goal, lvl, &t, &shifted_ty, inst_lvl, span) {
+                        tr.push(line(
+                            depth,
+                            "scoped instance",
+                            format!(
+                                "{} (from `use instance`, upcast to `{}`)",
+                                crate::names::display_key(g),
+                                ind.name
+                            ),
+                        ));
+                        self.record_import_instance(g, &ckey);
+                        return Some(u);
+                    }
+                }
+            }
         }
         let demand_instances_for_goal = || {
             if self.pass.demand.is_none() {
@@ -963,14 +1048,7 @@ impl Resolution<'_> {
                     // instance's value is already one global reached by name,
                     // and minting a second one for it would duplicate the very
                     // thing the table exists to keep single.
-                    if parameterized && !class_has_value_indices {
-                        // A closed value index can pass the mint's empty-context
-                        // check, but each distinct index would then create a
-                        // synonym for the same declared parameterized instance
-                        // application. Indexed classes deliberately retain that
-                        // application directly; open indices are unmintable in
-                        // any case. This costs optional sharing, never
-                        // correctness, and avoids one global per literal length.
+                    if parameterized && !class_has_value_indices && !has_scoped_instances {
                         self.record_derived(goal, lvl, prefer);
                     }
                     return Some(t);
@@ -1210,7 +1288,7 @@ impl Resolution<'_> {
         // A relation no rule is about at all may be a *computed* proposition
         // (`PowOk(x, n)`, a sign-dependent side condition): search what it
         // computes to, the first reduct whose head some rule is about.
-        if self.traits.evidence_rules(&relation).is_empty()
+        if self.visible_evidence_rules(&relation).is_empty()
             && let Some(unfolded) = self.unfolded_to_ruled(cx, goal, &relation)
         {
             tr.push(line(
@@ -1224,9 +1302,8 @@ impl Resolution<'_> {
             return self.computed_or_ruled(cx, &unfolded, lvl, span, depth + 1, tr);
         }
         let rules: Vec<_> = self
-            .traits
-            .evidence_rules(&relation)
-            .iter()
+            .visible_evidence_rules(&relation)
+            .into_iter()
             .filter(|rule| {
                 rule.heads.len() == heads.len()
                     && rule.heads.iter().zip(&heads).all(|(r, g)| heads_may_agree(r.as_deref(), g.as_deref()))
@@ -1333,7 +1410,7 @@ impl Resolution<'_> {
             if let Some((next, _)) = proposition_key(&unfolded, &name_of)
                 && next != relation
             {
-                return (!self.traits.evidence_rules(&next).is_empty()).then_some(unfolded);
+                return (!self.visible_evidence_rules(&next).is_empty()).then_some(unfolded);
             }
         }
         None
@@ -1569,6 +1646,23 @@ impl Resolution<'_> {
         // disagree about which binder is nearer. Pre-check whether each entry's
         // unshifted type is even a descendant class of `ckey` BEFORE paying
         // for `shift_local` on its type or (for aliases) its proof term.
+        for a in cx.scoped_instances.iter_inner() {
+            if !self.is_descendant_class_ty(&a.ty, &cind.name, &ckey) {
+                continue;
+            }
+            let by = (cx.names.len() - a.depth) as u32;
+            let ty = a.ty.shift_local(by);
+            let t = (*a.term).shift_local(by);
+            if let Some(u) = self.upcast_from(cx, &cind, &ckey, goal, lvl, &t, &ty, &a.level, span)
+            {
+                let label = if a.name.starts_with('#') {
+                    format!("anonymous (a `let instance`, upcast to `{}`)", cind.name)
+                } else {
+                    format!("{} (a `let instance`, upcast to `{}`)", a.name, cind.name)
+                };
+                return Some((u, label, (t, ty)));
+            }
+        }
         for pos in (0..cx.names.len()).rev() {
             if !self.is_descendant_class_ty(&cx.gamma.entries[pos].ty, &cind.name, &ckey) {
                 continue;
@@ -1737,6 +1831,8 @@ impl Resolution<'_> {
     /// Cheap, shift-invariant pre-check for [`Self::upcast_from`]: whether
     /// `dict_ty`'s outer tag names a strict descendant class of `ckey`.
     fn is_descendant_class_ty(&self, dict_ty: &Type, cind_name: &str, ckey: &str) -> bool {
+        let unspelled = self.unspell_here(dict_ty);
+        let dict_ty = unspelled.as_ref().unwrap_or(dict_ty);
         let Some(dind) = self.tag_of(dict_ty) else {
             return false;
         };
@@ -2120,6 +2216,8 @@ impl Resolution<'_> {
         dict_lvl: &Level,
         span: Span,
     ) -> Option<Term> {
+        let unspelled = self.unspell_here(dict_ty);
+        let dict_ty = unspelled.as_ref().unwrap_or(dict_ty);
         let dind = self.tag_of(dict_ty)?;
         if dind.name == cind.name {
             return None; // the exact pass already had its chance
@@ -2288,11 +2386,11 @@ impl Resolution<'_> {
             };
             if let Some((ikey, vis)) = self.traits.instance_entry_by_global(g) {
                 let owner = crate::names::split_qual(g).map(|(m, _)| m).unwrap_or("");
-                if !self.instance_visible_in_active_scope(owner, vis) {
+                if !self.instance_visible_in_active_scope_for_class(owner, vis, &ikey.0) {
                     return false;
                 }
                 let visible_at_key = self.traits.visible_instances_at(ikey, |o, v| {
-                    self.instance_visible_in_active_scope(o, v)
+                    self.instance_visible_in_active_scope_for_class(o, v, &ikey.0)
                 });
                 if visible_at_key.len() > 1 {
                     return false;
