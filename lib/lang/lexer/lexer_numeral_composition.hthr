@@ -1,0 +1,47 @@
+// The scanner and the reader use the very same bytes. Recover the
+// syntax and the reader's probe from any successful value stream.
+import logic;
+import nat;
+import bool;
+import bitvec;
+import option;
+import list;
+import pair;
+import lexer_scan;
+import lexer_tokens;
+import lexer_number;
+import lexer_numeral_spelling;
+import lexer_numeral_inversion;
+import lexer_scanned_radix;
+import lexer_scanned_exponent;
+import lexer_payload;
+import lexer_composition;
+
+theorem lex_integer_inverse(source: List<u8>, ys: List<Pair<Token, Payload>>, at, stop: Nat, v: NumberLiteral,
+    read: lex_values(source) = Some(ys),
+    member: Mem(Pair(Token(KIND_NUM, at, stop), Payload::Number(v)), ys)):
+    ∃ n: IntegerSpelling, source.take(stop).drop(at) = n.bytes() ∧
+        span_radix(n.bytes()) = n.radix() ∧ numeral_value(False, n.bytes()) = Some(v) {
+    let t = Token(KIND_NUM, at, stop);
+    let ⟨scan, all⟩ = lex_values_iff(source, ys).mp(read);
+    let inside = ys.mem_map(Pair(t, Payload::Number(v)), λ p => p.fst, member);
+    let ⟨n, shape⟩ = integer_spelling(source, ys.map(λ p => p.fst), at, stop, scan, inside);
+    let value = number_value(numeral_value(False, source.take(stop).drop(at)), v, all(t, Payload::Number(v), member));
+    Exists(n, And(shape, And(integer_radix(n), rewrite(shape, in := value))))
+}
+
+theorem exponent_on_spelling(n: ScaledSpelling, span: List<u8>, shape: span = n.bytes(), spec: exponent_spec(n, span)):
+    exponent_spec(n, n.bytes()) { rewrite(shape, in := spec) }
+
+theorem lex_scaled_inverse(source: List<u8>, ys: List<Pair<Token, Payload>>, at, stop: Nat, v: NumberLiteral,
+    fits: source.len() < Nat::pow(2, 64), read: lex_values(source) = Some(ys),
+    member: Mem(Pair(Token(KIND_SCALED, at, stop), Payload::Number(v)), ys)):
+    ∃ n: ScaledSpelling, source.take(stop).drop(at) = n.bytes() ∧
+        span_radix(n.bytes()) = n.radix() ∧ exponent_spec(n, n.bytes()) ∧ numeral_value(True, n.bytes()) = Some(v) {
+    let t = Token(KIND_SCALED, at, stop);
+    let ⟨scan, all⟩ = lex_values_iff(source, ys).mp(read);
+    let inside = ys.mem_map(Pair(t, Payload::Number(v)), λ p => p.fst, member);
+    let ⟨n, shape, exp⟩ = scaled_inverse(source, ys.map(λ p => p.fst), at, stop, fits, scan, inside);
+    let value = number_value(numeral_value(True, source.take(stop).drop(at)), v, all(t, Payload::Number(v), member));
+    Exists(n, And(shape, And(scaled_radix(n), And(exponent_on_spelling(n, source.take(stop).drop(at), shape, exp), rewrite(shape, in := value)))))
+}

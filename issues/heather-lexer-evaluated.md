@@ -132,3 +132,15 @@ refused).
   and the source length bound suffice for the anonymous or indexed result.
   [Tests](../lib/_tests/lang/lexer/lexer_inversion_tests.hthr) include trivia
   and a truncated suffix. Spelling inversion for numerals remains open.
+- 2026-12-13: [integer_spelling and scaled_spelling](../lib/lang/lexer/lexer_numeral_inversion.hthr)
+  recover a typed spelling from any numeral token in a successful scan.
+  [longest_spelling](../lib/lang/lexer/lexer_spelling.hthr) saves the syntax
+  at the last acceptance, so an unconfirmed hex fraction gives the suffix
+  back intact. [The transition proof](../lib/lang/lexer/lexer_numeral_steps.hthr)
+  takes guard evidence directly from the program via `return_chain`.
+  The reader's [radix probe](../lib/lang/lexer/lexer_scanned_radix.hthr)
+  agrees with both grammars. The [exponent proof](../lib/lang/lexer/lexer_scanned_exponent.hthr)
+  supplies the offset and digit precondition for `exponent_agrees`,
+  including overflow. [Value-stream inversion](../lib/lang/lexer/lexer_numeral_composition.hthr)
+  now works without a spelling premise. Relating all mantissa pushes, shift
+  and output fields to one mathematical fold is still open.

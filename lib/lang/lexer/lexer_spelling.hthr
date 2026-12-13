@@ -1,0 +1,68 @@
+// Lift a local grammar to a theorem about any token in a successful
+// scan. The grammar sees the consumed bytes in reverse order, so one
+// transition is always Cons. Last-accept fallback keeps the old witness.
+import logic;
+import bool;
+import list;
+import nat;
+import option;
+import bitvec;
+import bitvec_resize;
+import omega;
+import lexer_scan;
+import lexer_tokens;
+import lexer_inversion;
+
+fn at_prefix(input: List<u8>, start: Nat, rev: List<u8>, pos: Nat, rest: List<u8>) → Type {
+    input = rev.rev() ++ rest ∧ pos = start + rev.rev().len()
+}
+
+theorem prefix_byte(input: List<u8>, start: Nat, rev: List<u8>, pos: Nat, b: u8, rest: List<u8>,
+    at: at_prefix(input, start, rev, pos, Cons(b, rest))):
+    at_prefix(input, start, Cons(b, rev), pos + 1, rest) {
+    let len = rev.rev().len_append([b]);
+    let end = at.right;
+    let size: (pos + 1 = start + (rev.rev() ++ [b]).len()) = omega;
+    And(trans(at.left, sym(rev.rev().append_assoc([b], rest))), size)
+}
+
+fn spelling_at(input: List<u8>, start: Nat, form: u64 → List<u8> → Type, a: Accepted) → Type {
+    ∃ rev: List<u8>, at_prefix(input, start, rev, a.end, a.rest) ∧ form(a.kind, rev)
+}
+
+fn reading(input: List<u8>, start: Nat, initial: u64, inv: List<u8> → u64 → Type, s: u64, i: Nat, rest: List<u8>) → Type {
+    ∃ rev: List<u8>, at_prefix(input, start, rev, i, rest) ∧ ((rev = [] ∧ s = initial) ∨ inv(rev, s))
+}
+
+theorem longest_spelling(input: List<u8>, start: Nat, initial: u64,
+    inv: List<u8> → u64 → Type, form: u64 → List<u8> → Type,
+    first: (b: u8) → inv([b], scan_step(initial, b.as_u64())),
+    step: (xs: List<u8>) → (s: u64) → (b: u8) → inv(xs, s) → inv(Cons(b, xs), scan_step(s, b.as_u64())),
+    accept: (xs: List<u8>) → (s: u64) → inv(xs, s) → s.band(255).eq_bit(FAIL) = False → form(scan_accept(s), xs)):
+    Accepted::longest(initial, input, start, Cut::Refusal(REFUSED_UNEXPECTED, start)).holds(spelling_at(input, start, form)) {
+    longest_holds(input, reading(input, start, initial, inv), spelling_at(input, start, form),
+        λ s i b tail h => {
+            let ⟨xs, at, how⟩ = h;
+            let next = prefix_byte(input, start, xs, i, b, tail, at);
+            let dest = scan_step(s, b.zero_extend(56));
+            let ok: (inv(Cons(b, xs), dest)) = {
+                rewrite sym(BitVec::resize_zero_extend(8, 56, b));
+                match how {
+                    Inl(begin) => { rewrite begin.left, begin.right; first(b) },
+                    Inr(running) => step(xs, s, b, running),
+                }
+            };
+            And(Exists(Cons(b, xs), And(next, Inr(ok))),
+                λ live => Exists(Cons(b, xs), And(next, accept(Cons(b, xs), dest, ok, live))))
+        },
+        initial, start, Cut::Refusal(REFUSED_UNEXPECTED, start),
+        Exists([], And(And(refl, omega), Inl(And(refl, refl)))), trivial)
+}
+
+theorem spelling_slice(source: List<u8>, t: Token, form: u64 → List<u8> → Type,
+    witness: spelling_at(source.drop(t.start), t.start, form, Accepted(t.kind, t.end, source.drop(t.end)))):
+    form(t.kind, source.take(t.end).drop(t.start).rev()) {
+    let ⟨xs, at, ok⟩ = witness;
+    let bytes = cut_slice(source, xs.rev(), source.drop(t.end), t.start, t.end, at.left, at.right);
+    rewrite bytes, xs.rev_involutive(); ok
+}

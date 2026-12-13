@@ -39,6 +39,9 @@ PATH_HELPERS = [(SWISS, "FreshCommit"), (SWISS, "FreshCommit::remaining"), (SWIS
 TRANSFER = (SWISS, "swiss_remove_spec")
 SCANNER = [("lib/lang/lexer/lexer_slot_states.hthr", name) for name in
            ("slot_other_family", "slot_start_cases", "slot_clear_next", "slot_not_dot")]
+SCANNER += [("lib/lang/lexer/lexer_numeral_states.hthr", name) for name in ("before_numbers", "after_numbers")]
+SCANNER += [("lib/lang/lexer/lexer_numeral_steps.hthr", name) for name in
+            ("advance_zero", "advance_width", "advance_number", "first_mid", "first_cases")]
 
 
 def code(src):

@@ -367,7 +367,7 @@ the exact suffix even when the scanner read past the last acceptance.
 
 | Declaration | Evaluation steps | Requests | Splits | Restores |
 |---|---:|---:|---:|---:|
-| `slot_other_family` | 1,710,804 | 9,163 | 0 | 0 |
+| `slot_other_family` | 1,710,811 | 9,163 | 0 | 0 |
 | `slot_start_cases` | 260,193 | 1,052 | 0 | 0 |
 | `slot_clear_next` | 212,904 | 79 | 0 | 0 |
 | `slot_not_dot` | 16,480 | 63 | 0 | 0 |
@@ -375,6 +375,66 @@ the exact suffix even when the scanner read past the last acceptance.
 Run `scripts/bench-proofs --measure --scanner` to repeat the measurement.
 The tactic requested no branch splits. The shared theorems still prove
 their claims by ordinary case analysis.
+
+## Building spellings from guards
+
+For a numeral the result alone often says too little. A transition from
+a decimal run to another decimal run needs proof that the byte was a
+digit. The scanner already tested it. Pass that evidence to the syntax
+constructor and keep moving.
+
+[return_chain](../../lib/std/tactic/solver_return_chain.hthr) does that
+for a type-valued postcondition on the final argument of a call. For
+example, these are the only two live continuations after an underscore
+in a decimal integer.
+
+```heather
+DecSep(d, u) => by return_chain([
+    λ h => active(DecRun(Separated(d, u, b, h))),
+    λ h => active(IntegralMark(WithE(d, Under(u), Marker(b, h))))
+]),
+```
+
+The first handler gets the successful decimal digit test. The second
+gets the case-insensitive `e` test. Each constructs a prefix with the
+required next state and exactly one extra byte. Reordering those
+handlers would give a constructor the wrong proof. The kernel checks
+both the guard type and the resulting state.
+
+The tactic unfolds the call, selects constant guards by conversion,
+and follows the `else` arms in order. Each unknown guard consumes one
+handler for its `then` arm unless that postcondition reduces to `True`.
+In this proof the inert results include failures and dead transitions.
+A final unconditional result needs a proof if its postcondition is
+still open. This procedure does no search over handler assignments.
+A handler sees its own positive guard. If a branch needs a preceding
+negative guard too, expose that decision explicitly, as in
+[advance_width](../../lib/lang/lexer/lexer_numeral_steps.hthr).
+
+[longest_spelling](../../lib/lang/lexer/lexer_spelling.hthr) lifts the
+first byte, extension and acceptance proofs to a whole token. Prefixes
+store consumed bytes backwards so extension is a single `Cons`. The
+last acceptance carries its own spelling and suffix. In `0xff.f`, the
+scanner reads beyond the integer but gives back `.f`. In `0xff.fP+1_0`,
+the decimal exponent completes a scaled hexadecimal token. The
+[reader proofs](../../lib/lang/lexer/lexer_numeral_composition.hthr)
+then use the recovered bytes to check the radix probe and obtain the
+exponent loop's digit precondition.
+
+The scanner benchmark also measures the following numeral proofs.
+`advance_number` dispatches over 33 prefix constructors, with two
+cases factored out. The source-level match is explicit. The tactic
+issues no split or restore requests.
+
+| Declaration | Evaluation steps | Requests | Splits | Restores |
+|---|---:|---:|---:|---:|
+| `before_numbers` | 261,608 | 1,650 | 0 | 0 |
+| `after_numbers` | 796,256 | 4,465 | 0 | 0 |
+| `advance_zero` | 113,747 | 197 | 0 | 0 |
+| `advance_width` | 27,404 | 33 | 0 | 0 |
+| `advance_number` | 2,789,932 | 4,392 | 0 | 0 |
+| `first_mid` | 73,739 | 159 | 0 | 0 |
+| `first_cases` | 195,725 | 700 | 0 | 0 |
 
 ## Deriving coordinates
 
