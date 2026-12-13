@@ -14,6 +14,7 @@ import bitvec_omega;
 import omega;
 import lexer_scan;
 import lexer_tokens;
+import lexer_inversion;
 import lexer_slot_values;
 import lexer_payload;
 
@@ -31,15 +32,9 @@ fn slot_cut(at: Nat, rest: List<u8>) → Cut {
     Cut::Found(Accepted(KIND_ARG_SLOT, at, rest))
 }
 
-fn slot_after_byte(next: u64, tail: List<u8>, at: Nat, last: Cut) → Cut {
-    if next.band(255).eq_bit(FAIL) { Cut::Refusal(scan_accept(next), at) }
-    else if next.eq_bit(DEAD) { last }
-    else { Accepted::longest(next, tail, at + 1, Accepted::after(next, tail, at + 1, last)) }
-}
-
 theorem slot_digit_cut(b: u8, tail: List<u8>, at: Nat, last: Cut, valid: 128 <= b.as_u64() ∧ b.as_u64() < 138):
     Accepted::longest(SLOT_82, Cons(b, tail), at, last) = Accepted::longest(SLOT, tail, at + 1, slot_cut(at + 1, tail)) {
-    cong_fn(λ next => slot_after_byte(next, tail, at, last), slot_digit_step(b, valid))
+    cong_fn(λ next => scanned_byte(next, tail, at, last), slot_digit_step(b, valid))
 }
 
 // A following token can share one or two UTF-8 prefix bytes with a
@@ -55,8 +50,8 @@ fn slot_boundary(rest: List<u8>) → Type {
 }
 
 theorem slot_stop_byte(test: Bool, next: u64, t: List<u8>, at: Nat, last: Cut):
-    (test = True → slot_after_byte(next, t, at, last) = last) →
-    slot_after_byte(if test { next } else { DEAD }, t, at, last) = last {
+    (test = True → scanned_byte(next, t, at, last) = last) →
+    scanned_byte(if test { next } else { DEAD }, t, at, last) = last {
     match test { False => λ _ => refl, True => λ resume => resume(refl) }
 }
 
@@ -66,8 +61,8 @@ theorem slot_stop_digit(rest: List<u8>, at: Nat, last: Cut):
         Nil => λ _ => refl,
         Cons(c, v) => λ out => {
             let third: (Accepted::longest(SLOT_82, Cons(c, v), at, last) =
-                slot_after_byte(if (c.as_u64() - 128).unsigned_lt_bit(10) { SLOT } else { DEAD }, v, at, last)) =
-                sym(cong_fn(λ w => slot_after_byte(scan_step(SLOT_82, w), v, at, last), BitVec::resize_zero_extend(8, 56, c)));
+                scanned_byte(if (c.as_u64() - 128).unsigned_lt_bit(10) { SLOT } else { DEAD }, v, at, last)) =
+                sym(cong_fn(λ w => scanned_byte(scan_step(SLOT_82, w), v, at, last), BitVec::resize_zero_extend(8, 56, c)));
             rewrite((c.as_u64() - 128).unsigned_lt_bit_false(10, out), in := third)
         },
     }
@@ -78,7 +73,7 @@ theorem slot_stop_second(rest: List<u8>, at: Nat, last: Cut):
     match rest {
         Nil => λ _ => refl,
         Cons(b, u) => λ out => {
-            let second = sym(cong_fn(λ w => slot_after_byte(scan_step(SLOT_E2, w), u, at, last), BitVec::resize_zero_extend(8, 56, b)));
+            let second = sym(cong_fn(λ w => scanned_byte(scan_step(SLOT_E2, w), u, at, last), BitVec::resize_zero_extend(8, 56, b)));
             trans(second, slot_stop_byte(b.as_u64().eq_bit(130), SLOT_82, u, at, last, λ yes => slot_stop_digit(u, at + 1, last, out(yes))))
         },
     }
@@ -89,7 +84,7 @@ theorem slot_stop(rest: List<u8>, at: Nat, last: Cut):
     match rest {
         Nil => λ _ => refl,
         Cons(a, t) => λ out => {
-            let first = sym(cong_fn(λ w => slot_after_byte(scan_step(SLOT, w), t, at, last), BitVec::resize_zero_extend(8, 56, a)));
+            let first = sym(cong_fn(λ w => scanned_byte(scan_step(SLOT, w), t, at, last), BitVec::resize_zero_extend(8, 56, a)));
             trans(first, slot_stop_byte(a.as_u64().eq_bit(226), SLOT_E2, t, at, last, λ yes => slot_stop_second(t, at + 1, last, out(yes))))
         },
     }
@@ -118,15 +113,9 @@ theorem slot_longest_before(ds, rest: List<u8>, at: Nat, previous: u64, valid: s
     let end: (at + 2 + slot_bytes(ds).len() = at + slot_span(ds).len()) = omega;
     let prefix = slot_prefix(ds, rest, valid, at + 2);
     let done = trans(rewrite(end, in := prefix), slot_stop(rest, at + slot_span(ds).len(), slot_cut(at + slot_span(ds).len(), rest), stop));
-    let begin: (scan_begin(previous) = START_SHIFT ∨ scan_begin(previous) = START) = {
-        let test = previous.eq_bit(0) || previous.eq_bit(KIND_SPACE) || previous.eq_bit(KIND_LPAREN) || previous.eq_bit(KIND_COMMA);
-        let initial: ((if test { START_SHIFT } else { START }) = START_SHIFT ∨ (if test { START_SHIFT } else { START }) = START) =
-            match test { True => Inl(refl), False => Inr(refl) };
-        initial
-    };
-    match begin {
-        Inl(shift) => { rewrite shift; done },
-        Inr(normal) => { rewrite normal; done },
+    match scan_begin_cases(previous) {
+        Inl(normal) => { rewrite normal; done },
+        Inr(shift) => { rewrite shift; done },
     }
 }
 
