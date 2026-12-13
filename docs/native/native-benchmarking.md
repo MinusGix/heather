@@ -788,6 +788,66 @@ remains in both versions.
 | 4096 bytes | 9944.7 | 10067.3 | 10123.5 |
 | 65536 bytes | 162539.8 | 162621.3 | 163059.2 |
 
+#### Loop rotation
+
+At `67ae005ae` [loop rotation](optimizer-design.md#loop-rotation)
+moves the unconditional jump out of the steady state. This is the
+fast loop of `masks` in the certified object, with labels substituted
+for addresses.
+
+```asm
+    jmp   test
+work:
+    movzx r10, byte ptr [rdx+r9]
+    or    qword ptr [rdi+r10*8], r8
+    shl   r8, 1
+    add   r9, 1
+test:
+    cmp   r9, rcx
+    jb    work
+```
+
+The first jump skips the work when the pattern is empty. From `work`
+through `jb` the loop is six instructions over 21 bytes, down from
+seven over 23. The fallback arm, the prepared scan, all three sites
+inside `distance`, the row initializer and the CRC32 update also rotate.
+The total code sizes in the indexed MOVZX column above stay the same.
+One short jump moved. The scan still has its per-byte table check.
+
+Compare `3ad6ca50a` and `67ae005ae` using the same C references,
+input checks, warm builder, CPU and four matched offsets as above.
+Two series of five runs per layout give 90 samples per method per
+layout, 360 per pooled median. Compiler checks ran on other cores.
+Compare within this table, since machine load varies between runs.
+
+| Median ns per call, pooled | Before | Rotated | C |
+|---|---:|---:|---:|
+| Builder only, 64 bytes | 44.7 | 43.9 | 45.0 |
+| Fresh distance, 0 × 0 | 46.8 | 47.2 | 35.6 |
+| Fresh distance, 64 × 0 | 91.4 | 85.2 | 75.1 |
+| Fresh distance, 64 × 64 | 248.8 | 240.8 | 218.8 |
+| Fresh distance, 64 × 512 | 1305.0 | 1286.4 | 1210.4 |
+| Prepared scan, 64 × 64 | 158.8 | 156.8 | 151.8 |
+| Prepared scan, 64 × 512 | 1183.7 | 1188.6 | 1171.7 |
+| Prepared CRC32, 0 bytes | 5.6 | 6.0 | 4.1 |
+| Prepared CRC32, 64 bytes | 145.8 | 145.2 | 141.5 |
+| Prepared CRC32, 4096 bytes | 9727.0 | 9736.4 | 9621.3 |
+
+Fresh 64 × 64 distance took 3.2% less time pooled. At offset 16 it
+took 9.9% less and at the other three offsets only 0.1–0.3% less.
+The isolated builder improved 1.4–3.4% at offsets 0, 16 and 32 but
+regressed 16.5% at 48. The long scan and CRC32 were essentially flat.
+The reduced branch count is reliable. Its timing benefit depends on
+layout, and an empty loop pays for the new entry jump.
+
+Fresh checks of the `distance` optimizer proofs still took 779,822
+placement and replay steps on both sides, using the
+[same counting method](#recovering-the-fast-loop-automatically)
+with 820 and 821. The rotated loops certify in one piece each.
+The generated `distance` certificate fell from 507,026 to 250,700
+bytes with the same symbol, `opt_distance`. The step count excludes
+these machine-code proofs.
+
 ## What the table says
 
 **SHA-256 compression, ns per block**, the minimum of the samples, at

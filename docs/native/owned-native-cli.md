@@ -211,7 +211,9 @@ a time using [the staging lemmas](../../lib/native/bytes_level/bytes_level_stage
   around it. A record a step makes on the way (the frame's moves, a
   branch's test, a loop's entry) is `Option::get` at the step's own call,
   so only the parts' states are literals the probe reads (`oc_parts`,
-  `Body::staged`);
+  `Body::staged`). A [rotated loop](optimizer-design.md#loop-rotation)
+  is checked whole. For a loop split into parts, `Body::emit_by_loop_of`
+  also checks that the ordinary layout was selected.
 - validity a routine at a time (`routines_valid_cons_of`), the layout by
   `compile-x86`'s label table checked a stretch at a time, and the bytes a
   piece at a time (`native::labels`);

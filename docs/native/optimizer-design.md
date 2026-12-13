@@ -1029,6 +1029,55 @@ A separate [word rule](../../lib/native/function_ir/function_ir_rules.hthr),
 At eight bits, 255 qualifies and 256 does not. This fact applies
 before instruction selection and is useful on any target.
 
+### Loop rotation
+
+A test at the head of a loop usually needs two branches per iteration.
+For a folded unsigned 64-bit comparison, [framed emission](../../lib/native/bytes_level/bytes_level_frame.hthr)
+can put the same test after the work. Compare these layouts for
+`while i < n`.
+
+```text
+ordinary                        rotated
+    move inputs to state            move inputs to state
+                                    jmp test
+test: cmp i, n                  work:
+      jae exit                      run body
+      run body                      move next state into place
+      move next state into place
+      jmp test                  test: cmp i, n
+                                      jb work
+exit: move outputs              exit: move outputs
+```
+
+The jump on entry is important. It handles zero iterations without
+touching the input. After each iteration, the state moves fall through
+to the comparison. The test reads the new state, including any register
+permutation. For a run of *n* iterations this saves *n − 1* dynamic
+branches. Empty input pays one extra jump. The
+[measurements](native-benchmarking.md#loop-rotation) separate the
+mask builder, prepared scan and CRC32 update.
+
+Heather chooses the layout in `choose_loop`. The guard must compare
+two words and branch on that exact result. The true arm must end in
+one `Again`, and the false arm must be a `Leave`. Interior branches
+may rejoin. Calls, nested loops and early exits use ordinary lowering.
+Rotation also needs a usable register assignment and a folded guard.
+The rotated pass is checked as one piece, so the current limit is 48
+instructions by `Body::size`. Larger loops keep the staged proof of
+their parts. This limit controls certificate work and can be revisited
+when the rotated arms can be staged separately.
+
+The two layouts share the [loop induction](../../lib/native/bytes_level/bytes_level_lower.hthr).
+A `LoopRoute` proves how control reaches the first test. For rotation,
+`latch_pass` proves that a taken conditional branch reaches the work
+and the work returns to the test with the next state. Counting the
+branch itself proves progress even if all the work folds away.
+The other path falls through to the output moves. Both short and near
+branches must [land on their labels](../../lib/std/arch/x86_64/x86_64_asm_runs.hthr)
+after layout. The check covers either sign of the displacement.
+This changes machine layout after optimizer replay, leaving source
+semantics and the word rules unchanged.
+
 ## 11. Where the ideas come from
 
 Validated register allocation (Rideau and Leroy, for CompCert) is the
