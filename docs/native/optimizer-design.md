@@ -1972,33 +1972,37 @@ A strategy can change without updating the proof of the move.
 
 ### Reports and the first experiment
 
-Extend the [existing rule explanations](../../lib/native/function_ir/function_ir_explain.hthr)
-to `compile-owned`. Keep the `--explain-optimizer` and
-`--explain-optimizer=all` distinction. The existing owned `--report`
-selects an ELF harness. An illustrative report might read
+[`--explain-optimizer`](owned-native-cli.md#explaining-optimization) now
+works on owned programs. The driver loads
+[`owned_explain`](../../lib/lang/ownership/owned_explain.hthr) on request
+and evaluates it in a separate fork. The module reads edits from the
+same plan literal used for certification, including on a cache hit.
+It uses the client's rule table and the
+[rule printer](../../lib/native/function_ir/function_ir_explain.hthr)
+to show each instance and the premises established along the way.
 
-```text
-distance → scan    applied  prune lookup guard
-    index ≤ 255    byte load, zero extension
-    length ≥ 256   caller's stack allocation, unchanged through loop
-scan               missed   prune lookup guard
-    need length ≥ 256 at entry
-scan               skipped  unroll ×2
-    code growth exceeds budget
-```
+Loop and word passes shape the input to replay. Their decisions are
+reconstructed from placement using the same registrations and checks,
+including the word pass retry. `registered_names(T)` labels those passes
+in registry order. Scheduling and explanations both call `pressure_peaks`.
+Ineligible windows appear only in `=all`. That mode also inspects the
+code left after replay for matching rules with unmet premises. Its facts
+come from walking that code, so it cannot say which unsuccessful paths
+search visited in an earlier round.
 
-Read successes from the accepted plan. With full explanations enabled,
-capture missing facts, budget decisions and replay refusals separately.
-Use compact site and reason IDs and format them on demand. Keep report
-generation outside the proof and off the default hot path.
+A future report could also identify the missing fact at a particular
+call site, or distinguish a search budget from a failed replay. For
+example, the range of a byte index alone cannot establish a lookup
+guard without a lower bound on the table length. Such diagnostics
+should stay outside the proof and off the default compilation path.
 
 The following experiments would distinguish the design choices.
 
 1. [The owned client](../../examples/owned-native/own_optimizer.hthr)
    now imports `sub_self` and a learner for `top_mask`.
    [The integration test](../../crates/cli/tests/native_owned.rs)
-   compares code with and without them. Next, expose the named rule and
-   its premises in the owned optimizer report.
+   compares code with and without them and checks the report for both
+   the successful rewrite and the wrong-mask control.
 2. [The range examples](../../examples/owned-native/README.md#checked-range-propagation)
    cover the 256 and 255 controls, a load in a loop, a guarded mask and a
    sum. Try sharing common derivations between two nearby consumers and

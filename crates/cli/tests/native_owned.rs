@@ -118,21 +118,69 @@ fn owned_word_windows_compose_and_release_registers() {
     let file = "examples/owned-native/word_scheduling.hthr";
     let probe = |name: &str, args: &[&str], answer: u64| {
         let elf = dir.join(name);
-        let mut flags = vec!["--elf", elf.to_str().unwrap(), "--report", "--run"];
+        let mut flags = vec!["--elf", elf.to_str().unwrap(), "--report", "--run", "--explain-optimizer"];
         for arg in args { flags.extend(["--arg", arg]); }
         let stdout = compiled_in(file, name, &flags);
         assert!(stdout.contains(&format!("ran: answer [{answer}]")), "{stdout}");
         let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
         assert_eq!(cert.matches("owned_plans::replay_words(").count(), 1, "{name}");
-        cert
+        (cert, stdout)
     };
-    let twice = probe("step_twice", &["42", "123456", "8"], 493986);
+    let (twice, report) = probe("step_twice", &["42", "123456", "8"], 493986);
+    for name in ["bytes_level_polarity::mask_polarity", "by xor_or_mask", "by masked_add_carries"] {
+        assert_eq!(report.matches(name).count(), 2, "{report}");
+    }
     for slot in [46, 47] {
         assert_eq!(twice.matches(&format!("Edit::Rule({slot},")).count(), 2, "rule {slot}");
     }
-    let pressure = probe("pressure_mask", &["42", "123456", "8", "10", "17"], 247007);
+    let (pressure, report) = probe("pressure_mask", &["42", "123456", "8", "10", "17"], 247007);
+    assert!(report.contains("skipped 1  estimated peak live words: late 6, early 5  chose early"), "{report}");
     assert!(!pressure.contains("Saving("), "expected the mask to fit in caller-saved registers");
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+// A concrete patch would clobber the inverse used in the return
+// value. Only the detailed report should describe that failed attempt.
+#[test]
+fn owned_optimizer_explains_rejections_without_changing_output() {
+    let dir = scratch("optimizer");
+    let file = dir.join("scratch_test.hthr");
+    std::fs::write(&file, r#"import bool;
+import nat;
+import bitvec;
+import owned;
+owned fn scratch_read(t, y, v: u64) → u64 {
+    let inverse = t.complement();
+    let ph = ((y | inverse) << 1) | 1;
+    let result = (v | ph).complement();
+    result.bxor(ph & v).bxor(inverse)
+}
+"#).unwrap();
+    let asm = dir.join("scratch_read.s");
+    let cert = dir.join("scratch_read_certificate.hthr");
+    let compile = |flags: &[&str]| {
+        let mut args = vec!["--asm", asm.to_str().unwrap()];
+        args.extend_from_slice(flags);
+        compiled_in(file.to_str().unwrap(), "scratch_read", &args)
+    };
+    let plain = compile(&[]);
+    assert!(!plain.contains("optimizer for"), "{plain}");
+    let original = (std::fs::read(&asm).unwrap(), std::fs::read(&cert).unwrap());
+    let used = compile(&["--explain-optimizer"]);
+    assert!(used.contains("no optimizer edits") && !used.contains("rejected:"), "{used}");
+    let all = compile(&["--explain-optimizer=all"]);
+    assert!(all.contains("mask_polarity  at 0  rejected: live scratch t5"), "{all}");
+    assert!(!all.contains("  applied"), "{all}");
+    assert_eq!(original, (std::fs::read(&asm).unwrap(), std::fs::read(&cert).unwrap()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn owned_optimizer_explains_levenshtein() {
+    let out = compiled_in("examples/owned-native/levenshtein.hthr", "distance", &["--explain-optimizer=all"]);
+    assert!(out.contains("bytes_level_guards::fuse_guards  applied"), "{out}");
+    assert!(out.contains("bytes_level_polarity::mask_polarity"), "{out}");
+    assert!(out.contains("by masked_add_carries"), "{out}");
 }
 
 // Entered through the certified start code, each kernel exits with its
@@ -1087,7 +1135,16 @@ fn owned_client_rules_and_learners() {
         let asm = dir.join(format!("{name}.s"));
         let mut args = vec!["--elf", elf.to_str().unwrap(), "--asm", asm.to_str().unwrap(), "--arg", "18446744073709551615"];
         if !optimize { args.push("--no-optimize"); }
+        args.push("--explain-optimizer=all");
         let out = compiled_in(source.to_str().unwrap(), name, &args);
+        if !optimize {
+            assert!(out.contains("optimizer disabled by --no-optimize"), "{out}");
+        } else if uses_rule {
+            let rule = if name == "delta" { "sub_self" } else { "top_mask" };
+            assert!(out.contains(&format!("by {rule}")), "{out}");
+        } else if name == "low_seven_of_top_byte" {
+            assert!(out.contains("not applied at") && out.contains("top_mask") && !out.contains("by top_mask"), "{out}");
+        }
         assert!(out.contains("`EndToEnd`"), "{out}");
         assert_eq!(run(&elf).0, Some(status));
         let certificate = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
@@ -1120,10 +1177,17 @@ fn owned_range_evidence() {
     let dir = scratch("ranges");
     let check = |name: &str, inputs: &[&str], answer: u64, uses: usize, prunes: usize| {
         let asm = dir.join(format!("{name}.s"));
-        let mut args = vec!["--report", "--run", "--asm", asm.to_str().unwrap()];
+        let mut args = vec!["--report", "--run", "--asm", asm.to_str().unwrap(), "--explain-optimizer"];
         for input in inputs { args.extend(["--arg", *input]); }
         let out = compiled_in("examples/owned-native/own_ranges.hthr", name, &args);
         assert!(out.contains(&format!("ran: answer [{answer}]")), "{out}");
+        if name == "high_byte_sum" {
+            assert_eq!(out.matches("by high_byte_range").count(), 2, "{out}");
+            assert!(out.contains("by within_add") && out.contains("by mask_low"), "{out}");
+        }
+        if name == "below_256" {
+            assert!(out.contains("proved the true branch") && out.contains("by below_yes"), "{out}");
+        }
         let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
         assert_eq!(cert.matches("Edit::Using(").count(), uses, "{name}");
         assert_eq!(cert.matches("Edit::PruneBy(").count(), prunes, "{name}");

@@ -84,6 +84,43 @@ The report is a diagnosis and nothing is proved of it. The planner is
 untrusted search, so a plan it cannot find is usually a gap in the
 planner, not in the program.
 
+### Explaining optimization
+
+Use `--explain-optimizer` with `native owned`, `compile-owned`, `build` or
+`run` to see the changes by routine. It works without an output file.
+The separate `--report` flag selects the executable's result harness.
+
+```sh
+heather native owned examples/owned-native/word_scheduling.hthr pressure_mask --explain-optimizer
+heather native owned examples/owned-native/levenshtein.hthr distance --explain-optimizer=all
+```
+
+For example, the first command prints this excerpt.
+
+```text
+optimizer for `pressure_mask`
+routine 0
+  word  bytes_level_polarity::mask_polarity  at 4  applied  9 -> 7 nodes  skipped 1  estimated peak live words: late 6, early 5  chose early
+```
+
+The patch matched nine computations starting at instruction 4 of a
+merged leaf. It kept one intervening instruction and put it before
+the seven replacements. The two numbers estimate the peak number of
+live word IDs within this window. The register allocator runs later.
+
+Routine numbers, instruction offsets and replay positions start at zero.
+`replay 5.6` means edit 6 of plan entry 5. Entries include branch
+decisions, and the edits see the code after loop and word passes.
+Repeated rule applications appear separately, with their instantiated
+equations and any recorded inference steps.
+
+`=all` adds loop misses, concrete word proposals that failed selection
+or checking, and remaining rule patterns with available facts after
+replay. A word recognizer that returns no proposal supplies no reason.
+For example, try `own_optimizer.hthr` with `top_byte` and
+`low_seven_of_top_byte` to see the same rule apply and miss.
+With `--no-optimize` the report simply says optimization is disabled.
+
 ## 2. The certificate
 
 Before anything is written, the kernel checks a certificate module. It

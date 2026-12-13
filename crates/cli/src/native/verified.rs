@@ -888,7 +888,7 @@ struct Optimized {
 /// The text of a spelling (`lib/native/function_ir/function_ir_spelled.hthr`):
 /// a number is an ASCII character's code, or the mark and after it a number
 /// written here in decimal. `None` for anything else.
-fn spelled_text(spelling: &[u64]) -> Option<String> {
+pub(crate) fn spelled_text(spelling: &[u64]) -> Option<String> {
     const MARK: u64 = 256;
     let mut text = String::with_capacity(spelling.len() * 2);
     let mut numbers = spelling.iter();
@@ -953,7 +953,7 @@ const STORES_MOST: usize = 8;
 /// What `--explain-optimizer` asks for: nothing, the rules used, or also
 /// the rules not applied where their nodes fit (`=all`).
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Explain { No, Used, All }
+pub(crate) enum Explain { No, Used, All }
 
 fn optimize(elab: &Elaborator, answers: &Answers, prefix: &str, probe: &str, imports: &str, definitions: &str, m: usize, roots: &[usize], explain: Explain, out: &mut dyn std::io::Write) -> Result<Optimized, String> {
     let mut fork = Reading::new(elab, answers);

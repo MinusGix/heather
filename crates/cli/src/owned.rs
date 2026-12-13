@@ -41,6 +41,7 @@ use heather_cli::owned_image::{self as image, Arg, Harness, Layout, Lowered, Mod
 use heather_cli::loader;
 use heather_elab::{function_ir_source, Elaborator, LintProfile};
 
+use crate::native::verified::{Explain, spelled_text};
 use crate::native::{answers::ElfAnswers, load_prefix_and_modules, resolve_in, NativeDaemonCtx};
 
 #[path = "owned/staged.rs"]
@@ -62,7 +63,7 @@ const DEFAULT_BUDGET: u64 = 1 << 20;
 /// (issues/owned-io-fresh-buffers.md, Stage 5).
 const DEFAULT_ARENA: u64 = 1 << 20;
 
-const USAGE: &str = "usage: heather compile-owned <file.hthr> <function> [--elf <output>] [--asm <output.s>] [--symbol <name>] [--stack <bytes>] [--arena <bytes>] [--arg <value>]... [--report] [--run] [--no-certify] [--no-optimize] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--kernel-workers <n>]";
+const USAGE: &str = "usage: heather compile-owned <file.hthr> <function> [--elf <output>] [--asm <output.s>] [--symbol <name>] [--stack <bytes>] [--arena <bytes>] [--arg <value>]... [--report] [--run] [--no-certify] [--no-optimize] [--explain-optimizer[=all]] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--kernel-workers <n>]";
 
 pub fn run(args: &[String]) -> ExitCode {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -144,6 +145,7 @@ struct Options {
     run: bool,
     certify: bool,
     optimize: bool,
+    explain: Explain,
     search: Vec<PathBuf>,
     cache: Option<PathBuf>,
     freshness: ImageFreshness,
@@ -165,6 +167,7 @@ fn options_in(cwd: &Path, args: &[String]) -> Result<Options, String> {
         run: false,
         certify: true,
         optimize: true,
+        explain: Explain::No,
         // A workspace's `[paths] search` where there is one (`.heather/config.toml`).
         search: heather_cli::config::workspace_search(cwd)
             .unwrap_or_else(|| vec![resolve_in(cwd, Path::new("lib/std")), resolve_in(cwd, Path::new("lib"))]),
@@ -189,6 +192,9 @@ fn options_in(cwd: &Path, args: &[String]) -> Result<Options, String> {
             "--run" => o.run = true,
             "--no-certify" => o.certify = false,
             "--no-optimize" => o.optimize = false,
+            "--explain-optimizer" => o.explain = Explain::Used,
+            "--explain-optimizer=all" => o.explain = Explain::All,
+            s if s.starts_with("--explain-optimizer=") => return Err("use --explain-optimizer or --explain-optimizer=all".into()),
             "--cache" => { o.cache.get_or_insert_with(|| resolve_in(cwd, &heather_cache::default_dir())); }
             "--accept-stale-images" => o.freshness = ImageFreshness::AcceptStale,
             "-L" => { let dir = resolve_in(cwd, Path::new(&value()?)); if !o.search.contains(&dir) { o.search.push(dir); } }
@@ -269,10 +275,14 @@ fn compile_in(
     err: &mut dyn std::io::Write,
 ) -> Result<(), String> {
     let o = options_in(cwd, args)?;
-    if vouched_only && (!o.certify || o.cache.is_none()) {
+    // Rendering the explanation needs the client's registrations, even
+    // when a cached certificate can be accepted without loading the world.
+    let explaining = o.explain != Explain::No && o.optimize;
+    if vouched_only && (!o.certify || o.cache.is_none() || explaining) {
         return Err(crate::native::FAST_LANE_MISS.into());
     }
-    let imports: Vec<&str> = IMPORTS.iter().chain(if o.certify { CERT_IMPORTS } else { &[] }).copied().collect();
+    let mut imports: Vec<&str> = IMPORTS.iter().chain(if o.certify { CERT_IMPORTS } else { &[] }).copied().collect();
+    if explaining { imports.push("owned_explain"); }
     let (sources, source_hashes, base_len) = match daemon {
         Some(d) => {
             let mut scan = d.scan_cache.lock().unwrap();
@@ -629,7 +639,6 @@ fn compile_in(
             (defs, lowered, params, results, stack, signature, certificate_text, vouchers.map(|v| v.0), vouched)
             }
         };
-    let _ = &defs;
     // The stack arrays: the entry's last parameters, which no caller passes.
     let arrays = stack_arrays(&params, &stack)?;
     let mut params = params;
@@ -638,6 +647,14 @@ fn compile_in(
     let _ = writeln!(out, "`{}` ({}): placed as {routines} routine{}, planned and lowered: {} bytes of code, the start code {} bytes after it (stack budget {})",
         o.function, root.name, if routines == 1 { "" } else { "s" }, lowered.program_len, lowered.start().len(), o.budget);
     let _ = writeln!(out, "signature: {signature}");
+    if explaining {
+        load_world(&mut world, err)?;
+        let report = optimizer_report(&mut world.as_ref().unwrap().fork(), &defs, o.explain == Explain::All)?;
+        let _ = writeln!(out, "optimizer for `{}`", o.function);
+        let _ = writeln!(out, "{}", report.trim_end());
+    } else if o.explain != Explain::No {
+        let _ = writeln!(out, "optimizer disabled by --no-optimize");
+    }
 
     // What the outputs need, settled before anything is written: the `.s`
     // file's symbol and C declaration, the ELF's arguments.
@@ -843,6 +860,19 @@ fn needs_report(stage: &[u64]) -> bool {
         [3, ..] => true,
         _ => false,
     }
+}
+
+/// Read the actual plan literal, including on a cache hit. The report
+/// runs in a separate fork and is never included in the certificate.
+fn optimizer_report(elab: &mut Elaborator, defs: &Defs<'_>, all: bool) -> Result<String, String> {
+    let mut text = defs.head("oce", &["owned_explain"]);
+    let detail = if all { "True" } else { "False" };
+    text.push_str(&format!("fn oce_report() → List<Nat> {{ owned_explain::explanation(owned::place_program(oce_ds(), oce_fs()), oce_plans(), {detail}) }}\n"));
+    elab.elab_module_source("heather_owned_explain", &text).map_err(|e| e.render(&text))?;
+    function_ir_source::with_reads(elab, |reads| {
+        let numbers = reads.numbers("heather_owned_explain::oce_report").map_err(|e| format!("reading the optimizer report: {e}"))?;
+        spelled_text(&numbers).ok_or_else(|| "the optimizer report did not read back".to_string())
+    })
 }
 
 /// `Program::lower_planned_refusal` (bytes_level_refusal.hthr) of the placed
