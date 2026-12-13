@@ -350,6 +350,7 @@ fn Known::spelled(self known: Known) → List<Nat> {
         Constant(id, value) => [0, id, value],
         Compared(id, op, left, right) => [1, id, match op { Below => 0, Less => 1, Same => 2 }, left, right],
         Truth(id) => [2, id],
+        SumOf(id, base, amount) => [6, id, base, amount],
         Scaled(id, source, scale) => [5, id, source, scale.shift()],
         Falsity(id) => [3, id],
         Offset(id, base, value) => [4, id, base, value],

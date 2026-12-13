@@ -74,6 +74,7 @@ fn Known::shown(self known: Known) → String {
         Constant(id, value) => refusal_number(id) ++ " is " ++ refusal_number(value),
         Compared(id, op, left, right) => refusal_number(id) ++ " is " ++ refusal_number(left) ++ op.shown() ++ refusal_number(right),
         Truth(id) => refusal_number(id) ++ " is set",
+        SumOf(id, base, amount) => refusal_number(id) ++ " is the sum of " ++ refusal_number(base) ++ " and " ++ refusal_number(amount),
         Scaled(id, source, scale) => refusal_number(id) ++ " is " ++ refusal_number(source) ++ " shifted left by " ++ refusal_number(scale.shift()),
         Falsity(id) => refusal_number(id) ++ " is clear",
         Offset(id, base, value) => refusal_number(id) ++ " is " ++ refusal_number(base) ++ " plus " ++ refusal_number(value),

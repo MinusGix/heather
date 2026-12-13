@@ -575,9 +575,28 @@ fn plan_scale(cx: PlanCx, file: File, i: Instr, id: Nat, rest: List<Instr>, k: R
     }
 }
 
+// The address can disappear as well when the only consumer is an
+// eight-byte read and the folded index has exactly the scale it needs.
+fn plan_indexed(cx: PlanCx, file: File, i: Instr, id: Nat, rest: List<Instr>, k: Reads()) → Option<Plan> {
+    match rest {
+        Cons(Load(bytes, _, _, place), tail) => match cx.fold && (bytes.same(8) && (place.same(id) && !reads_has(plan_after(k, plan_instrs_reads(tail)), id))) {
+            False => None,
+            True => match emit_instrs(cx.saves, Start, file, [i], [Folded], 0) {
+                None => None,
+                Some(out) => out.file.indexed_at(id).map(λ _ => Plan([Folded], out.file)),
+            },
+        },
+        _ => None,
+    }
+}
+
 fn plan_next(cx: PlanCx, file: File, i: Instr, id: Nat, after: Reads(), rest: List<Instr>, k: Reads()) → Option<Plan> {
-    let scale: Option<Plan> = match i { Compute(node) => match node { ShiftLeft(_, _, _, _) => plan_scale(cx, file, i, id, rest, k), _ => None }, _ => None };
-    match scale { Some(p) => Some(p), None => plan_value(cx, file, i, id, after, rest.is_empty()) }
+    let folded: Option<Plan> = match i {
+        Compute(ShiftLeft(_, _, _, _)) => plan_scale(cx, file, i, id, rest, k),
+        Offset(_, _, _) => plan_indexed(cx, file, i, id, rest, k),
+        _ => None,
+    };
+    match folded { Some(p) => Some(p), None => plan_value(cx, file, i, id, after, rest.is_empty()) }
 }
 
 // A leaf's nodes, `k` read after the leaf. A store's place is read but not

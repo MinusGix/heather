@@ -486,6 +486,88 @@ theorem load_word_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_ou
         })⟩
 }
 
+// A folded address becomes a memory operand only when its operands
+// are both still present. The instruction itself reads them before
+// writing its destination, so either input can be reused.
+record WordAddress(file: File, place: Nat) {
+    base: SibBase,
+    index: SibIndex,
+    reads: (v: Valuation()) → (g: Gprs) → file.Represents(v, g) → (d: Gpr) →
+        v(64, place) = indexed_address(IndexedWordLoad(d, base, index), g),
+}
+
+theorem sib_index_reads(r: Gpr): r.sib_index().All(λ (i: SibIndex) => r = i.gpr()) {
+    match r { Rsp => trivial, _ => refl }
+}
+
+fn File::word_address(self file: File, place, base, source: Nat,
+    sum: (v: Valuation()) → KnownHold(v, file.known) → v(64, place) = v(64, base).add(v(64, source).shift_left(3))) → Option<WordAddress(file, place)> {
+    match file.find(Held(base, Word)) {
+        None => None,
+        Some(a) => match enc: a.register.sib_base() {
+            None => None,
+            Some(b) => match file.find(Held(source, Word)) {
+                None => None,
+                Some(x) => match idx: x.register.sib_index() {
+                    None => None,
+                    Some(i) => Some(WordAddress(b, i, λ v g rep d => trans(sum(v, rep.right),
+                        rewrite_both(λ (l: BitVec(64)) (r: BitVec(64)) => l.add(r.shift_left(3)),
+                            trans(a.at.rep(v, g, rep), cong_fn(λ (r: Gpr) => read_gpr(r, g),
+                                a.register.sib_base().all_some(λ (sb: SibBase) => a.register = sb.gpr(), b, enc, sib_base_reads(a.register)))),
+                            trans(x.at.rep(v, g, rep), cong_fn(λ (r: Gpr) => read_gpr(r, g),
+                                x.register.sib_index().all_some(λ (si: SibIndex) => x.register = si.gpr(), i, idx, sib_index_reads(x.register)))))))),
+                },
+            },
+        },
+    }
+}
+
+fn File::indexed_at(self file: File, place: Nat) → Option<WordAddress(file, place)> {
+    (match file.known as λ ks => ((v: Valuation()) → KnownHold(v, file.known) → KnownHold(v, ks)) → Option<WordAddress(file, place)> {
+        Cons(SumOf(id, base, amount), Cons(Scaled(other, source, Times8), _)) => λ get =>
+            match address: id.same(place) {
+                False => None,
+                True => match index: other.same(amount) {
+                    False => None,
+                    True => file.word_address(place, base, source, λ v h =>
+                        trans(j(id.same_sound(place, address), λ n _ => v(64, n) = v(64, base).add(v(64, amount)), get(v, h).left),
+                            cong_fn(λ (x: BitVec(64)) => v(64, base).add(x),
+                                j(other.same_sound(amount, index), λ n _ => v(64, n) = v(64, source).shift_left(3), get(v, h).right.left)))),
+                },
+            },
+        _ => λ _ => None,
+    })(λ _ h => h)
+}
+
+theorem load_indexed_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+    spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog,
+    file: File, view, output, place: Nat, destination: Gpr, addr: WordAddress(file, place),
+    apart: destination.apart(body_kept(saves)).IsTrue(), placement: List<Place>, names: Nat, heap: Heap):
+    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 8, view, output, place), heap, heap,
+        Emitted(At(prog, 0, asm_indexed_load(IndexedWordLoad(destination, addr.base, addr.index))), file.write(destination, Some(Held(output, view_kind(view)))), placement, names)) {
+    let load = IndexedWordLoad(destination, addr.base, addr.index);
+    let out_file = file.write(destination, Some(Held(output, view_kind(view))));
+    let facts = Loads(spans, values, heap, 8, view, output, place);
+    ⟨prog.within_then(0, asm_indexed_load(load)),
+     λ within => site.moves_indexed_load(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, load, within.proof,
+        HeapPre<M>(saves, stack, spans, values, d, s0, file, facts, heap),
+        λ (t: MachineState<M>) => out_file.Represents(values, t.gprs) ∧ stack.TrailedBy(saves, spans, heap_in<M>(site.data, spans), d, s0, heap, t),
+        λ s held => {
+            let loads = held.left.right;
+            let loc = loads.witness;
+            let bytes = loads.proof.right.witness;
+            let read = loads.proof.right.proof.left;
+            let inj: Injected<M>(site.data, spans, heap, s.memory) = held.right.right.right;
+            let got = inj.word_read(loc, bytes, read);
+            let at = trans(sym(addr.reads(values, s.gprs, held.left.left, destination)), loads.proof.left);
+            let word = word_of_bytes(bytes);
+            Exists(word, ⟨j(sym(at), λ x _ => x.toNat() + 8 <= Nat::pow(2, 47), loan.below(loc, 8, got.left)),
+                ⟨j(sym(at), λ x _ => read_word(site.data, s.memory, x) = Some(word), got.right),
+                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, view_kind(view), word,
+                    apart, s, s.flags, next_rip(s.rip, 4), held.left.left, held.right, loads.proof.right.proof.right)⟩⟩)
+        })⟩
+}
+
 // A reference's load's meaning: `place` holds a reference's address, a
 // reference is held at its eight bytes, and `output` is its target's
 // address.
@@ -968,7 +1050,14 @@ fn emit_load_at(saves: Nat, prog: Prog, file: File, view, output, place, bytes: 
         Cons(p, later) => match p.destination(saves) {
             None => None,
             Some(destination) => match file.find(Held(place, Word)) {
-                None => None,
+                None => match bytes.eq_dec(8) {
+                    Inr(_) => None,
+                    Inl(_) => match file.indexed_at(place) {
+                        None => None,
+                        Some(addr) => Some(Emitted(At(prog, 0, asm_indexed_load(IndexedWordLoad(destination, addr.base, addr.index))),
+                            file.write(destination, Some(Held(output, view_kind(view)))), later, names)),
+                    },
+                },
                 Some(found) => emit_load(prog, file, view, output, place, destination, found.register, bytes, later, names),
             },
         },
@@ -985,7 +1074,18 @@ theorem emit_load_at_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid
         Cons(p, later) => match named: p.destination(saves) {
             None => trivial,
             Some(destination) => match file.find(Held(place, Word)) {
-                None => trivial,
+                None => match bytes.eq_dec(8) {
+                    Inr(_) => trivial,
+                    Inl(e) => match file.indexed_at(place) {
+                        None => trivial,
+                        Some(addr) => j(sym(e), λ n _ => EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file,
+                            Loads(spans, values, heap, n, view, output, place), heap, heap,
+                            Emitted(At(prog, 0, asm_indexed_load(IndexedWordLoad(destination, addr.base, addr.index))),
+                                file.write(destination, Some(Held(output, view_kind(view)))), later, names)),
+                            load_indexed_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file,
+                                view, output, place, destination, addr, p.destination_apart(saves, destination, named), later, names, heap)),
+                    },
+                },
                 Some(found) => emit_load_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, view, output, place, found.register,
                     destination, found.at, p.destination_apart(saves, destination, named), bytes, later, names, heap),
             },

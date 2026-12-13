@@ -272,6 +272,7 @@ fn known_bounded(all, known: List<Known>, index, length: Nat) → Bool {
         Nil => False,
         Cons(here, rest) => match here {
             Constant(_, _) => known_bounded(all, rest, index, length),
+            SumOf(_, _, _) => known_bounded(all, rest, index, length),
             Scaled(_, _, _) => known_bounded(all, rest, index, length),
             Offset(_, _, _) => known_bounded(all, rest, index, length),
             Compared(_, _, _, _) => known_bounded(all, rest, index, length),
@@ -288,6 +289,7 @@ theorem known_bounded_sound(values: Valuation(), all: List<Known>, index, length
         Nil => λ no _ => false_elim(no),
         Cons(here, rest) => match here {
             Constant(_, _) => λ ok part => known_bounded_sound(values, all, index, length, holds, rest, ok, part.right),
+            SumOf(_, _, _) => λ ok part => known_bounded_sound(values, all, index, length, holds, rest, ok, part.right),
             Scaled(_, _, _) => λ ok part => known_bounded_sound(values, all, index, length, holds, rest, ok, part.right),
             Offset(_, _, _) => λ ok part => known_bounded_sound(values, all, index, length, holds, rest, ok, part.right),
             Compared(_, _, _, _) => λ ok part => known_bounded_sound(values, all, index, length, holds, rest, ok, part.right),
@@ -373,6 +375,7 @@ fn known_span(all, known: List<Known>, index, length, k: Nat) → Bool {
                 (base.same(index) && (value.same(k) && known_bounded(all, all, id, length))) || known_span(all, rest, index, length, k),
             Compared(_, _, _, _) => known_span(all, rest, index, length, k),
             Truth(_) => known_span(all, rest, index, length, k),
+            SumOf(_, _, _) => known_span(all, rest, index, length, k),
             Scaled(_, _, _) => known_span(all, rest, index, length, k),
             Falsity(_) => known_span(all, rest, index, length, k),
         },
@@ -411,6 +414,7 @@ theorem known_span_sound(values: Valuation(), all: List<Known>, index, length, k
                 },
             Compared(_, _, _, _) => λ ok part => known_span_sound(values, all, index, length, k, holds, no_wrap, rest, ok, part.right),
             Truth(_) => λ ok part => known_span_sound(values, all, index, length, k, holds, no_wrap, rest, ok, part.right),
+            SumOf(_, _, _) => λ ok part => known_span_sound(values, all, index, length, k, holds, no_wrap, rest, ok, part.right),
             Scaled(_, _, _) => λ ok part => known_span_sound(values, all, index, length, k, holds, no_wrap, rest, ok, part.right),
             Falsity(_) => λ ok part => known_span_sound(values, all, index, length, k, holds, no_wrap, rest, ok, part.right),
         },
@@ -493,6 +497,7 @@ fn known_at_most(all, known: List<Known>, low, high: Nat) → Bool {
         Nil => False,
         Cons(here, rest) => match here {
             Constant(_, _) => known_at_most(all, rest, low, high),
+            SumOf(_, _, _) => known_at_most(all, rest, low, high),
             Scaled(_, _, _) => known_at_most(all, rest, low, high),
             Offset(_, _, _) => known_at_most(all, rest, low, high),
             Compared(_, _, _, _) => known_at_most(all, rest, low, high),
@@ -508,6 +513,7 @@ theorem known_at_most_sound(values: Valuation(), all: List<Known>, low, high: Na
         Nil => λ no _ => false_elim(no),
         Cons(here, rest) => match here {
             Constant(_, _) => λ ok part => known_at_most_sound(values, all, low, high, holds, rest, ok, part.right),
+            SumOf(_, _, _) => λ ok part => known_at_most_sound(values, all, low, high, holds, rest, ok, part.right),
             Scaled(_, _, _) => λ ok part => known_at_most_sound(values, all, low, high, holds, rest, ok, part.right),
             Offset(_, _, _) => λ ok part => known_at_most_sound(values, all, low, high, holds, rest, ok, part.right),
             Compared(_, _, _, _) => λ ok part => known_at_most_sound(values, all, low, high, holds, rest, ok, part.right),
