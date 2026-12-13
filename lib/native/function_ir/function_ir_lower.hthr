@@ -1503,13 +1503,25 @@ theorem File::add_regs_keeps<M>(self file: File, values: Valuation(), destinatio
     }
 }
 
+// Commuting a constant to the right would cost a copy if the constant
+// is already in the destination and the other word is in a register.
+fn File::reuse_addend(self file: File, destination: Gpr, left, right: Nat) → Bool {
+    match file.found_at(Held(left, Word), destination) {
+        None => False,
+        Some(_) => file.find(Held(right, Word)).is_some(),
+    }
+}
+
 // An ADD: a register operand to a known constant takes the immediate form
 // (either side, as ADD commutes); otherwise both from registers.
 fn File::add(self file: File, destination: Gpr, output, left, right: Nat) → Option<Lowered> {
     match known_value(file.known, right) {
         Some(value) => file.add_known(destination, output, left, value),
         None => match known_value(file.known, left) {
-            Some(value) => file.add_known(destination, output, right, value),
+            Some(value) => match file.reuse_addend(destination, left, right) {
+                True => file.add_regs(destination, output, left, right),
+                False => file.add_known(destination, output, right, value),
+            },
             None => file.add_regs(destination, output, left, right),
         },
     }
@@ -1523,7 +1535,10 @@ theorem File::add_keeps<M>(self file: File, values: Valuation(), destination: Gp
         MayKeep<M>(values, file, holds, match o {
             Some(value) => file.add_known(destination, output, left, value),
             None => match known_value(file.known, left) {
-                Some(value) => file.add_known(destination, output, right, value),
+                Some(value) => match file.reuse_addend(destination, left, right) {
+                    True => file.add_regs(destination, output, left, right),
+                    False => file.add_known(destination, output, right, value),
+                },
                 None => file.add_regs(destination, output, left, right),
             },
         }) {
@@ -1533,12 +1548,15 @@ theorem File::add_keeps<M>(self file: File, values: Valuation(), destination: Gp
                 λ c _ => values(64, left).add(values(64, right)) = values(64, left).add(c), refl)),
             file.add_known_keeps<M>(values, destination, output, left, value)),
         None => λ _ => match known: known_value(file.known, left) {
-            Some(value) => keeps_given<M>(values, file, AddsKnown(values, output, right, value), holds,
-                file.add_known(destination, output, right, value),
-                λ gprs represents sum => trans(sum, trans(BitVec::add_comm(64, values(64, left), values(64, right)),
-                    j(known_value_holds(values, left, value, file.known, known, represents.right),
-                        λ c _ => values(64, right).add(values(64, left)) = values(64, right).add(c), refl))),
-                file.add_known_keeps<M>(values, destination, output, right, value)),
+            Some(value) => match file.reuse_addend(destination, left, right) {
+                True => file.add_regs_keeps<M>(values, destination, output, left, right),
+                False => keeps_given<M>(values, file, AddsKnown(values, output, right, value), holds,
+                    file.add_known(destination, output, right, value),
+                    λ gprs represents sum => trans(sum, trans(BitVec::add_comm(64, values(64, left), values(64, right)),
+                        j(known_value_holds(values, left, value, file.known, known, represents.right),
+                            λ c _ => values(64, right).add(values(64, left)) = values(64, right).add(c), refl))),
+                    file.add_known_keeps<M>(values, destination, output, right, value)),
+            },
             None => file.add_regs_keeps<M>(values, destination, output, left, right),
         },
     })(refl)

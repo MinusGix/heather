@@ -151,3 +151,7 @@ theorem positive_ffffffff_refused(): BitXor(64, 2, 0, 1).lower(Rdi, logic_file(0
 
 theorem copy_also_narrows(): code_of(Resize(64, 32, 2, 0).lower(R10, in_rdi())) = [Alu32Rex(Mov32, R10, Rdi)] { refl }
 theorem narrow_in_place(): code_of(Resize(64, 32, 2, 0).lower(Rdi, in_rdi())) = [Alu32Rex(Mov32, Rdi, Rdi)] { refl }
+
+// A materialized left literal already in the destination is usable as-is.
+theorem add_into_constant():
+    code_of(Add(64, 2, 0, 1).lower(Rdi, two_words().know(Constant(0, 32)))) = [AddRR(Rdi, Rsi)] { refl }
