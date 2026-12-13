@@ -310,9 +310,16 @@ fn levenshtein_minimum_and_native_byte_distances() {
         let assembly = std::fs::read_to_string(dir.join(format!("{name}.s"))).unwrap();
         assert!(assembly.contains("precondition: closed"), "{assembly}");
         assert_eq!(has_stos(&assembly, true), matches!(name, "distance" | "row_distance"), "{name}");
+        let bytes = program_bytes(&assembly);
+        // MOVZX r64, byte [base + index] in both builder arms, the
+        // scan, and the two row loops. SIB index 100 needs REX.X.
+        let indexed = bytes.windows(5).filter(|b|
+            b[0] & 0xf8 == 0x48 && b[1] == 0x0f && b[2] == 0xb6 &&
+            b[3] & 0xc7 == 4 && b[4] & 0xc0 == 0 && (b[4] & 0x38 != 0x20 || b[0] & 2 != 0)
+        ).count();
+        assert_eq!(indexed, match name { "scan" => 1, "distance" => 3, _ => 2 }, "{name}");
         // REX.W 09 /r with mod 00, SIB and scale eight. Expect one in
         // each builder arm, independent of register allocation.
-        let bytes = program_bytes(&assembly);
         let updates = bytes.windows(4).enumerate().filter_map(|(i, b)|
             (b[0] & 0xf8 == 0x48 && b[1] == 0x09 && b[2] & 0xc7 == 4 && b[3] & 0xc0 == 0xc0).then_some(i)
         ).collect::<Vec<_>>();
