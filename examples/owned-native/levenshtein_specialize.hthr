@@ -55,17 +55,32 @@ theorem full_table(): remaining(256) = Some(1) { refl }
 theorem short_table(): remaining(255) = Some(2) { refl }
 theorem wrong_site(): scanner().map(λ r => caller(255).specialize(actuals(), r, FixedWord(1, 256)).is_some()) = Some(False) { refl }
 
-// Hold the rule table and learners fixed, and vary only the loop pass.
-// Count the actual branches after search and checked replay.
+// Run the registered rule table and learners on the same input to
+// search and checked replay, isolating the loop pass from versioning.
+fn checked_branches(base: Program) → Option<Nat> {
+    let plans = plans_compact(search(registered(RuleEntry), base, learners := registered(Learner)));
+    replay(owned_rules(), base, plans).and_then(λ (q: Program) =>
+        q.routines.nth(0).map(λ r => count_branches(r.body)))
+}
+
+// Count branches on the single loop before the versioning pass.
 fn masks_branches(passes: List<LoopPass>) → Option<Nat> {
     let p = owned::place_program(levenshtein::masks::schema, levenshtein::masks::program);
-    let plans = owned_plans(p, True, passes := passes);
-    placed_replayed(p, True, plans, passes := passes).and_then(λ (q: Program) =>
-        q.routines.nth(0).map(λ r => count_branches(r.body)))
+    p.and_then(λ (q: Program) => checked_branches(q.merged_with(passes)))
 }
 
 theorem separate_guards(): masks_branches([]) = Some(3) { refl }
 theorem fused_guards(): masks_branches(registered(LoopPass)) = Some(2) { refl }
+
+// Before replay the entry length test selects between two copies
+// of the fused loop. Replay removes the fast arm's guard, leaving
+// four branches in the certificate checked by native_dropin.rs.
+fn versioned_masks() → Option<Nat> {
+    let p = owned::place_program(levenshtein::masks::schema, levenshtein::masks::program);
+    p.and_then(λ (q: Program) => owned_base(q, True).routines.nth(0).map(λ r => count_branches(r.body)))
+}
+
+theorem versioned_before_replay(): versioned_masks() = Some(5) { refl }
 
 // Resolve scan as routine 5 in the actual distance program. The same
 // specialization now also proves the numbered Call's entire execution,
