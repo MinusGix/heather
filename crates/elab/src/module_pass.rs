@@ -14,7 +14,7 @@ use crate::diagnostics::ElabError;
 use crate::host::HostMut;
 use crate::module_delta::{Deltas, DeltasMut};
 use crate::name_lookup::NameLookup;
-use crate::names::{ImportSpec, NameKind, Scope, qkey};
+use crate::names::{ImportSpec, NameKind, Scope, canonical_module_name, qkey, surface_module_name};
 use crate::resolve::ResolutionMut;
 use crate::traits::ClassesMut;
 
@@ -288,6 +288,8 @@ impl ModulePassMut<'_> {
     /// its written imports, each checked for existence and for the one
     /// import-time error the regime has (two lists claiming one name).
     fn enter_module(&mut self, module: &str, file: &heather_syntax::File, src: &str) -> R<()> {
+        let module_canon = canonical_module_name(module);
+        let module = module_canon.as_str();
         // Re-entering a module is *not* an error here, and it is **additive**:
         // a caller that feeds one accumulator two chunks of the same module
         // (every test that calls `check_source` twice, and every REPL-shaped
@@ -300,21 +302,22 @@ impl ModulePassMut<'_> {
             .module_scope(module)
             .cloned()
             .unwrap_or_else(|| Scope::new(module));
-        let mut written: Vec<(&str, bool)> = Vec::new();
-        let mut written_tactics: Vec<&str> = Vec::new();
+        let mut written: Vec<(String, bool)> = Vec::new();
+        let mut written_tactics: Vec<String> = Vec::new();
         // §3.9: the names whole-module exports (`export import m;`) gave, as
         // (module, name), and those two of them clashed on: a glob gives way.
         let mut globbed: Vec<(String, String)> = Vec::new();
         let mut clashed: Vec<String> = Vec::new();
         for item in &file.items {
             let Item::Import(imp) = item else { continue };
-            if imp.module == module {
+            let imp_module = canonical_module_name(&imp.module);
+            if imp_module == module {
                 return err(
-                    format!("a module cannot import itself (`{module}`)"),
+                    format!("a module cannot import itself (`{}`)", surface_module_name(module)),
                     imp.span,
                 );
             }
-            if imp.module != PRELUDE_MODULE && !self.names.has_module(&imp.module) {
+            if imp_module != PRELUDE_MODULE && !self.names.has_module(&imp_module) {
                 return err(
                     format!(
                         "unknown module `{}`: it is not in this run's import closure",
@@ -327,35 +330,47 @@ impl ModulePassMut<'_> {
             // tactics' own, kept apart from the imports the module's
             // declarations and its importers read.
             if imp.tactic {
-                if imp.module == PRELUDE_MODULE || imp.module == COMMON_MODULE {
+                if imp_module == PRELUDE_MODULE || imp_module == COMMON_MODULE {
                     return err(format!("`{}` is every module's already: a tactic-only import of it adds nothing", imp.module), imp.span);
                 }
-                if file.items.iter().any(|i| matches!(i, Item::Import(o) if !o.tactic && o.module == imp.module)) {
+                if file.items.iter().any(|i| matches!(i, Item::Import(o) if !o.tactic && canonical_module_name(&o.module) == imp_module)) {
                     return err(
                         format!("`{}` is imported both for tactics and as an ordinary import: keep one", imp.module),
                         imp.span,
                     );
                 }
-                if written_tactics.contains(&imp.module.as_str()) {
+                if written_tactics.contains(&imp_module) {
                     return err(format!("`{}` is imported twice", imp.module), imp.span);
                 }
-                written_tactics.push(&imp.module);
-                if !scope.tactics.contains(&imp.module) {
-                    scope.tactics.push(imp.module.clone());
+                written_tactics.push(imp_module.clone());
+                if !scope.tactics.contains(&imp_module) {
+                    scope.tactics.push(imp_module);
                 }
                 continue;
             }
             // Twice *in this file* is the error; an import repeated across
             // two chunks of one module is the same import.
-            if written.contains(&(imp.module.as_str(), imp.reexport)) {
+            if written.iter().any(|(m, r)| *m == imp_module && *r == imp.reexport) {
                 return err(format!("`{}` is imported twice", imp.module), imp.span);
             }
-            written.push((&imp.module, imp.reexport));
+            written.push((imp_module.clone(), imp.reexport));
+            if let Some((alias_name, alias_span)) = &imp.alias
+                && let Some(other) = scope.imports.iter().find(|i| i.module != imp_module && i.alias.as_deref() == Some(alias_name.as_str()))
+            {
+                return err(
+                    format!(
+                        "qualifier alias `{alias_name}` is bound by two imports (`{}` and `{}`)",
+                        surface_module_name(&other.module),
+                        imp.module
+                    ),
+                    *alias_span,
+                );
+            }
             let mut exported = Vec::new();
             // `export import m;`: every name `m` shows bare, less the
             // generated ones the access regime keeps unwritable.
             let whole: Vec<(String, Span)> = if imp.whole {
-                self.names.visible_from(&imp.module).into_iter()
+                self.names.visible_from(&imp_module).into_iter()
                     .filter(|n| !n.contains('#') && self.access_refusal(n).is_none())
                     .map(|n| (n, imp.module_span)).collect()
             } else {
@@ -365,15 +380,15 @@ impl ModulePassMut<'_> {
                 if imp.reexport && let Some(why) = self.access_refusal(n) {
                     return err(why, *nspan);
                 }
-                if !self.names.declares(&imp.module, n) {
+                if !self.names.declares(&imp_module, n) {
                     return err(format!("`{}` declares no `{n}`", imp.module), *nspan);
                 }
                 if let Some(other) = scope
                     .imports
                     .iter()
-                    .find(|i| i.module != imp.module && i.listed.iter().any(|l| l == n)
-                        && self.names.origin(&i.module, n) != self.names.origin(&imp.module, n))
-                    .map(|i| i.module.clone())
+                    .find(|i| i.module != imp_module && i.listed.iter().any(|l| l == n)
+                        && self.names.origin(&i.module, n) != self.names.origin(&imp_module, n))
+                    .map(|i| surface_module_name(&i.module))
                 {
                     // A glob gives way to a name listed by hand.
                     if imp.whole {
@@ -395,11 +410,11 @@ impl ModulePassMut<'_> {
                     exported.push(n.clone());
                     // Selecting a type also exposes its constructors. Methods and
                     // instances remain explicit selections (including qualified names).
-                    if let Some(origin) = self.names.origin(&imp.module, n)
+                    if let Some(origin) = self.names.origin(&imp_module, n)
                         && let Some(ind) = self.types.inductive(&qkey(origin, n))
                     {
                         for ctor in &ind.ctors {
-                            if self.names.declares(&imp.module, &ctor.name)
+                            if self.names.declares(&imp_module, &ctor.name)
                                 && !exported.contains(&ctor.name) {
                                 exported.push(ctor.name.clone());
                             }
@@ -414,12 +429,12 @@ impl ModulePassMut<'_> {
             // clash leave the name out, still reachable qualified.
             let mut kept = Vec::new();
             'names: for name in exported {
-                let origin = self.names.origin(&imp.module, &name);
+                let origin = self.names.origin(&imp_module, &name);
                 if self.names.declares(module, &name) && self.names.origin(module, &name) != origin {
                     if imp.whole {
                         continue;
                     }
-                    return err(format!("reexport `{name}` conflicts with a declaration in `{module}`"), imp.span);
+                    return err(format!("reexport `{name}` conflicts with a declaration in `{}`", surface_module_name(module)), imp.span);
                 }
                 if imp.whole && clashed.contains(&name) {
                     continue;
@@ -431,7 +446,7 @@ impl ModulePassMut<'_> {
                     let previous_glob = globbed.iter().any(|(m, n)| *m == previous.module && *n == name);
                     match (imp.whole, previous_glob) {
                         (false, false) => {
-                            return err(format!("reexport `{name}` conflicts between `{}` and `{}`", previous.module, imp.module), imp.span);
+                            return err(format!("reexport `{name}` conflicts between `{}` and `{}`", surface_module_name(&previous.module), imp.module), imp.span);
                         }
                         (true, false) => continue 'names,
                         (false, true) => previous.exported.retain(|n| *n != name),
@@ -443,16 +458,24 @@ impl ModulePassMut<'_> {
                     }
                 }
                 if imp.whole {
-                    globbed.push((imp.module.clone(), name.clone()));
+                    globbed.push((imp_module.clone(), name.clone()));
                 }
                 kept.push(name);
             }
             let exported = kept;
             let listed: Vec<String> = imp.listed.iter().map(|(n, _)| n.clone()).collect();
-            match scope.imports.iter_mut().find(|i| i.module == imp.module) {
-                Some(existing) => { existing.listed.extend(listed); existing.exported.extend(exported); },
+            let alias = imp.alias.as_ref().map(|(a, _)| a.clone());
+            match scope.imports.iter_mut().find(|i| i.module == imp_module) {
+                Some(existing) => {
+                    if alias.is_some() {
+                        existing.alias = alias;
+                    }
+                    existing.listed.extend(listed);
+                    existing.exported.extend(exported);
+                }
                 None => scope.imports.push(ImportSpec {
-                    module: imp.module.clone(),
+                    module: imp_module,
+                    alias,
                     listed,
                     exported,
                 }),
@@ -468,22 +491,37 @@ impl ModulePassMut<'_> {
         {
             scope.imports.push(ImportSpec {
                 module: COMMON_MODULE.to_string(),
+                alias: None,
                 listed: Vec::new(),
                 exported: Vec::new(),
             });
         }
-        // The modules its paths name (`fs::read`) without an import: in its
-        // closure, qualified only (docs/language/modules-design.md §3.8). A
-        // path naming no module in this world is a type's or a function's.
-        for path in heather_syntax::written_paths(src) {
-            if path != module
-                && self.names.has_module(&path)
-                && !scope.imports_module(&path)
-                // A path to a tactic-only import is read inside a `by`.
-                && !scope.tactics.contains(&path)
-                && !scope.paths.contains(&path)
-            {
-                scope.paths.push(path);
+        // The modules its paths name (`fs::read`, `regex::dfa::accepts`) without
+        // an import: in its closure, qualified only
+        // (docs/language/modules-design.md §3.8, module-paths-design.md §3).
+        // Probe prefixes longest-first so `regex::dfa::accepts` picks `regex/dfa`
+        // over `regex`, while `m::f::pos` falls back to `m`.
+        for raw_path in heather_syntax::written_paths(src) {
+            let mut candidate: &str = &raw_path;
+            loop {
+                let canon = canonical_module_name(candidate);
+                if !canon.contains('/') && scope.imports.iter().any(|i| i.short_qualifier() == canon) {
+                    break;
+                }
+                if canon != module && self.names.has_module(&canon) {
+                    if !scope.imports_module(&canon)
+                        // A path to a tactic-only import is read inside a `by`.
+                        && !scope.tactics.contains(&canon)
+                        && !scope.paths.contains(&canon)
+                    {
+                        scope.paths.push(canon);
+                    }
+                    break;
+                }
+                match candidate.rsplit_once("::") {
+                    Some((shorter, _)) => candidate = shorter,
+                    None => break,
+                }
             }
         }
         self.names.enter_scope(scope);

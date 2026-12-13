@@ -310,23 +310,39 @@ pub fn written_paths(src: &str) -> Vec<String> {
             while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                 i += 1;
             }
-            let head_end = i;
+            let mut prefix_end = i;
+            let mut keep_extending = bytes[head_start].is_ascii_lowercase();
             let mut qualified = false;
             while i + 2 < len
                 && bytes[i] == b':'
                 && bytes[i + 1] == b':'
                 && (bytes[i + 2].is_ascii_alphabetic() || bytes[i + 2] == b'_')
             {
+                let seg_start = i + 2;
+                let prev_end = i;
                 qualified = true;
                 i += 3;
                 while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                     i += 1;
                 }
+                // Check whether there is *another* `::ident` after this segment:
+                // the final segment of a path is always an item name, never a
+                // module segment; and an uppercase segment begins a type/ctor.
+                let has_more = i + 2 < len
+                    && bytes[i] == b':'
+                    && bytes[i + 1] == b':'
+                    && (bytes[i + 2].is_ascii_alphabetic() || bytes[i + 2] == b'_');
+                if keep_extending {
+                    prefix_end = prev_end;
+                    if !has_more || !(bytes[seg_start].is_ascii_lowercase() || bytes[seg_start] == b'_') {
+                        keep_extending = false;
+                    }
+                }
             }
             if qualified && !prev_dot_or_cc && bytes[head_start].is_ascii_lowercase() {
-                let head = &src[head_start..head_end];
-                if !out.iter().any(|m| m == head) {
-                    out.push(head.to_string());
+                let path = &src[head_start..prefix_end];
+                if !out.iter().any(|m| m == path) {
+                    out.push(path.to_string());
                 }
             }
             prev_dot_or_cc = false;
@@ -2807,13 +2823,15 @@ impl Parser {
             self.bump();
         }
         let (module, module_span) = self.qual_ident("module name after `import`")?;
-        if module.contains("::") {
+        if module.contains("::")
+            && let Some(bad) = module.split("::").find(|seg| seg.chars().next().is_some_and(|c| c.is_ascii_uppercase()))
+        {
+            let before = module.rsplit_once("::").map(|(p, _)| p).unwrap_or("");
             return Err(ParseError {
                 msg: format!(
-                    "`import {module};` imports nothing: a single name is written as a \
-                     list, `import {}::{{{}}};`, and module names have one segment",
-                    module.split("::").next().unwrap_or(""),
-                    module.split("::").nth(1).unwrap_or("")
+                    "`import {module};` has an uppercase segment `{bad}`: module path \
+                     segments are lowercase; to import a single name, write \
+                     `import {before}::{{{bad}}};`"
                 ),
                 span: module_span,
             });
@@ -2845,12 +2863,30 @@ impl Parser {
             return self.err("an export needs an explicit nonempty list, `export m::{Name};`, \
                              or is the whole module, `export import m;`");
         }
+        // `import a::b as c;`: optional local qualifier alias
+        // (docs/language/module-paths-design.md §3).
+        let alias = if self.at_kw("as") {
+            let as_span = self.bump().span;
+            let (name, span) = self.ident("qualifier alias after `as`")?;
+            if reexport {
+                return Err(ParseError {
+                    msg: "an `export` cannot take an `as` alias: `as` renames a local import qualifier".into(),
+                    span: as_span.join(span),
+                });
+            }
+            Some((name, span))
+        } else {
+            None
+        };
         // `import m for tactics;`: the names of `m` are the tactics' only
         // (issues/tactic-only-imports.md).
         let tactic = self.at_kw("for") && matches!(self.nth(1), TokKind::Ident(w) if w == "tactics");
         if tactic {
             if reexport {
                 return self.err("a tactic-only import is the importer's own: it cannot be exported");
+            }
+            if alias.is_some() {
+                return self.err("a tactic-only import cannot take an `as` alias");
             }
             if !listed.is_empty() {
                 return self.err("a tactic-only import brings the whole module to the tactics: write \
@@ -2860,7 +2896,7 @@ impl Parser {
             self.bump();
         }
         let end = self.expect(&TokKind::Semi, "`;` to end the import")?;
-        Ok(ImportItem { reexport, whole, module, module_span, listed, tactic, span: start.join(end) })
+        Ok(ImportItem { reexport, whole, module, module_span, alias, listed, tactic, span: start.join(end) })
     }
 
     /// A field written `x: Pos<A>`, expanded: `x: A`, then `x_pos: 0 < x`,
@@ -9178,6 +9214,36 @@ mod tests {
         let src = "fn f(x: bitvec::BitVec(8)) -> Nat { rat::Rat::ofInt(x.y::z) + Nat::succ(0) }\n\
                    // fs::read\nfn g() -> Str { \"io::write\" }\nfn h() -> Nat { rat::one }";
         assert_eq!(written_paths(src), ["bitvec", "rat"]);
+    }
+
+    #[test]
+    fn written_paths_keeps_longest_lowercase_module_prefix() {
+        let src = "fn f(x: regex::dfa::Dfa) -> Nat { regex::dfa::accepts(x) + c0::k0_5::conv::step(0) + regex::Re::Empty + int::Le::Decide }";
+        assert_eq!(written_paths(src), ["regex::dfa", "c0::k0_5::conv", "regex", "int"]);
+    }
+
+    #[test]
+    fn multi_segment_imports_and_aliases_parse_and_read_as_leading_imports() {
+        let src = "import regex::dfa;\nimport regex::dfa::{Dfa, accepts} as rdfa;\nexport regex::table::{Table, Table::run};\nexport import regex::language;\nimport tactic::grind for tactics;\nfn f() -> Nat { 0 }";
+        let leading = leading_imports(src);
+        let file = parse_file(src).unwrap();
+        assert_eq!(leading.len(), 5);
+        assert_eq!(leading[0].module, "regex::dfa");
+        assert!(leading[0].alias.is_none());
+        assert_eq!(leading[1].module, "regex::dfa");
+        assert_eq!(leading[1].alias.as_ref().map(|(a, _)| a.as_str()), Some("rdfa"));
+        assert_eq!(leading[1].listed.len(), 2);
+        assert!(leading[2].reexport && leading[2].module == "regex::table");
+        assert!(leading[3].reexport && leading[3].whole && leading[3].module == "regex::language");
+        assert!(leading[4].tactic && leading[4].module == "tactic::grind");
+        assert_eq!(file.items.len(), 6);
+        // Uppercase segment in a multi-segment module path is refused with list hint.
+        let bad = parse_file("import option::Option;").unwrap_err();
+        assert!(bad.msg.contains("import option::{Option};"), "{}", bad.msg);
+        // `as` on export or tactic-only import is refused.
+        assert!(parse_file("export regex::dfa::{Dfa} as d;").is_err());
+        assert!(parse_file("export import regex::dfa as d;").is_err());
+        assert!(parse_file("import grind as g for tactics;").is_err());
     }
 
     #[test]

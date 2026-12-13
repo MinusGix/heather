@@ -311,6 +311,7 @@ pub const PRELUDE: &str = include_str!("prelude.hthr");
 /// a file — there is no `prelude.hthr` on disk to find.
 pub const PRELUDE_MODULE: &str = names::PRELUDE_MODULE;
 pub const COMMON_MODULE: &str = names::COMMON_MODULE;
+pub use names::{canonical_module_name, display_key, module_leaf, surface_module_name};
 
 pub use info::{GoalAt, InfoItem, InfoKind, TypeAt, goal_at, type_at};
 

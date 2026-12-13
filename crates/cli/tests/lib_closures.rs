@@ -48,7 +48,11 @@ fn hthr_files(dir: &Path, out: &mut Vec<PathBuf>) {
 /// `common` (a list marked `as-loaded`).
 fn closure(lib: &Path, files: &[PathBuf], roots: &[&str], minus: &[&str], common: bool) -> Vec<(String, PathBuf)> {
     let path_of = |name: &str| -> PathBuf {
-        let hits: Vec<&PathBuf> = files.iter().filter(|p| p.file_stem().is_some_and(|s| s == name)).collect();
+        let want = heather_elab::canonical_module_name(name);
+        let hits: Vec<&PathBuf> = files
+            .iter()
+            .filter(|p| loader::module_name(p).ok().as_deref() == Some(want.as_str()))
+            .collect();
         assert_eq!(hits.len(), 1, "module `{name}` names {} files under lib/", hits.len());
         hits[0].clone()
     };
@@ -152,7 +156,7 @@ fn the_import_lines_are_every_sources_imports() {
     for dir in ["lib", "examples", "docs/showcase"] {
         hthr_files(&root.join(dir), &mut files);
     }
-    let spell = |i: &heather_syntax::ImportItem| format!("{:?}", (i.reexport, &i.module, i.module_span, &i.listed, i.tactic, i.span));
+    let spell = |i: &heather_syntax::ImportItem| format!("{:?}", (i.reexport, &i.module, i.module_span, &i.alias, &i.listed, i.tactic, i.span));
     let (mut parsed, mut imports) = (0, 0);
     for file in &files {
         let src = std::fs::read_to_string(file).unwrap();

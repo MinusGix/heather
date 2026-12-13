@@ -964,12 +964,7 @@ impl ResidentState {
                 .only
                 .iter()
                 .flatten()
-                .map(|spec| match spec.split_once("::") {
-                    Some((module, name)) if modules.iter().any(|m| m.name == module) => {
-                        (module.to_string(), name.to_string())
-                    }
-                    _ => (modules.last().map(|m| m.name.clone()).unwrap_or_default(), spec.clone()),
-                })
+                .map(|spec| crate::split_only_spec(spec, modules))
                 .fold(Default::default(), |mut map, (module, name)| {
                     map.entry(module).or_default().insert(name);
                     map

@@ -17,7 +17,7 @@ CLAUDE.md says when each one applies.
 - `kernel/trust-and-bootstrap-status.md`: end-to-end inventory of Heather's trust & bootstrap stack (`K0`, Lean 4 metatheory, `C0`/`c0_high`, `K0.5` ELF, `Ψ`/`bytes_level`), honest TCB gap audit, and staged roadmap to full verified bootstrap.
 - `native/architecture.md`: one-page current state of the native compiler pipelines (`owned fn`, `bytes_level`, `crates/linked`, `lift-obj`).
 - `tactics/architecture.md`: map of Heather's tactic implementation (`lib/std/tactic/` vs `crates/elab/src/`, `Tac`, registries, compiled-solver direction).
-- `inductives/README.md`, `language/classes/README.md`, `language/matching-and-recursion.md`: cohesive living guides for datatypes, traits/dispatch, pattern matching, and termination.
+- `inductives/README.md`, `language/classes/README.md`, `language/matching-and-recursion.md`, `language/modules.md`: cohesive living guides for datatypes, traits/dispatch, pattern matching/termination, and the module system.
 - `compilation-vision.md`: the settled principles of native compilation.
 - `proof-guide.md`: concise map of Heather's proof syntax and tactics (read before writing proofs).
 - `proof-patterns.md`: kernel/elaborator cost heuristics and temporary workarounds.

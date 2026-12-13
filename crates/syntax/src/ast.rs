@@ -177,8 +177,13 @@ pub struct ImportItem {
     /// (docs/language/modules-design.md §3.7). Only with `reexport`, and
     /// never with a list.
     pub whole: bool,
+    /// Module path as written (`"nat"`, `"regex::dfa"`).
     pub module: String,
     pub module_span: Span,
+    /// Optional local qualifier alias (`import regex::dfa as rdfa;`,
+    /// docs/language/module-paths-design.md §3). Replaces the leaf segment
+    /// as this file's short qualifier.
+    pub alias: Option<(String, Span)>,
     pub listed: Vec<(String, Span)>,
     /// `import m for tactics;` (issues/tactic-only-imports.md): `m` is
     /// loaded and elaborated before the importer, but its names resolve

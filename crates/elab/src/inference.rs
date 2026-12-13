@@ -374,7 +374,7 @@ impl Inference<'_> {
             return Ok(());
         }
         let NameRes::Found(module) = self.resolve_name(name) else { return Ok(()) };
-        let base = name.strip_prefix(&format!("{module}::")).unwrap_or(name);
+        let base = self.names.resolved_base(&module, name);
         if self.names.is_value(&module, base) {
             return err(
                 format!("`{name}` is a value (a `def`), not a function: write `{name}`, without `()`"),

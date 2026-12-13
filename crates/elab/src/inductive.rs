@@ -2601,7 +2601,7 @@ impl Inductives<'_> {
     /// one.
     pub(crate) fn global_value(&self, name: &str) -> Option<String> {
         let crate::names::NameRes::Found(module) = self.resolve_name(name) else { return None };
-        let base = name.strip_prefix(&format!("{module}::")).unwrap_or(name);
+        let base = self.names.resolved_base(&module, name);
         self.names.is_value(&module, base).then(|| format!("{module}::{base}"))
     }
 

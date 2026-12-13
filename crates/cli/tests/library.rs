@@ -56,22 +56,29 @@ fn stem(p: &Path) -> String {
     p.file_stem().expect("stem").to_string_lossy().into_owned()
 }
 
-/// The modules a Heather source imports, read off its `import` lines. The
-/// loader parses for real; a lint over every file in the repository only
+fn canonical_name(p: &Path) -> String {
+    heather_cli::loader::module_name(p).unwrap_or_else(|_| stem(p))
+}
+
+/// The modules a Heather source imports, read off its `import`/`export` lines.
+/// The loader parses for real; a lint over every file in the repository only
 /// needs the names, and reading them textually also finds the imports inside
 /// the Rust tests' source strings.
 fn imports(src: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
-    let mut rest = src;
-    while let Some(i) = rest.find("import ") {
-        let before = rest[..i].chars().next_back();
-        rest = &rest[i + "import ".len()..];
-        if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
-            continue;
-        }
-        let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-        if !name.is_empty() {
-            out.insert(name);
+    for kw in ["import ", "export "] {
+        let mut rest = src;
+        while let Some(i) = rest.find(kw) {
+            let before = rest[..i].chars().next_back();
+            rest = &rest[i + kw.len()..];
+            if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                continue;
+            }
+            let raw: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == ':').collect();
+            let trimmed = raw.trim_end_matches(':');
+            if !trimmed.is_empty() && trimmed != "import" {
+                out.insert(heather_elab::canonical_module_name(trimmed));
+            }
         }
     }
     out
@@ -123,7 +130,7 @@ fn every_library_module_is_reached() {
         if module.starts_with(root.join(TESTS_DIR)) {
             continue;
         }
-        let name = stem(module);
+        let name = canonical_name(module);
         if KEPT_ROOTS.iter().any(|(kept, _)| *kept == name) {
             continue;
         }
@@ -142,7 +149,7 @@ fn every_library_module_is_reached() {
     );
     for (kept, why) in KEPT_ROOTS {
         assert!(
-            lib.iter().any(|m| stem(m) == *kept),
+            lib.iter().any(|m| canonical_name(m) == *kept),
             "KEPT_ROOTS lists `{kept}` ({why}), which is no longer in lib/: drop the row"
         );
     }

@@ -2218,6 +2218,7 @@ impl DeclarationsMut<'_> {
                     let scope = self.names.scope();
                     if owner == scope.module
                         || scope.imports_module(owner)
+                        || scope.imports.iter().any(|i| i.short_qualifier() == owner)
                         || owner == names::PRELUDE_MODULE
                     {
                         return err(

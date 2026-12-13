@@ -7703,11 +7703,15 @@ fn elab_message(e: crate::ElabError) -> String {
 
 /// Is `name` a possibly qualified identifier?
 fn is_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.split("::").all(|part| {
-            let mut cs = part.chars();
-            cs.next().is_some_and(|c| c.is_alphabetic() || c == '_') && cs.all(|c| c.is_alphanumeric() || c == '_')
-        })
+    let ident = |part: &str| {
+        let mut cs = part.chars();
+        cs.next().is_some_and(|c| c.is_alphabetic() || c == '_') && cs.all(|c| c.is_alphanumeric() || c == '_')
+    };
+    let mut parts = name.split("::");
+    let Some(first) = parts.next() else { return false };
+    // The first `::` segment may be a canonical hierarchical module name
+    // (`"regex/dfa"`), as returned by `name_of` and stored in registered sets.
+    !first.is_empty() && first.split('/').all(ident) && parts.all(ident)
 }
 
 /// `ty` with the β-redexes of a motive's application contracted in every

@@ -34,8 +34,8 @@ use crate::resolve::DerivedInst;
 use crate::slots::Slot;
 use crate::traits::{ClassInfo, CsimpRule, DesignationInfo, EvidenceRule, InstanceInfo};
 
-const MAGIC: &[u8; 8] = b"HTHMOD\0\x2f";
-const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x27";
+const MAGIC: &[u8; 8] = b"HTHMOD\0\x30";
+const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x28";
 
 /// The two encodings' versions, image then interface: what a module cache
 /// key covers, so a bump of either is a clean miss for every reader rather
@@ -1994,6 +1994,7 @@ fn put_scope(w: &mut Writer, scope: &Scope) {
     w.string(&scope.module);
     w.vec(&scope.imports, |w, import| {
         w.string(&import.module);
+        w.option(import.alias.as_ref(), |w, alias| w.string(alias));
         w.vec(&import.listed, |w, name| w.string(name));
         w.vec(&import.exported, |w, name| w.string(name));
     });
@@ -2005,7 +2006,12 @@ fn put_scope(w: &mut Writer, scope: &Scope) {
 fn get_scope(r: &mut Reader<'_>) -> Result<Scope, ModuleImageDecodeError> {
     Ok(Scope {
         module: r.string()?,
-        imports: r.vec(|r| Ok(ImportSpec { module: r.string()?, listed: r.vec(Reader::string)?, exported: r.vec(Reader::string)? }))?,
+        imports: r.vec(|r| Ok(ImportSpec {
+            module: r.string()?,
+            alias: r.option(Reader::string)?,
+            listed: r.vec(Reader::string)?,
+            exported: r.vec(Reader::string)?,
+        }))?,
         // A module's written paths are its own (§3.8): not stored.
         paths: Vec::new(),
         tactics: r.vec(Reader::string)?,

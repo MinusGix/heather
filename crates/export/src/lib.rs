@@ -1360,7 +1360,7 @@ fn plain_ident(s: &str) -> bool {
 /// structure (`nat::Nat::add` is `Heather.nat.Nat.add`); Rocq identifiers
 /// have no dots inside a file, so its components join with `__`.
 fn target_name(target: Target, key: &str) -> String {
-    let parts: Vec<&str> = key.split("::").collect();
+    let parts: Vec<&str> = key.split("::").flat_map(|seg| seg.split('/')).collect();
     match target {
         Target::Lean => {
             let parts: Vec<String> = parts
@@ -1635,7 +1635,7 @@ pub fn print_lean_files(decls: &[Exported]) -> Vec<(String, String)> {
     let mut seen = std::collections::HashSet::new();
     let mut files = Vec::new();
     for (i, (m, run)) in runs.iter().enumerate() {
-        let mut file = format!("Heather_{m}");
+        let mut file = format!("Heather_{}", m.replace('/', "_"));
         while !seen.insert(file.clone()) {
             file.push('_');
         }

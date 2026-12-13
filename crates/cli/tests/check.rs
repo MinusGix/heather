@@ -1149,3 +1149,146 @@ fn an_unknown_format_is_refused() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("`--format` takes `human`, `short` or `json`, not `xml`"), "{err}");
 }
+
+#[test]
+fn package_roots_resolve_submodules_avoid_squatting_and_cache_cleanly() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("heather-pkg-paths-{}-{nonce}", std::process::id()));
+    let lib = root.join("lib");
+    let group = lib.join("group");
+    let pkg_dir = group.join("pkg");
+    let deep_dir = pkg_dir.join("inner");
+    let other_dir = lib.join("other");
+    let cache_dir = root.join("cache");
+    std::fs::create_dir_all(&deep_dir).unwrap();
+    std::fs::create_dir_all(&other_dir).unwrap();
+
+    // Package root `lib/group/pkg.hthr` beside `lib/group/pkg/`:
+    // - `lib/group/pkg/sub.hthr` -> canonical `"pkg/sub"` (does NOT squat `"sub"`)
+    // - `lib/group/pkg/inner/deep.hthr` -> canonical `"pkg/inner/deep"`
+    // - `lib/other/sub.hthr` -> canonical `"sub"` (coexists cleanly with `pkg/sub`!)
+    std::fs::write(
+        group.join("pkg.hthr"),
+        "export import pkg::sub;\nexport import pkg::inner::deep;\nfn root_val() -> Nat { 1 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        pkg_dir.join("sub.hthr"),
+        "fn sub_val() -> Nat { 2 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        deep_dir.join("deep.hthr"),
+        "import pkg::sub;\nfn deep_val() -> Nat { Succ(sub::sub_val()) }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        other_dir.join("sub.hthr"),
+        "fn top_sub() -> Nat { 9 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("client.hthr"),
+        "import pkg;\nimport sub;\nimport pkg::sub as psub;\n\
+         theorem t1(): root_val() = 1 { refl }\n\
+         theorem t2(): psub::sub_val() = 2 { refl }\n\
+         theorem t3(): deep_val() = 3 { refl }\n\
+         theorem t4(): sub::top_sub() = 9 { refl }\n\
+         theorem t5(): pkg::inner::deep::deep_val() = 3 { refl }\n",
+    )
+    .unwrap();
+
+    // Cold check with cache + warm replay.
+    for pass in ["cold", "warm"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_heather"))
+            .current_dir(&root)
+            .args([
+                "check",
+                "--no-daemon",
+                "-L",
+                lib.to_str().unwrap(),
+                "--cache",
+                "--cache-dir",
+                cache_dir.to_str().unwrap(),
+                "client.hthr",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{pass} failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+    }
+
+    // Checking a submodule directly uses the same canonical module name and
+    // checks cleanly (and hits the warm cache from above).
+    let direct = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&root)
+        .args([
+            "check",
+            "--no-daemon",
+            "-L",
+            lib.to_str().unwrap(),
+            "--cache",
+            "--cache-dir",
+            cache_dir.to_str().unwrap(),
+            deep_dir.join("deep.hthr").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        direct.status.code(),
+        Some(0),
+        "direct submodule check failed:\n{}",
+        String::from_utf8_lossy(&direct.stderr),
+    );
+
+    // Writing a bare sibling import inside `pkg/` that has no top-level module
+    // gets the helpful submodule diagnostic.
+    std::fs::write(pkg_dir.join("bad.hthr"), "import deep;\nfn f() -> Nat { 0 }\n").unwrap();
+    std::fs::write(pkg_dir.join("sib.hthr"), "fn s() -> Nat { 0 }\n").unwrap();
+    std::fs::write(pkg_dir.join("bad_sib.hthr"), "import sib;\nfn f() -> Nat { 0 }\n").unwrap();
+    let bad = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&root)
+        .args([
+            "check",
+            "--no-daemon",
+            "-L",
+            lib.to_str().unwrap(),
+            pkg_dir.join("bad_sib.hthr").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_ne!(bad.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&bad.stderr);
+    assert!(
+        stderr.contains("is a submodule of package `pkg`") && stderr.contains("import pkg::sib;"),
+        "{stderr}"
+    );
+
+    // Written-path auto-loading of a submodule without any `import`.
+    std::fs::write(
+        root.join("written.hthr"),
+        "theorem w(): pkg::inner::deep::deep_val() = 3 { refl }\n",
+    )
+    .unwrap();
+    let written = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&root)
+        .args(["check", "--no-daemon", "-L", lib.to_str().unwrap(), "written.hthr"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        written.status.code(),
+        Some(0),
+        "written-path check failed:\n{}",
+        String::from_utf8_lossy(&written.stderr),
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}

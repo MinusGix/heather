@@ -1038,21 +1038,14 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
             }
         }
         let mut root_ok = true;
-        // `--only`'s names, per module: `mod::name` names a module of the
-        // closure, any other name the root module. Module names are stems,
-        // so the module is the first segment, and only when the closure has
-        // one by that name: `nat::Nat::add_comm` is nat's `Nat::add_comm`,
-        // and a bare `Nat::add_comm` is the root's.
+        // `--only`'s names, per module: `mod::name` (or `pkg::sub::name` /
+        // `pkg/sub::name`) names a module of the closure by longest matching
+        // module prefix; any other name targets the root module.
         let only: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> = opts
             .only
             .iter()
             .flatten()
-            .map(|spec| match spec.split_once("::") {
-                Some((module, name)) if modules.iter().any(|m| m.name == module) => {
-                    (module.to_string(), name.to_string())
-                }
-                _ => (modules.last().map(|m| m.name.clone()).unwrap_or_default(), spec.clone()),
-            })
+            .map(|spec| split_only_spec(spec, &modules))
             .fold(Default::default(), |mut map, (module, name)| {
                 map.entry(module).or_default().insert(name);
                 map
@@ -1780,6 +1773,27 @@ fn display_path(module_path: &Path, root_arg: &str) -> String {
 /// `heather check lib/std` still checks all of them. A nested file shadowed by
 /// a search directory's own (a private `shadow/base.hthr` under a public
 /// `base.hthr`) is no root: no import from outside can name it.
+pub(crate) fn split_only_spec(spec: &str, modules: &[loader::Module]) -> (String, String) {
+    let bytes = spec.as_bytes();
+    let mut splits = Vec::new();
+    let mut i = 0;
+    while i + 2 <= bytes.len() {
+        if bytes[i] == b':' && bytes[i + 1] == b':' {
+            splits.push(i);
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    for &at in splits.iter().rev() {
+        let canon = heather_elab::canonical_module_name(&spec[..at]);
+        if modules.iter().any(|m| m.name == canon) {
+            return (canon, spec[at + 2..].to_string());
+        }
+    }
+    (modules.last().map(|m| m.name.clone()).unwrap_or_default(), spec.to_string())
+}
+
 pub(crate) fn roots_for_path(path: &Path, search: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     if !path.is_dir() {
         return Ok(vec![path.to_path_buf()]);
@@ -1791,7 +1805,7 @@ pub(crate) fn roots_for_path(path: &Path, search: &[PathBuf]) -> Result<Vec<Path
     let mut pending = child_dirs(path)?;
     while let Some(dir) = pending.pop() {
         for file in hthr_files(&dir)? {
-            if !file.file_stem().is_some_and(answered) {
+            if loader::in_package_tree(&file) || !file.file_stem().is_some_and(answered) {
                 roots.push(file);
             }
         }

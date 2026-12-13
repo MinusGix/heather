@@ -42,12 +42,18 @@ thread_local! {
     static RECORDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// The last `::` segment of `name`: what follows its last `::`, or all of it.
+/// The last `::` or `/` segment of `name`: what follows its last `::` or `/`,
+/// or all of it. Stopping at `/` too ensures a hierarchical canonical module
+/// name (`"regex/dfa"`) records its leaf segment (`"dfa"`), matching
+/// `source_identifiers`.
 fn last_segment(name: &str) -> &str {
     let bytes = name.as_bytes();
     let mut at = bytes.len();
-    while at >= 2 {
-        if bytes[at - 1] == b':' && bytes[at - 2] == b':' {
+    while at >= 1 {
+        if bytes[at - 1] == b'/' {
+            return &name[at..];
+        }
+        if at >= 2 && bytes[at - 1] == b':' && bytes[at - 2] == b':' {
             // `:` is one byte and never part of another character's encoding.
             return &name[at..];
         }
@@ -116,14 +122,68 @@ pub(crate) enum NameKind {
     Meta,
 }
 
+/// Convert a surface module path (`"regex::dfa"`) into its canonical internal
+/// module name (`"regex/dfa"`). Single-segment names are unchanged.
+///
+/// Canonical module names use `/` internally while qualified table keys use
+/// `::` between module and declaration (`"regex/dfa::Dfa::run"`), keeping
+/// [`split_qual`] O(1) and unambiguous everywhere without consulting [`Names`]
+/// (`docs/language/module-paths-design.md` §4.1).
+pub fn canonical_module_name(surface: &str) -> String {
+    if surface.contains("::") {
+        surface.replace("::", "/")
+    } else {
+        surface.to_string()
+    }
+}
+
+/// Convert a canonical internal module name (`"regex/dfa"`) into its surface
+/// spelling (`"regex::dfa"`).
+pub fn surface_module_name(canonical: &str) -> String {
+    if canonical.contains('/') {
+        canonical.replace('/', "::")
+    } else {
+        canonical.to_string()
+    }
+}
+
+/// The leaf segment of a canonical module name (`"dfa"` for `"regex/dfa"`,
+/// `"nat"` for `"nat"`): the default short qualifier bound in scope by a
+/// direct import (`docs/language/module-paths-design.md` §4.2).
+pub fn module_leaf(canonical: &str) -> &str {
+    canonical.rsplit('/').next().unwrap_or(canonical)
+}
+
+/// Format an internal qualified key (`"regex/dfa::Dfa::run"`) for user-facing
+/// diagnostics (`"regex::dfa::Dfa::run"`).
+pub fn display_key(key: &str) -> String {
+    if key.contains('/') {
+        key.replace('/', "::")
+    } else {
+        key.to_string()
+    }
+}
+
 /// One import of one module.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ImportSpec {
+    /// Canonical module name (`"nat"`, `"regex/dfa"`).
     pub module: String,
+    /// Optional explicit local qualifier alias (`import regex::dfa as rdfa;`).
+    /// When `None`, [`module_leaf(&self.module)`] is the short qualifier in scope.
+    pub alias: Option<String>,
     /// The `::{…}` list, if written. Empty for a plain `import m;`.
     pub listed: Vec<String>,
     /// Selected public names, including constructors of selected inductives.
     pub exported: Vec<String>,
+}
+
+impl ImportSpec {
+    /// The short qualifier this direct import binds in scope: its explicit
+    /// `as` alias if given, else the leaf segment of its module path.
+    pub(crate) fn short_qualifier(&self) -> &str {
+        self.alias.as_deref().unwrap_or_else(|| module_leaf(&self.module))
+    }
 }
 
 /// The visibility of the module currently being elaborated.
@@ -164,7 +224,7 @@ impl Scope {
         let mut scope = self.clone();
         for m in &self.tactics {
             if !scope.imports_module(m) {
-                scope.imports.push(ImportSpec { module: m.clone(), listed: Vec::new(), exported: Vec::new() });
+                scope.imports.push(ImportSpec { module: m.clone(), alias: None, listed: Vec::new(), exported: Vec::new() });
             }
         }
         scope.tactics.clear();
@@ -646,6 +706,30 @@ impl Names {
         self.entries(name).any(|e| e.module == module)
     }
 
+    /// Given a written name (bare, short-qualified, or multi-segment
+    /// module-qualified like `"regex::dfa::Dfa::run"`) that resolved to origin
+    /// `module` (`"regex/dfa"`), return the declared base name inside `module`
+    /// (`"Dfa::run"`).
+    pub(crate) fn resolved_base<'a>(&self, module: &str, written: &'a str) -> &'a str {
+        if !written.contains("::") || self.declares(module, written) {
+            return written;
+        }
+        let bytes = written.as_bytes();
+        let mut i = 0;
+        while i + 2 <= bytes.len() {
+            if bytes[i] == b':' && bytes[i + 1] == b':' {
+                let rest = &written[i + 2..];
+                if self.declares(module, rest) {
+                    return rest;
+                }
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        written.rsplit_once("::").map_or(written, |(_, b)| b)
+    }
+
     /// Original owner of a public name, including a transitive reexport.
     pub(crate) fn origin(&self, module: &str, name: &str) -> Option<&str> {
         note(name);
@@ -934,26 +1018,99 @@ fn resolve_kinds(
     let Some((qual, base)) = split_qual(name) else {
         return resolve_bare_kinds(names, scope, name, kinds);
     };
-    // `nat::Nat::le_add` — a module path. Visibility is required: qualification
-    // names which visible module you meant, it does not reach into a module
-    // this file never imported.
-    let visible_module = qual == scope.module
-        || scope.imports_module(qual)
-        || qual == PRELUDE_MODULE
-        || common_reaches(names, scope, qual)
-        || closure_reaches(names, scope, qual);
-    if visible_module && let Some(origin) = names.origin(qual, base) {
-        // ... unless a visible module also declares the whole string as a
-        // member — `f::pos` of a function `f` named like the module `f`
-        // (issues/function-owned-members.md). A function shares a module's
-        // lower-case spelling, so the module path winning here would let the
-        // module growing a `pos` silently reinterpret a member reference. Two
-        // readings are an ambiguity, as everywhere else; the member's own
-        // module comes first so the advice's `m::f::pos` reaches it.
-        if let NameRes::Found(m) = resolve_bare_kinds(names, scope, name, kinds) {
-            return NameRes::Ambiguous(vec![m, qual.to_string()]);
+    let is_visible = |m: &str| {
+        m == scope.module
+            || scope.imports_module(m)
+            || m == PRELUDE_MODULE
+            || common_reaches(names, scope, m)
+            || closure_reaches(names, scope, m)
+    };
+    let mut saw_visible_module = false;
+
+    // 1a. Multi-segment full module paths (`regex::dfa::Dfa::run`,
+    // `c0::k0_5::conv::step`): test prefixes from longest to shortest so
+    // nested submodules win over an outer facade and the remaining suffix
+    // keeps `Type::member` intact (docs/language/module-paths-design.md §4.2).
+    if base.contains("::") {
+        let bytes = name.as_bytes();
+        let mut splits: Vec<usize> = Vec::new();
+        let mut i = 0;
+        while i + 2 <= bytes.len() {
+            if bytes[i] == b':' && bytes[i + 1] == b':' {
+                splits.push(i);
+                i += 2;
+            } else {
+                i += 1;
+            }
         }
-        return NameRes::Found(origin.to_string());
+        // Skip index 0 (the single-segment split handled below).
+        for &at in splits[1..].iter().rev() {
+            let prefix = &name[..at];
+            let rest = &name[at + 2..];
+            let canon = canonical_module_name(prefix);
+            if is_visible(&canon) {
+                saw_visible_module = true;
+                if let Some(origin) = names.origin(&canon, rest) {
+                    return NameRes::Found(origin.to_string());
+                }
+            }
+        }
+    }
+
+    // 1b. Single-segment module path (`nat::add`, internal canonical
+    // `regex/dfa::Dfa::run`) or direct-import short qualifier (leaf segment
+    // `dfa::Dfa::run`, or explicit `as` alias `rdfa::Dfa::run`).
+    let mut short_mods: Vec<&str> = Vec::new();
+    let exact_visible = is_visible(qual);
+    if exact_visible {
+        short_mods.push(qual);
+    }
+    for imp in &scope.imports {
+        if imp.short_qualifier() == qual && !short_mods.contains(&imp.module.as_str()) {
+            short_mods.push(&imp.module);
+        }
+    }
+    if module_leaf(&scope.module) == qual && !short_mods.contains(&scope.module.as_str()) {
+        short_mods.push(&scope.module);
+    }
+    // If an explicit `import pkg::sub as alias;` chose `alias` and `qual` is
+    // `sub`, `imp.short_qualifier()` is `alias` so `pkg/sub` was not added
+    // above. Conversely, if two direct imports share the short qualifier
+    // `qual` (e.g. `import a::sound; import b::sound;`), `short_mods` holds
+    // both and `sound::x` is ambiguous at use rather than silently shadowed.
+    if short_mods.len() == 1 {
+        let m = short_mods[0];
+        saw_visible_module = true;
+        if let Some(origin) = names.origin(m, base) {
+            // ... unless a visible module also declares the whole string as a
+            // member — `f::pos` of a function `f` named like the module `f`
+            // (issues/function-owned-members.md). A function shares a module's
+            // lower-case spelling, so the module path winning here would let the
+            // module growing a `pos` silently reinterpret a member reference. Two
+            // readings are an ambiguity, as everywhere else; the member's own
+            // module comes first so the advice's `m::f::pos` reaches it.
+            if let NameRes::Found(mm) = resolve_bare_kinds(names, scope, name, kinds) {
+                return NameRes::Ambiguous(vec![mm, m.to_string()]);
+            }
+            return NameRes::Found(origin.to_string());
+        }
+    } else if short_mods.len() > 1 {
+        saw_visible_module = true;
+        // Deduplicate by resolved origin when every candidate names the exact
+        // same declaration; otherwise report the short-qualifier ambiguity
+        // naming all candidate modules (preserving the growth invariant: a
+        // module gaining a name later cannot turn a hit into another hit).
+        let mut distinct_origins: Vec<&str> = Vec::new();
+        for &m in &short_mods {
+            if let Some(origin) = names.origin(m, base)
+                && !distinct_origins.contains(&origin)
+            {
+                distinct_origins.push(origin);
+            }
+        }
+        if !distinct_origins.is_empty() {
+            return NameRes::Ambiguous(short_mods.into_iter().map(str::to_string).collect());
+        }
     }
     // `Option::None` — a constructor qualified by its *type*. The type name is
     // itself resolved by the same regime, so `Option` may come from an import.
@@ -1027,7 +1184,7 @@ fn resolve_kinds(
             }
         }
     }
-    if visible_module {
+    if saw_visible_module {
         return NameRes::NotFound;
     }
     NameRes::NoSuchQualifier(qual.to_string())
@@ -1246,14 +1403,26 @@ fn resolve_bare_kinds(names: &Names, scope: &Scope, name: &str, kinds: &[NameKin
 pub(crate) fn ambiguity_msg(name: &str, origins: &[String]) -> String {
     let list = origins
         .iter()
-        .map(|m| format!("`{m}`"))
+        .map(|m| format!("`{}`", surface_module_name(m)))
         .collect::<Vec<_>>()
         .join(" and ");
-    let first = origins.first().map(String::as_str).unwrap_or("m");
-    format!(
-        "`{name}` is ambiguous: it is declared in {list} — qualify it (`{first}::{name}`) \
-         or list it in the import (`import {first}::{{{name}}};`)"
-    )
+    let first = origins
+        .first()
+        .map(|m| surface_module_name(m))
+        .unwrap_or_else(|| "m".to_string());
+    if let Some((qual, rest)) = split_qual(name)
+        && origins.iter().any(|m| m.contains('/') && module_leaf(m) == qual)
+    {
+        format!(
+            "`{name}` is ambiguous: qualifier `{qual}` matches {list} — qualify with the full \
+             module path (`{first}::{rest}`) or bind an `as` alias (`import {first} as …;`)"
+        )
+    } else {
+        format!(
+            "`{name}` is ambiguous: it is declared in {list} — qualify it (`{first}::{name}`) \
+             or list it in the import (`import {first}::{{{name}}};`)"
+        )
+    }
 }
 
 /// Where a name resolution went wrong, as a sentence. Used by every site that
@@ -1327,7 +1496,7 @@ mod layered_tests {
             module: module.to_string(),
             imports: imports
                 .iter()
-                .map(|m| ImportSpec { module: m.to_string(), listed: Vec::new(), exported: Vec::new() })
+                .map(|m| ImportSpec { module: m.to_string(), alias: None, listed: Vec::new(), exported: Vec::new() })
                 .collect(),
             paths: Vec::new(),
             tactics: Vec::new(),

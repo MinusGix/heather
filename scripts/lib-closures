@@ -51,17 +51,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MARK = re.compile(r"^\s*// lib-closure:\s*(.*?)\s*$")
-# `import m;`, and `export m::{…};` and `export import m;`, which import `m` too.
-# `import m for tactics;` too: the module is built before its importer
-# (issues/tactic-only-imports.md), so a list that elaborates the importer holds it.
+# `import m;`, `import a::b as c;`, `export m::{…};`, `export import m;`,
+# `import m for tactics;`: all import `m` (with `::` normalized to `/`).
 # Several statements may share a line (`import logic; import bool;`), so a
 # statement starts a line or follows another's `;`.
-IMPORT = re.compile(r"(?:^|(?<=;))[ \t]*(?:(?:export\s+)?import\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:for\s+tactics\s*)?;|export\s+([A-Za-z_][A-Za-z0-9_]*)\s*::)", re.M)
-# A path's first segment, `m` of `m::x`, that no `.` or `::` precedes: the
-# loader loads module `m` for it without an import (modules-design §3.8,
-# `heather_syntax::written_paths`). Read after comments and strings are blanked.
-PATH = re.compile(r"(?<![\w.:])([a-z_][A-Za-z0-9_]*)::[A-Za-z_]")
+MOD_PATH = r"[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*"
+IMPORT = re.compile(
+    rf"(?:^|(?<=;))[ \t]*(?:(?:export\s+)?import\s+({MOD_PATH})(?:\s*::\s*\{{[^}}]*\}})?(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?(?:\s+for\s+tactics)?\s*;|export\s+({MOD_PATH})\s*::\s*\{{)",
+    re.M,
+)
+# A `::`-chained qualified path starting with a lowercase segment, not preceded
+# by `.` or `::`: the loader resolves its longest lowercase module prefix
+# (`modules-design` §3.8, `module-paths-design` §3).
+PATH = re.compile(r"(?<![\w.:])([a-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+)")
 BLANK = re.compile(r'//[^\n]*|"(?:\\.|[^"\\\n])*"')
+IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # The elaborator's own prelude is never a file.
 PRELUDE = "prelude"
 # The common prelude: the loader makes it the first import of every module
@@ -72,13 +76,39 @@ COMMON = "common"
 AS_LOADED = "as-loaded"
 
 
+def canon_mod(name):
+    return name.replace("::", "/")
+
+
+def module_name_of(path):
+    """Mirror `crates/cli/src/loader.rs::module_name`: `<pkg>/<sub…>/<stem>`
+    when inside a `<pkg>/` subtree with sibling `<pkg>.hthr`, else `<stem>`."""
+    stem = path.stem
+    best = None
+    cur = path.parent
+    while cur and cur.name and not cur.name.startswith(".") and IDENT.match(cur.name):
+        sib = cur.parent / f"{cur.name}.hthr"
+        if sib.is_file():
+            best = (cur.parent, cur.name)
+        if cur == cur.parent:
+            break
+        cur = cur.parent
+    if best is not None:
+        pkg_parent, _ = best
+        rel = path.relative_to(pkg_parent)
+        parts = list(rel.parent.parts) + [stem]
+        return "/".join(parts)
+    return stem
+
+
 def library_files():
     where = {}
     for dirpath, dirnames, filenames in os.walk(ROOT / "lib"):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
         for f in filenames:
             if f.endswith(".hthr"):
-                where.setdefault(f[: -len(".hthr")], []).append(Path(dirpath, f))
+                p = Path(dirpath, f)
+                where.setdefault(module_name_of(p), []).append(p)
     return where
 
 
@@ -88,6 +118,7 @@ class Library:
         self.imports_of = {}
 
     def path(self, name):
+        name = canon_mod(name)
         files = self.where.get(name, [])
         if len(files) != 1:
             what = "no file" if not files else "two files (" + ", ".join(str(f.relative_to(ROOT)) for f in files) + ")"
@@ -95,12 +126,39 @@ class Library:
         return files[0]
 
     def explicit(self, name):
+        name = canon_mod(name)
         if name not in self.imports_of:
             src = self.path(name).read_text()
-            im = [a or b for a, b in IMPORT.findall(BLANK.sub("", src)) if (a or b) != PRELUDE]
-            for m in PATH.findall(BLANK.sub("", src)):
-                if m != name and m != PRELUDE and m not in im and len(self.where.get(m, [])) == 1:
-                    im.append(m)
+            clean = BLANK.sub("", src)
+            im = []
+            bound_quals = set()
+            for a, alias, b in IMPORT.findall(clean):
+                mod = a or b
+                if mod == PRELUDE:
+                    continue
+                c = canon_mod(mod)
+                im.append(c)
+                if a:
+                    bound_quals.add(alias or c.rsplit("/", 1)[-1])
+                else:
+                    bound_quals.add(c.rsplit("/", 1)[-1])
+            for full in PATH.findall(clean):
+                segs = full.split("::")
+                # Longest lowercase prefix strictly before the final segment.
+                prefix = []
+                for seg in segs[:-1]:
+                    if seg and (seg[0].islower() or seg[0] == "_"):
+                        prefix.append(seg)
+                    else:
+                        break
+                while prefix:
+                    cand = "/".join(prefix)
+                    if cand == name or cand == PRELUDE or cand in im or ("/" not in cand and cand in bound_quals):
+                        break
+                    if len(self.where.get(cand, [])) == 1:
+                        im.append(cand)
+                        break
+                    prefix.pop()
             self.imports_of[name] = im
         return self.imports_of[name]
 
@@ -159,20 +217,23 @@ def kept_roots():
 
 
 def gate_imports(src):
-    """The gate's `imports`: every `import NAME` not glued to a word before it,
-    comments and Rust strings included (a test's source strings import too)."""
+    """The gate's `imports`: every `import PATH` or `export PATH::{` not glued
+    to a word before it, comments and Rust strings included (a test's source
+    strings import too). Normalized to canonical `/` form."""
     out = set()
-    i = src.find("import ")
-    while i >= 0:
-        before = src[i - 1] if i else ""
-        j = i + len("import ")
-        if not (before.isalnum() or before == "_"):
-            k = j
-            while k < len(src) and (src[k].isalnum() or src[k] == "_"):
-                k += 1
-            if k > j:
-                out.add(src[j:k])
-        i = src.find("import ", j)
+    for kw in ("import ", "export "):
+        i = src.find(kw)
+        while i >= 0:
+            before = src[i - 1] if i else ""
+            j = i + len(kw)
+            if not (before.isalnum() or before == "_"):
+                k = j
+                while k < len(src) and (src[k].isalnum() or src[k] == "_" or src[k] == ":"):
+                    k += 1
+                raw = src[j:k].rstrip(":")
+                if raw and raw != "import":
+                    out.add(canon_mod(raw))
+            i = src.find(kw, j)
     return out
 
 
@@ -223,7 +284,7 @@ def parse_spec(words):
     """Roots and `minus` roots. The word `as-loaded` (taken out first) is
     whether the list is the closure as the loader loads it, the common
     prelude included, each entry with its path from the repo root."""
-    words = [w for w in words if w != AS_LOADED]
+    words = [canon_mod(w) for w in words if w != AS_LOADED]
     if "minus" in words:
         i = words.index("minus")
         return words[:i], words[i + 1:]

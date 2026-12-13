@@ -926,3 +926,123 @@ fn named_reflection_scopes_nest_and_restore_on_error_and_panic() {
     assert!(panic.is_err());
     assert_eq!(body(&e), original);
 }
+
+#[test]
+fn hierarchical_module_paths_full_leaf_and_alias_qualifiers() {
+    let sub_a = "record Box { v: Nat }\nfn Box::bump(self b: Box) -> Nat { Succ(b.v) }\nfn val() -> Nat { 1 }";
+    let sub_b = "fn val() -> Nat { 2 }\nfn only_b() -> Nat { 9 }";
+    // Full path (`pkg::sub::val`), leaf short qualifier (`sub::val`, `sub::Box::bump`),
+    // and bare unambiguous names all work on a direct import.
+    ok(&[
+        ("pkg/sub", sub_a),
+        (
+            "user",
+            "import pkg::sub;\n\
+             theorem t1(): pkg::sub::val() = 1 { refl }\n\
+             theorem t2(): sub::val() = 1 { refl }\n\
+             theorem t3(): pkg::sub::Box::bump(Box(3)) = 4 { refl }\n\
+             theorem t4(): sub::Box::bump(Box(3)) = 4 { refl }\n\
+             theorem t5(): val() = 1 { refl }",
+        ),
+    ]);
+    // Deep nested module paths (`a::b::c`) and `as` aliases: explicit `as`
+    // replaces the default leaf qualifier.
+    ok(&[
+        ("a/b/c", sub_a),
+        (
+            "user",
+            "import a::b::c as my_c;\n\
+             theorem t1(): a::b::c::val() = 1 { refl }\n\
+             theorem t2(): my_c::val() = 1 { refl }\n\
+             theorem t3(): my_c::Box::bump(Box(5)) = 6 { refl }",
+        ),
+    ]);
+    // Once aliased with `as my_c`, the old leaf `c::val` is no longer bound.
+    let e = bad(&[
+        ("a/b/c", sub_a),
+        ("user", "import a::b::c as my_c;\ntheorem t(): c::val() = 1 { refl }"),
+    ]);
+    assert!(e.contains("neither an imported module"), "{e}");
+
+    // Leaf collision between two direct imports (`a::sound` and `b::sound`):
+    // full paths work, short `sound::val` is ambiguous, and `as` disambiguates cleanly.
+    ok(&[
+        ("a/sound", sub_a),
+        ("b/sound", sub_b),
+        (
+            "user",
+            "import a::sound;\nimport b::sound;\n\
+             theorem t1(): a::sound::val() = 1 { refl }\n\
+             theorem t2(): b::sound::val() = 2 { refl }\n\
+             theorem t3(): only_b() = 9 { refl }",
+        ),
+    ]);
+    let e = bad(&[
+        ("a/sound", sub_a),
+        ("b/sound", sub_b),
+        ("user", "import a::sound;\nimport b::sound;\ntheorem t(): sound::val() = 1 { refl }"),
+    ]);
+    assert!(e.contains("ambiguous") && e.contains("a::sound") && e.contains("b::sound"), "{e}");
+
+    ok(&[
+        ("a/sound", sub_a),
+        ("b/sound", sub_b),
+        (
+            "user",
+            "import a::sound as a_sound;\nimport b::sound;\n\
+             theorem t1(): a_sound::val() = 1 { refl }\n\
+             theorem t2(): sound::val() = 2 { refl }",
+        ),
+    ]);
+
+    // Duplicate explicit `as` alias is refused at import time.
+    let e = bad(&[
+        ("a/sound", sub_a),
+        ("b/sound", sub_b),
+        ("user", "import a::sound as s;\nimport b::sound as s;\ntheorem t(): 0 = 0 { refl }"),
+    ]);
+    assert!(e.contains("qualifier alias `s`"), "{e}");
+}
+
+#[test]
+fn hierarchical_module_closure_uses_full_path_without_leaking_leaf() {
+    let leaf = "fn secret() -> Nat { 42 }";
+    let mid = "import pkg::sub;\nfn via() -> Nat { sub::secret() }";
+    // Transitively reached module is visible by full path (`pkg::sub::secret`)...
+    ok(&[
+        ("pkg/sub", leaf),
+        ("mid", mid),
+        ("user", "import mid;\ntheorem t(): pkg::sub::secret() = 42 { refl }"),
+    ]);
+    // ...but its bare leaf (`sub::secret`) does NOT leak transitively.
+    let e = bad(&[
+        ("pkg/sub", leaf),
+        ("mid", mid),
+        ("user", "import mid;\ntheorem t(): sub::secret() = 42 { refl }"),
+    ]);
+    assert!(e.contains("neither an imported module"), "{e}");
+}
+
+#[test]
+fn hierarchical_module_reexports_and_written_paths() {
+    let sub = "fn helper() -> Nat { 7 }\nrecord Tag { n: Nat }";
+    let facade = "export import pkg::sub;";
+    ok(&[
+        ("pkg/sub", sub),
+        ("pkg", facade),
+        (
+            "client",
+            "import pkg;\n\
+             theorem t1(): helper() = 7 { refl }\n\
+             theorem t2(): pkg::helper() = 7 { refl }\n\
+             theorem t3(): pkg::sub::helper() = 7 { refl }\n\
+             theorem t4(): Tag(3).n = 3 { refl }",
+        ),
+    ]);
+    // Written path without an `import` puts `pkg/sub` in `scope.paths` (qualified-only).
+    ok(&[
+        ("pkg/sub", sub),
+        ("client", "theorem t(): pkg::sub::helper() = 7 { refl }"),
+    ]);
+}
+

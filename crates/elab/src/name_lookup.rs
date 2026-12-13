@@ -216,27 +216,34 @@ impl NameLookup<'_> {
         {
             return Some(k);
         }
-        // A designed path under its module's name, `m::f::rec`: `m`'s own
-        // `f::rec`, as `m::f` is `m`'s `f`.
-        let (module, path) = name.split_once("::")?;
-        let target = self.access_alias(path)?;
-        self.key_of_declared_kinds(&format!("{module}::{target}"), kinds)
+        // A designed path under its module's name, `m::f::rec` or
+        // `pkg::sub::f::rec`: the module's own `f::rec`, as `m::f` is `m`'s `f`.
+        let mut cursor = name;
+        while let Some((head, tail)) = cursor.split_once("::") {
+            let prefix_len = name.len() - cursor.len() + head.len();
+            let mod_part = &name[..prefix_len];
+            if let Some(target) = self.access_alias(tail) {
+                let canon = crate::names::canonical_module_name(mod_part);
+                if let Some(k) = self.key_of_declared_kinds(&format!("{canon}::{target}"), kinds) {
+                    return Some(k);
+                }
+                if let Some(k) = self.key_of_declared_kinds(&format!("{mod_part}::{target}"), kinds) {
+                    return Some(k);
+                }
+            }
+            cursor = tail;
+        }
+        None
     }
 
     fn key_of_declared_kinds(&self, name: &str, kinds: &[NameKind]) -> Option<String> {
         match self.resolve_declared_kinds(name, kinds) {
             NameRes::Found(m) => {
-                // A *member* declares the qualified string itself
-                // (issues/type-owned-members-receiver-slice.md), so its key
-                // keeps both halves: `List::nth` in module `list` is
-                // `list::List::nth`. The two other qualified readings —
-                // `nat::Nat::sub` (module path) and `Option::None` (constructor by
-                // type) — declare the base name, and this is what tells them
-                // apart without a second resolution judgment.
-                if split_qual(name).is_some() && self.names.declares(&m, name) {
-                    return Some(qkey(&m, name));
-                }
-                Some(qkey(&m, Self::base_name(name)))
+                // `resolved_base` handles bare names (`x`), member names
+                // (`List::nth`), constructors (`Option::None`), short-qualified
+                // names (`dfa::Dfa::run`), and multi-segment module paths
+                // (`regex::dfa::Dfa::run`) uniformly.
+                Some(qkey(&m, self.names.resolved_base(&m, name)))
             }
             _ => None,
         }

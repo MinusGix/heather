@@ -1426,7 +1426,7 @@ impl SemanticSession {
         let mut imports: Vec<Vec<String>> = Vec::with_capacity(modules.len());
         self.scanned_imports.reserve(modules.len());
         for (i, m) in modules.iter().enumerate() {
-            let (base_imps, tactics) = scan_module_imports(&m.name, &m.src);
+            let (base_imps, tactics) = scan_module_imports_known(&m.name, &m.src, |d| seen.contains(d));
             let mut imps = base_imps.clone();
             let common = heather_elab::COMMON_MODULE;
             if common_at.is_some_and(|c| c < i) && m.name != common && !imps.iter().any(|x| x == common) {
@@ -1671,7 +1671,7 @@ impl SemanticSession {
         if !self.images_usable {
             return None;
         }
-        let (mut imports, _) = scan_module_imports(&module.name, &module.src);
+        let (mut imports, _) = scan_module_imports_known(&module.name, &module.src, |d| self.done.contains_key(d));
         let common = heather_elab::COMMON_MODULE;
         if self.done.contains_key(common) && module.name != common && !imports.iter().any(|m| m == common) {
             imports.push(common.to_string());
@@ -1875,7 +1875,7 @@ impl SemanticSession {
             None => {
                 let (mut base_imps, tactics) = match cached_scan {
                     Some((_, imps, t)) => (imps, t),
-                    None => scan_module_imports(&module.name, &module.src),
+                    None => scan_module_imports_known(&module.name, &module.src, |d| self.done.contains_key(d)),
                 };
                 let common = heather_elab::COMMON_MODULE;
                 if self.done.contains_key(common) && module.name != common && !base_imps.iter().any(|m| m == common) {
@@ -2103,7 +2103,7 @@ impl SemanticSession {
             None => {
                 let mut base_imps = match cached_scan {
                     Some((_, imps, _)) => imps,
-                    None => scan_module_imports(&module.name, &module.src).0,
+                    None => scan_module_imports_known(&module.name, &module.src, |d| self.done.contains_key(d)).0,
                 };
                 let common = heather_elab::COMMON_MODULE;
                 if self.done.contains_key(common) && module.name != common && !base_imps.iter().any(|m| m == common) {
@@ -5085,20 +5085,100 @@ impl PreparedModule {
 }
 
 /// Single-pass scan returning `(written_and_path_imports, tactic_imports)`
-/// without running `leading_imports` twice.
+/// without running `leading_imports` twice. `known` picks the longest
+/// resolving module prefix for each written path (`regex::dfa::accepts` ->
+/// `"regex/dfa"`, while `m::f::pos` falls back to `"m"`).
+fn scan_module_imports_known(
+    name: &str,
+    src: &str,
+    known: impl Fn(&str) -> bool,
+) -> (Vec<String>, Vec<String>) {
+    let mut imports = Vec::new();
+    let mut tactics = Vec::new();
+    let mut bound_quals = Vec::new();
+    for imp in heather_syntax::leading_imports(src) {
+        let canon = heather_elab::canonical_module_name(&imp.module);
+        if imp.tactic {
+            tactics.push(canon);
+        } else {
+            let short = imp
+                .alias
+                .as_ref()
+                .map(|(a, _)| a.as_str())
+                .unwrap_or_else(|| heather_elab::module_leaf(&canon));
+            if !bound_quals.iter().any(|q| q == short) {
+                bound_quals.push(short.to_string());
+            }
+            if canon != heather_elab::PRELUDE_MODULE {
+                imports.push(canon);
+            }
+        }
+    }
+    for raw in heather_syntax::written_paths(src) {
+        let mut candidate: &str = &raw;
+        loop {
+            let canon = heather_elab::canonical_module_name(candidate);
+            if canon == name
+                || canon == heather_elab::PRELUDE_MODULE
+                || imports.contains(&canon)
+                || tactics.contains(&canon)
+                || (!canon.contains('/') && bound_quals.iter().any(|q| q == &canon))
+            {
+                break;
+            }
+            if known(&canon) {
+                imports.push(canon);
+                break;
+            }
+            match candidate.rsplit_once("::") {
+                Some((shorter, _)) => candidate = shorter,
+                None => break,
+            }
+        }
+    }
+    (imports, tactics)
+}
+
 fn scan_module_imports(name: &str, src: &str) -> (Vec<String>, Vec<String>) {
     let mut imports = Vec::new();
     let mut tactics = Vec::new();
+    let mut bound_quals = Vec::new();
     for imp in heather_syntax::leading_imports(src) {
+        let canon = heather_elab::canonical_module_name(&imp.module);
         if imp.tactic {
-            tactics.push(imp.module);
-        } else if imp.module != heather_elab::PRELUDE_MODULE {
-            imports.push(imp.module);
+            tactics.push(canon);
+        } else {
+            let short = imp
+                .alias
+                .as_ref()
+                .map(|(a, _)| a.as_str())
+                .unwrap_or_else(|| heather_elab::module_leaf(&canon));
+            if !bound_quals.iter().any(|q| q == short) {
+                bound_quals.push(short.to_string());
+            }
+            if canon != heather_elab::PRELUDE_MODULE {
+                imports.push(canon);
+            }
         }
     }
-    for path in heather_syntax::written_paths(src) {
-        if path != name && path != heather_elab::PRELUDE_MODULE && !imports.contains(&path) && !tactics.contains(&path) {
-            imports.push(path);
+    for raw in heather_syntax::written_paths(src) {
+        let mut candidate: &str = &raw;
+        loop {
+            let canon = heather_elab::canonical_module_name(candidate);
+            if !canon.contains('/') && bound_quals.iter().any(|q| q == &canon) {
+                break;
+            }
+            if canon != name
+                && canon != heather_elab::PRELUDE_MODULE
+                && !imports.contains(&canon)
+                && !tactics.contains(&canon)
+            {
+                imports.push(canon);
+            }
+            match candidate.rsplit_once("::") {
+                Some((shorter, _)) => candidate = shorter,
+                None => break,
+            }
         }
     }
     (imports, tactics)
@@ -5126,7 +5206,7 @@ pub fn written_imports(src: &str) -> Vec<String> {
     heather_syntax::leading_imports(src)
         .into_iter()
         .filter(|imp| imp.module != heather_elab::PRELUDE_MODULE && !imp.tactic)
-        .map(|imp| imp.module)
+        .map(|imp| heather_elab::canonical_module_name(&imp.module))
         .collect()
 }
 
@@ -5134,7 +5214,11 @@ pub fn written_imports(src: &str) -> Vec<String> {
 /// tactics;`, issues/tactic-only-imports.md): loaded before it, in the world
 /// it is elaborated in, and in no world built on it.
 pub fn tactic_imports(src: &str) -> Vec<String> {
-    heather_syntax::leading_imports(src).into_iter().filter(|imp| imp.tactic).map(|imp| imp.module).collect()
+    heather_syntax::leading_imports(src)
+        .into_iter()
+        .filter(|imp| imp.tactic)
+        .map(|imp| heather_elab::canonical_module_name(&imp.module))
+        .collect()
 }
 
 /// [`SemanticSession::key_dependencies`] over any table of identities: the
@@ -5431,7 +5515,8 @@ impl BuildPlan {
         let common_at = at.get(heather_elab::COMMON_MODULE).copied();
         for (i, m) in modules.iter().enumerate() {
             let common_earlier = common_at.is_some_and(|c| c < i);
-            let (mut written, mut tactics) = scan_module_imports(&m.name, &m.src);
+            let (mut written, mut tactics) =
+                scan_module_imports_known(&m.name, &m.src, |d| at.get(d).is_some_and(|&j| j < i));
             let common = heather_elab::COMMON_MODULE;
             if common_earlier && m.name != common && !written.iter().any(|x| x == common) {
                 written.push(common.to_string());
