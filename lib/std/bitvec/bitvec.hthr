@@ -844,6 +844,11 @@ fn BitVec::signed_lt_bit({n: Nat}, self a, b: BitVec(n)) → Bool {
 
 fn BitVec::unsigned_le_bit({n: Nat}, self a, b: BitVec(n)) → Bool { !b.unsigned_lt_bit(a) }
 
+// Unsigned minimum: returns the smaller word under `toNat`.
+fn BitVec::umin({n: Nat}, self a, b: BitVec(n)) → BitVec(n) {
+    if a.unsigned_lt_bit(b) { a } else { b }
+}
+
 // Equality as a bit: every pair of bits agrees. Structural over the width,
 // so a closed comparison costs the width and never the operands' magnitude
 // (docs/archive/native-programs-read-like-programs-design.md §3, S3).
@@ -1476,6 +1481,8 @@ instance(n: Nat) Cmp<BitVec(n)> {
     le_bit := BitVec::unsigned_le_bit,
     le_reflects := BitVec::reflects_le(n),
 }
+
+instance(n: Nat) Default<BitVec(n)> { default := BitVec::zero() }
 
 // What a step writes about bytes (docs/archive/native-programs-read-like-programs-design.md
 // §3, S3): `b < 32` and `'\t' <= b` are the unsigned orders, as Lean reads

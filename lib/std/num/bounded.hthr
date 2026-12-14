@@ -230,6 +230,52 @@ fn NatArith::mul_checked<N: NatArith>(self a, b: N, ok: ∥N.Fits(a.to_nat() * b
     a.mul_fit(b, ok)
 }
 
+// Bounded-index loop-step helpers for generic `while i.to_nat() < n.to_nat()`
+// loops over any `NatArith<N>` (`Nat`, `BitVec(w)`, `Fin(n + 1)`).
+fn NatArith::inc_below<N: NatArith>(self x, lim, one: N, h1: one.to_nat() = 1, hlt: ∥x.to_nat() < lim.to_nat()∥) → N {
+    N.add_fit(x, one, squash_map(hlt, λ lt => N.fits_mono(x.to_nat() + one.to_nat(), lim.to_nat(), rewrite(h1, lt), N.fits_self(lim))))
+}
+
+theorem NatArith::inc_below_to_nat<N: NatArith>(x, lim, one: N, h1: one.to_nat() = 1, hlt: ∥x.to_nat() < lim.to_nat()∥):
+    x.inc_below(lim, one, h1, hlt).to_nat() = x.to_nat() + 1
+{
+    let h = N.to_nat_add_fit(x, one, squash_map(hlt, λ lt => N.fits_mono(x.to_nat() + one.to_nat(), lim.to_nat(), rewrite(h1, lt), N.fits_self(lim))));
+    rewrite(sym(h1), h)
+}
+
+fn NatArith::inc_if_lt<N: NatArith>(self x, lim, one: N, h1: one.to_nat() = 1) → N {
+    match h: (x.to_nat() + 1).leb(lim.to_nat()) {
+        True => x.inc_below(lim, one, h1, squash(Nat::le_of_leb(x.to_nat() + 1, lim.to_nat(), h))),
+        False => x,
+    }
+}
+
+theorem NatArith::inc_if_lt_to_nat<N: NatArith>(x, lim, one: N, h1: one.to_nat() = 1, hlt: x.to_nat() < lim.to_nat()):
+    x.inc_if_lt(lim, one, h1).to_nat() = x.to_nat() + 1
+{
+    let hb: ((x.to_nat() + 1).leb(lim.to_nat()) = True) = Nat::leb_true(x.to_nat() + 1, lim.to_nat(), hlt);
+    let heq: (x.inc_if_lt(lim, one, h1) = x.inc_below(lim, one, h1, squash(hlt))) =
+        j(sym(hb), λ b eq =>
+            (match h: b {
+                True => x.inc_below(lim, one, h1, squash(Nat::le_of_leb(x.to_nat() + 1, lim.to_nat(), trans(hb, trans(eq, h))))),
+                False => x,
+            }) = x.inc_below(lim, one, h1, squash(hlt)),
+            refl);
+    trans(cong(heq, f := λ (z: N) => z.to_nat()), NatArith::inc_below_to_nat(x, lim, one, h1, squash(hlt)))
+}
+
+theorem NatArith::inc_if_lt_dec_or_done<N: NatArith>(i, n, one: N, h1: one.to_nat() = 1):
+    n.to_nat() - i.inc_if_lt(n, one, h1).to_nat() < n.to_nat() - i.to_nat() ∨ n.to_nat() <= i.to_nat()
+{
+    match i.to_nat().lt_or_ge(n.to_nat()) {
+        Inl(hlt) => {
+            have hstep: (i.inc_if_lt(n, one, h1).to_nat() = i.to_nat() + 1) = NatArith::inc_if_lt_to_nat(i, n, one, h1, hlt);
+            Inl(omega)
+        },
+        Inr(hge) => Inr(hge),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 4. Power-of-two bit-indexing (`Pow2Index`)
 

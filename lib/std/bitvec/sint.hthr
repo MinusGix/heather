@@ -16,9 +16,11 @@ import bool;
 import logic;
 import nat;
 import int;
+import algebra_rel;
 import algebra;
 import bitvec;
 import bitvec_signed;
+import bitvec_ring;
 import bitvec_div;
 import derive;
 import word_repr;
@@ -190,11 +192,37 @@ instance(k: Nat) Cmp<SInt(k + 1)> {
     le_reflects := λ a b => BitVec::reflects_signed_le(k, a.bits, b.bits),
 }
 
+instance(n: Nat) Default<SInt(n)> { default := SInt::zero() }
+
 // ---------------------------------------------------------------------------
 // Laws, carried from the word's through `bits`.
 
+theorem SInt::add_assoc(n: Nat, a, b, c: SInt(n)): (a + b) + c = a + (b + c) {
+    SInt::eq_of_bits(n, (a + b) + c, a + (b + c), BitVec::add_assoc(n, a.bits, b.bits, c.bits))
+}
+
+theorem SInt::zero_add(n: Nat, a: SInt(n)): SInt::ofNat(0, n := n) + a = a {
+    SInt::eq_of_bits(n, SInt::ofNat(0, n := n) + a, a, BitVec::zero_add(n, a.bits))
+}
+
+theorem SInt::add_zero(n: Nat, a: SInt(n)): a + SInt::ofNat(0, n := n) = a {
+    SInt::eq_of_bits(n, a + SInt::ofNat(0, n := n), a, BitVec::add_zero(n, a.bits))
+}
+
 theorem SInt::add_comm(n: Nat, a, b: SInt(n)): a + b = b + a {
     cong(BitVec::add_comm(n, a.bits, b.bits), f := λ (x: BitVec(n)) => SInt(x))
+}
+
+instance(n: Nat) CommMonoid<SInt(n)>(SInt::add) {
+    rel_refl := λ _ => refl,
+    rel_sym := λ _ _ h => sym(h),
+    rel_trans := λ _ _ _ hxy hyz => trans(hxy, hyz),
+    respects2 := respects2_relid(SInt::add),
+    assoc := SInt::add_assoc(n),
+    unit := SInt::ofNat(0),
+    unit_l := SInt::zero_add(n),
+    unit_r := SInt::add_zero(n),
+    comm := SInt::add_comm(n),
 }
 
 theorem SInt::add_sub_cancel(n: Nat, a, b: SInt(n)): (a + b) - b = a {

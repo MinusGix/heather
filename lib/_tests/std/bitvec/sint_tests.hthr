@@ -4,7 +4,7 @@
 // theorems for the unsigned answer where it differs. Tests, not library:
 // nothing outside lib/_tests imports this module (docs/test-value-audit.md
 // §4.5).
-import bool; import logic; import nat; import int; import algebra; import bitvec; import sint;
+import bool; import logic; import nat; import int; import option; import list; import algebra; import bitvec; import sint;
 
 fn s8(k: i8) → i8 { k }
 fn s64(k: i64) → i64 { k }
@@ -90,3 +90,31 @@ theorem i64_emb_is(s: SInt(64)): I64::emb(s) = s.bits { refl }
 theorem i64_emb_abs(x: BitVec(64)): I64::emb(I64::abs()(x)) = x { refl }
 theorem i8_abs_emb(s: SInt(8)): I8::abs()(I8::emb(s)) = s { refl }
 theorem i8_minus_one(): I8::emb(s8(-1)) = 255 { refl }
+
+// Canonical `Default<SInt(n)>` and `CommMonoid<SInt(n)>(SInt::add)` instances.
+fn sint_combine3<T: Monoid(op)>(op: T → T → T, a, b, c: T) → T { op(op(a, b), c) }
+
+theorem sint_combine3_reassoc<T: Monoid(op)>(op: T → T → T, a, b, c: T):
+    sint_combine3(op, a, b, c) = op(a, op(b, c))
+{
+    T.assoc(a, b, c)
+}
+
+theorem default_sint_open(n: Nat): (None<SInt(n)>).or_default() = SInt::zero() { refl }
+theorem default_i64(): (None<i64>).or_default() = 0 { refl }
+theorem default_i8(): (None<i8>).or_default() = 0 { refl }
+
+theorem monoid_sint_i64_sum_all(): ([-5, 3, 10]: List<i64>).sum_all() = 8 { refl }
+theorem monoid_sint_i8_mconcat(): ([-10, 4, -2]: List<i8>).mconcat(SInt::add) = -8 { refl }
+theorem monoid_sint_i64_nil(): (Nil<i64>).sum_all() = 0 { refl }
+theorem monoid_sint_open_reassoc(n: Nat, a, b, c: SInt(n)):
+    sint_combine3(SInt::add, a, b, c) = a + (b + c)
+{
+    sint_combine3_reassoc(SInt::add, a, b, c)
+}
+theorem monoid_sint_open_single(n: Nat, x: SInt(n)): ([x]).mconcat(SInt::add) = x {
+    x.mconcat_single(SInt::add)
+}
+theorem comm_monoid_sint_open_unit(n: Nat, x: SInt(n)): x + SInt::ofNat(0) = x {
+    op_unit_of_comm(x)
+}

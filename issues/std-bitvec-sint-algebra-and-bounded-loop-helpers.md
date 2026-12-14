@@ -1,6 +1,6 @@
 ---
 title: "std: canonical `Monoid`/`Default` instances for `BitVec`/`SInt` and `NatArith` loop-step helpers in `bounded.hthr`"
-status: open
+status: closed
 labels: [library,classes,bitvec,ergonomics]
 area: heather-in-heather
 created: 2026-12-14
@@ -31,13 +31,17 @@ file (duplicated across `lib/_tests/lang/ownership/owned_poly_tests.hthr` and
 
 ## Done when
 
-- The canonical `Default` and `Monoid` instances live in `lib/std/bitvec/`
-  (checked zero-axiom with no instance ambiguity against existing stdlib tests).
-- `NatArith` exposes `inc_below` / `inc_if_lt` + its `decreases` lemma in
-  `lib/std/num/bounded.hthr`.
-- `owned_poly_tests.hthr` and `poly_data_native.hthr` delete their local copies
-  and import the stdlib instances directly.
-- `docs/proof-guide.md` §7 quick index updated to mention them.
+- [x] The canonical `Default` and `Monoid` (`CommMonoid`) instances live in
+  `lib/std/bitvec/` (`Default<BitVec(n)>` and `BitVec::umin` in `bitvec.hthr`;
+  `CommMonoid<BitVec(n)>(BitVec::add)` and `CommMonoid<BitVec(n)>(BitVec::umin)`
+  in `bitvec_ring.hthr`; `Default<SInt(n)>` and
+  `CommMonoid<SInt(n)>(SInt::add)` in `sint.hthr`; checked zero-axiom with no
+  instance ambiguity against existing stdlib tests).
+- [x] `NatArith` exposes `inc_below` / `inc_below_to_nat` / `inc_if_lt` /
+  `inc_if_lt_to_nat` / `inc_if_lt_dec_or_done` in `lib/std/num/bounded.hthr`.
+- [x] `owned_poly_tests.hthr` and `poly_data_native.hthr` delete their local
+  copies and import the stdlib instances directly.
+- [x] `docs/proof-guide.md` §7 quick index updated to mention them.
 
 ## Related
 
