@@ -1401,7 +1401,7 @@ theorem site_step_store<M>(site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(
     (word_store_after(writes, store, s).rip = next_rip(site.origin, prog_len(before) + 3)) {
     let after = word_store_after(writes, store, s);
     ⟨machine_steps_one(site.fetch, site.data, writes, s, after,
-        Inr(Inl(store_step(site.fetch, writes, store, s, plain,
+        Inr(Inl(store_step(site.fetch, site.data, writes, store, s, plain,
             site.item_fetched(fits, s, res, k, before, name, Store(store), at, here), hwr)))),
      site.rip_after(s, prog_len(before), 3, here)⟩
 }
@@ -1418,7 +1418,7 @@ theorem site_step_jcc<M>(site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(si
         (((t.gprs = s.gprs) ∧ (t.memory = s.memory)) ∧
          ((condition_holds(cc, s.flags) = False → t.rip = next_rip(site.origin, prog_len(before) + 6)) ∧
           (condition_holds(cc, s.flags) = True → t.rip = next_rip(site.origin, to))))) {
-    let stepped = site.jcc_item_steps(fits, k, before, name, False, cc, target, at, to, lands, s, here, res, reads);
+    let stepped = site.jcc_item_steps(fits, k, before, name, False, cc, target, at, to, Inl(lands), s, here, res, reads);
     let t = jcc_after(asm_labels(site.program), prog_len(before), False, cc, target, s);
     Exists(t, ⟨machine_steps_of_fetched(site.fetch, site.data, writes, s, t, fetched_steps_one(site.fetch, site.data, s, t, stepped.left)),
         ⟨⟨refl, refl⟩, stepped.right⟩⟩)

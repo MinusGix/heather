@@ -666,6 +666,9 @@ fn item_symbols(source: &str, items: &[Item]) -> Vec<Value> {
         }
         Item::Prefixed(prefixed) => decl_symbol(source, &prefixed.decl),
         Item::PrefixedRecord(prefixed) => inductive_symbol(source, &prefixed.record),
+        Item::UseInstance(use_inst) => {
+            symbol(source, &format!("use instance {}", use_inst.target), 11, use_inst.span, Vec::new())
+        }
     }).collect()
 }
 
