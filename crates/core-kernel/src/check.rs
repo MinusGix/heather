@@ -3,12 +3,16 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::time::Instant;
+use std::io::Write as _;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::conv::{is_def_eq_ty, same_expr};
 use crate::expr::{Decl, Env, Expr, Level, Node, app, fst, mk_fin, mk_nth, mk_vec, pi, rc, sort, var};
 use crate::reduce::{Budget, whnf};
 use crate::subst::{for_each_child, lift, lift_b, subst_b, subst_many_b, subst2_b};
+use crate::wire::WireProgram;
 
 /// Local typing context. `entries.last()` is the innermost binder (`Var(0)`).
 /// Each entry lives in the prefix of the context strictly before it, so
@@ -1019,6 +1023,91 @@ fn is_atomic_leaf(e: &Expr) -> bool {
     )
 }
 
+/// Single-declaration checker shared identically by serial and speculative parallel paths.
+fn check_one_decl(
+    env: &Env,
+    idx: usize,
+    decl: &Decl,
+    config: CheckConfig,
+    subst_limit: u64,
+) -> (Option<Decl>, DeclStatus, u64, u64, u64) {
+    let mut refs = Vec::new();
+    let mut seen = HashSet::new();
+    collect_consts(&decl.ty, &mut seen, &mut refs);
+    if let Some(body) = &decl.body {
+        collect_consts(body, &mut seen, &mut refs);
+    }
+
+    // Check dependency scope and poison propagation first.
+    let mut bad_deps = Vec::new();
+    let mut out_of_scope = None;
+    for &r in &refs {
+        if (r as usize) >= idx {
+            out_of_scope = Some(r);
+            break;
+        }
+        if env.get(r).is_none() {
+            bad_deps.push(r);
+        }
+    }
+    if let Some(r) = out_of_scope {
+        return (None, DeclStatus::Rejected(Error::UnknownConst(r)), 0, 0, 0);
+    }
+    if !bad_deps.is_empty() {
+        bad_deps.sort_unstable();
+        bad_deps.dedup();
+        return (None, DeclStatus::SkippedDependsOn(bad_deps), 0, 0, 0);
+    }
+
+    if decl.body.is_none() && !config.allow_axioms {
+        return (
+            None,
+            DeclStatus::Rejected(Error::AxiomDisallowed(decl.name.clone())),
+            0,
+            0,
+            0,
+        );
+    }
+
+    if let Some(max_level) = config.max_level {
+        if !decl_levels_within(decl, max_level) {
+            return (None, DeclStatus::Rejected(Error::LevelOverflow), 0, 0, 0);
+        }
+    }
+
+    let t0 = Instant::now();
+    let mut budget = Budget::new(config.fuel_per_decl);
+    budget.subst_fuel = config
+        .fuel_per_decl
+        .saturating_mul(crate::reduce::SUBST_FUEL_PER_STEP)
+        .min(subst_limit);
+    let init_subst = budget.subst_fuel;
+    let mut ctx = Ctx::new();
+    let verdict = infer_sort(env, &mut ctx, &decl.ty, &mut budget).and_then(|_| {
+        if let Some(body) = &decl.body {
+            check(env, &mut ctx, body, &decl.ty, &mut budget)
+        } else {
+            Ok(())
+        }
+    });
+    let fuel_u = config.fuel_per_decl.saturating_sub(budget.fuel);
+    let subst_u = init_subst.saturating_sub(budget.subst_fuel);
+    let us = t0.elapsed().as_micros() as u64;
+
+    match verdict {
+        Ok(()) => {
+            let status = if decl.body.is_some() {
+                DeclStatus::Verified
+            } else {
+                DeclStatus::Axiom
+            };
+            (Some(decl.clone()), status, fuel_u, subst_u, us)
+        }
+        Err(Error::OutOfFuel) => (None, DeclStatus::SkippedFuel, fuel_u, subst_u, us),
+        Err(err) => (None, DeclStatus::Rejected(err), fuel_u, subst_u, us),
+    }
+}
+
 /// Check declarations `0..decls.len()` in order with sound fuel-skipping.
 ///
 /// Every accepted declaration is guaranteed well-typed in the verified prefix
@@ -1035,109 +1124,358 @@ pub fn check_env_with_subst_limit(
     config: CheckConfig,
     subst_limit: u64,
 ) -> CheckReport {
+    check_env_serial_inner(decls, config, subst_limit, false)
+}
+
+fn fmt_sec_ms(ms: u64) -> String {
+    let tenths = ms / 100;
+    format!("{}.{}s", tenths / 10, tenths % 10)
+}
+
+struct ActiveDecl {
+    name: String,
+    start: Instant,
+}
+
+struct ProgressState {
+    done: usize,
+    verified: usize,
+    failed: usize,
+    slowest_us: u64,
+    slowest_name: String,
+    last_report: Instant,
+    reported_final: bool,
+    active: HashMap<usize, ActiveDecl>,
+}
+
+impl ProgressState {
+    fn new(start: Instant) -> Self {
+        Self {
+            done: 0,
+            verified: 0,
+            failed: 0,
+            slowest_us: 0,
+            slowest_name: String::new(),
+            last_report: start,
+            reported_final: false,
+            active: HashMap::new(),
+        }
+    }
+
+    fn format_line(&self, total: usize, start_all: Instant, now: Instant) -> String {
+        let elapsed = fmt_sec_ms(now.duration_since(start_all).as_millis() as u64);
+        let counts = if self.failed == 0 {
+            format!("{}/{total} verified", self.verified)
+        } else {
+            format!(
+                "{}/{total} done ({} verified, {} non-verified)",
+                self.done, self.verified, self.failed
+            )
+        };
+        let slowest = if self.slowest_name.is_empty() {
+            "none".to_string()
+        } else {
+            format!("{} ({})", self.slowest_name, fmt_sec_ms(self.slowest_us / 1000))
+        };
+        let mut active_list: Vec<(usize, &ActiveDecl)> =
+            self.active.iter().map(|(&idx, a)| (idx, a)).collect();
+        active_list.sort_by(|a, b| a.1.start.cmp(&b.1.start).then_with(|| a.0.cmp(&b.0)));
+        let active_str = if active_list.is_empty() {
+            "none".to_string()
+        } else {
+            let parts: Vec<String> = active_list
+                .iter()
+                .take(4)
+                .map(|(idx, act)| {
+                    format!(
+                        "#{idx} {} ({})",
+                        act.name,
+                        fmt_sec_ms(now.duration_since(act.start).as_millis() as u64)
+                    )
+                })
+                .collect();
+            let base = parts.join(", ");
+            if active_list.len() > 4 {
+                format!("{base}, ... (+{})", active_list.len() - 4)
+            } else {
+                base
+            }
+        };
+        format!("[k0-check] {counts} ({elapsed}) | slowest: {slowest} | active: {active_str}")
+    }
+}
+
+fn emit_progress_line(line: &str) {
+    let mut err = std::io::stderr().lock();
+    let _ = writeln!(err, "{line}");
+    let _ = err.flush();
+}
+
+fn check_env_serial_inner(
+    decls: &[Decl],
+    config: CheckConfig,
+    subst_limit: u64,
+    progress: bool,
+) -> CheckReport {
     let mut env = Env::new();
-    let mut statuses = Vec::with_capacity(decls.len());
-    let mut fuel_used = Vec::with_capacity(decls.len());
-    let mut subst_used = Vec::with_capacity(decls.len());
-    let mut elapsed_us = Vec::with_capacity(decls.len());
+    let n = decls.len();
+    let mut statuses = Vec::with_capacity(n);
+    let mut fuel_used = Vec::with_capacity(n);
+    let mut subst_used = Vec::with_capacity(n);
+    let mut elapsed_us = Vec::with_capacity(n);
+
+    let start_all = Instant::now();
+    let mut prog_state = ProgressState::new(start_all);
 
     for (idx, decl) in decls.iter().enumerate() {
-        let mut refs = Vec::new();
-        let mut seen = HashSet::new();
-        collect_consts(&decl.ty, &mut seen, &mut refs);
-        if let Some(body) = &decl.body {
-            collect_consts(body, &mut seen, &mut refs);
-        }
+        let (slot, status, fuel_u, subst_u, us) =
+            check_one_decl(&env, idx, decl, config, subst_limit);
+        let is_verified = matches!(status, DeclStatus::Verified);
+        env.push(slot);
+        statuses.push(status);
+        fuel_used.push(fuel_u);
+        subst_used.push(subst_u);
+        elapsed_us.push(us);
 
-        // Check dependency scope and poison propagation first.
-        let mut bad_deps = Vec::new();
-        let mut out_of_scope = None;
-        for &r in &refs {
-            if (r as usize) >= idx {
-                out_of_scope = Some(r);
-                break;
-            }
-            if env.get(r).is_none() {
-                bad_deps.push(r);
-            }
-        }
-        if let Some(r) = out_of_scope {
-            env.push(None);
-            statuses.push(DeclStatus::Rejected(Error::UnknownConst(r)));
-            fuel_used.push(0);
-            subst_used.push(0);
-            elapsed_us.push(0);
-            continue;
-        }
-        if !bad_deps.is_empty() {
-            bad_deps.sort_unstable();
-            bad_deps.dedup();
-            env.push(None);
-            statuses.push(DeclStatus::SkippedDependsOn(bad_deps));
-            fuel_used.push(0);
-            subst_used.push(0);
-            elapsed_us.push(0);
-            continue;
-        }
-
-        if decl.body.is_none() && !config.allow_axioms {
-            env.push(None);
-            statuses.push(DeclStatus::Rejected(Error::AxiomDisallowed(decl.name.clone())));
-            fuel_used.push(0);
-            subst_used.push(0);
-            elapsed_us.push(0);
-            continue;
-        }
-
-        if let Some(max_level) = config.max_level {
-            if !decl_levels_within(decl, max_level) {
-                env.push(None);
-                statuses.push(DeclStatus::Rejected(Error::LevelOverflow));
-                fuel_used.push(0);
-                subst_used.push(0);
-                elapsed_us.push(0);
-                continue;
-            }
-        }
-
-        let t0 = Instant::now();
-        let mut budget = Budget::new(config.fuel_per_decl);
-        budget.subst_fuel = config
-            .fuel_per_decl
-            .saturating_mul(crate::reduce::SUBST_FUEL_PER_STEP)
-            .min(subst_limit);
-        let init_subst = budget.subst_fuel;
-        let mut ctx = Ctx::new();
-        let verdict = infer_sort(&env, &mut ctx, &decl.ty, &mut budget).and_then(|_| {
-            if let Some(body) = &decl.body {
-                check(&env, &mut ctx, body, &decl.ty, &mut budget)
+        if progress {
+            prog_state.done += 1;
+            if is_verified {
+                prog_state.verified += 1;
             } else {
-                Ok(())
+                prog_state.failed += 1;
             }
-        });
-        fuel_used.push(config.fuel_per_decl.saturating_sub(budget.fuel));
-        subst_used.push(init_subst.saturating_sub(budget.subst_fuel));
-        elapsed_us.push(t0.elapsed().as_micros() as u64);
-
-        match verdict {
-            Ok(()) => {
-                env.push(Some(decl.clone()));
-                if decl.body.is_some() {
-                    statuses.push(DeclStatus::Verified);
-                } else {
-                    statuses.push(DeclStatus::Axiom);
-                }
+            if us > prog_state.slowest_us || prog_state.slowest_name.is_empty() {
+                prog_state.slowest_us = us;
+                prog_state.slowest_name = decl.name.clone();
             }
-            Err(Error::OutOfFuel) => {
-                env.push(None);
-                statuses.push(DeclStatus::SkippedFuel);
-            }
-            Err(err) => {
-                env.push(None);
-                statuses.push(DeclStatus::Rejected(err));
+            let now = Instant::now();
+            if now.duration_since(prog_state.last_report) >= Duration::from_secs(2) || idx + 1 == n
+            {
+                prog_state.last_report = now;
+                emit_progress_line(&prog_state.format_line(n, start_all, now));
             }
         }
     }
 
-    CheckReport { env, statuses, fuel_used, subst_used, elapsed_us }
+    CheckReport {
+        env,
+        statuses,
+        fuel_used,
+        subst_used,
+        elapsed_us,
+    }
+}
+
+/// Bounded speculative parallel environment check over a parsed `WireProgram`.
+///
+/// Mirrors `k0_lean`'s `FastParallel` architecture:
+/// - Spawns `jobs` (bounded, default 4) worker threads via `std::thread::scope`.
+/// - Each worker materializes its own thread-local `Rc`-backed DAG once (~0.05s,
+///   zero atomic RC contention, `#![forbid(unsafe_code)]`) and reuses a single
+///   O(1)-prefix `Env` (`env.set_limit(idx)`).
+/// - Workers steal declaration indices in descending order so heavy late theorems
+///   start at `t = 0`.
+/// - Results are joined in ascending order; if any declaration `k` fails to enter
+///   `Env` (neither `Verified` nor `Axiom`), checking finishes serially from `k + 1`,
+///   guaranteeing exact status/fuel/subst parity with `check_env_with_subst_limit`.
+pub fn check_wire_parallel(
+    prog: &WireProgram,
+    config: CheckConfig,
+    subst_limit: u64,
+    jobs: usize,
+    progress: bool,
+) -> CheckReport {
+    let n = prog.decls.len();
+    if jobs <= 1 || n <= 1 {
+        let decls = prog.materialize();
+        return check_env_serial_inner(&decls, config, subst_limit, progress);
+    }
+
+    let worker_count = jobs.max(1).min(n);
+    let next_idx = AtomicUsize::new(n);
+    let finished = AtomicBool::new(false);
+    let start_all = Instant::now();
+    let progress_state = Mutex::new(ProgressState::new(start_all));
+
+    type WorkerItem = (usize, DeclStatus, u64, u64, u64);
+    let mut chunks: Vec<Vec<WorkerItem>> = Vec::with_capacity(worker_count);
+
+    std::thread::scope(|scope| {
+        let heartbeat = if progress {
+            Some(scope.spawn(|| {
+                while !finished.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(150));
+                    if finished.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let line_opt = {
+                        let mut st = progress_state.lock().unwrap();
+                        let now = Instant::now();
+                        if now.duration_since(st.last_report) >= Duration::from_secs(5) {
+                            st.last_report = now;
+                            Some(st.format_line(n, start_all, now))
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(line) = line_opt {
+                        emit_progress_line(&line);
+                    }
+                }
+            }))
+        } else {
+            None
+        };
+
+        let mut handles = Vec::with_capacity(worker_count);
+        for _ in 0..worker_count {
+            handles.push(scope.spawn(|| {
+                let local_decls = prog.materialize();
+                let full_slots: Vec<Option<Decl>> =
+                    local_decls.iter().cloned().map(Some).collect();
+                let mut env = Env::from_slots(full_slots, 0);
+                let mut local_res: Vec<WorkerItem> = Vec::new();
+
+                loop {
+                    let prev = next_idx
+                        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
+                            cur.checked_sub(1)
+                        });
+                    let Ok(rem) = prev else { break };
+                    let idx = rem - 1;
+                    let decl = &local_decls[idx];
+                    if progress {
+                        let mut st = progress_state.lock().unwrap();
+                        st.active.insert(
+                            idx,
+                            ActiveDecl {
+                                name: decl.name.clone(),
+                                start: Instant::now(),
+                            },
+                        );
+                    }
+                    env.set_limit(idx);
+                    let (_slot, status, fuel_u, subst_u, us) =
+                        check_one_decl(&env, idx, decl, config, subst_limit);
+                    if progress {
+                        let is_verified = matches!(status, DeclStatus::Verified);
+                        let line_opt = {
+                            let mut st = progress_state.lock().unwrap();
+                            st.active.remove(&idx);
+                            st.done += 1;
+                            if is_verified {
+                                st.verified += 1;
+                            } else {
+                                st.failed += 1;
+                            }
+                            if us > st.slowest_us || st.slowest_name.is_empty() {
+                                st.slowest_us = us;
+                                st.slowest_name = decl.name.clone();
+                            }
+                            let now = Instant::now();
+                            if now.duration_since(st.last_report) >= Duration::from_secs(2) {
+                                st.last_report = now;
+                                if st.done == n {
+                                    st.reported_final = true;
+                                }
+                                Some(st.format_line(n, start_all, now))
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some(line) = line_opt {
+                            emit_progress_line(&line);
+                        }
+                    }
+                    local_res.push((idx, status, fuel_u, subst_u, us));
+                }
+
+                local_res
+            }));
+        }
+
+        for h in handles {
+            chunks.push(h.join().expect("k0-check worker thread panicked"));
+        }
+        finished.store(true, Ordering::Release);
+        if let Some(hb) = heartbeat {
+            let _ = hb.join();
+        }
+    });
+
+    let mut statuses: Vec<Option<DeclStatus>> = vec![None; n];
+    let mut fuel_used: Vec<u64> = vec![0; n];
+    let mut subst_used: Vec<u64> = vec![0; n];
+    let mut elapsed_us: Vec<u64> = vec![0; n];
+
+    for chunk in chunks {
+        for (idx, status, fuel_u, subst_u, us) in chunk {
+            statuses[idx] = Some(status);
+            fuel_used[idx] = fuel_u;
+            subst_used[idx] = subst_u;
+            elapsed_us[idx] = us;
+        }
+    }
+
+    let mut final_statuses: Vec<DeclStatus> = statuses
+        .into_iter()
+        .map(|s| s.expect("internal error: missing parallel check result"))
+        .collect();
+
+    let first_missing = final_statuses
+        .iter()
+        .position(|s| !matches!(s, DeclStatus::Verified | DeclStatus::Axiom));
+
+    let main_decls = prog.materialize();
+    match first_missing {
+        None => {
+            if progress {
+                let st = progress_state.lock().unwrap();
+                if !st.reported_final {
+                    let now = Instant::now();
+                    emit_progress_line(&st.format_line(n, start_all, now));
+                }
+            }
+            let env = Env::from_slots(main_decls.into_iter().map(Some).collect(), n);
+            CheckReport {
+                env,
+                statuses: final_statuses,
+                fuel_used,
+                subst_used,
+                elapsed_us,
+            }
+        }
+        Some(k) => {
+            if progress {
+                let elapsed = fmt_sec_ms(start_all.elapsed().as_millis() as u64);
+                emit_progress_line(&format!(
+                    "[k0-check] first non-admitted at #{k} {} ({elapsed}); finishing serially from #{}",
+                    main_decls[k].name,
+                    k + 1
+                ));
+            }
+            let mut slots: Vec<Option<Decl>> = Vec::with_capacity(n);
+            for d in &main_decls[..k] {
+                slots.push(Some(d.clone()));
+            }
+            slots.push(None);
+            let mut env = Env::from_slots(slots, k + 1);
+            for idx in (k + 1)..n {
+                let (slot, status, fuel_u, subst_u, us) =
+                    check_one_decl(&env, idx, &main_decls[idx], config, subst_limit);
+                env.push(slot);
+                final_statuses[idx] = status;
+                fuel_used[idx] = fuel_u;
+                subst_used[idx] = subst_u;
+                elapsed_us[idx] = us;
+            }
+            CheckReport {
+                env,
+                statuses: final_statuses,
+                fuel_used,
+                subst_used,
+                elapsed_us,
+            }
+        }
+    }
 }

@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ulimit -c 0
 ulimit -S -t 86400
-export LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-8}"
+export LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-4}"
 
 cargo build --release --locked --bin heather --bin k0_check
 (cd crates/core-kernel/lean && lake build k0_lean)
@@ -48,4 +48,6 @@ ulimit -v 12582912
 ulimit -s 131072
 echo "Replaying $(grep -c '^d ' "$cert") declarations with Rust and Lean" >&2
 scripts/k0-crosscheck --max-level 3 --rust-fuel 5000000 \
-  --lean-parallel --lean-progress --lean-print-slow 15 --lean-fuel 10000000 "$cert"
+  --rust-parallel --rust-jobs "${LEAN_NUM_THREADS}" --rust-progress \
+  --lean-parallel --lean-jobs "${LEAN_NUM_THREADS}" --lean-progress --lean-print-slow 15 \
+  --lean-fuel 10000000 "$cert"

@@ -116,7 +116,7 @@ private def runFastParallelIO (base : BaseArena) (decls : Array FastDecl) (cfg :
     (progress : Bool) (printSlow : Nat) (jobs : Nat) : IO (FastCheckReport × Array (Nat × Nat × String)) := do
   let n := decls.size
   if !Arena.checkBaseWF base then
-    return ({ env := { slots := Array.replicate n none },
+    return ({ env := FastEnv.ofSlots (Array.replicate n none),
               statuses := Array.replicate n (.rejected (.unknownConst 0)) }, #[])
   let fullSlots : Array (Option FastDecl) := decls.map some
   let startAllMs ← IO.monoMsNow
@@ -151,7 +151,7 @@ private def runFastParallelIO (base : BaseArena) (decls : Array FastDecl) (cfg :
           stateMutex.atomically do
             modify fun st =>
               { st with active := st.active.insert idx { name := d.name, startMs := t0 } }
-        let env : FastEnv := ⟨fullSlots.extract 0 idx⟩
+        let env : FastEnv := FastEnv.prefixOf fullSlots idx
         let (slot, status) := checkDeclStatusFast base cfg env d
         let t1 ← IO.monoMsNow
         let dur := t1 - t0
@@ -230,7 +230,7 @@ private def runFastParallelIO (base : BaseArena) (decls : Array FastDecl) (cfg :
           else return some (formatProgressLine n startAllMs now st)
         if let some line := lineOpt then
           emitStderr line
-      pure { env := ⟨fullSlots⟩, statuses := Array.replicate n .verified }
+      pure { env := FastEnv.ofSlots fullSlots, statuses := Array.replicate n .verified }
     | some (k, slot, status) =>
       if progress then
         let now ← IO.monoMsNow
@@ -245,11 +245,11 @@ private def runFastSerialIO (base : BaseArena) (decls : Array FastDecl) (cfg : C
     (progress : Bool) (printSlow : Nat) : IO (FastCheckReport × Array (Nat × Nat × String)) := do
   let n := decls.size
   if !Arena.checkBaseWF base then
-    return ({ env := { slots := Array.replicate n none },
+    return ({ env := FastEnv.ofSlots (Array.replicate n none),
               statuses := Array.replicate n (.rejected (.unknownConst 0)) }, #[])
   let startAllMs ← IO.monoMsNow
   let mut lastReportMs := startAllMs
-  let mut env : FastEnv := {}
+  let mut env : FastEnv := FastEnv.prefixOf (decls.map some) 0
   let mut ss : Array DeclStatus := Array.mkEmpty n
   let mut verified : Nat := 0
   let mut failed : Nat := 0

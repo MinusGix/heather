@@ -21,6 +21,46 @@ import sound_lens;
 import sound_inv;
 import sound_stmt;
 
+// Pure-Nat arithmetic helpers shared across `sound_take`, `sound_call_post`,
+// and `sound_static_stmt` so `omega` only solves tiny 2-6 variable Nat goals
+// rather than lifting 20-binder dependent contexts.
+theorem ow_add_add1(a, d: Nat): a + (d + 1) = Succ(a + d) { omega }
+theorem ow_sum_eq(a1, d1, a2, d2: Nat, h1: a1 = a2, h2: d1 = d2): a1 + d1 = a2 + d2 { omega(h1, h2) }
+theorem ow_sum_add(a2, d2, a1, d1, b, n: Nat, h1: a2 = a1, h2: d2 = d1 + n, h3: a1 + d1 = b): a2 + d2 = b + n { omega(h1, h2, h3) }
+theorem ow_lt_succ_ne(k, s, b: Nat, h1: k < s, h2: s = Succ(b), h3: ¬(k = b)): k < b { omega(h1, h2, h3) }
+theorem ow_lt_succ(k, b, s: Nat, h1: k < b, h2: s = Succ(b)): k < s { omega(h1, h2) }
+theorem ow_par_lt(p, v, n: Nat, h1: v < n, h2: p <= v): p < n { omega(h1, h2) }
+theorem ow_le_eq_le_eq(a, b, c, d: Nat, h1: b = a, h2: b <= c, h3: d = c): a <= d { omega(h1, h2, h3) }
+theorem ow_lt_of_eq_r(a, b, c: Nat, h1: a < b, h2: c = b): a < c { omega(h1, h2) }
+theorem ow_lt_of_eq_l(a, b, c: Nat, h1: a < b, h2: b = c): a < c { omega(h1, h2) }
+theorem ow_lt_add_eq(a, b, n, s: Nat, h1: a < b, h2: s = b + n): a < s { omega(h1, h2) }
+theorem ow_lt_add2_eq(a, b, n1, n2, s: Nat, h1: a < b, h2: s = (b + n1) + n2): a < s { omega(h1, h2) }
+theorem ow_add_lt_eq(b, j, n, s: Nat, h1: j < n, h2: s = b + n): b + j < s { omega(h1, h2) }
+theorem ow_ge_eq_lt_absurd(z, s, b, k: Nat, h1: s <= z, h2: s = b, h3: k < b, h4: z = k): False { omega(h1, h2, h3, h4) }
+theorem ow_ge_add_lt_absurd(z, s, b, n, k: Nat, h1: s <= z, h2: s = b + n, h3: k < b, h4: z = k): False { omega(h1, h2, h3, h4) }
+theorem ow_lt_eq_le(x, n1, n0, n3: Nat, h1: x < n1, h2: n1 = n0, h3: n0 <= n3): x < n3 { omega(h1, h2, h3) }
+theorem ow_lt_eq_l_le(x, y, n0, n3: Nat, h1: y < n0, h2: x = y, h3: n0 <= n3): x < n3 { omega(h1, h2, h3) }
+theorem ow_lt_of_le(x, y, n: Nat, h1: x < y, h2: y <= n): x < n { omega(h1, h2) }
+theorem ow_le_of_eq_le_le(a, b, c, d: Nat, h1: a = b, h2: b <= c, h3: c <= d): a <= d { omega(h1, h2, h3) }
+theorem ow_eq_add_lt_add(v, b, j, n1, n2, s: Nat, h1: v = b + j, h2: j < n1, h3: s = (b + n1) + n2): v < s { omega(h1, h2, h3) }
+theorem ow_eq_add_lt(v, b2, t, n2, s: Nat, h1: v = b2 + t, h2: t < n2, h3: s = b2 + n2): v < s { omega(h1, h2, h3) }
+theorem ow_par_le_lvl(p, l, v, b, j: Nat, h1: p = l, h2: l < b, h3: v = b + j): p <= v { omega(h1, h2, h3) }
+theorem ow_par_lt_lvl2(p, l, v, b, n1, t: Nat, h1: p = l, h2: l < b, h3: v = (b + n1) + t): p < v { omega(h1, h2, h3) }
+theorem ow_par_le_lvl2(p, l, v, b, n1, t: Nat, h1: p = l, h2: l < b, h3: v = (b + n1) + t): p <= v { omega(h1, h2, h3) }
+theorem ow_lt_add_j_lt(a, s1, b, j, n1: Nat, h1: a < s1 + j, h2: s1 = b, h3: j < n1): a < b + n1 { omega(h1, h2, h3) }
+theorem ow_le_lt_eq(p, v, s1, b: Nat, h1: v < s1, h2: p <= v, h3: s1 = b): p < b { omega(h1, h2, h3) }
+theorem ow_lt_of_leb(l, b: Nat, h: (l + 1).leb(b) = True): l < b { have le = Nat::le_of_leb(l + 1, b, h); omega(le) }
+theorem ow_ge_of_leb_false(l, b: Nat, h: (l + 1).leb(b) = False): b <= l { have nle = Nat::not_le_of_leb(l + 1, b, h); omega(nle) }
+theorem ow_sub_lt_of_leb(l, b, n: Nat, h1: b <= l, h2: (l + 1).leb(b + n) = True): l - b < n { have le = Nat::le_of_leb(l + 1, b + n, h2); omega(h1, le) }
+theorem ow_add_sub_eq(s1, b, l: Nat, h1: b <= l, h2: s1 = b): s1 + (l - b) = l { omega(h1, h2) }
+theorem ow_eq_add_sub(b, l: Nat, h: b <= l): l = b + (l - b) { omega(h) }
+theorem ow_ge_sub_lt_eq(l, b, n, s: Nat, h1: b <= l, h2: l - b < n, h3: s = b + n): l < s { omega(h1, h2, h3) }
+theorem ow_sub_lt_of_eq(l, b2, n, s: Nat, h1: b2 <= l, h2: l < s, h3: s = b2 + n): l - b2 < n { omega(h1, h2, h3) }
+theorem ow_lt_ge_eq_absurd(o1, o2, n: Nat, h1: o1 < n, h2: n <= o2, h3: o1 = o2): False { omega(h1, h2, h3) }
+theorem ow_ge_lt_eq_absurd(o1, o2, n: Nat, h1: n <= o1, h2: o2 < n, h3: o1 = o2): False { omega(h1, h2, h3) }
+theorem ow_zero_add(n: Nat): 0 + n = n { omega }
+theorem ow_lt_eq_absurd(a, b: Nat, h1: a < b, h2: a = b): False { omega(h1, h2) }
+
 theorem rename_filter_other(xs: List<VEnt>, l, l2, k: Nat, nek: ¬(k = l), ltk: k < l2):
     ((z: VEnt) → Mem(z, xs) → z.lvl < l2) →
     (xs.map(λ e => match e.lvl.same(l) { True => VEnt(l2, e.obj, e.reg, e.mode, e.par, e.at, e.back), False => e })).filter(λ z => z.lvl.same(k)) =
@@ -223,7 +263,7 @@ theorem take_hold_wf(s: CSt, wf0: CStWf(s), l, o: Nat, a: Acc, c: Shape,
         λ k ltk rv => match Nat::dec(k, s.na + s.nd) {
             Inl(eq) => false_elim(absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_new))), rv))),
             Inr(ne) => {
-                let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
+                have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne);
                 wf_mid.view_has(k, lt0, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old(k, lt0))), rv))
             },
         },
@@ -259,7 +299,7 @@ theorem take_hold_wf(s: CSt, wf0: CStWf(s), l, o: Nat, a: Acc, c: Shape,
                 j(eo2, λ x _ => x < s.nobj, wf0.hold_bound(l, o, a, lt, eh))
             },
             Inr(ne) => {
-                let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
+                have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne);
                 wf_mid.hold_bound(k, o2, a2, lt0, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old(k, lt0))), rk))
             },
         },
@@ -294,9 +334,9 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
     have mx = inv_set_gone(tys, strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, l, lt, λ eg => absurd(trans(sym(eh), eg)), not_in_reg);
     let inv_mid = mx.witness;
     let wf1 = take_hold_wf(s, inv0.wf, l, o, a, c, lt, eh, inv_mid.wf);
-    let eq_sum: (s1.na + s1.nd = Succ(s.na + s.nd)) = { omega };
-    let e_sum: (e.args.len() + e.locs.len() = s.na + s.nd) = { let ha = inv0.e_na; let hd = inv0.e_nd; omega(ha, hd) };
-    let m_sum: (m.env.args.len() + m.env.locs.len() = s.na + s.nd) = { let ha = inv0.m_na; let hd = inv0.m_nd; omega(ha, hd) };
+    have eq_sum: (s1.na + s1.nd = Succ(s.na + s.nd)) = ow_add_add1(s.na, s.nd);
+    have e_sum: (e.args.len() + e.locs.len() = s.na + s.nd) = ow_sum_eq(e.args.len(), e.locs.len(), s.na, s.nd, inv0.e_na, inv0.e_nd);
+    have m_sum: (m.env.args.len() + m.env.locs.len() = s.na + s.nd) = ow_sum_eq(m.env.args.len(), m.env.locs.len(), s.na, s.nd, inv0.m_na, inv0.m_nd);
     let s1_old: ((k: Nat) → k < s.na + s.nd → s1.var(k) = s_mid.var(k)) = λ k ltk => cst_var_push_old(s_mid, inv_mid.wf, CVar(c, KHold(o, a)), k, ltk);
     let s1_new: (s1.var(s.na + s.nd) = CVar(c, KHold(o, a))) = cst_var_push_new(s_mid, CVar(c, KHold(o, a)));
     let ws_reg: ((ev: VEnt) → Mem(ev, s.views) → Steps::sels(ev.reg, env_ws(tys, e1)) = Steps::sels(ev.reg, env_ws(tys, e))) =
@@ -315,7 +355,7 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                 Inl(Exists(l, ⟨lt, Exists(a, j(eo2, λ x _ => s.role(l) = KHold(x, a), eh))⟩))
             },
             Inr(ne) => {
-                let lt0: (eh2.witness < s.na + s.nd) = { let h0_l = eh2.proof.left; omega(h0_l, eq_sum, ne) };
+                have lt0: (eh2.witness < s.na + s.nd) = ow_lt_succ_ne(eh2.witness, s1.na + s1.nd, s.na + s.nd, eh2.proof.left, eq_sum, ne);
                 let rm = trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old(eh2.witness, lt0))), eh2.proof.right.proof);
                 let nel: ¬(eh2.witness = l) = λ eql => absurd(trans(sym(trans(cong_fn(λ q => s_mid.role(q), eql), cong_fn(λ (cv: CVar) => cv.role, cst_var_set_same(s, inv0.wf, l, KGone, lt)))), rm));
                 Inl(Exists(eh2.witness, ⟨lt0, Exists(eh2.proof.right.witness, trans(sym(cong_fn(λ (cv: CVar) => cv.role, cst_var_set_other(s, l, eh2.witness, KGone, lt, lt0, λ e0 => nel(sym(e0))))), rm))⟩))
@@ -333,7 +373,7 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                 Inl(Exists(l, ⟨lt, Exists(a, ⟨j(eo2, λ x _ => s.role(l) = KHold(x, a), eh), j(sym(ea2), λ x _ => x.writes() = True, eh2.proof.right.proof.right)⟩)⟩))
             },
             Inr(ne) => {
-                let lt0: (eh2.witness < s.na + s.nd) = { let h0_l = eh2.proof.left; omega(h0_l, eq_sum, ne) };
+                have lt0: (eh2.witness < s.na + s.nd) = ow_lt_succ_ne(eh2.witness, s1.na + s1.nd, s.na + s.nd, eh2.proof.left, eq_sum, ne);
                 let rm = trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old(eh2.witness, lt0))), eh2.proof.right.proof.left);
                 let nel: ¬(eh2.witness = l) = λ eql => absurd(trans(sym(trans(cong_fn(λ q => s_mid.role(q), eql), cong_fn(λ (cv: CVar) => cv.role, cst_var_set_same(s, inv0.wf, l, KGone, lt)))), rm));
                 Inl(Exists(eh2.witness, ⟨lt0, Exists(eh2.proof.right.witness, ⟨trans(sym(cong_fn(λ (cv: CVar) => cv.role, cst_var_set_other(s, l, eh2.witness, KGone, lt, lt0, λ e0 => nel(sym(e0))))), rm), eh2.proof.right.proof.right⟩)⟩))
@@ -349,7 +389,7 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
             Exists(l, ⟨lt, j(eo2, λ x _ => s.role(l) = KHold(x, AcOwn), j(ea2, λ y _ => s.role(l) = KHold(o, y), eh))⟩)
         },
         Inr(ne) => {
-            let lt0: (ow.witness < s.na + s.nd) = { let h0_l = ow.proof.left; omega(h0_l, eq_sum, ne) };
+            have lt0: (ow.witness < s.na + s.nd) = ow_lt_succ_ne(ow.witness, s1.na + s1.nd, s.na + s.nd, ow.proof.left, eq_sum, ne);
             let rm = trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old(ow.witness, lt0))), ow.proof.right);
             let nel: ¬(ow.witness = l) = λ eql => absurd(trans(sym(trans(cong_fn(λ q => s_mid.role(q), eql), cong_fn(λ (cv: CVar) => cv.role, cst_var_set_same(s, inv0.wf, l, KGone, lt)))), rm));
             Exists(ow.witness, ⟨lt0, trans(sym(cong_fn(λ (cv: CVar) => cv.role, cst_var_set_other(s, l, ow.witness, KGone, lt, lt0, λ e0 => nel(sym(e0))))), rm)⟩)
@@ -366,7 +406,7 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                 trans(cong_fn(λ (dv: Dyn(tys)) => dv.code, trans(cong_fn(λ q => env_lvl(tys, e1, q), sym(e_sum)), env_lvl_push_new(tys, e, d))),
                     trans(d_code, sym(cong_fn(λ (cv: CVar) => cv.code, s1_new))))),
             Inr(ne) => {
-                let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
+                have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne);
                 let veq = s1_old(k, lt0);
                 trans(cong_fn(λ (dv: Dyn(tys)) => dv.code, env_lvl_push_old(tys, e, d, k, j(sym(e_sum), λ q _ => k < q, lt0))),
                     trans(inv_mid.coded(k, lt0, λ eg => live(trans(cong_fn(λ (cv: CVar) => cv.role, veq), eg))), sym(cong_fn(λ (cv: CVar) => cv.code, veq))))
@@ -389,7 +429,7 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
         λ k ltk rp => match Nat::dec(k, s.na + s.nd) {
             Inl(eq) => false_elim(absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_new))), rp))),
             Inr(ne) => {
-                let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
+                have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne);
                 let cp = inv_mid.cell_plain(k, lt0, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old(k, lt0))), rp));
                 Exists(cp.witness, trans(renv_lvl_push_old(tys, m.env, cl_root, k, j(sym(m_sum), λ q _ => k < q, lt0)), cp.proof))
             },
@@ -423,7 +463,7 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                         }(refl, ch0)))
             },
             Inr(ne) => {
-                let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
+                have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne);
                 let ch0 = inv_mid.cell_hold(k, o2, a2, lt0, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old(k, lt0))), rh));
                 let c_eq = renv_lvl_push_old(tys, m.env, cl_root, k, j(sym(m_sum), λ q _ => k < q, lt0));
                 match orf: obj_ref(o2) as λ ox => obj_ref(o2) = ox →
@@ -446,7 +486,7 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
         // cell_view
         λ k ltk rv => {
             let ne: ¬(k = s.na + s.nd) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_new))), rv));
-            let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
+            have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne);
             let cv = inv_mid.cell_view(k, lt0, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old(k, lt0))), rv));
             let c_eq = renv_lvl_push_old(tys, m.env, cl_root, k, j(sym(m_sum), λ q _ => k < q, lt0));
             ⟨trans(cong_fn(λ (cl: Cell(tys)) => cl.own, c_eq), cv.left),
@@ -497,7 +537,7 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                 trans(inv0.agree_plain(l, v, lt, λ eg => absurd(trans(sym(eh), eg)), trans(sym(cong_fn(λ (cl: Cell(tys)) => cl.v, c_new)), ev)), sym(e_new))
             },
             Inr(ne) => {
-                let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
+                have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne);
                 let r_eq = cong_fn(λ (cv: CVar) => cv.role, s1_old(k, lt0));
                 let c_eq = renv_lvl_push_old(tys, m.env, cl_root, k, j(sym(m_sum), λ q _ => k < q, lt0));
                 let e_eq2 = env_lvl_push_old(tys, e, d, k, j(sym(e_sum), λ q _ => k < q, lt0));
@@ -524,7 +564,7 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                 Exists(vl, ⟨get_vl, ⟨dyn_fits_refl(tys, strs, vl), ag_k⟩⟩)
             },
             Inr(ne) => {
-                let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
+                have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne);
                 let r_eq = cong_fn(λ (cv: CVar) => cv.role, s1_old(k, lt0));
                 let c_eq = renv_lvl_push_old(tys, m.env, cl_root, k, j(sym(m_sum), λ q _ => k < q, lt0));
                 let e_eq2 = env_lvl_push_old(tys, e, d, k, j(sym(e_sum), λ q _ => k < q, lt0));
@@ -580,7 +620,7 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                     inv0.plain_write_fits(l, o2, a, lt, j(eo2, λ x _ => s.role(l) = KHold(x, a), eh), λ h => na2(trans(sym(ea2), h)), lta))
             },
             Inr(ne) => {
-                let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
+                have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne);
                 let rh0 = trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old(k, lt0))), rh);
                 j(sym(env_lvl_push_old(tys, e, d, k, j(sym(e_sum), λ q _ => k < q, lt0))),
                     λ dv _ => Dyn::Fits(tys, strs, ds0.nth(o2).unwrap_or(Dyn::none(tys)), dv),
@@ -590,7 +630,7 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
         // write_view_fit
         λ ev mv ewr plive => {
             let ok = inv_mid.wf.view_ok(ev, mv);
-            let par_lt: (ev.par < s.na + s.nd) = { let h1_l = ok.left; let h2_l = ok.right.right.right.left; omega(h1_l, h2_l) };
+            have par_lt: (ev.par < s.na + s.nd) = ow_par_lt(ev.par, ev.lvl, s.na + s.nd, ok.left, ok.right.right.right.left);
             let plive0: ¬(s_mid.role(ev.par) = KGone) = λ eg => plive(trans(cong_fn(λ (cv: CVar) => cv.role, s1_old(ev.par, par_lt)), eg));
             let wf0 = inv_mid.write_view_fit(ev, mv, ewr, plive0);
             let ep = env_lvl_push_old(tys, e, d, ev.par, j(sym(e_sum), λ q _ => ev.par < q, par_lt));
@@ -623,7 +663,7 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                          j(sym(el), λ dl _ => Dyn::Fits(tys, strs, Sel::read_at(tys, strs, Steps::sels(ev.reg, env_ws(tys, e)), env_lvl(tys, e, l)), dl), hf0.right)))⟩
             },
             Inr(ne) => {
-                let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
+                have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne);
                 let rh0 = trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old(k, lt0))), rh);
                 let hf0 = inv_mid.hold_view_fit(k, o2, a2, ro, ev, lt0, rh0, eor, mv, eo, ewr);
                 let ek = env_lvl_push_old(tys, e, d, k, j(sym(e_sum), λ q _ => k < q, lt0));
@@ -641,7 +681,7 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
         inv_mid.real_uniq,
         λ k r ltk rv erf => {
             let ne: ¬(k = s.na + s.nd) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_new))), rv));
-            let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
+            have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne);
             let rv0 = trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old(k, lt0))), rv);
             let erf0 = trans(sym(cong_fn(λ (cl: Cell(tys)) => cl.v, renv_lvl_push_old(tys, m.env, cl_root, k, j(sym(m_sum), λ q _ => k < q, lt0)))), erf);
             let ex = inv_mid.real_view(k, r, lt0, rv0, erf0);
@@ -653,7 +693,7 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
         },
         λ k ltk rv nr => {
             let ne: ¬(k = s.na + s.nd) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_new))), rv));
-            let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
+            have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne);
             let rv0 = trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old(k, lt0))), rv);
             let nr0 = trans(sym(cong_fn(λ (cl: Cell(tys)) => Value::refers(tys, cl.v), renv_lvl_push_old(tys, m.env, cl_root, k, j(sym(m_sum), λ q _ => k < q, lt0)))), nr);
             inv_mid.plain_view_has_none(k, lt0, rv0, nr0)
@@ -820,7 +860,7 @@ theorem take_view_wf(s: CSt, wf0: CStWf(s), l: Nat, c: Shape,
                 Exists(ev1, ⟨list_mem_map(ren, ev0, s.views, hv.proof.left), el1⟩)
             },
             Inr(ne) => {
-                let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
+                have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne);
                 let nek: ¬(k = l) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), s1_l_gone)), rv));
                 let hv = wf0.view_has(k, lt0, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old_other(k, lt0, nek))), rv));
                 let ne_ev: (hv.witness.lvl.same(l) = False) = nat_same_ne(hv.witness.lvl, l, λ eq => nek(trans(sym(hv.proof.right), eq)));
@@ -841,7 +881,7 @@ theorem take_view_wf(s: CSt, wf0: CStWf(s), l: Nat, c: Shape,
         },
         λ k o2 a2 ltk rk => {
             let ne_n: ¬(k = s.na + s.nd) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_new))), rk));
-            let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne_n) };
+            have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne_n);
             let ne_l: ¬(k = l) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), s1_l_gone)), rk));
             wf0.hold_bound(k, o2, a2, lt0, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old_other(k, lt0, ne_l))), rk))
         },
@@ -1071,9 +1111,9 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
     let s_mid = s.rename(l, s.next()).set(l, KGone);
     let s1 = s_mid.push(CVar(c, KView));
     let wf1 = take_view_wf(s, inv0.wf, l, c, lt, ek);
-    let eq_sum: (s1.na + s1.nd = Succ(s.na + s.nd)) = { omega };
-    let e_sum: (e.args.len() + e.locs.len() = s.na + s.nd) = { let ha = inv0.e_na; let hd = inv0.e_nd; omega(ha, hd) };
-    let m_sum: (m.env.args.len() + m.env.locs.len() = s.na + s.nd) = { let ha = inv0.m_na; let hd = inv0.m_nd; omega(ha, hd) };
+    have eq_sum: (s1.na + s1.nd = Succ(s.na + s.nd)) = ow_add_add1(s.na, s.nd);
+    have e_sum: (e.args.len() + e.locs.len() = s.na + s.nd) = ow_sum_eq(e.args.len(), e.locs.len(), s.na, s.nd, inv0.e_na, inv0.e_nd);
+    have m_sum: (m.env.args.len() + m.env.locs.len() = s.na + s.nd) = ow_sum_eq(m.env.args.len(), m.env.locs.len(), s.na, s.nd, inv0.m_na, inv0.m_nd);
     let s1_new: (s1.var(s.na + s.nd) = CVar(c, KView)) = cst_var_push_new(s_mid, CVar(c, KView));
     let s1_old_other: ((k: Nat) → k < s.na + s.nd → ¬(k = l) → s1.var(k) = s.var(k)) = λ k ltk nek =>
         trans(take_view_var_old_mid(s, l, c, k, ltk), cst_var_set_other(s.rename(l, s.next()), l, k, KGone, lt, ltk, λ eq => nek(sym(eq))));
@@ -1099,7 +1139,7 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
         },
         Inl(eh2) => {
             let ne_n: ¬(eh2.witness = s.na + s.nd) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_new))), eh2.proof.right.proof));
-            let lt0: (eh2.witness < s.na + s.nd) = { let h0_l = eh2.proof.left; omega(h0_l, eq_sum, ne_n) };
+            have lt0: (eh2.witness < s.na + s.nd) = ow_lt_succ_ne(eh2.witness, s1.na + s1.nd, s.na + s.nd, eh2.proof.left, eq_sum, ne_n);
             let ne_l: ¬(eh2.witness = l) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), s1_l_gone)), eh2.proof.right.proof));
             Inl(Exists(eh2.witness, ⟨lt0, Exists(eh2.proof.right.witness, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old_other(eh2.witness, lt0, ne_l))), eh2.proof.right.proof))⟩))
         },
@@ -1111,14 +1151,14 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
         },
         Inl(eh2) => {
             let ne_n: ¬(eh2.witness = s.na + s.nd) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_new))), eh2.proof.right.proof.left));
-            let lt0: (eh2.witness < s.na + s.nd) = { let h0_l = eh2.proof.left; omega(h0_l, eq_sum, ne_n) };
+            have lt0: (eh2.witness < s.na + s.nd) = ow_lt_succ_ne(eh2.witness, s1.na + s1.nd, s.na + s.nd, eh2.proof.left, eq_sum, ne_n);
             let ne_l: ¬(eh2.witness = l) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), s1_l_gone)), eh2.proof.right.proof.left));
             Inl(Exists(eh2.witness, ⟨lt0, Exists(eh2.proof.right.witness, ⟨trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old_other(eh2.witness, lt0, ne_l))), eh2.proof.right.proof.left), eh2.proof.right.proof.right⟩)⟩))
         },
     };
     let owned_back: ((o2: Nat) → obj_owned(s1, o2) → obj_owned(s, o2)) = λ o2 ow => {
         let ne_n: ¬(ow.witness = s.na + s.nd) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_new))), ow.proof.right));
-        let lt0: (ow.witness < s.na + s.nd) = { let h0_l = ow.proof.left; omega(h0_l, eq_sum, ne_n) };
+        have lt0: (ow.witness < s.na + s.nd) = ow_lt_succ_ne(ow.witness, s1.na + s1.nd, s.na + s.nd, ow.proof.left, eq_sum, ne_n);
         let ne_l: ¬(ow.witness = l) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), s1_l_gone)), ow.proof.right));
         Exists(ow.witness, ⟨lt0, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old_other(ow.witness, lt0, ne_l))), ow.proof.right)⟩)
     };
@@ -1133,7 +1173,7 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                 trans(cong_fn(λ (dv: Dyn(tys)) => dv.code, trans(cong_fn(λ q => env_lvl(tys, e1, q), sym(e_sum)), env_lvl_push_new(tys, e, d))),
                     trans(d_code, sym(cong_fn(λ (cv: CVar) => cv.code, s1_new))))),
             Inr(ne) => {
-                let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
+                have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne);
                 let nek: ¬(k = l) = λ eq => live(trans(cong_fn(λ q => s1.role(q), eq), s1_l_gone));
                 let veq = s1_old_other(k, lt0, nek);
                 trans(cong_fn(λ (dv: Dyn(tys)) => dv.code, env_lvl_push_old(tys, e, d, k, j(sym(e_sum), λ q _ => k < q, lt0))),
@@ -1156,7 +1196,7 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
         // cell_plain
         λ k ltk rp => {
             let ne_n: ¬(k = s.na + s.nd) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_new))), rp));
-            let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne_n) };
+            have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne_n);
             let ne_l: ¬(k = l) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), s1_l_gone)), rp));
             let cp = inv0.cell_plain(k, lt0, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old_other(k, lt0, ne_l))), rp));
             Exists(cp.witness, trans(renv_lvl_push_old(tys, m.env, cl_root, k, j(sym(m_sum), λ q _ => k < q, lt0)), cp.proof))
@@ -1164,7 +1204,7 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
         // cell_hold
         λ k o2 a2 ltk rh => {
             let ne_n: ¬(k = s.na + s.nd) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_new))), rh));
-            let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne_n) };
+            have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne_n);
             let ne_l: ¬(k = l) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), s1_l_gone)), rh));
             let ch0 = inv0.cell_hold(k, o2, a2, lt0, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old_other(k, lt0, ne_l))), rh));
             let c_eq = renv_lvl_push_old(tys, m.env, cl_root, k, j(sym(m_sum), λ q _ => k < q, lt0));
@@ -1216,7 +1256,7 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                              Inl(is_l) => is_l.left,
                              Inr(not_l) => false_elim({ let lv0 = ev0.lvl; let hlt: (lv0 < s.na + s.nd) = (inv0.wf.view_ok(ev0, og.proof.left)).left; let e0: (lv0 = s.na + s.nd) = trans(cong_fn(λ (z: VEnt) => z.lvl, sym(not_l.right)), trans(ek1, eq)); omega(hlt, e0) }),
                          };
-                         let par_lt: (ev0.par < s.na + s.nd) = { let ok = inv0.wf.view_ok(ev0, og.proof.left); let h1_l = ok.left; let h2_l = ok.right.right.right.left; omega(h1_l, h2_l) };
+                         have par_lt: (ev0.par < s.na + s.nd) = { have ok = inv0.wf.view_ok(ev0, og.proof.left); ow_par_lt(ev0.par, ev0.lvl, s.na + s.nd, ok.left, ok.right.right.right.left) };
                          let ne_par_l: ¬(ev0.par = l) = λ eqp => plive(trans(cong_fn(λ q => s1.role(q), trans(e_par, eqp)), s1_l_gone));
                          let plive0: ¬(s.role(ev0.par) = KGone) = λ eg => plive(trans(cong_fn(λ q => s1.role(q), e_par), trans(cong_fn(λ (cv: CVar) => cv.role, s1_old_other(ev0.par, par_lt, ne_par_l)), eg)));
                          trans(cong_fn(λ q => Value::refers(tys, (renv_lvl(tys, m1.env, q)).v), e_par),
@@ -1244,7 +1284,7 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                                  Inl(is_l) => is_l.left,
                                  Inr(not_l) => false_elim({ let lv0 = ev0.lvl; let hlt: (lv0 < s.na + s.nd) = (inv0.wf.view_ok(ev0, og.proof.left)).left; let e0: (lv0 = s.na + s.nd) = trans(cong_fn(λ (z: VEnt) => z.lvl, sym(not_l.right)), trans(ek1, eq)); omega(hlt, e0) }),
                              };
-                             let par_lt: (ev0.par < s.na + s.nd) = { let ok = inv0.wf.view_ok(ev0, og.proof.left); let h1_l = ok.left; let h2_l = ok.right.right.right.left; omega(h1_l, h2_l) };
+                             have par_lt: (ev0.par < s.na + s.nd) = { have ok = inv0.wf.view_ok(ev0, og.proof.left); ow_par_lt(ev0.par, ev0.lvl, s.na + s.nd, ok.left, ok.right.right.right.left) };
                              let ne_par_l: ¬(ev0.par = l) = λ eqp => plive(trans(cong_fn(λ q => s1.role(q), trans(e_par, eqp)), s1_l_gone));
                              let plive0: ¬(s.role(ev0.par) = KGone) = λ eg => plive(trans(cong_fn(λ q => s1.role(q), e_par), trans(cong_fn(λ (cv: CVar) => cv.role, s1_old_other(ev0.par, par_lt, ne_par_l)), eg)));
                              let pr = hr.right(ev0, og.proof.left, el0, trans(sym(e_md), ewr), plive0);
@@ -1255,7 +1295,7 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                  }(cv.right))⟩
             },
             Inr(ne) => {
-                let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
+                have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne);
                 let nek: ¬(k = l) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), s1_l_gone)), rv));
                 let cv = inv0.cell_view(k, lt0, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old_other(k, lt0, nek))), rv));
                 let c_eq = renv_lvl_push_old(tys, m.env, cl_root, k, j(sym(m_sum), λ q _ => k < q, lt0));
@@ -1282,7 +1322,7 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                              Inl(is_l) => false_elim(ne(trans(sym(ek1), is_l.right))),
                              Inr(not_l) => not_l.right,
                          };
-                         let par_lt: (ev0.par < s.na + s.nd) = { let ok = inv0.wf.view_ok(ev0, og.proof.left); let h1_l = ok.left; let h2_l = ok.right.right.right.left; omega(h1_l, h2_l) };
+                         have par_lt: (ev0.par < s.na + s.nd) = { have ok = inv0.wf.view_ok(ev0, og.proof.left); ow_par_lt(ev0.par, ev0.lvl, s.na + s.nd, ok.left, ok.right.right.right.left) };
                          let ne_par_l: ¬(ev0.par = l) = λ eqp => plive(trans(cong_fn(λ q => s1.role(q), trans(cong_fn(λ (z: VEnt) => z.par, eq_ev), eqp)), s1_l_gone));
                          let plive0: ¬(s.role(ev0.par) = KGone) = λ eg => plive(trans(cong_fn(λ q => s1.role(q), cong_fn(λ (z: VEnt) => z.par, eq_ev)), trans(cong_fn(λ (cv: CVar) => cv.role, s1_old_other(ev0.par, par_lt, ne_par_l)), eg)));
                          j(sym(eq_ev), λ z _ => Value::refers(tys, (renv_lvl(tys, m1.env, z.par)).v) = False,
@@ -1306,7 +1346,7 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                                  Inl(is_l) => false_elim(ne(trans(sym(ek1), is_l.right))),
                                  Inr(not_l) => not_l.right,
                              };
-                             let par_lt: (ev0.par < s.na + s.nd) = { let ok = inv0.wf.view_ok(ev0, og.proof.left); let h1_l = ok.left; let h2_l = ok.right.right.right.left; omega(h1_l, h2_l) };
+                             have par_lt: (ev0.par < s.na + s.nd) = { have ok = inv0.wf.view_ok(ev0, og.proof.left); ow_par_lt(ev0.par, ev0.lvl, s.na + s.nd, ok.left, ok.right.right.right.left) };
                              let ne_par_l: ¬(ev0.par = l) = λ eqp => plive(trans(cong_fn(λ q => s1.role(q), trans(cong_fn(λ (z: VEnt) => z.par, eq_ev), eqp)), s1_l_gone));
                              let plive0: ¬(s.role(ev0.par) = KGone) = λ eg => plive(trans(cong_fn(λ q => s1.role(q), cong_fn(λ (z: VEnt) => z.par, eq_ev)), trans(cong_fn(λ (cv: CVar) => cv.role, s1_old_other(ev0.par, par_lt, ne_par_l)), eg)));
                              let pr = hr.right(ev0, og.proof.left, trans(cong_fn(λ (z: VEnt) => z.lvl, sym(eq_ev)), ek1), trans(cong_fn(λ (z: VEnt) => z.mode, sym(eq_ev)), ewr), plive0);
@@ -1330,7 +1370,7 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                 trans(inv0.agree_plain(l, v, lt, λ eg => absurd(trans(sym(ek), eg)), trans(sym(cong_fn(λ (cl: Cell(tys)) => cl.v, c_new)), ev)), sym(e_new))
             },
             Inr(ne) => {
-                let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
+                have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne);
                 let nek: ¬(k = l) = λ eq => live(trans(cong_fn(λ q => s1.role(q), eq), s1_l_gone));
                 let r_eq = cong_fn(λ (cv: CVar) => cv.role, s1_old_other(k, lt0, nek));
                 let c_eq = renv_lvl_push_old(tys, m.env, cl_root, k, j(sym(m_sum), λ q _ => k < q, lt0));
@@ -1354,7 +1394,7 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                             cong_fn(λ dv => Some(dv), sym(e_new))))
                 },
                 Inr(ne) => {
-                    let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
+                    have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne);
                     let nek: ¬(k = l) = λ eq => live(trans(cong_fn(λ q => s1.role(q), eq), s1_l_gone));
                     let r_eq = cong_fn(λ (cv: CVar) => cv.role, s1_old_other(k, lt0, nek));
                     let c_eq = renv_lvl_push_old(tys, m.env, cl_root, k, j(sym(m_sum), λ q _ => k < q, lt0));
@@ -1378,7 +1418,7 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                     let e_bk = og.proof.right.right.right.right.right.right.right.left;
                     let ewr0: (ev0.mode = Writing) = trans(sym(e_md), ewr);
                     let ok0 = inv0.wf.view_ok(ev0, mv0);
-                    let par_lt: (ev0.par < s.na + s.nd) = { let h1_l = ok0.left; let h2_l = ok0.right.right.right.left; omega(h1_l, h2_l) };
+                    have par_lt: (ev0.par < s.na + s.nd) = ow_par_lt(ev0.par, ev0.lvl, s.na + s.nd, ok0.left, ok0.right.right.right.left);
                     let e1_k_eq: (env_lvl(tys, e1, k) = env_lvl(tys, e, ev0.lvl)) = match og.proof.right.right.right.right.right.right.right.right {
                         Inl(is_l) => trans(cong_fn(λ q => env_lvl(tys, e1, q), trans(sym(ek1), is_l.right)),
                             trans(cong_fn(λ q => env_lvl(tys, e1, q), sym(e_sum)),
@@ -1504,7 +1544,7 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
         // plain_write_fits
         λ k o2 a2 ltk rh na2 lta => {
             let ne_n: ¬(k = s.na + s.nd) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_new))), rh));
-            let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne_n) };
+            have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne_n);
             let ne_l: ¬(k = l) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), s1_l_gone)), rh));
             let rh0 = trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old_other(k, lt0, ne_l))), rh);
             j(sym(env_lvl_push_old(tys, e, d, k, j(sym(e_sum), λ q _ => k < q, lt0))),
@@ -1520,7 +1560,7 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
             let e_md = og.proof.right.right.right.right.left;
             let e_par = og.proof.right.right.right.right.right.left;
             let e_at = og.proof.right.right.right.right.right.right.left;
-            let par_lt: (ev0.par < s.na + s.nd) = { let h1_l = ok0.left; let h2_l = ok0.right.right.right.left; omega(h1_l, h2_l) };
+            have par_lt: (ev0.par < s.na + s.nd) = ow_par_lt(ev0.par, ev0.lvl, s.na + s.nd, ok0.left, ok0.right.right.right.left);
             let ne_par_l: ¬(ev0.par = l) = λ eqp => plive(trans(cong_fn(λ q => s1.role(q), trans(e_par, eqp)), s1_l_gone));
             let plive0: ¬(s.role(ev0.par) = KGone) = λ eg => plive(trans(cong_fn(λ q => s1.role(q), e_par), trans(cong_fn(λ (cv: CVar) => cv.role, s1_old_other(ev0.par, par_lt, ne_par_l)), eg)));
             let wf0 = inv0.write_view_fit(ev0, mv0, trans(sym(e_md), ewr), plive0);
@@ -1561,7 +1601,7 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
         // hold_view_fit
         λ k o2 a2 ro ev1 ltk rh eor m1v eo ewr => {
             let ne_n: ¬(k = s.na + s.nd) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_new))), rh));
-            let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne_n) };
+            have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne_n);
             let ne_l: ¬(k = l) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), s1_l_gone)), rh));
             let rh0 = trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old_other(k, lt0, ne_l))), rh);
             let og = take_view_orig(s, l, c, ev1, m1v);
@@ -1692,7 +1732,7 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                         trans(ex.proof.right.right.right.proof.right, cong_fn(λ ss => Ref(ro.b, ro.sels ++ ss), sym(ws_reg(ev0, ex.proof.left))))⟩)⟩⟩⟩)
                 },
                 Inr(ne) => {
-                    let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
+                    have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne);
                     let nek: ¬(k = l) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), s1_l_gone)), rv));
                     let rv0 = trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old_other(k, lt0, nek))), rv);
                     let erf0 = trans(sym(cong_fn(λ (cl: Cell(tys)) => cl.v, renv_lvl_push_old(tys, m.env, cl_root, k, j(sym(m_sum), λ q _ => k < q, lt0)))), erf);
@@ -1734,7 +1774,7 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                     Exists(ev1, ⟨mv1, ⟨sym(eq), ⟨r1, ex.proof.right.right.right⟩⟩⟩)
                 },
                 Inr(ne) => {
-                    let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
+                    have lt0: (k < s.na + s.nd) = ow_lt_succ_ne(k, s1.na + s1.nd, s.na + s.nd, ltk, eq_sum, ne);
                     let nek: ¬(k = l) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), s1_l_gone)), rv));
                     let rv0 = trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old_other(k, lt0, nek))), rv);
                     let nr0 = trans(sym(cong_fn(λ (cl: Cell(tys)) => Value::refers(tys, cl.v), renv_lvl_push_old(tys, m.env, cl_root, k, j(sym(m_sum), λ q _ => k < q, lt0)))), nr);

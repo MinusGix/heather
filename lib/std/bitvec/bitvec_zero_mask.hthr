@@ -19,6 +19,10 @@ theorem zero_mask_cong<A, B>(f: A → B, {a, b: A}, p: a = b): f(a) = f(b) {
     j(p, λ v _ => f(a) = f(v), refl)
 }
 
+theorem zero_mask_cong2<A, B, C>(f: A → B → C, {a1, a2: A}, {b1, b2: B}, ea: a1 = a2, eb: b1 = b2): f(a1, b1) = f(a2, b2) {
+    trans(zero_mask_cong(λ (x: A) => f(x, b1), ea), zero_mask_cong(λ (y: B) => f(a2, y), eb))
+}
+
 theorem zero_mask_low_all_ones(n: Nat): BitVec::low_mask(n, n := n) = BitVec::all_ones(n := n) {
     match n {
         Zero => refl,
@@ -40,7 +44,7 @@ theorem zero_mask_toNat_all_ones(n: Nat): BitVec::all_ones(n := n).toNat() = Nat
 
 theorem zero_mask_toNat_add_comp(n: Nat, y: BitVec(n)): y.toNat() + y.complement().toNat() = Nat::pow(2, n) - 1 {
     let sp = BitVec::toNat_band_add_complement(n, BitVec::all_ones(n := n), y);
-    let lhs = cong_args(λ (a: Nat) (b: Nat) => a + b,
+    let lhs = zero_mask_cong2(λ (a: Nat) (b: Nat) => a + b,
         zero_mask_cong(λ (w: BitVec(n)) => w.toNat(), zero_mask_band_all_ones_l(n, y)),
         zero_mask_cong(λ (w: BitVec(n)) => w.toNat(), zero_mask_band_all_ones_l(n, y.complement())));
     trans(sym(lhs), trans(sp, zero_mask_toNat_all_ones(n)))
@@ -86,7 +90,7 @@ theorem zero_mask_all_ones_shr(k: Nat): BitVec::all_ones(n := k + 1).shift_right
     let p2_eq: (Nat::pow(2, k + 1) = p + p) = trans(BitVec::pow_two_succ_twice(k), p.twice_add_self());
     let add_sub: (p + (p - 1) = (p + p) - 1) =
         match p as λ q => 0 < q → q + (q - 1) = (q + q) - 1 {
-            Zero => λ h => false_elim(h),
+            Zero => λ h => match h {},
             Succ(r) => λ _ => trans(zero_mask_cong(λ (t: Nat) => (r + 1) + t, Nat::sub_zero(r)),
                 sym(Nat::sub_zero((r + 1) + r))),
         }(p_pos);
@@ -114,7 +118,7 @@ theorem zero_bit_at_zero(): zero_bit(BitVec::ofNat(0, n := 64)) = BitVec::ofNat(
     let sub1: (BitVec::ofNat(0, n := 64).sub(BitVec::ofNat(1)) = BitVec::all_ones(n := 64)) = zero_mask_zero_sub_one(63);
     trans(zero_bit_eq_comp(BitVec::ofNat(0, n := 64)),
         trans(zero_mask_cong(λ (w: BitVec(64)) => w.shift_right(63),
-            trans(cong_args(λ (a: BitVec(64)) (b: BitVec(64)) => a.band(b), e0, sub1), BitVec::band_self(64, BitVec::all_ones(n := 64)))),
+            trans(zero_mask_cong2(λ (a: BitVec(64)) (b: BitVec(64)) => a.band(b), e0, sub1), BitVec::band_self(64, BitVec::all_ones(n := 64)))),
             zero_mask_all_ones_shr(63)))
 }
 

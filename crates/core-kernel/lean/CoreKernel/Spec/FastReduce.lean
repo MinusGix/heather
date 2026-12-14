@@ -35,10 +35,10 @@ private theorem bind_ok_inv {α β : Type} {m : Except Error α} {f : α → Exc
 -- Section 1: `FastEnvWF` and `decodeEnv` helpers
 -- ============================================================================
 
-/-- Every stored declaration in `env` has all its `NodeId`s in bounds of `a`. -/
+/-- Every visible stored declaration in `env` (`0..env.size`) has all its `NodeId`s in bounds of `a`. -/
 def FastEnvWF (a : Arena) (env : FastEnv) : Prop :=
-  ∀ (i : Nat) (hi : i < env.slots.size) (d : FastDecl),
-    env.slots[i] = some d → declInBounds d a.size
+  ∀ (i : Nat) (hi : i < env.size) (d : FastDecl),
+    env.slots[i]'(Nat.lt_of_lt_of_le hi (Nat.min_le_right _ _)) = some d → declInBounds d a.size
 
 theorem fastEnvWF_extends {a a' : Arena} {env : FastEnv}
     (hext : a.Extends a') (h : FastEnvWF a env) : FastEnvWF a' env := by
@@ -55,9 +55,12 @@ theorem decodeEnv_extends {a a' : Arena} {env : FastEnv}
   apply Array.ext
   · simp
   · intro i hi1 hi2
-    simp only [Array.getElem_map]
-    have hi : i < env.slots.size := by simpa using hi1
-    cases hd : env.slots[i] with
+    simp only [Array.getElem_map, Array.getElem_extract, Nat.zero_add]
+    have hi : i < env.size := by
+      simp only [Array.size_map, Array.size_extract, Nat.sub_zero] at hi1
+      have hle : env.size ≤ env.slots.size := Nat.min_le_right _ _
+      omega
+    cases hd : env.slots[i]'(Nat.lt_of_lt_of_le hi (Nat.min_le_right _ _)) with
     | none => rfl
     | some d =>
       simp only [Option.map_some]
@@ -68,10 +71,16 @@ theorem decodeEnv_extends {a a' : Arena} {env : FastEnv}
 theorem decodeEnv_get (a : Arena) (env : FastEnv) (id : UInt32) :
     (a.decodeEnv env).get id = (env.get id).map a.decodeDecl := by
   unfold Env.get FastEnv.get Arena.decodeEnv
-  simp only [Array.size_map]
-  split
-  · rename_i h; simp [Array.getElem_map]
-  · rfl
+  have hsz : ((env.slots.extract 0 env.size).map (fun s => s.map a.decodeDecl)).size = env.size := by
+    simp only [Array.size_map, Array.size_extract, Nat.sub_zero]
+    exact Nat.min_eq_left (Nat.min_le_right _ _)
+  by_cases h : id.toNat < env.size
+  · have h1 : id.toNat < ((env.slots.extract 0 env.size).map (fun s => s.map a.decodeDecl)).size := by
+      rw [hsz]; exact h
+    simp only [h, h1, ↓reduceDIte, Array.getElem_map, Array.getElem_extract, Nat.zero_add]
+  · have h1 : ¬ (id.toNat < ((env.slots.extract 0 env.size).map (fun s => s.map a.decodeDecl)).size) := by
+      rw [hsz]; exact h
+    simp only [h, h1, ↓reduceDIte, Option.map_none]
 
 theorem decodeEnv_body (a : Arena) (env : FastEnv) (id : UInt32) :
     (a.decodeEnv env).body id = (env.body id).map (fun b => a.decode b.toNat) := by
@@ -88,7 +97,7 @@ theorem fastEnvWF_body_lt {a : Arena} {env : FastEnv} {id : UInt32} {b : NodeId}
   dsimp only at hb
   split at hb
   · rename_i hi
-    cases hd : env.slots[id.toNat] with
+    cases hd : env.slots[id.toNat]'(Nat.lt_of_lt_of_le hi (Nat.min_le_right _ _)) with
     | none => rw [hd] at hb; simp at hb
     | some d =>
       rw [hd] at hb; simp at hb
