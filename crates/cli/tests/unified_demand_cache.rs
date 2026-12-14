@@ -784,3 +784,110 @@ fn wave_parallel_cyclic_scc_scheduler_runs_branches_and_replays_warm() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Regression for `issues/cache-replay-bind-tac-instance-missing.md`:
+/// a tier-2 W-encoded `Bind` carrier (like `Tac<A>`) and a parameterized record
+/// referencing earlier declarations (`MyReq`, `MyResp`, `MyBar`) must keep
+/// `D#canon` / `D#tycode_fn` across fresh elaboration, `--build-jobs`, and
+/// demand-first `DeclRecordCache` replay when a client demands the carrier
+/// before its field types.
+#[test]
+fn tier2_bind_carrier_and_param_record_replay_cleanly_from_cache() {
+    let root = scratch_dir("tier2-bind-replay");
+    let cache = root.join("cache");
+    let cache_bj = root.join("cache-bj");
+
+    std::fs::write(
+        root.join("m_tac.hthr"),
+        "inductive MyReq { Go }\n\
+         fn MyResp(r: MyReq) -> Type { match r { Go => Nat } }\n\
+         inductive MyTac<A> { MPure(a: A), MAsk(r: MyReq, k: MyResp(r) -> MyTac<A>) }\n\
+         fn mpure<A>(a: A) -> MyTac<A> { MPure(a) }\n\
+         fn mgoal() -> MyTac<Nat> { MAsk(Go, λ x => MPure(x)) }\n\
+         fn MyTac::bind<A, B>(self t: MyTac<A>, f: A -> MyTac<B>) -> MyTac<B> {\n\
+             match t { MPure(a) => f(a), MAsk(r, k) => MAsk(r, λ x => k(x).bind(f)) }\n\
+         }\n\
+         instance Bind<MyTac> { bind := MyTac::bind }\n\
+         inductive MyBar { BGo }\n\
+         record MyBox<A> { bar: MyBar, val: A }\n\
+         fn mk_box(n: Nat) -> MyBox<Nat> { MyBox(bar := BGo, val := n) }\n\
+         fn MyBox::bind<A, B>(self b: MyBox<A>, f: A -> MyBox<B>) -> MyBox<B> { f(b.val) }\n\
+         instance Bind<MyBox> { bind := MyBox::bind }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("client1.hthr"),
+        "import m_tac;\n\
+         fn f_tac() -> MyTac<Nat> { let g <- mgoal(); mpure(g) }\n\
+         fn f_box() -> MyBox<Nat> { let x <- mk_box(1); mk_box(x) }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("client2.hthr"),
+        "import m_tac;\n\
+         fn f_tac2() -> MyTac<Nat> { let g <- mgoal(); mpure(Succ(g)) }\n\
+         fn f_box2() -> MyBox<Nat> { let x <- mk_box(2); mk_box(Succ(x)) }\n",
+    )
+    .unwrap();
+
+    // 1. Fresh build with `--cache`.
+    let cold = run_check(&root, &cache, &[], "client1.hthr");
+    assert_eq!(
+        cold.status.code(),
+        Some(0),
+        "cold check stderr: {}",
+        String::from_utf8_lossy(&cold.stderr)
+    );
+
+    // 2. Warm replay of `client1.hthr` (demands `MyTac`/`MyBox` before `MyReq`/`MyResp`/`MyBar`).
+    let warm1 = run_check(&root, &cache, &[], "client1.hthr");
+    assert_eq!(
+        warm1.status.code(),
+        Some(0),
+        "warm client1 stderr: {}",
+        String::from_utf8_lossy(&warm1.stderr)
+    );
+    let warm1_out = String::from_utf8_lossy(&warm1.stdout);
+    assert!(
+        warm1_out.contains("0 declarations kernel-checked"),
+        "expected 0 kernel checks on warm replay of client1, got:\n{warm1_out}"
+    );
+
+    // 3. New client (`client2.hthr`) replaying `m_tac` on demand must resolve
+    //    `Bind<MyTac>` / `Bind<MyBox>` and replay `m_tac` without cascading misses.
+    let warm2 = run_check(&root, &cache, &[], "client2.hthr");
+    assert_eq!(
+        warm2.status.code(),
+        Some(0),
+        "warm client2 stderr: {}",
+        String::from_utf8_lossy(&warm2.stderr)
+    );
+    let warm2_out = String::from_utf8_lossy(&warm2.stdout);
+    assert!(
+        warm2_out.contains("2 declarations kernel-checked"),
+        "expected only client2's 2 functions kernel-checked (m_tac replayed cleanly), got:\n{warm2_out}"
+    );
+
+    // 4. `--build-jobs 2` pre-build of `m_tac.hthr` followed by demand-first replay.
+    let bj = run_check(&root, &cache_bj, &["--build-jobs", "2"], "m_tac.hthr");
+    assert_eq!(
+        bj.status.code(),
+        Some(0),
+        "build-jobs stderr: {}",
+        String::from_utf8_lossy(&bj.stderr)
+    );
+    let after_bj = run_check(&root, &cache_bj, &[], "client1.hthr");
+    assert_eq!(
+        after_bj.status.code(),
+        Some(0),
+        "replay after --build-jobs stderr: {}",
+        String::from_utf8_lossy(&after_bj.stderr)
+    );
+    let after_bj_out = String::from_utf8_lossy(&after_bj.stdout);
+    assert!(
+        after_bj_out.contains("2 declarations kernel-checked"),
+        "expected only client1's 2 functions kernel-checked after --build-jobs, got:\n{after_bj_out}"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}

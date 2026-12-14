@@ -596,3 +596,27 @@ theorem use_b2(): read_sib_b<Nat>() = 1 { refl }
     e2.elab_module_source("sib_client2", client2)
         .unwrap_or_else(|err| panic!("sibling subclass client2 failed: {err}"));
 }
+
+/// Regression for `issues/cache-replay-bind-tac-instance-missing.md`:
+/// post-commit `register_w_canon` / `register_gen_defs` must keep demand active
+/// so a tier-2 W-encoded inductive (like `Tac<A>`) demanded before its field
+/// types (`Req`, `Resp`) rolls back, materializes those dependencies, and
+/// registers `D#canon` so higher-kinded `Bind<D>` (`let g <- …;`) resolves.
+#[test]
+fn tier2_bind_carrier_demands_field_deps_for_w_canon() {
+    let src = r#"
+fn f() -> FwdTac<Nat> { let g <- fgoal(); fpure(g) }
+inductive FwdTac<A> { FPure(a: A), FAsk(r: FwdReq, k: FwdResp(r) -> FwdTac<A>) }
+inductive FwdReq { FGo }
+fn FwdResp(r: FwdReq) -> Type { match r { FGo => Nat } }
+fn fpure<A>(a: A) -> FwdTac<A> { FPure(a) }
+fn fgoal() -> FwdTac<Nat> { FAsk(FGo, λ x => FPure(x)) }
+fn FwdTac::bind<A, B>(self t: FwdTac<A>, k: A -> FwdTac<B>) -> FwdTac<B> {
+    match t { FPure(a) => k(a), FAsk(r, cont) => FAsk(r, λ x => cont(x).bind(k)) }
+}
+instance Bind<FwdTac> { bind := FwdTac::bind }
+"#;
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    e.elab_module_source("fwd_tac", src)
+        .unwrap_or_else(|err| panic!("forward-referenced tier-2 Bind carrier failed: {err}"));
+}

@@ -1609,6 +1609,8 @@ impl GeneratedDefsMut<'_> {
     /// swallowed by design (see the module header): the emission sites all
     /// fall back to inlining.
     pub(crate) fn register_gen_defs(&mut self, ind: &Rc<Inductive>, span: Span) {
+        let demand_pending =
+            |el: &Elaborator| el.pass.demand.as_ref().is_some_and(|d| d.has_pending());
         if ind.skel.is_none() {
             // Route 1 (design §6): the family function, and the index type's
             // code for the `Π`'s domain. The index type's *devices* are route
@@ -1618,6 +1620,9 @@ impl GeneratedDefsMut<'_> {
                 if let Some(IdxTy::Decl(iind)) = ind.index_ty.as_ref() {
                     let iind = Rc::clone(iind);
                     self.register_idx_code(&iind, span);
+                    if demand_pending(self) {
+                        return;
+                    }
                 }
                 self.register_fam(ind, span);
                 return;
@@ -1627,10 +1632,16 @@ impl GeneratedDefsMut<'_> {
             // instead of writing it out ~21 times per arm
             // ([[wf-field-conversion-cost]], design §10).
             self.register_ty_code(ind, span);
+            if demand_pending(self) {
+                return;
+            }
             // …and, for exactly the declarations that one returns from, the
             // code *function* over the declaration's own telescope
             // (`docs/inductives/per-instantiation-type-codes-design.md` §2).
             self.register_ty_code_fn(ind, span);
+            if demand_pending(self) {
+                return;
+            }
             // …and a record's fields get their projections, which is the one
             // device here that a *user-written* term reaches directly.
             self.register_rec_projs(ind, span);
@@ -1642,6 +1653,9 @@ impl GeneratedDefsMut<'_> {
         if let Some(IdxTy::Decl(iind)) = ind.index_ty.as_ref() {
             let iind = Rc::clone(iind);
             self.register_idx_code(&iind, span);
+            if demand_pending(self) {
+                return;
+            }
         }
         IwfFamilyMut(self).register_iwf_sig(ind, span);
     }

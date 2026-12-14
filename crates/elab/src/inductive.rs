@@ -2189,11 +2189,16 @@ impl InductivesMut<'_> {
         // Tier 2 names its leaf predicate and nothing else
         // (docs/inductives/inductive-tier2-w-lowering.md §13): its lowering is spelled
         // with that definition, and the rest stays inline.
-        // Post-commit best-effort optimization definitions: suspend demand
-        // (mirroring `elab_branch_equations` in `declarations.rs`) so speculative
-        // lowering probes after `semantic_commit_inductive` never roll back the
-        // already-committed inductive or create false cycles (`bounded_list.hthr`).
-        let saved_demand = self.pass.demand.take();
+        // Post-commit best-effort optimization definitions (`D#canon`,
+        // `D#mshape`, `D#tycode`, `D#tycode_fn`, `D#proj`, …): keep demand
+        // active so field types and helpers referenced by `ind` are
+        // materialized before `ind` commits (otherwise `Tac#canon` or
+        // `D#tycode_fn` is silently skipped under demand-first replay or
+        // forward references, breaking higher-kinded carrier matching and
+        // causing cascading `DeclRecord` misses). Any recorded demand aborts
+        // immediately so the demand driver rolls back to its pre-inductive
+        // checkpoint, materializes the dependency, and retries `ind` (where
+        // cached `DeclRecord`s can then replay cleanly).
         if ind.infinitary() {
             self.register_w_canon(&ind, d.span);
         } else if ind.codata {
@@ -2204,7 +2209,9 @@ impl InductivesMut<'_> {
         } else {
             GeneratedDefsMut(self).register_gen_defs(&ind, d.span);
         }
-        self.pass.demand = saved_demand;
+        if self.pass.demand.as_ref().is_some_and(|d| d.has_pending()) {
+            return err("internal: restarting inductive for pending demand", d.span);
+        }
         Ok(())
     }
 }
