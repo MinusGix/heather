@@ -403,7 +403,7 @@ impl ParallelTheoremsMut<'_> {
             }
             Err(e) => {
                 self.pass.decl_visibility.set(prev_vis);
-                if demand_ctx.has_pending() {
+                if demand_ctx.has_pending() || demand_ctx.has_pending_generators() {
                     return StmtDeferOutcome::PendingDemand;
                 }
                 return StmtDeferOutcome::Failed(e);
@@ -1147,7 +1147,7 @@ fn run_one_leaf_theorem(
             .pass
             .demand
             .as_ref()
-            .is_some_and(|d| d.has_pending());
+            .is_some_and(|d| d.has_pending() || (res.is_err() && d.has_pending_generators()));
         let has_pending_derived = !worker.pass.pending_derived.borrow().is_empty();
         let unsealed_body = unsealing.finish();
         let glued_body = gluing.finish();

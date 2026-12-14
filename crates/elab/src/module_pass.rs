@@ -833,7 +833,7 @@ impl ModulePassMut<'_> {
             }
             drop(_item_scope);
 
-            if let Some(need) = demand_ctx.take_pending() {
+            if let Some(need) = demand_ctx.take_pending_after(r.is_err()) {
                 // Drain any in-flight deferred kernel proofs before rolling
                 // back the suspended attempt.
                 if !self.pass.kernel_pool.is_inline()
@@ -2427,7 +2427,7 @@ impl ModulePassMut<'_> {
             }
             drop(_item_scope);
 
-            if let Some(need) = demand_ctx.take_pending() {
+            if let Some(need) = demand_ctx.take_pending_after(r.is_err()) {
                 if !self.pass.kernel_pool.is_inline()
                     && let Some(e) = self.join_kernel_gate()
                 {
@@ -3411,7 +3411,7 @@ impl ModulePassMut<'_> {
             }
             drop(item_scope);
 
-            if let Some(need) = demand_ctx.take_pending() {
+            if let Some(need) = demand_ctx.take_pending_after(r.is_err()) {
                 if !self.pass.kernel_pool.is_inline()
                     && let Some(e) = self.join_kernel_gate()
                 {

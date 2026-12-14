@@ -183,6 +183,10 @@ impl NameLookup<'_> {
                 }
                 NameRes::Found(module)
             }
+            NameRes::NoSuchQualifier(q) => {
+                self.demand_with(|d, active, tac| d.check_prefixed_name(active, name, tac));
+                NameRes::NoSuchQualifier(q)
+            }
             other => other,
         }
     }
