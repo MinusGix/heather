@@ -24,6 +24,34 @@ import sound_write;
 import sound_call_prep;
 
 // ---------------------------------------------------------------------------
+// Pure-Nat arithmetic helpers (kept out of deep proof contexts to avoid
+// `omega` substitution blowups during K0 verification).
+
+theorem scs_add_eq_off(a, b, c, d, e, f, off: Nat, h1: a = c, h2: b = d + 1, h3: c + d = e + f + off): a + b = e + f + (off + 1) { omega(h1, h2, h3) }
+theorem scs_add_eq_1(a, b, c, d: Nat, h1: a = c, h2: b = d + 1): a + b = c + d + 1 { omega(h1, h2) }
+theorem scs_lt_of_lt_eq1(l, x, y: Nat, h1: l < x, h2: y = x + 1): l < y { omega(h1, h2) }
+theorem scs_lt_of_eq1(x, y: Nat, h: y = x + 1): x < y { omega(h) }
+theorem scs_add_zero(x: Nat): x + 0 = x { omega() }
+theorem scs_lt_of_lt_le(a, b, c: Nat, h1: a < b, h2: b <= c): a < c { omega(h1, h2) }
+theorem scs_add_succ_eq(a, b, j: Nat, h: a = b + 1): a + j = b + Succ(j) { omega(h) }
+theorem scs_add_succ_eq_sym(a, b, j: Nat, h: a = b + 1): b + Succ(j) = a + j { omega(h) }
+theorem scs_lt_of_succ_le(a, b: Nat, h: a + 1 <= b): a < b { omega(h) }
+theorem scs_le_of_not_succ_le(a, b: Nat, h: ¬(a + 1 <= b)): b <= a { omega(h) }
+theorem scs_zero_lt_succ(m: Nat): 0 < Succ(m) { omega() }
+theorem scs_succ_lt_succ(a, b: Nat, h: a < b): Succ(a) < Succ(b) { omega(h) }
+theorem scs_succ_le_of_lt(a, b: Nat, h: a < b): a + 1 <= b { omega(h) }
+theorem scs_lt_succ_of_le(a, b: Nat, h: b <= a): b < a + 1 { omega(h) }
+theorem scs_lt_of_eq_add1(x, a, b: Nat, h: x = a + b): x < a + (b + 1) { omega(h) }
+theorem scs_lt_add1_r(x, a, b: Nat, h: x < a + b): x < a + (b + 1) { omega(h) }
+theorem scs_le_of_eq(x, y: Nat, h: x = y): y <= x { omega(h) }
+theorem scs_add_assoc1(a, b: Nat): a + (b + 1) = a + b + 1 { omega() }
+theorem scs_le_of_le_eq1(a, b, c: Nat, h1: b <= c, h2: b = a + 1): a <= c { omega(h1, h2) }
+theorem scs_false_of_lt_eq(a, b: Nat, h1: a < b, h2: a = b): False { omega(h1, h2) }
+theorem scs_false_of_le_eq1_eq(a, b, c: Nat, h1: b <= c, h2: b = a + 1, h3: c = a): False { omega(h1, h2, h3) }
+theorem scs_lt_of_le_lt(a, b, c: Nat, h1: a <= b, h2: b < c): a < c { omega(h1, h2) }
+theorem scs_lt_of_lt_eq0_eq1(k, x, y: Nat, h1: k < x + 0, h2: y = x + 1): k < y { omega(h1, h2) }
+
+// ---------------------------------------------------------------------------
 // Section 1: `push_all`, `take_n`, `Written`/`backs`, `Cell::results`,
 //            `Views`/`OwnedApart`/`Coded`, `subst_steps_agree`, and
 //            `puts_sub_or_apart_absorb`
@@ -1836,15 +1864,15 @@ theorem cst_results_spec(tys: Nat → Type, strs: Strs(tys), s0: CSt, sig: Sig, 
             have sm_fr = step1.right.right.right.right.right.right.right.right.left;
             have sm_v_inc = step1.right.right.right.right.right.right.right.right.right.left;
             have sm_v_el = step1.right.right.right.right.right.right.right.right.right.right;
-            have sm_off: (sm.na + sm.nd = s0.na + s0.nd + (off + 1)) = { omega(sm_na, sm_nd, s_off) };
+            have sm_off: (sm.na + sm.nd = s0.na + s0.nd + (off + 1)) = scs_add_eq_off(sm.na, sm.nd, s1.na, s1.nd, s0.na, s0.nd, off, sm_na, sm_nd, s_off);
             have ih_pair = cst_results_spec(tys, strs, s0, sig, xs, xs_len, rest, off + 1, sm, s2, sm_al, sm_off, hok_r, hrest);
             let sp = ih_pair.right;
-            have eq_base: (sm.na + sm.nd = s1.na + s1.nd + 1) = { omega(sm_na, sm_nd) };
+            have eq_base: (sm.na + sm.nd = s1.na + s1.nd + 1) = scs_add_eq_1(sm.na, sm.nd, s1.na, s1.nd, sm_na, sm_nd);
             have vold_02: ((l: Nat) → l < s1.na + s1.nd → s2.var(l) = s1.var(l)) = λ l lt =>
-                trans(sp.var_old(l, { omega(lt, eq_base) }), sm_vold(l, lt));
-            have vnew_02: (s2.var(s1.na + s1.nd) = sm.var(s1.na + s1.nd)) = sp.var_old(s1.na + s1.nd, { omega(eq_base) });
+                trans(sp.var_old(l, scs_lt_of_lt_eq1(l, s1.na + s1.nd, sm.na + sm.nd, lt, eq_base)), sm_vold(l, lt));
+            have vnew_02: (s2.var(s1.na + s1.nd) = sm.var(s1.na + s1.nd)) = sp.var_old(s1.na + s1.nd, scs_lt_of_eq1(s1.na + s1.nd, sm.na + sm.nd, eq_base));
             have rra0_lift: ResultRoleAt(tys, strs, s0, s2, sig, xs, s1.na + s1.nd, s1.nobj, s2.nobj, 0, rh) = {
-                have eq0: (s1.na + s1.nd + 0 = s1.na + s1.nd) = { omega };
+                have eq0: (s1.na + s1.nd + 0 = s1.na + s1.nd) = scs_add_zero(s1.na + s1.nd);
                 have eq_v0: (s2.var(s1.na + s1.nd + 0) = sm.var(s1.na + s1.nd + 0)) =
                     j(sym(eq0), λ k _ => s2.var(k) = sm.var(k), vnew_02);
                 have eq_r0: (s2.role(s1.na + s1.nd + 0) = sm.role(s1.na + s1.nd + 0)) = cong_fn(λ (cv: CVar) => cv.role, eq_v0);
@@ -1866,7 +1894,7 @@ theorem cst_results_spec(tys: Nat → Type, strs: Strs(tys), s0: CSt, sig: Sig, 
                         match b as λ _ => Type { True => s2.role(s1.na + s1.nd + 0) = KPlain, False => Exists<Nat>(λ o => (s1.nobj <= o) ∧ (o < s2.nobj) ∧ (s2.role(s1.na + s1.nd + 0) = KHold(o, AcOwn))) }
                     {
                         True => λ h0 => trans(eq_r0, h0),
-                        False => λ ex => Exists(ex.witness, ⟨ex.proof.left, ⟨{ let hlt = ex.proof.right.left; let hle = sp.nobj_le; omega(hlt, hle) }, trans(eq_r0, ex.proof.right.right)⟩⟩),
+                        False => λ ex => Exists(ex.witness, ⟨ex.proof.left, ⟨scs_lt_of_lt_le(ex.witness, sm.nobj, s2.nobj, ex.proof.right.left, sp.nobj_le), trans(eq_r0, ex.proof.right.right)⟩⟩),
                     },
                     OParam(_) => λ hp => ⟨hp.left, Exists(hp.right.witness, Exists(hp.right.proof.witness, Exists(hp.right.proof.proof.witness,
                         ⟨hp.right.proof.proof.proof.left, ⟨hp.right.proof.proof.proof.right.left, ⟨hp.right.proof.proof.proof.right.right.left, trans(eq_r0, hp.right.proof.proof.proof.right.right.right)⟩⟩⟩)))⟩,
@@ -1878,7 +1906,7 @@ theorem cst_results_spec(tys: Nat → Type, strs: Strs(tys), s0: CSt, sig: Sig, 
                         ⟨hv.left, Exists(x, Exists(l, Exists(at, ⟨p0.left, ⟨p0.right.left, ⟨p0.right.right.left,
                             ⟨λ k mk => {
                                 have pk = p0.right.right.right.left(k, mk);
-                                ⟨pk.left, trans(cong_fn(λ (cv: CVar) => cv.role, sp.var_old(k, { let hk = pk.left; omega(hk, eq_base) })), pk.right)⟩
+                                ⟨pk.left, trans(cong_fn(λ (cv: CVar) => cv.role, sp.var_old(k, scs_lt_of_lt_eq0_eq1(k, s1.na + s1.nd, sm.na + sm.nd, pk.left, eq_base))), pk.right)⟩
                             },
                             ⟨p0.right.right.right.right.left,
                             ⟨λ ep => trans(eq_r0, p0.right.right.right.right.right.left(ep)),
@@ -1893,7 +1921,7 @@ theorem cst_results_spec(tys: Nat → Type, strs: Strs(tys), s0: CSt, sig: Sig, 
                 ResultRoleAt(tys, strs, s0, s2, sig, xs, s1.na + s1.nd, s1.nobj, s2.nobj, Succ(j1), r)) =
                 λ j1 r hr => {
                     have rk = sp.res_at(j1, r, hr);
-                    have eq_idx: (sm.na + sm.nd + j1 = s1.na + s1.nd + Succ(j1)) = { omega(eq_base) };
+                    have eq_idx: (sm.na + sm.nd + j1 = s1.na + s1.nd + Succ(j1)) = scs_add_succ_eq(sm.na + sm.nd, s1.na + s1.nd, j1, eq_base);
                     have rk1 = j(eq_idx, λ k _ =>
                         ((s2.var(k)).code = r.code) ∧
                         match r.origin as λ _ => Type {
@@ -1928,7 +1956,7 @@ theorem cst_results_spec(tys: Nat → Type, strs: Strs(tys), s0: CSt, sig: Sig, 
             ⟨ih_pair.left,
              ResultsSpec(
                 na := trans(sp.na, sm_na),
-                nd := trans(sp.nd, { let n = s1.nd; let m = rest.len(); omega(sm_nd) }),
+                nd := trans(sp.nd, scs_add_succ_eq(sm.nd, s1.nd, rest.len(), sm_nd)),
                 nobj_le := nat_le_trans(s1.nobj, sm.nobj, s2.nobj, sm_nobj, sp.nobj_le),
                 non_fresh := trans(sp.non_fresh, sm_nf),
                 wrote := trans(sp.wrote, sm_wr),
@@ -1945,19 +1973,19 @@ theorem cst_results_spec(tys: Nat → Type, strs: Strs(tys), s0: CSt, sig: Sig, 
                         (s2.role(s1.na + s1.nd + (match c { True => 0, False => Succ(sp.fresh_idx(o)) })) = KHold(o, AcOwn)))
                 {
                     True => λ et => {
-                        have ltm: (o < sm.nobj) = { have le = Nat::le_of_leb(o + 1, sm.nobj, et); omega(le) };
+                        have ltm: (o < sm.nobj) = scs_lt_of_succ_le(o, sm.nobj, Nat::le_of_leb(o + 1, sm.nobj, et));
                         have fm = sm_fr(o, ge, ltm);
-                        have eq0: (s1.na + s1.nd + 0 = s1.na + s1.nd) = { omega };
+                        have eq0: (s1.na + s1.nd + 0 = s1.na + s1.nd) = scs_add_zero(s1.na + s1.nd);
                         have eq_rh: (rh = Result(rh.code, OFresh)) = match rh as λ r0 => r0.origin = OFresh → r0 = Result(r0.code, OFresh) { Result(_, _) => λ eo => cong_fn(λ org => Result(rh.code, org), eo) }(fm.right.left);
-                        ⟨{ let m = rest.len(); have r: (0 < Succ(m)) = { omega }; r },
+                        ⟨scs_zero_lt_succ(rest.len()),
                          Exists(rh.code, ⟨cong_fn(Some, eq_rh), ⟨fm.right.right.left,
                             trans(cong_fn(λ k => s2.role(k), eq0), trans(cong_fn(λ (cv: CVar) => cv.role, vnew_02), fm.right.right.right))⟩⟩)⟩
                     },
                     False => λ ef => {
-                        have gem: (sm.nobj <= o) = { have nle = Nat::not_le_of_leb(o + 1, sm.nobj, ef); omega(nle) };
+                        have gem: (sm.nobj <= o) = scs_le_of_not_succ_le(o, sm.nobj, Nat::not_le_of_leb(o + 1, sm.nobj, ef));
                         have fo = sp.fresh_of(o, gem, lt);
-                        have eq_idx: (s1.na + s1.nd + Succ(sp.fresh_idx(o)) = sm.na + sm.nd + sp.fresh_idx(o)) = { omega(eq_base) };
-                        ⟨{ let fi = sp.fresh_idx(o); have hlt: (fi < rest.len()) = fo.left; have res: (Succ(fi) < Succ(rest.len())) = { omega(hlt) }; res },
+                        have eq_idx: (s1.na + s1.nd + Succ(sp.fresh_idx(o)) = sm.na + sm.nd + sp.fresh_idx(o)) = scs_add_succ_eq_sym(sm.na + sm.nd, s1.na + s1.nd, sp.fresh_idx(o), eq_base);
+                        ⟨scs_succ_lt_succ(sp.fresh_idx(o), rest.len(), fo.left),
                          Exists(fo.right.witness, ⟨fo.right.proof.left, ⟨fo.right.proof.right.left,
                             trans(cong_fn(λ k => s2.role(k), eq_idx), fo.right.proof.right.right)⟩⟩)⟩
                     },
@@ -1967,7 +1995,7 @@ theorem cst_results_spec(tys: Nat → Type, strs: Strs(tys), s0: CSt, sig: Sig, 
                 {
                     Zero => λ h0 erh => {
                         have eq_rh = Option::some_inj(rh, Result(c, OFresh), h0);
-                        have eq0: (s1.na + s1.nd + 0 = s1.na + s1.nd) = { omega };
+                        have eq0: (s1.na + s1.nd + 0 = s1.na + s1.nd) = scs_add_zero(s1.na + s1.nd);
                         have erh_m: (sm.role(s1.na + s1.nd + 0) = KHold(o, AcOwn)) =
                             trans(sym(cong_fn(λ (cv: CVar) => cv.role, j(sym(eq0), λ k _ => s2.var(k) = sm.var(k), vnew_02))), erh);
                         have rra_m = j(eq_rh, λ r0 _ => ResultRoleAt(tys, strs, s0, sm, sig, xs, s1.na + s1.nd, s1.nobj, sm.nobj, 0, r0), sm_rra);
@@ -1981,11 +2009,11 @@ theorem cst_results_spec(tys: Nat → Type, strs: Strs(tys), s0: CSt, sig: Sig, 
                                 j(eq_o, λ q _ => q < sm.nobj, ex.proof.right.left)
                             },
                         }(rra_m.right);
-                        have leb_t: ((o + 1).leb(sm.nobj) = True) = Nat::leb_true(o + 1, sm.nobj, { omega(lt_sm) });
+                        have leb_t: ((o + 1).leb(sm.nobj) = True) = Nat::leb_true(o + 1, sm.nobj, scs_succ_le_of_lt(o, sm.nobj, lt_sm));
                         j(sym(leb_t), λ b _ => 0 = match b { True => 0, False => Succ(sp.fresh_idx(o)) }, refl)
                     },
                     Succ(j1) => λ h1 erh => {
-                        have eq_idx: (sm.na + sm.nd + j1 = s1.na + s1.nd + Succ(j1)) = { omega(eq_base) };
+                        have eq_idx: (sm.na + sm.nd + j1 = s1.na + s1.nd + Succ(j1)) = scs_add_succ_eq(sm.na + sm.nd, s1.na + s1.nd, j1, eq_base);
                         have erh_m: (s2.role(sm.na + sm.nd + j1) = KHold(o, AcOwn)) = j(sym(eq_idx), λ k _ => s2.role(k) = KHold(o, AcOwn), erh);
                         have rk = sp.res_at(j1, Result(c, OFresh), h1);
                         have ge_sm: (sm.nobj <= o) = match Shape::plain(tys, strs, c) as λ b =>
@@ -1998,7 +2026,7 @@ theorem cst_results_spec(tys: Nat → Type, strs: Strs(tys), s0: CSt, sig: Sig, 
                                 j(eq_o, λ q _ => sm.nobj <= q, ex.proof.left)
                             },
                         }(rk.right);
-                        have leb_f: ((o + 1).leb(sm.nobj) = False) = Nat::leb_false(o + 1, sm.nobj, { omega(ge_sm) });
+                        have leb_f: ((o + 1).leb(sm.nobj) = False) = Nat::leb_false(o + 1, sm.nobj, scs_lt_succ_of_le(o, sm.nobj, ge_sm));
                         j(sym(leb_f), λ b _ => Succ(j1) = match b { True => 0, False => Succ(sp.fresh_idx(o)) },
                             cong_fn(λ n => Succ(n), sp.fresh_idx_eq(j1, o, c, h1, erh_m)))
                     },
@@ -2015,15 +2043,15 @@ theorem cst_results_spec(tys: Nat → Type, strs: Strs(tys), s0: CSt, sig: Sig, 
                             let l = ex_v.proof.proof.proof.proof.witness;
                             let pl = ex_v.proof.proof.proof.proof.proof.witness;
                             let q = ex_v.proof.proof.proof.proof.proof.proof;
-                            have eq0: (s1.na + s1.nd + 0 = s1.na + s1.nd) = { omega };
+                            have eq0: (s1.na + s1.nd + 0 = s1.na + s1.nd) = scs_add_zero(s1.na + s1.nd);
                             have eq_rh: (rh = Result(rh.code, OView(i, steps))) = match rh as λ r0 => r0.origin = OView(i, steps) → r0 = Result(r0.code, OView(i, steps)) { Result(_, _) => λ eo => cong_fn(λ org => Result(rh.code, org), eo) }(q.left);
                             Inr(Exists(0, Exists(i, Exists(steps, Exists(at, Exists(x, Exists(l, Exists(pl,
-                                ⟨{ let m = rest.len(); have r: (0 < Succ(m)) = { omega }; r }, ⟨Exists(rh.code, cong_fn(Some, eq_rh)),
+                                ⟨scs_zero_lt_succ(rest.len()), ⟨Exists(rh.code, cong_fn(Some, eq_rh)),
                                 ⟨q.right.left, ⟨q.right.right.left, ⟨q.right.right.right.left, ⟨q.right.right.right.right.left, ⟨q.right.right.right.right.right.left,
                                 ⟨q.right.right.right.right.right.right.left,
                                 ⟨λ k mk => {
                                     have pk = q.right.right.right.right.right.right.right.left(k, mk);
-                                    ⟨j(sym(eq0), λ n0 _ => k < n0, pk.left), trans(cong_fn(λ (cv: CVar) => cv.role, sp.var_old(k, { let hk = pk.left; omega(hk, eq_base) })), pk.right)⟩
+                                    ⟨j(sym(eq0), λ n0 _ => k < n0, pk.left), trans(cong_fn(λ (cv: CVar) => cv.role, sp.var_old(k, scs_lt_of_lt_eq1(k, s1.na + s1.nd, sm.na + sm.nd, pk.left, eq_base))), pk.right)⟩
                                 },
                                  j(sym(eq0), λ n0 _ => ev = VEnt(n0, pl.obj, pl.at, Reading, l, at, True), q.right.right.right.right.right.right.right.right)⟩⟩⟩⟩⟩⟩⟩⟩⟩))))))))
                         },
@@ -2037,9 +2065,9 @@ theorem cst_results_spec(tys: Nat → Type, strs: Strs(tys), s0: CSt, sig: Sig, 
                         let l = ex_v.proof.proof.proof.proof.proof.witness;
                         let pl = ex_v.proof.proof.proof.proof.proof.proof.witness;
                         let q = ex_v.proof.proof.proof.proof.proof.proof.proof;
-                        have eq_idx: (sm.na + sm.nd + j1 = s1.na + s1.nd + Succ(j1)) = { omega(eq_base) };
+                        have eq_idx: (sm.na + sm.nd + j1 = s1.na + s1.nd + Succ(j1)) = scs_add_succ_eq(sm.na + sm.nd, s1.na + s1.nd, j1, eq_base);
                         Inr(Exists(Succ(j1), Exists(i, Exists(steps, Exists(at, Exists(x, Exists(l, Exists(pl,
-                            ⟨{ let hlt = q.left; omega(hlt) }, ⟨q.right.left, ⟨q.right.right.left, ⟨q.right.right.right.left, ⟨q.right.right.right.right.left,
+                            ⟨scs_succ_lt_succ(j1, rest.len(), q.left), ⟨q.right.left, ⟨q.right.right.left, ⟨q.right.right.right.left, ⟨q.right.right.right.right.left,
                             ⟨q.right.right.right.right.right.left, ⟨q.right.right.right.right.right.right.left, ⟨q.right.right.right.right.right.right.right.left,
                             ⟨λ k mk => { have pk = q.right.right.right.right.right.right.right.right.left(k, mk); ⟨j(eq_idx, λ n0 _ => k < n0, pk.left), pk.right⟩ },
                              j(eq_idx, λ n0 _ => ev = VEnt(n0, pl.obj, pl.at, Reading, l, at, True), q.right.right.right.right.right.right.right.right.right)⟩⟩⟩⟩⟩⟩⟩⟩⟩))))))))
@@ -2216,16 +2244,16 @@ theorem cst_slots_spec(s0: CSt, sig: Sig, xs: List<Var>, ws: List<Nat>):
             have sm_v_el = step1.right.right.right.right.right.right.right.right.right;
             have ih_pair = cst_slots_spec(s0, sig, xs, rest, sm, s3, step1.left, ex_m.proof.right);
             let sp = ih_pair.right;
-            have eq_base: (sm.na + sm.nd = s2.na + s2.nd + 1) = { omega(sm_na, sm_nd) };
-            have vnew_03: (s3.var(s2.na + s2.nd) = sm.var(s2.na + s2.nd)) = sp.var_old(s2.na + s2.nd, { omega(eq_base) });
+            have eq_base: (sm.na + sm.nd = s2.na + s2.nd + 1) = scs_add_eq_1(sm.na, sm.nd, s2.na, s2.nd, sm_na, sm_nd);
+            have vnew_03: (s3.var(s2.na + s2.nd) = sm.var(s2.na + s2.nd)) = sp.var_old(s2.na + s2.nd, scs_lt_of_eq1(s2.na + s2.nd, sm.na + sm.nd, eq_base));
             ⟨ih_pair.left,
              SlotsSpec(
                 na := trans(sp.na, sm_na),
-                nd := trans(sp.nd, { let n = s2.nd; let m = rest.len(); omega(sm_nd) }),
+                nd := trans(sp.nd, scs_add_succ_eq(sm.nd, s2.nd, rest.len(), sm_nd)),
                 nobj := trans(sp.nobj, sm_no),
                 non_fresh := trans(sp.non_fresh, sm_nf),
                 wrote := trans(sp.wrote, sm_wr),
-                var_old := λ k ltk => trans(sp.var_old(k, { omega(ltk, eq_base) }), sm_vold(k, ltk)),
+                var_old := λ k ltk => trans(sp.var_old(k, scs_lt_of_lt_eq1(k, s2.na + s2.nd, sm.na + sm.nd, ltk, eq_base)), sm_vold(k, ltk)),
                 slot_at := λ t i => match t as λ t0 => (Cons(ih_i, rest)).nth(t0) = Some(i) → SlotRoleAt(s0, s3, sig, xs, s2.na + s2.nd, t0, i) {
                     Zero => λ h0 => {
                         have eq_i = Option::some_inj(ih_i, i, h0);
@@ -2245,7 +2273,7 @@ theorem cst_slots_spec(s0: CSt, sig: Sig, xs: List<Var>, ws: List<Nat>):
                         j(eq_i, λ i0 _ => SlotRoleAt(s0, s3, sig, xs, s2.na + s2.nd, 0, i0), sra_lift)
                     },
                     Succ(t1) => λ h1 => {
-                        have eq_idx: (sm.na + sm.nd + t1 = s2.na + s2.nd + Succ(t1)) = { omega(eq_base) };
+                        have eq_idx: (sm.na + sm.nd + t1 = s2.na + s2.nd + Succ(t1)) = scs_add_succ_eq(sm.na + sm.nd, s2.na + s2.nd, t1, eq_base);
                         have st = sp.slot_at(t1, i, h1);
                         j(eq_idx, λ k _ =>
                             ((s3.var(k)).code = (sig.params.nth(i).unwrap_or(Param(SWord(WNat), ByRead))).code) ∧
@@ -2272,7 +2300,7 @@ theorem cst_slots_spec(s0: CSt, sig: Sig, xs: List<Var>, ws: List<Nat>):
                         let l0 = ex_v.proof.proof.proof.witness;
                         let pl = ex_v.proof.proof.proof.proof.witness;
                         let q = ex_v.proof.proof.proof.proof.proof;
-                        have eq_idx: (sm.na + sm.nd + t1 = s2.na + s2.nd + Succ(t1)) = { omega(eq_base) };
+                        have eq_idx: (sm.na + sm.nd + t1 = s2.na + s2.nd + Succ(t1)) = scs_add_succ_eq(sm.na + sm.nd, s2.na + s2.nd, t1, eq_base);
                         Inr(Exists(Succ(t1), Exists(i, Exists(x0, Exists(l0, Exists(pl,
                             ⟨q.left, ⟨q.right.left, ⟨q.right.right.left, ⟨q.right.right.right.left, ⟨q.right.right.right.right.left, ⟨q.right.right.right.right.right.left,
                              j(eq_idx, λ n0 _ => ev = VEnt(n0, pl.obj, pl.at, Writing, l0, Nil, False), q.right.right.right.right.right.right)⟩⟩⟩⟩⟩⟩))))))
@@ -2490,19 +2518,19 @@ theorem cst_slots_ents(s0: CSt, sig: Sig, xs: List<Var>, ws: List<Nat>):
                     ((ev: VEnt) → Mem(ev, st.views) → ev.lvl < st.na + st.nd) ∧
                     Exists<List<VEnt>>(λ nw1 => (st.views = nw1 ++ s2.views) ∧ ((ev: VEnt) → Mem(ev, nw1) → s2.na + s2.nd <= ev.lvl)) ∧
                     (¬(s0.role(l) = KPlain) → st.ents(s2.na + s2.nd) = new_vs),
-                    ⟨{ let a = s2.na; let d = s2.nd; omega },
+                    ⟨scs_add_assoc1(s2.na, s2.nd),
                     ⟨λ ev mev => match list_mem_app_elim(ev, new_vs, s2.views, mev) {
                         Inl(mn) => {
                             have ep = list_mem_map_inv(λ (p0: Pl) => VEnt(s2.next(), p0.obj, p0.at, Writing, l, Nil, False), ev, s0.places(l, Nil), mn);
                             have el: (ev.lvl = s2.na + s2.nd) = cong_fn(λ (z: VEnt) => z.lvl, sym(ep.proof.right));
-                            omega(el)
+                            scs_lt_of_eq_add1(ev.lvl, s2.na, s2.nd, el)
                         },
-                        Inr(mo) => { have hlt = vlt2(ev, mo); omega(hlt) },
+                        Inr(mo) => scs_lt_add1_r(ev.lvl, s2.na, s2.nd, vlt2(ev, mo)),
                     },
                     ⟨Exists(new_vs, ⟨refl, λ ev mev => {
                         have ep = list_mem_map_inv(λ (p0: Pl) => VEnt(s2.next(), p0.obj, p0.at, Writing, l, Nil, False), ev, s0.places(l, Nil), mev);
                         have el: (ev.lvl = s2.na + s2.nd) = cong_fn(λ (z: VEnt) => z.lvl, sym(ep.proof.right));
-                        omega(el)
+                        scs_le_of_eq(ev.lvl, s2.na + s2.nd, el)
                     }⟩),
                      λ _ => {
                         have all_t: (new_vs.filter(λ z => z.lvl.same(s2.na + s2.nd)) = new_vs) =
@@ -2513,7 +2541,7 @@ theorem cst_slots_ents(s0: CSt, sig: Sig, xs: List<Var>, ws: List<Nat>):
                             });
                         have all_f: (s2.views.filter(λ z => z.lvl.same(s2.na + s2.nd)) = Nil) =
                             list_filter_false_all(s2.views, λ z => z.lvl.same(s2.na + s2.nd), λ z mz =>
-                                nat_same_ne(z.lvl, s2.na + s2.nd, λ eqz => { have hlt = vlt2(z, mz); omega(hlt, eqz) }));
+                                nat_same_ne(z.lvl, s2.na + s2.nd, λ eqz => scs_false_of_lt_eq(z.lvl, s2.na + s2.nd, vlt2(z, mz), eqz)));
                         trans(list_filter_app(new_vs, s2.views, λ z => z.lvl.same(s2.na + s2.nd)),
                             trans(cong_fn(λ xs0 => xs0 ++ s2.views.filter(λ z => z.lvl.same(s2.na + s2.nd)), all_t),
                                 trans(cong_fn(λ ys0 => new_vs ++ ys0, all_f), new_vs.append_nil())))
@@ -2534,8 +2562,8 @@ theorem cst_slots_ents(s0: CSt, sig: Sig, xs: List<Var>, ws: List<Nat>):
                         ((ev: VEnt) → Mem(ev, st.views) → ev.lvl < st.na + st.nd) ∧
                         Exists<List<VEnt>>(λ nw1 => (st.views = nw1 ++ s2.views) ∧ ((ev: VEnt) → Mem(ev, nw1) → s2.na + s2.nd <= ev.lvl)) ∧
                         (¬(s0.role(l) = KPlain) → st.ents(s2.na + s2.nd) = new_vs),
-                        ⟨{ let a = s2.na; let d = s2.nd; omega },
-                        ⟨λ ev mev => { have hlt = vlt2(ev, mev); omega(hlt) },
+                        ⟨scs_add_assoc1(s2.na, s2.nd),
+                        ⟨λ ev mev => scs_lt_add1_r(ev.lvl, s2.na, s2.nd, vlt2(ev, mev)),
                         ⟨Exists(Nil<VEnt>, ⟨refl, λ _ no => false_elim(no)⟩), λ npl => false_elim(npl(ep))⟩⟩⟩)
                 },
                 KHold(_, _) => λ eh h1 => vb(λ ep => absurd(trans(sym(eh), ep)), h1),
@@ -2548,7 +2576,7 @@ theorem cst_slots_ents(s0: CSt, sig: Sig, xs: List<Var>, ws: List<Nat>):
             ⟨Exists(nw2_ex.witness ++ nw1_ex.witness,
                 ⟨trans(nw2_ex.proof.left, trans(cong_fn(λ vs => nw2_ex.witness ++ vs, nw1_ex.proof.left), sym(nw2_ex.witness.append_assoc(nw1_ex.witness, s2.views)))),
                  λ ev mev => match list_mem_app_elim(ev, nw2_ex.witness, nw1_ex.witness, mev) {
-                    Inl(m2) => { have hge = nw2_ex.proof.right(ev, m2); omega(hge, eq_base) },
+                    Inl(m2) => scs_le_of_le_eq1(s2.na + s2.nd, sm.na + sm.nd, ev.lvl, nw2_ex.proof.right(ev, m2), eq_base),
                     Inr(m1) => nw1_ex.proof.right(ev, m1),
                  }⟩),
              λ t i => match t as λ t0 => (Cons(ih_i, rest)).nth(t0) = Some(i) → (x0: Var) → xs.nth(i) = Some(x0) → (l0: Nat) → s0.lvl(x0) = Some(l0) →
@@ -2559,10 +2587,10 @@ theorem cst_slots_ents(s0: CSt, sig: Sig, xs: List<Var>, ws: List<Nat>):
                     have eq_i = Option::some_inj(ih_i, i, h0);
                     have eq_x: (x = x0) = Option::some_inj(x, x0, trans(sym(ex_x.proof.left), trans(cong_fn(λ q => xs.nth(q), eq_i), hx0)));
                     have eq_l: (l = l0) = Option::some_inj(l, l0, trans(sym(ex_x.proof.right), trans(cong_fn(λ z => s0.lvl(z), eq_x), hl0)));
-                    have eq0: (s2.na + s2.nd + 0 = s2.na + s2.nd) = { omega };
+                    have eq0: (s2.na + s2.nd + 0 = s2.na + s2.nd) = scs_add_zero(s2.na + s2.nd);
                     have f_nw2: (nw2_ex.witness.filter(λ z => z.lvl.same(s2.na + s2.nd)) = Nil) =
                         list_filter_false_all(nw2_ex.witness, λ z => z.lvl.same(s2.na + s2.nd), λ z mz =>
-                            nat_same_ne(z.lvl, s2.na + s2.nd, λ eqz => { have hge = nw2_ex.proof.right(z, mz); omega(hge, eq_base, eqz) }));
+                            nat_same_ne(z.lvl, s2.na + s2.nd, λ eqz => scs_false_of_le_eq1_eq(s2.na + s2.nd, sm.na + sm.nd, z.lvl, nw2_ex.proof.right(z, mz), eq_base, eqz)));
                     have s3_e: (s3.ents(s2.na + s2.nd) = sm.ents(s2.na + s2.nd)) =
                         trans(cong_fn(λ vs => vs.filter(λ z => z.lvl.same(s2.na + s2.nd)), nw2_ex.proof.left),
                             trans(list_filter_app(nw2_ex.witness, sm.views, λ z => z.lvl.same(s2.na + s2.nd)),
@@ -2710,7 +2738,7 @@ theorem cst_anc_of_old_ents(s0, s3: CSt, wf0: CStWf(s0),
             True => refl,
             False => {
                 have ok = wf0.view_ok(ev, mv);
-                have par_lt: (ev.par < s0.na + s0.nd) = { have h1 = ok.left; have h2 = ok.right.right.right.left; omega(h1, h2) };
+                have par_lt: (ev.par < s0.na + s0.nd) = scs_lt_of_le_lt(ev.par, ev.lvl, s0.na + s0.nd, ok.right.right.right.left, ok.left);
                 cong_fn(λ xs => Cons(ev.par, xs),
                     trans(cong_fn(λ ps => ps.foldr(λ (pe: VEnt) (acc: List<Nat>) => s3.anc_of(pe, f1) ++ acc, Nil<Nat>), ents_eq(ev.par, par_lt)),
                         list_foldr_cong(s0.ents(ev.par), λ pe acc => s3.anc_of(pe, f1) ++ acc, λ pe acc => s0.anc_of(pe, f1) ++ acc, Nil<Nat>,

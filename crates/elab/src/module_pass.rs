@@ -1545,6 +1545,7 @@ impl ModulePassMut<'_> {
                                 rec.base_psi_len,
                                 &rec.extension,
                                 &rec.sealed,
+                                &rec.export_proofs,
                                 &rec.opened_deps,
                                 &rec.glued_deps,
                                 &rec.events,
@@ -1571,6 +1572,7 @@ impl ModulePassMut<'_> {
                                 rec.base_psi_len,
                                 &rec.extension,
                                 &rec.sealed,
+                                &rec.export_proofs,
                                 &rec.opened_deps,
                                 &rec.glued_deps,
                                 &rec.events,
@@ -2138,6 +2140,8 @@ impl ModulePassMut<'_> {
                             .unwrap_or_default();
                         let static_fp =
                             self.item_static_fingerprint(&canon_names[mod_idx], src_key);
+                        let (export_proofs, export_proofs_captured) =
+                            self.collect_export_proofs_since(psi_mark);
                         recorded_decls.push(DeclRecord::capture(
                             canon_names[mod_idx].clone(),
                             name.clone(),
@@ -2146,6 +2150,8 @@ impl ModulePassMut<'_> {
                             psi_mark,
                             extension,
                             sealed,
+                            export_proofs,
+                            export_proofs_captured,
                             opened_deps,
                             glued_deps,
                             events,
@@ -2266,6 +2272,8 @@ impl ModulePassMut<'_> {
                         let src_key = item_slice_src.clone().unwrap_or_default();
                         let static_fp =
                             self.item_static_fingerprint(&canon_names[mod_idx], &src_key);
+                        let (export_proofs, export_proofs_captured) =
+                            self.collect_export_proofs_since(psi_mark);
                         recorded_decls.push(DeclRecord::capture(
                             canon_names[mod_idx].clone(),
                             name.clone(),
@@ -2274,6 +2282,8 @@ impl ModulePassMut<'_> {
                             psi_mark,
                             extension,
                             sealed,
+                            export_proofs,
+                            export_proofs_captured,
                             opened_deps,
                             mapped_glued,
                             events,
@@ -2368,6 +2378,8 @@ impl ModulePassMut<'_> {
                             let static_fp =
                                 self.item_static_fingerprint(&canon_names[mod_idx], &src_key);
                             job.record_idx = Some(recorded_decls.len());
+                            let (export_proofs, export_proofs_captured) =
+                                self.collect_export_proofs_since(psi_mark);
                             recorded_decls.push(DeclRecord::capture(
                                 canon_names[mod_idx].clone(),
                                 name.clone(),
@@ -2376,6 +2388,8 @@ impl ModulePassMut<'_> {
                                 psi_mark,
                                 extension,
                                 sealed,
+                                export_proofs,
+                                export_proofs_captured,
                                 opened_deps,
                                 glued_deps,
                                 events,
@@ -2541,6 +2555,8 @@ impl ModulePassMut<'_> {
                     .unwrap_or_default();
                 let src_key = item_slice_src.clone().unwrap_or_default();
                 let static_fp = self.item_static_fingerprint(&canon_names[mod_idx], &src_key);
+                let (export_proofs, export_proofs_captured) =
+                    self.collect_export_proofs_since(psi_mark);
                 recorded_decls.push(DeclRecord::capture(
                     canon_names[mod_idx].clone(),
                     name.clone(),
@@ -2549,6 +2565,8 @@ impl ModulePassMut<'_> {
                     psi_mark,
                     extension,
                     sealed,
+                    export_proofs,
+                    export_proofs_captured,
                     opened_deps,
                     glued_deps,
                     events,

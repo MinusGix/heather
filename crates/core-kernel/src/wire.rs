@@ -12,10 +12,10 @@
 //! Every child index in `n` line `i` must be `< i`, guaranteeing acyclicity
 //! and O(N) non-recursive decoding with full DAG sharing preserved.
 
-use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::expr::{Decl, Expr, Node, rc};
+use crate::hash::{FastMap, FastSet};
 use crate::subst::{for_each_child, map_children};
 
 /// Maximum AST depth accepted by `decode` so untrusted `.k0` inputs cannot
@@ -45,14 +45,14 @@ impl std::fmt::Display for WireError {
 /// structural hash-consing across all declarations.
 pub fn encode(decls: &[Decl]) -> String {
     let mut out = String::from("k0 1\n");
-    let mut ptr_intern: HashMap<usize, u32> = HashMap::new();
-    let mut struct_intern: HashMap<String, u32> = HashMap::new();
+    let mut ptr_intern: FastMap<usize, u32> = FastMap::default();
+    let mut struct_intern: FastMap<String, u32> = FastMap::default();
     let mut next_id: u32 = 0;
 
     fn emit(
         e: &Expr,
-        ptr_intern: &mut HashMap<usize, u32>,
-        struct_intern: &mut HashMap<String, u32>,
+        ptr_intern: &mut FastMap<usize, u32>,
+        struct_intern: &mut FastMap<String, u32>,
         next_id: &mut u32,
         out: &mut String,
     ) -> u32 {
@@ -324,14 +324,14 @@ pub fn encode(decls: &[Decl]) -> String {
 /// - `n_decls × 24 B` decl table (`[ty_id, body_id_or_u64_max, 0]` LE `u64`s)
 pub fn encode_bin(decls: &[Decl], fuel_per_decl: u64, allow_axioms: bool) -> Vec<u8> {
     type RawNode = [u64; 6];
-    let mut ptr_intern: HashMap<usize, u64> = HashMap::new();
-    let mut struct_intern: HashMap<RawNode, u64> = HashMap::new();
+    let mut ptr_intern: FastMap<usize, u64> = FastMap::default();
+    let mut struct_intern: FastMap<RawNode, u64> = FastMap::default();
     let mut nodes: Vec<RawNode> = Vec::new();
 
     fn emit(
         e: &Expr,
-        ptr_intern: &mut HashMap<usize, u64>,
-        struct_intern: &mut HashMap<RawNode, u64>,
+        ptr_intern: &mut FastMap<usize, u64>,
+        struct_intern: &mut FastMap<RawNode, u64>,
         nodes: &mut Vec<RawNode>,
     ) -> u64 {
         let key = e.ptr_id();
@@ -552,7 +552,7 @@ pub fn encode_bin(decls: &[Decl], fuel_per_decl: u64, allow_axioms: bool) -> Vec
 ///
 /// The pruned slice is still checked from scratch by `check_env`.
 pub fn prune(decls: &[Decl], roots: &[usize]) -> Vec<Decl> {
-    fn collect(e: &Expr, seen: &mut HashSet<usize>, out: &mut Vec<usize>) {
+    fn collect(e: &Expr, seen: &mut FastSet<usize>, out: &mut Vec<usize>) {
         if !seen.insert(e.ptr_id()) {
             return;
         }
@@ -563,7 +563,7 @@ pub fn prune(decls: &[Decl], roots: &[usize]) -> Vec<Decl> {
         for_each_child(e, |c, _| collect(c, seen, out));
     }
 
-    fn remap_expr(e: &Expr, remap: &[Option<u32>], memo: &mut HashMap<usize, Expr>) -> Expr {
+    fn remap_expr(e: &Expr, remap: &[Option<u32>], memo: &mut FastMap<usize, Expr>) -> Expr {
         let ptr = e.ptr_id();
         if let Some(hit) = memo.get(&ptr) {
             return hit.clone();
@@ -585,7 +585,7 @@ pub fn prune(decls: &[Decl], roots: &[usize]) -> Vec<Decl> {
             continue;
         }
         needed[i] = true;
-        let mut seen = HashSet::new();
+        let mut seen = FastSet::default();
         let mut deps = Vec::new();
         collect(&decls[i].ty, &mut seen, &mut deps);
         if let Some(body) = &decls[i].body {
@@ -600,7 +600,7 @@ pub fn prune(decls: &[Decl], roots: &[usize]) -> Vec<Decl> {
 
     let mut remap: Vec<Option<u32>> = vec![None; decls.len()];
     let mut out = Vec::new();
-    let mut memo = HashMap::new();
+    let mut memo = FastMap::default();
     for (old, d) in decls.iter().enumerate() {
         if !needed[old] {
             continue;

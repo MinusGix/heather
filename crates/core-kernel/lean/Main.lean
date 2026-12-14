@@ -112,6 +112,60 @@ private def spawnHeartbeat (n startAllMs : Nat) (stateMutex : Std.Mutex Progress
 -- Fast (Arena + DAG + Memo) IO drivers
 -- ============================================================================
 
+/-- Budget-capped base-arena node visit count for work-stealing prioritization. -/
+private def baseNodeSizeCapped (base : BaseArena) (id : NodeId) (budget : Nat) : Nat := Id.run do
+  let mut stack : Array NodeId := #[id]
+  let mut rem := budget
+  while rem > 0 do
+    let some cur := stack.back? | break
+    stack := stack.pop
+    rem := rem - 1
+    let i := cur.toNat
+    if h : i < base.nodes.size then
+      let n := base.nodes[i]
+      let ar := tagArity n.tag
+      if ar > 0 then stack := stack.push n.c0
+      if ar > 1 then stack := stack.push n.c1
+      if ar > 2 then stack := stack.push n.c2
+      if ar > 3 then stack := stack.push n.c3
+  return rem
+
+private def fastDeclSizeCapped (base : BaseArena) (cap : Nat) (d : FastDecl) : Nat :=
+  let r1 := baseNodeSizeCapped base d.ty cap
+  let r2 := match d.body with
+    | none => r1
+    | some body => baseNodeSizeCapped base body r1
+  cap - r2
+
+/-- Build a tail-latency-free work-stealing schedule:
+    1. Heavy-DAG declarations (`size ≥ 128`) first, descending by `(size, idx)` so
+       expensive proof-term declarations start at `t = 0`.
+    2. Remaining light declarations in stride-64 interleaved order so compute-heavy
+       `refl` proofs anywhere in the file (e.g. `BitVec` theorems at low indices)
+       never cluster at the very end. -/
+private def buildFastSchedule (base : BaseArena) (decls : Array FastDecl) : Array Nat := Id.run do
+  let n := decls.size
+  let mut heavy : Array (Nat × Nat) := #[]
+  let mut light : Array Nat := #[]
+  for h : i in [:n] do
+    let sz := fastDeclSizeCapped base 256 decls[i]
+    if sz >= 128 then
+      heavy := heavy.push (sz, i)
+    else
+      light := light.push i
+  heavy := heavy.qsort (fun a b => if a.1 != b.1 then a.1 > b.1 else a.2 > b.2)
+  let mut order : Array Nat := Array.mkEmpty n
+  for (_, idx) in heavy do
+    order := order.push idx
+  let stride := 64
+  let m := light.size
+  for r in [:min stride m] do
+    let mut pos := r
+    while pos < m do
+      order := order.push light[pos]!
+      pos := pos + stride
+  return order
+
 private def runFastParallelIO (base : BaseArena) (decls : Array FastDecl) (cfg : CheckConfig)
     (progress : Bool) (printSlow : Nat) (jobs : Nat) : IO (FastCheckReport × Array (Nat × Nat × String)) := do
   let n := decls.size
@@ -119,16 +173,17 @@ private def runFastParallelIO (base : BaseArena) (decls : Array FastDecl) (cfg :
     return ({ env := FastEnv.ofSlots (Array.replicate n none),
               statuses := Array.replicate n (.rejected (.unknownConst 0)) }, #[])
   let fullSlots : Array (Option FastDecl) := decls.map some
+  let order : Array Nat := buildFastSchedule base decls
   let startAllMs ← IO.monoMsNow
   let stateMutex ← Std.Mutex.new ({ lastReportMs := startAllMs } : ProgressState)
-  let nextMutex ← Std.Mutex.new n
+  let nextMutex ← Std.Mutex.new (0 : Nat)
 
   let heartbeatTask ←
     if progress then pure (some (← spawnHeartbeat n startAllMs stateMutex))
     else pure none
 
-  -- Fixed-size worker pool pulling indices in descending order so heavy late
-  -- declarations start at t = 0 while bounding live arenas and slice memory to `jobs`.
+  -- Fixed-size worker pool stealing from `order` (heavy DAGs first, light decls strided)
+  -- while bounding live arenas and memory to `jobs`.
   let workerCount := max 1 (min jobs n)
   let mut workers : Array (Task (Except IO.Error (Array (Nat × Option FastDecl × DeclStatus × Nat)))) :=
     Array.mkEmpty workerCount
@@ -137,13 +192,12 @@ private def runFastParallelIO (base : BaseArena) (decls : Array FastDecl) (cfg :
       let mut localRes : Array (Nat × Option FastDecl × DeclStatus × Nat) := #[]
       while true do
         let idxOpt ← nextMutex.atomically do
-          let rem ← get
-          if rem == 0 then
+          let pos ← get
+          if pos >= order.size then
             return none
           else
-            let idx := rem - 1
-            set idx
-            return some idx
+            set (pos + 1)
+            return some order[pos]!
         let some idx := idxOpt | break
         let d := decls[idx]!
         let t0 ← IO.monoMsNow

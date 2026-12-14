@@ -1741,6 +1741,7 @@ pub(crate) fn commit_cyclic_outcomes(
                     rec.base_psi_len,
                     &rec.extension,
                     &rec.sealed,
+                    &rec.export_proofs,
                     &rec.opened_deps,
                     &rec.glued_deps,
                     &rec.events,

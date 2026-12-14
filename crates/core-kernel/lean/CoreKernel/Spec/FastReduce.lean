@@ -786,11 +786,11 @@ theorem rebuildAppSpine_spec :
 -- Section 4: `WhnfMemoInv` and `whnfFast_spec`
 -- ============================================================================
 
-/-- Memo table invariant: every cached `(h, ud) ↦ (orig, w)` is in bounds and witnessed by reference `whnf`. -/
+/-- Memo table invariant: every cached `k ↦ ⟨orig, res, ud⟩` is in bounds and witnessed by reference `whnf`. -/
 def WhnfMemoInv (env : FastEnv) (a : Arena) (memo : WhnfMemo) : Prop :=
-  ∀ (k : UInt64 × Bool) (p : UInt32 × UInt32), memo[k]? = some p →
-    p.1.toNat < a.size ∧ p.2.toNat < a.size ∧
-    WhnfWit (a.decodeEnv env) k.2 (a.decode p.1.toNat) (a.decode p.2.toNat)
+  ∀ (k : UInt64) (entry : WhnfEntry), memo[k]? = some entry →
+    entry.orig.toNat < a.size ∧ entry.res.toNat < a.size ∧
+    WhnfWit (a.decodeEnv env) entry.ud (a.decode entry.orig.toNat) (a.decode entry.res.toNat)
 
 theorem whnfMemoInv_empty (env : FastEnv) (a : Arena) : WhnfMemoInv env a {} := by
   intro _ _ h; simp at h
@@ -798,26 +798,25 @@ theorem whnfMemoInv_empty (env : FastEnv) (a : Arena) : WhnfMemoInv env a {} := 
 theorem whnfMemoInv_extends {env : FastEnv} {a a' : Arena} {memo : WhnfMemo}
     (hext : a.Extends a') (henv : FastEnvWF a env) (hinv : WhnfMemoInv env a memo) :
     WhnfMemoInv env a' memo := by
-  intro k p hget
-  obtain ⟨hk, hw, hwit⟩ := hinv k p hget
+  intro k entry hget
+  obtain ⟨hk, hw, hwit⟩ := hinv k entry hget
   refine ⟨Nat.lt_of_lt_of_le hk hext.sizeLe, Nat.lt_of_lt_of_le hw hext.sizeLe, ?_⟩
   rw [decodeEnv_extends hext henv, decode_extends hext _ hk, decode_extends hext _ hw]
   exact hwit
 
 theorem whnfMemoInv_insert {env : FastEnv} {a : Arena} {memo : WhnfMemo}
-    (hinv : WhnfMemoInv env a memo) {h : UInt64} {e w : NodeId} {ud : Bool}
+    (hinv : WhnfMemoInv env a memo) {k : UInt64} {e w : NodeId} {ud : Bool}
     (he : e.toNat < a.size) (hw : w.toNat < a.size)
     (hwit : WhnfWit (a.decodeEnv env) ud (a.decode e.toNat) (a.decode w.toNat)) :
-    WhnfMemoInv env a (memo.insert (h, ud) (e, w)) := by
-  intro k r hget
+    WhnfMemoInv env a (memo.insert k ⟨e, w, ud⟩) := by
+  intro k' r hget
   rw [Std.HashMap.getElem?_insert] at hget
-  by_cases hbeq : ((h, ud) == k) = true
+  by_cases hbeq : (k == k') = true
   · simp only [hbeq, ↓reduceIte, Option.some.injEq] at hget
-    have hk : (h, ud) = k := beq_iff_eq.mp hbeq
-    subst hk; subst hget
+    subst hget
     exact ⟨he, hw, hwit⟩
   · simp only [hbeq, Bool.false_eq_true, ↓reduceIte] at hget
-    exact hinv k r hget
+    exact hinv k' r hget
 
 theorem isImmediateWhnf_sound {env : FastEnv} {a : Arena} {e : NodeId} {ud : Bool}
     (hwf : a.WF) (he : e.toNat < a.size) (him : isImmediateWhnf a e ud = true) :
@@ -1058,20 +1057,20 @@ theorem whnfFast_spec :
       · rename_i cw hhit
         simp only [okFuel, Except.ok.injEq, Prod.mk.injEq] at h
         rcases h with ⟨⟨rfl, rfl, rfl⟩, _⟩
-        cases hget : memo[(a.hashAt e.toNat, ud)]? with
+        cases hget : memo[whnfKey (a.hashAt e.toNat) ud]? with
         | none => simp [hget] at hhit
-        | some pr =>
-          rcases pr with ⟨orig, cw0⟩
+        | some entry =>
           simp only [hget] at hhit
-          by_cases hsame : sameNode a orig e = true
-          · simp only [hsame, ↓reduceIte, Option.some.injEq] at hhit
+          by_cases hcond : (entry.ud == ud && sameNode a entry.orig e) = true
+          · simp only [hcond, ↓reduceIte, Option.some.injEq] at hhit
             subst hhit
-            obtain ⟨horig, hcw, hwit⟩ := hinv (a.hashAt e.toNat, ud) (orig, cw0) hget
-            rw [sameNode_sound a hwf horig he hsame] at hwit
+            simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+            obtain ⟨horig, hcw, hwit⟩ := hinv (whnfKey (a.hashAt e.toNat) ud) entry hget
+            rw [hcond.1, sameNode_sound a hwf horig he hcond.2] at hwit
             exact ⟨hwf, Arena.Extends.refl a, hcw, hinv, hwit⟩
-          · simp only [hsame, Bool.false_eq_true, ↓reduceIte] at hhit; cases hhit
+          · simp only [hcond, Bool.false_eq_true, ↓reduceIte] at hhit; cases hhit
       · rename_i _hhit
-        let key : UInt64 × Bool := (a.hashAt e.toNat, ud)
+        let key : UInt64 := whnfKey (a.hashAt e.toNat) ud
         let memo0 : WhnfMemo := if memo.size ≥ 16384 then {} else memo
         have hinv0 : WhnfMemoInv env a memo0 := by
           dsimp only [memo0]; split
@@ -1088,7 +1087,7 @@ theorem whnfFast_spec :
               aF.WF → a.Extends aF → wF.toNat < aF.size → WhnfMemoInv env aF mF →
               WhnfWit (a.decodeEnv env) ud (a.decode e.toNat) (aF.decode wF.toNat) →
               aF.WF ∧ a.Extends aF ∧ wF.toNat < aF.size ∧
-              WhnfMemoInv env aF (mF.insert key (e, wF)) ∧
+              WhnfMemoInv env aF (mF.insert key ⟨e, wF, ud⟩) ∧
               WhnfWit (a.decodeEnv env) ud (a.decode e.toNat) (aF.decode wF.toNat) := by
             intro aF wF mF hwfF hextF hwF hinvF hwitF
             refine ⟨hwfF, hextF, hwF, ?_, hwitF⟩

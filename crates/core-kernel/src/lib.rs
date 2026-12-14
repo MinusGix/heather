@@ -22,6 +22,7 @@
 pub mod check;
 pub mod conv;
 pub mod expr;
+pub(crate) mod hash;
 pub mod reduce;
 pub mod subst;
 pub mod wire;
