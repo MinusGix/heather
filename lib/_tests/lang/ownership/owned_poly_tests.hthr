@@ -46,49 +46,15 @@ fn answers(n: Nat) → Option<x86_64_call_contract::Answer> {
     Some(x86_64_call_contract::Answer([word(n)], x86_64_memory_contract::Heap(Nil, Nil, Nil), io0()))
 }
 
-// ---------------------------------------------------------------------------
-// Local algebraic instances for `BitVec(n)` (`u64`/`u32`) and `SInt(64)` (`i64`)
-
-instance(n: Nat) Monoid<BitVec(n)>(BitVec::add) {
-    rel_refl := λ _ => refl,
-    rel_sym := λ _ _ h => sym(h),
-    rel_trans := λ _ _ _ h1 h2 => trans(h1, h2),
-    respects2 := respects2_relid(BitVec::add),
-    assoc := λ a b c => BitVec::add_assoc(n, a, b, c),
-    unit := BitVec::ofNat(0),
-    unit_l := λ a => BitVec::zero_add(n, a),
-    unit_r := λ a => BitVec::add_zero(n, a),
+fn count_calls(b: body::Body) → Nat {
+    match b {
+        Ret(_) => 0,
+        Yield(_) => 0,
+        Jump(_) => 0,
+        Do(s, rest) => (match s { Call(_, _, _) => 1, _ => 0 }) + count_calls(rest),
+        Join(_, y, n, rest) => count_calls(y) + count_calls(n) + count_calls(rest),
+    }
 }
-
-theorem i64_add_assoc(a, b, c: SInt(64)): (a + b) + c = a + (b + c) {
-    SInt::eq_of_bits(64, (a + b) + c, a + (b + c), BitVec::add_assoc(64, a.bits, b.bits, c.bits))
-}
-theorem i64_add_zero_l(a: SInt(64)): (0: SInt(64)) + a = a {
-    SInt::eq_of_bits(64, (0: SInt(64)) + a, a, BitVec::zero_add(64, a.bits))
-}
-theorem i64_add_zero_r(a: SInt(64)): a + (0: SInt(64)) = a {
-    SInt::eq_of_bits(64, a + (0: SInt(64)), a, BitVec::add_zero(64, a.bits))
-}
-
-instance Equivalence<SInt(64)>(RelId<SInt(64)>) {
-    rel_refl := λ _ => refl,
-    rel_sym := λ _ _ h => sym(h),
-    rel_trans := λ _ _ _ h1 h2 => trans(h1, h2),
-}
-
-instance Respects2<SInt(64), SInt(64), SInt(64)>(RelId<SInt(64)>, RelId<SInt(64)>, RelId<SInt(64)>, SInt::add) {
-    respects2 := respects2_relid(SInt::add),
-}
-
-instance Monoid<SInt(64)>(SInt::add) {
-    assoc := i64_add_assoc,
-    unit := (0: SInt(64)),
-    unit_l := i64_add_zero_l,
-    unit_r := i64_add_zero_r,
-}
-
-instance(n: Nat) Default<BitVec(n)> { default := BitVec::zero() }
-instance(n: Nat) Default<SInt(n)> { default := SInt::zero() }
 
 // ---------------------------------------------------------------------------
 // 1. Generic `owned fn` over `Monoid<T>(op)`: simple ops, `for`, and `&mut` `while`
@@ -176,51 +142,6 @@ theorem min2_i64_placed(): owned::place_ok(min2_i64::schema, min2_i64::ir) = Tru
 theorem min2_i64_runs(): runs(min2_i64::schema, [min2_i64::ir], 16, [word(3), word(18446744073709551611)]) = answers(18446744073709551611) { refl }
 
 // Generic bounded-index loop over `NatArith<N>` and `Cmp<T>`: count elements `<= key`.
-fn inc_below<N: NatArith>(x, lim, one: N, h1: one.to_nat() = 1, hlt: ∥x.to_nat() < lim.to_nat()∥) → N {
-    N.add_fit(x, one, squash_map(hlt, λ lt => N.fits_mono(x.to_nat() + one.to_nat(), lim.to_nat(), rewrite(h1, lt), N.fits_self(lim))))
-}
-
-theorem inc_below_to_nat<N: NatArith>(x, lim, one: N, h1: one.to_nat() = 1, hlt: ∥x.to_nat() < lim.to_nat()∥):
-    inc_below(x, lim, one, h1, hlt).to_nat() = x.to_nat() + 1
-{
-    let h = N.to_nat_add_fit(x, one, squash_map(hlt, λ lt => N.fits_mono(x.to_nat() + one.to_nat(), lim.to_nat(), rewrite(h1, lt), N.fits_self(lim))));
-    rewrite(sym(h1), h)
-}
-
-fn inc_if_lt<N: NatArith>(x, lim, one: N, h1: one.to_nat() = 1) → N {
-    match h: (x.to_nat() + 1).leb(lim.to_nat()) {
-        True => inc_below(x, lim, one, h1, squash(Nat::le_of_leb(x.to_nat() + 1, lim.to_nat(), h))),
-        False => x,
-    }
-}
-
-theorem inc_if_lt_to_nat<N: NatArith>(x, lim, one: N, h1: one.to_nat() = 1, hlt: x.to_nat() < lim.to_nat()):
-    inc_if_lt(x, lim, one, h1).to_nat() = x.to_nat() + 1
-{
-    let hb: ((x.to_nat() + 1).leb(lim.to_nat()) = True) = match hf: (x.to_nat() + 1).leb(lim.to_nat()) {
-        True => refl,
-        False => { have f: False = omega; match f {} },
-    };
-    let heq: (inc_if_lt(x, lim, one, h1) = inc_below(x, lim, one, h1, squash(hlt))) =
-        j(sym(hb), λ b eq =>
-            (match h: b { True => inc_below(x, lim, one, h1, squash(Nat::le_of_leb(x.to_nat() + 1, lim.to_nat(), trans(hb, trans(eq, h))))), False => x })
-            = inc_below(x, lim, one, h1, squash(hlt)),
-            refl);
-    trans(cong(heq, f := λ (z: N) => z.to_nat()), inc_below_to_nat(x, lim, one, h1, squash(hlt)))
-}
-
-theorem inc_if_lt_dec_or_done<N: NatArith>(i, n, one: N, h1: one.to_nat() = 1):
-    n.to_nat() - inc_if_lt(i, n, one, h1).to_nat() < n.to_nat() - i.to_nat() ∨ n.to_nat() <= i.to_nat()
-{
-    match i.to_nat().lt_or_ge(n.to_nat()) {
-        Inl(hlt) => {
-            have hstep: (inc_if_lt(i, n, one, h1).to_nat() = i.to_nat() + 1) = inc_if_lt_to_nat(i, n, one, h1, hlt);
-            Inl(omega)
-        },
-        Inr(hge) => Inr(hge),
-    }
-}
-
 owned fn poly_count_le<N: NatArith, T: Cmp + Default>(
     xs: List<T>, n: N, key: T, ok_one: ∥N.Fits(1)∥
 ) → N {
@@ -231,10 +152,10 @@ owned fn poly_count_le<N: NatArith, T: Cmp + Default>(
     while i.to_nat() < n.to_nat() decreases n.to_nat() - i.to_nat() {
         let v: T = xs.nth(i.to_nat()).unwrap_or(T.default);
         if T.le_bit(v, key) {
-            cnt := inc_if_lt(cnt, n, one, h1);
+            cnt := cnt.inc_if_lt(n, one, h1);
         }
-        have _dec = inc_if_lt_dec_or_done(i, n, one, h1);
-        i := inc_if_lt(i, n, one, h1);
+        have _dec = NatArith::inc_if_lt_dec_or_done(i, n, one, h1);
+        i := i.inc_if_lt(n, one, h1);
     }
     cnt
 }
@@ -265,7 +186,112 @@ theorem count_le_i64_lowers(): lowers(count_le_i64::schema, count_le_i64::progra
 theorem count_le_i64_meaning(): count_le_i64([-5, 3, -1, 10, 0], 5, 0) = 3 { refl }
 
 // ---------------------------------------------------------------------------
-// 3. Template-level sanity check: concrete closure parameter refused early
+// 3. Plain (non-`owned`) static `fn` operation unfolded inline during
+//    polymorphic monomorphization (`issues/owned-poly-unfold-static-fn-ops.md`)
+
+fn u64_max(a, b: u64) → u64 {
+    if a < b { b } else { a }
+}
+
+theorem u64_max_assoc(a, b, c: u64): u64_max(u64_max(a, b), c) = u64_max(a, u64_max(b, c)) {
+    match hab: a.unsigned_lt_bit(b) as λ b1 =>
+        (if (if b1 { b } else { a }).unsigned_lt_bit(c) { c } else { if b1 { b } else { a } })
+        = (if a.unsigned_lt_bit(if b.unsigned_lt_bit(c) { c } else { b }) { if b.unsigned_lt_bit(c) { c } else { b } } else { a })
+    {
+        True => {
+            have h1: (a.toNat() < b.toNat()) = a.lt_of_unsigned_lt_bit(b, hab);
+            match hbc: b.unsigned_lt_bit(c) as λ b2 =>
+                (if b.unsigned_lt_bit(c) { c } else { b })
+                = (if a.unsigned_lt_bit(if b2 { c } else { b }) { if b2 { c } else { b } } else { a })
+            {
+                True => {
+                    have h2: (b.toNat() < c.toNat()) = b.lt_of_unsigned_lt_bit(c, hbc);
+                    have hac: (a.unsigned_lt_bit(c) = True) = a.unsigned_lt_bit_true(c, { omega });
+                    trans(cong(hbc, f := λ x => if x { c } else { b }), sym(cong(hac, f := λ x => if x { c } else { a })))
+                },
+                False => trans(cong(hbc, f := λ x => if x { c } else { b }), sym(cong(hab, f := λ x => if x { b } else { a }))),
+            }
+        },
+        False => {
+            have h1: (b.toNat() <= a.toNat()) = a.ge_of_unsigned_lt_bit_false(b, hab);
+            match hbc: b.unsigned_lt_bit(c) as λ b2 =>
+                (if a.unsigned_lt_bit(c) { c } else { a })
+                = (if a.unsigned_lt_bit(if b2 { c } else { b }) { if b2 { c } else { b } } else { a })
+            {
+                True => refl,
+                False => {
+                    have h2: (c.toNat() <= b.toNat()) = b.ge_of_unsigned_lt_bit_false(c, hbc);
+                    have hac: (a.unsigned_lt_bit(c) = False) = a.unsigned_lt_bit_false(c, { omega });
+                    trans(cong(hac, f := λ x => if x { c } else { a }), sym(cong(hab, f := λ x => if x { b } else { a })))
+                },
+            }
+        },
+    }
+}
+
+theorem u64_max_unit_l(a: u64): u64_max(0, a) = a {
+    match h: (0: u64).unsigned_lt_bit(a) as λ b =>
+        (if b { a } else { (0: u64) }) = a
+    {
+        True => refl,
+        False => {
+            have hge: (a.toNat() <= (0: u64).toNat()) = (0: u64).ge_of_unsigned_lt_bit_false(a, h);
+            have h0: ((0: u64).toNat() = 0) = refl;
+            have heq: (0 = a.toNat()) = { omega };
+            trans(cong(heq, f := λ k => BitVec::ofNat(k, n := 64)), BitVec::ofNat_toNat(64, a))
+        },
+    }
+}
+
+theorem u64_max_unit_r(a: u64): u64_max(a, 0) = a {
+    have h0: ((0: u64).toNat() = 0) = refl;
+    have hf: (a.unsigned_lt_bit(0) = False) = a.unsigned_lt_bit_false(0, { omega });
+    cong(hf, f := λ x => if x { (0: u64) } else { a })
+}
+
+instance Monoid<BitVec(64)>(u64_max) {
+    rel_refl := λ _ => refl,
+    rel_sym := λ _ _ h => sym(h),
+    rel_trans := λ _ _ _ h1 h2 => trans(h1, h2),
+    respects2 := respects2_relid(u64_max),
+    assoc := u64_max_assoc,
+    unit := (0: u64),
+    unit_l := u64_max_unit_l,
+    unit_r := u64_max_unit_r,
+}
+
+owned fn max3_u64(a, b, c: u64) → u64 { poly_combine3(u64_max, a, b, c) }
+owned fn fold_max_u64(xs: List<u64>) → u64 { poly_fold_list(u64_max, xs) }
+owned fn prefix_max_u64(xs: &mut List<u64>, n: u64) { poly_prefix_sum(u64_max, &mut xs, n); }
+
+theorem max3_u64_placed(): owned::place_ok(max3_u64::schema, max3_u64::ir) = True { max3_u64::placed }
+theorem max3_u64_lowers(): lowers(max3_u64::schema, [max3_u64::ir]) = True { refl }
+theorem max3_u64_no_calls(): count_calls(max3_u64::ir.body) = 0 { refl }
+theorem max3_u64_runs(): runs(max3_u64::schema, [max3_u64::ir], 16, [word(10), word(42), word(12)]) = answers(42) { refl }
+theorem max3_u64_reassoc(a, b, c: u64): max3_u64(a, b, c) = u64_max(a, u64_max(b, c)) { poly_combine3_reassoc(u64_max, a, b, c) }
+
+theorem fold_max_u64_placed(): owned::place_prog_ok(fold_max_u64::schema, fold_max_u64::program) = True { fold_max_u64::placed }
+theorem fold_max_u64_lowers(): lowers(fold_max_u64::schema, fold_max_u64::program) = True { refl }
+theorem fold_max_u64_prog_len(): fold_max_u64::program.len() = 2 { refl }
+theorem fold_max_u64_loop_no_calls(): fold_max_u64::program.nth(1).map(λ (f: body::Func) => count_calls(f.body)) = Some(0) { refl }
+theorem fold_max_u64_meaning(): fold_max_u64([10, 42, 12, 7]) = 42 { refl }
+
+theorem prefix_max_u64_placed(): owned::place_prog_ok(prefix_max_u64::schema, prefix_max_u64::program) = True { prefix_max_u64::placed }
+theorem prefix_max_u64_lowers(): lowers(prefix_max_u64::schema, prefix_max_u64::program) = True { refl }
+theorem prefix_max_u64_prog_len(): prefix_max_u64::program.len() = 2 { refl }
+theorem prefix_max_u64_loop_no_calls(): prefix_max_u64::program.nth(1).map(λ (f: body::Func) => count_calls(f.body)) = Some(0) { refl }
+theorem prefix_max_u64_meaning(): prefix_max_u64([3, 1, 7, 4], 4).after = [3, 3, 7, 7] { refl }
+
+// Recursive non-`owned` plain `fn` produces a clear diagnostic naming the callee.
+fn plain_rec_down(n: u64) → u64 decreases n.toNat() {
+    if n == 0 { 0 } else { plain_rec_down(n - 1) }
+}
+
+// expect-error: is not an `owned fn` and could not be inlined
+owned fn calls_plain_rec(n: u64) → u64 { plain_rec_down(n) }
+
+// ---------------------------------------------------------------------------
+// 4. Template-level sanity check: concrete closure parameter refused early
 
 // expect-error: closures are not reflected
 owned fn bad_poly_closure<T>(f: u64 → u64, x: T) → T { x }

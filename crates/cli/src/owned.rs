@@ -42,7 +42,7 @@ use heather_cli::loader;
 use heather_elab::{function_ir_source, Elaborator, LintProfile};
 
 use crate::native::verified::{Explain, spelled_text};
-use crate::native::{answers::ElfAnswers, load_prefix_and_modules, resolve_in, NativeDaemonCtx};
+use crate::native::{answers::ElfAnswers, load_cyclic_modules, load_prefix_and_modules, resolve_in, NativeDaemonCtx};
 
 #[path = "owned/staged.rs"]
 mod staged;
@@ -284,12 +284,22 @@ fn compile_in(
     }
     let mut imports: Vec<&str> = IMPORTS.iter().chain(if o.certify { CERT_IMPORTS } else { &[] }).copied().collect();
     if explaining { imports.push("owned_explain"); }
-    let (sources, source_hashes, base_len) = match daemon {
+    let loaded_acyclic = match daemon {
         Some(d) => {
             let mut scan = d.scan_cache.lock().unwrap();
-            loader::load_extra_then_cached(&o.source, &o.search, &imports, Some(&mut scan)).map_err(|e| e.msg)?
+            loader::load_extra_then_cached(&o.source, &o.search, &imports, Some(&mut scan))
         }
-        None => loader::load_extra_then_cached(&o.source, &o.search, &imports, None).map_err(|e| e.msg)?,
+        None => loader::load_extra_then_cached(&o.source, &o.search, &imports, None),
+    };
+    let (sources, source_hashes, base_len, cyclic_graph) = match loaded_acyclic {
+        Ok((s, h, b)) => (s, h, b, None),
+        Err(e) if e.code() == "load/import-cycle" => {
+            let (cg, h) = loader::load_extra_then_cyclic(&o.source, &o.search, &imports)
+                .map_err(|e2| e2.msg)?;
+            let s = cg.graph.modules.clone();
+            (s, h, 0, Some(cg))
+        }
+        Err(e) => return Err(e.msg),
     };
     let canonical = o.source.canonicalize().map_err(|e| format!("{}: {e}", o.source.display()))?;
     let root = sources.iter().find(|m| m.path == canonical).ok_or("the file is not in its own closure")?;
@@ -358,29 +368,43 @@ fn compile_in(
      -> Result<(), String> {
         if world.is_none() {
             let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
-            let to_load: Vec<(loader::Module, LintProfile, bool)> = sources
-                .iter()
-                .map(|m| (m.clone(), m.lint_profile_with(stdlib_dir.as_deref()), false))
-                .collect();
-            let (elab, _session) = match load_prefix_and_modules(
-                daemon,
-                o.cache.as_deref(),
-                &cache_scope,
-                o.freshness,
-                o.kernel_workers,
-                Arc::clone(&gate),
-                &to_load,
-                &keys,
-                base_len,
-                err,
-            ) {
-                Ok(loaded) => loaded,
+            let loaded_elab = if let Some(cg) = &cyclic_graph {
+                load_cyclic_modules(
+                    daemon,
+                    o.cache.as_deref(),
+                    o.freshness,
+                    o.kernel_workers,
+                    Arc::clone(&gate),
+                    cg,
+                    stdlib_dir.as_deref(),
+                    err,
+                )
+            } else {
+                let to_load: Vec<(loader::Module, LintProfile, bool)> = sources
+                    .iter()
+                    .map(|m| (m.clone(), m.lint_profile_with(stdlib_dir.as_deref()), false))
+                    .collect();
+                load_prefix_and_modules(
+                    daemon,
+                    o.cache.as_deref(),
+                    &cache_scope,
+                    o.freshness,
+                    o.kernel_workers,
+                    Arc::clone(&gate),
+                    &to_load,
+                    &keys,
+                    base_len,
+                    err,
+                )
+                .map(|(elab, _)| elab)
+            };
+            match loaded_elab {
+                Ok(elab) => *world = Some(elab),
                 Err(e) => {
                     save(&verdicts, err);
                     return Err(e);
                 }
-            };
-            *world = Some(elab);
+            }
         }
         Ok(())
     };
@@ -593,6 +617,27 @@ fn compile_in(
                                         err,
                                     ) {
                                         Ok((mut ref_elab, _)) => refusal_report(&mut ref_elab, &defs)
+                                            .unwrap_or_else(|e| format!("\n  (the refusal report could not be read: {e})")),
+                                        Err(e) => format!("\n  (the refusal report could not be read: {e})"),
+                                    }
+                                }
+                                Err(e) if e.code() == "load/import-cycle" => {
+                                    let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
+                                    match loader::load_extra_then_cyclic(&o.source, &o.search, &refusal_imports)
+                                        .map_err(|e2| e2.msg)
+                                        .and_then(|(cg, _)| {
+                                            load_cyclic_modules(
+                                                daemon,
+                                                o.cache.as_deref(),
+                                                o.freshness,
+                                                o.kernel_workers,
+                                                Arc::clone(&gate),
+                                                &cg,
+                                                stdlib_dir.as_deref(),
+                                                err,
+                                            )
+                                        }) {
+                                        Ok(mut ref_elab) => refusal_report(&mut ref_elab, &defs)
                                             .unwrap_or_else(|e| format!("\n  (the refusal report could not be read: {e})")),
                                         Err(e) => format!("\n  (the refusal report could not be read: {e})"),
                                     }

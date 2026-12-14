@@ -1503,7 +1503,7 @@ pub fn poly_segtree_min_set(tree: &mut [u64], idx: u64, val: u64) -> u64 {
     unsafe { raw::poly_segtree_min_set(tree.as_mut_ptr(), tree.len() as u64, idx, val) }
 }
 
-/// `owned fn poly_segtree_min_query` of `lib/native/data/poly_data_native.hthr`. STACK: 824 bytes.
+/// `owned fn poly_segtree_min_query` of `lib/native/data/poly_data_native.hthr`. STACK: 920 bytes.
 pub fn poly_segtree_min_query(tree: &[u64], l: u64, r: u64) -> u64 {
     // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
     // at the program's bytes, in order):

@@ -1,6 +1,6 @@
 ---
 title: "owned: unfold plain non-recursive `fn` value arguments during polymorphic monomorphization"
-status: open
+status: closed
 labels: [ownership,native,ergonomics,perf]
 area: heather-in-heather
 milestone: [nh-ownership]
@@ -43,6 +43,28 @@ During polymorphic reflection in `lib/lang/ownership/owned.hthr`:
 - Eliminates callee overhead in monomorphized hot loops (e.g.
   `poly_segtree_min_set` matching hand-written `segtree_min_set` code size and
   instruction count).
+
+## Resolution
+
+Implemented in `lib/lang/ownership/owned.hthr` (`reflect_plain_or_user_call`,
+`try_bind_plain_params`, `REnv.unfolding`):
+
+- Pure, non-recursive, non-`owned` user `fn` calls (after builtins, `repr_call`,
+  `owned fn`s, `io`, and `&mut` calls) are automatically unfolded inline:
+  - Fast call-by-value path (`try_bind_plain_params`): peels `tactic::body`
+    `λ`s in lockstep with `spine(h)`, reflecting each runtime argument once and
+    binding its `LocalRef` in `REnv.lets` (avoiding argument duplication and
+    `Call` emission in loops and nested combinators like `poly_combine3`).
+  - Fallback `unfold(h)` path for dependent, `Bool`/opaque, static, constant
+    `Nat`, or point-free plain functions.
+- Recursion (`<gn>::body` `decreases` helpers, direct self-recursion, or
+  unfolding stack re-entry) and body-less/opaque plain `fn`s fail with a clear
+  diagnostic naming the callee (`is not an \`owned fn\` and could not be inlined
+  ... — mark it \`owned fn\``).
+- Verified in `lib/_tests/lang/ownership/owned_poly_tests.hthr` using a plain
+  non-`owned` `fn u64_max` across `poly_combine3`, `poly_fold_list`, and
+  `poly_prefix_sum` (confirming `placed`, `lowers`, `runs`, `count_calls = 0`,
+  `program.len() = 2`, and the recursive plain `fn` diagnostic).
 
 ## Related
 

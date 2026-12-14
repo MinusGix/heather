@@ -1217,6 +1217,9 @@ record REnv {
     // Previously reflected `owned fn` entries available for cross-declaration
     // callee reuse (`registered(OwnedEntry)`).
     cache: OwnedCache,
+    // `GlobalRef` ids of plain non-`owned` functions currently being unfolded
+    // inline, preventing infinite recursion on recursive plain helpers.
+    unfolding: List<Nat>,
 }
 
 // A self call's arguments, the erased parameters' dropped (`keep`, by
@@ -1232,27 +1235,31 @@ fn keep_args<A>(keep: List<Bool>, xs: List<A>) → List<A> {
 }
 
 fn REnv::start(args: List<BLocal>, callees: List<Unit>, tbl: List<TypeEntry>, ih: Option<Nat>, me_ret: Option<Shape>, me_nret: Nat, sub: Sub(), reprs: Reprs, cache: OwnedCache) → REnv {
-    REnv(args, Nil, Nil, callees, tbl, ih, me_ret, me_nret, Nil, Nil, Nil, sub, Nil, Nil, reprs, cache)
+    REnv(args, Nil, Nil, callees, tbl, ih, me_ret, me_nret, Nil, Nil, Nil, sub, Nil, Nil, reprs, cache, Nil)
 }
 
 fn REnv::with_loops(self e: REnv, ls: List<LoopSeen>) → REnv {
-    REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, ls, e.keep, e.reprs, e.cache)
+    REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, ls, e.keep, e.reprs, e.cache, e.unfolding)
 }
 
 fn REnv::with_items(self e: REnv, items: List<Item>) → REnv {
-    REnv(e.args, e.locs, items, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops, e.keep, e.reprs, e.cache)
+    REnv(e.args, e.locs, items, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops, e.keep, e.reprs, e.cache, e.unfolding)
 }
 
 fn REnv::with_callees(self e: REnv, cs: List<Unit>) → REnv {
-    REnv(e.args, e.locs, e.stmts, cs, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops, e.keep, e.reprs, e.cache)
+    REnv(e.args, e.locs, e.stmts, cs, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops, e.keep, e.reprs, e.cache, e.unfolding)
 }
 
 fn REnv::with_lets(self e: REnv, m: List<LetBind>) → REnv {
-    REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, m, e.alias, e.facts, e.sub, e.loops, e.keep, e.reprs, e.cache)
+    REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, m, e.alias, e.facts, e.sub, e.loops, e.keep, e.reprs, e.cache, e.unfolding)
+}
+
+fn REnv::with_unfolding(self e: REnv, us: List<Nat>) → REnv {
+    REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops, e.keep, e.reprs, e.cache, us)
 }
 
 fn REnv::item(self e: REnv, it: Item) → REnv {
-    REnv(e.args, e.locs, Cons(it, e.stmts), e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops, e.keep, e.reprs, e.cache)
+    REnv(e.args, e.locs, Cons(it, e.stmts), e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops, e.keep, e.reprs, e.cache, e.unfolding)
 }
 
 // The body emitted so far, then `last`.
@@ -1284,7 +1291,7 @@ fn REnv::lookup(self e: REnv, id: Nat) → Option<Var> {
 }
 
 fn REnv::push(self e: REnv, sh: Shape) → REnv {
-    REnv(e.args, Cons(BLocal(None, sh), e.locs), e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops, e.keep, e.reprs, e.cache)
+    REnv(e.args, Cons(BLocal(None, sh), e.locs), e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops, e.keep, e.reprs, e.cache, e.unfolding)
 }
 
 fn REnv::emit(self e: REnv, st: Stmt, sh: Shape) → REnv { e.item(IStmt(st)).push(sh) }
@@ -1294,11 +1301,11 @@ fn REnv::emit_void(self e: REnv, st: Stmt) → REnv { e.item(IStmt(st)) }
 // `emit`, the value bound to the source local `id` (a `for` step's element).
 fn REnv::emit_as(self e: REnv, st: Stmt, sh: Shape, id: Nat) → REnv {
     let e1 = e.item(IStmt(st));
-    REnv(e1.args, Cons(BLocal(Some(id), sh), e1.locs), e1.stmts, e1.callees, e1.tbl, e1.ih, e1.me_ret, e1.me_nret, e1.lets, e1.alias, e1.facts, e1.sub, e1.loops, e1.keep, e1.reprs, e1.cache)
+    REnv(e1.args, Cons(BLocal(Some(id), sh), e1.locs), e1.stmts, e1.callees, e1.tbl, e1.ih, e1.me_ret, e1.me_nret, e1.lets, e1.alias, e1.facts, e1.sub, e1.loops, e1.keep, e1.reprs, e1.cache, e1.unfolding)
 }
 
 fn REnv::with_tbl(self e: REnv, tbl: List<TypeEntry>) → REnv {
-    REnv(e.args, e.locs, e.stmts, e.callees, tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops, e.keep, e.reprs, e.cache)
+    REnv(e.args, e.locs, e.stmts, e.callees, tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops, e.keep, e.reprs, e.cache, e.unfolding)
 }
 
 fn REnv::push_shapes(self e: REnv, shs: List<Shape>) → REnv {
@@ -2495,7 +2502,7 @@ fn AVar::same(self a: AVar, b: AVar) → Bool {
 fn REnv::know(self e: REnv, f: Option<Inside>) → REnv {
     match f {
         None => e,
-        Some(fi) => REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, Cons(fi, e.facts), e.sub, e.loops, e.keep, e.reprs, e.cache),
+        Some(fi) => REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, Cons(fi, e.facts), e.sub, e.loops, e.keep, e.reprs, e.cache, e.unfolding),
     }
 }
 
@@ -7061,7 +7068,7 @@ fn bounds_inside(args: List<BLocal>, bs: List<IdBound>) → List<Inside> {
 }
 
 fn REnv::with_keep(self e: REnv, keep: List<Bool>) → REnv {
-    REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops, keep, e.reprs, e.cache)
+    REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub, e.loops, keep, e.reprs, e.cache, e.unfolding)
 }
 
 // `e` knowing each of `fs` (an erased parameter's bounds, at entry).
@@ -7817,7 +7824,7 @@ fn reflect_steps_once(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, args: 
                                 let own_alias: List<Alias> = match multi { True => [Alias(ot.local.ref.id, svars, shs)], False => Nil };
                                 let alias = own_alias ++ sc.alias;
                                 let idx = 1 + eh.callees.len();
-                                let lenv = REnv(caps.map(λ c => c.local) ++ sargs, Nil, Nil, eh.callees ++ [placeholder_unit()], si.tbl, None, None, 0, sc.lets, alias, Nil, eh.sub, Nil, Nil, eh.reprs, eh.cache);
+                                let lenv = REnv(caps.map(λ c => c.local) ++ sargs, Nil, Nil, eh.callees ++ [placeholder_unit()], si.tbl, None, None, 0, sc.lets, alias, Nil, eh.sub, Nil, Nil, eh.reprs, eh.cache, eh.unfolding);
                                 let tv <- view(ot.body);
                                 match tv {
                                     HGlobal(_, tn, targs) => match targs {
@@ -7932,7 +7939,7 @@ fn reflect_fold(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, f
                                         let i_ix = nc + 1 + ns;
                                         let largs = ofn.args.take(nc) ++ [BLocal(None, ix.shape)] ++ st_args ++ [BLocal(None, u64_s())];
                                         let idx = 1 + e.callees.len();
-                                        let lenv = REnv(largs, Nil, Nil, e.callees ++ [placeholder_unit()], tbl, None, None, 0, Nil, alias, Nil, e.sub, Nil, Nil, e.reprs, e.cache);
+                                        let lenv = REnv(largs, Nil, Nil, e.callees ++ [placeholder_unit()], tbl, None, None, 0, Nil, alias, Nil, e.sub, Nil, Nil, e.reprs, e.cache, e.unfolding);
                                         let e1 = lenv.emit(Stmt::Len(Place(Arg(nc), Nil), WBits(64)), u64_s());
                                         let rd = Stmt::Read(Place(Arg(nc), [SElem(Atom::Var(i_ix))]));
                                         let e2 = e1.with_items(Nil).emit_as(rd, el_local.shape, el_local.id.unwrap_or(0));
@@ -8037,6 +8044,197 @@ fn reflect_ctor(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, c
     }
 }
 
+fn is_opaque_shape(tbl: List<TypeEntry>, sh: Shape) → Bool {
+    match sh {
+        SWord(_) => False,
+        SNamed(k) => match table_descs(tbl).nth(k) {
+            Some(d) => match d { DOpaque(_) => True, _ => False },
+            None => False,
+        },
+    }
+}
+
+fn count_id_in(ids: List<Nat>, id: Nat) → Nat {
+    match ids {
+        Nil => 0,
+        Cons(x, rest) => (match x.same(id) { True => 1, False => 0 }) + count_id_in(rest, id),
+    }
+}
+
+fn any_mentions_global(check: Handle → Tac<Bool>, hs: List<Handle>) → Tac<Bool> {
+    match hs {
+        Nil => pure(False),
+        Cons(h, rest) => check(h).bind(λ b => match b { True => pure(True), False => any_mentions_global(check, rest) }),
+    }
+}
+
+fn arms_mention_global(check: Handle → Tac<Bool>, as_: List<ArmInfo>) → Tac<Bool> {
+    match as_ {
+        Nil => pure(False),
+        Cons(ai, rest) => check(ai.body).bind(λ b => match b { True => pure(True), False => arms_mention_global(check, rest) }),
+    }
+}
+
+fn term_mentions_global(fuel: Nat, gid: Nat, h: Handle) → Tac<Bool> {
+    match fuel {
+        Zero => pure(False),
+        Succ(f) => {
+            let sub = λ (x: Handle) => term_mentions_global(f, gid, x);
+            redex(h).bind(λ ro => match ro {
+                Accepted(ri) => sub(ri.value).bind(λ b => match b { True => pure(True), False => sub(ri.body) }),
+                Refused(_) => view(h).bind(λ v => match v {
+                    HGlobal(g, _, args) => match g.id.same(gid) { True => pure(True), False => any_mentions_global(sub, args) },
+                    HLocal(_, args) => any_mentions_global(sub, args),
+                    HCtor(_, _, _, args) => any_mentions_global(sub, args),
+                    HField(recv, _, args) => sub(recv).bind(λ b => match b { True => pure(True), False => any_mentions_global(sub, args) }),
+                    HLam(_) => open(h, "p").bind(λ co => match co { Accepted(op) => sub(op.body), Refused(_) => pure(False) }),
+                    HMatch(scrut) => sub(scrut).bind(λ b => match b {
+                        True => pure(True),
+                        False => arms(h).bind(λ ca => match ca {
+                            Accepted(mi) => arms_mention_global(sub, mi.arms),
+                            Refused(_) => pure(False),
+                        }),
+                    }),
+                    _ => pure(False),
+                }),
+            })
+        },
+    }
+}
+
+record BoundPlain { env: REnv, body: Handle }
+
+// Peel the `λ` parameters of a plain non-`owned` function's body in lockstep
+// with the call's `spine` arguments, reflecting each runtime argument ONCE
+// (call-by-value) and binding its `LocalRef` in `e.lets`. Returns `None` when
+// any argument needs syntactic substitution (dependent, opaque/`Bool`, static,
+// constant `Nat`, or point-free body), so the caller falls back to `unfold(h)`.
+fn try_bind_plain_params(
+    go: REnv → Handle → Tac<ReflectedVal>,
+    e: REnv,
+    bh: Handle,
+    sargs: List<SpineArg>,
+) → Tac<Option<BoundPlain>> {
+    match sargs {
+        Nil => pure(Some(BoundPlain(e, bh))),
+        Cons(sa, srest) => match sa.dependent {
+            True => pure(None),
+            False => view(bh).bind(λ v => match v {
+                HLam(_) => open(bh, "p").bind(λ co => match co {
+                    Refused(_) => pure(None),
+                    Accepted(op) => is_proof_ty(op.local.ty, Some(op.local.ref)).bind(λ pf => match pf {
+                        True => try_bind_plain_params(go, e, op.body, srest),
+                        False => intern_ty(8, e.reprs, e.tbl, op.local.ty).bind(λ oi => match oi {
+                            None => pure(None),
+                            Some(it) => match is_opaque_shape(it.tbl, it.shape) {
+                                True => pure(None),
+                                False => match it.shape {
+                                    SWord(w) => match w {
+                                        WNat => nat_of_handle(16, sa.arg).bind(λ on => match on {
+                                            Some(_) => pure(None),
+                                            None => go(e.with_tbl(it.tbl), sa.arg).bind(λ rv =>
+                                                try_bind_plain_params(go, bind_whole(whole_plain(rv), op.local.ref.id), op.body, srest)),
+                                        }),
+                                        WBits(_) => go(e.with_tbl(it.tbl), sa.arg).bind(λ rv =>
+                                            try_bind_plain_params(go, bind_whole(whole_plain(rv), op.local.ref.id), op.body, srest)),
+                                    },
+                                    SNamed(_) => go(e.with_tbl(it.tbl), sa.arg).bind(λ rv =>
+                                        try_bind_plain_params(go, bind_whole(whole_plain(rv), op.local.ref.id), op.body, srest)),
+                                },
+                            },
+                        }),
+                    }),
+                }),
+                _ => pure(None),
+            }),
+        },
+    }
+}
+
+// Inline a non-recursive, pure, non-`owned` user `fn` directly into the
+// reflected IR (e.g. a static `op` passed to a polymorphic `owned fn` over
+// `Monoid<T>(op)`). `owned fn`s, `&mut` calls, `io` calls, and already-registered
+// callees still route through `reflect_user_call`.
+fn reflect_plain_or_user_call(
+    go: REnv → Handle → Tac<ReflectedVal>,
+    e: REnv,
+    h: Handle,
+    callee_g: GlobalRef,
+    gn: String,
+    args: List<Handle>,
+) → Tac<ReflectedVal> {
+    match find_unit_in(e.cache, e.callees, gn, 0) {
+        Some(_) => reflect_user_call(go, e, callee_g, gn, args, 0, False),
+        None => {
+            let owned_c <- match find_owned_entry(e.cache, str_to_codes(base_name(gn))) as λ _ => Tac<Bool> {
+                Some(_) => {
+                    let has_e <- has_owned_entry_decl(gn);
+                    match has_e { True => pure(True), False => is_owned_decl(gn) }
+                },
+                None => is_owned_decl(gn),
+            };
+            match owned_c {
+                True => reflect_user_call(go, e, callee_g, gn, args, 0, False),
+                False => {
+                    let kind <- io_kind(callee_g, gn);
+                    match kind {
+                        Succ(_) => reflect_user_call(go, e, callee_g, gn, args, 0, False),
+                        Zero => {
+                            let wp <- writes_places(e, callee_g, gn);
+                            match wp {
+                                True => reflect_user_call(go, e, callee_g, gn, args, 0, False),
+                                False => {
+                                    let is_dec_rec <- lookup(gn ++ "::body").bind(λ c => pure(match c { Accepted(_) => True, Refused(_) => False }));
+                                    match is_dec_rec || !count_id_in(e.unfolding, callee_g.id).leb(2) {
+                                        True => fail("`owned`: `" ++ gn ++ "` is not an `owned fn` and could not be inlined (recursive function) — mark it `owned fn`", []),
+                                        False => {
+                                            let cb <- tactic::body(callee_g);
+                                            match cb {
+                                                Refused(why) => fail("`owned`: `" ++ gn ++ "` is not an `owned fn` and could not be inlined (" ++ why ++ ") — mark it `owned fn`", []),
+                                                Accepted(bh0) => {
+                                                    let csi <- spine(h);
+                                                    let sargs = match csi {
+                                                        Accepted(si) => si.args,
+                                                        Refused(_) => args.map(λ a => SpineArg(a, False)),
+                                                    };
+                                                    let obp <- try_bind_plain_params(go, e, bh0, sargs);
+                                                    match obp {
+                                                        Some(bp) => {
+                                                            let e_body = bp.env.with_unfolding(Cons(callee_g.id, bp.env.unfolding));
+                                                            let rv <- go(e_body, bp.body);
+                                                            let env_out = rv.env.with_lets(e.lets).with_unfolding(e.unfolding);
+                                                            pure(ReflectedVal(env_out, rv.var, rv.shape, rv.win_len, rv.parts, rv.pshapes))
+                                                        },
+                                                        None => {
+                                                            let self_rec <- term_mentions_global(32, callee_g.id, bh0);
+                                                            match self_rec {
+                                                                True => fail("`owned`: `" ++ gn ++ "` is not an `owned fn` and could not be inlined (recursive function) — mark it `owned fn`", []),
+                                                                False => unfold(h).bind(λ cu => match cu {
+                                                                    Refused(why) => fail("`owned`: `" ++ gn ++ "` is not an `owned fn` and could not be inlined (" ++ why ++ ") — mark it `owned fn`", []),
+                                                                    Accepted(u) => {
+                                                                        let e_unfold = e.with_unfolding(Cons(callee_g.id, e.unfolding));
+                                                                        let rv <- go(e_unfold, u);
+                                                                        let env_out = rv.env.with_unfolding(e.unfolding);
+                                                                        pure(ReflectedVal(env_out, rv.var, rv.shape, rv.win_len, rv.parts, rv.pshapes))
+                                                                    },
+                                                                }),
+                                                            }
+                                                        },
+                                                    }
+                                                },
+                                            }
+                                        },
+                                    }
+                                },
+                            }
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
 fn reflect_call_or_fresh(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, callee_g: GlobalRef, gn: String, args: List<Handle>) → Tac<ReflectedVal> {
     match str_same(base_name(gn), "on_stack") {
     True => fail("`owned`: a stack array (`List::on_stack`) is declared at the head of an `owned fn`'s body, `let mut t = List::on_stack(v, N);` before any other statement, so it is one parameter the shim lends; here it is not", []),
@@ -8047,7 +8245,7 @@ fn reflect_call_or_fresh(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: 
                 Accepted(u) => go(e, u),
                 Refused(why) => fail("`owned`: polymorphic call `" ++ gn ++ "` cannot be specialized: " ++ why, []),
             }),
-            False => reflect_user_call(go, e, callee_g, gn, args, 0, False),
+            False => reflect_plain_or_user_call(go, e, h, callee_g, gn, args),
         }),
         True => match args {
             Cons(vh, Cons(nh, Nil)) => {
@@ -8316,21 +8514,21 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                         None =>
                         // BitVec literals (`BitVec::ofNat`, `BitVec::zero`, `BitVec::one`, `BitVec::all_ones`, `BitVec::low_mask`)
                         match str_same(bn, "ofNat") || str_same(bn, "zero")
-                            || str_ends(gn, "BitVec::one") || str_ends(gn, "BitVec::all_ones") || str_ends(gn, "BitVec::low_mask") {
+                            || str_same(bn, "one") || str_same(bn, "all_ones") || str_same(bn, "low_mask") {
                             True => infer(Hd(h)).bind(λ ct => match ct {
                                 Refused(why) => fail(why, []),
                                 Accepted(th) => intern_ty(8, e.reprs, e.tbl, th).bind(λ oi => match oi {
                                     Some(it) => match it.shape {
                                         SWord(wd) => match str_same(bn, "zero") {
                                             True => pure(rv_plain(e.with_tbl(it.tbl).emit(Stmt::Lit(wd, 0), it.shape), Loc(0), it.shape)),
-                                            False => match str_ends(gn, "BitVec::one") {
+                                            False => match str_same(bn, "one") {
                                                 True => pure(rv_plain(e.with_tbl(it.tbl).emit(Stmt::Lit(wd, 1), it.shape), Loc(0), it.shape)),
-                                                False => match str_ends(gn, "BitVec::all_ones") {
+                                                False => match str_same(bn, "all_ones") {
                                                     True => match wd {
                                                         WBits(n) => pure(rv_plain(e.with_tbl(it.tbl).emit(Stmt::Lit(wd, Nat::pow(2, n) - 1), it.shape), Loc(0), it.shape)),
                                                         WNat => fail("`owned`: `BitVec::all_ones` on a natural", []),
                                                     },
-                                                    False => match str_ends(gn, "BitVec::low_mask") {
+                                                    False => match str_same(bn, "low_mask") {
                                                         True => match args {
                                                             Cons(kh, _) => nat_of_handle(80, kh).bind(λ ok => match ok {
                                                                 Some(k) => match wd {
@@ -8546,7 +8744,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                                                 Accepted(u) => reflect_expr(f, e, u),
                                                                                 Refused(why) => fail("`owned`: polymorphic call `" ++ gn ++ "` cannot be specialized: " ++ why, []),
                                                                             }),
-                                                                            False => reflect_user_call(go, e, callee_g, gn, args, 0, False),
+                                                                            False => reflect_plain_or_user_call(go, e, h, callee_g, gn, args),
                                                                         }),
                                                                     }
                                                                 },
