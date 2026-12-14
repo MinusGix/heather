@@ -272,11 +272,23 @@ record Range { low: Nat, high: Nat }
 fn Range::Holds(self range: Range, word: BitVec(64)) → Type { (range.low <= word.toNat()) ∧ (word.toNat() <= range.high) }
 
 // The greatest word, and the range every word is in.
-fn word_top() → Nat { 18446744073709551615 }
+fn word_top() → Nat { Nat::pow(2, 64) - 1 }
 fn Range::any() → Range { Range(0, word_top()) }
 
+theorem word_top_succ(): Succ(word_top()) = Nat::pow(2, 64) {
+    Nat::sub_add_cancel(1, Nat::pow(2, 64), (2).one_le_pow(64, trivial))
+}
+
+theorem le_word_top_to_lt(n: Nat, h: n <= word_top()): n < Nat::pow(2, 64) {
+    j(word_top_succ(), λ m _ => n < m, h)
+}
+
+theorem lt_to_le_word_top(n: Nat, h: n < Nat::pow(2, 64)): n <= word_top() {
+    j(sym(word_top_succ()), λ m _ => n < m, h)
+}
+
 theorem Range::any_holds(word: BitVec(64)): Range::any().Holds(word) {
-    ⟨trivial, word.toNat().lt_succ_iff_le(word_top()).mp(BitVec::toNat_lt_pow(64, word))⟩
+    ⟨trivial, lt_to_le_word_top(word.toNat(), BitVec::toNat_lt_pow(64, word))⟩
 }
 
 // Both of two ranges.

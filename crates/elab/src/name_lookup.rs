@@ -243,6 +243,7 @@ impl NameLookup<'_> {
         if selfref.name == selfref.written_name || written != selfref.name {
             return None;
         }
+        let _pause = self.pass.demand.as_ref().map(|d| d.pause());
         let key = self.key_of(self.instance_alias(written))?;
         if key == selfref.written_name || key.ends_with(&format!("::{}", selfref.written_name)) {
             return None;

@@ -184,7 +184,7 @@ fn Site::StartRunsAt<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.dat
 theorem Stack::top_less_budget<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data), budget: Nat,
     size: stack.size = budget, eight: 8 <= budget): stack.at(budget).sub(BitVec::ofNat(budget)) = stack.low {
     let small = stack.offset_small(budget - 8, { omega });
-    let top: (Nat::pow(2, 47) < Nat::pow(2, 64)) = Nat::leb_sound(Nat::pow(2, 47) + 1, Nat::pow(2, 64), trivial);
+    let top: (Nat::pow(2, 47) + 8 <= Nat::pow(2, 64)) = pow2_47_add8_le_pow2_64();
     let count: (BitVec::ofNat(budget, n := 64).toNat() = budget) = BitVec::toNat_ofNat(64, budget, { omega });
     trans(sym(BitVec::iter_sub_eq_sub(64, stack.at(budget), BitVec::ofNat(budget))),
         trans(cong_fn<Nat, BitVec(64)>(λ k => stack.at(budget).iterate_decrement(k), count), BitVec::iterate_add_sub_cancel(64, budget, stack.low)))

@@ -655,7 +655,7 @@ theorem Stack::code_word<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, 
     let e5: (data.read(memory, next_rip(start, 5)) = Some(b5)) = trans(stack.sees_code(memory, next_rip(start, 5), r5.left).left, r5.right.left);
     let e6: (data.read(memory, next_rip(start, 6)) = Some(b6)) = trans(stack.sees_code(memory, next_rip(start, 6), r6.left).left, r6.right.left);
     let e7: (data.read(memory, next_rip(start, 7)) = Some(b7)) = trans(s7.left, r7.right.left);
-    let top: (Nat::pow(2, 47) + 1 <= Nat::pow(2, 64)) = Nat::leb_sound(Nat::pow(2, 47) + 1, Nat::pow(2, 64), trivial);
+    let top: (Nat::pow(2, 47) + 8 <= Nat::pow(2, 64)) = pow2_47_add8_le_pow2_64();
     let low = s0.right;
     let last: (next_rip(start, 7).toNat() = start.toNat() + 7) = BitVec::offset_toNat(64, start, 7, omega(low, top));
     let high = s7.right;

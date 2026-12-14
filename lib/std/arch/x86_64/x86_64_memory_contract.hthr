@@ -139,7 +139,7 @@ theorem Loan::canonical_at<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}
     self loan: Loan<M>(fetch, data, stack, top, spans), b, k, n: Nat, fits: k + n <= spans.size(b)):
     spans.byte(b, k).toNat() + n <= Nat::pow(2, 47) {
     let room = loan.canonical(b);
-    let wide: (Nat::pow(2, 47) < Nat::pow(2, 64)) = Nat::leb_sound(Nat::pow(2, 47) + 1, Nat::pow(2, 64), trivial);
+    let wide: (Nat::pow(2, 47) < Nat::pow(2, 64)) = pow2_lt_pow2(47, 64, trivial);
     let value: (spans.byte(b, k).toNat() = spans.at(b).toNat() + k) = BitVec::offset_toNat(64, spans.at(b), k, omega(room, fits, wide));
     omega(value, room, fits)
 }
@@ -350,7 +350,7 @@ theorem readable_at<M>(data: ByteReadAccess<M>, memory: M, a: BitVec(64), xs: Li
     (a.add(index) = next_rip(a, index.toNat())) ∧
         ((a.add(index).toNat() < Nat::pow(2, 47)) ∧ (data.read(memory, a.add(index)) = xs.nth(index.toNat()))) {
     let address: (a.add(index) = next_rip(a, index.toNat())) = sym(BitVec::iter_add_eq_add(64, a, index));
-    let top: (Nat::pow(2, 47) < Nat::pow(2, 64)) = Nat::leb_sound(Nat::pow(2, 47) + 1, Nat::pow(2, 64), trivial);
+    let top: (Nat::pow(2, 47) < Nat::pow(2, 64)) = pow2_lt_pow2(47, 64, trivial);
     let value: (next_rip(a, index.toNat()).toNat() = a.toNat() + index.toNat()) =
         BitVec::offset_toNat(64, a, index.toNat(), omega(reads.left, inside, top));
     ⟨address, ⟨j(sym(address), λ x _ => x.toNat() < Nat::pow(2, 47), omega(value, reads.left, inside)),
@@ -376,7 +376,7 @@ theorem Loan::stable_span<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
 // A window of the bytes a span reads is read at the window's start.
 theorem readable_window<M>(data: ByteReadAccess<M>, memory: M, a: BitVec(64), xs: List<BitVec(8)>, reads: Readable(data, memory, a, xs),
     start, end: Nat, low: start <= end, high: end <= xs.len()): Readable(data, memory, next_rip(a, start), xs.window(start, end)) {
-    let wide: (Nat::pow(2, 47) < Nat::pow(2, 64)) = Nat::leb_sound(Nat::pow(2, 47) + 1, Nat::pow(2, 64), trivial);
+    let wide: (Nat::pow(2, 47) < Nat::pow(2, 64)) = pow2_lt_pow2(47, 64, trivial);
     let value: (next_rip(a, start).toNat() = a.toNat() + start) = BitVec::offset_toNat(64, a, start, omega(reads.left, low, high, wide));
     let len: (xs.window(start, end).len() = end - start) = xs.len_window(start, end, low, high);
     ⟨omega(value, len, reads.left, low, high),

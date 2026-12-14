@@ -940,6 +940,8 @@ pub fn translate_psi_roots(e: &Elaborator, roots: &[String]) -> BridgeResult {
     }
     let psi: &GlobalCtx = e.psi();
     let total = psi.bindings.len();
+    let profile = std::env::var_os("HEATHER_EXPORT_PROFILE").is_some();
+    let t0 = std::time::Instant::now();
     let mut name_to_abs: HashMap<String, usize> = HashMap::with_capacity(total);
     for abs in 0..total {
         let name = e
@@ -990,16 +992,46 @@ pub fn translate_psi_roots(e: &Elaborator, roots: &[String]) -> BridgeResult {
             }
         }
     }
+    if profile {
+        let n_reach = reachable.iter().filter(|&&b| b).count();
+        eprintln!(
+            "[export-k0 profile] reachability: {n_reach}/{total} decls in {:.3}s",
+            t0.elapsed().as_secs_f64()
+        );
+    }
     translate_psi_filtered(e, Some(&reachable))
 }
 
 fn translate_psi_filtered(e: &Elaborator, filter: Option<&[bool]>) -> BridgeResult {
+    let profile = std::env::var_os("HEATHER_EXPORT_PROFILE").is_some();
+    let t_all = std::time::Instant::now();
     let psi: &GlobalCtx = e.psi();
     let total = psi.bindings.len();
     let mut remap: Vec<Option<u32>> = vec![None; total];
     let mut decls = Vec::new();
     let mut refused = Vec::new();
 
+    struct SpellTask {
+        abs: usize,
+        name: String,
+        ctx: heather_kernel::term::LocalCtx,
+        ty: KRc<Type>,
+        level: Level,
+        proof: Option<KRc<Term>>,
+    }
+
+    enum SpellOutcome {
+        Ok {
+            spelled_ctx: Vec<KRc<Type>>,
+            spelled_ty: KRc<Type>,
+            spelled_body: Option<KRc<Term>>,
+            elapsed: std::time::Duration,
+        },
+        Refused(String),
+    }
+
+    let t_collect = std::time::Instant::now();
+    let mut tasks: Vec<SpellTask> = Vec::new();
     for abs in 0..total {
         if let Some(mask) = filter
             && !mask[abs]
@@ -1028,82 +1060,145 @@ fn translate_psi_filtered(e: &Elaborator, filter: Option<&[bool]>) -> BridgeResu
             });
             continue;
         }
-        let prefix = psi.prefix(abs);
         let proof = body
             .clone()
             .or_else(|| psi.sealed_proof(abs).cloned())
             .or_else(|| e.export_proof(abs).cloned());
+        tasks.push(SpellTask {
+            abs,
+            name,
+            ctx: ctx.clone(),
+            ty: ty.clone(),
+            level: level.clone(),
+            proof,
+        });
+    }
+    let dt_collect = t_collect.elapsed();
 
-        let spelled_ctx: Result<Vec<KRc<Type>>, String> = ctx
-            .entries
-            .iter()
-            .enumerate()
-            .map(|(i, entry)| {
-                spell_checked_for_export_ty(
-                    &prefix,
-                    0,
-                    Layer::Prog,
-                    &ctx.prefix(i),
-                    entry.ty.clone(),
-                    &entry.level,
-                    KERNEL_EXPORT_FUEL,
-                )
-                .map_err(|err| format!("ctx spelling: {err:?}"))
-            })
-            .collect();
-        let spelled_ctx = match spelled_ctx {
-            Ok(v) => v,
-            Err(reason) => {
-                refused.push(RefusedDecl { abs, name, reason });
-                continue;
+    let spell_one = |task: &SpellTask| -> SpellOutcome {
+        let t_start = std::time::Instant::now();
+        let prefix = psi.prefix(task.abs);
+        let mut spelled_ctx = Vec::with_capacity(task.ctx.entries.len());
+        for (i, entry) in task.ctx.entries.iter().enumerate() {
+            match spell_checked_for_export_ty(
+                &prefix,
+                0,
+                Layer::Prog,
+                &task.ctx.prefix(i),
+                entry.ty.clone(),
+                &entry.level,
+                KERNEL_EXPORT_FUEL,
+            ) {
+                Ok(t) => spelled_ctx.push(t),
+                Err(err) => return SpellOutcome::Refused(format!("ctx spelling: {err:?}")),
             }
-        };
-
+        }
         let spelled_ty = match spell_checked_for_export_ty(
             &prefix,
             0,
             Layer::Prog,
-            ctx,
-            ty.clone(),
-            level,
+            &task.ctx,
+            task.ty.clone(),
+            &task.level,
             KERNEL_EXPORT_FUEL,
         ) {
             Ok(t) => t,
-            Err(err) => {
+            Err(err) => return SpellOutcome::Refused(format!("ty spelling: {err:?}")),
+        };
+        let spelled_body = match &task.proof {
+            Some(p) => match spell_checked_for_export(
+                &prefix,
+                0,
+                Layer::Code,
+                &task.ctx,
+                p.clone(),
+                &task.ty,
+                &task.level,
+                KERNEL_EXPORT_FUEL,
+            ) {
+                Ok(b) => Some(b),
+                Err(err) => return SpellOutcome::Refused(format!("body spelling: {err:?}")),
+            },
+            None => None,
+        };
+        SpellOutcome::Ok {
+            spelled_ctx,
+            spelled_ty,
+            spelled_body,
+            elapsed: t_start.elapsed(),
+        }
+    };
+
+    let t_spell = std::time::Instant::now();
+    let workers = heather_elab::kernel_workers_from_env()
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(|n| n.get().min(8))
+                .unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS)
+        })
+        .clamp(1, tasks.len().max(1));
+
+    let outcomes: Vec<SpellOutcome> = if workers <= 1 || tasks.len() < 8 {
+        tasks.iter().map(spell_one).collect()
+    } else {
+        // Schedule later (generally larger) declarations first so heavy
+        // theorems start immediately instead of trailing at the end.
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let slots: Vec<std::sync::Mutex<Option<SpellOutcome>>> =
+            (0..tasks.len()).map(|_| std::sync::Mutex::new(None)).collect();
+        std::thread::scope(|s| {
+            for _ in 0..workers {
+                let next = &next;
+                let tasks = &tasks;
+                let slots = &slots;
+                let spell_one = &spell_one;
+                std::thread::Builder::new()
+                    .stack_size(32 * 1024 * 1024)
+                    .spawn_scoped(s, move || loop {
+                        let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if k >= tasks.len() {
+                            break;
+                        }
+                        let idx = tasks.len() - 1 - k;
+                        let out = spell_one(&tasks[idx]);
+                        *slots[idx].lock().unwrap() = Some(out);
+                    })
+                    .expect("spawn export-k0 spelling worker");
+            }
+        });
+        slots
+            .into_iter()
+            .map(|m| m.into_inner().unwrap().expect("spelled slot"))
+            .collect()
+    };
+    let dt_spell = t_spell.elapsed();
+
+    let t_bridge = std::time::Instant::now();
+    let mut slow: Vec<(std::time::Duration, String, usize)> = Vec::new();
+    for (task, outcome) in tasks.into_iter().zip(outcomes) {
+        let (spelled_ctx, spelled_ty, spelled_body) = match outcome {
+            SpellOutcome::Ok {
+                spelled_ctx,
+                spelled_ty,
+                spelled_body,
+                elapsed,
+            } => {
+                if profile && elapsed.as_millis() >= 20 {
+                    slow.push((elapsed, task.name.clone(), task.abs));
+                }
+                (spelled_ctx, spelled_ty, spelled_body)
+            }
+            SpellOutcome::Refused(reason) => {
                 refused.push(RefusedDecl {
-                    abs,
-                    name,
-                    reason: format!("ty spelling: {err:?}"),
+                    abs: task.abs,
+                    name: task.name,
+                    reason,
                 });
                 continue;
             }
         };
 
-        let spelled_body = match proof {
-            Some(p) => match spell_checked_for_export(
-                &prefix,
-                0,
-                Layer::Code,
-                ctx,
-                p,
-                ty,
-                level,
-                KERNEL_EXPORT_FUEL,
-            ) {
-                Ok(b) => Some(b),
-                Err(err) => {
-                    refused.push(RefusedDecl {
-                        abs,
-                        name,
-                        reason: format!("body spelling: {err:?}"),
-                    });
-                    continue;
-                }
-            },
-            None => None,
-        };
-
-        let mut bridge = Bridge::new(abs, &remap);
+        let mut bridge = Bridge::new(task.abs, &remap);
         let tr = (|| -> Result<(Expr, Option<Expr>), String> {
             let mut k_ctx = Vec::with_capacity(spelled_ctx.len());
             for c in &spelled_ctx {
@@ -1125,16 +1220,37 @@ fn translate_psi_filtered(e: &Elaborator, filter: Option<&[bool]>) -> BridgeResu
         match tr {
             Ok((k_ty, k_body)) => {
                 let k0_id = decls.len() as u32;
-                remap[abs] = Some(k0_id);
+                remap[task.abs] = Some(k0_id);
                 decls.push(Decl {
-                    name,
+                    name: task.name,
                     ty: k_ty,
                     body: k_body,
                 });
             }
             Err(reason) => {
-                refused.push(RefusedDecl { abs, name, reason });
+                refused.push(RefusedDecl {
+                    abs: task.abs,
+                    name: task.name,
+                    reason,
+                });
             }
+        }
+    }
+    let dt_bridge = t_bridge.elapsed();
+
+    if profile {
+        slow.sort_by(|a, b| b.0.cmp(&a.0));
+        eprintln!(
+            "[export-k0 profile] translate_psi_filtered total={:.3}s (workers={workers}) collect={:.3}s spell={:.3}s bridge={:.3}s ({} decls, {} refused)",
+            t_all.elapsed().as_secs_f64(),
+            dt_collect.as_secs_f64(),
+            dt_spell.as_secs_f64(),
+            dt_bridge.as_secs_f64(),
+            decls.len(),
+            refused.len(),
+        );
+        for (d, n, a) in slow.iter().take(15) {
+            eprintln!("  slow {:7.3}s  abs={a}  {n}", d.as_secs_f64());
         }
     }
 

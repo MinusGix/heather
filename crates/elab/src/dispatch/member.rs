@@ -510,6 +510,20 @@ impl Members<'_> {
             return Ok(name.to_string());
         };
         let qualified = format!("{owner}::{name}");
+        // The declaration under construction is reached by its written name:
+        // a recursive `first.run(…)` inside `fn Body::run` (or `Body::run_canonical`
+        // when `Body` is imported from another module so `owner` is `mod::Body`)
+        // is not yet in `self.names`, and falling back to bare `name` would
+        // falsely demand an unrelated later top-level function of the same name.
+        let short_owner = owner.rsplit("::").next().unwrap_or(&owner);
+        let short_qualified = format!("{short_owner}::{name}");
+        if cx
+            .selfref
+            .as_ref()
+            .is_some_and(|s| s.matches(&qualified) || s.matches(&short_qualified))
+        {
+            return Ok(short_qualified);
+        }
         match self.resolve_name(&qualified) {
             // A member only the closure reaches (docs/language/modules-design.md
             // §3.7) is the last reading, never a rival: where the bare name
@@ -709,6 +723,11 @@ impl Members<'_> {
         }
         let selfref = cx.selfref.as_ref().is_some_and(|s| s.matches(name))
             && !self.selfref_subject_excludes(cx, name, carrier, span);
+        // Pause demand during this speculative ambient-rival probe so a
+        // resolved member call like `first.run(…)` inside `Body::run` never
+        // demands an unvisited same-named top-level `fn run(p: Program, …)`
+        // declared later in the file (which would form a spurious cycle).
+        let _pause = self.pass.demand.as_ref().map(|d| d.pause());
         let global = self.lookup_global(name).is_some()
             && !self.global_subject_excludes(name, carrier, span);
         selfref || global

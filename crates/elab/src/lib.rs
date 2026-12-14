@@ -1521,6 +1521,10 @@ impl recursion::SelfCallElab for Elaborator {
     }
 
     fn self_call_application_params(&self, name: &str) -> Rc<Vec<ParamMeta>> {
+        // The declaration under construction is not committed as a global yet;
+        // pause demand so probing parameter metadata never demands an unrelated
+        // forward declaration.
+        let _pause = self.pass.demand.as_ref().map(|d| d.pause());
         Callables(self).params_of(name)
     }
 
@@ -3790,12 +3794,12 @@ impl Elaborator {
     fn shadowed(&self, cx: &Cx, name: &str) -> bool {
         cx.names.iter_inner().any(|n| n == name)
             || cx.aliases.iter_inner().any(|a| a.name == *name)
-            || self.lookup_global(name).is_some()
-            // The declaration's own name. It is not in `globals` until it is
-            // checked, so without this a `fn map` could not recurse: its
-            // self-call took the built-in vector-`map` path instead
-            // (found writing docs/language/surface-polymorphism.md §9's headline test).
+            // The declaration's own name: checked before `lookup_global` so a
+            // recursive self-call inside `Body::run_canonical` never demands an
+            // unrelated later top-level `run_canonical` (which would form a
+            // spurious demand cycle).
             || cx.selfref.as_ref().is_some_and(|s| s.matches(name))
+            || self.lookup_global(name).is_some()
     }
 
     /// Whether a written `refl` is a binding rather than the built-in form:

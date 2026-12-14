@@ -703,7 +703,7 @@ theorem alloc_arrives<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, 
     let fit_b: (spans.at(n).toNat() + bytes.len() <= a.end.toNat()) = { omega };
     let next = chain(fit_b);
     let low = ar.sp.end_low;
-    let wide: (Nat::pow(2, 47) < Nat::pow(2, 64)) = Nat::leb_sound(Nat::pow(2, 47) + 1, Nat::pow(2, 64), trivial);
+    let wide: (Nat::pow(2, 47) < Nat::pow(2, 64)) = pow2_lt_pow2(47, 64, trivial);
     let sum: (bump.add(lenw).toNat() = bump.toNat() + lenw.toNat()) = {
         let f1: (bump.toNat() = spans.at(n).toNat()) = cong_fn<BitVec(64), Nat>(λ x => x.toNat(), bump_at);
         let f2: (lenw.toNat() = len) = cong_fn<BitVec(64), Nat>(λ x => x.toNat(), len_v);
@@ -767,7 +767,7 @@ theorem alloc_at_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out
     // The arena's clause before, from a state the pre holds at.
     let read_at = λ (g: Gprs) (m: M) (io: Io) (held: pre_g(g, m, io)) =>
         arena_read<M>(site.data, spans, a, on, before.heap, m, held.left.right.right.right, cd.head, a_head);
-    let wide: (Nat::pow(2, 47) < Nat::pow(2, 64)) = Nat::leb_sound(Nat::pow(2, 47) + 1, Nat::pow(2, 64), trivial);
+    let wide: (Nat::pow(2, 47) < Nat::pow(2, 64)) = pow2_lt_pow2(47, 64, trivial);
     ⟨Exists(10, refl), λ within => {
         let stored_in = prog.alloc_stored(cd, stop).within_before(0, Block([SubRR(cd.out, cd.length)]), program, within);
         let reheaded_in = prog.alloc_reheaded(cd, stop).within_before(0, asm_word_store(WordStore(cd.temp, cd.out)), program, stored_in);

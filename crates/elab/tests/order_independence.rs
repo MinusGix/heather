@@ -354,3 +354,43 @@ fn step(fuel: Nat) -> Nat {
         "meaning-check mode must not report a false cycle: {errs2:?}"
     );
 }
+
+/// Regression for recursive methods whose bare name matches a later top-level
+/// function (e.g. `bytes_level::Body::run` / `bytes_level::run` and
+/// `bytes_level_canonical::Body::run_canonical` / `run_canonical`). Over-applied
+/// recursive method calls (`self.run(k)(x)`), local-type method calls, and
+/// imported-type method calls must resolve to `cx.selfref` without demanding
+/// the same-named top-level function.
+#[test]
+fn recursive_method_does_not_demand_same_named_later_fn() {
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    let def_mod = r#"
+inductive Body { Leaf(n: Nat), Seq(a: Body, b: Body) }
+
+fn Body::run(self b: Body) -> Nat -> Nat {
+    match b {
+        Leaf(n) => λ x => n,
+        Seq(a, c) => λ x => c.run(a.run(x)),
+    }
+}
+
+fn run(x: Nat, b: Body) -> Nat { b.run(x) }
+"#;
+    e.elab_module_source("rec_method_local", def_mod)
+        .unwrap_or_else(|err| panic!("local recursive method with same-named fn failed: {err}"));
+
+    let imp_mod = r#"
+import rec_method_local;
+
+fn Body::run_imp(self b: Body) -> Nat -> Nat {
+    match b {
+        Leaf(n) => λ x => n,
+        Seq(a, c) => λ x => c.run_imp(a.run_imp(x)),
+    }
+}
+
+fn run_imp(x: Nat, b: Body) -> Nat { b.run_imp(x) }
+"#;
+    e.elab_module_source("rec_method_imported", imp_mod)
+        .unwrap_or_else(|err| panic!("imported recursive method with same-named fn failed: {err}"));
+}
