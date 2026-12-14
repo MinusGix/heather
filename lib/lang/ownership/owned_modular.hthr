@@ -18,7 +18,7 @@ import option;
 import list;
 import shape;
 import steps;
-import body::{Var, Place, Mode, Prim, SysOp, Stmt, Test, Body, PMode, Origin, Result, Sig, Func};
+import body::{Var, Stmt, Test, Body, PMode, Origin, Result, Sig, Func};
 import verdict;
 import checker;
 import bytes_level;

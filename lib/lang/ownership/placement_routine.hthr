@@ -22,15 +22,11 @@
 import logic;
 import bool;
 import nat;
-import omega;
 import option;
 import list;
 import list_window;
 import pair;
 import bitvec;
-import span_set;
-import store;
-import atom;
 import steps;
 import shape;
 import body;
@@ -47,11 +43,9 @@ import placement_inline_stage;
 import placement_call;
 import bytes_memory;
 import bytes_level;
-import bytes_level_scope;
 import bytes_level_routines;
 import function_ir;
 import function_ir_eval;
-import function_ir_state;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import linux_world;
@@ -1247,20 +1241,20 @@ theorem routine_straight(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, 
     RoutineGoal(tys, strs, f.sig, r, blocks, calls, fuel, args, hb, io, inj, h, a)
 {
     let cx = stage_cx(tys, strs, fns, prim, how);
-    let ph = placed_head(tys, cx, f, base, r, pl);
+    have ph = placed_head(tys, cx, f, base, r, pl);
     let ps = ph.ps;
     let rs = ph.rs;
-    let sg = straight_go(tys, cx, f, ps, rs, r, ph.rest, nj);
+    have sg = straight_go(tys, cx, f, ps, rs, r, ph.rest, nj);
     let o = sg.witness;
-    let rr = fresh_all_range(tys, strs, f.sig.placed_codes(), ps.snd, rs, ph.fresh);
-    let rng = many_range(tys, strs, f.sig.params, base, ps, ph.many);
+    have rr = fresh_all_range(tys, strs, f.sig.placed_codes(), ps.snd, rs, ph.fresh);
+    have rng = many_range(tys, strs, f.sig.params, base, ps, ph.many);
     let act = Act(Value::lent(tys, f.sig.params, vs), h.len());
     let m = Mach(h, REnv(Cell::args(tys, f.sig.params, vs), Nil), io);
-    let er = entry_rel(tys, strs, inj, blocks, h, hb, io, hi, room, f.sig.params, ph.placed, base, ps, ph.many, rs.next, rr.left, vs, args, low, fit, wl, ds, ra, cod, Locals::empty());
+    have er = entry_rel(tys, strs, inj, blocks, h, hb, io, hi, room, f.sig.params, ph.placed, base, ps, ph.many, rs.next, rr.left, vs, args, low, fit, wl, ds, ra, cod, Locals::empty());
     let l = er.witness;
-    let avoids: EnvAvoids(PEnv(f.sig.params.len(), ps.fst), ps.snd, rs.next) = λ k s e t mm => Inl((rng.right(k, s, e, t, mm)).right);
-    let lv = leave_in_ret(rs, ps.snd, fresh_all_ascend(tys, strs, f.sig.placed_codes(), ps.snd, rs, ph.fresh), rr);
-    let bs = sim(call, calls, blocks, fuel, lower, act, g, f.sig, TRet(rs.ids), λ (_: List<Var>) => True, ps.snd, rs.next, lv, cong_fn(λ (ff: Func) => ff.sig, fg), ph.placed,
+    have avoids: EnvAvoids(PEnv(f.sig.params.len(), ps.fst), ps.snd, rs.next) = λ k s e t mm => Inl((rng.right(k, s, e, t, mm)).right);
+    have lv = leave_in_ret(rs, ps.snd, fresh_all_ascend(tys, strs, f.sig.placed_codes(), ps.snd, rs, ph.fresh), rr);
+    have bs = sim(call, calls, blocks, fuel, lower, act, g, f.sig, TRet(rs.ids), λ (_: List<Var>) => True, ps.snd, rs.next, lv, cong_fn(λ (ff: Func) => ff.sig, fg), ph.placed,
         place_fuel(f), f.body, PEnv(f.sig.params.len(), ps.fst), rs.next, o, sg.proof.left, inj, m, Config(l, hb, io), er.proof.right.left, Nat::le_refl(rs.next), avoids,
         bs_entry_shape(tys, strs, f.sig, base, ps, ph.many), λ (_: List<Cell(tys)>) (_: Mach(tys)) => level2::Stuck, λ (_: List<Cell(tys)>) (m2: Mach(tys)) => level2::Done(level2::Answer(Nil, m2.heap, m2.io)),
         rets_true(f.body), a, ran);

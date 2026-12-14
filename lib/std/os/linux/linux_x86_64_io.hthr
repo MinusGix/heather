@@ -24,7 +24,6 @@ import bitvec_nat;
 import list;
 import logic;
 import nat;
-import omega;
 import relation_props;
 import relation;
 import transition;
@@ -35,18 +34,34 @@ fn eintr() → Nat { 4 }
 theorem errno_value(e: Nat, error: Errno(e)): errno_word(e).toNat() = Nat::pow(2, 64) - e {
     let low: (1 <= e) = error.left;
     let high: (e <= 4095) = error.right;
-    BitVec::toNat_ofNat(64, Nat::pow(2, 64) - e, { omega })
+    have hp12: (Nat::pow(2, 12) = 4096) = refl;
+    have h4095: 4095 <= Nat::pow(2, 12) = j(sym(hp12), λ x _ => 4095 <= x, trivial);
+    have hle: e <= Nat::pow(2, 64) =
+        Nat::le_trans(e, 4095, Nat::pow(2, 64), high,
+            Nat::le_trans(4095, Nat::pow(2, 12), Nat::pow(2, 64), h4095,
+                Nat::pow_le_pow_add(2, 12, trivial, 52)));
+    BitVec::toNat_ofNat(64, Nat::pow(2, 64) - e, Nat::sub_lt_of_pos(Nat::pow(2, 64), e, low, hle))
 }
 // An errno word is in the top half of the range, so TEST sets SF; no count
 // the rules return is.
 theorem errno_negative(e: Nat, error: Errno(e)): Nat::pow(2, 63) <= errno_word(e).toNat() {
-    let value = errno_value(e, error);
-    let high: (e <= 4095) = error.right;
-    omega
+    have value = errno_value(e, error);
+    have high: (e <= 4095) = error.right;
+    have hp12: (Nat::pow(2, 12) = 4096) = refl;
+    have h4095: 4095 <= Nat::pow(2, 12) = j(sym(hp12), λ x _ => 4095 <= x, trivial);
+    have he_le63: e <= Nat::pow(2, 63) =
+        Nat::le_trans(e, 4095, Nat::pow(2, 63), high,
+            Nat::le_trans(4095, Nat::pow(2, 12), Nat::pow(2, 63), h4095,
+                Nat::pow_le_pow_add(2, 12, trivial, 51)));
+    have hsum: e + Nat::pow(2, 63) <= Nat::pow(2, 64) =
+        j(sym(Nat::pow_two_succ_add(63)), λ y _ => e + Nat::pow(2, 63) <= y,
+            Nat::add_le_mono_r(Nat::pow(2, 63), e, Nat::pow(2, 63), he_le63));
+    j(sym(value), λ x _ => Nat::pow(2, 63) <= x,
+        Nat::le_sub_of_add_le(Nat::pow(2, 63), e, Nat::pow(2, 64), hsum))
 }
 theorem errno_nonzero(e: Nat, error: Errno(e)): 0 < errno_word(e).toNat() {
-    let large = errno_negative(e, error);
-    omega
+    Nat::le_trans(1, Nat::pow(2, 63), errno_word(e).toNat(),
+        Nat::one_le_pow(2, 63, trivial), errno_negative(e, error))
 }
 
 // Adding 4 to an errno word gives zero exactly at EINTR: the retry test.

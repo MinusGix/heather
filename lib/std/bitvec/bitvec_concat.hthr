@@ -4,12 +4,8 @@
 // the number a specification says they spell.
 
 import bitvec;
-import bitvec_nat;
-import bool;
 import list;
-import logic;
 import nat;
-import omega;
 
 // `x` doubled `n` times.
 fn Nat::doubled(self x: Nat, n: Nat) → Nat { match n { Zero => x, Succ(k) => x.doubled(k).twice() } }

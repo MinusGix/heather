@@ -2,11 +2,7 @@
 import logic;
 import nat;
 import list;
-import pair;
 import result;
-import option;
-import int;
-import omega;
 import super::core::{Cursor, rest, Success, Failure, Reply, Parser};
 
 // A lower bound on tokens consumed by this reply; any failure satisfies it vacuously.

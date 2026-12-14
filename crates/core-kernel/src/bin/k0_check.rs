@@ -1,7 +1,9 @@
 //! Minimal standalone `.k0` checker CLI (zero dependencies outside `std`).
 //!
 //! Usage:
-//!   k0-check [--fuel N] [--subst-limit N] [--max-level N] [--allow-axioms] [--strict] [--print-verified] <file.k0>
+//!   k0-check [--fuel N] [--subst-limit N] [--max-level N] [--allow-axioms] [--strict]
+//!            [--parallel] [--jobs N] [--progress] [--print-verified] [--print-slow N]
+//!            [--print-roots N] [--emit-bin <file.k0b>] <file.k0>
 
 #![forbid(unsafe_code)]
 
@@ -9,8 +11,10 @@ use std::env;
 use std::fs;
 use std::process;
 
-use heather_core_kernel::check::{CheckConfig, DeclStatus, check_env_with_subst_limit};
-use heather_core_kernel::wire::{decode, encode_bin};
+use heather_core_kernel::check::{
+    CheckConfig, DeclStatus, check_env_with_subst_limit, check_wire_parallel,
+};
+use heather_core_kernel::wire::{decode_wire, encode_bin};
 
 fn main() {
     let mut args = env::args().skip(1);
@@ -19,8 +23,12 @@ fn main() {
     let mut max_level: Option<u64> = None;
     let mut allow_axioms = false;
     let mut strict = false;
+    let mut parallel = false;
+    let mut jobs: usize = 4;
+    let mut progress = false;
     let mut print_verified = false;
     let mut print_slow: Option<usize> = None;
+    let mut print_roots: Option<usize> = None;
     let mut emit_bin: Option<String> = None;
     let mut path: Option<String> = None;
 
@@ -41,11 +49,26 @@ fn main() {
             }
             "--allow-axioms" => allow_axioms = true,
             "--strict" => strict = true,
+            "--parallel" => parallel = true,
+            "--jobs" => {
+                let v = args.next().unwrap_or_else(|| die("expected value after --jobs"));
+                let n: usize = v.parse().unwrap_or_else(|_| die("invalid integer for --jobs"));
+                if n == 0 {
+                    die("--jobs must be >= 1");
+                }
+                jobs = n;
+            }
+            "--progress" => progress = true,
             "--print-verified" => print_verified = true,
             "--print-slow" => {
                 let v = args.next().unwrap_or_else(|| die("expected count after --print-slow"));
                 let n: usize = v.parse().unwrap_or_else(|_| die("invalid integer for --print-slow"));
                 print_slow = Some(n);
+            }
+            "--print-roots" => {
+                let v = args.next().unwrap_or_else(|| die("expected count after --print-roots"));
+                let n: usize = v.parse().unwrap_or_else(|_| die("invalid integer for --print-roots"));
+                print_roots = Some(n);
             }
             "--emit-bin" => {
                 let p = args.next().unwrap_or_else(|| die("expected path after --emit-bin"));
@@ -53,7 +76,7 @@ fn main() {
             }
             "-h" | "--help" => {
                 eprintln!(
-                    "usage: k0-check [--fuel N] [--subst-limit N] [--max-level N] [--allow-axioms] [--strict] [--print-verified] [--print-slow N] [--emit-bin <file.k0b>] <file.k0>"
+                    "usage: k0-check [--fuel N] [--subst-limit N] [--max-level N] [--allow-axioms] [--strict] [--parallel] [--jobs N] [--progress] [--print-verified] [--print-slow N] [--print-roots N] [--emit-bin <file.k0b>] <file.k0>"
                 );
                 return;
             }
@@ -69,24 +92,28 @@ fn main() {
 
     let path = path.unwrap_or_else(|| die("missing <file.k0> argument"));
     let text = fs::read_to_string(&path).unwrap_or_else(|e| die(&format!("read `{path}`: {e}")));
-    let decls = decode(&text).unwrap_or_else(|e| die(&format!("decode `{path}`: {e}")));
+    let prog = decode_wire(&text).unwrap_or_else(|e| die(&format!("decode `{path}`: {e}")));
 
     if let Some(bin_path) = emit_bin {
+        let decls = prog.materialize();
         let bytes = encode_bin(&decls, fuel, allow_axioms);
         fs::write(&bin_path, &bytes).unwrap_or_else(|e| die(&format!("write `{bin_path}`: {e}")));
         eprintln!("k0-check: wrote {} bytes to `{bin_path}`", bytes.len());
         return;
     }
 
-    let report = check_env_with_subst_limit(
-        &decls,
-        CheckConfig {
-            fuel_per_decl: fuel,
-            allow_axioms,
-            max_level,
-        },
-        subst_limit,
-    );
+    let cfg = CheckConfig {
+        fuel_per_decl: fuel,
+        allow_axioms,
+        max_level,
+    };
+    let report = if parallel || progress {
+        let j = if parallel { jobs } else { 1 };
+        check_wire_parallel(&prog, cfg, subst_limit, j, progress)
+    } else {
+        let decls = prog.materialize();
+        check_env_with_subst_limit(&decls, cfg, subst_limit)
+    };
 
     let axioms = report
         .statuses
@@ -97,19 +124,34 @@ fn main() {
     if print_verified {
         for (i, st) in report.statuses.iter().enumerate() {
             if matches!(st, DeclStatus::Verified) {
-                println!("ok\t{i}\t{}", decls[i].name);
+                println!("ok\t{i}\t{}", prog.decls[i].name);
             }
+        }
+    }
+    if let Some(root_n) = print_roots {
+        let total = prog.decls.len();
+        let start = total.saturating_sub(root_n);
+        for i in start..total {
+            let status_tag = match &report.statuses[i] {
+                DeclStatus::Verified => "verified",
+                DeclStatus::Axiom => "axiom",
+                DeclStatus::SkippedFuel => "skipped-fuel",
+                DeclStatus::SkippedDependsOn(_) => "skipped-dep",
+                DeclStatus::Rejected(_) => "rejected",
+            };
+            let ty_str = prog.format_decl_type(i, 12, 240);
+            println!("root\t{i}\t{status_tag}\t{}\t: {ty_str}", prog.decls[i].name);
         }
     }
     for (i, st) in report.statuses.iter().enumerate() {
         match st {
             DeclStatus::Rejected(err) => {
-                eprintln!("rejected\t{i}\t{}\t{err}", decls[i].name);
+                eprintln!("rejected\t{i}\t{}\t{err}", prog.decls[i].name);
             }
             DeclStatus::SkippedFuel => {
                 eprintln!(
                     "skipped-fuel\t{i}\t{}\t(steps={} subst={})",
-                    decls[i].name, report.fuel_used[i], report.subst_used[i]
+                    prog.decls[i].name, report.fuel_used[i], report.subst_used[i]
                 );
             }
             _ => {}
@@ -125,16 +167,20 @@ fn main() {
             .filter(|(_, (f, us))| *f > 0 || *us > 0)
             .map(|(i, (f, us))| (us, f, i))
             .collect();
-        ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+        ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&b.1)));
         for (us, used, i) in ranked.into_iter().take(top_n) {
             let su = report.subst_used[i];
-            eprintln!("slow\t{:.1}ms\tfuel={used}\tsubst={su}\t{i}\t{}", (us as f64) / 1000.0, decls[i].name);
+            eprintln!(
+                "slow\t{:.1}ms\tfuel={used}\tsubst={su}\t{i}\t{}",
+                (us as f64) / 1000.0,
+                prog.decls[i].name
+            );
         }
     }
 
     println!(
         "k0-check {path}: {} decls, {} verified, {} axioms, {} skipped-fuel, {} skipped-dep, {} rejected",
-        decls.len(),
+        prog.decls.len(),
         report.verified_count(),
         axioms,
         report.skipped_fuel_count(),
@@ -143,7 +189,7 @@ fn main() {
     );
 
     let ok = if strict {
-        report.verified_count() == decls.len()
+        report.verified_count() == prog.decls.len()
     } else {
         report.rejected_count() == 0
     };

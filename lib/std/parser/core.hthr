@@ -4,9 +4,6 @@ import nat;
 import list;
 import pair;
 import result;
-import option;
-import int;
-import omega;
 
 // A position bounded by, and indexed by, the particular source being parsed.
 record Cursor<T>(source: List<T>) {

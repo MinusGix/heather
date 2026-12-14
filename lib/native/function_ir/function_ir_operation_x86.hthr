@@ -12,12 +12,10 @@
 // `Operation::row` and an arm of `Operation::row_computes`.
 import x86_64;
 import x86_64_block;
-import x86_64_kept;
 import function_ir_operation;
 import bitvec;
 import bitvec_nat;
 import bitvec_div;
-import bitvec_count;
 import bitvec_ring;
 import bitvec_shift_nat;
 import bitvec_reciprocal;
@@ -26,7 +24,6 @@ import logic;
 import list;
 import nat;
 import option;
-import omega;
 
 // Where a row reads its right operand: a register, or a word its code
 // carries (a constant the file knows).

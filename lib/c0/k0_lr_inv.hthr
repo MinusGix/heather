@@ -1,0 +1,1570 @@
+// ============================================================================
+// Constructive Token-Indexed Logical Relation: Inversion & Head-Expansion
+// (`lib/c0/k0_lr_inv.hthr`)
+//
+// Phase 2 of Track 1C: completes the 5-way simultaneous induction `relInv_all`,
+// step-free `RelTyInf`/`RelTmInf` symmetry/transitivity/conversion laws,
+// head-expansion (`relTmInf_reduces_left`, `relTmInf_reduces_right`), and
+// `relTmInf_mkNth`. Zero axioms, zero `Classical`, zero `funext`, strictly
+// `--max-level 3`.
+// ============================================================================
+
+import k0_batch;
+import k0_domain_proj;
+import k0_domain_tok;
+import k0_exec;
+import k0_inversion;
+import k0_lift;
+import k0_lr_inv_step;
+import k0_lr_inv_step2;
+import k0_lr_rel;
+import k0_lr_subst;
+import k0_scope;
+import k0_spec;
+import k0_subst;
+import k0_subst_cong;
+import k0_substitution;
+import k0_w_step;
+import k0_weaken;
+import list;
+import logic;
+import nat;
+import option;
+
+// ============================================================================
+// 1. 5-Way Simultaneous Induction & Step-Free Corollaries
+// ============================================================================
+
+theorem relInv_all(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat): RelInvAll(env, k) {
+    match k as λ n => RelInvAll(env, n) {
+        Zero => λ tag => match tag as λ tg => RelInvAt(env, 0, tg) {
+            IVConv => λ ctx _ t2 u1 u2 _ _ _ _ _ _ _ _ => relTmInf_bot(env, ctx, t2, u1, u2),
+            IVConvSymm => λ ctx _ t2 u1 u2 _ _ _ _ _ _ _ _ => relTmInf_bot(env, ctx, t2, u2, u1),
+            IVSymmTy => λ ctx a b _ _ => relTyInf_bot(env, ctx, b, a),
+            IVTransTy => λ ctx a _ c _ _ _ => relTyInf_bot(env, ctx, a, c),
+            IVTransTm => λ ctx ty u1 _ u3 _ _ _ _ _ _ _ => relTmInf_bot(env, ctx, ty, u1, u3),
+        },
+        Succ(k1) => {
+            let ih = relInv_all(env, em, k1);
+            λ tag => match tag as λ tg => RelInvAt(env, Succ(k1), tg) {
+                IVConv => relInv_conv_step(env, em, k1, ih),
+                IVConvSymm => relInv_convSymm_step(env, em, k1, ih),
+                IVSymmTy => relInv_symmTy_step(env, em, k1, ih),
+                IVTransTy => relInv_transTy_step(env, em, k1, ih),
+                IVTransTm => relInv_transTm_step(env, em, k1, ih),
+            }
+        },
+    }
+}
+
+theorem relTyInf_symm(env: List<Option<K0Decl>>, em: K0EnvMeta(env), ctx: List<K0Expr>, a, b: K0Expr, v: D(),
+    hp: DEq(pTy(v), v), h: RelTyInf(env, ctx, a, b, v)): RelTyInf(env, ctx, b, a, v) {
+    relTyInf_mono(env, ctx, b, a, v, pTy(v), hp.right,
+        relTyInf_sup(env, ctx, b, a, λ k => pD_k(k, sortD(0), v),
+            λ k => relInv_all(env, em, k, IVSymmTy, ctx, a, b, v, h)))
+}
+
+theorem relTyInf_trans(env: List<Option<K0Decl>>, em: K0EnvMeta(env), ctx: List<K0Expr>, a, b, c: K0Expr, v: D(),
+    hp: DEq(pTy(v), v), h1: RelTyInf(env, ctx, a, b, v), h2: RelTyInf(env, ctx, b, c, v)): RelTyInf(env, ctx, a, c, v) {
+    relTyInf_mono(env, ctx, a, c, v, pTy(v), hp.right,
+        relTyInf_sup(env, ctx, a, c, λ k => pD_k(k, sortD(0), v),
+            λ k => relInv_all(env, em, k, IVTransTy, ctx, a, b, c, v, h1, h2)))
+}
+
+theorem relTyInf_left_refl(env: List<Option<K0Decl>>, em: K0EnvMeta(env), ctx: List<K0Expr>, a, b: K0Expr, v: D(),
+    hp: DEq(pTy(v), v), h: RelTyInf(env, ctx, a, b, v)): RelTyInf(env, ctx, a, a, v) {
+    relTyInf_trans(env, em, ctx, a, b, a, v, hp, h, relTyInf_symm(env, em, ctx, a, b, v, hp, h))
+}
+
+theorem relTyInf_right_refl(env: List<Option<K0Decl>>, em: K0EnvMeta(env), ctx: List<K0Expr>, a, b: K0Expr, v: D(),
+    hp: DEq(pTy(v), v), h: RelTyInf(env, ctx, a, b, v)): RelTyInf(env, ctx, b, b, v) {
+    relTyInf_trans(env, em, ctx, b, a, b, v, hp, relTyInf_symm(env, em, ctx, a, b, v, hp, h), h)
+}
+
+theorem relTyInf_pTy(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a, b: K0Expr, v: D(),
+    h: RelTyInf(env, ctx, a, b, v)): RelTyInf(env, ctx, a, b, pTy(v)) {
+    relTyInf_mono(env, ctx, a, b, pTy(v), v, pTy_defl(v), h)
+}
+
+theorem relTmInf_conv(env: List<Option<K0Decl>>, em: K0EnvMeta(env), ctx: List<K0Expr>, t1, t2, u1, u2: K0Expr, tv, v: D(),
+    hpT: DEq(pTy(tv), tv), hpV: DEq(pD(tv, v), v),
+    hT12: RelTyInf(env, ctx, t1, t2, tv),
+    hEq: K0DefEq(env, ctx, t1, u1, u2), ht: RelTmInf(env, ctx, t1, u1, u2, v)):
+    RelTmInf(env, ctx, t2, u1, u2, v) {
+    have hT21 = relTyInf_symm(env, em, ctx, t1, t2, tv, hpT, hT12);
+    have hT11 = relTyInf_left_refl(env, em, ctx, t1, t2, tv, hpT, hT12);
+    have hT22 = relTyInf_right_refl(env, em, ctx, t1, t2, tv, hpT, hT12);
+    relTmInf_mono(env, ctx, t2, u1, u2, v, pD(tv, v), hpV.right,
+        relTmInf_sup(env, ctx, t2, u1, u2, λ k => pD_k(k, tv, v),
+            λ k => relInv_all(env, em, k, IVConv, ctx, t1, t2, u1, u2, tv, v, hT12, hT21, hT11, hT22, hEq, ht)))
+}
+
+theorem relTmInf_conv_symm(env: List<Option<K0Decl>>, em: K0EnvMeta(env), ctx: List<K0Expr>, t1, t2, u1, u2: K0Expr, tv, v: D(),
+    hpT: DEq(pTy(tv), tv), hpV: DEq(pD(tv, v), v),
+    hT12: RelTyInf(env, ctx, t1, t2, tv),
+    hEq: K0DefEq(env, ctx, t1, u1, u2), ht: RelTmInf(env, ctx, t1, u1, u2, v)):
+    RelTmInf(env, ctx, t2, u2, u1, v) {
+    have hT21 = relTyInf_symm(env, em, ctx, t1, t2, tv, hpT, hT12);
+    have hT11 = relTyInf_left_refl(env, em, ctx, t1, t2, tv, hpT, hT12);
+    have hT22 = relTyInf_right_refl(env, em, ctx, t1, t2, tv, hpT, hT12);
+    relTmInf_mono(env, ctx, t2, u2, u1, v, pD(tv, v), hpV.right,
+        relTmInf_sup(env, ctx, t2, u2, u1, λ k => pD_k(k, tv, v),
+            λ k => relInv_all(env, em, k, IVConvSymm, ctx, t1, t2, u1, u2, tv, v, hT12, hT21, hT11, hT22, hEq, ht)))
+}
+
+theorem relTmInf_trans(env: List<Option<K0Decl>>, em: K0EnvMeta(env), ctx: List<K0Expr>, ty, u1, u2, u3: K0Expr, tv, v: D(),
+    hpV: DEq(pD(tv, v), v),
+    hTT: RelTyInf(env, ctx, ty, ty, tv),
+    hEq12: K0DefEq(env, ctx, ty, u1, u2), hEq23: K0DefEq(env, ctx, ty, u2, u3),
+    h12: RelTmInf(env, ctx, ty, u1, u2, v), h23: RelTmInf(env, ctx, ty, u2, u3, v)):
+    RelTmInf(env, ctx, ty, u1, u3, v) {
+    relTmInf_mono(env, ctx, ty, u1, u3, v, pD(tv, v), hpV.right,
+        relTmInf_sup(env, ctx, ty, u1, u3, λ k => pD_k(k, tv, v),
+            λ k => relInv_all(env, em, k, IVTransTm, ctx, ty, u1, u2, u3, tv, v, hTT, hEq12, hEq23, h12, h23)))
+}
+
+theorem relTmInf_symm(env: List<Option<K0Decl>>, em: K0EnvMeta(env), ctx: List<K0Expr>, ty, u1, u2: K0Expr, tv, v: D(),
+    hpT: DEq(pTy(tv), tv), hpV: DEq(pD(tv, v), v),
+    hTT: RelTyInf(env, ctx, ty, ty, tv),
+    hEq: K0DefEq(env, ctx, ty, u1, u2), ht: RelTmInf(env, ctx, ty, u1, u2, v)):
+    RelTmInf(env, ctx, ty, u2, u1, v) {
+    relTmInf_conv_symm(env, em, ctx, ty, ty, u1, u2, tv, v, hpT, hpV, hTT, hEq, ht)
+}
+
+theorem relTmInf_pD(env: List<Option<K0Decl>>, ctx: List<K0Expr>, ty, u1, u2: K0Expr, tv, v: D(),
+    h: RelTmInf(env, ctx, ty, u1, u2, v)): RelTmInf(env, ctx, ty, u1, u2, pD(tv, v)) {
+    relTmInf_mono(env, ctx, ty, u1, u2, pD(tv, v), v, pD_defl(tv, v), h)
+}
+
+// ============================================================================
+// 2. Re-Exports (`relTyInf_reduces_*`, `relTyInf_weaken`, `relTmInf_weaken`)
+// ============================================================================
+
+theorem relTyInf_reduces_left(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a0, a, b: K0Expr, v: D(),
+    hr: K0Reduces(env, a0, a), heq: K0DefEqTy(env, ctx, a0, a), h: RelTyInf(env, ctx, a, b, v)):
+    RelTyInf(env, ctx, a0, b, v) {
+    k0_lr_rel::relTyInf_reduces_left(env, ctx, a0, a, b, v, hr, heq, h)
+}
+
+theorem relTyInf_reduces_right(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a, b0, b: K0Expr, v: D(),
+    hr: K0Reduces(env, b0, b), heq: K0DefEqTy(env, ctx, b0, b), h: RelTyInf(env, ctx, a, b, v)):
+    RelTyInf(env, ctx, a, b0, v) {
+    k0_lr_rel::relTyInf_reduces_right(env, ctx, a, b0, b, v, hr, heq, h)
+}
+
+theorem relTyInf_weaken(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), ctx: List<K0Expr>, a, b: K0Expr, v: D(),
+    k: Nat, ctx1: List<K0Expr>, hext: ExtCtx(ctx, k, ctx1), hwf: K0CtxWF(env, ctx1),
+    h: RelTyInf(env, ctx, a, b, v)):
+    RelTyInf(env, ctx1, k0_lift(a, k, 0), k0_lift(b, k, 0), v) {
+    k0_lr_rel::relTyInf_weaken(env, closed, ctx, a, b, v, k, ctx1, hext, hwf, h)
+}
+
+theorem relTmInf_weaken(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), ctx: List<K0Expr>, ty, t1, t2: K0Expr, v: D(),
+    k: Nat, ctx1: List<K0Expr>, hext: ExtCtx(ctx, k, ctx1), hwf: K0CtxWF(env, ctx1),
+    h: RelTmInf(env, ctx, ty, t1, t2, v)):
+    RelTmInf(env, ctx1, k0_lift(ty, k, 0), k0_lift(t1, k, 0), k0_lift(t2, k, 0), v) {
+    k0_lr_rel::relTmInf_weaken(env, closed, ctx, ty, t1, t2, v, k, ctx1, hext, hwf, h)
+}
+
+// ============================================================================
+// 3. Head-Expansion for `RelTmInf` (`relTmInf_reduces_left` / `_right`)
+// ============================================================================
+
+fn RelRedLeftAt(env: List<Option<K0Decl>>, k: Nat) → Type<1> {
+    (ctx: List<K0Expr>) → (ty, t0, t1, t2: K0Expr) → (tv, v: D()) →
+    RelTyInf(env, ctx, ty, ty, tv) →
+    K0Reduces(env, t0, t1) →
+    K0DefEq(env, ctx, ty, t0, t1) →
+    K0DefEq(env, ctx, ty, t1, t2) →
+    RelTmInf(env, ctx, ty, t1, t2, v) →
+    RelTmInf(env, ctx, ty, t0, t2, pD_k(k, tv, v))
+}
+
+theorem typedReduces_prepend(env: List<Option<K0Decl>>, ctx: List<K0Expr>, ty, t0, t1, u: K0Expr,
+    hr01: K0Reduces(env, t0, t1), heq01: K0DefEq(env, ctx, ty, t0, t1), hr1: TypedReduces(env, ctx, ty, t1, u)):
+    TypedReduces(env, ctx, ty, t0, u) {
+    And(k0_reduces_trans(env, t0, t1, u, hr01, hr1.left), k0_def_eq_trans(env, ctx, ty, t0, t1, u, heq01, hr1.right))
+}
+
+theorem typedReducesToZero_prepend(env: List<Option<K0Decl>>, ctx: List<K0Expr>, t0, t1: K0Expr,
+    hr01: K0Reduces(env, t0, t1), heq01: K0DefEq(env, ctx, K0Nat, t0, t1), hz: TypedReducesToZero(env, ctx, t1)):
+    TypedReducesToZero(env, ctx, t0) {
+    And(match hz.left {
+            Inl(hr) => Inl(k0_reduces_trans(env, t0, t1, K0Zero, hr01, hr)),
+            Inr(hr) => Inr(k0_reduces_trans(env, t0, t1, K0NatLit(0), hr01, hr)),
+        },
+        k0_def_eq_trans(env, ctx, K0Nat, t0, t1, K0Zero, heq01, hz.right))
+}
+
+theorem typedReducesToSucc_prepend(env: List<Option<K0Decl>>, ctx: List<K0Expr>, t0, t1, k: K0Expr,
+    hr01: K0Reduces(env, t0, t1), heq01: K0DefEq(env, ctx, K0Nat, t0, t1), hs: TypedReducesToSucc(env, ctx, t1, k)):
+    TypedReducesToSucc(env, ctx, t0, k) {
+    And(match hs.left {
+            Inl(hr) => Inl(k0_reduces_trans(env, t0, t1, K0Succ(k), hr01, hr)),
+            Inr(p) => Inr(Exists(p.witness, And(k0_reduces_trans(env, t0, t1, K0NatLit(Succ(p.witness)), hr01, p.proof.left), p.proof.right))),
+        },
+        k0_def_eq_trans(env, ctx, K0Nat, t0, t1, K0Succ(k), heq01, hs.right))
+}
+
+theorem relTmInf_redLeft_sort(env: List<Option<K0Decl>>, k: Nat,
+    ctx: List<K0Expr>, ty, t0, t1, t2: K0Expr, tv, v: D(),
+    hTT: RelTyInf(env, ctx, ty, ty, tv),
+    hr01: K0Reduces(env, t0, t1), hEq01: K0DefEq(env, ctx, ty, t0, t1),
+    h12: RelTmInf(env, ctx, ty, t1, t2, v)):
+    RelTmInf(env, ctx, ty, t0, t2, guardSort(tv, pTyStep(λ a1 x1 => pD_k(k, a1, x1), v))) {
+    let p = λ (a1: D()) (x1: D()) => pD_k(k, a1, x1);
+    relTmInf_guardSort(env, ctx, ty, t0, t2, tv, pTyStep(p, v), λ hs => {
+        let l = hs.witness;
+        have hrTy = relTyTok_unfold(env, ctx, ty, ty, THead(HTAtom(ATSort(l))),
+            relTyInf_cl(env, ctx, ty, ty, tv, hTT, THead(HTAtom(ATSort(l))), hs.proof)).left;
+        have heqTy: K0DefEqTy(env, ctx, t0, t1) =
+            k0_lr_rel::k0_def_eq_ty_of_sort(env, ctx, l, t0, t1,
+                k0_def_eq_conv(env, ctx, ty, K0Sort(l), t0, t1, hEq01, hrTy.right));
+        have hty12 = relTmInf_to_relTyInf_pTyStep(env, ctx, ty, t1, t2, p, v,
+            relTmInf_mono(env, ctx, ty, t1, t2, pTyStep(p, v), v, pTyStep_defl(p, pD_k_defl(k), v), h12));
+        relTyInf_to_relTmInf_pTyStep(env, ctx, ty, t0, t2, p, v,
+            k0_lr_rel::relTyInf_reduces_left(env, ctx, t0, t1, t2, pTyStep(p, v), hr01, heqTy, hty12))
+    })
+}
+
+theorem relTmInf_redLeft_nat(env: List<Option<K0Decl>>, k: Nat,
+    ctx: List<K0Expr>, ty, t0, t1, t2: K0Expr, tv, v: D(),
+    hTT: RelTyInf(env, ctx, ty, ty, tv),
+    hr01: K0Reduces(env, t0, t1), hEq01: K0DefEq(env, ctx, ty, t0, t1),
+    h12: RelTmInf(env, ctx, ty, t1, t2, v)):
+    RelTmInf(env, ctx, ty, t0, t2, guardHead(HTAtom(ATNat), tv, pNatStep(λ a1 x1 => pD_k(k, a1, x1), v))) {
+    relTmInf_guardHead(env, ctx, ty, t0, t2, HTAtom(ATNat), tv, pNatStep(λ a1 x1 => pD_k(k, a1, x1), v), λ hn => {
+        have hrTy = relTyTok_unfold(env, ctx, ty, ty, THead(HTAtom(ATNat)),
+            relTyInf_cl(env, ctx, ty, ty, tv, hTT, THead(HTAtom(ATNat)), hn)).left;
+        have hEq01_nat = k0_def_eq_conv(env, ctx, ty, K0Nat, t0, t1, hEq01, hrTy.right);
+        relTmInf_join2(env, ctx, ty, t0, t2,
+            guardHead(HTAtom(ATZero), v, zeroD()),
+            guardHead(HTTag1(T1Succ), v, succD(pD_k(k, natD(), projTag1(T1Succ, v)))),
+            relTmInf_guardHead(env, ctx, ty, t0, t2, HTAtom(ATZero), v, zeroD(), λ hz => {
+                have p = relTmTok_unfold(env, ctx, ty, t1, t2, THead(HTAtom(ATZero)),
+                    relTmInf_cl(env, ctx, ty, t1, t2, v, h12, THead(HTAtom(ATZero)), hz));
+                relTmInf_zero_iff(env, ctx, ty, t0, t2).right(
+                    And(typedReducesToZero_prepend(env, ctx, t0, t1, hr01, hEq01_nat, p.left), p.right))
+            }),
+            relTmInf_guardHead(env, ctx, ty, t0, t2, HTTag1(T1Succ), v, succD(pD_k(k, natD(), projTag1(T1Succ, v))), λ hs => {
+                have sh = relTmInf_succ_head(env, ctx, ty, t1, t2, v, h12, hs);
+                let sh0: SuccHead(env, ctx, t0, t2) = SuccHead(sh.k1, sh.k2,
+                    typedReducesToSucc_prepend(env, ctx, t0, t1, sh.k1, hr01, hEq01_nat, sh.r1), sh.r2, sh.eq);
+                relTmInf_succ_intro(env, ctx, ty, t0, t2, pD_k(k, natD(), projTag1(T1Succ, v)), sh0,
+                    relTmInf_mono(env, ctx, K0Nat, sh.k1, sh.k2, pD_k(k, natD(), projTag1(T1Succ, v)), projTag1(T1Succ, v),
+                        pD_k_defl(k, natD(), projTag1(T1Succ, v)), relTmInf_succ_proj(env, ctx, ty, t1, t2, v, h12, sh)))
+            }))
+    })
+}
+
+theorem relTmInf_redLeft_sum(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat,
+    ctx: List<K0Expr>, ty, t0, t1, t2: K0Expr, tv, v: D(),
+    hr01: K0Reduces(env, t0, t1), hEq01: K0DefEq(env, ctx, ty, t0, t1),
+    h12: RelTmInf(env, ctx, ty, t1, t2, v)):
+    RelTmInf(env, ctx, ty, t0, t2, pSumStep(λ a1 x1 => pD_k(k, a1, x1), tv, v)) {
+    let va = projTag2L(T2Sum, tv);
+    let vb = projTag2R(T2Sum, tv);
+    let vx = projTag1(T1Inl, v);
+    let vy = projTag1(T1Inr, v);
+    relTmInf_guardHead(env, ctx, ty, t0, t2, HTTag2(T2Sum), tv,
+        join2D(guardHead(HTTag1(T1Inl), v, inlD(pD_k(k, va, vx))), guardHead(HTTag1(T1Inr), v, inrD(pD_k(k, vb, vy)))),
+        λ _ => relTmInf_join2(env, ctx, ty, t0, t2,
+            guardHead(HTTag1(T1Inl), v, inlD(pD_k(k, va, vx))),
+            guardHead(HTTag1(T1Inr), v, inrD(pD_k(k, vb, vy))),
+            relTmInf_guardHead(env, ctx, ty, t0, t2, HTTag1(T1Inl), v, inlD(pD_k(k, va, vx)), λ hinl =>
+                relTmInf_inl_intro(env, ctx, ty, t0, t2, pD_k(k, va, vx), λ k0 ctx1 hext hwf lTy rTy hred => {
+                    have ih1 = relTmInf_inl_head(env, ctx, ty, t1, t2, v, h12, hinl, k0, ctx1, hext, hwf, lTy, rTy, hred);
+                    have hEq01W = k0_def_eq_conv(env, ctx1, k0_lift(ty, k0, 0), K0Sum(lTy, rTy), k0_lift(t0, k0, 0), k0_lift(t1, k0, 0),
+                        k0_weaken_ext_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, ty, t0, t1, hEq01), hred.right);
+                    let ih0: InlHead(env, ctx1, lTy, rTy, k0_lift(t0, k0, 0), k0_lift(t2, k0, 0)) =
+                        InlHead(ih1.a1, ih1.b1, ih1.x1, ih1.a2, ih1.b2, ih1.x2,
+                            typedReduces_prepend(env, ctx1, K0Sum(lTy, rTy), k0_lift(t0, k0, 0), k0_lift(t1, k0, 0), K0Inl(ih1.a1, ih1.b1, ih1.x1),
+                                k0_reduces_lift(env, em.closed, k0, 0, t0, t1, hr01), hEq01W, ih1.r1),
+                            ih1.r2, ih1.eqx);
+                    Exists(ih0, relTmInf_mono(env, ctx1, lTy, ih1.x1, ih1.x2, pD_k(k, va, vx), vx, pD_k_defl(k, va, vx),
+                        relTmInf_inl_proj(env, ctx, ty, t1, t2, v, h12, k0, ctx1, hext, hwf, lTy, rTy, hred, ih1)))
+                })),
+            relTmInf_guardHead(env, ctx, ty, t0, t2, HTTag1(T1Inr), v, inrD(pD_k(k, vb, vy)), λ hinr =>
+                relTmInf_inr_intro(env, ctx, ty, t0, t2, pD_k(k, vb, vy), λ k0 ctx1 hext hwf lTy rTy hred => {
+                    have ih1 = relTmInf_inr_head(env, ctx, ty, t1, t2, v, h12, hinr, k0, ctx1, hext, hwf, lTy, rTy, hred);
+                    have hEq01W = k0_def_eq_conv(env, ctx1, k0_lift(ty, k0, 0), K0Sum(lTy, rTy), k0_lift(t0, k0, 0), k0_lift(t1, k0, 0),
+                        k0_weaken_ext_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, ty, t0, t1, hEq01), hred.right);
+                    let ih0: InrHead(env, ctx1, lTy, rTy, k0_lift(t0, k0, 0), k0_lift(t2, k0, 0)) =
+                        InrHead(ih1.a1, ih1.b1, ih1.y1, ih1.a2, ih1.b2, ih1.y2,
+                            typedReduces_prepend(env, ctx1, K0Sum(lTy, rTy), k0_lift(t0, k0, 0), k0_lift(t1, k0, 0), K0Inr(ih1.a1, ih1.b1, ih1.y1),
+                                k0_reduces_lift(env, em.closed, k0, 0, t0, t1, hr01), hEq01W, ih1.r1),
+                            ih1.r2, ih1.eqy);
+                    Exists(ih0, relTmInf_mono(env, ctx1, rTy, ih1.y1, ih1.y2, pD_k(k, vb, vy), vy, pD_k_defl(k, vb, vy),
+                        relTmInf_inr_proj(env, ctx, ty, t1, t2, v, h12, k0, ctx1, hext, hwf, lTy, rTy, hred, ih1)))
+                }))))
+}
+
+theorem relTmInf_redLeft_id(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat,
+    ctx: List<K0Expr>, ty, t0, t1, t2: K0Expr, tv, v: D(),
+    hr01: K0Reduces(env, t0, t1), hEq01: K0DefEq(env, ctx, ty, t0, t1),
+    h12: RelTmInf(env, ctx, ty, t1, t2, v)):
+    RelTmInf(env, ctx, ty, t0, t2, pIdStep(λ a1 x1 => pD_k(k, a1, x1), tv, v)) {
+    let va = projTri(T3Id, P1, tv);
+    let vx = projTri(T3Id, P2, tv);
+    let vy = projTri(T3Id, P3, tv);
+    let vz = projTag1(T1Refl, v);
+    let m = meetD(vz, meetD(vx, vy));
+    have hle_z: DLe(pD_k(k, va, m), vz) = dle_trans(pD_k(k, va, m), m, vz, pD_k_defl(k, va, m), meetD_le_l(vz, meetD(vx, vy)));
+    relTmInf_guardHead(env, ctx, ty, t0, t2, HTId, tv, guardHead(HTTag1(T1Refl), v, reflD(pD_k(k, va, m))), λ _ =>
+        relTmInf_guardHead(env, ctx, ty, t0, t2, HTTag1(T1Refl), v, reflD(pD_k(k, va, m)), λ hr =>
+            relTmInf_refl_intro(env, ctx, ty, t0, t2, pD_k(k, va, m), λ k0 ctx1 hext hwf aTy x y hred => {
+                have rh1 = relTmInf_refl_head(env, ctx, ty, t1, t2, v, h12, hr, k0, ctx1, hext, hwf, aTy, x, y, hred);
+                have rhp = relTmInf_refl_proj(env, ctx, ty, t1, t2, v, h12, k0, ctx1, hext, hwf, aTy, x, y, hred, rh1);
+                have hEq01W = k0_def_eq_conv(env, ctx1, k0_lift(ty, k0, 0), K0Id(aTy, x, y), k0_lift(t0, k0, 0), k0_lift(t1, k0, 0),
+                    k0_weaken_ext_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, ty, t0, t1, hEq01), hred.right);
+                let rh0: ReflHead(env, ctx1, aTy, x, y, k0_lift(t0, k0, 0), k0_lift(t2, k0, 0)) =
+                    ReflHead(rh1.t1p, rh1.x1, rh1.t2p, rh1.x2,
+                        typedReduces_prepend(env, ctx1, K0Id(aTy, x, y), k0_lift(t0, k0, 0), k0_lift(t1, k0, 0), K0Refl(rh1.t1p, rh1.x1),
+                            k0_reduces_lift(env, em.closed, k0, 0, t0, t1, hr01), hEq01W, rh1.r1),
+                        rh1.r2, rh1.eq12, rh1.eqx1, rh1.eqy1);
+                Exists(rh0, And(
+                    relTmInf_mono(env, ctx1, aTy, rh1.x1, rh1.x2, pD_k(k, va, m), vz, hle_z, rhp.left),
+                    And(relTmInf_mono(env, ctx1, aTy, x, rh1.x1, pD_k(k, va, m), vz, hle_z, rhp.right.left),
+                        relTmInf_mono(env, ctx1, aTy, y, rh1.x1, pD_k(k, va, m), vz, hle_z, rhp.right.right))))
+            })))
+}
+
+theorem relTmInf_redLeft_pi(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat, ihR: RelRedLeftAt(env, k),
+    ctx: List<K0Expr>, ty, t0, t1, t2: K0Expr, tv, v: D(),
+    hTT: RelTyInf(env, ctx, ty, ty, tv),
+    hr01: K0Reduces(env, t0, t1), hEq01: K0DefEq(env, ctx, ty, t0, t1), hEq12: K0DefEq(env, ctx, ty, t1, t2),
+    h12: RelTmInf(env, ctx, ty, t1, t2, v)):
+    RelTmInf(env, ctx, ty, t0, t2, pPiStep(λ a1 x1 => pD_k(k, a1, x1), tv, v)) {
+    let va = projFamA(FTPi, tv);
+    let ihInv = relInv_all(env, em, k);
+    relTmInf_guardHead(env, ctx, ty, t0, t2, HTFam(FTPi), tv,
+        lamD(λ w => pD_k(k, projFamB(FTPi, tv, pD_k(k, va, w)), appD(v, pD_k(k, va, w)))), λ hh => {
+        have ph = relTyInf_pi_head(env, ctx, ty, ty, tv, hTT, hh);
+        have eq12 = k0_pi_inj(ph.d2, ph.c2, ph.d1, ph.c1, k0_reduces_det(env, ty, K0Pi(ph.d2, ph.c2), K0Pi(ph.d1, ph.c1), refl, refl, ph.r2.left, ph.r1.left));
+        have ha11: RelTyInf(env, ctx, ph.d1, ph.d1, va) = j(eq12.left, λ y _ => RelTyInf(env, ctx, ph.d1, y, va), relTyInf_pi_projA(env, ctx, ty, ty, tv, hTT, ph));
+        relTmInf_lam_intro(env, ctx, ty, t0, t2, λ w => pD_k(k, projFamB(FTPi, tv, pD_k(k, va, w)), appD(v, pD_k(k, va, w))),
+            λ k0 ctx1 hext hwf d c hred a1 a2 w ha hra => {
+                have hrw: TypedReducesTy(env, ctx1, k0_lift(ty, k0, 0), K0Pi(k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1))) =
+                    j(k0_lift_pi(ph.d1, ph.c1, k0, 0), λ s _ => TypedReducesTy(env, ctx1, k0_lift(ty, k0, 0), s),
+                        typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, ty, K0Pi(ph.d1, ph.c1), ph.r1));
+                have eq_dc = k0_pi_inj(k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1), d, c,
+                    k0_reduces_det(env, k0_lift(ty, k0, 0), K0Pi(k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1)), K0Pi(d, c), refl, refl, hrw.left, hred.left));
+                have ha_d: K0DefEq(env, ctx1, k0_lift(ph.d1, k0, 0), a1, a2) = j(sym(eq_dc.left), λ x _ => K0DefEq(env, ctx1, x, a1, a2), ha);
+                have hra_d: RelTmInf(env, ctx1, k0_lift(ph.d1, k0, 0), a1, a2, w) = j(sym(eq_dc.left), λ x _ => RelTmInf(env, ctx1, x, a1, a2, w), hra);
+                have ha11w = k0_lr_rel::relTyInf_weaken(env, em.closed, ctx, ph.d1, ph.d1, va, k0, ctx1, hext, hwf, ha11);
+                have hra12 = relTmInf_mono(env, ctx1, k0_lift(ph.d1, k0, 0), a1, a2, pD_k(k, va, w), w, pD_k_defl(k, va, w), hra_d);
+                have hra21 = ihInv(IVConvSymm, ctx1, k0_lift(ph.d1, k0, 0), k0_lift(ph.d1, k0, 0), a1, a2, va, w, ha11w, ha11w, ha11w, ha11w, ha_d, hra_d);
+                have hregA = em.reg(ctx1, k0_lift(ph.d1, k0, 0), a1, a2, ha_d);
+                have ha11_eq = k0_def_eq_refl(env, ctx1, a1, k0_lift(ph.d1, k0, 0), hregA.left);
+                have hra11 = relTmInf_mono(env, ctx1, k0_lift(ph.d1, k0, 0), a1, a1, pD_k(k, va, w), pD_k(k, va, pD_k(k, va, w)), pD_k_idem(k, va, w),
+                    ihInv(IVTransTm, ctx1, k0_lift(ph.d1, k0, 0), a1, a2, a1, va, pD_k(k, va, w), ha11w, ha_d, k0_def_eq_symm(env, ctx1, k0_lift(ph.d1, k0, 0), a1, a2, ha_d), hra12, hra21));
+                let vb = projFamB(FTPi, tv, pD_k(k, va, w));
+                have hc11: RelTyInf(env, ctx1, k0_subst(k0_lift(ph.c1, k0, 1), a1), k0_subst(k0_lift(ph.c1, k0, 1), a1), vb) =
+                    j(eq12.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(ph.c1, k0, 1), a1), k0_subst(k0_lift(y, k0, 1), a1), vb),
+                        relTyInf_pi_projB(env, ctx, ty, ty, tv, hTT, ph, k0, ctx1, hext, hwf, a1, a1, pD_k(k, va, w), ha11_eq, hra11));
+                have hEq01W = k0_def_eq_conv(env, ctx1, k0_lift(ty, k0, 0), K0Pi(k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1)), k0_lift(t0, k0, 0), k0_lift(t1, k0, 0),
+                    k0_weaken_ext_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, ty, t0, t1, hEq01), hrw.right);
+                have hEq12W = k0_def_eq_conv(env, ctx1, k0_lift(ty, k0, 0), K0Pi(k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1)), k0_lift(t1, k0, 0), k0_lift(t2, k0, 0),
+                    k0_weaken_ext_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, ty, t1, t2, hEq12), hrw.right);
+                have hc1_is: K0DefEqTy(env, k0_ctx_push(ctx1, k0_lift(ph.d1, k0, 0)), k0_lift(ph.c1, k0, 1), k0_lift(ph.c1, k0, 1)) =
+                    k0_is_type_left(env, k0_ctx_push(ctx1, k0_lift(ph.d1, k0, 0)), k0_lift(ph.c1, k0, 1), k0_lift(ph.c2, k0, 1),
+                        k0_weaken_ext_under1_def_eq_ty(env, em.closed, ctx, k0, ctx1, hext, hwf, ph.d1, ph.c1, ph.c2, ph.eqc));
+                have happEq01 = k0_app_cong(env, ctx1, k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1), k0_lift(t0, k0, 0), k0_lift(t1, k0, 0), a1, a1, hEq01W, ha11_eq,
+                    k0_subst_def_eq_ty(env, em.closed, ctx1, k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1), k0_lift(ph.c1, k0, 1), a1, hc1_is, hregA.left));
+                have happEq12 = k0_app_cong(env, ctx1, k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1), k0_lift(t1, k0, 0), k0_lift(t2, k0, 0), a1, a2, hEq12W, ha_d,
+                    k0_def_eq_ty_symm(env, ctx1, k0_subst(k0_lift(ph.c1, k0, 1), a1), k0_subst(k0_lift(ph.c1, k0, 1), a2),
+                        k0_subst_val_cong_ty(env, em, ctx1, k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1), a1, a2, hc1_is, ha_d)));
+                have happ12 = relTmInf_appD(env, ctx, ty, t1, t2, v, h12, k0, ctx1, hext, hwf, k0_lift(ph.d1, k0, 0), k0_lift(ph.c1, k0, 1), hrw, a1, a2, pD_k(k, va, w), ha_d, hra12);
+                have res = ihR(ctx1, k0_subst(k0_lift(ph.c1, k0, 1), a1), K0App(k0_lift(t0, k0, 0), a1), K0App(k0_lift(t1, k0, 0), a1), K0App(k0_lift(t2, k0, 0), a2),
+                    vb, appD(v, pD_k(k, va, w)), hc11, k0_reduces_cong_app(env, k0_lift(t0, k0, 0), k0_lift(t1, k0, 0), a1, k0_reduces_lift(env, em.closed, k0, 0, t0, t1, hr01)),
+                    happEq01, happEq12, happ12);
+                j(eq_dc.right, λ cc _ => RelTmInf(env, ctx1, k0_subst(cc, a1), K0App(k0_lift(t0, k0, 0), a1), K0App(k0_lift(t2, k0, 0), a2),
+                    pD_k(k, vb, appD(v, pD_k(k, va, w)))), res)
+            })
+    })
+}
+
+theorem relTmInf_redLeft_sigma(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat, ihR: RelRedLeftAt(env, k),
+    ctx: List<K0Expr>, ty, t0, t1, t2: K0Expr, tv, v: D(),
+    hTT: RelTyInf(env, ctx, ty, ty, tv),
+    hr01: K0Reduces(env, t0, t1), hEq01: K0DefEq(env, ctx, ty, t0, t1), hEq12: K0DefEq(env, ctx, ty, t1, t2),
+    h12: RelTmInf(env, ctx, ty, t1, t2, v)):
+    RelTmInf(env, ctx, ty, t0, t2, pSigmaStep(λ a1 x1 => pD_k(k, a1, x1), tv, v)) {
+    let va = projFamA(FTSigma, tv);
+    let a0 = pD_k(k, va, fstD(v));
+    let vb = projFamB(FTSigma, tv, a0);
+    let ihInv = relInv_all(env, em, k);
+    relTmInf_guardHead(env, ctx, ty, t0, t2, HTFam(FTSigma), tv, pairD(a0, pD_k(k, vb, sndD(v))), λ hh => {
+        have sh = relTyInf_sigma_head(env, ctx, ty, ty, tv, hTT, hh);
+        have eq12 = k0_sigma_inj(sh.d2, sh.c2, sh.d1, sh.c1, k0_reduces_det(env, ty, K0Sigma(sh.d2, sh.c2), K0Sigma(sh.d1, sh.c1), refl, refl, sh.r2.left, sh.r1.left));
+        have ha11: RelTyInf(env, ctx, sh.d1, sh.d1, va) = j(eq12.left, λ y _ => RelTyInf(env, ctx, sh.d1, y, va), relTyInf_sigma_projA(env, ctx, ty, ty, tv, hTT, sh));
+        relTmInf_pair_intro(env, ctx, ty, t0, t2, a0, pD_k(k, vb, sndD(v)),
+            λ k0 ctx1 hext hwf d c hred => {
+                have hrw: TypedReducesTy(env, ctx1, k0_lift(ty, k0, 0), K0Sigma(k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1))) =
+                    j(k0_lift_sigma(sh.d1, sh.c1, k0, 0), λ s _ => TypedReducesTy(env, ctx1, k0_lift(ty, k0, 0), s),
+                        typedReducesTy_weaken(env, em.closed, ctx, ctx1, k0, hext, hwf, ty, K0Sigma(sh.d1, sh.c1), sh.r1));
+                have eq_dc = k0_sigma_inj(k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1), d, c,
+                    k0_reduces_det(env, k0_lift(ty, k0, 0), K0Sigma(k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1)), K0Sigma(d, c), refl, refl, hrw.left, hred.left));
+                have hEq01W = k0_def_eq_conv(env, ctx1, k0_lift(ty, k0, 0), K0Sigma(k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1)), k0_lift(t0, k0, 0), k0_lift(t1, k0, 0),
+                    k0_weaken_ext_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, ty, t0, t1, hEq01), hrw.right);
+                have hEq12W = k0_def_eq_conv(env, ctx1, k0_lift(ty, k0, 0), K0Sigma(k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1)), k0_lift(t1, k0, 0), k0_lift(t2, k0, 0),
+                    k0_weaken_ext_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, ty, t1, t2, hEq12), hrw.right);
+                have hfEq01 = k0_def_eq_cong_fst(env, ctx1, k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1), k0_lift(t0, k0, 0), k0_lift(t1, k0, 0), hEq01W);
+                have hfEq12 = k0_def_eq_cong_fst(env, ctx1, k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1), k0_lift(t1, k0, 0), k0_lift(t2, k0, 0), hEq12W);
+                have hfst12 = relTmInf_fstD(env, ctx, ty, t1, t2, v, h12, k0, ctx1, hext, hwf, k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1), hrw);
+                have hsnd12 = relTmInf_sndD(env, ctx, ty, t1, t2, v, h12, k0, ctx1, hext, hwf, k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1), hrw);
+                have ha11w = k0_lr_rel::relTyInf_weaken(env, em.closed, ctx, sh.d1, sh.d1, va, k0, ctx1, hext, hwf, ha11);
+                have hr01w = k0_reduces_lift(env, em.closed, k0, 0, t0, t1, hr01);
+                have hfst02 = ihR(ctx1, k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(t0, k0, 0)), K0Fst(k0_lift(t1, k0, 0)), K0Fst(k0_lift(t2, k0, 0)), va, fstD(v),
+                    ha11w, k0_reduces_cong_fst(env, k0_lift(t0, k0, 0), k0_lift(t1, k0, 0), hr01w), hfEq01, hfEq12, hfst12);
+                have hrf12 = relTmInf_mono(env, ctx1, k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(t1, k0, 0)), K0Fst(k0_lift(t2, k0, 0)), a0, fstD(v), pD_k_defl(k, va, fstD(v)), hfst12);
+                have hrf21 = ihInv(IVConvSymm, ctx1, k0_lift(sh.d1, k0, 0), k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(t1, k0, 0)), K0Fst(k0_lift(t2, k0, 0)), va, fstD(v), ha11w, ha11w, ha11w, ha11w, hfEq12, hfst12);
+                have hregF01 = em.reg(ctx1, k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(t0, k0, 0)), K0Fst(k0_lift(t1, k0, 0)), hfEq01);
+                have hf00 = k0_def_eq_refl(env, ctx1, K0Fst(k0_lift(t0, k0, 0)), k0_lift(sh.d1, k0, 0), hregF01.left);
+                have hf11 = k0_def_eq_refl(env, ctx1, K0Fst(k0_lift(t1, k0, 0)), k0_lift(sh.d1, k0, 0), hregF01.right);
+                have hf10 = k0_def_eq_symm(env, ctx1, k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(t0, k0, 0)), K0Fst(k0_lift(t1, k0, 0)), hfEq01);
+                have hrf11 = relTmInf_mono(env, ctx1, k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(t1, k0, 0)), K0Fst(k0_lift(t1, k0, 0)), a0, pD_k(k, va, a0), pD_k_idem(k, va, fstD(v)),
+                    ihInv(IVTransTm, ctx1, k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(t1, k0, 0)), K0Fst(k0_lift(t2, k0, 0)), K0Fst(k0_lift(t1, k0, 0)), va, a0, ha11w, hfEq12,
+                        k0_def_eq_symm(env, ctx1, k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(t1, k0, 0)), K0Fst(k0_lift(t2, k0, 0)), hfEq12), hrf12, hrf21));
+                have hrf01 = relTmInf_mono(env, ctx1, k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(t0, k0, 0)), K0Fst(k0_lift(t1, k0, 0)), a0, pD_k(k, va, a0), pD_k_idem(k, va, fstD(v)),
+                    ihR(ctx1, k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(t0, k0, 0)), K0Fst(k0_lift(t1, k0, 0)), K0Fst(k0_lift(t1, k0, 0)), va, a0, ha11w,
+                        k0_reduces_cong_fst(env, k0_lift(t0, k0, 0), k0_lift(t1, k0, 0), hr01w), hfEq01, hf11, hrf11));
+                have hrf10 = relTmInf_mono(env, ctx1, k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(t1, k0, 0)), K0Fst(k0_lift(t0, k0, 0)), a0, pD_k(k, va, a0), pD_k_idem(k, va, fstD(v)),
+                    ihInv(IVConvSymm, ctx1, k0_lift(sh.d1, k0, 0), k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(t0, k0, 0)), K0Fst(k0_lift(t1, k0, 0)), va, a0, ha11w, ha11w, ha11w, ha11w, hfEq01, hrf01));
+                have hrf00 = relTmInf_mono(env, ctx1, k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(t0, k0, 0)), K0Fst(k0_lift(t0, k0, 0)), a0, pD_k(k, va, a0), pD_k_idem(k, va, fstD(v)),
+                    ihInv(IVTransTm, ctx1, k0_lift(sh.d1, k0, 0), K0Fst(k0_lift(t0, k0, 0)), K0Fst(k0_lift(t1, k0, 0)), K0Fst(k0_lift(t0, k0, 0)), va, a0, ha11w, hfEq01, hf10, hrf01, hrf10));
+                have hc01: RelTyInf(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t0, k0, 0))), k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t1, k0, 0))), vb) =
+                    j(eq12.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t0, k0, 0))), k0_subst(k0_lift(y, k0, 1), K0Fst(k0_lift(t1, k0, 0))), vb),
+                        relTyInf_sigma_projB(env, ctx, ty, ty, tv, hTT, sh, k0, ctx1, hext, hwf, K0Fst(k0_lift(t0, k0, 0)), K0Fst(k0_lift(t1, k0, 0)), a0, hfEq01, hrf01));
+                have hc10: RelTyInf(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t1, k0, 0))), k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t0, k0, 0))), vb) =
+                    j(eq12.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t1, k0, 0))), k0_subst(k0_lift(y, k0, 1), K0Fst(k0_lift(t0, k0, 0))), vb),
+                        relTyInf_sigma_projB(env, ctx, ty, ty, tv, hTT, sh, k0, ctx1, hext, hwf, K0Fst(k0_lift(t1, k0, 0)), K0Fst(k0_lift(t0, k0, 0)), a0, hf10, hrf10));
+                have hc00: RelTyInf(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t0, k0, 0))), k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t0, k0, 0))), vb) =
+                    j(eq12.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t0, k0, 0))), k0_subst(k0_lift(y, k0, 1), K0Fst(k0_lift(t0, k0, 0))), vb),
+                        relTyInf_sigma_projB(env, ctx, ty, ty, tv, hTT, sh, k0, ctx1, hext, hwf, K0Fst(k0_lift(t0, k0, 0)), K0Fst(k0_lift(t0, k0, 0)), a0, hf00, hrf00));
+                have hc11: RelTyInf(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t1, k0, 0))), k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t1, k0, 0))), vb) =
+                    j(eq12.right, λ y _ => RelTyInf(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t1, k0, 0))), k0_subst(k0_lift(y, k0, 1), K0Fst(k0_lift(t1, k0, 0))), vb),
+                        relTyInf_sigma_projB(env, ctx, ty, ty, tv, hTT, sh, k0, ctx1, hext, hwf, K0Fst(k0_lift(t1, k0, 0)), K0Fst(k0_lift(t1, k0, 0)), a0, hf11, hrf11));
+                have hc1_is: K0DefEqTy(env, k0_ctx_push(ctx1, k0_lift(sh.d1, k0, 0)), k0_lift(sh.c1, k0, 1), k0_lift(sh.c1, k0, 1)) =
+                    k0_is_type_left(env, k0_ctx_push(ctx1, k0_lift(sh.d1, k0, 0)), k0_lift(sh.c1, k0, 1), k0_lift(sh.c2, k0, 1),
+                        k0_weaken_ext_under1_def_eq_ty(env, em.closed, ctx, k0, ctx1, hext, hwf, sh.d1, sh.c1, sh.c2, sh.eqc));
+                have hsub01 = k0_subst_val_cong_ty(env, em, ctx1, k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t0, k0, 0)), K0Fst(k0_lift(t1, k0, 0)), hc1_is, hfEq01);
+                have hsub12 = k0_subst_val_cong_ty(env, em, ctx1, k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t1, k0, 0)), K0Fst(k0_lift(t2, k0, 0)), hc1_is, hfEq12);
+                have hsndEq01 = k0_def_eq_cong_snd(env, ctx1, k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1), k0_lift(t0, k0, 0), k0_lift(t1, k0, 0), hEq01W,
+                    k0_def_eq_ty_symm(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t0, k0, 0))), k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t1, k0, 0))), hsub01));
+                have hsndEq12 = k0_def_eq_cong_snd(env, ctx1, k0_lift(sh.d1, k0, 0), k0_lift(sh.c1, k0, 1), k0_lift(t1, k0, 0), k0_lift(t2, k0, 0), hEq12W,
+                    k0_def_eq_ty_symm(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t1, k0, 0))), k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t2, k0, 0))), hsub12));
+                have hsnd12_0 = ihInv(IVConv, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t1, k0, 0))), k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t0, k0, 0))),
+                    K0Snd(k0_lift(t1, k0, 0)), K0Snd(k0_lift(t2, k0, 0)), vb, sndD(v), hc10, hc01, hc11, hc00, hsndEq12, hsnd12);
+                have hsnd02 = relTmInf_mono(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t0, k0, 0))), K0Snd(k0_lift(t0, k0, 0)), K0Snd(k0_lift(t2, k0, 0)),
+                    pD_k(k, vb, sndD(v)), pD_k(k, vb, pD_k(k, vb, sndD(v))), pD_k_idem(k, vb, sndD(v)),
+                    ihR(ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t0, k0, 0))), K0Snd(k0_lift(t0, k0, 0)), K0Snd(k0_lift(t1, k0, 0)), K0Snd(k0_lift(t2, k0, 0)),
+                        vb, pD_k(k, vb, sndD(v)), hc00, k0_reduces_cong_snd(env, k0_lift(t0, k0, 0), k0_lift(t1, k0, 0), hr01w), hsndEq01,
+                        k0_def_eq_conv(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t1, k0, 0))), k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t0, k0, 0))),
+                            K0Snd(k0_lift(t1, k0, 0)), K0Snd(k0_lift(t2, k0, 0)), hsndEq12,
+                            k0_def_eq_ty_symm(env, ctx1, k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t0, k0, 0))), k0_subst(k0_lift(sh.c1, k0, 1), K0Fst(k0_lift(t1, k0, 0))), hsub01)),
+                        hsnd12_0));
+                And(j(eq_dc.left, λ dd _ => RelTmInf(env, ctx1, dd, K0Fst(k0_lift(t0, k0, 0)), K0Fst(k0_lift(t2, k0, 0)), a0), hfst02),
+                    j(eq_dc.right, λ cc _ => RelTmInf(env, ctx1, k0_subst(cc, K0Fst(k0_lift(t0, k0, 0))), K0Snd(k0_lift(t0, k0, 0)), K0Snd(k0_lift(t2, k0, 0)), pD_k(k, vb, sndD(v))), hsnd02))
+            })
+    })
+}
+
+theorem relTmInf_redLeft_w(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat,
+    ctx: List<K0Expr>, ty, t0, t1, t2: K0Expr, tv, v: D(),
+    hr01: K0Reduces(env, t0, t1), hEq01: K0DefEq(env, ctx, ty, t0, t1),
+    h12: RelTmInf(env, ctx, ty, t1, t2, v)):
+    RelTmInf(env, ctx, ty, t0, t2, pWStep(λ a1 x1 => pD_k(k, a1, x1), tv, v)) {
+    let va = projFamA(FTW, tv);
+    let vx = projTag2L(T2Sup, v);
+    let vf = projTag2R(T2Sup, v);
+    let a0 = pD_k(k, va, vx);
+    let vb = projFamB(FTW, tv, a0);
+    relTmInf_guardHead(env, ctx, ty, t0, t2, HTFam(FTW), tv,
+        guardHead(HTTag2(T2Sup), v, supD_ctor(a0, lamD(λ w => pD_k(k, tv, appD(vf, pD_k(k, vb, w)))))),
+        λ _ => relTmInf_guardHead(env, ctx, ty, t0, t2, HTTag2(T2Sup), v,
+            supD_ctor(a0, lamD(λ w => pD_k(k, tv, appD(vf, pD_k(k, vb, w))))), λ hs =>
+            relTmInf_sup_intro(env, ctx, ty, t0, t2, a0, lamD(λ w => pD_k(k, tv, appD(vf, pD_k(k, vb, w)))),
+                λ k0 ctx1 hext hwf shape pos hred => {
+                    have sh1 = relTmInf_sup_head(env, ctx, ty, t1, t2, v, h12, hs, k0, ctx1, hext, hwf, shape, pos, hred);
+                    have hrx = relTmInf_sup_projL(env, ctx, ty, t1, t2, v, h12, k0, ctx1, hext, hwf, shape, pos, hred, sh1);
+                    have hrf = relTmInf_sup_projR(env, ctx, ty, t1, t2, v, h12, k0, ctx1, hext, hwf, shape, pos, hred, sh1);
+                    have hEq01W = k0_def_eq_conv(env, ctx1, k0_lift(ty, k0, 0), K0W(shape, pos), k0_lift(t0, k0, 0), k0_lift(t1, k0, 0),
+                        k0_weaken_ext_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, ty, t0, t1, hEq01), hred.right);
+                    let sh0: SupHead(env, ctx1, shape, pos, k0_lift(t0, k0, 0), k0_lift(t2, k0, 0)) =
+                        SupHead(sh1.sh1, sh1.p1, sh1.x1, sh1.f1, sh1.sh2, sh1.p2, sh1.x2, sh1.f2,
+                            typedReduces_prepend(env, ctx1, K0W(shape, pos), k0_lift(t0, k0, 0), k0_lift(t1, k0, 0), K0Sup(sh1.sh1, sh1.p1, sh1.x1, sh1.f1),
+                                k0_reduces_lift(env, em.closed, k0, 0, t0, t1, hr01), hEq01W, sh1.r1),
+                            sh1.r2, sh1.eqx, sh1.eqf, sh1.dp1, sh1.dp2);
+                    Exists(sh0, And(
+                        relTmInf_mono(env, ctx1, shape, sh1.x1, sh1.x2, a0, vx, pD_k_defl(k, va, vx), hrx),
+                        relTmInf_lam_intro(env, ctx1, K0Pi(k0_subst(pos, sh1.x1), k0_lift(K0W(shape, pos), 1, 0)), sh1.f1, sh1.f2,
+                            λ w => pD_k(k, tv, appD(vf, pD_k(k, vb, w))),
+                            λ k2 ctx2 hext2 hwf2 d c hred2 a1 a2 w ha hra =>
+                                relTmInf_mono(env, ctx2, k0_subst(c, a1), K0App(k0_lift(sh1.f1, k2, 0), a1), K0App(k0_lift(sh1.f2, k2, 0), a2),
+                                    pD_k(k, tv, appD(vf, pD_k(k, vb, w))), appD(vf, pD_k(k, vb, w)), pD_k_defl(k, tv, appD(vf, pD_k(k, vb, w))),
+                                    relTmInf_appD(env, ctx1, K0Pi(k0_subst(pos, sh1.x1), k0_lift(K0W(shape, pos), 1, 0)), sh1.f1, sh1.f2, vf, hrf,
+                                        k2, ctx2, hext2, hwf2, d, c, hred2, a1, a2, pD_k(k, vb, w), ha,
+                                        relTmInf_mono(env, ctx2, d, a1, a2, pD_k(k, vb, w), w, pD_k_defl(k, vb, w), hra))))))
+                })))
+}
+
+theorem relTmInf_redLeft_wf(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat,
+    ctx: List<K0Expr>, ty, t0, t1, t2: K0Expr, l: Nat, tv, v: D(),
+    hr01: K0Reduces(env, t0, t1), hEq01: K0DefEq(env, ctx, ty, t0, t1),
+    h12: RelTmInf(env, ctx, ty, t1, t2, v)):
+    RelTmInf(env, ctx, ty, t0, t2, pWfBranch(λ a1 x1 => pD_k(k, a1, x1), l, tv, v)) {
+    let va = projFamA(FTWf(l), tv);
+    let vx = projTag2L(T2Supf, v);
+    let vcs = projTag2R(T2Supf, v);
+    let a0 = pD_k(k, va, vx);
+    let vvec = vecD(l, tv, projFamB(FTWf(l), tv, a0));
+    let pcs = pD_k(k, vvec, vcs);
+    have hlen_le = vecLenD_mono(pcs, vcs, pD_k_defl(k, vvec, vcs));
+    relTmInf_guardHead(env, ctx, ty, t0, t2, HTFam(FTWf(l)), tv, guardHead(HTTag2(T2Supf), v, supfD(a0, pcs)), λ _ =>
+        relTmInf_guardHead(env, ctx, ty, t0, t2, HTTag2(T2Supf), v, supfD(a0, pcs), λ hs =>
+            relTmInf_supf_intro(env, ctx, ty, t0, t2, a0, pcs, λ k0 ctx1 hext hwf l1 shape arity hred => {
+                have sh1 = relTmInf_supf_head(env, ctx, ty, t1, t2, v, h12, hs, k0, ctx1, hext, hwf, l1, shape, arity, hred);
+                have hrx = relTmInf_supf_projL(env, ctx, ty, t1, t2, v, h12, k0, ctx1, hext, hwf, l1, shape, arity, hred, sh1);
+                have hpr = relTmInf_supf_projR(env, ctx, ty, t1, t2, v, h12, k0, ctx1, hext, hwf, l1, shape, arity, hred, sh1);
+                have hEq01W = k0_def_eq_conv(env, ctx1, k0_lift(ty, k0, 0), K0Wf(l1, shape, arity), k0_lift(t0, k0, 0), k0_lift(t1, k0, 0),
+                    k0_weaken_ext_def_eq(env, em.closed, ctx, k0, ctx1, hext, hwf, ty, t0, t1, hEq01), hred.right);
+                let sh0: SupfHead(env, ctx1, l1, shape, arity, k0_lift(t0, k0, 0), k0_lift(t2, k0, 0)) =
+                    SupfHead(sh1.sh1, sh1.ar1, sh1.x1, sh1.cs1, sh1.sh2, sh1.ar2, sh1.x2, sh1.cs2,
+                        typedReduces_prepend(env, ctx1, K0Wf(l1, shape, arity), k0_lift(t0, k0, 0), k0_lift(t1, k0, 0), K0Supf(l1, sh1.sh1, sh1.ar1, sh1.x1, sh1.cs1),
+                            k0_reduces_lift(env, em.closed, k0, 0, t0, t1, hr01), hEq01W, sh1.r1),
+                        sh1.r2, sh1.eqx, sh1.eqcs, sh1.eqs1, sh1.eqa1, sh1.eqs2, sh1.eqa2);
+                Exists(sh0, And(
+                    relTmInf_mono(env, ctx1, shape, sh1.x1, sh1.x2, a0, vx, pD_k_defl(k, va, vx), hrx),
+                    And(relTmInf_mono(env, ctx1, k0_mk_vec(l1, K0Wf(l1, shape, arity), k0_subst(arity, sh1.x1)), sh1.cs1, sh1.cs2, pcs, vcs, pD_k_defl(k, vvec, vcs), hpr.left),
+                        And(relTmInf_mono(env, ctx1, K0Nat, k0_subst(sh1.ar1, sh1.x1), k0_subst(arity, sh1.x1), vecLenD(pcs), vecLenD(vcs), hlen_le, hpr.right.left),
+                            relTmInf_mono(env, ctx1, K0Nat, k0_subst(sh1.ar2, sh1.x2), k0_subst(arity, sh1.x2), vecLenD(pcs), vecLenD(vcs), hlen_le, hpr.right.right)))))
+            })))
+}
+
+theorem relTmInf_reduces_left_k(env: List<Option<K0Decl>>, em: K0EnvMeta(env), k: Nat): RelRedLeftAt(env, k) {
+    match k as λ n => RelRedLeftAt(env, n) {
+        Zero => λ ctx ty t0 _ t2 _ _ _ _ _ _ _ => relTmInf_bot(env, ctx, ty, t0, t2),
+        Succ(k1) => {
+            let p = λ (a1: D()) (x1: D()) => pD_k(k1, a1, x1);
+            let ihR = relTmInf_reduces_left_k(env, em, k1);
+            λ ctx ty t0 t1 t2 tv v hTT hr01 hEq01 hEq12 h12 =>
+                relTmInf_join2(env, ctx, ty, t0, t2,
+                    join2D(join2D(guardSort(tv, pTyStep(p, v)), guardHead(HTAtom(ATNat), tv, pNatStep(p, v))),
+                        join2D(pSumStep(p, tv, v), pIdStep(p, tv, v))),
+                    join2D(join2D(pPiStep(p, tv, v), pSigmaStep(p, tv, v)), join2D(pWStep(p, tv, v), pWfStep(p, tv, v))),
+                    relTmInf_join2(env, ctx, ty, t0, t2,
+                        join2D(guardSort(tv, pTyStep(p, v)), guardHead(HTAtom(ATNat), tv, pNatStep(p, v))),
+                        join2D(pSumStep(p, tv, v), pIdStep(p, tv, v)),
+                        relTmInf_join2(env, ctx, ty, t0, t2, guardSort(tv, pTyStep(p, v)), guardHead(HTAtom(ATNat), tv, pNatStep(p, v)),
+                            relTmInf_redLeft_sort(env, k1, ctx, ty, t0, t1, t2, tv, v, hTT, hr01, hEq01, h12),
+                            relTmInf_redLeft_nat(env, k1, ctx, ty, t0, t1, t2, tv, v, hTT, hr01, hEq01, h12)),
+                        relTmInf_join2(env, ctx, ty, t0, t2, pSumStep(p, tv, v), pIdStep(p, tv, v),
+                            relTmInf_redLeft_sum(env, em, k1, ctx, ty, t0, t1, t2, tv, v, hr01, hEq01, h12),
+                            relTmInf_redLeft_id(env, em, k1, ctx, ty, t0, t1, t2, tv, v, hr01, hEq01, h12))),
+                    relTmInf_join2(env, ctx, ty, t0, t2,
+                        join2D(pPiStep(p, tv, v), pSigmaStep(p, tv, v)), join2D(pWStep(p, tv, v), pWfStep(p, tv, v)),
+                        relTmInf_join2(env, ctx, ty, t0, t2, pPiStep(p, tv, v), pSigmaStep(p, tv, v),
+                            relTmInf_redLeft_pi(env, em, k1, ihR, ctx, ty, t0, t1, t2, tv, v, hTT, hr01, hEq01, hEq12, h12),
+                            relTmInf_redLeft_sigma(env, em, k1, ihR, ctx, ty, t0, t1, t2, tv, v, hTT, hr01, hEq01, hEq12, h12)),
+                        relTmInf_join2(env, ctx, ty, t0, t2, pWStep(p, tv, v), pWfStep(p, tv, v),
+                            relTmInf_redLeft_w(env, em, k1, ctx, ty, t0, t1, t2, tv, v, hr01, hEq01, h12),
+                            relTmInf_sup(env, ctx, ty, t0, t2, λ l => pWfBranch(p, l, tv, v),
+                                λ l => relTmInf_redLeft_wf(env, em, k1, ctx, ty, t0, t1, t2, l, tv, v, hr01, hEq01, h12)))))
+        },
+    }
+}
+
+theorem relTmInf_reduces_left(env: List<Option<K0Decl>>, em: K0EnvMeta(env), ctx: List<K0Expr>,
+    ty, t0, t1, t2: K0Expr, tv, v: D(),
+    hpV: DEq(pD(tv, v), v),
+    hTT: RelTyInf(env, ctx, ty, ty, tv),
+    hr01: K0Reduces(env, t0, t1), hEq01: K0DefEq(env, ctx, ty, t0, t1), hEq12: K0DefEq(env, ctx, ty, t1, t2),
+    h12: RelTmInf(env, ctx, ty, t1, t2, v)):
+    RelTmInf(env, ctx, ty, t0, t2, v) {
+    relTmInf_mono(env, ctx, ty, t0, t2, v, pD(tv, v), hpV.right,
+        relTmInf_sup(env, ctx, ty, t0, t2, λ k => pD_k(k, tv, v),
+            λ k => relTmInf_reduces_left_k(env, em, k, ctx, ty, t0, t1, t2, tv, v, hTT, hr01, hEq01, hEq12, h12)))
+}
+
+theorem relTmInf_reduces_right(env: List<Option<K0Decl>>, em: K0EnvMeta(env), ctx: List<K0Expr>,
+    ty, t1, t0, t2: K0Expr, tv, v: D(),
+    hpT: DEq(pTy(tv), tv), hpV: DEq(pD(tv, v), v),
+    hTT: RelTyInf(env, ctx, ty, ty, tv),
+    hr02: K0Reduces(env, t0, t2), hEq02: K0DefEq(env, ctx, ty, t0, t2), hEq12: K0DefEq(env, ctx, ty, t1, t2),
+    h12: RelTmInf(env, ctx, ty, t1, t2, v)):
+    RelTmInf(env, ctx, ty, t1, t0, v) {
+    have h21 = relTmInf_symm(env, em, ctx, ty, t1, t2, tv, v, hpT, hpV, hTT, hEq12, h12);
+    have h01 = relTmInf_reduces_left(env, em, ctx, ty, t0, t2, t1, tv, v, hpV, hTT, hr02, hEq02,
+        k0_def_eq_symm(env, ctx, ty, t1, t2, hEq12), h21);
+    relTmInf_symm(env, em, ctx, ty, t0, t1, tv, v, hpT, hpV, hTT,
+        k0_def_eq_trans(env, ctx, ty, t0, t2, t1, hEq02, k0_def_eq_symm(env, ctx, ty, t1, t2, hEq12)), h01)
+}
+
+// ============================================================================
+// 4. `relTmInf_mkNth` (Derived Indexed Vector Lookup)
+// ============================================================================
+
+// ---- 4A. Prime-token introduction & `pD_nthNoLen_k_eq` ----
+
+theorem relTmTok_of_prime(env: List<Option<K0Decl>>, ctx: List<K0Expr>, ty, t1, t2: K0Expr, v: D(),
+    hf: (t: Tok) → IsPrime(t) → cl(v, t) → RelTmTok(env, ctx, ty, t1, t2, t), t: Tok):
+    cl(v, t) → RelTmTok(env, ctx, ty, t1, t2, t) {
+    match t as λ s => cl(v, s) → RelTmTok(env, ctx, ty, t1, t2, s) {
+        TNone => λ _ => relTmTok_fold(env, ctx, ty, t1, t2, TNone, trivial),
+        TBoth(a, b) => λ hc => relTmTok_fold(env, ctx, ty, t1, t2, TBoth(a, b), And(
+            relTmTok_of_prime(env, ctx, ty, t1, t2, v, hf, a,
+                cl_downward(v, a, TBoth(a, b), tok_le_both_r_l(a, a, b, tok_le_refl(a)), hc)),
+            relTmTok_of_prime(env, ctx, ty, t1, t2, v, hf, b,
+                cl_downward(v, b, TBoth(a, b), tok_le_both_r_r(b, a, b, tok_le_refl(b)), hc)))),
+        THead(h) => λ hc => hf(THead(h), trivial, hc),
+        TTag1(tg, u) => λ hc => hf(TTag1(tg, u), trivial, hc),
+        TTag2L(tg, u) => λ hc => hf(TTag2L(tg, u), trivial, hc),
+        TTag2R(tg, u) => λ hc => hf(TTag2R(tg, u), trivial, hc),
+        TTri(tg, pos, u) => λ hc => hf(TTri(tg, pos, u), trivial, hc),
+        TFamA(tg, u) => λ hc => hf(TFamA(tg, u), trivial, hc),
+        TFamB(tg, i, o) => λ hc => hf(TFamB(tg, i, o), trivial, hc),
+        TLam(i, o) => λ hc => hf(TLam(i, o), trivial, hc),
+        TPairFst(u) => λ hc => hf(TPairFst(u), trivial, hc),
+        TPairSnd(u) => λ hc => hf(TPairSnd(u), trivial, hc),
+    }
+}
+
+theorem relTmInf_of_prime(env: List<Option<K0Decl>>, ctx: List<K0Expr>, ty, t1, t2: K0Expr, v: D(),
+    hf: (t: Tok) → IsPrime(t) → cl(v, t) → RelTmTok(env, ctx, ty, t1, t2, t)):
+    RelTmInf(env, ctx, ty, t1, t2, v) {
+    λ t ht => relTmTok_of_prime(env, ctx, ty, t1, t2, v, hf, t, cl_eta(v, t, ht))
+}
+
+theorem pD_nthNoLen_k_self(k, l: Nat, elem: D()):
+    (n, cs, idx: D()) → DLe(cs, pD(vecD(l, elem, n), cs)) →
+    DLe(nthNoLen_k(k, cs, idx), pD(elem, nthNoLen_k(k, cs, idx))) {
+    match k as λ m => (n, cs, idx: D()) → DLe(cs, pD(vecD(l, elem, n), cs)) →
+        DLe(nthNoLen_k(m, cs, idx), pD(elem, nthNoLen_k(m, cs, idx))) {
+        Zero => λ _ cs idx _ => botD_le(pD(elem, nthNoLen_k(0, cs, idx))),
+        Succ(k1) => λ n cs idx hcs => join2D_le(
+            matchTag1D(T1Inl, λ _ => fstD(cs), idx),
+            matchTag1D(T1Inr, λ i => nthNoLen_k(k1, sndD(cs), i), idx),
+            pD(elem, nthNoLen_k(Succ(k1), cs, idx)),
+            guardHead_of_imp(HTTag1(T1Inl), idx, fstD(cs), pD(elem, nthNoLen_k(Succ(k1), cs, idx)), λ hh => {
+                have hfst_le: DLe(fstD(cs), nthNoLen_k(Succ(k1), cs, idx)) =
+                    dle_trans(fstD(cs), matchTag1D(T1Inl, λ _ => fstD(cs), idx), nthNoLen_k(Succ(k1), cs, idx),
+                        guardHead_true(HTTag1(T1Inl), idx, fstD(cs), hh).right,
+                        le_join2D_l(matchTag1D(T1Inl, λ _ => fstD(cs), idx),
+                            matchTag1D(T1Inr, λ i => nthNoLen_k(k1, sndD(cs), i), idx)));
+                dle_trans(fstD(cs), pD(elem, fstD(cs)), pD(elem, nthNoLen_k(Succ(k1), cs, idx)),
+                    fstD_le_pD_of_vecD(l, elem, n, cs, hcs),
+                    pD_mono(elem, elem, fstD(cs), nthNoLen_k(Succ(k1), cs, idx), dle_refl(elem), hfst_le))
+            }),
+            guardHead_of_imp(HTTag1(T1Inr), idx, nthNoLen_k(k1, sndD(cs), projTag1(T1Inr, idx)),
+                pD(elem, nthNoLen_k(Succ(k1), cs, idx)), λ hh => {
+                have hsnd_le: DLe(nthNoLen_k(k1, sndD(cs), projTag1(T1Inr, idx)), nthNoLen_k(Succ(k1), cs, idx)) =
+                    dle_trans(nthNoLen_k(k1, sndD(cs), projTag1(T1Inr, idx)),
+                        matchTag1D(T1Inr, λ i => nthNoLen_k(k1, sndD(cs), i), idx), nthNoLen_k(Succ(k1), cs, idx),
+                        guardHead_true(HTTag1(T1Inr), idx, nthNoLen_k(k1, sndD(cs), projTag1(T1Inr, idx)), hh).right,
+                        le_join2D_r(matchTag1D(T1Inl, λ _ => fstD(cs), idx),
+                            matchTag1D(T1Inr, λ i => nthNoLen_k(k1, sndD(cs), i), idx)));
+                dle_trans(nthNoLen_k(k1, sndD(cs), projTag1(T1Inr, idx)),
+                    pD(elem, nthNoLen_k(k1, sndD(cs), projTag1(T1Inr, idx))),
+                    pD(elem, nthNoLen_k(Succ(k1), cs, idx)),
+                    pD_nthNoLen_k_self(k1, l, elem, projTag1(T1Succ, n), sndD(cs), projTag1(T1Inr, idx),
+                        sndD_le_pD_of_vecD(l, elem, n, cs, hcs)),
+                    pD_mono(elem, elem, nthNoLen_k(k1, sndD(cs), projTag1(T1Inr, idx)),
+                        nthNoLen_k(Succ(k1), cs, idx), dle_refl(elem), hsnd_le))
+            })),
+    }
+}
+
+theorem pD_nthNoLen_k_eq(k, l: Nat, elem, n, cs, idx: D(), hcs: DLe(cs, pD(vecD(l, elem, n), cs))):
+    DEq(pD(elem, nthNoLen_k(k, cs, idx)), nthNoLen_k(k, cs, idx)) {
+    And(pD_defl(elem, nthNoLen_k(k, cs, idx)), pD_nthNoLen_k_self(k, l, elem, n, cs, idx, hcs))
+}
+
+// ---- 4B. Small Declarative Rule Smart Constructors ----
+
+theorem k0_has_type_inl(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a, b, x: K0Expr, l1, l2: Nat,
+    h1: K0HasType(env, ctx, a, K0Sort(l1)), h2: K0HasType(env, ctx, b, K0Sort(l2)),
+    h3: K0HasType(env, ctx, x, a)): K0HasType(env, ctx, K0Inl(a, b, x), K0Sum(a, b)) {
+    let n = k0_v_max3(h1.witness, h2.witness, h3.witness);
+    Exists(Succ(n), HTSumGroup(HTInl(a, b, x, l1, l2, refl, refl,
+        k0_valid_mono(env, h1.witness, n, k0_le3_1(h1.witness, h2.witness, h3.witness), ctx, JHasType(a, K0Sort(l1)), h1.proof),
+        k0_valid_mono(env, h2.witness, n, k0_le3_2(h1.witness, h2.witness, h3.witness), ctx, JHasType(b, K0Sort(l2)), h2.proof),
+        k0_valid_mono(env, h3.witness, n, k0_le3_3(h1.witness, h2.witness, h3.witness), ctx, JHasType(x, a), h3.proof))))
+}
+
+theorem k0_has_type_inr(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a, b, y: K0Expr, l1, l2: Nat,
+    h1: K0HasType(env, ctx, a, K0Sort(l1)), h2: K0HasType(env, ctx, b, K0Sort(l2)),
+    h3: K0HasType(env, ctx, y, b)): K0HasType(env, ctx, K0Inr(a, b, y), K0Sum(a, b)) {
+    let n = k0_v_max3(h1.witness, h2.witness, h3.witness);
+    Exists(Succ(n), HTSumGroup(HTInr(a, b, y, l1, l2, refl, refl,
+        k0_valid_mono(env, h1.witness, n, k0_le3_1(h1.witness, h2.witness, h3.witness), ctx, JHasType(a, K0Sort(l1)), h1.proof),
+        k0_valid_mono(env, h2.witness, n, k0_le3_2(h1.witness, h2.witness, h3.witness), ctx, JHasType(b, K0Sort(l2)), h2.proof),
+        k0_valid_mono(env, h3.witness, n, k0_le3_3(h1.witness, h2.witness, h3.witness), ctx, JHasType(y, b), h3.proof))))
+}
+
+theorem k0_def_eq_cong_sum(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a1, a2, b1, b2: K0Expr, l1, l2: Nat,
+    h1: K0DefEq(env, ctx, K0Sort(l1), a1, a2), h2: K0DefEq(env, ctx, K0Sort(l2), b1, b2)):
+    K0DefEq(env, ctx, K0Sort(l1.max(l2)), K0Sum(a1, b1), K0Sum(a2, b2)) {
+    let n = h1.witness.max(h2.witness);
+    Exists(Succ(n), DECong(DECongForm(DECongSum(K0CongBinData(a1, a2, b1, b2, l1, l2), refl, refl, refl,
+        k0_valid_mono(env, h1.witness, n, Nat::le_max_l(h1.witness, h2.witness), ctx, JDefEq(K0Sort(l1), a1, a2), h1.proof),
+        k0_valid_mono(env, h2.witness, n, Nat::le_max_r(h1.witness, h2.witness), ctx, JDefEq(K0Sort(l2), b1, b2), h2.proof)))))
+}
+
+theorem k0_def_eq_cong_app(env: List<Option<K0Decl>>, ctx: List<K0Expr>, f1, f2, a1, a2, dom, cod: K0Expr,
+    h1: K0DefEq(env, ctx, K0Pi(dom, cod), f1, f2), h2: K0DefEq(env, ctx, dom, a1, a2),
+    h3: K0DefEqTy(env, ctx, k0_subst(cod, a2), k0_subst(cod, a1))):
+    K0DefEq(env, ctx, k0_subst(cod, a1), K0App(f1, a1), K0App(f2, a2)) {
+    let n = k0_v_max3(h1.witness, h2.witness, h3.witness);
+    Exists(Succ(n), DECong(DECongProj(DECongApp(K0CongAppData(f1, f2, a1, a2, dom, cod), refl, refl, refl,
+        k0_valid_mono(env, h1.witness, n, k0_le3_1(h1.witness, h2.witness, h3.witness), ctx, JDefEq(K0Pi(dom, cod), f1, f2), h1.proof),
+        k0_valid_mono(env, h2.witness, n, k0_le3_2(h1.witness, h2.witness, h3.witness), ctx, JDefEq(dom, a1, a2), h2.proof),
+        k0_valid_mono(env, h3.witness, n, k0_le3_3(h1.witness, h2.witness, h3.witness), ctx, JDefEqTy(k0_subst(cod, a2), k0_subst(cod, a1)), h3.proof)))))
+}
+
+theorem k0_def_eq_cong_inl(env: List<Option<K0Decl>>, ctx: List<K0Expr>, t1, t2, a1, b1, x1, a2, b2, x2: K0Expr,
+    h1: K0DefEq(env, ctx, t1, x1, x2),
+    h2: K0HasType(env, ctx, K0Inl(a1, b1, x1), K0Sum(t1, t2)),
+    h3: K0HasType(env, ctx, K0Inl(a2, b2, x2), K0Sum(t1, t2))):
+    K0DefEq(env, ctx, K0Sum(t1, t2), K0Inl(a1, b1, x1), K0Inl(a2, b2, x2)) {
+    let n = k0_v_max3(h1.witness, h2.witness, h3.witness);
+    Exists(Succ(n), DECong(DECongProj(DECongInl(K0CongCtor3Data(t1, t2, a1, b1, x1, a2, b2, x2), refl, refl, refl,
+        k0_valid_mono(env, h1.witness, n, k0_le3_1(h1.witness, h2.witness, h3.witness), ctx, JDefEq(t1, x1, x2), h1.proof),
+        k0_valid_mono(env, h2.witness, n, k0_le3_2(h1.witness, h2.witness, h3.witness), ctx, JHasType(K0Inl(a1, b1, x1), K0Sum(t1, t2)), h2.proof),
+        k0_valid_mono(env, h3.witness, n, k0_le3_3(h1.witness, h2.witness, h3.witness), ctx, JHasType(K0Inl(a2, b2, x2), K0Sum(t1, t2)), h3.proof)))))
+}
+
+theorem k0_def_eq_cong_inr(env: List<Option<K0Decl>>, ctx: List<K0Expr>, t1, t2, a1, b1, x1, a2, b2, x2: K0Expr,
+    h1: K0DefEq(env, ctx, t2, x1, x2),
+    h2: K0HasType(env, ctx, K0Inr(a1, b1, x1), K0Sum(t1, t2)),
+    h3: K0HasType(env, ctx, K0Inr(a2, b2, x2), K0Sum(t1, t2))):
+    K0DefEq(env, ctx, K0Sum(t1, t2), K0Inr(a1, b1, x1), K0Inr(a2, b2, x2)) {
+    let n = k0_v_max3(h1.witness, h2.witness, h3.witness);
+    Exists(Succ(n), DECong(DECongProj(DECongInr(K0CongCtor3Data(t1, t2, a1, b1, x1, a2, b2, x2), refl, refl, refl,
+        k0_valid_mono(env, h1.witness, n, k0_le3_1(h1.witness, h2.witness, h3.witness), ctx, JDefEq(t2, x1, x2), h1.proof),
+        k0_valid_mono(env, h2.witness, n, k0_le3_2(h1.witness, h2.witness, h3.witness), ctx, JHasType(K0Inr(a1, b1, x1), K0Sum(t1, t2)), h2.proof),
+        k0_valid_mono(env, h3.witness, n, k0_le3_3(h1.witness, h2.witness, h3.witness), ctx, JHasType(K0Inr(a2, b2, x2), K0Sum(t1, t2)), h3.proof)))))
+}
+
+theorem k0_def_eq_iota_case_inl(env: List<Option<K0Decl>>, ctx: List<K0Expr>, d: K0CaseData,
+    h1: K0HasType(env, ctx, d.lTy, K0Sort(d.l1)), h2: K0HasType(env, ctx, d.rTy, K0Sort(d.l2)),
+    h3: K0HasType(env, ctx, d.s, d.lTy),
+    h4: K0HasType(env, k0_ctx_push(ctx, K0Sum(d.lTy, d.rTy)), d.m, K0Sort(d.lm)),
+    h5: K0HasType(env, k0_ctx_push(ctx, d.lTy), d.cl, k0_subst(k0_lift(d.m, 1, 1), K0Inl(k0_lift(d.lTy, 1, 0), k0_lift(d.rTy, 1, 0), K0Var(0)))),
+    h6: K0HasType(env, k0_ctx_push(ctx, d.rTy), d.cr, k0_subst(k0_lift(d.m, 1, 1), K0Inr(k0_lift(d.lTy, 1, 0), k0_lift(d.rTy, 1, 0), K0Var(0))))):
+    K0DefEq(env, ctx, k0_subst(d.m, K0Inl(d.lTy, d.rTy, d.s)), K0Case(d.m, d.cl, d.cr, K0Inl(d.lTy, d.rTy, d.s)), k0_subst(d.cl, d.s)) {
+    let m5 = k0_v_max5(h1.witness, h2.witness, h3.witness, h4.witness, h5.witness);
+    let n = m5.max(h6.witness);
+    Exists(Succ(n), DERule(DEIota(DEIotaCaseInl(d, refl, refl, refl,
+        k0_valid_mono(env, h1.witness, n, Nat::le_trans(h1.witness, m5, n, k0_le5_1(h1.witness, h2.witness, h3.witness, h4.witness, h5.witness), Nat::le_max_l(m5, h6.witness)), ctx, JHasType(d.lTy, K0Sort(d.l1)), h1.proof),
+        k0_valid_mono(env, h2.witness, n, Nat::le_trans(h2.witness, m5, n, k0_le5_2(h1.witness, h2.witness, h3.witness, h4.witness, h5.witness), Nat::le_max_l(m5, h6.witness)), ctx, JHasType(d.rTy, K0Sort(d.l2)), h2.proof),
+        k0_valid_mono(env, h3.witness, n, Nat::le_trans(h3.witness, m5, n, k0_le5_3(h1.witness, h2.witness, h3.witness, h4.witness, h5.witness), Nat::le_max_l(m5, h6.witness)), ctx, JHasType(d.s, d.lTy), h3.proof),
+        k0_valid_mono(env, h4.witness, n, Nat::le_trans(h4.witness, m5, n, k0_le5_4(h1.witness, h2.witness, h3.witness, h4.witness, h5.witness), Nat::le_max_l(m5, h6.witness)), k0_ctx_push(ctx, K0Sum(d.lTy, d.rTy)), JHasType(d.m, K0Sort(d.lm)), h4.proof),
+        k0_valid_mono(env, h5.witness, n, Nat::le_trans(h5.witness, m5, n, k0_le5_5(h1.witness, h2.witness, h3.witness, h4.witness, h5.witness), Nat::le_max_l(m5, h6.witness)), k0_ctx_push(ctx, d.lTy), JHasType(d.cl, k0_subst(k0_lift(d.m, 1, 1), K0Inl(k0_lift(d.lTy, 1, 0), k0_lift(d.rTy, 1, 0), K0Var(0)))), h5.proof),
+        k0_valid_mono(env, h6.witness, n, Nat::le_max_r(m5, h6.witness), k0_ctx_push(ctx, d.rTy), JHasType(d.cr, k0_subst(k0_lift(d.m, 1, 1), K0Inr(k0_lift(d.lTy, 1, 0), k0_lift(d.rTy, 1, 0), K0Var(0)))), h6.proof)))))
+}
+
+theorem k0_def_eq_iota_case_inr(env: List<Option<K0Decl>>, ctx: List<K0Expr>, d: K0CaseData,
+    h1: K0HasType(env, ctx, d.lTy, K0Sort(d.l1)), h2: K0HasType(env, ctx, d.rTy, K0Sort(d.l2)),
+    h3: K0HasType(env, ctx, d.s, d.rTy),
+    h4: K0HasType(env, k0_ctx_push(ctx, K0Sum(d.lTy, d.rTy)), d.m, K0Sort(d.lm)),
+    h5: K0HasType(env, k0_ctx_push(ctx, d.lTy), d.cl, k0_subst(k0_lift(d.m, 1, 1), K0Inl(k0_lift(d.lTy, 1, 0), k0_lift(d.rTy, 1, 0), K0Var(0)))),
+    h6: K0HasType(env, k0_ctx_push(ctx, d.rTy), d.cr, k0_subst(k0_lift(d.m, 1, 1), K0Inr(k0_lift(d.lTy, 1, 0), k0_lift(d.rTy, 1, 0), K0Var(0))))):
+    K0DefEq(env, ctx, k0_subst(d.m, K0Inr(d.lTy, d.rTy, d.s)), K0Case(d.m, d.cl, d.cr, K0Inr(d.lTy, d.rTy, d.s)), k0_subst(d.cr, d.s)) {
+    let m5 = k0_v_max5(h1.witness, h2.witness, h3.witness, h4.witness, h5.witness);
+    let n = m5.max(h6.witness);
+    Exists(Succ(n), DERule(DEIota(DEIotaCaseInr(d, refl, refl, refl,
+        k0_valid_mono(env, h1.witness, n, Nat::le_trans(h1.witness, m5, n, k0_le5_1(h1.witness, h2.witness, h3.witness, h4.witness, h5.witness), Nat::le_max_l(m5, h6.witness)), ctx, JHasType(d.lTy, K0Sort(d.l1)), h1.proof),
+        k0_valid_mono(env, h2.witness, n, Nat::le_trans(h2.witness, m5, n, k0_le5_2(h1.witness, h2.witness, h3.witness, h4.witness, h5.witness), Nat::le_max_l(m5, h6.witness)), ctx, JHasType(d.rTy, K0Sort(d.l2)), h2.proof),
+        k0_valid_mono(env, h3.witness, n, Nat::le_trans(h3.witness, m5, n, k0_le5_3(h1.witness, h2.witness, h3.witness, h4.witness, h5.witness), Nat::le_max_l(m5, h6.witness)), ctx, JHasType(d.s, d.rTy), h3.proof),
+        k0_valid_mono(env, h4.witness, n, Nat::le_trans(h4.witness, m5, n, k0_le5_4(h1.witness, h2.witness, h3.witness, h4.witness, h5.witness), Nat::le_max_l(m5, h6.witness)), k0_ctx_push(ctx, K0Sum(d.lTy, d.rTy)), JHasType(d.m, K0Sort(d.lm)), h4.proof),
+        k0_valid_mono(env, h5.witness, n, Nat::le_trans(h5.witness, m5, n, k0_le5_5(h1.witness, h2.witness, h3.witness, h4.witness, h5.witness), Nat::le_max_l(m5, h6.witness)), k0_ctx_push(ctx, d.lTy), JHasType(d.cl, k0_subst(k0_lift(d.m, 1, 1), K0Inl(k0_lift(d.lTy, 1, 0), k0_lift(d.rTy, 1, 0), K0Var(0)))), h5.proof),
+        k0_valid_mono(env, h6.witness, n, Nat::le_max_r(m5, h6.witness), k0_ctx_push(ctx, d.rTy), JHasType(d.cr, k0_subst(k0_lift(d.m, 1, 1), K0Inr(k0_lift(d.lTy, 1, 0), k0_lift(d.rTy, 1, 0), K0Var(0)))), h6.proof)))))
+}
+
+theorem k0_def_eq_cong_case(env: List<Option<K0Decl>>, ctx: List<K0Expr>, d: K0CongCaseData,
+    h1: K0HasType(env, ctx, d.lTy, K0Sort(d.l1)), h2: K0HasType(env, ctx, d.rTy, K0Sort(d.l2)),
+    h3: K0DefEq(env, ctx, K0Sum(d.lTy, d.rTy), d.s1, d.s2),
+    h4: K0DefEq(env, k0_ctx_push(ctx, K0Sum(d.lTy, d.rTy)), K0Sort(d.lm), d.m1, d.m2),
+    h5: K0DefEq(env, k0_ctx_push(ctx, d.lTy), k0_subst(k0_lift(d.m1, 1, 1), K0Inl(k0_lift(d.lTy, 1, 0), k0_lift(d.rTy, 1, 0), K0Var(0))), d.cl1, d.cl2),
+    h6: K0DefEq(env, k0_ctx_push(ctx, d.rTy), k0_subst(k0_lift(d.m1, 1, 1), K0Inr(k0_lift(d.lTy, 1, 0), k0_lift(d.rTy, 1, 0), K0Var(0))), d.cr1, d.cr2),
+    h7: K0HasType(env, ctx, K0Case(d.m2, d.cl2, d.cr2, d.s2), k0_subst(d.m1, d.s1))):
+    K0DefEq(env, ctx, k0_subst(d.m1, d.s1), K0Case(d.m1, d.cl1, d.cr1, d.s1), K0Case(d.m2, d.cl2, d.cr2, d.s2)) {
+    let m5 = k0_v_max5(h1.witness, h2.witness, h3.witness, h4.witness, h5.witness);
+    let m6 = m5.max(h6.witness);
+    let n = m6.max(h7.witness);
+    let hm5 = Nat::le_trans(m5, m6, n, Nat::le_max_l(m5, h6.witness), Nat::le_max_l(m6, h7.witness));
+    Exists(Succ(n), DECong(DECongElim(DECongCase(d, refl, refl, refl,
+        k0_valid_mono(env, h1.witness, n, Nat::le_trans(h1.witness, m5, n, k0_le5_1(h1.witness, h2.witness, h3.witness, h4.witness, h5.witness), hm5), ctx, JHasType(d.lTy, K0Sort(d.l1)), h1.proof),
+        k0_valid_mono(env, h2.witness, n, Nat::le_trans(h2.witness, m5, n, k0_le5_2(h1.witness, h2.witness, h3.witness, h4.witness, h5.witness), hm5), ctx, JHasType(d.rTy, K0Sort(d.l2)), h2.proof),
+        k0_valid_mono(env, h3.witness, n, Nat::le_trans(h3.witness, m5, n, k0_le5_3(h1.witness, h2.witness, h3.witness, h4.witness, h5.witness), hm5), ctx, JDefEq(K0Sum(d.lTy, d.rTy), d.s1, d.s2), h3.proof),
+        k0_valid_mono(env, h4.witness, n, Nat::le_trans(h4.witness, m5, n, k0_le5_4(h1.witness, h2.witness, h3.witness, h4.witness, h5.witness), hm5), k0_ctx_push(ctx, K0Sum(d.lTy, d.rTy)), JDefEq(K0Sort(d.lm), d.m1, d.m2), h4.proof),
+        k0_valid_mono(env, h5.witness, n, Nat::le_trans(h5.witness, m5, n, k0_le5_5(h1.witness, h2.witness, h3.witness, h4.witness, h5.witness), hm5), k0_ctx_push(ctx, d.lTy), JDefEq(k0_subst(k0_lift(d.m1, 1, 1), K0Inl(k0_lift(d.lTy, 1, 0), k0_lift(d.rTy, 1, 0), K0Var(0))), d.cl1, d.cl2), h5.proof),
+        k0_valid_mono(env, h6.witness, n, Nat::le_trans(h6.witness, m6, n, Nat::le_max_r(m5, h6.witness), Nat::le_max_l(m6, h7.witness)), k0_ctx_push(ctx, d.rTy), JDefEq(k0_subst(k0_lift(d.m1, 1, 1), K0Inr(k0_lift(d.lTy, 1, 0), k0_lift(d.rTy, 1, 0), K0Var(0))), d.cr1, d.cr2), h6.proof),
+        k0_valid_mono(env, h7.witness, n, Nat::le_max_r(m6, h7.witness), ctx, JHasType(K0Case(d.m2, d.cl2, d.cr2, d.s2), k0_subst(d.m1, d.s1)), h7.proof)))))
+}
+
+// ---- 4C. `k0_mk_nth` Reduction & DefEq Computation Lemmas ----
+
+fn k0_mk_nth_base(l: Nat, elem: K0Expr) → K0Expr {
+    K0Lam(k0_mk_vec(l, elem, K0Zero), K0Lam(k0_mk_fin(K0Zero), K0ElimEmpty(k0_lift(elem, 3, 0), K0Var(0))))
+}
+
+fn k0_mk_nth_step(l: Nat, elem: K0Expr) → K0Expr {
+    K0Lam(k0_mk_vec(l, k0_lift(elem, 2, 0), K0Succ(K0Var(1))),
+        K0Lam(k0_mk_fin(K0Succ(K0Var(2))),
+            K0Case(k0_lift(elem, 5, 0), K0Fst(K0Var(2)), K0App(K0App(K0Var(3), K0Snd(K0Var(2))), K0Var(0)), K0Var(0))))
+}
+
+fn k0_mk_nth_rec(l: Nat, elem, m: K0Expr) → K0Expr {
+    K0ElimNat(k0_mk_nth_motive(l, elem), k0_mk_nth_base(l, elem), k0_mk_nth_step(l, elem), m)
+}
+
+fn k0_mk_nth_case_expr(l: Nat, elem, m, cs, idx: K0Expr) → K0Expr {
+    K0Case(k0_lift(elem, 1, 0), K0Fst(k0_lift(cs, 1, 0)),
+        K0App(K0App(k0_lift(k0_mk_nth_rec(l, elem, m), 1, 0), K0Snd(k0_lift(cs, 1, 0))), K0Var(0)), idx)
+}
+
+theorem k0_lift_mk_nth_rec_1(l: Nat, elem, m: K0Expr):
+    k0_lift(k0_mk_nth_rec(l, elem, m), 1, 0) = k0_mk_nth_rec(l, k0_lift(elem, 1, 0), k0_lift(m, 1, 0)) {
+    have h1: (k0_lift(k0_lift(elem, 1, 0), 1, 1) = k0_lift(k0_lift(elem, 1, 0), 1, 0)) =
+        trans(k0_lift_inside(elem, 1, 1, 1, Nat::le_refl(1)), sym(k0_lift_twice(elem, 0)));
+    have h2: (k0_lift(k0_lift(elem, 2, 0), 1, 2) = k0_lift(k0_lift(elem, 1, 0), 2, 0)) =
+        trans(k0_lift_inside(elem, 2, 1, 2, Nat::le_refl(2)),
+            sym(k0_lift_inside(elem, 1, 2, 0, trivial)));
+    have h3: (k0_lift(k0_lift(elem, 3, 0), 1, 3) = k0_lift(k0_lift(elem, 1, 0), 3, 0)) =
+        trans(k0_lift_inside(elem, 3, 1, 3, Nat::le_refl(3)), sym(k0_lift_inside(elem, 1, 3, 0, trivial)));
+    have h5: (k0_lift(k0_lift(elem, 5, 0), 1, 5) = k0_lift(k0_lift(elem, 1, 0), 5, 0)) =
+        trans(k0_lift_inside(elem, 5, 1, 5, Nat::le_refl(5)), sym(k0_lift_inside(elem, 1, 5, 0, trivial)));
+    have hmot: (k0_lift(k0_mk_nth_motive(l, elem), 1, 1) = k0_mk_nth_motive(l, k0_lift(elem, 1, 0))) =
+        k0_cong2(K0Pi,
+            k0_lift(k0_mk_vec(l, k0_lift(elem, 1, 0), K0Var(0)), 1, 1),
+            k0_mk_vec(l, k0_lift(k0_lift(elem, 1, 0), 1, 0), K0Var(0)),
+            K0Pi(k0_mk_fin(K0Var(1)), k0_lift(k0_lift(elem, 3, 0), 1, 3)),
+            K0Pi(k0_mk_fin(K0Var(1)), k0_lift(k0_lift(elem, 1, 0), 3, 0)),
+            trans(k0_lift_vec(l, k0_lift(elem, 1, 0), K0Var(0), 1),
+                cong_fn<K0Expr, K0Expr>(λ x => k0_mk_vec(l, x, K0Var(0)), h1)),
+            cong_fn<K0Expr, K0Expr>(λ x => K0Pi(k0_mk_fin(K0Var(1)), x), h3));
+    have hbase: (k0_lift(k0_mk_nth_base(l, elem), 1, 0) = k0_mk_nth_base(l, k0_lift(elem, 1, 0))) =
+        k0_cong2(K0Lam,
+            k0_lift(k0_mk_vec(l, elem, K0Zero), 1, 0), k0_mk_vec(l, k0_lift(elem, 1, 0), K0Zero),
+            K0Lam(k0_mk_fin(K0Zero), K0ElimEmpty(k0_lift(k0_lift(elem, 3, 0), 1, 3), K0Var(0))),
+            K0Lam(k0_mk_fin(K0Zero), K0ElimEmpty(k0_lift(k0_lift(elem, 1, 0), 3, 0), K0Var(0))),
+            k0_lift_vec(l, elem, K0Zero, 0),
+            cong_fn<K0Expr, K0Expr>(λ x => K0Lam(k0_mk_fin(K0Zero), K0ElimEmpty(x, K0Var(0))), h3));
+    have hstep: (k0_lift(k0_mk_nth_step(l, elem), 1, 2) = k0_mk_nth_step(l, k0_lift(elem, 1, 0))) =
+        k0_cong2(K0Lam,
+            k0_lift(k0_mk_vec(l, k0_lift(elem, 2, 0), K0Succ(K0Var(1))), 1, 2),
+            k0_mk_vec(l, k0_lift(k0_lift(elem, 1, 0), 2, 0), K0Succ(K0Var(1))),
+            K0Lam(k0_mk_fin(K0Succ(K0Var(2))), K0Case(k0_lift(k0_lift(elem, 5, 0), 1, 5), K0Fst(K0Var(2)), K0App(K0App(K0Var(3), K0Snd(K0Var(2))), K0Var(0)), K0Var(0))),
+            K0Lam(k0_mk_fin(K0Succ(K0Var(2))), K0Case(k0_lift(k0_lift(elem, 1, 0), 5, 0), K0Fst(K0Var(2)), K0App(K0App(K0Var(3), K0Snd(K0Var(2))), K0Var(0)), K0Var(0))),
+            trans(k0_lift_vec(l, k0_lift(elem, 2, 0), K0Succ(K0Var(1)), 2),
+                cong_fn<K0Expr, K0Expr>(λ x => k0_mk_vec(l, x, K0Succ(K0Var(1))), h2)),
+            cong_fn<K0Expr, K0Expr>(λ x => K0Lam(k0_mk_fin(K0Succ(K0Var(2))), K0Case(x, K0Fst(K0Var(2)), K0App(K0App(K0Var(3), K0Snd(K0Var(2))), K0Var(0)), K0Var(0))), h5));
+    k0_cong3(λ a b c => K0ElimNat(a, b, c, k0_lift(m, 1, 0)),
+        k0_lift(k0_mk_nth_motive(l, elem), 1, 1), k0_mk_nth_motive(l, k0_lift(elem, 1, 0)),
+        k0_lift(k0_mk_nth_base(l, elem), 1, 0), k0_mk_nth_base(l, k0_lift(elem, 1, 0)),
+        k0_lift(k0_mk_nth_step(l, elem), 1, 2), k0_mk_nth_step(l, k0_lift(elem, 1, 0)),
+        hmot, hbase, hstep)
+}
+
+theorem k0_lift_mk_nth_rec_2(l: Nat, elem, m: K0Expr):
+    k0_lift(k0_mk_nth_rec(l, elem, m), 2, 0) = k0_mk_nth_rec(l, k0_lift(elem, 2, 0), k0_lift(m, 2, 0)) {
+    trans(sym(k0_lift_twice(k0_mk_nth_rec(l, elem, m), 0)),
+        trans(cong_fn<K0Expr, K0Expr>(λ x => k0_lift(x, 1, 0), k0_lift_mk_nth_rec_1(l, elem, m)),
+            trans(k0_lift_mk_nth_rec_1(l, k0_lift(elem, 1, 0), k0_lift(m, 1, 0)),
+                k0_cong2(k0_mk_nth_rec(l),
+                    k0_lift(k0_lift(elem, 1, 0), 1, 0), k0_lift(elem, 2, 0),
+                    k0_lift(k0_lift(m, 1, 0), 1, 0), k0_lift(m, 2, 0),
+                    k0_lift_twice(elem, 0), k0_lift_twice(m, 0)))))
+}
+
+theorem k0_lift_mk_nth_rec_3(l: Nat, elem, m: K0Expr):
+    k0_lift(k0_mk_nth_rec(l, elem, m), 3, 0) = k0_mk_nth_rec(l, k0_lift(elem, 3, 0), k0_lift(m, 3, 0)) {
+    trans(sym(k0_lift_add_at(k0_mk_nth_rec(l, elem, m), 2, 0)),
+        trans(cong_fn<K0Expr, K0Expr>(λ x => k0_lift(x, 1, 0), k0_lift_mk_nth_rec_2(l, elem, m)),
+            trans(k0_lift_mk_nth_rec_1(l, k0_lift(elem, 2, 0), k0_lift(m, 2, 0)),
+                k0_cong2(k0_mk_nth_rec(l),
+                    k0_lift(k0_lift(elem, 2, 0), 1, 0), k0_lift(elem, 3, 0),
+                    k0_lift(k0_lift(m, 2, 0), 1, 0), k0_lift(m, 3, 0),
+                    k0_lift_add_at(elem, 2, 0), k0_lift_add_at(m, 2, 0)))))
+}
+
+theorem k0_mk_nth_subst2_step(l: Nat, elem, k: K0Expr):
+    k0_subst2(k0_mk_nth_step(l, elem), k, k0_mk_nth_rec(l, elem, k)) =
+    K0Lam(k0_mk_vec(l, elem, K0Succ(k)),
+        K0Lam(k0_mk_fin(K0Succ(k0_lift(k, 1, 0))),
+            K0Case(k0_lift(elem, 3, 0), K0Fst(K0Var(2)),
+                K0App(K0App(k0_lift(k0_mk_nth_rec(l, elem, k), 3, 0), K0Snd(K0Var(2))), K0Var(0)), K0Var(0)))) {
+    let recE = k0_mk_nth_rec(l, elem, k);
+    have hdom1: (k0_subst2(k0_mk_vec(l, k0_lift(elem, 2, 0), K0Succ(K0Var(1))), k, recE) = k0_mk_vec(l, elem, K0Succ(k))) = {
+        have ha: (k0_subst_at(k0_mk_vec(l, k0_lift(elem, 2, 0), K0Succ(K0Var(1))), k, 1) =
+            k0_mk_vec(l, k0_lift(elem, 1, 0), K0Succ(k0_lift(k, 1, 0)))) =
+            trans(k0_sa_vec(l, k0_lift(elem, 2, 0), K0Succ(K0Var(1)), k, 1),
+                cong_fn<K0Expr, K0Expr>(λ x => k0_mk_vec(l, x, K0Succ(k0_lift(k, 1, 0))),
+                    k0_sa_lift_same(elem, k, 1, 1, Nat::le_refl(1))));
+        trans(cong_fn<K0Expr, K0Expr>(λ x => k0_subst(x, recE), ha),
+            trans(k0_sa_vec(l, k0_lift(elem, 1, 0), K0Succ(k0_lift(k, 1, 0)), recE, 0),
+                k0_cong2(k0_mk_vec(l),
+                    k0_subst(k0_lift(elem, 1, 0), recE), elem,
+                    K0Succ(k0_subst(k0_lift(k, 1, 0), recE)), K0Succ(k),
+                    k0_sa_cancel(elem, recE, 0),
+                    cong_fn<K0Expr, K0Expr>(K0Succ, k0_sa_cancel(k, recE, 0)))))
+    };
+    have hdom2: (k0_subst_at(k0_subst_at(k0_mk_fin(K0Succ(K0Var(2))), k, 2), recE, 1) = k0_mk_fin(K0Succ(k0_lift(k, 1, 0)))) =
+        cong_fn<K0Expr, K0Expr>(λ x => k0_mk_fin(K0Succ(x)), k0_sa_lift_same(k, recE, 1, 1, Nat::le_refl(1)));
+    have hm: (k0_subst_at(k0_subst_at(k0_lift(elem, 5, 0), k, 4), recE, 3) = k0_lift(elem, 3, 0)) =
+        trans(cong_fn<K0Expr, K0Expr>(λ x => k0_subst_at(x, recE, 3), k0_sa_lift_same(elem, k, 4, 4, Nat::le_refl(4))),
+            k0_sa_lift_same(elem, recE, 3, 3, Nat::le_refl(3)));
+    k0_cong2(K0Lam,
+        k0_subst2(k0_mk_vec(l, k0_lift(elem, 2, 0), K0Succ(K0Var(1))), k, recE), k0_mk_vec(l, elem, K0Succ(k)),
+        K0Lam(k0_subst_at(k0_subst_at(k0_mk_fin(K0Succ(K0Var(2))), k, 2), recE, 1),
+            K0Case(k0_subst_at(k0_subst_at(k0_lift(elem, 5, 0), k, 4), recE, 3), K0Fst(K0Var(2)),
+                K0App(K0App(k0_lift(recE, 3, 0), K0Snd(K0Var(2))), K0Var(0)), K0Var(0))),
+        K0Lam(k0_mk_fin(K0Succ(k0_lift(k, 1, 0))),
+            K0Case(k0_lift(elem, 3, 0), K0Fst(K0Var(2)),
+                K0App(K0App(k0_lift(recE, 3, 0), K0Snd(K0Var(2))), K0Var(0)), K0Var(0))),
+        hdom1,
+        k0_cong2(K0Lam,
+            k0_subst_at(k0_subst_at(k0_mk_fin(K0Succ(K0Var(2))), k, 2), recE, 1), k0_mk_fin(K0Succ(k0_lift(k, 1, 0))),
+            K0Case(k0_subst_at(k0_subst_at(k0_lift(elem, 5, 0), k, 4), recE, 3), K0Fst(K0Var(2)),
+                K0App(K0App(k0_lift(recE, 3, 0), K0Snd(K0Var(2))), K0Var(0)), K0Var(0)),
+            K0Case(k0_lift(elem, 3, 0), K0Fst(K0Var(2)),
+                K0App(K0App(k0_lift(recE, 3, 0), K0Snd(K0Var(2))), K0Var(0)), K0Var(0)),
+            hdom2,
+            cong_fn<K0Expr, K0Expr>(λ x => K0Case(x, K0Fst(K0Var(2)), K0App(K0App(k0_lift(recE, 3, 0), K0Snd(K0Var(2))), K0Var(0)), K0Var(0)), hm)))
+}
+
+theorem k0_mk_nth_beta1_sub(l: Nat, elem, k, cs: K0Expr):
+    k0_subst(K0Lam(k0_mk_fin(K0Succ(k0_lift(k, 1, 0))),
+        K0Case(k0_lift(elem, 3, 0), K0Fst(K0Var(2)),
+            K0App(K0App(k0_lift(k0_mk_nth_rec(l, elem, k), 3, 0), K0Snd(K0Var(2))), K0Var(0)), K0Var(0))), cs) =
+    K0Lam(k0_mk_fin(K0Succ(k)),
+        K0Case(k0_lift(elem, 2, 0), K0Fst(k0_lift(cs, 2, 0)),
+            K0App(K0App(k0_lift(k0_mk_nth_rec(l, elem, k), 2, 0), K0Snd(k0_lift(cs, 2, 0))), K0Var(0)), K0Var(0))) {
+    let recE = k0_mk_nth_rec(l, elem, k);
+    k0_cong2(K0Lam,
+        k0_mk_fin(K0Succ(k0_subst(k0_lift(k, 1, 0), cs))), k0_mk_fin(K0Succ(k)),
+        K0Case(k0_subst_at(k0_lift(elem, 3, 0), cs, 2), K0Fst(k0_lift(cs, 2, 0)),
+            K0App(K0App(k0_subst_at(k0_lift(recE, 3, 0), cs, 2), K0Snd(k0_lift(cs, 2, 0))), K0Var(0)), K0Var(0)),
+        K0Case(k0_lift(elem, 2, 0), K0Fst(k0_lift(cs, 2, 0)),
+            K0App(K0App(k0_lift(recE, 2, 0), K0Snd(k0_lift(cs, 2, 0))), K0Var(0)), K0Var(0)),
+        cong_fn<K0Expr, K0Expr>(λ x => k0_mk_fin(K0Succ(x)), k0_sa_cancel(k, cs, 0)),
+        k0_cong2(λ x y => K0Case(x, K0Fst(k0_lift(cs, 2, 0)), K0App(K0App(y, K0Snd(k0_lift(cs, 2, 0))), K0Var(0)), K0Var(0)),
+            k0_subst_at(k0_lift(elem, 3, 0), cs, 2), k0_lift(elem, 2, 0),
+            k0_subst_at(k0_lift(recE, 3, 0), cs, 2), k0_lift(recE, 2, 0),
+            k0_sa_lift_same(elem, cs, 2, 2, Nat::le_refl(2)),
+            k0_sa_lift_same(recE, cs, 2, 2, Nat::le_refl(2))))
+}
+
+theorem k0_mk_nth_beta2_sub(l: Nat, elem, k, cs, idx: K0Expr):
+    k0_subst(K0Case(k0_lift(elem, 2, 0), K0Fst(k0_lift(cs, 2, 0)),
+        K0App(K0App(k0_lift(k0_mk_nth_rec(l, elem, k), 2, 0), K0Snd(k0_lift(cs, 2, 0))), K0Var(0)), K0Var(0)), idx) =
+    k0_mk_nth_case_expr(l, elem, k, cs, idx) {
+    let recE = k0_mk_nth_rec(l, elem, k);
+    k0_cong3(λ x y z => K0Case(x, K0Fst(y), K0App(K0App(z, K0Snd(y)), K0Var(0)), idx),
+        k0_subst_at(k0_lift(elem, 2, 0), idx, 1), k0_lift(elem, 1, 0),
+        k0_subst_at(k0_lift(cs, 2, 0), idx, 1), k0_lift(cs, 1, 0),
+        k0_subst_at(k0_lift(recE, 2, 0), idx, 1), k0_lift(recE, 1, 0),
+        k0_sa_lift_same(elem, idx, 1, 1, Nat::le_refl(1)),
+        k0_sa_lift_same(cs, idx, 1, 1, Nat::le_refl(1)),
+        k0_sa_lift_same(recE, idx, 1, 1, Nat::le_refl(1)))
+}
+
+theorem k0_mk_nth_red_step(env: List<Option<K0Decl>>, l: Nat, elem, n, k, cs, idx: K0Expr,
+    hs: K0Reduces(env, n, K0Succ(k)) ∨ Exists<Nat>(λ m => K0Reduces(env, n, K0NatLit(Succ(m))) ∧ (k = k0_nat_lit_pred(Succ(m))))):
+    K0Reduces(env, k0_mk_nth(l, elem, n, cs, idx), k0_mk_nth_case_expr(l, elem, k, cs, idx)) {
+    let recE = k0_mk_nth_rec(l, elem, k);
+    let lam1 = K0Lam(k0_mk_fin(K0Succ(k0_lift(k, 1, 0))),
+        K0Case(k0_lift(elem, 3, 0), K0Fst(K0Var(2)), K0App(K0App(k0_lift(recE, 3, 0), K0Snd(K0Var(2))), K0Var(0)), K0Var(0)));
+    let lam2 = K0Lam(k0_mk_fin(K0Succ(k)),
+        K0Case(k0_lift(elem, 2, 0), K0Fst(k0_lift(cs, 2, 0)), K0App(K0App(k0_lift(recE, 2, 0), K0Snd(k0_lift(cs, 2, 0))), K0Var(0)), K0Var(0)));
+    have h0: K0Reduces(env, k0_mk_nth_rec(l, elem, n), K0Lam(k0_mk_vec(l, elem, K0Succ(k)), lam1)) =
+        j(k0_mk_nth_subst2_step(l, elem, k), λ y _ => K0Reduces(env, k0_mk_nth_rec(l, elem, n), y),
+            k0_red_elim_nat_succ(env, k0_mk_nth_motive(l, elem), k0_mk_nth_base(l, elem), k0_mk_nth_step(l, elem), n, k, hs));
+    have h1: K0Reduces(env, K0App(k0_mk_nth_rec(l, elem, n), cs), lam2) =
+        k0_reduces_trans(env, K0App(k0_mk_nth_rec(l, elem, n), cs), K0App(K0Lam(k0_mk_vec(l, elem, K0Succ(k)), lam1), cs), lam2,
+            k0_reduces_cong_app(env, k0_mk_nth_rec(l, elem, n), K0Lam(k0_mk_vec(l, elem, K0Succ(k)), lam1), cs, h0),
+            k0_reduces_head_a(env, K0App(K0Lam(k0_mk_vec(l, elem, K0Succ(k)), lam1), cs), lam2,
+                RedBetaApp(k0_mk_vec(l, elem, K0Succ(k)), lam1, cs, refl, sym(k0_mk_nth_beta1_sub(l, elem, k, cs)))));
+    k0_reduces_trans(env, k0_mk_nth(l, elem, n, cs, idx), K0App(lam2, idx), k0_mk_nth_case_expr(l, elem, k, cs, idx),
+        k0_reduces_cong_app(env, K0App(k0_mk_nth_rec(l, elem, n), cs), lam2, idx, h1),
+        k0_reduces_head_a(env, K0App(lam2, idx), k0_mk_nth_case_expr(l, elem, k, cs, idx),
+            RedBetaApp(k0_mk_fin(K0Succ(k)),
+                K0Case(k0_lift(elem, 2, 0), K0Fst(k0_lift(cs, 2, 0)), K0App(K0App(k0_lift(recE, 2, 0), K0Snd(k0_lift(cs, 2, 0))), K0Var(0)), K0Var(0)),
+                idx, refl, sym(k0_mk_nth_beta2_sub(l, elem, k, cs, idx)))))
+}
+
+theorem k0_mk_nth_red_inl(env: List<Option<K0Decl>>, l: Nat, elem, n, k, cs, idx, a, b, x: K0Expr,
+    hs: K0Reduces(env, n, K0Succ(k)) ∨ Exists<Nat>(λ m => K0Reduces(env, n, K0NatLit(Succ(m))) ∧ (k = k0_nat_lit_pred(Succ(m)))),
+    hri: K0Reduces(env, idx, K0Inl(a, b, x))):
+    K0Reduces(env, k0_mk_nth(l, elem, n, cs, idx), K0Fst(cs)) {
+    let recE = k0_mk_nth_rec(l, elem, k);
+    have hsub: (k0_subst(K0Fst(k0_lift(cs, 1, 0)), x) = K0Fst(cs)) =
+        cong_fn<K0Expr, K0Expr>(K0Fst, k0_sa_cancel(cs, x, 0));
+    k0_reduces_trans(env, k0_mk_nth(l, elem, n, cs, idx), k0_mk_nth_case_expr(l, elem, k, cs, idx), K0Fst(cs),
+        k0_mk_nth_red_step(env, l, elem, n, k, cs, idx, hs),
+        k0_reduces_trans(env, k0_mk_nth_case_expr(l, elem, k, cs, idx), k0_mk_nth_case_expr(l, elem, k, cs, K0Inl(a, b, x)), K0Fst(cs),
+            k0_reduces_cong_case(env, k0_lift(elem, 1, 0), K0Fst(k0_lift(cs, 1, 0)),
+                K0App(K0App(k0_lift(recE, 1, 0), K0Snd(k0_lift(cs, 1, 0))), K0Var(0)), idx, K0Inl(a, b, x), hri),
+            k0_reduces_head_a(env, k0_mk_nth_case_expr(l, elem, k, cs, K0Inl(a, b, x)), K0Fst(cs),
+                RedBetaCaseL(k0_lift(elem, 1, 0), K0Fst(k0_lift(cs, 1, 0)),
+                    K0App(K0App(k0_lift(recE, 1, 0), K0Snd(k0_lift(cs, 1, 0))), K0Var(0)), a, b, x, refl, sym(hsub)))))
+}
+
+theorem k0_mk_nth_red_inr(env: List<Option<K0Decl>>, l: Nat, elem, n, k, cs, idx, a, b, y: K0Expr,
+    hs: K0Reduces(env, n, K0Succ(k)) ∨ Exists<Nat>(λ m => K0Reduces(env, n, K0NatLit(Succ(m))) ∧ (k = k0_nat_lit_pred(Succ(m)))),
+    hri: K0Reduces(env, idx, K0Inr(a, b, y))):
+    K0Reduces(env, k0_mk_nth(l, elem, n, cs, idx), k0_mk_nth(l, elem, k, K0Snd(cs), y)) {
+    let recE = k0_mk_nth_rec(l, elem, k);
+    have hsub: (k0_subst(K0App(K0App(k0_lift(recE, 1, 0), K0Snd(k0_lift(cs, 1, 0))), K0Var(0)), y) =
+        k0_mk_nth(l, elem, k, K0Snd(cs), y)) =
+        k0_cong2(λ r c => K0App(K0App(r, K0Snd(c)), y),
+            k0_subst(k0_lift(recE, 1, 0), y), recE,
+            k0_subst(k0_lift(cs, 1, 0), y), cs,
+            k0_sa_cancel(recE, y, 0), k0_sa_cancel(cs, y, 0));
+    k0_reduces_trans(env, k0_mk_nth(l, elem, n, cs, idx), k0_mk_nth_case_expr(l, elem, k, cs, idx), k0_mk_nth(l, elem, k, K0Snd(cs), y),
+        k0_mk_nth_red_step(env, l, elem, n, k, cs, idx, hs),
+        k0_reduces_trans(env, k0_mk_nth_case_expr(l, elem, k, cs, idx), k0_mk_nth_case_expr(l, elem, k, cs, K0Inr(a, b, y)),
+            k0_mk_nth(l, elem, k, K0Snd(cs), y),
+            k0_reduces_cong_case(env, k0_lift(elem, 1, 0), K0Fst(k0_lift(cs, 1, 0)),
+                K0App(K0App(k0_lift(recE, 1, 0), K0Snd(k0_lift(cs, 1, 0))), K0Var(0)), idx, K0Inr(a, b, y), hri),
+            k0_reduces_head_a(env, k0_mk_nth_case_expr(l, elem, k, cs, K0Inr(a, b, y)), k0_mk_nth(l, elem, k, K0Snd(cs), y),
+                RedBetaCaseR(k0_lift(elem, 1, 0), K0Fst(k0_lift(cs, 1, 0)),
+                    K0App(K0App(k0_lift(recE, 1, 0), K0Snd(k0_lift(cs, 1, 0))), K0Var(0)), a, b, y, refl, sym(hsub)))))
+}
+
+record MkNthCaseParts(env: List<Option<K0Decl>>, ctx: List<K0Expr>, l: Nat, elem, m, cs: K0Expr) {
+    hunit: K0HasType(env, ctx, K0Unit(0), K0Sort(0)),
+    hfinm: K0HasType(env, ctx, k0_mk_fin(m), K0Sort(0)),
+    hmot: K0HasType(env, k0_ctx_push(ctx, K0Sum(K0Unit(0), k0_mk_fin(m))), k0_lift(elem, 1, 0), K0Sort(l)),
+    hcl: K0HasType(env, k0_ctx_push(ctx, K0Unit(0)), K0Fst(k0_lift(cs, 1, 0)),
+        k0_subst(k0_lift(k0_lift(elem, 1, 0), 1, 1), K0Inl(K0Unit(0), k0_mk_fin(k0_lift(m, 1, 0)), K0Var(0)))),
+    hcr: K0HasType(env, k0_ctx_push(ctx, k0_mk_fin(m)),
+        K0App(K0App(k0_lift(k0_mk_nth_rec(l, elem, m), 1, 0), K0Snd(k0_lift(cs, 1, 0))), K0Var(0)),
+        k0_subst(k0_lift(k0_lift(elem, 1, 0), 1, 1), K0Inr(K0Unit(0), k0_mk_fin(k0_lift(m, 1, 0)), K0Var(0)))),
+}
+
+theorem k0_mk_nth_case_parts(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), ctx: List<K0Expr>,
+    l: Nat, elem, m, cs: K0Expr, hlt: l < k0_max_level(),
+    he: K0HasType(env, ctx, elem, K0Sort(l)), hm: K0HasType(env, ctx, m, K0Nat),
+    hcs: K0HasType(env, ctx, cs, k0_mk_vec(l, elem, K0Succ(m)))):
+    MkNthCaseParts(env, ctx, l, elem, m, cs) {
+    have wf0 = k0_ctx_wf_of_has_type(env, ctx, elem, K0Sort(l), he);
+    have hunit = k0_has_type_unit(env, ctx, 0, trivial, wf0);
+    have hfinm = k0_has_type_mk_fin(env, ctx, m, hm);
+    have hsum = k0_has_type_sum(env, ctx, K0Unit(0), k0_mk_fin(m), 0, 0, hunit, hfinm);
+    have wfS = k0_ctx_wf_cons(env, ctx, K0Sum(K0Unit(0), k0_mk_fin(m)), 0, wf0, hsum);
+    have wfL = k0_ctx_wf_cons(env, ctx, K0Unit(0), 0, wf0, hunit);
+    have wfR = k0_ctx_wf_cons(env, ctx, k0_mk_fin(m), 0, wf0, hfinm);
+    have hmot = k0_weaken_has_type(env, closed, ctx, K0Sum(K0Unit(0), k0_mk_fin(m)), elem, K0Sort(l), he, wfS);
+    have hcs_sig = k0_has_type_conv(env, ctx, cs, k0_mk_vec(l, elem, K0Succ(m)), K0Sigma(elem, k0_lift(k0_mk_vec(l, elem, m), 1, 0)),
+        hcs, k0_spec::k0_def_eq_ty_of_sort(env, ctx, l, k0_mk_vec(l, elem, K0Succ(m)), K0Sigma(elem, k0_lift(k0_mk_vec(l, elem, m), 1, 0)),
+            k0_vec_succ_eq_sigma(env, closed, ctx, l, elem, m, hlt, he, hm)));
+    let inl0 = K0Inl(K0Unit(0), k0_mk_fin(k0_lift(m, 1, 0)), K0Var(0));
+    let inr0 = K0Inr(K0Unit(0), k0_mk_fin(k0_lift(m, 1, 0)), K0Var(0));
+    have hsub_l: (k0_subst(k0_lift(k0_lift(elem, 1, 0), 1, 1), inl0) = k0_lift(elem, 1, 0)) =
+        trans(cong_fn<K0Expr, K0Expr>(λ x => k0_subst(x, inl0), k0_lift_inside(elem, 1, 1, 1, Nat::le_refl(1))),
+            k0_sa_lift_same(elem, inl0, 1, 0, trivial));
+    have hsub_r: (k0_subst(k0_lift(k0_lift(elem, 1, 0), 1, 1), inr0) = k0_lift(elem, 1, 0)) =
+        trans(cong_fn<K0Expr, K0Expr>(λ x => k0_subst(x, inr0), k0_lift_inside(elem, 1, 1, 1, Nat::le_refl(1))),
+            k0_sa_lift_same(elem, inr0, 1, 0, trivial));
+    have hcl0 = k0_weaken_has_type(env, closed, ctx, K0Unit(0), K0Fst(cs), elem,
+        k0_has_type_fst(env, ctx, cs, elem, k0_lift(k0_mk_vec(l, elem, m), 1, 0), hcs_sig), wfL);
+    have hcl = j(sym(hsub_l), λ t _ => K0HasType(env, k0_ctx_push(ctx, K0Unit(0)), K0Fst(k0_lift(cs, 1, 0)), t), hcl0);
+    have hsnd0 = j(k0_sa_cancel(k0_mk_vec(l, elem, m), K0Fst(cs), 0), λ t _ => K0HasType(env, ctx, K0Snd(cs), t),
+        k0_has_type_snd(env, ctx, cs, elem, k0_lift(k0_mk_vec(l, elem, m), 1, 0), hcs_sig));
+    have hsnd1 = j(k0_lift_vec(l, elem, m, 0), λ t _ => K0HasType(env, k0_ctx_push(ctx, k0_mk_fin(m)), K0Snd(k0_lift(cs, 1, 0)), t),
+        k0_weaken_has_type(env, closed, ctx, k0_mk_fin(m), K0Snd(cs), k0_mk_vec(l, elem, m), hsnd0, wfR));
+    have he1 = k0_weaken_has_type(env, closed, ctx, k0_mk_fin(m), elem, K0Sort(l), he, wfR);
+    have hm1 = k0_weaken_has_type(env, closed, ctx, k0_mk_fin(m), m, K0Nat, hm, wfR);
+    have hv0 = k0_has_type_var0(env, ctx, k0_mk_fin(m), wfR);
+    have hnth1 = k0_has_type_mk_nth(env, closed, k0_ctx_push(ctx, k0_mk_fin(m)), l,
+        k0_lift(elem, 1, 0), k0_lift(m, 1, 0), K0Snd(k0_lift(cs, 1, 0)), K0Var(0), hlt, he1, hm1, hsnd1, hv0);
+    have hcr0 = j(sym(k0_lift_mk_nth_rec_1(l, elem, m)),
+        λ r _ => K0HasType(env, k0_ctx_push(ctx, k0_mk_fin(m)), K0App(K0App(r, K0Snd(k0_lift(cs, 1, 0))), K0Var(0)), k0_lift(elem, 1, 0)), hnth1);
+    have hcr = j(sym(hsub_r), λ t _ => K0HasType(env, k0_ctx_push(ctx, k0_mk_fin(m)),
+        K0App(K0App(k0_lift(k0_mk_nth_rec(l, elem, m), 1, 0), K0Snd(k0_lift(cs, 1, 0))), K0Var(0)), t), hcr0);
+    MkNthCaseParts(hunit, hfinm, hmot, hcl, hcr)
+}
+
+theorem k0_mk_nth_case_has_type(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), ctx: List<K0Expr>,
+    l: Nat, elem, m, cs, idx: K0Expr, hlt: l < k0_max_level(),
+    he: K0HasType(env, ctx, elem, K0Sort(l)), hm: K0HasType(env, ctx, m, K0Nat),
+    hcs: K0HasType(env, ctx, cs, k0_mk_vec(l, elem, K0Succ(m))),
+    hidx: K0HasType(env, ctx, idx, k0_mk_fin(K0Succ(m)))):
+    K0HasType(env, ctx, k0_mk_nth_case_expr(l, elem, m, cs, idx), elem) {
+    have p = k0_mk_nth_case_parts(env, closed, ctx, l, elem, m, cs, hlt, he, hm, hcs);
+    have hidxS = k0_has_type_conv(env, ctx, idx, k0_mk_fin(K0Succ(m)), K0Sum(K0Unit(0), k0_mk_fin(m)),
+        hidx, k0_spec::k0_def_eq_ty_of_sort(env, ctx, 0, k0_mk_fin(K0Succ(m)), K0Sum(K0Unit(0), k0_mk_fin(m)),
+            k0_fin_succ_eq_sum(env, ctx, m, hm)));
+    let cd = K0CaseData(k0_lift(elem, 1, 0), K0Fst(k0_lift(cs, 1, 0)),
+        K0App(K0App(k0_lift(k0_mk_nth_rec(l, elem, m), 1, 0), K0Snd(k0_lift(cs, 1, 0))), K0Var(0)),
+        idx, K0Unit(0), k0_mk_fin(m), 0, 0, l);
+    j(k0_sa_cancel(elem, idx, 0), λ t _ => K0HasType(env, ctx, k0_mk_nth_case_expr(l, elem, m, cs, idx), t),
+        k0_has_type_case(env, ctx, cd, hidxS, p.hmot, p.hcl, p.hcr))
+}
+
+theorem k0_mk_nth_def_eq_step(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), ctx: List<K0Expr>,
+    l: Nat, elem, m, cs, idx: K0Expr, hlt: l < k0_max_level(),
+    he: K0HasType(env, ctx, elem, K0Sort(l)), hm: K0HasType(env, ctx, m, K0Nat),
+    hcs: K0HasType(env, ctx, cs, k0_mk_vec(l, elem, K0Succ(m))),
+    hidx: K0HasType(env, ctx, idx, k0_mk_fin(K0Succ(m)))):
+    K0DefEq(env, ctx, elem, k0_mk_nth(l, elem, K0Succ(m), cs, idx), k0_mk_nth_case_expr(l, elem, m, cs, idx)) {
+    let recE = k0_mk_nth_rec(l, elem, m);
+    let vecSm = k0_mk_vec(l, elem, K0Succ(m));
+    let finSm = k0_mk_fin(K0Succ(m));
+    let finSm1 = k0_mk_fin(K0Succ(k0_lift(m, 1, 0)));
+    let lam1 = K0Lam(finSm1, K0Case(k0_lift(elem, 3, 0), K0Fst(K0Var(2)), K0App(K0App(k0_lift(recE, 3, 0), K0Snd(K0Var(2))), K0Var(0)), K0Var(0)));
+    let case2 = K0Case(k0_lift(elem, 2, 0), K0Fst(k0_lift(cs, 2, 0)), K0App(K0App(k0_lift(recE, 2, 0), K0Snd(k0_lift(cs, 2, 0))), K0Var(0)), K0Var(0));
+    have wf0 = k0_ctx_wf_of_has_type(env, ctx, elem, K0Sort(l), he);
+    have hvecSm = k0_has_type_mk_vec(env, closed, ctx, l, elem, K0Succ(m), hlt, he, k0_has_type_succ(env, ctx, m, hm));
+    have wfV = k0_ctx_wf_cons(env, ctx, vecSm, l, wf0, hvecSm);
+    have hfinSm = k0_has_type_mk_fin(env, ctx, K0Succ(m), k0_has_type_succ(env, ctx, m, hm));
+    have wfF = k0_ctx_wf_cons(env, ctx, finSm, 0, wf0, hfinSm);
+    have hfinSm1 = k0_has_type_mk_fin(env, k0_ctx_push(ctx, vecSm), K0Succ(k0_lift(m, 1, 0)),
+        k0_has_type_succ(env, k0_ctx_push(ctx, vecSm), k0_lift(m, 1, 0), k0_weaken_has_type(env, closed, ctx, vecSm, m, K0Nat, hm, wfV)));
+    have wfVF = k0_ctx_wf_cons(env, k0_ctx_push(ctx, vecSm), finSm1, 0, wfV, hfinSm1);
+    // iotaNatSucc for recE(Succ m)
+    have hiota0 = k0_def_eq_iota_nat_succ(env, ctx,
+        K0ElimNatData(k0_mk_nth_motive(l, elem), k0_mk_nth_base(l, elem), k0_mk_nth_step(l, elem), m, l, 0),
+        k0_mk_nth_motive_has_type(env, closed, ctx, l, elem, hlt, he),
+        k0_mk_nth_base_has_type(env, closed, ctx, l, elem, hlt, he),
+        k0_mk_nth_step_has_type(env, closed, ctx, l, elem, hlt, he), hm);
+    have hiota: K0DefEq(env, ctx, K0Pi(vecSm, K0Pi(finSm1, k0_lift(elem, 2, 0))),
+        k0_mk_nth_rec(l, elem, K0Succ(m)), K0Lam(vecSm, lam1)) =
+        j(k0_mk_nth_subst2_step(l, elem, m), λ r _ => K0DefEq(env, ctx, K0Pi(vecSm, K0Pi(finSm1, k0_lift(elem, 2, 0))), k0_mk_nth_rec(l, elem, K0Succ(m)), r),
+            j(k0_subst_mk_nth_motive(l, elem, K0Succ(m)),
+                λ t _ => K0DefEq(env, ctx, t, k0_mk_nth_rec(l, elem, K0Succ(m)), k0_subst2(k0_mk_nth_step(l, elem), m, recE)), hiota0));
+    // First app: congApp + betaApp
+    have hsubPi1: (k0_subst(K0Pi(finSm1, k0_lift(elem, 2, 0)), cs) = K0Pi(finSm, k0_lift(elem, 1, 0))) =
+        k0_cong2(K0Pi,
+            k0_mk_fin(K0Succ(k0_subst(k0_lift(m, 1, 0), cs))), finSm,
+            k0_subst_at(k0_lift(elem, 2, 0), cs, 1), k0_lift(elem, 1, 0),
+            cong_fn<K0Expr, K0Expr>(λ x => k0_mk_fin(K0Succ(x)), k0_sa_cancel(m, cs, 0)),
+            k0_sa_lift_same(elem, cs, 1, 1, Nat::le_refl(1)));
+    have hPi1_isTy: K0IsType(env, ctx, K0Pi(finSm, k0_lift(elem, 1, 0))) =
+        k0_is_type_of_has_type(env, ctx, K0Pi(finSm, k0_lift(elem, 1, 0)), l,
+            j(Nat::max_eq_r(0, l, trivial), λ u _ => K0HasType(env, ctx, K0Pi(finSm, k0_lift(elem, 1, 0)), K0Sort(u)),
+                k0_has_type_pi(env, ctx, finSm, k0_lift(elem, 1, 0), 0, l, hfinSm,
+                    k0_weaken_has_type(env, closed, ctx, finSm, elem, K0Sort(l), he, wfF))));
+    have happ1_cong = j(hsubPi1, λ t _ => K0DefEq(env, ctx, t, K0App(k0_mk_nth_rec(l, elem, K0Succ(m)), cs), K0App(K0Lam(vecSm, lam1), cs)),
+        k0_def_eq_cong_app(env, ctx, k0_mk_nth_rec(l, elem, K0Succ(m)), K0Lam(vecSm, lam1), cs, cs,
+            vecSm, K0Pi(finSm1, k0_lift(elem, 2, 0)), hiota, k0_def_eq_refl(env, ctx, cs, vecSm, hcs),
+            j(sym(hsubPi1), λ t _ => K0DefEqTy(env, ctx, t, t), hPi1_isTy)));
+    // Typing of `lam1` in `ctx :: vecSm` via `k0_mk_nth_case_has_type` in `ctx :: vecSm :: finSm1`
+    have he2 = k0_weaken2_has_type(env, closed, ctx, vecSm, finSm1, elem, K0Sort(l), he, wfV, wfVF);
+    have hm2 = k0_weaken2_has_type(env, closed, ctx, vecSm, finSm1, m, K0Nat, hm, wfV, wfVF);
+    have hv1_vf = j(k0_lift_vec2(l, elem, K0Succ(m), 0),
+        λ t _ => K0HasType(env, k0_ctx_push(k0_ctx_push(ctx, vecSm), finSm1), K0Var(1), t),
+        k0_has_type_var1(env, ctx, vecSm, finSm1, wfVF));
+    have hv0_vf = j(cong_fn<K0Expr, K0Expr>(λ x => k0_mk_fin(K0Succ(x)), k0_lift_twice(m, 0)),
+        λ t _ => K0HasType(env, k0_ctx_push(k0_ctx_push(ctx, vecSm), finSm1), K0Var(0), t),
+        k0_has_type_var0(env, k0_ctx_push(ctx, vecSm), finSm1, wfVF));
+    have hcase1_0 = k0_mk_nth_case_has_type(env, closed, k0_ctx_push(k0_ctx_push(ctx, vecSm), finSm1),
+        l, k0_lift(elem, 2, 0), k0_lift(m, 2, 0), K0Var(1), K0Var(0), hlt, he2, hm2, hv1_vf, hv0_vf);
+    have hcase1_eq: (k0_mk_nth_case_expr(l, k0_lift(elem, 2, 0), k0_lift(m, 2, 0), K0Var(1), K0Var(0)) =
+        K0Case(k0_lift(elem, 3, 0), K0Fst(K0Var(2)), K0App(K0App(k0_lift(recE, 3, 0), K0Snd(K0Var(2))), K0Var(0)), K0Var(0))) =
+        k0_cong2(λ e r => K0Case(e, K0Fst(K0Var(2)), K0App(K0App(r, K0Snd(K0Var(2))), K0Var(0)), K0Var(0)),
+            k0_lift(k0_lift(elem, 2, 0), 1, 0), k0_lift(elem, 3, 0),
+            k0_lift(k0_mk_nth_rec(l, k0_lift(elem, 2, 0), k0_lift(m, 2, 0)), 1, 0), k0_lift(recE, 3, 0),
+            k0_lift_add_at(elem, 2, 0),
+            trans(cong_fn<K0Expr, K0Expr>(λ x => k0_lift(x, 1, 0), sym(k0_lift_mk_nth_rec_2(l, elem, m))), k0_lift_add_at(recE, 2, 0)));
+    have hlam1_ty = k0_has_type_lam(env, k0_ctx_push(ctx, vecSm), finSm1,
+        K0Case(k0_lift(elem, 3, 0), K0Fst(K0Var(2)), K0App(K0App(k0_lift(recE, 3, 0), K0Snd(K0Var(2))), K0Var(0)), K0Var(0)),
+        k0_lift(elem, 2, 0), 0, hfinSm1,
+        j(hcase1_eq, λ c _ => K0HasType(env, k0_ctx_push(k0_ctx_push(ctx, vecSm), finSm1), c, k0_lift(elem, 2, 0)), hcase1_0));
+    have hbeta1 = j(k0_mk_nth_beta1_sub(l, elem, m, cs),
+        λ b _ => K0DefEq(env, ctx, K0Pi(finSm, k0_lift(elem, 1, 0)), K0App(K0Lam(vecSm, lam1), cs), b),
+        j(hsubPi1, λ t _ => K0DefEq(env, ctx, t, K0App(K0Lam(vecSm, lam1), cs), k0_subst(lam1, cs)),
+            k0_def_eq_beta_app(env, ctx, vecSm, lam1, cs, K0Pi(finSm1, k0_lift(elem, 2, 0)), l, hvecSm, hlam1_ty, hcs)));
+    have happ1 = k0_def_eq_trans(env, ctx, K0Pi(finSm, k0_lift(elem, 1, 0)),
+        K0App(k0_mk_nth_rec(l, elem, K0Succ(m)), cs), K0App(K0Lam(vecSm, lam1), cs), K0Lam(finSm, case2), happ1_cong, hbeta1);
+    // Second app: congApp + betaApp
+    have he_isTy = k0_is_type_of_has_type(env, ctx, elem, l, he);
+    have happ2_cong = j(k0_sa_cancel(elem, idx, 0),
+        λ t _ => K0DefEq(env, ctx, t, k0_mk_nth(l, elem, K0Succ(m), cs, idx), K0App(K0Lam(finSm, case2), idx)),
+        k0_def_eq_cong_app(env, ctx, K0App(k0_mk_nth_rec(l, elem, K0Succ(m)), cs), K0Lam(finSm, case2), idx, idx,
+            finSm, k0_lift(elem, 1, 0), happ1, k0_def_eq_refl(env, ctx, idx, finSm, hidx),
+            j(sym(k0_sa_cancel(elem, idx, 0)), λ t _ => K0DefEqTy(env, ctx, t, t), he_isTy)));
+    // Typing of `case2` in `ctx :: finSm` via `k0_mk_nth_case_has_type`
+    have he1f = k0_weaken_has_type(env, closed, ctx, finSm, elem, K0Sort(l), he, wfF);
+    have hm1f = k0_weaken_has_type(env, closed, ctx, finSm, m, K0Nat, hm, wfF);
+    have hcs1f = j(k0_lift_vec(l, elem, K0Succ(m), 0), λ t _ => K0HasType(env, k0_ctx_push(ctx, finSm), k0_lift(cs, 1, 0), t),
+        k0_weaken_has_type(env, closed, ctx, finSm, cs, vecSm, hcs, wfF));
+    have hv0_f = k0_has_type_var0(env, ctx, finSm, wfF);
+    have hcase2_0 = k0_mk_nth_case_has_type(env, closed, k0_ctx_push(ctx, finSm),
+        l, k0_lift(elem, 1, 0), k0_lift(m, 1, 0), k0_lift(cs, 1, 0), K0Var(0), hlt, he1f, hm1f, hcs1f, hv0_f);
+    have hcase2_eq: (k0_mk_nth_case_expr(l, k0_lift(elem, 1, 0), k0_lift(m, 1, 0), k0_lift(cs, 1, 0), K0Var(0)) = case2) =
+        k0_cong3(λ e c r => K0Case(e, K0Fst(c), K0App(K0App(r, K0Snd(c)), K0Var(0)), K0Var(0)),
+            k0_lift(k0_lift(elem, 1, 0), 1, 0), k0_lift(elem, 2, 0),
+            k0_lift(k0_lift(cs, 1, 0), 1, 0), k0_lift(cs, 2, 0),
+            k0_lift(k0_mk_nth_rec(l, k0_lift(elem, 1, 0), k0_lift(m, 1, 0)), 1, 0), k0_lift(recE, 2, 0),
+            k0_lift_twice(elem, 0), k0_lift_twice(cs, 0),
+            trans(cong_fn<K0Expr, K0Expr>(λ x => k0_lift(x, 1, 0), sym(k0_lift_mk_nth_rec_1(l, elem, m))), k0_lift_twice(recE, 0)));
+    have hcase2_ty = j(hcase2_eq, λ c _ => K0HasType(env, k0_ctx_push(ctx, finSm), c, k0_lift(elem, 1, 0)), hcase2_0);
+    have hbeta2 = j(k0_mk_nth_beta2_sub(l, elem, m, cs, idx),
+        λ b _ => K0DefEq(env, ctx, elem, K0App(K0Lam(finSm, case2), idx), b),
+        j(k0_sa_cancel(elem, idx, 0), λ t _ => K0DefEq(env, ctx, t, K0App(K0Lam(finSm, case2), idx), k0_subst(case2, idx)),
+            k0_def_eq_beta_app(env, ctx, finSm, case2, idx, k0_lift(elem, 1, 0), 0, hfinSm, hcase2_ty, hidx)));
+    k0_def_eq_trans(env, ctx, elem, k0_mk_nth(l, elem, K0Succ(m), cs, idx), K0App(K0Lam(finSm, case2), idx),
+        k0_mk_nth_case_expr(l, elem, m, cs, idx), happ2_cong, hbeta2)
+}
+
+theorem k0_mk_nth_def_eq_inl(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), ctx: List<K0Expr>,
+    l: Nat, elem, m, cs, a, b, x: K0Expr, hlt: l < k0_max_level(),
+    he: K0HasType(env, ctx, elem, K0Sort(l)), hm: K0HasType(env, ctx, m, K0Nat),
+    hcs: K0HasType(env, ctx, cs, k0_mk_vec(l, elem, K0Succ(m))),
+    hinl: K0HasType(env, ctx, K0Inl(a, b, x), K0Sum(K0Unit(0), k0_mk_fin(m))),
+    hx: K0HasType(env, ctx, x, K0Unit(0))):
+    K0DefEq(env, ctx, elem, k0_mk_nth(l, elem, K0Succ(m), cs, K0Inl(a, b, x)), K0Fst(cs)) {
+    have p = k0_mk_nth_case_parts(env, closed, ctx, l, elem, m, cs, hlt, he, hm, hcs);
+    have hfin_eq = k0_spec::k0_def_eq_ty_of_sort(env, ctx, 0, k0_mk_fin(K0Succ(m)), K0Sum(K0Unit(0), k0_mk_fin(m)),
+        k0_fin_succ_eq_sum(env, ctx, m, hm));
+    have hidx = k0_has_type_conv(env, ctx, K0Inl(a, b, x), K0Sum(K0Unit(0), k0_mk_fin(m)), k0_mk_fin(K0Succ(m)),
+        hinl, k0_def_eq_ty_symm(env, ctx, k0_mk_fin(K0Succ(m)), K0Sum(K0Unit(0), k0_mk_fin(m)), hfin_eq));
+    have hstep = k0_mk_nth_def_eq_step(env, closed, ctx, l, elem, m, cs, K0Inl(a, b, x), hlt, he, hm, hcs, hidx);
+    have hinl_std = k0_has_type_inl(env, ctx, K0Unit(0), k0_mk_fin(m), x, 0, 0, p.hunit, p.hfinm, hx);
+    have hbridge = k0_def_eq_cong_inl(env, ctx, K0Unit(0), k0_mk_fin(m), a, b, x, K0Unit(0), k0_mk_fin(m), x,
+        k0_def_eq_refl(env, ctx, x, K0Unit(0), hx), hinl, hinl_std);
+    let recE = k0_mk_nth_rec(l, elem, m);
+    let crE = K0App(K0App(k0_lift(recE, 1, 0), K0Snd(k0_lift(cs, 1, 0))), K0Var(0));
+    have hcase2 = k0_has_type_case(env, ctx,
+        K0CaseData(k0_lift(elem, 1, 0), K0Fst(k0_lift(cs, 1, 0)), crE, K0Inl(K0Unit(0), k0_mk_fin(m), x), K0Unit(0), k0_mk_fin(m), 0, 0, l),
+        hinl_std, p.hmot, p.hcl, p.hcr);
+    have hcase_eq = j(k0_sa_cancel(elem, K0Inl(a, b, x), 0),
+        λ t _ => K0DefEq(env, ctx, t, k0_mk_nth_case_expr(l, elem, m, cs, K0Inl(a, b, x)), k0_mk_nth_case_expr(l, elem, m, cs, K0Inl(K0Unit(0), k0_mk_fin(m), x))),
+        k0_def_eq_cong_case(env, ctx,
+            K0CongCaseData(k0_lift(elem, 1, 0), K0Fst(k0_lift(cs, 1, 0)), crE, K0Inl(a, b, x),
+                k0_lift(elem, 1, 0), K0Fst(k0_lift(cs, 1, 0)), crE, K0Inl(K0Unit(0), k0_mk_fin(m), x), K0Unit(0), k0_mk_fin(m), 0, 0, l),
+            p.hunit, p.hfinm, hbridge,
+            k0_def_eq_refl(env, k0_ctx_push(ctx, K0Sum(K0Unit(0), k0_mk_fin(m))), k0_lift(elem, 1, 0), K0Sort(l), p.hmot),
+            k0_def_eq_refl(env, k0_ctx_push(ctx, K0Unit(0)), K0Fst(k0_lift(cs, 1, 0)),
+                k0_subst(k0_lift(k0_lift(elem, 1, 0), 1, 1), K0Inl(K0Unit(0), k0_mk_fin(k0_lift(m, 1, 0)), K0Var(0))), p.hcl),
+            k0_def_eq_refl(env, k0_ctx_push(ctx, k0_mk_fin(m)), crE,
+                k0_subst(k0_lift(k0_lift(elem, 1, 0), 1, 1), K0Inr(K0Unit(0), k0_mk_fin(k0_lift(m, 1, 0)), K0Var(0))), p.hcr),
+            j(sym(k0_sa_cancel(elem, K0Inl(a, b, x), 0)),
+                λ t _ => K0HasType(env, ctx, k0_mk_nth_case_expr(l, elem, m, cs, K0Inl(K0Unit(0), k0_mk_fin(m), x)), t),
+                j(k0_sa_cancel(elem, K0Inl(K0Unit(0), k0_mk_fin(m), x), 0),
+                    λ t _ => K0HasType(env, ctx, k0_mk_nth_case_expr(l, elem, m, cs, K0Inl(K0Unit(0), k0_mk_fin(m), x)), t), hcase2))));
+    have hsub_cl: (k0_subst(K0Fst(k0_lift(cs, 1, 0)), x) = K0Fst(cs)) = cong_fn<K0Expr, K0Expr>(K0Fst, k0_sa_cancel(cs, x, 0));
+    have hiota = j(hsub_cl,
+        λ b0 _ => K0DefEq(env, ctx, elem, k0_mk_nth_case_expr(l, elem, m, cs, K0Inl(K0Unit(0), k0_mk_fin(m), x)), b0),
+        j(k0_sa_cancel(elem, K0Inl(K0Unit(0), k0_mk_fin(m), x), 0),
+            λ t _ => K0DefEq(env, ctx, t, k0_mk_nth_case_expr(l, elem, m, cs, K0Inl(K0Unit(0), k0_mk_fin(m), x)), k0_subst(K0Fst(k0_lift(cs, 1, 0)), x)),
+            k0_def_eq_iota_case_inl(env, ctx,
+                K0CaseData(k0_lift(elem, 1, 0), K0Fst(k0_lift(cs, 1, 0)), crE, x, K0Unit(0), k0_mk_fin(m), 0, 0, l),
+                p.hunit, p.hfinm, hx, p.hmot, p.hcl, p.hcr)));
+    k0_def_eq_trans(env, ctx, elem, k0_mk_nth(l, elem, K0Succ(m), cs, K0Inl(a, b, x)),
+        k0_mk_nth_case_expr(l, elem, m, cs, K0Inl(a, b, x)), K0Fst(cs), hstep,
+        k0_def_eq_trans(env, ctx, elem, k0_mk_nth_case_expr(l, elem, m, cs, K0Inl(a, b, x)),
+            k0_mk_nth_case_expr(l, elem, m, cs, K0Inl(K0Unit(0), k0_mk_fin(m), x)), K0Fst(cs), hcase_eq, hiota))
+}
+
+theorem k0_mk_nth_def_eq_inr(env: List<Option<K0Decl>>, closed: K0EnvClosed(env), ctx: List<K0Expr>,
+    l: Nat, elem, m, cs, a, b, y: K0Expr, hlt: l < k0_max_level(),
+    he: K0HasType(env, ctx, elem, K0Sort(l)), hm: K0HasType(env, ctx, m, K0Nat),
+    hcs: K0HasType(env, ctx, cs, k0_mk_vec(l, elem, K0Succ(m))),
+    hinr: K0HasType(env, ctx, K0Inr(a, b, y), K0Sum(K0Unit(0), k0_mk_fin(m))),
+    hy: K0HasType(env, ctx, y, k0_mk_fin(m))):
+    K0DefEq(env, ctx, elem, k0_mk_nth(l, elem, K0Succ(m), cs, K0Inr(a, b, y)), k0_mk_nth(l, elem, m, K0Snd(cs), y)) {
+    have p = k0_mk_nth_case_parts(env, closed, ctx, l, elem, m, cs, hlt, he, hm, hcs);
+    have hfin_eq = k0_spec::k0_def_eq_ty_of_sort(env, ctx, 0, k0_mk_fin(K0Succ(m)), K0Sum(K0Unit(0), k0_mk_fin(m)),
+        k0_fin_succ_eq_sum(env, ctx, m, hm));
+    have hidx = k0_has_type_conv(env, ctx, K0Inr(a, b, y), K0Sum(K0Unit(0), k0_mk_fin(m)), k0_mk_fin(K0Succ(m)),
+        hinr, k0_def_eq_ty_symm(env, ctx, k0_mk_fin(K0Succ(m)), K0Sum(K0Unit(0), k0_mk_fin(m)), hfin_eq));
+    have hstep = k0_mk_nth_def_eq_step(env, closed, ctx, l, elem, m, cs, K0Inr(a, b, y), hlt, he, hm, hcs, hidx);
+    have hinr_std = k0_has_type_inr(env, ctx, K0Unit(0), k0_mk_fin(m), y, 0, 0, p.hunit, p.hfinm, hy);
+    have hbridge = k0_def_eq_cong_inr(env, ctx, K0Unit(0), k0_mk_fin(m), a, b, y, K0Unit(0), k0_mk_fin(m), y,
+        k0_def_eq_refl(env, ctx, y, k0_mk_fin(m), hy), hinr, hinr_std);
+    let recE = k0_mk_nth_rec(l, elem, m);
+    let crE = K0App(K0App(k0_lift(recE, 1, 0), K0Snd(k0_lift(cs, 1, 0))), K0Var(0));
+    have hcase2 = k0_has_type_case(env, ctx,
+        K0CaseData(k0_lift(elem, 1, 0), K0Fst(k0_lift(cs, 1, 0)), crE, K0Inr(K0Unit(0), k0_mk_fin(m), y), K0Unit(0), k0_mk_fin(m), 0, 0, l),
+        hinr_std, p.hmot, p.hcl, p.hcr);
+    have hcase_eq = j(k0_sa_cancel(elem, K0Inr(a, b, y), 0),
+        λ t _ => K0DefEq(env, ctx, t, k0_mk_nth_case_expr(l, elem, m, cs, K0Inr(a, b, y)), k0_mk_nth_case_expr(l, elem, m, cs, K0Inr(K0Unit(0), k0_mk_fin(m), y))),
+        k0_def_eq_cong_case(env, ctx,
+            K0CongCaseData(k0_lift(elem, 1, 0), K0Fst(k0_lift(cs, 1, 0)), crE, K0Inr(a, b, y),
+                k0_lift(elem, 1, 0), K0Fst(k0_lift(cs, 1, 0)), crE, K0Inr(K0Unit(0), k0_mk_fin(m), y), K0Unit(0), k0_mk_fin(m), 0, 0, l),
+            p.hunit, p.hfinm, hbridge,
+            k0_def_eq_refl(env, k0_ctx_push(ctx, K0Sum(K0Unit(0), k0_mk_fin(m))), k0_lift(elem, 1, 0), K0Sort(l), p.hmot),
+            k0_def_eq_refl(env, k0_ctx_push(ctx, K0Unit(0)), K0Fst(k0_lift(cs, 1, 0)),
+                k0_subst(k0_lift(k0_lift(elem, 1, 0), 1, 1), K0Inl(K0Unit(0), k0_mk_fin(k0_lift(m, 1, 0)), K0Var(0))), p.hcl),
+            k0_def_eq_refl(env, k0_ctx_push(ctx, k0_mk_fin(m)), crE,
+                k0_subst(k0_lift(k0_lift(elem, 1, 0), 1, 1), K0Inr(K0Unit(0), k0_mk_fin(k0_lift(m, 1, 0)), K0Var(0))), p.hcr),
+            j(sym(k0_sa_cancel(elem, K0Inr(a, b, y), 0)),
+                λ t _ => K0HasType(env, ctx, k0_mk_nth_case_expr(l, elem, m, cs, K0Inr(K0Unit(0), k0_mk_fin(m), y)), t),
+                j(k0_sa_cancel(elem, K0Inr(K0Unit(0), k0_mk_fin(m), y), 0),
+                    λ t _ => K0HasType(env, ctx, k0_mk_nth_case_expr(l, elem, m, cs, K0Inr(K0Unit(0), k0_mk_fin(m), y)), t), hcase2))));
+    have hsub_cr: (k0_subst(crE, y) = k0_mk_nth(l, elem, m, K0Snd(cs), y)) =
+        k0_cong2(λ r c => K0App(K0App(r, K0Snd(c)), y),
+            k0_subst(k0_lift(recE, 1, 0), y), recE,
+            k0_subst(k0_lift(cs, 1, 0), y), cs,
+            k0_sa_cancel(recE, y, 0), k0_sa_cancel(cs, y, 0));
+    have hiota = j(hsub_cr,
+        λ b0 _ => K0DefEq(env, ctx, elem, k0_mk_nth_case_expr(l, elem, m, cs, K0Inr(K0Unit(0), k0_mk_fin(m), y)), b0),
+        j(k0_sa_cancel(elem, K0Inr(K0Unit(0), k0_mk_fin(m), y), 0),
+            λ t _ => K0DefEq(env, ctx, t, k0_mk_nth_case_expr(l, elem, m, cs, K0Inr(K0Unit(0), k0_mk_fin(m), y)), k0_subst(crE, y)),
+            k0_def_eq_iota_case_inr(env, ctx,
+                K0CaseData(k0_lift(elem, 1, 0), K0Fst(k0_lift(cs, 1, 0)), crE, y, K0Unit(0), k0_mk_fin(m), 0, 0, l),
+                p.hunit, p.hfinm, hy, p.hmot, p.hcl, p.hcr)));
+    k0_def_eq_trans(env, ctx, elem, k0_mk_nth(l, elem, K0Succ(m), cs, K0Inr(a, b, y)),
+        k0_mk_nth_case_expr(l, elem, m, cs, K0Inr(a, b, y)), k0_mk_nth(l, elem, m, K0Snd(cs), y), hstep,
+        k0_def_eq_trans(env, ctx, elem, k0_mk_nth_case_expr(l, elem, m, cs, K0Inr(a, b, y)),
+            k0_mk_nth_case_expr(l, elem, m, cs, K0Inr(K0Unit(0), k0_mk_fin(m), y)), k0_mk_nth(l, elem, m, K0Snd(cs), y), hcase_eq, hiota))
+}
+
+// ---- 4D. `relTmInf_mkNth_k` & `relTmInf_mkNth` ----
+
+theorem relTmInf_mkNth_inl_branch(env: List<Option<K0Decl>>, em: K0EnvMeta(env), ctx: List<K0Expr>,
+    l: Nat, hlt: l < k0_max_level(),
+    a1, a2, n1, n2, cs1, cs2, i1, i2: K0Expr, va, vn, vcs, vi: D(),
+    hpA: DEq(pTy(va), va), hpCs: DLe(vcs, pD(vecD(l, va, vn), vcs)),
+    haEq: K0DefEq(env, ctx, K0Sort(l), a1, a2),
+    hnEq: K0DefEq(env, ctx, K0Nat, n1, n2),
+    hcsEq: K0DefEq(env, ctx, k0_mk_vec(l, a1, n1), cs1, cs2),
+    hiEq: K0DefEq(env, ctx, k0_mk_fin(n1), i1, i2),
+    hRA11: RelTyInf(env, ctx, a1, a1, va),
+    sh: SuccHead(env, ctx, n1, n2),
+    hRcs: RelTmInf(env, ctx, k0_mk_vec(l, a1, n1), cs1, cs2, vcs),
+    hRi: RelTmInf(env, ctx, k0_mk_fin(n1), i1, i2, vi),
+    hInl: HasHead(HTTag1(T1Inl), vi)):
+    RelTmInf(env, ctx, a1, k0_mk_nth(l, a1, n1, cs1, i1), k0_mk_nth(l, a2, n2, cs2, i2), fstD(vcs)) {
+    have regA = em.reg(ctx, K0Sort(l), a1, a2, haEq);
+    have wf0 = k0_ctx_wf_of_has_type(env, ctx, a1, K0Sort(l), regA.left);
+    have regCs = em.reg(ctx, k0_mk_vec(l, a1, n1), cs1, cs2, hcsEq);
+    have regI = em.reg(ctx, k0_mk_fin(n1), i1, i2, hiEq);
+    have regK = em.reg(ctx, K0Nat, sh.k1, sh.k2, sh.eq);
+    have hfin_red1 = k0_mk_fin_succ_red(env, em, ctx, n1, sh.k1, sh.r1);
+    have hvec_red1 = k0_mk_vec_succ_red(env, em, ctx, l, a1, n1, sh.k1, hlt, regA.left, sh.r1);
+    have inlh = relTmInf_inl_head(env, ctx, k0_mk_fin(n1), i1, i2, vi, hRi, hInl, 0, ctx, refl, wf0, K0Unit(0), k0_mk_fin(sh.k1), hfin_red1);
+    have hfstR = relTmInf_fstD(env, ctx, k0_mk_vec(l, a1, n1), cs1, cs2, vcs, hRcs, 0, ctx, refl, wf0, a1, k0_lift(k0_mk_vec(l, a1, sh.k1), 1, 0), hvec_red1);
+    have hpFst: DEq(pD(va, fstD(vcs)), fstD(vcs)) = And(pD_defl(va, fstD(vcs)), fstD_le_pD_of_vecD(l, va, vn, vcs, hpCs));
+    have hEqFst = k0_def_eq_cong_fst(env, ctx, a1, k0_lift(k0_mk_vec(l, a1, sh.k1), 1, 0), cs1, cs2,
+        k0_def_eq_conv(env, ctx, k0_mk_vec(l, a1, n1), K0Sigma(a1, k0_lift(k0_mk_vec(l, a1, sh.k1), 1, 0)), cs1, cs2, hcsEq, hvec_red1.right));
+    // LHS defEq: mkNth(a1, n1, cs1, i1) == Fst(cs1)
+    have regX = em.reg(ctx, K0Unit(0), inlh.x1, inlh.x2, inlh.eqx);
+    have hfin_s1 = k0_spec::k0_def_eq_ty_of_sort(env, ctx, 0, K0Sum(K0Unit(0), k0_mk_fin(sh.k1)), k0_mk_fin(K0Succ(sh.k1)),
+        k0_def_eq_symm(env, ctx, K0Sort(0), k0_mk_fin(K0Succ(sh.k1)), K0Sum(K0Unit(0), k0_mk_fin(sh.k1)), k0_fin_succ_eq_sum(env, ctx, sh.k1, regK.left)));
+    have hEqI1 = k0_def_eq_conv(env, ctx, K0Sum(K0Unit(0), k0_mk_fin(sh.k1)), k0_mk_fin(n1), i1, K0Inl(inlh.a1, inlh.b1, inlh.x1),
+        inlh.r1.right, k0_def_eq_ty_symm(env, ctx, k0_mk_fin(n1), K0Sum(K0Unit(0), k0_mk_fin(sh.k1)), hfin_red1.right));
+    have hcs1_s1 = k0_has_type_conv(env, ctx, cs1, k0_mk_vec(l, a1, n1), k0_mk_vec(l, a1, K0Succ(sh.k1)), regCs.left,
+        k0_spec::k0_def_eq_ty_of_sort(env, ctx, l, k0_mk_vec(l, a1, n1), k0_mk_vec(l, a1, K0Succ(sh.k1)),
+            k0_def_eq_mk_vec(env, em.closed, em.reg, ctx, l, a1, a1, n1, K0Succ(sh.k1), hlt, k0_def_eq_refl(env, ctx, a1, K0Sort(l), regA.left), sh.r1.right)));
+    have hinl1_ht = em.reg(ctx, K0Sum(K0Unit(0), k0_mk_fin(sh.k1)), i1, K0Inl(inlh.a1, inlh.b1, inlh.x1), inlh.r1.right).right;
+    have hEqL = k0_def_eq_trans(env, ctx, a1,
+        k0_mk_nth(l, a1, n1, cs1, i1), k0_mk_nth(l, a1, K0Succ(sh.k1), cs1, K0Inl(inlh.a1, inlh.b1, inlh.x1)), K0Fst(cs1),
+        k0_def_eq_mk_nth(env, em.closed, em.valid, em.reg, ctx, l, a1, a1, n1, K0Succ(sh.k1), cs1, cs1, i1, K0Inl(inlh.a1, inlh.b1, inlh.x1), hlt,
+            k0_def_eq_refl(env, ctx, a1, K0Sort(l), regA.left), sh.r1.right, k0_def_eq_refl(env, ctx, cs1, k0_mk_vec(l, a1, n1), regCs.left), hEqI1),
+        k0_mk_nth_def_eq_inl(env, em.closed, ctx, l, a1, sh.k1, cs1, inlh.a1, inlh.b1, inlh.x1, hlt, regA.left, regK.left, hcs1_s1, hinl1_ht, regX.left));
+    // RHS defEq: mkNth(a2, n2, cs2, i2) == Fst(cs2) (at type a1)
+    have hfin_k12 = k0_def_eq_mk_fin(env, em.reg, ctx, sh.k1, sh.k2, sh.eq);
+    have hsum_k12 = k0_spec::k0_def_eq_ty_of_sort(env, ctx, 0, K0Sum(K0Unit(0), k0_mk_fin(sh.k1)), K0Sum(K0Unit(0), k0_mk_fin(sh.k2)),
+        k0_def_eq_cong_sum(env, ctx, K0Unit(0), K0Unit(0), k0_mk_fin(sh.k1), k0_mk_fin(sh.k2), 0, 0,
+            k0_def_eq_refl(env, ctx, K0Unit(0), K0Sort(0), k0_has_type_unit(env, ctx, 0, trivial, wf0)), hfin_k12));
+    have hfin_n12 = k0_spec::k0_def_eq_ty_of_sort(env, ctx, 0, k0_mk_fin(n1), k0_mk_fin(n2), k0_def_eq_mk_fin(env, em.reg, ctx, n1, n2, hnEq));
+    have hEqI2 = k0_def_eq_conv(env, ctx, K0Sum(K0Unit(0), k0_mk_fin(sh.k1)), k0_mk_fin(n2), i2, K0Inl(inlh.a2, inlh.b2, inlh.x2),
+        inlh.r2.right, k0_def_eq_ty_trans(env, ctx, K0Sum(K0Unit(0), k0_mk_fin(sh.k1)), k0_mk_fin(n1), k0_mk_fin(n2),
+            k0_def_eq_ty_symm(env, ctx, k0_mk_fin(n1), K0Sum(K0Unit(0), k0_mk_fin(sh.k1)), hfin_red1.right), hfin_n12));
+    have hcs2_n2 = k0_has_type_conv(env, ctx, cs2, k0_mk_vec(l, a1, n1), k0_mk_vec(l, a2, n2), regCs.right,
+        k0_spec::k0_def_eq_ty_of_sort(env, ctx, l, k0_mk_vec(l, a1, n1), k0_mk_vec(l, a2, n2),
+            k0_def_eq_mk_vec(env, em.closed, em.reg, ctx, l, a1, a2, n1, n2, hlt, haEq, hnEq)));
+    have hcs2_s2 = k0_has_type_conv(env, ctx, cs2, k0_mk_vec(l, a2, n2), k0_mk_vec(l, a2, K0Succ(sh.k2)), hcs2_n2,
+        k0_spec::k0_def_eq_ty_of_sort(env, ctx, l, k0_mk_vec(l, a2, n2), k0_mk_vec(l, a2, K0Succ(sh.k2)),
+            k0_def_eq_mk_vec(env, em.closed, em.reg, ctx, l, a2, a2, n2, K0Succ(sh.k2), hlt, k0_def_eq_refl(env, ctx, a2, K0Sort(l), regA.right), sh.r2.right)));
+    have hinl2_ht = k0_has_type_conv(env, ctx, K0Inl(inlh.a2, inlh.b2, inlh.x2), K0Sum(K0Unit(0), k0_mk_fin(sh.k1)), K0Sum(K0Unit(0), k0_mk_fin(sh.k2)),
+        em.reg(ctx, K0Sum(K0Unit(0), k0_mk_fin(sh.k1)), i2, K0Inl(inlh.a2, inlh.b2, inlh.x2), inlh.r2.right).right, hsum_k12);
+    have hEqR_a2 = k0_def_eq_trans(env, ctx, a2,
+        k0_mk_nth(l, a2, n2, cs2, i2), k0_mk_nth(l, a2, K0Succ(sh.k2), cs2, K0Inl(inlh.a2, inlh.b2, inlh.x2)), K0Fst(cs2),
+        k0_def_eq_mk_nth(env, em.closed, em.valid, em.reg, ctx, l, a2, a2, n2, K0Succ(sh.k2), cs2, cs2, i2, K0Inl(inlh.a2, inlh.b2, inlh.x2), hlt,
+            k0_def_eq_refl(env, ctx, a2, K0Sort(l), regA.right), sh.r2.right, k0_def_eq_refl(env, ctx, cs2, k0_mk_vec(l, a2, n2), hcs2_n2), hEqI2),
+        k0_mk_nth_def_eq_inl(env, em.closed, ctx, l, a2, sh.k2, cs2, inlh.a2, inlh.b2, inlh.x2, hlt, regA.right, regK.right, hcs2_s2, hinl2_ht, regX.right));
+    have hEqR = k0_def_eq_conv(env, ctx, a2, a1, k0_mk_nth(l, a2, n2, cs2, i2), K0Fst(cs2), hEqR_a2,
+        k0_spec::k0_def_eq_ty_of_sort(env, ctx, l, a2, a1, k0_def_eq_symm(env, ctx, K0Sort(l), a1, a2, haEq)));
+    have h1 = relTmInf_reduces_left(env, em, ctx, a1, k0_mk_nth(l, a1, n1, cs1, i1), K0Fst(cs1), K0Fst(cs2), va, fstD(vcs),
+        hpFst, hRA11, k0_mk_nth_red_inl(env, l, a1, n1, sh.k1, cs1, i1, inlh.a1, inlh.b1, inlh.x1, sh.r1.left, inlh.r1.left), hEqL, hEqFst, hfstR);
+    relTmInf_reduces_right(env, em, ctx, a1, k0_mk_nth(l, a1, n1, cs1, i1), k0_mk_nth(l, a2, n2, cs2, i2), K0Fst(cs2), va, fstD(vcs),
+        hpA, hpFst, hRA11, k0_mk_nth_red_inl(env, l, a2, n2, sh.k2, cs2, i2, inlh.a2, inlh.b2, inlh.x2, sh.r2.left, inlh.r2.left), hEqR,
+        k0_def_eq_trans(env, ctx, a1, k0_mk_nth(l, a1, n1, cs1, i1), K0Fst(cs1), K0Fst(cs2), hEqL, hEqFst), h1)
+}
+
+theorem relTmInf_mkNth_inr_branch(env: List<Option<K0Decl>>, em: K0EnvMeta(env), ctx: List<K0Expr>,
+    l: Nat, hlt: l < k0_max_level(), k1: Nat,
+    a1, a2, n1, n2, cs1, cs2, i1, i2: K0Expr, va, vn, vcs, vi: D(),
+    hpA: DEq(pTy(va), va), hpCs: DLe(vcs, pD(vecD(l, va, vn), vcs)),
+    haEq: K0DefEq(env, ctx, K0Sort(l), a1, a2),
+    hnEq: K0DefEq(env, ctx, K0Nat, n1, n2),
+    hcsEq: K0DefEq(env, ctx, k0_mk_vec(l, a1, n1), cs1, cs2),
+    hiEq: K0DefEq(env, ctx, k0_mk_fin(n1), i1, i2),
+    hRA11: RelTyInf(env, ctx, a1, a1, va),
+    sh: SuccHead(env, ctx, n1, n2),
+    hrk: RelTmInf(env, ctx, K0Nat, sh.k1, sh.k2, projTag1(T1Succ, vn)),
+    hRcs: RelTmInf(env, ctx, k0_mk_vec(l, a1, n1), cs1, cs2, vcs),
+    hRi: RelTmInf(env, ctx, k0_mk_fin(n1), i1, i2, vi),
+    hInr: HasHead(HTTag1(T1Inr), vi),
+    ih: (n1p, n2p, cs1p, cs2p, i1p, i2p: K0Expr) → (vnp, vcsp, vip: D()) →
+        DLe(vcsp, pD(vecD(l, va, vnp), vcsp)) →
+        K0DefEq(env, ctx, K0Nat, n1p, n2p) →
+        K0DefEq(env, ctx, k0_mk_vec(l, a1, n1p), cs1p, cs2p) →
+        K0DefEq(env, ctx, k0_mk_fin(n1p), i1p, i2p) →
+        RelTmInf(env, ctx, K0Nat, n1p, n2p, vnp) →
+        RelTmInf(env, ctx, k0_mk_vec(l, a1, n1p), cs1p, cs2p, vcsp) →
+        RelTmInf(env, ctx, k0_mk_fin(n1p), i1p, i2p, vip) →
+        RelTmInf(env, ctx, a1, k0_mk_nth(l, a1, n1p, cs1p, i1p), k0_mk_nth(l, a2, n2p, cs2p, i2p), nthNoLen_k(k1, vcsp, vip))):
+    RelTmInf(env, ctx, a1, k0_mk_nth(l, a1, n1, cs1, i1), k0_mk_nth(l, a2, n2, cs2, i2),
+        nthNoLen_k(k1, sndD(vcs), projTag1(T1Inr, vi))) {
+    have regA = em.reg(ctx, K0Sort(l), a1, a2, haEq);
+    have wf0 = k0_ctx_wf_of_has_type(env, ctx, a1, K0Sort(l), regA.left);
+    have regCs = em.reg(ctx, k0_mk_vec(l, a1, n1), cs1, cs2, hcsEq);
+    have regK = em.reg(ctx, K0Nat, sh.k1, sh.k2, sh.eq);
+    have hfin_red1 = k0_mk_fin_succ_red(env, em, ctx, n1, sh.k1, sh.r1);
+    have hvec_red1 = k0_mk_vec_succ_red(env, em, ctx, l, a1, n1, sh.k1, hlt, regA.left, sh.r1);
+    have inrh = relTmInf_inr_head(env, ctx, k0_mk_fin(n1), i1, i2, vi, hRi, hInr, 0, ctx, refl, wf0, K0Unit(0), k0_mk_fin(sh.k1), hfin_red1);
+    have hrj = relTmInf_inr_proj(env, ctx, k0_mk_fin(n1), i1, i2, vi, hRi, 0, ctx, refl, wf0, K0Unit(0), k0_mk_fin(sh.k1), hfin_red1, inrh);
+    have hsndR = j(k0_sa_cancel(k0_mk_vec(l, a1, sh.k1), K0Fst(cs1), 0),
+        λ t _ => RelTmInf(env, ctx, t, K0Snd(cs1), K0Snd(cs2), sndD(vcs)),
+        relTmInf_sndD(env, ctx, k0_mk_vec(l, a1, n1), cs1, cs2, vcs, hRcs, 0, ctx, refl, wf0, a1, k0_lift(k0_mk_vec(l, a1, sh.k1), 1, 0), hvec_red1));
+    have hcs_sigEq = k0_def_eq_conv(env, ctx, k0_mk_vec(l, a1, n1), K0Sigma(a1, k0_lift(k0_mk_vec(l, a1, sh.k1), 1, 0)), cs1, cs2, hcsEq, hvec_red1.right);
+    have hvec_k1_isTy = k0_is_type_of_has_type(env, ctx, k0_mk_vec(l, a1, sh.k1), l,
+        k0_has_type_mk_vec(env, em.closed, ctx, l, a1, sh.k1, hlt, regA.left, regK.left));
+    have hEqSnd = j(k0_sa_cancel(k0_mk_vec(l, a1, sh.k1), K0Fst(cs1), 0),
+        λ t _ => K0DefEq(env, ctx, t, K0Snd(cs1), K0Snd(cs2)),
+        k0_def_eq_cong_snd(env, ctx, a1, k0_lift(k0_mk_vec(l, a1, sh.k1), 1, 0), cs1, cs2, hcs_sigEq,
+            j(sym(k0_sa_cancel(k0_mk_vec(l, a1, sh.k1), K0Fst(cs1), 0)),
+                λ b0 _ => K0DefEqTy(env, ctx, k0_subst(k0_lift(k0_mk_vec(l, a1, sh.k1), 1, 0), K0Fst(cs2)), b0),
+                j(sym(k0_sa_cancel(k0_mk_vec(l, a1, sh.k1), K0Fst(cs2), 0)),
+                    λ a0 _ => K0DefEqTy(env, ctx, a0, k0_mk_vec(l, a1, sh.k1)), hvec_k1_isTy))));
+    have hSndP = sndD_le_pD_of_vecD(l, va, vn, vcs, hpCs);
+    have hih = ih(sh.k1, sh.k2, K0Snd(cs1), K0Snd(cs2), inrh.y1, inrh.y2, projTag1(T1Succ, vn), sndD(vcs), projTag1(T1Inr, vi),
+        hSndP, sh.eq, hEqSnd, inrh.eqy, hrk, hsndR, hrj);
+    let v_res = nthNoLen_k(k1, sndD(vcs), projTag1(T1Inr, vi));
+    have hpRes: DEq(pD(va, v_res), v_res) = pD_nthNoLen_k_eq(k1, l, va, projTag1(T1Succ, vn), sndD(vcs), projTag1(T1Inr, vi), hSndP);
+    have hEqMid = k0_def_eq_mk_nth(env, em.closed, em.valid, em.reg, ctx, l, a1, a2, sh.k1, sh.k2, K0Snd(cs1), K0Snd(cs2), inrh.y1, inrh.y2,
+        hlt, haEq, sh.eq, hEqSnd, inrh.eqy);
+    // LHS defEq: mkNth(a1, n1, cs1, i1) == mkNth(a1, sh.k1, Snd(cs1), y1)
+    have regY = em.reg(ctx, k0_mk_fin(sh.k1), inrh.y1, inrh.y2, inrh.eqy);
+    have hEqI1 = k0_def_eq_conv(env, ctx, K0Sum(K0Unit(0), k0_mk_fin(sh.k1)), k0_mk_fin(n1), i1, K0Inr(inrh.a1, inrh.b1, inrh.y1),
+        inrh.r1.right, k0_def_eq_ty_symm(env, ctx, k0_mk_fin(n1), K0Sum(K0Unit(0), k0_mk_fin(sh.k1)), hfin_red1.right));
+    have hcs1_s1 = k0_has_type_conv(env, ctx, cs1, k0_mk_vec(l, a1, n1), k0_mk_vec(l, a1, K0Succ(sh.k1)), regCs.left,
+        k0_spec::k0_def_eq_ty_of_sort(env, ctx, l, k0_mk_vec(l, a1, n1), k0_mk_vec(l, a1, K0Succ(sh.k1)),
+            k0_def_eq_mk_vec(env, em.closed, em.reg, ctx, l, a1, a1, n1, K0Succ(sh.k1), hlt, k0_def_eq_refl(env, ctx, a1, K0Sort(l), regA.left), sh.r1.right)));
+    have hinr1_ht = em.reg(ctx, K0Sum(K0Unit(0), k0_mk_fin(sh.k1)), i1, K0Inr(inrh.a1, inrh.b1, inrh.y1), inrh.r1.right).right;
+    have hEqL = k0_def_eq_trans(env, ctx, a1,
+        k0_mk_nth(l, a1, n1, cs1, i1), k0_mk_nth(l, a1, K0Succ(sh.k1), cs1, K0Inr(inrh.a1, inrh.b1, inrh.y1)), k0_mk_nth(l, a1, sh.k1, K0Snd(cs1), inrh.y1),
+        k0_def_eq_mk_nth(env, em.closed, em.valid, em.reg, ctx, l, a1, a1, n1, K0Succ(sh.k1), cs1, cs1, i1, K0Inr(inrh.a1, inrh.b1, inrh.y1), hlt,
+            k0_def_eq_refl(env, ctx, a1, K0Sort(l), regA.left), sh.r1.right, k0_def_eq_refl(env, ctx, cs1, k0_mk_vec(l, a1, n1), regCs.left), hEqI1),
+        k0_mk_nth_def_eq_inr(env, em.closed, ctx, l, a1, sh.k1, cs1, inrh.a1, inrh.b1, inrh.y1, hlt, regA.left, regK.left, hcs1_s1, hinr1_ht, regY.left));
+    // RHS defEq: mkNth(a2, n2, cs2, i2) == mkNth(a2, sh.k2, Snd(cs2), y2) (at type a1)
+    have hfin_k12 = k0_def_eq_mk_fin(env, em.reg, ctx, sh.k1, sh.k2, sh.eq);
+    have hfin_k12_ty = k0_spec::k0_def_eq_ty_of_sort(env, ctx, 0, k0_mk_fin(sh.k1), k0_mk_fin(sh.k2), hfin_k12);
+    have hsum_k12 = k0_spec::k0_def_eq_ty_of_sort(env, ctx, 0, K0Sum(K0Unit(0), k0_mk_fin(sh.k1)), K0Sum(K0Unit(0), k0_mk_fin(sh.k2)),
+        k0_def_eq_cong_sum(env, ctx, K0Unit(0), K0Unit(0), k0_mk_fin(sh.k1), k0_mk_fin(sh.k2), 0, 0,
+            k0_def_eq_refl(env, ctx, K0Unit(0), K0Sort(0), k0_has_type_unit(env, ctx, 0, trivial, wf0)), hfin_k12));
+    have hfin_n12 = k0_spec::k0_def_eq_ty_of_sort(env, ctx, 0, k0_mk_fin(n1), k0_mk_fin(n2), k0_def_eq_mk_fin(env, em.reg, ctx, n1, n2, hnEq));
+    have hEqI2 = k0_def_eq_conv(env, ctx, K0Sum(K0Unit(0), k0_mk_fin(sh.k1)), k0_mk_fin(n2), i2, K0Inr(inrh.a2, inrh.b2, inrh.y2),
+        inrh.r2.right, k0_def_eq_ty_trans(env, ctx, K0Sum(K0Unit(0), k0_mk_fin(sh.k1)), k0_mk_fin(n1), k0_mk_fin(n2),
+            k0_def_eq_ty_symm(env, ctx, k0_mk_fin(n1), K0Sum(K0Unit(0), k0_mk_fin(sh.k1)), hfin_red1.right), hfin_n12));
+    have hcs2_n2 = k0_has_type_conv(env, ctx, cs2, k0_mk_vec(l, a1, n1), k0_mk_vec(l, a2, n2), regCs.right,
+        k0_spec::k0_def_eq_ty_of_sort(env, ctx, l, k0_mk_vec(l, a1, n1), k0_mk_vec(l, a2, n2),
+            k0_def_eq_mk_vec(env, em.closed, em.reg, ctx, l, a1, a2, n1, n2, hlt, haEq, hnEq)));
+    have hcs2_s2 = k0_has_type_conv(env, ctx, cs2, k0_mk_vec(l, a2, n2), k0_mk_vec(l, a2, K0Succ(sh.k2)), hcs2_n2,
+        k0_spec::k0_def_eq_ty_of_sort(env, ctx, l, k0_mk_vec(l, a2, n2), k0_mk_vec(l, a2, K0Succ(sh.k2)),
+            k0_def_eq_mk_vec(env, em.closed, em.reg, ctx, l, a2, a2, n2, K0Succ(sh.k2), hlt, k0_def_eq_refl(env, ctx, a2, K0Sort(l), regA.right), sh.r2.right)));
+    have hinr2_ht = k0_has_type_conv(env, ctx, K0Inr(inrh.a2, inrh.b2, inrh.y2), K0Sum(K0Unit(0), k0_mk_fin(sh.k1)), K0Sum(K0Unit(0), k0_mk_fin(sh.k2)),
+        em.reg(ctx, K0Sum(K0Unit(0), k0_mk_fin(sh.k1)), i2, K0Inr(inrh.a2, inrh.b2, inrh.y2), inrh.r2.right).right, hsum_k12);
+    have hy2_ht = k0_has_type_conv(env, ctx, inrh.y2, k0_mk_fin(sh.k1), k0_mk_fin(sh.k2), regY.right, hfin_k12_ty);
+    have hEqR_a2 = k0_def_eq_trans(env, ctx, a2,
+        k0_mk_nth(l, a2, n2, cs2, i2), k0_mk_nth(l, a2, K0Succ(sh.k2), cs2, K0Inr(inrh.a2, inrh.b2, inrh.y2)), k0_mk_nth(l, a2, sh.k2, K0Snd(cs2), inrh.y2),
+        k0_def_eq_mk_nth(env, em.closed, em.valid, em.reg, ctx, l, a2, a2, n2, K0Succ(sh.k2), cs2, cs2, i2, K0Inr(inrh.a2, inrh.b2, inrh.y2), hlt,
+            k0_def_eq_refl(env, ctx, a2, K0Sort(l), regA.right), sh.r2.right, k0_def_eq_refl(env, ctx, cs2, k0_mk_vec(l, a2, n2), hcs2_n2), hEqI2),
+        k0_mk_nth_def_eq_inr(env, em.closed, ctx, l, a2, sh.k2, cs2, inrh.a2, inrh.b2, inrh.y2, hlt, regA.right, regK.right, hcs2_s2, hinr2_ht, hy2_ht));
+    have hEqR = k0_def_eq_conv(env, ctx, a2, a1, k0_mk_nth(l, a2, n2, cs2, i2), k0_mk_nth(l, a2, sh.k2, K0Snd(cs2), inrh.y2), hEqR_a2,
+        k0_spec::k0_def_eq_ty_of_sort(env, ctx, l, a2, a1, k0_def_eq_symm(env, ctx, K0Sort(l), a1, a2, haEq)));
+    have h1 = relTmInf_reduces_left(env, em, ctx, a1,
+        k0_mk_nth(l, a1, n1, cs1, i1), k0_mk_nth(l, a1, sh.k1, K0Snd(cs1), inrh.y1), k0_mk_nth(l, a2, sh.k2, K0Snd(cs2), inrh.y2),
+        va, v_res, hpRes, hRA11,
+        k0_mk_nth_red_inr(env, l, a1, n1, sh.k1, cs1, i1, inrh.a1, inrh.b1, inrh.y1, sh.r1.left, inrh.r1.left), hEqL, hEqMid, hih);
+    relTmInf_reduces_right(env, em, ctx, a1,
+        k0_mk_nth(l, a1, n1, cs1, i1), k0_mk_nth(l, a2, n2, cs2, i2), k0_mk_nth(l, a2, sh.k2, K0Snd(cs2), inrh.y2),
+        va, v_res, hpA, hpRes, hRA11,
+        k0_mk_nth_red_inr(env, l, a2, n2, sh.k2, cs2, i2, inrh.a2, inrh.b2, inrh.y2, sh.r2.left, inrh.r2.left), hEqR,
+        k0_def_eq_trans(env, ctx, a1, k0_mk_nth(l, a1, n1, cs1, i1), k0_mk_nth(l, a1, sh.k1, K0Snd(cs1), inrh.y1),
+            k0_mk_nth(l, a2, sh.k2, K0Snd(cs2), inrh.y2), hEqL, hEqMid), h1)
+}
+
+theorem relTmInf_mkNth_k(env: List<Option<K0Decl>>, em: K0EnvMeta(env), ctx: List<K0Expr>,
+    l: Nat, hlt: l < k0_max_level(), a1, a2: K0Expr, va: D(),
+    hpA: DEq(pTy(va), va), haEq: K0DefEq(env, ctx, K0Sort(l), a1, a2),
+    hRA11: RelTyInf(env, ctx, a1, a1, va), k: Nat):
+    (n1, n2, cs1, cs2, i1, i2: K0Expr) → (vn, vcs, vi: D()) →
+    DLe(vcs, pD(vecD(l, va, vn), vcs)) →
+    K0DefEq(env, ctx, K0Nat, n1, n2) →
+    K0DefEq(env, ctx, k0_mk_vec(l, a1, n1), cs1, cs2) →
+    K0DefEq(env, ctx, k0_mk_fin(n1), i1, i2) →
+    RelTmInf(env, ctx, K0Nat, n1, n2, vn) →
+    RelTmInf(env, ctx, k0_mk_vec(l, a1, n1), cs1, cs2, vcs) →
+    RelTmInf(env, ctx, k0_mk_fin(n1), i1, i2, vi) →
+    RelTmInf(env, ctx, a1, k0_mk_nth(l, a1, n1, cs1, i1), k0_mk_nth(l, a2, n2, cs2, i2), nthNoLen_k(k, vcs, vi)) {
+    match k as λ m => (n1, n2, cs1, cs2, i1, i2: K0Expr) → (vn, vcs, vi: D()) →
+        DLe(vcs, pD(vecD(l, va, vn), vcs)) →
+        K0DefEq(env, ctx, K0Nat, n1, n2) →
+        K0DefEq(env, ctx, k0_mk_vec(l, a1, n1), cs1, cs2) →
+        K0DefEq(env, ctx, k0_mk_fin(n1), i1, i2) →
+        RelTmInf(env, ctx, K0Nat, n1, n2, vn) →
+        RelTmInf(env, ctx, k0_mk_vec(l, a1, n1), cs1, cs2, vcs) →
+        RelTmInf(env, ctx, k0_mk_fin(n1), i1, i2, vi) →
+        RelTmInf(env, ctx, a1, k0_mk_nth(l, a1, n1, cs1, i1), k0_mk_nth(l, a2, n2, cs2, i2), nthNoLen_k(m, vcs, vi)) {
+        Zero => λ n1 n2 cs1 cs2 i1 i2 _ _ _ _ _ _ _ _ _ _ =>
+            relTmInf_bot(env, ctx, a1, k0_mk_nth(l, a1, n1, cs1, i1), k0_mk_nth(l, a2, n2, cs2, i2)),
+        Succ(k1) => {
+            let ih = relTmInf_mkNth_k(env, em, ctx, l, hlt, a1, a2, va, hpA, haEq, hRA11, k1);
+            λ n1 n2 cs1 cs2 i1 i2 vn vcs vi hpCs hnEq hcsEq hiEq hRn hRcs hRi =>
+                relTmInf_of_prime(env, ctx, a1, k0_mk_nth(l, a1, n1, cs1, i1), k0_mk_nth(l, a2, n2, cs2, i2),
+                    nthNoLen_k(Succ(k1), vcs, vi), λ t hpr hc => {
+                        have rpair = nthNoLen_k_witness_pair(Succ(k1), vcs, vi, t, hpr, hc);
+                        have hsucc = hasHead_succ_of_pair_tok(l, va, vn, vcs, hpCs, rpair.witness, rpair.proof);
+                        have sh = relTmInf_succ_head(env, ctx, K0Nat, n1, n2, vn, hRn, hsucc);
+                        match join2D_cl_prime(
+                            matchTag1D(T1Inl, λ _ => fstD(vcs), vi),
+                            matchTag1D(T1Inr, λ i => nthNoLen_k(k1, sndD(vcs), i), vi), t, hpr, hc) {
+                            Inl(h1) => {
+                                let g = guardHead_cl_prime(HTTag1(T1Inl), vi, fstD(vcs), t, hpr, h1);
+                                have hR = relTmInf_mkNth_inl_branch(env, em, ctx, l, hlt, a1, a2, n1, n2, cs1, cs2, i1, i2,
+                                    va, vn, vcs, vi, hpA, hpCs, haEq, hnEq, hcsEq, hiEq, hRA11, sh, hRcs, hRi, g.left);
+                                relTmInf_cl(env, ctx, a1, k0_mk_nth(l, a1, n1, cs1, i1), k0_mk_nth(l, a2, n2, cs2, i2),
+                                    fstD(vcs), hR, t, g.right)
+                            },
+                            Inr(h2) => {
+                                let g = guardHead_cl_prime(HTTag1(T1Inr), vi, nthNoLen_k(k1, sndD(vcs), projTag1(T1Inr, vi)), t, hpr, h2);
+                                have hrk = relTmInf_succ_proj(env, ctx, K0Nat, n1, n2, vn, hRn, sh);
+                                have hR = relTmInf_mkNth_inr_branch(env, em, ctx, l, hlt, k1, a1, a2, n1, n2, cs1, cs2, i1, i2,
+                                    va, vn, vcs, vi, hpA, hpCs, haEq, hnEq, hcsEq, hiEq, hRA11, sh, hrk, hRcs, hRi, g.left, ih);
+                                relTmInf_cl(env, ctx, a1, k0_mk_nth(l, a1, n1, cs1, i1), k0_mk_nth(l, a2, n2, cs2, i2),
+                                    nthNoLen_k(k1, sndD(vcs), projTag1(T1Inr, vi)), hR, t, g.right)
+                            },
+                        }
+                    })
+        },
+    }
+}
+
+theorem relTmInf_mkNth(env: List<Option<K0Decl>>, em: K0EnvMeta(env), ctx: List<K0Expr>,
+    l: Nat, hlt: l < k0_max_level(),
+    a1, a2, n1, n2, cs1, cs2, i1, i2: K0Expr, va, vn, vcs, vi: D(),
+    hpA: DEq(pTy(va), va), hpCs: DEq(pD(vecD(l, va, vn), vcs), vcs),
+    haEq: K0DefEq(env, ctx, K0Sort(l), a1, a2),
+    hnEq: K0DefEq(env, ctx, K0Nat, n1, n2),
+    hcsEq: K0DefEq(env, ctx, k0_mk_vec(l, a1, n1), cs1, cs2),
+    hiEq: K0DefEq(env, ctx, k0_mk_fin(n1), i1, i2),
+    hRa: RelTyInf(env, ctx, a1, a2, va),
+    hRn: RelTmInf(env, ctx, K0Nat, n1, n2, vn),
+    hRcs: RelTmInf(env, ctx, k0_mk_vec(l, a1, n1), cs1, cs2, vcs),
+    hRi: RelTmInf(env, ctx, k0_mk_fin(n1), i1, i2, vi)):
+    RelTmInf(env, ctx, a1, k0_mk_nth(l, a1, n1, cs1, i1), k0_mk_nth(l, a2, n2, cs2, i2), nthNoLen(vcs, vi)) {
+    have hRA11 = relTyInf_left_refl(env, em, ctx, a1, a2, va, hpA, hRa);
+    relTmInf_sup(env, ctx, a1, k0_mk_nth(l, a1, n1, cs1, i1), k0_mk_nth(l, a2, n2, cs2, i2),
+        λ k => nthNoLen_k(k, vcs, vi),
+        λ k => relTmInf_mkNth_k(env, em, ctx, l, hlt, a1, a2, va, hpA, haEq, hRA11, k,
+            n1, n2, cs1, cs2, i1, i2, vn, vcs, vi, hpCs.right, hnEq, hcsEq, hiEq, hRn, hRcs, hRi))
+}

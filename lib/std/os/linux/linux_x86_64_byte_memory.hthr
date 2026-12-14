@@ -14,7 +14,6 @@
 // at an index and the view knows the buffer with `set_span` there; a call is
 // asked of every memory holding the buffer. Nothing outside the region is
 // known: an access there has no arm to discharge it.
-import linux_calls;
 import linux_x86_64_io;
 import linux_x86_64_wp;
 import x86_64;
@@ -30,7 +29,6 @@ import list;
 import logic;
 import nat;
 import option;
-import omega;
 
 fn X86Profile::linux(self x: X86Profile) → LinuxIo<X86Memory(x)> {
     LinuxIo(x.fetch(), x.data(), x.writes().writable, x.writes().store)

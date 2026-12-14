@@ -20,11 +20,7 @@
 // arguments so that a nonnegative premise mentions nothing its positive
 // conclusion does not.
 
-import logic;
 import nat;
-import int;
-import relation;
-import relation_props;
 import algebra_rel;
 import semiring;
 import ordered_field;

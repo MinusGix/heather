@@ -1,0 +1,58 @@
+// Probes of the `{ordered_field ↔ linarith}` 2-module tactic cycle
+// (issues/theory-modules-after-their-tactics.md, Wave F5): importing
+// `ordered_field` alone provides the scaling and `AbsLe` bound lemmas proved
+// by `ring`/`linarith`/`nlinarith` inside `ordered_field.hthr`, and every
+// layer resolves cleanly at both abstract `OrderedField` carriers and
+// concrete `Rat` / `CReal`. Tests, not library: nothing outside `lib/_tests`
+// imports this module (docs/test-value-audit.md §4.5).
+
+import ordered_field;
+import field_division;
+import rat;
+import creal;
+
+section<K: OrderedField(≈, <, <=, +, *)> {
+
+theorem probe_two_pos(): K.unit < 2 { OrderedField::two_pos() }
+
+theorem probe_below_both(a, b: K, ha: 0 < a, hb: 0 < b): ∃ d: K, 0 < d ∧ d <= a ∧ d <= b {
+    OrderedField::below_both(a, b, ha, hb)
+}
+
+theorem probe_shrink(c, e: K, hc: 0 <= c, he: 0 < e): ∃ e2: K, 0 < e2 ∧ c * e2 <= e {
+    OrderedField::shrink(c, e, hc, he)
+}
+
+theorem probe_abs_le_chain(a, b, x, y: K, ha: AbsLe(a, x), hb: AbsLe(b, y)): AbsLe(a * b, x * y) {
+    OrderedField::abs_le_mul(a, b, x, y, ha, hb)
+}
+
+theorem probe_abs_le_sum(a, b, x, y: K, ha: AbsLe(a, x), hb: AbsLe(b, y)): AbsLe(a + b, x + y) {
+    LocatedAddGroup::abs_le_sum2(a, b, a + b, x, y, x + y, ha, hb, K.rel_refl(a + b), StrictOrder::le_refl(x + y))
+}
+
+theorem probe_abs_le_sq_succ(c: K): AbsLe(c, c * c + 1) {
+    OrderedField::abs_le_sq_succ(c)
+}
+
+theorem probe_archimedean_mul(a, d: K, pd: 0 < d): ∃ n: Nat, a <= K.of_nat(n) * d {
+    OrderedField::archimedean_mul(a, d, pd)
+}
+
+theorem probe_le_of_forall_pos(z, c, w: K, pw: 0 <= w, h: (e: K) → 0 < e → z <= c + e * w): z <= c {
+    OrderedField::le_of_forall_pos(z, c, w, pw, h)
+}
+
+theorem probe_half_division(e: K, he: 0 < e): e / 2 + e / 2 ≈ e ∧ 0 < e / 2 ∧ e / 2 < e {
+    And(OrderedField::half_add(e), And(OrderedField::half_pos(e, he), OrderedField::half_lt(e, he)))
+}
+
+}
+
+theorem probe_rat_abs_le_sq(q: Rat): AbsLe(q, q * q + 1) {
+    OrderedField::abs_le_sq_succ(q)
+}
+
+theorem probe_creal_below_both(x, y: CReal, hx: 0 < x, hy: 0 < y): ∃ d: CReal, 0 < d ∧ d <= x ∧ d <= y {
+    OrderedField::below_both(x, y, hx, hy)
+}

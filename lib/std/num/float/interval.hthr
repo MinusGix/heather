@@ -37,20 +37,15 @@ import logic;
 import bool;
 import nat;
 import int;
-import omega;
 import ring;
 import relation_props;
 import algebra;
 import algebra_rel;
-import order;
 import ordered_field;
 import semiring;
 import rat;
 import dyadic;
 import morphism;
-import list;
-import tactic;
-import mono;
 
 inductive Interval { Bnd(lo: Dyadic, hi: Dyadic), Whole }
 

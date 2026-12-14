@@ -2,7 +2,6 @@
 // only carries a conversion from the current result to the requested type.
 // Inversion of DefEqTy additionally needs regularity of typed equality.
 
-import bool;
 import list;
 import logic;
 import nat;

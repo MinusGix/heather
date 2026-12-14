@@ -14,9 +14,7 @@ import bitvec_nat;
 import bitvec_div;
 import bitvec_resize;
 import list;
-import logic;
 import nat;
-import omega;
 
 // The top bit of a repeated bit dropped is the repeated bit one narrower.
 theorem BitVec::init_repeat_bit(n: Nat, bit: Bool): BitVec::repeat_bit(bit, n := n + 1).init() = BitVec::repeat_bit(bit) {

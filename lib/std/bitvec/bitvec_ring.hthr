@@ -7,13 +7,10 @@
 // the additive group, and `CommRingOfInt` at `RelId`, so `≈` at `BitVec(n)`
 // is `=` and `ring` normalises a word goal at any width, open or literal.
 
-import bool;
 import logic;
 import nat;
 import int;
 import relation;
-import relation_props;
-import algebra;
 import algebra_rel;
 import semiring;
 import bitvec;

@@ -135,18 +135,37 @@ impl Members<'_> {
             let (t, ty, lvl) = self.elab_infer(cx, &e)?;
             return Ok(DotResolution::Project(t, ty, lvl, None));
         }
-        if self.types.has_record_field(name) {
+        let has_record_field = self.types.has_record_field(name)
+            || self
+                .pass
+                .demand
+                .as_ref()
+                .is_some_and(|d| d.index.registries.record_fields.contains(name));
+        if has_record_field {
             // Inference failure is not an error *here*: the fallback is what
             // handles a receiver whose type only the method call determines,
             // and reporting this failure would regress every such call.
-            if let Ok((t, ty, lvl)) = self.elab_infer(cx, recv)
-                && let Some(ind) = self.record_of_at(cx, &ty, span)
-                && let Some(idx) = ind.field_index(name)
-            {
-                let (t, fty, flvl) = self.project_field(cx, &ind, &ty, Rc::new(t), idx, span)?;
-                let _ = lvl;
-                let skel = skel_of_ty(&ind.ctors[0].fields[idx].1);
-                return Ok(DotResolution::Project(t, fty, flvl, skel));
+            match self.elab_infer(cx, recv) {
+                Ok((t, ty, lvl)) => {
+                    if let Some(ind) = self.record_of_at(cx, &ty, span)
+                        && let Some(idx) = ind.field_index(name)
+                    {
+                        let (t, fty, flvl) = self.project_field(cx, &ind, &ty, Rc::new(t), idx, span)?;
+                        let _ = lvl;
+                        let skel = skel_of_ty(&ind.ctors[0].fields[idx].1);
+                        return Ok(DotResolution::Project(t, fty, flvl, skel));
+                    }
+                }
+                Err(_)
+                    if self
+                        .pass
+                        .demand
+                        .as_ref()
+                        .is_some_and(|d| d.has_pending()) =>
+                {
+                    return err("deferred for receiver record type", span);
+                }
+                Err(_) => {}
             }
         }
         let Some(args) = args else {
@@ -510,12 +529,19 @@ impl Members<'_> {
             return Ok(name.to_string());
         };
         let qualified = format!("{owner}::{name}");
-        // A recursive method call (`first.run(...)` inside `fn Body::run`)
-        // targets the in-progress declaration in `cx.selfref`, which is not
-        // yet committed in `self.names`: resolve directly to `qualified` so
-        // it never falls back to a same-named bare global (`fn run`).
-        if cx.selfref.as_ref().is_some_and(|s| s.matches(&qualified)) {
-            return Ok(qualified);
+        // The declaration under construction is reached by its written name:
+        // a recursive `first.run(…)` inside `fn Body::run` (or `Body::run_canonical`
+        // when `Body` is imported from another module so `owner` is `mod::Body`)
+        // is not yet in `self.names`, and falling back to bare `name` would
+        // falsely demand an unrelated later top-level function of the same name.
+        let short_owner = owner.rsplit("::").next().unwrap_or(&owner);
+        let short_qualified = format!("{short_owner}::{name}");
+        if cx
+            .selfref
+            .as_ref()
+            .is_some_and(|s| s.matches(&qualified) || s.matches(&short_qualified))
+        {
+            return Ok(short_qualified);
         }
         match self.resolve_name(&qualified) {
             // A member only the closure reaches (docs/language/modules-design.md
@@ -716,10 +742,10 @@ impl Members<'_> {
         }
         let selfref = cx.selfref.as_ref().is_some_and(|s| s.matches(name))
             && !self.selfref_subject_excludes(cx, name, carrier, span);
-        // Pause demand during this speculative rival check so a receiver call
-        // like `first.run(...)` inside `Body::run` does not demand a same-named
-        // later top-level declaration (`fn run(p: Program, ...)` in
-        // `bytes_level.hthr`) that itself depends on `Body::run`.
+        // Pause demand during this speculative ambient-rival probe so a
+        // resolved member call like `first.run(…)` inside `Body::run` never
+        // demands an unvisited same-named top-level `fn run(p: Program, …)`
+        // declared later in the file (which would form a spurious cycle).
         let _pause = self.pass.demand.as_ref().map(|d| d.pause());
         let global = self.lookup_global(name).is_some()
             && !self.global_subject_excludes(name, carrier, span);

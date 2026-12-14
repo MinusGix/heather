@@ -17,14 +17,12 @@
 
 import c0;
 import c0_asm;
-import c0_mem;
 import x86_64;
 import x86_64_block;
 import x86_64_fetch;
 import x86_64_data_read;
 import x86_64_fetched_code;
 import x86_64_layout;
-import x86_64_store;
 import x86_64_stack;
 import x86_64_asm;
 import x86_64_asm_runs;
@@ -36,7 +34,6 @@ import bool;
 import list;
 import logic;
 import nat;
-import omega;
 import option;
 
 // ---------------------------------------------------------------------------

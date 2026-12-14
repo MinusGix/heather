@@ -31,9 +31,6 @@ import list_window;
 import logic;
 import nat;
 import option;
-import omega;
-import relation;
-import transition;
 
 // ---------------------------------------------------------------------------
 // The stack's old names

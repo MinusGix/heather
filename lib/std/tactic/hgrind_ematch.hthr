@@ -5,14 +5,12 @@
 import logic;
 import bool;
 import nat;
-import int;
 import option;
 import pair;
 import list;
 import string;
 import tactic;
 import reflect_kit;
-import cutsat_cert;
 import cutsat;
 import solver_laws;
 import hgrind_core;

@@ -21,11 +21,8 @@
 // - a nearest-even tie at the overflow threshold stays finite when the
 //   largest float's code is even (design D5).
 
-import logic;
-import bool;
 import nat;
 import int;
-import omega;
 import float;
 
 inductive Signedness { Signed, Unsigned }

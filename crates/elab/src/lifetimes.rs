@@ -447,6 +447,14 @@ pub(crate) struct DynamicScope {
     /// This is execution state, not a committed name-registry fact, so it must
     /// remain private to one elaborator when semantic state is shared.
     pub(crate) resolution_scopes: RefCell<Vec<Rc<names::Scope>>>,
+    /// Dynamically installed ambient registry scope (instances, designations,
+    /// evidence rules, `use instance`). Only scope overlays that represent
+    /// switching the active ambient context (`with_module_scope`, `tactic_scope`)
+    /// push here; lexical-hygiene overlays for stored defaults/literals/friends
+    /// (`use_scope`, `use_inductive_scope`) leave this at the caller's scope so
+    /// caller-side evidence rules and instances remain visible when discharging
+    /// a defaulted field or parameter (e.g. `Rat(1, F.u_den(mode))` in `error`).
+    pub(crate) ambient_scopes: RefCell<Vec<Rc<names::Scope>>>,
     /// Nesting depth of generated-source elaboration. This is execution mode,
     /// not representation registry state; zero means user source. A `Cell`
     /// because the Omega certificate route raises it from a `&self` checking
@@ -544,6 +552,7 @@ pub(crate) struct DynamicScope {
 pub(crate) struct ScopeCells {
     misplaced_recursion: Option<(String, usize, String)>,
     resolution_scopes: Vec<Rc<names::Scope>>,
+    ambient_scopes: Vec<Rc<names::Scope>>,
     generated_depth: usize,
     quote_depth: u32,
     meta_pushed: Vec<GlobalBinding>,
@@ -581,6 +590,7 @@ impl DynamicScope {
             unfolded: _,
             impl_provenance: _,
             resolution_scopes,
+            ambient_scopes,
             generated_depth,
             quote_depth,
             meta_pushed,
@@ -601,6 +611,7 @@ impl DynamicScope {
         ScopeCells {
             misplaced_recursion: misplaced_recursion.borrow().clone(),
             resolution_scopes: resolution_scopes.borrow().clone(),
+            ambient_scopes: ambient_scopes.borrow().clone(),
             generated_depth: generated_depth.get(),
             quote_depth: quote_depth.get(),
             meta_pushed: meta_pushed.borrow().clone(),
@@ -622,6 +633,7 @@ impl DynamicScope {
     pub(crate) fn put_cells(&self, cells: ScopeCells) {
         *self.misplaced_recursion.borrow_mut() = cells.misplaced_recursion;
         *self.resolution_scopes.borrow_mut() = cells.resolution_scopes;
+        *self.ambient_scopes.borrow_mut() = cells.ambient_scopes;
         self.generated_depth.set(cells.generated_depth);
         self.quote_depth.set(cells.quote_depth);
         *self.meta_pushed.borrow_mut() = cells.meta_pushed;

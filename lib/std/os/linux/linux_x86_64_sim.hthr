@@ -36,7 +36,6 @@ import x86_64_step_forms;
 import bitvec;
 import list;
 import logic;
-import nat;
 
 // A process over Linux's calls as a `CallSystem` (call_system.hthr): it
 // steps silently between syscalls, moves only at a syscall, returns at an

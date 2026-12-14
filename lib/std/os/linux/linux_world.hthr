@@ -31,11 +31,9 @@
 // reading at every world is the function, so the tree is what the function
 // does. `Io::reads_bind` is sequencing's case and `Io::reads_iter` the
 // loop's, each proved once.
-import logic;
 import nat;
 import list;
 import option;
-import bool;
 import bitvec;
 import itree;
 import linux_calls;

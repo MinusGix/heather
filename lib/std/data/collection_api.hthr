@@ -36,13 +36,11 @@
 //   - `HandleAlloc<C, H, V>` extends `Lookup<C, H, V>`.
 
 import logic;
-import bool;
 import nat;
 import option;
 import pair;
 import list;
 import when;
-import solver_laws;
 
 // ---------------------------------------------------------------------------
 // Layer 0: Read-only core classes

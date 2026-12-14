@@ -16,7 +16,6 @@ import nat;
 import list;
 import pair;
 import perm;
-import relation;
 import relation_props;
 import algebra_rel;
 import semiring;

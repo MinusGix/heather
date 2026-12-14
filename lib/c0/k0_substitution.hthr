@@ -1,12 +1,10 @@
 // Typed substitution at an arbitrary cutoff. Dropping a binder substitutes
 // into all newer entries. The older context and the environment stay fixed.
-import bool;
 import list;
 import logic;
 import nat;
 import option;
 import k0_spec;
-import k0_exec;
 import k0_batch;
 import k0_lift;
 import k0_scope;

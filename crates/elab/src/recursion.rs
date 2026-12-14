@@ -1382,7 +1382,7 @@ pub(crate) fn elab_self_call(
         elab,
         cx,
         Some(name),
-        elab.self_call_application_params(name),
+        elab.self_call_application_params(&self_ref.written_name),
         self_ref.params.len(),
         term,
         ty,

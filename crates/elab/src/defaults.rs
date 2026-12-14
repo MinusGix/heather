@@ -177,6 +177,7 @@ impl Defaults<'_> {
         lvl: &Level,
     ) -> R<()> {
         if is_discharge(default) {
+            self.record_discharge_default_imports(default);
             return Ok(());
         }
         let depth = cx.names.len() as u32;
@@ -229,6 +230,72 @@ impl Defaults<'_> {
         stats::time_kernel(|| self.kernel_check_term(&world, Layer::Code, &cx.gamma, &term, ty, lvl))
             .map_err(|e| Refusals(self).kernel_refusal(decl, default.span, e, &world, Layer::Code, &cx.gamma, Some(&term), ty, lvl))
     }
+
+    /// Record tactic/feature imports referenced by a discharge default
+    /// (`:= bv_omega`, `:= omega`, `:= ring`, `:= linarith`, `:= by tac`),
+    /// which skips elaboration at declaration time but executes in this
+    /// declaration's scope at caller sites.
+    fn record_discharge_default_imports(&self, default: &Expr) {
+        let mut cur = default;
+        while let ExprKind::Block(block) = &cur.kind {
+            cur = &block.result;
+        }
+        let head_name = match &cur.kind {
+            ExprKind::Var(v) => Some(v.as_str()),
+            ExprKind::App { head, args, .. } => match &head.kind {
+                ExprKind::Var(v) if v == heather_syntax::BY_TACTIC => {
+                    for arg in args {
+                        self.record_default_tactic_refs(arg);
+                    }
+                    None
+                }
+                ExprKind::Var(v) => Some(v.as_str()),
+                _ => None,
+            },
+            _ => None,
+        };
+        match head_name {
+            Some("bv_omega") => {
+                self.record_import_feature("bitvec_omega", "default `bv_omega`");
+                self.record_import_feature("cutsat", "default `bv_omega`");
+            }
+            Some("omega" | "omega_only") => {
+                self.record_import_feature("omega", "default `omega`");
+            }
+            Some("ring") => {
+                self.record_import_feature("ring", "default `ring`");
+            }
+            Some("linarith" | "nlinarith") => {
+                self.record_import_feature("linarith", "default `linarith`");
+            }
+            _ => {}
+        }
+    }
+
+    fn record_default_tactic_refs(&self, e: &Expr) {
+        let _tac = self.tactic_scope();
+        let mut stack = vec![e];
+        while let Some(cur) = stack.pop() {
+            match &cur.kind {
+                ExprKind::Var(v) => {
+                    let _ = self.key_of(v);
+                }
+                ExprKind::App { head, args, named, .. } => {
+                    stack.push(head);
+                    for a in args {
+                        stack.push(a);
+                    }
+                    for n in named {
+                        stack.push(&n.expr);
+                    }
+                }
+                ExprKind::Block(b) => {
+                    stack.push(&b.result);
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 impl Elaborator {
@@ -236,7 +303,10 @@ impl Elaborator {
     /// guard restores the caller's scope on every return path.
     pub(crate) fn use_scope<'a>(&'a self, scope: &Rc<crate::names::Scope>) -> ResolutionScope<'a> {
         self.scope.resolution_scopes.borrow_mut().push(Rc::clone(scope));
-        ResolutionScope { stack: &self.scope.resolution_scopes }
+        ResolutionScope {
+            stack: Some(&self.scope.resolution_scopes),
+            ambient: None,
+        }
     }
 }
 

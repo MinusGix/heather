@@ -5,6 +5,12 @@ import CoreKernel.Fuel
 import CoreKernel.Reduce
 import CoreKernel.Check
 import CoreKernel.Wire
+import CoreKernel.Parallel
+import CoreKernel.FastArena
+import CoreKernel.FastSubst
+import CoreKernel.FastReduce
+import CoreKernel.FastCheck
+import CoreKernel.FastParallel
 import CoreKernel.Spec.Reduction
 import CoreKernel.Spec.NatLitConservativity
 import CoreKernel.Spec.Declarative
@@ -18,3 +24,6 @@ import CoreKernel.Spec.Soundness
 import CoreKernel.Spec.SEqConservativity
 import CoreKernel.Spec.Consistency
 import CoreKernel.Spec.CheckConsistency
+import CoreKernel.Spec.FastSubst
+import CoreKernel.Spec.FastReduce
+import CoreKernel.Spec.FastSoundness

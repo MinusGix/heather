@@ -24,7 +24,6 @@ import c0_ir;
 import c0_func;
 import c0_high;
 import c0_high_state;
-import k0_5_arena;
 import x86_64;
 import x86_64_asm;
 import bitvec;

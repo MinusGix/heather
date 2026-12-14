@@ -3501,6 +3501,133 @@ pub fn global_positions_ty(t: &Type, scope: usize) -> Vec<usize> {
     out
 }
 
+/// Collector of free local variable positions (0 = outermost) in a context of
+/// length `found.len()`.
+struct LocalPositions<'a> {
+    found: &'a mut [bool],
+    visited: crate::value::PtrMap<(usize, u32), ()>,
+    changes: Changes,
+}
+
+impl Mapper for LocalPositions<'_> {
+    const LOCAL_OP: bool = true;
+    const NAME: &'static str = "local_positions";
+    const VERIFY_SKIPS: bool = false;
+
+    fn changes(&mut self) -> &mut Changes {
+        &mut self.changes
+    }
+
+    fn local_var(&mut self, v: LocalVar, at: Depths) -> Option<Rc<Term>> {
+        if v.0 >= at.local {
+            let db = (v.0 - at.local) as usize;
+            let n = self.found.len();
+            if db < n {
+                self.found[n - 1 - db] = true;
+            }
+        }
+        None
+    }
+
+    fn skip_ty(&mut self, t: &Rc<Type>, at: Depths) -> bool {
+        if bounds::skip_type(t, at.local) {
+            return true;
+        }
+        Rc::strong_count(t) > 1
+            && self.visited.insert((Rc::as_ptr(t) as usize, at.local), ()).is_some()
+    }
+
+    fn skip_tm(&mut self, t: &Rc<Term>, at: Depths) -> bool {
+        if bounds::skip_term(t, at.local) {
+            return true;
+        }
+        Rc::strong_count(t) > 1
+            && self.visited.insert((Rc::as_ptr(t) as usize, at.local), ()).is_some()
+    }
+}
+
+/// Prune unused local context entries from a closed-base lifted `(gamma, ty, body)`
+/// triple, returning `(gamma', ty', body', call_subst)` where `call_subst` maps
+/// `gamma'` back into `gamma` (`ty'[call_subst] == ty`, `body'[call_subst] == body`).
+/// Returns `None` if `gamma` has a non-empty base or every entry is referenced.
+pub fn prune_local_ctx(
+    gamma: &LocalCtx,
+    ty: &Type,
+    body: &Term,
+) -> Option<(LocalCtx, Type, Term, LocalSubst)> {
+    if gamma.base != CtxBase::Nil || gamma.is_empty() {
+        return None;
+    }
+    let n = gamma.len();
+    let mut keep = vec![false; n];
+    {
+        let mut m = LocalPositions {
+            found: &mut keep,
+            visited: crate::value::PtrMap::default(),
+            changes: Changes::default(),
+        };
+        let _ = map_type_opt(ty, &mut m, Depths::default());
+        let _ = map_term_opt(body, &mut m, Depths::default());
+        debug_assert_eq!(m.changes, Changes::default());
+    }
+    for p in (0..n).rev() {
+        if keep[p] {
+            let entry = gamma.entries.get(p).expect("index in range");
+            let mut m = LocalPositions {
+                found: &mut keep[..p],
+                visited: crate::value::PtrMap::default(),
+                changes: Changes::default(),
+            };
+            let _ = map_type_opt(&entry.ty, &mut m, Depths::default());
+            debug_assert_eq!(m.changes, Changes::default());
+        }
+    }
+    let kept: Vec<usize> = (0..n).filter(|&p| keep[p]).collect();
+    if kept.len() == n {
+        return None;
+    }
+    let m = kept.len();
+    let mut pos_to_new: Vec<Option<usize>> = vec![None; n];
+    for (k, &p) in kept.iter().enumerate() {
+        pos_to_new[p] = Some(k);
+    }
+    let zero = Rc::new(Term::Zero);
+    let mut new_entries = Vec::with_capacity(m);
+    for (k, &p) in kept.iter().enumerate() {
+        let entry = gamma.entries.get(p).expect("index in range");
+        let prefix_prune = LocalSubst {
+            tail: SubstTail::Empty,
+            terms: (0..p)
+                .map(|q| match pos_to_new[q] {
+                    Some(j) => Term::var_rc((k - 1 - j) as u32),
+                    None => Rc::clone(&zero),
+                })
+                .collect(),
+        };
+        let new_ty = Rc::new(entry.ty.apply_local(&prefix_prune));
+        new_entries.push(crate::term::CtxEntry { ty: new_ty, level: entry.level.clone() });
+    }
+    let full_prune = LocalSubst {
+        tail: SubstTail::Empty,
+        terms: (0..n)
+            .map(|q| match pos_to_new[q] {
+                Some(j) => Term::var_rc((m - 1 - j) as u32),
+                None => Rc::clone(&zero),
+            })
+            .collect(),
+    };
+    let new_ty = ty.apply_local(&full_prune);
+    let new_body = body.apply_local(&full_prune);
+    let call_subst = LocalSubst {
+        tail: SubstTail::Empty,
+        terms: kept
+            .iter()
+            .map(|&p| Term::var_rc((n - 1 - p) as u32))
+            .collect(),
+    };
+    Some((LocalCtx::from_vec(CtxBase::Nil, new_entries), new_ty, new_body, call_subst))
+}
+
 /// Why a [`GlobalPositionCollector`] pass rejected a payload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlobalPositionError {
@@ -4337,6 +4464,51 @@ mod tests {
         let expected: Vec<usize> = expected.into_iter().collect();
         assert_eq!(global_positions_tm(&root, scope), expected);
         assert_eq!(expected, vec![2, 5, 8, 9]);
+    }
+
+    #[test]
+    fn prune_local_ctx_drops_unused_and_preserves_roundtrip() {
+        // Context: x0 : Nat, x1 : Nat (unused), x2 : Id(Nat, x0, x0), x3 : Nat (unused)
+        // Goal: Id(Nat, x0, x0), Body: x2
+        let nat = Rc::new(Type::Nat);
+        let id_x0 = Rc::new(Type::Id {
+            ty: Rc::clone(&nat),
+            level: Level::Zero,
+            lhs: Term::var_rc(1), // x0 in prefix [x0, x1]
+            rhs: Term::var_rc(1),
+        });
+        let gamma = LocalCtx::nil()
+            .extended(Rc::clone(&nat), Level::Zero) // pos 0: x0
+            .extended(Rc::clone(&nat), Level::Zero) // pos 1: x1 (unused)
+            .extended(id_x0, Level::Zero) // pos 2: x2 (depends on x0)
+            .extended(Rc::clone(&nat), Level::Zero); // pos 3: x3 (unused)
+        let ty = Type::Id {
+            ty: Rc::clone(&nat),
+            level: Level::Zero,
+            lhs: Term::var_rc(3), // x0 in [x0, x1, x2, x3]
+            rhs: Term::var_rc(3),
+        };
+        let body = Term::Var(LocalVar(1)); // x2 in [x0, x1, x2, x3]
+
+        let (gamma_p, ty_p, body_p, call_subst) =
+            prune_local_ctx(&gamma, &ty, &body).expect("unused binders pruned");
+        assert_eq!(gamma_p.len(), 2, "only x0 and x2 survive");
+        // x2's type in [x0] now references LocalVar(0) (x0).
+        let x2_ty = &gamma_p.entries.get(1).unwrap().ty;
+        assert_eq!(
+            **x2_ty,
+            Type::Id {
+                ty: Rc::clone(&nat),
+                level: Level::Zero,
+                lhs: Term::var_rc(0),
+                rhs: Term::var_rc(0),
+            }
+        );
+        // Round-trip via call_subst recovers exact original ty and body.
+        assert_eq!(ty_p.apply_local(&call_subst), ty);
+        assert_eq!(body_p.apply_local(&call_subst), body);
+        // Already-minimal context returns None.
+        assert!(prune_local_ctx(&gamma_p, &ty_p, &body_p).is_none());
     }
 
     #[test]

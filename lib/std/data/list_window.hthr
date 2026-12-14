@@ -21,11 +21,9 @@
 // on its second argument, so a `Succ` start steps by evaluation.
 
 import logic;
-import bool;
 import nat;
 import list;
 import option;
-import omega;
 import vector;
 
 // The elements of `xs` from `start` up to `end`.

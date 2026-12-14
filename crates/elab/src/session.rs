@@ -218,6 +218,9 @@ impl Elaborator {
         let result = operation(self);
         if result.is_err() {
             checkpoint.restore(self);
+            if let Some(g) = self.policy.gate.as_ref() {
+                g.abandon(&self.psi);
+            }
             if let Some((events, items)) = journal_mark
                 && let Some(journal) = self.pass.module_journal.borrow_mut().as_mut()
             {

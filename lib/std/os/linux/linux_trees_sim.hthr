@@ -12,7 +12,6 @@ import linux_trees;
 import itree;
 import itree_trace;
 import itree_sim;
-import logic;
 
 // Forget each read's size.
 fn TraceMap::linux_forget() → TraceMap(Events::linux(), Events::linux_spec()) {

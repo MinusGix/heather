@@ -796,6 +796,12 @@ pub(crate) fn explain_module_imports(elab: &Elaborator, module: &str, src: &str)
     analyze_module_imports(elab, module, src).0
 }
 
+/// Compute [`Lint::UnusedImport`] warnings for `module` from the currently
+/// active `elab.pass.import_usage` table without mutating `elab.pass.warnings`.
+pub(crate) fn unused_import_warnings(elab: &Elaborator, module: &str, src: &str) -> Vec<Warning> {
+    analyze_module_imports(elab, module, src).1
+}
+
 struct WrittenImport {
     target: String,
     item: ImportItem,
@@ -1216,6 +1222,19 @@ fn analyze_module_imports(
     let mut required_tactic: BTreeSet<String> = BTreeSet::new();
     for w in &written {
         if w.item.reexport {
+            required_ordinary.insert(w.target.clone());
+        } else if current == crate::COMMON_MODULE && !w.item.tactic {
+            // `common` intentionally imports modules (e.g. `ordered_field`)
+            // solely to place them in the implicit prelude closure
+            // (`names::common_reaches`) without exporting their bare names.
+            direct_reasons
+                .entry((w.target.clone(), false))
+                .or_default()
+                .insert(ImportUseReason::Feature {
+                    origin: w.target.clone(),
+                    detail: "populates the implicit `common` prelude closure".into(),
+                    in_tactic: false,
+                });
             required_ordinary.insert(w.target.clone());
         } else if w.item.hidden_registries.any() {
             // An explicit `hiding` clause actively suppresses ambient

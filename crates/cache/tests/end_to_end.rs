@@ -1334,3 +1334,52 @@ fn large_store_sidecar_index_loads_validates_and_invalidates() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A failed gate candidate followed by a different body for the same name at
+/// the same `Ψ` position must never cause `accepted` to record a verdict under
+/// the failed candidate's key (regression for `placement_call::CodesAre`, where
+/// `try_recursion_at_top` failed on one parameter and fell back to another).
+#[test]
+fn failed_candidate_does_not_poison_same_name_verdict() {
+    use heather_elab::gate::{GateItem, KernelGate};
+    use heather_kernel::layer::Layer;
+    use heather_kernel::level::Level;
+    use heather_kernel::rc::Rc;
+    use heather_kernel::term::{GlobalCtx, LocalCtx, Term, Type};
+
+    let cache = Cache::over(Store::empty("unused".into()));
+    let psi = GlobalCtx::new(Vec::new());
+    let ctx = LocalCtx::nil();
+    let ty = Type::Nat;
+    let level = Level::Zero;
+    let bad_body = Term::Zero;
+    let good_body = Term::Succ(Rc::new(Term::Zero));
+
+    let bad_item = GateItem {
+        name: "cand",
+        ctx: &ctx,
+        ty: &ty,
+        level: &level,
+        body: &bad_body,
+        opaque: false,
+        layer: Layer::Code,
+        lands_in_psi: true,
+    };
+    let good_item = GateItem {
+        body: &good_body,
+        ..bad_item
+    };
+
+    assert!(!cache.admits(&psi, &bad_item), "cold store admits nothing");
+    // Even without an intervening `abandon`, asking and accepting a different
+    // body at the same `(psi.len(), name, opaque)` must record `good_item`'s
+    // key, never `bad_item`'s.
+    assert!(!cache.admits(&psi, &good_item), "good candidate is also cold");
+    cache.accepted(&psi, &good_item, &[], &[]);
+
+    assert!(cache.admits(&psi, &good_item), "accepted body is cached");
+    assert!(
+        !cache.admits(&psi, &bad_item),
+        "failed candidate must never inherit the accepted body's verdict"
+    );
+}

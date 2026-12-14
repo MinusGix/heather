@@ -2597,7 +2597,7 @@ theorem count_word_linux(n: Nat): count_word(n) = bitvec_nat::word_of_nat(64, n)
 
 theorem errno_word_linux(e: Nat, error: Errno(e)): bytes_level::errno_word(e) = linux_x86_64_io::errno_word(e) {
     let high: (e <= 4095) = error.right;
-    let wide: (4096 < Nat::pow(2, 64)) = Nat::leb_sound(4097, Nat::pow(2, 64), trivial);
+    let wide: (4096 < Nat::pow(2, 64)) = pow2_lt_pow2(12, 64, trivial);
     trans(BitVec::neg_eq_ofNat(64, BitVec::ofNat(e)),
         cong_fn<Nat, BitVec(64)>(λ x => BitVec::ofNat(Nat::pow(2, 64) - x), BitVec::toNat_ofNat(64, e, { omega })))
 }
@@ -3437,7 +3437,7 @@ theorem emit_exit_emits<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch
 // so the call's code after it is FunctionIR's, unchanged.
 
 // The most a guard's immediate holds, sign-extended.
-fn guard_most() → Nat { 2147483647 }
+fn guard_most() → Nat { Nat::pow(2, 31) - 1 }
 
 fn guard_test(need: Nat) → Test { Compare(B, Rsp, RightImm32(BitVec::ofNat(need))) }
 
@@ -3490,7 +3490,7 @@ theorem rip_toNat(low: BitVec(64), k: Nat, fits: low.toNat() + k < Nat::pow(2, 6
 // which no stack word may be at.
 theorem Stack::offset_small<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data), d: Nat,
     inside: d + 8 <= stack.size): stack.low.toNat() + d < Nat::pow(2, 47) {
-    let top: (Nat::pow(2, 47) < Nat::pow(2, 64)) = Nat::leb_sound(Nat::pow(2, 47) + 1, Nat::pow(2, 64), trivial);
+    let top: (Nat::pow(2, 47) < Nat::pow(2, 64)) = pow2_lt_pow2(47, 64, trivial);
     let base: (stack.low.toNat() + 8 <= Nat::pow(2, 47)) = stack.canonical(0, { omega });
     match (stack.low.toNat() + d).lt_or_ge(Nat::pow(2, 47)) {
         Inl(below) => below,
@@ -3507,7 +3507,7 @@ theorem Stack::offset_small<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>
 theorem Stack::room_word<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data), d: Nat,
     inside: d + 8 <= stack.size): stack.at(d).sub(stack.low).toNat() = d {
     let small = stack.offset_small(d, inside);
-    let top: (Nat::pow(2, 47) < Nat::pow(2, 64)) = Nat::leb_sound(Nat::pow(2, 47) + 1, Nat::pow(2, 64), trivial);
+    let top: (Nat::pow(2, 47) < Nat::pow(2, 64)) = pow2_lt_pow2(47, 64, trivial);
     let as_add: (stack.at(d) = stack.low.add(BitVec::ofNat(d))) =
         trans(BitVec::cong_iterate_increment_count(64, stack.low, sym(BitVec::toNat_ofNat(64, d, { omega }))),
             BitVec::iter_add_eq_add(64, stack.low, BitVec::ofNat(d)));
@@ -3520,9 +3520,14 @@ theorem Stack::room_word<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, 
 // The guard's immediate, sign-extended, is `need` where it is at most
 // `guard_most()`.
 theorem guard_immediate(need: Nat, most: need <= guard_most()): BitVec::ofNat(need, n := 32).sign_extend(32).toNat() = need {
-    let low: (BitVec::ofNat(need, n := 32).toNat() = need) = BitVec::toNat_ofNat(32, need, { let m: (guard_most() = 2147483647) = refl; omega });
+    let pos: (1 <= Nat::pow(2, 31)) = (2).one_le_pow(31, trivial);
+    let half: (Nat::pow(2, 31) <= Nat::pow(2, 32)) = Nat::pow_le_pow_add(2, 31, trivial, 1);
+    let below31: (need < Nat::pow(2, 31)) =
+        j(Nat::sub_add_cancel(1, Nat::pow(2, 31), pos), λ m _ => need < m, most);
+    let below32: (need < Nat::pow(2, 32)) = Nat::le_trans(need + 1, Nat::pow(2, 31), Nat::pow(2, 32), below31, half);
+    let low: (BitVec::ofNat(need, n := 32).toNat() = need) = BitVec::toNat_ofNat(32, need, below32);
     let clear: (BitVec::ofNat(need, n := 32).sign_bit() = False) = BitVec::sign_bit_small(31, BitVec::ofNat(need, n := 32),
-        j(sym(low), λ v _ => v < Nat::pow(2, 31), { let m: (guard_most() = 2147483647) = refl; omega }));
+        j(sym(low), λ v _ => v < Nat::pow(2, 31), below31));
     trans(BitVec::sign_extend_clear_toNat(31, 32, BitVec::ofNat(need, n := 32), clear), low)
 }
 

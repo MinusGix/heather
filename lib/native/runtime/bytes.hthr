@@ -15,17 +15,10 @@
 // nothing, which the proof makes unreachable. That is what lets a function
 // of a `Bytes(n)` be compiled as a function of its bytes and its length
 // word (rt_bytes.hthr).
-import logic;
 import bool;
-import nat;
 import list;
-import option;
-import pair;
 import bitvec;
-import bitvec_nat;
 import bitvec_omega;
-import nat_map;
-import list_window;
 import rt;
 import rt_file;
 

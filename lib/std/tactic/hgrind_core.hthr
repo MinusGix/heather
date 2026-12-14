@@ -6,7 +6,6 @@
 import logic;
 import bool;
 import nat;
-import int;
 import option;
 import pair;
 import list;
@@ -14,7 +13,6 @@ import char;
 import string;
 import tactic;
 import reflect_kit;
-import cutsat_cert;
 import cutsat;
 
 // ---------------------------------------------------------------------------

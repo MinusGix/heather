@@ -5,21 +5,18 @@
 // (bytes_level_search::replay_routines_kept).
 // The certificate checks replay at the written plan. The composed theorem
 // in owned_optimized.hthr makes no assumptions about the search.
-import bytes_level::{run};
+import bytes_level;
 import bytes_level_agree::{View};
 import bytes_level_replay::{replay};
 import bytes_level_search;
 import bytes_level_patch;
 import bytes_level_version;
-import bytes_level_guards;
-import bytes_level_polarity;
 import function_ir_replay::{Rule};
 import function_ir_rules;
 import function_ir_rule::{RuleEntry};
 import function_ir_match::{Learner};
 import bool;
 import list;
-import nat;
 import option;
 
 // Registry defaults are read at the call site, in the module importing

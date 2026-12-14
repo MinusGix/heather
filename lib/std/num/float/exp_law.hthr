@@ -24,27 +24,21 @@
 // pattern, multiply the same way (trig_law.hthr).
 
 import logic;
-import bool;
 import nat;
 import int;
 import relation_props;
 import algebra;
 import algebra_rel;
-import order;
 import ordered_field;
 import semiring;
 import rat;
 import big_operator;
 import creal;
 import dyadic;
-import interval;
-import creal_interval;
 import series;
 import elementary;
-import omega;
 import tactic;
 import wlog;
-import mono;
 import linarith;
 import ring;
 

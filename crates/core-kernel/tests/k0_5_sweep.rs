@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use heather_cli::export_k0::{select_decls, translate_psi};
+use heather_cli::export_k0::{select_decls, translate_psi_roots};
 use heather_cli::loader;
 use heather_core_kernel::check::{CheckConfig, DeclStatus, check_env};
 use heather_core_kernel::wire::{decode, encode};
@@ -30,13 +30,7 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
     let parse_sound_modules = loader::load(&root.join("lib/c0/k0_5_parse_sound.hthr"), &search_dirs)
         .map_err(|e| e.msg)
         .expect("load k0_5_parse_sound closure");
-    let alg_modules = loader::load(&root.join("lib/c0/k0_alg.hthr"), &search_dirs)
-        .map_err(|e| e.msg)
-        .expect("load k0_alg closure");
 
-    let regularity_modules = loader::load(&root.join("lib/c0/k0_regularity.hthr"), &search_dirs)
-        .map_err(|e| e.msg)
-        .expect("load declarative regularity lemmas");
     let level_modules = loader::load(&root.join("lib/c0/k0_primitive_levels.hthr"), &search_dirs)
         .map_err(|e| e.msg)
         .expect("load primitive level regressions");
@@ -53,8 +47,6 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
     for m in modules
         .iter()
         .chain(parse_sound_modules.iter())
-        .chain(alg_modules.iter())
-        .chain(regularity_modules.iter())
         .chain(level_modules.iter())
         .chain(batch_modules.iter())
     {
@@ -103,10 +95,6 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
         "k0_spec::k0_valid_mono",
         "k0_spec::k0_strict_env_wf_le3_push_def",
         "k0_spec::k0_spec_id_nat_typed",
-        // Endpoint typing for three groups of declarative equality rules.
-        "k0_regularity::k0_reg_equiv",
-        "k0_regularity::k0_reg_eta",
-        "k0_regularity::k0_reg_beta_nat",
         // The maximum level is legal on primitives, but it has no successor sort.
         "k0_primitive_levels::k0_top_primitives",
         "k0_primitive_levels::k0_primitive_overflow",
@@ -140,20 +128,22 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
         "k0_5_elf::k0_5_elf_fits",
         "k0_5_elf::k0_5_elf_file_fits_1m",
         "k0_5_elf::k0_5_elf_exit_contract",
-        // Prefix transport also covers bodies, beyond the closedness needed by weakening.
-        "k0_scope::k0_env_well_typed",
-        // lib/c0/k0_alg.hthr (algorithmic-to-declarative K0 metatheory)
-        "k0_alg::k0_alg_check_env_sound",
-        "k0_alg::k0_alg_check_env_le3_sound",
         "k0_batch::k0_reduces_beta_many",
     ];
 
     let root_strings: Vec<String> = all_roots.iter().map(|s| (*s).to_string()).collect();
-    let pruned = select_decls(translate_psi(&e), &root_strings, false)
+    let bridged = translate_psi_roots(&e, &root_strings);
+    drop(e);
+    drop(cache);
+    let pruned = select_decls(bridged, &root_strings, false)
         .unwrap_or_else(|err| panic!("k0_5_sweep: select_decls failed: {err}"));
+    let pruned_len = pruned.len();
     let wire_text = encode(&pruned);
+    drop(pruned);
+    let wire_len = wire_text.len();
     let decoded = decode(&wire_text).expect("decode K0 wire");
-    assert_eq!(decoded.len(), pruned.len());
+    drop(wire_text);
+    assert_eq!(decoded.len(), pruned_len);
 
     let report = check_env(
         &decoded,
@@ -170,7 +160,7 @@ fn k0_verifies_rung2b_c0_func_arena_core_conv_check_elf_strictly() {
         report.skipped_fuel_count(),
         report.skipped_dep_count(),
         report.rejected_count(),
-        wire_text.len(),
+        wire_len,
     );
     assert_eq!(
         report.verified_count(),

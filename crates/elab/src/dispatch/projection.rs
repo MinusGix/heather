@@ -48,6 +48,32 @@ impl Projections<'_> {
     /// parents' members with it
     /// (issues/class-parent-names-resolve-in-client-scope.md).
     pub(crate) fn declaring_classes(&self, name: &str) -> Vec<(String, Rc<traits::ClassInfo>)> {
+        // Under demand-first `DeclRecordCache` replay, a replayed subclass
+        // (`CommMonoidRel`) may already live in `self.traits` while the
+        // ancestor declaring `name` (`Commutative`) has not yet been demanded.
+        // Probe any unloaded ancestor of a loaded class inheriting `name` so
+        // the demand driver materializes it before retrying.
+        let mut missing_ancestors: Vec<String> = Vec::new();
+        for (_, info) in self.traits.classes_iter() {
+            let inherits_name = info
+                .fields
+                .iter()
+                .zip(&info.owner)
+                .any(|(f, o)| f.name.as_deref() == Some(name) && o.is_some());
+            if !inherits_name {
+                continue;
+            }
+            for a in &info.ancestors {
+                if !self.traits.has_class(&a.name) {
+                    missing_ancestors.push(a.name.clone());
+                }
+            }
+        }
+        missing_ancestors.sort();
+        missing_ancestors.dedup();
+        for anc in missing_ancestors {
+            let _ = self.key_of(&anc);
+        }
         let owners = self.traits.classes_declaring(name);
         // Visible: its bare name resolves to it, or — where the bare name is
         // ambiguous between two imported classes (`owned::Cap` and
@@ -482,7 +508,7 @@ impl Projections<'_> {
         for a in index {
             match &a.kind {
                 ExprKind::OpSymbol { symbol: s, fixity } => {
-                    match self.designated(s, *fixity, &subject_key) {
+                    match self.designated_for_use(s, *fixity, &subject_key) {
                         Some(op) => written.push(Expr {
                             kind: ExprKind::Var(op),
                             span: a.span,

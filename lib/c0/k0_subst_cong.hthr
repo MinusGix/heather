@@ -1,14 +1,11 @@
 // Substitution of definitionally equal arguments. Neither beta reduction
 // nor application congruence needs regularity when both typings are given.
-import bool;
 import list;
 import logic;
 import nat;
 import option;
 import k0_spec;
-import k0_exec;
 import k0_batch;
-import k0_lift;
 import k0_scope;
 import k0_weaken;
 import k0_inversion;

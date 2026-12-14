@@ -15,18 +15,13 @@
 import logic;
 import bool;
 import nat;
-import omega;
 import option;
 import list;
 import list_window;
 import pair;
 import bitvec;
-import bitvec_nat;
 import bitvec_resize;
-import span_set;
-import store;
 import atom;
-import steps;
 import shape;
 import body;
 import level2;
@@ -39,7 +34,6 @@ import bytes_memory;
 import bytes_level;
 import function_ir;
 import function_ir_eval;
-import function_ir_state;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 

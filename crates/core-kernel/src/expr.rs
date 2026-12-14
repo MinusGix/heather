@@ -295,6 +295,7 @@ pub struct Decl {
 #[derive(Clone, Default)]
 pub struct Env {
     slots: Vec<Option<Decl>>,
+    limit: usize,
     // Caches pin this token, so a new environment cannot reuse its identity.
     revision: Rc<()>,
 }
@@ -304,8 +305,40 @@ impl Env {
         Self::default()
     }
 
+    /// Construct a prefix view over `slots` exposing indices `0..limit.min(slots.len())`.
+    pub(crate) fn from_slots(slots: Vec<Option<Decl>>, limit: usize) -> Self {
+        let limit = limit.min(slots.len());
+        Self {
+            slots,
+            limit,
+            revision: Rc::new(()),
+        }
+    }
+
+    /// Retarget the visible prefix `0..limit` in O(1) without copying `slots`.
+    pub(crate) fn set_limit(&mut self, limit: usize) {
+        self.limit = limit.min(self.slots.len());
+        self.revision = Rc::new(());
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.limit.min(self.slots.len())
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     pub(crate) fn push(&mut self, decl: Option<Decl>) {
-        self.slots.push(decl);
+        if self.limit < self.slots.len() {
+            self.slots[self.limit] = decl;
+            self.limit += 1;
+        } else {
+            self.slots.push(decl);
+            self.limit = self.slots.len();
+        }
         self.revision = Rc::new(());
     }
 
@@ -319,7 +352,12 @@ impl Env {
     }
 
     pub fn get(&self, id: u32) -> Option<&Decl> {
-        self.slots.get(id as usize).and_then(|s| s.as_ref())
+        let i = id as usize;
+        if i < self.len() {
+            self.slots.get(i).and_then(|s| s.as_ref())
+        } else {
+            None
+        }
     }
 
     pub fn body(&self, id: u32) -> Option<&Expr> {

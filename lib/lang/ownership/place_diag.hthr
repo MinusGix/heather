@@ -66,9 +66,8 @@ import pair;
 import nat;
 import option;
 import list;
-import bitvec;
 import shape;
-import body::{Var, Place, Mode, Prim, SysOp, Stmt, Test, Body, PMode, Origin, Result, Sig, Func, Param};
+import body::{Var, Place, Mode, Prim, SysOp, Stmt, Body, Sig, Func, Param};
 import bytes_level;
 import placement;
 

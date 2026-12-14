@@ -32,16 +32,12 @@
 // said of the `Option` found, so a fact about view `v` is one case split
 // and no induction.
 import function_ir;
-import function_ir_eval;
-import function_ir_state;
 import function_ir_writes;
 import function_ir_lower;
 import function_ir_lower_reads;
 import x86_64;
 import x86_64_fetch;
 import x86_64_data_read;
-import x86_64_fetched_code;
-import x86_64_store;
 import x86_64_stack;
 import x86_64_memory_contract;
 import x86_64_memory_tiers;
@@ -54,7 +50,6 @@ import list_window;
 import logic;
 import nat;
 import option;
-import omega;
 
 // ---------------------------------------------------------------------------
 // The view at a number

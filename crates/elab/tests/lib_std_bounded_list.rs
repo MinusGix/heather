@@ -23,7 +23,7 @@ const BOUNDED_LIST: &str = include_str!("../../../lib/std/data/bounded_list.hthr
 /// The fit witness at capacity 0 and one element is a proof of `False`.
 #[test]
 fn an_invalid_fit_witness_is_rejected() {
-    let mut e = support::library(&[
+    let mut e = support::semantic_test_base(&[
         ("logic", LOGIC),
         ("bool", BOOL),
         ("nat", NAT),

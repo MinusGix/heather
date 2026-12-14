@@ -6872,7 +6872,7 @@ pub(crate) fn step_equations(decl: &Decl, name: &str) -> Result<Vec<Lowered>, St
     };
     let is_evidence = |e: &Expr| match &e.kind {
         ExprKind::App { head, .. } => matches!(&head.kind, ExprKind::TyApp { head, .. }
-            if matches!(&head.kind, ExprKind::Var(v) if v == "decide_true" || v == "decide_false")),
+            if matches!(&head.kind, ExprKind::Var(v) if matches!(v.strip_prefix("bool::").unwrap_or(v.as_str()), "decide_true" | "decide_false"))),
         _ => false,
     };
     let reads_lets = bound.iter().any(|x| match &decided {

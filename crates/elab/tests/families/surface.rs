@@ -19,6 +19,8 @@ mod assuming_groups;
 mod binder_symbol_notation;
 #[path = "../callback_expected_types.rs"]
 mod callback_expected_types;
+#[path = "../expected_type_members.rs"]
+mod expected_type_members;
 #[path = "../implicit_args.rs"]
 mod implicit_args;
 #[path = "../implicit_fn_binders.rs"]

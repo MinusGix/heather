@@ -36,6 +36,7 @@ const KEPT_ROOTS: &[(&str, &str)] = &[
     // per-function path.
     ("elf64_load", "kept for the native rebuild (native-program-logic-design §3)"),
     ("k0_5_elf_sound", "End-to-end K0.5 static ELF64 machine-code soundness (k0_5_{parse,arena,core,conv,check,check_env,elf}_sound + k0_alg)"),
+    ("k0_5_start_sound", "Unconditional end-to-end Linux _start syscall-trace soundness for K0.5 ELF64 (scripts/k0-5-verify)"),
 ];
 
 fn hthr_files(dir: &Path, out: &mut Vec<PathBuf>) {

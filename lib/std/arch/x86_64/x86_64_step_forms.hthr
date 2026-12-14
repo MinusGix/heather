@@ -1230,33 +1230,434 @@ theorem memory_form_passes(form: MemoryForm, rest: List<BitVec(8)>,
     memory_passes(form.rex(), form.body(), rest, form.needs(), with_rex, without)
 }
 
+fn rm_base_is_high(base: RmBase) → Bool {
+    match base {
+        MRax => False, MRcx => False, MRdx => False, MRbx => False, MRbp => False, MRsi => False, MRdi => False,
+        MR8 => True, MR9 => True, MR10 => True, MR11 => True, MR13 => True, MR14 => True, MR15 => True,
+    }
+}
+
+theorem memory_unfolds_brf_d8_lo(d: Gpr, base: RmBase, x: BitVec(8), rest: List<BitVec(8)>,
+    h: rm_base_is_high(base) = False):
+    decode_step_form(ByteRead(False, d, AtLea(BaseDisp8(base, x))).bytes() ++ rest) =
+    memory_step_of(decode_memory(ByteRead(False, d, AtLea(BaseDisp8(base, x))).bytes() ++ rest)) {
+    (match base as λ b => rm_base_is_high(b) = False →
+        decode_step_form(ByteRead(False, d, AtLea(BaseDisp8(b, x))).bytes() ++ rest) =
+        memory_step_of(decode_memory(ByteRead(False, d, AtLea(BaseDisp8(b, x))).bytes() ++ rest)) {
+        MRax => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp8(MRax, x))), rest, refl, refl),
+        MRcx => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp8(MRcx, x))), rest, refl, refl),
+        MRdx => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp8(MRdx, x))), rest, refl, refl),
+        MRbx => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp8(MRbx, x))), rest, refl, refl),
+        MRbp => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp8(MRbp, x))), rest, refl, refl),
+        MRsi => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp8(MRsi, x))), rest, refl, refl),
+        MRdi => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp8(MRdi, x))), rest, refl, refl),
+        MR8 => λ no => absurd(sym(no)), MR9 => λ no => absurd(sym(no)), MR10 => λ no => absurd(sym(no)),
+        MR11 => λ no => absurd(sym(no)), MR13 => λ no => absurd(sym(no)), MR14 => λ no => absurd(sym(no)),
+        MR15 => λ no => absurd(sym(no)),
+    })(h)
+}
+
+theorem memory_unfolds_brf_d8_hi(d: Gpr, base: RmBase, x: BitVec(8), rest: List<BitVec(8)>,
+    h: rm_base_is_high(base) = True):
+    decode_step_form(ByteRead(False, d, AtLea(BaseDisp8(base, x))).bytes() ++ rest) =
+    memory_step_of(decode_memory(ByteRead(False, d, AtLea(BaseDisp8(base, x))).bytes() ++ rest)) {
+    (match base as λ b => rm_base_is_high(b) = True →
+        decode_step_form(ByteRead(False, d, AtLea(BaseDisp8(b, x))).bytes() ++ rest) =
+        memory_step_of(decode_memory(ByteRead(False, d, AtLea(BaseDisp8(b, x))).bytes() ++ rest)) {
+        MRax => λ no => absurd(no), MRcx => λ no => absurd(no), MRdx => λ no => absurd(no),
+        MRbx => λ no => absurd(no), MRbp => λ no => absurd(no), MRsi => λ no => absurd(no),
+        MRdi => λ no => absurd(no),
+        MR8 => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp8(MR8, x))), rest, refl, refl),
+        MR9 => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp8(MR9, x))), rest, refl, refl),
+        MR10 => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp8(MR10, x))), rest, refl, refl),
+        MR11 => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp8(MR11, x))), rest, refl, refl),
+        MR13 => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp8(MR13, x))), rest, refl, refl),
+        MR14 => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp8(MR14, x))), rest, refl, refl),
+        MR15 => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp8(MR15, x))), rest, refl, refl),
+    })(h)
+}
+
+theorem memory_unfolds_brf_d32_lo(d: Gpr, base: RmBase, x: BitVec(32), rest: List<BitVec(8)>,
+    h: rm_base_is_high(base) = False):
+    decode_step_form(ByteRead(False, d, AtLea(BaseDisp32(base, x))).bytes() ++ rest) =
+    memory_step_of(decode_memory(ByteRead(False, d, AtLea(BaseDisp32(base, x))).bytes() ++ rest)) {
+    (match base as λ b => rm_base_is_high(b) = False →
+        decode_step_form(ByteRead(False, d, AtLea(BaseDisp32(b, x))).bytes() ++ rest) =
+        memory_step_of(decode_memory(ByteRead(False, d, AtLea(BaseDisp32(b, x))).bytes() ++ rest)) {
+        MRax => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp32(MRax, x))), rest, refl, refl),
+        MRcx => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp32(MRcx, x))), rest, refl, refl),
+        MRdx => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp32(MRdx, x))), rest, refl, refl),
+        MRbx => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp32(MRbx, x))), rest, refl, refl),
+        MRbp => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp32(MRbp, x))), rest, refl, refl),
+        MRsi => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp32(MRsi, x))), rest, refl, refl),
+        MRdi => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp32(MRdi, x))), rest, refl, refl),
+        MR8 => λ no => absurd(sym(no)), MR9 => λ no => absurd(sym(no)), MR10 => λ no => absurd(sym(no)),
+        MR11 => λ no => absurd(sym(no)), MR13 => λ no => absurd(sym(no)), MR14 => λ no => absurd(sym(no)),
+        MR15 => λ no => absurd(sym(no)),
+    })(h)
+}
+
+theorem memory_unfolds_brf_d32_hi(d: Gpr, base: RmBase, x: BitVec(32), rest: List<BitVec(8)>,
+    h: rm_base_is_high(base) = True):
+    decode_step_form(ByteRead(False, d, AtLea(BaseDisp32(base, x))).bytes() ++ rest) =
+    memory_step_of(decode_memory(ByteRead(False, d, AtLea(BaseDisp32(base, x))).bytes() ++ rest)) {
+    (match base as λ b => rm_base_is_high(b) = True →
+        decode_step_form(ByteRead(False, d, AtLea(BaseDisp32(b, x))).bytes() ++ rest) =
+        memory_step_of(decode_memory(ByteRead(False, d, AtLea(BaseDisp32(b, x))).bytes() ++ rest)) {
+        MRax => λ no => absurd(no), MRcx => λ no => absurd(no), MRdx => λ no => absurd(no),
+        MRbx => λ no => absurd(no), MRbp => λ no => absurd(no), MRsi => λ no => absurd(no),
+        MRdi => λ no => absurd(no),
+        MR8 => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp32(MR8, x))), rest, refl, refl),
+        MR9 => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp32(MR9, x))), rest, refl, refl),
+        MR10 => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp32(MR10, x))), rest, refl, refl),
+        MR11 => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp32(MR11, x))), rest, refl, refl),
+        MR13 => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp32(MR13, x))), rest, refl, refl),
+        MR14 => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp32(MR14, x))), rest, refl, refl),
+        MR15 => λ _ => memory_form_passes(ByteRead(False, d, AtLea(BaseDisp32(MR15, x))), rest, refl, refl),
+    })(h)
+}
+
+theorem memory_unfolds_byte_read_false(d: Gpr, address: MemAddress, rest: List<BitVec(8)>):
+    decode_step_form(ByteRead(False, d, address).bytes() ++ rest) =
+    memory_step_of(decode_memory(ByteRead(False, d, address).bytes() ++ rest)) {
+    match address {
+        AtBase(base) => memory_form_passes(ByteRead(False, d, AtBase(base)), rest, refl, refl),
+        AtLea(lea) => match lea {
+            BaseDisp8(base, x) => (match rm_base_is_high(base) as λ b => rm_base_is_high(base) = b →
+                decode_step_form(ByteRead(False, d, AtLea(BaseDisp8(base, x))).bytes() ++ rest) =
+                memory_step_of(decode_memory(ByteRead(False, d, AtLea(BaseDisp8(base, x))).bytes() ++ rest)) {
+                False => λ h => memory_unfolds_brf_d8_lo(d, base, x, rest, h),
+                True => λ h => memory_unfolds_brf_d8_hi(d, base, x, rest, h),
+            })(refl),
+            BaseDisp32(base, x) => (match rm_base_is_high(base) as λ b => rm_base_is_high(base) = b →
+                decode_step_form(ByteRead(False, d, AtLea(BaseDisp32(base, x))).bytes() ++ rest) =
+                memory_step_of(decode_memory(ByteRead(False, d, AtLea(BaseDisp32(base, x))).bytes() ++ rest)) {
+                False => λ h => memory_unfolds_brf_d32_lo(d, base, x, rest, h),
+                True => λ h => memory_unfolds_brf_d32_hi(d, base, x, rest, h),
+            })(refl),
+            _ => memory_form_passes(ByteRead(False, d, AtLea(lea)), rest, refl, refl),
+        },
+    }
+}
+
+theorem memory_unfolds_brt_d8_lo(d: Gpr, base: RmBase, x: BitVec(8), rest: List<BitVec(8)>,
+    h: rm_base_is_high(base) = False):
+    decode_step_form(ByteRead(True, d, AtLea(BaseDisp8(base, x))).bytes() ++ rest) =
+    memory_step_of(decode_memory(ByteRead(True, d, AtLea(BaseDisp8(base, x))).bytes() ++ rest)) {
+    (match base as λ b => rm_base_is_high(b) = False →
+        decode_step_form(ByteRead(True, d, AtLea(BaseDisp8(b, x))).bytes() ++ rest) =
+        memory_step_of(decode_memory(ByteRead(True, d, AtLea(BaseDisp8(b, x))).bytes() ++ rest)) {
+        MRax => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp8(MRax, x))), rest, refl, refl),
+        MRcx => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp8(MRcx, x))), rest, refl, refl),
+        MRdx => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp8(MRdx, x))), rest, refl, refl),
+        MRbx => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp8(MRbx, x))), rest, refl, refl),
+        MRbp => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp8(MRbp, x))), rest, refl, refl),
+        MRsi => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp8(MRsi, x))), rest, refl, refl),
+        MRdi => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp8(MRdi, x))), rest, refl, refl),
+        MR8 => λ no => absurd(sym(no)), MR9 => λ no => absurd(sym(no)), MR10 => λ no => absurd(sym(no)),
+        MR11 => λ no => absurd(sym(no)), MR13 => λ no => absurd(sym(no)), MR14 => λ no => absurd(sym(no)),
+        MR15 => λ no => absurd(sym(no)),
+    })(h)
+}
+
+theorem memory_unfolds_brt_d8_hi(d: Gpr, base: RmBase, x: BitVec(8), rest: List<BitVec(8)>,
+    h: rm_base_is_high(base) = True):
+    decode_step_form(ByteRead(True, d, AtLea(BaseDisp8(base, x))).bytes() ++ rest) =
+    memory_step_of(decode_memory(ByteRead(True, d, AtLea(BaseDisp8(base, x))).bytes() ++ rest)) {
+    (match base as λ b => rm_base_is_high(b) = True →
+        decode_step_form(ByteRead(True, d, AtLea(BaseDisp8(b, x))).bytes() ++ rest) =
+        memory_step_of(decode_memory(ByteRead(True, d, AtLea(BaseDisp8(b, x))).bytes() ++ rest)) {
+        MRax => λ no => absurd(no), MRcx => λ no => absurd(no), MRdx => λ no => absurd(no),
+        MRbx => λ no => absurd(no), MRbp => λ no => absurd(no), MRsi => λ no => absurd(no),
+        MRdi => λ no => absurd(no),
+        MR8 => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp8(MR8, x))), rest, refl, refl),
+        MR9 => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp8(MR9, x))), rest, refl, refl),
+        MR10 => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp8(MR10, x))), rest, refl, refl),
+        MR11 => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp8(MR11, x))), rest, refl, refl),
+        MR13 => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp8(MR13, x))), rest, refl, refl),
+        MR14 => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp8(MR14, x))), rest, refl, refl),
+        MR15 => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp8(MR15, x))), rest, refl, refl),
+    })(h)
+}
+
+theorem memory_unfolds_brt_d32_lo(d: Gpr, base: RmBase, x: BitVec(32), rest: List<BitVec(8)>,
+    h: rm_base_is_high(base) = False):
+    decode_step_form(ByteRead(True, d, AtLea(BaseDisp32(base, x))).bytes() ++ rest) =
+    memory_step_of(decode_memory(ByteRead(True, d, AtLea(BaseDisp32(base, x))).bytes() ++ rest)) {
+    (match base as λ b => rm_base_is_high(b) = False →
+        decode_step_form(ByteRead(True, d, AtLea(BaseDisp32(b, x))).bytes() ++ rest) =
+        memory_step_of(decode_memory(ByteRead(True, d, AtLea(BaseDisp32(b, x))).bytes() ++ rest)) {
+        MRax => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp32(MRax, x))), rest, refl, refl),
+        MRcx => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp32(MRcx, x))), rest, refl, refl),
+        MRdx => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp32(MRdx, x))), rest, refl, refl),
+        MRbx => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp32(MRbx, x))), rest, refl, refl),
+        MRbp => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp32(MRbp, x))), rest, refl, refl),
+        MRsi => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp32(MRsi, x))), rest, refl, refl),
+        MRdi => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp32(MRdi, x))), rest, refl, refl),
+        MR8 => λ no => absurd(sym(no)), MR9 => λ no => absurd(sym(no)), MR10 => λ no => absurd(sym(no)),
+        MR11 => λ no => absurd(sym(no)), MR13 => λ no => absurd(sym(no)), MR14 => λ no => absurd(sym(no)),
+        MR15 => λ no => absurd(sym(no)),
+    })(h)
+}
+
+theorem memory_unfolds_brt_d32_hi(d: Gpr, base: RmBase, x: BitVec(32), rest: List<BitVec(8)>,
+    h: rm_base_is_high(base) = True):
+    decode_step_form(ByteRead(True, d, AtLea(BaseDisp32(base, x))).bytes() ++ rest) =
+    memory_step_of(decode_memory(ByteRead(True, d, AtLea(BaseDisp32(base, x))).bytes() ++ rest)) {
+    (match base as λ b => rm_base_is_high(b) = True →
+        decode_step_form(ByteRead(True, d, AtLea(BaseDisp32(b, x))).bytes() ++ rest) =
+        memory_step_of(decode_memory(ByteRead(True, d, AtLea(BaseDisp32(b, x))).bytes() ++ rest)) {
+        MRax => λ no => absurd(no), MRcx => λ no => absurd(no), MRdx => λ no => absurd(no),
+        MRbx => λ no => absurd(no), MRbp => λ no => absurd(no), MRsi => λ no => absurd(no),
+        MRdi => λ no => absurd(no),
+        MR8 => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp32(MR8, x))), rest, refl, refl),
+        MR9 => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp32(MR9, x))), rest, refl, refl),
+        MR10 => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp32(MR10, x))), rest, refl, refl),
+        MR11 => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp32(MR11, x))), rest, refl, refl),
+        MR13 => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp32(MR13, x))), rest, refl, refl),
+        MR14 => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp32(MR14, x))), rest, refl, refl),
+        MR15 => λ _ => memory_form_passes(ByteRead(True, d, AtLea(BaseDisp32(MR15, x))), rest, refl, refl),
+    })(h)
+}
+
+theorem memory_unfolds_byte_read_true(d: Gpr, address: MemAddress, rest: List<BitVec(8)>):
+    decode_step_form(ByteRead(True, d, address).bytes() ++ rest) =
+    memory_step_of(decode_memory(ByteRead(True, d, address).bytes() ++ rest)) {
+    match address {
+        AtBase(base) => memory_form_passes(ByteRead(True, d, AtBase(base)), rest, refl, refl),
+        AtLea(lea) => match lea {
+            BaseDisp8(base, x) => (match rm_base_is_high(base) as λ b => rm_base_is_high(base) = b →
+                decode_step_form(ByteRead(True, d, AtLea(BaseDisp8(base, x))).bytes() ++ rest) =
+                memory_step_of(decode_memory(ByteRead(True, d, AtLea(BaseDisp8(base, x))).bytes() ++ rest)) {
+                False => λ h => memory_unfolds_brt_d8_lo(d, base, x, rest, h),
+                True => λ h => memory_unfolds_brt_d8_hi(d, base, x, rest, h),
+            })(refl),
+            BaseDisp32(base, x) => (match rm_base_is_high(base) as λ b => rm_base_is_high(base) = b →
+                decode_step_form(ByteRead(True, d, AtLea(BaseDisp32(base, x))).bytes() ++ rest) =
+                memory_step_of(decode_memory(ByteRead(True, d, AtLea(BaseDisp32(base, x))).bytes() ++ rest)) {
+                False => λ h => memory_unfolds_brt_d32_lo(d, base, x, rest, h),
+                True => λ h => memory_unfolds_brt_d32_hi(d, base, x, rest, h),
+            })(refl),
+            _ => memory_form_passes(ByteRead(True, d, AtLea(lea)), rest, refl, refl),
+        },
+    }
+}
+
+theorem memory_unfolds_cmpr_d8_lo(base: RmBase, x: BitVec(8), right: LowByteGpr, rest: List<BitVec(8)>,
+    h: rm_base_is_high(base) = False):
+    decode_step_form(CompareByteReg(AtLea(BaseDisp8(base, x)), right).bytes() ++ rest) =
+    memory_step_of(decode_memory(CompareByteReg(AtLea(BaseDisp8(base, x)), right).bytes() ++ rest)) {
+    (match base as λ b => rm_base_is_high(b) = False →
+        decode_step_form(CompareByteReg(AtLea(BaseDisp8(b, x)), right).bytes() ++ rest) =
+        memory_step_of(decode_memory(CompareByteReg(AtLea(BaseDisp8(b, x)), right).bytes() ++ rest)) {
+        MRax => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp8(MRax, x)), right), rest, refl, refl),
+        MRcx => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp8(MRcx, x)), right), rest, refl, refl),
+        MRdx => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp8(MRdx, x)), right), rest, refl, refl),
+        MRbx => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp8(MRbx, x)), right), rest, refl, refl),
+        MRbp => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp8(MRbp, x)), right), rest, refl, refl),
+        MRsi => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp8(MRsi, x)), right), rest, refl, refl),
+        MRdi => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp8(MRdi, x)), right), rest, refl, refl),
+        MR8 => λ no => absurd(sym(no)), MR9 => λ no => absurd(sym(no)), MR10 => λ no => absurd(sym(no)),
+        MR11 => λ no => absurd(sym(no)), MR13 => λ no => absurd(sym(no)), MR14 => λ no => absurd(sym(no)),
+        MR15 => λ no => absurd(sym(no)),
+    })(h)
+}
+
+theorem memory_unfolds_cmpr_d8_hi(base: RmBase, x: BitVec(8), right: LowByteGpr, rest: List<BitVec(8)>,
+    h: rm_base_is_high(base) = True):
+    decode_step_form(CompareByteReg(AtLea(BaseDisp8(base, x)), right).bytes() ++ rest) =
+    memory_step_of(decode_memory(CompareByteReg(AtLea(BaseDisp8(base, x)), right).bytes() ++ rest)) {
+    (match base as λ b => rm_base_is_high(b) = True →
+        decode_step_form(CompareByteReg(AtLea(BaseDisp8(b, x)), right).bytes() ++ rest) =
+        memory_step_of(decode_memory(CompareByteReg(AtLea(BaseDisp8(b, x)), right).bytes() ++ rest)) {
+        MRax => λ no => absurd(no), MRcx => λ no => absurd(no), MRdx => λ no => absurd(no),
+        MRbx => λ no => absurd(no), MRbp => λ no => absurd(no), MRsi => λ no => absurd(no),
+        MRdi => λ no => absurd(no),
+        MR8 => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp8(MR8, x)), right), rest, refl, refl),
+        MR9 => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp8(MR9, x)), right), rest, refl, refl),
+        MR10 => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp8(MR10, x)), right), rest, refl, refl),
+        MR11 => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp8(MR11, x)), right), rest, refl, refl),
+        MR13 => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp8(MR13, x)), right), rest, refl, refl),
+        MR14 => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp8(MR14, x)), right), rest, refl, refl),
+        MR15 => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp8(MR15, x)), right), rest, refl, refl),
+    })(h)
+}
+
+theorem memory_unfolds_cmpr_d32_lo(base: RmBase, x: BitVec(32), right: LowByteGpr, rest: List<BitVec(8)>,
+    h: rm_base_is_high(base) = False):
+    decode_step_form(CompareByteReg(AtLea(BaseDisp32(base, x)), right).bytes() ++ rest) =
+    memory_step_of(decode_memory(CompareByteReg(AtLea(BaseDisp32(base, x)), right).bytes() ++ rest)) {
+    (match base as λ b => rm_base_is_high(b) = False →
+        decode_step_form(CompareByteReg(AtLea(BaseDisp32(b, x)), right).bytes() ++ rest) =
+        memory_step_of(decode_memory(CompareByteReg(AtLea(BaseDisp32(b, x)), right).bytes() ++ rest)) {
+        MRax => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp32(MRax, x)), right), rest, refl, refl),
+        MRcx => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp32(MRcx, x)), right), rest, refl, refl),
+        MRdx => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp32(MRdx, x)), right), rest, refl, refl),
+        MRbx => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp32(MRbx, x)), right), rest, refl, refl),
+        MRbp => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp32(MRbp, x)), right), rest, refl, refl),
+        MRsi => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp32(MRsi, x)), right), rest, refl, refl),
+        MRdi => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp32(MRdi, x)), right), rest, refl, refl),
+        MR8 => λ no => absurd(sym(no)), MR9 => λ no => absurd(sym(no)), MR10 => λ no => absurd(sym(no)),
+        MR11 => λ no => absurd(sym(no)), MR13 => λ no => absurd(sym(no)), MR14 => λ no => absurd(sym(no)),
+        MR15 => λ no => absurd(sym(no)),
+    })(h)
+}
+
+theorem memory_unfolds_cmpr_d32_hi(base: RmBase, x: BitVec(32), right: LowByteGpr, rest: List<BitVec(8)>,
+    h: rm_base_is_high(base) = True):
+    decode_step_form(CompareByteReg(AtLea(BaseDisp32(base, x)), right).bytes() ++ rest) =
+    memory_step_of(decode_memory(CompareByteReg(AtLea(BaseDisp32(base, x)), right).bytes() ++ rest)) {
+    (match base as λ b => rm_base_is_high(b) = True →
+        decode_step_form(CompareByteReg(AtLea(BaseDisp32(b, x)), right).bytes() ++ rest) =
+        memory_step_of(decode_memory(CompareByteReg(AtLea(BaseDisp32(b, x)), right).bytes() ++ rest)) {
+        MRax => λ no => absurd(no), MRcx => λ no => absurd(no), MRdx => λ no => absurd(no),
+        MRbx => λ no => absurd(no), MRbp => λ no => absurd(no), MRsi => λ no => absurd(no),
+        MRdi => λ no => absurd(no),
+        MR8 => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp32(MR8, x)), right), rest, refl, refl),
+        MR9 => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp32(MR9, x)), right), rest, refl, refl),
+        MR10 => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp32(MR10, x)), right), rest, refl, refl),
+        MR11 => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp32(MR11, x)), right), rest, refl, refl),
+        MR13 => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp32(MR13, x)), right), rest, refl, refl),
+        MR14 => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp32(MR14, x)), right), rest, refl, refl),
+        MR15 => λ _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp32(MR15, x)), right), rest, refl, refl),
+    })(h)
+}
+
+theorem memory_unfolds_cmp_reg(address: MemAddress, right: LowByteGpr, rest: List<BitVec(8)>):
+    decode_step_form(CompareByteReg(address, right).bytes() ++ rest) =
+    memory_step_of(decode_memory(CompareByteReg(address, right).bytes() ++ rest)) {
+    match address {
+        AtBase(base) => memory_form_passes(CompareByteReg(AtBase(base), right), rest, refl, refl),
+        AtLea(lea) => match lea {
+            BaseDisp8(base, x) => (match rm_base_is_high(base) as λ b => rm_base_is_high(base) = b →
+                decode_step_form(CompareByteReg(AtLea(BaseDisp8(base, x)), right).bytes() ++ rest) =
+                memory_step_of(decode_memory(CompareByteReg(AtLea(BaseDisp8(base, x)), right).bytes() ++ rest)) {
+                False => λ h => memory_unfolds_cmpr_d8_lo(base, x, right, rest, h),
+                True => λ h => memory_unfolds_cmpr_d8_hi(base, x, right, rest, h),
+            })(refl),
+            BaseDisp32(base, x) => (match rm_base_is_high(base) as λ b => rm_base_is_high(base) = b →
+                decode_step_form(CompareByteReg(AtLea(BaseDisp32(base, x)), right).bytes() ++ rest) =
+                memory_step_of(decode_memory(CompareByteReg(AtLea(BaseDisp32(base, x)), right).bytes() ++ rest)) {
+                False => λ h => memory_unfolds_cmpr_d32_lo(base, x, right, rest, h),
+                True => λ h => memory_unfolds_cmpr_d32_hi(base, x, right, rest, h),
+            })(refl),
+            _ => memory_form_passes(CompareByteReg(AtLea(lea), right), rest, refl, refl),
+        },
+    }
+}
+
+theorem memory_unfolds_cmpi_d8_lo(base: RmBase, x: BitVec(8), immediate: BitVec(8), rest: List<BitVec(8)>,
+    h: rm_base_is_high(base) = False):
+    decode_step_form(CompareByteImm(AtLea(BaseDisp8(base, x)), immediate).bytes() ++ rest) =
+    memory_step_of(decode_memory(CompareByteImm(AtLea(BaseDisp8(base, x)), immediate).bytes() ++ rest)) {
+    (match base as λ b => rm_base_is_high(b) = False →
+        decode_step_form(CompareByteImm(AtLea(BaseDisp8(b, x)), immediate).bytes() ++ rest) =
+        memory_step_of(decode_memory(CompareByteImm(AtLea(BaseDisp8(b, x)), immediate).bytes() ++ rest)) {
+        MRax => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp8(MRax, x)), immediate), rest, refl, refl),
+        MRcx => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp8(MRcx, x)), immediate), rest, refl, refl),
+        MRdx => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp8(MRdx, x)), immediate), rest, refl, refl),
+        MRbx => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp8(MRbx, x)), immediate), rest, refl, refl),
+        MRbp => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp8(MRbp, x)), immediate), rest, refl, refl),
+        MRsi => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp8(MRsi, x)), immediate), rest, refl, refl),
+        MRdi => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp8(MRdi, x)), immediate), rest, refl, refl),
+        MR8 => λ no => absurd(sym(no)), MR9 => λ no => absurd(sym(no)), MR10 => λ no => absurd(sym(no)),
+        MR11 => λ no => absurd(sym(no)), MR13 => λ no => absurd(sym(no)), MR14 => λ no => absurd(sym(no)),
+        MR15 => λ no => absurd(sym(no)),
+    })(h)
+}
+
+theorem memory_unfolds_cmpi_d8_hi(base: RmBase, x: BitVec(8), immediate: BitVec(8), rest: List<BitVec(8)>,
+    h: rm_base_is_high(base) = True):
+    decode_step_form(CompareByteImm(AtLea(BaseDisp8(base, x)), immediate).bytes() ++ rest) =
+    memory_step_of(decode_memory(CompareByteImm(AtLea(BaseDisp8(base, x)), immediate).bytes() ++ rest)) {
+    (match base as λ b => rm_base_is_high(b) = True →
+        decode_step_form(CompareByteImm(AtLea(BaseDisp8(b, x)), immediate).bytes() ++ rest) =
+        memory_step_of(decode_memory(CompareByteImm(AtLea(BaseDisp8(b, x)), immediate).bytes() ++ rest)) {
+        MRax => λ no => absurd(no), MRcx => λ no => absurd(no), MRdx => λ no => absurd(no),
+        MRbx => λ no => absurd(no), MRbp => λ no => absurd(no), MRsi => λ no => absurd(no),
+        MRdi => λ no => absurd(no),
+        MR8 => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp8(MR8, x)), immediate), rest, refl, refl),
+        MR9 => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp8(MR9, x)), immediate), rest, refl, refl),
+        MR10 => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp8(MR10, x)), immediate), rest, refl, refl),
+        MR11 => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp8(MR11, x)), immediate), rest, refl, refl),
+        MR13 => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp8(MR13, x)), immediate), rest, refl, refl),
+        MR14 => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp8(MR14, x)), immediate), rest, refl, refl),
+        MR15 => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp8(MR15, x)), immediate), rest, refl, refl),
+    })(h)
+}
+
+theorem memory_unfolds_cmpi_d32_lo(base: RmBase, x: BitVec(32), immediate: BitVec(8), rest: List<BitVec(8)>,
+    h: rm_base_is_high(base) = False):
+    decode_step_form(CompareByteImm(AtLea(BaseDisp32(base, x)), immediate).bytes() ++ rest) =
+    memory_step_of(decode_memory(CompareByteImm(AtLea(BaseDisp32(base, x)), immediate).bytes() ++ rest)) {
+    (match base as λ b => rm_base_is_high(b) = False →
+        decode_step_form(CompareByteImm(AtLea(BaseDisp32(b, x)), immediate).bytes() ++ rest) =
+        memory_step_of(decode_memory(CompareByteImm(AtLea(BaseDisp32(b, x)), immediate).bytes() ++ rest)) {
+        MRax => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp32(MRax, x)), immediate), rest, refl, refl),
+        MRcx => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp32(MRcx, x)), immediate), rest, refl, refl),
+        MRdx => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp32(MRdx, x)), immediate), rest, refl, refl),
+        MRbx => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp32(MRbx, x)), immediate), rest, refl, refl),
+        MRbp => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp32(MRbp, x)), immediate), rest, refl, refl),
+        MRsi => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp32(MRsi, x)), immediate), rest, refl, refl),
+        MRdi => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp32(MRdi, x)), immediate), rest, refl, refl),
+        MR8 => λ no => absurd(sym(no)), MR9 => λ no => absurd(sym(no)), MR10 => λ no => absurd(sym(no)),
+        MR11 => λ no => absurd(sym(no)), MR13 => λ no => absurd(sym(no)), MR14 => λ no => absurd(sym(no)),
+        MR15 => λ no => absurd(sym(no)),
+    })(h)
+}
+
+theorem memory_unfolds_cmpi_d32_hi(base: RmBase, x: BitVec(32), immediate: BitVec(8), rest: List<BitVec(8)>,
+    h: rm_base_is_high(base) = True):
+    decode_step_form(CompareByteImm(AtLea(BaseDisp32(base, x)), immediate).bytes() ++ rest) =
+    memory_step_of(decode_memory(CompareByteImm(AtLea(BaseDisp32(base, x)), immediate).bytes() ++ rest)) {
+    (match base as λ b => rm_base_is_high(b) = True →
+        decode_step_form(CompareByteImm(AtLea(BaseDisp32(b, x)), immediate).bytes() ++ rest) =
+        memory_step_of(decode_memory(CompareByteImm(AtLea(BaseDisp32(b, x)), immediate).bytes() ++ rest)) {
+        MRax => λ no => absurd(no), MRcx => λ no => absurd(no), MRdx => λ no => absurd(no),
+        MRbx => λ no => absurd(no), MRbp => λ no => absurd(no), MRsi => λ no => absurd(no),
+        MRdi => λ no => absurd(no),
+        MR8 => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp32(MR8, x)), immediate), rest, refl, refl),
+        MR9 => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp32(MR9, x)), immediate), rest, refl, refl),
+        MR10 => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp32(MR10, x)), immediate), rest, refl, refl),
+        MR11 => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp32(MR11, x)), immediate), rest, refl, refl),
+        MR13 => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp32(MR13, x)), immediate), rest, refl, refl),
+        MR14 => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp32(MR14, x)), immediate), rest, refl, refl),
+        MR15 => λ _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp32(MR15, x)), immediate), rest, refl, refl),
+    })(h)
+}
+
+theorem memory_unfolds_cmp_imm(address: MemAddress, immediate: BitVec(8), rest: List<BitVec(8)>):
+    decode_step_form(CompareByteImm(address, immediate).bytes() ++ rest) =
+    memory_step_of(decode_memory(CompareByteImm(address, immediate).bytes() ++ rest)) {
+    match address {
+        AtBase(base) => memory_form_passes(CompareByteImm(AtBase(base), immediate), rest, refl, refl),
+        AtLea(lea) => match lea {
+            BaseDisp8(base, x) => (match rm_base_is_high(base) as λ b => rm_base_is_high(base) = b →
+                decode_step_form(CompareByteImm(AtLea(BaseDisp8(base, x)), immediate).bytes() ++ rest) =
+                memory_step_of(decode_memory(CompareByteImm(AtLea(BaseDisp8(base, x)), immediate).bytes() ++ rest)) {
+                False => λ h => memory_unfolds_cmpi_d8_lo(base, x, immediate, rest, h),
+                True => λ h => memory_unfolds_cmpi_d8_hi(base, x, immediate, rest, h),
+            })(refl),
+            BaseDisp32(base, x) => (match rm_base_is_high(base) as λ b => rm_base_is_high(base) = b →
+                decode_step_form(CompareByteImm(AtLea(BaseDisp32(base, x)), immediate).bytes() ++ rest) =
+                memory_step_of(decode_memory(CompareByteImm(AtLea(BaseDisp32(base, x)), immediate).bytes() ++ rest)) {
+                False => λ h => memory_unfolds_cmpi_d32_lo(base, x, immediate, rest, h),
+                True => λ h => memory_unfolds_cmpi_d32_hi(base, x, immediate, rest, h),
+            })(refl),
+            _ => memory_form_passes(CompareByteImm(AtLea(lea), immediate), rest, refl, refl),
+        },
+    }
+}
+
 theorem memory_unfolds(form: MemoryForm, rest: List<BitVec(8)>):
     decode_step_form(form.bytes() ++ rest) = memory_step_of(decode_memory(form.bytes() ++ rest)) {
     match form {
-        ByteRead(sign, d, address) => match sign { _ => match address {
-            AtBase(base) => memory_form_passes(ByteRead(sign, d, AtBase(base)), rest, refl, refl),
-            AtLea(lea) => match lea {
-                BaseDisp8(base, x) => match base { _ => memory_form_passes(ByteRead(sign, d, AtLea(BaseDisp8(base, x))), rest, refl, refl) },
-                BaseDisp32(base, x) => match base { _ => memory_form_passes(ByteRead(sign, d, AtLea(BaseDisp32(base, x))), rest, refl, refl) },
-                _ => memory_form_passes(ByteRead(sign, d, AtLea(lea)), rest, refl, refl),
-            },
-        } },
-        CompareByteReg(address, right) => match address {
-            AtBase(base) => memory_form_passes(CompareByteReg(AtBase(base), right), rest, refl, refl),
-            AtLea(lea) => match lea {
-                BaseDisp8(base, x) => match base { _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp8(base, x)), right), rest, refl, refl) },
-                BaseDisp32(base, x) => match base { _ => memory_form_passes(CompareByteReg(AtLea(BaseDisp32(base, x)), right), rest, refl, refl) },
-                _ => memory_form_passes(CompareByteReg(AtLea(lea), right), rest, refl, refl),
-            },
+        ByteRead(sign, d, address) => match sign {
+            False => memory_unfolds_byte_read_false(d, address, rest),
+            True => memory_unfolds_byte_read_true(d, address, rest),
         },
-        CompareByteImm(address, immediate) => match address {
-            AtBase(base) => memory_form_passes(CompareByteImm(AtBase(base), immediate), rest, refl, refl),
-            AtLea(lea) => match lea {
-                BaseDisp8(base, x) => match base { _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp8(base, x)), immediate), rest, refl, refl) },
-                BaseDisp32(base, x) => match base { _ => memory_form_passes(CompareByteImm(AtLea(BaseDisp32(base, x)), immediate), rest, refl, refl) },
-                _ => memory_form_passes(CompareByteImm(AtLea(lea), immediate), rest, refl, refl),
-            },
-        },
+        CompareByteReg(address, right) => memory_unfolds_cmp_reg(address, right, rest),
+        CompareByteImm(address, immediate) => memory_unfolds_cmp_imm(address, immediate, rest),
     }
 }
 

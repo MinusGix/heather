@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+heather-cache = { path = "../cache" }
 heather-cli = { path = "../cli" }
 heather-elab-lib = { path = "../elab-lib" }
 heather-syntax = { path = "../syntax" }

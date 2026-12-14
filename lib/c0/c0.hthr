@@ -20,7 +20,6 @@ import bitvec;
 import bool;
 import list;
 import logic;
-import nat;
 
 // ---------------------------------------------------------------------------
 // 1. Source IR: local slots, atoms, binary ops, statements, and programs

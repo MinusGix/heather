@@ -12,11 +12,7 @@
 // `linux_meets`).
 import linux_calls;
 import linux_x86_64_io;
-import linux_x86_64_entry;
 import x86_64;
-import x86_64_fetch;
-import x86_64_fetched_code;
-import x86_64_store;
 import x86_64_step_forms;
 import bitvec;
 import bitvec_nat;

@@ -26,12 +26,9 @@
 //      axioms, `diff = 0`) and executed natively on x86-64 via `ctypes`.
 
 import c0;
-import c0_asm;
 import c0_ir;
 import c0_func;
-import c0_call;
 import x86_64;
-import x86_64_block;
 import x86_64_fetch;
 import x86_64_data_read;
 import x86_64_store;
@@ -39,7 +36,6 @@ import x86_64_stack;
 import x86_64_stack_runs;
 import x86_64_asm;
 import x86_64_asm_runs;
-import x86_64_layout;
 import bitvec;
 import bool;
 import list;

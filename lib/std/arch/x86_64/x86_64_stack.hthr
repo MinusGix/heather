@@ -20,7 +20,6 @@ import x86_64_fetch;
 import x86_64_data_read;
 import x86_64_fetched_code;
 import x86_64_store;
-import memory;
 import bitvec;
 import bitvec_signed;
 import bitvec_concat;
@@ -29,7 +28,6 @@ import list;
 import logic;
 import nat;
 import option;
-import omega;
 import relation;
 import transition;
 
@@ -462,6 +460,68 @@ theorem sign_extend_set_toNat(w, extra: Nat, x: BitVec(w + 1), set: x.sign_bit()
         BitVec::toNat_concat(w + 1, extra, x, BitVec::repeat_bit(True, n := extra)))
 }
 
+theorem pow2_lt_pow2(a, b: Nat, lt: a < b): Nat::pow(2, a) < Nat::pow(2, b) {
+    let step: (Nat::pow(2, a) + 1 <= Nat::pow(2, a) + Nat::pow(2, a)) =
+        Nat::add_le_mono_l(Nat::pow(2, a), 1, Nat::pow(2, a), (2).one_le_pow(a, trivial));
+    let next: (Nat::pow(2, a) + 1 <= Nat::pow(2, a + 1)) =
+        j(sym(Nat::pow(2, a).mul_two()), λ x _ => Nat::pow(2, a) + 1 <= x, step);
+    Nat::le_trans(Nat::pow(2, a) + 1, Nat::pow(2, a + 1), Nat::pow(2, b), next, Nat::pow_le_pow_r(2, a + 1, b, trivial, lt))
+}
+
+theorem pow2_47_add8_le_pow2_64(): Nat::pow(2, 47) + 8 <= Nat::pow(2, 64) {
+    let step: (Nat::pow(2, 47) + 8 <= Nat::pow(2, 47) + Nat::pow(2, 47)) =
+        Nat::add_le_mono_l(Nat::pow(2, 47), 8, Nat::pow(2, 47), Nat::pow_le_pow_add(2, 3, trivial, 44));
+    let next: (Nat::pow(2, 47) + 8 <= Nat::pow(2, 48)) =
+        j(sym(Nat::pow(2, 47).mul_two()), λ x _ => Nat::pow(2, 47) + 8 <= x, step);
+    Nat::le_trans(Nat::pow(2, 47) + 8, Nat::pow(2, 48), Nat::pow(2, 64), next, Nat::pow_le_pow_add(2, 48, trivial, 16))
+}
+
+theorem doubled_eq_mul_pow(x, n: Nat): x.doubled(n) = x * Nat::pow(2, n) {
+    match n {
+        Zero => sym(x.add_left_zero()),
+        Succ(k) => {
+            let ih = doubled_eq_mul_pow(x, k);
+            let dbl: (x.doubled(k).twice() = x * Nat::pow(2, k) + x * Nat::pow(2, k)) =
+                trans(x.doubled(k).twice_add_self(),
+                    trans(cong_fn<Nat, Nat>(λ y => y + x.doubled(k), ih),
+                        cong_fn<Nat, Nat>(λ y => x * Nat::pow(2, k) + y, ih)));
+            trans(dbl, trans(sym((x * Nat::pow(2, k)).mul_two()), x.mul_assoc(Nat::pow(2, k), 2)))
+        },
+    }
+}
+
+theorem repeat_true_toNat_succ(n: Nat): BitVec::repeat_bit(True, n := n).toNat() + 1 = Nat::pow(2, n) {
+    match n {
+        Zero => refl,
+        Succ(k) => {
+            let r = BitVec::repeat_bit(True, n := k).toNat();
+            let ih: (r + 1 = Nat::pow(2, k)) = repeat_true_toNat_succ(k);
+            let step: ((1 + r.twice()) + 1 = (r + 1) + (r + 1)) = {
+                let d = r.twice_add_self();
+                omega
+            };
+            trans(step,
+                trans(cong_fn<Nat, Nat>(λ y => y + (r + 1), ih),
+                    trans(cong_fn<Nat, Nat>(λ y => Nat::pow(2, k) + y, ih), sym(Nat::pow(2, k).mul_two()))))
+        },
+    }
+}
+
+theorem repeat_true_doubled(extra, w: Nat):
+    (BitVec::repeat_bit(True, n := extra)).toNat().doubled(w) = Nat::pow(2, extra + w) - Nat::pow(2, w) {
+    let r = BitVec::repeat_bit(True, n := extra).toNat();
+    let rs: (r + 1 = Nat::pow(2, extra)) = repeat_true_toNat_succ(extra);
+    let mul: ((r + 1) * Nat::pow(2, w) = Nat::pow(2, extra + w)) =
+        trans(cong_fn<Nat, Nat>(λ y => y * Nat::pow(2, w), rs), sym(Nat::pow_add(2, extra, w)));
+    let sum: (r * Nat::pow(2, w) + Nat::pow(2, w) = Nat::pow(2, extra + w)) =
+        trans(sym(trans(Nat::add_mul_distr(r, 1, Nat::pow(2, w)),
+                cong_fn<Nat, Nat>(λ y => r * Nat::pow(2, w) + y, Nat::pow(2, w).mul_left_one()))), mul);
+    let sub: (r * Nat::pow(2, w) = Nat::pow(2, extra + w) - Nat::pow(2, w)) =
+        trans(sym(Nat::add_sub_cancel(r * Nat::pow(2, w), Nat::pow(2, w))),
+            cong_fn<Nat, Nat>(λ y => y - Nat::pow(2, w), sum));
+    trans(doubled_eq_mul_pow(r, w), sub)
+}
+
 // A frame of `size` bytes opened by a byte immediate, up to 128, or four
 // bytes', up to 2^31: the immediate reads as `2^64 - size`.
 theorem imm8_down_toNat(size: Nat, pos: 0 < size, small: size <= 128):
@@ -469,16 +529,21 @@ theorem imm8_down_toNat(size: Nat, pos: 0 < size, small: size <= 128):
     let x = BitVec::ofNat(256 - size, n := 8);
     let value: (x.toNat() = 256 - size) = BitVec::toNat_ofNat(8, 256 - size, { omega });
     let set: (x.sign_bit() = True) = BitVec::sign_bit_large(7, x, { omega });
-    let ones: ((BitVec::repeat_bit(True, n := 56)).toNat().doubled(8) = Nat::pow(2, 64) - 256) = refl;
+    let ones: ((BitVec::repeat_bit(True, n := 56)).toNat().doubled(8) = Nat::pow(2, 64) - 256) =
+        repeat_true_doubled(56, 8);
+    let big: (256 <= Nat::pow(2, 64)) = Nat::pow_le_pow_add(2, 8, trivial, 56);
     let read = sign_extend_set_toNat(7, 56, x, set);
     omega
 }
 theorem imm32_down_toNat(size: Nat, pos: 0 < size, small: size <= Nat::pow(2, 31)):
     BitVec::ofNat(Nat::pow(2, 32) - size, n := 32).sign_extend(32).toNat() = Nat::pow(2, 64) - size {
     let x = BitVec::ofNat(Nat::pow(2, 32) - size, n := 32);
+    let half: (Nat::pow(2, 32) = Nat::pow(2, 31) + Nat::pow(2, 31)) = Nat::pow(2, 31).mul_two();
+    let big: (Nat::pow(2, 32) <= Nat::pow(2, 64)) = Nat::pow_le_pow_add(2, 32, trivial, 32);
     let value: (x.toNat() = Nat::pow(2, 32) - size) = BitVec::toNat_ofNat(32, Nat::pow(2, 32) - size, { omega });
     let set: (x.sign_bit() = True) = BitVec::sign_bit_large(31, x, { omega });
-    let ones: ((BitVec::repeat_bit(True, n := 32)).toNat().doubled(32) = Nat::pow(2, 64) - Nat::pow(2, 32)) = refl;
+    let ones: ((BitVec::repeat_bit(True, n := 32)).toNat().doubled(32) = Nat::pow(2, 64) - Nat::pow(2, 32)) =
+        repeat_true_doubled(32, 32);
     let read = sign_extend_set_toNat(31, 32, x, set);
     omega
 }
@@ -491,6 +556,7 @@ theorem imm8_up_toNat(size: Nat, small: size < 128): BitVec::ofNat(size, n := 8)
 }
 theorem imm32_up_toNat(size: Nat, small: size < Nat::pow(2, 31)): BitVec::ofNat(size, n := 32).sign_extend(32).toNat() = size {
     let x = BitVec::ofNat(size, n := 32);
+    let half: (Nat::pow(2, 31) <= Nat::pow(2, 32)) = Nat::pow_le_pow_add(2, 31, trivial, 1);
     let value: (x.toNat() = size) = BitVec::toNat_ofNat(32, size, { omega });
     trans(BitVec::sign_extend_clear_toNat(31, 32, x, BitVec::sign_bit_small(31, x, { omega })), value)
 }
