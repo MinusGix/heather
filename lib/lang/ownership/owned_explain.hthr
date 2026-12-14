@@ -15,6 +15,7 @@ import bytes_level_patch;
 import bytes_level_version;
 import bytes_level_branchless;
 import bytes_level_loop_dead;
+import bytes_level_licm;
 import function_ir;
 import function_ir_eval;
 import function_ir_state;
@@ -356,7 +357,11 @@ fn branchless_line(r: Routine, merge: Bool, plan: RoutinePlan, reg: Registry) â†
                     Zero => [],
                     Succ(k) => text("  loop_outputs  dropped ") ++ number(Succ(k)) ++ line(" dead loop output(s)"),
                 };
-                bl ++ ld
+                let lc = match done.branchless().prune_loop_outputs().hoisted_loop_consts_count() {
+                    Zero => [],
+                    Succ(k) => text("  licm  hoisted ") ++ number(Succ(k)) ++ line(" loop-invariant large constant(s)"),
+                };
+                bl ++ ld ++ lc
             },
         },
     }

@@ -320,6 +320,16 @@ fn Body::loop_count(self b: Body) → Nat {
     }
 }
 
+fn Body::branch_count(self b: Body) → Nat {
+    match b {
+        Leaf(_) => 0,
+        Seq(first, rest) => first.branch_count() + rest.branch_count(),
+        Branch(_, yes, no) => 1 + (yes.branch_count() + no.branch_count()),
+        Loop(_, _, inner, _) => inner.branch_count(),
+        _ => 0,
+    }
+}
+
 // Whether a body has a loop in it.
 fn Body::loops_in(self b: Body) → Bool {
     match b {
@@ -1447,9 +1457,15 @@ fn top_yes_with(cx: PlanCx, walk: PlanCx → Top → Option<Top>, st: Top, condi
 }
 
 fn top_yes(cx: PlanCx, walk: PlanCx → Top → Option<Top>, st: Top, condition: Nat) → Option<Yes> {
-    match top_yes_with(cx, walk, st, condition) {
-        Some(y) => Some(y),
-        None => top_yes_with(cx.pin(branch_test_pins(st.file, condition)), walk, st, condition),
+    match walk(cx, Top(Nil, st.file.know(Truth(condition)), st.frame)) {
+        None => None,
+        Some(py) => match st.moves(cx.saves, lead_slots(py.places)) {
+            None => top_yes_with(cx.pin(branch_test_pins(st.file, condition)), walk, st, condition),
+            Some(from) => match from.file.branch_test(condition) {
+                Some(_) => Some(Yes(py, from)),
+                None => top_yes_with(cx.pin(branch_test_pins(st.file, condition)), walk, st, condition),
+            },
+        },
     }
 }
 
@@ -1490,8 +1506,8 @@ fn top_backward(cx: PlanCx, yes, no: PlanCx → Top → Option<Top>, st: Top, co
     }
 }
 
-fn top_arms(cx: PlanCx, yes, no: PlanCx → Top → Option<Top>, st: Top, condition: Nat, k: Reads(), pool: List<Gpr>) → TopArms {
-    shared<TopArms, TopArms>(top_forward(cx, yes, no, st, condition, k, pool), λ (f: TopArms) => match f.lossless {
+fn top_arms(cx: PlanCx, yes, no: PlanCx → Top → Option<Top>, st: Top, condition: Nat, k: Reads(), pool: List<Gpr>, try_back: Bool) → TopArms {
+    shared<TopArms, TopArms>(top_forward(cx, yes, no, st, condition, k, pool), λ (f: TopArms) => match f.lossless || !try_back {
         True => f,
         False => shared<TopArms, TopArms>(top_backward(cx, yes, no, st, condition, k, pool), λ (b: TopArms) =>
             match b.lossless || f.top.is_none() { True => b, False => f }),
@@ -1499,16 +1515,19 @@ fn top_arms(cx: PlanCx, yes, no: PlanCx → Top → Option<Top>, st: Top, condit
 }
 
 // `live`: what the arms or anything after the branch read.
-fn top_branch(cx: PlanCx, yes, no: PlanCx → Top → Option<Top>, st: Top, condition: Nat, k, live: Reads()) → Option<Top> {
+fn top_branch(cx: PlanCx, yes, no: PlanCx → Top → Option<Top>, st: Top, condition: Nat, k, live: Reads(), try_back: Bool) → Option<Top> {
     shared<List<Gpr>, Option<Top>>(full_pool(cx.saves), λ (pool: List<Gpr>) => match st.file.branch_test(condition) {
         None => None,
         Some(_) => shared<PlanCx, Option<Top>>(cx.arm(k), λ (acx: PlanCx) =>
-            shared<TopArms, Option<Top>>(top_arms(acx, yes, no, st, condition, k, pool), λ (first: TopArms) => match first.lossless {
+            shared<TopArms, Option<Top>>(top_arms(acx, yes, no, st, condition, k, pool, try_back), λ (first: TopArms) => match first.lossless {
                 True => first.top,
                 False => match st.save_live(cx.saves, pool, live) {
                     None => first.top,
-                    Some(saved) => shared<TopArms, Option<Top>>(top_arms(acx, yes, no, saved, condition, k, pool), λ (again: TopArms) =>
-                        match again.lossless || first.top.is_none() { True => again.top, False => first.top }),
+                    Some(saved) => match saved.places.len().same(st.places.len()) {
+                        True => first.top,
+                        False => shared<TopArms, Option<Top>>(top_arms(acx, yes, no, saved, condition, k, pool, try_back), λ (again: TopArms) =>
+                            match again.lossless || first.top.is_none() { True => again.top, False => first.top }),
+                    },
                 },
             })),
     })
@@ -1603,42 +1622,42 @@ fn any_live_in_regs(file: File, frame: List<Option<Nat>>, rs: List<Gpr>, live: R
     })
 }
 
-fn park_reg_free(file: File, frame: List<Option<Nat>>, ins: List<Nat>, live: Reads(), r: Gpr) → Bool {
+fn park_reg_free(file: File, frame: List<Option<Nat>>, ins, pinned: List<Nat>, live: Reads(), r: Gpr) → Bool {
     match file.at(r) {
         None => True,
-        Some(held) => !ids_has(ins, held.id) && (!reads_has(live, held.id) || frame_holds(frame, held.id)),
+        Some(held) => !ids_has(ins, held.id) && !ids_has(pinned, held.id) && (!reads_has(live, held.id) || frame_holds(frame, held.id)),
     }
 }
 
-fn first_park_dst(file: File, frame: List<Option<Nat>>, ins: List<Nat>, live: Reads(), cands: List<Gpr>) → Option<Gpr> {
+fn first_park_dst(file: File, frame: List<Option<Nat>>, ins, pinned: List<Nat>, live: Reads(), cands: List<Gpr>) → Option<Gpr> {
     match cands {
         Nil => None,
-        Cons(r, rest) => match park_reg_free(file, frame, ins, live, r) {
+        Cons(r, rest) => match park_reg_free(file, frame, ins, pinned, live, r) {
             True => Some(r),
-            False => first_park_dst(file, frame, ins, live, rest),
+            False => first_park_dst(file, frame, ins, pinned, live, rest),
         },
     }
 }
 
-fn Top::park_loop_list(self st: Top, saves: Nat, ins: List<Nat>, kept_avail: List<Gpr>, live, store_bases: Reads(), park_eager: Bool,
+fn Top::park_loop_list(self st: Top, saves: Nat, ins, pinned: List<Nat>, kept_avail: List<Gpr>, live, store_bases: Reads(), park_eager: Bool,
     high_rank: Nat, items: List<Pair<Gpr, Nat>>) → Option<Top> {
     match items {
         Nil => Some(st),
         Cons(item, rest) => match held_in(st.file, item.snd, kept_avail) {
-            True => st.park_loop_list(saves, ins, kept_avail, live, store_bases, park_eager, high_rank, rest),
+            True => st.park_loop_list(saves, ins, pinned, kept_avail, live, store_bases, park_eager, high_rank, rest),
             False => {
                 let is_sb = reads_has(store_bases, item.snd);
                 let cands = match is_sb {
                     True => kept_avail.filter(λ (r: Gpr) => store_base_plain(r)),
                     False => kept_avail,
                 };
-                match first_park_dst(st.file, st.frame, ins, live, cands) {
-                    None => st.park_loop_list(saves, ins, kept_avail, live, store_bases, park_eager, high_rank, rest),
+                match first_park_dst(st.file, st.frame, ins, pinned, live, cands) {
+                    None => st.park_loop_list(saves, ins, pinned, kept_avail, live, store_bases, park_eager, high_rank, rest),
                     Some(dst) => match !is_sb || park_eager || dst.save_rank().leb(high_rank + 1) {
-                        False => st.park_loop_list(saves, ins, kept_avail, live, store_bases, park_eager, high_rank, rest),
+                        False => st.park_loop_list(saves, ins, pinned, kept_avail, live, store_bases, park_eager, high_rank, rest),
                         True => match st.reg_copy(saves, item.fst, dst) {
                             None => None,
-                            Some(next) => next.park_loop_list(saves, ins, kept_avail, live, store_bases, park_eager, high_rank.max(dst.save_rank()), rest),
+                            Some(next) => next.park_loop_list(saves, ins, pinned, kept_avail, live, store_bases, park_eager, high_rank.max(dst.save_rank()), rest),
                         },
                     },
                 }
@@ -1647,13 +1666,13 @@ fn Top::park_loop_list(self st: Top, saves: Nat, ins: List<Nat>, kept_avail: Lis
     }
 }
 
-fn Top::park_loop_live(self st: Top, saves, ps: Nat, ins: List<Nat>, clobbered, kept_avail: List<Gpr>, live, store_bases: Reads(),
+fn Top::park_loop_live(self st: Top, saves, ps: Nat, ins, pinned: List<Nat>, clobbered, kept_avail: List<Gpr>, live, store_bases: Reads(),
     park_eager: Bool) → Option<Top> {
     let raw = live_clobbered(st.file, st.frame, clobbered, kept_avail, live);
     let ordered = raw.filter(λ (p: Pair<Gpr, Nat>) => !reads_has(store_bases, p.snd))
         ++ raw.filter(λ (p: Pair<Gpr, Nat>) => reads_has(store_bases, p.snd));
     let start_rank = ps.max(max_live_kept_rank(st.file, kept_avail, live));
-    st.park_loop_list(saves, ins, kept_avail, live, store_bases, park_eager, start_rank, ordered)
+    st.park_loop_list(saves, ins, pinned, kept_avail, live, store_bases, park_eager, start_rank, ordered)
 }
 
 fn Top::save_live_outside(self st: Top, saves: Nat, clobbered, kept_avail: List<Gpr>, live: Reads()) → Option<Top> {
@@ -1677,13 +1696,31 @@ fn Top::save_live_outside(self st: Top, saves: Nat, clobbered, kept_avail: List<
     }
 }
 
-fn plan_loop_at(cx: PlanCx, walk: PlanCx → Top → Option<Top>, ready: Top, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>,
-    k: Reads(), ps: Nat, spill_inner: Bool) → Option<Top> {
+// The callee-saved registers a body's places use: the first `n` of
+// `kept_order`, `n` the highest rank among them.
+fn places_saves_used(ps: List<Place>) → Nat {
+    match ps {
+        Nil => 0,
+        Cons(p, rest) => (match p {
+            Into(r) => r.save_rank(),
+            Slot(_, r, _) => r.save_rank(),
+            Saving(n) => n,
+            CallSlots(code) => (match gpr_at(code.div(16)) { None => 0, Some(r) => r.save_rank() })
+                .max(match gpr_at(code.mod(16)) { None => 0, Some(r) => r.save_rank() }),
+            _ => 0,
+        }).max(places_saves_used(rest)),
+    }
+}
+
+record LoopPlanned { top: Top, used_saves: Nat }
+
+fn plan_loop_at_used(cx: PlanCx, walk: PlanCx → Top → Option<Top>, ready: Top, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>,
+    k: Reads(), ps: Nat, spill_inner: Bool) → Option<LoopPlanned> {
     let ins = typed_ids(inputs);
     let live = reads_forget(k, cx.pinned);
     let kept_avail = kept_pool(cx.saves).drop(ps);
     let clobbered = plan_pool() ++ kept_pool(ps);
-    match ready.park_loop_live(cx.saves, ps, ins, clobbered, kept_avail, live, cx.store_bases, cx.park_eager) {
+    match ready.park_loop_live(cx.saves, ps, ins, cx.pinned, clobbered, kept_avail, live, cx.store_bases, cx.park_eager) {
         None => None,
         Some(parked) => match parked.save_live_outside(cx.saves, clobbered, kept_avail, live) {
             None => None,
@@ -1705,9 +1742,13 @@ fn plan_loop_at(cx: PlanCx, walk: PlanCx → Top → Option<Top>, ready: Top, in
                                 };
                                 match body_places {
                                     None => None,
-                                    Some(bp) => input_file(word_ports(typed_ids(outputs)), os).map(λ (out: File) =>
-                                        Top(saved.places ++ prefix ++ into_all(rs) ++ into_all(os) ++ bp,
-                                            loop_keep_file(saved.file, out, kept_order().drop(use_ps)), saved.frame)),
+                                    Some(bp) => input_file(word_ports(typed_ids(outputs)), os).map(λ (out: File) => {
+                                        let loop_ps = into_all(rs) ++ into_all(os) ++ bp;
+                                        LoopPlanned(
+                                            Top(saved.places ++ prefix ++ loop_ps,
+                                                loop_keep_file(saved.file, out, kept_order().drop(use_ps)), saved.frame),
+                                            places_saves_used(loop_ps))
+                                    }),
                                 }
                             },
                         },
@@ -1718,30 +1759,25 @@ fn plan_loop_at(cx: PlanCx, walk: PlanCx → Top → Option<Top>, ready: Top, in
     }
 }
 
-fn plan_loop_sweep(cx: PlanCx, walk: PlanCx → Top → Option<Top>, ready: Top, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>,
-    k: Reads(), ps, fuel: Nat) → Option<Top> {
-    match plan_loop_at(cx, walk, ready, inputs, parameters, inner, outputs, k, ps, False) {
-        Some(done) => Some(done),
-        None => match fuel {
-            Zero => None,
-            Succ(more) => plan_loop_sweep(cx, walk, ready, inputs, parameters, inner, outputs, k, ps + 1, more),
-        },
-    }
-}
-
 fn top_loop_smart(cx: PlanCx, walk: PlanCx → Top → Option<Top>, st: Top, inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>,
     k: Reads()) → Option<Top> {
     shared<List<Nat>, Option<Top>>(typed_ids(inputs), λ (ins: List<Nat>) => match st.reload_all(cx, ins, ins, plan_after(k, ins), Nil) {
         None => None,
         Some(ready) => {
             let live = reads_forget(k, cx.pinned);
-            let min_ps = match any_live_in_regs(ready.file, ready.frame, full_pool(cx.saves), live) {
-                False => cx.saves,
-                True => match parameters.len().leb(9) { True => 0, False => (parameters.len() - 9).min(cx.saves) },
+            let try_reg: Option<LoopPlanned> = match inner.branch_count().leb(6) {
+                True => plan_loop_at_used(cx, walk, ready, inputs, parameters, inner, outputs, k, cx.saves, False),
+                False => None,
             };
-            match plan_loop_sweep(cx, walk, ready, inputs, parameters, inner, outputs, k, min_ps, cx.saves - min_ps) {
-                Some(done) => Some(done),
-                None => plan_loop_at(cx, walk, ready, inputs, parameters, inner, outputs, k, cx.saves, True),
+            match try_reg {
+                None => plan_loop_at_used(cx, walk, ready, inputs, parameters, inner, outputs, k, cx.saves, True).map(λ (lp: LoopPlanned) => lp.top),
+                Some(full) => match any_live_in_regs(ready.file, ready.frame, full_pool(cx.saves), live) && !cx.saves.leb(full.used_saves) {
+                    False => Some(full.top),
+                    True => match plan_loop_at_used(cx, walk, ready, inputs, parameters, inner, outputs, k, full.used_saves, False) {
+                        Some(tight) => Some(tight.top),
+                        None => Some(full.top),
+                    },
+                },
             }
         },
     })
@@ -1785,9 +1821,13 @@ fn plan_top(cx: PlanCx, st: Top, b: Body, k: Reads()) → Option<Top> {
         Branch(condition, yes, no) => match plan_cmov_top(cx, st, condition, yes, no, k) {
             Some(done) => Some(done),
             None => match top_branch(cx, λ (acx: PlanCx) (t: Top) => plan_top(acx, t, yes, k),
-                    λ (acx: PlanCx) (t: Top) => plan_top(acx, t, no, k), st, condition, k, plan_after(k, plan_reads(b))) {
+                    λ (acx: PlanCx) (t: Top) => plan_top(acx, t, no, k), st, condition, k,
+                    plan_after(k, plan_reads(Branch(condition, yes, no))), (yes.branch_count() + no.branch_count()).leb(3)) {
                 Some(done) => Some(done),
-                None => top_whole(cx, st, b, k),
+                None => match (yes.branch_count() + no.branch_count()).leb(6) {
+                    True => top_whole(cx, st, Branch(condition, yes, no), k),
+                    False => None,
+                },
             },
         },
         Call(_, _, _) => top_whole(cx, st, b, k),
@@ -1807,22 +1847,6 @@ fn shift_slots(ps: List<Place>, base: Nat) → List<Place> {
 
 // ---------------------------------------------------------------------------
 // Routines
-
-// The callee-saved registers a body's places use: the first `n` of
-// `kept_order`, `n` the highest rank among them.
-fn places_saves_used(ps: List<Place>) → Nat {
-    match ps {
-        Nil => 0,
-        Cons(p, rest) => (match p {
-            Into(r) => r.save_rank(),
-            Slot(_, r, _) => r.save_rank(),
-            Saving(n) => n,
-            CallSlots(code) => (match gpr_at(code.div(16)) { None => 0, Some(r) => r.save_rank() })
-                .max(match gpr_at(code.mod(16)) { None => 0, Some(r) => r.save_rank() }),
-            _ => 0,
-        }).max(places_saves_used(rest)),
-    }
-}
 
 // The most registers one of the body's calls saves.
 fn places_spills_used(ps: List<Place>) → Nat {

@@ -33,7 +33,7 @@ const STRETCH: usize = 32;
 
 /// Seq parts a routine's body is stated in, at most this many
 /// instructions each: past it, a part is its own statement.
-pub(super) const PART: usize = 24;
+pub(super) const PART: usize = 16;
 
 /// Beyond this many instructions, stage placement separately from replay.
 /// Heather can also request sharing for a shorter word patch.
@@ -100,6 +100,7 @@ pub(super) struct Parts { pub saves: u64, pub slots: u64, pub spare: u64, pub sh
 pub(super) struct Staging {
     pub routines: Vec<(String, String, String)>,
     pub inputs: Vec<Option<(String, Bd, String)>>,
+    pub preps: Vec<Option<(String, Bd, String)>>,
     pub mids: Vec<Option<(String, Bd, String)>>,
     pub emits: Vec<Emit>,
     pub parts: Vec<Option<Parts>>,
@@ -456,7 +457,13 @@ impl Staging {
             let proof = if input.is_some() {
                 if !spec {
                     if self.mids[k].is_some() {
-                        text.push_str(&format!("theorem {p}_replay_core_{k}(): owned_plans::replay_core({p}_input_{k}(), {p}_merge(), {plan}) = Some({p}_mid_{k}()) {{ refl }}\n"));
+                        if self.preps[k].is_some() {
+                            text.push_str(&format!("theorem {p}_replay_prep_{k}(): owned_plans::prep_words({p}_input_{k}(), {p}_merge()) = {p}_prep_{k}() {{ refl }}\n"));
+                            text.push_str(&format!("theorem {p}_replay_run_{k}(): bytes_level_replay::replay_routine(owned_plans::owned_rules(), {p}_prep_{k}(), {plan}) = Some({p}_mid_{k}()) {{ refl }}\n"));
+                            text.push_str(&format!("theorem {p}_replay_core_{k}(): owned_plans::replay_core({p}_input_{k}(), {p}_merge(), {plan}) = Some({p}_mid_{k}()) {{ replay_core_of({p}_input_{k}(), {p}_merge(), {plan}, {p}_prep_{k}(), {p}_mid_{k}(), {p}_replay_prep_{k}(), {p}_replay_run_{k}()) }}\n"));
+                        } else {
+                            text.push_str(&format!("theorem {p}_replay_core_{k}(): owned_plans::replay_core({p}_input_{k}(), {p}_merge(), {plan}) = Some({p}_mid_{k}()) {{ refl }}\n"));
+                        }
                         text.push_str(&format!("theorem {p}_replay_post_{k}(): owned_plans::post_words({p}_mid_{k}(), {p}_merge()) = {p}_r{k}() {{ refl }}\n"));
                         text.push_str(&format!("theorem {p}_replay_{k}(): owned_plans::replay_words({p}_input_{k}(), {p}_merge(), {plan}) = Some({p}_r{k}()) {{ replay_words_of({p}_input_{k}(), {p}_merge(), {plan}, {p}_mid_{k}(), {p}_r{k}(), {p}_replay_core_{k}(), {p}_replay_post_{k}()) }}\n"));
                     } else {
@@ -514,6 +521,14 @@ pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budg
             let (body, defs) = define_body(&input_prefix, k, tree);
             t.push_str(&defs);
             t.push_str(&format!("fn {p}_input_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
+        }
+    }
+    let prep_prefix = format!("{p}_prep");
+    for (k, prep) in s.preps.iter().enumerate() {
+        if let Some((params, tree, results)) = prep {
+            let (body, defs) = define_body(&prep_prefix, k, tree);
+            t.push_str(&defs);
+            t.push_str(&format!("fn {p}_prep_{k}() → bytes_level::Routine {{ bytes_level::Routine({params}, {body}(), {results}) }}\n"));
         }
     }
     let mid_prefix = format!("{p}_mid");

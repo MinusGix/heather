@@ -325,15 +325,18 @@ fn Body::feeds_back(self body: Body, ps: List<Typed>, source, output: Nat) → B
 
 fn BackCopy() → Type { Nat → Nat → Bool }
 
+fn const_reusable(v: Nat) → Bool { !v.leb(4294967295) && v.leb(18446744071562067967) }
+
 fn choose_edit(instr: Instr, table: List<Rule>, choices: Tables, live: Live, known: Known, back: BackCopy()) → Edit {
+    let recent = Known(known.facts.take(12), None);
     match instr {
         Compute(node) => {
             let cheap = match node {
-                Const(w, _, v) => match w.same(64) && !v.leb(4294967295) {
-                    True => Cons(Drop, reuse_edits(known, node)),
+                Const(w, _, v) => match w.same(64) && const_reusable(v) {
+                    True => Cons(Drop, reuse_edits(recent, node)),
                     False => [Drop],
                 },
-                _ => Cons(Drop, Cons(Fold, reuse_edits(known, node))),
+                _ => Cons(Drop, Cons(Fold, reuse_edits(recent, node))),
             };
             let edit = first_accepted(instr, table, live, known, cheap);
             match edit {
@@ -390,19 +393,121 @@ fn defining(facts: List<Node>, id: Nat) → Option<Node> {
     }
 }
 
+fn find_bit_cmp(facts: List<Node>, k: Known, l, r: Nat, taken: Bool) → Option<Nat> {
+    match facts {
+        Nil => None,
+        Cons(n, rest) => match n {
+            UnsignedLessThan(w, bit, x, y) => match w.same(64) && (x.same(l) && y.same(r)) {
+                True => match k.bit(bit) {
+                    Some(b) => match b.same(taken) { True => Some(bit), False => find_bit_cmp(rest, k, l, r, taken) },
+                    None => find_bit_cmp(rest, k, l, r, taken),
+                },
+                False => find_bit_cmp(rest, k, l, r, taken),
+            },
+            _ => find_bit_cmp(rest, k, l, r, taken),
+        },
+    }
+}
+
+fn find_bit_ne(facts: List<Node>, k: Known, l, r: Nat) → Option<Nat> {
+    match facts {
+        Nil => None,
+        Cons(n, rest) => match n {
+            Equal(w, bit, x, y) => match w.same(64) && (x.same(l) && y.same(r)) {
+                True => match k.bit(bit) {
+                    Some(b) => match b { False => Some(bit), True => find_bit_ne(rest, k, l, r) },
+                    None => find_bit_ne(rest, k, l, r),
+                },
+                False => find_bit_ne(rest, k, l, r),
+            },
+            _ => find_bit_ne(rest, k, l, r),
+        },
+    }
+}
+
+fn find_shr_of(facts: List<Node>, src, sh: Nat) → Option<Nat> {
+    match facts {
+        Nil => None,
+        Cons(n, rest) => match n {
+            LogicalShiftRight(w, out, s, k) => match w.same(64) && (s.same(src) && k.same(sh)) {
+                True => Some(out),
+                False => find_shr_of(rest, src, sh),
+            },
+            _ => find_shr_of(rest, src, sh),
+        },
+    }
+}
+
+fn decide_shl_room(k: Known, cond, lhs, rhs, node_id, base, sh: Nat, add_off: Option<Pair<Nat, Nat>>) → Option<Decision> {
+    match sh.leb(63) {
+        False => None,
+        True => find_shr_of(k.facts, rhs, sh).and_then(λ num_nodes =>
+            find_bit_cmp(k.facts, k, node_id, num_nodes, True).and_then(λ lt_bit => match add_off {
+                None => Some(Decision(True, [Inference(53, [node_id, rhs, sh, lt_bit, num_nodes, cond, base])])),
+                Some(kv) => match (kv.snd + 1).leb(Nat::pow(2, sh)) {
+                    False => None,
+                    True => Some(Decision(True, [Inference(54, [node_id, rhs, sh, kv.snd, lt_bit, num_nodes, cond, lhs, base, kv.fst])])),
+                },
+            })),
+    }
+}
+
+fn decide_order_below(k: Known, node: Node) → Option<Decision> {
+    match node {
+        UnsignedLessThan(w, cond, lhs, rhs) => match w.same(64) {
+            False => None,
+            True => match find_bit_cmp(k.facts, k, rhs, lhs, False).and_then(λ lb =>
+                    find_bit_ne(k.facts, k, lhs, rhs).map(λ nb =>
+                        Decision(True, [Inference(55, [lhs, rhs, lb, nb, cond])]))) {
+                Some(d) => Some(d),
+                None => match defining(k.facts, lhs) {
+                    Some(ShiftLeft(sw, _, node_id, sh)) => match sw.same(64) {
+                        True => decide_shl_room(k, cond, lhs, rhs, node_id, lhs, sh, None),
+                        False => None,
+                    },
+                    Some(Add(aw, _, base, k_id)) => match aw.same(64) {
+                        False => None,
+                        True => match const_of(k.facts, k_id) {
+                            None => None,
+                            Some(c) => match c.width.same(64) {
+                                False => None,
+                                True => match defining(k.facts, base) {
+                                    Some(ShiftLeft(sw, _, node_id, sh)) => match sw.same(64) {
+                                        True => decide_shl_room(k, cond, lhs, rhs, node_id, base, sh, Some(Pair(k_id, c.value))),
+                                        False => None,
+                                    },
+                                    _ => None,
+                                },
+                            },
+                        },
+                    },
+                    _ => None,
+                },
+            },
+        },
+        _ => None,
+    }
+}
+
 fn Known::decision(self k: Known, choices: Tables, condition: Nat) → Option<Decision> {
     match k.bit(condition) {
         Some(bit) => Some(Decision(bit, [])),
-        None => defining(k.facts, condition).and_then(λ node => match choices.rewriting_at(node) {
-            Nil => None,
-            Cons(m, rest) => match open_comparison(node, k.facts, choices) {
-                True => None,
-                False => {
-                    let b = infer_bounds(choices, k.facts);
-                    decided_among(Cons(m, rest), node, b.had).and_then(λ found => found.bit().map(λ bit =>
-                        Decision(bit, supporting_steps(b.reasons, found.needs, [Inference(found.place, found.numbers)]))))
+        None => defining(k.facts, condition).and_then(λ node => {
+            let from_rules: Option<Decision> = match choices.rewriting_at(node) {
+                Nil => None,
+                Cons(m, rest) => match open_comparison(node, k.facts, choices) {
+                    True => None,
+                    False => {
+                        let b = infer_bounds(choices, k.facts);
+                        decided_among(Cons(m, rest), node, b.had).and_then(λ found => found.bit().map(λ bit =>
+                            Decision(bit, supporting_steps(b.reasons, found.needs, [Inference(found.place, found.numbers)]))))
+                    },
                 },
-            },
+            };
+            match from_rules {
+                Some(d) => Some(d),
+                None => decide_order_below(k, node),
+            }
         }),
     }
 }

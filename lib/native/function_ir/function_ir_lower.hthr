@@ -1949,9 +1949,55 @@ fn File::cleared(self file: File, low: LowByteGpr) → File {
     file.write(low_byte_gpr(low), None)
 }
 
+fn cmp_right_instr(op: CompareOp, left: Gpr, right: CmpRight) → Instruction {
+    match op {
+        Same => match right {
+            RightImm8(imm) => match imm.eq_bit(BitVec::zero()) {
+                True => TestRR(left, left),
+                False => right.compare(left),
+            },
+            _ => right.compare(left),
+        },
+        _ => right.compare(left),
+    }
+}
+
+theorem cmp_test_self_zero(x: BitVec(64)): is_zero_bits(64, x.band(x)) = x.eq_bit(BitVec::zero()) {
+    j(sym(BitVec::band_self(64, x)), λ y _ => is_zero_bits(64, y) = x.eq_bit(BitVec::zero()),
+        match eq: x.eq_bit(BitVec::zero()) {
+            True => j(sym(BitVec::eq_of_eq_bit(64, x, BitVec::zero(), eq)), λ y _ => is_zero_bits(64, y) = True, zero_bits_zero(64)),
+            False => match z: is_zero_bits(64, x) {
+                False => refl,
+                True => absurd(trans(sym(eq), j(sym(zero_of_zero_bits(64, x, z)), λ y _ => y.eq_bit(BitVec::zero()) = True, refl))),
+            },
+        })
+}
+
+theorem cmp_right_executes<M>(op: CompareOp, left: Gpr, right: CmpRight, s: MachineState<M>):
+    execute_normal(decoded_canonical(cmp_right_instr(op, left, right)), s).gprs = s.gprs ∧
+    op.flag(execute_normal(decoded_canonical(cmp_right_instr(op, left, right)), s).flags) =
+        op.flag(sub_flags(read_gpr(left, s.gprs), right.read(s.gprs)))
+{
+    match op {
+        Below => match right { RightRegister(_) => ⟨refl, refl⟩, RightImm8(_) => ⟨refl, refl⟩, RightImm32(_) => ⟨refl, refl⟩ },
+        Less => match right { RightRegister(_) => ⟨refl, refl⟩, RightImm8(_) => ⟨refl, refl⟩, RightImm32(_) => ⟨refl, refl⟩ },
+        Same => match right {
+            RightRegister(_) => ⟨refl, refl⟩,
+            RightImm32(_) => ⟨refl, refl⟩,
+            RightImm8(imm) => match eq: imm.eq_bit(BitVec::zero()) {
+                False => ⟨refl, refl⟩,
+                True => ⟨refl, j(sym(BitVec::eq_of_eq_bit(8, imm, BitVec::zero(), eq)),
+                    λ b _ => is_zero_bits(64, read_gpr(left, s.gprs).band(read_gpr(left, s.gprs))) =
+                        Same.flag(sub_flags(read_gpr(left, s.gprs), b.sign_extend(56))),
+                    trans(cmp_test_self_zero(read_gpr(left, s.gprs)), sym(Same.flag_sub(read_gpr(left, s.gprs), BitVec::zero()))))⟩,
+            },
+        },
+    }
+}
+
 fn File::compare_found(self file: File, op: CompareOp, low: LowByteGpr, output, left, right: Nat,
     first: Option<Found(file.cleared(low), Held(left, Word))>,
-    second: Option<Found(file.cleared(low), Held(right, Word))>) → Option<Lowered>
+    second: Option<RightAt(file.cleared(low), right)>) → Option<Lowered>
 {
     match first {
         None => None,
@@ -1959,7 +2005,7 @@ fn File::compare_found(self file: File, op: CompareOp, low: LowByteGpr, output, 
             None => None,
             Some(b) => Some(Lowered(
                 [XorRR(low_byte_gpr(low), low_byte_gpr(low)),
-                 CmpRR(a.register, b.register),
+                 cmp_right_instr(op, a.register, b.right),
                  op.instruction(low)],
                 file.cleared(low).write(low_byte_gpr(low), Some(Held(output, Bit))).know(Compared(output, op, left, right)))),
         },
@@ -1973,14 +2019,14 @@ fn File::compare_found(self file: File, op: CompareOp, low: LowByteGpr, output, 
 // longer code, so `compare_with` takes it only where the XOR form has none.
 fn File::compare_over(self file: File, op: CompareOp, low: LowByteGpr, output, left, right: Nat,
     first: Option<Found(file, Held(left, Word))>,
-    second: Option<Found(file, Held(right, Word))>) → Option<Lowered>
+    second: Option<RightAt(file, right)>) → Option<Lowered>
 {
     match first {
         None => None,
         Some(a) => match second {
             None => None,
             Some(b) => Some(Lowered(
-                [CmpRR(a.register, b.register),
+                [cmp_right_instr(op, a.register, b.right),
                  MovRI32(low_byte_gpr(low), BitVec::zero()),
                  op.instruction(low)],
                 file.cleared(low).write(low_byte_gpr(low), Some(Held(output, Bit))).know(Compared(output, op, left, right)))),
@@ -1995,10 +2041,10 @@ fn File::compare_with(self file: File, op: CompareOp, output, left, right: Nat,
         None => None,
         Some(byte) => match file.compare_found(op, byte, output, left, right,
             file.cleared(byte).find(Held(left, Word)),
-            file.cleared(byte).find(Held(right, Word))) {
+            file.cleared(byte).cmp_right(right)) {
             Some(lowered) => Some(lowered),
             None => file.compare_over(op, byte, output, left, right,
-                file.find(Held(left, Word)), file.find(Held(right, Word))),
+                file.find(Held(left, Word)), file.cmp_right(right)),
         },
     }
 }
@@ -2028,7 +2074,7 @@ theorem compare_written(values: Valuation(), op: CompareOp, output, left, right:
 theorem File::compare_found_keeps<M>(self file: File, values: Valuation(), op: CompareOp,
     low: LowByteGpr, output, left, right: Nat,
     first: Option<Found(file.cleared(low), Held(left, Word))>,
-    second: Option<Found(file.cleared(low), Held(right, Word))>):
+    second: Option<RightAt(file.cleared(low), right)>):
     MayKeep<M>(values, file, op.Holds(values, output, left, right),
         file.compare_found(op, low, output, left, right, first, second))
 {
@@ -2039,31 +2085,39 @@ theorem File::compare_found_keeps<M>(self file: File, values: Valuation(), op: C
             Some(b) => λ s represents holds => {
                 let register = low_byte_gpr(low);
                 let zeroing = execute_normal(decoded_canonical(XorRR(register, register)), s);
-                let compared = execute_normal(decoded_canonical(CmpRR(a.register, b.register)), zeroing);
+                let compared = execute_normal(decoded_canonical(cmp_right_instr(op, a.register, b.right)), zeroing);
+                let cmp_ef = cmp_right_executes<M>(op, a.register, b.right, zeroing);
                 let zeroed: file.cleared(low).Represents(values, zeroing.gprs) =
                     file.represents_write(values, s.gprs, register, None,
                         read_gpr(register, s.gprs).bxor(read_gpr(register, s.gprs)),
                         represents, trivial);
-                j(sym(op.executes<M>(low, compared)),
-                    λ gprs _ => file.cleared(low).write(register, Some(Held(output, Bit))).know(Compared(output, op, left, right)).Represents(values, gprs),
-                    file.cleared(low).write(register, Some(Held(output, Bit))).represents_know(values,
-                        write_gpr(register, condition_byte(op.flag(compared.flags)).concat(read_gpr(register, zeroing.gprs).drop_low(8, 56)), zeroing.gprs),
-                        Compared(output, op, left, right),
-                        file.cleared(low).represents_write(values, zeroing.gprs, register,
-                            Some(Held(output, Bit)),
-                            condition_byte(op.flag(compared.flags)).concat(
-                                read_gpr(register, zeroing.gprs).drop_low(8, 56)),
-                            zeroed,
+                let written: (values(1, output).zero_extend(63) =
+                        condition_byte(op.flag(compared.flags)).concat(read_gpr(register, compared.gprs).drop_low(8, 56))) =
+                    j(sym(cmp_ef.left), λ g _ => values(1, output).zero_extend(63) =
+                            condition_byte(op.flag(compared.flags)).concat(read_gpr(register, g).drop_low(8, 56)),
+                        j(sym(cmp_ef.right), λ fl _ => values(1, output).zero_extend(63) =
+                                condition_byte(fl).concat(read_gpr(register, zeroing.gprs).drop_low(8, 56)),
                             compare_written(values, op, output, left, right,
                                 read_gpr(a.register, zeroing.gprs),
-                                read_gpr(b.register, zeroing.gprs),
+                                b.right.read(zeroing.gprs),
                                 read_gpr(register, zeroing.gprs), holds,
                                 a.at.rep(values, zeroing.gprs, zeroed),
-                                b.at.rep(values, zeroing.gprs, zeroed),
+                                b.rep(values, zeroing.gprs, zeroed),
                                 trans(read_gpr_after_write(register,
                                         read_gpr(register, s.gprs).bxor(read_gpr(register, s.gprs)),
                                         s.gprs),
-                                    BitVec::xor_self(64, read_gpr(register, s.gprs))))), holds))
+                                    BitVec::xor_self(64, read_gpr(register, s.gprs))))));
+                j(sym(op.executes<M>(low, compared)),
+                    λ gprs _ => file.cleared(low).write(register, Some(Held(output, Bit))).know(Compared(output, op, left, right)).Represents(values, gprs),
+                    file.cleared(low).write(register, Some(Held(output, Bit))).represents_know(values,
+                        write_gpr(register, condition_byte(op.flag(compared.flags)).concat(read_gpr(register, compared.gprs).drop_low(8, 56)), compared.gprs),
+                        Compared(output, op, left, right),
+                        file.cleared(low).represents_write(values, compared.gprs, register,
+                            Some(Held(output, Bit)),
+                            condition_byte(op.flag(compared.flags)).concat(
+                                read_gpr(register, compared.gprs).drop_low(8, 56)),
+                            j(sym(cmp_ef.left), λ g _ => file.cleared(low).Represents(values, g), zeroed),
+                            written), holds))
             },
         },
     }
@@ -2072,7 +2126,7 @@ theorem File::compare_found_keeps<M>(self file: File, values: Valuation(), op: C
 theorem File::compare_over_keeps<M>(self file: File, values: Valuation(), op: CompareOp,
     low: LowByteGpr, output, left, right: Nat,
     first: Option<Found(file, Held(left, Word))>,
-    second: Option<Found(file, Held(right, Word))>):
+    second: Option<RightAt(file, right)>):
     MayKeep<M>(values, file, op.Holds(values, output, left, right),
         file.compare_over(op, low, output, left, right, first, second))
 {
@@ -2082,10 +2136,23 @@ theorem File::compare_over_keeps<M>(self file: File, values: Valuation(), op: Co
             None => trivial,
             Some(b) => λ s represents holds => {
                 let register = low_byte_gpr(low);
-                let compared = execute_normal(decoded_canonical(CmpRR(a.register, b.register)), s);
+                let compared = execute_normal(decoded_canonical(cmp_right_instr(op, a.register, b.right)), s);
+                let cmp_ef = cmp_right_executes<M>(op, a.register, b.right, s);
                 let zeroing = execute_normal(decoded_canonical(MovRI32(register, BitVec::zero())), compared);
                 let zeroed: file.cleared(low).Represents(values, zeroing.gprs) =
-                    file.represents_write(values, s.gprs, register, None, BitVec::zero(n := 32).zero_extend(32), represents, trivial);
+                    j(sym(cmp_ef.left), λ g _ => file.cleared(low).Represents(values, write_gpr(register, BitVec::zero(n := 32).zero_extend(32), g)),
+                        file.represents_write(values, s.gprs, register, None, BitVec::zero(n := 32).zero_extend(32), represents, trivial));
+                let written: (values(1, output).zero_extend(63) =
+                        condition_byte(op.flag(zeroing.flags)).concat(read_gpr(register, zeroing.gprs).drop_low(8, 56))) =
+                    j(sym(cmp_ef.right), λ fl _ => values(1, output).zero_extend(63) =
+                            condition_byte(fl).concat(read_gpr(register, zeroing.gprs).drop_low(8, 56)),
+                        compare_written(values, op, output, left, right,
+                            read_gpr(a.register, s.gprs),
+                            b.right.read(s.gprs),
+                            read_gpr(register, zeroing.gprs), holds,
+                            a.at.rep(values, s.gprs, represents),
+                            b.rep(values, s.gprs, represents),
+                            read_gpr_after_write(register, BitVec::zero(n := 32).zero_extend(32), compared.gprs)));
                 j(sym(op.executes<M>(low, zeroing)),
                     λ gprs _ => file.cleared(low).write(register, Some(Held(output, Bit))).know(Compared(output, op, left, right)).Represents(values, gprs),
                     file.cleared(low).write(register, Some(Held(output, Bit))).represents_know(values,
@@ -2095,14 +2162,7 @@ theorem File::compare_over_keeps<M>(self file: File, values: Valuation(), op: Co
                             Some(Held(output, Bit)),
                             condition_byte(op.flag(zeroing.flags)).concat(
                                 read_gpr(register, zeroing.gprs).drop_low(8, 56)),
-                            zeroed,
-                            compare_written(values, op, output, left, right,
-                                read_gpr(a.register, s.gprs),
-                                read_gpr(b.register, s.gprs),
-                                read_gpr(register, zeroing.gprs), holds,
-                                a.at.rep(values, s.gprs, represents),
-                                b.at.rep(values, s.gprs, represents),
-                                read_gpr_after_write(register, BitVec::zero(n := 32).zero_extend(32), s.gprs))), holds))
+                            zeroed, written), holds))
             },
         },
     }
@@ -2118,18 +2178,18 @@ theorem File::compare_with_keeps<M>(self file: File, values: Valuation(), op: Co
         None => trivial,
         Some(byte) => (match file.compare_found(op, byte, output, left, right,
                 file.cleared(byte).find(Held(left, Word)),
-                file.cleared(byte).find(Held(right, Word))) as λ found => MayKeep<M>(values, file, facts, found) →
+                file.cleared(byte).cmp_right(right)) as λ found => MayKeep<M>(values, file, facts, found) →
             MayKeep<M>(values, file, facts, match found {
                 Some(lowered) => Some(lowered),
                 None => file.compare_over(op, byte, output, left, right,
-                    file.find(Held(left, Word)), file.find(Held(right, Word))),
+                    file.find(Held(left, Word)), file.cmp_right(right)),
             }) {
             Some(_) => λ keeps => keeps,
             None => λ _ => file.compare_over_keeps<M>(values, op, byte, output, left, right,
-                file.find(Held(left, Word)), file.find(Held(right, Word))),
+                file.find(Held(left, Word)), file.cmp_right(right)),
         })(file.compare_found_keeps<M>(values, op, byte, output, left, right,
             file.cleared(byte).find(Held(left, Word)),
-            file.cleared(byte).find(Held(right, Word)))),
+            file.cleared(byte).cmp_right(right))),
     }
 }
 

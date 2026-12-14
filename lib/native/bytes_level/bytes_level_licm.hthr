@@ -1,0 +1,1436 @@
+// Loop-invariant 64-bit constant hoisting (LICM) for the bytes level:
+// hoists large 64-bit constants (`Const(64, id, v)` outside signed 32-bit
+// immediate range, which otherwise lower to 10-byte `movabs` inside the loop)
+// out of `Body::Loop` into a preheader `Const` + extra loop-carried parameter,
+// rewriting each occurrence inside the pass to `Move(64, id, param_id)`.
+//
+// Only hoists when `parameters.len() <= 11` (leaving at least 3 scratch
+// registers in the 15-register pool so hoisting never induces inner-loop
+// spills).
+//
+// Proves exact `RunsSame` (identical `Answer` at every fuel) with zero axioms,
+// reusing `LocalsExcept` / `ConfigExcept` / `CallsAlike` from
+// `bytes_level_loop_dead`.
+import bytes_level::{run, loop_run, loop_pass, loop_later};
+import bytes_level_agree;
+import bytes_level_renames;
+import bytes_level_loop_dead;
+import bytes_memory;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+import linux_calls;
+import linux_world;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import pair;
+
+// ---------------------------------------------------------------------------
+// Hoistable large 64-bit constants & fresh ID bounds
+
+fn is_large_const(v: Nat) → Bool {
+    !v.leb(2147483647) && (!18446744071562067968.leb(v) && v.leb(18446744073709551615))
+}
+
+fn max_typed_ids(xs: List<Typed>) → Nat {
+    match xs { Nil => 0, Cons(x, rest) => x.id.max(max_typed_ids(rest)) }
+}
+
+fn max_nat_xs(xs: List<Nat>) → Nat {
+    match xs { Nil => 0, Cons(x, rest) => x.max(max_nat_xs(rest)) }
+}
+
+fn max_instr_id(i: Instr) → Nat {
+    match i {
+        Compute(n) => node_output(n).id.max(max_nat_xs(function_ir_eval::Node::reads(n))),
+        Load(_, _, o, p) => o.max(p),
+        Store(_, _, p, v) => p.max(v),
+        LoadRef(o, p) => o.max(p),
+        StoreRef(p, v) => p.max(v),
+        Offset(o, p, a) => o.max(p.max(a)),
+        Copy(t, s, l) => t.max(s.max(l)),
+        Alloc(o, l, f) => o.max(l.max(f)),
+    }
+}
+
+fn max_instrs_id(xs: List<Instr>) → Nat {
+    match xs { Nil => 0, Cons(i, rest) => max_instr_id(i).max(max_instrs_id(rest)) }
+}
+
+fn max_body_id(b: Body) → Nat {
+    match b {
+        Leaf(xs) => max_instrs_id(xs),
+        Seq(a, c) => max_body_id(a).max(max_body_id(c)),
+        Branch(c, yes, no) => c.max(max_body_id(yes).max(max_body_id(no))),
+        Call(_, args, outs) => max_typed_ids(args).max(max_typed_ids(outs)),
+        Loop(ins, ps, inner, outs) => max_typed_ids(ins).max(max_typed_ids(ps).max(max_body_id(inner).max(max_typed_ids(outs)))),
+        Sys(call) => match call {
+            Read(fd, buf, len, out) => fd.max(buf.max(len.max(out))),
+            Write(fd, buf, len, out) => fd.max(buf.max(len.max(out))),
+        },
+        Exit(s) => s,
+        Again(xs) => max_typed_ids(xs),
+        Leave(xs) => max_typed_ids(xs),
+    }
+}
+
+fn max_routine_id(r: Routine) → Nat {
+    max_typed_ids(r.parameters).max(max_body_id(r.body).max(max_typed_ids(r.results)))
+}
+
+// ---------------------------------------------------------------------------
+// Finding large 64-bit constants in a loop pass (stopping at nested loops)
+
+fn instr_large_const(i: Instr) → Option<Nat> {
+    match i {
+        Compute(node) => match node {
+            Const(w, _, v) => match w.same(64) && is_large_const(v) { True => Some(v), False => None },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn count_val_instrs(xs: List<Instr>, v: Nat) → Nat {
+    match xs {
+        Nil => 0,
+        Cons(i, rest) => (match instr_large_const(i) {
+            Some(w) => match w.same(v) { True => 1, False => 0 },
+            None => 0,
+        }) + count_val_instrs(rest, v),
+    }
+}
+
+fn count_val_body(b: Body, v: Nat) → Nat {
+    match b {
+        Leaf(xs) => count_val_instrs(xs, v),
+        Seq(a, c) => count_val_body(a, v) + count_val_body(c, v),
+        Branch(_, yes, no) => count_val_body(yes, v) + count_val_body(no, v),
+        Loop(_, _, _, _) => 0,
+        _ => 0,
+    }
+}
+
+fn collect_large_instrs(xs: List<Instr>, acc: List<Nat>) → List<Nat> {
+    match xs {
+        Nil => acc,
+        Cons(i, rest) => collect_large_instrs(rest, match instr_large_const(i) {
+            None => acc,
+            Some(v) => match nats_has(acc, v) { True => acc, False => Cons(v, acc) },
+        }),
+    }
+}
+
+fn collect_large_body(b: Body, acc: List<Nat>) → List<Nat> {
+    match b {
+        Leaf(xs) => collect_large_instrs(xs, acc),
+        Seq(a, c) => collect_large_body(c, collect_large_body(a, acc)),
+        Branch(_, yes, no) => collect_large_body(no, collect_large_body(yes, acc)),
+        Loop(_, _, _, _) => acc,
+        _ => acc,
+    }
+}
+
+fn pick_best_const(b: Body, cands: List<Nat>, best: Option<Pair<Nat, Nat>>) → Option<Pair<Nat, Nat>> {
+    match cands {
+        Nil => best,
+        Cons(v, rest) => {
+            let cnt = count_val_body(b, v);
+            let next: Option<Pair<Nat, Nat>> = match best {
+                None => Some(Pair(v, cnt)),
+                Some(cur) => match cnt.leb(cur.snd) { True => best, False => Some(Pair(v, cnt)) },
+            };
+            pick_best_const(b, rest, next)
+        },
+    }
+}
+
+fn choose_hoist_const(ps: List<Typed>, inner: Body) → Option<Nat> {
+    match ps.len().leb(11) {
+        False => None,
+        True => match pick_best_const(inner, collect_large_body(inner, Nil), None) {
+            None => None,
+            Some(best) => match (!best.snd.leb(1)) || (!best.snd.same(0) && ps.len().leb(10)) {
+                True => Some(best.fst),
+                False => None,
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Freshness & preservation checks for the hoisted parameter ID
+
+fn typed_avoids_all(xs: List<Typed>, id: Nat) → Bool {
+    match xs {
+        Nil => True,
+        Cons(x, rest) => !x.id.same(id) && typed_avoids_all(rest, id),
+    }
+}
+
+fn instr_no_write(i: Instr, id: Nat) → Bool {
+    match i {
+        Compute(n) => !node_output(n).id.same(id),
+        Load(_, _, o, _) => !o.same(id),
+        Store(_, _, _, _) => True,
+        LoadRef(_, _) => True,
+        StoreRef(_, _) => True,
+        Offset(_, _, _) => True,
+        Copy(_, _, _) => True,
+        Alloc(_, _, _) => True,
+    }
+}
+
+fn instrs_no_write(xs: List<Instr>, id: Nat) → Bool {
+    match xs {
+        Nil => True,
+        Cons(i, rest) => instr_no_write(i, id) && instrs_no_write(rest, id),
+    }
+}
+
+fn Body::no_write(self b: Body, id: Nat) → Bool {
+    match b {
+        Leaf(xs) => instrs_no_write(xs, id),
+        Seq(a, c) => a.no_write(id) && c.no_write(id),
+        Branch(_, yes, no) => yes.no_write(id) && no.no_write(id),
+        Call(_, _, outs) => typed_avoids_all(outs, id),
+        Loop(_, _, _, outs) => typed_avoids_all(outs, id),
+        Sys(call) => match call {
+            Read(_, _, _, out) => !out.same(id),
+            Write(_, _, _, out) => !out.same(id),
+        },
+        Exit(_) => True,
+        Again(_) => True,
+        Leave(_) => True,
+    }
+}
+
+fn Body::agains_len(self b: Body, n: Nat) → Bool {
+    match b {
+        Seq(_, rest) => rest.agains_len(n),
+        Branch(_, yes, no) => yes.agains_len(n) && no.agains_len(n),
+        Again(next) => next.len().same(n),
+        _ => True,
+    }
+}
+
+fn hoist_ok(ins, ps: List<Typed>, inner: Body, p_id, in_id, v: Nat, dead: List<Nat>) → Bool {
+    is_large_const(v) && (nats_has(dead, in_id) && (ins.len().same(ps.len()) && (inner.agains_len(ps.len()) && (typed_avoids_all(ps, p_id) && (inner.avoids([p_id]) && inner.no_write(p_id))))))
+}
+
+// ---------------------------------------------------------------------------
+// Rewriting the loop pass
+
+fn hoist_instr(i: Instr, p_id, v: Nat) → Instr {
+    match i {
+        Compute(node) => match node {
+            Const(w, out, c) => match w.same(64) && c.same(v) {
+                True => Compute(Move(64, out, p_id)),
+                False => i,
+            },
+            _ => i,
+        },
+        _ => i,
+    }
+}
+
+fn hoist_instrs(xs: List<Instr>, p_id, v: Nat) → List<Instr> {
+    match xs {
+        Nil => Nil,
+        Cons(i, rest) => Cons(hoist_instr(i, p_id, v), hoist_instrs(rest, p_id, v)),
+    }
+}
+
+fn hoist_inner(b: Body, p_id, v: Nat) → Body {
+    match b {
+        Leaf(xs) => Leaf(hoist_instrs(xs, p_id, v)),
+        Seq(a, c) => Seq(hoist_inner(a, p_id, v), hoist_inner(c, p_id, v)),
+        Branch(cond, yes, no) => Branch(cond, hoist_inner(yes, p_id, v), hoist_inner(no, p_id, v)),
+        Call(f, args, outs) => Call(f, args, outs),
+        Loop(ins, ps, inner, outs) => Loop(ins, ps, inner, outs),
+        Sys(call) => Sys(call),
+        Exit(s) => Exit(s),
+        Again(next) => Again(next ++ [word_id(p_id)]),
+        Leave(done) => Leave(done),
+    }
+}
+
+// Bottom-up hoisting across a body, returning the transformed body, the next
+// unused outer ID, and the list of newly created preheader IDs (`dead`).
+record Hoisted { body: Body, next_id: Nat, added: List<Nat>, count: Nat }
+
+fn hoist_body_pass(b: Body, next_id: Nat, dead: List<Nat>) → Hoisted {
+    match b {
+        Leaf(xs) => Hoisted(Leaf(xs), next_id, Nil, 0),
+        Seq(a, c) => {
+            let ha = hoist_body_pass(a, next_id, dead);
+            let hc = hoist_body_pass(c, ha.next_id, dead);
+            Hoisted(Seq(ha.body, hc.body), hc.next_id, ha.added ++ hc.added, ha.count + hc.count)
+        },
+        Branch(cond, yes, no) => {
+            let hy = hoist_body_pass(yes, next_id, dead);
+            let hn = hoist_body_pass(no, hy.next_id, dead);
+            Hoisted(Branch(cond, hy.body, hn.body), hn.next_id, hy.added ++ hn.added, hy.count + hn.count)
+        },
+        Loop(ins, ps, inner, outs) => {
+            let hi = hoist_body_pass(inner, next_id, dead);
+            let inner1 = hi.body;
+            let in_id = hi.next_id;
+            match choose_hoist_const(ps, inner1) {
+                None => Hoisted(Loop(ins, ps, inner1, outs), in_id, hi.added, hi.count),
+                Some(v) => {
+                    let p_id = in_id + 1;
+                    match hoist_ok(ins, ps, inner1, p_id, in_id, v, dead) {
+                        False => Hoisted(Loop(ins, ps, inner1, outs), in_id, hi.added, hi.count),
+                        True => {
+                            let body2 = Seq(
+                                Leaf([Compute(Const(64, in_id, v))]),
+                                Loop(ins ++ [word_id(in_id)], ps ++ [word_id(p_id)], hoist_inner(inner1, p_id, v), outs));
+                            Hoisted(body2, in_id + 2, Cons(in_id, hi.added), hi.count + 1)
+                        },
+                    }
+                },
+            }
+        },
+        _ => Hoisted(b, next_id, Nil, 0),
+    }
+}
+
+// Compute the exact list of preheader IDs that `hoist_body_pass` would allocate,
+// so the main pass checks `r.body.avoids(added) && typed_avoids(r.results, added)`.
+fn collect_hoist_ids(b: Body, next_id: Nat) → Pair<Nat, List<Nat>> {
+    match b {
+        Seq(a, c) => {
+            let pa = collect_hoist_ids(a, next_id);
+            let pc = collect_hoist_ids(c, pa.fst);
+            Pair(pc.fst, pa.snd ++ pc.snd)
+        },
+        Branch(_, yes, no) => {
+            let py = collect_hoist_ids(yes, next_id);
+            let pn = collect_hoist_ids(no, py.fst);
+            Pair(pn.fst, py.snd ++ pn.snd)
+        },
+        Loop(_, ps, inner, _) => {
+            let pi = collect_hoist_ids(inner, next_id);
+            let in_id = pi.fst;
+            // Collect conservatively: any loop with a candidate large constant
+            // gets an ID slot `in_id`.
+            match ps.len().leb(11) {
+                False => pi,
+                True => Pair(in_id + 2, Cons(in_id, Cons(in_id + 1, pi.snd))),
+            }
+        },
+        _ => Pair(next_id, Nil),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Proof of semantic preservation under `LocalsWith` / `ConfigWith`
+
+fn LocalsWith(p, v: Nat, a, b: Locals) → Type {
+    LocalsExcept([p], a, b) ∧ ((u: Nat) → b.words(u, p) = BitVec::ofNat(v, n := u))
+}
+
+fn ConfigWith(p, v: Nat, a, b: Config) → Type {
+    LocalsWith(p, v, a.locals, b.locals) ∧ (b.memory = a.memory ∧ b.io = a.io)
+}
+
+fn config_with(p, v: Nat) → Config → Config → Type { λ a b => ConfigWith(p, v, a, b) }
+
+theorem nat_same_refl(x: Nat): x.same(x) = True {
+    match x { Zero => refl, Succ(k) => nat_same_refl(k) }
+}
+
+theorem ne_of_not_same_licm(x, y: Nat, h: (!x.same(y)) = True): y ≠ x {
+    λ eq => absurd(trans(sym(h), j(sym(eq), λ z _ => (!x.same(z)) = False,
+        cong_fn(λ (b: Bool) => !b, nat_same_refl(x)))))
+}
+
+theorem word_value_nat_licm(x: BitVec(64), u: Nat): word_value(x, u) = BitVec::ofNat(x.toNat(), n := u) {
+    let unfolded: ((match Nat::equation(64, u) { Inl(e) => j(e, λ v _ => BitVec(v), x), Inr(_) => BitVec::ofNat(x.toNat(), n := u) }) =
+            BitVec::ofNat(x.toNat(), n := u)) =
+        match Nat::equation(64, u) {
+            Inl(e) => j(e, λ v e2 => j(e2, λ w _ => BitVec(w), x) = BitVec::ofNat(x.toNat(), n := v), sym(BitVec::ofNat_toNat(64, x))),
+            Inr(_) => refl,
+        };
+    unfolded
+}
+
+theorem word_value_ofNat_small(v, u: Nat, small: v.leb(18446744073709551615) = True):
+    word_value(BitVec::ofNat(v, n := 64), u) = BitVec::ofNat(v, n := u) {
+    let le: (v <= 18446744073709551615) = v.le_of_leb(18446744073709551615, small);
+    let cap: (Nat::pow(2, 64) = 18446744073709551616) = refl;
+    let lt: (v < Nat::pow(2, 64)) = omega(le, cap);
+    trans(word_value_nat_licm(BitVec::ofNat(v, n := 64), u),
+        cong_fn(λ (n: Nat) => BitVec::ofNat(n, n := u), BitVec::toNat_ofNat(64, v, lt)))
+}
+
+theorem bind_other_words_all(ps: List<Typed>, p, u: Nat):
+    (vs: List<Value>) → (l, z: Locals) → typed_avoids_all(ps, p) = True →
+    bind_values(ps, vs, l) = Some(z) → z.words(u, p) = l.words(u, p) {
+    match ps {
+        Nil => λ vs l z _ => match vs {
+            Nil => λ e => cong_fn(λ (w: Locals) => w.words(u, p), sym(Option::some_inj(l, z, e))),
+            Cons(_, _) => λ e => absurd(e),
+        },
+        Cons(q, rest) => λ vs l z av => match vs {
+            Nil => λ e => absurd(e),
+            Cons(val, more) => λ bound => {
+                let parts = Bool::and_true_parts(!q.id.same(p), typed_avoids_all(rest, p), av);
+                let ne: (p ≠ q.id) = ne_of_not_same_licm(q.id, p, parts.left);
+                let step = Option::and_then_some(l.bind(q, val), λ m => bind_values(rest, more, m), z, bound);
+                let mid = step.witness;
+                let one = step.proof.left;
+                let m_eq: (mid.words(u, p) = l.words(u, p)) = match q.kind as λ k =>
+                    (match k {
+                        WordKind => match val { Word(wd) => Some(l.set_word(q.id, word_value(wd))), Ref(_) => None },
+                        RefKind => match val { Word(_) => None, Ref(loc) => Some(l.set_ref(q.id, loc)) },
+                    }) = Some(mid) → mid.words(u, p) = l.words(u, p) {
+                    RefKind => match val as λ x => (match x { Word(_) => None, Ref(loc) => Some(l.set_ref(q.id, loc)) }) = Some(mid) → mid.words(u, p) = l.words(u, p) {
+                        Word(_) => λ e => absurd(e),
+                        Ref(loc) => λ e => cong_fn(λ (w: Locals) => w.words(u, p), sym(Option::some_inj(l.set_ref(q.id, loc), mid, e))),
+                    },
+                    WordKind => match val as λ x => (match x { Word(wd) => Some(l.set_word(q.id, word_value(wd))), Ref(_) => None }) = Some(mid) → mid.words(u, p) = l.words(u, p) {
+                        Ref(_) => λ e => absurd(e),
+                        Word(wd) => λ e => trans(cong_fn(λ (w: Locals) => w.words(u, p), sym(Option::some_inj(l.set_word(q.id, word_value(wd)), mid, e))),
+                            Valuation::set_other(l.words, q.id, word_value(wd), u, p, ne)),
+                    },
+                }(one);
+                trans(bind_other_words_all(rest, p, u, more, mid, z, parts.right, step.proof.right), m_eq)
+            },
+        },
+    }
+}
+
+theorem read_values_append_one(xs: List<Typed>, y: Typed, l: Locals):
+    read_values(xs ++ [y], l) = read_values(xs, l).and_then(λ vs => l.read(y).map(λ v => vs ++ [v])) {
+    match xs {
+        Nil => {
+            let single: Value → List<Value> = λ v => [v];
+            match l.read(y) as λ o => o.and_then(λ (v: Value) => Some(single(v))) = o.map(single) { None => refl, Some(_) => refl }
+        },
+        Cons(x, rest) => match l.read(x) {
+            None => refl,
+            Some(vx) => {
+                let ih = read_values_append_one(rest, y, l);
+                trans(cong_fn(λ (o: Option<List<Value>>) => o.and_then(λ ys => Some(Cons(vx, ys))), ih),
+                    match read_values(rest, l) as λ o =>
+                        (o.and_then(λ vs => l.read(y).map(λ v => vs ++ [v]))).and_then(λ ys => Some(Cons(vx, ys))) =
+                        (o.and_then(λ ys => Some(Cons(vx, ys)))).and_then(λ vs => l.read(y).map(λ v => vs ++ [v])) {
+                        None => refl,
+                        Some(ws) => match l.read(y) as λ oy =>
+                            (oy.map(λ v => ws ++ [v])).and_then(λ ys => Some(Cons(vx, ys))) =
+                            oy.map(λ v => Cons(vx, ws) ++ [v]) {
+                            None => refl,
+                            Some(_) => refl,
+                        },
+                    })
+            },
+        },
+    }
+}
+
+theorem bind_values_append_one(ps: List<Typed>, q: Typed):
+    (vs: List<Value>) → (val: Value) → (l: Locals) → vs.len() = ps.len() →
+    bind_values(ps ++ [q], vs ++ [val], l) = bind_values(ps, vs, l).and_then(λ m => m.bind(q, val)) {
+    match ps {
+        Nil => λ vs val l => match vs {
+            Nil => λ _ => match l.bind(q, val) as λ o => o.and_then(λ (m: Locals) => Some(m)) = o { None => refl, Some(_) => refl },
+            Cons(_, _) => λ h => absurd(h),
+        },
+        Cons(p, prest) => λ vs val l => match vs {
+            Nil => λ h => absurd(h),
+            Cons(v, vrest) => λ h => match l.bind(p, v) {
+                None => refl,
+                Some(m) => bind_values_append_one(prest, q, vrest, val, m, omega(h)),
+            },
+        },
+    }
+}
+
+theorem agains_len_turn(b: Body, n: Nat):
+    b.agains_len(n) = True → (w: Valuation()) → (t: Turn) → b.turn(w) = Some(t) → t.again = True → t.ids.len() = n {
+    match b {
+        Seq(_, rest) => agains_len_turn(rest, n),
+        Branch(c, yes, no) => λ ok w t ht hag => {
+            let p = Bool::and_true_parts(yes.agains_len(n), no.agains_len(n), ok);
+            match w(1, c).head_bit() as λ bit => (match bit { True => yes.turn(w), False => no.turn(w) }) = Some(t) → t.ids.len() = n {
+                True => λ hy => agains_len_turn(yes, n, p.left, w, t, hy, hag),
+                False => λ hn => agains_len_turn(no, n, p.right, w, t, hn, hag),
+            }(ht)
+        },
+        Again(next) => λ ok _ t ht _ => {
+            let et: (Turn(True, next) = t) = Option::some_inj(Turn(True, next), t, ht);
+            j(et, λ u _ => u.ids.len() = n, next.len().same_sound(n, ok))
+        },
+        Leave(done) => λ _ _ t ht hag => absurd(j(sym(Option::some_inj(Turn(False, done), t, ht)), λ u _ => u.again = True, hag)),
+        _ => λ _ _ _ ht _ => absurd(ht),
+    }
+}
+
+theorem instr_no_write_preserves(i: Instr, blocks: Blocks, p, u: Nat, a, z: Config,
+    ok: instr_no_write(i, p) = True, ran: i.step(blocks, a) = Some(z)):
+    z.locals.words(u, p) = a.locals.words(u, p) {
+    match i {
+        Compute(node) => {
+            let ne: (p ≠ node_output(node).id) = ne_of_not_same_licm(node_output(node).id, p, ok);
+            match d: node.pure() && node.defined(a.locals.words) {
+                False => absurd(j(d, λ b _ => (match b { False => None, True => Some(Config(Locals(node.step(a.locals.words), a.locals.refs), a.memory, a.io)) }) = Some(z), ran)),
+                True => {
+                    let eq = Option::some_inj(Config(Locals(node.step(a.locals.words), a.locals.refs), a.memory, a.io), z,
+                        j(d, λ b _ => (match b { False => None, True => Some(Config(Locals(node.step(a.locals.words), a.locals.refs), a.memory, a.io)) }) = Some(z), ran));
+                    trans(cong_fn(λ (c: Config) => c.locals.words(u, p), sym(eq)),
+                        Valuation::set_other(a.locals.words, node_output(node).id, node.value(a.locals.words), u, p, ne))
+                },
+            }
+        },
+        Load(bytes, _, output, place) => {
+            let ne: (p ≠ output) = ne_of_not_same_licm(output, p, ok);
+            let p1 = Option::and_then_some(a.locals.refs(place), λ loc => a.memory.load(loc, bytes).and_then(λ w =>
+                Some(Config(a.locals.set_word(output, word_value(w)), a.memory, a.io))), z, ran);
+            let p2 = Option::and_then_some(a.memory.load(p1.witness, bytes), λ w =>
+                Some(Config(a.locals.set_word(output, word_value(w)), a.memory, a.io)), z, p1.proof.right);
+            let eq = Option::some_inj(Config(a.locals.set_word(output, word_value(p2.witness)), a.memory, a.io), z, p2.proof.right);
+            trans(cong_fn(λ (c: Config) => c.locals.words(u, p), sym(eq)),
+                Valuation::set_other(a.locals.words, output, word_value(p2.witness), u, p, ne))
+        },
+        Store(bytes, view, place, value) => {
+            let p1 = Option::and_then_some(a.locals.refs(place), λ loc =>
+                a.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, a.locals.view(view, value)))).and_then(λ m =>
+                Some(Config(a.locals, m, a.io))), z, ran);
+            let p2 = Option::and_then_some(a.memory.put(blocks.written, p1.witness, Piece::plain(low_bytes(bytes, a.locals.view(view, value)))), λ m =>
+                Some(Config(a.locals, m, a.io)), z, p1.proof.right);
+            let eq = Option::some_inj(Config(a.locals, p2.witness, a.io), z, p2.proof.right);
+            cong_fn(λ (c: Config) => c.locals.words(u, p), sym(eq))
+        },
+        LoadRef(output, place) => {
+            let p1 = Option::and_then_some(a.locals.refs(place), λ loc => a.memory.load_ref(loc).and_then(λ r =>
+                Some(Config(a.locals.set_ref(output, r), a.memory, a.io))), z, ran);
+            let p2 = Option::and_then_some(a.memory.load_ref(p1.witness), λ r =>
+                Some(Config(a.locals.set_ref(output, r), a.memory, a.io)), z, p1.proof.right);
+            let eq = Option::some_inj(Config(a.locals.set_ref(output, p2.witness), a.memory, a.io), z, p2.proof.right);
+            cong_fn(λ (c: Config) => c.locals.words(u, p), sym(eq))
+        },
+        StoreRef(place, value) => {
+            let p1 = Option::and_then_some(a.locals.refs(place), λ loc => a.locals.refs(value).and_then(λ r =>
+                a.memory.put(blocks.written, loc, Piece::reference(r)).and_then(λ m => Some(Config(a.locals, m, a.io)))), z, ran);
+            let p2 = Option::and_then_some(a.locals.refs(value), λ r =>
+                a.memory.put(blocks.written, p1.witness, Piece::reference(r)).and_then(λ m => Some(Config(a.locals, m, a.io))), z, p1.proof.right);
+            let p3 = Option::and_then_some(a.memory.put(blocks.written, p1.witness, Piece::reference(p2.witness)), λ m =>
+                Some(Config(a.locals, m, a.io)), z, p2.proof.right);
+            let eq = Option::some_inj(Config(a.locals, p3.witness, a.io), z, p3.proof.right);
+            cong_fn(λ (c: Config) => c.locals.words(u, p), sym(eq))
+        },
+        Offset(output, place, amount) => {
+            let p1 = Option::and_then_some(a.locals.refs(place), λ loc =>
+                Some(Config(a.locals.set_ref(output, Loc(loc.block, loc.offset + a.locals.word(amount).toNat())), a.memory, a.io)), z, ran);
+            let eq = Option::some_inj(Config(a.locals.set_ref(output, Loc(p1.witness.block, p1.witness.offset + a.locals.word(amount).toNat())), a.memory, a.io), z, p1.proof.right);
+            cong_fn(λ (c: Config) => c.locals.words(u, p), sym(eq))
+        },
+        Copy(target, source, length) => {
+            let p1 = Option::and_then_some(a.locals.refs(target), λ dst => a.locals.refs(source).and_then(λ src =>
+                a.memory.copy(blocks.written, dst, src, a.locals.word(length).toNat()).and_then(λ m => Some(Config(a.locals, m, a.io)))), z, ran);
+            let p2 = Option::and_then_some(a.locals.refs(source), λ src =>
+                a.memory.copy(blocks.written, p1.witness, src, a.locals.word(length).toNat()).and_then(λ m => Some(Config(a.locals, m, a.io))), z, p1.proof.right);
+            let p3 = Option::and_then_some(a.memory.copy(blocks.written, p1.witness, p2.witness, a.locals.word(length).toNat()), λ m =>
+                Some(Config(a.locals, m, a.io)), z, p2.proof.right);
+            let eq = Option::some_inj(Config(a.locals, p3.witness, a.io), z, p3.proof.right);
+            cong_fn(λ (c: Config) => c.locals.words(u, p), sym(eq))
+        },
+        Alloc(output, length, fill) => {
+            let eq = Option::some_inj(Config(a.locals.set_ref(output, Loc(a.memory.blocks.len(), 0)), a.memory.alloc(alloc_bytes(a.locals, length, fill)), a.io), z, ran);
+            cong_fn(λ (c: Config) => c.locals.words(u, p), sym(eq))
+        },
+    }
+}
+
+theorem hoist_instr_step(i: Instr, blocks: Blocks, p, v: Nat):
+    instr_avoids(i, [p]) = True → instr_no_write(i, p) = True →
+    (a, b: Config) → ConfigWith(p, v, a, b) →
+    Related<Config>(config_with(p, v), i.step(blocks, a), hoist_instr(i, p, v).step(blocks, b)) {
+    let fallback: (ins: Instr) → (instr_avoids(ins, [p]) = True) → (instr_no_write(ins, p) = True) →
+        (a, b: Config) → ConfigWith(p, v, a, b) → Related<Config>(config_with(p, v), ins.step(blocks, a), ins.step(blocks, b)) =
+        λ ins av1 nw1 a b agree =>
+        match hs1: ins.step(blocks, a) {
+            None => match hs2: ins.step(blocks, b) {
+                None => trivial,
+                Some(_) => false_elim(j(hs1, λ o1 _ => Related<Config>(config_except([p]), o1, ins.step(blocks, b)),
+                    j(hs2, λ o2 _ => Related<Config>(config_except([p]), ins.step(blocks, a), o2),
+                        ins.step_except([p], blocks, av1, a, b, ConfigExcept(agree.left.left, agree.right.left, agree.right.right))))),
+            },
+            Some(a1) => match hs2: ins.step(blocks, b) {
+                None => false_elim(j(hs1, λ o1 _ => Related<Config>(config_except([p]), o1, ins.step(blocks, b)),
+                    j(hs2, λ o2 _ => Related<Config>(config_except([p]), ins.step(blocks, a), o2),
+                        ins.step_except([p], blocks, av1, a, b, ConfigExcept(agree.left.left, agree.right.left, agree.right.right))))),
+                Some(b1) => {
+                    let ex0 = j(hs2, λ o2 _ => Related<Config>(config_except([p]), ins.step(blocks, a), o2),
+                        ins.step_except([p], blocks, av1, a, b, ConfigExcept(agree.left.left, agree.right.left, agree.right.right)));
+                    let ex: ConfigExcept([p], a1, b1) = j(hs1, λ o1 _ => Related<Config>(config_except([p]), o1, Some(b1)), ex0);
+                    ⟨⟨ex.locals, λ u => trans(instr_no_write_preserves(ins, blocks, p, u, b, b1, nw1, hs2), agree.left.right(u))⟩, ⟨ex.memory, ex.io⟩⟩
+                },
+            },
+        };
+    match i {
+        Compute(node) => match node {
+            Const(w, out, c) => λ av1 nw1 a b agree => match hhit: w.same(64) && c.same(v) as λ hit =>
+                (w.same(64) && c.same(v) = hit) →
+                Related<Config>(config_with(p, v), Compute(Const(w, out, c)).step(blocks, a),
+                    (match hit { True => Compute(Move(64, out, p)), False => Compute(Const(w, out, c)) }).step(blocks, b)) {
+                False => λ _ => {
+                    let ne: (p ≠ out) = ne_of_not_same_licm(out, p, nw1);
+                    let ex = Compute(Const(w, out, c)).step_except([p], blocks, av1, a, b, ConfigExcept(agree.left.left, agree.right.left, agree.right.right));
+                    ⟨⟨ex.locals, λ u => trans(Valuation::set_other(b.locals.words, out, Const(w, out, c).value(b.locals.words), u, p, ne), agree.left.right(u))⟩,
+                     ⟨ex.memory, ex.io⟩⟩
+                },
+                True => λ ht => {
+                    let parts = Bool::and_true_parts(w.same(64), c.same(v), ht);
+                    let eqc: (c = v) = c.same_sound(v, parts.right);
+                    let ne: (p ≠ out) = ne_of_not_same_licm(out, p, nw1);
+                    ⟨⟨LocalsExcept(λ u id ok => match id.eq_dec(out) {
+                        Inl(_) => trans(agree.left.right(u), cong_fn(λ (n: Nat) => BitVec::ofNat(n, n := u), sym(eqc))),
+                        Inr(_) => agree.left.left.words(u, id, ok),
+                    }, agree.left.left.refs),
+                      λ u => trans(Valuation::set_other(b.locals.words, out, Move(64, out, p).value(b.locals.words), u, p, ne), agree.left.right(u))⟩,
+                     ⟨agree.right.left, agree.right.right⟩⟩
+                },
+            }(refl),
+            Move(w, out, src) => fallback(Compute(Move(w, out, src))),
+            Add(w, out, l, r) => fallback(Compute(Add(w, out, l, r))),
+            Sub(w, out, l, r) => fallback(Compute(Sub(w, out, l, r))),
+            BitAnd(w, out, l, r) => fallback(Compute(BitAnd(w, out, l, r))),
+            BitOr(w, out, l, r) => fallback(Compute(BitOr(w, out, l, r))),
+            BitXor(w, out, l, r) => fallback(Compute(BitXor(w, out, l, r))),
+            ShiftLeft(w, out, l, r) => fallback(Compute(ShiftLeft(w, out, l, r))),
+            LogicalShiftRight(w, out, l, r) => fallback(Compute(LogicalShiftRight(w, out, l, r))),
+            ArithmeticShiftRight(w, out, l, r) => fallback(Compute(ArithmeticShiftRight(w, out, l, r))),
+            UnsignedLessThan(w, out, l, r) => fallback(Compute(UnsignedLessThan(w, out, l, r))),
+            SignedLessThan(w, out, l, r) => fallback(Compute(SignedLessThan(w, out, l, r))),
+            Equal(w, out, l, r) => fallback(Compute(Equal(w, out, l, r))),
+            BufferLoad(out, b0, idx) => fallback(Compute(BufferLoad(out, b0, idx))),
+            BufferStore(out, b0, idx, val) => fallback(Compute(BufferStore(out, b0, idx, val))),
+            Resize(w, out, s, f) => fallback(Compute(Resize(w, out, s, f))),
+            SignResize(w, out, s, f) => fallback(Compute(SignResize(w, out, s, f))),
+            TableRead(w, out, b0, idx, k) => fallback(Compute(TableRead(w, out, b0, idx, k))),
+            WideLoad(w, out, b0, idx) => fallback(Compute(WideLoad(w, out, b0, idx))),
+            WideStore(w, out, b0, idx, val) => fallback(Compute(WideStore(w, out, b0, idx, val))),
+            ByteSwap(w, out, src) => fallback(Compute(ByteSwap(w, out, src))),
+            RotateRight(w, out, src, amt) => fallback(Compute(RotateRight(w, out, src, amt))),
+            Apply(w, out, op, l, r) => fallback(Compute(Apply(w, out, op, l, r))),
+        },
+        Load(n, o, r0, s) => fallback(Load(n, o, r0, s)),
+        Store(n, r0, val, s) => fallback(Store(n, r0, val, s)),
+        LoadRef(o, r0) => fallback(LoadRef(o, r0)),
+        StoreRef(r0, val) => fallback(StoreRef(r0, val)),
+        Offset(o, r0, d) => fallback(Offset(o, r0, d)),
+        Copy(d, s, n) => fallback(Copy(d, s, n)),
+        Alloc(o, n, f) => fallback(Alloc(o, n, f)),
+    }
+}
+
+theorem hoist_instrs_run(xs: List<Instr>, blocks: Blocks, p, v: Nat):
+    instrs_avoids(xs, [p]) = True → instrs_no_write(xs, p) = True →
+    (a, b: Config) → ConfigWith(p, v, a, b) →
+    Related<Config>(config_with(p, v), run_instrs(blocks, xs, a), run_instrs(blocks, hoist_instrs(xs, p, v), b)) {
+    match xs {
+        Nil => λ _ _ a b agree => agree,
+        Cons(i, rest) => λ av nw a b agree => {
+            let avp = Bool::and_true_parts(instr_avoids(i, [p]), instrs_avoids(rest, [p]), av);
+            let nwp = Bool::and_true_parts(instr_no_write(i, p), instrs_no_write(rest, p), nw);
+            option_and_then_rel(config_with(p, v), config_with(p, v),
+                hoist_instr_step(i, blocks, p, v, avp.left, nwp.left, a, b, agree),
+                λ a1 b1 h => hoist_instrs_run(rest, blocks, p, v, avp.right, nwp.right, a1, b1, h))
+        },
+    }
+}
+
+theorem sys_no_write_preserves(call: SysCall, blocks: Blocks, p, v: Nat, av: Body::avoids(Sys(call), [p]) = True,
+    nw: Body::no_write(Sys(call), p) = True, a, b: Config, agree: ConfigWith(p, v, a, b)):
+    RanRelated(config_with(p, v), call.run(blocks, a), call.run(blocks, b)) {
+    let base = call.run_except([p], blocks, av, a, b, ConfigExcept(agree.left.left, agree.right.left, agree.right.right));
+    let keep_p: ((z: Config) → call.run(blocks, b) = Done(z) → (u: Nat) → z.locals.words(u, p) = BitVec::ofNat(v, n := u)) =
+        match call as λ c => Body::no_write(Sys(c), p) = True → (z: Config) → c.run(blocks, b) = Done(z) → (u: Nat) → z.locals.words(u, p) = BitVec::ofNat(v, n := u) {
+            Read(fd, buf, len, out) => λ nw1 z ran u => {
+                let ne: (p ≠ out) = ne_of_not_same_licm(out, p, nw1);
+                let s1 = Ran::then_done<Loc, Config>(Ran::of(b.locals.refs(buf), b.io),
+                    λ loc => read_into(blocks, b, b.locals.word(fd), loc, b.locals.word(len).toNat(), out), z, ran);
+                let loc = s1.witness;
+                let r_into = s1.proof.right;
+                match ho: b.memory.open(blocks, loc, b.locals.word(len).toNat()) {
+                    False => absurd(j(ho, λ fl _ => (match fl { False => Stuck(b.io), True => read_landed(blocks, b, b.locals.word(fd), loc, b.locals.word(len).toNat(), out, b.io.world(b.io.past, ReadCmd(b.locals.word(fd), b.locals.word(len).toNat()))) }) = Done(z), r_into)),
+                    True => {
+                        let r_land = j(ho, λ fl _ => (match fl { False => Stuck(b.io), True => read_landed(blocks, b, b.locals.word(fd), loc, b.locals.word(len).toNat(), out, b.io.world(b.io.past, ReadCmd(b.locals.word(fd), b.locals.word(len).toNat()))) }) = Done(z), r_into);
+                        match b.io.world(b.io.past, ReadCmd(b.locals.word(fd), b.locals.word(len).toNat())) as λ ans =>
+                            read_landed(blocks, b, b.locals.word(fd), loc, b.locals.word(len).toNat(), out, ans) = Done(z) → z.locals.words(u, p) = BitVec::ofNat(v, n := u) {
+                            ReadBytes(bytes) => λ rl => {
+                                let s2 = Ran::then_done<Heap, Config>(Ran::of(b.memory.put(blocks.written, loc, Piece::plain(bytes.take(b.locals.word(len).toNat()))), b.io),
+                                    λ m => Done(Config(b.locals.set_word(out, word_value(count_word(bytes.take(b.locals.word(len).toNat()).len()))), m, b.io.exchanged(ReadCmd(b.locals.word(fd), b.locals.word(len).toNat()), ReadBytes(bytes)))), z, rl);
+                                let eq = Ran::done_inj<Config>(Config(b.locals.set_word(out, word_value(count_word(bytes.take(b.locals.word(len).toNat()).len()))), s2.witness, b.io.exchanged(ReadCmd(b.locals.word(fd), b.locals.word(len).toNat()), ReadBytes(bytes))), z, s2.proof.right);
+                                trans(cong_fn(λ (c: Config) => c.locals.words(u, p), sym(eq)),
+                                    trans(Valuation::set_other(b.locals.words, out, word_value(count_word(bytes.take(b.locals.word(len).toNat()).len())), u, p, ne), agree.left.right(u)))
+                            },
+                            ReadFailed(errno) => λ rl => {
+                                let s2 = Ran::then_done<Heap, Config>(Ran::of(b.memory.put(blocks.written, loc, Piece::undefined(b.locals.word(len).toNat())), b.io),
+                                    λ m => Done(Config(b.locals.set_word(out, word_value(errno_word(errno))), m, b.io.exchanged(ReadCmd(b.locals.word(fd), b.locals.word(len).toNat()), ReadFailed(errno)))), z, rl);
+                                let eq = Ran::done_inj<Config>(Config(b.locals.set_word(out, word_value(errno_word(errno))), s2.witness, b.io.exchanged(ReadCmd(b.locals.word(fd), b.locals.word(len).toNat()), ReadFailed(errno))), z, s2.proof.right);
+                                trans(cong_fn(λ (c: Config) => c.locals.words(u, p), sym(eq)),
+                                    trans(Valuation::set_other(b.locals.words, out, word_value(errno_word(errno)), u, p, ne), agree.left.right(u)))
+                            },
+                        }(r_land)
+                    },
+                }
+            },
+            Write(fd, buf, len, out) => λ nw1 z ran u => {
+                let ne: (p ≠ out) = ne_of_not_same_licm(out, p, nw1);
+                let s1 = Ran::then_done<Loc, Config>(Ran::of(b.locals.refs(buf), b.io),
+                    λ loc => Ran::of(b.memory.read_bytes(loc, b.locals.word(len).toNat()), b.io).then(λ bytes =>
+                        write_landed(b, b.locals.word(fd), bytes, out, b.io.world(b.io.past, WriteCmd(b.locals.word(fd), bytes)))), z, ran);
+                let s2 = Ran::then_done<List<BitVec(8)>, Config>(Ran::of(b.memory.read_bytes(s1.witness, b.locals.word(len).toNat()), b.io),
+                    λ bytes => write_landed(b, b.locals.word(fd), bytes, out, b.io.world(b.io.past, WriteCmd(b.locals.word(fd), bytes))), z, s1.proof.right);
+                match b.io.world(b.io.past, WriteCmd(b.locals.word(fd), s2.witness)) as λ ans =>
+                    write_landed(b, b.locals.word(fd), s2.witness, out, ans) = Done(z) → z.locals.words(u, p) = BitVec::ofNat(v, n := u) {
+                    Wrote(count) => λ wl => {
+                        let eq = Ran::done_inj<Config>(Config(b.locals.set_word(out, word_value(count_word(count))), b.memory, b.io.exchanged(WriteCmd(b.locals.word(fd), s2.witness), Wrote(count))), z, wl);
+                        trans(cong_fn(λ (c: Config) => c.locals.words(u, p), sym(eq)),
+                            trans(Valuation::set_other(b.locals.words, out, word_value(count_word(count)), u, p, ne), agree.left.right(u)))
+                    },
+                    WriteFailed(errno) => λ wl => {
+                        let eq = Ran::done_inj<Config>(Config(b.locals.set_word(out, word_value(errno_word(errno))), b.memory, b.io.exchanged(WriteCmd(b.locals.word(fd), s2.witness), WriteFailed(errno))), z, wl);
+                        trans(cong_fn(λ (c: Config) => c.locals.words(u, p), sym(eq)),
+                            trans(Valuation::set_other(b.locals.words, out, word_value(errno_word(errno)), u, p, ne), agree.left.right(u)))
+                    },
+                }(s2.proof.right)
+            },
+        }(nw);
+    (match call.run(blocks, a) as λ r1 => (r2: Ran<Config>) → RanRelated(config_except([p]), r1, r2) →
+        ((z: Config) → r2 = Done(z) → (u: Nat) → z.locals.words(u, p) = BitVec::ofNat(v, n := u)) → RanRelated(config_with(p, v), r1, r2) {
+        Done(_) => λ r2 => match r2 as λ u2 => RanRelated(config_except([p]), Done(_), u2) →
+            ((z: Config) → u2 = Done(z) → (u: Nat) → z.locals.words(u, p) = BitVec::ofNat(v, n := u)) → RanRelated(config_with(p, v), Done(_), u2) {
+            Done(z) => λ ex k => ⟨⟨ex.locals, k(z, refl)⟩, ⟨ex.memory, ex.io⟩⟩,
+            Exited(_, _) => λ never _ => false_elim(never),
+            Going(_) => λ never _ => false_elim(never),
+            Stuck(_) => λ never _ => false_elim(never),
+        },
+        Exited(_, _) => λ r2 rel _ => match r2 { Exited(_, _) => rel, _ => false_elim(rel) },
+        Going(_) => λ r2 rel _ => match r2 { Going(_) => rel, _ => false_elim(rel) },
+        Stuck(_) => λ r2 rel _ => match r2 { Stuck(_) => rel, _ => false_elim(rel) },
+    })(call.run(blocks, b), base, keep_p)
+}
+
+theorem body_turn_same_except(b: Body, dead: List<Nat>):
+    b.avoids(dead) = True → (a, b_loc: Locals) → LocalsExcept(dead, a, b_loc) →
+    b.turn(b_loc.words) = b.turn(a.words) {
+    match b {
+        Leaf(_) => λ _ _ _ _ => refl,
+        Seq(first, rest) => λ av a b_loc agree =>
+            body_turn_same_except(rest, dead, (Bool::and_true_parts(first.avoids(dead), rest.avoids(dead), av)).right, a, b_loc, agree),
+        Branch(c, yes, no) => λ av a b_loc agree => {
+            let p1 = Bool::and_true_parts(avoid_one(c, dead), yes.avoids(dead) && no.avoids(dead), av);
+            let p2 = Bool::and_true_parts(yes.avoids(dead), no.avoids(dead), p1.right);
+            let beq = cong_fn(λ (x: BitVec(1)) => x.head_bit(), agree.words(1, c, avoid_one_false(c, dead, p1.left)));
+            j(sym(beq), λ bit _ => (match bit { True => yes.turn(b_loc.words), False => no.turn(b_loc.words) }) =
+                match a.words(1, c).head_bit() { True => yes.turn(a.words), False => no.turn(a.words) },
+                match a.words(1, c).head_bit() as λ bit =>
+                    (match bit { True => yes.turn(b_loc.words), False => no.turn(b_loc.words) }) =
+                    (match bit { True => yes.turn(a.words), False => no.turn(a.words) }) {
+                    True => body_turn_same_except(yes, dead, p2.left, a, b_loc, agree),
+                    False => body_turn_same_except(no, dead, p2.right, a, b_loc, agree),
+                })
+        },
+        Call(_, _, _) => λ _ _ _ _ => refl,
+        Loop(_, _, _, _) => λ _ _ _ _ => refl,
+        Sys(_) => λ _ _ _ _ => refl,
+        Exit(_) => λ _ _ _ _ => refl,
+        Again(_) => λ _ _ _ _ => refl,
+        Leave(_) => λ _ _ _ _ => refl,
+    }
+}
+
+theorem hoist_inner_run(b: Body, blocks: Blocks, calls1, calls2: Calls(), called: CallsAlike(calls1, calls2), p, v: Nat):
+    b.avoids([p]) = True → b.no_write(p) = True →
+    (fuel: Nat) → (a, c: Config) → ConfigWith(p, v, a, c) →
+    RanRelated(config_with(p, v), b.run(blocks, calls1, fuel, a), hoist_inner(b, p, v).run(blocks, calls2, fuel, c)) {
+    match b {
+        Leaf(xs) => λ av nw _ a c agree => {
+            let rel = hoist_instrs_run(xs, blocks, p, v, av, nw, a, c, agree);
+            match run_instrs(blocks, xs, a) as λ o1 =>
+                Related<Config>(config_with(p, v), o1, run_instrs(blocks, hoist_instrs(xs, p, v), c)) →
+                RanRelated(config_with(p, v), Ran::of(o1, a.io), Ran::of(run_instrs(blocks, hoist_instrs(xs, p, v), c), c.io)) {
+                None => match run_instrs(blocks, hoist_instrs(xs, p, v), c) { None => λ _ => agree.right.right, Some(_) => λ never => false_elim(never) },
+                Some(_) => match run_instrs(blocks, hoist_instrs(xs, p, v), c) { None => λ never => false_elim(never), Some(_) => λ h => h },
+            }(rel)
+        },
+        Seq(first, rest) => λ av nw fuel a c agree => {
+            let avp = Bool::and_true_parts(first.avoids([p]), rest.avoids([p]), av);
+            let nwp = Bool::and_true_parts(first.no_write(p), rest.no_write(p), nw);
+            ran_then(config_with(p, v), config_with(p, v),
+                hoist_inner_run(first, blocks, calls1, calls2, called, p, v, avp.left, nwp.left, fuel, a, c, agree),
+                λ a1 c1 h => hoist_inner_run(rest, blocks, calls1, calls2, called, p, v, avp.right, nwp.right, fuel, a1, c1, h))
+        },
+        Branch(cond, yes, no) => λ av nw fuel a c agree => {
+            let av1 = Bool::and_true_parts(avoid_one(cond, [p]), yes.avoids([p]) && no.avoids([p]), av);
+            let av2 = Bool::and_true_parts(yes.avoids([p]), no.avoids([p]), av1.right);
+            let nwp = Bool::and_true_parts(yes.no_write(p), no.no_write(p), nw);
+            let ceq: (c.locals.words(1, cond).head_bit() = a.locals.words(1, cond).head_bit()) =
+                cong_fn(λ (x: BitVec(1)) => x.head_bit(), agree.left.left.words(1, cond, avoid_one_false(cond, [p], av1.left)));
+            j(sym(ceq), λ bit _ => RanRelated(config_with(p, v),
+                    match a.locals.words(1, cond).head_bit() { True => yes.run(blocks, calls1, fuel, a), False => no.run(blocks, calls1, fuel, a) },
+                    match bit { True => hoist_inner(yes, p, v).run(blocks, calls2, fuel, c), False => hoist_inner(no, p, v).run(blocks, calls2, fuel, c) }),
+                match a.locals.words(1, cond).head_bit() {
+                    True => hoist_inner_run(yes, blocks, calls1, calls2, called, p, v, av2.left, nwp.left, fuel, a, c, agree),
+                    False => hoist_inner_run(no, blocks, calls1, calls2, called, p, v, av2.right, nwp.right, fuel, a, c, agree),
+                })
+        },
+        Call(callee, args, outs) => λ av nw fuel a c agree =>
+            ran_of_same_then(config_with(p, v), read_values_except([p], args, a.locals, c.locals, agree.left.left, av), agree.right.right, λ vs => {
+                let cal = j(sym(agree.right.left), λ mm _ => RanRelated(answer_same(), calls1(callee, vs, a.memory, a.io), calls2(callee, vs, mm, c.io)),
+                    j(sym(agree.right.right), λ oo _ => RanRelated(answer_same(), calls1(callee, vs, a.memory, a.io), calls2(callee, vs, a.memory, oo)),
+                        called(callee, vs, a.memory, a.io)));
+                ran_then(answer_same(), config_with(p, v), cal, λ ans1 ans2 ha =>
+                    j(sym(ha), λ ans _ => RanRelated(config_with(p, v),
+                            Ran::of(bind_values(outs, ans1.words, a.locals), ans1.io).then(λ l => Done(Config(l, ans1.heap, ans1.io))),
+                            Ran::of(bind_values(outs, ans.words, c.locals), ans.io).then(λ l => Done(Config(l, ans.heap, ans.io)))),
+                        match hb1: bind_values(outs, ans1.words, a.locals) {
+                            None => match hb2: bind_values(outs, ans1.words, c.locals) {
+                                None => refl,
+                                Some(_) => false_elim(j(hb1, λ o1 _ => Related<Locals>(locals_except([p]), o1, bind_values(outs, ans1.words, c.locals)),
+                                    j(hb2, λ o2 _ => Related<Locals>(locals_except([p]), bind_values(outs, ans1.words, a.locals), o2),
+                                        bind_values_except([p], outs, ans1.words, a.locals, c.locals, agree.left.left)))),
+                            },
+                            Some(l1) => match hb2: bind_values(outs, ans1.words, c.locals) {
+                                None => false_elim(j(hb1, λ o1 _ => Related<Locals>(locals_except([p]), o1, bind_values(outs, ans1.words, c.locals)),
+                                    j(hb2, λ o2 _ => Related<Locals>(locals_except([p]), bind_values(outs, ans1.words, a.locals), o2),
+                                        bind_values_except([p], outs, ans1.words, a.locals, c.locals, agree.left.left)))),
+                                Some(l2) => {
+                                    let lex0 = j(hb2, λ o2 _ => Related<Locals>(locals_except([p]), bind_values(outs, ans1.words, a.locals), o2),
+                                        bind_values_except([p], outs, ans1.words, a.locals, c.locals, agree.left.left));
+                                    let lex: LocalsExcept([p], l1, l2) = j(hb1, λ o1 _ => Related<Locals>(locals_except([p]), o1, Some(l2)), lex0);
+                                    ⟨⟨lex, λ u => trans(bind_other_words_all(outs, p, u, ans1.words, c.locals, l2, nw, hb2), agree.left.right(u))⟩, ⟨refl, refl⟩⟩
+                                },
+                            },
+                        }))
+            }),
+        Loop(ins, ps, inner, outs) => λ av nw fuel a c agree => {
+            let avp = Bool::and_true_parts(typed_avoids(ins, [p]), inner.avoids([p]), av);
+            ran_of_same_then(config_with(p, v), read_values_except([p], ins, a.locals, c.locals, agree.left.left, avp.left), agree.right.right, λ state => {
+                let lr = loop_run_except(Nil,
+                    λ n pass => inner.run(blocks, calls1, n, pass),
+                    λ n pass => inner.run(blocks, calls2, n, pass),
+                    λ n c1 c2 h => j(inner.prune_outputs_nil(), λ bd _ => RanRelated(config_except(Nil),
+                            inner.run(blocks, calls1, n, c1), bd.run(blocks, calls2, n, c2)),
+                        inner.prune_outputs_run(Nil, blocks, calls1, calls2, called, inner.avoids_nil(), n, c1, c2, h)),
+                    ps, λ w => inner.turn(w), λ w => inner.turn(w),
+                    λ l1 l2 h => body_turn_same_except(inner, Nil, inner.avoids_nil(), l1, l2, h),
+                    λ w t at => body_turn_avoids(inner, Nil, inner.avoids_nil(), w, t, at),
+                    fuel, state, a.memory, a.io);
+                let lr2 = j(sym(agree.right.left), λ mm _ => RanRelated(ended_same(),
+                        loop_run(λ n pass => inner.run(blocks, calls1, n, pass), ps, λ w => inner.turn(w), fuel, state, a.memory, a.io),
+                        loop_run(λ n pass => inner.run(blocks, calls2, n, pass), ps, λ w => inner.turn(w), fuel, state, mm, c.io)),
+                    j(sym(agree.right.right), λ oo _ => RanRelated(ended_same(),
+                        loop_run(λ n pass => inner.run(blocks, calls1, n, pass), ps, λ w => inner.turn(w), fuel, state, a.memory, a.io),
+                        loop_run(λ n pass => inner.run(blocks, calls2, n, pass), ps, λ w => inner.turn(w), fuel, state, a.memory, oo)), lr));
+                ran_then(ended_same(), config_with(p, v), lr2, λ end1 end2 he =>
+                    j(sym(he), λ end _ => RanRelated(config_with(p, v),
+                            Ran::of(bind_values(outs, end1.state, a.locals), end1.io).then(λ l => Done(Config(l, end1.memory, end1.io))),
+                            Ran::of(bind_values(outs, end.state, c.locals), end.io).then(λ l => Done(Config(l, end.memory, end.io)))),
+                        match hb1: bind_values(outs, end1.state, a.locals) {
+                            None => match hb2: bind_values(outs, end1.state, c.locals) {
+                                None => refl,
+                                Some(_) => false_elim(j(hb1, λ o1 _ => Related<Locals>(locals_except([p]), o1, bind_values(outs, end1.state, c.locals)),
+                                    j(hb2, λ o2 _ => Related<Locals>(locals_except([p]), bind_values(outs, end1.state, a.locals), o2),
+                                        bind_values_except([p], outs, end1.state, a.locals, c.locals, agree.left.left)))),
+                            },
+                            Some(l1) => match hb2: bind_values(outs, end1.state, c.locals) {
+                                None => false_elim(j(hb1, λ o1 _ => Related<Locals>(locals_except([p]), o1, bind_values(outs, end1.state, c.locals)),
+                                    j(hb2, λ o2 _ => Related<Locals>(locals_except([p]), bind_values(outs, end1.state, a.locals), o2),
+                                        bind_values_except([p], outs, end1.state, a.locals, c.locals, agree.left.left)))),
+                                Some(l2) => {
+                                    let lex0 = j(hb2, λ o2 _ => Related<Locals>(locals_except([p]), bind_values(outs, end1.state, a.locals), o2),
+                                        bind_values_except([p], outs, end1.state, a.locals, c.locals, agree.left.left));
+                                    let lex: LocalsExcept([p], l1, l2) = j(hb1, λ o1 _ => Related<Locals>(locals_except([p]), o1, Some(l2)), lex0);
+                                    ⟨⟨lex, λ u => trans(bind_other_words_all(outs, p, u, end1.state, c.locals, l2, nw, hb2), agree.left.right(u))⟩, ⟨refl, refl⟩⟩
+                                },
+                            },
+                        }))
+            })
+        },
+        Sys(call) => λ av nw _ a c agree => sys_no_write_preserves(call, blocks, p, v, av, nw, a, c, agree),
+        Exit(status) => λ av _ _ a c agree => ⟨agree.left.left.words(64, status, avoid_one_false(status, [p], av)), agree.right.right⟩,
+        Again(_) => λ _ _ _ a c agree => agree,
+        Leave(_) => λ _ _ _ a c agree => agree,
+    }
+}
+
+fn turn_hoisted(p: Nat, o: Option<Turn>) → Option<Turn> {
+    o.map(λ t => match t.again { True => Turn(True, t.ids ++ [word_id(p)]), False => t })
+}
+
+theorem hoist_inner_turn_any(b: Body, p, v: Nat, w: Valuation()):
+    hoist_inner(b, p, v).turn(w) = turn_hoisted(p, b.turn(w)) {
+    match b {
+        Leaf(_) => refl,
+        Seq(_, rest) => hoist_inner_turn_any(rest, p, v, w),
+        Branch(c, yes, no) => match w(1, c).head_bit() {
+            True => hoist_inner_turn_any(yes, p, v, w),
+            False => hoist_inner_turn_any(no, p, v, w),
+        },
+        Call(_, _, _) => refl,
+        Loop(_, _, _, _) => refl,
+        Sys(_) => refl,
+        Exit(_) => refl,
+        Again(_) => refl,
+        Leave(_) => refl,
+    }
+}
+
+theorem hoist_body_pass_turn(b: Body, next_id: Nat, dead: List<Nat>, w: Valuation()):
+    (hoist_body_pass(b, next_id, dead)).body.turn(w) = b.turn(w) {
+    match b {
+        Leaf(_) => refl,
+        Seq(a, c) => hoist_body_pass_turn(c, (hoist_body_pass(a, next_id, dead)).next_id, dead, w),
+        Branch(cond, yes, no) => match w(1, cond).head_bit() {
+            True => hoist_body_pass_turn(yes, next_id, dead, w),
+            False => hoist_body_pass_turn(no, (hoist_body_pass(yes, next_id, dead)).next_id, dead, w),
+        },
+        Call(_, _, _) => refl,
+        Loop(ins, ps, inner, _) => {
+            let hi = hoist_body_pass(inner, next_id, dead);
+            match choose_hoist_const(ps, hi.body) {
+                None => refl,
+                Some(v) => match hoist_ok(ins, ps, hi.body, hi.next_id + 1, hi.next_id, v, dead) {
+                    False => refl,
+                    True => refl,
+                },
+            }
+        },
+        Sys(_) => refl,
+        Exit(_) => refl,
+        Again(_) => refl,
+        Leave(_) => refl,
+    }
+}
+
+theorem ran_same_refl<T>(r: Ran<T>): RanRelated(λ (x: T) (y: T) => y = x, r, r) {
+    match r { Done(_) => refl, Exited(_, _) => ⟨refl, refl⟩, Going(_) => refl, Stuck(_) => refl }
+}
+
+theorem ran_ended_eq(x, y: Ran<Ended>): RanRelated(ended_same(), x, y) → y = x {
+    match x {
+        Done(_) => match y { Done(_) => λ he => cong_fn(λ (e: Ended) => Done(e), he), _ => λ f => false_elim(f) },
+        Exited(_, _) => match y { Exited(_, _) => λ p => eq2_e(λ (s: BitVec(64)) (o: Io) => Exited(s, o), p.left, p.right), _ => λ f => false_elim(f) },
+        Going(_) => match y { Going(_) => λ p => cong_fn(λ (o: Io) => Going(o), p), _ => λ f => false_elim(f) },
+        Stuck(_) => match y { Stuck(_) => λ p => cong_fn(λ (o: Io) => Stuck(o), p), _ => λ f => false_elim(f) },
+    }
+}
+
+theorem loop_pass_hoisted(p, v: Nat, small: v.leb(18446744073709551615) = True, ps: List<Typed>, av_ps: typed_avoids_all(ps, p) = True,
+    step1, step2: Nat → Config → Ran<Config>,
+    step_rel: (n: Nat) → (a, b: Config) → ConfigWith(p, v, a, b) → RanRelated(config_with(p, v), step1(n, a), step2(n, b)),
+    turn1, turn2: Valuation() → Option<Turn>,
+    turn_rel: (l1, l2: Locals) → LocalsExcept([p], l1, l2) → turn2(l2.words) = turn_hoisted(p, turn1(l1.words)),
+    turn_av: (w: Valuation()) → (t: Turn) → turn1(w) = Some(t) → typed_avoids(t.ids, [p]) = True,
+    turn_len: (w: Valuation()) → (t: Turn) → turn1(w) = Some(t) → t.again = True → t.ids.len() = ps.len(),
+    fuel: Nat, later1, later2: List<Value> → Heap → Io → Ran<Ended>,
+    hlater: (st: List<Value>) → st.len() = ps.len() → (m: Heap) → (io: Io) →
+        RanRelated(ended_same(), later1(st, m, io), later2(st ++ [Word(BitVec::ofNat(v))], m, io)),
+    state: List<Value>, slen: state.len() = ps.len(), m: Heap, io: Io):
+    RanRelated(ended_same(),
+        loop_pass(step1, ps, turn1, fuel, later1, state, m, io),
+        loop_pass(step2, ps ++ [word_id(p)], turn2, fuel, later2, state ++ [Word(BitVec::ofNat(v))], m, io)) {
+    let b_eq = bind_values_append_one(ps, word_id(p), state, Word(BitVec::ofNat(v)), Locals::empty(), slen);
+    let k1 = λ (l: Locals) => step1(fuel, Config(l, m, io)).then(λ after =>
+        Ran::of(turn1(after.locals.words), after.io).then(λ t =>
+            Ran::of(read_values(t.ids, after.locals), after.io).then(λ more =>
+                match t.again { True => later1(more, after.memory, after.io), False => Done(Ended(more, after.memory, after.io)) })));
+    let k2 = λ (l: Locals) => step2(fuel, Config(l, m, io)).then(λ after =>
+        Ran::of(turn2(after.locals.words), after.io).then(λ t =>
+            Ran::of(read_values(t.ids, after.locals), after.io).then(λ more =>
+                match t.again { True => later2(more, after.memory, after.io), False => Done(Ended(more, after.memory, after.io)) })));
+    j(sym(b_eq), λ ob _ => RanRelated(ended_same(),
+            Ran::of(pass_locals(ps, state), io).then(k1),
+            Ran::of(ob, io).then(k2)),
+        match pass_locals(ps, state) as λ op => RanRelated(ended_same(),
+            Ran::of(op, io).then(k1),
+            Ran::of(op.and_then(λ l => l.bind(word_id(p), Word(BitVec::ofNat(v)))), io).then(k2)) {
+            None => refl,
+            Some(l) => {
+                let l2 = l.set_word(p, word_value(BitVec::ofNat(v)));
+                let agree_in: ConfigWith(p, v, Config(l, m, io), Config(l2, m, io)) =
+                    ⟨⟨LocalsExcept(λ u id ok => Valuation::set_other(l.words, p, word_value(BitVec::ofNat(v)), u, id,
+                        λ eq => absurd(trans(sym(ok), j(sym(eq), λ x _ => nats_has([p], x) = True,
+                            cong_fn(λ (b: Bool) => b || False, nat_same_refl(p)))))), λ _ => refl),
+                      λ u => trans(Valuation::set_here(l.words, p, word_value(BitVec::ofNat(v)), u), word_value_ofNat_small(v, u, small))⟩,
+                     ⟨refl, refl⟩⟩;
+                ran_then(config_with(p, v), ended_same(), step_rel(fuel, Config(l, m, io), Config(l2, m, io), agree_in), λ z1 z2 hz => {
+                    let teq: (turn2(z2.locals.words) = turn_hoisted(p, turn1(z1.locals.words))) = turn_rel(z1.locals, z2.locals, hz.left.left);
+                    let tk1 = λ (t: Turn) => Ran::of(read_values(t.ids, z1.locals), z1.io).then(λ vs =>
+                        match t.again { True => later1(vs, z1.memory, z1.io), False => Done(Ended(vs, z1.memory, z1.io)) });
+                    let tk2 = λ (t: Turn) => Ran::of(read_values(t.ids, z2.locals), z2.io).then(λ vs =>
+                        match t.again { True => later2(vs, z2.memory, z2.io), False => Done(Ended(vs, z2.memory, z2.io)) });
+                    j(sym(teq), λ ot _ => RanRelated(ended_same(),
+                            Ran::of(turn1(z1.locals.words), z1.io).then(tk1),
+                            Ran::of(ot, z2.io).then(tk2)),
+                        (match turn1(z1.locals.words) as λ ot => turn1(z1.locals.words) = ot →
+                            RanRelated(ended_same(), Ran::of(ot, z1.io).then(tk1), Ran::of(turn_hoisted(p, ot), z2.io).then(tk2)) {
+                            None => λ _ => hz.right.right,
+                            Some(t) => λ ht => {
+                                let av_t = turn_av(z1.locals.words, t, ht);
+                                let r_eq = read_values_except([p], t.ids, z1.locals, z2.locals, hz.left.left, av_t);
+                                (match t.again as λ ag => t.again = ag →
+                                    RanRelated(ended_same(),
+                                        Ran::of(read_values(t.ids, z1.locals), z1.io).then(λ vs =>
+                                            match ag { True => later1(vs, z1.memory, z1.io), False => Done(Ended(vs, z1.memory, z1.io)) }),
+                                        Ran::of(read_values((match ag { True => Turn(True, t.ids ++ [word_id(p)]), False => t }).ids, z2.locals), z2.io).then(λ vs =>
+                                            match (match ag { True => Turn(True, t.ids ++ [word_id(p)]), False => t }).again {
+                                                True => later2(vs, z2.memory, z2.io),
+                                                False => Done(Ended(vs, z2.memory, z2.io)),
+                                            })) {
+                                    True => λ hag => {
+                                        let tlen: (t.ids.len() = ps.len()) = turn_len(z1.locals.words, t, ht, hag);
+                                        let r2 = trans(read_values_append_one(t.ids, word_id(p), z2.locals),
+                                            trans(cong_fn(λ (o: Option<List<Value>>) => o.and_then(λ vs => Some(vs ++ [Word(z2.locals.word(p))])), r_eq),
+                                                cong_fn(λ (wd: BitVec(64)) => read_values(t.ids, z1.locals).and_then(λ vs => Some(vs ++ [Word(wd)])), hz.left.right(64))));
+                                        j(sym(r2), λ ov _ => RanRelated(ended_same(),
+                                                Ran::of(read_values(t.ids, z1.locals), z1.io).then(λ vs => later1(vs, z1.memory, z1.io)),
+                                                Ran::of(ov, z2.io).then(λ vs => later2(vs, z2.memory, z2.io))),
+                                            (match read_values(t.ids, z1.locals) as λ ov => read_values(t.ids, z1.locals) = ov →
+                                                RanRelated(ended_same(),
+                                                    Ran::of(ov, z1.io).then(λ vs => later1(vs, z1.memory, z1.io)),
+                                                    Ran::of(ov.and_then(λ vs => Some(vs ++ [Word(BitVec::ofNat(v))])), z2.io).then(λ vs => later2(vs, z2.memory, z2.io))) {
+                                                None => λ _ => hz.right.right,
+                                                Some(vs) => λ hrv => {
+                                                    let vslen: (vs.len() = ps.len()) = trans(read_values_len(t.ids, z1.locals, vs, hrv), tlen);
+                                                    j(sym(hz.right.left), λ mm _ => RanRelated(ended_same(),
+                                                            later1(vs, z1.memory, z1.io),
+                                                            later2(vs ++ [Word(BitVec::ofNat(v))], mm, z2.io)),
+                                                        j(sym(hz.right.right), λ oo _ => RanRelated(ended_same(),
+                                                            later1(vs, z1.memory, z1.io),
+                                                            later2(vs ++ [Word(BitVec::ofNat(v))], z1.memory, oo)),
+                                                            hlater(vs, vslen, z1.memory, z1.io)))
+                                                },
+                                            })(refl))
+                                    },
+                                    False => λ hfa => ran_of_same_then(ended_same(), r_eq, hz.right.right, λ vs =>
+                                        j(sym(hfa), λ ag2 _ => RanRelated(ended_same(), Done(Ended(vs, z1.memory, z1.io)),
+                                            match ag2 { True => later2(vs, z2.memory, z2.io), False => Done(Ended(vs, z2.memory, z2.io)) }),
+                                            j(sym(hz.right.left), λ mm _ => Ended(vs, mm, z2.io) = Ended(vs, z1.memory, z1.io),
+                                                j(sym(hz.right.right), λ oo _ => Ended(vs, z1.memory, oo) = Ended(vs, z1.memory, z1.io), refl)))),
+                                })(refl)
+                            },
+                        })(refl))
+                })
+            },
+        })
+}
+
+theorem loop_later_hoisted(p, v: Nat, small: v.leb(18446744073709551615) = True, ps: List<Typed>, av_ps: typed_avoids_all(ps, p) = True,
+    step1, step2: Nat → Config → Ran<Config>,
+    step_rel: (n: Nat) → (a, b: Config) → ConfigWith(p, v, a, b) → RanRelated(config_with(p, v), step1(n, a), step2(n, b)),
+    turn1, turn2: Valuation() → Option<Turn>,
+    turn_rel: (l1, l2: Locals) → LocalsExcept([p], l1, l2) → turn2(l2.words) = turn_hoisted(p, turn1(l1.words)),
+    turn_av: (w: Valuation()) → (t: Turn) → turn1(w) = Some(t) → typed_avoids(t.ids, [p]) = True,
+    turn_len: (w: Valuation()) → (t: Turn) → turn1(w) = Some(t) → t.again = True → t.ids.len() = ps.len(),
+    fuel: Nat):
+    (state: List<Value>) → state.len() = ps.len() → (m: Heap) → (io: Io) →
+    RanRelated(ended_same(),
+        loop_later(step1, ps, turn1, fuel, state, m, io),
+        loop_later(step2, ps ++ [word_id(p)], turn2, fuel, state ++ [Word(BitVec::ofNat(v))], m, io)) {
+    match fuel {
+        Zero => λ _ _ _ _ => refl,
+        Succ(rest) => λ state slen m io => loop_pass_hoisted(p, v, small, ps, av_ps, step1, step2, step_rel, turn1, turn2, turn_rel, turn_av, turn_len,
+            rest, loop_later(step1, ps, turn1, rest), loop_later(step2, ps ++ [word_id(p)], turn2, rest),
+            loop_later_hoisted(p, v, small, ps, av_ps, step1, step2, step_rel, turn1, turn2, turn_rel, turn_av, turn_len, rest),
+            state, slen, m, io),
+    }
+}
+
+theorem loop_run_hoisted(p, v: Nat, small: v.leb(18446744073709551615) = True, ps: List<Typed>, av_ps: typed_avoids_all(ps, p) = True,
+    step1, step2: Nat → Config → Ran<Config>,
+    step_rel: (n: Nat) → (a, b: Config) → ConfigWith(p, v, a, b) → RanRelated(config_with(p, v), step1(n, a), step2(n, b)),
+    turn1, turn2: Valuation() → Option<Turn>,
+    turn_rel: (l1, l2: Locals) → LocalsExcept([p], l1, l2) → turn2(l2.words) = turn_hoisted(p, turn1(l1.words)),
+    turn_av: (w: Valuation()) → (t: Turn) → turn1(w) = Some(t) → typed_avoids(t.ids, [p]) = True,
+    turn_len: (w: Valuation()) → (t: Turn) → turn1(w) = Some(t) → t.again = True → t.ids.len() = ps.len(),
+    fuel: Nat, state: List<Value>, slen: state.len() = ps.len(), m: Heap, io: Io):
+    RanRelated(ended_same(),
+        loop_run(step1, ps, turn1, fuel, state, m, io),
+        loop_run(step2, ps ++ [word_id(p)], turn2, fuel, state ++ [Word(BitVec::ofNat(v))], m, io)) {
+    loop_pass_hoisted(p, v, small, ps, av_ps, step1, step2, step_rel, turn1, turn2, turn_rel, turn_av, turn_len,
+        fuel, loop_later(step1, ps, turn1, fuel), loop_later(step2, ps ++ [word_id(p)], turn2, fuel),
+        loop_later_hoisted(p, v, small, ps, av_ps, step1, step2, step_rel, turn1, turn2, turn_rel, turn_av, turn_len, fuel),
+        state, slen, m, io)
+}
+
+theorem hoist_body_pass_run(b: Body, dead: List<Nat>, blocks: Blocks, calls1, calls2: Calls(), called: CallsAlike(calls1, calls2)):
+    b.avoids(dead) = True → (next_id, fuel: Nat) → (a, c: Config) → ConfigExcept(dead, a, c) →
+    RanRelated(config_except(dead), b.run(blocks, calls1, fuel, a), (hoist_body_pass(b, next_id, dead)).body.run(blocks, calls2, fuel, c)) {
+    match b {
+        Leaf(xs) => λ av _ _ a c agree => {
+            let rel = run_instrs_except(dead, blocks, xs, av, a, c, agree);
+            match run_instrs(blocks, xs, a) as λ o1 =>
+                Related<Config>(config_except(dead), o1, run_instrs(blocks, xs, c)) →
+                RanRelated(config_except(dead), Ran::of(o1, a.io), Ran::of(run_instrs(blocks, xs, c), c.io)) {
+                None => match run_instrs(blocks, xs, c) { None => λ _ => agree.io, Some(_) => λ never => false_elim(never) },
+                Some(_) => match run_instrs(blocks, xs, c) { None => λ never => false_elim(never), Some(_) => λ h => h },
+            }(rel)
+        },
+        Seq(first, rest) => λ av next_id fuel a c agree => {
+            let p = Bool::and_true_parts(first.avoids(dead), rest.avoids(dead), av);
+            let ha = hoist_body_pass(first, next_id, dead);
+            ran_then(config_except(dead), config_except(dead),
+                hoist_body_pass_run(first, dead, blocks, calls1, calls2, called, p.left, next_id, fuel, a, c, agree),
+                λ a1 c1 h => hoist_body_pass_run(rest, dead, blocks, calls1, calls2, called, p.right, ha.next_id, fuel, a1, c1, h))
+        },
+        Branch(cond, yes, no) => λ av next_id fuel a c agree => {
+            let p1 = Bool::and_true_parts(avoid_one(cond, dead), yes.avoids(dead) && no.avoids(dead), av);
+            let p2 = Bool::and_true_parts(yes.avoids(dead), no.avoids(dead), p1.right);
+            let hy = hoist_body_pass(yes, next_id, dead);
+            let ceq: (c.locals.words(1, cond).head_bit() = a.locals.words(1, cond).head_bit()) =
+                cong_fn(λ (x: BitVec(1)) => x.head_bit(), agree.locals.words(1, cond, avoid_one_false(cond, dead, p1.left)));
+            j(sym(ceq), λ bit _ => RanRelated(config_except(dead),
+                    match a.locals.words(1, cond).head_bit() { True => yes.run(blocks, calls1, fuel, a), False => no.run(blocks, calls1, fuel, a) },
+                    match bit { True => hy.body.run(blocks, calls2, fuel, c), False => (hoist_body_pass(no, hy.next_id, dead)).body.run(blocks, calls2, fuel, c) }),
+                match a.locals.words(1, cond).head_bit() {
+                    True => hoist_body_pass_run(yes, dead, blocks, calls1, calls2, called, p2.left, next_id, fuel, a, c, agree),
+                    False => hoist_body_pass_run(no, dead, blocks, calls1, calls2, called, p2.right, hy.next_id, fuel, a, c, agree),
+                })
+        },
+        Call(callee, args, outs) => λ av _ fuel a c agree =>
+            ran_of_same_then(config_except(dead), read_values_except(dead, args, a.locals, c.locals, agree.locals, av), agree.io, λ vs => {
+                let cal = j(sym(agree.memory), λ mm _ => RanRelated(answer_same(), calls1(callee, vs, a.memory, a.io), calls2(callee, vs, mm, c.io)),
+                    j(sym(agree.io), λ oo _ => RanRelated(answer_same(), calls1(callee, vs, a.memory, a.io), calls2(callee, vs, a.memory, oo)),
+                        called(callee, vs, a.memory, a.io)));
+                ran_then(answer_same(), config_except(dead), cal, λ ans1 ans2 ha =>
+                    j(sym(ha), λ ans _ => RanRelated(config_except(dead),
+                            Ran::of(bind_values(outs, ans1.words, a.locals), ans1.io).then(λ l => Done(Config(l, ans1.heap, ans1.io))),
+                            Ran::of(bind_values(outs, ans.words, c.locals), ans.io).then(λ l => Done(Config(l, ans.heap, ans.io)))),
+                        ran_then(locals_except(dead), config_except(dead),
+                            match bind_values(outs, ans1.words, a.locals) as λ o1 =>
+                                Related<Locals>(locals_except(dead), o1, bind_values(outs, ans1.words, c.locals)) →
+                                RanRelated(locals_except(dead), Ran::of(o1, ans1.io), Ran::of(bind_values(outs, ans1.words, c.locals), ans1.io)) {
+                                None => match bind_values(outs, ans1.words, c.locals) { None => λ _ => refl, Some(_) => λ never => false_elim(never) },
+                                Some(_) => match bind_values(outs, ans1.words, c.locals) { None => λ never => false_elim(never), Some(_) => λ h => h },
+                            }(bind_values_except(dead, outs, ans1.words, a.locals, c.locals, agree.locals)),
+                            λ l1 l2 h => ConfigExcept(h, refl, refl))))
+            }),
+        Loop(ins, ps, inner, outs) => λ av next_id fuel a c agree => {
+            let p = Bool::and_true_parts(typed_avoids(ins, dead), inner.avoids(dead), av);
+            let hi = hoist_body_pass(inner, next_id, dead);
+            let inner1 = hi.body;
+            let in_id = hi.next_id;
+            let plain_loop: RanRelated(config_except(dead),
+                Body::Loop(ins, ps, inner, outs).run(blocks, calls1, fuel, a),
+                Body::Loop(ins, ps, inner1, outs).run(blocks, calls2, fuel, c)) =
+                ran_of_same_then(config_except(dead), read_values_except(dead, ins, a.locals, c.locals, agree.locals, p.left), agree.io, λ state => {
+                    let lr = loop_run_except(dead,
+                        λ n pass => inner.run(blocks, calls1, n, pass),
+                        λ n pass => inner1.run(blocks, calls2, n, pass),
+                        λ n c1 c2 h => hoist_body_pass_run(inner, dead, blocks, calls1, calls2, called, p.right, next_id, n, c1, c2, h),
+                        ps, λ w => inner.turn(w), λ w => inner1.turn(w),
+                        λ l1 l2 h => trans(hoist_body_pass_turn(inner, next_id, dead, l2.words), body_turn_same_except(inner, dead, p.right, l1, l2, h)),
+                        λ w t at => body_turn_avoids(inner, dead, p.right, w, t, at),
+                        fuel, state, a.memory, a.io);
+                    let lr2 = j(sym(agree.memory), λ mm _ => RanRelated(ended_same(),
+                            loop_run(λ n pass => inner.run(blocks, calls1, n, pass), ps, λ w => inner.turn(w), fuel, state, a.memory, a.io),
+                            loop_run(λ n pass => inner1.run(blocks, calls2, n, pass), ps, λ w => inner1.turn(w), fuel, state, mm, c.io)),
+                        j(sym(agree.io), λ oo _ => RanRelated(ended_same(),
+                            loop_run(λ n pass => inner.run(blocks, calls1, n, pass), ps, λ w => inner.turn(w), fuel, state, a.memory, a.io),
+                            loop_run(λ n pass => inner1.run(blocks, calls2, n, pass), ps, λ w => inner1.turn(w), fuel, state, a.memory, oo)), lr));
+                    ran_then(ended_same(), config_except(dead), lr2, λ end1 end2 he =>
+                        j(sym(he), λ end _ => RanRelated(config_except(dead),
+                                Ran::of(bind_values(outs, end1.state, a.locals), end1.io).then(λ l => Done(Config(l, end1.memory, end1.io))),
+                                Ran::of(bind_values(outs, end.state, c.locals), end.io).then(λ l => Done(Config(l, end.memory, end.io)))),
+                            ran_then(locals_except(dead), config_except(dead),
+                                match bind_values(outs, end1.state, a.locals) as λ o1 =>
+                                    Related<Locals>(locals_except(dead), o1, bind_values(outs, end1.state, c.locals)) →
+                                    RanRelated(locals_except(dead), Ran::of(o1, end1.io), Ran::of(bind_values(outs, end1.state, c.locals), end1.io)) {
+                                    None => match bind_values(outs, end1.state, c.locals) { None => λ _ => refl, Some(_) => λ never => false_elim(never) },
+                                    Some(_) => match bind_values(outs, end1.state, c.locals) { None => λ never => false_elim(never), Some(_) => λ h => h },
+                                }(bind_values_except(dead, outs, end1.state, a.locals, c.locals, agree.locals)),
+                                λ l1 l2 h => ConfigExcept(h, refl, refl))))
+                });
+            match choose_hoist_const(ps, inner1) as λ opt =>
+                RanRelated(config_except(dead),
+                    Body::Loop(ins, ps, inner, outs).run(blocks, calls1, fuel, a),
+                    (match opt {
+                        None => Hoisted(Body::Loop(ins, ps, inner1, outs), in_id, hi.added, hi.count),
+                        Some(v) => {
+                            let p_id = in_id + 1;
+                            match hoist_ok(ins, ps, inner1, p_id, in_id, v, dead) {
+                                False => Hoisted(Body::Loop(ins, ps, inner1, outs), in_id, hi.added, hi.count),
+                                True => {
+                                    let body2 = Seq(
+                                        Leaf([Compute(Const(64, in_id, v))]),
+                                        Body::Loop(ins ++ [word_id(in_id)], ps ++ [word_id(p_id)], hoist_inner(inner1, p_id, v), outs));
+                                    Hoisted(body2, in_id + 2, Cons(in_id, hi.added), hi.count + 1)
+                                },
+                            }
+                        },
+                    }).body.run(blocks, calls2, fuel, c)) {
+                None => plain_loop,
+                Some(v) => {
+                    let p_id = in_id + 1;
+                    match hok: hoist_ok(ins, ps, inner1, p_id, in_id, v, dead) as λ ok =>
+                        (hoist_ok(ins, ps, inner1, p_id, in_id, v, dead) = ok) →
+                        RanRelated(config_except(dead),
+                            Body::Loop(ins, ps, inner, outs).run(blocks, calls1, fuel, a),
+                            (match ok {
+                                False => Hoisted(Body::Loop(ins, ps, inner1, outs), in_id, hi.added, hi.count),
+                                True => {
+                                    let body2 = Seq(
+                                        Leaf([Compute(Const(64, in_id, v))]),
+                                        Body::Loop(ins ++ [word_id(in_id)], ps ++ [word_id(p_id)], hoist_inner(inner1, p_id, v), outs));
+                                    Hoisted(body2, in_id + 2, Cons(in_id, hi.added), hi.count + 1)
+                                },
+                            }).body.run(blocks, calls2, fuel, c)) {
+                        False => λ _ => plain_loop,
+                        True => λ ok => {
+                            let k1 = Bool::and_true_parts(is_large_const(v), nats_has(dead, in_id) && (ins.len().same(ps.len()) && (inner1.agains_len(ps.len()) && (typed_avoids_all(ps, p_id) && (inner1.avoids([p_id]) && inner1.no_write(p_id))))), ok);
+                            let k2 = Bool::and_true_parts(nats_has(dead, in_id), ins.len().same(ps.len()) && (inner1.agains_len(ps.len()) && (typed_avoids_all(ps, p_id) && (inner1.avoids([p_id]) && inner1.no_write(p_id)))), k1.right);
+                            let k_len = Bool::and_true_parts(ins.len().same(ps.len()), inner1.agains_len(ps.len()) && (typed_avoids_all(ps, p_id) && (inner1.avoids([p_id]) && inner1.no_write(p_id))), k2.right);
+                            let k_ag = Bool::and_true_parts(inner1.agains_len(ps.len()), typed_avoids_all(ps, p_id) && (inner1.avoids([p_id]) && inner1.no_write(p_id)), k_len.right);
+                            let k3 = Bool::and_true_parts(typed_avoids_all(ps, p_id), inner1.avoids([p_id]) && inner1.no_write(p_id), k_ag.right);
+                            let k4 = Bool::and_true_parts(inner1.avoids([p_id]), inner1.no_write(p_id), k3.right);
+                            let ins_eq: (ins.len() = ps.len()) = ins.len().same_sound(ps.len(), k_len.left);
+                            let small: (v.leb(18446744073709551615) = True) =
+                                (Bool::and_true_parts(!18446744071562067968.leb(v), v.leb(18446744073709551615),
+                                    (Bool::and_true_parts(!v.leb(2147483647), !18446744071562067968.leb(v) && v.leb(18446744073709551615), k1.left)).right)).right;
+                            let c1: Config = Config(Locals(Const(64, in_id, v).step(c.locals.words), c.locals.refs), c.memory, c.io);
+                            let agree1: LocalsExcept(dead, a.locals, c1.locals) = LocalsExcept(
+                                λ u id hno => trans(Valuation::set_other(c.locals.words, in_id, Const(64, in_id, v).value(c.locals.words), u, id,
+                                    λ eq => absurd(trans(sym(hno), j(sym(eq), λ x _ => nats_has(dead, x) = True, k2.left)))),
+                                    agree.locals.words(u, id, hno)),
+                                agree.locals.refs);
+                            let r_ins = read_values_except(dead, ins, a.locals, c1.locals, agree1, p.left);
+                            let r_full = trans(read_values_append_one(ins, word_id(in_id), c1.locals),
+                                trans(cong_fn(λ (o: Option<List<Value>>) => o.and_then(λ vs => Some(vs ++ [Word(c1.locals.word(in_id))])), r_ins),
+                                    cong_fn(λ (wd: BitVec(64)) => read_values(ins, a.locals).and_then(λ vs => Some(vs ++ [Word(wd)])),
+                                        Valuation::set_here(c.locals.words, in_id, Const(64, in_id, v).value(c.locals.words), 64))));
+                            j(sym(r_full), λ ov _ => RanRelated(config_except(dead),
+                                    Ran::of(read_values(ins, a.locals), a.io).then(λ state =>
+                                        loop_run(λ n pass => inner.run(blocks, calls1, n, pass), ps, λ w => inner.turn(w), fuel, state, a.memory, a.io)
+                                            .then(λ end => Ran::of(bind_values(outs, end.state, a.locals), end.io).then(λ l => Done(Config(l, end.memory, end.io))))),
+                                    Ran::of(ov, c1.io).then(λ state =>
+                                        loop_run(λ n pass => hoist_inner(inner1, p_id, v).run(blocks, calls2, n, pass), ps ++ [word_id(p_id)],
+                                            λ w => hoist_inner(inner1, p_id, v).turn(w), fuel, state, c1.memory, c1.io)
+                                            .then(λ end => Ran::of(bind_values(outs, end.state, c1.locals), end.io).then(λ l => Done(Config(l, end.memory, end.io)))))),
+                                match hrv0: read_values(ins, a.locals) {
+                                    None => agree.io,
+                                    Some(state) => {
+                                        let st_len: (state.len() = ps.len()) = trans(read_values_len(ins, a.locals, state, hrv0), ins_eq);
+                                        // Chain inner -> inner1 (under dead) and inner1 -> hoist_inner(inner1) (under p_id = v).
+                                        let lr_a = loop_run_except(dead,
+                                            λ n pass => inner.run(blocks, calls1, n, pass),
+                                            λ n pass => inner1.run(blocks, calls2, n, pass),
+                                            λ n x1 x2 h => hoist_body_pass_run(inner, dead, blocks, calls1, calls2, called, p.right, next_id, n, x1, x2, h),
+                                            ps, λ w => inner.turn(w), λ w => inner1.turn(w),
+                                            λ l1 l2 h => trans(hoist_body_pass_turn(inner, next_id, dead, l2.words), body_turn_same_except(inner, dead, p.right, l1, l2, h)),
+                                            λ w t at => body_turn_avoids(inner, dead, p.right, w, t, at),
+                                            fuel, state, a.memory, a.io);
+                                        let lr_b = loop_run_hoisted(p_id, v, small, ps, k3.left,
+                                            λ n pass => inner1.run(blocks, calls2, n, pass),
+                                            λ n pass => hoist_inner(inner1, p_id, v).run(blocks, calls2, n, pass),
+                                            λ n x1 x2 h => hoist_inner_run(inner1, blocks, calls2, calls2, λ f vs mm oo =>
+                                                ran_same_refl(calls2(f, vs, mm, oo)), p_id, v, k4.left, k4.right, n, x1, x2, h),
+                                            λ w => inner1.turn(w),
+                                            λ w => hoist_inner(inner1, p_id, v).turn(w),
+                                            λ l1 l2 h => trans(hoist_inner_turn_any(inner1, p_id, v, l2.words),
+                                                cong_fn(λ o => turn_hoisted(p_id, o), body_turn_same_except(inner1, [p_id], k4.left, l1, l2, h))),
+                                            λ w t at => body_turn_avoids(inner1, [p_id], k4.left, w, t, at),
+                                            λ w t ht hag => agains_len_turn(inner1, ps.len(), k_ag.left, w, t, ht, hag),
+                                            fuel, state, st_len, a.memory, a.io);
+                                        let lr_c1: (loop_run(λ n pass => hoist_inner(inner1, p_id, v).run(blocks, calls2, n, pass), ps ++ [word_id(p_id)],
+                                            λ w => hoist_inner(inner1, p_id, v).turn(w), fuel, state ++ [Word(BitVec::ofNat(v))], c1.memory, c1.io) =
+                                            loop_run(λ n pass => hoist_inner(inner1, p_id, v).run(blocks, calls2, n, pass), ps ++ [word_id(p_id)],
+                                            λ w => hoist_inner(inner1, p_id, v).turn(w), fuel, state ++ [Word(BitVec::ofNat(v))], a.memory, a.io)) =
+                                            j(sym(agree.memory), λ mm _ => loop_run(λ n pass => hoist_inner(inner1, p_id, v).run(blocks, calls2, n, pass), ps ++ [word_id(p_id)],
+                                                λ w => hoist_inner(inner1, p_id, v).turn(w), fuel, state ++ [Word(BitVec::ofNat(v))], mm, c1.io) =
+                                                loop_run(λ n pass => hoist_inner(inner1, p_id, v).run(blocks, calls2, n, pass), ps ++ [word_id(p_id)],
+                                                λ w => hoist_inner(inner1, p_id, v).turn(w), fuel, state ++ [Word(BitVec::ofNat(v))], a.memory, a.io),
+                                                j(sym(agree.io), λ oo _ => loop_run(λ n pass => hoist_inner(inner1, p_id, v).run(blocks, calls2, n, pass), ps ++ [word_id(p_id)],
+                                                    λ w => hoist_inner(inner1, p_id, v).turn(w), fuel, state ++ [Word(BitVec::ofNat(v))], a.memory, oo) =
+                                                    loop_run(λ n pass => hoist_inner(inner1, p_id, v).run(blocks, calls2, n, pass), ps ++ [word_id(p_id)],
+                                                    λ w => hoist_inner(inner1, p_id, v).turn(w), fuel, state ++ [Word(BitVec::ofNat(v))], a.memory, a.io), refl));
+                                        let lr_eq: (loop_run(λ n pass => hoist_inner(inner1, p_id, v).run(blocks, calls2, n, pass), ps ++ [word_id(p_id)],
+                                            λ w => hoist_inner(inner1, p_id, v).turn(w), fuel, state ++ [Word(BitVec::ofNat(v))], c1.memory, c1.io) =
+                                            loop_run(λ n pass => inner.run(blocks, calls1, n, pass), ps, λ w => inner.turn(w), fuel, state, a.memory, a.io)) =
+                                            trans(lr_c1,
+                                                trans(ran_ended_eq(loop_run(λ n pass => inner1.run(blocks, calls2, n, pass), ps, λ w => inner1.turn(w), fuel, state, a.memory, a.io),
+                                                        loop_run(λ n pass => hoist_inner(inner1, p_id, v).run(blocks, calls2, n, pass), ps ++ [word_id(p_id)],
+                                                            λ w => hoist_inner(inner1, p_id, v).turn(w), fuel, state ++ [Word(BitVec::ofNat(v))], a.memory, a.io), lr_b),
+                                                    ran_ended_eq(loop_run(λ n pass => inner.run(blocks, calls1, n, pass), ps, λ w => inner.turn(w), fuel, state, a.memory, a.io),
+                                                        loop_run(λ n pass => inner1.run(blocks, calls2, n, pass), ps, λ w => inner1.turn(w), fuel, state, a.memory, a.io), lr_a)));
+                                        j(sym(lr_eq), λ r2 _ => RanRelated(config_except(dead),
+                                                loop_run(λ n pass => inner.run(blocks, calls1, n, pass), ps, λ w => inner.turn(w), fuel, state, a.memory, a.io)
+                                                    .then(λ end => Ran::of(bind_values(outs, end.state, a.locals), end.io).then(λ l => Done(Config(l, end.memory, end.io)))),
+                                                r2.then(λ end => Ran::of(bind_values(outs, end.state, c1.locals), end.io).then(λ l => Done(Config(l, end.memory, end.io))))),
+                                            ran_then(ended_same(), config_except(dead),
+                                                ran_same_refl(loop_run(λ n pass => inner.run(blocks, calls1, n, pass), ps, λ w => inner.turn(w), fuel, state, a.memory, a.io)),
+                                                λ end1 end2 he => j(sym(he), λ end _ => RanRelated(config_except(dead),
+                                                        Ran::of(bind_values(outs, end1.state, a.locals), end1.io).then(λ l => Done(Config(l, end1.memory, end1.io))),
+                                                        Ran::of(bind_values(outs, end.state, c1.locals), end.io).then(λ l => Done(Config(l, end.memory, end.io)))),
+                                                    ran_then(locals_except(dead), config_except(dead),
+                                                        match bind_values(outs, end1.state, a.locals) as λ o1 =>
+                                                            Related<Locals>(locals_except(dead), o1, bind_values(outs, end1.state, c1.locals)) →
+                                                            RanRelated(locals_except(dead), Ran::of(o1, end1.io), Ran::of(bind_values(outs, end1.state, c1.locals), end1.io)) {
+                                                            None => match bind_values(outs, end1.state, c1.locals) { None => λ _ => refl, Some(_) => λ never => false_elim(never) },
+                                                            Some(_) => match bind_values(outs, end1.state, c1.locals) { None => λ never => false_elim(never), Some(_) => λ h => h },
+                                                        }(bind_values_except(dead, outs, end1.state, a.locals, c1.locals, agree1)),
+                                                        λ l1 l2 h => ConfigExcept(h, refl, refl)))))
+                                    },
+                                })
+                        },
+                    }(refl)
+                },
+            }
+        },
+        Sys(call) => λ av _ _ a c agree => call.run_except(dead, blocks, av, a, c, agree),
+        Exit(status) => λ av _ _ a c agree => ⟨agree.locals.words(64, status, avoid_one_false(status, dead, av)), agree.io⟩,
+        Again(_) => λ _ _ _ a c agree => agree,
+        Leave(_) => λ _ _ _ a c agree => agree,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Routine and Program entry points
+
+fn Routine::hoist_loop_consts(self r: Routine) → Routine {
+    let start = max_routine_id(r) + 1;
+    let dead = (collect_hoist_ids(r.body, start)).snd;
+    match dead {
+        Nil => r,
+        Cons(_, _) => match r.body.avoids(dead) && typed_avoids(r.results, dead) {
+            True => {
+                let h = hoist_body_pass(r.body, start, dead);
+                match h.count {
+                    Zero => r,
+                    Succ(_) => Routine(r.parameters, h.body, r.results),
+                }
+            },
+            False => r,
+        },
+    }
+}
+
+fn Routine::hoisted_loop_consts_count(self r: Routine) → Nat {
+    let start = max_routine_id(r) + 1;
+    let dead = (collect_hoist_ids(r.body, start)).snd;
+    match dead {
+        Nil => 0,
+        Cons(_, _) => match r.body.avoids(dead) && typed_avoids(r.results, dead) {
+            True => (hoist_body_pass(r.body, start, dead)).count,
+            False => 0,
+        },
+    }
+}
+
+fn routines_hoist_loop_consts(rs: List<Routine>) → List<Routine> {
+    match rs { Nil => Nil, Cons(r, rest) => Cons(r.hoist_loop_consts(), routines_hoist_loop_consts(rest)) }
+}
+
+fn Program::hoist_loop_consts(self p: Program) → Program { Program(routines_hoist_loop_consts(p.routines)) }
+
+theorem Routine::hoist_loop_consts_call(self r: Routine, blocks: Blocks, calls1, calls2: Calls(),
+    called: CallsAlike(calls1, calls2), fuel: Nat, args: List<Value>, heap: Heap, io: Io):
+    RanRelated(answer_same(), r.call(blocks, calls1, fuel, args, heap, io), r.hoist_loop_consts().call(blocks, calls2, fuel, args, heap, io)) {
+    let start = max_routine_id(r) + 1;
+    let dead = (collect_hoist_ids(r.body, start)).snd;
+    match dead as λ d =>
+        RanRelated(answer_same(), r.call(blocks, calls1, fuel, args, heap, io),
+            (match d {
+                Nil => r,
+                Cons(_, _) => match r.body.avoids(d) && typed_avoids(r.results, d) {
+                    True => match (hoist_body_pass(r.body, start, d)).count {
+                        Zero => r,
+                        Succ(_) => Routine(r.parameters, (hoist_body_pass(r.body, start, d)).body, r.results),
+                    },
+                    False => r,
+                },
+            }).call(blocks, calls2, fuel, args, heap, io)) {
+        Nil => r.call_same_calls(blocks, calls1, calls2, called, fuel, args, heap, io),
+        Cons(d0, drest) => {
+            let ds: List<Nat> = Cons(d0, drest);
+            match hok: r.body.avoids(ds) && typed_avoids(r.results, ds) as λ ok =>
+                ((r.body.avoids(ds) && typed_avoids(r.results, ds)) = ok) →
+                RanRelated(answer_same(), r.call(blocks, calls1, fuel, args, heap, io),
+                    (match ok {
+                        True => match (hoist_body_pass(r.body, start, ds)).count {
+                            Zero => r,
+                            Succ(_) => Routine(r.parameters, (hoist_body_pass(r.body, start, ds)).body, r.results),
+                        },
+                        False => r,
+                    }).call(blocks, calls2, fuel, args, heap, io)) {
+                False => λ _ => r.call_same_calls(blocks, calls1, calls2, called, fuel, args, heap, io),
+                True => λ ok => {
+                    let p = Bool::and_true_parts(r.body.avoids(ds), typed_avoids(r.results, ds), ok);
+                    match (hoist_body_pass(r.body, start, ds)).count as λ cnt =>
+                        RanRelated(answer_same(), r.call(blocks, calls1, fuel, args, heap, io),
+                            (match cnt {
+                                Zero => r,
+                                Succ(_) => Routine(r.parameters, (hoist_body_pass(r.body, start, ds)).body, r.results),
+                            }).call(blocks, calls2, fuel, args, heap, io)) {
+                        Zero => r.call_same_calls(blocks, calls1, calls2, called, fuel, args, heap, io),
+                        Succ(_) => ran_of_same_then(answer_same(), refl, refl, λ l =>
+                            ran_then(config_except(ds), answer_same(),
+                                hoist_body_pass_run(r.body, ds, blocks, calls1, calls2, called, p.left, start, fuel,
+                                    Config(l, heap, io), Config(l, heap, io), ConfigExcept::same(ds, Config(l, heap, io))),
+                                λ after1 after2 h => ran_of_same_then(answer_same(),
+                                    read_values_except(ds, r.results, after1.locals, after2.locals, h.locals, p.right), h.io,
+                                    λ ws => j(sym(h.memory), λ mm _ => Answer(ws, mm, after2.io) = Answer(ws, after1.memory, after1.io),
+                                        j(sym(h.io), λ oo _ => Answer(ws, after1.memory, oo) = Answer(ws, after1.memory, after1.io), refl))))),
+                    }
+                },
+            }(refl)
+        },
+    }
+}
+
+theorem routines_hoist_loop_consts_len(rs: List<Routine>): routines_hoist_loop_consts(rs).len() = rs.len() {
+    match rs { Nil => refl, Cons(_, rest) => cong_fn(λ (k: Nat) => Succ(k), routines_hoist_loop_consts_len(rest)) }
+}
+
+theorem routines_hoist_loop_consts_nth(rs: List<Routine>): (f: Nat) →
+    routines_hoist_loop_consts(rs).nth(f) = rs.nth(f).map(λ (r: Routine) => r.hoist_loop_consts()) {
+    match rs {
+        Nil => λ f => match f { Zero => refl, Succ(_) => refl },
+        Cons(_, rest) => λ f => match f { Zero => refl, Succ(g) => routines_hoist_loop_consts_nth(rest, g) },
+    }
+}
+
+theorem program_hoist_loop_consts_calls(rs: List<Routine>, blocks: Blocks, fuel: Nat):
+    CallsAlike(program_calls(rs, blocks, fuel), program_calls(routines_hoist_loop_consts(rs), blocks, fuel)) {
+    match fuel {
+        Zero => λ _ _ _ _ => refl,
+        Succ(rest) => λ f args m io => {
+            let ih = program_hoist_loop_consts_calls(rs, blocks, rest);
+            j(sym(routines_hoist_loop_consts_nth(rs, f)), λ o _ =>
+                RanRelated(answer_same(),
+                    program_calls(rs, blocks, Succ(rest), f, args, m, io),
+                    match o {
+                        None => Stuck(io),
+                        Some(routine) => routine.call(blocks, program_calls(routines_hoist_loop_consts(rs), blocks, rest), rest, args, m, io),
+                    }),
+                match rs.nth(f) as λ o => RanRelated(answer_same(),
+                    match o { None => Stuck(io), Some(routine) => routine.call(blocks, program_calls(rs, blocks, rest), rest, args, m, io) },
+                    match o.map(λ (r: Routine) => r.hoist_loop_consts()) {
+                        None => Stuck(io),
+                        Some(routine) => routine.call(blocks, program_calls(routines_hoist_loop_consts(rs), blocks, rest), rest, args, m, io),
+                    }) {
+                    None => refl,
+                    Some(routine) => routine.hoist_loop_consts_call(blocks, program_calls(rs, blocks, rest),
+                        program_calls(routines_hoist_loop_consts(rs), blocks, rest), ih, rest, args, m, io),
+                })
+        },
+    }
+}
+
+theorem program_hoist_loop_consts_runs_same(p: Program, blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
+    run(p.hoist_loop_consts(), blocks, fuel, f, args, heap, io) = run(p, blocks, fuel, f, args, heap, io) {
+    ran_same_eq(run(p, blocks, fuel, f, args, heap, io), run(p.hoist_loop_consts(), blocks, fuel, f, args, heap, io),
+        program_hoist_loop_consts_calls(p.routines, blocks, fuel, f, args, heap, io))
+}

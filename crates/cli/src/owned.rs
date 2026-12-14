@@ -255,6 +255,7 @@ fn cached_owned_reads(
     let places = places_literal(answers.get("oc_places")?).ok()?;
     let routines = staged::routines(answers.get("oc_routines")?).ok()?;
     let inputs = staged::replay_inputs(answers.get("oc_inputs")?, routines.len()).ok()?;
+    let preps = staged::replay_inputs(answers.get("oc_preps")?, routines.len()).ok()?;
     let mids = staged::replay_inputs(answers.get("oc_mids")?, routines.len()).ok()?;
     let emits = staged::emits(answers.get("oc_emits")?, routines.len()).ok()?;
     let cyclic = match layout.get(2) {
@@ -273,7 +274,7 @@ fn cached_owned_reads(
     let callees = staged::lists(answers.get("oc_callees")?).ok()?;
     let frames = answers.get("oc_frames")?.to_vec();
     let plans = plans_literal(answers.get("oc_plans")?).ok()?;
-    let staging = staged::Staging { routines, inputs, mids, emits, parts, cyclic, places: places.clone(), callees, frames };
+    let staging = staged::Staging { routines, inputs, preps, mids, emits, parts, cyclic, places: places.clone(), callees, frames };
     let (lowered, params, results) = lowered_of(layout, kinds, shapes, bytes, budget, names).ok()?;
     let stack = answers.get("oc_stack").map(|s| s.to_vec()).unwrap_or_default();
     Some((has_program, has_pres, (lowered, params, results, places, staging, plans, stack)))
@@ -516,6 +517,8 @@ fn compile_in(
                     let routines = staged::routines(&raw_routines)?;
                     let raw_inputs = take(&mut pos, "oc_inputs")?;
                     let inputs = staged::replay_inputs(&raw_inputs, routines.len())?;
+                    let raw_preps = take(&mut pos, "oc_preps")?;
+                    let preps = staged::replay_inputs(&raw_preps, routines.len())?;
                     let raw_mids = take(&mut pos, "oc_mids")?;
                     let mids = staged::replay_inputs(&raw_mids, routines.len())?;
                     let raw_emits = take(&mut pos, "oc_emits")?;
@@ -536,7 +539,7 @@ fn compile_in(
                         }
                         _ => (None, None),
                     };
-                    let staging = staged::Staging { routines, inputs, mids, emits, parts, cyclic, places: places.clone(), callees, frames: frames.clone() };
+                    let staging = staged::Staging { routines, inputs, preps, mids, emits, parts, cyclic, places: places.clone(), callees, frames: frames.clone() };
                     let (lowered, params, results) = lowered_of(&layout, &kinds, &shapes, bytes.clone(), o.budget, &names)?;
                     answers.record("has_program", vec![u64::from(has_program)]);
                     answers.record("oc_layout", layout);
@@ -546,6 +549,7 @@ fn compile_in(
                     answers.record("oc_places", raw_places);
                     answers.record("oc_routines", raw_routines);
                     answers.record("oc_inputs", raw_inputs);
+                    answers.record("oc_preps", raw_preps);
                     answers.record("oc_mids", raw_mids);
                     answers.record("oc_emits", raw_emits);
                     answers.record("oc_parts", raw_parts);
@@ -1350,6 +1354,20 @@ fn oc_replay_inputs(placed: Option<bytes_level::Program>) → List<Nat> {
     }
 }
 
+fn oc_replay_preps(placed: Option<bytes_level::Program>) → List<Nat> {
+    match placed {
+        None => Nil,
+        Some(p) => p.routines.foldr(λ (r: bytes_level::Routine) (acc: List<Nat>) =>
+            match oc_merge() {
+                False => Cons(0, acc),
+                True => match owned_plans::stage_input(r, True, !r.body.size().leb(REPLAY_LIMIT)) {
+                    None => Cons(0, acc),
+                    Some(input) => shared(owned_plans::prep_words(input, True).spelled(), λ ns => oc_pack(ns, acc)),
+                },
+            }, Nil),
+    }
+}
+
 fn oc_replay_mids_of(rs: List<bytes_level::Routine>, ps: List<bytes_level_replay::RoutinePlan>) → List<Nat> {
     match rs {
         Nil => Nil,
@@ -1600,7 +1618,7 @@ fn oc_finish_fast(placed: Option<bytes_level::Program>, ds: List<owned::TypeDesc
                                 oc_pack(guards.foldr(λ (gs: List<Nat>) (acc: List<Nat>) => Cons(gs.len(), gs) ++ acc, Nil),
                                     oc_pack(rooms_rounds(q.routines, guards, nr + 1), Nil))))),
                     };
-                    oc_pack(routines, oc_pack(oc_replay_inputs(placed), oc_pack(oc_replay_mids(placed, plans), oc_pack(emits, oc_pack(parts_out, oc_pack(callees_out, oc_pack(frames_out, cyc_tail)))))))
+                    oc_pack(routines, oc_pack(oc_replay_inputs(placed), oc_pack(oc_replay_preps(placed), oc_pack(oc_replay_mids(placed, plans), oc_pack(emits, oc_pack(parts_out, oc_pack(callees_out, oc_pack(frames_out, cyc_tail))))))))
                 },
             };
             Cons(0, Cons(0, oc_pack(layout, oc_pack(kinds, oc_pack(params, oc_pack(bytes, oc_pack(places, oc_pack(plans_read, tail))))))))
