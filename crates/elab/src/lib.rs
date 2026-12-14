@@ -337,7 +337,6 @@ use crate::host::Host;
 use crate::indexed::IndexedFamilies;
 use crate::iwf_family::IwfFamily;
 use crate::quote::Quotation;
-use crate::application::Callables;
 use crate::constructor::Constructors;
 use crate::defaults::Defaults;
 use crate::dispatch::Dictionaries;
@@ -1520,8 +1519,13 @@ impl recursion::SelfCallElab for Elaborator {
                 .is_ok()
     }
 
-    fn self_call_application_params(&self, name: &str) -> Rc<Vec<ParamMeta>> {
-        Callables(self).params_of(name)
+    fn self_call_application_params(&self, _name: &str) -> Rc<Vec<ParamMeta>> {
+        // The enclosing declaration is not yet committed in `globals`, and spill
+        // arguments sit past its declared telescope (`self_ref.params.len()`).
+        // Calling `Callables::params_of(base_name)` here would look up an
+        // unrelated same-named global (e.g. `run_canonical` while checking
+        // `Body::run_canonical`), triggering a spurious demand cycle.
+        Rc::new(Vec::new())
     }
 
     fn misplaced_recursion(&self, name: &str) -> Option<(usize, String)> {
@@ -3178,7 +3182,7 @@ impl Elaborator {
     /// gets overridden when ambiguity is the real reason.
     fn name_miss(&self, name: &str, fallback: impl Into<String>, span: Span) -> ElabError {
         let res = self.resolve_name(name);
-        if matches!(res, NameRes::NotFound) {
+        if matches!(res, NameRes::NotFound) && !crate::counterexample::Speculation::is_active() {
             self.demand_with(|d, active, tac| d.check_generators(active, name, tac));
         }
         let mut msg = miss_msg(&res, name, fallback.into())
@@ -3790,12 +3794,12 @@ impl Elaborator {
     fn shadowed(&self, cx: &Cx, name: &str) -> bool {
         cx.names.iter_inner().any(|n| n == name)
             || cx.aliases.iter_inner().any(|a| a.name == *name)
-            || self.lookup_global(name).is_some()
-            // The declaration's own name. It is not in `globals` until it is
-            // checked, so without this a `fn map` could not recurse: its
-            // self-call took the built-in vector-`map` path instead
-            // (found writing docs/language/surface-polymorphism.md §9's headline test).
+            // The declaration's own name — checked before `lookup_global` so a
+            // recursive member like `Body::run_canonical` does not trigger
+            // demand for a later same-named top-level declaration (`run_canonical`)
+            // and form a spurious cycle.
             || cx.selfref.as_ref().is_some_and(|s| s.matches(name))
+            || self.lookup_global(name).is_some()
     }
 
     /// Whether a written `refl` is a binding rather than the built-in form:

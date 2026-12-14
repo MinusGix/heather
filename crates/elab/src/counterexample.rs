@@ -149,6 +149,10 @@ impl Speculation {
         PROBE_DEPTH.with(|d| d.set(d.get() + 1));
         Speculation(())
     }
+
+    pub(crate) fn is_active() -> bool {
+        PROBE_DEPTH.with(|d| d.get() > 0)
+    }
 }
 
 impl Drop for Speculation {

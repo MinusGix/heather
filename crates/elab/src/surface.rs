@@ -214,7 +214,7 @@ pub(crate) fn lowered_condition(e: &Expr) -> Option<Condition> {
     let ExprKind::TyApp { head: callee, args: tyargs } = &head.kind else { return None };
     let ExprKind::Var(name) = &callee.kind else { return None };
     let (evidence, arity) = match name.as_str() {
-        "decide_bit" => (false, 0),
+        "decide_bit" | "bool::decide_bit" => (false, 0),
         "decide" => (true, 0),
         "decide_true" | "decide_false" => (true, 1),
         _ => return None,

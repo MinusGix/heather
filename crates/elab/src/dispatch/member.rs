@@ -510,6 +510,13 @@ impl Members<'_> {
             return Ok(name.to_string());
         };
         let qualified = format!("{owner}::{name}");
+        // A recursive method call (`first.run(...)` inside `fn Body::run`)
+        // targets the in-progress declaration in `cx.selfref`, which is not
+        // yet committed in `self.names`: resolve directly to `qualified` so
+        // it never falls back to a same-named bare global (`fn run`).
+        if cx.selfref.as_ref().is_some_and(|s| s.matches(&qualified)) {
+            return Ok(qualified);
+        }
         match self.resolve_name(&qualified) {
             // A member only the closure reaches (docs/language/modules-design.md
             // §3.7) is the last reading, never a rival: where the bare name
@@ -709,6 +716,11 @@ impl Members<'_> {
         }
         let selfref = cx.selfref.as_ref().is_some_and(|s| s.matches(name))
             && !self.selfref_subject_excludes(cx, name, carrier, span);
+        // Pause demand during this speculative rival check so a receiver call
+        // like `first.run(...)` inside `Body::run` does not demand a same-named
+        // later top-level declaration (`fn run(p: Program, ...)` in
+        // `bytes_level.hthr`) that itself depends on `Body::run`.
+        let _pause = self.pass.demand.as_ref().map(|d| d.pause());
         let global = self.lookup_global(name).is_some()
             && !self.global_subject_excludes(name, carrier, span);
         selfref || global

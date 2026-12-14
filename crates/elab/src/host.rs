@@ -7180,6 +7180,7 @@ impl HostMut<'_> {
                         me.pass.kernel_pool.swap_width(width);
                         match tried {
                             Ok(()) => Ok(()),
+                            Err(e) if me.pass.demand.as_ref().is_some_and(|d| d.has_pending()) => Err(e),
                             Err(e) => {
                                 if std::env::var_os("HEATHER_LET_REDEX_TRACE").is_some() {
                                     eprintln!("let-redex: `{label}` elaborated again with aliases: {}", e.message());
