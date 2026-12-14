@@ -14,7 +14,7 @@ Heather now has **two distinct verification worlds** that have not yet been full
 1. **The Production Heather Stack (`Ψ` + `bytes_level` + `tactic/` + `lift-obj`)**
    - Full 4-layer DeLaM kernel (`crates/kernel/src/`, **43.3k LOC** Rust) with modal code recursion, `Wf`/`IWf`/`M` inductives and codata, `sEq`/`Squash`, and heavy operational accelerations.
    - Optimizing verified native pipeline (`owned fn` → `placement` → `bytes_level` + proved plan-replayer → x86-64/ELF/SysV `.s`), dynamic arena allocation (`Fresh` + `EndToEndArena`), verified data structures (`SparseSet`, `SwissTable`), drop-in `.o` equivalence (`lift-obj`, `audit-obj`, `x86_64_walk`), and reflected tactics (`bv_decide`, `blackboard`).
-   - **Trust status:** Zero-axiom inside Heather's own 43.3k-LOC Rust kernel `Ψ`, **not yet independently re-checked** by a small proved kernel.
+   - **Trust status:** Zero-axiom inside Heather's own 43.3k-LOC Rust kernel `Ψ`; the core optimizing native compiler (`bytes_level_whole` + `bytes_level_arena` + `bytes_level_replay` + `bytes_level_start`, **6,507/6,507** declarations) is now **independently verified** by both Rust `k0_check` and Lean 4 `k0_lean` `FastCheck` (`--max-level 3`, `diff = 0`, 0 axioms). Full `owned fn` frontend placement (`owned_optimized`) and modal/codata modules remain audited next.
 
 2. **The Minimal Bootstrap & Independent-Trust Stack (`K0` + Lean 4 + `C0`/`c0_high` + `K0.5`)**
    - **Independent tiny checker `K0`** (`crates/core-kernel`, **3.7k LOC** `#![forbid(unsafe_code)]`, zero runtime deps) and an independent **Lean 4 twin `k0_lean`** (`crates/core-kernel/lean`, **1.6k LOC** executable checker + **44.0k LOC** machine-checked metatheory, zero `sorry`, zero Mathlib, zero custom axioms) proving unconditional soundness (`checkEnv_sound`) and bounded-universe logical consistency (`Consistency.lean`, `ZFSet.{4}`).
@@ -83,7 +83,7 @@ still have explicit premises.
 | **K0.5 ELF** | `lib/c0/k0_*.hthr` | 178 KB ELF | Parser, arena, checker and exit contracts | [Replay scope](#independent-replay-of-k05) | Instantiate the metatheory interface and connect the full Linux driver trace |
 | **Full Heather Kernel `Ψ`** | `crates/kernel/src/` | 43.3k | `lib/kernel_model/` models slices of semantics; runtime self-checks | Human audit + Rust tests | No machine-checked soundness proof for the 43.3k-LOC Rust implementation or full DeLaM metatheory |
 | **x86-64 & Linux Model** | `lib/std/arch/x86_64/`, `lib/std/os/linux/` | 21.2k+ | 120+ x86-64 encodings tested vs GNU `as` + live CPU; `Site::Returns`/`Finishes`; ELF64 header | Heather `Ψ` (subset in `K0` + Lean 4) | Physical ISA/kernel boundary (inherent TCB), plus remaining GCC ISA forms (mem-ALU, `ADC`/`SBB`, SIMD) |
-| **Optimizing Native Stack (`bytes_level`)** | `lib/native/bytes_level/`, `lib/lang/ownership/` | ~148k+ (with `lib/native/`) | Zero-axiom `EndToEnd`, `EndToEndArena`, `replay_with_sound`, `SparseSet`/`SwissTable`, `lift-obj`/`audit-obj` | **Heather `Ψ` only** (not yet `K0`/`k0_lean`) | Export/verify `bytes_level` closure in `K0`/`K1` so optimizing compiler doesn't trust 43k LOC Rust |
+| **Optimizing Native Stack (`bytes_level`)** | `lib/native/bytes_level/`, `lib/lang/ownership/` | ~148k+ (with `lib/native/`) | Zero-axiom `EndToEnd`, `EndToEndArena`, `replay_with_sound`, `lower_started_runs`, `lower_started_arena_runs`, `SparseSet`/`SwissTable`, `lift-obj`/`audit-obj` | **`bytes_level` (`whole` + `arena` + `replay` + `start`): Rust `K0` + Lean 4 `k0_lean --max-level 3` (`6,507/6,507`, `diff = 0`, 0 axioms, 13.2s Lean)**; `owned_optimized` frontend in `Ψ` (0 refusals, fuel audit active) | Close remaining fuel hotspots in `owned_optimized` frontend (`sound_call*`) so `owned_end_to_end_{replayed,arena}` also pass `K0` + Lean 4 |
 | **Tactics & Reflection** | `lib/std/tactic/`, `crates/elab/src/` | ~28k+ Heather | Untrusted by design (all proof terms checked by kernel); reflected `bool_taut`, `bv_decide`, `blackboard` | Kernel-checked outputs | Proof-term size / fuel scaling under `K0` (tactics that emit huge terms can exceed `K0` fuel) |
 
 ---
@@ -184,19 +184,14 @@ Every remaining gap between "what we have today" and "maximum realistic mathemat
 3. **Gap A3 (CLOSED on `k0/horizon-1`): Closing the `Soundness.lean` ↔ `Consistency.lean` Level Bridge**
    - *Closed:* Added `--max-level N` (`CheckConfig.maxLevel : Option Level`, `exprLevelsWithin`, `declLevelsWithin`) with Rust/Lean parity (`k0_check`, `k0_lean`, `scripts/k0-crosscheck`), and proved unconditional end-to-end executable-checker consistency in `crates/core-kernel/lean/CoreKernel/Spec/CheckConsistency.lean` (`checkEnv_le3_consistent`, `checkEnv_le3_no_empty`, `checkEnv_le3_no_sEmpty`, `checkEnv_le3_no_closed_empty_term`, axioms strictly `[propext, Classical.choice, Quot.sound]`, zero `sorry`).
 
-4. **Gap A4 (Audited on `k0/horizon-1` — much smaller than expected!):** `K0` Fragment vs. Full Heather `Ψ`
-   - *Audit results (`x86_64` + `linux_x86_64_sim` + `bytes_memory` + `bytes_level` + `bytes_level_whole` + `bytes_level_arena`, 15,020 total declarations):*
-     - **ZERO `IWf` refusals, ZERO `ULam`/`UApp` refusals, ZERO modal DeLaM refusals, ZERO `PairAt`/`InlAt`/`InrAt` spelling refusals, ZERO `k0_check` rejections, ZERO `--max-level 3` rejections!**
-     - The **only** two root refusals across the entire 15,020-decl native compiler stack were:
-       1. `14× NatLit(18446744073709551616)` (`2^64 = u64::MAX + 1`) — **now fixed** in `crates/cli/src/export_k0.rs` by peeling `Succ` down to `NatLit(u64::MAX)`.
-       2. `6× M` codata (`transition::ForeverN` / `StarDiagram::forever_n`, used only for infinite divergence, never referenced by terminating `Site::Returns` / `Tracks` cones).
-     - **First `bytes_level` theorem verified end-to-end by Lean 4 `k0_lean --max-level 3`:** `bytes_level_whole::Site::tracks_runs_as` exported with **1,117/1,117 decls verified** (`0` axioms, `0` skipped-fuel, `0` skipped-dep, `0` rejected, Rust↔Lean `diff = 0`).
-     - **Fuel profile on full unpruned closures (5M default fuel, `--max-level 3`):**
-       - `x86_64.hthr`: `5,986` exported, `5,962` verified, `10` skipped-fuel, `14` skipped-dep, `0` rejected.
-       - `bytes_level_whole.hthr`: `10,404` exported, `10,230` verified (`10,306` at 50M fuel: only `16` skipped-fuel), `0` rejected.
-       - `bytes_level.hthr`: `14,669` exported, `14,295` verified, `111` skipped-fuel, `263` skipped-dep, `0` rejected.
-       - `bytes_level_arena.hthr`: `14,904` exported, `14,530` verified, `111` skipped-fuel, `263` skipped-dep, `0` rejected.
-   - *Implication:* **`K0 → K1` does NOT need `IWf` for `bytes_level`!** Closing Gap A4 for the optimizing native compiler stack requires only fuel-friendly proof factoring for the ~16–111 high-fuel decls (and resolving pre-existing `master` elaboration errors in `bytes_level_agree.hthr:778` and `ownership/sequences.hthr:173` before auditing `bytes_level_replay` / `owned-native`). `M` codata is only needed if we also want to export infinite-divergence `ForeverN` proofs.
+4. **Gap A4 (CLOSED for `bytes_level` Optimizing Native Compiler on `k0/bytes-level`!):** `K0` Fragment vs. Full Heather `Ψ`
+   - *Verified Horizon 2 milestone (`scripts/k0-bytes-level-verify`, `crates/core-kernel/tests/bytes_level_sweep.rs`, 2026-12-14):*
+     - **ZERO `IWf` refusals, ZERO `ULam`/`UApp` refusals, ZERO modal DeLaM refusals, ZERO `PairAt`/`InlAt`/`InrAt` spelling refusals, ZERO `k0_check` rejections, ZERO `--max-level 3` rejections** across the entire 38,823-decl `bytes_level` + `owned_optimized` elaboration closure (only 6 unused `transition::ForeverN` `M`-codata refusals in unpruned mode).
+     - **Full `bytes_level` optimizing native compiler + plan-replayer optimizer + arena allocator + Linux `_start` driver verified by BOTH Rust `k0_check` and Lean 4 `k0_lean` `FastCheck` (`--max-level 3`, `diff = 0`, 0 axioms, 0 skips, 0 rejections):**
+       - Unified 13-root certificate (`bytes_level_whole` 6 roots + `bytes_level_arena` 2 roots + `bytes_level_replay` 2 roots + `bytes_level_start` 3 roots): **6,507 / 6,507** verified (`15,235,061` wire bytes, SHA-256 `502a4fe774b7c7fb1c5684e927261bc45a47d54418a263e32f2290854ddd61ab`), **13.2s** in Lean 4 `FastCheck`!
+       - Per-cone breakdown: `bytes_level_whole` (**1,406/1,406**, 1.3s), `bytes_level_arena` (**395/395**, <3s), `bytes_level_replay` (**1,845/1,845**, 2.8s), `bytes_level_start` (**5,553/5,553**, 33.7s).
+     - *What unlocked it:* parallel per-declaration spelling in `export_k0.rs`, symbolic-first large-power/numeral handling in `omega_cert.rs`, and algebraic `Nat::pow`/`BitVec` factoring (`word_top`, `guard_most`, `low{1,2,4}_ext`, `pow2_lt_pow2`, `repeat_true_doubled`, `16+16` shifts).
+   - *Remaining Gap A4 scope:* `owned_optimized` frontend (`owned_end_to_end_replayed` / `owned_end_to_end_arena`, 15,732 decls, 0 refused, 0 rejected) still has fuel hotspots in ownership-soundness modules (`sound_call*`); `M` codata is only needed for infinite-divergence `ForeverN` proofs.
 
 5. **Gap A5: `K0.5` Runtime Performance & Memory Scaling**
    - *Today:* `K0.5` uses naive arena-backed WHNF without WHNF memoization or per-node hash-consing during substitution/conversion, and fixed BSS tables.
@@ -246,13 +241,12 @@ remain for this goal.
 ### Horizon 2 — Independent Verification of the Optimizing Compiler (`bytes_level`) & Production Libraries
 *Goal: Every zero-axiom `owned fn` / `bytes_level` / `SparseSet` / `SwissTable` / drop-in `.o` proof is independently re-checkable by `K0`/`K1` + `k0_lean` + verified `./k0_5`.*
 
-1. **Audit `export-k0` Refusals on `lib/native/bytes_level/`:**
-   - Run `heather export-k0` against `bytes_level_replay.hthr`, `bytes_level_whole.hthr`, and `examples/owned-native/` to get the exact histogram of refused constructs (`IWf`? `M`? `ULam`? modal?).
-2. **Bridge the Fragment Gap (Closes Gap A4 for Native Compilation):**
-   - Eliminate gratuitous refusals (e.g., compile/elaborate simple indexed types via `Wf`, or add `IWf` to `K1` + Lean `Spec` with its set-theoretic model in `Consistency.lean`).
-   - Keep `bytes_level` and `x86_64` proofs fuel-friendly under `K0`/`K1` (opaque stage lemmas, reflected compact proof terms via `reflect_kit` instead of giant unfolded chains).
+1. *(Done!)* **Audited & Verified the Full `bytes_level` Optimizing Native Compiler (`scripts/k0-bytes-level-verify`, `bytes_level_sweep.rs`):**
+   - **6,507 / 6,507** declarations across `bytes_level_whole` (6 roots), `bytes_level_arena` (2 roots), `bytes_level_replay` (2 roots), and `bytes_level_start` (3 roots) strictly verified in both Rust `k0_check` and Lean 4 `k0_lean` `FastCheck` (`--max-level 3`, `diff = 0`, 0 axioms, 13.2s Lean).
+2. **Extend Strict `K0` Verification to `owned_optimized` Frontend (`owned_end_to_end_{replayed,arena}`) & Concrete Drop-in `.o` Certificates:**
+   - `owned_optimized` already exports cleanly (`15,732` decls, `0` refused, `0` rejected); factor the remaining high-fuel ownership-soundness decls (`sound_call*`) so concrete `owned fn` and drop-in `.o` certificates replay end-to-end in `k0_lean`.
 3. **Converge Compiler Pipelines (Closes Gap B1):**
-   - Once `bytes_level` verifies under `K1`, `bytes_level` can compile future native checkers (`K1` / `K_full`) with full optimizations (coalescing, LICM, CSE, `Fresh` arena), retiring the need to optimize `C0`.
+   - `bytes_level` is now strictly `K0` + Lean 4 verified and can compile future native checkers (`K1` / `K_full`) with full optimizations (coalescing, LICM, CSE, `Fresh` arena), retiring the need to optimize `C0`.
 
 ### Horizon 3 — Full Heather `Ψ` Kernel Trust (`K_full` / DeLaM) & Ecosystem Goals
 *Goal: Eliminate the 43.3k-LOC Rust `crates/kernel` from the TCB even for modal/codata proofs, while scaling Heather-in-Heather and Verified Linux drop-in `.o` replacement.*
@@ -273,6 +267,6 @@ remain for this goal.
 
 The native checker now parses text certificates directly. The following work separates certificate replay from the remaining proof obligations.
 
-1. **Reduce verification costs (Gap A5).** The Rust and Lean replay budgets are independent of the fuel built into the standalone ELF. Reduce large proof terms and prove a WHNF cache correct for K0.5 before relying on a native self-check.
-2. **Verify `bytes_level_whole` Under `K0` (Closes Gap A4 for Optimizing Compiler):** Refactor the ~16 high-fuel decls in `bytes_level_whole` (0 `IWf`/modal refusals!) so the optimizing native compiler verifies under `K0` + Lean 4 `k0_lean --max-level 3`.
+1. **Reduce verification costs (Gap A5).** The Rust and Lean replay budgets are independent of the fuel built into the standalone ELF. Prove a WHNF/conversion cache correct for `K0.5` (`issues/k0-5-whnf-conv-cache-and-fuel.md`) so the bare-metal ELF self-checks its own 9,006-decl certificate.
+2. **Extend Horizon 2 to `owned_optimized` & Concrete Drop-in `.o` Certificates:** `bytes_level` (`whole` + `arena` + `replay` + `start`, 6,507/6,507) is now strictly verified in Rust + Lean 4 (`diff = 0`, 13.2s Lean); next factor the remaining high-fuel `sound_call*` decls in `owned_optimized` so concrete `owned fn` / drop-in `.o` certificates verify under `k0_lean --max-level 3`.
 3. **Formalize `LeanTT` in Layer-Free Heather + Proved `K0 ↔ LeanTT` Transfer (Horizon 2 / Independent Verifier):** Using the exact `k0_spec.hthr` + `k0_alg.hthr` pattern (strictly `K0`-verified under `k0-crosscheck --max-level 3`), formalize Lean's core type theory (`LeanTT`) in Heather and prove translation soundness between `K0Spec` and `LeanTT`.
