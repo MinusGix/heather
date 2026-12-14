@@ -1,6 +1,10 @@
 # Mechanistic performance models, calibration, and proof-carrying optimization
 
-Status: **design draft** (2026-12-13). Complements
+Status: **design draft** (2026-12-13, updated 2026-12-14). Complements
+[`docs/native/performance-modeling-showcase.md`](performance-modeling-showcase.md)
+(Zen 3 field report, late-operand `LEA` case study & live tooling showcase),
+[`docs/native/perf-and-optimizer-next-areas.md`](perf-and-optimizer-next-areas.md)
+(prioritized next areas),
 [`docs/native/optimizer-design.md`](optimizer-design.md) (plan-replayer
 architecture), [`docs/native/native-benchmarking.md`](native-benchmarking.md)
 (measured native benchmarks), and

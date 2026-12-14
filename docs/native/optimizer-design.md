@@ -1,8 +1,12 @@
 # A proved optimizer: plans replayed, rules as theorems, proofs requested
 
 Status: design agreed by Minus 2026-11-14 ("Good design"). See §9 for
-implementation history and [§12](#12-writing-passes-in-heather) for
-proposed pass interfaces and examples on the owned path.
+implementation history, [§12](#12-writing-passes-in-heather) for
+proposed pass interfaces and examples on the owned path,
+[`performance-modeling-showcase.md`](performance-modeling-showcase.md) for the
+calibrated Zen 3 model & tooling field report, and
+[`perf-and-optimizer-next-areas.md`](perf-and-optimizer-next-areas.md) for
+prioritized next optimization & modeling frontiers.
 
 > **Current state of `bytes_level` (2026-12-12)**
 > The proved plan replayer, baseline searcher (`search_accepted`) and
