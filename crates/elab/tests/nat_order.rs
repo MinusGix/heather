@@ -30,7 +30,7 @@ const LIST: &str = include_str!("../../../lib/std/data/list.hthr");
 const ALGEBRA: &str = include_str!("../../../lib/std/algebra/algebra.hthr");
 
 fn run(extra: &str) -> Result<Elaborator, String> {
-    let mut e = support::library(&[
+    let mut e = support::semantic_test_base(&[
         ("logic", LOGIC), ("bool", BOOL), ("nat", NAT),
         ("option", OPTION), ("pair", PAIR), ("list", LIST),
         ("relation", include_str!("../../../lib/std/relation/relation.hthr")),

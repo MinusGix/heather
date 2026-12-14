@@ -21,7 +21,7 @@ const PAIR: &str = include_str!("../../../lib/std/core/pair.hthr");
 const LIST: &str = include_str!("../../../lib/std/data/list.hthr");
 
 fn elaborated() -> Elaborator {
-    support::library(&[
+    support::semantic_test_base(&[
         ("logic", LOGIC),
         ("bool", BOOL),
         ("nat", NAT),

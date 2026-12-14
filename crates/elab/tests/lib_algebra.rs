@@ -33,10 +33,12 @@ const MODULES: &[(&str, &str)] = &[
     ("algebra", ALGEBRA),
 ];
 
-/// The closure (checked once per process), with `extra` checked on top as a
-/// module that imports it, as a user file would.
+/// The closure (replayed cross-binary from the shared semantic/DeclRecord
+/// store, once per process), with `extra` checked ungated (`NoGate`) on top as
+/// a module that imports it, as a user file would. The ungated front-to-back
+/// backstops for this closure are `lib_std_int.rs` and `crates/cli/tests/library.rs`.
 fn ok(extra: &str) -> heather_elab::Elaborator {
-    let mut e = support::library(MODULES);
+    let mut e = support::semantic_test_base(MODULES);
     let src = format!("import bool;\nimport nat;\nimport option;\nimport list;\nimport algebra;\n{extra}");
     if let Err(err) = e.elab_module_source("probe", &src) {
         panic!("expected this to check, got: {}", err.render(&src));

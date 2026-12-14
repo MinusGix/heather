@@ -89,7 +89,7 @@ fn fold<A: Mon(op)>(op as ∙: A -> A -> A, xs: List<A>) -> A {
 static BASE: OnceLock<Result<SemanticImage, String>> = OnceLock::new();
 
 fn build_base() -> Result<Elaborator, String> {
-    let mut e = support::library(&[("logic", LOGIC), ("bool", BOOL), ("nat", NAT), ("option", OPTION), ("pair", PAIR), ("list", LIST)]);
+    let mut e = support::semantic_test_base(&[("logic", LOGIC), ("bool", BOOL), ("nat", NAT), ("option", OPTION), ("pair", PAIR), ("list", LIST)]);
     let src = format!("import bool;\nimport nat;\nimport option;\nimport list;\n{P}");
     match e.elab_module_source("probe", &src) {
         Ok(()) => Ok(e),

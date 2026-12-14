@@ -105,7 +105,7 @@ fn sum_all<A: Mon(+)>(xs: List<A>) -> A { fold(+, xs) }
 static BASE: OnceLock<Result<SemanticImage, String>> = OnceLock::new();
 
 fn build_base() -> Result<Elaborator, String> {
-    let mut e = support::library(&[("logic", LOGIC), ("bool", BOOL), ("nat", NAT), ("option", OPTION), ("pair", PAIR), ("list", LIST)]);
+    let mut e = support::semantic_test_base(&[("logic", LOGIC), ("bool", BOOL), ("nat", NAT), ("option", OPTION), ("pair", PAIR), ("list", LIST)]);
     let src = format!("import bool;\nimport nat;\nimport option;\nimport list;\n{P}");
     match e.elab_module_source("probe", &src) {
         Ok(()) => Ok(e),
@@ -385,7 +385,7 @@ fn slow_acceptance_an_instance_head_will_not_take_a_symbol() {
 /// so the trim costs the test nothing, but it is the first place a widened
 /// `std/list` closure has been felt.
 fn without_nat(extra: &str) -> String {
-    let mut e = support::library(&[("logic", LOGIC), ("bool", BOOL), ("option", OPTION)]);
+    let mut e = support::semantic_test_base(&[("logic", LOGIC), ("bool", BOOL), ("option", OPTION)]);
     let src = format!("import bool;\nimport option;\ndesignation * at Bool := Bool::and\n{extra}");
     match e.elab_module_source("probe", &src) {
         Ok(()) => panic!("expected a refusal, but it checked:\n{extra}"),
