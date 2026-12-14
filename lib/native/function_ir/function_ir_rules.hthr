@@ -90,14 +90,20 @@ rule theorem within_shift(x: u64, n, a, b: Nat, in: x.within(a, b), fits: b * Na
 rule theorem within_narrow(from: Nat, s: BitVec(from)): s.resize(64).within(0, Nat::pow(2, from) - 1) {
     let below: (Succ(s.toNat()) <= Nat::pow(2, from)) = BitVec::toNat_lt_pow(from, s);
     let under: (s.toNat() <= Nat::pow(2, from) - 1) = omega(below);
-    ⟨trivial, Nat::le_trans(s.resize(64).toNat(), s.toNat(), Nat::pow(2, from) - 1, BitVec::toNat_ofNat_le(64, s.toNat()), under)⟩
+    let le: (s.resize(64).toNat() <= s.toNat()) = j(sym(BitVec::resize_eq_ofNat_toNat(from, 64, s)), λ w _ => w.toNat() <= s.toNat(),
+        BitVec::toNat_ofNat_le(64, s.toNat()));
+    ⟨trivial, Nat::le_trans(s.resize(64).toNat(), s.toNat(), Nat::pow(2, from) - 1, le, under)⟩
 }
 
 // A word narrowed and widened again is itself where it was within the
 // narrow width: the two resizes are a move.
 rule theorem narrow_back(s: u64, from, high: Nat, small: s.within(0, high), fits: Succ(high) <= Nat::pow(2, from)): s.resize(from).resize(64) = s {
     let below: (s.toNat() < Nat::pow(2, from)) = Nat::le_trans(Succ(s.toNat()), Succ(high), Nat::pow(2, from), small.right, fits);
-    trans(cong_fn(λ (n: Nat) => BitVec::ofNat(n, n := 64), BitVec::toNat_ofNat(from, s.toNat(), below)), BitVec::ofNat_toNat(64, s))
+    trans(BitVec::resize_eq_ofNat_toNat(from, 64, s.resize(from)),
+        trans(cong_fn(λ (n: Nat) => BitVec::ofNat(n, n := 64),
+                trans(cong_fn(λ (z: BitVec(from)) => z.toNat(), BitVec::resize_eq_ofNat_toNat(64, from, s)),
+                    BitVec::toNat_ofNat(from, s.toNat(), below))),
+            BitVec::ofNat_toNat(64, s)))
 }
 
 // An or is at most its operands added, which is exact where they share no
@@ -403,7 +409,8 @@ rule theorem join_or_right(f: BufferNow, i, j, a, b: u64, n, m, sh: Nat, first: 
 rule theorem join_word(f: BufferNow, i, o: u64, w: u32, r: u64, joined: o = f.join(i, 4) << 0, loaded: w = f.word(i),
     widened: r = w.swap_bytes().resize(64)): o = r {
     trans(joined, trans(buffer_join_four(f.all, f.number, i.toNat()),
-        sym(trans(widened, cong_fn(λ (z: u32) => BitVec::ofNat(z.swap_bytes().toNat(), n := 64), loaded)))))
+        sym(trans(widened, trans(BitVec::resize_eq_ofNat_toNat(32, 64, w.swap_bytes()),
+            cong_fn(λ (z: u32) => BitVec::ofNat(z.swap_bytes().toNat(), n := 64), loaded))))))
 }
 
 // ---------------------------------------------------------------------------
@@ -495,7 +502,8 @@ rule theorem mask_after_narrow(a: u64, n, mask: Nat, width: n <= 64, fits: Succ(
     (a.resize(n).resize(64) & BitVec::ofNat(mask)) = (a & BitVec::ofNat(mask)) {
     let b = BitVec::ofNat(mask, n := n);
     let low: (b.resize(64) = BitVec::ofNat(mask)) =
-        cong_fn(λ (m: Nat) => BitVec::ofNat(m, n := 64), BitVec::toNat_ofNat(n, mask, fits));
+        trans(BitVec::resize_eq_ofNat_toNat(n, 64, b),
+            cong_fn(λ (m: Nat) => BitVec::ofNat(m, n := 64), BitVec::toNat_ofNat(n, mask, fits)));
     j(low, λ x _ => a.resize(n).resize(64).band(x) = a.band(x),
         (j(n.sub_add_cancel(64, width), λ w _ => (x: BitVec(w)) → x.resize(n).resize(w).band(b.resize(w)) = x.band(b.resize(w)),
             λ x => masked_resize(n, 64 - n, x, b)))(a))

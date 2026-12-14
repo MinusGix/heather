@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# Compile concrete `owned fn` programs (`dropin::memchr8` to System V `.s`,
-# `kernels::ident_end` to a runnable static Linux x86-64 ELF64), live-run the
-# ELF binary, export both concrete machine-code certificates (`end_to_end`,
-# `bytes`, `code_bytes`, `runs`, `tracks`) to `.k0`, and independently replay
-# them in BOTH Rust `k0_check` and Lean 4 `k0_lean` (`diff = 0`, `--max-level 3`).
+# Compile concrete `owned fn` programs:
+#   1. `dropin::memchr8` (System V `.s`, 2 routines, 47 B code + 36 B start)
+#   2. `kernels::ident_end` (live static Linux x86-64 ELF64, 89 B code + 36 B start)
+#   3. `fresh::echo_fresh` (allocating `Fresh` / bump-arena live static ELF64, 220 B code + 36 B start)
+#   4. `nested::sort_u64` (multi-routine System V `.s`, 3 routines, 235 B code + 36 B start)
+# live-run both ELF binaries, export all four concrete machine-code certificates
+# to `.k0`, and independently replay them in BOTH Rust `k0_check` and Lean 4
+# `k0_lean` (`diff = 0`, `--max-level 3`, 0 axioms, 0 skips, 0 rejections).
 # Run from any directory. Requires the Rust build toolchain and Lean 4 (lake).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -44,18 +47,37 @@ if [[ "$elf_rc" -ne 3 ]]; then
 fi
 echo "LIVE ELF OK: ident_end(\"foo bar\", 7, 0) exited $elf_rc" >&2
 
+# 3. Allocating (`Fresh` / arena) live static Linux ELF64: `examples/owned-native/fresh.hthr::echo_fresh`
+"$bin/heather" native owned --no-daemon --kernel-workers "$RUST_JOBS" \
+  --limits dev,memory=16G,cpu=600 --cache --accept-stale-images \
+  --stack 16384 --elf "$out/echo_fresh" \
+  examples/owned-native/fresh.hthr echo_fresh
+
+echo_out=$(printf 'hello verified arena ELF!\n' | "$out/echo_fresh")
+if [[ "$echo_out" != "hello verified arena ELF!" ]]; then
+  echo "expected echo_fresh to echo 'hello verified arena ELF!', got '$echo_out'" >&2
+  exit 1
+fi
+echo "LIVE ARENA ELF OK: echo_fresh echoed '$echo_out'" >&2
+
+# 4. Multi-routine in-place sort System V `.s`: `examples/owned-native/nested.hthr::sort_u64`
+"$bin/heather" native owned --no-daemon --kernel-workers "$RUST_JOBS" \
+  --limits dev,memory=16G,cpu=600 --cache --accept-stale-images \
+  --stack 16384 --asm "$out/sort_u64.s" \
+  examples/owned-native/nested.hthr sort_u64
+
 verify_cert() {
-  local mod="$1" prefix="$2" cert_src="$3" cert_k0="$4"
+  local mod="$1" prefix="$2" cert_src="$3" cert_k0="$4" mid_root="${5:-code_bytes}"
   local roots=(
     "${mod}::${prefix}_end_to_end"
     "${mod}::${prefix}_bytes"
-    "${mod}::${prefix}_code_bytes"
+    "${mod}::${prefix}_${mid_root}"
     "${mod}::${prefix}_runs"
     "${mod}::${prefix}_tracks"
   )
   local args=()
   for name in "${roots[@]}"; do args+=(--root "$name"); done
-  "$bin/heather" export k0 --limits dev,memory=16G,cpu=600 --cache \
+  "$bin/heather" export k0 --limits dev,memory=16G,cpu=1800 --cache \
     -L lib/std -L lib -L examples/owned-native -L "$out" \
     "${args[@]}" -o "$cert_k0" "$cert_src"
   for name in "${roots[@]}"; do
@@ -67,7 +89,7 @@ verify_cert() {
     ulimit -v 12582912
     ulimit -s 131072
     echo "Replaying $(grep -c '^d ' "$cert_k0") declarations ($mod) with Rust and Lean" >&2
-    scripts/k0-crosscheck --max-level 3 --rust-fuel 15000000 --rust-subst-limit 32000000 \
+    scripts/k0-crosscheck --max-level 3 --rust-fuel 30000000 --rust-subst-limit 64000000 \
       --rust-parallel --rust-jobs "$RUST_JOBS" --rust-progress --rust-print-slow 10 \
       --rust-print-roots 5 \
       --lean-parallel --lean-jobs "$LEAN_JOBS" --lean-progress --lean-print-slow 10 \
@@ -75,5 +97,7 @@ verify_cert() {
   )
 }
 
-verify_cert memchr8_certificate dropin_memchr8 "$out/memchr8_certificate.hthr" "$out/memchr8.k0"
-verify_cert ident_end_certificate kernels_ident_end "$out/ident_end_certificate.hthr" "$out/ident_end.k0"
+verify_cert memchr8_certificate dropin_memchr8 "$out/memchr8_certificate.hthr" "$out/memchr8.k0" code_bytes
+verify_cert ident_end_certificate kernels_ident_end "$out/ident_end_certificate.hthr" "$out/ident_end.k0" code_bytes
+verify_cert echo_fresh_certificate fresh_echo_fresh "$out/echo_fresh_certificate.hthr" "$out/echo_fresh.k0" lowered
+verify_cert sort_u64_certificate nested_sort_u64 "$out/sort_u64_certificate.hthr" "$out/sort_u64.k0" code_bytes

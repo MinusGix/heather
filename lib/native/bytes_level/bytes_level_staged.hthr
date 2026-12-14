@@ -391,6 +391,36 @@ theorem Program::lower_started_of_lower(self p: Program, placement: List<Place>,
     by cs_grind()
 }
 
+// With an arena: settled, valid, emitted to `program` (with its stop), and
+// `program` laid out via a `LabelTable` rather than quadratic `laid_out()`.
+theorem Program::lower_arena_of_emitted(self p: Program, code: ArenaCode, placement: List<Place>, program: Prog,
+    settled: settled_from(rooms_round(p.routines, 0, program_guards(p.routines), routine_rooms(p.routines)), 0, routine_rooms(p.routines)) = True,
+    valid: p.valid() = True,
+    emitted: emit_routines_guarded_at(Start, p.routines, program_guards(p.routines), routine_rooms(p.routines), p.routines.len() + 1, Some(code),
+        0, p.routines.len(), placement, p.routines.len() + 1).map(λ (out: Emitted) => out.prog.stopped_at(p.routines.len() + 1)) = Some(program),
+    laid: program.laid_out() = True):
+    p.lower_arena(code, placement) = Some(program)
+{
+    let stop = p.routines.len() + 1;
+    let step: (p.lower_guarded_at(Some(code), placement) = Some(program)) =
+        (match emit_routines_guarded_at(Start, p.routines, program_guards(p.routines), routine_rooms(p.routines), stop, Some(code),
+                0, p.routines.len(), placement, stop) as λ o =>
+                o.map(λ (out: Emitted) => out.prog.stopped_at(stop)) = Some(program) →
+                (match o {
+                    None => None,
+                    Some(out) => match out.prog.stopped_at(stop).laid_out() { False => None, True => Some(out.prog.stopped_at(stop)) },
+                }) = Some(program) {
+            None => λ no => absurd(no),
+            Some(out) => λ eq => {
+                let same: (out.prog.stopped_at(stop) = program) = Option::some_inj(out.prog.stopped_at(stop), program, eq);
+                let laid_out: (out.prog.stopped_at(stop).laid_out() = True) = j(sym(same), λ c _ => c.laid_out() = True, laid);
+                j(sym(laid_out), λ b _ => (match b { False => None, True => Some(out.prog.stopped_at(stop)) }) = Some(program), eq)
+            },
+        })(emitted);
+    j(sym(settled), λ b _ => (match b { False => None, True => match p.valid() { False => None, True => p.lower_guarded_at(Some(code), placement) } }) = Some(program),
+        j(sym(valid), λ b _ => (match b { False => None, True => p.lower_guarded_at(Some(code), placement) }) = Some(program), step))
+}
+
 // ---------------------------------------------------------------------------
 // The parts a tool states (untrusted: a wrong reading is a statement the
 // kernel refuses)

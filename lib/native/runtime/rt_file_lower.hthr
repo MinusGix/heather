@@ -33,6 +33,7 @@ import list;
 import option;
 import pair;
 import bitvec;
+import bitvec_resize;
 import bitvec_ring;
 import bitvec_signed;
 import nat_map;
@@ -501,14 +502,14 @@ theorem FTm::put_runs(call: Writers(), values: Valuation(), own: List<BitVec(8)>
     let wide = next + 1;
     let out = next + 2;
     let tested = Valuation::set(values, next, bit_value(values(64, pi).unsigned_lt_bit(values(64, pl))));
-    let widened = Valuation::set(tested, wide, λ wd => BitVec::ofNat(tested(8, pv).toNat()));
+    let widened = Valuation::set(tested, wide, λ wd => tested(8, pv).resize(wd));
     let sent = low_byte(widened(64, wide));
     let after: Buffers() = Cons(own.update(widened(64, pi).toNat(), λ _ => sent), rest);
     let stored = Valuation::set(widened, out, load_value(after, 0, pi, widened));
     let kept_test: Keeps(values, tested, next) = λ wd id lt =>
         Valuation::set_other(values, next, bit_value(values(64, pi).unsigned_lt_bit(values(64, pl))), wd, id, Nat::ne_of_lt(id, next, lt));
     let kept_wide: Keeps(values, widened, next) = λ wd id lt =>
-        trans(Valuation::set_other(tested, wide, λ x => BitVec::ofNat(tested(8, pv).toNat()), wd, id,
+        trans(Valuation::set_other(tested, wide, λ x => tested(8, pv).resize(x), wd, id,
                 Nat::ne_of_lt(id, wide, Nat::lt_trans(id, next, wide, lt, next.lt_succ_self()))), kept_test(wd, id, lt));
     let kept_store: Keeps(values, stored, next) = λ wd id lt =>
         trans(Valuation::set_other(widened, out, load_value(after, 0, pi, widened), wd, id,
@@ -518,8 +519,9 @@ theorem FTm::put_runs(call: Writers(), values: Valuation(), own: List<BitVec(8)>
     let under = index.unsigned_lt_bit(bound);
     let chosen: (tested(1, next).head_bit() = under) = trans(cong_fn(λ (x: BitVec(1)) => x.head_bit(), bit), BitVec::head_bit_ofBool(under));
     let index_kept: (widened(64, pi) = index) = trans(kept_wide(64, pi, under_i), at_i);
-    let byte_sent: (sent = byte) = trans(cong_fn(low_byte, trans(Valuation::set_here(tested, wide, λ wd => BitVec::ofNat(tested(8, pv).toNat()), 64),
-            cong_fn(λ (x: BitVec(8)) => BitVec::ofNat(x.toNat(), n := 64), trans(kept_test(8, pv, under_v), at_v)))), FTm::low_byte_back(byte));
+    let byte_sent: (sent = byte) = trans(cong_fn(low_byte, trans(Valuation::set_here(tested, wide, λ wd => tested(8, pv).resize(wd), 64),
+            trans(BitVec::resize_eq_ofNat_toNat(8, 64, tested(8, pv)),
+                cong_fn(λ (x: BitVec(8)) => BitVec::ofNat(x.toNat(), n := 64), trans(kept_test(8, pv, under_v), at_v))))), FTm::low_byte_back(byte));
     let left = λ (c: Bool) (x: BitVec(64)) (y: BitVec(8)) => match c as λ _ => Buffers() { False => file, True => Cons(own.update(x.toNat(), λ _ => y), rest) };
     ⟨λ wd id lt => match tested(1, next).head_bit() as λ x => (match x { False => tested(wd, id), True => stored(wd, id) }) = values(wd, id) {
             False => kept_test(wd, id, lt),

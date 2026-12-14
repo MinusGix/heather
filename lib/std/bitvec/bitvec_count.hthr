@@ -438,14 +438,14 @@ theorem Nat::trailing_zeros_in_marked(e, b: Nat): (v: Nat) → v < Nat::pow(2, b
 // A word read narrower is the number read at the narrower width.
 theorem BitVec::resize_ofNat_narrow(b, m, c: Nat, fits: b <= m): (BitVec::ofNat(c, n := m)).resize(b) = BitVec::ofNat(c, n := b) {
     let w: (b + (m - b) = m) = { omega(fits) };
-    j(w, λ v _ => (BitVec::ofNat(c, n := v)).resize(b) = BitVec::ofNat(c, n := b), BitVec::ofNat_narrowed(b, m - b, c))
+    trans(BitVec::resize_eq_ofNat_toNat(m, b, BitVec::ofNat(c, n := m)),
+        j(w, λ v _ => BitVec::ofNat((BitVec::ofNat(c, n := v)).toNat(), n := b) = BitVec::ofNat(c, n := b),
+            BitVec::ofNat_narrowed(b, m - b, c)))
 }
 
 // The value is kept by the zero extension.
 theorem BitVec::resize_toNat_wide(b, m: Nat, fits: b <= m, x: BitVec(b)): (x.resize(m)).toNat() = x.toNat() {
-    let lt = BitVec::toNat_lt_pow(b, x);
-    let le = Nat::pow_le_pow_r(2, b, m, { omega }, fits);
-    BitVec::toNat_ofNat(m, x.toNat(), { omega(lt, le) })
+    BitVec::resize_toNat(b, m, fits, x)
 }
 
 // A width is the narrow width and what is past it.

@@ -1748,7 +1748,9 @@ theorem load_view_held(values: Valuation(), bytes, view, output: Nat, list: List
             let is32: (view = 32) = view.same_sound(32, parts.left);
             let few: (bytes <= 4) = bytes.leb_sound(4, is_true_of_eq(bytes.leb(4), parts.right));
             j(sym(is32), λ v _ => values(v, output).resize(64) = word_of_bytes(list),
-                trans(cong_fn<BitVec(32), BitVec(64)>(λ y => y.resize(64), at_width(32)), word_of_bytes_round(list, omega(len, few))))
+                trans(cong_fn<BitVec(32), BitVec(64)>(λ y => y.resize(64),
+                        trans(at_width(32), sym(BitVec::resize_eq_ofNat_toNat(64, 32, word_of_bytes(list))))),
+                    word_of_bytes_round(list, omega(len, few))))
         },
     })(viewed)
 }

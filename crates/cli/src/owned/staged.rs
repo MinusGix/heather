@@ -331,8 +331,23 @@ pub(super) fn replay_steps(numbers: &[u64], count: usize) -> Result<Vec<Option<R
     Ok(steps)
 }
 
+fn bv_literal(width: u32, n: u64) -> String {
+    if n < 65536 {
+        return format!("@bitvec::BitVec::ofNat({width}, {n})");
+    }
+    if width == 32 || width == 64 {
+        let bytes = (width / 8) as usize;
+        let mut expr = format!("@bitvec::BitVec::ofNat(8, {})", (n >> (8 * (bytes - 1))) & 0xff);
+        for i in (0..bytes - 1).rev() {
+            expr = format!("@bitvec::BitVec::ofNat(8, {}).concat({expr})", (n >> (8 * i)) & 0xff);
+        }
+        return expr;
+    }
+    format!("@bitvec::BitVec::ofNat({width}, {n})")
+}
+
 fn items(numbers: &[u64]) -> Result<Vec<(u64, String)>, String> {
-    verified::read_items_with(numbers, &|width, n| format!("@bitvec::BitVec::ofNat({width}, {n})"))
+    verified::read_items_with(numbers, &bv_literal)
 }
 
 /// Each routine's emission (`oc_emits`): its items' count, its rest's
@@ -712,6 +727,88 @@ fn emit_staged_replay_run(
         "theorem {p}_replay_run_{k}(): bytes_level_replay::replay_routine(owned_plans::owned_rules(), {p}_prep_{k}(), {plan}) = Some({p}_mid_{k}()) {{\n    bytes_level_replay::replay_routine_bl_of(owned_plans::owned_rules(), {p}_prep_{k}(), {plan}, {m_root}(), {end_leaves}, refl, {root_thm}())\n}}\n",
     ));
     Ok(())
+}
+
+/// Staged literals for an allocating (`Fresh`) program: the placed+replayed
+/// routines and the lowered `x86_64_asm::Prog` items + byte lengths.
+pub(super) struct ArenaStaging {
+    pub routines: Vec<(String, String, String)>,
+    pub items: Vec<(u64, String)>,
+    pub lens: Vec<u64>,
+}
+
+/// Emit literal `{p}_r{k}()`, `{p}_q()`, chunked `{p}_prog_code()` with a
+/// `LabelTable` and capped byte pieces, plus staged `{p}_placed`, `{p}_lowers`,
+/// `{p}_fits`, `{p}_lowered`, `{p}_code_bytes`, and `{p}_bytes`.
+pub(super) fn arena_state(
+    p: &str,
+    s: &ArenaStaging,
+    bytes: &[u8],
+    program_len: usize,
+) -> Result<String, String> {
+    let n = s.routines.len();
+    let count = s.items.len();
+    let offsets = labels::offsets(&s.lens);
+    if offsets[count] as usize != program_len || bytes.len() < program_len {
+        return Err(bad("arena lengths"));
+    }
+    let mut t = String::new();
+    for (k, (params, body, results)) in s.routines.iter().enumerate() {
+        t.push_str(&format!(
+            "fn {p}_r{k}() → bytes_level::Routine {{\n    bytes_level::Routine({params}, {body}, {results})\n}}\n"
+        ));
+    }
+    t.push_str(&format!("fn {p}_rs_{n}() → List<bytes_level::Routine> {{ Nil }}\n"));
+    for k in (0..n).rev() {
+        t.push_str(&format!(
+            "fn {p}_rs_{k}() → List<bytes_level::Routine> {{ Cons({p}_r{k}(), {p}_rs_{}()) }}\n",
+            k + 1
+        ));
+    }
+    t.push_str(&format!("fn {p}_q() → bytes_level::Program {{ bytes_level::Program({p}_rs_0()) }}\n"));
+
+    let mp = format!("{p}_prog");
+    let pieces = verified::cut_pieces_capped(&s.lens, verified::PIECE, 16);
+    let mut cuts: BTreeSet<usize> = BTreeSet::new();
+    cuts.insert(count);
+    for k in (0..count).step_by(STRETCH) {
+        cuts.insert(k);
+    }
+    cuts.extend(labels::piece_cuts(&pieces, count));
+    cuts.remove(&0);
+    t.push_str(&emission::code(&mp, &s.items, &cuts).replace("() → Prog {", "() → x86_64_asm::Prog {"));
+    t.push_str(&labels::table(&mp, &s.items, &offsets));
+    t.push_str(&labels::layout(&mp, &offsets, &cuts));
+    let byte_proofs = labels::byte_pieces(&mp, &pieces, &bytes[..program_len], count, &offsets)
+        .replace(&format!("theorem {mp}_bytes():"), &format!("theorem {p}_code_bytes():"));
+    t.push_str(&byte_proofs);
+
+    let all: Vec<String> = bytes.iter().map(u8::to_string).collect();
+    let length = offsets[count];
+    t.push_str(&format!(
+        "fn {p}_started() → Started {{ Started({mp}_code(), start_code({mp}_code(), 0, {p}_budget())) }}\n\
+theorem {p}_placed(): owned_plans::placed_replayed(owned::place_program({p}_ds(), {p}_fs()), {p}_merge(), {p}_plans()) = Some({p}_q()) {{ refl }}\n\
+theorem {p}_holes(): {mp}_code().no_holes().IsTrue() {{ trivial }}\n\
+theorem {p}_reads(): {mp}_code().blocks_read_own().IsTrue() {{ trivial }}\n\
+theorem {p}_laid(): {mp}_code().laid_out() = True {{\n\
+    eq_true_of_is_true({mp}_code().laid_out(), {mp}_table().laid_out_of({mp}_code(), {length}, {mp}_checked_{count}(), {p}_holes(), {p}_reads()))\n\
+}}\n\
+theorem {p}_settled(): settled_from(rooms_round({p}_q().routines, 0, program_guards({p}_q().routines), routine_rooms({p}_q().routines)), 0, routine_rooms({p}_q().routines)) = True {{ refl }}\n\
+theorem {p}_valid(): {p}_q().valid() = True {{ refl }}\n\
+theorem {p}_emitted(): emit_routines_guarded_at(Start, {p}_q().routines, program_guards({p}_q().routines), routine_rooms({p}_q().routines), {p}_q().routines.len() + 1, Some({p}_code()), 0, {p}_q().routines.len(), {p}_ps(), {p}_q().routines.len() + 1).map(λ (out: Emitted) => out.prog.stopped_at({p}_q().routines.len() + 1)) = Some({mp}_code()) {{ refl }}\n\
+theorem {p}_lowers(): {p}_q().lower_arena({p}_code(), {p}_ps()) = Some({mp}_code()) {{\n\
+    {p}_q().lower_arena_of_emitted({p}_code(), {p}_ps(), {mp}_code(), {p}_settled(), {p}_valid(), {p}_emitted(), {p}_laid())\n\
+}}\n\
+theorem {p}_fits(): start_fits({p}_q(), {mp}_code(), 0, {p}_budget()) = True {{ refl }}\n\
+theorem {p}_lowered(): {p}_q().lower_started_arena({p}_code(), {p}_ps(), 0, {p}_budget()) = Some({p}_started()) {{\n\
+    {p}_q().lower_started_arena_of_lower({p}_code(), {p}_ps(), 0, {p}_budget(), {mp}_code(), {p}_lowers(), {p}_fits())\n\
+}}\n\
+theorem {p}_bytes(): assemble(no_fills(), {p}_started().program, {p}_started().start).map(λ (b: BitVec(8)) => b.toNat()) = [{}] {{\n\
+    trans(cong_fn<List<BitVec(8)>, List<Nat>>(λ c => (c ++ {p}_started().start).map(λ (b: BitVec(8)) => b.toNat()), {mp}_upto_0_is()), refl)\n\
+}}\n",
+        all.join(", ")
+    ));
+    Ok(t)
 }
 
 /// The staged definitions and theorems, replacing the one-`refl` lowering:

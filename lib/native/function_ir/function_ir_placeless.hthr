@@ -315,7 +315,7 @@ theorem Node::value_reads(self node: Node, buffers: Buffers(), values, other: Va
             λ (x: BitVec(64)) => word_value(byte_word(buffer_byte(buffers, buffer, x.toNat())), w), agree(64, index, Inl(refl))),
         BufferStore(_, buffer, index, _) => λ agree w => cong_fn(
             λ (x: BitVec(64)) => word_value(byte_word(buffer_byte(buffers, buffer, x.toNat())), w), agree(64, index, Inl(refl))),
-        Resize(from, _, _, source) => λ agree w => cong_fn(λ (x: BitVec(from)) => BitVec::ofNat(x.toNat(), n := w),
+        Resize(from, _, _, source) => λ agree w => cong_fn(λ (x: BitVec(from)) => x.resize(w),
             agree(from, source, Inl(refl))),
         SignResize(from, _, _, source) => λ agree w => cong_fn(λ (x: BitVec(from)) => x.sresize(w), agree(from, source, Inl(refl))),
         TableRead(_, _, bits, index, entries) => λ agree w => cong_fn(λ (x: BitVec(bits)) => BitVec::ofNat(table_entry(entries, x.toNat()), n := w),

@@ -444,6 +444,7 @@ fn compile_in(
                     optimize: o.optimize,
                     arena: image::arena_code(o.arena),
                     allocates: false,
+                    arena_staging: None,
                     certify: o.certify,
                 };
                 let signature = image::signature(&o.function, visible(&params, &stack), &results);
@@ -476,6 +477,7 @@ fn compile_in(
                     optimize: o.optimize,
                     arena: image::arena_code(o.arena),
                     allocates: false,
+                    arena_staging: None,
                     certify: o.certify,
                 };
                 (defs, lowered, params, results, stack, abi, has_pres)
@@ -503,7 +505,7 @@ fn compile_in(
                 // Its optional rich ABI tags (`SInt` / niche `Option`), published only where used.
                 let has_abi = names_it("List<Nat>", "::abi");
                 let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
-                let mut defs = Defs { root: &root_surface, schema: format!("{f}::schema"), program, budget: o.budget, places: None, staging: None, pres: None,
+                let mut defs = Defs { root: &root_surface, schema: format!("{f}::schema"), program, budget: o.budget, places: None, staging: None, arena_staging: None, pres: None,
                     plans: None, optimize: o.optimize, arena: image::arena_code(o.arena), allocates: false, certify: o.certify };
 
                 let probe = defs.probe();
@@ -537,11 +539,17 @@ fn compile_in(
                     let raw_plans = take(&mut pos, "oc_plans_read")?;
                     let plans = plans_literal(&raw_plans)?;
                     if allocates == 1 || !o.certify {
-                        // An allocating function is lowered at the arena and
-                        // certified whole (`Defs::arena_certificate`), not
-                        // staged; `--no-certify` needs no staging witnesses.
+                        let arena_staging = if allocates == 1 && o.certify {
+                            let raw_routines = take(&mut pos, "oc_routines")?;
+                            let routines = staged::routines(&raw_routines)?;
+                            let raw_prog = take(&mut pos, "oc_arena_prog")?;
+                            let (items, lens) = staged::stop(&raw_prog)?;
+                            Some(staged::ArenaStaging { routines, items, lens })
+                        } else {
+                            None
+                        };
                         let (lowered, params, results) = lowered_of(&layout, &kinds, &shapes, bytes, o.budget, &names)?;
-                        return Ok(Ok((lowered, params, results, places, None, plans, stack, abi, allocates == 1)));
+                        return Ok(Ok((lowered, params, results, places, None, arena_staging, plans, stack, abi, allocates == 1)));
                     }
                     let raw_routines = take(&mut pos, "oc_routines")?;
                     let routines = staged::routines(&raw_routines)?;
@@ -594,14 +602,15 @@ fn compile_in(
                         answers.record("oc_guards", raw_guards);
                         answers.record("oc_rooms", rooms);
                     }
-                    Ok(Ok((lowered, params, results, places, Some(staging), plans, stack, abi, false)))
+                    Ok(Ok((lowered, params, results, places, Some(staging), None, plans, stack, abi, false)))
                 })?;
                 let (lowered, params, results, stack, abi) = match read_out {
-                    Ok((lowered, params, results, places, staging, plans, stack, abi, allocates)) => {
+                    Ok((lowered, params, results, places, staging, arena_staging, plans, stack, abi, allocates)) => {
                         defs.places = Some(places.join(", "));
                         defs.plans = Some(plans);
                         defs.allocates = allocates;
                         defs.staging = staging;
+                        defs.arena_staging = arena_staging;
                         (lowered, params, results, stack, abi)
                     }
                     Err(stage) => {
@@ -1358,7 +1367,7 @@ fn u64_bv_expr(v: u64) -> String {
     s
 }
 
-struct Defs<'a> { root: &'a str, schema: String, program: String, budget: u64, places: Option<String>, staging: Option<staged::Staging>, pres: Option<String>,
+struct Defs<'a> { root: &'a str, schema: String, program: String, budget: u64, places: Option<String>, staging: Option<staged::Staging>, arena_staging: Option<staged::ArenaStaging>, pres: Option<String>,
     plans: Option<String>, optimize: bool, arena: (u64, u64), allocates: bool, certify: bool }
 
 impl Defs<'_> {
@@ -1934,7 +1943,13 @@ fn oc_bundle() → List<Nat> {
                             let bytes = assemble(no_fills(), started.program, started.start).map(λ (b: BitVec(8)) => b.toNat());
                             let places = oc_place_codes(ps);
                             let plans_read = owned_plans::plans_numbers(plans);
-                            Cons(0, Cons(1, oc_pack(layout, oc_pack(kinds, oc_pack(params, oc_pack(bytes, oc_pack(places, oc_pack(plans_read, Nil))))))))
+                            let tail: List<Nat> = match oc_certify() {
+                                False => Nil,
+                                True => shared(asm_lens(started.program), λ sls =>
+                                    oc_pack(oc_routines_of(q.routines),
+                                        oc_pack(Cons(sls.len(), sls ++ started.program.numbers()), Nil))),
+                            };
+                            Cons(0, Cons(1, oc_pack(layout, oc_pack(kinds, oc_pack(params, oc_pack(bytes, oc_pack(places, oc_pack(plans_read, tail))))))))
                         },
                     }))),
             },
@@ -1977,7 +1992,7 @@ fn oc_bundle() → List<Nat> {
     /// The certificate: what the bytes are, and the lowering's theorems at
     /// them.
     fn certificate(&self, p: &str, bytes: &[u8], program_len: usize, signature: &str, recheck: &str) -> Result<String, String> {
-        if self.allocates { return Ok(self.arena_certificate(p, bytes, signature, recheck)); }
+        if self.allocates { return self.arena_certificate(p, bytes, program_len, signature, recheck); }
         let budget = self.budget;
         let pres = if self.pres.is_some() { format!("// - `{p}_pres_total`: that precondition (`spec_pres`) holds at every argument list coded\n\
 //   at the signature whose sequences' lengths fit a word (`SpecTotal`, spec_closed.hthr): a\n\
@@ -2077,18 +2092,17 @@ impl Defs<'_> {
     /// (`Program::lower_started_arena`), checked whole by computation (an
     /// allocating program is small: no staging), and the arena's theorems
     /// at its bytes.
-    fn arena_certificate(&self, p: &str, bytes: &[u8], signature: &str, recheck: &str) -> String {
+    fn arena_certificate(&self, p: &str, bytes: &[u8], program_len: usize, signature: &str, recheck: &str) -> Result<String, String> {
         let Defs { budget, arena: (head, end), .. } = self;
         let places = self.places.as_deref().unwrap_or_default();
-        let literal = bytes.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
+        let arena_staging = self.arena_staging.as_ref().ok_or("the arena certificate is written after the probe's reads")?;
         let mut text = format!("// Certificate for `owned fn` {signature}, written by `heather compile-owned`\n\
 // (crates/cli/src/owned.rs) and checked by the kernel before its outputs were written.\n\
 // The function allocates: its fresh blocks are bumped out of the arena whose bump word\n\
 // is at {head} and whose end is {end} (`{p}_code`, the ELF's arena segment).\n\
 //\n\
-// - `{p}_placed`: the function's program places to `{p}_r()` (owned::place_program), and\n\
-//   `{p}_replayed`: that replays at the optimizer's plan `{p}_plans()` to `{p}_q()`, which\n\
-//   `{p}_same` runs as `{p}_r()` (`placed_replayed_runs_same`).\n\
+// - `{p}_placed`: the function's program places and replays at the optimizer's plan\n\
+//   `{p}_plans()` to the literal `{p}_q()`.\n\
 // - `{p}_lowered`: `{p}_q()` lowers at its register plan `{p}_ps()` and the arena, with its\n\
 //   start code for a stack budget of {budget} bytes (`Program::lower_started_arena`), and\n\
 //   `{p}_lowers` without the start.\n\
@@ -2120,25 +2134,12 @@ impl Defs<'_> {
         text.push_str(&format!(r#"
 fn {p}_ds() → List<owned::TypeDesc> {{ {schema} }}
 fn {p}_fs() → List<body::Func> {{ {program} }}
-fn {p}_r() → bytes_level::Program {{ owned::place_program({p}_ds(), {p}_fs()).unwrap_or(bytes_level::Program(Nil)) }}
-{plans}fn {p}_q() → bytes_level::Program {{ owned_plans::placed_replayed(Some({p}_r()), {p}_merge(), {p}_plans()).unwrap_or(bytes_level::Program(Nil)) }}
-fn {p}_ps() → List<function_ir_lower::Place> {{ [{places}] }}
+{plans}fn {p}_ps() → List<function_ir_lower::Place> {{ [{places}] }}
 fn {p}_budget() → Nat {{ {budget} }}
 fn {p}_code() → ArenaCode {{ ArenaCode({head_bv}, {end_bv}) }}
-fn {p}_started() → Started {{ {p}_q().lower_started_arena({p}_code(), {p}_ps(), 0, {p}_budget()).unwrap_or(Started(Start, Nil)) }}
-
-theorem {p}_placed(): owned::place_program({p}_ds(), {p}_fs()) = Some({p}_r()) {{ refl }}
-
-theorem {p}_replayed(): owned_plans::placed_replayed(Some({p}_r()), {p}_merge(), {p}_plans()) = Some({p}_q()) {{ refl }}
-
-theorem {p}_same(): RunsSame({p}_r(), {p}_q()) {{ placed_replayed_runs_same({p}_r(), {p}_merge(), {p}_plans(), {p}_q(), {p}_replayed()) }}
-
-theorem {p}_lowered(): {p}_q().lower_started_arena({p}_code(), {p}_ps(), 0, {p}_budget()) = Some({p}_started()) {{ refl }}
-
-theorem {p}_lowers(): {p}_q().lower_arena({p}_code(), {p}_ps()) = Some({p}_started().program) {{ refl }}
-
-theorem {p}_bytes(): assemble(no_fills(), {p}_started().program, {p}_started().start).map(λ (b: BitVec(8)) => b.toNat()) = [{literal}] {{ refl }}
-
+"#));
+        text.push_str(&staged::arena_state(p, arena_staging, bytes, program_len)?);
+        text.push_str(&format!(r#"
 theorem {p}_runs<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
     spans: Spans, blocks: Blocks, has: ArenaHas(spans, {p}_code())):
     Site<M>(fetch, data, {p}_started().program, {p}_started().start ++ last, origin).StartRunsDone(stack, spans, blocks.Lent(spans),
@@ -2167,7 +2168,7 @@ theorem {p}_end_to_end<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: 
         {p}_started().program, {p}_lowers(), fetch, data, last, origin, stack, top, spans, blocks)
 }}
 "#));
-        text
+        Ok(text)
     }
 }
 

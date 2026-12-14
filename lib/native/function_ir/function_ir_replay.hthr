@@ -1056,7 +1056,7 @@ theorem Node::reading_runs(self node: Node, facts: Facts, values: Valuation(), h
         Resize(from, to, o, s) => λ new made ran => {
             let got = facts.reads_one(values, held, from, s, a, Resize(from, to, o, a), new, made);
             j(got.right, λ n _ => n.Runs(values, before, after),
-                ⟨trans(ran.left, cong_fn(λ (x: BitVec(from)) => BitVec::ofNat(x.toNat(), n := to), got.left)), ran.right⟩)
+                ⟨trans(ran.left, cong_fn(λ (x: BitVec(from)) => x.resize(to), got.left)), ran.right⟩)
         },
         SignResize(from, to, o, s) => λ new made ran => {
             let got = facts.reads_one(values, held, from, s, a, SignResize(from, to, o, a), new, made);

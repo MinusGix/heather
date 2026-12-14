@@ -330,6 +330,23 @@ theorem halts_stuck(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call:
 // ---------------------------------------------------------------------------
 // `Lit`: a constant at the literal reduced to its width
 
+theorem lit_word_eq(b, n: Nat): lit_word(b, n) = (BitVec::ofNat(n, n := b)).toNat() {
+    (match b.same(64) && n.leb(32767) as λ q => (b.same(64) && n.leb(32767)) = q →
+        (match q { True => n, False => (BitVec::ofNat(n, n := b)).toNat() }) = (BitVec::ofNat(n, n := b)).toNat() {
+        False => λ _ => refl,
+        True => λ h => {
+            let parts = Bool::and_true_parts(b.same(64), n.leb(32767), h);
+            let b64: (b = 64) = b.same_sound(64, parts.left);
+            let small: (n <= 32767) = n.leb_sound(32767, j(sym(parts.right), λ q _ => q.IsTrue(), trivial));
+            let p15: (32768 = Nat::pow(2, 15)) = refl;
+            let p64: (Nat::pow(2, 15) <= Nat::pow(2, 64)) = Nat::pow_le_pow_r(2, 15, 64, trivial, trivial);
+            let under: (n < Nat::pow(2, 64)) = Nat::le_trans(Succ(n), 32768, Nat::pow(2, 64), small,
+                j(sym(p15), λ x _ => x <= Nat::pow(2, 64), p64));
+            j(sym(b64), λ w _ => n = (BitVec::ofNat(n, n := w)).toNat(), sym(BitVec::toNat_ofNat(64, n, under)))
+        },
+    })(refl)
+}
+
 theorem lit_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, b, n: Nat, sz0: Nat, sz: (WBits(b)).size() = Some(sz0), e: PEnv, next: Nat):
     LeafGoal(tys, strs, fns, call, blocks, Stmt::Lit(WBits(b), n), e, next,
         SOut(leaf([Compute(Const(64, next, lit_word(b, n)))]), e.push(PSlot(SWord(WBits(b)), [word_id(next)])), next + 1))
@@ -341,7 +358,8 @@ theorem lit_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Ca
         let read: (read_values([word_id(next)], l2) = Some([x86_64_call_contract::Word(BitVec::ofNat(v))])) =
             cong_fn(λ (x: BitVec(64)) => Some([x86_64_call_contract::Word(x)]), Valuation::set_here(c.locals.words, next, λ (w: Nat) => BitVec::ofNat(v), 64));
         let lowered: (value_lower(tys, strs, inj, m.heap, cell.v) = Some([x86_64_call_contract::Word(BitVec::ofNat(v))])) =
-            cong_fn(λ (z: Option<Nat>) => match z as λ _ => Option<List<x86_64_call_contract::Value>> { Some(_) => Some([x86_64_call_contract::Word(BitVec::ofNat((BitVec::ofNat(n, n := b)).toNat()))]), None => None }, sz);
+            trans(cong_fn(λ (z: Option<Nat>) => match z as λ _ => Option<List<x86_64_call_contract::Value>> { Some(_) => Some([x86_64_call_contract::Word(BitVec::ofNat((BitVec::ofNat(n, n := b)).toNat()))]), None => None }, sz),
+                cong_fn<Nat, Option<List<x86_64_call_contract::Value>>>(λ k => Some(Cons(x86_64_call_contract::Word(BitVec::ofNat(k)), Nil)), sym(lit_word_eq(b, n))));
         let sh: SlotHolds(tys, strs, inj, m.heap, PSlot(SWord(WBits(b)), [word_id(next)]), cell, l2) = λ _ =>
             SlotIs(reads := trans(read, sym(lowered)), lowers := j(sym(lowered), λ x _ => x.is_some() = True, refl), coded := refl);
         Inr(Exists(Mach::push(tys, m, cell), ⟨λ k => refl, Exists(Config(l2, c.memory, c.io), ⟨refl,

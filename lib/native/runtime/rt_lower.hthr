@@ -59,6 +59,7 @@ import option;
 import pair;
 import bitvec;
 import bitvec_nat;
+import bitvec_resize;
 import rt;
 import function_ir;
 import function_ir_operation;
@@ -2100,15 +2101,17 @@ theorem Ty::slot_bound(f: Ty): f.Slot() → (values: Valuation()) → (port: Nat
 
 // A slot's port zero-extended into a word holds the slot's word.
 theorem Ty::slot_widened(f: Ty): f.Slot() → (values: Valuation()) → (port: Nat) → (v: f.Flat()) → f.FlatHolds(values, port, v) →
-    BitVec::ofNat(values(f.width(), port).toNat(), n := 64) = f.flat_word(EnumInfo::nones, v) {
+    values(f.width(), port).resize(64) = f.flat_word(EnumInfo::nones, v) {
     match f {
         Word(w) => λ ok => match ok {
             Inl(e) => j(sym(e), λ y _ => (values: Valuation()) → (port: Nat) → (v: Word(y).Flat()) → Word(y).FlatHolds(values, port, v) →
-                BitVec::ofNat(values(Word(y).width(), port).toNat(), n := 64) = Word(y).flat_word(EnumInfo::nones, v),
-                λ values port v h => trans(BitVec::ofNat_toNat(64, values(64, port)), h)),
-            Inr(lt) => λ values port v h => trans(cong_fn(λ (y: BitVec(w)) => BitVec::ofNat(y.toNat(), n := 64), h), sym(Ty::narrow_flat_word(w, Nat::ne_of_lt(w, 64, lt), v))),
+                values(Word(y).width(), port).resize(64) = Word(y).flat_word(EnumInfo::nones, v),
+                λ values port v h => trans(BitVec::resize_self(64, values(64, port)), h)),
+            Inr(lt) => λ values port v h => trans(BitVec::resize_eq_ofNat_toNat(w, 64, values(w, port)),
+                trans(cong_fn(λ (y: BitVec(w)) => BitVec::ofNat(y.toNat(), n := 64), h), sym(Ty::narrow_flat_word(w, Nat::ne_of_lt(w, 64, lt), v)))),
         },
-        Bit => λ _ values port v h => cong_fn(λ (y: BitVec(1)) => BitVec::ofNat(y.toNat(), n := 64), h),
+        Bit => λ _ values port v h => trans(BitVec::resize_eq_ofNat_toNat(1, 64, values(1, port)),
+            cong_fn(λ (y: BitVec(1)) => BitVec::ofNat(y.toNat(), n := 64), h)),
         ByteList(_) => λ never => false_elim(never),
         Lines => λ never => false_elim(never),
         Named(_) => λ never => false_elim(never),
@@ -2120,15 +2123,15 @@ theorem Ty::slot_widened(f: Ty): f.Slot() → (values: Valuation()) → (port: N
 // A word's low bits at a slot's port (what `Resize` from the word writes)
 // hold the word read at the slot.
 theorem Ty::slot_narrowed(f: Ty): f.Slot() → (values: Valuation()) → (port: Nat) → (x: BitVec(64)) →
-    values(f.width(), port) = BitVec::ofNat(x.toNat()) → f.FlatHolds(values, port, f.word_at(x, EnumInfo::nones)) {
+    values(f.width(), port) = x.resize(f.width()) → f.FlatHolds(values, port, f.word_at(x, EnumInfo::nones)) {
     match f {
         Word(w) => λ ok => match ok {
             Inl(e) => j(sym(e), λ y _ => (values: Valuation()) → (port: Nat) → (x: BitVec(64)) →
-                values(Word(y).width(), port) = BitVec::ofNat(x.toNat()) → Word(y).FlatHolds(values, port, Word(y).word_at(x, EnumInfo::nones)),
-                λ values port x h => trans(h, BitVec::ofNat_toNat(64, x))),
-            Inr(lt) => λ values port x h => trans(h, sym(Ty::narrow_word_at(w, Nat::ne_of_lt(w, 64, lt), x))),
+                values(Word(y).width(), port) = x.resize(Word(y).width()) → Word(y).FlatHolds(values, port, Word(y).word_at(x, EnumInfo::nones)),
+                λ values port x h => trans(h, BitVec::resize_self(64, x))),
+            Inr(lt) => λ values port x h => trans(h, trans(BitVec::resize_eq_ofNat_toNat(64, w, x), sym(Ty::narrow_word_at(w, Nat::ne_of_lt(w, 64, lt), x)))),
         },
-        Bit => λ _ values port x h => trans(h, BitVec::one_bit_eq_ofBool(BitVec::ofNat(x.toNat(), n := 1))),
+        Bit => λ _ values port x h => trans(h, trans(BitVec::resize_eq_ofNat_toNat(64, 1, x), BitVec::one_bit_eq_ofBool(BitVec::ofNat(x.toNat(), n := 1)))),
         ByteList(_) => λ never => false_elim(never),
         Lines => λ never => false_elim(never),
         Named(_) => λ never => false_elim(never),
@@ -4419,17 +4422,17 @@ theorem Tm::word1_node_sound(w: World, g: List<Ty>, ports: List<Nat>, next, a, p
 // number at the result's width, which is the operation `f` (`law`: a zero
 // extension or a truncation).
 theorem Tm::resize_node_sound(w: World, g: List<Ty>, ports: List<Nat>, next, a, pa: Nat, at_a: port_at(ports, a) = Some(pa), from, to: Nat,
-    f: BitVec(from) → BitVec(to), law: (x: BitVec(from)) → BitVec::ofNat(x.toNat(), n := to) = f(x), ea: Ty::at(g, a) = Word(from)):
+    f: BitVec(from) → BitVec(to), law: (x: BitVec(from)) → x.resize(to) = f(x), ea: Ty::at(g, a) = Word(from)):
     (call: Answers()) → Tm::CallsAgree(w, call) → (values: Valuation()) → (env: Env(w.tys, g)) →
     EnvHolds(w.tys, values, g, ports, env) → Below(w.tys, g, ports, next) →
-    (next <= next + 1) ∧ ((next < next + 1) ∧ (Keeps(values, Valuation::set(values, next, λ wd => BitVec::ofNat(values(from, pa).toNat())), next) ∧
-        Word(to).Holds(w.tys, Valuation::set(values, next, λ wd => BitVec::ofNat(values(from, pa).toNat())), next,
+    (next <= next + 1) ∧ ((next < next + 1) ∧ (Keeps(values, Valuation::set(values, next, λ wd => values(from, pa).resize(wd)), next) ∧
+        Word(to).Holds(w.tys, Valuation::set(values, next, λ wd => values(from, pa).resize(wd)), next,
             f(Ty::cast(w.tys, Ty::at(g, a), Word(from), Env::get(w.tys, g, env, a)))))) {
     λ call agree values env held below => {
         let x = Ty::cast(w.tys, Ty::at(g, a), Word(from), Env::get(w.tys, g, env, a));
-        Tm::set_sound(w.tys, values, next, Word(to), trivial, λ wd => BitVec::ofNat(values(from, pa).toNat()), f(x),
-            trans(Valuation::set_here(values, next, λ wd => BitVec::ofNat(values(from, pa).toNat()), to),
-                trans(cong_fn(λ (y: BitVec(from)) => BitVec::ofNat(y.toNat(), n := to),
+        Tm::set_sound(w.tys, values, next, Word(to), trivial, λ wd => values(from, pa).resize(wd), f(x),
+            trans(Valuation::set_here(values, next, λ wd => values(from, pa).resize(wd), to),
+                trans(cong_fn(λ (y: BitVec(from)) => y.resize(to),
                         Tm::operand(w, g, ports, values, env, held, a, pa, at_a, Word(from), ea)),
                     law(x))))
     }
@@ -4637,11 +4640,11 @@ theorem Tm::prim1_sound(op: Op, w: World, g: List<Ty>, ports: List<Nat>, next, a
         Zext(width, extra) => Tm::unary_sound(λ r => Tm::LowerHolds(Prim(Zext(width, extra), [a]), w, g, ports, next, r), trivial, g, a, Word(width),
             Tm::one_node(Resize(width, extra + width, next, pa), next), λ ea =>
             Tm::resize_node_sound(w, g, ports, next, a, pa, at_a, width, extra + width, λ x => x.zero_extend(extra),
-                BitVec::ofNat_toNat_zero_extend(width, extra), ea)),
+                BitVec::resize_zero_extend(width, extra), ea)),
         Trunc(n, extra) => Tm::unary_sound(λ r => Tm::LowerHolds(Prim(Trunc(n, extra), [a]), w, g, ports, next, r), trivial, g, a, Word(extra + n),
             Tm::one_node(Resize(extra + n, n, next, pa), next), λ ea =>
             Tm::resize_node_sound(w, g, ports, next, a, pa, at_a, extra + n, n, λ x => x.truncate(n, extra),
-                BitVec::ofNat_toNat_truncate(n, extra), ea)),
+                BitVec::resize_truncate(n, extra), ea)),
         Shl(width, k) => Tm::unary_sound(λ r => Tm::LowerHolds(Prim(Shl(width, k), [a]), w, g, ports, next, r), trivial, g, a, Word(width),
             Tm::one_node(ShiftLeft(width, next, pa, k), next), λ ea =>
             Tm::word1_node_sound(w, g, ports, next, a, pa, at_a, width, λ wd x => x.shift_left(k), ea)),
@@ -5434,16 +5437,17 @@ theorem Tm::lower_byte_sound(w: World, g: List<Ty>, ports: List<Nat>, next, k, i
                 Valuation::set_other(values, next, bit_value(values(64, pi).unsigned_lt_bit(values(64, pl))), wd, id, Nat::ne_of_lt(id, next, lt));
             // The arm that loads.
             let loaded = Valuation::set(tested, load, load_value(w.spans, k, pi, tested));
-            let narrowed = Valuation::set(loaded, out, λ wd => BitVec::ofNat(loaded(64, load).toNat()));
+            let narrowed = Valuation::set(loaded, out, λ wd => loaded(64, load).resize(wd));
             let index_kept: (tested(64, pi) = index) = trans(kept_test(64, pi, under), at_index);
             let word: (loaded(64, load) = byte_word(w.spans.span(k).byte_at(index))) =
                 trans(Valuation::set_here(tested, load, load_value(w.spans, k, pi, tested), 64),
                     cong_fn(byte_word, trans(cong_fn(λ (x: BitVec(64)) => buffer_byte(w.spans, k, x.toNat()), index_kept), Tm::span_byte(w.spans, k, index))));
             let held_true: (narrowed(8, out) = w.spans.span(k).byte_at(index)) =
-                trans(Valuation::set_here(loaded, out, λ wd => BitVec::ofNat(loaded(64, load).toNat()), 8),
-                    trans(cong_fn(λ (x: BitVec(64)) => BitVec::ofNat(x.toNat(), n := 8), word), Tm::byte_back(w.spans.span(k).byte_at(index))));
+                trans(Valuation::set_here(loaded, out, λ wd => loaded(64, load).resize(wd), 8),
+                    trans(BitVec::resize_eq_ofNat_toNat(64, 8, loaded(64, load)),
+                        trans(cong_fn(λ (x: BitVec(64)) => BitVec::ofNat(x.toNat(), n := 8), word), Tm::byte_back(w.spans.span(k).byte_at(index)))));
             let kept_true: Keeps(tested, narrowed, next) = λ wd id lt =>
-                trans(Valuation::set_other(loaded, out, λ x => BitVec::ofNat(loaded(64, load).toNat()), wd, id,
+                trans(Valuation::set_other(loaded, out, λ x => loaded(64, load).resize(x), wd, id,
                         Nat::ne_of_lt(id, out, Nat::lt_trans(id, load, out, Nat::lt_trans(id, next, load, lt, next.lt_succ_self()), load.lt_succ_self()))),
                     Valuation::set_other(tested, load, load_value(w.spans, k, pi, tested), wd, id,
                         Nat::ne_of_lt(id, load, Nat::lt_trans(id, next, load, lt, next.lt_succ_self()))));
@@ -6863,7 +6867,7 @@ theorem Ty::widen_node_word(f: Ty, ok: f.Slot(), values: Valuation(), buffers: B
     f.widen_node(out, src).step(values, buffers := buffers)(64, out) = f.flat_word(EnumInfo::nones, x) {
     (match f.slot_narrow() as λ b => f.slot_narrow() = b →
             (match b { True => Resize(f.width(), 64, out, src), False => Move(64, out, src) }).step(values, buffers := buffers)(64, out) = f.flat_word(EnumInfo::nones, x) {
-        True => λ _ => trans(Valuation::set_here(values, out, λ wd => BitVec::ofNat(values(f.width(), src).toNat()), 64), Ty::slot_widened(f, ok, values, src, x, h)),
+        True => λ _ => trans(Valuation::set_here(values, out, λ wd => values(f.width(), src).resize(wd), 64), Ty::slot_widened(f, ok, values, src, x, h)),
         False => λ e => trans(Valuation::set_here(values, out, λ wd => values(wd, src), 64),
             j(sym(Ty::slot_wide(f, ok, e)), λ g _ => (y: g.Flat()) → g.FlatHolds(values, src, y) → values(64, src) = g.flat_word(EnumInfo::nones, y), λ y hy => hy)(x, h)),
     })(refl)
@@ -6941,9 +6945,10 @@ theorem Ty::edge_reads(tys: Table, call: function_ir_eval::Answers(), buffers: B
             Inr(lt) => λ v h => {
                 let ne = Nat::ne_of_lt(w, 64, lt);
                 let after = c.region.eval(call, values, buffers := buffers);
-                let read: (Valuation::set(after, c.next, λ wd => BitVec::ofNat(after(w, c.result).toNat()), 64, c.next) = Ty::cast(tys, Word(w), Word(64), v)) =
-                    trans(Valuation::set_here(after, c.next, λ wd => BitVec::ofNat(after(w, c.result).toNat()), 64),
-                        trans(cong_fn(λ (y: BitVec(w)) => BitVec::ofNat(y.toNat(), n := 64), h), sym(Ty::cast_narrow_out(tys, w, ne, v))));
+                let read: (Valuation::set(after, c.next, λ wd => after(w, c.result).resize(wd), 64, c.next) = Ty::cast(tys, Word(w), Word(64), v)) =
+                    trans(Valuation::set_here(after, c.next, λ wd => after(w, c.result).resize(wd), 64),
+                        trans(BitVec::resize_eq_ofNat_toNat(w, 64, after(w, c.result)),
+                            trans(cong_fn(λ (y: BitVec(w)) => BitVec::ofNat(y.toNat(), n := 64), h), sym(Ty::cast_narrow_out(tys, w, ne, v)))));
                 j(sym(Or::inr_apart(w.equation(64), ne)), λ o _ =>
                     Ty::widen_by(w, o, c).region.eval(call, values, buffers := buffers)(64, Ty::widen_by(w, o, c).result) = Ty::cast(tys, Word(w), Word(64), v),
                     read)
@@ -6951,8 +6956,9 @@ theorem Ty::edge_reads(tys: Table, call: function_ir_eval::Answers(), buffers: B
         },
         Bit => λ _ v h => {
             let after = c.region.eval(call, values, buffers := buffers);
-            trans(Valuation::set_here(after, c.next, λ wd => BitVec::ofNat(after(1, c.result).toNat()), 64),
-                cong_fn(λ (y: BitVec(1)) => BitVec::ofNat(y.toNat(), n := 64), h))
+            trans(Valuation::set_here(after, c.next, λ wd => after(1, c.result).resize(wd), 64),
+                trans(BitVec::resize_eq_ofNat_toNat(1, 64, after(1, c.result)),
+                    cong_fn(λ (y: BitVec(1)) => BitVec::ofNat(y.toNat(), n := 64), h)))
         },
         ByteList(_) => λ never => false_elim(never),
         Lines => λ never => false_elim(never),
@@ -7386,9 +7392,9 @@ theorem Ty::entry_node_holds(f: Ty, ok: f.Slot(), values: Valuation(), buffers: 
     f.FlatHolds(f.entry_node(out, src).step(values, buffers := buffers), out, f.word_at(x, EnumInfo::nones)) {
     (match f.slot_narrow() as λ b => f.slot_narrow() = b →
             f.FlatHolds((match b { True => Resize(64, f.width(), out, src), False => Move(64, out, src) }).step(values, buffers := buffers), out, f.word_at(x, EnumInfo::nones)) {
-        True => λ _ => Ty::slot_narrowed(f, ok, Valuation::set(values, out, λ wd => BitVec::ofNat(values(64, src).toNat())), out, x,
-            trans(Valuation::set_here(values, out, λ wd => BitVec::ofNat(values(64, src).toNat()), f.width()),
-                cong_fn(λ (y: BitVec(64)) => BitVec::ofNat(y.toNat(), n := f.width()), hx))),
+        True => λ _ => Ty::slot_narrowed(f, ok, Valuation::set(values, out, λ wd => values(64, src).resize(wd)), out, x,
+            trans(Valuation::set_here(values, out, λ wd => values(64, src).resize(wd), f.width()),
+                cong_fn(λ (y: BitVec(64)) => y.resize(f.width()), hx))),
         False => λ e => j(sym(Ty::slot_wide(f, ok, e)), λ g _ => (moved: Valuation()) → moved(64, out) = x → g.FlatHolds(moved, out, g.word_at(x, EnumInfo::nones)), λ moved h => h)(
             Valuation::set(values, out, λ wd => values(wd, src)), trans(Valuation::set_here(values, out, λ wd => values(wd, src), 64), hx)),
     })(refl)

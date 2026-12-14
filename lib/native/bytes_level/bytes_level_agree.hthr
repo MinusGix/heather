@@ -341,7 +341,7 @@ theorem Node::value_agrees(self node: Node, live: Live, a, b: Valuation(), w: Na
             eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.eq_bit(y), agree(width, left, live.first(c)), agree(width, right, live.first(live.rest(c))))),
         BufferLoad(_, _, _) => λ never _ => absurd(never),
         BufferStore(_, _, _, _) => λ never _ => absurd(never),
-        Resize(from, _, _, source) => λ _ c => cong_fn(λ (x: BitVec(from)) => BitVec::ofNat(x.toNat(), n := w), agree(from, source, live.first(c))),
+        Resize(from, _, _, source) => λ _ c => cong_fn(λ (x: BitVec(from)) => x.resize(w), agree(from, source, live.first(c))),
         SignResize(from, _, _, source) => λ _ c => cong_fn(λ (x: BitVec(from)) => x.sresize(w), agree(from, source, live.first(c))),
         TableRead(_, _, bits, index, entries) => λ _ c =>
             cong_fn(λ (x: BitVec(bits)) => BitVec::ofNat(table_entry(entries, x.toNat()), n := w), agree(bits, index, live.first(c))),

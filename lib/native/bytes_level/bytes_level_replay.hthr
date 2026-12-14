@@ -138,7 +138,7 @@ theorem Node::value_reads(self node: Node, a, b: Valuation(), w: Nat, pure: node
             eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.eq_bit(y), g(width, left, Inl(refl)), g(width, right, Inr(Inl(refl))))),
         BufferLoad(_, _, _) => λ never _ => absurd(never),
         BufferStore(_, _, _, _) => λ never _ => absurd(never),
-        Resize(from, _, _, source) => λ _ g => cong_fn(λ (x: BitVec(from)) => BitVec::ofNat(x.toNat(), n := w), g(from, source, Inl(refl))),
+        Resize(from, _, _, source) => λ _ g => cong_fn(λ (x: BitVec(from)) => x.resize(w), g(from, source, Inl(refl))),
         SignResize(from, _, _, source) => λ _ g => cong_fn(λ (x: BitVec(from)) => x.sresize(w), g(from, source, Inl(refl))),
         TableRead(_, _, bits, index, entries) => λ _ g =>
             cong_fn(λ (x: BitVec(bits)) => BitVec::ofNat(table_entry(entries, x.toNat()), n := w), g(bits, index, Inl(refl))),
@@ -687,7 +687,7 @@ theorem Node::norm_value(self node: Node, facts: List<Node>, values: Valuation()
             eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.eq_bit(y), norm_word_holds(values, facts, held, w, l), norm_word_holds(values, facts, held, w, r))),
         BufferLoad(_, _, _) => λ never => absurd(never),
         BufferStore(_, _, _, _) => λ never => absurd(never),
-        Resize(f, t, _, s) => λ _ => cong_fn(λ (x: BitVec(f)) => BitVec::ofNat(x.toNat(), n := t), norm_word_holds(values, facts, held, f, s)),
+        Resize(f, t, _, s) => λ _ => cong_fn(λ (x: BitVec(f)) => x.resize(t), norm_word_holds(values, facts, held, f, s)),
         SignResize(f, t, _, s) => λ _ => cong_fn(λ (x: BitVec(f)) => x.sresize(t), norm_word_holds(values, facts, held, f, s)),
         TableRead(w, _, bits, i, es) => λ _ =>
             cong_fn(λ (x: BitVec(bits)) => BitVec::ofNat(table_entry(es, x.toNat()), n := w), norm_word_holds(values, facts, held, bits, i)),
@@ -1253,7 +1253,8 @@ theorem load_facts_hold(values: Valuation(), facts: List<Node>, held: NodesHold(
         False => λ _ => rest,
         True => λ one => {
             let eq = byte_loaded(heap, loc, x, j(bytes.same_sound(1, one), λ n _ => heap.load(loc, n) = Some(x), loaded));
-            let low: (after(8, out) = x.resize(8)) = trans(Valuation::set_here(values, out, word_value(x), 8), word_value_nat(x, 8));
+            let low: (after(8, out) = x.resize(8)) = trans(Valuation::set_here(values, out, word_value(x), 8),
+                trans(word_value_nat(x, 8), sym(BitVec::resize_eq_ofNat_toNat(64, 8, x))));
             let fact: NodeHolds(after, Resize(8, 64, out, out)) = trans(Valuation::set_here(values, out, word_value(x), 64),
                 trans(eq, cong_fn<BitVec(8), BitVec(64)>(λ v => v.resize(64), sym(low))));
             nodes_hold_trim(after, Cons(Resize(8, 64, out, out), facts_without(facts, out)), ⟨fact, rest⟩)
@@ -1731,9 +1732,10 @@ theorem forward_sim(live: Live, known: Known, bytes, view, output, place, value:
                         let here: ConfigAgree(live, Config(a.locals.set_word(output, word_value(y.resize(64))), a.memory, a.io),
                                 computed(Resize(8 * bytes, 64, output, value), b)) = ConfigAgree(
                             locals := LocalsAgree(words := λ w id has_id => match id.eq_dec(output) {
-                                    Inl(_) => trans(cong_fn(λ (x: BitVec(8 * bytes)) => BitVec::ofNat(x.toNat(), n := w), agree.locals.words(8 * bytes, value, has)),
-                                        trans(cong_fn(λ (k: Nat) => BitVec::ofNat(k, n := w), sym(BitVec::resize_toNat(8 * bytes, 64, wide, y))),
-                                            sym(word_value_nat(y.resize(64), w)))),
+                                    Inl(_) => trans(cong_fn(λ (x: BitVec(8 * bytes)) => x.resize(w), agree.locals.words(8 * bytes, value, has)),
+                                        trans(sym(BitVec::resize_widened(8 * bytes, 64, wide, y, w)),
+                                            trans(BitVec::resize_eq_ofNat_toNat(64, w, y.resize(64)),
+                                                sym(word_value_nat(y.resize(64), w))))),
                                     Inr(_) => agree.locals.words(w, id, has_id),
                                 }, refs := agree.locals.refs),
                             memory := agree.memory, io := agree.io);
