@@ -31,6 +31,7 @@ import k0_lift;
 import k0_regularity;
 import k0_w_step;
 import k0_domain_eval;
+import k0_red_sound;
 
 // ---------------------------------------------------------------------------
 // 1. Step-Indexed Algorithmic Judgments (`K0AlgValid`)
@@ -847,16 +848,12 @@ theorem k0_alg_valid_mono(env: List<Option<K0Decl>>, n1: Nat):
 }
 
 // ---------------------------------------------------------------------------
-// 3. Extended Metatheory Interface (`K0AlgMeta`)
-//    These are hypotheses of the soundness theorem (7 remaining obligations,
-//    all inside `K0SoundnessMeta`). Regularity, sort validity, W/Wf step
-//    formation/transport, and `empty_inj`/`sempty_inj` are derived from
-//    prefix well-formedness inside `k0_regularity`, `k0_w_step`, and
-//    `k0_domain_eval`.
-
-record K0AlgMeta(env: List<Option<K0Decl>>) {
-    base: K0SoundnessMeta(env),
-}
+// 3. Internal Metatheory Bundle (`K0AlgBundle`)
+//    All metatheory lemmas (regularity, sort validity, W/Wf step lemmas,
+//    level & structural injectivities, type uniqueness, and typed reduction)
+//    are now proved unconditionally from `K0EnvWF` inside `k0_regularity`,
+//    `k0_w_step`, `k0_domain_eval`, `k0_fund_main`, `k0_uniqueness`, and
+//    `k0_red_sound`. Zero `K0AlgMeta` obligations remain!
 
 record K0AlgMetaCore(env: List<Option<K0Decl>>) {
     base: K0SoundnessMeta(env),
@@ -3663,7 +3660,6 @@ fn K0DeclsLevelsLe3(rest: List<K0Decl>) → Type {
 }
 
 theorem k0_alg_check_env_sound_acc(
-    hmeta: (p: List<Option<K0Decl>>) → K0StrictEnvWF(p) → K0AlgMeta(p),
     rest: List<K0Decl>):
     (env_acc: List<Option<K0Decl>>) →
     K0StrictEnvWF(env_acc) →
@@ -3672,10 +3668,9 @@ theorem k0_alg_check_env_sound_acc(
     match rest {
         Nil => λ _ hwf _ => hwf,
         Cons(d, tl) => λ env_acc hwf hchk => {
-            let meta = hmeta(env_acc, hwf);
             have closed = k0_env_closed(env_acc, hwf.left);
             let bundle = K0AlgBundle(
-                K0AlgMetaCore(meta.base, k0_def_eq_regular_of_env_wf(env_acc, hwf.left), k0_sort_validity_env(env_acc, hwf.left)),
+                K0AlgMetaCore(k0_soundness_meta_of_env_wf(env_acc, hwf.left), k0_def_eq_regular_of_env_wf(env_acc, hwf.left), k0_sort_validity_env(env_acc, hwf.left)),
                 k0_def_eq_ty_empty_inj(env_acc, closed), k0_def_eq_ty_sempty_inj(env_acc, closed));
             have wf0 = k0_ctx_wf_nil(env_acc);
             have hty = k0_alg_infer_sort_sound_sf(env_acc, closed, bundle, Nil, d.ty, hchk.left.witness, wf0, hchk.left.proof);
@@ -3683,13 +3678,12 @@ theorem k0_alg_check_env_sound_acc(
                 k0_is_type_of_has_type(env_acc, Nil, d.ty, hchk.left.witness, hty), hchk.right.left.proof.right);
             have hwf_next = k0_strict_env_wf_push_def(env_acc, d, hchk.left.witness, hchk.right.left.witness,
                 hwf, hty, hchk.right.left.proof.left, hbody);
-            k0_alg_check_env_sound_acc(hmeta, tl, k0_env_push(env_acc, Some(d)), hwf_next, hchk.right.right)
+            k0_alg_check_env_sound_acc(tl, k0_env_push(env_acc, Some(d)), hwf_next, hchk.right.right)
         },
     }
 }
 
 theorem k0_alg_check_env_le3_sound_acc(
-    hmeta: (p: List<Option<K0Decl>>) → K0StrictEnvWF(p) → K0AlgMeta(p),
     rest: List<K0Decl>):
     (env_acc: List<Option<K0Decl>>) →
     K0StrictEnvWFLe3(env_acc) →
@@ -3699,10 +3693,9 @@ theorem k0_alg_check_env_le3_sound_acc(
     match rest {
         Nil => λ _ hwf _ _ => hwf,
         Cons(d, tl) => λ env_acc hwf hchk hlvl => {
-            let meta = hmeta(env_acc, hwf.left);
             have closed = k0_env_closed(env_acc, hwf.left.left);
             let bundle = K0AlgBundle(
-                K0AlgMetaCore(meta.base, k0_def_eq_regular_of_env_wf(env_acc, hwf.left.left), k0_sort_validity_env(env_acc, hwf.left.left)),
+                K0AlgMetaCore(k0_soundness_meta_of_env_wf(env_acc, hwf.left.left), k0_def_eq_regular_of_env_wf(env_acc, hwf.left.left), k0_sort_validity_env(env_acc, hwf.left.left)),
                 k0_def_eq_ty_empty_inj(env_acc, closed), k0_def_eq_ty_sempty_inj(env_acc, closed));
             have wf0 = k0_ctx_wf_nil(env_acc);
             have hty = k0_alg_infer_sort_sound_sf(env_acc, closed, bundle, Nil, d.ty, hchk.left.witness, wf0, hchk.left.proof);
@@ -3710,25 +3703,23 @@ theorem k0_alg_check_env_le3_sound_acc(
                 k0_is_type_of_has_type(env_acc, Nil, d.ty, hchk.left.witness, hty), hchk.right.left.proof.right);
             have hwf_next = k0_strict_env_wf_le3_push_def(env_acc, d, hchk.left.witness, hchk.right.left.witness,
                 hwf, hty, hchk.right.left.proof.left, hbody, hlvl.left);
-            k0_alg_check_env_le3_sound_acc(hmeta, tl, k0_env_push(env_acc, Some(d)), hwf_next, hchk.right.right, hlvl.right)
+            k0_alg_check_env_le3_sound_acc(tl, k0_env_push(env_acc, Some(d)), hwf_next, hchk.right.right, hlvl.right)
         },
     }
 }
 
-// Conditional algorithmic environment soundness theorems (`K0StrictEnvWF` & `K0StrictEnvWFLe3`).
+// Unconditional zero-axiom algorithmic environment soundness theorems (`K0StrictEnvWF` & `K0StrictEnvWFLe3`).
 theorem k0_alg_check_env_sound(
-    hmeta: (p: List<Option<K0Decl>>) → K0StrictEnvWF(p) → K0AlgMeta(p),
     decls: List<K0Decl>,
     hchk: K0AlgCheckEnv(Nil, decls)):
     K0StrictEnvWF(k0_env_push_all(Nil, decls)) {
-    k0_alg_check_env_sound_acc(hmeta, decls, Nil, k0_strict_env_wf_nil(), hchk)
+    k0_alg_check_env_sound_acc(decls, Nil, k0_strict_env_wf_nil(), hchk)
 }
 
 theorem k0_alg_check_env_le3_sound(
-    hmeta: (p: List<Option<K0Decl>>) → K0StrictEnvWF(p) → K0AlgMeta(p),
     decls: List<K0Decl>,
     hchk: K0AlgCheckEnv(Nil, decls),
     hlvl: K0DeclsLevelsLe3(decls)):
     K0StrictEnvWFLe3(k0_env_push_all(Nil, decls)) {
-    k0_alg_check_env_le3_sound_acc(hmeta, decls, Nil, k0_strict_env_wf_le3_nil(), hchk, hlvl)
+    k0_alg_check_env_le3_sound_acc(decls, Nil, k0_strict_env_wf_le3_nil(), hchk, hlvl)
 }

@@ -3860,8 +3860,7 @@ theorem call_check_env_unpack<M>(io: LinuxIo<M>, stack: Stack<M>(io.fetch, io.da
                  (((r2 <= decls.len()) ∧ ((r3 <= decls.len()) ∧ (r4 <= decls.len()))) ∧
                   ((r2 = 0) → (r3 = 0) → (r4 = 0) →
                       K0AlgCheckEnv(Nil, decls) ∧
-                      ((hmeta: (p: List<Option<K0Decl>>) → K0StrictEnvWF(p) → K0AlgMeta(p)) →
-                          K0StrictEnvWF(k0_env_push_all(Nil, decls))))))))))))))) {
+                      K0StrictEnvWF(k0_env_push_all(Nil, decls)))))))))))))) {
     let site = Site<M>(io.fetch, io.data, k0_5_elf_prog(), Nil, origin);
     let k0_off = k0_5_elf_after_start().k_rest;
     let e5 = sback(89);
@@ -3885,8 +3884,7 @@ theorem call_check_env_unpack<M>(io: LinuxIo<M>, stack: Stack<M>(io.fetch, io.da
                   ((r1 = 0) ∧
                    (((r2 = 0) → (r3 = 0) → (r4 = 0) →
                        K0AlgCheckEnv(Nil, ES.decls) ∧
-                       ((hmeta: (p: List<Option<K0Decl>>) → K0StrictEnvWF(p) → K0AlgMeta(p)) →
-                           K0StrictEnvWF(k0_env_push_all(Nil, ES.decls)))) ∧
+                       K0StrictEnvWF(k0_env_push_all(Nil, ES.decls))) ∧
                     (HeapPres(site, stack, EnvWriteDisj<M>(EL), s5_call.memory, t.memory) ∧
                      StackAboveEq(stack, d_init - 8, s5_call.memory, t.memory)))))))))))),
         k0_5_elf_check_env_sound_bounded(io.fetch, io.data, stack, origin, fh, EL, ES, hallow,
@@ -3911,12 +3909,10 @@ theorem call_check_env_unpack<M>(io: LinuxIo<M>, stack: Stack<M>(io.fetch, io.da
         j(hdecls_eq, λ ds _ => (r2 <= ds.len()) ∧ ((r3 <= ds.len()) ∧ (r4 <= ds.len())), pe_chk.right.right.left);
     have hsound: (r2 = 0) → (r3 = 0) → (r4 = 0) →
         K0AlgCheckEnv(Nil, decls) ∧
-        ((hmeta: (p: List<Option<K0Decl>>) → K0StrictEnvWF(p) → K0AlgMeta(p)) →
-            K0StrictEnvWF(k0_env_push_all(Nil, decls))) =
+        K0StrictEnvWF(k0_env_push_all(Nil, decls)) =
         j(hdecls_eq, λ ds _ => (r2 = 0) → (r3 = 0) → (r4 = 0) →
             K0AlgCheckEnv(Nil, ds) ∧
-            ((hmeta: (p: List<Option<K0Decl>>) → K0StrictEnvWF(p) → K0AlgMeta(p)) →
-                K0StrictEnvWF(k0_env_push_all(Nil, ds))),
+            K0StrictEnvWF(k0_env_push_all(Nil, ds)),
             pe_chk.right.right.right.right.left);
     Exists(s6, Exists(r0, Exists(r2, Exists(r3, Exists(r4,
         ⟨hdecls_len, ⟨hdec_env,
@@ -3962,8 +3958,7 @@ theorem start_label9_call_check_env<M>(io: LinuxIo<M>, stack: Stack<M>(io.fetch,
                  (((r2 <= decls.len()) ∧ ((r3 <= decls.len()) ∧ (r4 <= decls.len()))) ∧
                   ((r2 = 0) → (r3 = 0) → (r4 = 0) →
                       K0AlgCheckEnv(Nil, decls) ∧
-                      ((hmeta: (p: List<Option<K0Decl>>) → K0StrictEnvWF(p) → K0AlgMeta(p)) →
-                          K0StrictEnvWF(k0_env_push_all(Nil, decls)))))))))))))))) {
+                      K0StrictEnvWF(k0_env_push_all(Nil, decls))))))))))))))) {
     let site = Site<M>(io.fetch, io.data, k0_5_elf_prog(), Nil, origin);
     let EL = bss_elf_env_layout(site, stack, bss.h_stk_bss, bss.h_code_bss);
     let hdr_ptr = BitVec::ofNat(bss_hdr_nat(), n := 64);
@@ -4101,8 +4096,7 @@ theorem start_label9_to_exit<M>(io: LinuxIo<M>, stack: Stack<M>(io.fetch, io.dat
         (k0_decode_arena_env(4097, nodes, decls_raw) = Some(k0_env_push_all(Nil, decls))) ∧
         ((events = [CallEvent(WriteCmd(BitVec::ofNat(1, n := 64), summary_bytes(r0, 0, 0, 0, 0)), wa), ExitEvent(BitVec::ofNat(0, n := 64))]) ∧
          (K0AlgCheckEnv(Nil, decls) ∧
-          ((hmeta: (p: List<Option<K0Decl>>) → K0StrictEnvWF(p) → K0AlgMeta(p)) →
-              K0StrictEnvWF(k0_env_push_all(Nil, decls)))))))) {
+          K0StrictEnvWF(k0_env_push_all(Nil, decls))))))) {
     let site = Site<M>(io.fetch, io.data, k0_5_elf_prog(), Nil, origin);
     let sum_ptr = BitVec::ofNat(bss_summary_nat(), n := 64);
     let EL = bss_elf_env_layout(site, stack, bss.h_stk_bss, bss.h_code_bss);
@@ -4215,8 +4209,7 @@ theorem k0_5_start_strict_sound_k0<M>(io: LinuxIo<M>, stack: Stack<M>(io.fetch, 
                 received_from(BitVec::ofNat(0, n := 64), events).len(), nodes, decls_raw) ∧
             ((k0_decode_arena_env(4097, nodes, decls_raw) = Some(k0_env_push_all(Nil, decls))) ∧
              (K0AlgCheckEnv(Nil, decls) ∧
-              (((hmeta: (p: List<Option<K0Decl>>) → K0StrictEnvWF(p) → K0AlgMeta(p)) →
-                  K0StrictEnvWF(k0_env_push_all(Nil, decls))) ∧
+              (K0StrictEnvWF(k0_env_push_all(Nil, decls)) ∧
                Exists<List<LinuxEvent>>(λ pre => Exists<WriteResult>(λ wa =>
                    (events = pre ++ [CallEvent(WriteCmd(BitVec::ofNat(1, n := 64), summary_bytes(n_ver, 0, 0, 0, 0)), wa), ExitEvent(BitVec::ofNat(0, n := 64))]) ∧
                    (sent_to(BitVec::ofNat(1, n := 64), pre) = Nil)))))))))) {
@@ -4336,8 +4329,7 @@ theorem k0_5_start_strict_sound<M>(io: LinuxIo<M>, stack: Stack<M>(io.fetch, io.
                 received_from(BitVec::ofNat(0, n := 64), events).len(), nodes, decls_raw) ∧
             ((k0_decode_arena_env(4097, nodes, decls_raw) = Some(k0_env_push_all(Nil, decls))) ∧
              (K0AlgCheckEnv(Nil, decls) ∧
-              (((hmeta: (p: List<Option<K0Decl>>) → K0StrictEnvWF(p) → K0AlgMeta(p)) →
-                  K0StrictEnvWF(k0_env_push_all(Nil, decls))) ∧
+              (K0StrictEnvWF(k0_env_push_all(Nil, decls)) ∧
                Exists<List<LinuxEvent>>(λ pre => Exists<WriteResult>(λ wa =>
                    (events = pre ++ [CallEvent(WriteCmd(BitVec::ofNat(1, n := 64), summary_bytes(n_ver, 0, 0, 0, 0)), wa), ExitEvent(BitVec::ofNat(0, n := 64))]) ∧
                    (sent_to(BitVec::ofNat(1, n := 64), pre) = Nil)))))))))) {
@@ -4374,8 +4366,7 @@ theorem k0_5_start_strict_sound_le3<M>(io: LinuxIo<M>, stack: Stack<M>(io.fetch,
                 received_from(BitVec::ofNat(0, n := 64), events).len(), nodes, decls_raw) ∧
             ((k0_decode_arena_env(4097, nodes, decls_raw) = Some(k0_env_push_all(Nil, decls))) ∧
              (K0AlgCheckEnv(Nil, decls) ∧
-              (((hmeta: (p: List<Option<K0Decl>>) → K0StrictEnvWF(p) → K0AlgMeta(p)) →
-                  K0DeclsLevelsLe3(decls) →
+              ((K0DeclsLevelsLe3(decls) →
                   K0StrictEnvWFLe3(k0_env_push_all(Nil, decls))) ∧
                Exists<List<LinuxEvent>>(λ pre => Exists<WriteResult>(λ wa =>
                    (events = pre ++ [CallEvent(WriteCmd(BitVec::ofNat(1, n := 64), summary_bytes(n_ver, 0, 0, 0, 0)), wa), ExitEvent(BitVec::ofNat(0, n := 64))]) ∧
@@ -4387,6 +4378,6 @@ theorem k0_5_start_strict_sound_le3<M>(io: LinuxIo<M>, stack: Stack<M>(io.fetch,
     let p = base.proof.proof.proof.proof;
     Exists(nodes, Exists(decls_raw, Exists(decls, Exists(n_ver,
         ⟨p.left, ⟨p.right.left, ⟨p.right.right.left,
-         ⟨λ hmeta hlvl => k0_alg_check_env_le3_sound(hmeta, decls, p.right.right.left, hlvl),
+         ⟨λ hlvl => k0_alg_check_env_le3_sound(decls, p.right.right.left, hlvl),
           p.right.right.right.right⟩⟩⟩⟩))))
 }
