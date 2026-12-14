@@ -77,6 +77,16 @@ throwaway work.
 
 ---
 
+## Wave G — Supershiny Finish: Demand-First Hardening, Full-Lib Sweep, LSP Ergonomics & CLI Test Perf *(done, 2026-12-14)*
+
+| # | Item | Goal & Results | Tracking / Code | Status |
+|---|---|---|---|---|
+| **G1** | **Demand-first `DeclRecordCache` + default ambient scope fixes & remaining unused-import sweep** | Fixed 5 elab edge cases: (1) `Classes::carrier_key_of_code` + `Carriers::carrier_of_ty` fallback in `demand_instances_for_goal` (handling `TmNat`, `GlobalTm`, and lowered `record`/`TmSigma` tags — fixes `string.hthr:89` `DecEq<Char>`); (2) `Host::demand_reaches_module` + closure-key demand in `protocol_abs`, `run_cutsat_bv_omega`, and `Request::Lookup` (fixes `rat.hthr:1577` `generate` and `bitvec_loop.hthr` `bv_omega` under `--cache`); (3) external class-extends seeding into `DemandIndex` + same-module sibling subclass ordering guard in `DemandContext::check_instances` (fixes `int.hthr:1569` `CommMonoid<Int>`/`Group<Int>`); (4) separated lexical-hygiene overlays (`resolution_scopes`) from ambient registry visibility (`ambient_scopes`) so defaulted record fields/parameters see caller `evidence theorem`s and instances while respecting caller `hiding` (fixes `lib_std_float` `error.hthr:336` `Format::u`); (5) restored `export import cutsat_cert; export import cutsat;` in `lib/std/tactic/bitvec_omega.hthr`. Pruned **122 more dead imports across 38 remaining modules** in `lib/std/` (`float/`, `tactic/`, `algebra/difference`, `data/`, `machine/`), `lib/lang/facts/`, and `lib/native/` (**135 total pruned modules across F1+G1**), regenerated `crates/cli/src/native/support.rs`, and added regression tests in `order_independence.rs` and `scoped_registries.rs`. | `crates/elab/src/{traits,resolve,host,demand,demand_index,module_pass,lifetimes,lib,defaults}.rs`, `crates/elab/tests/{order_independence,scoped_registries}.rs`, `lib/std/tactic/bitvec_omega.hthr` | Done |
+| **G2** | **LSP ergonomics (`codeAction`, `hover`, `completion`)** | Upgraded `crates/lsp` with: (1) exact UTF-16 `textDocument/codeAction` (`quickfix`) powered by `LintFix` (including non-spill line removal and a combined "Remove all unused imports" fix), (2) `textDocument/hover` on `import`/`export` lines rendering Markdown `explain-import` summaries (required/unused status, names/instances/designations/features, and `hiding` registries via `Elaborator::last_import_explanation`), and (3) deterministic `BTreeMap`-backed `textDocument/completion` (`MemberCatalog`) supporting `TypeName::prefix`, `expr.prefix`, and F4 expected-type checking-position member completions (preserving catalog across parse errors). Verified with 19/19 tests (13 unit + 6 JSON-RPC protocol round-trips, 0 warnings). | `crates/lsp/src/{main,code_actions,import_hover,completions}.rs`, `crates/lsp/tests/protocol.rs` | Done |
+| **G3** | **CLI test performance (`std_facades` & `kernel_workers`)** | Added fast in-process warmth probing (`probe_cyclic_clean_closure`) and a bounded critical-path parallel SCC-DAG cache warmer (`warm_closure_parallel` with `WARM_COMMON` + single-flight dedup) plus consolidated multi-file `--review --format json` verification in `crates/cli/tests/std_facades.rs`, and wired `crates/cli/tests/kernel_workers.rs`'s `a_deep_refusal_is_a_verdict_at_every_width` to reuse the shared CLI cache store without altering stack or worker-width coverage. Zero weakened assertions. Timings (`./scripts/test`): `std_facades` cold **285.30 → 121.72 s (2.34×, -163.6 s)**, warm **7.98 → 4.73 s (1.69×)**; `kernel_workers` warm **17.42 → 0.28 s (62.2×)**, cold **17.42 → 9.33 s (1.87×)**. | `crates/cli/tests/std_facades.rs`, `crates/cli/tests/kernel_workers.rs` | Done |
+
+---
+
 ## Dependency Graph
 
 ```text
@@ -100,4 +110,6 @@ Wave D:                 [D1 Warm Relocate Reuse]   [D2 Interface Body Early Cuto
 Wave E (done):          [Mutual Unfolding Eqns]   [Class Parent / Feature Boundaries]   [use/let instance + hiding evidence/Class]
                                                                             │
 Wave F (F1–F5 done):    [F1 Unused Sweep]  [F2 Stage 3 Retry]  [F3 Test Prefix Cache]  [F4 Expected-Type Members]  [F5 Tactic Cycle]  ──▶ [F6 Quiet-Window lib/ Migration]
+                                                                            │
+Wave G (done):          [G1 Demand-First & Default Scope Fixes + 38-File Sweep]   [G2 LSP Quick-Fixes / Import Hover / Completions]   [G3 CLI Test Perf (std_facades 2.34×, kernel_workers 62×)]
 ```
