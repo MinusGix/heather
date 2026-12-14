@@ -6,7 +6,7 @@
 // that each hypothesis is needed. Tests, not library: nothing outside
 // lib/_tests imports this module (docs/test-value-audit.md §4.5). Moved from
 // crates/elab/tests/lib_kernel_model_reduction.rs; the refusal stays there.
-import logic; import bool; import nat; import option; import kernel_reduction;
+import logic; import bool; import nat; import option; import kernel_model::reduction;
 
 // `add`'s step, `λ k ih. Succ(ih)`.
 fn add_step() → Tm { Lam(Lam(NSucc(Bv(0)))) }

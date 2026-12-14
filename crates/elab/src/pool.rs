@@ -74,6 +74,13 @@ pub(crate) struct Deferred {
     /// thread, before the body was queued (`heather_kernel::unseal`): the
     /// verdict depends on them as much as on the body's own.
     pub(crate) unsealed: Vec<usize>,
+    /// Withheld interface definitions glued during the statement's check on
+    /// the queuing thread (`heather_kernel::withheld`).
+    pub(crate) glued: Vec<usize>,
+    /// Absolute Ψ index where the enclosing declaration's slice begins, so
+    /// deferred unseals attribute to the declaration's slice even when
+    /// proof-only `#aux` lemmas are discarded after gating.
+    pub(crate) unseal_target: usize,
     /// The declaration scope open when this was queued — the row its timings
     /// fold back into (`docs/kernel/parallel-kernel-gate-design.md` §7). `None` when
     /// nothing is collecting.
@@ -108,6 +115,9 @@ pub(crate) struct Outcome {
     /// statement's included: what `KernelGate::accepted` must be told, and
     /// what the module's slices charge to the item that queued this.
     pub(crate) unsealed: Vec<usize>,
+    /// Absolute Ψ indices of withheld interface definitions glued during the
+    /// check (statement included).
+    pub(crate) glued: Vec<usize>,
 }
 
 fn run(index: usize, item: Rc<Deferred>) -> Outcome {
@@ -118,23 +128,27 @@ fn run(index: usize, item: Rc<Deferred>) -> Outcome {
     // reported as this item failing, which is what a panic on the elaborator's
     // own thread would have amounted to.
     let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        heather_kernel::unseal::record(|| item.check())
+        heather_kernel::withheld::record(|| heather_kernel::unseal::record(|| item.check()))
     }));
     let mut unsealed = item.unsealed.clone();
+    let mut glued = item.glued.clone();
     let verdict = match checked {
-        Ok((Ok(()), opened)) => {
+        Ok(((Ok(()), opened), body_glued)) => {
             unsealed.extend(opened);
+            glued.extend(body_glued);
             Ok(())
         }
-        Ok((Err(e), _)) => Err(Some(e)),
+        Ok(((Err(e), _), _)) => Err(Some(e)),
         Err(_) => Err(None),
     };
     unsealed.sort_unstable();
     unsealed.dedup();
+    glued.sort_unstable();
+    glued.dedup();
     let ns = started.elapsed().as_nanos() as u64;
     let kernel = kstats::snapshot().since(&before);
     kstats::peak_scope_close(peaks);
-    Outcome { index, item, verdict, ns, kernel, unsealed }
+    Outcome { index, item, verdict, ns, kernel, unsealed, glued }
 }
 
 // ---------------------------------------------------------------------------
@@ -167,6 +181,7 @@ struct Recorded {
     ns: u64,
     kernel: kstats::Snapshot,
     unsealed: Vec<usize>,
+    glued: Vec<usize>,
 }
 
 /// What a discarded pass leaves the serial replay: its verdicts, in submission
@@ -247,6 +262,7 @@ impl Replay {
                 ns: outcome.ns,
                 kernel: outcome.kernel,
                 unsealed: outcome.unsealed.clone(),
+                glued: outcome.glued.clone(),
             }));
         }
         (!entries.is_empty()).then_some(Replay {
@@ -307,6 +323,7 @@ impl Replay {
         // The worker's unsealings belong to this check as if it had just run
         // here, for whoever is recording on this thread.
         heather_kernel::unseal::observe(&entry.unsealed);
+        heather_kernel::withheld::observe(&entry.glued);
         Some(entry.verdict)
     }
 
@@ -424,6 +441,7 @@ impl Shared {
                     if let Some((index, item)) = self.fallback.take() {
                         self.shared.failed.store(true, Ordering::Relaxed);
                         let unsealed = item.unsealed.clone();
+                        let glued = item.glued.clone();
                         let outcome = Outcome {
                             index,
                             item,
@@ -431,6 +449,7 @@ impl Shared {
                             ns: 0,
                             kernel: kstats::Snapshot::default(),
                             unsealed,
+                            glued,
                         };
                         let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
                         state.outcomes.push(outcome);

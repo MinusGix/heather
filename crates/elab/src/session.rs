@@ -94,6 +94,7 @@ pub(crate) struct ModulePassCheckpoint {
     warnings: usize,
     omega_reports: usize,
     omega_failure_reports: usize,
+    import_usage: usize,
     rows: crate::stats::RowsMark,
 }
 
@@ -111,6 +112,7 @@ impl Elaborator {
             warnings: self.pass.warnings.borrow().len(),
             omega_reports: self.pass.omega_reports.borrow().len(),
             omega_failure_reports: self.pass.omega_failure_reports.borrow().len(),
+            import_usage: self.pass.import_usage.borrow().len(),
             rows: crate::stats::rows_mark(),
         }
     }
@@ -131,9 +133,34 @@ impl Elaborator {
         self.pass.omega_failure_reports
             .borrow_mut()
             .truncate(mark.omega_failure_reports);
+        self.pass.import_usage.borrow_mut().truncate(mark.import_usage);
         self.pass.pending_derived.borrow_mut().clear();
         self.pass.container_decls.borrow_mut().clear();
         self.scope.instance_scope.clear();
+        crate::stats::truncate_rows(mark.rows);
+    }
+
+    /// Undo one suspended item attempt inside the demand driver
+    /// (`crates/elab/src/demand.rs`): restores committed state, journal,
+    /// warnings, reports, and attempt/scope scratch state while keeping the
+    /// enclosing module's `container_decls` and `demand` context live.
+    pub(crate) fn restore_demand_attempt(&mut self, mark: ModulePassCheckpoint) {
+        mark.committed.restore(self);
+        if let Some((events, items)) = mark.journal
+            && let Some(journal) = self.pass.module_journal.borrow_mut().as_mut()
+        {
+            journal.events.truncate(events);
+            journal.items.truncate(items);
+        }
+        self.pass.warnings.borrow_mut().truncate(mark.warnings);
+        self.pass.omega_reports.borrow_mut().truncate(mark.omega_reports);
+        self.pass.omega_failure_reports
+            .borrow_mut()
+            .truncate(mark.omega_failure_reports);
+        self.pass.import_usage.borrow_mut().truncate(mark.import_usage);
+        self.pass.pending_derived.borrow_mut().clear();
+        self.attempt = crate::attempt::DeclAttempt::default();
+        self.scope = crate::lifetimes::DynamicScope::default();
         crate::stats::truncate_rows(mark.rows);
     }
 

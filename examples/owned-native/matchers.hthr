@@ -1,8 +1,8 @@
 // Regular expressions matched by one certified native routine
-// (lib/std/text/regex/regex_native.hthr, issues/regex-dfa-compiler.md).
+// (lib/std/text/regex/native.hthr, issues/regex-dfa-compiler.md).
 //
 // `regex_run` is compiled once: `heather compile-owned
-// lib/std/text/regex/regex_native.hthr regex_run --asm regex_run.s` writes
+// lib/std/text/regex/native.hthr regex_run --asm regex_run.s` writes
 //
 //     uint64_t regex_run(const uint64_t *classes, uint64_t classes_len,
 //                        const uint64_t *words, uint64_t words_len,
@@ -29,19 +29,19 @@ import bitvec;
 import bitvec_bounds;
 import owned;
 import regex;
-import regex_language;
-import regex_dfa;
-import regex_table;
-import regex_native;
-import regex_longest;
-import regex_utf8;
+import regex::language;
+import regex::dfa;
+import regex::table;
+import regex::native;
+import regex::longest;
+import regex::utf8;
 import string;
 import utf8;
-import regex_utf8_string;
-import regex_matcher;
+import regex::utf8_string;
+import regex::matcher;
 
 // `native_matcher def` matches UTF-8 text: it declares the expression's
-// table over bytes (of `hex::term.utf8()`, lib/std/text/regex/regex_utf8.hthr),
+// table over bytes (of `hex::term.utf8()`, lib/std/text/regex/utf8.hthr),
 // its check, its size and the theorem about the native code at it
 // (`hex::native`), each by evaluation, and a self-contained matcher:
 // `hex_run(s)`, an `owned fn` whose two tables are constants laid out in
@@ -49,7 +49,7 @@ import regex_matcher;
 // (`uint64_t hex_run(const uint8_t *s, uint64_t s_len);`), and a scanner
 // `hex_scan(s)` reading the same constants: the longest prefix of `s` that
 // spells a match, 0 for none and its length plus one otherwise
-// (lib/std/text/regex/regex_matcher.hthr). An ASCII expression's table is
+// (lib/std/text/regex/matcher.hthr). An ASCII expression's table is
 // the same as over bytes; `word` reaches past ASCII.
 native_matcher def hex = "[0-9a-f]+";
 native_matcher def ident = "[a-z_][a-z0-9_]*";
@@ -83,7 +83,7 @@ theorem word_scan_longest(s: List<u8>, short: s.len() + 2 < U64_MOD, k: Nat, kle
 
 // The same matcher at a `String`: run on its UTF-8 encoding, `word_run`
 // answers 1 exactly when `[a-zé€]+` denotes the string's characters
-// (lib/std/text/regex/regex_utf8_string.hthr).
+// (lib/std/text/regex/utf8_string.hthr).
 theorem word_string(s: String): word_run(encode(s)) = 1 ↔ word::term.Denotes(Regex::char_codes(s.chars)) {
     word::term.native_string(word_run, word::run_native, s)
 }

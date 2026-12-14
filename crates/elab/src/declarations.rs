@@ -106,6 +106,18 @@ impl DeclarationsMut<'_> {
     /// `designate` says so: a recursion's principle (`function_induction`)
     /// is elaborated from them first, and spells them by their minted names.
     fn elab_branch_equations(&mut self, decl: &Decl, recursion: branch_equations::Recursion, designate: bool) -> Option<Vec<branch_equations::BranchEquation>> {
+        // Branch equations run *after* `decl` has already committed to
+        // `CommittedWorld` and are optional best-effort companions (never an
+        // error). Suspend active demand recording here so probing for helpers
+        // such as `bool::Bool::convoy_true` inside `bool.hthr` cannot trigger
+        // a post-commit demand restart or a false cycle back into `decl`.
+        let saved_demand = self.pass.demand.take();
+        let out = self.elab_branch_equations_inner(decl, recursion, designate);
+        self.pass.demand = saved_demand;
+        out
+    }
+
+    fn elab_branch_equations_inner(&mut self, decl: &Decl, recursion: branch_equations::Recursion, designate: bool) -> Option<Vec<branch_equations::BranchEquation>> {
         // The equations spell what they are proved from by qualified name,
         // which a module reaches through its import closure
         // (issues/branch-equations-silent-without-logic.md); one that does
@@ -181,6 +193,10 @@ impl DeclarationsMut<'_> {
                     break;
                 }
             };
+            // Gate inline: branch equations are speculative best-effort
+            // companions whose kernel refusal must roll back this attempt
+            // rather than fail the module's deferred pool join.
+            let width = self.pass.kernel_pool.swap_width(1);
             let built = self.session_transaction(|me| {
                 for eq in &equations {
                     // A function that does not recur had its equations built
@@ -196,6 +212,7 @@ impl DeclarationsMut<'_> {
                 }
                 Ok(())
             });
+            self.pass.kernel_pool.swap_width(width);
             self.pass.warnings.borrow_mut().truncate(warn_mark);
             let read_results = equations.iter().any(|eq| eq.path.iter().any(|s| matches!(s.test, branch_equations::PathTest::Result { .. })));
             match built {
@@ -255,7 +272,7 @@ impl DeclarationsMut<'_> {
     /// declaration, or an importer, finds it by its designed name. A
     /// function that has none gets the reason recorded once, for the step
     /// to report.
-    fn demand_principles(&mut self, decl: &Decl) {
+    pub(crate) fn demand_principles(&mut self, decl: &Decl) {
         let mut heads: Vec<String> = Vec::new();
         // The heads an `induct` or an `f::induct` names, whose refusal is
         // reported; an equation's path asks only of a recorded recursion.
@@ -535,6 +552,10 @@ impl DeclarationsMut<'_> {
             }
         };
         let warn_mark = self.pass.warnings.borrow().len();
+        // Gate inline: a generated induction principle is best-effort and its
+        // kernel refusal must stay inside this transaction rather than abort
+        // the module's deferred pool.
+        let width = self.pass.kernel_pool.swap_width(1);
         let built = self.session_transaction(|me| {
             let r = if recursion == branch_equations::Recursion::Measure {
                 DeclarationsMut(me).elab_measure_decl_as(&principle, false)
@@ -547,6 +568,7 @@ impl DeclarationsMut<'_> {
             };
             r.map_err(|e| ElabError::Elab { msg: format!("the generated `{designed}` was refused ({e})"), span: principle.span })
         });
+        self.pass.kernel_pool.swap_width(width);
         self.pass.warnings.borrow_mut().truncate(warn_mark);
         self.designate_equations(&equations);
         match built {
@@ -791,6 +813,7 @@ impl DeclarationsMut<'_> {
         // definitions, its gate included (docs/language/interface-definitions-design.md §4).
         if !decl.unfolding.is_empty() {
             let keys = InterfaceDefs(self).unfolding_keys(decl)?;
+            InterfaceDefs(self).observe_unfolded(&keys);
             let mut inner = decl.clone();
             inner.unfolding.clear();
             self.scope.unfolded.extend(keys.iter().cloned());
@@ -1353,7 +1376,9 @@ impl DeclarationsMut<'_> {
         // bound as a fact (`xs.at(i)`).
         let run = |me: &mut Self, ranges: loops::Ranges| {
             let saved_methods = me.scope.loop_methods.as_ref().map(Vec::len);
+            let width = me.pass.kernel_pool.swap_width(1);
             let res = me.session_transaction(|me| DeclarationsMut(me).elab_loop_family(decl, ranges));
+            me.pass.kernel_pool.swap_width(width);
             if res.is_err()
                 && let (Some(methods), Some(len)) = (me.scope.loop_methods.as_mut(), saved_methods)
             {
@@ -1401,10 +1426,12 @@ impl DeclarationsMut<'_> {
         let free = self.scope.loop_methods.is_none();
         let family = loops::lower(decl, self.0, ranges, free, self.scope.let_redexes)?;
         // A `while` is spelled with the library's loop combinator, which
-        // the module has to import (`Pass` alone would be refused as a
-        // name that takes no type arguments, which says nothing).
+        // the module reaches through `loop::Loop` / `loop::Pass` (qualified so
+        // `loop` only needs to be in the import closure and a client's own
+        // `Pass` cannot shadow or fool the check).
         if let Some((span, _)) = family.decreases.first()
-            && !matches!(NameLookup(self).resolve_declared("Pass"), NameRes::Found(_))
+            && !(matches!(NameLookup(self).resolve_declared("loop::Loop"), NameRes::Found(_))
+                && matches!(NameLookup(self).resolve_declared("loop::Pass"), NameRes::Found(_)))
         {
             return Err(ElabError::Elab {
                 msg: "a `while` is a loop of the library's combinator (`Loop`, `Pass`): this module needs `import loop;`".into(),
@@ -1540,6 +1567,13 @@ impl DeclarationsMut<'_> {
                 measure.span,
             );
         }
+        self.record_import_feature(
+            "nat",
+            &format!(
+                "`decreases` on `{}`: termination obligations use `nat::Nat::Lt` and `nat::Nat::le_trans`",
+                decl.name
+            ),
+        );
         // `omega`'s certificates name `omega::` and `int::` lemmas, so the
         // default closer is available only where both modules are imported;
         // otherwise every obligation is an ordinary unsolved goal, reported
@@ -1547,6 +1581,22 @@ impl DeclarationsMut<'_> {
         let omega_available = ["omega::nat_le_of_not_not_le", "int::Int::negsucc_lt_ofnat"]
             .iter()
             .all(|n| matches!(NameLookup(self).resolve_declared(n), NameRes::Found(_)));
+        if omega_available {
+            self.record_import_feature(
+                "omega",
+                &format!(
+                    "`decreases` on `{}`: default measure obligations are stated over `omega`",
+                    decl.name
+                ),
+            );
+            self.record_import_feature(
+                "int",
+                &format!(
+                    "`decreases` on `{}`: default `omega` measure obligations require `int`",
+                    decl.name
+                ),
+            );
+        }
         self.check_measure_is_nat(decl, &measure)?;
         // A member recurses under its **base** name, as `SelfRef` does.
         let self_name = decl.name.rsplit("::").next().unwrap_or(&decl.name).to_string();
@@ -1875,9 +1925,20 @@ impl DeclarationsMut<'_> {
                 span,
             );
         }
-        // §3: the group's motive is a nested `Pair`, and its members are
+        let group_names: String = members
+            .iter()
+            .map(|d| d.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.record_import_feature(
+            "nat",
+            &format!(
+                "mutual `decreases` group {{{group_names}}}: termination obligations use `nat::Nat::Lt` and `nat::Nat::le_trans`"
+            ),
+        );
+        // §3: the group's motive is a nested `pair::Pair`, and its members are
         // reached by `.fst`/`.snd`.
-        if self.lookup_inductive("Pair").is_none() {
+        if self.lookup_inductive("pair::Pair").is_none() {
             return err(
                 "a mutual `decreases` group shares one recursion whose motive is the \
                  product of its members' (docs/language/recursion/mutual-recursion-design.md §3): \
@@ -1885,28 +1946,135 @@ impl DeclarationsMut<'_> {
                 span,
             );
         }
+        self.record_import_feature(
+            "pair",
+            &format!(
+                "mutual `decreases` group {{{group_names}}}: shared recursion motive is a nested `pair::Pair`"
+            ),
+        );
         let omega_available = ["omega::nat_le_of_not_not_le", "int::Int::negsucc_lt_ofnat"]
             .iter()
             .all(|n| matches!(NameLookup(self).resolve_declared(n), NameRes::Found(_)));
-        let family = measure::lower_group(&gm, omega_available, self.0)?;
+        if omega_available {
+            self.record_import_feature(
+                "omega",
+                &format!(
+                    "mutual `decreases` group {{{group_names}}}: flattened-measure obligations are stated over `omega`"
+                ),
+            );
+            self.record_import_feature(
+                "int",
+                &format!(
+                    "mutual `decreases` group {{{group_names}}}: flattened-measure `omega` obligations require `int`"
+                ),
+            );
+        }
+        let family = {
+            let tys = crate::measure_context::CachedMeasureContext::new(self.0);
+            measure::lower_group(&gm, omega_available, &tys)?
+        };
         for part in &family.obligations {
             self.elab_decl_one(&part.decl, Some(&part.obligations))?;
         }
         for part in &family.decls {
             self.elab_decl_one(&part.decl, Some(&part.obligations))?;
         }
-        // §6: the unfolding companions do not extend to a group this round.
-        // Each member records the refusal on its own `f_unfold`, so a citation
-        // reports the reason rather than an unknown name.
-        for d in members {
-            self.pass.unfold_refusals.borrow_mut().insert(
-                measure::unfold_name(&d.name),
-                format!(
-                    "`{}` is a member of a mutual `decreases` group, whose unfolding \
-                     equations are deferred (docs/language/recursion/mutual-recursion-design.md §6)",
-                    base_name(&d.name)
-                ),
-            );
+        // §6: attempt the group's unfolding companions (`g_i#ext`,
+        // `f#grp_rec#irrel`, `g_i_unfold`). Best-effort and untrusted like
+        // singleton companions: a walk decline or kernel refusal rolls back
+        // only the companion attempt and records a clear reason on each
+        // member's `g_i_unfold`, leaving the checked group intact.
+        let record_refusal = |this: &mut Self, d: &Decl, why: String| {
+            let unfold = measure::unfold_name(&d.name);
+            let mut refusals = this.pass.unfold_refusals.borrow_mut();
+            refusals.insert(unfold.clone(), why.clone());
+            if d.kind == DeclKind::Fn {
+                let branch_why = format!("its unfolding `{unfold}` was not built: {why}");
+                for name in branch_equations::head_names(d) {
+                    refusals.entry(name).or_insert_with(|| branch_why.clone());
+                }
+            }
+        };
+        let comp_res = {
+            let tys = crate::measure_context::CachedMeasureContext::new(self.0);
+            measure::companions_group(&gm, omega_available, &tys, &family.obligations)
+        };
+        match comp_res {
+            Err(refusal) => {
+                for (i, d) in members.iter().enumerate() {
+                    let why = match refusal.member {
+                        Some(offender) if offender != i => format!(
+                            "sibling `{}` in the mutual group has no unfolding companion: {}",
+                            base_name(&members[offender].name),
+                            refusal.reason
+                        ),
+                        _ => refusal.reason.clone(),
+                    };
+                    record_refusal(self, d, why);
+                }
+            }
+            Ok(parts) => {
+                let warn_mark = self.pass.warnings.borrow().len();
+                let saved_demand = self.pass.demand.take();
+                // Gate inline: group unfolding companions are speculative
+                // best-effort theorems whose kernel refusal must stay inside
+                // this transaction rather than abort the module's deferred
+                // pool join.
+                let width = self.pass.kernel_pool.swap_width(1);
+                let built = self.session_transaction(|me| {
+                    for part in &parts {
+                        me.elab_decl_one(&part.decl, Some(&part.obligations)).map_err(|e| {
+                            ElabError::Elab {
+                                msg: format!("the generated `{}` was refused ({e})", part.decl.name),
+                                span: part.decl.span,
+                            }
+                        })?;
+                    }
+                    Ok(())
+                });
+                self.pass.kernel_pool.swap_width(width);
+                self.pass.demand = saved_demand;
+                match built {
+                    Err(e) => {
+                        self.pass.warnings.borrow_mut().truncate(warn_mark);
+                        let why = e.to_string();
+                        for d in members {
+                            record_refusal(self, d, why.clone());
+                        }
+                    }
+                    Ok(()) => {
+                        let qual_vars: Vec<(String, heather_syntax::Expr)> = gm
+                            .iter()
+                            .filter(|m| m.decl.name != m.self_name)
+                            .map(|m| (m.self_name.clone(), measure::var(&m.decl.name, span)))
+                            .collect();
+                        let qual_map: Vec<(&str, &heather_syntax::Expr)> = qual_vars
+                            .iter()
+                            .map(|(k, v)| (k.as_str(), v))
+                            .collect();
+                        for d in members {
+                            self.designate_access(&format!("{}::ext", d.name), &measure::ext_name(&d.name));
+                            if d.kind == DeclKind::Fn {
+                                let mut branch_decl = (*d).clone();
+                                let body_expr = heather_syntax::Expr {
+                                    kind: heather_syntax::ExprKind::Block(Box::new(branch_decl.body.clone())),
+                                    span: branch_decl.body.span,
+                                };
+                                let stripped = measure::strip_decreasing_labels(&body_expr);
+                                let qualified = if qual_map.is_empty() {
+                                    stripped
+                                } else {
+                                    measure::subst(&stripped, &qual_map, &mut Vec::new())
+                                };
+                                if let heather_syntax::ExprKind::Block(b) = qualified.kind {
+                                    branch_decl.body = *b;
+                                }
+                                self.elab_branch_equations(&branch_decl, branch_equations::Recursion::Measure, true);
+                            }
+                        }
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -2218,6 +2386,7 @@ impl DeclarationsMut<'_> {
                     let scope = self.names.scope();
                     if owner == scope.module
                         || scope.imports_module(owner)
+                        || scope.imports.iter().any(|i| i.short_qualifier() == owner)
                         || owner == names::PRELUDE_MODULE
                     {
                         return err(
@@ -2579,6 +2748,11 @@ impl DeclarationsMut<'_> {
         if self.attempt.goal_arena.restart_requested() {
             return err("internal: restarting declaration for goal capacity", decl.span);
         }
+        // A pending demand discards this attempt before gating or committing,
+        // so simple declarations never need a per-declaration CoW checkpoint.
+        if self.pass.demand.as_ref().is_some_and(|d| d.has_pending()) {
+            return err("internal: restarting declaration for pending demand", decl.span);
+        }
         let (sigma, aux, lifted_world) = self.lift_proved(&decl.name, decl.span)?;
         let lifted = aux.len() as u32;
         let goal_base = self.attempt.goal_arena.base();
@@ -2751,6 +2925,25 @@ impl DeclarationsMut<'_> {
                 DeclKind::Theorem | DeclKind::Axiom => None,
             },
         };
+        // An ordinary non-`carries_data` theorem discards its proof body
+        // (`body: None`, `sealed: None`). Unless `export_proofs` is keeping
+        // the proof or the public statement itself references a lifted proof
+        // (`f(x, p := bv_omega)`), proof-only `#aux` lemmas are unreachable
+        // unnamed bindings once gated; discarding them keeps Ψ identical
+        // across serial and parallel leaf theorem elaboration.
+        let aux = if !aux.is_empty()
+            && decl.kind == DeclKind::Theorem
+            && sealed.is_none()
+            && export_proof.is_none()
+            && let GlobalBinding::Tm { ty, .. } = &binding
+            && heather_kernel::subst::global_positions_ty(ty, lifted_psi.bindings.len())
+                .iter()
+                .all(|&p| p < self.psi.bindings.len())
+        {
+            Vec::new()
+        } else {
+            aux
+        };
         if decl.kind == DeclKind::Axiom
             && let Some(gate) = self.policy.gate.as_ref()
         {
@@ -2793,6 +2986,11 @@ impl DeclarationsMut<'_> {
                 params,
                 member_base: member.map(|(_, base)| base.to_string()),
                 surface: Rc::new(crate::module_image::LazyDecl::from_decl(surface)),
+                vis: if decl.visibility != heather_syntax::Visibility::Public {
+                    decl.visibility
+                } else {
+                    self.pass.decl_visibility.get()
+                },
             },
         })
     }
@@ -2904,6 +3102,7 @@ impl DeclarationsMut<'_> {
         // Whatever sealed proofs the statement or the body open are part of
         // what the verdict is about (`KernelGate::accepted`).
         let recording = heather_kernel::unseal::Recording::start();
+        let glued_recording = heather_kernel::withheld::Recording::start();
         // The statement is checked here, synchronously, whatever the pool is
         // doing: every dependent needs it, and it is the cheap half
         // (`docs/kernel/parallel-kernel-gate-design.md` §2).
@@ -2923,8 +3122,9 @@ impl DeclarationsMut<'_> {
                 InterfaceDefs(self).withheld_note(refusal, psi, ty, Some(body))
             })?;
             let unsealed = recording.finish();
+            let glued = glued_recording.finish();
             if let Some(g) = self.policy.gate.as_ref() {
-                g.accepted(psi, &item, &unsealed);
+                g.accepted(psi, &item, &unsealed, &glued);
             }
         } else {
             // Queued against the Ψ the binding is about to extend;
@@ -2944,6 +3144,8 @@ impl DeclarationsMut<'_> {
                 lands_in_psi: true,
                 fuel: self.0.policy.fuel,
                 unsealed: recording.finish(),
+                glued: glued_recording.finish(),
+                unseal_target: self.0.psi.bindings.len(),
                 row: stats::current_item(),
             });
         }

@@ -1,0 +1,281 @@
+// Comprehensive tests for verified `UnionFind` (`lib/std/data/union_find.hthr`):
+// - Concrete evaluation on `empty`, `new(6)`, chains of `union` (equal-rank,
+//   unequal-rank, duplicate), full path compression `find_compress`,
+//   `connected` hits & misses, `components` counts, and dynamic `push`
+// - Symbolic equivalence-closure, disjointness preservation, and `Reflects`
+// - Generic `collection_api` instantiation (`Len`, `HasKey`, `Emptiness`, `HasEmpty`)
+// - `by cs_grind()` automation with registered `UnionFind` rewrite rules
+
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import pair;
+import list;
+import collection_api::{Len, HasKey, Emptiness, HasEmpty};
+import union_find;
+import tactics for tactics;
+
+// ===========================================================================
+// 1. Concrete evaluation on `empty` and `new(6)`
+
+theorem empty_len_eval(): UnionFind::empty().len() = 0 { refl }
+theorem empty_comps_eval(): UnionFind::empty().components() = 0 { refl }
+
+fn uf6() → UnionFind { UnionFind::new(6) }
+
+theorem new6_len(): uf6().len() = 6 { refl }
+theorem new6_comps(): uf6().components() = 6 { refl }
+theorem new6_find_0(): uf6().find(0, inside := squash({ omega })) = 0 { refl }
+theorem new6_find_5(): uf6().find(5, inside := squash({ omega })) = 5 { refl }
+theorem new6_conn_same(): uf6().connected(2, 2, ha := squash({ omega }), hb := squash({ omega })) = True { refl }
+theorem new6_conn_diff(): uf6().connected(0, 1, ha := squash({ omega }), hb := squash({ omega })) = False { refl }
+
+// ===========================================================================
+// 2. Chains of `union`, depth-2 path creation, and full path compression
+
+// union(0, 1): equal rank 0 -> parent[0] = 1, rank[1] = 1, comps = 5
+fn uf6_u1() → UnionFind {
+    uf6().union(0, 1, ha := squash({ omega }), hb := squash({ omega }))
+}
+
+// union(2, 3): equal rank 0 -> parent[2] = 3, rank[3] = 1, comps = 4
+fn uf6_u2() → UnionFind {
+    uf6_u1().union(2, 3, ha := squash({ omega }), hb := squash({ omega }))
+}
+
+// union(1, 3): equal rank 1 -> parent[1] = 3, rank[3] = 2, comps = 3
+// Now 0 -> 1 -> 3 is a depth-2 path!
+fn uf6_u3() → UnionFind {
+    uf6_u2().union(1, 3, ha := squash({ omega }), hb := squash({ omega }))
+}
+
+theorem u1_comps(): uf6_u1().components() = 5 { refl }
+theorem u2_comps(): uf6_u2().components() = 4 { refl }
+theorem u3_comps(): uf6_u3().components() = 3 { refl }
+theorem u3_len(): uf6_u3().len() = 6 { refl }
+
+// Before compression, `0`'s direct parent is still `1`, while its root is `3`.
+theorem u3_parent_0_before(): uf6_u3().parent.nth(0) = Some(1) { refl }
+theorem u3_parent_1_before(): uf6_u3().parent.nth(1) = Some(3) { refl }
+theorem u3_find_0(): uf6_u3().find(0, inside := squash({ omega })) = 3 { refl }
+theorem u3_rank_3(): uf6_u3().rank.nth(3) = Some(2) { refl }
+
+// `find_compress(0)` returns root `3` AND compresses `parent[0]` directly to `3`!
+fn uf6_compressed() → Pair<UnionFind, Nat> {
+    uf6_u3().find_compress(0, inside := squash({ omega }))
+}
+
+theorem fc_root(): uf6_compressed().snd = 3 { refl }
+theorem fc_parent_0_compressed(): uf6_compressed().fst.parent.nth(0) = Some(3) { refl }
+theorem fc_comps_kept(): uf6_compressed().fst.components() = 3 { refl }
+theorem fc_len_kept(): uf6_compressed().fst.len() = 6 { refl }
+
+// `connected` hits and misses across merged and singleton classes.
+theorem u3_conn_0_2(): uf6_u3().connected(0, 2, ha := squash({ omega }), hb := squash({ omega })) = True { refl }
+theorem u3_conn_0_3(): uf6_u3().connected(0, 3, ha := squash({ omega }), hb := squash({ omega })) = True { refl }
+theorem u3_conn_1_2(): uf6_u3().connected(1, 2, ha := squash({ omega }), hb := squash({ omega })) = True { refl }
+theorem u3_not_conn_0_4(): uf6_u3().connected(0, 4, ha := squash({ omega }), hb := squash({ omega })) = False { refl }
+theorem u3_not_conn_3_5(): uf6_u3().connected(3, 5, ha := squash({ omega }), hb := squash({ omega })) = False { refl }
+theorem u3_not_conn_4_5(): uf6_u3().connected(4, 5, ha := squash({ omega }), hb := squash({ omega })) = False { refl }
+
+// Duplicate union (`0` and `2` already connected) keeps `components = 3`.
+fn uf6_dup() → UnionFind {
+    uf6_u3().union(0, 2, ha := squash({ omega }), hb := squash({ omega }))
+}
+
+theorem dup_union_comps(): uf6_dup().components() = 3 { refl }
+// Path compression ran during `union(0, 2)` too!
+theorem dup_union_compressed_0(): uf6_dup().parent.nth(0) = Some(3) { refl }
+
+// Unequal-rank union (`rank[3] = 2`, `rank[4] = 0`): attaches `4` under `3`, rank stays `2`, comps drops to `2`.
+fn uf6_u4() → UnionFind {
+    uf6_u3().union(3, 4, ha := squash({ omega }), hb := squash({ omega }))
+}
+
+theorem u4_comps(): uf6_u4().components() = 2 { refl }
+theorem u4_rank_3_unchanged(): uf6_u4().rank.nth(3) = Some(2) { refl }
+theorem u4_conn_0_4(): uf6_u4().connected(0, 4, ha := squash({ omega }), hb := squash({ omega })) = True { refl }
+theorem u4_not_conn_0_5(): uf6_u4().connected(0, 5, ha := squash({ omega }), hb := squash({ omega })) = False { refl }
+
+// ===========================================================================
+// 3. Dynamic `push` growth concrete tests
+
+fn uf6_pushed() → Pair<UnionFind, Nat> {
+    uf6_u3().push()
+}
+
+theorem pushed_id(): uf6_pushed().snd = 6 { refl }
+theorem pushed_len(): uf6_pushed().fst.len() = 7 { refl }
+theorem pushed_comps(): uf6_pushed().fst.components() = 4 { refl }
+theorem pushed_conn_old(): uf6_pushed().fst.connected(0, 2, ha := squash({ omega }), hb := squash({ omega })) = True { refl }
+theorem pushed_fresh_self(): uf6_pushed().fst.connected(6, 6, ha := squash({ omega }), hb := squash({ omega })) = True { refl }
+theorem pushed_fresh_isolated(): uf6_pushed().fst.connected(0, 6, ha := squash({ omega }), hb := squash({ omega })) = False { refl }
+
+fn uf6_push_then_union() → UnionFind {
+    let p = uf6_pushed();
+    p.fst.union(0, p.snd, ha := squash({ omega }), hb := squash({ omega }))
+}
+
+theorem push_union_comps(): uf6_push_then_union().components() = 3 { refl }
+theorem push_union_conn_2_6(): uf6_push_then_union().connected(2, 6, ha := squash({ omega }), hb := squash({ omega })) = True { refl }
+
+// ===========================================================================
+// 4. Symbolic equivalence-closure & specification tests
+
+// Transitivity across two consecutive unions: `union(a, b)` then `union(b, c)` links `a` and `c`.
+theorem symbolic_union_chain_trans(uf: UnionFind, a, b, c: Nat,
+    ha: a < uf.len(), hb: b < uf.len(), hc: c < uf.len()):
+    uf.union(a, b, ha := squash(ha), hb := squash(hb))
+        .union(b, c, ha := squash(hb), hb := squash(hc))
+        .Equiv(a, c) {
+    let uf1 = uf.union(a, b, ha := squash(ha), hb := squash(hb));
+    let uf2 = uf1.union(b, c, ha := squash(hb), hb := squash(hc));
+    let e_ab1: uf1.Equiv(a, b) = UnionFind::union_equiv_same(uf, a, b, squash(ha), squash(hb));
+    let e_ab2: uf2.Equiv(a, b) = (UnionFind::union_equiv_iff(uf1, b, c, squash(hb), squash(hc), a, b)).mpr(Inl(e_ab1));
+    let e_bc2: uf2.Equiv(b, c) = UnionFind::union_equiv_same(uf1, b, c, squash(hb), squash(hc));
+    UnionFind::equiv_trans(uf2, a, b, c, e_ab2, e_bc2)
+}
+
+// Disjointness preservation: merging `a` and `b` never merges two unrelated elements `x` and `y`.
+theorem symbolic_union_preserves_disjoint(uf: UnionFind, a, b, x, y: Nat,
+    ha: ∥a < uf.len()∥, hb: ∥b < uf.len()∥,
+    nxy: ¬uf.Equiv(x, y), nxa: ¬uf.Equiv(x, a), nxb: ¬uf.Equiv(x, b)):
+    ¬uf.union(a, b, ha := ha, hb := hb).Equiv(x, y) {
+    λ eqv => match (UnionFind::union_equiv_iff(uf, a, b, ha, hb, x, y)).mp(eqv) {
+        Inl(h) => nxy(h),
+        Inr(d) => match d {
+            Inl(p) => nxa(p.left),
+            Inr(p) => nxb(p.left),
+        },
+    }
+}
+
+// Fresh pushed element is never equivalent to any pre-existing element.
+theorem symbolic_push_fresh_disjoint(uf: UnionFind, x: Nat, hx: x < uf.len()):
+    ¬uf.push().fst.Equiv(uf.push().snd, x) {
+    λ eqv => {
+        let eq: (x = uf.len()) = trans((UnionFind::push_equiv_fresh(uf, x)).mp(eqv), UnionFind::push_id(uf));
+        omega
+    }
+}
+
+// `connected` reflects `Equiv` symbolically.
+theorem symbolic_connected_true_iff(uf: UnionFind, a, b: Nat,
+    ha: ∥a < uf.len()∥, hb: ∥b < uf.len()∥):
+    uf.connected(a, b, ha := ha, hb := hb) = True ↔ uf.Equiv(a, b) {
+    reflects_true_iff(UnionFind::connected_reflects(uf, a, b, ha, hb))
+}
+
+// ===========================================================================
+// 5. Generic `collection_api` instantiation tests
+
+theorem generic_has_empty_is_empty<C>(E: HasEmpty<C> := infer): E.IsEmpty(E.empty) {
+    E.empty_is_empty
+}
+
+theorem uf_generic_empty(): UnionFind::empty().len() = 0 {
+    generic_has_empty_is_empty<UnionFind>()
+}
+
+fn generic_len<C>(c: C, L: Len<C> := infer) → Nat { L.len(c) }
+
+theorem uf_generic_len(uf: UnionFind): generic_len(uf) = uf.n { refl }
+
+fn generic_has_key<C, K>(c: C, k: K, H: HasKey<C, K> := infer) → Type { H.Has(c, k) }
+
+theorem uf_generic_has_key(uf: UnionFind, x: Nat):
+    generic_has_key(uf, x) ↔ x < uf.len() {
+    iff_refl()
+}
+
+fn generic_is_empty<C>(c: C, E: Emptiness<C> := infer) → Type { E.IsEmpty(c) }
+
+theorem uf_generic_is_empty(): generic_is_empty(UnionFind::empty()) { refl }
+
+// ===========================================================================
+// 6. `by cs_grind()` automation with registered `UnionFind` rewrite rules
+
+theorem uf_grind_new_len_comps(n: Nat):
+    UnionFind::new(n).len() = UnionFind::new(n).components() {
+    by cs_grind()
+}
+
+theorem uf_grind_compress_push_len(uf: UnionFind, x: Nat, hx: ∥x < uf.len()∥):
+    uf.find_compress(x, inside := hx).fst.push().fst.len() = uf.len() + 1 {
+    by cs_grind()
+}
+
+theorem uf_grind_compress_push_comps(uf: UnionFind, x: Nat, hx: ∥x < uf.len()∥):
+    uf.find_compress(x, inside := hx).fst.push().fst.components() = uf.components() + 1 {
+    by cs_grind()
+}
+
+theorem uf_grind_union_len_preserved(uf: UnionFind, a, b: Nat,
+    ha: ∥a < uf.len()∥, hb: ∥b < uf.len()∥):
+    uf.union(a, b, ha := ha, hb := hb).push().fst.len() = uf.len() + 1 {
+    by cs_grind()
+}
+
+theorem uf_grind_union_same_comps(uf: UnionFind, a, b: Nat,
+    ha: ∥a < uf.len()∥, hb: ∥b < uf.len()∥, eqv: uf.Equiv(a, b)):
+    uf.union(a, b, ha := ha, hb := hb).components() = uf.components() {
+    by cs_grind()
+}
+
+theorem uf_grind_union_diff_comps(uf: UnionFind, a, b: Nat,
+    ha: ∥a < uf.len()∥, hb: ∥b < uf.len()∥, neqv: ¬uf.Equiv(a, b)):
+    uf.union(a, b, ha := ha, hb := hb).components() + 1 = uf.components() {
+    by cs_grind()
+}
+
+theorem uf_grind_find_compress_root_and_find(uf: UnionFind, x, y: Nat,
+    hx: ∥x < uf.len()∥,
+    hy1: ∥y < uf.find_compress(x, inside := hx).fst.len()∥,
+    hy2: ∥y < uf.len()∥):
+    uf.find_compress(x, inside := hx).fst.find(y, inside := hy1) = uf.find(y, inside := hy2)
+    ∧ uf.find_compress(x, inside := hx).snd = uf.find(x, inside := hx) {
+    by cs_grind()
+}
+
+// ===========================================================================
+// 7. `connected_total` and `union_find_len_rules` tests
+
+theorem u3_conn_total_hit(): uf6_u3().connected_total(0, 2) = True { refl }
+theorem u3_conn_total_miss(): uf6_u3().connected_total(0, 4) = False { refl }
+theorem u3_conn_total_oob_l(): uf6_u3().connected_total(6, 0) = False { refl }
+theorem u3_conn_total_oob_r(): uf6_u3().connected_total(0, 99) = False { refl }
+theorem empty_conn_total_oob(): UnionFind::empty().connected_total(0, 0) = False { refl }
+
+theorem symbolic_connected_total_true_iff(uf: UnionFind, a, b: Nat):
+    uf.connected_total(a, b) = True ↔ uf.Equiv(a, b) {
+    reflects_true_iff(UnionFind::connected_total_reflects(uf, a, b))
+}
+
+theorem symbolic_connected_total_eq(uf: UnionFind, a, b: Nat,
+    ha: ∥a < uf.len()∥, hb: ∥b < uf.len()∥):
+    uf.connected_total(a, b) = uf.connected(a, b, ha := ha, hb := hb) {
+    UnionFind::connected_total_eq_connected(uf, a, b, ha, hb)
+}
+
+theorem symbolic_connected_total_oob_left(uf: UnionFind, a, b: Nat, h: uf.len() <= a):
+    uf.connected_total(a, b) = False {
+    UnionFind::connected_total_oob_left(uf, a, b, h)
+}
+
+theorem symbolic_connected_total_oob_right(uf: UnionFind, a, b: Nat, h: uf.len() <= b):
+    uf.connected_total(a, b) = False {
+    UnionFind::connected_total_oob_right(uf, a, b, h)
+}
+
+theorem uf_grind_empty_len(): UnionFind::empty().len() = 0 {
+    by cs_grind()
+}
+
+theorem uf_grind_len_chain(uf: UnionFind, a, b: Nat,
+    ha: ∥a < uf.len()∥, hb: ∥b < uf.len()∥,
+    hx: ∥a < uf.union(a, b, ha := ha, hb := hb).len()∥):
+    uf.union(a, b, ha := ha, hb := hb).find_compress(a, inside := hx).fst.push().fst.len() = uf.len() + 1 {
+    by cs_grind()
+}

@@ -41,3 +41,15 @@ mod check_reports_mismatch;
 mod display_surface;
 #[path = "../csimp.rs"]
 mod csimp;
+#[path = "../order_independence.rs"]
+mod order_independence;
+#[path = "../parallel_theorems.rs"]
+mod parallel_theorems;
+#[path = "../import_lint.rs"]
+mod import_lint;
+#[path = "../scoped_registries.rs"]
+mod scoped_registries;
+#[path = "../feature_implicit_deps.rs"]
+mod feature_implicit_deps;
+#[path = "../class_parent_and_feature_imports.rs"]
+mod class_parent_and_feature_imports;

@@ -2011,3 +2011,126 @@ theorem List::append_nil_parts<A>(self u: List<A>): (v: List<A>) → u ++ v = Ni
         Cons(h, t) => λ v e => false_elim((t ++ v).cons_ne_nil(h, e)),
     }
 }
+
+// ---------------------------------------------------------------------------
+// Pairwise relations over lists.
+
+// `xs.Pairwise(R)` says `R(a, b)` holds for every earlier element `a` and later
+// element `b` of `xs`. Stated by recursion (like `Mem` and `NoDup`) so a closed
+// list reduces directly to a conjunction of pairwise witnesses.
+fn List::Pairwise<A>(self xs: List<A>, R: A → A → Type) → Type {
+    match xs {
+        Nil => True,
+        Cons(h, t) => ((y: A) → Mem(y, t) → R(h, y)) ∧ t.Pairwise(R),
+    }
+}
+
+theorem List::pairwise_nil<A>(R: A → A → Type): (Nil<A>).Pairwise(R) { trivial }
+
+theorem List::pairwise_cons<A>(R: A → A → Type, h: A, self t: List<A>,
+    head: (y: A) → Mem(y, t) → R(h, y), tail: t.Pairwise(R)): Cons(h, t).Pairwise(R) {
+    And(head, tail)
+}
+
+theorem List::pairwise_mono<A>(self xs: List<A>, R, S: A → A → Type,
+    imp: (a, b: A) → R(a, b) → S(a, b)): xs.Pairwise(R) → xs.Pairwise(S) {
+    match xs {
+        Nil => λ _ => trivial,
+        Cons(h, t) => λ pw => And(λ y m => imp(h, y, pw.left(y, m)), t.pairwise_mono(R, S, imp, pw.right)),
+    }
+}
+
+theorem List::pairwise_nth<A>(self xs: List<A>, R: A → A → Type):
+    xs.Pairwise(R) → (i, j: Nat) → i < j → (a, b: A) →
+        xs.nth(i) = Some(a) → xs.nth(j) = Some(b) → R(a, b) {
+    match xs {
+        Nil => λ _ _ _ _ a b ha _ => Option::none_ne_some(a, ha, R(a, b)),
+        Cons(h, t) => λ pw i => match i {
+            Zero => λ j => match j {
+                Zero => λ lt _ _ _ _ => false_elim(lt),
+                Succ(k) => λ _ a b ha hb =>
+                    j(Option::some_inj(h, a, ha), λ x _ => R(x, b), pw.left(b, t.nth_mem(k, b, hb))),
+            },
+            Succ(i1) => λ j => match j {
+                Zero => λ lt _ _ _ _ => false_elim(lt),
+                Succ(j1) => λ lt a b ha hb => t.pairwise_nth(R, pw.right, i1, j1, lt, a, b, ha, hb),
+            },
+        },
+    }
+}
+
+theorem List::pairwise_mem_ne<A>(self xs: List<A>, R: A → A → Type):
+    xs.Pairwise(R) → (a, b: A) → Mem(a, xs) → Mem(b, xs) → a ≠ b → R(a, b) ∨ R(b, a) {
+    match xs {
+        Nil => λ _ _ _ ma _ _ => false_elim(ma),
+        Cons(_, t) => λ pw a b ma mb ne => match ma {
+            Inl(ea) => match mb {
+                Inl(eb) => false_elim(ne(trans(ea, sym(eb)))),
+                Inr(mbt) => Inl(j(sym(ea), λ x _ => R(x, b), pw.left(b, mbt))),
+            },
+            Inr(mat) => match mb {
+                Inl(eb) => Inr(j(sym(eb), λ x _ => R(x, a), pw.left(a, mat))),
+                Inr(mbt) => t.pairwise_mem_ne(R, pw.right, a, b, mat, mbt, ne),
+            },
+        },
+    }
+}
+
+theorem List::pairwise_sym_mem_ne<A>(self xs: List<A>, R: A → A → Type,
+    sym_r: (a, b: A) → R(a, b) → R(b, a),
+    pw: xs.Pairwise(R), a, b: A, ma: Mem(a, xs), mb: Mem(b, xs), ne: a ≠ b): R(a, b) {
+    match xs.pairwise_mem_ne(R, pw, a, b, ma, mb, ne) {
+        Inl(hab) => hab,
+        Inr(hba) => sym_r(b, a, hba),
+    }
+}
+
+theorem List::pairwise_nodup<A>(self xs: List<A>, R: A → A → Type,
+    irrefl: (a: A) → ¬R(a, a)): xs.Pairwise(R) → xs.NoDup() {
+    match xs {
+        Nil => λ _ => trivial,
+        Cons(h, t) => λ pw => And(λ m => irrefl(h, pw.left(h, m)), t.pairwise_nodup(R, irrefl, pw.right)),
+    }
+}
+
+theorem List::pairwise_append<A>(self xs, ys: List<A>, R: A → A → Type):
+    xs.Pairwise(R) → ys.Pairwise(R) → ((a, b: A) → Mem(a, xs) → Mem(b, ys) → R(a, b)) →
+        (xs ++ ys).Pairwise(R) {
+    match xs {
+        Nil => λ _ py _ => py,
+        Cons(h, t) => λ px py cross => And(
+            λ y m => match t.mem_append(ys, y, m) {
+                Inl(mt) => px.left(y, mt),
+                Inr(my) => cross(h, y, Inl(refl), my),
+            },
+            t.pairwise_append(ys, R, px.right, py, λ a b ma mb => cross(a, b, Inr(ma), mb)),
+        ),
+    }
+}
+
+theorem List::pairwise_filter<A>(self xs: List<A>, R: A → A → Type, p: A → Bool):
+    xs.Pairwise(R) → xs.filter(p).Pairwise(R) {
+    match xs {
+        Nil => λ _ => trivial,
+        Cons(h, t) => λ pw => match p(h) {
+            True => And(
+                λ y m => pw.left(y, t.mem_filter(y, p, m)),
+                t.pairwise_filter(R, p, pw.right),
+            ),
+            False => t.pairwise_filter(R, p, pw.right),
+        },
+    }
+}
+
+theorem List::pairwise_map<A, B>(self xs: List<A>, f: A → B, R: A → A → Type, S: B → B → Type,
+    lift: (a, b: A) → R(a, b) → S(f(a), f(b))): xs.Pairwise(R) → xs.map(f).Pairwise(S) {
+    match xs {
+        Nil => λ _ => trivial,
+        Cons(h, t) => λ pw => And(
+            λ y m => match t.mem_map_inv(f, y, m) {
+                Exists(a, w) => j(w.right, λ z _ => S(f(h), z), lift(h, a, pw.left(a, w.left))),
+            },
+            t.pairwise_map(f, R, S, lift, pw.right),
+        ),
+    }
+}

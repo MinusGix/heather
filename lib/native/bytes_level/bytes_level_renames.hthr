@@ -88,34 +88,39 @@ fn RanRelated<T>(R: T → T → Type, a, b: Ran<T>) → Type {
     }
 }
 
-theorem ran_then<A, T>(Ra: A → A → Type, R: T → T → Type, {a, b: Ran<A>}, rel: RanRelated<A>(Ra, a, b), {k, k2: A → Ran<T>},
-    each: (x, y: A) → Ra(x, y) → RanRelated<T>(R, k(x), k2(y))): RanRelated<T>(R, a.then(k), b.then(k2)) {
-    (match a as λ a0 => (b0: Ran<A>) → RanRelated<A>(Ra, a0, b0) → RanRelated<T>(R, a0.then(k), b0.then(k2)) {
-        Done(x) => λ b0 => match b0 {
-            Done(y) => λ h => each(x, y, h),
+theorem ran_then_at<A, T>(Ra: A → A → Type, R: T → T → Type, {a, b: Ran<A>}, rel: RanRelated<A>(Ra, a, b), {k, k2: A → Ran<T>},
+    each: (x, y: A) → a = Done(x) → Ra(x, y) → RanRelated<T>(R, k(x), k2(y))): RanRelated<T>(R, a.then(k), b.then(k2)) {
+    (match a as λ a0 => a = a0 → (b0: Ran<A>) → RanRelated<A>(Ra, a0, b0) → RanRelated<T>(R, a0.then(k), b0.then(k2)) {
+        Done(x) => λ e b0 => match b0 {
+            Done(y) => λ h => each(x, y, e, h),
             Exited(_, _) => λ never => false_elim(never),
             Going(_) => λ never => false_elim(never),
             Stuck(_) => λ never => false_elim(never),
         },
-        Exited(_, _) => λ b0 => match b0 {
+        Exited(_, _) => λ _ b0 => match b0 {
             Done(_) => λ never => false_elim(never),
             Exited(_, _) => λ h => h,
             Going(_) => λ never => false_elim(never),
             Stuck(_) => λ never => false_elim(never),
         },
-        Going(_) => λ b0 => match b0 {
+        Going(_) => λ _ b0 => match b0 {
             Done(_) => λ never => false_elim(never),
             Exited(_, _) => λ never => false_elim(never),
             Going(_) => λ h => h,
             Stuck(_) => λ never => false_elim(never),
         },
-        Stuck(_) => λ b0 => match b0 {
+        Stuck(_) => λ _ b0 => match b0 {
             Done(_) => λ never => false_elim(never),
             Exited(_, _) => λ never => false_elim(never),
             Going(_) => λ never => false_elim(never),
             Stuck(_) => λ h => h,
         },
-    })(b, rel)
+    })(refl, b, rel)
+}
+
+theorem ran_then<A, T>(Ra: A → A → Type, R: T → T → Type, {a, b: Ran<A>}, rel: RanRelated<A>(Ra, a, b), {k, k2: A → Ran<T>},
+    each: (x, y: A) → Ra(x, y) → RanRelated<T>(R, k(x), k2(y))): RanRelated<T>(R, a.then(k), b.then(k2)) {
+    ran_then_at(Ra, R, rel, λ x y _ h => each(x, y, h))
 }
 
 theorem ran_of_related<A>(Ra: A → A → Type, {o, o2: Option<A>}, {io, io2: Io}, same: io2 = io, rel: Related<A>(Ra, o, o2)):
@@ -141,6 +146,15 @@ theorem ran_of_then<A, T>(Ra: A → A → Type, R: T → T → Type, {o, o2: Opt
 theorem ran_of_map_then<A, T>(R: T → T → Type, g: A → A, {o, o2: Option<A>}, same: o2 = o.map(g), {io, io2: Io}, world: io2 = io,
     {k, k2: A → Ran<T>}, each: (x: A) → RanRelated<T>(R, k(x), k2(g(x)))): RanRelated<T>(R, Ran::of(o, io).then(k), Ran::of(o2, io2).then(k2)) {
     rewrite(same, match o { None => world, Some(x) => each(x) })
+}
+
+// Also give the continuation the outcome that reached it.
+theorem ran_of_same_then_at<A, T>(R: T → T → Type, {o, o2: Option<A>}, same: o2 = o, {io, io2: Io}, world: io2 = io,
+    {k, k2: A → Ran<T>}, each: (x: A) → o = Some(x) → RanRelated<T>(R, k(x), k2(x))): RanRelated<T>(R, Ran::of(o, io).then(k), Ran::of(o2, io2).then(k2)) {
+    rewrite(same, (match o as λ v => o = v → RanRelated<T>(R, Ran::of(v, io).then(k), Ran::of(v, io2).then(k2)) {
+        None => λ _ => world,
+        Some(x) => λ e => each(x, e),
+    })(refl))
 }
 
 // The second the first.

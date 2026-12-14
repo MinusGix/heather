@@ -1,0 +1,115 @@
+// Wagner–Fischer on bytes. A column maps each pattern prefix length to
+// its distance from the text so far. Its zeroth cell counts insertions.
+// Only cells up to pattern.len() are observed.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import bitvec;
+import omega;
+
+fn cost(eq: Bool) → Nat { Nat::of_bit(!eq) }
+
+fn cell(diag, left, up: Nat, eq: Bool) → Nat {
+    (diag + cost(eq)).min((left + 1).min(up + 1))
+}
+
+fn matches_at(pattern: List<u8>, b: u8, i: Nat) → Bool {
+    match pattern.nth(i) { Some(a) => a.eq_bit(b), None => False }
+}
+
+fn advance(pattern: List<u8>, prev: Nat → Nat, b: u8, i: Nat) → Nat {
+    match i {
+        Zero => prev(0) + 1,
+        Succ(j, up) => cell(prev(j), prev(j + 1), up, matches_at(pattern, b, j)),
+    }
+}
+
+fn levenshtein(pattern, text: List<u8>) → Nat {
+    text.foldl(advance(pattern), λ (i: Nat) => i)(pattern.len())
+}
+
+// Each edge carries its difference in two bits (+1, -1). Biasing by one
+// lets the entire local proof use natural numbers, including at distance 0.
+fn code(p, n: Bool) → Nat { Nat::of_bit(p) + Nat::of_bit(!n) }
+
+record Delta(a, b: Nat, p, n: Bool) {
+    valid: (p && n) = False,
+    value: b + 1 = a + code(p, n),
+}
+
+// Given an edge (p,n) and a perpendicular incoming edge (q,r),
+// compute the opposite edge. Swapping axes gives the other output.
+fn rise(n, q, r, eq: Bool) → Bool { r || !((eq || n) || q) }
+fn fall(n, q, eq: Bool) → Bool { q && (eq || n) }
+
+fn Law(p, n, q, r, eq: Bool) → Type {
+    let plus = rise(n, q, r, eq);
+    let minus = fall(n, q, eq);
+    ((plus && minus) = False) ∧
+        (code(q, r) + code(plus, minus) = (cost(eq) + 2).min((code(p, n) + 2).min(code(q, r) + 2)))
+}
+
+theorem three(P: Bool → Bool → Type, plus: P(True, False), zero: P(False, False), minus: P(False, True)):
+    (p, n: Bool) → (p && n) = False → P(p, n)
+{
+    λ p => match p {
+        True => λ n => match n { True => λ h => absurd(h), False => λ _ => plus },
+        False => λ n => match n { True => λ _ => minus, False => λ _ => zero },
+    }
+}
+
+theorem both(P: Bool → Type, yes: P(True), no: P(False)): (b: Bool) → P(b) {
+    λ b => match b { True => yes, False => no }
+}
+
+// Only 3 × 3 × 2 combinations of differences and equality.
+theorem local_law(p, n, q, r, eq: Bool, v: (p && n) = False, w: (q && r) = False): Law(p, n, q, r, eq) {
+    three(λ a b => (c, d: Bool) → (c && d) = False → (e: Bool) → Law(a, b, c, d, e),
+        three(λ c d => (e: Bool) → Law(True, False, c, d, e),
+            both(Law(True, False, True, False), ⟨refl, refl⟩, ⟨refl, refl⟩),
+            both(Law(True, False, False, False), ⟨refl, refl⟩, ⟨refl, refl⟩),
+            both(Law(True, False, False, True), ⟨refl, refl⟩, ⟨refl, refl⟩)),
+        three(λ c d => (e: Bool) → Law(False, False, c, d, e),
+            both(Law(False, False, True, False), ⟨refl, refl⟩, ⟨refl, refl⟩),
+            both(Law(False, False, False, False), ⟨refl, refl⟩, ⟨refl, refl⟩),
+            both(Law(False, False, False, True), ⟨refl, refl⟩, ⟨refl, refl⟩)),
+        three(λ c d => (e: Bool) → Law(False, True, c, d, e),
+            both(Law(False, True, True, False), ⟨refl, refl⟩, ⟨refl, refl⟩),
+            both(Law(False, True, False, False), ⟨refl, refl⟩, ⟨refl, refl⟩),
+            both(Law(False, True, False, True), ⟨refl, refl⟩, ⟨refl, refl⟩)), p, n, v, q, r, w, eq)
+}
+
+theorem shift_min(a, b, x, y, d: Nat, ha: a + 2 = d + x, hb: b + 2 = d + y):
+    a.min(b) + 2 = d + x.min(y)
+{
+    match a.le_total(b) {
+        Inl(h) => { rewrite Nat::min_eq_l(a, b, h), Nat::min_eq_l(x, y, omega); ha },
+        Inr(h) => { rewrite Nat::min_eq_r(a, b, h), Nat::min_eq_r(x, y, omega); hb },
+    }
+}
+
+theorem opposite(d, l, u: Nat, p, n, q, r, eq: Bool, a: Delta(d, l, p, n), b: Delta(d, u, q, r)):
+    Delta(u, cell(d, l, u, eq), rise(n, q, r, eq), fall(n, q, eq))
+{
+    let ⟨ok, sum⟩ = local_law(p, n, q, r, eq, a.valid, b.valid);
+    let x = a.value;
+    let y = b.value;
+    let h = shift_min(l + 1, u + 1, code(p, n) + 2, code(q, r) + 2, d, omega, omega);
+    let k = shift_min(d + cost(eq), (l + 1).min(u + 1), cost(eq) + 2, (code(p, n) + 2).min(code(q, r) + 2), d, omega, h);
+    let result: (cell(d, l, u, eq) + 2 = d + (code(q, r) + code(rise(n, q, r, eq), fall(n, q, eq)))) = { rewrite sum; k };
+    Delta(ok, omega)
+}
+
+theorem across(d, l, u: Nat, p, n, q, r, eq: Bool, a: Delta(d, l, p, n), b: Delta(d, u, q, r)):
+    Delta(l, cell(d, l, u, eq), rise(r, p, n, eq), fall(r, p, eq))
+{
+    let e: ((l + 1).min(u + 1) = (u + 1).min(l + 1)) = match l.le_total(u) {
+        Inl(h) => trans(Nat::min_eq_l(l + 1, u + 1, h), sym(Nat::min_eq_r(u + 1, l + 1, h))),
+        Inr(h) => trans(Nat::min_eq_r(l + 1, u + 1, h), sym(Nat::min_eq_l(u + 1, l + 1, h))),
+    };
+    let same: (cell(d, l, u, eq) = cell(d, u, l, eq)) = Nat::cong(λ (z: Nat) => (d + cost(eq)).min(z), e);
+    rewrite same;
+    opposite(d, u, l, q, r, p, n, eq, b, a)
+}

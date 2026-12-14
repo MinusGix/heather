@@ -424,6 +424,16 @@ fn CountOp::value(self op: CountOp, x: BitVec(64)) → BitVec(64) {
     match op { CountTrailing => x.ctz(), CountLeading => x.clz(), CountOnes => x.popcount() }
 }
 
+inductive LogicOp { LogicAnd, LogicOr, LogicXor }
+
+fn LogicOp::digit(self op: LogicOp) → Gpr { match op { LogicAnd => Rsp, LogicOr => Rcx, LogicXor => Rsi } }
+
+fn logic_digit(r: Gpr) → Option<LogicOp> { match r { Rsp => Some(LogicAnd), Rcx => Some(LogicOr), Rsi => Some(LogicXor), _ => None } }
+
+fn LogicOp::apply(self op: LogicOp, a, b: BitVec(64)) → BitVec(64) {
+    match op { LogicAnd => a.band(b), LogicOr => a.bor(b), LogicXor => a.bxor(b) }
+}
+
 inductive Instruction {
     MovRR(destination: Gpr, source: Gpr),
     MovRI(destination: Gpr, immediate: BitVec(64)),
@@ -437,6 +447,9 @@ inductive Instruction {
     SetLess(destination: LowByteGpr),
     SetEqual(destination: LowByteGpr),
     TestRR(left: Gpr, right: Gpr),
+    Not64(destination: Gpr),
+    LogicRI8(op: LogicOp, destination: Gpr, immediate: BitVec(8)),
+    LogicRI32(op: LogicOp, destination: Gpr, immediate: BitVec(32)),
     // ADD of an immediate the processor sign-extends to 64 bits
     // (docs/archive/structured-lowering-code-size-design.md §4).
     AddRI8(destination: Gpr, immediate: BitVec(8)),
@@ -917,6 +930,17 @@ theorem imm32_bytes_roundtrip(immediate: BitVec(32)):
     rebuild_imm32_identity(immediate)
 }
 
+// REX.W F7 /2 and group 1 logical operations with sign-extended immediates.
+fn not64_bytes(d: Gpr) → List<BitVec(8)> { rr_bytes(0xf7, d, Rdx) }
+
+fn logic_ri8_bytes(op: LogicOp, d: Gpr, v: BitVec(8)) → List<BitVec(8)> {
+    [rex_w_rr(d, op.digit()), BitVec::ofNat(0x83), modrm_rr(d, op.digit()), v]
+}
+
+fn logic_ri32_bytes(op: LogicOp, d: Gpr, v: BitVec(32)) → List<BitVec(8)> {
+    [rex_w_rr(d, op.digit()), BitVec::ofNat(0x81), modrm_rr(d, op.digit()), imm32_byte0(v), imm32_byte1(v), imm32_byte2(v), imm32_byte3(v)]
+}
+
 // REX.W 83 /0 ib and REX.W 81 /0 id: the destination is ModRM.r/m, and
 // ModRM.reg holds the /0 that selects ADD, spelled as RAX's code.
 fn add_ri8_bytes(destination: Gpr, immediate: BitVec(8)) → List<BitVec(8)> {
@@ -1371,6 +1395,9 @@ fn canonical_bytes(instruction: Instruction) → List<BitVec(8)> {
         // 85 /r: TEST r64 against r/m64.
         TestRR(left, right) =>
             rr_bytes(0x85, left, right),
+        Not64(d) => not64_bytes(d),
+        LogicRI8(op, d, v) => logic_ri8_bytes(op, d, v),
+        LogicRI32(op, d, v) => logic_ri32_bytes(op, d, v),
         AddRI8(destination, immediate) => add_ri8_bytes(destination, immediate),
         AddRI32(destination, immediate) => add_ri32_bytes(destination, immediate),
         ShiftOne(op, destination) => shift_one_bytes(op, destination),
@@ -1436,6 +1463,7 @@ fn decoded_rr(instruction: Instruction) → DecodedInstruction {
 
 fn canonical_length(instruction: Instruction) → Nat {
     match instruction {
+        Not64(_) => 3, LogicRI8(_, _, _) => 4, LogicRI32(_, _, _) => 7,
         MovRI(_, _) => 10, AddRI8(_, _) => 4, AddRI32(_, _) => 7, ShiftImm(_, _, _) => 4, RorRI32(_, _) => 4,
         CmpRI8(_, _) => 4, CmpRI32(_, _) => 7, MovRI32(_, _) => 6, ImulRR(_, _) => 4, BitCount(_, _, _) => 5,
         SetBelow(destination) => setcc_length(destination), SetLess(destination) => setcc_length(destination),
@@ -1477,6 +1505,7 @@ fn canonical_length_valid(instruction: Instruction) →
         SetLess(destination) => setcc_length_valid(destination),
         SetEqual(destination) => setcc_length_valid(destination),
         TestRR(_, _) => And(trivial, trivial),
+        Not64(_) => And(trivial, trivial), LogicRI8(_, _, _) => And(trivial, trivial), LogicRI32(_, _, _) => And(trivial, trivial),
         AddRI8(_, _) => And(trivial, trivial),
         AddRI32(_, _) => And(trivial, trivial),
         ShiftOne(_, _) => And(trivial, trivial),
@@ -1607,6 +1636,9 @@ fn DecodesInstruction(bytes: List<BitVec(8)>, instruction: Instruction) → Type
         SetLess(destination) => SetccEncoding(bytes, 0x9c, destination),
         SetEqual(destination) => SetccEncoding(bytes, 0x94, destination),
         TestRR(left, right) => RrEncoding(bytes, 0x85, left, right),
+        Not64(d) => bytes = not64_bytes(d),
+        LogicRI8(op, d, v) => bytes = logic_ri8_bytes(op, d, v),
+        LogicRI32(op, d, v) => bytes = logic_ri32_bytes(op, d, v),
         AddRI8(destination, immediate) => bytes = add_ri8_bytes(destination, immediate),
         AddRI32(destination, immediate) => bytes = add_ri32_bytes(destination, immediate),
         ShiftOne(op, destination) => bytes = shift_one_bytes(op, destination),
@@ -2571,6 +2603,24 @@ fn decode_mov_ri(bytes: List<BitVec(8)>) → Option<DecodedInstruction> {
     }
 }
 
+fn decode_logic_head(rex, opcode, modrm, expected: BitVec(8), make: LogicOp → Gpr → Instruction) → Option<DecodedInstruction> {
+    let d = gpr_from_fields(byte_bit0(modrm), byte_bit1(modrm), byte_bit2(modrm), byte_bit0(rex));
+    let digit = gpr_from_fields(byte_bit3(modrm), byte_bit4(modrm), byte_bit5(modrm), byte_bit2(rex));
+    match opcode.eq_dec(expected) {
+        Inr(_) => None,
+        Inl(_) => match logic_digit(digit) {
+            None => None,
+            Some(op) => match rex.eq_dec(rex_w_rr(d, op.digit())) {
+                Inr(_) => None,
+                Inl(_) => match modrm.eq_dec(modrm_rr(d, op.digit())) {
+                    Inr(_) => None,
+                    Inl(_) => Some(decoded_canonical(make(op, d))),
+                },
+            },
+        },
+    }
+}
+
 // REX.W, the opcode, a register-direct ModRM whose reg is /0, then the
 // immediate.
 fn decode_add_ri_head(rex, opcode, modrm, expected: BitVec(8),
@@ -2706,11 +2756,14 @@ fn decode_add_ri(bytes: List<BitVec(8)>) → Option<DecodedInstruction> {
                             None => match decode_cmp_ri_head(rex, opcode, modrm,
                                     BitVec::ofNat(0x83), λ l => CmpRI8(l, b0)) {
                                 Some(decoded) => Some(decoded),
-                                None => match decode_shift_imm(rex, opcode, modrm, b0) {
+                                None => match decode_logic_head(rex, opcode, modrm, BitVec::ofNat(0x83), λ op d => LogicRI8(op, d, b0)) {
                                     Some(decoded) => Some(decoded),
-                                    None => match decode_ror32(rex, opcode, modrm, b0) {
+                                    None => match decode_shift_imm(rex, opcode, modrm, b0) {
                                         Some(decoded) => Some(decoded),
-                                        None => decode_imul(rex, opcode, modrm, b0),
+                                        None => match decode_ror32(rex, opcode, modrm, b0) {
+                                            Some(decoded) => Some(decoded),
+                                            None => decode_imul(rex, opcode, modrm, b0),
+                                        },
                                     },
                                 },
                             },
@@ -2724,8 +2777,12 @@ fn decode_add_ri(bytes: List<BitVec(8)>) → Option<DecodedInstruction> {
                                             BitVec::ofNat(0x81),
                                             λ d => AddRI32(d, imm32_from_bytes(b0, b1, b2, b3))) {
                                         Some(decoded) => Some(decoded),
-                                        None => decode_cmp_ri_head(rex, opcode, modrm, BitVec::ofNat(0x81),
-                                            λ l => CmpRI32(l, imm32_from_bytes(b0, b1, b2, b3))),
+                                        None => match decode_cmp_ri_head(rex, opcode, modrm, BitVec::ofNat(0x81),
+                                            λ l => CmpRI32(l, imm32_from_bytes(b0, b1, b2, b3))) {
+                                            Some(decoded) => Some(decoded),
+                                            None => decode_logic_head(rex, opcode, modrm, BitVec::ofNat(0x81),
+                                                λ op d => LogicRI32(op, d, imm32_from_bytes(b0, b1, b2, b3))),
+                                        },
                                     },
                                     Cons(_, _) => None,
                                 },
@@ -2805,7 +2862,10 @@ fn decode_digit_three(rex, opcode, modrm: BitVec(8)) → Option<DecodedInstructi
                 True => digit_exact(rex, modrm, rm, digit, Some(decoded_canonical(MulR(rm)))),
                 False => match digit.same(Rsi) {
                     True => digit_exact(rex, modrm, rm, digit, Some(decoded_canonical(DivR(rm)))),
-                    False => None,
+                    False => match digit.same(Rdx) {
+                        True => digit_exact(rex, modrm, rm, digit, Some(decoded_canonical(Not64(rm)))),
+                        False => None,
+                    },
                 },
             },
         },
@@ -3893,6 +3953,22 @@ theorem decode_set_equal_complete(destination: LowByteGpr):
     }
 }
 
+theorem decode_not64_complete(d: Gpr): decode_instruction(not64_bytes(d)) = Some(decoded_canonical(Not64(d))) {
+    match d { _ => refl }
+}
+
+theorem decode_logic8_complete(op: LogicOp, d: Gpr, v: BitVec(8)):
+    decode_instruction(logic_ri8_bytes(op, d, v)) = Some(decoded_canonical(LogicRI8(op, d, v))) {
+    match op { _ => match d { _ => refl } }
+}
+
+theorem decode_logic32_complete(op: LogicOp, d: Gpr, v: BitVec(32)):
+    decode_instruction(logic_ri32_bytes(op, d, v)) = Some(decoded_canonical(LogicRI32(op, d, v))) {
+    trans(match op as λ o => decode_instruction(logic_ri32_bytes(o, d, v)) = Some(decoded_canonical(LogicRI32(o, d, imm32_read(v)))) {
+        _ => match d { _ => refl },
+    }, cong_fn(λ (n: BitVec(32)) => Some(decoded_canonical(LogicRI32(op, d, n))), imm32_bytes_roundtrip(v)))
+}
+
 theorem decode_add_ri8_complete(destination: Gpr, immediate: BitVec(8)):
     decode_instruction(add_ri8_bytes(destination, immediate)) =
         Some(decoded_canonical(AddRI8(destination, immediate)))
@@ -4331,6 +4407,15 @@ theorem decode_instruction_complete(bytes: List<BitVec(8)>,
             decode_instruction_of_rr_encoding(bytes, 0x85, left, right,
                 TestRR(left, right), encoding,
                 decode_instruction_rr_complete(TestRmReg, left, right)),
+        Not64(d) => λ encoding =>
+            j(sym(encoding), λ actual _ => decode_instruction(actual) = Some(decoded_canonical(Not64(d))),
+                decode_not64_complete(d)),
+        LogicRI8(op, d, v) => λ encoding =>
+            j(sym(encoding), λ actual _ => decode_instruction(actual) = Some(decoded_canonical(LogicRI8(op, d, v))),
+                decode_logic8_complete(op, d, v)),
+        LogicRI32(op, d, v) => λ encoding =>
+            j(sym(encoding), λ actual _ => decode_instruction(actual) = Some(decoded_canonical(LogicRI32(op, d, v))),
+                decode_logic32_complete(op, d, v)),
         AddRI8(destination, immediate) => λ encoding =>
             j(sym(encoding), λ actual q => decode_instruction(actual) =
                 Some(decoded_canonical(AddRI8(destination, immediate))),
@@ -4493,7 +4578,8 @@ theorem decoded_canonical_length(instruction: Instruction):
         AddRR(_, _) => refl, SubRR(_, _) => refl,
         AndRR(_, _) => refl, OrRR(_, _) => refl, XorRR(_, _) => refl,
         CmpRR(_, _) => refl, SetBelow(_) => refl, SetLess(_) => refl, SetEqual(_) => refl,
-        TestRR(_, _) => refl, AddRI8(_, _) => refl, AddRI32(_, _) => refl,
+        TestRR(_, _) => refl, Not64(_) => refl, LogicRI8(_, _, _) => refl, LogicRI32(_, _, _) => refl,
+        AddRI8(_, _) => refl, AddRI32(_, _) => refl,
         ShiftOne(_, _) => refl, ShiftImm(_, _, _) => refl, Bswap32(_) => refl,
         CmpRI8(_, _) => refl, CmpRI32(_, _) => refl, MovRI32(_, _) => refl,
         MovSelf32(_) => refl, RorRI32(_, _) => refl,
@@ -4530,6 +4616,7 @@ theorem canonical_encoding_decodes(start: BitVec(64), instruction: Instruction):
         SetLess(_) => And(refl, refl),
         SetEqual(_) => And(refl, refl),
         TestRR(_, _) => And(And(refl, And(refl, refl)), refl),
+        Not64(_) => And(refl, refl), LogicRI8(_, _, _) => And(refl, refl), LogicRI32(_, _, _) => And(refl, refl),
         AddRI8(_, _) => And(refl, refl),
         AddRI32(_, _) => And(refl, refl),
         ShiftOne(_, _) => And(refl, refl),
@@ -4668,6 +4755,7 @@ theorem canonical_bytes_length(instruction: Instruction):
         SetLess(destination) => setcc_bytes_length(0x9c, destination),
         SetEqual(destination) => setcc_bytes_length(0x94, destination),
         TestRR(_, _) => refl,
+        Not64(_) => refl, LogicRI8(_, _, _) => refl, LogicRI32(_, _, _) => refl,
         AddRI8(_, _) => refl,
         AddRI32(_, _) => refl,
         ShiftOne(_, _) => refl,
@@ -5282,6 +5370,11 @@ fn Byte8Op::flags(self op: Byte8Op, left, right: BitVec(8)) → Flags {
     match op { Cmp8 => sub_flags8(left, right), Test8 => logic_flags8(left.band(right)) }
 }
 
+fn execute_logic(op: LogicOp, d: Gpr, v: BitVec(64), before: Gprs) → RegisterEffect {
+    let result = op.apply(read_gpr(d, before), v);
+    RegisterEffect(gprs := write_gpr(d, result, before), flags := logic_flags(result))
+}
+
 fn execute_register(instruction: Instruction, before: Gprs, flags: Flags) →
     RegisterEffect
 {
@@ -5309,6 +5402,9 @@ fn execute_register(instruction: Instruction, before: Gprs, flags: Flags) →
             gprs := before,
             flags := test_flags(read_gpr(left, before), read_gpr(right, before), False),
         ),
+        Not64(d) => RegisterEffect(gprs := write_gpr(d, read_gpr(d, before).complement(), before), flags := flags),
+        LogicRI8(op, d, v) => execute_logic(op, d, v.sign_extend(56), before),
+        LogicRI32(op, d, v) => execute_logic(op, d, v.sign_extend(32), before),
         AddRI8(destination, immediate) =>
             execute_add_immediate(destination, immediate.sign_extend(56), before),
         AddRI32(destination, immediate) =>
@@ -5730,7 +5826,8 @@ theorem erase_register_commute(instruction: Instruction, gprs: Gprs, flags: Flag
                     keep_defined_true(flags.of, False, and_true_right(defined)))))),
         SetEqual(d) => λ defined => cong_fn(λ (c: Bool) => RegisterEffect(write_low_byte(d, c, gprs), flags.erase()),
             sym(keep_defined_true(flags.zf, False, defined))),
-        TestRR(_, _) => λ _ => refl, AddRI8(_, _) => λ _ => refl, AddRI32(_, _) => λ _ => refl,
+        TestRR(_, _) => λ _ => refl, Not64(_) => λ _ => refl, LogicRI8(_, _, _) => λ _ => refl, LogicRI32(_, _, _) => λ _ => refl,
+        AddRI8(_, _) => λ _ => refl, AddRI32(_, _) => λ _ => refl,
         ShiftOne(_, _) => λ _ => refl,
         ShiftImm(op, d, immediate) => λ _ => cong_fn(λ (f: Flags) => RegisterEffect(
                 write_gpr(d, op.by(read_gpr(d, gprs), shift_count(immediate)), gprs), f),
@@ -6146,6 +6243,7 @@ theorem execute_normal_advances_rip<M>(decoded: DecodedInstruction,
         SetLess(_) => refl,
         SetEqual(_) => refl,
         TestRR(_, _) => refl,
+        Not64(_) => refl, LogicRI8(_, _, _) => refl, LogicRI32(_, _, _) => refl,
         AddRI8(_, _) => refl,
         AddRI32(_, _) => refl,
         ShiftOne(_, _) => refl,

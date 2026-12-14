@@ -11,9 +11,9 @@ import char;
 import string;
 import utf8;
 import regex;
-import regex_language;
-import regex_utf8;
-import regex_utf8_string;
+import regex::language;
+import regex::utf8;
+import regex::utf8_string;
 
 // The encoder's bytes at each length, against `Regex::utf8_bytes`.
 theorem encoded_mixed(): Regex::byte_values(encode("aé€😀")) = [0x61, 0xC3, 0xA9, 0xE2, 0x82, 0xAC, 0xF0, 0x9F, 0x98, 0x80] { refl }

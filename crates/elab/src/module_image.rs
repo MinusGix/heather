@@ -34,8 +34,10 @@ use crate::resolve::DerivedInst;
 use crate::slots::Slot;
 use crate::traits::{ClassInfo, CsimpRule, DesignationInfo, EvidenceRule, InstanceInfo};
 
-const MAGIC: &[u8; 8] = b"HTHMOD\0\x2f";
-const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x27";
+const MAGIC: &[u8; 8] = b"HTHMOD\0\x34";
+const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x2b";
+const DECL_RECORDS_MAGIC: &[u8; 8] = b"HTHDCL\0\x04";
+const SCOPES_MAGIC: &[u8; 8] = b"HTHSCP\0\x03";
 
 /// The two encodings' versions, image then interface: what a module cache
 /// key covers, so a bump of either is a clean miss for every reader rather
@@ -1914,7 +1916,25 @@ fn get_param(r: &mut Reader<'_>) -> Result<Param, ModuleImageDecodeError> {
     })
 }
 
+fn put_visibility(w: &mut Writer, vis: heather_syntax::Visibility) {
+    w.byte(match vis {
+        heather_syntax::Visibility::Public => 0,
+        heather_syntax::Visibility::Package => 1,
+        heather_syntax::Visibility::Private => 2,
+    });
+}
+
+fn get_visibility(r: &mut Reader<'_>) -> Result<heather_syntax::Visibility, ModuleImageDecodeError> {
+    match r.byte()? {
+        0 => Ok(heather_syntax::Visibility::Public),
+        1 => Ok(heather_syntax::Visibility::Package),
+        2 => Ok(heather_syntax::Visibility::Private),
+        tag => Err(ModuleImageDecodeError::InvalidTag { sort: "visibility", tag }),
+    }
+}
+
 fn put_decl(w: &mut Writer, decl: &Decl) {
+    put_visibility(w, decl.visibility);
     // A `def` is a `Fn` with the value flag, tagged 3: an image written
     // before `def` existed never holds the tag, so it still decodes.
     w.byte(match decl.kind {
@@ -1949,6 +1969,7 @@ fn put_decl(w: &mut Writer, decl: &Decl) {
 }
 
 fn get_decl(r: &mut Reader<'_>) -> Result<Decl, ModuleImageDecodeError> {
+    let visibility = get_visibility(r)?;
     let (kind, value) = match r.byte()? {
         0 => (DeclKind::Fn, false), 1 => (DeclKind::Theorem, false), 2 => (DeclKind::Axiom, false),
         3 => (DeclKind::Fn, true),
@@ -1985,17 +2006,23 @@ fn get_decl(r: &mut Reader<'_>) -> Result<Decl, ModuleImageDecodeError> {
     };
     let span = get_span(r)?;
     Ok(Decl {
-        kind, value, is_meta, is_evidence, is_csimp, is_interface, is_spec, partial: None, elaborates, name, tyvars,
+        visibility, kind, value, is_meta, is_evidence, is_csimp, is_interface, is_spec, partial: None, elaborates, name, tyvars,
         params, result, return_view, decreases, depth, unfolding, body, span,
     })
 }
 
 fn put_scope(w: &mut Writer, scope: &Scope) {
     w.string(&scope.module);
+    w.bool(scope.pkg_private);
     w.vec(&scope.imports, |w, import| {
         w.string(&import.module);
+        w.option(import.alias.as_ref(), |w, alias| w.string(alias));
         w.vec(&import.listed, |w, name| w.string(name));
         w.vec(&import.exported, |w, name| w.string(name));
+        w.bool(import.hide_instances);
+        w.vec(&import.hide_instance_classes, |w, c| w.string(c));
+        w.bool(import.hide_designations);
+        w.bool(import.hide_evidence);
     });
     // Apart from `imports`: a client never reads them
     // (issues/tactic-only-imports.md).
@@ -2005,7 +2032,17 @@ fn put_scope(w: &mut Writer, scope: &Scope) {
 fn get_scope(r: &mut Reader<'_>) -> Result<Scope, ModuleImageDecodeError> {
     Ok(Scope {
         module: r.string()?,
-        imports: r.vec(|r| Ok(ImportSpec { module: r.string()?, listed: r.vec(Reader::string)?, exported: r.vec(Reader::string)? }))?,
+        pkg_private: r.bool()?,
+        imports: r.vec(|r| Ok(ImportSpec {
+            module: r.string()?,
+            alias: r.option(Reader::string)?,
+            listed: r.vec(Reader::string)?,
+            exported: r.vec(Reader::string)?,
+            hide_instances: r.bool()?,
+            hide_instance_classes: r.vec(Reader::string)?,
+            hide_designations: r.bool()?,
+            hide_evidence: r.bool()?,
+        }))?,
         // A module's written paths are its own (§3.8): not stored.
         paths: Vec::new(),
         tactics: r.vec(Reader::string)?,
@@ -2438,6 +2475,7 @@ impl<'a, 'b> DeclWalker<'a, 'b> {
     }
 
     fn decl(&mut self) -> Result<(String, bool, bool, Option<(usize, usize, u64)>), ModuleImageDecodeError> {
+        let _vis = get_visibility(self.r)?;
         let kind_tag = self.r.byte()?;
         let (is_theorem_or_axiom, is_theorem, value) = match kind_tag {
             0 => (false, false, false),
@@ -2574,12 +2612,14 @@ fn put_registration(w: &mut Writer, registration: &GlobalRegistration) {
     w.vec(&registration.params, put_param_meta);
     w.option(registration.member_base.as_ref(), |w, name| w.string(name));
     put_lazy_decl(w, &registration.surface);
+    put_visibility(w, registration.vis);
 }
 
 fn get_registration(r: &mut Reader<'_>) -> Result<GlobalRegistration, ModuleImageDecodeError> {
     Ok(GlobalRegistration {
         name: r.string()?, key: r.string()?, params: Rc::new(r.vec(get_param_meta)?),
         member_base: r.option(Reader::string)?, surface: Rc::new(get_lazy_decl(r)?),
+        vis: get_visibility(r)?,
     })
 }
 
@@ -2814,20 +2854,25 @@ fn get_slot(r: &mut Reader<'_>) -> Result<Slot, ModuleImageDecodeError> {
 
 fn put_instance(w: &mut Writer, info: &InstanceInfo) {
     w.string(&info.global); w.string(&info.written); w.string(&info.index); w.bool(info.parameterized);
+    put_visibility(w, info.vis);
 }
 
 fn get_instance(r: &mut Reader<'_>) -> Result<InstanceInfo, ModuleImageDecodeError> {
     Ok(InstanceInfo {
         global: r.string()?, written: r.string()?, index: r.string()?, parameterized: r.bool()?,
+        vis: get_visibility(r)?,
     })
 }
 
 fn put_designation(w: &mut Writer, info: &DesignationInfo) {
     w.string(&info.op); w.string(&info.written); w.string(&info.carrier);
+    put_visibility(w, info.vis);
 }
 
 fn get_designation(r: &mut Reader<'_>) -> Result<DesignationInfo, ModuleImageDecodeError> {
-    Ok(DesignationInfo { op: r.string()?, written: r.string()?, carrier: r.string()? })
+    Ok(DesignationInfo {
+        op: r.string()?, written: r.string()?, carrier: r.string()?, vis: get_visibility(r)?,
+    })
 }
 
 fn put_derived(w: &mut Writer, info: &DerivedInst) {
@@ -2910,7 +2955,7 @@ pub(crate) fn relocate_events(
 
 fn put_event(w: &mut Writer, event: &DeltaEvent) {
     match event {
-        DeltaEvent::Name { name, kind } => { w.byte(0); w.string(name); put_name_kind(w, *kind); }
+        DeltaEvent::Name { name, kind, vis } => { w.byte(0); w.string(name); put_name_kind(w, *kind); put_visibility(w, *vis); }
         DeltaEvent::Global { abs, registration, is_axiom, direct_dependencies } => {
             w.byte(1); w.u32(*abs); put_registration(w, registration); w.bool(*is_axiom);
             if w.interface {
@@ -2939,6 +2984,9 @@ fn put_event(w: &mut Writer, event: &DeltaEvent) {
         DeltaEvent::Class { key, info } => { w.byte(7); w.string(key); put_class(w, info); }
         DeltaEvent::Instance { key, info } => {
             w.byte(8); w.string(&key.0); w.string(&key.1); w.string(&key.2); put_instance(w, info);
+        }
+        DeltaEvent::UseInstance { module, class_key, global } => {
+            w.byte(22); w.string(module); w.string(class_key); w.string(global);
         }
         DeltaEvent::Designation { key, info } => {
             w.byte(9); put_fixity(w, key.0); w.string(&key.1); w.string(&key.2); put_designation(w, info);
@@ -2984,7 +3032,7 @@ fn put_event(w: &mut Writer, event: &DeltaEvent) {
 
 fn get_event(r: &mut Reader<'_>) -> Result<DeltaEvent, ModuleImageDecodeError> {
     Ok(match r.byte()? {
-        0 => DeltaEvent::Name { name: r.string()?, kind: get_name_kind(r)? },
+        0 => DeltaEvent::Name { name: r.string()?, kind: get_name_kind(r)?, vis: get_visibility(r)? },
         1 => DeltaEvent::Global {
             abs: r.u32()?, registration: get_registration(r)?, is_axiom: r.bool()?,
             direct_dependencies: r.vec(Reader::string)?,
@@ -3000,6 +3048,9 @@ fn get_event(r: &mut Reader<'_>) -> Result<DeltaEvent, ModuleImageDecodeError> {
         7 => DeltaEvent::Class { key: r.string()?, info: get_class(r)? },
         8 => DeltaEvent::Instance {
             key: (r.string()?, r.string()?, r.string()?), info: get_instance(r)?,
+        },
+        22 => DeltaEvent::UseInstance {
+            module: r.string()?, class_key: r.string()?, global: r.string()?,
         },
         9 => DeltaEvent::Designation {
             key: (get_fixity(r)?, r.string()?, r.string()?), info: get_designation(r)?,
@@ -3188,6 +3239,9 @@ fn validate_delta(delta: &ModuleDelta) -> Result<(), ModuleImageDecodeError> {
             DeltaEvent::Instance { key, .. } if !instances.insert(key.clone()) => {
                 return Err(ModuleImageDecodeError::InvalidStructure("duplicate instance registration"));
             }
+            DeltaEvent::UseInstance { module, .. } if module != &delta.module => {
+                return Err(ModuleImageDecodeError::InvalidStructure("use instance belongs to another module"));
+            }
             DeltaEvent::Designation { key, .. } if !designations.insert(key.clone()) => {
                 return Err(ModuleImageDecodeError::InvalidStructure("duplicate designation registration"));
             }
@@ -3274,6 +3328,108 @@ pub(crate) fn encode_interface_signature(
     w.vec(params, put_param_meta);
     w.option(surface, put_lazy_decl);
     w.bytes
+}
+
+/// Encode a sequence of [`crate::decl_record::DeclRecord`]s (excluding
+/// warnings, which callers store alongside using their own lint codec).
+pub fn encode_decl_records(records: &[crate::decl_record::DeclRecord]) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.bytes.extend_from_slice(DECL_RECORDS_MAGIC);
+    w.vec(records, |w, rec| {
+        w.string(&rec.module);
+        w.string(&rec.item_name);
+        w.string(&rec.source);
+        w.usize(rec.span_start);
+        w.usize(rec.base_psi_len);
+        w.vec(&rec.dep_positions, |w, p| w.usize(*p));
+        w.vec(&rec.extension, put_binding);
+        w.vec(&rec.sealed, put_sealed);
+        w.vec(&rec.opened_deps, put_sealed);
+        w.vec(&rec.glued_deps, |w, p| w.usize(*p));
+        w.vec(&rec.events, put_event);
+        w.len(rec.static_fingerprint.len());
+        w.bytes.extend_from_slice(&rec.static_fingerprint);
+    });
+    w.bytes
+}
+
+/// Decode a sequence of [`crate::decl_record::DeclRecord`]s encoded by
+/// [`encode_decl_records`], bounded by `limits`.
+pub fn decode_decl_records(
+    bytes: &[u8],
+    limits: ModuleImageLimits,
+) -> Result<Vec<crate::decl_record::DeclRecord>, ModuleImageDecodeError> {
+    let stack = (limits.max_depth as usize)
+        .saturating_mul(DECODE_FRAME_BYTES)
+        .saturating_add(DECODE_BASE_BYTES);
+    if stack <= DEFAULT_DECODE_STACK && HAS_DECODE_STACK.with(|c| c.get()) {
+        return decode_decl_records_here(bytes, limits);
+    }
+    decode_on_own_stack(&limits, || decode_decl_records_here(bytes, limits))
+}
+
+fn decode_decl_records_here(
+    bytes: &[u8],
+    limits: ModuleImageLimits,
+) -> Result<Vec<crate::decl_record::DeclRecord>, ModuleImageDecodeError> {
+    let mut r = Reader::new(bytes, limits)?;
+    if r.take(DECL_RECORDS_MAGIC.len())? != DECL_RECORDS_MAGIC {
+        return Err(ModuleImageDecodeError::UnsupportedFormat);
+    }
+    let records = r.vec(|r| {
+        let module = r.string()?;
+        let item_name = r.string()?;
+        let source = r.string()?;
+        let span_start = r.usize()?;
+        let base_psi_len = r.usize()?;
+        let dep_positions = r.vec(Reader::usize)?;
+        let extension = r.vec(get_binding)?;
+        let sealed = r.vec(get_sealed)?;
+        let opened_deps = r.vec(get_sealed)?;
+        let glued_deps = r.vec(Reader::usize)?;
+        let events = r.vec(get_event)?;
+        let fp_len = r.len()?;
+        let static_fingerprint = r.take(fp_len)?.to_vec();
+        Ok(crate::decl_record::DeclRecord {
+            module,
+            item_name,
+            source,
+            span_start,
+            base_psi_len,
+            dep_positions,
+            extension,
+            sealed,
+            opened_deps,
+            glued_deps,
+            events,
+            static_fingerprint,
+            warnings: Vec::new(),
+        })
+    })?;
+    r.finish()?;
+    Ok(records)
+}
+
+/// Encode a slice of module [`Scope`]s (for persisted SCC bundles).
+pub fn encode_scopes(scopes: &[Scope]) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.bytes.extend_from_slice(SCOPES_MAGIC);
+    w.vec(scopes, put_scope);
+    w.bytes
+}
+
+/// Decode module [`Scope`]s encoded by [`encode_scopes`].
+pub fn decode_scopes(
+    bytes: &[u8],
+    limits: ModuleImageLimits,
+) -> Result<Vec<Scope>, ModuleImageDecodeError> {
+    let mut r = Reader::new(bytes, limits)?;
+    if r.take(SCOPES_MAGIC.len())? != SCOPES_MAGIC {
+        return Err(ModuleImageDecodeError::UnsupportedFormat);
+    }
+    let scopes = r.vec(get_scope)?;
+    r.finish()?;
+    Ok(scopes)
 }
 
 pub(crate) fn encode_delta(delta: &ModuleDelta) -> Vec<u8> {
@@ -3696,6 +3852,7 @@ fn put_slice(w: &mut Writer, slice: &crate::module_delta::ItemSlice) {
         w.usize(range.end);
     }
     w.vec(&slice.unsealed, |w, at| w.usize(*at));
+    w.vec(&slice.glued, |w, at| w.usize(*at));
 }
 
 fn get_slice(r: &mut Reader<'_>) -> Result<crate::module_delta::ItemSlice, ModuleImageDecodeError> {
@@ -3711,7 +3868,8 @@ fn get_slice(r: &mut Reader<'_>) -> Result<crate::module_delta::ItemSlice, Modul
     }
     let [psi, events, warnings] = ranges;
     let unsealed = r.vec(|r| r.usize())?;
-    Ok(crate::module_delta::ItemSlice { source, start, psi, events, warnings, unsealed })
+    let glued = r.vec(|r| r.usize())?;
+    Ok(crate::module_delta::ItemSlice { source, start, psi, events, warnings, unsealed, glued })
 }
 
 /// The stack one nesting level of decoding stands on, at most. `node` is the

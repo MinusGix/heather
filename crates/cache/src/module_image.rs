@@ -66,6 +66,10 @@ impl SemanticsIdentity {
         self.0
     }
 
+    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
     /// The identity an image carries when it was not elaborated but
     /// **relocated** by this build from an image of the same source over
     /// another dependency world (`docs/infrastructure/module-interface-cutoff-design.md`).
@@ -154,6 +158,10 @@ impl ModuleCacheKey {
     pub fn bytes(self) -> [u8; 32] {
         self.0
     }
+
+    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
 }
 
 /// The identity of a module's source alone — name, text, lint profile — with
@@ -176,6 +184,36 @@ impl SourceKey {
             LintProfile::Default => 0,
             LintProfile::Stdlib => 1,
         }]);
+        Self(h.finish())
+    }
+
+    /// [`Self::for_source`] for a module with tactic-only imports (`import … for tactics;`):
+    /// includes the ordered interface hashes of the tactic-only dependency
+    /// closure (`wide \ canon`) so a stale-relocation candidate is only ever
+    /// considered when the tactic world itself is unchanged.
+    pub fn for_source_with_tactics(
+        module: &str,
+        source: &str,
+        lint_profile: LintProfile,
+        tactic_identities: &[[u8; 32]],
+    ) -> Self {
+        if tactic_identities.is_empty() {
+            return Self::for_source(module, source, lint_profile);
+        }
+        let mut h = Sha256::new();
+        h.update(DOMAIN_SOURCE);
+        h.update(&heather_elab::image_format());
+        put_bytes(&mut h, module.as_bytes());
+        h.update(&sha256(source.as_bytes()));
+        h.update(&[match lint_profile {
+            LintProfile::Default => 0,
+            LintProfile::Stdlib => 1,
+        }]);
+        h.update(b"heather/tactic-source/1\0");
+        h.update(&(tactic_identities.len() as u64).to_le_bytes());
+        for id in tactic_identities {
+            h.update(id);
+        }
         Self(h.finish())
     }
 }
@@ -354,6 +392,17 @@ pub struct VouchedModule {
     pub content: [u8; 32],
     pub warnings: Vec<Warning>,
     pub refusals: usize,
+}
+
+/// 192-byte header peek of an exact-build cached module image, without reading
+/// or hashing the semantic payload. Used to defer tactic-only dependencies on
+/// warm cache hits and materialize them only if a cache miss needs their world.
+pub struct ImageHeader {
+    pub interface_hash: [u8; 32],
+    pub binding_count: usize,
+    pub opened_deps_count: usize,
+    pub refusals: usize,
+    pub content: [u8; 32],
 }
 
 #[derive(Debug)]
@@ -772,6 +821,28 @@ impl ModuleImageCache {
         }
     }
 
+    /// Write a `.latest` pointer for `module` keyed by `dependencies` (used
+    /// when a module's cache key depends on extra tactic-only modules beyond
+    /// its canonical `delta.dependencies()`, so slice replay and `--only` only
+    /// reuse a previous image built over the exact same tactic world).
+    pub fn publish_latest(
+        &self,
+        module: &str,
+        dependencies: &ModuleDependencyIdentity,
+        key: ModuleCacheKey,
+    ) -> Result<(), ModuleCacheError> {
+        std::fs::create_dir_all(&self.dir)?;
+        let latest = self.latest_path(module, dependencies);
+        let temp_latest = temporary_sibling(&latest);
+        if let Err(error) = std::fs::write(&temp_latest, key.0)
+            .and_then(|()| std::fs::rename(&temp_latest, &latest))
+        {
+            let _ = std::fs::remove_file(&temp_latest);
+            return Err(error.into());
+        }
+        Ok(())
+    }
+
     /// The newest image of `module` over `dependencies`, under the same
     /// freshness policy as [`Self::load`]; `None` when no image was ever
     /// published for that world or the pointer's target is gone. Its
@@ -1108,6 +1179,61 @@ impl ModuleImageCache {
         Some(head[72..104].try_into().unwrap())
     }
 
+    /// 192-byte header-only check returning the image's recorded interface hash
+    /// only when it matches `freshness` and records zero expected refusals
+    /// (`issues/lazy-closure-module-loading.md`).
+    pub fn peek_clean_interface(&self, key: ModuleCacheKey, freshness: ImageFreshness) -> Option<[u8; 32]> {
+        let mut file = std::fs::File::open(self.path(key)).ok()?;
+        let mut head = [0u8; HEADER + 8];
+        file.read_exact(&mut head).ok()?;
+        if &head[..8] != MAGIC || head[8..40] != key.0 || head[HEADER..] != heather_elab::image_format()[..8] {
+            return None;
+        }
+        let current = head[40..72] == SemanticsIdentity::current().0;
+        let refusals = u64::from_le_bytes(head[128..136].try_into().unwrap());
+        if refusals > 0 || (!current && freshness == ImageFreshness::Exact) {
+            return None;
+        }
+        Some(head[72..104].try_into().unwrap())
+    }
+
+    /// 192-byte header-only peek for an exact-build image: returns the fields
+    /// needed to chain downstream cache keys and defer loading a tactic-only
+    /// dependency without reading or hashing its semantic payload. Returns
+    /// `None` when no exact-build image exists at `key`, when its format magic
+    /// does not match this build, or when it records expected refusals and
+    /// `allow_refusals` is false.
+    pub fn peek_header(&self, key: ModuleCacheKey, allow_refusals: bool) -> Option<ImageHeader> {
+        let mut file = std::fs::File::open(self.path(key)).ok()?;
+        let mut head = [0u8; HEADER + 8];
+        file.read_exact(&mut head).ok()?;
+        if &head[..8] != MAGIC
+            || head[8..40] != key.0
+            || head[40..72] != SemanticsIdentity::current().0
+            || head[HEADER..] != heather_elab::image_format()[..8]
+        {
+            return None;
+        }
+        let refusals = usize::try_from(u64::from_le_bytes(head[128..136].try_into().unwrap())).ok()?;
+        if refusals > 0 && !allow_refusals {
+            return None;
+        }
+        let binding_count = usize::try_from(u64::from_le_bytes(head[136..144].try_into().unwrap())).ok()?;
+        let opened_deps_count = usize::try_from(u64::from_le_bytes(head[144..152].try_into().unwrap())).ok()?;
+        let mut interface_hash = [0u8; 32];
+        interface_hash.copy_from_slice(&head[72..104]);
+        let mut content = [0u8; 32];
+        content.copy_from_slice(&head[152..184]);
+        let _ = file.set_modified(std::time::SystemTime::now());
+        Some(ImageHeader {
+            interface_hash,
+            binding_count,
+            opened_deps_count,
+            refusals,
+            content,
+        })
+    }
+
     /// Whether another process is building `key` now: no image yet, and its
     /// build lock is held. A scheduler sets such a module aside and checks
     /// another whose imports it has, rather than wait
@@ -1291,7 +1417,7 @@ impl ModuleImageCache {
     }
 }
 
-fn encode_warnings(
+pub(crate) fn encode_warnings(
     out: &mut Vec<u8>,
     warnings: &[Warning],
     limits: ModuleImageLimits,
@@ -1317,6 +1443,7 @@ fn encode_warnings(
             Lint::RedundantCongFn => 17,
             Lint::RedundantEqCombinator => 18,
             Lint::RedundantMatchConvoy => 19,
+            Lint::UnusedImport => 20,
         });
         put_warning_string(out, &warning.msg, limits)?;
         put_span(out, warning.span);
@@ -1350,7 +1477,7 @@ fn put_span(out: &mut Vec<u8>, span: Span) {
     out.extend_from_slice(&(span.end as u64).to_le_bytes());
 }
 
-fn decode_warnings(
+pub(crate) fn decode_warnings(
     bytes: &[u8],
     count: usize,
     source_len: usize,
@@ -1379,6 +1506,7 @@ fn decode_warnings(
             17 => Lint::RedundantCongFn,
             18 => Lint::RedundantEqCombinator,
             19 => Lint::RedundantMatchConvoy,
+            20 => Lint::UnusedImport,
             _ => return Err(ModuleCacheError::Corrupt("module warning has an invalid lint tag")),
         };
         let msg = reader.string()?;

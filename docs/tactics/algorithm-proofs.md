@@ -63,12 +63,13 @@ cargo build --release -p heather-cli
 scripts/bench-proofs --measure --loops
 scripts/bench-proofs --measure --paths
 scripts/bench-proofs --measure --validity
+scripts/bench-proofs --measure --scanner
 scripts/bench-proofs --measure
 ```
 
 The first command needs only Git and Python. Measurement checks with
 `--deny-axioms` and one kernel worker. It warms the modules, then uses
-`--only` separately for each SwissTable item and each new helper. The
+`--only` separately for each SwissTable item, helper and scanner transition proof. The
 script refuses a selective run that also elaborates another declaration
 because its requests would be included in the same profile. The
 SortedVec row comes from a full uncached check because its extra tactic
@@ -280,7 +281,16 @@ tests. Across both theorems, four lists containing 14 entries disappear.
 1. Match the current guard against Boolean equations and compare both
    operands of word tests in a shared snapshot. A strict bound, reversed
    non-strict bound or equality can decide unsigned less-than. Equality
-   and disequality decide word equality. Reject competing matches.
+   and disequality decide word equality. If there is no direct match,
+   either word comparison also accepts equality in the opposite direction.
+   The [slot reader](../../lib/lang/lexer/lexer_slot_values.hthr) uses
+   `n = limit` to decide both `limit < n` and `n == limit` at the final
+   decimal digit. Reject competing matches at the chosen priority.
+   If the entire guard lacks a fact, descend up to eight levels into
+   `!`, `&&` and `||` in evaluation order. A false left conjunct or a
+   true left disjunct finishes the guard immediately. An unknown left
+   operand leaves it unresolved. The [numeral reader](../../lib/lang/lexer/lexer_numeral_values.hthr)
+   uses this to skip separators while folding exponent digits.
 2. Once no direct guard matches, collect coordinate equations whose
    left sides occur in the remaining expression. Order them as simultaneous
    substitutions. Given `y = x` and `x = z`, rewrite the original `x`
@@ -313,6 +323,118 @@ requests for inspection and dependency checks. Most of the reduction in
 evaluation steps comes from removal, where the proof can use the sentinel
 equation directly. At this stage the two validity theorems called from these paths
 cost 3,990,441 and 2,033,222 steps respectively.
+
+## Checking all returns
+
+A scanner can leave the path to an argument slot on its very first byte.
+How can we prove that it never returns to that path? Following the exact
+route of a comment, string or numeral through the scanner would require
+facts about every later byte. The useful claim is smaller. Every
+possible transition from the remaining states stays outside the slot
+path. Check it once and use induction over the input.
+
+[all_returns](../../lib/std/tactic/solver_returns.hthr) proves such
+claims for a unary Boolean predicate. Here `ne` and `hi` rule out the
+only bad return. The remaining test can go either way.
+
+```heather
+fn small(x: u64) → Bool { x.unsigned_lt_bit(5) }
+fn classify(x, y: u64) → u64 {
+    if x.eq_bit(99) || x.unsigned_lt_bit(y) { 98 } else if y.eq_bit(10) { 1 } else { 2 }
+}
+theorem excluded(x, y: u64, ne: x ≠ 99, hi: y <= x): small(classify(x, y)) = True {
+    by all_returns()
+}
+```
+
+The tactic shares guard selection with `auto_path`. For a known guard,
+`return_known` uses the equation to select one arm. For an unknown
+guard, `return_both` combines independent proofs of the two results.
+No test becomes a new hypothesis. A result can compute, use a local
+proof for that predicate and argument, or unfold a call within the
+depth budget. A reachable or unresolved bad result fails the proof.
+The [tests](../../lib/_tests/std/tactic/solver_returns_tests.hthr)
+include the same theorem with `hi` omitted.
+
+In [slot_other_family](../../lib/lang/lexer/lexer_slot_states.hthr),
+`depth := 2` opens the dispatcher and the selected family bodies.
+The invariant distinguishes a live acceptance from a failure because
+one failure code occupies the same bits as the slot kind. Once the
+proof excludes rival prefixes, [slot_cut_inverse](../../lib/lang/lexer/lexer_slot_inversion.hthr)
+splits the subscript run, invokes the forward theorem and equates
+the two answers of the same deterministic function. That recovers
+the exact suffix even when the scanner read past the last acceptance.
+
+| Declaration | Evaluation steps | Requests | Splits | Restores |
+|---|---:|---:|---:|---:|
+| `slot_other_family` | 1,710,811 | 9,163 | 0 | 0 |
+| `slot_start_cases` | 260,193 | 1,052 | 0 | 0 |
+| `slot_clear_next` | 212,904 | 79 | 0 | 0 |
+| `slot_not_dot` | 16,480 | 63 | 0 | 0 |
+
+Run `scripts/bench-proofs --measure --scanner` to repeat the measurement.
+The tactic requested no branch splits. The shared theorems still prove
+their claims by ordinary case analysis.
+
+## Building spellings from guards
+
+For a numeral the result alone often says too little. A transition from
+a decimal run to another decimal run needs proof that the byte was a
+digit. The scanner already tested it. Pass that evidence to the syntax
+constructor and keep moving.
+
+[return_chain](../../lib/std/tactic/solver_return_chain.hthr) does that
+for a type-valued postcondition on the final argument of a call. For
+example, these are the only two live continuations after an underscore
+in a decimal integer.
+
+```heather
+DecSep(d, u) => by return_chain([
+    λ h => active(DecRun(Separated(d, u, b, h))),
+    λ h => active(IntegralMark(WithE(d, Under(u), Marker(b, h))))
+]),
+```
+
+The first handler gets the successful decimal digit test. The second
+gets the case-insensitive `e` test. Each constructs a prefix with the
+required next state and exactly one extra byte. Reordering those
+handlers would give a constructor the wrong proof. The kernel checks
+both the guard type and the resulting state.
+
+The tactic unfolds the call, selects constant guards by conversion,
+and follows the `else` arms in order. Each unknown guard consumes one
+handler for its `then` arm unless that postcondition reduces to `True`.
+In this proof the inert results include failures and dead transitions.
+A final unconditional result needs a proof if its postcondition is
+still open. This procedure does no search over handler assignments.
+A handler sees its own positive guard. If a branch needs a preceding
+negative guard too, expose that decision explicitly, as in
+[advance_width](../../lib/lang/lexer/lexer_numeral_steps.hthr).
+
+[longest_spelling](../../lib/lang/lexer/lexer_spelling.hthr) lifts the
+first byte, extension and acceptance proofs to a whole token. Prefixes
+store consumed bytes backwards so extension is a single `Cons`. The
+last acceptance carries its own spelling and suffix. In `0xff.f`, the
+scanner reads beyond the integer but gives back `.f`. In `0xff.fP+1_0`,
+the decimal exponent completes a scaled hexadecimal token. The
+[reader proofs](../../lib/lang/lexer/lexer_numeral_composition.hthr)
+then use the recovered bytes to check the radix probe and obtain the
+exponent loop's digit precondition.
+
+The scanner benchmark also measures the following numeral proofs.
+`advance_number` dispatches over 33 prefix constructors, with two
+cases factored out. The source-level match is explicit. The tactic
+issues no split or restore requests.
+
+| Declaration | Evaluation steps | Requests | Splits | Restores |
+|---|---:|---:|---:|---:|
+| `before_numbers` | 261,608 | 1,650 | 0 | 0 |
+| `after_numbers` | 796,256 | 4,465 | 0 | 0 |
+| `advance_zero` | 113,747 | 197 | 0 | 0 |
+| `advance_width` | 27,404 | 33 | 0 | 0 |
+| `advance_number` | 2,789,932 | 4,392 | 0 | 0 |
+| `first_mid` | 73,739 | 159 | 0 | 0 |
+| `first_cases` | 195,725 | 700 | 0 | 0 |
 
 ## Deriving coordinates
 

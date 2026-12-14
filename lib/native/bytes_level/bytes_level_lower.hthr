@@ -62,23 +62,6 @@ import omega;
 // ---------------------------------------------------------------------------
 // Words of bytes, as the machine reads them
 
-// A byte past a list's end reads zero.
-theorem byte_at_past(bytes: List<BitVec(8)>): (k: Nat) → bytes.len() <= k → byte_at(bytes, k) = BitVec::zero() {
-    match bytes {
-        Nil => λ k _ => refl,
-        Cons(_, rest) => λ k past => match k {
-            Zero => false_elim(omega(past)),
-            Succ(j) => byte_at_past(rest, j, omega(past)),
-        },
-    }
-}
-
-// One byte, zero-extended: `MOVZX`.
-theorem word_of_one(bytes: List<BitVec(8)>, len: bytes.len() = 1): word_of_bytes(bytes) = byte_at(bytes, 0).zero_extend(56) {
-    let z = λ (k: Nat) (low: 1 <= k) => byte_at_past(bytes, k, omega(len, low));
-    rewrite(z(1, trivial), z(2, trivial), z(3, trivial), z(4, trivial), z(5, trivial), z(6, trivial), z(7, trivial), refl)
-}
-
 // Four bytes or fewer, their doubleword zero-extended.
 theorem word_of_few(bytes: List<BitVec(8)>, few: bytes.len() <= 4):
     word_of_bytes(bytes) = imm32_from_bytes(byte_at(bytes, 0), byte_at(bytes, 1), byte_at(bytes, 2), byte_at(bytes, 3)).zero_extend(32) {
@@ -500,6 +483,137 @@ theorem load_word_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_ou
                 ⟨j(sym(at), λ x _ => read_word(site.data, s.memory, x) = Some(word), got.right),
                  written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, view_kind(view), word,
                     apart, s, s.flags, next_rip(s.rip, word_load_bytes(load).len()), held.left.left, held.right, loads.proof.right.proof.right)⟩⟩)
+        })⟩
+}
+
+// A folded address becomes a memory operand only when its operands
+// are both still present. The instruction itself reads them before
+// writing its destination, so either input can be reused.
+fn scaled_offset(scale: Scale, x: BitVec(64)) → BitVec(64) {
+    match scale { Times1 => x, _ => x.shift_left(scale.shift()) }
+}
+
+record IndexedAddress(file: File, place: Nat, scale: Scale) {
+    base: SibBase,
+    index: SibIndex,
+    reads: (v: Valuation()) → (g: Gprs) → file.Represents(v, g) →
+        v(64, place) = read_gpr(base.gpr(), g).add(scaled_offset(scale, read_gpr(index.gpr(), g))),
+}
+
+theorem sib_index_reads(r: Gpr): r.sib_index().All(λ (i: SibIndex) => r = i.gpr()) {
+    match r { Rsp => trivial, _ => refl }
+}
+
+fn File::indexed_address_of(self file: File, place, base, source: Nat, scale: Scale,
+    sum: (v: Valuation()) → KnownHold(v, file.known) → v(64, place) = v(64, base).add(scaled_offset(scale, v(64, source)))) → Option<IndexedAddress(file, place, scale)> {
+    match file.find(Held(base, Word)) {
+        None => None,
+        Some(a) => match enc: a.register.sib_base() {
+            None => None,
+            Some(b) => match file.find(Held(source, Word)) {
+                None => None,
+                Some(x) => match idx: x.register.sib_index() {
+                    None => None,
+                    Some(i) => Some(IndexedAddress(b, i, λ v g rep => trans(sum(v, rep.right),
+                        rewrite_both(λ (l: BitVec(64)) (r: BitVec(64)) => l.add(scaled_offset(scale, r)),
+                            trans(a.at.rep(v, g, rep), cong_fn(λ (r: Gpr) => read_gpr(r, g),
+                                a.register.sib_base().all_some(λ (sb: SibBase) => a.register = sb.gpr(), b, enc, sib_base_reads(a.register)))),
+                            trans(x.at.rep(v, g, rep), cong_fn(λ (r: Gpr) => read_gpr(r, g),
+                                x.register.sib_index().all_some(λ (si: SibIndex) => x.register = si.gpr(), i, idx, sib_index_reads(x.register)))))))),
+                },
+            },
+        },
+    }
+}
+
+fn File::indexed_at(self file: File, place: Nat) → Option<IndexedAddress(file, place, Times8)> {
+    (match file.known as λ ks => ((v: Valuation()) → KnownHold(v, file.known) → KnownHold(v, ks)) → Option<IndexedAddress(file, place, Times8)> {
+        Cons(SumOf(id, base, amount), Cons(Scaled(other, source, Times8), _)) => λ get =>
+            match address: id.same(place) {
+                False => None,
+                True => match index: other.same(amount) {
+                    False => None,
+                    True => file.indexed_address_of(place, base, source, Times8, λ v h =>
+                        trans(j(id.same_sound(place, address), λ n _ => v(64, n) = v(64, base).add(v(64, amount)), get(v, h).left),
+                            cong_fn(λ (x: BitVec(64)) => v(64, base).add(x),
+                                j(other.same_sound(amount, index), λ n _ => v(64, n) = v(64, source).shift_left(3), get(v, h).right.left)))),
+                },
+            },
+        _ => λ _ => None,
+    })(λ _ h => h)
+}
+
+// A byte uses the actual offset register. A deferred shift without
+// that register cannot be silently interpreted as an unscaled index.
+fn File::indexed_byte_at(self file: File, place: Nat) → Option<IndexedAddress(file, place, Times1)> {
+    (match file.known as λ ks => ((v: Valuation()) → KnownHold(v, file.known) → KnownHold(v, ks)) → Option<IndexedAddress(file, place, Times1)> {
+        Cons(SumOf(id, base, amount), _) => λ get => match address: id.same(place) {
+            False => None,
+            True => file.indexed_address_of(place, base, amount, Times1, λ v h =>
+                j(id.same_sound(place, address), λ n _ => v(64, n) = v(64, base).add(v(64, amount)), get(v, h).left)),
+        },
+        _ => λ _ => None,
+    })(λ _ h => h)
+}
+
+theorem load_indexed_byte_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+    spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog,
+    file: File, view, output, place: Nat, destination: Gpr, addr: IndexedAddress(file, place, Times1),
+    apart: destination.apart(body_kept(saves)).IsTrue(), placement: List<Place>, names: Nat, heap: Heap):
+    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 1, view, output, place), heap, heap,
+        Emitted(At(prog, 0, asm_indexed_byte_load(IndexedByteLoad(destination, addr.base, addr.index))), file.write(destination, Some(Held(output, view_kind(view)))), placement, names)) {
+    let load = IndexedByteLoad(destination, addr.base, addr.index);
+    let out_file = file.write(destination, Some(Held(output, view_kind(view))));
+    let facts = Loads(spans, values, heap, 1, view, output, place);
+    ⟨prog.within_then(0, asm_indexed_byte_load(load)),
+     λ within => site.moves_indexed_byte_load(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, load, within.proof,
+        HeapPre<M>(saves, stack, spans, values, d, s0, file, facts, heap),
+        λ (t: MachineState<M>) => out_file.Represents(values, t.gprs) ∧ stack.TrailedBy(saves, spans, heap_in<M>(site.data, spans), d, s0, heap, t),
+        λ s held => {
+            let loads = held.left.right;
+            let loc = loads.witness;
+            let bytes = loads.proof.right.witness;
+            let read = loads.proof.right.proof.left;
+            let inj: Injected<M>(site.data, spans, heap, s.memory) = held.right.right.right;
+            let got = inj.byte_read(loc, bytes, read);
+            let at = trans(sym(addr.reads(values, s.gprs, held.left.left)), loads.proof.left);
+            let low = loan.below(loc, 1, got.left);
+            let byte = byte_at(bytes, 0);
+            Exists(byte, ⟨j(sym(at), λ x _ => x.toNat() < Nat::pow(2, 47), omega(low)),
+                ⟨j(sym(at), λ x _ => site.data.read(s.memory, x) = Some(byte), got.right),
+                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, view_kind(view), byte.zero_extend(56),
+                    apart, s, s.flags, next_rip(s.rip, 5), held.left.left, held.right,
+                    j(word_of_one(bytes, heap.read_bytes_len(loc, 1, bytes, read)), λ x _ => Held(output, view_kind(view)).Rep(values, x),
+                        loads.proof.right.proof.right))⟩⟩)
+        })⟩
+}
+
+theorem load_indexed_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+    spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog,
+    file: File, view, output, place: Nat, destination: Gpr, addr: IndexedAddress(file, place, Times8),
+    apart: destination.apart(body_kept(saves)).IsTrue(), placement: List<Place>, names: Nat, heap: Heap):
+    EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file, Loads(spans, values, heap, 8, view, output, place), heap, heap,
+        Emitted(At(prog, 0, asm_indexed_load(IndexedWordLoad(destination, addr.base, addr.index))), file.write(destination, Some(Held(output, view_kind(view)))), placement, names)) {
+    let load = IndexedWordLoad(destination, addr.base, addr.index);
+    let out_file = file.write(destination, Some(Held(output, view_kind(view))));
+    let facts = Loads(spans, values, heap, 8, view, output, place);
+    ⟨prog.within_then(0, asm_indexed_load(load)),
+     λ within => site.moves_indexed_load(stack.writes, site.program.laid_out_fits(laid), within.witness, prog, 0, load, within.proof,
+        HeapPre<M>(saves, stack, spans, values, d, s0, file, facts, heap),
+        λ (t: MachineState<M>) => out_file.Represents(values, t.gprs) ∧ stack.TrailedBy(saves, spans, heap_in<M>(site.data, spans), d, s0, heap, t),
+        λ s held => {
+            let loads = held.left.right;
+            let loc = loads.witness;
+            let bytes = loads.proof.right.witness;
+            let read = loads.proof.right.proof.left;
+            let inj: Injected<M>(site.data, spans, heap, s.memory) = held.right.right.right;
+            let got = inj.word_read(loc, bytes, read);
+            let at = trans(sym(addr.reads(values, s.gprs, held.left.left)), loads.proof.left);
+            let word = word_of_bytes(bytes);
+            Exists(word, ⟨j(sym(at), λ x _ => x.toNat() + 8 <= Nat::pow(2, 47), loan.below(loc, 8, got.left)),
+                ⟨j(sym(at), λ x _ => read_word(site.data, s.memory, x) = Some(word), got.right),
+                 written_leaves<M>(saves, stack, spans, heap_in<M>(site.data, spans), values, d, s0, heap, file, destination, output, view_kind(view), word,
+                    apart, s, s.flags, next_rip(s.rip, 4), held.left.left, held.right, loads.proof.right.proof.right)⟩⟩)
         })⟩
 }
 
@@ -985,7 +1099,21 @@ fn emit_load_at(saves: Nat, prog: Prog, file: File, view, output, place, bytes: 
         Cons(p, later) => match p.destination(saves) {
             None => None,
             Some(destination) => match file.find(Held(place, Word)) {
-                None => None,
+                None => match bytes.eq_dec(8) {
+                    Inr(_) => match bytes.eq_dec(1) {
+                        Inr(_) => None,
+                        Inl(_) => match file.indexed_byte_at(place) {
+                            None => None,
+                            Some(addr) => Some(Emitted(At(prog, 0, asm_indexed_byte_load(IndexedByteLoad(destination, addr.base, addr.index))),
+                                file.write(destination, Some(Held(output, view_kind(view)))), later, names)),
+                        },
+                    },
+                    Inl(_) => match file.indexed_at(place) {
+                        None => None,
+                        Some(addr) => Some(Emitted(At(prog, 0, asm_indexed_load(IndexedWordLoad(destination, addr.base, addr.index))),
+                            file.write(destination, Some(Held(output, view_kind(view)))), later, names)),
+                    },
+                },
                 Some(found) => emit_load(prog, file, view, output, place, destination, found.register, bytes, later, names),
             },
         },
@@ -1002,7 +1130,29 @@ theorem emit_load_at_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid
         Cons(p, later) => match named: p.destination(saves) {
             None => trivial,
             Some(destination) => match file.find(Held(place, Word)) {
-                None => trivial,
+                None => match bytes.eq_dec(8) {
+                    Inr(_) => match bytes.eq_dec(1) {
+                        Inr(_) => trivial,
+                        Inl(e) => match file.indexed_byte_at(place) {
+                            None => trivial,
+                            Some(addr) => j(sym(e), λ n _ => EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file,
+                                Loads(spans, values, heap, n, view, output, place), heap, heap,
+                                Emitted(At(prog, 0, asm_indexed_byte_load(IndexedByteLoad(destination, addr.base, addr.index))),
+                                    file.write(destination, Some(Held(output, view_kind(view)))), later, names)),
+                                load_indexed_byte_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file,
+                                    view, output, place, destination, addr, p.destination_apart(saves, destination, named), later, names, heap)),
+                        },
+                    },
+                    Inl(e) => match file.indexed_at(place) {
+                        None => trivial,
+                        Some(addr) => j(sym(e), λ n _ => EmitsHeap<M>(saves, site, stack, spans, values, d, s0, prog, file,
+                            Loads(spans, values, heap, n, view, output, place), heap, heap,
+                            Emitted(At(prog, 0, asm_indexed_load(IndexedWordLoad(destination, addr.base, addr.index))),
+                                file.write(destination, Some(Held(output, view_kind(view)))), later, names)),
+                            load_indexed_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file,
+                                view, output, place, destination, addr, p.destination_apart(saves, destination, named), later, names, heap)),
+                    },
+                },
                 Some(found) => emit_load_emits<M>(saves, site, laid, stack, top, spans, loan, values, d, s0, prog, file, view, output, place, found.register,
                     destination, found.at, p.destination_apart(saves, destination, named), bytes, later, names, heap),
             },
@@ -4071,13 +4221,32 @@ theorem loop_passes<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, si
 
 // The loop: the entry's moves, the passes, and the outputs in their
 // registers at J, counted by the worlds.
+// The test may follow the entry moves directly or be reached by
+// jumping over the loop body. Both entry paths must preserve the
+// register assignment and memory, even for zero passes of fuel.
+record LoopRoute<M>(site: Site<M>, writes: ByteWrites<M>, setup: Prog, names: Nat) {
+    start: Prog,
+    ops: List<Instruction>,
+    within: setup.Within(At(start, 0, Block(ops))),
+    cross: plain_head(start, ops, names).Within(site.program) → (pre: Gprs → M → Type) →
+        site.Moves(writes, prog_len(setup), prog_len(At(start, 0, Block(ops))),
+            λ (s: MachineState<M>) => pre(s.gprs, s.memory), λ (s: MachineState<M>) => pre(s.gprs, s.memory)),
+}
+
+fn direct_route<M>(site: Site<M>, writes: ByteWrites<M>, prog: Prog, code: List<Instruction>, names: Nat) →
+    LoopRoute<M>(site, writes, At(prog, 0, Block(code)), names) {
+    LoopRoute(prog, code, At(prog, 0, Block(code)).within_self(), λ _ pre =>
+        site.moves_refl(writes, prog_len(At(prog, 0, Block(code))), λ (s: MachineState<M>) => pre(s.gprs, s.memory),
+            λ (s: MachineState<M>) => pre(s.gprs, s.memory), λ _ h => h))
+}
+
 theorem loop_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), spans: Spans,
     c: Ceiling<M>, Pass: Valuation() → Now → Now → Type, ends: Valuation() → Option<Turn>, values: Valuation(), w: Nat, s0: MachineState<M>, prog: Prog,
     file: File, inputs, parameters, outputs: List<Typed>, names: Nat, registers, outs: List<Gpr>, entry: PlainEntry,
     entered: MovesInto<M>(saves, values, file, typed_ids(inputs), registers, entry.code),
     head_ok: (v: Valuation()) → (g: Gprs) → ArgsIn(words_of(v, typed_ids(parameters)), registers, g) → entry.head.Represents(v, g),
-    pass: Emitted,
-    pass_emits: (v: Valuation()) → (from, to: Now) → EmitsPass<M>(saves, site, stack, spans, c, v, w, s0, plain_head(prog, entry.code, names), entry.head,
+    route: LoopRoute<M>(site, stack.writes, At(prog, 0, Block(entry.code)), names), pass: Emitted,
+    pass_emits: (v: Valuation()) → (from, to: Now) → EmitsPass<M>(saves, site, stack, spans, c, v, w, s0, plain_head(route.start, route.ops, names), entry.head,
         Pass(v, from, to), from, PassEnds(registers, outs, names + 1, names + 3, True), ends(v), to, pass),
     out: File, out_ok: (g: Gprs) → ArgsIn(words_of(values, typed_ids(outputs)), outs, g) → out.Represents(values, g), before, after: Now,
     grows: (v: Valuation()) → (from, to: Now) → Pass(v, from, to) → Extends(to.io.past, from.io.past)):
@@ -4088,22 +4257,24 @@ theorem loop_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().I
     let code = entry.code;
     let kernel = site.ceiling(stack, c);
     let mem = now_in<M>(site.data, spans);
-    let head_pass: plain_head(prog, code, names).Within(pass.prog) = (pass_emits(values, before, before)).left;
+    let head_pass: plain_head(route.start, route.ops, names).Within(pass.prog) = (pass_emits(values, before, before)).left;
     let facts: Type = Exists<Nat>(λ n => PassesHold(Pass, parameters, ends, n, words_of(values, typed_ids(inputs)), before,
         words_of(values, typed_ids(outputs)), after));
     let pre = λ (g: Gprs) (m: M) => (file.Represents(values, g) ∧ (facts ∧ c.Under(after))) ∧
         (Kept(body_kept(saves), s0.gprs, g) ∧ stack.TrailBy(spans, mem, w, s0.memory, before, m));
-    let into_head: prog.Within(plain_head(prog, code, names)) = Exists(2, refl);
+    let into_head: prog.Within(plain_head(route.start, route.ops, names)) =
+        Prog::within_trans(prog.within_then(0, Block(code)), Prog::within_trans(route.within, Exists(1, refl)));
     let to_done: pass.prog.Within(At(pass.prog, names + 3, Block([]))) = pass.prog.within_then(names + 3, Block([]));
     let goal = NowPost<M>(saves, site, stack, spans, values, w, s0, prog_len(At(pass.prog, names + 3, Block([]))), out, after);
     let start_pre = NowPre<M>(saves, site, stack, spans, values, w, s0, file, facts ∧ c.Under(after), before);
     let at_j = site.Arrived(prog_len(pass.prog), PlainAtNow<M>(saves, site, stack, spans, w, s0, outs, words_of(values, typed_ids(outputs)), after));
     ⟨Prog::within_trans(into_head, Prog::within_trans(head_pass, to_done)),
      λ within r here resident held => {
-        let labels = loop_labels<M>(site, laid, prog, code, pass.prog, names, head_pass, within);
+        let labels = loop_labels<M>(site, laid, route.start, route.ops, pass.prog, names, head_pass, within);
         let pass_in: pass.prog.Within(program) = Prog::within_trans(to_done, within);
-        let entered_in: At(prog, 0, Block(code)).Within(program) = Prog::within_trans(Exists(1, refl), Prog::within_trans(head_pass, pass_in));
-        let entry_run = site.moves_block(stack.writes, program.laid_out_fits(laid), entered_in.witness, prog, 0, code, entered_in.proof,
+        let entered_in: At(prog, 0, Block(code)).Within(program) =
+            Prog::within_trans(route.within, Prog::within_trans(Exists(1, refl), Prog::within_trans(head_pass, pass_in)));
+        let shuffled = site.moves_block(stack.writes, program.laid_out_fits(laid), entered_in.witness, prog, 0, code, entered_in.proof,
             program.block_reads_at(laid, entered_in.witness, prog, 0, code, entered_in.proof), pre,
             λ (g: Gprs) (m: M) => stack.LoopAt(saves, λ (x: M) => stack.TrailBy(spans, mem, w, s0.memory, before, x), s0,
                 registers, words_of(values, typed_ids(inputs)))(g, m),
@@ -4112,10 +4283,15 @@ theorem loop_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().I
                 ⟨ran.left, ⟨kept_trans(body_kept(saves), s0.gprs, x.gprs, execute_block_normal(code, x).gprs, held_x.right.left, ran.right),
                     held_x.right.right⟩⟩
             });
-        let passes = loop_passes<M>(saves, site, stack, spans, c, Pass, ends, w, s0, prog, code, entry.head, registers, outs, parameters, names, pass,
+        let state = PlainAt<M>(saves, site, stack, spans, w, s0, registers, words_of(values, typed_ids(inputs)), before);
+        let entry_run = site.moves_trans(stack.writes, prog_len(prog), prog_len(At(prog, 0, Block(code))), prog_len(At(route.start, 0, Block(route.ops))),
+            λ (s: MachineState<M>) => pre(s.gprs, s.memory), state, state, shuffled,
+            route.cross(Prog::within_trans(head_pass, pass_in), stack.LoopAt(saves,
+                λ (m: M) => stack.TrailBy(spans, now_in<M>(site.data, spans), w, s0.memory, before, m), s0, registers, words_of(values, typed_ids(inputs)))));
+        let passes = loop_passes<M>(saves, site, stack, spans, c, Pass, ends, w, s0, route.start, route.ops, entry.head, registers, outs, parameters, names, pass,
             labels, head_ok, pass_emits, pass_in, grows, words_of(values, typed_ids(outputs)), after, held.left.left.right.right,
             held.left.left.right.left.witness, words_of(values, typed_ids(inputs)), before, held.left.left.right.left.proof);
-        let whole = site.claims_after_moves(stack.writes, kernel, passes.witness, 0, prog_len(prog), prog_len(At(prog, 0, Block(code))),
+        let whole = site.claims_after_moves(stack.writes, kernel, passes.witness, 0, prog_len(prog), prog_len(At(route.start, 0, Block(route.ops))),
             λ (x: MachineState<M>) => pre(x.gprs, x.memory), PlainAt<M>(saves, site, stack, spans, w, s0, registers, words_of(values, typed_ids(inputs)), before),
             λ (w2: Io) => NowWorld()(before, w2), at_j, entry_run, passes.proof);
         let ended = site.claims_weaken(stack.writes, kernel, passes.witness, 0, prog_len(prog),
@@ -4219,7 +4395,8 @@ theorem loop_by_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out(
                         }) {
                         None => λ _ => trivial,
                         Some(out) => λ out_ok => loop_emits<M>(saves, site, laid, stack, spans, c, Pass, ends, values, w, s0, prog, file, inputs, parameters,
-                            outputs, names, taken.registers, outs.registers, entry, entry_ok.left, entry_ok.right, pass, pass_emits, out,
+                            outputs, names, taken.registers, outs.registers, entry, entry_ok.left, entry_ok.right,
+                            direct_route(site, stack.writes, prog, entry.code, names), pass, pass_emits, out,
                             λ g args => out_ok(g, args_ports(values, typed_ids(outputs), outs.registers, g, args)), before, after,
                             λ v from to h => inner.holds_extends(spans, blocks, answers, grows, spare, v, from, to, h)),
                     })(λ g placed => input_file_represents(values, g, word_ports(typed_ids(outputs)), outs.registers, placed)),
@@ -4830,11 +5007,11 @@ theorem loop_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: S
     ends: Valuation() → Option<Turn>, values: Valuation(), w: Nat, s0: MachineState<M>, prog: Prog, file: File, inputs, parameters: List<Typed>,
     names: Nat, registers, outs: List<Gpr>, entry: PlainEntry, entered: MovesInto<M>(saves, values, file, typed_ids(inputs), registers, entry.code),
     head_ok: (v: Valuation()) → (g: Gprs) → ArgsIn(words_of(v, typed_ids(parameters)), registers, g) → entry.head.Represents(v, g),
-    pass: Emitted,
+    route: LoopRoute<M>(site, stack.writes, At(prog, 0, Block(entry.code)), names), pass: Emitted,
     pass_emits: (v: Valuation()) → (from, to: Now) → EmitsPass<M>(saves, site, stack, spans, x.ceiling(esc), v, w, s0,
-        plain_head(prog, entry.code, names), entry.head, Pass(v, from, to), from, PassEnds(registers, outs, names + 1, names + 3, True), ends(v), to, pass),
+        plain_head(route.start, route.ops, names), entry.head, Pass(v, from, to), from, PassEnds(registers, outs, names + 1, names + 3, True), ends(v), to, pass),
     cap: Nat, pass_stops: (v: Valuation()) → (k: Nat) → k <= cap → (from: Now) →
-        StopsHeap<M>(x, esc, saves, site, stack, spans, v, w, s0, plain_head(prog, entry.code, names), entry.head, PassStops(v, k, from), from, x.least(k),
+        StopsHeap<M>(x, esc, saves, site, stack, spans, v, w, s0, plain_head(route.start, route.ops, names), entry.head, PassStops(v, k, from), from, x.least(k),
             pass),
     grows: (v: Valuation()) → (from, to: Now) → Pass(v, from, to) → Extends(to.io.past, from.io.past),
     stops_ext: (v: Valuation()) → (k: Nat) → (from: Now) → PassStops(v, k, from) → Extends(x.world().past, from.io.past),
@@ -4844,18 +5021,20 @@ theorem loop_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: S
         Emitted(At(pass.prog, names + 3, Block([])), out, pass.placement, pass.names)) {
     let program = site.program;
     let code = entry.code;
-    let head_pass: plain_head(prog, code, names).Within(pass.prog) = (pass_emits(values, before, before)).left;
+    let head_pass: plain_head(route.start, route.ops, names).Within(pass.prog) = (pass_emits(values, before, before)).left;
     let facts: Type = PassesStop(Pass, PassStops, parameters, ends, x.ZeroAt(), fuel, words_of(values, typed_ids(inputs)), before);
     let pre = λ (g: Gprs) (m: M) => (file.Represents(values, g) ∧ facts) ∧
         (Kept(body_kept(saves), s0.gprs, g) ∧ stack.TrailBy(spans, now_in<M>(site.data, spans), w, s0.memory, before, m));
-    let into_head: prog.Within(plain_head(prog, code, names)) = Exists(2, refl);
+    let into_head: prog.Within(plain_head(route.start, route.ops, names)) =
+        Prog::within_trans(prog.within_then(0, Block(code)), Prog::within_trans(route.within, Exists(1, refl)));
     let to_done: pass.prog.Within(At(pass.prog, names + 3, Block([]))) = pass.prog.within_then(names + 3, Block([]));
     ⟨Prog::within_trans(into_head, Prog::within_trans(head_pass, to_done)),
      λ within r here resident held => {
-        let labels = loop_labels<M>(site, laid, prog, code, pass.prog, names, head_pass, within);
+        let labels = loop_labels<M>(site, laid, route.start, route.ops, pass.prog, names, head_pass, within);
         let pass_in: pass.prog.Within(program) = Prog::within_trans(to_done, within);
-        let entered_in: At(prog, 0, Block(code)).Within(program) = Prog::within_trans(Exists(1, refl), Prog::within_trans(head_pass, pass_in));
-        let entry_run = site.moves_block(stack.writes, program.laid_out_fits(laid), entered_in.witness, prog, 0, code, entered_in.proof,
+        let entered_in: At(prog, 0, Block(code)).Within(program) =
+            Prog::within_trans(route.within, Prog::within_trans(Exists(1, refl), Prog::within_trans(head_pass, pass_in)));
+        let shuffled = site.moves_block(stack.writes, program.laid_out_fits(laid), entered_in.witness, prog, 0, code, entered_in.proof,
             program.block_reads_at(laid, entered_in.witness, prog, 0, code, entered_in.proof), pre,
             λ (g: Gprs) (m: M) => stack.LoopAt(saves, λ (m2: M) => stack.TrailBy(spans, now_in<M>(site.data, spans), w, s0.memory, before, m2), s0,
                 registers, words_of(values, typed_ids(inputs)))(g, m),
@@ -4864,11 +5043,16 @@ theorem loop_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: S
                 ⟨ran.left, ⟨kept_trans(body_kept(saves), s0.gprs, u.gprs, execute_block_normal(code, u).gprs, held_x.right.left, ran.right),
                     held_x.right.right⟩⟩
             });
-        let passes = loop_passes_stops<M>(x, esc, saves, site, stack, spans, Pass, PassStops, ends, w, s0, prog, code, entry.head, registers, outs,
+        let state = PlainAt<M>(saves, site, stack, spans, w, s0, registers, words_of(values, typed_ids(inputs)), before);
+        let entry_run = site.moves_trans(stack.writes, prog_len(prog), prog_len(At(prog, 0, Block(code))), prog_len(At(route.start, 0, Block(route.ops))),
+            λ (s: MachineState<M>) => pre(s.gprs, s.memory), state, state, shuffled,
+            route.cross(Prog::within_trans(head_pass, pass_in), stack.LoopAt(saves,
+                λ (m: M) => stack.TrailBy(spans, now_in<M>(site.data, spans), w, s0.memory, before, m), s0, registers, words_of(values, typed_ids(inputs)))));
+        let passes = loop_passes_stops<M>(x, esc, saves, site, stack, spans, Pass, PassStops, ends, w, s0, route.start, route.ops, entry.head, registers, outs,
             parameters, names, pass, labels, head_ok, pass_emits, cap, pass_stops, grows, stops_ext, pass_in, fuel, capped,
             words_of(values, typed_ids(inputs)), before, held.left.left.right);
         site.claims_after_moves(stack.writes, site.ceiling(stack, x.ceiling(esc)), x.ceiling(esc).count(), x.least(fuel), prog_len(prog),
-            prog_len(At(prog, 0, Block(code))), λ (u: MachineState<M>) => pre(u.gprs, u.memory),
+            prog_len(At(route.start, 0, Block(route.ops))), λ (u: MachineState<M>) => pre(u.gprs, u.memory),
             PlainAt<M>(saves, site, stack, spans, w, s0, registers, words_of(values, typed_ids(inputs)), before), λ (io: Io) => NowWorld()(before, io),
             x.Reached(site, stack), entry_run, passes)(r, here, resident, ⟨held.left, held.right⟩)
      }⟩
@@ -4937,7 +5121,8 @@ theorem loop_by_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site
                         }) {
                         None => trivial,
                         Some(out) => loop_stops<M>(x, esc, saves, site, laid, stack, spans, Pass, PassStops, ends, values, w, s0, prog, file, inputs, parameters,
-                            names, taken.registers, outs.registers, entry, entry_ok.left, entry_ok.right, pass, pass_emits, cap, pass_stops,
+                            names, taken.registers, outs.registers, entry, entry_ok.left, entry_ok.right,
+                            direct_route(site, stack.writes, prog, entry.code, names), pass, pass_emits, cap, pass_stops,
                             λ v from to h => inner.holds_extends(spans, blocks, answers, grows, spare, v, from, to, h),
                             λ v k from h => inner.stops_extends(spans, blocks, answers, grows, goes, x, going, spare, v, k, from, h), out, before, fuel, capped),
                     },

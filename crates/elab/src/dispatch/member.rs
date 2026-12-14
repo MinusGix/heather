@@ -449,7 +449,9 @@ impl Members<'_> {
         constructor_fallback: bool,
         span: Span,
     ) -> R<String> {
-        if !self.names.has_member_base(name) {
+        if !self.names.has_member_base(name)
+            && !self.demand_with(|d, active, tac| d.has_member_base(active, name, tac))
+        {
             return Ok(name.to_string());
         }
         // A constructor identifies its nominal owner even when its result
@@ -511,11 +513,17 @@ impl Members<'_> {
         match self.resolve_name(&qualified) {
             // A member only the closure reaches (docs/language/modules-design.md
             // §3.7) is the last reading, never a rival: where the bare name
-            // resolves, the call is the ambient one it always was.
+            // resolves, the call is the ambient one it always was. Pause demand
+            // during this speculative rival probe so a member call like
+            // `c.code.Copy(c.tys)` never demands a same-named `class Copy`
+            // declared later in the file (`lib/lang/facts/copy.hthr`).
             NameRes::Found(_)
                 if !matches!(crate::names::without_closure_members(|| self.resolve_name(&qualified)), NameRes::Found(_))
-                    && (matches!(self.resolve_name(name), NameRes::Found(_) | NameRes::Ambiguous(_))
-                        || self.ambient_reading_survives(cx, name, &carrier, span)) =>
+                    && {
+                        let _pause = self.pass.demand.as_ref().map(|d| d.pause());
+                        matches!(self.resolve_name(name), NameRes::Found(_) | NameRes::Ambiguous(_))
+                            || self.ambient_reading_survives(cx, name, &carrier, span)
+                    } =>
             {
                 return Ok(name.to_string());
             }
@@ -525,11 +533,17 @@ impl Members<'_> {
             // of — a receiver that *did* find candidates and cannot choose is
             // not a receiver that found none.
             NameRes::Ambiguous(_) => return Err(self.name_miss(&qualified, String::new(), span)),
-            // A restricted name falls back exactly as a missing one does: the
-            // receiver's namespace is not where a generated member is
-            // reached, and the field route above already ran
-            // (docs/native/repr-access-spellings-design.md §3.2).
-            NameRes::NotFound | NameRes::NoSuchQualifier(_) | NameRes::Restricted(_) => {
+            // A restricted name falls back when an ambient function or local
+            // binder of the same name is in scope (so private/generated members
+            // never shadow caller names, docs/native/repr-access-spellings-design.md §3.2);
+            // otherwise surface the visibility/restriction diagnostic directly.
+            NameRes::Restricted(msg) => {
+                if cx.names.lookup(name).is_none() && matches!(self.resolve_name(name), NameRes::NotFound) {
+                    return err(msg, span);
+                }
+                return Ok(name.to_string());
+            }
+            NameRes::NotFound | NameRes::NoSuchQualifier(_) => {
                 return Ok(name.to_string());
             }
         }

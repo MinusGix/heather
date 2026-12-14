@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use heather_linked::scanner::{self, DEAD, END, FAIL, Kind, Refused, Scanner, Token, failed};
 use heather_syntax::lexer::{
-    SCAN_COMMENT, SCAN_SPACE, Scan, ScanRefusal, Tok, TokKind, lex, lex_rust, lex_scanned, lex_while, lex_while_scanned, scan_code, scanner_counts,
+    SCAN_COMMENT, SCAN_SPACE, Scan, ScanRefusal, ScannedLexer, Tok, TokKind, lex, lex_rust, lex_scanned, lex_while, lex_while_scanned, scan_code, scanner_counts,
     scanner_installed,
 };
 
@@ -1086,19 +1086,68 @@ fn the_evaluated_probes_are_what_the_scanner_gives() {
 }
 
 // ---------------------------------------------------------------------------
-// The lexer run by the scanner: `heather_syntax::lexer::lex_scanned`, which
-// is what `HEATHER_LEXER=linked` puts under `lex` (`install_scanner`,
+// The linked scanner and quoted value reader are what
+// `HEATHER_LEXER=linked` puts under `lex` (`ScannedLexer::install`,
 // `issues/self-lexer-linked.md`). Nothing in this binary installs a scanner
 // (that is the process's one choice, and `crates/cli/tests/check.rs` makes
 // it in a process of its own), so `lex` and `lex_while` here are the Rust
 // lexer and the oracle.
 
-/// `lex_scanned` by the linked scanner on one source: the lexer's tokens
+const LINKED: ScannedLexer = ScannedLexer {
+    scan: scanner::token,
+    literal: Some(scanner::literal),
+    numeral: Some(heather_linked::owned::lex_numeral),
+    slot: Some(heather_linked::owned::lex_slot),
+};
+
+#[test]
+fn linked_slots_distinguish_missing_zero_and_first_overflow() {
+    for src in ["· ·₀ ·₀₀₁₂ ·12 ·₉→ ·₁·₂", "·₁₈₄₄₆₇₄₄₀₇₃₇₀₉₅₅₁₆₁₅", "λ x => ·₁₂ + 0xFu32"] {
+        assert!(assert_run_by_the_scanner(src, src));
+    }
+    let zeros = "₀".repeat(2048);
+    assert!(assert_run_by_the_scanner(&format!("·{zeros}₁"), "zero padding"));
+    for digits in ["₁₈₄₄₆₇₄₄₀₇₃₇₀₉₅₅₁₆₁₆", "₉₉₉₉₉₉₉₉₉₉₉₉₉₉₉₉₉₉₉₉"] {
+        let prefix = format!("λ x => ·{zeros}{digits}");
+        let src = format!("{prefix}₁₂ @ $");
+        assert!(!assert_run_by_the_scanner(&src, digits));
+        let error = LINKED.lex(&src).0.unwrap_err();
+        assert_eq!((error.span.start, error.span.end), ("λ x => ".len(), prefix.len()));
+        assert_eq!(plain(&LINKED.lex_while(&src, |_| true)), plain(&lex_while(&src, |_| true)));
+    }
+}
+
+#[test]
+fn linked_numerals_agree_on_values_widths_and_exponent_spans() {
+    for spelling in [
+        "0 000 1_000 42u64 0x1fi8 0o7u0 0b10_11i32 0xE_eE",
+        "1.method() 1..2 0xff.f() 0x1.8p3 0xE.eP-7 0.0_01e+1_0 1_e2",
+        "1e2147483647 0xA.Bp-2_147_483_647 1.23E-2147483647",
+        "0xFFFF_FFFF_FFFF_FFFF 18446744073709551616 340282366920938463463374607431768211456",
+    ] {
+        assert!(assert_run_by_the_scanner(spelling, spelling));
+    }
+    for spelling in ["λ x => 1.2e+2_147_483_648", "0x1p-2147483648", "1e18446744073709551616"] {
+        assert!(!assert_run_by_the_scanner(spelling, spelling));
+    }
+    // Exercise growth across limb boundaries, both scratch buffers and long carries.
+    for n in [1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 39, 40, 41, 63, 64, 65, 255, 1024] {
+        for (prefix, digit) in [("0b", "1"), ("0o", "7"), ("", "9"), ("0x", "F")] {
+            let text = format!("{prefix}{}u128", digit.repeat(n));
+            assert!(assert_run_by_the_scanner(&text, &text));
+        }
+    }
+    let zeros = "0".repeat(4096);
+    assert!(assert_run_by_the_scanner(&format!("0x1.{}fp+{}7", zeros, zeros), "long scaled"));
+    assert!(!assert_run_by_the_scanner(&format!("1e9{zeros}"), "long overflowing exponent"));
+}
+
+/// The linked scanner and reader on one source: the lexer's tokens
 /// with every one of them the scanner's cut, or the lexer's refusal, message
 /// and place. Answers whether the source lexed.
 fn run_by_the_scanner(source: &str) -> Result<bool, String> {
     let theirs = lex_rust(source);
-    let (ours, cut) = lex_scanned(scanner::token, source);
+    let (ours, cut) = LINKED.lex(source);
     match (theirs, ours) {
         (Ok(theirs), Ok(ours)) => {
             let (theirs, ours) = (plain(&theirs), plain(&ours));
@@ -1215,7 +1264,7 @@ fn the_scanners_run_stops_where_the_lexer_stops() {
             for source in [line, changed.as_str()] {
                 refused += usize::from(!assert_run_by_the_scanner(source, &what));
                 let whole = lex_while(source, |_| true);
-                let whole_ours = lex_while_scanned(scanner::token, source, |_| true);
+                let whole_ours = LINKED.lex_while(source, |_| true);
                 if whole.len() != whole_ours.len()
                     || !whole.iter().zip(&whole_ours).all(|(a, b)| a.kind == b.kind && a.span == b.span)
                 {
@@ -1237,7 +1286,7 @@ fn the_scanners_run_stops_where_the_lexer_stops() {
                         asked <= stop
                     });
                     let mut asked = 0;
-                    let ours = lex_while_scanned(scanner::token, source, |_| {
+                    let ours = LINKED.lex_while(source, |_| {
                         asked += 1;
                         asked <= stop
                     });
@@ -1432,4 +1481,28 @@ fn the_records_stop_where_the_span_does() {
     // An empty source is its end.
     assert_eq!(scanner::records(&mut out, b"", 0, 0), 1);
     assert_eq!(scanner::record(&out, 0), (0, Ok((Kind::Eof.code(), 0))));
+}
+
+#[test]
+fn quoted_values_use_the_linked_escape_machine() {
+    for byte in 0..=255u8 {
+        let token = format!("b'\\x{byte:02x}'");
+        assert_eq!(scanner::literal(&token, Kind::ByteChar.code()), Some(vec![byte]));
+        assert!(assert_run_by_the_scanner(&token, "byte character"));
+    }
+    let zeros = "0".repeat(4096);
+    let text = format!(r#""λ\u{{{zeros}1F600}}\n\t\r\0\\\'\"tail""#);
+    assert_eq!(scanner::literal(&text, Kind::Str.code()), Some("λ😀\n\t\r\0\\'\"tail".as_bytes().to_vec()));
+    assert!(assert_run_by_the_scanner(&text, "long escape followed by more input"));
+    for n in [0, 0x7f, 0x80, 0x7ff, 0x800, 0xd7ff, 0xd800, 0xdfff, 0xe000, 0xffff, 0x10000, 0x10ffff, 0x110000] {
+        let token = format!(r#"'\u{{{n:X}}}'"#);
+        let value = char::from_u32(n);
+        assert_eq!(scanner::literal(&token, Kind::Char.code()), value.map(|c| c.to_string().into_bytes()));
+        assert_eq!(assert_run_by_the_scanner(&format!("let x = {token};"), "Unicode boundary"), value.is_some());
+    }
+    for token in [r#""\u{10000000000000041}""#, r#""\u{}""#, r#"b"\u{41}""#, r#""\x41""#, r#"b"\x0g""#, r#"b"\xF""#] {
+        let kind = if token.starts_with('b') { Kind::ByteStr } else { Kind::Str };
+        assert_eq!(scanner::literal(token, kind.code()), None);
+        assert!(!assert_run_by_the_scanner(token, "invalid escape"));
+    }
 }

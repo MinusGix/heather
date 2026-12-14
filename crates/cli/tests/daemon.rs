@@ -288,3 +288,57 @@ fn daemon_serves_concurrent_clients_safely() {
         });
     }
 }
+
+/// Resident daemon defers tactic-only modules in the zero-elaborator sweep and
+/// materializes them on demand when the tactic importer is edited.
+#[test]
+fn daemon_defers_tactic_only_modules_and_materializes_on_edit() {
+    let env = TestEnv::new("lazy-tactic");
+    let sock = env.sock_str();
+    let cache_dir = env.dir.join("cache");
+    let cache_str = cache_dir.to_string_lossy().into_owned();
+
+    std::fs::write(env.dir.join("t_dep.hthr"), "fn dep_val() -> Nat { 5 }\n").unwrap();
+    std::fs::write(env.dir.join("t_mid.hthr"), "import t_dep;\nfn mid_val() -> Nat { dep_val() }\n").unwrap();
+    std::fs::write(
+        env.dir.join("user.hthr"),
+        "import t_mid for tactics;\ntheorem one(): 1 = 1 { refl }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        env.dir.join("client.hthr"),
+        "import user;\ntheorem use_one(): one() = one() { refl }\n",
+    )
+    .unwrap();
+
+    // Cold daemon check warms disk cache and HotCache.
+    let c1 = env.run(&env.dir, &["check", "--daemon", "--socket", &sock, "--cache-dir", &cache_str, "client.hthr"]);
+    assert_eq!(c1.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&c1.stderr));
+
+    // Warm daemon check resolves `user` + `client` from HotCache while skipping
+    // both tactic-only modules in the zero-elaborator sweep.
+    let c2 = env.run(&env.dir, &["check", "--daemon", "--socket", &sock, "--cache-dir", &cache_str, "client.hthr"]);
+    assert_eq!(c2.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&c2.stderr));
+    let s2 = String::from_utf8_lossy(&c2.stdout);
+    assert!(
+        s2.contains("(2 resident)") && s2.contains("(2 tactic-only skipped)"),
+        "{s2}"
+    );
+
+    // Edit `user.hthr`: daemon materializes `t_dep` + `t_mid` on demand and succeeds.
+    std::fs::write(
+        env.dir.join("user.hthr"),
+        "import t_mid for tactics;\ntheorem one(): 1 = 1 { refl }\ntheorem two(): 2 = 2 { refl }\n",
+    )
+    .unwrap();
+    let c3 = env.run(&env.dir, &["check", "--daemon", "--socket", &sock, "--cache-dir", &cache_str, "client.hthr"]);
+    assert_eq!(c3.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&c3.stderr));
+    let s3 = String::from_utf8_lossy(&c3.stdout);
+    assert!(!s3.contains("tactic-only skipped"), "{s3}");
+
+    // Warm again: both tactic-only modules skipped in zero-elaborator sweep again.
+    let c4 = env.run(&env.dir, &["check", "--daemon", "--socket", &sock, "--cache-dir", &cache_str, "client.hthr"]);
+    assert_eq!(c4.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&c4.stderr));
+    let s4 = String::from_utf8_lossy(&c4.stdout);
+    assert!(s4.contains("(2 resident)") && s4.contains("(2 tactic-only skipped)"), "{s4}");
+}

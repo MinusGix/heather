@@ -1,22 +1,36 @@
 //! A module pass's part of the elaborator: entering a module and elaborating its items in order.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use heather_syntax::{Decl, Item, Span, parse_file};
 
 use crate::{
-    COMMON_MODULE, Elaborator, GroupKind, ItemPlan, PRELUDE_MODULE, R, err, item_timing_name, lint,
-    measure_groups, mutual_family, mutual_rec, slice_names, slice_source, stats,
+    COMMON_MODULE, Elaborator, GroupKind, ItemPlan, LintProfile, PRELUDE_MODULE, R, err,
+    item_timing_name, lint, measure_groups, mutual_family, mutual_rec, slice_names, slice_source,
+    stats,
 };
 use crate::datarepr::DataReprMut;
 use crate::declarations::DeclarationsMut;
-use crate::diagnostics::ElabError;
+use crate::diagnostics::{ElabError, Warning};
 use crate::host::HostMut;
 use crate::module_delta::{Deltas, DeltasMut};
 use crate::name_lookup::NameLookup;
-use crate::names::{ImportSpec, NameKind, Scope, qkey};
+use crate::names::{ImportSpec, NameKind, Scope, canonical_module_name, qkey, surface_module_name};
 use crate::resolve::ResolutionMut;
 use crate::traits::ClassesMut;
+
+/// Which items [`ModulePassMut::elab_cyclic_modules_pass`] drives as roots.
+#[derive(Clone, Copy)]
+pub(crate) enum DemandTargets<'a> {
+    /// Every item of every module in the slice.
+    All,
+    /// Every item of the listed module indices.
+    Modules(&'a [usize]),
+    /// Only the listed `(mod_idx, orig_item_idx)` targets (and their transitive
+    /// demand cones), where `orig_item_idx` indexes the parsed source file
+    /// before return-tuple expansion.
+    Items(&'a [(usize, usize)]),
+}
 
 /// A module pass's part of the elaborator: entering a module and elaborating its items in order.
 pub(crate) struct ModulePassMut<'e>(pub(crate) &'e mut Elaborator);
@@ -100,7 +114,8 @@ impl ModulePassMut<'_> {
         plan: &ItemPlan,
     ) -> R<()> {
         self.pass.container_at.set(idx);
-        match item {
+        let prev_vis = self.pass.decl_visibility.replace(item.visibility());
+        let res = match item {
             Item::Decl(d) => match plan.in_group.get(&idx) {
                 Some(&g) if plan.groups[g][0] == idx => {
                     let members: Vec<&Decl> = plan.groups[g]
@@ -110,6 +125,10 @@ impl ModulePassMut<'_> {
                             _ => unreachable!("a group holds declarations"),
                         })
                         .collect();
+                    // Mutual groups can mix `priv`/`pkg`/`pub` members: clear
+                    // the ambient item visibility so each member uses its own
+                    // `decl.visibility`.
+                    self.pass.decl_visibility.set(heather_syntax::Visibility::Public);
                     match plan.kinds[g] {
                         GroupKind::Structural => {
                             self.session_transaction(|me| me.elab_structural_group(&members))
@@ -155,8 +174,101 @@ impl ModulePassMut<'_> {
             Item::Generate(g) => HostMut(self).elab_generate(g),
             Item::Prefixed(p) => HostMut(self).elab_prefixed(p),
             Item::PrefixedRecord(p) => HostMut(self).elab_prefixed_record(p),
+            Item::UseInstance(u) => self.elab_use_instance(u),
             Item::Import(_) => Ok(()),
+        };
+        self.pass.decl_visibility.set(prev_vis);
+        res
+    }
+
+    /// Elaborate a module-scoped `use instance path;` declaration
+    /// (`issues/scoped-instance-installation.md`): resolves `path` to a
+    /// global declaration, checks that its conclusion is a registered class
+    /// dictionary type, and records it for this module only (non-transitively).
+    fn elab_use_instance(&mut self, item: &heather_syntax::UseInstanceItem) -> R<()> {
+        let Some(key) = NameLookup(self).key_of_kinds(&item.target, &[NameKind::Global]) else {
+            return err(
+                format!(
+                    "unknown declaration `{}` in `use instance`",
+                    item.target
+                ),
+                item.target_span,
+            );
+        };
+        let Some(info) = self.names.global(&key) else {
+            return err(
+                format!(
+                    "`{}` is not a value or function declaration in `use instance`",
+                    item.target
+                ),
+                item.target_span,
+            );
+        };
+        let abs = info.abs as usize;
+        let Some(heather_kernel::term::GlobalBinding::Tm { ty, .. }) = self.psi.bindings.get(abs) else {
+            return err(
+                format!(
+                    "`{}` is not a term declaration in `use instance`",
+                    item.target
+                ),
+                item.target_span,
+            );
+        };
+        let mut cur: &heather_kernel::term::Type = ty;
+        let mut binders = 0usize;
+        loop {
+            match cur {
+                heather_kernel::term::Type::UPi { body, .. }
+                | heather_kernel::term::Type::TyPi { body, .. }
+                | heather_kernel::term::Type::CtxPi { body, .. } => {
+                    binders += 1;
+                    cur = body;
+                }
+                heather_kernel::term::Type::Pi { cod, .. } => {
+                    binders += 1;
+                    cur = cod;
+                }
+                _ => break,
+            }
         }
+        let delta = self.psi.bindings.len().saturating_sub(abs) as u32;
+        let conclusion_here = cur.shift_global(delta);
+        let unspelled = self.unspell_here(&conclusion_here);
+        let target = unspelled.as_ref().unwrap_or(&conclusion_here);
+        let ind = self.tag_of(target).or_else(|| {
+            if binders == 0 {
+                self.whnf(&crate::context::Cx::empty(), target, item.target_span).ok().and_then(|w| {
+                    let u = self.unspell_here(&w);
+                    self.tag_of(u.as_ref().unwrap_or(&w))
+                })
+            } else {
+                None
+            }
+        });
+        let Some(ind) = ind else {
+            return err(
+                format!(
+                    "`use instance {}` requires a declaration returning a class dictionary \
+                     (issues/scoped-instance-installation.md)",
+                    item.target
+                ),
+                item.span,
+            );
+        };
+        let class_key = crate::names::qkey(&ind.scope.module, &ind.name);
+        if !self.traits.has_class(&class_key) {
+            return err(
+                format!(
+                    "`use instance {}` returns `{}`, which is not a registered class \
+                     (issues/scoped-instance-installation.md)",
+                    item.target, ind.name
+                ),
+                item.span,
+            );
+        }
+        let module = self.names.module().to_string();
+        DeltasMut(self).semantic_commit_use_instance(module, class_key, key);
+        Ok(())
     }
 
     /// Run `f` with the kernel gate inline, restoring the configured width
@@ -164,12 +276,15 @@ impl ModulePassMut<'_> {
     /// only after a join, and the inline pass queues nothing.
     pub(crate) fn serially<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let width = self.pass.kernel_pool.workers();
+        let thm_width = self.pass.theorem_workers;
         self.pass.kernel_pool.set_workers(1);
+        self.pass.theorem_workers = 1;
         // The discarded pass's verdicts become answerable exactly here, for
         // exactly this pass (§5.2).
         self.pass.kernel_replay.arm();
         let out = f(self);
         self.pass.kernel_replay.finish();
+        self.pass.theorem_workers = thm_width;
         self.pass.kernel_pool.set_workers(width);
         out
     }
@@ -193,78 +308,27 @@ impl ModulePassMut<'_> {
         self.enter_module(module, &file, src)?;
         DeltasMut(self).slice_enter(module);
         let plan = self.begin_container(&file);
-        for (idx, item) in file.items.iter().enumerate() {
-            if self.policy.interrupted() {
-                return err("the check was interrupted", lint::item_span(item));
+        let demand_ctx = crate::demand::DemandContext::for_file(module, &file);
+        let prev_demand = self.pass.demand.replace(heather_kernel::rc::Rc::clone(&demand_ctx));
+        let mut out_of_order = false;
+        let mut deferred_leaves: Vec<crate::parallel_theorems::DeferredLeafTheorem> = Vec::new();
+        let mut loop_res = Ok(());
+        for idx in 0..file.items.len() {
+            if let Err(e) = self.elab_item_demand(
+                module,
+                &file,
+                src,
+                idx,
+                &plan,
+                &lint_source,
+                &demand_ctx,
+                &mut out_of_order,
+                &mut deferred_leaves,
+                deferred_failed,
+            ) {
+                loop_res = Err(e);
+                break;
             }
-            self.memos.omega_memo.borrow_mut().clear();
-            let name = item_timing_name(item);
-            let _item = stats::scope(stats::ScopeKind::Item, module, &name);
-            // The miss sampler's item column
-            // (issues/conv-miss-sampler-item-attribution.md): every
-            // conversion miss the kernel records until the item ends is
-            // charged to this declaration. A no-op without `value-metrics`.
-            #[cfg(feature = "value-metrics")]
-            if let Some(metrics) = &self.policy.value_metrics {
-                metrics.set_current_item(Some(std::sync::Arc::from(name.as_str())));
-            }
-            let slice_source = slice_source(&file, src, idx, &plan);
-            let slice_start = lint::item_span(item).start;
-            let slice_mark = Deltas(self).slice_begin();
-            // Every sealed proof the item opens, here or in its kernel
-            // checks, is charged to its slice (`issues/theorem-witness-unfolding.md`).
-            let unsealing = heather_kernel::unseal::Recording::start();
-            // `--only` names items that elaborate from source however exact
-            // the prefix is (`docs/infrastructure/check-only-design.md`); a group is named
-            // through any member.
-            let forced = DeltasMut(self).slice_forced(&slice_names(&file, idx, &plan));
-            // A replayed slice carries the item's warnings, source lints
-            // included: nothing is re-run over it.
-            if !forced && DeltasMut(self).try_replay_slice(idx, &slice_source, slice_start, item_is_inert(item, idx, &plan)) {
-                if let Some(mark) = slice_mark {
-                    DeltasMut(self).slice_end(mark, slice_source, slice_start, true, unsealing.finish());
-                }
-                continue;
-            }
-            let warn_mark = self.pass.warnings.borrow().len();
-            let omega_mark = self.pass.omega_reports.borrow().len();
-            let r = self.elab_item_at(&file, idx, item, &plan);
-            // Canonical derived instances are minted **between** items, where
-            // Ψ may grow (docs/language/classes/traits-layer2-design.md §8). A failed item
-            // mints nothing: its derivations are as speculative as the rest of
-            // it.
-            if r.is_err() {
-                self.pass.pending_derived.borrow_mut().clear();
-                self.pass.warnings.borrow_mut().truncate(warn_mark);
-                self.pass.omega_reports.borrow_mut().truncate(omega_mark);
-            } else {
-                ResolutionMut(self).mint_pending();
-                stats::timed(stats::Timer::Lint, || NameLookup(self).run_source_lints(item, &lint_source, warn_mark));
-                if let Some(mark) = slice_mark {
-                    DeltasMut(self).slice_elaborated();
-                    DeltasMut(self).slice_end(mark, slice_source, slice_start, false, unsealing.finish());
-                }
-            }
-            #[cfg(feature = "value-metrics")]
-            if let Some(metrics) = &self.policy.value_metrics {
-                metrics.set_current_item(None);
-            }
-            if r.is_err() {
-                self.pass.container_decls.borrow_mut().clear();
-                if let Some(g) = self.policy.gate.as_ref() {
-                    g.abandon(&self.psi);
-                }
-                // Nothing may outlive the module with proofs in flight, the
-                // failure path included (`docs/kernel/parallel-kernel-gate-design.md`
-                // §5). The item's own error is the one reported — unless a
-                // queued proof also failed, in which case this whole pass is
-                // discarded and replayed serially, and the error the caller
-                // sees is the replay's.
-                if self.join_kernel_gate().is_some() {
-                    *deferred_failed = true;
-                }
-            }
-            r?;
             // The early abort (§5.1): a queued proof has already failed, so
             // the rest of this pass is work the replay will do again. Stop
             // here and let the join report it.
@@ -272,7 +336,62 @@ impl ModulePassMut<'_> {
                 break;
             }
         }
+        self.pass.demand = prev_demand;
         self.pass.container_decls.borrow_mut().clear();
+
+        if !deferred_leaves.is_empty() && !self.pass.kernel_pool.poll_failed() {
+            let cfg = crate::parallel_theorems::WorkerConfig::capture(
+                self,
+                std::sync::Arc::clone(&demand_ctx.index),
+            );
+            let items: Vec<&Item> = deferred_leaves
+                .iter()
+                .map(|j| &file.items[j.item_idx])
+                .collect();
+            let lint_srcs: Vec<&lint::Source<'_>> = vec![&lint_source; deferred_leaves.len()];
+            let frozen_world = heather_kernel::rc::Rc::clone(&self.committed);
+            let outcomes = crate::parallel_theorems::run_leaf_theorems_parallel(
+                &frozen_world,
+                &deferred_leaves,
+                &items,
+                &lint_srcs,
+                &cfg,
+                self.theorem_workers(),
+            );
+            drop(frozen_world);
+            for (job, outcome) in deferred_leaves.iter().zip(&outcomes) {
+                match &outcome.status {
+                    crate::parallel_theorems::LeafTheoremStatus::Ok { .. } => {}
+                    crate::parallel_theorems::LeafTheoremStatus::Failed(e) => {
+                        let _ = self.join_kernel_gate();
+                        *deferred_failed = true;
+                        return Err(e.clone());
+                    }
+                    crate::parallel_theorems::LeafTheoremStatus::NeedsSerialFallback => {
+                        let _ = self.join_kernel_gate();
+                        *deferred_failed = true;
+                        return err("internal: replaying deferred leaf theorem serially", job.span);
+                    }
+                    crate::parallel_theorems::LeafTheoremStatus::Panicked => {
+                        let _ = self.join_kernel_gate();
+                        *deferred_failed = true;
+                        return err(
+                            format!("internal: leaf theorem worker panicked while checking `{}`", job.name),
+                            job.span,
+                        );
+                    }
+                }
+            }
+            if loop_res.is_ok() {
+                crate::parallel_theorems::commit_single_file_outcomes(
+                    self,
+                    &deferred_leaves,
+                    outcomes,
+                );
+            }
+        }
+
+        loop_res?;
         // The join, before this returns and therefore before any caller can
         // publish an image, record a verdict, or write an executable.
         match self.join_kernel_gate() {
@@ -284,10 +403,1731 @@ impl ModulePassMut<'_> {
         }
     }
 
+    /// Elaborate item `idx` (or its mutual group) on demand, recursively
+    /// fulfilling any forward references or ambient registry demands before
+    /// retrying (`docs/language/package-order-independence-design.md` §4, §7).
+    #[allow(clippy::too_many_arguments)]
+    fn elab_item_demand(
+        &mut self,
+        module: &str,
+        file: &heather_syntax::File,
+        src: &str,
+        idx: usize,
+        plan: &ItemPlan,
+        lint_source: &lint::Source<'_>,
+        demand_ctx: &crate::demand::DemandContext,
+        out_of_order: &mut bool,
+        deferred_leaves: &mut Vec<crate::parallel_theorems::DeferredLeafTheorem>,
+        deferred_failed: &mut bool,
+    ) -> R<()> {
+        use crate::demand::{DemandNeed, ItemStatus};
+        use crate::demand_index::ItemId;
+
+        let (rep, members): (usize, Vec<ItemId>) = match plan.in_group.get(&idx) {
+            Some(&g) => (
+                plan.groups[g][0],
+                plan.groups[g]
+                    .iter()
+                    .map(|&k| ItemId { module_idx: 0, item_idx: k })
+                    .collect(),
+            ),
+            None => (idx, vec![ItemId { module_idx: 0, item_idx: idx }]),
+        };
+        let rep_id = ItemId { module_idx: 0, item_idx: rep };
+        match demand_ctx.status(rep_id) {
+            ItemStatus::Committed | ItemStatus::Poisoned => {
+                // Preserve 1-to-1 slice indexing for non-first mutual group
+                // members when items elaborate in source order (`slice_replay`).
+                if rep != idx && !*out_of_order {
+                    let item = &file.items[idx];
+                    let span = lint::item_span(item);
+                    let src_slice = slice_source(file, src, idx, plan);
+                    let forced = DeltasMut(self).slice_forced(&slice_names(file, idx, plan));
+                    let slice_mark = Deltas(self).slice_begin();
+                    let unsealing = heather_kernel::unseal::Recording::start();
+                    let gluing = heather_kernel::withheld::Recording::start();
+                    if !forced
+                        && DeltasMut(self).try_replay_slice(
+                            idx,
+                            &src_slice,
+                            span.start,
+                            item_is_inert(item, idx, plan),
+                        )
+                    {
+                        if let Some(mark) = slice_mark {
+                            DeltasMut(self).slice_end(
+                                mark,
+                                src_slice,
+                                span.start,
+                                true,
+                                unsealing.finish(),
+                                gluing.finish(),
+                            );
+                        }
+                    } else if let Some(mark) = slice_mark {
+                        DeltasMut(self).slice_elaborated();
+                        DeltasMut(self).slice_end(
+                            mark,
+                            src_slice,
+                            span.start,
+                            false,
+                            unsealing.finish(),
+                            gluing.finish(),
+                        );
+                    }
+                }
+                return Ok(());
+            }
+            ItemStatus::Active(_) => {
+                return Err(demand_ctx.format_cycle(rep_id, lint::item_span(&file.items[rep])));
+            }
+            ItemStatus::Unvisited => {}
+        }
+
+        let item = &file.items[rep];
+        if self.policy.interrupted() {
+            return err("the check was interrupted", lint::item_span(item));
+        }
+        let name = item_timing_name(item);
+        let span = lint::item_span(item);
+        let slice_source = slice_source(file, src, rep, plan);
+        let slice_start = span.start;
+        // `--only` names items that elaborate from source however exact
+        // the prefix is (`docs/infrastructure/check-only-design.md`); a group is named
+        // through any member.
+        let forced = DeltasMut(self).slice_forced(&slice_names(file, rep, plan));
+
+        // Fast path: when items have elaborated in source order so far,
+        // replay cached declaration slices identically to the serial loop.
+        if !*out_of_order && !forced {
+            let slice_mark = Deltas(self).slice_begin();
+            let unsealing = heather_kernel::unseal::Recording::start();
+            let gluing = heather_kernel::withheld::Recording::start();
+            if DeltasMut(self).try_replay_slice(
+                rep,
+                &slice_source,
+                slice_start,
+                item_is_inert(item, rep, plan),
+            ) {
+                if let Some(mark) = slice_mark {
+                    DeltasMut(self).slice_end(
+                        mark,
+                        slice_source,
+                        slice_start,
+                        true,
+                        unsealing.finish(),
+                        gluing.finish(),
+                    );
+                }
+                demand_ctx.mark_committed(&members);
+                return Ok(());
+            }
+        }
+
+        // Simple `fn`/`theorem`/`axiom` items check `demand.has_pending()`
+        // before mutating `CommittedWorld`, so they need no per-declaration
+        // `SessionCheckpoint` (keeping CoW registry layers O(1) per module,
+        // not O(N) per declaration). Compound items (`inductive`, `instance`,
+        // `class`, mutual groups, `decreases`, `partial`, loops, generators)
+        // may commit helpers mid-way and take a checkpoint.
+        let needs_checkpoint = plan.in_group.contains_key(&rep)
+            || !matches!(
+                item,
+                Item::Decl(d)
+                    if d.decreases.is_none()
+                        && d.partial.is_none()
+                        && !d.is_meta
+                        && !crate::loops::has_loop(d)
+            );
+
+        demand_ctx.push_active(&members, name.clone(), span);
+        loop {
+            demand_ctx.take_pending();
+            self.memos.omega_memo.borrow_mut().clear();
+            let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
+            let simple_marks = (!needs_checkpoint).then(|| {
+                (
+                    self.pass.warnings.borrow().len(),
+                    self.pass.omega_reports.borrow().len(),
+                    self.pass.omega_failure_reports.borrow().len(),
+                    crate::stats::rows_mark(),
+                )
+            });
+            let _item_scope = stats::scope(stats::ScopeKind::Item, module, &name);
+            // The miss sampler's item column
+            // (issues/conv-miss-sampler-item-attribution.md): every
+            // conversion miss the kernel records until the item ends is
+            // charged to this declaration. A no-op without `value-metrics`.
+            #[cfg(feature = "value-metrics")]
+            if let Some(metrics) = &self.policy.value_metrics {
+                metrics.set_current_item(Some(std::sync::Arc::from(name.as_str())));
+            }
+            let slice_mark = (!*out_of_order).then(|| Deltas(self).slice_begin()).flatten();
+            // Every sealed proof the item opens, here or in its kernel
+            // checks, is charged to its slice (`issues/theorem-witness-unfolding.md`).
+            let unsealing = heather_kernel::unseal::Recording::start();
+            let gluing = heather_kernel::withheld::Recording::start();
+            let warn_mark = self.pass.warnings.borrow().len();
+            let omega_mark = self.pass.omega_reports.borrow().len();
+            let mut deferred_outcome = None;
+            if crate::parallel_theorems::can_defer_leaf_theorems(self)
+                && crate::parallel_theorems::is_leaf_theorem_item(item, rep, plan)
+                && let Item::Decl(decl) = item
+                && !crate::parallel_theorems::body_mentions_unvisited_item(
+                    demand_ctx, module, decl,
+                )
+            {
+                self.pass.container_at.set(rep);
+                match crate::parallel_theorems::ParallelTheoremsMut(self).try_defer_leaf_theorem(
+                    deferred_leaves.len(),
+                    0,
+                    module,
+                    rep,
+                    item,
+                    decl,
+                    demand_ctx,
+                    warn_mark,
+                ) {
+                    crate::parallel_theorems::StmtDeferOutcome::Deferred(mut job) => {
+                        #[cfg(feature = "value-metrics")]
+                        if let Some(metrics) = &self.policy.value_metrics {
+                            metrics.set_current_item(None);
+                        }
+                        drop(_item_scope);
+                        let unsealed_phase_a = unsealing.finish();
+                        let glued_phase_a = gluing.finish();
+                        if let Some(mark) = slice_mark {
+                            DeltasMut(self).slice_elaborated();
+                            DeltasMut(self).slice_end(
+                                mark,
+                                slice_source,
+                                slice_start,
+                                false,
+                                unsealed_phase_a,
+                                glued_phase_a,
+                            );
+                            job.slice_idx = self
+                                .pass
+                                .module_journal
+                                .borrow()
+                                .as_ref()
+                                .and_then(|j| j.items.len().checked_sub(1));
+                        }
+                        deferred_leaves.push(job);
+                        demand_ctx.pop_active(&members, ItemStatus::Committed);
+                        return Ok(());
+                    }
+                    crate::parallel_theorems::StmtDeferOutcome::NotDeferrable => {}
+                    crate::parallel_theorems::StmtDeferOutcome::PendingDemand => {
+                        deferred_outcome = Some(err("internal: pending demand", span));
+                    }
+                    crate::parallel_theorems::StmtDeferOutcome::Failed(e) => {
+                        deferred_outcome = Some(Err(e));
+                    }
+                }
+            }
+            let r = match deferred_outcome {
+                Some(r) => r,
+                None => self.elab_item_at(file, rep, item, plan),
+            };
+            // Canonical derived instances are minted **between** items, where
+            // Ψ may grow (docs/language/classes/traits-layer2-design.md §8).
+            if r.is_ok() && !demand_ctx.has_pending() {
+                ResolutionMut(self).mint_pending();
+            }
+            #[cfg(feature = "value-metrics")]
+            if let Some(metrics) = &self.policy.value_metrics {
+                metrics.set_current_item(None);
+            }
+            drop(_item_scope);
+
+            if let Some(need) = demand_ctx.take_pending() {
+                // Drain any in-flight deferred kernel proofs before rolling
+                // back the suspended attempt.
+                if !self.pass.kernel_pool.is_inline()
+                    && let Some(e) = self.join_kernel_gate()
+                {
+                    *deferred_failed = true;
+                    demand_ctx.pop_active(&members, ItemStatus::Poisoned);
+                    return Err(e);
+                }
+                if let Some(cp) = checkpoint {
+                    self.restore_demand_attempt(cp);
+                } else if let Some((w, o, of, rows)) = simple_marks {
+                    self.pass.warnings.borrow_mut().truncate(w);
+                    self.pass.omega_reports.borrow_mut().truncate(o);
+                    self.pass.omega_failure_reports.borrow_mut().truncate(of);
+                    self.pass.pending_derived.borrow_mut().clear();
+                    self.attempt = crate::attempt::DeclAttempt::default();
+                    self.scope = crate::lifetimes::DynamicScope::default();
+                    crate::stats::truncate_rows(rows);
+                }
+                match need {
+                    DemandNeed::Items(targets) => {
+                        if !*out_of_order {
+                            *out_of_order = true;
+                            if let Some(j) = self.pass.module_journal.borrow_mut().as_mut() {
+                                j.items.clear();
+                            }
+                        }
+                        for target in targets {
+                            if let Err(e) = self.elab_item_demand(
+                                module,
+                                file,
+                                src,
+                                target.item_idx,
+                                plan,
+                                lint_source,
+                                demand_ctx,
+                                out_of_order,
+                                deferred_leaves,
+                                deferred_failed,
+                            ) {
+                                demand_ctx.pop_active(&members, ItemStatus::Poisoned);
+                                return Err(e);
+                            }
+                        }
+                        continue;
+                    }
+                    DemandNeed::Cycle { target, span: cyc_span } => {
+                        let e = demand_ctx.format_cycle(target, cyc_span);
+                        demand_ctx.pop_active(&members, ItemStatus::Poisoned);
+                        return Err(e);
+                    }
+                }
+            }
+
+            if r.is_err() {
+                self.pass.pending_derived.borrow_mut().clear();
+                self.pass.warnings.borrow_mut().truncate(warn_mark);
+                self.pass.omega_reports.borrow_mut().truncate(omega_mark);
+                demand_ctx.pop_active(&members, ItemStatus::Poisoned);
+                if let Some(g) = self.policy.gate.as_ref() {
+                    g.abandon(&self.psi);
+                }
+                if self.join_kernel_gate().is_some() {
+                    *deferred_failed = true;
+                }
+                return r;
+            }
+
+            stats::timed(stats::Timer::Lint, || {
+                NameLookup(self).run_source_lints(item, lint_source, warn_mark)
+            });
+            if let Some(mark) = slice_mark {
+                DeltasMut(self).slice_elaborated();
+                DeltasMut(self).slice_end(
+                    mark,
+                    slice_source,
+                    slice_start,
+                    false,
+                    unsealing.finish(),
+                    gluing.finish(),
+                );
+            }
+            demand_ctx.pop_active(&members, ItemStatus::Committed);
+            return Ok(());
+        }
+    }
+
+    /// Elaborate a mutually-importing SCC of `(module_name, src, lint_profile)`
+    /// modules together with cross-file order-independent demand resolution
+    /// (`docs/language/package-order-independence-design.md` §4, §9 Stage 1c).
+    ///
+    /// Returns per-module warnings (each with spans indexing into that module's
+    /// `src`), or `(failing_mod_idx, err)` on error.
+    pub(crate) fn elab_cyclic_modules_pass(
+        &mut self,
+        modules: &[(&str, &str, LintProfile)],
+        targets: DemandTargets<'_>,
+        mut provider: Option<&mut dyn crate::decl_record::DeclReplayProvider>,
+        capture_records: bool,
+        deferred_failed: &mut bool,
+    ) -> Result<crate::decl_record::CyclicElabOutcome, (usize, ElabError)> {
+        use crate::decl_record::{CyclicElabOutcome, DeclRecord};
+        use crate::demand::DemandContext;
+        use crate::demand_index::{DemandIndex, ItemId};
+
+        let k = modules.len();
+        if k == 0 {
+            return Ok(CyclicElabOutcome {
+                warnings: Vec::new(),
+                scopes: Vec::new(),
+                reexport_aliases: Vec::new(),
+                records: Vec::new(),
+                replayed_items: 0,
+                elaborated_items: 0,
+            });
+        }
+
+        // Phase 1: parse all SCC files and expand return tuples.
+        let mut canon_names: Vec<String> = Vec::with_capacity(k);
+        let mut files: Vec<heather_syntax::File> = Vec::with_capacity(k);
+        let mut orig_to_expanded: Vec<Vec<usize>> = Vec::with_capacity(k);
+        let mut scc_by_name: BTreeMap<String, usize> = BTreeMap::new();
+        for (mod_idx, &(raw_name, src, _)) in modules.iter().enumerate() {
+            let mut file = stats::timed(stats::Timer::Parse, || parse_file(src))
+                .map_err(|e| (mod_idx, ElabError::from(e)))?;
+            let orig_len = file.items.len();
+            crate::return_tuples::expand(&mut file.items).map_err(|e| (mod_idx, e))?;
+            let mapping = if file.items.len() == orig_len {
+                (0..orig_len).collect()
+            } else {
+                file.items
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, it)| {
+                        if matches!(it, Item::Inductive(d) if d.name.contains("#ret")) {
+                            None
+                        } else {
+                            Some(i)
+                        }
+                    })
+                    .collect()
+            };
+            orig_to_expanded.push(mapping);
+            let canon = canonical_module_name(raw_name);
+            scc_by_name.insert(canon.clone(), mod_idx);
+            canon_names.push(canon);
+            files.push(file);
+        }
+
+        let lint_sources: Vec<lint::Source<'_>> = modules
+            .iter()
+            .map(|&(_, src, profile)| lint::Source::new(src, profile))
+            .collect();
+
+        // Phase 2: collect implicit imports (in-SCC written paths + in-SCC `common`)
+        // for `DemandIndex::build_with_external`.
+        let common_scc = scc_by_name.get(COMMON_MODULE).copied();
+        let mut implicit_imports: Vec<Vec<usize>> = vec![Vec::new(); k];
+        let mut written_paths_per_mod: Vec<Vec<String>> = vec![Vec::new(); k];
+        for mod_idx in 0..k {
+            let cur = &canon_names[mod_idx];
+            let src = modules[mod_idx].1;
+            let mut direct_ordinary: BTreeSet<String> = BTreeSet::new();
+            let mut direct_tactics: BTreeSet<String> = BTreeSet::new();
+            let mut short_quals: BTreeSet<String> = BTreeSet::new();
+            for item in &files[mod_idx].items {
+                let Item::Import(imp) = item else { continue };
+                let Ok(imp_mod) = crate::names::resolve_relative_module_name(cur, &imp.module) else {
+                    continue;
+                };
+                if imp.tactic {
+                    direct_tactics.insert(imp_mod);
+                } else {
+                    if let Some((a, _)) = &imp.alias {
+                        short_quals.insert(a.clone());
+                    } else {
+                        short_quals.insert(crate::names::module_leaf(&imp_mod).to_string());
+                    }
+                    direct_ordinary.insert(imp_mod);
+                }
+            }
+            if let Some(c_idx) = common_scc
+                && c_idx != mod_idx
+                && !direct_ordinary.contains(COMMON_MODULE)
+            {
+                implicit_imports[mod_idx].push(c_idx);
+            }
+            for raw_path in heather_syntax::written_paths(src) {
+                let mut candidate: &str = &raw_path;
+                loop {
+                    if let Some(canon) = crate::names::resolve_relative_prefix(cur, candidate) {
+                        if !candidate.contains("::")
+                            && candidate != "self"
+                            && candidate != "super"
+                            && short_quals.contains(&canon)
+                        {
+                            break;
+                        }
+                        if canon != *cur {
+                            if let Some(&target_idx) = scc_by_name.get(&canon) {
+                                let pkg_ok = !files[target_idx].pkg_private
+                                    || crate::names::package_of(&canon)
+                                        == crate::names::package_of(cur);
+                                if pkg_ok
+                                    && !direct_ordinary.contains(&canon)
+                                    && !direct_tactics.contains(&canon)
+                                    && !written_paths_per_mod[mod_idx].contains(&canon)
+                                {
+                                    written_paths_per_mod[mod_idx].push(canon);
+                                    if !implicit_imports[mod_idx].contains(&target_idx) {
+                                        implicit_imports[mod_idx].push(target_idx);
+                                    }
+                                }
+                                break;
+                            }
+                            if self.names.has_module(&canon) {
+                                let pkg_ok = !self.names.is_pkg_private_module(&canon)
+                                    || crate::names::package_of(&canon)
+                                        == crate::names::package_of(cur);
+                                if pkg_ok
+                                    && !direct_ordinary.contains(&canon)
+                                    && !direct_tactics.contains(&canon)
+                                    && !written_paths_per_mod[mod_idx].contains(&canon)
+                                {
+                                    written_paths_per_mod[mod_idx].push(canon);
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    match candidate.rsplit_once("::") {
+                        Some((shorter, _)) => candidate = shorter,
+                        None => break,
+                    }
+                }
+            }
+        }
+
+        // Phase 3: build the cross-file static symbol table, monotone visibility
+        // fixpoint, and syntactic registry head index.
+        let file_refs: Vec<(&str, &heather_syntax::File)> = canon_names
+            .iter()
+            .zip(&files)
+            .map(|(n, f)| (n.as_str(), f))
+            .collect();
+        let demand_index = DemandIndex::build_with_external(
+            &file_refs,
+            &implicit_imports,
+            |m| self.names.has_module(m),
+        )?;
+
+        // Phase 4: construct every SCC module's `Scope` and pre-register all K
+        // scopes in `self.names` before interleaving item elaboration.
+        self.names.finish_layer();
+        let mut scopes: Vec<Scope> = Vec::with_capacity(k);
+        for mod_idx in 0..k {
+            let scope = self
+                .build_scc_scope(
+                    mod_idx,
+                    &canon_names[mod_idx],
+                    &files[mod_idx],
+                    &written_paths_per_mod[mod_idx],
+                    &scc_by_name,
+                    &demand_index,
+                )
+                .map_err(|e| (mod_idx, e))?;
+            scopes.push(scope);
+        }
+        for scope in &scopes {
+            self.names.register_module_scope(scope.clone());
+        }
+        // Propagate already-committed external re-export aliases across in-SCC
+        // `export import` / `export M::{...}` edges to a fixpoint.
+        self.propagate_scc_reexports(&canon_names, &demand_index);
+
+        // Validate listed imports/re-exports targeting in-SCC modules that had
+        // external re-exports (deferred by `DemandIndex` Phase 5).
+        for mod_idx in 0..k {
+            let cur = &canon_names[mod_idx];
+            for imp in &demand_index.modules[mod_idx].imports {
+                if imp.tactic || imp.whole {
+                    continue;
+                }
+                let target = &demand_index.modules[imp.target];
+                for (name, nspan) in &imp.listed {
+                    if target.exported.contains_key(name)
+                        || self.names.declares(&target.name, name)
+                        || !target.generators.is_empty()
+                    {
+                        continue;
+                    }
+                    // Also allow matching prefix hooks (`f::program`).
+                    if target
+                        .prefix_hooks
+                        .keys()
+                        .any(|stem| name == stem || name.starts_with(&format!("{stem}::")))
+                    {
+                        continue;
+                    }
+                    let _ = cur;
+                    return Err((
+                        mod_idx,
+                        ElabError::Elab {
+                            msg: format!(
+                                "`{}` declares no `{name}`",
+                                surface_module_name(&imp.target_name)
+                            ),
+                            span: *nspan,
+                        },
+                    ));
+                }
+            }
+        }
+
+        // Phase 5: precompute `ItemPlan`, `container_decls`, and reverse
+        // re-exporter map (`ItemId -> [(facade_idx, origin_mod, sym_name)]`).
+        let mut all_scc_inductive_members: BTreeSet<String> = BTreeSet::new();
+        for file in &files {
+            for g in mutual_family::inductive_groups(&file.items) {
+                for idx in g {
+                    if let Item::Inductive(d) = &file.items[idx] {
+                        all_scc_inductive_members.insert(d.name.clone());
+                    }
+                }
+            }
+        }
+        let mut plans: Vec<ItemPlan> = Vec::with_capacity(k);
+        let mut container_decls_per_mod: Vec<Vec<(String, bool, usize)>> = Vec::with_capacity(k);
+        for file in &files {
+            let mut groups = measure_groups(&file.items);
+            let mut kinds = vec![GroupKind::Measure; groups.len()];
+            for g in mutual_family::inductive_groups(&file.items) {
+                groups.push(g);
+                kinds.push(GroupKind::Inductive);
+            }
+            let is_member = |n: &str| {
+                all_scc_inductive_members.contains(n) || self.lookup_member(n).is_some()
+            };
+            for g in mutual_rec::structural_groups(&file.items, &is_member) {
+                groups.push(g);
+                kinds.push(GroupKind::Structural);
+            }
+            let mut in_group: HashMap<usize, usize> = HashMap::new();
+            for (g, members) in groups.iter().enumerate() {
+                for &idx in members {
+                    in_group.insert(idx, g);
+                }
+            }
+            let cdecls = file
+                .items
+                .iter()
+                .enumerate()
+                .filter_map(|(i, it)| match it {
+                    Item::Decl(d) => Some((d.name.clone(), d.decreases.is_some(), i)),
+                    Item::Prefixed(p) => Some((p.decl.name.clone(), false, i)),
+                    _ => None,
+                })
+                .collect();
+            plans.push(ItemPlan { groups, kinds, in_group });
+            container_decls_per_mod.push(cdecls);
+        }
+
+        let mut reexporters_of: BTreeMap<ItemId, Vec<(usize, String, String)>> = BTreeMap::new();
+        for facade_idx in 0..k {
+            for (sym_name, entry) in &demand_index.modules[facade_idx].exported {
+                if entry.origin.item.module_idx != facade_idx {
+                    reexporters_of
+                        .entry(entry.origin.item)
+                        .or_default()
+                        .push((
+                            facade_idx,
+                            entry.origin.origin_module.clone(),
+                            sym_name.clone(),
+                        ));
+                }
+            }
+        }
+
+        let item_counts: Vec<usize> = files.iter().map(|f| f.items.len()).collect();
+        let demand_ctx = DemandContext::for_modules(demand_index, &item_counts);
+        for (mod_idx, file) in files.iter().enumerate() {
+            for (item_idx, item) in file.items.iter().enumerate() {
+                if matches!(item, Item::Import(_)) {
+                    demand_ctx.mark_committed(&[ItemId { module_idx: mod_idx, item_idx }]);
+                }
+            }
+        }
+
+        // Phase 6: drive demand-based elaboration over every `(mod_idx, item_idx)`.
+        let prev_demand = self
+            .pass
+            .demand
+            .replace(heather_kernel::rc::Rc::clone(&demand_ctx));
+        let prev_profile = self.policy.lint_profile;
+        let prev_journal = if capture_records {
+            let base_psi = self.psi.bindings.len();
+            let base_warnings = self.pass.warnings.borrow().len();
+            self.pass
+                .module_journal
+                .borrow_mut()
+                .replace(crate::module_delta::ModuleJournal::new(
+                    base_psi,
+                    base_warnings,
+                ))
+        } else {
+            None
+        };
+        let mut per_mod_warnings: Vec<Vec<Warning>> = vec![Vec::new(); k];
+        let mut recorded_decls: Vec<DeclRecord> = Vec::new();
+        let mut replayed_items = 0usize;
+        let mut elaborated_items = 0usize;
+        let mut deferred_leaves: Vec<crate::parallel_theorems::DeferredLeafTheorem> = Vec::new();
+        let mut loop_res: Result<(), (usize, ElabError)> = Ok(());
+
+        let drive_items: Vec<ItemId> = match targets {
+            DemandTargets::All => (0..k)
+                .flat_map(|mod_idx| {
+                    (0..files[mod_idx].items.len())
+                        .map(move |item_idx| ItemId { module_idx: mod_idx, item_idx })
+                })
+                .collect(),
+            DemandTargets::Modules(req) => req
+                .iter()
+                .flat_map(|&mod_idx| {
+                    (0..files[mod_idx].items.len())
+                        .map(move |item_idx| ItemId { module_idx: mod_idx, item_idx })
+                })
+                .collect(),
+            DemandTargets::Items(req_items) => req_items
+                .iter()
+                .filter_map(|&(mod_idx, orig_idx)| {
+                    let expanded = *orig_to_expanded.get(mod_idx)?.get(orig_idx)?;
+                    Some(ItemId { module_idx: mod_idx, item_idx: expanded })
+                })
+                .collect(),
+        };
+
+        for id in drive_items {
+            if let Err(e) = self.elab_item_demand_multi(
+                id,
+                &canon_names,
+                &files,
+                modules,
+                &scopes,
+                &plans,
+                &container_decls_per_mod,
+                &lint_sources,
+                &reexporters_of,
+                &demand_ctx,
+                &mut provider,
+                capture_records,
+                &mut recorded_decls,
+                &mut replayed_items,
+                &mut elaborated_items,
+                &mut per_mod_warnings,
+                &mut deferred_leaves,
+                deferred_failed,
+            ) {
+                loop_res = Err(e);
+                break;
+            }
+            if self.pass.kernel_pool.poll_failed() {
+                break;
+            }
+        }
+
+        self.pass.demand = prev_demand;
+        self.policy.lint_profile = prev_profile;
+        self.pass.container_decls.borrow_mut().clear();
+
+        if !deferred_leaves.is_empty() && !self.pass.kernel_pool.poll_failed() {
+            let cfg = crate::parallel_theorems::WorkerConfig::capture(
+                self,
+                std::sync::Arc::clone(&demand_ctx.index),
+            );
+            let items: Vec<&Item> = deferred_leaves
+                .iter()
+                .map(|j| &files[j.mod_idx].items[j.item_idx])
+                .collect();
+            let lint_srcs: Vec<&lint::Source<'_>> = deferred_leaves
+                .iter()
+                .map(|j| &lint_sources[j.mod_idx])
+                .collect();
+            let frozen_world = heather_kernel::rc::Rc::clone(&self.committed);
+            let outcomes = crate::parallel_theorems::run_leaf_theorems_parallel(
+                &frozen_world,
+                &deferred_leaves,
+                &items,
+                &lint_srcs,
+                &cfg,
+                self.theorem_workers(),
+            );
+            drop(frozen_world);
+            for (job, outcome) in deferred_leaves.iter().zip(&outcomes) {
+                match &outcome.status {
+                    crate::parallel_theorems::LeafTheoremStatus::Ok { .. } => {}
+                    crate::parallel_theorems::LeafTheoremStatus::Failed(e) => {
+                        let _ = self.join_kernel_gate();
+                        self.names.finish_layer();
+                        if capture_records {
+                            *self.pass.module_journal.borrow_mut() = prev_journal;
+                        }
+                        *deferred_failed = true;
+                        return Err((job.mod_idx, e.clone()));
+                    }
+                    crate::parallel_theorems::LeafTheoremStatus::NeedsSerialFallback => {
+                        let _ = self.join_kernel_gate();
+                        self.names.finish_layer();
+                        if capture_records {
+                            *self.pass.module_journal.borrow_mut() = prev_journal;
+                        }
+                        *deferred_failed = true;
+                        return Err((
+                            job.mod_idx,
+                            ElabError::Elab {
+                                msg: "internal: replaying deferred leaf theorem serially".into(),
+                                span: job.span,
+                            },
+                        ));
+                    }
+                    crate::parallel_theorems::LeafTheoremStatus::Panicked => {
+                        let _ = self.join_kernel_gate();
+                        self.names.finish_layer();
+                        if capture_records {
+                            *self.pass.module_journal.borrow_mut() = prev_journal;
+                        }
+                        *deferred_failed = true;
+                        return Err((
+                            job.mod_idx,
+                            ElabError::Elab {
+                                msg: format!(
+                                    "internal: leaf theorem worker panicked while checking `{}`",
+                                    job.name
+                                ),
+                                span: job.span,
+                            },
+                        ));
+                    }
+                }
+            }
+            if loop_res.is_ok() {
+                crate::parallel_theorems::commit_cyclic_outcomes(
+                    self,
+                    &deferred_leaves,
+                    outcomes,
+                    &mut per_mod_warnings,
+                    &mut recorded_decls,
+                );
+            }
+        }
+
+        self.names.finish_layer();
+        if let Err(e) = loop_res {
+            if capture_records {
+                *self.pass.module_journal.borrow_mut() = prev_journal;
+            }
+            return Err(e);
+        }
+
+        if let Some(e) = self.join_kernel_gate() {
+            if capture_records {
+                *self.pass.module_journal.borrow_mut() = prev_journal;
+            }
+            *deferred_failed = true;
+            return Err((0, e));
+        }
+
+        if capture_records {
+            let finished = self.pass.module_journal.borrow_mut().take();
+            *self.pass.module_journal.borrow_mut() = prev_journal;
+            if let Some(journal) = finished {
+                for (queued_at, unsealed) in journal.deferred_unseals {
+                    if let Some(rec) = recorded_decls.iter_mut().find(|r| {
+                        queued_at >= r.base_psi_len
+                            && queued_at < r.base_psi_len + r.extension.len()
+                    }) {
+                        let mut changed = false;
+                        for pos in unsealed {
+                            if pos < rec.base_psi_len
+                                && let Some(proof) = self.psi.sealed_kept(pos)
+                                && !rec.opened_deps.iter().any(|(p, _)| *p == pos)
+                            {
+                                rec.opened_deps.push((pos, heather_kernel::rc::Rc::clone(proof)));
+                                changed = true;
+                            }
+                        }
+                        if changed {
+                            rec.opened_deps.sort_by_key(|(p, _)| *p);
+                            rec.dep_positions = crate::module_relocate::collect_decl_dep_positions(
+                                rec.base_psi_len,
+                                &rec.extension,
+                                &rec.sealed,
+                                &rec.opened_deps,
+                                &rec.glued_deps,
+                                &rec.events,
+                            );
+                        }
+                    }
+                }
+                for (queued_at, glued) in journal.deferred_glued {
+                    if let Some(rec) = recorded_decls.iter_mut().find(|r| {
+                        queued_at >= r.base_psi_len
+                            && queued_at < r.base_psi_len + r.extension.len()
+                    }) {
+                        let mut changed = false;
+                        for pos in glued {
+                            if pos < rec.base_psi_len && !rec.glued_deps.contains(&pos) {
+                                rec.glued_deps.push(pos);
+                                changed = true;
+                            }
+                        }
+                        if changed {
+                            rec.glued_deps.sort_unstable();
+                            rec.glued_deps.dedup();
+                            rec.dep_positions = crate::module_relocate::collect_decl_dep_positions(
+                                rec.base_psi_len,
+                                &rec.extension,
+                                &rec.sealed,
+                                &rec.opened_deps,
+                                &rec.glued_deps,
+                                &rec.events,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut reexport_aliases: Vec<(String, String, String)> = Vec::new();
+        for reexps in reexporters_of.values() {
+            for (facade_idx, origin_mod, sym_name) in reexps {
+                reexport_aliases.push((
+                    canon_names[*facade_idx].clone(),
+                    origin_mod.clone(),
+                    sym_name.clone(),
+                ));
+            }
+        }
+        reexport_aliases.sort();
+        reexport_aliases.dedup();
+
+        Ok(CyclicElabOutcome {
+            warnings: per_mod_warnings,
+            scopes,
+            reexport_aliases,
+            records: recorded_decls,
+            replayed_items,
+            elaborated_items,
+        })
+    }
+
+    fn build_scc_scope(
+        &self,
+        mod_idx: usize,
+        module: &str,
+        file: &heather_syntax::File,
+        written_paths: &[String],
+        scc_by_name: &BTreeMap<String, usize>,
+        demand_index: &crate::demand_index::DemandIndex,
+    ) -> R<Scope> {
+        let mut scope = Scope::new(module);
+        scope.pkg_private = file.pkg_private;
+        let mut written: Vec<(String, bool)> = Vec::new();
+        let mut written_tactics: Vec<String> = Vec::new();
+        let mut globbed: Vec<(String, String)> = Vec::new();
+        let mut clashed: Vec<String> = Vec::new();
+
+        for item in &file.items {
+            let Item::Import(imp) = item else { continue };
+            let imp_module = crate::names::resolve_relative_module_name(module, &imp.module)
+                .map_err(|msg| ElabError::Elab { msg, span: imp.module_span })?;
+            if imp_module == module {
+                return err(
+                    format!("a module cannot import itself (`{}`)", surface_module_name(module)),
+                    imp.span,
+                );
+            }
+            let in_scc = scc_by_name.contains_key(&imp_module);
+            if imp_module != PRELUDE_MODULE && !in_scc && !self.names.has_module(&imp_module) {
+                return err(
+                    format!(
+                        "unknown module `{}`: it is not in this run's import closure",
+                        imp.module
+                    ),
+                    imp.module_span,
+                );
+            }
+            let target_pkg_priv = if let Some(&tidx) = scc_by_name.get(&imp_module) {
+                demand_index.modules[tidx].pkg_private
+            } else {
+                self.names.is_pkg_private_module(&imp_module)
+            };
+            if target_pkg_priv
+                && crate::names::package_of(&imp_module) != crate::names::package_of(module)
+            {
+                return err(
+                    crate::names::pkg_module_msg(&imp_module, module),
+                    imp.module_span,
+                );
+            }
+            if imp.tactic {
+                if imp_module == PRELUDE_MODULE || imp_module == COMMON_MODULE {
+                    return err(
+                        format!(
+                            "`{}` is every module's already: a tactic-only import of it adds nothing",
+                            imp.module
+                        ),
+                        imp.span,
+                    );
+                }
+                if file.items.iter().any(|i| {
+                    matches!(i, Item::Import(o) if !o.tactic
+                        && crate::names::resolve_relative_module_name(module, &o.module).ok().as_deref()
+                            == Some(imp_module.as_str()))
+                }) {
+                    return err(
+                        format!(
+                            "`{}` is imported both for tactics and as an ordinary import: keep one",
+                            imp.module
+                        ),
+                        imp.span,
+                    );
+                }
+                if written_tactics.contains(&imp_module) {
+                    return err(format!("`{}` is imported twice", imp.module), imp.span);
+                }
+                written_tactics.push(imp_module.clone());
+                if !scope.tactics.contains(&imp_module) {
+                    scope.tactics.push(imp_module);
+                }
+                continue;
+            }
+            if written.iter().any(|(m, r)| *m == imp_module && *r == imp.reexport) {
+                return err(format!("`{}` is imported twice", imp.module), imp.span);
+            }
+            written.push((imp_module.clone(), imp.reexport));
+            if let Some((alias_name, alias_span)) = &imp.alias
+                && let Some(other) = scope
+                    .imports
+                    .iter()
+                    .find(|i| i.module != imp_module && i.alias.as_deref() == Some(alias_name.as_str()))
+            {
+                return err(
+                    format!(
+                        "qualifier alias `{alias_name}` is bound by two imports (`{}` and `{}`)",
+                        surface_module_name(&other.module),
+                        imp.module
+                    ),
+                    *alias_span,
+                );
+            }
+
+            let mut exported = Vec::new();
+            if !in_scc {
+                // Target is an already-committed external module: validate and
+                // collect its re-exports immediately (same rules as `enter_module`).
+                let whole: Vec<(String, Span)> = if imp.whole {
+                    self.names
+                        .visible_from(&imp_module)
+                        .into_iter()
+                        .filter(|n| !n.contains('#') && self.access_refusal(n).is_none())
+                        .map(|n| (n, imp.module_span))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                for (n, nspan) in imp.listed.iter().chain(&whole) {
+                    if imp.reexport
+                        && let Some(why) = self.access_refusal(n)
+                    {
+                        return err(why, *nspan);
+                    }
+                    if !self.names.declares(&imp_module, n) {
+                        return err(format!("`{}` declares no `{n}`", imp.module), *nspan);
+                    }
+                    if let Some((origin, vis)) = self.names.visibility_in(&imp_module, n) {
+                        if imp.reexport && vis != heather_syntax::Visibility::Public {
+                            let kw = vis.keyword().unwrap_or("priv");
+                            return err(
+                                format!(
+                                    "cannot export `{n}` from `{}`: it is `{kw}`-private in `{}` \
+                                     (remove `{kw}` to make it part of the public API)",
+                                    imp.module,
+                                    surface_module_name(origin),
+                                ),
+                                *nspan,
+                            );
+                        }
+                        if !imp.reexport && !crate::names::vis_allows(vis, origin, module) {
+                            return err(
+                                crate::names::inaccessible_msg(n, origin, vis, module),
+                                *nspan,
+                            );
+                        }
+                    }
+                    if let Some(other) = scope
+                        .imports
+                        .iter()
+                        .find(|i| {
+                            i.module != imp_module
+                                && i.listed.iter().any(|l| l == n)
+                                && self.names.origin(&i.module, n) != self.names.origin(&imp_module, n)
+                        })
+                        .map(|i| surface_module_name(&i.module))
+                    {
+                        if imp.whole {
+                            continue;
+                        }
+                        return err(
+                            format!(
+                                "`{n}` is listed by two imports (`{other}` and `{}`): a listed \
+                                 name is a standing choice, so only one import may claim it",
+                                imp.module
+                            ),
+                            *nspan,
+                        );
+                    }
+                    if imp.reexport {
+                        exported.push(n.clone());
+                        if let Some(origin) = self.names.origin(&imp_module, n)
+                            && let Some(ind) = self.types.inductive(&qkey(origin, n))
+                        {
+                            for ctor in &ind.ctors {
+                                if self.names.declares(&imp_module, &ctor.name)
+                                    && !exported.contains(&ctor.name)
+                                {
+                                    exported.push(ctor.name.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+                let mut kept = Vec::new();
+                'names: for name in exported {
+                    let origin = self.names.origin(&imp_module, &name);
+                    if demand_index.modules[mod_idx].local.contains_key(&name) {
+                        if imp.whole {
+                            continue;
+                        }
+                        return err(
+                            format!(
+                                "reexport `{name}` conflicts with a declaration in `{}`",
+                                surface_module_name(module)
+                            ),
+                            imp.span,
+                        );
+                    }
+                    if imp.whole && clashed.contains(&name) {
+                        continue;
+                    }
+                    for previous in scope.imports.iter_mut() {
+                        if !previous.exported.contains(&name)
+                            || self.names.origin(&previous.module, &name) == origin
+                        {
+                            continue;
+                        }
+                        let previous_glob =
+                            globbed.iter().any(|(m, n)| *m == previous.module && *n == name);
+                        match (imp.whole, previous_glob) {
+                            (false, false) => {
+                                return err(
+                                    format!(
+                                        "reexport `{name}` conflicts between `{}` and `{}`",
+                                        surface_module_name(&previous.module),
+                                        imp.module
+                                    ),
+                                    imp.span,
+                                );
+                            }
+                            (true, false) => continue 'names,
+                            (false, true) => previous.exported.retain(|n| *n != name),
+                            (true, true) => {
+                                previous.exported.retain(|n| *n != name);
+                                clashed.push(name.clone());
+                                continue 'names;
+                            }
+                        }
+                    }
+                    if imp.whole {
+                        globbed.push((imp_module.clone(), name.clone()));
+                    }
+                    kept.push(name);
+                }
+                exported = kept;
+            } else if imp.reexport && !imp.whole {
+                // Explicit in-SCC re-export: check access refusal and conflict
+                // with own local declaration; aliases publish when origins commit.
+                for (n, nspan) in &imp.listed {
+                    if let Some(why) = self.access_refusal(n) {
+                        return err(why, *nspan);
+                    }
+                    if demand_index.modules[mod_idx].local.contains_key(n) {
+                        return err(
+                            format!(
+                                "reexport `{n}` conflicts with a declaration in `{}`",
+                                surface_module_name(module)
+                            ),
+                            imp.span,
+                        );
+                    }
+                }
+            }
+
+            let listed: Vec<String> = imp.listed.iter().map(|(n, _)| n.clone()).collect();
+            let alias = imp.alias.as_ref().map(|(a, _)| a.clone());
+            match scope.imports.iter_mut().find(|i| i.module == imp_module) {
+                Some(existing) => {
+                    if alias.is_some() {
+                        existing.alias = alias;
+                    }
+                    existing.listed.extend(listed);
+                    existing.exported.extend(exported);
+                    existing.hide_instances |= imp.hidden_registries.instances;
+                    for cls in &imp.hidden_registries.hidden_classes {
+                        if !existing.hide_instance_classes.contains(cls) {
+                            existing.hide_instance_classes.push(cls.clone());
+                        }
+                    }
+                    existing.hide_designations |= imp.hidden_registries.designations;
+                    existing.hide_evidence |= imp.hidden_registries.evidence;
+                }
+                None => scope.imports.push(ImportSpec {
+                    module: imp_module,
+                    alias,
+                    listed,
+                    exported,
+                    hide_instances: imp.hidden_registries.instances,
+                    hide_instance_classes: imp.hidden_registries.hidden_classes.clone(),
+                    hide_designations: imp.hidden_registries.designations,
+                    hide_evidence: imp.hidden_registries.evidence,
+                }),
+            }
+        }
+
+        if module != COMMON_MODULE
+            && (self.names.has_module(COMMON_MODULE) || scc_by_name.contains_key(COMMON_MODULE))
+            && scope.imports.iter().all(|i| i.module != COMMON_MODULE)
+        {
+            scope.imports.push(ImportSpec {
+                module: COMMON_MODULE.to_string(),
+                alias: None,
+                listed: Vec::new(),
+                exported: Vec::new(),
+                hide_instances: false,
+                hide_instance_classes: Vec::new(),
+                hide_designations: false,
+                hide_evidence: false,
+            });
+        }
+        scope.paths.extend(written_paths.iter().cloned());
+        Ok(scope)
+    }
+
+    /// Propagate already-committed visibility aliases (from external modules or
+    /// `Generate`/`Prefixed` items) across in-SCC `export import` / `export M::{…}`
+    /// edges to a least fixpoint.
+    fn propagate_scc_reexports(
+        &mut self,
+        canon_names: &[String],
+        demand_index: &crate::demand_index::DemandIndex,
+    ) {
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (mod_idx, facade_name) in canon_names.iter().enumerate() {
+                for imp in &demand_index.modules[mod_idx].imports {
+                    if !imp.reexport {
+                        continue;
+                    }
+                    let src_name = &canon_names[imp.target];
+                    let candidates: Vec<String> = if imp.whole {
+                        self.names
+                            .visible_from(src_name)
+                            .into_iter()
+                            .filter(|n| {
+                                !n.contains('#')
+                                    && self.access_refusal(n).is_none()
+                                    && !demand_index.modules[mod_idx].local.contains_key(n)
+                            })
+                            .collect()
+                    } else {
+                        imp.listed.iter().map(|(n, _)| n.clone()).collect()
+                    };
+                    for name in candidates {
+                        let Some((origin, vis)) = self.names.visibility_in(src_name, &name) else {
+                            continue;
+                        };
+                        if vis != heather_syntax::Visibility::Public {
+                            continue;
+                        }
+                        if self.names.declares(facade_name, &name) {
+                            continue;
+                        }
+                        let origin = origin.to_string();
+                        self.names.publish_reexport_alias(facade_name, &origin, &name);
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn elab_item_demand_multi(
+        &mut self,
+        id: crate::demand_index::ItemId,
+        canon_names: &[String],
+        files: &[heather_syntax::File],
+        modules: &[(&str, &str, LintProfile)],
+        scopes: &[Scope],
+        plans: &[ItemPlan],
+        container_decls_per_mod: &[Vec<(String, bool, usize)>],
+        lint_sources: &[lint::Source<'_>],
+        reexporters_of: &BTreeMap<crate::demand_index::ItemId, Vec<(usize, String, String)>>,
+        demand_ctx: &crate::demand::DemandContext,
+        provider: &mut Option<&mut dyn crate::decl_record::DeclReplayProvider>,
+        capture_records: bool,
+        recorded_decls: &mut Vec<crate::decl_record::DeclRecord>,
+        replayed_items: &mut usize,
+        elaborated_items: &mut usize,
+        per_mod_warnings: &mut [Vec<Warning>],
+        deferred_leaves: &mut Vec<crate::parallel_theorems::DeferredLeafTheorem>,
+        deferred_failed: &mut bool,
+    ) -> Result<(), (usize, ElabError)> {
+        use crate::decl_record::DeclRecord;
+        use crate::demand::{DemandNeed, ItemStatus};
+        use crate::demand_index::ItemId;
+
+        let mod_idx = id.module_idx;
+        let idx = id.item_idx;
+        let file = &files[mod_idx];
+        let plan = &plans[mod_idx];
+
+        let (rep, members): (usize, Vec<ItemId>) = match plan.in_group.get(&idx) {
+            Some(&g) => (
+                plan.groups[g][0],
+                plan.groups[g]
+                    .iter()
+                    .map(|&k| ItemId { module_idx: mod_idx, item_idx: k })
+                    .collect(),
+            ),
+            None => (idx, vec![ItemId { module_idx: mod_idx, item_idx: idx }]),
+        };
+        let rep_id = ItemId { module_idx: mod_idx, item_idx: rep };
+        match demand_ctx.status(rep_id) {
+            ItemStatus::Committed | ItemStatus::Poisoned => return Ok(()),
+            ItemStatus::Active(_) => {
+                return Err((
+                    mod_idx,
+                    demand_ctx.format_cycle(rep_id, lint::item_span(&file.items[rep])),
+                ));
+            }
+            ItemStatus::Unvisited => {}
+        }
+
+        let item = &file.items[rep];
+        if self.policy.interrupted() {
+            return Err((
+                mod_idx,
+                ElabError::Elab {
+                    msg: "the check was interrupted".into(),
+                    span: lint::item_span(item),
+                },
+            ));
+        }
+
+        let name = item_timing_name(item);
+        let span = lint::item_span(item);
+        let label = format!("{}::{}", surface_module_name(&canon_names[mod_idx]), name);
+        let item_slice_src = (capture_records || provider.is_some())
+            .then(|| slice_source(file, modules[mod_idx].1, rep, plan));
+
+        let needs_checkpoint = plan.in_group.contains_key(&rep)
+            || !matches!(
+                item,
+                Item::Decl(d)
+                    if d.decreases.is_none()
+                        && d.partial.is_none()
+                        && !d.is_meta
+                        && !crate::loops::has_loop(d)
+            );
+
+        demand_ctx.push_active(&members, label, span);
+        loop {
+            // Switch active elaborator state to `mod_idx` before each attempt.
+            self.names.switch_scope(scopes[mod_idx].clone());
+            *self.pass.container_decls.borrow_mut() = container_decls_per_mod[mod_idx].clone();
+            self.policy.lint_profile = modules[mod_idx].2;
+            if !self.interfaces.is_empty() {
+                self.refresh_delta_psi();
+            }
+
+            // Fast path: try replaying a cached `DeclRecord` for this item once
+            // all of its referenced upstream bindings are present in Ψ with
+            // matching content hashes (also fires on retry after a cross-file
+            // demand commits its dependencies!).
+            if let (Some(prov), Some(src_key)) = (provider.as_deref_mut(), item_slice_src.as_deref())
+                && let Some((cached, dep_map)) = prov.lookup(self, &canon_names[mod_idx], src_key)
+            {
+                let psi_mark = self.psi.bindings.len();
+                let ev_mark = self
+                    .pass
+                    .module_journal
+                    .borrow()
+                    .as_ref()
+                    .map_or(0, |j| j.events.len());
+                let replay_res = self.replay_decl_record(&cached, span.start, &mut |a| {
+                    dep_map.get(&a).copied()
+                });
+                if let Ok(replayed_warns) = replay_res {
+                    per_mod_warnings[mod_idx].extend(replayed_warns.clone());
+                    *replayed_items += 1;
+                    if capture_records {
+                        let extension: Vec<_> = (psi_mark..self.psi.bindings.len())
+                            .map(|p| self.psi.bindings[p].clone())
+                            .collect();
+                        let sealed: Vec<_> = (psi_mark..self.psi.bindings.len())
+                            .filter_map(|p| {
+                                self.psi
+                                    .sealed_kept(p)
+                                    .map(|s| (p - psi_mark, heather_kernel::rc::Rc::clone(s)))
+                            })
+                            .collect();
+                        let opened_deps: Vec<_> = cached
+                            .opened_deps
+                            .iter()
+                            .filter_map(|(old_a, _)| {
+                                let new_a = dep_map.get(old_a).copied()?;
+                                let proof = self.psi.sealed_kept(new_a)?;
+                                Some((new_a, heather_kernel::rc::Rc::clone(proof)))
+                            })
+                            .collect();
+                        let glued_deps: Vec<_> = cached
+                            .glued_deps
+                            .iter()
+                            .filter_map(|old_a| dep_map.get(old_a).copied())
+                            .collect();
+                        let events = self
+                            .pass
+                            .module_journal
+                            .borrow()
+                            .as_ref()
+                            .map(|j| j.events[ev_mark..].to_vec())
+                            .unwrap_or_default();
+                        let static_fp =
+                            self.item_static_fingerprint(&canon_names[mod_idx], src_key);
+                        recorded_decls.push(DeclRecord::capture(
+                            canon_names[mod_idx].clone(),
+                            name.clone(),
+                            src_key.to_string(),
+                            span.start,
+                            psi_mark,
+                            extension,
+                            sealed,
+                            opened_deps,
+                            glued_deps,
+                            events,
+                            static_fp,
+                            replayed_warns,
+                        ));
+                    }
+                    for &member_id in &members {
+                        if let Some(reexps) = reexporters_of.get(&member_id) {
+                            for (facade_idx, origin_mod, sym_name) in reexps {
+                                self.names.publish_reexport_alias(
+                                    &canon_names[*facade_idx],
+                                    origin_mod,
+                                    sym_name,
+                                );
+                            }
+                        }
+                    }
+                    if matches!(
+                        item,
+                        Item::Generate(_) | Item::Prefixed(_) | Item::PrefixedRecord(_)
+                    ) {
+                        self.propagate_scc_reexports(canon_names, &demand_ctx.index);
+                    }
+                    demand_ctx.pop_active(&members, ItemStatus::Committed);
+                    return Ok(());
+                }
+            }
+
+            demand_ctx.take_pending();
+            self.memos.omega_memo.borrow_mut().clear();
+            let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
+            let simple_marks = (!needs_checkpoint).then(|| {
+                (
+                    self.pass.warnings.borrow().len(),
+                    self.pass.omega_reports.borrow().len(),
+                    self.pass.omega_failure_reports.borrow().len(),
+                    crate::stats::rows_mark(),
+                )
+            });
+            let _item_scope = stats::scope(stats::ScopeKind::Item, &canon_names[mod_idx], &name);
+            #[cfg(feature = "value-metrics")]
+            if let Some(metrics) = &self.policy.value_metrics {
+                metrics.set_current_item(Some(std::sync::Arc::from(name.as_str())));
+            }
+            let warn_mark = self.pass.warnings.borrow().len();
+            let omega_mark = self.pass.omega_reports.borrow().len();
+            let psi_mark = self.psi.bindings.len();
+            let ev_mark = self
+                .pass
+                .module_journal
+                .borrow()
+                .as_ref()
+                .map_or(0, |j| j.events.len());
+            let unsealing = capture_records.then(heather_kernel::unseal::Recording::start);
+            let gluing = capture_records.then(heather_kernel::withheld::Recording::start);
+            let mut deferred_outcome = None;
+            if crate::parallel_theorems::can_defer_leaf_theorems(self)
+                && crate::parallel_theorems::is_leaf_theorem_item(item, rep, plan)
+                && let Item::Decl(decl) = item
+                && !crate::parallel_theorems::body_mentions_unvisited_item(
+                    demand_ctx,
+                    &canon_names[mod_idx],
+                    decl,
+                )
+            {
+                self.pass.container_at.set(rep);
+                match crate::parallel_theorems::ParallelTheoremsMut(self).try_defer_leaf_theorem(
+                    deferred_leaves.len(),
+                    mod_idx,
+                    &canon_names[mod_idx],
+                    rep,
+                    item,
+                    decl,
+                    demand_ctx,
+                    per_mod_warnings[mod_idx].len(),
+                ) {
+                    crate::parallel_theorems::StmtDeferOutcome::Deferred(mut job) => {
+                        #[cfg(feature = "value-metrics")]
+                        if let Some(metrics) = &self.policy.value_metrics {
+                            metrics.set_current_item(None);
+                        }
+                        drop(_item_scope);
+                        *elaborated_items += 1;
+                        if capture_records {
+                            let unsealed = unsealing.map(|u| u.finish()).unwrap_or_default();
+                            let glued_deps = gluing.map(|g| g.finish()).unwrap_or_default();
+                            let extension: Vec<_> = (psi_mark..self.psi.bindings.len())
+                                .map(|p| self.psi.bindings[p].clone())
+                                .collect();
+                            let sealed: Vec<_> = (psi_mark..self.psi.bindings.len())
+                                .filter_map(|p| {
+                                    self.psi
+                                        .sealed_kept(p)
+                                        .map(|s| (p - psi_mark, heather_kernel::rc::Rc::clone(s)))
+                                })
+                                .collect();
+                            let opened_deps: Vec<_> = unsealed
+                                .into_iter()
+                                .filter(|&p| p < psi_mark)
+                                .filter_map(|p| {
+                                    self.psi
+                                        .sealed_kept(p)
+                                        .map(|s| (p, heather_kernel::rc::Rc::clone(s)))
+                                })
+                                .collect();
+                            let events = self
+                                .pass
+                                .module_journal
+                                .borrow()
+                                .as_ref()
+                                .map(|j| j.events[ev_mark..].to_vec())
+                                .unwrap_or_default();
+                            let src_key = item_slice_src.clone().unwrap_or_default();
+                            let static_fp =
+                                self.item_static_fingerprint(&canon_names[mod_idx], &src_key);
+                            job.record_idx = Some(recorded_decls.len());
+                            recorded_decls.push(DeclRecord::capture(
+                                canon_names[mod_idx].clone(),
+                                name.clone(),
+                                src_key,
+                                span.start,
+                                psi_mark,
+                                extension,
+                                sealed,
+                                opened_deps,
+                                glued_deps,
+                                events,
+                                static_fp,
+                                Vec::new(),
+                            ));
+                        } else {
+                            if let Some(u) = unsealing {
+                                let _ = u.finish();
+                            }
+                            if let Some(g) = gluing {
+                                let _ = g.finish();
+                            }
+                        }
+                        for &member_id in &members {
+                            if let Some(reexps) = reexporters_of.get(&member_id) {
+                                for (facade_idx, origin_mod, sym_name) in reexps {
+                                    self.names.publish_reexport_alias(
+                                        &canon_names[*facade_idx],
+                                        origin_mod,
+                                        sym_name,
+                                    );
+                                }
+                            }
+                        }
+                        deferred_leaves.push(job);
+                        demand_ctx.pop_active(&members, ItemStatus::Committed);
+                        return Ok(());
+                    }
+                    crate::parallel_theorems::StmtDeferOutcome::NotDeferrable => {}
+                    crate::parallel_theorems::StmtDeferOutcome::PendingDemand => {
+                        deferred_outcome = Some(err("internal: pending demand", span));
+                    }
+                    crate::parallel_theorems::StmtDeferOutcome::Failed(e) => {
+                        deferred_outcome = Some(Err(e));
+                    }
+                }
+            }
+            let r = match deferred_outcome {
+                Some(r) => r,
+                None => self.elab_item_at(file, rep, item, plan),
+            };
+            if r.is_ok() && !demand_ctx.has_pending() {
+                ResolutionMut(self).mint_pending();
+            }
+            #[cfg(feature = "value-metrics")]
+            if let Some(metrics) = &self.policy.value_metrics {
+                metrics.set_current_item(None);
+            }
+            drop(_item_scope);
+
+            if let Some(need) = demand_ctx.take_pending() {
+                if !self.pass.kernel_pool.is_inline()
+                    && let Some(e) = self.join_kernel_gate()
+                {
+                    *deferred_failed = true;
+                    demand_ctx.pop_active(&members, ItemStatus::Poisoned);
+                    return Err((mod_idx, e));
+                }
+                if let Some(cp) = checkpoint {
+                    self.restore_demand_attempt(cp);
+                } else if let Some((w, o, of, rows)) = simple_marks {
+                    self.pass.warnings.borrow_mut().truncate(w);
+                    self.pass.omega_reports.borrow_mut().truncate(o);
+                    self.pass.omega_failure_reports.borrow_mut().truncate(of);
+                    self.pass.pending_derived.borrow_mut().clear();
+                    self.attempt = crate::attempt::DeclAttempt::default();
+                    self.scope = crate::lifetimes::DynamicScope::default();
+                    crate::stats::truncate_rows(rows);
+                }
+                match need {
+                    DemandNeed::Items(targets) => {
+                        for target in targets {
+                            if let Err(e) = self.elab_item_demand_multi(
+                                target,
+                                canon_names,
+                                files,
+                                modules,
+                                scopes,
+                                plans,
+                                container_decls_per_mod,
+                                lint_sources,
+                                reexporters_of,
+                                demand_ctx,
+                                provider,
+                                capture_records,
+                                recorded_decls,
+                                replayed_items,
+                                elaborated_items,
+                                per_mod_warnings,
+                                deferred_leaves,
+                                deferred_failed,
+                            ) {
+                                demand_ctx.pop_active(&members, ItemStatus::Poisoned);
+                                return Err(e);
+                            }
+                        }
+                        continue;
+                    }
+                    DemandNeed::Cycle { target, span: cyc_span } => {
+                        let e = demand_ctx.format_cycle(target, cyc_span);
+                        demand_ctx.pop_active(&members, ItemStatus::Poisoned);
+                        return Err((mod_idx, e));
+                    }
+                }
+            }
+
+            if let Err(e) = r {
+                self.pass.pending_derived.borrow_mut().clear();
+                self.pass.warnings.borrow_mut().truncate(warn_mark);
+                self.pass.omega_reports.borrow_mut().truncate(omega_mark);
+                demand_ctx.pop_active(&members, ItemStatus::Poisoned);
+                if let Some(g) = self.policy.gate.as_ref() {
+                    g.abandon(&self.psi);
+                }
+                if self.join_kernel_gate().is_some() {
+                    *deferred_failed = true;
+                }
+                return Err((mod_idx, e));
+            }
+
+            stats::timed(stats::Timer::Lint, || {
+                NameLookup(self).run_source_lints(item, &lint_sources[mod_idx], warn_mark)
+            });
+            let new_warns: Vec<Warning> =
+                self.pass.warnings.borrow_mut().drain(warn_mark..).collect();
+            per_mod_warnings[mod_idx].extend(new_warns.clone());
+            *elaborated_items += 1;
+
+            if capture_records {
+                let unsealed = unsealing.map(|u| u.finish()).unwrap_or_default();
+                let glued_deps = gluing.map(|g| g.finish()).unwrap_or_default();
+                let extension: Vec<_> = (psi_mark..self.psi.bindings.len())
+                            .map(|p| self.psi.bindings[p].clone())
+                            .collect();
+                let sealed: Vec<_> = (psi_mark..self.psi.bindings.len())
+                    .filter_map(|p| {
+                        self.psi
+                            .sealed_kept(p)
+                            .map(|s| (p - psi_mark, heather_kernel::rc::Rc::clone(s)))
+                    })
+                    .collect();
+                let opened_deps: Vec<_> = unsealed
+                    .into_iter()
+                    .filter(|&p| p < psi_mark)
+                    .filter_map(|p| {
+                        self.psi
+                            .sealed_kept(p)
+                            .map(|s| (p, heather_kernel::rc::Rc::clone(s)))
+                    })
+                    .collect();
+                let events = self
+                    .pass
+                    .module_journal
+                    .borrow()
+                    .as_ref()
+                    .map(|j| j.events[ev_mark..].to_vec())
+                    .unwrap_or_default();
+                let src_key = item_slice_src.clone().unwrap_or_default();
+                let static_fp = self.item_static_fingerprint(&canon_names[mod_idx], &src_key);
+                recorded_decls.push(DeclRecord::capture(
+                    canon_names[mod_idx].clone(),
+                    name.clone(),
+                    src_key,
+                    span.start,
+                    psi_mark,
+                    extension,
+                    sealed,
+                    opened_deps,
+                    glued_deps,
+                    events,
+                    static_fp,
+                    new_warns,
+                ));
+            }
+
+            // Publish re-export aliases for any SCC facade that re-exports this item.
+            for &member_id in &members {
+                if let Some(reexps) = reexporters_of.get(&member_id) {
+                    for (facade_idx, origin_mod, sym_name) in reexps {
+                        self.names.publish_reexport_alias(
+                            &canon_names[*facade_idx],
+                            origin_mod,
+                            sym_name,
+                        );
+                    }
+                }
+            }
+            if matches!(
+                item,
+                Item::Generate(_) | Item::Prefixed(_) | Item::PrefixedRecord(_)
+            ) {
+                self.propagate_scc_reexports(canon_names, &demand_ctx.index);
+            }
+
+            demand_ctx.pop_active(&members, ItemStatus::Committed);
+            return Ok(());
+        }
+    }
+
     /// Set the scope for a module about to be elaborated: its own name plus
     /// its written imports, each checked for existence and for the one
     /// import-time error the regime has (two lists claiming one name).
     fn enter_module(&mut self, module: &str, file: &heather_syntax::File, src: &str) -> R<()> {
+        let module_canon = canonical_module_name(module);
+        let module = module_canon.as_str();
         // Re-entering a module is *not* an error here, and it is **additive**:
         // a caller that feeds one accumulator two chunks of the same module
         // (every test that calls `check_source` twice, and every REPL-shaped
@@ -300,21 +2140,24 @@ impl ModulePassMut<'_> {
             .module_scope(module)
             .cloned()
             .unwrap_or_else(|| Scope::new(module));
-        let mut written: Vec<(&str, bool)> = Vec::new();
-        let mut written_tactics: Vec<&str> = Vec::new();
+        scope.pkg_private |= file.pkg_private;
+        let mut written: Vec<(String, bool)> = Vec::new();
+        let mut written_tactics: Vec<String> = Vec::new();
         // §3.9: the names whole-module exports (`export import m;`) gave, as
         // (module, name), and those two of them clashed on: a glob gives way.
         let mut globbed: Vec<(String, String)> = Vec::new();
         let mut clashed: Vec<String> = Vec::new();
         for item in &file.items {
             let Item::Import(imp) = item else { continue };
-            if imp.module == module {
+            let imp_module = crate::names::resolve_relative_module_name(module, &imp.module)
+                .map_err(|msg| ElabError::Elab { msg, span: imp.module_span })?;
+            if imp_module == module {
                 return err(
-                    format!("a module cannot import itself (`{module}`)"),
+                    format!("a module cannot import itself (`{}`)", surface_module_name(module)),
                     imp.span,
                 );
             }
-            if imp.module != PRELUDE_MODULE && !self.names.has_module(&imp.module) {
+            if imp_module != PRELUDE_MODULE && !self.names.has_module(&imp_module) {
                 return err(
                     format!(
                         "unknown module `{}`: it is not in this run's import closure",
@@ -323,39 +2166,63 @@ impl ModulePassMut<'_> {
                     imp.module_span,
                 );
             }
+            if self.names.is_pkg_private_module(&imp_module)
+                && crate::names::package_of(&imp_module) != crate::names::package_of(module)
+            {
+                return err(
+                    crate::names::pkg_module_msg(&imp_module, module),
+                    imp.module_span,
+                );
+            }
             // `import m for tactics;` (issues/tactic-only-imports.md): the
             // tactics' own, kept apart from the imports the module's
             // declarations and its importers read.
             if imp.tactic {
-                if imp.module == PRELUDE_MODULE || imp.module == COMMON_MODULE {
+                if imp_module == PRELUDE_MODULE || imp_module == COMMON_MODULE {
                     return err(format!("`{}` is every module's already: a tactic-only import of it adds nothing", imp.module), imp.span);
                 }
-                if file.items.iter().any(|i| matches!(i, Item::Import(o) if !o.tactic && o.module == imp.module)) {
+                if file.items.iter().any(|i| {
+                    matches!(i, Item::Import(o) if !o.tactic
+                        && crate::names::resolve_relative_module_name(module, &o.module).ok().as_deref()
+                            == Some(imp_module.as_str()))
+                }) {
                     return err(
                         format!("`{}` is imported both for tactics and as an ordinary import: keep one", imp.module),
                         imp.span,
                     );
                 }
-                if written_tactics.contains(&imp.module.as_str()) {
+                if written_tactics.contains(&imp_module) {
                     return err(format!("`{}` is imported twice", imp.module), imp.span);
                 }
-                written_tactics.push(&imp.module);
-                if !scope.tactics.contains(&imp.module) {
-                    scope.tactics.push(imp.module.clone());
+                written_tactics.push(imp_module.clone());
+                if !scope.tactics.contains(&imp_module) {
+                    scope.tactics.push(imp_module);
                 }
                 continue;
             }
             // Twice *in this file* is the error; an import repeated across
             // two chunks of one module is the same import.
-            if written.contains(&(imp.module.as_str(), imp.reexport)) {
+            if written.iter().any(|(m, r)| *m == imp_module && *r == imp.reexport) {
                 return err(format!("`{}` is imported twice", imp.module), imp.span);
             }
-            written.push((&imp.module, imp.reexport));
+            written.push((imp_module.clone(), imp.reexport));
+            if let Some((alias_name, alias_span)) = &imp.alias
+                && let Some(other) = scope.imports.iter().find(|i| i.module != imp_module && i.alias.as_deref() == Some(alias_name.as_str()))
+            {
+                return err(
+                    format!(
+                        "qualifier alias `{alias_name}` is bound by two imports (`{}` and `{}`)",
+                        surface_module_name(&other.module),
+                        imp.module
+                    ),
+                    *alias_span,
+                );
+            }
             let mut exported = Vec::new();
             // `export import m;`: every name `m` shows bare, less the
             // generated ones the access regime keeps unwritable.
             let whole: Vec<(String, Span)> = if imp.whole {
-                self.names.visible_from(&imp.module).into_iter()
+                self.names.visible_from(&imp_module).into_iter()
                     .filter(|n| !n.contains('#') && self.access_refusal(n).is_none())
                     .map(|n| (n, imp.module_span)).collect()
             } else {
@@ -365,15 +2232,35 @@ impl ModulePassMut<'_> {
                 if imp.reexport && let Some(why) = self.access_refusal(n) {
                     return err(why, *nspan);
                 }
-                if !self.names.declares(&imp.module, n) {
+                if !self.names.declares(&imp_module, n) {
                     return err(format!("`{}` declares no `{n}`", imp.module), *nspan);
+                }
+                if let Some((origin, vis)) = self.names.visibility_in(&imp_module, n) {
+                    if imp.reexport && vis != heather_syntax::Visibility::Public {
+                        let kw = vis.keyword().unwrap_or("priv");
+                        return err(
+                            format!(
+                                "cannot export `{n}` from `{}`: it is `{kw}`-private in `{}` \
+                                 (remove `{kw}` to make it part of the public API)",
+                                imp.module,
+                                surface_module_name(origin),
+                            ),
+                            *nspan,
+                        );
+                    }
+                    if !imp.reexport && !crate::names::vis_allows(vis, origin, module) {
+                        return err(
+                            crate::names::inaccessible_msg(n, origin, vis, module),
+                            *nspan,
+                        );
+                    }
                 }
                 if let Some(other) = scope
                     .imports
                     .iter()
-                    .find(|i| i.module != imp.module && i.listed.iter().any(|l| l == n)
-                        && self.names.origin(&i.module, n) != self.names.origin(&imp.module, n))
-                    .map(|i| i.module.clone())
+                    .find(|i| i.module != imp_module && i.listed.iter().any(|l| l == n)
+                        && self.names.origin(&i.module, n) != self.names.origin(&imp_module, n))
+                    .map(|i| surface_module_name(&i.module))
                 {
                     // A glob gives way to a name listed by hand.
                     if imp.whole {
@@ -395,11 +2282,11 @@ impl ModulePassMut<'_> {
                     exported.push(n.clone());
                     // Selecting a type also exposes its constructors. Methods and
                     // instances remain explicit selections (including qualified names).
-                    if let Some(origin) = self.names.origin(&imp.module, n)
+                    if let Some(origin) = self.names.origin(&imp_module, n)
                         && let Some(ind) = self.types.inductive(&qkey(origin, n))
                     {
                         for ctor in &ind.ctors {
-                            if self.names.declares(&imp.module, &ctor.name)
+                            if self.names.declares(&imp_module, &ctor.name)
                                 && !exported.contains(&ctor.name) {
                                 exported.push(ctor.name.clone());
                             }
@@ -414,12 +2301,12 @@ impl ModulePassMut<'_> {
             // clash leave the name out, still reachable qualified.
             let mut kept = Vec::new();
             'names: for name in exported {
-                let origin = self.names.origin(&imp.module, &name);
+                let origin = self.names.origin(&imp_module, &name);
                 if self.names.declares(module, &name) && self.names.origin(module, &name) != origin {
                     if imp.whole {
                         continue;
                     }
-                    return err(format!("reexport `{name}` conflicts with a declaration in `{module}`"), imp.span);
+                    return err(format!("reexport `{name}` conflicts with a declaration in `{}`", surface_module_name(module)), imp.span);
                 }
                 if imp.whole && clashed.contains(&name) {
                     continue;
@@ -431,7 +2318,7 @@ impl ModulePassMut<'_> {
                     let previous_glob = globbed.iter().any(|(m, n)| *m == previous.module && *n == name);
                     match (imp.whole, previous_glob) {
                         (false, false) => {
-                            return err(format!("reexport `{name}` conflicts between `{}` and `{}`", previous.module, imp.module), imp.span);
+                            return err(format!("reexport `{name}` conflicts between `{}` and `{}`", surface_module_name(&previous.module), imp.module), imp.span);
                         }
                         (true, false) => continue 'names,
                         (false, true) => previous.exported.retain(|n| *n != name),
@@ -443,18 +2330,38 @@ impl ModulePassMut<'_> {
                     }
                 }
                 if imp.whole {
-                    globbed.push((imp.module.clone(), name.clone()));
+                    globbed.push((imp_module.clone(), name.clone()));
                 }
                 kept.push(name);
             }
             let exported = kept;
             let listed: Vec<String> = imp.listed.iter().map(|(n, _)| n.clone()).collect();
-            match scope.imports.iter_mut().find(|i| i.module == imp.module) {
-                Some(existing) => { existing.listed.extend(listed); existing.exported.extend(exported); },
+            let alias = imp.alias.as_ref().map(|(a, _)| a.clone());
+            match scope.imports.iter_mut().find(|i| i.module == imp_module) {
+                Some(existing) => {
+                    if alias.is_some() {
+                        existing.alias = alias;
+                    }
+                    existing.listed.extend(listed);
+                    existing.exported.extend(exported);
+                    existing.hide_instances |= imp.hidden_registries.instances;
+                    for cls in &imp.hidden_registries.hidden_classes {
+                        if !existing.hide_instance_classes.contains(cls) {
+                            existing.hide_instance_classes.push(cls.clone());
+                        }
+                    }
+                    existing.hide_designations |= imp.hidden_registries.designations;
+                    existing.hide_evidence |= imp.hidden_registries.evidence;
+                }
                 None => scope.imports.push(ImportSpec {
-                    module: imp.module.clone(),
+                    module: imp_module,
+                    alias,
                     listed,
                     exported,
+                    hide_instances: imp.hidden_registries.instances,
+                    hide_instance_classes: imp.hidden_registries.hidden_classes.clone(),
+                    hide_designations: imp.hidden_registries.designations,
+                    hide_evidence: imp.hidden_registries.evidence,
                 }),
             }
         }
@@ -468,22 +2375,48 @@ impl ModulePassMut<'_> {
         {
             scope.imports.push(ImportSpec {
                 module: COMMON_MODULE.to_string(),
+                alias: None,
                 listed: Vec::new(),
                 exported: Vec::new(),
+                hide_instances: false,
+                hide_instance_classes: Vec::new(),
+                hide_designations: false,
+                hide_evidence: false,
             });
         }
-        // The modules its paths name (`fs::read`) without an import: in its
-        // closure, qualified only (docs/language/modules-design.md §3.8). A
-        // path naming no module in this world is a type's or a function's.
-        for path in heather_syntax::written_paths(src) {
-            if path != module
-                && self.names.has_module(&path)
-                && !scope.imports_module(&path)
-                // A path to a tactic-only import is read inside a `by`.
-                && !scope.tactics.contains(&path)
-                && !scope.paths.contains(&path)
-            {
-                scope.paths.push(path);
+        // The modules its paths name (`fs::read`, `regex::dfa::accepts`) without
+        // an import: in its closure, qualified only
+        // (docs/language/modules-design.md §3.8, module-paths-design.md §3).
+        // Probe prefixes longest-first so `regex::dfa::accepts` picks `regex/dfa`
+        // over `regex`, while `m::f::pos` falls back to `m`.
+        for raw_path in heather_syntax::written_paths(src) {
+            let mut candidate: &str = &raw_path;
+            loop {
+                if let Some(canon) = crate::names::resolve_relative_prefix(module, candidate) {
+                    if !candidate.contains("::")
+                        && candidate != "self"
+                        && candidate != "super"
+                        && scope.imports.iter().any(|i| i.short_qualifier() == canon)
+                    {
+                        break;
+                    }
+                    if canon != module && self.names.has_module(&canon) {
+                        if !(self.names.is_pkg_private_module(&canon)
+                            && crate::names::package_of(&canon) != crate::names::package_of(module))
+                            && !scope.imports_module(&canon)
+                            // A path to a tactic-only import is read inside a `by`.
+                            && !scope.tactics.contains(&canon)
+                            && !scope.paths.contains(&canon)
+                        {
+                            scope.paths.push(canon);
+                        }
+                        break;
+                    }
+                }
+                match candidate.rsplit_once("::") {
+                    Some((shorter, _)) => candidate = shorter,
+                    None => break,
+                }
             }
         }
         self.names.enter_scope(scope);
@@ -505,7 +2438,7 @@ impl ModulePassMut<'_> {
 
     pub(crate) fn check_module_source_inner(&mut self, module: &str, src: &str) -> Vec<ElabError> {
         let mut deferred_failed = false;
-        if self.gate_is_inline() {
+        if self.gate_is_inline() && self.theorem_workers() <= 1 {
             return self.check_module_pass(module, src, &mut deferred_failed);
         }
         self.pass.kernel_replay.clear();
@@ -543,88 +2476,86 @@ impl ModulePassMut<'_> {
         }
         DeltasMut(self).slice_enter(module);
         let plan = self.begin_container(&file);
-        let mut errs = Vec::new();
-        for (idx, item) in file.items.iter().enumerate() {
-            // A driver's interrupt (`Elaborator::set_interrupt`): no new
-            // item starts, and the one error says why the rest are missing.
+        let demand_ctx = crate::demand::DemandContext::for_file(module, &file);
+        let prev_demand = self
+            .pass
+            .demand
+            .replace(heather_kernel::rc::Rc::clone(&demand_ctx));
+        let mut out_of_order = false;
+        let mut order_seq = 0usize;
+        let mut deferred_leaves: Vec<crate::parallel_theorems::DeferredLeafTheorem> = Vec::new();
+        let mut ordered_errs: Vec<(usize, ElabError)> = Vec::new();
+        for idx in 0..file.items.len() {
             if self.policy.interrupted() {
-                errs.push(ElabError::Elab { msg: "the check was interrupted".into(), span: lint::item_span(item) });
+                ordered_errs.push((
+                    order_seq,
+                    ElabError::Elab {
+                        msg: "the check was interrupted".into(),
+                        span: lint::item_span(&file.items[idx]),
+                    },
+                ));
                 break;
             }
-            self.memos.omega_memo.borrow_mut().clear();
-            let warn_mark = self.pass.warnings.borrow().len();
-            let name = item_timing_name(item);
-            // The declaration scope, the same bracket as `elab_module_source`
-            // — `heather check` is the primary command and had none
-            // (`docs/infrastructure/instrumentation-design.md` §5) — carrying the miss
-            // sampler's item column with it
-            // (issues/conv-miss-sampler-item-attribution.md). A no-op without
-            // `value-metrics`, and free without `--timings`.
-            let item_scope = stats::scope(stats::ScopeKind::Item, module, &name);
-            #[cfg(feature = "value-metrics")]
-            if let Some(metrics) = &self.policy.value_metrics {
-                metrics.set_current_item(Some(std::sync::Arc::from(name.as_str())));
-            }
-            // A slice of the previous delta stands in for the item when its
-            // text and the prefix so far match
-            // (`docs/infrastructure/declaration-slice-replay-design.md` §4).
-            let slice_source = slice_source(&file, src, idx, &plan);
-            let slice_start = lint::item_span(item).start;
-            let slice_mark = Deltas(self).slice_begin();
-            // Every sealed proof the item opens, here or in its kernel
-            // checks, is charged to its slice (`issues/theorem-witness-unfolding.md`).
-            let unsealing = heather_kernel::unseal::Recording::start();
-            // `--only` names items that elaborate from source however exact
-            // the prefix is (`docs/infrastructure/check-only-design.md`); a group is named
-            // through any member.
-            let forced = DeltasMut(self).slice_forced(&slice_names(&file, idx, &plan));
-            // A replayed slice carries the item's warnings, source lints
-            // included: nothing is re-run over it.
-            if !forced && DeltasMut(self).try_replay_slice(idx, &slice_source, slice_start, item_is_inert(item, idx, &plan)) {
-                if let Some(mark) = slice_mark {
-                    DeltasMut(self).slice_end(mark, slice_source, slice_start, true, unsealing.finish());
-                }
-                #[cfg(feature = "value-metrics")]
-                if let Some(metrics) = &self.policy.value_metrics {
-                    metrics.set_current_item(None);
-                }
-                continue;
-            }
-            let r = self.elab_item_at(&file, idx, item, &plan);
-            #[cfg(feature = "value-metrics")]
-            if let Some(metrics) = &self.policy.value_metrics {
-                metrics.set_current_item(None);
-            }
-            drop(item_scope);
-            if r.is_err() {
-                self.pass.pending_derived.borrow_mut().clear();
-                // §4: a failed item's warnings are as speculative as the rest
-                // of it — it registers nothing, and it says nothing.
-                self.pass.warnings.borrow_mut().truncate(warn_mark);
-                DeltasMut(self).slice_failed(slice_mark, slice_source, slice_start);
-            } else {
-                ResolutionMut(self).mint_pending();
-                stats::timed(stats::Timer::Lint, || NameLookup(self).run_source_lints(item, &lint_source, warn_mark));
-                if let Some(mark) = slice_mark {
-                    DeltasMut(self).slice_elaborated();
-                    DeltasMut(self).slice_end(mark, slice_source, slice_start, false, unsealing.finish());
-                }
-            }
-            if let Err(e) = r {
-                errs.push(e);
-                // The refused declaration's gate question is dead, and the
-                // next declaration lands at the same Ψ length.
-                if let Some(g) = self.policy.gate.as_ref() {
-                    g.abandon(&self.psi);
-                }
-            }
+            self.check_item_demand(
+                module,
+                &file,
+                src,
+                idx,
+                &plan,
+                &lint_source,
+                &demand_ctx,
+                &mut out_of_order,
+                &mut order_seq,
+                &mut deferred_leaves,
+                deferred_failed,
+                &mut ordered_errs,
+            );
             // The early abort (§5.1): this pass is already doomed to be
             // replayed serially, so stop elaborating declarations for it.
             if self.pass.kernel_pool.poll_failed() {
                 break;
             }
         }
+        self.pass.demand = prev_demand;
         self.pass.container_decls.borrow_mut().clear();
+
+        if !deferred_leaves.is_empty() && !self.pass.kernel_pool.poll_failed() {
+            let cfg = crate::parallel_theorems::WorkerConfig::capture(
+                self,
+                std::sync::Arc::clone(&demand_ctx.index),
+            );
+            let items: Vec<&Item> = deferred_leaves
+                .iter()
+                .map(|j| &file.items[j.item_idx])
+                .collect();
+            let lint_srcs: Vec<&lint::Source<'_>> = vec![&lint_source; deferred_leaves.len()];
+            let frozen_world = heather_kernel::rc::Rc::clone(&self.committed);
+            let outcomes = crate::parallel_theorems::run_leaf_theorems_parallel(
+                &frozen_world,
+                &deferred_leaves,
+                &items,
+                &lint_srcs,
+                &cfg,
+                self.theorem_workers(),
+            );
+            drop(frozen_world);
+            let any_non_ok = outcomes
+                .iter()
+                .any(|o| !matches!(o.status, crate::parallel_theorems::LeafTheoremStatus::Ok { .. }));
+            if any_non_ok {
+                let _ = self.join_kernel_gate();
+                *deferred_failed = true;
+                return Vec::new();
+            }
+            crate::parallel_theorems::commit_single_file_outcomes(
+                self,
+                &deferred_leaves,
+                outcomes,
+            );
+        }
+
+        ordered_errs.sort_by_key(|(seq, _)| *seq);
+        let mut errs: Vec<ElabError> = ordered_errs.into_iter().map(|(_, e)| e).collect();
         // The join (`docs/kernel/parallel-kernel-gate-design.md` §5). This is the
         // path `check_module_delta` runs inside, so the semantic image, the
         // declaration cache and `heather check`'s verdict all sit behind it.
@@ -633,6 +2564,333 @@ impl ModulePassMut<'_> {
             errs.push(e);
         }
         errs
+    }
+
+    /// Error-collecting variant of [`Self::elab_item_demand`] for
+    /// [`Self::check_module_pass`] (`heather check` & `--expectations`).
+    #[allow(clippy::too_many_arguments)]
+    fn check_item_demand(
+        &mut self,
+        module: &str,
+        file: &heather_syntax::File,
+        src: &str,
+        idx: usize,
+        plan: &ItemPlan,
+        lint_source: &lint::Source<'_>,
+        demand_ctx: &crate::demand::DemandContext,
+        out_of_order: &mut bool,
+        order_seq: &mut usize,
+        deferred_leaves: &mut Vec<crate::parallel_theorems::DeferredLeafTheorem>,
+        deferred_failed: &mut bool,
+        errs: &mut Vec<(usize, ElabError)>,
+    ) {
+        use crate::demand::{DemandNeed, ItemStatus};
+        use crate::demand_index::ItemId;
+
+        let (rep, members): (usize, Vec<ItemId>) = match plan.in_group.get(&idx) {
+            Some(&g) => (
+                plan.groups[g][0],
+                plan.groups[g]
+                    .iter()
+                    .map(|&k| ItemId { module_idx: 0, item_idx: k })
+                    .collect(),
+            ),
+            None => (idx, vec![ItemId { module_idx: 0, item_idx: idx }]),
+        };
+        let rep_id = ItemId { module_idx: 0, item_idx: rep };
+        match demand_ctx.status(rep_id) {
+            ItemStatus::Committed | ItemStatus::Poisoned => {
+                // Preserve 1-to-1 slice indexing for non-first mutual group
+                // members when items elaborate in source order (`slice_replay`).
+                if rep != idx && !*out_of_order {
+                    let item = &file.items[idx];
+                    let span = lint::item_span(item);
+                    let src_slice = slice_source(file, src, idx, plan);
+                    let forced = DeltasMut(self).slice_forced(&slice_names(file, idx, plan));
+                    let slice_mark = Deltas(self).slice_begin();
+                    let unsealing = heather_kernel::unseal::Recording::start();
+                    let gluing = heather_kernel::withheld::Recording::start();
+                    if !forced
+                        && DeltasMut(self).try_replay_slice(
+                            idx,
+                            &src_slice,
+                            span.start,
+                            item_is_inert(item, idx, plan),
+                        )
+                    {
+                        if let Some(mark) = slice_mark {
+                            DeltasMut(self).slice_end(
+                                mark,
+                                src_slice,
+                                span.start,
+                                true,
+                                unsealing.finish(),
+                                gluing.finish(),
+                            );
+                        }
+                    } else if let Some(mark) = slice_mark {
+                        DeltasMut(self).slice_elaborated();
+                        DeltasMut(self).slice_end(
+                            mark,
+                            src_slice,
+                            span.start,
+                            false,
+                            unsealing.finish(),
+                            gluing.finish(),
+                        );
+                    }
+                }
+                return;
+            }
+            ItemStatus::Active(_) => {
+                let seq = *order_seq;
+                *order_seq += 1;
+                errs.push((
+                    seq,
+                    demand_ctx.format_cycle(rep_id, lint::item_span(&file.items[rep])),
+                ));
+                return;
+            }
+            ItemStatus::Unvisited => {}
+        }
+
+        let item = &file.items[rep];
+        if self.policy.interrupted() {
+            let seq = *order_seq;
+            *order_seq += 1;
+            errs.push((
+                seq,
+                ElabError::Elab {
+                    msg: "the check was interrupted".into(),
+                    span: lint::item_span(item),
+                },
+            ));
+            return;
+        }
+        let name = item_timing_name(item);
+        let span = lint::item_span(item);
+        let slice_source = slice_source(file, src, rep, plan);
+        let slice_start = span.start;
+        let forced = DeltasMut(self).slice_forced(&slice_names(file, rep, plan));
+
+        if !*out_of_order && !forced {
+            let slice_mark = Deltas(self).slice_begin();
+            let unsealing = heather_kernel::unseal::Recording::start();
+            let gluing = heather_kernel::withheld::Recording::start();
+            if DeltasMut(self).try_replay_slice(
+                rep,
+                &slice_source,
+                slice_start,
+                item_is_inert(item, rep, plan),
+            ) {
+                if let Some(mark) = slice_mark {
+                    DeltasMut(self).slice_end(
+                        mark,
+                        slice_source,
+                        slice_start,
+                        true,
+                        unsealing.finish(),
+                        gluing.finish(),
+                    );
+                }
+                *order_seq += 1;
+                demand_ctx.mark_committed(&members);
+                return;
+            }
+        }
+
+        let needs_checkpoint = plan.in_group.contains_key(&rep)
+            || !matches!(
+                item,
+                Item::Decl(d)
+                    if d.decreases.is_none()
+                        && d.partial.is_none()
+                        && !d.is_meta
+                        && !crate::loops::has_loop(d)
+            );
+
+        demand_ctx.push_active(&members, name.clone(), span);
+        loop {
+            demand_ctx.take_pending();
+            self.memos.omega_memo.borrow_mut().clear();
+            let checkpoint = needs_checkpoint.then(|| self.module_pass_checkpoint());
+            let simple_marks = (!needs_checkpoint).then(|| {
+                (
+                    self.pass.warnings.borrow().len(),
+                    self.pass.omega_reports.borrow().len(),
+                    self.pass.omega_failure_reports.borrow().len(),
+                    crate::stats::rows_mark(),
+                )
+            });
+            let warn_mark = self.pass.warnings.borrow().len();
+            let item_scope = stats::scope(stats::ScopeKind::Item, module, &name);
+            #[cfg(feature = "value-metrics")]
+            if let Some(metrics) = &self.policy.value_metrics {
+                metrics.set_current_item(Some(std::sync::Arc::from(name.as_str())));
+            }
+            let slice_mark = (!*out_of_order).then(|| Deltas(self).slice_begin()).flatten();
+            let unsealing = heather_kernel::unseal::Recording::start();
+            let gluing = heather_kernel::withheld::Recording::start();
+            let mut deferred_outcome = None;
+            if crate::parallel_theorems::can_defer_leaf_theorems(self)
+                && crate::parallel_theorems::is_leaf_theorem_item(item, rep, plan)
+                && let Item::Decl(decl) = item
+                && !crate::parallel_theorems::body_mentions_unvisited_item(
+                    demand_ctx, module, decl,
+                )
+            {
+                self.pass.container_at.set(rep);
+                let seq = *order_seq;
+                match crate::parallel_theorems::ParallelTheoremsMut(self).try_defer_leaf_theorem(
+                    seq,
+                    0,
+                    module,
+                    rep,
+                    item,
+                    decl,
+                    demand_ctx,
+                    warn_mark,
+                ) {
+                    crate::parallel_theorems::StmtDeferOutcome::Deferred(mut job) => {
+                        *order_seq += 1;
+                        #[cfg(feature = "value-metrics")]
+                        if let Some(metrics) = &self.policy.value_metrics {
+                            metrics.set_current_item(None);
+                        }
+                        drop(item_scope);
+                        let unsealed_phase_a = unsealing.finish();
+                        let glued_phase_a = gluing.finish();
+                        if let Some(mark) = slice_mark {
+                            DeltasMut(self).slice_elaborated();
+                            DeltasMut(self).slice_end(
+                                mark,
+                                slice_source,
+                                slice_start,
+                                false,
+                                unsealed_phase_a,
+                                glued_phase_a,
+                            );
+                            job.slice_idx = self
+                                .pass
+                                .module_journal
+                                .borrow()
+                                .as_ref()
+                                .and_then(|j| j.items.len().checked_sub(1));
+                        }
+                        deferred_leaves.push(job);
+                        demand_ctx.pop_active(&members, ItemStatus::Committed);
+                        return;
+                    }
+                    crate::parallel_theorems::StmtDeferOutcome::NotDeferrable => {}
+                    crate::parallel_theorems::StmtDeferOutcome::PendingDemand => {
+                        deferred_outcome = Some(err("internal: pending demand", span));
+                    }
+                    crate::parallel_theorems::StmtDeferOutcome::Failed(e) => {
+                        deferred_outcome = Some(Err(e));
+                    }
+                }
+            }
+            let r = match deferred_outcome {
+                Some(r) => r,
+                None => self.elab_item_at(file, rep, item, plan),
+            };
+            #[cfg(feature = "value-metrics")]
+            if let Some(metrics) = &self.policy.value_metrics {
+                metrics.set_current_item(None);
+            }
+            drop(item_scope);
+
+            if let Some(need) = demand_ctx.take_pending() {
+                if !self.pass.kernel_pool.is_inline()
+                    && let Some(e) = self.join_kernel_gate()
+                {
+                    *deferred_failed = true;
+                    demand_ctx.pop_active(&members, ItemStatus::Poisoned);
+                    let seq = *order_seq;
+                    *order_seq += 1;
+                    errs.push((seq, e));
+                    return;
+                }
+                if let Some(cp) = checkpoint {
+                    self.restore_demand_attempt(cp);
+                } else if let Some((w, o, of, rows)) = simple_marks {
+                    self.pass.warnings.borrow_mut().truncate(w);
+                    self.pass.omega_reports.borrow_mut().truncate(o);
+                    self.pass.omega_failure_reports.borrow_mut().truncate(of);
+                    self.pass.pending_derived.borrow_mut().clear();
+                    self.attempt = crate::attempt::DeclAttempt::default();
+                    self.scope = crate::lifetimes::DynamicScope::default();
+                    crate::stats::truncate_rows(rows);
+                }
+                match need {
+                    DemandNeed::Items(targets) => {
+                        if !*out_of_order {
+                            *out_of_order = true;
+                            if let Some(j) = self.pass.module_journal.borrow_mut().as_mut() {
+                                j.items.clear();
+                            }
+                        }
+                        for target in targets {
+                            self.check_item_demand(
+                                module,
+                                file,
+                                src,
+                                target.item_idx,
+                                plan,
+                                lint_source,
+                                demand_ctx,
+                                out_of_order,
+                                order_seq,
+                                deferred_leaves,
+                                deferred_failed,
+                                errs,
+                            );
+                        }
+                        continue;
+                    }
+                    DemandNeed::Cycle { target, span: cyc_span } => {
+                        let seq = *order_seq;
+                        *order_seq += 1;
+                        errs.push((seq, demand_ctx.format_cycle(target, cyc_span)));
+                        demand_ctx.pop_active(&members, ItemStatus::Poisoned);
+                        return;
+                    }
+                }
+            }
+
+            if let Err(e) = r {
+                self.pass.pending_derived.borrow_mut().clear();
+                self.pass.warnings.borrow_mut().truncate(warn_mark);
+                DeltasMut(self).slice_failed(slice_mark, slice_source, slice_start);
+                let seq = *order_seq;
+                *order_seq += 1;
+                errs.push((seq, e));
+                if let Some(g) = self.policy.gate.as_ref() {
+                    g.abandon(&self.psi);
+                }
+                demand_ctx.pop_active(&members, ItemStatus::Poisoned);
+                return;
+            }
+
+            ResolutionMut(self).mint_pending();
+            stats::timed(stats::Timer::Lint, || {
+                NameLookup(self).run_source_lints(item, lint_source, warn_mark)
+            });
+            if let Some(mark) = slice_mark {
+                DeltasMut(self).slice_elaborated();
+                DeltasMut(self).slice_end(
+                    mark,
+                    slice_source,
+                    slice_start,
+                    false,
+                    unsealing.finish(),
+                    gluing.finish(),
+                );
+            }
+            *order_seq += 1;
+            demand_ctx.pop_active(&members, ItemStatus::Committed);
+            return;
+        }
     }
 }
 
@@ -753,13 +3011,14 @@ impl Elaborator {
         let slice_start = lint::item_span(item).start;
         let slice_mark = Deltas(self).slice_begin();
         let unsealing = heather_kernel::unseal::Recording::start();
+        let gluing = heather_kernel::withheld::Recording::start();
 
         if allow_replay
             && let Some(src_slice) = slice_src.as_deref()
             && DeltasMut(self).try_replay_slice(idx, src_slice, slice_start, item_is_inert(item, idx, &pm.plan))
         {
             if let Some(mark) = slice_mark {
-                DeltasMut(self).slice_end(mark, src_slice.to_string(), slice_start, true, unsealing.finish());
+                DeltasMut(self).slice_end(mark, src_slice.to_string(), slice_start, true, unsealing.finish(), gluing.finish());
             }
             return (Ok(()), std::time::Duration::ZERO, true);
         }
@@ -780,7 +3039,7 @@ impl Elaborator {
             ResolutionMut(self).mint_pending();
             if let (Some(mark), Some(src_slice)) = (slice_mark, slice_src) {
                 DeltasMut(self).slice_elaborated();
-                DeltasMut(self).slice_end(mark, src_slice, slice_start, false, unsealing.finish());
+                DeltasMut(self).slice_end(mark, src_slice, slice_start, false, unsealing.finish(), gluing.finish());
             }
         }
         (r, elapsed, false)

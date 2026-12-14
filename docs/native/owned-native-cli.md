@@ -44,6 +44,21 @@ library's:
 | lowering | `Program::lower` | whether the table of stack room by routine settled; then the lowering's report (below) |
 | start | `Program::lower_started` (bytes_level_start.hthr) | the stack the entry needs against `--stack` |
 
+[Word passes](optimizer-design.md#choosing-a-mask-or-its-complement) can
+replace several pure word operations together after loop passes run.
+The optimizer sees `rule theorem` declarations and registered `Learner`
+values in the client's imports. Learners run during search. The certificate
+replays the selected edits against the same ordered rule table. See the
+[client example](../../examples/owned-native/README.md#client-optimizer-rules)
+for a direct match, a learner and a rejected guess. For
+[range-dependent edits](optimizer-design.md#122-asking-for-a-local-fact),
+`Edit::Using` records the steps needed before a rewrite and `Edit::PruneBy`
+records the proof of a branch's condition. Each step names a rule by its
+table index and gives its arguments. Replay also checks [loop invariants
+and caller facts](optimizer-design.md#123-loop-invariants-and-call-arguments)
+directly from the original IR. The call specialization API is available
+to Heather passes. The CLI still compiles callees for general arguments.
+
 The probe module (`heather_owned_probe`, written by `Defs::probe`) states
 each stage's verdict, the layout, the entry's words and the bytes as
 `List<Nat>`. They are read on the untrusted evaluator
@@ -69,6 +84,43 @@ The report is a diagnosis and nothing is proved of it. The planner is
 untrusted search, so a plan it cannot find is usually a gap in the
 planner, not in the program.
 
+### Explaining optimization
+
+Use `--explain-optimizer` with `native owned`, `compile-owned`, `build` or
+`run` to see the changes by routine. It works without an output file.
+The separate `--report` flag selects the executable's result harness.
+
+```sh
+heather native owned examples/owned-native/word_scheduling.hthr pressure_mask --explain-optimizer
+heather native owned examples/owned-native/levenshtein.hthr distance --explain-optimizer=all
+```
+
+For example, the first command prints this excerpt.
+
+```text
+optimizer for `pressure_mask`
+routine 0
+  word  bytes_level_polarity::mask_polarity  at 4  applied  9 -> 7 nodes  skipped 1  estimated peak live words: late 6, early 5  chose early
+```
+
+The patch matched nine computations starting at instruction 4 of a
+merged leaf. It kept one intervening instruction and put it before
+the seven replacements. The two numbers estimate the peak number of
+live word IDs within this window. The register allocator runs later.
+
+Routine numbers, instruction offsets and replay positions start at zero.
+`replay 5.6` means edit 6 of plan entry 5. Entries include branch
+decisions, and the edits see the code after loop and word passes.
+Repeated rule applications appear separately, with their instantiated
+equations and any recorded inference steps.
+
+`=all` adds loop misses, concrete word proposals that failed selection
+or checking, and remaining rule patterns with available facts after
+replay. A word recognizer that returns no proposal supplies no reason.
+For example, try `own_optimizer.hthr` with `top_byte` and
+`low_seven_of_top_byte` to see the same rule apply and miss.
+With `--no-optimize` the report simply says optimization is disabled.
+
 ## 2. The certificate
 
 Before anything is written, the kernel checks a certificate module. It
@@ -81,9 +133,9 @@ is written beside the first output as `<stem>_certificate.hthr`, and
   program), is replayed at the optimizer's plan (`bytes_level_replay`): the
   plan is the search's (`bytes_level_search`), read on the untrusted
   evaluator and written out as a literal, so the kernel checks the replay
-  and never runs the search. `<p>_q()` is the optimized program written out
-  a routine a definition (`<p>_r<k>`), so nothing after it places or
-  replays the program again. `--no-optimize` writes the plan that keeps
+  and never runs the search. Each routine in the optimized program
+  `<p>_q()` has its own definition `<p>_r<k>`. The lowering proof uses
+  these definitions directly. `--no-optimize` writes the plan that keeps
   every node and no merge;
 - `<p>_lowered`, `<p>_lowers`: `<p>_q()` lowers at its plan `<p>_ps()`
   with the start code for the budget, and without it. The plan is the one
@@ -115,11 +167,31 @@ A certificate that reaches an axiom is refused (`refuse_assumptions`, as
 for `compile-x86`). `--no-certify` skips the check and says so on every
 output.
 
-**Staged: no theorem grows with the program.** `<p>_lowers` and
-`<p>_bytes` are not one `refl` each (a lowering of a few routines is past
-a declaration's kernel fuel). The certificate states the lowering a piece
-at a time (`crates/cli/src/owned/staged.rs`, the lemmas in
-`lib/native/bytes_level/bytes_level_staged.hthr`):
+**Staging placement and optimizer replay.** A single conversion can run
+out of kernel fuel even when the compiler can readily compute its answer.
+The [certificate writer](../../crates/cli/src/owned/staged.rs) checks
+placement one routine at a time, except when the whole program has at
+most four routines and none requests a shared proof. The
+[probe](../../lib/lang/ownership/owned_plans.hthr) requests sharing when
+a routine exceeds `staged::REPLAY_LIMIT` (96 instructions by `Body::size`
+before optimization) or a word pass matches a window during optimization.
+
+1. The probe proposes an input to replay, `<p>_input_<k>`, with adjacent
+   leaves merged and registered loop passes applied when requested.
+   The kernel checks
+   [`place_replay_input`](../../lib/lang/ownership/owned_optimized.hthr)
+   against this literal separately at the executable and specification
+   schemas. The check includes the loop stub and allocation decisions.
+2. One theorem `<p>_replay_<k>` checks that `replay_words` applies the
+   registered word patches when enabled and replays the plan to the exact
+   optimized routine `<p>_r<k>`.
+3. `place_replay_one_of` combines each placement equality with the same
+   replay theorem. Both schema checks must agree on the input for this
+   reuse to type check. The untrusted probe can supply a bad literal,
+   but the kernel then rejects the certificate.
+
+**Staging emission.** The certificate states the lowering a piece at
+a time using [the staging lemmas](../../lib/native/bytes_level/bytes_level_staged.hthr).
 
 - the code as a literal cut into definitions (`<p>_at_<c>`), and each
   routine's emission its own theorem at the code before it
@@ -139,7 +211,9 @@ at a time (`crates/cli/src/owned/staged.rs`, the lemmas in
   around it. A record a step makes on the way (the frame's moves, a
   branch's test, a loop's entry) is `Option::get` at the step's own call,
   so only the parts' states are literals the probe reads (`oc_parts`,
-  `Body::staged`);
+  `Body::staged`). A [rotated loop](optimizer-design.md#loop-rotation)
+  is checked whole. For a loop split into parts, `Body::emit_by_loop_of`
+  also checks that the ordinary layout was selected.
 - validity a routine at a time (`routines_valid_cons_of`), the layout by
   `compile-x86`'s label table checked a stretch at a time, and the bytes a
   piece at a time (`native::labels`);
@@ -148,12 +222,10 @@ at a time (`crates/cli/src/owned/staged.rs`, the lemmas in
   `Program::lower_of_plain`, `Program::lower_of_guarded`,
   `Program::lower_started_of_lower`).
 
-Each statement's cost is that of one routine's opening and close, one
-part, one stretch of the table or one piece of bytes, so a program's
-certificate grows by statements, not by the fuel of any one. What still
-reads a whole routine is its scope check and slot cap (linear walks, at
-the routine's own theorem), and `<p>_placed` reads the whole program's
-placement once.
+The number of statements grows with the program. A single routine's
+placement, replay, scope check and slot cap can each still require a
+whole-routine walk. A routine whose replay alone exceeds the kernel
+budget would need finer staging.
 
 **The specification (`lib/lang/ownership/owned_spec.hthr`,
 `spec_world.hthr`).** Built once for every program, so the certificate only
@@ -297,7 +369,10 @@ Everything around the certified bytes is plain Rust, outside the proof:
 - **Stack arrays** (`let mut t = List::on_stack(v, N);` at the head of
   the body, lib/lang/ownership/owned_stack.hthr): each is the entry's
   last parameters to the certificate, a lent buffer the certified code
-  fills with `v` before it reads it, and none to C. The `.s` shim carves
+  fills with `v` before it reads it, and none to C. The optimized 32-bit
+  and 64-bit helpers use [verified REP STOS](optimizer-design.md#124-lowering-a-counted-fill).
+  As required by System V, the direction flag must be clear on entry.
+  The `.s` shim carves
   them out of its own frame, below the saved registers and above the
   entry's return address, at 16-byte boundaries (`sub rsp`, counted in
   `# stack:`), and passes their addresses and counts. `--elf` and

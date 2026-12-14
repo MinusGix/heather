@@ -230,7 +230,7 @@ impl KernelGate for Recorder {
     fn admits(&self, _psi: &GlobalCtx, _item: &GateItem<'_>) -> bool {
         false
     }
-    fn accepted(&self, _psi: &GlobalCtx, item: &GateItem<'_>, _unsealed: &[usize]) {
+    fn accepted(&self, _psi: &GlobalCtx, item: &GateItem<'_>, _unsealed: &[usize], _glued: &[usize]) {
         self.accepted.lock().unwrap().push(item.name.to_string());
     }
 }

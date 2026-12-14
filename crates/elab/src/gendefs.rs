@@ -4430,6 +4430,7 @@ impl GeneratedDefsMut<'_> {
             drop(item);
             if !admitted {
                 let recording = heather_kernel::unseal::Recording::start();
+                let glued_recording = heather_kernel::withheld::Recording::start();
                 // `stats::time_kernel`, as at the `elab_decl_inner` gate
                 // (lib.rs) and the `Layer::Meta` one (quote.rs): the frontend
                 // suite's `kernel` phase covers *every* finished declaration,
@@ -4479,8 +4480,9 @@ impl GeneratedDefsMut<'_> {
                         site: crate::KernelSite::Other,
                     })?;
                     let unsealed = recording.finish();
+                    let glued = glued_recording.finish();
                     if let Some(g) = self.policy.gate.as_ref() {
-                        g.accepted(&self.psi, &item, &unsealed);
+                        g.accepted(&self.psi, &item, &unsealed, &glued);
                     }
                 } else {
                     // The body is committed to Ψ below and the proof is
@@ -4489,6 +4491,7 @@ impl GeneratedDefsMut<'_> {
                     self.defer_kernel_term(
                         &name, span, &empty, &ty, &level, &body, false, Layer::Code, true,
                         recording.finish(),
+                        glued_recording.finish(),
                     );
                 }
             }

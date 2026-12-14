@@ -285,11 +285,14 @@ fn registered(elab: &Elaborator, cx: &Cx, span: Span) -> Vec<Entry> {
     let Some(key) = crate::name_lookup::NameLookup(elab).key_of_kinds("Reflection", &[crate::names::NameKind::Inductive]) else {
         return Vec::new();
     };
+    let ty_leaf = key.rsplit("::").next().unwrap_or(&key);
+    elab.demand_with(|d, active, tac| d.check_registered(active, Some(ty_leaf), tac));
     let globals: Vec<String> = elab
         .traits
         .registered(&key)
         .iter()
         .filter(|global| crate::names::split_qual(global).is_some_and(|(module, _)| elab.names.reaches(module)))
+        .inspect(|global| elab.record_import_registered(global, &key))
         .cloned()
         .collect();
     let mut out = Vec::new();

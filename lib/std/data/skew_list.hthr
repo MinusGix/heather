@@ -1,0 +1,2083 @@
+// Verified Okasaki Skew Binary Random-Access List (`SkewList<V>`):
+// purely functional persistent sequence (Okasaki §9.3.1) combining linked-list
+// front operations with logarithmic random access and updates.
+//
+// Asymptotic worst-case bounds:
+//   - `empty`, `singleton`, `clear`, `len`, `is_empty`: O(1)
+//   - `cons`, `head`, `tail`, `pop_front`, `uncons`: O(1) worst-case
+//   - `lookup`, `seq_at`, `update`, `seq_put`: O(min(i, log n)) worst-case
+//   - `drop`: O(log n) worst-case
+//   - `from_list`, `to_list`, `map`, `foldr`, `foldl`: O(n)
+//
+// Representation:
+//   - Complete binary trees `SkewTree<V>` flattened in preorder:
+//       `Leaf(v) => [v]`, `Node(v, l, r) => Cons(v, l.to_list() ++ r.to_list())`.
+//   - Complete-tree invariant `TreeOk(w, t)`:
+//       `Leaf(_)` has `w = 1`; `Node(_, l, r)` has `0 < half`, `w = 2 * half + 1`,
+//       `TreeOk(half, l)`, `TreeOk(half, r)` (where `half = w.half()`).
+//       Every valid tree therefore has Mersenne size `w = 2^k - 1` and
+//       `t.to_list().len() = w`.
+//   - Skew-binary spine `SkewSpine<V>` of `(w, t)` pairs where every tree
+//     satisfies `TreeOk(w, t)` and weights are strictly increasing except
+//     possibly the first two entries share the same weight (`w1 <= w2 < w3 < ...`).
+//   - `SkewList<V>` caches `size: Nat` for O(1) `len` and carries an erased
+//     invariant `∥SkewValid(spine, size)∥`. Because `SkewValid` inspects only
+//     tree shapes and `Nat` weights (never `V`), `skew_valid_dec` decides it
+//     polymorphically and `Squash::recover_with` recovers it with ZERO axioms.
+//
+// Instantiated on `collection_api.hthr` and `view.hthr`:
+//   `Member`, `HasKey`, `Emptiness`, `HasEmpty`, `Clear`, `Len`,
+//   `SeqRead`, `SeqPut`, `QueuePop`, `View<SkewList<V>, List<V>>`,
+// plus registered `GrindRule` packs for `by cs_grind()`.
+
+import logic;
+import bool;
+import nat;
+import option;
+import pair;
+import list;
+import when;
+import world;
+import solver_laws;
+import collection_api;
+import view;
+
+// ---------------------------------------------------------------------------
+// 1. Arithmetic, Option, & List helper lemmas
+
+theorem half_of_double_succ(w, h: Nat, eq: w = h + h + 1): w.half() = h {
+    let a = w.half_add_le();
+    let b = w.le_succ_half_add();
+    omega
+}
+
+fn option_unwrap_some<V>(o: Option<V>, h: ∥o ≠ None∥) → V {
+    match eo: o {
+        Some(v) => v,
+        None => {
+            let bot: ∥False∥ = within Squash {
+                let ne <- h;
+                ne(eo)
+            };
+            false_elim(unsquash_empty(bot))
+        },
+    }
+}
+
+theorem some_option_unwrap_some<V>(o: Option<V>, h: ∥o ≠ None∥):
+    Some(option_unwrap_some(o, h)) = o {
+    match o as λ r => (h0: ∥r ≠ None∥) → Some(option_unwrap_some(r, h0)) = r {
+        Some(_) => λ _ => refl,
+        None => λ h0 => {
+            let bot: ∥False∥ = within Squash {
+                let ne <- h0;
+                ne(refl)
+            };
+            false_elim(unsquash_empty(bot))
+        },
+    }(h)
+}
+
+theorem list_update_append_lt<A>(xs, ys: List<A>):
+    (i: Nat) → (f: A → A) → i < xs.len() → (xs ++ ys).update(i, f) = xs.update(i, f) ++ ys {
+    match xs {
+        Nil => λ _ _ lt => false_elim(lt),
+        Cons(h, t) => λ i => match i {
+            Zero => λ _ _ => refl,
+            Succ(k) => λ f lt => List::cong_cons(h, list_update_append_lt(t, ys, k, f, lt)),
+        },
+    }
+}
+
+theorem list_update_append_ge<A>(xs, ys: List<A>):
+    (i: Nat) → (f: A → A) → xs.len() <= i → (xs ++ ys).update(i, f) = xs ++ ys.update(i - xs.len(), f) {
+    match xs {
+        Nil => λ i f _ => cong_fn<Nat, List<A>>(λ n => ys.update(n, f), sym(Nat::sub_zero(i))),
+        Cons(h, t) => λ i => match i {
+            Zero => λ _ ge => false_elim(ge),
+            Succ(k) => λ f ge => List::cong_cons(h, list_update_append_ge(t, ys, k, f, ge)),
+        },
+    }
+}
+
+theorem list_drop_append_ge<A>(xs, ys: List<A>):
+    (k: Nat) → xs.len() <= k → (xs ++ ys).drop(k) = ys.drop(k - xs.len()) {
+    match xs {
+        Nil => λ k _ => cong_fn<Nat, List<A>>(λ n => ys.drop(n), sym(Nat::sub_zero(k))),
+        Cons(_, t) => λ k => match k {
+            Zero => λ ge => false_elim(ge),
+            Succ(m) => λ ge => list_drop_append_ge(t, ys, m, ge),
+        },
+    }
+}
+
+theorem list_nth_drop_add<A>(xs: List<A>): (k, i: Nat) → xs.drop(k).nth(i) = xs.nth(k + i) {
+    match xs {
+        Nil => λ _ _ => refl,
+        Cons(h, t) => λ k => match k {
+            Zero => λ i => cong_fn<Nat, Option<A>>(λ n => Cons(h, t).nth(n), sym(Nat::add_left_zero(i))),
+            Succ(m) => λ i => trans(
+                list_nth_drop_add(t, m, i),
+                cong_fn<Nat, Option<A>>(λ n => Cons(h, t).nth(n), sym(Nat::add_succ_left(m, i))),
+            ),
+        },
+    }
+}
+
+theorem list_drop_past_end<A>(xs: List<A>): (k: Nat) → xs.len() <= k → xs.drop(k) = Nil {
+    match xs {
+        Nil => λ _ _ => refl,
+        Cons(_, t) => λ k => match k {
+            Zero => λ ge => false_elim(ge),
+            Succ(m) => λ ge => list_drop_past_end(t, m, ge),
+        },
+    }
+}
+
+theorem list_nth_of_at_squashed<A>(xs: List<A>, i: Nat, h: ∥i < xs.len()∥):
+    xs.nth(i) = Some(List::at_squashed(xs, i, h)) {
+    match xs {
+        Nil => false_elim(unsquash_empty(h)),
+        Cons(_, tl) => match i {
+            Zero => refl,
+            Succ(k) => list_nth_of_at_squashed(tl, k, h),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Complete Binary Trees (`SkewTree<V>`) & `TreeOk`
+
+inductive SkewTree<V> {
+    Leaf(val: V),
+    Node(val: V, left: SkewTree<V>, right: SkewTree<V>),
+}
+
+fn SkewTree::root<V>(self t: SkewTree<V>) → V {
+    match t {
+        Leaf(v) => v,
+        Node(v, _, _) => v,
+    }
+}
+
+fn SkewTree::to_list<V>(self t: SkewTree<V>) → List<V> {
+    match t {
+        Leaf(v) => [v],
+        Node(v, l, r) => Cons(v, l.to_list() ++ r.to_list()),
+    }
+}
+
+fn SkewTree::TreeOk<V>(self t: SkewTree<V>, w: Nat) → Type {
+    match t {
+        Leaf(_) => w = 1,
+        Node(_, l, r) =>
+            (0 < w.half()) ∧ (w = w.half() + w.half() + 1) ∧ l.TreeOk(w.half()) ∧ r.TreeOk(w.half()),
+    }
+}
+
+fn tree_ok_dec<V>(t: SkewTree<V>) → (w: Nat) → t.TreeOk(w) ∨ ¬t.TreeOk(w) {
+    match t {
+        Leaf(_) => λ w => Nat::eq_dec(w, 1),
+        Node(_, l, r) => λ w => {
+            let h = w.half();
+            match Nat::le_dec(1, h) {
+                Inr(npos) => Inr(λ ok => npos(ok.left)),
+                Inl(pos) => match Nat::eq_dec(w, h + h + 1) {
+                    Inr(neq) => Inr(λ ok => neq(ok.right.left)),
+                    Inl(eq) => match tree_ok_dec(l, h) {
+                        Inr(nl) => Inr(λ ok => nl(ok.right.right.left)),
+                        Inl(okl) => match tree_ok_dec(r, h) {
+                            Inr(nr) => Inr(λ ok => nr(ok.right.right.right)),
+                            Inl(okr) => Inl(And(pos, And(eq, And(okl, okr)))),
+                        },
+                    },
+                },
+            }
+        },
+    }
+}
+
+theorem SkewTree::ok_pos<V>(self t: SkewTree<V>, w: Nat, ok: t.TreeOk(w)): 0 < w {
+    match t as λ u => u.TreeOk(w) → 0 < w {
+        Leaf(_) => λ eq => { omega },
+        Node(_, _, _) => λ p => {
+            let pos = p.left;
+            let eq = p.right.left;
+            omega
+        },
+    }(ok)
+}
+
+theorem SkewTree::to_list_len<V>(self t: SkewTree<V>): (w: Nat) → t.TreeOk(w) → t.to_list().len() = w {
+    match t {
+        Leaf(_) => λ w eq => sym(eq),
+        Node(v, l, r) => λ w p => {
+            let eq = p.right.left;
+            let hl = l.to_list_len(w.half(), p.right.right.left);
+            let hr = r.to_list_len(w.half(), p.right.right.right);
+            let happ = l.to_list().len_append(r.to_list());
+            let enode: (Node(v, l, r).to_list().len() = (l.to_list() ++ r.to_list()).len() + 1) = refl;
+            omega
+        },
+    }
+}
+
+// Mersenne gap lemma: any two valid complete binary trees with strictly
+// ordered weights satisfy `2 * w1 + 1 <= w2` (since every weight is `2^k - 1`).
+theorem SkewTree::ok_gap<V>(t1: SkewTree<V>):
+    (t2: SkewTree<V>) → (w1, w2: Nat) → t1.TreeOk(w1) → t2.TreeOk(w2) → w1 < w2 → w1 + w1 + 1 <= w2 {
+    match t1 {
+        Leaf(_) => λ t2 => match t2 {
+            Leaf(_) => λ w1 w2 ok1 ok2 lt => {
+                let e1: (w1 = 1) = ok1;
+                let e2: (w2 = 1) = ok2;
+                omega
+            },
+            Node(_, _, _) => λ w1 w2 ok1 ok2 _ => {
+                let e1: (w1 = 1) = ok1;
+                let pos = ok2.left;
+                let e2 = ok2.right.left;
+                omega
+            },
+        },
+        Node(_, l1, _) => λ t2 => match t2 {
+            Leaf(_) => λ w1 w2 ok1 ok2 lt => {
+                let pos1 = ok1.left;
+                let e1 = ok1.right.left;
+                let e2: (w2 = 1) = ok2;
+                omega
+            },
+            Node(_, l2, _) => λ w1 w2 ok1 ok2 lt => {
+                let e1 = ok1.right.left;
+                let e2 = ok2.right.left;
+                let hlt: (w1.half() < w2.half()) = { omega };
+                let ih = SkewTree::ok_gap(l1, l2, w1.half(), w2.half(), ok1.right.right.left, ok2.right.right.left, hlt);
+                omega
+            },
+        },
+    }
+}
+
+theorem SkewTree::ok_merge<V>(v: V, l, r: SkewTree<V>, w: Nat, okl: l.TreeOk(w), okr: r.TreeOk(w)):
+    Node(v, l, r).TreeOk(w + w + 1) {
+    let w2 = w + w + 1;
+    let h_eq: (w2.half() = w) = half_of_double_succ(w2, w, refl);
+    let pos_w: (0 < w) = l.ok_pos(w, okl);
+    let pos_h: (0 < w2.half()) = { omega };
+    let eq_w2: (w2 = w2.half() + w2.half() + 1) = { omega };
+    let okl2: l.TreeOk(w2.half()) = j(sym(h_eq), λ n _ => l.TreeOk(n), okl);
+    let okr2: r.TreeOk(w2.half()) = j(sym(h_eq), λ n _ => r.TreeOk(n), okr);
+    And(pos_h, And(eq_w2, And(okl2, okr2)))
+}
+
+// Lookup inside a complete binary tree of weight `w`: O(log w).
+fn SkewTree::lookup<V>(self t: SkewTree<V>, w: Nat, i: Nat) → Option<V> {
+    match t {
+        Leaf(v) => match i {
+            Zero => Some(v),
+            Succ(_) => None,
+        },
+        Node(v, l, r) => match i {
+            Zero => Some(v),
+            Succ(i1) => {
+                let half = w.half();
+                match half.le_dec(i1) {
+                    Inl(_) => r.lookup(half, i1 - half),
+                    Inr(_) => l.lookup(half, i1),
+                }
+            },
+        },
+    }
+}
+
+theorem SkewTree::lookup_eq_nth<V>(self t: SkewTree<V>):
+    (w: Nat) → t.TreeOk(w) → (i: Nat) → t.lookup(w, i) = t.to_list().nth(i) {
+    match t {
+        Leaf(_) => λ _ _ i => match i {
+            Zero => refl,
+            Succ(_) => refl,
+        },
+        Node(_, l, r) => λ w ok i => match i {
+            Zero => refl,
+            Succ(i1) => {
+                let half = w.half();
+                let okl = ok.right.right.left;
+                let okr = ok.right.right.right;
+                let hl: (l.to_list().len() = half) = l.to_list_len(half, okl);
+                match half.le_dec(i1) as λ dec =>
+                    (match dec {
+                        Inl(_) => r.lookup(half, i1 - half),
+                        Inr(_) => l.lookup(half, i1),
+                    }) = (l.to_list() ++ r.to_list()).nth(i1) {
+                    Inl(ge) => {
+                        let ge_l: (l.to_list().len() <= i1) = { omega };
+                        let s1 = r.lookup_eq_nth(half, okr, i1 - half);
+                        let s2 = cong_fn<Nat, Option<V>>(λ n => r.to_list().nth(i1 - n), sym(hl));
+                        let s3 = sym(l.to_list().nth_append_ge(r.to_list(), i1, ge_l));
+                        trans(s1, trans(s2, s3))
+                    },
+                    Inr(nle) => {
+                        let lt_l: (i1 < l.to_list().len()) = { let _ = nle; omega };
+                        let s1 = l.lookup_eq_nth(half, okl, i1);
+                        let s2 = sym(l.to_list().nth_append_lt(r.to_list(), i1, lt_l));
+                        trans(s1, s2)
+                    },
+                }
+            },
+        },
+    }
+}
+
+// Functional update inside a complete binary tree of weight `w`: O(log w).
+fn SkewTree::update<V>(self t: SkewTree<V>, w: Nat, i: Nat, x: V) → SkewTree<V> {
+    match t {
+        Leaf(v) => match i {
+            Zero => Leaf(x),
+            Succ(_) => Leaf(v),
+        },
+        Node(v, l, r) => match i {
+            Zero => Node(x, l, r),
+            Succ(i1) => {
+                let half = w.half();
+                match half.le_dec(i1) {
+                    Inl(_) => Node(v, l, r.update(half, i1 - half, x)),
+                    Inr(_) => Node(v, l.update(half, i1, x), r),
+                }
+            },
+        },
+    }
+}
+
+theorem SkewTree::ok_update<V>(self t: SkewTree<V>):
+    (w: Nat) → t.TreeOk(w) → (i: Nat) → (x: V) → t.update(w, i, x).TreeOk(w) {
+    match t {
+        Leaf(_) => λ w ok i _ => match i {
+            Zero => ok,
+            Succ(_) => ok,
+        },
+        Node(v, l, r) => λ w ok i x => match i {
+            Zero => ok,
+            Succ(i1) => {
+                let half = w.half();
+                match half.le_dec(i1) as λ dec =>
+                    (match dec {
+                        Inl(_) => Node(v, l, r.update(half, i1 - half, x)),
+                        Inr(_) => Node(v, l.update(half, i1, x), r),
+                    }).TreeOk(w) {
+                    Inl(_) => And(ok.left, And(ok.right.left, And(ok.right.right.left,
+                        r.ok_update(half, ok.right.right.right, i1 - half, x)))),
+                    Inr(_) => And(ok.left, And(ok.right.left, And(
+                        l.ok_update(half, ok.right.right.left, i1, x), ok.right.right.right))),
+                }
+            },
+        },
+    }
+}
+
+theorem SkewTree::to_list_update<V>(self t: SkewTree<V>):
+    (w: Nat) → t.TreeOk(w) → (i: Nat) → (x: V) →
+    t.update(w, i, x).to_list() = t.to_list().update(i, λ _ => x) {
+    match t {
+        Leaf(_) => λ _ _ i _ => match i {
+            Zero => refl,
+            Succ(_) => refl,
+        },
+        Node(v, l, r) => λ w ok i x => match i {
+            Zero => refl,
+            Succ(i1) => {
+                let half = w.half();
+                let okl = ok.right.right.left;
+                let okr = ok.right.right.right;
+                let hl: (l.to_list().len() = half) = l.to_list_len(half, okl);
+                match half.le_dec(i1) as λ dec =>
+                    (match dec {
+                        Inl(_) => Node(v, l, r.update(half, i1 - half, x)),
+                        Inr(_) => Node(v, l.update(half, i1, x), r),
+                    }).to_list() = Cons(v, (l.to_list() ++ r.to_list()).update(i1, λ _ => x)) {
+                    Inl(ge) => {
+                        let ge_l: (l.to_list().len() <= i1) = { omega };
+                        let ih = r.to_list_update(half, okr, i1 - half, x);
+                        let s1 = l.to_list().cong_append_r(trans(ih,
+                            cong_fn<Nat, List<V>>(λ n => r.to_list().update(i1 - n, λ _ => x), sym(hl))));
+                        let s2 = sym(list_update_append_ge(l.to_list(), r.to_list(), i1, λ _ => x, ge_l));
+                        List::cong_cons(v, trans(s1, s2))
+                    },
+                    Inr(nle) => {
+                        let lt_l: (i1 < l.to_list().len()) = { let _ = nle; omega };
+                        let ih = l.to_list_update(half, okl, i1, x);
+                        let s1 = List::cong_append_l(r.to_list(), ih);
+                        let s2 = sym(list_update_append_lt(l.to_list(), r.to_list(), i1, λ _ => x, lt_l));
+                        List::cong_cons(v, trans(s1, s2))
+                    },
+                }
+            },
+        },
+    }
+}
+
+fn SkewTree::map<V, W>(self t: SkewTree<V>, f: V → W) → SkewTree<W> {
+    match t {
+        Leaf(v) => Leaf(f(v)),
+        Node(v, l, r) => Node(f(v), l.map(f), r.map(f)),
+    }
+}
+
+theorem SkewTree::ok_map<V, W>(self t: SkewTree<V>, f: V → W):
+    (w: Nat) → t.TreeOk(w) → t.map(f).TreeOk(w) {
+    match t {
+        Leaf(_) => λ _ ok => ok,
+        Node(_, l, r) => λ w ok =>
+            And(ok.left, And(ok.right.left, And(
+                l.ok_map(f, w.half(), ok.right.right.left),
+                r.ok_map(f, w.half(), ok.right.right.right),
+            ))),
+    }
+}
+
+theorem SkewTree::to_list_map<V, W>(self t: SkewTree<V>, f: V → W):
+    t.map(f).to_list() = t.to_list().map(f) {
+    match t {
+        Leaf(_) => refl,
+        Node(v, l, r) => {
+            let ihl = l.to_list_map(f);
+            let ihr = r.to_list_map(f);
+            let s1 = trans(List::cong_append_l(r.map(f).to_list(), ihl), l.to_list().map(f).cong_append_r(ihr));
+            List::cong_cons(f(v), trans(s1, sym(l.to_list().map_append(r.to_list(), f))))
+        },
+    }
+}
+
+fn SkewTree::foldr<V, B>(self t: SkewTree<V>, f: V → B → B, z: B) → B {
+    match t {
+        Leaf(v) => f(v, z),
+        Node(v, l, r) => f(v, l.foldr(f, r.foldr(f, z))),
+    }
+}
+
+theorem SkewTree::foldr_eq_to_list<V, B>(self t: SkewTree<V>, f: V → B → B):
+    (z: B) → t.foldr(f, z) = t.to_list().foldr(f, z) {
+    match t {
+        Leaf(_) => λ _ => refl,
+        Node(v, l, r) => λ z => {
+            let ihr = r.foldr_eq_to_list(f, z);
+            let ihl = l.foldr_eq_to_list(f, r.foldr(f, z));
+            let s1 = trans(ihl, cong_fn<B, B>(λ acc => l.to_list().foldr(f, acc), ihr));
+            let s2 = sym(l.to_list().foldr_append(r.to_list(), f, z));
+            cong_fn<B, B>(f(v), trans(s1, s2))
+        },
+    }
+}
+
+fn SkewTree::foldl<V, B>(self t: SkewTree<V>, f: B → V → B, z: B) → B {
+    match t {
+        Leaf(v) => f(z, v),
+        Node(v, l, r) => r.foldl(f, l.foldl(f, f(z, v))),
+    }
+}
+
+theorem SkewTree::foldl_eq_to_list<V, B>(self t: SkewTree<V>, f: B → V → B):
+    (z: B) → t.foldl(f, z) = t.to_list().foldl(f, z) {
+    match t {
+        Leaf(_) => λ _ => refl,
+        Node(v, l, r) => λ z => {
+            let ihl = l.foldl_eq_to_list(f, f(z, v));
+            let ihr = r.foldl_eq_to_list(f, l.foldl(f, f(z, v)));
+            let s1 = trans(ihr, cong_fn<B, B>(λ acc => r.to_list().foldl(f, acc), ihl));
+            trans(s1, sym(l.to_list().foldl_append(r.to_list(), f, f(z, v))))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Skew-Binary Spine (`SkewSpine<V>`) & Invariants
+
+inductive SkewSpine<V> {
+    SEmpty,
+    SCons(weight: Nat, tree: SkewTree<V>, rest: SkewSpine<V>),
+}
+
+fn SkewSpine::to_list<V>(self sp: SkewSpine<V>) → List<V> {
+    match sp {
+        SEmpty => Nil,
+        SCons(_, t, rest) => t.to_list() ++ rest.to_list(),
+    }
+}
+
+fn SkewSpine::spine_len<V>(self sp: SkewSpine<V>) → Nat {
+    match sp {
+        SEmpty => 0,
+        SCons(w, _, rest) => w + rest.spine_len(),
+    }
+}
+
+fn SkewSpine::weights<V>(self sp: SkewSpine<V>) → List<Nat> {
+    match sp {
+        SEmpty => Nil,
+        SCons(w, _, rest) => Cons(w, rest.weights()),
+    }
+}
+
+// Strictly increasing weights strictly above `min_w`, with every tree valid.
+fn SkewSpine::Strict<V>(self sp: SkewSpine<V>, min_w: Nat) → Type {
+    match sp {
+        SEmpty => True,
+        SCons(w, t, rest) => (min_w < w) ∧ t.TreeOk(w) ∧ rest.Strict(w),
+    }
+}
+
+// Skew-binary spine invariant: every tree valid, and `w1 <= w2 < w3 < ...`.
+fn SkewSpine::Ok<V>(self sp: SkewSpine<V>) → Type {
+    match sp {
+        SEmpty => True,
+        SCons(w1, t1, rest) =>
+            t1.TreeOk(w1) ∧
+            match rest as λ _ => Type {
+                SEmpty => True,
+                SCons(w2, t2, rest2) => (w1 <= w2) ∧ t2.TreeOk(w2) ∧ rest2.Strict(w2),
+            },
+    }
+}
+
+fn spine_strict_dec<V>(sp: SkewSpine<V>) → (min_w: Nat) → sp.Strict(min_w) ∨ ¬sp.Strict(min_w) {
+    match sp {
+        SEmpty => λ _ => Inl(trivial),
+        SCons(w, t, rest) => λ min_w => match Nat::le_dec(min_w + 1, w) {
+            Inr(nlt) => Inr(λ st => nlt(st.left)),
+            Inl(lt) => match tree_ok_dec(t, w) {
+                Inr(nt) => Inr(λ st => nt(st.right.left)),
+                Inl(okt) => match spine_strict_dec(rest, w) {
+                    Inr(nr) => Inr(λ st => nr(st.right.right)),
+                    Inl(okr) => Inl(And(lt, And(okt, okr))),
+                },
+            },
+        },
+    }
+}
+
+fn spine_ok_dec<V>(sp: SkewSpine<V>) → sp.Ok() ∨ ¬sp.Ok() {
+    match sp {
+        SEmpty => Inl(trivial),
+        SCons(w1, t1, rest) => match tree_ok_dec(t1, w1) {
+            Inr(nt1) => Inr(λ ok => nt1(ok.left)),
+            Inl(ok1) => match rest as λ r =>
+                (t1.TreeOk(w1) ∧ match r as λ _ => Type { SEmpty => True, SCons(w2, t2, rest2) => (w1 <= w2) ∧ t2.TreeOk(w2) ∧ rest2.Strict(w2) }) ∨
+                ¬(t1.TreeOk(w1) ∧ match r as λ _ => Type { SEmpty => True, SCons(w2, t2, rest2) => (w1 <= w2) ∧ t2.TreeOk(w2) ∧ rest2.Strict(w2) }) {
+                SEmpty => Inl(And(ok1, trivial)),
+                SCons(w2, t2, rest2) => match Nat::le_dec(w1, w2) {
+                    Inr(nle) => Inr(λ ok => nle(ok.right.left)),
+                    Inl(le) => match tree_ok_dec(t2, w2) {
+                        Inr(nt2) => Inr(λ ok => nt2(ok.right.right.left)),
+                        Inl(ok2) => match spine_strict_dec(rest2, w2) {
+                            Inr(nr) => Inr(λ ok => nr(ok.right.right.right)),
+                            Inl(okr) => Inl(And(ok1, And(le, And(ok2, okr)))),
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+theorem SkewSpine::strict_to_ok<V>(w: Nat, t: SkewTree<V>, rest: SkewSpine<V>,
+    ok_t: t.TreeOk(w), st: rest.Strict(w)): SCons(w, t, rest).Ok() {
+    match rest as λ r => r.Strict(w) → SCons(w, t, r).Ok() {
+        SEmpty => λ _ => And(ok_t, trivial),
+        SCons(w2, _, _) => λ p => And(ok_t, And({ let lt = p.left; omega }, p.right)),
+    }(st)
+}
+
+theorem SkewSpine::ok_rest<V>(w: Nat, t: SkewTree<V>, rest: SkewSpine<V>, ok: SCons(w, t, rest).Ok()):
+    rest.Ok() {
+    match rest as λ r => SCons(w, t, r).Ok() → r.Ok() {
+        SEmpty => λ _ => trivial,
+        SCons(w2, t2, rest2) => λ p => SkewSpine::strict_to_ok(w2, t2, rest2, p.right.right.left, p.right.right.right),
+    }(ok)
+}
+
+theorem SkewSpine::ok_rest_strict_of_lt<V>(w: Nat, t: SkewTree<V>, rest: SkewSpine<V>,
+    ok: SCons(w, t, rest).Ok(), m: Nat, lt: m < w): rest.Strict(m) {
+    match rest as λ r => SCons(w, t, r).Ok() → r.Strict(m) {
+        SEmpty => λ _ => trivial,
+        SCons(w2, _, _) => λ p => And({ let le = p.right.left; omega }, p.right.right),
+    }(ok)
+}
+
+theorem SkewSpine::to_list_len<V>(self sp: SkewSpine<V>): sp.Ok() → sp.to_list().len() = sp.spine_len() {
+    match sp {
+        SEmpty => λ _ => refl,
+        SCons(w, t, rest) => λ ok => {
+            let ht: (t.to_list().len() = w) = t.to_list_len(w, ok.left);
+            let hr: (rest.to_list().len() = rest.spine_len()) = rest.to_list_len(SkewSpine::ok_rest(w, t, rest, ok));
+            let happ = t.to_list().len_append(rest.to_list());
+            omega
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3.1 Spine `cons` (O(1) worst-case)
+
+fn SkewSpine::cons<V>(v: V, self sp: SkewSpine<V>) → SkewSpine<V> {
+    match sp {
+        SEmpty => SCons(1, Leaf(v), SEmpty),
+        SCons(w1, t1, rest) => match rest {
+            SEmpty => SCons(1, Leaf(v), SCons(w1, t1, SEmpty)),
+            SCons(w2, t2, rest2) => match w1.eq_dec(w2) {
+                Inl(_) => SCons(w1 + w2 + 1, Node(v, t1, t2), rest2),
+                Inr(_) => SCons(1, Leaf(v), SCons(w1, t1, SCons(w2, t2, rest2))),
+            },
+        },
+    }
+}
+
+theorem SkewSpine::ok_cons<V>(v: V, self sp: SkewSpine<V>, ok: sp.Ok()): sp.cons(v).Ok() {
+    match sp as λ r => r.Ok() → r.cons(v).Ok() {
+        SEmpty => λ _ => And(refl, trivial),
+        SCons(w1, t1, rest) => match rest as λ r =>
+            SCons(w1, t1, r).Ok() → SCons(w1, t1, r).cons(v).Ok() {
+            SEmpty => λ p => And(refl, And(t1.ok_pos(w1, p.left), And(p.left, trivial))),
+            SCons(w2, t2, rest2) => λ p => {
+                let ok1 = p.left;
+                let le12: (w1 <= w2) = p.right.left;
+                let ok2 = p.right.right.left;
+                let st2 = p.right.right.right;
+                match w1.eq_dec(w2) as λ dec =>
+                    (match dec {
+                        Inl(_) => SCons(w1 + w2 + 1, Node(v, t1, t2), rest2),
+                        Inr(_) => SCons(1, Leaf(v), SCons(w1, t1, SCons(w2, t2, rest2))),
+                    }).Ok() {
+                    Inl(eq) => {
+                        let ok1_w2: t1.TreeOk(w2) = j(eq, λ n _ => t1.TreeOk(n), ok1);
+                        let merged_w2: Node(v, t1, t2).TreeOk(w2 + w2 + 1) = SkewTree::ok_merge(v, t1, t2, w2, ok1_w2, ok2);
+                        let w_eq: (w2 + w2 + 1 = w1 + w2 + 1) = { omega };
+                        let ok_m: Node(v, t1, t2).TreeOk(w1 + w2 + 1) = j(w_eq, λ n _ => Node(v, t1, t2).TreeOk(n), merged_w2);
+                        match rest2 as λ r2 => r2.Strict(w2) → SCons(w1 + w2 + 1, Node(v, t1, t2), r2).Ok() {
+                            SEmpty => λ _ => And(ok_m, trivial),
+                            SCons(w3, t3, rest3) => λ sr => {
+                                let gap: (w2 + w2 + 1 <= w3) = SkewTree::ok_gap(t2, t3, w2, w3, ok2, sr.right.left, sr.left);
+                                And(ok_m, And({ omega }, sr.right))
+                            },
+                        }(st2)
+                    },
+                    Inr(ne) => {
+                        let lt12: (w1 < w2) = { let _ = ne; omega };
+                        let pos1: (1 <= w1) = t1.ok_pos(w1, ok1);
+                        And(refl, And(pos1, And(ok1, And(lt12, And(ok2, st2)))))
+                    },
+                }
+            },
+        },
+    }(ok)
+}
+
+theorem SkewSpine::len_cons<V>(v: V, self sp: SkewSpine<V>):
+    sp.cons(v).spine_len() = sp.spine_len() + 1 {
+    match sp {
+        SEmpty => refl,
+        SCons(w1, t1, rest) => match rest {
+            SEmpty => Nat::add_comm(1, w1 + 0),
+            SCons(w2, t2, rest2) => match w1.eq_dec(w2) as λ dec =>
+                (match dec {
+                    Inl(_) => SCons(w1 + w2 + 1, Node(v, t1, t2), rest2),
+                    Inr(_) => SCons(1, Leaf(v), SCons(w1, t1, SCons(w2, t2, rest2))),
+                }).spine_len() = w1 + (w2 + rest2.spine_len()) + 1 {
+                Inl(_) => {
+                    let r: ((w1 + w2 + 1) + rest2.spine_len() = w1 + (w2 + rest2.spine_len()) + 1) = { omega };
+                    r
+                },
+                Inr(_) => {
+                    let r: (1 + (w1 + (w2 + rest2.spine_len())) = w1 + (w2 + rest2.spine_len()) + 1) = { omega };
+                    r
+                },
+            },
+        },
+    }
+}
+
+theorem SkewSpine::to_list_cons<V>(v: V, self sp: SkewSpine<V>):
+    sp.cons(v).to_list() = Cons(v, sp.to_list()) {
+    match sp {
+        SEmpty => refl,
+        SCons(w1, t1, rest) => match rest {
+            SEmpty => refl,
+            SCons(w2, t2, rest2) => match w1.eq_dec(w2) as λ dec =>
+                (match dec {
+                    Inl(_) => SCons(w1 + w2 + 1, Node(v, t1, t2), rest2),
+                    Inr(_) => SCons(1, Leaf(v), SCons(w1, t1, SCons(w2, t2, rest2))),
+                }).to_list() = Cons(v, t1.to_list() ++ (t2.to_list() ++ rest2.to_list())) {
+                Inl(_) => List::cong_cons(v, t1.to_list().append_assoc(t2.to_list(), rest2.to_list())),
+                Inr(_) => refl,
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3.2 Spine `tail_step` (O(1) worst-case split of head tree)
+
+fn SkewSpine::tail_step<V>(w: Nat, t: SkewTree<V>, rest: SkewSpine<V>) → SkewSpine<V> {
+    match t {
+        Leaf(_) => rest,
+        Node(_, l, r) => SCons(w.half(), l, SCons(w.half(), r, rest)),
+    }
+}
+
+theorem SkewSpine::ok_tail_step<V>(w: Nat, t: SkewTree<V>, rest: SkewSpine<V>,
+    ok: SCons(w, t, rest).Ok()): SkewSpine::tail_step(w, t, rest).Ok() {
+    match t as λ u => SCons(w, u, rest).Ok() → SkewSpine::tail_step(w, u, rest).Ok() {
+        Leaf(v) => λ p => SkewSpine::ok_rest(w, Leaf(v), rest, p),
+        Node(v, l, r) => λ p => {
+            let half = w.half();
+            let pos = p.left.left;
+            let eq = p.left.right.left;
+            let okl = p.left.right.right.left;
+            let okr = p.left.right.right.right;
+            let st_rest: rest.Strict(half) = SkewSpine::ok_rest_strict_of_lt(w, Node(v, l, r), rest, p, half, { omega });
+            And(okl, And({ omega }, And(okr, st_rest)))
+        },
+    }(ok)
+}
+
+theorem SkewSpine::len_tail_step<V>(w: Nat, t: SkewTree<V>, rest: SkewSpine<V>,
+    ok: SCons(w, t, rest).Ok()):
+    SkewSpine::tail_step(w, t, rest).spine_len() + 1 = SCons(w, t, rest).spine_len() {
+    match t as λ u => SCons(w, u, rest).Ok() →
+        SkewSpine::tail_step(w, u, rest).spine_len() + 1 = w + rest.spine_len() {
+        Leaf(_) => λ p => {
+            let ew: (w = 1) = p.left;
+            omega
+        },
+        Node(v, l, r) => λ p => {
+            let eq = p.left.right.left;
+            let lhs: (SkewSpine::tail_step(w, Node(v, l, r), rest).spine_len() = w.half() + (w.half() + rest.spine_len())) = refl;
+            omega
+        },
+    }(ok)
+}
+
+theorem SkewSpine::to_list_tail_step<V>(w: Nat, t: SkewTree<V>, rest: SkewSpine<V>):
+    Cons(t.root(), SkewSpine::tail_step(w, t, rest).to_list()) = SCons(w, t, rest).to_list() {
+    match t {
+        Leaf(_) => refl,
+        Node(v, l, r) => List::cong_cons(v, sym(l.to_list().append_assoc(r.to_list(), rest.to_list()))),
+    }
+}
+
+theorem SkewSpine::tail_step_cons<V>(v: V, self sp: SkewSpine<V>):
+    match sp.cons(v) {
+        SEmpty => SEmpty,
+        SCons(w, t, rest) => SkewSpine::tail_step(w, t, rest),
+    } = sp {
+    match sp {
+        SEmpty => refl,
+        SCons(w1, t1, rest) => match rest {
+            SEmpty => refl,
+            SCons(w2, t2, rest2) => match w1.eq_dec(w2) as λ dec =>
+                (match match dec {
+                    Inl(_) => SCons(w1 + w2 + 1, Node(v, t1, t2), rest2),
+                    Inr(_) => SCons(1, Leaf(v), SCons(w1, t1, SCons(w2, t2, rest2))),
+                } {
+                    SEmpty => SEmpty,
+                    SCons(w, t, r) => SkewSpine::tail_step(w, t, r),
+                }) = SCons(w1, t1, SCons(w2, t2, rest2)) {
+                Inl(eq) => {
+                    let h1: ((w1 + w2 + 1).half() = w1) = half_of_double_succ(w1 + w2 + 1, w1, { omega });
+                    let h2: ((w1 + w2 + 1).half() = w2) = trans(h1, eq);
+                    j(sym(h1), λ a _ => SCons(a, t1, SCons((w1 + w2 + 1).half(), t2, rest2)) = SCons(w1, t1, SCons(w2, t2, rest2)),
+                        j(sym(h2), λ b _ => SCons(w1, t1, SCons(b, t2, rest2)) = SCons(w1, t1, SCons(w2, t2, rest2)), refl))
+                },
+                Inr(_) => refl,
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3.3 Spine `lookup` & `update` (O(min(i, log n)) worst-case)
+
+fn SkewSpine::lookup<V>(self sp: SkewSpine<V>, i: Nat) → Option<V> {
+    match sp {
+        SEmpty => None,
+        SCons(w, t, rest) => match w.le_dec(i) {
+            Inl(_) => rest.lookup(i - w),
+            Inr(_) => t.lookup(w, i),
+        },
+    }
+}
+
+theorem SkewSpine::lookup_eq_nth<V>(self sp: SkewSpine<V>):
+    sp.Ok() → (i: Nat) → sp.lookup(i) = sp.to_list().nth(i) {
+    match sp {
+        SEmpty => λ _ _ => refl,
+        SCons(w, t, rest) => λ ok i => {
+            let ht: (t.to_list().len() = w) = t.to_list_len(w, ok.left);
+            let ok_r = SkewSpine::ok_rest(w, t, rest, ok);
+            match w.le_dec(i) as λ dec =>
+                (match dec {
+                    Inl(_) => rest.lookup(i - w),
+                    Inr(_) => t.lookup(w, i),
+                }) = (t.to_list() ++ rest.to_list()).nth(i) {
+                Inl(ge) => {
+                    let ge_t: (t.to_list().len() <= i) = { omega };
+                    let ih = rest.lookup_eq_nth(ok_r, i - w);
+                    let s1 = cong_fn<Nat, Option<V>>(λ n => rest.to_list().nth(i - n), sym(ht));
+                    let s2 = sym(t.to_list().nth_append_ge(rest.to_list(), i, ge_t));
+                    trans(ih, trans(s1, s2))
+                },
+                Inr(nle) => {
+                    let lt_t: (i < t.to_list().len()) = { let _ = nle; omega };
+                    let s1 = t.lookup_eq_nth(w, ok.left, i);
+                    let s2 = sym(t.to_list().nth_append_lt(rest.to_list(), i, lt_t));
+                    trans(s1, s2)
+                },
+            }
+        },
+    }
+}
+
+fn SkewSpine::update<V>(self sp: SkewSpine<V>, i: Nat, x: V) → SkewSpine<V> {
+    match sp {
+        SEmpty => SEmpty,
+        SCons(w, t, rest) => match w.le_dec(i) {
+            Inl(_) => SCons(w, t, rest.update(i - w, x)),
+            Inr(_) => SCons(w, t.update(w, i, x), rest),
+        },
+    }
+}
+
+theorem SkewSpine::strict_update<V>(self sp: SkewSpine<V>):
+    (min_w: Nat) → sp.Strict(min_w) → (i: Nat) → (x: V) → sp.update(i, x).Strict(min_w) {
+    match sp {
+        SEmpty => λ _ _ _ _ => trivial,
+        SCons(w, t, rest) => λ min_w st i x => match w.le_dec(i) as λ dec =>
+            (match dec {
+                Inl(_) => SCons(w, t, rest.update(i - w, x)),
+                Inr(_) => SCons(w, t.update(w, i, x), rest),
+            }).Strict(min_w) {
+            Inl(_) => And(st.left, And(st.right.left, rest.strict_update(w, st.right.right, i - w, x))),
+            Inr(_) => And(st.left, And(t.ok_update(w, st.right.left, i, x), st.right.right)),
+        },
+    }
+}
+
+theorem SkewSpine::ok_update<V>(self sp: SkewSpine<V>, ok: sp.Ok(), i: Nat, x: V):
+    sp.update(i, x).Ok() {
+    match sp as λ r => r.Ok() → r.update(i, x).Ok() {
+        SEmpty => λ _ => trivial,
+        SCons(w1, t1, rest) => λ p => match w1.le_dec(i) as λ dec =>
+            (match dec {
+                Inl(_) => SCons(w1, t1, rest.update(i - w1, x)),
+                Inr(_) => SCons(w1, t1.update(w1, i, x), rest),
+            }).Ok() {
+            Inl(_) => match rest as λ r => SCons<V>(w1, t1, r).Ok() → SCons<V>(w1, t1, r.update(i - w1, x)).Ok() {
+                SEmpty => λ q => And(q.left, trivial),
+                SCons(w2, t2, rest2) => λ q => match w2.le_dec(i - w1) as λ dec2 =>
+                    SCons(w1, t1, match dec2 {
+                        Inl(_) => SCons(w2, t2, rest2.update((i - w1) - w2, x)),
+                        Inr(_) => SCons(w2, t2.update(w2, i - w1, x), rest2),
+                    }).Ok() {
+                    Inl(_) => And(q.left, And(q.right.left, And(q.right.right.left,
+                        rest2.strict_update(w2, q.right.right.right, (i - w1) - w2, x)))),
+                    Inr(_) => And(q.left, And(q.right.left, And(
+                        t2.ok_update(w2, q.right.right.left, i - w1, x), q.right.right.right))),
+                },
+            }(p),
+            Inr(_) => And(t1.ok_update(w1, p.left, i, x), p.right),
+        },
+    }(ok)
+}
+
+theorem SkewSpine::len_update<V>(self sp: SkewSpine<V>):
+    (i: Nat) → (x: V) → sp.update(i, x).spine_len() = sp.spine_len() {
+    match sp {
+        SEmpty => λ _ _ => refl,
+        SCons(w, t, rest) => λ i x => match w.le_dec(i) as λ dec =>
+            (match dec {
+                Inl(_) => SCons(w, t, rest.update(i - w, x)),
+                Inr(_) => SCons(w, t.update(w, i, x), rest),
+            }).spine_len() = w + rest.spine_len() {
+            Inl(_) => cong_fn<Nat, Nat>(λ n => w + n, rest.len_update(i - w, x)),
+            Inr(_) => refl,
+        },
+    }
+}
+
+theorem SkewSpine::to_list_update<V>(self sp: SkewSpine<V>):
+    sp.Ok() → (i: Nat) → (x: V) → sp.update(i, x).to_list() = sp.to_list().update(i, λ _ => x) {
+    match sp {
+        SEmpty => λ _ _ _ => refl,
+        SCons(w, t, rest) => λ ok i x => {
+            let ht: (t.to_list().len() = w) = t.to_list_len(w, ok.left);
+            let ok_r = SkewSpine::ok_rest(w, t, rest, ok);
+            match w.le_dec(i) as λ dec =>
+                (match dec {
+                    Inl(_) => SCons(w, t, rest.update(i - w, x)),
+                    Inr(_) => SCons(w, t.update(w, i, x), rest),
+                }).to_list() = (t.to_list() ++ rest.to_list()).update(i, λ _ => x) {
+                Inl(ge) => {
+                    let ge_t: (t.to_list().len() <= i) = { omega };
+                    let ih = rest.to_list_update(ok_r, i - w, x);
+                    let s1 = t.to_list().cong_append_r(trans(ih,
+                        cong_fn<Nat, List<V>>(λ n => rest.to_list().update(i - n, λ _ => x), sym(ht))));
+                    let s2 = sym(list_update_append_ge(t.to_list(), rest.to_list(), i, λ _ => x, ge_t));
+                    trans(s1, s2)
+                },
+                Inr(nle) => {
+                    let lt_t: (i < t.to_list().len()) = { let _ = nle; omega };
+                    let s1 = List::cong_append_l(rest.to_list(), t.to_list_update(w, ok.left, i, x));
+                    let s2 = sym(list_update_append_lt(t.to_list(), rest.to_list(), i, λ _ => x, lt_t));
+                    trans(s1, s2)
+                },
+            }
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3.4 Spine `drop` (O(log n) worst-case, skipping whole trees + single descent)
+
+fn SkewSpine::drop_tree<V>(w: Nat, t: SkewTree<V>, k: Nat, rest: SkewSpine<V>) → SkewSpine<V> {
+    match k {
+        Zero => SCons(w, t, rest),
+        Succ(k1) => match t {
+            Leaf(_) => rest,
+            Node(_, l, r) => {
+                let half = w.half();
+                match half.le_dec(k1) {
+                    Inl(_) => SkewSpine::drop_tree(half, r, k1 - half, rest),
+                    Inr(_) => SkewSpine::drop_tree(half, l, k1, SCons(half, r, rest)),
+                }
+            },
+        },
+    }
+}
+
+theorem SkewSpine::ok_drop_tree<V>(t: SkewTree<V>):
+    (w, k: Nat) → (rest: SkewSpine<V>) → SCons(w, t, rest).Ok() → k < w →
+    SkewSpine::drop_tree(w, t, k, rest).Ok() {
+    match t {
+        Leaf(v) => λ w k rest ok => match k {
+            Zero => λ _ => ok,
+            Succ(k1) => λ lt_s => {
+                let ew: (w = 1) = ok.left;
+                false_elim({ omega })
+            },
+        },
+        Node(v, l, r) => λ w k rest ok => match k {
+            Zero => λ _ => ok,
+            Succ(k1) => λ lt_s => {
+                let half = w.half();
+                let pos = ok.left.left;
+                let eq = ok.left.right.left;
+                let okl = ok.left.right.right.left;
+                let okr = ok.left.right.right.right;
+                let st_rest: rest.Strict(half) = SkewSpine::ok_rest_strict_of_lt(w, Node(v, l, r), rest, ok, half, { omega });
+                match half.le_dec(k1) as λ dec =>
+                    (match dec {
+                        Inl(_) => SkewSpine::drop_tree(half, r, k1 - half, rest),
+                        Inr(_) => SkewSpine::drop_tree(half, l, k1, SCons(half, r, rest)),
+                    }).Ok() {
+                    Inl(ge) => {
+                        let ok_r: SCons<V>(half, r, rest).Ok() = SkewSpine::strict_to_ok(half, r, rest, okr, st_rest);
+                        SkewSpine::ok_drop_tree(r, half, k1 - half, rest, ok_r, { omega })
+                    },
+                    Inr(nle) => {
+                        let ok_lr: SCons<V>(half, l, SCons(half, r, rest)).Ok() =
+                            And(okl, And({ omega }, And(okr, st_rest)));
+                        SkewSpine::ok_drop_tree(l, half, k1, SCons(half, r, rest), ok_lr, { let _ = nle; omega })
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem SkewSpine::to_list_drop_tree<V>(t: SkewTree<V>):
+    (w, k: Nat) → (rest: SkewSpine<V>) → SCons(w, t, rest).Ok() → k < w →
+    SkewSpine::drop_tree(w, t, k, rest).to_list() = SCons(w, t, rest).to_list().drop(k) {
+    match t {
+        Leaf(v) => λ w k rest ok => match k {
+            Zero => λ _ => refl,
+            Succ(k1) => λ lt_s => {
+                let ew: (w = 1) = ok.left;
+                false_elim({ omega })
+            },
+        },
+        Node(v, l, r) => λ w k rest ok => match k {
+            Zero => λ _ => refl,
+            Succ(k1) => λ lt_s => {
+                let half = w.half();
+                let pos = ok.left.left;
+                let eq = ok.left.right.left;
+                let okl = ok.left.right.right.left;
+                let okr = ok.left.right.right.right;
+                let hl: (l.to_list().len() = half) = l.to_list_len(half, okl);
+                let st_rest: rest.Strict(half) = SkewSpine::ok_rest_strict_of_lt(w, Node(v, l, r), rest, ok, half, { omega });
+                let e_assoc: (((l.to_list() ++ r.to_list()) ++ rest.to_list()).drop(k1) =
+                    (l.to_list() ++ (r.to_list() ++ rest.to_list())).drop(k1)) =
+                    cong_fn<List<V>, List<V>>(λ xs => xs.drop(k1), l.to_list().append_assoc(r.to_list(), rest.to_list()));
+                match half.le_dec(k1) as λ dec =>
+                    (match dec {
+                        Inl(_) => SkewSpine::drop_tree(half, r, k1 - half, rest),
+                        Inr(_) => SkewSpine::drop_tree(half, l, k1, SCons(half, r, rest)),
+                    }).to_list() = ((l.to_list() ++ r.to_list()) ++ rest.to_list()).drop(k1) {
+                    Inl(ge) => {
+                        let ok_r: SCons<V>(half, r, rest).Ok() = SkewSpine::strict_to_ok(half, r, rest, okr, st_rest);
+                        let ih = SkewSpine::to_list_drop_tree(r, half, k1 - half, rest, ok_r, { omega });
+                        let ge_l: (l.to_list().len() <= k1) = { omega };
+                        let s1 = cong_fn<Nat, List<V>>(λ n => (r.to_list() ++ rest.to_list()).drop(k1 - n), sym(hl));
+                        let s2 = sym(list_drop_append_ge(l.to_list(), r.to_list() ++ rest.to_list(), k1, ge_l));
+                        trans(ih, trans(s1, trans(s2, sym(e_assoc))))
+                    },
+                    Inr(nle) => {
+                        let ok_lr: SCons<V>(half, l, SCons(half, r, rest)).Ok() =
+                            And(okl, And({ omega }, And(okr, st_rest)));
+                        let ih = SkewSpine::to_list_drop_tree(l, half, k1, SCons(half, r, rest), ok_lr, { let _ = nle; omega });
+                        trans(ih, sym(e_assoc))
+                    },
+                }
+            },
+        },
+    }
+}
+
+fn SkewSpine::drop<V>(self sp: SkewSpine<V>, k: Nat) → SkewSpine<V> {
+    match k {
+        Zero => sp,
+        Succ(_) => match sp {
+            SEmpty => SEmpty,
+            SCons(w, t, rest) => match w.le_dec(k) {
+                Inl(_) => rest.drop(k - w),
+                Inr(_) => SkewSpine::drop_tree(w, t, k, rest),
+            },
+        },
+    }
+}
+
+theorem SkewSpine::ok_drop<V>(self sp: SkewSpine<V>):
+    sp.Ok() → (k: Nat) → sp.drop(k).Ok() {
+    match sp {
+        SEmpty => λ _ k => match k { Zero => trivial, Succ(_) => trivial },
+        SCons(w, t, rest) => λ ok k => match k as λ m => SCons(w, t, rest).drop(m).Ok() {
+            Zero => ok,
+            Succ(k1) => match w.le_dec(Succ(k1)) as λ dec =>
+                (match dec {
+                    Inl(_) => rest.drop(Succ(k1) - w),
+                    Inr(_) => SkewSpine::drop_tree(w, t, Succ(k1), rest),
+                }).Ok() {
+                Inl(_) => rest.ok_drop(SkewSpine::ok_rest(w, t, rest, ok), Succ(k1) - w),
+                Inr(nle) => SkewSpine::ok_drop_tree(t, w, Succ(k1), rest, ok, { let _ = nle; omega }),
+            },
+        },
+    }
+}
+
+theorem SkewSpine::to_list_drop<V>(self sp: SkewSpine<V>):
+    sp.Ok() → (k: Nat) → sp.drop(k).to_list() = sp.to_list().drop(k) {
+    match sp {
+        SEmpty => λ _ k => match k { Zero => refl, Succ(_) => refl },
+        SCons(w, t, rest) => λ ok k => match k as λ m =>
+            SCons(w, t, rest).drop(m).to_list() = (t.to_list() ++ rest.to_list()).drop(m) {
+            Zero => sym((t.to_list() ++ rest.to_list()).drop_zero()),
+            Succ(k1) => {
+                let ht: (t.to_list().len() = w) = t.to_list_len(w, ok.left);
+                let ok_r = SkewSpine::ok_rest(w, t, rest, ok);
+                match w.le_dec(Succ(k1)) as λ dec =>
+                    (match dec {
+                        Inl(_) => rest.drop(Succ(k1) - w),
+                        Inr(_) => SkewSpine::drop_tree(w, t, Succ(k1), rest),
+                    }).to_list() = (t.to_list() ++ rest.to_list()).drop(Succ(k1)) {
+                    Inl(ge) => {
+                        let ge_t: (t.to_list().len() <= Succ(k1)) = { omega };
+                        let ih = rest.to_list_drop(ok_r, Succ(k1) - w);
+                        let s1 = cong_fn<Nat, List<V>>(λ n => rest.to_list().drop(Succ(k1) - n), sym(ht));
+                        let s2 = sym(list_drop_append_ge(t.to_list(), rest.to_list(), Succ(k1), ge_t));
+                        trans(ih, trans(s1, s2))
+                    },
+                    Inr(nle) => SkewSpine::to_list_drop_tree(t, w, Succ(k1), rest, ok, { let _ = nle; omega }),
+                }
+            },
+        },
+    }
+}
+
+theorem SkewSpine::len_drop<V>(self sp: SkewSpine<V>, ok: sp.Ok(), k: Nat):
+    sp.drop(k).spine_len() = sp.spine_len() - k {
+    let ok_d = sp.ok_drop(ok, k);
+    let e1: (sp.drop(k).to_list().len() = sp.drop(k).spine_len()) = sp.drop(k).to_list_len(ok_d);
+    let e2: (sp.drop(k).to_list().len() = sp.to_list().drop(k).len()) =
+        cong_fn<List<V>, Nat>(List::len, sp.to_list_drop(ok, k));
+    let e3: (sp.to_list().drop(k).len() = sp.to_list().len() - k) = sp.to_list().len_drop(k);
+    let e4: (sp.to_list().len() = sp.spine_len()) = sp.to_list_len(ok);
+    trans(sym(e1), trans(e2, trans(e3, cong_fn<Nat, Nat>(λ n => n - k, e4))))
+}
+
+// ---------------------------------------------------------------------------
+// 3.5 Spine `map`, `foldr`, `foldl`
+
+fn SkewSpine::map<V, W>(self sp: SkewSpine<V>, f: V → W) → SkewSpine<W> {
+    match sp {
+        SEmpty => SEmpty,
+        SCons(w, t, rest) => SCons(w, t.map(f), rest.map(f)),
+    }
+}
+
+theorem SkewSpine::strict_map<V, W>(self sp: SkewSpine<V>, f: V → W):
+    (min_w: Nat) → sp.Strict(min_w) → sp.map(f).Strict(min_w) {
+    match sp {
+        SEmpty => λ _ _ => trivial,
+        SCons(w, t, rest) => λ _ st =>
+            And(st.left, And(t.ok_map(f, w, st.right.left), rest.strict_map(f, w, st.right.right))),
+    }
+}
+
+theorem SkewSpine::ok_map<V, W>(self sp: SkewSpine<V>, f: V → W, ok: sp.Ok()):
+    sp.map(f).Ok() {
+    match sp as λ r => r.Ok() → r.map(f).Ok() {
+        SEmpty => λ _ => trivial,
+        SCons(w1, t1, rest) => λ p => And(
+            t1.ok_map(f, w1, p.left),
+            match rest as λ r =>
+                (match r as λ _ => Type { SEmpty => True, SCons(w2, t2, rest2) => (w1 <= w2) ∧ t2.TreeOk(w2) ∧ rest2.Strict(w2) }) →
+                (match r.map(f) as λ _ => Type { SEmpty => True, SCons(w2, t2, rest2) => (w1 <= w2) ∧ t2.TreeOk(w2) ∧ rest2.Strict(w2) }) {
+                SEmpty => λ _ => trivial,
+                SCons(w2, t2, rest2) => λ q =>
+                    And(q.left, And(t2.ok_map(f, w2, q.right.left), rest2.strict_map(f, w2, q.right.right))),
+            }(p.right),
+        ),
+    }(ok)
+}
+
+theorem SkewSpine::len_map<V, W>(self sp: SkewSpine<V>, f: V → W):
+    sp.map(f).spine_len() = sp.spine_len() {
+    match sp {
+        SEmpty => refl,
+        SCons(w, _, rest) => cong_fn<Nat, Nat>(λ n => w + n, rest.len_map(f)),
+    }
+}
+
+theorem SkewSpine::to_list_map<V, W>(self sp: SkewSpine<V>, f: V → W):
+    sp.map(f).to_list() = sp.to_list().map(f) {
+    match sp {
+        SEmpty => refl,
+        SCons(_, t, rest) => {
+            let s1 = List::cong_append_l(rest.map(f).to_list(), t.to_list_map(f));
+            let s2 = t.to_list().map(f).cong_append_r(rest.to_list_map(f));
+            trans(s1, trans(s2, sym(t.to_list().map_append(rest.to_list(), f))))
+        },
+    }
+}
+
+fn SkewSpine::foldr<V, B>(self sp: SkewSpine<V>, f: V → B → B, z: B) → B {
+    match sp {
+        SEmpty => z,
+        SCons(_, t, rest) => t.foldr(f, rest.foldr(f, z)),
+    }
+}
+
+theorem SkewSpine::foldr_eq_to_list<V, B>(self sp: SkewSpine<V>, f: V → B → B):
+    (z: B) → sp.foldr(f, z) = sp.to_list().foldr(f, z) {
+    match sp {
+        SEmpty => λ _ => refl,
+        SCons(_, t, rest) => λ z => {
+            let ihr = rest.foldr_eq_to_list(f, z);
+            let iht = t.foldr_eq_to_list(f, rest.foldr(f, z));
+            let s1 = trans(iht, cong_fn<B, B>(λ acc => t.to_list().foldr(f, acc), ihr));
+            trans(s1, sym(t.to_list().foldr_append(rest.to_list(), f, z)))
+        },
+    }
+}
+
+fn SkewSpine::foldl<V, B>(self sp: SkewSpine<V>, f: B → V → B, z: B) → B {
+    match sp {
+        SEmpty => z,
+        SCons(_, t, rest) => rest.foldl(f, t.foldl(f, z)),
+    }
+}
+
+theorem SkewSpine::foldl_eq_to_list<V, B>(self sp: SkewSpine<V>, f: B → V → B):
+    (z: B) → sp.foldl(f, z) = sp.to_list().foldl(f, z) {
+    match sp {
+        SEmpty => λ _ => refl,
+        SCons(_, t, rest) => λ z => {
+            let iht = t.foldl_eq_to_list(f, z);
+            let ihr = rest.foldl_eq_to_list(f, t.foldl(f, z));
+            let s1 = trans(ihr, cong_fn<B, B>(λ acc => rest.to_list().foldl(f, acc), iht));
+            trans(s1, sym(t.to_list().foldl_append(rest.to_list(), f, z)))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. `SkewList<V>` Record, Zero-Axiom Recovery, & Core Operations
+
+fn SkewValid<V>(sp: SkewSpine<V>, size: Nat) → Type {
+    sp.Ok() ∧ (size = sp.spine_len())
+}
+
+fn skew_valid_dec<V>(sp: SkewSpine<V>, size: Nat) → SkewValid(sp, size) ∨ ¬SkewValid(sp, size) {
+    match spine_ok_dec(sp) {
+        Inr(nok) => Inr(λ v => nok(v.left)),
+        Inl(ok) => match Nat::eq_dec(size, sp.spine_len()) {
+            Inr(ne) => Inr(λ v => ne(v.right)),
+            Inl(eq) => Inl(And(ok, eq)),
+        },
+    }
+}
+
+record SkewList<V> {
+    spine: SkewSpine<V>,
+    size: Nat,
+    ok: ∥SkewValid(spine, size)∥,
+}
+
+fn SkewList::valid<V>(self s: SkewList<V>) → SkewValid(s.spine, s.size) {
+    s.ok.recover_with(skew_valid_dec(s.spine, s.size))
+}
+
+theorem SkewList::ext<V>(a, b: SkewList<V>, esp: a.spine = b.spine, esz: a.size = b.size): a = b {
+    let ⟨sp1, sz1, ok1⟩ = a;
+    let ⟨sp2, sz2, ok2⟩ = b;
+    j(esp,
+        λ sp _ => (sz: Nat) → sz1 = sz → (ok: ∥SkewValid(sp, sz)∥) →
+            SkewList<V>(sp1, sz1, ok1) = SkewList<V>(sp, sz, ok),
+        λ sz esz0 => j(esz0,
+            λ sz0 _ => (ok: ∥SkewValid(sp1, sz0)∥) →
+                SkewList<V>(sp1, sz1, ok1) = SkewList<V>(sp1, sz0, ok),
+            λ _ => refl))(sz2, esz, ok2)
+}
+
+fn SkewList::empty<V>() → SkewList<V> {
+    SkewList<V>(spine := SEmpty, size := 0, ok := squash(And(trivial, refl)))
+}
+
+fn SkewList::singleton<V>(v: V) → SkewList<V> {
+    SkewList<V>(spine := SCons(1, Leaf(v), SEmpty), size := 1, ok := squash(And(And(refl, trivial), refl)))
+}
+
+fn SkewList::clear<V>(self _s: SkewList<V>) → SkewList<V> { SkewList::empty<V>() }
+
+fn SkewList::len<V>(self s: SkewList<V>) → Nat { s.size }
+
+fn SkewList::weights<V>(self s: SkewList<V>) → List<Nat> { s.spine.weights() }
+
+fn SkewList::is_empty<V>(self s: SkewList<V>) → Bool { s.size.same(0) }
+
+theorem SkewList::is_empty_reflects<V>(s: SkewList<V>): Reflects(s.len() = 0, s.is_empty()) {
+    And(s.size.same_sound(0), λ h => s.size.ne_of_same(0, h))
+}
+
+fn SkewList::to_list<V>(self s: SkewList<V>) → List<V> { s.spine.to_list() }
+
+theorem SkewList::len_eq_to_list_len<V>(s: SkewList<V>): s.len() = s.to_list().len() {
+    let v = s.valid();
+    trans(v.right, sym(s.spine.to_list_len(v.left)))
+}
+
+// O(1) worst-case cons.
+fn SkewList::cons<V>(v: V, self s: SkewList<V>) → SkewList<V> {
+    SkewList<V>(
+        spine := s.spine.cons(v),
+        size := s.size + 1,
+        ok := within Squash {
+            let sv <- s.ok;
+            let ok_c = s.spine.ok_cons(v, sv.left);
+            let len_c = s.spine.len_cons(v);
+            let hsz = sv.right;
+            And(ok_c, { omega })
+        },
+    )
+}
+
+// O(1) worst-case head.
+fn SkewList::head<V>(self s: SkewList<V>) → Option<V> {
+    match s.spine {
+        SEmpty => None,
+        SCons(_, t, _) => Some(t.root()),
+    }
+}
+
+// O(1) worst-case tail (returns empty on empty).
+fn SkewList::tail<V>(self s: SkewList<V>) → SkewList<V> {
+    match es: s.spine {
+        SEmpty => SkewList::empty<V>(),
+        SCons(w, t, rest) => SkewList<V>(
+            spine := SkewSpine::tail_step(w, t, rest),
+            size := s.size - 1,
+            ok := within Squash {
+                let sv <- s.ok;
+                let ok_sp: SCons(w, t, rest).Ok() = j(es, λ r _ => r.Ok(), sv.left);
+                let sz_eq: (s.size = SCons(w, t, rest).spine_len()) =
+                    trans(sv.right, cong_fn<SkewSpine<V>, Nat>(SkewSpine::spine_len, es));
+                let ok_t = SkewSpine::ok_tail_step(w, t, rest, ok_sp);
+                let len_t = SkewSpine::len_tail_step(w, t, rest, ok_sp);
+                And(ok_t, { omega })
+            },
+        ),
+    }
+}
+
+// O(1) worst-case QueuePop front-pop (proof-gated non-empty wrapper over `tail`).
+fn SkewList::pop_front<V>(self s: SkewList<V>, ne: ∥0 < s.len()∥ := known) → SkewList<V> {
+    let _ = ne;
+    s.tail()
+}
+
+// O(1) worst-case uncons.
+fn SkewList::uncons<V>(self s: SkewList<V>) → Option<Pair<V, SkewList<V>>> {
+    match es: s.spine {
+        SEmpty => None,
+        SCons(w, t, rest) => Some(Pair(
+            t.root(),
+            SkewList<V>(
+                spine := SkewSpine::tail_step(w, t, rest),
+                size := s.size - 1,
+                ok := within Squash {
+                    let sv <- s.ok;
+                    let ok_sp: SCons(w, t, rest).Ok() = j(es, λ r _ => r.Ok(), sv.left);
+                    let sz_eq: (s.size = SCons(w, t, rest).spine_len()) =
+                        trans(sv.right, cong_fn<SkewSpine<V>, Nat>(SkewSpine::spine_len, es));
+                    let ok_t = SkewSpine::ok_tail_step(w, t, rest, ok_sp);
+                    let len_t = SkewSpine::len_tail_step(w, t, rest, ok_sp);
+                    And(ok_t, { omega })
+                },
+            ),
+        )),
+    }
+}
+
+// O(min(i, log n)) worst-case random-access lookup.
+fn SkewList::lookup<V>(self s: SkewList<V>, i: Nat) → Option<V> {
+    s.spine.lookup(i)
+}
+
+fn SkewList::get<V>(self s: SkewList<V>, i: Nat) → Option<V> {
+    s.lookup(i)
+}
+
+theorem SkewList::lookup_eq_nth<V>(s: SkewList<V>, i: Nat): s.lookup(i) = s.to_list().nth(i) {
+    s.spine.lookup_eq_nth(s.valid().left, i)
+}
+
+// O(min(i, log n)) worst-case proof-gated random-access read (`SeqRead`).
+fn SkewList::seq_at<V>(self s: SkewList<V>, i: Nat, inside: ∥i < s.len()∥ := known) → V {
+    option_unwrap_some(s.lookup(i), within Squash {
+        let lt <- inside;
+        let e_len = SkewList::len_eq_to_list_len(s);
+        let lt_tl: (i < s.to_list().len()) = { omega };
+        let ⟨x, hx⟩ = s.to_list().nth_present(i, lt_tl);
+        λ eq => Option::none_ne_some(x, trans(sym(eq), trans(SkewList::lookup_eq_nth(s, i), hx)), False)
+    })
+}
+
+// O(min(i, log n)) worst-case functional update (out-of-bounds is a no-op).
+fn SkewList::update<V>(self s: SkewList<V>, i: Nat, v: V) → SkewList<V> {
+    SkewList<V>(
+        spine := s.spine.update(i, v),
+        size := s.size,
+        ok := within Squash {
+            let sv <- s.ok;
+            And(s.spine.ok_update(sv.left, i, v), trans(sv.right, sym(s.spine.len_update(i, v))))
+        },
+    )
+}
+
+// O(min(i, log n)) worst-case proof-gated update (`SeqPut`).
+fn SkewList::seq_put<V>(self s: SkewList<V>, i: Nat, v: V, inside: ∥i < s.len()∥ := known) → SkewList<V> {
+    let _ = inside;
+    s.update(i, v)
+}
+
+// O(log n) worst-case drop.
+fn SkewList::drop<V>(self s: SkewList<V>, k: Nat) → SkewList<V> {
+    SkewList<V>(
+        spine := s.spine.drop(k),
+        size := s.size - k,
+        ok := within Squash {
+            let sv <- s.ok;
+            let ok_d = s.spine.ok_drop(sv.left, k);
+            let len_d = s.spine.len_drop(sv.left, k);
+            let hsz = sv.right;
+            And(ok_d, { omega })
+        },
+    )
+}
+
+fn SkewList::map<V, W>(self s: SkewList<V>, f: V → W) → SkewList<W> {
+    SkewList<W>(
+        spine := s.spine.map(f),
+        size := s.size,
+        ok := within Squash {
+            let sv <- s.ok;
+            And(s.spine.ok_map(f, sv.left), trans(sv.right, sym(s.spine.len_map(f))))
+        },
+    )
+}
+
+fn SkewList::foldr<V, B>(self s: SkewList<V>, f: V → B → B, z: B) → B {
+    s.spine.foldr(f, z)
+}
+
+fn SkewList::foldl<V, B>(self s: SkewList<V>, f: B → V → B, z: B) → B {
+    s.spine.foldl(f, z)
+}
+
+fn SkewList::from_list<V>(xs: List<V>) → SkewList<V> {
+    match xs {
+        Nil => SkewList::empty<V>(),
+        Cons(h, t) => SkewList::from_list(t).cons(h),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Algebraic Specification Theorems
+
+theorem SkewList::to_list_empty<V>(): SkewList::empty<V>().to_list() = Nil { refl }
+
+theorem SkewList::to_list_singleton<V>(v: V): SkewList::singleton(v).to_list() = [v] { refl }
+
+theorem SkewList::to_list_clear<V>(s: SkewList<V>): s.clear().to_list() = Nil { refl }
+
+theorem SkewList::to_list_cons<V>(v: V, s: SkewList<V>):
+    s.cons(v).to_list() = Cons(v, s.to_list()) {
+    SkewSpine::to_list_cons(v, s.spine)
+}
+
+theorem SkewList::to_list_from_list<V>(xs: List<V>): SkewList::from_list(xs).to_list() = xs {
+    match xs {
+        Nil => refl,
+        Cons(h, t) => trans(SkewList::to_list_cons(h, SkewList::from_list(t)),
+            List::cong_cons(h, SkewList::to_list_from_list(t))),
+    }
+}
+
+theorem SkewList::to_list_tail<V>(s: SkewList<V>): s.tail().to_list() = s.to_list().tail() {
+    let ⟨sp, sz, ok⟩ = s;
+    match sp as λ r => (ok0: ∥SkewValid(r, sz)∥) →
+        SkewList<V>(r, sz, ok0).tail().to_list() = r.to_list().tail() {
+        SEmpty => λ _ => refl,
+        SCons(w, t, rest) => λ _ => {
+            let e = SkewSpine::to_list_tail_step(w, t, rest);
+            cong_fn<List<V>, List<V>>(List::tail, e)
+        },
+    }(ok)
+}
+
+theorem SkewList::to_list_pop_front<V>(s: SkewList<V>, ne: ∥0 < s.len()∥ := known):
+    s.pop_front(ne := ne).to_list() = s.to_list().tail() {
+    SkewList::to_list_tail(s)
+}
+
+theorem SkewList::to_list_update<V>(s: SkewList<V>, i: Nat, v: V):
+    s.update(i, v).to_list() = s.to_list().update(i, λ _ => v) {
+    s.spine.to_list_update(s.valid().left, i, v)
+}
+
+theorem SkewList::to_list_seq_put<V>(s: SkewList<V>, i: Nat, v: V, inside: ∥i < s.len()∥ := known):
+    s.seq_put(i, v, inside := inside).to_list() = s.to_list().update(i, λ _ => v) {
+    SkewList::to_list_update(s, i, v)
+}
+
+theorem SkewList::to_list_drop<V>(s: SkewList<V>, k: Nat):
+    s.drop(k).to_list() = s.to_list().drop(k) {
+    s.spine.to_list_drop(s.valid().left, k)
+}
+
+theorem SkewList::to_list_map<V, W>(s: SkewList<V>, f: V → W):
+    s.map(f).to_list() = s.to_list().map(f) {
+    s.spine.to_list_map(f)
+}
+
+// Length laws
+
+theorem SkewList::len_empty<V>(): SkewList::empty<V>().len() = 0 { refl }
+
+theorem SkewList::len_singleton<V>(v: V): SkewList::singleton(v).len() = 1 { refl }
+
+theorem SkewList::len_clear<V>(s: SkewList<V>): s.clear().len() = 0 { refl }
+
+theorem SkewList::len_cons<V>(v: V, s: SkewList<V>): s.cons(v).len() = s.len() + 1 { refl }
+
+theorem SkewList::len_from_list<V>(xs: List<V>): SkewList::from_list(xs).len() = xs.len() {
+    trans(SkewList::len_eq_to_list_len(SkewList::from_list(xs)),
+        cong_fn<List<V>, Nat>(List::len, SkewList::to_list_from_list(xs)))
+}
+
+theorem SkewList::len_tail<V>(s: SkewList<V>): s.tail().len() = s.len() - 1 {
+    let v = s.valid();
+    let ⟨sp, sz, ok⟩ = s;
+    match sp as λ r => (ok0: ∥SkewValid(r, sz)∥) → SkewValid(r, sz) →
+        SkewList<V>(r, sz, ok0).tail().len() = sz - 1 {
+        SEmpty => λ _ v0 => {
+            let hsz: (sz = 0) = v0.right;
+            let r: (0 = sz - 1) = { omega };
+            r
+        },
+        SCons(_, _, _) => λ _ _ => refl,
+    }(ok, v)
+}
+
+theorem SkewList::len_pop_front<V>(s: SkewList<V>, ne: ∥0 < s.len()∥ := known):
+    s.pop_front(ne := ne).len() + 1 = s.len() {
+    let e = SkewList::len_tail(s);
+    let pos: (0 < s.len()) = within Squash::recover { let p <- ne; p };
+    omega
+}
+
+theorem SkewList::len_update<V>(s: SkewList<V>, i: Nat, v: V): s.update(i, v).len() = s.len() { refl }
+
+theorem SkewList::len_seq_put<V>(s: SkewList<V>, i: Nat, v: V, inside: ∥i < s.len()∥ := known):
+    s.seq_put(i, v, inside := inside).len() = s.len() { refl }
+
+theorem SkewList::len_drop<V>(s: SkewList<V>, k: Nat): s.drop(k).len() = s.len() - k { refl }
+
+theorem SkewList::len_map<V, W>(s: SkewList<V>, f: V → W): s.map(f).len() = s.len() { refl }
+
+// Head, tail, and uncons laws
+
+theorem SkewList::head_empty<V>(): SkewList::empty<V>().head() = None { refl }
+
+theorem SkewList::head_eq_to_list<V>(s: SkewList<V>): s.head() = s.to_list().head() {
+    match s.spine {
+        SEmpty => refl,
+        SCons(_, t, _) => match t {
+            Leaf(_) => refl,
+            Node(_, _, _) => refl,
+        },
+    }
+}
+
+theorem SkewList::head_cons<V>(v: V, s: SkewList<V>): s.cons(v).head() = Some(v) {
+    trans(SkewList::head_eq_to_list(s.cons(v)),
+        cong_fn<List<V>, Option<V>>(List::head, SkewList::to_list_cons(v, s)))
+}
+
+theorem SkewList::head_eq_lookup_zero<V>(s: SkewList<V>): s.head() = s.lookup(0) {
+    let e1 = SkewList::head_eq_to_list(s);
+    let e2 = SkewList::lookup_eq_nth(s, 0);
+    let e3: (s.to_list().head() = s.to_list().nth(0)) = match s.to_list() { Nil => refl, Cons(_, _) => refl };
+    trans(e1, trans(e3, sym(e2)))
+}
+
+theorem SkewList::head_none_of_len_zero<V>(s: SkewList<V>, h: s.len() = 0): s.head() = None {
+    let e_len = trans(sym(h), SkewList::len_eq_to_list_len(s));
+    let e_nil: (s.to_list() = Nil) = match s.to_list() as λ xs => 0 = xs.len() → xs = Nil {
+        Nil => λ _ => refl,
+        Cons(_, t) => λ eq => false_elim(Nat::zero_ne_succ(t.len(), eq)),
+    }(e_len);
+    trans(SkewList::head_eq_to_list(s), cong_fn<List<V>, Option<V>>(List::head, e_nil))
+}
+
+theorem SkewList::tail_cons<V>(v: V, s: SkewList<V>): s.cons(v).tail() = s {
+    let esp: (s.cons(v).tail().spine = s.spine) = {
+        let cs = s.cons(v);
+        let ⟨sp, sz, ok⟩ = cs;
+        let inv: ((match sp { SEmpty => SEmpty, SCons(w, t, rest) => SkewSpine::tail_step(w, t, rest) }) = s.spine) =
+            s.spine.tail_step_cons(v);
+        match sp as λ r => (ok0: ∥SkewValid(r, sz)∥) →
+            r.to_list() = Cons(v, s.to_list()) →
+            (match r { SEmpty => SEmpty, SCons(w, t, rest) => SkewSpine::tail_step(w, t, rest) }) = s.spine →
+            SkewList<V>(r, sz, ok0).tail().spine = s.spine {
+            SEmpty => λ _ etl _ => false_elim(s.to_list().nil_ne_cons(v, etl)),
+            SCons(_, _, _) => λ _ _ einv => einv,
+        }(ok, SkewList::to_list_cons(v, s), inv)
+    };
+    let esz: (s.cons(v).tail().size = s.size) = {
+        let e = SkewList::len_tail(s.cons(v));
+        let e2 = SkewList::len_cons(v, s);
+        let e3: (s.cons(v).tail().size = s.cons(v).tail().len()) = refl;
+        let e4: (s.size = s.len()) = refl;
+        omega
+    };
+    SkewList::ext(s.cons(v).tail(), s, esp, esz)
+}
+
+theorem SkewList::tail_cons_to_list<V>(v: V, s: SkewList<V>): s.cons(v).tail().to_list() = s.to_list() {
+    cong_fn<SkewList<V>, List<V>>(SkewList::to_list, SkewList::tail_cons(v, s))
+}
+
+theorem SkewList::uncons_empty<V>(): SkewList::empty<V>().uncons() = None { refl }
+
+theorem SkewList::uncons_cons<V>(v: V, s: SkewList<V>): s.cons(v).uncons() = Some(Pair(v, s)) {
+    let cs = s.cons(v);
+    let ⟨sp, sz, ok⟩ = cs;
+    let e_head: (SkewList<V>(sp, sz, ok).head() = Some(v)) = SkewList::head_cons(v, s);
+    let e_tail: (SkewList<V>(sp, sz, ok).tail() = s) = SkewList::tail_cons(v, s);
+    match sp as λ r => (ok0: ∥SkewValid(r, sz)∥) →
+        SkewList<V>(r, sz, ok0).head() = Some(v) →
+        SkewList<V>(r, sz, ok0).tail() = s →
+        SkewList<V>(r, sz, ok0).uncons() = Some(Pair(v, s)) {
+        SEmpty => λ _ eh _ => Option::none_ne_some(v, eh, None<Pair<V, SkewList<V>>> = Some(Pair(v, s))),
+        SCons(w, t, rest) => λ ok0 eh et => {
+            let ev: (t.root() = v) = Option::some_inj(t.root(), v, eh);
+            let tail_s = SkewList<V>(SCons(w, t, rest), sz, ok0).tail();
+            let p_eq: (Pair(t.root(), tail_s) = Pair(v, s)) =
+                j(sym(ev), λ x _ => Pair(x, tail_s) = Pair(v, s),
+                    cong_fn<SkewList<V>, Pair<V, SkewList<V>>>(λ u => Pair(v, u), et));
+            cong_fn<Pair<V, SkewList<V>>, Option<Pair<V, SkewList<V>>>>(Some, p_eq)
+        },
+    }(ok, e_head, e_tail)
+}
+
+theorem SkewList::uncons_none_spec<V>(s: SkewList<V>, h: s.uncons() = None):
+    (s.to_list() = Nil) ∧ (s.len() = 0) {
+    let v = s.valid();
+    let ⟨sp, sz, ok⟩ = s;
+    match sp as λ r => (ok0: ∥SkewValid(r, sz)∥) → SkewValid(r, sz) →
+        SkewList<V>(r, sz, ok0).uncons() = None → (r.to_list() = Nil) ∧ (sz = 0) {
+        SEmpty => λ _ v0 _ => And(refl, v0.right),
+        SCons(w, t, rest) => λ _ _ eq =>
+            Option::none_ne_some(
+                Pair(t.root(), SkewList::empty<V>()),
+                sym(cong_fn<Option<Pair<V, SkewList<V>>>, Option<Pair<V, SkewList<V>>>>(
+                    λ o => match o { None => None, Some(p) => Some(Pair(p.fst, SkewList::empty<V>())) },
+                    eq,
+                )),
+                (SCons(w, t, rest).to_list() = Nil) ∧ (sz = 0),
+            ),
+    }(ok, v, h)
+}
+
+theorem SkewList::uncons_some_spec<V>(s: SkewList<V>, p: Pair<V, SkewList<V>>, h: s.uncons() = Some(p)):
+    (s.to_list() = Cons(p.fst, p.snd.to_list())) ∧ (p.snd.len() + 1 = s.len()) {
+    let v = s.valid();
+    let ⟨sp, sz, ok⟩ = s;
+    match sp as λ r => (ok0: ∥SkewValid(r, sz)∥) → SkewValid(r, sz) →
+        SkewList<V>(r, sz, ok0).uncons() = Some(p) →
+        (r.to_list() = Cons(p.fst, p.snd.to_list())) ∧ (p.snd.len() + 1 = sz) {
+        SEmpty => λ _ _ eq => Option::none_ne_some(p, eq, (Nil<V> = Cons(p.fst, p.snd.to_list())) ∧ (p.snd.len() + 1 = sz)),
+        SCons(w, t, rest) => λ ok0 v0 eq => {
+            let tail_s = SkewList<V>(SCons(w, t, rest), sz, ok0).tail();
+            let peq: (Pair(t.root(), tail_s) = p) = Option::some_inj(Pair(t.root(), tail_s), p, eq);
+            let e_fst: (t.root() = p.fst) = cong_fn<Pair<V, SkewList<V>>, V>(λ q => q.fst, peq);
+            let e_snd: (tail_s = p.snd) = cong_fn<Pair<V, SkewList<V>>, SkewList<V>>(λ q => q.snd, peq);
+            let e_tl: (SCons(w, t, rest).to_list() = Cons(t.root(), tail_s.to_list())) =
+                sym(SkewSpine::to_list_tail_step(w, t, rest));
+            let e_tl2: (SCons(w, t, rest).to_list() = Cons(p.fst, p.snd.to_list())) =
+                trans(e_tl, trans(
+                    cong_fn<V, List<V>>(λ x => Cons(x, tail_s.to_list()), e_fst),
+                    List::cong_cons(p.fst, cong_fn<SkewList<V>, List<V>>(SkewList::to_list, e_snd)),
+                ));
+            let pos_w: (0 < w) = t.ok_pos(w, v0.left.left);
+            let hsz: (sz = w + rest.spine_len()) = v0.right;
+            let e_len: (p.snd.len() = sz - 1) = cong_fn<SkewList<V>, Nat>(SkewList::len, sym(e_snd));
+            And(e_tl2, { omega })
+        },
+    }(ok, v, h)
+}
+
+// Lookup, update, drop, and fold laws
+
+theorem SkewList::lookup_empty<V>(i: Nat): SkewList::empty<V>().lookup(i) = None { refl }
+
+theorem SkewList::lookup_cons_zero<V>(v: V, s: SkewList<V>): s.cons(v).lookup(0) = Some(v) {
+    trans(SkewList::lookup_eq_nth(s.cons(v), 0),
+        cong_fn<List<V>, Option<V>>(λ xs => xs.nth(0), SkewList::to_list_cons(v, s)))
+}
+
+theorem SkewList::lookup_cons_succ<V>(v: V, s: SkewList<V>, i: Nat):
+    s.cons(v).lookup(i + 1) = s.lookup(i) {
+    trans(
+        SkewList::lookup_eq_nth(s.cons(v), i + 1),
+        trans(
+            cong_fn<List<V>, Option<V>>(λ xs => xs.nth(i + 1), SkewList::to_list_cons(v, s)),
+            sym(SkewList::lookup_eq_nth(s, i)),
+        ),
+    )
+}
+
+theorem SkewList::lookup_past_end<V>(s: SkewList<V>, i: Nat, ge: s.len() <= i):
+    s.lookup(i) = None {
+    let e_len = SkewList::len_eq_to_list_len(s);
+    trans(SkewList::lookup_eq_nth(s, i), s.to_list().nth_past_end(i, { omega }))
+}
+
+theorem SkewList::lookup_update_same<V>(s: SkewList<V>, i: Nat, v: V, lt: i < s.len()):
+    s.update(i, v).lookup(i) = Some(v) {
+    let e_len = SkewList::len_eq_to_list_len(s);
+    let ⟨old, hold⟩ = s.to_list().nth_present(i, { omega });
+    trans(
+        SkewList::lookup_eq_nth(s.update(i, v), i),
+        trans(
+            cong_fn<List<V>, Option<V>>(λ xs => xs.nth(i), SkewList::to_list_update(s, i, v)),
+            s.to_list().nth_update_here(i, λ _ => v, old, hold),
+        ),
+    )
+}
+
+theorem SkewList::lookup_update_other<V>(s: SkewList<V>, i, j: Nat, v: V, ne: j ≠ i):
+    s.update(i, v).lookup(j) = s.lookup(j) {
+    trans(
+        SkewList::lookup_eq_nth(s.update(i, v), j),
+        trans(
+            cong_fn<List<V>, Option<V>>(λ xs => xs.nth(j), SkewList::to_list_update(s, i, v)),
+            trans(
+                s.to_list().nth_update_other(i, λ _ => v, j, ne),
+                sym(SkewList::lookup_eq_nth(s, j)),
+            ),
+        ),
+    )
+}
+
+theorem SkewList::update_past_end_to_list<V>(s: SkewList<V>, i: Nat, v: V, ge: s.len() <= i):
+    s.update(i, v).to_list() = s.to_list() {
+    let e_len = SkewList::len_eq_to_list_len(s);
+    trans(SkewList::to_list_update(s, i, v), s.to_list().update_past(i, λ _ => v, { omega }))
+}
+
+theorem SkewList::lookup_drop<V>(s: SkewList<V>, k, i: Nat):
+    s.drop(k).lookup(i) = s.lookup(k + i) {
+    trans(
+        SkewList::lookup_eq_nth(s.drop(k), i),
+        trans(
+            cong_fn<List<V>, Option<V>>(λ xs => xs.nth(i), SkewList::to_list_drop(s, k)),
+            trans(
+                list_nth_drop_add(s.to_list(), k, i),
+                sym(SkewList::lookup_eq_nth(s, k + i)),
+            ),
+        ),
+    )
+}
+
+theorem SkewList::lookup_map<V, W>(s: SkewList<V>, f: V → W, i: Nat):
+    s.map(f).lookup(i) = s.lookup(i).map(f) {
+    trans(
+        SkewList::lookup_eq_nth(s.map(f), i),
+        trans(
+            cong_fn<List<W>, Option<W>>(λ xs => xs.nth(i), SkewList::to_list_map(s, f)),
+            trans(
+                s.to_list().nth_map(f, i),
+                cong_fn<Option<V>, Option<W>>(λ o => o.map(f), sym(SkewList::lookup_eq_nth(s, i))),
+            ),
+        ),
+    )
+}
+
+theorem SkewList::get_eq_lookup<V>(s: SkewList<V>, i: Nat): s.get(i) = s.lookup(i) { refl }
+
+theorem SkewList::get_eq_nth<V>(s: SkewList<V>, i: Nat): s.get(i) = s.to_list().nth(i) {
+    SkewList::lookup_eq_nth(s, i)
+}
+
+theorem SkewList::get_empty<V>(i: Nat): SkewList::empty<V>().get(i) = None { refl }
+
+theorem SkewList::get_cons_zero<V>(v: V, s: SkewList<V>): s.cons(v).get(0) = Some(v) {
+    SkewList::lookup_cons_zero(v, s)
+}
+
+theorem SkewList::get_cons_succ<V>(v: V, s: SkewList<V>, i: Nat):
+    s.cons(v).get(i + 1) = s.get(i) {
+    SkewList::lookup_cons_succ(v, s, i)
+}
+
+theorem SkewList::get_past_end<V>(s: SkewList<V>, i: Nat, ge: s.len() <= i):
+    s.get(i) = None {
+    SkewList::lookup_past_end(s, i, ge)
+}
+
+theorem SkewList::get_update_same<V>(s: SkewList<V>, i: Nat, v: V, lt: i < s.len()):
+    s.update(i, v).get(i) = Some(v) {
+    SkewList::lookup_update_same(s, i, v, lt)
+}
+
+theorem SkewList::get_update_other<V>(s: SkewList<V>, i, j: Nat, v: V, ne: j ≠ i):
+    s.update(i, v).get(j) = s.get(j) {
+    SkewList::lookup_update_other(s, i, j, v, ne)
+}
+
+theorem SkewList::get_drop<V>(s: SkewList<V>, k, i: Nat):
+    s.drop(k).get(i) = s.get(k + i) {
+    SkewList::lookup_drop(s, k, i)
+}
+
+theorem SkewList::get_map<V, W>(s: SkewList<V>, f: V → W, i: Nat):
+    s.map(f).get(i) = s.get(i).map(f) {
+    SkewList::lookup_map(s, f, i)
+}
+
+theorem SkewList::drop_zero_to_list<V>(s: SkewList<V>): s.drop(0).to_list() = s.to_list() {
+    trans(SkewList::to_list_drop(s, 0), s.to_list().drop_zero())
+}
+
+theorem SkewList::drop_all_to_list<V>(s: SkewList<V>, k: Nat, ge: s.len() <= k):
+    s.drop(k).to_list() = Nil {
+    let e_len = SkewList::len_eq_to_list_len(s);
+    trans(SkewList::to_list_drop(s, k), list_drop_past_end(s.to_list(), k, { omega }))
+}
+
+theorem SkewList::drop_drop_to_list<V>(s: SkewList<V>, j, k: Nat):
+    s.drop(j).drop(k).to_list() = s.drop(k + j).to_list() {
+    trans(
+        SkewList::to_list_drop(s.drop(j), k),
+        trans(
+            cong_fn<List<V>, List<V>>(λ xs => xs.drop(k), SkewList::to_list_drop(s, j)),
+            trans(s.to_list().drop_drop(j, k), sym(SkewList::to_list_drop(s, k + j))),
+        ),
+    )
+}
+
+theorem SkewList::foldr_eq_to_list<V, B>(s: SkewList<V>, f: V → B → B, z: B):
+    s.foldr(f, z) = s.to_list().foldr(f, z) {
+    s.spine.foldr_eq_to_list(f, z)
+}
+
+theorem SkewList::foldl_eq_to_list<V, B>(s: SkewList<V>, f: B → V → B, z: B):
+    s.foldl(f, z) = s.to_list().foldl(f, z) {
+    s.spine.foldl_eq_to_list(f, z)
+}
+
+// ---------------------------------------------------------------------------
+// 5.1 Random-access `seq_at` bridge & index laws
+
+theorem SkewList::some_seq_at_eq_lookup<V>(s: SkewList<V>, i: Nat, inside: ∥i < s.len()∥ := known):
+    Some(s.seq_at(i, inside := inside)) = s.lookup(i) {
+    some_option_unwrap_some(s.lookup(i), within Squash {
+        let lt <- inside;
+        let e_len = SkewList::len_eq_to_list_len(s);
+        let lt_tl: (i < s.to_list().len()) = { omega };
+        let ⟨x, hx⟩ = s.to_list().nth_present(i, lt_tl);
+        λ eq => Option::none_ne_some(x, trans(sym(eq), trans(SkewList::lookup_eq_nth(s, i), hx)), False)
+    })
+}
+
+theorem SkewList::some_seq_at_eq_nth<V>(s: SkewList<V>, i: Nat, inside: ∥i < s.len()∥ := known):
+    Some(s.seq_at(i, inside := inside)) = s.to_list().nth(i) {
+    trans(SkewList::some_seq_at_eq_lookup(s, i, inside := inside), SkewList::lookup_eq_nth(s, i))
+}
+
+theorem SkewList::seq_at_eq_to_list<V>(s: SkewList<V>, i: Nat,
+    inside: ∥i < s.len()∥ := known, h_list: ∥i < s.to_list().len()∥ := known):
+    s.seq_at(i, inside := inside) = List::at_squashed(s.to_list(), i, h_list) {
+    let lhs = SkewList::some_seq_at_eq_nth(s, i, inside := inside);
+    let rhs = list_nth_of_at_squashed(s.to_list(), i, h_list);
+    Option::some_inj(s.seq_at(i, inside := inside), List::at_squashed(s.to_list(), i, h_list), trans(lhs, rhs))
+}
+
+theorem SkewList::at_cons_zero<V>(v: V, s: SkewList<V>, h: ∥0 < s.cons(v).len()∥ := known):
+    s.cons(v).seq_at(0, inside := h) = v {
+    Option::some_inj(
+        s.cons(v).seq_at(0, inside := h),
+        v,
+        trans(SkewList::some_seq_at_eq_lookup(s.cons(v), 0, inside := h), SkewList::lookup_cons_zero(v, s)),
+    )
+}
+
+theorem SkewList::at_cons_succ<V>(v: V, s: SkewList<V>, i: Nat,
+    h1: ∥i + 1 < s.cons(v).len()∥ := known, h2: ∥i < s.len()∥ := known):
+    s.cons(v).seq_at(i + 1, inside := h1) = s.seq_at(i, inside := h2) {
+    Option::some_inj(
+        s.cons(v).seq_at(i + 1, inside := h1),
+        s.seq_at(i, inside := h2),
+        trans(
+            SkewList::some_seq_at_eq_lookup(s.cons(v), i + 1, inside := h1),
+            trans(
+                SkewList::lookup_cons_succ(v, s, i),
+                sym(SkewList::some_seq_at_eq_lookup(s, i, inside := h2)),
+            ),
+        ),
+    )
+}
+
+theorem SkewList::at_pop_front<V>(s: SkewList<V>, i: Nat, ne: ∥0 < s.len()∥ := known,
+    h1: ∥i < s.pop_front(ne := ne).len()∥ := known, h2: ∥i + 1 < s.len()∥ := known):
+    s.pop_front(ne := ne).seq_at(i, inside := h1) = s.seq_at(i + 1, inside := h2) {
+    let e_tl: (s.pop_front(ne := ne).to_list().nth(i) = s.to_list().nth(i + 1)) = {
+        let e1 = cong_fn<List<V>, Option<V>>(λ xs => xs.nth(i), SkewList::to_list_pop_front(s, ne := ne));
+        let e2: (s.to_list().tail().nth(i) = s.to_list().nth(i + 1)) = match s.to_list() { Nil => refl, Cons(_, _) => refl };
+        trans(e1, e2)
+    };
+    Option::some_inj(
+        s.pop_front(ne := ne).seq_at(i, inside := h1),
+        s.seq_at(i + 1, inside := h2),
+        trans(
+            SkewList::some_seq_at_eq_nth(s.pop_front(ne := ne), i, inside := h1),
+            trans(e_tl, sym(SkewList::some_seq_at_eq_nth(s, i + 1, inside := h2))),
+        ),
+    )
+}
+
+theorem SkewList::at_seq_put_same<V>(s: SkewList<V>, i: Nat, v: V,
+    inside: ∥i < s.len()∥ := known, h: ∥i < s.seq_put(i, v, inside := inside).len()∥ := known):
+    s.seq_put(i, v, inside := inside).seq_at(i, inside := h) = v {
+    let lt: (i < s.len()) = within Squash::recover { let q <- inside; q };
+    Option::some_inj(
+        s.seq_put(i, v, inside := inside).seq_at(i, inside := h),
+        v,
+        trans(
+            SkewList::some_seq_at_eq_lookup(s.seq_put(i, v, inside := inside), i, inside := h),
+            SkewList::lookup_update_same(s, i, v, lt),
+        ),
+    )
+}
+
+theorem SkewList::at_seq_put_other<V>(s: SkewList<V>, i, j: Nat, v: V,
+    inside: ∥i < s.len()∥ := known, ne: j ≠ i,
+    h1: ∥j < s.seq_put(i, v, inside := inside).len()∥ := known, h2: ∥j < s.len()∥ := known):
+    s.seq_put(i, v, inside := inside).seq_at(j, inside := h1) = s.seq_at(j, inside := h2) {
+    Option::some_inj(
+        s.seq_put(i, v, inside := inside).seq_at(j, inside := h1),
+        s.seq_at(j, inside := h2),
+        trans(
+            SkewList::some_seq_at_eq_lookup(s.seq_put(i, v, inside := inside), j, inside := h1),
+            trans(
+                SkewList::lookup_update_other(s, i, j, v, ne),
+                sym(SkewList::some_seq_at_eq_lookup(s, j, inside := h2)),
+            ),
+        ),
+    )
+}
+
+theorem SkewList::at_drop<V>(s: SkewList<V>, k, i: Nat,
+    h1: ∥i < s.drop(k).len()∥ := known, h2: ∥k + i < s.len()∥ := known):
+    s.drop(k).seq_at(i, inside := h1) = s.seq_at(k + i, inside := h2) {
+    Option::some_inj(
+        s.drop(k).seq_at(i, inside := h1),
+        s.seq_at(k + i, inside := h2),
+        trans(
+            SkewList::some_seq_at_eq_lookup(s.drop(k), i, inside := h1),
+            trans(
+                SkewList::lookup_drop(s, k, i),
+                sym(SkewList::some_seq_at_eq_lookup(s, k + i, inside := h2)),
+            ),
+        ),
+    )
+}
+
+theorem SkewList::at_map<V, W>(s: SkewList<V>, f: V → W, i: Nat,
+    h1: ∥i < s.map(f).len()∥ := known, h2: ∥i < s.len()∥ := known):
+    s.map(f).seq_at(i, inside := h1) = f(s.seq_at(i, inside := h2)) {
+    let e_m: (s.lookup(i).map(f) = Some(f(s.seq_at(i, inside := h2)))) =
+        cong_fn<Option<V>, Option<W>>(λ o => o.map(f), sym(SkewList::some_seq_at_eq_lookup(s, i, inside := h2)));
+    Option::some_inj(
+        s.map(f).seq_at(i, inside := h1),
+        f(s.seq_at(i, inside := h2)),
+        trans(
+            SkewList::some_seq_at_eq_lookup(s.map(f), i, inside := h1),
+            trans(SkewList::lookup_map(s, f, i), e_m),
+        ),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// 6. `collection_api`, `View`, and `GrindRule` integrations
+
+instance<V> Member<SkewList<V>, V> {
+    Mem := λ s e => list::Mem(e, s.to_list()),
+}
+
+instance<V> HasKey<SkewList<V>, Nat> {
+    Has := λ s i => i < s.len(),
+}
+
+instance<V> Emptiness<SkewList<V>> {
+    IsEmpty := λ s => s.len() = 0,
+}
+
+instance<V> HasEmpty<SkewList<V>> {
+    IsEmpty := λ s => s.len() = 0,
+    empty := SkewList::empty<V>(),
+    empty_is_empty := refl,
+}
+
+instance<V> Clear<SkewList<V>> {
+    IsEmpty := λ s => s.len() = 0,
+    clear := SkewList::clear,
+    clear_is_empty := SkewList::len_clear,
+}
+
+instance<V> Len<SkewList<V>> {
+    len := SkewList::len,
+}
+
+instance<V> SeqRead<SkewList<V>, V> {
+    len := SkewList::len,
+    seq_at := λ s i h => s.seq_at(i, inside := h),
+}
+
+instance<V> SeqPut<SkewList<V>, V> {
+    len := SkewList::len,
+    seq_at := λ s i h => s.seq_at(i, inside := h),
+    put := λ s i v h => s.seq_put(i, v, inside := h),
+    len_put := λ s i v h => SkewList::len_seq_put(s, i, v, inside := h),
+    at_put_same := λ s i v inside h => SkewList::at_seq_put_same(s, i, v, inside := inside, h := h),
+    at_put_other := λ s i j v inside ne h1 h2 => SkewList::at_seq_put_other(s, i, j, v, inside := inside, ne := ne, h1 := h1, h2 := h2),
+}
+
+instance<V> QueuePop<SkewList<V>, V> {
+    len := SkewList::len,
+    seq_at := λ s i h => s.seq_at(i, inside := h),
+    pop_front := λ s ne => s.pop_front(ne := ne),
+    len_pop_front := λ s ne => SkewList::len_pop_front(s, ne := ne),
+    at_pop_front := λ s ne i h1 h2 => SkewList::at_pop_front(s, i, ne := ne, h1 := h1, h2 := h2),
+}
+
+instance<V> View<SkewList<V>, List<V>> {
+    view := SkewList::to_list,
+}
+
+register def skew_list_cons_rules: GrindRule = grind_rule(name_of(SkewList::cons), Rewrite, [
+    name_of(SkewList::len_cons),
+    name_of(SkewList::to_list_cons),
+    name_of(SkewList::head_cons),
+    name_of(SkewList::tail_cons),
+    name_of(SkewList::uncons_cons),
+    name_of(SkewList::lookup_cons_zero),
+    name_of(SkewList::lookup_cons_succ),
+    name_of(SkewList::get_cons_zero),
+    name_of(SkewList::get_cons_succ),
+    name_of(SkewList::at_cons_zero),
+    name_of(SkewList::at_cons_succ),
+]);
+
+register def skew_list_tail_rules: GrindRule = grind_rule(name_of(SkewList::tail), Rewrite, [
+    name_of(SkewList::len_tail),
+    name_of(SkewList::to_list_tail),
+]);
+
+register def skew_list_pop_front_rules: GrindRule = grind_rule(name_of(SkewList::pop_front), Rewrite, [
+    name_of(SkewList::len_pop_front),
+    name_of(SkewList::to_list_pop_front),
+    name_of(SkewList::at_pop_front),
+]);
+
+register def skew_list_update_rules: GrindRule = grind_rule(name_of(SkewList::update), Rewrite, [
+    name_of(SkewList::len_update),
+    name_of(SkewList::to_list_update),
+    name_of(SkewList::lookup_update_same),
+    name_of(SkewList::lookup_update_other),
+    name_of(SkewList::get_update_same),
+    name_of(SkewList::get_update_other),
+]);
+
+register def skew_list_seq_put_rules: GrindRule = grind_rule(name_of(SkewList::seq_put), Rewrite, [
+    name_of(SkewList::len_seq_put),
+    name_of(SkewList::to_list_seq_put),
+    name_of(SkewList::at_seq_put_same),
+    name_of(SkewList::at_seq_put_other),
+]);
+
+register def skew_list_drop_rules: GrindRule = grind_rule(name_of(SkewList::drop), Rewrite, [
+    name_of(SkewList::len_drop),
+    name_of(SkewList::to_list_drop),
+    name_of(SkewList::lookup_drop),
+    name_of(SkewList::get_drop),
+    name_of(SkewList::at_drop),
+]);
+
+register def skew_list_map_rules: GrindRule = grind_rule(name_of(SkewList::map), Rewrite, [
+    name_of(SkewList::len_map),
+    name_of(SkewList::to_list_map),
+    name_of(SkewList::lookup_map),
+    name_of(SkewList::get_map),
+    name_of(SkewList::at_map),
+]);
+
+register def skew_list_clear_rules: GrindRule = grind_rule(name_of(SkewList::clear), Rewrite, [
+    name_of(SkewList::len_clear),
+    name_of(SkewList::to_list_clear),
+]);
+
+register def skew_list_from_list_rules: GrindRule = grind_rule(name_of(SkewList::from_list), Rewrite, [
+    name_of(SkewList::len_from_list),
+    name_of(SkewList::to_list_from_list),
+]);

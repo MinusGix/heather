@@ -1,0 +1,3583 @@
+// 64-ary Bitmask Tree / Flat van Emde Boas Lite (`BitTree`, universe `[0, 4096)`):
+//   - 2-level 64-ary bitmask hierarchy (`summary: u64`, `leaves: List<u64>` with
+//     `leaves.len() <= 64`, missing trailing words implicitly `0`).
+//   - Erased invariant `BitTreeInv(summary, leaves)`:
+//       `leaves.len() <= 64` and for all `w < 64`,
+//       `summary.bit_at(w) = True ↔ word_at(leaves, w) ≠ (0: u64)`.
+//   - O(1) `empty`, `clear`, `is_empty`, `contains`, `insert`, `remove`,
+//     `min`, `max`, `next_ge` (successor >= x), `prev_le` (predecessor <= x),
+//     `pop_min`, `pop_max`, plus word-parallel `union`, `inter`, `diff`,
+//     `count`, sorted ascending `to_list`, and `from_list`.
+//
+// Instantiated on BOTH:
+//   - `dec_set.hthr`: `DecSet`, `SetUnion`, `SetInter`, `SetMinus`, `SetReflects`
+//     (enabling Heather's `sets` tactic on `BitTree` algebra!)
+//   - `collection_api.hthr`: `Member`, `HasKey`, `Emptiness`, `HasEmpty`, `Clear`,
+//     `Len`, `Cap`, `SetRemove`
+// plus registered `GrindRule` packs for `by cs_grind()`.
+
+import logic;
+import bool;
+import nat;
+import option;
+import pair;
+import list;
+import bitvec;
+import bitvec_count;
+import world;
+import dec_set;
+import solver_laws;
+import collection_api;
+import omega;
+import solver_push_inv for tactics;
+import solver_induct for tactics;
+
+// ---------------------------------------------------------------------------
+// 1. Width-polymorphic `BitVec` bit-scan, mask, and popcount helpers
+
+theorem bv_bit_at_all_ones(n: Nat): (i: Nat) → i < n → BitVec::all_ones(n := n).bit_at(i) = True {
+    match n {
+        Zero => λ _ lt => false_elim(lt),
+        Succ(_, ih) => λ i => match i {
+            Zero => λ _ => refl,
+            Succ(k) => λ lt => ih(k, lt),
+        },
+    }
+}
+
+theorem bv_bit_at_ge(n: Nat): (x: BitVec(n)) → (i: Nat) → n <= i → x.bit_at(i) = False {
+    match n {
+        Zero => λ _ _ _ => refl,
+        Succ(_, ih) => λ x i => match i {
+            Zero => λ le => false_elim(le),
+            Succ(k) => λ le => ih(x.tail_bits(), k, le),
+        },
+    }
+}
+
+theorem bv_bit_at_lt_of_true(n: Nat, x: BitVec(n), i: Nat, h: x.bit_at(i) = True): i < n {
+    match (i + 1).le_dec(n) {
+        Inl(lt) => lt,
+        Inr(nlt) => {
+            let ge: (n <= i) = omega(nlt);
+            let f: (x.bit_at(i) = False) = bv_bit_at_ge(n, x, i, ge);
+            absurd(trans(sym(f), h))
+        },
+    }
+}
+
+theorem bv_bit_at_complement(n: Nat): (x: BitVec(n)) → (i: Nat) → i < n →
+    x.complement().bit_at(i) = !x.bit_at(i)
+{
+    match n {
+        Zero => λ _ _ lt => false_elim(lt),
+        Succ(_, ih) => λ x i => match i {
+            Zero => λ _ => refl,
+            Succ(k) => λ lt => ih(x.tail_bits(), k, lt),
+        },
+    }
+}
+
+theorem bv_ext_bit_at(n: Nat): (x, y: BitVec(n)) → ((i: Nat) → i < n → x.bit_at(i) = y.bit_at(i)) → x = y {
+    match n {
+        Zero => λ x y _ => BitVec::extensionality(0, x, y, λ i => match i { }),
+        Succ(m, ih) => λ x y same => {
+            let hd: (x.head_bit() = y.head_bit()) = same(0, { omega });
+            let tl: (x.tail_bits() = y.tail_bits()) =
+                ih(x.tail_bits(), y.tail_bits(), λ i lt => same(i + 1, { omega(lt) }));
+            trans(sym(BitVec::cons_head_tail(m, x)),
+                trans(BitVec::cons_bit_cong(m, hd, tl), BitVec::cons_head_tail(m, y)))
+        },
+    }
+}
+
+theorem bv_eq_zero_of_bits_false(n: Nat, x: BitVec(n), all: (i: Nat) → i < n → x.bit_at(i) = False):
+    x = BitVec::zero()
+{
+    bv_ext_bit_at(n, x, BitVec::zero(), λ i lt => trans(all(i, lt), sym(BitVec::bit_at_zero(n, i))))
+}
+
+theorem bv_ne_zero_of_bit_true(n: Nat, x: BitVec(n), i: Nat, h: x.bit_at(i) = True): x ≠ BitVec::zero() {
+    λ eq => {
+        let f: (x.bit_at(i) = False) = trans(cong_fn(λ v => v.bit_at(i), eq), BitVec::bit_at_zero(n, i));
+        absurd(trans(sym(f), h))
+    }
+}
+
+fn bv_single_bit(n, b: Nat) → BitVec(n) {
+    match n {
+        Zero => BitVec::nil(),
+        Succ(m) => match b {
+            Zero => BitVec::zero(n := m).cons_bit(True),
+            Succ(k) => bv_single_bit(m, k).cons_bit(False),
+        },
+    }
+}
+
+theorem bv_bit_at_single_same(n: Nat): (b: Nat) → b < n → bv_single_bit(n, b).bit_at(b) = True {
+    match n {
+        Zero => λ _ lt => false_elim(lt),
+        Succ(_, ih) => λ b => match b {
+            Zero => λ _ => refl,
+            Succ(k) => λ lt => ih(k, lt),
+        },
+    }
+}
+
+theorem bv_bit_at_single_other(n: Nat): (b, i: Nat) → i ≠ b → bv_single_bit(n, b).bit_at(i) = False {
+    match n {
+        Zero => λ _ _ _ => refl,
+        Succ(m, ih) => λ b => match b {
+            Zero => λ i => match i {
+                Zero => λ ne => false_elim(ne(refl)),
+                Succ(k) => λ _ => BitVec::bit_at_zero(m, k),
+            },
+            Succ(jb) => λ i => match i {
+                Zero => λ _ => refl,
+                Succ(k) => λ ne => ih(jb, k, λ eq => ne(cong(eq))),
+            },
+        },
+    }
+}
+
+// Mask with bits `>= b` set and bits `< b` clear.
+fn bv_mask_ge(n, b: Nat) → BitVec(n) {
+    match n {
+        Zero => BitVec::nil(),
+        Succ(m) => match b {
+            Zero => BitVec::all_ones(n := m).cons_bit(True),
+            Succ(k) => bv_mask_ge(m, k).cons_bit(False),
+        },
+    }
+}
+
+theorem bv_bit_at_mask_ge_lt(n: Nat): (b, i: Nat) → i < b → bv_mask_ge(n, b).bit_at(i) = False {
+    match n {
+        Zero => λ _ _ _ => refl,
+        Succ(_, ih) => λ b => match b {
+            Zero => λ _ lt => false_elim(lt),
+            Succ(kb) => λ i => match i {
+                Zero => λ _ => refl,
+                Succ(ki) => λ lt => ih(kb, ki, lt),
+            },
+        },
+    }
+}
+
+theorem bv_bit_at_mask_ge_ge(n: Nat): (b, i: Nat) → b <= i → i < n → bv_mask_ge(n, b).bit_at(i) = True {
+    match n {
+        Zero => λ _ _ _ lt => false_elim(lt),
+        Succ(m, ih) => λ b => match b {
+            Zero => λ i => match i {
+                Zero => λ _ _ => refl,
+                Succ(ki) => λ _ lt => bv_bit_at_all_ones(m, ki, lt),
+            },
+            Succ(kb) => λ i => match i {
+                Zero => λ le _ => false_elim(le),
+                Succ(ki) => λ le lt => ih(kb, ki, le, lt),
+            },
+        },
+    }
+}
+
+// Mask with bits `<= b` set and bits `> b` clear.
+fn bv_mask_le(n, b: Nat) → BitVec(n) {
+    match n {
+        Zero => BitVec::nil(),
+        Succ(m) => match b {
+            Zero => BitVec::zero(n := m).cons_bit(True),
+            Succ(k) => bv_mask_le(m, k).cons_bit(True),
+        },
+    }
+}
+
+theorem bv_bit_at_mask_le_gt(n: Nat): (b, i: Nat) → b < i → bv_mask_le(n, b).bit_at(i) = False {
+    match n {
+        Zero => λ _ _ _ => refl,
+        Succ(m, ih) => λ b => match b {
+            Zero => λ i => match i {
+                Zero => λ lt => false_elim(lt),
+                Succ(ki) => λ _ => BitVec::bit_at_zero(m, ki),
+            },
+            Succ(kb) => λ i => match i {
+                Zero => λ lt => false_elim(lt),
+                Succ(ki) => λ lt => ih(kb, ki, lt),
+            },
+        },
+    }
+}
+
+theorem bv_bit_at_mask_le_le(n: Nat): (b, i: Nat) → i <= b → i < n → bv_mask_le(n, b).bit_at(i) = True {
+    match n {
+        Zero => λ _ _ _ lt => false_elim(lt),
+        Succ(_, ih) => λ b => match b {
+            Zero => λ i => match i {
+                Zero => λ _ _ => refl,
+                Succ(_) => λ le _ => false_elim(le),
+            },
+            Succ(kb) => λ i => match i {
+                Zero => λ _ _ => refl,
+                Succ(ki) => λ le lt => ih(kb, ki, le, lt),
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Width-polymorphic bit-scan (`trailing_zeros`, `bit_length`, `count_ones`) laws
+
+theorem bv_trailing_zeros_lt_of_ne_zero(n: Nat, x: BitVec(n), ne: x ≠ BitVec::zero()):
+    x.trailing_zeros() < n
+{
+    let le = BitVec::trailing_zeros_le(n, x);
+    match Nat::eq_dec(x.trailing_zeros(), n) {
+        Inl(eq) => false_elim(ne(BitVec::eq_zero_of_trailing_zeros(n, x, eq))),
+        Inr(ne_tz) => omega(le, ne_tz),
+    }
+}
+
+theorem bv_trailing_zeros_le_of_bit_true(n: Nat, x: BitVec(n), i: Nat, h: x.bit_at(i) = True):
+    x.trailing_zeros() <= i
+{
+    match (i + 1).le_dec(x.trailing_zeros()) {
+        Inl(lt) => absurd(trans(sym(BitVec::bit_at_under_trailing_zeros(n, x, i, lt)), h)),
+        Inr(nlt) => omega(nlt),
+    }
+}
+
+theorem bv_bit_length_pos_of_ne_zero(n: Nat, x: BitVec(n), ne: x ≠ BitVec::zero()):
+    0 < x.bit_length()
+{
+    match Nat::eq_dec(x.bit_length(), 0) {
+        Inl(eq) => false_elim(ne(BitVec::eq_zero_of_bit_length(n, x, eq))),
+        Inr(ne_bl) => omega(ne_bl),
+    }
+}
+
+theorem bv_bit_at_bit_length_pred(n: Nat): (x: BitVec(n)) → 0 < x.bit_length() →
+    x.bit_at(x.bit_length() - 1) = True
+{
+    match n {
+        Zero => λ _ pos => false_elim(pos),
+        Succ(k, ih) => λ x pos => (match (x.tail_bits()).bit_length() as λ q =>
+            (x.tail_bits()).bit_length() = q → x.bit_at(x.bit_length() - 1) = True {
+            Zero => λ l => {
+                let e = BitVec::bit_length_low(k, x, l);
+                (match x.head_bit() as λ b => x.head_bit() = b → x.bit_at(x.bit_length() - 1) = True {
+                    False => λ hf => {
+                        let z: (Nat::of_bit(x.head_bit()) = 0) = cong_fn(λ c => Nat::of_bit(c), hf);
+                        let ff: False = omega(e, z, pos);
+                        false_elim(ff)
+                    },
+                    True => λ ht => {
+                        let one: (Nat::of_bit(x.head_bit()) = 1) = cong_fn(λ c => Nat::of_bit(c), ht);
+                        let idx: (x.bit_length() - 1 = 0) = omega(e, one);
+                        rewrite idx;
+                        ht
+                    },
+                })(refl)
+            },
+            Succ(j) => λ l => {
+                let e = BitVec::bit_length_high(k, x, j, l);
+                let pos_t: (0 < (x.tail_bits()).bit_length()) = omega(l);
+                let ih_res = ih(x.tail_bits(), pos_t);
+                let idx1: (x.bit_length() - 1 = j + 1) = omega(e);
+                let idx2: ((x.tail_bits()).bit_length() - 1 = j) = omega(l);
+                let ih_j: ((x.tail_bits()).bit_at(j) = True) = rewrite(idx2, in := ih_res);
+                rewrite idx1;
+                ih_j
+            },
+        })(refl),
+    }
+}
+
+theorem bv_bit_at_ge_bit_length(n: Nat): (x: BitVec(n)) → (i: Nat) → x.bit_length() <= i →
+    x.bit_at(i) = False
+{
+    match n {
+        Zero => λ _ _ _ => refl,
+        Succ(k, ih) => λ x i ge => (match (x.tail_bits()).bit_length() as λ q =>
+            (x.tail_bits()).bit_length() = q → x.bit_at(i) = False {
+            Zero => λ l => {
+                let e = BitVec::bit_length_low(k, x, l);
+                match i {
+                    Zero => (match x.head_bit() as λ b => x.head_bit() = b → x.head_bit() = False {
+                        False => λ hf => hf,
+                        True => λ ht => {
+                            let one: (Nat::of_bit(x.head_bit()) = 1) = cong_fn(λ c => Nat::of_bit(c), ht);
+                            let ff: False = omega(e, one, ge);
+                            false_elim(ff)
+                        },
+                    })(refl),
+                    Succ(p) => ih(x.tail_bits(), p, { omega(l) }),
+                }
+            },
+            Succ(j) => λ l => {
+                let e = BitVec::bit_length_high(k, x, j, l);
+                match i {
+                    Zero => { let ff: False = omega(e, ge); false_elim(ff) },
+                    Succ(p) => ih(x.tail_bits(), p, { omega(e, l, ge) }),
+                }
+            },
+        })(refl),
+    }
+}
+
+theorem bv_le_bit_length_pred_of_bit_true(n: Nat, x: BitVec(n), i: Nat, h: x.bit_at(i) = True):
+    i + 1 <= x.bit_length()
+{
+    match (x.bit_length()).le_dec(i) {
+        Inl(ge) => absurd(trans(sym(bv_bit_at_ge_bit_length(n, x, i, ge)), h)),
+        Inr(nge) => omega(nge),
+    }
+}
+
+theorem bv_eq_zero_of_count_ones_zero(n: Nat): (x: BitVec(n)) → x.count_ones() = 0 → x = BitVec::zero() {
+    match n {
+        Zero => λ x _ => BitVec::extensionality(0, x, BitVec::zero(), λ i => match i { }),
+        Succ(k, ih) => λ x z => {
+            let step: (x.count_ones() = (x.tail_bits()).count_ones() + Nat::of_bit(x.head_bit())) = refl;
+            let zt: ((x.tail_bits()).count_ones() = 0) = omega(z, step);
+            let zh: (Nat::of_bit(x.head_bit()) = 0) = omega(z, step);
+            let hd: (x.head_bit() = False) = (match x.head_bit() as λ b => x.head_bit() = b → x.head_bit() = False {
+                False => λ h => h,
+                True => λ h => {
+                    let one: (Nat::of_bit(x.head_bit()) = 1) = cong_fn(λ c => Nat::of_bit(c), h);
+                    let ff: False = omega(zh, one);
+                    false_elim(ff)
+                },
+            })(refl);
+            trans(sym(BitVec::cons_head_tail(k, x)), BitVec::cons_bit_cong(k, hd, ih(x.tail_bits(), zt)))
+        },
+    }
+}
+
+theorem bv_set_bit_of_true(n: Nat, x: BitVec(n), b: Nat, ht: x.bit_at(b) = True):
+    (x | bv_single_bit(n, b)) = x
+{
+    bv_ext_bit_at(n, x | bv_single_bit(n, b), x, λ i _ => {
+        rewrite BitVec::bit_at_bor(n, x, bv_single_bit(n, b), i);
+        match Nat::eq_dec(i, b) {
+            Inl(eq) => {
+                let hxi: (x.bit_at(i) = True) = rewrite(sym(eq), in := ht);
+                rewrite hxi;
+                refl
+            },
+            Inr(ne) => {
+                rewrite bv_bit_at_single_other(n, b, i, ne);
+                Bool::or_false_r(x.bit_at(i))
+            },
+        }
+    })
+}
+
+theorem bv_clear_bit_of_false(n: Nat, x: BitVec(n), b: Nat, hf: x.bit_at(b) = False):
+    (x & bv_single_bit(n, b).complement()) = x
+{
+    bv_ext_bit_at(n, x & bv_single_bit(n, b).complement(), x, λ i hi => {
+        rewrite BitVec::bit_at_band(n, x, bv_single_bit(n, b).complement(), i);
+        rewrite bv_bit_at_complement(n, bv_single_bit(n, b), i, hi);
+        match Nat::eq_dec(i, b) {
+            Inl(eq) => {
+                let hxi: (x.bit_at(i) = False) = rewrite(sym(eq), in := hf);
+                rewrite hxi;
+                refl
+            },
+            Inr(ne) => {
+                rewrite bv_bit_at_single_other(n, b, i, ne);
+                Bool::and_true_r(x.bit_at(i))
+            },
+        }
+    })
+}
+
+theorem bv_bor_zero_r(n: Nat): (x: BitVec(n)) → (x | BitVec::zero()) = x {
+    λ x => bv_ext_bit_at(n, x | BitVec::zero(), x, λ i _ => {
+        rewrite BitVec::bit_at_bor(n, x, BitVec::zero(), i), BitVec::bit_at_zero(n, i);
+        Bool::or_false_r(x.bit_at(i))
+    })
+}
+
+theorem bv_band_all_ones_r(n: Nat): (x: BitVec(n)) → (x & BitVec::all_ones()) = x {
+    λ x => bv_ext_bit_at(n, x & BitVec::all_ones(), x, λ i hi => {
+        rewrite BitVec::bit_at_band(n, x, BitVec::all_ones(), i), bv_bit_at_all_ones(n, i, hi);
+        Bool::and_true_r(x.bit_at(i))
+    })
+}
+
+theorem bv_complement_zero(n: Nat): BitVec::zero(n := n).complement() = BitVec::all_ones() {
+    bv_ext_bit_at(n, BitVec::zero(n := n).complement(), BitVec::all_ones(), λ i hi => {
+        rewrite bv_bit_at_complement(n, BitVec::zero(n := n), i, hi),
+            BitVec::bit_at_zero(n, i), bv_bit_at_all_ones(n, i, hi);
+        refl
+    })
+}
+
+theorem bv_count_ones_set_bit_false(n: Nat): (x: BitVec(n)) → (b: Nat) → b < n → x.bit_at(b) = False →
+    (x | bv_single_bit(n, b)).count_ones() = x.count_ones() + 1
+{
+    match n {
+        Zero => λ _ _ lt _ => false_elim(lt),
+        Succ(m, ih) => λ x b => match b {
+            Zero => λ _ hf => {
+                let tail_eq: ((x.tail_bits() | BitVec::zero()) = x.tail_bits()) = bv_bor_zero_r(m, x.tail_bits());
+                let step: ((x | bv_single_bit(m + 1, 0)).count_ones() =
+                    (x.tail_bits() | BitVec::zero()).count_ones() + Nat::of_bit(x.head_bit() || True)) = refl;
+                let step_x: (x.count_ones() = (x.tail_bits()).count_ones() + Nat::of_bit(x.head_bit())) = refl;
+                let h_or: ((x.head_bit() || True) = True) = match x.head_bit() { False => refl, True => refl };
+                let c_tail: ((x.tail_bits() | BitVec::zero()).count_ones() = (x.tail_bits()).count_ones()) =
+                    cong_fn(λ v => v.count_ones(), tail_eq);
+                let h_hf: (Nat::of_bit(x.head_bit()) = 0) = cong_fn(λ c => Nat::of_bit(c), hf);
+                let h_one: (Nat::of_bit(x.head_bit() || True) = 1) = cong_fn(λ c => Nat::of_bit(c), h_or);
+                omega(step, step_x, c_tail, h_hf, h_one)
+            },
+            Succ(k) => λ lt hf => {
+                let rec = ih(x.tail_bits(), k, lt, hf);
+                let step: ((x | bv_single_bit(m + 1, k + 1)).count_ones() =
+                    (x.tail_bits() | bv_single_bit(m, k)).count_ones() + Nat::of_bit(x.head_bit() || False)) = refl;
+                let step_x: (x.count_ones() = (x.tail_bits()).count_ones() + Nat::of_bit(x.head_bit())) = refl;
+                let h_or: (Nat::of_bit(x.head_bit() || False) = Nat::of_bit(x.head_bit())) =
+                    cong_fn(λ c => Nat::of_bit(c), Bool::or_false_r(x.head_bit()));
+                omega(step, step_x, rec, h_or)
+            },
+        },
+    }
+}
+
+theorem bv_count_ones_clear_bit_true(n: Nat): (x: BitVec(n)) → (b: Nat) → b < n → x.bit_at(b) = True →
+    (x & bv_single_bit(n, b).complement()).count_ones() + 1 = x.count_ones()
+{
+    match n {
+        Zero => λ _ _ lt _ => false_elim(lt),
+        Succ(m, ih) => λ x b => match b {
+            Zero => λ _ ht => {
+                let tail_eq: ((x.tail_bits() & BitVec::zero(n := m).complement()) = x.tail_bits()) =
+                    trans(cong_fn(λ v => x.tail_bits() & v, bv_complement_zero(m)), bv_band_all_ones_r(m, x.tail_bits()));
+                let step: ((x & bv_single_bit(m + 1, 0).complement()).count_ones() =
+                    (x.tail_bits() & BitVec::zero(n := m).complement()).count_ones() + Nat::of_bit(x.head_bit() && False)) = refl;
+                let step_x: (x.count_ones() = (x.tail_bits()).count_ones() + Nat::of_bit(x.head_bit())) = refl;
+                let c_tail: ((x.tail_bits() & BitVec::zero(n := m).complement()).count_ones() = (x.tail_bits()).count_ones()) =
+                    cong_fn(λ v => v.count_ones(), tail_eq);
+                let h_and: (Nat::of_bit(x.head_bit() && False) = 0) =
+                    cong_fn(λ c => Nat::of_bit(c), Bool::and_false_r(x.head_bit()));
+                let h_ht: (Nat::of_bit(x.head_bit()) = 1) = cong_fn(λ c => Nat::of_bit(c), ht);
+                omega(step, step_x, c_tail, h_and, h_ht)
+            },
+            Succ(k) => λ lt ht => {
+                let rec = ih(x.tail_bits(), k, lt, ht);
+                let step: ((x & bv_single_bit(m + 1, k + 1).complement()).count_ones() =
+                    (x.tail_bits() & bv_single_bit(m, k).complement()).count_ones() + Nat::of_bit(x.head_bit() && True)) = refl;
+                let step_x: (x.count_ones() = (x.tail_bits()).count_ones() + Nat::of_bit(x.head_bit())) = refl;
+                let h_and: (Nat::of_bit(x.head_bit() && True) = Nat::of_bit(x.head_bit())) =
+                    cong_fn(λ c => Nat::of_bit(c), Bool::and_true_r(x.head_bit()));
+                omega(step, step_x, rec, h_and)
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. 64-bit word operations & exact specifications
+
+fn word_set_bit(w: u64, b: Nat) → u64 { w | bv_single_bit(64, b) }
+
+fn word_clear_bit(w: u64, b: Nat) → u64 { w & bv_single_bit(64, b).complement() }
+
+fn word_min_bit(w: u64) → Nat { w.trailing_zeros() }
+
+fn word_max_bit(w: u64) → Nat { w.bit_length() - 1 }
+
+fn word_mask_ge(w: u64, b: Nat) → u64 { w & bv_mask_ge(64, b) }
+
+fn word_mask_le(w: u64, b: Nat) → u64 { w & bv_mask_le(64, b) }
+
+fn word_next_ge(w: u64, b: Nat) → Option<Nat> {
+    let m = word_mask_ge(w, b);
+    match m.eq_bit(0) {
+        True => None,
+        False => Some(m.trailing_zeros()),
+    }
+}
+
+fn word_prev_le(w: u64, b: Nat) → Option<Nat> {
+    let m = word_mask_le(w, b);
+    match m.eq_bit(0) {
+        True => None,
+        False => Some(m.bit_length() - 1),
+    }
+}
+
+fn word_count(w: u64) → Nat { w.count_ones() }
+
+theorem word_set_bit_same(w: u64, b: Nat, hb: b < 64): word_set_bit(w, b).bit_at(b) = True {
+    rewrite BitVec::bit_at_bor(64, w, bv_single_bit(64, b), b), bv_bit_at_single_same(64, b, hb);
+    match w.bit_at(b) { False => refl, True => refl }
+}
+
+theorem word_set_bit_other(w: u64, b, i: Nat, ne: i ≠ b): word_set_bit(w, b).bit_at(i) = w.bit_at(i) {
+    rewrite BitVec::bit_at_bor(64, w, bv_single_bit(64, b), i), bv_bit_at_single_other(64, b, i, ne);
+    Bool::or_false_r(w.bit_at(i))
+}
+
+theorem word_set_bit_ne_zero(w: u64, b: Nat, hb: b < 64): word_set_bit(w, b) ≠ (0: u64) {
+    bv_ne_zero_of_bit_true(64, word_set_bit(w, b), b, word_set_bit_same(w, b, hb))
+}
+
+theorem word_clear_bit_same(w: u64, b: Nat, hb: b < 64): word_clear_bit(w, b).bit_at(b) = False {
+    rewrite BitVec::bit_at_band(64, w, bv_single_bit(64, b).complement(), b),
+        bv_bit_at_complement(64, bv_single_bit(64, b), b, hb),
+        bv_bit_at_single_same(64, b, hb);
+    Bool::and_false_r(w.bit_at(b))
+}
+
+theorem word_clear_bit_other(w: u64, b, i: Nat, hi: i < 64, ne: i ≠ b):
+    word_clear_bit(w, b).bit_at(i) = w.bit_at(i)
+{
+    rewrite BitVec::bit_at_band(64, w, bv_single_bit(64, b).complement(), i),
+        bv_bit_at_complement(64, bv_single_bit(64, b), i, hi),
+        bv_bit_at_single_other(64, b, i, ne);
+    Bool::and_true_r(w.bit_at(i))
+}
+
+theorem word_min_bit_spec(w: u64, ne: w ≠ (0: u64)):
+    word_min_bit(w) < 64 ∧ w.bit_at(word_min_bit(w)) = True ∧
+    ((i: Nat) → w.bit_at(i) = True → word_min_bit(w) <= i)
+{
+    let lt = bv_trailing_zeros_lt_of_ne_zero(64, w, ne);
+    let bit = BitVec::bit_at_trailing_zeros(64, w, lt);
+    And(lt, And(bit, λ i hi => bv_trailing_zeros_le_of_bit_true(64, w, i, hi)))
+}
+
+theorem word_max_bit_spec(w: u64, ne: w ≠ (0: u64)):
+    word_max_bit(w) < 64 ∧ w.bit_at(word_max_bit(w)) = True ∧
+    ((i: Nat) → w.bit_at(i) = True → i <= word_max_bit(w))
+{
+    let pos = bv_bit_length_pos_of_ne_zero(64, w, ne);
+    let le = BitVec::bit_length_le(64, w);
+    let def_m: (word_max_bit(w) = w.bit_length() - 1) = refl;
+    let lt: (word_max_bit(w) < 64) = omega(def_m, pos, le);
+    let bit = bv_bit_at_bit_length_pred(64, w, pos);
+    And(lt, And(bit, λ i hi => {
+        let le_bl = bv_le_bit_length_pred_of_bit_true(64, w, i, hi);
+        omega(def_m, pos, le_bl)
+    }))
+}
+
+theorem word_mask_ge_lt(w: u64, b, i: Nat, lt: i < b): word_mask_ge(w, b).bit_at(i) = False {
+    rewrite BitVec::bit_at_band(64, w, bv_mask_ge(64, b), i), bv_bit_at_mask_ge_lt(64, b, i, lt);
+    Bool::and_false_r(w.bit_at(i))
+}
+
+theorem word_mask_ge_ge(w: u64, b, i: Nat, ge: b <= i, hi: i < 64):
+    word_mask_ge(w, b).bit_at(i) = w.bit_at(i)
+{
+    rewrite BitVec::bit_at_band(64, w, bv_mask_ge(64, b), i), bv_bit_at_mask_ge_ge(64, b, i, ge, hi);
+    Bool::and_true_r(w.bit_at(i))
+}
+
+theorem word_mask_le_gt(w: u64, b, i: Nat, gt: b < i): word_mask_le(w, b).bit_at(i) = False {
+    rewrite BitVec::bit_at_band(64, w, bv_mask_le(64, b), i), bv_bit_at_mask_le_gt(64, b, i, gt);
+    Bool::and_false_r(w.bit_at(i))
+}
+
+theorem word_mask_le_le(w: u64, b, i: Nat, le: i <= b, hi: i < 64):
+    word_mask_le(w, b).bit_at(i) = w.bit_at(i)
+{
+    rewrite BitVec::bit_at_band(64, w, bv_mask_le(64, b), i), bv_bit_at_mask_le_le(64, b, i, le, hi);
+    Bool::and_true_r(w.bit_at(i))
+}
+
+theorem word_next_ge_some(w: u64, b, r: Nat, h: word_next_ge(w, b) = Some(r)):
+    r < 64 ∧ b <= r ∧ w.bit_at(r) = True ∧ ((i: Nat) → b <= i → w.bit_at(i) = True → r <= i)
+{
+    let m = word_mask_ge(w, b);
+    match hz: m.eq_bit(0) {
+        True => {
+            let none_eq: (word_next_ge(w, b) = None) =
+                j(sym(hz), λ c _ => (match c { True => None, False => Some(m.trailing_zeros()) }) = None, refl);
+            subst(trans(sym(none_eq), h), known)
+        },
+        False => {
+            let some_eq: (word_next_ge(w, b) = Some(word_min_bit(m))) =
+                j(sym(hz), λ c _ => (match c { True => None, False => Some(m.trailing_zeros()) }) = Some(word_min_bit(m)), refl);
+            let r_eq: (word_min_bit(m) = r) = subst(trans(sym(some_eq), h), refl);
+            let mne: (m ≠ (0: u64)) = BitVec::ne_of_eq_bit(64, m, 0, hz);
+            let ⟨lt, mbit, mmin⟩ = word_min_bit_spec(m, mne);
+            let r_lt: (r < 64) = rewrite(r_eq, in := lt);
+            let mr_bit: (m.bit_at(r) = True) = rewrite(r_eq, in := mbit);
+            let b_le_r: (b <= r) = match (r + 1).le_dec(b) {
+                Inl(lt_rb) => absurd(trans(sym(word_mask_ge_lt(w, b, r, lt_rb)), mr_bit)),
+                Inr(nlt) => omega(nlt),
+            };
+            let wr_bit: (w.bit_at(r) = True) = trans(sym(word_mask_ge_ge(w, b, r, b_le_r, r_lt)), mr_bit);
+            And(r_lt, And(b_le_r, And(wr_bit, λ i bi wi => {
+                let ilt = bv_bit_at_lt_of_true(64, w, i, wi);
+                let mi: (m.bit_at(i) = True) = trans(word_mask_ge_ge(w, b, i, bi, ilt), wi);
+                let le_tz = mmin(i, mi);
+                omega(r_eq, le_tz)
+            })))
+        },
+    }
+}
+
+theorem word_next_ge_none(w: u64, b: Nat, h: word_next_ge(w, b) = None, i: Nat, bi: b <= i):
+    w.bit_at(i) = False
+{
+    let m = word_mask_ge(w, b);
+    match hz: m.eq_bit(0) {
+        False => {
+            let some_eq: (word_next_ge(w, b) = Some(m.trailing_zeros())) =
+                j(sym(hz), λ c _ => (match c { True => None, False => Some(m.trailing_zeros()) }) = Some(m.trailing_zeros()), refl);
+            subst(trans(sym(some_eq), h), known)
+        },
+        True => {
+            let m0: (m = (0: u64)) = BitVec::eq_of_eq_bit(64, m, 0, hz);
+            match (i + 1).le_dec(64) {
+                Inr(nlt) => bv_bit_at_ge(64, w, i, { omega(nlt) }),
+                Inl(ilt) => trans(sym(word_mask_ge_ge(w, b, i, bi, ilt)),
+                    trans(cong_fn(λ v => v.bit_at(i), m0), BitVec::bit_at_zero(64, i))),
+            }
+        },
+    }
+}
+
+theorem word_prev_le_some(w: u64, b, r: Nat, h: word_prev_le(w, b) = Some(r)):
+    r < 64 ∧ r <= b ∧ w.bit_at(r) = True ∧ ((i: Nat) → i <= b → w.bit_at(i) = True → i <= r)
+{
+    let m = word_mask_le(w, b);
+    match hz: m.eq_bit(0) {
+        True => {
+            let none_eq: (word_prev_le(w, b) = None) =
+                j(sym(hz), λ c _ => (match c { True => None, False => Some(m.bit_length() - 1) }) = None, refl);
+            subst(trans(sym(none_eq), h), known)
+        },
+        False => {
+            let some_eq: (word_prev_le(w, b) = Some(word_max_bit(m))) =
+                j(sym(hz), λ c _ => (match c { True => None, False => Some(m.bit_length() - 1) }) = Some(word_max_bit(m)), refl);
+            let r_eq: (word_max_bit(m) = r) = subst(trans(sym(some_eq), h), refl);
+            let mne: (m ≠ (0: u64)) = BitVec::ne_of_eq_bit(64, m, 0, hz);
+            let ⟨lt, mbit, mmax⟩ = word_max_bit_spec(m, mne);
+            let r_lt: (r < 64) = rewrite(r_eq, in := lt);
+            let mr_bit: (m.bit_at(r) = True) = rewrite(r_eq, in := mbit);
+            let r_le_b: (r <= b) = match (b + 1).le_dec(r) {
+                Inl(gt_br) => absurd(trans(sym(word_mask_le_gt(w, b, r, gt_br)), mr_bit)),
+                Inr(ngt) => omega(ngt),
+            };
+            let wr_bit: (w.bit_at(r) = True) = trans(sym(word_mask_le_le(w, b, r, r_le_b, r_lt)), mr_bit);
+            And(r_lt, And(r_le_b, And(wr_bit, λ i ib wi => {
+                let ilt = bv_bit_at_lt_of_true(64, w, i, wi);
+                let mi: (m.bit_at(i) = True) = trans(word_mask_le_le(w, b, i, ib, ilt), wi);
+                let le_max = mmax(i, mi);
+                omega(r_eq, le_max)
+            })))
+        },
+    }
+}
+
+theorem word_prev_le_none(w: u64, b: Nat, h: word_prev_le(w, b) = None, i: Nat, ib: i <= b):
+    w.bit_at(i) = False
+{
+    let m = word_mask_le(w, b);
+    match hz: m.eq_bit(0) {
+        False => {
+            let some_eq: (word_prev_le(w, b) = Some(m.bit_length() - 1)) =
+                j(sym(hz), λ c _ => (match c { True => None, False => Some(m.bit_length() - 1) }) = Some(m.bit_length() - 1), refl);
+            subst(trans(sym(some_eq), h), known)
+        },
+        True => {
+            let m0: (m = (0: u64)) = BitVec::eq_of_eq_bit(64, m, 0, hz);
+            match (i + 1).le_dec(64) {
+                Inr(nlt) => bv_bit_at_ge(64, w, i, { omega(nlt) }),
+                Inl(ilt) => trans(sym(word_mask_le_le(w, b, i, ib, ilt)),
+                    trans(cong_fn(λ v => v.bit_at(i), m0), BitVec::bit_at_zero(64, i))),
+            }
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Leaf word-list helpers (`List<u64>`, missing trailing words = 0)
+
+fn word_at(ws: List<u64>, idx: Nat) → u64 {
+    ws.nth(idx).unwrap_or(0)
+}
+
+theorem word_at_nil(idx: Nat): word_at(Nil<u64>, idx) = 0 {
+    match idx { Zero => refl, Succ(_) => refl }
+}
+
+theorem word_at_ge_len(ws: List<u64>): (idx: Nat) → ws.len() <= idx → word_at(ws, idx) = 0 {
+    match ws {
+        Nil => λ idx _ => word_at_nil(idx),
+        Cons(_, rest) => λ idx => match idx {
+            Zero => λ le => false_elim(le),
+            Succ(k) => λ le => word_at_ge_len(rest, k, le),
+        },
+    }
+}
+
+fn words_set_bit(ws: List<u64>, idx, b: Nat) → List<u64> {
+    match ws {
+        Nil => match idx {
+            Zero => [word_set_bit(0, b)],
+            Succ(k) => Cons(0, words_set_bit(Nil<u64>, k, b)),
+        },
+        Cons(w, rest) => match idx {
+            Zero => Cons(word_set_bit(w, b), rest),
+            Succ(k) => Cons(w, words_set_bit(rest, k, b)),
+        },
+    }
+}
+
+theorem words_set_bit_nil_len_le(idx: Nat): (b, lim: Nat) → idx < lim →
+    words_set_bit(Nil<u64>, idx, b).len() <= lim
+{
+    match idx {
+        Zero => λ _ lim lt => match lim {
+            Zero => false_elim(lt),
+            Succ(_) => omega(lt),
+        },
+        Succ(_, ih) => λ b lim lt => match lim {
+            Zero => false_elim(lt),
+            Succ(lim1) => ih(b, lim1, lt),
+        },
+    }
+}
+
+theorem words_set_bit_len_le(ws: List<u64>): (idx, b, lim: Nat) → ws.len() <= lim → idx < lim →
+    words_set_bit(ws, idx, b).len() <= lim
+{
+    match ws {
+        Nil => λ idx b lim _ lt => words_set_bit_nil_len_le(idx, b, lim, lt),
+        Cons(_, rest) => λ idx b lim le lt => match lim {
+            Zero => false_elim(lt),
+            Succ(lim1) => match idx {
+                Zero => le,
+                Succ(k) => words_set_bit_len_le(rest, k, b, lim1, le, lt),
+            },
+        },
+    }
+}
+
+theorem word_at_set_bit_nil_same(idx: Nat): (b: Nat) →
+    word_at(words_set_bit(Nil<u64>, idx, b), idx) = word_set_bit(word_at(Nil<u64>, idx), b)
+{
+    match idx {
+        Zero => λ _ => refl,
+        Succ(k, ih) => λ b => trans(ih(b),
+            cong_fn(λ w => word_set_bit(w, b), trans(word_at_nil(k), sym(word_at_nil(k + 1))))),
+    }
+}
+
+theorem word_at_set_bit_same(ws: List<u64>): (idx, b: Nat) →
+    word_at(words_set_bit(ws, idx, b), idx) = word_set_bit(word_at(ws, idx), b)
+{
+    match ws {
+        Nil => λ idx b => word_at_set_bit_nil_same(idx, b),
+        Cons(_, rest) => λ idx b => match idx {
+            Zero => refl,
+            Succ(k) => word_at_set_bit_same(rest, k, b),
+        },
+    }
+}
+
+theorem word_at_set_bit_other(ws: List<u64>, idx, k, b: Nat, ne: k ≠ idx):
+    word_at(words_set_bit(ws, idx, b), k) = word_at(ws, k)
+{
+    by auto_induct(fixed := [b])
+}
+
+fn words_clear_bit(ws: List<u64>, idx, b: Nat) → List<u64> {
+    match ws {
+        Nil => Nil,
+        Cons(w, rest) => match idx {
+            Zero => Cons(word_clear_bit(w, b), rest),
+            Succ(k) => Cons(w, words_clear_bit(rest, k, b)),
+        },
+    }
+}
+
+theorem words_clear_bit_len(ws: List<u64>): (idx, b: Nat) → words_clear_bit(ws, idx, b).len() = ws.len() {
+    match ws {
+        Nil => λ _ _ => refl,
+        Cons(_, rest) => λ idx b => match idx {
+            Zero => refl,
+            Succ(k) => cong(words_clear_bit_len(rest, k, b)),
+        },
+    }
+}
+
+theorem word_clear_bit_zero(b: Nat): word_clear_bit(0, b) = (0: u64) {
+    bv_clear_bit_of_false(64, 0, b, BitVec::bit_at_zero(64, b))
+}
+
+theorem word_at_clear_bit_same(ws: List<u64>): (idx, b: Nat) →
+    word_at(words_clear_bit(ws, idx, b), idx) = word_clear_bit(word_at(ws, idx), b)
+{
+    match ws {
+        Nil => λ idx b => trans(word_at_nil(idx),
+            trans(sym(word_clear_bit_zero(b)), cong_fn(λ w => word_clear_bit(w, b), sym(word_at_nil(idx))))),
+        Cons(_, rest) => λ idx b => match idx {
+            Zero => refl,
+            Succ(k) => word_at_clear_bit_same(rest, k, b),
+        },
+    }
+}
+
+theorem word_at_clear_bit_other(ws: List<u64>, idx, k, b: Nat, ne: k ≠ idx):
+    word_at(words_clear_bit(ws, idx, b), k) = word_at(ws, k)
+{
+    by auto_induct(fixed := [b])
+}
+
+fn words_union(a, b: List<u64>) → List<u64> {
+    match a {
+        Nil => b,
+        Cons(wa, ra) => match b {
+            Nil => Cons(wa, ra),
+            Cons(wb, rb) => Cons(wa | wb, words_union(ra, rb)),
+        },
+    }
+}
+
+fn words_inter(a, b: List<u64>) → List<u64> {
+    match a {
+        Nil => Nil,
+        Cons(wa, ra) => match b {
+            Nil => Nil,
+            Cons(wb, rb) => Cons(wa & wb, words_inter(ra, rb)),
+        },
+    }
+}
+
+fn words_diff(a, b: List<u64>) → List<u64> {
+    match a {
+        Nil => Nil,
+        Cons(wa, ra) => match b {
+            Nil => Cons(wa, ra),
+            Cons(wb, rb) => Cons(wa & wb.complement(), words_diff(ra, rb)),
+        },
+    }
+}
+
+theorem words_union_len_le(a: List<u64>): (b: List<u64>) → (lim: Nat) → a.len() <= lim → b.len() <= lim →
+    words_union(a, b).len() <= lim
+{
+    match a {
+        Nil => λ _ _ _ hb => hb,
+        Cons(_, ra) => λ b lim ha hb => match b {
+            Nil => ha,
+            Cons(_, rb) => match lim {
+                Zero => false_elim(ha),
+                Succ(lim1) => words_union_len_le(ra, rb, lim1, ha, hb),
+            },
+        },
+    }
+}
+
+theorem words_inter_len_le(a: List<u64>): (b: List<u64>) → words_inter(a, b).len() <= a.len() {
+    match a {
+        Nil => λ _ => Nat::le_refl(0),
+        Cons(_, ra) => λ b => match b {
+            Nil => omega,
+            Cons(_, rb) => words_inter_len_le(ra, rb),
+        },
+    }
+}
+
+theorem words_diff_len_le(a: List<u64>): (b: List<u64>) → words_diff(a, b).len() <= a.len() {
+    match a {
+        Nil => λ _ => Nat::le_refl(0),
+        Cons(_, ra) => λ b => match b {
+            Nil => Nat::le_refl(ra.len() + 1),
+            Cons(_, rb) => words_diff_len_le(ra, rb),
+        },
+    }
+}
+
+theorem bv_bor_zero_l(n: Nat, x: BitVec(n)): (BitVec::zero(n := n) | x) = x {
+    bv_ext_bit_at(n, BitVec::zero(n := n) | x, x, λ i _ => {
+        rewrite BitVec::bit_at_bor(n, BitVec::zero(n := n), x, i), BitVec::bit_at_zero(n, i);
+        refl
+    })
+}
+
+theorem bv_band_zero_l(n: Nat, x: BitVec(n)): (BitVec::zero(n := n) & x) = BitVec::zero() {
+    bv_ext_bit_at(n, BitVec::zero(n := n) & x, BitVec::zero(), λ i _ => {
+        rewrite BitVec::bit_at_band(n, BitVec::zero(n := n), x, i), BitVec::bit_at_zero(n, i);
+        refl
+    })
+}
+
+theorem bv_band_zero_r_local(n: Nat, x: BitVec(n)): (x & BitVec::zero()) = BitVec::zero() {
+    bv_ext_bit_at(n, x & BitVec::zero(), BitVec::zero(), λ i _ => {
+        rewrite BitVec::bit_at_band(n, x, BitVec::zero(), i), BitVec::bit_at_zero(n, i);
+        Bool::and_false_r(x.bit_at(i))
+    })
+}
+
+theorem word_at_union(a: List<u64>): (b: List<u64>) → (idx: Nat) →
+    word_at(words_union(a, b), idx) = (word_at(a, idx) | word_at(b, idx))
+{
+    match a {
+        Nil => λ b idx => {
+            rewrite word_at_nil(idx);
+            sym(bv_bor_zero_l(64, word_at(b, idx)))
+        },
+        Cons(wa, ra) => λ b idx => match b {
+            Nil => {
+                rewrite word_at_nil(idx);
+                sym(bv_bor_zero_r(64, word_at(Cons(wa, ra), idx)))
+            },
+            Cons(_, rb) => match idx {
+                Zero => refl,
+                Succ(k) => word_at_union(ra, rb, k),
+            },
+        },
+    }
+}
+
+theorem word_at_inter(a: List<u64>): (b: List<u64>) → (idx: Nat) →
+    word_at(words_inter(a, b), idx) = (word_at(a, idx) & word_at(b, idx))
+{
+    match a {
+        Nil => λ b idx => {
+            rewrite word_at_nil(idx);
+            sym(bv_band_zero_l(64, word_at(b, idx)))
+        },
+        Cons(wa, ra) => λ b idx => match b {
+            Nil => {
+                rewrite word_at_nil(idx);
+                sym(bv_band_zero_r_local(64, word_at(Cons(wa, ra), idx)))
+            },
+            Cons(_, rb) => match idx {
+                Zero => refl,
+                Succ(k) => word_at_inter(ra, rb, k),
+            },
+        },
+    }
+}
+
+theorem word_at_diff(a: List<u64>): (b: List<u64>) → (idx: Nat) →
+    word_at(words_diff(a, b), idx) = (word_at(a, idx) & word_at(b, idx).complement())
+{
+    match a {
+        Nil => λ b idx => {
+            rewrite word_at_nil(idx);
+            sym(bv_band_zero_l(64, word_at(b, idx).complement()))
+        },
+        Cons(wa, ra) => λ b idx => match b {
+            Nil => {
+                rewrite word_at_nil(idx), bv_complement_zero(64);
+                sym(bv_band_all_ones_r(64, word_at(Cons(wa, ra), idx)))
+            },
+            Cons(_, rb) => match idx {
+                Zero => refl,
+                Succ(k) => word_at_diff(ra, rb, k),
+            },
+        },
+    }
+}
+
+// Recompute a 64-bit summary word from a list of leaf words.
+fn summary_of_words_from(ws: List<u64>, idx: Nat) → u64 {
+    match ws {
+        Nil => 0,
+        Cons(w, rest) => {
+            let s = summary_of_words_from(rest, idx + 1);
+            match w.eq_bit(0) {
+                True => s,
+                False => word_set_bit(s, idx),
+            }
+        },
+    }
+}
+
+fn summary_of_words(ws: List<u64>) → u64 { summary_of_words_from(ws, 0) }
+
+theorem summary_of_words_from_lt(ws: List<u64>): (idx, k: Nat) → k < idx →
+    summary_of_words_from(ws, idx).bit_at(k) = False
+{
+    match ws {
+        Nil => λ _ k _ => BitVec::bit_at_zero(64, k),
+        Cons(w, rest) => λ idx k lt => match w.eq_bit(0) as λ c =>
+            (match c {
+                True => summary_of_words_from(rest, idx + 1),
+                False => word_set_bit(summary_of_words_from(rest, idx + 1), idx),
+            }).bit_at(k) = False
+        {
+            True => summary_of_words_from_lt(rest, idx + 1, k, { omega(lt) }),
+            False => trans(word_set_bit_other(summary_of_words_from(rest, idx + 1), idx, k, { omega(lt) }),
+                summary_of_words_from_lt(rest, idx + 1, k, { omega(lt) })),
+        },
+    }
+}
+
+theorem summary_of_words_from_ge(ws: List<u64>): (idx, k: Nat) → idx <= k → k < 64 →
+    summary_of_words_from(ws, idx).bit_at(k) = !word_at(ws, k - idx).eq_bit(0)
+{
+    match ws {
+        Nil => λ idx k _ _ => {
+            rewrite BitVec::bit_at_zero(64, k), word_at_nil(k - idx);
+            refl
+        },
+        Cons(w, rest) => λ idx k le lt => match Nat::eq_dec(k, idx) {
+            Inl(eq) => {
+                let d0: (k - idx = 0) = omega(eq);
+                rewrite d0;
+                match w.eq_bit(0) as λ c =>
+                    (match c {
+                        True => summary_of_words_from(rest, idx + 1),
+                        False => word_set_bit(summary_of_words_from(rest, idx + 1), idx),
+                    }).bit_at(k) = !c
+                {
+                    True => summary_of_words_from_lt(rest, idx + 1, k, { omega(eq) }),
+                    False => {
+                        rewrite eq;
+                        word_set_bit_same(summary_of_words_from(rest, idx + 1), idx, { omega(eq, lt) })
+                    },
+                }
+            },
+            Inr(ne) => {
+                let step_d: (k - idx = (k - (idx + 1)) + 1) = omega(le, ne);
+                let rec = summary_of_words_from_ge(rest, idx + 1, k, { omega(le, ne) }, lt);
+                let rhs: (word_at(Cons(w, rest), k - idx) = word_at(rest, k - (idx + 1))) = {
+                    rewrite step_d;
+                    refl
+                };
+                match w.eq_bit(0) as λ c =>
+                    (match c {
+                        True => summary_of_words_from(rest, idx + 1),
+                        False => word_set_bit(summary_of_words_from(rest, idx + 1), idx),
+                    }).bit_at(k) = !word_at(Cons(w, rest), k - idx).eq_bit(0)
+                {
+                    True => trans(rec, cong_fn(λ v => !v.eq_bit(0), sym(rhs))),
+                    False => trans(word_set_bit_other(summary_of_words_from(rest, idx + 1), idx, k, ne),
+                        trans(rec, cong_fn(λ v => !v.eq_bit(0), sym(rhs)))),
+                }
+            },
+        },
+    }
+}
+
+theorem summary_of_words_bit_at(ws: List<u64>, k: Nat, hk: k < 64):
+    summary_of_words(ws).bit_at(k) = !word_at(ws, k).eq_bit(0)
+{
+    trans(summary_of_words_from_ge(ws, 0, k, { omega }, hk),
+        cong_fn(λ i => !word_at(ws, i).eq_bit(0), Nat::sub_zero(k)))
+}
+
+// Word-list popcount helpers.
+fn words_count(ws: List<u64>) → Nat {
+    match ws {
+        Nil => 0,
+        Cons(w, rest) => w.count_ones() + words_count(rest),
+    }
+}
+
+theorem add_le_mul_succ(a, b, n: Nat, ha: a <= 64, hb: b <= n * 64): a + b <= (n + 1) * 64 {
+    omega(ha, hb)
+}
+
+theorem words_count_le(ws: List<u64>): words_count(ws) <= ws.len() * 64 {
+    match ws {
+        Nil => Nat::le_refl(0),
+        Cons(w, rest) => add_le_mul_succ(w.count_ones(), words_count(rest), rest.len(),
+            BitVec::count_ones_le(64, w), words_count_le(rest)),
+    }
+}
+
+theorem add_eq_zero_l(a, b: Nat, h: a + b = 0): a = 0 { omega(h) }
+theorem add_eq_zero_r(a, b: Nat, h: a + b = 0): b = 0 { omega(h) }
+
+theorem words_count_zero_of_all_zero(ws: List<u64>):
+    ((k: Nat) → word_at(ws, k) = 0) → words_count(ws) = 0
+{
+    match ws {
+        Nil => λ _ => refl,
+        Cons(w, rest) => λ all => {
+            let hw: (w = 0) = all(0);
+            let cw: (w.count_ones() = 0) = trans(cong_fn(λ v => v.count_ones(), hw), BitVec::count_ones_zero(64));
+            let cr: (words_count(rest) = 0) = words_count_zero_of_all_zero(rest, λ k => all(k + 1));
+            rewrite cw, cr;
+            refl
+        },
+    }
+}
+
+theorem words_all_zero_of_count_zero(ws: List<u64>): words_count(ws) = 0 → (k: Nat) → word_at(ws, k) = 0 {
+    match ws {
+        Nil => λ _ k => word_at_nil(k),
+        Cons(w, rest) => λ z k => match k {
+            Zero => bv_eq_zero_of_count_ones_zero(64, w, add_eq_zero_l(w.count_ones(), words_count(rest), z)),
+            Succ(j) => words_all_zero_of_count_zero(rest, add_eq_zero_r(w.count_ones(), words_count(rest), z), j),
+        },
+    }
+}
+
+theorem add_eq_succ_l(a, b, c: Nat, h: a = b + 1): a + c = (b + c) + 1 { omega(h) }
+theorem add_eq_succ_r(a, b, c: Nat, h: b = c + 1): a + b = (a + c) + 1 { omega(h) }
+theorem add_succ_eq_l(a, b, c: Nat, h: a + 1 = b): (a + c) + 1 = b + c { omega(h) }
+theorem add_succ_eq_r(a, b, c: Nat, h: b + 1 = c): (a + b) + 1 = a + c { omega(h) }
+
+theorem words_count_set_bit_nil_fresh(idx: Nat): (b: Nat) → b < 64 →
+    words_count(words_set_bit(Nil<u64>, idx, b)) = 1
+{
+    match idx {
+        Zero => λ b hb => {
+            let c = bv_count_ones_set_bit_false(64, 0, b, hb, BitVec::bit_at_zero(64, b));
+            let c0 = BitVec::count_ones_zero(64);
+            let c1: (word_set_bit(0, b).count_ones() = 1) = trans(c, cong_fn(λ n => n + 1, c0));
+            cong_fn(λ n => n + 0, c1)
+        },
+        Succ(k, ih) => λ b hb => {
+            let c0 = BitVec::count_ones_zero(64);
+            let rec = ih(b, hb);
+            trans(cong_fn(λ a => a + words_count(words_set_bit(Nil<u64>, k, b)), c0),
+                trans(words_count(words_set_bit(Nil<u64>, k, b)).add_left_zero(), rec))
+        },
+    }
+}
+
+theorem words_count_set_bit_fresh(ws: List<u64>): (idx, b: Nat) → b < 64 →
+    word_at(ws, idx).bit_at(b) = False →
+    words_count(words_set_bit(ws, idx, b)) = words_count(ws) + 1
+{
+    match ws {
+        Nil => λ idx b hb _ => words_count_set_bit_nil_fresh(idx, b, hb),
+        Cons(w, rest) => λ idx b hb hf => match idx {
+            Zero => add_eq_succ_l(word_set_bit(w, b).count_ones(), w.count_ones(), words_count(rest),
+                bv_count_ones_set_bit_false(64, w, b, hb, hf)),
+            Succ(k) => add_eq_succ_r(w.count_ones(), words_count(words_set_bit(rest, k, b)), words_count(rest),
+                words_count_set_bit_fresh(rest, k, b, hb, hf)),
+        },
+    }
+}
+
+theorem words_count_set_bit_dup(ws: List<u64>): (idx, b: Nat) →
+    word_at(ws, idx).bit_at(b) = True →
+    words_count(words_set_bit(ws, idx, b)) = words_count(ws)
+{
+    match ws {
+        Nil => λ idx b ht => {
+            let hf: (word_at(Nil<u64>, idx).bit_at(b) = False) =
+                trans(cong_fn(λ v => v.bit_at(b), word_at_nil(idx)), BitVec::bit_at_zero(64, b));
+            absurd(trans(sym(hf), ht))
+        },
+        Cons(w, rest) => λ idx b ht => match idx {
+            Zero => cong_fn(λ v => v.count_ones() + words_count(rest), bv_set_bit_of_true(64, w, b, ht)),
+            Succ(k) => cong_fn(λ n => w.count_ones() + n, words_count_set_bit_dup(rest, k, b, ht)),
+        },
+    }
+}
+
+theorem words_count_clear_bit_present(ws: List<u64>): (idx, b: Nat) → b < 64 →
+    word_at(ws, idx).bit_at(b) = True →
+    words_count(words_clear_bit(ws, idx, b)) + 1 = words_count(ws)
+{
+    match ws {
+        Nil => λ idx b _ ht => {
+            let hf: (word_at(Nil<u64>, idx).bit_at(b) = False) =
+                trans(cong_fn(λ v => v.bit_at(b), word_at_nil(idx)), BitVec::bit_at_zero(64, b));
+            absurd(trans(sym(hf), ht))
+        },
+        Cons(w, rest) => λ idx b hb ht => match idx {
+            Zero => add_succ_eq_l(word_clear_bit(w, b).count_ones(), w.count_ones(), words_count(rest),
+                bv_count_ones_clear_bit_true(64, w, b, hb, ht)),
+            Succ(k) => add_succ_eq_r(w.count_ones(), words_count(words_clear_bit(rest, k, b)), words_count(rest),
+                words_count_clear_bit_present(rest, k, b, hb, ht)),
+        },
+    }
+}
+
+theorem words_count_clear_bit_absent(ws: List<u64>): (idx, b: Nat) →
+    word_at(ws, idx).bit_at(b) = False →
+    words_count(words_clear_bit(ws, idx, b)) = words_count(ws)
+{
+    match ws {
+        Nil => λ _ _ _ => refl,
+        Cons(w, rest) => λ idx b hf => match idx {
+            Zero => cong_fn(λ v => v.count_ones() + words_count(rest), bv_clear_bit_of_false(64, w, b, hf)),
+            Succ(k) => cong_fn(λ n => w.count_ones() + n, words_count_clear_bit_absent(rest, k, b, hf)),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Coordinate arithmetic (`x = (x / 64) * 64 + (x % 64)`)
+//    Hoisted pure-`Nat` helpers keep `omega` out of `u64`/`BitTree` contexts.
+
+// Fast O(1)-step coordinate split for universe `[0, 4096)`:
+// `div64(x) = x.shr(6)` (6 `half` steps) and `mod64(x) = x - div64(x) * 64`,
+// proved equal to `x.div(64)` and `x.mod(64)` so concrete evaluation on `4095`
+// stays blazingly fast while specifications stay in standard `div`/`mod`.
+fn div64(x: Nat) → Nat { x.shr(6) }
+
+fn mod64(x: Nat) → Nat { x - div64(x) * 64 }
+
+theorem div64_eq(x: Nat): div64(x) = x.div(64) {
+    Nat::shr_eq_div(6, x)
+}
+
+theorem sub_mul_add_eq(q, r, x: Nat, px: q * 64 + r = x): x - q * 64 = r {
+    omega(px)
+}
+
+theorem mod64_eq(x: Nat): mod64(x) = x.mod(64) {
+    trans(cong_fn(λ q => x - q * 64, div64_eq(x)),
+        sub_mul_add_eq(x.div(64), x.mod(64), x, x.div_mul_add_mod(64)))
+}
+
+theorem lt_4096_of_leb(x: Nat, h: x.leb(4095) = True): x < 4096 {
+    let le: (x <= 4095) = x.le_of_leb(4095, h);
+    omega(le)
+}
+
+theorem not_lt_4096_of_leb(x: Nat, h: x.leb(4095) = False): ¬(x < 4096) {
+    let nle: (¬(x <= 4095)) = x.not_le_of_leb(4095, h);
+    λ lt => nle({ omega(lt) })
+}
+
+theorem leb_4095_true(x: Nat, h: x < 4096): x.leb(4095) = True {
+    x.leb_true(4095, { omega(h) })
+}
+
+theorem leb_4095_false(x: Nat, h: 4096 <= x): x.leb(4095) = False {
+    x.leb_false(4095, { omega(h) })
+}
+
+theorem lt_of_le_ne_nat(a, b: Nat, le: a <= b, ne: a ≠ b): a < b { omega(le, ne) }
+
+theorem div64_lt_of_lt_4096_nat(q, r, x: Nat, px: q * 64 + r = x, hx: x < 4096): q < 64 {
+    omega(px, hx)
+}
+
+theorem div64_lt_of_lt_4096(x: Nat, hx: x < 4096): x.div(64) < 64 {
+    div64_lt_of_lt_4096_nat(x.div(64), x.mod(64), x, x.div_mul_add_mod(64), hx)
+}
+
+theorem pack_lt_4096(w, b: Nat, hw: w < 64, hb: b < 64): w * 64 + b < 4096 {
+    omega(hw, hb)
+}
+
+theorem pack_div64(w, b: Nat, hb: b < 64): (w * 64 + b).div(64) = w {
+    (w * 64 + b).div_mod_unique(64, w, b, refl, hb).left
+}
+
+theorem pack_mod64(w, b: Nat, hb: b < 64): (w * 64 + b).mod(64) = b {
+    (w * 64 + b).div_mod_unique(64, w, b, refl, hb).right
+}
+
+theorem eq_of_div64_mod64_nat(qx, rx, qy, ry, x, y: Nat, px: qx * 64 + rx = x, py: qy * 64 + ry = y,
+    eq_q: qx = qy, eq_r: rx = ry): x = y
+{
+    omega(px, py, eq_q, eq_r)
+}
+
+theorem div64_mod64_ne(x, y: Nat, ne: x ≠ y): x.div(64) ≠ y.div(64) ∨ x.mod(64) ≠ y.mod(64) {
+    match Nat::eq_dec(x.div(64), y.div(64)) {
+        Inr(nq) => Inl(nq),
+        Inl(eq_q) => Inr(λ eq_r => ne(eq_of_div64_mod64_nat(
+            x.div(64), x.mod(64), y.div(64), y.mod(64), x, y,
+            x.div_mul_add_mod(64), y.div_mul_add_mod(64), eq_q, eq_r))),
+    }
+}
+
+theorem pack_le_same_q_nat(w, b, qz, rz, z: Nat, pz: qz * 64 + rz = z, eq_w: w = qz, le_b: b <= rz):
+    w * 64 + b <= z
+{
+    omega(pz, eq_w, le_b)
+}
+
+theorem pack_le_of_same_q(w, b, z: Nat, eq_w: w = z.div(64), le_b: b <= z.mod(64)): w * 64 + b <= z {
+    pack_le_same_q_nat(w, b, z.div(64), z.mod(64), z, z.div_mul_add_mod(64), eq_w, le_b)
+}
+
+theorem pack_le_lt_q_nat(w, b, qz, rz, z: Nat, pz: qz * 64 + rz = z, lt_w: w < qz, hb: b < 64):
+    w * 64 + b <= z
+{
+    omega(pz, lt_w, hb)
+}
+
+theorem pack_le_of_lt_q(w, b, z: Nat, le_w: w <= z.div(64), ne_w: w ≠ z.div(64), hb: b < 64):
+    w * 64 + b <= z
+{
+    pack_le_lt_q_nat(w, b, z.div(64), z.mod(64), z, z.div_mul_add_mod(64), lt_of_le_ne_nat(w, z.div(64), le_w, ne_w), hb)
+}
+
+theorem le_pack_same_q_nat(w, b, qz, rz, z: Nat, pz: qz * 64 + rz = z, eq_w: qz = w, le_b: rz <= b):
+    z <= w * 64 + b
+{
+    omega(pz, eq_w, le_b)
+}
+
+theorem le_pack_of_same_q(w, b, z: Nat, eq_w: z.div(64) = w, le_b: z.mod(64) <= b): z <= w * 64 + b {
+    le_pack_same_q_nat(w, b, z.div(64), z.mod(64), z, z.div_mul_add_mod(64), eq_w, le_b)
+}
+
+theorem le_pack_lt_q_nat(w, b, qz, rz, z: Nat, pz: qz * 64 + rz = z, rz_lt: rz < 64, lt_w: qz < w):
+    z <= w * 64 + b
+{
+    omega(pz, rz_lt, lt_w)
+}
+
+theorem le_pack_of_lt_q(w, b, z: Nat, le_w: z.div(64) <= w, ne_w: z.div(64) ≠ w): z <= w * 64 + b {
+    le_pack_lt_q_nat(w, b, z.div(64), z.mod(64), z, z.div_mul_add_mod(64), z.mod_lt(64),
+        lt_of_le_ne_nat(z.div(64), w, le_w, ne_w))
+}
+
+theorem le_pack_of_le_r_nat(qx, rx, x, b1: Nat, px: qx * 64 + rx = x, le_b: rx <= b1): x <= qx * 64 + b1 {
+    omega(px, le_b)
+}
+
+theorem le_pack_of_le_r(x, b1: Nat, le_b: x.mod(64) <= b1): x <= x.div(64) * 64 + b1 {
+    le_pack_of_le_r_nat(x.div(64), x.mod(64), x, b1, x.div_mul_add_mod(64), le_b)
+}
+
+theorem pack_le_of_le_r_nat(qx, rx, x, b1: Nat, px: qx * 64 + rx = x, le_b: b1 <= rx): qx * 64 + b1 <= x {
+    omega(px, le_b)
+}
+
+theorem pack_le_of_le_r(x, b1: Nat, le_b: b1 <= x.mod(64)): x.div(64) * 64 + b1 <= x {
+    pack_le_of_le_r_nat(x.div(64), x.mod(64), x, b1, x.div_mul_add_mod(64), le_b)
+}
+
+theorem le_pack_of_succ_q_nat(qx, rx, x, w1, b1: Nat, px: qx * 64 + rx = x, rx_lt: rx < 64, hq: qx + 1 <= w1):
+    x <= w1 * 64 + b1
+{
+    omega(px, rx_lt, hq)
+}
+
+theorem le_pack_of_succ_q(x, w1, b1: Nat, hq: x.div(64) + 1 <= w1): x <= w1 * 64 + b1 {
+    le_pack_of_succ_q_nat(x.div(64), x.mod(64), x, w1, b1, x.div_mul_add_mod(64), x.mod_lt(64), hq)
+}
+
+theorem pack_le_of_le_pred_q_nat(qx, rx, x, wp, w1, b1: Nat, px: qx * 64 + rx = x,
+    eq_w: qx = wp + 1, le_w: w1 <= wp, hb1: b1 < 64): w1 * 64 + b1 <= x
+{
+    omega(px, eq_w, le_w, hb1)
+}
+
+theorem pack_le_of_le_pred_q(x, wp, w1, b1: Nat, eq_w: x.div(64) = wp + 1, le_w: w1 <= wp, hb1: b1 < 64):
+    w1 * 64 + b1 <= x
+{
+    pack_le_of_le_pred_q_nat(x.div(64), x.mod(64), x, wp, w1, b1, x.div_mul_add_mod(64), eq_w, le_w, hb1)
+}
+
+theorem r_le_of_le_same_q_nat(qx, rx, qz, rz, x, z: Nat, px: qx * 64 + rx = x, pz: qz * 64 + rz = z,
+    xz: x <= z, eq_w: qz = qx): rx <= rz
+{
+    omega(px, pz, xz, eq_w)
+}
+
+theorem r_le_of_le_same_q(x, z: Nat, xz: x <= z, eq_w: z.div(64) = x.div(64)): x.mod(64) <= z.mod(64) {
+    r_le_of_le_same_q_nat(x.div(64), x.mod(64), z.div(64), z.mod(64), x, z,
+        x.div_mul_add_mod(64), z.div_mul_add_mod(64), xz, eq_w)
+}
+
+theorem q_le_of_le_nat(qx, rx, qz, rz, x, z: Nat, px: qx * 64 + rx = x, pz: qz * 64 + rz = z,
+    rz_lt: rz < 64, xz: x <= z): qx <= qz
+{
+    omega(px, pz, rz_lt, xz)
+}
+
+theorem succ_q_le_of_le_ne_q(x, z: Nat, xz: x <= z, ne_w: z.div(64) ≠ x.div(64)):
+    x.div(64) + 1 <= z.div(64)
+{
+    let le_q = q_le_of_le_nat(x.div(64), x.mod(64), z.div(64), z.mod(64), x, z,
+        x.div_mul_add_mod(64), z.div_mul_add_mod(64), z.mod_lt(64), xz);
+    lt_of_le_ne_nat(x.div(64), z.div(64), le_q, λ eq => ne_w(sym(eq)))
+}
+
+theorem q_le_pred_of_le_ne_q(x, z, wp: Nat, zx: z <= x, eq_w: x.div(64) = wp + 1, ne_w: z.div(64) ≠ x.div(64)):
+    z.div(64) <= wp
+{
+    let le_q = q_le_of_le_nat(z.div(64), z.mod(64), x.div(64), x.mod(64), z, x,
+        z.div_mul_add_mod(64), x.div_mul_add_mod(64), x.mod_lt(64), zx);
+    let lt_q = lt_of_le_ne_nat(z.div(64), x.div(64), le_q, ne_w);
+    omega(lt_q, eq_w)
+}
+
+theorem contra_le_zero_q_ne(x, z: Nat, zx: z <= x, eq_w: x.div(64) = 0, ne_w: z.div(64) ≠ x.div(64)): False {
+    let le_q = q_le_of_le_nat(z.div(64), z.mod(64), x.div(64), x.mod(64), z, x,
+        z.div_mul_add_mod(64), x.div_mul_add_mod(64), x.mod_lt(64), zx);
+    let lt_q = lt_of_le_ne_nat(z.div(64), x.div(64), le_q, ne_w);
+    omega(lt_q, eq_w)
+}
+
+theorem lt_of_lt_cap_not_lt(x, z: Nat, zlt: z < 4096, nlt: ¬(x < 4096)): z < x {
+    omega(zlt, nlt)
+}
+
+theorem le_of_lt_cap_not_lt(x, y: Nat, ylt: y < 4096, nlt: ¬(x < 4096)): y <= x {
+    omega(ylt, nlt)
+}
+
+theorem le_of_not_lt_nat(a, b: Nat, nlt: ¬(a < b)): b <= a { omega(nlt) }
+
+theorem contra_le_lt_nat(a, b: Nat, h1: a <= b, h2: b < a): False { omega(h1, h2) }
+
+theorem option_some_inj<A>(x, y: A, h: Some(x) = Some(y)): x = y { subst(h, refl) }
+
+theorem option_none_ne_some<A>(y: A, h: (None: Option<A>) = Some(y)): False { subst(h, known) }
+
+theorem option_some_ne_none<A>(y: A, h: Some(y) = (None: Option<A>)): False { subst(h, known) }
+
+// ---------------------------------------------------------------------------
+// 6. `BitTree` representation, erased invariant, and core operations
+
+def BIT_TREE_CAP: Nat = 4096;
+
+record BitTreeInv(summary: u64, leaves: List<u64>) {
+    len_le: leaves.len() <= 64,
+    sync: (w: Nat) → w < 64 → summary.bit_at(w) = !word_at(leaves, w).eq_bit(0),
+}
+
+theorem BitTreeInv::summary_iff(summary: u64, leaves: List<u64>, inv: BitTreeInv(summary, leaves),
+    w: Nat, hw: w < 64):
+    summary.bit_at(w) = True ↔ word_at(leaves, w) ≠ (0: u64)
+{
+    let sy = inv.sync(w, hw);
+    Iff(
+        λ ht => {
+            let nb: (!word_at(leaves, w).eq_bit(0) = True) = trans(sym(sy), ht);
+            match hz: word_at(leaves, w).eq_bit(0) {
+                True => {
+                    let f: (False = True) = trans(sym(cong_fn(λ c => !c, hz)), nb);
+                    absurd(f)
+                },
+                False => BitVec::ne_of_eq_bit(64, word_at(leaves, w), 0, hz),
+            }
+        },
+        λ ne => {
+            let hz: (word_at(leaves, w).eq_bit(0) = False) = BitVec::eq_bit_of_ne(64, word_at(leaves, w), 0, ne);
+            trans(sy, cong_fn(λ c => !c, hz))
+        },
+    )
+}
+
+record BitTree {
+    summary: u64,
+    leaves: List<u64>,
+    inv: ∥BitTreeInv(summary, leaves)∥,
+}
+
+fn BitTree::empty() → BitTree {
+    BitTree(
+        summary := 0,
+        leaves := Nil,
+        inv := squash(BitTreeInv(
+            len_le := omega,
+            sync := λ w _ => {
+                rewrite BitVec::bit_at_zero(64, w), word_at_nil(w);
+                refl
+            },
+        )),
+    )
+}
+
+fn BitTree::clear(self _: BitTree) → BitTree { BitTree::empty() }
+
+fn BitTree::is_empty(self t: BitTree) → Bool { t.summary.eq_bit(0) }
+
+fn BitTree::contains(self t: BitTree, x: Nat) → Bool {
+    match x.leb(4095) {
+        True => word_at(t.leaves, div64(x)).bit_at(mod64(x)),
+        False => False,
+    }
+}
+
+fn BitTree::has(self t: BitTree, x: Nat) → Bool {
+    t.contains(x)
+}
+
+theorem BitTree::has_eq_contains(t: BitTree, x: Nat): t.has(x) = t.contains(x) { refl }
+
+fn BitTree::Mem(self t: BitTree, x: Nat) → Type {
+    x < 4096 ∧ word_at(t.leaves, x.div(64)).bit_at(x.mod(64)) = True
+}
+
+fn BitTree::In(x: Nat, t: BitTree) → Type { t.Mem(x) }
+
+theorem BitTree::mem_lt(t: BitTree, x: Nat, m: t.Mem(x)): x < 4096 { m.left }
+
+theorem BitTree::contains_reflects(t: BitTree, x: Nat): Reflects(t.Mem(x), t.contains(x)) {
+    (match x.leb(4095) as λ c => x.leb(4095) = c →
+        Reflects(t.Mem(x), match c { True => word_at(t.leaves, div64(x)).bit_at(mod64(x)), False => False })
+    {
+        True => λ h => {
+            let lt = lt_4096_of_leb(x, h);
+            rewrite div64_eq(x), mod64_eq(x);
+            And(
+                λ ht => And(lt, ht),
+                λ hf m => absurd(trans(sym(hf), m.right)),
+            )
+        },
+        False => λ h => {
+            let nlt = not_lt_4096_of_leb(x, h);
+            And(
+                λ ht => absurd(ht),
+                λ _ m => nlt(m.left),
+            )
+        },
+    })(refl)
+}
+
+theorem BitTree::contains_empty(x: Nat): BitTree::empty().contains(x) = False {
+    match x.leb(4095) as λ c =>
+        (match c { True => word_at(Nil<u64>, div64(x)).bit_at(mod64(x)), False => False }) = False
+    {
+        True => trans(cong_fn(λ w => w.bit_at(mod64(x)), word_at_nil(div64(x))), BitVec::bit_at_zero(64, mod64(x))),
+        False => refl,
+    }
+}
+
+theorem BitTree::has_reflects(t: BitTree, x: Nat): Reflects(t.Mem(x), t.has(x)) {
+    BitTree::contains_reflects(t, x)
+}
+
+theorem BitTree::has_empty(x: Nat): BitTree::empty().has(x) = False {
+    BitTree::contains_empty(x)
+}
+
+theorem BitTree::not_mem_empty(x: Nat): ¬BitTree::empty().Mem(x) {
+    λ m => (BitTree::contains_reflects(BitTree::empty(), x)).right(BitTree::contains_empty(x))(m)
+}
+
+theorem BitTree::not_mem_clear(t: BitTree, x: Nat): ¬t.clear().Mem(x) {
+    BitTree::not_mem_empty(x)
+}
+
+theorem BitTree::is_empty_iff(t: BitTree): t.is_empty() = True ↔ ((x: Nat) → ¬t.Mem(x)) {
+    Iff(
+        λ he x m => within Squash {
+            let inv <- t.inv;
+            let s0: (t.summary = 0) = BitVec::eq_of_eq_bit(64, t.summary, 0, he);
+            let w_lt = div64_lt_of_lt_4096(x, m.left);
+            let w_ne = bv_ne_zero_of_bit_true(64, word_at(t.leaves, x.div(64)), x.mod(64), m.right);
+            let sb: (t.summary.bit_at(x.div(64)) = True) =
+                (BitTreeInv::summary_iff(t.summary, t.leaves, inv, x.div(64), w_lt)).mpr(w_ne);
+            let sf: (t.summary.bit_at(x.div(64)) = False) =
+                trans(cong_fn(λ v => v.bit_at(x.div(64)), s0), BitVec::bit_at_zero(64, x.div(64)));
+            absurd(trans(sym(sf), sb))
+        },
+        λ none => match he: t.is_empty() {
+            True => refl,
+            False => false_elim(within Squash {
+                let inv <- t.inv;
+                let sne: (t.summary ≠ (0: u64)) = BitVec::ne_of_eq_bit(64, t.summary, 0, he);
+                let ⟨w_lt, w_bit, _⟩ = word_min_bit_spec(t.summary, sne);
+                let w = word_min_bit(t.summary);
+                let leaf_ne = (BitTreeInv::summary_iff(t.summary, t.leaves, inv, w, w_lt)).mp(w_bit);
+                let ⟨b_lt, b_bit, _⟩ = word_min_bit_spec(word_at(t.leaves, w), leaf_ne);
+                let b = word_min_bit(word_at(t.leaves, w));
+                let x = w * 64 + b;
+                let x_lt = pack_lt_4096(w, b, w_lt, b_lt);
+                let rw_d = pack_div64(w, b, b_lt);
+                let rw_m = pack_mod64(w, b, b_lt);
+                let bit_ok: (word_at(t.leaves, x.div(64)).bit_at(x.mod(64)) = True) = {
+                    rewrite rw_d, rw_m;
+                    b_bit
+                };
+                none(x, And(x_lt, bit_ok))
+            }),
+        },
+    )
+}
+
+theorem BitTree::is_empty_reflects(t: BitTree): Reflects((x: Nat) → ¬t.Mem(x), t.is_empty()) {
+    And(
+        λ ht => (BitTree::is_empty_iff(t)).mp(ht),
+        λ hf all => absurd(trans(sym(hf), (BitTree::is_empty_iff(t)).mpr(all))),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// 7. `insert` & `remove`
+
+theorem inv_insert(summary: u64, leaves: List<u64>, inv: BitTreeInv(summary, leaves), x: Nat, hx: x < 4096):
+    BitTreeInv(word_set_bit(summary, div64(x)), words_set_bit(leaves, div64(x), mod64(x)))
+{
+    let w = div64(x);
+    let b = mod64(x);
+    let hw: (w < 64) = rewrite(sym(div64_eq(x)), in := div64_lt_of_lt_4096(x, hx));
+    let hb: (b < 64) = rewrite(sym(mod64_eq(x)), in := x.mod_lt(64));
+    BitTreeInv(
+        len_le := words_set_bit_len_le(leaves, w, b, 64, inv.len_le, hw),
+        sync := λ k hk => match Nat::eq_dec(k, w) {
+            Inl(eq) => {
+                rewrite eq;
+                let lhs = word_set_bit_same(summary, w, hw);
+                let ne_leaf = word_set_bit_ne_zero(word_at(leaves, w), b, hb);
+                let ne_at: (word_at(words_set_bit(leaves, w, b), w) ≠ (0: u64)) =
+                    rewrite(sym(word_at_set_bit_same(leaves, w, b)), in := ne_leaf);
+                let hz = BitVec::eq_bit_of_ne(64, word_at(words_set_bit(leaves, w, b), w), 0, ne_at);
+                rewrite lhs, hz;
+                refl
+            },
+            Inr(ne) => {
+                rewrite word_set_bit_other(summary, w, k, ne),
+                    word_at_set_bit_other(leaves, w, k, b, ne);
+                inv.sync(k, hk)
+            },
+        },
+    )
+}
+
+fn BitTree::insert_step(t: BitTree, x: Nat, c: Bool, h: x.leb(4095) = c) → BitTree {
+    (match c as λ b => x.leb(4095) = b → BitTree {
+        False => λ _ => t,
+        True => λ h1 => {
+            let w = div64(x);
+            let b = mod64(x);
+            BitTree(
+                summary := word_set_bit(t.summary, w),
+                leaves := words_set_bit(t.leaves, w, b),
+                inv := squash_map(t.inv, λ inv => inv_insert(t.summary, t.leaves, inv, x, lt_4096_of_leb(x, h1))),
+            )
+        },
+    })(h)
+}
+
+fn BitTree::insert(self t: BitTree, x: Nat) → BitTree {
+    BitTree::insert_step(t, x, x.leb(4095), refl)
+}
+
+theorem BitTree::insert_step_true_leaves(t: BitTree, x: Nat, c: Bool):
+    (h: x.leb(4095) = c) → c = True →
+    BitTree::insert_step(t, x, c, h).leaves = words_set_bit(t.leaves, div64(x), mod64(x))
+{
+    match c {
+        False => λ _ eq => absurd(eq),
+        True => λ _ _ => refl,
+    }
+}
+
+theorem BitTree::insert_step_false(t: BitTree, x: Nat, c: Bool):
+    (h: x.leb(4095) = c) → c = False →
+    BitTree::insert_step(t, x, c, h) = t
+{
+    match c {
+        False => λ _ _ => refl,
+        True => λ _ eq => absurd(eq),
+    }
+}
+
+theorem BitTree::insert_leaves_true(t: BitTree, x: Nat, ht: x.leb(4095) = True):
+    t.insert(x).leaves = words_set_bit(t.leaves, div64(x), mod64(x))
+{
+    BitTree::insert_step_true_leaves(t, x, x.leb(4095), refl, ht)
+}
+
+theorem BitTree::insert_eq_false(t: BitTree, x: Nat, hf: x.leb(4095) = False):
+    t.insert(x) = t
+{
+    BitTree::insert_step_false(t, x, x.leb(4095), refl, hf)
+}
+
+theorem BitTree::insert_oob(t: BitTree, x: Nat, ge: 4096 <= x): t.insert(x) = t {
+    BitTree::insert_eq_false(t, x, leb_4095_false(x, ge))
+}
+
+theorem BitTree::contains_insert_same(t: BitTree, x: Nat, hx: x < 4096):
+    t.insert(x).contains(x) = True
+{
+    let ht = leb_4095_true(x, hx);
+    match h: x.leb(4095) {
+        False => absurd(trans(sym(h), ht)),
+        True => {
+            rewrite BitTree::insert_leaves_true(t, x, h);
+            let hb: (mod64(x) < 64) = rewrite(sym(mod64_eq(x)), in := x.mod_lt(64));
+            trans(cong_fn(λ w => w.bit_at(mod64(x)), word_at_set_bit_same(t.leaves, div64(x), mod64(x))),
+                word_set_bit_same(word_at(t.leaves, div64(x)), mod64(x), hb))
+        },
+    }
+}
+
+theorem BitTree::contains_insert_other(t: BitTree, x, y: Nat, ne: y ≠ x):
+    t.insert(x).contains(y) = t.contains(y)
+{
+    match hx: x.leb(4095) {
+        False => cong_fn(λ s => s.contains(y), BitTree::insert_eq_false(t, x, hx)),
+        True => match _: y.leb(4095) {
+            False => refl,
+            True => {
+                rewrite BitTree::insert_leaves_true(t, x, hx), div64_eq(x), mod64_eq(x), div64_eq(y), mod64_eq(y);
+                match div64_mod64_ne(y, x, ne) {
+                    Inl(nq) => cong_fn(λ w => w.bit_at(y.mod(64)),
+                        word_at_set_bit_other(t.leaves, x.div(64), y.div(64), x.mod(64), nq)),
+                    Inr(nr) => match Nat::eq_dec(y.div(64), x.div(64)) {
+                        Inr(nq) => cong_fn(λ w => w.bit_at(y.mod(64)),
+                            word_at_set_bit_other(t.leaves, x.div(64), y.div(64), x.mod(64), nq)),
+                        Inl(eq_q) => {
+                            rewrite eq_q;
+                            trans(cong_fn(λ w => w.bit_at(y.mod(64)), word_at_set_bit_same(t.leaves, x.div(64), x.mod(64))),
+                                word_set_bit_other(word_at(t.leaves, x.div(64)), x.mod(64), y.mod(64), nr))
+                        },
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem BitTree::mem_insert_same(t: BitTree, x: Nat, hx: x < 4096): t.insert(x).Mem(x) {
+    (BitTree::contains_reflects(t.insert(x), x)).left(BitTree::contains_insert_same(t, x, hx))
+}
+
+theorem BitTree::mem_insert_other(t: BitTree, x, y: Nat, ne: y ≠ x):
+    t.insert(x).Mem(y) ↔ t.Mem(y)
+{
+    let eq = BitTree::contains_insert_other(t, x, y, ne);
+    let r1 = BitTree::contains_reflects(t.insert(x), y);
+    let r2 = BitTree::contains_reflects(t, y);
+    Iff(
+        λ m => r2.left(trans(sym(eq), set_true_of(r1, m))),
+        λ m => r1.left(trans(eq, set_true_of(r2, m))),
+    )
+}
+
+theorem BitTree::mem_insert_iff(t: BitTree, x, y: Nat):
+    t.insert(x).Mem(y) ↔ ((y = x ∧ x < 4096) ∨ t.Mem(y))
+{
+    match Nat::eq_dec(y, x) {
+        Inl(eq) => {
+            rewrite eq;
+            match (x + 1).le_dec(4096) {
+                Inl(lt) => Iff(
+                    λ _ => Inl(And(refl, lt)),
+                    λ _ => BitTree::mem_insert_same(t, x, lt),
+                ),
+                Inr(nlt) => {
+                    let ge: (4096 <= x) = omega(nlt);
+                    let noop = BitTree::insert_oob(t, x, ge);
+                    Iff(
+                        λ m => Inr(rewrite(noop, in := m)),
+                        λ h => match h {
+                            Inl(p) => false_elim(nlt(p.right)),
+                            Inr(m) => rewrite(sym(noop), in := m),
+                        },
+                    )
+                },
+            }
+        },
+        Inr(ne) => {
+            let oth = BitTree::mem_insert_other(t, x, y, ne);
+            Iff(
+                λ m => Inr(oth.mp(m)),
+                λ h => match h {
+                    Inl(p) => false_elim(ne(p.left)),
+                    Inr(m) => oth.mpr(m),
+                },
+            )
+        },
+    }
+}
+
+theorem inv_remove(summary: u64, leaves: List<u64>, inv: BitTreeInv(summary, leaves), x: Nat, hx: x < 4096):
+    BitTreeInv(
+        match word_at(words_clear_bit(leaves, div64(x), mod64(x)), div64(x)).eq_bit(0) {
+            True => word_clear_bit(summary, div64(x)),
+            False => summary,
+        },
+        words_clear_bit(leaves, div64(x), mod64(x)))
+{
+    let w = div64(x);
+    let b = mod64(x);
+    let hw: (w < 64) = rewrite(sym(div64_eq(x)), in := div64_lt_of_lt_4096(x, hx));
+    let new_leaves = words_clear_bit(leaves, w, b);
+    let len_eq = words_clear_bit_len(leaves, w, b);
+    BitTreeInv(
+        len_le := { let lo = inv.len_le; omega(len_eq, lo) },
+        sync := λ k hk => match hz: word_at(new_leaves, w).eq_bit(0) {
+            True => match Nat::eq_dec(k, w) {
+                Inl(eq) => {
+                    rewrite eq;
+                    trans(word_clear_bit_same(summary, w, hw), sym(cong_fn(λ c => !c, hz)))
+                },
+                Inr(ne) => {
+                    rewrite word_clear_bit_other(summary, w, k, hk, ne),
+                        word_at_clear_bit_other(leaves, w, k, b, ne);
+                    inv.sync(k, hk)
+                },
+            },
+            False => match Nat::eq_dec(k, w) {
+                Inl(eq) => {
+                    rewrite eq;
+                    let ne_new = BitVec::ne_of_eq_bit(64, word_at(new_leaves, w), 0, hz);
+                    let ne_old: (word_at(leaves, w) ≠ (0: u64)) = λ old0 => {
+                        let c0: (word_at(new_leaves, w) = 0) =
+                            trans(word_at_clear_bit_same(leaves, w, b),
+                                trans(cong_fn(λ v => word_clear_bit(v, b), old0), word_clear_bit_zero(b)));
+                        ne_new(c0)
+                    };
+                    let st = (BitTreeInv::summary_iff(summary, leaves, inv, w, hw)).mpr(ne_old);
+                    trans(st, sym(cong_fn(λ c => !c, hz)))
+                },
+                Inr(ne) => {
+                    rewrite word_at_clear_bit_other(leaves, w, k, b, ne);
+                    inv.sync(k, hk)
+                },
+            },
+        },
+    )
+}
+
+fn BitTree::remove_step(t: BitTree, x: Nat, c: Bool, h: x.leb(4095) = c) → BitTree {
+    (match c as λ b => x.leb(4095) = b → BitTree {
+        False => λ _ => t,
+        True => λ h1 => {
+            let w = div64(x);
+            let b = mod64(x);
+            let new_leaves = words_clear_bit(t.leaves, w, b);
+            let new_summary = match word_at(new_leaves, w).eq_bit(0) {
+                True => word_clear_bit(t.summary, w),
+                False => t.summary,
+            };
+            BitTree(
+                summary := new_summary,
+                leaves := new_leaves,
+                inv := squash_map(t.inv, λ inv => inv_remove(t.summary, t.leaves, inv, x, lt_4096_of_leb(x, h1))),
+            )
+        },
+    })(h)
+}
+
+fn BitTree::remove(self t: BitTree, x: Nat) → BitTree {
+    BitTree::remove_step(t, x, x.leb(4095), refl)
+}
+
+theorem BitTree::remove_step_true_leaves(t: BitTree, x: Nat, c: Bool):
+    (h: x.leb(4095) = c) → c = True →
+    BitTree::remove_step(t, x, c, h).leaves = words_clear_bit(t.leaves, div64(x), mod64(x))
+{
+    match c {
+        False => λ _ eq => absurd(eq),
+        True => λ _ _ => refl,
+    }
+}
+
+theorem BitTree::remove_step_false(t: BitTree, x: Nat, c: Bool):
+    (h: x.leb(4095) = c) → c = False →
+    BitTree::remove_step(t, x, c, h) = t
+{
+    match c {
+        False => λ _ _ => refl,
+        True => λ _ eq => absurd(eq),
+    }
+}
+
+theorem BitTree::remove_leaves_true(t: BitTree, x: Nat, ht: x.leb(4095) = True):
+    t.remove(x).leaves = words_clear_bit(t.leaves, div64(x), mod64(x))
+{
+    BitTree::remove_step_true_leaves(t, x, x.leb(4095), refl, ht)
+}
+
+theorem BitTree::remove_eq_false(t: BitTree, x: Nat, hf: x.leb(4095) = False):
+    t.remove(x) = t
+{
+    BitTree::remove_step_false(t, x, x.leb(4095), refl, hf)
+}
+
+theorem BitTree::contains_remove_same(t: BitTree, x: Nat): t.remove(x).contains(x) = False {
+    match hx: x.leb(4095) {
+        False => refl,
+        True => {
+            rewrite BitTree::remove_leaves_true(t, x, hx);
+            let hb: (mod64(x) < 64) = rewrite(sym(mod64_eq(x)), in := x.mod_lt(64));
+            trans(cong_fn(λ w => w.bit_at(mod64(x)), word_at_clear_bit_same(t.leaves, div64(x), mod64(x))),
+                word_clear_bit_same(word_at(t.leaves, div64(x)), mod64(x), hb))
+        },
+    }
+}
+
+theorem BitTree::contains_remove_other(t: BitTree, x, y: Nat, ne: y ≠ x):
+    t.remove(x).contains(y) = t.contains(y)
+{
+    match hx: x.leb(4095) {
+        False => cong_fn(λ s => s.contains(y), BitTree::remove_eq_false(t, x, hx)),
+        True => match _: y.leb(4095) {
+            False => refl,
+            True => {
+                rewrite BitTree::remove_leaves_true(t, x, hx), div64_eq(x), mod64_eq(x), div64_eq(y), mod64_eq(y);
+                match div64_mod64_ne(y, x, ne) {
+                    Inl(nq) => cong_fn(λ w => w.bit_at(y.mod(64)),
+                        word_at_clear_bit_other(t.leaves, x.div(64), y.div(64), x.mod(64), nq)),
+                    Inr(nr) => match Nat::eq_dec(y.div(64), x.div(64)) {
+                        Inr(nq) => cong_fn(λ w => w.bit_at(y.mod(64)),
+                            word_at_clear_bit_other(t.leaves, x.div(64), y.div(64), x.mod(64), nq)),
+                        Inl(eq_q) => {
+                            rewrite eq_q;
+                            trans(cong_fn(λ w => w.bit_at(y.mod(64)), word_at_clear_bit_same(t.leaves, x.div(64), x.mod(64))),
+                                word_clear_bit_other(word_at(t.leaves, x.div(64)), x.mod(64), y.mod(64), y.mod_lt(64), nr))
+                        },
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem BitTree::not_mem_remove_same(t: BitTree, x: Nat): ¬t.remove(x).Mem(x) {
+    (BitTree::contains_reflects(t.remove(x), x)).right(BitTree::contains_remove_same(t, x))
+}
+
+theorem BitTree::mem_remove_other(t: BitTree, x, y: Nat, ne: y ≠ x):
+    t.remove(x).Mem(y) ↔ t.Mem(y)
+{
+    let eq = BitTree::contains_remove_other(t, x, y, ne);
+    let r1 = BitTree::contains_reflects(t.remove(x), y);
+    let r2 = BitTree::contains_reflects(t, y);
+    Iff(
+        λ m => r2.left(trans(sym(eq), set_true_of(r1, m))),
+        λ m => r1.left(trans(eq, set_true_of(r2, m))),
+    )
+}
+
+theorem BitTree::mem_remove_iff(t: BitTree, x, y: Nat):
+    t.remove(x).Mem(y) ↔ (y ≠ x ∧ t.Mem(y))
+{
+    match Nat::eq_dec(y, x) {
+        Inl(eq) => {
+            rewrite eq;
+            Iff(
+                λ m => false_elim(BitTree::not_mem_remove_same(t, x, m)),
+                λ p => false_elim(p.left(refl)),
+            )
+        },
+        Inr(ne) => {
+            let oth = BitTree::mem_remove_other(t, x, y, ne);
+            Iff(λ m => And(ne, oth.mp(m)), λ p => oth.mpr(p.right))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 8. O(1) ordered queries: `min`, `max`, `next_ge`, `prev_le`, `pop_min`, `pop_max`
+
+fn BitTree::min(self t: BitTree) → Option<Nat> {
+    match t.summary.eq_bit(0) {
+        True => None,
+        False => {
+            let w = word_min_bit(t.summary);
+            let b = word_min_bit(word_at(t.leaves, w));
+            Some(w * 64 + b)
+        },
+    }
+}
+
+theorem BitTree::min_none_iff(t: BitTree): t.min() = None ↔ ((x: Nat) → ¬t.Mem(x)) {
+    Iff(
+        λ hn => match hz: t.summary.eq_bit(0) {
+            True => (BitTree::is_empty_iff(t)).mp(hz),
+            False => {
+                let w = word_min_bit(t.summary);
+                let b = word_min_bit(word_at(t.leaves, w));
+                let sm: (t.min() = Some(w * 64 + b)) =
+                    j(sym(hz), λ c _ => (match c { True => None, False => Some(w * 64 + b) }) = Some(w * 64 + b), refl);
+                subst(trans(sym(sm), hn), known)
+            },
+        },
+        λ all => {
+            let hz: (t.summary.eq_bit(0) = True) = (BitTree::is_empty_iff(t)).mpr(all);
+            let w = word_min_bit(t.summary);
+            let b = word_min_bit(word_at(t.leaves, w));
+            j(sym(hz), λ c _ => (match c { True => None, False => Some(w * 64 + b) }) = None, refl)
+        },
+    )
+}
+
+theorem BitTree::min_some(t: BitTree, m: Nat, h: t.min() = Some(m)):
+    t.Mem(m) ∧ ((x: Nat) → t.Mem(x) → m <= x)
+{
+    let w = word_min_bit(t.summary);
+    let b = word_min_bit(word_at(t.leaves, w));
+    match hz: t.summary.eq_bit(0) {
+        True => {
+            let hn: (t.min() = None) =
+                j(sym(hz), λ c _ => (match c { True => None, False => Some(w * 64 + b) }) = None, refl);
+            subst(trans(sym(hn), h), known)
+        },
+        False => {
+            let hs: (t.min() = Some(w * 64 + b)) =
+                j(sym(hz), λ c _ => (match c { True => None, False => Some(w * 64 + b) }) = Some(w * 64 + b), refl);
+            let meq: (w * 64 + b = m) = subst(trans(sym(hs), h), refl);
+            let sne: (t.summary ≠ (0: u64)) = BitVec::ne_of_eq_bit(64, t.summary, 0, hz);
+            let ⟨w_lt, w_bit, w_min⟩ = word_min_bit_spec(t.summary, sne);
+            let leaf_ne: (word_at(t.leaves, w) ≠ (0: u64)) = λ l0 => within Squash {
+                let inv <- t.inv;
+                (BitTreeInv::summary_iff(t.summary, t.leaves, inv, w, w_lt)).mp(w_bit)(l0)
+            };
+            let ⟨b_lt, b_bit, b_min⟩ = word_min_bit_spec(word_at(t.leaves, w), leaf_ne);
+            let m_lt: (m < 4096) = rewrite(meq, in := pack_lt_4096(w, b, w_lt, b_lt));
+            let m_bit: (word_at(t.leaves, m.div(64)).bit_at(m.mod(64)) = True) = {
+                rewrite sym(meq), pack_div64(w, b, b_lt), pack_mod64(w, b, b_lt);
+                b_bit
+            };
+            And(And(m_lt, m_bit), λ x mx => {
+                rewrite sym(meq);
+                let xw_lt = div64_lt_of_lt_4096(x, mx.left);
+                let xw_ne = bv_ne_zero_of_bit_true(64, word_at(t.leaves, x.div(64)), x.mod(64), mx.right);
+                let xw_bit: (t.summary.bit_at(x.div(64)) = True) = match hb: t.summary.bit_at(x.div(64)) {
+                    True => refl,
+                    False => false_elim(within Squash {
+                        let inv <- t.inv;
+                        let st = (BitTreeInv::summary_iff(t.summary, t.leaves, inv, x.div(64), xw_lt)).mpr(xw_ne);
+                        absurd(trans(sym(hb), st))
+                    }),
+                };
+                let w_le = w_min(x.div(64), xw_bit);
+                match Nat::eq_dec(w, x.div(64)) {
+                    Inl(eq_w) => {
+                        let xb_bit: (word_at(t.leaves, w).bit_at(x.mod(64)) = True) = rewrite(sym(eq_w), in := mx.right);
+                        pack_le_of_same_q(w, b, x, eq_w, b_min(x.mod(64), xb_bit))
+                    },
+                    Inr(ne_w) => pack_le_of_lt_q(w, b, x, w_le, ne_w, b_lt),
+                }
+            })
+        },
+    }
+}
+
+fn BitTree::max(self t: BitTree) → Option<Nat> {
+    match t.summary.eq_bit(0) {
+        True => None,
+        False => {
+            let w = word_max_bit(t.summary);
+            let b = word_max_bit(word_at(t.leaves, w));
+            Some(w * 64 + b)
+        },
+    }
+}
+
+theorem BitTree::max_none_iff(t: BitTree): t.max() = None ↔ ((x: Nat) → ¬t.Mem(x)) {
+    Iff(
+        λ hn => match hz: t.summary.eq_bit(0) {
+            True => (BitTree::is_empty_iff(t)).mp(hz),
+            False => {
+                let w = word_max_bit(t.summary);
+                let b = word_max_bit(word_at(t.leaves, w));
+                let sm: (t.max() = Some(w * 64 + b)) =
+                    j(sym(hz), λ c _ => (match c { True => None, False => Some(w * 64 + b) }) = Some(w * 64 + b), refl);
+                subst(trans(sym(sm), hn), known)
+            },
+        },
+        λ all => {
+            let hz: (t.summary.eq_bit(0) = True) = (BitTree::is_empty_iff(t)).mpr(all);
+            let w = word_max_bit(t.summary);
+            let b = word_max_bit(word_at(t.leaves, w));
+            j(sym(hz), λ c _ => (match c { True => None, False => Some(w * 64 + b) }) = None, refl)
+        },
+    )
+}
+
+theorem BitTree::max_some(t: BitTree, m: Nat, h: t.max() = Some(m)):
+    t.Mem(m) ∧ ((x: Nat) → t.Mem(x) → x <= m)
+{
+    let w = word_max_bit(t.summary);
+    let b = word_max_bit(word_at(t.leaves, w));
+    match hz: t.summary.eq_bit(0) {
+        True => {
+            let hn: (t.max() = None) =
+                j(sym(hz), λ c _ => (match c { True => None, False => Some(w * 64 + b) }) = None, refl);
+            subst(trans(sym(hn), h), known)
+        },
+        False => {
+            let hs: (t.max() = Some(w * 64 + b)) =
+                j(sym(hz), λ c _ => (match c { True => None, False => Some(w * 64 + b) }) = Some(w * 64 + b), refl);
+            let meq: (w * 64 + b = m) = subst(trans(sym(hs), h), refl);
+            let sne: (t.summary ≠ (0: u64)) = BitVec::ne_of_eq_bit(64, t.summary, 0, hz);
+            let ⟨w_lt, w_bit, w_max⟩ = word_max_bit_spec(t.summary, sne);
+            let leaf_ne: (word_at(t.leaves, w) ≠ (0: u64)) = λ l0 => within Squash {
+                let inv <- t.inv;
+                (BitTreeInv::summary_iff(t.summary, t.leaves, inv, w, w_lt)).mp(w_bit)(l0)
+            };
+            let ⟨b_lt, b_bit, b_max⟩ = word_max_bit_spec(word_at(t.leaves, w), leaf_ne);
+            let m_lt: (m < 4096) = rewrite(meq, in := pack_lt_4096(w, b, w_lt, b_lt));
+            let m_bit: (word_at(t.leaves, m.div(64)).bit_at(m.mod(64)) = True) = {
+                rewrite sym(meq), pack_div64(w, b, b_lt), pack_mod64(w, b, b_lt);
+                b_bit
+            };
+            And(And(m_lt, m_bit), λ x mx => {
+                rewrite sym(meq);
+                let xw_lt = div64_lt_of_lt_4096(x, mx.left);
+                let xw_ne = bv_ne_zero_of_bit_true(64, word_at(t.leaves, x.div(64)), x.mod(64), mx.right);
+                let xw_bit: (t.summary.bit_at(x.div(64)) = True) = match hb: t.summary.bit_at(x.div(64)) {
+                    True => refl,
+                    False => false_elim(within Squash {
+                        let inv <- t.inv;
+                        let st = (BitTreeInv::summary_iff(t.summary, t.leaves, inv, x.div(64), xw_lt)).mpr(xw_ne);
+                        absurd(trans(sym(hb), st))
+                    }),
+                };
+                let w_ge = w_max(x.div(64), xw_bit);
+                match Nat::eq_dec(x.div(64), w) {
+                    Inl(eq_w) => {
+                        let xb_bit: (word_at(t.leaves, w).bit_at(x.mod(64)) = True) = rewrite(eq_w, in := mx.right);
+                        le_pack_of_same_q(w, b, x, eq_w, b_max(x.mod(64), xb_bit))
+                    },
+                    Inr(ne_w) => le_pack_of_lt_q(w, b, x, w_ge, ne_w),
+                }
+            })
+        },
+    }
+}
+
+// Helper: extract summary bit from membership in `t`.
+theorem BitTree::summary_bit_of_mem(t: BitTree, z: Nat, mz: t.Mem(z)):
+    t.summary.bit_at(z.div(64)) = True
+{
+    let zw_lt = div64_lt_of_lt_4096(z, mz.left);
+    let zw_ne = bv_ne_zero_of_bit_true(64, word_at(t.leaves, z.div(64)), z.mod(64), mz.right);
+    match hb: t.summary.bit_at(z.div(64)) {
+        True => refl,
+        False => false_elim(within Squash {
+            let inv <- t.inv;
+            let st = (BitTreeInv::summary_iff(t.summary, t.leaves, inv, z.div(64), zw_lt)).mpr(zw_ne);
+            absurd(trans(sym(hb), st))
+        }),
+    }
+}
+
+theorem BitTree::leaf_ne_zero_of_summary_bit(t: BitTree, w: Nat, hw: w < 64, hb: t.summary.bit_at(w) = True):
+    word_at(t.leaves, w) ≠ (0: u64)
+{
+    λ l0 => within Squash {
+        let inv <- t.inv;
+        (BitTreeInv::summary_iff(t.summary, t.leaves, inv, w, hw)).mp(hb)(l0)
+    }
+}
+
+fn BitTree::next_ge_at(self t: BitTree, w, b: Nat) → Option<Nat> {
+    match word_next_ge(word_at(t.leaves, w), b) {
+        Some(b1) => Some(w * 64 + b1),
+        None => match word_next_ge(t.summary, w + 1) {
+            None => None,
+            Some(w1) => Some(w1 * 64 + word_min_bit(word_at(t.leaves, w1))),
+        },
+    }
+}
+
+fn BitTree::next_ge(self t: BitTree, x: Nat) → Option<Nat> {
+    match x.leb(4095) {
+        False => None,
+        True => t.next_ge_at(div64(x), mod64(x)),
+    }
+}
+
+theorem BitTree::next_ge_some(t: BitTree, x, y: Nat, h: t.next_ge(x) = Some(y)):
+    t.Mem(y) ∧ x <= y ∧ ((z: Nat) → t.Mem(z) → x <= z → y <= z)
+{
+    let w = x.div(64);
+    let b = x.mod(64);
+    (match x.leb(4095) as λ c => x.leb(4095) = c →
+        (match c {
+            False => (None: Option<Nat>),
+            True => t.next_ge_at(div64(x), mod64(x)),
+        }) = Some(y) → t.Mem(y) ∧ x <= y ∧ ((z: Nat) → t.Mem(z) → x <= z → y <= z)
+    {
+        False => λ _ heq => false_elim(option_none_ne_some(y, heq)),
+        True => λ hle heq0 => {
+            have hx = lt_4096_of_leb(x, hle);
+            have w_lt = div64_lt_of_lt_4096(x, hx);
+            have heq: ((match word_next_ge(word_at(t.leaves, w), b) {
+                Some(b1) => Some(w * 64 + b1),
+                None => match word_next_ge(t.summary, w + 1) {
+                    None => (None: Option<Nat>),
+                    Some(w1) => Some(w1 * 64 + word_min_bit(word_at(t.leaves, w1))),
+                },
+            }) = Some(y)) = rewrite(div64_eq(x), mod64_eq(x), in := heq0);
+            match hl: word_next_ge(word_at(t.leaves, w), b) {
+                Some(b1) => {
+                    have y_eq: (w * 64 + b1 = y) = option_some_inj(w * 64 + b1, y, heq);
+                    have sp = word_next_ge_some(word_at(t.leaves, w), b, b1, hl);
+                    have b1_lt = sp.left;
+                    have b_le_b1 = sp.right.left;
+                    have b1_bit = sp.right.right.left;
+                    have b1_min = sp.right.right.right;
+                    have y_lt: (y < 4096) = rewrite(y_eq, in := pack_lt_4096(w, b1, w_lt, b1_lt));
+                    have y_bit: (word_at(t.leaves, y.div(64)).bit_at(y.mod(64)) = True) = {
+                        rewrite sym(y_eq), pack_div64(w, b1, b1_lt), pack_mod64(w, b1, b1_lt);
+                        b1_bit
+                    };
+                    have x_le_y: (x <= y) = rewrite(y_eq, in := le_pack_of_le_r(x, b1, b_le_b1));
+                    And(And(y_lt, y_bit), And(x_le_y, λ z mz xz => {
+                        rewrite sym(y_eq);
+                        match Nat::eq_dec(z.div(64), w) {
+                            Inl(eq_w) => {
+                                have b_le_zb = r_le_of_le_same_q(x, z, xz, eq_w);
+                                have zb_bit: (word_at(t.leaves, w).bit_at(z.mod(64)) = True) = rewrite(eq_w, in := mz.right);
+                                pack_le_of_same_q(w, b1, z, sym(eq_w), b1_min(z.mod(64), b_le_zb, zb_bit))
+                            },
+                            Inr(ne_w) => {
+                                have sq = succ_q_le_of_le_ne_q(x, z, xz, ne_w);
+                                pack_le_of_lt_q(w, b1, z, Nat::le_of_lt(w, z.div(64), sq), λ eq => ne_w(sym(eq)), b1_lt)
+                            },
+                        }
+                    }))
+                },
+                None => match hs: word_next_ge(t.summary, w + 1) {
+                    None => false_elim(option_none_ne_some(y, heq)),
+                    Some(w1) => {
+                        let b1 = word_min_bit(word_at(t.leaves, w1));
+                        have y_eq: (w1 * 64 + b1 = y) = option_some_inj(w1 * 64 + b1, y, heq);
+                        have spw = word_next_ge_some(t.summary, w + 1, w1, hs);
+                        have w1_lt = spw.left;
+                        have w_lt_w1 = spw.right.left;
+                        have w1_bit = spw.right.right.left;
+                        have w1_min = spw.right.right.right;
+                        have leaf_ne = BitTree::leaf_ne_zero_of_summary_bit(t, w1, w1_lt, w1_bit);
+                        have spb = word_min_bit_spec(word_at(t.leaves, w1), leaf_ne);
+                        have b1_lt = spb.left;
+                        have b1_bit = spb.right.left;
+                        have b1_min = spb.right.right;
+                        have y_lt: (y < 4096) = rewrite(y_eq, in := pack_lt_4096(w1, b1, w1_lt, b1_lt));
+                        have y_bit: (word_at(t.leaves, y.div(64)).bit_at(y.mod(64)) = True) = {
+                            rewrite sym(y_eq), pack_div64(w1, b1, b1_lt), pack_mod64(w1, b1, b1_lt);
+                            b1_bit
+                        };
+                        have x_le_y: (x <= y) = rewrite(y_eq, in := le_pack_of_succ_q(x, w1, b1, w_lt_w1));
+                        And(And(y_lt, y_bit), And(x_le_y, λ z mz xz => {
+                            rewrite sym(y_eq);
+                            match Nat::eq_dec(z.div(64), w) {
+                                Inl(eq_w) => {
+                                    have b_le_zb = r_le_of_le_same_q(x, z, xz, eq_w);
+                                    have zb_bit: (word_at(t.leaves, w).bit_at(z.mod(64)) = True) = rewrite(eq_w, in := mz.right);
+                                    have zb_f = word_next_ge_none(word_at(t.leaves, w), b, hl, z.mod(64), b_le_zb);
+                                    absurd(trans(sym(zb_f), zb_bit))
+                                },
+                                Inr(ne_w) => {
+                                    have w_lt_zw = succ_q_le_of_le_ne_q(x, z, xz, ne_w);
+                                    have zw_bit = BitTree::summary_bit_of_mem(t, z, mz);
+                                    have w1_le_zw = w1_min(z.div(64), w_lt_zw, zw_bit);
+                                    match Nat::eq_dec(w1, z.div(64)) {
+                                        Inl(eq_w1) => {
+                                            have zb_bit: (word_at(t.leaves, w1).bit_at(z.mod(64)) = True) =
+                                                rewrite(sym(eq_w1), in := mz.right);
+                                            pack_le_of_same_q(w1, b1, z, eq_w1, b1_min(z.mod(64), zb_bit))
+                                        },
+                                        Inr(ne_w1) => pack_le_of_lt_q(w1, b1, z, w1_le_zw, ne_w1, b1_lt),
+                                    }
+                                },
+                            }
+                        }))
+                    },
+                },
+            }
+        },
+    })(refl, h)
+}
+
+theorem BitTree::next_ge_none_iff(t: BitTree, x: Nat):
+    t.next_ge(x) = None ↔ ((z: Nat) → t.Mem(z) → z < x)
+{
+    Iff(
+        λ hn z mz => {
+            let w = x.div(64);
+            let b = x.mod(64);
+            (match x.leb(4095) as λ c => x.leb(4095) = c →
+                (match c {
+                    False => (None: Option<Nat>),
+                    True => t.next_ge_at(div64(x), mod64(x)),
+                }) = (None: Option<Nat>) → z < x
+            {
+                False => λ hle _ => lt_of_lt_cap_not_lt(x, z, mz.left, not_lt_4096_of_leb(x, hle)),
+                True => λ _ heq0 => {
+                    have heq: ((match word_next_ge(word_at(t.leaves, w), b) {
+                        Some(b1) => Some(w * 64 + b1),
+                        None => match word_next_ge(t.summary, w + 1) {
+                            None => (None: Option<Nat>),
+                            Some(w1) => Some(w1 * 64 + word_min_bit(word_at(t.leaves, w1))),
+                        },
+                    }) = (None: Option<Nat>)) = rewrite(div64_eq(x), mod64_eq(x), in := heq0);
+                    match hl: word_next_ge(word_at(t.leaves, w), b) {
+                        Some(b1) => false_elim(option_some_ne_none(w * 64 + b1, heq)),
+                        None => match hs: word_next_ge(t.summary, w + 1) {
+                            Some(w1) => false_elim(option_some_ne_none(w1 * 64 + word_min_bit(word_at(t.leaves, w1)), heq)),
+                            None => match (z + 1).le_dec(x) {
+                                Inl(zlt) => zlt,
+                                Inr(nge) => {
+                                    have xz = le_of_not_lt_nat(z, x, nge);
+                                    match Nat::eq_dec(z.div(64), w) {
+                                        Inl(eq_w) => {
+                                            have b_le_zb = r_le_of_le_same_q(x, z, xz, eq_w);
+                                            have zb_bit: (word_at(t.leaves, w).bit_at(z.mod(64)) = True) =
+                                                rewrite(eq_w, in := mz.right);
+                                            have zb_f = word_next_ge_none(word_at(t.leaves, w), b, hl, z.mod(64), b_le_zb);
+                                            absurd(trans(sym(zb_f), zb_bit))
+                                        },
+                                        Inr(ne_w) => {
+                                            have w_lt_zw = succ_q_le_of_le_ne_q(x, z, xz, ne_w);
+                                            have zw_bit = BitTree::summary_bit_of_mem(t, z, mz);
+                                            have zw_f = word_next_ge_none(t.summary, w + 1, hs, z.div(64), w_lt_zw);
+                                            absurd(trans(sym(zw_f), zw_bit))
+                                        },
+                                    }
+                                },
+                            },
+                        },
+                    }
+                },
+            })(refl, hn)
+        },
+        λ all => match h: t.next_ge(x) {
+            None => refl,
+            Some(y) => {
+                have sp = BitTree::next_ge_some(t, x, y, h);
+                false_elim(contra_le_lt_nat(x, y, sp.right.left, all(y, sp.left)))
+            },
+        },
+    )
+}
+
+fn BitTree::prev_le_at(self t: BitTree, w, b: Nat) → Option<Nat> {
+    match word_prev_le(word_at(t.leaves, w), b) {
+        Some(b1) => Some(w * 64 + b1),
+        None => match w {
+            Zero => None,
+            Succ(w_prev) => match word_prev_le(t.summary, w_prev) {
+                None => None,
+                Some(w1) => Some(w1 * 64 + word_max_bit(word_at(t.leaves, w1))),
+            },
+        },
+    }
+}
+
+fn BitTree::prev_le(self t: BitTree, x: Nat) → Option<Nat> {
+    match x.leb(4095) {
+        False => t.max(),
+        True => t.prev_le_at(div64(x), mod64(x)),
+    }
+}
+
+theorem BitTree::prev_le_some(t: BitTree, x, y: Nat, h: t.prev_le(x) = Some(y)):
+    t.Mem(y) ∧ y <= x ∧ ((z: Nat) → t.Mem(z) → z <= x → z <= y)
+{
+    let w = x.div(64);
+    let b = x.mod(64);
+    (match x.leb(4095) as λ c => x.leb(4095) = c →
+        (match c {
+            False => t.max(),
+            True => t.prev_le_at(div64(x), mod64(x)),
+        }) = Some(y) → t.Mem(y) ∧ y <= x ∧ ((z: Nat) → t.Mem(z) → z <= x → z <= y)
+    {
+        False => λ hle hmax => {
+            have sp = BitTree::max_some(t, y, hmax);
+            And(sp.left, And(le_of_lt_cap_not_lt(x, y, sp.left.left, not_lt_4096_of_leb(x, hle)), λ z mz _ => sp.right(z, mz)))
+        },
+        True => λ hle heq0 => {
+            have hx = lt_4096_of_leb(x, hle);
+            have w_lt = div64_lt_of_lt_4096(x, hx);
+            have heq: ((match word_prev_le(word_at(t.leaves, w), b) {
+                Some(b1) => Some(w * 64 + b1),
+                None => match w {
+                    Zero => (None: Option<Nat>),
+                    Succ(w_prev) => match word_prev_le(t.summary, w_prev) {
+                        None => (None: Option<Nat>),
+                        Some(w1) => Some(w1 * 64 + word_max_bit(word_at(t.leaves, w1))),
+                    },
+                },
+            }) = Some(y)) = rewrite(div64_eq(x), mod64_eq(x), in := heq0);
+            match hl: word_prev_le(word_at(t.leaves, w), b) {
+                Some(b1) => {
+                    have y_eq: (w * 64 + b1 = y) = option_some_inj(w * 64 + b1, y, heq);
+                    have sp = word_prev_le_some(word_at(t.leaves, w), b, b1, hl);
+                    have b1_lt = sp.left;
+                    have b1_le_b = sp.right.left;
+                    have b1_bit = sp.right.right.left;
+                    have b1_max = sp.right.right.right;
+                    have y_lt: (y < 4096) = rewrite(y_eq, in := pack_lt_4096(w, b1, w_lt, b1_lt));
+                    have y_bit: (word_at(t.leaves, y.div(64)).bit_at(y.mod(64)) = True) = {
+                        rewrite sym(y_eq), pack_div64(w, b1, b1_lt), pack_mod64(w, b1, b1_lt);
+                        b1_bit
+                    };
+                    have y_le_x: (y <= x) = rewrite(y_eq, in := pack_le_of_le_r(x, b1, b1_le_b));
+                    And(And(y_lt, y_bit), And(y_le_x, λ z mz zx => {
+                        rewrite sym(y_eq);
+                        match Nat::eq_dec(z.div(64), w) {
+                            Inl(eq_w) => {
+                                have zb_le_b = r_le_of_le_same_q(z, x, zx, sym(eq_w));
+                                have zb_bit: (word_at(t.leaves, w).bit_at(z.mod(64)) = True) = rewrite(eq_w, in := mz.right);
+                                le_pack_of_same_q(w, b1, z, eq_w, b1_max(z.mod(64), zb_le_b, zb_bit))
+                            },
+                            Inr(ne_w) => {
+                                have sq = succ_q_le_of_le_ne_q(z, x, zx, λ eq => ne_w(sym(eq)));
+                                le_pack_of_lt_q(w, b1, z, Nat::le_of_lt(z.div(64), w, sq), ne_w)
+                            },
+                        }
+                    }))
+                },
+                None => (match w as λ w0 => w = w0 →
+                    (match w0 {
+                        Zero => (None: Option<Nat>),
+                        Succ(w_prev) => match word_prev_le(t.summary, w_prev) {
+                            None => (None: Option<Nat>),
+                            Some(w1) => Some(w1 * 64 + word_max_bit(word_at(t.leaves, w1))),
+                        },
+                    }) = Some(y) → t.Mem(y) ∧ y <= x ∧ ((z: Nat) → t.Mem(z) → z <= x → z <= y)
+                {
+                    Zero => λ _ h0 => false_elim(option_none_ne_some(y, h0)),
+                    Succ(w_prev) => λ eq_w0 h1 => match hs: word_prev_le(t.summary, w_prev) {
+                        None => false_elim(option_none_ne_some(y, h1)),
+                        Some(w1) => {
+                            let b1 = word_max_bit(word_at(t.leaves, w1));
+                            have y_eq: (w1 * 64 + b1 = y) = option_some_inj(w1 * 64 + b1, y, h1);
+                            have spw = word_prev_le_some(t.summary, w_prev, w1, hs);
+                            have w1_lt = spw.left;
+                            have w1_le_wp = spw.right.left;
+                            have w1_bit = spw.right.right.left;
+                            have w1_max = spw.right.right.right;
+                            have leaf_ne = BitTree::leaf_ne_zero_of_summary_bit(t, w1, w1_lt, w1_bit);
+                            have spb = word_max_bit_spec(word_at(t.leaves, w1), leaf_ne);
+                            have b1_lt = spb.left;
+                            have b1_bit = spb.right.left;
+                            have b1_max = spb.right.right;
+                            have y_lt: (y < 4096) = rewrite(y_eq, in := pack_lt_4096(w1, b1, w1_lt, b1_lt));
+                            have y_bit: (word_at(t.leaves, y.div(64)).bit_at(y.mod(64)) = True) = {
+                                rewrite sym(y_eq), pack_div64(w1, b1, b1_lt), pack_mod64(w1, b1, b1_lt);
+                                b1_bit
+                            };
+                            have y_le_x: (y <= x) = rewrite(y_eq, in := pack_le_of_le_pred_q(x, w_prev, w1, b1, eq_w0, w1_le_wp, b1_lt));
+                            And(And(y_lt, y_bit), And(y_le_x, λ z mz zx => {
+                                rewrite sym(y_eq);
+                                match Nat::eq_dec(z.div(64), w) {
+                                    Inl(eq_zw) => {
+                                        have zb_le_b = r_le_of_le_same_q(z, x, zx, sym(eq_zw));
+                                        have zb_bit: (word_at(t.leaves, w).bit_at(z.mod(64)) = True) =
+                                            rewrite(eq_zw, in := mz.right);
+                                        have zb_f = word_prev_le_none(word_at(t.leaves, w), b, hl, z.mod(64), zb_le_b);
+                                        absurd(trans(sym(zb_f), zb_bit))
+                                    },
+                                    Inr(ne_zw) => {
+                                        have zw_le_wp = q_le_pred_of_le_ne_q(x, z, w_prev, zx, eq_w0, ne_zw);
+                                        have zw_bit = BitTree::summary_bit_of_mem(t, z, mz);
+                                        have zw_le_w1 = w1_max(z.div(64), zw_le_wp, zw_bit);
+                                        match Nat::eq_dec(z.div(64), w1) {
+                                            Inl(eq_w1) => {
+                                                have zb_bit: (word_at(t.leaves, w1).bit_at(z.mod(64)) = True) =
+                                                    rewrite(eq_w1, in := mz.right);
+                                                le_pack_of_same_q(w1, b1, z, eq_w1, b1_max(z.mod(64), zb_bit))
+                                            },
+                                            Inr(ne_w1) => le_pack_of_lt_q(w1, b1, z, zw_le_w1, ne_w1),
+                                        }
+                                    },
+                                }
+                            }))
+                        },
+                    },
+                })(refl, heq),
+            }
+        },
+    })(refl, h)
+}
+
+theorem BitTree::prev_le_none_iff(t: BitTree, x: Nat):
+    t.prev_le(x) = None ↔ ((z: Nat) → t.Mem(z) → x < z)
+{
+    Iff(
+        λ hn z mz => {
+            let w = x.div(64);
+            let b = x.mod(64);
+            (match x.leb(4095) as λ c => x.leb(4095) = c →
+                (match c {
+                    False => t.max(),
+                    True => t.prev_le_at(div64(x), mod64(x)),
+                }) = (None: Option<Nat>) → x < z
+            {
+                False => λ _ hmax => false_elim((BitTree::max_none_iff(t)).mp(hmax)(z, mz)),
+                True => λ _ heq0 => {
+                    have heq: ((match word_prev_le(word_at(t.leaves, w), b) {
+                        Some(b1) => Some(w * 64 + b1),
+                        None => match w {
+                            Zero => (None: Option<Nat>),
+                            Succ(w_prev) => match word_prev_le(t.summary, w_prev) {
+                                None => (None: Option<Nat>),
+                                Some(w1) => Some(w1 * 64 + word_max_bit(word_at(t.leaves, w1))),
+                            },
+                        },
+                    }) = (None: Option<Nat>)) = rewrite(div64_eq(x), mod64_eq(x), in := heq0);
+                    match hl: word_prev_le(word_at(t.leaves, w), b) {
+                        Some(b1) => false_elim(option_some_ne_none(w * 64 + b1, heq)),
+                        None => match (x + 1).le_dec(z) {
+                            Inl(xlt) => xlt,
+                            Inr(nge) => {
+                                have zx = le_of_not_lt_nat(x, z, nge);
+                                match Nat::eq_dec(z.div(64), w) {
+                                    Inl(eq_zw) => {
+                                        have zb_le_b = r_le_of_le_same_q(z, x, zx, sym(eq_zw));
+                                        have zb_bit: (word_at(t.leaves, w).bit_at(z.mod(64)) = True) =
+                                            rewrite(eq_zw, in := mz.right);
+                                        have zb_f = word_prev_le_none(word_at(t.leaves, w), b, hl, z.mod(64), zb_le_b);
+                                        absurd(trans(sym(zb_f), zb_bit))
+                                    },
+                                    Inr(ne_zw) => (match w as λ w0 => w = w0 →
+                                        (match w0 {
+                                            Zero => (None: Option<Nat>),
+                                            Succ(w_prev) => match word_prev_le(t.summary, w_prev) {
+                                                None => (None: Option<Nat>),
+                                                Some(w1) => Some(w1 * 64 + word_max_bit(word_at(t.leaves, w1))),
+                                            },
+                                        }) = (None: Option<Nat>) → x < z
+                                    {
+                                        Zero => λ eq_w0 _ => false_elim(contra_le_zero_q_ne(x, z, zx, eq_w0, ne_zw)),
+                                        Succ(w_prev) => λ eq_w0 h1 => match hs: word_prev_le(t.summary, w_prev) {
+                                            Some(w1) => false_elim(option_some_ne_none(w1 * 64 + word_max_bit(word_at(t.leaves, w1)), h1)),
+                                            None => {
+                                                have zw_le_wp = q_le_pred_of_le_ne_q(x, z, w_prev, zx, eq_w0, ne_zw);
+                                                have zw_bit = BitTree::summary_bit_of_mem(t, z, mz);
+                                                have zw_f = word_prev_le_none(t.summary, w_prev, hs, z.div(64), zw_le_wp);
+                                                absurd(trans(sym(zw_f), zw_bit))
+                                            },
+                                        },
+                                    })(refl, heq),
+                                }
+                            },
+                        },
+                    }
+                },
+            })(refl, hn)
+        },
+        λ all => match h: t.prev_le(x) {
+            None => refl,
+            Some(y) => {
+                have sp = BitTree::prev_le_some(t, x, y, h);
+                false_elim(contra_le_lt_nat(y, x, sp.right.left, all(y, sp.left)))
+            },
+        },
+    )
+}
+
+// ---------------------------------------------------------------------------
+// 9. `count`, `pop_min`, `pop_max`
+
+fn BitTree::count(self t: BitTree) → Nat { words_count(t.leaves) }
+
+theorem BitTree::count_empty(): BitTree::empty().count() = 0 { refl }
+
+theorem BitTree::count_clear(t: BitTree): t.clear().count() = 0 { refl }
+
+theorem BitTree::count_le_cap(t: BitTree): t.count() <= 4096 {
+    let h_sq: ∥t.count() <= 4096∥ = within Squash {
+        let inv <- t.inv;
+        let def_c: (t.count() = words_count(t.leaves)) = refl;
+        let cle = words_count_le(t.leaves);
+        let lle = inv.len_le;
+        omega(def_c, cle, lle)
+    };
+    omega(h_sq)
+}
+
+theorem BitTree::count_zero_iff(t: BitTree): t.count() = 0 ↔ t.is_empty() = True {
+    Iff(
+        λ z => (BitTree::is_empty_iff(t)).mpr(λ x mx => {
+            let w0 = words_all_zero_of_count_zero(t.leaves, z, x.div(64));
+            let bf: (word_at(t.leaves, x.div(64)).bit_at(x.mod(64)) = False) =
+                trans(cong_fn(λ v => v.bit_at(x.mod(64)), w0), BitVec::bit_at_zero(64, x.mod(64)));
+            absurd(trans(sym(bf), mx.right))
+        }),
+        λ he => words_count_zero_of_all_zero(t.leaves, λ k => {
+            let all_not = (BitTree::is_empty_iff(t)).mp(he);
+            match (k + 1).le_dec(64) {
+                Inr(nlt) => match hz: word_at(t.leaves, k).eq_bit(0) {
+                    True => BitVec::eq_of_eq_bit(64, word_at(t.leaves, k), 0, hz),
+                    False => false_elim(within Squash {
+                        let inv <- t.inv;
+                        let ge: (t.leaves.len() <= k) = { let lle = inv.len_le; omega(nlt, lle) };
+                        let w0 = word_at_ge_len(t.leaves, k, ge);
+                        BitVec::ne_of_eq_bit(64, word_at(t.leaves, k), 0, hz, w0)
+                    }),
+                },
+                Inl(k_lt) => bv_eq_zero_of_bits_false(64, word_at(t.leaves, k), λ b hb =>
+                    match hbit: word_at(t.leaves, k).bit_at(b) {
+                        False => refl,
+                        True => {
+                            let x = k * 64 + b;
+                            let x_lt = pack_lt_4096(k, b, k_lt, hb);
+                            let x_bit: (word_at(t.leaves, x.div(64)).bit_at(x.mod(64)) = True) = {
+                                rewrite pack_div64(k, b, hb), pack_mod64(k, b, hb);
+                                hbit
+                            };
+                            false_elim(all_not(x, And(x_lt, x_bit)))
+                        },
+                    }),
+            }
+        }),
+    )
+}
+
+theorem BitTree::count_insert_fresh(t: BitTree, x: Nat, hx: x < 4096, nm: ¬t.Mem(x)):
+    t.insert(x).count() = t.count() + 1
+{
+    let ht = leb_4095_true(x, hx);
+    let hf: (word_at(t.leaves, x.div(64)).bit_at(x.mod(64)) = False) =
+        match hb: word_at(t.leaves, x.div(64)).bit_at(x.mod(64)) {
+            False => refl,
+            True => false_elim(nm(And(hx, hb))),
+        };
+    let rw_l: (words_count(t.insert(x).leaves) = words_count(words_set_bit(t.leaves, div64(x), mod64(x)))) =
+        cong_fn(λ ls => words_count(ls), BitTree::insert_leaves_true(t, x, ht));
+    trans(rw_l, {
+        rewrite div64_eq(x), mod64_eq(x);
+        words_count_set_bit_fresh(t.leaves, x.div(64), x.mod(64), x.mod_lt(64), hf)
+    })
+}
+
+theorem BitTree::count_insert_dup(t: BitTree, x: Nat, m: t.Mem(x)):
+    t.insert(x).count() = t.count()
+{
+    let ht = leb_4095_true(x, m.left);
+    let rw_l: (words_count(t.insert(x).leaves) = words_count(words_set_bit(t.leaves, div64(x), mod64(x)))) =
+        cong_fn(λ ls => words_count(ls), BitTree::insert_leaves_true(t, x, ht));
+    trans(rw_l, {
+        rewrite div64_eq(x), mod64_eq(x);
+        words_count_set_bit_dup(t.leaves, x.div(64), x.mod(64), m.right)
+    })
+}
+
+theorem BitTree::count_remove_present(t: BitTree, x: Nat, m: t.Mem(x)):
+    t.remove(x).count() + 1 = t.count()
+{
+    let ht = leb_4095_true(x, m.left);
+    let rw_l: (words_count(t.remove(x).leaves) + 1 = words_count(words_clear_bit(t.leaves, div64(x), mod64(x))) + 1) =
+        cong_fn(λ ls => words_count(ls) + 1, BitTree::remove_leaves_true(t, x, ht));
+    trans(rw_l, {
+        rewrite div64_eq(x), mod64_eq(x);
+        words_count_clear_bit_present(t.leaves, x.div(64), x.mod(64), x.mod_lt(64), m.right)
+    })
+}
+
+theorem BitTree::count_remove_absent(t: BitTree, x: Nat, nm: ¬t.Mem(x)):
+    t.remove(x).count() = t.count()
+{
+    match h: x.leb(4095) {
+        False => cong_fn(λ s => s.count(), BitTree::remove_eq_false(t, x, h)),
+        True => {
+            let hx = lt_4096_of_leb(x, h);
+            let hf: (word_at(t.leaves, x.div(64)).bit_at(x.mod(64)) = False) =
+                match hb: word_at(t.leaves, x.div(64)).bit_at(x.mod(64)) {
+                    False => refl,
+                    True => false_elim(nm(And(hx, hb))),
+                };
+            let rw_l: (words_count(t.remove(x).leaves) = words_count(words_clear_bit(t.leaves, div64(x), mod64(x)))) =
+                cong_fn(λ ls => words_count(ls), BitTree::remove_leaves_true(t, x, h));
+            trans(rw_l, {
+                rewrite div64_eq(x), mod64_eq(x);
+                words_count_clear_bit_absent(t.leaves, x.div(64), x.mod(64), hf)
+            })
+        },
+    }
+}
+
+fn BitTree::pop_min(self t: BitTree) → Option<Pair<Nat, BitTree>> {
+    match t.min() {
+        None => None,
+        Some(m) => Some(Pair(m, t.remove(m))),
+    }
+}
+
+fn BitTree::pop_max(self t: BitTree) → Option<Pair<Nat, BitTree>> {
+    match t.max() {
+        None => None,
+        Some(m) => Some(Pair(m, t.remove(m))),
+    }
+}
+
+theorem BitTree::pop_min_none_iff(t: BitTree): t.pop_min() = None ↔ ((x: Nat) → ¬t.Mem(x)) {
+    Iff(
+        λ hn => match hm: t.min() {
+            None => (BitTree::min_none_iff(t)).mp(hm),
+            Some(m) => {
+                let hs: (t.pop_min() = Some(Pair(m, t.remove(m)))) =
+                    j(sym(hm), λ o _ => (match o { None => None, Some(v) => Some(Pair(v, t.remove(v))) }) = Some(Pair(m, t.remove(m))), refl);
+                subst(trans(sym(hs), hn), known)
+            },
+        },
+        λ all => {
+            let hm = (BitTree::min_none_iff(t)).mpr(all);
+            j(sym(hm), λ o _ => (match o { None => None, Some(v) => Some(Pair(v, t.remove(v))) }) = None, refl)
+        },
+    )
+}
+
+theorem BitTree::pop_min_some(t: BitTree, m: Nat, rest: BitTree, h: t.pop_min() = Some(Pair(m, rest))):
+    t.Mem(m) ∧ ((x: Nat) → t.Mem(x) → m <= x) ∧
+    ((x: Nat) → (rest.Mem(x) ↔ (x ≠ m ∧ t.Mem(x)))) ∧
+    rest.count() + 1 = t.count()
+{
+    match hm: t.min() {
+        None => {
+            let hn: (t.pop_min() = None) =
+                j(sym(hm), λ o _ => (match o { None => None, Some(v) => Some(Pair(v, t.remove(v))) }) = None, refl);
+            subst(trans(sym(hn), h), known)
+        },
+        Some(m0) => {
+            let hs: (t.pop_min() = Some(Pair(m0, t.remove(m0)))) =
+                j(sym(hm), λ o _ => (match o { None => None, Some(v) => Some(Pair(v, t.remove(v))) }) = Some(Pair(m0, t.remove(m0))), refl);
+            let peq: (Pair(m0, t.remove(m0)) = Pair(m, rest)) = subst(trans(sym(hs), h), refl);
+            let meq: (m0 = m) = cong_fn(λ p => p.fst, peq);
+            let req: (t.remove(m0) = rest) = cong_fn(λ p => p.snd, peq);
+            let hm_m: (t.min() = Some(m)) = trans(hm, cong_fn(λ v => Some(v), meq));
+            let ⟨mm, mle⟩ = BitTree::min_some(t, m, hm_m);
+            let req_m: (rest = t.remove(m)) = trans(sym(req), cong_fn(λ v => t.remove(v), meq));
+            And(mm, And(mle, And(
+                λ x => { rewrite req_m; BitTree::mem_remove_iff(t, m, x) },
+                { rewrite req_m; BitTree::count_remove_present(t, m, mm) },
+            )))
+        },
+    }
+}
+
+theorem BitTree::pop_max_none_iff(t: BitTree): t.pop_max() = None ↔ ((x: Nat) → ¬t.Mem(x)) {
+    Iff(
+        λ hn => match hm: t.max() {
+            None => (BitTree::max_none_iff(t)).mp(hm),
+            Some(m) => {
+                let hs: (t.pop_max() = Some(Pair(m, t.remove(m)))) =
+                    j(sym(hm), λ o _ => (match o { None => None, Some(v) => Some(Pair(v, t.remove(v))) }) = Some(Pair(m, t.remove(m))), refl);
+                subst(trans(sym(hs), hn), known)
+            },
+        },
+        λ all => {
+            let hm = (BitTree::max_none_iff(t)).mpr(all);
+            j(sym(hm), λ o _ => (match o { None => None, Some(v) => Some(Pair(v, t.remove(v))) }) = None, refl)
+        },
+    )
+}
+
+theorem BitTree::pop_max_some(t: BitTree, m: Nat, rest: BitTree, h: t.pop_max() = Some(Pair(m, rest))):
+    t.Mem(m) ∧ ((x: Nat) → t.Mem(x) → x <= m) ∧
+    ((x: Nat) → (rest.Mem(x) ↔ (x ≠ m ∧ t.Mem(x)))) ∧
+    rest.count() + 1 = t.count()
+{
+    match hm: t.max() {
+        None => {
+            let hn: (t.pop_max() = None) =
+                j(sym(hm), λ o _ => (match o { None => None, Some(v) => Some(Pair(v, t.remove(v))) }) = None, refl);
+            subst(trans(sym(hn), h), known)
+        },
+        Some(m0) => {
+            let hs: (t.pop_max() = Some(Pair(m0, t.remove(m0)))) =
+                j(sym(hm), λ o _ => (match o { None => None, Some(v) => Some(Pair(v, t.remove(v))) }) = Some(Pair(m0, t.remove(m0))), refl);
+            let peq: (Pair(m0, t.remove(m0)) = Pair(m, rest)) = subst(trans(sym(hs), h), refl);
+            let meq: (m0 = m) = cong_fn(λ p => p.fst, peq);
+            let req: (t.remove(m0) = rest) = cong_fn(λ p => p.snd, peq);
+            let hm_m: (t.max() = Some(m)) = trans(hm, cong_fn(λ v => Some(v), meq));
+            let ⟨mm, mge⟩ = BitTree::max_some(t, m, hm_m);
+            let req_m: (rest = t.remove(m)) = trans(sym(req), cong_fn(λ v => t.remove(v), meq));
+            And(mm, And(mge, And(
+                λ x => { rewrite req_m; BitTree::mem_remove_iff(t, m, x) },
+                { rewrite req_m; BitTree::count_remove_present(t, m, mm) },
+            )))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 10. Word-parallel set algebra: `union`, `inter`, `diff`
+
+theorem bor_eq_zero_bit(wa, wb: u64):
+    !(wa | wb).eq_bit(0) = (!wa.eq_bit(0) || !wb.eq_bit(0))
+{
+    match ha: wa.eq_bit(0) {
+        True => {
+            let a0: (wa = 0) = BitVec::eq_of_eq_bit(64, wa, 0, ha);
+            rewrite a0, bv_bor_zero_l(64, wb);
+            refl
+        },
+        False => {
+            let ane: (wa ≠ 0) = BitVec::ne_of_eq_bit(64, wa, 0, ha);
+            let ⟨i_lt, i_bit, _⟩ = word_min_bit_spec(wa, ane);
+            let i = word_min_bit(wa);
+            let or_bit: ((wa | wb).bit_at(i) = True) = {
+                rewrite BitVec::bit_at_bor(64, wa, wb, i), i_bit;
+                refl
+            };
+            let or_ne = bv_ne_zero_of_bit_true(64, wa | wb, i, or_bit);
+            let hz = BitVec::eq_bit_of_ne(64, wa | wb, 0, or_ne);
+            rewrite hz;
+            refl
+        },
+    }
+}
+
+theorem inv_union(sa, sb: u64, la, lb: List<u64>, ia: BitTreeInv(sa, la), ib: BitTreeInv(sb, lb)):
+    BitTreeInv(sa | sb, words_union(la, lb))
+{
+    BitTreeInv(
+        len_le := words_union_len_le(la, lb, 64, ia.len_le, ib.len_le),
+        sync := λ w hw => {
+            rewrite BitVec::bit_at_bor(64, sa, sb, w), ia.sync(w, hw), ib.sync(w, hw),
+                word_at_union(la, lb, w), bor_eq_zero_bit(word_at(la, w), word_at(lb, w));
+            refl
+        },
+    )
+}
+
+fn BitTree::union(self a, b: BitTree) → BitTree {
+    BitTree(
+        summary := a.summary | b.summary,
+        leaves := words_union(a.leaves, b.leaves),
+        inv := squash_bind(a.inv, λ ia => squash_map(b.inv, λ ib => inv_union(a.summary, b.summary, a.leaves, b.leaves, ia, ib))),
+    )
+}
+
+fn BitTree::inter(self a, b: BitTree) → BitTree {
+    let ls = words_inter(a.leaves, b.leaves);
+    BitTree(
+        summary := summary_of_words(ls),
+        leaves := ls,
+        inv := squash_map(a.inv, λ ia => BitTreeInv(
+            len_le := { let l1 = words_inter_len_le(a.leaves, b.leaves); let l2 = ia.len_le; omega(l1, l2) },
+            sync := λ w hw => summary_of_words_bit_at(ls, w, hw),
+        )),
+    )
+}
+
+fn BitTree::diff(self a, b: BitTree) → BitTree {
+    let ls = words_diff(a.leaves, b.leaves);
+    BitTree(
+        summary := summary_of_words(ls),
+        leaves := ls,
+        inv := squash_map(a.inv, λ ia => BitTreeInv(
+            len_le := { let l1 = words_diff_len_le(a.leaves, b.leaves); let l2 = ia.len_le; omega(l1, l2) },
+            sync := λ w hw => summary_of_words_bit_at(ls, w, hw),
+        )),
+    )
+}
+
+theorem BitTree::contains_union(a, b: BitTree, x: Nat):
+    a.union(b).contains(x) = (a.contains(x) || b.contains(x))
+{
+    match x.leb(4095) as λ c =>
+        (match c { True => word_at(words_union(a.leaves, b.leaves), div64(x)).bit_at(mod64(x)), False => False }) =
+        ((match c { True => word_at(a.leaves, div64(x)).bit_at(mod64(x)), False => False }) ||
+         (match c { True => word_at(b.leaves, div64(x)).bit_at(mod64(x)), False => False }))
+    {
+        False => refl,
+        True => {
+            rewrite word_at_union(a.leaves, b.leaves, div64(x));
+            BitVec::bit_at_bor(64, word_at(a.leaves, div64(x)), word_at(b.leaves, div64(x)), mod64(x))
+        },
+    }
+}
+
+theorem BitTree::contains_inter(a, b: BitTree, x: Nat):
+    a.inter(b).contains(x) = (a.contains(x) && b.contains(x))
+{
+    match x.leb(4095) as λ c =>
+        (match c { True => word_at(words_inter(a.leaves, b.leaves), div64(x)).bit_at(mod64(x)), False => False }) =
+        ((match c { True => word_at(a.leaves, div64(x)).bit_at(mod64(x)), False => False }) &&
+         (match c { True => word_at(b.leaves, div64(x)).bit_at(mod64(x)), False => False }))
+    {
+        False => refl,
+        True => {
+            rewrite word_at_inter(a.leaves, b.leaves, div64(x));
+            BitVec::bit_at_band(64, word_at(a.leaves, div64(x)), word_at(b.leaves, div64(x)), mod64(x))
+        },
+    }
+}
+
+theorem BitTree::contains_diff(a, b: BitTree, x: Nat):
+    a.diff(b).contains(x) = (a.contains(x) && !b.contains(x))
+{
+    match x.leb(4095) as λ c =>
+        (match c { True => word_at(words_diff(a.leaves, b.leaves), div64(x)).bit_at(mod64(x)), False => False }) =
+        ((match c { True => word_at(a.leaves, div64(x)).bit_at(mod64(x)), False => False }) &&
+         !(match c { True => word_at(b.leaves, div64(x)).bit_at(mod64(x)), False => False }))
+    {
+        False => refl,
+        True => {
+            let hb: (mod64(x) < 64) = rewrite(sym(mod64_eq(x)), in := x.mod_lt(64));
+            rewrite word_at_diff(a.leaves, b.leaves, div64(x)),
+                BitVec::bit_at_band(64, word_at(a.leaves, div64(x)), word_at(b.leaves, div64(x)).complement(), mod64(x)),
+                bv_bit_at_complement(64, word_at(b.leaves, div64(x)), mod64(x), hb);
+            refl
+        },
+    }
+}
+
+theorem BitTree::mem_union_iff(a, b: BitTree, x: Nat):
+    a.union(b).Mem(x) ↔ (a.Mem(x) ∨ b.Mem(x))
+{
+    let r = reflects_or(BitTree::contains_reflects(a, x), BitTree::contains_reflects(b, x));
+    let ru = BitTree::contains_reflects(a.union(b), x);
+    let eq = BitTree::contains_union(a, b, x);
+    Iff(
+        λ m => r.left(trans(sym(eq), set_true_of(ru, m))),
+        λ m => ru.left(trans(eq, set_true_of(r, m))),
+    )
+}
+
+theorem BitTree::mem_inter_iff(a, b: BitTree, x: Nat):
+    a.inter(b).Mem(x) ↔ (a.Mem(x) ∧ b.Mem(x))
+{
+    let r = reflects_and(BitTree::contains_reflects(a, x), BitTree::contains_reflects(b, x));
+    let ri = BitTree::contains_reflects(a.inter(b), x);
+    let eq = BitTree::contains_inter(a, b, x);
+    Iff(
+        λ m => r.left(trans(sym(eq), set_true_of(ri, m))),
+        λ m => ri.left(trans(eq, set_true_of(r, m))),
+    )
+}
+
+theorem BitTree::mem_diff_iff(a, b: BitTree, x: Nat):
+    a.diff(b).Mem(x) ↔ (a.Mem(x) ∧ ¬b.Mem(x))
+{
+    let r = reflects_and(BitTree::contains_reflects(a, x), reflects_not(BitTree::contains_reflects(b, x)));
+    let rd = BitTree::contains_reflects(a.diff(b), x);
+    let eq = BitTree::contains_diff(a, b, x);
+    Iff(
+        λ m => r.left(trans(sym(eq), set_true_of(rd, m))),
+        λ m => rd.left(trans(eq, set_true_of(r, m))),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// 11. Sorted ascending `to_list` and `from_list`
+
+fn AllGt(x: Nat, xs: List<Nat>) → Type {
+    match xs {
+        Nil => True,
+        Cons(y, rest) => x < y ∧ AllGt(x, rest),
+    }
+}
+
+fn StrictlySorted(xs: List<Nat>) → Type {
+    match xs {
+        Nil => True,
+        Cons(x, rest) => AllGt(x, rest) ∧ StrictlySorted(rest),
+    }
+}
+
+theorem all_gt_of_mem(x: Nat, xs: List<Nat>, h: (y: Nat) → list::Mem(y, xs) → x < y): AllGt(x, xs) {
+    match xs {
+        Nil => trivial,
+        Cons(y, rest) => And(h(y, Inl(refl)), all_gt_of_mem(x, rest, λ z mz => h(z, Inr(mz)))),
+    }
+}
+
+theorem all_gt_append(x: Nat, xs, ys: List<Nat>, hx: AllGt(x, xs), hy: AllGt(x, ys)):
+    AllGt(x, xs ++ ys)
+{
+    match xs {
+        Nil => hy,
+        Cons(_, rest) => And(hx.left, all_gt_append(x, rest, ys, hx.right, hy)),
+    }
+}
+
+theorem strictly_sorted_append(xs, ys: List<Nat>, sx: StrictlySorted(xs), sy: StrictlySorted(ys),
+    sep: (a, b: Nat) → list::Mem(a, xs) → list::Mem(b, ys) → a < b):
+    StrictlySorted(xs ++ ys)
+{
+    match xs {
+        Nil => sy,
+        Cons(x, rest) => And(
+            all_gt_append(x, rest, ys, sx.left, all_gt_of_mem(x, ys, λ b mb => sep(x, b, Inl(refl), mb))),
+            strictly_sorted_append(rest, ys, sx.right, sy, λ a b ma mb => sep(a, b, Inr(ma), mb)),
+        ),
+    }
+}
+
+fn bv_to_list({n: Nat}, x: BitVec(n), base: Nat) → List<Nat> {
+    (match n as λ k => BitVec(k) → Nat → List<Nat> {
+        Zero => λ _ _ => Nil,
+        Succ(_, ih) => λ v b => {
+            let rest = ih(v.tail_bits(), b + 1);
+            match v.head_bit() {
+                True => Cons(b, rest),
+                False => rest,
+            }
+        },
+    })(x, base)
+}
+
+theorem bv_to_list_len(n: Nat): (x: BitVec(n)) → (base: Nat) → bv_to_list(x, base).len() = x.count_ones() {
+    match n {
+        Zero => λ _ _ => refl,
+        Succ(_, ih) => λ x base => {
+            let rec = ih(x.tail_bits(), base + 1);
+            match x.head_bit() as λ c =>
+                (match c {
+                    True => Cons(base, bv_to_list(x.tail_bits(), base + 1)),
+                    False => bv_to_list(x.tail_bits(), base + 1),
+                }).len() = (x.tail_bits()).count_ones() + Nat::of_bit(c)
+            {
+                True => cong_fn(λ k => k + 1, rec),
+                False => rec,
+            }
+        },
+    }
+}
+
+theorem bv_to_list_mem(n: Nat): (x: BitVec(n)) → (base, y: Nat) →
+    (list::Mem(y, bv_to_list(x, base)) ↔ (base <= y ∧ y < base + n ∧ x.bit_at(y - base) = True))
+{
+    match n {
+        Zero => λ _ base y => Iff(
+            λ f => false_elim(f),
+            λ p => { let le = p.left; let lt = p.right.left; let ff: False = omega(le, lt); false_elim(ff) },
+        ),
+        Succ(m, ih) => λ x base y => {
+            let rec = ih(x.tail_bits(), base + 1, y);
+            (match x.head_bit() as λ c => x.head_bit() = c →
+                (list::Mem(y, match c {
+                    True => Cons(base, bv_to_list(x.tail_bits(), base + 1)),
+                    False => bv_to_list(x.tail_bits(), base + 1),
+                }) ↔ (base <= y ∧ y < base + (m + 1) ∧ x.bit_at(y - base) = True))
+            {
+                True => λ hb => Iff(
+                    λ mem => match mem {
+                        Inl(eq) => {
+                            let d0: (y - base = 0) = omega(eq);
+                            let b0: (x.bit_at(y - base) = True) = { rewrite d0; hb };
+                            And({ omega(eq) }, And({ omega(eq) }, b0))
+                        },
+                        Inr(mr) => {
+                            let ⟨le1, lt1, b1⟩ = rec.mp(mr);
+                            let d1: (y - base = (y - (base + 1)) + 1) = omega(le1);
+                            let b0: (x.bit_at(y - base) = True) = { rewrite d1; b1 };
+                            And({ omega(le1) }, And({ omega(lt1) }, b0))
+                        },
+                    },
+                    λ p => {
+                        let ⟨le0, lt0, bt⟩ = p;
+                        match Nat::eq_dec(y, base) {
+                            Inl(eq) => Inl(eq),
+                            Inr(ne) => {
+                                let d1: (y - base = (y - (base + 1)) + 1) = omega(le0, ne);
+                                let b1: ((x.tail_bits()).bit_at(y - (base + 1)) = True) = rewrite(d1, in := bt);
+                                Inr(rec.mpr(And({ omega(le0, ne) }, And({ omega(lt0) }, b1))))
+                            },
+                        }
+                    },
+                ),
+                False => λ hb => Iff(
+                    λ mr => {
+                        let ⟨le1, lt1, b1⟩ = rec.mp(mr);
+                        let d1: (y - base = (y - (base + 1)) + 1) = omega(le1);
+                        let b0: (x.bit_at(y - base) = True) = { rewrite d1; b1 };
+                        And({ omega(le1) }, And({ omega(lt1) }, b0))
+                    },
+                    λ p => {
+                        let ⟨le0, lt0, bt⟩ = p;
+                        match Nat::eq_dec(y, base) {
+                            Inl(eq) => {
+                                let d0: (y - base = 0) = omega(eq);
+                                let ht: (x.head_bit() = True) = rewrite(d0, in := bt);
+                                absurd(trans(sym(hb), ht))
+                            },
+                            Inr(ne) => {
+                                let d1: (y - base = (y - (base + 1)) + 1) = omega(le0, ne);
+                                let b1: ((x.tail_bits()).bit_at(y - (base + 1)) = True) = rewrite(d1, in := bt);
+                                rec.mpr(And({ omega(le0, ne) }, And({ omega(lt0) }, b1)))
+                            },
+                        }
+                    },
+                ),
+            })(refl)
+        },
+    }
+}
+
+theorem bv_to_list_sorted(n: Nat): (x: BitVec(n)) → (base: Nat) → StrictlySorted(bv_to_list(x, base)) {
+    match n {
+        Zero => λ _ _ => trivial,
+        Succ(m, ih) => λ x base => {
+            let rec = ih(x.tail_bits(), base + 1);
+            match x.head_bit() as λ c => StrictlySorted(match c {
+                True => Cons(base, bv_to_list(x.tail_bits(), base + 1)),
+                False => bv_to_list(x.tail_bits(), base + 1),
+            }) {
+                False => rec,
+                True => And(
+                    all_gt_of_mem(base, bv_to_list(x.tail_bits(), base + 1), λ y my => {
+                        let ⟨le1, _, _⟩ = (bv_to_list_mem(m, x.tail_bits(), base + 1, y)).mp(my);
+                        omega(le1)
+                    }),
+                    rec,
+                ),
+            }
+        },
+    }
+}
+
+fn words_to_list(ws: List<u64>, base: Nat) → List<Nat> {
+    match ws {
+        Nil => Nil,
+        Cons(w, rest) => match w.eq_bit(0) {
+            True => words_to_list(rest, base + 64),
+            False => bv_to_list(w, base) ++ words_to_list(rest, base + 64),
+        },
+    }
+}
+
+theorem words_to_list_len(ws: List<u64>): (base: Nat) → words_to_list(ws, base).len() = words_count(ws) {
+    match ws {
+        Nil => λ _ => refl,
+        Cons(w, rest) => λ base => {
+            let rec = words_to_list_len(rest, base + 64);
+            (match w.eq_bit(0) as λ c => w.eq_bit(0) = c →
+                (match c {
+                    True => words_to_list(rest, base + 64),
+                    False => bv_to_list(w, base) ++ words_to_list(rest, base + 64),
+                }).len() = w.count_ones() + words_count(rest)
+            {
+                True => λ hz => {
+                    let w0 = BitVec::eq_of_eq_bit(64, w, 0, hz);
+                    let cw: (w.count_ones() = 0) = trans(cong_fn(λ v => v.count_ones(), w0), BitVec::count_ones_zero(64));
+                    rewrite cw;
+                    trans(rec, sym(words_count(rest).add_left_zero()))
+                },
+                False => λ _ => {
+                    let la = bv_to_list(w, base).len_append(words_to_list(rest, base + 64));
+                    let lw = bv_to_list_len(64, w, base);
+                    rewrite la, lw, rec;
+                    refl
+                },
+            })(refl)
+        },
+    }
+}
+
+theorem words_to_list_mem(ws: List<u64>): (base, y: Nat) →
+    (list::Mem(y, words_to_list(ws, base)) ↔
+    (base <= y ∧ word_at(ws, (y - base).div(64)).bit_at((y - base).mod(64)) = True))
+{
+    match ws {
+        Nil => λ base y => Iff(
+            λ f => false_elim(f),
+            λ p => {
+                let f: (word_at(Nil<u64>, (y - base).div(64)).bit_at((y - base).mod(64)) = False) =
+                    trans(cong_fn(λ v => v.bit_at((y - base).mod(64)), word_at_nil((y - base).div(64))),
+                        BitVec::bit_at_zero(64, (y - base).mod(64)));
+                absurd(trans(sym(f), p.right))
+            },
+        ),
+        Cons(w, rest) => λ base y => {
+            let rec = words_to_list_mem(rest, base + 64, y);
+            let head_mem = bv_to_list_mem(64, w, base, y);
+            match hz: w.eq_bit(0) {
+                True => {
+                    let w0 = BitVec::eq_of_eq_bit(64, w, 0, hz);
+                    Iff(
+                        λ mr => {
+                            let ⟨le1, b1⟩ = rec.mp(mr);
+                            let d = y - (base + 64);
+                            let d_parts = d.div_mul_add_mod(64);
+                            let d_rem_lt = d.mod_lt(64);
+                            let eq_all: ((d.div(64) + 1) * 64 + d.mod(64) = y - base) = omega(le1, d_parts);
+                            let uniq = (y - base).div_mod_unique(64, d.div(64) + 1, d.mod(64), eq_all, d_rem_lt);
+                            let b_out: (word_at(Cons(w, rest), (y - base).div(64)).bit_at((y - base).mod(64)) = True) = {
+                                rewrite uniq.left, uniq.right;
+                                b1
+                            };
+                            And({ omega(le1) }, b_out)
+                        },
+                        λ p => {
+                            let ⟨le0, bt⟩ = p;
+                            let d0 = y - base;
+                            match (y + 1).le_dec(base + 64) {
+                                Inl(ylt) => {
+                                    let q0: (d0.div(64) = 0) = Nat::div_of_lt(d0, 64, { omega(le0, ylt) });
+                                    let wt: (w.bit_at(d0.mod(64)) = True) = rewrite(q0, in := bt);
+                                    let wf: (w.bit_at(d0.mod(64)) = False) =
+                                        trans(cong_fn(λ v => v.bit_at(d0.mod(64)), w0), BitVec::bit_at_zero(64, d0.mod(64)));
+                                    absurd(trans(sym(wf), wt))
+                                },
+                                Inr(nge) => {
+                                    let le1: (base + 64 <= y) = omega(nge);
+                                    let d1 = y - (base + 64);
+                                    let d1_parts = d1.div_mul_add_mod(64);
+                                    let d1_rem_lt = d1.mod_lt(64);
+                                    let eq_all: ((d1.div(64) + 1) * 64 + d1.mod(64) = d0) = omega(le1, d1_parts);
+                                    let uniq = d0.div_mod_unique(64, d1.div(64) + 1, d1.mod(64), eq_all, d1_rem_lt);
+                                    let b1: (word_at(rest, d1.div(64)).bit_at(d1.mod(64)) = True) =
+                                        rewrite(uniq.left, uniq.right, in := bt);
+                                    rec.mpr(And(le1, b1))
+                                },
+                            }
+                        },
+                    )
+                },
+                False => {
+                    let app = bv_to_list(w, base).mem_append_iff(words_to_list(rest, base + 64), y);
+                    Iff(
+                        λ m => match app.mp(m) {
+                            Inl(mh) => {
+                                let ⟨le0, lt0, bw⟩ = head_mem.mp(mh);
+                                let d0 = y - base;
+                                let q0: (d0.div(64) = 0) = Nat::div_of_lt(d0, 64, { omega(le0, lt0) });
+                                let r0: (d0.mod(64) = d0) = Nat::mod_of_lt(d0, 64, { omega(le0, lt0) });
+                                let b_out: (word_at(Cons(w, rest), d0.div(64)).bit_at(d0.mod(64)) = True) = {
+                                    rewrite q0, r0;
+                                    bw
+                                };
+                                And(le0, b_out)
+                            },
+                            Inr(mr) => {
+                                let ⟨le1, b1⟩ = rec.mp(mr);
+                                let d = y - (base + 64);
+                                let d_parts = d.div_mul_add_mod(64);
+                                let d_rem_lt = d.mod_lt(64);
+                                let eq_all: ((d.div(64) + 1) * 64 + d.mod(64) = y - base) = omega(le1, d_parts);
+                                let uniq = (y - base).div_mod_unique(64, d.div(64) + 1, d.mod(64), eq_all, d_rem_lt);
+                                let b_out: (word_at(Cons(w, rest), (y - base).div(64)).bit_at((y - base).mod(64)) = True) = {
+                                    rewrite uniq.left, uniq.right;
+                                    b1
+                                };
+                                And({ omega(le1) }, b_out)
+                            },
+                        },
+                        λ p => {
+                            let ⟨le0, bt⟩ = p;
+                            let d0 = y - base;
+                            match (y + 1).le_dec(base + 64) {
+                                Inl(ylt) => {
+                                    let q0: (d0.div(64) = 0) = Nat::div_of_lt(d0, 64, { omega(le0, ylt) });
+                                    let r0: (d0.mod(64) = d0) = Nat::mod_of_lt(d0, 64, { omega(le0, ylt) });
+                                    let bw: (w.bit_at(d0) = True) = rewrite(q0, r0, in := bt);
+                                    app.mpr(Inl(head_mem.mpr(And(le0, And(ylt, bw)))))
+                                },
+                                Inr(nge) => {
+                                    let le1: (base + 64 <= y) = omega(nge);
+                                    let d1 = y - (base + 64);
+                                    let d1_parts = d1.div_mul_add_mod(64);
+                                    let d1_rem_lt = d1.mod_lt(64);
+                                    let eq_all: ((d1.div(64) + 1) * 64 + d1.mod(64) = d0) = omega(le1, d1_parts);
+                                    let uniq = d0.div_mod_unique(64, d1.div(64) + 1, d1.mod(64), eq_all, d1_rem_lt);
+                                    let b1: (word_at(rest, d1.div(64)).bit_at(d1.mod(64)) = True) =
+                                        rewrite(uniq.left, uniq.right, in := bt);
+                                    app.mpr(Inr(rec.mpr(And(le1, b1))))
+                                },
+                            }
+                        },
+                    )
+                },
+            }
+        },
+    }
+}
+
+theorem words_to_list_sorted(ws: List<u64>): (base: Nat) → StrictlySorted(words_to_list(ws, base)) {
+    match ws {
+        Nil => λ _ => trivial,
+        Cons(w, rest) => λ base => match w.eq_bit(0) as λ c => StrictlySorted(match c {
+            True => words_to_list(rest, base + 64),
+            False => bv_to_list(w, base) ++ words_to_list(rest, base + 64),
+        }) {
+            True => words_to_list_sorted(rest, base + 64),
+            False => strictly_sorted_append(
+                bv_to_list(w, base),
+                words_to_list(rest, base + 64),
+                bv_to_list_sorted(64, w, base),
+                words_to_list_sorted(rest, base + 64),
+                λ a b ma mb => {
+                    let ⟨_, alt, _⟩ = (bv_to_list_mem(64, w, base, a)).mp(ma);
+                    let ⟨ble, _⟩ = (words_to_list_mem(rest, base + 64, b)).mp(mb);
+                    omega(alt, ble)
+                },
+            ),
+        },
+    }
+}
+
+fn BitTree::to_list(self t: BitTree) → List<Nat> { words_to_list(t.leaves, 0) }
+
+theorem BitTree::to_list_sorted(t: BitTree): StrictlySorted(t.to_list()) {
+    words_to_list_sorted(t.leaves, 0)
+}
+
+theorem BitTree::to_list_len(t: BitTree): t.to_list().len() = t.count() {
+    words_to_list_len(t.leaves, 0)
+}
+
+theorem BitTree::to_list_mem_iff(t: BitTree, x: Nat): list::Mem(x, t.to_list()) ↔ t.Mem(x) {
+    let base0 = words_to_list_mem(t.leaves, 0, x);
+    let sub0 = Nat::sub_zero(x);
+    Iff(
+        λ m => {
+            let ⟨_, bt⟩ = base0.mp(m);
+            let bit: (word_at(t.leaves, x.div(64)).bit_at(x.mod(64)) = True) = rewrite(sub0, in := bt);
+            let x_lt: (x < 4096) = match (x + 1).le_dec(4096) {
+                Inl(lt) => lt,
+                Inr(nlt) => false_elim(within Squash {
+                    let inv <- t.inv;
+                    let parts = x.div_mul_add_mod(64);
+                    let rlt = x.mod_lt(64);
+                    let lle = inv.len_le;
+                    let ge: (t.leaves.len() <= x.div(64)) = omega(nlt, parts, rlt, lle);
+                    let w0 = word_at_ge_len(t.leaves, x.div(64), ge);
+                    let bf: (word_at(t.leaves, x.div(64)).bit_at(x.mod(64)) = False) =
+                        trans(cong_fn(λ v => v.bit_at(x.mod(64)), w0), BitVec::bit_at_zero(64, x.mod(64)));
+                    absurd(trans(sym(bf), bit))
+                }),
+            };
+            And(x_lt, bit)
+        },
+        λ mx => {
+            let bt: (word_at(t.leaves, (x - 0).div(64)).bit_at((x - 0).mod(64)) = True) =
+                rewrite(sym(sub0), in := mx.right);
+            base0.mpr(And({ omega }, bt))
+        },
+    )
+}
+
+fn BitTree::from_list(xs: List<Nat>) → BitTree {
+    match xs {
+        Nil => BitTree::empty(),
+        Cons(x, rest) => BitTree::from_list(rest).insert(x),
+    }
+}
+
+theorem BitTree::mem_from_list_iff(xs: List<Nat>): (y: Nat) →
+    (BitTree::from_list(xs).Mem(y) ↔ (y < 4096 ∧ list::Mem(y, xs)))
+{
+    match xs {
+        Nil => λ y => Iff(
+            λ m => false_elim(BitTree::not_mem_empty(y, m)),
+            λ p => false_elim(p.right),
+        ),
+        Cons(x, rest) => λ y => {
+            let ins = BitTree::mem_insert_iff(BitTree::from_list(rest), x, y);
+            let rec = BitTree::mem_from_list_iff(rest, y);
+            Iff(
+                λ m => match ins.mp(m) {
+                    Inl(eqx) => And({ let e = eqx.left; let lt = eqx.right; omega(e, lt) }, Inl(eqx.left)),
+                    Inr(mr) => {
+                        let ⟨ylt, mlist⟩ = rec.mp(mr);
+                        And(ylt, Inr(mlist))
+                    },
+                },
+                λ p => match p.right {
+                    Inl(eq) => ins.mpr(Inl(And(eq, { let ylt = p.left; omega(eq, ylt) }))),
+                    Inr(mr) => ins.mpr(Inr(rec.mpr(And(p.left, mr)))),
+                },
+            )
+        },
+    }
+}
+
+theorem BitTree::from_list_to_list_mem(t: BitTree, y: Nat):
+    BitTree::from_list(t.to_list()).Mem(y) ↔ t.Mem(y)
+{
+    let fl = BitTree::mem_from_list_iff(t.to_list(), y);
+    let tl = BitTree::to_list_mem_iff(t, y);
+    Iff(
+        λ m => tl.mp((fl.mp(m)).right),
+        λ m => fl.mpr(And(m.left, tl.mpr(m))),
+    )
+}
+
+// `init_range(k)`: dense bit-tree containing `{0, ..., min(k, 4096) - 1}`.
+fn init_range_go(n: Nat) → BitTree {
+    match n {
+        Zero => BitTree::empty(),
+        Succ(m) => init_range_go(m).insert(m),
+    }
+}
+
+fn BitTree::init_range(k: Nat) → BitTree {
+    if k.leb(4096) { init_range_go(k) } else { init_range_go(4096) }
+}
+
+theorem mem_init_range_go_iff(n: Nat): (x: Nat) →
+    (init_range_go(n).Mem(x) ↔ (x < n ∧ x < 4096))
+{
+    match n {
+        Zero => λ x => Iff(
+            λ m => false_elim(BitTree::not_mem_empty(x, m)),
+            λ p => { let _lt = p.left; false_elim({ omega }) },
+        ),
+        Succ(m) => λ x => {
+            let ins = BitTree::mem_insert_iff(init_range_go(m), m, x);
+            let rec = mem_init_range_go_iff(m, x);
+            Iff(
+                λ mx => match ins.mp(mx) {
+                    Inl(eqm) => {
+                        let e = eqm.left;
+                        let lt = eqm.right;
+                        And({ omega(e) }, { omega(e, lt) })
+                    },
+                    Inr(mr) => {
+                        let ⟨xm, x4096⟩ = rec.mp(mr);
+                        And({ omega(xm) }, x4096)
+                    },
+                },
+                λ p => {
+                    let ⟨xlt, x4096⟩ = p;
+                    match Nat::eq_dec(x, m) {
+                        Inl(eq) => ins.mpr(Inl(And(eq, { omega(eq, x4096) }))),
+                        Inr(ne) => ins.mpr(Inr(rec.mpr(And({ omega(xlt, ne) }, x4096)))),
+                    }
+                },
+            )
+        },
+    }
+}
+
+theorem count_init_range_go(n: Nat): n <= 4096 → init_range_go(n).count() = n {
+    match n {
+        Zero => λ _ => refl,
+        Succ(m) => λ hle => {
+            let ih = count_init_range_go(m, { omega(hle) });
+            let nm: ¬init_range_go(m).Mem(m) = λ mm => {
+                let ⟨mlt, _⟩ = (mem_init_range_go_iff(m, m)).mp(mm);
+                omega(mlt)
+            };
+            let cf = BitTree::count_insert_fresh(init_range_go(m), m, { omega(hle) }, nm);
+            omega(cf, ih)
+        },
+    }
+}
+
+theorem BitTree::mem_init_range_iff(k, x: Nat):
+    BitTree::init_range(k).Mem(x) ↔ (x < k ∧ x < 4096)
+{
+    match hb: k.leb(4096) {
+        True => {
+            let eq_go: (BitTree::init_range(k) = init_range_go(k)) =
+                j(sym(hb), λ b _ => (if b { init_range_go(k) } else { init_range_go(4096) }) = init_range_go(k), refl);
+            rewrite eq_go;
+            mem_init_range_go_iff(k, x)
+        },
+        False => {
+            let eq_go: (BitTree::init_range(k) = init_range_go(4096)) =
+                j(sym(hb), λ b _ => (if b { init_range_go(k) } else { init_range_go(4096) }) = init_range_go(4096), refl);
+            rewrite eq_go;
+            let nle: ¬(k <= 4096) = k.not_le_of_leb(4096, hb);
+            let go = mem_init_range_go_iff(4096, x);
+            Iff(
+                λ mx => {
+                    let ⟨_, x4096⟩ = go.mp(mx);
+                    And({ omega(nle, x4096) }, x4096)
+                },
+                λ p => go.mpr(And(p.right, p.right)),
+            )
+        },
+    }
+}
+
+theorem BitTree::has_init_range_true(k, x: Nat, hx: x < k, h4096: x < 4096):
+    BitTree::init_range(k).has(x) = True
+{
+    let mem = (BitTree::mem_init_range_iff(k, x)).mpr(And(hx, h4096));
+    set_true_of(BitTree::has_reflects(BitTree::init_range(k), x), mem)
+}
+
+theorem BitTree::count_init_range(k: Nat, hk: k <= 4096):
+    BitTree::init_range(k).count() = k
+{
+    let ht: (k.leb(4096) = True) = k.leb_true(4096, hk);
+    let eq_go: (BitTree::init_range(k) = init_range_go(k)) =
+        j(sym(ht), λ b _ => (if b { init_range_go(k) } else { init_range_go(4096) }) = init_range_go(k), refl);
+    trans(cong_fn(λ t => t.count(), eq_go), count_init_range_go(k, hk))
+}
+
+// ---------------------------------------------------------------------------
+// 12. `dec_set` instances (enabling Heather's `sets` tactic on `BitTree`!)
+
+instance DecSet<BitTree, Nat> {
+    has := BitTree::contains,
+    empty := BitTree::empty(),
+    has_empty := BitTree::contains_empty,
+}
+
+instance SetUnion<BitTree, Nat>(BitTree::contains, BitTree::union) {
+    has_union := BitTree::contains_union,
+}
+
+instance SetInter<BitTree, Nat>(BitTree::contains, BitTree::inter) {
+    has_inter := BitTree::contains_inter,
+}
+
+instance SetMinus<BitTree, Nat>(BitTree::contains, BitTree::diff) {
+    has_minus := BitTree::contains_diff,
+}
+
+instance SetReflects<BitTree, Nat>(BitTree::contains, BitTree::In) {
+    reflects := BitTree::contains_reflects,
+}
+
+// ---------------------------------------------------------------------------
+// 13. `collection_api` instances & `GrindRule` packs
+
+instance Member<BitTree, Nat> {
+    Mem := BitTree::Mem,
+}
+
+instance HasKey<BitTree, Nat> {
+    Has := BitTree::Mem,
+}
+
+instance Emptiness<BitTree> {
+    IsEmpty := λ t => (x: Nat) → ¬t.Mem(x),
+}
+
+instance HasEmpty<BitTree> {
+    IsEmpty := λ t => (x: Nat) → ¬t.Mem(x),
+    empty := BitTree::empty(),
+    empty_is_empty := BitTree::not_mem_empty,
+}
+
+instance Clear<BitTree> {
+    IsEmpty := λ t => (x: Nat) → ¬t.Mem(x),
+    clear := BitTree::clear,
+    clear_is_empty := BitTree::not_mem_clear,
+}
+
+instance Len<BitTree> {
+    len := BitTree::count,
+}
+
+instance Cap<BitTree> {
+    len := BitTree::count,
+    cap := λ _ => BIT_TREE_CAP,
+    len_le_cap := BitTree::count_le_cap,
+}
+
+instance SetRemove<BitTree, Nat> {
+    Mem := BitTree::Mem,
+    remove := BitTree::remove,
+    not_mem_remove_same := BitTree::not_mem_remove_same,
+    mem_remove_other := BitTree::mem_remove_other,
+}
+
+theorem BitTree::is_empty_empty(): BitTree::empty().is_empty() = True { refl }
+
+theorem BitTree::is_empty_clear(t: BitTree): t.clear().is_empty() = True { refl }
+
+register def bit_tree_contains_rules: GrindRule = grind_rule(name_of(BitTree::contains), Rewrite, [
+    name_of(BitTree::contains_empty),
+    name_of(BitTree::contains_insert_same),
+    name_of(BitTree::contains_remove_same),
+    name_of(BitTree::contains_union),
+    name_of(BitTree::contains_inter),
+    name_of(BitTree::contains_diff),
+]);
+
+register def bit_tree_has_rules: GrindRule = grind_rule(name_of(BitTree::has), Rewrite, [
+    name_of(BitTree::has_eq_contains),
+    name_of(BitTree::has_empty),
+    name_of(BitTree::has_init_range_true),
+    name_of(BitTree::contains_empty),
+    name_of(BitTree::contains_insert_same),
+    name_of(BitTree::contains_remove_same),
+    name_of(BitTree::contains_union),
+    name_of(BitTree::contains_inter),
+    name_of(BitTree::contains_diff),
+]);
+
+register def bit_tree_count_rules: GrindRule = grind_rule(name_of(BitTree::count), Rewrite, [
+    name_of(BitTree::count_empty),
+    name_of(BitTree::count_clear),
+    name_of(BitTree::count_insert_fresh),
+    name_of(BitTree::count_insert_dup),
+    name_of(BitTree::count_remove_present),
+    name_of(BitTree::count_remove_absent),
+    name_of(BitTree::count_init_range),
+]);
+
+register def bit_tree_is_empty_rules: GrindRule = grind_rule(name_of(BitTree::is_empty), Rewrite, [
+    name_of(BitTree::is_empty_empty),
+    name_of(BitTree::is_empty_clear),
+]);

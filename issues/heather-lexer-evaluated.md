@@ -5,7 +5,7 @@ labels: [self-hosting,lexer]
 area: heather-in-heather
 milestone: [self-lexer]
 created: 2026-11-07
-updated: 2026-11-10
+updated: 2026-12-13
 ---
 
 The first slice of [[self-hosted-lexer]] that can start on master today:
@@ -75,3 +75,72 @@ refused).
   theorem against the Rust lexer is then stated once for the scanner and
   reused by the linked export, and nothing in the scanner's state needs a heap.
 - 2026-11-10: The scanner's half landed, as a deterministic automaton rather than a hand-written step: `lib/lang/lexer/lexer_scan.hthr` (states as words, longest match with the last accept remembered, `END` after the last byte, `>>` a shift only where `scan_begin` says) and `lib/lang/lexer/lexer_tokens.hthr` (`Scanned::of`, the loop as an evaluated function: kinds and spans, or the offset refused). What holds it to the Rust lexer is on the compiled side, where it is cheap: `crates/linked/tests/scanner.rs` compares the linked scanner with `heather_syntax::lex` on every Heather source in the repository, on every edge of the automaton, on generated strings and on mutated library lines. The evaluated specification is held to the linked scanner by `refl` probes the test writes (`scripts/lexer-probes`, `lib/_tests/lang/lexer`). Evaluation costs about 13k kernel steps per source byte (64-bit compares, bit by bit), so probes are short sources, not library lines; per-line theorems over `lib/` wait on a cheaper word compare or are simply the linked test's job. Still open from this issue's scope: the values (numerals, escapes) as Heather functions of a span, with the three refusals that are about a value (an exponent, a `\u{…}` scalar, an argument-slot index); line-locality, increasing spans and maximality as theorems. The differential test found one bug in the Rust lexer on the way: a malformed `\u{…}` followed by a multi-byte character sliced inside it and panicked.
+- 2026-12-12: [Escape values](../lib/lang/lexer/lexer_values.hthr) now have an executable
+  specification over zero-extended bytes after the backslash. `byte_escape`
+  and `unicode_escape` establish the value and exact suffix for any two
+  hex digits or any nonempty braced hex sequence. The latter compares the
+  checked word computation with unbounded arithmetic and `char::is_scalar`.
+  `unicode_escape_success` recovers the value, scalar proof and suffix
+  from a successful read. The linked step is in [[self-lexer-linked]].
+  [Token::literal](../lib/lang/lexer/lexer_literal.hthr) decodes whole
+  spans in Heather. Its recursion uses `read_escape_shorter`, which proves
+  progress for any successful read. For arbitrary spans,
+  `quoted_text_bytes` and `quoted_text_of_bytes` prove both directions
+  between a successful string read and its payload being the UTF-8
+  encoding of that string. The [examples](../lib/_tests/lang/lexer/lexer_literal_tests.hthr)
+  run from source through `Scanned::of` to all four quoted value types.
+  In the linked CLI, Rust still copies plain runs and encodes returned
+  scalars. Differential tests cover that loop.
+- 2026-12-13: [Token::numeral](../lib/lang/lexer/lexer_number.hthr) evaluates the same
+  owned reader used by [[self-lexer-linked]]. The [source examples](../lib/_tests/lang/lexer/lexer_number_tests.hthr)
+  cover every radix, separator and suffix handling, projections, signed
+  scales, values past 64 and 128 bits, and exponent overflow.
+  [The arithmetic proofs](../lib/lang/lexer/lexer_numeral_values.hthr) show
+  that `numeral_push` computes exact multiply-add across an arbitrary
+  valid limb buffer with one spare slot. On decimal digits and separators,
+  `exponent_agrees` relates the actual bounded loop to an unbounded Nat
+  fold, including overflow. The scanner supplies token shape. The proof
+  does not yet compose these invariants across the outer token loop.
+- 2026-12-13: [lex_slot](../lib/lang/lexer/lexer_slot.hthr) reads adjacent Unicode
+  subscripts from the scanner's span. Its two words preserve the entire
+  index range and locate the first overflowing digit. The
+  [proof](../lib/lang/lexer/lexer_slot_values.hthr) groups three byte steps
+  and checks the resulting loop against a decimal fold in Nat.
+  [lex_values](../lib/lang/lexer/lexer_payload.hthr) now pairs every token
+  including EOF with a typed payload. `lex_values_iff` splits success into
+  the original scan and a local read for every pair, in both directions.
+  [Composition proofs](../lib/lang/lexer/lexer_composition.hthr) specialize
+  this to slots, names, strings and scaled numerals. The slot proofs assume
+  the scanned subscript spelling and a length that fits a machine word.
+  [Mixed sources](../lib/_tests/lang/lexer/lexer_payload_tests.hthr)
+  exercise the complete path. The pure interface collapses refusals to
+  `None`. Recovering the first diagnostic and proving scanner spelling
+  invariants for arbitrary input remain open.
+- 2026-12-13: [slot_at](../lib/lang/lexer/lexer_slot_source.hthr) starts from the bytes at
+  an arbitrary cursor, for any previous token kind. For a well-formed slot
+  and a suffix that does not start with a subscript, it proves both the
+  longest cut (including the untouched suffix) and the payload computed by
+  the decimal specification. This includes suffixes sharing one or two UTF-8
+  prefix bytes with a subscript. `slot_source` covers a whole input consisting
+  of one slot, through EOF or refusal. The reverse direction, recovering a
+  well-formed spelling from an arbitrary slot cut, is still open.
+- 2026-12-13: [token_cut](../lib/lang/lexer/lexer_inversion.hthr) now recovers the
+  longest cut for any non-EOF token in a successful scan. The
+  [slot converse](../lib/lang/lexer/lexer_slot_inversion.hthr) rules out
+  other prefixes, splits the subscript run and uses the forward proof to
+  identify the end and suffix. Membership in a successful value stream
+  and the source length bound suffice for the anonymous or indexed result.
+  [Tests](../lib/_tests/lang/lexer/lexer_inversion_tests.hthr) include trivia
+  and a truncated suffix. Spelling inversion for numerals remains open.
+- 2026-12-13: [integer_spelling and scaled_spelling](../lib/lang/lexer/lexer_numeral_inversion.hthr)
+  recover a typed spelling from any numeral token in a successful scan.
+  [longest_spelling](../lib/lang/lexer/lexer_spelling.hthr) saves the syntax
+  at the last acceptance, so an unconfirmed hex fraction gives the suffix
+  back intact. [The transition proof](../lib/lang/lexer/lexer_numeral_steps.hthr)
+  takes guard evidence directly from the program via `return_chain`.
+  The reader's [radix probe](../lib/lang/lexer/lexer_scanned_radix.hthr)
+  agrees with both grammars. The [exponent proof](../lib/lang/lexer/lexer_scanned_exponent.hthr)
+  supplies the offset and digit precondition for `exponent_agrees`,
+  including overflow. [Value-stream inversion](../lib/lang/lexer/lexer_numeral_composition.hthr)
+  now works without a spelling premise. Relating all mantissa pushes, shift
+  and output fields to one mathematical fold is still open.

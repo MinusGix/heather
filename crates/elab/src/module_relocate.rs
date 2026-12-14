@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use heather_kernel::rc::Rc;
 
-use heather_kernel::subst::{GlobalReindexer, ReindexConstMiss};
+use heather_kernel::subst::{GlobalPositionCollector, GlobalReindexer, ReindexConstMiss};
 use heather_kernel::term::{GlobalBinding, GlobalCtx, GlobalRef, LocalVar, SealedProof, Term, Type};
 
 use crate::gendefs::{SpineCodes, TyCodeFn, WfSlots};
@@ -278,6 +278,7 @@ impl Mover<'_> {
             | DeltaEvent::Inductive { .. }
             | DeltaEvent::Class { .. }
             | DeltaEvent::Instance { .. }
+            | DeltaEvent::UseInstance { .. }
             | DeltaEvent::Designation { .. }
             | DeltaEvent::Evidence(_)
             | DeltaEvent::Registered { .. }
@@ -404,6 +405,11 @@ impl ModuleDelta {
                     .iter()
                     .map(|a| m.abs(*a).ok_or(NO_COUNTERPART))
                     .collect::<Result<Vec<_>, _>>()?;
+                slice.glued = slice
+                    .glued
+                    .iter()
+                    .map(|a| m.abs(*a).ok_or(NO_COUNTERPART))
+                    .collect::<Result<Vec<_>, _>>()?;
                 Ok(slice)
             })
             .collect::<Result<Vec<_>, RelocationRefusal>>()?;
@@ -443,16 +449,27 @@ impl ModuleDelta {
     /// proofs. What a relocation must find a counterpart for, and the only
     /// part of the old world a later relocation needs to know about.
     pub fn dependency_references(&self) -> Result<BTreeSet<usize>, RelocationRefusal> {
-        let mut refs = BTreeSet::new();
-        self.relocate(RelocationTarget {
-            dependency_psi: self.dependency_psi.clone(),
-            dependencies: self.dependencies.clone(),
-            map: &mut |a| {
-                refs.insert(a);
-                Some(a)
-            },
-        })?;
-        Ok(refs)
+        let old_base = self.dependency_psi.bindings.len();
+        let mut col = GlobalPositionCollector::new();
+        for (i, b) in self.extension.iter().enumerate() {
+            col.collect_binding(old_base + i, b).map_err(|_| NO_COUNTERPART)?;
+        }
+        for (i, proof) in self.sealed.iter().chain(&self.export_proofs) {
+            col.collect_tm_rc(old_base + *i, proof.term()).map_err(|_| NO_COUNTERPART)?;
+        }
+        for (a, proof) in &self.opened_dependencies {
+            col.insert_position(*a);
+            col.collect_tm_rc(*a, proof.term()).map_err(|_| NO_COUNTERPART)?;
+        }
+        for slice in &self.items {
+            for &a in slice.unsealed.iter().chain(&slice.glued) {
+                col.insert_position(a);
+            }
+        }
+        for e in &self.events {
+            collect_event_positions(&mut col, old_base, e)?;
+        }
+        Ok(col.into_positions_below(old_base))
     }
 
     /// The module's contribution a dependent observes through the
@@ -669,4 +686,168 @@ impl NameWorld {
         }
         NameObservations { bytes, globals }
     }
+}
+
+/// Relocated kernel and registry payloads of one [`crate::decl_record::DeclRecord`].
+pub(crate) struct RelocatedDeclParts {
+    pub(crate) extension: Vec<GlobalBinding>,
+    pub(crate) sealed: Vec<(usize, Rc<SealedProof>)>,
+    pub(crate) opened_deps: Vec<(usize, Rc<SealedProof>)>,
+    pub(crate) events: Vec<DeltaEvent>,
+}
+
+/// Collect every Ψ position referenced by a single [`DeltaEvent`] into `col`
+/// without rebuilding or cloning any kernel payload (`GlobalPositionCollector`).
+fn collect_event_positions<'a>(
+    col: &mut GlobalPositionCollector<'a>,
+    old_base: usize,
+    e: &'a DeltaEvent,
+) -> Result<(), RelocationRefusal> {
+    match e {
+        DeltaEvent::Global { abs, .. } | DeltaEvent::GenDef { abs, .. } => {
+            if (*abs as usize) < old_base {
+                return Err(RelocationRefusal("a registration names a position below the module"));
+            }
+        }
+        DeltaEvent::GenTyCode { inline, .. } => {
+            col.collect_closed_ty_rc(inline).map_err(|_| NOT_CLOSED)?;
+        }
+        DeltaEvent::GenTyCodeFn { entry, .. } => {
+            col.collect_closed_ty_rc(&entry.template).map_err(|_| NOT_CLOSED)?;
+            col.collect_closed_ty_rc(&entry.stmt).map_err(|_| NOT_CLOSED)?;
+        }
+        DeltaEvent::GenSpineCodes { codes, .. } => {
+            for (ty, _) in codes.ctors.iter().chain(&codes.nodes) {
+                col.collect_closed_ty_rc(ty).map_err(|_| NOT_CLOSED)?;
+            }
+        }
+        DeltaEvent::GenWfSlots { slots, .. } => {
+            col.collect_closed_ty_rc(&slots.shape).map_err(|_| NOT_CLOSED)?;
+            col.collect_closed_ty_rc(&slots.shape_decoded).map_err(|_| NOT_CLOSED)?;
+            col.collect_closed_tm_rc(&slots.arity).map_err(|_| NOT_CLOSED)?;
+        }
+        DeltaEvent::Derived(info) => {
+            if (info.abs as usize) < old_base {
+                return Err(RelocationRefusal("a registration names a position below the module"));
+            }
+            col.collect_closed_ty(&info.ty).map_err(|_| NOT_CLOSED)?;
+        }
+        DeltaEvent::Meta { definition, .. } => {
+            let p = definition.psi_len as usize;
+            if p < old_base {
+                return Err(RelocationRefusal("a payload is scoped below the module"));
+            }
+            col.collect_tm_rc(p, &definition.term).map_err(|_| NO_COUNTERPART)?;
+            col.collect_ty_rc(p, &definition.stmt).map_err(|_| NO_COUNTERPART)?;
+        }
+        DeltaEvent::Name { .. }
+        | DeltaEvent::GenFamLevels { .. }
+        | DeltaEvent::Inductive { .. }
+        | DeltaEvent::Class { .. }
+        | DeltaEvent::Instance { .. }
+        | DeltaEvent::UseInstance { .. }
+        | DeltaEvent::Designation { .. }
+        | DeltaEvent::Evidence(_)
+        | DeltaEvent::Registered { .. }
+        | DeltaEvent::Csimp(_)
+        | DeltaEvent::Interface { .. }
+        | DeltaEvent::Repr { .. }
+        | DeltaEvent::Impl { .. }
+        | DeltaEvent::Access { .. }
+        | DeltaEvent::InternalAccess { .. } => {}
+    }
+    Ok(())
+}
+
+/// Exhaustively collect every upstream Ψ position `< base_psi_len` referenced
+/// by one declaration's bindings, sealed proofs, opened dependency proofs,
+/// glued interface dependencies, or logical `DeltaEvent`s using the
+/// zero-allocation [`GlobalPositionCollector`].
+pub(crate) fn collect_decl_dep_positions(
+    base_psi_len: usize,
+    extension: &[GlobalBinding],
+    sealed: &[(usize, Rc<SealedProof>)],
+    opened_deps: &[(usize, Rc<SealedProof>)],
+    glued_deps: &[usize],
+    events: &[DeltaEvent],
+) -> Vec<usize> {
+    let mut col = GlobalPositionCollector::new();
+    for &a in glued_deps {
+        col.insert_position(a);
+    }
+    for (i, b) in extension.iter().enumerate() {
+        let _ = col.collect_binding(base_psi_len + i, b);
+    }
+    for (i, proof) in sealed {
+        let _ = col.collect_tm_rc(base_psi_len + *i, proof.term());
+    }
+    for (a, proof) in opened_deps {
+        col.insert_position(*a);
+        let _ = col.collect_tm_rc(*a, proof.term());
+    }
+    for e in events {
+        let _ = collect_event_positions(&mut col, base_psi_len, e);
+    }
+    col.into_positions_below(base_psi_len).into_iter().collect()
+}
+
+/// Relocate one [`crate::decl_record::DeclRecord`]'s bindings, sealed proofs,
+/// opened dependency proofs, and events onto `new_base` using `map` for
+/// upstream positions `< record.base_psi_len`.
+pub(crate) fn relocate_decl_record_parts(
+    record: &crate::decl_record::DeclRecord,
+    new_base: usize,
+    map: &mut dyn FnMut(usize) -> Option<usize>,
+) -> Result<RelocatedDeclParts, RelocationRefusal> {
+    let old_base = record.base_psi_len;
+    let mut m = Mover {
+        old_base,
+        new_base,
+        map,
+        reindexer: GlobalReindexer::new(),
+    };
+    let extension = record
+        .extension
+        .iter()
+        .enumerate()
+        .map(|(i, b)| m.binding(old_base + i, b))
+        .collect::<Result<Vec<_>, _>>()?;
+    let sealed = record
+        .sealed
+        .iter()
+        .map(|(i, proof)| {
+            let moved = m.tm_rc(old_base + *i, proof.term())?;
+            let moved_proof = if Rc::ptr_eq(&moved, proof.term()) {
+                Rc::clone(proof)
+            } else {
+                Rc::new(SealedProof::new(moved))
+            };
+            Ok((*i, moved_proof))
+        })
+        .collect::<Result<Vec<_>, RelocationRefusal>>()?;
+    let opened_deps = record
+        .opened_deps
+        .iter()
+        .map(|(a, proof)| {
+            let target_a = m.abs(*a).ok_or(NO_COUNTERPART)?;
+            let moved_tm = m.dependency_tm_rc(*a, proof.term())?;
+            let moved_proof = if Rc::ptr_eq(&moved_tm, proof.term()) {
+                Rc::clone(proof)
+            } else {
+                Rc::new(SealedProof::new(moved_tm))
+            };
+            Ok((target_a, moved_proof))
+        })
+        .collect::<Result<Vec<_>, RelocationRefusal>>()?;
+    let events = record
+        .events
+        .iter()
+        .map(|e| m.event(e))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(RelocatedDeclParts {
+        extension,
+        sealed,
+        opened_deps,
+        events,
+    })
 }

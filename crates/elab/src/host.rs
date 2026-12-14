@@ -3117,11 +3117,23 @@ impl Host<'_> {
     /// would rival the client's own members.
     pub(crate) fn protocol_abs(&self, name: &str) -> Option<usize> {
         let key = format!("tactic::{name}");
-        self.global_abs(&key).or_else(|| {
+        // Under demand-first checking (`elab_modules_on_demand`), `tactic`
+        // may be reachable through an imported tactic library without having
+        // elaborated `tactic::{name}` yet.
+        if self.demand_with(|d, active, tac| {
+            d.check_static_name(active, &key, crate::names::ANY_KIND, tac)
+        }) {
+            return None;
+        }
+        let abs = self.global_abs(&key).or_else(|| {
             (self.names.reaches("tactic") && self.names.declares("tactic", name))
                 .then(|| self.names.global(&key).map(|info| info.abs as usize))
                 .flatten()
-        })
+        });
+        if abs.is_some() {
+            self.record_import_feature("tactic", "tactic protocol (`by` / `generate`)");
+        }
+        abs
     }
 
     /// `by t` at `goal`: elaborate `t` as a `tactic::Tac<tactic::Expr>`, or
@@ -3163,9 +3175,10 @@ impl Host<'_> {
             let Some(key) = self.names.global_name_at(abs as u32) else { continue };
             let Some((module, _)) = key.split_once("::") else { continue };
             if self.names.tactic_only(module) {
+                let shown = crate::names::display_key(key);
                 return err(
                     format!(
-                        "`by {}` returned a proof that cites `{key}`, which only a tactic-only import reaches \
+                        "`by {}` returned a proof that cites `{shown}`, which only a tactic-only import reaches \
                          (`import … for tactics;`): the proof is checked in this module's own world, so a \
                          declaration it cites must be in an ordinary import (issues/tactic-only-imports.md)",
                         tactic_name(tactic)
@@ -3203,6 +3216,7 @@ impl Host<'_> {
         let Some(abs) = cutsat_abs else {
             return err("`bv_omega` requires `cutsat`; add `import bitvec_omega;`", span);
         };
+        self.record_import_feature("cutsat", "`bv_omega` uses `cutsat::cutsat`");
         let world = self.goal_psi();
         let Some(var) = world.reference(abs) else {
             return err("`bv_omega` could not locate `cutsat::cutsat` in the goal world", span);
@@ -5267,14 +5281,20 @@ impl Host<'_> {
         }
         let root = &run.scopes[0].cx;
         if !root.names.iter_inner().any(|n| n == name) {
-            // A qualified key, as `name_of` spells one, denotes its
-            // declaration wherever its module is in the import closure, as
-            // for `Lookup`: a registered set of laws (a `SimpSet`) reaches a
-            // `by` through modules that need not import the lemma's.
-            let reached = crate::names::split_qual(name)
-                .filter(|(module, base)| self.names.reaches(module) && self.names.declares(module, base))
-                .and_then(|_| self.names.global(name))
-                .and_then(|info| self.raw_global_at(info.abs as usize));
+            // A qualified key, as `name_of` spells one (`regex::dfa::f` or
+            // canonical `regex/dfa::f`), denotes its declaration wherever its
+            // module is in the import closure, as for `Lookup`: a registered
+            // set of laws (a `SimpSet`) reaches a `by` through modules that
+            // need not import the lemma's.
+            let reached = self
+                .names
+                .split_reached_key(name, |_, _| false)
+                .and_then(|(module, base)| {
+                    let info = self.names.global(&crate::names::qkey(&module, base))?;
+                    let res = self.raw_global_at(info.abs as usize)?;
+                    self.record_import_reached_name(&module, base, name);
+                    Some(res)
+                });
             if let Some((term, ty, level)) = reached.or_else(|| self.raw_global(name)) {
                 let n = root.gamma.len() as u32;
                 return Ok(run.issue(0, Held::Term(term.shift_local(n), ty.shift_local(n), level)));
@@ -5300,19 +5320,23 @@ impl Host<'_> {
         if !is_name(name) {
             return Err(format!("`{name}` is not a name"));
         }
-        // A qualified key, as `name_of` spells one, denotes its declaration
-        // wherever its module is in the import closure: a registered table
-        // (docs/metaprogramming/registered-values-design.md) reaches a `by` through the
-        // modules its client imports, which need not include the lemma's.
-        if let Some((module, base)) = crate::names::split_qual(name)
-            && self.names.reaches(module)
+        // A qualified key, as `name_of` spells one (`regex::dfa::f` or
+        // canonical `regex/dfa::f`), denotes its declaration wherever its
+        // module is in the import closure: a registered table
+        // (docs/metaprogramming/registered-values-design.md) reaches a `by`
+        // through the modules its client imports, which need not include the
+        // lemma's.
+        if let Some((module, base)) = self
+            .names
+            .split_reached_key(name, |m, b| self.types.inductive(&crate::names::qkey(m, b)).is_some())
         {
-            if let Some(ind) = self.types.inductive(name) {
+            let full = crate::names::qkey(&module, base);
+            if let Some(ind) = self.types.inductive(&full) {
+                self.record_import_reached_name(&module, base, name);
                 return Ok(run.global_ref(GlobalKey::Type(ind.tag)));
             }
-            if self.names.declares(module, base)
-                && let Some(info) = self.names.global(name)
-            {
+            if let Some(info) = self.names.global(&full) {
+                self.record_import_reached_name(&module, base, name);
                 return Ok(run.global_ref(GlobalKey::At(info.abs as usize)));
             }
         }
@@ -7150,14 +7174,19 @@ impl HostMut<'_> {
                 let word_ranges = matches!(prefix.as_str(), "owned" | "runtime");
                 let elaborated = me.scoped(|s| &mut s.prefer_word_ranges, word_ranges, |me| match prefix == "owned" {
                     false => me.elab_decl(d),
-                    true => match me.scoped(|s| &mut s.let_redexes, true, |me| me.session_transaction(|me| me.elab_decl(d))) {
-                        Ok(()) => Ok(()),
-                        Err(e) => {
-                            if std::env::var_os("HEATHER_LET_REDEX_TRACE").is_some() {
-                                eprintln!("let-redex: `{label}` elaborated again with aliases: {}", e.message());
+                    true => {
+                        let width = me.pass.kernel_pool.swap_width(1);
+                        let tried = me.scoped(|s| &mut s.let_redexes, true, |me| me.session_transaction(|me| me.elab_decl(d)));
+                        me.pass.kernel_pool.swap_width(width);
+                        match tried {
+                            Ok(()) => Ok(()),
+                            Err(e) => {
+                                if std::env::var_os("HEATHER_LET_REDEX_TRACE").is_some() {
+                                    eprintln!("let-redex: `{label}` elaborated again with aliases: {}", e.message());
+                                }
+                                me.scope.loop_methods = Some(Vec::new());
+                                me.elab_decl(d)
                             }
-                            me.scope.loop_methods = Some(Vec::new());
-                            me.elab_decl(d)
                         }
                     },
                 });
@@ -7459,6 +7488,7 @@ impl HostMut<'_> {
             None => leaf_ty(n),
         };
         let decl = Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind: if m.theorem { DeclKind::Theorem } else { DeclKind::Fn },
             is_meta: false,
             is_evidence: false,
@@ -7597,6 +7627,7 @@ impl HostMut<'_> {
             }
         }
         let decl = InstanceDecl {
+            visibility: heather_syntax::Visibility::Public,
             tyvars: Vec::new(),
             valparams,
             class: ClassRef {
@@ -7703,11 +7734,15 @@ fn elab_message(e: crate::ElabError) -> String {
 
 /// Is `name` a possibly qualified identifier?
 fn is_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.split("::").all(|part| {
-            let mut cs = part.chars();
-            cs.next().is_some_and(|c| c.is_alphabetic() || c == '_') && cs.all(|c| c.is_alphanumeric() || c == '_')
-        })
+    let ident = |part: &str| {
+        let mut cs = part.chars();
+        cs.next().is_some_and(|c| c.is_alphabetic() || c == '_') && cs.all(|c| c.is_alphanumeric() || c == '_')
+    };
+    let mut parts = name.split("::");
+    let Some(first) = parts.next() else { return false };
+    // The first `::` segment may be a canonical hierarchical module name
+    // (`"regex/dfa"`), as returned by `name_of` and stored in registered sets.
+    !first.is_empty() && first.split('/').all(ident) && parts.all(ident)
 }
 
 /// `ty` with the β-redexes of a motive's application contracted in every

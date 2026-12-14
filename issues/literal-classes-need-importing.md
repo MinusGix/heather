@@ -1,10 +1,10 @@
 ---
 title: Byte literals need algebra, char and byte imported
-status: open
+status: closed
 labels: [elaboration,surface-syntax,ergonomics]
 area: language
 created: 2026-10-02
-updated: 2026-11-03
+updated: 2026-12-13
 ---
 
 To write `10` or `'\n'` at a byte, a program needs `import algebra; import
@@ -36,3 +36,4 @@ a program writes `import bitvec;` and nothing else for byte literals.
 - 2026-11-03: Byte half fixed by [[numerals-without-algebra-import]]: with `import bitvec; import byte;` both `10` and `'\n'` at `BitVec(8)` elaborate (a char literal's `char::Char`/`char::ofNat` are read in `char`'s scope when it is in the closure). Remaining: with `byte` not imported, `'a'` at a byte still says `add import char;` where `import byte;` is the fix.
 - 2026-11-05: gardener: cites a file it shares with [[split-all-revise-hypotheses]] (`docs/archive/native-programs-read-like-programs-design.md`).
 - 2026-11-08: (registered values, docs/metaprogramming/registered-values-design.md) a string literal now needs `string` only in the import closure, as a character literal's spec already did (`literals.rs`, `string_intro` reads `closure_key`): `name_of(p)` is a string in modules (`int`, `ordered_field`) that import `mono_laws` and not `string`. The byte half above is unchanged.
+- 2026-12-13: Closed (`crates/elab/src/literals.rs`, `crates/elab/tests/class_parent_and_feature_imports.rs`): `'a'` checked at `BitVec(8)` without `byte` imported (whether or not `char` is loaded or imported) now reports that a character literal at `BitVec(8)` needs a `CharLiteral<BitVec(8)>` instance in scope and suggests `import byte;` rather than misleadingly asking for `import char;`, while inference-position / `Char` literals without `char` still suggest `import char;`.

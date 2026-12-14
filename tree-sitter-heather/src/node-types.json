@@ -713,6 +713,16 @@
             "named": true
           }
         ]
+      },
+      "visibility": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "visibility_modifier",
+            "named": true
+          }
+        ]
       }
     },
     "children": {
@@ -1343,6 +1353,16 @@
         "types": [
           {
             "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "visibility": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "visibility_modifier",
             "named": true
           }
         ]
@@ -2768,14 +2788,14 @@
         "required": true,
         "types": [
           {
-            "type": "identifier",
+            "type": "qualified_identifier",
             "named": true
           }
         ]
       },
       "name": {
         "multiple": true,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "qualified_identifier",
@@ -2825,6 +2845,16 @@
         "types": [
           {
             "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "parameter_list",
             "named": true
           }
         ]
@@ -3346,6 +3376,16 @@
           },
           {
             "type": "return_tuple",
+            "named": true
+          }
+        ]
+      },
+      "visibility": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "visibility_modifier",
             "named": true
           }
         ]
@@ -5186,12 +5226,22 @@
     "type": "import_declaration",
     "named": true,
     "fields": {
+      "alias": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
       "module": {
         "multiple": false,
         "required": true,
         "types": [
           {
-            "type": "identifier",
+            "type": "qualified_identifier",
             "named": true
           }
         ]
@@ -5278,6 +5328,16 @@
         "types": [
           {
             "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "visibility": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "visibility_modifier",
             "named": true
           }
         ]
@@ -6132,6 +6192,11 @@
     }
   },
   {
+    "type": "module_header",
+    "named": true,
+    "fields": {}
+  },
+  {
     "type": "motive_lambda_expression",
     "named": true,
     "fields": {
@@ -6602,6 +6667,16 @@
             "named": true
           }
         ]
+      },
+      "visibility": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "visibility_modifier",
+            "named": true
+          }
+        ]
       }
     }
   },
@@ -6707,6 +6782,16 @@
         "types": [
           {
             "type": "qualified_identifier",
+            "named": true
+          }
+        ]
+      },
+      "visibility": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "visibility_modifier",
             "named": true
           }
         ]
@@ -7194,6 +7279,16 @@
             "named": true
           }
         ]
+      },
+      "visibility": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "visibility_modifier",
+            "named": true
+          }
+        ]
       }
     },
     "children": {
@@ -7282,6 +7377,10 @@
       "types": [
         {
           "type": "_item",
+          "named": true
+        },
+        {
+          "type": "module_header",
           "named": true
         }
       ]
@@ -7631,6 +7730,16 @@
             "named": true
           }
         ]
+      },
+      "visibility": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "visibility_modifier",
+            "named": true
+          }
+        ]
       }
     },
     "children": {
@@ -7905,6 +8014,16 @@
             "named": true
           }
         ]
+      },
+      "visibility": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "visibility_modifier",
+            "named": true
+          }
+        ]
       }
     },
     "children": {
@@ -7989,6 +8108,11 @@
         ]
       }
     }
+  },
+  {
+    "type": "visibility_modifier",
+    "named": true,
+    "fields": {}
   },
   {
     "type": "while_statement",
@@ -8764,6 +8888,10 @@
     "named": false
   },
   {
+    "type": "csimp",
+    "named": false
+  },
+  {
     "type": "datarepr",
     "named": false
   },
@@ -8900,6 +9028,10 @@
     "named": false
   },
   {
+    "type": "module",
+    "named": false
+  },
+  {
     "type": "move",
     "named": false
   },
@@ -8924,11 +9056,19 @@
     "named": false
   },
   {
+    "type": "pkg",
+    "named": false
+  },
+  {
     "type": "postfix",
     "named": false
   },
   {
     "type": "prefix",
+    "named": false
+  },
+  {
+    "type": "priv",
     "named": false
   },
   {
@@ -8966,6 +9106,10 @@
   {
     "type": "shift_right",
     "named": true
+  },
+  {
+    "type": "spec",
+    "named": false
   },
   {
     "type": "split",

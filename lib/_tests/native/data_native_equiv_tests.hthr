@@ -1,0 +1,323 @@
+// Equivalence & smoke tests linking the certified native `owned fn` kernels in
+// `lib/native/data/{eytzinger_native,sparse_native,swiss_native}.hthr` to the
+// verified standard-library modules `lib/std/data/{eytzinger,sparse_set,swiss_table}.hthr`.
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import owned;
+import eytzinger;
+import sparse_set;
+import swiss_table;
+import fenwick;
+import bit_tree;
+import indexed_heap;
+import static_btree;
+import eytzinger_native;
+import sparse_native;
+import swiss_native;
+import fenwick_native;
+import bit_tree_native;
+import robin_hood_native;
+import indexed_heap_native;
+import segtree_native;
+import static_btree_native;
+import slot_map_native;
+import ring_buffer_native;
+
+// ---------------------------------------------------------------------------
+// 1. SparseSet: exact definitional identity with `lib/std/data/sparse_set.hthr`
+
+theorem sparse_has_native_eq(dense, sparse: List<u64>, n, x: u64):
+    sparse_native::sparse_has(dense, sparse, n, x) = sparse_set::sparse_has(dense, sparse, n, x) {
+    refl
+}
+
+theorem sparse_insert_smoke_eq():
+    sparse_native::sparse_insert([99, 88, 77, 66], [55, 44, 33, 22], 0, 2).dense =
+        sparse_set::sparse_insert([99, 88, 77, 66], [55, 44, 33, 22], 0, 2).dense ∧
+    sparse_native::sparse_insert([99, 88, 77, 66], [55, 44, 33, 22], 0, 2).sparse =
+        sparse_set::sparse_insert([99, 88, 77, 66], [55, 44, 33, 22], 0, 2).sparse ∧
+    sparse_native::sparse_insert([99, 88, 77, 66], [55, 44, 33, 22], 0, 2).value =
+        sparse_set::sparse_insert([99, 88, 77, 66], [55, 44, 33, 22], 0, 2).value {
+    And(refl, And(refl, refl))
+}
+
+theorem sparse_remove_smoke_eq():
+    sparse_native::sparse_remove([2, 1, 77, 66], [55, 1, 0, 22], 2, 2).dense =
+        sparse_set::sparse_remove([2, 1, 77, 66], [55, 1, 0, 22], 2, 2).dense ∧
+    sparse_native::sparse_remove([2, 1, 77, 66], [55, 1, 0, 22], 2, 2).sparse =
+        sparse_set::sparse_remove([2, 1, 77, 66], [55, 1, 0, 22], 2, 2).sparse ∧
+    sparse_native::sparse_remove([2, 1, 77, 66], [55, 1, 0, 22], 2, 2).value =
+        sparse_set::sparse_remove([2, 1, 77, 66], [55, 1, 0, 22], 2, 2).value {
+    And(refl, And(refl, refl))
+}
+
+// ---------------------------------------------------------------------------
+// 2. Eytzinger: concrete & layout agreement with `lib/std/data/eytzinger.hthr`
+
+fn eytz7_buf() → List<u64> {
+    [0, 40, 20, 60, 10, 30, 50, 70]
+}
+
+theorem eytz_native_lb_empty():
+    eytzinger_native::eytzinger_lower_bound([], 10) = eytzinger::eytzinger_lower_bound([], 10) { refl }
+
+theorem eytz_native_lb_singleton():
+    eytzinger_native::eytzinger_lower_bound([0, 42], 42) = eytzinger::eytzinger_lower_bound([0, 42], 42) { refl }
+
+theorem eytz_native_lb_hit():
+    eytzinger_native::eytzinger_lower_bound(eytz7_buf(), 30) = eytzinger::eytzinger_lower_bound(eytz7_buf(), 30) { refl }
+
+theorem eytz_native_lb_gap():
+    eytzinger_native::eytzinger_lower_bound(eytz7_buf(), 35) = eytzinger::eytzinger_lower_bound(eytz7_buf(), 35) { refl }
+
+theorem eytz_native_lb_above():
+    eytzinger_native::eytzinger_lower_bound(eytz7_buf(), 99) = eytzinger::eytzinger_lower_bound(eytz7_buf(), 99) { refl }
+
+theorem eytz_native_has_hit():
+    eytzinger_native::eytzinger_has(eytz7_buf(), 50) = eytzinger::eytzinger_has(eytz7_buf(), 50) { refl }
+
+theorem eytz_native_has_miss():
+    eytzinger_native::eytzinger_has(eytz7_buf(), 55) = eytzinger::eytzinger_has(eytz7_buf(), 55) { refl }
+
+// ---------------------------------------------------------------------------
+// 3. SwissTable: flat interleaved `[k0, v0, ...]` agreement with `swiss_table.hthr`
+
+theorem swiss_flat_set_ctrl_byte_eq(w, lane, tag: u64):
+    swiss_native::swiss_flat_set_ctrl_byte(w, lane, tag) = swiss_table::owned_set_ctrl_byte(w, lane, tag) {
+    refl
+}
+
+fn swiss_flat_empty_ctrl() → List<u64> { [0x8080808080808080] }
+fn swiss_flat_empty_kv() → List<u64> { [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }
+
+fn swiss_flat_smoke_codes() → List<u64> {
+    let r1 = swiss_native::swiss_flat_insert(swiss_flat_empty_ctrl(), swiss_flat_empty_kv(), 8, 42, 777);
+    let r2 = swiss_native::swiss_flat_insert(r1.ctrl, r1.kv, 7, 99, 888);
+    let g1 = swiss_native::swiss_flat_get_or(r2.ctrl, r2.kv, 42, 0);
+    let g2 = swiss_native::swiss_flat_get_or(r2.ctrl, r2.kv, 99, 0);
+    let g3 = swiss_native::swiss_flat_get_or(r2.ctrl, r2.kv, 123, 555);
+    let d1 = swiss_native::swiss_flat_remove(r2.ctrl, r2.kv, 42);
+    let g4 = swiss_native::swiss_flat_get_or(d1.after, r2.kv, 42, 555);
+    let g5 = swiss_native::swiss_flat_get_or(d1.after, r2.kv, 99, 0);
+    [r1.value, r2.value, g1, g2, g3, d1.value, g4, g5]
+}
+
+theorem swiss_flat_insert_get_remove_smoke():
+    swiss_flat_smoke_codes() = [2, 2, 777, 888, 555, 2, 555, 888] {
+    refl
+}
+
+// ---------------------------------------------------------------------------
+// 4. FenwickTree: concrete agreement with `lib/std/data/fenwick.hthr`
+
+fn fenwick8_native_buf() → List<u64> {
+    let t0: List<u64> = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let r1 = fenwick_native::fenwick_add(t0, 1, 3);
+    let r2 = fenwick_native::fenwick_add(r1.after, 2, 1);
+    let r3 = fenwick_native::fenwick_add(r2.after, 3, 4);
+    let r4 = fenwick_native::fenwick_add(r3.after, 5, 5);
+    let r5 = fenwick_native::fenwick_add(r4.after, 8, 9);
+    r5.after
+}
+
+fn fenwick8_std_model() → FenwickTree {
+    FenwickTree::new(8).add(0, 3).add(1, 1).add(2, 4).add(4, 5).add(7, 9)
+}
+
+theorem fenwick_native_prefix_sum_eq_std():
+    fenwick_native::fenwick_prefix_sum(fenwick8_native_buf(), 0).toNat() = fenwick8_std_model().prefix_sum(0) ∧
+    fenwick_native::fenwick_prefix_sum(fenwick8_native_buf(), 3).toNat() = fenwick8_std_model().prefix_sum(3) ∧
+    fenwick_native::fenwick_prefix_sum(fenwick8_native_buf(), 5).toNat() = fenwick8_std_model().prefix_sum(5) ∧
+    fenwick_native::fenwick_prefix_sum(fenwick8_native_buf(), 8).toNat() = fenwick8_std_model().prefix_sum(8) {
+    And(refl, And(refl, And(refl, refl)))
+}
+
+fn fenwick_native_lb_results() → List<u64> {
+    [
+        fenwick_native::fenwick_lower_bound(fenwick8_native_buf(), 0),
+        fenwick_native::fenwick_lower_bound(fenwick8_native_buf(), 1),
+        fenwick_native::fenwick_lower_bound(fenwick8_native_buf(), 4),
+        fenwick_native::fenwick_lower_bound(fenwick8_native_buf(), 9),
+        fenwick_native::fenwick_lower_bound(fenwick8_native_buf(), 22),
+        fenwick_native::fenwick_lower_bound(fenwick8_native_buf(), 23),
+    ]
+}
+
+theorem fenwick_native_lower_bound_smoke():
+    fenwick_native_lb_results() = [0, 1, 2, 5, 8, 9] {
+    refl
+}
+
+// ---------------------------------------------------------------------------
+// 5. BitTree: concrete agreement with `lib/std/data/bit_tree.hthr`
+
+fn bittree_zero_buf() → List<u64> {
+    List::replicate((0: u64), 65)
+}
+
+fn bittree_native_buf() → List<u64> {
+    let r1 = bit_tree_native::bittree_insert(bittree_zero_buf(), 5);
+    let r2 = bit_tree_native::bittree_insert(r1.after, 64);
+    let r3 = bit_tree_native::bittree_insert(r2.after, 130);
+    let r4 = bit_tree_native::bittree_insert(r3.after, 4095);
+    let r5 = bit_tree_native::bittree_remove(r4.after, 64);
+    r5.after
+}
+
+fn bittree_std_model() → BitTree {
+    BitTree::empty().insert(5).insert(64).insert(130).insert(4095).remove(64)
+}
+
+theorem bittree_native_next_prev_eq_std():
+    bit_tree_native::bittree_next_ge(bittree_native_buf(), 0) = 5 ∧
+    bit_tree_native::bittree_next_ge(bittree_native_buf(), 6) = 130 ∧
+    bit_tree_native::bittree_next_ge(bittree_native_buf(), 131) = 4095 ∧
+    bit_tree_native::bittree_prev_le(bittree_native_buf(), 4095) = 4095 ∧
+    bit_tree_native::bittree_prev_le(bittree_native_buf(), 129) = 5 ∧
+    bit_tree_native::bittree_prev_le(bittree_native_buf(), 4) = 4096 ∧
+    bittree_std_model().next_ge(6) = Some(130) ∧
+    bittree_std_model().prev_le(129) = Some(5) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl)))))))
+}
+
+// ---------------------------------------------------------------------------
+// 6. RobinHoodMap: concrete insert / overwrite / remove / early-exit smoke
+
+fn rh_smoke_results() → List<u64> {
+    let m0: List<u64> = List::replicate((0: u64), 8);
+    let kv0: List<u64> = List::replicate((0: u64), 16);
+    let r1 = robin_hood_native::rh_insert(m0, kv0, 0, 10, 100);
+    let r2 = robin_hood_native::rh_insert(r1.meta, r1.kv, r1.value, 20, 200);
+    let r3 = robin_hood_native::rh_insert(r2.meta, r2.kv, r2.value, 30, 300);
+    let r4 = robin_hood_native::rh_insert(r3.meta, r3.kv, r3.value, 20, 222);
+    let g1 = robin_hood_native::rh_get_or(r4.meta, r4.kv, 20, 999);
+    let g2 = robin_hood_native::rh_get_or(r4.meta, r4.kv, 99, 999);
+    let d1 = robin_hood_native::rh_remove(r4.meta, r4.kv, r4.value, 20);
+    let g3 = robin_hood_native::rh_get_or(d1.meta, d1.kv, 20, 999);
+    let g4 = robin_hood_native::rh_get_or(d1.meta, d1.kv, 30, 999);
+    [r1.value, r2.value, r3.value, r4.value, g1, g2, d1.value, g3, g4]
+}
+
+theorem rh_native_smoke():
+    rh_smoke_results() = [1, 2, 3, 3, 222, 999, 2, 999, 300] {
+    refl
+}
+
+// ---------------------------------------------------------------------------
+// 7. IndexedMinHeap: concrete Dijkstra trace agreement with `indexed_heap.hthr`
+
+fn iheap_native_trace() → List<u64> {
+    let b0: List<u64> = [0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 4];
+    let r1 = indexed_heap_native::iheap_insert(b0, 4, 0, 0, 50);
+    let r2 = indexed_heap_native::iheap_insert(r1.after, 4, r1.value, 1, 20);
+    let r3 = indexed_heap_native::iheap_insert(r2.after, 4, r2.value, 2, 30);
+    let r4 = indexed_heap_native::iheap_decrease_key(r3.after, 4, r3.value, 0, 10);
+    let k1 = r4.after.nth(0).unwrap_or(99);
+    let p1 = r4.after.nth(4).unwrap_or(99);
+    let r5 = indexed_heap_native::iheap_pop_min(r4.after, 4, r3.value);
+    let k2 = r5.after.nth(0).unwrap_or(99);
+    let p2 = r5.after.nth(4).unwrap_or(99);
+    [r3.value, r4.value, k1, p1, r5.value, k2, p2]
+}
+
+theorem iheap_native_trace_eq_std():
+    iheap_native_trace() = [3, 1, 0, 10, 2, 1, 20] ∧
+    IndexedMinHeap::new(4).insert(0, 50).insert(1, 20).insert(2, 30).decrease_key(0, 10).peek_min_entry() = Pair(0, 10) {
+    And(refl, refl)
+}
+
+// ---------------------------------------------------------------------------
+// 8. Iterative flat 2n SegTree: sum & min smoke checks
+
+fn segtree_native_smoke_vals() → List<u64> {
+    let s0: List<u64> = List::replicate((0: u64), 10);
+    let s1 = segtree_native::segtree_sum_set(s0, 0, 10);
+    let s2 = segtree_native::segtree_sum_set(s1.after, 1, 20);
+    let s3 = segtree_native::segtree_sum_set(s2.after, 2, 30);
+    let s4 = segtree_native::segtree_sum_set(s3.after, 3, 40);
+    let s5 = segtree_native::segtree_sum_set(s4.after, 4, 50);
+    let m0: List<u64> = List::replicate((0xFFFFFFFFFFFFFFFF: u64), 10);
+    let m1 = segtree_native::segtree_min_set(m0, 0, 40);
+    let m2 = segtree_native::segtree_min_set(m1.after, 1, 15);
+    let m3 = segtree_native::segtree_min_set(m2.after, 2, 35);
+    let m4 = segtree_native::segtree_min_set(m3.after, 3, 5);
+    let m5 = segtree_native::segtree_min_set(m4.after, 4, 25);
+    [
+        segtree_native::segtree_sum_query(s5.after, 0, 5),
+        segtree_native::segtree_sum_query(s5.after, 1, 4),
+        segtree_native::segtree_sum_query(s5.after, 3, 3),
+        segtree_native::segtree_min_query(m5.after, 0, 5),
+        segtree_native::segtree_min_query(m5.after, 0, 3),
+        segtree_native::segtree_min_query(m5.after, 2, 5),
+    ]
+}
+
+theorem segtree_native_smoke():
+    segtree_native_smoke_vals() = [150, 90, 0, 5, 15, 5] {
+    refl
+}
+
+// ---------------------------------------------------------------------------
+// 9. Implicit Static B-Tree (B = 8): exact agreement with `static_btree.hthr`
+
+fn stree8_buf() → List<u64> {
+    [10, 20, 30, 40, 50, 60, 70, 80]
+}
+
+theorem stree_native_eq_std_smoke():
+    static_btree_native::stree_lower_bound(stree8_buf(), 0) = static_btree::stree_lower_bound(stree8_buf(), 0) ∧
+    static_btree_native::stree_lower_bound(stree8_buf(), 35) = static_btree::stree_lower_bound(stree8_buf(), 35) ∧
+    static_btree_native::stree_lower_bound(stree8_buf(), 80) = static_btree::stree_lower_bound(stree8_buf(), 80) ∧
+    static_btree_native::stree_lower_bound(stree8_buf(), 99) = static_btree::stree_lower_bound(stree8_buf(), 99) ∧
+    static_btree_native::stree_has(stree8_buf(), 50) = static_btree::stree_has(stree8_buf(), 50) ∧
+    static_btree_native::stree_has(stree8_buf(), 55) = static_btree::stree_has(stree8_buf(), 55) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, refl)))))
+}
+
+// ---------------------------------------------------------------------------
+// 10. Generational ABA-Safe SlotMap: insert / get / remove / ABA rejection
+
+fn slotmap_native_smoke_vals() → List<u64> {
+    let b0: List<u64> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 4];
+    let r1 = slot_map_native::slotmap_insert(b0, 4, 111);
+    let r2 = slot_map_native::slotmap_insert(r1.after, 4, 222);
+    let g1 = slot_map_native::slotmap_get_or(r2.after, 4, r1.value, 999);
+    let d1 = slot_map_native::slotmap_remove(r2.after, 4, r1.value);
+    let g_stale = slot_map_native::slotmap_get_or(d1.after, 4, r1.value, 999);
+    let r3 = slot_map_native::slotmap_insert(d1.after, 4, 333);
+    let g_aba = slot_map_native::slotmap_get_or(r3.after, 4, r1.value, 999);
+    let g_new = slot_map_native::slotmap_get_or(r3.after, 4, r3.value, 999);
+    [g1, d1.value, g_stale, g_aba, g_new]
+}
+
+theorem slotmap_native_smoke():
+    slotmap_native_smoke_vals() = [111, 1, 999, 999, 333] {
+    refl
+}
+
+// ---------------------------------------------------------------------------
+// 11. Power-of-two circular RingBuffer: push / wrap-around / pop / peek
+
+fn ring_native_smoke_vals() → List<u64> {
+    let b0: List<u64> = [0, 0, 0, 0, 0, 0];
+    let p1 = ring_buffer_native::ring_push(b0, 4, 10);
+    let p2 = ring_buffer_native::ring_push(p1.after, 4, 20);
+    let p3 = ring_buffer_native::ring_push(p2.after, 4, 30);
+    let pop1 = ring_buffer_native::ring_pop_or(p3.after, 4, 999);
+    let p4 = ring_buffer_native::ring_push(pop1.after, 4, 40);
+    let p5 = ring_buffer_native::ring_push(p4.after, 4, 50);
+    let full = ring_buffer_native::ring_push(p5.after, 4, 60);
+    let pk0 = ring_buffer_native::ring_peek_or(full.after, 4, 0, 999);
+    let pk3 = ring_buffer_native::ring_peek_or(full.after, 4, 3, 999);
+    [pop1.value, full.value, pk0, pk3]
+}
+
+theorem ring_native_smoke():
+    ring_native_smoke_vals() = [10, 0, 20, 50] {
+    refl
+}

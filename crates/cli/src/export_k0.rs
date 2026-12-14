@@ -1324,6 +1324,35 @@ fn assemble_prog_numbers(nums: &[u64]) -> Result<Vec<u8>, String> {
                             let s = take_u8(&mut i)?;
                             out.extend_from_slice(&[0xf3, rex_w(s, d), 0x0f, op, modrm(3, d, s)]);
                         }
+                        33 => {
+                            let d = take_u8(&mut i)?;
+                            let s = take_u8(&mut i)?;
+                            // 89 /r to itself is reserved for MovSelf32.
+                            out.extend_from_slice(&[rex_w(d, s) & !8, if d == s { 0x8b } else { 0x89 }, modrm(3, s, d)]);
+                        }
+                        30 => {
+                            let d = take_u8(&mut i)?;
+                            out.extend_from_slice(&[rex_w(d, 2), 0xf7, modrm(3, 2, d)]);
+                        }
+                        31 | 32 => {
+                            let digit = take_u8(&mut i)?;
+                            if !matches!(digit, 1 | 4 | 6) { return Err("invalid logical operation".to_string()); }
+                            let d = take_u8(&mut i)?;
+                            out.extend_from_slice(&[rex_w(d, digit), if tag == 31 { 0x83 } else { 0x81 }, modrm(3, digit, d)]);
+                            if tag == 31 { out.push(take_u8(&mut i)?); }
+                            else { out.extend_from_slice(&(take(&mut i)? as u32).to_le_bytes()); }
+                        }
+                        29 => {
+                            let d = take_u8(&mut i)?;
+                            let base = take_u8(&mut i)?;
+                            let index = take_u8(&mut i)?;
+                            let shift = take_u8(&mut i)?;
+                            if d >= 16 || base >= 16 || base & 7 == 5 || index >= 16 || shift > 3 {
+                                return Err("invalid LEA operand".to_string());
+                            }
+                            let rex = rex_w(base, d) | ((index >> 3) << 1);
+                            out.extend_from_slice(&[rex, 0x8d, modrm(0, d, 4), modrm(shift, index, base)]);
+                        }
                         28 => {
                             // Cmov(cc, d, s): REX.W 0F 40+cc /r
                             let cc = take_u8(&mut i)?;

@@ -191,16 +191,18 @@ theorem label_target(k: Nat): (p, q: Prog) → (n: Nat) → (item: Asm) → p.na
     }
 }
 
-// Every jump lands on its target, the labels those of the whole program: a
-// conditional jump ahead of it, a JMP or a call ahead of it or behind it.
+// Every jump lands on its target, ahead or behind. Labels refer
+// to the whole program.
 fn item_lands(labels: Nat → Nat, here: Nat, item: Asm) → Bool {
     match item {
-        Jcc(cc, target) => asm_item_lands(labels, here, 6, Jcc(cc, target), labels(target)),
+        Jcc(cc, target) => asm_item_lands(labels, here, 6, Jcc(cc, target), labels(target)) ||
+            asm_item_lands_back(labels, here, 6, Jcc(cc, target), labels(target)),
         Jmp(target) => asm_item_lands(labels, here, 5, Jmp(target), labels(target)) ||
             asm_item_lands_back(labels, here, 5, Jmp(target), labels(target)),
         CallTo(target) => asm_item_lands(labels, here, 5, CallTo(target), labels(target)) ||
             asm_item_lands_back(labels, here, 5, CallTo(target), labels(target)),
-        JccShort(cc, target) => asm_short_lands(labels, here, JccShort(cc, target), labels(target)),
+        JccShort(cc, target) => asm_short_lands(labels, here, JccShort(cc, target), labels(target)) ||
+            asm_short_lands_back(labels, here, JccShort(cc, target), labels(target)),
         JmpShort(target) => asm_short_lands(labels, here, JmpShort(target), labels(target)) ||
             asm_short_lands_back(labels, here, JmpShort(target), labels(target)),
         _ => True,
@@ -211,36 +213,24 @@ fn jumps_land_in(labels: Nat → Nat, p: Prog) → Bool {
 }
 fn Prog::jumps_land(self p: Prog) → Bool { jumps_land_in(asm_labels(p), p) }
 
-theorem jcc_lands(labels: Nat → Nat, k: Nat): (p, before: Prog) → (name: Nat) → (cc: ConditionCode) → (target: Nat) →
-    jumps_land_in(labels, p).IsTrue() → asm_back(p, k) = At(before, name, Jcc(cc, target)) →
-    JumpsForward(prog_len(before), 6, asm_jump_of(labels, prog_len(before), Jcc(cc, target)), labels(target)) {
-    match k {
-        Zero => λ p before name cc target lands at => {
-            let here = Bool::is_true_and(item_lands(labels, prog_len(before), Jcc(cc, target)), jumps_land_in(labels, before),
-                j(at, λ x _ => jumps_land_in(labels, x).IsTrue(), lands));
-            asm_lands_forward(prog_len(before), 6, asm_jump_of(labels, prog_len(before), Jcc(cc, target)), labels(target),
-                eq_true_of_is_true(item_lands(labels, prog_len(before), Jcc(cc, target)), here.left))
-        },
-        Succ(i) => λ p => match p {
-            Start => λ before name cc target _ no => absurd(no),
-            At(earlier, _, item) => λ before name cc target lands at =>
-                jcc_lands(labels, i, earlier, before, name, cc, target,
-                    Bool::is_true_and(item_lands(labels, prog_len(earlier), item), jumps_land_in(labels, earlier), lands).right, at),
-        },
+// A near conditional branch is six bytes. JMP and CALL use five.
+fn RelativeLands(from, size: Nat, displacement: BitVec(32), to: Nat) → Type {
+    JumpsForward(from, size, displacement, to) ∨ JumpsBack(from, size, displacement, to)
+}
+
+theorem relative_lands_target(origin: BitVec(64), from, size: Nat, displacement: BitVec(32), to: Nat, lands: RelativeLands(from, size, displacement, to)):
+    near_branch_target(next_rip(origin, from), size, displacement) = next_rip(origin, to) {
+    match lands {
+        Inl(ahead) => jumps_forward(origin, from, size, displacement, to, ahead),
+        Inr(behind) => jumps_back(origin, from, size, displacement, to, behind),
     }
 }
 
-// A near JMP or CALL (five bytes) lands on `to`, ahead or behind.
-fn NearLands(from: Nat, displacement: BitVec(32), to: Nat) → Type {
-    JumpsForward(from, 5, displacement, to) ∨ JumpsBack(from, 5, displacement, to)
-}
+fn NearLands(from: Nat, displacement: BitVec(32), to: Nat) → Type { RelativeLands(from, 5, displacement, to) }
 
 theorem near_lands_target(origin: BitVec(64), from: Nat, displacement: BitVec(32), to: Nat, lands: NearLands(from, displacement, to)):
     near_branch_target(next_rip(origin, from), 5, displacement) = next_rip(origin, to) {
-    match lands {
-        Inl(ahead) => jumps_forward(origin, from, 5, displacement, to, ahead),
-        Inr(behind) => jumps_back(origin, from, 5, displacement, to, behind),
-    }
+    relative_lands_target(origin, from, 5, displacement, to, lands)
 }
 
 theorem call_lands(labels: Nat → Nat, k: Nat): (p, before: Prog) → (name: Nat) → (target: Nat) →
@@ -296,15 +286,14 @@ theorem jmp_lands(labels: Nat → Nat, k: Nat): (p, before: Prog) → (name: Nat
 fn jcc_item(short: Bool, cc: ConditionCode, target: Nat) → Asm { match short { False => Jcc(cc, target), True => JccShort(cc, target) } }
 fn jmp_item(short: Bool, target: Nat) → Asm { match short { False => Jmp(target), True => JmpShort(target) } }
 
-// A short JMP lands ahead or behind.
+// A short jump lands ahead or behind.
 fn ShortLands(from: Nat, displacement: BitVec(8), to: Nat) → Type { ShortForward(from, displacement, to) ∨ ShortBack(from, displacement, to) }
 
-// Where a JCC item at `here` goes taken (ahead), and a JMP item (either
-// way), in either form.
+// Where a taken branch or jump lands in either form.
 fn JccLands(labels: Nat → Nat, here: Nat, short: Bool, cc: ConditionCode, target, to: Nat) → Type {
     match short {
-        False => JumpsForward(here, 6, asm_jump_of(labels, here, Jcc(cc, target)), to),
-        True => ShortForward(here, asm_short_of(labels, here, JccShort(cc, target)), to),
+        False => RelativeLands(here, 6, asm_jump_of(labels, here, Jcc(cc, target)), to),
+        True => ShortLands(here, asm_short_of(labels, here, JccShort(cc, target)), to),
     }
 }
 fn JmpLands(labels: Nat → Nat, here: Nat, short: Bool, target, to: Nat) → Type {
@@ -333,14 +322,35 @@ theorem jcc_item_lands(labels: Nat → Nat, k: Nat, p, before: Prog, name: Nat, 
     lands: jumps_land_in(labels, p).IsTrue(), at: asm_back(p, k) = At(before, name, jcc_item(short, cc, target))):
     JccLands(labels, prog_len(before), short, cc, target, labels(target)) {
     let checked = item_lands_at(labels, k, p, before, name, jcc_item(short, cc, target), lands, at);
-    (match short as λ b => item_lands(labels, prog_len(before), jcc_item(b, cc, target)).IsTrue() →
-        JccLands(labels, prog_len(before), b, cc, target, labels(target)) {
-        False => λ here => asm_lands_forward(prog_len(before), 6, asm_jump_of(labels, prog_len(before), Jcc(cc, target)), labels(target),
-            eq_true_of_is_true(asm_item_lands(labels, prog_len(before), 6, Jcc(cc, target), labels(target)), here)),
-        True => λ here => short_lands_forward(prog_len(before), asm_short_of(labels, prog_len(before), JccShort(cc, target)), labels(target),
-            eq_true_of_is_true(asm_short_lands(labels, prog_len(before), JccShort(cc, target), labels(target)), here)),
+    let here = prog_len(before);
+    (match short as λ b => item_lands(labels, here, jcc_item(b, cc, target)).IsTrue() → JccLands(labels, here, b, cc, target, labels(target)) {
+        False => λ ok => {
+            let ahead = asm_item_lands(labels, here, 6, Jcc(cc, target), labels(target));
+            let behind = asm_item_lands_back(labels, here, 6, Jcc(cc, target), labels(target));
+            let displacement = asm_jump_of(labels, here, Jcc(cc, target));
+            match ahead.is_true_or(behind, ok) {
+                Inl(yes) => Inl(asm_lands_forward(here, 6, displacement, labels(target), eq_true_of_is_true(ahead, yes))),
+                Inr(yes) => Inr(asm_lands_back(here, 6, displacement, labels(target), eq_true_of_is_true(behind, yes))),
+            }
+        },
+        True => λ ok => {
+            let ahead = asm_short_lands(labels, here, JccShort(cc, target), labels(target));
+            let behind = asm_short_lands_back(labels, here, JccShort(cc, target), labels(target));
+            let displacement = asm_short_of(labels, here, JccShort(cc, target));
+            match ahead.is_true_or(behind, ok) {
+                Inl(yes) => Inl(short_lands_forward(here, displacement, labels(target), eq_true_of_is_true(ahead, yes))),
+                Inr(yes) => Inr(short_lands_back(here, displacement, labels(target), eq_true_of_is_true(behind, yes))),
+            }
+        },
     })(checked)
 }
+
+theorem jcc_lands(labels: Nat → Nat, k: Nat, p, before: Prog, name: Nat, cc: ConditionCode, target: Nat,
+    lands: jumps_land_in(labels, p).IsTrue(), at: asm_back(p, k) = At(before, name, Jcc(cc, target))):
+    RelativeLands(prog_len(before), 6, asm_jump_of(labels, prog_len(before), Jcc(cc, target)), labels(target)) {
+    jcc_item_lands(labels, k, p, before, name, False, cc, target, lands, at)
+}
+
 theorem jmp_item_lands(labels: Nat → Nat, k: Nat, p, before: Prog, name: Nat, short: Bool, target: Nat,
     lands: jumps_land_in(labels, p).IsTrue(), at: asm_back(p, k) = At(before, name, jmp_item(short, target))):
     JmpLands(labels, prog_len(before), short, target, labels(target)) {
@@ -805,7 +815,7 @@ theorem Site::jcc_item_steps<M>(self site: Site<M>, fits: FillsFit(site.program,
              ⟨λ no => trans(near_if_not_taken_rip(cc, displacement, u, no), site.rip_after_of(u, here, 6, u_rip)),
               λ yes => trans(near_if_taken_rip(cc, displacement, u, yes),
                 trans(cong_fn<BitVec(64), BitVec(64)>(λ address => near_branch_target(address, 6, displacement), u_rip),
-                    jumps_forward(site.origin, here, 6, displacement, to, lands)))⟩⟩
+                    relative_lands_target(site.origin, here, 6, displacement, to, lands)))⟩⟩
         },
         True => λ at lands => {
             let displacement = asm_short_of(labels, here, JccShort(cc, target));
@@ -816,7 +826,10 @@ theorem Site::jcc_item_steps<M>(self site: Site<M>, fits: FillsFit(site.program,
              ⟨λ no => trans(short_if_not_taken_rip(cc, displacement, u, no), site.rip_after_of(u, here, 2, u_rip)),
               λ yes => trans(short_if_taken_rip(cc, displacement, u, yes),
                 trans(cong_fn<BitVec(64), BitVec(64)>(λ address => short_branch_target(address, displacement), u_rip),
-                    short_jumps_forward(site.origin, here, displacement, to, lands)))⟩⟩
+                    match lands {
+                        Inl(ahead) => short_jumps_forward(site.origin, here, displacement, to, ahead),
+                        Inr(behind) => short_jumps_back(site.origin, here, displacement, to, behind),
+                    }))⟩⟩
         },
     })(at, lands)
 }
@@ -938,7 +951,7 @@ theorem Site::runs_branch_on<M>(self site: Site<M>, fits: FillsFit(site.program,
     test_k: Nat, test_at: asm_back(site.program, test_k) = start.tested(test),
     branch_k: Nat, branch_at: asm_back(site.program, branch_k) = start.branched(test, else_name),
     jump_k: Nat, jump_at: asm_back(site.program, jump_k) = At(yes_end, 0, Jmp(join_name)),
-    else_lands: JumpsForward(prog_len(start.tested(test)), 6,
+    else_lands: RelativeLands(prog_len(start.tested(test)), 6,
         asm_jump_of(asm_labels(site.program), prog_len(start.tested(test)), Jcc(test.cc(), else_name)), prog_len(yes_end) + 5),
     join_lands: NearLands(prog_len(yes_end), asm_jump_of(asm_labels(site.program), prog_len(yes_end), Jmp(join_name)),
         prog_len(no_end)),
@@ -987,7 +1000,7 @@ theorem Site::runs_branch_on<M>(self site: Site<M>, fits: FillsFit(site.program,
                 let v_rip: (v.rip = next_rip(site.origin, prog_len(yes_end) + 5)) =
                     trans(near_if_taken_rip(test.cc(), displacement, u, trans(stepped.right, nonzero)),
                         trans(cong_fn<BitVec(64), BitVec(64)>(λ address => near_branch_target(address, 6, displacement), u_rip),
-                            jumps_forward(site.origin, prog_len(tested), 6, displacement, prog_len(yes_end) + 5, else_lands)));
+                            relative_lands_target(site.origin, prog_len(tested), 6, displacement, prog_len(yes_end) + 5, else_lands)));
                 site.reaches_after(s, v, prog_len(no_end), post, entry, refl, no(v, v_rip, resident, kept(True, nonzero)))
             },
         }
@@ -1001,7 +1014,7 @@ theorem Site::runs_branch<M>(self site: Site<M>, fits: FillsFit(site.program, no
     test_k: Nat, test_at: asm_back(site.program, test_k) = start.test_label(register),
     branch_k: Nat, branch_at: asm_back(site.program, branch_k) = start.branch_label(register, else_name),
     jump_k: Nat, jump_at: asm_back(site.program, jump_k) = At(yes_end, 0, Jmp(join_name)),
-    else_lands: JumpsForward(prog_len(start.test_label(register)), 6,
+    else_lands: RelativeLands(prog_len(start.test_label(register)), 6,
         asm_jump_of(asm_labels(site.program), prog_len(start.test_label(register)), Jcc(E, else_name)), prog_len(yes_end) + 5),
     join_lands: NearLands(prog_len(yes_end), asm_jump_of(asm_labels(site.program), prog_len(yes_end), Jmp(join_name)),
         prog_len(no_end)),

@@ -281,27 +281,44 @@ convenience with its own failure modes — which argument, when there are two �
 and it would silently move a declaration off the structural route it takes
 today. Residue on the issue, not this round.
 
-## 6. Unfolding equations for a group are residue
+## 6. Unfolding equations for a group (implemented 2026-12-13)
 
-Part A's companions (`f#ext`, `f#irrel`, `f_unfold`) do not extend to a group
-this round, and every group member records the refusal on its `f_unfold` name
-through the existing `unfold_refusals` path, so a citation reports the reason
-and §6 of this document rather than an unknown name. `f` itself checks exactly
-as it would.
+`issues/group-unfolding-equations.md`. Part A's companion pipeline extends
+directly to a mutual `decreases` group via `measure::companions_group`,
+emitting three layers after the group's `f#grp`, `g_i#body`, `f#grp_rec`, and
+`g_i` declarations:
 
-What would be needed, for the record: `g#ext`'s hypothesis becomes N of them
-(one per component, `hg_i : (ȳ_i) → (p) → (q) → g1.<proj_i>(ȳ,p) =
-g2.<proj_i>(ȳ,q)`), and `f#grp_rec`'s bound-irrelevance is no longer one
-statement but a tuple-level equality — `Pair` is a record, so `pair::pair_ext`
-is the shape, applied N-1 times, and the `Succ`/`Succ` case needs all N `#ext`s
-at once.
+| name | statement |
+|---|---|
+| `g_i#ext` | per member `i`: `g_i#body(a, g1, x̄_i, h1) = g_i#body(b, g2, x̄_i, h2)` given `g1 : f#grp(a)`, `g2 : f#grp(b)`, and `N` per-component extensionality hypotheses `__dec_hg_j : (ȳ_j) → (p: Lt(m_j, a)) → (q: Lt(m_j, b)) → g1.<proj_j>(ȳ_j, p) = g2.<proj_j>(ȳ_j, q)` |
+| `f#grp_rec#irrel` | `(z, w: Nat) → pair::Pair<CompEq_0(z, w), pair::Pair<…, CompEq_{N-1}(z, w)>>` where `CompEq_i(z, w)` is `(x̄_i) → (h1: Lt(m_i, z)) → (h2: Lt(m_i, w)) → f#grp_rec(z).<proj_i>(x̄_i, h1) = f#grp_rec(w).<proj_i>(x̄_i, h2)` |
+| `g_i_unfold` | per member `i`: `g_i(x̄_i) = body_i` (also cited as `g_i::unfold`, with qualified sibling names where members are qualified and `#decreasing:` labels stripped) |
 
-The customer does not pay for the deferral. The parser's bodies are outside the
-companion walk's fragment already: `let (lhs, rest) = parse_factor(ts)?` is a
-`let` whose right-hand side holds a recursive call, and the `match rest { … }`
-that follows is a match on a computed scrutinee — both refused by
-`docs/language/recursion/decreases-unfolding-design.md` §3 and its 2026-09-05 amendment. A group
-companion generator would decline `parse_expr` anyway.
+Returning a right-nested `pair::Pair` of the `N` component equalities from
+`f#grp_rec#irrel` avoids both `funext` and `pair::Pair::ext`:
+
+- In the `Zero` / `_` and `Succ(k, ih)` / `Zero` arms, each component closes
+  immediately by `match h1 {}` / `match h2 {}`.
+- In the `Succ(k, ih)` / `Succ(l)` arm, `let ihw = ih(l)` already yields the
+  right-nested tuple of all `N` inductive hypotheses `ihw.<proj_0>, …,
+  ihw.<proj_{N-1}>`, so each component `i` is
+  `λ x̄_i h1 h2 => g_i#ext(k, l, f#grp_rec(k), f#grp_rec(l), ihw.<proj_0>, …, ihw.<proj_{N-1}>, x̄_i, h1, h2)`.
+- Inside `g_i_unfold`, `Respell` rewrites a sibling call `g_j(ȳ)` using
+  `f#grp_rec#irrel(m_i, Succ(m_j[ȳ])).<proj_j>(ȳ, q, nat::Nat::lt_succ_self(m_j[ȳ]))`.
+
+Companions are best-effort and untrusted, gated synchronously inside a
+`session_transaction` with kernel pool width 1:
+
+- If all members succeed, `g_i::ext` is designated and `elab_branch_equations`
+  builds per-arm equations (`g_i::Zero`, `g_i::Succ`, `g_i::Succ::True`, …)
+  from `g_i_unfold`.
+- If any member's body is outside `Respell`'s fragment (for instance, the
+  showcase parser `docs/showcase/calc_parser.hthr` passes recursive calls under
+  a `λ`) or a generated companion is refused by the checker, the transaction
+  rolls back only the companion attempt and records a clear refusal on every
+  member's `g_i_unfold` (naming the offending sibling for other members),
+  leaving the checked group intact. Acceptance tests live in
+  `crates/elab/tests/group_unfolding.rs`.
 
 ## 7. What this round inherits from Part A and does not fix
 

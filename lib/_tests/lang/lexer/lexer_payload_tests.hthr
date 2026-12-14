@@ -1,0 +1,47 @@
+// Whole sources, through scanning and all value readers, including EOF.
+import logic;
+import bool;
+import nat;
+import int;
+import list;
+import pair;
+import bitvec;
+import byte;
+import option;
+import string;
+import utf8;
+import lexer_scan;
+import lexer_tokens;
+import lexer_literal;
+import lexer_number;
+import lexer_payload;
+import lexer_composition;
+
+fn payloads(text: String) → Option<List<Payload>> {
+    lex_values(utf8::encode(text)).map(λ ys => ys.map(λ p => p.snd))
+}
+
+theorem mixed_offsets():
+    lex_values(utf8::encode("·₁₂ + 7")) = Some([
+        Pair(Token(KIND_ARG_SLOT, 0, 8), Payload::Slot(Some(12))),
+        Pair(Token(KIND_PLUS, 9, 10), Payload::Fixed),
+        Pair(Token(KIND_NUM, 11, 12), Payload::Number(NumberLiteral::Whole(7))),
+        Pair(Token(KIND_EOF, 12, 12), Payload::Fixed)]) { refl }
+
+theorem slot_adjacency():
+    payloads("· ·₀ ·12") = Some([Payload::Slot(None), Payload::Slot(Some(0)), Payload::Slot(None),
+        Payload::Number(NumberLiteral::Whole(12)), Payload::Fixed]) { refl }
+
+theorem all_payloads():
+    payloads("a::b ?x ? ·₄ \"x\\n\" 0x1.8p3 // tail") = Some([
+        Payload::Name("a::b"), Payload::Hole(Some("x")), Payload::Hole(None), Payload::Slot(Some(4)),
+        Payload::Quoted(Literal::Text("x\n")), Payload::Number(NumberLiteral::Scaled(24, Int::negOfNat(1), True)),
+        Payload::Fixed]) { refl }
+
+theorem slot_max(): payloads("·₁₈₄₄₆₇₄₄₀₇₃₇₀₉₅₅₁₆₁₅") =
+    Some([Payload::Slot(Some(18446744073709551615)), Payload::Fixed]) { refl }
+theorem slot_over(): payloads("a ·₁₈₄₄₆₇₄₄₀₇₃₇₀₉₅₅₁₆₁₆ b") = None { refl }
+theorem exponent_over(): payloads("a 1e2147483648 b") = None { refl }
+theorem scalar_over(): payloads("a \"\\u{110000}\" b") = None { refl }
+theorem invalid_spelling(): payloads("a 0x") = None { refl }
+theorem empty_input(): payloads("") = Some([Payload::Fixed]) { refl }

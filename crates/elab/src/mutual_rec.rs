@@ -61,61 +61,69 @@ fn candidate(d: &Decl) -> bool {
         && d.kind != DeclKind::Axiom
 }
 
-/// The groups of §6: within each maximal run of consecutive candidate
-/// declarations, the strongly connected components of size > 1 under "calls
-/// by base name" with a member that recurses over a mutual family — its
-/// body one `match` on a parameter whose written type names a member, by
-/// `is_member` — as item indices in declaration order.
-///
-/// Every other cycle is left alone, so its members are elaborated one at a
-/// time and report the forward reference they always did. A run with no
-/// declaration over a member is skipped before its calls are walked.
+/// Mutual structural recursion groups (`docs/inductives/mutual-inductive-design.md` §6,
+/// `docs/language/package-order-independence-design.md` §6): across all
+/// candidate declarations in the container (adjacency is not required), the
+/// strongly connected components of size > 1 under "calls by base name" with a
+/// member that recurses over a mutual family — its body one `match` on a
+/// parameter whose written type names a member, by `is_member` — as item
+/// indices in declaration order.
 pub(crate) fn structural_groups(items: &[Item], is_member: &dyn Fn(&str) -> bool) -> Vec<Vec<usize>> {
+    let mut indices: Vec<usize> = Vec::new();
+    let mut run: Vec<&Decl> = Vec::new();
+    for (idx, it) in items.iter().enumerate() {
+        if let Item::Decl(d) = it
+            && candidate(d)
+        {
+            indices.push(idx);
+            run.push(d);
+        }
+    }
+    if run.len() < 2 {
+        return Vec::new();
+    }
+    let over: Vec<bool> = run
+        .iter()
+        .map(|d| recursive_param_type(d).is_some_and(|(name, ..)| is_member(name)))
+        .collect();
+    if !over.contains(&true) {
+        return Vec::new();
+    }
+    // A call reaches a declaration by its base name or, for a member
+    // declaration (`fn Tm::size`), by its qualified one; a method call
+    // `x.size()` reaches every member declaration named `size`
+    // (issues/mutual-family-member-declarations.md). Both over-approximate,
+    // as §1 allows: an edge only ever groups.
+    let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (a, d) in run.iter().enumerate() {
+        by_name.entry(base_name(&d.name)).or_default().push(a);
+        if base_name(&d.name) != d.name {
+            by_name.entry(d.name.as_str()).or_default().push(a);
+        }
+    }
+    // Map each mutual inductive member name in `items` to its family id so
+    // dot-call edges (`x.size()`) never merge two unrelated families' member
+    // groups (e.g. `Tm::size`/`Args::size` vs `PTm::size`/`PArgs::size` in
+    // `lib/_tests/lang/mutual_member_tests.hthr`).
+    let mut ind_family: HashMap<&str, usize> = HashMap::new();
+    for (fid, grp) in crate::mutual_family::inductive_groups(items).into_iter().enumerate() {
+        for idx in grp {
+            if let Item::Inductive(ind) = &items[idx] {
+                ind_family.insert(ind.name.as_str(), fid);
+            }
+        }
+    }
+    let edges: Vec<Vec<usize>> = run
+        .iter()
+        .map(|d| callees(d, &run, &by_name, &ind_family))
+        .collect();
+    if !edges.iter().enumerate().any(|(a, es)| es.iter().any(|&b| b > a)) {
+        return Vec::new();
+    }
     let mut groups = Vec::new();
-    let mut i = 0;
-    while i < items.len() {
-        let start = i;
-        while i < items.len() && matches!(&items[i], Item::Decl(d) if candidate(d)) {
-            i += 1;
-        }
-        if i == start {
-            i += 1;
-            continue;
-        }
-        let run: Vec<&Decl> = items[start..i]
-            .iter()
-            .map(|it| match it {
-                Item::Decl(d) => d,
-                _ => unreachable!("the run holds declarations only"),
-            })
-            .collect();
-        let over: Vec<bool> = run
-            .iter()
-            .map(|d| recursive_param_type(d).is_some_and(|(name, ..)| is_member(name)))
-            .collect();
-        if !over.contains(&true) {
-            continue;
-        }
-        // A call reaches a declaration by its base name or, for a member
-        // declaration (`fn Tm::size`), by its qualified one; a method call
-        // `x.size()` reaches every member declaration named `size`
-        // (issues/mutual-family-member-declarations.md). Both over-approximate,
-        // as §1 allows: an edge only ever groups.
-        let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
-        for (a, d) in run.iter().enumerate() {
-            by_name.entry(base_name(&d.name)).or_default().push(a);
-            if base_name(&d.name) != d.name {
-                by_name.entry(d.name.as_str()).or_default().push(a);
-            }
-        }
-        let edges: Vec<Vec<usize>> = run.iter().map(|d| callees(d, &run, &by_name)).collect();
-        if !edges.iter().enumerate().any(|(a, es)| es.iter().any(|&b| b > a)) {
-            continue;
-        }
-        for comp in components(&edges) {
-            if comp.len() > 1 && comp.iter().any(|&b| over[b]) {
-                groups.push(comp.into_iter().map(|b| start + b).collect());
-            }
+    for comp in components(&edges) {
+        if comp.len() > 1 && comp.iter().any(|&b| over[b]) {
+            groups.push(comp.into_iter().map(|b| indices[b]).collect());
         }
     }
     groups
@@ -198,8 +206,16 @@ fn ty_exprs(t: &Ty, go: &mut dyn FnMut(&Expr)) {
 /// The run positions `d` calls: heads of applications, by name, and the
 /// member declarations a method call's name can reach, including calls
 /// inside the types its body writes.
-fn callees(d: &Decl, run: &[&Decl], by_name: &HashMap<&str, Vec<usize>>) -> Vec<usize> {
+fn callees(
+    d: &Decl,
+    run: &[&Decl],
+    by_name: &HashMap<&str, Vec<usize>>,
+    ind_family: &HashMap<&str, usize>,
+) -> Vec<usize> {
     let mut out = Vec::new();
+    let d_family = crate::names::split_qual(&d.name)
+        .and_then(|(owner, _)| ind_family.get(owner).copied())
+        .or_else(|| recursive_param_type(d).and_then(|(ty, ..)| ind_family.get(ty).copied()));
     let mut push = |out: &mut Vec<usize>, b: usize| {
         if !out.contains(&b) {
             out.push(b);
@@ -209,6 +225,8 @@ fn callees(d: &Decl, run: &[&Decl], by_name: &HashMap<&str, Vec<usize>>) -> Vec<
         walk_with_types(e, &mut |x| match &x.kind {
             ExprKind::App { head, .. } => {
                 if let Some((n, _)) = named_head(head)
+                    && !d.params.iter().any(|p| p.name == n)
+                    && !d.tyvars.iter().any(|t| t.name == n)
                     && let Some(hits) = by_name.get(n)
                 {
                     for &b in hits {
@@ -218,7 +236,14 @@ fn callees(d: &Decl, run: &[&Decl], by_name: &HashMap<&str, Vec<usize>>) -> Vec<
             }
             ExprKind::Dot { name, args: Some(_), .. } => {
                 for (b, o) in run.iter().enumerate() {
-                    if crate::names::split_qual(&o.name).is_some_and(|(_, base)| base == name) {
+                    if let Some((o_owner, base)) = crate::names::split_qual(&o.name)
+                        && base == name
+                    {
+                        if let (Some(df), Some(&of)) = (d_family, ind_family.get(o_owner))
+                            && df != of
+                        {
+                            continue;
+                        }
                         push(&mut out, b);
                     }
                 }
@@ -828,6 +853,7 @@ impl MutualRec<'_> {
             span,
         };
         Ok(Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind: first.kind,
             is_meta: false,
             is_evidence: false,
@@ -1064,6 +1090,7 @@ fn mot_decl(g: &Group, level: u64) -> Decl {
         span,
     };
     Decl {
+        visibility: heather_syntax::Visibility::Public,
         kind: DeclKind::Fn,
         is_meta: false,
         is_evidence: false,

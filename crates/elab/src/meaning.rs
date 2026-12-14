@@ -279,6 +279,7 @@ fn replace_refl(e: Expr, leaf: &Expr) -> Expr {
 pub(crate) fn meaning_decl(decl: &Decl, proof: Expr) -> Decl {
     let span = decl.span;
     Decl {
+        visibility: heather_syntax::Visibility::Public,
         kind: DeclKind::Theorem,
         is_meta: false,
         is_evidence: false,
@@ -390,7 +391,11 @@ impl MeaningMut<'_> {
         // Gated inline: at a wider pool the proof would be queued, `Ok` would
         // mean only that the statement elaborated, and a refusal would fail
         // the whole module's join. Always rolled back: the `Err` arm carries
-        // the verdict out.
+        // the verdict out. Also suspend active demand recording: this check
+        // runs *after* `decl` has already committed to `CommittedWorld`, so a
+        // parameter or helper lookup here must never record a post-commit
+        // demand restart or false cycle back into `decl`.
+        let saved_demand = self.pass.demand.take();
         let width = self.pass.kernel_pool.swap_width(1);
         let mut verdict = Verdict::Holds;
         let _ = self.session_transaction(|me| -> crate::R<()> {
@@ -405,6 +410,7 @@ impl MeaningMut<'_> {
             Err(ElabError::Elab { msg: String::new(), span })
         });
         self.pass.kernel_pool.swap_width(width);
+        self.pass.demand = saved_demand;
         verdict
     }
 

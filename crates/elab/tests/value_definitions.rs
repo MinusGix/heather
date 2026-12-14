@@ -20,7 +20,7 @@ const MODULES: &[(&str, &str)] = &[
     ("char", include_str!("../../../lib/std/text/char.hthr")),
     ("string", include_str!("../../../lib/std/text/string.hthr")),
     ("tactic", include_str!("../../../lib/std/tactic/tactic.hthr")),
-    ("regex", include_str!("../../../lib/std/text/regex/regex.hthr")),
+    ("regex", include_str!("../../../lib/std/text/regex.hthr")),
 ];
 
 fn elaborator() -> Elaborator {

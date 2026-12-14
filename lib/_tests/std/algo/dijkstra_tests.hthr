@@ -1,0 +1,260 @@
+// Tests for Verified Dijkstra Shortest Paths (`lib/std/algo/dijkstra.hthr`):
+// - Concrete `refl` evaluations on:
+//   1. 5-node diamond/shortcut graph where `IndexedMinHeap::decrease_key` fires
+//      twice (including intermediate frontier inspection showing `10 -> 5` and
+//      `20 -> 11 -> 7` relaxations!)
+//   2. 4-node graph with cycles, self-loops, and zero-weight edges
+//   3. 5-node disconnected graph verifying unreachable vertices return `None`
+//   4. Singleton 1-node graph, empty 0-node graph, and out-of-range sources
+// - Symbolic and concrete theorem instantiations (`dijkstra_sound`,
+//   `dijkstra_optimal`, `dijkstra_complete`, `dijkstra_unreachable`,
+//   `dijkstra_src_zero`, `dijkstra_triangle`, `dijkstra_oob_none`, `WPath`).
+
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import nat_map;
+import indexed_heap;
+import dijkstra;
+
+// ===========================================================================
+// 1. 5-node diamond / shortcut graph (`decrease_key` MUST fire!)
+//
+//    0 --(2)--> 1 --(2)--> 2 --(1)--> 3 --(2)--> 4
+//    |          |                     ^          ^
+//    |          +---------(9)---------|----------+
+//    +---------(10)-------------------+          |
+//    +---------(20)------------------------------+
+//
+// Shortest distances from 0:
+//   0: 0, 1: 2, 2: 4, 3: 5 (beats direct 10!), 4: 7 (beats 20 and 11!).
+
+fn diamond_adj(u: Nat) → List<WEdge> {
+    match u {
+        Zero => [WEdge(1, 2), WEdge(3, 10), WEdge(4, 20)],
+        Succ(u1) => match u1 {
+            Zero => [WEdge(2, 2), WEdge(4, 9)],
+            Succ(u2) => match u2 {
+                Zero => [WEdge(3, 1)],
+                Succ(u3) => match u3 {
+                    Zero => [WEdge(4, 2)],
+                    Succ(_) => Nil,
+                },
+            },
+        },
+    }
+}
+
+fn diamond_graph() → WGraph {
+    WGraph(5, diamond_adj, wgraph_valid_of_check(5, diamond_adj, refl))
+}
+
+// Verify intermediate `decrease_key` transitions explicitly by `refl`!
+// After 1 step (settling 0): frontier has {1: 2, 3: 10, 4: 20}.
+theorem diamond_step1_f3():
+    dijk_loop(diamond_graph(), 1, dijk_init(diamond_graph(), 0)).frontier.lookup(3) = Some(10) {
+    refl
+}
+
+theorem diamond_step1_f4():
+    dijk_loop(diamond_graph(), 1, dijk_init(diamond_graph(), 0)).frontier.lookup(4) = Some(20) {
+    refl
+}
+
+// After 2 steps (settling 1): `decrease_key` drops 4 from 20 -> 11!
+theorem diamond_step2_f4():
+    dijk_loop(diamond_graph(), 2, dijk_init(diamond_graph(), 0)).frontier.lookup(4) = Some(11) {
+    refl
+}
+
+// After 3 steps (settling 2): `decrease_key` drops 3 from 10 -> 5!
+theorem diamond_step3_f3():
+    dijk_loop(diamond_graph(), 3, dijk_init(diamond_graph(), 0)).frontier.lookup(3) = Some(5) {
+    refl
+}
+
+// After 4 steps (settling 3): `decrease_key` drops 4 again from 11 -> 7!
+theorem diamond_step4_f4():
+    dijk_loop(diamond_graph(), 4, dijk_init(diamond_graph(), 0)).frontier.lookup(4) = Some(7) {
+    refl
+}
+
+// Final shortest distances from 0 on `diamond_graph`:
+theorem diamond_dist_0(): dijkstra(diamond_graph(), 0).get(0) = Some(0) { refl }
+theorem diamond_dist_1(): dijkstra(diamond_graph(), 0).get(1) = Some(2) { refl }
+theorem diamond_dist_2(): dijkstra(diamond_graph(), 0).get(2) = Some(4) { refl }
+theorem diamond_dist_3(): dijkstra(diamond_graph(), 0).get(3) = Some(5) { refl }
+theorem diamond_dist_4(): dijkstra(diamond_graph(), 0).get(4) = Some(7) { refl }
+theorem diamond_dist_oob(): dijkstra(diamond_graph(), 0).get(5) = None { refl }
+
+// Final frontier is empty!
+theorem diamond_frontier_empty(): dijkstra_state(diamond_graph(), 0).frontier.len() = 0 { refl }
+
+// ===========================================================================
+// 2. 4-node graph with cycles, self-loops, and zero-weight edges
+//
+//    0 --(3)--> 1 --(0)--> 0
+//    |          ^  \
+//   (1)        (0)  (4)
+//    v          |     v
+//    2 -(0)-> 2 +---- 3 --(0)--> 2
+
+fn cyclic_zero_adj(u: Nat) → List<WEdge> {
+    match u {
+        Zero => [WEdge(1, 3), WEdge(2, 1)],
+        Succ(u1) => match u1 {
+            Zero => [WEdge(0, 0), WEdge(3, 4)],
+            Succ(u2) => match u2 {
+                Zero => [WEdge(1, 0), WEdge(2, 0)],
+                Succ(u3) => match u3 {
+                    Zero => [WEdge(2, 0)],
+                    Succ(_) => Nil,
+                },
+            },
+        },
+    }
+}
+
+fn cyclic_zero_graph() → WGraph {
+    WGraph(4, cyclic_zero_adj, wgraph_valid_of_check(4, cyclic_zero_adj, refl))
+}
+
+theorem cyclic_from_0_v0(): dijkstra(cyclic_zero_graph(), 0).get(0) = Some(0) { refl }
+theorem cyclic_from_0_v1(): dijkstra(cyclic_zero_graph(), 0).get(1) = Some(1) { refl }
+theorem cyclic_from_0_v2(): dijkstra(cyclic_zero_graph(), 0).get(2) = Some(1) { refl }
+theorem cyclic_from_0_v3(): dijkstra(cyclic_zero_graph(), 0).get(3) = Some(5) { refl }
+
+// From vertex 2, zero-weight cycle reaches 1 and 0 at cost 0!
+theorem cyclic_from_2_v0(): dijkstra(cyclic_zero_graph(), 2).get(0) = Some(0) { refl }
+theorem cyclic_from_2_v1(): dijkstra(cyclic_zero_graph(), 2).get(1) = Some(0) { refl }
+theorem cyclic_from_2_v2(): dijkstra(cyclic_zero_graph(), 2).get(2) = Some(0) { refl }
+theorem cyclic_from_2_v3(): dijkstra(cyclic_zero_graph(), 2).get(3) = Some(4) { refl }
+
+// ===========================================================================
+// 3. 5-node disconnected graph (two components: {0, 1, 2} and {3, 4})
+
+fn disconn_adj(u: Nat) → List<WEdge> {
+    match u {
+        Zero => [WEdge(1, 4)],
+        Succ(u1) => match u1 {
+            Zero => [WEdge(2, 3)],
+            Succ(u2) => match u2 {
+                Zero => Nil,
+                Succ(u3) => match u3 {
+                    Zero => [WEdge(4, 1)],
+                    Succ(u4) => match u4 {
+                        Zero => [WEdge(3, 2)],
+                        Succ(_) => Nil,
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn disconn_graph() → WGraph {
+    WGraph(5, disconn_adj, wgraph_valid_of_check(5, disconn_adj, refl))
+}
+
+theorem disconn_from_0_v0(): dijkstra(disconn_graph(), 0).get(0) = Some(0) { refl }
+theorem disconn_from_0_v1(): dijkstra(disconn_graph(), 0).get(1) = Some(4) { refl }
+theorem disconn_from_0_v2(): dijkstra(disconn_graph(), 0).get(2) = Some(7) { refl }
+theorem disconn_from_0_v3(): dijkstra(disconn_graph(), 0).get(3) = None { refl }
+theorem disconn_from_0_v4(): dijkstra(disconn_graph(), 0).get(4) = None { refl }
+
+theorem disconn_from_3_v0(): dijkstra(disconn_graph(), 3).get(0) = None { refl }
+theorem disconn_from_3_v3(): dijkstra(disconn_graph(), 3).get(3) = Some(0) { refl }
+theorem disconn_from_3_v4(): dijkstra(disconn_graph(), 3).get(4) = Some(1) { refl }
+
+// ===========================================================================
+// 4. Singleton 1-node graph, empty 0-node graph, and out-of-range sources
+
+fn singleton_adj(u: Nat) → List<WEdge> {
+    match u {
+        Zero => [WEdge(0, 5)],
+        Succ(_) => Nil,
+    }
+}
+
+fn singleton_graph() → WGraph {
+    WGraph(1, singleton_adj, wgraph_valid_of_check(1, singleton_adj, refl))
+}
+
+fn empty_graph() → WGraph {
+    WGraph(0, λ _ => Nil, wgraph_valid_of_check(0, λ _ => Nil, refl))
+}
+
+theorem singleton_self(): dijkstra(singleton_graph(), 0).get(0) = Some(0) { refl }
+theorem singleton_oob_target(): dijkstra(singleton_graph(), 0).get(1) = None { refl }
+theorem singleton_oob_src(): dijkstra(singleton_graph(), 1).get(0) = None { refl }
+theorem singleton_oob_src_far(): dijkstra(singleton_graph(), 7).get(0) = None { refl }
+theorem empty_graph_none(): dijkstra(empty_graph(), 0).get(0) = None { refl }
+
+// ===========================================================================
+// 5. Symbolic & concrete theorem instantiations
+
+theorem sym_sound(g: WGraph, src, v, d: Nat, h: dijkstra(g, src).get(v) = Some(d)):
+    ∥WPath(g, src, v, d)∥ {
+    dijkstra_sound(g, src, v, d, h)
+}
+
+theorem sym_optimal(g: WGraph, src, v, d, c: Nat,
+    h: dijkstra(g, src).get(v) = Some(d), p: WPath(g, src, v, c)):
+    d <= c {
+    dijkstra_optimal(g, src, v, d, c, h, p)
+}
+
+theorem sym_complete(g: WGraph, src, v, c: Nat,
+    hsrc: src < g.n, p: WPath(g, src, v, c)):
+    ∃ d: Nat, dijkstra(g, src).get(v) = Some(d) ∧ d <= c {
+    dijkstra_complete(g, src, v, c, hsrc, p)
+}
+
+theorem sym_unreachable(g: WGraph, src, v, c: Nat,
+    hsrc: src < g.n, hnone: dijkstra(g, src).get(v) = None):
+    ¬WPath(g, src, v, c) {
+    dijkstra_unreachable(g, src, v, c, hsrc, hnone)
+}
+
+theorem sym_src_zero(g: WGraph, src: Nat, hsrc: src < g.n):
+    dijkstra(g, src).get(src) = Some(0) {
+    dijkstra_src_zero(g, src, hsrc)
+}
+
+theorem sym_triangle(g: WGraph, src, u, du, v, w: Nat,
+    hu: dijkstra(g, src).get(u) = Some(du), edge: Mem(WEdge(v, w), g.adj(u))):
+    ∃ dv: Nat, dijkstra(g, src).get(v) = Some(dv) ∧ dv <= du + w {
+    dijkstra_triangle(g, src, u, du, v, w, hu, edge)
+}
+
+theorem sym_oob(g: WGraph, src, v: Nat, hoob: g.n <= src):
+    dijkstra(g, src).get(v) = None {
+    dijkstra_oob_none(g, src, v, hoob)
+}
+
+// Concrete certified lower bound via `dijkstra_optimal`:
+// EVERY path from 0 to 3 in `diamond_graph` has total cost >= 5!
+theorem diamond_no_path_lt_5(c: Nat, p: WPath(diamond_graph(), 0, 3, c)): 5 <= c {
+    dijkstra_optimal(diamond_graph(), 0, 3, 5, c, diamond_dist_3(), p)
+}
+
+// Concrete certified unreachability via `dijkstra_unreachable`:
+// NO path of ANY cost exists from 0 to 3 in `disconn_graph`!
+theorem disconn_no_path_0_to_3(c: Nat): ¬WPath(disconn_graph(), 0, 3, c) {
+    dijkstra_unreachable(disconn_graph(), 0, 3, c, { omega }, disconn_from_0_v3())
+}
+
+// Concrete certified path concatenation (`WPath::append`) + optimality check:
+theorem diamond_path_0_to_4_exists(): WPath(diamond_graph(), 0, 4, 7) {
+    let g = diamond_graph();
+    let p01: WPath(g, 0, 1, 2) = WPath::single(g, 0, 1, 2, { omega }, Inl(refl));
+    let p12: WPath(g, 1, 2, 2) = WPath::single(g, 1, 2, 2, { omega }, Inl(refl));
+    let p23: WPath(g, 2, 3, 1) = WPath::single(g, 2, 3, 1, { omega }, Inl(refl));
+    let p34: WPath(g, 3, 4, 2) = WPath::single(g, 3, 4, 2, { omega }, Inl(refl));
+    let p02 = WPath::append(g, 0, 1, 2, 2, 2, p01, p12);
+    let p03 = WPath::append(g, 0, 2, 3, 4, 1, p02, p23);
+    WPath::append(g, 0, 3, 4, 5, 2, p03, p34)
+}

@@ -21,7 +21,7 @@ const MODULES: &[(&str, &str)] = &[
     ("string", include_str!("../../../lib/std/text/string.hthr")),
     ("tactic", include_str!("../../../lib/std/tactic/tactic.hthr")),
     ("derive", include_str!("../../../lib/std/tactic/derive.hthr")),
-    ("kernel_reduction", include_str!("../../../lib/kernel_model/kernel_reduction.hthr")),
+    ("kernel_model/reduction", include_str!("../../../lib/kernel_model/reduction.hthr")),
 ];
 
 /// The probe lemma cannot be applied to a blocked probe: its `Unblocked`
@@ -33,7 +33,7 @@ fn the_lemma_needs_an_unblocked_probe() {
     let msg = support::assert_refused(
         &mut support::semantic_test_base(MODULES),
         "kernel_reduction_blocked",
-        "import logic; import bool; import nat; import option; import kernel_reduction;
+        "import logic; import bool; import nat; import option; import kernel_model::reduction;
         fn split_step() → Tm { Lam(Lam(NRec(NZero, Lam(Lam(NZero)), Bv(1)))) }
         theorem bad():
                 Tm::whnf(4, App(App(split_step(), NZero), NZero))

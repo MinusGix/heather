@@ -330,7 +330,8 @@ record Merged(q, after: List<u64>, n, a, b: u64) {
 }
 
 theorem ends_into(ra, rb, lo, hi, r: u64, ends: (ra = lo ∧ rb = hi) ∨ (ra = hi ∧ rb = lo), m: r = ra ∨ r = rb): r = lo ∨ r = hi {
-    by cs_grind()
+    // workaround: [[cs-grind-ends-into]]
+    match ends { Inl(p) => by cs_grind(), Inr(p) => by cs_grind() }
 }
 
 theorem ends_not_lo(ra, rb, lo, hi, r: u64, ends: (ra = lo ∧ rb = hi) ∨ (ra = hi ∧ rb = lo), na: r ≠ ra, nb: r ≠ rb): r ≠ lo {

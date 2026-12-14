@@ -21,10 +21,9 @@
 // its share of `ε` (`OrderedField::half`, `shrink`).
 //
 // Limits are unique up to `≈` and respect it; they add, negate, scale and
-// multiply, keep `≤`, and squeeze. A convergent sequence is Cauchy. A
-// uniformly continuous function carries a limit inside its domain to the
-// limit of the images (`UnifContOn::converges`), which is continuity read
-// through sequences.
+// multiply, keep `≤`, and squeeze. A convergent sequence is Cauchy. (Continuity
+// carrying limits, `UnifContOn::converges` and `LipschitzOn::converges`, lives
+// beside `UnifContOn` in `real_fn.hthr`.)
 //
 // The converse of `Converges::cauchy` is the capability that separates the
 // carriers: every Cauchy sequence converges at `CReal` and not at `Rat`
@@ -288,28 +287,6 @@ theorem CauchySeq::converges_of_cluster(xs: Nat → K, l: K, hc: CauchySeq(xs),
             LocatedAddGroup::abs_le_intro(xs(n) + K.inv(l), e, linarith(ul, vl, hh), linarith(ur, vr, hh))
         })
     }
-}
-
-// ---------------------------------------------------------------------------
-// Continuity through sequences.
-
-// A uniformly continuous function carries a limit inside its domain to the
-// limit of the images: `f`'s modulus at `ε` is the tolerance asked of the
-// sequence.
-theorem UnifContOn::converges(D: K → Type, f: K → K, xs: Nat → K, l: K, hf: UnifContOn(D, f),
-    dx: (n: Nat) → D(xs(n)), dl: D(l), hx: Converges(xs, l)): Converges(λ (n: Nat) => f(xs(n)), f(l))
-{
-    λ e pe => {
-        let m = hf(e, pe);
-        let p = hx(m.witness, m.proof.left);
-        Exists(p.witness, λ n from => m.proof.right(l, xs(n), dl, dx(n), p.proof(n, from)))
-    }
-}
-
-theorem LipschitzOn::converges(D: K → Type, f: K → K, L: K, xs: Nat → K, l: K, hf: LipschitzOn(D, f, L),
-    dx: (n: Nat) → D(xs(n)), dl: D(l), hx: Converges(xs, l)): Converges(λ (n: Nat) => f(xs(n)), f(l))
-{
-    UnifContOn::converges(D, f, xs, l, LipschitzOn::unif_cont(D, f, L, hf), dx, dl, hx)
 }
 
 }

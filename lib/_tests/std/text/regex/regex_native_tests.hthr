@@ -4,7 +4,7 @@
 // evaluated check and one evaluated size. Tests, not library: nothing
 // imports this module (docs/test-value-audit.md §4.5).
 import logic; import bool; import nat; import omega; import list; import option; import bitvec; import bitvec_bounds;
-import regex; import regex_language; import regex_dfa; import regex_table; import regex_native; import string; import char;
+import regex; import regex::language; import regex::dfa; import regex::table; import regex::native; import string; import char;
 
 // `[0-9a-f]+`: three states, four breakpoints, so five classes and rows of six.
 fn hex() → Regex { Seq(Alt(Range(48, 57), Range(97, 102)), Star(Alt(Range(48, 57), Range(97, 102)))) }

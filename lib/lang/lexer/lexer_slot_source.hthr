@@ -1,0 +1,197 @@
+// From the UTF-8 spelling of an argument slot through longest match,
+// token production and payload decoding. Arbitrary leading zeroes are
+// allowed. Only the byte length has to fit in a machine word.
+import logic;
+import nat;
+import bool;
+import list;
+import list_annotate;
+import pair;
+import option;
+import bitvec;
+import bitvec_resize;
+import bitvec_omega;
+import omega;
+import lexer_scan;
+import lexer_tokens;
+import lexer_inversion;
+import lexer_slot_values;
+import lexer_payload;
+
+theorem slot_digit_step(b: u8, valid: 128 <= b.as_u64() ∧ b.as_u64() < 138):
+    scan_step(SLOT_82, b.zero_extend(56)) = SLOT {
+    let ⟨lo, hi⟩ = valid;
+    let small: (b.as_u64() - 128 < 10) = bv_omega;
+    let test = (b.as_u64() - 128).unsigned_lt_bit_true(10, small);
+    let ok: ((if (b.as_u64() - 128).unsigned_lt_bit(10) { SLOT } else { DEAD }) = SLOT) = { rewrite test; refl };
+    rewrite sym(BitVec::resize_zero_extend(8, 56, b));
+    ok
+}
+
+fn slot_cut(at: Nat, rest: List<u8>) → Cut {
+    Cut::Found(Accepted(KIND_ARG_SLOT, at, rest))
+}
+
+theorem slot_digit_cut(b: u8, tail: List<u8>, at: Nat, last: Cut, valid: 128 <= b.as_u64() ∧ b.as_u64() < 138):
+    Accepted::longest(SLOT_82, Cons(b, tail), at, last) = Accepted::longest(SLOT, tail, at + 1, slot_cut(at + 1, tail)) {
+    cong_fn(λ next => scanned_byte(next, tail, at, last), slot_digit_step(b, valid))
+}
+
+// A following token can share one or two UTF-8 prefix bytes with a
+// subscript. Longest match must give them back, even at EOF.
+fn slot_outside_digit(rest: List<u8>) → Type {
+    match rest { Nil => True, Cons(c, _) => 10 <= c.as_u64() - 128 }
+}
+fn slot_outside_second(rest: List<u8>) → Type {
+    match rest { Nil => True, Cons(b, u) => b.as_u64().eq_bit(130) = True → slot_outside_digit(u) }
+}
+fn slot_boundary(rest: List<u8>) → Type {
+    match rest { Nil => True, Cons(a, t) => a.as_u64().eq_bit(226) = True → slot_outside_second(t) }
+}
+
+theorem slot_stop_byte(test: Bool, next: u64, t: List<u8>, at: Nat, last: Cut):
+    (test = True → scanned_byte(next, t, at, last) = last) →
+    scanned_byte(if test { next } else { DEAD }, t, at, last) = last {
+    match test { False => λ _ => refl, True => λ resume => resume(refl) }
+}
+
+theorem slot_stop_digit(rest: List<u8>, at: Nat, last: Cut):
+    slot_outside_digit(rest) → Accepted::longest(SLOT_82, rest, at, last) = last {
+    match rest {
+        Nil => λ _ => refl,
+        Cons(c, v) => λ out => {
+            let third: (Accepted::longest(SLOT_82, Cons(c, v), at, last) =
+                scanned_byte(if (c.as_u64() - 128).unsigned_lt_bit(10) { SLOT } else { DEAD }, v, at, last)) =
+                sym(cong_fn(λ w => scanned_byte(scan_step(SLOT_82, w), v, at, last), BitVec::resize_zero_extend(8, 56, c)));
+            rewrite((c.as_u64() - 128).unsigned_lt_bit_false(10, out), in := third)
+        },
+    }
+}
+
+theorem slot_stop_second(rest: List<u8>, at: Nat, last: Cut):
+    slot_outside_second(rest) → Accepted::longest(SLOT_E2, rest, at, last) = last {
+    match rest {
+        Nil => λ _ => refl,
+        Cons(b, u) => λ out => {
+            let second = sym(cong_fn(λ w => scanned_byte(scan_step(SLOT_E2, w), u, at, last), BitVec::resize_zero_extend(8, 56, b)));
+            trans(second, slot_stop_byte(b.as_u64().eq_bit(130), SLOT_82, u, at, last, λ yes => slot_stop_digit(u, at + 1, last, out(yes))))
+        },
+    }
+}
+
+theorem slot_stop(rest: List<u8>, at: Nat, last: Cut):
+    slot_boundary(rest) → Accepted::longest(SLOT, rest, at, last) = last {
+    match rest {
+        Nil => λ _ => refl,
+        Cons(a, t) => λ out => {
+            let first = sym(cong_fn(λ w => scanned_byte(scan_step(SLOT, w), t, at, last), BitVec::resize_zero_extend(8, 56, a)));
+            trans(first, slot_stop_byte(a.as_u64().eq_bit(226), SLOT_E2, t, at, last, λ yes => slot_stop_second(t, at + 1, last, out(yes))))
+        },
+    }
+}
+
+// Each complete digit replaces the last accepted end. Lookahead after
+// the digits is exactly the same scan as starting in SLOT there.
+theorem slot_prefix(ds, rest: List<u8>, valid: slot_digits(ds)):
+    (at: Nat) → Accepted::longest(SLOT, slot_bytes(ds) ++ rest, at, slot_cut(at, slot_bytes(ds) ++ rest)) =
+        Accepted::longest(SLOT, rest, at + slot_bytes(ds).len(), slot_cut(at + slot_bytes(ds).len(), rest)) {
+    match ds {
+        Nil => λ at => refl,
+        Cons(b, t) => λ at => {
+            let more = slot_bytes(t) ++ rest;
+            let first = slot_digit_cut(b, more, at + 2, slot_cut(at, slot_bytes(Cons(b, t)) ++ rest), valid.left);
+            let end: (at + 3 + slot_bytes(t).len() = at + slot_bytes(Cons(b, t)).len()) = omega;
+            let later = slot_prefix(t, rest, valid.right, at + 3);
+            trans(first, rewrite(end, in := later))
+        },
+    }
+}
+
+theorem slot_longest_before(ds, rest: List<u8>, at: Nat, previous: u64, valid: slot_digits(ds), stop: slot_boundary(rest)):
+    Accepted::longest(scan_begin(previous), slot_span(ds) ++ rest, at, Cut::Refusal(REFUSED_UNEXPECTED, at)) =
+        slot_cut(at + slot_span(ds).len(), rest) {
+    let end: (at + 2 + slot_bytes(ds).len() = at + slot_span(ds).len()) = omega;
+    let prefix = slot_prefix(ds, rest, valid, at + 2);
+    let done = trans(rewrite(end, in := prefix), slot_stop(rest, at + slot_span(ds).len(), slot_cut(at + slot_span(ds).len(), rest), stop));
+    match scan_begin_cases(previous) {
+        Inl(normal) => { rewrite normal; done },
+        Inr(shift) => { rewrite shift; done },
+    }
+}
+
+theorem slot_longest(ds: List<u8>, valid: slot_digits(ds)):
+    Accepted::longest(scan_begin(0), slot_span(ds), 0, Cut::Refusal(REFUSED_UNEXPECTED, 0)) =
+        slot_cut(slot_span(ds).len(), []) {
+    let cut = slot_longest_before(ds, [], 0, 0, valid, trivial);
+    rewrite(slot_span(ds).append_nil(), slot_span(ds).len().add_left_zero(), in := cut)
+}
+
+fn slot_tokens(end: Nat) → List<Token> {
+    [Token(KIND_ARG_SLOT, 0, end), Token(KIND_EOF, end, end)]
+}
+
+theorem slot_scan(ds: List<u8>, valid: slot_digits(ds)):
+    Scanned::of(slot_span(ds)) = Scanned::Tokens(slot_tokens(slot_span(ds).len())) {
+    let finish = λ (cut: Cut) => match cut {
+        Refusal(reason, refused) => Scanned::Refused(0, reason, refused),
+        Found(found) => {
+            let later = Scanned::from(slot_bytes(ds).len() + 1, found.kind, found.rest, found.end);
+            if Token::kept(found.kind) { later.push(Token(found.kind, 0, found.end)) } else { later }
+        },
+    };
+    cong_fn(finish, slot_longest(ds, valid))
+}
+
+fn slot_expected(ds: List<u8>) → Option<Payload> {
+    match ds {
+        Nil => Some(Payload::Slot(None)),
+        Cons(_, _) => slot_answer(slot_decimal(ds, 0, 2)),
+    }
+}
+
+theorem slot_payload_correct(ds: List<u8>, valid: slot_digits(ds), fits: slot_span(ds).len() < Nat::pow(2, 64)):
+    slot_payload(slot_span(ds)) = slot_expected(ds) {
+    match ds {
+        Nil => refl,
+        Cons(b, t) => cong_fn(slot_answer, slot_agrees(Cons(b, t), valid, fits)),
+    }
+}
+
+// Local compositional rule. Only the bytes at the cursor and the
+// subscript boundary matter, for any previous kind and byte offset.
+theorem slot_at(source, ds, rest: List<u8>, at: Nat, previous: u64,
+    here: source.drop(at) = slot_span(ds) ++ rest, valid: slot_digits(ds),
+    stop: slot_boundary(rest), fits: slot_span(ds).len() < Nat::pow(2, 64)):
+    Accepted::longest(scan_begin(previous), source.drop(at), at, Cut::Refusal(REFUSED_UNEXPECTED, at)) =
+        slot_cut(at + slot_span(ds).len(), rest) ∧
+    Token(KIND_ARG_SLOT, at, at + slot_span(ds).len()).payload(source) = slot_expected(ds) {
+    let span = slot_span(ds);
+    let len: (at + span.len() - at = span.len()) = omega;
+    let read: (slot_payload(source.take(at + span.len()).drop(at)) = slot_expected(ds)) = {
+        rewrite source.drop_take(at + span.len(), at), here, len, span.take_append_len(rest);
+        slot_payload_correct(ds, valid, fits)
+    };
+    And(rewrite(here, slot_longest_before(ds, rest, at, previous, valid, stop)), read)
+}
+
+// The scanner supplies both tokens and the decoder supplies the payload.
+// On overflow the right side is None, including when more digits follow.
+theorem slot_source(ds: List<u8>, valid: slot_digits(ds), fits: slot_span(ds).len() < Nat::pow(2, 64)):
+    lex_values(slot_span(ds)) = slot_expected(ds).and_then(λ p => Some([
+        Pair(Token(KIND_ARG_SLOT, 0, slot_span(ds).len()), p),
+        Pair(Token(KIND_EOF, slot_span(ds).len(), slot_span(ds).len()), Payload::Fixed)])) {
+    let src = slot_span(ds);
+    let slot = Token(KIND_ARG_SLOT, 0, src.len());
+    let eof = Token(KIND_EOF, src.len(), src.len());
+    let read = λ (t: Token) => t.payload(src);
+    let first: (read(slot) = slot_expected(ds)) = {
+        let h: (slot_payload(src.take(src.len()).drop(0)) = slot_expected(ds)) = {
+            rewrite src.take_len(), src.drop_zero(); slot_payload_correct(ds, valid, fits)
+        };
+        h
+    };
+    let scan = cong_fn(λ (s: Scanned) => s.values(src), slot_scan(ds, valid));
+    let step = List::annotate_cons(slot, [eof], read);
+    let finish = λ (o: Option<Payload>) => o.and_then(λ p => Some<List<Pair<Token, Payload>>>([Pair(slot, p), Pair(eof, Payload::Fixed)]));
+    trans(scan, trans(step, cong_fn(finish, first)))
+}

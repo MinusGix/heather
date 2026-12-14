@@ -353,6 +353,13 @@ Prefer these over hand-written `j` motives:
   (or `f_reflects` by name), under `all_bit`'s λ too (`a.same(b) = True` →
   `a = b`); names go to witnesses and leftover parts in order
   (docs/tactics/goal-combinators.md, `invert h`).
+- **Keep inputs alongside checked outputs.** Import `list_annotate` and
+  use `xs.annotate(read)` for a reader `A → Option<B>`. For a successful
+  pass, `xs.annotate_success(read, ys, h)` gives the input list back in
+  order and proves the read at any member of `ys`. In the other direction,
+  use `ys.annotate_complete(read, all)`. One refusal suffices for
+  `xs.annotate_refused(read, x, bad, member)`. See the
+  [whole-source lexer](../lib/lang/lexer/lexer_payload.hthr).
 - **`split_all; all_goals { tactic }`:** splits nested `if`/`match` blockers in
   both goal **and** hypotheses, closing contradictory arms.
 - **`induct f(x̄)`:** functional induction along any structural or `decreases`
@@ -415,13 +422,34 @@ Prefer these over hand-written `j` motives:
 - **Known paths.** With `import solver_auto_path;`, use
   `rewrite by auto_path(call);` after exposing the relevant contract facts.
   For `a.unsigned_lt_bit(b)` supply `a < b`, `b <= a` or `a = b`. For
-  `a.eq_bit(b)` supply `a = b` or `a ≠ b`. Other tests need a Boolean
-  equation. The tactic orders coordinate equations, including pairs in
-  a conjunction. To expose a record's immediate fields, use
+  `a.eq_bit(b)` supply `a = b` or `a ≠ b`. Either comparison can use
+  `b = a` if there is no direct evidence. The selector follows `!`,
+  `&&` and `||` left to right. It stops when the left operand decides
+  the guard. Other tests need a Boolean equation. The tactic orders
+  coordinate equations, including pairs in a conjunction. To expose a
+  record's immediate fields, use
   `register def src: PathSource = PathSource(name_of(MyRecord));`.
   If several facts match, pick one explicitly with `import solver_path;`
   and `rewrite by follow_path(call, [hit, index]);`.
   See [insertion and removal](tactics/algorithm-proofs.md#automatic-path-evidence).
+- **All possible returns.** With `import solver_returns;`, use
+  `by all_returns()` for `safe(choose(x, y)) = True`, where `safe`
+  is a unary Boolean function. Local guard equations and word bounds
+  can select a branch as in `auto_path`. For an unknown Boolean test,
+  both results must satisfy `safe` independently. A leaf can compute to
+  true or use a local proof such as `safe(x) = True`. The default opens
+  one function body. Use `by all_returns(depth := 2)` to follow a call
+  inside it. The default request budget is 2048. See the
+  [examples](../lib/_tests/std/tactic/solver_returns_tests.hthr) and
+  [scanner transitions](../lib/lang/lexer/lexer_slot_states.hthr).
+- **Guard evidence for returned values.** With `import solver_return_chain;`,
+  use `by return_chain([λ h => …, λ h => …])` for a type-valued
+  `P(args, call)`. Supply a function for each relevant `if` or `else if`
+  in source order. Its argument proves that guard equals `True`. Constant
+  decisions and results where the postcondition reduces to `True` consume
+  no handler. A remaining final result takes an ordinary proof. The
+  [numeral example](tactics/algorithm-proofs.md#building-spellings-from-guards)
+  builds a grammar witness in each handler.
 - **Derived coordinates.** With `import solver_coordinate;`, add
   `register def split_rule: CoordinateRule = CoordinateRule(name_of(split_spec));`.
   Write `split_spec` so its first equation premise determines all earlier

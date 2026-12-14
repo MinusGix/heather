@@ -53,9 +53,16 @@ theorem mov_ri32_encodings(): encodings([mov_ri32_bytes(Rax, d(0x12345678)), mov
 theorem mov_ri32_all_ones_encodings(): encodings([mov_ri32_bytes(Rax, d(0xffffffff)), mov_ri32_bytes(Rcx, d(0xffffffff)), mov_ri32_bytes(Rdx, d(0xffffffff)), mov_ri32_bytes(Rbx, d(0xffffffff)), mov_ri32_bytes(Rsp, d(0xffffffff)), mov_ri32_bytes(Rbp, d(0xffffffff)), mov_ri32_bytes(Rsi, d(0xffffffff)), mov_ri32_bytes(Rdi, d(0xffffffff)), mov_ri32_bytes(R8, d(0xffffffff)), mov_ri32_bytes(R9, d(0xffffffff)), mov_ri32_bytes(R10, d(0xffffffff)), mov_ri32_bytes(R11, d(0xffffffff)), mov_ri32_bytes(R12, d(0xffffffff)), mov_ri32_bytes(R13, d(0xffffffff)), mov_ri32_bytes(R14, d(0xffffffff)), mov_ri32_bytes(R15, d(0xffffffff))]) =
     [[b(0x40), b(0xb8), b(0xff), b(0xff), b(0xff), b(0xff)], [b(0x40), b(0xb9), b(0xff), b(0xff), b(0xff), b(0xff)], [b(0x40), b(0xba), b(0xff), b(0xff), b(0xff), b(0xff)], [b(0x40), b(0xbb), b(0xff), b(0xff), b(0xff), b(0xff)], [b(0x40), b(0xbc), b(0xff), b(0xff), b(0xff), b(0xff)], [b(0x40), b(0xbd), b(0xff), b(0xff), b(0xff), b(0xff)], [b(0x40), b(0xbe), b(0xff), b(0xff), b(0xff), b(0xff)], [b(0x40), b(0xbf), b(0xff), b(0xff), b(0xff), b(0xff)], [b(0x41), b(0xb8), b(0xff), b(0xff), b(0xff), b(0xff)], [b(0x41), b(0xb9), b(0xff), b(0xff), b(0xff), b(0xff)], [b(0x41), b(0xba), b(0xff), b(0xff), b(0xff), b(0xff)], [b(0x41), b(0xbb), b(0xff), b(0xff), b(0xff), b(0xff)], [b(0x41), b(0xbc), b(0xff), b(0xff), b(0xff), b(0xff)], [b(0x41), b(0xbd), b(0xff), b(0xff), b(0xff), b(0xff)], [b(0x41), b(0xbe), b(0xff), b(0xff), b(0xff), b(0xff)], [b(0x41), b(0xbf), b(0xff), b(0xff), b(0xff), b(0xff)]] { refl }
 
-// The decoders read each form back: a CMP's /7 is not an ADD's /0, and the
-// other /r of 83 and 81 (OR, ADC, SBB, AND, SUB, XOR) are no instruction of
-// the model.
+// The group 1 digit distinguishes ADD, OR, AND, XOR and CMP.
+// SUB remains outside the modeled immediate forms.
+theorem or_ri8_decodes(): decode_instruction([b(0x49), b(0x83), b(0xc9), b(0x01)]) =
+    Some(decoded_canonical(LogicRI8(LogicOr, R9, b(1)))) { refl }
+theorem and_ri32_decodes(): decode_instruction([b(0x49), b(0x81), b(0xe2), b(0xff), b(0), b(0), b(0)]) =
+    Some(decoded_canonical(LogicRI32(LogicAnd, R10, d(255)))) { refl }
+theorem xor_ri8_sign_extends(): read_gpr(Rax, execute_register(LogicRI8(LogicXor, Rax, b(0x80)), holding(1), clear_flags()).gprs) =
+    w(0xffffffffffffff81) { refl }
+theorem not_decodes(): decode_instruction([b(0x49), b(0xf7), b(0xd3)]) = Some(decoded_canonical(Not64(R11))) { refl }
+theorem not_preserves_flags(flags: Flags): execute_register(Not64(Rax), holding(0), flags).flags = flags { refl }
 theorem cmp_ri8_decodes(): decode_instruction([b(0x49), b(0x83), b(0xff), b(0x80)]) =
     Some(decoded_canonical(CmpRI8(R15, b(0x80)))) { refl }
 theorem cmp_ri32_decodes(): decode_instruction([b(0x48), b(0x81), b(0xf8), b(0x00), b(0x00), b(0x00), b(0x80)]) =

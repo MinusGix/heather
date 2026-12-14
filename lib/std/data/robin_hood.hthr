@@ -1,0 +1,3365 @@
+// Verified Robin-Hood Hash Map (`RobinHoodMap<V>`) with:
+//   - Fixed-capacity linear probing, tombstone-free (`Option<Pair<Nat, V>>` slots),
+//   - Early-exit `lookup` terminating on empty slot OR occupant `psl < step`,
+//   - True Robin-Hood displacement `set` (swaps when `occ_psl < cur_psl`),
+//   - Tombstone-free backward-shift `remove` preserving the strong Robin-Hood
+//     ordering invariant via the circular barrier lemma,
+//   - Polymorphic values `V` with `Squash::recover_with` invariant recovery,
+//   - Composable `collection_api` instances (`HasKey`, `Emptiness`, `Clear`, `Len`,
+//     `Cap`, `Lookup`, `MapSetBounded`, `MapRemove`), `View<RobinHoodMap<V>, MapModel<Nat, V>>`,
+//     and `GrindRule` packs for `by cs_grind()`.
+
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import pair;
+import list;
+import when;
+import world;
+import solver_laws;
+import view;
+import collection_api;
+
+// ===========================================================================
+// 1. Hash home and circular probe geometry (`rh_slot`, `psl_dist`)
+
+// Deterministic home bucket in `[0, cap)` (for `0 < cap`).
+// All proofs below are parametric in `rh_home_lt` and never unfold `rh_home`.
+fn rh_home(cap, k: Nat) → Nat {
+    k.mod(cap)
+}
+
+theorem rh_home_lt(cap, k: Nat, pos: 0 < cap): rh_home(cap, k) < cap {
+    k.mod_lt(cap)
+}
+
+// Forward circular offset `(start + step) mod cap` for `start < cap`, `step < cap`.
+fn rh_slot(cap, start, step: Nat) → Nat {
+    if (start + step + 1).leb(cap) {
+        start + step
+    } else {
+        (start + step) - cap
+    }
+}
+
+// Forward circular probe sequence length (PSL) from `home` to `idx` on `[0, cap)`.
+fn psl_dist(cap, home, idx: Nat) → Nat {
+    if home.leb(idx) {
+        idx - home
+    } else {
+        (cap - home) + idx
+    }
+}
+
+theorem rh_slot_lt_eq(cap, h, s: Nat, lt: h + s < cap): rh_slot(cap, h, s) = h + s {
+    match b: (h + s + 1).leb(cap) {
+        True => refl,
+        False => false_elim(Nat::leb_reflects(h + s + 1, cap).right(b)(lt)),
+    }
+}
+
+theorem rh_slot_ge_eq(cap, h, s: Nat, ge: cap <= h + s): rh_slot(cap, h, s) = (h + s) - cap {
+    match b: (h + s + 1).leb(cap) {
+        True => {
+            let lt: (h + s < cap) = Nat::leb_reflects(h + s + 1, cap).left(b);
+            omega
+        },
+        False => refl,
+    }
+}
+
+theorem psl_dist_le_eq(cap, h, i: Nat, le: h <= i): psl_dist(cap, h, i) = i - h {
+    match b: h.leb(i) {
+        True => refl,
+        False => false_elim(Nat::leb_reflects(h, i).right(b)(le)),
+    }
+}
+
+theorem psl_dist_gt_eq(cap, h, i: Nat, gt: i < h): psl_dist(cap, h, i) = (cap - h) + i {
+    match b: h.leb(i) {
+        True => {
+            let le: (h <= i) = Nat::leb_reflects(h, i).left(b);
+            omega
+        },
+        False => refl,
+    }
+}
+
+theorem rh_slot_lt(cap, h, s: Nat, hh: h < cap, hs: s < cap): rh_slot(cap, h, s) < cap {
+    match (h + s + 1).le_dec(cap) {
+        Inl(lt) => {
+            let e = rh_slot_lt_eq(cap, h, s, lt);
+            omega
+        },
+        Inr(nlt) => {
+            let ge: (cap <= h + s) = { let _ = nlt; omega };
+            let e = rh_slot_ge_eq(cap, h, s, ge);
+            omega
+        },
+    }
+}
+
+theorem rh_slot_zero(cap, h: Nat, hh: h < cap): rh_slot(cap, h, 0) = h {
+    let e = rh_slot_lt_eq(cap, h, 0, { omega });
+    omega
+}
+
+theorem rh_slot_inj(cap, h, s1, s2: Nat, hh: h < cap, h1: s1 < cap, h2: s2 < cap,
+    eq: rh_slot(cap, h, s1) = rh_slot(cap, h, s2)): s1 = s2 {
+    match (h + s1 + 1).le_dec(cap) {
+        Inl(l1) => {
+            let e1 = rh_slot_lt_eq(cap, h, s1, l1);
+            match (h + s2 + 1).le_dec(cap) {
+                Inl(l2) => { let e2 = rh_slot_lt_eq(cap, h, s2, l2); omega },
+                Inr(nl2) => { let e2 = rh_slot_ge_eq(cap, h, s2, { let _ = nl2; omega }); omega },
+            }
+        },
+        Inr(nl1) => {
+            let e1 = rh_slot_ge_eq(cap, h, s1, { let _ = nl1; omega });
+            match (h + s2 + 1).le_dec(cap) {
+                Inl(l2) => { let e2 = rh_slot_lt_eq(cap, h, s2, l2); omega },
+                Inr(nl2) => { let e2 = rh_slot_ge_eq(cap, h, s2, { let _ = nl2; omega }); omega },
+            }
+        },
+    }
+}
+
+theorem rh_slot_inj_left(cap, h1, h2, s: Nat, hh1: h1 < cap, hh2: h2 < cap, hs: s < cap,
+    eq: rh_slot(cap, h1, s) = rh_slot(cap, h2, s)): h1 = h2 {
+    match (h1 + s + 1).le_dec(cap) {
+        Inl(l1) => {
+            let e1 = rh_slot_lt_eq(cap, h1, s, l1);
+            match (h2 + s + 1).le_dec(cap) {
+                Inl(l2) => { let e2 = rh_slot_lt_eq(cap, h2, s, l2); omega },
+                Inr(nl2) => { let e2 = rh_slot_ge_eq(cap, h2, s, { let _ = nl2; omega }); omega },
+            }
+        },
+        Inr(nl1) => {
+            let e1 = rh_slot_ge_eq(cap, h1, s, { let _ = nl1; omega });
+            match (h2 + s + 1).le_dec(cap) {
+                Inl(l2) => { let e2 = rh_slot_lt_eq(cap, h2, s, l2); omega },
+                Inr(nl2) => { let e2 = rh_slot_ge_eq(cap, h2, s, { let _ = nl2; omega }); omega },
+            }
+        },
+    }
+}
+
+theorem rh_slot_add(cap, h, a, b: Nat, hh: h < cap, hab: a + b < cap):
+    rh_slot(cap, rh_slot(cap, h, a), b) = rh_slot(cap, h, a + b) {
+    let x = rh_slot(cap, h, a);
+    match (h + a + 1).le_dec(cap) {
+        Inl(la) => {
+            let ex: (x = h + a) = rh_slot_lt_eq(cap, h, a, la);
+            match (x + b + 1).le_dec(cap) {
+                Inl(lb) => {
+                    let e1 = rh_slot_lt_eq(cap, x, b, lb);
+                    let e2 = rh_slot_lt_eq(cap, h, a + b, { omega });
+                    omega
+                },
+                Inr(nlb) => {
+                    let e1 = rh_slot_ge_eq(cap, x, b, { let _ = nlb; omega });
+                    let e2 = rh_slot_ge_eq(cap, h, a + b, { let _ = nlb; omega });
+                    omega
+                },
+            }
+        },
+        Inr(nla) => {
+            let ex: (x = (h + a) - cap) = rh_slot_ge_eq(cap, h, a, { let _ = nla; omega });
+            let e1 = rh_slot_lt_eq(cap, x, b, { omega });
+            let e2 = rh_slot_ge_eq(cap, h, a + b, { let _ = nla; omega });
+            omega
+        },
+    }
+}
+
+theorem rh_slot_add_wrap(cap, h, a, b: Nat, hh: h < cap, ha: a < cap, hb: b < cap, ge: cap <= a + b):
+    rh_slot(cap, rh_slot(cap, h, a), b) = rh_slot(cap, h, (a + b) - cap) {
+    let x = rh_slot(cap, h, a);
+    match (h + a + 1).le_dec(cap) {
+        Inl(la) => {
+            let ex: (x = h + a) = rh_slot_lt_eq(cap, h, a, la);
+            let e1 = rh_slot_ge_eq(cap, x, b, { omega });
+            let e2 = rh_slot_lt_eq(cap, h, (a + b) - cap, { omega });
+            omega
+        },
+        Inr(nla) => {
+            let ex: (x = (h + a) - cap) = rh_slot_ge_eq(cap, h, a, { let _ = nla; omega });
+            match (x + b + 1).le_dec(cap) {
+                Inl(lb) => {
+                    let e1 = rh_slot_lt_eq(cap, x, b, lb);
+                    let e2 = rh_slot_lt_eq(cap, h, (a + b) - cap, { omega });
+                    omega
+                },
+                Inr(nlb) => {
+                    let e1 = rh_slot_ge_eq(cap, x, b, { let _ = nlb; omega });
+                    let e2 = rh_slot_ge_eq(cap, h, (a + b) - cap, { let _ = nlb; omega });
+                    omega
+                },
+            }
+        },
+    }
+}
+
+theorem rh_slot_step(cap, h, s: Nat, hh: h < cap, hs: s + 1 < cap):
+    rh_slot(cap, rh_slot(cap, h, s), 1) = rh_slot(cap, h, s + 1) {
+    rh_slot_add(cap, h, s, 1, hh, hs)
+}
+
+theorem psl_dist_lt(cap, h, i: Nat, hh: h < cap, hi: i < cap): psl_dist(cap, h, i) < cap {
+    match h.le_dec(i) {
+        Inl(le) => { let e = psl_dist_le_eq(cap, h, i, le); omega },
+        Inr(nle) => { let e = psl_dist_gt_eq(cap, h, i, { let _ = nle; omega }); omega },
+    }
+}
+
+theorem psl_dist_self(cap, h: Nat): psl_dist(cap, h, h) = 0 {
+    let e = psl_dist_le_eq(cap, h, h, Nat::le_refl(h));
+    omega
+}
+
+theorem psl_dist_eq_zero_iff(cap, h, i: Nat, hh: h < cap, hi: i < cap):
+    psl_dist(cap, h, i) = 0 ↔ i = h {
+    Iff(
+        mp := λ z => match h.le_dec(i) {
+            Inl(le) => { let e = psl_dist_le_eq(cap, h, i, le); omega },
+            Inr(nle) => { let e = psl_dist_gt_eq(cap, h, i, { let _ = nle; omega }); omega },
+        },
+        mpr := λ eq => { rewrite eq; psl_dist_self(cap, h) },
+    )
+}
+
+theorem psl_dist_rh_slot(cap, h, s: Nat, hh: h < cap, hs: s < cap):
+    psl_dist(cap, h, rh_slot(cap, h, s)) = s {
+    let idx = rh_slot(cap, h, s);
+    match (h + s + 1).le_dec(cap) {
+        Inl(lt) => {
+            let e1: (idx = h + s) = rh_slot_lt_eq(cap, h, s, lt);
+            let e2 = psl_dist_le_eq(cap, h, idx, { omega });
+            omega
+        },
+        Inr(nlt) => {
+            let e1: (idx = (h + s) - cap) = rh_slot_ge_eq(cap, h, s, { let _ = nlt; omega });
+            let e2 = psl_dist_gt_eq(cap, h, idx, { omega });
+            omega
+        },
+    }
+}
+
+theorem rh_slot_psl_dist(cap, h, i: Nat, hh: h < cap, hi: i < cap):
+    rh_slot(cap, h, psl_dist(cap, h, i)) = i {
+    let d = psl_dist(cap, h, i);
+    match h.le_dec(i) {
+        Inl(le) => {
+            let ed: (d = i - h) = psl_dist_le_eq(cap, h, i, le);
+            let e1 = rh_slot_lt_eq(cap, h, d, { omega });
+            omega
+        },
+        Inr(nle) => {
+            let ed: (d = (cap - h) + i) = psl_dist_gt_eq(cap, h, i, { let _ = nle; omega });
+            let e1 = rh_slot_ge_eq(cap, h, d, { omega });
+            omega
+        },
+    }
+}
+
+theorem psl_dist_next_of_pos(cap, h, i: Nat, hh: h < cap, hi: i < cap,
+    pos: 0 < psl_dist(cap, h, rh_slot(cap, i, 1))):
+    psl_dist(cap, h, rh_slot(cap, i, 1)) = psl_dist(cap, h, i) + 1 {
+    let j = rh_slot(cap, i, 1);
+    match (i + 1 + 1).le_dec(cap) {
+        Inl(lt) => {
+            let ej: (j = i + 1) = rh_slot_lt_eq(cap, i, 1, lt);
+            match h.le_dec(i) {
+                Inl(le) => {
+                    let e1 = psl_dist_le_eq(cap, h, i, le);
+                    let e2 = psl_dist_le_eq(cap, h, j, { omega });
+                    omega
+                },
+                Inr(nle) => {
+                    let e1 = psl_dist_gt_eq(cap, h, i, { let _ = nle; omega });
+                    match h.le_dec(j) {
+                        Inl(lej) => {
+                            let e2 = psl_dist_le_eq(cap, h, j, lej);
+                            omega
+                        },
+                        Inr(nlej) => {
+                            let e2 = psl_dist_gt_eq(cap, h, j, { let _ = nlej; omega });
+                            omega
+                        },
+                    }
+                },
+            }
+        },
+        Inr(nlt) => {
+            let ej: (j = (i + 1) - cap) = rh_slot_ge_eq(cap, i, 1, { let _ = nlt; omega });
+            match h.le_dec(j) {
+                Inl(lej) => {
+                    let e2 = psl_dist_le_eq(cap, h, j, lej);
+                    omega
+                },
+                Inr(nlej) => {
+                    let e2 = psl_dist_gt_eq(cap, h, j, { let _ = nlej; omega });
+                    let e1 = psl_dist_le_eq(cap, h, i, { omega });
+                    omega
+                },
+            }
+        },
+    }
+}
+
+theorem psl_dist_shift_le(cap, del, a, b: Nat, hd: del < cap, ha: a < cap, hb: b < cap, le: a <= b):
+    psl_dist(cap, rh_slot(cap, del, a), rh_slot(cap, del, b)) = b - a {
+    let sa = rh_slot(cap, del, a);
+    let hsa: sa < cap = rh_slot_lt(cap, del, a, hd, ha);
+    let eq_ab: (a + (b - a) = b) = omega;
+    let eq: (rh_slot(cap, sa, b - a) = rh_slot(cap, del, b)) =
+        trans(rh_slot_add(cap, del, a, b - a, hd, { omega }), cong_fn(λ x => rh_slot(cap, del, x), eq_ab));
+    let p = psl_dist_rh_slot(cap, sa, b - a, hsa, { omega });
+    rewrite(eq, in := p)
+}
+
+theorem psl_dist_shift_gt(cap, del, a, b: Nat, hd: del < cap, ha: a < cap, hb: b < cap, gt: b < a):
+    psl_dist(cap, rh_slot(cap, del, a), rh_slot(cap, del, b)) = (cap - a) + b {
+    let sa = rh_slot(cap, del, a);
+    let hsa: sa < cap = rh_slot_lt(cap, del, a, hd, ha);
+    let d = (cap - a) + b;
+    let hd_lt: d < cap = { omega };
+    let eq_d: ((a + d) - cap = b) = omega;
+    let eq: (rh_slot(cap, sa, d) = rh_slot(cap, del, b)) =
+        trans(rh_slot_add_wrap(cap, del, a, d, hd, ha, hd_lt, { omega }),
+            cong_fn(λ x => rh_slot(cap, del, x), eq_d));
+    let p = psl_dist_rh_slot(cap, sa, d, hsa, hd_lt);
+    rewrite(eq, in := p)
+}
+
+theorem psl_dist_back_le(cap, del, h, i, step: Nat,
+    hd: del < cap, hh: h < cap, hi: i < cap,
+    lt_step: step < psl_dist(cap, h, i),
+    le_u: psl_dist(cap, h, i) - step <= psl_dist(cap, del, i)):
+    psl_dist(cap, del, rh_slot(cap, h, step)) = psl_dist(cap, del, i) - (psl_dist(cap, h, i) - step) {
+    let d = psl_dist(cap, h, i);
+    let u = psl_dist(cap, del, i);
+    let hd_lt: d < cap = psl_dist_lt(cap, h, i, hh, hi);
+    let hu_lt: u < cap = psl_dist_lt(cap, del, i, hd, hi);
+    let j = rh_slot(cap, h, step);
+    let hj_lt: j < cap = rh_slot_lt(cap, h, step, hh, { omega });
+    let v = u - (d - step);
+    let hv_lt: v < cap = { omega };
+    let eq_sd: (step + (d - step) = d) = omega;
+    let eq_vd: (v + (d - step) = u) = omega;
+    let lhs: (rh_slot(cap, j, d - step) = i) =
+        trans(rh_slot_add(cap, h, step, d - step, hh, { omega }),
+            trans(cong_fn(λ x => rh_slot(cap, h, x), eq_sd), rh_slot_psl_dist(cap, h, i, hh, hi)));
+    let rhs: (rh_slot(cap, rh_slot(cap, del, v), d - step) = i) =
+        trans(rh_slot_add(cap, del, v, d - step, hd, { omega }),
+            trans(cong_fn(λ x => rh_slot(cap, del, x), eq_vd), rh_slot_psl_dist(cap, del, i, hd, hi)));
+    let jeq: (j = rh_slot(cap, del, v)) =
+        rh_slot_inj_left(cap, j, rh_slot(cap, del, v), d - step, hj_lt,
+            rh_slot_lt(cap, del, v, hd, hv_lt), { omega }, trans(lhs, sym(rhs)));
+    trans(cong_fn(λ x => psl_dist(cap, del, x), jeq), psl_dist_rh_slot(cap, del, v, hd, hv_lt))
+}
+
+theorem psl_dist_back_gt(cap, del, h, i, step: Nat,
+    hd: del < cap, hh: h < cap, hi: i < cap,
+    lt_step: step < psl_dist(cap, h, i),
+    gt_u: psl_dist(cap, del, i) < psl_dist(cap, h, i) - step):
+    psl_dist(cap, del, rh_slot(cap, h, step)) = (cap + psl_dist(cap, del, i)) - (psl_dist(cap, h, i) - step) {
+    let d = psl_dist(cap, h, i);
+    let u = psl_dist(cap, del, i);
+    let hd_lt: d < cap = psl_dist_lt(cap, h, i, hh, hi);
+    let hu_lt: u < cap = psl_dist_lt(cap, del, i, hd, hi);
+    let j = rh_slot(cap, h, step);
+    let hj_lt: j < cap = rh_slot_lt(cap, h, step, hh, { omega });
+    let v = (cap + u) - (d - step);
+    let hv_lt: v < cap = { omega };
+    let eq_sd: (step + (d - step) = d) = omega;
+    let eq_vd: ((v + (d - step)) - cap = u) = omega;
+    let lhs: (rh_slot(cap, j, d - step) = i) =
+        trans(rh_slot_add(cap, h, step, d - step, hh, { omega }),
+            trans(cong_fn(λ x => rh_slot(cap, h, x), eq_sd), rh_slot_psl_dist(cap, h, i, hh, hi)));
+    let rhs: (rh_slot(cap, rh_slot(cap, del, v), d - step) = i) =
+        trans(rh_slot_add_wrap(cap, del, v, d - step, hd, hv_lt, { omega }, { omega }),
+            trans(cong_fn(λ x => rh_slot(cap, del, x), eq_vd), rh_slot_psl_dist(cap, del, i, hd, hi)));
+    let jeq: (j = rh_slot(cap, del, v)) =
+        rh_slot_inj_left(cap, j, rh_slot(cap, del, v), d - step, hj_lt,
+            rh_slot_lt(cap, del, v, hd, hv_lt), { omega }, trans(lhs, sym(rhs)));
+    trans(cong_fn(λ x => psl_dist(cap, del, x), jeq), psl_dist_rh_slot(cap, del, v, hd, hv_lt))
+}
+
+// ===========================================================================
+// 2. Slot array helpers, counts, pigeonhole, and entry listing
+
+fn get_slot<V>(slots: List<Option<Pair<Nat, V>>>, i: Nat) → Option<Pair<Nat, V>> {
+    match slots.nth(i) {
+        None => None,
+        Some(s) => s,
+    }
+}
+
+fn slot_key<V>(slots: List<Option<Pair<Nat, V>>>, i: Nat) → Option<Nat> {
+    match get_slot(slots, i) {
+        None => None,
+        Some(kv) => Some(kv.fst),
+    }
+}
+
+fn put_slot<V>(slots: List<Option<Pair<Nat, V>>>, i: Nat, s: Option<Pair<Nat, V>>) →
+    List<Option<Pair<Nat, V>>> {
+    slots.update(i, λ _ => s)
+}
+
+fn slot_occ<V>(s: Option<Pair<Nat, V>>) → Nat {
+    match s {
+        None => 0,
+        Some(_) => 1,
+    }
+}
+
+fn count_occ<V>(slots: List<Option<Pair<Nat, V>>>) → Nat {
+    slots.sum_map(slot_occ)
+}
+
+theorem len_put_slot<V>(slots: List<Option<Pair<Nat, V>>>, i: Nat, s: Option<Pair<Nat, V>>):
+    put_slot(slots, i, s).len() = slots.len() {
+    slots.len_update(i, λ _ => s)
+}
+
+theorem get_slot_put_same<V>(slots: List<Option<Pair<Nat, V>>>, i: Nat, s: Option<Pair<Nat, V>>,
+    hi: i < slots.len()):
+    get_slot(put_slot(slots, i, s), i) = s {
+    let ⟨old, hold⟩ = slots.nth_present(i, hi);
+    let h1 = slots.nth_update_here(i, λ _ => s, old, hold);
+    rewrite h1;
+}
+
+theorem get_slot_put_other<V>(slots: List<Option<Pair<Nat, V>>>, i, j: Nat, s: Option<Pair<Nat, V>>,
+    ne: j ≠ i):
+    get_slot(put_slot(slots, i, s), j) = get_slot(slots, j) {
+    let h1 = slots.nth_update_other(i, λ _ => s, j, ne);
+    rewrite h1;
+}
+
+theorem slot_key_put_same<V>(slots: List<Option<Pair<Nat, V>>>, i: Nat, s: Option<Pair<Nat, V>>,
+    hi: i < slots.len()):
+    slot_key(put_slot(slots, i, s), i) = match s { None => None, Some(kv) => Some(kv.fst) } {
+    let e = get_slot_put_same(slots, i, s, hi);
+    rewrite e;
+}
+
+theorem slot_key_put_other<V>(slots: List<Option<Pair<Nat, V>>>, i, j: Nat, s: Option<Pair<Nat, V>>,
+    ne: j ≠ i):
+    slot_key(put_slot(slots, i, s), j) = slot_key(slots, j) {
+    let e = get_slot_put_other(slots, i, j, s, ne);
+    rewrite e;
+}
+
+theorem get_slot_of_slot_key_some<V>(slots: List<Option<Pair<Nat, V>>>, i, k: Nat,
+    hk: slot_key(slots, i) = Some(k)):
+    ∃ v: V, get_slot(slots, i) = Some(Pair(k, v)) {
+    match e: get_slot(slots, i) {
+        None => absurd(hk),
+        Some(kv) => {
+            let fk: (kv.fst = k) = Option::some_inj(kv.fst, k, hk);
+            Exists(kv.snd, trans(e, cong_fn(λ x => Some(Pair(x, kv.snd)), fk)))
+        },
+    }
+}
+
+theorem slot_key_of_get_slot_some<V>(slots: List<Option<Pair<Nat, V>>>, i, k: Nat, v: V,
+    hg: get_slot(slots, i) = Some(Pair(k, v))):
+    slot_key(slots, i) = Some(k) {
+    rewrite hg;
+}
+
+theorem slot_key_none_iff<V>(slots: List<Option<Pair<Nat, V>>>, i: Nat):
+    slot_key(slots, i) = None ↔ get_slot(slots, i) = None {
+    Iff(
+        mp := λ h => match e: get_slot(slots, i) {
+            None => refl,
+            Some(_) => absurd(h),
+        },
+        mpr := λ h => { rewrite h; },
+    )
+}
+
+theorem get_slot_replicate_none<V>(cap, i: Nat):
+    get_slot(List::replicate(None<Pair<Nat, V>>, cap), i) = None {
+    match (i + 1).le_dec(cap) {
+        Inl(lt) => {
+            let e = List::nth_replicate(None<Pair<Nat, V>>, cap, i, lt);
+            rewrite e;
+        },
+        Inr(nlt) => {
+            let ge: (List::replicate(None<Pair<Nat, V>>, cap).len() <= i) = {
+                let leq = List::len_replicate(None<Pair<Nat, V>>, cap);
+                let _ = nlt;
+                omega
+            };
+            let e = List::replicate(None<Pair<Nat, V>>, cap).nth_past_end(i, ge);
+            rewrite e;
+        },
+    }
+}
+
+theorem count_occ_replicate_none<V>(cap: Nat):
+    count_occ(List::replicate(None<Pair<Nat, V>>, cap)) = 0 {
+    match cap {
+        Zero => refl,
+        Succ(n) => {
+            let ih = count_occ_replicate_none<V>(n);
+            trans(Nat::add_left_zero(count_occ(List::replicate(None<Pair<Nat, V>>, n))), ih)
+        },
+    }
+}
+
+theorem count_occ_le_len<V>(slots: List<Option<Pair<Nat, V>>>):
+    count_occ(slots) <= slots.len() {
+    match slots {
+        Nil => trivial,
+        Cons(s, rest) => {
+            let ih = count_occ_le_len(rest);
+            match s {
+                None => omega,
+                Some(_) => omega,
+            }
+        },
+    }
+}
+
+theorem count_occ_put_slot<V>(slots: List<Option<Pair<Nat, V>>>, i: Nat, s: Option<Pair<Nat, V>>,
+    hi: i < slots.len()):
+    count_occ(put_slot(slots, i, s)) + slot_occ(get_slot(slots, i)) =
+        count_occ(slots) + slot_occ(s) {
+    let ⟨old, hold⟩ = slots.nth_present(i, hi);
+    let hsum = slots.sum_map_update_nth(slot_occ, i, λ _ => s, old, hold);
+    let hg: (get_slot(slots, i) = old) =
+        cong_fn(λ o => match o { None => None<Pair<Nat, V>>, Some(x) => x }, hold);
+    rewrite hg;
+    hsum
+}
+
+// Constructive pigeonhole: if `count_occ(slots) < slots.len()`, there exists an empty slot.
+theorem pigeonhole_empty_slot<V>(slots: List<Option<Pair<Nat, V>>>):
+    count_occ(slots) < slots.len() → ∃ i: Nat, i < slots.len() ∧ get_slot(slots, i) = None {
+    match slots {
+        Nil => λ h => false_elim({ omega }),
+        Cons(s, rest) => λ h => match es: s {
+            None => Exists(0, And({ omega }, refl)),
+            Some(_) => {
+                let h1: (1 + count_occ(rest) < rest.len() + 1) = rewrite(es, in := h);
+                let ⟨j, hj, hnone⟩ = pigeonhole_empty_slot(rest, { omega });
+                Exists(Succ(j), And({ omega }, hnone))
+            },
+        },
+    }
+}
+
+// Entry extraction (`to_list`).
+fn slots_to_list<V>(slots: List<Option<Pair<Nat, V>>>) → List<Pair<Nat, V>> {
+    match slots {
+        Nil => Nil,
+        Cons(s, rest) => match s {
+            None => slots_to_list(rest),
+            Some(kv) => Cons(kv, slots_to_list(rest)),
+        },
+    }
+}
+
+theorem slots_to_list_len<V>(slots: List<Option<Pair<Nat, V>>>):
+    slots_to_list(slots).len() = count_occ(slots) {
+    match slots {
+        Nil => refl,
+        Cons(s, rest) => {
+            let ih = slots_to_list_len(rest);
+            match s {
+                None => trans(ih, sym(Nat::add_left_zero(count_occ(rest)))),
+                Some(_) => {
+                    let h1: (Succ(slots_to_list(rest).len()) = Succ(count_occ(rest))) = cong_fn(Succ, ih);
+                    let h2: (Succ(count_occ(rest)) = 1 + count_occ(rest)) = omega;
+                    trans(h1, h2)
+                },
+            }
+        },
+    }
+}
+
+theorem mem_slots_to_list_iff<V>(slots: List<Option<Pair<Nat, V>>>, kv: Pair<Nat, V>):
+    Mem(kv, slots_to_list(slots)) ↔ ∃ i: Nat, i < slots.len() ∧ get_slot(slots, i) = Some(kv) {
+    match slots {
+        Nil => Iff(
+            mp := λ m => match m {},
+            mpr := λ e => { let ⟨i, hi, _⟩ = e; false_elim({ omega }) },
+        ),
+        Cons(s, rest) => {
+            let ih = mem_slots_to_list_iff(rest, kv);
+            match s {
+                None => Iff(
+                    mp := λ m => {
+                        let ⟨j, hj, hg⟩ = ih.mp(m);
+                        Exists(Succ(j), And({ omega }, hg))
+                    },
+                    mpr := λ e => {
+                        let ⟨i, hi, hg⟩ = e;
+                        match i as λ n => n < Cons(None<Pair<Nat, V>>, rest).len() →
+                            get_slot(Cons(None<Pair<Nat, V>>, rest), n) = Some(kv) →
+                            Mem(kv, slots_to_list(rest)) {
+                            Zero => λ _ bad => absurd(bad),
+                            Succ(j) => λ hj hg2 => ih.mpr(Exists(j, And({ omega }, hg2))),
+                        }(hi, hg)
+                    },
+                ),
+                Some(hd) => Iff(
+                    mp := λ m => match m {
+                        Inl(eq) => Exists(0, And({ omega }, cong_fn(Some, sym(eq)))),
+                        Inr(mt) => {
+                            let ⟨j, hj, hg⟩ = ih.mp(mt);
+                            Exists(Succ(j), And({ omega }, hg))
+                        },
+                    },
+                    mpr := λ e => {
+                        let ⟨i, hi, hg⟩ = e;
+                        match i as λ n => n < Cons(Some(hd), rest).len() →
+                            get_slot(Cons(Some(hd), rest), n) = Some(kv) →
+                            Mem(kv, Cons(hd, slots_to_list(rest))) {
+                            Zero => λ _ eq => Inl(sym(Option::some_inj(hd, kv, eq))),
+                            Succ(j) => λ hj hg2 => Inr(ih.mpr(Exists(j, And({ omega }, hg2)))),
+                        }(hi, hg)
+                    },
+                ),
+            }
+        },
+    }
+}
+
+// ===========================================================================
+// 3. Robin-Hood invariant (`RHInv`), Barrier Lemma, and Polymorphic Decidability
+
+fn RHUnique<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>) → Type {
+    (i, j, k: Nat) → i < cap → j < cap →
+    slot_key(slots, i) = Some(k) → slot_key(slots, j) = Some(k) → i = j
+}
+
+fn RHOrdered<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>) → Type {
+    (i, k: Nat) → i < cap → slot_key(slots, i) = Some(k) →
+    (step: Nat) → step < psl_dist(cap, rh_home(cap, k), i) →
+    ∃ k2: Nat,
+        slot_key(slots, rh_slot(cap, rh_home(cap, k), step)) = Some(k2) ∧
+        step <= psl_dist(cap, rh_home(cap, k2), rh_slot(cap, rh_home(cap, k), step))
+}
+
+fn rh_barrier_body<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>, b: Nat) → Type {
+    match slot_key(slots, b) {
+        None => True,
+        Some(k) => psl_dist(cap, rh_home(cap, k), b) = 0,
+    }
+}
+
+fn RHBarrier<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>, b: Nat) → Type {
+    b < cap ∧ rh_barrier_body(cap, slots, b)
+}
+
+fn RHHasBarrier<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>) → Type {
+    0 < cap → ∃ b: Nat, RHBarrier(cap, slots, b)
+}
+
+record RHInv<V>(cap, size: Nat, slots: List<Option<Pair<Nat, V>>>) {
+    len_eq: slots.len() = cap,
+    size_eq: size = count_occ(slots),
+    unique: RHUnique(cap, slots),
+    ordered: RHOrdered(cap, slots),
+    has_barrier: RHHasBarrier(cap, slots),
+}
+
+// The Barrier Lemma: no key's probe distance can cross strictly past any barrier `b`.
+theorem rh_psl_le_barrier_dist<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>,
+    ord: RHOrdered(cap, slots), b: Nat, hb: RHBarrier(cap, slots, b),
+    i, k: Nat, hi: i < cap, hk: slot_key(slots, i) = Some(k)):
+    psl_dist(cap, rh_home(cap, k), i) <= psl_dist(cap, b, i) {
+    let pos: (0 < cap) = { omega };
+    let hh: (rh_home(cap, k) < cap) = rh_home_lt(cap, k, pos);
+    let d = psl_dist(cap, rh_home(cap, k), i);
+    let db = psl_dist(cap, b, i);
+    let hd_lt: d < cap = psl_dist_lt(cap, rh_home(cap, k), i, hh, hi);
+    let hdb_lt: db < cap = psl_dist_lt(cap, b, i, hb.left, hi);
+    match d.le_dec(db) {
+        Inl(le) => le,
+        Inr(nle) => {
+            let lt_db: (db < d) = { let _ = nle; omega };
+            match db.eq_dec(0) {
+                Inl(z) => {
+                    let ib: (i = b) = psl_dist_eq_zero_iff(cap, b, i, hb.left, hi).mp(z);
+                    let hkb: (slot_key(slots, b) = Some(k)) = rewrite(ib, in := hk);
+                    let br = hb.right;
+                    let pz: (psl_dist(cap, rh_home(cap, k), b) = 0) = rewrite(hkb, in := br);
+                    let pzi: (d = 0) = rewrite(sym(ib), in := pz);
+                    omega
+                },
+                Inr(nz) => {
+                    let s = d - db;
+                    let hs_pos: (0 < s) = { omega };
+                    let hs_lt: (s < d) = { omega };
+                    let sb = rh_slot(cap, rh_home(cap, k), s);
+                    let hsb_lt: (sb < cap) = rh_slot_lt(cap, rh_home(cap, k), s, hh, { omega });
+                    let eq_sd: (s + db = d) = omega;
+                    let eq1: (rh_slot(cap, sb, db) = i) =
+                        trans(rh_slot_add(cap, rh_home(cap, k), s, db, hh, { omega }),
+                            trans(cong_fn(λ x => rh_slot(cap, rh_home(cap, k), x), eq_sd),
+                                rh_slot_psl_dist(cap, rh_home(cap, k), i, hh, hi)));
+                    let eq2: (rh_slot(cap, b, db) = i) = rh_slot_psl_dist(cap, b, i, hb.left, hi);
+                    let sb_eq: (sb = b) = rh_slot_inj_left(cap, sb, b, db, hsb_lt, hb.left, hdb_lt, trans(eq1, sym(eq2)));
+                    let ⟨k2, hk2, hle⟩ = ord(i, k, hi, hk, s, hs_lt);
+                    let hk2b: (slot_key(slots, b) = Some(k2)) =
+                        trans(cong_fn(λ x => slot_key(slots, x), sym(sb_eq)), hk2);
+                    let hleb: (s <= psl_dist(cap, rh_home(cap, k2), b)) =
+                        j(sb_eq, λ x _ => s <= psl_dist(cap, rh_home(cap, k2), x), hle);
+                    let br = hb.right;
+                    let pz: (psl_dist(cap, rh_home(cap, k2), b) = 0) =
+                        j(hk2b, λ o _ => match o as λ _ => Type { None => True, Some(k0) => psl_dist(cap, rh_home(cap, k0), b) = 0 }, br);
+                    omega
+                },
+            }
+        },
+    }
+}
+
+// Bounded quantifier decidability combinators (for polymorphic `V` recovery).
+fn dec_forall_lt(n: Nat, P: Nat → Type, dec: (i: Nat) → i < n → P(i) ∨ ¬P(i)) →
+    ((i: Nat) → i < n → P(i)) ∨ ¬((i: Nat) → i < n → P(i)) {
+    match n as λ m => (dec: (i: Nat) → i < m → P(i) ∨ ¬P(i)) →
+        ((i: Nat) → i < m → P(i)) ∨ ¬((i: Nat) → i < m → P(i)) {
+        Zero => λ _ => Inl(λ i hi => false_elim({ omega })),
+        Succ(k, ih) => λ d =>
+            match d(k, { omega }) {
+                Inr(nk) => Inr(λ f => nk(f(k, { omega }))),
+                Inl(pk) =>
+                    match ih(λ i hi => d(i, { omega })) {
+                        Inr(nrest) => Inr(λ f => nrest(λ i hi => f(i, { omega }))),
+                        Inl(prest) => Inl(λ i hi =>
+                            match (i + 1).le_dec(k) {
+                                Inl(lt) => prest(i, lt),
+                                Inr(nlt) => {
+                                    let eq: (i = k) = { let _ = nlt; omega };
+                                    rewrite eq;
+                                    pk
+                                },
+                            }),
+                    },
+            },
+    }(dec)
+}
+
+fn dec_exists_lt(n: Nat, P: Nat → Type, dec: (i: Nat) → i < n → P(i) ∨ ¬P(i)) →
+    Or<∃ i: Nat, i < n ∧ P(i), ¬(∃ i: Nat, i < n ∧ P(i))> {
+    match n as λ m => (dec: (i: Nat) → i < m → P(i) ∨ ¬P(i)) →
+        (∃ i: Nat, i < m ∧ P(i)) ∨ ¬(∃ i: Nat, i < m ∧ P(i)) {
+        Zero => λ _ => Inr(λ e => { let ⟨i, hi, _⟩ = e; omega }),
+        Succ(k, ih) => λ d =>
+            match d(k, { omega }) {
+                Inl(pk) => Inl(Exists(k, And({ omega }, pk))),
+                Inr(nk) =>
+                    match ih(λ i hi => d(i, { omega })) {
+                        Inl(ex) => {
+                            let ⟨i, hi, pi⟩ = ex;
+                            Inl(Exists(i, And({ omega }, pi)))
+                        },
+                        Inr(nex) => Inr(λ e => {
+                            let ⟨i, hi, pi⟩ = e;
+                            match (i + 1).le_dec(k) {
+                                Inl(lt) => nex(Exists(i, And(lt, pi))),
+                                Inr(nlt) => {
+                                    let eq: (i = k) = { let _ = nlt; omega };
+                                    nk(rewrite(eq, in := pi))
+                                },
+                            }
+                        }),
+                    },
+            },
+    }(dec)
+}
+
+fn dec_and<P, Q>(dp: P ∨ ¬P, dq: Q ∨ ¬Q) → Or<P ∧ Q, ¬(P ∧ Q)> {
+    match dp {
+        Inr(np) => Inr(λ h => np(h.left)),
+        Inl(p) => match dq {
+            Inl(q) => Inl(And(p, q)),
+            Inr(nq) => Inr(λ h => nq(h.right)),
+        },
+    }
+}
+
+fn dec_or<P, Q>(dp: P ∨ ¬P, dq: Q ∨ ¬Q) → Or<P ∨ Q, ¬(P ∨ Q)> {
+    match dp {
+        Inl(p) => Inl(Inl(p)),
+        Inr(np) => match dq {
+            Inl(q) => Inl(Inr(q)),
+            Inr(nq) => Inr(λ h => match h { Inl(p) => np(p), Inr(q) => nq(q) }),
+        },
+    }
+}
+
+fn rh_unique_dec<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>) →
+    RHUnique(cap, slots) ∨ ¬RHUnique(cap, slots) {
+    let P_ij = λ (i: Nat) (j: Nat) =>
+        (k: Nat) → slot_key(slots, i) = Some(k) → slot_key(slots, j) = Some(k) → i = j;
+    let dec_ij: (i: Nat) → i < cap → (j: Nat) → j < cap → P_ij(i, j) ∨ ¬P_ij(i, j) =
+        λ i _ j _ => match ei: slot_key(slots, i) {
+            None => Inl(λ k hi _ => absurd(trans(sym(ei), hi))),
+            Some(ki) => match ej: slot_key(slots, j) {
+                None => Inl(λ k _ hj => absurd(trans(sym(ej), hj))),
+                Some(kj) => match ki.eq_dec(kj) {
+                    Inr(nek) => Inl(λ k hi hj => {
+                        let e1 = Option::some_inj(ki, k, trans(sym(ei), hi));
+                        let e2 = Option::some_inj(kj, k, trans(sym(ej), hj));
+                        false_elim(nek(trans(e1, sym(e2))))
+                    }),
+                    Inl(eqk) => match i.eq_dec(j) {
+                        Inl(eqij) => Inl(λ _ _ _ => eqij),
+                        Inr(neij) => Inr(λ h => neij(h(ki, ei, trans(ej, cong_fn(Some, sym(eqk)))))),
+                    },
+                },
+            },
+        };
+    let dec_i = λ (i: Nat) (hi: i < cap) => dec_forall_lt(cap, λ j => P_ij(i, j), dec_ij(i, hi));
+    match dec_forall_lt(cap, λ i => (j: Nat) → j < cap → P_ij(i, j), dec_i) {
+        Inl(ok) => Inl(λ i j k hi hj hki hkj => ok(i, hi, j, hj, k, hki, hkj)),
+        Inr(no) => Inr(λ u => no(λ i hi j hj k hki hkj => u(i, j, k, hi, hj, hki, hkj))),
+    }
+}
+
+fn rh_ordered_dec<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>) →
+    RHOrdered(cap, slots) ∨ ¬RHOrdered(cap, slots) {
+    let P_i = λ (i: Nat) =>
+        (k: Nat) → slot_key(slots, i) = Some(k) →
+        (step: Nat) → step < psl_dist(cap, rh_home(cap, k), i) →
+        ∃ k2: Nat,
+            slot_key(slots, rh_slot(cap, rh_home(cap, k), step)) = Some(k2) ∧
+            step <= psl_dist(cap, rh_home(cap, k2), rh_slot(cap, rh_home(cap, k), step));
+    let dec_i: (i: Nat) → i < cap → P_i(i) ∨ ¬P_i(i) =
+        λ i _ => match ei: slot_key(slots, i) {
+            None => Inl(λ k hk _ _ => absurd(trans(sym(ei), hk))),
+            Some(ki) => {
+                let d = psl_dist(cap, rh_home(cap, ki), i);
+                let Q_step: Nat → Type = λ step =>
+                    ∃ k2: Nat,
+                        slot_key(slots, rh_slot(cap, rh_home(cap, ki), step)) = Some(k2) ∧
+                        step <= psl_dist(cap, rh_home(cap, k2), rh_slot(cap, rh_home(cap, ki), step));
+                let dec_step: (step: Nat) → step < d → Q_step(step) ∨ ¬Q_step(step) = λ step _ => {
+                    let j = rh_slot(cap, rh_home(cap, ki), step);
+                    match ej: slot_key(slots, j) {
+                        None => Inr(λ ex => {
+                            let ⟨k2, hk2, _⟩ = ex;
+                            absurd(trans(sym(ej), hk2))
+                        }),
+                        Some(k2) => match step.le_dec(psl_dist(cap, rh_home(cap, k2), j)) {
+                            Inl(le) => Inl(Exists(k2, And(ej, le))),
+                            Inr(nle) => Inr(λ ex => {
+                                let ⟨k3, hk3, le3⟩ = ex;
+                                let eqk = Option::some_inj(k2, k3, trans(sym(ej), hk3));
+                                nle(j(sym(eqk), λ x _ => step <= psl_dist(cap, rh_home(cap, x), j), le3))
+                            }),
+                        },
+                    }
+                };
+                match dec_forall_lt(d, Q_step, dec_step) {
+                    Inl(ok) => Inl(λ k hk step hlt => {
+                        let eqk = Option::some_inj(ki, k, trans(sym(ei), hk));
+                        rewrite sym(eqk);
+                        ok(step, j(sym(eqk), λ x _ => step < psl_dist(cap, rh_home(cap, x), i), hlt))
+                    }),
+                    Inr(no) => Inr(λ h => no(λ step hlt => h(ki, ei, step, hlt))),
+                }
+            },
+        };
+    match dec_forall_lt(cap, P_i, dec_i) {
+        Inl(ok) => Inl(λ i k hi hk step hlt => ok(i, hi, k, hk, step, hlt)),
+        Inr(no) => Inr(λ o => no(λ i hi k hk step hlt => o(i, k, hi, hk, step, hlt))),
+    }
+}
+
+fn rh_barrier_body_dec<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>, b: Nat) →
+    rh_barrier_body(cap, slots, b) ∨ ¬rh_barrier_body(cap, slots, b) {
+    match e: slot_key(slots, b) {
+        None => Inl(trivial),
+        Some(k) => psl_dist(cap, rh_home(cap, k), b).eq_dec(0),
+    }
+}
+
+fn rh_has_barrier_dec<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>) →
+    RHHasBarrier(cap, slots) ∨ ¬RHHasBarrier(cap, slots) {
+    match (1: Nat).le_dec(cap) {
+        Inr(npos) => Inl(λ pos => false_elim(npos(pos))),
+        Inl(pos) =>
+            match dec_exists_lt(cap,
+                λ b => rh_barrier_body(cap, slots, b),
+                λ b _ => rh_barrier_body_dec(cap, slots, b)) {
+                Inl(ex) => Inl(λ _ => ex),
+                Inr(nex) => Inr(λ h => nex(h(pos))),
+            },
+    }
+}
+
+fn rh_inv_dec<V>(cap, size: Nat, slots: List<Option<Pair<Nat, V>>>) →
+    RHInv<V>(cap, size, slots) ∨ ¬RHInv<V>(cap, size, slots) {
+    match slots.len().eq_dec(cap) {
+        Inr(nlen) => Inr(λ inv => nlen(inv.len_eq)),
+        Inl(hlen) => match size.eq_dec(count_occ(slots)) {
+            Inr(nsz) => Inr(λ inv => nsz(inv.size_eq)),
+            Inl(hsz) => match rh_unique_dec(cap, slots) {
+                Inr(nu) => Inr(λ inv => nu(inv.unique)),
+                Inl(hu) => match rh_ordered_dec(cap, slots) {
+                    Inr(no) => Inr(λ inv => no(inv.ordered)),
+                    Inl(ho) => match rh_has_barrier_dec(cap, slots) {
+                        Inr(nb) => Inr(λ inv => nb(inv.has_barrier)),
+                        Inl(hb) => Inl(RHInv(hlen, hsz, hu, ho, hb)),
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn rh_inv_unsquash<V>(cap, size: Nat, slots: List<Option<Pair<Nat, V>>>,
+    q: ∥RHInv<V>(cap, size, slots)∥) → RHInv<V>(cap, size, slots) {
+    q.recover_with(rh_inv_dec(cap, size, slots))
+}
+
+// ===========================================================================
+// 4. Early-exit Robin-Hood probe (`rh_find`, `rh_lookup`)
+
+// Early-exit linear probe returning `Some(Pair(slot_idx, val))` when found,
+// stopping immediately on empty slot OR occupant `psl < step`.
+fn rh_find_loop<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>,
+    k, home, step, fuel: Nat) → Option<Pair<Nat, V>> {
+    match fuel {
+        Zero => None,
+        Succ(rem) => {
+            let idx = rh_slot(cap, home, step);
+            match get_slot(slots, idx) {
+                None => None,
+                Some(kv) =>
+                    if kv.fst.same(k) {
+                        Some(Pair(idx, kv.snd))
+                    } else {
+                        let occ_psl = psl_dist(cap, rh_home(cap, kv.fst), idx);
+                        if (occ_psl + 1).leb(step) {
+                            None
+                        } else {
+                            rh_find_loop(cap, slots, k, home, step + 1, rem)
+                        }
+                    },
+            }
+        },
+    }
+}
+
+fn rh_find<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>, k: Nat) → Option<Pair<Nat, V>> {
+    match cap {
+        Zero => None,
+        Succ(_) => rh_find_loop(cap, slots, k, rh_home(cap, k), 0, cap),
+    }
+}
+
+fn rh_lookup<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>, k: Nat) → Option<V> {
+    match rh_find(cap, slots, k) {
+        None => None,
+        Some(pv) => Some(pv.snd),
+    }
+}
+
+theorem rh_find_loop_some<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>, k, home: Nat,
+    hh: home < cap, fuel: Nat):
+    (step: Nat) → step + fuel <= cap →
+    (pv: Pair<Nat, V>) → rh_find_loop(cap, slots, k, home, step, fuel) = Some(pv) →
+    pv.fst < cap ∧ get_slot(slots, pv.fst) = Some(Pair(k, pv.snd)) {
+    match fuel {
+        Zero => λ step _ pv eq => absurd(eq),
+        Succ(rem, ih) => λ step hbound pv eq => {
+            let idx = rh_slot(cap, home, step);
+            let hidx: idx < cap = rh_slot_lt(cap, home, step, hh, { omega });
+            match eg: get_slot(slots, idx) {
+                None => absurd(eq),
+                Some(kv) => {
+                    match ek: kv.fst.same(k) {
+                        True => {
+                            let epv: (Pair(idx, kv.snd) = pv) = Option::some_inj(Pair(idx, kv.snd), pv, eq);
+                            let fkeq: (kv.fst = k) = Nat::same_sound(kv.fst, k, ek);
+                            rewrite sym(epv);
+                            And(hidx, trans(eg, cong_fn(λ x => Some(Pair(x, kv.snd)), fkeq)))
+                        },
+                        False => {
+                            let occ_psl = psl_dist(cap, rh_home(cap, kv.fst), idx);
+                            match ep: (occ_psl + 1).leb(step) {
+                                True => absurd(eq),
+                                False => ih(step + 1, { omega }, pv, eq),
+                            }
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+theorem rh_find_some<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>, k: Nat, pv: Pair<Nat, V>,
+    eq: rh_find(cap, slots, k) = Some(pv)):
+    pv.fst < cap ∧ get_slot(slots, pv.fst) = Some(Pair(k, pv.snd)) {
+    match cap as λ c => rh_find(c, slots, k) = Some(pv) →
+        pv.fst < c ∧ get_slot(slots, pv.fst) = Some(Pair(k, pv.snd)) {
+        Zero => λ bad => absurd(bad),
+        Succ(c) => λ h =>
+            rh_find_loop_some(Succ(c), slots, k, rh_home(Succ(c), k),
+                rh_home_lt(Succ(c), k, { omega }), Succ(c), 0, { omega }, pv, h),
+    }(eq)
+}
+
+theorem rh_find_loop_of_present<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>,
+    uniq: RHUnique(cap, slots), ord: RHOrdered(cap, slots), k: Nat, target: Nat, v: V,
+    ht: target < cap, hgt: get_slot(slots, target) = Some(Pair(k, v)),
+    fuel: Nat):
+    (step: Nat) → step + fuel = cap →
+    step <= psl_dist(cap, rh_home(cap, k), target) →
+    rh_find_loop(cap, slots, k, rh_home(cap, k), step, fuel) = Some(Pair(target, v)) {
+    let pos: (0 < cap) = { omega };
+    let home = rh_home(cap, k);
+    let hh: home < cap = rh_home_lt(cap, k, pos);
+    let d = psl_dist(cap, home, target);
+    let hd_lt: d < cap = psl_dist_lt(cap, home, target, hh, ht);
+    let hkt: (slot_key(slots, target) = Some(k)) = slot_key_of_get_slot_some(slots, target, k, v, hgt);
+    match fuel {
+        Zero => λ step hsum hle => false_elim({ omega }),
+        Succ(rem, ih) => λ step hsum hle => {
+            let idx = rh_slot(cap, home, step);
+            let hidx: idx < cap = rh_slot_lt(cap, home, step, hh, { omega });
+            match step.eq_dec(d) {
+                Inl(eqd) => {
+                    let idxeq: (idx = target) =
+                        trans(cong_fn(λ s => rh_slot(cap, home, s), eqd), rh_slot_psl_dist(cap, home, target, hh, ht));
+                    let hgidx: (get_slot(slots, idx) = Some(Pair(k, v))) =
+                        trans(cong_fn(λ x => get_slot(slots, x), idxeq), hgt);
+                    match eg: get_slot(slots, idx) {
+                        None => absurd(trans(sym(eg), hgidx)),
+                        Some(kv) => {
+                            let eqkv: (kv = Pair(k, v)) = Option::some_inj(kv, Pair(k, v), trans(sym(eg), hgidx));
+                            let eqf: (kv.fst = k) = cong_fn(λ p => p.fst, eqkv);
+                            let eqs: (kv.snd = v) = cong_fn(λ p => p.snd, eqkv);
+                            match ek: kv.fst.same(k) {
+                                True => { rewrite idxeq, eqs; },
+                                False => false_elim(Nat::same_reflects(kv.fst, k).right(ek)(eqf)),
+                            }
+                        },
+                    }
+                },
+                Inr(ned) => {
+                    let lt_d: (step < d) = { omega };
+                    let ⟨k2, hk2, hpsl⟩ = ord(target, k, ht, hkt, step, lt_d);
+                    let ⟨v2, hg2⟩ = get_slot_of_slot_key_some(slots, idx, k2, hk2);
+                    match eg: get_slot(slots, idx) {
+                        None => absurd(trans(sym(eg), hg2)),
+                        Some(kv) => {
+                            let eqkv: (kv = Pair(k2, v2)) = Option::some_inj(kv, Pair(k2, v2), trans(sym(eg), hg2));
+                            let eqf: (kv.fst = k2) = cong_fn(λ p => p.fst, eqkv);
+                            match ek: kv.fst.same(k) {
+                                True => {
+                                    let eqk: (k2 = k) = trans(sym(eqf), Nat::same_sound(kv.fst, k, ek));
+                                    let hk2_k: (slot_key(slots, idx) = Some(k)) = trans(hk2, cong_fn(Some, eqk));
+                                    let idx_eq_t: (idx = target) = uniq(idx, target, k, hidx, ht, hk2_k, hkt);
+                                    let psl_eq: (step = d) =
+                                        trans(sym(psl_dist_rh_slot(cap, home, step, hh, { omega })),
+                                            cong_fn(λ x => psl_dist(cap, home, x), idx_eq_t));
+                                    false_elim(ned(psl_eq))
+                                },
+                                False => {
+                                    let occ_psl = psl_dist(cap, rh_home(cap, kv.fst), idx);
+                                    let hpsl2: (step <= occ_psl) =
+                                        j(sym(eqf), λ x _ => step <= psl_dist(cap, rh_home(cap, x), idx), hpsl);
+                                    match ep: (occ_psl + 1).leb(step) {
+                                        True => {
+                                            let lt: (occ_psl < step) = Nat::leb_reflects(occ_psl + 1, step).left(ep);
+                                            false_elim({ omega })
+                                        },
+                                        False => ih(step + 1, { omega }, { omega }),
+                                    }
+                                },
+                            }
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+theorem rh_find_of_present<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>,
+    uniq: RHUnique(cap, slots), ord: RHOrdered(cap, slots), k: Nat, target: Nat, v: V,
+    ht: target < cap, hgt: get_slot(slots, target) = Some(Pair(k, v))):
+    rh_find(cap, slots, k) = Some(Pair(target, v)) {
+    match cap as λ c =>
+        RHUnique(c, slots) → RHOrdered(c, slots) → target < c →
+        rh_find(c, slots, k) = Some(Pair(target, v)) {
+        Zero => λ _ _ bad => false_elim({ omega }),
+        Succ(c) => λ u o hlt =>
+            rh_find_loop_of_present(Succ(c), slots, u, o, k, target, v, hlt, hgt, Succ(c), 0,
+                Nat::add_left_zero(Succ(c)), trivial),
+    }(uniq, ord, ht)
+}
+
+theorem rh_lookup_some_iff<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>,
+    uniq: RHUnique(cap, slots), ord: RHOrdered(cap, slots), k: Nat, v: V):
+    rh_lookup(cap, slots, k) = Some(v) ↔
+    ∃ i: Nat, i < cap ∧ get_slot(slots, i) = Some(Pair(k, v)) {
+    Iff(
+        mp := λ h => match ef: rh_find(cap, slots, k) {
+            None => absurd(h),
+            Some(pv) => {
+                let ev: (pv.snd = v) = Option::some_inj(pv.snd, v, h);
+                let ⟨hlt, hget⟩ = rh_find_some(cap, slots, k, pv, ef);
+                Exists(pv.fst, And(hlt, trans(hget, cong_fn(λ y => Some(Pair(k, y)), ev))))
+            },
+        },
+        mpr := λ ex => {
+            let ⟨i, hi, hget⟩ = ex;
+            let ef = rh_find_of_present(cap, slots, uniq, ord, k, i, v, hi, hget);
+            rewrite ef;
+        },
+    )
+}
+
+theorem rh_lookup_none_iff<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>,
+    uniq: RHUnique(cap, slots), ord: RHOrdered(cap, slots), k: Nat):
+    rh_lookup(cap, slots, k) = None ↔
+    ((i: Nat) → i < cap → slot_key(slots, i) ≠ Some(k)) {
+    Iff(
+        mp := λ hnone i hi hk => {
+            let ⟨v, hget⟩ = get_slot_of_slot_key_some(slots, i, k, hk);
+            let hsome = rh_lookup_some_iff(cap, slots, uniq, ord, k, v).mpr(Exists(i, And(hi, hget)));
+            absurd(trans(sym(hnone), hsome))
+        },
+        mpr := λ habs => match el: rh_lookup(cap, slots, k) {
+            None => refl,
+            Some(v) => {
+                let ⟨i, hi, hget⟩ = rh_lookup_some_iff(cap, slots, uniq, ord, k, v).mp(el);
+                false_elim(habs(i, hi, slot_key_of_get_slot_some(slots, i, k, v, hget)))
+            },
+        },
+    )
+}
+
+// ===========================================================================
+// 5. Robin-Hood displacement insert (`rh_insert_loop`, `rh_insert`)
+
+// True Robin-Hood linear-probing insert:
+//   - Empty slot: places `(cur_k, cur_v)` and returns `True` (fresh insertion).
+//   - Key match: overwrites value in place and returns `False` (update).
+//   - Occupied with `occ_psl < cur_psl`: swaps `(cur_k, cur_v)` into the slot
+//     and continues inserting the displaced entry with `occ_psl + 1`.
+//   - Otherwise (`cur_psl <= occ_psl`): advances to `cur_psl + 1`.
+fn rh_insert_loop<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>,
+    cur_k: Nat, cur_v: V, cur_psl, idx, fuel: Nat) → Pair<List<Option<Pair<Nat, V>>>, Bool> {
+    match fuel {
+        Zero => Pair(slots, False),
+        Succ(rem) =>
+            match get_slot(slots, idx) {
+                None => Pair(put_slot(slots, idx, Some(Pair(cur_k, cur_v))), True),
+                Some(kv) =>
+                    if kv.fst.same(cur_k) {
+                        Pair(put_slot(slots, idx, Some(Pair(cur_k, cur_v))), False)
+                    } else {
+                        let occ_psl = psl_dist(cap, rh_home(cap, kv.fst), idx);
+                        let next_idx = rh_slot(cap, idx, 1);
+                        if (occ_psl + 1).leb(cur_psl) {
+                            let slots1 = put_slot(slots, idx, Some(Pair(cur_k, cur_v)));
+                            rh_insert_loop(cap, slots1, kv.fst, kv.snd, occ_psl + 1, next_idx, rem)
+                        } else {
+                            rh_insert_loop(cap, slots, cur_k, cur_v, cur_psl + 1, next_idx, rem)
+                        }
+                    },
+            },
+    }
+}
+
+fn rh_insert<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>, k: Nat, v: V) →
+    Pair<List<Option<Pair<Nat, V>>>, Bool> {
+    match cap {
+        Zero => Pair(slots, False),
+        Succ(_) => {
+            let home = rh_home(cap, k);
+            rh_insert_loop(cap, slots, k, v, 0, home, cap)
+        },
+    }
+}
+
+fn RHMaps<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>, k: Nat, v: V) → Type {
+    ∃ i: Nat, i < cap ∧ get_slot(slots, i) = Some(Pair(k, v))
+}
+
+fn RHStateMaps<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>, cur_k: Nat, cur_v: V, q: Nat, w: V) → Type {
+    (q = cur_k ∧ w = cur_v) ∨ RHMaps(cap, slots, q, w)
+}
+
+fn RHPrefix<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>, cur_k, cur_psl: Nat) → Type {
+    (s: Nat) → s < cur_psl →
+    ∃ k2: Nat,
+        slot_key(slots, rh_slot(cap, rh_home(cap, cur_k), s)) = Some(k2) ∧
+        s <= psl_dist(cap, rh_home(cap, k2), rh_slot(cap, rh_home(cap, cur_k), s))
+}
+
+// --- 5a. Present-key update path ---
+
+theorem rh_insert_loop_present<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>,
+    uniq: RHUnique(cap, slots), ord: RHOrdered(cap, slots),
+    k: Nat, old_v, new_v: V, target: Nat,
+    ht: target < cap, hgt: get_slot(slots, target) = Some(Pair(k, old_v)),
+    fuel: Nat):
+    (cur_psl: Nat) → cur_psl + fuel = cap →
+    cur_psl <= psl_dist(cap, rh_home(cap, k), target) →
+    rh_insert_loop(cap, slots, k, new_v, cur_psl, rh_slot(cap, rh_home(cap, k), cur_psl), fuel) =
+        Pair(put_slot(slots, target, Some(Pair(k, new_v))), False) {
+    let pos: (0 < cap) = { omega };
+    let home = rh_home(cap, k);
+    let hh: home < cap = rh_home_lt(cap, k, pos);
+    let d = psl_dist(cap, home, target);
+    let hd_lt: d < cap = psl_dist_lt(cap, home, target, hh, ht);
+    let hkt: (slot_key(slots, target) = Some(k)) = slot_key_of_get_slot_some(slots, target, k, old_v, hgt);
+    match fuel {
+        Zero => λ cur_psl hsum hle => false_elim({ omega }),
+        Succ(rem, ih) => λ cur_psl hsum hle => {
+            let idx = rh_slot(cap, home, cur_psl);
+            let hidx: idx < cap = rh_slot_lt(cap, home, cur_psl, hh, { omega });
+            match cur_psl.eq_dec(d) {
+                Inl(eqd) => {
+                    let idxeq: (idx = target) =
+                        trans(cong_fn(λ s => rh_slot(cap, home, s), eqd), rh_slot_psl_dist(cap, home, target, hh, ht));
+                    let hgidx: (get_slot(slots, idx) = Some(Pair(k, old_v))) =
+                        trans(cong_fn(λ x => get_slot(slots, x), idxeq), hgt);
+                    match eg: get_slot(slots, idx) {
+                        None => absurd(trans(sym(eg), hgidx)),
+                        Some(kv) => {
+                            let eqkv: (kv = Pair(k, old_v)) = Option::some_inj(kv, Pair(k, old_v), trans(sym(eg), hgidx));
+                            let eqf: (kv.fst = k) = cong_fn(λ p => p.fst, eqkv);
+                            match ek: kv.fst.same(k) {
+                                True => { rewrite idxeq; },
+                                False => false_elim(Nat::same_reflects(kv.fst, k).right(ek)(eqf)),
+                            }
+                        },
+                    }
+                },
+                Inr(ned) => {
+                    let lt_d: (cur_psl < d) = { omega };
+                    let ⟨k2, hk2, hpsl⟩ = ord(target, k, ht, hkt, cur_psl, lt_d);
+                    let ⟨v2, hg2⟩ = get_slot_of_slot_key_some(slots, idx, k2, hk2);
+                    match eg: get_slot(slots, idx) {
+                        None => absurd(trans(sym(eg), hg2)),
+                        Some(kv) => {
+                            let eqkv: (kv = Pair(k2, v2)) = Option::some_inj(kv, Pair(k2, v2), trans(sym(eg), hg2));
+                            let eqf: (kv.fst = k2) = cong_fn(λ p => p.fst, eqkv);
+                            match ek: kv.fst.same(k) {
+                                True => {
+                                    let eqk: (k2 = k) = trans(sym(eqf), Nat::same_sound(kv.fst, k, ek));
+                                    let hk2_k: (slot_key(slots, idx) = Some(k)) = trans(hk2, cong_fn(Some, eqk));
+                                    let idx_eq_t: (idx = target) = uniq(idx, target, k, hidx, ht, hk2_k, hkt);
+                                    let psl_eq: (cur_psl = d) =
+                                        trans(sym(psl_dist_rh_slot(cap, home, cur_psl, hh, { omega })),
+                                            cong_fn(λ x => psl_dist(cap, home, x), idx_eq_t));
+                                    false_elim(ned(psl_eq))
+                                },
+                                False => {
+                                    let occ_psl = psl_dist(cap, rh_home(cap, kv.fst), idx);
+                                    let hpsl2: (cur_psl <= occ_psl) =
+                                        j(sym(eqf), λ x _ => cur_psl <= psl_dist(cap, rh_home(cap, x), idx), hpsl);
+                                    match ep: (occ_psl + 1).leb(cur_psl) {
+                                        True => {
+                                            let lt: (occ_psl < cur_psl) = Nat::leb_reflects(occ_psl + 1, cur_psl).left(ep);
+                                            false_elim({ omega })
+                                        },
+                                        False => {
+                                            let hstep: (rh_slot(cap, idx, 1) = rh_slot(cap, home, cur_psl + 1)) =
+                                                rh_slot_step(cap, home, cur_psl, hh, { omega });
+                                            let rec = ih(cur_psl + 1, { omega }, { omega });
+                                            rewrite hstep;
+                                            rec
+                                        },
+                                    }
+                                },
+                            }
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+theorem rh_overwrite_inv<V>(cap, size: Nat, slots: List<Option<Pair<Nat, V>>>,
+    inv: RHInv<V>(cap, size, slots), k: Nat, old_v, new_v: V, target: Nat,
+    ht: target < cap, hgt: get_slot(slots, target) = Some(Pair(k, old_v))):
+    RHInv<V>(cap, size, put_slot(slots, target, Some(Pair(k, new_v)))) {
+    let slots1 = put_slot(slots, target, Some(Pair(k, new_v)));
+    let hlen: (slots1.len() = cap) = trans(len_put_slot(slots, target, Some(Pair(k, new_v))), inv.len_eq);
+    let ht_len: (target < slots.len()) = rewrite(sym(inv.len_eq), in := ht);
+    let hcnt_eq = count_occ_put_slot(slots, target, Some(Pair(k, new_v)), ht_len);
+    let hocc_old: (slot_occ(get_slot(slots, target)) = 1) = { rewrite hgt; };
+    let hsz: (size = count_occ(slots1)) = { let _ = inv.size_eq; let _ = hcnt_eq; let _ = hocc_old; omega };
+    have key_same: ((i: Nat) → (slot_key(slots1, i) = slot_key(slots, i))) = λ i =>
+        match i.eq_dec(target) {
+            Inl(eq) => {
+                rewrite eq;
+                trans(slot_key_put_same(slots, target, Some(Pair(k, new_v)), ht_len),
+                    sym(slot_key_of_get_slot_some(slots, target, k, old_v, hgt)))
+            },
+            Inr(ne) => slot_key_put_other(slots, target, i, Some(Pair(k, new_v)), ne),
+        };
+    let hu: RHUnique(cap, slots1) = λ i j k0 hi hj h1 h2 =>
+        inv.unique(i, j, k0, hi, hj, trans(sym(key_same(i)), h1), trans(sym(key_same(j)), h2));
+    let ho: RHOrdered(cap, slots1) = λ i k0 hi h1 step hlt => {
+        let ⟨k2, hk2, hle⟩ = inv.ordered(i, k0, hi, trans(sym(key_same(i)), h1), step, hlt);
+        Exists(k2, And(trans(key_same(rh_slot(cap, rh_home(cap, k0), step)), hk2), hle))
+    };
+    let hb: RHHasBarrier(cap, slots1) = λ pos => {
+        let ⟨b, hblt, hbb⟩ = inv.has_barrier(pos);
+        let hbb1: rh_barrier_body(cap, slots1, b) =
+            j(sym(key_same(b)),
+                λ o _ => match o as λ _ => Type { None => True, Some(k0) => psl_dist(cap, rh_home(cap, k0), b) = 0 },
+                hbb);
+        Exists(b, And(hblt, hbb1))
+    };
+    RHInv(hlen, hsz, hu, ho, hb)
+}
+
+// --- 5b. Fresh-key Robin-Hood displacement path ---
+
+// Putting `(cur_k, cur_v)` into empty slot `idx` always leaves a barrier in `slots1`!
+theorem rh_barrier_after_fill_empty<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>,
+    hlen: slots.len() = cap, ord: RHOrdered(cap, slots),
+    idx, cur_k: Nat, cur_v: V,
+    hidx: idx < cap, hempty: get_slot(slots, idx) = None):
+    RHHasBarrier(cap, put_slot(slots, idx, Some(Pair(cur_k, cur_v)))) {
+    let slots1 = put_slot(slots, idx, Some(Pair(cur_k, cur_v)));
+    let hidx_len: idx < slots.len() = rewrite(sym(hlen), in := hidx);
+    λ pos => match (2: Nat).le_dec(cap) {
+        Inr(le1) => {
+            let hcap1: (cap = 1) = { let _ = le1; omega };
+            let hidx0: (idx = 0) = { omega };
+            let hhome: (rh_home(cap, cur_k) < cap) = rh_home_lt(cap, cur_k, pos);
+            let hhome0: (rh_home(cap, cur_k) = 0) = { omega };
+            let hsk: (slot_key(slots1, 0) = Some(cur_k)) =
+                trans(cong_fn(λ x => slot_key(slots1, x), sym(hidx0)),
+                    slot_key_put_same(slots, idx, Some(Pair(cur_k, cur_v)), hidx_len));
+            let hp0: (psl_dist(cap, rh_home(cap, cur_k), 0) = 0) = {
+                rewrite hhome0;
+                psl_dist_self(cap, 0)
+            };
+            let hbb: rh_barrier_body(cap, slots1, 0) =
+                j(sym(hsk),
+                    λ o _ => match o as λ _ => Type { None => True, Some(k0) => psl_dist(cap, rh_home(cap, k0), 0) = 0 },
+                    hp0);
+            Exists(0, And(pos, hbb))
+        },
+        Inl(ge2) => {
+            let z = rh_slot(cap, idx, 1);
+            let hz: z < cap = rh_slot_lt(cap, idx, 1, hidx, { omega });
+            let z_ne: z ≠ idx = λ eq => {
+                let eq0: (rh_slot(cap, idx, 1) = rh_slot(cap, idx, 0)) =
+                    trans(eq, sym(rh_slot_zero(cap, idx, hidx)));
+                let one_eq_zero: (1 = 0) = rh_slot_inj(cap, idx, 1, 0, hidx, { omega }, pos, eq0);
+                omega
+            };
+            let hsk_z: (slot_key(slots1, z) = slot_key(slots, z)) =
+                slot_key_put_other(slots, idx, z, Some(Pair(cur_k, cur_v)), z_ne);
+            match ez: slot_key(slots1, z) {
+                None => {
+                    let hbb: rh_barrier_body(cap, slots1, z) =
+                        j(sym(ez),
+                            λ o _ => match o as λ _ => Type { None => True, Some(k0) => psl_dist(cap, rh_home(cap, k0), z) = 0 },
+                            trivial);
+                    Exists(z, And(hz, hbb))
+                },
+                Some(kz) => {
+                    let hkz_old: (slot_key(slots, z) = Some(kz)) = trans(sym(hsk_z), ez);
+                    let hh: (rh_home(cap, kz) < cap) = rh_home_lt(cap, kz, pos);
+                    let dz = psl_dist(cap, rh_home(cap, kz), z);
+                    let hdz_lt: dz < cap = psl_dist_lt(cap, rh_home(cap, kz), z, hh, hz);
+                    let hdz0: (dz = 0) = match dz.eq_dec(0) {
+                        Inl(z0) => z0,
+                        Inr(nz) => {
+                            let step = dz - 1;
+                            let hstep_lt: step < dz = { omega };
+                            let pred = rh_slot(cap, rh_home(cap, kz), step);
+                            let hpred_lt: pred < cap = rh_slot_lt(cap, rh_home(cap, kz), step, hh, { omega });
+                            let eq_sd: (step + 1 = dz) = omega;
+                            let eq1: (rh_slot(cap, pred, 1) = z) =
+                                trans(rh_slot_step(cap, rh_home(cap, kz), step, hh, { omega }),
+                                    trans(cong_fn(λ x => rh_slot(cap, rh_home(cap, kz), x), eq_sd),
+                                        rh_slot_psl_dist(cap, rh_home(cap, kz), z, hh, hz)));
+                            let pred_eq: (pred = idx) =
+                                rh_slot_inj_left(cap, pred, idx, 1, hpred_lt, hidx, { omega }, eq1);
+                            let ⟨k2, hk2, _⟩ = ord(z, kz, hz, hkz_old, step, hstep_lt);
+                            let hk2_idx: (slot_key(slots, idx) = Some(k2)) =
+                                trans(cong_fn(λ x => slot_key(slots, x), sym(pred_eq)), hk2);
+                            let hnone_idx: (slot_key(slots, idx) = None) =
+                                slot_key_none_iff(slots, idx).mpr(hempty);
+                            absurd(trans(sym(hnone_idx), hk2_idx))
+                        },
+                    };
+                    let hbb: rh_barrier_body(cap, slots1, z) =
+                        j(sym(ez),
+                            λ o _ => match o as λ _ => Type { None => True, Some(k0) => psl_dist(cap, rh_home(cap, k0), z) = 0 },
+                            hdz0);
+                    Exists(z, And(hz, hbb))
+                },
+            }
+        },
+    }
+}
+
+record RHFreshResult<V>(cap, size: Nat, slots: List<Option<Pair<Nat, V>>>,
+    cur_k: Nat, cur_v: V, res: Pair<List<Option<Pair<Nat, V>>>, Bool>) {
+    is_fresh: res.snd = True,
+    inv: RHInv<V>(cap, size + 1, res.fst),
+    maps_iff: (q: Nat) → (w: V) →
+        (RHMaps(cap, res.fst, q, w) ↔ RHStateMaps(cap, slots, cur_k, cur_v, q, w)),
+}
+
+theorem rh_insert_loop_fresh<V>(cap, size, start: Nat, hstart: start < cap, fuel: Nat):
+    (slots: List<Option<Pair<Nat, V>>>) →
+    (cur_k: Nat) → (cur_v: V) → (cur_psl, steps: Nat) →
+    steps + fuel = cap →
+    cur_psl < cap →
+    rh_slot(cap, rh_home(cap, cur_k), cur_psl) = rh_slot(cap, start, steps) →
+    slots.len() = cap →
+    size = count_occ(slots) →
+    RHUnique(cap, slots) →
+    RHOrdered(cap, slots) →
+    ((i: Nat) → i < cap → slot_key(slots, i) ≠ Some(cur_k)) →
+    RHPrefix(cap, slots, cur_k, cur_psl) →
+    (∃ e: Nat, e < cap ∧ get_slot(slots, e) = None ∧ steps <= psl_dist(cap, start, e)) →
+    RHFreshResult<V>(cap, size, slots, cur_k, cur_v,
+        rh_insert_loop(cap, slots, cur_k, cur_v, cur_psl, rh_slot(cap, start, steps), fuel)) {
+    let pos: (0 < cap) = { omega };
+    match fuel {
+        Zero => λ slots cur_k cur_v cur_psl steps hsum _ _ _ _ _ _ _ _ hemp => {
+            let ⟨e, he, _, hle⟩ = hemp;
+            let he_psl: psl_dist(cap, start, e) < cap = psl_dist_lt(cap, start, e, hstart, he);
+            false_elim({ omega })
+        },
+        Succ(rem, ih) => λ slots cur_k cur_v cur_psl steps hsum hpsl_lt hidx_eq hlen hsz huniq hord habs hpref hemp => {
+            let idx = rh_slot(cap, start, steps);
+            let hidx: idx < cap = rh_slot_lt(cap, start, steps, hstart, { omega });
+            let hidx_len: idx < slots.len() = omega;
+            let hh_cur: rh_home(cap, cur_k) < cap = rh_home_lt(cap, cur_k, pos);
+            let hpsl_cur: (psl_dist(cap, rh_home(cap, cur_k), idx) = cur_psl) =
+                trans(cong_fn(λ x => psl_dist(cap, rh_home(cap, cur_k), x), sym(hidx_eq)),
+                    psl_dist_rh_slot(cap, rh_home(cap, cur_k), cur_psl, hh_cur, hpsl_lt));
+            match eg: get_slot(slots, idx) {
+                None => {
+                    // Case A: empty slot — place `(cur_k, cur_v)` and finish!
+                    let slots1 = put_slot(slots, idx, Some(Pair(cur_k, cur_v)));
+                    let hlen1: (slots1.len() = cap) = trans(len_put_slot(slots, idx, Some(Pair(cur_k, cur_v))), hlen);
+                    let hcnt = count_occ_put_slot(slots, idx, Some(Pair(cur_k, cur_v)), hidx_len);
+                    let hocc0: (slot_occ(get_slot(slots, idx)) = 0) = { rewrite eg; };
+                    let hsz1: (size + 1 = count_occ(slots1)) = { let _ = hsz; let _ = hcnt; let _ = hocc0; omega };
+                    let huniq1: RHUnique(cap, slots1) = λ i j k0 hi hj hki hkj =>
+                        match i.eq_dec(idx) {
+                            Inl(ei) => {
+                                let hki1: (slot_key(slots1, idx) = Some(k0)) =
+                                    trans(cong_fn(λ x => slot_key(slots1, x), sym(ei)), hki);
+                                let ek0: (cur_k = k0) =
+                                    Option::some_inj(cur_k, k0,
+                                        trans(sym(slot_key_put_same(slots, idx, Some(Pair(cur_k, cur_v)), hidx_len)), hki1));
+                                match j.eq_dec(idx) {
+                                    Inl(ej) => trans(ei, sym(ej)),
+                                    Inr(nej) => {
+                                        let hkj_old: (slot_key(slots, j) = Some(cur_k)) =
+                                            trans(sym(slot_key_put_other(slots, idx, j, Some(Pair(cur_k, cur_v)), nej)),
+                                                trans(hkj, cong_fn(Some, sym(ek0))));
+                                        false_elim(habs(j, hj, hkj_old))
+                                    },
+                                }
+                            },
+                            Inr(nei) => {
+                                let hki_old: (slot_key(slots, i) = Some(k0)) =
+                                    trans(sym(slot_key_put_other(slots, idx, i, Some(Pair(cur_k, cur_v)), nei)), hki);
+                                match j.eq_dec(idx) {
+                                    Inl(ej) => {
+                                        let hkj1: (slot_key(slots1, idx) = Some(k0)) =
+                                            trans(cong_fn(λ x => slot_key(slots1, x), sym(ej)), hkj);
+                                        let ek0: (cur_k = k0) =
+                                            Option::some_inj(cur_k, k0,
+                                                trans(sym(slot_key_put_same(slots, idx, Some(Pair(cur_k, cur_v)), hidx_len)), hkj1));
+                                        false_elim(habs(i, hi, trans(hki_old, cong_fn(Some, sym(ek0)))))
+                                    },
+                                    Inr(nej) => {
+                                        let hkj_old: (slot_key(slots, j) = Some(k0)) =
+                                            trans(sym(slot_key_put_other(slots, idx, j, Some(Pair(cur_k, cur_v)), nej)), hkj);
+                                        huniq(i, j, k0, hi, hj, hki_old, hkj_old)
+                                    },
+                                }
+                            },
+                        };
+                    let hord1: RHOrdered(cap, slots1) = λ i k0 hi hki s hslt => {
+                        let hh0: rh_home(cap, k0) < cap = rh_home_lt(cap, k0, pos);
+                        let j = rh_slot(cap, rh_home(cap, k0), s);
+                        match i.eq_dec(idx) {
+                            Inl(ei) => {
+                                let hki1: (slot_key(slots1, idx) = Some(k0)) =
+                                    trans(cong_fn(λ x => slot_key(slots1, x), sym(ei)), hki);
+                                let ek0: (cur_k = k0) =
+                                    Option::some_inj(cur_k, k0,
+                                        trans(sym(slot_key_put_same(slots, idx, Some(Pair(cur_k, cur_v)), hidx_len)), hki1));
+                                let hslt1: s < cur_psl = {
+                                    let d1: (psl_dist(cap, rh_home(cap, k0), i) = cur_psl) =
+                                        trans(cong_fn(λ x => psl_dist(cap, rh_home(cap, k0), x), ei),
+                                            trans(cong_fn(λ x => psl_dist(cap, rh_home(cap, x), idx), sym(ek0)), hpsl_cur));
+                                    omega
+                                };
+                                let j_ne: j ≠ idx = λ eq => {
+                                    let eq1: (rh_slot(cap, rh_home(cap, cur_k), s) = rh_slot(cap, rh_home(cap, cur_k), cur_psl)) =
+                                        trans(cong_fn(λ x => rh_slot(cap, rh_home(cap, x), s), ek0),
+                                            trans(eq, sym(hidx_eq)));
+                                    let seq: (s = cur_psl) = rh_slot_inj(cap, rh_home(cap, cur_k), s, cur_psl, hh_cur, { omega }, hpsl_lt, eq1);
+                                    omega
+                                };
+                                let ⟨k2, hk2, hle2⟩ = hpref(s, hslt1);
+                                let j_eq_cur: (rh_slot(cap, rh_home(cap, cur_k), s) = j) =
+                                    cong_fn(λ x => rh_slot(cap, rh_home(cap, x), s), ek0);
+                                let hk2_j: (slot_key(slots, j) = Some(k2)) =
+                                    trans(cong_fn(λ x => slot_key(slots, x), sym(j_eq_cur)), hk2);
+                                let hle2_j: (s <= psl_dist(cap, rh_home(cap, k2), j)) =
+                                    j(j_eq_cur, λ x _ => s <= psl_dist(cap, rh_home(cap, k2), x), hle2);
+                                Exists(k2, And(trans(slot_key_put_other(slots, idx, j, Some(Pair(cur_k, cur_v)), j_ne), hk2_j), hle2_j))
+                            },
+                            Inr(nei) => {
+                                let hki_old: (slot_key(slots, i) = Some(k0)) =
+                                    trans(sym(slot_key_put_other(slots, idx, i, Some(Pair(cur_k, cur_v)), nei)), hki);
+                                let ⟨k2, hk2, hle2⟩ = hord(i, k0, hi, hki_old, s, hslt);
+                                let j_ne: j ≠ idx = λ eq => {
+                                    let hk2_idx: (slot_key(slots, idx) = Some(k2)) =
+                                        trans(cong_fn(λ x => slot_key(slots, x), sym(eq)), hk2);
+                                    let hnone_idx: (slot_key(slots, idx) = None) = slot_key_none_iff(slots, idx).mpr(eg);
+                                    absurd(trans(sym(hnone_idx), hk2_idx))
+                                };
+                                Exists(k2, And(trans(slot_key_put_other(slots, idx, j, Some(Pair(cur_k, cur_v)), j_ne), hk2), hle2))
+                            },
+                        }
+                    };
+                    let hb1 = rh_barrier_after_fill_empty(cap, slots, hlen, hord, idx, cur_k, cur_v, hidx, eg);
+                    let hmaps: (q: Nat) → (w: V) → (RHMaps(cap, slots1, q, w) ↔ RHStateMaps(cap, slots, cur_k, cur_v, q, w)) =
+                        λ q w => Iff(
+                            mp := λ ex => {
+                                let ⟨i, hi, hg⟩ = ex;
+                                match i.eq_dec(idx) {
+                                    Inl(ei) => {
+                                        let hg1: (get_slot(slots1, idx) = Some(Pair(q, w))) =
+                                            trans(cong_fn(λ x => get_slot(slots1, x), sym(ei)), hg);
+                                        let ep: (Pair(cur_k, cur_v) = Pair(q, w)) =
+                                            Option::some_inj(Pair(cur_k, cur_v), Pair(q, w),
+                                                trans(sym(get_slot_put_same(slots, idx, Some(Pair(cur_k, cur_v)), hidx_len)), hg1));
+                                        Inl(And(sym(cong_fn(λ p => p.fst, ep)), sym(cong_fn(λ p => p.snd, ep))))
+                                    },
+                                    Inr(nei) => Inr(Exists(i, And(hi,
+                                        trans(sym(get_slot_put_other(slots, idx, i, Some(Pair(cur_k, cur_v)), nei)), hg)))),
+                                }
+                            },
+                            mpr := λ st => match st {
+                                Inl(eqs) => {
+                                    let ⟨eqq, eqw⟩ = eqs;
+                                    rewrite eqq, eqw;
+                                    Exists(idx, And(hidx, get_slot_put_same(slots, idx, Some(Pair(cur_k, cur_v)), hidx_len)))
+                                },
+                                Inr(ex) => {
+                                    let ⟨i, hi, hg⟩ = ex;
+                                    let ine: i ≠ idx = λ ei => absurd(trans(sym(eg), trans(cong_fn(λ x => get_slot(slots, x), sym(ei)), hg)));
+                                    Exists(i, And(hi, trans(get_slot_put_other(slots, idx, i, Some(Pair(cur_k, cur_v)), ine), hg)))
+                                },
+                            },
+                        );
+                    RHFreshResult(refl, RHInv(hlen1, hsz1, huniq1, hord1, hb1), hmaps)
+                },
+                Some(kv) => {
+                    // `kv.fst == cur_k` is impossible because `cur_k` is absent from `slots`.
+                    match ek: kv.fst.same(cur_k) {
+                        True => {
+                            let eqk: (kv.fst = cur_k) = Nat::same_sound(kv.fst, cur_k, ek);
+                            let hsk_idx: (slot_key(slots, idx) = Some(cur_k)) =
+                                trans(slot_key_of_get_slot_some(slots, idx, kv.fst, kv.snd, eg), cong_fn(Some, eqk));
+                            false_elim(habs(idx, hidx, hsk_idx))
+                        },
+                        False => {
+                            let occ_psl = psl_dist(cap, rh_home(cap, kv.fst), idx);
+                            let hh_occ: rh_home(cap, kv.fst) < cap = rh_home_lt(cap, kv.fst, pos);
+                            let hocc_lt: occ_psl < cap = psl_dist_lt(cap, rh_home(cap, kv.fst), idx, hh_occ, hidx);
+                            let ⟨e, he, he_none, hsteps_le⟩ = hemp;
+                            let he_psl_lt: psl_dist(cap, start, e) < cap = psl_dist_lt(cap, start, e, hstart, he);
+                            let idx_ne_e: idx ≠ e = λ eq => absurd(trans(sym(he_none), trans(cong_fn(λ x => get_slot(slots, x), sym(eq)), eg)));
+                            let steps_ne_e: steps ≠ psl_dist(cap, start, e) = λ eq =>
+                                idx_ne_e(trans(cong_fn(λ s => rh_slot(cap, start, s), eq), rh_slot_psl_dist(cap, start, e, hstart, he)));
+                            let hsteps1_le: steps + 1 <= psl_dist(cap, start, e) = { omega };
+                            let hsteps1_lt: steps + 1 < cap = { omega };
+                            let hnext_idx: (rh_slot(cap, idx, 1) = rh_slot(cap, start, steps + 1)) =
+                                rh_slot_step(cap, start, steps, hstart, hsteps1_lt);
+                            match ep: (occ_psl + 1).leb(cur_psl) {
+                                True => {
+                                    // Case C: Robin-Hood SWAP!
+                                    let hocc_lt_cur: occ_psl < cur_psl = Nat::leb_reflects(occ_psl + 1, cur_psl).left(ep);
+                                    let hocc1_lt: occ_psl + 1 < cap = { omega };
+                                    let slots1 = put_slot(slots, idx, Some(Pair(cur_k, cur_v)));
+                                    let hlen1: (slots1.len() = cap) = trans(len_put_slot(slots, idx, Some(Pair(cur_k, cur_v))), hlen);
+                                    let hcnt = count_occ_put_slot(slots, idx, Some(Pair(cur_k, cur_v)), hidx_len);
+                                    let hocc1_eq: (slot_occ(get_slot(slots, idx)) = 1) = { rewrite eg; };
+                                    let hsz1: (size = count_occ(slots1)) = { let _ = hsz; let _ = hcnt; let _ = hocc1_eq; omega };
+                                    let huniq1: RHUnique(cap, slots1) = λ i j k0 hi hj hki hkj =>
+                                        match i.eq_dec(idx) {
+                                            Inl(ei) => {
+                                                let hki1: (slot_key(slots1, idx) = Some(k0)) =
+                                                    trans(cong_fn(λ x => slot_key(slots1, x), sym(ei)), hki);
+                                                let ek0: (cur_k = k0) =
+                                                    Option::some_inj(cur_k, k0,
+                                                        trans(sym(slot_key_put_same(slots, idx, Some(Pair(cur_k, cur_v)), hidx_len)), hki1));
+                                                match j.eq_dec(idx) {
+                                                    Inl(ej) => trans(ei, sym(ej)),
+                                                    Inr(nej) => {
+                                                        let hkj_old: (slot_key(slots, j) = Some(cur_k)) =
+                                                            trans(sym(slot_key_put_other(slots, idx, j, Some(Pair(cur_k, cur_v)), nej)),
+                                                                trans(hkj, cong_fn(Some, sym(ek0))));
+                                                        false_elim(habs(j, hj, hkj_old))
+                                                    },
+                                                }
+                                            },
+                                            Inr(nei) => {
+                                                let hki_old: (slot_key(slots, i) = Some(k0)) =
+                                                    trans(sym(slot_key_put_other(slots, idx, i, Some(Pair(cur_k, cur_v)), nei)), hki);
+                                                match j.eq_dec(idx) {
+                                                    Inl(ej) => {
+                                                        let hkj1: (slot_key(slots1, idx) = Some(k0)) =
+                                                            trans(cong_fn(λ x => slot_key(slots1, x), sym(ej)), hkj);
+                                                        let ek0: (cur_k = k0) =
+                                                            Option::some_inj(cur_k, k0,
+                                                                trans(sym(slot_key_put_same(slots, idx, Some(Pair(cur_k, cur_v)), hidx_len)), hkj1));
+                                                        false_elim(habs(i, hi, trans(hki_old, cong_fn(Some, sym(ek0)))))
+                                                    },
+                                                    Inr(nej) => {
+                                                        let hkj_old: (slot_key(slots, j) = Some(k0)) =
+                                                            trans(sym(slot_key_put_other(slots, idx, j, Some(Pair(cur_k, cur_v)), nej)), hkj);
+                                                        huniq(i, j, k0, hi, hj, hki_old, hkj_old)
+                                                    },
+                                                }
+                                            },
+                                        };
+                                    let hord1: RHOrdered(cap, slots1) = λ i k0 hi hki s hslt => {
+                                        let j = rh_slot(cap, rh_home(cap, k0), s);
+                                        match i.eq_dec(idx) {
+                                            Inl(ei) => {
+                                                let hki1: (slot_key(slots1, idx) = Some(k0)) =
+                                                    trans(cong_fn(λ x => slot_key(slots1, x), sym(ei)), hki);
+                                                let ek0: (cur_k = k0) =
+                                                    Option::some_inj(cur_k, k0,
+                                                        trans(sym(slot_key_put_same(slots, idx, Some(Pair(cur_k, cur_v)), hidx_len)), hki1));
+                                                let hslt1: s < cur_psl = {
+                                                    let d1: (psl_dist(cap, rh_home(cap, k0), i) = cur_psl) =
+                                                        trans(cong_fn(λ x => psl_dist(cap, rh_home(cap, k0), x), ei),
+                                                            trans(cong_fn(λ x => psl_dist(cap, rh_home(cap, x), idx), sym(ek0)), hpsl_cur));
+                                                    omega
+                                                };
+                                                let j_ne: j ≠ idx = λ eq => {
+                                                    let eq1: (rh_slot(cap, rh_home(cap, cur_k), s) = rh_slot(cap, rh_home(cap, cur_k), cur_psl)) =
+                                                        trans(cong_fn(λ x => rh_slot(cap, rh_home(cap, x), s), ek0),
+                                                            trans(eq, sym(hidx_eq)));
+                                                    let seq: (s = cur_psl) = rh_slot_inj(cap, rh_home(cap, cur_k), s, cur_psl, hh_cur, { omega }, hpsl_lt, eq1);
+                                                    omega
+                                                };
+                                                let ⟨k2, hk2, hle2⟩ = hpref(s, hslt1);
+                                                let j_eq_cur: (rh_slot(cap, rh_home(cap, cur_k), s) = j) =
+                                                    cong_fn(λ x => rh_slot(cap, rh_home(cap, x), s), ek0);
+                                                let hk2_j: (slot_key(slots, j) = Some(k2)) =
+                                                    trans(cong_fn(λ x => slot_key(slots, x), sym(j_eq_cur)), hk2);
+                                                let hle2_j: (s <= psl_dist(cap, rh_home(cap, k2), j)) =
+                                                    j(j_eq_cur, λ x _ => s <= psl_dist(cap, rh_home(cap, k2), x), hle2);
+                                                Exists(k2, And(trans(slot_key_put_other(slots, idx, j, Some(Pair(cur_k, cur_v)), j_ne), hk2_j), hle2_j))
+                                            },
+                                            Inr(nei) => {
+                                                let hki_old: (slot_key(slots, i) = Some(k0)) =
+                                                    trans(sym(slot_key_put_other(slots, idx, i, Some(Pair(cur_k, cur_v)), nei)), hki);
+                                                let ⟨k2, hk2, hle2⟩ = hord(i, k0, hi, hki_old, s, hslt);
+                                                match j.eq_dec(idx) {
+                                                    Inl(ej) => {
+                                                        // Magic of Robin-Hood: `s <= occ_psl < cur_psl`!
+                                                        let hk2_idx: (slot_key(slots, idx) = Some(k2)) =
+                                                            trans(cong_fn(λ x => slot_key(slots, x), sym(ej)), hk2);
+                                                        let ek2: (kv.fst = k2) =
+                                                            Option::some_inj(kv.fst, k2,
+                                                                trans(sym(slot_key_of_get_slot_some(slots, idx, kv.fst, kv.snd, eg)), hk2_idx));
+                                                        let hle_occ: s <= occ_psl =
+                                                            j(sym(ek2), λ x _ => s <= psl_dist(cap, rh_home(cap, x), idx),
+                                                                j(ej, λ x _ => s <= psl_dist(cap, rh_home(cap, k2), x), hle2));
+                                                        let hsk_new: (slot_key(slots1, j) = Some(cur_k)) =
+                                                            trans(cong_fn(λ x => slot_key(slots1, x), ej),
+                                                                slot_key_put_same(slots, idx, Some(Pair(cur_k, cur_v)), hidx_len));
+                                                        let hle_new: s <= psl_dist(cap, rh_home(cap, cur_k), j) = {
+                                                            let dj: (psl_dist(cap, rh_home(cap, cur_k), j) = cur_psl) =
+                                                                trans(cong_fn(λ x => psl_dist(cap, rh_home(cap, cur_k), x), ej), hpsl_cur);
+                                                            omega
+                                                        };
+                                                        Exists(cur_k, And(hsk_new, hle_new))
+                                                    },
+                                                    Inr(nej) =>
+                                                        Exists(k2, And(trans(slot_key_put_other(slots, idx, j, Some(Pair(cur_k, cur_v)), nej), hk2), hle2)),
+                                                }
+                                            },
+                                        }
+                                    };
+                                    let habs1: (i: Nat) → i < cap → slot_key(slots1, i) ≠ Some(kv.fst) = λ i hi hki =>
+                                        match i.eq_dec(idx) {
+                                            Inl(ei) => {
+                                                let hki1: (slot_key(slots1, idx) = Some(kv.fst)) =
+                                                    trans(cong_fn(λ x => slot_key(slots1, x), sym(ei)), hki);
+                                                let eqk: (kv.fst = cur_k) =
+                                                    sym(Option::some_inj(cur_k, kv.fst,
+                                                        trans(sym(slot_key_put_same(slots, idx, Some(Pair(cur_k, cur_v)), hidx_len)), hki1)));
+                                                Nat::same_reflects(kv.fst, cur_k).right(ek)(eqk)
+                                            },
+                                            Inr(nei) => {
+                                                let hki_old: (slot_key(slots, i) = Some(kv.fst)) =
+                                                    trans(sym(slot_key_put_other(slots, idx, i, Some(Pair(cur_k, cur_v)), nei)), hki);
+                                                let ieq: (i = idx) =
+                                                    huniq(i, idx, kv.fst, hi, hidx, hki_old, slot_key_of_get_slot_some(slots, idx, kv.fst, kv.snd, eg));
+                                                nei(ieq)
+                                            },
+                                        };
+                                    let hpref1: RHPrefix(cap, slots1, kv.fst, occ_psl + 1) = λ s hslt => {
+                                        let j = rh_slot(cap, rh_home(cap, kv.fst), s);
+                                        match s.eq_dec(occ_psl) {
+                                            Inl(eqs) => {
+                                                let jeq: (j = idx) =
+                                                    trans(cong_fn(λ x => rh_slot(cap, rh_home(cap, kv.fst), x), eqs),
+                                                        rh_slot_psl_dist(cap, rh_home(cap, kv.fst), idx, hh_occ, hidx));
+                                                let hsk_j: (slot_key(slots1, j) = Some(cur_k)) =
+                                                    trans(cong_fn(λ x => slot_key(slots1, x), jeq),
+                                                        slot_key_put_same(slots, idx, Some(Pair(cur_k, cur_v)), hidx_len));
+                                                let hle_j: s <= psl_dist(cap, rh_home(cap, cur_k), j) = {
+                                                    let dj: (psl_dist(cap, rh_home(cap, cur_k), j) = cur_psl) =
+                                                        trans(cong_fn(λ x => psl_dist(cap, rh_home(cap, cur_k), x), jeq), hpsl_cur);
+                                                    omega
+                                                };
+                                                Exists(cur_k, And(hsk_j, hle_j))
+                                            },
+                                            Inr(nes) => {
+                                                let s_lt: s < occ_psl = { omega };
+                                                let j_ne: j ≠ idx = λ eq => {
+                                                    let eq1: (rh_slot(cap, rh_home(cap, kv.fst), s) = rh_slot(cap, rh_home(cap, kv.fst), occ_psl)) =
+                                                        trans(eq, sym(rh_slot_psl_dist(cap, rh_home(cap, kv.fst), idx, hh_occ, hidx)));
+                                                    nes(rh_slot_inj(cap, rh_home(cap, kv.fst), s, occ_psl, hh_occ, { omega }, hocc_lt, eq1))
+                                                };
+                                                let ⟨k2, hk2, hle2⟩ = hord(idx, kv.fst, hidx, slot_key_of_get_slot_some(slots, idx, kv.fst, kv.snd, eg), s, s_lt);
+                                                Exists(k2, And(trans(slot_key_put_other(slots, idx, j, Some(Pair(cur_k, cur_v)), j_ne), hk2), hle2))
+                                            },
+                                        }
+                                    };
+                                    let hidx1_eq: (rh_slot(cap, rh_home(cap, kv.fst), occ_psl + 1) = rh_slot(cap, start, steps + 1)) =
+                                        trans(sym(rh_slot_step(cap, rh_home(cap, kv.fst), occ_psl, hh_occ, hocc1_lt)),
+                                            trans(cong_fn(λ x => rh_slot(cap, x, 1), rh_slot_psl_dist(cap, rh_home(cap, kv.fst), idx, hh_occ, hidx)),
+                                                hnext_idx));
+                                    let he_none1: (get_slot(slots1, e) = None) =
+                                        trans(get_slot_put_other(slots, idx, e, Some(Pair(cur_k, cur_v)), λ eq => idx_ne_e(sym(eq))), he_none);
+                                    let rec = ih(slots1, kv.fst, kv.snd, occ_psl + 1, steps + 1,
+                                        { omega }, hocc1_lt, hidx1_eq, hlen1, hsz1, huniq1, hord1, habs1, hpref1,
+                                        Exists(e, And(he, And(he_none1, hsteps1_le))));
+                                    let state_iff: (q: Nat) → (w: V) →
+                                        (RHStateMaps(cap, slots1, kv.fst, kv.snd, q, w) ↔ RHStateMaps(cap, slots, cur_k, cur_v, q, w)) =
+                                        λ q w => Iff(
+                                            mp := λ st => match st {
+                                                Inl(eqs) => {
+                                                    let ⟨eqq, eqw⟩ = eqs;
+                                                    Inr(Exists(idx, And(hidx,
+                                                        trans(eg, cong_fn(Some, sym(trans(cong_fn(λ x => Pair(x, w), eqq), cong_fn(λ y => Pair(kv.fst, y), eqw))))))))
+                                                },
+                                                Inr(ex) => {
+                                                    let ⟨i, hi, hg⟩ = ex;
+                                                    match i.eq_dec(idx) {
+                                                        Inl(ei) => {
+                                                            let hg1: (get_slot(slots1, idx) = Some(Pair(q, w))) =
+                                                                trans(cong_fn(λ x => get_slot(slots1, x), sym(ei)), hg);
+                                                            let ep2: (Pair(cur_k, cur_v) = Pair(q, w)) =
+                                                                Option::some_inj(Pair(cur_k, cur_v), Pair(q, w),
+                                                                    trans(sym(get_slot_put_same(slots, idx, Some(Pair(cur_k, cur_v)), hidx_len)), hg1));
+                                                            Inl(And(sym(cong_fn(λ p => p.fst, ep2)), sym(cong_fn(λ p => p.snd, ep2))))
+                                                        },
+                                                        Inr(nei) => Inr(Exists(i, And(hi,
+                                                            trans(sym(get_slot_put_other(slots, idx, i, Some(Pair(cur_k, cur_v)), nei)), hg)))),
+                                                    }
+                                                },
+                                            },
+                                            mpr := λ st => match st {
+                                                Inl(eqs) => {
+                                                    let ⟨eqq, eqw⟩ = eqs;
+                                                    rewrite eqq, eqw;
+                                                    Inr(Exists(idx, And(hidx, get_slot_put_same(slots, idx, Some(Pair(cur_k, cur_v)), hidx_len))))
+                                                },
+                                                Inr(ex) => {
+                                                    let ⟨i, hi, hg⟩ = ex;
+                                                    match i.eq_dec(idx) {
+                                                        Inl(ei) => {
+                                                            let hg1: (get_slot(slots, idx) = Some(Pair(q, w))) =
+                                                                trans(cong_fn(λ x => get_slot(slots, x), sym(ei)), hg);
+                                                            let ep2: (kv = Pair(q, w)) =
+                                                                Option::some_inj(kv, Pair(q, w), trans(sym(eg), hg1));
+                                                            Inl(And(sym(cong_fn(λ p => p.fst, ep2)), sym(cong_fn(λ p => p.snd, ep2))))
+                                                        },
+                                                        Inr(nei) => Inr(Exists(i, And(hi,
+                                                            trans(get_slot_put_other(slots, idx, i, Some(Pair(cur_k, cur_v)), nei), hg)))),
+                                                    }
+                                                },
+                                            },
+                                        );
+                                    let rec_rw = j(sym(hnext_idx),
+                                        λ x _ => RHFreshResult<V>(cap, size, slots1, kv.fst, kv.snd,
+                                            rh_insert_loop(cap, slots1, kv.fst, kv.snd, occ_psl + 1, x, rem)),
+                                        rec);
+                                    RHFreshResult(rec_rw.is_fresh, rec_rw.inv,
+                                        λ q w => iff_trans(rec_rw.maps_iff(q, w), state_iff(q, w)))
+                                },
+                                False => {
+                                    // Case B: no swap — advance `cur_psl` by 1!
+                                    let hcur_le_occ: cur_psl <= occ_psl = {
+                                        let nle = Nat::leb_reflects(occ_psl + 1, cur_psl).right(ep);
+                                        omega
+                                    };
+                                    // Prove `cur_psl + 1 < cap` using empty slot `e`!
+                                    let hcur1_lt: cur_psl + 1 < cap = match (cur_psl + 2).le_dec(cap) {
+                                        Inl(lt) => lt,
+                                        Inr(nlt) => {
+                                            let hfull: (cur_psl + 1 = cap) = { let _ = nlt; omega };
+                                            let se = psl_dist(cap, rh_home(cap, cur_k), e);
+                                            let hse_lt: se < cap = psl_dist_lt(cap, rh_home(cap, cur_k), e, hh_cur, he);
+                                            match se.eq_dec(cur_psl) {
+                                                Inl(eqs) => {
+                                                    let eq_e: (idx = e) =
+                                                        trans(sym(hidx_eq),
+                                                            trans(cong_fn(λ s => rh_slot(cap, rh_home(cap, cur_k), s), sym(eqs)),
+                                                                rh_slot_psl_dist(cap, rh_home(cap, cur_k), e, hh_cur, he)));
+                                                    false_elim(idx_ne_e(eq_e))
+                                                },
+                                                Inr(nes) => {
+                                                    let ⟨k2, hk2, _⟩ = hpref(se, { omega });
+                                                    let hk2_e: (slot_key(slots, e) = Some(k2)) =
+                                                        trans(cong_fn(λ x => slot_key(slots, x), sym(rh_slot_psl_dist(cap, rh_home(cap, cur_k), e, hh_cur, he))), hk2);
+                                                    let hnone_e: (slot_key(slots, e) = None) = slot_key_none_iff(slots, e).mpr(he_none);
+                                                    absurd(trans(sym(hnone_e), hk2_e))
+                                                },
+                                            }
+                                        },
+                                    };
+                                    let hpref1: RHPrefix(cap, slots, cur_k, cur_psl + 1) = λ s hslt =>
+                                        match s.eq_dec(cur_psl) {
+                                            Inl(eqs) => {
+                                                let jeq: (rh_slot(cap, rh_home(cap, cur_k), s) = idx) =
+                                                    trans(cong_fn(λ x => rh_slot(cap, rh_home(cap, cur_k), x), eqs), hidx_eq);
+                                                let hsk_j: (slot_key(slots, rh_slot(cap, rh_home(cap, cur_k), s)) = Some(kv.fst)) =
+                                                    trans(cong_fn(λ x => slot_key(slots, x), jeq),
+                                                        slot_key_of_get_slot_some(slots, idx, kv.fst, kv.snd, eg));
+                                                let hle_j: s <= psl_dist(cap, rh_home(cap, kv.fst), rh_slot(cap, rh_home(cap, cur_k), s)) = {
+                                                    let d1: (psl_dist(cap, rh_home(cap, kv.fst), rh_slot(cap, rh_home(cap, cur_k), s)) = occ_psl) =
+                                                        cong_fn(λ x => psl_dist(cap, rh_home(cap, kv.fst), x), jeq);
+                                                    omega
+                                                };
+                                                Exists(kv.fst, And(hsk_j, hle_j))
+                                            },
+                                            Inr(nes) => hpref(s, { omega }),
+                                        };
+                                    let hidx1_eq: (rh_slot(cap, rh_home(cap, cur_k), cur_psl + 1) = rh_slot(cap, start, steps + 1)) =
+                                        trans(sym(rh_slot_step(cap, rh_home(cap, cur_k), cur_psl, hh_cur, hcur1_lt)),
+                                            trans(cong_fn(λ x => rh_slot(cap, x, 1), hidx_eq), hnext_idx));
+                                    let rec = ih(slots, cur_k, cur_v, cur_psl + 1, steps + 1,
+                                        { omega }, hcur1_lt, hidx1_eq, hlen, hsz, huniq, hord, habs, hpref1,
+                                        Exists(e, And(he, And(he_none, hsteps1_le))));
+                                    j(sym(hnext_idx),
+                                        λ x _ => RHFreshResult<V>(cap, size, slots, cur_k, cur_v,
+                                            rh_insert_loop(cap, slots, cur_k, cur_v, cur_psl + 1, x, rem)),
+                                        rec)
+                                },
+                            }
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+// --- 5c. Combined `rh_insert` specification ---
+
+fn rh_next_size(size: Nat, fresh: Bool) → Nat {
+    if fresh { size + 1 } else { size }
+}
+
+record RHInsertSpec<V>(cap, size: Nat, slots: List<Option<Pair<Nat, V>>>, k: Nat, v: V,
+    res: Pair<List<Option<Pair<Nat, V>>>, Bool>) {
+    inv: RHInv<V>(cap, rh_next_size(size, res.snd), res.fst),
+    fresh_iff: res.snd = True ↔ rh_lookup(cap, slots, k) = None,
+    lookup_same: rh_lookup(cap, res.fst, k) = Some(v),
+    lookup_other: (k2: Nat) → k2 ≠ k → rh_lookup(cap, res.fst, k2) = rh_lookup(cap, slots, k2),
+}
+
+theorem rh_insert_spec<V>(cap, size: Nat, slots: List<Option<Pair<Nat, V>>>, k: Nat, v: V,
+    inv: RHInv<V>(cap, size, slots),
+    room: rh_lookup(cap, slots, k).IsSome() ∨ size < cap):
+    RHInsertSpec<V>(cap, size, slots, k, v, rh_insert(cap, slots, k, v)) {
+    let pos: (0 < cap) = match room {
+        Inl(hs) => match ef: rh_find(cap, slots, k) {
+            None => false_elim(rewrite(ef, in := hs)),
+            Some(pv) => {
+                let ⟨hlt, _⟩ = rh_find_some(cap, slots, k, pv, ef);
+                omega
+            },
+        },
+        Inr(lt) => omega,
+    };
+    let home = rh_home(cap, k);
+    let hh: home < cap = rh_home_lt(cap, k, pos);
+    let hcap_eq: (rh_insert(cap, slots, k, v) = rh_insert_loop(cap, slots, k, v, 0, home, cap)) =
+        match cap as λ c => 0 < c → rh_insert(c, slots, k, v) = rh_insert_loop(c, slots, k, v, 0, rh_home(c, k), c) {
+            Zero => λ bad => false_elim({ omega }),
+            Succ(_) => λ _ => refl,
+        }(pos);
+    match el: rh_lookup(cap, slots, k) {
+        Some(old_v) => {
+            let ⟨target, ht, hgt⟩ = rh_lookup_some_iff(cap, slots, inv.unique, inv.ordered, k, old_v).mp(el);
+            let hloop: (rh_insert_loop(cap, slots, k, v, 0, rh_slot(cap, home, 0), cap) =
+                Pair(put_slot(slots, target, Some(Pair(k, v))), False)) =
+                rh_insert_loop_present(cap, slots, inv.unique, inv.ordered, k, old_v, v, target, ht, hgt, cap, 0,
+                    Nat::add_left_zero(cap), trivial);
+            let hres_eq: (rh_insert(cap, slots, k, v) = Pair(put_slot(slots, target, Some(Pair(k, v))), False)) =
+                trans(hcap_eq,
+                    trans(cong_fn(λ x => rh_insert_loop(cap, slots, k, v, 0, x, cap), sym(rh_slot_zero(cap, home, hh))), hloop));
+            let slots1 = put_slot(slots, target, Some(Pair(k, v)));
+            let inv1 = rh_overwrite_inv(cap, size, slots, inv, k, old_v, v, target, ht, hgt);
+            let ht_len: target < slots.len() = { let _ = inv.len_eq; omega };
+            let hsame: (rh_lookup(cap, slots1, k) = Some(v)) =
+                rh_lookup_some_iff(cap, slots1, inv1.unique, inv1.ordered, k, v).mpr(
+                    Exists(target, And(ht, get_slot_put_same(slots, target, Some(Pair(k, v)), ht_len))));
+            let hother: ((k2: Nat) → k2 ≠ k → (rh_lookup(cap, slots1, k2) = rh_lookup(cap, slots, k2))) = λ k2 ne =>
+                match el2: rh_lookup(cap, slots, k2) {
+                    None => rh_lookup_none_iff(cap, slots1, inv1.unique, inv1.ordered, k2).mpr(λ i hi hki =>
+                        match i.eq_dec(target) {
+                            Inl(ei) => {
+                                let hk1: (slot_key(slots1, target) = Some(k2)) =
+                                    trans(cong_fn(λ x => slot_key(slots1, x), sym(ei)), hki);
+                                let ek: (k = k2) = Option::some_inj(k, k2,
+                                    trans(sym(slot_key_put_same(slots, target, Some(Pair(k, v)), ht_len)), hk1));
+                                ne(sym(ek))
+                            },
+                            Inr(nei) => {
+                                let hki_old: (slot_key(slots, i) = Some(k2)) =
+                                    trans(sym(slot_key_put_other(slots, target, i, Some(Pair(k, v)), nei)), hki);
+                                rh_lookup_none_iff(cap, slots, inv.unique, inv.ordered, k2).mp(el2)(i, hi, hki_old)
+                            },
+                        }),
+                    Some(w) => {
+                        let ⟨i, hi, hgi⟩ = rh_lookup_some_iff(cap, slots, inv.unique, inv.ordered, k2, w).mp(el2);
+                        let ine: i ≠ target = λ ei => {
+                            let hgt2: (get_slot(slots, target) = Some(Pair(k2, w))) =
+                                trans(cong_fn(λ x => get_slot(slots, x), sym(ei)), hgi);
+                            let ep: (Pair(k, old_v) = Pair(k2, w)) =
+                                Option::some_inj(Pair(k, old_v), Pair(k2, w), trans(sym(hgt), hgt2));
+                            ne(sym(cong_fn(λ p => p.fst, ep)))
+                        };
+                        rh_lookup_some_iff(cap, slots1, inv1.unique, inv1.ordered, k2, w).mpr(
+                            Exists(i, And(hi, trans(get_slot_put_other(slots, target, i, Some(Pair(k, v)), ine), hgi))))
+                    },
+                };
+            let hfresh: (False = True ↔ Some(old_v) = None) =
+                Iff(mp := λ b => absurd(b), mpr := λ b => absurd(b));
+            j(sym(hres_eq),
+                λ r _ => RHInsertSpec<V>(cap, size, slots, k, v, r),
+                RHInsertSpec(inv1, hfresh, hsame, hother))
+        },
+        None => {
+            let hlt: size < cap = match room {
+                Inl(hs) => false_elim(hs),
+                Inr(lt) => lt,
+            };
+            let hcnt_lt: count_occ(slots) < slots.len() = { let _ = inv.len_eq; let _ = inv.size_eq; omega };
+            let ⟨e, he_len, he_none⟩ = pigeonhole_empty_slot(slots, hcnt_lt);
+            let he: e < cap = { let _ = inv.len_eq; omega };
+            let habs: (i: Nat) → i < cap → slot_key(slots, i) ≠ Some(k) =
+                rh_lookup_none_iff(cap, slots, inv.unique, inv.ordered, k).mp(el);
+            let hpref0: RHPrefix(cap, slots, k, 0) = λ s hlt0 => false_elim({ omega });
+            let fr = rh_insert_loop_fresh(cap, size, home, hh, cap, slots, k, v, 0, 0,
+                Nat::add_left_zero(cap), pos, refl, inv.len_eq, inv.size_eq, inv.unique, inv.ordered,
+                habs, hpref0, Exists(e, And(he, And(he_none, trivial))));
+            let hres_eq: (rh_insert(cap, slots, k, v) =
+                rh_insert_loop(cap, slots, k, v, 0, rh_slot(cap, home, 0), cap)) =
+                trans(hcap_eq, cong_fn(λ x => rh_insert_loop(cap, slots, k, v, 0, x, cap), sym(rh_slot_zero(cap, home, hh))));
+            let res = rh_insert_loop(cap, slots, k, v, 0, rh_slot(cap, home, 0), cap);
+            let inv1: RHInv<V>(cap, if res.snd { size + 1 } else { size }, res.fst) =
+                j(sym(fr.is_fresh), λ b _ => RHInv<V>(cap, if b { size + 1 } else { size }, res.fst), fr.inv);
+            let hsame: (rh_lookup(cap, res.fst, k) = Some(v)) =
+                rh_lookup_some_iff(cap, res.fst, fr.inv.unique, fr.inv.ordered, k, v).mpr(
+                    fr.maps_iff(k, v).mpr(Inl(And(refl, refl))));
+            let hother: ((k2: Nat) → k2 ≠ k → (rh_lookup(cap, res.fst, k2) = rh_lookup(cap, slots, k2))) = λ k2 ne =>
+                match el2: rh_lookup(cap, slots, k2) {
+                    None => rh_lookup_none_iff(cap, res.fst, fr.inv.unique, fr.inv.ordered, k2).mpr(λ i hi hki => {
+                        let ⟨w, hgw⟩ = get_slot_of_slot_key_some(res.fst, i, k2, hki);
+                        match fr.maps_iff(k2, w).mp(Exists(i, And(hi, hgw))) {
+                            Inl(eqs) => ne(eqs.left),
+                            Inr(ex) => {
+                                let ⟨j, hj, hgj⟩ = ex;
+                                rh_lookup_none_iff(cap, slots, inv.unique, inv.ordered, k2).mp(el2)(
+                                    j, hj, slot_key_of_get_slot_some(slots, j, k2, w, hgj))
+                            },
+                        }
+                    }),
+                    Some(w) => {
+                        let old_m = rh_lookup_some_iff(cap, slots, inv.unique, inv.ordered, k2, w).mp(el2);
+                        rh_lookup_some_iff(cap, res.fst, fr.inv.unique, fr.inv.ordered, k2, w).mpr(
+                            fr.maps_iff(k2, w).mpr(Inr(old_m)))
+                    },
+                };
+            let hfresh: (res.snd = True ↔ None<V> = None) =
+                Iff(mp := λ _ => refl, mpr := λ _ => fr.is_fresh);
+            j(sym(hres_eq),
+                λ r _ => RHInsertSpec<V>(cap, size, slots, k, v, r),
+                RHInsertSpec(inv1, hfresh, hsame, hother))
+        },
+    }
+}
+
+// ===========================================================================
+// 6. Tombstone-free backward-shift deletion (`rh_shift_loop`, `rh_remove`)
+
+// Backward-shift loop starting at deleted slot `hole` with `fuel = cap - 1`:
+// shifts subsequent entries with `psl > 0` backward by 1 until an empty slot
+// or a `psl == 0` entry (or `fuel == 0`) is reached, then clears the vacated slot.
+fn rh_shift_loop<V>(cap: Nat, slots: List<Option<Pair<Nat, V>>>, hole, fuel: Nat) →
+    List<Option<Pair<Nat, V>>> {
+    match fuel {
+        Zero => put_slot(slots, hole, None),
+        Succ(rem) => {
+            let next = rh_slot(cap, hole, 1);
+            match get_slot(slots, next) {
+                None => put_slot(slots, hole, None),
+                Some(kv) =>
+                    if psl_dist(cap, rh_home(cap, kv.fst), next).same(0) {
+                        put_slot(slots, hole, None)
+                    } else {
+                        let slots1 = put_slot(slots, hole, Some(kv));
+                        rh_shift_loop(cap, slots1, next, rem)
+                    },
+            }
+        },
+    }
+}
+
+fn rh_remove<V>(cap, size: Nat, slots: List<Option<Pair<Nat, V>>>, k: Nat) →
+    Pair<List<Option<Pair<Nat, V>>>, Nat> {
+    match rh_find(cap, slots, k) {
+        None => Pair(slots, size),
+        Some(pv) => Pair(rh_shift_loop(cap, slots, pv.fst, cap - 1), size - 1),
+    }
+}
+
+record RHShiftResult<V>(cap, del: Nat, orig, out: List<Option<Pair<Nat, V>>>) {
+    shift_len: Nat,
+    len_lt: shift_len < cap,
+    out_len: out.len() = cap,
+    count_eq: count_occ(out) + 1 = count_occ(orig),
+    shifted_get: (u: Nat) → u < shift_len →
+        get_slot(out, rh_slot(cap, del, u)) = get_slot(orig, rh_slot(cap, del, u + 1)),
+    shifted_pos: (u: Nat) → u < shift_len →
+        ∃ k0: Nat,
+            slot_key(orig, rh_slot(cap, del, u + 1)) = Some(k0) ∧
+            0 < psl_dist(cap, rh_home(cap, k0), rh_slot(cap, del, u + 1)),
+    cleared: get_slot(out, rh_slot(cap, del, shift_len)) = None,
+    unshifted_get: (u: Nat) → shift_len < u → u < cap →
+        get_slot(out, rh_slot(cap, del, u)) = get_slot(orig, rh_slot(cap, del, u)),
+    stop_barrier: shift_len + 1 < cap → RHBarrier(cap, orig, rh_slot(cap, del, shift_len + 1)),
+}
+
+theorem rh_shift_stop_result<V>(cap, del, t: Nat, hdel: del < cap, ht: t < cap,
+    orig, slots: List<Option<Pair<Nat, V>>>,
+    hlen: slots.len() = cap,
+    hcnt: count_occ(slots) = count_occ(orig),
+    hocc: slot_occ(get_slot(slots, rh_slot(cap, del, t))) = 1,
+    hsh: (u: Nat) → u < t → get_slot(slots, rh_slot(cap, del, u)) = get_slot(orig, rh_slot(cap, del, u + 1)),
+    hpos: (u: Nat) → u < t → ∃ k0: Nat,
+        slot_key(orig, rh_slot(cap, del, u + 1)) = Some(k0) ∧
+        0 < psl_dist(cap, rh_home(cap, k0), rh_slot(cap, del, u + 1)),
+    hunsh: (u: Nat) → t < u → u < cap → get_slot(slots, rh_slot(cap, del, u)) = get_slot(orig, rh_slot(cap, del, u)),
+    hstop: t + 1 < cap → RHBarrier(cap, orig, rh_slot(cap, del, t + 1))):
+    RHShiftResult<V>(cap, del, orig, put_slot(slots, rh_slot(cap, del, t), None)) {
+    let hole = rh_slot(cap, del, t);
+    let hhole: hole < cap = rh_slot_lt(cap, del, t, hdel, ht);
+    let hhole_len: hole < slots.len() = omega;
+    let out = put_slot(slots, hole, None);
+    let hout_len: (out.len() = cap) = trans(len_put_slot(slots, hole, None), hlen);
+    let hc1 = count_occ_put_slot(slots, hole, None, hhole_len);
+    let hcount: (count_occ(out) + 1 = count_occ(orig)) = { let _ = hcnt; let _ = hocc; let _ = hc1; omega };
+    let hsh_out: ((u: Nat) → u < t → (get_slot(out, rh_slot(cap, del, u)) = get_slot(orig, rh_slot(cap, del, u + 1)))) =
+        λ u hu => {
+            let ne: rh_slot(cap, del, u) ≠ hole = λ eq => {
+                let ueq = rh_slot_inj(cap, del, u, t, hdel, { omega }, ht, eq);
+                omega
+            };
+            trans(get_slot_put_other(slots, hole, rh_slot(cap, del, u), None, ne), hsh(u, hu))
+        };
+    let hclr: (get_slot(out, hole) = None) = get_slot_put_same(slots, hole, None, hhole_len);
+    let hunsh_out: ((u: Nat) → t < u → u < cap → (get_slot(out, rh_slot(cap, del, u)) = get_slot(orig, rh_slot(cap, del, u)))) =
+        λ u htu huc => {
+            let ne: rh_slot(cap, del, u) ≠ hole = λ eq => {
+                let ueq = rh_slot_inj(cap, del, u, t, hdel, huc, ht, eq);
+                omega
+            };
+            trans(get_slot_put_other(slots, hole, rh_slot(cap, del, u), None, ne), hunsh(u, htu, huc))
+        };
+    RHShiftResult(t, ht, hout_len, hcount, hsh_out, hpos, hclr, hunsh_out, hstop)
+}
+
+theorem rh_shift_loop_spec<V>(cap, del: Nat, hdel: del < cap,
+    orig: List<Option<Pair<Nat, V>>>, fuel: Nat):
+    (slots: List<Option<Pair<Nat, V>>>) → (t: Nat) →
+    t + fuel + 1 = cap →
+    slots.len() = cap →
+    count_occ(slots) = count_occ(orig) →
+    slot_occ(get_slot(slots, rh_slot(cap, del, t))) = 1 →
+    ((u: Nat) → u < t → get_slot(slots, rh_slot(cap, del, u)) = get_slot(orig, rh_slot(cap, del, u + 1))) →
+    ((u: Nat) → u < t → ∃ k0: Nat,
+        slot_key(orig, rh_slot(cap, del, u + 1)) = Some(k0) ∧
+        0 < psl_dist(cap, rh_home(cap, k0), rh_slot(cap, del, u + 1))) →
+    ((u: Nat) → t < u → u < cap → get_slot(slots, rh_slot(cap, del, u)) = get_slot(orig, rh_slot(cap, del, u))) →
+    RHShiftResult<V>(cap, del, orig, rh_shift_loop(cap, slots, rh_slot(cap, del, t), fuel)) {
+    match fuel {
+        Zero => λ slots t hsum hlen hcnt hocc hsh hpos hunsh =>
+            rh_shift_stop_result(cap, del, t, hdel, { omega }, orig, slots, hlen, hcnt, hocc, hsh, hpos, hunsh,
+                λ bad => false_elim({ omega })),
+        Succ(rem, ih) => λ slots t hsum hlen hcnt hocc hsh hpos hunsh => {
+            let hole = rh_slot(cap, del, t);
+            let hhole: hole < cap = rh_slot_lt(cap, del, t, hdel, { omega });
+            let hhole_len: hole < slots.len() = omega;
+            let next = rh_slot(cap, hole, 1);
+            let hnext_eq: (next = rh_slot(cap, del, t + 1)) = rh_slot_step(cap, del, t, hdel, { omega });
+            let hnext_orig: (get_slot(slots, next) = get_slot(orig, rh_slot(cap, del, t + 1))) =
+                trans(cong_fn(λ x => get_slot(slots, x), hnext_eq), hunsh(t + 1, { omega }, { omega }));
+            match get_slot(slots, next) as λ o =>
+                (get_slot(slots, next) = o) →
+                RHShiftResult<V>(cap, del, orig,
+                    match o {
+                        None => put_slot(slots, hole, None),
+                        Some(kv) =>
+                            if psl_dist(cap, rh_home(cap, kv.fst), next).same(0) {
+                                put_slot(slots, hole, None)
+                            } else {
+                                rh_shift_loop(cap, put_slot(slots, hole, Some(kv)), next, rem)
+                            },
+                    }) {
+                None => λ eg => {
+                    let horig_none: (get_slot(orig, rh_slot(cap, del, t + 1)) = None) = trans(sym(hnext_orig), eg);
+                    let hsk_none: (slot_key(orig, rh_slot(cap, del, t + 1)) = None) =
+                        slot_key_none_iff(orig, rh_slot(cap, del, t + 1)).mpr(horig_none);
+                    let hbb: rh_barrier_body(cap, orig, rh_slot(cap, del, t + 1)) =
+                        j(sym(hsk_none),
+                            λ o _ => match o as λ _ => Type {
+                                None => True,
+                                Some(k0) => psl_dist(cap, rh_home(cap, k0), rh_slot(cap, del, t + 1)) = 0,
+                            },
+                            trivial);
+                    rh_shift_stop_result(cap, del, t, hdel, { omega }, orig, slots, hlen, hcnt, hocc, hsh, hpos, hunsh,
+                        λ _ => And(rh_slot_lt(cap, del, t + 1, hdel, { omega }), hbb))
+                },
+                Some(kv) => λ eg => {
+                    let horig_some: (get_slot(orig, rh_slot(cap, del, t + 1)) = Some(kv)) = trans(sym(hnext_orig), eg);
+                    let hsk_some: (slot_key(orig, rh_slot(cap, del, t + 1)) = Some(kv.fst)) =
+                        slot_key_of_get_slot_some(orig, rh_slot(cap, del, t + 1), kv.fst, kv.snd, horig_some);
+                    match psl_dist(cap, rh_home(cap, kv.fst), next).same(0) as λ b =>
+                        (psl_dist(cap, rh_home(cap, kv.fst), next).same(0) = b) →
+                        RHShiftResult<V>(cap, del, orig,
+                            if b {
+                                put_slot(slots, hole, None)
+                            } else {
+                                rh_shift_loop(cap, put_slot(slots, hole, Some(kv)), next, rem)
+                            }) {
+                        True => λ ez => {
+                            let hp0: (psl_dist(cap, rh_home(cap, kv.fst), rh_slot(cap, del, t + 1)) = 0) =
+                                trans(cong_fn(λ x => psl_dist(cap, rh_home(cap, kv.fst), x), sym(hnext_eq)),
+                                    Nat::same_sound(psl_dist(cap, rh_home(cap, kv.fst), next), 0, ez));
+                            let hbb: rh_barrier_body(cap, orig, rh_slot(cap, del, t + 1)) =
+                                j(sym(hsk_some),
+                                    λ o _ => match o as λ _ => Type {
+                                        None => True,
+                                        Some(k0) => psl_dist(cap, rh_home(cap, k0), rh_slot(cap, del, t + 1)) = 0,
+                                    },
+                                    hp0);
+                            rh_shift_stop_result(cap, del, t, hdel, { omega }, orig, slots, hlen, hcnt, hocc, hsh, hpos, hunsh,
+                                λ _ => And(rh_slot_lt(cap, del, t + 1, hdel, { omega }), hbb))
+                        },
+                        False => λ ez => {
+                            let hp_nz: psl_dist(cap, rh_home(cap, kv.fst), rh_slot(cap, del, t + 1)) ≠ 0 = λ eq0 =>
+                                Nat::same_reflects(psl_dist(cap, rh_home(cap, kv.fst), next), 0).right(ez)(
+                                    trans(cong_fn(λ x => psl_dist(cap, rh_home(cap, kv.fst), x), hnext_eq), eq0));
+                            let hp_pos: 0 < psl_dist(cap, rh_home(cap, kv.fst), rh_slot(cap, del, t + 1)) = {
+                                let _ = hp_nz;
+                                omega
+                            };
+                            let slots1 = put_slot(slots, hole, Some(kv));
+                            let hlen1: (slots1.len() = cap) = trans(len_put_slot(slots, hole, Some(kv)), hlen);
+                            let hc1 = count_occ_put_slot(slots, hole, Some(kv), hhole_len);
+                            let hcnt1: (count_occ(slots1) = count_occ(orig)) = { let _ = hcnt; let _ = hocc; let _ = hc1; omega };
+                            let next_ne_hole: rh_slot(cap, del, t + 1) ≠ hole = λ eq => {
+                                let teq = rh_slot_inj(cap, del, t + 1, t, hdel, { omega }, { omega }, eq);
+                                omega
+                            };
+                            let hocc1: (slot_occ(get_slot(slots1, rh_slot(cap, del, t + 1))) = 1) = {
+                                let hg1: (get_slot(slots1, rh_slot(cap, del, t + 1)) = Some(kv)) =
+                                    trans(get_slot_put_other(slots, hole, rh_slot(cap, del, t + 1), Some(kv), next_ne_hole),
+                                        trans(cong_fn(λ x => get_slot(slots, x), sym(hnext_eq)), eg));
+                                rewrite hg1;
+                            };
+                            let hsh1: ((u: Nat) → u < t + 1 →
+                                (get_slot(slots1, rh_slot(cap, del, u)) = get_slot(orig, rh_slot(cap, del, u + 1)))) =
+                                λ u hu => match u.eq_dec(t) {
+                                    Inl(eqt) => {
+                                        rewrite eqt;
+                                        trans(get_slot_put_same(slots, hole, Some(kv), hhole_len), sym(horig_some))
+                                    },
+                                    Inr(net) => {
+                                        let ne: rh_slot(cap, del, u) ≠ hole = λ eq =>
+                                            net(rh_slot_inj(cap, del, u, t, hdel, { omega }, { omega }, eq));
+                                        trans(get_slot_put_other(slots, hole, rh_slot(cap, del, u), Some(kv), ne), hsh(u, { omega }))
+                                    },
+                                };
+                            let hpos1: ((u: Nat) → u < t + 1 →
+                                (∃ k0: Nat,
+                                    slot_key(orig, rh_slot(cap, del, u + 1)) = Some(k0) ∧
+                                    0 < psl_dist(cap, rh_home(cap, k0), rh_slot(cap, del, u + 1)))) =
+                                λ u hu => match u.eq_dec(t) {
+                                    Inl(eqt) => {
+                                        rewrite eqt;
+                                        Exists(kv.fst, And(hsk_some, hp_pos))
+                                    },
+                                    Inr(net) => hpos(u, { omega }),
+                                };
+                            let hunsh1: ((u: Nat) → t + 1 < u → u < cap →
+                                (get_slot(slots1, rh_slot(cap, del, u)) = get_slot(orig, rh_slot(cap, del, u)))) =
+                                λ u htu huc => {
+                                    let ne: rh_slot(cap, del, u) ≠ hole = λ eq => {
+                                        let ueq = rh_slot_inj(cap, del, u, t, hdel, huc, { omega }, eq);
+                                        omega
+                                    };
+                                    trans(get_slot_put_other(slots, hole, rh_slot(cap, del, u), Some(kv), ne), hunsh(u, { omega }, huc))
+                                };
+                            let rec = ih(slots1, t + 1, { omega }, hlen1, hcnt1, hocc1, hsh1, hpos1, hunsh1);
+                            j(sym(hnext_eq),
+                                λ x _ => RHShiftResult<V>(cap, del, orig, rh_shift_loop(cap, slots1, x, rem)),
+                                rec)
+                        },
+                    }(refl)
+                },
+            }(refl)
+        },
+    }
+}
+
+// Helper: if `L + 1 = cap`, then `del` itself must be a barrier in `orig`.
+theorem rh_shift_full_del_barrier<V>(cap, del: Nat, hdel: del < cap,
+    orig, out: List<Option<Pair<Nat, V>>>,
+    hb_orig: RHHasBarrier(cap, orig),
+    sr: RHShiftResult<V>(cap, del, orig, out),
+    hfull: sr.shift_len + 1 = cap):
+    RHBarrier(cap, orig, del) {
+    let ⟨b, hblt, hbb⟩ = hb_orig({ omega });
+    let ub = psl_dist(cap, del, b);
+    let hub_lt: ub < cap = psl_dist_lt(cap, del, b, hdel, hblt);
+    match ub.eq_dec(0) {
+        Inl(z) => {
+            let beq: (b = del) = psl_dist_eq_zero_iff(cap, del, b, hdel, hblt).mp(z);
+            j(beq, λ x _ => RHBarrier(cap, orig, x), And(hblt, hbb))
+        },
+        Inr(nz) => {
+            let u = ub - 1;
+            let ⟨k0, hk0, hpos0⟩ = sr.shifted_pos(u, { omega });
+            let eq_u1: (u + 1 = ub) = omega;
+            let sb_eq: (rh_slot(cap, del, u + 1) = b) =
+                trans(cong_fn(λ x => rh_slot(cap, del, x), eq_u1), rh_slot_psl_dist(cap, del, b, hdel, hblt));
+            let hk0b: (slot_key(orig, b) = Some(k0)) =
+                trans(cong_fn(λ x => slot_key(orig, x), sym(sb_eq)), hk0);
+            let hpos0b: 0 < psl_dist(cap, rh_home(cap, k0), b) =
+                j(sb_eq, λ x _ => 0 < psl_dist(cap, rh_home(cap, k0), x), hpos0);
+            let pz: (psl_dist(cap, rh_home(cap, k0), b) = 0) =
+                j(hk0b,
+                    λ o _ => match o as λ _ => Type { None => True, Some(k1) => psl_dist(cap, rh_home(cap, k1), b) = 0 },
+                    hbb);
+            false_elim({ omega })
+        },
+    }
+}
+
+record RHRemoveSpec<V>(cap, size: Nat, slots: List<Option<Pair<Nat, V>>>, k: Nat,
+    res: Pair<List<Option<Pair<Nat, V>>>, Nat>) {
+    inv: RHInv<V>(cap, res.snd, res.fst),
+    lookup_same: rh_lookup(cap, res.fst, k) = None,
+    lookup_other: (k2: Nat) → k2 ≠ k → rh_lookup(cap, res.fst, k2) = rh_lookup(cap, slots, k2),
+    size_present: rh_lookup(cap, slots, k).IsSome() → res.snd + 1 = size,
+    size_absent: rh_lookup(cap, slots, k) = None → res.snd = size,
+}
+
+theorem rh_shift_preserves_all<V>(cap, size, del, k: Nat, v: V,
+    orig, out: List<Option<Pair<Nat, V>>>,
+    inv: RHInv<V>(cap, size, orig),
+    hdel: del < cap,
+    hgdel: get_slot(orig, del) = Some(Pair(k, v)),
+    sr: RHShiftResult<V>(cap, del, orig, out)):
+    RHInv<V>(cap, size - 1, out) ∧
+    ((q: Nat) → (w: V) → (RHMaps(cap, out, q, w) ↔ q ≠ k ∧ RHMaps(cap, orig, q, w))) {
+    let pos: (0 < cap) = { omega };
+    let L = sr.shift_len;
+    let hL_lt: L < cap = sr.len_lt;
+    let hcnt_pos: (0 < size) = {
+        let hdel_len: del < orig.len() = { let _ = inv.len_eq; omega };
+        let hsum = count_occ_put_slot(orig, del, None, hdel_len);
+        let hocc1: (slot_occ(get_slot(orig, del)) = 1) = { rewrite hgdel; };
+        let _ = inv.size_eq;
+        omega
+    };
+    let hsz: (size - 1 = count_occ(out)) = { let _ = inv.size_eq; let _ = sr.count_eq; omega };
+    // Map each `u < cap`, `u ≠ L` to its preimage `old_u ∈ [1, cap)` in `orig`.
+    // Helper to relate `out` at `i < cap` back to `orig`:
+    let huniq: RHUnique(cap, out) = λ i j q hi hj hki hkj => {
+        let ui = psl_dist(cap, del, i);
+        let uj = psl_dist(cap, del, j);
+        let hui_lt: ui < cap = psl_dist_lt(cap, del, i, hdel, hi);
+        let huj_lt: uj < cap = psl_dist_lt(cap, del, j, hdel, hj);
+        let eqi: (rh_slot(cap, del, ui) = i) = rh_slot_psl_dist(cap, del, i, hdel, hi);
+        let eqj: (rh_slot(cap, del, uj) = j) = rh_slot_psl_dist(cap, del, j, hdel, hj);
+        // Extract old coordinate `(vi, hvi_lt, hvi_orig)` for any occupied index in `out`
+        have back: ((x: Nat) → x < cap → (slot_key(out, x) = Some(q)) →
+            ∃ u: Nat, u < cap ∧ rh_slot(cap, del, u) = x ∧ u ≠ L ∧
+            (if (u + 1).leb(L) { slot_key(orig, rh_slot(cap, del, u + 1)) = Some(q) }
+             else { slot_key(orig, rh_slot(cap, del, u)) = Some(q) })) =
+            λ x hx hkx => {
+                let ux = psl_dist(cap, del, x);
+                let hux_lt: ux < cap = psl_dist_lt(cap, del, x, hdel, hx);
+                let eqx: (rh_slot(cap, del, ux) = x) = rh_slot_psl_dist(cap, del, x, hdel, hx);
+                let hkx_u: (slot_key(out, rh_slot(cap, del, ux)) = Some(q)) =
+                    trans(cong_fn(λ z => slot_key(out, z), eqx), hkx);
+                match b: (ux + 1).leb(L) {
+                    True => {
+                        let ltL: ux < L = Nat::leb_reflects(ux + 1, L).left(b);
+                        let hge = sr.shifted_get(ux, ltL);
+                        let hsk: (slot_key(orig, rh_slot(cap, del, ux + 1)) = Some(q)) =
+                            trans(cong_fn(λ o => match o { None => None<Nat>, Some(p) => Some(p.fst) }, sym(hge)), hkx_u);
+                        Exists(ux, And(hux_lt, And(eqx, And({ omega }, hsk))))
+                    },
+                    False => {
+                        let geL: L <= ux = {
+                            let nlt = Nat::leb_reflects(ux + 1, L).right(b);
+                            omega
+                        };
+                        match ux.eq_dec(L) {
+                            Inl(eqL) => {
+                                let hnone: (get_slot(out, rh_slot(cap, del, ux)) = None) =
+                                    trans(cong_fn(λ z => get_slot(out, rh_slot(cap, del, z)), eqL), sr.cleared);
+                                let hsk_none: (slot_key(out, rh_slot(cap, del, ux)) = None) =
+                                    slot_key_none_iff(out, rh_slot(cap, del, ux)).mpr(hnone);
+                                absurd(trans(sym(hsk_none), hkx_u))
+                            },
+                            Inr(neL) => {
+                                let gtL: L < ux = { omega };
+                                let hge = sr.unshifted_get(ux, gtL, hux_lt);
+                                let hsk: (slot_key(orig, rh_slot(cap, del, ux)) = Some(q)) =
+                                    trans(cong_fn(λ o => match o { None => None<Nat>, Some(p) => Some(p.fst) }, sym(hge)), hkx_u);
+                                Exists(ux, And(hux_lt, And(eqx, And(neL, hsk))))
+                            },
+                        }
+                    },
+                }
+            };
+        let ⟨u1, hu1_lt, equ1, neu1, hsk1⟩ = back(i, hi, hki);
+        let ⟨u2, hu2_lt, equ2, neu2, hsk2⟩ = back(j, hj, hkj);
+        match b1: (u1 + 1).leb(L) {
+            True => {
+                let lt1: u1 < L = Nat::leb_reflects(u1 + 1, L).left(b1);
+                let hsk1a: (slot_key(orig, rh_slot(cap, del, u1 + 1)) = Some(q)) = rewrite(b1, in := hsk1);
+                match b2: (u2 + 1).leb(L) {
+                    True => {
+                        let lt2: u2 < L = Nat::leb_reflects(u2 + 1, L).left(b2);
+                        let hsk2a: (slot_key(orig, rh_slot(cap, del, u2 + 1)) = Some(q)) = rewrite(b2, in := hsk2);
+                        let eqs = inv.unique(rh_slot(cap, del, u1 + 1), rh_slot(cap, del, u2 + 1), q,
+                            rh_slot_lt(cap, del, u1 + 1, hdel, { omega }),
+                            rh_slot_lt(cap, del, u2 + 1, hdel, { omega }), hsk1a, hsk2a);
+                        let eq12: (u1 + 1 = u2 + 1) = rh_slot_inj(cap, del, u1 + 1, u2 + 1, hdel, { omega }, { omega }, eqs);
+                        let equ: (u1 = u2) = omega;
+                        trans(sym(equ1), trans(cong_fn(λ x => rh_slot(cap, del, x), equ), equ2))
+                    },
+                    False => {
+                        let gt2: L < u2 = { let nlt = Nat::leb_reflects(u2 + 1, L).right(b2); omega };
+                        let hsk2a: (slot_key(orig, rh_slot(cap, del, u2)) = Some(q)) = rewrite(b2, in := hsk2);
+                        let eqs = inv.unique(rh_slot(cap, del, u1 + 1), rh_slot(cap, del, u2), q,
+                            rh_slot_lt(cap, del, u1 + 1, hdel, { omega }),
+                            rh_slot_lt(cap, del, u2, hdel, hu2_lt), hsk1a, hsk2a);
+                        let eq12: (u1 + 1 = u2) = rh_slot_inj(cap, del, u1 + 1, u2, hdel, { omega }, hu2_lt, eqs);
+                        false_elim({ omega })
+                    },
+                }
+            },
+            False => {
+                let gt1: L < u1 = { let nlt = Nat::leb_reflects(u1 + 1, L).right(b1); omega };
+                let hsk1a: (slot_key(orig, rh_slot(cap, del, u1)) = Some(q)) = rewrite(b1, in := hsk1);
+                match b2: (u2 + 1).leb(L) {
+                    True => {
+                        let lt2: u2 < L = Nat::leb_reflects(u2 + 1, L).left(b2);
+                        let hsk2a: (slot_key(orig, rh_slot(cap, del, u2 + 1)) = Some(q)) = rewrite(b2, in := hsk2);
+                        let eqs = inv.unique(rh_slot(cap, del, u1), rh_slot(cap, del, u2 + 1), q,
+                            rh_slot_lt(cap, del, u1, hdel, hu1_lt),
+                            rh_slot_lt(cap, del, u2 + 1, hdel, { omega }), hsk1a, hsk2a);
+                        let eq12: (u1 = u2 + 1) = rh_slot_inj(cap, del, u1, u2 + 1, hdel, hu1_lt, { omega }, eqs);
+                        false_elim({ omega })
+                    },
+                    False => {
+                        let gt2: L < u2 = { let nlt = Nat::leb_reflects(u2 + 1, L).right(b2); omega };
+                        let hsk2a: (slot_key(orig, rh_slot(cap, del, u2)) = Some(q)) = rewrite(b2, in := hsk2);
+                        let eqs = inv.unique(rh_slot(cap, del, u1), rh_slot(cap, del, u2), q,
+                            rh_slot_lt(cap, del, u1, hdel, hu1_lt),
+                            rh_slot_lt(cap, del, u2, hdel, hu2_lt), hsk1a, hsk2a);
+                        let equ: (u1 = u2) = rh_slot_inj(cap, del, u1, u2, hdel, hu1_lt, hu2_lt, eqs);
+                        trans(sym(equ1), trans(cong_fn(λ x => rh_slot(cap, del, x), equ), equ2))
+                    },
+                }
+            },
+        }
+    };
+    // Strong Robin-Hood ordering `RHOrdered(cap, out)` via the Barrier Lemma!
+    let hord: RHOrdered(cap, out) = λ i q hi hkq step hslt => {
+        let hq = rh_home(cap, q);
+        let hhq: hq < cap = rh_home_lt(cap, q, pos);
+        let d_new = psl_dist(cap, hq, i);
+        let hd_new_lt: d_new < cap = psl_dist_lt(cap, hq, i, hhq, hi);
+        let u = psl_dist(cap, del, i);
+        let hu_lt: u < cap = psl_dist_lt(cap, del, i, hdel, hi);
+        let eqi: (rh_slot(cap, del, u) = i) = rh_slot_psl_dist(cap, del, i, hdel, hi);
+        let j = rh_slot(cap, hq, step);
+        let hj_lt: j < cap = rh_slot_lt(cap, hq, step, hhq, { omega });
+        let v_idx = psl_dist(cap, del, j);
+        let hv_lt: v_idx < cap = psl_dist_lt(cap, del, j, hdel, hj_lt);
+        let eqj: (rh_slot(cap, del, v_idx) = j) = rh_slot_psl_dist(cap, del, j, hdel, hj_lt);
+        match (u + 1).le_dec(L) {
+            Inl(u_lt_L) => {
+                // Case 1: `i` was SHIFTED from `i_old = rh_slot(cap, del, u + 1)`!
+                let i_old = rh_slot(cap, del, u + 1);
+                let hi_old_lt: i_old < cap = rh_slot_lt(cap, del, u + 1, hdel, { omega });
+                let hge = sr.shifted_get(u, u_lt_L);
+                let hkq_old: (slot_key(orig, i_old) = Some(q)) =
+                    trans(cong_fn(λ o => match o { None => None<Nat>, Some(p) => Some(p.fst) }, sym(hge)),
+                        trans(cong_fn(λ x => slot_key(out, x), eqi), hkq));
+                let ⟨k0, hk0, hpos0⟩ = sr.shifted_pos(u, u_lt_L);
+                let eq_qk0: (q = k0) = Option::some_inj(q, k0, trans(sym(hkq_old), hk0));
+                let hstep_i: (rh_slot(cap, i, 1) = i_old) =
+                    trans(cong_fn(λ x => rh_slot(cap, x, 1), sym(eqi)), rh_slot_step(cap, del, u, hdel, { omega }));
+                let hpos_q: 0 < psl_dist(cap, hq, rh_slot(cap, i, 1)) =
+                    j(sym(hstep_i), λ x _ => 0 < psl_dist(cap, hq, x),
+                        j(sym(eq_qk0), λ x _ => 0 < psl_dist(cap, rh_home(cap, x), i_old), hpos0));
+                let hd_old: (psl_dist(cap, hq, i_old) = d_new + 1) =
+                    trans(cong_fn(λ x => psl_dist(cap, hq, x), sym(hstep_i)),
+                        psl_dist_next_of_pos(cap, hq, i, hhq, hi, hpos_q));
+                match (d_new - step).le_dec(u) {
+                    Inl(le_u) => {
+                        // Subcase 1a: `j` is in the shifted region `[0, u) ⊆ [0, L)`!
+                        let hv_eq: (v_idx = u - (d_new - step)) = psl_dist_back_le(cap, del, hq, i, step, hdel, hhq, hi, hslt, le_u);
+                        let hv_lt_L: v_idx < L = { omega };
+                        let j_next = rh_slot(cap, hq, step + 1);
+                        let hj_next_eq: (j_next = rh_slot(cap, j, 1)) = sym(rh_slot_step(cap, hq, step, hhq, { omega }));
+                        let hj_next_del: (j_next = rh_slot(cap, del, v_idx + 1)) =
+                            trans(hj_next_eq,
+                                trans(cong_fn(λ x => rh_slot(cap, x, 1), sym(eqj)),
+                                    rh_slot_step(cap, del, v_idx, hdel, { omega })));
+                        let ⟨k2, hk2, hle2⟩ = inv.ordered(i_old, q, hi_old_lt, hkq_old, step + 1, { omega });
+                        let hge_j = sr.shifted_get(v_idx, hv_lt_L);
+                        let hsk_out_j: (slot_key(out, j) = Some(k2)) =
+                            trans(cong_fn(λ x => slot_key(out, x), sym(eqj)),
+                                trans(cong_fn(λ o => match o { None => None<Nat>, Some(p) => Some(p.fst) }, hge_j),
+                                    trans(cong_fn(λ x => slot_key(orig, x), sym(hj_next_del)), hk2)));
+                        let hh2: rh_home(cap, k2) < cap = rh_home_lt(cap, k2, pos);
+                        let hpos_k2: 0 < psl_dist(cap, rh_home(cap, k2), rh_slot(cap, j, 1)) = {
+                            let hle_jn: step + 1 <= psl_dist(cap, rh_home(cap, k2), rh_slot(cap, j, 1)) =
+                                j(hj_next_eq, λ x _ => step + 1 <= psl_dist(cap, rh_home(cap, k2), x), hle2);
+                            omega
+                        };
+                        let hpsl_step = psl_dist_next_of_pos(cap, rh_home(cap, k2), j, hh2, hj_lt, hpos_k2);
+                        let hle_final: step <= psl_dist(cap, rh_home(cap, k2), j) = {
+                            let hle_jn: step + 1 <= psl_dist(cap, rh_home(cap, k2), rh_slot(cap, j, 1)) =
+                                j(hj_next_eq, λ x _ => step + 1 <= psl_dist(cap, rh_home(cap, k2), x), hle2);
+                            omega
+                        };
+                        Exists(k2, And(hsk_out_j, hle_final))
+                    },
+                    Inr(nle_u) => {
+                        // Subcase 1b: `u < d_new - step`, so `j` wrapped before `del` -> must be unshifted (`L < v_idx`)!
+                        let gt_u: u < d_new - step = { let _ = nle_u; omega };
+                        let hv_eq: (v_idx = (cap + u) - (d_new - step)) =
+                            psl_dist_back_gt(cap, del, hq, i, step, hdel, hhq, hi, hslt, gt_u);
+                        match (L + 2).le_dec(cap) {
+                            Inr(nlt) => {
+                                // `L + 1 = cap`: `del` is a barrier in `orig` -> `d_old <= u + 1` -> contradiction!
+                                let hbar_del = rh_shift_full_del_barrier(cap, del, hdel, orig, out, inv.has_barrier, sr, { let _ = nlt; omega });
+                                let hle_bar = rh_psl_le_barrier_dist(cap, orig, inv.ordered, del, hbar_del, i_old, q, hi_old_lt, hkq_old);
+                                let hdist_del: (psl_dist(cap, del, i_old) = u + 1) =
+                                    psl_dist_rh_slot(cap, del, u + 1, hdel, { omega });
+                                false_elim({ omega })
+                            },
+                            Inl(hL1_lt) => {
+                                // `L + 1 < cap`: `stop = rh_slot(cap, del, L + 1)` is a barrier in `orig`!
+                                let stop = rh_slot(cap, del, L + 1);
+                                let hbar_stop = sr.stop_barrier(hL1_lt);
+                                let hle_bar = rh_psl_le_barrier_dist(cap, orig, inv.ordered, stop, hbar_stop, i_old, q, hi_old_lt, hkq_old);
+                                let hdist_stop: (psl_dist(cap, stop, i_old) = (cap - (L + 1)) + (u + 1)) =
+                                    psl_dist_shift_gt(cap, del, L + 1, u + 1, hdel, hL1_lt, { omega }, { omega });
+                                let hv_gt_L: L < v_idx = { omega };
+                                let ⟨k2, hk2, hle2⟩ = inv.ordered(i_old, q, hi_old_lt, hkq_old, step, { omega });
+                                let hge_j = sr.unshifted_get(v_idx, hv_gt_L, hv_lt);
+                                let hsk_out_j: (slot_key(out, j) = Some(k2)) =
+                                    trans(cong_fn(λ x => slot_key(out, x), sym(eqj)),
+                                        trans(cong_fn(λ o => match o { None => None<Nat>, Some(p) => Some(p.fst) }, hge_j),
+                                            trans(cong_fn(λ x => slot_key(orig, x), eqj), hk2)));
+                                Exists(k2, And(hsk_out_j, hle2))
+                            },
+                        }
+                    },
+                }
+            },
+            Inr(nlt_L) => {
+                // `L <= u`: cannot be `u = L` (cleared slot!), so `L < u` (UNSHIFTED entry!).
+                match u.eq_dec(L) {
+                    Inl(eqL) => {
+                        let hnone: (get_slot(out, i) = None) =
+                            trans(cong_fn(λ x => get_slot(out, x), sym(eqi)),
+                                trans(cong_fn(λ x => get_slot(out, rh_slot(cap, del, x)), eqL), sr.cleared));
+                        let hsk_none: (slot_key(out, i) = None) = slot_key_none_iff(out, i).mpr(hnone);
+                        absurd(trans(sym(hsk_none), hkq))
+                    },
+                    Inr(neL) => {
+                        let u_gt_L: L < u = { let _ = nlt_L; omega };
+                        let hL1_lt: L + 1 < cap = { omega };
+                        let hge = sr.unshifted_get(u, u_gt_L, hu_lt);
+                        let hkq_orig: (slot_key(orig, i) = Some(q)) =
+                            trans(cong_fn(λ x => slot_key(orig, x), sym(eqi)),
+                                trans(cong_fn(λ o => match o { None => None<Nat>, Some(p) => Some(p.fst) }, sym(hge)),
+                                    trans(cong_fn(λ x => slot_key(out, x), eqi), hkq)));
+                        let stop = rh_slot(cap, del, L + 1);
+                        let hbar_stop = sr.stop_barrier(hL1_lt);
+                        let hle_bar = rh_psl_le_barrier_dist(cap, orig, inv.ordered, stop, hbar_stop, i, q, hi, hkq_orig);
+                        let hdist_stop: (psl_dist(cap, stop, i) = u - (L + 1)) =
+                            trans(cong_fn(λ x => psl_dist(cap, stop, x), sym(eqi)),
+                                psl_dist_shift_le(cap, del, L + 1, u, hdel, hL1_lt, hu_lt, { omega }));
+                        let le_u: d_new - step <= u = { omega };
+                        let hv_eq: (v_idx = u - (d_new - step)) =
+                            psl_dist_back_le(cap, del, hq, i, step, hdel, hhq, hi, hslt, le_u);
+                        let hv_gt_L: L < v_idx = { omega };
+                        let ⟨k2, hk2, hle2⟩ = inv.ordered(i, q, hi, hkq_orig, step, hslt);
+                        let hge_j = sr.unshifted_get(v_idx, hv_gt_L, hv_lt);
+                        let hsk_out_j: (slot_key(out, j) = Some(k2)) =
+                            trans(cong_fn(λ x => slot_key(out, x), sym(eqj)),
+                                trans(cong_fn(λ o => match o { None => None<Nat>, Some(p) => Some(p.fst) }, hge_j),
+                                    trans(cong_fn(λ x => slot_key(orig, x), eqj), hk2)));
+                        Exists(k2, And(hsk_out_j, hle2))
+                    },
+                }
+            },
+        }
+    };
+    // Barrier for `out`: the newly cleared slot `rh_slot(cap, del, L)` is `None`!
+    let hbar_out: RHHasBarrier(cap, out) = λ _ => {
+        let b = rh_slot(cap, del, L);
+        let hsk_none: (slot_key(out, b) = None) = slot_key_none_iff(out, b).mpr(sr.cleared);
+        let hbb: rh_barrier_body(cap, out, b) =
+            j(sym(hsk_none),
+                λ o _ => match o as λ _ => Type { None => True, Some(k0) => psl_dist(cap, rh_home(cap, k0), b) = 0 },
+                trivial);
+        Exists(b, And(rh_slot_lt(cap, del, L, hdel, hL_lt), hbb))
+    };
+    // Exact bijection on entries: `RHMaps(out, q, w) ↔ q ≠ k ∧ RHMaps(orig, q, w)`!
+    let hmaps: (q: Nat) → (w: V) → (RHMaps(cap, out, q, w) ↔ q ≠ k ∧ RHMaps(cap, orig, q, w)) =
+        λ q w => Iff(
+            mp := λ ex => {
+                let ⟨i, hi, hgi⟩ = ex;
+                let u = psl_dist(cap, del, i);
+                let hu_lt: u < cap = psl_dist_lt(cap, del, i, hdel, hi);
+                let eqi: (rh_slot(cap, del, u) = i) = rh_slot_psl_dist(cap, del, i, hdel, hi);
+                let hgi_u: (get_slot(out, rh_slot(cap, del, u)) = Some(Pair(q, w))) =
+                    trans(cong_fn(λ x => get_slot(out, x), eqi), hgi);
+                match (u + 1).le_dec(L) {
+                    Inl(u_lt_L) => {
+                        let i_old = rh_slot(cap, del, u + 1);
+                        let hi_old: i_old < cap = rh_slot_lt(cap, del, u + 1, hdel, { omega });
+                        let hgi_old: (get_slot(orig, i_old) = Some(Pair(q, w))) =
+                            trans(sym(sr.shifted_get(u, u_lt_L)), hgi_u);
+                        let ne_k: q ≠ k = λ eqk => {
+                            let hk_old: (slot_key(orig, i_old) = Some(k)) =
+                                trans(slot_key_of_get_slot_some(orig, i_old, q, w, hgi_old), cong_fn(Some, eqk));
+                            let eq_id: (i_old = del) =
+                                inv.unique(i_old, del, k, hi_old, hdel, hk_old, slot_key_of_get_slot_some(orig, del, k, v, hgdel));
+                            let eq_u1: (u + 1 = 0) =
+                                rh_slot_inj(cap, del, u + 1, 0, hdel, { omega }, pos, trans(eq_id, sym(rh_slot_zero(cap, del, hdel))));
+                            omega
+                        };
+                        And(ne_k, Exists(i_old, And(hi_old, hgi_old)))
+                    },
+                    Inr(nlt_L) => match u.eq_dec(L) {
+                        Inl(eqL) => absurd(trans(sym(sr.cleared), trans(cong_fn(λ x => get_slot(out, rh_slot(cap, del, x)), sym(eqL)), hgi_u))),
+                        Inr(neL) => {
+                            let u_gt_L: L < u = { let _ = nlt_L; omega };
+                            let hgi_old: (get_slot(orig, i) = Some(Pair(q, w))) =
+                                trans(cong_fn(λ x => get_slot(orig, x), sym(eqi)),
+                                    trans(sym(sr.unshifted_get(u, u_gt_L, hu_lt)), hgi_u));
+                            let ne_k: q ≠ k = λ eqk => {
+                                let hk_old: (slot_key(orig, i) = Some(k)) =
+                                    trans(slot_key_of_get_slot_some(orig, i, q, w, hgi_old), cong_fn(Some, eqk));
+                                let eq_id: (i = del) =
+                                    inv.unique(i, del, k, hi, hdel, hk_old, slot_key_of_get_slot_some(orig, del, k, v, hgdel));
+                                let eq_u0: (u = 0) =
+                                    rh_slot_inj(cap, del, u, 0, hdel, hu_lt, pos, trans(eqi, trans(eq_id, sym(rh_slot_zero(cap, del, hdel)))));
+                                omega
+                            };
+                            And(ne_k, Exists(i, And(hi, hgi_old)))
+                        },
+                    },
+                }
+            },
+            mpr := λ h => {
+                let ⟨ne_k, ex⟩ = h;
+                let ⟨i, hi, hgi⟩ = ex;
+                let u = psl_dist(cap, del, i);
+                let hu_lt: u < cap = psl_dist_lt(cap, del, i, hdel, hi);
+                let eqi: (rh_slot(cap, del, u) = i) = rh_slot_psl_dist(cap, del, i, hdel, hi);
+                let u_nz: u ≠ 0 = λ z => {
+                    let eq_id: (i = del) = psl_dist_eq_zero_iff(cap, del, i, hdel, hi).mp(z);
+                    let hgd2: (get_slot(orig, del) = Some(Pair(q, w))) =
+                        trans(cong_fn(λ x => get_slot(orig, x), sym(eq_id)), hgi);
+                    let ep: (Pair(k, v) = Pair(q, w)) =
+                        Option::some_inj(Pair(k, v), Pair(q, w), trans(sym(hgdel), hgd2));
+                    ne_k(sym(cong_fn(λ p => p.fst, ep)))
+                };
+                match u.le_dec(L) {
+                    Inl(le_L) => {
+                        let u1 = u - 1;
+                        let hu1_lt_L: u1 < L = { omega };
+                        let i_new = rh_slot(cap, del, u1);
+                        let eq_u1s: (u1 + 1 = u) = omega;
+                        let hg_new: (get_slot(out, i_new) = Some(Pair(q, w))) =
+                            trans(sr.shifted_get(u1, hu1_lt_L),
+                                trans(cong_fn(λ x => get_slot(orig, rh_slot(cap, del, x)), eq_u1s),
+                                    trans(cong_fn(λ x => get_slot(orig, x), eqi), hgi)));
+                        Exists(i_new, And(rh_slot_lt(cap, del, u1, hdel, { omega }), hg_new))
+                    },
+                    Inr(nle_L) => {
+                        let u_gt_L: L < u = { let _ = nle_L; omega };
+                        let hg_new: (get_slot(out, i) = Some(Pair(q, w))) =
+                            trans(cong_fn(λ x => get_slot(out, x), sym(eqi)),
+                                trans(sr.unshifted_get(u, u_gt_L, hu_lt),
+                                    trans(cong_fn(λ x => get_slot(orig, x), eqi), hgi)));
+                        Exists(i, And(hi, hg_new))
+                    },
+                }
+            },
+        );
+    And(RHInv(sr.out_len, hsz, huniq, hord, hbar_out), hmaps)
+}
+
+theorem rh_remove_spec<V>(cap, size: Nat, slots: List<Option<Pair<Nat, V>>>, k: Nat,
+    inv: RHInv<V>(cap, size, slots)):
+    RHRemoveSpec<V>(cap, size, slots, k, rh_remove(cap, size, slots, k)) {
+    match rh_find(cap, slots, k) as λ o =>
+        (rh_find(cap, slots, k) = o) →
+        RHRemoveSpec<V>(cap, size, slots, k,
+            match o {
+                None => Pair(slots, size),
+                Some(pv) => Pair(rh_shift_loop(cap, slots, pv.fst, cap - 1), size - 1),
+            }) {
+        None => λ ef => {
+            let hlook_none: (rh_lookup(cap, slots, k) = None) = { rewrite ef; };
+            RHRemoveSpec(inv, hlook_none, λ _ _ => refl,
+                λ hs => false_elim(j(hlook_none, λ o _ => o.IsSome(), hs)), λ _ => refl)
+        },
+        Some(pv) => λ ef => {
+            let ⟨hdel, hgdel⟩ = rh_find_some(cap, slots, k, pv, ef);
+            let hocc_del: (slot_occ(get_slot(slots, rh_slot(cap, pv.fst, 0))) = 1) = {
+                let e0 = rh_slot_zero(cap, pv.fst, hdel);
+                rewrite e0, hgdel;
+            };
+            let sr = rh_shift_loop_spec(cap, pv.fst, hdel, slots, cap - 1, slots, 0,
+                { omega }, inv.len_eq, refl, hocc_del,
+                λ u hu => false_elim({ omega }),
+                λ u hu => false_elim({ omega }),
+                λ _ _ _ => refl);
+            let out = rh_shift_loop(cap, slots, pv.fst, cap - 1);
+            let sr_pv: RHShiftResult<V>(cap, pv.fst, slots, out) =
+                j(rh_slot_zero(cap, pv.fst, hdel),
+                    λ x _ => RHShiftResult<V>(cap, pv.fst, slots, rh_shift_loop(cap, slots, x, cap - 1)),
+                    sr);
+            let ⟨inv1, hmaps⟩ = rh_shift_preserves_all(cap, size, pv.fst, k, pv.snd, slots, out, inv, hdel, hgdel, sr_pv);
+            let hsame: (rh_lookup(cap, out, k) = None) =
+                rh_lookup_none_iff(cap, out, inv1.unique, inv1.ordered, k).mpr(λ i hi hk => {
+                    let ⟨w, hgw⟩ = get_slot_of_slot_key_some(out, i, k, hk);
+                    hmaps(k, w).mp(Exists(i, And(hi, hgw))).left(refl)
+                });
+            let hother: ((k2: Nat) → k2 ≠ k → (rh_lookup(cap, out, k2) = rh_lookup(cap, slots, k2))) = λ k2 ne =>
+                match el2: rh_lookup(cap, slots, k2) {
+                    None => rh_lookup_none_iff(cap, out, inv1.unique, inv1.ordered, k2).mpr(λ i hi hk => {
+                        let ⟨w, hgw⟩ = get_slot_of_slot_key_some(out, i, k2, hk);
+                        let ⟨j, hj, hgj⟩ = hmaps(k2, w).mp(Exists(i, And(hi, hgw))).right;
+                        rh_lookup_none_iff(cap, slots, inv.unique, inv.ordered, k2).mp(el2)(
+                            j, hj, slot_key_of_get_slot_some(slots, j, k2, w, hgj))
+                    }),
+                    Some(w) => {
+                        let old_m = rh_lookup_some_iff(cap, slots, inv.unique, inv.ordered, k2, w).mp(el2);
+                        rh_lookup_some_iff(cap, out, inv1.unique, inv1.ordered, k2, w).mpr(
+                            hmaps(k2, w).mpr(And(ne, old_m)))
+                    },
+                };
+            let hcnt_pos: (0 < size) = {
+                let hdel_len: pv.fst < slots.len() = { let _ = inv.len_eq; omega };
+                let hc = count_occ_put_slot(slots, pv.fst, None, hdel_len);
+                let hocc1: (slot_occ(get_slot(slots, pv.fst)) = 1) = { rewrite hgdel; };
+                let _ = inv.size_eq;
+                omega
+            };
+            let hlook_some: (rh_lookup(cap, slots, k) = Some(pv.snd)) = { rewrite ef; };
+            let hsz_pres: (size - 1 + 1 = size) = { let _ = hcnt_pos; omega };
+            RHRemoveSpec(inv1, hsame, hother, λ _ => hsz_pres, λ hnone => absurd(trans(sym(hnone), hlook_some)))
+        },
+    }(refl)
+}
+
+// ===========================================================================
+// 7. Public `RobinHoodMap<V>`, Laws, `View`, `collection_api`, & `GrindRule`s
+
+theorem rh_inv_empty<V>(cap: Nat):
+    RHInv<V>(cap, 0, List::replicate(None<Pair<Nat, V>>, cap)) {
+    let slots = List::replicate(None<Pair<Nat, V>>, cap);
+    let hlen: (slots.len() = cap) = List::len_replicate(None<Pair<Nat, V>>, cap);
+    let hsz: (0 = count_occ(slots)) = sym(count_occ_replicate_none<V>(cap));
+    let hu: RHUnique(cap, slots) = λ i _ k _ _ hi _ => {
+        let hn: (slot_key(slots, i) = None) = slot_key_none_iff(slots, i).mpr(get_slot_replicate_none(cap, i));
+        absurd(trans(sym(hn), hi))
+    };
+    let ho: RHOrdered(cap, slots) = λ i k _ hi _ _ => {
+        let hn: (slot_key(slots, i) = None) = slot_key_none_iff(slots, i).mpr(get_slot_replicate_none(cap, i));
+        absurd(trans(sym(hn), hi))
+    };
+    let hb: RHHasBarrier(cap, slots) = λ pos => {
+        let hn: (slot_key(slots, 0) = None) = slot_key_none_iff(slots, 0).mpr(get_slot_replicate_none(cap, 0));
+        let hbb: rh_barrier_body(cap, slots, 0) =
+            j(sym(hn),
+                λ o _ => match o as λ _ => Type { None => True, Some(k0) => psl_dist(cap, rh_home(cap, k0), 0) = 0 },
+                trivial);
+        Exists(0, And(pos, hbb))
+    };
+    RHInv(hlen, hsz, hu, ho, hb)
+}
+
+fn opt_is_some_dec<A>(o: Option<A>) → o.IsSome() ∨ ¬o.IsSome() {
+    match o as λ x => x.IsSome() ∨ ¬x.IsSome() {
+        None => Inr(λ f => f),
+        Some(_) => Inl(trivial),
+    }
+}
+
+record RobinHoodMap<V> {
+    capacity: Nat,
+    size: Nat,
+    slots: List<Option<Pair<Nat, V>>>,
+    ok: ∥RHInv<V>(capacity, size, slots)∥,
+}
+
+fn RobinHoodMap::new<V>(cap: Nat) → RobinHoodMap<V> {
+    RobinHoodMap(cap, 0, List::replicate(None<Pair<Nat, V>>, cap), squash(rh_inv_empty<V>(cap)))
+}
+
+fn RobinHoodMap::clear<V>(self m: RobinHoodMap<V>) → RobinHoodMap<V> {
+    RobinHoodMap::new<V>(m.capacity)
+}
+
+fn RobinHoodMap::len<V>(self m: RobinHoodMap<V>) → Nat { m.size }
+
+fn RobinHoodMap::cap<V>(self m: RobinHoodMap<V>) → Nat { m.capacity }
+
+fn RobinHoodMap::is_empty<V>(self m: RobinHoodMap<V>) → Bool { m.size.same(0) }
+
+fn RobinHoodMap::lookup<V>(self m: RobinHoodMap<V>, k: Nat) → Option<V> {
+    rh_lookup(m.capacity, m.slots, k)
+}
+
+fn RobinHoodMap::get<V>(self m: RobinHoodMap<V>, k: Nat) → Option<V> {
+    m.lookup(k)
+}
+
+fn RobinHoodMap::Has<V>(self m: RobinHoodMap<V>, k: Nat) → Type {
+    m.lookup(k).IsSome()
+}
+
+fn RobinHoodMap::contains<V>(self m: RobinHoodMap<V>, k: Nat) → Bool {
+    match m.lookup(k) {
+        None => False,
+        Some(_) => True,
+    }
+}
+
+fn RobinHoodMap::has<V>(self m: RobinHoodMap<V>, k: Nat) → Bool {
+    m.contains(k)
+}
+
+fn RobinHoodMap::at<V>(self m: RobinHoodMap<V>, k: Nat) → When<V, m.Has(k)> {
+    When::from_option(m.lookup(k))
+}
+
+fn RobinHoodMap::set<V>(self m: RobinHoodMap<V>, k: Nat, v: V,
+    room: ∥m.Has(k) ∨ m.len() < m.cap()∥ := known) → RobinHoodMap<V> {
+    let res = rh_insert(m.capacity, m.slots, k, v);
+    RobinHoodMap(
+        m.capacity,
+        rh_next_size(m.size, res.snd),
+        res.fst,
+        within Squash {
+            let inv <- m.ok;
+            let rm <- room;
+            rh_insert_spec(m.capacity, m.size, m.slots, k, v, inv, rm).inv
+        },
+    )
+}
+
+fn RobinHoodMap::remove<V>(self m: RobinHoodMap<V>, k: Nat) → RobinHoodMap<V> {
+    let res = rh_remove(m.capacity, m.size, m.slots, k);
+    RobinHoodMap(
+        m.capacity,
+        res.snd,
+        res.fst,
+        within Squash {
+            let inv <- m.ok;
+            rh_remove_spec(m.capacity, m.size, m.slots, k, inv).inv
+        },
+    )
+}
+
+fn RobinHoodMap::to_list<V>(self m: RobinHoodMap<V>) → List<Pair<Nat, V>> {
+    slots_to_list(m.slots)
+}
+
+fn RobinHoodMap::entries<V>(self m: RobinHoodMap<V>) → List<Pair<Nat, V>> {
+    m.to_list()
+}
+
+// ---------------------------------------------------------------------------
+// Core specification theorems (all polymorphic in `V`, zero axioms)
+
+theorem RobinHoodMap::len_new<V>(cap: Nat): RobinHoodMap::new<V>(cap).len() = 0 { refl }
+
+theorem RobinHoodMap::cap_new<V>(cap: Nat): RobinHoodMap::new<V>(cap).cap() = cap { refl }
+
+theorem RobinHoodMap::is_empty_new<V>(cap: Nat): RobinHoodMap::new<V>(cap).is_empty() = True { refl }
+
+theorem RobinHoodMap::lookup_new<V>(cap, k: Nat): RobinHoodMap::new<V>(cap).lookup(k) = None {
+    let inv = rh_inv_empty<V>(cap);
+    rh_lookup_none_iff(cap, List::replicate(None<Pair<Nat, V>>, cap), inv.unique, inv.ordered, k).mpr(
+        λ i _ hk => {
+            let hn: (slot_key(List::replicate(None<Pair<Nat, V>>, cap), i) = None) =
+                slot_key_none_iff(List::replicate(None<Pair<Nat, V>>, cap), i).mpr(get_slot_replicate_none(cap, i));
+            absurd(trans(sym(hn), hk))
+        })
+}
+
+theorem RobinHoodMap::not_has_new<V>(cap, k: Nat): ¬RobinHoodMap::new<V>(cap).Has(k) {
+    λ h => j(RobinHoodMap::lookup_new<V>(cap, k), λ o _ => o.IsSome(), h)
+}
+
+theorem RobinHoodMap::len_clear<V>(m: RobinHoodMap<V>): m.clear().len() = 0 { refl }
+
+theorem RobinHoodMap::cap_clear<V>(m: RobinHoodMap<V>): m.clear().cap() = m.cap() { refl }
+
+theorem RobinHoodMap::is_empty_clear<V>(m: RobinHoodMap<V>): m.clear().is_empty() = True { refl }
+
+theorem RobinHoodMap::lookup_clear<V>(m: RobinHoodMap<V>, k: Nat): m.clear().lookup(k) = None {
+    RobinHoodMap::lookup_new<V>(m.capacity, k)
+}
+
+theorem RobinHoodMap::not_has_clear<V>(m: RobinHoodMap<V>, k: Nat): ¬m.clear().Has(k) {
+    RobinHoodMap::not_has_new<V>(m.capacity, k)
+}
+
+theorem RobinHoodMap::len_le_cap<V>(m: RobinHoodMap<V>): m.len() <= m.cap() {
+    let inv = rh_inv_unsquash(m.capacity, m.size, m.slots, m.ok);
+    let hle = count_occ_le_len(m.slots);
+    let hlen_m: (m.len() = m.size) = refl;
+    let hcap_m: (m.cap() = m.capacity) = refl;
+    let _ = inv.len_eq;
+    let _ = inv.size_eq;
+    omega
+}
+
+theorem RobinHoodMap::is_empty_reflects<V>(m: RobinHoodMap<V>):
+    Reflects(m.len() = 0, m.is_empty()) {
+    Nat::same_reflects(m.size, 0)
+}
+
+theorem RobinHoodMap::lookup_some_iff<V>(m: RobinHoodMap<V>, k: Nat, v: V):
+    m.lookup(k) = Some(v) ↔ ∃ i: Nat, i < m.cap() ∧ get_slot(m.slots, i) = Some(Pair(k, v)) {
+    let inv = rh_inv_unsquash(m.capacity, m.size, m.slots, m.ok);
+    rh_lookup_some_iff(m.capacity, m.slots, inv.unique, inv.ordered, k, v)
+}
+
+theorem RobinHoodMap::len_zero_iff_not_has<V>(m: RobinHoodMap<V>):
+    m.len() = 0 ↔ ((k: Nat) → ¬m.Has(k)) {
+    let inv = rh_inv_unsquash(m.capacity, m.size, m.slots, m.ok);
+    Iff(
+        mp := λ hz k hk => match el: m.lookup(k) {
+            None => false_elim(j(el, λ o _ => o.IsSome(), hk)),
+            Some(v) => {
+                let ⟨i, hi, hgi⟩ = RobinHoodMap::lookup_some_iff(m, k, v).mp(el);
+                let hcap_m: (m.cap() = m.capacity) = refl;
+                let hlen_m: (m.len() = m.size) = refl;
+                let hi_len: i < m.slots.len() = { let _ = inv.len_eq; omega };
+                let hc = count_occ_put_slot(m.slots, i, None, hi_len);
+                let hocc1: (slot_occ(get_slot(m.slots, i)) = 1) = { rewrite hgi; };
+                let _ = inv.size_eq;
+                omega
+            },
+        },
+        mpr := λ hnone => {
+            let hlen_eq = inv.len_eq;
+            let hsz_eq = inv.size_eq;
+            match m.size.eq_dec(0) {
+                Inl(z) => z,
+                Inr(nz) => {
+                    let hpos: 0 < slots_to_list(m.slots).len() = {
+                        let hl = slots_to_list_len(m.slots);
+                        omega
+                    };
+                    match esl: slots_to_list(m.slots) {
+                        Nil => {
+                            let h0: (slots_to_list(m.slots).len() = 0) = cong_fn(List::len, esl);
+                            false_elim({ omega })
+                        },
+                        Cons(kv, _) => {
+                            let hmem: Mem(kv, slots_to_list(m.slots)) =
+                                j(sym(esl), λ xs _ => Mem(kv, xs), Inl(refl));
+                            let ⟨i, hi_len, hgi⟩ = mem_slots_to_list_iff(m.slots, kv).mp(hmem);
+                            let hi: i < m.capacity = omega;
+                            let hlk: (m.lookup(kv.fst) = Some(kv.snd)) =
+                                RobinHoodMap::lookup_some_iff(m, kv.fst, kv.snd).mpr(Exists(i, And(hi, hgi)));
+                            false_elim(hnone(kv.fst, j(sym(hlk), λ o _ => o.IsSome(), trivial)))
+                        },
+                    }
+                },
+            }
+        },
+    )
+}
+
+theorem RobinHoodMap::contains_reflects<V>(m: RobinHoodMap<V>, k: Nat):
+    Reflects(m.Has(k), m.contains(k)) {
+    match e: m.lookup(k) {
+        None => And(λ b => absurd(b), λ _ h => h),
+        Some(_) => And(λ _ => trivial, λ b => absurd(sym(b))),
+    }
+}
+
+theorem RobinHoodMap::get_eq_lookup<V>(m: RobinHoodMap<V>, k: Nat):
+    m.get(k) = m.lookup(k) { refl }
+
+theorem RobinHoodMap::has_eq_contains<V>(m: RobinHoodMap<V>, k: Nat):
+    m.has(k) = m.contains(k) { refl }
+
+theorem RobinHoodMap::has_reflects<V>(m: RobinHoodMap<V>, k: Nat):
+    Reflects(m.Has(k), m.has(k)) {
+    RobinHoodMap::contains_reflects(m, k)
+}
+
+theorem RobinHoodMap::get_new<V>(cap, k: Nat): RobinHoodMap::new<V>(cap).get(k) = None {
+    RobinHoodMap::lookup_new<V>(cap, k)
+}
+
+theorem RobinHoodMap::has_new<V>(cap, k: Nat): RobinHoodMap::new<V>(cap).has(k) = False {
+    cong_fn<Option<V>, Bool>(λ o => match o { None => False, Some(_) => True }, RobinHoodMap::lookup_new<V>(cap, k))
+}
+
+theorem RobinHoodMap::get_clear<V>(m: RobinHoodMap<V>, k: Nat): m.clear().get(k) = None {
+    RobinHoodMap::lookup_clear(m, k)
+}
+
+theorem RobinHoodMap::has_clear<V>(m: RobinHoodMap<V>, k: Nat): m.clear().has(k) = False {
+    RobinHoodMap::has_new<V>(m.capacity, k)
+}
+
+theorem RobinHoodMap::at_option<V>(m: RobinHoodMap<V>, k: Nat):
+    m.at(k).option() = m.lookup(k) {
+    match m.lookup(k) as λ o => When::from_option(o).option() = o {
+        None => refl,
+        Some(_) => refl,
+    }
+}
+
+// --- `set` laws ---
+
+theorem RobinHoodMap::cap_set<V>(m: RobinHoodMap<V>, k: Nat, v: V,
+    room: ∥m.Has(k) ∨ m.len() < m.cap()∥):
+    m.set(k, v, room := room).cap() = m.cap() { refl }
+
+theorem RobinHoodMap::lookup_set_same<V>(m: RobinHoodMap<V>, k: Nat, v: V,
+    room: ∥m.Has(k) ∨ m.len() < m.cap()∥):
+    m.set(k, v, room := room).lookup(k) = Some(v) {
+    let inv = rh_inv_unsquash(m.capacity, m.size, m.slots, m.ok);
+    let rm = room.recover_with(dec_or(opt_is_some_dec(m.lookup(k)), (m.size + 1).le_dec(m.capacity)));
+    rh_insert_spec(m.capacity, m.size, m.slots, k, v, inv, rm).lookup_same
+}
+
+theorem RobinHoodMap::lookup_set_other<V>(m: RobinHoodMap<V>, k, k2: Nat, v: V,
+    room: ∥m.Has(k) ∨ m.len() < m.cap()∥, ne: k2 ≠ k):
+    m.set(k, v, room := room).lookup(k2) = m.lookup(k2) {
+    let inv = rh_inv_unsquash(m.capacity, m.size, m.slots, m.ok);
+    let rm = room.recover_with(dec_or(opt_is_some_dec(m.lookup(k)), (m.size + 1).le_dec(m.capacity)));
+    rh_insert_spec(m.capacity, m.size, m.slots, k, v, inv, rm).lookup_other(k2, ne)
+}
+
+theorem RobinHoodMap::get_opt_set_same<V>(m: RobinHoodMap<V>, k: Nat, v: V,
+    room: ∥m.Has(k) ∨ m.len() < m.cap()∥):
+    m.set(k, v, room := room).get(k) = Some(v) {
+    RobinHoodMap::lookup_set_same(m, k, v, room)
+}
+
+theorem RobinHoodMap::get_opt_set_other<V>(m: RobinHoodMap<V>, k, k2: Nat, v: V,
+    room: ∥m.Has(k) ∨ m.len() < m.cap()∥, ne: k2 ≠ k):
+    m.set(k, v, room := room).get(k2) = m.get(k2) {
+    RobinHoodMap::lookup_set_other(m, k, k2, v, room, ne)
+}
+
+theorem RobinHoodMap::has_set_same_bool<V>(m: RobinHoodMap<V>, k: Nat, v: V,
+    room: ∥m.Has(k) ∨ m.len() < m.cap()∥):
+    m.set(k, v, room := room).has(k) = True {
+    cong_fn<Option<V>, Bool>(λ o => match o { None => False, Some(_) => True },
+        RobinHoodMap::lookup_set_same(m, k, v, room))
+}
+
+theorem RobinHoodMap::has_set_other_bool<V>(m: RobinHoodMap<V>, k, k2: Nat, v: V,
+    room: ∥m.Has(k) ∨ m.len() < m.cap()∥, ne: k2 ≠ k):
+    m.set(k, v, room := room).has(k2) = m.has(k2) {
+    cong_fn<Option<V>, Bool>(λ o => match o { None => False, Some(_) => True },
+        RobinHoodMap::lookup_set_other(m, k, k2, v, room, ne))
+}
+
+theorem RobinHoodMap::has_set_same<V>(m: RobinHoodMap<V>, k: Nat, v: V,
+    room: ∥m.Has(k) ∨ m.len() < m.cap()∥):
+    m.set(k, v, room := room).Has(k) {
+    j(sym(RobinHoodMap::lookup_set_same(m, k, v, room)), λ o _ => o.IsSome(), trivial)
+}
+
+theorem RobinHoodMap::has_set_other<V>(m: RobinHoodMap<V>, k, k2: Nat, v: V,
+    room: ∥m.Has(k) ∨ m.len() < m.cap()∥, ne: k2 ≠ k):
+    m.set(k, v, room := room).Has(k2) ↔ m.Has(k2) {
+    let e = RobinHoodMap::lookup_set_other(m, k, k2, v, room, ne);
+    Iff(mp := λ h => j(e, λ o _ => o.IsSome(), h), mpr := λ h => j(sym(e), λ o _ => o.IsSome(), h))
+}
+
+theorem RobinHoodMap::get_set_same<V>(m: RobinHoodMap<V>, k: Nat, v: V,
+    room: ∥m.Has(k) ∨ m.len() < m.cap()∥,
+    h: ∥m.set(k, v, room := room).Has(k)∥):
+    m.set(k, v, room := room).at(k).val(holds := h) = v {
+    When::from_option_val_some(m.set(k, v, room := room).lookup(k), v,
+        RobinHoodMap::lookup_set_same(m, k, v, room), h)
+}
+
+theorem RobinHoodMap::get_set_other<V>(m: RobinHoodMap<V>, k, k2: Nat, v: V,
+    room: ∥m.Has(k) ∨ m.len() < m.cap()∥, ne: k2 ≠ k,
+    h1: ∥m.set(k, v, room := room).Has(k2)∥, h2: ∥m.Has(k2)∥):
+    m.set(k, v, room := room).at(k2).val(holds := h1) = m.at(k2).val(holds := h2) {
+    When::from_option_val_eq(m.set(k, v, room := room).lookup(k2), m.lookup(k2),
+        RobinHoodMap::lookup_set_other(m, k, k2, v, room, ne), h1, h2)
+}
+
+theorem RobinHoodMap::len_set_fresh<V>(m: RobinHoodMap<V>, k: Nat, v: V,
+    room: ∥m.Has(k) ∨ m.len() < m.cap()∥, absent: ¬m.Has(k)):
+    m.set(k, v, room := room).len() = m.len() + 1 {
+    let inv = rh_inv_unsquash(m.capacity, m.size, m.slots, m.ok);
+    let rm = room.recover_with(dec_or(opt_is_some_dec(m.lookup(k)), (m.size + 1).le_dec(m.capacity)));
+    let sp = rh_insert_spec(m.capacity, m.size, m.slots, k, v, inv, rm);
+    let hnone: (m.lookup(k) = None) = match e: m.lookup(k) {
+        None => refl,
+        Some(_) => false_elim(absent(j(sym(e), λ o _ => o.IsSome(), trivial))),
+    };
+    let htrue: (rh_insert(m.capacity, m.slots, k, v).snd = True) = sp.fresh_iff.mpr(hnone);
+    j(sym(htrue), λ b _ => rh_next_size(m.size, b) = m.size + 1, refl)
+}
+
+theorem RobinHoodMap::len_set_upd<V>(m: RobinHoodMap<V>, k: Nat, v: V,
+    room: ∥m.Has(k) ∨ m.len() < m.cap()∥, present: m.Has(k)):
+    m.set(k, v, room := room).len() = m.len() {
+    let inv = rh_inv_unsquash(m.capacity, m.size, m.slots, m.ok);
+    let rm = room.recover_with(dec_or(opt_is_some_dec(m.lookup(k)), (m.size + 1).le_dec(m.capacity)));
+    let sp = rh_insert_spec(m.capacity, m.size, m.slots, k, v, inv, rm);
+    let hfalse: (rh_insert(m.capacity, m.slots, k, v).snd = False) =
+        match b: rh_insert(m.capacity, m.slots, k, v).snd {
+            False => refl,
+            True => false_elim(j(sp.fresh_iff.mp(b), λ o _ => o.IsSome(), present)),
+        };
+    j(sym(hfalse), λ b _ => rh_next_size(m.size, b) = m.size, refl)
+}
+
+// --- `remove` laws ---
+
+theorem RobinHoodMap::cap_remove<V>(m: RobinHoodMap<V>, k: Nat):
+    m.remove(k).cap() = m.cap() { refl }
+
+theorem RobinHoodMap::lookup_remove_same<V>(m: RobinHoodMap<V>, k: Nat):
+    m.remove(k).lookup(k) = None {
+    let inv = rh_inv_unsquash(m.capacity, m.size, m.slots, m.ok);
+    rh_remove_spec(m.capacity, m.size, m.slots, k, inv).lookup_same
+}
+
+theorem RobinHoodMap::lookup_remove_other<V>(m: RobinHoodMap<V>, k, k2: Nat, ne: k2 ≠ k):
+    m.remove(k).lookup(k2) = m.lookup(k2) {
+    let inv = rh_inv_unsquash(m.capacity, m.size, m.slots, m.ok);
+    rh_remove_spec(m.capacity, m.size, m.slots, k, inv).lookup_other(k2, ne)
+}
+
+theorem RobinHoodMap::get_remove_same<V>(m: RobinHoodMap<V>, k: Nat):
+    m.remove(k).get(k) = None {
+    RobinHoodMap::lookup_remove_same(m, k)
+}
+
+theorem RobinHoodMap::get_opt_remove_other<V>(m: RobinHoodMap<V>, k, k2: Nat, ne: k2 ≠ k):
+    m.remove(k).get(k2) = m.get(k2) {
+    RobinHoodMap::lookup_remove_other(m, k, k2, ne)
+}
+
+theorem RobinHoodMap::has_remove_same_bool<V>(m: RobinHoodMap<V>, k: Nat):
+    m.remove(k).has(k) = False {
+    cong_fn<Option<V>, Bool>(λ o => match o { None => False, Some(_) => True },
+        RobinHoodMap::lookup_remove_same(m, k))
+}
+
+theorem RobinHoodMap::has_remove_other_bool<V>(m: RobinHoodMap<V>, k, k2: Nat, ne: k2 ≠ k):
+    m.remove(k).has(k2) = m.has(k2) {
+    cong_fn<Option<V>, Bool>(λ o => match o { None => False, Some(_) => True },
+        RobinHoodMap::lookup_remove_other(m, k, k2, ne))
+}
+
+theorem RobinHoodMap::not_has_remove_same<V>(m: RobinHoodMap<V>, k: Nat):
+    ¬m.remove(k).Has(k) {
+    λ h => j(RobinHoodMap::lookup_remove_same(m, k), λ o _ => o.IsSome(), h)
+}
+
+theorem RobinHoodMap::has_remove_other<V>(m: RobinHoodMap<V>, k, k2: Nat, ne: k2 ≠ k):
+    m.remove(k).Has(k2) ↔ m.Has(k2) {
+    let e = RobinHoodMap::lookup_remove_other(m, k, k2, ne);
+    Iff(mp := λ h => j(e, λ o _ => o.IsSome(), h), mpr := λ h => j(sym(e), λ o _ => o.IsSome(), h))
+}
+
+theorem RobinHoodMap::get_remove_other<V>(m: RobinHoodMap<V>, k, k2: Nat, ne: k2 ≠ k,
+    h1: ∥m.remove(k).Has(k2)∥, h2: ∥m.Has(k2)∥):
+    m.remove(k).at(k2).val(holds := h1) = m.at(k2).val(holds := h2) {
+    When::from_option_val_eq(m.remove(k).lookup(k2), m.lookup(k2),
+        RobinHoodMap::lookup_remove_other(m, k, k2, ne), h1, h2)
+}
+
+theorem RobinHoodMap::len_remove_present<V>(m: RobinHoodMap<V>, k: Nat, present: m.Has(k)):
+    m.remove(k).len() + 1 = m.len() {
+    let inv = rh_inv_unsquash(m.capacity, m.size, m.slots, m.ok);
+    rh_remove_spec(m.capacity, m.size, m.slots, k, inv).size_present(present)
+}
+
+theorem RobinHoodMap::len_remove_absent<V>(m: RobinHoodMap<V>, k: Nat, absent: ¬m.Has(k)):
+    m.remove(k).len() = m.len() {
+    let inv = rh_inv_unsquash(m.capacity, m.size, m.slots, m.ok);
+    let hnone: (m.lookup(k) = None) = match e: m.lookup(k) {
+        None => refl,
+        Some(_) => false_elim(absent(j(sym(e), λ o _ => o.IsSome(), trivial))),
+    };
+    rh_remove_spec(m.capacity, m.size, m.slots, k, inv).size_absent(hnone)
+}
+
+// Tombstone-free room guarantee: deleting any present key strictly frees a slot,
+// so even a 100%-full table (`len == cap`) immediately accepts a fresh insert!
+theorem RobinHoodMap::len_remove_lt_cap<V>(m: RobinHoodMap<V>, k: Nat, present: m.Has(k)):
+    m.remove(k).len() < m.remove(k).cap() {
+    let h1 = RobinHoodMap::len_remove_present(m, k, present);
+    let h2 = RobinHoodMap::len_le_cap(m);
+    omega
+}
+
+// --- `to_list` / `entries` laws ---
+
+theorem RobinHoodMap::to_list_len<V>(m: RobinHoodMap<V>):
+    m.to_list().len() = m.len() {
+    let inv = rh_inv_unsquash(m.capacity, m.size, m.slots, m.ok);
+    trans(slots_to_list_len(m.slots), sym(inv.size_eq))
+}
+
+theorem RobinHoodMap::mem_to_list_iff<V>(m: RobinHoodMap<V>, k: Nat, v: V):
+    Mem(Pair(k, v), m.to_list()) ↔ m.lookup(k) = Some(v) {
+    let inv = rh_inv_unsquash(m.capacity, m.size, m.slots, m.ok);
+    let h1 = mem_slots_to_list_iff(m.slots, Pair(k, v));
+    let h2 = RobinHoodMap::lookup_some_iff(m, k, v);
+    Iff(
+        mp := λ mem => {
+            let ⟨i, hi_len, hgi⟩ = h1.mp(mem);
+            let hi_cap: i < m.capacity = { let _ = inv.len_eq; omega };
+            h2.mpr(Exists(i, And(hi_cap, hgi)))
+        },
+        mpr := λ hlk => {
+            let ⟨i, hi_cap, hgi⟩ = h2.mp(hlk);
+            let hi_cap2: i < m.capacity = hi_cap;
+            let hi_len: i < m.slots.len() = { let _ = inv.len_eq; omega };
+            h1.mpr(Exists(i, And(hi_len, hgi)))
+        },
+    )
+}
+
+theorem RobinHoodMap::entries_len<V>(m: RobinHoodMap<V>): m.entries().len() = m.len() {
+    RobinHoodMap::to_list_len(m)
+}
+
+theorem RobinHoodMap::mem_entries_iff<V>(m: RobinHoodMap<V>, k: Nat, v: V):
+    Mem(Pair(k, v), m.entries()) ↔ m.lookup(k) = Some(v) {
+    RobinHoodMap::mem_to_list_iff(m, k, v)
+}
+
+// ---------------------------------------------------------------------------
+// `View<RobinHoodMap<V>, MapModel<Nat, V>>` + homomorphism laws
+
+instance<V> View<RobinHoodMap<V>, MapModel<Nat, V>> {
+    view := λ m => MapModel(λ k => m.lookup(k)),
+}
+
+theorem RobinHoodMap::view_new<V>(cap: Nat):
+    RobinHoodMap::new<V>(cap).view() ≈ MapModel::empty<Nat, V>() {
+    λ k => RobinHoodMap::lookup_new<V>(cap, k)
+}
+
+theorem RobinHoodMap::view_clear<V>(m: RobinHoodMap<V>):
+    m.clear().view() ≈ MapModel::empty<Nat, V>() {
+    λ k => RobinHoodMap::lookup_clear(m, k)
+}
+
+theorem RobinHoodMap::view_set<V>(m: RobinHoodMap<V>, k: Nat, v: V,
+    room: ∥m.Has(k) ∨ m.len() < m.cap()∥):
+    m.set(k, v, room := room).view() ≈ m.view().put(k, v) {
+    λ k2 => match k2.eq_dec(k) {
+        Inl(eq) => {
+            rewrite eq;
+            trans(RobinHoodMap::lookup_set_same(m, k, v, room), sym(MapModel::get_put_same(m.view(), k, v)))
+        },
+        Inr(ne) =>
+            trans(RobinHoodMap::lookup_set_other(m, k, k2, v, room, ne), sym(MapModel::get_put_other(m.view(), k, k2, v, ne))),
+    }
+}
+
+theorem RobinHoodMap::view_remove<V>(m: RobinHoodMap<V>, k: Nat):
+    m.remove(k).view() ≈ m.view().del(k) {
+    λ k2 => match k2.eq_dec(k) {
+        Inl(eq) => {
+            rewrite eq;
+            trans(RobinHoodMap::lookup_remove_same(m, k), sym(MapModel::get_del_same(m.view(), k)))
+        },
+        Inr(ne) =>
+            trans(RobinHoodMap::lookup_remove_other(m, k, k2, ne), sym(MapModel::get_del_other(m.view(), k, k2, ne))),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Composable `collection_api.hthr` typeclass instances
+
+instance<V> HasKey<RobinHoodMap<V>, Nat> {
+    Has := RobinHoodMap::Has,
+}
+
+instance<V> Emptiness<RobinHoodMap<V>> {
+    IsEmpty := λ m => m.len() = 0,
+}
+
+instance<V> Clear<RobinHoodMap<V>> {
+    IsEmpty := λ m => m.len() = 0,
+    clear := RobinHoodMap::clear,
+    clear_is_empty := RobinHoodMap::len_clear,
+}
+
+instance<V> Len<RobinHoodMap<V>> {
+    len := RobinHoodMap::len,
+}
+
+instance<V> Cap<RobinHoodMap<V>> {
+    len := RobinHoodMap::len,
+    cap := RobinHoodMap::cap,
+    len_le_cap := RobinHoodMap::len_le_cap,
+}
+
+instance<V> Lookup<RobinHoodMap<V>, Nat, V> {
+    Has := RobinHoodMap::Has,
+    at := RobinHoodMap::at,
+}
+
+instance<V> MapSetBounded<RobinHoodMap<V>, Nat, V> {
+    Has := RobinHoodMap::Has,
+    at := RobinHoodMap::at,
+    len := RobinHoodMap::len,
+    cap := RobinHoodMap::cap,
+    len_le_cap := RobinHoodMap::len_le_cap,
+    set := λ m k v room => m.set(k, v, room := room),
+    has_set_same := RobinHoodMap::has_set_same,
+    has_set_other := RobinHoodMap::has_set_other,
+    get_set_same := RobinHoodMap::get_set_same,
+    get_set_other := RobinHoodMap::get_set_other,
+    cap_set := RobinHoodMap::cap_set,
+    len_set_fresh := RobinHoodMap::len_set_fresh,
+    len_set_upd := RobinHoodMap::len_set_upd,
+}
+
+instance<V> MapRemove<RobinHoodMap<V>, Nat, V> {
+    Has := RobinHoodMap::Has,
+    at := RobinHoodMap::at,
+    remove := RobinHoodMap::remove,
+    not_has_remove_same := RobinHoodMap::not_has_remove_same,
+    has_remove_other := RobinHoodMap::has_remove_other,
+    get_remove_other := RobinHoodMap::get_remove_other,
+}
+
+// ---------------------------------------------------------------------------
+// Registered `GrindRule` packs for `by cs_grind()`
+
+register def robin_hood_new_rules: GrindRule = grind_rule(name_of(RobinHoodMap::new), Rewrite, [
+    name_of(RobinHoodMap::len_new),
+    name_of(RobinHoodMap::cap_new),
+    name_of(RobinHoodMap::lookup_new),
+    name_of(RobinHoodMap::get_new),
+    name_of(RobinHoodMap::has_new),
+]);
+
+register def robin_hood_clear_rules: GrindRule = grind_rule(name_of(RobinHoodMap::clear), Rewrite, [
+    name_of(RobinHoodMap::len_clear),
+    name_of(RobinHoodMap::cap_clear),
+    name_of(RobinHoodMap::lookup_clear),
+    name_of(RobinHoodMap::get_clear),
+    name_of(RobinHoodMap::has_clear),
+]);
+
+register def robin_hood_set_rules: GrindRule = grind_rule(name_of(RobinHoodMap::set), Rewrite, [
+    name_of(RobinHoodMap::cap_set),
+    name_of(RobinHoodMap::lookup_set_same),
+    name_of(RobinHoodMap::lookup_set_other),
+    name_of(RobinHoodMap::get_opt_set_same),
+    name_of(RobinHoodMap::get_opt_set_other),
+    name_of(RobinHoodMap::has_set_same_bool),
+    name_of(RobinHoodMap::has_set_other_bool),
+    name_of(RobinHoodMap::get_set_same),
+    name_of(RobinHoodMap::get_set_other),
+    name_of(RobinHoodMap::len_set_fresh),
+    name_of(RobinHoodMap::len_set_upd),
+]);
+
+register def robin_hood_remove_rules: GrindRule = grind_rule(name_of(RobinHoodMap::remove), Rewrite, [
+    name_of(RobinHoodMap::cap_remove),
+    name_of(RobinHoodMap::lookup_remove_same),
+    name_of(RobinHoodMap::lookup_remove_other),
+    name_of(RobinHoodMap::get_remove_same),
+    name_of(RobinHoodMap::get_opt_remove_other),
+    name_of(RobinHoodMap::has_remove_same_bool),
+    name_of(RobinHoodMap::has_remove_other_bool),
+    name_of(RobinHoodMap::get_remove_other),
+    name_of(RobinHoodMap::len_remove_present),
+    name_of(RobinHoodMap::len_remove_absent),
+    name_of(RobinHoodMap::len_remove_lt_cap),
+]);

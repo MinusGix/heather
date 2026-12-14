@@ -985,6 +985,7 @@ impl<'a> Lift<'a> {
             state_ty.clone()
         };
         self.parts.push(Part::Decl(Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind: DeclKind::Fn,
             is_meta: false,
             is_evidence: false,
@@ -1242,6 +1243,7 @@ impl Lift<'_> {
             again
         };
         self.parts.push(Part::Decl(Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind: DeclKind::Fn,
             is_meta: false,
             is_interface: false, is_spec: false, partial: None,
@@ -1393,6 +1395,7 @@ impl Lift<'_> {
         };
         let fields: Vec<String> = vars.iter().map(|v| v.to_string()).chain(facts.iter().map(|f| f.name.clone())).collect();
         self.parts.push(Part::State(InductiveDecl {
+            visibility: heather_syntax::Visibility::Public,
             name: state.clone(),
             params: self.decl.tyvars.iter().map(|t| t.name.clone()).collect(),
             valparams: valparams.iter().map(|(n, t)| param(n, t.clone(), span)).collect(),
@@ -1515,6 +1518,7 @@ impl Lift<'_> {
         params.extend(captures.iter().map(|(n, t)| param(n, t.clone(), span)));
         params.push(param("__loop_s", state_ty.clone(), span));
         self.parts.push(Part::Decl(Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind: DeclKind::Fn,
             is_meta: false,
             is_interface: false, is_spec: false,
@@ -1719,6 +1723,7 @@ impl Lift<'_> {
             span: at,
         };
         let decl = |kind: DeclKind, name: &str, params: Vec<Param>, result: Ty, body: Expr| Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind,
             is_meta: false,
             is_interface: false, is_spec: false,
@@ -1951,8 +1956,8 @@ impl Lift<'_> {
             let (go, next) = over_turn.clone().expect("a span loop");
             call(var("loop::Pass::of_turn", at), vec![m, var(s, at), go, next], at)
         };
-        *again.result = call(var("Pass::Again", end), vec![lower], end);
-        let done = || call(var("Pass::Done", span), vec![var(s, span)], span);
+        *again.result = call(var("loop::Again", end), vec![lower], end);
+        let done = || call(var("loop::Done", span), vec![var(s, span)], span);
         let tested = match &over_turn {
             None => self.tested(cond, Expr { kind: ExprKind::Block(Box::new(again)), span: body.span }, &done, span),
             Some(_) => of_turn(measure_fn(span), span),
@@ -2156,6 +2161,7 @@ impl Lift<'_> {
         let branch = self.tested(cond, Expr { kind: ExprKind::Block(Box::new(again)), span: body.span }, &done, span);
         let result = Ty { kind: TyKind::Named { name: heather_syntax::MUTATED_RECORD.into(), args: vec![r.ty.clone(), o_ty] }, span };
         self.parts.push(Part::Decl(Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind: DeclKind::Fn,
             is_meta: false,
             is_interface: false, is_spec: false,
@@ -2247,6 +2253,7 @@ impl Lift<'_> {
                 };
                 let proof = call(var(heather_syntax::INDUCT_CASES, span), vec![cases], span);
                 self.parts.push(Part::Decl(Decl {
+                    visibility: heather_syntax::Visibility::Public,
                     kind: DeclKind::Theorem,
                     is_meta: false,
                     is_interface: false, is_spec: false,
@@ -2292,6 +2299,7 @@ impl Lift<'_> {
                 let goals = Expr { kind: ExprKind::Block(Box::new(Block { stmts: vec![], result: Box::new(var(crate::tested::KNOWN_GENERATED, span)), ons: vec![], span })), span };
                 let proof = call(var(heather_syntax::INDUCT_ALL_GOALS, span), vec![at(span), goals], span);
                 self.parts.push(Part::Decl(Decl {
+                    visibility: heather_syntax::Visibility::Public,
                     kind: DeclKind::Theorem,
                     is_meta: false,
                     is_interface: false, is_spec: false,
@@ -2325,19 +2333,25 @@ impl Lift<'_> {
             // for again.
             let mut reads = Vec::new();
             if let ExprKind::App { head, .. } = &mut test.kind
-                && let ExprKind::TyApp { args: tys, .. } = &mut head.kind
-                && let [Ty { kind: TyKind::OfExpr(prop), .. }] = tys.as_mut_slice()
+                && let ExprKind::TyApp { head: bit, args: tys } = &mut head.kind
             {
-                crate::alpha::walk_expr_mut(prop, &mut |x| {
-                    if !matches!(x.kind, ExprKind::Index { .. }) {
-                        return false;
-                    }
-                    self.next_if += 1;
-                    let name = format!("__while_read{}", self.next_if);
-                    let read = std::mem::replace(x, var(&name, x.span));
-                    reads.push(Stmt::Let { name, ty: None, expr: read, span, opaque: false });
-                    true
-                });
+                if let ExprKind::Var(n) = &mut bit.kind
+                    && n == "decide_bit"
+                {
+                    *n = "bool::decide_bit".into();
+                }
+                if let [Ty { kind: TyKind::OfExpr(prop), .. }] = tys.as_mut_slice() {
+                    crate::alpha::walk_expr_mut(prop, &mut |x| {
+                        if !matches!(x.kind, ExprKind::Index { .. }) {
+                            return false;
+                        }
+                        self.next_if += 1;
+                        let name = format!("__while_read{}", self.next_if);
+                        let read = std::mem::replace(x, var(&name, x.span));
+                        reads.push(Stmt::Let { name, ty: None, expr: read, span, opaque: false });
+                        true
+                    });
+                }
             }
             self.next_if += 1;
             out = Expr {
@@ -2365,6 +2379,7 @@ impl Lift<'_> {
     /// `record f#State { v₁: T₁, … }`, the state of a loop with several locals.
     fn push_state(&mut self, state: &str, vars: &[&str], tys: &[Ty], span: Span) {
         self.parts.push(Part::State(InductiveDecl {
+            visibility: heather_syntax::Visibility::Public,
             name: state.to_string(),
             params: self.decl.tyvars.iter().map(|t| t.name.clone()).collect(),
             valparams: vec![],
@@ -2741,7 +2756,7 @@ impl Lift<'_> {
             let i = var(&counter, span);
             let test = op("<", vec![i.clone(), hi.clone()], span);
             let bit = call(
-                Expr { kind: ExprKind::TyApp { head: Box::new(var("decide_bit", span)), args: vec![Ty { kind: TyKind::OfExpr(Box::new(test)), span }] }, span },
+                Expr { kind: ExprKind::TyApp { head: Box::new(var("bool::decide_bit", span)), args: vec![Ty { kind: TyKind::OfExpr(Box::new(test)), span }] }, span },
                 vec![],
                 span,
             );
@@ -2899,7 +2914,7 @@ impl Lift<'_> {
         let bit = Expr {
             kind: ExprKind::App {
                 head: Box::new(Expr {
-                    kind: ExprKind::TyApp { head: Box::new(var("decide_bit", span)), args: vec![proposition] },
+                    kind: ExprKind::TyApp { head: Box::new(var("bool::decide_bit", span)), args: vec![proposition] },
                     span,
                 }),
                 args: vec![],
@@ -2931,6 +2946,7 @@ impl Lift<'_> {
             false => Expr { kind: ExprKind::Dot { recv: Box::new(gap), name: "toNat".into(), tyargs: vec![], args: Some(vec![]), named: vec![] }, span },
         };
         self.parts.push(Part::Decl(Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind: DeclKind::Fn,
             is_meta: false,
             is_interface: false, is_spec: false,
@@ -3004,7 +3020,7 @@ fn tests_of(cond: &Expr) -> Vec<Expr> {
     if let ExprKind::App { head, args, .. } = &cond.kind
         && args.is_empty()
         && let ExprKind::TyApp { head: bit, args: tys } = &head.kind
-        && matches!(&bit.kind, ExprKind::Var(n) if n == "decide_bit")
+        && matches!(&bit.kind, ExprKind::Var(n) if n == "decide_bit" || n == "bool::decide_bit")
         && let [t] = tys.as_slice()
     {
         // `a && b` (a `Bool`, its relations already decided): each operand
@@ -3060,7 +3076,7 @@ fn tested_props(scrut: &Expr) -> Vec<Ty> {
         .iter()
         .filter_map(|t| match &t.kind {
             ExprKind::App { head, args, .. } if args.is_empty() => match &head.kind {
-                ExprKind::TyApp { head: bit, args: tys } if matches!(&bit.kind, ExprKind::Var(n) if n == "decide_bit") && tys.len() == 1 => {
+                ExprKind::TyApp { head: bit, args: tys } if matches!(&bit.kind, ExprKind::Var(n) if n == "decide_bit" || n == "bool::decide_bit") && tys.len() == 1 => {
                     Some(tys[0].clone())
                 }
                 _ => None,
@@ -3273,6 +3289,7 @@ pub(crate) fn lower(decl: &Decl, tys: &dyn BinderTys, ranges: Ranges, free: bool
     };
     let rhs = Expr { kind: ExprKind::Block(Box::new(body.clone())), span: body.span };
     let unfold = Decl {
+        visibility: heather_syntax::Visibility::Public,
         kind: DeclKind::Theorem,
         is_meta: false,
         is_evidence: false,

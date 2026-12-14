@@ -1,0 +1,123 @@
+// Global unit-cost alignments, independent of the minimum recurrence.
+// A witness chooses a final operation and a witness for the smaller
+// alignment. The axes have only one possible cost.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_count;
+import omega;
+import levenshtein_spec;
+
+fn Charge(P: Nat → Type, price, total: Nat) → Type {
+    ∃ k: Nat, P(k) ∧ (total = k + price)
+}
+
+fn Either(P, Q: Nat → Type, total: Nat) → Type { P(total) ∨ Q(total) }
+
+fn last_byte(xs: List<u8>, b: u8, j: Nat, prev: Nat → Nat → Type, i: Nat) → Nat → Type {
+    match i {
+        Zero => λ k => k = j + 1,
+        Succ(l, shorter) => Either(Charge(prev(l), cost(matches_at(xs, b, l))),
+            Either(Charge(prev(l + 1), 1), Charge(shorter, 1))),
+    }
+}
+
+// Process the final text byte first. i counts the pattern prefix.
+fn paths(xs, rev_text: List<u8>) → Nat → Nat → Type {
+    match rev_text {
+        Nil => λ i k => k = i,
+        Cons(b, rest) => last_byte(xs, b, rest.len(), paths(xs, rest)),
+    }
+}
+
+fn Alignment(xs, ys: List<u8>, k: Nat) → Type { paths(xs, ys.rev(), xs.len(), k) }
+
+record Least(P: Nat → Type, d: Nat) {
+    witness: P(d),
+    lower: (k: Nat) → P(k) → d <= k,
+}
+
+theorem only(d: Nat): Least(λ (k: Nat) => k = d, d) {
+    Least(refl, λ k e => { rewrite e; Nat::le_refl(d) })
+}
+
+theorem pay({P: Nat → Type}, {d: Nat}, price: Nat, h: Least(P, d)): Least(Charge(P, price), d + price) {
+    Least(⟨d, ⟨h.witness, refl⟩⟩, λ k paid => {
+        let ⟨v, path, eq⟩ = paid;
+        rewrite eq;
+        Nat::add_le_mono_r(price, d, v, h.lower(v, path))
+    })
+}
+
+theorem choose({P, Q: Nat → Type}, {a, b: Nat}, p: Least(P, a), q: Least(Q, b)): Least(Either(P, Q), a.min(b)) {
+    let path: Either(P, Q, a.min(b)) = match a.le_total(b) {
+        Inl(h) => { rewrite Nat::min_eq_l(a, b, h); Inl(p.witness) },
+        Inr(h) => { rewrite Nat::min_eq_r(a, b, h); Inr(q.witness) },
+    };
+    Least(path, λ k alt => match alt {
+        Inl(h) => Nat::le_trans(a.min(b), a, k, a.min_le_l(b), p.lower(k, h)),
+        Inr(h) => Nat::le_trans(a.min(b), b, k, a.min_le_r(b), q.lower(k, h)),
+    })
+}
+
+record Best(P: Nat → Type, d, i, j: Nat) {
+    least: Least(P, d),
+    bound: d <= i.max(j),
+}
+
+fn Column(xs, rev_text: List<u8>, col: Nat → Nat) → Type {
+    (i: Nat) → Best(paths(xs, rev_text, i), col(i), i, rev_text.len())
+}
+
+theorem step_bound(d, l, u, i, j: Nat, eq: Bool, h: d <= i.max(j)):
+    cell(d, l, u, eq) <= (i + 1).max(j + 1)
+{
+    Nat::le_trans(cell(d, l, u, eq), d + cost(eq), i.max(j) + 1,
+        Nat::min_le_l(d + cost(eq), (l + 1).min(u + 1)),
+        Nat::add_le_mono(d, i.max(j), cost(eq), 1, h, BitVec::of_bit_le_one(!eq)))
+}
+
+theorem insert_all(xs, ys: List<u8>, k: Nat): paths(xs, ys, 0, k) → k = ys.len() {
+    match ys { Nil => λ h => h, Cons(_, _) => λ h => h }
+}
+
+theorem next_column(xs, rest: List<u8>, b: u8, prev: Nat → Nat, old: Column(xs, rest, prev)):
+    Column(xs, Cons(b, rest), advance(xs, prev, b))
+{
+    λ i => match i {
+        Zero => {
+            let base: (prev(0) = rest.len()) = insert_all(xs, rest, prev(0), old(0).least.witness);
+            let e: (advance(xs, prev, b, 0) = rest.len() + 1) = Nat::cong(λ (n: Nat) => n + 1, base);
+            rewrite e;
+            Best(only(rest.len() + 1), Nat::le_refl(rest.len() + 1))
+        },
+        Succ(l, ih) => Best(choose(pay(cost(matches_at(xs, b, l)), old(l).least),
+            choose(pay(1, old(l + 1).least), pay(1, ih.least))),
+            step_bound(prev(l), prev(l + 1), advance(xs, prev, b, l), l, rest.len(), matches_at(xs, b, l), old(l).bound)),
+    }
+}
+
+fn reference(xs, ys: List<u8>) → Nat → Nat {
+    ys.foldl(advance(xs), λ (i: Nat) => i)
+}
+
+theorem optimal_columns(xs, rev_text: List<u8>): Column(xs, rev_text, reference(xs, rev_text.rev())) {
+    match rev_text {
+        Nil => λ i => Best(only(i), i.le_max_l(0)),
+        Cons(b, rest) => {
+            let update: (reference(xs, Cons(b, rest).rev()) = advance(xs, reference(xs, rest.rev()), b)) =
+                rest.rev().foldl_append([b], advance(xs), λ (i: Nat) => i);
+            rewrite update;
+            next_column(xs, rest, b, reference(xs, rest.rev()), optimal_columns(xs, rest))
+        },
+    }
+}
+
+theorem optimal(xs, ys: List<u8>): Best(Alignment(xs, ys), levenshtein(xs, ys), xs.len(), ys.len()) {
+    let col = j(ys.rev_involutive(), λ zs _ => Column(xs, ys.rev(), reference(xs, zs)), optimal_columns(xs, ys.rev()));
+    let result = col(xs.len());
+    Best(result.least, j(ys.rev_len(), λ n _ => levenshtein(xs, ys) <= xs.len().max(n), result.bound))
+}

@@ -41,7 +41,7 @@ impl Casts<'_> {
     /// The edges in scope, by source carrier key.
     fn cast_edges(&self, cx: &Cx, span: Span) -> BTreeMap<String, Vec<Edge>> {
         let mut out: BTreeMap<String, Vec<Edge>> = BTreeMap::new();
-        for (source, map) in self.traits.instances_of_class(&Self::cast_class_key()) {
+        for (source, map) in self.visible_instances_of_class(&Self::cast_class_key()) {
             // A constructor edge (`OfNat`) maps into its own inductive; any
             // other map's codomain is read off its type.
             let target = match self.ctor_of(&map) {
@@ -141,7 +141,7 @@ impl Casts<'_> {
     /// indexed carriers are declared for every pair, so there is no path to
     /// compose.
     fn indexed_edge(&self, cx: &Cx, source: &Type, target: &Type, level: &heather_kernel::level::Level, span: Span) -> Option<String> {
-        for (_, map) in self.traits.instances_of_class(&Self::cast_class_key()) {
+        for (_, map) in self.visible_instances_of_class(&Self::cast_class_key()) {
             let head = Expr { kind: ExprKind::Var(map.clone()), span };
             let Ok((_, ty, _)) = self.elab_infer(cx, &head) else { continue };
             let Ok(Type::Pi { dom, cod, cod_level, .. }) = self.whnf(cx, &ty, span) else { continue };
@@ -203,6 +203,16 @@ impl Casts<'_> {
             };
         }
         let path = self.cast_path(cx, &from.key, &to.key, (&from.written, &to.written), span)?;
+        let cast_class = Self::cast_class_key();
+        let mut cur_src = from.key.as_str();
+        for (map, target) in &path {
+            if let Some(info) = self
+                .visible_instance(&crate::traits::instance_key(&cast_class, cur_src, map))
+            {
+                self.record_import_instance(&info.global, &cast_class);
+            }
+            cur_src = target.as_str();
+        }
         Ok(path.into_iter().fold(operand.clone(), |inner, (map, _)| Expr {
             kind: ExprKind::App {
                 head: Box::new(Expr { kind: ExprKind::Var(map), span }),

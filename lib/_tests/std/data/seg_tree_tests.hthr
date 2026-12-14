@@ -1,0 +1,437 @@
+// End-to-end tests for verified Generic Monoid Segment Tree (`SegTree<A>(op)`):
+//   - `Nat` sum (`Nat::add`): non-power-of-two lengths (3, 5, 7, 10), empty,
+//     singleton, `replicate`, range sums, edge/clamped ranges, `update` /
+//     `modify` / `seq_put`, persistence, and `find_first` prefix-sum search
+//   - `Nat` max (`Nat::max`): local zero-axiom `CommMonoid<Nat>(Nat::max)`
+//     instance, range max queries, updates (both up & down), and `find_first`
+//     first-element-above-threshold search
+//   - `Nat` product (`Nat::mul`): range products with non-zero unit `1`
+//   - Non-commutative `List<Nat>` under `List::append`: proves strict
+//     left-to-right order preservation across builds, queries, updates, and
+//     cumulative-length `find_first`
+//   - Two distinct monoids on `Bool` (`Bool::and` and `Bool::or`)
+//   - Generic `collection_api` (`Member`, `HasKey`, `Emptiness`, `HasEmpty`,
+//     `Clear`, `Len`, `SeqRead`, `SeqPut`), `View<SegTree<A>(op), List<A>>`,
+//     and symbolic `by cs_grind()` proofs.
+
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import pair;
+import list;
+import relation;
+import algebra_rel;
+import algebra;
+import world;
+import solver_laws;
+import collection_api;
+import view;
+import seg_tree;
+import solver_push_inv for tactics;
+
+// ---------------------------------------------------------------------------
+// 1. Local zero-axiom `CommMonoid<Nat>(Nat::max)` instance
+
+theorem nat_max_unit_l(x: Nat): (0).max(x) = x { refl }
+
+theorem nat_max_unit_r(x: Nat): x.max(0) = x {
+    match x {
+        Zero => refl,
+        Succ(_) => refl,
+    }
+}
+
+theorem nat_max_comm(a, b: Nat): a.max(b) = b.max(a) {
+    Nat::le_antisym(
+        a.max(b),
+        b.max(a),
+        a.max_le(b, b.max(a), b.le_max_r(a), b.le_max_l(a)),
+        b.max_le(a, a.max(b), a.le_max_r(b), a.le_max_l(b)),
+    )
+}
+
+theorem nat_max_assoc(a, b, c: Nat): a.max(b).max(c) = a.max(b.max(c)) {
+    let lhs_le: (a.max(b).max(c) <= a.max(b.max(c))) =
+        a.max(b).max_le(
+            c,
+            a.max(b.max(c)),
+            a.max_le(b, a.max(b.max(c)), a.le_max_l(b.max(c)), Nat::le_trans(b, b.max(c), a.max(b.max(c)), b.le_max_l(c), a.le_max_r(b.max(c)))),
+            Nat::le_trans(c, b.max(c), a.max(b.max(c)), b.le_max_r(c), a.le_max_r(b.max(c))),
+        );
+    let rhs_le: (a.max(b.max(c)) <= a.max(b).max(c)) =
+        a.max_le(
+            b.max(c),
+            a.max(b).max(c),
+            Nat::le_trans(a, a.max(b), a.max(b).max(c), a.le_max_l(b), a.max(b).le_max_l(c)),
+            b.max_le(c, a.max(b).max(c), Nat::le_trans(b, a.max(b), a.max(b).max(c), a.le_max_r(b), a.max(b).le_max_l(c)), a.max(b).le_max_r(c)),
+        );
+    Nat::le_antisym(a.max(b).max(c), a.max(b.max(c)), lhs_le, rhs_le)
+}
+
+instance Respects2<Nat, Nat, Nat>(RelId<Nat>, RelId<Nat>, RelId<Nat>, Nat::max) {
+    respects2 := respects2_relid(Nat::max),
+}
+
+instance CommMonoid<Nat>(Nat::max) {
+    unit := 0,
+    assoc := nat_max_assoc,
+    unit_l := nat_max_unit_l,
+    unit_r := nat_max_unit_r,
+    comm := nat_max_comm,
+}
+
+// ---------------------------------------------------------------------------
+// 2. `Nat` Sum (`Nat::add`): edge cases, non-power-of-two lengths, range sums,
+//    point updates, `replicate`, and `find_first`
+
+def sum_empty: SegTree<Nat>(Nat::add) = SegTree::empty(Nat::add);
+def sum_single: SegTree<Nat>(Nat::add) = SegTree::singleton(Nat::add, 42);
+def sum_3: SegTree<Nat>(Nat::add) = SegTree::from_list(Nat::add, [10, 20, 30]);
+def sum_5: SegTree<Nat>(Nat::add) = SegTree::from_list(Nat::add, [3, 1, 4, 1, 5]);
+def sum_7: SegTree<Nat>(Nat::add) = SegTree::from_list(Nat::add, [2, 5, 1, 8, 3, 7, 4]);
+def sum_10: SegTree<Nat>(Nat::add) = SegTree::from_list(Nat::add, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+def sum_rep_0: SegTree<Nat>(Nat::add) = SegTree::replicate(Nat::add, 0, 9);
+def sum_rep_1: SegTree<Nat>(Nat::add) = SegTree::replicate(Nat::add, 1, 9);
+def sum_rep_5: SegTree<Nat>(Nat::add) = SegTree::replicate(Nat::add, 5, 7);
+def sum_rep_10: SegTree<Nat>(Nat::add) = SegTree::replicate(Nat::add, 10, 3);
+
+theorem test_sum_basics():
+    (sum_empty.len() = 0) ∧
+    (sum_empty.is_empty() = True) ∧
+    (sum_empty.to_list() = Nil) ∧
+    (sum_empty.query_all() = 0) ∧
+    (sum_empty.query(0, 5) = 0) ∧
+    (sum_single.len() = 1) ∧
+    (sum_single.is_empty() = False) ∧
+    (sum_single.to_list() = [42]) ∧
+    (sum_single.query_all() = 42) ∧
+    (sum_single.query(0, 1) = 42) ∧
+    (sum_single.query(1, 2) = 0) ∧
+    (sum_single.query(0, 0) = 0) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl)))))))))))
+}
+
+theorem test_sum_non_pow2_and_ranges():
+    (sum_3.len() = 3) ∧
+    (sum_3.to_list() = [10, 20, 30]) ∧
+    (sum_3.query_all() = 60) ∧
+    (sum_3.query(0, 2) = 30) ∧
+    (sum_3.query(1, 3) = 50) ∧
+    (sum_5.len() = 5) ∧
+    (sum_5.query_all() = 14) ∧
+    (sum_5.query(1, 4) = 6) ∧
+    (sum_7.len() = 7) ∧
+    (sum_7.query_all() = 30) ∧
+    (sum_7.query(2, 6) = 19) ∧
+    (sum_10.len() = 10) ∧
+    (sum_10.query_all() = 55) ∧
+    (sum_10.query(0, 10) = 55) ∧
+    (sum_10.query(0, 100) = 55) ∧
+    (sum_10.query(3, 7) = 22) ∧
+    (sum_10.query(4, 4) = 0) ∧
+    (sum_10.query(7, 3) = 0) ∧
+    (sum_10.query(10, 15) = 0) ∧
+    (sum_10.height() = 5) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl,
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl)))))))))))))))))))
+}
+
+theorem test_sum_replicate():
+    (sum_rep_0.len() = 0) ∧
+    (sum_rep_0.query_all() = 0) ∧
+    (sum_rep_1.len() = 1) ∧
+    (sum_rep_1.query_all() = 9) ∧
+    (sum_rep_5.len() = 5) ∧
+    (sum_rep_5.to_list() = [7, 7, 7, 7, 7]) ∧
+    (sum_rep_5.query_all() = 35) ∧
+    (sum_rep_5.query(1, 4) = 21) ∧
+    (sum_rep_10.len() = 10) ∧
+    (sum_rep_10.query_all() = 30) ∧
+    (sum_rep_10.query(2, 9) = 21) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl))))))))))
+}
+
+def sum_10_u0: SegTree<Nat>(Nat::add) = sum_10.update(0, 100);
+def sum_10_u5: SegTree<Nat>(Nat::add) = sum_10_u0.update(5, 60);
+def sum_10_mod9: SegTree<Nat>(Nat::add) = sum_10_u5.modify(9, λ x => x + 50);
+def sum_10_oob: SegTree<Nat>(Nat::add) = sum_10.update(99, 777);
+
+theorem test_sum_updates_and_persistence():
+    (sum_10.lookup(0) = Some(1)) ∧
+    (sum_10.lookup(5) = Some(6)) ∧
+    (sum_10.lookup(9) = Some(10)) ∧
+    (sum_10.lookup(10) = None) ∧
+    (sum_10.seq_at(4, inside := squash(trivial)) = 5) ∧
+    (sum_10_u0.query_all() = 154) ∧
+    (sum_10_u0.query(0, 3) = 105) ∧
+    (sum_10_u0.query(1, 10) = 54) ∧
+    (sum_10_u5.query_all() = 208) ∧
+    (sum_10_u5.query(4, 7) = 72) ∧
+    (sum_10_mod9.query_all() = 258) ∧
+    (sum_10_mod9.query(7, 10) = 77) ∧
+    (sum_10_mod9.height() = 5) ∧
+    (sum_10_oob.to_list() = sum_10.to_list()) ∧
+    (sum_10.query_all() = 55) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl,
+    And(refl, And(refl, And(refl, And(refl, refl))))))))))))))
+}
+
+// Prefix-sum binary search (`find_first`) at index 0, middle, last, and None!
+// For `sum_10 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]`, prefix sums are:
+// idx:  0   1   2   3   4   5   6   7   8   9
+// sum:  1   3   6  10  15  21  28  36  45  55
+theorem test_sum_find_first():
+    (sum_empty.find_first(λ s => (1).leb(s)) = None) ∧
+    (sum_single.find_first(λ s => (42).leb(s)) = Some(0)) ∧
+    (sum_single.find_first(λ s => (43).leb(s)) = None) ∧
+    (sum_10.find_first(λ s => (1).leb(s)) = Some(0)) ∧
+    (sum_10.find_first(λ s => (6).leb(s)) = Some(2)) ∧
+    (sum_10.find_first(λ s => (7).leb(s)) = Some(3)) ∧
+    (sum_10.find_first(λ s => (15).leb(s)) = Some(4)) ∧
+    (sum_10.find_first(λ s => (22).leb(s)) = Some(6)) ∧
+    (sum_10.find_first(λ s => (55).leb(s)) = Some(9)) ∧
+    (sum_10.find_first(λ s => (56).leb(s)) = None) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl)))))))))
+}
+
+// Verified monotonicity of `λ s => thresh.leb(s)` for any `0 < thresh` under `Nat::add`!
+theorem sum_threshold_monotone(thresh: Nat, h_pos: 0 < thresh):
+    MonotonePred(Nat::add, 0, λ s => thresh.leb(s)) {
+    let h0: (thresh.leb(0) = False) = match ht: thresh {
+        Zero => false_elim({ omega }),
+        Succ(_) => refl,
+    };
+    And(h0, λ x y hx => {
+        let hle: (thresh <= x) = Nat::leb_reflects(thresh, x).left(hx);
+        match hb: thresh.leb(x + y) {
+            True => hb,
+            False => false_elim(Nat::leb_reflects(thresh, x + y).right(hb)({ omega })),
+        }
+    })
+}
+
+// Symbolic corollary using `SegTree::find_first_some` on `Nat::add`:
+theorem sum_find_first_prefix_spec(t: SegTree<Nat>(Nat::add), thresh: Nat, h_pos: 0 < thresh,
+    i: Nat, h: t.find_first(λ s => thresh.leb(s)) = Some(i)):
+    (i < t.len()) ∧ (thresh <= t.query(0, i + 1)) ∧ ((j: Nat) → j < i → t.query(0, j + 1) < thresh) {
+    let res = t.find_first_some(λ s => thresh.leb(s), sum_threshold_monotone(thresh, h_pos), i, h);
+    let h_hit: (thresh <= t.query(0, i + 1)) = Nat::leb_reflects(thresh, t.query(0, i + 1)).left(res.right.left);
+    let h_prev: ((j: Nat) → j < i → t.query(0, j + 1) < thresh) = λ j hji => {
+        let nle: (¬(thresh <= t.query(0, j + 1))) = Nat::leb_reflects(thresh, t.query(0, j + 1)).right(res.right.right(j, hji));
+        omega
+    };
+    And(res.left, And(h_hit, h_prev))
+}
+
+// ---------------------------------------------------------------------------
+// 3. `Nat` Max (`Nat::max`): range max queries, updates up & down, `find_first`
+
+def max_7: SegTree<Nat>(Nat::max) = SegTree::from_list(Nat::max, [3, 1, 9, 4, 2, 12, 5]);
+def max_7_down: SegTree<Nat>(Nat::max) = max_7.update(5, 6);
+def max_7_up: SegTree<Nat>(Nat::max) = max_7_down.update(1, 20);
+
+theorem test_max_queries_and_updates():
+    (max_7.query_all() = 12) ∧
+    (max_7.query(0, 2) = 3) ∧
+    (max_7.query(0, 3) = 9) ∧
+    (max_7.query(3, 5) = 4) ∧
+    (max_7.query(4, 7) = 12) ∧
+    (max_7.query(3, 3) = 0) ∧
+    (max_7_down.query_all() = 9) ∧
+    (max_7_down.query(3, 7) = 6) ∧
+    (max_7_down.query(5, 6) = 6) ∧
+    (max_7_up.query_all() = 20) ∧
+    (max_7_up.query(0, 3) = 20) ∧
+    (max_7_up.query(2, 7) = 9) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl)))))))))))
+}
+
+// `find_first` on max segment tree finds the leftmost index with value >= target!
+theorem test_max_find_first():
+    (max_7.find_first(λ m => (3).leb(m)) = Some(0)) ∧
+    (max_7.find_first(λ m => (4).leb(m)) = Some(2)) ∧
+    (max_7.find_first(λ m => (10).leb(m)) = Some(5)) ∧
+    (max_7.find_first(λ m => (13).leb(m)) = None) ∧
+    (max_7_down.find_first(λ m => (10).leb(m)) = None) ∧
+    (max_7_up.find_first(λ m => (15).leb(m)) = Some(1)) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, refl)))))
+}
+
+// ---------------------------------------------------------------------------
+// 4. `Nat` Product (`Nat::mul`): range products with non-zero unit `1`
+
+def mul_5: SegTree<Nat>(Nat::mul) = SegTree::from_list(Nat::mul, [2, 3, 5, 7, 11]);
+
+theorem test_mul_queries():
+    (mul_5.query_all() = 2310) ∧
+    (mul_5.query(0, 3) = 30) ∧
+    (mul_5.query(2, 5) = 385) ∧
+    (mul_5.query(1, 4) = 105) ∧
+    (mul_5.query(2, 2) = 1) ∧
+    (mul_5.query(5, 8) = 1) ∧
+    (mul_5.update(2, 10).query(0, 4) = 420) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl))))))
+}
+
+// ---------------------------------------------------------------------------
+// 5. Non-commutative monoid: `List<Nat>` under `List::append`!
+//    Verifies strict left-to-right order without assuming commutativity.
+
+def list_5: SegTree<List<Nat>>(List::append) =
+    SegTree::from_list(List::append, [[1, 2], [3], [4, 5, 6], [7], [8, 9]]);
+
+def list_5_upd: SegTree<List<Nat>>(List::append) = list_5.update(2, [40, 50]);
+
+theorem test_noncomm_list_append():
+    (list_5.len() = 5) ∧
+    (list_5.query_all() = [1, 2, 3, 4, 5, 6, 7, 8, 9]) ∧
+    (list_5.query(0, 2) = [1, 2, 3]) ∧
+    (list_5.query(1, 4) = [3, 4, 5, 6, 7]) ∧
+    (list_5.query(2, 5) = [4, 5, 6, 7, 8, 9]) ∧
+    (list_5.query(3, 3) = Nil) ∧
+    (list_5.query(5, 7) = Nil) ∧
+    (list_5_upd.query_all() = [1, 2, 3, 40, 50, 7, 8, 9]) ∧
+    (list_5_upd.query(1, 4) = [3, 40, 50, 7]) ∧
+    (list_5.find_first(λ xs => (1).leb(xs.len())) = Some(0)) ∧
+    (list_5.find_first(λ xs => (3).leb(xs.len())) = Some(1)) ∧
+    (list_5.find_first(λ xs => (4).leb(xs.len())) = Some(2)) ∧
+    (list_5.find_first(λ xs => (7).leb(xs.len())) = Some(3)) ∧
+    (list_5.find_first(λ xs => (9).leb(xs.len())) = Some(4)) ∧
+    (list_5.find_first(λ xs => (10).leb(xs.len())) = None) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl,
+    And(refl, And(refl, And(refl, And(refl, refl))))))))))))))
+}
+
+// ---------------------------------------------------------------------------
+// 6. Two distinct monoids on the same carrier `Bool`: `Bool::and` & `Bool::or`
+
+def band_5: SegTree<Bool>(Bool::and) = SegTree::from_list(Bool::and, [True, True, False, True, True]);
+def bor_5: SegTree<Bool>(Bool::or) = SegTree::from_list(Bool::or, [False, False, True, False, False]);
+
+theorem test_bool_monoids():
+    (band_5.query_all() = False) ∧
+    (band_5.query(0, 2) = True) ∧
+    (band_5.query(3, 5) = True) ∧
+    (band_5.query(1, 4) = False) ∧
+    (band_5.query(2, 2) = True) ∧
+    (band_5.update(2, True).query_all() = True) ∧
+    (bor_5.query_all() = True) ∧
+    (bor_5.query(0, 2) = False) ∧
+    (bor_5.query(3, 5) = False) ∧
+    (bor_5.query(1, 4) = True) ∧
+    (bor_5.query(2, 2) = False) ∧
+    (bor_5.update(2, False).query_all() = False) ∧
+    (bor_5.find_first(λ b => b) = Some(2)) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl))))))))))))
+}
+
+// ---------------------------------------------------------------------------
+// 7. Generic `collection_api`, `View`, and symbolic `by cs_grind()` theorems
+
+fn generic_put<C, V>(c: C, i: Nat, v: V, P: SeqPut<C, V> := infer, inside: ∥i < c.len()∥ := known) → C {
+    c.put(i, v, inside)
+}
+
+theorem generic_clear_empty<C>(c: C, Cl: Clear<C> := infer): Cl.IsEmpty(c.clear()) {
+    Cl.clear_is_empty(c)
+}
+
+theorem generic_put_at_same<C, V>(c: C, i: Nat, v: V, P: SeqPut<C, V> := infer,
+    inside: ∥i < c.len()∥ := known, h: ∥i < generic_put(c, i, v, P := P, inside := inside).len()∥ := known):
+    P.seq_at(generic_put(c, i, v, P := P, inside := inside), i, h) = v {
+    P.at_put_same(c, i, v, inside, h)
+}
+
+theorem test_collection_api_and_view_eval():
+    (seq_get(sum_10, 4, inside := squash(trivial)) = 5) ∧
+    (seq_get(generic_put(sum_10, 4, 500, inside := squash(trivial)), 4, inside := squash(trivial)) = 500) ∧
+    (seq_get(generic_put(sum_10, 4, 500, inside := squash(trivial)), 3, inside := squash(trivial)) = 4) ∧
+    (seq_get(generic_put(max_7, 2, 99, inside := squash(trivial)), 2, inside := squash(trivial)) = 99) ∧
+    (seq_get(generic_put(list_5, 1, [30, 31], inside := squash(trivial)), 1, inside := squash(trivial)) = [30, 31]) ∧
+    (sum_3.view() = [10, 20, 30]) ∧
+    (max_7.view() = [3, 1, 9, 4, 2, 12, 5]) ∧
+    (list_5.view() = [[1, 2], [3], [4, 5, 6], [7], [8, 9]]) {
+    And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, And(refl, refl)))))))
+}
+
+theorem test_generic_clear_on_segtrees():
+    (sum_10.clear().len() = 0) ∧ (max_7.clear().len() = 0) ∧ (list_5.clear().len() = 0) {
+    And(generic_clear_empty(sum_10), And(generic_clear_empty(max_7), generic_clear_empty(list_5)))
+}
+
+theorem test_generic_put_same_symbolic<A>(op: A → A → A, t: SegTree<A>(op), i: Nat, v: A,
+    inside: ∥i < t.len()∥, h: ∥i < generic_put(t, i, v, inside := inside).len()∥):
+    seq_get(generic_put(t, i, v, inside := inside), i, inside := h) = v {
+    generic_put_at_same(t, i, v, inside := inside, h := h)
+}
+
+// Symbolic `by cs_grind()` proofs leveraging registered `GrindRule` packs!
+
+theorem grind_update_lookup_same<A>(op: A → A → A, t: SegTree<A>(op), i: Nat, v: A, lt: i < t.len()):
+    t.update(i, v).lookup(i) = Some(v) {
+    by cs_grind()
+}
+
+theorem grind_update_lookup_other<A>(op: A → A → A, t: SegTree<A>(op), i, j: Nat, v: A, ne: j ≠ i):
+    t.update(i, v).lookup(j) = t.lookup(j) {
+    by cs_grind()
+}
+
+theorem grind_from_list_len_and_query_all<A: Monoid(op)>(op: A → A → A, xs: List<A>):
+    (SegTree::from_list(op, xs).len() = xs.len()) ∧
+    (SegTree::from_list(op, xs).query_all() = xs.mconcat(op)) {
+    And(by cs_grind(), by cs_grind())
+}
+
+theorem grind_replicate_len<A>(op: A → A → A, n: Nat, v: A):
+    SegTree::replicate(op, n, v).len() = n {
+    by cs_grind()
+}
+
+theorem grind_clear_query_all<A: Monoid(op)>(op: A → A → A, t: SegTree<A>(op)):
+    t.clear().query_all() = A.unit {
+    by cs_grind()
+}
+
+theorem grind_query_full_eq_all<A: Monoid(op)>(op: A → A → A, t: SegTree<A>(op)):
+    t.query(0, t.len()) = t.query_all() {
+    by cs_grind()
+}
+
+theorem grind_query_update_disjoint<A: Monoid(op)>(op: A → A → A, t: SegTree<A>(op),
+    l, r, i: Nat, v: A, h: r <= i):
+    t.update(i, v).query(l, r) = t.query(l, r) {
+    by cs_grind()
+}
+
+theorem symbolic_range_split_three<A: Monoid(op)>(op: A → A → A, t: SegTree<A>(op), a, b, c, d: Nat,
+    hab: a <= b, hbc: b <= c, hcd: c <= d):
+    op(op(t.query(a, b), t.query(b, c)), t.query(c, d)) = t.query(a, d) {
+    trans(
+        cong_fn<A, A>(λ x => op(x, t.query(c, d)), t.query_split(a, b, c, hab, hbc)),
+        t.query_split(a, c, d, { omega }, hcd),
+    )
+}
+
+// Standardized `.get(...)` API + `cs_grind` rules
+theorem seg_get_eq_lookup_test<A>({op: A → A → A}, t: SegTree<A>(op), i: Nat):
+    t.get(i) = t.lookup(i) {
+    t.get_eq_lookup(i)
+}
+
+theorem seg_get_from_list_test<A>(op: A → A → A, xs: List<A>, i: Nat):
+    SegTree::from_list(op, xs).get(i) = xs.nth(i) {
+    by cs_grind()
+}
+
+theorem seg_grind_get_update_same<A>({op: A → A → A}, t: SegTree<A>(op), i: Nat, v: A, lt: i < t.len()):
+    t.update(i, v).get(i) = Some(v) {
+    by cs_grind()
+}
+
+theorem seg_grind_get_update_other<A>({op: A → A → A}, t: SegTree<A>(op), i, j: Nat, v: A, ne: j ≠ i):
+    t.update(i, v).get(j) = t.get(j) {
+    by cs_grind()
+}

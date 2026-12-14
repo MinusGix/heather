@@ -652,6 +652,27 @@ pub static AXIOMS: Command = Command {
     notes: &[],
 };
 
+pub static EXPLAIN_IMPORT: Command = Command {
+    name: "explain-import",
+    section: Section::Check,
+    about: "explain what each direct import of a module contributes",
+    positionals: &[
+        Positional { name: "<file>", help: "the module file to inspect" },
+        Positional { name: "[module]", help: "optional direct import name, alias, or leaf to filter by" },
+    ],
+    min: 1,
+    max: Some(2),
+    min_unless: &[],
+    flags: &[&SEARCH, &JSON],
+    subcommands: &[],
+    double_dash: false,
+    examples: &[
+        "heather explain-import lib/std/data/list.hthr",
+        "heather explain-import docs/showcase/calc_parser.hthr omega",
+    ],
+    notes: &["Reads the forward view of the same semantic table that drives `lint/unused-import`."],
+};
+
 pub static INTERVAL_MS: Flag = Flag {
     name: "--interval-ms",
     aliases: &[],
@@ -825,7 +846,7 @@ pub static EXPLAIN_OPTIMIZER: Flag = Flag {
     group: Group::Output,
     effect: Effect::Presentation,
     daemon: Daemon::Forward,
-    help: "print what the optimizer's replays did, in the rules' words; `=all` adds the rules not applied where their nodes fit",
+    help: "show applied optimizer passes and rules. `=all` adds rejected candidates",
 };
 
 pub static COMPILE_X86: Command = Command {
@@ -1084,7 +1105,7 @@ pub static COMPILE_OWNED: Command = Command {
     min: 2,
     max: Some(2),
     min_unless: &[],
-    flags: &[&OWNED_ELF, &OWNED_ASM, &SYMBOL, &OWNED_STACK, &OWNED_ARENA, &OWNED_ARG, &OWNED_REPORT, &OWNED_RUN, &NO_CERTIFY, &NO_OPTIMIZE, &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
+    flags: &[&OWNED_ELF, &OWNED_ASM, &SYMBOL, &OWNED_STACK, &OWNED_ARENA, &OWNED_ARG, &OWNED_REPORT, &OWNED_RUN, &NO_CERTIFY, &NO_OPTIMIZE, &EXPLAIN_OPTIMIZER, &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
     subcommands: &[],
     double_dash: false,
     examples: &["heather native owned examples/owned-native/arith.hthr gcd --run --arg 12 --arg 18"],
@@ -1130,7 +1151,7 @@ pub static BUILD: Command = Command {
     min: 1,
     max: Some(1),
     min_unless: &[],
-    flags: &[&EMIT, &BUILD_OUT, &OWNED_ARG, &SYMBOL, &OWNED_STACK, &OWNED_ARENA, &NO_CERTIFY, &NO_OPTIMIZE, &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
+    flags: &[&EMIT, &BUILD_OUT, &OWNED_ARG, &SYMBOL, &OWNED_STACK, &OWNED_ARENA, &NO_CERTIFY, &NO_OPTIMIZE, &EXPLAIN_OPTIMIZER, &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
     subcommands: &[],
     double_dash: false,
     examples: &[
@@ -1153,7 +1174,7 @@ pub static RUN: Command = Command {
     min: 1,
     max: None,
     min_unless: &[],
-    flags: &[&OWNED_ARG, &SYMBOL, &OWNED_STACK, &OWNED_ARENA, &NO_CERTIFY, &NO_OPTIMIZE, &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
+    flags: &[&OWNED_ARG, &SYMBOL, &OWNED_STACK, &OWNED_ARENA, &NO_CERTIFY, &NO_OPTIMIZE, &EXPLAIN_OPTIMIZER, &SEARCH, &CACHE, &CACHE_DIR, &ACCEPT_STALE, &KERNEL_WORKERS, &USE_DAEMON, &NO_DAEMON, &SOCKET],
     subcommands: &[],
     double_dash: true,
     examples: &["heather run examples/owned-native/arith.hthr::gcd -- 12 18"],
@@ -1807,7 +1828,7 @@ pub static SHOW: Command = Command {
 };
 
 pub static COMMANDS: &[&Command] = &[
-    &CHECK, &GOALS, &FIX_COMMAND, &WATCH, &EVAL, &FMT, &OBLIGATIONS, &AXIOMS, &EXPLAIN, &SHOW, &ENV_COMMAND,
+    &CHECK, &GOALS, &FIX_COMMAND, &WATCH, &EVAL, &FMT, &OBLIGATIONS, &AXIOMS, &EXPLAIN_IMPORT, &EXPLAIN, &SHOW, &ENV_COMMAND,
     &BUILD, &RUN, &NATIVE,
     &OBJ,
     &EXPORT,

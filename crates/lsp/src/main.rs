@@ -715,7 +715,11 @@ fn name_span(source: &str, span: Span, name: &str) -> Option<Span> {
 
 fn module_name(uri: &str) -> String {
     path_from_uri(uri)
-        .and_then(|path| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
+        .and_then(|path| {
+            loader::module_name(&path)
+                .ok()
+                .or_else(|| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
+        })
         .unwrap_or_else(|| "module".into())
 }
 

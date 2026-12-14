@@ -59,6 +59,13 @@ pub(crate) struct ModulePass {
     /// Not shared by clones: a clone gets a fresh pool with the same worker
     /// count, like the rest of the transient scratch state.
     pub(crate) kernel_pool: pool::KernelPool,
+    /// Worker count for Stage 3 parallel leaf theorem elaboration
+    /// (`docs/language/package-order-independence-design.md` §7.3, §9 Stage 3).
+    /// `1` runs leaf theorem bodies serially inline; `> 1` elaborates eligible
+    /// leaf theorem proof bodies concurrently across worker threads over frozen
+    /// `CommittedWorld` snapshots and commits results in canonical order.
+    /// Like `kernel_pool`, clones start at `1` (only `Elaborator::fork` copies it).
+    pub(crate) theorem_workers: usize,
     /// The verdicts a discarded parallel pass earned, held for the serial
     /// replay that follows it (`docs/kernel/parallel-kernel-gate-design.md` §5.2).
     /// Empty everywhere else, and never inherited by a clone.
@@ -124,6 +131,10 @@ pub(crate) struct ModulePass {
     /// route their equations take, for `f::induct` to be built from when a
     /// declaration first asks for it (crates/elab/src/function_induction.rs).
     pub(crate) recursions: RefCell<std::collections::HashMap<String, (Rc<heather_syntax::Decl>, crate::branch_equations::Recursion)>>,
+    /// Current top-level declaration visibility (`priv` / `pkg` / default public)
+    /// inherited by names and generated helpers committed while elaborating an
+    /// item (`issues/package-internal-visibility.md`).
+    pub(crate) decl_visibility: Cell<heather_syntax::Visibility>,
     /// Every theorem's proof, by absolute Ψ index, when an exporter asked
     /// for them ([`Elaborator::keep_proofs_for_export`](crate::Elaborator::keep_proofs_for_export)); `None` otherwise. Kept
     /// beside Ψ and never sealed: sealing would let conversion unseal the
@@ -132,12 +143,25 @@ pub(crate) struct ModulePass {
     /// its statement, so an entry left behind by a rolled-back declaration
     /// never answers for the binding that later reuses its index.
     pub(crate) export_proofs: Option<std::collections::BTreeMap<usize, (Rc<Type>, Rc<heather_kernel::term::SealedProof>)>>,
+    /// Active demand-driven elaboration context (`crates/elab/src/demand.rs`).
+    /// Shared across clones and untouched by `probe` / `roll_back_to` so a
+    /// recorded demand always propagates back to the demand driver.
+    pub(crate) demand: Option<Rc<crate::demand::DemandContext>>,
+    /// Exclusive upper bound on visible Ψ positions for a Stage 3 parallel
+    /// leaf theorem worker checking against a shared end-of-Phase-A
+    /// `CommittedWorld` snapshot (`None` everywhere else).
+    pub(crate) psi_limit: Option<u32>,
+    /// Semantic import contributions observed during this module pass
+    /// (`crates/elab/src/import_usage.rs`): read backwards by
+    /// `Lint::UnusedImport` and forwards by `explain-import`.
+    pub(crate) import_usage: RefCell<crate::import_usage::ImportUsage>,
 }
 
 impl ModulePass {
     pub(crate) fn new() -> Self {
         ModulePass {
             kernel_pool: pool::KernelPool::default(),
+            theorem_workers: crate::default_theorem_workers(),
             kernel_replay: pool::ReplaySlot::default(),
             module_journal: module_delta::JournalSlot::new(),
             slice_plan: None,
@@ -151,7 +175,11 @@ impl ModulePass {
             pending_derived: RefCell::new(Vec::new()),
             unfold_refusals: RefCell::new(std::collections::HashMap::new()),
             recursions: RefCell::new(std::collections::HashMap::new()),
+            decl_visibility: Cell::new(heather_syntax::Visibility::Public),
             export_proofs: None,
+            demand: None,
+            psi_limit: None,
+            import_usage: RefCell::new(crate::import_usage::ImportUsage::default()),
         }
     }
 
@@ -176,6 +204,7 @@ impl ModulePass {
     pub(crate) fn roll_back_to(&mut self, snapshot: ModulePass) {
         let ModulePass {
             kernel_pool: _,
+            theorem_workers: _,
             kernel_replay: _,
             module_journal,
             slice_plan,
@@ -190,7 +219,12 @@ impl ModulePass {
             pending_derived,
             unfold_refusals,
             recursions,
+            decl_visibility,
             export_proofs,
+            // Kept live across rollbacks: the demand driver owns its lifetime.
+            demand: _,
+            psi_limit,
+            import_usage,
         } = snapshot;
         let live = self.module_journal.take();
         self.module_journal = module_journal;
@@ -205,7 +239,10 @@ impl ModulePass {
         self.pending_derived = pending_derived;
         self.unfold_refusals = unfold_refusals;
         self.recursions = recursions;
+        self.decl_visibility = decl_visibility;
         self.export_proofs = export_proofs;
+        self.psi_limit = psi_limit;
+        self.import_usage = import_usage;
     }
 }
 
@@ -218,6 +255,7 @@ pub(crate) struct PassMark {
     omega_failure_reports: usize,
     pending_derived: usize,
     journal: Option<(usize, usize)>,
+    import_usage: usize,
 }
 
 impl ModulePass {
@@ -228,6 +266,8 @@ impl ModulePass {
         let ModulePass {
             // `submit` and `join` take `&mut`.
             kernel_pool: _,
+            // Set by `&mut` configuration.
+            theorem_workers: _,
             // Consulted only at the gate sites, which take `&mut`.
             kernel_replay: _,
             module_journal,
@@ -246,8 +286,15 @@ impl ModulePass {
             // Written by the `decreases` walk, on `&mut` paths.
             unfold_refusals: _,
             recursions: _,
+            // Set by the item loop on `&mut` paths.
+            decl_visibility: _,
             // A plain field.
             export_proofs: _,
+            // Never rolled back by probes: a recorded demand must reach the driver.
+            demand: _,
+            // Set once on a worker elaborator.
+            psi_limit: _,
+            import_usage,
         } = self;
         PassMark {
             warnings: warnings.borrow().len(),
@@ -256,6 +303,7 @@ impl ModulePass {
             omega_failure_reports: omega_failure_reports.borrow().len(),
             pending_derived: pending_derived.borrow().len(),
             journal: module_journal.borrow().as_ref().map(|j| (j.events.len(), j.items.len())),
+            import_usage: import_usage.borrow().len(),
         }
     }
 
@@ -269,6 +317,7 @@ impl ModulePass {
         self.omega_reports.borrow_mut().truncate(mark.omega_reports);
         self.omega_failure_reports.borrow_mut().truncate(mark.omega_failure_reports);
         self.pending_derived.borrow_mut().truncate(mark.pending_derived);
+        self.import_usage.borrow_mut().truncate(mark.import_usage);
         if let (Some((events, items)), Some(journal)) = (mark.journal, self.module_journal.borrow_mut().as_mut()) {
             journal.events.truncate(events);
             journal.items.truncate(items);
@@ -288,6 +337,10 @@ impl Clone for ModulePass {
             // driver that wants a clone to run wide says so with
             // `set_kernel_workers` (`Elaborator::fork` does).
             kernel_pool: pool::KernelPool::inline(),
+            // Plain width configuration (no threads spawned until Phase B has
+            // >= 2 queued leaf theorems), so cloned drivers (`SemanticSession`,
+            // `PreparedModule`) keep their configured parallel theorem width.
+            theorem_workers: self.theorem_workers,
             // Never inherited: the verdicts belong to the pass replaying them.
             kernel_replay: pool::ReplaySlot::default(),
             // Only the journal's lengths, which are what a rollback to this
@@ -304,7 +357,11 @@ impl Clone for ModulePass {
             pending_derived: self.pending_derived.clone(),
             unfold_refusals: self.unfold_refusals.clone(),
             recursions: self.recursions.clone(),
+            decl_visibility: self.decl_visibility.clone(),
             export_proofs: self.export_proofs.clone(),
+            demand: self.demand.clone(),
+            psi_limit: self.psi_limit,
+            import_usage: self.import_usage.clone(),
         }
     }
 }

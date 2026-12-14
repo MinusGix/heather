@@ -130,7 +130,7 @@ impl Receivers<'_> {
         }
         let unsolved = vec![crate::Sol::Unsolved; m as usize];
         let mut goals: Vec<Type> = Vec::new();
-        for (g, _, _) in self.traits.candidates(key, None) {
+        for (_, g, _, _) in self.visible_candidates(key, None) {
             let Some(goal) = AppUnify(self).conclusion_against_partial(cx, &g, &partial, m, &unsolved, span) else {
                 continue;
             };
@@ -309,7 +309,25 @@ impl Receivers<'_> {
             // goal is answered from a child dictionary, the child is what the
             // projection below reads from.
             let mut up = None;
-            let found = Resolution(self).resolve_goal_from(cx, &goal, &glvl, &display, None, span, &mut tr, &mut up);
+            let prefer_key = Carriers(self)
+                .carrier_of_ty(cx, &rty, span)
+                .map(|c| c.key);
+            // When the call already has a direct reading (`other.is_some()`, e.g.
+            // `Int::eq_bit` inside `Int::eq_reflects`), probe only already-committed
+            // instances for coincidence/ambiguity rather than demanding a later
+            // `instance DecEq<Int>` that itself depends on the current theorem.
+            let _pause = other.is_some().then(|| self.pause_demand());
+            let found = Resolution(self).resolve_goal_from(
+                cx,
+                &goal,
+                &glvl,
+                &display,
+                prefer_key.as_deref(),
+                span,
+                &mut tr,
+                &mut up,
+            );
+            drop(_pause);
             match found {
                 Some(t) => hits.push((ind, goal, t, display, up)),
                 None => trace.extend(tr),

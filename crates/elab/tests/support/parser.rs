@@ -4,7 +4,7 @@ use heather_elab::Elaborator;
 /// The standard-library prefix the parser library is checked over, in
 /// dependency order. Its first thirteen modules are the omega prefix
 /// (`semantic_omega_warmup`); the rest are grind's closure, which
-/// `parser_diagnostics::commit_chain` is proved by.
+/// `parser::diagnostics::commit_chain` is proved by.
 pub const STD: &[(&str, &str)] = &[
     ("logic", include_str!("../../../../lib/std/core/logic.hthr")),
     ("bool", include_str!("../../../../lib/std/core/bool.hthr")),
@@ -64,14 +64,14 @@ pub const SHOWCASE: &[(&str, &str)] = &[
 /// source under the debug profile on every run — 19 s of the parser library's
 /// 19 s alone at width one, 10 s of the showcase's 22 s).
 pub const MODULES: &[(&str, &str)] = &[
-    ("parser_core", include_str!("../../../../lib/std/parser/parser_core.hthr")),
-    ("parser_contracts", include_str!("../../../../lib/std/parser/parser_contracts.hthr")),
-    ("parser_diagnostics", include_str!("../../../../lib/std/parser/parser_diagnostics.hthr")),
-    ("parser_combinators", include_str!("../../../../lib/std/parser/parser_combinators.hthr")),
-    ("parser_primitives", include_str!("../../../../lib/std/parser/parser_primitives.hthr")),
-    ("parser_recursion", include_str!("../../../../lib/std/parser/parser_recursion.hthr")),
-    ("parser_repetition", include_str!("../../../../lib/std/parser/parser_repetition.hthr")),
-    ("parser", include_str!("../../../../lib/std/parser/parser.hthr")),
+    ("parser/core", include_str!("../../../../lib/std/parser/core.hthr")),
+    ("parser/contracts", include_str!("../../../../lib/std/parser/contracts.hthr")),
+    ("parser/diagnostics", include_str!("../../../../lib/std/parser/diagnostics.hthr")),
+    ("parser/combinators", include_str!("../../../../lib/std/parser/combinators.hthr")),
+    ("parser/primitives", include_str!("../../../../lib/std/parser/primitives.hthr")),
+    ("parser/recursion", include_str!("../../../../lib/std/parser/recursion.hthr")),
+    ("parser/repetition", include_str!("../../../../lib/std/parser/repetition.hthr")),
+    ("parser", include_str!("../../../../lib/std/parser.hthr")),
 ];
 
 pub fn load(e: &mut Elaborator) {

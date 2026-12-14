@@ -1,25 +1,26 @@
 # Parser components
 
-[`parser.hthr`](parser.hthr) is the public interface: a facade that
+[`../parser.hthr`](../parser.hthr) is the public interface: a package-root facade that
 reexports every operation, type, and certificate below. The implementation
-and proofs are ordinary Heather modules in this directory:
+and proofs live as package submodules in `parser/`:
 
 | Module | Responsibility |
 |---|---|
 | `parser` (facade) | Reexports the components; declares nothing of its own |
-| `parser_core` | Source-indexed cursors, replies, execution, observations, cursor laws |
-| `parser_contracts` | `Post`, `Sound`, `Bound`, `Consumes`, `Certified`, evidence projection, and `CompleteSpec` |
-| `parser_diagnostics` | Commitment, retry, expected-token merging, and their laws |
-| `parser_combinators` | Pure values, mapping, dependent sequencing, choice, lookahead, and composition laws |
-| `parser_primitives` | Recognition, tokens, end-of-input, complete parsing, and recognition/span proofs |
-| `parser_recursion` | Guarded recursion and proofs for recursive continuations |
-| `parser_repetition` | Consuming repetition and exact-count repetition, with progress evidence |
+| `parser::core` | Source-indexed cursors, replies, execution, observations, cursor laws |
+| `parser::contracts` | `Post`, `Sound`, `Bound`, `Consumes`, `Certified`, evidence projection, and `CompleteSpec` |
+| `parser::diagnostics` | Commitment, retry, expected-token merging, and their laws |
+| `parser::combinators` | Pure values, mapping, dependent sequencing, choice, lookahead, and composition laws |
+| `parser::primitives` | Recognition, tokens, end-of-input, complete parsing, and recognition/span proofs |
+| `parser::recursion` | Guarded recursion and proofs for recursive continuations |
+| `parser::repetition` | Consuming repetition and exact-count repetition, with progress evidence |
 
 ## Imports
 
-Module names are flat file stems, and the loader searches the folders below
-`lib/std`, so `import parser;` finds the facade and its export edges find the
-components with no `-L` of their own. `import parser;` is the whole library. For example:
+`lib/std/parser.hthr` beside `lib/std/parser/` forms a package root
+(`docs/language/module-paths-design.md`): `import parser;` finds the facade and
+its `self::*` export edges load the submodules with no `-L` of their own.
+`import parser;` is the whole library. For example:
 
 ```heather
 import parser;
@@ -39,8 +40,8 @@ parser's included.
 
 A reexport is the original declaration under a second visible path
 (`docs/language/modules-design.md` §3.4): `parser::token` and
-`parser_primitives::token` are one function, `parser::Consumes` and
-`parser_contracts::Consumes` one class, and a certificate built through
+`parser::primitives::token` are one function, `parser::Consumes` and
+`parser::contracts::Consumes` one class, and a certificate built through
 either spelling is accepted by the other. A client may import a component
 directly, alone or beside the facade, without ambiguity or conversions;
 qualified use through the component still works. Axiom audits report the
@@ -53,7 +54,7 @@ on the core. Diagnostics depend on contracts and the core; combinators also
 use diagnostics. Primitives, recursion, and repetition build on combinators
 and the lower layers, without depending on one another.
 
-General contract definitions belong in `parser_contracts`; rules establishing
+General contract definitions belong in `parser::contracts`; rules establishing
 those contracts for a particular operation belong beside that operation.
 Recognition-specific relations and exact head/suffix witnesses live with
 recognition. Cursor arithmetic and suffix laws stay with the cursor model.

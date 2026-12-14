@@ -1,0 +1,3585 @@
+// Canonical Sorted-Child Byte Prefix Trie (`ByteTrie<V>` & `ByteTrieSet`):
+//
+// Persistent, canonical prefix trie over variable-length `List<u8>` keys using
+// an explicit left-child / right-sibling `ChildList<V>` representation:
+//   - O(|k|) `lookup` / `at` (`When`) / `set` / `insert_with` / `remove`
+//     (pruning dead branches bottom-up to preserve canonicality),
+//   - O(|pref|) prefix-native `subtrie` and `has_prefix`,
+//   - O(|s|) `longest_prefix` matching returning `(matched_len, val)`,
+//   - O(m + n) lockstep sorted-edge `union_with` / `union` / `inter_with` /
+//     `inter` / `diff`,
+//   - O(n) `map` / `filter` (with dead-branch pruning) / lexicographic
+//     `to_list` / `keys` and `from_list`,
+//   - O(1) `empty` / `clear` / `is_empty`, exact `len`,
+//   - Local O(1) structural validity (`ChildAbove` + `NodeNonEmpty` + `ChildValid`)
+//     with constructive decider `trie_valid_dec` (inspecting only `u8` edges
+//     and `Option::is_some`, never comparing `V`) unpacked via
+//     `Squash::recover_with` with zero axioms.
+//
+// Instantiated on:
+//   - `collection_api.hthr`: `HasKey`, `Lookup`, `Emptiness`, `HasEmpty`,
+//     `Clear`, `Len`, `MapSet`, `MapRemove`, `Map`,
+//   - `view.hthr`: `View<ByteTrie<V>, MapModel<List<u8>, V>>` with pointwise `≈`,
+//   - `dec_set.hthr`: `DecSet`, `SetUnion`, `SetInter`, `SetMinus`,
+//     `SetInsert`, `SetFilter`, `SetReflects` on `ByteTrieSet := ByteTrie<True>`,
+//   - `GrindRule`s for `ByteTrie::set`, `ByteTrie::remove`, `ByteTrie::subtrie`.
+
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import pair;
+import list;
+import bitvec;
+import bitvec_nat;
+import when;
+import world;
+import solver_laws;
+import dec_set;
+import view;
+import collection_api::{HasKey, Lookup, Emptiness, HasEmpty, Clear, Len, MapSet, MapRemove, Map};
+
+// ===========================================================================
+// 1. 3-way `u8` comparison, Option combinators, and `List<u8>` lexicographic order
+
+inductive ByteCmp {
+    BLt,
+    BEq,
+    BGt,
+}
+
+fn cmp_u8(a, b: u8) → ByteCmp {
+    if a.eq_bit(b) {
+        BEq
+    } else if a.unsigned_lt_bit(b) {
+        BLt
+    } else {
+        BGt
+    }
+}
+
+theorem cmp_u8_eq(a, b: u8, h: cmp_u8(a, b) = BEq): a = b {
+    match heq: a.eq_bit(b) {
+        True => BitVec::eq_of_eq_bit(8, a, b, heq),
+        False => match hlt: a.unsigned_lt_bit(b) {
+            True => {
+                let h1: (cmp_u8(a, b) = BLt) =
+                    j(sym(heq), λ q1 _ => (if q1 { BEq } else if a.unsigned_lt_bit(b) { BLt } else { BGt }) = BLt,
+                    j(sym(hlt), λ q2 _ => (if q2 { BLt } else { BGt }) = BLt, refl));
+                absurd(trans(sym(h1), h))
+            },
+            False => {
+                let h1: (cmp_u8(a, b) = BGt) =
+                    j(sym(heq), λ q1 _ => (if q1 { BEq } else if a.unsigned_lt_bit(b) { BLt } else { BGt }) = BGt,
+                    j(sym(hlt), λ q2 _ => (if q2 { BLt } else { BGt }) = BGt, refl));
+                absurd(trans(sym(h1), h))
+            },
+        },
+    }
+}
+
+theorem cmp_u8_lt(a, b: u8, h: cmp_u8(a, b) = BLt): a.toNat() < b.toNat() {
+    match heq: a.eq_bit(b) {
+        True => {
+            let h1: (cmp_u8(a, b) = BEq) =
+                j(sym(heq), λ q1 _ => (if q1 { BEq } else if a.unsigned_lt_bit(b) { BLt } else { BGt }) = BEq, refl);
+            absurd(trans(sym(h1), h))
+        },
+        False => match hlt: a.unsigned_lt_bit(b) {
+            True => BitVec::lt_of_unsigned_lt_bit(a, b, hlt),
+            False => {
+                let h1: (cmp_u8(a, b) = BGt) =
+                    j(sym(heq), λ q1 _ => (if q1 { BEq } else if a.unsigned_lt_bit(b) { BLt } else { BGt }) = BGt,
+                    j(sym(hlt), λ q2 _ => (if q2 { BLt } else { BGt }) = BGt, refl));
+                absurd(trans(sym(h1), h))
+            },
+        },
+    }
+}
+
+theorem cmp_u8_gt(a, b: u8, h: cmp_u8(a, b) = BGt): b.toNat() < a.toNat() {
+    match heq: a.eq_bit(b) {
+        True => {
+            let h1: (cmp_u8(a, b) = BEq) =
+                j(sym(heq), λ q1 _ => (if q1 { BEq } else if a.unsigned_lt_bit(b) { BLt } else { BGt }) = BEq, refl);
+            absurd(trans(sym(h1), h))
+        },
+        False => match hlt: a.unsigned_lt_bit(b) {
+            True => {
+                let h1: (cmp_u8(a, b) = BLt) =
+                    j(sym(heq), λ q1 _ => (if q1 { BEq } else if a.unsigned_lt_bit(b) { BLt } else { BGt }) = BLt,
+                    j(sym(hlt), λ q2 _ => (if q2 { BLt } else { BGt }) = BLt, refl));
+                absurd(trans(sym(h1), h))
+            },
+            False => {
+                let ne: (a ≠ b) = BitVec::ne_of_eq_bit(8, a, b, heq);
+                let ge: (b.toNat() <= a.toNat()) = BitVec::ge_of_unsigned_lt_bit_false(a, b, hlt);
+                match Nat::eq_dec(a.toNat(), b.toNat()) {
+                    Inl(eq_n) => false_elim(ne(BitVec::toNat_inj(8, eq_n))),
+                    Inr(ne_n) => omega(ge, ne_n),
+                }
+            },
+        },
+    }
+}
+
+theorem cmp_u8_of_eq(a, b: u8, eq: a = b): cmp_u8(a, b) = BEq {
+    let heq = BitVec::eq_bit_of_eq(8, a, b, eq);
+    j(sym(heq), λ q _ => (if q { BEq } else if a.unsigned_lt_bit(b) { BLt } else { BGt }) = BEq, refl)
+}
+
+theorem cmp_u8_self(a: u8): cmp_u8(a, a) = BEq {
+    cmp_u8_of_eq(a, a, refl)
+}
+
+theorem cmp_u8_of_lt(a, b: u8, hlt: a.toNat() < b.toNat()): cmp_u8(a, b) = BLt {
+    let heq = BitVec::eq_bit_of_ne(8, a, b, λ eq => omega(hlt, cong_fn(λ (w: u8) => w.toNat(), eq)));
+    let hbit = BitVec::unsigned_lt_bit_true(a, b, hlt);
+    j(sym(heq), λ q1 _ => (if q1 { BEq } else if a.unsigned_lt_bit(b) { BLt } else { BGt }) = BLt,
+    j(sym(hbit), λ q2 _ => (if q2 { BLt } else { BGt }) = BLt, refl))
+}
+
+theorem cmp_u8_of_gt(a, b: u8, hgt: b.toNat() < a.toNat()): cmp_u8(a, b) = BGt {
+    let heq = BitVec::eq_bit_of_ne(8, a, b, λ eq => omega(hgt, cong_fn(λ (w: u8) => w.toNat(), eq)));
+    let hbit = BitVec::unsigned_lt_bit_false(a, b, omega(hgt));
+    j(sym(heq), λ q1 _ => (if q1 { BEq } else if a.unsigned_lt_bit(b) { BLt } else { BGt }) = BGt,
+    j(sym(hbit), λ q2 _ => (if q2 { BLt } else { BGt }) = BGt, refl))
+}
+
+// 3-way trichotomy view for `cmp_u8(a, b)` — splits cleanly without abstracting the goal.
+inductive ByteOrder(a, b: u8) {
+    OrdEq(eq: a = b, hc: cmp_u8(a, b) = BEq),
+    OrdLt(lt: a.toNat() < b.toNat(), hc: cmp_u8(a, b) = BLt),
+    OrdGt(gt: b.toNat() < a.toNat(), hc: cmp_u8(a, b) = BGt),
+}
+
+fn compare_u8(a, b: u8) → ByteOrder(a, b) {
+    match cmp_u8(a, b) as λ c => cmp_u8(a, b) = c → ByteOrder(a, b) {
+        BEq => λ h => OrdEq(cmp_u8_eq(a, b, h), h),
+        BLt => λ h => OrdLt(cmp_u8_lt(a, b, h), h),
+        BGt => λ h => OrdGt(cmp_u8_gt(a, b, h), h),
+    }(refl)
+}
+
+fn opt_count<V>(o: Option<V>) → Nat {
+    match o {
+        None => 0,
+        Some(_) => 1,
+    }
+}
+
+fn opt_has<V>(o: Option<V>) → Bool {
+    match o {
+        None => False,
+        Some(_) => True,
+    }
+}
+
+fn opt_insert_with<V>(f: V → V → V, v_new: V, o: Option<V>) → Option<V> {
+    match o {
+        None => Some(v_new),
+        Some(v0) => Some(f(v_new, v0)),
+    }
+}
+
+fn opt_union_with<V>(f: V → V → V, o1, o2: Option<V>) → Option<V> {
+    match o1 {
+        None => o2,
+        Some(v1) => match o2 {
+            None => Some(v1),
+            Some(v2) => Some(f(v1, v2)),
+        },
+    }
+}
+
+fn opt_inter_with<V, W, Z>(f: V → W → Z, o1: Option<V>, o2: Option<W>) → Option<Z> {
+    match o1 {
+        None => None,
+        Some(v1) => match o2 {
+            None => None,
+            Some(v2) => Some(f(v1, v2)),
+        },
+    }
+}
+
+fn opt_diff<V, W>(o1: Option<V>, o2: Option<W>) → Option<V> {
+    match o1 {
+        None => None,
+        Some(v1) => match o2 {
+            None => Some(v1),
+            Some(_) => None,
+        },
+    }
+}
+
+fn opt_filter<V>(pred: List<u8> → V → Bool, k: List<u8>, o: Option<V>) → Option<V> {
+    match o {
+        None => None,
+        Some(v) => if pred(k, v) { Some(v) } else { None },
+    }
+}
+
+theorem opt_union_with_none_r<V>(f: V → V → V, o: Option<V>):
+    opt_union_with(f, o, None) = o {
+    match o {
+        None => refl,
+        Some(_) => refl,
+    }
+}
+
+theorem opt_inter_with_none_r<V, W, Z>(f: V → W → Z, o: Option<V>):
+    opt_inter_with(f, o, None<W>) = None<Z> {
+    match o {
+        None => refl,
+        Some(_) => refl,
+    }
+}
+
+theorem opt_diff_none_r<V, W>(o: Option<V>):
+    opt_diff(o, None<W>) = o {
+    match o {
+        None => refl,
+        Some(_) => refl,
+    }
+}
+
+// Strict lexicographic byte-sequence order on `List<u8>`.
+fn BytesLt(xs, ys: List<u8>) → Type {
+    match xs {
+        Nil => match ys {
+            Nil => False,
+            Cons(_, _) => True,
+        },
+        Cons(x, xr) => match ys {
+            Nil => False,
+            Cons(y, yr) => x.toNat() < y.toNat() ∨ (x = y ∧ BytesLt(xr, yr)),
+        },
+    }
+}
+
+theorem bytes_lt_irrefl(xs: List<u8>): ¬BytesLt(xs, xs) {
+    match xs {
+        Nil => λ h => h,
+        Cons(_, xr) => λ h => match h {
+            Inl(hlt) => omega(hlt),
+            Inr(p) => bytes_lt_irrefl(xr, p.right),
+        },
+    }
+}
+
+theorem bytes_lt_ne(xs, ys: List<u8>, h: BytesLt(xs, ys)): xs ≠ ys {
+    λ eq => bytes_lt_irrefl(xs, j(sym(eq), λ z _ => BytesLt(xs, z), h))
+}
+
+theorem bytes_lt_prefix_proper(pref: List<u8>, b: u8, sfx: List<u8>):
+    BytesLt(pref, pref ++ Cons(b, sfx)) {
+    match pref {
+        Nil => trivial,
+        Cons(_, xr) => Inr(And(refl, bytes_lt_prefix_proper(xr, b, sfx))),
+    }
+}
+
+theorem bytes_lt_prefix_byte(pref: List<u8>, b1, b2: u8, s1, s2: List<u8>,
+    hlt: b1.toNat() < b2.toNat()):
+    BytesLt(pref ++ Cons(b1, s1), pref ++ Cons(b2, s2)) {
+    match pref {
+        Nil => Inl(hlt),
+        Cons(_, xr) => Inr(And(refl, bytes_lt_prefix_byte(xr, b1, b2, s1, s2, hlt))),
+    }
+}
+
+fn StrictlySortedByteKeys<V>(xs: List<Pair<List<u8>, V>>) → Type {
+    match xs {
+        Nil => True,
+        Cons(kv, rest) =>
+            ((q: Pair<List<u8>, V>) → list::Mem(q, rest) → BytesLt(kv.fst, q.fst)) ∧
+            StrictlySortedByteKeys(rest),
+    }
+}
+
+theorem strictly_sorted_append<V>(xs, ys: List<Pair<List<u8>, V>>,
+    sx: StrictlySortedByteKeys(xs), sy: StrictlySortedByteKeys(ys),
+    cross: (p, q: Pair<List<u8>, V>) → list::Mem(p, xs) → list::Mem(q, ys) → BytesLt(p.fst, q.fst)):
+    StrictlySortedByteKeys(xs ++ ys) {
+    match xs as λ u =>
+        StrictlySortedByteKeys(u) →
+        ((p, q: Pair<List<u8>, V>) → list::Mem(p, u) → list::Mem(q, ys) → BytesLt(p.fst, q.fst)) →
+        StrictlySortedByteKeys(u ++ ys) {
+        Nil => λ _ _ => sy,
+        Cons(kv, rest) => λ s cr => {
+            let ⟨h_kv, s_rest⟩ = s;
+            And(
+                λ q mq => match (rest.mem_append_iff(ys, q)).mp(mq) {
+                    Inl(mr) => h_kv(q, mr),
+                    Inr(my) => cr(kv, q, Inl(refl), my),
+                },
+                strictly_sorted_append(rest, ys, s_rest, sy, λ p q mp mq => cr(p, q, Inr(mp), mq)))
+        },
+    }(sx, cross)
+}
+
+// ===========================================================================
+// 2. Core `ChildList<V>` and `ByteTrieNode<V>` representation & operations
+
+// Left-child (`sub`), right-sibling (`rest`) sorted child list.
+// Each `CCons(edge, val, sub, rest)` represents the child node reached by
+// byte `edge` (having value `val` and children `sub`) followed by siblings
+// `rest` with strictly larger edge bytes.
+inductive ChildList<V> {
+    CNil,
+    CCons(edge: u8, val: Option<V>, sub: ChildList<V>, rest: ChildList<V>),
+}
+
+record ByteTrieNode<V> {
+    val: Option<V>,
+    children: ChildList<V>,
+}
+
+fn child_size<V>(cs: ChildList<V>) → Nat {
+    match cs {
+        CNil => 0,
+        CCons(_, v, sub, rest) => opt_count(v) + child_size(sub) + child_size(rest),
+    }
+}
+
+fn node_size<V>(n: ByteTrieNode<V>) → Nat {
+    opt_count(n.val) + child_size(n.children)
+}
+
+// Constructor count for termination of lockstep binary merges.
+fn child_nodes<V>(cs: ChildList<V>) → Nat {
+    match cs {
+        CNil => 0,
+        CCons(_, _, sub, rest) => 1 + child_nodes(sub) + child_nodes(rest),
+    }
+}
+
+// Smart child constructor: prunes empty `(None, CNil)` subtrees.
+fn mk_child<V>(e: u8, v: Option<V>, sub: ChildList<V>, rest: ChildList<V>) → ChildList<V> {
+    match v {
+        Some(x) => CCons(e, Some(x), sub, rest),
+        None => match sub {
+            CNil => rest,
+            CCons(e2, v2, sub2, rest2) => CCons(e, None, CCons(e2, v2, sub2, rest2), rest),
+        },
+    }
+}
+
+// Build a single-path chain for suffix `rk` ending at value `v`.
+fn path_val<V>(rk: List<u8>, v: V) → Option<V> {
+    match rk {
+        Nil => Some(v),
+        Cons(_, _) => None,
+    }
+}
+
+fn path_sub<V>(rk: List<u8>, v: V) → ChildList<V> {
+    match rk {
+        Nil => CNil,
+        Cons(b, rk2) => CCons(b, path_val(rk2, v), path_sub(rk2, v), CNil),
+    }
+}
+
+fn singleton_node<V>(k: List<u8>, v: V) → ByteTrieNode<V> {
+    ByteTrieNode(path_val(k, v), path_sub(k, v))
+}
+
+fn child_lookup<V>(cs: ChildList<V>, b: u8, rk: List<u8>) → Option<V> {
+    match cs {
+        CNil => None,
+        CCons(e, v, sub, rest) => match cmp_u8(b, e) {
+            BEq => match rk {
+                Nil => v,
+                Cons(b2, rk2) => child_lookup(sub, b2, rk2),
+            },
+            BLt => None,
+            BGt => child_lookup(rest, b, rk),
+        },
+    }
+}
+
+fn node_lookup<V>(n: ByteTrieNode<V>, k: List<u8>) → Option<V> {
+    match k {
+        Nil => n.val,
+        Cons(b, rk) => child_lookup(n.children, b, rk),
+    }
+}
+
+fn child_insert_with<V>(f: V → V → V, b: u8, rk: List<u8>, v_new: V, cs: ChildList<V>) → ChildList<V> {
+    match cs {
+        CNil => CCons(b, path_val(rk, v_new), path_sub(rk, v_new), CNil),
+        CCons(e, v, sub, rest) => match cmp_u8(b, e) {
+            BEq => match rk {
+                Nil => CCons(e, opt_insert_with(f, v_new, v), sub, rest),
+                Cons(b2, rk2) => CCons(e, v, child_insert_with(f, b2, rk2, v_new, sub), rest),
+            },
+            BLt => CCons(b, path_val(rk, v_new), path_sub(rk, v_new), CCons(e, v, sub, rest)),
+            BGt => CCons(e, v, sub, child_insert_with(f, b, rk, v_new, rest)),
+        },
+    }
+}
+
+fn node_insert_with<V>(f: V → V → V, k: List<u8>, v_new: V, n: ByteTrieNode<V>) → ByteTrieNode<V> {
+    match k {
+        Nil => ByteTrieNode(opt_insert_with(f, v_new, n.val), n.children),
+        Cons(b, rk) => ByteTrieNode(n.val, child_insert_with(f, b, rk, v_new, n.children)),
+    }
+}
+
+fn child_remove<V>(b: u8, rk: List<u8>, cs: ChildList<V>) → ChildList<V> {
+    match cs {
+        CNil => CNil,
+        CCons(e, v, sub, rest) => match cmp_u8(b, e) {
+            BEq => match rk {
+                Nil => mk_child(e, None, sub, rest),
+                Cons(b2, rk2) => mk_child(e, v, child_remove(b2, rk2, sub), rest),
+            },
+            BLt => CCons(e, v, sub, rest),
+            BGt => CCons(e, v, sub, child_remove(b, rk, rest)),
+        },
+    }
+}
+
+fn node_remove<V>(k: List<u8>, n: ByteTrieNode<V>) → ByteTrieNode<V> {
+    match k {
+        Nil => ByteTrieNode(None, n.children),
+        Cons(b, rk) => ByteTrieNode(n.val, child_remove(b, rk, n.children)),
+    }
+}
+
+fn child_subtrie<V>(cs: ChildList<V>, b: u8, rp: List<u8>) → ByteTrieNode<V> {
+    match cs {
+        CNil => ByteTrieNode(None, CNil),
+        CCons(e, v, sub, rest) => match cmp_u8(b, e) {
+            BEq => match rp {
+                Nil => ByteTrieNode(v, sub),
+                Cons(b2, rp2) => child_subtrie(sub, b2, rp2),
+            },
+            BLt => ByteTrieNode(None, CNil),
+            BGt => child_subtrie(rest, b, rp),
+        },
+    }
+}
+
+fn node_subtrie<V>(n: ByteTrieNode<V>, pref: List<u8>) → ByteTrieNode<V> {
+    match pref {
+        Nil => n,
+        Cons(b, rp) => child_subtrie(n.children, b, rp),
+    }
+}
+
+fn child_longest_prefix<V>(cs: ChildList<V>, b: u8, rs: List<u8>) → Option<Pair<Nat, V>> {
+    match cs {
+        CNil => None,
+        CCons(e, v, sub, rest) => match cmp_u8(b, e) {
+            BEq => match rs {
+                Nil => match v {
+                    None => None,
+                    Some(x) => Some(Pair(1, x)),
+                },
+                Cons(b2, rs2) => match child_longest_prefix(sub, b2, rs2) {
+                    Some(p) => Some(Pair(Succ(p.fst), p.snd)),
+                    None => match v {
+                        None => None,
+                        Some(x) => Some(Pair(1, x)),
+                    },
+                },
+            },
+            BLt => None,
+            BGt => child_longest_prefix(rest, b, rs),
+        },
+    }
+}
+
+fn node_longest_prefix<V>(n: ByteTrieNode<V>, s: List<u8>) → Option<Pair<Nat, V>> {
+    match s {
+        Nil => match n.val {
+            None => None,
+            Some(x) => Some(Pair(0, x)),
+        },
+        Cons(b, rs) => match child_longest_prefix(n.children, b, rs) {
+            Some(p) => Some(p),
+            None => match n.val {
+                None => None,
+                Some(x) => Some(Pair(0, x)),
+            },
+        },
+    }
+}
+
+fn child_union_with<V>(f: V → V → V, cs1, cs2: ChildList<V>) → ChildList<V>
+    decreases child_nodes(cs1) + child_nodes(cs2) {
+    match cs1 {
+        CNil => cs2,
+        CCons(e1, v1, sub1, rest1) => match cs2 {
+            CNil => CCons<V>(e1, v1, sub1, rest1),
+            CCons(e2, v2, sub2, rest2) => match cmp_u8(e1, e2) {
+                BEq => CCons<V>(e1, opt_union_with(f, v1, v2),
+                    child_union_with(f, sub1, sub2),
+                    child_union_with(f, rest1, rest2)),
+                BLt => CCons<V>(e1, v1, sub1,
+                    child_union_with(f, rest1, CCons<V>(e2, v2, sub2, rest2))),
+                BGt => CCons<V>(e2, v2, sub2,
+                    child_union_with(f, CCons<V>(e1, v1, sub1, rest1), rest2)),
+            },
+        },
+    }
+}
+
+fn node_union_with<V>(f: V → V → V, n1, n2: ByteTrieNode<V>) → ByteTrieNode<V> {
+    ByteTrieNode(opt_union_with(f, n1.val, n2.val), child_union_with(f, n1.children, n2.children))
+}
+
+fn child_inter_with<V, W, Z>(f: V → W → Z, cs1: ChildList<V>, cs2: ChildList<W>) → ChildList<Z>
+    decreases child_nodes(cs1) + child_nodes(cs2) {
+    match cs1 {
+        CNil => CNil<Z>,
+        CCons(e1, v1, sub1, rest1) => match cs2 {
+            CNil => CNil<Z>,
+            CCons(e2, v2, sub2, rest2) => match cmp_u8(e1, e2) {
+                BEq => mk_child(e1, opt_inter_with(f, v1, v2),
+                    child_inter_with(f, sub1, sub2),
+                    child_inter_with(f, rest1, rest2)),
+                BLt => child_inter_with(f, rest1, CCons<W>(e2, v2, sub2, rest2)),
+                BGt => child_inter_with(f, CCons<V>(e1, v1, sub1, rest1), rest2),
+            },
+        },
+    }
+}
+
+fn node_inter_with<V, W, Z>(f: V → W → Z, n1: ByteTrieNode<V>, n2: ByteTrieNode<W>) → ByteTrieNode<Z> {
+    ByteTrieNode(opt_inter_with(f, n1.val, n2.val), child_inter_with(f, n1.children, n2.children))
+}
+
+fn child_diff<V, W>(cs1: ChildList<V>, cs2: ChildList<W>) → ChildList<V>
+    decreases child_nodes(cs1) + child_nodes(cs2) {
+    match cs1 {
+        CNil => CNil<V>,
+        CCons(e1, v1, sub1, rest1) => match cs2 {
+            CNil => CCons<V>(e1, v1, sub1, rest1),
+            CCons(e2, v2, sub2, rest2) => match cmp_u8(e1, e2) {
+                BEq => mk_child(e1, opt_diff(v1, v2),
+                    child_diff(sub1, sub2),
+                    child_diff(rest1, rest2)),
+                BLt => CCons<V>(e1, v1, sub1,
+                    child_diff(rest1, CCons<W>(e2, v2, sub2, rest2))),
+                BGt => child_diff(CCons<V>(e1, v1, sub1, rest1), rest2),
+            },
+        },
+    }
+}
+
+fn node_diff<V, W>(n1: ByteTrieNode<V>, n2: ByteTrieNode<W>) → ByteTrieNode<V> {
+    ByteTrieNode(opt_diff(n1.val, n2.val), child_diff(n1.children, n2.children))
+}
+
+fn child_map<V, W>(f: V → W, cs: ChildList<V>) → ChildList<W> {
+    match cs {
+        CNil => CNil,
+        CCons(e, v, sub, rest) => CCons(e, v.map(f), child_map(f, sub), child_map(f, rest)),
+    }
+}
+
+fn node_map<V, W>(f: V → W, n: ByteTrieNode<V>) → ByteTrieNode<W> {
+    ByteTrieNode(n.val.map(f), child_map(f, n.children))
+}
+
+fn child_filter<V>(pred: List<u8> → V → Bool, pref: List<u8>, cs: ChildList<V>) → ChildList<V> {
+    match cs {
+        CNil => CNil,
+        CCons(e, v, sub, rest) => {
+            let k = pref ++ [e];
+            mk_child(e, opt_filter(pred, k, v), child_filter(pred, k, sub), child_filter(pred, pref, rest))
+        },
+    }
+}
+
+fn node_filter<V>(pred: List<u8> → V → Bool, n: ByteTrieNode<V>) → ByteTrieNode<V> {
+    ByteTrieNode(opt_filter(pred, Nil, n.val), child_filter(pred, Nil, n.children))
+}
+
+fn opt_entry<V>(k: List<u8>, v: Option<V>) → List<Pair<List<u8>, V>> {
+    match v {
+        None => Nil,
+        Some(x) => [Pair(k, x)],
+    }
+}
+
+fn child_to_list<V>(pref: List<u8>, cs: ChildList<V>) → List<Pair<List<u8>, V>> {
+    match cs {
+        CNil => Nil,
+        CCons(e, v, sub, rest) => {
+            let k = pref ++ [e];
+            opt_entry(k, v) ++ (child_to_list(k, sub) ++ child_to_list(pref, rest))
+        },
+    }
+}
+
+fn node_to_list<V>(n: ByteTrieNode<V>) → List<Pair<List<u8>, V>> {
+    opt_entry(Nil, n.val) ++ child_to_list(Nil, n.children)
+}
+
+// ===========================================================================
+// 3. Canonical validity invariant (`NodeNonEmpty`, `ChildAbove`, `ChildValid`, `TrieValid`)
+//    and constructive decider `trie_valid_dec` (zero axioms, never compares `V`)
+
+fn NodeNonEmpty<V>(v: Option<V>, sub: ChildList<V>) → Type {
+    match v {
+        Some(_) => True,
+        None => match sub {
+            CNil => False,
+            CCons(_, _, _, _) => True,
+        },
+    }
+}
+
+fn ChildAbove<V>(lo: u8, cs: ChildList<V>) → Type {
+    match cs {
+        CNil => True,
+        CCons(e, _, _, _) => lo.toNat() < e.toNat(),
+    }
+}
+
+fn ChildValid<V>(cs: ChildList<V>) → Type {
+    match cs {
+        CNil => True,
+        CCons(e, v, sub, rest) =>
+            NodeNonEmpty(v, sub) ∧ ChildValid(sub) ∧ ChildAbove(e, rest) ∧ ChildValid(rest),
+    }
+}
+
+fn TrieValid<V>(n: ByteTrieNode<V>) → Type {
+    ChildValid(n.children)
+}
+
+fn dec_and<A, B>(da: A ∨ ¬A, db: B ∨ ¬B) → (A ∧ B) ∨ ¬(A ∧ B) {
+    match da {
+        Inr(na) => Inr(λ p => na(p.left)),
+        Inl(a) => match db {
+            Inl(b) => Inl(And(a, b)),
+            Inr(nb) => Inr(λ p => nb(p.right)),
+        },
+    }
+}
+
+fn node_non_empty_dec<V>(v: Option<V>, sub: ChildList<V>) → NodeNonEmpty(v, sub) ∨ ¬NodeNonEmpty(v, sub) {
+    match v {
+        Some(_) => Inl(trivial),
+        None => match sub {
+            CNil => Inr(λ f => f),
+            CCons(_, _, _, _) => Inl(trivial),
+        },
+    }
+}
+
+fn child_above_dec<V>(lo: u8, cs: ChildList<V>) → ChildAbove(lo, cs) ∨ ¬ChildAbove(lo, cs) {
+    match cs {
+        CNil => Inl(trivial),
+        CCons(e, _, _, _) => lo.unsigned_lt_dec(e),
+    }
+}
+
+fn child_valid_dec<V>(cs: ChildList<V>) → ChildValid(cs) ∨ ¬ChildValid(cs) {
+    match cs {
+        CNil => Inl(trivial),
+        CCons(e, v, sub, rest) =>
+            dec_and(node_non_empty_dec(v, sub),
+                dec_and(child_valid_dec(sub),
+                    dec_and(child_above_dec(e, rest), child_valid_dec(rest)))),
+    }
+}
+
+fn trie_valid_dec<V>(n: ByteTrieNode<V>) → TrieValid(n) ∨ ¬TrieValid(n) {
+    child_valid_dec(n.children)
+}
+
+fn trie_valid_unsquash<V>(n: ByteTrieNode<V>, q: ∥TrieValid(n)∥) → TrieValid(n) {
+    q.recover_with(trie_valid_dec(n))
+}
+
+theorem child_above_weaken<V>(lo1, lo2: u8, cs: ChildList<V>,
+    hlt: lo1.toNat() < lo2.toNat(), hab: ChildAbove(lo2, cs)):
+    ChildAbove(lo1, cs) {
+    match cs as λ u => ChildAbove(lo2, u) → ChildAbove(lo1, u) {
+        CNil => λ _ => trivial,
+        CCons(e, _, _, _) => λ h => omega(hlt, h),
+    }(hab)
+}
+
+// ===========================================================================
+// 4. Validity preservation proofs for every core operation
+
+theorem mk_child_above<V>(lo, e: u8, v: Option<V>, sub, rest: ChildList<V>,
+    hlt: lo.toNat() < e.toNat(), hr: ChildAbove(e, rest)):
+    ChildAbove(lo, mk_child(e, v, sub, rest)) {
+    match v {
+        Some(_) => hlt,
+        None => match sub {
+            CNil => child_above_weaken(lo, e, rest, hlt, hr),
+            CCons(_, _, _, _) => hlt,
+        },
+    }
+}
+
+theorem mk_child_valid<V>(e: u8, v: Option<V>, sub, rest: ChildList<V>,
+    vs: ChildValid(sub), hr: ChildAbove(e, rest), vr: ChildValid(rest)):
+    ChildValid(mk_child(e, v, sub, rest)) {
+    match v {
+        Some(_) => And(trivial, And(vs, And(hr, vr))),
+        None => match sub as λ u => ChildValid(u) → ChildValid(mk_child(e, None<V>, u, rest)) {
+            CNil => λ _ => vr,
+            CCons(_, _, _, _) => λ vs2 => And(trivial, And(vs2, And(hr, vr))),
+        }(vs),
+    }
+}
+
+theorem path_non_empty<V>(rk: List<u8>, v: V): NodeNonEmpty(path_val(rk, v), path_sub(rk, v)) {
+    match rk {
+        Nil => trivial,
+        Cons(_, _) => trivial,
+    }
+}
+
+theorem path_sub_valid<V>(rk: List<u8>, v: V): ChildValid(path_sub(rk, v)) {
+    match rk {
+        Nil => trivial,
+        Cons(_, rk2) => And(path_non_empty(rk2, v), And(path_sub_valid(rk2, v), And(trivial, trivial))),
+    }
+}
+
+theorem singleton_node_valid<V>(k: List<u8>, v: V): TrieValid(singleton_node(k, v)) {
+    path_sub_valid(k, v)
+}
+
+theorem child_insert_with_non_nil<V>(f: V → V → V, b: u8, rk: List<u8>, v_new: V,
+    v: Option<V>, cs: ChildList<V>):
+    NodeNonEmpty(v, child_insert_with(f, b, rk, v_new, cs)) {
+    match v {
+        Some(_) => trivial,
+        None => match cs {
+            CNil => trivial,
+            CCons(e, _, _, _) => match cmp_u8(b, e) {
+                BEq => match rk {
+                    Nil => trivial,
+                    Cons(_, _) => trivial,
+                },
+                BLt => trivial,
+                BGt => trivial,
+            },
+        },
+    }
+}
+
+theorem child_insert_with_above<V>(f: V → V → V, lo, b: u8, rk: List<u8>, v_new: V, cs: ChildList<V>,
+    hb: lo.toNat() < b.toNat(), hc: ChildAbove(lo, cs)):
+    ChildAbove(lo, child_insert_with(f, b, rk, v_new, cs)) {
+    match cs as λ u => ChildAbove(lo, u) → ChildAbove(lo, child_insert_with(f, b, rk, v_new, u)) {
+        CNil => λ _ => hb,
+        CCons(e, _, _, _) => λ he => match cmp_u8(b, e) {
+            BEq => match rk {
+                Nil => he,
+                Cons(_, _) => he,
+            },
+            BLt => hb,
+            BGt => he,
+        },
+    }(hc)
+}
+
+theorem child_insert_with_valid<V>(f: V → V → V, b: u8, rk: List<u8>, v_new: V, cs: ChildList<V>,
+    vc: ChildValid(cs)):
+    ChildValid(child_insert_with(f, b, rk, v_new, cs)) {
+    match cs {
+        CNil => And(path_non_empty(rk, v_new), And(path_sub_valid(rk, v_new), And(trivial, trivial))),
+        CCons(e, v, sub, rest) => {
+            let ⟨ne, vs, hr, vr⟩ = vc;
+            match h: cmp_u8(b, e) {
+                BEq => match rk {
+                    Nil => And(match v { None => trivial, Some(_) => trivial }, And(vs, And(hr, vr))),
+                    Cons(b2, rk2) => And(child_insert_with_non_nil(f, b2, rk2, v_new, v, sub),
+                        And(child_insert_with_valid(f, b2, rk2, v_new, sub, vs), And(hr, vr))),
+                },
+                BLt => And(path_non_empty(rk, v_new),
+                    And(path_sub_valid(rk, v_new),
+                        And(cmp_u8_lt(b, e, h), vc))),
+                BGt => And(ne, And(vs,
+                    And(child_insert_with_above(f, e, b, rk, v_new, rest, cmp_u8_gt(b, e, h), hr),
+                        child_insert_with_valid(f, b, rk, v_new, rest, vr)))),
+            }
+        },
+    }
+}
+
+theorem node_insert_with_valid<V>(f: V → V → V, k: List<u8>, v_new: V, n: ByteTrieNode<V>,
+    vn: TrieValid(n)):
+    TrieValid(node_insert_with(f, k, v_new, n)) {
+    match k {
+        Nil => vn,
+        Cons(b, rk) => child_insert_with_valid(f, b, rk, v_new, n.children, vn),
+    }
+}
+
+theorem child_remove_above<V>(lo, b: u8, rk: List<u8>, cs: ChildList<V>,
+    vc: ChildValid(cs), hc: ChildAbove(lo, cs)):
+    ChildAbove(lo, child_remove(b, rk, cs)) {
+    match cs {
+        CNil => trivial,
+        CCons(e, v, sub, rest) => {
+            let ⟨_, _, hr, _⟩ = vc;
+            match cmp_u8(b, e) {
+                BEq => match rk {
+                    Nil => mk_child_above(lo, e, None, sub, rest, hc, hr),
+                    Cons(b2, rk2) => mk_child_above(lo, e, v, child_remove(b2, rk2, sub), rest, hc, hr),
+                },
+                BLt => hc,
+                BGt => hc,
+            }
+        },
+    }
+}
+
+theorem child_remove_valid<V>(b: u8, rk: List<u8>, cs: ChildList<V>, vc: ChildValid(cs)):
+    ChildValid(child_remove(b, rk, cs)) {
+    match cs {
+        CNil => trivial,
+        CCons(e, v, sub, rest) => {
+            let ⟨ne, vs, hr, vr⟩ = vc;
+            match cmp_u8(b, e) {
+                BEq => match rk {
+                    Nil => mk_child_valid(e, None, sub, rest, vs, hr, vr),
+                    Cons(b2, rk2) => mk_child_valid(e, v, child_remove(b2, rk2, sub), rest,
+                        child_remove_valid(b2, rk2, sub, vs), hr, vr),
+                },
+                BLt => vc,
+                BGt => And(ne, And(vs, And(child_remove_above(e, b, rk, rest, vr, hr),
+                    child_remove_valid(b, rk, rest, vr)))),
+            }
+        },
+    }
+}
+
+theorem node_remove_valid<V>(k: List<u8>, n: ByteTrieNode<V>, vn: TrieValid(n)):
+    TrieValid(node_remove(k, n)) {
+    match k {
+        Nil => vn,
+        Cons(b, rk) => child_remove_valid(b, rk, n.children, vn),
+    }
+}
+
+theorem child_subtrie_valid<V>(cs: ChildList<V>, b: u8, rp: List<u8>, vc: ChildValid(cs)):
+    TrieValid(child_subtrie(cs, b, rp)) {
+    match cs {
+        CNil => trivial,
+        CCons(e, _, sub, rest) => {
+            let ⟨_, vs, _, vr⟩ = vc;
+            match cmp_u8(b, e) {
+                BEq => match rp {
+                    Nil => vs,
+                    Cons(b2, rp2) => child_subtrie_valid(sub, b2, rp2, vs),
+                },
+                BLt => trivial,
+                BGt => child_subtrie_valid(rest, b, rp, vr),
+            }
+        },
+    }
+}
+
+theorem node_subtrie_valid<V>(n: ByteTrieNode<V>, pref: List<u8>, vn: TrieValid(n)):
+    TrieValid(node_subtrie(n, pref)) {
+    match pref {
+        Nil => vn,
+        Cons(b, rp) => child_subtrie_valid(n.children, b, rp, vn),
+    }
+}
+
+theorem child_union_with_non_empty<V>(f: V → V → V, v1, v2: Option<V>, sub1, sub2: ChildList<V>,
+    ne1: NodeNonEmpty(v1, sub1)):
+    NodeNonEmpty(opt_union_with(f, v1, v2), child_union_with(f, sub1, sub2)) {
+    match v1 {
+        Some(_) => match v2 { None => trivial, Some(_) => trivial },
+        None => match v2 {
+            Some(_) => trivial,
+            None => match sub1 {
+                CNil => false_elim(ne1),
+                CCons(e1, x1, s1, r1) => {
+                    rewrite child_union_with::unfold(f, CCons(e1, x1, s1, r1), sub2);
+                    match sub2 {
+                        CNil => trivial,
+                        CCons(e2, _, _, _) => match cmp_u8(e1, e2) {
+                            BEq => trivial,
+                            BLt => trivial,
+                            BGt => trivial,
+                        },
+                    }
+                },
+            },
+        },
+    }
+}
+
+theorem child_union_with_above<V>(f: V → V → V, lo: u8, cs1, cs2: ChildList<V>,
+    h1: ChildAbove(lo, cs1), h2: ChildAbove(lo, cs2)):
+    ChildAbove(lo, child_union_with(f, cs1, cs2)) {
+    rewrite child_union_with::unfold(f, cs1, cs2);
+    match cs1 {
+        CNil => h2,
+        CCons(e1, _, _, _) => match cs2 {
+            CNil => h1,
+            CCons(e2, _, _, _) => match cmp_u8(e1, e2) {
+                BEq => h1,
+                BLt => h1,
+                BGt => h2,
+            },
+        },
+    }
+}
+
+theorem child_union_with_valid<V>(f: V → V → V, cs1, cs2: ChildList<V>,
+    v1: ChildValid(cs1), v2: ChildValid(cs2)):
+    ChildValid(child_union_with(f, cs1, cs2))
+    decreases child_nodes(cs1) + child_nodes(cs2) {
+    rewrite child_union_with::unfold(f, cs1, cs2);
+    match cs1 {
+        CNil => v2,
+        CCons(e1, x1, sub1, rest1) => match cs2 {
+            CNil => v1,
+            CCons(e2, x2, sub2, rest2) => {
+                let ⟨ne1, vs1, hr1, vr1⟩ = v1;
+                let ⟨ne2, vs2, hr2, vr2⟩ = v2;
+                match h: cmp_u8(e1, e2) {
+                    BEq => {
+                        let eq = cmp_u8_eq(e1, e2, h);
+                        let hr2_e1: ChildAbove(e1, rest2) = j(sym(eq), λ q _ => ChildAbove(q, rest2), hr2);
+                        And(child_union_with_non_empty(f, x1, x2, sub1, sub2, ne1),
+                            And(child_union_with_valid(f, sub1, sub2, vs1, vs2),
+                                And(child_union_with_above(f, e1, rest1, rest2, hr1, hr2_e1),
+                                    child_union_with_valid(f, rest1, rest2, vr1, vr2))))
+                    },
+                    BLt => {
+                        let hlt = cmp_u8_lt(e1, e2, h);
+                        And(ne1, And(vs1,
+                            And(child_union_with_above(f, e1, rest1, CCons(e2, x2, sub2, rest2), hr1, hlt),
+                                child_union_with_valid(f, rest1, CCons(e2, x2, sub2, rest2), vr1, v2))))
+                    },
+                    BGt => {
+                        let hgt = cmp_u8_gt(e1, e2, h);
+                        And(ne2, And(vs2,
+                            And(child_union_with_above(f, e2, CCons(e1, x1, sub1, rest1), rest2, hgt, hr2),
+                                child_union_with_valid(f, CCons(e1, x1, sub1, rest1), rest2, v1, vr2))))
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem child_inter_with_above<V, W, Z>(f: V → W → Z, lo: u8, cs1: ChildList<V>, cs2: ChildList<W>,
+    v1: ChildValid(cs1), v2: ChildValid(cs2), h1: ChildAbove(lo, cs1), h2: ChildAbove(lo, cs2)):
+    ChildAbove(lo, child_inter_with(f, cs1, cs2))
+    decreases child_nodes(cs1) + child_nodes(cs2) {
+    rewrite child_inter_with::unfold(f, cs1, cs2);
+    match cs1 {
+        CNil => trivial,
+        CCons(e1, x1, sub1, rest1) => match cs2 {
+            CNil => trivial,
+            CCons(e2, x2, sub2, rest2) => {
+                let ⟨_, _, hr1, vr1⟩ = v1;
+                let ⟨_, _, hr2, vr2⟩ = v2;
+                match h: cmp_u8(e1, e2) {
+                    BEq => {
+                        let eq = cmp_u8_eq(e1, e2, h);
+                        let hr2_e1: ChildAbove(e1, rest2) = j(sym(eq), λ q _ => ChildAbove(q, rest2), hr2);
+                        mk_child_above(lo, e1, opt_inter_with(f, x1, x2),
+                            child_inter_with(f, sub1, sub2), child_inter_with(f, rest1, rest2),
+                            h1, child_inter_with_above(f, e1, rest1, rest2, vr1, vr2, hr1, hr2_e1))
+                    },
+                    BLt => child_inter_with_above(f, lo, rest1, CCons(e2, x2, sub2, rest2),
+                        vr1, v2, child_above_weaken(lo, e1, rest1, h1, hr1), h2),
+                    BGt => child_inter_with_above(f, lo, CCons(e1, x1, sub1, rest1), rest2,
+                        v1, vr2, h1, child_above_weaken(lo, e2, rest2, h2, hr2)),
+                }
+            },
+        },
+    }
+}
+
+theorem child_inter_with_valid<V, W, Z>(f: V → W → Z, cs1: ChildList<V>, cs2: ChildList<W>,
+    v1: ChildValid(cs1), v2: ChildValid(cs2)):
+    ChildValid(child_inter_with(f, cs1, cs2))
+    decreases child_nodes(cs1) + child_nodes(cs2) {
+    rewrite child_inter_with::unfold(f, cs1, cs2);
+    match cs1 {
+        CNil => trivial,
+        CCons(e1, x1, sub1, rest1) => match cs2 {
+            CNil => trivial,
+            CCons(e2, x2, sub2, rest2) => {
+                let ⟨_, vs1, hr1, vr1⟩ = v1;
+                let ⟨_, vs2, hr2, vr2⟩ = v2;
+                match h: cmp_u8(e1, e2) {
+                    BEq => {
+                        let eq = cmp_u8_eq(e1, e2, h);
+                        let hr2_e1: ChildAbove(e1, rest2) = j(sym(eq), λ q _ => ChildAbove(q, rest2), hr2);
+                        mk_child_valid(e1, opt_inter_with(f, x1, x2),
+                            child_inter_with(f, sub1, sub2), child_inter_with(f, rest1, rest2),
+                            child_inter_with_valid(f, sub1, sub2, vs1, vs2),
+                            child_inter_with_above(f, e1, rest1, rest2, vr1, vr2, hr1, hr2_e1),
+                            child_inter_with_valid(f, rest1, rest2, vr1, vr2))
+                    },
+                    BLt => child_inter_with_valid(f, rest1, CCons(e2, x2, sub2, rest2), vr1, v2),
+                    BGt => child_inter_with_valid(f, CCons(e1, x1, sub1, rest1), rest2, v1, vr2),
+                }
+            },
+        },
+    }
+}
+
+theorem child_diff_above<V, W>(lo: u8, cs1: ChildList<V>, cs2: ChildList<W>,
+    v1: ChildValid(cs1), v2: ChildValid(cs2), h1: ChildAbove(lo, cs1)):
+    ChildAbove(lo, child_diff(cs1, cs2))
+    decreases child_nodes(cs1) + child_nodes(cs2) {
+    rewrite child_diff::unfold(cs1, cs2);
+    match cs1 {
+        CNil => trivial,
+        CCons(e1, x1, sub1, rest1) => match cs2 {
+            CNil => h1,
+            CCons(e2, x2, sub2, rest2) => {
+                let ⟨_, _, hr1, vr1⟩ = v1;
+                let ⟨_, _, _, vr2⟩ = v2;
+                match cmp_u8(e1, e2) {
+                    BEq => mk_child_above(lo, e1, opt_diff(x1, x2),
+                        child_diff(sub1, sub2), child_diff(rest1, rest2),
+                        h1, child_diff_above(e1, rest1, rest2, vr1, vr2, hr1)),
+                    BLt => h1,
+                    BGt => child_diff_above(lo, CCons(e1, x1, sub1, rest1), rest2, v1, vr2, h1),
+                }
+            },
+        },
+    }
+}
+
+theorem child_diff_valid<V, W>(cs1: ChildList<V>, cs2: ChildList<W>,
+    v1: ChildValid(cs1), v2: ChildValid(cs2)):
+    ChildValid(child_diff(cs1, cs2))
+    decreases child_nodes(cs1) + child_nodes(cs2) {
+    rewrite child_diff::unfold(cs1, cs2);
+    match cs1 {
+        CNil => trivial,
+        CCons(e1, x1, sub1, rest1) => match cs2 {
+            CNil => v1,
+            CCons(e2, x2, sub2, rest2) => {
+                let ⟨ne1, vs1, hr1, vr1⟩ = v1;
+                let ⟨_, vs2, _, vr2⟩ = v2;
+                match cmp_u8(e1, e2) {
+                    BEq => mk_child_valid(e1, opt_diff(x1, x2),
+                        child_diff(sub1, sub2), child_diff(rest1, rest2),
+                        child_diff_valid(sub1, sub2, vs1, vs2),
+                        child_diff_above(e1, rest1, rest2, vr1, vr2, hr1),
+                        child_diff_valid(rest1, rest2, vr1, vr2)),
+                    BLt => And(ne1, And(vs1,
+                        And(child_diff_above(e1, rest1, CCons(e2, x2, sub2, rest2), vr1, v2, hr1),
+                            child_diff_valid(rest1, CCons(e2, x2, sub2, rest2), vr1, v2)))),
+                    BGt => child_diff_valid(CCons(e1, x1, sub1, rest1), rest2, v1, vr2),
+                }
+            },
+        },
+    }
+}
+
+theorem child_map_non_empty<V, W>(f: V → W, v: Option<V>, sub: ChildList<V>, ne: NodeNonEmpty(v, sub)):
+    NodeNonEmpty(v.map(f), child_map(f, sub)) {
+    match v {
+        Some(_) => trivial,
+        None => match sub {
+            CNil => false_elim(ne),
+            CCons(_, _, _, _) => trivial,
+        },
+    }
+}
+
+theorem child_map_above<V, W>(f: V → W, lo: u8, cs: ChildList<V>, hc: ChildAbove(lo, cs)):
+    ChildAbove(lo, child_map(f, cs)) {
+    match cs {
+        CNil => trivial,
+        CCons(_, _, _, _) => hc,
+    }
+}
+
+theorem child_map_valid<V, W>(f: V → W, cs: ChildList<V>, vc: ChildValid(cs)):
+    ChildValid(child_map(f, cs)) {
+    match cs {
+        CNil => trivial,
+        CCons(e, v, sub, rest) => {
+            let ⟨ne, vs, hr, vr⟩ = vc;
+            And(child_map_non_empty(f, v, sub, ne),
+                And(child_map_valid(f, sub, vs),
+                    And(child_map_above(f, e, rest, hr),
+                        child_map_valid(f, rest, vr))))
+        },
+    }
+}
+
+theorem child_filter_above<V>(pred: List<u8> → V → Bool, lo: u8, pref: List<u8>, cs: ChildList<V>,
+    vc: ChildValid(cs), hc: ChildAbove(lo, cs)):
+    ChildAbove(lo, child_filter(pred, pref, cs)) {
+    match cs {
+        CNil => trivial,
+        CCons(e, v, sub, rest) => {
+            let ⟨_, _, hr, vr⟩ = vc;
+            let k = pref ++ [e];
+            mk_child_above(lo, e, opt_filter(pred, k, v),
+                child_filter(pred, k, sub), child_filter(pred, pref, rest),
+                hc, child_filter_above(pred, e, pref, rest, vr, hr))
+        },
+    }
+}
+
+theorem child_filter_valid<V>(pred: List<u8> → V → Bool, pref: List<u8>, cs: ChildList<V>,
+    vc: ChildValid(cs)):
+    ChildValid(child_filter(pred, pref, cs)) {
+    match cs {
+        CNil => trivial,
+        CCons(e, v, sub, rest) => {
+            let ⟨_, vs, hr, vr⟩ = vc;
+            let k = pref ++ [e];
+            mk_child_valid(e, opt_filter(pred, k, v),
+                child_filter(pred, k, sub), child_filter(pred, pref, rest),
+                child_filter_valid(pred, k, sub, vs),
+                child_filter_above(pred, e, pref, rest, vr, hr),
+                child_filter_valid(pred, pref, rest, vr))
+        },
+    }
+}
+
+// ===========================================================================
+// 5. Lookup and functional correctness proofs
+
+theorem child_lookup_eq<V>(e: u8, v: Option<V>, sub, rest: ChildList<V>, b: u8, rk: List<u8>,
+    h: cmp_u8(b, e) = BEq):
+    child_lookup(CCons(e, v, sub, rest), b, rk) =
+        (match rk { Nil => v, Cons(b2, rk2) => child_lookup(sub, b2, rk2) }) {
+    j(sym(h), λ q _ =>
+        (match q {
+            BEq => match rk { Nil => v, Cons(b2, rk2) => child_lookup(sub, b2, rk2) },
+            BLt => None<V>,
+            BGt => child_lookup(rest, b, rk),
+        }) = (match rk { Nil => v, Cons(b2, rk2) => child_lookup(sub, b2, rk2) }), refl)
+}
+
+theorem child_lookup_lt<V>(e: u8, v: Option<V>, sub, rest: ChildList<V>, b: u8, rk: List<u8>,
+    h: cmp_u8(b, e) = BLt):
+    child_lookup(CCons(e, v, sub, rest), b, rk) = None {
+    j(sym(h), λ q _ =>
+        (match q {
+            BEq => match rk { Nil => v, Cons(b2, rk2) => child_lookup(sub, b2, rk2) },
+            BLt => None<V>,
+            BGt => child_lookup(rest, b, rk),
+        }) = None<V>, refl)
+}
+
+theorem child_lookup_gt<V>(e: u8, v: Option<V>, sub, rest: ChildList<V>, b: u8, rk: List<u8>,
+    h: cmp_u8(b, e) = BGt):
+    child_lookup(CCons(e, v, sub, rest), b, rk) = child_lookup(rest, b, rk) {
+    j(sym(h), λ q _ =>
+        (match q {
+            BEq => match rk { Nil => v, Cons(b2, rk2) => child_lookup(sub, b2, rk2) },
+            BLt => None<V>,
+            BGt => child_lookup(rest, b, rk),
+        }) = child_lookup(rest, b, rk), refl)
+}
+
+theorem list_eq_bit_cons_true(b1, b2: u8, r1, r2: List<u8>, h: b1.eq_bit(b2) = True):
+    (Cons(b1, r1)).list_eq_bit(Cons(b2, r2)) = r1.list_eq_bit(r2) {
+    j(sym(h), λ q _ => (q && r1.list_eq_bit(r2)) = r1.list_eq_bit(r2), refl)
+}
+
+theorem list_eq_bit_cons_false(b1, b2: u8, r1, r2: List<u8>, h: b1.eq_bit(b2) = False):
+    (Cons(b1, r1)).list_eq_bit(Cons(b2, r2)) = False {
+    j(sym(h), λ q _ => (q && r1.list_eq_bit(r2)) = False, refl)
+}
+
+theorem child_lookup_above_none<V>(lo, b: u8, rk: List<u8>, cs: ChildList<V>,
+    hle: b.toNat() <= lo.toNat(), hab: ChildAbove(lo, cs)):
+    child_lookup(cs, b, rk) = None {
+    match cs {
+        CNil => refl,
+        CCons(e, v, sub, rest) => child_lookup_lt(e, v, sub, rest, b, rk, cmp_u8_of_lt(b, e, omega(hle, hab))),
+    }
+}
+
+theorem child_lookup_mk_child<V>(e: u8, v: Option<V>, sub, rest: ChildList<V>,
+    hr: ChildAbove(e, rest), b: u8, rk: List<u8>):
+    child_lookup(mk_child(e, v, sub, rest), b, rk) = child_lookup(CCons(e, v, sub, rest), b, rk) {
+    match v {
+        Some(_) => refl,
+        None => match sub {
+            CNil => match h: cmp_u8(b, e) {
+                BEq => {
+                    let eq = cmp_u8_eq(b, e, h);
+                    let hle: (b.toNat() <= e.toNat()) = omega(cong_fn(λ (w: u8) => w.toNat(), eq));
+                    let hl = child_lookup_above_none(e, b, rk, rest, hle, hr);
+                    let rhs: ((match rk { Nil => None<V>, Cons(_, _) => None<V> }) = None<V>) =
+                        match rk { Nil => refl, Cons(_, _) => refl };
+                    trans(hl, sym(rhs))
+                },
+                BLt => child_lookup_above_none(e, b, rk, rest, omega(cmp_u8_lt(b, e, h)), hr),
+                BGt => refl,
+            },
+            CCons(_, _, _, _) => refl,
+        },
+    }
+}
+
+theorem child_lookup_path_sub<V>(k: List<u8>, v: V, b: u8, rk: List<u8>):
+    child_lookup(path_sub(k, v), b, rk) =
+        (if (Cons(b, rk)).list_eq_bit(k) { Some(v) } else { None }) {
+    match k {
+        Nil => refl,
+        Cons(bk, rkk) => match h: cmp_u8(b, bk) {
+            BEq => {
+                let eq = cmp_u8_eq(b, bk, h);
+                let heq = list_eq_bit_cons_true(b, bk, rk, rkk, BitVec::eq_bit_of_eq(8, b, bk, eq));
+                let mid: ((match rk { Nil => path_val(rkk, v), Cons(b2, rk2) => child_lookup(path_sub(rkk, v), b2, rk2) }) =
+                    (if rk.list_eq_bit(rkk) { Some(v) } else { None<V> })) = match rk {
+                    Nil => match rkk {
+                        Nil => refl,
+                        Cons(_, _) => refl,
+                    },
+                    Cons(b2, rk2) => child_lookup_path_sub(rkk, v, b2, rk2),
+                };
+                trans(mid, cong_fn(λ q => if q { Some(v) } else { None<V> }, sym(heq)))
+            },
+            BLt => {
+                let hlt = cmp_u8_lt(b, bk, h);
+                let hne = list_eq_bit_cons_false(b, bk, rk, rkk,
+                    BitVec::eq_bit_of_ne(8, b, bk, λ eq => omega(hlt, cong_fn(λ (w: u8) => w.toNat(), eq))));
+                cong_fn(λ q => if q { Some(v) } else { None<V> }, sym(hne))
+            },
+            BGt => {
+                let hgt = cmp_u8_gt(b, bk, h);
+                let hne = list_eq_bit_cons_false(b, bk, rk, rkk,
+                    BitVec::eq_bit_of_ne(8, b, bk, λ eq => omega(hgt, cong_fn(λ (w: u8) => w.toNat(), eq))));
+                cong_fn(λ q => if q { Some(v) } else { None<V> }, sym(hne))
+            },
+        },
+    }
+}
+
+theorem node_lookup_singleton<V>(k: List<u8>, v: V, k2: List<u8>):
+    node_lookup(singleton_node(k, v), k2) = (if k2.list_eq_bit(k) { Some(v) } else { None }) {
+    match k2 {
+        Nil => match k {
+            Nil => refl,
+            Cons(_, _) => refl,
+        },
+        Cons(b, rk) => child_lookup_path_sub(k, v, b, rk),
+    }
+}
+
+theorem child_lookup_insert_with<V>(f: V → V → V, b: u8, rk: List<u8>, v_new: V, cs: ChildList<V>,
+    b2: u8, rk2: List<u8>):
+    child_lookup(child_insert_with(f, b, rk, v_new, cs), b2, rk2) =
+        (if (Cons(b2, rk2)).list_eq_bit(Cons(b, rk)) {
+            opt_insert_with(f, v_new, child_lookup(cs, b, rk))
+        } else {
+            child_lookup(cs, b2, rk2)
+        }) {
+    match cs {
+        CNil => child_lookup_path_sub(Cons(b, rk), v_new, b2, rk2),
+        CCons(e, v, sub, rest) => match compare_u8(b, e) {
+            OrdEq(eq_be, hbe) => {
+                let step_ins: (child_insert_with(f, b, rk, v_new, CCons(e, v, sub, rest)) =
+                    match rk {
+                        Nil => CCons(e, opt_insert_with(f, v_new, v), sub, rest),
+                        Cons(b_sub, rk_sub) => CCons(e, v, child_insert_with(f, b_sub, rk_sub, v_new, sub), rest),
+                    }) = j(sym(hbe), λ q _ =>
+                        (match q {
+                            BEq => match rk {
+                                Nil => CCons(e, opt_insert_with(f, v_new, v), sub, rest),
+                                Cons(b_sub, rk_sub) => CCons(e, v, child_insert_with(f, b_sub, rk_sub, v_new, sub), rest),
+                            },
+                            BLt => CCons(b, path_val(rk, v_new), path_sub(rk, v_new), CCons(e, v, sub, rest)),
+                            BGt => CCons(e, v, sub, child_insert_with(f, b, rk, v_new, rest)),
+                        }) = (match rk {
+                            Nil => CCons(e, opt_insert_with(f, v_new, v), sub, rest),
+                            Cons(b_sub, rk_sub) => CCons(e, v, child_insert_with(f, b_sub, rk_sub, v_new, sub), rest),
+                        }), refl);
+                let l_be = child_lookup_eq(e, v, sub, rest, b, rk, hbe);
+                trans(cong_fn(λ c => child_lookup(c, b2, rk2), step_ins),
+                    match rk as λ u =>
+                        child_lookup(CCons(e, v, sub, rest), b, u) = (match u { Nil => v, Cons(b_sub, rk_sub) => child_lookup(sub, b_sub, rk_sub) }) →
+                        child_lookup(match u {
+                            Nil => CCons(e, opt_insert_with(f, v_new, v), sub, rest),
+                            Cons(b_sub, rk_sub) => CCons(e, v, child_insert_with(f, b_sub, rk_sub, v_new, sub), rest),
+                        }, b2, rk2) =
+                        (if (Cons(b2, rk2)).list_eq_bit(Cons(b, u)) {
+                            opt_insert_with(f, v_new, child_lookup(CCons(e, v, sub, rest), b, u))
+                        } else {
+                            child_lookup(CCons(e, v, sub, rest), b2, rk2)
+                        }) {
+                        Nil => λ l_be0 => match compare_u8(b2, e) {
+                            OrdEq(eq_2e, h2e) => {
+                                let h2b = list_eq_bit_cons_true(b2, b, rk2, Nil,
+                                    BitVec::eq_bit_of_eq(8, b2, b, trans(eq_2e, sym(eq_be))));
+                                let lhs = child_lookup_eq(e, opt_insert_with(f, v_new, v), sub, rest, b2, rk2, h2e);
+                                let r2 = child_lookup_eq(e, v, sub, rest, b2, rk2, h2e);
+                                let mid: ((match rk2 { Nil => opt_insert_with(f, v_new, v), Cons(b3, rk3) => child_lookup(sub, b3, rk3) }) =
+                                    (if rk2.list_eq_bit(Nil) { opt_insert_with(f, v_new, v) } else { match rk2 { Nil => v, Cons(b3, rk3) => child_lookup(sub, b3, rk3) } })) =
+                                    match rk2 { Nil => refl, Cons(_, _) => refl };
+                                trans(lhs, trans(mid,
+                                    trans(
+                                        cong_args(λ a c => if rk2.list_eq_bit(Nil) { opt_insert_with(f, v_new, a) } else { c }, sym(l_be0), sym(r2)),
+                                        cong_fn(λ q => if q { opt_insert_with(f, v_new, child_lookup(CCons(e, v, sub, rest), b, Nil)) } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(h2b)))))
+                            },
+                            OrdLt(hlt, h2e) => {
+                                let h2b = list_eq_bit_cons_false(b2, b, rk2, Nil,
+                                    BitVec::eq_bit_of_ne(8, b2, b, λ eq => omega(hlt, cong_fn(λ (w: u8) => w.toNat(), trans(eq, eq_be)))));
+                                trans(
+                                    trans(child_lookup_lt(e, opt_insert_with(f, v_new, v), sub, rest, b2, rk2, h2e),
+                                        sym(child_lookup_lt(e, v, sub, rest, b2, rk2, h2e))),
+                                    cong_fn(λ q => if q { opt_insert_with(f, v_new, child_lookup(CCons(e, v, sub, rest), b, Nil)) } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(h2b)))
+                            },
+                            OrdGt(hgt, h2e) => {
+                                let h2b = list_eq_bit_cons_false(b2, b, rk2, Nil,
+                                    BitVec::eq_bit_of_ne(8, b2, b, λ eq => omega(hgt, cong_fn(λ (w: u8) => w.toNat(), trans(eq, eq_be)))));
+                                trans(
+                                    trans(child_lookup_gt(e, opt_insert_with(f, v_new, v), sub, rest, b2, rk2, h2e),
+                                        sym(child_lookup_gt(e, v, sub, rest, b2, rk2, h2e))),
+                                    cong_fn(λ q => if q { opt_insert_with(f, v_new, child_lookup(CCons(e, v, sub, rest), b, Nil)) } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(h2b)))
+                            },
+                        },
+                        Cons(b_sub, rk_sub) => λ l_be0 => match compare_u8(b2, e) {
+                            OrdEq(eq_2e, h2e) => {
+                                let h2b = list_eq_bit_cons_true(b2, b, rk2, Cons(b_sub, rk_sub),
+                                    BitVec::eq_bit_of_eq(8, b2, b, trans(eq_2e, sym(eq_be))));
+                                let lhs = child_lookup_eq(e, v, child_insert_with(f, b_sub, rk_sub, v_new, sub), rest, b2, rk2, h2e);
+                                let r2 = child_lookup_eq(e, v, sub, rest, b2, rk2, h2e);
+                                let mid: ((match rk2 { Nil => v, Cons(b2_sub, rk2_sub) => child_lookup(child_insert_with(f, b_sub, rk_sub, v_new, sub), b2_sub, rk2_sub) }) =
+                                    (if rk2.list_eq_bit(Cons(b_sub, rk_sub)) {
+                                        opt_insert_with(f, v_new, child_lookup(sub, b_sub, rk_sub))
+                                    } else {
+                                        match rk2 { Nil => v, Cons(b2_sub, rk2_sub) => child_lookup(sub, b2_sub, rk2_sub) }
+                                    })) = match rk2 {
+                                    Nil => refl,
+                                    Cons(b2_sub, rk2_sub) =>
+                                        child_lookup_insert_with(f, b_sub, rk_sub, v_new, sub, b2_sub, rk2_sub),
+                                };
+                                trans(lhs, trans(mid,
+                                    trans(
+                                        cong_args(λ a c => if rk2.list_eq_bit(Cons(b_sub, rk_sub)) { opt_insert_with(f, v_new, a) } else { c }, sym(l_be0), sym(r2)),
+                                        cong_fn(λ q => if q { opt_insert_with(f, v_new, child_lookup(CCons(e, v, sub, rest), b, Cons(b_sub, rk_sub))) } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(h2b)))))
+                            },
+                            OrdLt(hlt, h2e) => {
+                                let h2b = list_eq_bit_cons_false(b2, b, rk2, Cons(b_sub, rk_sub),
+                                    BitVec::eq_bit_of_ne(8, b2, b, λ eq => omega(hlt, cong_fn(λ (w: u8) => w.toNat(), trans(eq, eq_be)))));
+                                trans(
+                                    trans(child_lookup_lt(e, v, child_insert_with(f, b_sub, rk_sub, v_new, sub), rest, b2, rk2, h2e),
+                                        sym(child_lookup_lt(e, v, sub, rest, b2, rk2, h2e))),
+                                    cong_fn(λ q => if q { opt_insert_with(f, v_new, child_lookup(CCons(e, v, sub, rest), b, Cons(b_sub, rk_sub))) } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(h2b)))
+                            },
+                            OrdGt(hgt, h2e) => {
+                                let h2b = list_eq_bit_cons_false(b2, b, rk2, Cons(b_sub, rk_sub),
+                                    BitVec::eq_bit_of_ne(8, b2, b, λ eq => omega(hgt, cong_fn(λ (w: u8) => w.toNat(), trans(eq, eq_be)))));
+                                trans(
+                                    trans(child_lookup_gt(e, v, child_insert_with(f, b_sub, rk_sub, v_new, sub), rest, b2, rk2, h2e),
+                                        sym(child_lookup_gt(e, v, sub, rest, b2, rk2, h2e))),
+                                    cong_fn(λ q => if q { opt_insert_with(f, v_new, child_lookup(CCons(e, v, sub, rest), b, Cons(b_sub, rk_sub))) } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(h2b)))
+                            },
+                        },
+                    }(l_be))
+            },
+            OrdLt(hlt_be, hbe) => {
+                let step_ins: (child_insert_with(f, b, rk, v_new, CCons(e, v, sub, rest)) =
+                    CCons(b, path_val(rk, v_new), path_sub(rk, v_new), CCons(e, v, sub, rest))) =
+                    j(sym(hbe), λ q _ =>
+                        (match q {
+                            BEq => match rk {
+                                Nil => CCons(e, opt_insert_with(f, v_new, v), sub, rest),
+                                Cons(b_sub, rk_sub) => CCons(e, v, child_insert_with(f, b_sub, rk_sub, v_new, sub), rest),
+                            },
+                            BLt => CCons(b, path_val(rk, v_new), path_sub(rk, v_new), CCons(e, v, sub, rest)),
+                            BGt => CCons(e, v, sub, child_insert_with(f, b, rk, v_new, rest)),
+                        }) = CCons(b, path_val(rk, v_new), path_sub(rk, v_new), CCons(e, v, sub, rest)), refl);
+                let l_be = child_lookup_lt(e, v, sub, rest, b, rk, hbe);
+                trans(cong_fn(λ c => child_lookup(c, b2, rk2), step_ins),
+                    match compare_u8(b2, b) {
+                        OrdEq(eq_2b, h2b) => {
+                            let heq = list_eq_bit_cons_true(b2, b, rk2, rk, BitVec::eq_bit_of_eq(8, b2, b, eq_2b));
+                            let h2e = cmp_u8_of_lt(b2, e, omega(hlt_be, cong_fn(λ (w: u8) => w.toNat(), eq_2b)));
+                            let r2 = child_lookup_lt(e, v, sub, rest, b2, rk2, h2e);
+                            let lhs = child_lookup_eq(b, path_val(rk, v_new), path_sub(rk, v_new), CCons(e, v, sub, rest), b2, rk2, h2b);
+                            let mid: ((match rk2 { Nil => path_val(rk, v_new), Cons(b2_sub, rk2_sub) => child_lookup(path_sub(rk, v_new), b2_sub, rk2_sub) }) =
+                                (if rk2.list_eq_bit(rk) { Some(v_new) } else { None<V> })) = match rk2 {
+                                Nil => match rk {
+                                    Nil => refl,
+                                    Cons(_, _) => refl,
+                                },
+                                Cons(b2_sub, rk2_sub) => child_lookup_path_sub(rk, v_new, b2_sub, rk2_sub),
+                            };
+                            trans(lhs, trans(mid,
+                                trans(
+                                    cong_args(λ a c => if rk2.list_eq_bit(rk) { opt_insert_with(f, v_new, a) } else { c }, sym(l_be), sym(r2)),
+                                    cong_fn(λ q => if q { opt_insert_with(f, v_new, child_lookup(CCons(e, v, sub, rest), b, rk)) } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(heq)))))
+                        },
+                        OrdLt(hlt_2b, h2b) => {
+                            let heq = list_eq_bit_cons_false(b2, b, rk2, rk,
+                                BitVec::eq_bit_of_ne(8, b2, b, λ eq => omega(hlt_2b, cong_fn(λ (w: u8) => w.toNat(), eq))));
+                            let h2e = cmp_u8_of_lt(b2, e, omega(hlt_2b, hlt_be));
+                            trans(
+                                trans(child_lookup_lt(b, path_val(rk, v_new), path_sub(rk, v_new), CCons(e, v, sub, rest), b2, rk2, h2b),
+                                    sym(child_lookup_lt(e, v, sub, rest, b2, rk2, h2e))),
+                                cong_fn(λ q => if q { opt_insert_with(f, v_new, child_lookup(CCons(e, v, sub, rest), b, rk)) } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(heq)))
+                        },
+                        OrdGt(hgt_2b, h2b) => {
+                            let heq = list_eq_bit_cons_false(b2, b, rk2, rk,
+                                BitVec::eq_bit_of_ne(8, b2, b, λ eq => omega(hgt_2b, cong_fn(λ (w: u8) => w.toNat(), eq))));
+                            trans(
+                                child_lookup_gt(b, path_val(rk, v_new), path_sub(rk, v_new), CCons(e, v, sub, rest), b2, rk2, h2b),
+                                cong_fn(λ q => if q { opt_insert_with(f, v_new, child_lookup(CCons(e, v, sub, rest), b, rk)) } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(heq)))
+                        },
+                    })
+            },
+            OrdGt(hgt_be, hbe) => {
+                let step_ins: (child_insert_with(f, b, rk, v_new, CCons(e, v, sub, rest)) =
+                    CCons(e, v, sub, child_insert_with(f, b, rk, v_new, rest))) =
+                    j(sym(hbe), λ q _ =>
+                        (match q {
+                            BEq => match rk {
+                                Nil => CCons(e, opt_insert_with(f, v_new, v), sub, rest),
+                                Cons(b_sub, rk_sub) => CCons(e, v, child_insert_with(f, b_sub, rk_sub, v_new, sub), rest),
+                            },
+                            BLt => CCons(b, path_val(rk, v_new), path_sub(rk, v_new), CCons(e, v, sub, rest)),
+                            BGt => CCons(e, v, sub, child_insert_with(f, b, rk, v_new, rest)),
+                        }) = CCons(e, v, sub, child_insert_with(f, b, rk, v_new, rest)), refl);
+                let l_be = child_lookup_gt(e, v, sub, rest, b, rk, hbe);
+                trans(cong_fn(λ c => child_lookup(c, b2, rk2), step_ins),
+                    match compare_u8(b2, e) {
+                        OrdEq(eq_2e, h2e) => {
+                            let heq = list_eq_bit_cons_false(b2, b, rk2, rk,
+                                BitVec::eq_bit_of_ne(8, b2, b, λ eq => omega(hgt_be, cong_fn(λ (w: u8) => w.toNat(), trans(sym(eq_2e), eq)))));
+                            trans(
+                                trans(child_lookup_eq(e, v, sub, child_insert_with(f, b, rk, v_new, rest), b2, rk2, h2e),
+                                    sym(child_lookup_eq(e, v, sub, rest, b2, rk2, h2e))),
+                                cong_fn(λ q => if q { opt_insert_with(f, v_new, child_lookup(CCons(e, v, sub, rest), b, rk)) } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(heq)))
+                        },
+                        OrdLt(hlt_2e, h2e) => {
+                            let heq = list_eq_bit_cons_false(b2, b, rk2, rk,
+                                BitVec::eq_bit_of_ne(8, b2, b, λ eq => omega(hlt_2e, hgt_be, cong_fn(λ (w: u8) => w.toNat(), eq))));
+                            trans(
+                                trans(child_lookup_lt(e, v, sub, child_insert_with(f, b, rk, v_new, rest), b2, rk2, h2e),
+                                    sym(child_lookup_lt(e, v, sub, rest, b2, rk2, h2e))),
+                                cong_fn(λ q => if q { opt_insert_with(f, v_new, child_lookup(CCons(e, v, sub, rest), b, rk)) } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(heq)))
+                        },
+                        OrdGt(_, h2e) => {
+                            let ih = child_lookup_insert_with(f, b, rk, v_new, rest, b2, rk2);
+                            let lhs = child_lookup_gt(e, v, sub, child_insert_with(f, b, rk, v_new, rest), b2, rk2, h2e);
+                            let r2 = child_lookup_gt(e, v, sub, rest, b2, rk2, h2e);
+                            trans(lhs, trans(ih,
+                                cong_args(λ a c => if (Cons(b2, rk2)).list_eq_bit(Cons(b, rk)) { opt_insert_with(f, v_new, a) } else { c }, sym(l_be), sym(r2))))
+                        },
+                    })
+            },
+        },
+    }
+}
+
+theorem node_lookup_insert_with<V>(f: V → V → V, k: List<u8>, v_new: V, n: ByteTrieNode<V>, k2: List<u8>):
+    node_lookup(node_insert_with(f, k, v_new, n), k2) =
+        (if k2.list_eq_bit(k) { opt_insert_with(f, v_new, node_lookup(n, k)) } else { node_lookup(n, k2) }) {
+    match k {
+        Nil => match k2 {
+            Nil => refl,
+            Cons(_, _) => refl,
+        },
+        Cons(b, rk) => match k2 {
+            Nil => refl,
+            Cons(b2, rk2) => child_lookup_insert_with(f, b, rk, v_new, n.children, b2, rk2),
+        },
+    }
+}
+
+theorem child_lookup_remove<V>(b: u8, rk: List<u8>, cs: ChildList<V>, vc: ChildValid(cs),
+    b2: u8, rk2: List<u8>):
+    child_lookup(child_remove(b, rk, cs), b2, rk2) =
+        (if (Cons(b2, rk2)).list_eq_bit(Cons(b, rk)) { None } else { child_lookup(cs, b2, rk2) }) {
+    match cs {
+        CNil => match (Cons(b2, rk2)).list_eq_bit(Cons(b, rk)) {
+            True => refl,
+            False => refl,
+        },
+        CCons(e, v, sub, rest) => {
+            let ⟨_, vs, hr, vr⟩ = vc;
+            match compare_u8(b, e) {
+                OrdEq(eq_be, hbe) => {
+                    let step_rm: (child_remove(b, rk, CCons(e, v, sub, rest)) =
+                        match rk {
+                            Nil => mk_child(e, None, sub, rest),
+                            Cons(b_sub, rk_sub) => mk_child(e, v, child_remove(b_sub, rk_sub, sub), rest),
+                        }) = j(sym(hbe), λ q _ =>
+                            (match q {
+                                BEq => match rk {
+                                    Nil => mk_child(e, None, sub, rest),
+                                    Cons(b_sub, rk_sub) => mk_child(e, v, child_remove(b_sub, rk_sub, sub), rest),
+                                },
+                                BLt => CCons(e, v, sub, rest),
+                                BGt => CCons(e, v, sub, child_remove(b, rk, rest)),
+                            }) = (match rk {
+                                Nil => mk_child(e, None, sub, rest),
+                                Cons(b_sub, rk_sub) => mk_child(e, v, child_remove(b_sub, rk_sub, sub), rest),
+                            }), refl);
+                    trans(cong_fn(λ c => child_lookup(c, b2, rk2), step_rm),
+                        match rk {
+                            Nil => {
+                                let hmk = child_lookup_mk_child(e, None<V>, sub, rest, hr, b2, rk2);
+                                match compare_u8(b2, e) {
+                                    OrdEq(eq_2e, h2e) => {
+                                        let heq = list_eq_bit_cons_true(b2, b, rk2, Nil,
+                                            BitVec::eq_bit_of_eq(8, b2, b, trans(eq_2e, sym(eq_be))));
+                                        let lhs = trans(hmk, child_lookup_eq(e, None<V>, sub, rest, b2, rk2, h2e));
+                                        let r2 = child_lookup_eq(e, v, sub, rest, b2, rk2, h2e);
+                                        let mid: ((match rk2 { Nil => None<V>, Cons(b3, rk3) => child_lookup(sub, b3, rk3) }) =
+                                            (if rk2.list_eq_bit(Nil) { None<V> } else { match rk2 { Nil => v, Cons(b3, rk3) => child_lookup(sub, b3, rk3) } })) =
+                                            match rk2 { Nil => refl, Cons(_, _) => refl };
+                                        trans(lhs, trans(mid,
+                                            trans(
+                                                cong_fn(λ c => if rk2.list_eq_bit(Nil) { None<V> } else { c }, sym(r2)),
+                                                cong_fn(λ q => if q { None<V> } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(heq)))))
+                                    },
+                                    OrdLt(hlt, h2e) => {
+                                        let heq = list_eq_bit_cons_false(b2, b, rk2, Nil,
+                                            BitVec::eq_bit_of_ne(8, b2, b, λ eq => omega(hlt, cong_fn(λ (w: u8) => w.toNat(), trans(eq, eq_be)))));
+                                        trans(
+                                            trans(trans(hmk, child_lookup_lt(e, None<V>, sub, rest, b2, rk2, h2e)),
+                                                sym(child_lookup_lt(e, v, sub, rest, b2, rk2, h2e))),
+                                            cong_fn(λ q => if q { None<V> } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(heq)))
+                                    },
+                                    OrdGt(hgt, h2e) => {
+                                        let heq = list_eq_bit_cons_false(b2, b, rk2, Nil,
+                                            BitVec::eq_bit_of_ne(8, b2, b, λ eq => omega(hgt, cong_fn(λ (w: u8) => w.toNat(), trans(eq, eq_be)))));
+                                        trans(
+                                            trans(trans(hmk, child_lookup_gt(e, None<V>, sub, rest, b2, rk2, h2e)),
+                                                sym(child_lookup_gt(e, v, sub, rest, b2, rk2, h2e))),
+                                            cong_fn(λ q => if q { None<V> } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(heq)))
+                                    },
+                                }
+                            },
+                            Cons(b_sub, rk_sub) => {
+                                let hmk = child_lookup_mk_child(e, v, child_remove(b_sub, rk_sub, sub), rest, hr, b2, rk2);
+                                match compare_u8(b2, e) {
+                                    OrdEq(eq_2e, h2e) => {
+                                        let heq = list_eq_bit_cons_true(b2, b, rk2, Cons(b_sub, rk_sub),
+                                            BitVec::eq_bit_of_eq(8, b2, b, trans(eq_2e, sym(eq_be))));
+                                        let lhs = trans(hmk, child_lookup_eq(e, v, child_remove(b_sub, rk_sub, sub), rest, b2, rk2, h2e));
+                                        let r2 = child_lookup_eq(e, v, sub, rest, b2, rk2, h2e);
+                                        let mid: ((match rk2 { Nil => v, Cons(b2_sub, rk2_sub) => child_lookup(child_remove(b_sub, rk_sub, sub), b2_sub, rk2_sub) }) =
+                                            (if rk2.list_eq_bit(Cons(b_sub, rk_sub)) {
+                                                None<V>
+                                            } else {
+                                                match rk2 { Nil => v, Cons(b2_sub, rk2_sub) => child_lookup(sub, b2_sub, rk2_sub) }
+                                            })) = match rk2 {
+                                            Nil => refl,
+                                            Cons(b2_sub, rk2_sub) =>
+                                                child_lookup_remove(b_sub, rk_sub, sub, vs, b2_sub, rk2_sub),
+                                        };
+                                        trans(lhs, trans(mid,
+                                            trans(
+                                                cong_fn(λ c => if rk2.list_eq_bit(Cons(b_sub, rk_sub)) { None<V> } else { c }, sym(r2)),
+                                                cong_fn(λ q => if q { None<V> } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(heq)))))
+                                    },
+                                    OrdLt(hlt, h2e) => {
+                                        let heq = list_eq_bit_cons_false(b2, b, rk2, Cons(b_sub, rk_sub),
+                                            BitVec::eq_bit_of_ne(8, b2, b, λ eq => omega(hlt, cong_fn(λ (w: u8) => w.toNat(), trans(eq, eq_be)))));
+                                        trans(
+                                            trans(trans(hmk, child_lookup_lt(e, v, child_remove(b_sub, rk_sub, sub), rest, b2, rk2, h2e)),
+                                                sym(child_lookup_lt(e, v, sub, rest, b2, rk2, h2e))),
+                                            cong_fn(λ q => if q { None<V> } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(heq)))
+                                    },
+                                    OrdGt(hgt, h2e) => {
+                                        let heq = list_eq_bit_cons_false(b2, b, rk2, Cons(b_sub, rk_sub),
+                                            BitVec::eq_bit_of_ne(8, b2, b, λ eq => omega(hgt, cong_fn(λ (w: u8) => w.toNat(), trans(eq, eq_be)))));
+                                        trans(
+                                            trans(trans(hmk, child_lookup_gt(e, v, child_remove(b_sub, rk_sub, sub), rest, b2, rk2, h2e)),
+                                                sym(child_lookup_gt(e, v, sub, rest, b2, rk2, h2e))),
+                                            cong_fn(λ q => if q { None<V> } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(heq)))
+                                    },
+                                }
+                            },
+                        })
+                },
+                OrdLt(hlt_be, hbe) => {
+                    let step_rm: (child_remove(b, rk, CCons(e, v, sub, rest)) = CCons(e, v, sub, rest)) =
+                        j(sym(hbe), λ q _ =>
+                            (match q {
+                                BEq => match rk {
+                                    Nil => mk_child(e, None, sub, rest),
+                                    Cons(b_sub, rk_sub) => mk_child(e, v, child_remove(b_sub, rk_sub, sub), rest),
+                                },
+                                BLt => CCons(e, v, sub, rest),
+                                BGt => CCons(e, v, sub, child_remove(b, rk, rest)),
+                            }) = CCons(e, v, sub, rest), refl);
+                    trans(cong_fn(λ c => child_lookup(c, b2, rk2), step_rm),
+                        match BitVec::eq_dec(b2, b) {
+                            Inl(eq_2b) => {
+                                let heq = list_eq_bit_cons_true(b2, b, rk2, rk, BitVec::eq_bit_of_eq(8, b2, b, eq_2b));
+                                let h2e = cmp_u8_of_lt(b2, e, omega(hlt_be, cong_fn(λ (w: u8) => w.toNat(), eq_2b)));
+                                let hnone = child_lookup_lt(e, v, sub, rest, b2, rk2, h2e);
+                                let rhs: ((if rk2.list_eq_bit(rk) { None<V> } else { None<V> }) = None<V>) =
+                                    match rk2.list_eq_bit(rk) { True => refl, False => refl };
+                                trans(hnone, trans(sym(rhs),
+                                    trans(
+                                        cong_fn(λ c => if rk2.list_eq_bit(rk) { None<V> } else { c }, sym(hnone)),
+                                        cong_fn(λ q => if q { None<V> } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(heq)))))
+                            },
+                            Inr(ne_2b) => {
+                                let heq = list_eq_bit_cons_false(b2, b, rk2, rk, BitVec::eq_bit_of_ne(8, b2, b, ne_2b));
+                                cong_fn(λ q => if q { None<V> } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(heq))
+                            },
+                        })
+                },
+                OrdGt(hgt_be, hbe) => {
+                    let step_rm: (child_remove(b, rk, CCons(e, v, sub, rest)) =
+                        CCons(e, v, sub, child_remove(b, rk, rest))) =
+                        j(sym(hbe), λ q _ =>
+                            (match q {
+                                BEq => match rk {
+                                    Nil => mk_child(e, None, sub, rest),
+                                    Cons(b_sub, rk_sub) => mk_child(e, v, child_remove(b_sub, rk_sub, sub), rest),
+                                },
+                                BLt => CCons(e, v, sub, rest),
+                                BGt => CCons(e, v, sub, child_remove(b, rk, rest)),
+                            }) = CCons(e, v, sub, child_remove(b, rk, rest)), refl);
+                    trans(cong_fn(λ c => child_lookup(c, b2, rk2), step_rm),
+                        match compare_u8(b2, e) {
+                            OrdEq(eq_2e, h2e) => {
+                                let heq = list_eq_bit_cons_false(b2, b, rk2, rk,
+                                    BitVec::eq_bit_of_ne(8, b2, b, λ eq => omega(hgt_be, cong_fn(λ (w: u8) => w.toNat(), trans(sym(eq_2e), eq)))));
+                                trans(
+                                    trans(child_lookup_eq(e, v, sub, child_remove(b, rk, rest), b2, rk2, h2e),
+                                        sym(child_lookup_eq(e, v, sub, rest, b2, rk2, h2e))),
+                                    cong_fn(λ q => if q { None<V> } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(heq)))
+                            },
+                            OrdLt(hlt_2e, h2e) => {
+                                let heq = list_eq_bit_cons_false(b2, b, rk2, rk,
+                                    BitVec::eq_bit_of_ne(8, b2, b, λ eq => omega(hlt_2e, hgt_be, cong_fn(λ (w: u8) => w.toNat(), eq))));
+                                trans(
+                                    trans(child_lookup_lt(e, v, sub, child_remove(b, rk, rest), b2, rk2, h2e),
+                                        sym(child_lookup_lt(e, v, sub, rest, b2, rk2, h2e))),
+                                    cong_fn(λ q => if q { None<V> } else { child_lookup(CCons(e, v, sub, rest), b2, rk2) }, sym(heq)))
+                            },
+                            OrdGt(_, h2e) => {
+                                let ih = child_lookup_remove(b, rk, rest, vr, b2, rk2);
+                                let lhs = child_lookup_gt(e, v, sub, child_remove(b, rk, rest), b2, rk2, h2e);
+                                let r2 = child_lookup_gt(e, v, sub, rest, b2, rk2, h2e);
+                                trans(lhs, trans(ih,
+                                    cong_fn(λ c => if (Cons(b2, rk2)).list_eq_bit(Cons(b, rk)) { None<V> } else { c }, sym(r2))))
+                            },
+                        })
+                },
+            }
+        },
+    }
+}
+
+theorem node_lookup_remove<V>(k: List<u8>, n: ByteTrieNode<V>, vn: TrieValid(n), k2: List<u8>):
+    node_lookup(node_remove(k, n), k2) = (if k2.list_eq_bit(k) { None } else { node_lookup(n, k2) }) {
+    match k {
+        Nil => match k2 {
+            Nil => refl,
+            Cons(_, _) => refl,
+        },
+        Cons(b, rk) => match k2 {
+            Nil => refl,
+            Cons(b2, rk2) => child_lookup_remove(b, rk, n.children, vn, b2, rk2),
+        },
+    }
+}
+
+theorem child_lookup_subtrie<V>(cs: ChildList<V>):
+    (b: u8) → (rp, sfx: List<u8>) → node_lookup(child_subtrie(cs, b, rp), sfx) = child_lookup(cs, b, rp ++ sfx) {
+    match cs {
+        CNil => λ _ _ sfx => match sfx {
+            Nil => refl,
+            Cons(_, _) => refl,
+        },
+        CCons(e, v, sub, rest) => λ b rp sfx => match compare_u8(b, e) {
+            OrdEq(_, h) => {
+                let lhs: (child_subtrie(CCons(e, v, sub, rest), b, rp) =
+                    match rp { Nil => ByteTrieNode(v, sub), Cons(b2, rp2) => child_subtrie(sub, b2, rp2) }) =
+                    j(sym(h), λ q _ =>
+                        (match q {
+                            BEq => match rp { Nil => ByteTrieNode(v, sub), Cons(b2, rp2) => child_subtrie(sub, b2, rp2) },
+                            BLt => ByteTrieNode<V>(None, CNil),
+                            BGt => child_subtrie(rest, b, rp),
+                        }) = (match rp { Nil => ByteTrieNode(v, sub), Cons(b2, rp2) => child_subtrie(sub, b2, rp2) }), refl);
+                let rhs = child_lookup_eq(e, v, sub, rest, b, rp ++ sfx, h);
+                let mid: (node_lookup(match rp { Nil => ByteTrieNode(v, sub), Cons(b2, rp2) => child_subtrie(sub, b2, rp2) }, sfx) =
+                    match rp ++ sfx { Nil => v, Cons(b2, rk2) => child_lookup(sub, b2, rk2) }) = match rp {
+                    Nil => refl,
+                    Cons(b2, rp2) => child_lookup_subtrie(sub, b2, rp2, sfx),
+                };
+                trans(cong_fn(λ n => node_lookup(n, sfx), lhs), trans(mid, sym(rhs)))
+            },
+            OrdLt(_, h) => {
+                let lhs: (child_subtrie(CCons(e, v, sub, rest), b, rp) = ByteTrieNode<V>(None, CNil)) =
+                    j(sym(h), λ q _ =>
+                        (match q {
+                            BEq => match rp { Nil => ByteTrieNode(v, sub), Cons(b2, rp2) => child_subtrie(sub, b2, rp2) },
+                            BLt => ByteTrieNode<V>(None, CNil),
+                            BGt => child_subtrie(rest, b, rp),
+                        }) = ByteTrieNode<V>(None, CNil), refl);
+                let mid: (node_lookup(ByteTrieNode<V>(None, CNil), sfx) = None<V>) =
+                    match sfx { Nil => refl, Cons(_, _) => refl };
+                trans(cong_fn(λ n => node_lookup(n, sfx), lhs), trans(mid, sym(child_lookup_lt(e, v, sub, rest, b, rp ++ sfx, h))))
+            },
+            OrdGt(_, h) => {
+                let lhs: (child_subtrie(CCons(e, v, sub, rest), b, rp) = child_subtrie(rest, b, rp)) =
+                    j(sym(h), λ q _ =>
+                        (match q {
+                            BEq => match rp { Nil => ByteTrieNode(v, sub), Cons(b2, rp2) => child_subtrie(sub, b2, rp2) },
+                            BLt => ByteTrieNode<V>(None, CNil),
+                            BGt => child_subtrie(rest, b, rp),
+                        }) = child_subtrie(rest, b, rp), refl);
+                trans(cong_fn(λ n => node_lookup(n, sfx), lhs),
+                    trans(child_lookup_subtrie(rest, b, rp, sfx), sym(child_lookup_gt(e, v, sub, rest, b, rp ++ sfx, h))))
+            },
+        },
+    }
+}
+
+theorem node_lookup_subtrie<V>(n: ByteTrieNode<V>, pref, sfx: List<u8>):
+    node_lookup(node_subtrie(n, pref), sfx) = node_lookup(n, pref ++ sfx) {
+    match pref {
+        Nil => refl,
+        Cons(b, rp) => child_lookup_subtrie(n.children, b, rp, sfx),
+    }
+}
+
+// Constructive witness extraction from any valid non-empty child list / node.
+fn child_witness_key<V>(cs: ChildList<V>) → List<u8> {
+    match cs {
+        CNil => Nil,
+        CCons(e, v, sub, _) => match v {
+            Some(_) => [e],
+            None => Cons(e, child_witness_key(sub)),
+        },
+    }
+}
+
+theorem child_witness_lookup<V>(cs: ChildList<V>, vc: ChildValid(cs), ne0: NodeNonEmpty(None<V>, cs)):
+    ∃ x: V, node_lookup(ByteTrieNode<V>(None, cs), child_witness_key(cs)) = Some(x) {
+    match cs {
+        CNil => false_elim(ne0),
+        CCons(e, v, sub, rest) => {
+            let ⟨ne, vs, _, _⟩ = vc;
+            match hv: v {
+                Some(x) => {
+                    let lk = child_lookup_eq(e, v, sub, rest, e, Nil, cmp_u8_self(e));
+                    Exists(x, trans(lk, hv))
+                },
+                None => {
+                    let ne_sub: NodeNonEmpty(None<V>, sub) = j(hv, λ u _ => NodeNonEmpty(u, sub), ne);
+                    let ih = child_witness_lookup(sub, vs, ne_sub);
+                    let x = ih.witness;
+                    let px = ih.proof;
+                    let step = child_lookup_eq(e, None<V>, sub, rest, e, child_witness_key(sub), cmp_u8_self(e));
+                    Exists(x, trans(step, px))
+                },
+            }
+        },
+    }
+}
+
+// `child_longest_prefix` / `node_longest_prefix` correctness:
+// soundness, maximality, and `None` completeness.
+
+theorem child_longest_prefix_sound<V>(cs: ChildList<V>, b: u8, rs: List<u8>, n: Nat, v: V,
+    h: child_longest_prefix(cs, b, rs) = Some(Pair(n, v))):
+    ∃ k: Nat, n = Succ(k) ∧ k <= rs.len() ∧ child_lookup(cs, b, rs.take(k)) = Some(v) {
+    match cs {
+        CNil => absurd(h),
+        CCons(e, v0, sub, rest) => match hbe: cmp_u8(b, e) {
+            BEq => match rs {
+                Nil => match hv0: v0 {
+                    None => absurd(h),
+                    Some(x) => {
+                        let ep: (Pair(1, x) = Pair(n, v)) = Option::some_inj(Pair(1, x), Pair(n, v), h);
+                        let en: (n = 1) = sym(cong_fn(λ (p: Pair<Nat, V>) => p.fst, ep));
+                        let ev: (v = x) = sym(cong_fn(λ (p: Pair<Nat, V>) => p.snd, ep));
+                        let lk = child_lookup_eq(e, v0, sub, rest, b, Nil, hbe);
+                        Exists(0, And(en, And(Nat::le_refl(0), trans(lk, trans(hv0, sym(cong_fn(λ (z: V) => Some(z), ev)))))))
+                    },
+                },
+                Cons(b2, rs2) => match hrec: child_longest_prefix(sub, b2, rs2) {
+                    Some(p) => {
+                        let ⟨n2, v2⟩ = p;
+                        let ep: (Pair(Succ(n2), v2) = Pair(n, v)) = Option::some_inj(Pair(Succ(n2), v2), Pair(n, v), h);
+                        let en: (n = Succ(n2)) = sym(cong_fn(λ (q: Pair<Nat, V>) => q.fst, ep));
+                        let ev: (v = v2) = sym(cong_fn(λ (q: Pair<Nat, V>) => q.snd, ep));
+                        let ih = child_longest_prefix_sound(sub, b2, rs2, n2, v2, hrec);
+                        let k2 = ih.witness;
+                        let ⟨en2, hk2, hlk2⟩ = ih.proof;
+                        let lk = child_lookup_eq(e, v0, sub, rest, b, Cons(b2, rs2.take(k2)), hbe);
+                        Exists(Succ(k2), And(
+                            trans(en, Nat::cong_succ(en2)),
+                            And(omega(hk2), trans(lk, trans(hlk2, sym(cong_fn(λ (z: V) => Some(z), ev)))))))
+                    },
+                    None => match hv0: v0 {
+                        None => absurd(h),
+                        Some(x) => {
+                            let ep: (Pair(1, x) = Pair(n, v)) = Option::some_inj(Pair(1, x), Pair(n, v), h);
+                            let en: (n = 1) = sym(cong_fn(λ (q: Pair<Nat, V>) => q.fst, ep));
+                            let ev: (v = x) = sym(cong_fn(λ (q: Pair<Nat, V>) => q.snd, ep));
+                            let lk = child_lookup_eq(e, v0, sub, rest, b, Nil, hbe);
+                            Exists(0, And(en, And(omega(), trans(lk, trans(hv0, sym(cong_fn(λ (z: V) => Some(z), ev)))))))
+                        },
+                    },
+                },
+            },
+            BLt => absurd(h),
+            BGt => {
+                let ih = child_longest_prefix_sound(rest, b, rs, n, v, h);
+                let k = ih.witness;
+                let ⟨en, hk, hlk⟩ = ih.proof;
+                Exists(k, And(en, And(hk, trans(child_lookup_gt(e, v0, sub, rest, b, rs.take(k), hbe), hlk))))
+            },
+        },
+    }
+}
+
+theorem child_longest_prefix_none<V>(cs: ChildList<V>, b: u8, rs: List<u8>,
+    h: child_longest_prefix(cs, b, rs) = None, k: Nat, hk: k <= rs.len()):
+    child_lookup(cs, b, rs.take(k)) = None {
+    match cs {
+        CNil => refl,
+        CCons(e, v0, sub, rest) => match cmp_u8(b, e) {
+            BEq => match rs {
+                Nil => match v0 {
+                    None => refl,
+                    Some(_) => absurd(h),
+                },
+                Cons(b2, rs2) => match hrec: child_longest_prefix(sub, b2, rs2) {
+                    Some(_) => absurd(h),
+                    None => match v0 {
+                        None => match k {
+                            Zero => refl,
+                            Succ(k2) => child_longest_prefix_none(sub, b2, rs2, hrec, k2, omega(hk)),
+                        },
+                        Some(_) => absurd(h),
+                    },
+                },
+            },
+            BLt => refl,
+            BGt => child_longest_prefix_none(rest, b, rs, h, k, hk),
+        },
+    }
+}
+
+theorem child_longest_prefix_maximal<V>(cs: ChildList<V>, b: u8, rs: List<u8>, n: Nat, v: V,
+    h: child_longest_prefix(cs, b, rs) = Some(Pair(n, v)), k: Nat, hk: k <= rs.len(),
+    hs: (child_lookup(cs, b, rs.take(k))).IsSome()):
+    Succ(k) <= n {
+    match cs {
+        CNil => absurd(h),
+        CCons(e, v0, sub, rest) => match hbe: cmp_u8(b, e) {
+            BEq => match rs {
+                Nil => match v0 {
+                    None => absurd(h),
+                    Some(x) => {
+                        let ep: (Pair(1, x) = Pair(n, v)) = Option::some_inj(Pair(1, x), Pair(n, v), h);
+                        let en: (1 = n) = cong_fn(λ (q: Pair<Nat, V>) => q.fst, ep);
+                        omega(hk, en)
+                    },
+                },
+                Cons(b2, rs2) => match hrec: child_longest_prefix(sub, b2, rs2) {
+                    Some(p) => {
+                        let ⟨n2, v2⟩ = p;
+                        let ep: (Pair(Succ(n2), v2) = Pair(n, v)) = Option::some_inj(Pair(Succ(n2), v2), Pair(n, v), h);
+                        let en: (Succ(n2) = n) = cong_fn(λ (q: Pair<Nat, V>) => q.fst, ep);
+                        match k {
+                            Zero => omega(en),
+                            Succ(k2) => {
+                                let lk = child_lookup_eq(e, v0, sub, rest, b, Cons(b2, rs2.take(k2)), hbe);
+                                let hs2: (child_lookup(sub, b2, rs2.take(k2))).IsSome() =
+                                    (Option::is_some_iff_of_eq(child_lookup(CCons(e, v0, sub, rest), b, Cons(b2, rs2.take(k2))),
+                                        child_lookup(sub, b2, rs2.take(k2)), lk)).mp(hs);
+                                let ih = child_longest_prefix_maximal(sub, b2, rs2, n2, v2, hrec, k2, omega(hk), hs2);
+                                omega(ih, en)
+                            },
+                        }
+                    },
+                    None => match v0 {
+                        None => absurd(h),
+                        Some(x) => {
+                            let ep: (Pair(1, x) = Pair(n, v)) = Option::some_inj(Pair(1, x), Pair(n, v), h);
+                            let en: (1 = n) = cong_fn(λ (q: Pair<Nat, V>) => q.fst, ep);
+                            match k {
+                                Zero => omega(en),
+                                Succ(k2) => {
+                                    let lk = child_lookup_eq(e, Some(x), sub, rest, b, Cons(b2, rs2.take(k2)), hbe);
+                                    let hn = trans(lk, child_longest_prefix_none(sub, b2, rs2, hrec, k2, omega(hk)));
+                                    false_elim(Option::not_is_some_of_eq_none(
+                                        child_lookup(CCons(e, Some(x), sub, rest), b, Cons(b2, rs2.take(k2))), hn, hs))
+                                },
+                            }
+                        },
+                    },
+                },
+            },
+            BLt => absurd(h),
+            BGt => {
+                let lk = child_lookup_gt(e, v0, sub, rest, b, rs.take(k), hbe);
+                let hs2: (child_lookup(rest, b, rs.take(k))).IsSome() =
+                    (Option::is_some_iff_of_eq(child_lookup(CCons(e, v0, sub, rest), b, rs.take(k)),
+                        child_lookup(rest, b, rs.take(k)), lk)).mp(hs);
+                child_longest_prefix_maximal(rest, b, rs, n, v, h, k, hk, hs2)
+            },
+        },
+    }
+}
+
+theorem node_longest_prefix_sound<V>(t: ByteTrieNode<V>, s: List<u8>, n: Nat, v: V,
+    h: node_longest_prefix(t, s) = Some(Pair(n, v))):
+    n <= s.len() ∧ node_lookup(t, s.take(n)) = Some(v) {
+    match s {
+        Nil => match hval: t.val {
+            None => absurd(h),
+            Some(x) => {
+                let ep: (Pair(0, x) = Pair(n, v)) = Option::some_inj(Pair(0, x), Pair(n, v), h);
+                let en: (n = 0) = sym(cong_fn(λ (q: Pair<Nat, V>) => q.fst, ep));
+                let ev: (v = x) = sym(cong_fn(λ (q: Pair<Nat, V>) => q.snd, ep));
+                rewrite en;
+                And(Nat::le_refl(0), trans(hval, sym(cong_fn(λ (z: V) => Some(z), ev))))
+            },
+        },
+        Cons(b, rs) => match hrec: child_longest_prefix(t.children, b, rs) {
+            Some(p) => {
+                let ⟨n2, v2⟩ = p;
+                let ep: (Pair(n2, v2) = Pair(n, v)) = Option::some_inj(Pair(n2, v2), Pair(n, v), h);
+                let en: (n2 = n) = cong_fn(λ (q: Pair<Nat, V>) => q.fst, ep);
+                let ev: (v2 = v) = cong_fn(λ (q: Pair<Nat, V>) => q.snd, ep);
+                let hs = child_longest_prefix_sound(t.children, b, rs, n2, v2, hrec);
+                let k = hs.witness;
+                let ⟨en2, hk, hlk⟩ = hs.proof;
+                let en_sk: (n = Succ(k)) = trans(sym(en), en2);
+                rewrite en_sk;
+                And(omega(hk), trans(hlk, cong_fn(λ (z: V) => Some(z), ev)))
+            },
+            None => match hval: t.val {
+                None => absurd(h),
+                Some(x) => {
+                    let ep: (Pair(0, x) = Pair(n, v)) = Option::some_inj(Pair(0, x), Pair(n, v), h);
+                    let en: (n = 0) = sym(cong_fn(λ (q: Pair<Nat, V>) => q.fst, ep));
+                    let ev: (v = x) = sym(cong_fn(λ (q: Pair<Nat, V>) => q.snd, ep));
+                    rewrite en;
+                    And(omega(), trans(hval, sym(cong_fn(λ (z: V) => Some(z), ev))))
+                },
+            },
+        },
+    }
+}
+
+theorem node_longest_prefix_maximal<V>(t: ByteTrieNode<V>, s: List<u8>, n: Nat, v: V,
+    h: node_longest_prefix(t, s) = Some(Pair(n, v)), m: Nat, hm: m <= s.len(),
+    hs: (node_lookup(t, s.take(m))).IsSome()):
+    m <= n {
+    match s {
+        Nil => omega(hm),
+        Cons(b, rs) => match hrec: child_longest_prefix(t.children, b, rs) {
+            Some(p) => {
+                let ⟨n2, v2⟩ = p;
+                let ep: (Pair(n2, v2) = Pair(n, v)) = Option::some_inj(Pair(n2, v2), Pair(n, v), h);
+                let en: (n2 = n) = cong_fn(λ (q: Pair<Nat, V>) => q.fst, ep);
+                match m {
+                    Zero => omega(),
+                    Succ(k) => {
+                        let hmax = child_longest_prefix_maximal(t.children, b, rs, n2, v2, hrec, k, omega(hm), hs);
+                        omega(hmax, en)
+                    },
+                }
+            },
+            None => match m {
+                Zero => omega(),
+                Succ(k) => {
+                    let hn = child_longest_prefix_none(t.children, b, rs, hrec, k, omega(hm));
+                    false_elim(Option::not_is_some_of_eq_none(child_lookup(t.children, b, rs.take(k)), hn, hs))
+                },
+            },
+        },
+    }
+}
+
+theorem node_longest_prefix_none<V>(t: ByteTrieNode<V>, s: List<u8>,
+    h: node_longest_prefix(t, s) = None, m: Nat, hm: m <= s.len()):
+    ¬(node_lookup(t, s.take(m))).IsSome() {
+    match s {
+        Nil => match hval: t.val {
+            None => Option::not_is_some_of_eq_none(t.val, hval),
+            Some(_) => absurd(h),
+        },
+        Cons(b, rs) => match hrec: child_longest_prefix(t.children, b, rs) {
+            Some(_) => absurd(h),
+            None => match hval: t.val {
+                None => match m {
+                    Zero => Option::not_is_some_of_eq_none(t.val, hval),
+                    Succ(k) => Option::not_is_some_of_eq_none(
+                        child_lookup(t.children, b, rs.take(k)),
+                        child_longest_prefix_none(t.children, b, rs, hrec, k, omega(hm))),
+                },
+                Some(_) => absurd(h),
+            },
+        },
+    }
+}
+
+// Lockstep merge lookup proofs (`union_with`, `inter_with`, `diff`, `map`, `filter`).
+
+theorem child_lookup_union_with<V>(f: V → V → V, cs1, cs2: ChildList<V>,
+    v1: ChildValid(cs1), v2: ChildValid(cs2), b: u8, rk: List<u8>):
+    child_lookup(child_union_with(f, cs1, cs2), b, rk) =
+        opt_union_with(f, child_lookup(cs1, b, rk), child_lookup(cs2, b, rk))
+    decreases child_nodes(cs1) + child_nodes(cs2) {
+    rewrite child_union_with::unfold(f, cs1, cs2);
+    match cs1 {
+        CNil => refl,
+        CCons(e1, x1, sub1, rest1) => match cs2 {
+            CNil => sym(opt_union_with_none_r(f, child_lookup(CCons(e1, x1, sub1, rest1), b, rk))),
+            CCons(e2, x2, sub2, rest2) => {
+                let ⟨_, vs1, _, vr1⟩ = v1;
+                let ⟨_, vs2, _, vr2⟩ = v2;
+                match h12: cmp_u8(e1, e2) {
+                    BEq => {
+                        let eq12 = cmp_u8_eq(e1, e2, h12);
+                        match hb1: cmp_u8(b, e1) {
+                            BEq => {
+                                let hb2: (cmp_u8(b, e2) = BEq) = j(eq12, λ q _ => cmp_u8(b, q) = BEq, hb1);
+                                let r2 = child_lookup_eq(e2, x2, sub2, rest2, b, rk, hb2);
+                                let mid: ((match rk { Nil => opt_union_with(f, x1, x2), Cons(b2, rk2) => child_lookup(child_union_with(f, sub1, sub2), b2, rk2) }) =
+                                    opt_union_with(f,
+                                        match rk { Nil => x1, Cons(b2, rk2) => child_lookup(sub1, b2, rk2) },
+                                        match rk { Nil => x2, Cons(b2, rk2) => child_lookup(sub2, b2, rk2) })) =
+                                    match rk {
+                                        Nil => refl,
+                                        Cons(b2, rk2) => child_lookup_union_with(f, sub1, sub2, vs1, vs2, b2, rk2),
+                                    };
+                                trans(mid, cong_fn(λ c => opt_union_with(f, match rk { Nil => x1, Cons(b2, rk2) => child_lookup(sub1, b2, rk2) }, c), sym(r2)))
+                            },
+                            BLt => {
+                                let hb2: (cmp_u8(b, e2) = BLt) = j(eq12, λ q _ => cmp_u8(b, q) = BLt, hb1);
+                                sym(child_lookup_lt(e2, x2, sub2, rest2, b, rk, hb2))
+                            },
+                            BGt => {
+                                let hb2: (cmp_u8(b, e2) = BGt) = j(eq12, λ q _ => cmp_u8(b, q) = BGt, hb1);
+                                trans(child_lookup_union_with(f, rest1, rest2, vr1, vr2, b, rk),
+                                    cong_fn(λ c => opt_union_with(f, child_lookup(rest1, b, rk), c),
+                                        sym(child_lookup_gt(e2, x2, sub2, rest2, b, rk, hb2))))
+                            },
+                        }
+                    },
+                    BLt => {
+                        let hlt12 = cmp_u8_lt(e1, e2, h12);
+                        match hb1: cmp_u8(b, e1) {
+                            BEq => {
+                                let eqb1 = cmp_u8_eq(b, e1, hb1);
+                                let hb2 = cmp_u8_of_lt(b, e2, omega(hlt12, cong_fn(λ (w: u8) => w.toNat(), eqb1)));
+                                let r2 = child_lookup_lt(e2, x2, sub2, rest2, b, rk, hb2);
+                                trans(
+                                    sym(opt_union_with_none_r(f, match rk { Nil => x1, Cons(b2, rk2) => child_lookup(sub1, b2, rk2) })),
+                                    cong_fn(λ c => opt_union_with(f, match rk { Nil => x1, Cons(b2, rk2) => child_lookup(sub1, b2, rk2) }, c), sym(r2)))
+                            },
+                            BLt => {
+                                let hltb1 = cmp_u8_lt(b, e1, hb1);
+                                let hb2 = cmp_u8_of_lt(b, e2, omega(hltb1, hlt12));
+                                sym(child_lookup_lt(e2, x2, sub2, rest2, b, rk, hb2))
+                            },
+                            BGt => child_lookup_union_with(f, rest1, CCons(e2, x2, sub2, rest2), vr1, v2, b, rk),
+                        }
+                    },
+                    BGt => {
+                        let hgt12 = cmp_u8_gt(e1, e2, h12);
+                        match compare_u8(b, e2) {
+                            OrdEq(eqb2, hb2) => {
+                                let hb1 = cmp_u8_of_lt(b, e1, omega(hgt12, cong_fn(λ (w: u8) => w.toNat(), eqb2)));
+                                let lhs = child_lookup_eq(e2, x2, sub2, child_union_with(f, CCons(e1, x1, sub1, rest1), rest2), b, rk, hb2);
+                                let r2 = child_lookup_eq(e2, x2, sub2, rest2, b, rk, hb2);
+                                let r1 = child_lookup_lt(e1, x1, sub1, rest1, b, rk, hb1);
+                                trans(lhs, trans(sym(r2),
+                                    cong_fn(λ a => opt_union_with(f, a, child_lookup(CCons(e2, x2, sub2, rest2), b, rk)), sym(r1))))
+                            },
+                            OrdLt(hltb2, hb2) => {
+                                let hb1 = cmp_u8_of_lt(b, e1, omega(hltb2, hgt12));
+                                trans(
+                                    child_lookup_lt(e2, x2, sub2, child_union_with(f, CCons(e1, x1, sub1, rest1), rest2), b, rk, hb2),
+                                    cong_args(λ a c => opt_union_with(f, a, c),
+                                        sym(child_lookup_lt(e1, x1, sub1, rest1, b, rk, hb1)),
+                                        sym(child_lookup_lt(e2, x2, sub2, rest2, b, rk, hb2))))
+                            },
+                            OrdGt(_, hb2) => trans(
+                                child_lookup_gt(e2, x2, sub2, child_union_with(f, CCons(e1, x1, sub1, rest1), rest2), b, rk, hb2),
+                                trans(child_lookup_union_with(f, CCons(e1, x1, sub1, rest1), rest2, v1, vr2, b, rk),
+                                    cong_fn(λ c => opt_union_with(f, child_lookup(CCons(e1, x1, sub1, rest1), b, rk), c),
+                                        sym(child_lookup_gt(e2, x2, sub2, rest2, b, rk, hb2))))),
+                        }
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem child_lookup_inter_with<V, W, Z>(f: V → W → Z, cs1: ChildList<V>, cs2: ChildList<W>,
+    v1: ChildValid(cs1), v2: ChildValid(cs2), b: u8, rk: List<u8>):
+    child_lookup(child_inter_with(f, cs1, cs2), b, rk) =
+        opt_inter_with(f, child_lookup(cs1, b, rk), child_lookup(cs2, b, rk))
+    decreases child_nodes(cs1) + child_nodes(cs2) {
+    rewrite child_inter_with::unfold(f, cs1, cs2);
+    match cs1 {
+        CNil => refl,
+        CCons(e1, x1, sub1, rest1) => match cs2 {
+            CNil => sym(opt_inter_with_none_r(f, child_lookup(CCons(e1, x1, sub1, rest1), b, rk))),
+            CCons(e2, x2, sub2, rest2) => {
+                let ⟨_, vs1, hr1, vr1⟩ = v1;
+                let ⟨_, vs2, hr2, vr2⟩ = v2;
+                match h12: cmp_u8(e1, e2) {
+                    BEq => {
+                        let eq12 = cmp_u8_eq(e1, e2, h12);
+                        let hr2_e1: ChildAbove(e1, rest2) = j(sym(eq12), λ q _ => ChildAbove(q, rest2), hr2);
+                        let hab = child_inter_with_above(f, e1, rest1, rest2, vr1, vr2, hr1, hr2_e1);
+                        let hmk = child_lookup_mk_child(e1, opt_inter_with(f, x1, x2),
+                            child_inter_with(f, sub1, sub2), child_inter_with(f, rest1, rest2), hab, b, rk);
+                        match compare_u8(b, e1) {
+                            OrdEq(_, hb1) => {
+                                let hb2: (cmp_u8(b, e2) = BEq) = j(eq12, λ q _ => cmp_u8(b, q) = BEq, hb1);
+                                let lhs = trans(hmk, child_lookup_eq(e1, opt_inter_with(f, x1, x2),
+                                    child_inter_with(f, sub1, sub2), child_inter_with(f, rest1, rest2), b, rk, hb1));
+                                let r1 = child_lookup_eq(e1, x1, sub1, rest1, b, rk, hb1);
+                                let r2 = child_lookup_eq(e2, x2, sub2, rest2, b, rk, hb2);
+                                let mid: ((match rk { Nil => opt_inter_with(f, x1, x2), Cons(b2, rk2) => child_lookup(child_inter_with(f, sub1, sub2), b2, rk2) }) =
+                                    opt_inter_with(f,
+                                        match rk { Nil => x1, Cons(b2, rk2) => child_lookup(sub1, b2, rk2) },
+                                        match rk { Nil => x2, Cons(b2, rk2) => child_lookup(sub2, b2, rk2) })) =
+                                    match rk {
+                                        Nil => refl,
+                                        Cons(b2, rk2) => child_lookup_inter_with(f, sub1, sub2, vs1, vs2, b2, rk2),
+                                    };
+                                trans(lhs, trans(mid, cong_args(λ a c => opt_inter_with(f, a, c), sym(r1), sym(r2))))
+                            },
+                            OrdLt(_, hb1) => {
+                                let hb2: (cmp_u8(b, e2) = BLt) = j(eq12, λ q _ => cmp_u8(b, q) = BLt, hb1);
+                                trans(
+                                    trans(hmk, child_lookup_lt(e1, opt_inter_with(f, x1, x2),
+                                        child_inter_with(f, sub1, sub2), child_inter_with(f, rest1, rest2), b, rk, hb1)),
+                                    cong_args(λ a c => opt_inter_with(f, a, c),
+                                        sym(child_lookup_lt(e1, x1, sub1, rest1, b, rk, hb1)),
+                                        sym(child_lookup_lt(e2, x2, sub2, rest2, b, rk, hb2))))
+                            },
+                            OrdGt(_, hb1) => {
+                                let hb2: (cmp_u8(b, e2) = BGt) = j(eq12, λ q _ => cmp_u8(b, q) = BGt, hb1);
+                                trans(
+                                    trans(hmk, child_lookup_gt(e1, opt_inter_with(f, x1, x2),
+                                        child_inter_with(f, sub1, sub2), child_inter_with(f, rest1, rest2), b, rk, hb1)),
+                                    trans(child_lookup_inter_with(f, rest1, rest2, vr1, vr2, b, rk),
+                                        cong_args(λ a c => opt_inter_with(f, a, c),
+                                            sym(child_lookup_gt(e1, x1, sub1, rest1, b, rk, hb1)),
+                                            sym(child_lookup_gt(e2, x2, sub2, rest2, b, rk, hb2)))))
+                            },
+                        }
+                    },
+                    BLt => {
+                        let hlt12 = cmp_u8_lt(e1, e2, h12);
+                        let ih = child_lookup_inter_with(f, rest1, CCons(e2, x2, sub2, rest2), vr1, v2, b, rk);
+                        match compare_u8(b, e1) {
+                            OrdEq(eqb1, _) => {
+                                let hb2 = cmp_u8_of_lt(b, e2, omega(hlt12, cong_fn(λ (w: u8) => w.toNat(), eqb1)));
+                                let hl1 = child_lookup_above_none(e1, b, rk, rest1,
+                                    omega(cong_fn(λ (w: u8) => w.toNat(), eqb1)), hr1);
+                                let r2 = child_lookup_lt(e2, x2, sub2, rest2, b, rk, hb2);
+                                trans(ih, trans(
+                                    cong_fn(λ a => opt_inter_with(f, a, child_lookup(CCons(e2, x2, sub2, rest2), b, rk)), hl1),
+                                    trans(
+                                        sym(opt_inter_with_none_r(f, child_lookup(CCons(e1, x1, sub1, rest1), b, rk))),
+                                        cong_fn(λ c => opt_inter_with(f, child_lookup(CCons(e1, x1, sub1, rest1), b, rk), c), sym(r2)))))
+                            },
+                            OrdLt(hltb1, hb1) => {
+                                let hl1 = child_lookup_above_none(e1, b, rk, rest1, omega(hltb1), hr1);
+                                let r1 = child_lookup_lt(e1, x1, sub1, rest1, b, rk, hb1);
+                                trans(ih, cong_fn(λ a => opt_inter_with(f, a, child_lookup(CCons(e2, x2, sub2, rest2), b, rk)),
+                                    trans(hl1, sym(r1))))
+                            },
+                            OrdGt(_, hb1) => trans(ih, cong_fn(λ a => opt_inter_with(f, a, child_lookup(CCons(e2, x2, sub2, rest2), b, rk)),
+                                sym(child_lookup_gt(e1, x1, sub1, rest1, b, rk, hb1)))),
+                        }
+                    },
+                    BGt => {
+                        let hgt12 = cmp_u8_gt(e1, e2, h12);
+                        let ih = child_lookup_inter_with(f, CCons(e1, x1, sub1, rest1), rest2, v1, vr2, b, rk);
+                        match hb2: cmp_u8(b, e2) {
+                            BEq => {
+                                let eqb2 = cmp_u8_eq(b, e2, hb2);
+                                let hb1 = cmp_u8_of_lt(b, e1, omega(hgt12, cong_fn(λ (w: u8) => w.toNat(), eqb2)));
+                                let r1 = child_lookup_lt(e1, x1, sub1, rest1, b, rk, hb1);
+                                trans(ih, trans(
+                                    cong_fn(λ a => opt_inter_with(f, a, child_lookup(rest2, b, rk)), r1),
+                                    cong_fn(λ a => opt_inter_with(f, a, child_lookup(CCons(e2, x2, sub2, rest2), b, rk)), sym(r1))))
+                            },
+                            BLt => {
+                                let hltb2 = cmp_u8_lt(b, e2, hb2);
+                                let hb1 = cmp_u8_of_lt(b, e1, omega(hltb2, hgt12));
+                                let r1 = child_lookup_lt(e1, x1, sub1, rest1, b, rk, hb1);
+                                trans(ih, trans(
+                                    cong_fn(λ a => opt_inter_with(f, a, child_lookup(rest2, b, rk)), r1),
+                                    cong_fn(λ a => opt_inter_with(f, a, child_lookup(CCons(e2, x2, sub2, rest2), b, rk)), sym(r1))))
+                            },
+                            BGt => trans(ih, cong_fn(λ c => opt_inter_with(f, child_lookup(CCons(e1, x1, sub1, rest1), b, rk), c),
+                                sym(child_lookup_gt(e2, x2, sub2, rest2, b, rk, hb2)))),
+                        }
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem child_lookup_diff<V, W>(cs1: ChildList<V>, cs2: ChildList<W>,
+    v1: ChildValid(cs1), v2: ChildValid(cs2), b: u8, rk: List<u8>):
+    child_lookup(child_diff(cs1, cs2), b, rk) =
+        opt_diff(child_lookup(cs1, b, rk), child_lookup(cs2, b, rk))
+    decreases child_nodes(cs1) + child_nodes(cs2) {
+    rewrite child_diff::unfold(cs1, cs2);
+    match cs1 {
+        CNil => refl,
+        CCons(e1, x1, sub1, rest1) => match cs2 {
+            CNil => sym(opt_diff_none_r<V, W>(child_lookup(CCons(e1, x1, sub1, rest1), b, rk))),
+            CCons(e2, x2, sub2, rest2) => {
+                let ⟨_, vs1, hr1, vr1⟩ = v1;
+                let ⟨_, vs2, _, vr2⟩ = v2;
+                match h12: cmp_u8(e1, e2) {
+                    BEq => {
+                        let eq12 = cmp_u8_eq(e1, e2, h12);
+                        let hab = child_diff_above(e1, rest1, rest2, vr1, vr2, hr1);
+                        let hmk = child_lookup_mk_child(e1, opt_diff(x1, x2),
+                            child_diff(sub1, sub2), child_diff(rest1, rest2), hab, b, rk);
+                        match compare_u8(b, e1) {
+                            OrdEq(_, hb1) => {
+                                let hb2: (cmp_u8(b, e2) = BEq) = j(eq12, λ q _ => cmp_u8(b, q) = BEq, hb1);
+                                let lhs = trans(hmk, child_lookup_eq(e1, opt_diff(x1, x2),
+                                    child_diff(sub1, sub2), child_diff(rest1, rest2), b, rk, hb1));
+                                let r1 = child_lookup_eq(e1, x1, sub1, rest1, b, rk, hb1);
+                                let r2 = child_lookup_eq(e2, x2, sub2, rest2, b, rk, hb2);
+                                let mid: ((match rk { Nil => opt_diff(x1, x2), Cons(b2, rk2) => child_lookup(child_diff(sub1, sub2), b2, rk2) }) =
+                                    opt_diff(
+                                        match rk { Nil => x1, Cons(b2, rk2) => child_lookup(sub1, b2, rk2) },
+                                        match rk { Nil => x2, Cons(b2, rk2) => child_lookup(sub2, b2, rk2) })) =
+                                    match rk {
+                                        Nil => refl,
+                                        Cons(b2, rk2) => child_lookup_diff(sub1, sub2, vs1, vs2, b2, rk2),
+                                    };
+                                trans(lhs, trans(mid, cong_args(opt_diff<V, W>, sym(r1), sym(r2))))
+                            },
+                            OrdLt(_, hb1) => {
+                                let hb2: (cmp_u8(b, e2) = BLt) = j(eq12, λ q _ => cmp_u8(b, q) = BLt, hb1);
+                                trans(
+                                    trans(hmk, child_lookup_lt(e1, opt_diff(x1, x2),
+                                        child_diff(sub1, sub2), child_diff(rest1, rest2), b, rk, hb1)),
+                                    cong_args(opt_diff<V, W>,
+                                        sym(child_lookup_lt(e1, x1, sub1, rest1, b, rk, hb1)),
+                                        sym(child_lookup_lt(e2, x2, sub2, rest2, b, rk, hb2))))
+                            },
+                            OrdGt(_, hb1) => {
+                                let hb2: (cmp_u8(b, e2) = BGt) = j(eq12, λ q _ => cmp_u8(b, q) = BGt, hb1);
+                                trans(
+                                    trans(hmk, child_lookup_gt(e1, opt_diff(x1, x2),
+                                        child_diff(sub1, sub2), child_diff(rest1, rest2), b, rk, hb1)),
+                                    trans(child_lookup_diff(rest1, rest2, vr1, vr2, b, rk),
+                                        cong_args(opt_diff<V, W>,
+                                            sym(child_lookup_gt(e1, x1, sub1, rest1, b, rk, hb1)),
+                                            sym(child_lookup_gt(e2, x2, sub2, rest2, b, rk, hb2)))))
+                            },
+                        }
+                    },
+                    BLt => {
+                        let hlt12 = cmp_u8_lt(e1, e2, h12);
+                        match compare_u8(b, e1) {
+                            OrdEq(eqb1, hb1) => {
+                                let hb2 = cmp_u8_of_lt(b, e2, omega(hlt12, cong_fn(λ (w: u8) => w.toNat(), eqb1)));
+                                let lhs = child_lookup_eq(e1, x1, sub1, child_diff(rest1, CCons(e2, x2, sub2, rest2)), b, rk, hb1);
+                                let r1 = child_lookup_eq(e1, x1, sub1, rest1, b, rk, hb1);
+                                let r2 = child_lookup_lt(e2, x2, sub2, rest2, b, rk, hb2);
+                                trans(lhs, trans(sym(r1), trans(
+                                    sym(opt_diff_none_r<V, W>(child_lookup(CCons(e1, x1, sub1, rest1), b, rk))),
+                                    cong_fn(λ c => opt_diff(child_lookup(CCons(e1, x1, sub1, rest1), b, rk), c), sym(r2)))))
+                            },
+                            OrdLt(_, hb1) => trans(
+                                child_lookup_lt(e1, x1, sub1, child_diff(rest1, CCons(e2, x2, sub2, rest2)), b, rk, hb1),
+                                cong_fn(λ a => opt_diff(a, child_lookup(CCons(e2, x2, sub2, rest2), b, rk)),
+                                    sym(child_lookup_lt(e1, x1, sub1, rest1, b, rk, hb1)))),
+                            OrdGt(_, hb1) => trans(
+                                child_lookup_gt(e1, x1, sub1, child_diff(rest1, CCons(e2, x2, sub2, rest2)), b, rk, hb1),
+                                trans(child_lookup_diff(rest1, CCons(e2, x2, sub2, rest2), vr1, v2, b, rk),
+                                    cong_fn(λ a => opt_diff(a, child_lookup(CCons(e2, x2, sub2, rest2), b, rk)),
+                                        sym(child_lookup_gt(e1, x1, sub1, rest1, b, rk, hb1))))),
+                        }
+                    },
+                    BGt => {
+                        let hgt12 = cmp_u8_gt(e1, e2, h12);
+                        let ih = child_lookup_diff(CCons(e1, x1, sub1, rest1), rest2, v1, vr2, b, rk);
+                        match hb2: cmp_u8(b, e2) {
+                            BEq => {
+                                let eqb2 = cmp_u8_eq(b, e2, hb2);
+                                let hb1 = cmp_u8_of_lt(b, e1, omega(hgt12, cong_fn(λ (w: u8) => w.toNat(), eqb2)));
+                                let r1 = child_lookup_lt(e1, x1, sub1, rest1, b, rk, hb1);
+                                trans(ih, trans(
+                                    cong_fn(λ a => opt_diff(a, child_lookup(rest2, b, rk)), r1),
+                                    cong_fn(λ a => opt_diff(a, child_lookup(CCons(e2, x2, sub2, rest2), b, rk)), sym(r1))))
+                            },
+                            BLt => {
+                                let hltb2 = cmp_u8_lt(b, e2, hb2);
+                                let hb1 = cmp_u8_of_lt(b, e1, omega(hltb2, hgt12));
+                                let r1 = child_lookup_lt(e1, x1, sub1, rest1, b, rk, hb1);
+                                trans(ih, trans(
+                                    cong_fn(λ a => opt_diff(a, child_lookup(rest2, b, rk)), r1),
+                                    cong_fn(λ a => opt_diff(a, child_lookup(CCons(e2, x2, sub2, rest2), b, rk)), sym(r1))))
+                            },
+                            BGt => trans(ih, cong_fn(λ c => opt_diff(child_lookup(CCons(e1, x1, sub1, rest1), b, rk), c),
+                                sym(child_lookup_gt(e2, x2, sub2, rest2, b, rk, hb2)))),
+                        }
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem child_lookup_map<V, W>(f: V → W, cs: ChildList<V>, b: u8, rk: List<u8>):
+    child_lookup(child_map(f, cs), b, rk) = (child_lookup(cs, b, rk)).map(f) {
+    match cs {
+        CNil => refl,
+        CCons(e, _, sub, rest) => match cmp_u8(b, e) {
+            BEq => match rk {
+                Nil => refl,
+                Cons(b2, rk2) => child_lookup_map(f, sub, b2, rk2),
+            },
+            BLt => refl,
+            BGt => child_lookup_map(f, rest, b, rk),
+        },
+    }
+}
+
+theorem node_lookup_map<V, W>(f: V → W, n: ByteTrieNode<V>, k: List<u8>):
+    node_lookup(node_map(f, n), k) = (node_lookup(n, k)).map(f) {
+    match k {
+        Nil => refl,
+        Cons(b, rk) => child_lookup_map(f, n.children, b, rk),
+    }
+}
+
+theorem child_lookup_filter<V>(pred: List<u8> → V → Bool, pref: List<u8>, cs: ChildList<V>,
+    vc: ChildValid(cs), b: u8, rk: List<u8>):
+    child_lookup(child_filter(pred, pref, cs), b, rk) =
+        opt_filter(pred, pref ++ Cons(b, rk), child_lookup(cs, b, rk)) {
+    match cs {
+        CNil => refl,
+        CCons(e, v, sub, rest) => {
+            let ⟨_, vs, hr, vr⟩ = vc;
+            let k = pref ++ [e];
+            let hab = child_filter_above(pred, e, pref, rest, vr, hr);
+            let hmk = child_lookup_mk_child(e, opt_filter(pred, k, v),
+                child_filter(pred, k, sub), child_filter(pred, pref, rest), hab, b, rk);
+            match hbe: cmp_u8(b, e) {
+                BEq => {
+                    let eq_be = cmp_u8_eq(b, e, hbe);
+                    let lhs = trans(hmk, child_lookup_eq(e, opt_filter(pred, k, v),
+                        child_filter(pred, k, sub), child_filter(pred, pref, rest), b, rk, hbe));
+                    let mid: ((match rk { Nil => opt_filter(pred, k, v), Cons(b2, rk2) => child_lookup(child_filter(pred, k, sub), b2, rk2) }) =
+                        opt_filter(pred, pref ++ Cons(b, rk), match rk { Nil => v, Cons(b2, rk2) => child_lookup(sub, b2, rk2) })) =
+                        match rk {
+                            Nil => cong_fn(λ q => opt_filter(pred, pref ++ [q], v), sym(eq_be)),
+                            Cons(b2, rk2) => {
+                                let ih = child_lookup_filter(pred, k, sub, vs, b2, rk2);
+                                let ha: (k ++ Cons(b2, rk2) = pref ++ Cons(b, Cons(b2, rk2))) =
+                                    trans(pref.append_assoc([e], Cons(b2, rk2)),
+                                        cong_fn(λ q => pref ++ Cons(q, Cons(b2, rk2)), sym(eq_be)));
+                                trans(ih, cong_fn(λ q => opt_filter(pred, q, child_lookup(sub, b2, rk2)), ha))
+                            },
+                        };
+                    trans(lhs, mid)
+                },
+                BLt => trans(hmk, child_lookup_lt(e, opt_filter(pred, k, v),
+                    child_filter(pred, k, sub), child_filter(pred, pref, rest), b, rk, hbe)),
+                BGt => trans(
+                    trans(hmk, child_lookup_gt(e, opt_filter(pred, k, v),
+                        child_filter(pred, k, sub), child_filter(pred, pref, rest), b, rk, hbe)),
+                    child_lookup_filter(pred, pref, rest, vr, b, rk)),
+            }
+        },
+    }
+}
+
+theorem node_lookup_filter<V>(pred: List<u8> → V → Bool, n: ByteTrieNode<V>, vn: TrieValid(n), k: List<u8>):
+    node_lookup(node_filter(pred, n), k) = opt_filter(pred, k, node_lookup(n, k)) {
+    match k {
+        Nil => refl,
+        Cons(b, rk) => child_lookup_filter(pred, Nil, n.children, vn, b, rk),
+    }
+}
+
+// ===========================================================================
+// 6. `to_list` length, membership, lexicographic order, and `size = 0` laws
+
+theorem opt_entry_len<V>(k: List<u8>, v: Option<V>): (opt_entry(k, v)).len() = opt_count(v) {
+    match v {
+        None => refl,
+        Some(_) => refl,
+    }
+}
+
+theorem child_to_list_len<V>(pref: List<u8>, cs: ChildList<V>):
+    (child_to_list(pref, cs)).len() = child_size(cs) {
+    match cs {
+        CNil => refl,
+        CCons(e, v, sub, rest) => {
+            let k = pref ++ [e];
+            let l1 = (opt_entry(k, v)).len_append(child_to_list(k, sub) ++ child_to_list(pref, rest));
+            let l2 = (child_to_list(k, sub)).len_append(child_to_list(pref, rest));
+            let l0 = opt_entry_len(k, v);
+            let ih1 = child_to_list_len(k, sub);
+            let ih2 = child_to_list_len(pref, rest);
+            trans(l1, omega(l2, l0, ih1, ih2))
+        },
+    }
+}
+
+theorem node_to_list_len<V>(n: ByteTrieNode<V>):
+    (node_to_list(n)).len() = node_size(n) {
+    let l1 = (opt_entry(Nil, n.val)).len_append(child_to_list(Nil, n.children));
+    let l0 = opt_entry_len(Nil, n.val);
+    let lc = child_to_list_len(Nil, n.children);
+    trans(l1, cong_args(λ a b => a + b, l0, lc))
+}
+
+theorem child_size_pos_of_non_nil<V>(sub: ChildList<V>, ne: NodeNonEmpty(None<V>, sub), vs: ChildValid(sub)):
+    0 < child_size(sub) {
+    match sub {
+        CNil => false_elim(ne),
+        CCons(e2, v2, sub2, rest2) => {
+            let ⟨ne2, vs2, _, _⟩ = vs;
+            match hv2: v2 {
+                Some(x2) => {
+                    let hsz: (child_size(CCons(e2, Some(x2), sub2, rest2)) = 1 + child_size(sub2) + child_size(rest2)) = refl;
+                    omega(hsz)
+                },
+                None => {
+                    let ne_s2: NodeNonEmpty(None<V>, sub2) = j(hv2, λ u _ => NodeNonEmpty(u, sub2), ne2);
+                    let ih = child_size_pos_of_non_nil(sub2, ne_s2, vs2);
+                    let hsz: (child_size(CCons(e2, None<V>, sub2, rest2)) = 0 + child_size(sub2) + child_size(rest2)) = refl;
+                    omega(ih, hsz)
+                },
+            }
+        },
+    }
+}
+
+theorem child_size_zero_eq_nil<V>(cs: ChildList<V>, vc: ChildValid(cs), hz: child_size(cs) = 0):
+    cs = CNil {
+    match cs {
+        CNil => refl,
+        CCons(e, v, sub, rest) => {
+            let hp = child_size_pos_of_non_nil(CCons(e, v, sub, rest), trivial, vc);
+            false_elim(omega(hp, hz))
+        },
+    }
+}
+
+theorem mem_opt_entry_iff<V>(k0, k: List<u8>, v: Option<V>, w: V):
+    list::Mem(Pair(k, w), opt_entry(k0, v)) ↔ (k = k0 ∧ v = Some(w)) {
+    match v {
+        None => Iff(mp := λ f => false_elim(f), mpr := λ p => absurd(p.right)),
+        Some(x) => Iff(
+            mp := λ m => match m {
+                Inl(eq) => And(cong_fn(λ (q: Pair<List<u8>, V>) => q.fst, eq),
+                    cong_fn(λ (z: V) => Some(z), sym(cong_fn(λ (q: Pair<List<u8>, V>) => q.snd, eq)))),
+                Inr(f) => false_elim(f),
+            },
+            mpr := λ p => {
+                let ⟨ek, ev⟩ = p;
+                let ex: (x = w) = Option::some_inj(x, w, ev);
+                rewrite ek, ex;
+                Inl(refl)
+            }),
+    }
+}
+
+theorem mem_child_to_list_iff<V>(pref: List<u8>, cs: ChildList<V>, vc: ChildValid(cs),
+    k: List<u8>, w: V):
+    list::Mem(Pair(k, w), child_to_list(pref, cs)) ↔
+        (∃ b: u8, ∃ rk: List<u8>, k = pref ++ Cons(b, rk) ∧ child_lookup(cs, b, rk) = Some(w)) {
+    match cs {
+        CNil => Iff(
+            mp := λ f => false_elim(f),
+            mpr := λ ex => absurd(ex.proof.proof.right)),
+        CCons(e, v, sub, rest) => {
+            let ⟨_, vs, hr, vr⟩ = vc;
+            let ke = pref ++ [e];
+            Iff(
+                mp := λ hm => match ((opt_entry(ke, v)).mem_append_iff(child_to_list(ke, sub) ++ child_to_list(pref, rest), Pair(k, w))).mp(hm) {
+                    Inl(m0) => {
+                        let ⟨ek, ev⟩ = (mem_opt_entry_iff(ke, k, v, w)).mp(m0);
+                        Exists(e, Exists(Nil, And(ek,
+                            trans(child_lookup_eq(e, v, sub, rest, e, Nil, cmp_u8_self(e)), ev))))
+                    },
+                    Inr(m12) => match ((child_to_list(ke, sub)).mem_append_iff(child_to_list(pref, rest), Pair(k, w))).mp(m12) {
+                        Inl(m1) => {
+                            let ex = (mem_child_to_list_iff(ke, sub, vs, k, w)).mp(m1);
+                            let b2 = ex.witness;
+                            let rk2 = ex.proof.witness;
+                            let ⟨ek, hlk⟩ = ex.proof.proof;
+                            let ek2: (k = pref ++ Cons(e, Cons(b2, rk2))) =
+                                trans(ek, pref.append_assoc([e], Cons(b2, rk2)));
+                            Exists(e, Exists(Cons(b2, rk2), And(ek2,
+                                trans(child_lookup_eq(e, v, sub, rest, e, Cons(b2, rk2), cmp_u8_self(e)), hlk))))
+                        },
+                        Inr(m2) => {
+                            let ex = (mem_child_to_list_iff(pref, rest, vr, k, w)).mp(m2);
+                            let b2 = ex.witness;
+                            let rk2 = ex.proof.witness;
+                            let ⟨ek, hlk⟩ = ex.proof.proof;
+                            let hgt: (e.toNat() < b2.toNat()) = match Nat::le_dec(b2.toNat(), e.toNat()) {
+                                Inl(hle) => absurd(trans(sym(child_lookup_above_none(e, b2, rk2, rest, hle, hr)), hlk)),
+                                Inr(hnot) => omega(hnot),
+                            };
+                            Exists(b2, Exists(rk2, And(ek,
+                                trans(child_lookup_gt(e, v, sub, rest, b2, rk2, cmp_u8_of_gt(b2, e, hgt)), hlk))))
+                        },
+                    },
+                },
+                mpr := λ ex => {
+                    let b = ex.witness;
+                    let rk = ex.proof.witness;
+                    let ⟨ek, hlk⟩ = ex.proof.proof;
+                    match hbe: cmp_u8(b, e) {
+                        BEq => {
+                            let eq_be = cmp_u8_eq(b, e, hbe);
+                            match rk {
+                                Nil => {
+                                    let hlk2: (v = Some(w)) = trans(sym(child_lookup_eq(e, v, sub, rest, b, Nil, hbe)), hlk);
+                                    let ek2: (k = ke) = trans(ek, cong_fn(λ q => pref ++ [q], eq_be));
+                                    (opt_entry(ke, v)).mem_append_l(
+                                        child_to_list(ke, sub) ++ child_to_list(pref, rest),
+                                        Pair(k, w),
+                                        (mem_opt_entry_iff(ke, k, v, w)).mpr(And(ek2, hlk2)))
+                                },
+                                Cons(b2, rk2) => {
+                                    let hlk2: (child_lookup(sub, b2, rk2) = Some(w)) =
+                                        trans(sym(child_lookup_eq(e, v, sub, rest, b, Cons(b2, rk2), hbe)), hlk);
+                                    let ek2: (k = ke ++ Cons(b2, rk2)) =
+                                        trans(trans(ek, cong_fn(λ q => pref ++ Cons(q, Cons(b2, rk2)), eq_be)),
+                                            sym(pref.append_assoc([e], Cons(b2, rk2))));
+                                    let m1 = (mem_child_to_list_iff(ke, sub, vs, k, w)).mpr(Exists(b2, Exists(rk2, And(ek2, hlk2))));
+                                    (opt_entry(ke, v)).mem_append_r(
+                                        child_to_list(ke, sub) ++ child_to_list(pref, rest),
+                                        Pair(k, w),
+                                        (child_to_list(ke, sub)).mem_append_l(child_to_list(pref, rest), Pair(k, w), m1))
+                                },
+                            }
+                        },
+                        BLt => absurd(trans(sym(child_lookup_lt(e, v, sub, rest, b, rk, hbe)), hlk)),
+                        BGt => {
+                            let hlk2: (child_lookup(rest, b, rk) = Some(w)) =
+                                trans(sym(child_lookup_gt(e, v, sub, rest, b, rk, hbe)), hlk);
+                            let m2 = (mem_child_to_list_iff(pref, rest, vr, k, w)).mpr(Exists(b, Exists(rk, And(ek, hlk2))));
+                            (opt_entry(ke, v)).mem_append_r(
+                                child_to_list(ke, sub) ++ child_to_list(pref, rest),
+                                Pair(k, w),
+                                (child_to_list(ke, sub)).mem_append_r(child_to_list(pref, rest), Pair(k, w), m2))
+                        },
+                    }
+                })
+        },
+    }
+}
+
+theorem mem_node_to_list_iff<V>(n: ByteTrieNode<V>, vn: TrieValid(n), k: List<u8>, w: V):
+    list::Mem(Pair(k, w), node_to_list(n)) ↔ node_lookup(n, k) = Some(w) {
+    Iff(
+        mp := λ hm => match ((opt_entry(Nil, n.val)).mem_append_iff(child_to_list(Nil, n.children), Pair(k, w))).mp(hm) {
+            Inl(m0) => {
+                let ⟨ek, ev⟩ = (mem_opt_entry_iff(Nil, k, n.val, w)).mp(m0);
+                rewrite ek;
+                ev
+            },
+            Inr(m1) => {
+                let ex = (mem_child_to_list_iff(Nil, n.children, vn, k, w)).mp(m1);
+                let b = ex.witness;
+                let rk = ex.proof.witness;
+                let ⟨ek, hlk⟩ = ex.proof.proof;
+                rewrite ek;
+                hlk
+            },
+        },
+        mpr := λ hlk => match k {
+            Nil => (opt_entry(Nil, n.val)).mem_append_l(
+                child_to_list(Nil, n.children), Pair(Nil, w),
+                (mem_opt_entry_iff(Nil, Nil, n.val, w)).mpr(And(refl, hlk))),
+            Cons(b, rk) => (opt_entry(Nil, n.val)).mem_append_r(
+                child_to_list(Nil, n.children), Pair(Cons(b, rk), w),
+                (mem_child_to_list_iff(Nil, n.children, vn, Cons(b, rk), w)).mpr(
+                    Exists(b, Exists(rk, And(refl, hlk))))),
+        })
+}
+
+theorem child_to_list_sorted<V>(pref: List<u8>, cs: ChildList<V>, vc: ChildValid(cs)):
+    StrictlySortedByteKeys(child_to_list(pref, cs)) {
+    match cs {
+        CNil => trivial,
+        CCons(e, v, sub, rest) => {
+            let ⟨_, vs, hr, vr⟩ = vc;
+            let ke = pref ++ [e];
+            let s_sub = child_to_list_sorted(ke, sub, vs);
+            let s_rest = child_to_list_sorted(pref, rest, vr);
+            let s_sr: StrictlySortedByteKeys(child_to_list(ke, sub) ++ child_to_list(pref, rest)) =
+                strictly_sorted_append(child_to_list(ke, sub), child_to_list(pref, rest), s_sub, s_rest,
+                    λ p q hp hq => {
+                        let ex1 = (mem_child_to_list_iff(ke, sub, vs, p.fst, p.snd)).mp(hp);
+                        let b1 = ex1.witness;
+                        let rk1 = ex1.proof.witness;
+                        let ⟨ep1, _⟩ = ex1.proof.proof;
+                        let ep: (p.fst = pref ++ Cons(e, Cons(b1, rk1))) =
+                            trans(ep1, pref.append_assoc([e], Cons(b1, rk1)));
+                        let ex2 = (mem_child_to_list_iff(pref, rest, vr, q.fst, q.snd)).mp(hq);
+                        let b2 = ex2.witness;
+                        let rk2 = ex2.proof.witness;
+                        let ⟨eq2, hlk2⟩ = ex2.proof.proof;
+                        let hlt: (e.toNat() < b2.toNat()) = match Nat::le_dec(b2.toNat(), e.toNat()) {
+                            Inl(hle) => absurd(trans(sym(child_lookup_above_none(e, b2, rk2, rest, hle, hr)), hlk2)),
+                            Inr(hnot) => omega(hnot),
+                        };
+                        rewrite ep, eq2;
+                        bytes_lt_prefix_byte(pref, e, b2, Cons(b1, rk1), rk2, hlt)
+                    });
+            let s_opt: StrictlySortedByteKeys(opt_entry(ke, v)) = match v {
+                None => trivial,
+                Some(_) => And(λ _ f => false_elim(f), trivial),
+            };
+            strictly_sorted_append(opt_entry(ke, v), child_to_list(ke, sub) ++ child_to_list(pref, rest),
+                s_opt, s_sr,
+                λ p q hp hq => {
+                    let ⟨ep, _⟩ = (mem_opt_entry_iff(ke, p.fst, v, p.snd)).mp(hp);
+                    match ((child_to_list(ke, sub)).mem_append_iff(child_to_list(pref, rest), q)).mp(hq) {
+                        Inl(m1) => {
+                            let ex1 = (mem_child_to_list_iff(ke, sub, vs, q.fst, q.snd)).mp(m1);
+                            let b1 = ex1.witness;
+                            let rk1 = ex1.proof.witness;
+                            let ⟨eq1, _⟩ = ex1.proof.proof;
+                            rewrite ep, eq1;
+                            bytes_lt_prefix_proper(ke, b1, rk1)
+                        },
+                        Inr(m2) => {
+                            let ex2 = (mem_child_to_list_iff(pref, rest, vr, q.fst, q.snd)).mp(m2);
+                            let b2 = ex2.witness;
+                            let rk2 = ex2.proof.witness;
+                            let ⟨eq2, hlk2⟩ = ex2.proof.proof;
+                            let hlt: (e.toNat() < b2.toNat()) = match Nat::le_dec(b2.toNat(), e.toNat()) {
+                                Inl(hle) => absurd(trans(sym(child_lookup_above_none(e, b2, rk2, rest, hle, hr)), hlk2)),
+                                Inr(hnot) => omega(hnot),
+                            };
+                            rewrite ep, eq2;
+                            bytes_lt_prefix_byte(pref, e, b2, Nil, rk2, hlt)
+                        },
+                    }
+                })
+        },
+    }
+}
+
+theorem node_to_list_sorted<V>(n: ByteTrieNode<V>, vn: TrieValid(n)):
+    StrictlySortedByteKeys(node_to_list(n)) {
+    let s_opt: StrictlySortedByteKeys(opt_entry(Nil, n.val)) = match n.val {
+        None => trivial,
+        Some(_) => And(λ _ f => false_elim(f), trivial),
+    };
+    strictly_sorted_append(opt_entry(Nil, n.val), child_to_list(Nil, n.children),
+        s_opt, child_to_list_sorted(Nil, n.children, vn),
+        λ p q hp hq => {
+            let ⟨ep, _⟩ = (mem_opt_entry_iff(Nil, p.fst, n.val, p.snd)).mp(hp);
+            let ex = (mem_child_to_list_iff(Nil, n.children, vn, q.fst, q.snd)).mp(hq);
+            let ⟨eq, _⟩ = ex.proof.proof;
+            rewrite ep, eq;
+            trivial
+        })
+}
+
+// ===========================================================================
+// 7. Public `ByteTrie<V>` record, operations, and verified specifications
+
+record ByteTrie<V> {
+    root: ByteTrieNode<V>,
+    ok: ∥TrieValid(root)∥,
+}
+
+fn ByteTrie::empty<V>() → ByteTrie<V> {
+    ByteTrie(ByteTrieNode(None, CNil), squash(trivial))
+}
+
+fn ByteTrie::singleton<V>(k: List<u8>, v: V) → ByteTrie<V> {
+    ByteTrie(singleton_node(k, v), squash(singleton_node_valid(k, v)))
+}
+
+fn ByteTrie::clear<V>(self _t: ByteTrie<V>) → ByteTrie<V> {
+    ByteTrie::empty<V>()
+}
+
+fn ByteTrie::len<V>(self t: ByteTrie<V>) → Nat {
+    node_size(t.root)
+}
+
+fn ByteTrie::is_empty<V>(self t: ByteTrie<V>) → Bool {
+    match t.root.val {
+        Some(_) => False,
+        None => match t.root.children {
+            CNil => True,
+            CCons(_, _, _, _) => False,
+        },
+    }
+}
+
+fn ByteTrie::lookup<V>(self t: ByteTrie<V>, k: List<u8>) → Option<V> {
+    node_lookup(t.root, k)
+}
+
+fn ByteTrie::get<V>(self t: ByteTrie<V>, k: List<u8>) → Option<V> {
+    t.lookup(k)
+}
+
+fn ByteTrie::Has<V>(self t: ByteTrie<V>, k: List<u8>) → Type {
+    (t.lookup(k)).IsSome()
+}
+
+fn ByteTrie::has<V>(self t: ByteTrie<V>, k: List<u8>) → Bool {
+    opt_has(t.lookup(k))
+}
+
+fn ByteTrie::at<V>(self t: ByteTrie<V>, k: List<u8>) → When<V, t.Has(k)> {
+    When::from_option(t.lookup(k))
+}
+
+fn ByteTrie::insert_with<V>(self t: ByteTrie<V>, f: V → V → V, k: List<u8>, v: V) → ByteTrie<V> {
+    ByteTrie(node_insert_with(f, k, v, t.root), within Squash {
+        let vt <- t.ok;
+        node_insert_with_valid(f, k, v, t.root, vt)
+    })
+}
+
+fn ByteTrie::set<V>(self t: ByteTrie<V>, k: List<u8>, v: V) → ByteTrie<V> {
+    t.insert_with(λ new _ => new, k, v)
+}
+
+fn ByteTrie::remove<V>(self t: ByteTrie<V>, k: List<u8>) → ByteTrie<V> {
+    ByteTrie(node_remove(k, t.root), within Squash {
+        let vt <- t.ok;
+        node_remove_valid(k, t.root, vt)
+    })
+}
+
+fn ByteTrie::subtrie<V>(self t: ByteTrie<V>, pref: List<u8>) → ByteTrie<V> {
+    ByteTrie(node_subtrie(t.root, pref), within Squash {
+        let vt <- t.ok;
+        node_subtrie_valid(t.root, pref, vt)
+    })
+}
+
+fn ByteTrie::has_prefix<V>(self t: ByteTrie<V>, pref: List<u8>) → Bool {
+    !(t.subtrie(pref)).is_empty()
+}
+
+fn ByteTrie::longest_prefix<V>(self t: ByteTrie<V>, s: List<u8>) → Option<Pair<Nat, V>> {
+    node_longest_prefix(t.root, s)
+}
+
+fn ByteTrie::union_with<V>(self t1: ByteTrie<V>, f: V → V → V, t2: ByteTrie<V>) → ByteTrie<V> {
+    ByteTrie(node_union_with(f, t1.root, t2.root), within Squash {
+        let v1 <- t1.ok;
+        let v2 <- t2.ok;
+        child_union_with_valid(f, t1.root.children, t2.root.children, v1, v2)
+    })
+}
+
+fn ByteTrie::union<V>(self t1, t2: ByteTrie<V>) → ByteTrie<V> {
+    t1.union_with(λ left _ => left, t2)
+}
+
+fn ByteTrie::inter_with<V, W, Z>(self t1: ByteTrie<V>, f: V → W → Z, t2: ByteTrie<W>) → ByteTrie<Z> {
+    ByteTrie(node_inter_with(f, t1.root, t2.root), within Squash {
+        let v1 <- t1.ok;
+        let v2 <- t2.ok;
+        child_inter_with_valid(f, t1.root.children, t2.root.children, v1, v2)
+    })
+}
+
+fn ByteTrie::inter<V, W>(self t1: ByteTrie<V>, t2: ByteTrie<W>) → ByteTrie<V> {
+    t1.inter_with(λ left _ => left, t2)
+}
+
+fn ByteTrie::diff<V, W>(self t1: ByteTrie<V>, t2: ByteTrie<W>) → ByteTrie<V> {
+    ByteTrie(node_diff(t1.root, t2.root), within Squash {
+        let v1 <- t1.ok;
+        let v2 <- t2.ok;
+        child_diff_valid(t1.root.children, t2.root.children, v1, v2)
+    })
+}
+
+fn ByteTrie::map<V, W>(self t: ByteTrie<V>, f: V → W) → ByteTrie<W> {
+    ByteTrie(node_map(f, t.root), within Squash {
+        let vt <- t.ok;
+        child_map_valid(f, t.root.children, vt)
+    })
+}
+
+fn ByteTrie::filter<V>(self t: ByteTrie<V>, pred: List<u8> → V → Bool) → ByteTrie<V> {
+    ByteTrie(node_filter(pred, t.root), within Squash {
+        let vt <- t.ok;
+        child_filter_valid(pred, Nil, t.root.children, vt)
+    })
+}
+
+fn ByteTrie::to_list<V>(self t: ByteTrie<V>) → List<Pair<List<u8>, V>> {
+    node_to_list(t.root)
+}
+
+fn ByteTrie::keys<V>(self t: ByteTrie<V>) → List<List<u8>> {
+    (t.to_list()).map(λ kv => kv.fst)
+}
+
+fn ByteTrie::from_list<V>(xs: List<Pair<List<u8>, V>>) → ByteTrie<V> {
+    match xs {
+        Nil => ByteTrie::empty<V>(),
+        Cons(kv, rest) => (ByteTrie::from_list(rest)).set(kv.fst, kv.snd),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Core lookup, emptiness, prefix, merge, and conversion theorems
+
+theorem ByteTrie::lookup_empty<V>(k: List<u8>):
+    (ByteTrie::empty<V>()).lookup(k) = None {
+    match k {
+        Nil => refl,
+        Cons(_, _) => refl,
+    }
+}
+
+theorem ByteTrie::lookup_singleton<V>(k: List<u8>, v: V, k2: List<u8>):
+    (ByteTrie::singleton(k, v)).lookup(k2) = (if k2.list_eq_bit(k) { Some(v) } else { None }) {
+    node_lookup_singleton(k, v, k2)
+}
+
+theorem ByteTrie::lookup_insert_with<V>(t: ByteTrie<V>, f: V → V → V, k: List<u8>, v: V, k2: List<u8>):
+    (t.insert_with(f, k, v)).lookup(k2) =
+        (if k2.list_eq_bit(k) { opt_insert_with(f, v, t.lookup(k)) } else { t.lookup(k2) }) {
+    node_lookup_insert_with(f, k, v, t.root, k2)
+}
+
+theorem ByteTrie::lookup_set<V>(t: ByteTrie<V>, k: List<u8>, v: V, k2: List<u8>):
+    (t.set(k, v)).lookup(k2) = (if k2.list_eq_bit(k) { Some(v) } else { t.lookup(k2) }) {
+    let h = ByteTrie::lookup_insert_with(t, λ new _ => new, k, v, k2);
+    let hs: (opt_insert_with(λ new _ => new, v, t.lookup(k)) = Some(v)) =
+        match t.lookup(k) { None => refl, Some(_) => refl };
+    trans(h, cong_fn(λ o => if k2.list_eq_bit(k) { o } else { t.lookup(k2) }, hs))
+}
+
+theorem ByteTrie::lookup_set_same<V>(t: ByteTrie<V>, k: List<u8>, v: V):
+    (t.set(k, v)).lookup(k) = Some(v) {
+    let h = ByteTrie::lookup_set(t, k, v, k);
+    let hb: (k.list_eq_bit(k) = True) = match b: k.list_eq_bit(k) {
+        True => refl,
+        False => false_elim((k.list_eq_bit_reflects(k)).right(b, refl)),
+    };
+    trans(h, j(sym(hb), λ q _ => (if q { Some(v) } else { t.lookup(k) }) = Some(v), refl))
+}
+
+theorem ByteTrie::lookup_set_other<V>(t: ByteTrie<V>, k, k2: List<u8>, v: V, ne: k2 ≠ k):
+    (t.set(k, v)).lookup(k2) = t.lookup(k2) {
+    let h = ByteTrie::lookup_set(t, k, v, k2);
+    let hb: (k2.list_eq_bit(k) = False) = match b: k2.list_eq_bit(k) {
+        True => false_elim(ne((k2.list_eq_bit_reflects(k)).left(b))),
+        False => refl,
+    };
+    trans(h, j(sym(hb), λ q _ => (if q { Some(v) } else { t.lookup(k2) }) = t.lookup(k2), refl))
+}
+
+theorem ByteTrie::lookup_remove<V>(t: ByteTrie<V>, k, k2: List<u8>):
+    (t.remove(k)).lookup(k2) = (if k2.list_eq_bit(k) { None } else { t.lookup(k2) }) {
+    node_lookup_remove(k, t.root, trie_valid_unsquash(t.root, t.ok), k2)
+}
+
+theorem ByteTrie::lookup_remove_same<V>(t: ByteTrie<V>, k: List<u8>):
+    (t.remove(k)).lookup(k) = None {
+    let h = ByteTrie::lookup_remove(t, k, k);
+    let hb: (k.list_eq_bit(k) = True) = match b: k.list_eq_bit(k) {
+        True => refl,
+        False => false_elim((k.list_eq_bit_reflects(k)).right(b, refl)),
+    };
+    trans(h, j(sym(hb), λ q _ => (if q { None<V> } else { t.lookup(k) }) = None<V>, refl))
+}
+
+theorem ByteTrie::lookup_remove_other<V>(t: ByteTrie<V>, k, k2: List<u8>, ne: k2 ≠ k):
+    (t.remove(k)).lookup(k2) = t.lookup(k2) {
+    let h = ByteTrie::lookup_remove(t, k, k2);
+    let hb: (k2.list_eq_bit(k) = False) = match b: k2.list_eq_bit(k) {
+        True => false_elim(ne((k2.list_eq_bit_reflects(k)).left(b))),
+        False => refl,
+    };
+    trans(h, j(sym(hb), λ q _ => (if q { None<V> } else { t.lookup(k2) }) = t.lookup(k2), refl))
+}
+
+theorem ByteTrie::lookup_subtrie<V>(t: ByteTrie<V>, pref, sfx: List<u8>):
+    (t.subtrie(pref)).lookup(sfx) = t.lookup(pref ++ sfx) {
+    node_lookup_subtrie(t.root, pref, sfx)
+}
+
+theorem ByteTrie::non_empty_witness<V>(t: ByteTrie<V>, hf: t.is_empty() = False):
+    ∃ k: List<u8>, t.Has(k) {
+    let vt = trie_valid_unsquash(t.root, t.ok);
+    let ⟨v, cs⟩ = t.root;
+    match hv: v {
+        Some(x) => Exists(Nil, Option::is_some_of_eq_some(node_lookup(ByteTrieNode(v, cs), Nil), x, hv)),
+        None => match hcs: cs {
+            CNil => {
+                let he: (t.is_empty() = True) =
+                    j(sym(hv), λ u _ => (match u { Some(_) => False, None => match cs { CNil => True, CCons(_, _, _, _) => False } }) = True,
+                    j(sym(hcs), λ c _ => (match c { CNil => True, CCons(_, _, _, _) => False }) = True, refl));
+                absurd(trans(sym(he), hf))
+            },
+            CCons(e, v2, sub2, rest2) => {
+                let vcs: ChildValid(CCons(e, v2, sub2, rest2)) = j(hcs, λ c _ => ChildValid(c), vt);
+                let ex = child_witness_lookup(CCons(e, v2, sub2, rest2), vcs, trivial);
+                let w = child_witness_key(CCons(e, v2, sub2, rest2));
+                let x = ex.witness;
+                let px = ex.proof;
+                let lk: (t.lookup(w) = Some(x)) = trans(
+                    j(sym(hv), λ u _ => node_lookup(ByteTrieNode<V>(u, cs), w) = node_lookup(ByteTrieNode<V>(None, cs), w),
+                        match w { Nil => refl, Cons(_, _) => refl }),
+                    trans(cong_fn(λ c => node_lookup(ByteTrieNode<V>(None, c), w), hcs), px));
+                Exists(w, Option::is_some_of_eq_some(t.lookup(w), x, lk))
+            },
+        },
+    }
+}
+
+theorem ByteTrie::is_empty_reflects<V>(t: ByteTrie<V>):
+    Reflects((k: List<u8>) → ¬t.Has(k), t.is_empty()) {
+    let ⟨root, _⟩ = t;
+    let ⟨v, cs⟩ = root;
+    And(
+        match v as λ u =>
+            (match u { Some(_) => False, None => match cs { CNil => True, CCons(_, _, _, _) => False } }) = True →
+            (k: List<u8>) → ¬(node_lookup(ByteTrieNode<V>(u, cs), k)).IsSome() {
+            Some(_) => λ h _ => absurd(h),
+            None => match cs as λ c =>
+                (match c { CNil => True, CCons(_, _, _, _) => False }) = True →
+                (k: List<u8>) → ¬(node_lookup(ByteTrieNode<V>(None, c), k)).IsSome() {
+                CNil => λ _ k => Option::not_is_some_of_eq_none(
+                    node_lookup(ByteTrieNode<V>(None, CNil), k),
+                    match k { Nil => refl, Cons(_, _) => refl }),
+                CCons(_, _, _, _) => λ h _ => absurd(h),
+            },
+        },
+        λ hf emp => {
+            let ex = ByteTrie::non_empty_witness(t, hf);
+            emp(ex.witness, ex.proof)
+        })
+}
+
+theorem ByteTrie::has_prefix_reflects<V>(t: ByteTrie<V>, pref: List<u8>):
+    Reflects(∃ suffix: List<u8>, t.Has(pref ++ suffix), t.has_prefix(pref)) {
+    let sub = t.subtrie(pref);
+    let rf = ByteTrie::is_empty_reflects(sub);
+    And(
+        λ ht => {
+            let hsub_f: (sub.is_empty() = False) = Bool::not_true_split(ht);
+            let ex = ByteTrie::non_empty_witness(sub, hsub_f);
+            let sfx = ex.witness;
+            let hs: sub.Has(sfx) = ex.proof;
+            Exists(sfx, (Option::is_some_iff_of_eq(sub.lookup(sfx), t.lookup(pref ++ sfx),
+                ByteTrie::lookup_subtrie(t, pref, sfx))).mp(hs))
+        },
+        λ hf ex => {
+            let hsub_t: (sub.is_empty() = True) = Bool::not_false_split(hf);
+            let sfx = ex.witness;
+            let hs: t.Has(pref ++ sfx) = ex.proof;
+            let hs_sub: sub.Has(sfx) = (Option::is_some_iff_of_eq(sub.lookup(sfx), t.lookup(pref ++ sfx),
+                ByteTrie::lookup_subtrie(t, pref, sfx))).mpr(hs);
+            rf.left(hsub_t, sfx, hs_sub)
+        })
+}
+
+theorem ByteTrie::longest_prefix_sound<V>(t: ByteTrie<V>, s: List<u8>, n: Nat, v: V,
+    h: t.longest_prefix(s) = Some(Pair(n, v))):
+    n <= s.len() ∧ t.lookup(s.take(n)) = Some(v) {
+    node_longest_prefix_sound(t.root, s, n, v, h)
+}
+
+theorem ByteTrie::longest_prefix_maximal<V>(t: ByteTrie<V>, s: List<u8>, n: Nat, v: V,
+    h: t.longest_prefix(s) = Some(Pair(n, v)), m: Nat, hm: m <= s.len(), hs: t.Has(s.take(m))):
+    m <= n {
+    node_longest_prefix_maximal(t.root, s, n, v, h, m, hm, hs)
+}
+
+theorem ByteTrie::longest_prefix_none<V>(t: ByteTrie<V>, s: List<u8>,
+    h: t.longest_prefix(s) = None, m: Nat, hm: m <= s.len()):
+    ¬t.Has(s.take(m)) {
+    node_longest_prefix_none(t.root, s, h, m, hm)
+}
+
+theorem ByteTrie::lookup_union_with<V>(t1: ByteTrie<V>, f: V → V → V, t2: ByteTrie<V>, k: List<u8>):
+    (t1.union_with(f, t2)).lookup(k) = opt_union_with(f, t1.lookup(k), t2.lookup(k)) {
+    let v1 = trie_valid_unsquash(t1.root, t1.ok);
+    let v2 = trie_valid_unsquash(t2.root, t2.ok);
+    match k {
+        Nil => refl,
+        Cons(b, rk) => child_lookup_union_with(f, t1.root.children, t2.root.children, v1, v2, b, rk),
+    }
+}
+
+theorem ByteTrie::lookup_inter_with<V, W, Z>(t1: ByteTrie<V>, f: V → W → Z, t2: ByteTrie<W>, k: List<u8>):
+    (t1.inter_with(f, t2)).lookup(k) = opt_inter_with(f, t1.lookup(k), t2.lookup(k)) {
+    let v1 = trie_valid_unsquash(t1.root, t1.ok);
+    let v2 = trie_valid_unsquash(t2.root, t2.ok);
+    match k {
+        Nil => refl,
+        Cons(b, rk) => child_lookup_inter_with(f, t1.root.children, t2.root.children, v1, v2, b, rk),
+    }
+}
+
+theorem ByteTrie::lookup_diff<V, W>(t1: ByteTrie<V>, t2: ByteTrie<W>, k: List<u8>):
+    (t1.diff(t2)).lookup(k) = opt_diff(t1.lookup(k), t2.lookup(k)) {
+    let v1 = trie_valid_unsquash(t1.root, t1.ok);
+    let v2 = trie_valid_unsquash(t2.root, t2.ok);
+    match k {
+        Nil => refl,
+        Cons(b, rk) => child_lookup_diff(t1.root.children, t2.root.children, v1, v2, b, rk),
+    }
+}
+
+theorem ByteTrie::lookup_map<V, W>(t: ByteTrie<V>, f: V → W, k: List<u8>):
+    (t.map(f)).lookup(k) = (t.lookup(k)).map(f) {
+    node_lookup_map(f, t.root, k)
+}
+
+theorem ByteTrie::lookup_filter<V>(t: ByteTrie<V>, pred: List<u8> → V → Bool, k: List<u8>):
+    (t.filter(pred)).lookup(k) = opt_filter(pred, k, t.lookup(k)) {
+    node_lookup_filter(pred, t.root, trie_valid_unsquash(t.root, t.ok), k)
+}
+
+theorem ByteTrie::get_eq_lookup<V>(t: ByteTrie<V>, k: List<u8>):
+    t.get(k) = t.lookup(k) { refl }
+
+theorem ByteTrie::get_empty<V>(k: List<u8>):
+    (ByteTrie::empty<V>()).get(k) = None {
+    ByteTrie::lookup_empty(k)
+}
+
+theorem ByteTrie::get_singleton<V>(k: List<u8>, v: V, k2: List<u8>):
+    (ByteTrie::singleton(k, v)).get(k2) = (if k2.list_eq_bit(k) { Some(v) } else { None }) {
+    ByteTrie::lookup_singleton(k, v, k2)
+}
+
+theorem ByteTrie::get_insert_with<V>(t: ByteTrie<V>, f: V → V → V, k: List<u8>, v: V, k2: List<u8>):
+    (t.insert_with(f, k, v)).get(k2) =
+        (if k2.list_eq_bit(k) { opt_insert_with(f, v, t.get(k)) } else { t.get(k2) }) {
+    ByteTrie::lookup_insert_with(t, f, k, v, k2)
+}
+
+theorem ByteTrie::get_set<V>(t: ByteTrie<V>, k: List<u8>, v: V, k2: List<u8>):
+    (t.set(k, v)).get(k2) = (if k2.list_eq_bit(k) { Some(v) } else { t.get(k2) }) {
+    ByteTrie::lookup_set(t, k, v, k2)
+}
+
+theorem ByteTrie::get_set_same<V>(t: ByteTrie<V>, k: List<u8>, v: V):
+    (t.set(k, v)).get(k) = Some(v) {
+    ByteTrie::lookup_set_same(t, k, v)
+}
+
+theorem ByteTrie::get_set_other<V>(t: ByteTrie<V>, k, k2: List<u8>, v: V, ne: k2 ≠ k):
+    (t.set(k, v)).get(k2) = t.get(k2) {
+    ByteTrie::lookup_set_other(t, k, k2, v, ne)
+}
+
+theorem ByteTrie::get_remove<V>(t: ByteTrie<V>, k, k2: List<u8>):
+    (t.remove(k)).get(k2) = (if k2.list_eq_bit(k) { None } else { t.get(k2) }) {
+    ByteTrie::lookup_remove(t, k, k2)
+}
+
+theorem ByteTrie::get_remove_same<V>(t: ByteTrie<V>, k: List<u8>):
+    (t.remove(k)).get(k) = None {
+    ByteTrie::lookup_remove_same(t, k)
+}
+
+theorem ByteTrie::get_remove_other<V>(t: ByteTrie<V>, k, k2: List<u8>, ne: k2 ≠ k):
+    (t.remove(k)).get(k2) = t.get(k2) {
+    ByteTrie::lookup_remove_other(t, k, k2, ne)
+}
+
+theorem ByteTrie::get_subtrie<V>(t: ByteTrie<V>, pref, sfx: List<u8>):
+    (t.subtrie(pref)).get(sfx) = t.get(pref ++ sfx) {
+    ByteTrie::lookup_subtrie(t, pref, sfx)
+}
+
+theorem ByteTrie::get_union_with<V>(t1: ByteTrie<V>, f: V → V → V, t2: ByteTrie<V>, k: List<u8>):
+    (t1.union_with(f, t2)).get(k) = opt_union_with(f, t1.get(k), t2.get(k)) {
+    ByteTrie::lookup_union_with(t1, f, t2, k)
+}
+
+theorem ByteTrie::get_inter_with<V, W, Z>(t1: ByteTrie<V>, f: V → W → Z, t2: ByteTrie<W>, k: List<u8>):
+    (t1.inter_with(f, t2)).get(k) = opt_inter_with(f, t1.get(k), t2.get(k)) {
+    ByteTrie::lookup_inter_with(t1, f, t2, k)
+}
+
+theorem ByteTrie::get_diff<V, W>(t1: ByteTrie<V>, t2: ByteTrie<W>, k: List<u8>):
+    (t1.diff(t2)).get(k) = opt_diff(t1.get(k), t2.get(k)) {
+    ByteTrie::lookup_diff(t1, t2, k)
+}
+
+theorem ByteTrie::get_map<V, W>(t: ByteTrie<V>, f: V → W, k: List<u8>):
+    (t.map(f)).get(k) = (t.get(k)).map(f) {
+    ByteTrie::lookup_map(t, f, k)
+}
+
+theorem ByteTrie::get_filter<V>(t: ByteTrie<V>, pred: List<u8> → V → Bool, k: List<u8>):
+    (t.filter(pred)).get(k) = opt_filter(pred, k, t.get(k)) {
+    ByteTrie::lookup_filter(t, pred, k)
+}
+
+theorem ByteTrie::to_list_len<V>(t: ByteTrie<V>): (t.to_list()).len() = t.len() {
+    node_to_list_len(t.root)
+}
+
+theorem ByteTrie::keys_len<V>(t: ByteTrie<V>): (t.keys()).len() = t.len() {
+    trans((t.to_list()).len_map(λ kv => kv.fst), ByteTrie::to_list_len(t))
+}
+
+theorem ByteTrie::len_zero_iff_is_empty<V>(t: ByteTrie<V>):
+    t.len() = 0 ↔ t.is_empty() = True {
+    let vt = trie_valid_unsquash(t.root, t.ok);
+    let ⟨root, _⟩ = t;
+    let ⟨v, cs⟩ = root;
+    Iff(
+        mp := match v as λ u =>
+            opt_count(u) + child_size(cs) = 0 →
+            (match u { Some(_) => False, None => match cs { CNil => True, CCons(_, _, _, _) => False } }) = True {
+            Some(_) => λ h => false_elim(omega(h)),
+            None => λ h => {
+                let hcz: (child_size(cs) = 0) = omega(h);
+                let hnil: (cs = CNil) = child_size_zero_eq_nil(cs, vt, hcz);
+                j(sym(hnil), λ c _ => (match c { CNil => True, CCons(_, _, _, _) => False }) = True, refl)
+            },
+        },
+        mpr := match v as λ u =>
+            (match u { Some(_) => False, None => match cs { CNil => True, CCons(_, _, _, _) => False } }) = True →
+            opt_count(u) + child_size(cs) = 0 {
+            Some(_) => λ h => absurd(h),
+            None => match cs as λ c =>
+                (match c { CNil => True, CCons(_, _, _, _) => False }) = True →
+                0 + child_size(c) = 0 {
+                CNil => λ _ => refl,
+                CCons(_, _, _, _) => λ h => absurd(h),
+            },
+        })
+}
+
+theorem ByteTrie::len_zero_iff_empty<V>(t: ByteTrie<V>):
+    t.len() = 0 ↔ ((k: List<u8>) → ¬t.Has(k)) {
+    let h1 = ByteTrie::len_zero_iff_is_empty(t);
+    let rf = ByteTrie::is_empty_reflects(t);
+    Iff(
+        mp := λ hz => rf.left(h1.mp(hz)),
+        mpr := λ emp => match hb: t.is_empty() {
+            True => h1.mpr(hb),
+            False => false_elim(rf.right(hb, emp)),
+        })
+}
+
+theorem ByteTrie::mem_to_list_iff<V>(t: ByteTrie<V>, k: List<u8>, v: V):
+    list::Mem(Pair(k, v), t.to_list()) ↔ t.lookup(k) = Some(v) {
+    mem_node_to_list_iff(t.root, trie_valid_unsquash(t.root, t.ok), k, v)
+}
+
+theorem ByteTrie::mem_keys_iff<V>(t: ByteTrie<V>, k: List<u8>):
+    list::Mem(k, t.keys()) ↔ t.Has(k) {
+    Iff(
+        mp := λ hm => {
+            let ex = (t.to_list()).mem_map_inv(λ kv => kv.fst, k, hm);
+            let kv = ex.witness;
+            let ⟨mem_kv, keq⟩ = ex.proof;
+            let lk = (ByteTrie::mem_to_list_iff(t, kv.fst, kv.snd)).mp(mem_kv);
+            Option::is_some_of_eq_some(t.lookup(k), kv.snd, trans(cong_fn(λ q => t.lookup(q), sym(keq)), lk))
+        },
+        mpr := λ hs => match lk: t.lookup(k) {
+            None => false_elim(Option::not_is_some_of_eq_none(t.lookup(k), lk, hs)),
+            Some(v) => (t.to_list()).mem_map(Pair(k, v), λ kv => kv.fst, (ByteTrie::mem_to_list_iff(t, k, v)).mpr(lk)),
+        })
+}
+
+theorem ByteTrie::to_list_sorted<V>(t: ByteTrie<V>):
+    StrictlySortedByteKeys(t.to_list()) {
+    node_to_list_sorted(t.root, trie_valid_unsquash(t.root, t.ok))
+}
+
+theorem ByteTrie::from_list_mem_lookup<V>(xs: List<Pair<List<u8>, V>>, k: List<u8>,
+    su: StrictlySortedByteKeys(xs)):
+    ((v: V) → list::Mem(Pair(k, v), xs) → (ByteTrie::from_list(xs)).lookup(k) = Some(v)) ∧
+    (((v: V) → ¬list::Mem(Pair(k, v), xs)) → (ByteTrie::from_list(xs)).lookup(k) = None) {
+    match xs {
+        Nil => And(λ _ h => false_elim(h), λ _ => ByteTrie::lookup_empty(k)),
+        Cons(kv, rest) => {
+            let ⟨h_lt, sr⟩ = su;
+            let ⟨ih_in, ih_out⟩ = ByteTrie::from_list_mem_lookup(rest, k, sr);
+            And(
+                λ v hm => match hm {
+                    Inl(eq) => {
+                        let ek: (k = kv.fst) = cong_fn(λ (q: Pair<List<u8>, V>) => q.fst, eq);
+                        let ev: (v = kv.snd) = cong_fn(λ (q: Pair<List<u8>, V>) => q.snd, eq);
+                        rewrite ek, ev;
+                        ByteTrie::lookup_set_same(ByteTrie::from_list(rest), kv.fst, kv.snd)
+                    },
+                    Inr(mr) => {
+                        let lt = h_lt(Pair(k, v), mr);
+                        let ne: (k ≠ kv.fst) = λ eq => bytes_lt_ne(kv.fst, k, lt, sym(eq));
+                        trans(ByteTrie::lookup_set_other(ByteTrie::from_list(rest), kv.fst, k, kv.snd, ne), ih_in(v, mr))
+                    },
+                },
+                λ nmem => {
+                    let ne: (k ≠ kv.fst) = λ eq => nmem(kv.snd, Inl(cong_fn(λ q => Pair(q, kv.snd), eq)));
+                    trans(ByteTrie::lookup_set_other(ByteTrie::from_list(rest), kv.fst, k, kv.snd, ne),
+                        ih_out(λ v mr => nmem(v, Inr(mr))))
+                })
+        },
+    }
+}
+
+theorem ByteTrie::has_reflects<V>(t: ByteTrie<V>, k: List<u8>): Reflects(t.Has(k), t.has(k)) {
+    match t.lookup(k) {
+        None => And(λ h => absurd(h), λ _ f => f),
+        Some(_) => And(λ _ => trivial, λ hf _ => absurd(hf)),
+    }
+}
+
+// ===========================================================================
+// 8. `collection_api` instances for `ByteTrie<V>`
+
+theorem ByteTrie::has_set_same<V>(t: ByteTrie<V>, k: List<u8>, v: V): t.set(k, v).Has(k) {
+    Option::is_some_of_eq_some(t.set(k, v).lookup(k), v, ByteTrie::lookup_set_same(t, k, v))
+}
+
+theorem ByteTrie::has_set_other<V>(t: ByteTrie<V>, k, k2: List<u8>, v: V, ne: k2 ≠ k):
+    t.set(k, v).Has(k2) ↔ t.Has(k2) {
+    Option::is_some_iff_of_eq(t.set(k, v).lookup(k2), t.lookup(k2), ByteTrie::lookup_set_other(t, k, k2, v, ne))
+}
+
+theorem ByteTrie::at_set_same<V>(t: ByteTrie<V>, k: List<u8>, v: V, h: ∥t.set(k, v).Has(k)∥):
+    t.set(k, v)[k].val(holds := h) = v {
+    When::from_option_val_some(t.set(k, v).lookup(k), v, ByteTrie::lookup_set_same(t, k, v), h)
+}
+
+theorem ByteTrie::at_set_other<V>(t: ByteTrie<V>, k, k2: List<u8>, v: V, ne: k2 ≠ k,
+    h1: ∥t.set(k, v).Has(k2)∥, h2: ∥t.Has(k2)∥):
+    t.set(k, v)[k2].val(holds := h1) = t[k2].val(holds := h2) {
+    When::from_option_val_eq(t.set(k, v).lookup(k2), t.lookup(k2), ByteTrie::lookup_set_other(t, k, k2, v, ne), h1, h2)
+}
+
+theorem ByteTrie::at_set_other_rw<V>(t: ByteTrie<V>, k, k2: List<u8>, v: V, ne: k2 ≠ k,
+    h1: ∥t.set(k, v).Has(k2)∥):
+    t.set(k, v)[k2].val(holds := h1) = t[k2].val(holds := squash_map(h1, (ByteTrie::has_set_other(t, k, k2, v, ne)).mp)) {
+    ByteTrie::at_set_other(t, k, k2, v, ne, h1, squash_map(h1, (ByteTrie::has_set_other(t, k, k2, v, ne)).mp))
+}
+
+theorem ByteTrie::not_has_remove_same<V>(t: ByteTrie<V>, k: List<u8>): ¬t.remove(k).Has(k) {
+    Option::not_is_some_of_eq_none(t.remove(k).lookup(k), ByteTrie::lookup_remove_same(t, k))
+}
+
+theorem ByteTrie::has_remove_other<V>(t: ByteTrie<V>, k, k2: List<u8>, ne: k2 ≠ k):
+    t.remove(k).Has(k2) ↔ t.Has(k2) {
+    Option::is_some_iff_of_eq(t.remove(k).lookup(k2), t.lookup(k2), ByteTrie::lookup_remove_other(t, k, k2, ne))
+}
+
+theorem ByteTrie::at_remove_other<V>(t: ByteTrie<V>, k, k2: List<u8>, ne: k2 ≠ k,
+    h1: ∥t.remove(k).Has(k2)∥, h2: ∥t.Has(k2)∥):
+    t.remove(k)[k2].val(holds := h1) = t[k2].val(holds := h2) {
+    When::from_option_val_eq(t.remove(k).lookup(k2), t.lookup(k2), ByteTrie::lookup_remove_other(t, k, k2, ne), h1, h2)
+}
+
+theorem ByteTrie::at_remove_other_rw<V>(t: ByteTrie<V>, k, k2: List<u8>, ne: k2 ≠ k,
+    h1: ∥t.remove(k).Has(k2)∥):
+    t.remove(k)[k2].val(holds := h1) = t[k2].val(holds := squash_map(h1, (ByteTrie::has_remove_other(t, k, k2, ne)).mp)) {
+    ByteTrie::at_remove_other(t, k, k2, ne, h1, squash_map(h1, (ByteTrie::has_remove_other(t, k, k2, ne)).mp))
+}
+
+instance<V> HasKey<ByteTrie<V>, List<u8>> {
+    Has := ByteTrie::Has,
+}
+
+instance<V> Lookup<ByteTrie<V>, List<u8>, V> {
+    Has := ByteTrie::Has,
+    at := ByteTrie::at,
+}
+
+instance<V> Emptiness<ByteTrie<V>> {
+    IsEmpty := λ t => (k: List<u8>) → ¬t.Has(k),
+}
+
+instance<V> HasEmpty<ByteTrie<V>> {
+    IsEmpty := λ t => (k: List<u8>) → ¬t.Has(k),
+    empty := ByteTrie::empty<V>(),
+    empty_is_empty := λ k => Option::not_is_some_of_eq_none(ByteTrie::empty<V>().lookup(k), ByteTrie::lookup_empty(k)),
+}
+
+instance<V> Clear<ByteTrie<V>> {
+    IsEmpty := λ t => (k: List<u8>) → ¬t.Has(k),
+    clear := ByteTrie::clear,
+    clear_is_empty := λ _ k => Option::not_is_some_of_eq_none(ByteTrie::empty<V>().lookup(k), ByteTrie::lookup_empty(k)),
+}
+
+instance<V> Len<ByteTrie<V>> {
+    len := ByteTrie::len,
+}
+
+instance<V> MapSet<ByteTrie<V>, List<u8>, V> {
+    Has := ByteTrie::Has,
+    at := ByteTrie::at,
+    set := ByteTrie::set,
+    has_set_same := ByteTrie::has_set_same,
+    has_set_other := ByteTrie::has_set_other,
+    get_set_same := ByteTrie::at_set_same,
+    get_set_other := ByteTrie::at_set_other,
+}
+
+instance<V> MapRemove<ByteTrie<V>, List<u8>, V> {
+    Has := ByteTrie::Has,
+    at := ByteTrie::at,
+    remove := ByteTrie::remove,
+    not_has_remove_same := ByteTrie::not_has_remove_same,
+    has_remove_other := ByteTrie::has_remove_other,
+    get_remove_other := ByteTrie::at_remove_other,
+}
+
+instance<V> Map<ByteTrie<V>, List<u8>, V> {
+    Has := ByteTrie::Has,
+    at := ByteTrie::at,
+    IsEmpty := λ t => (k: List<u8>) → ¬t.Has(k),
+    empty := ByteTrie::empty<V>(),
+    empty_is_empty := λ k => Option::not_is_some_of_eq_none(ByteTrie::empty<V>().lookup(k), ByteTrie::lookup_empty(k)),
+    set := ByteTrie::set,
+    has_set_same := ByteTrie::has_set_same,
+    has_set_other := ByteTrie::has_set_other,
+    get_set_same := ByteTrie::at_set_same,
+    get_set_other := ByteTrie::at_set_other,
+    remove := ByteTrie::remove,
+    not_has_remove_same := ByteTrie::not_has_remove_same,
+    has_remove_other := ByteTrie::has_remove_other,
+    get_remove_other := ByteTrie::at_remove_other,
+}
+
+// ===========================================================================
+// 9. `View<ByteTrie<V>, MapModel<List<u8>, V>>` with pointwise `≈` laws
+
+instance<V> View<ByteTrie<V>, MapModel<List<u8>, V>> {
+    view := λ t => MapModel(λ k => t.lookup(k)),
+}
+
+theorem ByteTrie::view_empty<V>():
+    (ByteTrie::empty<V>()).view() ≈ MapModel::empty<List<u8>, V>() {
+    λ k => ByteTrie::lookup_empty(k)
+}
+
+theorem ByteTrie::view_set<V>(t: ByteTrie<V>, k: List<u8>, v: V):
+    (t.set(k, v)).view() ≈ (t.view()).put(k, v) {
+    λ k2 => ByteTrie::lookup_set(t, k, v, k2)
+}
+
+theorem ByteTrie::view_remove<V>(t: ByteTrie<V>, k: List<u8>):
+    (t.remove(k)).view() ≈ (t.view()).del(k) {
+    λ k2 => ByteTrie::lookup_remove(t, k, k2)
+}
+
+theorem ByteTrie::view_clear<V>(t: ByteTrie<V>):
+    (t.clear()).view() ≈ MapModel::empty<List<u8>, V>() {
+    λ k => ByteTrie::lookup_empty(k)
+}
+
+theorem ByteTrie::from_list_to_list<V>(t: ByteTrie<V>):
+    (ByteTrie::from_list(t.to_list())).view() ≈ t.view() {
+    λ k => {
+        let ⟨h_in, h_out⟩ = ByteTrie::from_list_mem_lookup(t.to_list(), k, ByteTrie::to_list_sorted(t));
+        match lk: t.lookup(k) {
+            Some(v) => trans(h_in(v, (ByteTrie::mem_to_list_iff(t, k, v)).mpr(lk)), sym(lk)),
+            None => trans(h_out(λ v mem => absurd(trans(sym(lk), (ByteTrie::mem_to_list_iff(t, k, v)).mp(mem)))), sym(lk)),
+        }
+    }
+}
+
+// ===========================================================================
+// 10. `ByteTrieSet` (`ByteTrie<True>`) + `dec_set.hthr` instances for `sets`
+
+fn ByteTrieSet_insert(k: List<u8>, s: ByteTrie<True>) → ByteTrie<True> {
+    s.set(k, trivial)
+}
+
+fn ByteTrieSet_union(a, b: ByteTrie<True>) → ByteTrie<True> {
+    a.union(b)
+}
+
+fn ByteTrieSet_inter(a, b: ByteTrie<True>) → ByteTrie<True> {
+    a.inter(b)
+}
+
+fn ByteTrieSet_diff(a, b: ByteTrie<True>) → ByteTrie<True> {
+    a.diff(b)
+}
+
+fn ByteTrieSet_filter(s: ByteTrie<True>, p: List<u8> → Bool) → ByteTrie<True> {
+    s.filter(λ k _ => p(k))
+}
+
+theorem opt_has_union<V>(o1, o2: Option<V>):
+    opt_has(opt_union_with(λ l _ => l, o1, o2)) = (opt_has(o1) || opt_has(o2)) {
+    match o1 {
+        None => match o2 { None => refl, Some(_) => refl },
+        Some(_) => match o2 { None => refl, Some(_) => refl },
+    }
+}
+
+theorem opt_has_inter<V, W>(o1: Option<V>, o2: Option<W>):
+    opt_has(opt_inter_with(λ l _ => l, o1, o2)) = (opt_has(o1) && opt_has(o2)) {
+    match o1 {
+        None => match o2 { None => refl, Some(_) => refl },
+        Some(_) => match o2 { None => refl, Some(_) => refl },
+    }
+}
+
+theorem opt_has_diff<V, W>(o1: Option<V>, o2: Option<W>):
+    opt_has(opt_diff(o1, o2)) = (opt_has(o1) && !(opt_has(o2))) {
+    match o1 {
+        None => match o2 { None => refl, Some(_) => refl },
+        Some(_) => match o2 { None => refl, Some(_) => refl },
+    }
+}
+
+theorem opt_has_filter_set(p: List<u8> → Bool, x: List<u8>, o: Option<True>):
+    opt_has(opt_filter(λ k _ => p(k), x, o)) = (opt_has(o) && p(x)) {
+    match o {
+        None => refl,
+        Some(v) => match b: p(x) {
+            True => j(sym(b), λ q _ => opt_has(if q { Some(v) } else { None<True> }) = True, refl),
+            False => j(sym(b), λ q _ => opt_has(if q { Some(v) } else { None<True> }) = False, refl),
+        },
+    }
+}
+
+theorem ByteTrie::has_union<V>(a, b: ByteTrie<V>, x: List<u8>):
+    (a.union(b)).has(x) = (a.has(x) || b.has(x)) {
+    trans(cong_fn(opt_has<V>, ByteTrie::lookup_union_with(a, λ l _ => l, b, x)),
+        opt_has_union(a.lookup(x), b.lookup(x)))
+}
+
+theorem ByteTrie::has_inter<V, W>(a: ByteTrie<V>, b: ByteTrie<W>, x: List<u8>):
+    (a.inter(b)).has(x) = (a.has(x) && b.has(x)) {
+    trans(cong_fn(opt_has<V>, ByteTrie::lookup_inter_with(a, λ l _ => l, b, x)),
+        opt_has_inter(a.lookup(x), b.lookup(x)))
+}
+
+theorem ByteTrie::has_diff<V, W>(a: ByteTrie<V>, b: ByteTrie<W>, x: List<u8>):
+    (a.diff(b)).has(x) = (a.has(x) && !(b.has(x))) {
+    trans(cong_fn(opt_has<V>, ByteTrie::lookup_diff(a, b, x)),
+        opt_has_diff(a.lookup(x), b.lookup(x)))
+}
+
+theorem ByteTrieSet_has_insert_here(e: List<u8>, s: ByteTrie<True>):
+    (ByteTrieSet_insert(e, s)).has(e) = True {
+    cong_fn(opt_has<True>, ByteTrie::lookup_set_same(s, e, trivial))
+}
+
+theorem ByteTrieSet_has_insert_other(x, e: List<u8>, s: ByteTrie<True>, ne: ¬(x = e)):
+    (ByteTrieSet_insert(e, s)).has(x) = s.has(x) {
+    cong_fn(opt_has<True>, ByteTrie::lookup_set_other(s, e, x, trivial, ne))
+}
+
+theorem ByteTrieSet_has_filter(s: ByteTrie<True>, p: List<u8> → Bool, x: List<u8>):
+    (ByteTrieSet_filter(s, p)).has(x) = (s.has(x) && p(x)) {
+    trans(cong_fn(opt_has<True>, ByteTrie::lookup_filter(s, λ k _ => p(k), x)),
+        opt_has_filter_set(p, x, s.lookup(x)))
+}
+
+instance DecSet<ByteTrie<True>, List<u8>> {
+    has := ByteTrie::has<True>,
+    empty := ByteTrie::empty<True>(),
+    has_empty := λ k => cong_fn(opt_has<True>, ByteTrie::lookup_empty<True>(k)),
+}
+
+instance SetUnion<ByteTrie<True>, List<u8>>(ByteTrie::has<True>, ByteTrieSet_union) {
+    has_union := ByteTrie::has_union<True>,
+}
+
+instance SetInter<ByteTrie<True>, List<u8>>(ByteTrie::has<True>, ByteTrieSet_inter) {
+    has_inter := ByteTrie::has_inter<True, True>,
+}
+
+instance SetMinus<ByteTrie<True>, List<u8>>(ByteTrie::has<True>, ByteTrieSet_diff) {
+    has_minus := ByteTrie::has_diff<True, True>,
+}
+
+instance SetInsert<ByteTrie<True>, List<u8>>(ByteTrie::has<True>, ByteTrieSet_insert) {
+    has_here := ByteTrieSet_has_insert_here,
+    has_other := ByteTrieSet_has_insert_other,
+}
+
+instance SetFilter<ByteTrie<True>, List<u8>>(ByteTrie::has<True>, ByteTrieSet_filter) {
+    has_filter := ByteTrieSet_has_filter,
+}
+
+fn ByteTrieSet_mem(k: List<u8>, s: ByteTrie<True>) → Type {
+    s.Has(k)
+}
+
+instance SetReflects<ByteTrie<True>, List<u8>>(ByteTrie::has<True>, ByteTrieSet_mem) {
+    reflects := ByteTrie::has_reflects<True>,
+}
+
+// ===========================================================================
+// 11. Registered `GrindRule`s for `cs_grind`
+
+register def byte_trie_set_rules: GrindRule = grind_rule(name_of(ByteTrie::set), Rewrite, [
+    name_of(ByteTrie::lookup_set_same),
+    name_of(ByteTrie::lookup_set_other),
+    name_of(ByteTrie::get_set_same),
+    name_of(ByteTrie::get_set_other),
+    name_of(ByteTrie::at_set_same),
+    name_of(ByteTrie::at_set_other_rw),
+]);
+
+register def byte_trie_remove_rules: GrindRule = grind_rule(name_of(ByteTrie::remove), Rewrite, [
+    name_of(ByteTrie::lookup_remove_same),
+    name_of(ByteTrie::lookup_remove_other),
+    name_of(ByteTrie::get_remove_same),
+    name_of(ByteTrie::get_remove_other),
+    name_of(ByteTrie::at_remove_other_rw),
+]);
+
+register def byte_trie_subtrie_rules: GrindRule = grind_rule(name_of(ByteTrie::subtrie), Rewrite, [
+    name_of(ByteTrie::lookup_subtrie),
+    name_of(ByteTrie::get_subtrie),
+]);
+
+register def byte_trie_lookup_rules: GrindRule = grind_rule(name_of(ByteTrie::lookup), Rewrite, [
+    name_of(ByteTrie::lookup_union_with),
+    name_of(ByteTrie::lookup_inter_with),
+    name_of(ByteTrie::lookup_diff),
+    name_of(ByteTrie::lookup_map),
+    name_of(ByteTrie::lookup_filter),
+]);
+
+register def byte_trie_get_rules: GrindRule = grind_rule(name_of(ByteTrie::get), Rewrite, [
+    name_of(ByteTrie::get_empty),
+    name_of(ByteTrie::get_union_with),
+    name_of(ByteTrie::get_inter_with),
+    name_of(ByteTrie::get_diff),
+    name_of(ByteTrie::get_map),
+    name_of(ByteTrie::get_filter),
+]);

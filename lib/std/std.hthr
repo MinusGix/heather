@@ -1,0 +1,38 @@
+// Curated top-level standard library facade (`import std;`,
+// issues/std-prelude-facade.md).
+//
+// Lives at `lib/std/std.hthr` rather than `lib/std.hthr` so `lib/std/` stays a
+// flat search root (`-L lib/std`, `STDLIB_DIR`) instead of turning into a
+// `std::…` package subtree that would hide every flat-stem module below it
+// (`crates/cli/src/loader.rs::files_below`, `package_root_for`).
+//
+// Exports the everyday core, text, numbers, data structures, and algebraic
+// classes with zero bare-name collisions. Under Wave B1 demand-first
+// `DeclRecordCache` replay, a client that writes `import std;` pays only for
+// the declarations it actually uses.
+
+export logic::{Not, And, Or, Iff, Exists};
+export bool::{Bool, Decide, DecEq, decide, decide_bit};
+export option::{Option};
+export result::{Result};
+export pair::{Pair};
+export char::{Char};
+export string::{String};
+
+export nat::{Nat::Le, Nat::Lt, Nat::max, Nat::min};
+export int::{Int};
+export rat::{Rat};
+export creal::{CReal};
+
+export list::{List};
+export vector::{snoc, reverse, vector_entries, List::vector_of, List::vector_at, vector_index, vector_update, vector_get};
+export deque::{Deque};
+export fin::{Fin::succ, Fin::pred_or, Fin::all, Fin::to_nat, Fin::val, Fin::of_nat, Fin::Le};
+export nat_map::{NatMap, Array};
+export union_find::{UnionFind};
+export tree::{Tree};
+
+export algebra::{Numeral, Default, Cmp, Semigroup, Monoid, CommMonoid, Group};
+export order::{Preorder, PartialOrder, LinearOrder, TotalPreorder};
+export semiring::{Semiring, Ring, CommSemiring, CommRing};
+export ordered_field::{OrderedSemiring, OrderedRing, OrderedField, Within, Between, AbsLe, AbsLt, Close};

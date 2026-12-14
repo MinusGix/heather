@@ -105,9 +105,10 @@
                 "modules_replayed": { "$ref": "#/$defs/count" },
                 "relocated": { "$ref": "#/$defs/count" },
                 "vouched_whole": { "$ref": "#/$defs/count" },
-                "resident": { "$ref": "#/$defs/count" }
+                "resident": { "$ref": "#/$defs/count" },
+                "deferred_tactic_modules": { "$ref": "#/$defs/count" }
               },
-              "required": ["kernel_checked", "from_cache", "modules_replayed", "relocated", "vouched_whole", "resident"],
+              "required": ["kernel_checked", "from_cache", "modules_replayed", "relocated", "vouched_whole", "resident", "deferred_tactic_modules"],
               "additionalProperties": false
             }
           ]

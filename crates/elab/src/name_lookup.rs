@@ -46,6 +46,12 @@ impl NameLookup<'_> {
             && matches!(module, "omega" | "nat" | "int" | "logic" | "list" | "ring" | "linarith")
             && self.names.declares(module, base)
         {
+            let detail = if self.scope.omega_depth.get() > 0 {
+                "used by `omega` certificate"
+            } else {
+                "used by `ring`/`linarith` certificate"
+            };
+            self.record_import_feature(module, detail);
             return NameRes::Found(module.to_string());
         }
         // An evidence rule the search proposes is cited by its key on the
@@ -59,6 +65,7 @@ impl NameLookup<'_> {
             && self.names.declares(module, base)
             && self.names.reaches(module)
         {
+            self.record_import_reached_name(module, base, name);
             return NameRes::Found(module.to_string());
         }
         // A registered value is cited by its key on the caller's behalf by
@@ -69,7 +76,11 @@ impl NameLookup<'_> {
             && self.names.declares(module, base)
             && self.names.reaches(module)
         {
+            self.record_import_reached_name(module, base, name);
             return NameRes::Found(module.to_string());
+        }
+        if self.demand_with(|d, active, tac| d.check_static_name(active, name, kinds, tac)) {
+            return NameRes::NotFound;
         }
         let res = self.names
             .resolve_kinds(scopes.last().map(Rc::as_ref), name, kinds, |m, ty, ctor| {
@@ -78,7 +89,19 @@ impl NameLookup<'_> {
                     .is_some_and(|i| i.ctors.iter().any(|c| c.name == ctor))
             });
         match res {
-            NameRes::Ambiguous(modules) => self.same_generated(name, &modules).map_or(NameRes::Ambiguous(modules), NameRes::Found),
+            NameRes::Ambiguous(modules) => match self.same_generated(name, &modules) {
+                Some(m) => {
+                    let active = scopes.last().map_or(self.names.scope(), Rc::as_ref);
+                    if active.module == self.names.module() {
+                        let in_tactic = scopes.last().is_some()
+                            && active.tactics.is_empty()
+                            && !self.names.scope().tactics.is_empty();
+                        self.record_import_name_resolution(active, name, &m, in_tactic);
+                    }
+                    NameRes::Found(m)
+                }
+                None => NameRes::Ambiguous(modules),
+            },
             // A cited *class*'s bare name, where nothing in scope is called
             // that: the class a tactic's generated instance cites
             // (`host::publish_instance_member`) is then spelled as a written
@@ -90,10 +113,75 @@ impl NameLookup<'_> {
                 let class = cited.as_deref().filter(|key| self.traits.class(key).is_some());
                 match class.and_then(split_qual) {
                     Some((module, base)) if base == name && self.names.declares(module, base) && self.names.reaches(module) => {
+                        self.record_import_reached_name(module, base, name);
                         NameRes::Found(module.to_string())
                     }
-                    _ => NameRes::NotFound,
+                    _ => {
+                        let truly_absent = kinds == names::ANY_KIND
+                            || matches!(
+                                self.names.resolve_kinds(
+                                    scopes.last().map(Rc::as_ref),
+                                    name,
+                                    names::ANY_KIND,
+                                    |m, ty, ctor| {
+                                        self.types
+                                            .inductive(&qkey(m, ty))
+                                            .is_some_and(|i| i.ctors.iter().any(|c| c.name == ctor))
+                                    },
+                                ),
+                                NameRes::NotFound
+                            );
+                        if truly_absent {
+                            self.demand_with(|d, active, tac| d.check_prefixed_name(active, name, tac));
+                        }
+                        NameRes::NotFound
+                    }
                 }
+            }
+            NameRes::NotFound => {
+                let truly_absent = kinds == names::ANY_KIND
+                    || matches!(
+                        self.names.resolve_kinds(
+                            scopes.last().map(Rc::as_ref),
+                            name,
+                            names::ANY_KIND,
+                            |m, ty, ctor| {
+                                self.types
+                                    .inductive(&qkey(m, ty))
+                                    .is_some_and(|i| i.ctors.iter().any(|c| c.name == ctor))
+                            },
+                        ),
+                        NameRes::NotFound
+                    );
+                if truly_absent {
+                    self.demand_with(|d, active, tac| d.check_prefixed_name(active, name, tac));
+                }
+                NameRes::NotFound
+            }
+            NameRes::Found(module) => {
+                if let Some(limit) = self.pass.psi_limit {
+                    let base = if self.names.declares(&module, name) {
+                        name
+                    } else {
+                        Self::base_name(name)
+                    };
+                    let origin = self.names.origin(&module, base).unwrap_or(module.as_str());
+                    if self
+                        .names
+                        .global(&qkey(origin, base))
+                        .is_some_and(|info| info.abs >= limit)
+                    {
+                        return NameRes::NotFound;
+                    }
+                }
+                let active = scopes.last().map_or(self.names.scope(), Rc::as_ref);
+                if active.module == self.names.module() {
+                    let in_tactic = scopes.last().is_some()
+                        && active.tactics.is_empty()
+                        && !self.names.scope().tactics.is_empty();
+                    self.record_import_name_resolution(active, name, &module, in_tactic);
+                }
+                NameRes::Found(module)
             }
             other => other,
         }
@@ -162,12 +250,13 @@ impl NameLookup<'_> {
         // The module-qualified spelling, offered only when it reaches the
         // same declaration from here.
         let reach = split_qual(&key)
-            .map(|(module, _)| qkey(module, written))
+            .map(|(module, _)| qkey(&crate::names::surface_module_name(module), written))
             .filter(|spelling| self.key_of(spelling).as_deref() == Some(key.as_str()));
         let member = &selfref.written_name;
+        let shown = crate::names::display_key(&key);
         let hides = format!(
             "note: inside the member `{member}`, the bare name `{written}` is `{member}` itself \
-             (its self-reference), which hides the declaration `{key}`"
+             (its self-reference), which hides the declaration `{shown}`"
         );
         Some(match reach {
             Some(spelling) => format!("{hides}; write `{spelling}` to reach it"),
@@ -189,7 +278,16 @@ impl NameLookup<'_> {
         // from a parent registered in a module it never imported
         // (`algebra`'s `CommMonoidRel<Nat>(RelId, add)` under `semiring`'s
         // `CommSemiring<Nat>`).
-        if name.contains('#') && split_qual(name).is_some() && self.names.global(name).is_some() {
+        if name.contains('#')
+            && split_qual(name).is_some()
+            && self
+                .names
+                .global(name)
+                .is_some_and(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit))
+        {
+            if let Some((module, base)) = split_qual(name) {
+                self.record_import_reached_name(module, base, name);
+            }
             return Some(name.to_string());
         }
         if let Some(k) = self.key_of_declared_kinds(name, kinds) {
@@ -205,7 +303,12 @@ impl NameLookup<'_> {
             // `decreases` query's scope).
             return self.key_of_declared_kinds(target, kinds).or_else(|| {
                 let own = format!("{}::{target}", self.names.module());
-                (target.contains('#') && self.names.global(&own).is_some()).then_some(own)
+                (target.contains('#')
+                    && self
+                        .names
+                        .global(&own)
+                        .is_some_and(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit)))
+                    .then_some(own)
             });
         }
         // `f::unfold`, the unfolding equation's designed spelling, is the
@@ -216,27 +319,34 @@ impl NameLookup<'_> {
         {
             return Some(k);
         }
-        // A designed path under its module's name, `m::f::rec`: `m`'s own
-        // `f::rec`, as `m::f` is `m`'s `f`.
-        let (module, path) = name.split_once("::")?;
-        let target = self.access_alias(path)?;
-        self.key_of_declared_kinds(&format!("{module}::{target}"), kinds)
+        // A designed path under its module's name, `m::f::rec` or
+        // `pkg::sub::f::rec`: the module's own `f::rec`, as `m::f` is `m`'s `f`.
+        let mut cursor = name;
+        while let Some((head, tail)) = cursor.split_once("::") {
+            let prefix_len = name.len() - cursor.len() + head.len();
+            let mod_part = &name[..prefix_len];
+            if let Some(target) = self.access_alias(tail) {
+                let canon = crate::names::canonical_module_name(mod_part);
+                if let Some(k) = self.key_of_declared_kinds(&format!("{canon}::{target}"), kinds) {
+                    return Some(k);
+                }
+                if let Some(k) = self.key_of_declared_kinds(&format!("{mod_part}::{target}"), kinds) {
+                    return Some(k);
+                }
+            }
+            cursor = tail;
+        }
+        None
     }
 
     fn key_of_declared_kinds(&self, name: &str, kinds: &[NameKind]) -> Option<String> {
         match self.resolve_declared_kinds(name, kinds) {
             NameRes::Found(m) => {
-                // A *member* declares the qualified string itself
-                // (issues/type-owned-members-receiver-slice.md), so its key
-                // keeps both halves: `List::nth` in module `list` is
-                // `list::List::nth`. The two other qualified readings —
-                // `nat::Nat::sub` (module path) and `Option::None` (constructor by
-                // type) — declare the base name, and this is what tells them
-                // apart without a second resolution judgment.
-                if split_qual(name).is_some() && self.names.declares(&m, name) {
-                    return Some(qkey(&m, name));
-                }
-                Some(qkey(&m, Self::base_name(name)))
+                // `resolved_base` handles bare names (`x`), member names
+                // (`List::nth`), constructors (`Option::None`), short-qualified
+                // names (`dfa::Dfa::run`), and multi-segment module paths
+                // (`regex::dfa::Dfa::run`) uniformly.
+                Some(qkey(&m, self.names.resolved_base(&m, name)))
             }
             _ => None,
         }
@@ -265,17 +375,22 @@ impl NameLookup<'_> {
         }
         match self.resolve_declared(name) {
             NameRes::NotFound | NameRes::NoSuchQualifier(_) | NameRes::Restricted(_) => Ok(Some(full)),
-            NameRes::Found(other) => Err(format!(
-                "`{name}` is ambiguous here: inside a member of `{owner}` it can name \
-                 `{owner}::{name}` (`{m}`) or `{name}` (`{other}`). Write `{owner}::{name}` \
-                 for the member, or qualify the other (`{other}::{name}`) \
-                 (docs/language/sections-design.md §6)"
-            )),
+            NameRes::Found(other) => {
+                let m_surf = crate::names::surface_module_name(&m);
+                let o_surf = crate::names::surface_module_name(&other);
+                Err(format!(
+                    "`{name}` is ambiguous here: inside a member of `{owner}` it can name \
+                     `{owner}::{name}` (`{m_surf}`) or `{name}` (`{o_surf}`). Write `{owner}::{name}` \
+                     for the member, or qualify the other (`{o_surf}::{name}`) \
+                     (docs/language/sections-design.md §6)"
+                ))
+            }
             NameRes::Ambiguous(origins) => Err(format!(
                 "`{name}` is ambiguous here: inside a member of `{owner}` it can name \
-                 `{owner}::{name}` (`{m}`), and it is also declared in {}. Qualify it \
+                 `{owner}::{name}` (`{}`), and it is also declared in {}. Qualify it \
                  (docs/language/sections-design.md §6)",
-                origins.iter().map(|o| format!("`{o}`")).collect::<Vec<_>>().join(" and ")
+                crate::names::surface_module_name(&m),
+                origins.iter().map(|o| format!("`{}`", crate::names::surface_module_name(o))).collect::<Vec<_>>().join(" and ")
             )),
         }
     }
@@ -347,6 +462,15 @@ impl NameLookup<'_> {
     /// The duplicate-declaration test: a *module* never declares one name
     /// twice, while two modules may.
     pub(crate) fn own_declares(&self, name: &str, kinds: &[NameKind]) -> bool {
+        if let Some(limit) = self.pass.psi_limit
+            && kinds == [NameKind::Global]
+            && self
+                .names
+                .global(&qkey(self.names.module(), name))
+                .is_some_and(|info| info.abs >= limit)
+        {
+            return false;
+        }
         self.names.declares_own(self.names.module(), name, kinds)
     }
 
@@ -641,11 +765,17 @@ impl NameLookup<'_> {
         self.lookup_global(name).is_some_and(|i| i.abs as usize == abs)
     }
 
-    /// The canonical qualified spelling of a global. Generated modules use
-    /// this rather than [`Elaborator::global_name_at`]'s deliberately presentation-
-    /// oriented base name when they refer across a module boundary.
+    /// The canonical qualified key of a global (using `/` inside hierarchical
+    /// module names, e.g. `"regex/dfa::Dfa::run"`). Internal registries key on
+    /// this; for user-facing or re-parsed Heather syntax, use
+    /// [`Self::global_surface_name_at`].
     pub(crate) fn global_qualified_name_at(&self, abs: usize) -> Option<String> {
         Some(self.names.global_name_at(abs as u32)?.to_string())
+    }
+
+    /// Surface-parseable qualified spelling of a global (`"regex::dfa::Dfa::run"`).
+    pub(crate) fn global_surface_name_at(&self, abs: usize) -> Option<String> {
+        Some(crate::names::display_key(self.names.global_name_at(abs as u32)?))
     }
 
     /// The **declared** name of the global at `abs`: its qualified key minus

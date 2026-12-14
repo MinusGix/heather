@@ -288,7 +288,7 @@ theorem branch_emits<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), v
         let branched_in = Prog::within_trans(yes_emits.left, yes_in);
         let tested_in = prog.test_label(register).within_before(0, Jcc(E, else_name), program, branched_in);
         let else_lands = j(label_target(second_in.witness, program, jumped, names, Block([]), unique, second_in.proof),
-            λ to _ => JumpsForward(prog_len(prog.test_label(register)), 6,
+            λ to _ => RelativeLands(prog_len(prog.test_label(register)), 6,
                 asm_jump_of(labels, prog_len(prog.test_label(register)), Jcc(E, else_name)), to),
             jcc_lands(labels, branched_in.witness, program, prog.test_label(register), 0, E, else_name, lands, branched_in.proof));
         let join_lands = j(label_target(within.witness, program, no.prog, names + 1, Block([]), unique, within.proof),

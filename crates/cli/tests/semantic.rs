@@ -808,3 +808,551 @@ fn a_tactic_only_import_is_in_no_world_but_its_importers_elaboration() {
 
     let _ = std::fs::remove_dir_all(cache);
 }
+
+/// Header-only deferral of tactic-only modules (`issues/lazy-closure-module-loading.md`):
+/// on warm cache hits, tactic-only modules are deferred via a 192-byte `.hmi`
+/// header peek (zero decode, zero replay, zero process-world pollution). On a
+/// cache miss, they are materialized on demand — including recovering cleanly
+/// from a corrupted `.hmi` payload on disk.
+#[test]
+fn lazy_tactic_only_deferral_and_demand_materialization() {
+    let cache = temp("lazy-tactic-deferral");
+    let t_dep_src = "fn dep_val() -> Nat { 5 }\n";
+    let t_mid_src = "import t_dep;\nfn mid_val() -> Nat { dep_val() }\n";
+    let user_src = "import t_mid for tactics;\ntheorem one(): 1 = 1 { refl }\n";
+    let user_edited = "import t_mid for tactics;\ntheorem one(): 1 = 1 { refl }\ntheorem two(): 2 = 2 { refl }\n";
+    let client_src = "import user;\ntheorem use_one(): one() = one() { refl }\n";
+
+    let t_dep = module("t_dep", t_dep_src);
+    let t_mid = module("t_mid", t_mid_src);
+    let user = module("user", user_src);
+    let client = module("client", client_src);
+
+    // 1. Cold run: build and cache all 4 modules.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        for m in [&t_dep, &t_mid, &user, &client] {
+            let out = session.check(&mut elab, m, LintProfile::Default);
+            assert!(out.errors.is_empty(), "{}: {:?}", m.name, out.errors);
+        }
+        assert_eq!(session.deferred_tactic_modules(), 0);
+    }
+
+    // 2. Warm run: defer `t_dep` and `t_mid`, replay `user` and `client` cleanly.
+    //    `t_dep` and `t_mid` stay deferred (zero semantic replay / decode).
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.try_defer_tactic_module(&t_dep, LintProfile::Default, None, None));
+        assert!(session.try_defer_tactic_module(&t_mid, LintProfile::Default, None, None));
+        let u = session.check(&mut elab, &user, LintProfile::Default);
+        let c = session.check(&mut elab, &client, LintProfile::Default);
+        assert!(u.errors.is_empty() && u.replayed, "{:?}", u.errors);
+        assert!(c.errors.is_empty() && c.replayed, "{:?}", c.errors);
+        assert_eq!(session.deferred_tactic_modules(), 2);
+        assert_eq!(session.hits(), 2);
+    }
+
+    // 3. Warm run WITH process_world (like `--deny-axioms`): deferred tactic modules
+    //    stay deferred and never enter `elab`'s process world.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone()));
+        assert!(session.try_defer_tactic_module(&t_dep, LintProfile::Default, None, None));
+        assert!(session.try_defer_tactic_module(&t_mid, LintProfile::Default, None, None));
+        let u = session.check(&mut elab, &user, LintProfile::Default);
+        let c = session.check(&mut elab, &client, LintProfile::Default);
+        assert!(u.errors.is_empty() && u.replayed, "{:?}", u.errors);
+        assert!(c.errors.is_empty() && c.replayed, "{:?}", c.errors);
+        assert_eq!(session.deferred_tactic_modules(), 2);
+        assert!(elab.qualified_global("t_dep::dep_val").is_none());
+        assert!(elab.qualified_global("user::one").is_some());
+    }
+
+    // 4. Edit `user`: cache miss automatically materializes `t_dep` and `t_mid`
+    //    on demand, elaborates `user` over `wide`, and succeeds.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.try_defer_tactic_module(&t_dep, LintProfile::Default, None, None));
+        assert!(session.try_defer_tactic_module(&t_mid, LintProfile::Default, None, None));
+        let u = session.check(&mut elab, &module("user", user_edited), LintProfile::Default);
+        assert!(u.errors.is_empty() && !u.replayed, "{:?}", u.errors);
+        assert_eq!(session.deferred_tactic_modules(), 0);
+    }
+
+    // 5. Corrupt a tactic module's `.hmi` payload (leaving the 192-byte header
+    //    intact): warm hit of `user` still replays over `canon`; a miss of `user`
+    //    detects corruption during demand materialization and rebuilds cleanly.
+    let hmi_files: Vec<std::path::PathBuf> = std::fs::read_dir(cache.join("modules-v1"))
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("hmi"))
+        .collect();
+    let mut corrupted = 0;
+    for path in &hmi_files {
+        let mut bytes = std::fs::read(path).unwrap();
+        // Flip a byte in the semantic payload of `t_dep`/`t_mid` (keep header intact)
+        // by checking whether the decoded module name isn't `user` or `client`.
+        if bytes.len() > 260 && bytes.windows(5).any(|w| w == b"t_dep") {
+            let last = bytes.len() - 1;
+            bytes[last] ^= 0xff;
+            std::fs::write(path, &bytes).unwrap();
+            corrupted += 1;
+        }
+    }
+    assert!(corrupted >= 1, "expected at least one t_dep .hmi file");
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.try_defer_tactic_module(&t_dep, LintProfile::Default, None, None));
+        assert!(session.try_defer_tactic_module(&t_mid, LintProfile::Default, None, None));
+        let u = session.check(
+            &mut elab,
+            &module("user", "import t_mid for tactics;\ntheorem three(): 3 = 3 { refl }\n"),
+            LintProfile::Default,
+        );
+        assert!(u.errors.is_empty(), "corrupt tactic image should rebuild cleanly: {:?}", u.errors);
+        assert_eq!(session.deferred_tactic_modules(), 0);
+    }
+
+    // 6. Defense in depth: if an ordinary importer depends on a deferred module,
+    //    it is materialized automatically before keying/replaying.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.try_defer_tactic_module(&t_dep, LintProfile::Default, None, None));
+        let ord = session.check(
+            &mut elab,
+            &module("ord_user", "import t_dep;\ntheorem use_dep(): dep_val() = 5 { refl }\n"),
+            LintProfile::Default,
+        );
+        assert!(ord.errors.is_empty(), "{:?}", ord.errors);
+        assert_eq!(session.deferred_tactic_modules(), 0);
+    }
+
+    let _ = std::fs::remove_dir_all(cache);
+}
+
+/// Declaration-slice replay and `--only` work on modules with `import … for tactics;`:
+/// unchanged declarations replay from the previous `canon` image relocated onto
+/// `wide`, while editing a tactic-only dependency invalidates the tactic-keyed
+/// `.latest` pointer so every declaration re-elaborates over the new tactic world.
+#[test]
+fn tactic_world_slice_replay_and_only_and_tactic_edit_invalidation() {
+    let cache = temp("tactic-slice-replay");
+    let ord_base = module("ord_base", "fn base_val() -> Nat { 7 }\n");
+    let t_helper_v1 = module("t_helper", "fn tac_v() -> Nat { 1 }\n");
+    let t_helper_v2 = module("t_helper", "fn tac_v() -> Nat { 2 }\nfn extra_tac() -> Nat { 3 }\n");
+    let user_v1 = module(
+        "user",
+        "import ord_base;\n\
+         import t_helper for tactics;\n\
+         theorem t1(): base_val() = 7 { refl }\n\
+         theorem t2(): 2 = 2 { refl }\n\
+         theorem t3(): 3 = 3 { refl }\n",
+    );
+    let user_v2 = module(
+        "user",
+        "import ord_base;\n\
+         import t_helper for tactics;\n\
+         theorem t1(): base_val() = 7 { refl }\n\
+         theorem t2(): 2 = 2 { refl }\n\
+         theorem t3(): 4 = 4 { refl }\n",
+    );
+
+    // 1. Cold check builds and caches `user_v1`.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        for m in [&ord_base, &t_helper_v1, &user_v1] {
+            let out = session.check(&mut elab, m, LintProfile::Default);
+            assert!(out.errors.is_empty(), "{}: {:?}", m.name, out.errors);
+        }
+        assert_eq!(session.replayed_items(), 0);
+    }
+
+    // 2. Edit only `t3`: `t1` and `t2` slice-replay over `wide`, while `t3` elaborates.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.check(&mut elab, &ord_base, LintProfile::Default).errors.is_empty());
+        assert!(session.try_defer_tactic_module(&t_helper_v1, LintProfile::Default, None, None));
+        let out = session.check(&mut elab, &user_v2, LintProfile::Default);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(!out.replayed);
+        assert_eq!(out.replayed_items, 4, "2 imports + t1 + t2 should slice-replay");
+        assert_eq!(session.replayed_items(), 4);
+    }
+
+    // 3. `--only t2` on `user_v2`: replays 2 imports + `t1` + `t3`, forces `t2`, does not publish.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut only = std::collections::BTreeMap::new();
+        only.insert("user".to_string(), ["t2".to_string()].into_iter().collect());
+        let mut session = SemanticSession::new(Some(cache.clone()))
+            .without_process_world()
+            .with_only(only);
+        assert!(session.check(&mut elab, &ord_base, LintProfile::Default).errors.is_empty());
+        assert!(session.try_defer_tactic_module(&t_helper_v1, LintProfile::Default, None, None));
+        let out = session.check(&mut elab, &user_v2, LintProfile::Default);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert_eq!(out.replayed_items, 4, "2 imports + t1 + t3 should replay under --only t2");
+        assert_eq!(out.forced_items, 1, "t2 should be forced");
+        assert!(session.only_unmet().is_empty());
+    }
+
+    // 4. Edit `t_helper` (`t_helper_v2`): tactic-keyed `.latest` misses so `user_v2`
+    //    elaborates all 3 declarations fresh (0 replayed_items).
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.check(&mut elab, &ord_base, LintProfile::Default).errors.is_empty());
+        assert!(session.check(&mut elab, &t_helper_v2, LintProfile::Default).errors.is_empty());
+        let out = session.check(&mut elab, &user_v2, LintProfile::Default);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(!out.replayed);
+        assert_eq!(out.replayed_items, 0, "edited tactic module must invalidate slice replay");
+    }
+
+    let _ = std::fs::remove_dir_all(cache);
+}
+
+/// Under `ImageFreshness::AcceptStale`, a module with `import … for tactics;`
+/// relocates via `WorldRecord` when an ordinary dependency shifts (even keeping
+/// deferred tactic-only modules unmaterialized), and refuses relocation when
+/// a tactic-only dependency changes (`SourceKey::for_source_with_tactics`).
+#[test]
+fn tactic_world_module_relocates_on_accept_stale_and_invalidates_on_tactic_edit() {
+    let cache = temp("tactic-stale-reloc");
+    let ord_v1 = module("ord", "fn base_val() -> Nat { 7 }\n");
+    let ord_v2 = module(
+        "ord",
+        "fn base_val() -> Nat { 7 }\ntheorem unrelated(): 0 = 0 { refl }\n",
+    );
+    let t_v1 = module("t_helper", "fn tac_val() -> Nat { 1 }\n");
+    let t_v2 = module("t_helper", "fn tac_val() -> Nat { 2 }\n");
+    let user = module(
+        "user",
+        "import ord;\nimport t_helper for tactics;\ntheorem t1(): base_val() = 7 { refl }\n",
+    );
+
+    // 1. Cold exact build publishes `user` with its tactic-keyed WorldRecord.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        for m in [&ord_v1, &t_v1, &user] {
+            let out = session.check(&mut elab, m, LintProfile::Default);
+            assert!(out.errors.is_empty(), "{}: {:?}", m.name, out.errors);
+        }
+    }
+
+    // 2. Append an unrelated theorem to `ord` under AcceptStale: `user`
+    //    relocates onto `ord_v2` WITHOUT materializing deferred `t_helper`!
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone()))
+            .without_process_world()
+            .with_freshness(ImageFreshness::AcceptStale);
+        assert!(session.check(&mut elab, &ord_v2, LintProfile::Default).errors.is_empty());
+        assert!(session.try_defer_tactic_module(&t_v1, LintProfile::Default, None, None));
+        let out = session.check(&mut elab, &user, LintProfile::Default);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(out.replayed, "expected stale relocation replay");
+        assert_eq!(session.relocated(), 1);
+        assert!(
+            out.notices.iter().any(|n| n.kind == CacheNoticeKind::Relocated),
+            "{:?}",
+            out.notices
+        );
+        assert_eq!(
+            session.deferred_tactic_modules(),
+            1,
+            "stale relocation must keep deferred tactic-only modules unmaterialized"
+        );
+    }
+
+    // 3. Edit `t_helper` (`t_v2`): tactic-world SourceKey changes so `user`
+    //    must NOT relocate and instead elaborates fresh over `t_v2`.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone()))
+            .without_process_world()
+            .with_freshness(ImageFreshness::AcceptStale);
+        assert!(session.check(&mut elab, &ord_v2, LintProfile::Default).errors.is_empty());
+        assert!(session.check(&mut elab, &t_v2, LintProfile::Default).errors.is_empty());
+        let out = session.check(&mut elab, &user, LintProfile::Default);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(!out.replayed, "edited tactic module must not relocate");
+        assert_eq!(session.relocated(), 0);
+    }
+
+    let _ = std::fs::remove_dir_all(cache);
+}
+
+/// `SemanticSession::prepare_parallel` checks modules with `import … for tactics;`
+/// on worker threads (both cold elaboration, warm vouched hits keeping tactic
+/// modules deferred, edited slice-replay over `wide`, and tactic-leak refusal).
+#[test]
+fn prepare_parallel_spawns_and_commits_tactic_world_modules() {
+    let cache = temp("tactic-parallel");
+    let ord = module("ord", "fn base_val() -> Nat { 7 }\n");
+    let t_helper = module("t_helper", "fn tac_val() -> Nat { 9 }\n");
+    let user_v1 = module(
+        "user",
+        "import ord;\nimport t_helper for tactics;\n\
+         theorem t1(): base_val() = 7 { refl }\n\
+         theorem t2(): 2 = 2 { refl }\n",
+    );
+    let user_v2 = module(
+        "user",
+        "import ord;\nimport t_helper for tactics;\n\
+         theorem t1(): base_val() = 7 { refl }\n\
+         theorem t2(): 3 = 3 { refl }\n",
+    );
+    let client = module("client", "import user;\ntheorem ok(): t1() = t1() { refl }\n");
+    let leaky = module(
+        "leaky",
+        "import ord;\nimport t_helper for tactics;\nfn bad() -> Nat { tac_val() }\n",
+    );
+
+    // 1. Cold parallel build spawns `user_v1` onto a worker thread and commits cleanly.
+    let gate: std::sync::Arc<dyn heather_elab::gate::KernelGate> =
+        std::sync::Arc::new(heather_cache::Cache::in_process());
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        elab.set_gate(std::sync::Arc::clone(&gate));
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.check(&mut elab, &ord, LintProfile::Default).errors.is_empty());
+        assert!(session.check(&mut elab, &t_helper, LintProfile::Default).errors.is_empty());
+        let prepared = match session.prepare_parallel(
+            &mut elab,
+            2,
+            &user_v1,
+            LintProfile::Default,
+            Some(&["ord".into(), "t_helper".into()]),
+            1,
+        ) {
+            heather_cli::semantic::ParallelPlan::Spawn(p) => p.with_theorem_workers(2),
+            heather_cli::semantic::ParallelPlan::Done(_) => panic!("expected Spawn on cold run, got Done"),
+            heather_cli::semantic::ParallelPlan::Serial => panic!("expected Spawn for tactic module, got Serial"),
+        };
+        let completed = std::thread::spawn(move || prepared.execute(false)).join().unwrap();
+        let out = session.commit_parallel(completed);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(!out.replayed);
+
+        // Downstream client checks cleanly over `user_v1`'s canon world.
+        let cout = session.check(&mut elab, &client, LintProfile::Default);
+        assert!(cout.errors.is_empty(), "{:?}", cout.errors);
+    }
+
+    // 2a. Warm parallel run with a verdict gate and deferred `t_helper` resolves
+    //     `user_v1` as `Done` via vouched hit without materializing `t_helper`.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        elab.set_gate(std::sync::Arc::clone(&gate));
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.check(&mut elab, &ord, LintProfile::Default).errors.is_empty());
+        assert!(session.try_defer_tactic_module(&t_helper, LintProfile::Default, None, None));
+        let out = match session.prepare_parallel(
+            &mut elab,
+            2,
+            &user_v1,
+            LintProfile::Default,
+            Some(&["ord".into(), "t_helper".into()]),
+            1,
+        ) {
+            heather_cli::semantic::ParallelPlan::Done(o) => o,
+            heather_cli::semantic::ParallelPlan::Spawn(_) => panic!("expected Done on vouched warm hit, got Spawn"),
+            heather_cli::semantic::ParallelPlan::Serial => panic!("expected Done on vouched warm hit, got Serial"),
+        };
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(out.replayed);
+        assert_eq!(session.deferred_tactic_modules(), 1);
+    }
+
+    // 2b. Even without a verdict gate, a warm exact-build hit stays unmaterialized
+    //     by falling back to `check_over_tactic_world`'s canon replay.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.check(&mut elab, &ord, LintProfile::Default).errors.is_empty());
+        assert!(session.try_defer_tactic_module(&t_helper, LintProfile::Default, None, None));
+        assert!(matches!(
+            session.prepare_parallel(
+                &mut elab,
+                2,
+                &user_v1,
+                LintProfile::Default,
+                Some(&["ord".into(), "t_helper".into()]),
+                1,
+            ),
+            heather_cli::semantic::ParallelPlan::Serial
+        ));
+        let out = session.check_with_imports(
+            &mut elab,
+            &user_v1,
+            LintProfile::Default,
+            Some(&["ord".into(), "t_helper".into()]),
+        );
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert!(out.replayed);
+        assert_eq!(session.deferred_tactic_modules(), 1);
+    }
+
+    // 3. Edit `user_v1` -> `user_v2` with deferred `t_helper`: `prepare_parallel`
+    //    materializes `t_helper`, spawns `user_v2` on a worker thread, and
+    //    slice-replays unchanged declarations (`2 imports + t1`).
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.check(&mut elab, &ord, LintProfile::Default).errors.is_empty());
+        assert!(session.try_defer_tactic_module(&t_helper, LintProfile::Default, None, None));
+        let prepared = match session.prepare_parallel(
+            &mut elab,
+            2,
+            &user_v2,
+            LintProfile::Default,
+            Some(&["ord".into(), "t_helper".into()]),
+            1,
+        ) {
+            heather_cli::semantic::ParallelPlan::Spawn(p) => p,
+            heather_cli::semantic::ParallelPlan::Done(_) => panic!("expected Spawn on edit, got Done"),
+            heather_cli::semantic::ParallelPlan::Serial => panic!("expected Spawn on edit, got Serial"),
+        };
+        let completed = std::thread::spawn(move || prepared.execute(false)).join().unwrap();
+        let out = session.commit_parallel(completed);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert_eq!(out.replayed_items, 3, "2 imports + t1 should slice-replay on worker thread");
+    }
+
+    // 4. Parallel worker also refuses a tactic-only module that leaks a tactic binding.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        assert!(session.check(&mut elab, &ord, LintProfile::Default).errors.is_empty());
+        assert!(session.check(&mut elab, &t_helper, LintProfile::Default).errors.is_empty());
+        let prepared = match session.prepare_parallel(
+            &mut elab,
+            2,
+            &leaky,
+            LintProfile::Default,
+            Some(&["ord".into(), "t_helper".into()]),
+            1,
+        ) {
+            heather_cli::semantic::ParallelPlan::Spawn(p) => p,
+            _ => panic!("expected Spawn for leaky tactic module"),
+        };
+        let completed = std::thread::spawn(move || prepared.execute(false)).join().unwrap();
+        let out = session.commit_parallel(completed);
+        assert!(!out.errors.is_empty(), "expected error on leaked tactic-only binding");
+    }
+
+    let _ = std::fs::remove_dir_all(cache);
+}
+
+/// Lever 2 (`issues/warm-replay-relocate-cost.md`): when multiple modules share
+/// the same spine and load the same off-spine module at the same `(MoveMap,
+/// new_base)`, the session reuses the cached relocated `ModuleDelta` instead
+/// of relocating it again, and produces bit-identical Ψ.
+#[test]
+fn moved_delta_cache_reuses_relocations_across_shared_diamond_branches() {
+    let cache = temp("moved-delta-cache");
+    let base = module("base", "fn base_val() -> Nat { 3 }\ntheorem base_ok(): base_val() = 3 { refl }\n");
+    let pad = module("pad", "import base;\nfn pad_val() -> Nat { base::base_val() }\n");
+    // Larger closure than `off`, so `spine` is the spine import of every downstream user.
+    let spine = module("spine", "import base;\nimport pad;\nfn spine_val() -> Nat { pad::pad_val() }\ntheorem spine_ok(): spine_val() = 3 { refl }\n");
+    let off = module("off", "import base;\nfn off_val() -> Nat { base::base_val() }\ntheorem off_ok(): off_val() = 3 { refl }\n");
+    let user_a = module("user_a", "import spine;\nimport off;\ntheorem ua(): spine::spine_val() = off::off_val() { refl }\n");
+    let user_b = module("user_b", "import spine;\nimport off;\ntheorem ub(): off::off_val() = spine::spine_val() { refl }\n");
+    let user_c = module("user_c", "import spine;\nimport off;\nfn uc() -> Nat { off::off_val() }\ntheorem uc_ok(): uc() = 3 { refl }\n");
+
+    // 1. Without process world: `user_a`, `user_b`, and `user_c` all build
+    //    `world_before` from `spine` and load `off` off-spine at the exact same
+    //    `(MoveMap, new_base)`. `off` is relocated once and reused twice.
+    {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone())).without_process_world();
+        for m in [&base, &pad, &spine, &off] {
+            let out = session.check(&mut elab, m, LintProfile::Default);
+            assert!(out.errors.is_empty(), "{}: {:?}", m.name, out.errors);
+        }
+        assert_eq!(session.composition_relocations(), 0);
+        assert_eq!(session.moved_delta_hits(), 0);
+
+        let out_a = session.check(&mut elab, &user_a, LintProfile::Default);
+        assert!(out_a.errors.is_empty(), "user_a: {:?}", out_a.errors);
+        assert_eq!(session.composition_relocations(), 1, "first off-spine load relocates `off` once");
+        assert_eq!(session.moved_delta_hits(), 0);
+
+        let out_b = session.check(&mut elab, &user_b, LintProfile::Default);
+        assert!(out_b.errors.is_empty(), "user_b: {:?}", out_b.errors);
+        assert_eq!(session.composition_relocations(), 1, "second off-spine load reuses cached moved `off`");
+        assert_eq!(session.moved_delta_hits(), 1);
+
+        let out_c = session.check(&mut elab, &user_c, LintProfile::Default);
+        assert!(out_c.errors.is_empty(), "user_c: {:?}", out_c.errors);
+        assert_eq!(session.composition_relocations(), 1, "third off-spine load reuses cached moved `off`");
+        assert_eq!(session.moved_delta_hits(), 2);
+    }
+
+    // 2. With process world: warm replay + fresh leaf produces bit-identical Ψ
+    //    to an uncached elaboration of the same closure.
+    let mut cached_elab = Elaborator::with_prelude().unwrap();
+    let mut cached_session = SemanticSession::new(Some(cache.clone()));
+    for m in [&base, &pad, &spine, &off, &user_a, &user_b, &user_c] {
+        let out = cached_session.check(&mut cached_elab, m, LintProfile::Default);
+        assert!(out.errors.is_empty(), "cached {}: {:?}", m.name, out.errors);
+    }
+
+    let mut fresh_elab = Elaborator::with_prelude().unwrap();
+    let mut fresh_session = SemanticSession::new(None);
+    for m in [&base, &pad, &spine, &off, &user_a, &user_b, &user_c] {
+        let out = fresh_session.check(&mut fresh_elab, m, LintProfile::Default);
+        assert!(out.errors.is_empty(), "fresh {}: {:?}", m.name, out.errors);
+    }
+    assert_eq!(cached_elab.psi(), fresh_elab.psi(), "cached moved-delta replay must produce bit-identical Ψ");
+
+    let _ = std::fs::remove_dir_all(cache);
+}
+
+/// When `MoveMap` maps every non-empty module to its exact original start and
+/// the destination prefix has the same length (`new_base == old_base`), e.g.
+/// when an extra 0-binding reexport facade sits in `process`, `into_process`
+/// and `hit_into_process` take the O(1) `over_prefix` shortcut with zero
+/// relocations and preserve bit-identical Ψ.
+#[test]
+fn identity_move_shortcut_skips_relocation_over_empty_facades() {
+    let cache = temp("identity-move-shortcut");
+    let base = module("base", "fn base_val() -> Nat { 7 }\n");
+    let facade = module("facade", "export base::{base_val};\n");
+    let client = module("client", "import base;\ntheorem ok(): base::base_val() = 7 { refl }\n");
+
+    // Cold pass: `process` is `[base, facade]` while `client.canon.order` is `[base]`.
+    // `facade` adds 0 bindings, so `into_process` sees `in_place == false` yet
+    // `MoveMap::is_identity(new_base) == true` and avoids relocating `client`.
+    let mut cold_elab = Elaborator::with_prelude().unwrap();
+    let mut cold = SemanticSession::new(Some(cache.clone()));
+    for m in [&base, &facade, &client] {
+        let out = cold.check(&mut cold_elab, m, LintProfile::Default);
+        assert!(out.errors.is_empty(), "cold {}: {:?}", m.name, out.errors);
+    }
+    assert_eq!(cold.composition_relocations(), 0, "identity move over empty facade must not relocate");
+    assert!(cold.moved_delta_hits() >= 1, "expected identity-move shortcut hit");
+
+    // Warm pass: `hit_into_process` takes the same identity shortcut for `client`.
+    let mut warm_elab = Elaborator::with_prelude().unwrap();
+    let mut warm = SemanticSession::new(Some(cache.clone()));
+    for m in [&base, &facade, &client] {
+        let out = warm.check(&mut warm_elab, m, LintProfile::Default);
+        assert!(out.errors.is_empty(), "warm {}: {:?}", m.name, out.errors);
+        assert!(out.replayed, "warm {} should replay from cache", m.name);
+    }
+    assert_eq!(warm.composition_relocations(), 0, "warm hit_into_process identity move must not relocate");
+    assert!(warm.moved_delta_hits() >= 1, "expected warm identity-move shortcut hit");
+    assert_eq!(warm_elab.psi(), cold_elab.psi(), "identity-move shortcut must preserve bit-identical Ψ");
+
+    let _ = std::fs::remove_dir_all(cache);
+}

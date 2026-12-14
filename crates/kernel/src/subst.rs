@@ -158,9 +158,9 @@
 //! `shift_global_above` and `apply_global`). [`AbstractLocal`] does not:
 //! it numbers occurrences in traversal order, and a selected rewrite must
 //! see the `k`-th occurrence of a shared subterm as a different position
-//! from the first. Nor do [`ReindexGlobal`] (a caller's callback per
-//! variable), [`RootTerms`] and [`RebuildChecked`] (state per visit). Debug
-//! builds re-run the real traversal behind a sample of hits, as for skips.
+//! from the first. Nor does [`RootTerms`] (which accumulates every root term
+//! in traversal order). Debug builds re-run the real traversal behind a
+//! sample of hits, as for skips.
 
 use crate::rc::Rc;
 
@@ -1697,13 +1697,24 @@ impl ReindexGlobal<'_> {
 impl Mapper for ReindexGlobal<'_> {
     const LOCAL_OP: bool = false;
     const NAME: &'static str = "reindex_global";
+    // Skipping remaining subtrees once `failed` is set aborts the walk early
+    // rather than claiming those subtrees would be unchanged.
+    const VERIFY_SKIPS: bool = false;
 
     fn changes(&mut self) -> &mut Changes {
         &mut self.changes
     }
 
+    fn skip_ty(&mut self, _t: &Rc<Type>, _at: Depths) -> bool {
+        self.failed
+    }
+
+    fn skip_tm(&mut self, _t: &Rc<Term>, _at: Depths) -> bool {
+        self.failed
+    }
+
     fn memo(&mut self) -> Option<&mut NodeMemo> {
-        Some(&mut self.memo)
+        (!self.failed).then_some(&mut self.memo)
     }
     #[inline(always)]
     fn memo_depths(&self, at: Depths) -> Depths {
@@ -1775,9 +1786,20 @@ impl ReindexConst<'_> {
 impl Mapper for ReindexConst<'_> {
     const LOCAL_OP: bool = false;
     const NAME: &'static str = "reindex_const";
+    // Skipping remaining subtrees once `miss` is set aborts the walk early
+    // (avoiding unmemoized traversal of the rest of the DAG after a miss).
+    const VERIFY_SKIPS: bool = false;
 
     fn changes(&mut self) -> &mut Changes {
         &mut self.changes
+    }
+
+    fn skip_ty(&mut self, _t: &Rc<Type>, _at: Depths) -> bool {
+        self.miss.is_some()
+    }
+
+    fn skip_tm(&mut self, _t: &Rc<Term>, _at: Depths) -> bool {
+        self.miss.is_some()
     }
 
     fn memo(&mut self) -> Option<&mut NodeMemo> {
@@ -3479,6 +3501,429 @@ pub fn global_positions_ty(t: &Type, scope: usize) -> Vec<usize> {
     out
 }
 
+/// Why a [`GlobalPositionCollector`] pass rejected a payload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlobalPositionError {
+    /// A closed (constants-only) payload contained a free `GlobalRef::Var`.
+    FreeVar,
+    /// A free `GlobalRef::Var` exceeded the payload's global scope length.
+    OutOfScope,
+}
+
+/// Cross-binding, zero-allocation DAG walker that collects every absolute Ψ
+/// position referenced free across many types, terms, and bindings borrowing
+/// from one lifetime `'a` (e.g. a `ModuleDelta` during `dependency_references`).
+///
+/// Shared `Rc` nodes that contain only `GlobalRef::Const`s (and bound
+/// `GlobalRef::Var`s) are walked at most once across the entire collector
+/// regardless of binding scope, without cloning any `Rc` or rebuilding any
+/// syntax tree.
+pub struct GlobalPositionCollector<'a> {
+    found: crate::value::PtrMap<usize, ()>,
+    /// Shared `(ptr, at.global)` nodes already walked and proven free of free
+    /// `GlobalRef::Var`s at that global binder depth.
+    visited_const: crate::value::PtrMap<(usize, u32), ()>,
+    /// Shared `(ptr, scope, at.global)` nodes already walked with free
+    /// `GlobalRef::Var`s at outer global length `scope`.
+    visited_open: crate::value::PtrMap<(usize, usize, u32), ()>,
+    /// Keys inserted into `visited_const` during an in-flight constant-only
+    /// pass, rolled back if a free `GlobalRef::Var` is encountered.
+    staged_const: Vec<(usize, u32)>,
+    /// Keys inserted into `visited_open` during an in-flight scoped pass,
+    /// rolled back if an out-of-scope variable is encountered.
+    staged_open: Vec<(usize, usize, u32)>,
+    /// Newly discovered positions added during the current pass, rolled back
+    /// if the pass returns an error so failed calls leave `found` untouched.
+    staged_found: Vec<usize>,
+    _borrow: std::marker::PhantomData<&'a ()>,
+}
+
+struct CollectConst<'c, 'a> {
+    collector: &'c mut GlobalPositionCollector<'a>,
+    saw_free_var: bool,
+    changes: Changes,
+}
+
+impl CollectConst<'_, '_> {
+    #[inline]
+    fn see(&mut self, v: GlobalVar, at: Depths) {
+        if self.saw_free_var {
+            return;
+        }
+        match v.view() {
+            crate::term::GlobalRef::Var(i) if i < at.global => {}
+            crate::term::GlobalRef::Var(_) => {
+                self.saw_free_var = true;
+            }
+            crate::term::GlobalRef::Const(p) => {
+                let pos = p as usize;
+                if self.collector.found.insert(pos, ()).is_none() {
+                    self.collector.staged_found.push(pos);
+                }
+            }
+        }
+    }
+}
+
+impl Mapper for CollectConst<'_, '_> {
+    const LOCAL_OP: bool = false;
+    const NAME: &'static str = "collect_const_positions";
+    const VERIFY_SKIPS: bool = false;
+
+    fn changes(&mut self) -> &mut Changes {
+        &mut self.changes
+    }
+
+    fn global_ty(&mut self, var: GlobalVar, _subst: &LocalSubst, at: Depths) -> Option<Reference<Type>> {
+        self.see(var, at);
+        None
+    }
+
+    fn global_tm(&mut self, var: GlobalVar, _subst: &LocalSubst, at: Depths) -> Option<Reference<Term>> {
+        self.see(var, at);
+        None
+    }
+
+    fn ctx_base(&mut self, base: CtxBase, at: Depths) -> Option<(CtxBase, CtxEntries)> {
+        if let CtxBase::Var(g) = base {
+            self.see(g, at);
+        }
+        None
+    }
+
+    fn tail(&mut self, tail: SubstTail, at: Depths) -> Option<(SubstTail, Vec<Rc<Term>>)> {
+        if let SubstTail::Wk { ctx_var, .. } = tail {
+            self.see(ctx_var, at);
+        }
+        None
+    }
+
+    fn skip_ty(&mut self, t: &Rc<Type>, at: Depths) -> bool {
+        if self.saw_free_var {
+            return true;
+        }
+        if Rc::strong_count(t) <= 1 {
+            return false;
+        }
+        let key = (Rc::as_ptr(t) as usize, at.global);
+        if self.collector.visited_const.insert(key, ()).is_some() {
+            true
+        } else {
+            self.collector.staged_const.push(key);
+            false
+        }
+    }
+
+    fn skip_tm(&mut self, t: &Rc<Term>, at: Depths) -> bool {
+        if self.saw_free_var || matches!(**t, Term::Var(_)) {
+            return true;
+        }
+        if Rc::strong_count(t) <= 1 {
+            return false;
+        }
+        let key = (Rc::as_ptr(t) as usize, at.global);
+        if self.collector.visited_const.insert(key, ()).is_some() {
+            true
+        } else {
+            self.collector.staged_const.push(key);
+            false
+        }
+    }
+}
+
+struct CollectScoped<'c, 'a> {
+    collector: &'c mut GlobalPositionCollector<'a>,
+    scope: usize,
+    out_of_scope: bool,
+    changes: Changes,
+}
+
+impl CollectScoped<'_, '_> {
+    #[inline]
+    fn see(&mut self, v: GlobalVar, at: Depths) {
+        if self.out_of_scope {
+            return;
+        }
+        match v.view() {
+            crate::term::GlobalRef::Var(i) => {
+                if i < at.global {
+                    return;
+                }
+                match self.scope.checked_sub(1 + (i - at.global) as usize) {
+                    Some(p) => {
+                        if self.collector.found.insert(p, ()).is_none() {
+                            self.collector.staged_found.push(p);
+                        }
+                    }
+                    None => {
+                        self.out_of_scope = true;
+                    }
+                }
+            }
+            crate::term::GlobalRef::Const(p) => {
+                let pos = p as usize;
+                if self.collector.found.insert(pos, ()).is_none() {
+                    self.collector.staged_found.push(pos);
+                }
+            }
+        }
+    }
+}
+
+impl Mapper for CollectScoped<'_, '_> {
+    const LOCAL_OP: bool = false;
+    const NAME: &'static str = "collect_scoped_positions";
+    const VERIFY_SKIPS: bool = false;
+
+    fn changes(&mut self) -> &mut Changes {
+        &mut self.changes
+    }
+
+    fn global_ty(&mut self, var: GlobalVar, _subst: &LocalSubst, at: Depths) -> Option<Reference<Type>> {
+        self.see(var, at);
+        None
+    }
+
+    fn global_tm(&mut self, var: GlobalVar, _subst: &LocalSubst, at: Depths) -> Option<Reference<Term>> {
+        self.see(var, at);
+        None
+    }
+
+    fn ctx_base(&mut self, base: CtxBase, at: Depths) -> Option<(CtxBase, CtxEntries)> {
+        if let CtxBase::Var(g) = base {
+            self.see(g, at);
+        }
+        None
+    }
+
+    fn tail(&mut self, tail: SubstTail, at: Depths) -> Option<(SubstTail, Vec<Rc<Term>>)> {
+        if let SubstTail::Wk { ctx_var, .. } = tail {
+            self.see(ctx_var, at);
+        }
+        None
+    }
+
+    fn skip_ty(&mut self, t: &Rc<Type>, at: Depths) -> bool {
+        if self.out_of_scope {
+            return true;
+        }
+        if Rc::strong_count(t) <= 1 {
+            return false;
+        }
+        let ptr = Rc::as_ptr(t) as usize;
+        if self.collector.visited_const.contains_key(&(ptr, at.global)) {
+            return true;
+        }
+        let key = (ptr, self.scope, at.global);
+        if self.collector.visited_open.insert(key, ()).is_some() {
+            true
+        } else {
+            self.collector.staged_open.push(key);
+            false
+        }
+    }
+
+    fn skip_tm(&mut self, t: &Rc<Term>, at: Depths) -> bool {
+        if self.out_of_scope || matches!(**t, Term::Var(_)) {
+            return true;
+        }
+        if Rc::strong_count(t) <= 1 {
+            return false;
+        }
+        let ptr = Rc::as_ptr(t) as usize;
+        if self.collector.visited_const.contains_key(&(ptr, at.global)) {
+            return true;
+        }
+        let key = (ptr, self.scope, at.global);
+        if self.collector.visited_open.insert(key, ()).is_some() {
+            true
+        } else {
+            self.collector.staged_open.push(key);
+            false
+        }
+    }
+}
+
+impl Default for GlobalPositionCollector<'_> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<'a> GlobalPositionCollector<'a> {
+    pub fn new() -> Self {
+        Self {
+            found: crate::value::PtrMap::default(),
+            visited_const: crate::value::PtrMap::default(),
+            visited_open: crate::value::PtrMap::default(),
+            staged_const: Vec::new(),
+            staged_open: Vec::new(),
+            staged_found: Vec::new(),
+            _borrow: std::marker::PhantomData,
+        }
+    }
+
+    fn run_const(&mut self, walk: impl FnOnce(&mut CollectConst<'_, 'a>)) -> Result<(), GlobalPositionError> {
+        self.staged_const.clear();
+        self.staged_found.clear();
+        let mut m = CollectConst { collector: self, saw_free_var: false, changes: Changes::default() };
+        walk(&mut m);
+        debug_assert_eq!(m.changes, Changes::default());
+        let failed = m.saw_free_var;
+        if failed {
+            for k in self.staged_const.drain(..) {
+                self.visited_const.remove(&k);
+            }
+            for p in self.staged_found.drain(..) {
+                self.found.remove(&p);
+            }
+            Err(GlobalPositionError::FreeVar)
+        } else {
+            self.staged_const.clear();
+            self.staged_found.clear();
+            Ok(())
+        }
+    }
+
+    fn run_scoped(&mut self, scope: usize, walk: impl FnOnce(&mut CollectScoped<'_, 'a>)) -> Result<(), GlobalPositionError> {
+        self.staged_open.clear();
+        self.staged_found.clear();
+        let mut m = CollectScoped { collector: self, scope, out_of_scope: false, changes: Changes::default() };
+        walk(&mut m);
+        debug_assert_eq!(m.changes, Changes::default());
+        let failed = m.out_of_scope;
+        if failed {
+            for k in self.staged_open.drain(..) {
+                self.visited_open.remove(&k);
+            }
+            for p in self.staged_found.drain(..) {
+                self.found.remove(&p);
+            }
+            Err(GlobalPositionError::OutOfScope)
+        } else {
+            self.staged_open.clear();
+            self.staged_found.clear();
+            Ok(())
+        }
+    }
+
+    /// Record an explicit absolute Ψ position directly.
+    #[inline]
+    pub fn insert_position(&mut self, pos: usize) {
+        self.found.insert(pos, ());
+    }
+
+    pub fn collect_closed_ty_rc(&mut self, t: &'a Rc<Type>) -> Result<(), GlobalPositionError> {
+        self.run_const(|m| {
+            let _ = sub_ty_opt(t, m, Depths::default());
+        })
+    }
+
+    pub fn collect_closed_tm_rc(&mut self, t: &'a Rc<Term>) -> Result<(), GlobalPositionError> {
+        self.run_const(|m| {
+            let _ = sub_tm_opt(t, m, Depths::default());
+        })
+    }
+
+    pub fn collect_closed_ty(&mut self, t: &'a Type) -> Result<(), GlobalPositionError> {
+        self.run_const(|m| {
+            let _ = map_type_opt(t, m, Depths::default());
+        })
+    }
+
+    pub fn collect_closed_tm(&mut self, t: &'a Term) -> Result<(), GlobalPositionError> {
+        self.run_const(|m| {
+            let _ = map_term_opt(t, m, Depths::default());
+        })
+    }
+
+    pub fn collect_ty_rc(&mut self, scope: usize, t: &'a Rc<Type>) -> Result<(), GlobalPositionError> {
+        match self.collect_closed_ty_rc(t) {
+            Ok(()) => Ok(()),
+            Err(GlobalPositionError::FreeVar) => self.run_scoped(scope, |m| {
+                let _ = sub_ty_opt(t, m, Depths::default());
+            }),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn collect_tm_rc(&mut self, scope: usize, t: &'a Rc<Term>) -> Result<(), GlobalPositionError> {
+        match self.collect_closed_tm_rc(t) {
+            Ok(()) => Ok(()),
+            Err(GlobalPositionError::FreeVar) => self.run_scoped(scope, |m| {
+                let _ = sub_tm_opt(t, m, Depths::default());
+            }),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn collect_ty(&mut self, scope: usize, t: &'a Type) -> Result<(), GlobalPositionError> {
+        match self.collect_closed_ty(t) {
+            Ok(()) => Ok(()),
+            Err(GlobalPositionError::FreeVar) => self.run_scoped(scope, |m| {
+                let _ = map_type_opt(t, m, Depths::default());
+            }),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn collect_tm(&mut self, scope: usize, t: &'a Term) -> Result<(), GlobalPositionError> {
+        match self.collect_closed_tm(t) {
+            Ok(()) => Ok(()),
+            Err(GlobalPositionError::FreeVar) => self.run_scoped(scope, |m| {
+                let _ = map_term_opt(t, m, Depths::default());
+            }),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn collect_binding(&mut self, scope: usize, b: &'a GlobalBinding) -> Result<(), GlobalPositionError> {
+        let at = Depths::default();
+        let res = self.run_const(|m| match b {
+            GlobalBinding::Ctx => {}
+            GlobalBinding::Ty { ctx, .. } => {
+                let _ = map_ctx_opt(ctx, m, at);
+            }
+            GlobalBinding::Tm { ctx, ty, body, .. } => {
+                let _ = map_ctx_opt(ctx, m, at);
+                let _ = sub_ty_opt(ty, m, at);
+                if let Some(body) = body {
+                    let _ = sub_tm_opt(body, m, at);
+                }
+            }
+        });
+        match res {
+            Ok(()) => Ok(()),
+            Err(GlobalPositionError::FreeVar) => self.run_scoped(scope, |m| match b {
+                GlobalBinding::Ctx => {}
+                GlobalBinding::Ty { ctx, .. } => {
+                    let _ = map_ctx_opt(ctx, m, at);
+                }
+                GlobalBinding::Tm { ctx, ty, body, .. } => {
+                    let _ = map_ctx_opt(ctx, m, at);
+                    let _ = sub_ty_opt(ty, m, at);
+                    if let Some(body) = body {
+                        let _ = sub_tm_opt(body, m, at);
+                    }
+                }
+            }),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Sorted, deduplicated absolute Ψ positions collected across all visits.
+    pub fn into_positions(self) -> Vec<usize> {
+        let mut out: Vec<usize> = self.found.into_keys().collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// All collected absolute Ψ positions strictly below `limit`.
+    pub fn into_positions_below(self, limit: usize) -> std::collections::BTreeSet<usize> {
+        self.found.into_keys().filter(|&p| p < limit).collect()
+    }
+}
+
 /// Number of innermost local binders unused by `t` (`u32::MAX` if locally
 /// closed; `0` if `Var(0)` or a weakening tail occurs).
 pub fn unused_innermost_ty(t: &Type) -> u32 {
@@ -3892,6 +4337,146 @@ mod tests {
         let expected: Vec<usize> = expected.into_iter().collect();
         assert_eq!(global_positions_tm(&root, scope), expected);
         assert_eq!(expected, vec![2, 5, 8, 9]);
+    }
+
+    #[test]
+    fn global_position_collector_matches_reindex_global_and_reports_errors() {
+        let empty = LocalSubst { tail: SubstTail::Empty, terms: vec![] };
+        let c2 = rt(Term::GlobalTm { var: GlobalVar::constant(2), subst: empty.clone() });
+        let c5 = rt(Term::GlobalTm { var: GlobalVar::constant(5), subst: empty.clone() });
+        let c99 = rt(Term::GlobalTm { var: GlobalVar::constant(99), subst: empty.clone() });
+        let v0 = rt(Term::GlobalTm { var: GlobalVar::index(0), subst: empty.clone() });
+        let v1 = rt(Term::GlobalTm { var: GlobalVar::index(1), subst: empty.clone() });
+        let wk = rt(Term::GlobalTm {
+            var: GlobalVar::constant(7),
+            subst: LocalSubst { tail: SubstTail::Wk { len: 1, ctx_var: GlobalVar::index(0) }, terms: vec![] },
+        });
+        let shared_const = rt(Term::AppAt { fun: Rc::clone(&c2), arg: Rc::clone(&c5) });
+        let shared_open = rt(Term::AppAt { fun: Rc::clone(&v0), arg: Rc::clone(&v1) });
+        // Bound var inside CtxLam is closed (not a free var).
+        let bound_only = rt(Term::CtxLam {
+            level: Level::Zero,
+            body: rt(Term::AppAt { fun: Rc::clone(&v0), arg: Rc::clone(&c99) }),
+        });
+        let binding_const = GlobalBinding::Tm {
+            ctx: LocalCtx::nil(),
+            layer: crate::layer::Layer::Prog,
+            ty: Rc::new(Type::Nat),
+            level: Level::Zero,
+            body: Some(rt(Term::AppAt { fun: Rc::clone(&shared_const), arg: Rc::clone(&bound_only) })),
+        };
+        let binding_open = GlobalBinding::Tm {
+            ctx: LocalCtx::ctx_var(GlobalVar::constant(3)),
+            layer: crate::layer::Layer::Prog,
+            ty: Rc::new(Type::Nat),
+            level: Level::Zero,
+            body: Some(rt(Term::AppAt { fun: Rc::clone(&shared_open), arg: Rc::clone(&wk) })),
+        };
+
+        let mut col = GlobalPositionCollector::new();
+        // Closed payload containing a free var is refused and rolled back cleanly.
+        assert_eq!(col.collect_closed_tm_rc(&shared_open), Err(GlobalPositionError::FreeVar));
+        // Bound-only payload is accepted as closed.
+        assert_eq!(col.collect_closed_tm_rc(&bound_only), Ok(()));
+        // Out-of-scope free var is refused and rolled back cleanly.
+        assert_eq!(col.collect_tm_rc(1, &shared_open), Err(GlobalPositionError::OutOfScope));
+        // Now collect both bindings at distinct scopes.
+        assert_eq!(col.collect_binding(10, &binding_const), Ok(()));
+        assert_eq!(col.collect_binding(12, &binding_open), Ok(()));
+        // `shared_open` at scope 12 names positions 11 (v0) and 10 (v1); `wk` names 7 and 11;
+        // `binding_open.ctx` names 3; `shared_const` names 2, 5; `bound_only` names 99.
+        assert_eq!(col.into_positions_below(50).into_iter().collect::<Vec<_>>(), vec![2, 3, 5, 7, 10, 11]);
+    }
+
+    #[test]
+    fn reindex_and_collector_stay_linear_on_exponential_shared_dag() {
+        let empty = LocalSubst { tail: SubstTail::Empty, terms: vec![] };
+        let depth = 40usize;
+
+        // 1. Constant-only exponential DAG (2^40 tree paths, 41 Rc nodes).
+        let mut dag_const = rt(Term::GlobalTm { var: GlobalVar::constant(3), subst: empty.clone() });
+        for _ in 0..depth {
+            dag_const = rt(Term::AppAt { fun: Rc::clone(&dag_const), arg: Rc::clone(&dag_const) });
+        }
+
+        // GlobalReindexer moves it in O(depth) and preserves exact Rc sharing.
+        let _pin_root = Rc::clone(&dag_const);
+        let mut reindexer = GlobalReindexer::new();
+        let moved = reindexer
+            .try_reindex_tm_rc(&dag_const, &mut |a| Some(a + 10))
+            .expect("constant-only DAG succeeds");
+        if let Term::AppAt { fun, arg } = &*moved {
+            assert!(Rc::ptr_eq(fun, arg), "GlobalReindexer must preserve DAG sharing");
+        } else {
+            panic!("expected AppAt");
+        }
+        // Second call hits persistent memo on the shared root and returns the exact same Rc.
+        let moved_again = reindexer
+            .try_reindex_tm_rc(&dag_const, &mut |a| Some(a + 10))
+            .expect("second call hits memo");
+        assert!(Rc::ptr_eq(&moved, &moved_again));
+
+        // Missing counterpart aborts immediately without exponential blowup.
+        let mut reindexer_fail = GlobalReindexer::new();
+        let mut calls = 0usize;
+        let miss = reindexer_fail.try_reindex_tm_rc(&dag_const, &mut |_| {
+            calls += 1;
+            None
+        });
+        assert_eq!(miss, Err(ReindexConstMiss::NoCounterpart));
+        assert_eq!(calls, 1, "ReindexConst must short-circuit on first miss");
+
+        // GlobalPositionCollector visits the exponential DAG in O(depth).
+        let mut col = GlobalPositionCollector::new();
+        assert_eq!(col.collect_closed_tm_rc(&dag_const), Ok(()));
+        assert_eq!(col.into_positions(), vec![3]);
+
+        // 2. Open exponential DAG with a free GlobalRef::Var (2^40 paths).
+        let mut dag_open = rt(Term::AppAt {
+            fun: rt(Term::GlobalTm { var: GlobalVar::index(0), subst: empty.clone() }),
+            arg: rt(Term::GlobalTm { var: GlobalVar::constant(4), subst: empty }),
+        });
+        for _ in 0..depth {
+            dag_open = rt(Term::AppAt { fun: Rc::clone(&dag_open), arg: Rc::clone(&dag_open) });
+        }
+
+        // ReindexConst detects FreeVar and short-circuits in O(depth) instead of
+        // walking the remaining 2^40 paths unmemoized.
+        let mut reindexer_open = GlobalReindexer::new();
+        assert_eq!(
+            reindexer_open.try_reindex_tm_rc(&dag_open, &mut |a| Some(a + 1)),
+            Err(ReindexConstMiss::FreeVar)
+        );
+
+        // ReindexGlobal handles the open exponential DAG in O(depth) via NodeMemo
+        // and preserves sharing.
+        let moved_open = dag_open
+            .reindex_global(&mut |r| match r {
+                crate::term::GlobalRef::Var(i) => Some(crate::term::GlobalRef::Var(i + 2)),
+                crate::term::GlobalRef::Const(p) => Some(crate::term::GlobalRef::Const(p + 10)),
+            })
+            .expect("open DAG reindexes");
+        if let Term::AppAt { fun, arg } = &moved_open {
+            assert!(Rc::ptr_eq(fun, arg), "ReindexGlobal must preserve DAG sharing");
+        } else {
+            panic!("expected AppAt");
+        }
+
+        // ReindexGlobal refusal short-circuits on the first refusal.
+        let mut refuse_calls = 0usize;
+        assert_eq!(
+            dag_open.reindex_global(&mut |_| {
+                refuse_calls += 1;
+                None
+            }),
+            None
+        );
+        assert_eq!(refuse_calls, 1, "ReindexGlobal must short-circuit on first refusal");
+
+        // GlobalPositionCollector collects the open exponential DAG in O(depth).
+        let mut col_open = GlobalPositionCollector::new();
+        assert_eq!(col_open.collect_tm_rc(10, &dag_open), Ok(()));
+        assert_eq!(col_open.into_positions(), vec![4, 9]);
     }
 }
 

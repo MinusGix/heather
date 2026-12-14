@@ -53,6 +53,9 @@ pub(crate) struct Cx {
     /// `let` bindings in scope, outermost first. Not kernel binders: an alias
     /// is inlined at each use, so `Γ` is unchanged.
     pub(crate) aliases: Spine<Rc<Alias>>,
+    /// Block-scoped `let instance` installations (`issues/scoped-instance-installation.md`),
+    /// outermost first. Consulted before `derived_hit` and the ambient registry.
+    pub(crate) scoped_instances: Spine<Rc<Alias>>,
     /// An `inductive`'s type parameters, while its field types are being
     /// lowered at an instantiation. Empty everywhere else: type parameters are
     /// monomorphized, so they never survive into a kernel term.
@@ -341,6 +344,7 @@ impl Cx {
             guard: None,
             generalized: None,
             aliases: Spine::new(),
+            scoped_instances: Spine::new(),
             tyvars: Spine::new(),
             record_fields: Spine::new(),
             dicts: Spine::new(),
@@ -407,6 +411,7 @@ impl Cx {
                     })
                 })
                 .collect(),
+            scoped_instances: self.scoped_instances.clone(),
             tyvars: self
                 .tyvars
                 .iter()

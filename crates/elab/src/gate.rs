@@ -102,7 +102,10 @@ pub trait KernelGate: Send + Sync {
     /// verdict about those proofs' bodies as well as about `item`, and a
     /// theorem's interface leaves its proof out: whatever the oracle keys a
     /// verdict on must account for them, or not keep the verdict.
-    fn accepted(&self, psi: &GlobalCtx, item: &GateItem<'_>, unsealed: &[usize]);
+    /// `glued` lists, by absolute Ψ index, any withheld interface definitions
+    /// whose bodies were unfolded during the check (`heather_kernel::withheld`;
+    /// `issues/interface-body-early-cutoff.md`).
+    fn accepted(&self, psi: &GlobalCtx, item: &GateItem<'_>, unsealed: &[usize], glued: &[usize]);
 
     /// An explicit axiom's statement passed `check_type` and is about to land
     /// as an opaque binding. A cache observes this separately so an axiom and
@@ -171,7 +174,10 @@ impl KernelGate for NoGate {
     fn admits(&self, _psi: &GlobalCtx, _item: &GateItem<'_>) -> bool {
         false
     }
-    fn accepted(&self, _psi: &GlobalCtx, _item: &GateItem<'_>, _unsealed: &[usize]) {}
+    fn accepted(&self, _psi: &GlobalCtx, _item: &GateItem<'_>, _unsealed: &[usize], _glued: &[usize]) {}
+    fn fork_for_worker(&self) -> Option<Arc<dyn KernelGate>> {
+        Some(Arc::new(NoGate))
+    }
 }
 
 /// A gate that never admits the named declarations and never learns that
@@ -196,9 +202,9 @@ impl KernelGate for Except {
         !self.names.contains(item.name) && self.inner.admits(psi, item)
     }
 
-    fn accepted(&self, psi: &GlobalCtx, item: &GateItem<'_>, unsealed: &[usize]) {
+    fn accepted(&self, psi: &GlobalCtx, item: &GateItem<'_>, unsealed: &[usize], glued: &[usize]) {
         if !self.names.contains(item.name) {
-            self.inner.accepted(psi, item, unsealed);
+            self.inner.accepted(psi, item, unsealed, glued);
         }
     }
 

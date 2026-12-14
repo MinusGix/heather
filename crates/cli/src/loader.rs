@@ -111,7 +111,13 @@ pub fn load_code(msg: &str) -> &'static str {
         "load/module-not-found"
     } else if msg.contains("is in two search directories") {
         "load/ambiguous-module"
-    } else if msg.contains("cannot be a module") || msg.contains("has no file name") {
+    } else if msg.contains("cannot be a module")
+        || msg.contains("has no file name")
+        || msg.contains("cannot use `super`")
+        || msg.contains("too many `super::`")
+        || msg.contains("relative segment")
+        || msg.contains("cannot import `self`")
+    {
         "load/bad-module-name"
     } else if msg.contains("contains no `.hthr` files") {
         "load/no-modules"
@@ -167,6 +173,7 @@ pub fn load_providing_cached(
         src_hashes: Vec::new(),
         by_name: HashMap::new(),
         common: None,
+        allow_cycles: false,
     };
     w.visit(root)?;
     let hashes = if w.src_hashes.len() == w.out.len() {
@@ -208,6 +215,7 @@ pub fn load_extra_then_cached(
         src_hashes: Vec::new(),
         by_name: HashMap::new(),
         common: None,
+        allow_cycles: false,
     };
     for module in extra {
         match w.resolve(module, &from) {
@@ -296,6 +304,119 @@ pub struct Graph {
     pub raw_imports: Vec<Vec<String>>,
 }
 
+/// A cycle-tolerant module import graph paired with its strongly connected
+/// components in topological order (`docs/language/package-order-independence-design.md`
+/// §1, §9 Stage 1a).
+#[derive(Clone)]
+pub struct CyclicGraph {
+    pub graph: Graph,
+    /// Strongly connected components of `graph`, dependencies before
+    /// dependents. Each SCC holds indices into `graph.modules` sorted
+    /// canonically by module name. An acyclic graph produces one 1-element
+    /// SCC per module.
+    pub sccs: Vec<Vec<usize>>,
+}
+
+impl CyclicGraph {
+    /// True if any strongly connected component has more than one module (or a
+    /// module has a self-edge).
+    pub fn has_cycles(&self) -> bool {
+        self.sccs.iter().any(|c| c.len() > 1)
+            || self.graph.imports.iter().enumerate().any(|(i, deps)| deps.contains(&i))
+    }
+}
+
+/// Compute strongly connected components of a directed dependency graph
+/// (`edges[u]` lists the dependencies of `u`) via Tarjan's algorithm,
+/// returning SCCs in topological order (dependencies first, dependents after).
+/// Each SCC's member indices are sorted canonically by `(names[i], i)`.
+pub fn tarjan_sccs(node_count: usize, edges: &[Vec<usize>], names: &[&str]) -> Vec<Vec<usize>> {
+    struct State<'a> {
+        edges: &'a [Vec<usize>],
+        names: &'a [&'a str],
+        next_index: usize,
+        index: Vec<Option<usize>>,
+        lowlink: Vec<usize>,
+        on_stack: Vec<bool>,
+        stack: Vec<usize>,
+        sccs: Vec<Vec<usize>>,
+    }
+
+    fn strongconnect(v: usize, st: &mut State<'_>) {
+        st.index[v] = Some(st.next_index);
+        st.lowlink[v] = st.next_index;
+        st.next_index += 1;
+        st.stack.push(v);
+        st.on_stack[v] = true;
+
+        for &w in &st.edges[v] {
+            if st.index[w].is_none() {
+                strongconnect(w, st);
+                st.lowlink[v] = st.lowlink[v].min(st.lowlink[w]);
+            } else if st.on_stack[w] {
+                st.lowlink[v] = st.lowlink[v].min(st.index[w].expect("indexed"));
+            }
+        }
+
+        if st.lowlink[v] == st.index[v].expect("indexed") {
+            let mut scc = Vec::new();
+            while let Some(w) = st.stack.pop() {
+                st.on_stack[w] = false;
+                scc.push(w);
+                if w == v {
+                    break;
+                }
+            }
+            scc.sort_by(|&a, &b| st.names[a].cmp(st.names[b]).then_with(|| a.cmp(&b)));
+            st.sccs.push(scc);
+        }
+    }
+
+    let mut st = State {
+        edges,
+        names,
+        next_index: 0,
+        index: vec![None; node_count],
+        lowlink: vec![0; node_count],
+        on_stack: vec![false; node_count],
+        stack: Vec::new(),
+        sccs: Vec::new(),
+    };
+    for v in 0..node_count {
+        if st.index[v].is_none() {
+            strongconnect(v, &mut st);
+        }
+    }
+    st.sccs
+}
+
+/// Load `roots` and their transitive import closure, allowing file-level
+/// import cycles and returning the strongly connected components in
+/// topological order (`docs/language/package-order-independence-design.md` §1).
+pub fn load_cyclic_graph(roots: &[&Path], search: &[PathBuf]) -> Result<CyclicGraph, LoadError> {
+    load_cyclic_graph_with_overlays(roots, search, &HashMap::new())
+}
+
+/// [`load_cyclic_graph`] with optional in-memory source overlays (keyed by
+/// canonical path).
+pub fn load_cyclic_graph_with_overlays(
+    roots: &[&Path],
+    search: &[PathBuf],
+    overlays: &HashMap<PathBuf, String>,
+) -> Result<CyclicGraph, LoadError> {
+    let w = load_many_inner_mode(roots, search, overlays, true)?;
+    let at: HashMap<&str, usize> =
+        w.out.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
+    let imports: Vec<Vec<usize>> =
+        w.imports.iter().map(|names| names.iter().map(|n| at[n.as_str()]).collect()).collect();
+    let names: Vec<&str> = w.out.iter().map(|m| m.name.as_str()).collect();
+    let sccs = tarjan_sccs(w.out.len(), &imports, &names);
+    Ok(CyclicGraph {
+        graph: Graph { modules: w.out, imports, raw_imports: w.raw_imports },
+        sccs,
+    })
+}
+
 /// Persistent in-memory cache of scanned source files and resolved import
 /// graphs for a resident check server: avoids re-walking search directories,
 /// re-running `leading_imports`/`written_paths`, and re-hashing unchanged files.
@@ -305,17 +426,34 @@ pub struct ResidentScanCache {
     graphs: HashMap<(Vec<PathBuf>, Vec<PathBuf>), ResidentGraph>,
 }
 
+#[derive(Clone, Default, PartialEq, Eq)]
+struct ScannedSource {
+    /// `(raw_module, alias, tactic)` for each leading import, kept relative so
+    /// [`Walk::visit`] / [`Walk::reaches`] resolve `self::` / `super::`
+    /// against the file's canonical module name.
+    leading: Vec<(String, Option<String>, bool)>,
+    written: Vec<String>,
+}
+
+fn scan_source(src: &str) -> ScannedSource {
+    let leading = heather_syntax::leading_imports(src)
+        .into_iter()
+        .map(|imp| (imp.module, imp.alias.map(|(a, _)| a), imp.tactic))
+        .collect();
+    let written = heather_syntax::written_paths(src);
+    ScannedSource { leading, written }
+}
+
 struct CachedSource {
     src: String,
     src_hash: [u8; 32],
-    leading: Vec<String>,
-    written: Vec<String>,
+    scan: ScannedSource,
 }
 
 struct ResidentGraph {
     graph: std::sync::Arc<CachedGraph>,
     dir_mtimes: Vec<(PathBuf, Option<std::time::SystemTime>)>,
-    scans: Vec<(Vec<String>, Vec<String>)>,
+    scans: Vec<ScannedSource>,
 }
 
 /// [`Graph`] paired with each module's precomputed source SHA-256.
@@ -353,19 +491,15 @@ pub fn load_graph_cached(
                     break;
                 };
                 if new_src != m.src {
-                    let l: Vec<String> = heather_syntax::leading_imports(&new_src)
-                        .into_iter()
-                        .map(|imp| imp.module)
-                        .collect();
-                    let w = heather_syntax::written_paths(&new_src);
-                    if l != entry.scans[i].0 || w != entry.scans[i].1 {
+                    let scan = scan_source(&new_src);
+                    if scan != entry.scans[i] {
                         valid = false;
                         break;
                     }
                     let h = heather_cache::sha256::sha256(new_src.as_bytes());
                     resident.files.insert(
                         m.path.clone(),
-                        CachedSource { src: new_src.clone(), src_hash: h, leading: l, written: w },
+                        CachedSource { src: new_src.clone(), src_hash: h, scan },
                     );
                     updates.push((i, new_src, h));
                 }
@@ -403,13 +537,14 @@ pub fn load_graph_cached(
         src_hashes: Vec::new(),
         by_name: HashMap::new(),
         common: None,
+        allow_cycles: false,
     };
     for root in roots {
         w.visit(root)?;
     }
     let at: HashMap<&str, usize> = w.out.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
     let imports = w.imports.iter().map(|names| names.iter().map(|n| at[n.as_str()]).collect()).collect();
-    let scans: Vec<(Vec<String>, Vec<String>)> = w
+    let scans: Vec<ScannedSource> = w
         .out
         .iter()
         .map(|m| w.scan_cache.get(&m.path).cloned().unwrap_or_default())
@@ -448,6 +583,15 @@ fn load_many_inner<'a>(
     search: &'a [PathBuf],
     overlays: &'a HashMap<PathBuf, String>,
 ) -> Result<Walk<'a>, LoadError> {
+    load_many_inner_mode(roots, search, overlays, false)
+}
+
+fn load_many_inner_mode<'a>(
+    roots: &[&Path],
+    search: &'a [PathBuf],
+    overlays: &'a HashMap<PathBuf, String>,
+    allow_cycles: bool,
+) -> Result<Walk<'a>, LoadError> {
     let mut w = Walk {
         search,
         below_files: None,
@@ -464,6 +608,7 @@ fn load_many_inner<'a>(
         src_hashes: Vec::new(),
         by_name: HashMap::new(),
         common: None,
+        allow_cycles,
     };
     for root in roots {
         w.visit(root)?;
@@ -487,9 +632,9 @@ struct Walk<'a> {
     /// Canonical path → module name. Dedup is by **path**, so a diamond costs
     /// one elaboration and two spellings of one file are one module.
     done: HashMap<PathBuf, String>,
-    /// Canonical path → cached `(leading_imports, written_paths)` so `reaches`
-    /// never re-reads or re-scans a file already read.
-    scan_cache: HashMap<PathBuf, (Vec<String>, Vec<String>)>,
+    /// Canonical path → cached [`ScannedSource`] so `reaches` never re-reads
+    /// or re-scans a file already read.
+    scan_cache: HashMap<PathBuf, ScannedSource>,
     /// Optional cross-run resident source/scan cache.
     resident: Option<&'a mut ResidentScanCache>,
     /// The DFS path, for the cycle report.
@@ -510,6 +655,10 @@ struct Walk<'a> {
     /// when no search directory holds it. Every module outside the closure
     /// imports it implicitly (issues/std-prelude-facade.md).
     common: Option<Option<(PathBuf, std::collections::HashSet<String>)>>,
+    /// When true, back-edges in the import graph are recorded without failing,
+    /// allowing strongly connected components of mutually importing files
+    /// (`docs/language/package-order-independence-design.md` §1).
+    allow_cycles: bool,
 }
 
 impl Walk<'_> {
@@ -521,6 +670,9 @@ impl Walk<'_> {
             return Ok(());
         }
         if let Some(i) = self.stack.iter().position(|(p, _)| *p == canon) {
+            if self.allow_cycles {
+                return Ok(());
+            }
             let mut cycle: Vec<&str> =
                 self.stack[i..].iter().map(|(_, n)| n.as_str()).collect();
             let head = cycle[0].to_string();
@@ -544,6 +696,9 @@ impl Walk<'_> {
                 path,
             ));
         }
+        if self.allow_cycles {
+            self.by_name.insert(name.clone(), canon.clone());
+        }
         let src = match self.overlays.get(&canon) {
             Some(src) => src.clone(),
             None => std::fs::read_to_string(&canon).map_err(|e| {
@@ -554,55 +709,50 @@ impl Walk<'_> {
         // nothing of a module's bodies (`heather_syntax::leading_imports`). A
         // source that does not parse is fed on with the imports it opens with,
         // and the elaborator reports what is wrong with it, with a snippet.
-        let (leading, written_all, src_hash) = if let Some(res) = self.resident.as_deref_mut() {
+        let (scan, src_hash) = if let Some(res) = self.resident.as_deref_mut() {
             if let Some(cached) = res.files.get(&canon)
                 && cached.src == src
             {
-                let l = cached.leading.clone();
-                let w = cached.written.clone();
+                let s = cached.scan.clone();
                 let h = cached.src_hash;
-                self.scan_cache.insert(canon.clone(), (l.clone(), w.clone()));
-                (l, w, h)
+                self.scan_cache.insert(canon.clone(), s.clone());
+                (s, h)
             } else {
-                let l: Vec<String> = heather_syntax::leading_imports(&src)
-                    .into_iter()
-                    .map(|i| i.module)
-                    .collect();
-                let w = heather_syntax::written_paths(&src);
+                let s = scan_source(&src);
                 let h = heather_cache::sha256::sha256(src.as_bytes());
-                self.scan_cache.insert(canon.clone(), (l.clone(), w.clone()));
+                self.scan_cache.insert(canon.clone(), s.clone());
                 res.files.insert(
                     canon.clone(),
-                    CachedSource { src: src.clone(), src_hash: h, leading: l.clone(), written: w.clone() },
+                    CachedSource { src: src.clone(), src_hash: h, scan: s.clone() },
                 );
-                (l, w, h)
+                (s, h)
             }
         } else if let Some(cached) = self.scan_cache.get(&canon) {
-            (cached.0.clone(), cached.1.clone(), [0u8; 32])
+            (cached.clone(), [0u8; 32])
         } else {
-            let l: Vec<String> = heather_syntax::leading_imports(&src)
-                .into_iter()
-                .map(|i| i.module)
-                .collect();
-            let w = heather_syntax::written_paths(&src);
-            self.scan_cache.insert(canon.clone(), (l.clone(), w.clone()));
-            (l, w, [0u8; 32])
+            let s = scan_source(&src);
+            self.scan_cache.insert(canon.clone(), s.clone());
+            (s, [0u8; 32])
         };
-        let mut raw_imports: Vec<String> = leading
-            .iter()
-            .filter(|m| m.as_str() != heather_elab::PRELUDE_MODULE)
-            .cloned()
-            .collect();
-        for p in &written_all {
-            if *p != name && p.as_str() != heather_elab::PRELUDE_MODULE && !raw_imports.contains(p) {
-                raw_imports.push(p.clone());
-            }
-        }
+        let ScannedSource { leading, written: written_all } = scan;
+        let mut raw_imports: Vec<String> = Vec::new();
+        let mut bound_quals: Vec<String> = Vec::new();
         let mut imports: Vec<(String, PathBuf)> = Vec::new();
-        for module in leading {
+        for (raw_mod, alias, tactic) in leading {
+            let module = heather_elab::resolve_relative_module_name(&name, &raw_mod)
+                .map_err(|msg| LoadError::at(msg, path))?;
+            if !tactic {
+                let short = alias
+                    .as_deref()
+                    .unwrap_or_else(|| heather_elab::module_leaf(&module));
+                if !bound_quals.iter().any(|q| q == short) {
+                    bound_quals.push(short.to_string());
+                }
+            }
             if module == heather_elab::PRELUDE_MODULE {
                 continue;
             }
+            raw_imports.push(module.clone());
             match self.resolve(&module, &canon) {
                 Ok(path) => imports.push((module, path)),
                 Err(Unresolved::Missing(_)) if self.provided.contains(&module.as_str()) => {}
@@ -610,20 +760,45 @@ impl Walk<'_> {
             }
         }
         let common = self.common_prelude()?;
-        // The paths it writes (`fs::read`): each that names a module is
-        // loaded for it without an import, visible qualified only
-        // (docs/language/modules-design.md §3.8). A path that names no file
-        // is a type's or a function's, and the elaborator reads it so.
+        // The paths it writes (`fs::read`, `regex::dfa::accepts`, `super::dfa::run`):
+        // each that names a module is loaded for it without an import, visible
+        // qualified only (docs/language/modules-design.md §3.8, module-paths-design.md §3).
+        // Probe prefixes longest-first so `regex::dfa::accepts` picks `regex/dfa`
+        // over `regex`, while `m::f::pos` falls back to `m`. A single-segment
+        // candidate already bound as a direct import's short qualifier (leaf or
+        // `as` alias) names that import, never an unrelated top-level module.
         for written in written_all {
-            if written == name || written == heather_elab::PRELUDE_MODULE || imports.iter().any(|(m, _)| *m == written) {
-                continue;
-            }
-            // A path naming a module that imports this one is a function's
-            // or a type's (`nat::rec` read in a module `nat` imports): no cycle.
-            if let Ok(path) = self.resolve(&written, &canon)
-                && !self.reaches(&path, &canon)
-            {
-                imports.push((written, path));
+            let mut candidate: &str = &written;
+            loop {
+                if let Some(canon_mod) = heather_elab::resolve_relative_prefix(&name, candidate) {
+                    if canon_mod == name
+                        || canon_mod == heather_elab::PRELUDE_MODULE
+                        || imports.iter().any(|(m, _)| *m == canon_mod)
+                        || (!candidate.contains("::")
+                            && candidate != "self"
+                            && candidate != "super"
+                            && bound_quals.iter().any(|q| q == &canon_mod))
+                    {
+                        break;
+                    }
+                    // A path naming a module that imports this one is a function's
+                    // or a type's (`nat::rec` read in a module `nat` imports): no cycle
+                    // when strict DAG loading is active. Under cycle-tolerant loading,
+                    // qualified references participate in cyclic closures too.
+                    if let Ok(path) = self.resolve(&canon_mod, &canon) {
+                        if self.allow_cycles || !self.reaches(&path, &canon) {
+                            if !raw_imports.contains(&canon_mod) {
+                                raw_imports.push(canon_mod.clone());
+                            }
+                            imports.push((canon_mod, path));
+                        }
+                        break;
+                    }
+                }
+                match candidate.rsplit_once("::") {
+                    Some((shorter, _)) => candidate = shorter,
+                    None => break,
+                }
             }
         }
         if let Some((path, closure)) = common
@@ -640,7 +815,23 @@ impl Walk<'_> {
         self.by_name.insert(name.clone(), canon.clone());
         self.done.insert(canon.clone(), name.clone());
         self.out.push(Module { name, path: canon, src });
-        self.imports.push(imports.into_iter().map(|(_, dep)| self.done[&dep.canonicalize().expect("visited")].clone()).collect());
+        let dep_names: Vec<String> = imports
+            .into_iter()
+            .map(|(dep_name, dep)| {
+                let dep_canon = dep.canonicalize().expect("visited");
+                self.done
+                    .get(&dep_canon)
+                    .cloned()
+                    .or_else(|| {
+                        self.stack
+                            .iter()
+                            .find(|(p, _)| *p == dep_canon)
+                            .map(|(_, n)| n.clone())
+                    })
+                    .unwrap_or(dep_name)
+            })
+            .collect();
+        self.imports.push(dep_names);
         self.raw_imports.push(raw_imports);
         if self.resident.is_some() {
             self.src_hashes.push(src_hash);
@@ -667,7 +858,7 @@ impl Walk<'_> {
             if self.done.contains_key(&canon) || !seen.insert(canon.clone()) {
                 continue;
             }
-            let (leading, written_all) = if let Some(cached) = self.scan_cache.get(&canon) {
+            let scan = if let Some(cached) = self.scan_cache.get(&canon) {
                 cached.clone()
             } else {
                 let src = match self.overlays.get(&canon) {
@@ -681,31 +872,63 @@ impl Walk<'_> {
                     && let Some(cached) = res.files.get(&canon)
                     && cached.src == src
                 {
-                    let l = cached.leading.clone();
-                    let w = cached.written.clone();
-                    self.scan_cache.insert(canon.clone(), (l.clone(), w.clone()));
-                    (l, w)
+                    let s = cached.scan.clone();
+                    self.scan_cache.insert(canon.clone(), s.clone());
+                    s
                 } else {
-                    let l: Vec<String> = heather_syntax::leading_imports(&src)
-                        .into_iter()
-                        .map(|i| i.module)
-                        .collect();
-                    let w = heather_syntax::written_paths(&src);
+                    let s = scan_source(&src);
                     if let Some(res) = self.resident.as_deref_mut() {
                         let h = heather_cache::sha256::sha256(src.as_bytes());
                         res.files.insert(
                             canon.clone(),
-                            CachedSource { src, src_hash: h, leading: l.clone(), written: w.clone() },
+                            CachedSource { src, src_hash: h, scan: s.clone() },
                         );
                     }
-                    self.scan_cache.insert(canon.clone(), (l.clone(), w.clone()));
-                    (l, w)
+                    self.scan_cache.insert(canon.clone(), s.clone());
+                    s
                 }
             };
+            let ScannedSource { leading, written: written_all } = scan;
             let name = module_name(&canon).unwrap_or_default();
-            for dep in leading.into_iter().chain(written_all.into_iter().filter(|m| *m != name)) {
+            let mut bound_quals: Vec<String> = Vec::new();
+            for (raw_dep, alias, tactic) in leading {
+                let Ok(dep) = heather_elab::resolve_relative_module_name(&name, &raw_dep) else {
+                    continue;
+                };
+                if !tactic {
+                    let short = alias
+                        .as_deref()
+                        .unwrap_or_else(|| heather_elab::module_leaf(&dep));
+                    if !bound_quals.iter().any(|q| q == short) {
+                        bound_quals.push(short.to_string());
+                    }
+                }
                 if let Ok(dep) = self.resolve(&dep, &canon) {
                     todo.push(dep);
+                }
+            }
+            for written in written_all {
+                let mut candidate: &str = &written;
+                loop {
+                    if let Some(canon_mod) = heather_elab::resolve_relative_prefix(&name, candidate) {
+                        if canon_mod == name
+                            || canon_mod == heather_elab::PRELUDE_MODULE
+                            || (!candidate.contains("::")
+                                && candidate != "self"
+                                && candidate != "super"
+                                && bound_quals.iter().any(|q| q == &canon_mod))
+                        {
+                            break;
+                        }
+                        if let Ok(dep) = self.resolve(&canon_mod, &canon) {
+                            todo.push(dep);
+                            break;
+                        }
+                    }
+                    match candidate.rsplit_once("::") {
+                        Some((shorter, _)) => candidate = shorter,
+                        None => break,
+                    }
                 }
             }
             todo.extend(common.clone());
@@ -740,6 +963,7 @@ impl Walk<'_> {
                         by_name: HashMap::new(),
                         // Inside the prelude's own closure nothing imports it.
                         common: Some(None),
+                        allow_cycles: self.allow_cycles,
                     };
                     let res = inner.visit(&path);
                     self.below_files = inner.below_files;
@@ -757,23 +981,81 @@ impl Walk<'_> {
         Ok(self.common.clone().flatten())
     }
 
-    /// `import m;` from `from`: the importing file's directory, then the `-L`
-    /// dirs, then the directories below them. The lower tier is consulted only
-    /// after a miss in the upper one, so a module kept below a facade can't
-    /// shadow or conflict with a public module of the same name. Within either
-    /// tier, a module found in **two** dirs is an error rather than a
-    /// precedence, since which one a build got would otherwise depend on
-    /// directory enumeration or flag order.
+    /// Resolve a module path (canonical `"regex/dfa"` or surface `"regex::dfa"`
+    /// or single-segment `"nat"`) from `from`.
+    ///
+    /// Multi-segment paths (`a::b::c`) resolve the root `a.hthr` (preferring
+    /// `from`'s own enclosing package root if it is `a`), then look up
+    /// `<dir>/a/b/c.hthr` directly without a recursive scan
+    /// (`docs/language/module-paths-design.md` §2.2).
+    ///
+    /// Single-segment paths (`m`) check: enclosing package root if its name is
+    /// `m`, then `from`'s directory (only when `from` is not inside a package
+    /// subtree), then `-L` dirs, then directories below `-L` (excluding
+    /// package subtrees `<pkg>/` that have a sibling `<pkg>.hthr`). Within
+    /// either search tier, two hits are an error rather than a precedence.
     fn resolve(&mut self, module: &str, from: &Path) -> Result<PathBuf, Unresolved> {
+        let canon_mod = heather_elab::canonical_module_name(module);
+        if let Some((root, tail)) = canon_mod.split_once('/') {
+            let root_file = if from.is_file() && module_name(from).ok().as_deref() == Some(root) {
+                from.to_path_buf()
+            } else if let Some((pkg_file, pkg_name)) = package_root_for(from)
+                && pkg_name == root
+            {
+                pkg_file
+            } else {
+                self.resolve_single(root, from)?
+            };
+            let base = root_file
+                .parent()
+                .ok_or_else(|| Unresolved::Missing(LoadError::at(
+                    format!("cannot find submodule `{}`: package root `{}` has no parent directory", heather_elab::surface_module_name(&canon_mod), root_file.display()),
+                    from,
+                )))?;
+            let mut sub = base.join(root);
+            let segments: Vec<&str> = tail.split('/').collect();
+            for seg in &segments[..segments.len() - 1] {
+                sub.push(seg);
+            }
+            sub.push(format!("{}.hthr", segments[segments.len() - 1]));
+            if sub.is_file() {
+                return Ok(sub);
+            }
+            return Err(Unresolved::Missing(LoadError::at(
+                format!(
+                    "cannot find module `{}`: expected `{}` beside package root `{}`",
+                    heather_elab::surface_module_name(&canon_mod),
+                    sub.display(),
+                    root_file.display(),
+                ),
+                from,
+            )));
+        }
+        self.resolve_single(&canon_mod, from)
+    }
+
+    fn resolve_single(&mut self, module: &str, from: &Path) -> Result<PathBuf, Unresolved> {
         let file = format!("{module}.hthr");
-        if let Some(dir) = from.parent() {
+        let enclosing = if from.as_os_str().is_empty() { None } else { package_root_for(from) };
+        if let Some((pkg_file, pkg_name)) = &enclosing
+            && pkg_name == module
+        {
+            return Ok(pkg_file.clone());
+        }
+        if enclosing.is_none()
+            && let Some(dir) = from.parent()
+        {
             let p = dir.join(&file);
             if p.is_file() {
                 return Ok(p);
             }
         }
-        let mut hits: Vec<PathBuf> =
-            self.search.iter().map(|d| d.join(&file)).filter(|p| p.is_file()).collect();
+        let mut hits: Vec<PathBuf> = self
+            .search
+            .iter()
+            .map(|d| d.join(&file))
+            .filter(|p| p.is_file() && !in_package_tree(p))
+            .collect();
         if hits.is_empty() {
             if self.below_files.is_none() {
                 let (idx, dirs) = files_below(self.search).map_err(Unresolved::Refused)?;
@@ -785,25 +1067,47 @@ impl Walk<'_> {
             }
         }
         match hits.len() {
-            0 => Err(Unresolved::Missing(LoadError::at(
-                format!(
-                    "cannot find module `{module}`: no `{file}` beside `{}`{}",
-                    from.display(),
-                    if self.search.is_empty() {
-                        " and no `-L` search directory was given".to_string()
-                    } else {
-                        format!(
-                            " or in {} or below",
-                            self.search
-                                .iter()
-                                .map(|d| format!("`{}`", d.display()))
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        )
+            0 => {
+                // Helpful error when a file inside a package subtree writes a
+                // bare sibling import (`import dfa;` instead of `import regex::dfa;`).
+                if let Some((_, pkg_name)) = enclosing
+                    && let Some(dir) = from.parent()
+                {
+                    let sib = dir.join(&file);
+                    if sib.is_file()
+                        && let Ok(full) = module_name(&sib)
+                    {
+                        return Err(Unresolved::Refused(LoadError::at(
+                            format!(
+                                "`{module}` is a submodule of package `{pkg_name}` (`{}`): \
+                                 write `import {};`",
+                                sib.display(),
+                                heather_elab::surface_module_name(&full),
+                            ),
+                            from,
+                        )));
                     }
-                ),
-                from,
-            ))),
+                }
+                Err(Unresolved::Missing(LoadError::at(
+                    format!(
+                        "cannot find module `{module}`: no `{file}` beside `{}`{}",
+                        from.display(),
+                        if self.search.is_empty() {
+                            " and no `-L` search directory was given".to_string()
+                        } else {
+                            format!(
+                                " or in {} or below",
+                                self.search
+                                    .iter()
+                                    .map(|d| format!("`{}`", d.display()))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            )
+                        }
+                    ),
+                    from,
+                )))
+            }
             1 => Ok(hits.into_iter().next().expect("one hit")),
             _ => Err(Unresolved::Refused(LoadError::at(
                 format!(
@@ -838,6 +1142,7 @@ pub fn find_module(module: &str, search: &[PathBuf]) -> Result<PathBuf, String> 
         src_hashes: Vec::new(),
         by_name: HashMap::new(),
         common: None,
+        allow_cycles: false,
     };
     match w.resolve(module, Path::new("")) {
         Ok(p) => Ok(p),
@@ -888,6 +1193,9 @@ fn files_below(search: &[PathBuf]) -> Result<(HashMap<String, Vec<PathBuf>>, Vec
     let mut index: HashMap<String, Vec<PathBuf>> = HashMap::new();
     let mut dirs: Vec<PathBuf> = Vec::new();
     for root in search {
+        if in_package_tree(&root.join("_")) {
+            continue;
+        }
         let (mut pending, _) = read_dir_entries(root)?;
         pending.reverse();
         while let Some(dir) = pending.pop() {
@@ -925,7 +1233,14 @@ fn read_dir_entries(dir: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), LoadErro
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
         if kind.is_dir() && !name_str.starts_with('.') {
-            dirs.push(entry.path());
+            // A directory with a sibling `<dir>.hthr` is a package root's
+            // submodule tree (`docs/language/module-paths-design.md` §2.1):
+            // its files are addressed via `<pkg>::…` and never enter the
+            // flat-stem namespace.
+            let p = entry.path();
+            if !p.with_extension("hthr").is_file() {
+                dirs.push(p);
+            }
         } else if (kind.is_file() || (kind.is_symlink() && entry.path().is_file())) && name_str.ends_with(".hthr") {
             files.push(entry.path());
         }
@@ -935,24 +1250,80 @@ fn read_dir_entries(dir: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), LoadErro
     Ok((dirs, files))
 }
 
-/// The module name of a file: its stem, which must be an identifier.
-fn module_name(path: &Path) -> Result<String, LoadError> {
+fn is_valid_ident(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// If `path` lies inside a package subtree `<pkg>/…` (where a sibling file
+/// `<pkg>.hthr` exists beside an ancestor directory `<pkg>`), return the
+/// **outermost** such `(pkg_file, pkg_name)` pair.
+///
+/// Stops walking upward at the filesystem root or any dot-directory.
+fn package_root_for(path: &Path) -> Option<(PathBuf, String)> {
+    let mut best: Option<(PathBuf, String)> = None;
+    let mut cur = path.parent()?;
+    loop {
+        let Some(name) = cur.file_name().and_then(|s| s.to_str()) else { break };
+        if name.starts_with('.') {
+            break;
+        }
+        if !is_valid_ident(name) {
+            break;
+        }
+        if let Some(parent) = cur.parent() {
+            let sibling = parent.join(format!("{name}.hthr"));
+            if sibling.is_file() {
+                best = Some((sibling, name.to_string()));
+            }
+            cur = parent;
+        } else {
+            break;
+        }
+    }
+    best
+}
+
+/// Whether `path` sits inside a `<pkg>/` submodule tree owned by a sibling
+/// `<pkg>.hthr` package root (`docs/language/module-paths-design.md` §2.1).
+pub fn in_package_tree(path: &Path) -> bool {
+    package_root_for(path).is_some()
+}
+
+/// The canonical module name of a file: `<pkg>/<sub…>/<stem>` when inside a
+/// package root `<pkg>.hthr` + `<pkg>/`, otherwise its flat file stem. Every
+/// segment must be an ASCII identifier (`docs/language/module-paths-design.md` §2.1).
+pub fn module_name(path: &Path) -> Result<String, LoadError> {
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
         .ok_or_else(|| LoadError::new(format!("`{}` has no file name", path.display())))?;
-    let ok = !stem.is_empty()
-        && stem.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if !ok {
+    if !is_valid_ident(stem) || stem == "self" || stem == "super" {
         return Err(LoadError::at(
             format!(
                 "`{}` cannot be a module: a module is named by its file stem, which \
-                 must be an identifier",
+                 must be an identifier other than `self` or `super`",
                 path.display()
             ),
             path,
         ));
+    }
+    if let Some((pkg_file, pkg_name)) = package_root_for(path)
+        && let Some(pkg_parent) = pkg_file.parent()
+        && let Ok(rel) = path.strip_prefix(pkg_parent)
+    {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(rel_dir) = rel.parent() {
+            for comp in rel_dir.components() {
+                let s = comp.as_os_str().to_string_lossy();
+                parts.push(s.into_owned());
+            }
+        }
+        parts.push(stem.to_string());
+        if parts.first().map(String::as_str) == Some(pkg_name.as_str()) {
+            return Ok(parts.join("/"));
+        }
     }
     Ok(stem.to_string())
 }
@@ -984,6 +1355,67 @@ mod tests {
             assert_ne!(*h, [0u8; 32], "module `{}` got placeholder zero hash", m.name);
             assert_eq!(*h, heather_cache::sha256::sha256(m.src.as_bytes()));
         }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_cyclic_graph_computes_topological_sccs() {
+        let dir = std::env::temp_dir().join(format!("heather-loader-cyclic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // c -> a <-> b -> d
+        std::fs::write(dir.join("d.hthr"), "fn d_fn() → Nat { 0 }\n").unwrap();
+        std::fs::write(dir.join("a.hthr"), "import b;\nfn a_fn() → Nat { 1 }\n").unwrap();
+        std::fs::write(dir.join("b.hthr"), "import a;\nimport d;\nfn b_fn() → Nat { 2 }\n").unwrap();
+        std::fs::write(dir.join("c.hthr"), "import a;\nfn c_fn() → Nat { 3 }\n").unwrap();
+
+        // Strict loader still refuses the cycle.
+        let strict = load(&dir.join("c.hthr"), &[dir.clone()]);
+        assert!(strict.is_err());
+
+        // Cycle-tolerant loader accepts it and orders SCCs: [d], [a, b], [c].
+        let cg = load_cyclic_graph(&[dir.join("c.hthr").as_path()], &[dir.clone()])
+            .map_err(|e| e.msg)
+            .unwrap();
+        assert!(cg.has_cycles());
+        let scc_names: Vec<Vec<&str>> = cg
+            .sccs
+            .iter()
+            .map(|c| c.iter().map(|&i| cg.graph.modules[i].name.as_str()).collect())
+            .collect();
+        assert_eq!(scc_names, vec![vec!["d"], vec!["a", "b"], vec!["c"]]);
+
+        // Both directions of the a <-> b cycle are recorded in `graph.imports`.
+        let idx = |n: &str| cg.graph.modules.iter().position(|m| m.name == n).unwrap();
+        assert!(cg.graph.imports[idx("a")].contains(&idx("b")));
+        assert!(cg.graph.imports[idx("b")].contains(&idx("a")));
+        assert!(cg.graph.imports[idx("b")].contains(&idx("d")));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_cyclic_graph_handles_common_prelude_and_acyclic_closures() {
+        let dir = std::env::temp_dir().join(format!("heather-loader-cyclic-common-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("common.hthr"), "export core_a::{a_fn};\n").unwrap();
+        std::fs::write(dir.join("core_a.hthr"), "import core_b;\nfn a_fn() → Nat { 1 }\n").unwrap();
+        std::fs::write(dir.join("core_b.hthr"), "import core_a;\nfn b_fn() → Nat { 2 }\n").unwrap();
+        std::fs::write(dir.join("user.hthr"), "fn u() → Nat { a_fn() }\n").unwrap();
+
+        let cg = load_cyclic_graph(&[dir.join("user.hthr").as_path()], &[dir.clone()])
+            .map_err(|e| e.msg)
+            .unwrap();
+        let idx = |n: &str| cg.graph.modules.iter().position(|m| m.name == n).unwrap();
+        // Modules inside `common`'s closure (even cyclic ones like `core_a ↔ core_b`)
+        // do not spuriously pull `common` into their SCC, while `user` outside
+        // `common`'s closure still gets `common` injected.
+        assert!(!cg.graph.imports[idx("common")].contains(&idx("common")));
+        assert!(!cg.graph.imports[idx("core_a")].contains(&idx("common")));
+        assert!(!cg.graph.imports[idx("core_b")].contains(&idx("common")));
+        assert!(cg.graph.imports[idx("user")].contains(&idx("common")));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

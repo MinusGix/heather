@@ -214,7 +214,7 @@ theorem stack_step_respects_same_witness<M>(fetch: FetchAccess<M>, data: ByteRea
 // Runs of every step a compiled program takes
 
 fn MachineStep<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, writes: ByteWrites<M>, before, after: MachineState<M>) → Type {
-    FetchedStep(fetch, data, before, after) ∨ (StoreStep(fetch, writes, before, after) ∨ StackStep(fetch, data, writes, before, after))
+    FetchedStep(fetch, data, before, after) ∨ (StoreStep(fetch, data, writes, before, after) ∨ StackStep(fetch, data, writes, before, after))
 }
 // `StarN` and `Star` (transition.hthr) at `MachineStep`.
 fn MachineRuns<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, writes: ByteWrites<M>, n: Nat) →

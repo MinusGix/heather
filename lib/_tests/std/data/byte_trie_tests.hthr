@@ -1,0 +1,354 @@
+// End-to-end tests for Canonical Sorted-Child Byte Prefix Trie
+// (`lib/std/data/byte_trie.hthr`):
+// - Concrete evaluation with empty key `[]`, overlapping prefixes (`[97]`,
+//   `[97, 98]`, `[97, 98, 99]`, `[97, 100]`), boundary bytes (`0`, `255`),
+//   `singleton`, `set`, `insert_with`, `remove`, `clear`, `len`, `is_empty`
+// - Dead-branch pruning on `remove`, `inter`, `diff`, and `filter`
+// - Prefix-native `has_prefix`, `subtrie`, and `longest_prefix` (interior hit,
+//   full-key hit, empty-key fallback hit, and miss)
+// - O(m + n) lockstep `union_with`, `union`, `inter_with`, `inter`, `diff`,
+//   plus `map`, `filter`, lexicographic `to_list`/`keys`, and `from_list`
+// - `t[k]` `When` indexing + generic `collection_api::Map` (`set_two`,
+//   `set_two_first`, `lookup_or`)
+// - `View<ByteTrie<V>, MapModel<List<u8>, V>>` pointwise `≈` chains
+// - `DecSet`/`SetUnion`/`SetInter`/`SetMinus`/`SetInsert`/`SetFilter`/`SetReflects`
+//   with the `sets` tactic on `ByteTrie<True>`
+// - Registered `cs_grind` rules on `ByteTrie::set`, `ByteTrie::remove`, and
+//   `ByteTrie::subtrie`
+
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import pair;
+import list;
+import bitvec;
+import when;
+import tactic;
+import dec_set;
+import set_solve;
+import view;
+import collection_api;
+import byte_trie;
+import tactics for tactics;
+import set_tactic for tactics;
+
+// ---------------------------------------------------------------------------
+// 1. Concrete evaluation: empty key, overlapping prefixes, pruning on `remove`
+
+fn sample_trie() → ByteTrie<Nat> {
+    ByteTrie::empty<Nat>()
+        .set([97, 100], 40)
+        .set([97], 10)
+        .set([97, 98, 99], 30)
+        .set([], 1)
+        .set([97, 98], 20)
+}
+
+theorem sample_empty_bit(): (ByteTrie::empty<Nat>()).is_empty() = True { refl }
+theorem sample_not_empty(): sample_trie().is_empty() = False { refl }
+theorem sample_len(): sample_trie().len() = 5 { refl }
+theorem sample_lookup_nil(): sample_trie().lookup([]) = Some(1) { refl }
+theorem sample_lookup_a(): sample_trie().lookup([97]) = Some(10) { refl }
+theorem sample_lookup_ab(): sample_trie().lookup([97, 98]) = Some(20) { refl }
+theorem sample_lookup_abc(): sample_trie().lookup([97, 98, 99]) = Some(30) { refl }
+theorem sample_lookup_ad(): sample_trie().lookup([97, 100]) = Some(40) { refl }
+theorem sample_lookup_miss(): sample_trie().lookup([97, 99]) = None { refl }
+theorem sample_singleton_hit(): (ByteTrie::singleton([0, 255], 77)).lookup([0, 255]) = Some(77) { refl }
+theorem sample_singleton_len(): (ByteTrie::singleton([0, 255], 77)).len() = 1 { refl }
+
+// Overwrite, `insert_with`, `clear`
+theorem sample_overwrite(): sample_trie().set([97, 98], 99).lookup([97, 98]) = Some(99) { refl }
+theorem sample_insert_with(): sample_trie().insert_with(λ a b => a + b, [97, 98], 5).lookup([97, 98]) = Some(25) { refl }
+theorem sample_clear_empty(): sample_trie().clear().is_empty() = True { refl }
+theorem sample_clear_len(): sample_trie().clear().len() = 0 { refl }
+
+// Pruning on `remove`: removing `[97, 98, 99]` when `[97, 98]` is absent collapses
+// the dead `[97, 98]` branch so `has_prefix([97, 98])` becomes `False`.
+fn prune_base() → ByteTrie<Nat> {
+    ByteTrie::empty<Nat>()
+        .set([97, 98, 99], 30)
+        .set([97, 100], 40)
+}
+
+theorem prune_before_has_prefix(): prune_base().has_prefix([97, 98]) = True { refl }
+theorem prune_after_remove_prefix_gone(): prune_base().remove([97, 98, 99]).has_prefix([97, 98]) = False { refl }
+theorem prune_after_remove_subtrie_empty(): prune_base().remove([97, 98, 99]).subtrie([97, 98]).is_empty() = True { refl }
+theorem prune_after_remove_keeps_sibling(): prune_base().remove([97, 98, 99]).lookup([97, 100]) = Some(40) { refl }
+theorem prune_after_remove_keeps_parent_prefix(): prune_base().remove([97, 98, 99]).has_prefix([97]) = True { refl }
+theorem prune_remove_all_empty(): prune_base().remove([97, 98, 99]).remove([97, 100]).is_empty() = True { refl }
+theorem prune_remove_all_len(): prune_base().remove([97, 98, 99]).remove([97, 100]).len() = 0 { refl }
+
+// ---------------------------------------------------------------------------
+// 2. Prefix-native operations: `has_prefix`, `subtrie`, `longest_prefix`
+
+theorem prefix_empty_on_nonempty(): sample_trie().has_prefix([]) = True { refl }
+theorem prefix_empty_on_empty(): (ByteTrie::empty<Nat>()).has_prefix([]) = False { refl }
+theorem prefix_a(): sample_trie().has_prefix([97]) = True { refl }
+theorem prefix_ab(): sample_trie().has_prefix([97, 98]) = True { refl }
+theorem prefix_abc(): sample_trie().has_prefix([97, 98, 99]) = True { refl }
+theorem prefix_miss(): sample_trie().has_prefix([97, 98, 100]) = False { refl }
+
+theorem subtrie_a_len(): sample_trie().subtrie([97]).len() = 4 { refl }
+theorem subtrie_a_nil(): sample_trie().subtrie([97]).lookup([]) = Some(10) { refl }
+theorem subtrie_a_bc(): sample_trie().subtrie([97]).lookup([98, 99]) = Some(30) { refl }
+theorem subtrie_ab_to_list(): sample_trie().subtrie([97, 98]).to_list() = [Pair([], 20), Pair([99], 30)] { refl }
+theorem subtrie_miss_empty(): sample_trie().subtrie([98]).is_empty() = True { refl }
+
+// `longest_prefix`: full hit, interior hit, empty-key fallback hit, and miss
+theorem lcp_full_match(): sample_trie().longest_prefix([97, 98, 99]) = Some(Pair(3, 30)) { refl }
+theorem lcp_overshoot(): sample_trie().longest_prefix([97, 98, 99, 120, 121]) = Some(Pair(3, 30)) { refl }
+theorem lcp_interior_match(): sample_trie().longest_prefix([97, 98, 120]) = Some(Pair(2, 20)) { refl }
+theorem lcp_single_byte(): sample_trie().longest_prefix([97, 120]) = Some(Pair(1, 10)) { refl }
+theorem lcp_empty_key_fallback(): sample_trie().longest_prefix([98, 99]) = Some(Pair(0, 1)) { refl }
+theorem lcp_on_empty_query(): sample_trie().longest_prefix([]) = Some(Pair(0, 1)) { refl }
+theorem lcp_miss_no_empty_key(): prune_base().longest_prefix([97, 98, 120]) = None { refl }
+theorem lcp_miss_wrong_head(): prune_base().longest_prefix([98, 99]) = None { refl }
+theorem lcp_hit_no_empty_key(): prune_base().longest_prefix([97, 100, 101]) = Some(Pair(2, 40)) { refl }
+
+// ---------------------------------------------------------------------------
+// 3. O(m + n) `union_with`, `inter_with`, `diff`, `map`, `filter`, `to_list`
+
+fn other_trie() → ByteTrie<Nat> {
+    ByteTrie::empty<Nat>()
+        .set([97, 98], 200)
+        .set([97, 100], 5)
+        .set([98], 80)
+        .set([], 9)
+}
+
+fn union_sum() → ByteTrie<Nat> { sample_trie().union_with(λ a b => a + b, other_trie()) }
+fn inter_sum() → ByteTrie<Nat> { sample_trie().inter_with(λ a b => a + b, other_trie()) }
+fn diff_trie() → ByteTrie<Nat> { sample_trie().diff(other_trie()) }
+
+theorem union_len(): union_sum().len() = 6 { refl }
+theorem union_nil(): union_sum().lookup([]) = Some(10) { refl }
+theorem union_ab(): union_sum().lookup([97, 98]) = Some(220) { refl }
+theorem union_ad(): union_sum().lookup([97, 100]) = Some(45) { refl }
+theorem union_only_left(): union_sum().lookup([97, 98, 99]) = Some(30) { refl }
+theorem union_only_right(): union_sum().lookup([98]) = Some(80) { refl }
+
+theorem inter_len(): inter_sum().len() = 3 { refl }
+theorem inter_nil(): inter_sum().lookup([]) = Some(10) { refl }
+theorem inter_ab(): inter_sum().lookup([97, 98]) = Some(220) { refl }
+theorem inter_ad(): inter_sum().lookup([97, 100]) = Some(45) { refl }
+theorem inter_drops_abc(): inter_sum().lookup([97, 98, 99]) = None { refl }
+theorem inter_prunes_abc(): inter_sum().has_prefix([97, 98, 99]) = False { refl }
+
+theorem diff_len(): diff_trie().len() = 2 { refl }
+theorem diff_keeps_a(): diff_trie().lookup([97]) = Some(10) { refl }
+theorem diff_keeps_abc(): diff_trie().lookup([97, 98, 99]) = Some(30) { refl }
+theorem diff_drops_ad(): diff_trie().lookup([97, 100]) = None { refl }
+theorem diff_prunes_ad(): diff_trie().has_prefix([97, 100]) = False { refl }
+
+theorem map_double_ab(): sample_trie().map(λ v => v + v).lookup([97, 98]) = Some(40) { refl }
+theorem map_double_len(): sample_trie().map(λ v => v + v).len() = 5 { refl }
+
+fn filtered_ge_25() → ByteTrie<Nat> { sample_trie().filter(λ _ v => !v.le_bit(25)) }
+
+theorem filter_len(): filtered_ge_25().len() = 2 { refl }
+theorem filter_keeps_abc(): filtered_ge_25().lookup([97, 98, 99]) = Some(30) { refl }
+theorem filter_keeps_ad(): filtered_ge_25().lookup([97, 100]) = Some(40) { refl }
+theorem filter_drops_a(): filtered_ge_25().lookup([97]) = None { refl }
+theorem filter_prunes_all_empty(): sample_trie().filter(λ _ _ => False).is_empty() = True { refl }
+
+// Lexicographic byte order on `to_list` and `keys`
+theorem sample_to_list_lex():
+    sample_trie().to_list() = [
+        Pair([], 1),
+        Pair([97], 10),
+        Pair([97, 98], 20),
+        Pair([97, 98, 99], 30),
+        Pair([97, 100], 40),
+    ] {
+    refl
+}
+
+theorem sample_keys_lex():
+    sample_trie().keys() = [[], [97], [97, 98], [97, 98, 99], [97, 100]] {
+    refl
+}
+
+theorem boundary_bytes_lex():
+    ByteTrie::empty<Nat>().set([255], 2).set([0], 1).set([128], 3).keys() = [[0], [128], [255]] {
+    refl
+}
+
+theorem from_list_roundtrip_concrete():
+    ByteTrie::from_list(sample_trie().to_list()).to_list() = sample_trie().to_list() {
+    refl
+}
+
+theorem from_list_roundtrip_symbolic(t: ByteTrie<Nat>):
+    (ByteTrie::from_list(t.to_list())).view() ≈ t.view() {
+    ByteTrie::from_list_to_list(t)
+}
+
+// ---------------------------------------------------------------------------
+// 4. `t[k]` `When` indexing & generic `collection_api::Map`
+
+fn trie_inc(t: ByteTrie<Nat>, k: List<u8>, h: t.Has(k)) → Nat { t[k] + 1 }
+
+theorem trie_inc_eval():
+    trie_inc(ByteTrie::empty<Nat>().set([97, 98], 41), [97, 98],
+        ByteTrie::has_set_same(ByteTrie::empty<Nat>(), [97, 98], 41)) = 42 {
+    refl
+}
+
+theorem generic_lookup_or_hit():
+    lookup_or<ByteTrie<Nat>, List<u8>, Nat>(sample_trie(), [97, 98], 0) = 20 {
+    refl
+}
+
+theorem generic_lookup_or_miss():
+    lookup_or<ByteTrie<Nat>, List<u8>, Nat>(sample_trie(), [99], 777) = 777 {
+    refl
+}
+
+theorem generic_set_two_trie(t: ByteTrie<Nat>, k1, k2: List<u8>, v1, v2: Nat, ne: k1 ≠ k2,
+    h: ∥set_two(t, k1, v1, k2, v2).Has(k1)∥):
+    set_two(t, k1, v1, k2, v2)[k1].val(holds := h) = v1 {
+    set_two_first(t, k1, k2, v1, v2, ne, h := h)
+}
+
+// ---------------------------------------------------------------------------
+// 5. `View<ByteTrie<V>, MapModel<List<u8>, V>>` pointwise `≈` chains
+
+theorem view_set_remove_roundtrip(t: ByteTrie<Nat>, k: List<u8>, v: Nat):
+    (t.set(k, v).remove(k)).view() ≈ (t.view()).del(k) {
+    λ k2 => match k2.list_eq_dec(k) {
+        Inl(eq) => {
+            rewrite eq;
+            let lhs: ((t.set(k, v).remove(k)).lookup(k) = None) = ByteTrie::lookup_remove_same(t.set(k, v), k);
+            let rhs: ((t.view()).del(k).get(k) = None) = MapModel::get_del_same(t.view(), k);
+            trans(lhs, sym(rhs))
+        },
+        Inr(ne) => {
+            let e1: ((t.set(k, v).remove(k)).lookup(k2) = (t.set(k, v)).lookup(k2)) = ByteTrie::lookup_remove_other(t.set(k, v), k, k2, ne);
+            let e2: ((t.set(k, v)).lookup(k2) = t.lookup(k2)) = ByteTrie::lookup_set_other(t, k, k2, v, ne);
+            let rhs: ((t.view()).del(k).get(k2) = t.lookup(k2)) = MapModel::get_del_other(t.view(), k, k2, ne);
+            trans(e1, trans(e2, sym(rhs)))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. `sets` tactic on `ByteTrie<True>` (`ByteTrieSet`)
+
+theorem trie_set_distrib(a, b, c: ByteTrie<True>, x: List<u8>):
+    (ByteTrieSet_inter(a, ByteTrieSet_union(b, c))).has(x) =
+    (ByteTrieSet_union(ByteTrieSet_inter(a, b), ByteTrieSet_inter(a, c))).has(x) {
+    by sets()
+}
+
+theorem trie_set_diff_union(a, b, c: ByteTrie<True>, x: List<u8>):
+    (ByteTrieSet_diff(a, ByteTrieSet_union(b, c))).has(x) =
+    (ByteTrieSet_diff(ByteTrieSet_diff(a, b), c)).has(x) {
+    by sets()
+}
+
+theorem trie_set_mem_de_morgan(a, b, c: ByteTrie<True>, x: List<u8>):
+    ByteTrieSet_mem(x, ByteTrieSet_diff(a, ByteTrieSet_union(b, c))) →
+    ByteTrieSet_mem(x, ByteTrieSet_inter(ByteTrieSet_diff(a, b), ByteTrieSet_diff(a, c))) {
+    by sets()
+}
+
+theorem trie_set_filter_subset(a: ByteTrie<True>, p: List<u8> → Bool, x: List<u8>):
+    ByteTrieSet_mem(x, ByteTrieSet_filter(a, p)) → ByteTrieSet_mem(x, a) {
+    by sets()
+}
+
+theorem trie_set_insert_mem(a: ByteTrie<True>, e, x: List<u8>):
+    (ByteTrieSet_insert(e, a)).has(x) = True → x = e ∨ a.has(x) = True {
+    match x.list_eq_dec(e) {
+        Inl(eq) => λ _ => Inl(eq),
+        Inr(ne) => λ h => Inr(trans(sym(ByteTrieSet_has_insert_other(x, e, a, ne)), h)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 7. Registered `cs_grind` rules (`set`, `remove`, `subtrie`)
+
+theorem trie_grind_set_same(t: ByteTrie<Nat>, k: List<u8>, v: Nat):
+    t.set(k, v).lookup(k) = Some(v) {
+    by cs_grind()
+}
+
+theorem trie_grind_set_other(t: ByteTrie<Nat>, k1, k2: List<u8>, v1, v2: Nat, ne: k1 ≠ k2):
+    t.set(k1, v1).set(k2, v2).lookup(k1) = Some(v1) {
+    by cs_grind()
+}
+
+theorem trie_grind_remove_same(t: ByteTrie<Nat>, k: List<u8>, v: Nat):
+    t.set(k, v).remove(k).lookup(k) = None {
+    by cs_grind()
+}
+
+theorem trie_grind_subtrie(t: ByteTrie<Nat>, pref, sfx: List<u8>, v: Nat):
+    t.set(pref ++ sfx, v).subtrie(pref).lookup(sfx) = Some(v) {
+    by cs_grind()
+}
+
+// ---------------------------------------------------------------------------
+// 8. Symbolic prefix / longest-prefix specification checks
+
+theorem symbolic_has_prefix_of_has(t: ByteTrie<Nat>, pref, sfx: List<u8>, h: t.Has(pref ++ sfx)):
+    t.has_prefix(pref) = True {
+    match b: t.has_prefix(pref) {
+        True => refl,
+        False => false_elim((ByteTrie::has_prefix_reflects(t, pref)).right(b, Exists(sfx, h))),
+    }
+}
+
+theorem symbolic_lcp_bounds(t: ByteTrie<Nat>, s: List<u8>, n, m: Nat, v: Nat,
+    h: t.longest_prefix(s) = Some(Pair(n, v)), hm: m <= s.len(), has_m: t.Has(s.take(m))):
+    m <= n ∧ n <= s.len() {
+    And(
+        ByteTrie::longest_prefix_maximal(t, s, n, v, h, m, hm, has_m),
+        (ByteTrie::longest_prefix_sound(t, s, n, v, h)).left)
+}
+
+// ---------------------------------------------------------------------------
+// 9. Standardized `.get(...)` & `.has(...)` API + `cs_grind` rules
+
+theorem trie_get_eq_lookup_test(t: ByteTrie<Nat>, k: List<u8>):
+    t.get(k) = t.lookup(k) {
+    ByteTrie::get_eq_lookup(t, k)
+}
+
+theorem trie_get_empty_test(k: List<u8>): (ByteTrie::empty<Nat>()).get(k) = None {
+    ByteTrie::get_empty(k)
+}
+
+theorem trie_get_has_spot():
+    (ByteTrie::empty<Nat>()).set([1, 2], 12).get([1, 2]) = Some(12) ∧
+    (ByteTrie::empty<Nat>()).set([1, 2], 12).has([1, 2]) = True ∧
+    (ByteTrie::empty<Nat>()).set([1, 2], 12).has([1, 3]) = False {
+    And(refl, And(refl, refl))
+}
+
+theorem trie_grind_get_set_same(t: ByteTrie<Nat>, k: List<u8>, v: Nat):
+    t.set(k, v).get(k) = Some(v) {
+    by cs_grind()
+}
+
+theorem trie_grind_get_set_other(t: ByteTrie<Nat>, k1, k2: List<u8>, v1, v2: Nat, ne: k1 ≠ k2):
+    t.set(k1, v1).set(k2, v2).get(k1) = Some(v1) {
+    by cs_grind()
+}
+
+theorem trie_grind_get_remove_same(t: ByteTrie<Nat>, k: List<u8>, v: Nat):
+    t.set(k, v).remove(k).get(k) = None {
+    by cs_grind()
+}
+
+theorem trie_grind_get_remove_other(t: ByteTrie<Nat>, k1, k2: List<u8>, v1: Nat, ne: k1 ≠ k2):
+    t.set(k1, v1).remove(k2).get(k1) = Some(v1) {
+    by cs_grind()
+}
+
+theorem trie_grind_get_subtrie(t: ByteTrie<Nat>, pref, sfx: List<u8>, v: Nat):
+    t.set(pref ++ sfx, v).subtrie(pref).get(sfx) = Some(v) {
+    by cs_grind()
+}

@@ -5,7 +5,7 @@ labels: [tactics,grind,egraph,ownership,proofs,ergonomics]
 area: tactics
 milestone: [tac-general,lang-proof-modularity]
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 With `hgrind` modularized into `hgrind_core`, `hgrind_arith`, `hgrind_ematch`, and `hgrind_split`, and `blackboard` retired, we can directly target the highest-leverage proof-power gaps blocking real library proofs in `lib/native/bytes_level/`, `lib/lang/ownership/`, and `lib/std/data/`.
@@ -42,3 +42,4 @@ With `hgrind` modularized into `hgrind_core`, `hgrind_arith`, `hgrind_ematch`, a
   2. **Scrutinee-first splitting & prop-goal CC transport (`hgrind_split.hthr`, `crates/elab/src/host.rs`):** `Heap::load_ref_renames` and `Heap::copy_renames` in `lib/native/bytes_level/bytes_memory.hthr` now close in 1 line via `by cs_grind()` ([[rule-fire-inner-scrutinee-split]] closed). Fixed `SnapBuild::intern` type-equality keying (`None<Piece>` vs `None<Heap>`), `unfold_request` projection contraction, and `snapshot_request` nullary ctor `hidden` type args.
   3. **Padded-read projection budget (`seq_frame_put_tests.hthr`):** added `slot_proj_decided` and `slot_proj_undecided` regression tests ([[padded-read-projection-grind-budget]] closed).
   4. **`owned fn` behavioral proof ergonomics & `sound_vd.hthr` preservation (`solver_push_inv.hthr`, `hgrind_split.hthr`):** `uf_link_len`, `ends_into`, and `ends_not_lo` in `lib/_tests/lang/ownership/owned_union_find_tests.hthr` shrunk to 1-line `by cs_grind()` (closing §5 & §6 of [[owned-behavioral-proof-ergonomics]]); fixed `Wf::rec` double-unfold (`hg_step_unfold_or_spell`), unfolded-`Equation` `PSSplitStep`, and pre-`mark()` `HField` witness recovery so all 4 `body_verdict_*` proofs in `lib/lang/ownership/sound_vd.hthr` pass cleanly.
+- 2026-12-12: The one-line proof of `ends_into` fails on a fresh check at 174591f76. See [[cs-grind-ends-into]] for a standalone reproduction with two disjunctions.

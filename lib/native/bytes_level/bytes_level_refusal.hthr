@@ -74,6 +74,8 @@ fn Known::shown(self known: Known) → String {
         Constant(id, value) => refusal_number(id) ++ " is " ++ refusal_number(value),
         Compared(id, op, left, right) => refusal_number(id) ++ " is " ++ refusal_number(left) ++ op.shown() ++ refusal_number(right),
         Truth(id) => refusal_number(id) ++ " is set",
+        SumOf(id, base, amount) => refusal_number(id) ++ " is the sum of " ++ refusal_number(base) ++ " and " ++ refusal_number(amount),
+        Scaled(id, source, scale) => refusal_number(id) ++ " is " ++ refusal_number(source) ++ " shifted left by " ++ refusal_number(scale.shift()),
         Falsity(id) => refusal_number(id) ++ " is clear",
         Offset(id, base, value) => refusal_number(id) ++ " is " ++ refusal_number(base) ++ " plus " ++ refusal_number(value),
     }
@@ -492,7 +494,7 @@ fn plan_instrs_refusal(cx: PlanCx, file: File, is: List<Instr>, k: Reads()) → 
                     None => "node `" ++ i.shown() ++ "` is refused" ++ where_shown(file),
                     Some(out) => plan_instrs_refusal(cx, out.file, rest, k),
                 },
-                Some(t) => match plan_value(cx, file, i, t.id, after, rest.is_empty()) {
+                Some(t) => match plan_next(cx, file, i, t.id, after, rest, k) {
                     None => plan_value_refusal(cx, file, i, t.id, after),
                     Some(p) => plan_instrs_refusal(cx, p.file, rest, k),
                 },

@@ -134,8 +134,8 @@ fn refuses_store_read_as_register() {
 fn refuses_immediate_dropped() {
     assert_forms_refused(
         "immediate_dropped",
-        "False => emitted_form(AddRI8(rm, b0)),",
-        "False => emitted_form(AddRI8(rm, BitVec::ofNat(0))),",
+        "emitted_form(AddRI8(rm, b0))",
+        "emitted_form(AddRI8(rm, BitVec::ofNat(0)))",
     );
 }
 

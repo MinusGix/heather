@@ -1,0 +1,1542 @@
+// Verified Trail-Based Backtrackable Array (`TrailArray<V>`):
+// undo-logged array supporting O(1) nested `checkpoint`, O(edits) `rollback`,
+// nested transaction `commit`, multi-level `rollback_to`, and `commit_all`
+// (docs/surveys/verified-high-perf-data-structures-survey.md §4.1).
+//
+// Representation:
+//   - `UndoOp<V>`:
+//       * `Restore(idx, old_val)` — restores `data[idx] := old_val`
+//       * `Pop` — drops the last element appended by `push`
+//   - `TrailArray<V>`:
+//       * `data: List<V>` — current active array state
+//       * `frames: List<List<UndoOp<V>>>` — stack of undo logs for active
+//         checkpoints (`Nil` = depth 0, zero undo allocation on mutation;
+//         `Cons(top, rest)` records edits since the most recent `checkpoint`
+//         in reverse chronological order so replaying `top` left-to-right
+//         undoes them in exact LIFO order).
+//   - Completely invariant-free: `list_drop_last(xs ++ [v]) = xs` and
+//     `xs.update(i, λ _ => v).update(i, λ _ => old) = xs` (when
+//     `xs.nth(i) = Some(old)`) hold unconditionally, so every checkpoint,
+//     snapshot, rollback, and nested commit theorem holds for arbitrary
+//     `TrailArray<V>` with ZERO erased-invariant boilerplate and ZERO axioms.
+//
+// Exact snapshot semantics:
+//   - `a.depth() := a.frames.len()`
+//   - `a.snapshot_at(k) := apply_frames(a.frames.take(k), a.data)`
+//     gives the exact logical array state `k` checkpoints ago (`k = 0` is the
+//     current `to_list()`, `k = 1` is the most recent checkpoint).
+//
+// Instantiated on `collection_api.hthr` and `view.hthr`:
+//   `Member`, `HasKey`, `Len`, `Emptiness`, `HasEmpty`, `Clear`,
+//   `SeqRead`, `SeqPut`, `SeqPush`, `View<TrailArray<V>, List<V>>`,
+// plus registered `GrindRule` packs for `by cs_grind()`.
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import when;
+import world;
+import solver_laws;
+import collection_api;
+import view;
+
+// ---------------------------------------------------------------------------
+// 1. List helper operations & lemmas
+
+fn list_drop_last<A>(xs: List<A>) → List<A> {
+    match xs {
+        Nil => Nil,
+        Cons(h, t) => match t {
+            Nil => Nil,
+            Cons(_, _) => Cons(h, list_drop_last(t)),
+        },
+    }
+}
+
+theorem list_drop_last_snoc<A>(xs: List<A>, v: A): list_drop_last(xs ++ [v]) = xs {
+    match xs {
+        Nil => refl,
+        Cons(h, t) => {
+            let ih: (list_drop_last(t ++ [v]) = t) = list_drop_last_snoc(t, v);
+            match et: t {
+                Nil => refl,
+                Cons(_, _) => List::cong_cons(h, ih),
+            }
+        },
+    }
+}
+
+theorem list_update_update_same<A>(xs: List<A>):
+    (i: Nat) → (v1, v2: A) → xs.update(i, λ _ => v1).update(i, λ _ => v2) = xs.update(i, λ _ => v2) {
+    match xs {
+        Nil => λ _ _ _ => refl,
+        Cons(h, t) => λ i => match i {
+            Zero => λ _ _ => refl,
+            Succ(k) => λ v1 v2 => List::cong_cons(h, list_update_update_same(t, k, v1, v2)),
+        },
+    }
+}
+
+theorem list_update_restore<A>(xs: List<A>, i: Nat, old, v: A, eq: xs.nth(i) = Some(old)):
+    xs.update(i, λ _ => v).update(i, λ _ => old) = xs {
+    trans(list_update_update_same(xs, i, v, old), xs.update_nth_self(i, old, eq))
+}
+
+theorem list_update_of_nth_none<A>(xs: List<A>):
+    (i: Nat) → (f: A → A) → xs.nth(i) = None → xs.update(i, f) = xs {
+    match xs {
+        Nil => λ _ _ _ => refl,
+        Cons(hd, t) => λ i => match i {
+            Zero => λ _ h => absurd(h),
+            Succ(k) => λ f h => List::cong_cons(hd, list_update_of_nth_none(t, k, f, h)),
+        },
+    }
+}
+
+theorem list_update_const_eq_fn<A>(xs: List<A>):
+    (i: Nat) → (f: A → A) → (old: A) → xs.nth(i) = Some(old) →
+    xs.update(i, λ _ => f(old)) = xs.update(i, f) {
+    match xs {
+        Nil => λ _ _ _ h => absurd(h),
+        Cons(h, t) => λ i => match i {
+            Zero => λ f old eq => cong_fn<A, List<A>>(λ y => Cons(f(y), t), sym(Option::some_inj(h, old, eq))),
+            Succ(k) => λ f old eq => List::cong_cons(h, list_update_const_eq_fn(t, k, f, old, eq)),
+        },
+    }
+}
+
+theorem list_nth_update_const_same<A>(xs: List<A>, i: Nat, v: A, lt: i < xs.len()):
+    xs.update(i, λ _ => v).nth(i) = Some(v) {
+    let ⟨old, eq⟩ = xs.nth_present(i, lt);
+    xs.nth_update_here(i, λ _ => v, old, eq)
+}
+
+theorem list_nth_of_at_squashed<A>(xs: List<A>, i: Nat, h: ∥i < xs.len()∥):
+    xs.nth(i) = Some(xs.at_squashed(i, h)) {
+    match xs {
+        Nil => false_elim(unsquash_empty(h)),
+        Cons(_, tl) => match i {
+            Zero => refl,
+            Succ(k) => list_nth_of_at_squashed(tl, k, h),
+        },
+    }
+}
+
+theorem list_at_squashed_of_nth<A>(xs: List<A>, i: Nat, h: ∥i < xs.len()∥, v: A, eq: xs.nth(i) = Some(v)):
+    xs.at_squashed(i, h) = v {
+    Option::some_inj(xs.at_squashed(i, h), v, trans(sym(list_nth_of_at_squashed(xs, i, h)), eq))
+}
+
+theorem list_at_squashed_update_same<A>(xs: List<A>, i: Nat, v: A,
+    inside: ∥i < xs.len()∥, h: ∥i < xs.update(i, λ _ => v).len()∥):
+    xs.update(i, λ _ => v).at_squashed(i, h) = v {
+    let lt: (i < xs.len()) = within Squash::recover { let q <- inside; q };
+    list_at_squashed_of_nth(xs.update(i, λ _ => v), i, h, v, list_nth_update_const_same(xs, i, v, lt))
+}
+
+theorem list_at_squashed_update_other<A>(xs: List<A>, i, j: Nat, v: A, ne: j ≠ i,
+    h1: ∥j < xs.update(i, λ _ => v).len()∥, h2: ∥j < xs.len()∥):
+    xs.update(i, λ _ => v).at_squashed(j, h1) = xs.at_squashed(j, h2) {
+    let e1: (xs.update(i, λ _ => v).nth(j) = xs.nth(j)) = xs.nth_update_other(i, λ _ => v, j, ne);
+    let e2: (xs.nth(j) = Some(xs.at_squashed(j, h2))) = list_nth_of_at_squashed(xs, j, h2);
+    list_at_squashed_of_nth(xs.update(i, λ _ => v), j, h1, xs.at_squashed(j, h2), trans(e1, e2))
+}
+
+// ---------------------------------------------------------------------------
+// 2. Undo operations, frames, and snapshot semantics
+
+inductive UndoOp<V> {
+    Restore(idx: Nat, old_val: V),
+    Pop,
+}
+
+fn apply_op<V>(op: UndoOp<V>, xs: List<V>) → List<V> {
+    match op {
+        Restore(idx, old_val) => xs.update(idx, λ _ => old_val),
+        Pop => list_drop_last(xs),
+    }
+}
+
+fn apply_frame<V>(ops: List<UndoOp<V>>, xs: List<V>) → List<V> {
+    match ops {
+        Nil => xs,
+        Cons(op, rest) => apply_frame(rest, apply_op(op, xs)),
+    }
+}
+
+fn apply_frames<V>(fs: List<List<UndoOp<V>>>, xs: List<V>) → List<V> {
+    match fs {
+        Nil => xs,
+        Cons(f, rest) => apply_frames(rest, apply_frame(f, xs)),
+    }
+}
+
+theorem apply_frame_nil<V>(xs: List<V>): apply_frame(Nil<UndoOp<V>>, xs) = xs { refl }
+
+theorem apply_frame_cons<V>(op: UndoOp<V>, ops: List<UndoOp<V>>, xs: List<V>):
+    apply_frame(Cons(op, ops), xs) = apply_frame(ops, apply_op(op, xs)) { refl }
+
+theorem apply_frame_append<V>(ops1, ops2: List<UndoOp<V>>):
+    (xs: List<V>) → apply_frame(ops1 ++ ops2, xs) = apply_frame(ops2, apply_frame(ops1, xs)) {
+    match ops1 {
+        Nil => λ _ => refl,
+        Cons(op, rest) => λ xs => apply_frame_append(rest, ops2, apply_op(op, xs)),
+    }
+}
+
+theorem apply_frames_nil<V>(xs: List<V>): apply_frames(Nil<List<UndoOp<V>>>, xs) = xs { refl }
+
+theorem apply_frames_cons<V>(f: List<UndoOp<V>>, rest: List<List<UndoOp<V>>>, xs: List<V>):
+    apply_frames(Cons(f, rest), xs) = apply_frames(rest, apply_frame(f, xs)) { refl }
+
+theorem apply_frames_append<V>(fs1, fs2: List<List<UndoOp<V>>>):
+    (xs: List<V>) → apply_frames(fs1 ++ fs2, xs) = apply_frames(fs2, apply_frames(fs1, xs)) {
+    match fs1 {
+        Nil => λ _ => refl,
+        Cons(f, rest) => λ xs => apply_frames_append(rest, fs2, apply_frame(f, xs)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. `TrailArray<V>` representation & core operations
+
+record TrailArray<V> {
+    data: List<V>,
+    frames: List<List<UndoOp<V>>>,
+}
+
+fn TrailArray::empty<V>() → TrailArray<V> {
+    TrailArray(data := Nil, frames := Nil)
+}
+
+fn TrailArray::from_list<V>(xs: List<V>) → TrailArray<V> {
+    TrailArray(data := xs, frames := Nil)
+}
+
+fn TrailArray::replicate<V>(n: Nat, v: V) → TrailArray<V> {
+    TrailArray(data := List::replicate(v, n), frames := Nil)
+}
+
+fn TrailArray::clear<V>(self a: TrailArray<V>) → TrailArray<V> {
+    TrailArray::empty<V>()
+}
+
+fn TrailArray::to_list<V>(self a: TrailArray<V>) → List<V> {
+    a.data
+}
+
+fn TrailArray::len<V>(self a: TrailArray<V>) → Nat {
+    a.data.len()
+}
+
+fn TrailArray::is_empty<V>(self a: TrailArray<V>) → Bool {
+    a.len().same(0)
+}
+
+theorem TrailArray::is_empty_reflects<V>(a: TrailArray<V>): Reflects(a.len() = 0, a.is_empty()) {
+    And(a.len().same_sound(0), λ h => a.len().ne_of_same(0, h))
+}
+
+fn TrailArray::depth<V>(self a: TrailArray<V>) → Nat {
+    a.frames.len()
+}
+
+fn TrailArray::trail_len<V>(self a: TrailArray<V>) → Nat {
+    a.frames.sum_map(List::len)
+}
+
+fn TrailArray::snapshot_at<V>(self a: TrailArray<V>, k: Nat) → List<V> {
+    apply_frames(a.frames.take(k), a.data)
+}
+
+fn TrailArray::lookup<V>(self a: TrailArray<V>, i: Nat) → Option<V> {
+    a.data.nth(i)
+}
+
+fn TrailArray::get<V>(self a: TrailArray<V>, i: Nat) → Option<V> {
+    a.lookup(i)
+}
+
+fn TrailArray::seq_at<V>(self a: TrailArray<V>, i: Nat, inside: ∥i < a.len()∥ := known) → V {
+    a.data.at_squashed(i, inside)
+}
+
+fn push_undo<V>(fs: List<List<UndoOp<V>>>, op: UndoOp<V>) → List<List<UndoOp<V>>> {
+    match fs {
+        Nil => Nil,
+        Cons(top, rest) => Cons(Cons(op, top), rest),
+    }
+}
+
+fn TrailArray::set_aux<V>(a: TrailArray<V>, i: Nat, v: V, cur: Option<V>) → TrailArray<V> {
+    match cur {
+        None => a,
+        Some(old) => TrailArray(
+            data := a.data.update(i, λ _ => v),
+            frames := push_undo(a.frames, Restore(i, old)),
+        ),
+    }
+}
+
+// Update index `i` to `v`. If `i` is in bounds and at least one checkpoint is
+// active, logs `Restore(i, old_val)` onto the top undo frame; at depth 0,
+// updates `data` with zero undo allocation. Out-of-bounds `i` is a no-op.
+fn TrailArray::set<V>(self a: TrailArray<V>, i: Nat, v: V) → TrailArray<V> {
+    TrailArray::set_aux(a, i, v, a.data.nth(i))
+}
+
+fn TrailArray::seq_put<V>(self a: TrailArray<V>, i: Nat, v: V, inside: ∥i < a.len()∥ := known) → TrailArray<V> {
+    a.set(i, v)
+}
+
+// Append `v` to the end of the array. Logs `Pop` onto the top undo frame when
+// at least one checkpoint is active; zero undo allocation at depth 0.
+fn TrailArray::push<V>(self a: TrailArray<V>, v: V) → TrailArray<V> {
+    TrailArray(
+        data := a.data ++ [v],
+        frames := push_undo(a.frames, Pop),
+    )
+}
+
+fn TrailArray::modify_aux<V>(a: TrailArray<V>, i: Nat, f: V → V, cur: Option<V>) → TrailArray<V> {
+    match cur {
+        None => a,
+        Some(old) => TrailArray(
+            data := a.data.update(i, λ _ => f(old)),
+            frames := push_undo(a.frames, Restore(i, old)),
+        ),
+    }
+}
+
+// Update index `i` by applying `f` to its current value, logging `Restore`
+// when checkpoints are active. Out-of-bounds `i` is a no-op.
+fn TrailArray::modify<V>(self a: TrailArray<V>, i: Nat, f: V → V) → TrailArray<V> {
+    TrailArray::modify_aux(a, i, f, a.data.nth(i))
+}
+
+// O(1): push an empty undo frame onto the checkpoint stack.
+fn TrailArray::checkpoint<V>(self a: TrailArray<V>) → TrailArray<V> {
+    TrailArray(data := a.data, frames := Cons(Nil, a.frames))
+}
+
+// O(edits in top frame): pop the top undo frame and replay its undo ops.
+// No-op at depth 0.
+fn TrailArray::rollback<V>(self a: TrailArray<V>) → TrailArray<V> {
+    match a.frames {
+        Nil => a,
+        Cons(top, rest) => TrailArray(data := apply_frame(top, a.data), frames := rest),
+    }
+}
+
+// Pop the top checkpoint while keeping all mutations made since it:
+// at depth 1, permanently discards the top trail; at depth >= 2, merges the
+// top frame into the parent frame (`top ++ parent`) so an outer rollback still
+// undoes the committed inner edits in exact LIFO order. No-op at depth 0.
+fn TrailArray::commit<V>(self a: TrailArray<V>) → TrailArray<V> {
+    match a.frames {
+        Nil => a,
+        Cons(top, rest) => match rest {
+            Nil => TrailArray(data := a.data, frames := Nil),
+            Cons(parent, outer) => TrailArray(data := a.data, frames := Cons(top ++ parent, outer)),
+        },
+    }
+}
+
+// Roll back `n` checkpoints in sequence.
+fn TrailArray::rollback_n<V>(self a: TrailArray<V>, n: Nat) → TrailArray<V> {
+    match n {
+        Zero => a,
+        Succ(k) => a.rollback().rollback_n(k),
+    }
+}
+
+// Roll back repeatedly until `depth <= target_depth`.
+fn TrailArray::rollback_to<V>(self a: TrailArray<V>, target_depth: Nat) → TrailArray<V> {
+    a.rollback_n(a.depth() - target_depth)
+}
+
+// Permanently commit all active checkpoints, discarding all undo frames.
+fn TrailArray::commit_all<V>(self a: TrailArray<V>) → TrailArray<V> {
+    TrailArray(data := a.data, frames := Nil)
+}
+
+// First-class edit script for general multi-edit rollback / transaction laws.
+inductive Edit<V> {
+    EditSet(idx: Nat, val: V),
+    EditPush(val: V),
+    EditModify(idx: Nat, f: V → V),
+}
+
+fn TrailArray::apply_edit<V>(self a: TrailArray<V>, e: Edit<V>) → TrailArray<V> {
+    match e {
+        EditSet(i, v) => a.set(i, v),
+        EditPush(v) => a.push(v),
+        EditModify(i, f) => a.modify(i, f),
+    }
+}
+
+fn TrailArray::apply_edits<V>(self a: TrailArray<V>, es: List<Edit<V>>) → TrailArray<V> {
+    match es {
+        Nil => a,
+        Cons(e, rest) => a.apply_edit(e).apply_edits(rest),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Basic constructor & snapshot laws
+
+theorem TrailArray::to_list_empty<V>(): TrailArray::empty<V>().to_list() = Nil { refl }
+theorem TrailArray::len_empty<V>(): TrailArray::empty<V>().len() = 0 { refl }
+theorem TrailArray::depth_empty<V>(): TrailArray::empty<V>().depth() = 0 { refl }
+theorem TrailArray::trail_len_empty<V>(): TrailArray::empty<V>().trail_len() = 0 { refl }
+
+theorem TrailArray::to_list_from_list<V>(xs: List<V>): TrailArray::from_list(xs).to_list() = xs { refl }
+theorem TrailArray::len_from_list<V>(xs: List<V>): TrailArray::from_list(xs).len() = xs.len() { refl }
+theorem TrailArray::depth_from_list<V>(xs: List<V>): TrailArray::from_list(xs).depth() = 0 { refl }
+theorem TrailArray::trail_len_from_list<V>(xs: List<V>): TrailArray::from_list(xs).trail_len() = 0 { refl }
+theorem TrailArray::lookup_from_list<V>(xs: List<V>, i: Nat):
+    TrailArray::from_list(xs).lookup(i) = xs.nth(i) { refl }
+
+theorem TrailArray::to_list_replicate<V>(n: Nat, v: V):
+    TrailArray::replicate(n, v).to_list() = List::replicate(v, n) { refl }
+
+theorem TrailArray::len_replicate<V>(n: Nat, v: V):
+    TrailArray::replicate(n, v).len() = n {
+    List::len_replicate(v, n)
+}
+
+theorem TrailArray::depth_replicate<V>(n: Nat, v: V):
+    TrailArray::replicate(n, v).depth() = 0 { refl }
+
+theorem TrailArray::trail_len_replicate<V>(n: Nat, v: V):
+    TrailArray::replicate(n, v).trail_len() = 0 { refl }
+
+theorem TrailArray::lookup_replicate<V>(n: Nat, v: V, i: Nat, lt: i < n):
+    TrailArray::replicate(n, v).lookup(i) = Some(v) {
+    List::nth_replicate(v, n, i, lt)
+}
+
+theorem TrailArray::to_list_clear<V>(a: TrailArray<V>): a.clear().to_list() = Nil { refl }
+theorem TrailArray::len_clear<V>(a: TrailArray<V>): a.clear().len() = 0 { refl }
+theorem TrailArray::depth_clear<V>(a: TrailArray<V>): a.clear().depth() = 0 { refl }
+theorem TrailArray::trail_len_clear<V>(a: TrailArray<V>): a.clear().trail_len() = 0 { refl }
+
+theorem TrailArray::snapshot_at_zero<V>(a: TrailArray<V>): a.snapshot_at(0) = a.to_list() {
+    cong_fn<List<List<UndoOp<V>>>, List<V>>(λ fs => apply_frames(fs, a.data), a.frames.take_zero())
+}
+
+theorem TrailArray::some_seq_at_eq_lookup<V>(a: TrailArray<V>, i: Nat, inside: ∥i < a.len()∥ := known):
+    Some(a.seq_at(i, inside := inside)) = a.lookup(i) {
+    sym(list_nth_of_at_squashed(a.data, i, inside))
+}
+
+// ---------------------------------------------------------------------------
+// 5. `set` and `seq_put` laws (including checkpoint preservation)
+
+theorem TrailArray::set_none<V>(a: TrailArray<V>, i: Nat, v: V, eq: a.data.nth(i) = None):
+    a.set(i, v) = a {
+    cong_fn<Option<V>, TrailArray<V>>(λ o => TrailArray::set_aux(a, i, v, o), eq)
+}
+
+theorem TrailArray::set_some<V>(a: TrailArray<V>, i: Nat, v, old: V, eq: a.data.nth(i) = Some(old)):
+    a.set(i, v) = TrailArray<V>(
+        data := a.data.update(i, λ _ => v),
+        frames := push_undo(a.frames, Restore(i, old)),
+    ) {
+    cong_fn<Option<V>, TrailArray<V>>(λ o => TrailArray::set_aux(a, i, v, o), eq)
+}
+
+theorem TrailArray::to_list_set<V>(a: TrailArray<V>, i: Nat, v: V):
+    a.set(i, v).to_list() = a.to_list().update(i, λ _ => v) {
+    match e: a.data.nth(i) {
+        None => sym(list_update_of_nth_none(a.data, i, λ _ => v, e)),
+        Some(_) => refl,
+    }
+}
+
+theorem TrailArray::len_set<V>(a: TrailArray<V>, i: Nat, v: V):
+    a.set(i, v).len() = a.len() {
+    trans(
+        cong_fn<List<V>, Nat>(List::len, TrailArray::to_list_set(a, i, v)),
+        a.data.len_update(i, λ _ => v),
+    )
+}
+
+theorem TrailArray::depth_set<V>(a: TrailArray<V>, i: Nat, v: V):
+    a.set(i, v).depth() = a.depth() {
+    match a.data.nth(i) {
+        None => refl,
+        Some(_) => match a.frames {
+            Nil => refl,
+            Cons(_, _) => refl,
+        },
+    }
+}
+
+theorem TrailArray::trail_len_set_depth_zero<V>(a: TrailArray<V>, i: Nat, v: V, hz: a.depth() = 0):
+    a.set(i, v).trail_len() = 0 {
+    match ef: a.frames {
+        Nil => match a.data.nth(i) {
+            None => refl,
+            Some(_) => refl,
+        },
+        Cons(_, rest) => false_elim(Nat::succ_ne_zero(rest.len(), trans(cong_fn<List<List<UndoOp<V>>>, Nat>(List::len, sym(ef)), hz))),
+    }
+}
+
+theorem TrailArray::trail_len_set_in_bounds<V>(a: TrailArray<V>, i: Nat, v: V,
+    lt: i < a.len(), pos: 0 < a.depth()):
+    a.set(i, v).trail_len() = a.trail_len() + 1 {
+    let ⟨old, eq⟩ = a.data.nth_present(i, lt);
+    rewrite TrailArray::set_some(a, i, v, old, eq);
+    match ef: a.frames {
+        Nil => {
+            let hz: (a.depth() = 0) = cong_fn<List<List<UndoOp<V>>>, Nat>(List::len, ef);
+            false_elim(j(hz, λ n _ => 0 < n, pos))
+        },
+        Cons(top, rest) => trans(
+            top.len().add_succ_left(rest.sum_map(List::len)),
+            cong_fn<List<List<UndoOp<V>>>, Nat>(λ fs => fs.sum_map(List::len) + 1, sym(ef)),
+        ),
+    }
+}
+
+theorem TrailArray::lookup_set_same<V>(a: TrailArray<V>, i: Nat, v: V, lt: i < a.len()):
+    a.set(i, v).lookup(i) = Some(v) {
+    trans(
+        cong_fn<List<V>, Option<V>>(λ xs => xs.nth(i), TrailArray::to_list_set(a, i, v)),
+        list_nth_update_const_same(a.data, i, v, lt),
+    )
+}
+
+theorem TrailArray::lookup_set_other<V>(a: TrailArray<V>, i, j: Nat, v: V, ne: j ≠ i):
+    a.set(i, v).lookup(j) = a.lookup(j) {
+    trans(
+        cong_fn<List<V>, Option<V>>(λ xs => xs.nth(j), TrailArray::to_list_set(a, i, v)),
+        a.data.nth_update_other(i, λ _ => v, j, ne),
+    )
+}
+
+theorem TrailArray::set_past_end<V>(a: TrailArray<V>, i: Nat, v: V, past: a.len() <= i):
+    a.set(i, v) = a {
+    TrailArray::set_none(a, i, v, a.data.nth_past_end(i, past))
+}
+
+// Checkpoint preservation for `set`: EVERY active checkpoint snapshot `k >= 1`
+// is completely unchanged by `set`.
+theorem TrailArray::snapshot_at_set<V>(a: TrailArray<V>, i: Nat, v: V, k: Nat,
+    pos_d: 0 < a.depth(), pos_k: 0 < k):
+    a.set(i, v).snapshot_at(k) = a.snapshot_at(k) {
+    match e: a.data.nth(i) {
+        None => {
+            rewrite TrailArray::set_none(a, i, v, e);
+            refl
+        },
+        Some(old) => {
+            rewrite TrailArray::set_some(a, i, v, old, e);
+            match ek: k {
+                Zero => false_elim(j(ek, λ n _ => 0 < n, pos_k)),
+                Succ(m) => match ef: a.frames {
+                    Nil => {
+                        let hz: (a.depth() = 0) = cong_fn<List<List<UndoOp<V>>>, Nat>(List::len, ef);
+                        false_elim(j(hz, λ n _ => 0 < n, pos_d))
+                    },
+                    Cons(top, rest) => {
+                        let h_restore: (a.data.update(i, λ _ => v).update(i, λ _ => old) = a.data) =
+                            list_update_restore(a.data, i, old, v, e);
+                        cong_fn<List<V>, List<V>>(
+                            λ xs => apply_frames(rest.take(m), apply_frame(top, xs)),
+                            h_restore,
+                        )
+                    },
+                },
+            }
+        },
+    }
+}
+
+theorem TrailArray::to_list_seq_put<V>(a: TrailArray<V>, i: Nat, v: V, inside: ∥i < a.len()∥ := known):
+    a.seq_put(i, v, inside := inside).to_list() = a.to_list().update(i, λ _ => v) {
+    TrailArray::to_list_set(a, i, v)
+}
+
+theorem TrailArray::len_seq_put<V>(a: TrailArray<V>, i: Nat, v: V, inside: ∥i < a.len()∥ := known):
+    a.seq_put(i, v, inside := inside).len() = a.len() {
+    TrailArray::len_set(a, i, v)
+}
+
+theorem TrailArray::depth_seq_put<V>(a: TrailArray<V>, i: Nat, v: V, inside: ∥i < a.len()∥ := known):
+    a.seq_put(i, v, inside := inside).depth() = a.depth() {
+    TrailArray::depth_set(a, i, v)
+}
+
+theorem TrailArray::at_seq_put_same<V>(a: TrailArray<V>, i: Nat, v: V,
+    inside: ∥i < a.len()∥ := known, h: ∥i < a.seq_put(i, v, inside := inside).len()∥ := known):
+    a.seq_put(i, v, inside := inside).seq_at(i, inside := h) = v {
+    let lt: (i < a.len()) = within Squash::recover { let q <- inside; q };
+    Option::some_inj(
+        a.seq_put(i, v, inside := inside).seq_at(i, inside := h),
+        v,
+        trans(
+            TrailArray::some_seq_at_eq_lookup(a.seq_put(i, v, inside := inside), i, inside := h),
+            TrailArray::lookup_set_same(a, i, v, lt),
+        ),
+    )
+}
+
+theorem TrailArray::at_seq_put_other<V>(a: TrailArray<V>, i, j: Nat, v: V,
+    inside: ∥i < a.len()∥ := known, ne: j ≠ i,
+    h1: ∥j < a.seq_put(i, v, inside := inside).len()∥ := known, h2: ∥j < a.len()∥ := known):
+    a.seq_put(i, v, inside := inside).seq_at(j, inside := h1) = a.seq_at(j, inside := h2) {
+    Option::some_inj(
+        a.seq_put(i, v, inside := inside).seq_at(j, inside := h1),
+        a.seq_at(j, inside := h2),
+        trans(
+            TrailArray::some_seq_at_eq_lookup(a.seq_put(i, v, inside := inside), j, inside := h1),
+            trans(
+                TrailArray::lookup_set_other(a, i, j, v, ne),
+                sym(TrailArray::some_seq_at_eq_lookup(a, j, inside := h2)),
+            ),
+        ),
+    )
+}
+
+theorem TrailArray::snapshot_at_seq_put<V>(a: TrailArray<V>, i: Nat, v: V, k: Nat,
+    inside: ∥i < a.len()∥ := known, pos_d: 0 < a.depth(), pos_k: 0 < k):
+    a.seq_put(i, v, inside := inside).snapshot_at(k) = a.snapshot_at(k) {
+    TrailArray::snapshot_at_set(a, i, v, k, pos_d, pos_k)
+}
+
+// ---------------------------------------------------------------------------
+// 6. `push` laws (including checkpoint preservation)
+
+theorem TrailArray::to_list_push<V>(a: TrailArray<V>, v: V):
+    a.push(v).to_list() = a.to_list() ++ [v] { refl }
+
+theorem TrailArray::len_push<V>(a: TrailArray<V>, v: V):
+    a.push(v).len() = a.len() + 1 {
+    a.data.len_append([v])
+}
+
+theorem TrailArray::depth_push<V>(a: TrailArray<V>, v: V):
+    a.push(v).depth() = a.depth() {
+    match a.frames {
+        Nil => refl,
+        Cons(_, _) => refl,
+    }
+}
+
+theorem TrailArray::trail_len_push_depth_zero<V>(a: TrailArray<V>, v: V, hz: a.depth() = 0):
+    a.push(v).trail_len() = 0 {
+    match ef: a.frames {
+        Nil => refl,
+        Cons(_, rest) => false_elim(Nat::succ_ne_zero(rest.len(), trans(cong_fn<List<List<UndoOp<V>>>, Nat>(List::len, sym(ef)), hz))),
+    }
+}
+
+theorem TrailArray::trail_len_push_pos<V>(a: TrailArray<V>, v: V, pos: 0 < a.depth()):
+    a.push(v).trail_len() = a.trail_len() + 1 {
+    match ef: a.frames {
+        Nil => {
+            let hz: (a.depth() = 0) = cong_fn<List<List<UndoOp<V>>>, Nat>(List::len, ef);
+            false_elim(j(hz, λ n _ => 0 < n, pos))
+        },
+        Cons(top, rest) => trans(
+            top.len().add_succ_left(rest.sum_map(List::len)),
+            cong_fn<List<List<UndoOp<V>>>, Nat>(λ fs => fs.sum_map(List::len) + 1, sym(ef)),
+        ),
+    }
+}
+
+theorem TrailArray::lookup_push_last<V>(a: TrailArray<V>, v: V):
+    a.push(v).lookup(a.len()) = Some(v) {
+    a.data.nth_snoc_here(v)
+}
+
+theorem TrailArray::lookup_push_prior<V>(a: TrailArray<V>, v: V, i: Nat, lt: i < a.len()):
+    a.push(v).lookup(i) = a.lookup(i) {
+    a.data.nth_append_lt([v], i, lt)
+}
+
+theorem TrailArray::lookup_push_other<V>(a: TrailArray<V>, v: V, i: Nat, ne: i ≠ a.len()):
+    a.push(v).lookup(i) = a.lookup(i) {
+    a.data.nth_snoc_other(v, i, ne)
+}
+
+theorem TrailArray::at_push_last<V>(a: TrailArray<V>, v: V,
+    h: ∥a.len() < a.push(v).len()∥ := known):
+    a.push(v).seq_at(a.len(), inside := h) = v {
+    List::at_squashed_snoc_last(a.data, v, h)
+}
+
+theorem TrailArray::at_push_prior<V>(a: TrailArray<V>, v: V, i: Nat,
+    h1: ∥i < a.push(v).len()∥ := known, h2: ∥i < a.len()∥ := known):
+    a.push(v).seq_at(i, inside := h1) = a.seq_at(i, inside := h2) {
+    List::at_squashed_append_left(a.data, [v], i, h1, h2)
+}
+
+// Checkpoint preservation for `push`: EVERY active checkpoint snapshot `k >= 1`
+// is completely unchanged by `push`.
+theorem TrailArray::snapshot_at_push<V>(a: TrailArray<V>, v: V, k: Nat,
+    pos_d: 0 < a.depth(), pos_k: 0 < k):
+    a.push(v).snapshot_at(k) = a.snapshot_at(k) {
+    match ek: k {
+        Zero => false_elim(j(ek, λ n _ => 0 < n, pos_k)),
+        Succ(m) => match ef: a.frames {
+            Nil => {
+                let hz: (a.depth() = 0) = cong_fn<List<List<UndoOp<V>>>, Nat>(List::len, ef);
+                false_elim(j(hz, λ n _ => 0 < n, pos_d))
+            },
+            Cons(top, rest) => cong_fn<List<V>, List<V>>(
+                λ xs => apply_frames(rest.take(m), apply_frame(top, xs)),
+                list_drop_last_snoc(a.data, v),
+            ),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 7. `modify` laws (including checkpoint preservation)
+
+theorem TrailArray::modify_none<V>(a: TrailArray<V>, i: Nat, f: V → V, eq: a.data.nth(i) = None):
+    a.modify(i, f) = a {
+    cong_fn<Option<V>, TrailArray<V>>(λ o => TrailArray::modify_aux(a, i, f, o), eq)
+}
+
+theorem TrailArray::modify_some<V>(a: TrailArray<V>, i: Nat, f: V → V, old: V, eq: a.data.nth(i) = Some(old)):
+    a.modify(i, f) = TrailArray<V>(
+        data := a.data.update(i, λ _ => f(old)),
+        frames := push_undo(a.frames, Restore(i, old)),
+    ) {
+    cong_fn<Option<V>, TrailArray<V>>(λ o => TrailArray::modify_aux(a, i, f, o), eq)
+}
+
+theorem TrailArray::to_list_modify<V>(a: TrailArray<V>, i: Nat, f: V → V):
+    a.modify(i, f).to_list() = a.to_list().update(i, f) {
+    match e: a.data.nth(i) {
+        None => sym(list_update_of_nth_none(a.data, i, f, e)),
+        Some(old) => list_update_const_eq_fn(a.data, i, f, old, e),
+    }
+}
+
+theorem TrailArray::len_modify<V>(a: TrailArray<V>, i: Nat, f: V → V):
+    a.modify(i, f).len() = a.len() {
+    trans(
+        cong_fn<List<V>, Nat>(List::len, TrailArray::to_list_modify(a, i, f)),
+        a.data.len_update(i, f),
+    )
+}
+
+theorem TrailArray::depth_modify<V>(a: TrailArray<V>, i: Nat, f: V → V):
+    a.modify(i, f).depth() = a.depth() {
+    match a.data.nth(i) {
+        None => refl,
+        Some(_) => match a.frames {
+            Nil => refl,
+            Cons(_, _) => refl,
+        },
+    }
+}
+
+theorem TrailArray::lookup_modify_same<V>(a: TrailArray<V>, i: Nat, f: V → V, old: V, eq: a.lookup(i) = Some(old)):
+    a.modify(i, f).lookup(i) = Some(f(old)) {
+    trans(
+        cong_fn<List<V>, Option<V>>(λ xs => xs.nth(i), TrailArray::to_list_modify(a, i, f)),
+        a.data.nth_update_here(i, f, old, eq),
+    )
+}
+
+theorem TrailArray::lookup_modify_other<V>(a: TrailArray<V>, i, j: Nat, f: V → V, ne: j ≠ i):
+    a.modify(i, f).lookup(j) = a.lookup(j) {
+    trans(
+        cong_fn<List<V>, Option<V>>(λ xs => xs.nth(j), TrailArray::to_list_modify(a, i, f)),
+        a.data.nth_update_other(i, f, j, ne),
+    )
+}
+
+theorem TrailArray::snapshot_at_modify<V>(a: TrailArray<V>, i: Nat, f: V → V, k: Nat,
+    pos_d: 0 < a.depth(), pos_k: 0 < k):
+    a.modify(i, f).snapshot_at(k) = a.snapshot_at(k) {
+    match e: a.data.nth(i) {
+        None => {
+            rewrite TrailArray::modify_none(a, i, f, e);
+            refl
+        },
+        Some(old) => {
+            rewrite TrailArray::modify_some(a, i, f, old, e);
+            match ek: k {
+                Zero => false_elim(j(ek, λ n _ => 0 < n, pos_k)),
+                Succ(m) => match ef: a.frames {
+                    Nil => {
+                        let hz: (a.depth() = 0) = cong_fn<List<List<UndoOp<V>>>, Nat>(List::len, ef);
+                        false_elim(j(hz, λ n _ => 0 < n, pos_d))
+                    },
+                    Cons(top, rest) => {
+                        let h_restore: (a.data.update(i, λ _ => f(old)).update(i, λ _ => old) = a.data) =
+                            list_update_restore(a.data, i, old, f(old), e);
+                        cong_fn<List<V>, List<V>>(
+                            λ xs => apply_frames(rest.take(m), apply_frame(top, xs)),
+                            h_restore,
+                        )
+                    },
+                },
+            }
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 8. `checkpoint`, `rollback`, and multi-edit round-trip laws
+
+theorem TrailArray::to_list_checkpoint<V>(a: TrailArray<V>):
+    a.checkpoint().to_list() = a.to_list() { refl }
+
+theorem TrailArray::len_checkpoint<V>(a: TrailArray<V>):
+    a.checkpoint().len() = a.len() { refl }
+
+theorem TrailArray::depth_checkpoint<V>(a: TrailArray<V>):
+    a.checkpoint().depth() = a.depth() + 1 { refl }
+
+theorem TrailArray::trail_len_checkpoint<V>(a: TrailArray<V>):
+    a.checkpoint().trail_len() = a.trail_len() {
+    a.frames.sum_map(List::len).add_left_zero()
+}
+
+theorem TrailArray::lookup_checkpoint<V>(a: TrailArray<V>, i: Nat):
+    a.checkpoint().lookup(i) = a.lookup(i) { refl }
+
+theorem TrailArray::snapshot_at_checkpoint_one<V>(a: TrailArray<V>):
+    a.checkpoint().snapshot_at(1) = a.to_list() {
+    cong_fn<List<List<UndoOp<V>>>, List<V>>(λ fs => apply_frames(fs, a.data), a.frames.take_zero())
+}
+
+theorem TrailArray::snapshot_at_checkpoint_succ<V>(a: TrailArray<V>, k: Nat):
+    a.checkpoint().snapshot_at(k + 1) = a.snapshot_at(k) { refl }
+
+theorem TrailArray::rollback_depth_zero<V>(a: TrailArray<V>, hz: a.depth() = 0):
+    a.rollback() = a {
+    match ef: a.frames {
+        Nil => refl,
+        Cons(_, rest) => false_elim(Nat::succ_ne_zero(rest.len(), trans(cong_fn<List<List<UndoOp<V>>>, Nat>(List::len, sym(ef)), hz))),
+    }
+}
+
+theorem TrailArray::depth_rollback<V>(a: TrailArray<V>):
+    a.rollback().depth() = a.depth() - 1 {
+    match a.frames {
+        Nil => refl,
+        Cons(_, rest) => sym(Nat::sub_zero(rest.len())),
+    }
+}
+
+theorem TrailArray::to_list_rollback<V>(a: TrailArray<V>):
+    a.rollback().to_list() = a.snapshot_at(1) {
+    match a.frames {
+        Nil => refl,
+        Cons(top, rest) => sym(cong_fn<List<List<UndoOp<V>>>, List<V>>(
+            λ fs => apply_frames(fs, apply_frame(top, a.data)),
+            rest.take_zero(),
+        )),
+    }
+}
+
+theorem TrailArray::snapshot_at_rollback<V>(a: TrailArray<V>, k: Nat):
+    a.rollback().snapshot_at(k) = a.snapshot_at(k + 1) {
+    match a.frames {
+        Nil => refl,
+        Cons(_, _) => refl,
+    }
+}
+
+// Exact structural round-trip laws for `rollback`:
+
+theorem TrailArray::rollback_checkpoint<V>(a: TrailArray<V>):
+    a.checkpoint().rollback() = a { refl }
+
+theorem TrailArray::rollback_set<V>(a: TrailArray<V>, i: Nat, v: V, pos: 0 < a.depth()):
+    a.set(i, v).rollback() = a.rollback() {
+    match e: a.data.nth(i) {
+        None => {
+            rewrite TrailArray::set_none(a, i, v, e);
+            refl
+        },
+        Some(old) => {
+            rewrite TrailArray::set_some(a, i, v, old, e);
+            match ef: a.frames {
+                Nil => {
+                    let hz: (a.depth() = 0) = cong_fn<List<List<UndoOp<V>>>, Nat>(List::len, ef);
+                    false_elim(j(hz, λ n _ => 0 < n, pos))
+                },
+                Cons(top, rest) => {
+                    let h_restore: (a.data.update(i, λ _ => v).update(i, λ _ => old) = a.data) =
+                        list_update_restore(a.data, i, old, v, e);
+                    cong_fn<List<V>, TrailArray<V>>(
+                        λ xs => TrailArray(data := apply_frame(top, xs), frames := rest),
+                        h_restore,
+                    )
+                },
+            }
+        },
+    }
+}
+
+theorem TrailArray::rollback_seq_put<V>(a: TrailArray<V>, i: Nat, v: V,
+    inside: ∥i < a.len()∥ := known, pos: 0 < a.depth()):
+    a.seq_put(i, v, inside := inside).rollback() = a.rollback() {
+    TrailArray::rollback_set(a, i, v, pos)
+}
+
+theorem TrailArray::rollback_push<V>(a: TrailArray<V>, v: V, pos: 0 < a.depth()):
+    a.push(v).rollback() = a.rollback() {
+    match ef: a.frames {
+        Nil => {
+            let hz: (a.depth() = 0) = cong_fn<List<List<UndoOp<V>>>, Nat>(List::len, ef);
+            false_elim(j(hz, λ n _ => 0 < n, pos))
+        },
+        Cons(top, rest) => cong_fn<List<V>, TrailArray<V>>(
+            λ xs => TrailArray(data := apply_frame(top, xs), frames := rest),
+            list_drop_last_snoc(a.data, v),
+        ),
+    }
+}
+
+theorem TrailArray::rollback_modify<V>(a: TrailArray<V>, i: Nat, f: V → V, pos: 0 < a.depth()):
+    a.modify(i, f).rollback() = a.rollback() {
+    match e: a.data.nth(i) {
+        None => {
+            rewrite TrailArray::modify_none(a, i, f, e);
+            refl
+        },
+        Some(old) => {
+            rewrite TrailArray::modify_some(a, i, f, old, e);
+            match ef: a.frames {
+                Nil => {
+                    let hz: (a.depth() = 0) = cong_fn<List<List<UndoOp<V>>>, Nat>(List::len, ef);
+                    false_elim(j(hz, λ n _ => 0 < n, pos))
+                },
+                Cons(top, rest) => {
+                    let h_restore: (a.data.update(i, λ _ => f(old)).update(i, λ _ => old) = a.data) =
+                        list_update_restore(a.data, i, old, f(old), e);
+                    cong_fn<List<V>, TrailArray<V>>(
+                        λ xs => TrailArray(data := apply_frame(top, xs), frames := rest),
+                        h_restore,
+                    )
+                },
+            }
+        },
+    }
+}
+
+theorem TrailArray::rollback_set_checkpoint<V>(a: TrailArray<V>, i: Nat, v: V):
+    a.checkpoint().set(i, v).rollback() = a {
+    TrailArray::rollback_set(a.checkpoint(), i, v, trivial)
+}
+
+theorem TrailArray::rollback_push_checkpoint<V>(a: TrailArray<V>, v: V):
+    a.checkpoint().push(v).rollback() = a {
+    TrailArray::rollback_push(a.checkpoint(), v, trivial)
+}
+
+theorem TrailArray::rollback_modify_checkpoint<V>(a: TrailArray<V>, i: Nat, f: V → V):
+    a.checkpoint().modify(i, f).rollback() = a {
+    TrailArray::rollback_modify(a.checkpoint(), i, f, trivial)
+}
+
+// General multi-edit laws: ANY sequence of `set` / `push` / `modify` edits
+// inside a checkpoint preserves depth, all outer snapshots, and rolls back to
+// the EXACT original `TrailArray`.
+
+theorem TrailArray::depth_apply_edit<V>(a: TrailArray<V>, e: Edit<V>):
+    a.apply_edit(e).depth() = a.depth() {
+    match e {
+        EditSet(i, v) => TrailArray::depth_set(a, i, v),
+        EditPush(v) => TrailArray::depth_push(a, v),
+        EditModify(i, f) => TrailArray::depth_modify(a, i, f),
+    }
+}
+
+theorem TrailArray::rollback_apply_edit<V>(a: TrailArray<V>, e: Edit<V>, pos: 0 < a.depth()):
+    a.apply_edit(e).rollback() = a.rollback() {
+    match e {
+        EditSet(i, v) => TrailArray::rollback_set(a, i, v, pos),
+        EditPush(v) => TrailArray::rollback_push(a, v, pos),
+        EditModify(i, f) => TrailArray::rollback_modify(a, i, f, pos),
+    }
+}
+
+theorem TrailArray::depth_apply_edits<V>(es: List<Edit<V>>):
+    (a: TrailArray<V>) → a.apply_edits(es).depth() = a.depth() {
+    match es {
+        Nil => λ _ => refl,
+        Cons(e, rest) => λ a => trans(
+            TrailArray::depth_apply_edits(rest, a.apply_edit(e)),
+            TrailArray::depth_apply_edit(a, e),
+        ),
+    }
+}
+
+theorem TrailArray::rollback_apply_edits<V>(es: List<Edit<V>>):
+    (a: TrailArray<V>) → 0 < a.depth() → a.apply_edits(es).rollback() = a.rollback() {
+    match es {
+        Nil => λ _ _ => refl,
+        Cons(e, rest) => λ a pos => {
+            let pos1: (0 < a.apply_edit(e).depth()) = rewrite(TrailArray::depth_apply_edit(a, e), pos);
+            trans(
+                TrailArray::rollback_apply_edits(rest, a.apply_edit(e), pos1),
+                TrailArray::rollback_apply_edit(a, e, pos),
+            )
+        },
+    }
+}
+
+theorem TrailArray::rollback_apply_edits_checkpoint<V>(a: TrailArray<V>, es: List<Edit<V>>):
+    a.checkpoint().apply_edits(es).rollback() = a {
+    TrailArray::rollback_apply_edits(es, a.checkpoint(), trivial)
+}
+
+theorem TrailArray::snapshot_at_apply_edits<V>(es: List<Edit<V>>):
+    (a: TrailArray<V>) → (k: Nat) → 0 < a.depth() → 0 < k →
+    a.apply_edits(es).snapshot_at(k) = a.snapshot_at(k) {
+    match es {
+        Nil => λ _ _ _ _ => refl,
+        Cons(e, rest) => λ a k pos_d pos_k => {
+            let pos1: (0 < a.apply_edit(e).depth()) = rewrite(TrailArray::depth_apply_edit(a, e), pos_d);
+            let step1: (a.apply_edit(e).apply_edits(rest).snapshot_at(k) = a.apply_edit(e).snapshot_at(k)) =
+                TrailArray::snapshot_at_apply_edits(rest, a.apply_edit(e), k, pos1, pos_k);
+            let step2: (a.apply_edit(e).snapshot_at(k) = a.snapshot_at(k)) = match e {
+                EditSet(i, v) => TrailArray::snapshot_at_set(a, i, v, k, pos_d, pos_k),
+                EditPush(v) => TrailArray::snapshot_at_push(a, v, k, pos_d, pos_k),
+                EditModify(i, f) => TrailArray::snapshot_at_modify(a, i, f, k, pos_d, pos_k),
+            };
+            trans(step1, step2)
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 9. `commit`, nested transactions, `rollback_n`, `rollback_to`, and `commit_all`
+
+theorem TrailArray::commit_depth_zero<V>(a: TrailArray<V>, hz: a.depth() = 0):
+    a.commit() = a {
+    match ef: a.frames {
+        Nil => refl,
+        Cons(_, rest) => false_elim(Nat::succ_ne_zero(rest.len(), trans(cong_fn<List<List<UndoOp<V>>>, Nat>(List::len, sym(ef)), hz))),
+    }
+}
+
+theorem TrailArray::to_list_commit<V>(a: TrailArray<V>):
+    a.commit().to_list() = a.to_list() {
+    match a.frames {
+        Nil => refl,
+        Cons(_, rest) => match rest {
+            Nil => refl,
+            Cons(_, _) => refl,
+        },
+    }
+}
+
+theorem TrailArray::len_commit<V>(a: TrailArray<V>):
+    a.commit().len() = a.len() {
+    cong_fn<List<V>, Nat>(List::len, TrailArray::to_list_commit(a))
+}
+
+theorem TrailArray::lookup_commit<V>(a: TrailArray<V>, i: Nat):
+    a.commit().lookup(i) = a.lookup(i) {
+    cong_fn<List<V>, Option<V>>(λ xs => xs.nth(i), TrailArray::to_list_commit(a))
+}
+
+theorem TrailArray::depth_commit<V>(a: TrailArray<V>):
+    a.commit().depth() = a.depth() - 1 {
+    match a.frames {
+        Nil => refl,
+        Cons(_, rest) => match rest {
+            Nil => refl,
+            Cons(_, _) => refl,
+        },
+    }
+}
+
+theorem TrailArray::trail_len_commit_depth_one<V>(a: TrailArray<V>, h1: a.depth() = 1):
+    a.commit().trail_len() = 0 {
+    match ef: a.frames {
+        Nil => {
+            let hz: (a.depth() = 0) = cong_fn<List<List<UndoOp<V>>>, Nat>(List::len, ef);
+            omega
+        },
+        Cons(_, rest) => match er: rest {
+            Nil => refl,
+            Cons(_, outer) => {
+                let e_d: (a.depth() = outer.len() + 2) =
+                    trans(cong_fn<List<List<UndoOp<V>>>, Nat>(List::len, ef), cong_fn<List<List<UndoOp<V>>>, Nat>(λ r => r.len() + 1, er));
+                omega
+            },
+        },
+    }
+}
+
+theorem TrailArray::trail_len_commit_ge2<V>(a: TrailArray<V>, ge2: 2 <= a.depth()):
+    a.commit().trail_len() = a.trail_len() {
+    match ef: a.frames {
+        Nil => {
+            let hz: (a.depth() = 0) = cong_fn<List<List<UndoOp<V>>>, Nat>(List::len, ef);
+            omega
+        },
+        Cons(top, rest) => match er: rest {
+            Nil => {
+                let h1: (a.depth() = 1) =
+                    trans(cong_fn<List<List<UndoOp<V>>>, Nat>(List::len, ef), cong_fn<List<List<UndoOp<V>>>, Nat>(λ r => r.len() + 1, er));
+                omega
+            },
+            Cons(parent, outer) => {
+                let e_len: ((top ++ parent).len() = top.len() + parent.len()) = top.len_append(parent);
+                let out_s = outer.sum_map(List::len);
+                let lhs: ((top ++ parent).len() + out_s = (top.len() + parent.len()) + out_s) =
+                    cong_fn<Nat, Nat>(λ n => n + out_s, e_len);
+                trans(lhs, top.len().add_assoc(parent.len(), out_s))
+            },
+        },
+    }
+}
+
+theorem TrailArray::commit_checkpoint<V>(a: TrailArray<V>):
+    a.checkpoint().commit() = a {
+    match a.frames {
+        Nil => refl,
+        Cons(_, _) => refl,
+    }
+}
+
+// Nested-transaction theorem: committing an inner checkpoint at depth >= 2
+// shifts every outer snapshot index down by 1 without losing any outer undo state.
+theorem TrailArray::snapshot_at_commit<V>(a: TrailArray<V>, k: Nat, ge2: 2 <= a.depth(), pos_k: 0 < k):
+    a.commit().snapshot_at(k) = a.snapshot_at(k + 1) {
+    match ek: k {
+        Zero => false_elim(j(ek, λ n _ => 0 < n, pos_k)),
+        Succ(m) => match ef: a.frames {
+            Nil => {
+                let hz: (a.depth() = 0) = cong_fn<List<List<UndoOp<V>>>, Nat>(List::len, ef);
+                let bot: False = { omega };
+                false_elim(bot)
+            },
+            Cons(top, rest) => match er: rest {
+                Nil => {
+                    let h1: (a.depth() = 1) =
+                        trans(cong_fn<List<List<UndoOp<V>>>, Nat>(List::len, ef), cong_fn<List<List<UndoOp<V>>>, Nat>(λ r => r.len() + 1, er));
+                    let bot: False = { omega };
+                    false_elim(bot)
+                },
+                Cons(parent, outer) => cong_fn<List<V>, List<V>>(
+                    λ xs => apply_frames(outer.take(m), xs),
+                    apply_frame_append(top, parent, a.data),
+                ),
+            },
+        },
+    }
+}
+
+// Structural nested-transaction rollback law: committing an inner checkpoint
+// and then rolling back the enclosing checkpoint is identical to rolling back
+// both checkpoints in sequence!
+theorem TrailArray::rollback_commit<V>(a: TrailArray<V>, ge2: 2 <= a.depth()):
+    a.commit().rollback() = a.rollback().rollback() {
+    match ef: a.frames {
+        Nil => {
+            let hz: (a.depth() = 0) = cong_fn<List<List<UndoOp<V>>>, Nat>(List::len, ef);
+            let bot: False = { omega };
+            false_elim(bot)
+        },
+        Cons(top, rest) => match er: rest {
+            Nil => {
+                let h1: (a.depth() = 1) =
+                    trans(cong_fn<List<List<UndoOp<V>>>, Nat>(List::len, ef), cong_fn<List<List<UndoOp<V>>>, Nat>(λ r => r.len() + 1, er));
+                let bot: False = { omega };
+                false_elim(bot)
+            },
+            Cons(parent, outer) => cong_fn<List<V>, TrailArray<V>>(
+                λ xs => TrailArray(data := xs, frames := outer),
+                apply_frame_append(top, parent, a.data),
+            ),
+        },
+    }
+}
+
+// Nested-transaction corollary:
+// `checkpoint → edits1 → checkpoint → edits2 → commit → rollback`
+// restores the EXACT original `TrailArray` before `edits1` (undoing BOTH `edits2` and `edits1`).
+theorem TrailArray::nested_commit_rollback<V>(a: TrailArray<V>, es1, es2: List<Edit<V>>):
+    a.checkpoint().apply_edits(es1).checkpoint().apply_edits(es2).commit().rollback() = a {
+    let a1 = a.checkpoint().apply_edits(es1);
+    let a2 = a1.checkpoint().apply_edits(es2);
+    let d1: (a1.depth() = a.depth() + 1) = TrailArray::depth_apply_edits(es1, a.checkpoint());
+    let d2: (a2.depth() = a1.depth() + 1) = TrailArray::depth_apply_edits(es2, a1.checkpoint());
+    let ge2: (2 <= a2.depth()) = { omega };
+    let s1: (a2.commit().rollback() = a2.rollback().rollback()) = TrailArray::rollback_commit(a2, ge2);
+    let s2: (a2.rollback() = a1) = TrailArray::rollback_apply_edits_checkpoint(a1, es2);
+    let s3: (a1.rollback() = a) = TrailArray::rollback_apply_edits_checkpoint(a, es1);
+    trans(s1, trans(cong_fn<TrailArray<V>, TrailArray<V>>(TrailArray::rollback, s2), s3))
+}
+
+// `rollback_n` and `rollback_to` laws:
+
+theorem TrailArray::depth_rollback_n<V>(n: Nat):
+    (a: TrailArray<V>) → a.rollback_n(n).depth() = a.depth() - n {
+    match n {
+        Zero => λ a => sym(Nat::sub_zero(a.depth())),
+        Succ(k) => λ a => {
+            let ih = TrailArray::depth_rollback_n(k, a.rollback());
+            let hd = TrailArray::depth_rollback(a);
+            omega
+        },
+    }
+}
+
+theorem TrailArray::snapshot_at_rollback_n<V>(n: Nat):
+    (a: TrailArray<V>) → (k: Nat) → a.rollback_n(n).snapshot_at(k) = a.snapshot_at(n + k) {
+    match n {
+        Zero => λ a k => cong_fn<Nat, List<V>>(λ j => a.snapshot_at(j), sym(Nat::add_left_zero(k))),
+        Succ(m) => λ a k => {
+            let s1: (a.rollback().rollback_n(m).snapshot_at(k) = a.rollback().snapshot_at(m + k)) =
+                TrailArray::snapshot_at_rollback_n(m, a.rollback(), k);
+            let s2: (a.rollback().snapshot_at(m + k) = a.snapshot_at((m + k) + 1)) =
+                TrailArray::snapshot_at_rollback(a, m + k);
+            let s3: (a.snapshot_at((m + k) + 1) = a.snapshot_at(Succ(m) + k)) =
+                cong_fn<Nat, List<V>>(λ j => a.snapshot_at(j), sym(Nat::add_succ_left(m, k)));
+            trans(s1, trans(s2, s3))
+        },
+    }
+}
+
+theorem TrailArray::to_list_rollback_n<V>(a: TrailArray<V>, n: Nat):
+    a.rollback_n(n).to_list() = a.snapshot_at(n) {
+    trans(
+        sym(TrailArray::snapshot_at_zero(a.rollback_n(n))),
+        TrailArray::snapshot_at_rollback_n(n, a, 0),
+    )
+}
+
+theorem TrailArray::to_list_rollback_to<V>(a: TrailArray<V>, target_depth: Nat):
+    a.rollback_to(target_depth).to_list() = a.snapshot_at(a.depth() - target_depth) {
+    TrailArray::to_list_rollback_n(a, a.depth() - target_depth)
+}
+
+theorem TrailArray::depth_rollback_to_le<V>(a: TrailArray<V>, target_depth: Nat, le: target_depth <= a.depth()):
+    a.rollback_to(target_depth).depth() = target_depth {
+    let h = TrailArray::depth_rollback_n(a.depth() - target_depth, a);
+    omega
+}
+
+theorem TrailArray::depth_rollback_to_le_target<V>(a: TrailArray<V>, target_depth: Nat):
+    a.rollback_to(target_depth).depth() <= target_depth {
+    let h = TrailArray::depth_rollback_n(a.depth() - target_depth, a);
+    omega
+}
+
+theorem TrailArray::depth_rollback_to_min<V>(a: TrailArray<V>, target_depth: Nat):
+    a.rollback_to(target_depth).depth() = a.depth().min(target_depth) {
+    let h = TrailArray::depth_rollback_n(a.depth() - target_depth, a);
+    match target_depth.le_dec(a.depth()) {
+        Inl(le) => {
+            let em: (a.depth().min(target_depth) = target_depth) = Nat::min_eq_r(a.depth(), target_depth, le);
+            omega
+        },
+        Inr(nle) => {
+            let le2: (a.depth() <= target_depth) = { omega };
+            let em: (a.depth().min(target_depth) = a.depth()) = Nat::min_eq_l(a.depth(), target_depth, le2);
+            omega
+        },
+    }
+}
+
+theorem TrailArray::rollback_to_ge<V>(a: TrailArray<V>, target_depth: Nat, ge: a.depth() <= target_depth):
+    a.rollback_to(target_depth) = a {
+    let hz: (a.depth() - target_depth = 0) = { omega };
+    cong_fn<Nat, TrailArray<V>>(λ n => a.rollback_n(n), hz)
+}
+
+theorem TrailArray::rollback_to_nested<V>(a: TrailArray<V>, es1, es2: List<Edit<V>>):
+    a.checkpoint().apply_edits(es1).checkpoint().apply_edits(es2).rollback_to(a.depth()) = a {
+    let a1 = a.checkpoint().apply_edits(es1);
+    let a2 = a1.checkpoint().apply_edits(es2);
+    let d1: (a1.depth() = a.depth() + 1) = TrailArray::depth_apply_edits(es1, a.checkpoint());
+    let d2: (a2.depth() = a1.depth() + 1) = TrailArray::depth_apply_edits(es2, a1.checkpoint());
+    let e_diff: (a2.depth() - a.depth() = 2) = { omega };
+    let s0: (a2.rollback_to(a.depth()) = a2.rollback().rollback()) =
+        cong_fn<Nat, TrailArray<V>>(λ n => a2.rollback_n(n), e_diff);
+    let s1: (a2.rollback() = a1) = TrailArray::rollback_apply_edits_checkpoint(a1, es2);
+    let s2: (a1.rollback() = a) = TrailArray::rollback_apply_edits_checkpoint(a, es1);
+    trans(s0, trans(cong_fn<TrailArray<V>, TrailArray<V>>(TrailArray::rollback, s1), s2))
+}
+
+theorem TrailArray::snapshot_at_rollback_to<V>(a: TrailArray<V>, target_depth, k: Nat):
+    a.rollback_to(target_depth).snapshot_at(k) = a.snapshot_at((a.depth() - target_depth) + k) {
+    TrailArray::snapshot_at_rollback_n(a.depth() - target_depth, a, k)
+}
+
+// `commit_all` laws:
+
+theorem TrailArray::to_list_commit_all<V>(a: TrailArray<V>): a.commit_all().to_list() = a.to_list() { refl }
+theorem TrailArray::len_commit_all<V>(a: TrailArray<V>): a.commit_all().len() = a.len() { refl }
+theorem TrailArray::lookup_commit_all<V>(a: TrailArray<V>, i: Nat): a.commit_all().lookup(i) = a.lookup(i) { refl }
+theorem TrailArray::depth_commit_all<V>(a: TrailArray<V>): a.commit_all().depth() = 0 { refl }
+theorem TrailArray::trail_len_commit_all<V>(a: TrailArray<V>): a.commit_all().trail_len() = 0 { refl }
+
+// Standardized `.get(...)` laws (1-line delegates to `lookup_*` / `to_list_*`)
+
+theorem TrailArray::get_eq_lookup<V>(a: TrailArray<V>, i: Nat): a.get(i) = a.lookup(i) { refl }
+
+theorem TrailArray::get_empty<V>(i: Nat): TrailArray::empty<V>().get(i) = None {
+    match i { Zero => refl, Succ(_) => refl }
+}
+
+theorem TrailArray::get_from_list<V>(xs: List<V>, i: Nat):
+    TrailArray::from_list(xs).get(i) = xs.nth(i) { refl }
+
+theorem TrailArray::get_replicate<V>(n: Nat, v: V, i: Nat, lt: i < n):
+    TrailArray::replicate(n, v).get(i) = Some(v) {
+    TrailArray::lookup_replicate(n, v, i, lt)
+}
+
+theorem TrailArray::get_set_same<V>(a: TrailArray<V>, i: Nat, v: V, lt: i < a.len()):
+    a.set(i, v).get(i) = Some(v) {
+    TrailArray::lookup_set_same(a, i, v, lt)
+}
+
+theorem TrailArray::get_set_other<V>(a: TrailArray<V>, i, j: Nat, v: V, ne: j ≠ i):
+    a.set(i, v).get(j) = a.get(j) {
+    TrailArray::lookup_set_other(a, i, j, v, ne)
+}
+
+theorem TrailArray::get_push_last<V>(a: TrailArray<V>, v: V):
+    a.push(v).get(a.len()) = Some(v) {
+    TrailArray::lookup_push_last(a, v)
+}
+
+theorem TrailArray::get_push_prior<V>(a: TrailArray<V>, v: V, i: Nat, lt: i < a.len()):
+    a.push(v).get(i) = a.get(i) {
+    TrailArray::lookup_push_prior(a, v, i, lt)
+}
+
+theorem TrailArray::get_push_other<V>(a: TrailArray<V>, v: V, i: Nat, ne: i ≠ a.len()):
+    a.push(v).get(i) = a.get(i) {
+    TrailArray::lookup_push_other(a, v, i, ne)
+}
+
+theorem TrailArray::get_modify_same<V>(a: TrailArray<V>, i: Nat, f: V → V, old: V, eq: a.get(i) = Some(old)):
+    a.modify(i, f).get(i) = Some(f(old)) {
+    TrailArray::lookup_modify_same(a, i, f, old, eq)
+}
+
+theorem TrailArray::get_modify_other<V>(a: TrailArray<V>, i, j: Nat, f: V → V, ne: j ≠ i):
+    a.modify(i, f).get(j) = a.get(j) {
+    TrailArray::lookup_modify_other(a, i, j, f, ne)
+}
+
+theorem TrailArray::get_checkpoint<V>(a: TrailArray<V>, i: Nat):
+    a.checkpoint().get(i) = a.get(i) { refl }
+
+theorem TrailArray::get_rollback<V>(a: TrailArray<V>, i: Nat):
+    a.rollback().get(i) = a.snapshot_at(1).nth(i) {
+    cong_fn<List<V>, Option<V>>(λ xs => xs.nth(i), TrailArray::to_list_rollback(a))
+}
+
+theorem TrailArray::get_commit<V>(a: TrailArray<V>, i: Nat):
+    a.commit().get(i) = a.get(i) {
+    TrailArray::lookup_commit(a, i)
+}
+
+theorem TrailArray::get_commit_all<V>(a: TrailArray<V>, i: Nat):
+    a.commit_all().get(i) = a.get(i) { refl }
+
+// ---------------------------------------------------------------------------
+// 10. `collection_api`, `View`, and `GrindRule` integrations
+
+instance<V> Member<TrailArray<V>, V> {
+    Mem := λ a e => list::Mem(e, a.to_list()),
+}
+
+instance<V> HasKey<TrailArray<V>, Nat> {
+    Has := λ a i => i < a.len(),
+}
+
+instance<V> Len<TrailArray<V>> {
+    len := TrailArray::len,
+}
+
+instance<V> Emptiness<TrailArray<V>> {
+    IsEmpty := λ a => a.len() = 0,
+}
+
+instance<V> HasEmpty<TrailArray<V>> {
+    IsEmpty := λ a => a.len() = 0,
+    empty := TrailArray::empty<V>(),
+    empty_is_empty := refl,
+}
+
+instance<V> Clear<TrailArray<V>> {
+    IsEmpty := λ a => a.len() = 0,
+    clear := TrailArray::clear,
+    clear_is_empty := TrailArray::len_clear,
+}
+
+instance<V> SeqRead<TrailArray<V>, V> {
+    len := TrailArray::len,
+    seq_at := λ a i h => a.seq_at(i, inside := h),
+}
+
+instance<V> SeqPut<TrailArray<V>, V> {
+    len := TrailArray::len,
+    seq_at := λ a i h => a.seq_at(i, inside := h),
+    put := λ a i v h => a.seq_put(i, v, inside := h),
+    len_put := λ a i v h => TrailArray::len_seq_put(a, i, v, inside := h),
+    at_put_same := λ a i v inside h => TrailArray::at_seq_put_same(a, i, v, inside := inside, h := h),
+    at_put_other := λ a i j v inside ne h1 h2 => TrailArray::at_seq_put_other(a, i, j, v, inside := inside, ne := ne, h1 := h1, h2 := h2),
+}
+
+instance<V> SeqPush<TrailArray<V>, V> {
+    len := TrailArray::len,
+    seq_at := λ a i h => a.seq_at(i, inside := h),
+    push := TrailArray::push,
+    len_push := TrailArray::len_push,
+    at_push_last := λ a v h => TrailArray::at_push_last(a, v, h := h),
+    at_push_prior := λ a v i h1 h2 => TrailArray::at_push_prior(a, v, i, h1 := h1, h2 := h2),
+}
+
+instance<V> View<TrailArray<V>, List<V>> {
+    view := TrailArray::to_list,
+}
+
+register def trail_array_set_rules: GrindRule = grind_rule(name_of(TrailArray::set), Rewrite, [
+    name_of(TrailArray::to_list_set),
+    name_of(TrailArray::len_set),
+    name_of(TrailArray::depth_set),
+    name_of(TrailArray::lookup_set_same),
+    name_of(TrailArray::lookup_set_other),
+    name_of(TrailArray::get_set_same),
+    name_of(TrailArray::get_set_other),
+    name_of(TrailArray::snapshot_at_set),
+    name_of(TrailArray::rollback_set),
+    name_of(TrailArray::rollback_set_checkpoint),
+]);
+
+register def trail_array_seq_put_rules: GrindRule = grind_rule(name_of(TrailArray::seq_put), Rewrite, [
+    name_of(TrailArray::to_list_seq_put),
+    name_of(TrailArray::len_seq_put),
+    name_of(TrailArray::depth_seq_put),
+    name_of(TrailArray::at_seq_put_same),
+    name_of(TrailArray::at_seq_put_other),
+    name_of(TrailArray::snapshot_at_seq_put),
+    name_of(TrailArray::rollback_seq_put),
+]);
+
+register def trail_array_push_rules: GrindRule = grind_rule(name_of(TrailArray::push), Rewrite, [
+    name_of(TrailArray::to_list_push),
+    name_of(TrailArray::len_push),
+    name_of(TrailArray::depth_push),
+    name_of(TrailArray::lookup_push_last),
+    name_of(TrailArray::lookup_push_prior),
+    name_of(TrailArray::get_push_last),
+    name_of(TrailArray::get_push_prior),
+    name_of(TrailArray::at_push_last),
+    name_of(TrailArray::at_push_prior),
+    name_of(TrailArray::snapshot_at_push),
+    name_of(TrailArray::rollback_push),
+    name_of(TrailArray::rollback_push_checkpoint),
+]);
+
+register def trail_array_modify_rules: GrindRule = grind_rule(name_of(TrailArray::modify), Rewrite, [
+    name_of(TrailArray::to_list_modify),
+    name_of(TrailArray::len_modify),
+    name_of(TrailArray::depth_modify),
+    name_of(TrailArray::lookup_modify_same),
+    name_of(TrailArray::lookup_modify_other),
+    name_of(TrailArray::get_modify_same),
+    name_of(TrailArray::get_modify_other),
+    name_of(TrailArray::snapshot_at_modify),
+    name_of(TrailArray::rollback_modify),
+    name_of(TrailArray::rollback_modify_checkpoint),
+]);
+
+register def trail_array_checkpoint_rules: GrindRule = grind_rule(name_of(TrailArray::checkpoint), Rewrite, [
+    name_of(TrailArray::to_list_checkpoint),
+    name_of(TrailArray::len_checkpoint),
+    name_of(TrailArray::depth_checkpoint),
+    name_of(TrailArray::trail_len_checkpoint),
+    name_of(TrailArray::lookup_checkpoint),
+    name_of(TrailArray::get_checkpoint),
+    name_of(TrailArray::snapshot_at_checkpoint_one),
+    name_of(TrailArray::snapshot_at_checkpoint_succ),
+    name_of(TrailArray::rollback_checkpoint),
+    name_of(TrailArray::commit_checkpoint),
+]);
+
+register def trail_array_rollback_rules: GrindRule = grind_rule(name_of(TrailArray::rollback), Rewrite, [
+    name_of(TrailArray::depth_rollback),
+    name_of(TrailArray::to_list_rollback),
+    name_of(TrailArray::get_rollback),
+    name_of(TrailArray::snapshot_at_rollback),
+]);
+
+register def trail_array_commit_rules: GrindRule = grind_rule(name_of(TrailArray::commit), Rewrite, [
+    name_of(TrailArray::to_list_commit),
+    name_of(TrailArray::len_commit),
+    name_of(TrailArray::lookup_commit),
+    name_of(TrailArray::get_commit),
+    name_of(TrailArray::depth_commit),
+    name_of(TrailArray::snapshot_at_commit),
+    name_of(TrailArray::rollback_commit),
+]);
+
+register def trail_array_rollback_n_rules: GrindRule = grind_rule(name_of(TrailArray::rollback_n), Rewrite, [
+    name_of(TrailArray::depth_rollback_n),
+    name_of(TrailArray::to_list_rollback_n),
+    name_of(TrailArray::snapshot_at_rollback_n),
+]);
+
+register def trail_array_rollback_to_rules: GrindRule = grind_rule(name_of(TrailArray::rollback_to), Rewrite, [
+    name_of(TrailArray::to_list_rollback_to),
+    name_of(TrailArray::depth_rollback_to_le),
+    name_of(TrailArray::snapshot_at_rollback_to),
+]);
+
+register def trail_array_commit_all_rules: GrindRule = grind_rule(name_of(TrailArray::commit_all), Rewrite, [
+    name_of(TrailArray::to_list_commit_all),
+    name_of(TrailArray::len_commit_all),
+    name_of(TrailArray::lookup_commit_all),
+    name_of(TrailArray::get_commit_all),
+    name_of(TrailArray::depth_commit_all),
+    name_of(TrailArray::trail_len_commit_all),
+]);
+
+register def trail_array_clear_rules: GrindRule = grind_rule(name_of(TrailArray::clear), Rewrite, [
+    name_of(TrailArray::to_list_clear),
+    name_of(TrailArray::len_clear),
+    name_of(TrailArray::depth_clear),
+    name_of(TrailArray::trail_len_clear),
+]);
+
+register def trail_array_from_list_rules: GrindRule = grind_rule(name_of(TrailArray::from_list), Rewrite, [
+    name_of(TrailArray::to_list_from_list),
+    name_of(TrailArray::len_from_list),
+    name_of(TrailArray::depth_from_list),
+    name_of(TrailArray::trail_len_from_list),
+    name_of(TrailArray::lookup_from_list),
+    name_of(TrailArray::get_from_list),
+]);
+
+register def trail_array_replicate_rules: GrindRule = grind_rule(name_of(TrailArray::replicate), Rewrite, [
+    name_of(TrailArray::to_list_replicate),
+    name_of(TrailArray::len_replicate),
+    name_of(TrailArray::depth_replicate),
+    name_of(TrailArray::trail_len_replicate),
+    name_of(TrailArray::lookup_replicate),
+    name_of(TrailArray::get_replicate),
+]);
+
+register def trail_array_apply_edits_rules: GrindRule = grind_rule(name_of(TrailArray::apply_edits), Rewrite, [
+    name_of(TrailArray::depth_apply_edits),
+    name_of(TrailArray::rollback_apply_edits),
+    name_of(TrailArray::rollback_apply_edits_checkpoint),
+    name_of(TrailArray::snapshot_at_apply_edits),
+]);

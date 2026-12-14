@@ -9,7 +9,7 @@
 //! real standard output; one of them allocates its own buffer out of the
 //! arena its ELF reserves (examples/owned-native/fresh.hthr). One routine
 //! matches every checked regular expression's table
-//! (lib/std/text/regex/regex_native.hthr, examples/owned-native/matchers.hthr);
+//! (lib/std/text/regex/native.hthr, examples/owned-native/matchers.hthr);
 //! a self-contained matcher carries its own table in its code.
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 use std::path::{Path, PathBuf};
@@ -25,7 +25,7 @@ const SWAR_TABLE: &str = "examples/owned-native/swar_table.hthr";
 const RECORDS: &str = "examples/owned-native/records.hthr";
 const FRESH: &str = "examples/owned-native/fresh.hthr";
 const ERASED: &str = "examples/owned-native/erased.hthr";
-const REGEX_NATIVE: &str = "lib/std/text/regex/regex_native.hthr";
+const REGEX_NATIVE: &str = "lib/std/text/regex/native.hthr";
 const MATCHERS: &str = "examples/owned-native/matchers.hthr";
 
 fn root() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../..") }
@@ -89,6 +89,99 @@ fn noise(len: usize) -> Vec<u8> {
 
 fn le_words(bytes: &[u8], width: usize) -> Vec<u64> {
     bytes.chunks(width).map(|c| c.iter().rev().fold(0, |acc, &b| acc << 8 | b as u64)).collect()
+}
+
+// Even a single routine can exhaust conversion fuel if placement and
+// replay share one declaration. Both schemas must justify the same input.
+#[test]
+fn owned_large_routine_shares_replay_between_schemas() {
+    let dir = scratch("replay");
+    let file = dir.join("long_input.hthr");
+    let source = format!("import bool;\nimport nat;\nimport bitvec;\nimport owned;\n\n\
+        owned fn advance(x: u64) → u64 {{\n    let mut total: u64 = x;\n{}    total\n}}\n",
+        "    total += 1;\n".repeat(50));
+    std::fs::write(&file, source).unwrap();
+    let elf = dir.join("advance");
+    compiled_in(file.to_str().unwrap(), "advance", &["--arg", "7", "--elf", elf.to_str().unwrap()]);
+    assert_eq!(run(&elf).0, Some(57));
+    let certificate = std::fs::read_to_string(dir.join("advance_certificate.hthr")).unwrap();
+    assert_eq!(certificate.matches("place_replay_one_of(").count(), 2);
+    assert_eq!(certificate.matches("long_input_advance_replay_0()").count(), 3);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// The scheduler must compose both updates under one replay proof. In
+// the second probe, delaying the independent sum needs Saving(3).
+#[test]
+fn owned_word_windows_compose_and_release_registers() {
+    let dir = scratch("word-windows");
+    let file = "examples/owned-native/word_scheduling.hthr";
+    let probe = |name: &str, args: &[&str], answer: u64| {
+        let elf = dir.join(name);
+        let mut flags = vec!["--elf", elf.to_str().unwrap(), "--report", "--run", "--explain-optimizer"];
+        for arg in args { flags.extend(["--arg", arg]); }
+        let stdout = compiled_in(file, name, &flags);
+        assert!(stdout.contains(&format!("ran: answer [{answer}]")), "{stdout}");
+        let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
+        assert_eq!(cert.matches("owned_plans::replay_words(").count(), 1, "{name}");
+        (cert, stdout)
+    };
+    let (twice, report) = probe("step_twice", &["42", "123456", "8"], 493986);
+    for name in ["bytes_level_polarity::mask_polarity", "by xor_or_mask", "by masked_add_carries"] {
+        assert_eq!(report.matches(name).count(), 2, "{report}");
+    }
+    for slot in [46, 47] {
+        assert_eq!(twice.matches(&format!("Edit::Rule({slot},")).count(), 2, "rule {slot}");
+    }
+    let (pressure, report) = probe("pressure_mask", &["42", "123456", "8", "10", "17"], 247007);
+    assert!(report.contains("skipped 1  estimated peak live words: late 6, early 5  chose early"), "{report}");
+    assert!(!pressure.contains("Saving("), "expected the mask to fit in caller-saved registers");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// A concrete patch would clobber the inverse used in the return
+// value. Only the detailed report should describe that failed attempt.
+#[test]
+fn owned_optimizer_explains_rejections_without_changing_output() {
+    let dir = scratch("optimizer");
+    let file = dir.join("scratch_test.hthr");
+    std::fs::write(&file, r#"import bool;
+import nat;
+import bitvec;
+import owned;
+owned fn scratch_read(t, y, v: u64) → u64 {
+    let inverse = t.complement();
+    let ph = ((y | inverse) << 1) | 1;
+    let result = (v | ph).complement();
+    result.bxor(ph & v).bxor(inverse)
+}
+"#).unwrap();
+    let asm = dir.join("scratch_read.s");
+    let cert = dir.join("scratch_read_certificate.hthr");
+    let compile = |flags: &[&str]| {
+        let mut args = vec!["--asm", asm.to_str().unwrap()];
+        args.extend_from_slice(flags);
+        compiled_in(file.to_str().unwrap(), "scratch_read", &args)
+    };
+    let plain = compile(&[]);
+    assert!(!plain.contains("optimizer for"), "{plain}");
+    let original = (std::fs::read(&asm).unwrap(), std::fs::read(&cert).unwrap());
+    let used = compile(&["--explain-optimizer"]);
+    assert!(used.contains("no optimizer edits") && !used.contains("rejected:"), "{used}");
+    let all = compile(&["--explain-optimizer=all"]);
+    assert!(all.contains("mask_polarity  at 0  rejected: live scratch t5"), "{all}");
+    assert!(!all.contains("  applied"), "{all}");
+    assert_eq!(original, (std::fs::read(&asm).unwrap(), std::fs::read(&cert).unwrap()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn owned_optimizer_explains_levenshtein() {
+    let out = compiled_in("examples/owned-native/levenshtein.hthr", "distance", &["--explain-optimizer=all"]);
+    assert!(out.contains("bytes_level_guards::fuse_guards  applied"), "{out}");
+    assert!(out.contains("versioned on t1 == 256") && out.contains("by below_yes"), "{out}");
+    assert!(out.contains("bytes_level_polarity::mask_polarity"), "{out}");
+    assert!(out.contains("by masked_add_carries"), "{out}");
 }
 
 // Entered through the certified start code, each kernel exits with its
@@ -389,7 +482,7 @@ fn owned_bit_counts_compile_certify_and_run() {
 // `SHL`/`SHR r, CL` and its fix-up each, zero from the width up at every
 // width as Heather's `shift_left`/`shift_right` are (x86 masks the count);
 // each certified with no axiom and run. `set_byte` is SwissTable's control
-// byte write (lib/std/data/swiss_table.hthr's `owned_set_ctrl_byte`), 100
+// byte write (lib/std/data/swiss_table.hthr's `owned_set_ctrl_byte`), 83
 // bytes where its constant-shift mux was 260.
 #[test]
 fn owned_variable_shifts_compile_certify_and_run() {
@@ -409,7 +502,7 @@ fn owned_variable_shifts_compile_certify_and_run() {
         assert!(stdout.contains(want), "{function} {args:?}: missing `{want}` in:\n{stdout}");
     }
     let stdout = compiled_in(SHIFTS, "set_byte", &["--report", "--run", "--arg", "0", "--arg", "0", "--arg", "0"]);
-    assert!(stdout.contains("planned and lowered: 100 bytes of code"), "{stdout}");
+    assert!(stdout.contains("planned and lowered: 83 bytes of code"), "{stdout}");
 }
 
 // SwissTable shapes (examples/owned-native/swar_table.hthr,
@@ -619,7 +712,7 @@ int main(void) {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-// One routine for every regular expression (lib/std/text/regex/regex_native.hthr):
+// One routine for every regular expression (lib/std/text/regex/native.hthr):
 // `regex_run` compiled to a `.s` file with its precondition closed, linked
 // from C with the layouts of two checked tables that `heather eval --check`
 // prints, the kernel having decided each printed list is the layout
@@ -1015,5 +1108,97 @@ fn owned_fresh_buffer_allocates_from_the_arena() {
     let out = compile_owned_in(FRESH, "echo_fresh", &["--asm", dir.join("echo_fresh.s").to_str().unwrap(), "--no-certify"]);
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("arena its ELF reserves"),
         "{}", String::from_utf8_lossy(&out.stderr));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The ordinary Heather pass combinators prove refinement for any cost
+/// function and reject a valid plan applied to the wrong mask.
+#[test]
+fn owned_client_refinement_tactics() {
+    let _slot = heather_cli::showcase::bounded_compile_slot();
+    let out = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())
+        .args(["check", "--deny-axioms", "examples/owned-native/refinement.hthr"])
+        .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// The client imports its own rules. Only search sees the learner. The
+/// written certificate must still replay the selected rule by its index.
+#[test]
+fn owned_client_rules_and_learners() {
+    let dir = scratch("client-rules");
+    let source = dir.join("own_optimizer.hthr");
+    let library = dir.join("own_word_rules.hthr");
+    let client = std::fs::read_to_string(root().join("examples/owned-native/own_optimizer.hthr")).unwrap();
+    let rules = std::fs::read_to_string(root().join("examples/owned-native/own_word_rules.hthr")).unwrap();
+    let compile = |name: &str, status: i32, uses_rule: bool, optimize: bool| {
+        let elf = dir.join(name);
+        let asm = dir.join(format!("{name}.s"));
+        let mut args = vec!["--elf", elf.to_str().unwrap(), "--asm", asm.to_str().unwrap(), "--arg", "18446744073709551615"];
+        if !optimize { args.push("--no-optimize"); }
+        args.push("--explain-optimizer=all");
+        let out = compiled_in(source.to_str().unwrap(), name, &args);
+        if !optimize {
+            assert!(out.contains("optimizer disabled by --no-optimize"), "{out}");
+        } else if uses_rule {
+            let rule = if name == "delta" { "sub_self" } else { "top_mask" };
+            assert!(out.contains(&format!("by {rule}")), "{out}");
+        } else if name == "low_seven_of_top_byte" {
+            assert!(out.contains("not applied at") && out.contains("top_mask") && !out.contains("by top_mask"), "{out}");
+        }
+        assert!(out.contains("`EndToEnd`"), "{out}");
+        assert_eq!(run(&elf).0, Some(status));
+        let certificate = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
+        assert_eq!(certificate.contains("Edit::Rule("), uses_rule, "{name}");
+        let text = std::fs::read_to_string(asm).unwrap();
+        text.lines().filter_map(|line| line.trim().strip_prefix(".byte"))
+            .flat_map(|line| line.split(',').map(|b| u8::from_str_radix(b.trim().trim_start_matches("0x"), 16).unwrap()))
+            .collect::<Vec<_>>()
+    };
+
+    std::fs::write(&source, client.replace("import own_word_rules;", "")).unwrap();
+    let plain = compile("delta", 0, false, true);
+    std::fs::write(&source, client).unwrap();
+    // Keep the theorem, but make the learner an ordinary unregistered definition.
+    std::fs::write(&library, rules.replace("register def top_bits", "def top_bits")).unwrap();
+    assert_ne!(plain, compile("delta", 0, true, true));
+    let masked = compile("top_byte", 255, false, true);
+    std::fs::write(&library, rules).unwrap();
+    assert!(compile("top_byte", 255, true, true).len() < masked.len());
+    // Same shift, wrong mask. Trusting the learner would return 255.
+    compile("low_seven_of_top_byte", 127, false, true);
+    compile("top_byte", 255, false, false);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Run the checked code as well as checking the shape of the evidence.
+/// In particular the two sums differ in bit 8, invisible in an exit status.
+#[test]
+fn owned_range_evidence() {
+    let dir = scratch("ranges");
+    let check = |name: &str, inputs: &[&str], answer: u64, uses: usize, prunes: usize| {
+        let asm = dir.join(format!("{name}.s"));
+        let mut args = vec!["--report", "--run", "--asm", asm.to_str().unwrap(), "--explain-optimizer"];
+        for input in inputs { args.extend(["--arg", *input]); }
+        let out = compiled_in("examples/owned-native/own_ranges.hthr", name, &args);
+        assert!(out.contains(&format!("ran: answer [{answer}]")), "{out}");
+        if name == "high_byte_sum" {
+            assert_eq!(out.matches("by high_byte_range").count(), 2, "{out}");
+            assert!(out.contains("by within_add") && out.contains("by mask_low"), "{out}");
+        }
+        if name == "below_256" {
+            assert!(out.contains("proved the true branch") && out.contains("by below_yes"), "{out}");
+        }
+        let cert = std::fs::read_to_string(dir.join(format!("{name}_certificate.hthr"))).unwrap();
+        assert_eq!(cert.matches("Edit::Using(").count(), uses, "{name}");
+        assert_eq!(cert.matches("Edit::PruneBy(").count(), prunes, "{name}");
+    };
+    check("sum_mask", &["255", "255"], 510, 1, 0);
+    check("high_byte_sum", &["0xff00000000000000", "0xff00000000000000"], 510, 1, 0);
+    check("sum_low_byte", &["255", "255"], 254, 0, 0);
+    check("masked_sum", &["255,1,2"], 258, 1, 0);
+    check("guarded_mask", &["511"], 127, 1, 0);
+    check("below_256", &["255"], 1, 0, 1);
+    check("below_255", &["255"], 2, 0, 0);
     std::fs::remove_dir_all(dir).unwrap();
 }

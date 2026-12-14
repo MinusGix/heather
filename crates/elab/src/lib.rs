@@ -178,6 +178,9 @@ pub mod counterexample;
 mod context;
 mod spine;
 mod defaults;
+mod demand;
+pub mod decl_record;
+pub mod demand_index;
 mod datarepr;
 pub mod codes;
 mod diagnostics;
@@ -195,6 +198,7 @@ pub use datarepr::{Obligation, Provenance};
 mod layered;
 mod names;
 mod oracle;
+mod parallel_theorems;
 mod readback;
 mod refold;
 mod patterns;
@@ -227,8 +231,10 @@ mod tested;
 mod lgg;
 mod solution_check;
 mod lint;
+pub mod import_usage;
 mod lifetimes;
 mod literals;
+pub use import_usage::{ImportEntryExplanation, ImportExplanation, ImportUseReason};
 pub use lint::{Lint, LintProfile};
 mod matching;
 mod measure;
@@ -258,8 +264,12 @@ mod registered;
 mod representations;
 pub mod resolve;
 mod session;
+pub use decl_record::{CyclicElabOutcome, DeclRecord, DeclReplayProvider};
 pub use module_delta::{ItemSlice, ModuleDelta, ModuleDependencyIdentity, ModuleReplayError, OnlyRefused, SliceReport};
-pub use module_image::{ModuleImageDecodeError, ModuleImageLimits, image_format};
+pub use module_image::{
+    ModuleImageDecodeError, ModuleImageLimits, decode_decl_records, decode_scopes,
+    encode_decl_records, encode_scopes, image_format,
+};
 #[doc(hidden)]
 pub use module_image::stack_checks as module_image_stack_checks;
 pub use session::SemanticImage;
@@ -311,6 +321,10 @@ pub const PRELUDE: &str = include_str!("prelude.hthr");
 /// a file — there is no `prelude.hthr` on disk to find.
 pub const PRELUDE_MODULE: &str = names::PRELUDE_MODULE;
 pub const COMMON_MODULE: &str = names::COMMON_MODULE;
+pub use names::{
+    Scope, canonical_module_name, display_key, module_leaf, resolve_relative_module_name,
+    resolve_relative_prefix, surface_module_name,
+};
 
 pub use info::{GoalAt, InfoItem, InfoKind, TypeAt, goal_at, type_at};
 
@@ -1207,6 +1221,33 @@ impl statements::StatementElab for Elaborator {
         )
     }
 
+    fn validate_scoped_instance_type(&self, cx: &Cx, ty: &Type, span: Span) -> R<()> {
+        let ind = {
+            let unspelled = self.unspell_here(ty);
+            let target = unspelled.as_ref().unwrap_or(ty);
+            self.tag_of(target).or_else(|| {
+                self.whnf(cx, target, span).ok().and_then(|w| {
+                    let u = self.unspell_here(&w);
+                    self.tag_of(u.as_ref().unwrap_or(&w))
+                })
+            })
+        };
+        let is_class = ind.is_some_and(|ind| {
+            self.traits.has_class(&crate::names::qkey(&ind.scope.module, &ind.name))
+        });
+        if !is_class {
+            let shown = self.display_type(cx, ty);
+            return err(
+                format!(
+                    "`let instance` requires a class dictionary, got `{shown}` \
+                     (issues/scoped-instance-installation.md)"
+                ),
+                span,
+            );
+        }
+        Ok(())
+    }
+
     fn record_for_destructuring(
         &self,
         cx: &Cx,
@@ -1931,6 +1972,18 @@ impl application::ImplicitApplicationElab for Elaborator {
             .map(|written| traits::render_goal_symbols(written, params))
             .unwrap_or_else(|| ("a solver parameter".to_string(), false));
         if symbolic {
+            if name == "MonoidRel::range" || name.ends_with("::MonoidRel::range") {
+                return ElabError::Elab {
+                    msg: format!(
+                        "cannot resolve `{goal}` for this `∑`/`∏` big operator (`{name}`): \
+                         no `≈` designation or `{goal}` instance is in scope for the summand's \
+                         carrier (for `Nat`/`Int`, `import semiring;` supplies `designation ≈` \
+                         and `CommSemiring`/`MonoidRel`). Otherwise bring a `{goal}` constraint \
+                         into scope or pass the indices explicitly with `@{name}(…)`"
+                    ),
+                    span,
+                };
+            }
             return ElabError::Elab {
                 msg: format!(
                     "cannot infer the implicit arguments needed for `{goal}` in `{name}` \
@@ -2032,7 +2085,12 @@ fn slice_source(file: &heather_syntax::File, src: &str, idx: usize, plan: &ItemP
             src[sp.start..sp.end].to_string()
         }
     };
-    format!("{names}\0{text}")
+    let vis_tag = match file.items[idx].visibility() {
+        heather_syntax::Visibility::Public => "",
+        heather_syntax::Visibility::Package => "pkg\0",
+        heather_syntax::Visibility::Private => "priv\0",
+    };
+    format!("{vis_tag}{names}\0{text}")
 }
 
 /// The refusal of a declaration's own name used as a value. A declaration
@@ -2070,6 +2128,7 @@ fn item_timing_name(item: &Item) -> String {
             format!("impl {} for {}", implementation.op, implementation.repr)
         }
         Item::Import(import) => format!("import {}", import.module),
+        Item::UseInstance(use_inst) => format!("use instance {}", use_inst.target),
         Item::Generate(g) => format!("generate {}", host::tactic_name(&g.generator)),
         Item::Prefixed(p) => p.decl.name.clone(),
         Item::PrefixedRecord(p) => format!("record {}", p.record.name),
@@ -2116,6 +2175,26 @@ impl measure::BinderTys for Elaborator {
 /// never a semantic decision — `docs/kernel/parallel-kernel-gate-design.md` §5.1 is
 /// what makes a default above 1 safe to ship.
 pub const DEFAULT_KERNEL_WORKERS: usize = 8;
+
+/// Default worker count for Stage 3 parallel leaf theorem elaboration when
+/// neither `HEATHER_THEOREM_WORKERS` nor `HEATHER_KERNEL_WORKERS` is set.
+/// On WebAssembly targets, always runs inline at width 1.
+pub const DEFAULT_THEOREM_WORKERS: usize = DEFAULT_KERNEL_WORKERS;
+
+/// The theorem worker count `HEATHER_THEOREM_WORKERS` asks for, if it names a
+/// usable positive integer.
+pub fn theorem_workers_from_env() -> Option<usize> {
+    kernel_workers_from_spec(&std::env::var("HEATHER_THEOREM_WORKERS").ok()?)
+}
+
+pub(crate) fn default_theorem_workers() -> usize {
+    if cfg!(target_family = "wasm") {
+        return 1;
+    }
+    theorem_workers_from_env()
+        .or_else(kernel_workers_from_env)
+        .unwrap_or(DEFAULT_THEOREM_WORKERS)
+}
 
 /// The kernel worker count `HEATHER_KERNEL_WORKERS` asks for, if it names a
 /// usable one (`docs/kernel/parallel-kernel-gate-design.md` §4).
@@ -2206,6 +2285,27 @@ impl Elaborator {
         self.pass.kernel_pool.set_workers(workers);
     }
 
+    /// How many worker threads Stage 3 parallel leaf theorem elaboration uses
+    /// (`docs/language/package-order-independence-design.md` §7.3, §9 Stage 3).
+    ///
+    /// `1` elaborates leaf theorem bodies serially inline; `> 1` elaborates
+    /// eligible ordinary proposition `theorem` proof bodies concurrently over
+    /// frozen `CommittedWorld` snapshots when a pass has at least two queued
+    /// leaf theorems, committing results in strict canonical order. On
+    /// WebAssembly targets this is always clamped to `1`.
+    pub fn set_theorem_workers(&mut self, workers: usize) {
+        self.pass.theorem_workers = if cfg!(target_family = "wasm") {
+            1
+        } else {
+            workers.max(1)
+        };
+    }
+
+    /// The configured Stage 3 leaf theorem worker count.
+    pub fn theorem_workers(&self) -> usize {
+        self.pass.theorem_workers
+    }
+
     /// Record the info tree (`info.rs`): from now on every declaration's
     /// expected types, inferred types and block scopes are spelled and kept
     /// for [`Self::take_info`]. Off by default, and turning it off drops
@@ -2258,6 +2358,7 @@ impl Elaborator {
     pub fn fork(&self) -> Self {
         let mut forked = self.clone();
         forked.set_kernel_workers(self.kernel_workers());
+        forked.set_theorem_workers(self.theorem_workers());
         forked
     }
 
@@ -2377,6 +2478,7 @@ impl Elaborator {
                         lands_in_psi: item.lands_in_psi,
                     },
                     &outcome.unsealed,
+                    &outcome.glued,
                 );
             }
         }
@@ -2384,13 +2486,16 @@ impl Elaborator {
         None
     }
 
-    /// Charge the sealed proofs the pool's checks opened to the items that
-    /// queued them, once the module's slices are built
-    /// (`ModuleJournal::deferred_unseals`).
+    /// Charge the sealed proofs opened and withheld interface definitions glued
+    /// by the pool's checks to the items that queued them, once the module's
+    /// slices are built (`ModuleJournal::deferred_unseals` / `deferred_glued`).
     fn charge_deferred_unseals(&self, outcomes: &[pool::Outcome]) {
         if let Some(journal) = self.pass.module_journal.borrow_mut().as_mut() {
             for outcome in outcomes.iter().filter(|o| !o.unsealed.is_empty()) {
-                journal.deferred_unseals.push((outcome.item.psi.bindings.len(), outcome.unsealed.clone()));
+                journal.deferred_unseals.push((outcome.item.unseal_target, outcome.unsealed.clone()));
+            }
+            for outcome in outcomes.iter().filter(|o| !o.glued.is_empty()) {
+                journal.deferred_glued.push((outcome.item.unseal_target, outcome.glued.clone()));
             }
         }
     }
@@ -2398,6 +2503,7 @@ impl Elaborator {
     /// Queue one proof obligation, or run it here when the pool is inline.
     /// The statement has already been checked and the binding is about to be
     /// (or has just been) committed.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn defer_kernel_term(
         &mut self,
         name: &str,
@@ -2410,6 +2516,7 @@ impl Elaborator {
         layer: Layer,
         lands_in_psi: bool,
         unsealed: Vec<usize>,
+        glued: Vec<usize>,
     ) {
         stats::count(stats::Counter::DeclsGated);
         self.pass.kernel_pool.submit(pool::Deferred {
@@ -2425,6 +2532,8 @@ impl Elaborator {
             lands_in_psi,
             fuel: self.policy.fuel,
             unsealed,
+            glued,
+            unseal_target: self.psi.bindings.len(),
             row: stats::current_item(),
         });
     }
@@ -2667,9 +2776,15 @@ impl Elaborator {
         let mut e = Self::new();
         // The prelude is elaborated on every fresh elaborator, in tests and in
         // shipping code alike, and nothing said how much that cost
-        // (`issues/prelude-clone-cost-grew.md`).
+        // (`issues/prelude-clone-cost-grew.md`). Keep its 4 tiny one-line
+        // theorems inline so `with_prelude` pays neither worker-thread spawn
+        // overhead nor an extra pass checkpoint.
         let _prelude = stats::guard(stats::Timer::Prelude);
-        e.elab_module_source(PRELUDE_MODULE, PRELUDE)?;
+        let thm_workers = e.theorem_workers();
+        e.set_theorem_workers(1);
+        let res = e.elab_module_source(PRELUDE_MODULE, PRELUDE);
+        e.set_theorem_workers(thm_workers);
+        res?;
         Ok(e)
     }
 
@@ -2710,17 +2825,185 @@ impl Elaborator {
     /// the same declaration, with the same notes, over the same Ψ.
     pub fn elab_module_source(&mut self, module: &str, src: &str) -> R<()> {
         let mut deferred_failed = false;
-        if self.gate_is_inline() {
-            return ModulePassMut(self).elab_module_pass(module, src, &mut deferred_failed);
+        self.pass.import_usage.borrow_mut().reset();
+        if self.gate_is_inline() && self.theorem_workers() <= 1 {
+            let res = ModulePassMut(self).elab_module_pass(module, src, &mut deferred_failed);
+            if res.is_ok() {
+                crate::import_usage::finalize_module_imports(self, module, src);
+            }
+            return res;
         }
         self.pass.kernel_replay.clear();
         let mark = self.module_pass_checkpoint();
         let parallel = ModulePassMut(self).elab_module_pass(module, src, &mut deferred_failed);
         if !deferred_failed {
+            if parallel.is_ok() {
+                crate::import_usage::finalize_module_imports(self, module, src);
+            }
             return parallel;
         }
         self.restore_module_pass(mark);
-        ModulePassMut(self).serially(|me| me.elab_module_pass(module, src, &mut false))
+        self.pass.import_usage.borrow_mut().reset();
+        let res = ModulePassMut(self).serially(|me| me.elab_module_pass(module, src, &mut false));
+        if res.is_ok() {
+            crate::import_usage::finalize_module_imports(self, module, src);
+        }
+        res
+    }
+
+    /// Elaborate `src` as `module` and return the forward reading of its
+    /// semantic import-contribution table (`issues/explain-why-an-import-is-needed.md`).
+    pub fn explain_module_imports(
+        &mut self,
+        module: &str,
+        src: &str,
+    ) -> R<ImportExplanation> {
+        self.elab_module_source(module, src)?;
+        Ok(crate::import_usage::explain_module_imports(self, module, src))
+    }
+
+    /// Read the semantic import-contribution table captured by the most recent
+    /// successful [`Self::elab_module_source`] or [`Self::check_module_source`]
+    /// pass without re-elaborating.
+    pub fn last_import_explanation(&self, module: &str, src: &str) -> ImportExplanation {
+        crate::import_usage::explain_module_imports(self, module, src)
+    }
+
+    /// Elaborate a mutually-importing SCC of `(module_name, src)` modules
+    /// together with cross-file order-independent demand resolution
+    /// (`docs/language/package-order-independence-design.md` §4, §9 Stage 1c).
+    ///
+    /// Upstream modules outside the SCC must already be elaborated in `self`.
+    /// On error, returns `(module_idx, err)` identifying the failing file.
+    pub fn elab_cyclic_modules(
+        &mut self,
+        modules: &[(&str, &str)],
+    ) -> Result<(), (usize, ElabError)> {
+        let profile = self.policy.lint_profile;
+        let specs: Vec<(&str, &str, LintProfile)> =
+            modules.iter().map(|&(m, s)| (m, s, profile)).collect();
+        let per_mod_warnings = self.elab_cyclic_modules_with_profiles(&specs)?;
+        let mut all = self.pass.warnings.borrow_mut();
+        for ws in per_mod_warnings {
+            all.extend(ws);
+        }
+        Ok(())
+    }
+
+    /// Like [`Self::elab_cyclic_modules`], taking a per-module [`LintProfile`]
+    /// and returning per-module warnings (each with spans into that module's
+    /// source).
+    pub fn elab_cyclic_modules_with_profiles(
+        &mut self,
+        modules: &[(&str, &str, LintProfile)],
+    ) -> Result<Vec<Vec<Warning>>, (usize, ElabError)> {
+        self.elab_cyclic_modules_cached(modules, None, false)
+            .map(|out| out.warnings)
+    }
+
+    /// Like [`Self::elab_cyclic_modules_with_profiles`], with optional
+    /// per-declaration [`decl_record::DeclReplayProvider`] replay and
+    /// [`decl_record::DeclRecord`] capture (`docs/language/package-order-independence-design.md`
+    /// §8, Stage 2).
+    pub fn elab_cyclic_modules_cached(
+        &mut self,
+        modules: &[(&str, &str, LintProfile)],
+        provider: Option<&mut dyn decl_record::DeclReplayProvider>,
+        capture_records: bool,
+    ) -> Result<decl_record::CyclicElabOutcome, (usize, ElabError)> {
+        self.elab_modules_on_demand_inner(
+            modules,
+            module_pass::DemandTargets::All,
+            provider,
+            capture_records,
+        )
+    }
+
+    /// Elaborate `required_modules` (indices into `modules`) on demand over
+    /// the closure `modules`, demanding and replaying (via `provider`) only
+    /// the declarations in non-required modules that `required_modules`
+    /// transitively reference (`docs/language/package-order-independence-design.md`
+    /// §8, `issues/lazy-closure-module-loading.md`).
+    pub fn elab_modules_on_demand(
+        &mut self,
+        modules: &[(&str, &str, LintProfile)],
+        required_modules: &[usize],
+        provider: Option<&mut dyn decl_record::DeclReplayProvider>,
+        capture_records: bool,
+    ) -> Result<decl_record::CyclicElabOutcome, (usize, ElabError)> {
+        self.elab_modules_on_demand_inner(
+            modules,
+            module_pass::DemandTargets::Modules(required_modules),
+            provider,
+            capture_records,
+        )
+    }
+
+    /// Elaborate only the listed `(mod_idx, item_idx)` items (and their
+    /// transitive demand cones) over `modules`, replaying cached dependencies
+    /// via `provider` (`heather check --only` demand-cone checking).
+    pub fn elab_items_on_demand(
+        &mut self,
+        modules: &[(&str, &str, LintProfile)],
+        required_items: &[(usize, usize)],
+        provider: Option<&mut dyn decl_record::DeclReplayProvider>,
+        capture_records: bool,
+    ) -> Result<decl_record::CyclicElabOutcome, (usize, ElabError)> {
+        self.elab_modules_on_demand_inner(
+            modules,
+            module_pass::DemandTargets::Items(required_items),
+            provider,
+            capture_records,
+        )
+    }
+
+    fn elab_modules_on_demand_inner(
+        &mut self,
+        modules: &[(&str, &str, LintProfile)],
+        targets: module_pass::DemandTargets<'_>,
+        mut provider: Option<&mut dyn decl_record::DeclReplayProvider>,
+        capture_records: bool,
+    ) -> Result<decl_record::CyclicElabOutcome, (usize, ElabError)> {
+        let mut deferred_failed = false;
+        if self.gate_is_inline() && self.theorem_workers() <= 1 {
+            return ModulePassMut(self).elab_cyclic_modules_pass(
+                modules,
+                targets,
+                provider,
+                capture_records,
+                &mut deferred_failed,
+            );
+        }
+        self.pass.kernel_replay.clear();
+        let mark = self.module_pass_checkpoint();
+        let parallel = {
+            let p_ref = provider
+                .as_mut()
+                .map(|p| &mut **p as &mut dyn decl_record::DeclReplayProvider);
+            ModulePassMut(self).elab_cyclic_modules_pass(
+                modules,
+                targets,
+                p_ref,
+                capture_records,
+                &mut deferred_failed,
+            )
+        };
+        if !deferred_failed {
+            return parallel;
+        }
+        self.restore_module_pass(mark);
+        let p_ref = provider
+            .as_mut()
+            .map(|p| &mut **p as &mut dyn decl_record::DeclReplayProvider);
+        ModulePassMut(self).serially(|me| {
+            me.elab_cyclic_modules_pass(
+                modules,
+                targets,
+                p_ref,
+                capture_records,
+                &mut false,
+            )
+        })
     }
 
     // -- name resolution (docs/language/modules-design.md §4) -------------------------
@@ -2848,7 +3131,11 @@ impl Elaborator {
     }
 
     pub(crate) fn lookup_global(&self, name: &str) -> Option<&GlobalInfo> {
-        self.names.global(&self.key_of(NameLookup(self).instance_alias(name))?)
+        let info = self.names.global(&self.key_of(NameLookup(self).instance_alias(name))?)?;
+        if self.pass.psi_limit.is_some_and(|limit| info.abs >= limit) {
+            return None;
+        }
+        Some(info)
     }
 
     /// The inductive a name denotes **in type position**.
@@ -2891,6 +3178,9 @@ impl Elaborator {
     /// gets overridden when ambiguity is the real reason.
     fn name_miss(&self, name: &str, fallback: impl Into<String>, span: Span) -> ElabError {
         let res = self.resolve_name(name);
+        if matches!(res, NameRes::NotFound) {
+            self.demand_with(|d, active, tac| d.check_generators(active, name, tac));
+        }
         let mut msg = miss_msg(&res, name, fallback.into())
             .unwrap_or_else(|| format!("`{name}` cannot be used here"));
         // §8 of `docs/language/recursion/mutual-recursion-design.md`: a member whose run was
@@ -2968,7 +3258,12 @@ impl Elaborator {
     /// broken reports that and checks nothing: there is no recovery point
     /// before the scope exists.
     pub fn check_module_source(&mut self, module: &str, src: &str) -> Vec<ElabError> {
-        ModulePassMut(self).check_module_source_inner(module, src)
+        self.pass.import_usage.borrow_mut().reset();
+        let errs = ModulePassMut(self).check_module_source_inner(module, src);
+        if errs.is_empty() {
+            crate::import_usage::finalize_module_imports(self, module, src);
+        }
+        errs
     }
 
     /// The canonical derived instances minted so far, in mint order
@@ -3066,10 +3361,25 @@ impl Elaborator {
         Some(key.rsplit("::").next().unwrap_or(key).to_string())
     }
 
+    /// If the binding at absolute Ψ position `abs` is a registered
+    /// `interface fn`, return the canonical name of the module that declared
+    /// it (`issues/interface-body-early-cutoff.md`).
+    pub fn interface_module_at(&self, abs: usize) -> Option<&str> {
+        let key = self.names.global_name_at(abs as u32)?;
+        self.interfaces.get(key).map(|info| info.module.as_str())
+    }
+
+    /// The canonical module name that declared the binding at absolute Ψ
+    /// position `abs`, if named.
+    pub fn global_module_at(&self, abs: usize) -> Option<&str> {
+        let key = self.names.global_name_at(abs as u32)?;
+        key.split_once("::").map(|(m, _)| m)
+    }
+
     /// A name as the current module resolves it, qualified: what a producer
     /// asks of a name an author wrote.
     pub fn qualified_global(&self, name: &str) -> Option<String> {
-        NameLookup(self).global_qualified_name_at(self.global_abs(name)?)
+        NameLookup(self).global_surface_name_at(self.global_abs(name)?)
     }
 
     /// The absolute Ψ index a `GlobalVar` *occurring in a term being
@@ -3185,6 +3495,64 @@ impl Elaborator {
                     Some(o) => o.explain(error),
                     None => error,
                 })
+            }
+        }
+    }
+
+    /// Elaborate and gate a single deferred leaf theorem without committing it
+    /// to `CommittedWorld` (used by Stage 3 worker threads over a shared
+    /// read-only `CommittedWorld` snapshot to avoid CoW copies of registry
+    /// layers on workers).
+    pub(crate) fn elab_leaf_decl_no_commit(&mut self, decl: &Decl) -> R<PendingDecl> {
+        if self.scope.let_redexes && decl.kind == heather_syntax::DeclKind::Theorem {
+            return self.scoped(
+                |s| &mut s.let_redexes,
+                false,
+                |me| me.elab_leaf_decl_no_commit(decl),
+            );
+        }
+        let warn_mark = self.pass.warnings.borrow().len();
+        let mut reserved = 0;
+        self.attempt.goal_arena.enable_restarts();
+        let r = loop {
+            self.attempt.prepare();
+            self.pass.pending_derived.borrow_mut().clear();
+            counterexample::forget();
+            let r = DeclarationsMut(self).check_decl(decl, reserved);
+            let requested = self.attempt.goal_arena.take_requested_base();
+            if requested <= reserved {
+                break r.map_err(|e| counterexample::Counterexamples(self).enrich(decl, e));
+            }
+            self.pass.warnings.borrow_mut().truncate(warn_mark);
+            self.attempt.clear_goals();
+            reserved = reserved.max(requested);
+        };
+        info::InfoTree(self).harvest();
+        self.attempt.finish();
+        self.refresh_delta_psi();
+        match r {
+            Ok(pending) => {
+                for used in self.attempt.op_fallback_uses.borrow_mut().drain(..) {
+                    self.emit_lint(
+                        Lint::OperatorFallback,
+                        format!(
+                            "`{}` has no designation at `{}` ({}), so this notation resolved through the compatibility fallback `{}`; install or import `designation {} at {} := {}` to make the meaning explicit",
+                            used.symbol,
+                            used.carrier,
+                            used.from,
+                            used.fallback,
+                            used.symbol,
+                            used.carrier,
+                            used.fallback,
+                        ),
+                        used.span,
+                    );
+                }
+                Ok(pending)
+            }
+            Err(error) => {
+                self.attempt.op_fallback_uses.borrow_mut().clear();
+                Err(error)
             }
         }
     }
@@ -3307,6 +3675,41 @@ impl Elaborator {
     }
 
     // -- types --------------------------------------------------------------
+
+    /// Consult the active demand context (if any) with the currently active
+    /// resolution module name and whether we are inside a `by` tactic scope
+    /// (`crates/elab/src/demand.rs`).
+    #[inline]
+    pub(crate) fn demand_with(
+        &self,
+        f: impl FnOnce(&crate::demand::DemandContext, &str, bool) -> bool,
+    ) -> bool {
+        let Some(d) = &self.pass.demand else {
+            return false;
+        };
+        if d.is_paused() {
+            return false;
+        }
+        let scopes = self.scope.resolution_scopes.borrow();
+        let (active, in_tactic_scope) = match scopes.last() {
+            Some(s) => {
+                let is_tactic = s.tactics.is_empty()
+                    && self
+                        .names
+                        .module_scope(&s.module)
+                        .is_some_and(|ms| !ms.tactics.is_empty());
+                (s.module.as_str(), is_tactic)
+            }
+            None => (self.names.module(), false),
+        };
+        f(d, active, in_tactic_scope)
+    }
+
+    /// Temporarily pause demand recording during speculative checks that have
+    /// an existing direct reading.
+    pub(crate) fn pause_demand(&self) -> Option<crate::demand::DemandPause<'_>> {
+        self.pass.demand.as_deref().map(|d| d.pause())
+    }
 
     fn elab_ty(&self, cx: &Cx, ty: &Ty) -> R<(Type, Level)> {
         // A class over a type constructor, `Bind<Option>`, is its record
@@ -3524,7 +3927,12 @@ impl Elaborator {
         }
         let resolved_global = self
             .key_of(NameLookup(self).instance_alias(name))
-            .and_then(|key| self.names.global(&key).map(|info| (key, info)));
+            .and_then(|key| {
+                self.names
+                    .global(&key)
+                    .filter(|info| self.pass.psi_limit.is_none_or(|limit| info.abs < limit))
+                    .map(|info| (key, info))
+            });
         match resolved_global {
             Some((key, GlobalInfo { abs, .. })) => {
                 // A committed binding is a constant: the same reference
@@ -3877,68 +4285,63 @@ fn calls_in(block: &heather_syntax::Block, names: &[String], out: &mut Vec<usize
     scan(&block.result);
 }
 
-/// The mutual groups of `docs/language/recursion/mutual-recursion-design.md` §1: within each
-/// maximal run of *consecutive* `decreases` declarations, the strongly
-/// connected components of size > 1, as item indices in declaration order.
+/// The mutual `decreases` groups (`docs/language/recursion/mutual-recursion-design.md` §1,
+/// `docs/language/package-order-independence-design.md` §6): across all
+/// `decreases` declarations in the container (adjacency is not required), the
+/// strongly connected components of size > 1, as item indices in declaration
+/// order.
 ///
 /// Nothing here is trusted — a wrong grouping costs an uglier obligation or a
 /// refused generated term, never a wrong proof (§1).
 fn measure_groups(items: &[Item]) -> Vec<Vec<usize>> {
-    let mut groups = Vec::new();
-    let mut i = 0;
-    while i < items.len() {
-        let start = i;
-        while i < items.len()
-            && matches!(&items[i], Item::Decl(d) if d.decreases.is_some() && !d.is_meta)
+    let mut indices: Vec<usize> = Vec::new();
+    let mut run: Vec<&Decl> = Vec::new();
+    for (idx, it) in items.iter().enumerate() {
+        if let Item::Decl(d) = it
+            && d.decreases.is_some()
+            && !d.is_meta
         {
-            i += 1;
+            indices.push(idx);
+            run.push(d);
         }
-        if i == start {
-            i += 1;
-            continue;
+    }
+    let n = run.len();
+    if n < 2 {
+        return Vec::new();
+    }
+    let names: Vec<String> = run.iter().map(|d| base_name(&d.name).to_string()).collect();
+    // `reach[a][b]`: `a` calls `b`, transitively.
+    let mut reach = vec![vec![false; n]; n];
+    for (a, d) in run.iter().enumerate() {
+        let mut hits = Vec::new();
+        calls_in(&d.body, &names, &mut hits);
+        for b in hits {
+            reach[a][b] = true;
         }
-        let run: Vec<&Decl> = items[start..i]
-            .iter()
-            .map(|it| match it {
-                Item::Decl(d) => d,
-                _ => unreachable!("the run holds declarations only"),
-            })
-            .collect();
-        let n = run.len();
-        let names: Vec<String> = run.iter().map(|d| base_name(&d.name).to_string()).collect();
-        // `reach[a][b]`: `a` calls `b`, transitively. The runs are a handful
-        // of declarations, so the closure is cheaper than a Tarjan.
-        let mut reach = vec![vec![false; n]; n];
-        for (a, d) in run.iter().enumerate() {
-            let mut hits = Vec::new();
-            calls_in(&d.body, &names, &mut hits);
-            for b in hits {
-                reach[a][b] = true;
-            }
-        }
-        for k in 0..n {
-            for a in 0..n {
-                for b in 0..n {
-                    if reach[a][k] && reach[k][b] {
-                        reach[a][b] = true;
-                    }
+    }
+    for k in 0..n {
+        for a in 0..n {
+            for b in 0..n {
+                if reach[a][k] && reach[k][b] {
+                    reach[a][b] = true;
                 }
             }
         }
-        let mut taken = vec![false; n];
-        for a in 0..n {
-            if taken[a] {
-                continue;
-            }
-            let comp: Vec<usize> = (a..n)
-                .filter(|&b| b == a || (reach[a][b] && reach[b][a]))
-                .collect();
-            for &b in &comp {
-                taken[b] = true;
-            }
-            if comp.len() > 1 {
-                groups.push(comp.into_iter().map(|b| start + b).collect());
-            }
+    }
+    let mut groups = Vec::new();
+    let mut taken = vec![false; n];
+    for a in 0..n {
+        if taken[a] {
+            continue;
+        }
+        let comp: Vec<usize> = (a..n)
+            .filter(|&b| b == a || (reach[a][b] && reach[b][a]))
+            .collect();
+        for &b in &comp {
+            taken[b] = true;
+        }
+        if comp.len() > 1 {
+            groups.push(comp.into_iter().map(|b| indices[b]).collect());
         }
     }
     groups

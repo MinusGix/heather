@@ -25,6 +25,7 @@ fn canonical_spelling() {
     assert_eq!(run("check -Llib/std f.hthr"), words("check -L lib/std f.hthr"));
     assert_eq!(run("compile-x86 f.hthr g -o g.s --item-timings t.tsv"), words("compile-x86 f.hthr g -o g.s --timings t.tsv"));
     assert_eq!(run("compile-x86 f.hthr g -o g.s --explain-optimizer=all"), words("compile-x86 f.hthr g -o g.s --explain-optimizer=all"));
+    assert_eq!(run("native owned f.hthr g --explain-optimizer=all"), words("compile-owned f.hthr g --explain-optimizer=all"));
     assert_eq!(run("compile-owned f.hthr g -o g.s"), words("compile-owned f.hthr g --asm g.s"));
     // A value is the next word, whatever it is, as the parsers always read it.
     assert_eq!(run("check --timings - f.hthr"), words("check --timings - f.hthr"));
@@ -409,6 +410,14 @@ fn build_and_run_are_compile_owned_with_emit_spelled_out() {
     assert_eq!(
         run(&format!("build {f}::double --emit asm,elf -o out/d")),
         words(&format!("compile-owned {f} double --asm out/d.s --elf out/d"))
+    );
+    assert_eq!(
+        run(&format!("build {f}::double --explain-optimizer=all")),
+        words(&format!("compile-owned {f} double --elf double --explain-optimizer=all"))
+    );
+    assert_eq!(
+        run(&format!("run {f}::double --explain-optimizer -- 3")),
+        words(&format!("compile-owned {f} double --run --explain-optimizer --arg 3"))
     );
     // A report needs the executable; a path given to a kind wins over `-o`.
     assert_eq!(

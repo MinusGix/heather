@@ -1,0 +1,91 @@
+// The carry trick in Myers' bit-parallel Levenshtein step.
+import logic;
+import bool;
+import nat;
+import list;
+import bitvec;
+import omega;
+import bitvec_shift_nat;
+import bitvec_count;
+import bitvec_nat;
+import bv_decide;
+
+fn horizontal(eq, pos: u64) → u64 {
+    ((eq & pos) + pos).bxor(pos) | eq
+}
+
+// Each match sets its own bit and propagates left through positive
+// differences. The shift inserts zero at the low end.
+theorem horizontal_recurrence(eq, pos: u64):
+    horizontal(eq, pos) = (eq | ((pos & horizontal(eq, pos)) << 1)) {
+    by bv_decide()
+}
+
+theorem init_at(n: Nat): (x: BitVec(n + 1)) → (i: Nat) → i < n → x.init().bit_at(i) = x.bit_at(i) {
+    match n {
+        Zero => λ _ _ h => false_elim(h),
+        Succ(_, ih) => λ x i => match i {
+            Zero => λ _ => refl,
+            Succ(j) => λ h => ih(x.tail_bits(), j, h),
+        },
+    }
+}
+
+theorem shifted(x: u64, i: Nat, h: i + 1 < 64): (x << 1).bit_at(i + 1) = x.bit_at(i) {
+    init_at(63, x, i, h)
+}
+
+theorem inv_at(n: Nat): (x: BitVec(n)) → (i: Nat) → i < n → x.complement().bit_at(i) = !x.bit_at(i) {
+    match n {
+        Zero => λ _ _ h => false_elim(h),
+        Succ(_, ih) => λ x i => match i {
+            Zero => λ _ => refl,
+            Succ(j) => λ h => ih(x.tail_bits(), j, h),
+        },
+    }
+}
+
+theorem ones_at(i: Nat, h: i < 64): (0xffffffffffffffff: u64).bit_at(i) = True {
+    let e: ((0xffffffffffffffff: u64) = (0: u64).complement()) = refl;
+    rewrite e, inv_at(64, 0, i, h), BitVec::bit_at_zero(64, i);
+}
+
+theorem one_above(i: Nat): (1: u64).bit_at(i + 1) = False { BitVec::bit_at_zero(63, i) }
+
+theorem low(m: Nat): ((1: u64) << m) - 1 = BitVec::low_mask(m) {
+    rewrite BitVec::shift_left_eq_ofNat(64, 1, m);
+    let e: ((1: u64).toNat() * Nat::pow(2, m) = Nat::pow(2, m)) = Nat::mul_left_one(Nat::pow(2, m));
+    rewrite e;
+    sym(BitVec::low_mask_eq_sub_one(64, m))
+}
+
+fn tally({n: Nat}, x: BitVec(n), m: Nat) → Nat { (x & BitVec::low_mask(m)).count_ones() }
+
+theorem tally_nil(n: Nat): (x: BitVec(n)) → tally(x, 0) = 0 {
+    match n {
+        Zero => λ _ => refl,
+        Succ(k) => λ x => trans(cong_fn(λ (w: BitVec(k + 1)) => w.count_ones(), BitVec::band_zero_r(k + 1, x)), BitVec::count_ones_zero(k + 1)),
+    }
+}
+
+theorem tally_cons(n: Nat, x: BitVec(n + 1), i: Nat):
+    tally(x, i + 1) = tally(x.tail_bits(), i) + Nat::of_bit(x.head_bit())
+{
+    let e: ((x.head_bit() && True) = x.head_bit()) = match x.head_bit() { True => refl, False => refl };
+    cong_fn(λ (b: Bool) => tally(x.tail_bits(), i) + Nat::of_bit(b), e)
+}
+
+theorem tally_step(n: Nat): (x: BitVec(n)) → (i: Nat) → i < n →
+    tally(x, i + 1) = tally(x, i) + Nat::of_bit(x.bit_at(i))
+{
+    match n {
+        Zero => λ _ _ h => false_elim(h),
+        Succ(k, ih) => λ x i => match i {
+            Zero => λ _ => { rewrite tally_cons(k, x, 0), tally_nil(k, x.tail_bits()), tally_nil(k + 1, x); },
+            Succ(j) => λ h => {
+                rewrite tally_cons(k, x, j + 1), tally_cons(k, x, j), ih(x.tail_bits(), j, h);
+                omega
+            },
+        },
+    }
+}

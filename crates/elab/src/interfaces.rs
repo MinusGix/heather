@@ -160,7 +160,9 @@ impl InterfaceDefs<'_> {
                 "`{}` is an interface definition of `{}`, so its body is withheld here at open \
                  arguments: cite {cite}, or declare the proof `unfolding {}` \
                  (docs/language/interface-definitions-design.md §4)",
-                info.name, info.module, info.name
+                info.name,
+                crate::names::surface_module_name(&info.module),
+                info.name
             ));
         }
         if lines.is_empty() {
@@ -200,6 +202,22 @@ impl InterfaceDefs<'_> {
                 })
             })
             .collect()
+    }
+
+    /// Record explicit `unfolding` targets in the active withheld-observation
+    /// frame (`heather_kernel::withheld::observe`) so early cutoff treats
+    /// their bodies as observed by this declaration.
+    pub(crate) fn observe_unfolded(&self, keys: &[String]) {
+        if keys.is_empty() {
+            return;
+        }
+        let abs: Vec<usize> = keys
+            .iter()
+            .filter_map(|k| self.names.global(k).map(|g| g.abs as usize))
+            .collect();
+        if !abs.is_empty() {
+            heather_kernel::withheld::observe(&abs);
+        }
     }
 
     /// The refusals of `docs/language/interface-definitions-design.md` §1 that need
@@ -353,6 +371,7 @@ fn mentions(block: &Block, base: &str, full: &str) -> bool {
 
 fn theorem(decl: &Decl, name: String, lhs: Expr, rhs: Expr, span: Span) -> Decl {
     Decl {
+        visibility: heather_syntax::Visibility::Public,
         kind: DeclKind::Theorem,
         is_meta: false,
         is_evidence: false,

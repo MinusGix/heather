@@ -498,6 +498,7 @@ impl RecordsMut<'_> {
             .collect();
         let body = Expr { kind: ExprKind::RecordLit { name: anc.name.clone(), tyargs: Vec::new(), fields }, span };
         Ok(Decl {
+            visibility: heather_syntax::Visibility::Public,
             kind: DeclKind::Fn,
             is_meta: false,
             is_evidence: false,
@@ -612,6 +613,7 @@ fn positive_rule(d: &InductiveDecl, field: &str, fact: &str) -> Decl {
         span,
     };
     Decl {
+        visibility: heather_syntax::Visibility::Public,
         kind: DeclKind::Theorem,
         is_meta: false,
         is_evidence: true,

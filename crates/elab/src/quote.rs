@@ -406,6 +406,7 @@ impl QuotationMut<'_> {
                 .is_some_and(|g| g.admits(&self.psi, &item))
             {
                 let recording = heather_kernel::unseal::Recording::start();
+                let glued_recording = heather_kernel::withheld::Recording::start();
                 crate::stats::time_kernel(|| {
                     self.kernel_check_type(&self.psi, Layer::Meta, &empty, &stmt, &lvl)
                 })
@@ -427,8 +428,9 @@ impl QuotationMut<'_> {
                     site: crate::KernelSite::Other,
                 })?;
                 let unsealed = recording.finish();
+                let glued = glued_recording.finish();
                 if let Some(g) = self.policy.gate.as_ref() {
-                    g.accepted(&self.psi, &item, &unsealed);
+                    g.accepted(&self.psi, &item, &unsealed, &glued);
                 }
             }
         }

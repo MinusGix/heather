@@ -225,3 +225,26 @@ theorem both_bounds(p: Pair<Nat, Nat>, x, y: Nat, pos: packed(p) = Pair(x, y), b
 {
     by auto_path(unpack_sum(p), rules := [CoordinateRule(name_of(two_inputs))])
 }
+
+// Compound guards follow only the comparisons evaluated on this path.
+fn in_window(x, lo, hi: u64) → Bool { if !x.unsigned_lt_bit(lo) && x.unsigned_lt_bit(hi) { True } else { False } }
+theorem in_range(x, lo, hi: u64, l: lo <= x, h: x < hi): in_window(x, lo, hi) = True {
+    by auto_path(in_window(x, lo, hi))
+}
+theorem too_low(x, lo, hi: u64, l: x < lo): in_window(x, lo, hi) = False {
+    by auto_path(in_window(x, lo, hi))
+}
+fn either(a, b: Bool) → Nat { if a || !b { 1 } else { 2 } }
+theorem short_or(a, b: Bool, ok: a = True): either(a, b) = 1 { by auto_path(either(a, b)) }
+theorem neither(a, b: Bool, no: a = False, ok: b = True): either(a, b) = 2 { by auto_path(either(a, b)) }
+// expect-error: auto_path: unresolved guard
+theorem unknown_right(a, b: Bool, no: a = False): either(a, b) = 2 { by auto_path(either(a, b)) }
+
+// Both comparisons can use a single equality regardless of which
+// operand in the code is the threshold.
+fn at_bound(n, limit: u64) → Nat {
+    if limit.unsigned_lt_bit(n) { 2 } else if n.eq_bit(limit) { 1 } else { 0 }
+}
+theorem forward_eq(n, limit: u64, eq: n = limit): at_bound(n, limit) = 1 { by auto_path(at_bound(n, limit)) }
+theorem backward_eq(n, limit: u64, eq: limit = n): at_bound(n, limit) = 1 { by auto_path(at_bound(n, limit)) }
+theorem prefer_direct(n, limit: u64, eq: n = limit, hi: n <= limit): at_bound(n, limit) = 1 { by auto_path(at_bound(n, limit)) }

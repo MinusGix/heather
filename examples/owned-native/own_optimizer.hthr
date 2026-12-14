@@ -1,0 +1,13 @@
+// Importing the rules brings both a directly matched theorem and a
+// programmer-written learner to compile-owned.
+import nat;
+import bitvec;
+import owned;
+import own_word_rules;
+
+owned fn delta(x: u64) → u64 { x - x }
+owned fn top_byte(x: u64) → u64 { (x >> 56) & 255 }
+
+// The same shift, but the high bit must be cleared. The learner guesses
+// eight bits again and the rule's mask premise fails.
+owned fn low_seven_of_top_byte(x: u64) → u64 { (x >> 56) & 127 }

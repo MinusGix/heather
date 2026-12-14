@@ -3,7 +3,7 @@
 // hints, and the instance search do not (issues/grind-premise-tactic.md,
 // docs/tactics/grind-design.md §11.6). Tests, not library: nothing outside
 // lib/_tests imports this module (docs/test-value-audit.md §4.5).
-import logic; import nat; import list; import tactic; import grind; import parser_core::{Failure}; import parser_diagnostics;
+import logic; import nat; import list; import tactic; import grind; import parser::core::{Failure}; import parser::diagnostics;
 
 // `apply` of a global named where the tactic is declared.
 fn apply_named(name: String, premise: Tac<Expr>) → Tac<Expr> {

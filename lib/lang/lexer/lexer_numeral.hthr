@@ -1,0 +1,115 @@
+// Values of already scanned NUM and SCALED spans. The scanner has checked
+// the grammar, including separators, width spellings and exponent signs.
+// We never convert the whole mantissa to a machine word.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import bitvec_resize;
+import loop;
+import owned;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+import lexer_escape;
+
+owned fn numeral_radix(first, second: u64) → u64 {
+    if first == 48 && second == 120 { 16 }
+    else if first == 48 && second == 111 { 8 }
+    else if first == 48 && second == 98 { 2 }
+    else { 10 }
+}
+
+// With radix at most 16, even the largest 32-bit limb and incoming
+// carry fit together in 36 bits.
+owned fn numeral_wide(limb, radix, carry: u64) → u64 {
+    limb * radix + carry
+}
+
+owned fn numeral_push(out: &mut List<u64>, end, radix, digit: u64) → u64 {
+    let mut carry: u64 = digit;
+    for i in 3..end {
+        let limb = out.nth(i.toNat()).unwrap_or(0);
+        let wide = numeral_wide(limb, radix, carry);
+        out[i.toNat()] := wide & 0xffffffff;
+        carry := wide >> 32;
+    }
+    if 0 < carry {
+        out[end.toNat()] := carry;
+        end + 1
+    } else { end }
+}
+
+// The exponent magnitude must fit i32::MAX before either the sign or
+// the fractional shift is applied. Overflow stays overflow forever.
+owned fn exponent_step(n, digit: u64) → u64 {
+    if n < 0x80000000 {
+        let m = n * 10 + digit;
+        if m < 0x80000000 { m } else { 0x80000000 }
+    } else { 0x80000000 }
+}
+
+owned fn numeral_exponent(text: List<u8>, start: u64) → u64 {
+    let mut n: u64 = 0;
+    for i in start..text.len_u64() {
+        let b = text.nth(i.toNat()).unwrap_or(0).as_u64();
+        if b != 95 {
+            n := exponent_step(n, b - 48);
+        }
+    }
+    n
+}
+
+// out[0..3] holds the suffix offset (length if absent), radix, and signed
+// effective exponent. The rest holds little-endian base 2^32 limbs up to
+// the returned end. One limb per eight input bytes, rounded up, suffices.
+// On exponent overflow return zero and put the first exponent digit's
+// offset in out[0] so diagnostics can underline the exact source range.
+owned fn lex_numeral(out: &mut List<u64>, text: List<u8>) → u64 {
+    let radix = numeral_radix(text.nth(0).unwrap_or(0).as_u64(), text.nth(1).unwrap_or(0).as_u64());
+    let start: u64 = if radix == 10 { 0 } else { 2 };
+    let size = text.len_u64();
+    let mut end: u64 = 4;
+    let mut scale: u64 = 0;
+    let mut shift: u64 = 0;
+    let mut suffix: u64 = size;
+    let mut mark: u64 = size;
+    out[3] := 0;
+    for i in start..size {
+        let b = text.nth(i.toNat()).unwrap_or(0).as_u64();
+        if b == 105 || b == 117 {
+            suffix := i;
+            break;
+        } else if b == 46 {
+            scale := if radix == 16 { 4 } else { 1 };
+        } else if (radix == 10 && (b | 32) == 101) || (b | 32) == 112 {
+            mark := i;
+            break;
+        } else if b != 95 {
+            end := numeral_push(&mut out, end, radix, escape_digit(b));
+            shift := shift + scale;
+        }
+    }
+    let mut exp: u64 = 0;
+    let mut result: u64 = end;
+    if mark < size {
+        let sign = text.nth((mark + 1).toNat()).unwrap_or(0).as_u64();
+        let digits = if sign == 43 || sign == 45 { mark + 2 } else { mark + 1 };
+        let magnitude = numeral_exponent(text, digits);
+        if magnitude < 0x80000000 {
+            exp := if sign == 45 { 0 - magnitude } else { magnitude };
+        } else {
+            suffix := digits;
+            result := 0;
+        }
+    }
+    out[0] := suffix;
+    out[1] := radix;
+    out[2] := exp - shift;
+    result
+}
+
+generate prove_spec_total("lex_numeral", lex_numeral::program);

@@ -483,7 +483,13 @@ impl heather_elab::gate::KernelGate for AdmitAll {
     fn admits(&self, _psi: &GlobalCtx, _item: &heather_elab::gate::GateItem<'_>) -> bool {
         true
     }
-    fn accepted(&self, _psi: &GlobalCtx, _item: &heather_elab::gate::GateItem<'_>, _unsealed: &[usize]) {}
+    fn accepted(
+        &self,
+        _psi: &GlobalCtx,
+        _item: &heather_elab::gate::GateItem<'_>,
+        _unsealed: &[usize],
+        _glued: &[usize],
+    ) {}
 }
 
 /// A chain of `k` lets, each using the previous twice, is a shared value of

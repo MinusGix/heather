@@ -1,0 +1,150 @@
+// Probes of the curated stdlib facade hierarchy (`std`, `data`, `analysis`,
+// `locale`, plus composition with `numbers` and `tactics for tactics`,
+// issues/std-prelude-facade.md). Tests, not library: nothing outside
+// `lib/_tests` imports this module.
+
+import std;
+import data;
+import analysis;
+import locale;
+import numbers;
+import tactics for tactics;
+
+// ---------------------------------------------------------------------------
+// `std`: core types, numbers, everyday data, and algebraic classes.
+
+fn std_option_result(x: Option<Nat>) → Result<Nat, String> {
+    match x {
+        None => Err("missing"),
+        Some(n) => Ok(n + 1),
+    }
+}
+
+theorem std_option_result_ok(): std_option_result(Some(4)) = Ok(5) { refl }
+
+theorem std_option_result_err(): std_option_result(None) = Err("missing") { refl }
+
+fn std_pair_list(p: Pair<Bool, Char>) → List<Nat> {
+    match p.fst {
+        True => [p.snd.code],
+        False => Nil,
+    }
+}
+
+theorem std_pair_list_true(): std_pair_list(Pair(True, 'A')) = [65] { refl }
+
+fn std_vec_ops(v: [Nat; 2]) → List<Nat> {
+    vector_entries(reverse(snoc(v, 3)))
+}
+
+theorem std_vec_ops_val(): std_vec_ops([1, 2]) = [3, 2, 1] { refl }
+
+fn std_fin_step(i: Fin(2)) → Fin(3) { Fin::succ(i) }
+
+theorem std_fin_step_zero(): Fin::to_nat(3, std_fin_step(FZ)) = 1 { refl }
+
+theorem std_fin_val_zero(): std_fin_step(FZ).val() = 1 { refl }
+
+fn std_deque_empty() → Deque<Nat> { Deque::empty<Nat>() }
+
+fn std_int_add(a, b: Int) → Int { a + b }
+
+fn std_rat_add(a, b: Rat) → Rat { a + b }
+
+fn std_creal_id(x: CReal) → CReal { x }
+
+fn std_algebra_monoid<A: Monoid(op)>(op: A → A → A, x: A) → A { op(x, A.unit) }
+
+fn std_algebra_ring<A: CommRing(≈, +, *)>(x: A) → A { x + x * x }
+
+fn std_algebra_field<K: OrderedField(≈, <, <=, +, *)>(x: K) → K { x + K.unit }
+
+fn std_default_val<A: Default>() → A { A.default }
+
+theorem std_default_nat_zero(): std_default_val<Nat>() = 0 { refl }
+
+// ---------------------------------------------------------------------------
+// `data`: curated data structures beyond `std`'s everyday core.
+
+fn data_assoc_empty() → AssocMap<Nat, Nat> { AssocMap::empty<Nat, Nat>() }
+
+fn data_bitset_empty() → BitSet { BitSet::empty() }
+
+fn data_min_heap_empty() → MinHeap { MinHeap::empty() }
+
+fn data_sorted_vec_id(v: SortedVec) → SortedVec { v }
+
+fn data_ring_buffer_id<A>(r: RingBuffer<A>) → RingBuffer<A> { r }
+
+fn data_patricia_id<V>(m: PatriciaMap<V>) → PatriciaMap<V> { m }
+
+fn data_bounded_list_id<A>(b: BoundedList<A>) → BoundedList<A> { b }
+
+fn data_span_id(s: Span) → Span { s }
+
+// ---------------------------------------------------------------------------
+// `analysis`: sequences, suprema, uniform continuity, and real functions.
+
+theorem analysis_const_converges<K: OrderedField(≈, <, <=, +, *)>(c: K):
+    Converges(λ (_: Nat) => c, c)
+{
+    Converges::const(c)
+}
+
+fn analysis_lipschitz_ty<K: OrderedField(≈, <, <=, +, *)>(D: K → Type, f: K → K, L: K) → Type {
+    LipschitzOn(D, f, L)
+}
+
+fn analysis_unif_cont_ty<K: OrderedField(≈, <, <=, +, *)>(D: K → Type, f: K → K) → Type {
+    UnifContOn(D, f)
+}
+
+fn analysis_deriv_ty<K: OrderedField(≈, <, <=, +, *)>(D: K → Type, f, g: K → K) → Type {
+    DerivOn(D, f, g)
+}
+
+fn analysis_sup_ty<K: OrderedField(≈, <, <=, +, *)>(S: K → Type, s: K) → Type {
+    IsSup(S, s)
+}
+
+fn analysis_image_ty<K: OrderedField(≈, <, <=, +, *)>(D: K → Type, f: K → K, y: K) → Type {
+    ImageOn(D, f, y)
+}
+
+fn analysis_creal_log(x: CReal, h: 0 < x) → CReal { CReal::log(x) }
+
+// ---------------------------------------------------------------------------
+// `locale`: frames, nuclei, formal topologies, and the localic real line.
+
+fn locale_omega_id(p: Omega) → Omega { p }
+
+fn locale_opens_top<X>() → Opens<X> { Opens::top<X>() }
+
+fn locale_nucleus_id<A: Type<1>>(le: A → A → Type, meet: A → A → A, c: A → A, n: Nucleus<A>(le, meet, c))
+    → Nucleus<A>(le, meet, c)
+{
+    n
+}
+
+fn locale_formal_topology_id(P: Type, le_p: P → P → Type, cov: P → Opens<P> → Type,
+    t: FormalTopology(P, le_p, cov)) → FormalTopology(P, le_p, cov)
+{
+    t
+}
+
+fn locale_qinterval(lo, hi: Rat) → QInterval { QInterval(lo, hi) }
+
+fn locale_real_line_id(u: RealLine()) → RealLine() { u }
+
+fn locale_creal_in(x: CReal, a: QInterval) → Type { x.In(a) }
+
+// ---------------------------------------------------------------------------
+// `numbers` + `tactics for tactics`: composition with `std` without clashes.
+
+fn numbers_decimal_id(d: Decimal) → Decimal { d }
+
+theorem tactics_omega_nat(a, b: Nat): a + b = b + a { omega }
+
+theorem tactics_ring_int(a, b: Int): (a + b) * (a + b) = a * a + 2 * a * b + b * b { ring }
+
+theorem tactics_cs_grind<A>(f: A → A, x, y: A, h: x = y): f(x) = f(y) { by cs_grind() }

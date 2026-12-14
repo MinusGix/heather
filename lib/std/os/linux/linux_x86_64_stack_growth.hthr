@@ -83,7 +83,7 @@ record StackTouch(x: X86Profile, top, known, depth: Nat, store: MemoryStore, at:
     inside: memory_store_width(store) <= depth,
     reached: DataAt(at.memory.perms, io_stack_low(top, known), known),
     fetched: FetchedFrom(x.fetch(), at.memory, InstructionBytes(at.rip, memory_store_bytes(store))),
-    address: read_gpr(memory_store_base(store), at.gprs) = io_stack_low(top, depth),
+    address: store.address(at.gprs) = io_stack_low(top, depth),
     above: read_gpr(Rsp, at.gprs).toNat() <= top - depth,
     grown: (m: X86Memory(x)) → StackGrown(x, top, depth, at.memory, m) → then(MachineState(at.gprs, at.flags, at.rip, m)),
 }
@@ -367,7 +367,7 @@ theorem stack_touches_run(x: X86Profile, size: Nat, file: List<BitVec(8)>, top, 
                         j(sym(a_rip), λ r _ => CodeResident(x.fetch(), m, byte_store_bytes(store), r), at_m.right)));
                 let writable = x.stack_byte_writable(size, top, depth, placed_here, some, m, grew.data, read_gpr(Rbx, a.gprs), rbx);
                 let b = byte_store_after(linux_writes(io), store, g);
-                let stored = byte_store_step(x.fetch(), linux_writes(io), store, g, refl, fetched, writable);
+                let stored = byte_store_step(x.fetch(), io.data, linux_writes(io), store, g, refl, fetched, writable);
                 let byte = imm_byte0(read_gpr(Rax, a.gprs));
                 let loaded_b: b.memory.LoadedFrom(size, file) = λ y below => {
                     let old = loaded(y, below);

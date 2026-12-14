@@ -1,0 +1,20 @@
+// Curated real analysis facade (`import analysis;`, issues/std-prelude-facade.md).
+//
+// Lives inside `lib/std/analysis/` so `lib/std/analysis/` stays an
+// organizational folder and flat-stem imports (`import real_fn;`,
+// `import closed_interval;`, `import sequence;`, …) remain valid
+// (`docs/language/module-paths-design.md` §2.1).
+//
+// Exposes the core predicates, completeness interfaces, closed-interval
+// theorems, and elementary real functions over the cyclic
+// `real_fn` ↔ `closed_interval` ↔ `sequence` ↔ `supremum` SCC.
+
+export real_fn::{MapsTo, BoundedOn, LipschitzOn, UnifContOn, DerivOn, ConvexOn};
+export sequence::{Converges, CauchySeq, CauchyComplete, Contraction};
+export supremum::{UpperBound, IsSup, UpperLocated, Bisection, OrderComplete};
+export closed_interval::{ImageOn, StrictMonoOn, LocallyNonconstOn, RootStage};
+export real_complete::{CReal::cauchy_complete, CReal::located_sup};
+export real_fn_limit::{DerivOn::restrict, DerivOn::recip};
+export real_exp::{CReal::exp_deriv, CReal::exp_deriv_within, CReal::exp_lipschitz_within};
+export real_log::{CReal::atanh};
+export real_log_law::{CReal::log};

@@ -1,10 +1,10 @@
-// Probes of `lib/std/text/regex/regex_table.hthr`
+// Probes of `lib/std/text/regex/table.hthr`
 // (issues/regular-languages-by-derivatives.md): tables built and checked at
 // closed expressions, the every-word theorem from one evaluated check, a
 // search out of fuel refused, classes and Boolean equality. Tests, not
 // library: nothing imports this module (docs/test-value-audit.md §4.5).
 import logic; import bool; import nat; import list; import option; import pair; import char; import string; import tactic;
-import relation; import relation_props; import algebra_rel; import algebra; import regex; import regex_language; import regex_dfa; import regex_table;
+import relation; import relation_props; import algebra_rel; import algebra; import regex; import regex::language; import regex::dfa; import regex::table;
 
 // `[0-9a-f]+`: hexadecimal digits, at least one.
 fn hex() → Regex { Seq(Alt(Range(48, 57), Range(97, 102)), Star(Alt(Range(48, 57), Range(97, 102)))) }

@@ -284,9 +284,9 @@ theorem q(): List::ev2<Nat>([1, 2, 3]) = 1 { refl }
 
 // -- negative controls --------------------------------------------------------
 
-/// §4: a cycle with no measure drop. `a` calls `b` forward, which the rank
-/// makes free; `b` calls `a` back, which must climb, and there is nothing to
-/// pay with. The message names the obligation *and* the rank rule.
+/// §4 / order-independence §6: a cycle with no measure drop. `a` calls `b`
+/// and `b` calls `a` at the exact same measure `n`, so no rank ordering can
+/// pay for both directions. The message names the obligation and the cycle.
 #[test]
 fn a_pure_rank_cycle_is_refused_with_the_rank_rule() {
     let msg = any_err(r#"
@@ -298,8 +298,7 @@ fn b(n: Nat) -> Nat decreases n { a(n) }
         "{msg}"
     );
     assert!(
-        msg.contains("`a` is declared above `b`, so a call at an unchanged measure may only \
-                      go forward in the group"),
+        msg.contains("form a cycle of calls at an unchanged measure"),
         "{msg}"
     );
     // The writer is told the statement *they* wrote the measure for, not the
@@ -307,22 +306,34 @@ fn b(n: Nat) -> Nat decreases n { a(n) }
     assert!(msg.contains("`n < n`"), "{msg}");
 }
 
-/// §8: a plain `fn` between two members breaks the run, so the forward
-/// reference is an unbound name — with the sentence that says why.
+/// Order-independence §6: a plain `fn` between two mutual `decreases`
+/// declarations no longer breaks the group, and reversed same-measure order
+/// receives its rank topologically.
 #[test]
-fn a_run_broken_by_a_plain_fn_reports_why_the_group_did_not_form() {
-    let msg = elab_err(r#"
+fn non_adjacent_and_reversed_mutual_decreases_groups_check() {
+    ok(r#"
 fn p(n: Nat) -> Nat decreases n { match n { Zero => 0, Succ(k) => q(k) } }
 fn between(n: Nat) -> Nat { n }
 fn q(n: Nat) -> Nat decreases n { match n { Zero => 1, Succ(k) => p(k) } }
+theorem p3(): p(3) = 1 { refl }
 "#);
-    assert!(msg.contains("unbound name `q`"), "{msg}");
-    assert!(msg.contains("`q` is declared below"), "{msg}");
-    assert!(
-        msg.contains("nothing else stands between them")
-            && msg.contains("docs/language/recursion/mutual-recursion-design.md §1"),
-        "{msg}"
-    );
+    // Reversed PARSER order: `parse_atom`, `parse_factor`, `parse_expr` —
+    // topological same-measure ranking assigns parse_expr > parse_factor > parse_atom.
+    ok(r#"
+fn parse_atom(ts: List<Nat>) -> Nat decreases ts.len() {
+    match ts { Nil => 1, Cons(t, rest) => parse_expr(rest) }
+}
+fn parse_factor(ts: List<Nat>) -> Nat decreases ts.len() {
+    match ts { Nil => 0, Cons(t, rest) => parse_atom(ts) }
+}
+fn parse_expr(ts: List<Nat>) -> Nat decreases ts.len() {
+    match ts {
+        Nil => 0,
+        Cons(t, rest) => Succ(nat::Nat::add(parse_factor(ts), parse_expr(rest))),
+    }
+}
+theorem pe_two(): parse_expr([7, 8]) = 3 { refl }
+"#);
 }
 
 /// §3: the group's helpers are shared, and a surface function type cannot
@@ -381,20 +392,27 @@ fn b1(xs: List<Nat>) -> Nat decreases xs.len() {
     );
 }
 
-/// §6: the unfolding companions do not extend to a group this round, and the
-/// refusal is recorded on each member's `f_unfold` — so a citation reports the
-/// reason and the section, not an unknown name.
+/// §6: a group whose bodies are in the companion walk's fragment gets genuine
+/// unfolding equations (`ev_unfold`/`od_unfold`); a group with a body outside
+/// the fragment (such as a recursive call under a `λ`) still checks cleanly
+/// and records the refusal on every member's `f_unfold` rather than reporting
+/// an unknown name.
 #[test]
-fn citing_a_members_unfolding_equation_reports_the_deferral() {
-    let msg = elab_err(r#"
+fn citing_a_members_unfolding_equation_works_or_reports_refusal() {
+    ok(r#"
 fn ev(n: Nat) -> Nat decreases n { match n { Zero => 1, Succ(k) => od(k) } }
 fn od(n: Nat) -> Nat decreases n { match n { Zero => 0, Succ(k) => ev(k) } }
 theorem cite(k: Nat): ev(Succ(k)) = od(k) { ev_unfold(Succ(k)) }
 "#);
+    let msg = elab_err(r#"
+fn apply0(f: Nat -> Nat) -> Nat { f(0) }
+fn bad1(n: Nat) -> Nat decreases n { match n { Zero => 0, Succ(k) => apply0(λ x => bad2(k)) } }
+fn bad2(n: Nat) -> Nat decreases n { match n { Zero => 1, Succ(k) => bad1(k) } }
+theorem cite(k: Nat): bad1(Succ(k)) = apply0(λ x => bad2(k)) { bad1_unfold(Succ(k)) }
+"#);
     assert!(
-        msg.contains("no unfolding equation for `ev`")
-            && msg.contains("member of a mutual `decreases` group")
-            && msg.contains("docs/language/recursion/mutual-recursion-design.md §6"),
+        msg.contains("no unfolding equation for `bad1`")
+            && msg.contains("under a `λ`"),
         "{msg}"
     );
     assert!(

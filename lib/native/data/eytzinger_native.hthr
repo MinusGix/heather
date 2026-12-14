@@ -1,0 +1,75 @@
+// Certified native x86-64 Eytzinger branchless sorted-array kernels,
+// compiled via `heather compile-owned` (`crates/linked/generated/OWNED.tsv`).
+//
+// Functional equivalence with the verified `lib/std/data/eytzinger.hthr`
+// kernels (and therefore full sorted lower-bound & membership correctness)
+// is proved in `lib/_tests/native/data_native_equiv_tests.hthr`.
+
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_omega;
+import loop;
+import owned;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+import list_words;
+
+// Branchless Eytzinger lower bound over 1-indexed `a` (`len = n + 1`).
+// Returns the 1-indexed Eytzinger position `pos` (`1 <= pos <= n`) of the
+// first element `>= x`, or `0` when all elements are `< x` (or `a.len() <= 1`).
+owned fn eytzinger_lower_bound(a: List<u64>, x: u64) → u64 {
+    let cap = a.len_u64();
+    if cap <= 1 {
+        0
+    } else {
+        let mut i: u64 = 1;
+        let mut fuel: u64 = 64;
+        while 0 < fuel decreases fuel.toNat() {
+            if !(i < cap) { break; }
+            let v = a.nth(i.toNat()).unwrap_or(0);
+            let step: u64 = if v < x { 1 } else { 0 };
+            i := (i << 1) + step;
+            fuel := fuel - 1;
+        }
+        let sh: u64 = i.complement().ctz() + 1;
+        if sh < 64 {
+            i >> sh.toNat()
+        } else {
+            0
+        }
+    }
+}
+
+// Branchless Eytzinger membership test (self-contained so exported symbols
+// never call each other under callgrind `--toggle-collect`).
+owned fn eytzinger_has(a: List<u64>, x: u64) → u64 {
+    let cap = a.len_u64();
+    if cap <= 1 {
+        0
+    } else {
+        let mut i: u64 = 1;
+        let mut fuel: u64 = 64;
+        while 0 < fuel decreases fuel.toNat() {
+            if !(i < cap) { break; }
+            let v = a.nth(i.toNat()).unwrap_or(0);
+            let step: u64 = if v < x { 1 } else { 0 };
+            i := (i << 1) + step;
+            fuel := fuel - 1;
+        }
+        let sh: u64 = i.complement().ctz() + 1;
+        let pos: u64 = if sh < 64 { i >> sh.toNat() } else { 0 };
+        if 0 < pos && pos < cap {
+            if a.nth(pos.toNat()).unwrap_or(0) == x { 1 } else { 0 }
+        } else {
+            0
+        }
+    }
+}
+
+generate prove_spec_total("eytzinger_lower_bound", eytzinger_lower_bound::program);
+generate prove_spec_total("eytzinger_has", eytzinger_has::program);

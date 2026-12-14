@@ -7,10 +7,10 @@ import nat;
 import list;
 import option;
 import regex;
-import regex_language;
-import regex_dfa;
-import regex_table::{Row, Table};
-import regex_utf8;
+import regex::language;
+import regex::dfa;
+import regex::table::{Row, Table};
+import regex::utf8;
 
 // Spellings at each length, the zone edges and the last scalar value.
 theorem utf8_ascii(): Regex::utf8_bytes(0x41) = [0x41] { refl }

@@ -1,11 +1,11 @@
-// Probes of `lib/std/text/regex/regex_dfa.hthr`
+// Probes of `lib/std/text/regex/dfa.hthr`
 // (issues/regular-languages-by-derivatives.md): automata run at closed
 // words, complement and products at open automata, the simplifying
 // derivative keeping a state where the plain one grows, and the automaton's
 // verdict carried to the language. Tests, not library: nothing imports this
 // module (docs/test-value-audit.md §4.5).
 import logic; import bool; import nat; import list; import option; import pair; import char; import string; import tactic;
-import relation; import relation_props; import algebra_rel; import algebra; import regex; import regex_language; import regex_dfa;
+import relation; import relation_props; import algebra_rel; import algebra; import regex; import regex::language; import regex::dfa;
 
 // A hand-written automaton over `Bool`: an even number of 97s.
 fn even_as() → Dfa<Bool> { Dfa(True, λ s c => match c.same(97) { True => !s, False => s }, λ s => s) }

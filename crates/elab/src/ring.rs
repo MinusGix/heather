@@ -2673,6 +2673,21 @@ fn reconstruct(
         }
     }
     let Some(goal_eq) = unfolded else {
+        // Before reporting missing `CommRingOfInt`, demand any unvisited
+        // ring/subtraction instances at the goal's relation carrier so
+        // out-of-order lemmas (e.g. `creal.hthr`) retry after the instance commits.
+        let rel_carrier_ty = match goal {
+            Type::Id { ty, .. } => Some(Rc::clone(ty)),
+            _ => Relation::of_type(elab, cx, goal, span).map(|r| r.carrier),
+        };
+        if let Some(carrier_ty) = rel_carrier_ty
+            && let Some(carrier) = Carriers(elab).carrier_of_ty(cx, &carrier_ty, span)
+        {
+            let leaf = carrier.key.rsplit("::").next().unwrap_or(&carrier.key);
+            elab.demand_with(|d, active, tac| {
+                d.check_instances(active, "CommRingOfInt", Some(leaf), tac)
+            });
+        }
         return Err(format!(
             "`ring` proves an equation at `Int` or `Nat`, or a `≈` goal at a carrier with a \
              `CommRingOfInt` instance; the goal is `{shown}`"

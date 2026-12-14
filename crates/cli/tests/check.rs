@@ -233,12 +233,12 @@ fn a_root_checks_its_imports_and_reports_only_itself() {
 }
 
 #[test]
-fn an_import_cycle_is_an_error_that_prints_the_cycle() {
+fn a_file_import_cycle_without_declaration_cycle_checks_ok() {
+    // `cyc_a.hthr` and `cyc_b.hthr` mutually import one another with no
+    // declaration dependency cycle (`package-order-independence-design.md` §1).
     let out = heather(&["check", "cyc_a.hthr"]);
-    assert_eq!(out.status.code(), Some(2));
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("import cycle"), "{err}");
-    assert!(err.contains("cyc_a -> cyc_b -> cyc_a"), "the cycle itself must be printed: {err}");
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "cyc_a.hthr: ok\n");
 }
 
 #[test]
@@ -1132,14 +1132,14 @@ fn a_short_run_is_one_line_per_diagnostic_and_target() {
 
 #[test]
 fn a_load_failure_is_a_coded_diagnostic_in_every_format() {
-    let out = heather(&["check", "--format", "json", "cyc_a.hthr"]);
+    let out = heather(&["check", "--format", "json", "uses_shared.hthr"]);
     assert_eq!(out.status.code(), Some(2));
     let events = events(&out);
-    assert!(events[0].contains("\"code\":\"load/import-cycle\""), "{}", events[0]);
+    assert!(events[0].contains("\"code\":\"load/module-not-found\""), "{}", events[0]);
     assert!(events.last().unwrap().contains("\"exit\":2"));
-    let human = heather(&["check", "cyc_a.hthr"]);
+    let human = heather(&["check", "uses_shared.hthr"]);
     let err = String::from_utf8_lossy(&human.stderr);
-    assert!(err.starts_with("error[load/import-cycle]: import cycle: "), "{err}");
+    assert!(err.starts_with("error[load/module-not-found]: cannot find module `shared`"), "{err}");
 }
 
 #[test]
@@ -1148,4 +1148,592 @@ fn an_unknown_format_is_refused() {
     assert_eq!(out.status.code(), Some(2));
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("`--format` takes `human`, `short` or `json`, not `xml`"), "{err}");
+}
+
+#[test]
+fn package_roots_resolve_submodules_avoid_squatting_and_cache_cleanly() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("heather-pkg-paths-{}-{nonce}", std::process::id()));
+    let lib = root.join("lib");
+    let group = lib.join("group");
+    let pkg_dir = group.join("pkg");
+    let deep_dir = pkg_dir.join("inner");
+    let other_dir = lib.join("other");
+    let cache_dir = root.join("cache");
+    std::fs::create_dir_all(&deep_dir).unwrap();
+    std::fs::create_dir_all(&other_dir).unwrap();
+
+    // Package root `lib/group/pkg.hthr` beside `lib/group/pkg/`:
+    // - `lib/group/pkg/sub.hthr` -> canonical `"pkg/sub"` (does NOT squat `"sub"`)
+    // - `lib/group/pkg/inner/deep.hthr` -> canonical `"pkg/inner/deep"`
+    // - `lib/other/sub.hthr` -> canonical `"sub"` (coexists cleanly with `pkg/sub`!)
+    std::fs::write(
+        group.join("pkg.hthr"),
+        "export import pkg::sub;\nexport import pkg::inner::deep;\nfn root_val() -> Nat { 1 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        pkg_dir.join("sub.hthr"),
+        "fn sub_val() -> Nat { 2 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        deep_dir.join("deep.hthr"),
+        "import pkg::sub;\nfn deep_val() -> Nat { Succ(sub::sub_val()) }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        other_dir.join("sub.hthr"),
+        "fn top_sub() -> Nat { 9 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("client.hthr"),
+        "import pkg;\nimport sub;\nimport pkg::sub as psub;\n\
+         theorem t1(): root_val() = 1 { refl }\n\
+         theorem t2(): psub::sub_val() = 2 { refl }\n\
+         theorem t3(): deep_val() = 3 { refl }\n\
+         theorem t4(): sub::top_sub() = 9 { refl }\n\
+         theorem t5(): pkg::inner::deep::deep_val() = 3 { refl }\n",
+    )
+    .unwrap();
+
+    // Cold check with cache + warm replay.
+    for pass in ["cold", "warm"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_heather"))
+            .current_dir(&root)
+            .args([
+                "check",
+                "--no-daemon",
+                "-L",
+                lib.to_str().unwrap(),
+                "--cache",
+                "--cache-dir",
+                cache_dir.to_str().unwrap(),
+                "client.hthr",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{pass} failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+    }
+
+    // Checking a submodule directly uses the same canonical module name and
+    // checks cleanly (and hits the warm cache from above).
+    let direct = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&root)
+        .args([
+            "check",
+            "--no-daemon",
+            "-L",
+            lib.to_str().unwrap(),
+            "--cache",
+            "--cache-dir",
+            cache_dir.to_str().unwrap(),
+            deep_dir.join("deep.hthr").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        direct.status.code(),
+        Some(0),
+        "direct submodule check failed:\n{}",
+        String::from_utf8_lossy(&direct.stderr),
+    );
+
+    // `heather check <pkg_dir>` when `<pkg_dir>` holds a submodule sharing a
+    // leaf stem with a top-level module must not shadow the top-level module.
+    std::fs::write(
+        pkg_dir.join("uses_both.hthr"),
+        "import sub;\nimport super::sub as psub;\n\
+         theorem both_top(): sub::top_sub() = 9 { refl }\n\
+         theorem both_sib(): psub::sub_val() = 2 { refl }\n",
+    )
+    .unwrap();
+    let check_pkg_dir = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&root)
+        .args([
+            "check",
+            "--no-daemon",
+            "-L",
+            lib.to_str().unwrap(),
+            pkg_dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        check_pkg_dir.status.code(),
+        Some(0),
+        "check <pkg_dir> failed:\n{}",
+        String::from_utf8_lossy(&check_pkg_dir.stderr),
+    );
+
+    // Writing a bare sibling import inside `pkg/` that has no top-level module
+    // gets the helpful submodule diagnostic.
+    std::fs::write(pkg_dir.join("bad.hthr"), "import deep;\nfn f() -> Nat { 0 }\n").unwrap();
+    std::fs::write(pkg_dir.join("sib.hthr"), "fn s() -> Nat { 0 }\n").unwrap();
+    std::fs::write(pkg_dir.join("bad_sib.hthr"), "import sib;\nfn f() -> Nat { 0 }\n").unwrap();
+    let bad = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&root)
+        .args([
+            "check",
+            "--no-daemon",
+            "-L",
+            lib.to_str().unwrap(),
+            pkg_dir.join("bad_sib.hthr").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_ne!(bad.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&bad.stderr);
+    assert!(
+        stderr.contains("is a submodule of package `pkg`") && stderr.contains("import pkg::sib;"),
+        "{stderr}"
+    );
+
+    // Written-path auto-loading of a submodule without any `import`.
+    std::fs::write(
+        root.join("written.hthr"),
+        "theorem w(): pkg::inner::deep::deep_val() = 3 { refl }\n",
+    )
+    .unwrap();
+    let written = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&root)
+        .args(["check", "--no-daemon", "-L", lib.to_str().unwrap(), "written.hthr"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        written.status.code(),
+        Some(0),
+        "written-path check failed:\n{}",
+        String::from_utf8_lossy(&written.stderr),
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// `heather check --cache` skips tactic-only modules via a 192-byte header peek
+/// on warm hits (including `--deny-axioms` and when only a downstream client is
+/// edited), and materializes them on demand when the tactic importer itself
+/// misses the cache (`issues/lazy-closure-module-loading.md`).
+#[test]
+fn check_skips_tactic_only_modules_on_warm_cache_and_materializes_on_edit() {
+    let root = std::env::temp_dir().join(format!("heather-lazy-tactics-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let cache = root.join("cache");
+    std::fs::create_dir_all(&root).unwrap();
+
+    std::fs::write(root.join("t_dep.hthr"), "fn dep_val() -> Nat { 5 }\n").unwrap();
+    std::fs::write(root.join("t_mid.hthr"), "import t_dep;\nfn mid_val() -> Nat { dep_val() }\n").unwrap();
+    std::fs::write(
+        root.join("user.hthr"),
+        "import t_mid for tactics;\ntheorem one(): 1 = 1 { refl }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("client.hthr"),
+        "import user;\ntheorem use_one(): one() = one() { refl }\n",
+    )
+    .unwrap();
+
+    let run = |extra: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_heather"));
+        cmd.current_dir(&root).args([
+            "check",
+            "--no-daemon",
+            "--cache",
+            "--cache-dir",
+            cache.to_str().unwrap(),
+        ]);
+        cmd.args(extra).arg("client.hthr");
+        cmd.output().expect("run heather")
+    };
+
+    // 1. Cold run checks all 4 modules.
+    let cold = run(&[]);
+    assert_eq!(cold.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&cold.stderr));
+    let cold_out = String::from_utf8_lossy(&cold.stdout);
+    assert!(!cold_out.contains("tactic-only skipped"), "{cold_out}");
+
+    // 2. Warm run skips both `t_dep` and `t_mid`.
+    let warm = run(&[]);
+    assert_eq!(warm.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&warm.stderr));
+    let warm_out = String::from_utf8_lossy(&warm.stdout);
+    assert!(
+        warm_out.contains("2 semantic modules replayed") && warm_out.contains("(2 tactic-only skipped)"),
+        "{warm_out}"
+    );
+
+    // 3. Warm `--deny-axioms` run also skips both tactic-only modules.
+    let deny = run(&["--deny-axioms"]);
+    assert_eq!(deny.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&deny.stderr));
+    let deny_out = String::from_utf8_lossy(&deny.stdout);
+    assert!(deny_out.contains("(2 tactic-only skipped)"), "{deny_out}");
+
+    // 4. Editing `client.hthr` alone still hits `user.hthr` and keeps both
+    //    tactic-only modules skipped.
+    std::fs::write(
+        root.join("client.hthr"),
+        "import user;\ntheorem use_one(): one() = one() { refl }\ntheorem use_two(): 2 = 2 { refl }\n",
+    )
+    .unwrap();
+    let client_edit = run(&[]);
+    assert_eq!(
+        client_edit.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&client_edit.stderr)
+    );
+    let client_edit_out = String::from_utf8_lossy(&client_edit.stdout);
+    assert!(client_edit_out.contains("(2 tactic-only skipped)"), "{client_edit_out}");
+
+    // 5. Editing `user.hthr` forces demand materialization of `t_dep` and `t_mid`.
+    std::fs::write(
+        root.join("user.hthr"),
+        "import t_mid for tactics;\ntheorem one(): 1 = 1 { refl }\ntheorem extra(): 3 = 3 { refl }\n",
+    )
+    .unwrap();
+    let user_edit = run(&[]);
+    assert_eq!(
+        user_edit.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&user_edit.stderr)
+    );
+    let user_edit_out = String::from_utf8_lossy(&user_edit.stdout);
+    assert!(
+        !user_edit_out.contains("tactic-only skipped")
+            && user_edit_out.contains("1 declaration kernel-checked")
+            && user_edit_out.contains("2 declarations replayed after an edit"),
+        "{user_edit_out}"
+    );
+
+    // 5b. `--only user::extra` replays the import + `one` and elaborates only `extra`.
+    let only = run(&["--only", "user::extra"]);
+    assert_eq!(only.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&only.stderr));
+    let only_out = String::from_utf8_lossy(&only.stdout);
+    assert!(
+        only_out.contains("1 declaration elaborated for --only, 2 replayed"),
+        "{only_out}"
+    );
+
+    // 6. Warm again after `user.hthr` is cached: both tactic-only modules skipped again.
+    let warm2 = run(&[]);
+    assert_eq!(warm2.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&warm2.stderr));
+    let warm2_out = String::from_utf8_lossy(&warm2.stdout);
+    assert!(warm2_out.contains("(2 tactic-only skipped)"), "{warm2_out}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// CLI end-to-end check of `pkg module;`, `pkg`, and `priv` visibility across
+/// `<pkg>.hthr` + `<pkg>/` with `--cache` warm replay (`issues/package-internal-visibility.md`).
+#[test]
+fn check_enforces_pkg_and_priv_visibility_across_package_boundary() {
+    let root = std::env::temp_dir().join(format!("heather-pkg-vis-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let lib = root.join("lib");
+    let pkg_dir = lib.join("my_pkg");
+    let cache = root.join("cache");
+    std::fs::create_dir_all(&pkg_dir).unwrap();
+
+    std::fs::write(
+        pkg_dir.join("internal.hthr"),
+        "pkg module;\npriv fn secret() -> Nat { 2 }\npkg fn step(n: Nat) -> Nat { Succ(n) }\nfn api(n: Nat) -> Nat { step(n) }\nfn use_secret() -> Nat { secret() }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        lib.join("my_pkg.hthr"),
+        "export import my_pkg::internal;\ntheorem root_ok(): step(3) = 4 { refl }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("client.hthr"),
+        "import my_pkg;\ntheorem ok(): api(3) = 4 { refl }\ntheorem ok2(): use_secret() = 2 { refl }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("bad_client.hthr"),
+        "import my_pkg::internal;\nfn f() -> Nat { api(1) }\n",
+    )
+    .unwrap();
+
+    let run = |file: &str| {
+        Command::new(env!("CARGO_BIN_EXE_heather"))
+            .current_dir(&root)
+            .args([
+                "check",
+                "--no-daemon",
+                "--cache",
+                "--cache-dir",
+                cache.to_str().unwrap(),
+                "-L",
+                lib.to_str().unwrap(),
+                file,
+            ])
+            .output()
+            .expect("run heather")
+    };
+
+    // Cold and warm check of valid client succeed.
+    let c1 = run("client.hthr");
+    assert_eq!(c1.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&c1.stderr));
+    let c2 = run("client.hthr");
+    assert_eq!(c2.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&c2.stderr));
+
+    // External client trying to import `pkg module;` submodule is refused even on warm cache.
+    let bad = run("bad_client.hthr");
+    assert_ne!(bad.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&bad.stderr);
+    assert!(stderr.contains("`pkg`-private to package `my_pkg`"), "{stderr}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// CLI end-to-end check of `self::` / `super::` relative imports (including
+/// multi-level `super::super::`, `import super;`, `export import self::…`,
+/// `import super::… for tactics;`, and relative written paths) with `--cache`
+/// cold→warm replay (`issues/package-relative-imports.md`).
+#[test]
+fn check_resolves_self_and_super_relative_imports_in_package_trees() {
+    let root = std::env::temp_dir().join(format!("heather-rel-imp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let lib = root.join("lib");
+    let sub_dir = lib.join("my_pkg").join("k0");
+    let deep_dir = sub_dir.join("conv");
+    let cache = root.join("cache");
+    std::fs::create_dir_all(&deep_dir).unwrap();
+
+    // Package tree:
+    //   lib/my_pkg.hthr                      -> "my_pkg"
+    //   lib/my_pkg/tac.hthr                  -> "my_pkg/tac" (tactic-only dep)
+    //   lib/my_pkg/k0.hthr                   -> "my_pkg/k0"
+    //   lib/my_pkg/k0/shared.hthr            -> "my_pkg/k0/shared"
+    //   lib/my_pkg/k0/conv.hthr              -> "my_pkg/k0/conv"
+    //   lib/my_pkg/k0/conv/helpers.hthr      -> "my_pkg/k0/conv/helpers"
+    //   lib/my_pkg/k0/conv/sound.hthr        -> "my_pkg/k0/conv/sound"
+    std::fs::write(lib.join("my_pkg").join("tac.hthr"), "fn tac_val() -> Nat { 9 }\n").unwrap();
+    std::fs::write(sub_dir.join("shared.hthr"), "fn shared_val() -> Nat { 2 }\n").unwrap();
+    std::fs::write(deep_dir.join("helpers.hthr"), "pkg module;\nfn help_val() -> Nat { 5 }\n").unwrap();
+    std::fs::write(
+        deep_dir.join("sound.hthr"),
+        "import super::helpers;\n\
+         import super::super::shared;\n\
+         import super::super::super::tac for tactics;\n\
+         fn sound_val() -> Nat { help_val() }\n\
+         theorem t_rel(): shared::shared_val() = 2 { refl }\n\
+         theorem t_written(): super::helpers::help_val() = 5 { refl }\n\
+         theorem t_self(): self::sound_val() = 5 { refl }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sub_dir.join("conv.hthr"),
+        "export import self::sound;\nfn conv_top() -> Nat { 7 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        deep_dir.join("child.hthr"),
+        "import super;\ntheorem t_parent(): conv::conv_top() = 7 { refl }\n\
+         theorem t_super_written(): super::conv_top() = 7 { refl }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        lib.join("my_pkg").join("k0.hthr"),
+        "export import self::conv;\nexport import self::conv::child;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        lib.join("my_pkg.hthr"),
+        "export import self::k0;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("client.hthr"),
+        "import my_pkg;\ntheorem ok(): sound_val() = 5 { refl }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("bad_super.hthr"),
+        "import super;\nfn f() -> Nat { 0 }\n",
+    )
+    .unwrap();
+
+    let run = |file: &str| {
+        Command::new(env!("CARGO_BIN_EXE_heather"))
+            .current_dir(&root)
+            .args([
+                "check",
+                "--no-daemon",
+                "--cache",
+                "--cache-dir",
+                cache.to_str().unwrap(),
+                "-L",
+                lib.to_str().unwrap(),
+                file,
+            ])
+            .output()
+            .expect("run heather")
+    };
+
+    // Cold and warm check succeed, and warm skips `my_pkg/tac` (relative tactic-only import!).
+    let c1 = run("client.hthr");
+    assert_eq!(c1.status.code(), Some(0), "cold stderr: {}", String::from_utf8_lossy(&c1.stderr));
+    let c2 = run("client.hthr");
+    assert_eq!(c2.status.code(), Some(0), "warm stderr: {}", String::from_utf8_lossy(&c2.stderr));
+    let warm_out = String::from_utf8_lossy(&c2.stdout);
+    assert!(warm_out.contains("(1 tactic-only skipped)"), "{warm_out}");
+
+    // `import super;` from a top-level file fails cleanly with `load/bad-module-name`.
+    let bad = run("bad_super.hthr");
+    assert_eq!(bad.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&bad.stderr);
+    assert!(stderr.contains("load/bad-module-name") && stderr.contains("cannot use `super`"), "{stderr}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cyclic_modules_and_upside_down_files_check_and_declaration_cycles_fail() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("heather-stage1c-{nonce}"));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+
+    // 1. Single acyclic file with upside-down forward references.
+    std::fs::write(
+        root.join("upside_down.hthr"),
+        "theorem t(): use_box(MkBox(3)) = 3 { refl }\n\
+         fn use_box(b: Box) -> Nat { b.get() }\n\
+         fn Box::get(self b: Box) -> Nat { match b { MkBox(v) => v } }\n\
+         inductive Box { MkBox(v: Nat) }\n",
+    )
+    .unwrap();
+
+    // 2. Working 3-module cyclic SCC + downstream client.
+    std::fs::write(
+        root.join("m_nat.hthr"),
+        "import m_list;\nimport m_algebra;\n\
+         inductive MNat { MZero, MSucc(MNat) }\n\
+         fn mnat_is_zero(n: MNat) -> Nat { match n { MZero => 1, MSucc(_) => 0 } }\n\
+         instance MCmp<MNat> { is_base := mnat_is_zero }\n\
+         theorem empty_is_zero(): mnat_is_zero(mlist_len(MNil)) = 1 { refl }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("m_list.hthr"),
+        "import m_nat;\nimport m_algebra;\n\
+         inductive MList { MNil, MCons(MNat, MList) }\n\
+         fn mlist_len(xs: MList) -> MNat { match xs { MNil => MZero, MCons(_, t) => MSucc(mlist_len(t)) } }\n\
+         theorem check_from_list(): check_base<MNat>(MZero) = 1 { refl }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("m_algebra.hthr"),
+        "import m_nat;\n\
+         class MCmp<A> { is_base: A -> Nat }\n\
+         fn check_base<A>(x: A, c: MCmp<A> := infer) -> Nat { c.is_base(x) }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("client.hthr"),
+        "import m_nat;\nimport m_list;\n\
+         theorem ok(): mnat_is_zero(mlist_len(MNil)) = 1 { refl }\n",
+    )
+    .unwrap();
+
+    // 3. True cross-file declaration cycle (`bad_a::f -> bad_b::g -> bad_a::f`).
+    std::fs::write(
+        root.join("bad_a.hthr"),
+        "import bad_b;\nfn f(n: Nat) -> Nat { g(n) }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("bad_b.hthr"),
+        "import bad_a;\nfn g(n: Nat) -> Nat { f(n) }\n",
+    )
+    .unwrap();
+
+    let run = |file: &str| {
+        Command::new(env!("CARGO_BIN_EXE_heather"))
+            .current_dir(&root)
+            .args(["check", "--no-daemon", file])
+            .output()
+            .expect("run heather")
+    };
+
+    let up = run("upside_down.hthr");
+    assert_eq!(up.status.code(), Some(0), "upside_down stderr: {}", String::from_utf8_lossy(&up.stderr));
+    assert_eq!(String::from_utf8_lossy(&up.stdout), "upside_down.hthr: ok\n");
+
+    let cyc = run("client.hthr");
+    assert_eq!(cyc.status.code(), Some(0), "client stderr: {}", String::from_utf8_lossy(&cyc.stderr));
+    assert_eq!(String::from_utf8_lossy(&cyc.stdout), "client.hthr: ok\n");
+
+    let bad = run("bad_a.hthr");
+    assert_eq!(bad.status.code(), Some(1), "bad_a stdout: {}", String::from_utf8_lossy(&bad.stdout));
+    let stderr = String::from_utf8_lossy(&bad.stderr);
+    assert!(
+        stderr.contains("cyclic dependency between declarations")
+            && stderr.contains("`bad_a::f`")
+            && stderr.contains("`bad_b::g`"),
+        "expected cross-file declaration cycle diagnostic, got:\n{stderr}"
+    );
+
+    // 4. Persistent DeclRecord caching (`--cache`): cold -> warm exact SCC replay -> incremental single-theorem edit.
+    let cache_dir = root.join("cache");
+    let run_cached = |file: &str| {
+        Command::new(env!("CARGO_BIN_EXE_heather"))
+            .current_dir(&root)
+            .args([
+                "check",
+                "--no-daemon",
+                "--cache",
+                "--cache-dir",
+                cache_dir.to_str().unwrap(),
+                file,
+            ])
+            .output()
+            .expect("run heather --cache")
+    };
+    let cold = run_cached("client.hthr");
+    assert_eq!(cold.status.code(), Some(0), "cold stderr: {}", String::from_utf8_lossy(&cold.stderr));
+    let warm = run_cached("client.hthr");
+    assert_eq!(warm.status.code(), Some(0), "warm stderr: {}", String::from_utf8_lossy(&warm.stderr));
+    let warm_out = String::from_utf8_lossy(&warm.stdout);
+    assert!(
+        warm_out.contains("0 declarations kernel-checked")
+            && warm_out.contains("4 semantic modules replayed"),
+        "expected all 4 modules (3 cyclic + client) to replay from DeclRecordCache, got: {warm_out}"
+    );
+
+    // Edit one theorem inside `m_nat.hthr`: unchanged declarations replay incrementally from DeclRecords.
+    std::fs::write(
+        root.join("m_nat.hthr"),
+        "import m_list;\nimport m_algebra;\n\
+         inductive MNat { MZero, MSucc(MNat) }\n\
+         fn mnat_is_zero(n: MNat) -> Nat { match n { MZero => 1, MSucc(_) => 0 } }\n\
+         instance MCmp<MNat> { is_base := mnat_is_zero }\n\
+         theorem empty_is_zero(): mnat_is_zero(mlist_len(MNil)) = 1 { sym(refl) }\n",
+    )
+    .unwrap();
+    let inc = run_cached("client.hthr");
+    assert_eq!(inc.status.code(), Some(0), "inc stderr: {}", String::from_utf8_lossy(&inc.stderr));
+    let inc_out = String::from_utf8_lossy(&inc.stdout);
+    assert!(
+        inc_out.contains("declarations replayed after an edit"),
+        "expected incremental DeclRecord replay after editing 1 theorem, got: {inc_out}"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
 }

@@ -387,6 +387,18 @@ struct Finished {
     source: Option<(Arc<Module>, LintProfile)>,
     /// The canonical world after it, once built.
     state: Option<Arc<SemanticImage>>,
+    /// True when this module was only header-peeked as a tactic-only dependency
+    /// (`try_defer_tactic_module`) and has not been checked/replayed yet.
+    /// Materialized on demand if a dependent module misses the cache and needs
+    /// to elaborate over a tactic world containing this module.
+    deferred: bool,
+    /// Tactic-only imports of this module when `deferred` is true, so demand
+    /// materialization passes the exact in-graph import list.
+    deferred_tactics: Vec<String>,
+    /// Combined `canon + wide` dependency hashes when this module has
+    /// tactic-only imports, so resident `HotCache::previous` keys slice replay
+    /// by the full tactic world rather than `canon` alone.
+    tactic_keyed: Option<Vec<[u8; 32]>>,
 }
 
 impl Finished {
@@ -415,6 +427,9 @@ impl Finished {
             expected_refusals: self.expected_refusals,
             source: self.source.clone(),
             state: self.state.clone(),
+            deferred: self.deferred,
+            deferred_tactics: self.deferred_tactics.clone(),
+            tactic_keyed: self.tactic_keyed.clone(),
         }
     }
 }
@@ -925,6 +940,18 @@ pub struct SemanticSession {
     stale_hits: usize,
     relocated: usize,
     replayed_items: usize,
+    /// Process-local cache of relocated module deltas keyed by source delta
+    /// identity, destination prefix length, and normalized `MoveMap`
+    /// (`issues/warm-replay-relocate-cost.md`, lever 2). Entries hold a
+    /// lightweight placeholder prefix and materialize onto a world via
+    /// `ModuleDelta::over_prefix`.
+    moved_deltas: HashMap<MovedDeltaKey, Arc<ModuleDelta>>,
+    /// World-composition relocations avoided via identity-map `over_prefix` or
+    /// a `moved_deltas` cache hit.
+    moved_delta_hits: usize,
+    /// World-composition relocations that ran `ModuleDelta::relocate` /
+    /// `relocate_lazy_sealed`.
+    composition_relocations: usize,
     /// Whether the caller's elaborator accumulates every module checked, in
     /// the caller's order (the default: a consumer reads the world it
     /// loaded). Without it the caller's elaborator only configures the
@@ -1060,6 +1087,9 @@ impl SemanticSession {
             stale_hits: 0,
             relocated: 0,
             replayed_items: 0,
+            moved_deltas: HashMap::new(),
+            moved_delta_hits: 0,
+            composition_relocations: 0,
             process_world: true,
             retain_hot: false,
             hot_previous: HashMap::new(),
@@ -1174,7 +1204,7 @@ impl SemanticSession {
                 if !keep_set.contains(k.as_str()) {
                     f.state = None;
                 }
-                if drop_deltas {
+                if drop_deltas && !f.deferred {
                     f.delta = None;
                     f.world_record = None;
                     f.source = None;
@@ -1252,7 +1282,7 @@ impl SemanticSession {
         let mut ordered: Vec<(&String, &Finished)> = self.done.iter().collect();
         ordered.sort_by(|(na, a), (nb, b)| a.canon.order.len().cmp(&b.canon.order.len()).then_with(|| na.cmp(nb)));
         for (name, f) in ordered {
-            if f.failed {
+            if f.failed || f.deferred {
                 continue;
             }
             hot.tick += 1;
@@ -1328,7 +1358,10 @@ impl SemanticSession {
                 );
             }
             if let Some(delta) = &f.delta {
-                let dep_ids: Vec<[u8; 32]> = f.canon.order.iter().map(|m| self.done[m].identity).collect();
+                let dep_ids: Vec<[u8; 32]> = f
+                    .tactic_keyed
+                    .clone()
+                    .unwrap_or_else(|| f.canon.order.iter().map(|m| self.done[m].identity).collect());
                 hot.previous.insert(
                     (name.clone(), dep_ids),
                     (
@@ -1426,7 +1459,7 @@ impl SemanticSession {
         let mut imports: Vec<Vec<String>> = Vec::with_capacity(modules.len());
         self.scanned_imports.reserve(modules.len());
         for (i, m) in modules.iter().enumerate() {
-            let (base_imps, tactics) = scan_module_imports(&m.name, &m.src);
+            let (base_imps, tactics) = scan_module_imports_known(&m.name, &m.src, |d| seen.contains(d));
             let mut imps = base_imps.clone();
             let common = heather_elab::COMMON_MODULE;
             if common_at.is_some_and(|c| c < i) && m.name != common && !imps.iter().any(|x| x == common) {
@@ -1532,6 +1565,9 @@ impl SemanticSession {
             if let Some(f) = self.done.get_mut(&m) {
                 f.delta = None;
             }
+            if !self.process_world || self.process.iter().any(|(n, _)| n == &m) {
+                self.moved_deltas.retain(|k, _| k.module != m);
+            }
         }
         for m in drop_all {
             if let Some(f) = self.done.get_mut(&m) {
@@ -1539,8 +1575,11 @@ impl SemanticSession {
                 f.delta = None;
                 f.registry = None;
                 f.hashes = None;
-                f.source = None;
+                if !f.deferred {
+                    f.source = None;
+                }
             }
+            self.moved_deltas.retain(|k, _| k.module != m);
         }
     }
 
@@ -1671,7 +1710,7 @@ impl SemanticSession {
         if !self.images_usable {
             return None;
         }
-        let (mut imports, _) = scan_module_imports(&module.name, &module.src);
+        let (mut imports, _) = scan_module_imports_known(&module.name, &module.src, |d| self.done.contains_key(d));
         let common = heather_elab::COMMON_MODULE;
         if self.done.contains_key(common) && module.name != common && !imports.iter().any(|m| m == common) {
             imports.push(common.to_string());
@@ -1686,6 +1725,9 @@ impl SemanticSession {
             .load_previous(&module.name, &dependencies, psi, self.freshness)
             .ok()??;
         let map = self.move_map(&canon.order, self.process.iter().map(|(n, _)| n.as_str()));
+        if map.is_identity(elab.psi().bindings.len()) {
+            return loaded.delta.over_prefix(elab.psi().clone());
+        }
         loaded
             .delta
             .relocate(RelocationTarget {
@@ -1727,6 +1769,182 @@ impl SemanticSession {
     /// over the session's modules.
     pub fn replayed_items(&self) -> usize {
         self.replayed_items
+    }
+
+    /// World-composition relocations avoided via identity-map `over_prefix` or
+    /// the process-local moved-delta cache.
+    pub fn moved_delta_hits(&self) -> usize {
+        self.moved_delta_hits
+    }
+
+    /// World-composition relocations that ran `ModuleDelta::relocate` /
+    /// `relocate_lazy_sealed`.
+    pub fn composition_relocations(&self) -> usize {
+        self.composition_relocations
+    }
+
+    /// Tactic-only modules whose checking was skipped via a 192-byte header
+    /// peek and never needed materialization (`issues/lazy-closure-module-loading.md`).
+    pub fn deferred_tactic_modules(&self) -> usize {
+        self.done.values().filter(|f| f.deferred).count()
+    }
+
+    /// Header-only deferral for a module reached solely via `import … for tactics;`:
+    /// reads only the 192-byte exact-build `.hmi` header to record the module's
+    /// interface hash and dependency structure in `self.done` without reading
+    /// or hashing the semantic payload, decoding warnings, querying the verdict
+    /// gate, or entering `process_world` / `HotCache`.
+    ///
+    /// Returns `true` when deferred. Returns `false` when no usable exact-build
+    /// header exists (cold cache, edited tactic, `--no-cache`, stale build,
+    /// failed dependency, or refused image without `--expectations`), in which
+    /// case the caller checks the module normally.
+    ///
+    /// If any downstream module later misses the cache and needs to elaborate
+    /// over a tactic world containing this module, `materialize_deferred` checks
+    /// it on demand before building that world.
+    pub fn try_defer_tactic_module(
+        &mut self,
+        module: &Module,
+        lint_profile: LintProfile,
+        known_imports: Option<&[String]>,
+        src_hash: Option<&[u8; 32]>,
+    ) -> bool {
+        if !self.images_usable
+            || self.force_fresh.contains(&module.name)
+            || self.only.contains_key(&module.name)
+        {
+            return false;
+        }
+        let cached_scan = self
+            .scanned_imports
+            .get(&module.name)
+            .filter(|(len, _, _)| *len == module.src.len())
+            .cloned();
+        let (mut imports, cached_tactics): (Vec<String>, Option<Vec<String>>) = match known_imports {
+            Some(imps) => (
+                imps.iter().filter(|m| self.done.contains_key(*m)).cloned().collect(),
+                cached_scan.map(|(_, _, t)| t),
+            ),
+            None => {
+                let (mut base_imps, tactics) = match cached_scan {
+                    Some((_, imps, t)) => (imps, t),
+                    None => scan_module_imports_known(&module.name, &module.src, |d| self.done.contains_key(d)),
+                };
+                let common = heather_elab::COMMON_MODULE;
+                if self.done.contains_key(common) && module.name != common && !base_imps.iter().any(|m| m == common) {
+                    base_imps.push(common.to_string());
+                }
+                base_imps.retain(|m| self.done.contains_key(m));
+                (base_imps, Some(tactics))
+            }
+        };
+        let tactics = match cached_tactics {
+            Some(t) => self.split_tactics_from(t, &mut imports),
+            None => self.split_tactics(module, &mut imports),
+        };
+        imports.sort();
+        imports.dedup();
+        let canon = self.canon_of(&imports);
+        let wide = self.tactic_world(&imports, &tactics, &canon);
+        if canon
+            .order
+            .iter()
+            .chain(wide.iter().flat_map(|w| w.order.iter()))
+            .any(|m| self.done[m].failed)
+        {
+            return false;
+        }
+        let keyed = self.key_dependencies(&canon, wide.as_ref());
+        let key = match src_hash {
+            Some(hash) => ModuleCacheKey::for_source_hash(&module.name, hash, &keyed, lint_profile),
+            None => ModuleCacheKey::for_source(&module.name, &module.src, &keyed, lint_profile),
+        };
+        let Some(images) = self.images.as_ref() else {
+            return false;
+        };
+        let Some(header) = stats::timed(stats::Timer::ImageDecode, || {
+            images.peek_header(key, self.expectations)
+        }) else {
+            return false;
+        };
+        self.scanned_imports.remove(&module.name);
+        self.done.insert(
+            module.name.clone(),
+            Finished {
+                imports,
+                canon,
+                failed: false,
+                len: header.binding_count,
+                identity: header.interface_hash,
+                key,
+                source_len: module.src.len(),
+                registry: None,
+                digest: OnceLock::new(),
+                hashes: None,
+                delta: None,
+                content: None,
+                opened_deps_count: header.opened_deps_count,
+                verified_in_process: false,
+                world_record: None,
+                warnings: Vec::new(),
+                expected_refusals: header.refusals,
+                source: Some((Arc::new(module.clone()), lint_profile)),
+                state: None,
+                deferred: true,
+                deferred_tactics: tactics,
+                tactic_keyed: None,
+            },
+        );
+        self.finished_with(&module.name);
+        true
+    }
+
+    /// Materialize any header-deferred tactic-only modules in `order` (which must
+    /// be topologically ordered) before building a world over `order`. Checked
+    /// with `process_world = false` so tactic-only modules never enter the
+    /// caller's process world (e.g. under `--deny-axioms`).
+    fn materialize_deferred(
+        &mut self,
+        elab: &mut Elaborator,
+        order: &[String],
+        mut hot: Option<&mut HotCache>,
+    ) -> Result<Vec<CacheNotice>, String> {
+        let mut notices = Vec::new();
+        for m in order {
+            let Some(f) = self.done.get(m) else {
+                continue;
+            };
+            if !f.deferred {
+                continue;
+            }
+            let (module, lint_profile) = f
+                .source
+                .clone()
+                .ok_or_else(|| format!("deferred tactic module `{m}` has no retained source"))?;
+            let mut known_imports = f.imports.clone();
+            for t in &f.deferred_tactics {
+                if !known_imports.contains(t) {
+                    known_imports.push(t.clone());
+                }
+            }
+            let saved_process_world = std::mem::replace(&mut self.process_world, false);
+            let outcome = self.check_held(
+                elab,
+                &module,
+                lint_profile,
+                Some(&known_imports),
+                None,
+                hot.as_deref_mut(),
+            );
+            self.process_world = saved_process_world;
+            notices.extend(outcome.notices);
+            if !outcome.errors.is_empty() {
+                let first = outcome.errors[0].to_string();
+                return Err(format!("tactic-only module `{m}` failed to check: {first}"));
+            }
+        }
+        Ok(notices)
     }
 
     /// Check or replay the next module, over its import closure alone
@@ -1805,6 +2023,9 @@ impl SemanticSession {
         imports.sort();
         imports.dedup();
         let canon = self.canon_of(&imports);
+        if canon.order.iter().any(|m| self.done[m].deferred) {
+            return None;
+        }
         let wide = self.tactic_world(&imports, &tactics, &canon);
         let source_len = module.src.len();
         if let Some(failed) =
@@ -1839,6 +2060,11 @@ impl SemanticSession {
             &canon,
             hot,
         )?;
+        if wide.is_some()
+            && let Some(f) = self.done.get_mut(&module.name)
+        {
+            f.tactic_keyed = Some(keyed.ordered_interface_hashes().to_vec());
+        }
         self.finished_with(&module.name);
         Some(outcome)
     }
@@ -1850,7 +2076,7 @@ impl SemanticSession {
         lint_profile: LintProfile,
         known_imports: Option<&[String]>,
         src_hash: Option<&[u8; 32]>,
-        hot: Option<&mut HotCache>,
+        mut hot: Option<&mut HotCache>,
     ) -> ModuleOutcome {
         // One module scope, so the dump has a per-module row whose total covers
         // the declarations inside it plus the module-level work — parse,
@@ -1875,7 +2101,7 @@ impl SemanticSession {
             None => {
                 let (mut base_imps, tactics) = match cached_scan {
                     Some((_, imps, t)) => (imps, t),
-                    None => scan_module_imports(&module.name, &module.src),
+                    None => scan_module_imports_known(&module.name, &module.src, |d| self.done.contains_key(d)),
                 };
                 let common = heather_elab::COMMON_MODULE;
                 if self.done.contains_key(common) && module.name != common && !base_imps.iter().any(|m| m == common) {
@@ -1914,10 +2140,30 @@ impl SemanticSession {
                 notices: Vec::new(),
             };
         }
+        // Defense in depth: if any ordinary dependency in `canon.order` was
+        // header-deferred, materialize it before keying or replaying.
+        let mut mat_notices = Vec::new();
+        if canon.order.iter().any(|m| self.done[m].deferred) {
+            match self.materialize_deferred(elab, &canon.order, hot.as_deref_mut()) {
+                Ok(n) => mat_notices = n,
+                Err(why) => {
+                    self.done.insert(module.name.clone(), Finished::failed(imports, canon, source_len));
+                    return ModuleOutcome {
+                        errors: vec![ElabError::Elab { msg: why, span: heather_syntax::Span { start: 0, end: 0 } }],
+                        warnings: Vec::new(),
+                        replayed: false,
+                        replayed_items: 0,
+                        forced_items: 0,
+                        expected_refusals: 0,
+                        notices: Vec::new(),
+                    };
+                }
+            }
+        }
         let dependencies =
             ModuleDependencyIdentity::new(canon.order.iter().map(|m| self.done[m].identity).collect());
         let keyed = self.key_dependencies(&canon, wide.as_ref());
-        let key = match src_hash {
+        let mut key = match src_hash {
             Some(hash) => ModuleCacheKey::for_source_hash(&module.name, hash, &keyed, lint_profile),
             None => ModuleCacheKey::for_source(&module.name, &module.src, &keyed, lint_profile),
         };
@@ -1929,9 +2175,18 @@ impl SemanticSession {
         let force_fresh = self.force_fresh.contains(&module.name);
         // Resident in-RAM hit: zero disk I/O, zero AST decode, zero prelude/world rebuild.
         if !self.process_world && !force_fresh && !self.only.contains_key(&module.name) {
-            if let Some(hot) = hot
-                && let Some(outcome) = self.try_hot_hit(elab, module, lint_profile, key, &imports, &canon, hot)
+            if let Some(hot_ref) = hot.as_deref_mut()
+                && let Some(mut outcome) = self.try_hot_hit(elab, module, lint_profile, key, &imports, &canon, hot_ref)
             {
+                if wide.is_some()
+                    && let Some(f) = self.done.get_mut(&module.name)
+                {
+                    f.tactic_keyed = Some(keyed.ordered_interface_hashes().to_vec());
+                }
+                if !mat_notices.is_empty() {
+                    mat_notices.extend(outcome.notices);
+                    outcome.notices = mat_notices;
+                }
                 return outcome;
             }
         }
@@ -1939,7 +2194,11 @@ impl SemanticSession {
         // A hit moved straight into the caller's world: the canonical world
         // under the module is needed only to elaborate it.
         if self.process_world && !in_place && self.images_usable && !force_fresh && !self.only.contains_key(&module.name) {
-            if let Some(outcome) = self.hit_into_process(elab, module, lint_profile, key, &dependencies, &imports, &canon) {
+            if let Some(mut outcome) = self.hit_into_process(elab, module, lint_profile, key, &dependencies, &imports, &canon) {
+                if !mat_notices.is_empty() {
+                    mat_notices.extend(outcome.notices);
+                    outcome.notices = mat_notices;
+                }
                 return outcome;
             }
         }
@@ -1949,7 +2208,11 @@ impl SemanticSession {
         // proofs, and is vouched for whole by the gate needs neither
         // `world_before` nor AST decoding unless a later cache miss demands it.
         if !self.process_world && self.images_usable && !force_fresh && !self.only.contains_key(&module.name) {
-            if let Some(outcome) = self.try_vouched_hit(elab, module, lint_profile, key, &imports, &canon) {
+            if let Some(mut outcome) = self.try_vouched_hit(elab, module, lint_profile, key, &imports, &canon) {
+                if !mat_notices.is_empty() {
+                    mat_notices.extend(outcome.notices);
+                    outcome.notices = mat_notices;
+                }
                 return outcome;
             }
         }
@@ -1957,8 +2220,18 @@ impl SemanticSession {
         let source = SourceKey::for_source(&module.name, &module.src, lint_profile);
 
         let start = elab.psi().bindings.len();
-        let (outcome, delta, state) = if let Some(wide) = &wide {
-            match self.check_over_tactic_world(elab, module, lint_profile, key, dependencies, &canon, wide) {
+        let (mut outcome, delta, state) = if let Some(wide) = &wide {
+            match self.check_over_tactic_world(
+                elab,
+                module,
+                lint_profile,
+                &mut key,
+                src_hash,
+                dependencies,
+                &canon,
+                wide,
+                hot,
+            ) {
                 Ok(checked) => checked,
                 Err(why) => {
                     self.done.insert(module.name.clone(), Finished::failed(imports, canon, source_len));
@@ -1969,7 +2242,7 @@ impl SemanticSession {
                         replayed_items: 0,
                         forced_items: 0,
                         expected_refusals: 0,
-                        notices: Vec::new(),
+                        notices: mat_notices,
                     };
                 }
             }
@@ -1989,6 +2262,10 @@ impl SemanticSession {
             let state = delta.as_ref().map(|_| world.semantic_image());
             (outcome, delta, state)
         };
+        if !mat_notices.is_empty() {
+            mat_notices.extend(outcome.notices);
+            outcome.notices = mat_notices;
+        }
         let Some(delta) = delta else {
             self.done.insert(module.name.clone(), Finished::failed(imports, canon, source_len));
             return outcome;
@@ -2002,6 +2279,9 @@ impl SemanticSession {
             );
         }
         let opened_deps_count = delta.opened_dependencies_count();
+        let tactic_keyed = wide
+            .as_ref()
+            .map(|w| self.key_dependencies(&canon, Some(w)).ordered_interface_hashes().to_vec());
         let finished = Finished {
             imports,
             canon,
@@ -2022,6 +2302,9 @@ impl SemanticSession {
             expected_refusals: outcome.expected_refusals,
             source: Some((Arc::new(module.clone()), lint_profile)),
             state: state.map(Arc::new),
+            deferred: false,
+            deferred_tactics: Vec::new(),
+            tactic_keyed,
         };
         self.done.insert(module.name.clone(), finished);
         if self.process_world {
@@ -2071,18 +2354,11 @@ impl SemanticSession {
         lint_profile: LintProfile,
         known_imports: Option<&[String]>,
         src_hash: Option<&[u8; 32]>,
-        hot: Option<&mut HotCache>,
+        mut hot: Option<&mut HotCache>,
         worker_kernel_workers: usize,
     ) -> ParallelPlan {
-        let has_tactics = match self.scanned_imports.get(&module.name) {
-            Some((len, _, t)) if *len == module.src.len() => !t.is_empty(),
-            _ => !tactic_imports(&module.src).is_empty(),
-        };
         if self.process_world
             || !self.only.is_empty()
-            // A module with tactic-only imports is elaborated over a world
-            // wider than its own and moved back (`check_over_tactic_world`).
-            || has_tactics
             || (self.images_usable
                 && (self.freshness != ImageFreshness::Exact
                     || self.audit.is_some()
@@ -2098,26 +2374,43 @@ impl SemanticSession {
             .scanned_imports
             .remove(&module.name)
             .filter(|(len, _, _)| *len == module.src.len());
-        let mut imports: Vec<String> = match known_imports {
-            Some(imps) => imps.iter().filter(|m| self.done.contains_key(*m)).cloned().collect(),
+        let (mut imports, tactics): (Vec<String>, Vec<String>) = match known_imports {
+            Some(imps) => {
+                let mut imps: Vec<String> = imps.iter().filter(|m| self.done.contains_key(*m)).cloned().collect();
+                let tactics = match cached_scan {
+                    Some((_, _, t)) => self.split_tactics_from(t, &mut imps),
+                    None => self.split_tactics(module, &mut imps),
+                };
+                (imps, tactics)
+            }
             None => {
-                let mut base_imps = match cached_scan {
-                    Some((_, imps, _)) => imps,
-                    None => scan_module_imports(&module.name, &module.src).0,
+                let (mut base_imps, raw_tactics) = match cached_scan {
+                    Some((_, imps, t)) => (imps, t),
+                    None => scan_module_imports_known(&module.name, &module.src, |d| self.done.contains_key(d)),
                 };
                 let common = heather_elab::COMMON_MODULE;
                 if self.done.contains_key(common) && module.name != common && !base_imps.iter().any(|m| m == common) {
                     base_imps.push(common.to_string());
                 }
                 base_imps.retain(|m| self.done.contains_key(m));
-                base_imps
+                let tactics = self.split_tactics_from(raw_tactics, &mut base_imps);
+                (base_imps, tactics)
             }
         };
         imports.sort();
         imports.dedup();
         let canon = self.canon_of(&imports);
+        let wide = self.tactic_world(&imports, &tactics, &canon);
+        if canon.order.iter().any(|m| self.done[m].deferred) {
+            return ParallelPlan::Serial;
+        }
         let source_len = module.src.len();
-        let failed_import = canon.order.iter().find(|m| self.done[*m].failed).cloned();
+        let failed_import = canon
+            .order
+            .iter()
+            .chain(wide.iter().flat_map(|w| w.order.iter()))
+            .find(|m| self.done[*m].failed)
+            .cloned();
         if let Some(failed) = failed_import {
             self.done.insert(module.name.clone(), Finished::failed(imports, canon, source_len));
             self.finished_with(&module.name);
@@ -2139,13 +2432,14 @@ impl SemanticSession {
         }
         let dependencies =
             ModuleDependencyIdentity::new(canon.order.iter().map(|m| self.done[m].identity).collect());
-        let key = match src_hash {
-            Some(hash) => ModuleCacheKey::for_source_hash(&module.name, hash, &dependencies, lint_profile),
-            None => ModuleCacheKey::for_source(&module.name, &module.src, &dependencies, lint_profile),
+        let mut keyed = self.key_dependencies(&canon, wide.as_ref());
+        let mut key = match src_hash {
+            Some(hash) => ModuleCacheKey::for_source_hash(&module.name, hash, &keyed, lint_profile),
+            None => ModuleCacheKey::for_source(&module.name, &module.src, &keyed, lint_profile),
         };
         let force_fresh = self.force_fresh.contains(&module.name);
         if !force_fresh
-            && let Some(hot) = hot
+            && let Some(hot) = hot.as_deref_mut()
             && let Some(outcome) = self.try_hot_hit(elab, module, lint_profile, key, &imports, &canon, hot)
         {
             self.finished_with(&module.name);
@@ -2157,6 +2451,76 @@ impl SemanticSession {
                 return ParallelPlan::Done(outcome);
             }
         }
+        let mut pre_notices = Vec::new();
+        let tactic = if let Some(wide) = wide {
+            if wide.order.iter().any(|m| self.done[m].deferred) {
+                // If an exact-build image is already on disk (e.g. no verdict
+                // gate installed or opened proof deps bypassed `try_vouched_hit`),
+                // stay on `check_over_tactic_world` so the hit replays over
+                // `canon` without needlessly materializing deferred tactic modules.
+                if self.images_usable
+                    && !force_fresh
+                    && self
+                        .images
+                        .as_ref()
+                        .expect("usable cache")
+                        .recorded_interface(key, ImageFreshness::Exact)
+                        .is_some()
+                {
+                    return ParallelPlan::Serial;
+                }
+                match self.materialize_deferred(elab, &wide.order, hot) {
+                    Ok(mat_notices) => pre_notices.extend(mat_notices),
+                    Err(why) => {
+                        self.done.insert(module.name.clone(), Finished::failed(imports, canon, source_len));
+                        self.finished_with(&module.name);
+                        return ParallelPlan::Done(ModuleOutcome {
+                            errors: vec![ElabError::Elab {
+                                msg: why,
+                                span: heather_syntax::Span { start: 0, end: 0 },
+                            }],
+                            warnings: Vec::new(),
+                            replayed: false,
+                            replayed_items: 0,
+                            forced_items: 0,
+                            expected_refusals: 0,
+                            notices: pre_notices,
+                        });
+                    }
+                }
+                keyed = self.key_dependencies(&canon, Some(&wide));
+                key = match src_hash {
+                    Some(hash) => ModuleCacheKey::for_source_hash(&module.name, hash, &keyed, lint_profile),
+                    None => ModuleCacheKey::for_source(&module.name, &module.src, &keyed, lint_profile),
+                };
+            }
+            let tactic_world = match stats::timed(stats::Timer::ImageRecheck, || self.world_before(elab, &wide)) {
+                Ok(world) => world,
+                Err(why) => {
+                    self.done.insert(module.name.clone(), Finished::failed(imports, canon, source_len));
+                    self.finished_with(&module.name);
+                    return ParallelPlan::Done(internal_failure(&module.name, why));
+                }
+            };
+            let wide_image = tactic_world.semantic_image();
+            let wide_dependencies =
+                ModuleDependencyIdentity::new(wide.order.iter().map(|m| self.done[m].identity).collect());
+            let canon_to_wide = self.move_map(&canon.order, wide.order.iter().map(String::as_str));
+            let wide_to_canon = self.move_map(&wide.order, canon.order.iter().map(String::as_str));
+            let source_tactic = self.tactic_source_key(module, lint_profile, &canon, Some(&wide));
+            Some((
+                PreparedTacticWorld {
+                    wide_image,
+                    wide_dependencies,
+                    keyed: keyed.clone(),
+                    canon_to_wide,
+                    wide_to_canon,
+                },
+                source_tactic,
+            ))
+        } else {
+            None
+        };
         let world = match stats::timed(stats::Timer::ImageRecheck, || self.world_before(elab, &canon)) {
             Ok(world) => world,
             Err(why) => {
@@ -2181,14 +2545,17 @@ impl SemanticSession {
                 (m.clone(), f.identity, f.content)
             })
             .collect();
-        let source = if self.images_usable {
-            Some(SourceKey::for_source(&module.name, &module.src, lint_profile))
-        } else {
-            None
+        let (tactic, source) = match tactic {
+            Some((t, src_key)) => (Some(t), self.images_usable.then_some(src_key)),
+            None => (
+                None,
+                self.images_usable
+                    .then(|| SourceKey::for_source(&module.name, &module.src, lint_profile)),
+            ),
         };
         let hot_previous = self
             .hot_previous
-            .get(&(module.name.clone(), dependencies.ordered_interface_hashes().to_vec()))
+            .get(&(module.name.clone(), keyed.ordered_interface_hashes().to_vec()))
             .cloned();
         ParallelPlan::Spawn(Box::new(PreparedModule {
             index,
@@ -2198,6 +2565,7 @@ impl SemanticSession {
             meaning_check: elab.meaning_check(),
             force_fresh,
             kernel_workers: worker_kernel_workers,
+            theorem_workers: elab.theorem_workers(),
             gate: elab.gate(),
             expectations: self.expectations,
             imports,
@@ -2214,6 +2582,8 @@ impl SemanticSession {
             world_view,
             hot_previous,
             shared_deltas: self.shared_deltas.clone(),
+            tactic,
+            pre_notices,
         }))
     }
 
@@ -2257,6 +2627,9 @@ impl SemanticSession {
             expected_refusals: done.outcome.expected_refusals,
             source: Some((Arc::new(done.module.clone()), done.lint_profile)),
             state: done.state.map(Arc::new),
+            deferred: false,
+            deferred_tactics: Vec::new(),
+            tactic_keyed: done.tactic_keyed,
         };
         self.done.insert(done.module.name.clone(), finished);
         self.finished_with(&done.module.name);
@@ -2307,7 +2680,7 @@ impl SemanticSession {
     /// session has finished, sorted. A tactic-only import is no edge of the
     /// import graph its importers' worlds are built from.
     fn split_tactics(&self, module: &Module, imports: &mut Vec<String>) -> Vec<String> {
-        self.split_tactics_from(tactic_imports(&module.src), imports)
+        self.split_tactics_from(tactic_imports_of(&module.name, &module.src), imports)
     }
 
     fn split_tactics_from(&self, tactics: Vec<String>, imports: &mut Vec<String>) -> Vec<String> {
@@ -2346,6 +2719,29 @@ impl SemanticSession {
         key_dependencies_over(&canon.order, wide.map(|w| &w.order[..]), &|m| self.done[m].identity)
     }
 
+    /// Relocation candidate key for a module with optional tactic-only imports:
+    /// binds the exact tactic-only dependency identities (`wide \ canon`) so a
+    /// stale relocation only fires when the tactic world itself is unchanged.
+    fn tactic_source_key(
+        &self,
+        module: &Module,
+        lint_profile: LintProfile,
+        canon: &Canon,
+        wide: Option<&Canon>,
+    ) -> SourceKey {
+        let Some(wide) = wide else {
+            return SourceKey::for_source(&module.name, &module.src, lint_profile);
+        };
+        let held: HashSet<&String> = canon.order.iter().collect();
+        let tactic_ids: Vec<[u8; 32]> = wide
+            .order
+            .iter()
+            .filter(|m| !held.contains(m))
+            .map(|m| self.done[m].identity)
+            .collect();
+        SourceKey::for_source_with_tactics(&module.name, &module.src, lint_profile, &tactic_ids)
+    }
+
     /// Check a module with tactic-only imports (issues/tactic-only-imports.md):
     /// replay its image over its own canonical world `canon` where the store
     /// has it, and otherwise elaborate it over the tactic world `wide`, move
@@ -2353,18 +2749,24 @@ impl SemanticSession {
     /// published over and its importers build on. A declaration that cites a
     /// binding only `wide` holds does not move, and the module is refused.
     ///
-    /// Neither the slice replay nor the stale lanes are offered such a module:
-    /// it is elaborated whole on a miss.
+    /// On a miss (or `--only`), declaration-slice replay reuses unchanged
+    /// declarations from a previous image built over the exact same `canon` +
+    /// tactic world (`keyed`), relocating that previous `canon` delta onto
+    /// `wide` so only edited or forced declarations re-run over `wide` before
+    /// the resulting delta moves back onto `canon`. Stale relocation is not
+    /// offered such a module.
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     fn check_over_tactic_world(
         &mut self,
-        elab: &Elaborator,
+        elab: &mut Elaborator,
         module: &Module,
         lint_profile: LintProfile,
-        key: ModuleCacheKey,
+        key: &mut ModuleCacheKey,
+        src_hash: Option<&[u8; 32]>,
         dependencies: ModuleDependencyIdentity,
         canon: &Canon,
         wide: &Canon,
+        hot: Option<&mut HotCache>,
     ) -> Result<(ModuleOutcome, Option<ModuleDelta>, Option<SemanticImage>), String> {
         self.hit = None;
         self.last_world_record = None;
@@ -2373,10 +2775,11 @@ impl SemanticSession {
         world.set_lint_profile(lint_profile);
         let mut notices = Vec::new();
         let force_fresh = self.force_fresh.contains(&module.name);
-        if self.images_usable && !force_fresh {
+        let force = self.only.get(&module.name).cloned();
+        if self.images_usable && !force_fresh && force.is_none() {
             let images = self.images.as_ref().expect("usable images have a cache");
             let decoded = stats::timed(stats::Timer::ImageDecode, || {
-                images.load(key, world.psi().clone(), module.src.len(), self.freshness)
+                images.load(*key, world.psi().clone(), module.src.len(), self.freshness)
             });
             match decoded.map(|loaded| loaded.filter(|l| self.replayable(l))) {
                 Ok(Some(loaded)) => {
@@ -2421,30 +2824,246 @@ impl SemanticSession {
                 }),
             }
         }
-        // A miss: elaborated over the tactic world.
+        let start = world.psi().bindings.len();
+        let refusing = self.images_usable && self.expectations && crate::expect::count(&module.src) > 0;
+        let mut world_view_pair = if self.images_usable {
+            let (wm, mut merkle) = stats::timed(stats::Timer::ImageRelocate, || self.world_view(&world, canon));
+            let view = stats::timed(stats::Timer::ImageRelocate, || observe_world(&wm, &mut merkle, &world, module));
+            Some((wm, merkle, view))
+        } else {
+            None
+        };
+        let mut source = self.tactic_source_key(module, lint_profile, canon, Some(wide));
+        let mut audited = None;
+        if self.images_usable
+            && !force_fresh
+            && force.is_none()
+            && !refusing
+            && let Some((wm, merkle, Some(view))) = world_view_pair.as_mut()
+        {
+            match self.freshness {
+                ImageFreshness::AcceptStale => {
+                    match stats::timed(stats::Timer::ImageRelocate, || {
+                        self.relocation(wm, merkle, &world, module, source, &dependencies, view, false)
+                    }) {
+                        Relocation::Moved { delta, warnings, lookups } => match stats::timed(stats::Timer::ImageRecheck, || {
+                            world.replay_module_delta(&delta, &dependencies)
+                        }) {
+                            Ok(()) => {
+                                self.hits += 1;
+                                self.relocated += 1;
+                                notices.push(CacheNotice {
+                                    module: module.name.clone(),
+                                    kind: CacheNoticeKind::Relocated,
+                                    error: "registries and the names it wrote unchanged".into(),
+                                });
+                                let record = world_record(wm, merkle, start, &delta, view, lookups);
+                                save_world_hashes(&mut self.done, wm, &merkle.slots);
+                                let keyed = self.key_dependencies(canon, Some(wide));
+                                let images = self.images.as_ref().expect("usable images have a cache");
+                                match stats::timed(stats::Timer::ImagePublish, || {
+                                    images.publish_world_with_content(
+                                        *key,
+                                        &delta,
+                                        &warnings,
+                                        SemanticsIdentity::relocated(),
+                                        record.as_ref().map(|r| (source, r)),
+                                    )
+                                }) {
+                                    Ok((identity, content)) => {
+                                        let _ = images.publish_latest(&module.name, &keyed, *key);
+                                        self.hit = Some(Hit { content, identity });
+                                    }
+                                    Err(error) => notices.push(CacheNotice {
+                                        module: module.name.clone(),
+                                        kind: CacheNoticeKind::PublishFailed,
+                                        error: error.to_string(),
+                                    }),
+                                }
+                                self.last_world_record = record.map(Arc::new);
+                                let state = world.semantic_image();
+                                let outcome = ModuleOutcome {
+                                    errors: Vec::new(),
+                                    warnings,
+                                    replayed: true,
+                                    replayed_items: 0,
+                                    forced_items: 0,
+                                    expected_refusals: 0,
+                                    notices,
+                                };
+                                return Ok((outcome, Some(delta), Some(state)));
+                            }
+                            Err(error) => notices.push(CacheNotice {
+                                module: module.name.clone(),
+                                kind: CacheNoticeKind::RelocationRejected,
+                                error: error.to_string(),
+                            }),
+                        },
+                        Relocation::NoCandidate | Relocation::Refused(_) => {}
+                    }
+                }
+                ImageFreshness::Exact if self.audit.is_some() => {
+                    audited = Some(self.relocation(wm, merkle, &world, module, source, &dependencies, view, false));
+                }
+                ImageFreshness::Exact => {}
+            }
+        }
+        // A miss: materialize any header-deferred tactic-only modules before
+        // building the tactic world, and recompute `key` / `source` in case any
+        // corrupt tactic image was rebuilt with a different interface hash.
+        if wide.order.iter().any(|m| self.done[m].deferred) {
+            let mat_notices = self.materialize_deferred(elab, &wide.order, hot)?;
+            notices.extend(mat_notices);
+            self.hit = None;
+            self.last_world_record = None;
+            let keyed = self.key_dependencies(canon, Some(wide));
+            *key = match src_hash {
+                Some(hash) => ModuleCacheKey::for_source_hash(&module.name, hash, &keyed, lint_profile),
+                None => ModuleCacheKey::for_source(&module.name, &module.src, &keyed, lint_profile),
+            };
+            source = self.tactic_source_key(module, lint_profile, canon, Some(wide));
+        }
         let mut tactic_world =
             stats::timed(stats::Timer::ImageRecheck, || self.world_before(elab, wide)).map_err(placed)?;
         tactic_world.set_lint_profile(lint_profile);
         let wide_dependencies =
             ModuleDependencyIdentity::new(wide.order.iter().map(|m| self.done[m].identity).collect());
-        // A module whose `expect-error` directives this session judges is
-        // checked recovering, its refusals judged as `check_refusing` judges
-        // them (`docs/infrastructure/module-dag-design.md` §11).
-        let refusing = self.images_usable && self.expectations && crate::expect::count(&module.src) > 0;
-        let checked = if refusing {
-            let (delta, errors) = tactic_world.check_module_delta_refusing(&module.name, &module.src, wide_dependencies);
+        let keyed = self.key_dependencies(canon, Some(wide));
+        // Load a previous image built over the exact same `canon + wide`
+        // dependencies (so any edit to a tactic module invalidates slice replay)
+        // and relocate it from `canon` onto `wide` so unchanged declarations
+        // replay without re-running their `by` tactics.
+        let prev_in_wide: Option<(ModuleDelta, Option<Arc<WorldRecord>>)> =
+            if self.images_usable && (!force_fresh || force.is_some()) {
+                let images = self.images.as_ref().expect("usable images have a cache");
+                let hot_prev = self
+                    .hot_previous
+                    .get(&(module.name.clone(), keyed.ordered_interface_hashes().to_vec()))
+                    .and_then(|hp| {
+                        hp.delta
+                            .over_prefix(world.psi().clone())
+                            .map(|delta| (delta, hp.world.clone()))
+                    });
+                let prev_canon = match hot_prev {
+                    Some(prev) => Some(prev),
+                    None => match stats::timed(stats::Timer::ImageDecode, || {
+                        images.load_previous(&module.name, &keyed, world.psi().clone(), self.freshness)
+                    }) {
+                        Ok(Some(prev)) if self.replayable(&prev) => Some((prev.delta, prev.world.map(Arc::new))),
+                        Ok(_) => None,
+                        Err(error) => {
+                            notices.push(CacheNotice {
+                                module: module.name.clone(),
+                                kind: CacheNoticeKind::PreviousUnusable,
+                                error: error.to_string(),
+                            });
+                            None
+                        }
+                    },
+                };
+                prev_canon.and_then(|(prev, prev_world)| {
+                    let to_wide = self.move_map(&canon.order, wide.order.iter().map(String::as_str));
+                    let moved = if to_wide.is_identity(tactic_world.psi().bindings.len())
+                        && *prev.dependencies() == wide_dependencies
+                    {
+                        prev.over_prefix(tactic_world.psi().clone())
+                    } else {
+                        stats::timed(stats::Timer::ImageRelocate, || {
+                            prev.relocate(RelocationTarget {
+                                dependency_psi: tactic_world.psi().clone(),
+                                dependencies: wide_dependencies.clone(),
+                                map: &mut |a| to_wide.at(a),
+                            })
+                        })
+                        .ok()
+                    };
+                    moved.map(|delta| (delta, prev_world))
+                })
+            } else {
+                None
+            };
+        heather_elab::record_name_lookups();
+        let checked: Result<(ModuleDelta, usize, usize, usize), Vec<ElabError>> = if let Some(force_set) = force.clone() {
+            if let Some((prev, _)) = &prev_in_wide {
+                match tactic_world
+                    .check_module_delta_only(&module.name, &module.src, wide_dependencies, prev, force_set)
+                {
+                    Ok((delta, report, met)) => {
+                        self.only_met.extend(met.into_iter().map(|n| format!("{}::{n}", module.name)));
+                        Ok((delta, 0, report.replayed, report.forced))
+                    }
+                    Err(refused) => {
+                        self.only_met.extend(refused.met.into_iter().map(|n| format!("{}::{n}", module.name)));
+                        Err(refused.errors)
+                    }
+                }
+            } else if self.only_fallback
+                && self.images.as_ref().and_then(|imgs| imgs.refusal(&module.name, &keyed)).is_none()
+            {
+                self.only_met.extend(force_set.iter().map(|n| format!("{}::{n}", module.name)));
+                let names: Vec<String> = force_set.iter().map(|n| format!("`{n}`")).collect();
+                notices.push(CacheNotice {
+                    module: module.name.clone(),
+                    kind: CacheNoticeKind::CheckedWhole,
+                    error: names.join(", "),
+                });
+                tactic_world
+                    .check_module_delta(&module.name, &module.src, wide_dependencies)
+                    .map(|delta| (delta, 0, 0, 0))
+            } else {
+                let refusal = self.images.as_ref().and_then(|imgs| imgs.refusal(&module.name, &keyed));
+                Err(vec![ElabError::Elab {
+                    msg: NoPreviousImage { module: module.name.clone(), refusal }.to_string(),
+                    span: heather_syntax::Span { start: 0, end: 0 },
+                }])
+            }
+        } else if refusing {
+            let (delta, errors, replayed) = match &prev_in_wide {
+                Some((prev, _)) => {
+                    let (d, e, report) = tactic_world.check_module_delta_refusing_from(
+                        &module.name,
+                        &module.src,
+                        wide_dependencies,
+                        prev,
+                    );
+                    (d, e, report.replayed)
+                }
+                None => {
+                    let (d, e) = tactic_world.check_module_delta_refusing(&module.name, &module.src, wide_dependencies);
+                    (d, e, 0)
+                }
+            };
             if errors.is_empty() {
-                Ok((delta, 0))
+                Ok((delta, 0, replayed, 0))
             } else {
                 let verdict = crate::expect::judge(&module.src, errors.clone());
-                if verdict.errors.is_empty() { Ok((delta, verdict.matched)) } else { Err(errors) }
+                if verdict.errors.is_empty() { Ok((delta, verdict.matched, replayed, 0)) } else { Err(errors) }
             }
         } else {
-            tactic_world.check_module_delta(&module.name, &module.src, wide_dependencies).map(|delta| (delta, 0))
+            match &prev_in_wide {
+                Some((prev, _)) => tactic_world
+                    .check_module_delta_from(&module.name, &module.src, wide_dependencies, prev)
+                    .map(|(delta, report)| (delta, 0, report.replayed, 0)),
+                None => tactic_world
+                    .check_module_delta(&module.name, &module.src, wide_dependencies)
+                    .map(|delta| (delta, 0, 0, 0)),
+            }
         };
+        let looked_up = heather_elab::take_name_lookups().unwrap_or_default();
+        let lookups: Option<Vec<String>> = match &prev_in_wide {
+            Some((_, prev_world)) => {
+                prev_world.as_ref().map(|w| w.lookups.iter().cloned().collect::<BTreeSet<_>>())
+            }
+            None => Some(BTreeSet::new()),
+        }
+        .map(|mut ls| {
+            ls.extend(looked_up);
+            let identifiers = source_identifiers(&module.src);
+            ls.into_iter().filter(|l| !identifiers.contains(l)).collect()
+        });
         tactic_world.take_omega_reports();
         let warnings = tactic_world.take_warnings();
-        let (delta, refusals) = match checked {
+        let (delta, refusals, replayed_items, forced_items) = match checked {
             Ok(checked) => checked,
             Err(errors) => {
                 let outcome = ModuleOutcome {
@@ -2460,38 +3079,77 @@ impl SemanticSession {
             }
         };
         drop(tactic_world);
+        self.replayed_items += replayed_items;
         // Moved onto the module's own world: every binding a declaration
         // cites has its place there, or the module is refused.
         let map = self.move_map(&wide.order, canon.order.iter().map(String::as_str));
-        let moved = stats::timed(stats::Timer::ImageRelocate, || {
-            delta.relocate(RelocationTarget {
-                dependency_psi: world.psi().clone(),
-                dependencies: dependencies.clone(),
-                map: &mut |a| map.at(a),
+        let moved = if map.is_identity(world.psi().bindings.len()) && *delta.dependencies() == dependencies {
+            delta
+                .over_prefix(world.psi().clone())
+                .ok_or_else(|| format!("module `{}`'s world has another length", module.name))?
+        } else {
+            stats::timed(stats::Timer::ImageRelocate, || {
+                delta.relocate(RelocationTarget {
+                    dependency_psi: world.psi().clone(),
+                    dependencies: dependencies.clone(),
+                    map: &mut |a| map.at(a),
+                })
             })
-        })
-        .map_err(|e| {
-            format!(
-                "module `{}` cites a declaration that only its tactic-only imports reach ({e}): what a \
-                 declaration's term names must be in an ordinary import (issues/tactic-only-imports.md)",
-                module.name
-            )
-        })?;
+            .map_err(|e| {
+                format!(
+                    "module `{}` cites a declaration that only its tactic-only imports reach ({e}): what a \
+                     declaration's term names must be in an ordinary import (issues/tactic-only-imports.md)",
+                    module.name
+                )
+            })?
+        };
         stats::timed(stats::Timer::ImageRecheck, || world.replay_module_delta(&moved, &dependencies))
             .map_err(|e| placed(format!("replaying it over its own world: {e}")))?;
-        if self.images_usable && refusals > 0 {
-            let images = self.images.as_ref().expect("usable images have a cache");
-            if let Err(error) = stats::timed(stats::Timer::ImagePublish, || {
-                images.publish_refused(key, &moved, &warnings, SemanticsIdentity::current(), None, refusals)
-            }) {
-                notices.push(CacheNotice { module: module.name.clone(), kind: CacheNoticeKind::PublishFailed, error: error.to_string() });
-            }
-        } else if self.images_usable {
+        if let Some(attempt) = audited {
+            self.audit(&module.name, attempt, &moved);
+        }
+        let record = if let Some((wm, merkle, view)) = world_view_pair.as_mut() {
+            let rec = view.as_ref().zip(lookups).and_then(|(v, ls)| {
+                stats::timed(stats::Timer::ImageRelocate, || world_record(wm, merkle, start, &moved, v, ls))
+            });
+            save_world_hashes(&mut self.done, wm, &merkle.slots);
+            rec
+        } else {
+            None
+        };
+        let publish = force.is_none() || prev_in_wide.is_none();
+        if self.images_usable && publish && refusals > 0 {
             let images = self.images.as_ref().expect("usable images have a cache");
             match stats::timed(stats::Timer::ImagePublish, || {
-                images.publish_world_with_content(key, &moved, &warnings, SemanticsIdentity::current(), None)
+                images.publish_refused(
+                    *key,
+                    &moved,
+                    &warnings,
+                    SemanticsIdentity::current(),
+                    record.as_ref().map(|r| (source, r)),
+                    refusals,
+                )
+            }) {
+                Ok(_) => {
+                    let _ = images.publish_latest(&module.name, &keyed, *key);
+                }
+                Err(error) => {
+                    notices.push(CacheNotice { module: module.name.clone(), kind: CacheNoticeKind::PublishFailed, error: error.to_string() });
+                }
+            }
+        } else if self.images_usable && publish {
+            let images = self.images.as_ref().expect("usable images have a cache");
+            match stats::timed(stats::Timer::ImagePublish, || {
+                images.publish_world_with_content(
+                    *key,
+                    &moved,
+                    &warnings,
+                    SemanticsIdentity::current(),
+                    record.as_ref().map(|r| (source, r)),
+                )
             }) {
                 Ok((identity, content)) => {
+                    let _ = images.publish_latest(&module.name, &keyed, *key);
                     if let Some(gate) = world.gate()
                         && let Some(replay) =
                             self.replay_key_for(&canon.order, &content, moved.opened_dependencies_count())
@@ -2507,12 +3165,13 @@ impl SemanticSession {
                 }),
             }
         }
+        self.last_world_record = record.map(Arc::new);
         let outcome = ModuleOutcome {
             errors: Vec::new(),
             warnings,
             replayed: false,
-            replayed_items: 0,
-            forced_items: 0,
+            replayed_items,
+            forced_items,
             expected_refusals: refusals,
             notices,
         };
@@ -2537,10 +3196,29 @@ impl SemanticSession {
         };
         let to_decode: Vec<(String, ModuleCacheKey, usize, usize)> = canon.order[start..]
             .iter()
-            .filter_map(|m| {
+            .enumerate()
+            .filter_map(|(offset, m)| {
+                let idx = start + offset;
                 let f = &self.done[m];
                 if f.delta.is_some() || f.state.is_some() {
                     return None;
+                }
+                if idx >= canon.spine && f.canon.order[..] != canon.order[..idx] {
+                    let new_base = self.world_len(&canon.order[..idx]);
+                    let map = self.move_map(&f.canon.order, canon.order[..idx].iter().map(String::as_str));
+                    if !map.is_identity(new_base) {
+                        let ck = MovedDeltaKey {
+                            module: m.clone(),
+                            key: f.key,
+                            identity: f.identity,
+                            content: f.content,
+                            new_base,
+                            map: map.normalized(),
+                        };
+                        if self.moved_deltas.contains_key(&ck) {
+                            return None;
+                        }
+                    }
                 }
                 let wlen = self.world_len(&f.canon.order);
                 Some((m.clone(), f.key, wlen, f.source_len))
@@ -2652,11 +3330,11 @@ impl SemanticSession {
         match stats::timed(stats::Timer::ImageDecode, || images.load(f.key, psi, f.source_len, self.freshness)) {
             Ok(Some(loaded)) => {
                 let delta = Arc::new(loaded.delta);
-                if self.retain_hot
-                    && let Some(f) = self.done.get_mut(name)
-                {
-                    f.delta = Some(Arc::clone(&delta));
+                if let Some(f) = self.done.get_mut(name) {
                     f.content = Some(loaded.content);
+                    if self.retain_hot {
+                        f.delta = Some(Arc::clone(&delta));
+                    }
                 }
                 Ok((delta, Some(loaded.content)))
             }
@@ -2702,40 +3380,89 @@ impl SemanticSession {
         Ok((Arc::new(delta), hit.map(|hit| hit.content)))
     }
 
+    const MOVED_DELTA_CACHE_CAP: usize = 256;
+
+    fn cache_moved_delta(&mut self, key: MovedDeltaKey, moved: &ModuleDelta, new_base: usize) {
+        if self.moved_deltas.len() >= Self::MOVED_DELTA_CACHE_CAP {
+            self.moved_deltas.clear();
+        }
+        if let Some(stripped) = moved.over_prefix(placeholder(new_base)) {
+            self.moved_deltas.insert(key, Arc::new(stripped));
+        }
+    }
+
     /// Move `name`'s canonical delta into `world`, whose modules are
     /// `before`, and replay it there (`docs/infrastructure/module-dag-design.md` §4).
     fn load_into(&mut self, world: &mut Elaborator, name: &str, before: &[String]) -> Result<(), String> {
-        let (delta, content) = self.canonical_delta(world, name)?;
-        let f = &self.done[name];
+        let (canon_order, key, identity, cached_content, opened) = {
+            let f = &self.done[name];
+            (Arc::clone(&f.canon.order), f.key, f.identity, f.content, f.opened_deps_count)
+        };
+        let canonical = canon_order[..] == *before;
+        let new_base = world.psi().bindings.len();
+        let map = (!canonical).then(|| self.move_map(&canon_order, before.iter().map(String::as_str)));
+        let identity_move = canonical || map.as_ref().is_some_and(|m| m.is_identity(new_base));
+        let lookup_key = (!identity_move).then(|| MovedDeltaKey {
+            module: name.to_string(),
+            key,
+            identity,
+            content: cached_content,
+            new_base,
+            map: map.as_ref().expect("non-canonical").normalized(),
+        });
+        let (moved, content, expected_deps) = if let Some(ck) = &lookup_key
+            && let Some(cached) = self.moved_deltas.get(ck)
+            && let Some(moved) = cached.over_prefix(world.psi().clone())
+        {
+            self.moved_delta_hits += 1;
+            let deps = cached.dependencies().clone();
+            (moved, cached_content, deps)
+        } else {
+            let (delta, content) = self.canonical_delta(world, name)?;
+            let deps = delta.dependencies().clone();
+            let moved = if identity_move {
+                if !canonical {
+                    self.moved_delta_hits += 1;
+                }
+                delta.over_prefix(world.psi().clone()).ok_or_else(|| format!("`{name}`'s world has another length"))?
+            } else {
+                let map = Arc::new(map.expect("non-canonical"));
+                self.composition_relocations += 1;
+                let moved = stats::timed(stats::Timer::ImageRelocate, || {
+                    let target = RelocationTarget {
+                        dependency_psi: world.psi().clone(),
+                        dependencies: deps.clone(),
+                        map: &mut |a| map.at(a),
+                    };
+                    if map.is_total() {
+                        let lazy = Arc::clone(&map);
+                        delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
+                    } else {
+                        delta.relocate(target)
+                    }
+                })
+                .map_err(|e| format!("moving `{name}`: {e}"))?;
+                let store_key = MovedDeltaKey {
+                    module: name.to_string(),
+                    key,
+                    identity,
+                    content,
+                    new_base,
+                    map: map.normalized(),
+                };
+                self.cache_moved_delta(store_key, &moved, new_base);
+                moved
+            };
+            (moved, content, deps)
+        };
         // A replay is vouched for whole over its own canonical world, and a
         // moved one over the pair of worlds the move is computed from (§13).
-        let canonical = f.canon.order[..] == *before;
-        let opened = delta.opened_dependencies_count();
         let replay = content.and_then(|c| match canonical {
             true => self.replay_key_for(before, &c, opened),
-            false => self.moved_replay_key_for(&f.canon.order, before.iter().map(String::as_str), &c, opened),
+            false => self.moved_replay_key_for(&canon_order, before.iter().map(String::as_str), &c, opened),
         });
-        let moved = if canonical {
-            delta.over_prefix(world.psi().clone()).ok_or_else(|| format!("`{name}`'s world has another length"))?
-        } else {
-            let map = Arc::new(self.move_map(&f.canon.order, before.iter().map(String::as_str)));
-            stats::timed(stats::Timer::ImageRelocate, || {
-                let target = RelocationTarget {
-                    dependency_psi: world.psi().clone(),
-                    dependencies: delta.dependencies().clone(),
-                    map: &mut |a| map.at(a),
-                };
-                if map.is_total() {
-                    let lazy = Arc::clone(&map);
-                    delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
-                } else {
-                    delta.relocate(target)
-                }
-            })
-            .map_err(|e| format!("moving `{name}`: {e}"))?
-        };
         stats::timed(stats::Timer::ImageRecheck, || {
-            world.replay_module_delta_keyed(&moved, delta.dependencies(), replay.as_ref())
+            world.replay_module_delta_keyed(&moved, &expected_deps, replay.as_ref())
         })
         .map_err(|e| format!("replaying `{name}`: {e}"))?;
         if self.freshness == ImageFreshness::Exact
@@ -2876,25 +3603,51 @@ impl SemanticSession {
 
     /// Move a canonical delta into the caller's world.
     fn into_process(&mut self, elab: &mut Elaborator, name: &str, delta: &ModuleDelta) -> Result<(), String> {
-        let order = self.done[name].canon.order.clone();
-        let replay = self.done[name]
-            .content
+        let (order, key, identity, content) = {
+            let f = &self.done[name];
+            (Arc::clone(&f.canon.order), f.key, f.identity, f.content)
+        };
+        let replay = content
             .map(|c| self.moved_replay_key(&order, self.process.iter().map(|(n, _)| n.as_str()), &c));
+        let new_base = elab.psi().bindings.len();
         let map = Arc::new(self.move_map(&order, self.process.iter().map(|(n, _)| n.as_str())));
-        let moved = stats::timed(stats::Timer::ImageRelocate, || {
-            let target = RelocationTarget {
-                dependency_psi: elab.psi().clone(),
-                dependencies: delta.dependencies().clone(),
-                map: &mut |a| map.at(a),
+        let moved = if map.is_identity(new_base) {
+            self.moved_delta_hits += 1;
+            delta.over_prefix(elab.psi().clone()).ok_or_else(|| format!("`{name}`'s world has another length"))?
+        } else {
+            let cache_key = MovedDeltaKey {
+                module: name.to_string(),
+                key,
+                identity,
+                content,
+                new_base,
+                map: map.normalized(),
             };
-            if map.is_total() {
-                let lazy = Arc::clone(&map);
-                delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
+            if let Some(cached) = self.moved_deltas.get(&cache_key)
+                && let Some(moved) = cached.over_prefix(elab.psi().clone())
+            {
+                self.moved_delta_hits += 1;
+                moved
             } else {
-                delta.relocate(target)
+                self.composition_relocations += 1;
+                let moved = stats::timed(stats::Timer::ImageRelocate, || {
+                    let target = RelocationTarget {
+                        dependency_psi: elab.psi().clone(),
+                        dependencies: delta.dependencies().clone(),
+                        map: &mut |a| map.at(a),
+                    };
+                    if map.is_total() {
+                        let lazy = Arc::clone(&map);
+                        delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
+                    } else {
+                        delta.relocate(target)
+                    }
+                })
+                .map_err(|e| format!("moving `{name}`: {e}"))?;
+                self.cache_moved_delta(cache_key, &moved, new_base);
+                moved
             }
-        })
-        .map_err(|e| format!("moving `{name}`: {e}"))?;
+        };
         stats::timed(stats::Timer::ImageRecheck, || {
             elab.replay_module_delta_keyed(&moved, delta.dependencies(), replay.as_ref())
         })
@@ -2946,29 +3699,50 @@ impl SemanticSession {
         let start = elab.psi().bindings.len();
         let replay = self.moved_replay_key(&canon.order, self.process.iter().map(|(n, _)| n.as_str()), &loaded.content);
         let map = Arc::new(self.move_map(&canon.order, self.process.iter().map(|(n, _)| n.as_str())));
-        let moved = stats::timed(stats::Timer::ImageRelocate, || {
-            let target = RelocationTarget {
-                dependency_psi: elab.psi().clone(),
-                dependencies: dependencies.clone(),
-                map: &mut |a| map.at(a),
+        let moved = if map.is_identity(start) {
+            self.moved_delta_hits += 1;
+            loaded.delta.over_prefix(elab.psi().clone())?
+        } else {
+            self.composition_relocations += 1;
+            let moved = stats::timed(stats::Timer::ImageRelocate, || {
+                let target = RelocationTarget {
+                    dependency_psi: elab.psi().clone(),
+                    dependencies: dependencies.clone(),
+                    map: &mut |a| map.at(a),
+                };
+                if map.is_total() {
+                    let lazy = Arc::clone(&map);
+                    loaded.delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
+                } else {
+                    loaded.delta.relocate(target)
+                }
+            })
+            .ok()?;
+            let cache_key = MovedDeltaKey {
+                module: module.name.clone(),
+                key,
+                identity: loaded.interface_hash,
+                content: Some(loaded.content),
+                new_base: start,
+                map: map.normalized(),
             };
-            if map.is_total() {
-                let lazy = Arc::clone(&map);
-                loaded.delta.relocate_lazy_sealed(target, Arc::new(move |a| lazy.at(a)))
-            } else {
-                loaded.delta.relocate(target)
-            }
-        })
-        .ok()?;
+            self.cache_moved_delta(cache_key, &moved, start);
+            moved
+        };
         stats::timed(stats::Timer::ImageRecheck, || elab.replay_module_delta_keyed(&moved, dependencies, Some(&replay)))
             .ok()?;
         self.hits += 1;
         let mut notices = Vec::new();
         self.note_stale(&module.name, loaded.stale, &mut notices);
-        // The canonical delta is not kept: the caller's world holds the moved
-        // copy, and a later elaboration that needs this module's canonical
-        // world decodes it again, or elaborates it again if the store has
-        // lost it by then.
+        // Keep the canonical delta when the session is retaining hot state or
+        // `expect_load` knows a pending module will need it off-spine (so a
+        // later `world_before` does not decode it from disk again); `finished_with`
+        // drops it as soon as those off-spine users finish.
+        let keep_delta = self.retain_hot
+            || self
+                .load
+                .as_ref()
+                .is_some_and(|l| l.off_spine_users.get(&module.name).is_some_and(|&n| n > 0));
         let opened_deps_count = loaded.delta.opened_dependencies_count();
         self.done.insert(
             module.name.clone(),
@@ -2983,7 +3757,7 @@ impl SemanticSession {
                 registry: Some(Arc::new(loaded.delta.registry_part())),
                 digest: OnceLock::new(),
                 hashes: None,
-                delta: None,
+                delta: keep_delta.then(|| Arc::new(loaded.delta)),
                 content: Some(loaded.content),
                 opened_deps_count,
                 verified_in_process: false,
@@ -2992,6 +3766,9 @@ impl SemanticSession {
                 expected_refusals: loaded.refusals,
                 source: Some((Arc::new(module.clone()), lint_profile)),
                 state: None,
+                deferred: false,
+                deferred_tactics: Vec::new(),
+                tactic_keyed: None,
             },
         );
         let end = elab.psi().bindings.len();
@@ -3125,6 +3902,9 @@ impl SemanticSession {
                 expected_refusals,
                 source: Some((Arc::new(module.clone()), lint_profile)),
                 state: entry.state.clone(),
+                deferred: false,
+                deferred_tactics: Vec::new(),
+                tactic_keyed: None,
             },
         );
         Some(ModuleOutcome {
@@ -3190,6 +3970,9 @@ impl SemanticSession {
                 expected_refusals: vouched.refusals,
                 source: Some((Arc::new(module.clone()), lint_profile)),
                 state: None,
+                deferred: false,
+                deferred_tactics: Vec::new(),
+                tactic_keyed: None,
             },
         );
         Some(ModuleOutcome {
@@ -4341,11 +5124,15 @@ impl Finished {
             expected_refusals: 0,
             source: None,
             state: None,
+            deferred: false,
+            deferred_tactics: Vec::new(),
+            tactic_keyed: None,
         }
     }
 }
 
 /// [`SemanticSession::move_map`]'s map: old position to new.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct MoveMap {
     base: usize,
     /// Per module of the old world, in order: its old range and its new
@@ -4364,8 +5151,42 @@ impl MoveMap {
     }
 
     fn is_total(&self) -> bool {
-        self.ranges.iter().all(|(_, _, new)| new.is_some())
+        self.ranges.iter().all(|&(start, end, new)| start == end || new.is_some())
     }
+
+    fn old_base(&self) -> usize {
+        self.ranges.last().map_or(self.base, |&(_, end, _)| end)
+    }
+
+    /// True when every binding position below `old_base` maps to itself and the
+    /// target prefix has the same length (`new_base == old_base`), so own
+    /// bindings also keep their positions and `ModuleDelta::over_prefix` is an
+    /// exact, zero-relocation identity.
+    fn is_identity(&self, new_base: usize) -> bool {
+        new_base == self.old_base()
+            && self.ranges.iter().all(|&(start, end, new)| start == end || new == Some(start))
+    }
+
+    /// Drop empty (`start == end`) ranges, which `at` never matches, so moves
+    /// differing only in 0-binding modules share one cache key.
+    fn normalized(&self) -> MoveMap {
+        MoveMap {
+            base: self.base,
+            ranges: self.ranges.iter().copied().filter(|&(s, e, _)| s < e).collect(),
+        }
+    }
+}
+
+/// Key for [`SemanticSession::moved_deltas`]: uniquely identifies a relocated
+/// `ModuleDelta` (up to `dependency_psi`, swapped in via `over_prefix`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct MovedDeltaKey {
+    module: String,
+    key: ModuleCacheKey,
+    identity: [u8; 32],
+    content: Option<[u8; 32]>,
+    new_base: usize,
+    map: MoveMap,
 }
 
 /// A prefix of `len` bindings that are nobody: what an image is decoded
@@ -4386,8 +5207,20 @@ pub enum ParallelPlan {
     Serial,
 }
 
+/// Extra world state carried by [`PreparedModule`] when a module has
+/// tactic-only imports (`import … for tactics;`): the worker elaborates over
+/// `wide_image` and relocates the resulting delta back onto `canon` before
+/// replaying and publishing.
+struct PreparedTacticWorld {
+    wide_image: SemanticImage,
+    wide_dependencies: ModuleDependencyIdentity,
+    keyed: ModuleDependencyIdentity,
+    canon_to_wide: MoveMap,
+    wide_to_canon: MoveMap,
+}
+
 /// Self-contained, `Send` unit of work for checking one module over its
-/// canonical import world on a worker thread.
+/// canonical import world (and optional tactic world) on a worker thread.
 pub struct PreparedModule {
     pub index: usize,
     module: Module,
@@ -4396,6 +5229,7 @@ pub struct PreparedModule {
     meaning_check: bool,
     force_fresh: bool,
     kernel_workers: usize,
+    theorem_workers: usize,
     gate: Option<Arc<dyn heather_elab::gate::KernelGate>>,
     expectations: bool,
     imports: Vec<String>,
@@ -4412,6 +5246,8 @@ pub struct PreparedModule {
     world_view: Option<(Vec<WorldModule>, WorldMerkle)>,
     hot_previous: Option<HotPrevious>,
     shared_deltas: Option<Arc<SharedDeltaCache>>,
+    tactic: Option<PreparedTacticWorld>,
+    pre_notices: Vec<CacheNotice>,
 }
 
 /// Result returned from a worker thread to [`SemanticSession::commit_parallel`].
@@ -4430,6 +5266,7 @@ pub struct CompletedModule {
     world_record: Option<WorldRecord>,
     was_hit: bool,
     replayed_items: usize,
+    tactic_keyed: Option<Vec<[u8; 32]>>,
     stats: stats::ThreadStats,
 }
 
@@ -4476,20 +5313,159 @@ fn replay_key_for_deps(
 }
 
 impl PreparedModule {
+    /// Override the Stage 3 leaf theorem worker count for this module worker
+    /// (used by module-level schedulers to divide the theorem-worker budget
+    /// across concurrent modules in the current wave).
+    pub fn with_theorem_workers(mut self, workers: usize) -> Self {
+        self.theorem_workers = workers.max(1);
+        self
+    }
+
+    /// Elaborate `self.module` either directly in `elab` (`canon`) or over
+    /// `self.tactic`'s wider world followed by relocation + replay onto `elab`.
+    #[allow(clippy::type_complexity)]
+    fn elaborate_in(
+        &self,
+        elab: &mut Elaborator,
+        previous: Option<&ModuleDelta>,
+    ) -> Result<(ModuleDelta, Vec<Warning>, usize), (Vec<ElabError>, Vec<Warning>)> {
+        let Some(tactic) = &self.tactic else {
+            let checked = match previous {
+                Some(prev_delta) => elab
+                    .check_module_delta_from(
+                        &self.module.name,
+                        &self.module.src,
+                        self.dependencies.clone(),
+                        prev_delta,
+                    )
+                    .map(|(delta, report)| (delta, report.replayed)),
+                None => elab
+                    .check_module_delta(&self.module.name, &self.module.src, self.dependencies.clone())
+                    .map(|delta| (delta, 0)),
+            };
+            elab.take_omega_reports();
+            let warnings = elab.take_warnings();
+            return match checked {
+                Ok((delta, replayed)) => Ok((delta, warnings, replayed)),
+                Err(errors) => Err((errors, warnings)),
+            };
+        };
+        let mut tactic_elab = tactic.wide_image.elaborator();
+        tactic_elab.set_review_lints(self.review_lints);
+        tactic_elab.set_meaning_check(self.meaning_check);
+        tactic_elab.set_kernel_workers(self.kernel_workers);
+        tactic_elab.set_theorem_workers(self.theorem_workers);
+        tactic_elab.set_lint_profile(self.lint_profile);
+        if let Some(g) = &self.gate {
+            tactic_elab.set_gate(g.fork_for_worker().unwrap_or_else(|| Arc::clone(g)));
+        }
+        let prev_in_wide = previous.and_then(|prev| {
+            if tactic.canon_to_wide.is_identity(tactic_elab.psi().bindings.len())
+                && *prev.dependencies() == tactic.wide_dependencies
+            {
+                prev.over_prefix(tactic_elab.psi().clone())
+            } else {
+                stats::timed(stats::Timer::ImageRelocate, || {
+                    prev.relocate(RelocationTarget {
+                        dependency_psi: tactic_elab.psi().clone(),
+                        dependencies: tactic.wide_dependencies.clone(),
+                        map: &mut |a| tactic.canon_to_wide.at(a),
+                    })
+                })
+                .ok()
+            }
+        });
+        let checked = match &prev_in_wide {
+            Some(prev_delta) => tactic_elab
+                .check_module_delta_from(
+                    &self.module.name,
+                    &self.module.src,
+                    tactic.wide_dependencies.clone(),
+                    prev_delta,
+                )
+                .map(|(delta, report)| (delta, report.replayed)),
+            None => tactic_elab
+                .check_module_delta(&self.module.name, &self.module.src, tactic.wide_dependencies.clone())
+                .map(|delta| (delta, 0)),
+        };
+        tactic_elab.take_omega_reports();
+        let warnings = tactic_elab.take_warnings();
+        drop(tactic_elab);
+        let (delta, replayed) = match checked {
+            Ok(ok) => ok,
+            Err(errors) => return Err((errors, warnings)),
+        };
+        let moved = if tactic.wide_to_canon.is_identity(elab.psi().bindings.len())
+            && *delta.dependencies() == self.dependencies
+        {
+            delta.over_prefix(elab.psi().clone()).ok_or_else(|| {
+                (
+                    vec![ElabError::Elab {
+                        msg: format!("module `{}`'s world has another length", self.module.name),
+                        span: heather_syntax::Span { start: 0, end: 0 },
+                    }],
+                    warnings.clone(),
+                )
+            })?
+        } else {
+            stats::timed(stats::Timer::ImageRelocate, || {
+                delta.relocate(RelocationTarget {
+                    dependency_psi: elab.psi().clone(),
+                    dependencies: self.dependencies.clone(),
+                    map: &mut |a| tactic.wide_to_canon.at(a),
+                })
+            })
+            .map_err(|e| {
+                (
+                    vec![ElabError::Elab {
+                        msg: format!(
+                            "module `{}` cites a declaration that only its tactic-only imports reach ({e}): what a \
+                             declaration's term names must be in an ordinary import (issues/tactic-only-imports.md)",
+                            self.module.name
+                        ),
+                        span: heather_syntax::Span { start: 0, end: 0 },
+                    }],
+                    warnings.clone(),
+                )
+            })?
+        };
+        stats::timed(stats::Timer::ImageRecheck, || {
+            elab.replay_module_delta(&moved, &self.dependencies)
+        })
+        .map_err(|e| {
+            (
+                vec![ElabError::Elab {
+                    msg: format!(
+                        "module `{}` could not be placed in its world: replaying it over its own world: {e}",
+                        self.module.name
+                    ),
+                    span: heather_syntax::Span { start: 0, end: 0 },
+                }],
+                warnings.clone(),
+            )
+        })?;
+        Ok((moved, warnings, replayed))
+    }
+
     /// Execute this module check on the current (worker) thread.
     pub fn execute(mut self, collect_timings: bool) -> CompletedModule {
         let mark = stats::collect_worker_start(collect_timings);
+        let tactic_keyed = self
+            .tactic
+            .as_ref()
+            .map(|t| t.keyed.ordered_interface_hashes().to_vec());
         let (outcome, delta, state, hit, world_record, was_hit, replayed_items) = {
             let _module = stats::scope(stats::ScopeKind::Module, &self.module.name, "");
             let mut elab = self.image.elaborator();
             elab.set_review_lints(self.review_lints);
             elab.set_meaning_check(self.meaning_check);
             elab.set_kernel_workers(self.kernel_workers);
+            elab.set_theorem_workers(self.theorem_workers);
             elab.set_lint_profile(self.lint_profile);
             if let Some(g) = &self.gate {
                 elab.set_gate(g.fork_for_worker().unwrap_or_else(|| Arc::clone(g)));
             }
-            let mut notices = Vec::new();
+            let mut notices = std::mem::take(&mut self.pre_notices);
             if let Some(images) = &self.images {
                 let mut build_lock = None;
                 let mut replayed_result = None;
@@ -4629,6 +5605,9 @@ impl PreparedModule {
                                         )
                                     }) {
                                         Ok((identity, content)) => {
+                                            if let Some(tactic) = &self.tactic {
+                                                let _ = images.publish_latest(&self.module.name, &tactic.keyed, self.key);
+                                            }
                                             if let Some(gate) = elab.gate()
                                                 && let Some(replay) = replay_key_for_deps(
                                                     self.base_len,
@@ -4707,6 +5686,9 @@ impl PreparedModule {
                                         )
                                     }) {
                                         Ok((identity, content)) => {
+                                            if let Some(tactic) = &self.tactic {
+                                                let _ = images.publish_latest(&self.module.name, &tactic.keyed, self.key);
+                                            }
                                             if let Some(gate) = elab.gate()
                                                 && let Some(replay) = replay_key_for_deps(
                                                     self.base_len,
@@ -4757,6 +5739,7 @@ impl PreparedModule {
                     if let Some(res) = shared_reused {
                         res
                     } else {
+                    let prev_deps = self.tactic.as_ref().map_or(&self.dependencies, |t| &t.keyed);
                     let previous: Option<(ModuleDelta, Option<Arc<WorldRecord>>)> = if self.force_fresh {
                         None
                     } else {
@@ -4770,7 +5753,7 @@ impl PreparedModule {
                             None => match stats::timed(stats::Timer::ImageDecode, || {
                                 images.load_previous(
                                     &self.module.name,
-                                    &self.dependencies,
+                                    prev_deps,
                                     elab.psi().clone(),
                                     ImageFreshness::Exact,
                                 )
@@ -4788,19 +5771,7 @@ impl PreparedModule {
                         }
                     };
                     heather_elab::record_name_lookups();
-                    let checked = match &previous {
-                        Some((prev_delta, _)) => elab
-                            .check_module_delta_from(
-                                &self.module.name,
-                                &self.module.src,
-                                self.dependencies.clone(),
-                                prev_delta,
-                            )
-                            .map(|(delta, report)| (delta, report.replayed)),
-                        None => elab
-                            .check_module_delta(&self.module.name, &self.module.src, self.dependencies.clone())
-                            .map(|delta| (delta, 0)),
-                    };
+                    let checked = self.elaborate_in(&mut elab, previous.as_ref().map(|(d, _)| d));
                     let looked_up = heather_elab::take_name_lookups().unwrap_or_default();
                     let lookups = match &previous {
                         Some((_, prev_world)) => {
@@ -4819,9 +5790,7 @@ impl PreparedModule {
                         }
                     });
                     match checked {
-                        Ok((delta, replayed_items)) => {
-                            elab.take_omega_reports();
-                            let warnings = elab.take_warnings();
+                        Ok((delta, warnings, replayed_items)) => {
                             if let Some(guard) = shared_guard {
                                 guard.finish(SharedDeltaEntry {
                                     canon_order: self.canon_order.clone(),
@@ -4847,6 +5816,9 @@ impl PreparedModule {
                                 )
                             }) {
                                 Ok((identity, content)) => {
+                                    if let Some(tactic) = &self.tactic {
+                                        let _ = images.publish_latest(&self.module.name, &tactic.keyed, self.key);
+                                    }
                                     if let Some(gate) = elab.gate()
                                         && let Some(replay) = replay_key_for_deps(
                                             self.base_len,
@@ -4886,10 +5858,10 @@ impl PreparedModule {
                                 replayed_items,
                             )
                         }
-                        Err(errors) => (
+                        Err((errors, warnings)) => (
                             ModuleOutcome {
                                 errors,
-                                warnings: elab.take_warnings(),
+                                warnings,
                                 replayed: false,
                                 replayed_items: 0,
                                 forced_items: 0,
@@ -4998,23 +5970,9 @@ impl PreparedModule {
                     .hot_previous
                     .as_ref()
                     .and_then(|hp| hp.delta.over_prefix(elab.psi().clone()));
-                let checked = match &hot_prev {
-                    Some(prev_delta) => elab
-                        .check_module_delta_from(
-                            &self.module.name,
-                            &self.module.src,
-                            self.dependencies.clone(),
-                            prev_delta,
-                        )
-                        .map(|(delta, report)| (delta, report.replayed)),
-                    None => elab
-                        .check_module_delta(&self.module.name, &self.module.src, self.dependencies.clone())
-                        .map(|delta| (delta, 0)),
-                };
-                elab.take_omega_reports();
+                let checked = self.elaborate_in(&mut elab, hot_prev.as_ref());
                 match checked {
-                    Ok((delta, replayed_items)) => {
-                        let warnings = elab.take_warnings();
+                    Ok((delta, warnings, replayed_items)) => {
                         if let Some(guard) = shared_guard {
                             guard.finish(SharedDeltaEntry {
                                 canon_order: self.canon_order.clone(),
@@ -5042,10 +6000,10 @@ impl PreparedModule {
                             replayed_items,
                         )
                     }
-                    Err(errors) => (
+                    Err((errors, warnings)) => (
                         ModuleOutcome {
                             errors,
-                            warnings: elab.take_warnings(),
+                            warnings,
                             replayed: false,
                             replayed_items: 0,
                             forced_items: 0,
@@ -5079,26 +6037,120 @@ impl PreparedModule {
             world_record,
             was_hit,
             replayed_items,
+            tactic_keyed,
             stats: worker_stats,
         }
     }
 }
 
 /// Single-pass scan returning `(written_and_path_imports, tactic_imports)`
-/// without running `leading_imports` twice.
+/// without running `leading_imports` twice. `known` picks the longest
+/// resolving module prefix for each written path (`regex::dfa::accepts` ->
+/// `"regex/dfa"`, while `m::f::pos` falls back to `"m"`).
+fn scan_module_imports_known(
+    name: &str,
+    src: &str,
+    known: impl Fn(&str) -> bool,
+) -> (Vec<String>, Vec<String>) {
+    let mut imports = Vec::new();
+    let mut tactics = Vec::new();
+    let mut bound_quals = Vec::new();
+    for imp in heather_syntax::leading_imports(src) {
+        let Ok(canon) = heather_elab::resolve_relative_module_name(name, &imp.module) else {
+            continue;
+        };
+        if imp.tactic {
+            tactics.push(canon);
+        } else {
+            let short = imp
+                .alias
+                .as_ref()
+                .map(|(a, _)| a.as_str())
+                .unwrap_or_else(|| heather_elab::module_leaf(&canon));
+            if !bound_quals.iter().any(|q| q == short) {
+                bound_quals.push(short.to_string());
+            }
+            if canon != heather_elab::PRELUDE_MODULE {
+                imports.push(canon);
+            }
+        }
+    }
+    for raw in heather_syntax::written_paths(src) {
+        let mut candidate: &str = &raw;
+        loop {
+            if let Some(canon) = heather_elab::resolve_relative_prefix(name, candidate) {
+                if canon == name
+                    || canon == heather_elab::PRELUDE_MODULE
+                    || imports.contains(&canon)
+                    || tactics.contains(&canon)
+                    || (!candidate.contains("::")
+                        && candidate != "self"
+                        && candidate != "super"
+                        && bound_quals.iter().any(|q| q == &canon))
+                {
+                    break;
+                }
+                if known(&canon) {
+                    imports.push(canon);
+                    break;
+                }
+            }
+            match candidate.rsplit_once("::") {
+                Some((shorter, _)) => candidate = shorter,
+                None => break,
+            }
+        }
+    }
+    (imports, tactics)
+}
+
 fn scan_module_imports(name: &str, src: &str) -> (Vec<String>, Vec<String>) {
     let mut imports = Vec::new();
     let mut tactics = Vec::new();
+    let mut bound_quals = Vec::new();
     for imp in heather_syntax::leading_imports(src) {
+        let Ok(canon) = heather_elab::resolve_relative_module_name(name, &imp.module) else {
+            continue;
+        };
         if imp.tactic {
-            tactics.push(imp.module);
-        } else if imp.module != heather_elab::PRELUDE_MODULE {
-            imports.push(imp.module);
+            tactics.push(canon);
+        } else {
+            let short = imp
+                .alias
+                .as_ref()
+                .map(|(a, _)| a.as_str())
+                .unwrap_or_else(|| heather_elab::module_leaf(&canon));
+            if !bound_quals.iter().any(|q| q == short) {
+                bound_quals.push(short.to_string());
+            }
+            if canon != heather_elab::PRELUDE_MODULE {
+                imports.push(canon);
+            }
         }
     }
-    for path in heather_syntax::written_paths(src) {
-        if path != name && path != heather_elab::PRELUDE_MODULE && !imports.contains(&path) && !tactics.contains(&path) {
-            imports.push(path);
+    for raw in heather_syntax::written_paths(src) {
+        let mut candidate: &str = &raw;
+        loop {
+            if let Some(canon) = heather_elab::resolve_relative_prefix(name, candidate) {
+                if !candidate.contains("::")
+                    && candidate != "self"
+                    && candidate != "super"
+                    && bound_quals.iter().any(|q| q == &canon)
+                {
+                    break;
+                }
+                if canon != name
+                    && canon != heather_elab::PRELUDE_MODULE
+                    && !imports.contains(&canon)
+                    && !tactics.contains(&canon)
+                {
+                    imports.push(canon);
+                }
+            }
+            match candidate.rsplit_once("::") {
+                Some((shorter, _)) => candidate = shorter,
+                None => break,
+            }
         }
     }
     (imports, tactics)
@@ -5126,7 +6178,7 @@ pub fn written_imports(src: &str) -> Vec<String> {
     heather_syntax::leading_imports(src)
         .into_iter()
         .filter(|imp| imp.module != heather_elab::PRELUDE_MODULE && !imp.tactic)
-        .map(|imp| imp.module)
+        .map(|imp| heather_elab::canonical_module_name(&imp.module))
         .collect()
 }
 
@@ -5134,7 +6186,61 @@ pub fn written_imports(src: &str) -> Vec<String> {
 /// tactics;`, issues/tactic-only-imports.md): loaded before it, in the world
 /// it is elaborated in, and in no world built on it.
 pub fn tactic_imports(src: &str) -> Vec<String> {
-    heather_syntax::leading_imports(src).into_iter().filter(|imp| imp.tactic).map(|imp| imp.module).collect()
+    heather_syntax::leading_imports(src)
+        .into_iter()
+        .filter(|imp| imp.tactic)
+        .map(|imp| heather_elab::canonical_module_name(&imp.module))
+        .collect()
+}
+
+/// [`tactic_imports`] resolved against `module` so relative `self::` /
+/// `super::` tactic-only imports normalize to their canonical module names.
+pub fn tactic_imports_of(module: &str, src: &str) -> Vec<String> {
+    heather_syntax::leading_imports(src)
+        .into_iter()
+        .filter(|imp| imp.tactic)
+        .filter_map(|imp| heather_elab::resolve_relative_module_name(module, &imp.module).ok())
+        .collect()
+}
+
+/// Classify which modules in a topologically ordered load are reached **solely**
+/// via `import … for tactics;` edges from the roots (`is_root`).
+///
+/// Any module with `mask[i] == true` is neither a root nor in the canonical
+/// world `canon(M)` of any ordinarily reachable module `M`, so on a warm cache
+/// hit it can be deferred with a 192-byte `.hmi` header peek and materialized
+/// on demand only if a dependent misses the cache (`issues/lazy-closure-module-loading.md`).
+pub fn tactic_only_mask(
+    modules: &[Module],
+    imports: &[Vec<String>],
+    is_root: impl Fn(usize, &Module) -> bool,
+) -> Vec<bool> {
+    let n = modules.len();
+    let position: HashMap<&str, usize> =
+        modules.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
+    let mut ordinary = vec![false; n];
+    let mut stack: Vec<usize> = Vec::new();
+    for (i, m) in modules.iter().enumerate() {
+        if is_root(i, m) {
+            ordinary[i] = true;
+            stack.push(i);
+        }
+    }
+    while let Some(i) = stack.pop() {
+        let tactics = tactic_imports_of(&modules[i].name, &modules[i].src);
+        for d in &imports[i] {
+            if tactics.contains(d) {
+                continue;
+            }
+            if let Some(&j) = position.get(d.as_str())
+                && !ordinary[j]
+            {
+                ordinary[j] = true;
+                stack.push(j);
+            }
+        }
+    }
+    ordinary.into_iter().map(|o| !o).collect()
 }
 
 /// [`SemanticSession::key_dependencies`] over any table of identities: the
@@ -5431,7 +6537,8 @@ impl BuildPlan {
         let common_at = at.get(heather_elab::COMMON_MODULE).copied();
         for (i, m) in modules.iter().enumerate() {
             let common_earlier = common_at.is_some_and(|c| c < i);
-            let (mut written, mut tactics) = scan_module_imports(&m.name, &m.src);
+            let (mut written, mut tactics) =
+                scan_module_imports_known(&m.name, &m.src, |d| at.get(d).is_some_and(|&j| j < i));
             let common = heather_elab::COMMON_MODULE;
             if common_earlier && m.name != common && !written.iter().any(|x| x == common) {
                 written.push(common.to_string());
@@ -5509,6 +6616,690 @@ impl BuildPlan {
     /// which must be built before it is.
     pub fn imports(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
         self.imports[i].iter().chain(&self.tactics[i]).map(|d| self.at[d])
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CleanSource {
+    Hmi([u8; 32]),
+    DeclCache([u8; 32]),
+}
+
+impl CleanSource {
+    fn hash(self) -> [u8; 32] {
+        match self {
+            CleanSource::Hmi(h) | CleanSource::DeclCache(h) => h,
+        }
+    }
+}
+
+struct CleanProbeEntry {
+    clean: Option<CleanSource>,
+    /// True when a `.hmi` file exists at the exact `ModuleCacheKey` path even
+    /// though `peek_clean_interface` rejected it (corrupt, refused, or stale).
+    unclean_hmi_present: bool,
+    /// True when a `.latest` previous-image pointer exists for this module over
+    /// its dependency world.
+    has_previous_hmi: bool,
+    canon_order: Arc<Vec<String>>,
+    wide_order: Option<Arc<Vec<String>>>,
+}
+
+fn latest_hmi_exists(
+    cache_dir: &std::path::Path,
+    module: &str,
+    dependencies: &ModuleDependencyIdentity,
+) -> bool {
+    let mut h = Sha256::new();
+    h.update(b"heather-module-latest-v1\0");
+    h.update(&(module.len() as u64).to_le_bytes());
+    h.update(module.as_bytes());
+    h.update(&(dependencies.ordered_interface_hashes().len() as u64).to_le_bytes());
+    for dependency in dependencies.ordered_interface_hashes() {
+        h.update(dependency);
+    }
+    let name = format!("{}.latest", heather_cache::sha256::hex(&h.finish()));
+    cache_dir.join("modules-v1").join(name).exists()
+}
+
+fn probe_clean_closure_detailed(
+    cache_dir: &std::path::Path,
+    freshness: ImageFreshness,
+    modules: &[Module],
+    lint_profiles: &[LintProfile],
+) -> Vec<CleanProbeEntry> {
+    let images = ModuleImageCache::new(cache_dir.to_path_buf());
+    let dcache = heather_cache::decl_cache::DeclRecordCache::new(cache_dir);
+    let at: HashMap<&str, usize> = modules
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.name.as_str(), i))
+        .collect();
+    let common_at = at.get(heather_elab::COMMON_MODULE).copied();
+    let mut imports: Vec<Vec<String>> = Vec::with_capacity(modules.len());
+    let mut canon: Vec<Canon> = Vec::with_capacity(modules.len());
+    let mut entries: Vec<CleanProbeEntry> = Vec::with_capacity(modules.len());
+
+    for (i, m) in modules.iter().enumerate() {
+        let common_earlier = common_at.is_some_and(|c| c < i);
+        let (mut written, mut tactics) =
+            scan_module_imports_known(&m.name, &m.src, |d| at.get(d).is_some_and(|&j| j < i));
+        let common = heather_elab::COMMON_MODULE;
+        if common_earlier && m.name != common && !written.iter().any(|x| x == common) {
+            written.push(common.to_string());
+        }
+        written.retain(|d| at.get(d.as_str()).is_some_and(|&j| j < i));
+        written.sort();
+        written.dedup();
+        let c = canon_over(&written, &|d| &canon[at[d]].order, &|d| &imports[at[d]]);
+        tactics.retain(|d| at.get(d.as_str()).is_some_and(|&j| j < i));
+        tactics.sort();
+        tactics.dedup();
+        let wide = (!tactics.is_empty()).then(|| {
+            let mut all: Vec<String> = written.iter().chain(&tactics).cloned().collect();
+            all.sort();
+            all.dedup();
+            canon_over(&all, &|d| &canon[at[d]].order, &|d| &imports[at[d]]).order
+        });
+        let held: HashSet<&String> = c.order.iter().collect();
+        let wide = wide.filter(|w| w.iter().any(|d| !held.contains(d)));
+        let wide_slice = wide.as_deref().map(Vec::as_slice);
+        let known = c
+            .order
+            .iter()
+            .chain(wide_slice.into_iter().flatten())
+            .all(|d| entries[at[d.as_str()]].clean.is_some());
+        let (clean, unclean_hmi_present, has_previous_hmi) = if known {
+            let keyed = key_dependencies_over(&c.order, wide_slice, &|d| {
+                entries[at[d]].clean.expect("known").hash()
+            });
+            let key = ModuleCacheKey::for_source(&m.name, &m.src, &keyed, lint_profiles[i]);
+            let prev_hmi = latest_hmi_exists(cache_dir, &m.name, &keyed);
+            if let Some(h) = images.peek_clean_interface(key, freshness) {
+                (Some(CleanSource::Hmi(h)), false, prev_hmi)
+            } else if images.path(key).exists() {
+                (None, true, prev_hmi)
+            } else if let Some(h) = dcache.peek_clean_module_interface(key, freshness) {
+                (Some(CleanSource::DeclCache(h)), false, prev_hmi)
+            } else {
+                (None, false, prev_hmi)
+            }
+        } else {
+            (None, false, false)
+        };
+        imports.push(written);
+        let canon_order = Arc::clone(&c.order);
+        canon.push(c);
+        entries.push(CleanProbeEntry {
+            clean,
+            unclean_hmi_present,
+            has_previous_hmi,
+            canon_order,
+            wide_order: wide,
+        });
+    }
+    entries
+}
+
+/// Header-only probe over an acyclic closure (`modules` in topological order,
+/// dependencies before importers): returns each module's verified clean
+/// interface hash from either `.hmi` or `DeclRecordCache` clean stamps (zero
+/// refusals, matching `freshness`), or `None` if it or any dependency lacks
+/// such a verified artifact.
+pub fn probe_clean_closure(
+    cache_dir: &std::path::Path,
+    freshness: ImageFreshness,
+    modules: &[Module],
+    lint_profiles: &[LintProfile],
+) -> Vec<Option<[u8; 32]>> {
+    probe_clean_closure_detailed(cache_dir, freshness, modules, lint_profiles)
+        .into_iter()
+        .map(|e| e.clean.map(CleanSource::hash))
+        .collect()
+}
+
+/// [`heather_elab::gate::KernelGate`] wrapper for `heather check --only` that
+/// forces named declarations (and any `#`-suffixed auxiliary obligations they
+/// generate) through the real kernel on every run, swallows their `accepted`
+/// callback so the verdict store never learns they passed, and counts how many
+/// forced declarations actually hit the kernel gate.
+pub struct CountingExceptGate {
+    inner: Arc<dyn heather_elab::gate::KernelGate>,
+    names: BTreeSet<String>,
+    forced_checks: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl CountingExceptGate {
+    pub fn new(
+        inner: Arc<dyn heather_elab::gate::KernelGate>,
+        names: BTreeSet<String>,
+    ) -> (Self, Arc<std::sync::atomic::AtomicUsize>) {
+        let forced_checks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        (
+            Self {
+                inner,
+                names,
+                forced_checks: Arc::clone(&forced_checks),
+            },
+            forced_checks,
+        )
+    }
+
+    fn matches(&self, name: &str) -> bool {
+        self.names.contains(name)
+            || name
+                .split_once('#')
+                .is_some_and(|(stem, _)| self.names.contains(stem))
+    }
+}
+
+impl heather_elab::gate::KernelGate for CountingExceptGate {
+    fn admits(&self, psi: &GlobalCtx, item: &heather_elab::gate::GateItem<'_>) -> bool {
+        if self.matches(item.name) {
+            self.forced_checks
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return false;
+        }
+        self.inner.admits(psi, item)
+    }
+
+    fn accepted(
+        &self,
+        psi: &GlobalCtx,
+        item: &heather_elab::gate::GateItem<'_>,
+        unsealed: &[usize],
+        glued: &[usize],
+    ) {
+        if !self.matches(item.name) {
+            self.inner.accepted(psi, item, unsealed, glued);
+        }
+    }
+
+    fn assumption(&self, psi: &GlobalCtx, name: &str, binding: &GlobalBinding) {
+        self.inner.assumption(psi, name, binding);
+    }
+
+    fn abandon(&self, psi: &GlobalCtx) {
+        self.inner.abandon(psi);
+    }
+
+    fn admits_statement(&self, psi: &GlobalCtx, binding: &GlobalBinding) -> bool {
+        self.inner.admits_statement(psi, binding)
+    }
+
+    fn statement_accepted(&self, psi: &GlobalCtx, binding: &GlobalBinding, unsealed: &[usize]) {
+        self.inner.statement_accepted(psi, binding, unsealed);
+    }
+
+    fn fork_for_worker(&self) -> Option<Arc<dyn heather_elab::gate::KernelGate>> {
+        let inner = self.inner.fork_for_worker()?;
+        Some(Arc::new(Self {
+            inner,
+            names: self.names.clone(),
+            forced_checks: Arc::clone(&self.forced_checks),
+        }))
+    }
+}
+
+/// Verified plan for unified demand-first `DeclRecord` replay
+/// (`docs/language/modules-and-demand-roadmap.md` Wave B1).
+pub struct DemandReplayPlan {
+    pub exact_key: heather_cache::decl_cache::SccCacheKey,
+    review: bool,
+    meaning_check: bool,
+    tactic_only_upstream: Vec<usize>,
+    probe_identities: Vec<Option<[u8; 32]>>,
+    probe_is_hmi: Vec<bool>,
+    canon_orders: Vec<Arc<Vec<String>>>,
+    wide_orders: Vec<Option<Arc<Vec<String>>>>,
+}
+
+/// Verified plan for `heather check --only` demand-cone checking.
+pub struct DemandOnlyPlan {
+    pub required_items: Vec<(usize, usize)>,
+}
+
+/// Result of a demand-driven check (unified demand-first replay or
+/// demand-cone `--only`).
+pub enum DemandCheckOutcome {
+    Ok {
+        warnings: Vec<Vec<Warning>>,
+        modules_replayed: usize,
+        replayed_items: usize,
+        deferred_tactic_modules: usize,
+    },
+    Err {
+        fail_pos: usize,
+        error: ElabError,
+    },
+}
+
+/// Probe whether unified demand-first `DeclRecord` replay applies to `modules`:
+/// all upstream modules already have verified clean `.hmi` headers or
+/// `DeclRecordCache` clean stamps, no target has a corrupt/unclean `.hmi` on
+/// disk, and the target is not already a warm whole-closure `.hmi` hit.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_demand_replay(
+    cache_dir: &std::path::Path,
+    freshness: ImageFreshness,
+    modules: &[Module],
+    lint_profiles: &[LintProfile],
+    tactic_only: &[bool],
+    target_indices: &[usize],
+    review: bool,
+    meaning_check: bool,
+) -> Option<DemandReplayPlan> {
+    if target_indices.is_empty() {
+        return None;
+    }
+    let upstream_indices: Vec<usize> = (0..modules.len())
+        .filter(|i| !target_indices.contains(i))
+        .collect();
+    let probe = probe_clean_closure_detailed(cache_dir, freshness, modules, lint_profiles);
+    let all_upstream_clean = upstream_indices.iter().all(|&i| probe[i].clean.is_some());
+    if !all_upstream_clean {
+        return None;
+    }
+    // Preserve `SemanticSession` diagnostics for corrupt/stale/refused `.hmi`
+    // files at an exact target key.
+    if target_indices.iter().any(|&i| probe[i].unclean_hmi_present) {
+        return None;
+    }
+    // Keep warm whole-closure `.hmi` hits on `SemanticSession` / daemon
+    // `HotCache` untouched.
+    let all_hmi_clean =
+        !review && probe.iter().all(|e| matches!(e.clean, Some(CleanSource::Hmi(_))));
+    if all_hmi_clean {
+        return None;
+    }
+
+    let dcache = heather_cache::decl_cache::DeclRecordCache::new(cache_dir);
+    let any_decl_clean = probe
+        .iter()
+        .any(|e| matches!(e.clean, Some(CleanSource::DeclCache(_))));
+    let any_target_has_records = target_indices
+        .iter()
+        .any(|&i| dcache.has_module_records(&modules[i].name, freshness));
+    let any_target_new_over_upstream = !upstream_indices.is_empty()
+        && target_indices.iter().any(|&i| !probe[i].has_previous_hmi);
+    let has_ordinary_umbrella = upstream_indices.iter().any(|&i| {
+        !tactic_only[i]
+            && modules[i].name != heather_elab::COMMON_MODULE
+            && heather_syntax::leading_imports(&modules[i].src)
+                .iter()
+                .any(|imp| imp.reexport)
+    });
+    if !any_decl_clean
+        && !any_target_has_records
+        && !any_target_new_over_upstream
+        && !has_ordinary_umbrella
+    {
+        return None;
+    }
+
+    let mut up_hasher = Sha256::new();
+    up_hasher.update(b"heather/lazy-umbrella-upstream/1\0");
+    up_hasher.update(&(upstream_indices.len() as u64).to_le_bytes());
+    for &i in &upstream_indices {
+        let name = &modules[i].name;
+        up_hasher.update(&(name.len() as u64).to_le_bytes());
+        up_hasher.update(name.as_bytes());
+        up_hasher.update(&probe[i].clean.expect("checked clean").hash());
+    }
+    let upstream_digest = up_hasher.finish();
+    let target_specs: Vec<(&str, &str, LintProfile)> = target_indices
+        .iter()
+        .map(|&i| (modules[i].name.as_str(), modules[i].src.as_str(), lint_profiles[i]))
+        .collect();
+    let exact_key = heather_cache::decl_cache::SccCacheKey::compute(
+        &target_specs,
+        &upstream_digest,
+        review,
+        meaning_check,
+    );
+    let tactic_only_upstream = upstream_indices
+        .iter()
+        .copied()
+        .filter(|&i| tactic_only[i])
+        .collect();
+    let probe_identities = probe
+        .iter()
+        .map(|e| e.clean.map(CleanSource::hash))
+        .collect();
+    let probe_is_hmi = probe
+        .iter()
+        .map(|e| matches!(e.clean, Some(CleanSource::Hmi(_))))
+        .collect();
+    let canon_orders = probe.iter().map(|e| Arc::clone(&e.canon_order)).collect();
+    let wide_orders = probe.iter().map(|e| e.wide_order.clone()).collect();
+    Some(DemandReplayPlan {
+        exact_key,
+        review,
+        meaning_check,
+        tactic_only_upstream,
+        probe_identities,
+        probe_is_hmi,
+        canon_orders,
+        wide_orders,
+    })
+}
+
+/// Execute unified demand-first `DeclRecord` replay using `DeclRecordCache`
+/// and [`Elaborator::elab_modules_on_demand`].
+pub fn run_demand_replay(
+    elab: &mut Elaborator,
+    cache_dir: &std::path::Path,
+    freshness: ImageFreshness,
+    modules: &[Module],
+    lint_profiles: &[LintProfile],
+    target_indices: &[usize],
+    plan: &DemandReplayPlan,
+) -> DemandCheckOutcome {
+    let dcache = heather_cache::decl_cache::DeclRecordCache::new(cache_dir);
+    let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
+    if let Some(bundle) = dcache.load_exact(plan.exact_key, freshness)
+        && let Ok(warnings) =
+            heather_cache::decl_cache::replay_exact_scc(elab, &bundle, &mut psi_index)
+    {
+        let demanded_mods: BTreeSet<&str> =
+            bundle.records.iter().map(|r| r.module.as_str()).collect();
+        let deferred_tactic_modules = plan
+            .tactic_only_upstream
+            .iter()
+            .filter(|&&i| !demanded_mods.contains(modules[i].name.as_str()))
+            .count();
+        return DemandCheckOutcome::Ok {
+            warnings,
+            modules_replayed: target_indices.len(),
+            replayed_items: 0,
+            deferred_tactic_modules,
+        };
+    }
+
+    // Under `--review` or `--meaning-check`, elaborate target declarations
+    // fresh so review-only lints and meaning checks always run on targets,
+    // while still replaying upstream dependencies from `DeclRecordCache`.
+    let skip_target_records = plan.review || plan.meaning_check;
+    let loaded_bundles: Vec<heather_cache::decl_cache::LoadedSccBundle> = modules
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !(skip_target_records && target_indices.contains(i)))
+        .filter_map(|(_, m)| dcache.load_module_records(&m.name, freshness))
+        .collect();
+    let bundle_refs: Vec<&heather_cache::decl_cache::LoadedSccBundle> =
+        loaded_bundles.iter().collect();
+    let all_specs: Vec<(&str, &str, LintProfile)> = modules
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.name.as_str(), m.src.as_str(), lint_profiles[i]))
+        .collect();
+    elab.reset_value_metrics();
+    let res = if bundle_refs.is_empty() {
+        elab.elab_modules_on_demand(&all_specs, target_indices, None, true)
+    } else {
+        let mut prov =
+            heather_cache::decl_cache::IncrementalDeclProvider::from_bundles(
+                bundle_refs,
+                &mut psi_index,
+            );
+        elab.elab_modules_on_demand(&all_specs, target_indices, Some(&mut prov), true)
+    };
+    match res {
+        Ok(outcome) => {
+            elab.take_omega_reports();
+            let target_names: Vec<&str> = target_indices
+                .iter()
+                .map(|&i| modules[i].name.as_str())
+                .collect();
+            let _ = dcache.save_exact(plan.exact_key, &outcome, elab, &mut psi_index);
+            let _ = dcache.save_module_records(&outcome, &target_names, elab, &mut psi_index);
+            // Publish chained clean-module stamps for verified targets so
+            // subsequent `--only` probes and downstream importers immediately
+            // see them as verified clean without falling back to `.hmi`.
+            let at: HashMap<&str, usize> = modules
+                .iter()
+                .enumerate()
+                .map(|(i, m)| (m.name.as_str(), i))
+                .collect();
+            let mut identities = plan.probe_identities.clone();
+            let mut sorted_targets: Vec<usize> = target_indices.to_vec();
+            sorted_targets.sort_unstable();
+            sorted_targets.dedup();
+            for i in sorted_targets {
+                if plan.probe_is_hmi[i] {
+                    continue;
+                }
+                let wide_slice = plan.wide_orders[i].as_deref().map(Vec::as_slice);
+                let deps_known = plan.canon_orders[i]
+                    .iter()
+                    .chain(wide_slice.into_iter().flatten())
+                    .all(|d| identities[at[d.as_str()]].is_some());
+                if deps_known {
+                    let keyed = key_dependencies_over(&plan.canon_orders[i], wide_slice, &|d| {
+                        identities[at[d]].expect("deps known")
+                    });
+                    let key = ModuleCacheKey::for_source(
+                        &modules[i].name,
+                        &modules[i].src,
+                        &keyed,
+                        lint_profiles[i],
+                    );
+                    let iface =
+                        heather_cache::decl_cache::DeclRecordCache::clean_stamp_interface(key);
+                    let _ = dcache.save_clean_module_stamp(key, iface);
+                    identities[i] = Some(iface);
+                }
+            }
+            let demanded_mods: BTreeSet<&str> =
+                outcome.records.iter().map(|r| r.module.as_str()).collect();
+            let deferred_tactic_modules = plan
+                .tactic_only_upstream
+                .iter()
+                .filter(|&&i| !demanded_mods.contains(modules[i].name.as_str()))
+                .count();
+            DemandCheckOutcome::Ok {
+                warnings: outcome.warnings,
+                modules_replayed: 0,
+                replayed_items: outcome.replayed_items,
+                deferred_tactic_modules,
+            }
+        }
+        Err((fail_pos, error)) => {
+            elab.take_omega_reports();
+            elab.take_warnings();
+            DemandCheckOutcome::Err { fail_pos, error }
+        }
+    }
+}
+
+fn static_item_name(item: &heather_syntax::Item) -> Option<&str> {
+    match item {
+        heather_syntax::Item::Decl(d) => Some(d.name.as_str()),
+        heather_syntax::Item::Inductive(i) => Some(i.name.as_str()),
+        heather_syntax::Item::Prefixed(p) => Some(p.decl.name.as_str()),
+        _ => None,
+    }
+}
+
+/// Probe whether `heather check --only` demand-cone checking applies: every
+/// module in the closure already has a clean `.hmi` header on disk, every
+/// requested `--only` module is one of `target_indices`, and every requested
+/// `--only` declaration resolves cleanly to a top-level static AST item.
+pub fn plan_demand_only(
+    cache_dir: &std::path::Path,
+    freshness: ImageFreshness,
+    modules: &[Module],
+    lint_profiles: &[LintProfile],
+    target_indices: &[usize],
+    only: &BTreeMap<String, BTreeSet<String>>,
+) -> Option<DemandOnlyPlan> {
+    if only.is_empty() || target_indices.is_empty() {
+        return None;
+    }
+    // Only engage when every `--only` target module is a root target file so
+    // upstream-module `--only` probes keep `SemanticSession` slice-replay counts.
+    let mut only_mod_indices: Vec<(usize, &BTreeSet<String>)> = Vec::with_capacity(only.len());
+    for (mod_name, decl_names) in only {
+        let &mod_idx = target_indices
+            .iter()
+            .find(|&&i| modules[i].name == *mod_name)?;
+        only_mod_indices.push((mod_idx, decl_names));
+    }
+    // Every module in the closure (upstream + targets) must already have a
+    // clean `.hmi` header on disk; edited or unbuilt modules fall back to
+    // `SemanticSession` so `check/only-no-image`, `--only-fallback`, and
+    // broken-sibling detection stay exact (`docs/infrastructure/check-only-design.md`).
+    let probe = probe_clean_closure(cache_dir, freshness, modules, lint_profiles);
+    if !probe.iter().all(Option::is_some) {
+        return None;
+    }
+    let mut required_items: Vec<(usize, usize)> = Vec::new();
+    for (mod_idx, decl_names) in only_mod_indices {
+        let file = heather_syntax::parse_file(&modules[mod_idx].src).ok()?;
+        for decl_name in decl_names {
+            let item_idx = file
+                .items
+                .iter()
+                .position(|it| static_item_name(it) == Some(decl_name.as_str()))?;
+            required_items.push((mod_idx, item_idx));
+        }
+    }
+    required_items.sort_unstable();
+    required_items.dedup();
+    if required_items.is_empty() {
+        return None;
+    }
+    Some(DemandOnlyPlan { required_items })
+}
+
+/// Execute `heather check --only` demand-cone checking via
+/// [`Elaborator::elab_items_on_demand`] and `DeclRecordCache`.
+///
+/// The named `--only` declarations are always skipped by the replay provider
+/// so they elaborate fresh and face the kernel gate (`CountingExceptGate`),
+/// while all other demanded dependencies replay from `DeclRecordCache` when
+/// cached.
+pub fn run_demand_only(
+    elab: &mut Elaborator,
+    cache_dir: &std::path::Path,
+    freshness: ImageFreshness,
+    modules: &[Module],
+    lint_profiles: &[LintProfile],
+    only: &BTreeMap<String, BTreeSet<String>>,
+    plan: &DemandOnlyPlan,
+) -> DemandCheckOutcome {
+    let dcache = heather_cache::decl_cache::DeclRecordCache::new(cache_dir);
+    let mut psi_index = heather_cache::decl_cache::PsiHashIndex::new();
+    let loaded_bundles: Vec<heather_cache::decl_cache::LoadedSccBundle> = modules
+        .iter()
+        .filter_map(|m| dcache.load_module_records(&m.name, freshness))
+        .collect();
+    let bundle_refs: Vec<&heather_cache::decl_cache::LoadedSccBundle> =
+        loaded_bundles.iter().collect();
+    let all_specs: Vec<(&str, &str, LintProfile)> = modules
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.name.as_str(), m.src.as_str(), lint_profiles[i]))
+        .collect();
+    elab.reset_value_metrics();
+    let res = if bundle_refs.is_empty() {
+        elab.elab_items_on_demand(&all_specs, &plan.required_items, None, true)
+    } else {
+        let mut prov =
+            heather_cache::decl_cache::IncrementalDeclProvider::from_bundles(
+                bundle_refs,
+                &mut psi_index,
+            )
+            .with_skip_names(only.clone());
+        elab.elab_items_on_demand(&all_specs, &plan.required_items, Some(&mut prov), true)
+    };
+    match res {
+        Ok(outcome) => {
+            elab.take_omega_reports();
+            // Merge into per-module DeclRecord stores (`replace_modules = &[]`)
+            // so records from other declarations in the same file stay cached.
+            let _ = dcache.save_module_records(&outcome, &[], elab, &mut psi_index);
+            DemandCheckOutcome::Ok {
+                warnings: outcome.warnings,
+                modules_replayed: 0,
+                replayed_items: outcome.replayed_items,
+                deferred_tactic_modules: 0,
+            }
+        }
+        Err((fail_pos, error)) => {
+            elab.take_omega_reports();
+            elab.take_warnings();
+            DemandCheckOutcome::Err { fail_pos, error }
+        }
+    }
+}
+
+/// Build the per-declaration `(module::name, status)` list for a demand-cone
+/// `--only` verdict.
+pub fn demand_only_decls(
+    only: &BTreeMap<String, BTreeSet<String>>,
+    modules: &[Module],
+    outcome: &DemandCheckOutcome,
+) -> Vec<(String, &'static str)> {
+    match outcome {
+        DemandCheckOutcome::Ok { .. } => only
+            .iter()
+            .flat_map(|(m, names)| {
+                names
+                    .iter()
+                    .map(move |n| (format!("{m}::{n}"), OnlyStatus::Ok.as_str()))
+            })
+            .collect(),
+        DemandCheckOutcome::Err { fail_pos, error } => {
+            let fail_mod = modules.get(*fail_pos);
+            let err_name = fail_mod.and_then(|m| {
+                let items: Vec<(heather_syntax::Span, String)> =
+                    heather_syntax::parse_file(&m.src)
+                        .map(|f| {
+                            f.items
+                                .iter()
+                                .filter_map(|it| {
+                                    Some((item_span_of(it), static_item_name(it)?.to_string()))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                error_decl(error, &items)
+            });
+            let fail_mod_name = fail_mod.map(|m| m.name.as_str());
+            let err_name_ref = err_name.as_deref();
+            only.iter()
+                .flat_map(|(m, names)| {
+                    names.iter().map(move |n| {
+                        let st = if Some(m.as_str()) == fail_mod_name
+                            && err_name_ref == Some(n.as_str())
+                        {
+                            OnlyStatus::Failed
+                        } else {
+                            OnlyStatus::NotChecked
+                        };
+                        (format!("{m}::{n}"), st.as_str())
+                    })
+                })
+                .collect()
+        }
+    }
+}
+
+fn item_span_of(item: &heather_syntax::Item) -> heather_syntax::Span {
+    match item {
+        heather_syntax::Item::Decl(d) => d.span,
+        heather_syntax::Item::Inductive(i) => i.span,
+        heather_syntax::Item::Class(c) => c.span,
+        heather_syntax::Item::Instance(i) => i.span,
+        heather_syntax::Item::Designation(d) => d.span,
+        heather_syntax::Item::Datarepr(d) => d.span,
+        heather_syntax::Item::Impl(i) => i.span,
+        heather_syntax::Item::Import(i) => i.span,
+        heather_syntax::Item::UseInstance(u) => u.span,
+        heather_syntax::Item::Prefixed(p) => p.span,
+        heather_syntax::Item::PrefixedRecord(p) => p.span,
+        heather_syntax::Item::Generate(g) => g.span,
     }
 }
 

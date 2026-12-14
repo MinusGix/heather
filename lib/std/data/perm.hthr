@@ -655,3 +655,197 @@ theorem List::perm_map<A, B>(self xs: List<A>, f: A → B): (ys: List<A>) → Pe
         },
     }
 }
+
+// ---------------------------------------------------------------------------
+// Duplicate-freedom, filtering, and symmetric pairwise relations across `Perm`.
+
+// Inserting a fresh element into a duplicate-free list keeps it duplicate-free.
+theorem List::picks_nodup_intro<A>(x: A, self ys: List<A>):
+    (rest: List<A>) → Picks(x, ys, rest) → ¬Mem(x, rest) → rest.NoDup() → ys.NoDup() {
+    match ys {
+        Nil => λ rest pk _ _ => false_elim(pk),
+        Cons(y, t) => λ rest pk => match pk {
+            Inl(here) => λ nx rd =>
+                j(here.left, λ z _ => ¬Mem(z, t) ∧ t.NoDup(),
+                    j(sym(here.right), λ l _ => ¬Mem(x, l) ∧ l.NoDup(), And(nx, rd))),
+            Inr(later) => (match rest as λ r =>
+                (match r as λ _ => Type { Nil => False, Cons(r1, rs) => y = r1 ∧ Picks(x, t, rs) }) →
+                    ¬Mem(x, r) → r.NoDup() → Cons(y, t).NoDup() {
+                Nil => λ l _ _ => false_elim(l),
+                Cons(_, rs) => λ l nx rd => And(
+                    λ m => match t.picks_mem_split(x, y, rs, l.right, m) {
+                        Inl(eyx) => nx(Inl(trans(sym(eyx), l.left))),
+                        Inr(mrs) => rd.left(rewrite(sym(l.left), mrs)),
+                    },
+                    t.picks_nodup_intro(x, rs, l.right, λ m => nx(Inr(m)), rd.right),
+                ),
+            })(later),
+        },
+    }
+}
+
+// Permutations preserve duplicate-freedom.
+theorem List::perm_nodup<A>(self xs: List<A>): (ys: List<A>) → Perm(xs, ys) → xs.NoDup() → ys.NoDup() {
+    match xs {
+        Nil => λ ys => match ys {
+            Nil => λ _ _ => trivial,
+            Cons(_, _) => λ p _ => false_elim(p),
+        },
+        Cons(x, t) => λ ys p dx => match p {
+            Exists(r, hr) => {
+                let rd = t.perm_nodup(r, hr.right, dx.right);
+                let nx: ¬Mem(x, r) = λ m => dx.left(r.perm_mem(x, t, t.perm_sym(r, hr.right), m));
+                ys.picks_nodup_intro(x, r, hr.left, nx, rd)
+            },
+        },
+    }
+}
+
+// Filtering a picked list when the picked element passes the predicate.
+theorem List::picks_filter_true<A>(x: A, self ys: List<A>, p: A → Bool):
+    (rest: List<A>) → p(x) = True → Picks(x, ys, rest) → Picks(x, ys.filter(p), rest.filter(p)) {
+    match ys {
+        Nil => λ rest _ h => false_elim(h),
+        Cons(y, t) => λ rest => match rest {
+            Nil => λ px h => match h {
+                Inl(hd) => {
+                    let py: (p(y) = True) = j(hd.left, λ z _ => p(z) = True, px);
+                    (match p(y) as λ b => p(y) = b →
+                        Picks(x, match b { True => Cons(y, t.filter(p)), False => t.filter(p) }, Nil) {
+                        True => λ _ => Inl(And(hd.left, cong_fn(λ (l: List<A>) => l.filter(p), hd.right))),
+                        False => λ hf => absurd(trans(sym(py), hf)),
+                    })(refl)
+                },
+                Inr(no) => false_elim(no),
+            },
+            Cons(r, rs) => λ px h => match h {
+                Inl(hd) => {
+                    let py: (p(y) = True) = j(hd.left, λ z _ => p(z) = True, px);
+                    (match p(y) as λ b => p(y) = b →
+                        Picks(x, match b { True => Cons(y, t.filter(p)), False => t.filter(p) }, Cons(r, rs).filter(p)) {
+                        True => λ _ => Inl(And(hd.left, cong_fn(λ (l: List<A>) => l.filter(p), hd.right))),
+                        False => λ hf => absurd(trans(sym(py), hf)),
+                    })(refl)
+                },
+                Inr(later) => {
+                    let ih = t.picks_filter_true(x, p, rs, px, later.right);
+                    j(later.left, λ z _ =>
+                        Picks(x,
+                            match p(y) { True => Cons(y, t.filter(p)), False => t.filter(p) },
+                            match p(z) { True => Cons(z, rs.filter(p)), False => rs.filter(p) }),
+                        match p(y) {
+                            True => Inr(And(refl, ih)),
+                            False => ih,
+                        })
+                },
+            },
+        },
+    }
+}
+
+// Filtering a picked list when the picked element fails the predicate.
+theorem List::picks_filter_false<A>(x: A, self ys: List<A>, p: A → Bool):
+    (rest: List<A>) → p(x) = False → Picks(x, ys, rest) → ys.filter(p) = rest.filter(p) {
+    match ys {
+        Nil => λ rest _ h => false_elim(h),
+        Cons(y, t) => λ rest => match rest {
+            Nil => λ px h => match h {
+                Inl(hd) => {
+                    let py: (p(y) = False) = j(hd.left, λ z _ => p(z) = False, px);
+                    (match p(y) as λ b => p(y) = b →
+                        (match b { True => Cons(y, t.filter(p)), False => t.filter(p) }) = Nil {
+                        True => λ ht => absurd(trans(sym(py), ht)),
+                        False => λ _ => cong_fn(λ (l: List<A>) => l.filter(p), hd.right),
+                    })(refl)
+                },
+                Inr(no) => false_elim(no),
+            },
+            Cons(r, rs) => λ px h => match h {
+                Inl(hd) => {
+                    let py: (p(y) = False) = j(hd.left, λ z _ => p(z) = False, px);
+                    (match p(y) as λ b => p(y) = b →
+                        (match b { True => Cons(y, t.filter(p)), False => t.filter(p) }) = Cons(r, rs).filter(p) {
+                        True => λ ht => absurd(trans(sym(py), ht)),
+                        False => λ _ => cong_fn(λ (l: List<A>) => l.filter(p), hd.right),
+                    })(refl)
+                },
+                Inr(later) => {
+                    let ih = t.picks_filter_false(x, p, rs, px, later.right);
+                    j(later.left, λ z _ =>
+                        (match p(y) { True => Cons(y, t.filter(p)), False => t.filter(p) }) =
+                        (match p(z) { True => Cons(z, rs.filter(p)), False => rs.filter(p) }),
+                        match p(y) {
+                            True => cong_fn(λ (l: List<A>) => Cons(y, l), ih),
+                            False => ih,
+                        })
+                },
+            },
+        },
+    }
+}
+
+// Filtering preserves permutations.
+theorem List::perm_filter<A>(self xs: List<A>, p: A → Bool):
+    (ys: List<A>) → Perm(xs, ys) → Perm(xs.filter(p), ys.filter(p)) {
+    match xs {
+        Nil => λ ys => match ys {
+            Nil => λ _ => trivial,
+            Cons(_, _) => λ h => false_elim(h),
+        },
+        Cons(x, t) => λ ys h => match h {
+            Exists(r, hr) => match hpx: p(x) {
+                True => Exists(r.filter(p), And(ys.picks_filter_true(x, p, r, hpx, hr.left), t.perm_filter(p, r, hr.right))),
+                False => j(sym(ys.picks_filter_false(x, p, r, hpx, hr.left)),
+                    λ l _ => Perm(t.filter(p), l),
+                    t.perm_filter(p, r, hr.right)),
+            },
+        },
+    }
+}
+
+// Inserting an element related to every member preserves a symmetric `Pairwise` relation.
+theorem List::picks_pairwise_sym<A>(x: A, self ys: List<A>, R: A → A → Type,
+    sym_r: (a, b: A) → R(a, b) → R(b, a)):
+    (rest: List<A>) → Picks(x, ys, rest) → ((a: A) → Mem(a, rest) → R(x, a)) → rest.Pairwise(R) → ys.Pairwise(R) {
+    match ys {
+        Nil => λ rest pk _ _ => false_elim(pk),
+        Cons(y, t) => λ rest pk => match pk {
+            Inl(here) => λ rx pr =>
+                j(here.left, λ z _ => ((a: A) → Mem(a, t) → R(z, a)) ∧ t.Pairwise(R),
+                    j(sym(here.right), λ l _ => ((a: A) → Mem(a, l) → R(x, a)) ∧ l.Pairwise(R), And(rx, pr))),
+            Inr(later) => (match rest as λ r =>
+                (match r as λ _ => Type { Nil => False, Cons(r1, rs) => y = r1 ∧ Picks(x, t, rs) }) →
+                    ((a: A) → Mem(a, r) → R(x, a)) → r.Pairwise(R) → Cons(y, t).Pairwise(R) {
+                Nil => λ l _ _ => false_elim(l),
+                Cons(r1, rs) => λ l rx pr => And(
+                    λ a m => match t.picks_mem_split(x, a, rs, l.right, m) {
+                        Inl(eax) => j(sym(eax), λ z _ => R(y, z),
+                            j(sym(l.left), λ z _ => R(z, x), sym_r(x, r1, rx(r1, Inl(refl))))),
+                        Inr(mars) => j(sym(l.left), λ z _ => R(z, a), pr.left(a, mars)),
+                    },
+                    t.picks_pairwise_sym(x, R, sym_r, rs, l.right, λ a ma => rx(a, Inr(ma)), pr.right),
+                ),
+            })(later),
+        },
+    }
+}
+
+// Symmetric `Pairwise` relations are invariant under permutation.
+theorem List::perm_pairwise_sym<A>(self xs: List<A>, R: A → A → Type,
+    sym_r: (a, b: A) → R(a, b) → R(b, a)):
+    (ys: List<A>) → Perm(xs, ys) → xs.Pairwise(R) → ys.Pairwise(R) {
+    match xs {
+        Nil => λ ys => match ys {
+            Nil => λ _ _ => trivial,
+            Cons(_, _) => λ h _ => false_elim(h),
+        },
+        Cons(x, t) => λ ys h pw => match h {
+            Exists(r, hr) => {
+                let pr = t.perm_pairwise_sym(R, sym_r, r, hr.right, pw.right);
+                let rx: (a: A) → Mem(a, r) → R(x, a) =
+                    λ a ma => pw.left(a, r.perm_mem(a, t, t.perm_sym(r, hr.right), ma));
+                ys.picks_pairwise_sym(x, R, sym_r, r, hr.left, rx, pr)
+            },
+        },
+    }
+}

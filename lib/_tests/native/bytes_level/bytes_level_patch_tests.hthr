@@ -1,0 +1,177 @@
+import bool;
+import nat;
+import list;
+import option;
+import logic;
+import bytes_level;
+import bytes_level_agree;
+import bytes_level_replay;
+import bytes_level_patch;
+import bytes_level_polarity;
+import function_ir;
+import function_ir_operation;
+import owned_plans;
+import string;
+import owned_explain;
+import function_ir_rules::{Tables};
+
+// No addition, carry chain or loop. Both polarities are used at
+// the boundary, and a prefix and suffix must survive unchanged.
+fn simple() → MaskUse { MaskUse(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11) }
+fn block(ns: List<Node>) → Routine {
+    Routine([], Leaf(Cons(Compute(Const(64, 0, 6)), computes(ns) ++ [Compute(BitAnd(64, 12, 8, 2))])),
+        [Typed(11, WordKind), Typed(12, WordKind)])
+}
+
+theorem mask_both_uses(): block(simple().old()).patched([mask_polarity]) = block(simple().new()) { refl }
+
+theorem disabled(): owned_base(Program([block(simple().old())]), False) = Program([block(simple().old())]) { refl }
+theorem enabled(): owned_base(Program([block(simple().old())]), True) = Program([block(simple().new())]) { refl }
+theorem no_registry(): owned_base(Program([block(simple().old())]), True, patches := []) = Program([block(simple().old())]) { refl }
+
+// The recognizer deliberately leaves most of the matching to replay.
+fn changed_mask(shift: Node) → List<Instr> {
+    computes([Const(64, 3, 0xffffffffffffffff), BitXor(64, 4, 0, 3), BitOr(64, 5, 1, 4), shift] ++ simple().old().drop(4))
+}
+
+theorem wrong_shift(): window([mask_polarity], changed_mask(ShiftLeft(64, 6, 5, 2))) = None { refl }
+theorem wrong_width(): window([mask_polarity], changed_mask(ShiftLeft(32, 6, 5, 1))) = None { refl }
+theorem wrong_input(): window([mask_polarity], changed_mask(ShiftLeft(64, 6, 1, 1))) = None { refl }
+
+// An output seen at a different width or a scratch word escaping into
+// the rest of the routine must prevent the edit.
+fn with_use(body: Body) → Routine { Routine([], Seq(Leaf(computes(simple().old())), body), []) }
+theorem live_scratch(): with_use(Leaf([Store(8, 64, 15, 6)])).try_words([mask_polarity]) = None { refl }
+theorem narrow_use(): with_use(Leaf([Store(4, 32, 15, 11)])).try_words([mask_polarity]) = None { refl }
+theorem loop_carried(): Routine([], Loop([], [], Seq(Leaf(computes(simple().old())), Again([Typed(6, WordKind)])), []), [])
+    .try_words([mask_polarity]) = None { refl }
+
+theorem overwritten_input(): block(MaskUse(0, 1, 6, 3, 4, 5, 6, 7, 8, 9, 10, 11).old()).try_words([mask_polarity]) = None { refl }
+theorem clobbered_result(): words_ok([Const(64, 3, 5), BitOr(64, 4, 2, 3), Const(64, 3, 9)]) = False { refl }
+theorem self_read(): words_ok([BitOr(64, 4, 4, 2)]) = False { refl }
+theorem partial(): words_ok([Apply(UDiv, 64, 2, 0, 1)]) = False { refl }
+theorem reads_memory(): words_ok([BufferLoad(2, 0, 1)]) = False { refl }
+
+// A user pass may choose the wrong site. A valid proof about its own
+// equations does not let the pass replace a different instruction.
+register def off_target: WordPass = WordPass(λ _ => Some(simple().patch()));
+theorem check_site(): owned_base(Program([block([BitAnd(64, 11, 0, 1)])]), True) =
+    Program([block([BitAnd(64, 11, 0, 1)])]) { refl }
+
+theorem share_small_patch(): stage_input(block(simple().old()), True, False) = Some(block(simple().old())) { refl }
+theorem skip_small_miss(): stage_input(block([]), True, False) = None { refl }
+theorem skip_disabled_patch(): stage_input(block(simple().old()), False, False) = None { refl }
+
+// Two independent gaps in the short form. Both share inputs with the
+// patch. The second uses the first and has the opcode being sought.
+fn interleave(ns: List<Node>, at: Nat, extra: List<Node>) → List<Node> {
+    ns.take(at) ++ (extra ++ ns.drop(at))
+}
+
+fn observed(ns: List<Node>) → Routine {
+    Routine([], Leaf(computes(ns)), [Typed(8, WordKind), Typed(11, WordKind), Typed(14, WordKind)])
+}
+
+theorem delayed_chain(): observed(interleave(interleave(simple().old(), 6, [BitOr(64, 14, 13, 2)]), 1, [Add(64, 13, 0, 1)]))
+    .patched([mask_polarity]) = observed(simple().new() ++ [Add(64, 13, 0, 1), BitOr(64, 14, 13, 2)]) { refl }
+
+fn shared() → Polarity { Polarity(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18) }
+fn shared_block(ns: List<Node>) → Routine {
+    Routine([], Leaf(computes(ns)), [Typed(12, WordKind), Typed(14, WordKind), Typed(17, WordKind), Typed(18, WordKind), Typed(20, WordKind)])
+}
+
+theorem shared_gaps(): shared_block(interleave(interleave(shared().old(), 9, [ShiftLeft(64, 20, 19, 1)]), 1, [BitOr(64, 19, 0, 2)]))
+    .patched([mask_polarity]) = shared_block(shared().new() ++ [BitOr(64, 19, 0, 2), ShiftLeft(64, 20, 19, 1)]) { refl }
+
+// No read, write or output dependence may be reversed, even at a
+// different width. A read of an earlier scratch would escape the patch.
+fn gap(n: Node) → Routine { block(interleave(simple().old(), 3, [n])) }
+theorem reads_later_write(): gap(BitAnd(32, 13, 6, 2)).try_words([mask_polarity]) = None { refl }
+theorem writes_later_read(): gap(Const(64, 2, 7)).try_words([mask_polarity]) = None { refl }
+theorem writes_later_write(): gap(Const(64, 11, 7)).try_words([mask_polarity]) = None { refl }
+theorem reads_earlier_scratch(): gap(Add(64, 13, 4, 2)).try_words([mask_polarity]) = None { refl }
+theorem no_division_gap(): gap(Apply(UDiv, 64, 13, 0, 1)).try_words([mask_polarity]) = None { refl }
+theorem no_read_gap(): gap(BufferLoad(13, 0, 1)).try_words([mask_polarity]) = None { refl }
+theorem no_store_gap(): window([mask_polarity], computes(simple().old().take(3)) ++
+    Cons(Store(8, 64, 15, 1), computes(simple().old().drop(3)))) = None { refl }
+
+// Passes that always propose the patch still go through selection.
+// Neither effects nor an over-budget gap can bypass the checker.
+fn fillers() → List<Node> {
+    [Const(64, 20, 2), Const(64, 21, 2), Const(64, 22, 2), Const(64, 23, 2),
+     Const(64, 24, 2), Const(64, 25, 2), Const(64, 26, 2), Const(64, 27, 2)]
+}
+theorem at_budget(): block(interleave(simple().old(), 4, fillers())).patched([mask_polarity]) =
+    block(simple().new() ++ fillers()) { refl }
+fn too_many() → List<Instr> {
+    computes(interleave(interleave(simple().old(), 6, fillers()), 2, [Const(64, 28, 2)]))
+}
+theorem over_budget_search(): choose_polarity(too_many()) = None { refl }
+theorem over_budget_check(): try_words([off_target], too_many()) = None { refl }
+theorem unchecked_division_refused(): gap(Apply(UDiv, 64, 13, 0, 1)).try_words([off_target]) = None { refl }
+theorem unchecked_read_refused(): gap(BufferLoad(13, 0, 1)).try_words([off_target]) = None { refl }
+
+// Successive windows use only the original suffix. The second mask
+// reads a declared result of the first. A store must stay between them.
+fn second(t: Nat) → MaskUse { MaskUse(t, 1, 2, 13, 14, 15, 16, 17, 18, 19, 20, 21) }
+fn pair_block(a, b: List<Node>, results: List<Typed>) → Routine {
+    Routine([], Leaf(computes(a) ++ Cons(Store(8, 64, 30, 8), computes(b))), results)
+}
+fn both_results() → List<Typed> { [Typed(11, WordKind), Typed(21, WordKind)] }
+theorem two_windows(): pair_block(simple().old(), second(11).old(), both_results()).patched([mask_polarity]) =
+    pair_block(simple().new(), second(11).new(), both_results()) { refl }
+theorem adjacent_windows(): block(simple().old() ++ second(0).old()).patched([mask_polarity]) =
+    block(simple().new() ++ second(0).new()) { refl }
+theorem later_reads_scratch(): pair_block(simple().old(), second(4).old(), both_results()).patched([mask_polarity]) =
+    pair_block(simple().old(), second(4).new(), both_results()) { refl }
+theorem earlier_survives(): pair_block(simple().old(), second(11).old(), [Typed(14, WordKind)]).patched([mask_polarity]) =
+    pair_block(simple().new(), second(11).old(), [Typed(14, WordKind)]) { refl }
+
+fn empty_pass() → WordPass { WordPass(λ _ => Some(WordPatch([], [], [], [], λ _ _ _ _ _ => trivial))) }
+theorem empty_cannot_mask_real_pass(): block(simple().old()).patched([empty_pass(), mask_polarity]) =
+    block(simple().new()) { refl }
+theorem empty_only(): block(simple().old()).try_words([empty_pass()]) = None { refl }
+
+// More than two windows, with independently scheduled gaps in the
+// first and last. An unobserved intermediate output may feed the next.
+fn third() → MaskUse { MaskUse(21, 1, 2, 23, 24, 25, 26, 27, 28, 29, 30, 31) }
+fn three(ns: List<Node>) → Routine {
+    Routine([], Leaf(computes(ns)), [Typed(31, WordKind), Typed(32, WordKind), Typed(33, WordKind)])
+}
+theorem three_windows(): three(interleave(simple().old(), 6, [Move(64, 32, 1)]) ++
+    (second(11).old() ++ interleave(third().old(), 2, [Move(64, 33, 2)]))).patched([mask_polarity]) =
+    three(simple().new() ++ ([Move(64, 32, 1)] ++ (second(11).new() ++ (third().new() ++ [Move(64, 33, 2)])))) { refl }
+
+// Consuming two otherwise unused operands before the mask keeps only
+// their sum live across it. A single move gives no such benefit.
+fn independent_sum() → Node { Add(64, 14, 12, 13) }
+theorem lower_peak_early(): observed(interleave(simple().old(), 6, [independent_sum()])).patched([mask_polarity]) =
+    observed(Cons(independent_sum(), simple().new())) { refl }
+theorem peak_late(): word_pressure(simple().new() ++ [independent_sum()], WordPressure([8, 11, 14], 3)).peak = 6 { refl }
+theorem peak_early(): word_pressure(Cons(independent_sum(), simple().new()), WordPressure([8, 11, 14], 3)).peak = 5 { refl }
+theorem tie_stays_late(): observed(interleave(simple().old(), 6, [Move(64, 14, 13)])).patched([mask_polarity]) =
+    observed(simple().new() ++ [Move(64, 14, 13)]) { refl }
+
+// A skipped use of an earlier *output* is legal after the replacement,
+// but must not move before its definition even if the cost model prefers it.
+fn reads_plus() → Node { Add(64, 14, 8, 13) }
+theorem cannot_advance(): can_advance([reads_plus()], simple().new()) = False { refl }
+theorem stays_after_plus(): observed(interleave(simple().old(), 6, [reads_plus()])).patched([mask_polarity]) =
+    observed(simple().new() ++ [reads_plus()]) { refl }
+
+// A pass that proposes the wrong site still has a name. Only a
+// detailed report describes a failed proposal, including the reason.
+theorem explain_budget(): word_site(too_many(), [off_target], ["probe"], 0, 2, True).rejected =
+    text("  word  probe  at ") ++ number(2) ++ line("  rejected: skip budget exhausted") { refl }
+theorem quiet_budget(): word_site(too_many(), [off_target], ["probe"], 0, 2, False).rejected = [] { refl }
+theorem explain_dependency(): selection_reason(computes(interleave(simple().old(), 3, [Const(64, 11, 7)])),
+    simple().old(), word_skip_budget) = "dependency prevents delaying instruction" { refl }
+theorem explain_division(): selection_reason(computes(interleave(simple().old(), 3, [Apply(UDiv, 64, 13, 0, 1)])),
+    simple().old(), word_skip_budget) = "cannot cross effect or partial computation" { refl }
+
+// Only the second window survives the retry. Naming both as applied
+// would count a proposal that the checked program never used.
+theorem explain_retry(): pair_block(simple().old(), second(4).old(), both_results()).word_lines(
+    Registry([], [mask_polarity], PassNames([], ["probe"]), Tables::of([], []), True)) =
+    text("  word  probe  at ") ++ number(0) ++ text("  rejected: live scratch t") ++ number(4) ++ [10] ++
+    text("  word  probe  at ") ++ number(10) ++ text("  applied  ") ++ number(9) ++ text(" -> ") ++ number(7) ++ line(" nodes") { refl }

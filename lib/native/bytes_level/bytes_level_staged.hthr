@@ -31,12 +31,14 @@ import bytes_level;
 import bytes_level_lower;
 import bytes_level_scope;
 import bytes_level_frame;
+import bytes_level_fill;
 import bytes_level_routines;
 import bytes_level_start;
 import function_ir;
 import function_ir_lower;
 import function_ir_lower_structured;
 import function_ir_lower_calls;
+import x86_64;
 import x86_64_asm;
 import x86_64_asm_runs;
 import bool;
@@ -132,14 +134,23 @@ theorem routines_valid_cons_of(signatures: Nat → Option<Signature>, r: Routine
 // A routine's body a `Seq` part at a time
 
 // A routine's code from its body's: `Routine::emit_body_by` is the body's
-// emission from the empty frame map, then the routine's close.
+// emission from the empty frame map, then instruction selection and
+// the routine's close. A split certificate checks the same selection
+// as a single whole-body reduction.
+fn Routine::close_framed(self r: Routine, asked, saves, spare: Nat, opened: Prog, file: File, body: FEmitted) → Option<Emitted> {
+    match lower_fill(r.whole(spare), spare, file, opened, Some(body.emitted)) {
+        None => None,
+        Some(b) => r.closing(asked, saves, spare, b),
+    }
+}
+
 theorem Routine::emit_body_by_of(self r: Routine, g: CallGuards, asked, saves: Nat, short: List<Nat>, prog: Prog, k, bound, spare: Nat, file: File,
     placement: List<Place>, names: Nat, body: FEmitted,
     framed: r.whole(spare).emit_by(g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
         [], placement, names) = Some(body),
-    out: Option<Emitted>, closed: r.closing(asked, saves, spare, body.emitted) = out):
+    out: Option<Emitted>, closed: r.close_framed(asked, saves, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file, body) = out):
     r.emit_body_by(g, asked, saves, short, prog, k, bound, spare, file, placement, names) = out {
-    j(sym(framed), λ o _ => (match fe_emitted(o) as λ _ => Option<Emitted> {
+    j(sym(framed), λ o _ => (match lower_fill(r.whole(spare), spare, file, function_opened(prog, k, r.loads(), r.slots(asked), saves), fe_emitted(o)) as λ _ => Option<Emitted> {
         None => None,
         Some(b) => r.closing(asked, saves, spare, b),
     }) = out, closed)
@@ -274,7 +285,9 @@ theorem emit_loop_by_of(pass_of: Prog → File → List<Place> → PassEnds → 
 // pass the body's emission at the pass's ends (`Body::emit_in`).
 theorem Body::emit_by_loop_of(inputs, parameters: List<Typed>, inner: Body, outputs: List<Typed>, g: CallGuards, saves, slots: Nat, short: List<Nat>,
     bound, spare: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, placement: List<Place>, names: Nat, moved: Moved,
-    moves: frame_moves(saves, slots, prog, file, frame, placement) = Some(moved), taken: LoopTaken,
+    moves: frame_moves(saves, slots, prog, file, frame, placement) = Some(moved),
+    ordinary: rotated_loop(saves, frame_room(moved.frame, slots), moved.prog, moved.file, inputs, parameters, inner, outputs, moved.placement, names, short) = None,
+    taken: LoopTaken,
     took: state_registers(moved.placement, typed_ids(parameters).len()) = Some(taken), outs: LoopTaken,
     outed: state_registers(taken.rest, typed_ids(outputs).len()) = Some(outs), entry: PlainEntry,
     entered: moved.file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) = Some(entry), pass: FEmitted,
@@ -284,14 +297,18 @@ theorem Body::emit_by_loop_of(inputs, parameters: List<Typed>, inner: Body, outp
     Body::Loop(inputs, parameters, inner, outputs).emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)
         = Some(FEmitted(Emitted(At(pass.emitted.prog, names + 3, Block([])), out, pass.emitted.placement, pass.emitted.names), moved.frame)) {
     let target = Some(FEmitted(Emitted(At(pass.emitted.prog, names + 3, Block([])), out, pass.emitted.placement, pass.emitted.names), moved.frame));
-    let loop_of = λ (m: Moved) => framed_as(emit_loop_by(λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) =>
+    let loop_of = λ (m: Moved) => framed_as(choose_loop(λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) =>
         fe_emitted(inner.emit_in(g, saves, frame_room(m.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e))),
-        saves, m.prog, m.file, inputs, parameters, outputs, m.placement, names, short), m.frame);
+        frame_room(m.frame, slots), inner, saves, m.prog, m.file, inputs, parameters, outputs, m.placement, names, short), m.frame);
     let pass_of = λ (p: Prog) (f: File) (pl: List<Place>) (e: PassEnds) =>
         fe_emitted(inner.emit_in(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4, Some(e)));
     let here: (loop_of(moved) = target) = cong_fn(λ (o: Option<Emitted>) => framed_as(o, moved.frame),
-        emit_loop_by_of(pass_of, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short, taken, took, outs, outed,
-            entry, entered, pass.emitted, cong_fn(fe_emitted, passed), out, opened));
+        j(sym(ordinary), λ pick _ => (match pick as λ _ => Option<Emitted> {
+            Some(r) => Some(r.emitted()),
+            None => emit_loop_by(pass_of, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short),
+        }) = Some(Emitted(At(pass.emitted.prog, names + 3, Block([])), out, pass.emitted.placement, pass.emitted.names)),
+            emit_loop_by_of(pass_of, saves, moved.prog, moved.file, inputs, parameters, outputs, moved.placement, names, short, taken, took, outs, outed,
+                entry, entered, pass.emitted, cong_fn(fe_emitted, passed), out, opened)));
     j(sym(moves), λ o _ => (match o as λ _ => Option<FEmitted> { None => None, Some(m) => loop_of(m) }) = target, here)
 }
 
@@ -380,17 +397,6 @@ theorem Program::lower_started_of_lower(self p: Program, placement: List<Place>,
 // the tool writes it as a literal (after a 1; a 0 where the emission
 // fails), and a part the walk cannot take is spelled 9.
 
-// Instructions in a body, a branch or loop counting one more.
-fn Body::size(self body: Body) → Nat {
-    match body {
-        Leaf(instrs) => instrs.len(),
-        Seq(first, rest) => first.size() + rest.size(),
-        Branch(_, yes, no) => 1 + (yes.size() + no.size()),
-        Loop(_, _, inner, _) => 1 + inner.size(),
-        _ => 1,
-    }
-}
-
 fn Prog::items(self prog: Prog) → Nat { match prog { Start => 0, At(before, _, _) => 1 + before.items() } }
 
 fn held_spelled(slot: Option<Held>) → List<Nat> {
@@ -405,6 +411,8 @@ fn Known::spelled(self known: Known) → List<Nat> {
         Constant(id, value) => [0, id, value],
         Compared(id, op, left, right) => [1, id, match op { Below => 0, Less => 1, Same => 2 }, left, right],
         Truth(id) => [2, id],
+        SumOf(id, base, amount) => [6, id, base, amount],
+        Scaled(id, source, scale) => [5, id, source, scale.shift()],
         Falsity(id) => [3, id],
         Offset(id, base, value) => [4, id, base, value],
     }
@@ -462,7 +470,10 @@ fn Body::staged_in(self body: Body, g: CallGuards, saves, slots: Nat, short: Lis
                         mid.emitted.names, ends, limit)),
             },
             Leaf(instrs) => match ends {
-                None => staged_leaf(instrs.len(), instrs, saves, slots, prog, file, frame, placement, names, limit),
+                None => match selected_update(instrs, file, placement).is_some() {
+                    True => whole,
+                    False => staged_leaf(instrs.len(), instrs, saves, slots, prog, file, frame, placement, names, limit),
+                },
                 Some(_) => whole,
             },
             Branch(condition, yes, no) => match frame_moves(saves, slots, prog, file, frame, placement) {
@@ -498,16 +509,20 @@ fn Body::staged_in(self body: Body, g: CallGuards, saves, slots: Nat, short: Lis
                 Some(_) => whole,
                 None => match frame_moves(saves, slots, prog, file, frame, placement) {
                     None => [9],
-                    Some(moved) => match state_registers(moved.placement, typed_ids(parameters).len()) {
-                        None => [9],
-                        Some(taken) => match state_registers(taken.rest, typed_ids(outputs).len()) {
+                    Some(moved) => match rotated_loop(saves, frame_room(moved.frame, slots), moved.prog, moved.file, inputs, parameters, inner,
+                        outputs, moved.placement, names, short) {
+                        Some(_) => whole,
+                        None => match state_registers(moved.placement, typed_ids(parameters).len()) {
                             None => [9],
-                            Some(outs) => match moved.file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
+                            Some(taken) => match state_registers(taken.rest, typed_ids(outputs).len()) {
                                 None => [9],
-                                Some(entry) => Cons(4, inner.staged_in(g, saves, frame_room(moved.frame, slots), short, bound, spare,
-                                    plain_head(moved.prog, entry.code, names), entry.head, [], outs.rest, names + 4,
-                                    Some(PassEnds(taken.registers, outs.registers, names + 1, names + 3, True)), limit)
-                                    ++ fspelled(body.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names))),
+                                Some(outs) => match moved.file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
+                                    None => [9],
+                                    Some(entry) => Cons(4, inner.staged_in(g, saves, frame_room(moved.frame, slots), short, bound, spare,
+                                        plain_head(moved.prog, entry.code, names), entry.head, [], outs.rest, names + 4,
+                                        Some(PassEnds(taken.registers, outs.registers, names + 1, names + 3, True)), limit)
+                                        ++ fspelled(body.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names))),
+                                },
                             },
                         },
                     },

@@ -48,7 +48,11 @@ fn hthr_files(dir: &Path, out: &mut Vec<PathBuf>) {
 /// `common` (a list marked `as-loaded`).
 fn closure(lib: &Path, files: &[PathBuf], roots: &[&str], minus: &[&str], common: bool) -> Vec<(String, PathBuf)> {
     let path_of = |name: &str| -> PathBuf {
-        let hits: Vec<&PathBuf> = files.iter().filter(|p| p.file_stem().is_some_and(|s| s == name)).collect();
+        let want = heather_elab::canonical_module_name(name);
+        let hits: Vec<&PathBuf> = files
+            .iter()
+            .filter(|p| loader::module_name(p).ok().as_deref() == Some(want.as_str()))
+            .collect();
         assert_eq!(hits.len(), 1, "module `{name}` names {} files under lib/", hits.len());
         hits[0].clone()
     };
@@ -58,7 +62,20 @@ fn closure(lib: &Path, files: &[PathBuf], roots: &[&str], minus: &[&str], common
         }
         let paths: Vec<PathBuf> = names.iter().map(|n| path_of(n)).collect();
         let refs: Vec<&Path> = paths.iter().map(|p| p.as_path()).collect();
-        loader::load_many(&refs, &[lib.to_path_buf()]).unwrap_or_else(|e| panic!("{}", e.msg))
+        match loader::load_graph(&refs, &[lib.to_path_buf()]) {
+            Ok(graph) => graph.modules,
+            Err(e) if e.code() == "load/import-cycle" => {
+                let cyclic = loader::load_cyclic_graph(&refs, &[lib.to_path_buf()])
+                    .unwrap_or_else(|ce| panic!("{}", ce.msg));
+                cyclic
+                    .sccs
+                    .into_iter()
+                    .flatten()
+                    .map(|idx| cyclic.graph.modules[idx].clone())
+                    .collect()
+            }
+            Err(e) => panic!("{}", e.msg),
+        }
     };
     let skip: Vec<String> = load(minus).into_iter().map(|m| m.name).collect();
     load(roots)
@@ -152,7 +169,7 @@ fn the_import_lines_are_every_sources_imports() {
     for dir in ["lib", "examples", "docs/showcase"] {
         hthr_files(&root.join(dir), &mut files);
     }
-    let spell = |i: &heather_syntax::ImportItem| format!("{:?}", (i.reexport, &i.module, i.module_span, &i.listed, i.tactic, i.span));
+    let spell = |i: &heather_syntax::ImportItem| format!("{:?}", (i.reexport, &i.module, i.module_span, &i.alias, &i.listed, i.tactic, i.span));
     let (mut parsed, mut imports) = (0, 0);
     for file in &files {
         let src = std::fs::read_to_string(file).unwrap();
@@ -173,4 +190,94 @@ fn the_import_lines_are_every_sources_imports() {
     // The control: the walk found the tree, and the tree imports.
     assert!(parsed * 10 >= files.len() * 9 && parsed > 100, "{parsed} of {} sources parse", files.len());
     assert!(imports > parsed, "{imports} imports over {parsed} sources");
+}
+
+/// Cyclic closures (`real_fn` ↔ `closed_interval` ↔ `sequence` ↔ `supremum`)
+/// fall back from `load_graph` (`load/import-cycle`) to `load_cyclic_graph`
+/// and produce the exact same SCC-topological order as `scripts/lib-closures`.
+#[test]
+fn cyclic_closure_matches_lib_closures_script() {
+    let root = showcase::repo_root();
+    let lib = root.join("lib");
+    let mut lib_files = Vec::new();
+    hthr_files(&lib, &mut lib_files);
+
+    let real_fn = lib.join("std/analysis/real/real_fn.hthr");
+    let err = loader::load_graph(&[real_fn.as_path()], &[lib.clone()])
+        .err()
+        .expect("real_fn is part of a cyclic SCC");
+    assert_eq!(err.code(), "load/import-cycle", "unexpected load error: {}", err.msg);
+
+    let cyclic = loader::load_cyclic_graph(&[real_fn.as_path()], &[lib.clone()])
+        .unwrap_or_else(|e| panic!("{}", e.msg));
+    assert!(cyclic.has_cycles(), "expected cyclic SCC for real_fn");
+    let has_analysis_scc = cyclic.sccs.iter().any(|scc| {
+        let names: Vec<&str> = scc.iter().map(|&i| cyclic.graph.modules[i].name.as_str()).collect();
+        names.contains(&"real_fn") && names.contains(&"closed_interval")
+    });
+    assert!(has_analysis_scc, "expected real_fn and closed_interval in the same SCC");
+
+    let run_script = |args: &[&str]| -> String {
+        let out = std::process::Command::new(root.join("scripts/lib-closures"))
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .expect("run scripts/lib-closures");
+        assert!(
+            out.status.success(),
+            "scripts/lib-closures {:?} failed:\n{}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).expect("utf8").trim().to_string()
+    };
+
+    // Full closure of `real_fn` matches `--show real_fn`.
+    let loader_names: Vec<String> = closure(&lib, &lib_files, &["real_fn"], &[], false)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    let script_names: Vec<String> = run_script(&["--show", "real_fn"])
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(loader_names, script_names, "real_fn closure order must match scripts/lib-closures");
+
+    // Difference closure (`minus`) also matches.
+    let loader_diff: Vec<String> = closure(&lib, &lib_files, &["real_fn"], &["big_operator"], false)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    let script_diff: Vec<String> = run_script(&["--show", "real_fn", "minus", "big_operator"])
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(loader_diff, script_diff, "real_fn minus big_operator must match scripts/lib-closures");
+
+    // `--files` (with common prelude) matches `as-loaded` loader closure.
+    let loader_files: Vec<PathBuf> = closure(&lib, &lib_files, &["real_fn"], &[], true)
+        .into_iter()
+        .map(|(_, p)| p.canonicalize().unwrap())
+        .collect();
+    let script_files: Vec<PathBuf> = run_script(&["--files", "real_fn"])
+        .lines()
+        .map(|rel| root.join(rel).canonicalize().unwrap())
+        .collect();
+    assert_eq!(loader_files, script_files, "real_fn --files must match loader as-loaded closure");
+
+    // Second cyclic stdlib SCC (`frame` ↔ `nucleus`) also agrees end-to-end.
+    let loader_frame: Vec<String> = closure(&lib, &lib_files, &["frame"], &[], false)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    let script_frame: Vec<String> = run_script(&["--show", "frame"])
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(loader_frame, script_frame, "frame cyclic closure must match scripts/lib-closures");
+    assert_eq!(
+        &loader_frame[loader_frame.len() - 2..],
+        &["frame", "nucleus"],
+        "expected canonical SCC order [frame, nucleus] at tail"
+    );
 }

@@ -1,0 +1,4168 @@
+// Generic Verified Weight-Balanced Binary Search Tree (`WBMap<K, V>` & `WBSet<K>`)
+// (Adams 1993; Hirai & Yamamoto 2011 safe parameters delta = 3, gamma = 2
+// over subtree weight `w(t) = size(t) + 1`).
+
+import logic;
+import bool;
+import nat;
+import int;
+import omega;
+import option;
+import pair;
+import list;
+import bitvec;
+import bitvec_nat;
+import when;
+import world;
+import solver_laws;
+import dec_set;
+import view;
+import collection_api::{HasKey, Lookup, Emptiness, HasEmpty, Clear, Len, MapSet, MapRemove, Map, OrderedMap};
+
+// ===========================================================================
+// 1. Generic Decidable Total Order (`OrdKey<K>`)
+
+inductive Cmp {
+    CmpLt,
+    CmpEq,
+    CmpGt,
+}
+
+fn CmpSpec<K>(Lt: K → K → Type, a, b: K, c: Cmp) → Type {
+    match c {
+        CmpLt => Lt(a, b),
+        CmpEq => a = b,
+        CmpGt => Lt(b, a),
+    }
+}
+
+class OrdKey<K> {
+    cmp: K → K → Cmp,
+    Lt: K → K → Type,
+    Le: K → K → Type,
+    cmp_spec: (a, b: K) → CmpSpec(Lt, a, b, cmp(a, b)),
+    lt_trans: (a, b, c: K) → Lt(a, b) → Lt(b, c) → Lt(a, c),
+    lt_irrefl: (a: K) → ¬Lt(a, a),
+    lt_le: (a, b: K) → Lt(a, b) → Le(a, b),
+    le_refl: (a: K) → Le(a, a),
+}
+
+theorem OrdKey::cmp_lt<K>(self ord: OrdKey<K>, a, b: K, h: ord.cmp(a, b) = CmpLt): ord.Lt(a, b) {
+    let s = ord.cmp_spec(a, b);
+    j(h, λ c _ => CmpSpec(ord.Lt, a, b, c), s)
+}
+
+theorem OrdKey::cmp_eq<K>(self ord: OrdKey<K>, a, b: K, h: ord.cmp(a, b) = CmpEq): a = b {
+    let s = ord.cmp_spec(a, b);
+    j(h, λ c _ => CmpSpec(ord.Lt, a, b, c), s)
+}
+
+theorem OrdKey::cmp_gt<K>(self ord: OrdKey<K>, a, b: K, h: ord.cmp(a, b) = CmpGt): ord.Lt(b, a) {
+    let s = ord.cmp_spec(a, b);
+    j(h, λ c _ => CmpSpec(ord.Lt, a, b, c), s)
+}
+
+theorem OrdKey::lt_ne<K>(self ord: OrdKey<K>, a, b: K, h: ord.Lt(a, b)): a ≠ b {
+    λ eq => ord.lt_irrefl(a, j(sym(eq), λ x _ => ord.Lt(a, x), h))
+}
+
+theorem OrdKey::lt_asym<K>(self ord: OrdKey<K>, a, b: K, h1: ord.Lt(a, b), h2: ord.Lt(b, a)): False {
+    ord.lt_irrefl(a, ord.lt_trans(a, b, a, h1, h2))
+}
+
+theorem OrdKey::cmp_self<K>(self ord: OrdKey<K>, a: K): ord.cmp(a, a) = CmpEq {
+    match c: ord.cmp(a, a) {
+        CmpLt => false_elim(ord.lt_irrefl(a, ord.cmp_lt(a, a, c))),
+        CmpEq => refl,
+        CmpGt => false_elim(ord.lt_irrefl(a, ord.cmp_gt(a, a, c))),
+    }
+}
+
+theorem OrdKey::cmp_of_lt<K>(self ord: OrdKey<K>, a, b: K, h: ord.Lt(a, b)): ord.cmp(a, b) = CmpLt {
+    match c: ord.cmp(a, b) {
+        CmpLt => refl,
+        CmpEq => false_elim(ord.lt_ne(a, b, h, ord.cmp_eq(a, b, c))),
+        CmpGt => false_elim(ord.lt_asym(a, b, h, ord.cmp_gt(a, b, c))),
+    }
+}
+
+theorem OrdKey::cmp_of_gt<K>(self ord: OrdKey<K>, a, b: K, h: ord.Lt(b, a)): ord.cmp(a, b) = CmpGt {
+    match c: ord.cmp(a, b) {
+        CmpLt => false_elim(ord.lt_asym(b, a, h, ord.cmp_lt(a, b, c))),
+        CmpEq => false_elim(ord.lt_ne(b, a, h, sym(ord.cmp_eq(a, b, c)))),
+        CmpGt => refl,
+    }
+}
+
+fn OrdKey::lt_dec<K>(self ord: OrdKey<K>, a, b: K) → ord.Lt(a, b) ∨ ¬ord.Lt(a, b) {
+    match c: ord.cmp(a, b) {
+        CmpLt => Inl(ord.cmp_lt(a, b, c)),
+        CmpEq => Inr(λ lt => ord.lt_ne(a, b, lt, ord.cmp_eq(a, b, c))),
+        CmpGt => Inr(λ lt => ord.lt_asym(a, b, lt, ord.cmp_gt(a, b, c))),
+    }
+}
+
+fn OrdKey::eq_dec<K>(self ord: OrdKey<K>, a, b: K) → a = b ∨ a ≠ b {
+    match c: ord.cmp(a, b) {
+        CmpLt => Inr(ord.lt_ne(a, b, ord.cmp_lt(a, b, c))),
+        CmpEq => Inl(ord.cmp_eq(a, b, c)),
+        CmpGt => Inr(λ eq => ord.lt_ne(b, a, ord.cmp_gt(a, b, c), sym(eq))),
+    }
+}
+
+theorem OrdKey::le_of_eq<K>(self ord: OrdKey<K>, a, b: K, eq: a = b): ord.Le(a, b) {
+    j(eq, λ x _ => ord.Le(a, x), ord.le_refl(a))
+}
+
+// --- `OrdKey<Nat>` ---
+
+fn nat_cmp(a, b: Nat) → Cmp {
+    if a.leb(b) {
+        if b.leb(a) { CmpEq } else { CmpLt }
+    } else {
+        CmpGt
+    }
+}
+
+theorem nat_cmp_spec(a, b: Nat): CmpSpec(Nat::Lt, a, b, nat_cmp(a, b)) {
+    match h1: a.leb(b) {
+        True => {
+            let le1: (a <= b) = a.le_of_leb(b, h1);
+            match h2: b.leb(a) {
+                True => a.le_antisym(b, le1, b.le_of_leb(a, h2)),
+                False => {
+                    let nle: ¬(b <= a) = b.not_le_of_leb(a, h2);
+                    Nat::lt_of_not_le(a, b, nle)
+                },
+            }
+        },
+        False => {
+            let nle: ¬(a <= b) = a.not_le_of_leb(b, h1);
+            Nat::lt_of_not_le(b, a, nle)
+        },
+    }
+}
+
+instance OrdKey<Nat> {
+    cmp := nat_cmp,
+    Lt := Nat::Lt,
+    Le := Nat::Le,
+    cmp_spec := nat_cmp_spec,
+    lt_trans := Nat::lt_trans,
+    lt_irrefl := Nat::lt_irrefl,
+    lt_le := Nat::le_of_lt,
+    le_refl := Nat::le_refl,
+}
+
+// --- `OrdKey<BitVec(n)>` (includes `u64 = BitVec(64)`) ---
+
+fn bitvec_cmp_n(n: Nat, a, b: BitVec(n)) → Cmp {
+    if a.unsigned_lt_bit(b) {
+        CmpLt
+    } else if b.unsigned_lt_bit(a) {
+        CmpGt
+    } else {
+        CmpEq
+    }
+}
+
+theorem bitvec_cmp_spec(n: Nat, a, b: BitVec(n)):
+    CmpSpec(λ (x: BitVec(n)) (y: BitVec(n)) => x.toNat() < y.toNat(), a, b, bitvec_cmp_n(n, a, b)) {
+    match h1: a.unsigned_lt_bit(b) {
+        True => BitVec::lt_of_unsigned_lt_bit(a, b, h1),
+        False => {
+            let ge1: (b.toNat() <= a.toNat()) = BitVec::ge_of_unsigned_lt_bit_false(a, b, h1);
+            match h2: b.unsigned_lt_bit(a) {
+                True => BitVec::lt_of_unsigned_lt_bit(b, a, h2),
+                False => {
+                    let ge2: (a.toNat() <= b.toNat()) = BitVec::ge_of_unsigned_lt_bit_false(b, a, h2);
+                    BitVec::toNat_inj(n, a.toNat().le_antisym(b.toNat(), ge2, ge1))
+                },
+            }
+        },
+    }
+}
+
+instance(n: Nat) OrdKey<BitVec(n)> {
+    cmp := bitvec_cmp_n(n),
+    Lt := λ a b => a.toNat() < b.toNat(),
+    Le := λ a b => a.toNat() <= b.toNat(),
+    cmp_spec := λ a b => bitvec_cmp_spec(n, a, b),
+    lt_trans := λ a b c h1 h2 => Nat::lt_trans(a.toNat(), b.toNat(), c.toNat(), h1, h2),
+    lt_irrefl := λ a => Nat::lt_irrefl(a.toNat()),
+    lt_le := λ a b h => Nat::le_of_lt(a.toNat(), b.toNat(), h),
+    le_refl := λ a => Nat::le_refl(a.toNat()),
+}
+
+// --- `OrdKey<Int>` ---
+
+fn int_cmp(a, b: Int) → Cmp {
+    if a.leb(b) {
+        if b.leb(a) { CmpEq } else { CmpLt }
+    } else {
+        CmpGt
+    }
+}
+
+theorem int_cmp_spec(a, b: Int): CmpSpec(Int::Lt, a, b, int_cmp(a, b)) {
+    match h1: a.leb(b) {
+        True => {
+            let le1: (a <= b) = a.le_of_leb(b, h1);
+            match h2: b.leb(a) {
+                True => a.le_antisym(b, le1, b.le_of_leb(a, h2)),
+                False => Int::lt_of_not_le(a, b, b.not_le_of_leb(a, h2)),
+            }
+        },
+        False => Int::lt_of_not_le(b, a, a.not_le_of_leb(b, h1)),
+    }
+}
+
+instance OrdKey<Int> {
+    cmp := int_cmp,
+    Lt := Int::Lt,
+    Le := Int::Le,
+    cmp_spec := int_cmp_spec,
+    lt_trans := Int::lt_trans,
+    lt_irrefl := Int::lt_irrefl,
+    lt_le := Int::le_of_lt,
+    le_refl := Int::le_refl,
+}
+
+fn ord_key_of<K>(O: OrdKey<K> := infer) → OrdKey<K> { O }
+
+// ===========================================================================
+// 2. Weight-Balanced BST (`WBTree<K, V>`) & Invariants
+
+inductive WBTree<K, V> {
+    WBEmpty,
+    WBNode(sz: Nat, key: K, val: V, left: WBTree<K, V>, right: WBTree<K, V>),
+}
+
+fn wb_size<K, V>(t: WBTree<K, V>) → Nat {
+    match t {
+        WBEmpty => 0,
+        WBNode(sz, _, _, _, _) => sz,
+    }
+}
+
+fn wb_weight<K, V>(t: WBTree<K, V>) → Nat {
+    wb_size(t) + 1
+}
+
+fn WBTree::count<K, V>(self t: WBTree<K, V>) → Nat {
+    match t {
+        WBEmpty => 0,
+        WBNode(_, _, _, l, r) => l.count() + r.count() + 1,
+    }
+}
+
+fn wb_node<K, V>(k: K, v: V, l, r: WBTree<K, V>) → WBTree<K, V> {
+    WBNode(wb_size(l) + wb_size(r) + 1, k, v, l, r)
+}
+
+fn AllLt<K, V>(ord: OrdKey<K>, bound: K, t: WBTree<K, V>) → Type {
+    match t {
+        WBEmpty => True,
+        WBNode(_, k, _, l, r) => ord.Lt(k, bound) ∧ AllLt(ord, bound, l) ∧ AllLt(ord, bound, r),
+    }
+}
+
+fn AllGt<K, V>(ord: OrdKey<K>, bound: K, t: WBTree<K, V>) → Type {
+    match t {
+        WBEmpty => True,
+        WBNode(_, k, _, l, r) => ord.Lt(bound, k) ∧ AllGt(ord, bound, l) ∧ AllGt(ord, bound, r),
+    }
+}
+
+// Hirai–Yamamoto safe parameters: delta = 3, gamma = 2 over weight `w(t) = size(t) + 1`.
+fn Balanced<K, V>(l, r: WBTree<K, V>) → Type {
+    wb_weight(l) <= 3 * wb_weight(r) ∧ wb_weight(r) <= 3 * wb_weight(l)
+}
+
+fn WBValid<K, V>(ord: OrdKey<K>, t: WBTree<K, V>) → Type {
+    match t {
+        WBEmpty => True,
+        WBNode(sz, k, _, l, r) =>
+            sz = wb_size(l) + wb_size(r) + 1 ∧
+            Balanced(l, r) ∧
+            AllLt(ord, k, l) ∧
+            AllGt(ord, k, r) ∧
+            WBValid(ord, l) ∧
+            WBValid(ord, r),
+    }
+}
+
+theorem wb_size_eq_count<K, V>(ord: OrdKey<K>, t: WBTree<K, V>):
+    WBValid(ord, t) → wb_size(t) = t.count() {
+    match t {
+        WBEmpty => λ _ => refl,
+        WBNode(_, _, _, l, r) => λ hv => {
+            let ⟨hsz, _, _, _, vl, vr⟩ = hv;
+            let el = wb_size_eq_count(ord, l, vl);
+            let er = wb_size_eq_count(ord, r, vr);
+            rewrite hsz, el, er;
+            refl
+        },
+    }
+}
+
+theorem wb_size_zero_eq_empty<K, V>(ord: OrdKey<K>, t: WBTree<K, V>, hv: WBValid(ord, t), hz: wb_size(t) = 0):
+    t = WBEmpty {
+    match t as λ u => WBValid(ord, u) → wb_size(u) = 0 → u = WBEmpty {
+        WBEmpty => λ _ _ => refl,
+        WBNode(sz, _, _, l, r) => λ hvu hzu => {
+            let ⟨hsz, _, _, _, _, _⟩ = hvu;
+            let hzu0: (sz = 0) = hzu;
+            let ff: False = omega(hsz, hzu0);
+            false_elim(ff)
+        },
+    }(hv, hz)
+}
+
+theorem all_lt_weaken<K, V>(ord: OrdKey<K>, a, b: K, t: WBTree<K, V>, lt: ord.Lt(a, b)):
+    AllLt(ord, a, t) → AllLt(ord, b, t) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k, _, l, r) => λ h => {
+            let ⟨hk, hl, hr⟩ = h;
+            And(ord.lt_trans(k, a, b, hk, lt), And(all_lt_weaken(ord, a, b, l, lt, hl), all_lt_weaken(ord, a, b, r, lt, hr)))
+        },
+    }
+}
+
+theorem all_gt_weaken<K, V>(ord: OrdKey<K>, a, b: K, t: WBTree<K, V>, lt: ord.Lt(a, b)):
+    AllGt(ord, b, t) → AllGt(ord, a, t) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k, _, l, r) => λ h => {
+            let ⟨hk, hl, hr⟩ = h;
+            And(ord.lt_trans(a, b, k, lt, hk), And(all_gt_weaken(ord, a, b, l, lt, hl), all_gt_weaken(ord, a, b, r, lt, hr)))
+        },
+    }
+}
+
+// ===========================================================================
+// 3. BST Lookup & Exclusion Lemmas
+
+fn wb_lookup<K, V>(ord: OrdKey<K>, t: WBTree<K, V>, x: K) → Option<V> {
+    match t {
+        WBEmpty => None,
+        WBNode(_, k, v, l, r) => match ord.cmp(x, k) {
+            CmpLt => wb_lookup(ord, l, x),
+            CmpEq => Some(v),
+            CmpGt => wb_lookup(ord, r, x),
+        },
+    }
+}
+
+theorem wb_lookup_lt<K, V>(ord: OrdKey<K>, sz: Nat, k: K, v: V, l, r: WBTree<K, V>, x: K,
+    h: ord.cmp(x, k) = CmpLt):
+    wb_lookup(ord, WBNode(sz, k, v, l, r), x) = wb_lookup(ord, l, x) {
+    j(sym(h), λ c _ => (match c { CmpLt => wb_lookup(ord, l, x), CmpEq => Some(v), CmpGt => wb_lookup(ord, r, x) }) = wb_lookup(ord, l, x), refl)
+}
+
+theorem wb_lookup_eq<K, V>(ord: OrdKey<K>, sz: Nat, k: K, v: V, l, r: WBTree<K, V>, x: K,
+    h: ord.cmp(x, k) = CmpEq):
+    wb_lookup(ord, WBNode(sz, k, v, l, r), x) = Some(v) {
+    j(sym(h), λ c _ => (match c { CmpLt => wb_lookup(ord, l, x), CmpEq => Some(v), CmpGt => wb_lookup(ord, r, x) }) = Some(v), refl)
+}
+
+theorem wb_lookup_gt<K, V>(ord: OrdKey<K>, sz: Nat, k: K, v: V, l, r: WBTree<K, V>, x: K,
+    h: ord.cmp(x, k) = CmpGt):
+    wb_lookup(ord, WBNode(sz, k, v, l, r), x) = wb_lookup(ord, r, x) {
+    j(sym(h), λ c _ => (match c { CmpLt => wb_lookup(ord, l, x), CmpEq => Some(v), CmpGt => wb_lookup(ord, r, x) }) = wb_lookup(ord, r, x), refl)
+}
+
+theorem wb_lookup_none_of_all_lt<K, V>(ord: OrdKey<K>, bound: K, t: WBTree<K, V>, x: K, ge: ¬ord.Lt(x, bound)):
+    AllLt(ord, bound, t) → wb_lookup(ord, t, x) = None {
+    match t {
+        WBEmpty => λ _ => refl,
+        WBNode(_, k, _, l, r) => λ h => {
+            let ⟨hk, hl, hr⟩ = h;
+            match c: ord.cmp(x, k) {
+                CmpLt => wb_lookup_none_of_all_lt(ord, bound, l, x, ge, hl),
+                CmpEq => {
+                    let eq: (x = k) = ord.cmp_eq(x, k, c);
+                    false_elim(ge(j(sym(eq), λ q _ => ord.Lt(q, bound), hk)))
+                },
+                CmpGt => wb_lookup_none_of_all_lt(ord, bound, r, x, ge, hr),
+            }
+        },
+    }
+}
+
+theorem wb_lookup_none_of_all_gt<K, V>(ord: OrdKey<K>, bound: K, t: WBTree<K, V>, x: K, le: ¬ord.Lt(bound, x)):
+    AllGt(ord, bound, t) → wb_lookup(ord, t, x) = None {
+    match t {
+        WBEmpty => λ _ => refl,
+        WBNode(_, k, _, l, r) => λ h => {
+            let ⟨hk, hl, hr⟩ = h;
+            match c: ord.cmp(x, k) {
+                CmpLt => wb_lookup_none_of_all_gt(ord, bound, l, x, le, hl),
+                CmpEq => {
+                    let eq: (x = k) = ord.cmp_eq(x, k, c);
+                    false_elim(le(j(sym(eq), λ q _ => ord.Lt(bound, q), hk)))
+                },
+                CmpGt => wb_lookup_none_of_all_gt(ord, bound, r, x, le, hr),
+            }
+        },
+    }
+}
+
+theorem wb_lookup_some_all_lt<K, V>(ord: OrdKey<K>, bound: K, t: WBTree<K, V>, h: AllLt(ord, bound, t),
+    x: K, v: V, lk: wb_lookup(ord, t, x) = Some(v)):
+    ord.Lt(x, bound) {
+    match ord.lt_dec(x, bound) {
+        Inl(lt) => lt,
+        Inr(nlt) => absurd(trans(sym(lk), wb_lookup_none_of_all_lt(ord, bound, t, x, nlt, h))),
+    }
+}
+
+theorem wb_lookup_some_all_gt<K, V>(ord: OrdKey<K>, bound: K, t: WBTree<K, V>, h: AllGt(ord, bound, t),
+    x: K, v: V, lk: wb_lookup(ord, t, x) = Some(v)):
+    ord.Lt(bound, x) {
+    match ord.lt_dec(bound, x) {
+        Inl(lt) => lt,
+        Inr(nlt) => absurd(trans(sym(lk), wb_lookup_none_of_all_gt(ord, bound, t, x, nlt, h))),
+    }
+}
+
+// ===========================================================================
+// 4. Weight-Balanced Rotations (`balance_l` / `balance_r`)
+
+fn balance_l<K, V>(k: K, v: V, l, r: WBTree<K, V>) → WBTree<K, V> {
+    if wb_weight(l).leb(3 * wb_weight(r)) {
+        wb_node(k, v, l, r)
+    } else {
+        match l {
+            WBEmpty => wb_node(k, v, WBEmpty, r),
+            WBNode(_, lk, lv, ll, lr) =>
+                if (wb_weight(lr) + 1).leb(2 * wb_weight(ll)) {
+                    wb_node(lk, lv, ll, wb_node(k, v, lr, r))
+                } else {
+                    match lr {
+                        WBEmpty => wb_node(k, v, wb_node(lk, lv, ll, WBEmpty), r),
+                        WBNode(_, lrk, lrv, lrl, lrr) =>
+                            wb_node(lrk, lrv, wb_node(lk, lv, ll, lrl), wb_node(k, v, lrr, r)),
+                    }
+                },
+        }
+    }
+}
+
+fn balance_r<K, V>(k: K, v: V, l, r: WBTree<K, V>) → WBTree<K, V> {
+    if wb_weight(r).leb(3 * wb_weight(l)) {
+        wb_node(k, v, l, r)
+    } else {
+        match r {
+            WBEmpty => wb_node(k, v, l, WBEmpty),
+            WBNode(_, rk, rv, rl, rr) =>
+                if (wb_weight(rl) + 1).leb(2 * wb_weight(rr)) {
+                    wb_node(rk, rv, wb_node(k, v, l, rl), rr)
+                } else {
+                    match rl {
+                        WBEmpty => wb_node(k, v, l, wb_node(rk, rv, WBEmpty, rr)),
+                        WBNode(_, rlk, rlv, rll, rlr) =>
+                            wb_node(rlk, rlv, wb_node(k, v, l, rll), wb_node(rk, rv, rlr, rr)),
+                    }
+                },
+        }
+    }
+}
+
+// Lookup preservation for single right and single left rotations.
+theorem wb_lookup_single_r<K, V>(ord: OrdKey<K>, k: K, v: V, szl: Nat, lk: K, lv: V,
+    ll, lr, r: WBTree<K, V>, hlt: ord.Lt(lk, k), x: K):
+    wb_lookup(ord, wb_node(lk, lv, ll, wb_node(k, v, lr, r)), x) =
+    wb_lookup(ord, wb_node(k, v, WBNode(szl, lk, lv, ll, lr), r), x) {
+    let sz_top2 = szl + wb_size(r) + 1;
+    match c1: ord.cmp(x, lk) {
+        CmpLt => {
+            let x_lt_k = ord.lt_trans(x, lk, k, ord.cmp_lt(x, lk, c1), hlt);
+            let c2 = ord.cmp_of_lt(x, k, x_lt_k);
+            let rhs = trans(wb_lookup_lt(ord, sz_top2, k, v, WBNode(szl, lk, lv, ll, lr), r, x, c2),
+                            wb_lookup_lt(ord, szl, lk, lv, ll, lr, x, c1));
+            sym(rhs)
+        },
+        CmpEq => {
+            let eq = ord.cmp_eq(x, lk, c1);
+            let x_lt_k = j(sym(eq), λ q _ => ord.Lt(q, k), hlt);
+            let c2 = ord.cmp_of_lt(x, k, x_lt_k);
+            let rhs = trans(wb_lookup_lt(ord, sz_top2, k, v, WBNode(szl, lk, lv, ll, lr), r, x, c2),
+                            wb_lookup_eq(ord, szl, lk, lv, ll, lr, x, c1));
+            sym(rhs)
+        },
+        CmpGt => match ord.cmp(x, k) {
+            CmpLt => sym(wb_lookup_gt(ord, szl, lk, lv, ll, lr, x, c1)),
+            CmpEq => refl,
+            CmpGt => refl,
+        },
+    }
+}
+
+theorem wb_lookup_single_l<K, V>(ord: OrdKey<K>, k: K, v: V, szr: Nat, rk: K, rv: V,
+    l, rl, rr: WBTree<K, V>, hlt: ord.Lt(k, rk), x: K):
+    wb_lookup(ord, wb_node(rk, rv, wb_node(k, v, l, rl), rr), x) =
+    wb_lookup(ord, wb_node(k, v, l, WBNode(szr, rk, rv, rl, rr)), x) {
+    let sz_top2 = wb_size(l) + szr + 1;
+    match c1: ord.cmp(x, rk) {
+        CmpLt => match ord.cmp(x, k) {
+            CmpLt => refl,
+            CmpEq => refl,
+            CmpGt => sym(wb_lookup_lt(ord, szr, rk, rv, rl, rr, x, c1)),
+        },
+        CmpEq => {
+            let eq = ord.cmp_eq(x, rk, c1);
+            let k_lt_x = j(sym(eq), λ q _ => ord.Lt(k, q), hlt);
+            let c2 = ord.cmp_of_gt(x, k, k_lt_x);
+            let rhs = trans(wb_lookup_gt(ord, sz_top2, k, v, l, WBNode(szr, rk, rv, rl, rr), x, c2),
+                            wb_lookup_eq(ord, szr, rk, rv, rl, rr, x, c1));
+            sym(rhs)
+        },
+        CmpGt => {
+            let k_lt_x = ord.lt_trans(k, rk, x, hlt, ord.cmp_gt(x, rk, c1));
+            let c2 = ord.cmp_of_gt(x, k, k_lt_x);
+            let rhs = trans(wb_lookup_gt(ord, sz_top2, k, v, l, WBNode(szr, rk, rv, rl, rr), x, c2),
+                            wb_lookup_gt(ord, szr, rk, rv, rl, rr, x, c1));
+            sym(rhs)
+        },
+    }
+}
+
+theorem wb_lookup_double_r<K, V>(ord: OrdKey<K>, k: K, v: V, szl, szlr: Nat,
+    lk: K, lv: V, ll: WBTree<K, V>, lrk: K, lrv: V, lrl, lrr, r: WBTree<K, V>,
+    hlt1: ord.Lt(lk, lrk), hlt2: ord.Lt(lrk, k), x: K):
+    wb_lookup(ord, wb_node(lrk, lrv, wb_node(lk, lv, ll, lrl), wb_node(k, v, lrr, r)), x) =
+    wb_lookup(ord, wb_node(k, v, WBNode(szl, lk, lv, ll, WBNode(szlr, lrk, lrv, lrl, lrr)), r), x) {
+    let mid = wb_node(lrk, lrv, wb_node(lk, lv, ll, lrl), lrr);
+    let s1 = wb_lookup_single_r(ord, k, v, wb_size(mid),
+        lrk, lrv, wb_node(lk, lv, ll, lrl), lrr, r, hlt2, x);
+    let s2 = wb_lookup_single_l(ord, lk, lv, szlr, lrk, lrv, ll, lrl, lrr, hlt1, x);
+    let sz_m = wb_size(mid) + wb_size(r) + 1;
+    match c: ord.cmp(x, k) {
+        CmpLt => trans(s1, trans(wb_lookup_lt(ord, sz_m, k, v, mid, r, x, c), s2)),
+        CmpEq => trans(s1, wb_lookup_eq(ord, sz_m, k, v, mid, r, x, c)),
+        CmpGt => trans(s1, wb_lookup_gt(ord, sz_m, k, v, mid, r, x, c)),
+    }
+}
+
+theorem wb_lookup_double_l<K, V>(ord: OrdKey<K>, k: K, v: V, szr, szrl: Nat,
+    l: WBTree<K, V>, rk: K, rv: V, rlk: K, rlv: V, rll, rlr, rr: WBTree<K, V>,
+    hlt1: ord.Lt(k, rlk), hlt2: ord.Lt(rlk, rk), x: K):
+    wb_lookup(ord, wb_node(rlk, rlv, wb_node(k, v, l, rll), wb_node(rk, rv, rlr, rr)), x) =
+    wb_lookup(ord, wb_node(k, v, l, WBNode(szr, rk, rv, WBNode(szrl, rlk, rlv, rll, rlr), rr)), x) {
+    let mid = wb_node(rlk, rlv, rll, wb_node(rk, rv, rlr, rr));
+    let s1 = wb_lookup_single_l(ord, k, v, wb_size(mid),
+        rlk, rlv, l, rll, wb_node(rk, rv, rlr, rr), hlt1, x);
+    let s2 = wb_lookup_single_r(ord, rk, rv, szrl, rlk, rlv, rll, rlr, rr, hlt2, x);
+    let sz_m = wb_size(l) + wb_size(mid) + 1;
+    match c: ord.cmp(x, k) {
+        CmpLt => trans(s1, wb_lookup_lt(ord, sz_m, k, v, l, mid, x, c)),
+        CmpEq => trans(s1, wb_lookup_eq(ord, sz_m, k, v, l, mid, x, c)),
+        CmpGt => trans(s1, trans(wb_lookup_gt(ord, sz_m, k, v, l, mid, x, c), s2)),
+    }
+}
+
+theorem wb_size_balance_l<K, V>(ord: OrdKey<K>, k: K, v: V, l, r: WBTree<K, V>, vl: WBValid(ord, l)):
+    wb_size(balance_l(k, v, l, r)) = wb_size(l) + wb_size(r) + 1 {
+    match wb_weight(l).leb(3 * wb_weight(r)) {
+        True => refl,
+        False => match l as λ u => WBValid(ord, u) →
+            wb_size(match u {
+                WBEmpty => wb_node(k, v, WBEmpty, r),
+                WBNode(_, lk, lv, ll, lr) =>
+                    if (wb_weight(lr) + 1).leb(2 * wb_weight(ll)) {
+                        wb_node(lk, lv, ll, wb_node(k, v, lr, r))
+                    } else {
+                        match lr {
+                            WBEmpty => wb_node(k, v, wb_node(lk, lv, ll, WBEmpty), r),
+                            WBNode(_, lrk, lrv, lrl, lrr) =>
+                                wb_node(lrk, lrv, wb_node(lk, lv, ll, lrl), wb_node(k, v, lrr, r)),
+                        }
+                    },
+            }) = wb_size(u) + wb_size(r) + 1 {
+            WBEmpty => λ _ => refl,
+            WBNode(szl, lk, lv, ll, lr) => λ hvl => {
+                let ⟨hszl, _, _, _, _, vlr⟩ = hvl;
+                match (wb_weight(lr) + 1).leb(2 * wb_weight(ll)) {
+                    True => {
+                        let g: (wb_size(ll) + (wb_size(lr) + wb_size(r) + 1) + 1 = szl + wb_size(r) + 1) = omega(hszl);
+                        g
+                    },
+                    False => match lr as λ ulr => WBValid(ord, ulr) →
+                        szl = wb_size(ll) + wb_size(ulr) + 1 →
+                        wb_size(match ulr {
+                            WBEmpty => wb_node(k, v, wb_node(lk, lv, ll, WBEmpty), r),
+                            WBNode(_, lrk, lrv, lrl, lrr) =>
+                                wb_node(lrk, lrv, wb_node(lk, lv, ll, lrl), wb_node(k, v, lrr, r)),
+                        }) = szl + wb_size(r) + 1 {
+                        WBEmpty => λ _ he => {
+                            let he0: (szl = wb_size(ll) + 0 + 1) = he;
+                            let g: ((wb_size(ll) + 0 + 1) + wb_size(r) + 1 = szl + wb_size(r) + 1) = omega(he0);
+                            g
+                        },
+                        WBNode(szlr, _, _, lrl, lrr) => λ hvlr he => {
+                            let ⟨hszlr, _, _, _, _, _⟩ = hvlr;
+                            let he0: (szl = wb_size(ll) + szlr + 1) = he;
+                            let g: ((wb_size(ll) + wb_size(lrl) + 1) + (wb_size(lrr) + wb_size(r) + 1) + 1 = szl + wb_size(r) + 1) =
+                                omega(he0, hszlr);
+                            g
+                        },
+                    }(vlr, hszl),
+                }
+            },
+        }(vl),
+    }
+}
+
+theorem wb_size_balance_r<K, V>(ord: OrdKey<K>, k: K, v: V, l, r: WBTree<K, V>, vr: WBValid(ord, r)):
+    wb_size(balance_r(k, v, l, r)) = wb_size(l) + wb_size(r) + 1 {
+    match wb_weight(r).leb(3 * wb_weight(l)) {
+        True => refl,
+        False => match r as λ u => WBValid(ord, u) →
+            wb_size(match u {
+                WBEmpty => wb_node(k, v, l, WBEmpty),
+                WBNode(_, rk, rv, rl, rr) =>
+                    if (wb_weight(rl) + 1).leb(2 * wb_weight(rr)) {
+                        wb_node(rk, rv, wb_node(k, v, l, rl), rr)
+                    } else {
+                        match rl {
+                            WBEmpty => wb_node(k, v, l, wb_node(rk, rv, WBEmpty, rr)),
+                            WBNode(_, rlk, rlv, rll, rlr) =>
+                                wb_node(rlk, rlv, wb_node(k, v, l, rll), wb_node(rk, rv, rlr, rr)),
+                        }
+                    },
+            }) = wb_size(l) + wb_size(u) + 1 {
+            WBEmpty => λ _ => refl,
+            WBNode(szr, rk, rv, rl, rr) => λ hvr => {
+                let ⟨hszr, _, _, _, vrl, _⟩ = hvr;
+                match (wb_weight(rl) + 1).leb(2 * wb_weight(rr)) {
+                    True => {
+                        let g: ((wb_size(l) + wb_size(rl) + 1) + wb_size(rr) + 1 = wb_size(l) + szr + 1) = omega(hszr);
+                        g
+                    },
+                    False => match rl as λ url => WBValid(ord, url) →
+                        szr = wb_size(url) + wb_size(rr) + 1 →
+                        wb_size(match url {
+                            WBEmpty => wb_node(k, v, l, wb_node(rk, rv, WBEmpty, rr)),
+                            WBNode(_, rlk, rlv, rll, rlr) =>
+                                wb_node(rlk, rlv, wb_node(k, v, l, rll), wb_node(rk, rv, rlr, rr)),
+                        }) = wb_size(l) + szr + 1 {
+                        WBEmpty => λ _ he => {
+                            let he0: (szr = 0 + wb_size(rr) + 1) = he;
+                            let g: (wb_size(l) + (0 + wb_size(rr) + 1) + 1 = wb_size(l) + szr + 1) = omega(he0);
+                            g
+                        },
+                        WBNode(szrl, _, _, rll, rlr) => λ hvrl he => {
+                            let ⟨hszrl, _, _, _, _, _⟩ = hvrl;
+                            let he0: (szr = szrl + wb_size(rr) + 1) = he;
+                            let g: ((wb_size(l) + wb_size(rll) + 1) + (wb_size(rlr) + wb_size(rr) + 1) + 1 = wb_size(l) + szr + 1) =
+                                omega(he0, hszrl);
+                            g
+                        },
+                    }(vrl, hszr),
+                }
+            },
+        }(vr),
+    }
+}
+
+theorem all_lt_balance_l<K, V>(ord: OrdKey<K>, bound, k: K, v: V, l, r: WBTree<K, V>,
+    hk: ord.Lt(k, bound), hl: AllLt(ord, bound, l), hr: AllLt(ord, bound, r)):
+    AllLt(ord, bound, balance_l(k, v, l, r)) {
+    match wb_weight(l).leb(3 * wb_weight(r)) {
+        True => And(hk, And(hl, hr)),
+        False => match l as λ u => AllLt(ord, bound, u) →
+            AllLt(ord, bound, match u {
+                WBEmpty => wb_node(k, v, WBEmpty, r),
+                WBNode(_, lk, lv, ll, lr) =>
+                    if (wb_weight(lr) + 1).leb(2 * wb_weight(ll)) {
+                        wb_node(lk, lv, ll, wb_node(k, v, lr, r))
+                    } else {
+                        match lr {
+                            WBEmpty => wb_node(k, v, wb_node(lk, lv, ll, WBEmpty), r),
+                            WBNode(_, lrk, lrv, lrl, lrr) =>
+                                wb_node(lrk, lrv, wb_node(lk, lv, ll, lrl), wb_node(k, v, lrr, r)),
+                        }
+                    },
+            }) {
+            WBEmpty => λ _ => And(hk, And(trivial, hr)),
+            WBNode(_, lk, lv, ll, lr) => λ h => {
+                let ⟨hlk, hll, hlr⟩ = h;
+                match (wb_weight(lr) + 1).leb(2 * wb_weight(ll)) {
+                    True => And(hlk, And(hll, And(hk, And(hlr, hr)))),
+                    False => match lr as λ ulr => AllLt(ord, bound, ulr) →
+                        AllLt(ord, bound, match ulr {
+                            WBEmpty => wb_node(k, v, wb_node(lk, lv, ll, WBEmpty), r),
+                            WBNode(_, lrk, lrv, lrl, lrr) =>
+                                wb_node(lrk, lrv, wb_node(lk, lv, ll, lrl), wb_node(k, v, lrr, r)),
+                        }) {
+                        WBEmpty => λ _ => And(hk, And(And(hlk, And(hll, trivial)), hr)),
+                        WBNode(_, _, _, _, _) => λ h2 => {
+                            let ⟨hlrk, hlrl, hlrr⟩ = h2;
+                            And(hlrk, And(And(hlk, And(hll, hlrl)), And(hk, And(hlrr, hr))))
+                        },
+                    }(hlr),
+                }
+            },
+        }(hl),
+    }
+}
+
+theorem all_gt_balance_l<K, V>(ord: OrdKey<K>, bound, k: K, v: V, l, r: WBTree<K, V>,
+    hk: ord.Lt(bound, k), hl: AllGt(ord, bound, l), hr: AllGt(ord, bound, r)):
+    AllGt(ord, bound, balance_l(k, v, l, r)) {
+    match wb_weight(l).leb(3 * wb_weight(r)) {
+        True => And(hk, And(hl, hr)),
+        False => match l as λ u => AllGt(ord, bound, u) →
+            AllGt(ord, bound, match u {
+                WBEmpty => wb_node(k, v, WBEmpty, r),
+                WBNode(_, lk, lv, ll, lr) =>
+                    if (wb_weight(lr) + 1).leb(2 * wb_weight(ll)) {
+                        wb_node(lk, lv, ll, wb_node(k, v, lr, r))
+                    } else {
+                        match lr {
+                            WBEmpty => wb_node(k, v, wb_node(lk, lv, ll, WBEmpty), r),
+                            WBNode(_, lrk, lrv, lrl, lrr) =>
+                                wb_node(lrk, lrv, wb_node(lk, lv, ll, lrl), wb_node(k, v, lrr, r)),
+                        }
+                    },
+            }) {
+            WBEmpty => λ _ => And(hk, And(trivial, hr)),
+            WBNode(_, lk, lv, ll, lr) => λ h => {
+                let ⟨hlk, hll, hlr⟩ = h;
+                match (wb_weight(lr) + 1).leb(2 * wb_weight(ll)) {
+                    True => And(hlk, And(hll, And(hk, And(hlr, hr)))),
+                    False => match lr as λ ulr => AllGt(ord, bound, ulr) →
+                        AllGt(ord, bound, match ulr {
+                            WBEmpty => wb_node(k, v, wb_node(lk, lv, ll, WBEmpty), r),
+                            WBNode(_, lrk, lrv, lrl, lrr) =>
+                                wb_node(lrk, lrv, wb_node(lk, lv, ll, lrl), wb_node(k, v, lrr, r)),
+                        }) {
+                        WBEmpty => λ _ => And(hk, And(And(hlk, And(hll, trivial)), hr)),
+                        WBNode(_, _, _, _, _) => λ h2 => {
+                            let ⟨hlrk, hlrl, hlrr⟩ = h2;
+                            And(hlrk, And(And(hlk, And(hll, hlrl)), And(hk, And(hlrr, hr))))
+                        },
+                    }(hlr),
+                }
+            },
+        }(hl),
+    }
+}
+
+theorem all_lt_balance_r<K, V>(ord: OrdKey<K>, bound, k: K, v: V, l, r: WBTree<K, V>,
+    hk: ord.Lt(k, bound), hl: AllLt(ord, bound, l), hr: AllLt(ord, bound, r)):
+    AllLt(ord, bound, balance_r(k, v, l, r)) {
+    match wb_weight(r).leb(3 * wb_weight(l)) {
+        True => And(hk, And(hl, hr)),
+        False => match r as λ u => AllLt(ord, bound, u) →
+            AllLt(ord, bound, match u {
+                WBEmpty => wb_node(k, v, l, WBEmpty),
+                WBNode(_, rk, rv, rl, rr) =>
+                    if (wb_weight(rl) + 1).leb(2 * wb_weight(rr)) {
+                        wb_node(rk, rv, wb_node(k, v, l, rl), rr)
+                    } else {
+                        match rl {
+                            WBEmpty => wb_node(k, v, l, wb_node(rk, rv, WBEmpty, rr)),
+                            WBNode(_, rlk, rlv, rll, rlr) =>
+                                wb_node(rlk, rlv, wb_node(k, v, l, rll), wb_node(rk, rv, rlr, rr)),
+                        }
+                    },
+            }) {
+            WBEmpty => λ _ => And(hk, And(hl, trivial)),
+            WBNode(_, rk, rv, rl, rr) => λ h => {
+                let ⟨hrk, hrl, hrr⟩ = h;
+                match (wb_weight(rl) + 1).leb(2 * wb_weight(rr)) {
+                    True => And(hrk, And(And(hk, And(hl, hrl)), hrr)),
+                    False => match rl as λ url => AllLt(ord, bound, url) →
+                        AllLt(ord, bound, match url {
+                            WBEmpty => wb_node(k, v, l, wb_node(rk, rv, WBEmpty, rr)),
+                            WBNode(_, rlk, rlv, rll, rlr) =>
+                                wb_node(rlk, rlv, wb_node(k, v, l, rll), wb_node(rk, rv, rlr, rr)),
+                        }) {
+                        WBEmpty => λ _ => And(hk, And(hl, And(hrk, And(trivial, hrr)))),
+                        WBNode(_, _, _, _, _) => λ h2 => {
+                            let ⟨hrlk, hrll, hrlr⟩ = h2;
+                            And(hrlk, And(And(hk, And(hl, hrll)), And(hrk, And(hrlr, hrr))))
+                        },
+                    }(hrl),
+                }
+            },
+        }(hr),
+    }
+}
+
+theorem all_gt_balance_r<K, V>(ord: OrdKey<K>, bound, k: K, v: V, l, r: WBTree<K, V>,
+    hk: ord.Lt(bound, k), hl: AllGt(ord, bound, l), hr: AllGt(ord, bound, r)):
+    AllGt(ord, bound, balance_r(k, v, l, r)) {
+    match wb_weight(r).leb(3 * wb_weight(l)) {
+        True => And(hk, And(hl, hr)),
+        False => match r as λ u => AllGt(ord, bound, u) →
+            AllGt(ord, bound, match u {
+                WBEmpty => wb_node(k, v, l, WBEmpty),
+                WBNode(_, rk, rv, rl, rr) =>
+                    if (wb_weight(rl) + 1).leb(2 * wb_weight(rr)) {
+                        wb_node(rk, rv, wb_node(k, v, l, rl), rr)
+                    } else {
+                        match rl {
+                            WBEmpty => wb_node(k, v, l, wb_node(rk, rv, WBEmpty, rr)),
+                            WBNode(_, rlk, rlv, rll, rlr) =>
+                                wb_node(rlk, rlv, wb_node(k, v, l, rll), wb_node(rk, rv, rlr, rr)),
+                        }
+                    },
+            }) {
+            WBEmpty => λ _ => And(hk, And(hl, trivial)),
+            WBNode(_, rk, rv, rl, rr) => λ h => {
+                let ⟨hrk, hrl, hrr⟩ = h;
+                match (wb_weight(rl) + 1).leb(2 * wb_weight(rr)) {
+                    True => And(hrk, And(And(hk, And(hl, hrl)), hrr)),
+                    False => match rl as λ url => AllGt(ord, bound, url) →
+                        AllGt(ord, bound, match url {
+                            WBEmpty => wb_node(k, v, l, wb_node(rk, rv, WBEmpty, rr)),
+                            WBNode(_, rlk, rlv, rll, rlr) =>
+                                wb_node(rlk, rlv, wb_node(k, v, l, rll), wb_node(rk, rv, rlr, rr)),
+                        }) {
+                        WBEmpty => λ _ => And(hk, And(hl, And(hrk, And(trivial, hrr)))),
+                        WBNode(_, _, _, _, _) => λ h2 => {
+                            let ⟨hrlk, hrll, hrlr⟩ = h2;
+                            And(hrlk, And(And(hk, And(hl, hrll)), And(hrk, And(hrlr, hrr))))
+                        },
+                    }(hrl),
+                }
+            },
+        }(hr),
+    }
+}
+
+// Unified balance validity for `balance_l`: covers insert, delete, delete_min, glue, and join!
+theorem wb_valid_balance_l<K, V>(ord: OrdKey<K>, k: K, v: V, l, r: WBTree<K, V>,
+    vl: WBValid(ord, l), vr: WBValid(ord, r),
+    al: AllLt(ord, k, l), ar: AllGt(ord, k, r),
+    hr_le: wb_weight(r) <= 3 * wb_weight(l),
+    hl_bound: 3 * wb_weight(l) <= 13 * wb_weight(r) + 5):
+    WBValid(ord, balance_l(k, v, l, r)) {
+    match hbal: wb_weight(l).leb(3 * wb_weight(r)) {
+        True => {
+            let hl_le: (wb_weight(l) <= 3 * wb_weight(r)) = wb_weight(l).le_of_leb(3 * wb_weight(r), hbal);
+            And(refl, And(And(hl_le, hr_le), And(al, And(ar, And(vl, vr)))))
+        },
+        False => {
+            let hgt: ¬(wb_weight(l) <= 3 * wb_weight(r)) = wb_weight(l).not_le_of_leb(3 * wb_weight(r), hbal);
+            match l as λ u => WBValid(ord, u) → AllLt(ord, k, u) →
+                ¬(wb_weight(u) <= 3 * wb_weight(r)) →
+                3 * wb_weight(u) <= 13 * wb_weight(r) + 5 →
+                WBValid(ord, match u {
+                    WBEmpty => wb_node(k, v, WBEmpty, r),
+                    WBNode(_, lk, lv, ll, lr) =>
+                        if (wb_weight(lr) + 1).leb(2 * wb_weight(ll)) {
+                            wb_node(lk, lv, ll, wb_node(k, v, lr, r))
+                        } else {
+                            match lr {
+                                WBEmpty => wb_node(k, v, wb_node(lk, lv, ll, WBEmpty), r),
+                                WBNode(_, lrk, lrv, lrl, lrr) =>
+                                    wb_node(lrk, lrv, wb_node(lk, lv, ll, lrl), wb_node(k, v, lrr, r)),
+                            }
+                        },
+                }) {
+                WBEmpty => λ _ _ hgt0 _ => {
+                    let ff: False = omega(hgt0);
+                    false_elim(ff)
+                },
+                WBNode(szl, lk, lv, ll, lr) => λ hvl hal hgt0 hbd0 => {
+                    let ⟨hszl, ⟨bll, blr⟩, all_ll, agt_lr, vll, vlr⟩ = hvl;
+                    let ⟨lk_lt_k, all_ll_k, all_lr_k⟩ = hal;
+                    match hrot: (wb_weight(lr) + 1).leb(2 * wb_weight(ll)) {
+                        True => {
+                            let hsingle: (wb_weight(lr) + 1 <= 2 * wb_weight(ll)) =
+                                (wb_weight(lr) + 1).le_of_leb(2 * wb_weight(ll), hrot);
+                            let hgt1: ¬(szl + 1 <= 3 * wb_weight(r)) = hgt0;
+                            let hbd1: (3 * (szl + 1) <= 13 * wb_weight(r) + 5) = hbd0;
+                            // Single right rotation: `wb_node(lk, lv, ll, wb_node(k, v, lr, r))`
+                            let b_inner: Balanced(lr, r) = And(
+                                { omega(hszl, bll, blr, hgt1, hbd1, hsingle) },
+                                { omega(hszl, bll, blr, hgt1, hbd1, hsingle) });
+                            let v_inner: WBValid(ord, wb_node(k, v, lr, r)) =
+                                And(refl, And(b_inner, And(all_lr_k, And(ar, And(vlr, vr)))));
+                            let b_outer: Balanced(ll, wb_node(k, v, lr, r)) = And(
+                                { omega(hszl, bll, blr, hgt1, hbd1, hsingle) },
+                                { omega(hszl, bll, blr, hgt1, hbd1, hsingle) });
+                            let agt_outer: AllGt(ord, lk, wb_node(k, v, lr, r)) =
+                                And(lk_lt_k, And(agt_lr, all_gt_weaken(ord, lk, k, r, lk_lt_k, ar)));
+                            And(refl, And(b_outer, And(all_ll, And(agt_outer, And(vll, v_inner)))))
+                        },
+                        False => {
+                            let hdbl: ¬(wb_weight(lr) + 1 <= 2 * wb_weight(ll)) =
+                                (wb_weight(lr) + 1).not_le_of_leb(2 * wb_weight(ll), hrot);
+                            match lr as λ ulr => WBValid(ord, ulr) → AllGt(ord, lk, ulr) → AllLt(ord, k, ulr) →
+                                szl = wb_size(ll) + wb_size(ulr) + 1 →
+                                wb_weight(ll) <= 3 * wb_weight(ulr) → wb_weight(ulr) <= 3 * wb_weight(ll) →
+                                ¬(wb_weight(ulr) + 1 <= 2 * wb_weight(ll)) →
+                                WBValid(ord, match ulr {
+                                    WBEmpty => wb_node(k, v, wb_node(lk, lv, ll, WBEmpty), r),
+                                    WBNode(_, lrk, lrv, lrl, lrr) =>
+                                        wb_node(lrk, lrv, wb_node(lk, lv, ll, lrl), wb_node(k, v, lrr, r)),
+                                }) {
+                                WBEmpty => λ _ _ _ _ _ _ hdbl0 => {
+                                    let ff: False = omega(hdbl0);
+                                    false_elim(ff)
+                                },
+                                WBNode(szlr, lrk, lrv, lrl, lrr) => λ hvlr hagt_lr hall_lr hszl0 bll0 blr0 hdbl0 => {
+                                    let ⟨hszlr, ⟨blrl, blrr⟩, all_lrl, agt_lrr, vlrl, vlrr⟩ = hvlr;
+                                    let ⟨lk_lt_lrk, agt_lk_lrl, _⟩ = hagt_lr;
+                                    let ⟨lrk_lt_k, _, all_k_lrr⟩ = hall_lr;
+                                    let hszl1: (szl = wb_size(ll) + szlr + 1) = hszl0;
+                                    let bll1: (wb_size(ll) + 1 <= 3 * (szlr + 1)) = bll0;
+                                    let blr1: (szlr + 1 <= 3 * (wb_size(ll) + 1)) = blr0;
+                                    let hdbl1: ¬(szlr + 2 <= 2 * (wb_size(ll) + 1)) = hdbl0;
+                                    let hgt1: ¬(szl + 1 <= 3 * wb_weight(r)) = hgt0;
+                                    let hbd1: (3 * (szl + 1) <= 13 * wb_weight(r) + 5) = hbd0;
+                                    let b_left: Balanced(ll, lrl) = And(
+                                        { omega(hszl1, hszlr, bll1, blr1, blrl, blrr, hgt1, hbd1, hdbl1) },
+                                        { omega(hszl1, hszlr, bll1, blr1, blrl, blrr, hgt1, hbd1, hdbl1) });
+                                    let v_left: WBValid(ord, wb_node(lk, lv, ll, lrl)) =
+                                        And(refl, And(b_left, And(all_ll, And(agt_lk_lrl, And(vll, vlrl)))));
+                                    let b_right: Balanced(lrr, r) = And(
+                                        { omega(hszl1, hszlr, bll1, blr1, blrl, blrr, hgt1, hbd1, hdbl1) },
+                                        { omega(hszl1, hszlr, bll1, blr1, blrl, blrr, hgt1, hbd1, hdbl1) });
+                                    let v_right: WBValid(ord, wb_node(k, v, lrr, r)) =
+                                        And(refl, And(b_right, And(all_k_lrr, And(ar, And(vlrr, vr)))));
+                                    let b_root: Balanced(wb_node(lk, lv, ll, lrl), wb_node(k, v, lrr, r)) = And(
+                                        { omega(hszl1, hszlr, bll1, blr1, blrl, blrr, hgt1, hbd1, hdbl1) },
+                                        { omega(hszl1, hszlr, bll1, blr1, blrl, blrr, hgt1, hbd1, hdbl1) });
+                                    let all_root: AllLt(ord, lrk, wb_node(lk, lv, ll, lrl)) =
+                                        And(lk_lt_lrk, And(all_lt_weaken(ord, lk, lrk, ll, lk_lt_lrk, all_ll), all_lrl));
+                                    let agt_root: AllGt(ord, lrk, wb_node(k, v, lrr, r)) =
+                                        And(lrk_lt_k, And(agt_lrr, all_gt_weaken(ord, lrk, k, r, lrk_lt_k, ar)));
+                                    And(refl, And(b_root, And(all_root, And(agt_root, And(v_left, v_right)))))
+                                },
+                            }(vlr, agt_lr, all_lr_k, hszl, bll, blr, hdbl)
+                        },
+                    }
+                },
+            }(vl, al, hgt, hl_bound)
+        },
+    }
+}
+
+theorem wb_valid_balance_r<K, V>(ord: OrdKey<K>, k: K, v: V, l, r: WBTree<K, V>,
+    vl: WBValid(ord, l), vr: WBValid(ord, r),
+    al: AllLt(ord, k, l), ar: AllGt(ord, k, r),
+    hl_le: wb_weight(l) <= 3 * wb_weight(r),
+    hr_bound: 3 * wb_weight(r) <= 13 * wb_weight(l) + 5):
+    WBValid(ord, balance_r(k, v, l, r)) {
+    match hbal: wb_weight(r).leb(3 * wb_weight(l)) {
+        True => {
+            let hr_le: (wb_weight(r) <= 3 * wb_weight(l)) = wb_weight(r).le_of_leb(3 * wb_weight(l), hbal);
+            And(refl, And(And(hl_le, hr_le), And(al, And(ar, And(vl, vr)))))
+        },
+        False => {
+            let hgt: ¬(wb_weight(r) <= 3 * wb_weight(l)) = wb_weight(r).not_le_of_leb(3 * wb_weight(l), hbal);
+            match r as λ u => WBValid(ord, u) → AllGt(ord, k, u) →
+                ¬(wb_weight(u) <= 3 * wb_weight(l)) →
+                3 * wb_weight(u) <= 13 * wb_weight(l) + 5 →
+                WBValid(ord, match u {
+                    WBEmpty => wb_node(k, v, l, WBEmpty),
+                    WBNode(_, rk, rv, rl, rr) =>
+                        if (wb_weight(rl) + 1).leb(2 * wb_weight(rr)) {
+                            wb_node(rk, rv, wb_node(k, v, l, rl), rr)
+                        } else {
+                            match rl {
+                                WBEmpty => wb_node(k, v, l, wb_node(rk, rv, WBEmpty, rr)),
+                                WBNode(_, rlk, rlv, rll, rlr) =>
+                                    wb_node(rlk, rlv, wb_node(k, v, l, rll), wb_node(rk, rv, rlr, rr)),
+                            }
+                        },
+                }) {
+                WBEmpty => λ _ _ hgt0 _ => {
+                    let ff: False = omega(hgt0);
+                    false_elim(ff)
+                },
+                WBNode(szr, rk, rv, rl, rr) => λ hvr har hgt0 hbd0 => {
+                    let ⟨hszr, ⟨brl, brr⟩, all_rl, agt_rr, vrl, vrr⟩ = hvr;
+                    let ⟨k_lt_rk, agt_rl_k, agt_rr_k⟩ = har;
+                    match hrot: (wb_weight(rl) + 1).leb(2 * wb_weight(rr)) {
+                        True => {
+                            let hsingle: (wb_weight(rl) + 1 <= 2 * wb_weight(rr)) =
+                                (wb_weight(rl) + 1).le_of_leb(2 * wb_weight(rr), hrot);
+                            let hgt1: ¬(szr + 1 <= 3 * wb_weight(l)) = hgt0;
+                            let hbd1: (3 * (szr + 1) <= 13 * wb_weight(l) + 5) = hbd0;
+                            let b_inner: Balanced(l, rl) = And(
+                                { omega(hszr, brl, brr, hgt1, hbd1, hsingle) },
+                                { omega(hszr, brl, brr, hgt1, hbd1, hsingle) });
+                            let v_inner: WBValid(ord, wb_node(k, v, l, rl)) =
+                                And(refl, And(b_inner, And(al, And(agt_rl_k, And(vl, vrl)))));
+                            let b_outer: Balanced(wb_node(k, v, l, rl), rr) = And(
+                                { omega(hszr, brl, brr, hgt1, hbd1, hsingle) },
+                                { omega(hszr, brl, brr, hgt1, hbd1, hsingle) });
+                            let all_outer: AllLt(ord, rk, wb_node(k, v, l, rl)) =
+                                And(k_lt_rk, And(all_lt_weaken(ord, k, rk, l, k_lt_rk, al), all_rl));
+                            And(refl, And(b_outer, And(all_outer, And(agt_rr, And(v_inner, vrr)))))
+                        },
+                        False => {
+                            let hdbl: ¬(wb_weight(rl) + 1 <= 2 * wb_weight(rr)) =
+                                (wb_weight(rl) + 1).not_le_of_leb(2 * wb_weight(rr), hrot);
+                            match rl as λ url => WBValid(ord, url) → AllLt(ord, rk, url) → AllGt(ord, k, url) →
+                                szr = wb_size(url) + wb_size(rr) + 1 →
+                                wb_weight(url) <= 3 * wb_weight(rr) → wb_weight(rr) <= 3 * wb_weight(url) →
+                                ¬(wb_weight(url) + 1 <= 2 * wb_weight(rr)) →
+                                WBValid(ord, match url {
+                                    WBEmpty => wb_node(k, v, l, wb_node(rk, rv, WBEmpty, rr)),
+                                    WBNode(_, rlk, rlv, rll, rlr) =>
+                                        wb_node(rlk, rlv, wb_node(k, v, l, rll), wb_node(rk, rv, rlr, rr)),
+                                }) {
+                                WBEmpty => λ _ _ _ _ _ _ hdbl0 => {
+                                    let ff: False = omega(hdbl0);
+                                    false_elim(ff)
+                                },
+                                WBNode(szrl, rlk, rlv, rll, rlr) => λ hvrl hall_rl hagt_rl hszr0 brl0 brr0 hdbl0 => {
+                                    let ⟨hszrl, ⟨brll, brlr⟩, all_rll, agt_rlr, vrll, vrlr⟩ = hvrl;
+                                    let ⟨rlk_lt_rk, _, all_rk_rlr⟩ = hall_rl;
+                                    let ⟨k_lt_rlk, agt_k_rll, _⟩ = hagt_rl;
+                                    let hszr1: (szr = szrl + wb_size(rr) + 1) = hszr0;
+                                    let brl1: (szrl + 1 <= 3 * (wb_size(rr) + 1)) = brl0;
+                                    let brr1: (wb_size(rr) + 1 <= 3 * (szrl + 1)) = brr0;
+                                    let hdbl1: ¬(szrl + 2 <= 2 * (wb_size(rr) + 1)) = hdbl0;
+                                    let hgt1: ¬(szr + 1 <= 3 * wb_weight(l)) = hgt0;
+                                    let hbd1: (3 * (szr + 1) <= 13 * wb_weight(l) + 5) = hbd0;
+                                    let b_left: Balanced(l, rll) = And(
+                                        { omega(hszr1, hszrl, brl1, brr1, brll, brlr, hgt1, hbd1, hdbl1) },
+                                        { omega(hszr1, hszrl, brl1, brr1, brll, brlr, hgt1, hbd1, hdbl1) });
+                                    let v_left: WBValid(ord, wb_node(k, v, l, rll)) =
+                                        And(refl, And(b_left, And(al, And(agt_k_rll, And(vl, vrll)))));
+                                    let b_right: Balanced(rlr, rr) = And(
+                                        { omega(hszr1, hszrl, brl1, brr1, brll, brlr, hgt1, hbd1, hdbl1) },
+                                        { omega(hszr1, hszrl, brl1, brr1, brll, brlr, hgt1, hbd1, hdbl1) });
+                                    let v_right: WBValid(ord, wb_node(rk, rv, rlr, rr)) =
+                                        And(refl, And(b_right, And(all_rk_rlr, And(agt_rr, And(vrlr, vrr)))));
+                                    let b_root: Balanced(wb_node(k, v, l, rll), wb_node(rk, rv, rlr, rr)) = And(
+                                        { omega(hszr1, hszrl, brl1, brr1, brll, brlr, hgt1, hbd1, hdbl1) },
+                                        { omega(hszr1, hszrl, brl1, brr1, brll, brlr, hgt1, hbd1, hdbl1) });
+                                    let all_root: AllLt(ord, rlk, wb_node(k, v, l, rll)) =
+                                        And(k_lt_rlk, And(all_lt_weaken(ord, k, rlk, l, k_lt_rlk, al), all_rll));
+                                    let agt_root: AllGt(ord, rlk, wb_node(rk, rv, rlr, rr)) =
+                                        And(rlk_lt_rk, And(agt_rlr, all_gt_weaken(ord, rlk, rk, rr, rlk_lt_rk, agt_rr)));
+                                    And(refl, And(b_root, And(all_root, And(agt_root, And(v_left, v_right)))))
+                                },
+                            }(vrl, all_rl, agt_rl_k, hszr, brl, brr, hdbl)
+                        },
+                    }
+                },
+            }(vr, ar, hgt, hr_bound)
+        },
+    }
+}
+
+theorem wb_lookup_balance_l<K, V>(ord: OrdKey<K>, k: K, v: V, l, r: WBTree<K, V>,
+    vl: WBValid(ord, l), al: AllLt(ord, k, l), x: K):
+    wb_lookup(ord, balance_l(k, v, l, r), x) = wb_lookup(ord, wb_node(k, v, l, r), x) {
+    match wb_weight(l).leb(3 * wb_weight(r)) {
+        True => refl,
+        False => match l as λ u => WBValid(ord, u) → AllLt(ord, k, u) →
+            wb_lookup(ord, match u {
+                WBEmpty => wb_node(k, v, WBEmpty, r),
+                WBNode(_, lk, lv, ll, lr) =>
+                    if (wb_weight(lr) + 1).leb(2 * wb_weight(ll)) {
+                        wb_node(lk, lv, ll, wb_node(k, v, lr, r))
+                    } else {
+                        match lr {
+                            WBEmpty => wb_node(k, v, wb_node(lk, lv, ll, WBEmpty), r),
+                            WBNode(_, lrk, lrv, lrl, lrr) =>
+                                wb_node(lrk, lrv, wb_node(lk, lv, ll, lrl), wb_node(k, v, lrr, r)),
+                        }
+                    },
+            }, x) = wb_lookup(ord, wb_node(k, v, u, r), x) {
+            WBEmpty => λ _ _ => refl,
+            WBNode(szl, lk, lv, ll, lr) => λ hvl hal => {
+                let ⟨_, _, _, agt_lr, _, _⟩ = hvl;
+                let ⟨lk_lt_k, _, all_lr_k⟩ = hal;
+                match (wb_weight(lr) + 1).leb(2 * wb_weight(ll)) {
+                    True => wb_lookup_single_r(ord, k, v, szl, lk, lv, ll, lr, r, lk_lt_k, x),
+                    False => match lr as λ ulr => AllGt(ord, lk, ulr) → AllLt(ord, k, ulr) →
+                        wb_lookup(ord, match ulr {
+                            WBEmpty => wb_node(k, v, wb_node(lk, lv, ll, WBEmpty), r),
+                            WBNode(_, lrk, lrv, lrl, lrr) =>
+                                wb_node(lrk, lrv, wb_node(lk, lv, ll, lrl), wb_node(k, v, lrr, r)),
+                        }, x) = wb_lookup(ord, wb_node(k, v, WBNode(szl, lk, lv, ll, ulr), r), x) {
+                        WBEmpty => λ _ _ => refl,
+                        WBNode(szlr, lrk, lrv, lrl, lrr) => λ hagt hall =>
+                            wb_lookup_double_r(ord, k, v, szl, szlr, lk, lv, ll, lrk, lrv, lrl, lrr, r, hagt.left, hall.left, x),
+                    }(agt_lr, all_lr_k),
+                }
+            },
+        }(vl, al),
+    }
+}
+
+theorem wb_lookup_balance_r<K, V>(ord: OrdKey<K>, k: K, v: V, l, r: WBTree<K, V>,
+    vr: WBValid(ord, r), ar: AllGt(ord, k, r), x: K):
+    wb_lookup(ord, balance_r(k, v, l, r), x) = wb_lookup(ord, wb_node(k, v, l, r), x) {
+    match wb_weight(r).leb(3 * wb_weight(l)) {
+        True => refl,
+        False => match r as λ u => WBValid(ord, u) → AllGt(ord, k, u) →
+            wb_lookup(ord, match u {
+                WBEmpty => wb_node(k, v, l, WBEmpty),
+                WBNode(_, rk, rv, rl, rr) =>
+                    if (wb_weight(rl) + 1).leb(2 * wb_weight(rr)) {
+                        wb_node(rk, rv, wb_node(k, v, l, rl), rr)
+                    } else {
+                        match rl {
+                            WBEmpty => wb_node(k, v, l, wb_node(rk, rv, WBEmpty, rr)),
+                            WBNode(_, rlk, rlv, rll, rlr) =>
+                                wb_node(rlk, rlv, wb_node(k, v, l, rll), wb_node(rk, rv, rlr, rr)),
+                        }
+                    },
+            }, x) = wb_lookup(ord, wb_node(k, v, l, u), x) {
+            WBEmpty => λ _ _ => refl,
+            WBNode(szr, rk, rv, rl, rr) => λ hvr har => {
+                let ⟨_, _, all_rl, _, _, _⟩ = hvr;
+                let ⟨k_lt_rk, agt_rl_k, _⟩ = har;
+                match (wb_weight(rl) + 1).leb(2 * wb_weight(rr)) {
+                    True => wb_lookup_single_l(ord, k, v, szr, rk, rv, l, rl, rr, k_lt_rk, x),
+                    False => match rl as λ url => AllLt(ord, rk, url) → AllGt(ord, k, url) →
+                        wb_lookup(ord, match url {
+                            WBEmpty => wb_node(k, v, l, wb_node(rk, rv, WBEmpty, rr)),
+                            WBNode(_, rlk, rlv, rll, rlr) =>
+                                wb_node(rlk, rlv, wb_node(k, v, l, rll), wb_node(rk, rv, rlr, rr)),
+                        }, x) = wb_lookup(ord, wb_node(k, v, l, WBNode(szr, rk, rv, url, rr)), x) {
+                        WBEmpty => λ _ _ => refl,
+                        WBNode(szrl, rlk, rlv, rll, rlr) => λ hall hagt =>
+                            wb_lookup_double_l(ord, k, v, szr, szrl, l, rk, rv, rlk, rlv, rll, rlr, rr, hagt.left, hall.left, x),
+                    }(all_rl, agt_rl_k),
+                }
+            },
+        }(vr, ar),
+    }
+}
+
+// ===========================================================================
+// 5. Core Operations: `wb_insert`, `wb_delete_min`, `wb_glue`, `wb_remove`
+
+fn wb_insert<K, V>(ord: OrdKey<K>, k: K, v: V, t: WBTree<K, V>) → WBTree<K, V> {
+    match t {
+        WBEmpty => WBNode(1, k, v, WBEmpty, WBEmpty),
+        WBNode(sz, k0, v0, l, r) => match ord.cmp(k, k0) {
+            CmpLt => balance_l(k0, v0, wb_insert(ord, k, v, l), r),
+            CmpEq => WBNode(sz, k0, v, l, r),
+            CmpGt => balance_r(k0, v0, l, wb_insert(ord, k, v, r)),
+        },
+    }
+}
+
+theorem all_lt_wb_insert<K, V>(ord: OrdKey<K>, bound, k: K, v: V, t: WBTree<K, V>, hk: ord.Lt(k, bound)):
+    AllLt(ord, bound, t) → AllLt(ord, bound, wb_insert(ord, k, v, t)) {
+    match t {
+        WBEmpty => λ _ => And(hk, And(trivial, trivial)),
+        WBNode(_, k0, v0, l, r) => λ h => {
+            let ⟨hk0, hl, hr⟩ = h;
+            match ord.cmp(k, k0) {
+                CmpLt => all_lt_balance_l(ord, bound, k0, v0, wb_insert(ord, k, v, l), r, hk0,
+                    all_lt_wb_insert(ord, bound, k, v, l, hk, hl), hr),
+                CmpEq => And(hk0, And(hl, hr)),
+                CmpGt => all_lt_balance_r(ord, bound, k0, v0, l, wb_insert(ord, k, v, r), hk0,
+                    hl, all_lt_wb_insert(ord, bound, k, v, r, hk, hr)),
+            }
+        },
+    }
+}
+
+theorem all_gt_wb_insert<K, V>(ord: OrdKey<K>, bound, k: K, v: V, t: WBTree<K, V>, hk: ord.Lt(bound, k)):
+    AllGt(ord, bound, t) → AllGt(ord, bound, wb_insert(ord, k, v, t)) {
+    match t {
+        WBEmpty => λ _ => And(hk, And(trivial, trivial)),
+        WBNode(_, k0, v0, l, r) => λ h => {
+            let ⟨hk0, hl, hr⟩ = h;
+            match ord.cmp(k, k0) {
+                CmpLt => all_gt_balance_l(ord, bound, k0, v0, wb_insert(ord, k, v, l), r, hk0,
+                    all_gt_wb_insert(ord, bound, k, v, l, hk, hl), hr),
+                CmpEq => And(hk0, And(hl, hr)),
+                CmpGt => all_gt_balance_r(ord, bound, k0, v0, l, wb_insert(ord, k, v, r), hk0,
+                    hl, all_gt_wb_insert(ord, bound, k, v, r, hk, hr)),
+            }
+        },
+    }
+}
+
+theorem wb_insert_valid_size<K, V>(ord: OrdKey<K>, k: K, v: V, t: WBTree<K, V>):
+    WBValid(ord, t) →
+    WBValid(ord, wb_insert(ord, k, v, t)) ∧
+    wb_size(t) <= wb_size(wb_insert(ord, k, v, t)) ∧
+    wb_size(wb_insert(ord, k, v, t)) <= wb_size(t) + 1 {
+    match t {
+        WBEmpty => λ _ =>
+            And(And(refl, And(And({ omega }, { omega }), And(trivial, And(trivial, And(trivial, trivial))))),
+                And({ omega }, { omega })),
+        WBNode(sz, k0, v0, l, r) => λ hv => {
+            let ⟨hsz, ⟨bl, br⟩, al, ar, vl, vr⟩ = hv;
+            match ord.cmp(k, k0) as λ c => CmpSpec(ord.Lt, k, k0, c) →
+                WBValid(ord, match c {
+                    CmpLt => balance_l(k0, v0, wb_insert(ord, k, v, l), r),
+                    CmpEq => WBNode(sz, k0, v, l, r),
+                    CmpGt => balance_r(k0, v0, l, wb_insert(ord, k, v, r)),
+                }) ∧
+                sz <= wb_size(match c {
+                    CmpLt => balance_l(k0, v0, wb_insert(ord, k, v, l), r),
+                    CmpEq => WBNode(sz, k0, v, l, r),
+                    CmpGt => balance_r(k0, v0, l, wb_insert(ord, k, v, r)),
+                }) ∧
+                wb_size(match c {
+                    CmpLt => balance_l(k0, v0, wb_insert(ord, k, v, l), r),
+                    CmpEq => WBNode(sz, k0, v, l, r),
+                    CmpGt => balance_r(k0, v0, l, wb_insert(ord, k, v, r)),
+                }) <= sz + 1 {
+                CmpLt => λ hk_lt => {
+                    let ⟨vl2, hlo, hhi⟩ = wb_insert_valid_size(ord, k, v, l, vl);
+                    let al2 = all_lt_wb_insert(ord, k0, k, v, l, hk_lt, al);
+                    let vres = wb_valid_balance_l(ord, k0, v0, wb_insert(ord, k, v, l), r,
+                        vl2, vr, al2, ar,
+                        { omega(br, hlo) },
+                        { omega(bl, hhi) });
+                    let esz = wb_size_balance_l(ord, k0, v0, wb_insert(ord, k, v, l), r, vl2);
+                    let g_lo: (sz <= wb_size(balance_l(k0, v0, wb_insert(ord, k, v, l), r))) = omega(hsz, esz, hlo);
+                    let g_hi: (wb_size(balance_l(k0, v0, wb_insert(ord, k, v, l), r)) <= sz + 1) = omega(hsz, esz, hhi);
+                    And(vres, And(g_lo, g_hi))
+                },
+                CmpEq => λ _ => And(And(hsz, And(And(bl, br), And(al, And(ar, And(vl, vr))))),
+                                    And(sz.le_refl(), Nat::le_succ_r(sz, sz, sz.le_refl()))),
+                CmpGt => λ hk_gt => {
+                    let ⟨vr2, hlo, hhi⟩ = wb_insert_valid_size(ord, k, v, r, vr);
+                    let ar2 = all_gt_wb_insert(ord, k0, k, v, r, hk_gt, ar);
+                    let vres = wb_valid_balance_r(ord, k0, v0, l, wb_insert(ord, k, v, r),
+                        vl, vr2, al, ar2,
+                        { omega(bl, hlo) },
+                        { omega(br, hhi) });
+                    let esz = wb_size_balance_r(ord, k0, v0, l, wb_insert(ord, k, v, r), vr2);
+                    let g_lo: (sz <= wb_size(balance_r(k0, v0, l, wb_insert(ord, k, v, r)))) = omega(hsz, esz, hlo);
+                    let g_hi: (wb_size(balance_r(k0, v0, l, wb_insert(ord, k, v, r))) <= sz + 1) = omega(hsz, esz, hhi);
+                    And(vres, And(g_lo, g_hi))
+                },
+            }(ord.cmp_spec(k, k0))
+        },
+    }
+}
+
+theorem wb_valid_insert<K, V>(ord: OrdKey<K>, k: K, v: V, t: WBTree<K, V>, hv: WBValid(ord, t)):
+    WBValid(ord, wb_insert(ord, k, v, t)) {
+    (wb_insert_valid_size(ord, k, v, t, hv)).left
+}
+
+theorem wb_lookup_insert_same<K, V>(ord: OrdKey<K>, k: K, v: V, t: WBTree<K, V>):
+    WBValid(ord, t) → wb_lookup(ord, wb_insert(ord, k, v, t), k) = Some(v) {
+    match t {
+        WBEmpty => λ _ => wb_lookup_eq(ord, 1, k, v, WBEmpty, WBEmpty, k, ord.cmp_self(k)),
+        WBNode(sz, k0, v0, l, r) => λ hv => {
+            let ⟨_, _, al, ar, vl, vr⟩ = hv;
+            match c: ord.cmp(k, k0) {
+                CmpLt => {
+                    let l2 = wb_insert(ord, k, v, l);
+                    let vl2 = wb_valid_insert(ord, k, v, l, vl);
+                    let al2 = all_lt_wb_insert(ord, k0, k, v, l, ord.cmp_lt(k, k0, c), al);
+                    let e1 = wb_lookup_balance_l(ord, k0, v0, l2, r, vl2, al2, k);
+                    let e2 = wb_lookup_lt(ord, wb_size(l2) + wb_size(r) + 1, k0, v0, l2, r, k, c);
+                    trans(e1, trans(e2, wb_lookup_insert_same(ord, k, v, l, vl)))
+                },
+                CmpEq => wb_lookup_eq(ord, sz, k0, v, l, r, k, c),
+                CmpGt => {
+                    let r2 = wb_insert(ord, k, v, r);
+                    let vr2 = wb_valid_insert(ord, k, v, r, vr);
+                    let ar2 = all_gt_wb_insert(ord, k0, k, v, r, ord.cmp_gt(k, k0, c), ar);
+                    let e1 = wb_lookup_balance_r(ord, k0, v0, l, r2, vr2, ar2, k);
+                    let e2 = wb_lookup_gt(ord, wb_size(l) + wb_size(r2) + 1, k0, v0, l, r2, k, c);
+                    trans(e1, trans(e2, wb_lookup_insert_same(ord, k, v, r, vr)))
+                },
+            }
+        },
+    }
+}
+
+theorem wb_lookup_insert_other<K, V>(ord: OrdKey<K>, k: K, v: V, t: WBTree<K, V>, x: K, ne: x ≠ k):
+    WBValid(ord, t) → wb_lookup(ord, wb_insert(ord, k, v, t), x) = wb_lookup(ord, t, x) {
+    match t {
+        WBEmpty => λ _ => match c: ord.cmp(x, k) {
+            CmpLt => refl,
+            CmpEq => false_elim(ne(ord.cmp_eq(x, k, c))),
+            CmpGt => refl,
+        },
+        WBNode(_, k0, v0, l, r) => λ hv => {
+            let ⟨_, _, al, ar, vl, vr⟩ = hv;
+            match c: ord.cmp(k, k0) {
+                CmpLt => {
+                    let l2 = wb_insert(ord, k, v, l);
+                    let vl2 = wb_valid_insert(ord, k, v, l, vl);
+                    let al2 = all_lt_wb_insert(ord, k0, k, v, l, ord.cmp_lt(k, k0, c), al);
+                    let e1 = wb_lookup_balance_l(ord, k0, v0, l2, r, vl2, al2, x);
+                    let sz2 = wb_size(l2) + wb_size(r) + 1;
+                    match cx: ord.cmp(x, k0) {
+                        CmpLt => {
+                            let e2 = wb_lookup_lt(ord, sz2, k0, v0, l2, r, x, cx);
+                            trans(e1, trans(e2, wb_lookup_insert_other(ord, k, v, l, x, ne, vl)))
+                        },
+                        CmpEq => trans(e1, wb_lookup_eq(ord, sz2, k0, v0, l2, r, x, cx)),
+                        CmpGt => trans(e1, wb_lookup_gt(ord, sz2, k0, v0, l2, r, x, cx)),
+                    }
+                },
+                CmpEq => {
+                    let eq_k: (k = k0) = ord.cmp_eq(k, k0, c);
+                    match cx: ord.cmp(x, k0) {
+                        CmpLt => refl,
+                        CmpEq => false_elim(ne(trans(ord.cmp_eq(x, k0, cx), sym(eq_k)))),
+                        CmpGt => refl,
+                    }
+                },
+                CmpGt => {
+                    let r2 = wb_insert(ord, k, v, r);
+                    let vr2 = wb_valid_insert(ord, k, v, r, vr);
+                    let ar2 = all_gt_wb_insert(ord, k0, k, v, r, ord.cmp_gt(k, k0, c), ar);
+                    let e1 = wb_lookup_balance_r(ord, k0, v0, l, r2, vr2, ar2, x);
+                    let sz2 = wb_size(l) + wb_size(r2) + 1;
+                    match cx: ord.cmp(x, k0) {
+                        CmpLt => trans(e1, wb_lookup_lt(ord, sz2, k0, v0, l, r2, x, cx)),
+                        CmpEq => trans(e1, wb_lookup_eq(ord, sz2, k0, v0, l, r2, x, cx)),
+                        CmpGt => {
+                            let e2 = wb_lookup_gt(ord, sz2, k0, v0, l, r2, x, cx);
+                            trans(e1, trans(e2, wb_lookup_insert_other(ord, k, v, r, x, ne, vr)))
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+// --- `wb_delete_min`, `wb_glue`, `wb_remove` ---
+
+record MinDel<K, V> {
+    key: K,
+    val: V,
+    rest: WBTree<K, V>,
+}
+
+fn wb_delete_min<K, V>(k: K, v: V, l, r: WBTree<K, V>) → MinDel<K, V> {
+    match l {
+        WBEmpty => MinDel(k, v, r),
+        WBNode(_, lk, lv, ll, lr) => {
+            let d = wb_delete_min(lk, lv, ll, lr);
+            MinDel(d.key, d.val, balance_r(k, v, d.rest, r))
+        },
+    }
+}
+
+theorem all_lt_wb_delete_min<K, V>(ord: OrdKey<K>, bound, k: K, v: V, l, r: WBTree<K, V>):
+    ord.Lt(k, bound) → AllLt(ord, bound, l) → AllLt(ord, bound, r) →
+    ord.Lt((wb_delete_min(k, v, l, r)).key, bound) ∧ AllLt(ord, bound, (wb_delete_min(k, v, l, r)).rest) {
+    match l {
+        WBEmpty => λ hk _ hr => And(hk, hr),
+        WBNode(_, lk, lv, ll, lr) => λ hk hl hr => {
+            let ⟨hlk, hll, hlr⟩ = hl;
+            let ⟨hdk, hdrest⟩ = all_lt_wb_delete_min(ord, bound, lk, lv, ll, lr, hlk, hll, hlr);
+            And(hdk, all_lt_balance_r(ord, bound, k, v, (wb_delete_min(lk, lv, ll, lr)).rest, r, hk, hdrest, hr))
+        },
+    }
+}
+
+theorem all_gt_wb_delete_min<K, V>(ord: OrdKey<K>, bound, k: K, v: V, l, r: WBTree<K, V>):
+    ord.Lt(bound, k) → AllGt(ord, bound, l) → AllGt(ord, bound, r) →
+    ord.Lt(bound, (wb_delete_min(k, v, l, r)).key) ∧ AllGt(ord, bound, (wb_delete_min(k, v, l, r)).rest) {
+    match l {
+        WBEmpty => λ hk _ hr => And(hk, hr),
+        WBNode(_, lk, lv, ll, lr) => λ hk hl hr => {
+            let ⟨hlk, hll, hlr⟩ = hl;
+            let ⟨hdk, hdrest⟩ = all_gt_wb_delete_min(ord, bound, lk, lv, ll, lr, hlk, hll, hlr);
+            And(hdk, all_gt_balance_r(ord, bound, k, v, (wb_delete_min(lk, lv, ll, lr)).rest, r, hk, hdrest, hr))
+        },
+    }
+}
+
+theorem wb_delete_min_spec<K, V>(ord: OrdKey<K>, k: K, v: V, l, r: WBTree<K, V>):
+    Balanced(l, r) → AllLt(ord, k, l) → AllGt(ord, k, r) → WBValid(ord, l) → WBValid(ord, r) →
+    WBValid(ord, (wb_delete_min(k, v, l, r)).rest) ∧
+    wb_size((wb_delete_min(k, v, l, r)).rest) = wb_size(l) + wb_size(r) ∧
+    AllGt(ord, (wb_delete_min(k, v, l, r)).key, (wb_delete_min(k, v, l, r)).rest) ∧
+    wb_lookup(ord, wb_node(k, v, l, r), (wb_delete_min(k, v, l, r)).key) = Some((wb_delete_min(k, v, l, r)).val) {
+    match l {
+        WBEmpty => λ _ _ ar _ vr =>
+            And(vr, And({ omega }, And(ar, wb_lookup_eq(ord, 0 + wb_size(r) + 1, k, v, WBEmpty, r, k, ord.cmp_self(k))))),
+        WBNode(szl, lk, lv, ll, lr) => λ bal al ar vl vr => {
+            let ⟨bl, br⟩ = bal;
+            let ⟨hszl, bal_l, all_ll, agt_lr, vll, vlr⟩ = vl;
+            let ⟨lk_lt_k, all_ll_k, all_lr_k⟩ = al;
+            let ⟨vd, esz_d, agt_d, lk_d⟩ = wb_delete_min_spec(ord, lk, lv, ll, lr, bal_l, all_ll, agt_lr, vll, vlr);
+            let d = wb_delete_min(lk, lv, ll, lr);
+            let ⟨dk_lt_k, all_d_k⟩ = all_lt_wb_delete_min(ord, k, lk, lv, ll, lr, lk_lt_k, all_ll_k, all_lr_k);
+            let bl1: (szl + 1 <= 3 * wb_weight(r)) = bl;
+            let br1: (wb_weight(r) <= 3 * (szl + 1)) = br;
+            let vres = wb_valid_balance_r(ord, k, v, d.rest, r, vd, vr, all_d_k, ar,
+                { omega(bl1, hszl, esz_d) },
+                { omega(br1, hszl, esz_d) });
+            let esz_res0 = wb_size_balance_r(ord, k, v, d.rest, r, vr);
+            let esz_res: (wb_size(balance_r(k, v, d.rest, r)) = szl + wb_size(r)) = omega(esz_res0, esz_d, hszl);
+            let agt_res = all_gt_balance_r(ord, d.key, k, v, d.rest, r, dk_lt_k, agt_d,
+                all_gt_weaken(ord, d.key, k, r, dk_lt_k, ar));
+            let c_dk: (ord.cmp(d.key, k) = CmpLt) = ord.cmp_of_lt(d.key, k, dk_lt_k);
+            let lk_res: (wb_lookup(ord, wb_node(k, v, WBNode(szl, lk, lv, ll, lr), r), d.key) = Some(d.val)) =
+                trans(wb_lookup_lt(ord, szl + wb_size(r) + 1, k, v, WBNode(szl, lk, lv, ll, lr), r, d.key, c_dk), lk_d);
+            And(vres, And(esz_res, And(agt_res, lk_res)))
+        },
+    }
+}
+
+theorem wb_lookup_delete_min_other<K, V>(ord: OrdKey<K>, k: K, v: V, l, r: WBTree<K, V>,
+    x: K):
+    Balanced(l, r) → AllLt(ord, k, l) → AllGt(ord, k, r) → WBValid(ord, l) → WBValid(ord, r) →
+    x ≠ (wb_delete_min(k, v, l, r)).key →
+    wb_lookup(ord, (wb_delete_min(k, v, l, r)).rest, x) = wb_lookup(ord, wb_node(k, v, l, r), x) {
+    match l {
+        WBEmpty => λ _ _ ar _ _ ne => match c: ord.cmp(x, k) {
+            CmpLt => {
+                let nlt: ¬ord.Lt(k, x) = λ gt => ord.lt_asym(x, k, ord.cmp_lt(x, k, c), gt);
+                wb_lookup_none_of_all_gt(ord, k, r, x, nlt, ar)
+            },
+            CmpEq => false_elim(ne(ord.cmp_eq(x, k, c))),
+            CmpGt => refl,
+        },
+        WBNode(_, lk, lv, ll, lr) => λ _ _ ar vl vr ne => {
+            let ⟨_, bal_l, all_ll, agt_lr, vll, vlr⟩ = vl;
+            let d = wb_delete_min(lk, lv, ll, lr);
+            let e1 = wb_lookup_balance_r(ord, k, v, d.rest, r, vr, ar, x);
+            let sz_d = wb_size(d.rest) + wb_size(r) + 1;
+            match cx: ord.cmp(x, k) {
+                CmpLt => {
+                    let e2 = wb_lookup_lt(ord, sz_d, k, v, d.rest, r, x, cx);
+                    let ih = wb_lookup_delete_min_other(ord, lk, lv, ll, lr, x, bal_l, all_ll, agt_lr, vll, vlr, ne);
+                    trans(e1, trans(e2, ih))
+                },
+                CmpEq => trans(e1, wb_lookup_eq(ord, sz_d, k, v, d.rest, r, x, cx)),
+                CmpGt => trans(e1, wb_lookup_gt(ord, sz_d, k, v, d.rest, r, x, cx)),
+            }
+        },
+    }
+}
+
+fn wb_glue<K, V>(l, r: WBTree<K, V>) → WBTree<K, V> {
+    match l {
+        WBEmpty => r,
+        WBNode(_, _, _, _, _) => match r {
+            WBEmpty => l,
+            WBNode(_, rk, rv, rl, rr) => {
+                let d = wb_delete_min(rk, rv, rl, rr);
+                balance_l(d.key, d.val, l, d.rest)
+            },
+        },
+    }
+}
+
+theorem all_lt_wb_glue<K, V>(ord: OrdKey<K>, bound: K, l, r: WBTree<K, V>,
+    hl: AllLt(ord, bound, l), hr: AllLt(ord, bound, r)):
+    AllLt(ord, bound, wb_glue(l, r)) {
+    match l as λ ul => AllLt(ord, bound, ul) → AllLt(ord, bound, wb_glue(ul, r)) {
+        WBEmpty => λ _ => hr,
+        WBNode(szl, lk, lv, ll, lr) => λ h1 => match r as λ ur => AllLt(ord, bound, ur) →
+            AllLt(ord, bound, wb_glue(WBNode(szl, lk, lv, ll, lr), ur)) {
+            WBEmpty => λ _ => h1,
+            WBNode(_, rk, rv, rl, rr) => λ h2 => {
+                let ⟨hrk, hrl, hrr⟩ = h2;
+                let ⟨hdk, hdrest⟩ = all_lt_wb_delete_min(ord, bound, rk, rv, rl, rr, hrk, hrl, hrr);
+                all_lt_balance_l(ord, bound, (wb_delete_min(rk, rv, rl, rr)).key, (wb_delete_min(rk, rv, rl, rr)).val,
+                    WBNode(szl, lk, lv, ll, lr), (wb_delete_min(rk, rv, rl, rr)).rest, hdk, h1, hdrest)
+            },
+        }(hr),
+    }(hl)
+}
+
+theorem all_gt_wb_glue<K, V>(ord: OrdKey<K>, bound: K, l, r: WBTree<K, V>,
+    hl: AllGt(ord, bound, l), hr: AllGt(ord, bound, r)):
+    AllGt(ord, bound, wb_glue(l, r)) {
+    match l as λ ul => AllGt(ord, bound, ul) → AllGt(ord, bound, wb_glue(ul, r)) {
+        WBEmpty => λ _ => hr,
+        WBNode(szl, lk, lv, ll, lr) => λ h1 => match r as λ ur => AllGt(ord, bound, ur) →
+            AllGt(ord, bound, wb_glue(WBNode(szl, lk, lv, ll, lr), ur)) {
+            WBEmpty => λ _ => h1,
+            WBNode(_, rk, rv, rl, rr) => λ h2 => {
+                let ⟨hrk, hrl, hrr⟩ = h2;
+                let ⟨hdk, hdrest⟩ = all_gt_wb_delete_min(ord, bound, rk, rv, rl, rr, hrk, hrl, hrr);
+                all_gt_balance_l(ord, bound, (wb_delete_min(rk, rv, rl, rr)).key, (wb_delete_min(rk, rv, rl, rr)).val,
+                    WBNode(szl, lk, lv, ll, lr), (wb_delete_min(rk, rv, rl, rr)).rest, hdk, h1, hdrest)
+            },
+        }(hr),
+    }(hl)
+}
+
+theorem wb_glue_valid_size<K, V>(ord: OrdKey<K>, k0: K, l, r: WBTree<K, V>,
+    bal: Balanced(l, r), al: AllLt(ord, k0, l), ar: AllGt(ord, k0, r),
+    vl: WBValid(ord, l), vr: WBValid(ord, r)):
+    WBValid(ord, wb_glue(l, r)) ∧ wb_size(wb_glue(l, r)) = wb_size(l) + wb_size(r) {
+    match l as λ ul => Balanced(ul, r) → AllLt(ord, k0, ul) → WBValid(ord, ul) →
+        WBValid(ord, wb_glue(ul, r)) ∧ wb_size(wb_glue(ul, r)) = wb_size(ul) + wb_size(r) {
+        WBEmpty => λ _ _ _ => And(vr, { omega }),
+        WBNode(szl, lk, lv, ll, lr) => λ bal1 al1 vl1 =>
+            match r as λ ur => Balanced(WBNode(szl, lk, lv, ll, lr), ur) → AllGt(ord, k0, ur) → WBValid(ord, ur) →
+                WBValid(ord, wb_glue(WBNode(szl, lk, lv, ll, lr), ur)) ∧
+                wb_size(wb_glue(WBNode(szl, lk, lv, ll, lr), ur)) = szl + wb_size(ur) {
+                WBEmpty => λ _ _ _ => And(vl1, refl),
+                WBNode(szr, rk, rv, rl, rr) => λ bal2 ar2 vr2 => {
+                    let ⟨bl, br⟩ = bal2;
+                    let ⟨hszr, bal_r, all_rl, agt_rr, vrl, vrr⟩ = vr2;
+                    let ⟨k0_lt_rk, agt_rl, agt_rr_k⟩ = ar2;
+                    let ⟨vd, esz_d, agt_d, _⟩ = wb_delete_min_spec(ord, rk, rv, rl, rr, bal_r, all_rl, agt_rr, vrl, vrr);
+                    let ⟨k0_lt_dk, _⟩ = all_gt_wb_delete_min(ord, k0, rk, rv, rl, rr, k0_lt_rk, agt_rl, agt_rr_k);
+                    let d = wb_delete_min(rk, rv, rl, rr);
+                    let al_d = all_lt_weaken(ord, k0, d.key, WBNode(szl, lk, lv, ll, lr), k0_lt_dk, al1);
+                    let bl1: (szl + 1 <= 3 * (szr + 1)) = bl;
+                    let br1: (szr + 1 <= 3 * (szl + 1)) = br;
+                    let g1: (wb_weight(d.rest) <= 3 * (szl + 1)) = omega(br1, hszr, esz_d);
+                    let g2: (3 * (szl + 1) <= 13 * wb_weight(d.rest) + 5) = omega(bl1, hszr, esz_d);
+                    let vres = wb_valid_balance_l(ord, d.key, d.val, WBNode(szl, lk, lv, ll, lr), d.rest,
+                        vl1, vd, al_d, agt_d, g1, g2);
+                    let esz0: (wb_size(balance_l(d.key, d.val, WBNode(szl, lk, lv, ll, lr), d.rest)) = szl + wb_size(d.rest) + 1) =
+                        wb_size_balance_l(ord, d.key, d.val, WBNode(szl, lk, lv, ll, lr), d.rest, vl1);
+                    let esz: (wb_size(balance_l(d.key, d.val, WBNode(szl, lk, lv, ll, lr), d.rest)) = szl + szr) =
+                        omega(esz0, esz_d, hszr);
+                    And(vres, esz)
+                },
+            }(bal1, ar, vr),
+    }(bal, al, vl)
+}
+
+theorem wb_lookup_glue_same<K, V>(ord: OrdKey<K>, k0: K, l, r: WBTree<K, V>,
+    bal: Balanced(l, r), al: AllLt(ord, k0, l), ar: AllGt(ord, k0, r),
+    vl: WBValid(ord, l), vr: WBValid(ord, r)):
+    wb_lookup(ord, wb_glue(l, r), k0) = None {
+    match l as λ ul => Balanced(ul, r) → AllLt(ord, k0, ul) → WBValid(ord, ul) →
+        wb_lookup(ord, wb_glue(ul, r), k0) = None {
+        WBEmpty => λ _ _ _ => wb_lookup_none_of_all_gt(ord, k0, r, k0, ord.lt_irrefl(k0), ar),
+        WBNode(szl, lk, lv, ll, lr) => λ _ al1 vl1 =>
+            match r as λ ur => AllGt(ord, k0, ur) → WBValid(ord, ur) →
+                wb_lookup(ord, wb_glue(WBNode(szl, lk, lv, ll, lr), ur), k0) = None {
+                WBEmpty => λ _ _ => wb_lookup_none_of_all_lt(ord, k0, WBNode(szl, lk, lv, ll, lr), k0, ord.lt_irrefl(k0), al1),
+                WBNode(_, rk, rv, rl, rr) => λ ar2 _ => {
+                    let ⟨k0_lt_rk, agt_rl, agt_rr_k⟩ = ar2;
+                    let ⟨k0_lt_dk, _⟩ = all_gt_wb_delete_min(ord, k0, rk, rv, rl, rr, k0_lt_rk, agt_rl, agt_rr_k);
+                    let d = wb_delete_min(rk, rv, rl, rr);
+                    let al_d = all_lt_weaken(ord, k0, d.key, WBNode(szl, lk, lv, ll, lr), k0_lt_dk, al1);
+                    let e1 = wb_lookup_balance_l(ord, d.key, d.val, WBNode(szl, lk, lv, ll, lr), d.rest, vl1, al_d, k0);
+                    let c_lt = ord.cmp_of_lt(k0, d.key, k0_lt_dk);
+                    let e2 = wb_lookup_lt(ord, szl + wb_size(d.rest) + 1, d.key, d.val, WBNode(szl, lk, lv, ll, lr), d.rest, k0, c_lt);
+                    let e3 = wb_lookup_none_of_all_lt(ord, k0, WBNode(szl, lk, lv, ll, lr), k0, ord.lt_irrefl(k0), al1);
+                    trans(e1, trans(e2, e3))
+                },
+            }(ar, vr),
+    }(bal, al, vl)
+}
+
+theorem wb_lookup_glue_lt<K, V>(ord: OrdKey<K>, k0: K, l, r: WBTree<K, V>,
+    bal: Balanced(l, r), al: AllLt(ord, k0, l), ar: AllGt(ord, k0, r),
+    vl: WBValid(ord, l), vr: WBValid(ord, r), x: K, x_lt: ord.Lt(x, k0)):
+    wb_lookup(ord, wb_glue(l, r), x) = wb_lookup(ord, l, x) {
+    match l as λ ul => Balanced(ul, r) → AllLt(ord, k0, ul) → WBValid(ord, ul) →
+        wb_lookup(ord, wb_glue(ul, r), x) = wb_lookup(ord, ul, x) {
+        WBEmpty => λ _ _ _ => {
+            let nlt: ¬ord.Lt(k0, x) = λ gt => ord.lt_asym(x, k0, x_lt, gt);
+            wb_lookup_none_of_all_gt(ord, k0, r, x, nlt, ar)
+        },
+        WBNode(szl, lk, lv, ll, lr) => λ _ al1 vl1 =>
+            match r as λ ur => AllGt(ord, k0, ur) → WBValid(ord, ur) →
+                wb_lookup(ord, wb_glue(WBNode(szl, lk, lv, ll, lr), ur), x) =
+                wb_lookup(ord, WBNode(szl, lk, lv, ll, lr), x) {
+                WBEmpty => λ _ _ => refl,
+                WBNode(_, rk, rv, rl, rr) => λ ar2 _ => {
+                    let ⟨k0_lt_rk, agt_rl, agt_rr_k⟩ = ar2;
+                    let ⟨k0_lt_dk, _⟩ = all_gt_wb_delete_min(ord, k0, rk, rv, rl, rr, k0_lt_rk, agt_rl, agt_rr_k);
+                    let d = wb_delete_min(rk, rv, rl, rr);
+                    let al_d = all_lt_weaken(ord, k0, d.key, WBNode(szl, lk, lv, ll, lr), k0_lt_dk, al1);
+                    let e1 = wb_lookup_balance_l(ord, d.key, d.val, WBNode(szl, lk, lv, ll, lr), d.rest, vl1, al_d, x);
+                    let x_lt_dk = ord.lt_trans(x, k0, d.key, x_lt, k0_lt_dk);
+                    let c_lt = ord.cmp_of_lt(x, d.key, x_lt_dk);
+                    let e2 = wb_lookup_lt(ord, szl + wb_size(d.rest) + 1, d.key, d.val, WBNode(szl, lk, lv, ll, lr), d.rest, x, c_lt);
+                    trans(e1, e2)
+                },
+            }(ar, vr),
+    }(bal, al, vl)
+}
+
+theorem wb_lookup_glue_gt<K, V>(ord: OrdKey<K>, k0: K, l, r: WBTree<K, V>,
+    bal: Balanced(l, r), al: AllLt(ord, k0, l), ar: AllGt(ord, k0, r),
+    vl: WBValid(ord, l), vr: WBValid(ord, r), x: K, x_gt: ord.Lt(k0, x)):
+    wb_lookup(ord, wb_glue(l, r), x) = wb_lookup(ord, r, x) {
+    match l as λ ul => Balanced(ul, r) → AllLt(ord, k0, ul) → WBValid(ord, ul) →
+        wb_lookup(ord, wb_glue(ul, r), x) = wb_lookup(ord, r, x) {
+        WBEmpty => λ _ _ _ => refl,
+        WBNode(szl, lk, lv, ll, lr) => λ _ al1 vl1 =>
+            match r as λ ur => AllGt(ord, k0, ur) → WBValid(ord, ur) →
+                wb_lookup(ord, wb_glue(WBNode(szl, lk, lv, ll, lr), ur), x) = wb_lookup(ord, ur, x) {
+                WBEmpty => λ _ _ => {
+                    let nlt: ¬ord.Lt(x, k0) = λ lt => ord.lt_asym(k0, x, x_gt, lt);
+                    wb_lookup_none_of_all_lt(ord, k0, WBNode(szl, lk, lv, ll, lr), x, nlt, al1)
+                },
+                WBNode(szr, rk, rv, rl, rr) => λ ar2 vr2 => {
+                    let ⟨_, bal_r, all_rl, agt_rr, vrl, vrr⟩ = vr2;
+                    let ⟨k0_lt_rk, agt_rl, agt_rr_k⟩ = ar2;
+                    let ⟨_, _, agt_d, lk_d⟩ = wb_delete_min_spec(ord, rk, rv, rl, rr, bal_r, all_rl, agt_rr, vrl, vrr);
+                    let ⟨k0_lt_dk, _⟩ = all_gt_wb_delete_min(ord, k0, rk, rv, rl, rr, k0_lt_rk, agt_rl, agt_rr_k);
+                    let d = wb_delete_min(rk, rv, rl, rr);
+                    let al_d = all_lt_weaken(ord, k0, d.key, WBNode(szl, lk, lv, ll, lr), k0_lt_dk, al1);
+                    let e1 = wb_lookup_balance_l(ord, d.key, d.val, WBNode(szl, lk, lv, ll, lr), d.rest, vl1, al_d, x);
+                    match c: ord.cmp(x, d.key) {
+                        CmpLt => {
+                            let e2 = wb_lookup_lt(ord, szl + wb_size(d.rest) + 1, d.key, d.val, WBNode(szl, lk, lv, ll, lr), d.rest, x, c);
+                            let nlt_l: ¬ord.Lt(x, k0) = λ lt => ord.lt_asym(k0, x, x_gt, lt);
+                            let e_l = wb_lookup_none_of_all_lt(ord, k0, WBNode(szl, lk, lv, ll, lr), x, nlt_l, al1);
+                            let ne_d: (x ≠ d.key) = ord.lt_ne(x, d.key, ord.cmp_lt(x, d.key, c));
+                            let e_r1 = wb_lookup_delete_min_other(ord, rk, rv, rl, rr, x, bal_r, all_rl, agt_rr, vrl, vrr, ne_d);
+                            let nlt_d: ¬ord.Lt(d.key, x) = λ gt => ord.lt_asym(x, d.key, ord.cmp_lt(x, d.key, c), gt);
+                            let e_r2 = wb_lookup_none_of_all_gt(ord, d.key, d.rest, x, nlt_d, agt_d);
+                            // Both sides are `None`!
+                            let rhs_none: (wb_lookup(ord, WBNode(szr, rk, rv, rl, rr), x) = None) =
+                                trans(sym(e_r1), e_r2);
+                            trans(e1, trans(e2, trans(e_l, sym(rhs_none))))
+                        },
+                        CmpEq => {
+                            let eq_x: (x = d.key) = ord.cmp_eq(x, d.key, c);
+                            let e2 = wb_lookup_eq(ord, szl + wb_size(d.rest) + 1, d.key, d.val, WBNode(szl, lk, lv, ll, lr), d.rest, x, c);
+                            let e_r: (wb_lookup(ord, WBNode(szr, rk, rv, rl, rr), x) = Some(d.val)) =
+                                j(sym(eq_x), λ q _ => wb_lookup(ord, WBNode(szr, rk, rv, rl, rr), q) = Some(d.val), lk_d);
+                            trans(e1, trans(e2, sym(e_r)))
+                        },
+                        CmpGt => {
+                            let e2 = wb_lookup_gt(ord, szl + wb_size(d.rest) + 1, d.key, d.val, WBNode(szl, lk, lv, ll, lr), d.rest, x, c);
+                            let ne_d: (x ≠ d.key) = λ eq => ord.lt_ne(d.key, x, ord.cmp_gt(x, d.key, c), sym(eq));
+                            let e_r = wb_lookup_delete_min_other(ord, rk, rv, rl, rr, x, bal_r, all_rl, agt_rr, vrl, vrr, ne_d);
+                            trans(e1, trans(e2, e_r))
+                        },
+                    }
+                },
+            }(ar, vr),
+    }(bal, al, vl)
+}
+
+fn wb_remove<K, V>(ord: OrdKey<K>, k: K, t: WBTree<K, V>) → WBTree<K, V> {
+    match t {
+        WBEmpty => WBEmpty,
+        WBNode(_, k0, v0, l, r) => match ord.cmp(k, k0) {
+            CmpLt => balance_r(k0, v0, wb_remove(ord, k, l), r),
+            CmpEq => wb_glue(l, r),
+            CmpGt => balance_l(k0, v0, l, wb_remove(ord, k, r)),
+        },
+    }
+}
+
+theorem all_lt_wb_remove<K, V>(ord: OrdKey<K>, bound, k: K, t: WBTree<K, V>):
+    AllLt(ord, bound, t) → AllLt(ord, bound, wb_remove(ord, k, t)) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k0, v0, l, r) => λ h => {
+            let ⟨hk0, hl, hr⟩ = h;
+            match ord.cmp(k, k0) {
+                CmpLt => all_lt_balance_r(ord, bound, k0, v0, wb_remove(ord, k, l), r, hk0,
+                    all_lt_wb_remove(ord, bound, k, l, hl), hr),
+                CmpEq => all_lt_wb_glue(ord, bound, l, r, hl, hr),
+                CmpGt => all_lt_balance_l(ord, bound, k0, v0, l, wb_remove(ord, k, r), hk0,
+                    hl, all_lt_wb_remove(ord, bound, k, r, hr)),
+            }
+        },
+    }
+}
+
+theorem all_gt_wb_remove<K, V>(ord: OrdKey<K>, bound, k: K, t: WBTree<K, V>):
+    AllGt(ord, bound, t) → AllGt(ord, bound, wb_remove(ord, k, t)) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k0, v0, l, r) => λ h => {
+            let ⟨hk0, hl, hr⟩ = h;
+            match ord.cmp(k, k0) {
+                CmpLt => all_gt_balance_r(ord, bound, k0, v0, wb_remove(ord, k, l), r, hk0,
+                    all_gt_wb_remove(ord, bound, k, l, hl), hr),
+                CmpEq => all_gt_wb_glue(ord, bound, l, r, hl, hr),
+                CmpGt => all_gt_balance_l(ord, bound, k0, v0, l, wb_remove(ord, k, r), hk0,
+                    hl, all_gt_wb_remove(ord, bound, k, r, hr)),
+            }
+        },
+    }
+}
+
+theorem wb_remove_valid_size<K, V>(ord: OrdKey<K>, k: K, t: WBTree<K, V>):
+    WBValid(ord, t) →
+    WBValid(ord, wb_remove(ord, k, t)) ∧
+    wb_size(wb_remove(ord, k, t)) <= wb_size(t) ∧
+    wb_size(t) <= wb_size(wb_remove(ord, k, t)) + 1 {
+    match t {
+        WBEmpty => λ _ => And(trivial, And({ omega }, { omega })),
+        WBNode(sz, k0, v0, l, r) => λ hv => {
+            let ⟨hsz, ⟨bl, br⟩, al, ar, vl, vr⟩ = hv;
+            match ord.cmp(k, k0) as λ c =>
+                WBValid(ord, match c {
+                    CmpLt => balance_r(k0, v0, wb_remove(ord, k, l), r),
+                    CmpEq => wb_glue(l, r),
+                    CmpGt => balance_l(k0, v0, l, wb_remove(ord, k, r)),
+                }) ∧
+                wb_size(match c {
+                    CmpLt => balance_r(k0, v0, wb_remove(ord, k, l), r),
+                    CmpEq => wb_glue(l, r),
+                    CmpGt => balance_l(k0, v0, l, wb_remove(ord, k, r)),
+                }) <= sz ∧
+                sz <= wb_size(match c {
+                    CmpLt => balance_r(k0, v0, wb_remove(ord, k, l), r),
+                    CmpEq => wb_glue(l, r),
+                    CmpGt => balance_l(k0, v0, l, wb_remove(ord, k, r)),
+                }) + 1 {
+                CmpLt => {
+                    let ⟨vl2, hhi, hlo⟩ = wb_remove_valid_size(ord, k, l, vl);
+                    let al2 = all_lt_wb_remove(ord, k0, k, l, al);
+                    let vres = wb_valid_balance_r(ord, k0, v0, wb_remove(ord, k, l), r,
+                        vl2, vr, al2, ar,
+                        { omega(bl, hhi) },
+                        { omega(br, hlo) });
+                    let esz = wb_size_balance_r(ord, k0, v0, wb_remove(ord, k, l), r, vr);
+                    let g_hi: (wb_size(balance_r(k0, v0, wb_remove(ord, k, l), r)) <= sz) = omega(hsz, esz, hhi);
+                    let g_lo: (sz <= wb_size(balance_r(k0, v0, wb_remove(ord, k, l), r)) + 1) = omega(hsz, esz, hlo);
+                    And(vres, And(g_hi, g_lo))
+                },
+                CmpEq => {
+                    let ⟨vg, esz⟩ = wb_glue_valid_size(ord, k0, l, r, And(bl, br), al, ar, vl, vr);
+                    let g_hi: (wb_size(wb_glue(l, r)) <= sz) = omega(hsz, esz);
+                    let g_lo: (sz <= wb_size(wb_glue(l, r)) + 1) = omega(hsz, esz);
+                    And(vg, And(g_hi, g_lo))
+                },
+                CmpGt => {
+                    let ⟨vr2, hhi, hlo⟩ = wb_remove_valid_size(ord, k, r, vr);
+                    let ar2 = all_gt_wb_remove(ord, k0, k, r, ar);
+                    let vres = wb_valid_balance_l(ord, k0, v0, l, wb_remove(ord, k, r),
+                        vl, vr2, al, ar2,
+                        { omega(br, hhi) },
+                        { omega(bl, hlo) });
+                    let esz = wb_size_balance_l(ord, k0, v0, l, wb_remove(ord, k, r), vl);
+                    let g_hi: (wb_size(balance_l(k0, v0, l, wb_remove(ord, k, r))) <= sz) = omega(hsz, esz, hhi);
+                    let g_lo: (sz <= wb_size(balance_l(k0, v0, l, wb_remove(ord, k, r))) + 1) = omega(hsz, esz, hlo);
+                    And(vres, And(g_hi, g_lo))
+                },
+            }
+        },
+    }
+}
+
+theorem wb_valid_remove<K, V>(ord: OrdKey<K>, k: K, t: WBTree<K, V>, hv: WBValid(ord, t)):
+    WBValid(ord, wb_remove(ord, k, t)) {
+    (wb_remove_valid_size(ord, k, t, hv)).left
+}
+
+theorem wb_lookup_remove_same<K, V>(ord: OrdKey<K>, k: K, t: WBTree<K, V>):
+    WBValid(ord, t) → wb_lookup(ord, wb_remove(ord, k, t), k) = None {
+    match t {
+        WBEmpty => λ _ => refl,
+        WBNode(_, k0, v0, l, r) => λ hv => {
+            let ⟨_, bal, al, ar, vl, vr⟩ = hv;
+            match c: ord.cmp(k, k0) {
+                CmpLt => {
+                    let l2 = wb_remove(ord, k, l);
+                    let e1 = wb_lookup_balance_r(ord, k0, v0, l2, r, vr, ar, k);
+                    let e2 = wb_lookup_lt(ord, wb_size(l2) + wb_size(r) + 1, k0, v0, l2, r, k, c);
+                    trans(e1, trans(e2, wb_lookup_remove_same(ord, k, l, vl)))
+                },
+                CmpEq => {
+                    let eq_k: (k = k0) = ord.cmp_eq(k, k0, c);
+                    j(sym(eq_k), λ q _ => wb_lookup(ord, wb_glue(l, r), q) = None,
+                        wb_lookup_glue_same(ord, k0, l, r, bal, al, ar, vl, vr))
+                },
+                CmpGt => {
+                    let r2 = wb_remove(ord, k, r);
+                    let e1 = wb_lookup_balance_l(ord, k0, v0, l, r2, vl, al, k);
+                    let e2 = wb_lookup_gt(ord, wb_size(l) + wb_size(r2) + 1, k0, v0, l, r2, k, c);
+                    trans(e1, trans(e2, wb_lookup_remove_same(ord, k, r, vr)))
+                },
+            }
+        },
+    }
+}
+
+theorem wb_lookup_remove_other<K, V>(ord: OrdKey<K>, k: K, t: WBTree<K, V>, x: K, ne: x ≠ k):
+    WBValid(ord, t) → wb_lookup(ord, wb_remove(ord, k, t), x) = wb_lookup(ord, t, x) {
+    match t {
+        WBEmpty => λ _ => refl,
+        WBNode(_, k0, v0, l, r) => λ hv => {
+            let ⟨_, bal, al, ar, vl, vr⟩ = hv;
+            match c: ord.cmp(k, k0) {
+                CmpLt => {
+                    let l2 = wb_remove(ord, k, l);
+                    let e1 = wb_lookup_balance_r(ord, k0, v0, l2, r, vr, ar, x);
+                    let sz2 = wb_size(l2) + wb_size(r) + 1;
+                    match cx: ord.cmp(x, k0) {
+                        CmpLt => {
+                            let e2 = wb_lookup_lt(ord, sz2, k0, v0, l2, r, x, cx);
+                            trans(e1, trans(e2, wb_lookup_remove_other(ord, k, l, x, ne, vl)))
+                        },
+                        CmpEq => trans(e1, wb_lookup_eq(ord, sz2, k0, v0, l2, r, x, cx)),
+                        CmpGt => trans(e1, wb_lookup_gt(ord, sz2, k0, v0, l2, r, x, cx)),
+                    }
+                },
+                CmpEq => {
+                    let eq_k: (k = k0) = ord.cmp_eq(k, k0, c);
+                    match cx: ord.cmp(x, k0) {
+                        CmpLt => wb_lookup_glue_lt(ord, k0, l, r, bal, al, ar, vl, vr, x, ord.cmp_lt(x, k0, cx)),
+                        CmpEq => false_elim(ne(trans(ord.cmp_eq(x, k0, cx), sym(eq_k)))),
+                        CmpGt => wb_lookup_glue_gt(ord, k0, l, r, bal, al, ar, vl, vr, x, ord.cmp_gt(x, k0, cx)),
+                    }
+                },
+                CmpGt => {
+                    let r2 = wb_remove(ord, k, r);
+                    let e1 = wb_lookup_balance_l(ord, k0, v0, l, r2, vl, al, x);
+                    let sz2 = wb_size(l) + wb_size(r2) + 1;
+                    match cx: ord.cmp(x, k0) {
+                        CmpLt => trans(e1, wb_lookup_lt(ord, sz2, k0, v0, l, r2, x, cx)),
+                        CmpEq => trans(e1, wb_lookup_eq(ord, sz2, k0, v0, l, r2, x, cx)),
+                        CmpGt => {
+                            let e2 = wb_lookup_gt(ord, sz2, k0, v0, l, r2, x, cx);
+                            trans(e1, trans(e2, wb_lookup_remove_other(ord, k, r, x, ne, vr)))
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+// ===========================================================================
+// 6. Join-Based Operations (`wb_join`, `wb_concat`, `wb_map`, `wb_filter`, `wb_split_lt`, `wb_split_gt`)
+
+// Structural join when `r` is not heavier than `3 * w(l)` (descends only into `l`).
+fn wb_join_l<K, V>(k: K, v: V, l, r: WBTree<K, V>) → WBTree<K, V> {
+    match l {
+        WBEmpty => wb_node(k, v, WBEmpty, r),
+        WBNode(szl, lk, lv, ll, lr) =>
+            if (szl + 1).leb(3 * wb_weight(r)) {
+                wb_node(k, v, WBNode(szl, lk, lv, ll, lr), r)
+            } else {
+                balance_r(lk, lv, ll, wb_join_l(k, v, lr, r))
+            },
+    }
+}
+
+// Structural join when `l` is not heavier than `3 * w(r)` (descends only into `r`).
+fn wb_join_r<K, V>(k: K, v: V, l, r: WBTree<K, V>) → WBTree<K, V> {
+    match r {
+        WBEmpty => wb_node(k, v, l, WBEmpty),
+        WBNode(szr, rk, rv, rl, rr) =>
+            if (szr + 1).leb(3 * wb_weight(l)) {
+                wb_node(k, v, l, WBNode(szr, rk, rv, rl, rr))
+            } else {
+                balance_l(rk, rv, wb_join_r(k, v, l, rl), rr)
+            },
+    }
+}
+
+fn wb_join<K, V>(k: K, v: V, l, r: WBTree<K, V>) → WBTree<K, V> {
+    if !wb_weight(l).leb(3 * wb_weight(r)) {
+        wb_join_l(k, v, l, r)
+    } else if !wb_weight(r).leb(3 * wb_weight(l)) {
+        wb_join_r(k, v, l, r)
+    } else {
+        wb_node(k, v, l, r)
+    }
+}
+
+theorem all_lt_wb_join_l<K, V>(ord: OrdKey<K>, bound, k: K, v: V, l, r: WBTree<K, V>,
+    hk: ord.Lt(k, bound), hr: AllLt(ord, bound, r)):
+    AllLt(ord, bound, l) → AllLt(ord, bound, wb_join_l(k, v, l, r)) {
+    match l {
+        WBEmpty => λ _ => And(hk, And(trivial, hr)),
+        WBNode(szl, lk, lv, ll, lr) => λ hl => {
+            let ⟨hlk, hll, hlr⟩ = hl;
+            match (szl + 1).leb(3 * wb_weight(r)) {
+                True => And(hk, And(And(hlk, And(hll, hlr)), hr)),
+                False => all_lt_balance_r(ord, bound, lk, lv, ll, wb_join_l(k, v, lr, r), hlk, hll,
+                    all_lt_wb_join_l(ord, bound, k, v, lr, r, hk, hr, hlr)),
+            }
+        },
+    }
+}
+
+theorem all_lt_wb_join_r<K, V>(ord: OrdKey<K>, bound, k: K, v: V, l, r: WBTree<K, V>,
+    hk: ord.Lt(k, bound), hl: AllLt(ord, bound, l)):
+    AllLt(ord, bound, r) → AllLt(ord, bound, wb_join_r(k, v, l, r)) {
+    match r {
+        WBEmpty => λ _ => And(hk, And(hl, trivial)),
+        WBNode(szr, rk, rv, rl, rr) => λ hr => {
+            let ⟨hrk, hrl, hrr⟩ = hr;
+            match (szr + 1).leb(3 * wb_weight(l)) {
+                True => And(hk, And(hl, And(hrk, And(hrl, hrr)))),
+                False => all_lt_balance_l(ord, bound, rk, rv, wb_join_r(k, v, l, rl), rr, hrk,
+                    all_lt_wb_join_r(ord, bound, k, v, l, rl, hk, hl, hrl), hrr),
+            }
+        },
+    }
+}
+
+theorem all_lt_wb_join<K, V>(ord: OrdKey<K>, bound, k: K, v: V, l, r: WBTree<K, V>,
+    hk: ord.Lt(k, bound), hl: AllLt(ord, bound, l), hr: AllLt(ord, bound, r)):
+    AllLt(ord, bound, wb_join(k, v, l, r)) {
+    match wb_weight(l).leb(3 * wb_weight(r)) {
+        False => all_lt_wb_join_l(ord, bound, k, v, l, r, hk, hr, hl),
+        True => match wb_weight(r).leb(3 * wb_weight(l)) {
+            False => all_lt_wb_join_r(ord, bound, k, v, l, r, hk, hl, hr),
+            True => And(hk, And(hl, hr)),
+        },
+    }
+}
+
+theorem all_gt_wb_join_l<K, V>(ord: OrdKey<K>, bound, k: K, v: V, l, r: WBTree<K, V>,
+    hk: ord.Lt(bound, k), hr: AllGt(ord, bound, r)):
+    AllGt(ord, bound, l) → AllGt(ord, bound, wb_join_l(k, v, l, r)) {
+    match l {
+        WBEmpty => λ _ => And(hk, And(trivial, hr)),
+        WBNode(szl, lk, lv, ll, lr) => λ hl => {
+            let ⟨hlk, hll, hlr⟩ = hl;
+            match (szl + 1).leb(3 * wb_weight(r)) {
+                True => And(hk, And(And(hlk, And(hll, hlr)), hr)),
+                False => all_gt_balance_r(ord, bound, lk, lv, ll, wb_join_l(k, v, lr, r), hlk, hll,
+                    all_gt_wb_join_l(ord, bound, k, v, lr, r, hk, hr, hlr)),
+            }
+        },
+    }
+}
+
+theorem all_gt_wb_join_r<K, V>(ord: OrdKey<K>, bound, k: K, v: V, l, r: WBTree<K, V>,
+    hk: ord.Lt(bound, k), hl: AllGt(ord, bound, l)):
+    AllGt(ord, bound, r) → AllGt(ord, bound, wb_join_r(k, v, l, r)) {
+    match r {
+        WBEmpty => λ _ => And(hk, And(hl, trivial)),
+        WBNode(szr, rk, rv, rl, rr) => λ hr => {
+            let ⟨hrk, hrl, hrr⟩ = hr;
+            match (szr + 1).leb(3 * wb_weight(l)) {
+                True => And(hk, And(hl, And(hrk, And(hrl, hrr)))),
+                False => all_gt_balance_l(ord, bound, rk, rv, wb_join_r(k, v, l, rl), rr, hrk,
+                    all_gt_wb_join_r(ord, bound, k, v, l, rl, hk, hl, hrl), hrr),
+            }
+        },
+    }
+}
+
+theorem all_gt_wb_join<K, V>(ord: OrdKey<K>, bound, k: K, v: V, l, r: WBTree<K, V>,
+    hk: ord.Lt(bound, k), hl: AllGt(ord, bound, l), hr: AllGt(ord, bound, r)):
+    AllGt(ord, bound, wb_join(k, v, l, r)) {
+    match wb_weight(l).leb(3 * wb_weight(r)) {
+        False => all_gt_wb_join_l(ord, bound, k, v, l, r, hk, hr, hl),
+        True => match wb_weight(r).leb(3 * wb_weight(l)) {
+            False => all_gt_wb_join_r(ord, bound, k, v, l, r, hk, hl, hr),
+            True => And(hk, And(hl, hr)),
+        },
+    }
+}
+
+theorem wb_join_l_valid_size<K, V>(ord: OrdKey<K>, k: K, v: V, l, r: WBTree<K, V>,
+    ar: AllGt(ord, k, r), vr: WBValid(ord, r)):
+    AllLt(ord, k, l) → WBValid(ord, l) → wb_weight(r) <= 3 * wb_weight(l) →
+    WBValid(ord, wb_join_l(k, v, l, r)) ∧ wb_size(wb_join_l(k, v, l, r)) = wb_size(l) + wb_size(r) + 1 {
+    match l {
+        WBEmpty => λ _ _ hr_le => {
+            let hl_le: (wb_weight(WBEmpty<K, V>) <= 3 * wb_weight(r)) = omega;
+            And(And(refl, And(And(hl_le, hr_le), And(trivial, And(ar, And(trivial, vr))))), refl)
+        },
+        WBNode(szl, lk, lv, ll, lr) => λ al vl hr_le => {
+            let ⟨hszl, ⟨bll, blr⟩, all_ll, agt_lr, vll, vlr⟩ = vl;
+            let ⟨lk_lt_k, _, all_lr_k⟩ = al;
+            match h: (szl + 1).leb(3 * wb_weight(r)) {
+                True => {
+                    let hl_le: (wb_weight(WBNode(szl, lk, lv, ll, lr)) <= 3 * wb_weight(r)) =
+                        (szl + 1).le_of_leb(3 * wb_weight(r), h);
+                    And(And(refl, And(And(hl_le, hr_le), And(al, And(ar, And(vl, vr))))), refl)
+                },
+                False => {
+                    let hgt: ¬(szl + 1 <= 3 * wb_weight(r)) = (szl + 1).not_le_of_leb(3 * wb_weight(r), h);
+                    let hr_le_lr: (wb_weight(r) <= 3 * wb_weight(lr)) = omega(hszl, bll, hgt);
+                    let ⟨vj, esz_j⟩ = wb_join_l_valid_size(ord, k, v, lr, r, ar, vr, all_lr_k, vlr, hr_le_lr);
+                    let agt_j = all_gt_wb_join_l(ord, lk, k, v, lr, r, lk_lt_k,
+                        all_gt_weaken(ord, lk, k, r, lk_lt_k, ar), agt_lr);
+                    let vres = wb_valid_balance_r(ord, lk, lv, ll, wb_join_l(k, v, lr, r),
+                        vll, vj, all_ll, agt_j,
+                        { omega(bll, esz_j) },
+                        { omega(hszl, blr, hgt, esz_j) });
+                    let esz0 = wb_size_balance_r(ord, lk, lv, ll, wb_join_l(k, v, lr, r), vj);
+                    let esz: (wb_size(balance_r(lk, lv, ll, wb_join_l(k, v, lr, r))) = szl + wb_size(r) + 1) =
+                        omega(esz0, esz_j, hszl);
+                    And(vres, esz)
+                },
+            }
+        },
+    }
+}
+
+theorem wb_join_r_valid_size<K, V>(ord: OrdKey<K>, k: K, v: V, l, r: WBTree<K, V>,
+    al: AllLt(ord, k, l), vl: WBValid(ord, l)):
+    AllGt(ord, k, r) → WBValid(ord, r) → wb_weight(l) <= 3 * wb_weight(r) →
+    WBValid(ord, wb_join_r(k, v, l, r)) ∧ wb_size(wb_join_r(k, v, l, r)) = wb_size(l) + wb_size(r) + 1 {
+    match r {
+        WBEmpty => λ _ _ hl_le => {
+            let hr_le: (wb_weight(WBEmpty<K, V>) <= 3 * wb_weight(l)) = omega;
+            And(And(refl, And(And(hl_le, hr_le), And(al, And(trivial, And(vl, trivial))))), refl)
+        },
+        WBNode(szr, rk, rv, rl, rr) => λ ar vr hl_le => {
+            let ⟨hszr, ⟨brl, brr⟩, all_rl, agt_rr, vrl, vrr⟩ = vr;
+            let ⟨k_lt_rk, agt_rl_k, _⟩ = ar;
+            match h: (szr + 1).leb(3 * wb_weight(l)) {
+                True => {
+                    let hr_le: (wb_weight(WBNode(szr, rk, rv, rl, rr)) <= 3 * wb_weight(l)) =
+                        (szr + 1).le_of_leb(3 * wb_weight(l), h);
+                    And(And(refl, And(And(hl_le, hr_le), And(al, And(ar, And(vl, vr))))), refl)
+                },
+                False => {
+                    let hgt: ¬(szr + 1 <= 3 * wb_weight(l)) = (szr + 1).not_le_of_leb(3 * wb_weight(l), h);
+                    let hl_le_rl: (wb_weight(l) <= 3 * wb_weight(rl)) = omega(hszr, brr, hgt);
+                    let ⟨vj, esz_j⟩ = wb_join_r_valid_size(ord, k, v, l, rl, al, vl, agt_rl_k, vrl, hl_le_rl);
+                    let all_j = all_lt_wb_join_r(ord, rk, k, v, l, rl, k_lt_rk,
+                        all_lt_weaken(ord, k, rk, l, k_lt_rk, al), all_rl);
+                    let vres = wb_valid_balance_l(ord, rk, rv, wb_join_r(k, v, l, rl), rr,
+                        vj, vrr, all_j, agt_rr,
+                        { omega(brr, esz_j) },
+                        { omega(hszr, brl, hgt, esz_j) });
+                    let esz0 = wb_size_balance_l(ord, rk, rv, wb_join_r(k, v, l, rl), rr, vj);
+                    let esz: (wb_size(balance_l(rk, rv, wb_join_r(k, v, l, rl), rr)) = wb_size(l) + szr + 1) =
+                        omega(esz0, esz_j, hszr);
+                    And(vres, esz)
+                },
+            }
+        },
+    }
+}
+
+theorem wb_join_valid_size<K, V>(ord: OrdKey<K>, k: K, v: V, l, r: WBTree<K, V>,
+    al: AllLt(ord, k, l), ar: AllGt(ord, k, r), vl: WBValid(ord, l), vr: WBValid(ord, r)):
+    WBValid(ord, wb_join(k, v, l, r)) ∧ wb_size(wb_join(k, v, l, r)) = wb_size(l) + wb_size(r) + 1 {
+    match h1: wb_weight(l).leb(3 * wb_weight(r)) {
+        False => {
+            let hgt: ¬(wb_weight(l) <= 3 * wb_weight(r)) = wb_weight(l).not_le_of_leb(3 * wb_weight(r), h1);
+            wb_join_l_valid_size(ord, k, v, l, r, ar, vr, al, vl, { omega(hgt) })
+        },
+        True => {
+            let hle_l: (wb_weight(l) <= 3 * wb_weight(r)) = wb_weight(l).le_of_leb(3 * wb_weight(r), h1);
+            match h2: wb_weight(r).leb(3 * wb_weight(l)) {
+                False => wb_join_r_valid_size(ord, k, v, l, r, al, vl, ar, vr, hle_l),
+                True => {
+                    let hle_r: (wb_weight(r) <= 3 * wb_weight(l)) = wb_weight(r).le_of_leb(3 * wb_weight(l), h2);
+                    And(And(refl, And(And(hle_l, hle_r), And(al, And(ar, And(vl, vr))))), refl)
+                },
+            }
+        },
+    }
+}
+
+theorem wb_lookup_cong_r<K, V>(ord: OrdKey<K>, k: K, v: V, l, r1, r2: WBTree<K, V>, x: K,
+    hr: wb_lookup(ord, r1, x) = wb_lookup(ord, r2, x)):
+    wb_lookup(ord, wb_node(k, v, l, r1), x) = wb_lookup(ord, wb_node(k, v, l, r2), x) {
+    match ord.cmp(x, k) {
+        CmpLt => refl,
+        CmpEq => refl,
+        CmpGt => hr,
+    }
+}
+
+theorem wb_lookup_cong_l<K, V>(ord: OrdKey<K>, k: K, v: V, l1, l2, r: WBTree<K, V>, x: K,
+    hl: wb_lookup(ord, l1, x) = wb_lookup(ord, l2, x)):
+    wb_lookup(ord, wb_node(k, v, l1, r), x) = wb_lookup(ord, wb_node(k, v, l2, r), x) {
+    match ord.cmp(x, k) {
+        CmpLt => hl,
+        CmpEq => refl,
+        CmpGt => refl,
+    }
+}
+
+theorem wb_lookup_join_l<K, V>(ord: OrdKey<K>, k: K, v: V, l, r: WBTree<K, V>,
+    ar: AllGt(ord, k, r), vr: WBValid(ord, r), x: K):
+    AllLt(ord, k, l) → WBValid(ord, l) → wb_weight(r) <= 3 * wb_weight(l) →
+    wb_lookup(ord, wb_join_l(k, v, l, r), x) = wb_lookup(ord, wb_node(k, v, l, r), x) {
+    match l {
+        WBEmpty => λ _ _ _ => refl,
+        WBNode(szl, lk, lv, ll, lr) => λ al vl _ => {
+            let ⟨hszl, ⟨bll, _⟩, _, agt_lr, _, vlr⟩ = vl;
+            let ⟨lk_lt_k, _, all_lr_k⟩ = al;
+            match h: (szl + 1).leb(3 * wb_weight(r)) {
+                True => refl,
+                False => {
+                    let hgt: ¬(szl + 1 <= 3 * wb_weight(r)) = (szl + 1).not_le_of_leb(3 * wb_weight(r), h);
+                    let hr_le_lr: (wb_weight(r) <= 3 * wb_weight(lr)) = omega(hszl, bll, hgt);
+                    let ⟨vj, _⟩ = wb_join_l_valid_size(ord, k, v, lr, r, ar, vr, all_lr_k, vlr, hr_le_lr);
+                    let agt_j = all_gt_wb_join_l(ord, lk, k, v, lr, r, lk_lt_k,
+                        all_gt_weaken(ord, lk, k, r, lk_lt_k, ar), agt_lr);
+                    let j_tree = wb_join_l(k, v, lr, r);
+                    let e1 = wb_lookup_balance_r(ord, lk, lv, ll, j_tree, vj, agt_j, x);
+                    let ih = wb_lookup_join_l(ord, k, v, lr, r, ar, vr, x, all_lr_k, vlr, hr_le_lr);
+                    let e2 = wb_lookup_cong_r(ord, lk, lv, ll, j_tree, wb_node(k, v, lr, r), x, ih);
+                    let e3 = wb_lookup_single_r(ord, k, v, szl, lk, lv, ll, lr, r, lk_lt_k, x);
+                    trans(e1, trans(e2, e3))
+                },
+            }
+        },
+    }
+}
+
+theorem wb_lookup_join_r<K, V>(ord: OrdKey<K>, k: K, v: V, l, r: WBTree<K, V>,
+    al: AllLt(ord, k, l), vl: WBValid(ord, l), x: K):
+    AllGt(ord, k, r) → WBValid(ord, r) → wb_weight(l) <= 3 * wb_weight(r) →
+    wb_lookup(ord, wb_join_r(k, v, l, r), x) = wb_lookup(ord, wb_node(k, v, l, r), x) {
+    match r {
+        WBEmpty => λ _ _ _ => refl,
+        WBNode(szr, rk, rv, rl, rr) => λ ar vr _ => {
+            let ⟨hszr, ⟨_, brr⟩, all_rl, _, vrl, _⟩ = vr;
+            let ⟨k_lt_rk, agt_rl_k, _⟩ = ar;
+            match h: (szr + 1).leb(3 * wb_weight(l)) {
+                True => refl,
+                False => {
+                    let hgt: ¬(szr + 1 <= 3 * wb_weight(l)) = (szr + 1).not_le_of_leb(3 * wb_weight(l), h);
+                    let hl_le_rl: (wb_weight(l) <= 3 * wb_weight(rl)) = omega(hszr, brr, hgt);
+                    let ⟨vj, _⟩ = wb_join_r_valid_size(ord, k, v, l, rl, al, vl, agt_rl_k, vrl, hl_le_rl);
+                    let all_j = all_lt_wb_join_r(ord, rk, k, v, l, rl, k_lt_rk,
+                        all_lt_weaken(ord, k, rk, l, k_lt_rk, al), all_rl);
+                    let j_tree = wb_join_r(k, v, l, rl);
+                    let e1 = wb_lookup_balance_l(ord, rk, rv, j_tree, rr, vj, all_j, x);
+                    let ih = wb_lookup_join_r(ord, k, v, l, rl, al, vl, x, agt_rl_k, vrl, hl_le_rl);
+                    let e2 = wb_lookup_cong_l(ord, rk, rv, j_tree, wb_node(k, v, l, rl), rr, x, ih);
+                    let e3 = wb_lookup_single_l(ord, k, v, szr, rk, rv, l, rl, rr, k_lt_rk, x);
+                    trans(e1, trans(e2, e3))
+                },
+            }
+        },
+    }
+}
+
+theorem wb_lookup_join<K, V>(ord: OrdKey<K>, k: K, v: V, l, r: WBTree<K, V>,
+    al: AllLt(ord, k, l), ar: AllGt(ord, k, r), vl: WBValid(ord, l), vr: WBValid(ord, r), x: K):
+    wb_lookup(ord, wb_join(k, v, l, r), x) = wb_lookup(ord, wb_node(k, v, l, r), x) {
+    match h1: wb_weight(l).leb(3 * wb_weight(r)) {
+        False => {
+            let hgt: ¬(wb_weight(l) <= 3 * wb_weight(r)) = wb_weight(l).not_le_of_leb(3 * wb_weight(r), h1);
+            wb_lookup_join_l(ord, k, v, l, r, ar, vr, x, al, vl, { omega(hgt) })
+        },
+        True => {
+            let hle_l: (wb_weight(l) <= 3 * wb_weight(r)) = wb_weight(l).le_of_leb(3 * wb_weight(r), h1);
+            match wb_weight(r).leb(3 * wb_weight(l)) {
+                False => wb_lookup_join_r(ord, k, v, l, r, al, vl, x, ar, vr, hle_l),
+                True => refl,
+            }
+        },
+    }
+}
+
+fn wb_concat<K, V>(l, r: WBTree<K, V>) → WBTree<K, V> {
+    match r {
+        WBEmpty => l,
+        WBNode(_, rk, rv, rl, rr) => {
+            let d = wb_delete_min(rk, rv, rl, rr);
+            wb_join(d.key, d.val, l, d.rest)
+        },
+    }
+}
+
+theorem all_lt_wb_concat<K, V>(ord: OrdKey<K>, bound: K, l, r: WBTree<K, V>,
+    hl: AllLt(ord, bound, l), hr: AllLt(ord, bound, r)):
+    AllLt(ord, bound, wb_concat(l, r)) {
+    match r as λ ur => AllLt(ord, bound, ur) → AllLt(ord, bound, wb_concat(l, ur)) {
+        WBEmpty => λ _ => hl,
+        WBNode(_, rk, rv, rl, rr) => λ h2 => {
+            let ⟨hrk, hrl, hrr⟩ = h2;
+            let ⟨hdk, hdrest⟩ = all_lt_wb_delete_min(ord, bound, rk, rv, rl, rr, hrk, hrl, hrr);
+            let d = wb_delete_min(rk, rv, rl, rr);
+            all_lt_wb_join(ord, bound, d.key, d.val, l, d.rest, hdk, hl, hdrest)
+        },
+    }(hr)
+}
+
+theorem all_gt_wb_concat<K, V>(ord: OrdKey<K>, bound: K, l, r: WBTree<K, V>,
+    hl: AllGt(ord, bound, l), hr: AllGt(ord, bound, r)):
+    AllGt(ord, bound, wb_concat(l, r)) {
+    match r as λ ur => AllGt(ord, bound, ur) → AllGt(ord, bound, wb_concat(l, ur)) {
+        WBEmpty => λ _ => hl,
+        WBNode(_, rk, rv, rl, rr) => λ h2 => {
+            let ⟨hrk, hrl, hrr⟩ = h2;
+            let ⟨hdk, hdrest⟩ = all_gt_wb_delete_min(ord, bound, rk, rv, rl, rr, hrk, hrl, hrr);
+            let d = wb_delete_min(rk, rv, rl, rr);
+            all_gt_wb_join(ord, bound, d.key, d.val, l, d.rest, hdk, hl, hdrest)
+        },
+    }(hr)
+}
+
+theorem wb_valid_concat<K, V>(ord: OrdKey<K>, k0: K, l, r: WBTree<K, V>,
+    al: AllLt(ord, k0, l), ar: AllGt(ord, k0, r), vl: WBValid(ord, l), vr: WBValid(ord, r)):
+    WBValid(ord, wb_concat(l, r)) {
+    match r as λ ur => AllGt(ord, k0, ur) → WBValid(ord, ur) → WBValid(ord, wb_concat(l, ur)) {
+        WBEmpty => λ _ _ => vl,
+        WBNode(_, rk, rv, rl, rr) => λ ar1 vr1 => {
+            let ⟨_, bal_r, all_rl, agt_rr, vrl, vrr⟩ = vr1;
+            let ⟨k0_lt_rk, agt_rl, agt_rr_k⟩ = ar1;
+            let ⟨vd, _, agt_d, _⟩ = wb_delete_min_spec(ord, rk, rv, rl, rr, bal_r, all_rl, agt_rr, vrl, vrr);
+            let ⟨k0_lt_dk, _⟩ = all_gt_wb_delete_min(ord, k0, rk, rv, rl, rr, k0_lt_rk, agt_rl, agt_rr_k);
+            let d = wb_delete_min(rk, rv, rl, rr);
+            let al_d = all_lt_weaken(ord, k0, d.key, l, k0_lt_dk, al);
+            (wb_join_valid_size(ord, d.key, d.val, l, d.rest, al_d, agt_d, vl, vd)).left
+        },
+    }(ar, vr)
+}
+
+theorem wb_lookup_concat_lt<K, V>(ord: OrdKey<K>, k0: K, l, r: WBTree<K, V>,
+    al: AllLt(ord, k0, l), ar: AllGt(ord, k0, r), vl: WBValid(ord, l), vr: WBValid(ord, r),
+    x: K, x_lt: ord.Lt(x, k0)):
+    wb_lookup(ord, wb_concat(l, r), x) = wb_lookup(ord, l, x) {
+    match r as λ ur => AllGt(ord, k0, ur) → WBValid(ord, ur) → wb_lookup(ord, wb_concat(l, ur), x) = wb_lookup(ord, l, x) {
+        WBEmpty => λ _ _ => refl,
+        WBNode(_, rk, rv, rl, rr) => λ ar1 vr1 => {
+            let ⟨_, bal_r, all_rl, agt_rr, vrl, vrr⟩ = vr1;
+            let ⟨k0_lt_rk, agt_rl, agt_rr_k⟩ = ar1;
+            let ⟨vd, _, agt_d, _⟩ = wb_delete_min_spec(ord, rk, rv, rl, rr, bal_r, all_rl, agt_rr, vrl, vrr);
+            let ⟨k0_lt_dk, _⟩ = all_gt_wb_delete_min(ord, k0, rk, rv, rl, rr, k0_lt_rk, agt_rl, agt_rr_k);
+            let d = wb_delete_min(rk, rv, rl, rr);
+            let al_d = all_lt_weaken(ord, k0, d.key, l, k0_lt_dk, al);
+            let e1 = wb_lookup_join(ord, d.key, d.val, l, d.rest, al_d, agt_d, vl, vd, x);
+            let x_lt_dk = ord.lt_trans(x, k0, d.key, x_lt, k0_lt_dk);
+            let c_lt = ord.cmp_of_lt(x, d.key, x_lt_dk);
+            trans(e1, wb_lookup_lt(ord, wb_size(l) + wb_size(d.rest) + 1, d.key, d.val, l, d.rest, x, c_lt))
+        },
+    }(ar, vr)
+}
+
+theorem wb_lookup_concat_same<K, V>(ord: OrdKey<K>, k0: K, l, r: WBTree<K, V>,
+    al: AllLt(ord, k0, l), ar: AllGt(ord, k0, r), vl: WBValid(ord, l), vr: WBValid(ord, r)):
+    wb_lookup(ord, wb_concat(l, r), k0) = None {
+    match r as λ ur => AllGt(ord, k0, ur) → WBValid(ord, ur) → wb_lookup(ord, wb_concat(l, ur), k0) = None {
+        WBEmpty => λ _ _ => wb_lookup_none_of_all_lt(ord, k0, l, k0, ord.lt_irrefl(k0), al),
+        WBNode(_, rk, rv, rl, rr) => λ ar1 vr1 => {
+            let ⟨_, bal_r, all_rl, agt_rr, vrl, vrr⟩ = vr1;
+            let ⟨k0_lt_rk, agt_rl, agt_rr_k⟩ = ar1;
+            let ⟨vd, _, agt_d, _⟩ = wb_delete_min_spec(ord, rk, rv, rl, rr, bal_r, all_rl, agt_rr, vrl, vrr);
+            let ⟨k0_lt_dk, _⟩ = all_gt_wb_delete_min(ord, k0, rk, rv, rl, rr, k0_lt_rk, agt_rl, agt_rr_k);
+            let d = wb_delete_min(rk, rv, rl, rr);
+            let al_d = all_lt_weaken(ord, k0, d.key, l, k0_lt_dk, al);
+            let e1 = wb_lookup_join(ord, d.key, d.val, l, d.rest, al_d, agt_d, vl, vd, k0);
+            let c_lt = ord.cmp_of_lt(k0, d.key, k0_lt_dk);
+            let e2 = wb_lookup_lt(ord, wb_size(l) + wb_size(d.rest) + 1, d.key, d.val, l, d.rest, k0, c_lt);
+            trans(e1, trans(e2, wb_lookup_none_of_all_lt(ord, k0, l, k0, ord.lt_irrefl(k0), al)))
+        },
+    }(ar, vr)
+}
+
+theorem wb_lookup_concat_gt<K, V>(ord: OrdKey<K>, k0: K, l, r: WBTree<K, V>,
+    al: AllLt(ord, k0, l), ar: AllGt(ord, k0, r), vl: WBValid(ord, l), vr: WBValid(ord, r),
+    x: K, x_gt: ord.Lt(k0, x)):
+    wb_lookup(ord, wb_concat(l, r), x) = wb_lookup(ord, r, x) {
+    match r as λ ur => AllGt(ord, k0, ur) → WBValid(ord, ur) → wb_lookup(ord, wb_concat(l, ur), x) = wb_lookup(ord, ur, x) {
+        WBEmpty => λ _ _ => {
+            let nlt: ¬ord.Lt(x, k0) = λ lt => ord.lt_asym(k0, x, x_gt, lt);
+            wb_lookup_none_of_all_lt(ord, k0, l, x, nlt, al)
+        },
+        WBNode(szr, rk, rv, rl, rr) => λ ar1 vr1 => {
+            let ⟨_, bal_r, all_rl, agt_rr, vrl, vrr⟩ = vr1;
+            let ⟨k0_lt_rk, agt_rl, agt_rr_k⟩ = ar1;
+            let ⟨vd, _, agt_d, lk_d⟩ = wb_delete_min_spec(ord, rk, rv, rl, rr, bal_r, all_rl, agt_rr, vrl, vrr);
+            let ⟨k0_lt_dk, _⟩ = all_gt_wb_delete_min(ord, k0, rk, rv, rl, rr, k0_lt_rk, agt_rl, agt_rr_k);
+            let d = wb_delete_min(rk, rv, rl, rr);
+            let al_d = all_lt_weaken(ord, k0, d.key, l, k0_lt_dk, al);
+            let e1 = wb_lookup_join(ord, d.key, d.val, l, d.rest, al_d, agt_d, vl, vd, x);
+            match c: ord.cmp(x, d.key) {
+                CmpLt => {
+                    let e2 = wb_lookup_lt(ord, wb_size(l) + wb_size(d.rest) + 1, d.key, d.val, l, d.rest, x, c);
+                    let nlt_l: ¬ord.Lt(x, k0) = λ lt => ord.lt_asym(k0, x, x_gt, lt);
+                    let e_l = wb_lookup_none_of_all_lt(ord, k0, l, x, nlt_l, al);
+                    let ne_d: (x ≠ d.key) = ord.lt_ne(x, d.key, ord.cmp_lt(x, d.key, c));
+                    let e_r1 = wb_lookup_delete_min_other(ord, rk, rv, rl, rr, x, bal_r, all_rl, agt_rr, vrl, vrr, ne_d);
+                    let nlt_d: ¬ord.Lt(d.key, x) = λ gt => ord.lt_asym(x, d.key, ord.cmp_lt(x, d.key, c), gt);
+                    let e_r2 = wb_lookup_none_of_all_gt(ord, d.key, d.rest, x, nlt_d, agt_d);
+                    let rhs_none: (wb_lookup(ord, WBNode(szr, rk, rv, rl, rr), x) = None) = trans(sym(e_r1), e_r2);
+                    trans(e1, trans(e2, trans(e_l, sym(rhs_none))))
+                },
+                CmpEq => {
+                    let eq_x: (x = d.key) = ord.cmp_eq(x, d.key, c);
+                    let e2 = wb_lookup_eq(ord, wb_size(l) + wb_size(d.rest) + 1, d.key, d.val, l, d.rest, x, c);
+                    let e_r: (wb_lookup(ord, WBNode(szr, rk, rv, rl, rr), x) = Some(d.val)) =
+                        j(sym(eq_x), λ q _ => wb_lookup(ord, WBNode(szr, rk, rv, rl, rr), q) = Some(d.val), lk_d);
+                    trans(e1, trans(e2, sym(e_r)))
+                },
+                CmpGt => {
+                    let e2 = wb_lookup_gt(ord, wb_size(l) + wb_size(d.rest) + 1, d.key, d.val, l, d.rest, x, c);
+                    let ne_d: (x ≠ d.key) = λ eq => ord.lt_ne(d.key, x, ord.cmp_gt(x, d.key, c), sym(eq));
+                    let e_r = wb_lookup_delete_min_other(ord, rk, rv, rl, rr, x, bal_r, all_rl, agt_rr, vrl, vrr, ne_d);
+                    trans(e1, trans(e2, e_r))
+                },
+            }
+        },
+    }(ar, vr)
+}
+
+// --- `wb_map` ---
+
+fn wb_map<K, V, W>(f: V → W, t: WBTree<K, V>) → WBTree<K, W> {
+    match t {
+        WBEmpty => WBEmpty,
+        WBNode(sz, k, v, l, r) => WBNode(sz, k, f(v), wb_map(f, l), wb_map(f, r)),
+    }
+}
+
+theorem wb_size_map<K, V, W>(f: V → W, t: WBTree<K, V>): wb_size(wb_map(f, t)) = wb_size(t) {
+    match t { WBEmpty => refl, WBNode(_, _, _, _, _) => refl }
+}
+
+theorem all_lt_map<K, V, W>(ord: OrdKey<K>, f: V → W, bound: K, t: WBTree<K, V>):
+    AllLt(ord, bound, t) → AllLt(ord, bound, wb_map(f, t)) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, _, _, l, r) => λ h => And(h.left, And(all_lt_map(ord, f, bound, l, h.right.left), all_lt_map(ord, f, bound, r, h.right.right))),
+    }
+}
+
+theorem all_gt_map<K, V, W>(ord: OrdKey<K>, f: V → W, bound: K, t: WBTree<K, V>):
+    AllGt(ord, bound, t) → AllGt(ord, bound, wb_map(f, t)) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, _, _, l, r) => λ h => And(h.left, And(all_gt_map(ord, f, bound, l, h.right.left), all_gt_map(ord, f, bound, r, h.right.right))),
+    }
+}
+
+theorem wb_valid_map<K, V, W>(ord: OrdKey<K>, f: V → W, t: WBTree<K, V>):
+    WBValid(ord, t) → WBValid(ord, wb_map(f, t)) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k, _, l, r) => λ hv => {
+            let ⟨hsz, ⟨bl, br⟩, al, ar, vl, vr⟩ = hv;
+            let el = wb_size_map(f, l);
+            let er = wb_size_map(f, r);
+            let bl2: (wb_size(wb_map(f, l)) + 1 <= 3 * (wb_size(wb_map(f, r)) + 1)) = omega(el, er, bl);
+            let br2: (wb_size(wb_map(f, r)) + 1 <= 3 * (wb_size(wb_map(f, l)) + 1)) = omega(el, er, br);
+            And({ rewrite el, er; hsz },
+                And(And(bl2, br2),
+                    And(all_lt_map(ord, f, k, l, al),
+                        And(all_gt_map(ord, f, k, r, ar),
+                            And(wb_valid_map(ord, f, l, vl), wb_valid_map(ord, f, r, vr))))))
+        },
+    }
+}
+
+theorem wb_lookup_map<K, V, W>(ord: OrdKey<K>, f: V → W, t: WBTree<K, V>, x: K):
+    wb_lookup(ord, wb_map(f, t), x) = (wb_lookup(ord, t, x)).map(f) {
+    match t {
+        WBEmpty => refl,
+        WBNode(_, k, _, l, r) => match ord.cmp(x, k) {
+            CmpLt => wb_lookup_map(ord, f, l, x),
+            CmpEq => refl,
+            CmpGt => wb_lookup_map(ord, f, r, x),
+        },
+    }
+}
+
+// --- `wb_filter` ---
+
+fn opt_filter<K, V>(pred: K → V → Bool, k: K, o: Option<V>) → Option<V> {
+    match o {
+        None => None,
+        Some(v) => if pred(k, v) { Some(v) } else { None },
+    }
+}
+
+fn wb_filter<K, V>(pred: K → V → Bool, t: WBTree<K, V>) → WBTree<K, V> {
+    match t {
+        WBEmpty => WBEmpty,
+        WBNode(_, k, v, l, r) =>
+            if pred(k, v) {
+                wb_join(k, v, wb_filter(pred, l), wb_filter(pred, r))
+            } else {
+                wb_concat(wb_filter(pred, l), wb_filter(pred, r))
+            },
+    }
+}
+
+theorem all_lt_filter<K, V>(ord: OrdKey<K>, pred: K → V → Bool, bound: K, t: WBTree<K, V>):
+    AllLt(ord, bound, t) → AllLt(ord, bound, wb_filter(pred, t)) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k, v, l, r) => λ h => {
+            let ⟨hk, hl, hr⟩ = h;
+            let fl = all_lt_filter(ord, pred, bound, l, hl);
+            let fr = all_lt_filter(ord, pred, bound, r, hr);
+            match pred(k, v) {
+                True => all_lt_wb_join(ord, bound, k, v, wb_filter(pred, l), wb_filter(pred, r), hk, fl, fr),
+                False => all_lt_wb_concat(ord, bound, wb_filter(pred, l), wb_filter(pred, r), fl, fr),
+            }
+        },
+    }
+}
+
+theorem all_gt_filter<K, V>(ord: OrdKey<K>, pred: K → V → Bool, bound: K, t: WBTree<K, V>):
+    AllGt(ord, bound, t) → AllGt(ord, bound, wb_filter(pred, t)) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k, v, l, r) => λ h => {
+            let ⟨hk, hl, hr⟩ = h;
+            let fl = all_gt_filter(ord, pred, bound, l, hl);
+            let fr = all_gt_filter(ord, pred, bound, r, hr);
+            match pred(k, v) {
+                True => all_gt_wb_join(ord, bound, k, v, wb_filter(pred, l), wb_filter(pred, r), hk, fl, fr),
+                False => all_gt_wb_concat(ord, bound, wb_filter(pred, l), wb_filter(pred, r), fl, fr),
+            }
+        },
+    }
+}
+
+theorem wb_valid_filter<K, V>(ord: OrdKey<K>, pred: K → V → Bool, t: WBTree<K, V>):
+    WBValid(ord, t) → WBValid(ord, wb_filter(pred, t)) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k, v, l, r) => λ hv => {
+            let ⟨_, _, al, ar, vl, vr⟩ = hv;
+            let vfl = wb_valid_filter(ord, pred, l, vl);
+            let vfr = wb_valid_filter(ord, pred, r, vr);
+            let afl = all_lt_filter(ord, pred, k, l, al);
+            let afr = all_gt_filter(ord, pred, k, r, ar);
+            match pred(k, v) {
+                True => (wb_join_valid_size(ord, k, v, wb_filter(pred, l), wb_filter(pred, r), afl, afr, vfl, vfr)).left,
+                False => wb_valid_concat(ord, k, wb_filter(pred, l), wb_filter(pred, r), afl, afr, vfl, vfr),
+            }
+        },
+    }
+}
+
+theorem wb_lookup_filter<K, V>(ord: OrdKey<K>, pred: K → V → Bool, t: WBTree<K, V>, x: K):
+    WBValid(ord, t) → wb_lookup(ord, wb_filter(pred, t), x) = opt_filter(pred, x, wb_lookup(ord, t, x)) {
+    match t {
+        WBEmpty => λ _ => refl,
+        WBNode(_, k, v, l, r) => λ hv => {
+            let ⟨_, _, al, ar, vl, vr⟩ = hv;
+            let vfl = wb_valid_filter(ord, pred, l, vl);
+            let vfr = wb_valid_filter(ord, pred, r, vr);
+            let afl = all_lt_filter(ord, pred, k, l, al);
+            let afr = all_gt_filter(ord, pred, k, r, ar);
+            let fl = wb_filter(pred, l);
+            let fr = wb_filter(pred, r);
+            match p: pred(k, v) {
+                True => {
+                    let e1 = wb_lookup_join(ord, k, v, fl, fr, afl, afr, vfl, vfr, x);
+                    let sz2 = wb_size(fl) + wb_size(fr) + 1;
+                    match cx: ord.cmp(x, k) {
+                        CmpLt => trans(e1, trans(wb_lookup_lt(ord, sz2, k, v, fl, fr, x, cx),
+                                                 wb_lookup_filter(ord, pred, l, x, vl))),
+                        CmpEq => {
+                            let eq_x: (x = k) = ord.cmp_eq(x, k, cx);
+                            let e2 = trans(e1, wb_lookup_eq(ord, sz2, k, v, fl, fr, x, cx));
+                            let px: (pred(x, v) = True) = trans(cong_fn(λ q => pred(q, v), eq_x), p);
+                            trans(e2, j(sym(px), λ b _ => Some(v) = (if b { Some(v) } else { None }), refl))
+                        },
+                        CmpGt => trans(e1, trans(wb_lookup_gt(ord, sz2, k, v, fl, fr, x, cx),
+                                                 wb_lookup_filter(ord, pred, r, x, vr))),
+                    }
+                },
+                False => match cx: ord.cmp(x, k) {
+                    CmpLt => trans(wb_lookup_concat_lt(ord, k, fl, fr, afl, afr, vfl, vfr, x, ord.cmp_lt(x, k, cx)),
+                                   wb_lookup_filter(ord, pred, l, x, vl)),
+                    CmpEq => {
+                        let eq_x: (x = k) = ord.cmp_eq(x, k, cx);
+                        let e1: (wb_lookup(ord, wb_concat(fl, fr), x) = None) =
+                            j(sym(eq_x), λ q _ => wb_lookup(ord, wb_concat(fl, fr), q) = None,
+                              wb_lookup_concat_same(ord, k, fl, fr, afl, afr, vfl, vfr));
+                        let px: (pred(x, v) = False) = trans(cong_fn(λ q => pred(q, v), eq_x), p);
+                        trans(e1, j(sym(px), λ b _ => None<V>() = (if b { Some(v) } else { None<V>() }), refl))
+                    },
+                    CmpGt => trans(wb_lookup_concat_gt(ord, k, fl, fr, afl, afr, vfl, vfr, x, ord.cmp_gt(x, k, cx)),
+                                   wb_lookup_filter(ord, pred, r, x, vr)),
+                },
+            }
+        },
+    }
+}
+
+// --- `wb_split_lt` & `wb_split_gt` ---
+
+fn wb_split_lt<K, V>(ord: OrdKey<K>, k: K, t: WBTree<K, V>) → WBTree<K, V> {
+    match t {
+        WBEmpty => WBEmpty,
+        WBNode(_, k0, v0, l, r) => match ord.cmp(k, k0) {
+            CmpLt => wb_split_lt(ord, k, l),
+            CmpEq => l,
+            CmpGt => wb_join(k0, v0, l, wb_split_lt(ord, k, r)),
+        },
+    }
+}
+
+fn wb_split_gt<K, V>(ord: OrdKey<K>, k: K, t: WBTree<K, V>) → WBTree<K, V> {
+    match t {
+        WBEmpty => WBEmpty,
+        WBNode(_, k0, v0, l, r) => match ord.cmp(k, k0) {
+            CmpLt => wb_join(k0, v0, wb_split_gt(ord, k, l), r),
+            CmpEq => r,
+            CmpGt => wb_split_gt(ord, k, r),
+        },
+    }
+}
+
+theorem all_lt_split_lt<K, V>(ord: OrdKey<K>, bound, k: K, t: WBTree<K, V>):
+    AllLt(ord, bound, t) → AllLt(ord, bound, wb_split_lt(ord, k, t)) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k0, v0, l, r) => λ h => {
+            let ⟨hk0, hl, hr⟩ = h;
+            match ord.cmp(k, k0) {
+                CmpLt => all_lt_split_lt(ord, bound, k, l, hl),
+                CmpEq => hl,
+                CmpGt => all_lt_wb_join(ord, bound, k0, v0, l, wb_split_lt(ord, k, r), hk0, hl,
+                    all_lt_split_lt(ord, bound, k, r, hr)),
+            }
+        },
+    }
+}
+
+theorem all_gt_split_lt<K, V>(ord: OrdKey<K>, bound, k: K, t: WBTree<K, V>):
+    AllGt(ord, bound, t) → AllGt(ord, bound, wb_split_lt(ord, k, t)) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k0, v0, l, r) => λ h => {
+            let ⟨hk0, hl, hr⟩ = h;
+            match ord.cmp(k, k0) {
+                CmpLt => all_gt_split_lt(ord, bound, k, l, hl),
+                CmpEq => hl,
+                CmpGt => all_gt_wb_join(ord, bound, k0, v0, l, wb_split_lt(ord, k, r), hk0, hl,
+                    all_gt_split_lt(ord, bound, k, r, hr)),
+            }
+        },
+    }
+}
+
+theorem wb_valid_split_lt<K, V>(ord: OrdKey<K>, k: K, t: WBTree<K, V>):
+    WBValid(ord, t) → WBValid(ord, wb_split_lt(ord, k, t)) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k0, v0, l, r) => λ hv => {
+            let ⟨_, _, al, ar, vl, vr⟩ = hv;
+            match ord.cmp(k, k0) {
+                CmpLt => wb_valid_split_lt(ord, k, l, vl),
+                CmpEq => vl,
+                CmpGt => (wb_join_valid_size(ord, k0, v0, l, wb_split_lt(ord, k, r), al,
+                    all_gt_split_lt(ord, k0, k, r, ar), vl, wb_valid_split_lt(ord, k, r, vr))).left,
+            }
+        },
+    }
+}
+
+theorem wb_lookup_split_lt<K, V>(ord: OrdKey<K>, k: K, t: WBTree<K, V>, x: K):
+    WBValid(ord, t) →
+    wb_lookup(ord, wb_split_lt(ord, k, t), x) =
+    (match ord.cmp(x, k) { CmpLt => wb_lookup(ord, t, x), CmpEq => None, CmpGt => None }) {
+    match t {
+        WBEmpty => λ _ => match ord.cmp(x, k) { CmpLt => refl, CmpEq => refl, CmpGt => refl },
+        WBNode(sz, k0, v0, l, r) => λ hv => {
+            let ⟨_, _, al, ar, vl, vr⟩ = hv;
+            match ck: ord.cmp(k, k0) {
+                CmpLt => {
+                    let k_lt_k0 = ord.cmp_lt(k, k0, ck);
+                    let ih = wb_lookup_split_lt(ord, k, l, x, vl);
+                    match cxk: ord.cmp(x, k) {
+                        CmpLt => {
+                            let x_lt_k0 = ord.lt_trans(x, k, k0, ord.cmp_lt(x, k, cxk), k_lt_k0);
+                            let cxk0 = ord.cmp_of_lt(x, k0, x_lt_k0);
+                            trans(ih, sym(wb_lookup_lt(ord, sz, k0, v0, l, r, x, cxk0)))
+                        },
+                        CmpEq => ih,
+                        CmpGt => ih,
+                    }
+                },
+                CmpEq => {
+                    let k_eq_k0 = ord.cmp_eq(k, k0, ck);
+                    match cxk: ord.cmp(x, k) {
+                        CmpLt => {
+                            let x_lt_k0 = j(k_eq_k0, λ q _ => ord.Lt(x, q), ord.cmp_lt(x, k, cxk));
+                            let cxk0 = ord.cmp_of_lt(x, k0, x_lt_k0);
+                            sym(wb_lookup_lt(ord, sz, k0, v0, l, r, x, cxk0))
+                        },
+                        CmpEq => {
+                            let x_eq_k0 = trans(ord.cmp_eq(x, k, cxk), k_eq_k0);
+                            let nlt: ¬ord.Lt(x, k0) = λ lt => ord.lt_ne(x, k0, lt, x_eq_k0);
+                            wb_lookup_none_of_all_lt(ord, k0, l, x, nlt, al)
+                        },
+                        CmpGt => {
+                            let k0_lt_x = j(k_eq_k0, λ q _ => ord.Lt(q, x), ord.cmp_gt(x, k, cxk));
+                            let nlt: ¬ord.Lt(x, k0) = λ lt => ord.lt_asym(k0, x, k0_lt_x, lt);
+                            wb_lookup_none_of_all_lt(ord, k0, l, x, nlt, al)
+                        },
+                    }
+                },
+                CmpGt => {
+                    let k0_lt_k = ord.cmp_gt(k, k0, ck);
+                    let sr = wb_split_lt(ord, k, r);
+                    let vsr = wb_valid_split_lt(ord, k, r, vr);
+                    let asr = all_gt_split_lt(ord, k0, k, r, ar);
+                    let e1 = wb_lookup_join(ord, k0, v0, l, sr, al, asr, vl, vsr, x);
+                    let sz2 = wb_size(l) + wb_size(sr) + 1;
+                    let ih = wb_lookup_split_lt(ord, k, r, x, vr);
+                    match cxk0: ord.cmp(x, k0) {
+                        CmpLt => {
+                            let x_lt_k = ord.lt_trans(x, k0, k, ord.cmp_lt(x, k0, cxk0), k0_lt_k);
+                            let cxk = ord.cmp_of_lt(x, k, x_lt_k);
+                            let step1 = trans(e1, wb_lookup_lt(ord, sz2, k0, v0, l, sr, x, cxk0));
+                            let step2: (wb_lookup(ord, l, x) = match ord.cmp(x, k) { CmpLt => wb_lookup(ord, l, x), CmpEq => None, CmpGt => None }) =
+                                j(sym(cxk), λ c _ => wb_lookup(ord, l, x) = (match c { CmpLt => wb_lookup(ord, l, x), CmpEq => None, CmpGt => None }), refl);
+                            let step3 = cong_fn(λ o => match ord.cmp(x, k) { CmpLt => o, CmpEq => None, CmpGt => None },
+                                sym(wb_lookup_lt(ord, sz, k0, v0, l, r, x, cxk0)));
+                            trans(step1, trans(step2, step3))
+                        },
+                        CmpEq => {
+                            let x_lt_k = j(sym(ord.cmp_eq(x, k0, cxk0)), λ q _ => ord.Lt(q, k), k0_lt_k);
+                            let cxk = ord.cmp_of_lt(x, k, x_lt_k);
+                            let step1 = trans(e1, wb_lookup_eq(ord, sz2, k0, v0, l, sr, x, cxk0));
+                            let step2: (Some(v0) = match ord.cmp(x, k) { CmpLt => Some(v0), CmpEq => None, CmpGt => None }) =
+                                j(sym(cxk), λ c _ => Some(v0) = (match c { CmpLt => Some(v0), CmpEq => None, CmpGt => None }), refl);
+                            let step3 = cong_fn(λ o => match ord.cmp(x, k) { CmpLt => o, CmpEq => None, CmpGt => None },
+                                sym(wb_lookup_eq(ord, sz, k0, v0, l, r, x, cxk0)));
+                            trans(step1, trans(step2, step3))
+                        },
+                        CmpGt => {
+                            let step1 = trans(e1, trans(wb_lookup_gt(ord, sz2, k0, v0, l, sr, x, cxk0), ih));
+                            let step2 = cong_fn(λ o => match ord.cmp(x, k) { CmpLt => o, CmpEq => None, CmpGt => None },
+                                sym(wb_lookup_gt(ord, sz, k0, v0, l, r, x, cxk0)));
+                            trans(step1, step2)
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+theorem all_lt_split_gt<K, V>(ord: OrdKey<K>, bound, k: K, t: WBTree<K, V>):
+    AllLt(ord, bound, t) → AllLt(ord, bound, wb_split_gt(ord, k, t)) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k0, v0, l, r) => λ h => {
+            let ⟨hk0, hl, hr⟩ = h;
+            match ord.cmp(k, k0) {
+                CmpLt => all_lt_wb_join(ord, bound, k0, v0, wb_split_gt(ord, k, l), r, hk0,
+                    all_lt_split_gt(ord, bound, k, l, hl), hr),
+                CmpEq => hr,
+                CmpGt => all_lt_split_gt(ord, bound, k, r, hr),
+            }
+        },
+    }
+}
+
+theorem all_gt_split_gt<K, V>(ord: OrdKey<K>, bound, k: K, t: WBTree<K, V>):
+    AllGt(ord, bound, t) → AllGt(ord, bound, wb_split_gt(ord, k, t)) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k0, v0, l, r) => λ h => {
+            let ⟨hk0, hl, hr⟩ = h;
+            match ord.cmp(k, k0) {
+                CmpLt => all_gt_wb_join(ord, bound, k0, v0, wb_split_gt(ord, k, l), r, hk0,
+                    all_gt_split_gt(ord, bound, k, l, hl), hr),
+                CmpEq => hr,
+                CmpGt => all_gt_split_gt(ord, bound, k, r, hr),
+            }
+        },
+    }
+}
+
+theorem wb_valid_split_gt<K, V>(ord: OrdKey<K>, k: K, t: WBTree<K, V>):
+    WBValid(ord, t) → WBValid(ord, wb_split_gt(ord, k, t)) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k0, v0, l, r) => λ hv => {
+            let ⟨_, _, al, ar, vl, vr⟩ = hv;
+            match ord.cmp(k, k0) {
+                CmpLt => (wb_join_valid_size(ord, k0, v0, wb_split_gt(ord, k, l), r,
+                    all_lt_split_gt(ord, k0, k, l, al), ar, wb_valid_split_gt(ord, k, l, vl), vr)).left,
+                CmpEq => vr,
+                CmpGt => wb_valid_split_gt(ord, k, r, vr),
+            }
+        },
+    }
+}
+
+theorem wb_lookup_split_gt<K, V>(ord: OrdKey<K>, k: K, t: WBTree<K, V>, x: K):
+    WBValid(ord, t) →
+    wb_lookup(ord, wb_split_gt(ord, k, t), x) =
+    (match ord.cmp(k, x) { CmpLt => wb_lookup(ord, t, x), CmpEq => None, CmpGt => None }) {
+    match t {
+        WBEmpty => λ _ => match ord.cmp(k, x) { CmpLt => refl, CmpEq => refl, CmpGt => refl },
+        WBNode(sz, k0, v0, l, r) => λ hv => {
+            let ⟨_, _, al, ar, vl, vr⟩ = hv;
+            match ck: ord.cmp(k, k0) {
+                CmpLt => {
+                    let k_lt_k0 = ord.cmp_lt(k, k0, ck);
+                    let sl = wb_split_gt(ord, k, l);
+                    let vsl = wb_valid_split_gt(ord, k, l, vl);
+                    let asl = all_lt_split_gt(ord, k0, k, l, al);
+                    let e1 = wb_lookup_join(ord, k0, v0, sl, r, asl, ar, vsl, vr, x);
+                    let sz2 = wb_size(sl) + wb_size(r) + 1;
+                    let ih = wb_lookup_split_gt(ord, k, l, x, vl);
+                    match cxk0: ord.cmp(x, k0) {
+                        CmpLt => {
+                            let step1 = trans(e1, trans(wb_lookup_lt(ord, sz2, k0, v0, sl, r, x, cxk0), ih));
+                            let step2 = cong_fn(λ o => match ord.cmp(k, x) { CmpLt => o, CmpEq => None, CmpGt => None },
+                                sym(wb_lookup_lt(ord, sz, k0, v0, l, r, x, cxk0)));
+                            trans(step1, step2)
+                        },
+                        CmpEq => {
+                            let k_lt_x = j(sym(ord.cmp_eq(x, k0, cxk0)), λ q _ => ord.Lt(k, q), k_lt_k0);
+                            let ckx = ord.cmp_of_lt(k, x, k_lt_x);
+                            let step1 = trans(e1, wb_lookup_eq(ord, sz2, k0, v0, sl, r, x, cxk0));
+                            let step2: (Some(v0) = match ord.cmp(k, x) { CmpLt => Some(v0), CmpEq => None, CmpGt => None }) =
+                                j(sym(ckx), λ c _ => Some(v0) = (match c { CmpLt => Some(v0), CmpEq => None, CmpGt => None }), refl);
+                            let step3 = cong_fn(λ o => match ord.cmp(k, x) { CmpLt => o, CmpEq => None, CmpGt => None },
+                                sym(wb_lookup_eq(ord, sz, k0, v0, l, r, x, cxk0)));
+                            trans(step1, trans(step2, step3))
+                        },
+                        CmpGt => {
+                            let k_lt_x = ord.lt_trans(k, k0, x, k_lt_k0, ord.cmp_gt(x, k0, cxk0));
+                            let ckx = ord.cmp_of_lt(k, x, k_lt_x);
+                            let step1 = trans(e1, wb_lookup_gt(ord, sz2, k0, v0, sl, r, x, cxk0));
+                            let step2: (wb_lookup(ord, r, x) = match ord.cmp(k, x) { CmpLt => wb_lookup(ord, r, x), CmpEq => None, CmpGt => None }) =
+                                j(sym(ckx), λ c _ => wb_lookup(ord, r, x) = (match c { CmpLt => wb_lookup(ord, r, x), CmpEq => None, CmpGt => None }), refl);
+                            let step3 = cong_fn(λ o => match ord.cmp(k, x) { CmpLt => o, CmpEq => None, CmpGt => None },
+                                sym(wb_lookup_gt(ord, sz, k0, v0, l, r, x, cxk0)));
+                            trans(step1, trans(step2, step3))
+                        },
+                    }
+                },
+                CmpEq => {
+                    let k_eq_k0 = ord.cmp_eq(k, k0, ck);
+                    match ckx: ord.cmp(k, x) {
+                        CmpLt => {
+                            let k0_lt_x = j(k_eq_k0, λ q _ => ord.Lt(q, x), ord.cmp_lt(k, x, ckx));
+                            let cxk0 = ord.cmp_of_gt(x, k0, k0_lt_x);
+                            sym(wb_lookup_gt(ord, sz, k0, v0, l, r, x, cxk0))
+                        },
+                        CmpEq => {
+                            let k0_eq_x = trans(sym(k_eq_k0), ord.cmp_eq(k, x, ckx));
+                            let nlt: ¬ord.Lt(k0, x) = λ lt => ord.lt_ne(k0, x, lt, k0_eq_x);
+                            wb_lookup_none_of_all_gt(ord, k0, r, x, nlt, ar)
+                        },
+                        CmpGt => {
+                            let x_lt_k0 = j(k_eq_k0, λ q _ => ord.Lt(x, q), ord.cmp_gt(k, x, ckx));
+                            let nlt: ¬ord.Lt(k0, x) = λ lt => ord.lt_asym(x, k0, x_lt_k0, lt);
+                            wb_lookup_none_of_all_gt(ord, k0, r, x, nlt, ar)
+                        },
+                    }
+                },
+                CmpGt => {
+                    let k0_lt_k = ord.cmp_gt(k, k0, ck);
+                    let ih = wb_lookup_split_gt(ord, k, r, x, vr);
+                    match ckx: ord.cmp(k, x) {
+                        CmpLt => {
+                            let k0_lt_x = ord.lt_trans(k0, k, x, k0_lt_k, ord.cmp_lt(k, x, ckx));
+                            let cxk0 = ord.cmp_of_gt(x, k0, k0_lt_x);
+                            trans(ih, sym(wb_lookup_gt(ord, sz, k0, v0, l, r, x, cxk0)))
+                        },
+                        CmpEq => ih,
+                        CmpGt => ih,
+                    }
+                },
+            }
+        },
+    }
+}
+
+// ===========================================================================
+// 7. Minimum/Maximum Entries, Traversal (`wb_fold`, `wb_to_list`), & Sortedness
+
+fn wb_min<K, V>(t: WBTree<K, V>) → Option<Pair<K, V>> {
+    match t {
+        WBEmpty => None,
+        WBNode(_, k, v, l, _) => match l {
+            WBEmpty => Some(Pair(k, v)),
+            WBNode(_, _, _, _, _) => wb_min(l),
+        },
+    }
+}
+
+fn wb_max<K, V>(t: WBTree<K, V>) → Option<Pair<K, V>> {
+    match t {
+        WBEmpty => None,
+        WBNode(_, k, v, _, r) => match r {
+            WBEmpty => Some(Pair(k, v)),
+            WBNode(_, _, _, _, _) => wb_max(r),
+        },
+    }
+}
+
+theorem wb_min_none_eq_empty<K, V>(t: WBTree<K, V>): wb_min(t) = None → t = WBEmpty {
+    match t {
+        WBEmpty => λ _ => refl,
+        WBNode(_, k, v, l, _) => λ h => {
+            let ih = wb_min_none_eq_empty(l);
+            false_elim(match l as λ ul =>
+                (wb_min(ul) = None → ul = WBEmpty) →
+                (match ul { WBEmpty => Some(Pair(k, v)), WBNode(_, _, _, _, _) => wb_min(ul) }) = None → False {
+                WBEmpty => λ _ h0 => absurd(h0),
+                WBNode(_, _, _, _, _) => λ ihl h0 => absurd(ihl(h0)),
+            }(ih, h))
+        },
+    }
+}
+
+theorem wb_max_none_eq_empty<K, V>(t: WBTree<K, V>): wb_max(t) = None → t = WBEmpty {
+    match t {
+        WBEmpty => λ _ => refl,
+        WBNode(_, k, v, _, r) => λ h => {
+            let ih = wb_max_none_eq_empty(r);
+            false_elim(match r as λ ur =>
+                (wb_max(ur) = None → ur = WBEmpty) →
+                (match ur { WBEmpty => Some(Pair(k, v)), WBNode(_, _, _, _, _) => wb_max(ur) }) = None → False {
+                WBEmpty => λ _ h0 => absurd(h0),
+                WBNode(_, _, _, _, _) => λ ihr h0 => absurd(ihr(h0)),
+            }(ih, h))
+        },
+    }
+}
+
+theorem wb_min_lookup<K, V>(ord: OrdKey<K>, t: WBTree<K, V>):
+    WBValid(ord, t) → (kv: Pair<K, V>) → wb_min(t) = Some(kv) → wb_lookup(ord, t, kv.fst) = Some(kv.snd) {
+    match t {
+        WBEmpty => λ _ _ h => absurd(h),
+        WBNode(sz, k, v, l, r) => λ hv kv h => {
+            let ⟨_, _, al, _, vl, _⟩ = hv;
+            let ih_l = wb_min_lookup(ord, l);
+            match l as λ ul => AllLt(ord, k, ul) → WBValid(ord, ul) →
+                (WBValid(ord, ul) → (kv0: Pair<K, V>) → wb_min(ul) = Some(kv0) → wb_lookup(ord, ul, kv0.fst) = Some(kv0.snd)) →
+                (match ul { WBEmpty => Some(Pair(k, v)), WBNode(_, _, _, _, _) => wb_min(ul) }) = Some(kv) →
+                wb_lookup(ord, WBNode(sz, k, v, ul, r), kv.fst) = Some(kv.snd) {
+                WBEmpty => λ _ _ _ h0 => {
+                    let eq_p: (Pair(k, v) = kv) = Option::some_inj(Pair(k, v), kv, h0);
+                    let ek: (kv.fst = k) = sym(cong_fn(λ (q: Pair<K, V>) => q.fst, eq_p));
+                    let ev: (v = kv.snd) = cong_fn(λ (q: Pair<K, V>) => q.snd, eq_p);
+                    let c_eq: (ord.cmp(kv.fst, k) = CmpEq) = trans(cong_fn(λ q => ord.cmp(q, k), ek), ord.cmp_self(k));
+                    trans(wb_lookup_eq(ord, sz, k, v, WBEmpty, r, kv.fst, c_eq), cong_fn(λ q => Some(q), ev))
+                },
+                WBNode(szl, lk, lv, ll, lr) => λ al1 vl1 ihl h0 => {
+                    let lk_l = ihl(vl1, kv, h0);
+                    let kv_lt_k = wb_lookup_some_all_lt(ord, k, WBNode(szl, lk, lv, ll, lr), al1, kv.fst, kv.snd, lk_l);
+                    let c_lt = ord.cmp_of_lt(kv.fst, k, kv_lt_k);
+                    trans(wb_lookup_lt(ord, sz, k, v, WBNode(szl, lk, lv, ll, lr), r, kv.fst, c_lt), lk_l)
+                },
+            }(al, vl, ih_l, h)
+        },
+    }
+}
+
+theorem wb_max_lookup<K, V>(ord: OrdKey<K>, t: WBTree<K, V>):
+    WBValid(ord, t) → (kv: Pair<K, V>) → wb_max(t) = Some(kv) → wb_lookup(ord, t, kv.fst) = Some(kv.snd) {
+    match t {
+        WBEmpty => λ _ _ h => absurd(h),
+        WBNode(sz, k, v, l, r) => λ hv kv h => {
+            let ⟨_, _, _, ar, _, vr⟩ = hv;
+            let ih_r = wb_max_lookup(ord, r);
+            match r as λ ur => AllGt(ord, k, ur) → WBValid(ord, ur) →
+                (WBValid(ord, ur) → (kv0: Pair<K, V>) → wb_max(ur) = Some(kv0) → wb_lookup(ord, ur, kv0.fst) = Some(kv0.snd)) →
+                (match ur { WBEmpty => Some(Pair(k, v)), WBNode(_, _, _, _, _) => wb_max(ur) }) = Some(kv) →
+                wb_lookup(ord, WBNode(sz, k, v, l, ur), kv.fst) = Some(kv.snd) {
+                WBEmpty => λ _ _ _ h0 => {
+                    let eq_p: (Pair(k, v) = kv) = Option::some_inj(Pair(k, v), kv, h0);
+                    let ek: (kv.fst = k) = sym(cong_fn(λ (q: Pair<K, V>) => q.fst, eq_p));
+                    let ev: (v = kv.snd) = cong_fn(λ (q: Pair<K, V>) => q.snd, eq_p);
+                    let c_eq: (ord.cmp(kv.fst, k) = CmpEq) = trans(cong_fn(λ q => ord.cmp(q, k), ek), ord.cmp_self(k));
+                    trans(wb_lookup_eq(ord, sz, k, v, l, WBEmpty, kv.fst, c_eq), cong_fn(λ q => Some(q), ev))
+                },
+                WBNode(szr, rk, rv, rl, rr) => λ ar1 vr1 ihr h0 => {
+                    let lk_r = ihr(vr1, kv, h0);
+                    let k_lt_kv = wb_lookup_some_all_gt(ord, k, WBNode(szr, rk, rv, rl, rr), ar1, kv.fst, kv.snd, lk_r);
+                    let c_gt = ord.cmp_of_gt(kv.fst, k, k_lt_kv);
+                    trans(wb_lookup_gt(ord, sz, k, v, l, WBNode(szr, rk, rv, rl, rr), kv.fst, c_gt), lk_r)
+                },
+            }(ar, vr, ih_r, h)
+        },
+    }
+}
+
+theorem wb_min_le_all<K, V>(ord: OrdKey<K>, t: WBTree<K, V>):
+    WBValid(ord, t) → (kv: Pair<K, V>) → wb_min(t) = Some(kv) →
+    (x: K) → (v: V) → wb_lookup(ord, t, x) = Some(v) → ord.Le(kv.fst, x) {
+    match t {
+        WBEmpty => λ _ _ h _ _ _ => absurd(h),
+        WBNode(_, k, v0, l, r) => λ hv kv h x vx lk => {
+            let ⟨_, _, al, ar, vl, _⟩ = hv;
+            let ih_l = wb_min_le_all(ord, l);
+            match l as λ ul => AllLt(ord, k, ul) → WBValid(ord, ul) →
+                (WBValid(ord, ul) → (kv0: Pair<K, V>) → wb_min(ul) = Some(kv0) →
+                    (x0: K) → (v1: V) → wb_lookup(ord, ul, x0) = Some(v1) → ord.Le(kv0.fst, x0)) →
+                (match ul { WBEmpty => Some(Pair(k, v0)), WBNode(_, _, _, _, _) => wb_min(ul) }) = Some(kv) →
+                wb_lookup(ord, WBNode(0, k, v0, ul, r), x) = Some(vx) → ord.Le(kv.fst, x) {
+                WBEmpty => λ _ _ _ h0 lk0 => {
+                    let eq_p = Option::some_inj(Pair(k, v0), kv, h0);
+                    let ek: (kv.fst = k) = sym(cong_fn(λ (q: Pair<K, V>) => q.fst, eq_p));
+                    match cx: ord.cmp(x, k) {
+                        CmpLt => absurd(lk0),
+                        CmpEq => ord.le_of_eq(kv.fst, x, trans(ek, sym(ord.cmp_eq(x, k, cx)))),
+                        CmpGt => {
+                            let k_lt_x = ord.cmp_gt(x, k, cx);
+                            ord.lt_le(kv.fst, x, j(sym(ek), λ q _ => ord.Lt(q, x), k_lt_x))
+                        },
+                    }
+                },
+                WBNode(szl, lk0, lv0, ll, lr) => λ al1 vl1 ihl h0 lk_x => {
+                    let l_node = WBNode(szl, lk0, lv0, ll, lr);
+                    let lk_min = wb_min_lookup(ord, l_node, vl1, kv, h0);
+                    let kv_lt_k = wb_lookup_some_all_lt(ord, k, l_node, al1, kv.fst, kv.snd, lk_min);
+                    match cx: ord.cmp(x, k) {
+                        CmpLt => ihl(vl1, kv, h0, x, vx, lk_x),
+                        CmpEq => ord.lt_le(kv.fst, x, j(sym(ord.cmp_eq(x, k, cx)), λ q _ => ord.Lt(kv.fst, q), kv_lt_k)),
+                        CmpGt => {
+                            let k_lt_x = wb_lookup_some_all_gt(ord, k, r, ar, x, vx, lk_x);
+                            ord.lt_le(kv.fst, x, ord.lt_trans(kv.fst, k, x, kv_lt_k, k_lt_x))
+                        },
+                    }
+                },
+            }(al, vl, ih_l, h, lk)
+        },
+    }
+}
+
+theorem wb_max_ge_all<K, V>(ord: OrdKey<K>, t: WBTree<K, V>):
+    WBValid(ord, t) → (kv: Pair<K, V>) → wb_max(t) = Some(kv) →
+    (x: K) → (v: V) → wb_lookup(ord, t, x) = Some(v) → ord.Le(x, kv.fst) {
+    match t {
+        WBEmpty => λ _ _ h _ _ _ => absurd(h),
+        WBNode(_, k, v0, l, r) => λ hv kv h x vx lk => {
+            let ⟨_, _, al, ar, _, vr⟩ = hv;
+            let ih_r = wb_max_ge_all(ord, r);
+            match r as λ ur => AllGt(ord, k, ur) → WBValid(ord, ur) →
+                (WBValid(ord, ur) → (kv0: Pair<K, V>) → wb_max(ur) = Some(kv0) →
+                    (x0: K) → (v1: V) → wb_lookup(ord, ur, x0) = Some(v1) → ord.Le(x0, kv0.fst)) →
+                (match ur { WBEmpty => Some(Pair(k, v0)), WBNode(_, _, _, _, _) => wb_max(ur) }) = Some(kv) →
+                wb_lookup(ord, WBNode(0, k, v0, l, ur), x) = Some(vx) → ord.Le(x, kv.fst) {
+                WBEmpty => λ _ _ _ h0 lk0 => {
+                    let eq_p = Option::some_inj(Pair(k, v0), kv, h0);
+                    let ek: (kv.fst = k) = sym(cong_fn(λ (q: Pair<K, V>) => q.fst, eq_p));
+                    match cx: ord.cmp(x, k) {
+                        CmpLt => {
+                            let x_lt_k = ord.cmp_lt(x, k, cx);
+                            ord.lt_le(x, kv.fst, j(sym(ek), λ q _ => ord.Lt(x, q), x_lt_k))
+                        },
+                        CmpEq => ord.le_of_eq(x, kv.fst, trans(ord.cmp_eq(x, k, cx), sym(ek))),
+                        CmpGt => absurd(lk0),
+                    }
+                },
+                WBNode(szr, rk0, rv0, rl, rr) => λ ar1 vr1 ihr h0 lk_x => {
+                    let r_node = WBNode(szr, rk0, rv0, rl, rr);
+                    let lk_max = wb_max_lookup(ord, r_node, vr1, kv, h0);
+                    let k_lt_kv = wb_lookup_some_all_gt(ord, k, r_node, ar1, kv.fst, kv.snd, lk_max);
+                    match cx: ord.cmp(x, k) {
+                        CmpLt => {
+                            let x_lt_k = wb_lookup_some_all_lt(ord, k, l, al, x, vx, lk_x);
+                            ord.lt_le(x, kv.fst, ord.lt_trans(x, k, kv.fst, x_lt_k, k_lt_kv))
+                        },
+                        CmpEq => ord.lt_le(x, kv.fst, j(sym(ord.cmp_eq(x, k, cx)), λ q _ => ord.Lt(q, kv.fst), k_lt_kv)),
+                        CmpGt => ihr(vr1, kv, h0, x, vx, lk_x),
+                    }
+                },
+            }(ar, vr, ih_r, h, lk)
+        },
+    }
+}
+
+// --- In-order `wb_fold`, `wb_to_list`, and `StrictlySortedKeys` ---
+
+fn wb_fold<K, V, A>(t: WBTree<K, V>, init: A, f: A → K → V → A) → A {
+    match t {
+        WBEmpty => init,
+        WBNode(_, k, v, l, r) => {
+            let acc1 = wb_fold(l, init, f);
+            let acc2 = f(acc1, k, v);
+            wb_fold(r, acc2, f)
+        },
+    }
+}
+
+fn wb_to_list<K, V>(t: WBTree<K, V>) → List<Pair<K, V>> {
+    match t {
+        WBEmpty => Nil,
+        WBNode(_, k, v, l, r) => wb_to_list(l) ++ Cons(Pair(k, v), wb_to_list(r)),
+    }
+}
+
+theorem wb_to_list_len<K, V>(ord: OrdKey<K>, t: WBTree<K, V>):
+    WBValid(ord, t) → (wb_to_list(t)).len() = wb_size(t) {
+    match t {
+        WBEmpty => λ _ => refl,
+        WBNode(sz, k, v, l, r) => λ hv => {
+            let ⟨hsz, _, _, _, vl, vr⟩ = hv;
+            let el = wb_to_list_len(ord, l, vl);
+            let er = wb_to_list_len(ord, r, vr);
+            let ea = (wb_to_list(l)).len_append(Cons(Pair(k, v), wb_to_list(r)));
+            let g: ((wb_to_list(l)).len() + ((wb_to_list(r)).len() + 1) = sz) = omega(hsz, el, er);
+            trans(ea, g)
+        },
+    }
+}
+
+theorem mem_wb_to_list_iff<K, V>(ord: OrdKey<K>, t: WBTree<K, V>, k: K, v: V):
+    WBValid(ord, t) → (list::Mem(Pair(k, v), wb_to_list(t)) ↔ wb_lookup(ord, t, k) = Some(v)) {
+    match t {
+        WBEmpty => λ _ => Iff(mp := λ h => false_elim(h), mpr := λ h => absurd(h)),
+        WBNode(sz, k0, v0, l, r) => λ hv => {
+            let ⟨_, _, al, ar, vl, vr⟩ = hv;
+            let ihl = mem_wb_to_list_iff(ord, l, k, v, vl);
+            let ihr = mem_wb_to_list_iff(ord, r, k, v, vr);
+            Iff(
+                mp := λ hm => match (wb_to_list(l)).mem_append(Cons(Pair(k0, v0), wb_to_list(r)), Pair(k, v), hm) {
+                    Inl(ml) => {
+                        let lkl = ihl.mp(ml);
+                        let k_lt = wb_lookup_some_all_lt(ord, k0, l, al, k, v, lkl);
+                        let c = ord.cmp_of_lt(k, k0, k_lt);
+                        trans(wb_lookup_lt(ord, sz, k0, v0, l, r, k, c), lkl)
+                    },
+                    Inr(mr0) => match mr0 {
+                        Inl(eq_p) => {
+                            let ek: (k = k0) = cong_fn(λ (q: Pair<K, V>) => q.fst, eq_p);
+                            let ev: (v = v0) = cong_fn(λ (q: Pair<K, V>) => q.snd, eq_p);
+                            let c: (ord.cmp(k, k0) = CmpEq) = trans(cong_fn(λ q => ord.cmp(q, k0), ek), ord.cmp_self(k0));
+                            trans(wb_lookup_eq(ord, sz, k0, v0, l, r, k, c), cong_fn(λ q => Some(q), sym(ev)))
+                        },
+                        Inr(mr) => {
+                            let lkr = ihr.mp(mr);
+                            let k_gt = wb_lookup_some_all_gt(ord, k0, r, ar, k, v, lkr);
+                            let c = ord.cmp_of_gt(k, k0, k_gt);
+                            trans(wb_lookup_gt(ord, sz, k0, v0, l, r, k, c), lkr)
+                        },
+                    },
+                },
+                mpr := λ lk => match c: ord.cmp(k, k0) {
+                    CmpLt => (wb_to_list(l)).mem_append_l(Cons(Pair(k0, v0), wb_to_list(r)), Pair(k, v), ihl.mpr(lk)),
+                    CmpEq => {
+                        let ek: (k = k0) = ord.cmp_eq(k, k0, c);
+                        let ev: (v = v0) = sym(Option::some_inj(v0, v, lk));
+                        let ep: (Pair(k, v) = Pair(k0, v0)) = { rewrite ek, ev; refl };
+                        (wb_to_list(l)).mem_append_r(Cons(Pair(k0, v0), wb_to_list(r)), Pair(k, v), Inl(ep))
+                    },
+                    CmpGt => (wb_to_list(l)).mem_append_r(Cons(Pair(k0, v0), wb_to_list(r)), Pair(k, v), Inr(ihr.mpr(lk))),
+                })
+        },
+    }
+}
+
+fn StrictlySortedKeys<K, V>(ord: OrdKey<K>, xs: List<Pair<K, V>>) → Type {
+    match xs {
+        Nil => True,
+        Cons(kv, rest) =>
+            ((q: Pair<K, V>) → list::Mem(q, rest) → ord.Lt(kv.fst, q.fst)) ∧
+            StrictlySortedKeys(ord, rest),
+    }
+}
+
+theorem strictly_sorted_append<K, V>(ord: OrdKey<K>, xs, ys: List<Pair<K, V>>):
+    StrictlySortedKeys(ord, xs) →
+    StrictlySortedKeys(ord, ys) →
+    ((a, b: Pair<K, V>) → list::Mem(a, xs) → list::Mem(b, ys) → ord.Lt(a.fst, b.fst)) →
+    StrictlySortedKeys(ord, xs ++ ys) {
+    match xs {
+        Nil => λ _ sy _ => sy,
+        Cons(hd, rest) => λ sx sy cross => {
+            let ⟨h_hd, s_rest⟩ = sx;
+            And(
+                λ q mq => match rest.mem_append(ys, q, mq) {
+                    Inl(mr) => h_hd(q, mr),
+                    Inr(my) => cross(hd, q, Inl(refl), my),
+                },
+                strictly_sorted_append(ord, rest, ys, s_rest, sy,
+                    λ a b ma mb => cross(a, b, Inr(ma), mb)))
+        },
+    }
+}
+
+theorem wb_to_list_sorted<K, V>(ord: OrdKey<K>, t: WBTree<K, V>):
+    WBValid(ord, t) → StrictlySortedKeys(ord, wb_to_list(t)) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k, v, l, r) => λ hv => {
+            let ⟨_, _, al, ar, vl, vr⟩ = hv;
+            let sl = wb_to_list_sorted(ord, l, vl);
+            let sr = wb_to_list_sorted(ord, r, vr);
+            let s_kr: StrictlySortedKeys(ord, Cons(Pair(k, v), wb_to_list(r))) =
+                And(
+                    λ q mq => wb_lookup_some_all_gt(ord, k, r, ar, q.fst, q.snd,
+                        (mem_wb_to_list_iff(ord, r, q.fst, q.snd, vr)).mp(mq)),
+                    sr);
+            strictly_sorted_append(ord, wb_to_list(l), Cons(Pair(k, v), wb_to_list(r)), sl, s_kr,
+                λ a b ma mb => {
+                    let a_lt_k = wb_lookup_some_all_lt(ord, k, l, al, a.fst, a.snd,
+                        (mem_wb_to_list_iff(ord, l, a.fst, a.snd, vl)).mp(ma));
+                    match mb {
+                        Inl(eq_b) => j(sym(cong_fn(λ (p: Pair<K, V>) => p.fst, eq_b)), λ q _ => ord.Lt(a.fst, q), a_lt_k),
+                        Inr(mr) => {
+                            let k_lt_b = wb_lookup_some_all_gt(ord, k, r, ar, b.fst, b.snd,
+                                (mem_wb_to_list_iff(ord, r, b.fst, b.snd, vr)).mp(mr));
+                            ord.lt_trans(a.fst, k, b.fst, a_lt_k, k_lt_b)
+                        },
+                    }
+                })
+        },
+    }
+}
+
+// ===========================================================================
+// 8. Level-0 `cmp`-Indexed Validity (`WBValidCmp`), `WBMap<K, V>`, & Integrations
+//
+// `WBValidCmp` uses only the level-0 comparator `cmp_fn : K → K → Cmp`, keeping
+// `WBMap<K, V>` at `Type<0>` (compatible with level-0 `collection_api` helpers
+// like `set_two` and `OrderedMap`) while remaining provably equivalent to
+// `WBValid(ord, tree)` for any `ord : OrdKey<K>`.
+
+fn dec_and<P, Q>(dp: P ∨ ¬P, dq: Q ∨ ¬Q) → (P ∧ Q) ∨ ¬(P ∧ Q) {
+    match dp {
+        Inr(np) => Inr(λ h => np(h.left)),
+        Inl(p) => match dq {
+            Inr(nq) => Inr(λ h => nq(h.right)),
+            Inl(q) => Inl(And(p, q)),
+        },
+    }
+}
+
+fn cmp_eq_lt_dec(c: Cmp) → (c = CmpLt) ∨ ¬(c = CmpLt) {
+    match c {
+        CmpLt => Inl(refl),
+        CmpEq => Inr(λ h => absurd(h)),
+        CmpGt => Inr(λ h => absurd(h)),
+    }
+}
+
+fn AllLtCmp<K, V>(cmp_fn: K → K → Cmp, bound: K, t: WBTree<K, V>) → Type {
+    match t {
+        WBEmpty => True,
+        WBNode(_, k, _, l, r) =>
+            cmp_fn(k, bound) = CmpLt ∧ AllLtCmp(cmp_fn, bound, l) ∧ AllLtCmp(cmp_fn, bound, r),
+    }
+}
+
+fn AllGtCmp<K, V>(cmp_fn: K → K → Cmp, bound: K, t: WBTree<K, V>) → Type {
+    match t {
+        WBEmpty => True,
+        WBNode(_, k, _, l, r) =>
+            cmp_fn(bound, k) = CmpLt ∧ AllGtCmp(cmp_fn, bound, l) ∧ AllGtCmp(cmp_fn, bound, r),
+    }
+}
+
+// Level-0 record wrapper around a key comparator `K → K → Cmp` so `WBMap<K, V>`
+// stays at `Type<0>` AND unifies its comparator index cleanly during class
+// resolution (`View`, `Map`, `OrderedMap`, `Len`, `Clear`, `DecSet`).
+record KeyCmp<K> {
+    run: K → K → Cmp,
+}
+
+fn WBValidCmp<K, V>(kc: KeyCmp<K>, t: WBTree<K, V>) → Type {
+    match t {
+        WBEmpty => True,
+        WBNode(sz, k, _, l, r) =>
+            sz = wb_size(l) + wb_size(r) + 1 ∧
+            Balanced(l, r) ∧
+            AllLtCmp(kc.run, k, l) ∧
+            AllGtCmp(kc.run, k, r) ∧
+            WBValidCmp(kc, l) ∧
+            WBValidCmp(kc, r),
+    }
+}
+
+theorem all_lt_of_cmp<K, V>(ord: OrdKey<K>, bound: K, t: WBTree<K, V>):
+    AllLtCmp(ord.cmp, bound, t) → AllLt(ord, bound, t) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k, _, l, r) => λ h =>
+            And(ord.cmp_lt(k, bound, h.left),
+                And(all_lt_of_cmp(ord, bound, l, h.right.left), all_lt_of_cmp(ord, bound, r, h.right.right))),
+    }
+}
+
+theorem all_lt_to_cmp<K, V>(ord: OrdKey<K>, bound: K, t: WBTree<K, V>):
+    AllLt(ord, bound, t) → AllLtCmp(ord.cmp, bound, t) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k, _, l, r) => λ h =>
+            And(ord.cmp_of_lt(k, bound, h.left),
+                And(all_lt_to_cmp(ord, bound, l, h.right.left), all_lt_to_cmp(ord, bound, r, h.right.right))),
+    }
+}
+
+theorem all_gt_of_cmp<K, V>(ord: OrdKey<K>, bound: K, t: WBTree<K, V>):
+    AllGtCmp(ord.cmp, bound, t) → AllGt(ord, bound, t) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k, _, l, r) => λ h =>
+            And(ord.cmp_lt(bound, k, h.left),
+                And(all_gt_of_cmp(ord, bound, l, h.right.left), all_gt_of_cmp(ord, bound, r, h.right.right))),
+    }
+}
+
+theorem all_gt_to_cmp<K, V>(ord: OrdKey<K>, bound: K, t: WBTree<K, V>):
+    AllGt(ord, bound, t) → AllGtCmp(ord.cmp, bound, t) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k, _, l, r) => λ h =>
+            And(ord.cmp_of_lt(bound, k, h.left),
+                And(all_gt_to_cmp(ord, bound, l, h.right.left), all_gt_to_cmp(ord, bound, r, h.right.right))),
+    }
+}
+
+theorem wbvalid_of_cmp<K, V>(ord: OrdKey<K>, t: WBTree<K, V>):
+    WBValidCmp(KeyCmp(ord.cmp), t) → WBValid(ord, t) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k, _, l, r) => λ h => {
+            let ⟨hsz, hbal, al, ar, vl, vr⟩ = h;
+            And(hsz, And(hbal, And(all_lt_of_cmp(ord, k, l, al),
+                And(all_gt_of_cmp(ord, k, r, ar), And(wbvalid_of_cmp(ord, l, vl), wbvalid_of_cmp(ord, r, vr))))))
+        },
+    }
+}
+
+theorem wbvalid_to_cmp<K, V>(ord: OrdKey<K>, t: WBTree<K, V>):
+    WBValid(ord, t) → WBValidCmp(KeyCmp(ord.cmp), t) {
+    match t {
+        WBEmpty => λ _ => trivial,
+        WBNode(_, k, _, l, r) => λ h => {
+            let ⟨hsz, hbal, al, ar, vl, vr⟩ = h;
+            And(hsz, And(hbal, And(all_lt_to_cmp(ord, k, l, al),
+                And(all_gt_to_cmp(ord, k, r, ar), And(wbvalid_to_cmp(ord, l, vl), wbvalid_to_cmp(ord, r, vr))))))
+        },
+    }
+}
+
+fn all_lt_cmp_dec<K, V>(cmp_fn: K → K → Cmp, bound: K, t: WBTree<K, V>) →
+    AllLtCmp(cmp_fn, bound, t) ∨ ¬AllLtCmp(cmp_fn, bound, t) {
+    match t {
+        WBEmpty => Inl(trivial),
+        WBNode(_, k, _, l, r) =>
+            dec_and(cmp_eq_lt_dec(cmp_fn(k, bound)),
+                dec_and(all_lt_cmp_dec(cmp_fn, bound, l), all_lt_cmp_dec(cmp_fn, bound, r))),
+    }
+}
+
+fn all_gt_cmp_dec<K, V>(cmp_fn: K → K → Cmp, bound: K, t: WBTree<K, V>) →
+    AllGtCmp(cmp_fn, bound, t) ∨ ¬AllGtCmp(cmp_fn, bound, t) {
+    match t {
+        WBEmpty => Inl(trivial),
+        WBNode(_, k, _, l, r) =>
+            dec_and(cmp_eq_lt_dec(cmp_fn(bound, k)),
+                dec_and(all_gt_cmp_dec(cmp_fn, bound, l), all_gt_cmp_dec(cmp_fn, bound, r))),
+    }
+}
+
+fn balanced_dec<K, V>(l, r: WBTree<K, V>) → Balanced(l, r) ∨ ¬Balanced(l, r) {
+    dec_and(wb_weight(l).le_dec(3 * wb_weight(r)), wb_weight(r).le_dec(3 * wb_weight(l)))
+}
+
+// Decidable structural + ordering validity (inspects only `K` and `Nat` sizes, ignoring polymorphic `V`).
+fn wbvalid_dec<K, V>(kc: KeyCmp<K>, t: WBTree<K, V>) → WBValidCmp(kc, t) ∨ ¬WBValidCmp(kc, t) {
+    match t {
+        WBEmpty => Inl(trivial),
+        WBNode(sz, k, _, l, r) =>
+            dec_and(Nat::eq_dec(sz, wb_size(l) + wb_size(r) + 1),
+            dec_and(balanced_dec(l, r),
+            dec_and(all_lt_cmp_dec(kc.run, k, l),
+            dec_and(all_gt_cmp_dec(kc.run, k, r),
+            dec_and(wbvalid_dec(kc, l), wbvalid_dec(kc, r)))))),
+    }
+}
+
+fn wbvalid_unsquash<K, V>(ord: OrdKey<K>, t: WBTree<K, V>, q: ∥WBValidCmp(KeyCmp(ord.cmp), t)∥) → WBValid(ord, t) {
+    wbvalid_of_cmp(ord, t, q.recover_with(wbvalid_dec(KeyCmp(ord.cmp), t)))
+}
+
+fn key_cmp_of<K>(O: OrdKey<K> := infer) → KeyCmp<K> { KeyCmp(O.cmp) }
+
+def nat_key_cmp: KeyCmp<Nat> = KeyCmp(nat_cmp);
+fn bitvec_key_cmp(n: Nat) → KeyCmp<BitVec(n)> { KeyCmp(bitvec_cmp_n(n)) }
+def int_key_cmp: KeyCmp<Int> = KeyCmp(int_cmp);
+
+// Comparator-indexed order witness connecting a level-0 `KeyCmp<K>` back to `OrdKey<K>`
+// so `collection_api` (`MapSet`, `MapRemove`, `Map`, `OrderedMap`) resolves
+// automatically on level-0 `WBMap<K, V>(kc)`.
+class OrdCmp<K>(kc: KeyCmp<K>) {
+    Lt: K → K → Type,
+    Le: K → K → Type,
+    cmp_spec: (a, b: K) → CmpSpec(Lt, a, b, kc.run(a, b)),
+    lt_trans: (a, b, c: K) → Lt(a, b) → Lt(b, c) → Lt(a, c),
+    lt_irrefl: (a: K) → ¬Lt(a, a),
+    lt_le: (a, b: K) → Lt(a, b) → Le(a, b),
+    le_refl: (a: K) → Le(a, a),
+}
+
+fn ord_of_cmp<K>(kc: KeyCmp<K>, c: OrdCmp<K>(kc) := infer) → OrdKey<K> {
+    OrdKey(kc.run, c.Lt, c.Le, c.cmp_spec, c.lt_trans, c.lt_irrefl, c.lt_le, c.le_refl)
+}
+
+instance OrdCmp<Nat>(nat_key_cmp) {
+    Lt := Nat::Lt,
+    Le := Nat::Le,
+    cmp_spec := nat_cmp_spec,
+    lt_trans := Nat::lt_trans,
+    lt_irrefl := Nat::lt_irrefl,
+    lt_le := Nat::le_of_lt,
+    le_refl := Nat::le_refl,
+}
+
+instance(n: Nat) OrdCmp<BitVec(n)>(bitvec_key_cmp(n)) {
+    Lt := λ a b => a.toNat() < b.toNat(),
+    Le := λ a b => a.toNat() <= b.toNat(),
+    cmp_spec := λ a b => bitvec_cmp_spec(n, a, b),
+    lt_trans := λ a b c h1 h2 => Nat::lt_trans(a.toNat(), b.toNat(), c.toNat(), h1, h2),
+    lt_irrefl := λ a => Nat::lt_irrefl(a.toNat()),
+    lt_le := λ a b h => Nat::le_of_lt(a.toNat(), b.toNat(), h),
+    le_refl := λ a => Nat::le_refl(a.toNat()),
+}
+
+instance OrdCmp<Int>(int_key_cmp) {
+    Lt := Int::Lt,
+    Le := Int::Le,
+    cmp_spec := int_cmp_spec,
+    lt_trans := Int::lt_trans,
+    lt_irrefl := Int::lt_irrefl,
+    lt_le := Int::le_of_lt,
+    le_refl := Int::le_refl,
+}
+
+fn wb_lookup_cmp<K, V>(cmp_fn: K → K → Cmp, t: WBTree<K, V>, x: K) → Option<V> {
+    match t {
+        WBEmpty => None,
+        WBNode(_, k, v, l, r) => match cmp_fn(x, k) {
+            CmpLt => wb_lookup_cmp(cmp_fn, l, x),
+            CmpEq => Some(v),
+            CmpGt => wb_lookup_cmp(cmp_fn, r, x),
+        },
+    }
+}
+
+theorem wb_lookup_cmp_eq<K, V>(ord: OrdKey<K>, t: WBTree<K, V>, x: K):
+    wb_lookup_cmp(ord.cmp, t, x) = wb_lookup(ord, t, x) {
+    match t {
+        WBEmpty => refl,
+        WBNode(_, k, _, l, r) => match ord.cmp(x, k) {
+            CmpLt => wb_lookup_cmp_eq(ord, l, x),
+            CmpEq => refl,
+            CmpGt => wb_lookup_cmp_eq(ord, r, x),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Public `WBMap<K, V>` record (lives at `Type<0>`) and verified operations
+
+record WBMap<K, V>(kc: KeyCmp<K> := key_cmp_of<K>()) {
+    tree: WBTree<K, V>,
+    kc_tag: kc = kc := refl,
+    ok: ∥WBValidCmp(kc, tree)∥,
+}
+
+fn WBMap::empty<K: OrdKey, V>() → WBMap<K, V> {
+    WBMap(tree := WBEmpty, ok := squash(trivial))
+}
+
+fn WBMap::empty_kc<K, V>(kc: KeyCmp<K>) → WBMap<K, V>(kc) {
+    WBMap(tree := WBEmpty, ok := squash(trivial))
+}
+
+fn WBMap::singleton<K: OrdKey, V>(k: K, v: V) → WBMap<K, V> {
+    WBMap(tree := WBNode(1, k, v, WBEmpty, WBEmpty),
+          ok := squash(And(refl, And(And({ omega }, { omega }), And(trivial, And(trivial, And(trivial, trivial)))))))
+}
+
+fn WBMap::lookup<K, V>({kc: KeyCmp<K>}, self m: WBMap<K, V>(kc), k: K) → Option<V> {
+    wb_lookup_cmp(kc.run, m.tree, k)
+}
+
+fn WBMap::get<K, V>({kc: KeyCmp<K>}, self m: WBMap<K, V>(kc), k: K) → Option<V> {
+    m.lookup(k)
+}
+
+fn WBMap::Has<K, V>({kc: KeyCmp<K>}, self m: WBMap<K, V>(kc), k: K) → Type {
+    (m.lookup(k)).IsSome()
+}
+
+fn WBMap::has<K, V>({kc: KeyCmp<K>}, self m: WBMap<K, V>(kc), k: K) → Bool {
+    match m.lookup(k) {
+        None => False,
+        Some(_) => True,
+    }
+}
+
+fn WBMap::at<K, V>({kc: KeyCmp<K>}, self m: WBMap<K, V>(kc), k: K) → When<V, m.Has(k)> {
+    When::from_option(m.lookup(k))
+}
+
+// O(1) cached size (proved equal to recursive node count in `WBMap::len_eq_count`).
+fn WBMap::len<K, V>({kc: KeyCmp<K>}, self m: WBMap<K, V>(kc)) → Nat {
+    wb_size(m.tree)
+}
+
+fn WBMap::is_empty<K, V>({kc: KeyCmp<K>}, self m: WBMap<K, V>(kc)) → Bool {
+    match m.tree {
+        WBEmpty => True,
+        WBNode(_, _, _, _, _) => False,
+    }
+}
+
+fn WBMap::clear<K, V>({kc: KeyCmp<K>}, self _m: WBMap<K, V>(kc)) → WBMap<K, V>(kc) {
+    WBMap(tree := WBEmpty, ok := squash(trivial))
+}
+
+fn WBMap::set<K: OrdKey, V>(self m: WBMap<K, V>, k: K, v: V) → WBMap<K, V> {
+    WBMap(tree := wb_insert(ord_key_of<K>(), k, v, m.tree), ok := within Squash {
+        let vc <- m.ok;
+        let vt = wbvalid_of_cmp(ord_key_of<K>(), m.tree, vc);
+        wbvalid_to_cmp(ord_key_of<K>(), wb_insert(ord_key_of<K>(), k, v, m.tree),
+            wb_valid_insert(ord_key_of<K>(), k, v, m.tree, vt))
+    })
+}
+
+fn WBMap::remove<K: OrdKey, V>(self m: WBMap<K, V>, k: K) → WBMap<K, V> {
+    WBMap(tree := wb_remove(ord_key_of<K>(), k, m.tree), ok := within Squash {
+        let vc <- m.ok;
+        let vt = wbvalid_of_cmp(ord_key_of<K>(), m.tree, vc);
+        wbvalid_to_cmp(ord_key_of<K>(), wb_remove(ord_key_of<K>(), k, m.tree),
+            wb_valid_remove(ord_key_of<K>(), k, m.tree, vt))
+    })
+}
+
+fn WBMap::min_entry<K, V>({kc: KeyCmp<K>}, self m: WBMap<K, V>(kc)) → Option<Pair<K, V>> {
+    wb_min(m.tree)
+}
+
+fn WBMap::max_entry<K, V>({kc: KeyCmp<K>}, self m: WBMap<K, V>(kc)) → Option<Pair<K, V>> {
+    wb_max(m.tree)
+}
+
+fn WBMap::fold<K, V, A>({kc: KeyCmp<K>}, self m: WBMap<K, V>(kc), init: A, f: A → K → V → A) → A {
+    wb_fold(m.tree, init, f)
+}
+
+fn WBMap::to_list<K, V>({kc: KeyCmp<K>}, self m: WBMap<K, V>(kc)) → List<Pair<K, V>> {
+    wb_to_list(m.tree)
+}
+
+fn WBMap::keys<K, V>({kc: KeyCmp<K>}, self m: WBMap<K, V>(kc)) → List<K> {
+    (m.to_list()).map(λ kv => kv.fst)
+}
+
+fn WBMap::from_list<K: OrdKey, V>(xs: List<Pair<K, V>>) → WBMap<K, V> {
+    match xs {
+        Nil => WBMap::empty<K, V>(),
+        Cons(kv, rest) => (WBMap::from_list(rest)).set(kv.fst, kv.snd),
+    }
+}
+
+fn WBMap::map<K: OrdKey, V, W>(self m: WBMap<K, V>, f: V → W) → WBMap<K, W> {
+    WBMap(tree := wb_map(f, m.tree), ok := within Squash {
+        let vc <- m.ok;
+        let vt = wbvalid_of_cmp(ord_key_of<K>(), m.tree, vc);
+        wbvalid_to_cmp(ord_key_of<K>(), wb_map(f, m.tree),
+            wb_valid_map(ord_key_of<K>(), f, m.tree, vt))
+    })
+}
+
+fn WBMap::filter<K: OrdKey, V>(self m: WBMap<K, V>, pred: K → V → Bool) → WBMap<K, V> {
+    WBMap(tree := wb_filter(pred, m.tree), ok := within Squash {
+        let vc <- m.ok;
+        let vt = wbvalid_of_cmp(ord_key_of<K>(), m.tree, vc);
+        wbvalid_to_cmp(ord_key_of<K>(), wb_filter(pred, m.tree),
+            wb_valid_filter(ord_key_of<K>(), pred, m.tree, vt))
+    })
+}
+
+fn WBMap::split_lt<K: OrdKey, V>(self m: WBMap<K, V>, k: K) → WBMap<K, V> {
+    WBMap(tree := wb_split_lt(ord_key_of<K>(), k, m.tree), ok := within Squash {
+        let vc <- m.ok;
+        let vt = wbvalid_of_cmp(ord_key_of<K>(), m.tree, vc);
+        wbvalid_to_cmp(ord_key_of<K>(), wb_split_lt(ord_key_of<K>(), k, m.tree),
+            wb_valid_split_lt(ord_key_of<K>(), k, m.tree, vt))
+    })
+}
+
+fn WBMap::split_gt<K: OrdKey, V>(self m: WBMap<K, V>, k: K) → WBMap<K, V> {
+    WBMap(tree := wb_split_gt(ord_key_of<K>(), k, m.tree), ok := within Squash {
+        let vc <- m.ok;
+        let vt = wbvalid_of_cmp(ord_key_of<K>(), m.tree, vc);
+        wbvalid_to_cmp(ord_key_of<K>(), wb_split_gt(ord_key_of<K>(), k, m.tree),
+            wb_valid_split_gt(ord_key_of<K>(), k, m.tree, vt))
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Core specification theorems on `WBMap<K, V>`
+
+theorem WBMap::len_eq_count<K: OrdKey, V>(m: WBMap<K, V>): m.len() = m.tree.count() {
+    let vt = wbvalid_unsquash(ord_key_of<K>(), m.tree, m.ok);
+    wb_size_eq_count(ord_key_of<K>(), m.tree, vt)
+}
+
+theorem WBMap::lookup_empty<K: OrdKey, V>(k: K): WBMap::empty<K, V>().lookup(k) = None { refl }
+
+theorem WBMap::lookup_singleton_same<K: OrdKey, V>(k: K, v: V):
+    WBMap::singleton(k, v).lookup(k) = Some(v) {
+    let ord = ord_key_of<K>();
+    trans(wb_lookup_cmp_eq(ord, WBNode(1, k, v, WBEmpty, WBEmpty), k),
+          wb_lookup_eq(ord, 1, k, v, WBEmpty, WBEmpty, k, ord.cmp_self(k)))
+}
+
+theorem WBMap::lookup_singleton_other<K: OrdKey, V>(k, k2: K, v: V, ne: k2 ≠ k):
+    WBMap::singleton(k, v).lookup(k2) = None {
+    let ord = ord_key_of<K>();
+    match c: ord.cmp(k2, k) {
+        CmpLt => refl,
+        CmpEq => false_elim(ne(ord.cmp_eq(k2, k, c))),
+        CmpGt => refl,
+    }
+}
+
+theorem WBMap::lookup_set_same<K: OrdKey, V>(m: WBMap<K, V>, k: K, v: V):
+    m.set(k, v).lookup(k) = Some(v) {
+    let ord = ord_key_of<K>();
+    let vt = wbvalid_unsquash(ord, m.tree, m.ok);
+    trans(wb_lookup_cmp_eq(ord, wb_insert(ord, k, v, m.tree), k),
+          wb_lookup_insert_same(ord, k, v, m.tree, vt))
+}
+
+theorem WBMap::lookup_set_other<K: OrdKey, V>(m: WBMap<K, V>, k, k2: K, v: V, ne: k2 ≠ k):
+    m.set(k, v).lookup(k2) = m.lookup(k2) {
+    let ord = ord_key_of<K>();
+    let vt = wbvalid_unsquash(ord, m.tree, m.ok);
+    trans(wb_lookup_cmp_eq(ord, wb_insert(ord, k, v, m.tree), k2),
+          trans(wb_lookup_insert_other(ord, k, v, m.tree, k2, ne, vt),
+                sym(wb_lookup_cmp_eq(ord, m.tree, k2))))
+}
+
+theorem WBMap::lookup_remove_same<K: OrdKey, V>(m: WBMap<K, V>, k: K):
+    m.remove(k).lookup(k) = None {
+    let ord = ord_key_of<K>();
+    let vt = wbvalid_unsquash(ord, m.tree, m.ok);
+    trans(wb_lookup_cmp_eq(ord, wb_remove(ord, k, m.tree), k),
+          wb_lookup_remove_same(ord, k, m.tree, vt))
+}
+
+theorem WBMap::lookup_remove_other<K: OrdKey, V>(m: WBMap<K, V>, k, k2: K, ne: k2 ≠ k):
+    m.remove(k).lookup(k2) = m.lookup(k2) {
+    let ord = ord_key_of<K>();
+    let vt = wbvalid_unsquash(ord, m.tree, m.ok);
+    trans(wb_lookup_cmp_eq(ord, wb_remove(ord, k, m.tree), k2),
+          trans(wb_lookup_remove_other(ord, k, m.tree, k2, ne, vt),
+                sym(wb_lookup_cmp_eq(ord, m.tree, k2))))
+}
+
+theorem WBMap::lookup_map<K: OrdKey, V, W>(m: WBMap<K, V>, f: V → W, k: K):
+    m.map(f).lookup(k) = (m.lookup(k)).map(f) {
+    let ord = ord_key_of<K>();
+    trans(wb_lookup_cmp_eq(ord, wb_map(f, m.tree), k),
+          trans(wb_lookup_map(ord, f, m.tree, k),
+                cong_fn(λ o => o.map(f), sym(wb_lookup_cmp_eq(ord, m.tree, k)))))
+}
+
+theorem WBMap::lookup_filter<K: OrdKey, V>(m: WBMap<K, V>, pred: K → V → Bool, k: K):
+    m.filter(pred).lookup(k) = opt_filter(pred, k, m.lookup(k)) {
+    let ord = ord_key_of<K>();
+    let vt = wbvalid_unsquash(ord, m.tree, m.ok);
+    trans(wb_lookup_cmp_eq(ord, wb_filter(pred, m.tree), k),
+          trans(wb_lookup_filter(ord, pred, m.tree, k, vt),
+                cong_fn(λ o => opt_filter(pred, k, o), sym(wb_lookup_cmp_eq(ord, m.tree, k)))))
+}
+
+theorem WBMap::lookup_split_lt<K: OrdKey, V>(m: WBMap<K, V>, k, x: K):
+    m.split_lt(k).lookup(x) =
+    (match (ord_key_of<K>()).cmp(x, k) { CmpLt => m.lookup(x), CmpEq => None, CmpGt => None }) {
+    let ord = ord_key_of<K>();
+    let vt = wbvalid_unsquash(ord, m.tree, m.ok);
+    trans(wb_lookup_cmp_eq(ord, wb_split_lt(ord, k, m.tree), x),
+          trans(wb_lookup_split_lt(ord, k, m.tree, x, vt),
+                cong_fn(λ o => match ord.cmp(x, k) { CmpLt => o, CmpEq => None, CmpGt => None },
+                    sym(wb_lookup_cmp_eq(ord, m.tree, x)))))
+}
+
+theorem WBMap::lookup_split_gt<K: OrdKey, V>(m: WBMap<K, V>, k, x: K):
+    m.split_gt(k).lookup(x) =
+    (match (ord_key_of<K>()).cmp(k, x) { CmpLt => m.lookup(x), CmpEq => None, CmpGt => None }) {
+    let ord = ord_key_of<K>();
+    let vt = wbvalid_unsquash(ord, m.tree, m.ok);
+    trans(wb_lookup_cmp_eq(ord, wb_split_gt(ord, k, m.tree), x),
+          trans(wb_lookup_split_gt(ord, k, m.tree, x, vt),
+                cong_fn(λ o => match ord.cmp(k, x) { CmpLt => o, CmpEq => None, CmpGt => None },
+                    sym(wb_lookup_cmp_eq(ord, m.tree, x)))))
+}
+
+theorem WBMap::get_eq_lookup<K, V>({kc: KeyCmp<K>}, m: WBMap<K, V>(kc), k: K):
+    m.get(k) = m.lookup(k) { refl }
+
+theorem WBMap::get_empty<K: OrdKey, V>(k: K): WBMap::empty<K, V>().get(k) = None { refl }
+
+theorem WBMap::get_singleton_same<K: OrdKey, V>(k: K, v: V):
+    WBMap::singleton(k, v).get(k) = Some(v) {
+    WBMap::lookup_singleton_same(k, v)
+}
+
+theorem WBMap::get_singleton_other<K: OrdKey, V>(k, k2: K, v: V, ne: k2 ≠ k):
+    WBMap::singleton(k, v).get(k2) = None {
+    WBMap::lookup_singleton_other(k, k2, v, ne)
+}
+
+theorem WBMap::get_set_same<K: OrdKey, V>(m: WBMap<K, V>, k: K, v: V):
+    m.set(k, v).get(k) = Some(v) {
+    WBMap::lookup_set_same(m, k, v)
+}
+
+theorem WBMap::get_set_other<K: OrdKey, V>(m: WBMap<K, V>, k, k2: K, v: V, ne: k2 ≠ k):
+    m.set(k, v).get(k2) = m.get(k2) {
+    WBMap::lookup_set_other(m, k, k2, v, ne)
+}
+
+theorem WBMap::get_remove_same<K: OrdKey, V>(m: WBMap<K, V>, k: K):
+    m.remove(k).get(k) = None {
+    WBMap::lookup_remove_same(m, k)
+}
+
+theorem WBMap::get_remove_other<K: OrdKey, V>(m: WBMap<K, V>, k, k2: K, ne: k2 ≠ k):
+    m.remove(k).get(k2) = m.get(k2) {
+    WBMap::lookup_remove_other(m, k, k2, ne)
+}
+
+theorem WBMap::get_map<K: OrdKey, V, W>(m: WBMap<K, V>, f: V → W, k: K):
+    m.map(f).get(k) = (m.get(k)).map(f) {
+    WBMap::lookup_map(m, f, k)
+}
+
+theorem WBMap::get_filter<K: OrdKey, V>(m: WBMap<K, V>, pred: K → V → Bool, k: K):
+    m.filter(pred).get(k) = opt_filter(pred, k, m.get(k)) {
+    WBMap::lookup_filter(m, pred, k)
+}
+
+theorem WBMap::get_split_lt<K: OrdKey, V>(m: WBMap<K, V>, k, x: K):
+    m.split_lt(k).get(x) =
+    (match (ord_key_of<K>()).cmp(x, k) { CmpLt => m.get(x), CmpEq => None, CmpGt => None }) {
+    WBMap::lookup_split_lt(m, k, x)
+}
+
+theorem WBMap::get_split_gt<K: OrdKey, V>(m: WBMap<K, V>, k, x: K):
+    m.split_gt(k).get(x) =
+    (match (ord_key_of<K>()).cmp(k, x) { CmpLt => m.get(x), CmpEq => None, CmpGt => None }) {
+    WBMap::lookup_split_gt(m, k, x)
+}
+
+theorem WBMap::min_entry_lookup<K: OrdKey, V>(m: WBMap<K, V>, kv: Pair<K, V>, h: m.min_entry() = Some(kv)):
+    m.lookup(kv.fst) = Some(kv.snd) {
+    let ord = ord_key_of<K>();
+    let vt = wbvalid_unsquash(ord, m.tree, m.ok);
+    trans(wb_lookup_cmp_eq(ord, m.tree, kv.fst), wb_min_lookup(ord, m.tree, vt, kv, h))
+}
+
+theorem WBMap::min_entry_le<K: OrdKey, V>(m: WBMap<K, V>, kv: Pair<K, V>, h: m.min_entry() = Some(kv),
+    k: K, v: V, lk: m.lookup(k) = Some(v)):
+    (ord_key_of<K>()).Le(kv.fst, k) {
+    let ord = ord_key_of<K>();
+    let vt = wbvalid_unsquash(ord, m.tree, m.ok);
+    wb_min_le_all(ord, m.tree, vt, kv, h, k, v, trans(sym(wb_lookup_cmp_eq(ord, m.tree, k)), lk))
+}
+
+theorem WBMap::min_entry_none<K: OrdKey, V>(m: WBMap<K, V>, h: m.min_entry() = None, k: K):
+    ¬m.Has(k) {
+    let te: (m.tree = WBEmpty) = wb_min_none_eq_empty(m.tree, h);
+    Option::not_is_some_of_eq_none(m.lookup(k), cong_fn(λ t => wb_lookup_cmp((ord_key_of<K>()).cmp, t, k), te))
+}
+
+theorem WBMap::max_entry_lookup<K: OrdKey, V>(m: WBMap<K, V>, kv: Pair<K, V>, h: m.max_entry() = Some(kv)):
+    m.lookup(kv.fst) = Some(kv.snd) {
+    let ord = ord_key_of<K>();
+    let vt = wbvalid_unsquash(ord, m.tree, m.ok);
+    trans(wb_lookup_cmp_eq(ord, m.tree, kv.fst), wb_max_lookup(ord, m.tree, vt, kv, h))
+}
+
+theorem WBMap::max_entry_ge<K: OrdKey, V>(m: WBMap<K, V>, kv: Pair<K, V>, h: m.max_entry() = Some(kv),
+    k: K, v: V, lk: m.lookup(k) = Some(v)):
+    (ord_key_of<K>()).Le(k, kv.fst) {
+    let ord = ord_key_of<K>();
+    let vt = wbvalid_unsquash(ord, m.tree, m.ok);
+    wb_max_ge_all(ord, m.tree, vt, kv, h, k, v, trans(sym(wb_lookup_cmp_eq(ord, m.tree, k)), lk))
+}
+
+theorem WBMap::max_entry_none<K: OrdKey, V>(m: WBMap<K, V>, h: m.max_entry() = None, k: K):
+    ¬m.Has(k) {
+    let te: (m.tree = WBEmpty) = wb_max_none_eq_empty(m.tree, h);
+    Option::not_is_some_of_eq_none(m.lookup(k), cong_fn(λ t => wb_lookup_cmp((ord_key_of<K>()).cmp, t, k), te))
+}
+
+theorem WBMap::has_reflects<K, V>({kc: KeyCmp<K>}, m: WBMap<K, V>(kc), k: K): Reflects(m.Has(k), m.has(k)) {
+    match m.lookup(k) {
+        None => And(λ h => absurd(h), λ _ f => f),
+        Some(_) => And(λ _ => trivial, λ hf _ => absurd(hf)),
+    }
+}
+
+theorem WBMap::is_empty_reflects<K: OrdKey, V>(m: WBMap<K, V>):
+    Reflects((k: K) → ¬m.Has(k), m.is_empty()) {
+    let ord = ord_key_of<K>();
+    let ⟨t, _, _⟩ = m;
+    match t as λ u => Reflects((k: K) → ¬(wb_lookup_cmp(ord.cmp, u, k)).IsSome(),
+        match u { WBEmpty => True, WBNode(_, _, _, _, _) => False }) {
+        WBEmpty => And(λ _ k => Option::not_is_some_of_eq_none(None<V>(), refl), λ h _ => absurd(h)),
+        WBNode(sz, k0, v0, l, r) => And(λ h => absurd(h), λ _ emp => {
+            let lk = trans(wb_lookup_cmp_eq(ord, WBNode(sz, k0, v0, l, r), k0),
+                           wb_lookup_eq(ord, sz, k0, v0, l, r, k0, ord.cmp_self(k0)));
+            emp(k0, Option::is_some_of_eq_some(wb_lookup_cmp(ord.cmp, WBNode(sz, k0, v0, l, r), k0), v0, lk))
+        }),
+    }
+}
+
+theorem WBMap::len_zero_iff_empty<K: OrdKey, V>(m: WBMap<K, V>):
+    m.len() = 0 ↔ ((k: K) → ¬m.Has(k)) {
+    let ord = ord_key_of<K>();
+    let vt = wbvalid_unsquash(ord, m.tree, m.ok);
+    Iff(
+        mp := λ hz k => {
+            let te = wb_size_zero_eq_empty(ord, m.tree, vt, hz);
+            Option::not_is_some_of_eq_none(m.lookup(k), cong_fn(λ t => wb_lookup_cmp(ord.cmp, t, k), te))
+        },
+        mpr := λ emp => match em: m.is_empty() {
+            True => {
+                let ⟨t, _, _⟩ = m;
+                match t as λ u => (match u { WBEmpty => True, WBNode(_, _, _, _, _) => False }) = True → wb_size(u) = 0 {
+                    WBEmpty => λ _ => refl,
+                    WBNode(_, _, _, _, _) => λ h => absurd(h),
+                }(em)
+            },
+            False => false_elim((WBMap::is_empty_reflects(m)).right(em, emp)),
+        })
+}
+
+theorem WBMap::to_list_len<K: OrdKey, V>(m: WBMap<K, V>): (m.to_list()).len() = m.len() {
+    let ord = ord_key_of<K>();
+    wb_to_list_len(ord, m.tree, wbvalid_unsquash(ord, m.tree, m.ok))
+}
+
+theorem WBMap::keys_len<K: OrdKey, V>(m: WBMap<K, V>): (m.keys()).len() = m.len() {
+    trans((m.to_list()).len_map(λ kv => kv.fst), WBMap::to_list_len(m))
+}
+
+theorem WBMap::mem_to_list_iff<K: OrdKey, V>(m: WBMap<K, V>, k: K, v: V):
+    list::Mem(Pair(k, v), m.to_list()) ↔ m.lookup(k) = Some(v) {
+    let ord = ord_key_of<K>();
+    let eq_lk = wb_lookup_cmp_eq(ord, m.tree, k);
+    let base = mem_wb_to_list_iff(ord, m.tree, k, v, wbvalid_unsquash(ord, m.tree, m.ok));
+    Iff(mp := λ h => trans(eq_lk, base.mp(h)),
+        mpr := λ h => base.mpr(trans(sym(eq_lk), h)))
+}
+
+theorem WBMap::mem_keys_iff<K: OrdKey, V>(m: WBMap<K, V>, k: K):
+    list::Mem(k, m.keys()) ↔ m.Has(k) {
+    Iff(
+        mp := λ hm => {
+            let ex = (m.to_list()).mem_map_inv(λ kv => kv.fst, k, hm);
+            let kv = ex.witness;
+            let ⟨mem_kv, keq⟩ = ex.proof;
+            let lk = (WBMap::mem_to_list_iff(m, kv.fst, kv.snd)).mp(mem_kv);
+            Option::is_some_of_eq_some(m.lookup(k), kv.snd, trans(cong_fn(λ q => m.lookup(q), sym(keq)), lk))
+        },
+        mpr := λ hs => match lk: m.lookup(k) {
+            None => false_elim(Option::not_is_some_of_eq_none(m.lookup(k), lk, hs)),
+            Some(v) => (m.to_list()).mem_map(Pair(k, v), λ kv => kv.fst, (WBMap::mem_to_list_iff(m, k, v)).mpr(lk)),
+        })
+}
+
+theorem WBMap::to_list_sorted<K: OrdKey, V>(m: WBMap<K, V>):
+    StrictlySortedKeys(ord_key_of<K>(), m.to_list()) {
+    let ord = ord_key_of<K>();
+    wb_to_list_sorted(ord, m.tree, wbvalid_unsquash(ord, m.tree, m.ok))
+}
+
+theorem WBMap::from_list_mem_lookup<K: OrdKey, V>(xs: List<Pair<K, V>>, k: K):
+    StrictlySortedKeys(ord_key_of<K>(), xs) →
+    ((v: V) → list::Mem(Pair(k, v), xs) → (WBMap::from_list(xs)).lookup(k) = Some(v)) ∧
+    (((v: V) → ¬list::Mem(Pair(k, v), xs)) → (WBMap::from_list(xs)).lookup(k) = None) {
+    let ord = ord_key_of<K>();
+    match xs {
+        Nil => λ _ => And(λ _ h => false_elim(h), λ _ => refl),
+        Cons(kv, rest) => λ su => {
+            let ⟨h_lt, sr⟩ = su;
+            let ⟨ih_in, ih_out⟩ = WBMap::from_list_mem_lookup(rest, k, sr);
+            And(
+                λ v hm => match hm {
+                    Inl(eq) => {
+                        let ek: (k = kv.fst) = cong_fn(λ (q: Pair<K, V>) => q.fst, eq);
+                        let ev: (v = kv.snd) = cong_fn(λ (q: Pair<K, V>) => q.snd, eq);
+                        rewrite ek, ev;
+                        WBMap::lookup_set_same(WBMap::from_list(rest), kv.fst, kv.snd)
+                    },
+                    Inr(mr) => {
+                        let lt = h_lt(Pair(k, v), mr);
+                        let ne: (k ≠ kv.fst) = λ eq => ord.lt_ne(kv.fst, k, lt, sym(eq));
+                        trans(WBMap::lookup_set_other(WBMap::from_list(rest), kv.fst, k, kv.snd, ne), ih_in(v, mr))
+                    },
+                },
+                λ nmem => {
+                    let ne: (k ≠ kv.fst) = λ eq => nmem(kv.snd, Inl(cong_fn(λ q => Pair(q, kv.snd), eq)));
+                    trans(WBMap::lookup_set_other(WBMap::from_list(rest), kv.fst, k, kv.snd, ne),
+                          ih_out(λ v mr => nmem(v, Inr(mr))))
+                })
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `collection_api` instances & `GrindRule`s for `WBMap<K, V>`
+
+theorem WBMap::has_set_same<K: OrdKey, V>(m: WBMap<K, V>, k: K, v: V): m.set(k, v).Has(k) {
+    Option::is_some_of_eq_some(m.set(k, v).lookup(k), v, WBMap::lookup_set_same(m, k, v))
+}
+
+theorem WBMap::has_set_other<K: OrdKey, V>(m: WBMap<K, V>, k, k2: K, v: V, ne: k2 ≠ k):
+    m.set(k, v).Has(k2) ↔ m.Has(k2) {
+    Option::is_some_iff_of_eq(m.set(k, v).lookup(k2), m.lookup(k2), WBMap::lookup_set_other(m, k, k2, v, ne))
+}
+
+theorem WBMap::at_set_same<K: OrdKey, V>(m: WBMap<K, V>, k: K, v: V, h: ∥m.set(k, v).Has(k)∥):
+    m.set(k, v)[k].val(holds := h) = v {
+    When::from_option_val_some(m.set(k, v).lookup(k), v, WBMap::lookup_set_same(m, k, v), h)
+}
+
+theorem WBMap::at_set_other<K: OrdKey, V>(m: WBMap<K, V>, k, k2: K, v: V, ne: k2 ≠ k,
+    h1: ∥m.set(k, v).Has(k2)∥, h2: ∥m.Has(k2)∥):
+    m.set(k, v)[k2].val(holds := h1) = m[k2].val(holds := h2) {
+    When::from_option_val_eq(m.set(k, v).lookup(k2), m.lookup(k2), WBMap::lookup_set_other(m, k, k2, v, ne), h1, h2)
+}
+
+theorem WBMap::at_set_other_rw<K: OrdKey, V>(m: WBMap<K, V>, k, k2: K, v: V, ne: k2 ≠ k,
+    h1: ∥m.set(k, v).Has(k2)∥):
+    m.set(k, v)[k2].val(holds := h1) = m[k2].val(holds := squash_map(h1, (WBMap::has_set_other(m, k, k2, v, ne)).mp)) {
+    WBMap::at_set_other(m, k, k2, v, ne, h1, squash_map(h1, (WBMap::has_set_other(m, k, k2, v, ne)).mp))
+}
+
+theorem WBMap::not_has_remove_same<K: OrdKey, V>(m: WBMap<K, V>, k: K): ¬m.remove(k).Has(k) {
+    Option::not_is_some_of_eq_none(m.remove(k).lookup(k), WBMap::lookup_remove_same(m, k))
+}
+
+theorem WBMap::has_remove_other<K: OrdKey, V>(m: WBMap<K, V>, k, k2: K, ne: k2 ≠ k):
+    m.remove(k).Has(k2) ↔ m.Has(k2) {
+    Option::is_some_iff_of_eq(m.remove(k).lookup(k2), m.lookup(k2), WBMap::lookup_remove_other(m, k, k2, ne))
+}
+
+theorem WBMap::at_remove_other<K: OrdKey, V>(m: WBMap<K, V>, k, k2: K, ne: k2 ≠ k,
+    h1: ∥m.remove(k).Has(k2)∥, h2: ∥m.Has(k2)∥):
+    m.remove(k)[k2].val(holds := h1) = m[k2].val(holds := h2) {
+    When::from_option_val_eq(m.remove(k).lookup(k2), m.lookup(k2), WBMap::lookup_remove_other(m, k, k2, ne), h1, h2)
+}
+
+theorem WBMap::at_remove_other_rw<K: OrdKey, V>(m: WBMap<K, V>, k, k2: K, ne: k2 ≠ k,
+    h1: ∥m.remove(k).Has(k2)∥):
+    m.remove(k)[k2].val(holds := h1) = m[k2].val(holds := squash_map(h1, (WBMap::has_remove_other(m, k, k2, ne)).mp)) {
+    WBMap::at_remove_other(m, k, k2, ne, h1, squash_map(h1, (WBMap::has_remove_other(m, k, k2, ne)).mp))
+}
+
+instance<K, V>(kc: KeyCmp<K>) Len<WBMap<K, V>(kc)> {
+    len := WBMap::len,
+}
+
+instance<K, V>(kc: KeyCmp<K>) HasKey<WBMap<K, V>(kc), K> {
+    Has := WBMap::Has,
+}
+
+instance<K, V>(kc: KeyCmp<K>) Lookup<WBMap<K, V>(kc), K, V> {
+    Has := WBMap::Has,
+    at := WBMap::at,
+}
+
+instance<K, V>(kc: KeyCmp<K>) Emptiness<WBMap<K, V>(kc)> {
+    IsEmpty := λ m => (k: K) → ¬m.Has(k),
+}
+
+instance<K, V>(kc: KeyCmp<K>) HasEmpty<WBMap<K, V>(kc)> {
+    IsEmpty := λ m => (k: K) → ¬m.Has(k),
+    empty := WBMap::empty_kc<K, V>(kc),
+    empty_is_empty := λ k => Option::not_is_some_of_eq_none((WBMap::empty_kc<K, V>(kc)).lookup(k), refl),
+}
+
+instance<K, V>(kc: KeyCmp<K>) Clear<WBMap<K, V>(kc)> {
+    IsEmpty := λ m => (k: K) → ¬m.Has(k),
+    clear := WBMap::clear,
+    clear_is_empty := λ _ k => Option::not_is_some_of_eq_none((WBMap::empty_kc<K, V>(kc)).lookup(k), refl),
+}
+
+instance<K: OrdCmp(kc), V>(kc: KeyCmp<K>) MapSet<WBMap<K, V>(kc), K, V> {
+    Has := WBMap::Has,
+    at := WBMap::at,
+    set := λ m k v => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        WBMap::set(m, k, v)
+    },
+    has_set_same := λ m k v => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        WBMap::has_set_same(m, k, v)
+    },
+    has_set_other := λ m k k2 v ne => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        WBMap::has_set_other(m, k, k2, v, ne)
+    },
+    get_set_same := λ m k v h => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        WBMap::at_set_same(m, k, v, h)
+    },
+    get_set_other := λ m k k2 v ne h1 h2 => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        WBMap::at_set_other(m, k, k2, v, ne, h1, h2)
+    },
+}
+
+instance<K: OrdCmp(kc), V>(kc: KeyCmp<K>) MapRemove<WBMap<K, V>(kc), K, V> {
+    Has := WBMap::Has,
+    at := WBMap::at,
+    remove := λ m k => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        WBMap::remove(m, k)
+    },
+    not_has_remove_same := λ m k => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        WBMap::not_has_remove_same(m, k)
+    },
+    has_remove_other := λ m k k2 ne => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        WBMap::has_remove_other(m, k, k2, ne)
+    },
+    get_remove_other := λ m k k2 ne h1 h2 => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        WBMap::at_remove_other(m, k, k2, ne, h1, h2)
+    },
+}
+
+instance<K: OrdCmp(kc), V>(kc: KeyCmp<K>) Map<WBMap<K, V>(kc), K, V> {
+    Has := WBMap::Has,
+    at := WBMap::at,
+    IsEmpty := λ m => (k: K) → ¬m.Has(k),
+    empty := WBMap::empty_kc<K, V>(kc),
+    empty_is_empty := λ k => Option::not_is_some_of_eq_none((WBMap::empty_kc<K, V>(kc)).lookup(k), refl),
+    set := λ m k v => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        WBMap::set(m, k, v)
+    },
+    has_set_same := λ m k v => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        WBMap::has_set_same(m, k, v)
+    },
+    has_set_other := λ m k k2 v ne => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        WBMap::has_set_other(m, k, k2, v, ne)
+    },
+    get_set_same := λ m k v h => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        WBMap::at_set_same(m, k, v, h)
+    },
+    get_set_other := λ m k k2 v ne h1 h2 => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        WBMap::at_set_other(m, k, k2, v, ne, h1, h2)
+    },
+    remove := λ m k => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        WBMap::remove(m, k)
+    },
+    not_has_remove_same := λ m k => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        WBMap::not_has_remove_same(m, k)
+    },
+    has_remove_other := λ m k k2 ne => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        WBMap::has_remove_other(m, k, k2, ne)
+    },
+    get_remove_other := λ m k k2 ne h1 h2 => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        WBMap::at_remove_other(m, k, k2, ne, h1, h2)
+    },
+}
+
+instance<K: OrdCmp(kc), V>(kc: KeyCmp<K>) OrderedMap<WBMap<K, V>(kc), K, V> {
+    Has := WBMap::Has,
+    at := WBMap::at,
+    Le := (ord_of_cmp(kc)).Le,
+    min_entry := WBMap::min_entry,
+    max_entry := WBMap::max_entry,
+    min_entry_has := λ m kv h => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        Option::is_some_of_eq_some(m.lookup(kv.fst), kv.snd, WBMap::min_entry_lookup(m, kv, h))
+    },
+    min_entry_val := λ m kv h ok => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        When::from_option_val_some(m.lookup(kv.fst), kv.snd, WBMap::min_entry_lookup(m, kv, h), ok)
+    },
+    min_entry_le := λ m kv h k hk => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        match lk: m.lookup(k) {
+            None => false_elim(Option::not_is_some_of_eq_none(m.lookup(k), lk, hk)),
+            Some(v) => WBMap::min_entry_le(m, kv, h, k, v, lk),
+        }
+    },
+    min_entry_none := λ m h k => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        WBMap::min_entry_none(m, h, k)
+    },
+    max_entry_has := λ m kv h => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        Option::is_some_of_eq_some(m.lookup(kv.fst), kv.snd, WBMap::max_entry_lookup(m, kv, h))
+    },
+    max_entry_val := λ m kv h ok => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        When::from_option_val_some(m.lookup(kv.fst), kv.snd, WBMap::max_entry_lookup(m, kv, h), ok)
+    },
+    max_entry_ge := λ m kv h k hk => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        match lk: m.lookup(k) {
+            None => false_elim(Option::not_is_some_of_eq_none(m.lookup(k), lk, hk)),
+            Some(v) => WBMap::max_entry_ge(m, kv, h, k, v, lk),
+        }
+    },
+    max_entry_none := λ m h k => {
+        let ord: OrdKey<K> = ord_of_cmp(kc);
+        WBMap::max_entry_none(m, h, k)
+    },
+}
+
+register def wb_map_set_rules: GrindRule = grind_rule(name_of(WBMap::set), Rewrite, [
+    name_of(WBMap::lookup_set_same),
+    name_of(WBMap::lookup_set_other),
+    name_of(WBMap::get_set_same),
+    name_of(WBMap::get_set_other),
+    name_of(WBMap::at_set_same),
+    name_of(WBMap::at_set_other_rw),
+]);
+
+register def wb_map_remove_rules: GrindRule = grind_rule(name_of(WBMap::remove), Rewrite, [
+    name_of(WBMap::lookup_remove_same),
+    name_of(WBMap::lookup_remove_other),
+    name_of(WBMap::get_remove_same),
+    name_of(WBMap::get_remove_other),
+    name_of(WBMap::at_remove_other_rw),
+]);
+
+register def wb_map_lookup_rules: GrindRule = grind_rule(name_of(WBMap::lookup), Rewrite, [
+    name_of(WBMap::lookup_map),
+    name_of(WBMap::lookup_filter),
+    name_of(WBMap::lookup_split_lt),
+    name_of(WBMap::lookup_split_gt),
+]);
+
+register def wb_map_get_rules: GrindRule = grind_rule(name_of(WBMap::get), Rewrite, [
+    name_of(WBMap::get_empty),
+    name_of(WBMap::get_map),
+    name_of(WBMap::get_filter),
+    name_of(WBMap::get_split_lt),
+    name_of(WBMap::get_split_gt),
+]);
+
+// ---------------------------------------------------------------------------
+// `View<WBMap<K, V>, MapModel<K, V>>` with pointwise `≈` laws
+
+instance<K, V>(kc: KeyCmp<K>) View<WBMap<K, V>(kc), MapModel<K, V>> {
+    view := λ m => MapModel(λ k => m.lookup(k)),
+}
+
+theorem WBMap::view_empty<K: OrdKey, V>():
+    (WBMap::empty<K, V>()).view() ≈ MapModel::empty<K, V>() {
+    λ _ => refl
+}
+
+theorem WBMap::view_set<K: OrdKey + DecEq, V>(m: WBMap<K, V>, k: K, v: V):
+    (m.set(k, v)).view() ≈ (m.view()).put(k, v) {
+    λ k2 => match b: k2.eq_bit(k) {
+        True => {
+            let eq = K.eq_reflects(k2, k).left(b);
+            rewrite eq;
+            WBMap::lookup_set_same(m, k, v)
+        },
+        False => WBMap::lookup_set_other(m, k, k2, v, K.eq_reflects(k2, k).right(b)),
+    }
+}
+
+theorem WBMap::view_remove<K: OrdKey + DecEq, V>(m: WBMap<K, V>, k: K):
+    (m.remove(k)).view() ≈ (m.view()).del(k) {
+    λ k2 => match b: k2.eq_bit(k) {
+        True => {
+            let eq = K.eq_reflects(k2, k).left(b);
+            rewrite eq;
+            WBMap::lookup_remove_same(m, k)
+        },
+        False => WBMap::lookup_remove_other(m, k, k2, K.eq_reflects(k2, k).right(b)),
+    }
+}
+
+theorem WBMap::view_clear<K: OrdKey, V>(m: WBMap<K, V>):
+    (m.clear()).view() ≈ MapModel::empty<K, V>() {
+    λ _ => refl
+}
+
+theorem WBMap::from_list_to_list<K: OrdKey, V>(m: WBMap<K, V>):
+    (WBMap::from_list(m.to_list())).view() ≈ m.view() {
+    λ k => {
+        let ⟨h_in, h_out⟩ = WBMap::from_list_mem_lookup(m.to_list(), k, WBMap::to_list_sorted(m));
+        match lk: m.lookup(k) {
+            Some(v) => trans(h_in(v, (WBMap::mem_to_list_iff(m, k, v)).mpr(lk)), sym(lk)),
+            None => trans(h_out(λ v mem => absurd(trans(sym(lk), (WBMap::mem_to_list_iff(m, k, v)).mp(mem)))), sym(lk)),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `WBSet<K>` (`WBMap<K, True>`) convenience helpers & `dec_set.hthr` instances
+
+fn WBSet<K: OrdKey>() → Type {
+    WBMap<K, True>
+}
+
+fn WBSet_empty<K: OrdKey>() → WBMap<K, True> {
+    WBMap::empty<K, True>()
+}
+
+fn WBSet_singleton<K: OrdKey>(k: K) → WBMap<K, True> {
+    WBMap::singleton(k, trivial)
+}
+
+fn WBSet_insert<K: OrdKey>(k: K, s: WBMap<K, True>) → WBMap<K, True> {
+    s.set(k, trivial)
+}
+
+fn WBSet_remove<K: OrdKey>(k: K, s: WBMap<K, True>) → WBMap<K, True> {
+    s.remove(k)
+}
+
+fn WBSet_filter<K: OrdKey>(s: WBMap<K, True>, p: K → Bool) → WBMap<K, True> {
+    s.filter(λ k _ => p(k))
+}
+
+fn WBSet_from_list<K: OrdKey>(xs: List<K>) → WBMap<K, True> {
+    match xs {
+        Nil => WBMap::empty<K, True>(),
+        Cons(k, rest) => (WBSet_from_list(rest)).set(k, trivial),
+    }
+}
+
+fn wb_opt_has<V>(o: Option<V>) → Bool {
+    match o { None => False, Some(_) => True }
+}
+
+theorem wb_opt_has_filter_set<K>(p: K → Bool, x: K, o: Option<True>):
+    wb_opt_has(opt_filter(λ k _ => p(k), x, o)) = (wb_opt_has(o) && p(x)) {
+    match o {
+        None => refl,
+        Some(v) => match b: p(x) {
+            True => j(sym(b), λ q _ => wb_opt_has(if q { Some(v) } else { None<True>() }) = True, refl),
+            False => j(sym(b), λ q _ => wb_opt_has(if q { Some(v) } else { None<True>() }) = False, refl),
+        },
+    }
+}
+
+theorem WBSet_has_insert_here<K: OrdKey>(e: K, s: WBMap<K, True>):
+    (WBSet_insert(e, s)).has(e) = True {
+    cong_fn(wb_opt_has, WBMap::lookup_set_same(s, e, trivial))
+}
+
+theorem WBSet_has_insert_other<K: OrdKey>(x, e: K, s: WBMap<K, True>, ne: ¬(x = e)):
+    (WBSet_insert(e, s)).has(x) = s.has(x) {
+    cong_fn(wb_opt_has, WBMap::lookup_set_other(s, e, x, trivial, ne))
+}
+
+theorem WBSet_has_filter<K: OrdKey>(s: WBMap<K, True>, p: K → Bool, x: K):
+    (WBSet_filter(s, p)).has(x) = (s.has(x) && p(x)) {
+    trans(cong_fn(wb_opt_has, WBMap::lookup_filter(s, λ k _ => p(k), x)),
+          wb_opt_has_filter_set(p, x, s.lookup(x)))
+}
+
+fn WBSet_has<K>(kc: KeyCmp<K>, s: WBMap<K, True>(kc), k: K) → Bool {
+    s.has(k)
+}
+
+fn WBSet_mem<K>(kc: KeyCmp<K>, k: K, s: WBMap<K, True>(kc)) → Type {
+    s.Has(k)
+}
+
+instance<K>(kc: KeyCmp<K>) DecSet<WBMap<K, True>(kc), K> {
+    has := WBSet_has<K>(kc),
+    empty := WBMap::empty_kc<K, True>(kc),
+    has_empty := λ _ => refl,
+}
+
+instance<K>(kc: KeyCmp<K>) SetReflects<WBMap<K, True>(kc), K>(WBSet_has<K>(kc), WBSet_mem<K>(kc)) {
+    reflects := λ s k => WBMap::has_reflects<K, True>(s, k),
+}

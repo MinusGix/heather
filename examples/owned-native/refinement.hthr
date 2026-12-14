@@ -1,0 +1,78 @@
+// Refinement tactics as ordinary functions on the IR of an owned program.
+// This example uses the stronger relation the current certificates need:
+// the same runs at every fuel and the same number of routines.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bytes_level;
+import bytes_level_agree;
+import bytes_level_replay;
+import bytes_level_search;
+import function_ir;
+import function_ir_rule;
+import function_ir_rules;
+import function_ir_match;
+import owned_plans;
+import owned_optimized;
+import own_word_rules;
+
+record Checked(p: Program) {
+    program: Program,
+    correct: RunsSame(p, program),
+}
+
+fn keep(p: Program) → Checked(p) { Checked(p, base_runs_same(p, False)) }
+
+fn merge(p: Program) → Checked(p) { Checked(owned_base(p, True), base_runs_same(p, True)) }
+
+// A pass owes correctness only for the program it receives.
+fn Checked::apply({p: Program}, self prev: Checked(p), pass: (q: Program) → Checked(q)) → Checked(p) {
+    let next = pass(prev.program);
+    Checked(next.program, runs_same_trans(p, prev.program, next.program, prev.correct, next.correct))
+}
+
+// Ask for evidence by replaying a proposed plan. The proof uses only
+// successful replay. It works equally well for a hand-written plan.
+fn establish(p: Program, plans: List<RoutinePlan>, entries: List<RuleEntry>) → Option<Checked(p)> {
+    let table = rules_with(entries);
+    match h: replay(table, p, plans) {
+        None => None,
+        Some(q) => Some(Checked(q, replay_runs_same(table, p, q, plans, h))),
+    }
+}
+
+fn simplify(p: Program) → Checked(p) {
+    let entries = registered(RuleEntry);
+    let plans = search(entries, p, learners := registered(Learner));
+    match establish(p, plans, entries) { None => keep(p), Some(result) => result }
+}
+
+// Compare two pipelines. The cost function needs no correctness theorem.
+fn choose(p: Program, cost: Program → Nat) → Checked(p) {
+    let a = keep(p).apply(simplify);
+    let b = keep(p).apply(merge).apply(simplify);
+    if cost(b.program) < cost(a.program) { b } else { a }
+}
+
+theorem choose_refines(p: Program, cost: Program → Nat): Refines(p, choose(p, cost).program) {
+    refines_of_same(p, choose(p, cost).program, choose(p, cost).correct.left)
+}
+
+// A two-leaf version of top_byte. The shift and the mask meet after merge.
+fn extract(mask: Nat) → Program {
+    let shift = Leaf([Compute(LogicalShiftRight(64, 1, 0, 56))]);
+    let cut = Leaf([Compute(Const(64, 2, mask)), Compute(BitAnd(64, 3, 1, 2))]);
+    Program([Routine([word_id(0)], Seq(shift, cut), [word_id(3)])])
+}
+
+theorem merged_and_simplified(): keep(extract(255)).apply(merge).apply(simplify).program =
+    Program([Routine([word_id(0)], Leaf([Compute(LogicalShiftRight(64, 1, 0, 56)), Compute(Move(64, 3, 1))]), [word_id(3)])])
+{ refl }
+
+// Even an accepted plan cannot be transplanted to a different mask.
+theorem wrong_mask_refused():
+    establish(extract(127).merged(), search(registered(RuleEntry), extract(255).merged(), learners := registered(Learner)),
+        registered(RuleEntry)) = None
+{ refl }

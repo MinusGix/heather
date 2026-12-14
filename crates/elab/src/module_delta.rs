@@ -23,7 +23,6 @@ use crate::slots::Slot;
 use crate::traits::{ClassInfo, CsimpRule, DesignationInfo, EvidenceRule, InstanceInfo, InstKey};
 use crate::{pool, stats, ElabError, Elaborator, R};
 use crate::module_image::same_proof;
-use crate::module_pass::ModulePassMut;
 
 /// Ordered dependency-interface identities supplied by the module loader.
 /// The digest algorithm lives outside the elaborator; these stable bytes are
@@ -102,6 +101,10 @@ pub struct ItemSlice {
     /// absolute Ψ index, ascending (`heather_kernel::unseal`). The item's
     /// slice replays only while every one of them is unchanged.
     pub unsealed: Vec<usize>,
+    /// Withheld `interface fn` bodies observed while elaborating and checking
+    /// this item — via closed gluing (`heather_kernel::withheld`) or an
+    /// explicit `unfolding` clause (`issues/interface-body-early-cutoff.md`).
+    pub glued: Vec<usize>,
 }
 
 impl ItemSlice {
@@ -232,7 +235,10 @@ impl ModuleDelta {
             }
             at = slice.warnings.end;
         }
-        if !self.items.is_empty() && at != warnings.len() {
+        if !self.items.is_empty()
+            && at != warnings.len()
+            && !warnings[at..].iter().all(|w| w.lint == crate::lint::Lint::UnusedImport)
+        {
             return Err("slices do not cover the warnings");
         }
         self.warnings = warnings;
@@ -357,7 +363,7 @@ impl std::error::Error for ModuleReplayError {}
 
 #[derive(Clone)]
 pub(crate) enum DeltaEvent {
-    Name { name: String, kind: NameKind },
+    Name { name: String, kind: NameKind, vis: heather_syntax::Visibility },
     Global {
         abs: u32,
         registration: GlobalRegistration,
@@ -393,6 +399,9 @@ pub(crate) enum DeltaEvent {
     Inductive { module: String, info: Rc<Inductive> },
     Class { key: String, info: ClassInfo },
     Instance { key: InstKey, info: InstanceInfo },
+    /// Module-scoped instance installation (`use instance path;`,
+    /// `issues/scoped-instance-installation.md`). Strictly local to `module`.
+    UseInstance { module: String, class_key: String, global: String },
     Designation {
         key: (OpFixity, String, String),
         info: DesignationInfo,
@@ -443,6 +452,8 @@ pub(crate) struct ModuleJournal {
     /// the Ψ length each was queued at, charged to their items' slices when
     /// the delta is built (a join may come after the item's slice closed).
     pub(crate) deferred_unseals: Vec<(usize, Vec<usize>)>,
+    /// Withheld `interface fn` bodies glued by kernel checks on the pool.
+    pub(crate) deferred_glued: Vec<(usize, Vec<usize>)>,
 }
 
 impl ModuleJournal {
@@ -454,6 +465,7 @@ impl ModuleJournal {
             items: Vec::new(),
             scope_at_entry: None,
             deferred_unseals: Vec::new(),
+            deferred_glued: Vec::new(),
         }
     }
 
@@ -554,11 +566,22 @@ impl std::ops::DerefMut for DeltasMut<'_> {
 
 impl DeltasMut<'_> {
     pub(crate) fn semantic_commit_name(&mut self, name: &str, kind: NameKind) {
+        let vis = self.pass.decl_visibility.get();
+        self.semantic_commit_name_vis(name, kind, vis);
+    }
+
+    pub(crate) fn semantic_commit_name_vis(
+        &mut self,
+        name: &str,
+        kind: NameKind,
+        vis: heather_syntax::Visibility,
+    ) {
         Deltas(self).record_module_event(|| DeltaEvent::Name {
             name: name.to_string(),
             kind,
+            vis,
         });
-        self.names.insert_current(name, kind);
+        self.names.insert_current(name, kind, vis);
     }
 
     pub(crate) fn semantic_commit_global(
@@ -671,6 +694,20 @@ impl DeltasMut<'_> {
         self.traits.commit_instance(key, info);
     }
 
+    pub(crate) fn semantic_commit_use_instance(
+        &mut self,
+        module: String,
+        class_key: String,
+        global: String,
+    ) {
+        Deltas(self).record_module_event(|| DeltaEvent::UseInstance {
+            module: module.clone(),
+            class_key: class_key.clone(),
+            global: global.clone(),
+        });
+        self.traits.commit_use_instance(module, class_key, global);
+    }
+
     pub(crate) fn semantic_commit_designation(
         &mut self,
         key: (OpFixity, String, String),
@@ -680,6 +717,8 @@ impl DeltasMut<'_> {
             key: key.clone(),
             info: info.clone(),
         });
+        let owner = self.names.module().to_string();
+        self.traits.record_designation_owner(&key, &owner);
         self.traits.commit_designation(key, info);
     }
 
@@ -824,6 +863,14 @@ impl Deltas<'_> {
                 slice.unsealed.extend(opened);
                 slice.unsealed.sort_unstable();
                 slice.unsealed.dedup();
+            }
+        }
+        for (at, glued) in journal.deferred_glued {
+            let k = items.iter().rposition(|slice| base + slice.psi.start <= at);
+            if let Some(slice) = k.and_then(|k| items.get_mut(k)) {
+                slice.glued.extend(glued);
+                slice.glued.sort_unstable();
+                slice.glued.dedup();
             }
         }
         let opened: std::collections::BTreeSet<usize> =
@@ -1039,17 +1086,22 @@ impl DeltasMut<'_> {
         start: usize,
         replayed: bool,
         unsealed: Vec<usize>,
+        glued: Vec<usize>,
     ) {
         let Some(begun) = Deltas(self).slice_begin() else { return };
         let mut unsealed = unsealed;
+        let mut glued = glued;
         if replayed {
             // A replayed slice computed with what its first elaboration
-            // opened, whatever its recheck opened now.
+            // opened/glued, whatever its recheck opened now.
             let index = self.pass.module_journal.borrow().as_ref().map_or(0, |j| j.items.len());
             if let Some(old) = self.pass.slice_plan.as_ref().and_then(|p| p.previous.items.get(index)) {
                 unsealed.extend(old.unsealed.iter().copied());
                 unsealed.sort_unstable();
                 unsealed.dedup();
+                glued.extend(old.glued.iter().copied());
+                glued.sort_unstable();
+                glued.dedup();
             }
         }
         let slice = ItemSlice {
@@ -1059,6 +1111,7 @@ impl DeltasMut<'_> {
             events: mark.events..begun.events,
             warnings: mark.warnings..begun.warnings,
             unsealed,
+            glued,
         };
         let index = {
             let mut journal = self.pass.module_journal.borrow_mut();
@@ -1194,6 +1247,7 @@ impl DeltasMut<'_> {
                 events: mark.events..mark.events,
                 warnings: mark.warnings..mark.warnings,
                 unsealed: Vec::new(),
+                glued: Vec::new(),
             });
             Some(journal.items.len() - 1)
         });
@@ -1291,7 +1345,7 @@ impl Elaborator {
         let base_len = dependency_psi.bindings.len();
         *self.pass.module_journal.borrow_mut() =
             Some(ModuleJournal::new(base_len, self.pass.warnings.borrow().len()));
-        let errs = ModulePassMut(self).check_module_source_inner(module, src);
+        let errs = self.check_module_source(module, src);
         let journal = self
             .pass.module_journal
             .borrow_mut()
@@ -1323,7 +1377,7 @@ impl Elaborator {
         let base_len = dependency_psi.bindings.len();
         *self.pass.module_journal.borrow_mut() =
             Some(ModuleJournal::new(base_len, self.pass.warnings.borrow().len()));
-        let errs = ModulePassMut(self).check_module_source_inner(module, src);
+        let errs = self.check_module_source(module, src);
         let journal = self
             .pass.module_journal
             .borrow_mut()
@@ -1449,7 +1503,7 @@ impl DeltasMut<'_> {
     /// 2026-09-17 a replay rechecked every stored body regardless, so a warm
     /// run of an unchanged file cost more than an edited one
     /// (`issues/semantic-replay-phase-attribution.md`).
-    fn recheck_extension(
+    pub(crate) fn recheck_extension(
         &mut self,
         module: &str,
         extension: &[GlobalBinding],
@@ -1518,10 +1572,12 @@ impl DeltasMut<'_> {
                 }
                 if let Some(item) = &body {
                     if inline {
-                        let (verdict, unsealed) = heather_kernel::unseal::record(|| {
-                            typing::check_term(
-                                &prefix, 0, item.layer, item.ctx, item.body, item.ty, item.level, self.policy.fuel,
-                            )
+                        let ((verdict, unsealed), glued) = heather_kernel::withheld::record(|| {
+                            heather_kernel::unseal::record(|| {
+                                typing::check_term(
+                                    &prefix, 0, item.layer, item.ctx, item.body, item.ty, item.level, self.policy.fuel,
+                                )
+                            })
                         });
                         if let Err(e) = verdict {
                             statement = Err(ModuleReplayError::Kernel(e));
@@ -1529,7 +1585,7 @@ impl DeltasMut<'_> {
                         }
                         *clean &= unsealed.is_empty();
                         if let Some(g) = &gate {
-                            g.accepted(&prefix, item, &unsealed);
+                            g.accepted(&prefix, item, &unsealed, &glued);
                         }
                     } else {
                         // Its seals are known only at the join.
@@ -1547,6 +1603,8 @@ impl DeltasMut<'_> {
                             lands_in_psi: true,
                             fuel: self.0.policy.fuel,
                             unsealed: Vec::new(),
+                            glued: Vec::new(),
+                            unseal_target: prefix.bindings.len(),
                             row: None,
                         });
                     }
@@ -1608,6 +1666,7 @@ impl DeltasMut<'_> {
                                 lands_in_psi: item.lands_in_psi,
                             },
                             &outcome.unsealed,
+                            &outcome.glued,
                         );
                     }
                 }
@@ -1619,9 +1678,9 @@ impl DeltasMut<'_> {
         verdict
     }
 
-    fn apply_module_event(&mut self, event: DeltaEvent) {
+    pub(crate) fn apply_module_event(&mut self, event: DeltaEvent) {
         match event {
-            DeltaEvent::Name { name, kind } => self.semantic_commit_name(&name, kind),
+            DeltaEvent::Name { name, kind, vis } => self.semantic_commit_name_vis(&name, kind, vis),
             DeltaEvent::Global { abs, registration, is_axiom, direct_dependencies } => {
                 self.semantic_commit_global(abs, registration, is_axiom, direct_dependencies);
             }
@@ -1640,6 +1699,9 @@ impl DeltasMut<'_> {
             }
             DeltaEvent::Class { key, info } => self.semantic_commit_class(key, info),
             DeltaEvent::Instance { key, info } => self.semantic_commit_instance(key, info),
+            DeltaEvent::UseInstance { module, class_key, global } => {
+                self.semantic_commit_use_instance(module, class_key, global);
+            }
             DeltaEvent::Designation { key, info } => self.semantic_commit_designation(key, info),
             DeltaEvent::Derived(info) => self.semantic_commit_derived(info),
             DeltaEvent::Evidence(rule) => self.semantic_commit_evidence(rule),
@@ -1662,7 +1724,7 @@ impl DeltasMut<'_> {
 }
 
 impl Deltas<'_> {
-    fn preflight_module_event(&self, event: &DeltaEvent) -> Result<(), ModuleReplayError> {
+    pub(crate) fn preflight_module_event(&self, event: &DeltaEvent) -> Result<(), ModuleReplayError> {
         let conflict = match event {
             DeltaEvent::Name { name, .. }
                 if self.names.declares(&self.names.scope().module, name) => Some("name"),
@@ -1689,10 +1751,14 @@ impl Deltas<'_> {
                 Some("nominal-type")
             }
             DeltaEvent::Class { key, .. } if self.traits.has_class(key) => Some("class"),
-            DeltaEvent::Instance { key, .. } if self.traits.has_instance(key) => Some("instance"),
-            DeltaEvent::Designation { key, .. } if self.traits.designation(key).is_some() => {
-                Some("designation")
-            }
+            DeltaEvent::Instance { key, info }
+                if self.traits.has_conflicting_instance(key, info, |owner, vis| {
+                    self.instance_visible_in_active_scope_for_class(owner, vis, &key.0)
+                }) => Some("instance"),
+            DeltaEvent::Designation { key, .. }
+                if self.traits.has_conflicting_designation(key, self.names.module(), |owner, vis| {
+                    self.designation_visible_in_active_scope(owner, vis)
+                }) => Some("designation"),
             DeltaEvent::Derived(info)
                 if self.traits.derived().iter().any(|old| old.abs == info.abs) => Some("derived-instance"),
             DeltaEvent::Evidence(rule) if self.traits.has_evidence(&rule.global) => Some("evidence-rule"),
@@ -1806,6 +1872,7 @@ mod tests {
             "self.types.gdefs_mut().insert_fam_levels(",
             "self.traits.commit_class(",
             "self.traits.commit_instance(",
+            "self.traits.commit_use_instance(",
             "self.traits.commit_designation(",
             "self.traits.commit_derived(",
             "self.traits.commit_csimp(",

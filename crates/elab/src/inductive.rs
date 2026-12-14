@@ -2189,6 +2189,11 @@ impl InductivesMut<'_> {
         // Tier 2 names its leaf predicate and nothing else
         // (docs/inductives/inductive-tier2-w-lowering.md §13): its lowering is spelled
         // with that definition, and the rest stays inline.
+        // Post-commit best-effort optimization definitions: suspend demand
+        // (mirroring `elab_branch_equations` in `declarations.rs`) so speculative
+        // lowering probes after `semantic_commit_inductive` never roll back the
+        // already-committed inductive or create false cycles (`bounded_list.hthr`).
+        let saved_demand = self.pass.demand.take();
         if ind.infinitary() {
             self.register_w_canon(&ind, d.span);
         } else if ind.codata {
@@ -2199,6 +2204,7 @@ impl InductivesMut<'_> {
         } else {
             GeneratedDefsMut(self).register_gen_defs(&ind, d.span);
         }
+        self.pass.demand = saved_demand;
         Ok(())
     }
 }
@@ -2547,7 +2553,9 @@ impl Inductives<'_> {
         };
         let out = self.expand_type_value(cx, &expression, name, span)?;
         // Expanded, the name is gone; the display gets it back from here.
-        if let Some(def) = self.global_value(name).filter(|_| !self.shadowed_locally(cx, name)) {
+        if !self.shadowed_locally(cx, name)
+            && let Some(def) = self.global_value(name)
+        {
             self.record_type_name(name, &def);
         } else if let Some((family, _)) = split_width(name)
             && let Some(def) = self.global_value(family)
@@ -2564,7 +2572,10 @@ impl Inductives<'_> {
     pub(crate) fn try_type_value_app(&self, cx: &Cx, e: &Expr, span: Span) -> R<Option<(Type, Level)>> {
         let ExprKind::App { head, .. } = &e.kind else { return Ok(None) };
         let ExprKind::Var(name) = &head.kind else { return Ok(None) };
-        let Some(def) = self.global_value(name).filter(|_| !self.shadowed_locally(cx, name)) else {
+        if self.shadowed_locally(cx, name) {
+            return Ok(None);
+        }
+        let Some(def) = self.global_value(name) else {
             return Ok(None);
         };
         let out = self.expand_type_value(cx, e, name, span)?;
@@ -2601,7 +2612,7 @@ impl Inductives<'_> {
     /// one.
     pub(crate) fn global_value(&self, name: &str) -> Option<String> {
         let crate::names::NameRes::Found(module) = self.resolve_name(name) else { return None };
-        let base = name.strip_prefix(&format!("{module}::")).unwrap_or(name);
+        let base = self.names.resolved_base(&module, name);
         self.names.is_value(&module, base).then(|| format!("{module}::{base}"))
     }
 
@@ -2744,10 +2755,13 @@ impl Inductives<'_> {
         let Some((name, _)) = named_head(head) else {
             return Ok(None);
         };
-        // Registry first, `shadowed` second: this guard sits on the checking
-        // path of every application that reached the constructor arms, and a
-        // miss in the name table is a hash lookup where the shadowing test is
-        // a walk of the context.
+        // A local binder or alias shadows any top-level type former and must
+        // never trigger an out-of-order demand for a same-named inductive.
+        if cx.names.iter_inner().any(|n| n == name)
+            || cx.aliases.iter_inner().any(|a| a.name == *name)
+        {
+            return Ok(None);
+        }
         let Some(ind) = self.lookup_inductive(name).cloned() else {
             return Ok(None);
         };

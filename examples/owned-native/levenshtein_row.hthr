@@ -1,0 +1,40 @@
+// Straightforward in-place Wagner–Fischer for comparison with Myers.
+// The scratch row holds D(i, j-1) before each pass. Overwriting from
+// left to right needs just two extra values, diagonal and above.
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import loop;
+import owned;
+import owned_stack;
+import owned_spec;
+import spec_closed;
+import spec_auto;
+
+owned fn row_distance(pattern, text: List<u8>, fits: pattern.len() <= 64) → u64 {
+    let mut row = List::on_stack(0u64, 65);
+    let m = pattern.len_u64();
+    let n = text.len_u64();
+    for i in 0..m { row[(i + 1).toNat()] := i + 1; }
+    for j in 0..n {
+        let b = text.nth(j.toNat()).unwrap_or(0);
+        let mut diagonal = j;
+        let mut above = j + 1;
+        row[0] := above;
+        for i in 0..m {
+            let a = pattern.nth(i.toNat()).unwrap_or(0);
+            let left = row.nth((i + 1).toNat()).unwrap_or(0);
+            let gap = if left < above { left + 1 } else { above + 1 };
+            let sub = if a == b { diagonal } else { diagonal + 1 };
+            above := if gap < sub { gap } else { sub };
+            row[(i + 1).toNat()] := above;
+            diagonal := left;
+        }
+    }
+    row.nth(m.toNat()).unwrap_or(0)
+}
+
+generate prove_spec_total("row_distance", row_distance::program);

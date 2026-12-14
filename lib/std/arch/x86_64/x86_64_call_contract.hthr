@@ -79,6 +79,26 @@ fn Ran::then<T, U>(self r: Ran<T>, k: T → Ran<U>) → Ran<U> {
 // A partial step at the world `io`: stuck there where it has no meaning.
 fn Ran::of<T>(o: Option<T>, io: Io) → Ran<T> { match o { None => Stuck(io), Some(v) => Done(v) } }
 
+theorem Ran::then_done<T, U>(r: Ran<T>, k: T → Ran<U>, x: U): r.then(k) = Done(x) → Exists<T>(λ a => (r = Done(a)) ∧ (k(a) = Done(x))) {
+    match r {
+        Done(a) => λ h => Exists(a, ⟨refl, h⟩),
+        Exited(_, _) => λ h => absurd(h),
+        Going(_) => λ h => absurd(h),
+        Stuck(_) => λ h => absurd(h),
+    }
+}
+
+theorem Ran::done_inj<T>(a, b: T, same: Done<T>(a) = Done<T>(b)): a = b {
+    cong_fn<Ran<T>, T>(λ r => match r { Done(x) => x, Exited(_, _) => a, Going(_) => a, Stuck(_) => a }, same)
+}
+
+theorem Ran::of_done<T>(o: Option<T>, io: Io, x: T): Ran::of(o, io) = Done(x) → o = Some(x) {
+    match o {
+        None => λ h => absurd(h),
+        Some(v) => λ h => cong_fn<T, Option<T>>(λ y => Some(y), Ran::done_inj<T>(v, x, h)),
+    }
+}
+
 // What a program's routines answer at one fuel: routine `f` on values, a
 // heap and the world.
 fn Calls() → Type { Nat → List<Value> → Heap → Io → Ran<Answer> }

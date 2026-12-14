@@ -423,6 +423,81 @@ before any image is looked up; only the importer's and its clients' worlds
 are spared. A module with tactic-only imports is not offered the slice
 replay or the stale relocation lanes, and is checked serially.
 
+### 3.11 Scoped and non-transitive ambient registries (2026-12-13)
+
+By default, class `instance`s and operator `designation`s follow the ordinary
+import closure so that importing a library brings its typeclass instances and
+operator notation into scope without ceremony. Two opt-in mechanisms bound that
+ambient visibility when a module needs local-only registries or must suppress
+rival instances/designations:
+
+1. **Import-site registry suppression (`hiding`):**
+   An ordinary import may suppress ambient instances (all or per-class),
+   operator designations, `evidence theorem` rules, or any combination from the
+   imported module while keeping its types, functions, classes, and theorems
+   usable as usual:
+
+   ```heather
+   import m hiding instances;
+   import m hiding instances::Show;
+   import m hiding instances::{Show, Eq};
+   import m hiding designations;
+   import m hiding evidence;
+   import m hiding (instances::Show, designations, evidence);
+   import m::{Foo, bar} as alias hiding instances;
+   ```
+
+   `hiding`, `instances`, `designations`, and `evidence` are contextual
+   identifiers (not reserved keywords). `hiding` applies to ordinary `import`
+   items only (not `export` or `import … for tactics;`), and cannot mix whole
+   `instances` with per-class `instances::<Class>` on the same import.
+   Semantics:
+   - **Direct & diamond override:** `import m hiding instances;` (or
+     `hiding instances::C;`) always suppresses `m`'s own matching instances in
+     the importing module, even in a diamond where another non-hiding import
+     transitively imports `m`.
+   - **Transitive suppression:** any dependency `x` reached *only* through
+     matching `hiding` edges is also hidden; importing `x` directly (or via a
+     non-hiding path) restores `x`'s entries while keeping `m`'s hidden.
+   - **Rival disambiguation:** independent modules that do not see each other's
+     instances or designations may declare rival entries at the same key; a
+     downstream module importing both receives an ambiguity error until it
+     suppresses one with `import m hiding instances;` / `hiding instances::C;`
+     / `hiding designations;`.
+   - The exact same rules govern `hiding designations` and `hiding evidence`.
+     `DemandIndex`, `ImportUsage` (`UnusedImport` lint), and
+     `heather explain-import` all respect and report `hiding` clauses.
+
+2. **Declaration-site visibility (`priv` and `pkg`):**
+   `instance` and `designation` declarations accept the same `priv` and `pkg`
+   visibility modifiers as `fn`/`theorem`/`record`/`class`:
+   - `priv instance` / `priv designation`: visible only inside the declaring
+     module — strictly non-transitive and invisible to direct and indirect
+     importers alike (public functions in the declaring module may still use
+     them internally, since kernel terms are nameless).
+   - `pkg instance` / `pkg designation`: visible across modules in the same
+     package (`<pkg>` and `<pkg>::…`), and invisible outside that package.
+
+3. **Scoped instance installation (`use instance` and `let instance`):**
+   A named instance value (or parameterized instance constructor) can be
+   installed locally without mutating the ambient instance registry or the
+   canonical `DerivedInst` table (`issues/scoped-instance-installation.md`):
+   - **Module scope (`use instance <path>;`):** top-level contextual item
+     resolving `<path>` to a declaration whose conclusion is a registered class
+     dictionary. Strictly **module-local and non-transitive** (importers do not
+     inherit a module's `use instance` installations). Shadows the ambient
+     registry cleanly (most-recently installed wins; supports child-to-parent
+     class upcast) and bypasses `DerivedInst` cache hits so parameterized
+     instances (e.g. `Show<Wrap<A>>`) see the installed sub-instance.
+   - **Block scope (`let instance …;`):** block-level contextual statement
+     supporting `let instance m = e;`, `let instance m: C<T> = e;`,
+     `let instance _ = e;`, `let instance C<T> = e;`, and shorthand
+     `let instance expr;` (while preserving ordinary `let instance = e;` and
+     `let instance: T = e;` bindings). Validates that the value has a
+     registered class dictionary type, takes priority over locals, aliases,
+     module-level `use instance`, and the ambient registry (including upcast),
+     and never leaks past the enclosing block.
+
 ## 4. Names: unambiguous-or-qualified, never silently shadowed
 
 The regime, and the one deliberate departure from Rust/ML convention:
