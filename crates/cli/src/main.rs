@@ -1082,6 +1082,174 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                     .iter()
                     .map(|m| m.lint_profile_with(stdlib_dir.as_deref()))
                     .collect();
+                let target_indices: Vec<usize> = cyclic
+                    .graph
+                    .modules
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| {
+                        let canonical = m.path.canonicalize().unwrap_or_else(|_| m.path.clone());
+                        target_paths.contains(&canonical)
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                // Unified demand-first `DeclRecord` replay over cyclic graphs
+                // (Waves B1 + F5): when every upstream SCC already has a
+                // verified clean `.hmi` or `clean-*.hsc` stamp, elaborate ONLY
+                // the targets and replay ONLY demanded upstream declarations.
+                if opts.cache
+                    && !opts.expectations
+                    && opts.only.is_none()
+                    && !opts.deny_axioms
+                    && !opts.build_only
+                    && opts.build_jobs.is_none()
+                    && !opts.all_warnings
+                    && std::env::var_os("HEATHER_VALUE_METRICS").is_none()
+                    && let Some(plan) = heather_cli::semantic::plan_cyclic_demand_replay(
+                        &opts.cache_dir,
+                        opts.images,
+                        &cyclic,
+                        &lint_profiles,
+                        &target_indices,
+                        opts.review,
+                        opts.meaning_check,
+                    )
+                {
+                    let mut root_ok = true;
+                    let mut emit_target = |m: &loader::Module,
+                                           errors: Vec<heather_elab::ElabError>,
+                                           mut warns: Vec<heather_elab::Warning>| {
+                        let n = expect::count(&m.src);
+                        let hint = (n > 0 && !errors.is_empty()).then_some(n);
+                        if !opts.review {
+                            warns.retain(|w| !w.lint.is_review_only());
+                        }
+                        if opts.fix && errors.is_empty() {
+                            let fixes: Vec<heather_elab::LintFix> =
+                                warns.iter().filter_map(|w| w.fix.clone()).collect();
+                            if !fixes.is_empty() {
+                                pending_fixes
+                                    .entry(m.path.clone())
+                                    .or_insert_with(|| (m.src.clone(), Vec::new()))
+                                    .1
+                                    .extend(fixes);
+                            }
+                        }
+                        report.module(
+                            &shown_path(opts, &m.path, path),
+                            &m.src,
+                            &errors,
+                            &warns,
+                            false,
+                            hint,
+                        );
+                        !errors.is_empty()
+                    };
+                    let mut upstream_fallback = false;
+                    let (modules_replayed, replayed_items, deferred_tactic_modules) =
+                        match heather_cli::semantic::run_cyclic_demand_replay(
+                            &mut elab,
+                            &opts.cache_dir,
+                            opts.images,
+                            &cyclic,
+                            &lint_profiles,
+                            &plan,
+                        ) {
+                            heather_cli::semantic::DemandCheckOutcome::Ok {
+                                warnings,
+                                modules_replayed,
+                                replayed_items,
+                                deferred_tactic_modules,
+                            } => {
+                                for &i in &target_indices {
+                                    let m = &cyclic.graph.modules[i];
+                                    let warns = warnings.get(i).cloned().unwrap_or_default();
+                                    if emit_target(m, Vec::new(), warns) {
+                                        root_ok = false;
+                                        failed = true;
+                                    }
+                                }
+                                (modules_replayed, replayed_items, deferred_tactic_modules)
+                            }
+                            heather_cli::semantic::DemandCheckOutcome::Err { fail_pos, error } => {
+                                if target_indices.contains(&fail_pos) {
+                                    let m = &cyclic.graph.modules[fail_pos];
+                                    emit_target(m, vec![error], Vec::new());
+                                    root_ok = false;
+                                    failed = true;
+                                } else {
+                                    // All upstream modules already hold verified clean stamps; an
+                                    // upstream failure here indicates a demand-order elaboration
+                                    // limitation (e.g. inherited parent instance across modules).
+                                    // Reset `elab` and fall back to topological `.hmi` + SCC replay.
+                                    upstream_fallback = true;
+                                }
+                                (0, 0, 0)
+                            }
+                        };
+                    if upstream_fallback {
+                        if let Ok(mut fresh) = Elaborator::with_prelude() {
+                            fresh.set_review_lints(opts.review);
+                            fresh.set_meaning_check(opts.meaning_check);
+                            fresh.set_kernel_workers(
+                                opts.kernel_workers
+                                    .or_else(heather_elab::kernel_workers_from_env)
+                                    .unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS),
+                            );
+                            fresh.set_theorem_workers(
+                                heather_elab::theorem_workers_from_env()
+                                    .or(opts.kernel_workers)
+                                    .or_else(heather_elab::kernel_workers_from_env)
+                                    .unwrap_or(heather_elab::DEFAULT_THEOREM_WORKERS),
+                            );
+                            if let Some(c) = &own {
+                                c.begin_run();
+                                fresh.set_gate(
+                                    Arc::clone(c) as Arc<dyn heather_elab::gate::KernelGate>
+                                );
+                            }
+                            if let Some(c) = &cache {
+                                c.begin_run();
+                                fresh.set_gate(
+                                    Arc::clone(c) as Arc<dyn heather_elab::gate::KernelGate>
+                                );
+                            }
+                            elab = fresh;
+                        }
+                    } else {
+                        let cache_counts = match (&cache, before) {
+                            (Some(c), Some(before)) => {
+                                let n = c.counts().since(&before);
+                                Some(report::CacheCounts {
+                                    kernel_checked: n.checked,
+                                    from_cache: n.hits,
+                                    modules_replayed,
+                                    relocated: 0,
+                                    vouched_whole: n.replay_hits,
+                                    resident: 0,
+                                    deferred_tactic_modules,
+                                })
+                            }
+                            _ => None,
+                        };
+                        let shown_root = match &opts.scratch {
+                            Some(s) if s.file == *path => s.shown,
+                            _ => path.as_str(),
+                        };
+                        report.verdict(&report::Verdict {
+                            path: shown_root,
+                            ok: root_ok,
+                            only: false,
+                            forced_items: 0,
+                            replayed_items,
+                            expected_refusals: 0,
+                            cache: cache_counts,
+                            stale_images: opts.images == ImageFreshness::AcceptStale,
+                            decls: Vec::new(),
+                        });
+                        continue;
+                    }
+                }
                 let mut root_ok = true;
                 let mut refusals_matched = 0usize;
                 let mut mod_failed = vec![false; cyclic.graph.modules.len()];
@@ -1216,6 +1384,17 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                     replayed_items += semantic.replayed_items();
                 }
 
+                let mut clean_identities = if opts.cache {
+                    heather_cli::semantic::probe_cyclic_clean_closure(
+                        &opts.cache_dir,
+                        opts.images,
+                        &cyclic,
+                        &lint_profiles,
+                    )
+                } else {
+                    vec![None; cyclic.graph.modules.len()]
+                };
+
                 for scc in &cyclic.sccs {
                     if scc.len() == 1 && handled_acyclic[scc[0]] {
                         continue;
@@ -1261,6 +1440,13 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                             )
                         {
                             modules_replayed += scc.len();
+                            let _ = heather_cli::semantic::save_cyclic_scc_clean_stamp(
+                                dcache,
+                                &cyclic,
+                                &lint_profiles,
+                                scc,
+                                &mut clean_identities,
+                            );
                             for (pos, &i) in scc.iter().enumerate() {
                                 let m = &cyclic.graph.modules[i];
                                 let warns = per_mod_warns.get(pos).cloned().unwrap_or_default();
@@ -1295,6 +1481,23 @@ fn check_pass(opts: &Opts, files: &[String]) -> (ExitCode, PendingFixes) {
                                     &outcome,
                                     &elab,
                                     &mut psi_index,
+                                );
+                                let scc_names: Vec<&str> = scc
+                                    .iter()
+                                    .map(|&i| cyclic.graph.modules[i].name.as_str())
+                                    .collect();
+                                let _ = dcache.save_module_records(
+                                    &outcome,
+                                    &scc_names,
+                                    &elab,
+                                    &mut psi_index,
+                                );
+                                let _ = heather_cli::semantic::save_cyclic_scc_clean_stamp(
+                                    dcache,
+                                    &cyclic,
+                                    &lint_profiles,
+                                    scc,
+                                    &mut clean_identities,
                                 );
                                 for (pos, &i) in scc.iter().enumerate() {
                                     let m = &cyclic.graph.modules[i];

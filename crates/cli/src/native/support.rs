@@ -45,6 +45,8 @@ pub(super) const SUPPORT: &[(&str, &str)] = &[
     ("char", "lib/std/text/char.hthr"),
     ("string", "lib/std/text/string.hthr"),
     ("mono_laws", "lib/std/tactic/mono_laws.hthr"),
+    ("ring", "lib/std/tactic/ring.hthr"),
+    ("linarith", "lib/std/tactic/linarith.hthr"),
     ("ordered_field", "lib/std/algebra/ordered_field.hthr"),
     ("common", "lib/std/core/common.hthr"),
     ("bitvec", "lib/std/bitvec/bitvec.hthr"),

@@ -24,6 +24,8 @@ pub(crate) const MODULES: &[(&str, &str)] = &[
     ("char", include_str!("../../../../lib/std/text/char.hthr")),
     ("string", include_str!("../../../../lib/std/text/string.hthr")),
     ("mono_laws", include_str!("../../../../lib/std/tactic/mono_laws.hthr")),
+    ("ring", include_str!("../../../../lib/std/tactic/ring.hthr")),
+    ("linarith", include_str!("../../../../lib/std/tactic/linarith.hthr")),
     ("ordered_field", include_str!("../../../../lib/std/algebra/ordered_field.hthr")),
     ("bitvec", include_str!("../../../../lib/std/bitvec/bitvec.hthr")),
     ("location", include_str!("../../../../lib/std/machine/location.hthr")),

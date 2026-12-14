@@ -973,6 +973,213 @@ impl ResidentState {
                         for m in &cyclic.graph.modules {
                             watched.push(m.path.clone());
                         }
+                        let lint_profiles: Vec<heather_elab::LintProfile> = cyclic
+                            .graph
+                            .modules
+                            .iter()
+                            .map(|m| m.lint_profile_with(stdlib_dir.as_deref()))
+                            .collect();
+                        let target_indices: Vec<usize> = cyclic
+                            .graph
+                            .modules
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, m)| {
+                                let canonical =
+                                    m.path.canonicalize().unwrap_or_else(|_| m.path.clone());
+                                targets.contains(&canonical)
+                            })
+                            .map(|(i, _)| i)
+                            .collect();
+                        // Unified demand-first `DeclRecord` replay over cyclic
+                        // graphs in the resident daemon (Waves B1 + F5).
+                        if opts.cache
+                            && !opts.expectations
+                            && opts.only.is_none()
+                            && !opts.deny_axioms
+                            && !opts.build_only
+                            && opts.build_jobs.is_none()
+                            && !opts.all_warnings
+                            && let Some(plan) = heather_cli::semantic::plan_cyclic_demand_replay(
+                                &cache_dir,
+                                opts.images,
+                                &cyclic,
+                                &lint_profiles,
+                                &target_indices,
+                                opts.review,
+                                opts.meaning_check,
+                            )
+                        {
+                            let mut root_ok = true;
+                            let mut emit_target = |m: &loader::Module,
+                                                   errors: Vec<heather_elab::ElabError>,
+                                                   mut warns: Vec<heather_elab::Warning>| {
+                                let n_exp = expect::count(&m.src);
+                                let hint = (n_exp > 0 && !errors.is_empty()).then_some(n_exp);
+                                if !opts.review {
+                                    warns.retain(|w| !w.lint.is_review_only());
+                                }
+                                let shown = display_path_in(&m.path, &root_path, path);
+                                report.module(&shown, &m.src, &errors, &warns, false, hint);
+                                !errors.is_empty()
+                            };
+                            let demand_scope =
+                                cache_scope.clone().unwrap_or_else(|| cache_dir.clone());
+                            let resident_demand = {
+                                let guard = self.hot_demand.lock().unwrap();
+                                guard
+                                    .get(&(demand_scope.clone(), plan.exact_key.0))
+                                    .filter(|e| {
+                                        e.exact_stamp.is_some()
+                                            && file_stamp(&e.exact_path) == e.exact_stamp
+                                    })
+                                    .cloned()
+                            };
+                            if let Some(entry) = resident_demand {
+                                for &i in &target_indices {
+                                    let m = &cyclic.graph.modules[i];
+                                    let warns = entry.warnings.get(i).cloned().unwrap_or_default();
+                                    if emit_target(m, Vec::new(), warns) {
+                                        root_ok = false;
+                                        failed = true;
+                                    }
+                                }
+                                let resident = target_indices.len();
+                                self.total_hot_hits
+                                    .fetch_add(resident as u64, Ordering::Relaxed);
+                                self.fast_lane_hits.fetch_add(1, Ordering::Relaxed);
+                                let cache_counts = Some(crate::report::CacheCounts {
+                                    kernel_checked: 0,
+                                    from_cache: 0,
+                                    modules_replayed: target_indices.len(),
+                                    relocated: 0,
+                                    vouched_whole: 0,
+                                    resident,
+                                    deferred_tactic_modules: entry.deferred_tactic_modules,
+                                });
+                                report.verdict(&crate::report::Verdict {
+                                    path,
+                                    ok: root_ok,
+                                    only: false,
+                                    forced_items: 0,
+                                    replayed_items: 0,
+                                    expected_refusals: 0,
+                                    cache: cache_counts,
+                                    stale_images: opts.images == ImageFreshness::AcceptStale,
+                                    decls: Vec::new(),
+                                });
+                                continue;
+                            }
+                            let mut elab = self.prelude_image.elaborator();
+                            elab.set_review_lints(opts.review);
+                            elab.set_meaning_check(opts.meaning_check);
+                            elab.set_kernel_workers(
+                                opts.kernel_workers
+                                    .or_else(heather_elab::kernel_workers_from_env)
+                                    .unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS),
+                            );
+                            elab.set_theorem_workers(
+                                heather_elab::theorem_workers_from_env()
+                                    .or(opts.kernel_workers)
+                                    .or_else(heather_elab::kernel_workers_from_env)
+                                    .unwrap_or(heather_elab::DEFAULT_THEOREM_WORKERS),
+                            );
+                            if let Some(c) = &cache {
+                                c.begin_run();
+                                elab.set_gate(
+                                    Arc::clone(c) as Arc<dyn heather_elab::gate::KernelGate>
+                                );
+                            }
+                            let mut upstream_fallback = false;
+                            let (modules_replayed, replayed_items, deferred_tactic_modules) =
+                                match heather_cli::semantic::run_cyclic_demand_replay(
+                                    &mut elab,
+                                    &cache_dir,
+                                    opts.images,
+                                    &cyclic,
+                                    &lint_profiles,
+                                    &plan,
+                                ) {
+                                    heather_cli::semantic::DemandCheckOutcome::Ok {
+                                        warnings,
+                                        modules_replayed,
+                                        replayed_items,
+                                        deferred_tactic_modules,
+                                    } => {
+                                        let exact_path = heather_cache::decl_cache::DeclRecordCache::new(&cache_dir)
+                                            .exact_path(plan.exact_key);
+                                        let exact_stamp = file_stamp(&exact_path);
+                                        if exact_stamp.is_some() {
+                                            let mut guard = self.hot_demand.lock().unwrap();
+                                            if guard.len() >= 512 {
+                                                guard.clear();
+                                            }
+                                            guard.insert(
+                                                (demand_scope, plan.exact_key.0),
+                                                HotDemandEntry {
+                                                    warnings: warnings.clone(),
+                                                    deferred_tactic_modules,
+                                                    exact_path,
+                                                    exact_stamp,
+                                                },
+                                            );
+                                        }
+                                        for &i in &target_indices {
+                                            let m = &cyclic.graph.modules[i];
+                                            let warns =
+                                                warnings.get(i).cloned().unwrap_or_default();
+                                            if emit_target(m, Vec::new(), warns) {
+                                                root_ok = false;
+                                                failed = true;
+                                            }
+                                        }
+                                        (modules_replayed, replayed_items, deferred_tactic_modules)
+                                    }
+                                    heather_cli::semantic::DemandCheckOutcome::Err {
+                                        fail_pos,
+                                        error,
+                                    } => {
+                                        if target_indices.contains(&fail_pos) {
+                                            let m = &cyclic.graph.modules[fail_pos];
+                                            emit_target(m, vec![error], Vec::new());
+                                            root_ok = false;
+                                            failed = true;
+                                        } else {
+                                            upstream_fallback = true;
+                                        }
+                                        (0, 0, 0)
+                                    }
+                                };
+                            if !upstream_fallback {
+                                let cache_counts = match (&cache, before) {
+                                    (Some(c), Some(before)) => {
+                                        let n = c.counts().since(&before);
+                                        Some(crate::report::CacheCounts {
+                                            kernel_checked: n.checked,
+                                            from_cache: n.hits,
+                                            modules_replayed,
+                                            relocated: 0,
+                                            vouched_whole: n.replay_hits,
+                                            resident: 0,
+                                            deferred_tactic_modules,
+                                        })
+                                    }
+                                    _ => None,
+                                };
+                                report.verdict(&crate::report::Verdict {
+                                    path,
+                                    ok: root_ok,
+                                    only: false,
+                                    forced_items: 0,
+                                    replayed_items,
+                                    expected_refusals: 0,
+                                    cache: cache_counts,
+                                    stale_images: opts.images == ImageFreshness::AcceptStale,
+                                    decls: Vec::new(),
+                                });
+                                continue;
+                            }
+                        }
                         let mut elab = self.prelude_image.elaborator();
                         elab.set_review_lints(opts.review);
                         elab.set_meaning_check(opts.meaning_check);
@@ -990,12 +1197,6 @@ impl ResidentState {
                             let store = Arc::clone(c) as Arc<dyn heather_elab::gate::KernelGate>;
                             elab.set_gate(store);
                         }
-                        let lint_profiles: Vec<heather_elab::LintProfile> = cyclic
-                            .graph
-                            .modules
-                            .iter()
-                            .map(|m| m.lint_profile_with(stdlib_dir.as_deref()))
-                            .collect();
                         let mut is_acyclic = vec![false; cyclic.graph.modules.len()];
                         let mut acyclic_order: Vec<usize> = Vec::new();
                         for scc in &cyclic.sccs {
@@ -1133,6 +1334,17 @@ impl ResidentState {
                             replayed_items += semantic.replayed_items();
                         }
 
+                        let mut clean_identities = if opts.cache {
+                            heather_cli::semantic::probe_cyclic_clean_closure(
+                                &cache_dir,
+                                opts.images,
+                                &cyclic,
+                                &lint_profiles,
+                            )
+                        } else {
+                            vec![None; cyclic.graph.modules.len()]
+                        };
+
                         for scc in &cyclic.sccs {
                             if scc.len() == 1 && handled_acyclic[scc[0]] {
                                 continue;
@@ -1181,6 +1393,13 @@ impl ResidentState {
                                         )
                                 {
                                     modules_replayed += scc.len();
+                                    let _ = heather_cli::semantic::save_cyclic_scc_clean_stamp(
+                                        dcache,
+                                        &cyclic,
+                                        &lint_profiles,
+                                        scc,
+                                        &mut clean_identities,
+                                    );
                                     for (pos, &i) in scc.iter().enumerate() {
                                         let m = &cyclic.graph.modules[i];
                                         let warns =
@@ -1215,6 +1434,23 @@ impl ResidentState {
                                             &outcome,
                                             &elab,
                                             &mut psi_index,
+                                        );
+                                        let scc_names: Vec<&str> = scc
+                                            .iter()
+                                            .map(|&i| cyclic.graph.modules[i].name.as_str())
+                                            .collect();
+                                        let _ = dcache.save_module_records(
+                                            &outcome,
+                                            &scc_names,
+                                            &elab,
+                                            &mut psi_index,
+                                        );
+                                        let _ = heather_cli::semantic::save_cyclic_scc_clean_stamp(
+                                            dcache,
+                                            &cyclic,
+                                            &lint_profiles,
+                                            scc,
+                                            &mut clean_identities,
                                         );
                                         for (pos, &i) in scc.iter().enumerate() {
                                             let m = &cyclic.graph.modules[i];
