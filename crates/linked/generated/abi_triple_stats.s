@@ -1,0 +1,53 @@
+# Heather `owned fn` linked_abi_demo::abi_triple_stats, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower).
+# The program's bytes are certified by abi_triple_stats_certificate.hthr; the System V shim around them is outside the proof.
+# signature: abi_triple_stats(xs: &[u64]) -> (u64, u64, u64)
+# C: struct abi_triple_stats_answer { uint64_t w0, w1, w2; } abi_triple_stats(const uint64_t *xs, uint64_t xs_len);
+# the shim clears the bits above a narrow word parameter, which System V leaves unspecified.
+# stack: 480 bytes below the return address (the shim's 64 and the entry's room 416); the floor 1048576 bytes below the stack pointer; guarded calls: none
+# precondition: closed (`linked_abi_demo_abi_triple_stats_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list coded at the signature whose sequences' lengths fit a word
+	.intel_syntax noprefix
+	.text
+	.globl abi_triple_stats
+	.type abi_triple_stats, @function
+	.p2align 4
+abi_triple_stats:
+	push rbp
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	push rdi
+	mov rdi, rsi
+	mov rsi, rdx
+	movabs rax, 1048576
+	mov rbp, rsp
+	sub rbp, rax
+	call .Labi_triple_stats_entry
+	mov rbx, qword ptr [rsp + 0]
+	mov qword ptr [rbx + 0], rax
+	mov qword ptr [rbx + 8], rdx
+	mov qword ptr [rbx + 16], rcx
+	mov rax, rbx
+	add rsp, 8
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	pop rbp
+	ret
+	.p2align 4
+.Labi_triple_stats_program:
+.Labi_triple_stats_entry:
+	.byte 0x48, 0x83, 0xfe, 0x00, 0x75, 0x14, 0x40, 0xb8, 0x00, 0x00, 0x00, 0x00, 0x40, 0xba, 0x00, 0x00
+	.byte 0x00, 0x00, 0x40, 0xb9, 0x00, 0x00, 0x00, 0x00, 0xeb, 0x54, 0x41, 0xb8, 0x00, 0x00, 0x00, 0x00
+	.byte 0x49, 0x39, 0xf0, 0x73, 0x08, 0x49, 0x89, 0xf8, 0x4d, 0x8b, 0x00, 0xeb, 0x06, 0x41, 0xb8, 0x00
+	.byte 0x00, 0x00, 0x00, 0x48, 0x89, 0xf1, 0x4c, 0x89, 0xc2, 0x49, 0x89, 0xd1, 0x41, 0xba, 0x01, 0x00
+	.byte 0x00, 0x00, 0xeb, 0x1f, 0x4e, 0x8b, 0x1c, 0xd7, 0x4d, 0x39, 0xc3, 0x73, 0x05, 0x4d, 0x89, 0xd8
+	.byte 0xeb, 0x00, 0x4c, 0x39, 0xda, 0x73, 0x05, 0x4c, 0x89, 0xda, 0xeb, 0x00, 0x4d, 0x01, 0xd9, 0x49
+	.byte 0x83, 0xc2, 0x01, 0x49, 0x39, 0xca, 0x72, 0xdc, 0x4c, 0x89, 0xc0, 0x4c, 0x89, 0xc9, 0xc3, 0x40
+	.byte 0xb8, 0x00, 0x00, 0x00, 0x00, 0xc3
+	.size abi_triple_stats, .-abi_triple_stats
+	.att_syntax prefix
+	.section .note.GNU-stack,"",@progbits

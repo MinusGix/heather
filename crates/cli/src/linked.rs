@@ -376,15 +376,86 @@ mod raw {{
 // ---------------------------------------------------------------------------
 // `owned fn` exports (`OWNED.tsv`, `generated/owned.rs`)
 
-/// A parameter of an `owned fn` export, as its `.s` file states it.
+/// How a single machine word is surfaced in Rust by `crates/linked`:
+/// unsigned by default (`u8`..`u64`), signed for `SInt(w)` (`i8`..`i64`), or a
+/// niche-packed `Option` (`PackedRepr<Option<T>>(w)`, `None` at `niche`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WordAbi {
+    Unsigned(u8),
+    Signed(u8),
+    OptionNiche { bytes: u8, niche: u64 },
+}
+
+impl WordAbi {
+    pub fn bytes(self) -> u8 {
+        match self {
+            WordAbi::Unsigned(b) | WordAbi::Signed(b) | WordAbi::OptionNiche { bytes: b, .. } => b,
+        }
+    }
+
+    fn unsigned_ty(bytes: u8) -> String { format!("u{}", bytes as u32 * 8) }
+    fn signed_ty(bytes: u8) -> String { format!("i{}", bytes as u32 * 8) }
+    fn nonzero_ty(bytes: u8) -> String { format!("core::num::NonZeroU{}", bytes as u32 * 8) }
+
+    fn param_ty(self) -> String {
+        match self {
+            WordAbi::Unsigned(b) => Self::unsigned_ty(b),
+            WordAbi::Signed(b) => Self::signed_ty(b),
+            WordAbi::OptionNiche { bytes, niche: 0 } => format!("Option<{}>", Self::nonzero_ty(bytes)),
+            WordAbi::OptionNiche { bytes, .. } => format!("Option<{}>", Self::unsigned_ty(bytes)),
+        }
+    }
+
+    fn result_ty(self) -> String {
+        match self {
+            WordAbi::Unsigned(b) => Self::unsigned_ty(b),
+            WordAbi::Signed(b) => Self::signed_ty(b),
+            WordAbi::OptionNiche { bytes, .. } => format!("Option<{}>", Self::unsigned_ty(bytes)),
+        }
+    }
+
+    fn seq_elem_ty(self) -> String {
+        match self {
+            WordAbi::Unsigned(b) => Self::unsigned_ty(b),
+            WordAbi::Signed(b) => Self::signed_ty(b),
+            WordAbi::OptionNiche { bytes, .. } => Self::unsigned_ty(bytes),
+        }
+    }
+
+    fn encode_arg(self, name: &str) -> String {
+        match self {
+            WordAbi::Unsigned(_) => name.to_string(),
+            WordAbi::Signed(b) => format!("{name} as {}", Self::unsigned_ty(b)),
+            WordAbi::OptionNiche { niche: 0, .. } => format!("match {name} {{ None => 0, Some(v) => v.get() }}"),
+            WordAbi::OptionNiche { bytes, niche } => format!("match {name} {{ None => {niche}{}, Some(v) => v }}", Self::unsigned_ty(bytes)),
+        }
+    }
+
+    fn decode_result(self, expr: &str, narrow_from_u64: bool) -> String {
+        match self {
+            WordAbi::Unsigned(b) => if narrow_from_u64 { format!("{expr} as {}", Self::unsigned_ty(b)) } else { expr.to_string() },
+            WordAbi::Signed(b) => if narrow_from_u64 { format!("{expr} as {}", Self::signed_ty(b)) } else { format!("({expr}) as {}", Self::signed_ty(b)) },
+            WordAbi::OptionNiche { bytes, niche } => {
+                let u = Self::unsigned_ty(bytes);
+                let val = if narrow_from_u64 { format!("({expr} as {u})") } else { expr.to_string() };
+                format!("{{ let raw_v = {val}; if raw_v == {niche}{u} {{ None }} else {{ Some(raw_v) }} }}")
+            }
+        }
+    }
+}
+
+/// One parameter of a linked `owned fn`, as its `.s` file states it.
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum OwnedParam {
-    /// A word of this many bytes (1, 2, 4 or 8), in one register.
-    Word(u8),
-    /// A sequence of words of this many bytes each, lent to read (`&[uN]`)
-    /// or to write (`&mut [uN]`): two words, its first element's address
+    /// A single machine word (`u8`..`u64`, `i8`..`i64`, or niche `Option`).
+    Word(WordAbi),
+    /// A sequence of words, lent to read (`&[uN]`/`&[iN]`) or to write
+    /// (`&mut [uN]`/`&mut [iN]`): two words, its first element's address
     /// and its element count.
-    Seq { elem: u8, write: bool },
+    Seq { elem: WordAbi, write: bool },
+    /// A packed record of words (`&{u64, u32}` or `&mut {u64, u32}`):
+    /// one address word pointing to the fields tightly packed in order.
+    Record { fields: Vec<u8>, write: bool },
 }
 
 /// What an `owned fn`'s `.s` file states of its symbol: the signature
@@ -394,8 +465,9 @@ pub enum OwnedParam {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct OwnedSignature {
     pub params: Vec<(String, OwnedParam)>,
-    /// Each answer word's bytes: none, one (RAX) or two (RAX, RDX).
-    pub results: Vec<u8>,
+    /// Each answer word's ABI: 0..=9 words (0 = void, 1 = RAX, 2 = RAX+RDX,
+    /// 3..=9 = System V `sret`).
+    pub results: Vec<WordAbi>,
     /// Bytes of stack below the symbol's return address the call takes:
     /// the shim's and the entry's room.
     pub stack: u64,
@@ -414,6 +486,68 @@ fn word_bytes(ty: &str) -> Option<u8> {
     match ty { "u8" => Some(1), "u16" => Some(2), "u32" => Some(4), "u64" => Some(8), _ => None }
 }
 
+/// Parse an ABI word spelling (`uN`, `iN`, or `Option<uN, niche=K>`).
+fn parse_word_abi(ty: &str) -> Option<WordAbi> {
+    if let Some(b) = word_bytes(ty) {
+        return Some(WordAbi::Unsigned(b));
+    }
+    match ty {
+        "i8" => return Some(WordAbi::Signed(1)),
+        "i16" => return Some(WordAbi::Signed(2)),
+        "i32" => return Some(WordAbi::Signed(4)),
+        "i64" => return Some(WordAbi::Signed(8)),
+        _ => {}
+    }
+    let inner = ty.strip_prefix("Option<")?.strip_suffix('>')?;
+    let (wty, nspec) = inner.split_once(", niche=")?;
+    let bytes = word_bytes(wty.trim())?;
+    let niche = nspec.trim().parse::<u64>().ok()?;
+    if bytes < 8 && (niche >> (bytes as u32 * 8)) != 0 {
+        return None;
+    }
+    Some(WordAbi::OptionNiche { bytes, niche })
+}
+
+/// Split `s` on top-level `", "` separators outside `{…}`, `<…>`, and `[…]`.
+fn split_top_level_commas(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0;
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' | b'<' | b'[' | b'(' => depth += 1,
+            b'}' | b'>' | b']' | b')' => depth -= 1,
+            b',' if depth == 0 => {
+                let piece = s[start..i].trim();
+                if !piece.is_empty() { parts.push(piece); }
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let tail = s[start..].trim();
+    if !tail.is_empty() { parts.push(tail); }
+    parts
+}
+
+/// Whether `fields` (packed with zero padding, as `placement.hthr`'s
+/// `fields_offset` lays out `LRecord`) are all naturally aligned so Rust's
+/// `#[repr(C)]` has identical field offsets with no interior padding.
+fn record_naturally_aligned(fields: &[u8]) -> bool {
+    let mut offset = 0usize;
+    for &sz in fields {
+        let align = sz as usize;
+        if align == 0 || !offset.is_multiple_of(align) {
+            return false;
+        }
+        offset += align;
+    }
+    true
+}
+
 /// Rust's keywords a parameter may not be named by, even raw.
 const NOT_RAW: &[&str] = &["self", "Self", "super", "crate", "_"];
 /// Rust's keywords, written raw where a parameter is named by one.
@@ -423,8 +557,8 @@ const KEYWORDS: &[&str] = &["as", "break", "const", "continue", "else", "enum", 
 
 impl OwnedSignature {
     /// The signature `assembly` states for `symbol`. A parameter or answer
-    /// `crates/linked` does not take yet is refused by name: a record, a
-    /// sequence taken by `move`, an answer that is a view.
+    /// `crates/linked` does not take yet is refused by name: a sequence taken
+    /// by `move`, an answer that is a view, or more than nine answer words.
     pub fn read(assembly: &str, symbol: &str) -> Result<OwnedSignature, String> {
         let missing = |what: &str| format!("the assembly read for `{symbol}` states no {what}: it is not what `heather compile-owned --asm` writes (run scripts/linked)");
         let line = assembly.lines().find_map(|line| line.strip_prefix("# signature: ").and_then(|rest| rest.strip_prefix(symbol))
@@ -435,32 +569,92 @@ impl OwnedSignature {
             Some((params, answer)) => (params, answer.strip_prefix('(').and_then(|pair| pair.strip_suffix(')')).unwrap_or(answer)),
             None => (line.strip_suffix(')').ok_or_else(|| missing("signature"))?, ""),
         };
-        let not_yet = |what: String| format!("`{symbol}` {what}: crates/linked exports an `owned fn` over words and sequences of words lent to read or write, \
-            answering at most two words (issues/owned-linked-exports.md)");
-        if params.contains('{') { return Err(not_yet("takes a record".to_string())); }
+        let not_yet = |what: String| format!("`{symbol}` {what}: crates/linked exports an `owned fn` over words, sequences of words, and records of words lent to read or write, \
+            answering at most nine words (issues/owned-linked-exports.md)");
         let mut named = Vec::new();
-        for param in params.split(", ").filter(|param| !param.is_empty()) {
+        for param in split_top_level_commas(params) {
             let (name, ty) = param.split_once(": ").ok_or_else(|| missing("signature"))?;
             if !identifier(name) || NOT_RAW.contains(&name) || named.iter().any(|(earlier, _)| earlier == name) {
                 return Err(format!("`{symbol}`'s parameter `{name}` is no Rust parameter's name, or is one twice"));
             }
             let seq = |ty: &str| ty.strip_prefix('[').and_then(|ty| ty.strip_suffix(']')).and_then(word_bytes);
+            let rec = |ty: &str| -> Option<Vec<u8>> {
+                let inner = ty.strip_prefix('{')?.strip_suffix('}')?;
+                let fields: Option<Vec<u8>> = inner.split(", ").filter(|f| !f.is_empty()).map(word_bytes).collect();
+                fields.filter(|fs| !fs.is_empty())
+            };
             let param = if let Some(bytes) = word_bytes(ty) {
-                OwnedParam::Word(bytes)
+                OwnedParam::Word(WordAbi::Unsigned(bytes))
             } else if let Some(elem) = ty.strip_prefix("&mut ").and_then(seq) {
-                OwnedParam::Seq { elem, write: true }
+                OwnedParam::Seq { elem: WordAbi::Unsigned(elem), write: true }
             } else if let Some(elem) = ty.strip_prefix('&').and_then(seq) {
-                OwnedParam::Seq { elem, write: false }
+                OwnedParam::Seq { elem: WordAbi::Unsigned(elem), write: false }
+            } else if let Some(fields) = ty.strip_prefix("&mut ").and_then(rec) {
+                OwnedParam::Record { fields, write: true }
+            } else if let Some(fields) = ty.strip_prefix('&').and_then(rec) {
+                OwnedParam::Record { fields, write: false }
             } else {
                 return Err(not_yet(format!("takes `{name}: {ty}`")));
             };
             named.push((name.to_string(), param));
         }
-        let results = match answer {
+        let mut results: Vec<WordAbi> = match answer {
             "" => Vec::new(),
-            answer => answer.split(", ").map(|ty| word_bytes(ty).ok_or_else(|| not_yet(format!("answers `{answer}`")))).collect::<Result<Vec<_>, _>>()?,
+            answer => split_top_level_commas(answer)
+                .into_iter()
+                .map(|ty| word_bytes(ty).map(WordAbi::Unsigned).ok_or_else(|| not_yet(format!("answers `{answer}`"))))
+                .collect::<Result<Vec<_>, _>>()?,
         };
-        if results.len() > 2 { return Err(not_yet(format!("answers {} words", results.len()))); }
+        if results.len() > crate::owned_image::RESULT_REGISTERS.len() {
+            return Err(not_yet(format!("answers {} words", results.len())));
+        }
+        // Optional `# abi: (<p0>, ...) -> <r>` overlay emitted for `SInt(w)`
+        // and niche-packed `Option` signatures: refine `WordAbi` while holding
+        // every byte width and borrow mode to `# signature:`.
+        if let Some(abi_line) = assembly.lines().find_map(|l| l.strip_prefix("# abi: ")) {
+            let abi_rest = abi_line.strip_prefix('(').ok_or_else(|| format!("`{symbol}`: malformed `# abi:` line"))?;
+            let (abi_params, abi_ans) = match abi_rest.split_once(") -> ") {
+                Some((ps, ans)) => (ps, ans.strip_prefix('(').and_then(|p| p.strip_suffix(')')).unwrap_or(ans)),
+                None => (abi_rest.strip_suffix(')').ok_or_else(|| format!("`{symbol}`: malformed `# abi:` line"))?, ""),
+            };
+            let abi_ps = split_top_level_commas(abi_params);
+            if abi_ps.len() != named.len() {
+                return Err(format!("`{symbol}`: `# abi:` parameter count ({}) does not match `# signature:` ({})", abi_ps.len(), named.len()));
+            }
+            for ((_, param), abi_ty) in named.iter_mut().zip(abi_ps) {
+                match param {
+                    OwnedParam::Word(w) => {
+                        let parsed = parse_word_abi(abi_ty).ok_or_else(|| format!("`{symbol}`: invalid `# abi:` word `{abi_ty}`"))?;
+                        if parsed.bytes() != w.bytes() {
+                            return Err(format!("`{symbol}`: `# abi:` word `{abi_ty}` width mismatch"));
+                        }
+                        *w = parsed;
+                    }
+                    OwnedParam::Seq { elem, write } => {
+                        let prefix = if *write { "&mut [" } else { "&[" };
+                        let inner = abi_ty.strip_prefix(prefix).and_then(|s| s.strip_suffix(']'))
+                            .ok_or_else(|| format!("`{symbol}`: invalid `# abi:` sequence `{abi_ty}`"))?;
+                        let parsed = parse_word_abi(inner).ok_or_else(|| format!("`{symbol}`: invalid `# abi:` element `{inner}`"))?;
+                        if parsed.bytes() != elem.bytes() {
+                            return Err(format!("`{symbol}`: `# abi:` sequence `{abi_ty}` element width mismatch"));
+                        }
+                        *elem = parsed;
+                    }
+                    OwnedParam::Record { .. } => {}
+                }
+            }
+            let abi_rs = if abi_ans.is_empty() { Vec::new() } else { split_top_level_commas(abi_ans) };
+            if abi_rs.len() != results.len() {
+                return Err(format!("`{symbol}`: `# abi:` result count ({}) does not match `# signature:` ({})", abi_rs.len(), results.len()));
+            }
+            for (r, abi_ty) in results.iter_mut().zip(abi_rs) {
+                let parsed = parse_word_abi(abi_ty).ok_or_else(|| format!("`{symbol}`: invalid `# abi:` result `{abi_ty}`"))?;
+                if parsed.bytes() != r.bytes() {
+                    return Err(format!("`{symbol}`: `# abi:` result `{abi_ty}` width mismatch"));
+                }
+                *r = parsed;
+            }
+        }
         let stack_line = assembly.lines().find_map(|line| line.strip_prefix("# stack: ")).ok_or_else(|| missing("stack"))?;
         let stack = stack_line.split(' ').next().and_then(|bytes| bytes.parse().ok()).ok_or_else(|| missing("stack"))?;
         let guarded = match stack_line.rsplit_once("; guarded calls: ") {
@@ -551,41 +745,100 @@ pub fn owned_rs(table: &str, runtime: &str, assembly: &dyn Fn(&str) -> Result<St
         links.push_str(&format!("linked!(\"{symbol}.s\");\n"));
         let word = |bytes: u8| format!("u{}", bytes as u32 * 8);
         let rust_name = |name: &str| if KEYWORDS.contains(&name) { format!("r#{name}") } else { name.to_string() };
-        let (mut declared, mut taken, mut passed, mut lent, mut written) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for (name, param) in &signature.params {
-            let name = rust_name(name);
-            match *param {
-                OwnedParam::Word(bytes) => {
-                    declared.push(format!("{name}: {}", word(bytes)));
-                    taken.push(format!("{name}: {}", word(bytes)));
-                    passed.push(name);
+        let (mut declared, mut taken, mut passed, mut lent, mut written, mut records) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut record_defs = String::new();
+        for (raw_name, param) in &signature.params {
+            let name = rust_name(raw_name);
+            match param {
+                OwnedParam::Word(abi) => {
+                    declared.push(format!("{name}: {}", word(abi.bytes())));
+                    taken.push(format!("{name}: {}", abi.param_ty()));
+                    passed.push(abi.encode_arg(&name));
                 }
                 OwnedParam::Seq { elem, write } => {
-                    let (pointer, borrow, parts) = if write { ("*mut", "&mut ", "as_mut_ptr") } else { ("*const", "&", "as_ptr") };
-                    declared.push(format!("{name}: {pointer} {}", word(elem)));
+                    let (pointer, borrow, parts) = if *write { ("*mut", "&mut ", "as_mut_ptr") } else { ("*const", "&", "as_ptr") };
+                    declared.push(format!("{name}: {pointer} {}", word(elem.bytes())));
                     declared.push(format!("{}_len: u64", name.trim_start_matches("r#")));
-                    taken.push(format!("{name}: {borrow}[{}]", word(elem)));
-                    passed.push(format!("{name}.{parts}()"));
+                    taken.push(format!("{name}: {borrow}[{}]", elem.seq_elem_ty()));
+                    let ptr_expr = match elem {
+                        WordAbi::Unsigned(_) | WordAbi::OptionNiche { .. } => format!("{name}.{parts}()"),
+                        WordAbi::Signed(b) => format!("{name}.{parts}() as {pointer} {}", word(*b)),
+                    };
+                    passed.push(ptr_expr);
                     passed.push(format!("{name}.len() as u64"));
                     lent.push(format!("`{name}`"));
-                    if write { written.push(format!("`{name}`")); }
+                    if *write { written.push(format!("`{name}`")); }
+                }
+                OwnedParam::Record { fields, write } => {
+                    let struct_name = format!("{symbol}_{raw_name}");
+                    let aligned = record_naturally_aligned(fields);
+                    let repr_attr = if aligned { "#[repr(C)]" } else { "#[repr(C, packed)]" };
+                    let derive_attr = if aligned {
+                        "#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]"
+                    } else {
+                        "#[derive(Clone, Copy, Default)]"
+                    };
+                    record_defs.push_str(&format!("\n/// Packed record argument `{raw_name}` of `{symbol}` (`placement`'s tightly-packed `LRecord` layout).\n\
+                        #[allow(non_camel_case_types)]\n{repr_attr}\n{derive_attr}\npub struct {struct_name} {{\n"));
+                    for (fi, &sz) in fields.iter().enumerate() {
+                        record_defs.push_str(&format!("    pub f{fi}: {},\n", word(sz)));
+                    }
+                    record_defs.push_str("}\n");
+                    let (pointer, borrow) = if *write { ("*mut", "&mut ") } else { ("*const", "&") };
+                    declared.push(format!("{name}: {pointer} u8"));
+                    taken.push(format!("{name}: {borrow}{struct_name}"));
+                    passed.push(format!("({name} as {pointer} {struct_name}).cast::<u8>()"));
+                    records.push(format!("`{name}`"));
+                    if *write { written.push(format!("`{name}`")); }
                 }
             }
         }
         let (answer, call) = match signature.results[..] {
             [] => (String::new(), format!("unsafe {{ raw::{symbol}({}) }}", passed.join(", "))),
-            [bytes] => (format!(" -> {}", word(bytes)), format!("unsafe {{ raw::{symbol}({}) }}", passed.join(", "))),
-            [first, second] => (format!(" -> ({}, {})", word(first), word(second)), format!("let answer = unsafe {{ raw::{symbol}({}) }};\n    \
-                // A narrow answer comes back zero above its width: the cast\n    // keeps every bit.\n    (answer.first as {}, answer.second as {})",
-                passed.join(", "), word(first), word(second))),
-            _ => unreachable!("read refuses more than two answers"),
+            [r0] => {
+                let raw_call = format!("unsafe {{ raw::{symbol}({}) }}", passed.join(", "));
+                let body = match r0 {
+                    WordAbi::Unsigned(_) => raw_call,
+                    _ => r0.decode_result(&raw_call, false),
+                };
+                (format!(" -> {}", r0.result_ty()), body)
+            }
+            [first, second] => (
+                format!(" -> ({}, {})", first.result_ty(), second.result_ty()),
+                format!("let answer = unsafe {{ raw::{symbol}({}) }};\n    \
+                    // A narrow answer comes back zero above its width: the cast\n    // keeps every bit.\n    ({}, {})",
+                    passed.join(", "), first.decode_result("answer.first", true), second.decode_result("answer.second", true)),
+            ),
+            ref many => {
+                let tys = many.iter().map(|r| r.result_ty()).collect::<Vec<_>>().join(", ");
+                let decoded = many.iter().enumerate()
+                    .map(|(i, r)| r.decode_result(&format!("answer.w{i}"), true))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                (
+                    format!(" -> ({tys})"),
+                    format!("let answer = unsafe {{ raw::{symbol}({}) }};\n    \
+                        // A narrow answer comes back zero above its width: the cast\n    // keeps every bit.\n    ({decoded})",
+                        passed.join(", ")),
+                )
+            }
         };
         let raw_answer = match signature.results[..] {
             [] => String::new(),
-            [bytes] => format!(" -> {}", word(bytes)),
-            _ => {
+            [r0] => format!(" -> {}", word(r0.bytes())),
+            [_, _] => {
                 raw.push_str(&format!("    /// `{symbol}`'s two answer words, in RAX and RDX as System V returns a\n    /// structure of two words.\n    \
                     #[allow(non_camel_case_types)]\n    #[repr(C)]\n    pub struct {symbol}_answer {{\n        pub first: u64,\n        pub second: u64,\n    }}\n"));
+                format!(" -> {symbol}_answer")
+            }
+            ref many => {
+                raw.push_str(&format!("    /// `{symbol}`'s {} answer words, returned via System V `sret`.\n    \
+                    #[allow(non_camel_case_types)]\n    #[repr(C)]\n    pub struct {symbol}_answer {{\n", many.len()));
+                for i in 0..many.len() {
+                    raw.push_str(&format!("        pub w{i}: u64,\n"));
+                }
+                raw.push_str("    }\n");
                 format!(" -> {symbol}_answer")
             }
         };
@@ -617,11 +870,16 @@ pub fn owned_rs(table: &str, runtime: &str, assembly: &dyn Fn(&str) -> Result<St
     //   (`values_lower`): a slice's pointer and `len()`, for {}; the
     //   elements are live, initialised memory for the whole call
     //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.", lent.join(", ")) };
+        let rec_lending = if records.is_empty() { String::new() } else { format!("
+    // - each record ({}) is passed as a pointer to its generated `#[repr(C)]`
+    //   (or `#[repr(C, packed)]`) struct, matching `placement`'s tightly-packed
+    //   `LRecord` field offsets.", records.join(", ")) };
         let writing = if written.is_empty() { String::new() } else { format!("
     // - a sequence the function may change is apart from every other
     //   argument and writable (`Lendable::apart`, `WritesLent`): {} is a
     //   `&mut` borrow, which nothing else holds for the call. Sequences lent
     //   to read may share memory, as `Lendable` lets them.", written.join(", ")) };
+        wrappers.push_str(&record_defs);
         wrappers.push_str(&format!("
 {doc}
 pub {unsafety}fn {symbol}({taken}){answer} {{
@@ -630,7 +888,7 @@ pub {unsafety}fn {symbol}({taken}){answer} {{
     // - the arguments are the entry's words as System V passes them; the
     //   shim (outside the proof) keeps the callee-saved registers, passes a
     //   seventh and eighth word on again and clears the bits above a narrow
-    //   word.{lending}{writing}{precondition}
+    //   word.{lending}{rec_lending}{writing}{precondition}
     // - the stack below this call's return address has STACK bytes of room;
     //   the program has no guarded call (refused here otherwise), so it never
     //   exits the process. The room is the platform's to give.
@@ -1123,18 +1381,63 @@ mod tests {
     }
 
     // What `compile-owned` writes reads back: words of each width, sequences
-    // lent to read and to write, no answer, one and two; the stack is the
-    // shim's and the entry's room.
+    // lent to read and to write, records lent to read and to write, 0..=9
+    // answers, and optional `# abi:` overlays for `SInt` and niche `Option`.
     #[test]
     fn an_owned_signature_reads_back() {
         use crate::owned_image::{Layout, Mode};
         let params = [owned_param("parent", Layout::Seq(8), Mode::Write), owned_param("text", Layout::Seq(1), Mode::Read),
             owned_param("n", Layout::Word(8), Mode::Read), owned_param("b", Layout::Word(1), Mode::Read)];
-        for (results, words) in [(vec![], vec![]), (vec![Layout::Word(4)], vec![4]), (vec![Layout::Word(8), Layout::Word(2)], vec![8, 2])] {
+        for (results, words) in [
+            (vec![], vec![]),
+            (vec![Layout::Word(4)], vec![WordAbi::Unsigned(4)]),
+            (vec![Layout::Word(8), Layout::Word(2)], vec![WordAbi::Unsigned(8), WordAbi::Unsigned(2)]),
+            (vec![Layout::Word(8), Layout::Word(4), Layout::Word(1)], vec![WordAbi::Unsigned(8), WordAbi::Unsigned(4), WordAbi::Unsigned(1)]),
+        ] {
             let read = OwnedSignature::read(&owned_stated("uf", &params, &results, false), "uf").unwrap();
-            assert_eq!(read, OwnedSignature { params: vec![("parent".into(), OwnedParam::Seq { elem: 8, write: true }), ("text".into(), OwnedParam::Seq { elem: 1, write: false }),
-                ("n".into(), OwnedParam::Word(8)), ("b".into(), OwnedParam::Word(1))], results: words, stack: 56 + 40, guarded: false, closed: true });
+            let expected_stack = 56 + if results.len() >= 3 { 8 } else { 0 } + 40;
+            assert_eq!(read, OwnedSignature {
+                params: vec![
+                    ("parent".into(), OwnedParam::Seq { elem: WordAbi::Unsigned(8), write: true }),
+                    ("text".into(), OwnedParam::Seq { elem: WordAbi::Unsigned(1), write: false }),
+                    ("n".into(), OwnedParam::Word(WordAbi::Unsigned(8))),
+                    ("b".into(), OwnedParam::Word(WordAbi::Unsigned(1))),
+                ],
+                results: words,
+                stack: expected_stack,
+                guarded: false,
+                closed: true,
+            });
         }
+        // Records lent to read and to write.
+        let rec_params = [
+            owned_param("st", Layout::Record(vec![8, 4]), Mode::Write),
+            owned_param("cfg", Layout::Record(vec![1, 8]), Mode::Read),
+        ];
+        let read_rec = OwnedSignature::read(&owned_stated("step", &rec_params, &[Layout::Word(8)], false), "step").unwrap();
+        assert_eq!(read_rec.params, vec![
+            ("st".into(), OwnedParam::Record { fields: vec![8, 4], write: true }),
+            ("cfg".into(), OwnedParam::Record { fields: vec![1, 8], write: false }),
+        ]);
+        // Optional `# abi:` overlay for signed words and niche `Option`.
+        let abi_asm = format!(
+            "{}# abi: (&mut [i64], Option<u64, niche=0>) -> (i64, Option<u32, niche=4294967295>)\n",
+            owned_stated(
+                "rich",
+                &[owned_param("xs", Layout::Seq(8), Mode::Write), owned_param("k", Layout::Word(8), Mode::Read)],
+                &[Layout::Word(8), Layout::Word(4)],
+                false,
+            )
+        );
+        let read_abi = OwnedSignature::read(&abi_asm, "rich").unwrap();
+        assert_eq!(read_abi.params, vec![
+            ("xs".into(), OwnedParam::Seq { elem: WordAbi::Signed(8), write: true }),
+            ("k".into(), OwnedParam::Word(WordAbi::OptionNiche { bytes: 8, niche: 0 })),
+        ]);
+        assert_eq!(read_abi.results, vec![
+            WordAbi::Signed(8),
+            WordAbi::OptionNiche { bytes: 4, niche: u64::from(u32::MAX) },
+        ]);
         assert!(!OwnedSignature::read(&owned_stated_at("uf", &[], &[], false, false), "uf").unwrap().closed);
         let unstated = owned_stated("uf", &[], &[], false).replace("# precondition:", "# pre:");
         assert!(OwnedSignature::read(&unstated, "uf").unwrap_err().contains("states no precondition"));
@@ -1143,15 +1446,55 @@ mod tests {
         assert!(OwnedSignature::read("# signature: uf() -> u64\n", "uf").unwrap_err().contains("states no stack"));
         // What crates/linked does not take yet is refused by name.
         for (params, results, why) in [
-            (vec![owned_param("p", Layout::Record(vec![8, 4]), Mode::Read)], vec![], "takes a record"),
             (vec![owned_param("xs", Layout::Seq(8), Mode::Take)], vec![], "takes `xs: move [u64]`"),
             (vec![owned_param("line", Layout::Seq(1), Mode::Read)], vec![Layout::Word(8), Layout::Seq(1)], "answers `u64, &[u8]`"),
-            (vec![], vec![Layout::Word(8); 3], "answers 3 words"),
+            (vec![], vec![Layout::Word(8); 10], "answers 10 words"),
             (vec![owned_param("self", Layout::Word(8), Mode::Read)], vec![], "`self` is no Rust parameter's name"),
         ] {
             let refused = OwnedSignature::read(&owned_stated("f", &params, &results, false), "f").unwrap_err();
             assert!(refused.contains(why), "{why}: {refused}");
         }
+    }
+
+    #[test]
+    fn owned_rs_wraps_records_sret_and_typed_abi() {
+        use crate::owned_image::{Layout, Mode};
+        let assembly = |symbol: &str| Ok(match symbol {
+            "ring_step" => owned_stated(
+                "ring_step",
+                &[
+                    owned_param("st", Layout::Record(vec![8, 8, 4]), Mode::Write),
+                    owned_param("hdr", Layout::Record(vec![1, 8]), Mode::Read),
+                ],
+                &[Layout::Word(8), Layout::Word(8), Layout::Word(4)],
+                false,
+            ),
+            "signed_find" => format!(
+                "{}# abi: (&[i64], i64, Option<u64, niche=0>) -> Option<u32, niche=4294967295>\n",
+                owned_stated(
+                    "signed_find",
+                    &[
+                        owned_param("xs", Layout::Seq(8), Mode::Read),
+                        owned_param("target", Layout::Word(8), Mode::Read),
+                        owned_param("hint", Layout::Word(8), Mode::Read),
+                    ],
+                    &[Layout::Word(4)],
+                    false,
+                )
+            ),
+            other => return Err(format!("{other}.s was read")),
+        });
+        let text = owned_rs("m.hthr\tring_step\nm.hthr\tsigned_find\n", "", &assembly).unwrap();
+        // Naturally-aligned record uses #[repr(C)] + Debug/PartialEq; unaligned uses #[repr(C, packed)].
+        assert!(text.contains("#[repr(C)]\n#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]\npub struct ring_step_st {"), "{text}");
+        assert!(text.contains("#[repr(C, packed)]\n#[derive(Clone, Copy, Default)]\npub struct ring_step_hdr {"), "{text}");
+        assert!(text.contains("pub fn ring_step(st: &mut ring_step_st, hdr: &ring_step_hdr) -> (u64, u64, u32) {"), "{text}");
+        assert!(text.contains("pub struct ring_step_answer {\n        pub w0: u64,\n        pub w1: u64,\n        pub w2: u64,\n    }"), "{text}");
+        assert!(text.contains("(answer.w0 as u64, answer.w1 as u64, answer.w2 as u32)"), "{text}");
+        // Signed slice/scalar + niche Option<NonZeroU64> param + niche Option<u32> result.
+        assert!(text.contains("pub fn signed_find(xs: &[i64], target: i64, hint: Option<core::num::NonZeroU64>) -> Option<u32> {"), "{text}");
+        assert!(text.contains("xs.as_ptr() as *const u64, xs.len() as u64, target as u64, match hint { None => 0, Some(v) => v.get() }"), "{text}");
+        assert!(text.contains("if raw_v == 4294967295u32 { None } else { Some(raw_v) }"), "{text}");
     }
 
     // A wrapper takes slices where the code takes an address and a count,

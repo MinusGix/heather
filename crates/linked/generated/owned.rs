@@ -66,6 +66,11 @@ linked!("slotmap_remove.s");
 linked!("ring_push.s");
 linked!("ring_pop_or.s");
 linked!("ring_peek_or.s");
+linked!("abi_ring_push.s");
+linked!("abi_packed_read.s");
+linked!("abi_triple_stats.s");
+linked!("abi_i64_axpy_sum.s");
+linked!("abi_opt_nz_first.s");
 
 // Each function as its code takes it: a sequence its address and its element
 // count. `unsafe`, because the certificate holds only where those are a
@@ -205,6 +210,29 @@ mod raw {
     }
     unsafe extern "sysv64" {
         pub unsafe fn ring_peek_or(buf: *const u64, buf_len: u64, cap: u64, idx: u64, fallback: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn abi_ring_push(cur: *mut u8, buf: *mut u64, buf_len: u64, val: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn abi_packed_read(hdr: *const u8) -> u64;
+    }
+    /// `abi_triple_stats`'s 3 answer words, returned via System V `sret`.
+    #[allow(non_camel_case_types)]
+    #[repr(C)]
+    pub struct abi_triple_stats_answer {
+        pub w0: u64,
+        pub w1: u64,
+        pub w2: u64,
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn abi_triple_stats(xs: *const u64, xs_len: u64) -> abi_triple_stats_answer;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn abi_i64_axpy_sum(xs: *const u64, xs_len: u64, scale: u64, bias: u64) -> u64;
+    }
+    unsafe extern "sysv64" {
+        pub unsafe fn abi_opt_nz_first(xs: *const u64, xs_len: u64, fallback: u64) -> u64;
     }
 }
 
@@ -1225,4 +1253,142 @@ pub fn ring_peek_or(buf: &[u64], cap: u64, idx: u64, fallback: u64) -> u64 {
     //   the program has no guarded call (refused here otherwise), so it never
     //   exits the process. The room is the platform's to give.
     unsafe { raw::ring_peek_or(buf.as_ptr(), buf.len() as u64, cap, idx, fallback) }
+}
+
+/// Packed record argument `cur` of `abi_ring_push` (`placement`'s tightly-packed `LRecord` layout).
+#[allow(non_camel_case_types)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct abi_ring_push_cur {
+    pub f0: u64,
+    pub f1: u64,
+    pub f2: u64,
+}
+
+/// `owned fn abi_ring_push` of `lib/native/data/linked_abi_demo.hthr`. STACK: 600 bytes.
+pub fn abi_ring_push(cur: &mut abi_ring_push_cur, buf: &mut [u64], val: u64) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `buf`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - each record (`cur`) is passed as a pointer to its generated `#[repr(C)]`
+    //   (or `#[repr(C, packed)]`) struct, matching `placement`'s tightly-packed
+    //   `LRecord` field offsets.
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): `cur`, `buf` is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::abi_ring_push((cur as *mut abi_ring_push_cur).cast::<u8>(), buf.as_mut_ptr(), buf.len() as u64, val) }
+}
+
+/// Packed record argument `hdr` of `abi_packed_read` (`placement`'s tightly-packed `LRecord` layout).
+#[allow(non_camel_case_types)]
+#[repr(C, packed)]
+#[derive(Clone, Copy, Default)]
+pub struct abi_packed_read_hdr {
+    pub f0: u8,
+    pub f1: u64,
+}
+
+/// `owned fn abi_packed_read` of `lib/native/data/linked_abi_demo.hthr`. STACK: 104 bytes.
+pub fn abi_packed_read(hdr: &abi_packed_read_hdr) -> u64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each record (`hdr`) is passed as a pointer to its generated `#[repr(C)]`
+    //   (or `#[repr(C, packed)]`) struct, matching `placement`'s tightly-packed
+    //   `LRecord` field offsets.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    unsafe { raw::abi_packed_read((hdr as *const abi_packed_read_hdr).cast::<u8>()) }
+}
+
+/// `owned fn abi_triple_stats` of `lib/native/data/linked_abi_demo.hthr`. STACK: 480 bytes.
+pub fn abi_triple_stats(xs: &[u64]) -> (u64, u64, u64) {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `xs`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    let answer = unsafe { raw::abi_triple_stats(xs.as_ptr(), xs.len() as u64) };
+    // A narrow answer comes back zero above its width: the cast
+    // keeps every bit.
+    (answer.w0 as u64, answer.w1 as u64, answer.w2 as u64)
+}
+
+/// `owned fn abi_i64_axpy_sum` of `lib/native/data/linked_abi_demo.hthr`. STACK: 320 bytes.
+pub fn abi_i64_axpy_sum(xs: &[i64], scale: i64, bias: i64) -> i64 {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `xs`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    (unsafe { raw::abi_i64_axpy_sum(xs.as_ptr() as *const u64, xs.len() as u64, scale as u64, bias as u64) }) as i64
+}
+
+/// `owned fn abi_opt_nz_first` of `lib/native/data/linked_abi_demo.hthr`. STACK: 312 bytes.
+pub fn abi_opt_nz_first(xs: &[u64], fallback: Option<core::num::NonZeroU64>) -> Option<u64> {
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for `xs`; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.
+    // - the arguments meet the precondition (`spec_pres`): the certificate's
+    //   `_pres_total` (`SpecTotal`, spec_closed.hthr) proves it at every
+    //   argument list coded at the signature whose sequences' lengths fit a
+    //   word, which Rust's words and slices are.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    { let raw_v = unsafe { raw::abi_opt_nz_first(xs.as_ptr(), xs.len() as u64, match fallback { None => 0, Some(v) => v.get() }) }; if raw_v == 0u64 { None } else { Some(raw_v) } }
 }

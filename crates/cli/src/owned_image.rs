@@ -446,7 +446,8 @@ pub fn signature(name: &str, params: &[Param], results: &[Layout]) -> String {
 }
 
 /// The C declaration the `.s` file's symbol answers to, where System V
-/// can say it: at most eight words in, at most two out.
+/// can say it: at most eight words in, at most nine out (three or more
+/// returned in memory via System V `sret`).
 pub fn c_declaration(symbol: &str, params: &[Param], results: &[Layout]) -> Option<String> {
     let mut ps = Vec::new();
     for p in params {
@@ -466,6 +467,10 @@ pub fn c_declaration(symbol: &str, params: &[Param], results: &[Layout]) -> Opti
         ([Layout::Word(b)], 1) => Layout::c_word(*b).to_string(),
         (_, 1) => "void *".to_string(),
         (_, 2) => format!("struct {symbol}_answer {{ uint64_t first, second; }}"),
+        (_, k) if k <= RESULT_REGISTERS.len() => {
+            let fields = (0..k).map(|i| format!("w{i}")).collect::<Vec<_>>().join(", ");
+            format!("struct {symbol}_answer {{ uint64_t {fields}; }}")
+        }
         _ => return None,
     };
     Some(format!("{answer} {symbol}({});", if ps.is_empty() { "void".to_string() } else { ps.join(", ") }))
@@ -473,10 +478,12 @@ pub fn c_declaration(symbol: &str, params: &[Param], results: &[Layout]) -> Opti
 
 /// The bytes of stack the `.s` shim takes below its own return address
 /// before the entry's room: the six callee-saved registers it pushes, the
+/// saved System V `sret` pointer when answering three or more words, the
 /// seventh and eighth words it passes on again, and the entry's return
 /// address.
 pub fn shim_stack(lowered: &Lowered) -> u64 {
-    8 * (6 + lowered.parameters.len().saturating_sub(ARGUMENT_REGISTERS.len()) as u64 + 1)
+    let sret = u64::from(lowered.results.len() >= 3);
+    8 * (6 + sret + lowered.parameters.len().saturating_sub(ARGUMENT_REGISTERS.len()) as u64 + 1)
 }
 
 /// The entry's stack arrays (lib/lang/ownership/owned_stack.hthr): its
@@ -582,8 +589,16 @@ pub fn assembly_with(symbol: &str, lowered: &Lowered, narrow: &[(usize, u8)], ar
     out.push_str("\t.intel_syntax noprefix\n\t.text\n");
     writeln!(out, "\t.globl {symbol}\n\t.type {symbol}, @function\n\t.p2align 4\n{symbol}:").unwrap();
     for reg in [5, 3, 12, 13, 14, 15] { writeln!(out, "\tpush {}", REGISTER_NAMES[reg]).unwrap(); }
-    // Six saved registers and the return address are below the caller's
-    // seventh word: the last word first, each push moving the rest up.
+    // When answering 3..=9 words, System V passes the hidden `sret` pointer in
+    // RDI and shifts user words right by one (words 0..4 in RSI..R9, words
+    // 5..7 on the caller's stack). Save RDI on the shim's stack before carving
+    // stack arrays and pushing entry words 6..7.
+    let sret = lowered.results.len() >= 3;
+    assert!(lowered.results.len() <= RESULT_REGISTERS.len(), "owned shim answers at most {} words", RESULT_REGISTERS.len());
+    if sret { writeln!(out, "\tpush rdi").unwrap(); }
+    // Six saved registers (plus saved `sret` when `sret`) and the return
+    // address are below the caller's stack words: the last word first, each
+    // push moving the rest up.
     let words = lowered.parameters.len();
     let stacked = words.saturating_sub(ARGUMENT_REGISTERS.len());
     let (offsets, carve) = arrays.layout();
@@ -599,9 +614,31 @@ pub fn assembly_with(symbol: &str, lowered: &Lowered, narrow: &[(usize, u8)], ar
     for (pushed, w) in (ARGUMENT_REGISTERS.len()..words).rev().enumerate() {
         let pushed = 8 * pushed as u64;
         match array_word(w) {
-            None => writeln!(out, "\tpush qword ptr [rsp + {}]", carve + 56 + 8 * (w - ARGUMENT_REGISTERS.len()) as u64 + pushed).unwrap(),
+            None => {
+                let off = if sret {
+                    // Below caller's stack words: `pushed` + `carve` + 8 (`sret`) + 48 (6 regs) + 8 (ret) = 64 + ...
+                    // Under `sret`, caller word 5 is at +0, word 6 at +8, word 7 at +16.
+                    carve + 64 + 8 * (w - (ARGUMENT_REGISTERS.len() - 1)) as u64 + pushed
+                } else {
+                    carve + 56 + 8 * (w - ARGUMENT_REGISTERS.len()) as u64 + pushed
+                };
+                writeln!(out, "\tpush qword ptr [rsp + {off}]").unwrap();
+            }
             Some((Some(at), _)) => writeln!(out, "\tlea rax, [rsp + {}]\n\tpush rax", at + pushed).unwrap(),
             Some((None, count)) => writeln!(out, "\tpush {count}").unwrap(),
+        }
+    }
+    if sret {
+        // Shift caller words 0..4 down from RSI, RDX, RCX, R8, R9 into
+        // RDI, RSI, RDX, RCX, R8 (low to high so no source is clobbered),
+        // and load caller word 5 from the caller's stack into R9.
+        for (w, &dst) in ARGUMENT_REGISTERS.iter().enumerate().take(words) {
+            if array_word(w).is_some() { continue; }
+            if w + 1 < ARGUMENT_REGISTERS.len() {
+                writeln!(out, "\tmov {}, {}", REGISTER_NAMES[dst as usize], REGISTER_NAMES[ARGUMENT_REGISTERS[w + 1] as usize]).unwrap();
+            } else {
+                writeln!(out, "\tmov {}, qword ptr [rsp + {}]", REGISTER_NAMES[dst as usize], 8 * stacked as u64 + carve + 64).unwrap();
+            }
         }
     }
     for (w, &reg) in ARGUMENT_REGISTERS.iter().enumerate().take(words) {
@@ -623,7 +660,18 @@ pub fn assembly_with(symbol: &str, lowered: &Lowered, narrow: &[(usize, u8)], ar
     }
     writeln!(out, "\tmovabs rax, {}\n\tmov rbp, rsp\n\tsub rbp, rax", lowered.budget).unwrap();
     writeln!(out, "\tcall .L{symbol}_entry").unwrap();
-    if stacked > 0 || carve > 0 { writeln!(out, "\tadd rsp, {}", 8 * stacked as u64 + carve).unwrap(); }
+    if sret {
+        // RBX is not in RESULT_REGISTERS: load the saved `sret` pointer, store
+        // every answer word in order, and return `sret` in RAX per System V.
+        writeln!(out, "\tmov rbx, qword ptr [rsp + {}]", 8 * stacked as u64 + carve).unwrap();
+        for (i, &reg) in RESULT_REGISTERS.iter().take(lowered.results.len()).enumerate() {
+            writeln!(out, "\tmov qword ptr [rbx + {}], {}", 8 * i, REGISTER_NAMES[reg as usize]).unwrap();
+        }
+        writeln!(out, "\tmov rax, rbx").unwrap();
+        writeln!(out, "\tadd rsp, {}", 8 * stacked as u64 + carve + 8).unwrap();
+    } else if stacked > 0 || carve > 0 {
+        writeln!(out, "\tadd rsp, {}", 8 * stacked as u64 + carve).unwrap();
+    }
     for reg in [15, 14, 13, 12, 3, 5] { writeln!(out, "\tpop {}", REGISTER_NAMES[reg]).unwrap(); }
     out.push_str("\tret\n");
     writeln!(out, "\t.p2align 4\n.L{symbol}_program:").unwrap();
@@ -810,5 +858,45 @@ mod tests {
         assert_eq!(signature("f", &params, &[Layout::Word(8)]), "f(text: &[u8], n: u64, dst: &mut [u64]) -> u64");
         assert_eq!(c_declaration("f", &params, &[]).as_deref(),
             Some("void f(const uint8_t *text, uint64_t text_len, uint64_t n, uint64_t *dst, uint64_t dst_len);"));
+        assert_eq!(
+            c_declaration("f3", &[word("a")], &[Layout::Word(8), Layout::Word(8), Layout::Word(4)]).as_deref(),
+            Some("struct f3_answer { uint64_t w0, w1, w2; } f3(uint64_t a);")
+        );
+    }
+
+    #[test]
+    fn the_shim_implements_system_v_sret_for_three_or_more_results() {
+        // 3 results, 7 input words (0..4 shifted from rsi..r9, 5 loaded from
+        // caller stack [rsp + 72], 6 pushed from caller stack [rsp + 72]).
+        let lowered = Lowered {
+            bytes: vec![0xc3],
+            program_len: 1,
+            labels: vec![0],
+            parameters: vec![false; 7],
+            results: vec![false; 3],
+            budget: 4096,
+            guarded: false,
+            room: 64,
+        };
+        let text = assembly("f3", &lowered, &[], &[]);
+        for line in [
+            "\tpush rdi\n",
+            "\tpush qword ptr [rsp + 72]\n",
+            "\tmov rdi, rsi\n",
+            "\tmov rsi, rdx\n",
+            "\tmov rdx, rcx\n",
+            "\tmov rcx, r8\n",
+            "\tmov r8, r9\n",
+            "\tmov r9, qword ptr [rsp + 72]\n",
+            "\tmov rbx, qword ptr [rsp + 8]\n",
+            "\tmov qword ptr [rbx + 0], rax\n",
+            "\tmov qword ptr [rbx + 8], rdx\n",
+            "\tmov qword ptr [rbx + 16], rcx\n",
+            "\tmov rax, rbx\n",
+            "\tadd rsp, 16\n",
+        ] {
+            assert!(text.contains(line), "missing {line:?}:\n{text}");
+        }
+        assert_eq!(shim_stack(&lowered), 8 * (6 + 1 + 1 + 1));
     }
 }
